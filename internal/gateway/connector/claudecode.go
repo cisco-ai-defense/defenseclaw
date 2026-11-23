@@ -1001,7 +1001,9 @@ func claudeCodeWatchPaths(cwd, configDir, mcpState string) []string {
 	if root != "" {
 		commandRoots = append(commandRoots, filepath.Join(root, ".claude", "commands"))
 	}
-	skillRoots = append(skillRoots, claudecodepath.ProjectSkillDirs(root)...)
+	// The watch list is part of a hook answer: the nested roots below a
+	// large launch directory are found within the hook's wait (GAP-2049).
+	skillRoots = append(skillRoots, claudecodepath.HookProjectSkillDirs(root)...)
 	for _, skillRoot := range skillRoots {
 		for _, skillDir := range claudecodepath.SkillDirs(skillRoot) {
 			skillPath := filepath.Join(skillDir, "SKILL.md")
