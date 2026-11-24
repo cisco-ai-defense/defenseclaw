@@ -45,9 +45,10 @@ func TestClaudeCodeWatchPathsDoNotWaitForALargeLaunchDirectoryWalk(t *testing.T)
 	if err := os.WriteFile(skill, []byte("---\nname: early\n---\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// A profile-shaped tree: many folders below one (AppData).
-	for i := range 100 {
-		for j := range 120 {
+	// A profile-shaped tree: many folders below one (AppData), past the
+	// walk's 32768-directory limit as a Windows profile is.
+	for i := range 200 {
+		for j := range 170 {
 			if err := os.MkdirAll(filepath.Join(launch, "z", strconv.Itoa(i), strconv.Itoa(j)), 0o700); err != nil {
 				t.Fatal(err)
 			}
