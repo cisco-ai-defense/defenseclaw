@@ -20,7 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/observability"
+	"github.com/defenseclaw/defenseclaw/internal/observability/taxonomy"
 )
 
 const (
@@ -37,41 +37,41 @@ const (
 	// identity for the sanitized coding-agent inventory. The generated managed
 	// plan reserves it so the inventory remains locally durable and is exported
 	// only through the CMID-authenticated AI Defense destination.
-	ObservabilityV8ManagedAgentInventoryAction observability.ProducerKey = "managed_agent_inventory"
+	ObservabilityV8ManagedAgentInventoryAction taxonomy.ProducerKey = "managed_agent_inventory"
 	// ObservabilityV8ManagedConnectorInventoryAction and
 	// ObservabilityV8ManagedMCPInventoryAction reserve the other sanitized
 	// endpoint-inventory collections to the same managed-only optional route.
-	ObservabilityV8ManagedConnectorInventoryAction observability.ProducerKey = "managed_connector_inventory"
-	ObservabilityV8ManagedMCPInventoryAction       observability.ProducerKey = "managed_mcp_inventory"
+	ObservabilityV8ManagedConnectorInventoryAction taxonomy.ProducerKey = "managed_connector_inventory"
+	ObservabilityV8ManagedMCPInventoryAction       taxonomy.ProducerKey = "managed_mcp_inventory"
 	// ObservabilityV8ManagedSkillInventoryAction and
 	// ObservabilityV8ManagedPluginInventoryAction reserve routing identities
 	// for the per-entry skill / plugin inventories the sidecar derives from
 	// each AI-Discovery scan. Each entry ships as its own
 	// ai_component.observed record with agent_connector set so downstream can
 	// correlate skills / plugins with their parent agent (e.g. codex, claudecode).
-	ObservabilityV8ManagedSkillInventoryAction  observability.ProducerKey = "managed_skill_inventory"
-	ObservabilityV8ManagedPluginInventoryAction observability.ProducerKey = "managed_plugin_inventory"
+	ObservabilityV8ManagedSkillInventoryAction  taxonomy.ProducerKey = "managed_skill_inventory"
+	ObservabilityV8ManagedPluginInventoryAction taxonomy.ProducerKey = "managed_plugin_inventory"
 	// The operator inventory actions are the routing identities of the same
 	// collections outside Secure Client: an OSS per-user gateway sends them to
 	// local audit and the user's own destinations, a managed standalone
 	// gateway to local audit and the administrator's destinations, each with
 	// its own redaction profile. They are never reserved or projected for AI
 	// Defense; a Secure Client endpoint sends the managed actions above.
-	ObservabilityV8ConnectorInventoryAction observability.ProducerKey = "connector_inventory"
-	ObservabilityV8MCPInventoryAction       observability.ProducerKey = "mcp_inventory"
-	ObservabilityV8SkillInventoryAction     observability.ProducerKey = "skill_inventory"
-	ObservabilityV8PluginInventoryAction    observability.ProducerKey = "plugin_inventory"
-	ObservabilityV8AgentInventoryAction     observability.ProducerKey = "agent_inventory"
+	ObservabilityV8ConnectorInventoryAction taxonomy.ProducerKey = "connector_inventory"
+	ObservabilityV8MCPInventoryAction       taxonomy.ProducerKey = "mcp_inventory"
+	ObservabilityV8SkillInventoryAction     taxonomy.ProducerKey = "skill_inventory"
+	ObservabilityV8PluginInventoryAction    taxonomy.ProducerKey = "plugin_inventory"
+	ObservabilityV8AgentInventoryAction     taxonomy.ProducerKey = "agent_inventory"
 	// ObservabilityV8LocalInventoryDiagnosticAction carries incomplete,
 	// overflowed, or otherwise non-authoritative scans to local SQLite only.
 	// It can never be projected as a managed inventory snapshot.
-	ObservabilityV8LocalInventoryDiagnosticAction observability.ProducerKey = "local_inventory_diagnostic"
+	ObservabilityV8LocalInventoryDiagnosticAction taxonomy.ProducerKey = "local_inventory_diagnostic"
 	// ObservabilityV8ManagedEndpointHealthAction is the release-owned routing
 	// identity for the periodic platform.health endpoint health report. The
 	// report carries the user.id of failing hook targets, so like the
 	// inventory it stays in local SQLite and is exported only through the
 	// CMID-authenticated AI Defense destination.
-	ObservabilityV8ManagedEndpointHealthAction observability.ProducerKey = "endpoint_health"
+	ObservabilityV8ManagedEndpointHealthAction taxonomy.ProducerKey = "endpoint_health"
 )
 
 // ObservabilityV8ManagedAIDOptions are release-owned inputs, not source
@@ -147,8 +147,8 @@ func WithObservabilityV8ManagedAIDDestination(
 	}
 	reserveObservabilityV8ManagedInventory(&effective)
 
-	profiles := make(map[observability.Bucket]string, len(effective.Buckets))
-	buckets := make([]observability.Bucket, 0, len(effective.Buckets))
+	profiles := make(map[taxonomy.Bucket]string, len(effective.Buckets))
+	buckets := make([]taxonomy.Bucket, 0, len(effective.Buckets))
 	for _, bucket := range effective.Buckets {
 		buckets = append(buckets, bucket.Bucket)
 		profiles[bucket.Bucket] = observabilityV8ManagedAIDRedactionProfile
@@ -159,9 +159,9 @@ func WithObservabilityV8ManagedAIDDestination(
 		Enabled:   true,
 		Generated: true,
 		Capabilities: ObservabilityV8DestinationCapabilities{
-			Signals: []observability.Signal{observability.SignalLogs},
+			Signals: []taxonomy.Signal{taxonomy.SignalLogs},
 		},
-		SelectedSignals:     []observability.Signal{observability.SignalLogs},
+		SelectedSignals:     []taxonomy.Signal{taxonomy.SignalLogs},
 		PolicyForm:          ObservabilityV8PolicyImplicitLocal,
 		FirstMatchPerSignal: true,
 		ReloadApplicability: ObservabilityV8EffectiveDestinationReload{
@@ -170,10 +170,10 @@ func WithObservabilityV8ManagedAIDDestination(
 		Routes: []ObservabilityV8EffectiveRoute{
 			{
 				Index: 0, Name: "drop-local-inventory-diagnostics", Generated: true,
-				Signals: []observability.Signal{observability.SignalLogs},
+				Signals: []taxonomy.Signal{taxonomy.SignalLogs},
 				Selector: ObservabilityV8EffectiveSelector{
-					Buckets: []observability.Bucket{observability.BucketAIDiscovery},
-					Actions: []observability.ProducerKey{ObservabilityV8LocalInventoryDiagnosticAction},
+					Buckets: []taxonomy.Bucket{taxonomy.BucketAIDiscovery},
+					Actions: []taxonomy.ProducerKey{ObservabilityV8LocalInventoryDiagnosticAction},
 				},
 				Action: ObservabilityV8RouteDrop,
 			},
@@ -190,7 +190,7 @@ func WithObservabilityV8ManagedAIDDestination(
 			// inventory content.
 			{
 				Index: 1, Name: "all-collected-logs", Generated: true,
-				Signals: []observability.Signal{observability.SignalLogs},
+				Signals: []taxonomy.Signal{taxonomy.SignalLogs},
 				Selector: ObservabilityV8EffectiveSelector{
 					Buckets: buckets, BucketWildcard: true,
 				},
@@ -287,8 +287,8 @@ func reserveObservabilityV8ManagedInventory(effective *ObservabilityV8EffectiveP
 		destination := &effective.Destinations[destinationIndex]
 		if destination.Kind == ObservabilityV8DestinationLocalSQLite ||
 			destination.Name == ObservabilityV8ManagedAIDDestinationName ||
-			!destination.Capabilities.Supports(observability.SignalLogs) ||
-			!observabilityV8SignalsContain(destination.SelectedSignals, observability.SignalLogs) {
+			!destination.Capabilities.Supports(taxonomy.SignalLogs) ||
+			!observabilityV8SignalsContain(destination.SelectedSignals, taxonomy.SignalLogs) {
 			continue
 		}
 		for routeIndex := range destination.Routes {
@@ -296,10 +296,10 @@ func reserveObservabilityV8ManagedInventory(effective *ObservabilityV8EffectiveP
 		}
 		destination.Routes = append([]ObservabilityV8EffectiveRoute{{
 			Index: 0, Name: "drop-managed-endpoint-inventory", Generated: true,
-			Signals: []observability.Signal{observability.SignalLogs},
+			Signals: []taxonomy.Signal{taxonomy.SignalLogs},
 			Selector: ObservabilityV8EffectiveSelector{
-				Buckets: []observability.Bucket{observability.BucketAIDiscovery},
-				Actions: []observability.ProducerKey{
+				Buckets: []taxonomy.Bucket{taxonomy.BucketAIDiscovery},
+				Actions: []taxonomy.ProducerKey{
 					ObservabilityV8ManagedAgentInventoryAction,
 					ObservabilityV8ManagedConnectorInventoryAction,
 					ObservabilityV8ManagedMCPInventoryAction,
@@ -325,10 +325,10 @@ const observabilityV8ManagedEndpointHealthDropRouteName = "drop-managed-endpoint
 func observabilityV8ManagedEndpointHealthDropRoute(index int) ObservabilityV8EffectiveRoute {
 	return ObservabilityV8EffectiveRoute{
 		Index: index, Name: observabilityV8ManagedEndpointHealthDropRouteName, Generated: true,
-		Signals: []observability.Signal{observability.SignalLogs},
+		Signals: []taxonomy.Signal{taxonomy.SignalLogs},
 		Selector: ObservabilityV8EffectiveSelector{
-			Buckets: []observability.Bucket{observability.BucketPlatformHealth},
-			Actions: []observability.ProducerKey{ObservabilityV8ManagedEndpointHealthAction},
+			Buckets: []taxonomy.Bucket{taxonomy.BucketPlatformHealth},
+			Actions: []taxonomy.ProducerKey{ObservabilityV8ManagedEndpointHealthAction},
 		},
 		Action: ObservabilityV8RouteDrop,
 	}
@@ -346,8 +346,8 @@ func ObservabilityV8PlanReservesEndpointHealth(plan *ObservabilityV8Plan) bool {
 	for _, destination := range plan.effective.Destinations {
 		if destination.Kind == ObservabilityV8DestinationLocalSQLite ||
 			destination.Name == ObservabilityV8ManagedAIDDestinationName ||
-			!destination.Capabilities.Supports(observability.SignalLogs) ||
-			!observabilityV8SignalsContain(destination.SelectedSignals, observability.SignalLogs) {
+			!destination.Capabilities.Supports(taxonomy.SignalLogs) ||
+			!observabilityV8SignalsContain(destination.SelectedSignals, taxonomy.SignalLogs) {
 			continue
 		}
 		reserved := false
@@ -375,8 +375,8 @@ func withObservabilityV8ManagedEndpointHealthReserved(plan *ObservabilityV8Plan)
 		destination := &effective.Destinations[destinationIndex]
 		if destination.Kind == ObservabilityV8DestinationLocalSQLite ||
 			destination.Name == ObservabilityV8ManagedAIDDestinationName ||
-			!destination.Capabilities.Supports(observability.SignalLogs) ||
-			!observabilityV8SignalsContain(destination.SelectedSignals, observability.SignalLogs) {
+			!destination.Capabilities.Supports(taxonomy.SignalLogs) ||
+			!observabilityV8SignalsContain(destination.SelectedSignals, taxonomy.SignalLogs) {
 			continue
 		}
 		reserved := false
@@ -440,9 +440,9 @@ func forceObservabilityV8ManagedAIDRequiredLogCollection(
 	if effective == nil {
 		return false
 	}
-	required := map[observability.Bucket]string{
-		observability.BucketPlatformHealth: "managed-enterprise AID fail-open availability collection",
-		observability.BucketAIDiscovery:    "managed-enterprise endpoint inventory collection",
+	required := map[taxonomy.Bucket]string{
+		taxonomy.BucketPlatformHealth: "managed-enterprise AID fail-open availability collection",
+		taxonomy.BucketAIDiscovery:    "managed-enterprise endpoint inventory collection",
 	}
 	for index := range effective.Buckets {
 		if _, ok := required[effective.Buckets[index].Bucket]; !ok {
@@ -473,22 +473,22 @@ func forceObservabilityV8ManagedAIDRequiredLogCollection(
 func observabilityV8ManagedAIDRequiredLogsCollected(
 	effective ObservabilityV8EffectivePlan,
 ) bool {
-	required := map[observability.Bucket]bool{
-		observability.BucketPlatformHealth: false,
-		observability.BucketAIDiscovery:    false,
+	required := map[taxonomy.Bucket]bool{
+		taxonomy.BucketPlatformHealth: false,
+		taxonomy.BucketAIDiscovery:    false,
 	}
 	for _, bucket := range effective.Buckets {
 		if _, ok := required[bucket.Bucket]; ok {
 			required[bucket.Bucket] = bucket.Collect.Logs
 		}
 	}
-	return required[observability.BucketPlatformHealth] && required[observability.BucketAIDiscovery]
+	return required[taxonomy.BucketPlatformHealth] && required[taxonomy.BucketAIDiscovery]
 }
 
 func validObservabilityV8ManagedAIDIdentity(destination ObservabilityV8EffectiveDestination) bool {
 	return destination.Name == ObservabilityV8ManagedAIDDestinationName &&
 		destination.Kind == ObservabilityV8DestinationOTLP && destination.Generated &&
-		len(destination.SelectedSignals) == 1 && destination.SelectedSignals[0] == observability.SignalLogs
+		len(destination.SelectedSignals) == 1 && destination.SelectedSignals[0] == taxonomy.SignalLogs
 }
 
 type observabilityV8ManagedAIDPlanError struct{}

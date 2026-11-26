@@ -18,6 +18,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	"github.com/defenseclaw/defenseclaw/internal/observability/redaction"
+	"github.com/defenseclaw/defenseclaw/internal/observability/redaction/v8catalog"
 	"github.com/defenseclaw/defenseclaw/internal/observability/runtimegraph"
 )
 
@@ -110,7 +111,7 @@ func (factory *rejectedRecordFactory) Prepare(
 	}
 	// A plan whose catalog does not resolve keeps every record at strict
 	// (profileFor), never at less than its bucket's local profile.
-	catalog, catalogErr := input.Config.Plan.RedactionProfileCatalog()
+	catalog, catalogErr := v8catalog.FromPlan(input.Config.Plan)
 	return &rejectedRecordWriter{
 		factory: factory, plan: input.Config.Plan, catalog: catalog, catalogOK: catalogErr == nil,
 		sensitive: sensitive, profiles: map[observability.Bucket]redaction.Profile{}, maxRows: maxRows,

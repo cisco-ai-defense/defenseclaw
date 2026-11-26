@@ -17,7 +17,7 @@ import (
 	"encoding/json"
 	"net/url"
 
-	"github.com/defenseclaw/defenseclaw/internal/observability"
+	"github.com/defenseclaw/defenseclaw/internal/observability/taxonomy"
 )
 
 const ObservabilityV8LocalDestinationName = "local-sqlite"
@@ -28,13 +28,13 @@ type ObservabilityV8EffectiveCollect struct {
 	Metrics bool `json:"metrics"`
 }
 
-func (collect ObservabilityV8EffectiveCollect) Enabled(signal observability.Signal) bool {
+func (collect ObservabilityV8EffectiveCollect) Enabled(signal taxonomy.Signal) bool {
 	switch signal {
-	case observability.SignalLogs:
+	case taxonomy.SignalLogs:
 		return collect.Logs
-	case observability.SignalTraces:
+	case taxonomy.SignalTraces:
 		return collect.Traces
-	case observability.SignalMetrics:
+	case taxonomy.SignalMetrics:
 		return collect.Metrics
 	default:
 		return false
@@ -42,7 +42,7 @@ func (collect ObservabilityV8EffectiveCollect) Enabled(signal observability.Sign
 }
 
 type ObservabilityV8EffectiveBucket struct {
-	Bucket              observability.Bucket               `json:"bucket"`
+	Bucket              taxonomy.Bucket                    `json:"bucket"`
 	Collect             ObservabilityV8EffectiveCollect    `json:"collect"`
 	RedactionProfile    string                             `json:"redaction_profile"`
 	ReloadApplicability ObservabilityV8ReloadApplicability `json:"reload_applicability"`
@@ -105,10 +105,10 @@ type ObservabilityV8EffectiveMetricPolicy struct {
 }
 
 type ObservabilityV8DestinationCapabilities struct {
-	Signals []observability.Signal `json:"signals"`
+	Signals []taxonomy.Signal `json:"signals"`
 }
 
-func (capabilities ObservabilityV8DestinationCapabilities) Supports(signal observability.Signal) bool {
+func (capabilities ObservabilityV8DestinationCapabilities) Supports(signal taxonomy.Signal) bool {
 	for _, candidate := range capabilities.Signals {
 		if candidate == signal {
 			return true
@@ -135,9 +135,9 @@ type ObservabilityV8EffectiveRotation struct {
 }
 
 type ObservabilityV8EffectiveSpanFamily struct {
-	EventName    observability.EventName `json:"event_name"`
-	Bucket       observability.Bucket    `json:"bucket"`
-	Availability string                  `json:"availability"`
+	EventName    taxonomy.EventName `json:"event_name"`
+	Bucket       taxonomy.Bucket    `json:"bucket"`
+	Availability string             `json:"availability"`
 }
 
 type ObservabilityV8EffectiveCompatibilityProfile struct {
@@ -152,48 +152,48 @@ type ObservabilityV8EffectiveDestinationReload struct {
 }
 
 type ObservabilityV8EffectiveSelector struct {
-	Buckets        []observability.Bucket      `json:"buckets,omitempty"`
-	BucketWildcard bool                        `json:"bucket_wildcard,omitempty"`
-	Sources        []observability.Source      `json:"sources,omitempty"`
-	Connectors     []string                    `json:"connectors,omitempty"`
-	Actions        []observability.ProducerKey `json:"actions,omitempty"`
-	EventNames     []observability.EventName   `json:"event_names,omitempty"`
-	MinSeverity    observability.Severity      `json:"min_severity,omitempty"`
+	Buckets        []taxonomy.Bucket      `json:"buckets,omitempty"`
+	BucketWildcard bool                   `json:"bucket_wildcard,omitempty"`
+	Sources        []taxonomy.Source      `json:"sources,omitempty"`
+	Connectors     []string               `json:"connectors,omitempty"`
+	Actions        []taxonomy.ProducerKey `json:"actions,omitempty"`
+	EventNames     []taxonomy.EventName   `json:"event_names,omitempty"`
+	MinSeverity    taxonomy.Severity      `json:"min_severity,omitempty"`
 }
 
 type ObservabilityV8EffectiveRoute struct {
 	Index                    int                              `json:"index"`
 	Name                     string                           `json:"name"`
 	Generated                bool                             `json:"generated"`
-	Signals                  []observability.Signal           `json:"signals"`
+	Signals                  []taxonomy.Signal                `json:"signals"`
 	Selector                 ObservabilityV8EffectiveSelector `json:"selector"`
 	Action                   ObservabilityV8RouteAction       `json:"action"`
-	RedactionProfileByBucket map[observability.Bucket]string  `json:"redaction_profile_by_bucket,omitempty"`
+	RedactionProfileByBucket map[taxonomy.Bucket]string       `json:"redaction_profile_by_bucket,omitempty"`
 	IncludesMandatoryFloor   bool                             `json:"includes_mandatory_floor,omitempty"`
 }
 
 type ObservabilityV8TransportPlan struct {
-	Path                string                                                       `json:"path,omitempty"`
-	Rotation            *ObservabilityV8EffectiveRotation                            `json:"rotation,omitempty"`
-	Listen              string                                                       `json:"listen,omitempty"`
-	Endpoint            string                                                       `json:"endpoint,omitempty"`
-	Protocol            string                                                       `json:"protocol,omitempty"`
-	Method              string                                                       `json:"method,omitempty"`
-	Headers             map[string]ObservabilityV8HeaderValue                        `json:"headers,omitempty"`
-	TokenEnv            string                                                       `json:"token_env,omitempty"`
-	TokenCredential     string                                                       `json:"token_credential,omitempty"`
-	BearerEnv           string                                                       `json:"bearer_env,omitempty"`
-	BearerCredential    string                                                       `json:"bearer_credential,omitempty"`
-	Index               string                                                       `json:"index,omitempty"`
-	Source              string                                                       `json:"source,omitempty"`
-	SourceType          string                                                       `json:"sourcetype,omitempty"`
-	SourceTypeOverrides map[observability.ProducerKey]string                         `json:"sourcetype_overrides,omitempty"`
-	LoggerName          string                                                       `json:"logger_name,omitempty"`
-	TimeoutMS           int                                                          `json:"timeout_ms,omitempty"`
-	TLS                 *ObservabilityV8TLSSource                                    `json:"tls,omitempty"`
-	Batch               *ObservabilityV8BatchSource                                  `json:"batch,omitempty"`
-	NetworkSafety       *ObservabilityV8NetworkSafetySource                          `json:"network_safety,omitempty"`
-	SignalOverrides     map[observability.Signal]ObservabilityV8SignalOverrideSource `json:"signal_overrides,omitempty"`
+	Path                string                                                  `json:"path,omitempty"`
+	Rotation            *ObservabilityV8EffectiveRotation                       `json:"rotation,omitempty"`
+	Listen              string                                                  `json:"listen,omitempty"`
+	Endpoint            string                                                  `json:"endpoint,omitempty"`
+	Protocol            string                                                  `json:"protocol,omitempty"`
+	Method              string                                                  `json:"method,omitempty"`
+	Headers             map[string]ObservabilityV8HeaderValue                   `json:"headers,omitempty"`
+	TokenEnv            string                                                  `json:"token_env,omitempty"`
+	TokenCredential     string                                                  `json:"token_credential,omitempty"`
+	BearerEnv           string                                                  `json:"bearer_env,omitempty"`
+	BearerCredential    string                                                  `json:"bearer_credential,omitempty"`
+	Index               string                                                  `json:"index,omitempty"`
+	Source              string                                                  `json:"source,omitempty"`
+	SourceType          string                                                  `json:"sourcetype,omitempty"`
+	SourceTypeOverrides map[taxonomy.ProducerKey]string                         `json:"sourcetype_overrides,omitempty"`
+	LoggerName          string                                                  `json:"logger_name,omitempty"`
+	TimeoutMS           int                                                     `json:"timeout_ms,omitempty"`
+	TLS                 *ObservabilityV8TLSSource                               `json:"tls,omitempty"`
+	Batch               *ObservabilityV8BatchSource                             `json:"batch,omitempty"`
+	NetworkSafety       *ObservabilityV8NetworkSafetySource                     `json:"network_safety,omitempty"`
+	SignalOverrides     map[taxonomy.Signal]ObservabilityV8SignalOverrideSource `json:"signal_overrides,omitempty"`
 }
 
 type ObservabilityV8EffectiveDestination struct {
@@ -205,7 +205,7 @@ type ObservabilityV8EffectiveDestination struct {
 	PresetProfile         string                                         `json:"preset_profile,omitempty"`
 	CompatibilityProfiles []ObservabilityV8EffectiveCompatibilityProfile `json:"compatibility_profiles,omitempty"`
 	Capabilities          ObservabilityV8DestinationCapabilities         `json:"capabilities"`
-	SelectedSignals       []observability.Signal                         `json:"selected_signals"`
+	SelectedSignals       []taxonomy.Signal                              `json:"selected_signals"`
 	PolicyForm            ObservabilityV8PolicyForm                      `json:"policy_form"`
 	FirstMatchPerSignal   bool                                           `json:"first_match_per_signal"`
 	ReloadApplicability   ObservabilityV8EffectiveDestinationReload      `json:"reload_applicability"`
@@ -256,18 +256,20 @@ type ObservabilityV8EffectivePlan struct {
 	// map. The retired deployment.environment spelling is canonicalized before
 	// the plan is frozen.
 	ResourceAttributes map[string]string `json:"resource_attributes"`
-	// ResourceAttributeEntries is the generated, sealed custom-only projection.
-	// Runtime builders combine it with typed registered-core inputs. It is
-	// JSON-neutral so plan digests retain one canonical map representation.
-	ResourceAttributeEntries observability.TelemetryCustomResourceAttributes `json:"-"`
-	TracePolicy              ObservabilityV8EffectiveTracePolicy             `json:"trace_policy"`
-	MetricPolicy             ObservabilityV8EffectiveMetricPolicy            `json:"metric_policy"`
-	Local                    ObservabilityV8EffectiveLocal                   `json:"local"`
-	Buckets                  []ObservabilityV8EffectiveBucket                `json:"buckets"`
-	Profiles                 []ObservabilityV8EffectiveProfile               `json:"redaction_profiles"`
-	Destinations             []ObservabilityV8EffectiveDestination           `json:"destinations"`
-	Warnings                 []ObservabilityV8Warning                        `json:"warnings"`
-	Provenance               []ObservabilityV8Provenance                     `json:"provenance"`
+	// CustomResourceAttributes is the custom-only projection, checked against
+	// the generated telemetry resource contract at compile time. Runtime
+	// builders seal it (taxonomy.NewTelemetryCustomResourceAttributes) and
+	// combine it with typed registered-core inputs. It is JSON-neutral so plan
+	// digests retain one canonical map representation.
+	CustomResourceAttributes map[string]string                     `json:"-"`
+	TracePolicy              ObservabilityV8EffectiveTracePolicy   `json:"trace_policy"`
+	MetricPolicy             ObservabilityV8EffectiveMetricPolicy  `json:"metric_policy"`
+	Local                    ObservabilityV8EffectiveLocal         `json:"local"`
+	Buckets                  []ObservabilityV8EffectiveBucket      `json:"buckets"`
+	Profiles                 []ObservabilityV8EffectiveProfile     `json:"redaction_profiles"`
+	Destinations             []ObservabilityV8EffectiveDestination `json:"destinations"`
+	Warnings                 []ObservabilityV8Warning              `json:"warnings"`
+	Provenance               []ObservabilityV8Provenance           `json:"provenance"`
 }
 
 // ObservabilityV8Plan keeps all mutable representation private. Every accessor
@@ -371,7 +373,7 @@ func (plan *ObservabilityV8Plan) ReloadEquivalent(other *ObservabilityV8Plan) bo
 	return subtle.ConstantTimeCompare(plan.reloadDigest[:], other.reloadDigest[:]) == 1
 }
 
-func (plan *ObservabilityV8Plan) Bucket(bucket observability.Bucket) (ObservabilityV8EffectiveBucket, bool) {
+func (plan *ObservabilityV8Plan) Bucket(bucket taxonomy.Bucket) (ObservabilityV8EffectiveBucket, bool) {
 	if plan == nil {
 		return ObservabilityV8EffectiveBucket{}, false
 	}
@@ -419,9 +421,7 @@ func (plan *ObservabilityV8Plan) RuntimeDestination(name string) (ObservabilityV
 func cloneObservabilityV8EffectivePlan(source ObservabilityV8EffectivePlan) ObservabilityV8EffectivePlan {
 	result := source
 	result.ResourceAttributes = cloneStringMap(source.ResourceAttributes)
-	// TelemetryCustomResourceAttributes is immutable: its constructor owns its
-	// private copy and Values always returns a detached map.
-	result.ResourceAttributeEntries = source.ResourceAttributeEntries
+	result.CustomResourceAttributes = cloneStringMap(source.CustomResourceAttributes)
 	result.Buckets = append([]ObservabilityV8EffectiveBucket(nil), source.Buckets...)
 	result.Profiles = make([]ObservabilityV8EffectiveProfile, len(source.Profiles))
 	for index, profile := range source.Profiles {
@@ -492,12 +492,12 @@ func cloneObservabilityV8Destination(source ObservabilityV8EffectiveDestination)
 			)
 		}
 	}
-	result.Capabilities.Signals = append([]observability.Signal(nil), source.Capabilities.Signals...)
-	result.SelectedSignals = append([]observability.Signal(nil), source.SelectedSignals...)
+	result.Capabilities.Signals = append([]taxonomy.Signal(nil), source.Capabilities.Signals...)
+	result.SelectedSignals = append([]taxonomy.Signal(nil), source.SelectedSignals...)
 	result.Routes = make([]ObservabilityV8EffectiveRoute, len(source.Routes))
 	for index, route := range source.Routes {
 		result.Routes[index] = route
-		result.Routes[index].Signals = append([]observability.Signal(nil), route.Signals...)
+		result.Routes[index].Signals = append([]taxonomy.Signal(nil), route.Signals...)
 		result.Routes[index].Selector = cloneObservabilityV8Selector(route.Selector)
 		result.Routes[index].RedactionProfileByBucket = cloneBucketProfileMap(route.RedactionProfileByBucket)
 	}
@@ -525,11 +525,11 @@ func cloneObservabilityV8Destination(source ObservabilityV8EffectiveDestination)
 
 func cloneObservabilityV8Selector(source ObservabilityV8EffectiveSelector) ObservabilityV8EffectiveSelector {
 	result := source
-	result.Buckets = append([]observability.Bucket(nil), source.Buckets...)
-	result.Sources = append([]observability.Source(nil), source.Sources...)
+	result.Buckets = append([]taxonomy.Bucket(nil), source.Buckets...)
+	result.Sources = append([]taxonomy.Source(nil), source.Sources...)
 	result.Connectors = append([]string(nil), source.Connectors...)
-	result.Actions = append([]observability.ProducerKey(nil), source.Actions...)
-	result.EventNames = append([]observability.EventName(nil), source.EventNames...)
+	result.Actions = append([]taxonomy.ProducerKey(nil), source.Actions...)
+	result.EventNames = append([]taxonomy.EventName(nil), source.EventNames...)
 	return result
 }
 
@@ -553,22 +553,22 @@ func cloneObservabilityV8Headers(source map[string]ObservabilityV8HeaderValue) m
 	return result
 }
 
-func cloneObservabilityV8SignalOverrides(source map[observability.Signal]ObservabilityV8SignalOverrideSource) map[observability.Signal]ObservabilityV8SignalOverrideSource {
+func cloneObservabilityV8SignalOverrides(source map[taxonomy.Signal]ObservabilityV8SignalOverrideSource) map[taxonomy.Signal]ObservabilityV8SignalOverrideSource {
 	if source == nil {
 		return nil
 	}
-	result := make(map[observability.Signal]ObservabilityV8SignalOverrideSource, len(source))
+	result := make(map[taxonomy.Signal]ObservabilityV8SignalOverrideSource, len(source))
 	for key, value := range source {
 		result[key] = value
 	}
 	return result
 }
 
-func cloneObservabilityV8SourceTypeOverrides(source map[observability.ProducerKey]string) map[observability.ProducerKey]string {
+func cloneObservabilityV8SourceTypeOverrides(source map[taxonomy.ProducerKey]string) map[taxonomy.ProducerKey]string {
 	if source == nil {
 		return nil
 	}
-	result := make(map[observability.ProducerKey]string, len(source))
+	result := make(map[taxonomy.ProducerKey]string, len(source))
 	for key, value := range source {
 		result[key] = value
 	}
@@ -586,11 +586,11 @@ func cloneObservabilityV8FieldModes(source map[ObservabilityV8FieldClass]Observa
 	return result
 }
 
-func cloneBucketProfileMap(source map[observability.Bucket]string) map[observability.Bucket]string {
+func cloneBucketProfileMap(source map[taxonomy.Bucket]string) map[taxonomy.Bucket]string {
 	if source == nil {
 		return nil
 	}
-	result := make(map[observability.Bucket]string, len(source))
+	result := make(map[taxonomy.Bucket]string, len(source))
 	for key, value := range source {
 		result[key] = value
 	}

@@ -66,6 +66,15 @@ var slimHookForbidden = []string{
 	"github.com/defenseclaw/defenseclaw/internal/policy/regodata",
 	"github.com/open-policy-agent/opa/",
 	"modernc.org/",
+	// The observability pipeline, its generated registries, the redaction
+	// runtime and OpenTelemetry: internal/config builds its v8 observability
+	// types on internal/observability/taxonomy, and the compile reads the
+	// registries that internal/observability registers where the full config
+	// is linked (rel-1-0-10:GAP-1829). The hook never compiles a v8
+	// observability block (TestHookBinaryNeverCompilesAV8ObservabilityBlock).
+	"github.com/defenseclaw/defenseclaw/internal/observability",
+	"github.com/defenseclaw/defenseclaw/internal/observability/",
+	"go.opentelemetry.io/",
 }
 
 // slimHookAllowed are the packages under a forbidden prefix the hook needs:
@@ -80,19 +89,20 @@ var slimHookAllowed = []string{
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded",
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semantic",
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/semanticpb",
+	// The observability vocabulary of the v8 config types (GAP-1829).
+	"github.com/defenseclaw/defenseclaw/internal/observability/taxonomy",
 }
 
 // slimHookKnownHeavy are the heavy packages the hook links in 1.0.10 (the
 // probe-A class of DESIGN 16.2): the outage mode, the asset facts and the
 // foreign-hook guard read config.yaml and the machine policy through
-// internal/config (the observability schema, the OPA AST, SQLite), and that
+// internal/config (the OPA AST and SQLite until 1.0.11), and that
 // load runs the checks the gateway runs, the rule loader verdict on a custom
 // pack among them (internal/guardrail and its CEL compiler, GAP-0603). A
 // change that drops one shrinks the hook: remove it from this list, and keep
 // TestOutageModeGoldenMatchesTheFullCLIHook passing.
 var slimHookKnownHeavy = []string{
 	"github.com/defenseclaw/defenseclaw/internal/config",
-	"github.com/defenseclaw/defenseclaw/internal/observability",
 	"github.com/defenseclaw/defenseclaw/internal/guardrail",
 	"github.com/google/cel-go/cel",
 }
@@ -218,10 +228,11 @@ func TestOpenClawPluginConfigCheckLinkedWhereSetupRuns(t *testing.T) {
 func TestEveryConfigProgramLinksTheFullConfig(t *testing.T) {
 	gotool := goToolOrSkip(t)
 	const (
-		module = "github.com/defenseclaw/defenseclaw"
-		cfg    = module + "/internal/config"
-		check  = module + "/internal/config/fullconfig"
-		hook   = module + "/cmd/defenseclaw-hook"
+		module     = "github.com/defenseclaw/defenseclaw"
+		cfg        = module + "/internal/config"
+		check      = module + "/internal/config/fullconfig"
+		registries = module + "/internal/observability"
+		hook       = module + "/cmd/defenseclaw-hook"
 	)
 	files := moduleGoFiles(t)
 	for _, goos := range []string{"linux", "darwin", "windows"} {
@@ -242,6 +253,11 @@ func TestEveryConfigProgramLinksTheFullConfig(t *testing.T) {
 			}
 			if !deps[check] {
 				t.Errorf("%s: %s links internal/config but not %s", goos, main.importPath, check)
+			}
+			// The v8 observability compile refuses every source without the
+			// registries internal/observability registers (GAP-1829).
+			if !deps[registries] {
+				t.Errorf("%s: %s links internal/config but not %s", goos, main.importPath, registries)
 			}
 		}
 		// 13 programs linked internal/config on each OS at the split.
@@ -290,11 +306,14 @@ func TestEveryIDEInventoryProgramLinksTheSQLiteDriver(t *testing.T) {
 // config migration's SQLite driver and Rego parser (internal/config/fullconfig):
 // 40.8 MiB (42,789,888 bytes) on Windows and 36.7 MiB on Linux with the
 // OpenShell SDK at github.com/ai-openshell/sdk-go v0.1.9 (rel-1-0-10:GAP-1773),
-// against 144-151 MB for the full-CLI main. The CEL compiler of the rule loader stays:
+// against 144-151 MB for the full-CLI main. The budget is 40 MiB since the hook
+// stopped linking the observability pipeline, its generated registries, the
+// redaction runtime and OpenTelemetry (rel-1-0-10:GAP-1829): 39,928,832 bytes on
+// Windows and 35,459,234 on Linux, 3.1 MiB less on each. The CEL compiler of the rule loader stays:
 // the hook links it so that a pinned custom pack sets the outage mode exactly
 // as the gateway reads it (rel-1-0-10:GAP-0603). A change that needs more
 // than the room left here adds a heavy library to every agent tool call.
-const slimHookMaxBytes = 43 << 20
+const slimHookMaxBytes = 40 << 20
 
 func TestSlimHookSizeBudget(t *testing.T) {
 	if testing.Short() {
