@@ -1066,6 +1066,32 @@ func (p *openLoopFlushProbe) String() string {
 // on a box the probe found quiet, which is run again (openLoopAttempts).
 type openLoopOutcome struct {
 	kind, msg string
+	// short is true when the box probe found the box short of CPU or its disk
+	// flush stalled while the attempt ran (classifyOpenLoop).
+	short bool
+}
+
+// withTeardownOverrun folds the GAP-1456 teardown assertion into an attempt's
+// outcome: the ingress still served requests openLoopTeardownDeadline after
+// every client of the run had given up. The overrun is a timing observation,
+// so it is read with the same two probes as every other timing verdict (rel-1-0-10
+// GAP-2235): on a box the probe found short of CPU or of disk flush the
+// attempt is an INCONCLUSIVE skip that carries the numbers, and on a quiet box
+// it is a failure, never a retry (a request that outlives its caller on a box
+// with CPU and disk to spare is the gateway's own). A failure the attempt
+// already has keeps its kind. A teardown that ended inside its deadline
+// (overran empty) leaves the outcome as it was.
+func (o openLoopOutcome) withTeardownOverrun(overran string) openLoopOutcome {
+	if overran == "" {
+		return o
+	}
+	if o.kind == "fail" {
+		return openLoopOutcome{"fail", overran + "; " + o.msg, o.short}
+	}
+	if o.short {
+		return openLoopOutcome{"skip", "GAP-1456 GAP-2235 INCONCLUSIVE, box short of CPU or of disk flush: " + overran + "; " + o.msg, true}
+	}
+	return openLoopOutcome{"fail", "GAP-1456 FAIL, not a skip: " + overran + " on a box the probe found quiet; " + o.msg, false}
 }
 
 // openLoopAttempts is how many times a run that failed on a box the probe found
@@ -1106,15 +1132,15 @@ func classifyOpenLoop(verdict openLoopVerdict, probes openLoopProbes, flush *ope
 	}
 	switch {
 	case verdict.kind == "ok":
-		return openLoopOutcome{"ok", fmt.Sprintf("%s; %s; %s", verdict.detail, probes, flush)}
+		return openLoopOutcome{"ok", fmt.Sprintf("%s; %s; %s", verdict.detail, probes, flush), short}
 	case (verdict.kind == "inconclusive" || verdict.kind == "unanswered" || verdict.kind == "slow") && short:
-		return openLoopOutcome{"skip", fmt.Sprintf("GAP-1456 GAP-1041 INCONCLUSIVE, box short of CPU or of disk flush (%s; %s): %s", probes, flush, verdict.detail)}
+		return openLoopOutcome{"skip", fmt.Sprintf("GAP-1456 GAP-1041 INCONCLUSIVE, box short of CPU or of disk flush (%s; %s): %s", probes, flush, verdict.detail), short}
 	case verdict.kind == "inconclusive":
-		return openLoopOutcome{"retry", fmt.Sprintf("GAP-1456 FAIL, not a skip: the box was not short of CPU or disk flush (%s; %s), so this is the gateway: %s", probes, flush, verdict.detail)}
+		return openLoopOutcome{"retry", fmt.Sprintf("GAP-1456 FAIL, not a skip: the box was not short of CPU or disk flush (%s; %s), so this is the gateway: %s", probes, flush, verdict.detail), short}
 	case verdict.kind == "unanswered" || verdict.kind == "slow":
-		return openLoopOutcome{"retry", fmt.Sprintf("%s (%s; %s)", verdict.detail, probes, flush)}
+		return openLoopOutcome{"retry", fmt.Sprintf("%s (%s; %s)", verdict.detail, probes, flush), short}
 	default:
-		return openLoopOutcome{"fail", fmt.Sprintf("%s (%s; %s)", verdict.detail, probes, flush)}
+		return openLoopOutcome{"fail", fmt.Sprintf("%s (%s; %s)", verdict.detail, probes, flush), short}
 	}
 }
 
@@ -1277,11 +1303,12 @@ func attemptGAP0490OpenLoop(t *testing.T, sandboxes, perSecond int, duration tim
 		if err != nil {
 			probes.take()
 			closed = true
+			overran := ""
 			if !closeOpenLoopServer(srv) {
-				t.Errorf("GAP-1456: the ingress still served requests %v after the session start of sandbox %d went unanswered", openLoopTeardownDeadline, i)
+				overran = fmt.Sprintf("the ingress still served requests %v after the session start of sandbox %d went unanswered", openLoopTeardownDeadline, i)
 			}
 			probes.take()
-			return classifyOpenLoop(openLoopVerdict{"inconclusive", fmt.Sprintf("INCONCLUSIVE: the session start of sandbox %d was not answered inside %v (%v)", i, openLoopWait, err)}, probes, flush, ctx.Err(), nil)
+			return classifyOpenLoop(openLoopVerdict{"inconclusive", fmt.Sprintf("INCONCLUSIVE: the session start of sandbox %d was not answered inside %v (%v)", i, openLoopWait, err)}, probes, flush, ctx.Err(), nil).withTeardownOverrun(overran)
 		}
 	}
 	// The baseline: the real path, one call after the other, right before the
@@ -1304,14 +1331,16 @@ func attemptGAP0490OpenLoop(t *testing.T, sandboxes, perSecond int, duration tim
 	closed = true
 	drained := closeOpenLoopServer(srv)
 	probes.take()
+	overran := ""
 	if !drained {
 		// Every client of the stream gave up inside its answer window; a
 		// request the ingress still serves openLoopTeardownDeadline later is
-		// a request that outlived its caller.
-		t.Errorf("GAP-1456: the ingress still served requests %v after the stream ended (%s)", openLoopTeardownDeadline, probes)
+		// a request that outlived its caller. Whether that is the gateway or
+		// the box is decided with the probes (withTeardownOverrun).
+		overran = fmt.Sprintf("the ingress still served requests %v after the stream ended (%s)", openLoopTeardownDeadline, probes)
 	}
 	verdict := judgeOpenLoop(plan, got, base)
-	return classifyOpenLoop(verdict, probes, flush, ctx.Err(), &openLoopTiming{got, openLoopBudget(plan, base)})
+	return classifyOpenLoop(verdict, probes, flush, ctx.Err(), &openLoopTiming{got, openLoopBudget(plan, base)}).withTeardownOverrun(overran)
 }
 
 // openLoopProcessCPU is the user and system CPU time this process has used.
