@@ -7,11 +7,14 @@ package cli
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"golang.org/x/sys/windows/registry"
 
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 // windowsEnterpriseClaudeRegistryPolicyPath names the Claude Code registry
@@ -44,9 +47,13 @@ var windowsEnterpriseClaudeRegistryPolicyValue = func() (string, error) {
 // the lifecycle changes anything, a standalone install, ensure, upgrade or
 // repair that enrols Claude Code while the Claude Code registry policy holds
 // a value that hides DefenseClaw's drop-in (rel-1-0-6:GAP-0409). A value that
-// sets managedSourcesBehavior: merge, carries only source-control keys, or
-// carries a hooks table that names a DefenseClaw hook or has its hook
-// arguments (checked at enrolment) is admitted (GAP-1731, GAP-1801, GAP-2175).
+// sets managedSourcesBehavior: merge or carries only source-control keys is
+// admitted (GAP-1731). A hooks table that names a DefenseClaw hook or has its
+// hook arguments (GAP-1801, GAP-2175) is decided as the guardian decides it,
+// against the hook the installed bin launches, so a table the guardian would
+// refuse is refused here, before the services are stopped, and every table
+// it admits passes (GAP-2245); before a first install there is no hook and
+// the guardian decides it.
 // A hiding value makes Claude Code read it instead of DefenseClaw's
 // file-based managed drop-in, so the guardian can never publish
 // Claude Code coverage: the lifecycle used to stop after about seven minutes
@@ -74,7 +81,8 @@ func windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(configPath string)
 	if err != nil || value == "" {
 		return nil
 	}
-	verdict := connector.ClaudeCodeOSAdminPolicyPreflight(value, windowsEnterpriseClaudeRegistryPolicyPath)
+	verdict := connector.ClaudeCodeOSAdminPolicyPreflight(value, windowsEnterpriseClaudeRegistryPolicyPath,
+		windowsEnterpriseClaudeRegistryPolicyInstalledHook())
 	if verdict == nil {
 		return nil
 	}
@@ -84,4 +92,22 @@ func windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(configPath string)
 		"or Delete that registry value (or set it empty), and run the same command again; " +
 		"or, if the registry policy must stay, set guardrail.connectors.claudecode.enabled: false in the config you supplied and run the same command again " +
 		"(DefenseClaw then does not guard Claude Code)")
+}
+
+// windowsEnterpriseClaudeRegistryPolicyInstalledHook is the hook image the
+// guardian checks the registry policy with: the launch image of the installed
+// standalone bin under the trusted Program Files
+// (winpath.EnterpriseHookLaunchPath, as the guardian's layout resolves it), or
+// "" when no regular file is there (a first install). The certification-only
+// --install-root is not followed: its install is checked by the guardian.
+func windowsEnterpriseClaudeRegistryPolicyInstalledHook() string {
+	root, err := resolveWindowsEnterpriseSelfUpgradeInstallRoot("", true)
+	if err != nil {
+		return ""
+	}
+	hook := winpath.EnterpriseHookLaunchPath(filepath.Join(root, "bin"))
+	if info, err := os.Lstat(hook); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return hook
 }
