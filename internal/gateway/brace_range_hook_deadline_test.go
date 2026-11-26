@@ -21,7 +21,9 @@ const braceRangeAttempts = 3
 // whose brace range makes several fields is now refused by the readers
 // that want one field (or a few) before it expands. The benign ranges allow
 // well inside the deadline, per-user and managed, both connectors; protected
-// brace forms and the over-bound range still block.
+// brace forms and the over-bound range still block. The test measures the
+// work (CPU time) of the calls, so a stall that costs only wall-clock time
+// (a lock wait, a sleep, blocking I/O on the hook path) is out of its scope.
 func TestBenignBraceRangeAnswersInsideHookDeadline(t *testing.T) {
 	f := newB36ManagedHookFixture(t).strict(t)
 	perCall := time.Second // the hook deadline is about 3 s, the client process takes about 1 s

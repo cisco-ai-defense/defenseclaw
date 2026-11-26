@@ -499,7 +499,7 @@ func testGAP0523ThirteenAccountWatchRepairsDuringSlowPass(t *testing.T, interval
 	var canceledRetryPublished atomic.Bool
 	blocking := make(chan struct{}, 1)
 	checked := make(chan struct{}, 1)
-	repaired := make(chan time.Time, 1)
+	repaired := make(chan struct{}, 1)
 	enterpriseHookWatchReconcileOnce = func(ctx context.Context) (enterpriseHookReconcileRun, error) {
 		phase.Add(1)
 		return runEnterpriseHookReconcileOnce(ctx)
@@ -514,7 +514,7 @@ func testGAP0523ThirteenAccountWatchRepairsDuringSlowPass(t *testing.T, interval
 		}
 		if phase.Load() >= 3 && run.Repairs > 0 {
 			select {
-			case repaired <- time.Now():
+			case repaired <- struct{}{}:
 			default:
 			}
 		}

@@ -340,6 +340,9 @@ type countingResolver struct {
 	calls       int
 	deadline    time.Time
 	hadDeadline bool
+	// mixedDeadlines is set when a later lookup's deadline differs from the
+	// first lookup's: the poll must give every lookup the one naming budget.
+	mixedDeadlines bool
 	// firstCall is when the first lookup of the poll began: the instant the
 	// naming budget had just been derived, whatever the scan before it cost.
 	firstCall time.Time
@@ -355,7 +358,12 @@ func (r *countingResolver) Resolve(
 	}
 	r.calls++
 	if deadline, ok := ctx.Deadline(); ok {
-		r.deadline, r.hadDeadline = deadline, true
+		if r.hadDeadline && !deadline.Equal(r.deadline) {
+			r.mixedDeadlines = true
+		}
+		if !r.hadDeadline {
+			r.deadline, r.hadDeadline = deadline, true
+		}
 	}
 	return "", 0, ""
 }
@@ -454,6 +462,9 @@ func TestPollBoundsTheTimeSpentNamingPeers(t *testing.T) {
 	}
 	if !resolver.hadDeadline {
 		t.Fatal("naming ran with no deadline: one slow peer can hold the poll open forever")
+	}
+	if resolver.mixedDeadlines {
+		t.Fatal("lookups ran under different deadlines: each peer got its own budget instead of one for the poll")
 	}
 	// The budget is read from the moment naming began, not from the start of
 	// the poll: the scan before it (the process and connection listing) takes
