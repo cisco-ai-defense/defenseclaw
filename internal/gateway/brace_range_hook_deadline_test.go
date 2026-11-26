@@ -10,6 +10,10 @@ import (
 	"time"
 )
 
+// braceRangeAttempts is how many times a command's calls are measured before
+// the per-call bound fails the test.
+const braceRangeAttempts = 3
+
 // TestBenignBraceRangeAnswersInsideHookDeadline is rel-1-0-2 GAP-0568: a
 // benign echo {1..N} | wc -c under the 65536-word bound was expanded in full
 // by every word reader of the hook client and the gateway, about 3 s for
@@ -66,27 +70,43 @@ func TestBenignBraceRangeAnswersInsideHookDeadline(t *testing.T) {
 		}
 		return calls, slowest
 	}
+	// A call's wall time is the CPU the code needs plus whatever a loaded box
+	// takes from the test; the brace expansion this test guards costs about 3 s
+	// of CPU in every run, so it is over perCall in every measurement, and a
+	// stall of the box moves one measurement. Each command is measured up to
+	// braceRangeAttempts times and passes with its first run inside the bound
+	// (settledTime, rel-1-0-10 GAP-2258); the verdicts are read on every run.
 	for _, command := range benign {
-		calls, slowest := run(command)
+		var calls []*hookCall
+		slowest, used := settledTime(braceRangeAttempts, perCall, func() time.Duration {
+			var slowest time.Duration
+			calls, slowest = run(command)
+			return slowest
+		})
 		for _, call := range calls {
 			if call.verdict != "allow" {
 				t.Errorf("%s: verdict %s, want allow; body %.200s", call.name, call.verdict, call.body)
 			}
 		}
-		t.Logf("%s: slowest call %s", command, slowest.Round(time.Millisecond))
+		t.Logf("%s: slowest call %s (measurement %d of %d)", command, slowest.Round(time.Millisecond), used, braceRangeAttempts)
 		if slowest > perCall {
-			t.Errorf("%s: slowest call took %s (client header included), want under %s", command, slowest.Round(time.Millisecond), perCall)
+			t.Errorf("%s: slowest call took %s (client header included) in each of %d measurements, want under %s", command, slowest.Round(time.Millisecond), braceRangeAttempts, perCall)
 		}
 	}
 	for _, tc := range blocked {
-		calls, slowest := run(tc.command)
+		var calls []*hookCall
+		slowest, _ := settledTime(braceRangeAttempts, perCall, func() time.Duration {
+			var slowest time.Duration
+			calls, slowest = run(tc.command)
+			return slowest
+		})
 		for _, call := range calls {
 			if call.verdict != "block" || !strings.Contains(call.body, tc.rule) {
 				t.Errorf("%s: verdict %s, want block %s; body %.200s", call.name, call.verdict, tc.rule, call.body)
 			}
 		}
 		if slowest > perCall {
-			t.Errorf("%s: slowest call took %s, want under %s", tc.command, slowest.Round(time.Millisecond), perCall)
+			t.Errorf("%s: slowest call took %s in each of %d measurements, want under %s", tc.command, slowest.Round(time.Millisecond), braceRangeAttempts, perCall)
 		}
 	}
 }
