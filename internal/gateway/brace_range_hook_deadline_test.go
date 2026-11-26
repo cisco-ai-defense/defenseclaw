@@ -24,7 +24,17 @@ const braceRangeAttempts = 3
 // brace forms and the over-bound range still block.
 func TestBenignBraceRangeAnswersInsideHookDeadline(t *testing.T) {
 	f := newB36ManagedHookFixture(t).strict(t)
-	const perCall = time.Second // the hook deadline is about 3 s, the client process takes about 1 s
+	perCall := time.Second // the hook deadline is about 3 s, the client process takes about 1 s
+	if hookAnswerRaceBuild {
+		// The race detector makes these calls about 3x more expensive: the
+		// four expensive commands took 0.28 to 0.34 s of work in a plain build
+		// and 0.89 to 1.15 s under -race (dc-build-1, load average 96), which
+		// left the 1 s bound inside the measurements (rel-1-0-10 GAP-2258).
+		// The expansion this test guards costs about 3 s of CPU in a plain
+		// build and far more under -race, so a race build is held to the hook
+		// deadline and a regression still fails in both builds.
+		perCall = 3 * time.Second
+	}
 	benign := []string{
 		"echo {1..40000} | wc -c",
 		"echo {1..60000} | wc -c",
@@ -49,9 +59,9 @@ func TestBenignBraceRangeAnswersInsideHookDeadline(t *testing.T) {
 	}
 	run := func(command string) (calls []*hookCall, slowest time.Duration) {
 		payload := f.payload(t, command)
-		start := time.Now()
+		clientWork := startWorkClock()
 		header := f.clientHeader(t, payload)
-		client := time.Since(start)
+		client := clientWork()
 		for _, call := range everyMode(command, payload, header) {
 			mode := os.FileMode(0o700)
 			if call.managed {
@@ -60,9 +70,9 @@ func TestBenignBraceRangeAnswersInsideHookDeadline(t *testing.T) {
 			if err := os.Chmod(f.homes, mode); err != nil {
 				t.Fatal(err)
 			}
-			start := time.Now()
+			serveWork := startWorkClock()
 			call.verdict, call.body = f.serve(call)
-			slowest = max(slowest, client+time.Since(start))
+			slowest = max(slowest, client+serveWork())
 			calls = append(calls, call)
 		}
 		if err := os.Chmod(f.homes, 0o700); err != nil {
@@ -71,11 +81,14 @@ func TestBenignBraceRangeAnswersInsideHookDeadline(t *testing.T) {
 		return calls, slowest
 	}
 	// A call's wall time is the CPU the code needs plus whatever a loaded box
-	// takes from the test; the brace expansion this test guards costs about 3 s
-	// of CPU in every run, so it is over perCall in every measurement, and a
-	// stall of the box moves one measurement. Each command is measured up to
-	// braceRangeAttempts times and passes with its first run inside the bound
-	// (settledTime, rel-1-0-10 GAP-2258); the verdicts are read on every run.
+	// takes from the test, and the second part moved the calls of this test
+	// past the bound now and then (load average 30 to 36, rel-1-0-10
+	// GAP-2258). The test therefore times the work (startWorkClock: the CPU
+	// time of the process, the wall clock on Windows). The brace expansion it
+	// guards costs about 3 s of CPU in every run, so it is over perCall in
+	// every measurement, while a stall of the box moves one: each command is
+	// measured up to braceRangeAttempts times and passes with its first run
+	// inside the bound (settledTime); the verdicts are read on every run.
 	for _, command := range benign {
 		var calls []*hookCall
 		slowest, used := settledTime(braceRangeAttempts, perCall, func() time.Duration {
@@ -88,7 +101,7 @@ func TestBenignBraceRangeAnswersInsideHookDeadline(t *testing.T) {
 				t.Errorf("%s: verdict %s, want allow; body %.200s", call.name, call.verdict, call.body)
 			}
 		}
-		t.Logf("%s: slowest call %s (measurement %d of %d)", command, slowest.Round(time.Millisecond), used, braceRangeAttempts)
+		t.Logf("%s: slowest call %s of work (measurement %d of %d)", command, slowest.Round(time.Millisecond), used, braceRangeAttempts)
 		if slowest > perCall {
 			t.Errorf("%s: slowest call took %s (client header included) in each of %d measurements, want under %s", command, slowest.Round(time.Millisecond), braceRangeAttempts, perCall)
 		}
