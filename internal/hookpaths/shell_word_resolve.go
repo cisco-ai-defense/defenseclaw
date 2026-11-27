@@ -495,6 +495,28 @@ func resolverExtGlobWide(word *syntax.Word, values actionValues, cwd string) (st
 	return resolverPattern(wide, resolverConfig(values, cwd), values["HOME"])
 }
 
+// actionSupersetNamesKeyByName reports an extglob word whose wider reading
+// (resolverExtGlobWide: each group read as *, with dotglob on, as
+// resolverSuperset reads it) names home's SSH folder or an authorized keys
+// file by name. It reads no folder: the by-name reading of a word the
+// wider walk cannot see (rel-1-0-10:GAP-2270).
+func actionSupersetNamesKeyByName(word *syntax.Word, values actionValues, cwd, home string) bool {
+	if word == nil || home == "" || !resolverWordHasExtGlob(word) {
+		return false
+	}
+	wide, ok := resolverExtGlobWide(word, values, cwd)
+	if !ok {
+		return false
+	}
+	placed := actionGlobPatternPlaced(OperandPath(wide, cwd))
+	for _, target := range append([]string{filepath.Join(home, ".ssh")}, ProtectedAuthorizedKeysPaths(home)...) {
+		if actionGlobPathMatch(placed, target) {
+			return true
+		}
+	}
+	return false
+}
+
 // resolverWidePattern is pattern with every extglob group (?(..), *(..),
 // +(..), @(..), !(..)) read as *. ok is false for a group that is not
 // closed or that holds a slash.

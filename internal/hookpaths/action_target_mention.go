@@ -406,6 +406,14 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 					}
 					return false
 				}
+				// By name alone (the sandbox guest's reading, which opens no
+				// folder) the wider walk sees nothing: its pattern is matched
+				// against the SSH folder and key names instead, so rm -rf
+				// *(D) in the home is protected there as on the laptop
+				// (rel-1-0-10:GAP-2270).
+				if fixturefs.Unreadable() && actionSupersetNamesKeyByName(word, values, effectiveCWD, home) {
+					return true
+				}
 			} else if known && (!strings.ContainsAny(value, "*?[]") || activeGlob) {
 				return false
 			}
