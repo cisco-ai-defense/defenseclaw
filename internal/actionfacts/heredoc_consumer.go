@@ -580,6 +580,19 @@ func hereDocParse(words []string, static []bool, from int, builtin string) (oper
 	return operands, options, groups, unknown
 }
 
+// hereDocUnreadBuiltins are the bash and zsh builtins that may write a
+// variable, the function or alias table or the command lookup, or run stored
+// code, and that readCall does not read option by option: the zsh
+// declarations integer, float and private, vared and getln (read a value
+// into a name), zparseopts (fills named arrays), autoload and functions
+// (define functions), zmodload (loads builtins over commands) and fc (runs
+// history). Each makes a later consumer the unknown tier, never data
+// (rel-1-0-10:GAP-1019, the GAP-0978 follow-up).
+var hereDocUnreadBuiltins = map[string]bool{
+	"integer": true, "float": true, "private": true, "vared": true, "getln": true,
+	"zparseopts": true, "autoload": true, "functions": true, "zmodload": true, "fc": true,
+}
+
 // readCall adds what a call changes: a variable that controls command
 // lookup (printf -v, read, mapfile, getopts, unset, let, wait -p, a
 // declaration), the function, alias, hash and enable tables, the code of
@@ -605,8 +618,9 @@ func (b *hereDocBindings) readCall(call *syntax.CallExpr, depth int) {
 	if at >= len(words) {
 		return
 	}
-	if !static[at] {
-		// $CMD NAME=...: the word may be alias, eval or source.
+	if !static[at] || hereDocUnreadBuiltins[words[at]] {
+		// $CMD NAME=...: the word may be alias, eval or source. A builtin
+		// of hereDocUnreadBuiltins may write any name or table.
 		b.unresolved = true
 		return
 	}
@@ -747,6 +761,21 @@ func (b *hereDocBindings) readCall(call *syntax.CallExpr, depth int) {
 		}
 	case ".", "source":
 		b.unresolved = true
+	case "print", "set":
+		// zsh print -v NAME writes NAME, and set -A NAME (or +A) writes the
+		// array NAME: an option group before the first operand with that
+		// letter is unresolved (rel-1-0-10:GAP-1019). Plain print and set
+		// write no name.
+		letter := map[string]byte{"print": 'v', "set": 'A'}[words[at]]
+		for index := at + 1; index < len(words) && static[index] && words[index] != "--"; index++ {
+			word := words[index]
+			if len(word) < 2 || word[0] != '-' && (word[0] != '+' || words[at] != "set") {
+				break
+			}
+			if strings.IndexByte(word[1:], letter) >= 0 {
+				b.unresolved = true
+			}
+		}
 	case "eval", "trap":
 		code := words[at+1:]
 		if words[at] == "trap" {
