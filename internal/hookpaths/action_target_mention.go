@@ -2291,6 +2291,10 @@ func (g *actionGlobs) targetMemo() *TargetMemo {
 var (
 	actionDotglobSettings  = []string{"dotglob", "globdots", "globignore", "bashenv"}
 	actionDotglobQualifier = lazyregexp.New(`[*?\]]\([^()]*D[^()]*\)`)
+	// actionDotglobFold takes out of lowercased text the underscores of a
+	// setting name and the quotes and backslashes the shell takes out of a
+	// word (CommandMayDotglob).
+	actionDotglobFold = strings.NewReplacer("_", "", "'", "", `"`, "", `\`, "")
 )
 
 // actionDotglobSettingIn reports a dotglob setting in text that is lowercased
@@ -2312,8 +2316,15 @@ func actionDotglobSettingIn(folded string) bool {
 // expression is an automaton run over every byte, which costs a large
 // heredoc body hundreds of milliseconds, and it can match only where a glob
 // character is followed by an opening parenthesis.
+//
+// The setting names are read with quotes and backslashes taken out: the
+// shell joins dot""glob, "dot"'glob' and dot\glob into the word dotglob, so
+// shopt -s with such a word turns the option on as the plain word does. The
+// laptop's reading of the home delete after it blocked, and the sandbox
+// guest, which reads by name with only this check, allowed it
+// (rel-1-0-10:GAP-2269). Taking characters out only turns the reading on.
 func CommandMayDotglob(command string) bool {
-	if actionDotglobSettingIn(strings.ReplaceAll(textlower.Lower(command), "_", "")) {
+	if actionDotglobSettingIn(actionDotglobFold.Replace(textlower.Lower(command))) {
 		return true
 	}
 	if !strings.Contains(command, "*(") && !strings.Contains(command, "?(") && !strings.Contains(command, "](") {
