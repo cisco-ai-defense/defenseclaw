@@ -1670,7 +1670,7 @@ var (
 // long, how nicely or how detached the program they run runs (nice, time,
 // timeout, nohup): not who runs it, where, or with which environment.
 var posixContextNeutralWrappers = map[string]struct{}{
-	"nice": {}, "time": {}, "timeout": {}, "nohup": {}, "coproc": {},
+	"nice": {}, "time": {}, "timeout": {}, "nohup": {},
 }
 
 // staticPOSIXWrapperDepthCost is the wrapper depth the static wrapper at
@@ -1713,7 +1713,6 @@ func staticPOSIXWrapperDepthCost(argv []string) int {
 var staticPOSIXWrapperPrograms = map[string]struct{}{
 	"env": {}, "sudo": {}, "command": {}, "builtin": {}, "exec": {},
 	"nsenter": {}, "chroot": {}, "nice": {}, "time": {}, "timeout": {}, "nohup": {},
-	"coproc": {},
 }
 
 // posixStaticWrapperKey is the switch key of a program in
@@ -1886,17 +1885,6 @@ func staticPOSIXWrapperArgv(argv []string, program string) ([]string, bool, bool
 			return cloneSlice(argv[i+1:]), true, false
 		}
 		return nil, false, false
-
-	case "coproc":
-		// coproc runs the simple command after it in the background with
-		// a pipe to the shell, as nohup ... & runs it: its first word is
-		// the program (a NAME is taken only before a compound command,
-		// which the POSIX reading parses as no call). A compound body
-		// ({ or a subshell) is not unwrapped (rel-1-0-10:GAP-1508).
-		if first := argv[1]; first == "{" || strings.HasPrefix(first, "(") {
-			return nil, false, true
-		}
-		return cloneSlice(argv[1:]), true, false
 
 	case "nohup":
 		// nohup takes no options but --help, --version and the -- end
