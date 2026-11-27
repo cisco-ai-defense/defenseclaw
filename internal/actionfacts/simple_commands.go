@@ -2786,11 +2786,25 @@ func simpleZshHistoryCall(call *syntax.CallExpr, vars map[string]string, interpr
 
 // A quoted -c or trap action can contain physical lines. Other shell words
 // still require one line so they cannot silently become a different command.
+//
+// A *, ? or [ inside double quotes is a literal character of the code: the
+// outer shell does not expand it, and the shell that runs the code reads it
+// as the single-quoted body's does. So eval "cd ~; shopt -s dotglob; rm -rf
+// *" and sh -c "..." with such a body are walked statement by statement like
+// their single-quoted twins (rel-1-0-10:GAP-2268); an unquoted one is still
+// expanded by the outer shell first, and the word stays not static.
 func simpleStaticScriptWord(word *syntax.Word, vars map[string]string) (string, bool) {
-	return simpleStaticWordWithNewline(word, vars, true, false)
+	return simpleStaticWordAs(word, vars, true, false, true)
 }
 
 func simpleStaticWordWithNewline(word *syntax.Word, vars map[string]string, allowNewline, allowPWDSuffix bool) (string, bool) {
+	return simpleStaticWordAs(word, vars, allowNewline, allowPWDSuffix, false)
+}
+
+// simpleStaticWordAs is simpleStaticWordWithNewline; quotedPattern takes a
+// pattern character inside double quotes as the literal it is
+// (simpleStaticScriptWord).
+func simpleStaticWordAs(word *syntax.Word, vars map[string]string, allowNewline, allowPWDSuffix, quotedPattern bool) (string, bool) {
 	if word == nil {
 		return "", false
 	}
@@ -2802,10 +2816,22 @@ func simpleStaticWordWithNewline(word *syntax.Word, vars map[string]string, allo
 		}
 	}
 	safe := true
+	var quotedLits map[*syntax.Lit]bool
 	syntax.Walk(word, func(node syntax.Node) bool {
 		switch part := node.(type) {
+		case *syntax.DblQuoted:
+			if quotedPattern {
+				for _, inner := range part.Parts {
+					if lit, ok := inner.(*syntax.Lit); ok {
+						if quotedLits == nil {
+							quotedLits = map[*syntax.Lit]bool{}
+						}
+						quotedLits[lit] = true
+					}
+				}
+			}
 		case *syntax.Lit:
-			if strings.ContainsAny(part.Value, "*?[") {
+			if !quotedLits[part] && strings.ContainsAny(part.Value, "*?[") {
 				safe = false
 			}
 		case *syntax.ParamExp:
