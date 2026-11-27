@@ -389,6 +389,10 @@ func runTimeShellTwin(command string, depth int, zeroIsShell bool, reader *shell
 		program := wrapperProgramName(projectPOSIXWord(call.Args[at]).Value)
 		if program == "eval" {
 			body, _, nested, static := simpleNestedScript(&syntax.CallExpr{Args: call.Args[at:]}, nil, nil, nil)
+			if !static {
+				body, static = evalParameterBody(call.Args[at+1:])
+				nested = static
+			}
 			if nested && static && depth < maxNestedShellStrings {
 				if twin, changed := runTimeShellTwin(body, depth+1, zeroIsShell, reader); changed {
 					start, end := int(call.Args[at].Pos().Offset()), int(call.End().Offset())
@@ -585,6 +589,45 @@ func runTimeShellTwin(command string, depth int, zeroIsShell bool, reader *shell
 // wrappers (env, command, exec, nohup, nice, timeout, sudo, setsid, ...;
 // wrapperChildIndex): a shell named at run time (RunTimeShellWord, whose
 // static name is returned) or a static POSIX shell (an empty name).
+// evalParameterBody is the code eval runs for one double-quoted word made of
+// literal text and plain parameter expansions ($NAME, ${NAME}), each written
+// back into the code as ${NAME}: the outer shell expands it there and eval
+// reads the value in that place, so eval "$SHELL -c '...'" runs the shell
+// $SHELL names on the -c text, as eval '$SHELL -c ...' does, which the
+// reading below follows (rel-1-0-10:GAP-1538). It is a reading beside the
+// original, not the exact text: a value with blanks or operators is read
+// as one word. Any other word (a command substitution, a parameter
+// operator, more than one word) is not read: ok is false.
+func evalParameterBody(args []*syntax.Word) (string, bool) {
+	if len(args) != 1 || len(args[0].Parts) != 1 {
+		return "", false
+	}
+	quoted, ok := args[0].Parts[0].(*syntax.DblQuoted)
+	if !ok || quoted.Dollar {
+		return "", false
+	}
+	var body strings.Builder
+	parameter := false
+	for _, part := range quoted.Parts {
+		switch part := part.(type) {
+		case *syntax.Lit:
+			body.WriteString(unquotePOSIXLiteral(part.Value, true))
+		case *syntax.ParamExp:
+			if part.Param == nil || !simpleVariableName(part.Param.Value) || part.Excl || part.Length ||
+				part.Width || part.IsSet || part.Index != nil || part.Slice != nil || part.Repl != nil ||
+				part.Names != 0 || part.Exp != nil || part.Flags != nil || part.NestedParam != nil ||
+				len(part.Modifiers) != 0 {
+				return "", false
+			}
+			body.WriteString("${" + part.Param.Value + "}")
+			parameter = true
+		default:
+			return "", false
+		}
+	}
+	return body.String(), parameter
+}
+
 func shellCallProgram(reader *shellWordReader, args []*syntax.Word, zeroIsShell bool, lastShell string) (int, string, bool) {
 	// A wrapper reads the shell named at run time as the shell it names,
 	// so its options end where they end before the literal shell.
