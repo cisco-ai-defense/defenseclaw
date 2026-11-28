@@ -508,7 +508,7 @@ func actionSupersetNamesKeyByName(word *syntax.Word, values actionValues, cwd, h
 	if !ok {
 		return false
 	}
-	placed := actionGlobPatternPlaced(OperandPath(wide, cwd))
+	placed := actionGlobPatternPlaced(OperandPath(wide, cwd), home)
 	for _, target := range append([]string{filepath.Join(home, ".ssh")}, ProtectedAuthorizedKeysPaths(home)...) {
 		if actionGlobPathMatch(placed, target) {
 			return true
