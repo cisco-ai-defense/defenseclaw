@@ -6438,7 +6438,9 @@ func appendJSONStrings(texts []string, raw json.RawMessage) []string {
 // DefenseClaw's own state (the observe-mode self-protection block,
 // provenActiveStateMutation) over any other. A weaker finding the original
 // spelling raised (a ~<login> path the gateway cannot place, GAP-2378) must
-// not hide the twin's proof.
+// not hide the twin's proof, nor the same proof of a write or delete of the
+// DefenseClaw state or an agent hook file at a higher severity
+// (twinStateMutationAtHigherSeverity, rel-1-0-10:GAP-2314).
 func withTwinProvenBlocks(findings, twin []RuleFinding) []RuleFinding {
 	strength := func(finding RuleFinding) int {
 		switch {
@@ -6468,9 +6470,30 @@ func withTwinProvenBlocks(findings, twin []RuleFinding) []RuleFinding {
 			findings = append(findings, proven)
 		case strength(proven) > strength(findings[index]):
 			findings[index] = withFloorRaiseOnlyOf(proven, findings[index])
+		case strength(proven) == strength(findings[index]) && twinStateMutationAtHigherSeverity(proven, findings[index]):
+			findings[index] = withFloorRaiseOnlyOf(proven, findings[index])
 		}
 	}
 	return findings
+}
+
+// twinStateMutationAtHigherSeverity reports proven, a twin's proof of a write
+// or delete of the DefenseClaw state or an agent hook file
+// (wrappedStateMutationRule), as the same rule and profile as existing at a
+// higher severity. Behind a prefix wrapper with options or a chain of
+// wrappers, a link made into the state in the folder an env -C wrapper names
+// is read statement by statement (the GAP-1274 folder of the child): the
+// statement's own plain twin proves the state write at HIGH and takes the
+// slot first, while the call's plain twin, the one reading rel/1.0.11 had,
+// proves it at CRITICAL, the cell of the call in rel (rel-1-0-10:GAP-2314).
+// The rule set and the action stay as they were. Only the state-mutation
+// rules: a strict credential content read stays the alert rel gives it
+// (P49-FIX2 R1). Only the same profile's: in a meet each member keeps its own
+// finding of a rule (TestMeetConflictingReadKeepsEachMembersVerdictAndAudit).
+func twinStateMutationAtHigherSeverity(proven, existing RuleFinding) bool {
+	return proven.RuleID == existing.RuleID && wrappedStateMutationRule(proven.RuleID) &&
+		proven.profile == existing.profile &&
+		severityRank[strings.ToUpper(proven.Severity)] > severityRank[strings.ToUpper(existing.Severity)]
 }
 
 // loginGuessProvedFinding reports a finding a LoginGuess reading of a simple
