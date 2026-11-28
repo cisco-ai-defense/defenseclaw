@@ -6,7 +6,6 @@ package gateway
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"testing"
 )
@@ -19,9 +18,6 @@ import (
 // rel reads a shell profile after `cd proj;`: not allowed. A move into the
 // home before `|| exit` is judged as its && form.
 func TestGAP0699MoveOrExitIsCertainOnTheHook(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX home rows: a relative operand of a home file is not placed from a Windows cwd, at rel 8a1e883539 as here (P49-FIX2 native probe)")
-	}
 	installCorrelationHMACForTest(t)
 	home := filepath.Join(t.TempDir(), "home", "alice")
 	project := filepath.Join(home, "proj")
@@ -31,6 +27,9 @@ func TestGAP0699MoveOrExitIsCertainOnTheHook(t *testing.T) {
 		}
 	}
 	t.Setenv("HOME", home)
+	// The gateway takes the account home from os.UserHomeDir, which reads
+	// USERPROFILE on a Windows host.
+	t.Setenv("USERPROFILE", home)
 	writes := []string{"echo registry=x > .npmrc", "cp /tmp/x .aws/credentials"}
 	for _, pack := range []string{"default", "strict"} {
 		handler := hostClaudeHookHandlerForTest(t, pack)
