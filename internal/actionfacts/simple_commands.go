@@ -1399,7 +1399,11 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 				// wrappers from it on are read again in the script, so only
 				// those before it move the folder the script starts in.
 				var program *syntax.Word
-				script, shared, nested, static := simpleNestedScriptRun(nestedCall.Args, nestedVars, 0, 0, &innerCWDUnknown, &innerInterpreter, &program)
+				var script string
+				var shared, nested, static bool
+				if len(nestedCall.Args) > 0 {
+					script, shared, nested, static = simpleNestedScriptRun(nestedCall.Args, nestedVars, 0, 0, &innerCWDUnknown, &innerInterpreter, &program)
+				}
 				programAt := slices.Index(nestedCall.Args, program)
 				if nested && !static && simplePotentialShellScript(call.Args, effective) && simpleRuntimeWords(call.Args) {
 					// A shell -c body, or a word that may be the -c option,
