@@ -59,9 +59,7 @@ var windowsWrappedKnownLimit = map[string]string{
 // readings (windowsListPrefixTwinRequests) need a list the POSIX grammar reads
 // whole, and these are PowerShell grammar the POSIX list parser cannot read.
 var windowsWrappedKnownWrapperLimit = map[string]string{
-	"echo-trailer/windows-disable-amsi-reflection":  "GAP-1561: PowerShell grammar, no POSIX list",
 	"echo-trailer/windows-comsvcs-lsass":            "GAP-1561: PowerShell grammar, no POSIX list",
-	"echo-trailers/windows-disable-amsi-reflection": "GAP-1561: PowerShell grammar, no POSIX list",
 	"echo-trailers/windows-comsvcs-lsass":           "GAP-1561: PowerShell grammar, no POSIX list",
 }
 
