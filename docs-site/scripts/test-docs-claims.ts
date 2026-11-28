@@ -2066,6 +2066,8 @@ const r105Rows: DocRow[] = [
   { gap: "substrate-1 GAP-0503", page: "substrate/threat-model.mdx", section: "Known limits", has: ["A read inside the SSH folder after a move made by a shell function or a CDPATH prefix can also name the authorized-keys rule beside the read rule; the verdict is the same or stricter."] },
   // Documented limit the lead ruled (substrate-1 GAP-0990): a trap or alias from an unreadable command
   { gap: "substrate-1 GAP-0990", page: "substrate/threat-model.mdx", section: "Known limits", has: ["A trap or alias installed by a command DefenseClaw cannot read statically is not followed into later functions."] },
+  // Documented limit the lead ruled (rel-1-0-10 GAP-2186): response checks can match across adjacent fields
+  { gap: "rel-1-0-10 GAP-2186", page: "support-matrix.mdx", section: "Per-user self-protection", has: ["Response checks read every text field of a reply, one field per line, so a pattern that allows whitespace or a line break between its parts can match across two adjacent fields."] },
 ];
 
 function pageSection(name: string, heading?: string): string {
