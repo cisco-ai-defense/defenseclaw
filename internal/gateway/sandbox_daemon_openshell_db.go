@@ -114,8 +114,8 @@ func (o *accountOpenShell) SetupConflict(ctx context.Context, s sandboxrelay.Dae
 // database a newer one migrated left the account's gateway unable to
 // start, with nothing said (rel-1-0-10:GAP-2070). It errs toward refusing:
 // a release GatewayDBMigrations does not know counts at the level of the
-// oldest known release at or above it (older than every known one: the
-// oldest one's), and a binary whose release cannot be read, over a
+// newest known release below it (older than every known one: none,
+// GAP-2143), and a binary whose release cannot be read, over a
 // database that is there, is a conflict too. No database, or one that
 // cannot be read (the gateway itself then says what is wrong), is none.
 func (o *accountOpenShell) prerequisiteConflict(ctx context.Context, s sandboxrelay.DaemonSettings) (reason, recovery string) {
@@ -149,25 +149,37 @@ func (o *accountOpenShell) prerequisiteConflict(ctx context.Context, s sandboxre
 
 // migrationCeiling is the newest gateway database migration OpenShell
 // release v can know: its own GatewayDBMigrations level, else the level of
-// the oldest known release above it (a release older than every known one
-// gets the oldest one's). known is false for a release newer than every
-// known one, or one that does not parse: nothing bounds it.
+// the newest known release below it (a lower bound, so an unknown release
+// errs toward refusing), and 0 for a release older than every known one: it
+// knows none of their migrations. Before GAP-2143 it took the oldest known
+// release above v, an upper bound, so 0.1.3 over a database 0.1.6 migrated
+// was shown safe. known is false for a release newer than every known one,
+// or one that does not parse: nothing bounds it.
 func migrationCeiling(v string) (ceiling int, known bool) {
 	pv, err := openshell.ParseVersion(v)
 	if err != nil {
 		return 0, false
 	}
-	best, found := openshell.Version{}, false
-	for release := range openshell.GatewayDBMigrations {
+	best, found, bounded := openshell.Version{}, false, false
+	for release, level := range openshell.GatewayDBMigrations {
 		r, err := openshell.ParseVersion(release)
-		if err != nil || r.Compare(pv) < 0 {
+		if err != nil {
 			continue
 		}
-		if !found || r.Compare(best) < 0 {
-			best, found, ceiling = r, true, openshell.GatewayDBMigrations[release]
+		if r.Compare(pv) >= 0 {
+			bounded = true
+		}
+		if r.Compare(pv) > 0 {
+			continue
+		}
+		if !found || r.Compare(best) > 0 {
+			best, found, ceiling = r, true, level
 		}
 	}
-	return ceiling, found
+	if !bounded {
+		return 0, false
+	}
+	return ceiling, true
 }
 
 // gatewayVersionPattern finds the release in `openshell-gateway --version`.
