@@ -310,6 +310,7 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 		// excused as a reader (rel-1-0-10:GAP-0643, GAP-0860). A program of
 		// unknown role keeps its own excuse (GAP-0013, GAP-0708).
 		// Asked only when a statement would be excused, once per walk.
+		pwdHeads := !stateOnly && strings.Contains(command, "pwd") && actionPWDBuiltinKept(file, home)
 		callKeepsRead, callKeepsValue := false, false
 		callKeeps := func() bool {
 			if !callKeepsRead {
@@ -524,6 +525,13 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 					// copy of the content into a resolved file.
 					readOnly = actionKnownReadOnlyShellMode(&syntax.File{Stmts: []*syntax.Stmt{stmt}}, home, 0, true) ||
 						actionReaderToSink(stmt, home, memo.unknownRolesExcused())
+				}
+				if !readOnly && pwdHeads {
+					// $(pwd), `pwd` and "$(pwd)" print the folder the command
+					// runs in, the one $PWD names: a reader with such a head
+					// reads as its $PWD spelling does (rel-1-0-10:GAP-1608,
+					// ruling option a).
+					readOnly = actionKnownReadOnlyShellWalk(&syntax.File{Stmts: []*syntax.Stmt{stmt}}, home, 0, memo.nonWritesExcused(), true)
 				}
 				// The excuse of ActionMentionsNoWriteRole reads a call as a reader
 				// only when the program it runs
@@ -3768,6 +3776,13 @@ func actionKnownReadOnlyShellDepth(file *syntax.File, home string, depth int) bo
 // stricter reading (TestR104StructuralProtectedNamedPOSIX pins sh -c cat
 // KEYS as a protected-target); ActionMentionsNoWriteRole asks the wider one.
 func actionKnownReadOnlyShellMode(file *syntax.File, home string, depth int, bodies bool) bool {
+	return actionKnownReadOnlyShellWalk(file, home, depth, bodies, false)
+}
+
+// actionKnownReadOnlyShellWalk is actionKnownReadOnlyShellMode; with
+// pwdHeads a bare $(pwd) substitution (actionBarePWDSubstitution) in a word
+// is read as $PWD is: the builtin prints the folder and writes nothing.
+func actionKnownReadOnlyShellWalk(file *syntax.File, home string, depth int, bodies, pwdHeads bool) bool {
 	if depth >= 8 {
 		return false
 	}
@@ -3789,6 +3804,10 @@ func actionKnownReadOnlyShellMode(file *syntax.File, home string, depth int, bod
 		case *syntax.FuncDecl, *syntax.DeclClause:
 			safe = false
 			return false
+		case *syntax.CmdSubst:
+			if pwdHeads && actionBarePWDSubstitution(node) {
+				return false
+			}
 		}
 		call, ok := node.(*syntax.CallExpr)
 		if !ok {
@@ -3957,6 +3976,55 @@ func actionKnownReadOnlyShellMode(file *syntax.File, home string, depth int, bod
 		return safe
 	})
 	return seen && safe
+}
+
+// actionBarePWDSubstitution reports $(pwd) or `pwd`: one pwd call with no
+// operand, redirect or assignment, the substitution actionSubstitutionValue
+// reads as the folder.
+func actionBarePWDSubstitution(sub *syntax.CmdSubst) bool {
+	if len(sub.Stmts) != 1 {
+		return false
+	}
+	stmt := sub.Stmts[0]
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || len(stmt.Redirs) != 0 || stmt.Background || stmt.Coprocess || stmt.Negated ||
+		len(call.Assigns) != 0 || len(call.Args) != 1 || call.Args[0].Lit() != "pwd" {
+		return false
+	}
+	return true
+}
+
+// actionPWDBuiltinKept reports that no statement of file can make pwd run
+// something other than the builtin: no function named pwd, and no alias,
+// unalias or enable call (an expanded alias or a loaded builtin may print or
+// do anything).
+func actionPWDBuiltinKept(file *syntax.File, home string) bool {
+	kept := true
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if !kept {
+			return false
+		}
+		switch node := node.(type) {
+		case *syntax.FuncDecl:
+			if node.Name == nil || node.Name.Value == "pwd" {
+				kept = false
+			}
+		case *syntax.CallExpr:
+			if len(node.Args) == 0 {
+				return true
+			}
+			program, known := staticProgramWord(node.Args[0], home)
+			if !known {
+				return true
+			}
+			switch programBase(program) {
+			case "alias", "unalias", "enable":
+				kept = false
+			}
+		}
+		return kept
+	})
+	return kept
 }
 
 // actionReadOnlyWrappedCall is the call a sudo, doas, env, nohup, command,
