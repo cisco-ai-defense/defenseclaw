@@ -917,6 +917,8 @@ func windowsLex(source string, dialect windowsDialect, out *parseOutput) ([]wind
 					// joined by ; prove what the same statements one per line
 					// prove (rel-1-0-10:GAP-0446).
 					out.markPartial(IssueUnsupportedConstruct)
+				} else {
+					out.windowsStatementSemicolon = true
 				}
 				if !appendOperator(windowsSeparatorLexeme, operator, i+1) {
 					return lexemes, false
