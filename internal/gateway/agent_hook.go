@@ -53,9 +53,11 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/redaction"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxreg"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // fallbackConnectorRegistry is a process-singleton built on first
@@ -4239,7 +4241,7 @@ func selectWindowsShellDialectReading(tool, command string, input actionfacts.In
 	powerShell := actionfacts.Analyze(input)
 	powerShellInput := input
 	if powerShell.Authoritative() ||
-		actionfacts.InferredRawCommandDialect(command) == actionfacts.DialectPowerShell {
+		actionfacts.InferredRawCommandDialect(command) == actionfacts.DialectPowerShell && !powerShellRejectsHereDocument(command, powerShell) {
 		return actionfacts.DialectPowerShell, nil
 	}
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(command)), "cmd /d /c ") {
@@ -4252,6 +4254,31 @@ func selectWindowsShellDialectReading(tool, command string, input actionfacts.In
 		return actionfacts.DialectPowerShell, nil
 	}
 	return "", &windowsHintedReading{input: powerShellInput, facts: powerShell}
+}
+
+// powerShellRejectsHereDocument reports a call PowerShell cannot read (its
+// reading is invalid) that a POSIX shell reads with a here-document: the <<
+// operator is reserved in PowerShell, so only a POSIX shell (Git Bash) runs
+// the call, and its text alone (a PowerShell alias such as tee, a Windows
+// path operand) does not make it PowerShell code. Read as PowerShell, a
+// bare tee FILE <<'EOF' on a Windows host lost the shell-write reading the
+// same write with a redirect keeps (rel-1-0-10:GAP-2307).
+func powerShellRejectsHereDocument(command string, powerShell actionfacts.Facts) bool {
+	if powerShell.Parse.Status != actionfacts.StatusInvalid || !strings.Contains(command, "<<") {
+		return false
+	}
+	file, parsed := shellparse.Parse(command)
+	if !parsed {
+		return false
+	}
+	found := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if redirect, ok := node.(*syntax.Redirect); ok && (redirect.Op == syntax.Hdoc || redirect.Op == syntax.DashHdoc) {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 // cappedPowerShellReading reports a PowerShell reading that stopped at its
