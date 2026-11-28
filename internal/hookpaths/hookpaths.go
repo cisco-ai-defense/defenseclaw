@@ -614,7 +614,7 @@ func clientProtectedDecision(command, cwd, home string, dialect actionfacts.Dial
 	if decision && actionClientProvedSafeVariableTargetsForHook(command, cwd, home) {
 		decision = false
 	}
-	if !decision && commandMayExpand(command) {
+	if !decision && clientCarriesDecision(command, home) {
 		// The carry of the plain call (resolveConnector): every call with a
 		// word the shell expands carries the per-user decision, minus a value
 		// the call proves dead and writers the one resolver proves safe
@@ -2269,7 +2269,7 @@ func resolveConnector(connector, surface, event string, payload []byte, watch **
 						// verb reads and writes. The carry is minus
 						// a value the call proves dead and a call whose writers
 						// the one resolver proves safe (writersAllProvenSafe).
-						protectedDecision = commandMayExpand(command) &&
+						protectedDecision = clientCarriesDecision(command, home) &&
 							commandDecision() != "" &&
 							!actionClientProvedSafeVariableTargetsForHook(command, cwd, home) &&
 							!actionClientProvedOverwrittenRedirect(command, cwd, home) &&

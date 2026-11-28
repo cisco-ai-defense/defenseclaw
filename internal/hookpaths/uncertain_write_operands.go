@@ -360,6 +360,43 @@ func commandMayExpand(command string) bool {
 	return strings.ContainsAny(command, "$*?[{\\`(")
 }
 
+// clientCarriesDecision reports a command whose operands a managed gateway
+// cannot place from its text: one the shell expands (commandMayExpand), or
+// one with an xargs call, whose argv is the text another stage prints at
+// run time (echo NAME | xargs cp SRC). A fixed-text xargs call names no
+// operand the walk of its words can judge, so the client carries the
+// per-user decision, as for an expanding word (rel-1-0-10:GAP-1317).
+func clientCarriesDecision(command, home string) bool {
+	return commandMayExpand(command) || commandRunsXargs(command, home)
+}
+
+// commandRunsXargs reports a call of xargs, by its own name or behind a
+// launcher the read-only reader unwraps (sudo, env, nohup, timeout ...).
+func commandRunsXargs(command, home string) bool {
+	if !strings.Contains(command, "xargs") {
+		return false
+	}
+	file, parsed := parseShell(command)
+	if !parsed {
+		return true
+	}
+	found := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		call, ok := node.(*syntax.CallExpr)
+		if found || !ok || len(call.Args) == 0 {
+			return !found
+		}
+		if wrapped, unwrapped := actionReadOnlyWrappedCall(call, home); unwrapped && len(wrapped.Args) != 0 {
+			call = wrapped
+		}
+		if program, known := staticProgramWord(call.Args[0], home); known && programBase(program) == "xargs" {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
 // UnprovenBoundedPaths is the UnprovenReasonKey class of a call whose write
 // operand expanded to more paths than the resolver reads (MaxResolvedCandidates):
 // the hook client tells a managed gateway, which cannot read the home, that
