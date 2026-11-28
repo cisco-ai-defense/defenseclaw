@@ -5,6 +5,7 @@ package gateway
 
 import (
 	"regexp"
+	"runtime"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -165,9 +166,21 @@ func asciiAlphanumeric(b byte) bool {
 // the operand with quotes (.aws/"credentials", ".aws/credentials") is
 // respelled whole in text, as written there or JSON-escaped, without them: a
 // quoted ~ is no home to the shell, nor to the rules (substrate-1:GAP-0700).
+//
+// On a Windows host a POSIX shell's call (Git Bash) runs under the drive
+// home and the path facts place its relative operand there, in the Windows
+// flavor; the home was read only in its POSIX shape, so the relative write
+// of a home file stayed allowed there while its ~/ spelling was judged
+// (substrate-1:GAP-1168..1173). Such a call's operand is respelled the same
+// way, its home compared as Windows compares names (relativeHomeWindowsBelow).
 func relativeHomeWritesAsTilde(text, command string, facts actionfacts.Facts) string {
 	home := strings.TrimRight(facts.ActiveHome, "/")
-	if text == "" || !facts.Authoritative() || len(home) < 2 || home[0] != '/' {
+	windowsHome := runtime.GOOS == "windows" && facts.Parse.Dialect == actionfacts.DialectPOSIX &&
+		actionfacts.DriveLetterPath(facts.ActiveHome)
+	if windowsHome {
+		home = strings.TrimRight(strings.ReplaceAll(facts.ActiveHome, `\`, "/"), "/")
+	}
+	if text == "" || !facts.Authoritative() || len(home) < 2 || !windowsHome && home[0] != '/' {
 		return text
 	}
 	spellings := map[string]string{}
@@ -178,11 +191,16 @@ func relativeHomeWritesAsTilde(text, command string, facts actionfacts.Facts) st
 			continue
 		}
 		value := candidate.Value
+		flavorOK := candidate.Flavor == actionfacts.PathFlavorPOSIX ||
+			windowsHome && candidate.Flavor == actionfacts.PathFlavorWindows && !strings.Contains(value, `\`)
 		if candidate.Linked || candidate.OtherFolderReading() || candidate.UnresolvedFolder() ||
-			candidate.Flavor != actionfacts.PathFlavorPOSIX || value == "" || strings.ContainsAny(value[:1], "/~$") {
+			!flavorOK || value == "" || strings.ContainsAny(value[:1], "/~$") {
 			continue
 		}
 		below, ok := strings.CutPrefix(candidate.Resolved, home+"/")
+		if windowsHome {
+			below, ok = relativeHomeWindowsBelow(candidate.Resolved, home)
+		}
 		if !ok || below == "" || !homeRelativeLiteral(below) {
 			continue
 		}
@@ -198,6 +216,18 @@ func relativeHomeWritesAsTilde(text, command string, facts actionfacts.Facts) st
 		text = respellShellWord(text, value, spelling)
 	}
 	return text
+}
+
+// relativeHomeWindowsBelow is the part of resolved, a placed Windows path,
+// below home, a drive home in the forward-slash spelling, in forward slashes:
+// the names are compared as Windows compares them (foldedPrefixLength).
+func relativeHomeWindowsBelow(resolved, home string) (string, bool) {
+	resolved = strings.ReplaceAll(resolved, `\`, "/")
+	length, ok := foldedPrefixLength(resolved, home+"/")
+	if !ok {
+		return "", false
+	}
+	return resolved[length:], true
 }
 
 // respellQuotedShellWords replaces in text each mention of an argument or
