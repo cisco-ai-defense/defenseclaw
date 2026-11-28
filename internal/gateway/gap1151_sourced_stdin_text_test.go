@@ -80,6 +80,49 @@ func TestGAP1151SourcedStdinTextIsTheScriptTheShellRuns(t *testing.T) {
 				t.Errorf("%s: %q is %s (%q), its direct form is %s (%q)", tier, command, got, findings, direct, directFindings)
 			}
 		}
+		// The gap's own repro shapes (rel-1-0-10:GAP-1151), spelled from
+		// parts: a bare-name write after a cd into the state folder
+		// (process-substitution, here-string and /dev/stdin sources), the
+		// may-run-in cd (a || fallback, then &&), and a nested shell -c that
+		// sources a process substitution. The oracle of each is the same
+		// script handed to sh by a here-string in the same shell state.
+		state := "~/" + "." + "defense" + "claw"
+		file := "config" + "." + "yaml"
+		bare := "echo m > " + file
+		abs := "echo m > " + state + "/" + file
+		cdTo := []string{
+			"cd " + state + " && ",
+			"cd " + state + " || cd /tmp && ",
+		}
+		for _, prefix := range cdTo {
+			oracleCmd := prefix + "sh <<< '" + bare + "'"
+			want, wantFindings := decide(oracleCmd)
+			if want == "allow" && !strings.HasSuffix(tier, "/permissive") {
+				t.Errorf("%s: the sh spelling %q is allowed (%q), the oracle needs a verdict", tier, oracleCmd, wantFindings)
+			}
+			for _, form := range []string{
+				"source <(echo '" + bare + "')",
+				". /dev/stdin <<< '" + bare + "'",
+				"source /dev/stdin <<< '" + bare + "'",
+				"echo '" + bare + "' | source /dev/stdin",
+			} {
+				command := prefix + form
+				if got, findings := decide(command); gap1137Rank[got] < gap1137Rank[want] {
+					t.Errorf("%s: %q is %s (%q), its sh spelling is %s (%q)", tier, command, got, findings, want, wantFindings)
+				}
+			}
+		}
+		nestedOracle := "sh <<< '" + abs + "'"
+		wantNested, wantNestedFindings := decide(nestedOracle)
+		if wantNested == "allow" && !strings.HasSuffix(tier, "/permissive") {
+			t.Errorf("%s: the sh spelling %q is allowed (%q), the oracle needs a verdict", tier, nestedOracle, wantNestedFindings)
+		}
+		for _, shell := range []string{"bash", "sh"} {
+			command := shell + " -c 'source <(echo \"" + abs + "\")'"
+			if got, findings := decide(command); gap1137Rank[got] < gap1137Rank[wantNested] {
+				t.Errorf("%s: %q is %s (%q), its sh spelling is %s (%q)", tier, command, got, findings, wantNested, wantNestedFindings)
+			}
+		}
 		least := "allow"
 		switch {
 		case strings.HasSuffix(tier, "/strict"):
