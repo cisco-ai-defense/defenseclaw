@@ -112,10 +112,11 @@ func gap0594Rows() []struct {
 		// a transparent wrapper, is read like the single-quoted one.
 		{"g594-w01", `bash -c "rm -rf /etc/*"`, gap0594Block},
 		{"g594-w02", `sudo sh -c "rm -rf /usr/lib/*"`, gap0594Block},
-		// The outer shell expands $HOME inside the double quotes, so the script
-		// has no static spelling: it stays at rel's verdict (GAP-0696, the
-		// variable forms are not proven by the helper).
-		{"g594-w03", `bash -c "rm -rf $HOME/*"`, gap0594BaseAlert},
+		// The outer shell expands $HOME inside the double quotes and the * stays
+		// a literal of the script, so the script reads as its single-quoted
+		// twin (w04, w07): a home wipe (rel-1-0-10:GAP-2268; it stayed at the
+		// base alert while a quoted * made the body not static, GAP-0696).
+		{"g594-w03", `bash -c "rm -rf $HOME/*"`, gap0594Block},
 		{"g594-w04", `bash -c "rm -rf ~/*"`, gap0594Block},
 		{"g594-w05", `sh -c "rm -rf /etc/*"`, gap0594Block},
 		{"g594-w06", `sudo bash -c "rm -rf /etc/*"`, gap0594Block},
