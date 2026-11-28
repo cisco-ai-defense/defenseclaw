@@ -148,8 +148,8 @@ func TestReadGatewayDBMigration(t *testing.T) {
 // The daemon reads the release of the administrator's gateway binary and,
 // over a database a newer release migrated, refuses the start and says
 // why in status and doctor, as in setup mode. A release it does not know
-// counts at the level of the oldest known release at or above it (older
-// than every known one: the oldest one's), and a binary whose release it
+// counts at the level of the newest known release at or below it (older
+// than every known one: none, GAP-2143), and a binary whose release it
 // cannot read, over a database that is there, is refused too: the start
 // is never shown safe by a guess.
 func TestGAP2070PrerequisiteGatewayBelowTheAccountDatabase(t *testing.T) {
@@ -176,7 +176,9 @@ func TestGAP2070PrerequisiteGatewayBelowTheAccountDatabase(t *testing.T) {
 		{"0.1.3 over 0.1.9's database", "0.1.3", 10, openshell.GatewayDBNewerText("0.1.9", "0.1.3")},
 		{"0.1.6 over 0.1.9's database", "0.1.6", 10, openshell.GatewayDBNewerText("0.1.9", "0.1.6")},
 		{"0.1.9 over its own database", "0.1.9", 10, ""},
-		{"0.1.3 over 0.1.6's database", "0.1.3", 8, ""},
+		// rel-1-0-10:GAP-2143: a release older than every known one knows
+		// none of their migrations, so it is refused over 0.1.6's database.
+		{"0.1.3 over 0.1.6's database", "0.1.3", 8, openshell.GatewayDBNewerText("0.1.6", "0.1.3")},
 		{"no database", "0.1.3", -1, ""},
 		{"unreadable release over a database", "", 10, "could not read the release of your organization's OpenShell gateway"},
 		{"unreadable release, no database", "", -1, ""},
@@ -203,5 +205,30 @@ func TestGAP2070PrerequisiteGatewayBelowTheAccountDatabase(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// rel-1-0-10:GAP-2143: migrationCeiling said it errs toward refusing but
+// took the oldest known release at or above an unknown one, an upper bound:
+// a release older than every known one got 0.1.6's level, so 0.1.3 over a
+// database 0.1.6 migrated was shown safe. It now takes the newest known
+// release at or below it (a lower bound), and none for one older than every
+// known release; a release newer than every known one is still unbounded.
+func TestGAP2143MigrationCeilingErrsTowardRefusing(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		ceiling int
+		known   bool
+	}{
+		{"0.1.3", 0, true},
+		{"0.1.6", openshell.GatewayDBMigrations["0.1.6"], true},
+		{"0.1.8", openshell.GatewayDBMigrations["0.1.8"], true},
+		{"0.1.9", openshell.GatewayDBMigrations["0.1.9"], true},
+		{"0.1.42", 0, false},
+		{"not a release", 0, false},
+	} {
+		if ceiling, known := migrationCeiling(tc.version); ceiling != tc.ceiling || known != tc.known {
+			t.Errorf("migrationCeiling(%q) = %d, %v; want %d, %v", tc.version, ceiling, known, tc.ceiling, tc.known)
+		}
 	}
 }
