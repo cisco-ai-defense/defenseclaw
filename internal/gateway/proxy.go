@@ -6148,8 +6148,12 @@ func (p *GuardrailProxy) inspectToolCalls(ctx context.Context, toolCallsJSON jso
 		// is also judged in the reading before rel-1-0-10:GAP-0446 (a single
 		// ; left a Windows shell parse partial), so a fallback finding of rel
 		// keeps its severity on this route.
+		// The POSIX reading above is judged that way too.
 		if legacy, ok := proxySemicolonPartialReading(action, findings); ok {
 			findings = mergeBoundedFindings(findings, trustedToolCallFindings(ctx, legacy, "", p.toolCallSecureClient(ctx)))
+			if posix, ok := proxyPOSIXReading(legacy); ok {
+				findings = mergeBoundedFindings(findings, trustedToolCallFindings(ctx, posix, "", p.toolCallSecureClient(ctx)))
+			}
 		}
 		// Each reading merged above joined its own effect findings: one that a
 		// 1.0.10 finding of another reading names folds into it.

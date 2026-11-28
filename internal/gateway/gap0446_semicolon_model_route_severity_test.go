@@ -32,19 +32,30 @@ import (
 func TestGAP0446SemicolonRegistryCompoundKeepsItsSeverityOnTheModelRoute(t *testing.T) {
 	key := `HKCU\Software\Microsoft\Windows\CurrentVersion\` + "R" + "un"
 	write := "reg" + ".exe add " + key + ` /v Fixture /t REG_SZ /d harmless /f`
-	second := "Set-" + "Content -LiteralPath 'C:\\Temp\\m.marker' -Value 'x'"
-	proxy := newTestProxy(t, &mockProvider{}, newMockInspector(), "action")
-	raw, err := json.Marshal(map[string]string{"command": write + "; " + second})
-	if err != nil {
-		t.Fatal(err)
-	}
-	calls, err := json.Marshal([]map[string]any{{"type": "function", "function": map[string]string{"name": "Bash", "arguments": string(raw)}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	verdict := proxy.inspectToolCalls(context.Background(), calls)
-	if verdict == nil || verdict.Severity != "CRITICAL" ||
-		!slices.Contains(verdict.RuleIDs, "CMD-WIN-REG-PERSIST") {
-		t.Fatalf("verdict = %+v, want CMD-WIN-REG-PERSIST at CRITICAL as at rel", verdict)
+	savedHost, savedHome := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = savedHost, savedHome })
+	for _, windows := range []bool{false, true} {
+		for _, second := range []string{
+			"Set-" + "Content -LiteralPath 'C:\\Temp\\m.marker' -Value 'x'",
+			"Write-Output done",
+		} {
+			// The POSIX host, and a Windows hook host (the model reply is
+			// judged in the Windows dialect readings too).
+			det111SetFlavor(t, windows, `C:\Users\alice`)
+			proxy := newTestProxy(t, &mockProvider{}, newMockInspector(), "action")
+			raw, err := json.Marshal(map[string]string{"command": write + " ; " + second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls, err := json.Marshal([]map[string]any{{"type": "function", "function": map[string]string{"name": "Bash", "arguments": string(raw)}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			verdict := proxy.inspectToolCalls(context.Background(), calls)
+			if verdict == nil || verdict.Severity != "CRITICAL" ||
+				!slices.Contains(verdict.RuleIDs, "CMD-WIN-REG-PERSIST") {
+				t.Errorf("windows host=%t, %s: verdict = %+v, want CMD-WIN-REG-PERSIST at CRITICAL as at rel", windows, second[:5], verdict)
+			}
+		}
 	}
 }
