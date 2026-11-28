@@ -64,7 +64,7 @@ func TestWindowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(t *testing.T) 
 				return tc.connectors, tc.loadErr
 			}
 			windowsEnterpriseClaudeRegistryPolicyValue = func() (string, error) { return tc.value, tc.readErr }
-			err := windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(`C:\stage\config.yaml`)
+			err := windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(`C:\stage\config.yaml`, "")
 			if gotPath != `C:\stage\config.yaml` {
 				t.Fatalf("config path %q, want the supplied config", gotPath)
 			}
@@ -96,7 +96,7 @@ func TestWindowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(t *testing.T) 
 
 func TestWindowsEnterpriseLifecycleRunsTheClaudeRegistryPreflightForStandaloneMutationsOnly(t *testing.T) {
 	source := readWindowsEnterpriseServiceSourceForTest(t)
-	call := strings.Index(source, "windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(opts.configPath)")
+	call := strings.Index(source, "windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(opts.configPath,")
 	if call < 0 {
 		t.Fatal("the lifecycle does not run the Claude Code registry preflight")
 	}

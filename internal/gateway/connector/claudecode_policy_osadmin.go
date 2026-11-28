@@ -253,8 +253,12 @@ func ClaudeCodeOSAdminPolicyMergeCaveats(opts SetupOpts) []string {
 // arguments is decided as the guardian decides it, against installedHook,
 // the hook image the installed bin launches (claudeCodeOSAdminGuardianVerdict,
 // GAP-2245). With no installed hook (a first install) that table is admitted
-// and the guardian decides it once the hook is in place.
-func ClaudeCodeOSAdminPolicyPreflight(raw, label, installedHook string) error {
+// and the guardian decides it once the hook is in place. nextHook is the
+// launch image this run installs when its hook is not the installed one (an
+// /ensure or upgrade with a newer Setup), "" otherwise: the guardian checks
+// the table with that image after the payload swap, so the table is decided
+// against it (claudeCodeOSAdminUpgradeVerdict, GAP-2261).
+func ClaudeCodeOSAdminPolicyPreflight(raw, label, installedHook, nextHook string) error {
 	if strings.TrimSpace(raw) == "" {
 		return nil
 	}
@@ -268,7 +272,7 @@ func ClaudeCodeOSAdminPolicyPreflight(raw, label, installedHook string) error {
 	if err == nil || !claudeCodeOSAdminDefersToGuardian(source, opts, err) {
 		return err
 	}
-	return claudeCodeOSAdminGuardianVerdict(source, installedHook)
+	return claudeCodeOSAdminGuardianVerdict(source, installedHook, nextHook)
 }
 
 // claudeCodeOSAdminGuardianVerdict decides a hooks table the hookless check
@@ -290,7 +294,7 @@ func ClaudeCodeOSAdminPolicyPreflight(raw, label, installedHook string) error {
 // enrolled row's). A table that names an older launch image of this bin is
 // therefore still left to the guardian. An installedHook that is empty or not
 // a regular file (a first install) admits the table, as before.
-func claudeCodeOSAdminGuardianVerdict(source *claudeCodeSettingsSource, installedHook string) error {
+func claudeCodeOSAdminGuardianVerdict(source *claudeCodeSettingsSource, installedHook, nextHook string) error {
 	installedHook = strings.TrimSpace(installedHook)
 	if installedHook == "" {
 		return nil
@@ -299,6 +303,19 @@ func claudeCodeOSAdminGuardianVerdict(source *claudeCodeSettingsSource, installe
 		return nil
 	}
 	images := append([]string{installedHook}, claudeCodeOSAdminNamedHookImages(source.settings["hooks"], installedHook)...)
+	refusal := claudeCodeOSAdminGuardianRefusal(source, images)
+	if refusal == nil {
+		return nil
+	}
+	return fmt.Errorf("its hooks table is not DefenseClaw's hook matrix for the installed hook %s: %w", installedHook, refusal)
+}
+
+// claudeCodeOSAdminGuardianRefusal is the guardian's refusal of the table
+// for the first image, or nil when some image and known Claude Code contract
+// admits it (the guardian renders the machine policy from the oldest
+// enrolled row's contract, which this preflight cannot know, so any known
+// contract counts).
+func claudeCodeOSAdminGuardianRefusal(source *claudeCodeSettingsSource, images []string) error {
 	contracts := KnownHookContracts("claudecode")
 	var refusal error
 	for _, image := range images {
@@ -315,10 +332,7 @@ func claudeCodeOSAdminGuardianVerdict(source *claudeCodeSettingsSource, installe
 			}
 		}
 	}
-	if refusal == nil {
-		return nil
-	}
-	return fmt.Errorf("its hooks table is not DefenseClaw's hook matrix for the installed hook %s: %w", installedHook, refusal)
+	return refusal
 }
 
 // claudeCodeOSAdminNamedHookImages returns the hook images of installedHook's

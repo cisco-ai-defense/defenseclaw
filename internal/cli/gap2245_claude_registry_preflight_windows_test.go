@@ -245,7 +245,7 @@ func TestGAP2245PreflightAgreesWithTheGuardianOnHKLMHookTables(t *testing.T) {
 				t.Fatalf("the guardian refuses this form, so the row is not one it admits: %v", err)
 			}
 			gap2245StubRegistry(t, value)
-			if err := windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(`C:\stage\config.yaml`); err != nil {
+			if err := windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(`C:\stage\config.yaml`, ""); err != nil {
 				t.Fatalf("the preflight refuses a table the guardian admits: %v", err)
 			}
 		})
@@ -256,7 +256,7 @@ func TestGAP2245PreflightAgreesWithTheGuardianOnHKLMHookTables(t *testing.T) {
 				t.Fatal("the guardian admits this table, so the row is not one it refuses")
 			}
 			gap2245StubRegistry(t, value)
-			err := windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(`C:\stage\config.yaml`)
+			err := windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(`C:\stage\config.yaml`, "")
 			if err == nil {
 				t.Fatal("the preflight admits a table the guardian refuses: /ensure would stop and disable the services and end 1603")
 			}
@@ -279,7 +279,7 @@ func TestGAP2245PreflightAgreesWithTheGuardianOnHKLMHookTables(t *testing.T) {
 		gap2245ProgramFiles(t, filepath.Join(t.TempDir(), "Program Files"))
 		for name, value := range refused {
 			gap2245StubRegistry(t, value)
-			if err := windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(`C:\stage\config.yaml`); err != nil {
+			if err := windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(`C:\stage\config.yaml`, ""); err != nil {
 				t.Errorf("%s: refused with no installed hook: %v", name, err)
 			}
 		}
@@ -293,7 +293,7 @@ func TestGAP2245RefusedHKLMTableLeavesTheServicesRunning(t *testing.T) {
 	install := gap2245Installed(t)
 	_, refused := gap2245Tables(t, install)
 	gap2245StubRegistry(t, refused["one row: PreToolUse only"])
-	cause := windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(`C:\stage\config.yaml`)
+	cause := windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(`C:\stage\config.yaml`, "")
 	if cause == nil {
 		t.Fatal("the preflight admits a table the guardian refuses: /ensure would go on, stop and disable the gateway and the enumerator, and end 1603")
 	}

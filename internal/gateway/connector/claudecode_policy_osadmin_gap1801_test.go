@@ -15,14 +15,14 @@ import "testing"
 func TestGAP1801PreflightRefusesAHooksTableThatNamesNoDefenseClawHook(t *testing.T) {
 	label := `HKLM\SOFTWARE\Policies\ClaudeCode\Settings`
 	foreign := `{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"C:\\Tools\\audit-hook.exe"}]}]}}`
-	if err := ClaudeCodeOSAdminPolicyPreflight(foreign, label, ""); err == nil {
+	if err := ClaudeCodeOSAdminPolicyPreflight(foreign, label, "", ""); err == nil {
 		t.Fatal("the preflight admitted a non-merging HKLM hooks table that names no DefenseClaw hook")
 	}
 	ours := `{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"\"C:\\Program Files\\Cisco\\DefenseClaw\\bin\\defenseclaw-hook.exe\" claudecode"}]}]}}`
-	if err := ClaudeCodeOSAdminPolicyPreflight(ours, label, ""); err != nil {
+	if err := ClaudeCodeOSAdminPolicyPreflight(ours, label, "", ""); err != nil {
 		t.Fatalf("a hooks table naming the DefenseClaw hook must defer to enrolment: %v", err)
 	}
-	if err := ClaudeCodeOSAdminPolicyPreflight(`{"managedSourcesBehavior":"merge","wslInheritsWindowsSettings":false}`, label, ""); err != nil {
+	if err := ClaudeCodeOSAdminPolicyPreflight(`{"managedSourcesBehavior":"merge","wslInheritsWindowsSettings":false}`, label, "", ""); err != nil {
 		t.Fatalf("source-control keys only: %v", err)
 	}
 }

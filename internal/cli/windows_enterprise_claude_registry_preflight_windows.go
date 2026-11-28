@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/sys/windows/registry"
 
+	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
@@ -20,6 +21,14 @@ import (
 // windowsEnterpriseClaudeRegistryPolicyPath names the Claude Code registry
 // policy value.
 const windowsEnterpriseClaudeRegistryPolicyPath = `HKLM\SOFTWARE\Policies\ClaudeCode\Settings`
+
+// windowsEnterpriseClaudeRegistryPolicyKeyPath names the key that holds it.
+const windowsEnterpriseClaudeRegistryPolicyKeyPath = `HKLM\SOFTWARE\Policies\ClaudeCode`
+
+// windowsEnterpriseClaudeRegistryPolicyKeyCheck is the guardian's owner and
+// DACL check of the policy key (enterprisehooks.CheckWindowsClaudeRegistryPolicyKey);
+// replaceable in tests.
+var windowsEnterpriseClaudeRegistryPolicyKeyCheck = enterprisehooks.CheckWindowsClaudeRegistryPolicyKey
 
 // windowsEnterpriseClaudeRegistryPolicyValue reads the non-empty value of
 // HKLM\SOFTWARE\Policies\ClaudeCode\Settings (the 64-bit view), "" when it
@@ -53,7 +62,12 @@ var windowsEnterpriseClaudeRegistryPolicyValue = func() (string, error) {
 // against the hook the installed bin launches, so a table the guardian would
 // refuse is refused here, before the services are stopped, and every table
 // it admits passes (GAP-2245); before a first install there is no hook and
-// the guardian decides it.
+// the guardian decides it. When payloadHook (the hook this run installs) is
+// not the installed hook, as on an /ensure or upgrade with a newer Setup, the
+// table is decided against the launch image the payload lands in, which the
+// guardian checks after the swap (GAP-2261). The policy key's owner and DACL
+// are checked as the guardian checks them (GAP-2261), so a key the guardian
+// refuses is refused here too.
 // A hiding value makes Claude Code read it instead of DefenseClaw's
 // file-based managed drop-in, so the guardian can never publish
 // Claude Code coverage: the lifecycle used to stop after about seven minutes
@@ -62,7 +76,7 @@ var windowsEnterpriseClaudeRegistryPolicyValue = func() (string, error) {
 // closed until the value was removed. A config that does not enrol Claude
 // Code, or one this preflight cannot load (the config preflights report it),
 // is not refused here. The Secure Client profile never runs it.
-func windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(configPath string) error {
+func windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(configPath, payloadHook string) error {
 	connectors, err := windowsEnterpriseStagedConnectors(configPath)
 	if err != nil {
 		return nil
@@ -81,8 +95,9 @@ func windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(configPath string)
 	if err != nil || value == "" {
 		return nil
 	}
+	installedHook := windowsEnterpriseClaudeRegistryPolicyInstalledHook()
 	verdict := connector.ClaudeCodeOSAdminPolicyPreflight(value, windowsEnterpriseClaudeRegistryPolicyPath,
-		windowsEnterpriseClaudeRegistryPolicyInstalledHook())
+		installedHook, windowsEnterpriseClaudeRegistryPolicyNextHook(installedHook, payloadHook))
 	if verdict == nil {
 		return nil
 	}
@@ -110,4 +125,53 @@ func windowsEnterpriseClaudeRegistryPolicyInstalledHook() string {
 		return ""
 	}
 	return hook
+}
+
+// windowsEnterpriseClaudeRegistryPolicyPayloadHook is the hook this run
+// installs: --hook-binary, or the defenseclaw-hook.exe beside the installer
+// (the Setup and MDM payload layout, defaultWindowsEnterpriseEnsurePayload),
+// "" when there is none.
+func windowsEnterpriseClaudeRegistryPolicyPayloadHook(opts *windowsEnterpriseLifecycleOptions, script string) string {
+	if opts == nil {
+		return ""
+	}
+	if hook := strings.TrimSpace(opts.hookBinary); hook != "" {
+		return hook
+	}
+	if strings.TrimSpace(script) == "" {
+		return ""
+	}
+	candidate := filepath.Join(filepath.Dir(script), winpath.EnterpriseHookImageName)
+	if info, err := os.Lstat(candidate); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return candidate
+}
+
+// windowsEnterpriseClaudeRegistryPolicyNextHook is the launch image the
+// guardian checks the registry policy with after this run when the run
+// installs a hook other than the installed one: <bin>\hooks\<d16 of
+// payloadHook>\defenseclaw-hook.exe, the folder Setup stages for the new
+// release (GAP-0751). It is "" when there is no installed hook (a first
+// install), no payload hook, a digest it cannot read, or the payload is the
+// installed hook (bin\defenseclaw-hook.exe has the same SHA-256): the
+// installed image is then the one the guardian checks.
+func windowsEnterpriseClaudeRegistryPolicyNextHook(installedHook, payloadHook string) string {
+	bin := winpath.EnterpriseHookImageBin(installedHook)
+	if bin == "" || strings.TrimSpace(payloadHook) == "" {
+		return ""
+	}
+	next, err := windowsEnterpriseFileSHA256(payloadHook)
+	if err != nil {
+		return ""
+	}
+	installed, err := windowsEnterpriseFileSHA256(filepath.Join(bin, winpath.EnterpriseHookImageName))
+	if err != nil || strings.EqualFold(installed, next) {
+		return ""
+	}
+	dir, err := winpath.EnterpriseHookImageDir(bin, next)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, winpath.EnterpriseHookImageName)
 }

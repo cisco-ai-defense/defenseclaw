@@ -1389,6 +1389,22 @@ func defaultWindowsClaudeHigherPolicyCheck(opts connector.SetupOpts) error {
 	return nil
 }
 
+// CheckWindowsClaudeRegistryPolicyKey is the guardian's owner and DACL check
+// of HKLM\SOFTWARE\Policies\ClaudeCode (defaultWindowsClaudeHigherPolicyCheck)
+// for the Setup preflight, which refuses a key the guardian would refuse
+// before anything changes (GAP-2261). It is nil when the key is absent or
+// cannot be opened (the guardian then decides, as before), and the
+// guardian's refusal when its owner or an allow ACE that can write it is
+// not an administrator identity.
+func CheckWindowsClaudeRegistryPolicyKey() error {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Policies\ClaudeCode`, registry.READ)
+	if err != nil {
+		return nil
+	}
+	defer key.Close()
+	return validateWindowsClaudeRegistryPolicyKey(key)
+}
+
 func validateWindowsClaudeRegistryPolicyKey(key registry.Key) error {
 	sd, err := windows.GetSecurityInfo(
 		windows.Handle(key),
