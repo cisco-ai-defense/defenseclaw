@@ -302,12 +302,48 @@ func claudeCodeOSAdminGuardianVerdict(source *claudeCodeSettingsSource, installe
 	if info, err := os.Stat(installedHook); err != nil || !info.Mode().IsRegular() {
 		return nil
 	}
+	if nextHook = strings.TrimSpace(nextHook); nextHook != "" {
+		return claudeCodeOSAdminUpgradeVerdict(source, installedHook, nextHook)
+	}
 	images := append([]string{installedHook}, claudeCodeOSAdminNamedHookImages(source.settings["hooks"], installedHook)...)
 	refusal := claudeCodeOSAdminGuardianRefusal(source, images)
 	if refusal == nil {
 		return nil
 	}
 	return fmt.Errorf("its hooks table is not DefenseClaw's hook matrix for the installed hook %s: %w", installedHook, refusal)
+}
+
+// claudeCodeOSAdminUpgradeVerdict decides a deferred hooks table for a run
+// that installs a hook other than the installed one (GAP-2261). After the
+// payload swap the guardian checks the table with nextHook, the launch image
+// bin\hooks\<d16> of the new hook, so the installed image no longer counts:
+// before GAP-2261 a matrix exported from the installed release (it names
+// the installed launch image) passed this preflight on an upgrade and the
+// post-upgrade guardian refused it, the GAP-2245 wedge. nextHook does not
+// exist before the run, so a table that names its launch folder (the digest,
+// in any spelling) is left to the guardian, and every other table
+// is decided against nextHook and, while the installed bin is not staged yet
+// (installedHook is its transition image), against the transition image too,
+// which the guardian keeps checking when Setup cannot stage the new folder.
+// A nextHook that is not a launch image path admits the table, as before.
+func claudeCodeOSAdminUpgradeVerdict(source *claudeCodeSettingsSource, installedHook, nextHook string) error {
+	next, ok := winpath.ParseEnterpriseHookImagePath(nextHook)
+	if !ok || next.Digest == "" || !strings.EqualFold(next.Name, winpath.EnterpriseHookImageName) {
+		return nil
+	}
+	if claudeCodeOSAdminNamesHookDigest(source.settings["hooks"], next.Digest) {
+		return nil
+	}
+	images := []string{nextHook}
+	if installed, ok := winpath.ParseEnterpriseHookImagePath(installedHook); ok && installed.Digest == "" {
+		images = append(images, installedHook)
+	}
+	refusal := claudeCodeOSAdminGuardianRefusal(source, images)
+	if refusal == nil {
+		return nil
+	}
+	return fmt.Errorf("its hooks table is not DefenseClaw's hook matrix for the hook %s that this run installs (the installed hook is %s): %w",
+		nextHook, installedHook, refusal)
 }
 
 // claudeCodeOSAdminGuardianRefusal is the guardian's refusal of the table
@@ -333,6 +369,29 @@ func claudeCodeOSAdminGuardianRefusal(source *claudeCodeSettingsSource, images [
 		}
 	}
 	return refusal
+}
+
+// claudeCodeOSAdminNamesHookDigest reports whether a string in the hooks
+// table holds digest, the launch folder name of a hook image, in any
+// spelling of its path (backslashes or forward slashes, any folder).
+func claudeCodeOSAdminNamesHookDigest(hooks interface{}, digest string) bool {
+	switch typed := hooks.(type) {
+	case string:
+		return strings.Contains(strings.ToLower(typed), strings.ToLower(digest))
+	case []interface{}:
+		for _, item := range typed {
+			if claudeCodeOSAdminNamesHookDigest(item, digest) {
+				return true
+			}
+		}
+	case map[string]interface{}:
+		for _, item := range typed {
+			if claudeCodeOSAdminNamesHookDigest(item, digest) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // claudeCodeOSAdminNamedHookImages returns the hook images of installedHook's

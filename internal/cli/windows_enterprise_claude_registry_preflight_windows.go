@@ -91,6 +91,13 @@ func windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(configPath, payloa
 	if !enrolsClaude {
 		return nil
 	}
+	if err := windowsEnterpriseClaudeRegistryPolicyKeyCheck(); err != nil {
+		return errors.New("claude_registry_policy: the Claude Code registry policy key " + windowsEnterpriseClaudeRegistryPolicyKeyPath +
+			" is not protected the way DefenseClaw requires (" + err.Error() + "), so DefenseClaw cannot trust the Claude Code policy on this computer, " +
+			"and nothing was changed. Make Administrators or SYSTEM the owner of that key, give write access to no other account, and run the same command again; " +
+			"or, if the key must stay as it is, set guardrail.connectors.claudecode.enabled: false in the config you supplied and run the same command again " +
+			"(DefenseClaw then does not guard Claude Code)")
+	}
 	value, err := windowsEnterpriseClaudeRegistryPolicyValue()
 	if err != nil || value == "" {
 		return nil
