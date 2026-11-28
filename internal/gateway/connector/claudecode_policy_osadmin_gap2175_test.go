@@ -24,7 +24,7 @@ func TestGAP2175PreflightDefersAMatrixThatNamesTheHookByAnAlias(t *testing.T) {
 		"8.3 short path":          handler(`C:\\PROGRA~1\\Cisco\\DEFENS~1\\bin\\DEFENS~1.EXE`, `"hook","--connector","claudecode"`),
 		"hard link elsewhere":     handler(`C:\\Tools\\hk.exe`, `"hook","--connector","claudecode","--enterprise-managed"`),
 	} {
-		if err := ClaudeCodeOSAdminPolicyPreflight(value, label); err != nil {
+		if err := ClaudeCodeOSAdminPolicyPreflight(value, label, "", ""); err != nil {
 			t.Errorf("%s: a matrix enrolment may admit was refused by the preflight: %v", name, err)
 		}
 	}
@@ -34,7 +34,7 @@ func TestGAP2175PreflightDefersAMatrixThatNamesTheHookByAnAlias(t *testing.T) {
 		"no arguments":      `{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"C:\\Tools\\hk.exe hook --connector claudecode"}]}]}}`,
 		"empty hooks table": `{"hooks":{"PreToolUse":[]}}`,
 	} {
-		if err := ClaudeCodeOSAdminPolicyPreflight(value, label); err == nil {
+		if err := ClaudeCodeOSAdminPolicyPreflight(value, label, "", ""); err == nil {
 			t.Errorf("%s: a non-merging hooks table enrolment can never admit passed the preflight", name)
 		}
 	}

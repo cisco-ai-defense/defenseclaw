@@ -200,7 +200,7 @@ Identity is never a label. A metric label creates one time series per value, so 
 
 ### Reading usage
 
-The gateway answers `GET /usage?by=model|connector|route|profile|role|provider|user|group|hour&since=24h|7d` from the local store. A per-user install sees its own rows. On a managed host an administrator sees all rows, and any other account sees only the rows of the identity the gateway verified for the request. The per-group rollup is for administrators. On managed Windows a standard account gets its last 24 hours in the own-status answer, because it reaches the gateway only through the own-status pipe.
+The gateway answers `GET /usage?by=model|connector|route|profile|role|provider|user|group|hour&since=24h|7d` from the local store. A per-user install sees its own rows. On a managed host `GET /usage` is for administrators: an administrator sees all rows, including the per-group rollup, and a standard account's request is refused. A standard account gets its own last 24 hours in the own-status answer instead, which it reads over the hook socket on Linux and macOS and over the own-status pipe on Windows.
 
 ## Agents that report their own usage
 

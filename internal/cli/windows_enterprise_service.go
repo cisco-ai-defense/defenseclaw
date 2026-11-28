@@ -711,7 +711,8 @@ func runWindowsEnterpriseLifecycle(
 		}
 	}
 	if windowsEnterpriseStandalone(opts) && (action == "install" || action == "ensure" || action == "upgrade" || action == "repair") {
-		if err := windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(opts.configPath); err != nil {
+		if err := windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(opts.configPath,
+			windowsEnterpriseClaudeRegistryPolicyPayloadHook(opts, script)); err != nil {
 			return writeWindowsEnterpriseStandaloneConfigRefusal(ctx, cmd, action, opts, script, err)
 		}
 	}

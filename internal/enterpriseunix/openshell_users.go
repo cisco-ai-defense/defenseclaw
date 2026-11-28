@@ -997,10 +997,10 @@ func (l *lifecycle) settleOpenShell(ctx context.Context, op *openshellPlan) {
 		return
 	}
 	state.Applied = cur
-	if cur != nil && cur.Enabled && cur.Install == config.EnterpriseOpenShellInstallSetup {
-		// planOpenShell refused or warned for these already.
-		state.SetupRan = nil
-	}
+	// An entry stays until its account writes an install record of its
+	// own again (GAP-2142): a setup apply alone does not mean the
+	// account's daemon ran the pin yet.
+	l.pruneSetupRan(ctx, state)
 	l.settlePending(ctx, state, cur)
 	l.reconcileMacOSAgents(ctx, state)
 	l.flushAccountChanges()
@@ -1589,6 +1589,31 @@ func (l *lifecycle) recordSetupRan(state *openshellState, a SandboxAccount, from
 		state.SetupRan = map[string]string{}
 	}
 	state.SetupRan[strconv.Itoa(a.UID)] = version
+}
+
+// pruneSetupRan drops the SetupRan entry of every account that has an
+// install record of its own again: accountsAboveSetupPin reads that record
+// first, so the entry no longer decides anything. Before GAP-2142 the next
+// setup-mode apply cleared every entry, so setup 0.1.9 -> prerequisite ->
+// setup 0.1.9 -> setup 0.1.6 applied 0.1.6 over a gateway database 0.1.9
+// migrated while the account's daemon had not installed 0.1.9 again.
+func (l *lifecycle) pruneSetupRan(ctx context.Context, state *openshellState) {
+	if state == nil || len(state.SetupRan) == 0 {
+		return
+	}
+	record := filepath.ToSlash(filepath.Join(installStateRel, openshell.TarballManifestName))
+	for _, a := range l.env.sandboxOps().Accounts(ctx) {
+		key := strconv.Itoa(a.UID)
+		if _, ok := state.SetupRan[key]; !ok {
+			continue
+		}
+		if _, has, err := l.env.readBelowHome(a, record, 1<<20); err == nil && has {
+			delete(state.SetupRan, key)
+		}
+	}
+	if len(state.SetupRan) == 0 {
+		state.SetupRan = nil
+	}
 }
 
 // accountAbovePin is an account whose install record names an OpenShell

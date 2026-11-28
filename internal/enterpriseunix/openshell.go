@@ -771,8 +771,9 @@ type openshellState struct {
 	// (and with it the install record accountsAboveSetupPin reads), capped
 	// at the setup pin root applied then; only accounts whose gateway
 	// database stayed. A later setup pin below it is refused like one
-	// below the record (rel-1-0-10:GAP-1799). The next setup-mode apply
-	// clears it: the account's daemon then writes a record of its own.
+	// below the record (rel-1-0-10:GAP-1799). An entry goes once the
+	// account has an install record of its own again (pruneSetupRan,
+	// GAP-2142).
 	SetupRan map[string]string `json:"setup_ran,omitempty"`
 }
 

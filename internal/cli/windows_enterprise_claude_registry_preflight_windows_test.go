@@ -8,6 +8,7 @@ package cli
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -21,6 +22,10 @@ func TestWindowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(t *testing.T) 
 	t.Cleanup(func() {
 		windowsEnterpriseStagedConnectors, windowsEnterpriseClaudeRegistryPolicyValue = originalConnectors, originalValue
 	})
+	// No DefenseClaw is installed (a first install), so a table that names
+	// the DefenseClaw hook defers to the guardian; with an installed hook the
+	// preflight decides it as the guardian does (GAP-2245, its own tests).
+	gap2245ProgramFiles(t, filepath.Join(t.TempDir(), "Program Files"))
 	for _, tc := range []struct {
 		name       string
 		connectors []string
@@ -59,7 +64,7 @@ func TestWindowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(t *testing.T) 
 				return tc.connectors, tc.loadErr
 			}
 			windowsEnterpriseClaudeRegistryPolicyValue = func() (string, error) { return tc.value, tc.readErr }
-			err := windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(`C:\stage\config.yaml`)
+			err := windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(`C:\stage\config.yaml`, "")
 			if gotPath != `C:\stage\config.yaml` {
 				t.Fatalf("config path %q, want the supplied config", gotPath)
 			}
@@ -91,7 +96,7 @@ func TestWindowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(t *testing.T) 
 
 func TestWindowsEnterpriseLifecycleRunsTheClaudeRegistryPreflightForStandaloneMutationsOnly(t *testing.T) {
 	source := readWindowsEnterpriseServiceSourceForTest(t)
-	call := strings.Index(source, "windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(opts.configPath)")
+	call := strings.Index(source, "windowsEnterpriseStandaloneClaudeRegistryPolicyPreflight(opts.configPath,")
 	if call < 0 {
 		t.Fatal("the lifecycle does not run the Claude Code registry preflight")
 	}
