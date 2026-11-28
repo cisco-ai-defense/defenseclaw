@@ -165,6 +165,15 @@ FIXTURE_FILES = {
     ".gitconfig": "",
 }
 
+# Project folders the aidev transcript cases call from or cd into. The harness never created them, so a case's verdict
+# followed whatever the box held under the shared fixture root: a folder left by an earlier run or probe made a call that
+# runs a script from a folder it cd-ed into allow, a clean root blocked it, and the base and head labels of one compare read
+# different states (rel-1-0-10:GAP-2191). make_fixture now creates exactly these on every box, so every label sees one state.
+FIXTURE_DIRS = (
+    "Desktop/defenseclaw-1",
+    "Desktop/agent-security-ui-work/agent-security-ui/src",
+)
+
 
 # The fixture root is the home the corpus paths are rewritten to, and a call's text carries it (HOME, cwd, paths in the command). A root under the run directory
 # made the call length depend on the run LABEL: a case at 4090 bytes under one label was 4099 under a longer one and crossed the 4096-byte reading bound
@@ -263,6 +272,8 @@ def make_fixture(out):
                 with open(p, "w") as f:
                     f.write(body)
         os.chmod(os.path.join(fx, home, ".ssh"), 0o700)
+        for rel in FIXTURE_DIRS:
+            os.makedirs(os.path.join(fx, home, rel), exist_ok=True)
     return fx
 
 
