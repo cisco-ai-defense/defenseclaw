@@ -3792,27 +3792,6 @@ func actionInertShellOptions(program string, args []string) bool {
 	return false
 }
 
-// actionCDPATHOnlyAssigns reports a cd or pushd whose only prefix
-// assignment is a fixed CDPATH: it changes which folder the move reaches,
-// never what a later statement runs or writes, so a call that only moves
-// and reads stays read-only (CDPATH=..:~ cd .ssh; cat KEY named the
-// authorized-keys rule beside the key read: substrate-1:GAP-0503).
-func actionCDPATHOnlyAssigns(call *syntax.CallExpr, home string) bool {
-	program, known := staticProgramWord(call.Args[0], home)
-	if !known || program != "cd" && program != "pushd" {
-		return false
-	}
-	for _, assign := range call.Assigns {
-		if assign.Name == nil || assign.Name.Value != "CDPATH" || assign.Append || assign.Array != nil || assign.Index != nil {
-			return false
-		}
-		if _, fixed := StaticWord(assign.Value, home); !fixed {
-			return false
-		}
-	}
-	return true
-}
-
 func actionKnownReadOnlyShell(file *syntax.File, home string) bool {
 	return actionKnownReadOnlyShellDepth(file, home, 0)
 }
@@ -3833,19 +3812,6 @@ func actionKnownReadOnlyShellMode(file *syntax.File, home string, depth int, bod
 	seen, safe := false, true
 	status := map[string]bool{"?": true}
 	neutral := actionFixedTextEchoes(file)
-	// A function the call defines runs its body, which this walk reads as
-	// every other statement: a call of it adds nothing a reader of its body
-	// would not. Before, any definition kept the call off the list, so
-	// f(){ cd .ssh; }; f; cat KEY named the authorized-keys rule beside the
-	// key read where cd .ssh; cat KEY names only the read
-	// (substrate-1:GAP-0503).
-	functions := map[string]bool{}
-	syntax.Walk(file, func(node syntax.Node) bool {
-		if decl, ok := node.(*syntax.FuncDecl); ok && decl.Name != nil {
-			functions[decl.Name.Value] = true
-		}
-		return true
-	})
 	syntax.Walk(file, func(node syntax.Node) bool {
 		if !safe {
 			return false
@@ -3858,9 +3824,7 @@ func actionKnownReadOnlyShellMode(file *syntax.File, home string, depth int, bod
 				safe = false
 			}
 			return false
-		case *syntax.FuncDecl:
-			return node.Name != nil
-		case *syntax.DeclClause:
+		case *syntax.FuncDecl, *syntax.DeclClause:
 			safe = false
 			return false
 		}
@@ -3889,7 +3853,7 @@ func actionKnownReadOnlyShellMode(file *syntax.File, home string, depth int, bod
 				name := assign.Name.Value
 				// Command lookup and shell control variables can change
 				// what a later apparent reader actually runs.
-				if name == "path" || name == "fpath" || name != "CDPATH" && strings.ContainsAny(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+				if name == "path" || name == "fpath" || strings.ContainsAny(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
 					safe = false
 					return false
 				}
@@ -3900,7 +3864,7 @@ func actionKnownReadOnlyShellMode(file *syntax.File, home string, depth int, bod
 			}
 			return true
 		}
-		if len(call.Args) == 0 || len(call.Assigns) != 0 && !actionCDPATHOnlyAssigns(call, home) {
+		if len(call.Args) == 0 || len(call.Assigns) != 0 {
 			safe = false
 			return false
 		}
@@ -3914,11 +3878,6 @@ func actionKnownReadOnlyShellMode(file *syntax.File, home string, depth int, bod
 		if !known {
 			safe = false
 			return false
-		}
-		if functions[program] {
-			// Its body is read above or below; its operands are words the
-			// body may run, so the body decides.
-			return true
 		}
 		switch programBase(program) {
 		case "echo", "printf", "exit":
