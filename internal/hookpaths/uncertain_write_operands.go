@@ -365,14 +365,14 @@ func commandMayExpand(command string) bool {
 // one with an xargs call, whose argv is the text another stage prints at
 // run time (echo NAME | xargs cp SRC). A fixed-text xargs call names no
 // operand the walk of its words can judge, so the client carries the
-// per-user decision, as for an expanding word (rel-1-0-10:GAP-1317).
-func clientCarriesDecision(command, home string) bool {
-	return commandMayExpand(command) || commandRunsXargs(command, home)
-}
-
-// commandRunsXargs reports a call of xargs, by its own name or behind a
-// launcher the read-only reader unwraps (sudo, env, nohup, timeout ...).
-func commandRunsXargs(command, home string) bool {
+// per-user decision, as for an expanding word (rel-1-0-10:GAP-1317), when a
+// word of it may reach a protected file (xargsWordsMayReachProtected). An
+// xargs call of plain names of plain files has an empty per-user decision
+// and keeps the fast path of a fixed-text call.
+func clientCarriesDecision(command, cwd, home string) bool {
+	if commandMayExpand(command) {
+		return true
+	}
 	if !strings.Contains(command, "xargs") {
 		return false
 	}
@@ -380,6 +380,12 @@ func commandRunsXargs(command, home string) bool {
 	if !parsed {
 		return true
 	}
+	return commandRunsXargs(file, home) && xargsWordsMayReachProtected(file, cwd, home)
+}
+
+// commandRunsXargs reports a call of xargs in file, by its own name or
+// behind a launcher the read-only reader unwraps (sudo, env, nohup, timeout ...).
+func commandRunsXargs(file *syntax.File, home string) bool {
 	found := false
 	syntax.Walk(file, func(node syntax.Node) bool {
 		call, ok := node.(*syntax.CallExpr)

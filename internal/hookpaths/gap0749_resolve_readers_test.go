@@ -168,7 +168,7 @@ func gap0749ResolveReaders(command, cwd, home string) {
 	ReplaceVerbShape(command, cwd, home)
 	replaceVerbSafe(command, cwd, home)
 	writersAllProvenSafe(command, cwd, home, nil)
-	clientCarriesDecision(command, home)
+	clientCarriesDecision(command, cwd, home)
 	WriteOperandCaps(command, cwd, home)
 	actionGlobFacts(command, cwd, home)
 	LinkWalkFacts(command, cwd, home)
