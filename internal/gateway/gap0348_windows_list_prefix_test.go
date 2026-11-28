@@ -319,7 +319,7 @@ func TestGAP0348ListPrefixReadingBound(t *testing.T) {
 	// dialect, makes no reading (FX13 perf); one whose first statement is
 	// read in another dialect makes one, of that statement.
 	for command, want := range map[string]string{"cd x && ls; pwd": "", "git add -A && git commit -m wip && git status": "",
-		"fsutil.exe usn deletejournal /d D: ; echo a ; echo b": "fsutil.exe usn deletejournal /d D:"} {
+		"fsutil.exe usn deletejournal /d D: && echo a && echo b": "fsutil.exe usn deletejournal /d D:"} {
 		partial := request(command)
 		withWindowsShellDialect(&partial, true)
 		twins, cut := windowsListPrefixTwinRequests(partial, actionfacts.Analyze(partial.Input))

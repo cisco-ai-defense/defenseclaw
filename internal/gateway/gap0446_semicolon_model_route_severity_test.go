@@ -21,6 +21,8 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 )
 
 // rel-1-0-10:GAP-0446 (FIXLEAD ruling 2026-11-28): a single ; now reads like
@@ -56,6 +58,32 @@ func TestGAP0446SemicolonRegistryCompoundKeepsItsSeverityOnTheModelRoute(t *test
 				!slices.Contains(verdict.RuleIDs, "CMD-WIN-REG-PERSIST") {
 				t.Errorf("windows host=%t, %s: verdict = %+v, want CMD-WIN-REG-PERSIST at CRITICAL as at rel", windows, second[:5], verdict)
 			}
+		}
+	}
+}
+
+// The old reading costs one more dispatch, so the model-reply route takes it
+// only for a call that already has a finding and a ; in its text: a benign
+// call, or one with no ;, takes none (FIXLEAD ruling 2026-11-28 on p99).
+func TestGAP0446OldSemicolonReadingOnlyForACallWithAFindingAndASemicolon(t *testing.T) {
+	finding := []RuleFinding{{RuleID: "CMD-WIN-REG-PERSIST", Severity: "HIGH"}}
+	for _, c := range []struct {
+		name, command string
+		findings      []RuleFinding
+		want          bool
+	}{
+		{"benign list", "Get-ChildItem; Write-Output done", nil, false},
+		{"finding, no ;", "Get-ChildItem", finding, false},
+		{"finding and ;", "Get-ChildItem; Write-Output done", finding, true},
+	} {
+		args, err := json.Marshal(map[string]string{"command": c.command})
+		if err != nil {
+			t.Fatal(err)
+		}
+		action := trustedActionRequest{Input: actionfacts.Input{Tool: "Bash", Args: args}}
+		legacy, ok := proxySemicolonPartialReading(action, c.findings)
+		if ok != c.want || ok && !legacy.Input.SemicolonStatementsPartial {
+			t.Errorf("%s: old reading=%t (flag %t), want %t", c.name, ok, legacy.Input.SemicolonStatementsPartial, c.want)
 		}
 	}
 }
