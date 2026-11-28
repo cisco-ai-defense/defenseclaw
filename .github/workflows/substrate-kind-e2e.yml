@@ -91,6 +91,7 @@ jobs:
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
           python-version: "3.13"
+          ignore-nothing-to-cache: true
       - name: Run the Substrate kind E2E
         env:
           E2E_CLUSTER_MODE: create
