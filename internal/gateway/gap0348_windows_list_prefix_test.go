@@ -283,7 +283,9 @@ func TestGAP0348ListPrefixReadingBound(t *testing.T) {
 		}
 		return trustedActionRequest{Input: actionfacts.Input{Tool: "Bash", Args: args, CWD: `C:\work`}}
 	}
-	call := request("git show --output=.git/config HEAD ; echo done")
+	// && keeps the call's PowerShell reading partial; a single ; no longer
+	// does (rel-1-0-10:GAP-0446): there the call reads both statements itself.
+	call := request("git show --output=.git/config HEAD && echo done")
 	if twins, cut := windowsListPrefixTwinRequests(call, actionfacts.Analyze(call.Input)); len(twins) != 0 || cut.Any() {
 		t.Error("a call with no Windows readings (a Linux or macOS hook) has a list-prefix reading")
 	}
