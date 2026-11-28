@@ -526,13 +526,14 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 					readOnly = actionKnownReadOnlyShellMode(&syntax.File{Stmts: []*syntax.Stmt{stmt}}, home, 0, true) ||
 						actionReaderToSink(stmt, home, memo.unknownRolesExcused())
 				}
-				if !readOnly && pwdHeads {
-					// $(pwd), `pwd` and "$(pwd)" print the folder the command
-					// runs in, the one $PWD names: a reader with such a head
-					// reads as its $PWD spelling does (rel-1-0-10:GAP-1608,
-					// ruling option a).
-					readOnly = actionKnownReadOnlyShellWalk(&syntax.File{Stmts: []*syntax.Stmt{stmt}}, home, 0, memo.nonWritesExcused(), true)
-				}
+				// pwdRead: a reader whose words hold a bare $(pwd), `pwd` or
+				// "$(pwd)" head, which prints the folder $PWD names. Its
+				// capped pattern walk is the read its $PWD spelling is
+				// (TRUNCATED, globRead below), not a writer's operand
+				// (rel-1-0-10:GAP-1608, ruling option a). The statement keeps
+				// its other readings.
+				pwdRead := !readOnly && pwdHeads &&
+					actionKnownReadOnlyShellWalk(&syntax.File{Stmts: []*syntax.Stmt{stmt}}, home, 0, memo.nonWritesExcused(), true)
 				// The excuse of ActionMentionsNoWriteRole reads a call as a reader
 				// only when the program it runs
 				// (and a bash -c body's) is a bare name or one in a system folder:
@@ -617,7 +618,7 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 				// A cd in a read-only group moves only the group, where
 				// nothing writes: its folder word is no write target.
 				groupedCD := groupedReads[stmt] && actionCallChangesDirectory(call, home)
-				globRead = readOnly
+				globRead = readOnly || pwdRead
 				for _, word := range call.Args {
 					if blankReads && len(removedEntries) == 0 && len(replacedEntries) == 0 {
 						judgedWords = append(judgedWords, word)
