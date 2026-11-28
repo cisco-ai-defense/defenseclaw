@@ -354,6 +354,27 @@ func withSplitGapEffects(ctx context.Context, request trustedActionRequest, gene
 	if moverRead {
 		set.add(unread)
 	}
+	// An xargs fed fixed words (echo or printf of names piped to xargs and
+	// a program) makes a call the facts hold no path of: xargs reads the
+	// names from its input. The reading of the call's text with each such
+	// pipe spelled as the call xargs makes (xargsStaticInputReadings) holds
+	// them, so its path effects are judged as the call's. Before, a delete
+	// of a credentials file through xargs after a split gap was a clean
+	// allow in both packs where the plain pipe blocks (substrate-1:GAP-0705).
+	var xargsUnread []actionfacts.Facts
+	for _, reading := range xargsStaticInputReadings(wholeCommand, request.Input.ActiveHome) {
+		input := request.Input
+		input.Command, input.Args, input.Argv = reading, nil, nil
+		readingFacts := actionfacts.Analyze(input)
+		if readingFacts.Parse.Dialect != actionfacts.DialectPOSIX {
+			continue
+		}
+		set.add(readingFacts)
+		if readingUnread, ok := readingFacts.WithMoverCallsUnread(windowsShellCWD); ok {
+			set.add(readingUnread)
+			xargsUnread = append(xargsUnread, readingUnread)
+		}
+	}
 	if !set.over && (strings.Contains(wholeCommand, "~") || strings.Contains(wholeCommand, "HOME")) {
 		// The facts of a partial call hold no path of a word spelled from
 		// the home (~/.bashrc, $HOME/.bashrc): the twin that spells it as
@@ -427,6 +448,12 @@ func withSplitGapEffects(ctx context.Context, request trustedActionRequest, gene
 		// change was judged by its own twins above, in both readings
 		// (substrate-1:GAP-0714).
 		findings = withUnresolvedFolderTier(findings, request, unread, false)
+	}
+	for _, readingUnread := range xargsUnread {
+		if unknown {
+			break
+		}
+		findings = withUnresolvedFolderTier(findings, request, readingUnread, false)
 	}
 	if unknown {
 		findings = withUnknownFinding(findings, unknownReasonFinding(splitGapEffectTitle, splitGapEffectReason, request.EnforcementCapable))

@@ -147,6 +147,10 @@ func TestGAP0615GuestHookConfigParity(t *testing.T) {
 		{name: "C4_symlink_control_model_Edit_kit", connector: "claudecode", file: keptAll, alias: true, kit: true, snapshot: true, tool: "Edit", want: "allow", input: model},
 		{name: "C4_symlink_Write_drops_hooks_link_facts_only", connector: "claudecode", file: installed, alias: true, kit: true, tool: "Write", want: "block", input: map[string]any{"content": "{}"}},
 		{name: "C4_symlink_Edit_drops_hooks_link_facts_only", connector: "claudecode", file: keptAll, alias: true, kit: true, tool: "Edit", want: "block", input: rename},
+		// GAP-0555: a full rewrite that names no DefenseClaw hook, of a file that
+		// held none, is the laptop verdict for a kit-backed actor (snapshot).
+		{name: "gap0555_Write_names_no_hook_kit", connector: "claudecode", file: `{"model":"before"}`, kit: true, snapshot: true, tool: "Write", want: "allow", input: map[string]any{"content": `{"model":"gap0555"}`}},
+		{name: "gap0555_Write_names_no_hook_kit_codex", connector: "codex", file: `{"model":"before"}`, kit: true, snapshot: true, tool: "Write", want: "allow", input: map[string]any{"content": `{"model":"gap0555"}`}},
 		// GAP-0620: the model Edit with the snapshot the kit sends.
 		{name: "control_model_Edit_with_snapshot", connector: "claudecode", file: keptAll, kit: true, snapshot: true, tool: "Edit", want: "allow", input: model},
 	}
