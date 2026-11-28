@@ -169,3 +169,42 @@ func TestKindE2ECoversTheChartDefaultWithTheSkillScannerOff(t *testing.T) {
 		}
 	})
 }
+
+// substrate-1:GAP-1133: with the skill scanner off the kind E2E installs
+// nothing through uv, so the uv cache directory never exists and the
+// astral-sh/setup-uv post step failed the job after the E2E itself passed
+// ("Cache path ... does not exist on disk"). The setup-uv step must set
+// ignore-nothing-to-cache so that run is green.
+func TestKindE2ESetupUVToleratesAnEmptyCache(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", "substrate-kind-e2e.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")
+	steps := 0
+	for i, line := range lines {
+		if !strings.Contains(line, "astral-sh/setup-uv@") {
+			continue
+		}
+		steps++
+		// The step runs from its "- uses:" line to the next list item at
+		// the same indentation.
+		indent := strings.Index(line, "- ")
+		found := false
+		for _, next := range lines[i+1:] {
+			if strings.HasPrefix(next, strings.Repeat(" ", indent)+"- ") {
+				break
+			}
+			if strings.Join(strings.Fields(next), " ") == "ignore-nothing-to-cache: true" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("the setup-uv step at line %d of substrate-kind-e2e.yml does not set ignore-nothing-to-cache: true", i+1)
+		}
+	}
+	if steps == 0 {
+		t.Fatal("substrate-kind-e2e.yml has no astral-sh/setup-uv step")
+	}
+}
