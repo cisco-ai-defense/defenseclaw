@@ -6,6 +6,7 @@
 package enterpriseunix
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -44,11 +45,24 @@ func TestGAP2142SetupRanStaysUntilTheAccountWritesItsOwnInstallRecord(t *testing
 			openshell.InstallerVersion, openshell.InstallerVersion, openshell.SupportedMin, h.alice.Name, r)
 	}
 
-	// Once alice's daemon writes its own install record, that record
-	// decides and the root entry goes.
+	// Once alice's own install record names a release at or below the pin,
+	// that record decides: the kept entry refuses nothing.
+	h.installTarballFiles(t, h.alice, openshell.SupportedMin)
+	requireOK(t, h.ensure(sandboxConfig(t, "linux", true, setup(openshell.SupportedMin))))
+}
+
+// pruneSetupRan drops only the entries of accounts that have an install
+// record of their own (that record decides for them).
+func TestGAP2142PruneSetupRanDropsOnlyAccountsWithTheirOwnRecord(t *testing.T) {
+	h := newOSHost(t, "linux")
 	h.installTarballFiles(t, h.alice, openshell.InstallerVersion)
-	requireOK(t, h.ensure(sandboxConfig(t, "linux", true, setup(openshell.InstallerVersion))))
-	if got, ok := h.env.loadOpenShellState().SetupRan[uid]; ok {
-		t.Fatalf("SetupRan[%s] = %q kept after %s wrote its own install record", uid, got, h.alice.Name)
+	alice, other := strconv.Itoa(h.alice.UID), strconv.Itoa(h.alice.UID+4242)
+	state := &openshellState{SetupRan: map[string]string{alice: openshell.InstallerVersion, other: openshell.InstallerVersion}}
+	(&lifecycle{env: h.env}).pruneSetupRan(context.Background(), state)
+	if _, ok := state.SetupRan[alice]; ok {
+		t.Errorf("SetupRan keeps %s, whose install record now decides", h.alice.Name)
+	}
+	if state.SetupRan[other] != openshell.InstallerVersion {
+		t.Errorf("SetupRan %v dropped an account with no install record of its own", state.SetupRan)
 	}
 }
