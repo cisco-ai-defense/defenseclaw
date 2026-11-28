@@ -158,6 +158,8 @@ DefenseClaw 1.0.11 follows 1.0.10. It is a fix release. It updates OpenShell to 
 
 ### Known limits
 
+- **Strict keeps blocking .example, .bak and .template copies of credential files on Windows.** `default` and `permissive` do not block them.
+
 - **A PowerShell folder taken from an environment variable is not followed.** After `Set-Location $env:X` or `pwsh -wd $env:X`, a following relative write is judged by its file name only: obvious credential file names alert, and block with `strict`.
 
 - **An OpenShell upgrade cannot be undone.** Rolling DefenseClaw back keeps OpenShell 0.1.9. An older OpenShell starts only after its gateway database (`~/.local/state/openshell/gateway/openshell.db`) is moved aside, which drops the records of your sandboxes, so pull their work back first.
