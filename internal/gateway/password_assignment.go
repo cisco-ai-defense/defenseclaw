@@ -223,12 +223,15 @@ func bareWeakPasswordAssignment(text, match string, start int) bool {
 
 // passwordAssignmentValue splits a match of key, separator and value: the
 // key, the value and whether a quote opens it. The key is an identifier,
-// maybe quoted or escaped as in JSON text; the separator is =>, :=, ==, =
-// or :. The value may start on the next line or after an inline-code
-// backtick, which is not a quote.
+// maybe with a hyphen inside (pass-phrase: the key words are pack data, a
+// pack may add a hyphenated one, rel-1-0-10:GAP-2186), maybe quoted or
+// escaped as in JSON text; the separator is =>, :=, ==, = or :. The value
+// may start on the next line or after an inline-code backtick, which is not
+// a quote.
 func passwordAssignmentValue(match string) (key, value string, quoted, ok bool) {
 	i := 0
-	for i < len(match) && (isIdentByte(match[i])) {
+	for i < len(match) && (isIdentByte(match[i]) ||
+		match[i] == '-' && i > 0 && i+1 < len(match) && isIdentByte(match[i+1])) {
 		i++
 	}
 	key = match[:i]

@@ -521,12 +521,13 @@ func jsonArgsText(raw json.RawMessage) string {
 // chatShapeMessage is an OpenAI chat-shaped message or delta: content (a
 // string or content parts), refusal, the reasoning fields OpenAI-compatible
 // servers add (reasoning_content: DeepSeek, vLLM, xAI; reasoning:
-// OpenRouter, Ollama), and tool calls.
+// OpenRouter, Ollama; reasoning_details: OpenRouter), and tool calls.
 type chatShapeMessage struct {
 	Content          json.RawMessage `json:"content"`
 	Refusal          json.RawMessage `json:"refusal"`
 	ReasoningContent json.RawMessage `json:"reasoning_content"`
 	Reasoning        json.RawMessage `json:"reasoning"`
+	ReasoningDetails json.RawMessage `json:"reasoning_details"`
 	ToolCalls        []struct {
 		Index    int `json:"index"`
 		Function struct {
@@ -537,6 +538,52 @@ type chatShapeMessage struct {
 	Audio        *struct {
 		Transcript string `json:"transcript"`
 	} `json:"audio"`
+}
+
+// reasoningObjectText is the text of a reasoning field sent as an object
+// ({"text": ...}) instead of a string, else "" (rel-1-0-10:GAP-2186).
+func reasoningObjectText(raw json.RawMessage) string {
+	if len(raw) == 0 || raw[0] != '{' {
+		return ""
+	}
+	var o struct {
+		Text json.RawMessage `json:"text"`
+	}
+	if json.Unmarshal(raw, &o) != nil {
+		return ""
+	}
+	return respJSONString(o.Text)
+}
+
+// reasoningDetailsTexts is the readable text of OpenRouter reasoning_details:
+// the text of reasoning.text parts and the summary of reasoning.summary
+// parts. Encrypted parts carry no model text the client can read.
+func reasoningDetailsTexts(raw json.RawMessage) []string {
+	if len(raw) == 0 || raw[0] != '[' {
+		return nil
+	}
+	var parts []struct {
+		Type    string          `json:"type"`
+		Text    json.RawMessage `json:"text"`
+		Summary json.RawMessage `json:"summary"`
+	}
+	if json.Unmarshal(raw, &parts) != nil {
+		return nil
+	}
+	var out []string
+	for _, p := range parts {
+		var s string
+		switch p.Type {
+		case "reasoning.text":
+			s = respJSONString(p.Text)
+		case "reasoning.summary":
+			s = respJSONString(p.Summary)
+		}
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // legacyFunctionCall is the chat function_call that came before tool_calls
@@ -620,11 +667,25 @@ func chatMessagePieces(choice int, m *chatShapeMessage, withTools bool) []respon
 	if s := respJSONString(m.Refusal); s != "" {
 		out = append(out, refusalPiece(choice, s))
 	}
+	reasoning := false
 	if s := respJSONString(m.ReasoningContent); s != "" {
 		out = append(out, reasoningPiece(choice, s))
+		reasoning = true
 	}
 	if s := respJSONString(m.Reasoning); s != "" {
 		out = append(out, reasoningPiece(choice, s))
+		reasoning = true
+	} else if s := reasoningObjectText(m.Reasoning); s != "" {
+		out = append(out, reasoningPiece(choice, s))
+		reasoning = true
+	}
+	if !reasoning {
+		// OpenRouter repeats a reasoning delta in reasoning_details; read
+		// the details only when the message has no reasoning string, so
+		// the same text is not read twice (rel-1-0-10:GAP-2186).
+		for _, s := range reasoningDetailsTexts(m.ReasoningDetails) {
+			out = append(out, reasoningPiece(choice, s))
+		}
 	}
 	if m.Audio != nil && m.Audio.Transcript != "" {
 		out = append(out, responsePiece{lane: responseLane{choice: choice, field: responseFieldTranscript}, text: m.Audio.Transcript})
