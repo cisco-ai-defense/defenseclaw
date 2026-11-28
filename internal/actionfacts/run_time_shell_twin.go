@@ -76,6 +76,15 @@ type shellWordReader struct {
 	// namespace wrapper (chroot, nsenter) to a shell (rel-1-0-10:GAP-2132);
 	// callRootWrapper is set for the call shellCallProgram read last.
 	rootWrapper, callRootWrapper bool
+	// newReading is set when the twin runs text by a reading rel/1.0.11
+	// 4bcc116f3e did not have: the current-shell group of source <(...),
+	// the text source /dev/stdin reads (GAP-1151) or the text of a script
+	// an earlier statement wrote (GAP-1502). relReading is the reading of
+	// that rel: source <(...) is read as the child bash -c it was, and the
+	// other two are not read. The gateway judges a twin with a new reading
+	// as a raise only and the rel reading beside it, so neither gives back
+	// a cell rel held (rel-1-0-10:GAP-2314).
+	newReading, relReading bool
 }
 
 type shellWordKey struct {
@@ -291,7 +300,7 @@ func (r *shellWordReader) expand(word *syntax.Word, zeroIsShell bool, lastShell 
 // gateway judges such a call at the unknown tier of the pack at least, with
 // or without a twin (rel-1-0-10:GAP-1147).
 func RunTimeShellTwin(command string) (twin string, ok bool, truncated bounded.CapSet, unread bool) {
-	twin, ok, truncated, unread, _ = RunTimeShellTwinReading(command)
+	twin, ok, truncated, unread, _, _ = RunTimeShellTwinReading(command)
 	return twin, ok, truncated, unread
 }
 
@@ -301,9 +310,27 @@ func RunTimeShellTwin(command string) (twin string, ok bool, truncated bounded.C
 // twin as a raise only (actionfacts.Input.FloorRaiseOnly): its findings never
 // take the effect finding of the call, so the twin of chroot / sh <<E never
 // gives back the grade the call held before it (rel-1-0-10:GAP-2132).
-func RunTimeShellTwinReading(command string) (twin string, ok bool, truncated bounded.CapSet, unread, rootWrapper bool) {
+//
+// newReading reports a twin that runs text by a reading rel/1.0.11 did not
+// have (GAP-1151, GAP-1502): the gateway judges it as a raise only too, and
+// judges RunTimeShellRelTwin beside it (rel-1-0-10:GAP-2314).
+func RunTimeShellTwinReading(command string) (twin string, ok bool, truncated bounded.CapSet, unread, rootWrapper, newReading bool) {
 	var trunc bounded.Truncated
 	reader := newShellWordReader(&trunc)
+	twin, ok = runTimeShellTwin(command, 0, true, reader)
+	return twin, ok, trunc.Set(&reader.words, &reader.copied), reader.unread, reader.rootWrapper, reader.newReading
+}
+
+// RunTimeShellRelTwin is the run-time shell reading of command as rel/1.0.11
+// 4bcc116f3e read it: source <(...) and . <(...) run their text as a child
+// bash -c, and neither source /dev/stdin nor the run of a script the call
+// wrote is read. The gateway judges it beside a twin whose RunTimeShellTwinReading
+// reports newReading, as the stricter of the readings, so the new readings
+// only raise a call (rel-1-0-10:GAP-2314).
+func RunTimeShellRelTwin(command string) (twin string, ok bool, truncated bounded.CapSet, unread, rootWrapper bool) {
+	var trunc bounded.Truncated
+	reader := newShellWordReader(&trunc)
+	reader.relReading = true
 	twin, ok = runTimeShellTwin(command, 0, true, reader)
 	return twin, ok, trunc.Set(&reader.words, &reader.copied), reader.unread, reader.rootWrapper
 }
@@ -676,10 +703,12 @@ func runTimeShellTwin(command string, depth int, zeroIsShell bool, reader *shell
 			if nested, changed := runTimeShellTwin(script, depth+1, true, reader); changed {
 				script = nested
 			}
-			if sourced && !found {
+			if sourced && !found && !reader.relReading {
 				// source <(...) and . <(...) run the text in the current
 				// shell, so a cd in it moves the statements after it
-				// (rel-1-0-10:GAP-1151).
+				// (rel-1-0-10:GAP-1151). The rel reading is the child
+				// bash -c below (GAP-2314).
+				reader.newReading = true
 				sourceScript(call, len(call.Args)-1, script)
 				return false
 			}
@@ -693,7 +722,8 @@ func runTimeShellTwin(command string, depth int, zeroIsShell bool, reader *shell
 			// (rel-1-0-10:GAP-1147, GAP-1193).
 			reader.unread = true
 		}
-		if fileAt, sourced := sourcedStdinCall(call.Args, at, program); sourced {
+		if fileAt, sourced := sourcedStdinCall(call.Args, at, program); sourced && !reader.relReading {
+			reader.newReading = true
 			// source /dev/stdin, . /dev/fd/0: the current shell runs the
 			// text it reads on its standard input, as a shell reading its
 			// script there does (rel-1-0-10:GAP-1151). Known text is the
@@ -740,7 +770,7 @@ func runTimeShellTwin(command string, depth int, zeroIsShell bool, reader *shell
 			}
 			return true
 		}
-		if target, fileAt, sourced, runs := writtenScriptRunTarget(call.Args, at, program, found); runs && depth < maxNestedShellStrings {
+		if target, fileAt, sourced, runs := writtenScriptRunTarget(call.Args, at, program, found); runs && depth < maxNestedShellStrings && !reader.relReading {
 			// sh F, . F, ./F of a file an earlier statement of the call wrote
 			// with text the reading knows (cat > F <<'EOF' ... EOF; sh F):
 			// the call runs that text, so the twin runs it in place
@@ -749,6 +779,7 @@ func runTimeShellTwin(command string, depth int, zeroIsShell bool, reader *shell
 			// (sh F) and the reading is TRUNCATED (the one bound rule).
 			if text, known := written.latest(target, int(call.Pos().Offset())); known &&
 				(sourced || found || shebangRunsPOSIXShell(text)) && reader.copied.TakeN(len(text)) {
+				reader.newReading = true
 				unpendCall(call)
 				if nested, changed := runTimeShellTwin(text, depth+1, true, reader); changed {
 					text = nested

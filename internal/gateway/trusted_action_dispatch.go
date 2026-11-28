@@ -1155,15 +1155,23 @@ func dispatchTrustedActionOnceIn(
 	// "$SHELL" -c TEXT, "$SHELL" <<< TEXT) runs TEXT as the literal shell
 	// call does: that reading is judged too, and the stricter of the two
 	// readings counts (rel-1-0-10:GAP-0980).
-	var shellTwin trustedActionRequest
-	var shellTwinOK, shellUnread bool
+	var shellTwin, relShellTwin trustedActionRequest
+	var shellTwinOK, relShellTwinOK, shellUnread bool
 	var shellCaps bounded.CapSet
 	if !request.skipRunTimeShellTwin {
-		shellTwin, shellTwinOK, shellCaps, shellUnread = runTimeShellTwinRequest(request)
+		shellTwin, shellTwinOK, shellCaps, shellUnread, relShellTwin, relShellTwinOK = runTimeShellTwinRequest(request)
 	}
 	if shellTwinOK {
 		defer func() {
 			findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, shellTwin))
+		}()
+	}
+	if relShellTwinOK {
+		// The twin ran text by a reading rel/1.0.11 did not have (GAP-1151,
+		// GAP-1502) and only raises the call: the rel reading is judged
+		// beside it, as the stricter of the readings (rel-1-0-10:GAP-2314).
+		defer func() {
+			findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, relShellTwin))
 		}()
 	}
 	// A Bash or zsh all-output redirect (cmd &> f, cmd &>> f, cmd >& f)
@@ -11221,25 +11229,39 @@ func wrappedStateMutationRule(ruleID string) bool {
 // (rel-1-0-10:GAP-1041), with or without a twin; so is unread, a shell of
 // the call that runs here-document text the reading cannot know
 // (rel-1-0-10:GAP-1147).
-func runTimeShellTwinRequest(request trustedActionRequest) (twin trustedActionRequest, ok bool, caps bounded.CapSet, unread bool) {
+//
+// rel is the twin of actionfacts.RunTimeShellRelTwin when the twin ran text by
+// a reading rel/1.0.11 did not have (newReading): that twin is a raise only,
+// and rel (when it reads the call at all, and differently) is judged beside
+// it, so source <(...), source /dev/stdin and a written script's run keep
+// every cell rel held (rel-1-0-10:GAP-2314).
+func runTimeShellTwinRequest(request trustedActionRequest) (twin trustedActionRequest, ok bool, caps bounded.CapSet, unread bool, rel trustedActionRequest, relOK bool) {
 	if request.Input.DialectHint != actionfacts.DialectPOSIX && request.Input.DialectHint != "" {
-		return trustedActionRequest{}, false, caps, false
+		return trustedActionRequest{}, false, caps, false, rel, false
 	}
 	command, known := trustedBashCommandInput(request.Input)
 	if !known {
-		return trustedActionRequest{}, false, caps, false
+		return trustedActionRequest{}, false, caps, false, rel, false
 	}
-	rewritten, ok, caps, unread, rootWrapper := actionfacts.RunTimeShellTwinReading(command)
+	rewritten, ok, caps, unread, rootWrapper, newReading := actionfacts.RunTimeShellTwinReading(command)
 	if !ok || rewritten == command {
-		return trustedActionRequest{}, false, caps, unread
+		return trustedActionRequest{}, false, caps, unread, rel, false
 	}
 	twin = bashReadingRequest(request, command, rewritten)
 	// A twin read through chroot or nsenter is a reading 1.0.10 did not
 	// have: it raises the call and takes no effect finding of it
 	// (foldTargetsFor), so chroot / sh <<E keeps the CRITICAL its effect
-	// finding gives (rel-1-0-10:GAP-2132, GAP-1984).
-	twin.Input.FloorRaiseOnly = twin.Input.FloorRaiseOnly || rootWrapper
-	return twin, true, caps, unread
+	// finding gives (rel-1-0-10:GAP-2132, GAP-1984). So does a twin that
+	// runs text by a reading rel/1.0.11 did not have (GAP-2314).
+	twin.Input.FloorRaiseOnly = twin.Input.FloorRaiseOnly || rootWrapper || newReading
+	if newReading {
+		if relText, relRead, _, _, relRoot := actionfacts.RunTimeShellRelTwin(command); relRead && relText != command && relText != rewritten {
+			rel = bashReadingRequest(request, command, relText)
+			rel.Input.FloorRaiseOnly = rel.Input.FloorRaiseOnly || relRoot
+			relOK = true
+		}
+	}
+	return twin, true, caps, unread, rel, relOK
 }
 
 // stateGlobTwinRequest returns the request for actionfacts.StateGlobTwin of
