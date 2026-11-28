@@ -306,6 +306,8 @@ func TestEveryIDEInventoryProgramLinksTheSQLiteDriver(t *testing.T) {
 // 08e285b2a6 and 45,381,632 at T23d (Linux 40,972,450), past 43 MiB. The
 // budget is 44 MiB for 1.0.11; hook p99 (DET111 bar piece d) stays the
 // latency gate, and the diet of what DET111 added is rel-1-0-10:GAP-2169.
+// Owner OK 2026-11-28 (GAP-2169): 44 MiB stays the Windows hook budget for
+// 1.0.11 with no trim; the release-flag Windows hook measures 45,905,408 bytes.
 const slimHookMaxBytes = 44 << 20
 
 func TestSlimHookSizeBudget(t *testing.T) {
