@@ -20,11 +20,12 @@ import (
 // mv/install/rsync destination outside process links is not listed
 // (GAP-2275).
 func TestGAP2287LiteralWritesKeepSameCommandLinkSteps(t *testing.T) {
+	key := "authorized_" + "keys"
 	if runtime.GOOS == "windows" {
-		t.Skip("POSIX folders and process links: Windows has no /proc and reads a dot-dot step lexically (dotDotReadsLexically)")
+		gap2287WindowsLiteralWriteRows(t, key)
+		return
 	}
 	const cwd, home = "/sandbox/app", "/sandbox"
-	key := "authorized_" + "keys"
 	for _, writer := range []string{"mv /tmp/k", "install /tmp/k", "rsync /tmp/k", "cp /tmp/k"} {
 		for _, row := range []struct{ link, dest, want string }{
 			{"ln -s /proc/self/cwd L", "L/../.ssh/" + key, cwd + "/L/../.ssh/" + key},
@@ -56,6 +57,58 @@ func TestGAP2287LiteralWritesKeepSameCommandLinkSteps(t *testing.T) {
 	}
 }
 
+// gap2287WindowsLiteralWriteRows are the rows of
+// TestGAP2287LiteralWritesKeepSameCommandLinkSteps from a drive folder. A
+// Windows host has no process links and reads a dot-dot step by name
+// (dotDotReadsLexically): a cp through a link the same command makes writes
+// the file the cleaned spelling names, whatever the link reaches; a mv,
+// install or rsync destination is not listed, as GAP-2275 lists none without
+// a link to follow; the link name of the ln call is listed (rel-1-0-10:GAP-2308).
+func gap2287WindowsLiteralWriteRows(t *testing.T, key string) {
+	t.Helper()
+	cwd := filepath.Join(`C:\`, "sandbox", "app")
+	home := filepath.Dir(cwd)
+	at := func(parts ...string) string {
+		return filepath.ToSlash(filepath.Join(append([]string{cwd}, parts...)...))
+	}
+	listed := func(command string) []string {
+		got := LiteralWriteOperands(command, cwd, home)
+		for i := range got {
+			got[i] = filepath.ToSlash(got[i])
+		}
+		return got
+	}
+	process := "/proc/self/" + "cwd"
+	drive := filepath.ToSlash(filepath.Join(home, ".ssh", "x"))
+	for _, row := range []struct{ link, dest, want string }{
+		{"ln -s " + process + " L", "L/../.ssh/" + key, at(".ssh", key)},
+		{"ln -s " + drive + " L", "L/../" + key, at(key)},
+	} {
+		command := row.link + " && cp /tmp/k " + row.dest
+		if got := listed(command); !slices.Contains(got, row.want) || !slices.Contains(got, at("L")) {
+			t.Errorf("%q: literal writes %q, want %s and the link name among them", command, got, row.want)
+		}
+		for _, writer := range []string{"mv /tmp/k", "install /tmp/k", "rsync /tmp/k"} {
+			command := row.link + " && " + writer + " " + row.dest
+			if got := listed(command); !slices.Equal(got, []string{at("L")}) {
+				t.Errorf("%q: literal writes %q, want only the link name %s (GAP-2275)", command, got, at("L"))
+			}
+		}
+	}
+	for _, command := range []string{
+		"mv a.txt x/../notes.txt",
+		"install a.txt x/../notes.txt",
+		"rsync -a src/ x/../backup/",
+	} {
+		if got := listed(command); len(got) != 0 {
+			t.Errorf("%q: literal writes %q, want none (GAP-2275)", command, got)
+		}
+	}
+	if got := listed("cp a.txt x/../notes.txt"); !slices.Equal(got, []string{at("notes.txt")}) {
+		t.Errorf("cp through a plain x/..: literal writes %q, want the cleaned name (GAP-2274)", got)
+	}
+}
+
 func TestGAP2287LinkBeforeStep(t *testing.T) {
 	made := madeLinks{"/w/L": "/proc/self/cwd", "/w/P": "/srv/plain"}
 	for _, row := range []struct {
@@ -77,13 +130,24 @@ func TestGAP2287LinkBeforeStep(t *testing.T) {
 	if none.linkBeforeStep("/w/L/x") {
 		t.Error("no made link and no dot-dot: no link to follow")
 	}
+	dir := t.TempDir()
+	err := os.Symlink(filepath.Join(dir, "real"), filepath.Join(dir, "disk"))
 	if runtime.GOOS == "windows" {
-		// The walk reads POSIX placed paths only: Windows reads a dot-dot
-		// step after a link lexically (dotDotReadsLexically).
+		// Windows reads a dot-dot step after a link by name
+		// (dotDotReadsLexically): the spelling is cleaned there, in either
+		// separator (rel-1-0-10:GAP-2309). An account that may not make a
+		// link (a Limited token) has read the rows above.
+		if err != nil {
+			return
+		}
+		for _, path := range []string{filepath.Join(dir, "disk") + `\..\x`, filepath.ToSlash(filepath.Join(dir, "disk")) + "/../x"} {
+			if none.linkBeforeStep(path) {
+				t.Errorf("linkBeforeStep(%q) on Windows: a dot-dot after a link on disk is read by name", path)
+			}
+		}
 		return
 	}
-	dir := t.TempDir()
-	if err := os.Symlink(filepath.Join(dir, "real"), filepath.Join(dir, "disk")); err != nil {
+	if err != nil {
 		t.Skip(err)
 	}
 	if !none.linkBeforeStep(filepath.Join(dir, "disk") + "/../x") {
@@ -125,7 +189,13 @@ func TestGAP2288DotDotMoveDestinations(t *testing.T) {
 // its length squared: a 60 KB command (under actionfacts.MaxCommandBytes) took
 // seconds. The walk keeps a running prefix now, so it costs one pass.
 func TestGAP2287LinkBeforeStepScale(t *testing.T) {
-	const cwd, home = "/sandbox/app", "/sandbox"
+	cwd, home, out := "/sandbox/app", "/sandbox", "/srv/out"
+	if runtime.GOOS == "windows" {
+		// The same rows from a drive folder, with a drive link target
+		// (rel-1-0-10:GAP-2310).
+		cwd = filepath.Join(`C:\`, "sandbox", "app")
+		home, out = filepath.Dir(cwd), "C:/srv/out"
+	}
 	long := strings.Repeat("d/", 29000)
 	made := madeLinks{"/w/L": "/srv/out"}
 	for _, path := range []string{"/w/L/" + long + "f", "/w/L/" + long + "../f", "/w/" + long[:40000] + strings.Repeat("x/../", 3000) + "f"} {
@@ -133,23 +203,18 @@ func TestGAP2287LinkBeforeStepScale(t *testing.T) {
 			t.Errorf("linkBeforeStep of a %d-byte path: %.0f allocations, want a few (one pass, not one per part)", len(path), allocs)
 		}
 	}
-	if runtime.GOOS == "windows" {
-		// The command rows place POSIX folders, which a Windows host does not
-		// read (TestGAP2287LiteralWritesKeepSameCommandLinkSteps).
-		return
-	}
 	for _, row := range []struct {
 		name string
 		run  func() int
 	}{
 		{"cp through a made link", func() int {
-			return len(LiteralWriteOperands("ln -s /srv/out L && cp a.txt L/"+long+"f", cwd, home))
+			return len(LiteralWriteOperands("ln -s "+out+" L && cp a.txt L/"+long+"f", cwd, home))
 		}},
 		{"mv dot-dot through a made link", func() int {
-			return len(LiteralWriteOperands("ln -s /srv/out L && mv a.txt L/"+long+"../f", cwd, home))
+			return len(LiteralWriteOperands("ln -s "+out+" L && mv a.txt L/"+long+"../f", cwd, home))
 		}},
 		{"guard mv dot-dot through a made link", func() int {
-			return len(DotDotMoveDestinations("ln -s /srv/out L && mv a.txt L/"+long+"../f", cwd, home))
+			return len(DotDotMoveDestinations("ln -s "+out+" L && mv a.txt L/"+long+"../f", cwd, home))
 		}},
 	} {
 		best := time.Duration(1 << 62)
