@@ -49,7 +49,8 @@ func gap0299RowMark() string {
 // the literal pre-check of the glob-options gate, and its expression (no
 // literal prefix) ran the regexp NFA over the whole call once per reader
 // that asked, about 60% of the decision; the gate is a linear scan now
-// (globOptionsChangeScan) and runs no expression.
+// (globOptionsChangeScan) and runs no expression, which the test checks
+// from the gate's source (gap0299GateExpressionRuns).
 func TestGAP0299ProseHereDocumentRegexRuns(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the counts are of the POSIX readers")
@@ -75,12 +76,21 @@ func TestGAP0299ProseHereDocumentRegexRuns(t *testing.T) {
 	if regexes > gap0299MaxProseRegexRuns {
 		t.Errorf("regex runs over the 1 MiB prose text in one call = %d, bound %d", regexes, gap0299MaxProseRegexRuns)
 	}
+	gate := gap0299GateExpressionRuns(t)
+	t.Logf("COUNTED gate expressions=%d", len(gate))
+	if len(gate) > 0 {
+		t.Errorf("the glob-options text gate %s runs %d regular expression(s) over every call's whole text, want 0 (rel-1-0-10:GAP-0299, GAP-2220): %s",
+			gap0299GateFunc, len(gate), strings.Join(gate, "; "))
+	}
 }
 
-// gap0299MaxProseRegexRuns is the bound of one cold prose call. The text
-// has no digit (gap0299RowMark), so no rule regex passes its pre-check: 0
-// runs at 0859b551d4 in 24 of 24 runs. At befff79e53 the gate expression
-// ran 6 times over the 1 MiB text; were it back, the bound fails. (With
-// the old digit mark the rule regexes the digits woke made it 8, 10 or 12,
-// bound 10, rel-1-0-10:GAP-2220.)
+// gap0299MaxProseRegexRuns is the bound of one cold prose call on the rule
+// regexes workcount.RegexRun counts (rxprefilter). The text has no digit
+// (gap0299RowMark), so no rule regex passes its pre-check: 0 runs at
+// 0859b551d4 in 24 of 24 runs. (With the old digit mark the rule regexes
+// the digits woke made it 8, 10 or 12, bound 10, rel-1-0-10:GAP-2220.)
+// The glob-options gate expression of befff79e53 is not a rule regex and
+// is not in this count; the test counts the gate's expressions from its
+// source (gap0299GateExpressionRuns, bound 0), so that expression back in
+// the gate fails the test.
 const gap0299MaxProseRegexRuns = 2
