@@ -20,8 +20,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 // claudeCodeMergeMinimumVersion is the first Claude Code release that applies
@@ -124,7 +128,9 @@ func (e claudeCodeOSAdminShadowedError) Error() string { return e.message }
 
 // ClaudeCodeOSAdminPolicyAdmitsManagedHooks applies the OS-admin rules to the
 // raw Settings value of an already authenticated policy source (the Windows
-// enterprise install gate reads HKLM itself after checking the key ACL).
+// enterprise install gate reads HKLM itself after checking the key ACL). The
+// Setup preflight makes the same decision before anything changes
+// (claudeCodeOSAdminGuardianVerdict), so the two cannot drift.
 func ClaudeCodeOSAdminPolicyAdmitsManagedHooks(raw, label string, opts SetupOpts) error {
 	if strings.TrimSpace(raw) == "" {
 		return nil
@@ -141,7 +147,8 @@ func ClaudeCodeOSAdminPolicyAdmitsManagedHooks(raw, label string, opts SetupOpts
 // caller without the hook executable cannot make: the policy carries its own
 // hooks table that names a DefenseClaw hook or has its hook arguments, so it
 // may be DefenseClaw's matrix. The enrolment gate and the guardian's Claude Code rows check it
-// against the installed hook. A table that names no DefenseClaw hook cannot
+// against the installed hook, and so does the Setup preflight when a hook is
+// installed (GAP-2245). A table that names no DefenseClaw hook cannot
 // be the matrix and is not deferred: the Setup preflight refuses it before
 // anything changes (GAP-1801 (a)).
 func claudeCodeOSAdminDefersToGuardian(source *claudeCodeSettingsSource, opts SetupOpts, err error) bool {
@@ -240,11 +247,14 @@ func ClaudeCodeOSAdminPolicyMergeCaveats(opts SetupOpts) []string {
 
 // ClaudeCodeOSAdminPolicyPreflight is the Setup preflight's verdict on the raw
 // HKLM Settings value before anything is installed: nil when the value is
-// empty, carries only source-control keys, merges managed sources, or carries
-// a hooks table that names a DefenseClaw hook or has its hook arguments
-// (checked at enrolment); otherwise the refusal naming the fix (GAP-1731,
-// GAP-1801, GAP-2175).
-func ClaudeCodeOSAdminPolicyPreflight(raw, label string) error {
+// empty, carries only source-control keys or merges managed sources;
+// otherwise the refusal naming the fix (GAP-1731, GAP-1801, GAP-2175). A
+// value with a hooks table that names a DefenseClaw hook or has its hook
+// arguments is decided as the guardian decides it, against installedHook,
+// the hook image the installed bin launches (claudeCodeOSAdminGuardianVerdict,
+// GAP-2245). With no installed hook (a first install) that table is admitted
+// and the guardian decides it once the hook is in place.
+func ClaudeCodeOSAdminPolicyPreflight(raw, label, installedHook string) error {
 	if strings.TrimSpace(raw) == "" {
 		return nil
 	}
@@ -254,10 +264,99 @@ func ClaudeCodeOSAdminPolicyPreflight(raw, label string) error {
 	}
 	source := &claudeCodeSettingsSource{name: label, settings: settings}
 	opts := SetupOpts{ManagedEnterprise: true}
-	if _, err := classifyClaudeCodeOSAdminPolicy(source, opts); err != nil && !claudeCodeOSAdminDefersToGuardian(source, opts, err) {
+	_, err = classifyClaudeCodeOSAdminPolicy(source, opts)
+	if err == nil || !claudeCodeOSAdminDefersToGuardian(source, opts, err) {
 		return err
 	}
-	return nil
+	return claudeCodeOSAdminGuardianVerdict(source, installedHook)
+}
+
+// claudeCodeOSAdminGuardianVerdict decides a hooks table the hookless check
+// deferred with the guardian's own decision, classifyClaudeCodeOSAdminPolicy
+// with the hook executable (ClaudeCodeOSAdminPolicyAdmitsManagedHooks, which
+// the guardian calls before it publishes the machine policy). Before GAP-2245
+// the preflight admitted every such table, the guardian refused the ones that
+// are not DefenseClaw's hook matrix for the installed hook, and /ensure ran
+// for about 5.5 minutes, ended 1603 with a pending transaction and left the
+// gateway and enumerator Stopped/Disabled.
+//
+// The table is refused only when the guardian would refuse it for every
+// hook image and hook contract it can check it with after this run, so
+// nothing the guardian admits is refused: the images are installedHook and
+// every hook image of the same bin the table names (Setup may stage or keep
+// that launch image in this run, GAP-0751; a missing one is compared by its
+// spelling, as pathidentity.Same does), and the contracts are all known Claude
+// Code contracts (the guardian renders the machine policy from the oldest
+// enrolled row's). A table that names an older launch image of this bin is
+// therefore still left to the guardian. An installedHook that is empty or not
+// a regular file (a first install) admits the table, as before.
+func claudeCodeOSAdminGuardianVerdict(source *claudeCodeSettingsSource, installedHook string) error {
+	installedHook = strings.TrimSpace(installedHook)
+	if installedHook == "" {
+		return nil
+	}
+	if info, err := os.Stat(installedHook); err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	images := append([]string{installedHook}, claudeCodeOSAdminNamedHookImages(source.settings["hooks"], installedHook)...)
+	contracts := KnownHookContracts("claudecode")
+	var refusal error
+	for _, image := range images {
+		// Newest first, so the reason names what the current client needs.
+		for i := len(contracts) - 1; i >= 0; i-- {
+			_, err := classifyClaudeCodeOSAdminPolicy(source, SetupOpts{
+				ManagedEnterprise: true, HookExecutable: image, HookContractID: contracts[i].ContractID,
+			})
+			if err == nil {
+				return nil
+			}
+			if refusal == nil {
+				refusal = err
+			}
+		}
+	}
+	if refusal == nil {
+		return nil
+	}
+	return fmt.Errorf("its hooks table is not DefenseClaw's hook matrix for the installed hook %s: %w", installedHook, refusal)
+}
+
+// claudeCodeOSAdminNamedHookImages returns the hook images of installedHook's
+// bin (transition or launch image, winpath.ParseEnterpriseHookImagePath)
+// that a string in the hooks table names, other than installedHook itself.
+func claudeCodeOSAdminNamedHookImages(hooks interface{}, installedHook string) []string {
+	bin := winpath.EnterpriseHookImageBin(installedHook)
+	if bin == "" {
+		return nil
+	}
+	var images []string
+	seen := map[string]bool{strings.ToLower(filepath.Clean(installedHook)): true}
+	var walk func(value interface{})
+	walk = func(value interface{}) {
+		switch typed := value.(type) {
+		case string:
+			for _, path := range winpath.EnterpriseHookImagePathsIn(typed) {
+				location, ok := winpath.ParseEnterpriseHookImagePath(path)
+				key := strings.ToLower(filepath.Clean(path))
+				if !ok || seen[key] || !strings.EqualFold(location.Bin, bin) ||
+					!strings.EqualFold(location.Name, winpath.EnterpriseHookImageName) {
+					continue
+				}
+				seen[key] = true
+				images = append(images, path)
+			}
+		case []interface{}:
+			for _, item := range typed {
+				walk(item)
+			}
+		case map[string]interface{}:
+			for _, item := range typed {
+				walk(item)
+			}
+		}
+	}
+	walk(hooks)
+	return images
 }
 
 // ClaudeCodeOSAdminPolicyStatus is the read-only status view of the OS-admin
