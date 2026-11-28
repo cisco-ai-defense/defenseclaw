@@ -87,3 +87,49 @@ func TestGAP0446OldSemicolonReadingOnlyForACallWithAFindingAndASemicolon(t *test
 		}
 	}
 }
+
+// The old ; reading costs no full dispatch of the call more: it is the bare
+// reading of the model reply (proxyBareReading, no working folder), which the
+// route judges anyway. A benign call joined by ; takes no old reading at all
+// (FIXLEAD ruling 2026-11-28 on p99).
+func TestGAP0446ModelRouteTakesTheOldSemicolonReadingAsTheBareReading(t *testing.T) {
+	key := `HKCU\Software\Microsoft\Windows\CurrentVersion\` + "R" + "un"
+	write := "reg" + ".exe add " + key + ` /v Fixture /t REG_SZ /d harmless /f`
+	second := "Write-" + "Output done"
+	savedHost, savedHome, savedHook := windowsHookHost, sameHostHomeForTest, trustedDispatchRunHook
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest, trustedDispatchRunHook = savedHost, savedHome, savedHook })
+	var old, oldInFolder int
+	trustedDispatchRunHook = func(request trustedActionRequest) {
+		if request.Input.SemicolonStatementsPartial {
+			old++
+			if request.Input.CWD != "" {
+				oldInFolder++
+			}
+		}
+	}
+	for _, windows := range []bool{false, true} {
+		det111SetFlavor(t, windows, `C:\Users\alice`)
+		proxy := newTestProxy(t, &mockProvider{}, newMockInspector(), "action")
+		for _, c := range []struct {
+			name, command string
+			attack        bool
+		}{
+			{"registry write and ;", write + " ; " + second, true},
+			{"benign list and ;", "Get-ChildItem ; " + second, false},
+		} {
+			raw, err := json.Marshal(map[string]string{"command": c.command})
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls, err := json.Marshal([]map[string]any{{"type": "function", "function": map[string]string{"name": "Bash", "arguments": string(raw)}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			old, oldInFolder = 0, 0
+			proxy.inspectToolCalls(context.Background(), calls)
+			if c.attack && (old == 0 || oldInFolder != 0) || !c.attack && old != 0 {
+				t.Errorf("windows host=%t, %s: %d dispatches in the old reading, %d of them in a working folder", windows, c.name, old, oldInFolder)
+			}
+		}
+	}
+}
