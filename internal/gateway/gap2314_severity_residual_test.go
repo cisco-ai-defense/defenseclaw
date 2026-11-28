@@ -103,3 +103,41 @@ func TestGAP2314WrappedEnvChdirStateLinkKeepsTheRelSeverity(t *testing.T) {
 		}
 	}
 }
+
+// A relative write of the DefenseClaw state in a shell body nsenter runs in
+// the parent folder (the GAP-1482 row), behind a chain of prefix wrappers,
+// keeps the cell rel/1.0.11 4bcc116f3e gives it on the managed hook routes:
+// tamper.detector_state_write beside ACTION-COMPOUND-LIMIT, HIGH, alert in
+// managed and block in managed strict (rel-1-0-10:GAP-2314, part b). The
+// hook client read the body one folder too high (the program reading of the
+// chain stepped to the parent twice), so it listed no state target; the
+// call fell to MEDIUM ACTION-COMPOUND-LIMIT.
+func TestGAP2314WrappedNSEnterDotDotKeepsTheStateRule(t *testing.T) {
+	home := "/home/" + "alice"
+	target := "alice/" + strings.Join([]string{".defense" + "claw", "config" + ".yaml"}, "/")
+	body := "\x27: " + ">>" + " " + target + "\x27"
+	var rows []det111Row
+	for _, name := range []string{"nohup_nice_setsid", "sudo_-u_root_env_X=1_taskset_1"} {
+		words := append(append([]string{}, gap2314Wrappers[name]...), "nsenter", "--target=1", "--wd=..", "sh", "-c", body)
+		rows = append(rows, gap2314SevRow(name, home, home, words...))
+	}
+	got := gap2314SevVerdicts(t, home, rows, "managed", "managed-strict")
+	want := map[string]string{
+		"managed":        "alert HIGH ACTION-COMPOUND-LIMIT,tamper.detector_state_write",
+		"managed-strict": "block HIGH ACTION-COMPOUND-LIMIT,tamper.detector_state_write",
+	}
+	checked := 0
+	for cell, verdict := range got {
+		parts := strings.Split(cell, "|")
+		if parts[2] != "hook-cc" && parts[2] != "hook-codex" {
+			continue
+		}
+		checked++
+		if verdict != want[parts[1]] {
+			t.Errorf("%s: %q, want the rel cell %q", cell, verdict, want[parts[1]])
+		}
+	}
+	if checked != 8 {
+		t.Fatalf("checked %d hook cells, want 8", checked)
+	}
+}
