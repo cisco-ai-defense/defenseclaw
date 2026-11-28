@@ -7,6 +7,7 @@ import (
 	"context"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -244,8 +245,17 @@ func (set *splitGapTwinSet) statements() []splitGapEffectTwin {
 }
 
 // splitGapPlainPath reports an absolute spelling a twin may judge: not a
-// device, and with no word a shell would expand.
+// device, and with no word a shell would expand. On a Windows host the
+// facts of a POSIX call (Git Bash) place a relative operand under the
+// drive folder it runs in (C:/Users/alice/.aws/credentials, in forward
+// slashes), a path Git Bash opens as written: it is judged by its twin as
+// the same operand placed in a POSIX folder is, where only a spelling from
+// "/" was judged and the twin of a partial call's relative home delete or
+// write was never read there (substrate-1:GAP-1171).
 func splitGapPlainPath(spelled string) bool {
+	if runtime.GOOS == "windows" && actionfacts.DriveLetterPath(spelled) && spelled[2] == '/' {
+		return !strings.ContainsAny(spelled, "$`\n")
+	}
 	return strings.HasPrefix(spelled, "/") && !strings.HasPrefix(spelled, "/dev/") && !strings.ContainsAny(spelled, "$`\n")
 }
 
