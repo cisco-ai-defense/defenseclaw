@@ -204,8 +204,23 @@ func TestOperandPathCleansDotDotOnlyWithoutALink(t *testing.T) {
 		}
 	}
 	if runtime.GOOS == "windows" {
-		// A "/" operand with no drive is not absolute on Windows: it keeps
-		// its spelling there, as at rel 8a1e883539.
+		// The root rows on a drive: a dot-dot at the root of a drive stays
+		// there, and a rooted name with no drive is placed on the drive of
+		// the folder (windowsRootedOnVolume), as Windows opens it
+		// (rel-1-0-10:GAP-2311).
+		volume := filepath.VolumeName(real)
+		below := strings.TrimPrefix(real, volume+`\`)
+		for _, row := range []struct{ name, want string }{
+			{volume + `\..`, volume + `\`},
+			{volume + `\..\` + below, real},
+			{`\..`, volume + `\`},
+			{`\..\` + below, real},
+			{"/../" + filepath.ToSlash(below), real},
+		} {
+			if got := filepath.ToSlash(OperandPath(row.name, root)); got != filepath.ToSlash(row.want) {
+				t.Errorf("OperandPath(%q, %q)=%q, want %q", row.name, root, got, row.want)
+			}
+		}
 		return
 	}
 	for _, name := range []string{"/..", "/../" + strings.TrimPrefix(real, "/")} {

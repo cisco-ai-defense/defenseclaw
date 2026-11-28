@@ -7,6 +7,7 @@ import (
 	"context"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -243,9 +244,39 @@ func (set *splitGapTwinSet) statements() []splitGapEffectTwin {
 	return twins
 }
 
+// splitGapMovedWindowsReading is, on a Windows host, the reading of a POSIX
+// call (Git Bash) under the native folder its hook gives, with each relative
+// operand placed in the native folder a cd of the call moves it to
+// (MovedWindowsShellCWD, GAP-2473). The action's own reading keeps every
+// operand at the hook's folder there, so after cd .git/hooks the twins of a
+// call the split cannot read (a cd, pushd or command function of the call,
+// substrate-1:GAP-0686) named the file in the hook's folder only, and the git
+// hook write the same call makes without the function stayed allowed
+// (substrate-1:GAP-1167). Its twins only add findings. ok is false on any
+// other host, for a call already read so, and under a folder that is not a
+// drive folder.
+func splitGapMovedWindowsReading(input actionfacts.Input, wholeCommand string, windowsShellCWD bool) (actionfacts.Facts, bool) {
+	if runtime.GOOS != "windows" || windowsShellCWD || wholeCommand == "" || !actionfacts.DriveLetterPath(input.CWD) {
+		return actionfacts.Facts{}, false
+	}
+	input.Command, input.Args, input.Argv = wholeCommand, nil, nil
+	input.MovedWindowsShellCWD = true
+	moved := actionfacts.Analyze(input)
+	return moved, moved.Parse.Dialect == actionfacts.DialectPOSIX
+}
+
 // splitGapPlainPath reports an absolute spelling a twin may judge: not a
-// device, and with no word a shell would expand.
+// device, and with no word a shell would expand. On a Windows host the
+// facts of a POSIX call (Git Bash) place a relative operand under the
+// drive folder it runs in (C:/Users/alice/.aws/credentials, in forward
+// slashes), a path Git Bash opens as written: it is judged by its twin as
+// the same operand placed in a POSIX folder is, where only a spelling from
+// "/" was judged and the twin of a partial call's relative home delete or
+// write was never read there (substrate-1:GAP-1171).
 func splitGapPlainPath(spelled string) bool {
+	if runtime.GOOS == "windows" && actionfacts.DriveLetterPath(spelled) && spelled[2] == '/' {
+		return !strings.ContainsAny(spelled, "$`\n")
+	}
 	return strings.HasPrefix(spelled, "/") && !strings.HasPrefix(spelled, "/dev/") && !strings.ContainsAny(spelled, "$`\n")
 }
 
@@ -373,6 +404,12 @@ func withSplitGapEffects(ctx context.Context, request trustedActionRequest, gene
 		if readingUnread, ok := readingFacts.WithMoverCallsUnread(windowsShellCWD); ok {
 			set.add(readingUnread)
 			xargsUnread = append(xargsUnread, readingUnread)
+		}
+	}
+	if moved, ok := splitGapMovedWindowsReading(request.Input, wholeCommand, windowsShellCWD); ok {
+		set.add(moved)
+		if movedUnread, ok := moved.WithMoverCallsUnread(true); ok {
+			set.add(movedUnread)
 		}
 	}
 	if !set.over && (strings.Contains(wholeCommand, "~") || strings.Contains(wholeCommand, "HOME")) {
