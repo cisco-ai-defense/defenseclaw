@@ -2780,7 +2780,17 @@ func secretReadPathIdentity(facts actionfacts.Facts, candidate actionfacts.PathF
 	if !candidate.Absolute && !callProvenToKeepDirectory(facts) {
 		return "", false
 	}
-	if identity, ok := windowsFolderSecretReadIdentity(facts, candidate); ok {
+	return provenSecretReadPathIdentity(facts.CWD, candidate)
+}
+
+// provenSecretReadPathIdentity is secretReadPathIdentity for a call proven
+// to keep its directory (or an absolute operand), cwd being the call's
+// working folder. The thinning of the private record
+// (chainDistinctCredentialReads) marks its reads by this identity, so it
+// keeps the reads the chain's checks tell apart (substrate-1:GAP-0674,
+// rel-1-0-10:GAP-2315).
+func provenSecretReadPathIdentity(cwd string, candidate actionfacts.PathFact) (string, bool) {
+	if identity, ok := windowsFolderSecretReadIdentity(cwd, candidate); ok {
 		return identity, true
 	}
 	return exactPathIdentity(candidate)
@@ -2795,14 +2805,14 @@ func secretReadPathIdentity(facts actionfacts.Facts, candidate actionfacts.PathF
 // upload of another file of the folder both named no file and the chain joined
 // on the marker (rel-1-0-10:GAP-0559); the /c/... and C:\... spellings
 // already had this identity.
-func windowsFolderSecretReadIdentity(facts actionfacts.Facts, candidate actionfacts.PathFact) (string, bool) {
+func windowsFolderSecretReadIdentity(cwd string, candidate actionfacts.PathFact) (string, bool) {
 	if !toolChainDriveMounts || candidate.Flavor != actionfacts.PathFlavorPOSIX {
 		return "", false
 	}
 	if identity, ok := gitBashDriveLetterIdentity(candidate); ok {
 		return "windows\x00" + identity, true
 	}
-	value, cwd := candidate.Value, facts.CWD
+	value := candidate.Value
 	if candidate.Absolute || candidate.Resolved != "" || value == "" || strings.HasPrefix(value, "/") ||
 		strings.HasPrefix(value, "~") || hasParentElement(value) ||
 		strings.ContainsAny(value, "\\:$*?[]{}`\x00") ||
