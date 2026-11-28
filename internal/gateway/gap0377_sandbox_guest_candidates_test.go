@@ -302,6 +302,37 @@ func TestGAP0377SandboxGuestPlacementKeepsS7CandidateMatrixStrict(t *testing.T) 
 	gap0377Check(t, gap0377S7Rows(), "strict")
 }
 
+// gap0377RaceSampleMin and gap0377RaceStride: under -race a row set of more
+// than gap0377RaceSampleMin rows runs in full in the default pack and every
+// gap0377RaceStride-th row (and the last) in the permissive and strict packs.
+// Each row is two whole hook evaluations on one goroutine, and the race
+// runtime makes them about 10x slower (a set takes 12-17 s plain on
+// dc-build-1 and 142-191 s on a hosted race runner; the race runtime is
+// over half of a race run's CPU profile; rel-1-0-10:GAP-2202), where a
+// sample finds any race the whole set would. The threshold sets are
+// smaller than gap0377RaceSampleMin (their rows are the boundaries) and
+// run in full. The plain builds (the Linux plain gate, the Darwin gateway
+// test binary in CI) run every row in every pack.
+const (
+	gap0377RaceSampleMin = 32
+	gap0377RaceStride    = 4
+)
+
+// gap0377PackRows is the rows a pack runs: all of them, or under -race the
+// sample of gap0377RaceStride outside the default pack.
+func gap0377PackRows(rows []gap0377Row, pack string) []gap0377Row {
+	if !hookAnswerRaceBuild || pack == "default" || len(rows) <= gap0377RaceSampleMin {
+		return rows
+	}
+	var out []gap0377Row
+	for i, row := range rows {
+		if i%gap0377RaceStride == 0 || i == len(rows)-1 {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
 // gap0377Check judges rows on the laptop and in a copy-mode actor in the
 // given packs, every pack when none is given.
 func gap0377Check(t *testing.T, rows []gap0377Row, packs ...string) {
@@ -345,7 +376,7 @@ func gap0377Check(t *testing.T, rows []gap0377Row, packs ...string) {
 			api := &APIServer{scannerCfg: cfg, health: NewSidecarHealth()}
 			binding := sandboxTestBinding("claudecode")
 			actor := withProfilePath(withAuthenticatedHookConnector(sandboxauth.WithRequest(context.Background(), binding, nil), binding.Connector), profilePathHook)
-			for _, row := range rows {
+			for _, row := range gap0377PackRows(rows, pack) {
 				la, lr := gap0304Verdict(t, api, context.Background(), home, strings.ReplaceAll(row.command, "{cwd}", home))
 				ca, cr := gap0304Verdict(t, api, actor, sandboxauth.SandboxHome, strings.ReplaceAll(row.command, "{cwd}", sandboxauth.SandboxHome))
 				// The actor is a Linux guest: its answer is the Linux one on
