@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -21,6 +22,15 @@ const xargsCarryMaxNames = 256
 // xargsCarryMaxFlag bounds the option word whose attached values are read
 // (-tNAME, -CNAME); a longer option word carries the per-user decision.
 const xargsCarryMaxFlag = 64
+
+// xargsCarryFolderChanges are the programs that change the folder later
+// names are read below, and xargsCarrySystemFolders the folders of a home
+// that hold agent and system settings without a dot. Each is one spec string
+// (the GAP-0749 sweep reads every word literal of the package).
+var (
+	xargsCarryFolderChanges = strings.Fields("cd pushd popd chdir")
+	xargsCarrySystemFolders = strings.Fields("Library AppData")
+)
 
 // xargsCarryReach is what one name of a fixed-text xargs command can reach.
 type xargsCarryReach int
@@ -132,10 +142,10 @@ func xargsCarryPartBreak(r rune) bool {
 
 // xargsCarryNameReach reads one name below the plain folder base.
 func xargsCarryNameReach(base, name string) xargsCarryReach {
-	switch name {
-	case "", ".", os.DevNull:
+	switch {
+	case name == "" || name == "." || name == os.DevNull:
 		return xargsCarryNone
-	case "cd", "pushd", "popd", "chdir":
+	case slices.Contains(xargsCarryFolderChanges, name):
 		// The folder changes: later names are read below a folder this
 		// reading does not follow.
 		return xargsCarryMay
@@ -195,8 +205,7 @@ func xargsCarryPlainFolder(cwd, home string) bool {
 	if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
 		return false
 	}
-	switch first, _, _ := strings.Cut(relative, string(filepath.Separator)); first {
-	case "Library", "AppData":
+	if first, _, _ := strings.Cut(relative, string(filepath.Separator)); slices.Contains(xargsCarrySystemFolders, first) {
 		return false
 	}
 	for _, protected := range newProtectedFiles(home) {
