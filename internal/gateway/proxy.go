@@ -6003,6 +6003,20 @@ func proxyBareReading(connectorName, toolName, args string) trustedActionRequest
 // proxyPOSIXReading is a tool call judged with the Windows shell dialect, as
 // it is read without it (the POSIX default); ok is false when the call has
 // no Windows dialect reading.
+// proxySemicolonPartialReading is action in the reading before
+// rel-1-0-10:GAP-0446 (actionfacts.Input.SemicolonStatementsPartial). ok is
+// false for a call with no finding yet (the old reading only kept a fallback
+// finding stronger) and for one with no ; in its text.
+func proxySemicolonPartialReading(action trustedActionRequest, findings []RuleFinding) (trustedActionRequest, bool) {
+	if len(findings) == 0 ||
+		!strings.ContainsRune(action.Input.Command, ';') && !bytes.ContainsRune(action.Input.Args, ';') {
+		return action, false
+	}
+	action.Input.SemicolonStatementsPartial = true
+	action.windowsPowerShellReading = nil
+	return action, true
+}
+
 func proxyPOSIXReading(action trustedActionRequest) (trustedActionRequest, bool) {
 	if !action.windowsShellDialect || action.Input.DialectHint == actionfacts.DialectPOSIX {
 		return action, false
@@ -6130,6 +6144,13 @@ func (p *GuardrailProxy) inspectToolCalls(ctx context.Context, toolCallsJSON jso
 		// than the hook projection does (a Windows-spelled home file, a
 		// credential path of another account's home; rel-1-0-10:GAP-0872).
 		findings = mergeBoundedFindings(findings, dispatchTrustedAction(ctx, proxyBareReading(p.connectorName(), toolName, args)))
+		// A call that already has findings and joins statements with a ;
+		// is also judged in the reading before rel-1-0-10:GAP-0446 (a single
+		// ; left a Windows shell parse partial), so a fallback finding of rel
+		// keeps its severity on this route.
+		if legacy, ok := proxySemicolonPartialReading(action, findings); ok {
+			findings = mergeBoundedFindings(findings, trustedToolCallFindings(ctx, legacy, "", p.toolCallSecureClient(ctx)))
+		}
 		// Each reading merged above joined its own effect findings: one that a
 		// 1.0.10 finding of another reading names folds into it.
 		findings = withEffectsFoldedIntoCall(findings)

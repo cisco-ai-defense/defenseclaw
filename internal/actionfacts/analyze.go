@@ -218,6 +218,9 @@ func analyzeReading(input Input, twinCommand string, capture *redirectTargetCapt
 		parse := func(source string) parseOutput {
 			parsed := parseCommandAs(source, dialect, startID, 0)
 			parsed.windowsHookHost = input.WindowsHookHost
+			if input.SemicolonStatementsPartial && parsed.windowsStatementSemicolon {
+				parsed.markPartial(IssueUnsupportedConstruct)
+			}
 			parsed.curlCapabilities = authenticatedCurlCapabilities(input.CurlCapabilities)
 			expandBoundedInlineInterpreters(&parsed, 0)
 			classifyOutput(&parsed)
