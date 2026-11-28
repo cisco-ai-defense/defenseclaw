@@ -2780,7 +2780,40 @@ func secretReadPathIdentity(facts actionfacts.Facts, candidate actionfacts.PathF
 	if !candidate.Absolute && !callProvenToKeepDirectory(facts) {
 		return "", false
 	}
+	if identity, ok := windowsFolderSecretReadIdentity(facts, candidate); ok {
+		return identity, true
+	}
 	return exactPathIdentity(candidate)
+}
+
+// windowsFolderSecretReadIdentity is the Windows identity of a POSIX-shell
+// (Git Bash) operand on a Windows host that the POSIX reading leaves
+// relative: a drive-letter spelling (C:/x) names that drive file
+// (gitBashDriveLetterIdentity), and a literal relative operand names the file
+// under the call's Windows working folder, where Git Bash starts. The caller
+// has already proven the call keeps its directory. Without it the read and an
+// upload of another file of the folder both named no file and the chain joined
+// on the marker (rel-1-0-10:GAP-0559); the /c/... and C:\... spellings
+// already had this identity.
+func windowsFolderSecretReadIdentity(facts actionfacts.Facts, candidate actionfacts.PathFact) (string, bool) {
+	if !toolChainDriveMounts || candidate.Flavor != actionfacts.PathFlavorPOSIX {
+		return "", false
+	}
+	if identity, ok := gitBashDriveLetterIdentity(candidate); ok {
+		return "windows\x00" + identity, true
+	}
+	value, cwd := candidate.Value, facts.CWD
+	if candidate.Absolute || candidate.Resolved != "" || value == "" || strings.HasPrefix(value, "/") ||
+		strings.HasPrefix(value, "~") || hasParentElement(value) ||
+		strings.ContainsAny(value, "\\:$*?[]{}`\x00") ||
+		!actionfacts.DriveLetterPath(cwd) || strings.ContainsRune(cwd, 0) {
+		return "", false
+	}
+	cwd = strings.ReplaceAll(cwd, `\`, "/")
+	if hasParentElement(cwd[2:]) {
+		return "", false
+	}
+	return "windows\x00" + strings.ToLower(cwd[:2]+path.Join("/", cwd[2:], value)), true
 }
 
 // exactSecretReadChainDigest is exactSingleReadPathDigest for the
