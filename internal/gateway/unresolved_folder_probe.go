@@ -288,19 +288,48 @@ func unresolvedFolderGlobMayNameProtectedFile(request trustedActionRequest, fact
 
 // unresolvedFolderOperand reports a path fact the unknown tier reads: a
 // relative operand that reads, writes or removes a file. A change of the
-// file's mode or owner is not one: the tier knows only the file's name, and
-// chmod 600 of a key guards it. After a split gap the call's own twins judge
-// that change (withSplitGapEffects); elsewhere it is judged as rel 740c0de8fd
-// judged it (substrate-1:GAP-0714).
+// file's mode is not one: the tier knows only the file's name, and chmod 600
+// of a key guards it. After a split gap the call's own twins judge that
+// change (withSplitGapEffects); elsewhere it is judged as rel 740c0de8fd
+// judged it (substrate-1:GAP-0714). A change of its owner or group is read
+// as a read of that name (unresolvedFolderOwnerChange).
 func unresolvedFolderOperand(candidate actionfacts.PathFact) bool {
 	switch candidate.Access {
 	case actionfacts.PathAccessRead, actionfacts.PathAccessWrite, actionfacts.PathAccessAppend, actionfacts.PathAccessDelete:
 	default:
 		return false
 	}
-	value := candidate.Value
+	return unresolvedFolderRelativeValue(candidate.Value)
+}
+
+// unresolvedFolderRelativeValue reports an operand spelled relative to the
+// folder its command runs in.
+func unresolvedFolderRelativeValue(value string) bool {
 	return value != "" && !strings.HasPrefix(value, "/") && !strings.HasPrefix(value, "~") && !strings.HasPrefix(value, "$") &&
 		!strings.Contains(value, "://") && !strings.HasPrefix(value, "-")
+}
+
+// unresolvedFolderOwnerChange reports a relative operand of chown or chgrp.
+// A change of owner hands the file to another account as a read hands out
+// its content, so the tier reads it as a read of that name: a credentials
+// file or a private key, never a name protected only against a write (chown
+// of authorized_keys or a shell profile to its own account is ordinary
+// setup). Before, `cd "$D" && chown nobody .aws/credentials` was a clean
+// allow in both packs where its plain spelling from the home alerts
+// (substrate-1:GAP-0717).
+func unresolvedFolderOwnerChange(facts actionfacts.Facts, candidate actionfacts.PathFact) bool {
+	if candidate.Access != actionfacts.PathAccessMetadata || !unresolvedFolderRelativeValue(candidate.Value) {
+		return false
+	}
+	at := slices.IndexFunc(facts.Commands, func(command actionfacts.CommandFact) bool { return command.ID == candidate.CommandID })
+	if at < 0 {
+		return false
+	}
+	switch path.Base(facts.Commands[at].Program) {
+	case "chown", "chgrp":
+		return true
+	}
+	return false
 }
 
 // unresolvedFolderMayNameProtectedFile reports a call (facts) with a
@@ -312,8 +341,14 @@ func unresolvedFolderMayNameProtectedFile(facts actionfacts.Facts, noFolder bool
 		return false
 	}
 	for _, candidate := range facts.Paths {
-		if (noFolder || candidate.UnresolvedFolder()) && unresolvedFolderOperand(candidate) &&
-			unresolvedFolderNamesProtectedFile(candidate.Value, home, candidate.Access) {
+		if !noFolder && !candidate.UnresolvedFolder() {
+			continue
+		}
+		if unresolvedFolderOperand(candidate) && unresolvedFolderNamesProtectedFile(candidate.Value, home, candidate.Access) {
+			return true
+		}
+		if unresolvedFolderOwnerChange(facts, candidate) &&
+			unresolvedFolderNamesProtectedFile(candidate.Value, home, actionfacts.PathAccessRead) {
 			return true
 		}
 	}
