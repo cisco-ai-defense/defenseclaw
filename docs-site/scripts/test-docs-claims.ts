@@ -2070,6 +2070,10 @@ const r105Rows: DocRow[] = [
   { gap: "substrate-1 GAP-0030", page: "substrate/threat-model.mdx", section: "Known limits", has: ["On Agent Substrate 1.0.0, a request can hang until the agent's own timeout when the egress gateway reuses an upstream connection that sat idle for more than about 6 minutes, because the cloud network has dropped it. Set a client timeout and retry; the retry opens a fresh connection."] },
   // Documented limit the lead ruled (rel-1-0-10 GAP-2186): response checks can match across adjacent fields
   { gap: "rel-1-0-10 GAP-2186", page: "support-matrix.mdx", section: "Per-user self-protection", has: ["Response checks read every text field of a reply, one field per line, so a pattern that allows whitespace or a line break between its parts can match across two adjacent fields."] },
+  // Docs fix (rel-1-0-10 GAP-1556): a PowerShell folder taken from an environment variable is not followed; a following relative write is judged by file name only
+  { gap: "rel-1-0-10 GAP-1556", page: "policies/deterministic-detection.mdx", section: "Action-mode rule details", has: ["**PowerShell folder from an environment variable.** After a PowerShell folder change through an environment variable (`Set-Location $env:X`, `pwsh -wd $env:X`), DefenseClaw judges a following relative write by file name only: obvious credential file names alert (and block in `strict`)."], lacks: ["`Set-Location $env:X` is followed"] },
+  // Docs fix (rel-1-0-10 GAP-0158): on Windows strict keeps blocking the .example, .bak and .template copies of credential files; default and permissive do not
+  { gap: "rel-1-0-10 GAP-0158", page: "policies/defaults.mdx", section: "Guardrail rule pack — what each profile ships", has: ["On Windows, `strict` keeps blocking `.example`, `.bak` and `.template` copies of credential files, like the files themselves; `default` and `permissive` do not block them."], lacks: ["`strict` allows `.example`"] },
 ];
 
 function pageSection(name: string, heading?: string): string {
