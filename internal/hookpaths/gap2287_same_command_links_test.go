@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 // GAP-2287: a write through a link the same command makes keeps the spelling
@@ -203,6 +205,17 @@ func TestGAP2287LinkBeforeStepScale(t *testing.T) {
 			t.Errorf("linkBeforeStep of a %d-byte path: %.0f allocations, want a few (one pass, not one per part)", len(path), allocs)
 		}
 	}
+	// The squared walk took about 4 s on this path in a plain build against
+	// 8 ms for one pass. A -race build runs the one pass up to about 80
+	// times slower (631 ms best of three on a hosted race runner, CI run
+	// 46219699704), and a busy host stretches any window, so the bound is
+	// 250 ms plain, 2 s under -race, times the host slowdown: the squared
+	// walk stays far over it in either build.
+	bound := 250 * time.Millisecond
+	if raceDetector {
+		bound = 2 * time.Second
+	}
+	bound = testenv.Scale(bound, testenv.HostSlowdown())
 	for _, row := range []struct {
 		name string
 		run  func() int
@@ -226,8 +239,8 @@ func TestGAP2287LinkBeforeStepScale(t *testing.T) {
 			best = min(best, time.Since(start))
 		}
 		t.Logf("%s: %v", row.name, best)
-		if best > 250*time.Millisecond {
-			t.Errorf("%s, a %d-byte path: %v, want one pass (well under 250ms)", row.name, len(long), best)
+		if best > bound {
+			t.Errorf("%s, a %d-byte path: %v, want one pass (well under %v)", row.name, len(long), best, bound)
 		}
 	}
 }

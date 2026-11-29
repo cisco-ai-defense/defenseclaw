@@ -275,7 +275,7 @@ func substratePullElsewhere(a api.Actor, why *workspace.NoRecordError) error {
 	return cliusage.WithExitCode(fmt.Errorf("%s/%s: %s. "+
 		"Run pull in a git checkout of the folder you sent (it compares the agent's work with that checkout's last commit), or on the computer you ran \"defenseclaw substrate run\" on. "+
 		"Or connect to the agent (defenseclaw substrate connect %s), commit its work and git push it from inside the agent, then git pull it here. "+
-		"--push-branch works only on the computer you ran \"defenseclaw substrate run\" on: it pushes to the origin that computer recorded.",
+		"--push-branch works only on the computer you ran \"defenseclaw substrate run\" on: it pushes to the origin that computer recorded",
 		a.Atespace, a.Name, why.Error(), a.Name), substrateExitRefused)
 }
 

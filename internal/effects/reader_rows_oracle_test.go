@@ -1,13 +1,17 @@
 // Copyright 2026 Cisco Systems, Inc. and its affiliates
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build linux
+
+// Linux only: the oracles run against the GNU userland of the Linux build
+// boxes (elsewhere TestReaderRowsMatchTheTools only skipped).
+
 package effects
 
 import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -52,6 +56,12 @@ var readerLeftOut = map[string]bool{
 	"strings -min-len":          true,                                   // man's spelling of the -NUM form (the digit switches)
 	"cut -M":                    true,                                   // the LIST form -M (first to M'th), not an option
 	"diff --GTYPE-group-format": true, "diff --LTYPE-line-format": true, // help placeholders for the --old-/new-/changed-/unchanged- formats
+	// util-linux 2.40 and later only (the ubuntu-26.04 hosted runner, CI run
+	// 46219699704); the 2.39.3 of the Ubuntu 24.04 build boxes refuses them,
+	// so a row that listed them would fail the oracle there. Left unknown, a
+	// call that uses one reads as an unknown flag, not as a plain read.
+	"column -S": true, "column --use-spaces": true, "hexdump -X": true, "hexdump --one-byte-hex": true,
+	"rev -0": true, "rev --zero": true,
 }
 
 // readerOracleBins returns the installed binaries of tool whose --version
@@ -80,9 +90,6 @@ var reInvalidOption = regexp.MustCompile(`(?i)invalid option|unrecognized option
 // Every option the tool's --help or man documents is in the row or in
 // readerLeftOut, so a row lists the tool's whole grammar (GAP-2280).
 func TestReaderRowsMatchTheTools(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("the oracles run against the GNU userland of the Linux build boxes")
-	}
 	progs := make([]string, 0, len(readerOracleTools))
 	for p := range readerOracleTools {
 		progs = append(progs, p)

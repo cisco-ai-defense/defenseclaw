@@ -319,7 +319,8 @@ func substrateGuestCommandTwinRequests(request trustedActionRequest, claims *sub
 	}
 	var spelled []string
 	for reading := range maxSubstrateGuestCommandTwins {
-		resolved, changed, more := command, false, false
+		var resolved string
+		var changed, more bool
 		if claims.wordDir == "" {
 			var words map[string]hookpaths.CommandWordPlace
 			words, more = claims.wordsReading(reading)

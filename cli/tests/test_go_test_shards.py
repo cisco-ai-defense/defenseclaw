@@ -340,13 +340,21 @@ def test_connector_matrix_parts_balance_on_the_times_of_the_matrix_run() -> None
     assert max(weights) < 480
 
 
+def _gateway_shard_count(root: Path) -> int:
+    """The GO_TEST_SHARDS of the Go Gateway Test job, checked against its matrix."""
+    job = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]["go-test-gateway"]
+    shards = int(next(step["env"]["GO_TEST_SHARDS"] for step in job["steps"] if "GO_TEST_SHARDS" in step.get("env", {})))
+    assert job["strategy"]["matrix"]["shard"] == list(range(shards))
+    return shards
+
+
 def test_linux_gateway_shards_keep_ordinary_tests_covered() -> None:
     root = Path(__file__).resolve().parents[2]
     seconds = json.loads((root / "scripts/test-timings/go-linux.json").read_text(encoding="utf-8"))["tests"][
         "internal/gateway"
     ]
     files = discover_test_files(root / "internal/gateway")
-    shards = partition_test_files(files, 140, seconds)
+    shards = partition_test_files(files, _gateway_shard_count(root), seconds)
     names = [name for _, file_names in files for name in file_names]
     assert check_exact_cover(shards, names) == []
     assert sum("TestAgentHookDispatch_BlockFiresOnBlock" in shard for shard in shards) == 1
@@ -373,7 +381,7 @@ def test_linux_gateway_shard_timeouts_fit_the_job() -> None:
         assert seconds[name] > 30, name
     files = discover_test_files(root / "internal/gateway")
     weigh = go_test_shards.test_weigher(seconds)
-    for index, shard in enumerate(partition_test_files(files, 140, seconds)):
+    for index, shard in enumerate(partition_test_files(files, _gateway_shard_count(root), seconds)):
         planned = sum(weigh(name) for name in shard)
         # No shard reaches the cap: each keeps its 1.5x headroom.
         wanted = planned * go_test_shards.TIMEOUT_HEADROOM + go_test_shards.TIMEOUT_PAD_SECONDS
@@ -827,8 +835,11 @@ def test_plain_gateway_shards_plan_on_plain_times() -> None:
     # GOMAXPROCS=4 on dc-build-1 (three shards over go test's 600 s default
     # timeout). Planned on go-linux-plain.json first, the same run measured
     # every shard under 600 s. Keep the plain file recording those tests and
-    # the heaviest 16-shard plan inside 560 s (the 600 s default less room
-    # for the test binary's start and a slower box).
+    # the heaviest plan inside 560 s (the 600 s default less room for the
+    # test binary's start and a slower box). 1.0.11 grew the package to
+    # 9,824 planned plain seconds (one plain run of every gateway test, 16
+    # shards at GOMAXPROCS=4 on dc-build-1, 2026-11-29: 554-706 s a shard):
+    # 16 shards plan 614 s each, 18 plan 546 s.
     root = Path(__file__).resolve().parents[2]
     plain, linux = (
         json.loads((root / "scripts/test-timings" / name).read_text(encoding="utf-8"))
@@ -839,7 +850,7 @@ def test_plain_gateway_shards_plan_on_plain_times() -> None:
         assert recorded[name] >= linux["tests"]["internal/gateway"][name], name
     tests = package_test_seconds([plain, linux], "internal/gateway")
     weigh = weigher_of(tests)
-    shards = partition_test_files(discover_test_files(root / "internal/gateway"), 16, tests)
+    shards = partition_test_files(discover_test_files(root / "internal/gateway"), 18, tests)
     jobs = [sum(weigh(name) for name in names) for names in shards]
     assert max(jobs) <= 560, [round(seconds) for seconds in jobs]
 
