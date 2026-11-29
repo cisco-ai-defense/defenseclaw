@@ -264,7 +264,7 @@ func (adapter *aiDiscoveryV8Adapter) EmitReport(
 	// complete, published scan, so the fields must come from record outcomes.
 	var logErr error
 	if !adapter.secureClient {
-		logErr = adapter.emitSummaryLog(ctx, report.Summary, nil)
+		_, logErr = adapter.emitSummaryLog(ctx, report.Summary, nil)
 	}
 	var acceptedLocalModels int64
 	signalsErr := false
@@ -312,8 +312,16 @@ func (adapter *aiDiscoveryV8Adapter) EmitReport(
 		if snapshot.published {
 			snapshot.localModelSignals = acceptedLocalModels
 		}
-		if err := adapter.emitSummaryLog(ctx, report.Summary, snapshot); err != nil && logErr == nil {
+		summaryOutcome, err := adapter.emitSummaryLog(ctx, report.Summary, snapshot)
+		if err != nil && logErr == nil {
 			logErr = err
+		}
+		// The summary carries the snapshot marker. A managed rejection arrives
+		// as a nil error, so read the outcome as the signal path does: a lost
+		// summary degrades the cycle and leaves the digest unrecorded, and the
+		// next scan republishes the records and the summary.
+		if err != nil || managedInventoryPublishRejected(summaryOutcome) {
+			signalsErr = true
 		}
 	}
 	if signalsPublish && signalsCycle != nil {
@@ -917,7 +925,7 @@ func (adapter *aiDiscoveryV8Adapter) emitSummaryLog(
 	ctx context.Context,
 	summary inventory.AIDiscoverySummary,
 	snapshot *aiDiscoveryV8SnapshotSummary,
-) error {
+) (pipeline.LocalLogOutcome, error) {
 	var snapshotPublished observability.Optional[bool]
 	var localModelSignals observability.Optional[int64]
 	if snapshot != nil {
@@ -947,9 +955,9 @@ func (adapter *aiDiscoveryV8Adapter) emitSummaryLog(
 		observability.ProducerKey("ai_discovery"),
 	)
 	if err != nil {
-		return &sidecarObservabilityError{code: sidecarObservabilityBuildFailed}
+		return pipeline.LocalLogOutcome{}, &sidecarObservabilityError{code: sidecarObservabilityBuildFailed}
 	}
-	_, err = adapter.runtime.Emit(ctx, metadata, func(
+	emitOutcome, err := adapter.runtime.Emit(ctx, metadata, func(
 		snapshot observabilityruntime.EmitContext,
 		admission router.Admission,
 	) (observability.Record, error) {
@@ -981,7 +989,7 @@ func (adapter *aiDiscoveryV8Adapter) emitSummaryLog(
 			DefenseClawAIDiscoveryLocalModelSignals: localModelSignals,
 		})
 	})
-	return err
+	return emitOutcome, err
 }
 
 type aiDiscoveryV8MetricBuild func(

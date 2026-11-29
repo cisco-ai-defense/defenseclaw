@@ -156,8 +156,9 @@ func NormalizeLocalModelStatus(status string) string {
 	}
 }
 
-// validLocalModelID trims the model ID and rejects invalid UTF-8 and control
-// characters. It returns the complete ID, uncapped, or empty.
+// validLocalModelID trims the model ID and rejects invalid UTF-8, control
+// characters and filesystem paths. It returns the complete ID, uncapped, or
+// empty.
 func validLocalModelID(id string) string {
 	value := strings.TrimSpace(id)
 	if value == "" || !utf8.ValidString(value) {
@@ -168,7 +169,35 @@ func validLocalModelID(id string) string {
 			return ""
 		}
 	}
+	if localModelIDIsPath(value) {
+		return ""
+	}
 	return value
+}
+
+// localModelIDIsPath reports a model ID that is a filesystem path rather than
+// a model name. The file scanner derives IDs from base names, but a loopback
+// API reports whatever the runtime uses, and a path must never leave the
+// device. Slash-separated names such as "org/name" (Hugging Face) and
+// "hf.co/org/repo:Q4_K_M" (Ollama) stay valid.
+func localModelIDIsPath(id string) bool {
+	if strings.ContainsRune(id, '\\') {
+		// Windows paths and UNC names; no model naming scheme uses a backslash.
+		return true
+	}
+	if strings.HasPrefix(id, "/") || strings.HasPrefix(id, "~") ||
+		strings.HasPrefix(id, "./") || strings.HasPrefix(id, "../") ||
+		strings.Contains(id, "/../") || strings.HasSuffix(id, "/..") ||
+		strings.HasPrefix(strings.ToLower(id), "file:") {
+		return true
+	}
+	// Drive-letter forms: "C:", "C:/models/x.gguf".
+	if len(id) >= 2 && id[1] == ':' &&
+		((id[0] >= 'A' && id[0] <= 'Z') || (id[0] >= 'a' && id[0] <= 'z')) &&
+		(len(id) == 2 || id[2] == '/') {
+		return true
+	}
+	return false
 }
 
 // normalizeLocalModelExportID returns the valid model ID capped at 512 bytes
@@ -198,10 +227,11 @@ func LocalModelExportOwner(owner string) string {
 // LocalModelKey returns the stable per-model key: "mdl_" plus the hex SHA-256
 // of a versioned label, the normalized provider and the model ID. It depends
 // on neither a path nor the gateway token, so a moved model, a reinstall or a
-// purge keeps the key, and the same model found by a file and by a loopback
-// API gets one key. The hash covers the complete ID, not the 512-byte export
-// cap, so IDs that differ only past the cap get different keys. It returns
-// empty when the model ID is empty.
+// purge keeps the key. A file and a loopback API share a key only when both
+// report the same normalized provider and model ID. The hash covers the
+// complete ID, not the 512-byte export cap, so IDs that differ only past the
+// cap get different keys. It returns empty when the model ID is empty or a
+// path.
 func LocalModelKey(provider, id string) string {
 	modelID := validLocalModelID(id)
 	if modelID == "" {

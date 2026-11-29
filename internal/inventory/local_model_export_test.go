@@ -134,3 +134,43 @@ func TestLocalModelExportOwnerRejectsPaths(t *testing.T) {
 		}
 	}
 }
+
+// TestLocalModelExportRejectsPathIDs: a loopback runtime may report a file
+// path as its model ID; neither the exported ID nor the key may come from it.
+func TestLocalModelExportRejectsPathIDs(t *testing.T) {
+	for _, id := range []string{
+		`C:\models\example.gguf`,
+		`c:/models/example.gguf`,
+		`D:`,
+		`\\server\share\model.gguf`,
+		`\models\x.gguf`,
+		`/home/user/models/x.gguf`,
+		`~/models/x.gguf`,
+		`./x.gguf`,
+		`../x.gguf`,
+		`models/../../etc/passwd`,
+		`file:///Users/a/x.gguf`,
+	} {
+		if got := LocalModelExportID(id); got != "" {
+			t.Errorf("LocalModelExportID(%q) = %q, want empty", id, got)
+		}
+		if got := LocalModelKey("ollama", id); got != "" {
+			t.Errorf("LocalModelKey(%q) = %q, want empty", id, got)
+		}
+	}
+	for _, id := range []string{
+		"qwen2.5:0.5b",
+		"llama3.2:1b",
+		"Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+		"hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF:Q4_K_M",
+		"library/llama3:latest",
+		"x:latest",
+	} {
+		if got := LocalModelExportID(id); got != id {
+			t.Errorf("LocalModelExportID(%q) = %q, want unchanged", id, got)
+		}
+		if LocalModelKey("ollama", id) == "" {
+			t.Errorf("LocalModelKey(%q) is empty", id)
+		}
+	}
+}

@@ -1139,8 +1139,8 @@ OSS per-user and standalone managed (including MDM) records are unchanged.
 
 | Field | Meaning |
 |---|---|
-| `defenseclaw.ai.model.id` | Model ID: a Hugging Face repo ID, an Ollama `model:tag`, a local API model ID, or a file or directory stem. Never a path. A `content` field, so `strict` removes it |
-| `defenseclaw.ai.model.key` | `mdl_` plus a SHA-256 of the runtime and model ID. Stable across moves, reinstalls and `--purge`; the same model found by a file and by a loopback API gets one key. Absent when the model has no ID |
+| `defenseclaw.ai.model.id` | Model ID: a Hugging Face repo ID, an Ollama `model:tag`, a local API model ID, or a file or directory stem. Never a path: an ID that is a path (a leading `/`, `\` or `~`, a drive letter, a UNC name, any backslash, `..` or a `file:` URI), as a loopback API may report, is dropped with the key. A `content` field, so `strict` removes it |
+| `defenseclaw.ai.model.key` | `mdl_` plus a SHA-256 of the normalized runtime and the complete model ID. Stable across moves, reinstalls and `--purge`. A file and a loopback API share one key only when both report the same runtime and model ID; the same weights under another runtime or ID get a different key. Absent when the model has no usable ID |
 | `defenseclaw.ai.model.provider` | Runtime or store: `ollama`, `lmstudio`, `huggingface`, `mlx`, `llamacpp`, `lemonade`, `jan`, `gpt4all`, `anythingllm`, `localai`, `vllm`, `coreml`, `flm`, `filesystem`, `other` |
 | `defenseclaw.ai.model.status` | `installed` or `loaded` |
 | `defenseclaw.ai.model.format` | `gguf`, `ggml`, `safetensors`, `mlx`, `coreml`, `q4nx`, `onnx`, `ort`, `tflite`, `pytorch`, `bin`, `ollama` (an Ollama manifest), `ollama-blob` (the Ollama blob store, not a model), `other` |
@@ -1154,8 +1154,14 @@ The Secure Client `ai.discovery.completed` summary also carries
 `defenseclaw.ai.discovery.local_model_signals`. Secure Client emits this summary
 after the scan's records, and both fields come from what was actually sent:
 `snapshot_published` is `true` only when the scan published its snapshot and the
-managed destination accepted every current signal as `ai_component.observed`. A
-rejected or failed record makes it `false`. `local_model_signals` counts the
+gateway's managed destination accepted every current signal as
+`ai_component.observed` for delivery. A rejected or failed record makes it
+`false`, and a rejected summary marks the cycle degraded so the next scan
+republishes the records and the summary. The field reports local acceptance,
+not confirmed delivery: a record dropped from the delivery queue or lost on the
+network after acceptance is not reflected. AI Defense therefore counts the
+`local_model` records it actually received for the `scan_id` and removes models
+only when that count matches `local_model_signals`. `local_model_signals` counts the
 accepted `local_model` records and is `0` when the snapshot was not published.
 Together with `scan_id` and `result`, AI Defense uses them to remove a model
 only after a complete, published snapshot no longer contains it.
