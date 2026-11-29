@@ -347,16 +347,31 @@ type agentSettingsRefusalFixture struct {
 	codexConfig    string
 	claudeSettings string
 	// codexAuthority is the Codex executable evidence the Windows fixture
-	// staged (zero off Windows).
+	// staged (zero off Windows and without the stage).
 	codexAuthority connector.SetupOpts
 }
 
 // newAgentSettingsRefusalFixture is a per-user action-mode install of real
-// Codex and Claude Code connectors whose settings files live in a temp home.
+// Codex and Claude Code connectors whose settings files live in a temp home,
+// with the Codex executable authority a per-user setup leaves (on Windows the
+// protected hook-contract lock entry, see stageRefusalCodexAuthority).
+func newAgentSettingsRefusalFixture(t *testing.T) *agentSettingsRefusalFixture {
+	t.Helper()
+	f := newAgentSettingsRefusalFixtureWithoutCodexAuthority(t)
+	f.codexAuthority = stageRefusalCodexAuthority(t, f.dataDir, filepath.Dir(f.codexConfig))
+	return f
+}
+
+// newAgentSettingsRefusalFixtureWithoutCodexAuthority is the same install with
+// no Codex authority staged, for a test that replaces the configured
+// connectors and leaves Codex out. On Windows a staged Codex lock entry is a
+// lock-only registration of a connector the config does not name, and a fresh
+// data folder has no protected active roster to authorize its teardown, so the
+// first start fails closed before it guards anything (rel-1-0-10:GAP-2326).
 // Its boots register each connector's rule pack for the process;
 // restoreGatewayProcessPosture puts them back after the test, so a later test
 // does not scan claudecode with this test's marker pack (rel-1-0-10:GAP-1305).
-func newAgentSettingsRefusalFixture(t *testing.T) *agentSettingsRefusalFixture {
+func newAgentSettingsRefusalFixtureWithoutCodexAuthority(t *testing.T) *agentSettingsRefusalFixture {
 	t.Helper()
 	restoreGatewayProcessPosture(t)
 	dataDir := testenv.PrivateTempDir(t)
@@ -383,7 +398,6 @@ func newAgentSettingsRefusalFixture(t *testing.T) *agentSettingsRefusalFixture {
 	}
 	prevCodex, prevClaude := connector.CodexConfigPathOverride, connector.ClaudeCodeSettingsPathOverride
 	connector.CodexConfigPathOverride, connector.ClaudeCodeSettingsPathOverride = f.codexConfig, f.claudeSettings
-	f.codexAuthority = stageRefusalCodexAuthority(t, dataDir, filepath.Dir(f.codexConfig))
 	t.Cleanup(func() {
 		connector.CodexConfigPathOverride, connector.ClaudeCodeSettingsPathOverride = prevCodex, prevClaude
 	})
