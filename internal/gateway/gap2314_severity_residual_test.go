@@ -1,6 +1,9 @@
 // Copyright 2026 Cisco Systems, Inc. and its affiliates
 // SPDX-License-Identifier: Apache-2.0
 
+// Not built on Windows: POSIX home fixtures and Linux wrapper chains; rel c12cd6855c reads them the same on a Windows host (FIX-2314S2 native L/E, rel-1-0-10:GAP-2314).
+//go:build !windows
+
 package gateway
 
 import (
