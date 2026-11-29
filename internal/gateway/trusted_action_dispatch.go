@@ -4778,7 +4778,46 @@ func provenStateCandidateMatches(
 		physical = filepath.ToSlash(physical)
 	}
 	candidate.Resolved = physical
-	return matchesActiveDefenseClawStateInLine(projected, candidate, lineStaysOff, request.ResolvedWriteTargets)
+	if matchesActiveDefenseClawStateInLine(projected, candidate, lineStaysOff, request.ResolvedWriteTargets) {
+		return true
+	}
+	if logical, ok := activeHomeLogicalSpelling(candidate, projected.ActiveHome); ok {
+		candidate.Resolved = logical
+		return matchesActiveDefenseClawStateInLine(projected, candidate, lineStaysOff, request.ResolvedWriteTargets)
+	}
+	return false
+}
+
+// activeHomeLogicalSpelling respells a resolved operand under the physical
+// home in the active home as the call names it. The walk resolves every link
+// on the way, the top-level alias of a home under /tmp or /var on macOS
+// (/private/tmp, /private/var) and a linked home folder included, while the
+// active home keeps its own spelling: the proved mutation of a state file in
+// such a home was not placed in the state, and strict tiers read it at the
+// pack's HIGH instead of CRITICAL (rel-1-0-10:GAP-2317). The two spellings
+// name one folder, so the respelling only adds a match. ok is false for a
+// home that resolves to itself or an operand outside the physical home.
+func activeHomeLogicalSpelling(candidate actionfacts.PathFact, home string) (string, bool) {
+	if candidate.Flavor != actionfacts.PathFlavorPOSIX || runtime.GOOS == "windows" || !path.IsAbs(home) {
+		return "", false
+	}
+	home = path.Clean(home)
+	physicalHome, ok := hookpaths.ResolveWriteTarget(home)
+	if !ok || !path.IsAbs(physicalHome) {
+		return "", false
+	}
+	physicalHome = path.Clean(filepath.ToSlash(physicalHome))
+	if physicalHome == home || physicalHome == "/" {
+		return "", false
+	}
+	resolved := path.Clean(candidate.Resolved)
+	if resolved == physicalHome {
+		return home, true
+	}
+	if rest, found := strings.CutPrefix(resolved, physicalHome+"/"); found {
+		return path.Join(home, rest), true
+	}
+	return "", false
 }
 
 // stateWalkSpelling is the spelling of an operand with a `..` component
