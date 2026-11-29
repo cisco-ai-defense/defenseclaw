@@ -1950,10 +1950,10 @@ jobs:
   darwin-gateway:
     # The unix and darwin tests of internal/gateway in six time-balanced
     # parts on the binary of darwin-gateway-test-binary: no part compiles
-    # the package, so a part is its set-up (about 60 s) and its tests (82 to
-    # 186 s on the macOS runner in the runs above), well inside go test's
-    # 10-minute -timeout. The check names stay those of the parts of Unix
-    # Standalone Lifecycle.
+    # the package, so a part is its set-up (about 60 s) and its tests (1.0.11:
+    # 283 to 357 s a part on dc-mac with the /home automount off, 367 s
+    # planned), inside go test's 10-minute -timeout. The check names stay
+    # those of the parts of Unix Standalone Lifecycle.
     name: Unix Standalone Lifecycle (macos-latest darwin gateway ${{ matrix.part }} of 6)
     needs: [changes, darwin-gateway-test-binary]
     if: ${{ !cancelled() && needs.changes.outputs.enterprise != 'false' && needs.darwin-gateway-test-binary.result == 'success' }}
@@ -1979,6 +1979,22 @@ jobs:
         with:
           name: darwin-gateway-test-binary
           path: ${{ runner.temp }}
+      - name: Turn off the /home automount
+        # macOS mounts the auto_home map of /etc/auto_master on /home (autofs),
+        # and every lstat of a missing name under it waits on automountd
+        # (about 10 ms on dc-mac, microseconds elsewhere). The gateway tests
+        # lstat thousands of paths under their /home fixture homes: with the
+        # trigger on, four or five of the six parts hit the 10-minute -timeout on #1493
+        # (runs 46087868844, 46174318422, 46219699704; for example
+        # TestGAP2226PlacedViewEvalsKeepEveryFinding 389 s, 73 s with it off).
+        # The runner keeps no account home under /home.
+        run: |
+          sudo sed -i '' 's|^/home[[:space:]]|#&|' /etc/auto_master
+          sudo automount -cv
+          if mount | grep -q auto_home; then
+            echo "::error::the auto_home trigger is still mounted on /home"
+            exit 1
+          fi
       - name: Go tests of the darwin paths in the gateway package, part ${{ matrix.part }} of 6
         shell: bash
         env:
