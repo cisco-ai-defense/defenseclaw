@@ -56,6 +56,11 @@ func gap0898PeerHome(t *testing.T, activeHome, peer string) string {
 			continue
 		}
 		t.Cleanup(func() { _ = os.RemoveAll(base) })
+		// The real path, so a symlink to a file in the home resolves to the
+		// folder the passwd lookup names (/tmp is /private/tmp on macOS).
+		if real, err := filepath.EvalSymlinks(base); err == nil {
+			base = real
+		}
 		return filepath.Join(base, "mnt", "homes", peer)
 	}
 	t.Fatalf("no temp folder outside the home roots %v and the active home", gap0898PeerHomeRoots)
