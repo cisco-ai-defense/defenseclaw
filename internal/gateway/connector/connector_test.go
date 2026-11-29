@@ -617,11 +617,7 @@ func TestOpenClaw_SyncTargetEmbedsACompleteBundle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("make is not on PATH: %v", err)
 	}
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot locate the source tree")
-	}
-	root := filepath.Join(filepath.Dir(thisFile), "..", "..", "..")
+	root := connectorRepoRoot(t)
 	if _, err := os.Stat(filepath.Join(root, "Makefile")); err != nil {
 		t.Fatalf("no Makefile at the repository root %s: %v", root, err)
 	}
