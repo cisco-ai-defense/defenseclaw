@@ -2051,7 +2051,23 @@ func namedPowerShellValue(argv []string, names ...string) (string, bool) {
 // deliberately separate from semantic ownership because an opaque child keeps
 // the whole action non-authoritative.
 func hostNamespaceEntryFallbackProof(facts actionfacts.Facts) bool {
-	return hostNamespaceEntryProof(facts, true)
+	// Every proof below needs a literal namespace runner. Return before
+	// parsing a benign wrapper such as find -exec ls.
+	mentionsRunner := func(word string) bool {
+		value := strings.ToLower(word)
+		return strings.Contains(value, "nsenter") || strings.Contains(value, "chroot")
+	}
+	for _, command := range facts.Commands {
+		if mentionsRunner(command.Program) {
+			return hostNamespaceEntryProof(facts, true)
+		}
+		for _, word := range command.Argv {
+			if mentionsRunner(word) {
+				return hostNamespaceEntryProof(facts, true)
+			}
+		}
+	}
+	return false
 }
 
 // hostNamespaceEntryNeutralWrappers are the prefix wrappers a host namespace
