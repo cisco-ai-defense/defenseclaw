@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -89,6 +90,11 @@ func TestGAP2316WrappedFolderRunnersDispatchAsTheirPlainForm(t *testing.T) {
 		wrappedCount, wrappedAction := runs(row.wrapped)
 		t.Logf("GAP2316 %s: wrapped %d dispatches (%s), plain %d (%s)", row.name, wrappedCount, wrappedAction, plainCount, plainAction)
 		limit := plainCount + row.extra
+		if row.extra != 0 && runtime.GOOS == "windows" {
+			// On a Windows gateway that reading costs one dispatch more:
+			// plain + 2 in the native run (rel-1-0-10:GAP-2316 FIX-2316B).
+			limit++
+		}
 		if row.maxDispatches != 0 {
 			limit = row.maxDispatches
 		}
