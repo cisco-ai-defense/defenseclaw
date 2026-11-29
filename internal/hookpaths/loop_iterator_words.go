@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
+
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 )
 
 // Copy operand words spelled with a shell name whose value the command
@@ -31,28 +33,6 @@ type loopIteratorWord struct {
 	values []string
 }
 
-// shellBuiltinNames are the builtins and reserved words of bash, zsh, ksh
-// and dash: they run in the shell itself, and many can bind a name (read,
-// printf -v, getopts, vared, zparseopts, eval, source). Any other static
-// program word runs a separate program, which cannot bind a name of the
-// calling shell.
-var shellBuiltinNames = []string{
-	".", ":", "[", "[[", "alias", "autoload", "bg", "bind", "bindkey", "break", "builtin", "bye", "caller",
-	"cap", "case", "cd", "chdir", "clone", "command", "compadd", "comparguments", "compcall", "compctl",
-	"compdef", "compdescribe", "compfiles", "compgen", "compgroups", "complete", "compopt", "compquote",
-	"comptags", "comptry", "compvalues", "continue", "coproc", "declare", "dirs", "disable", "disown", "do",
-	"done", "echo", "echotc", "echoti", "elif", "else", "emulate", "enable", "esac", "eval", "exec", "exit",
-	"export", "false", "fc", "fg", "fi", "float", "for", "foreach", "function", "functions", "getcap", "getln",
-	"getopts", "hash", "help", "history", "if", "in", "integer", "jobs", "kill", "let", "limit", "local", "log",
-	"logout", "mapfile", "nameref", "nocorrect", "noglob", "popd", "print", "printf", "private", "pushd",
-	"pushln", "pwd", "r", "read", "readarray", "readonly", "rehash", "repeat", "return", "sched", "select",
-	"set", "setcap", "setopt", "shift", "shopt", "source", "stat", "strftime", "suspend", "test", "then",
-	"time", "times", "trap", "true", "ttyctl", "type", "typeset", "ulimit", "umask", "unalias", "unfunction",
-	"unhash", "unlimit", "unset", "unsetopt", "until", "vared", "wait", "whence", "where", "which", "while",
-	"zcompile", "zcurses", "zdelattr", "zformat", "zftp", "zgetattr", "zle", "zlistattr", "zmodload",
-	"zparseopts", "zprof", "zpty", "zregexparse", "zselect", "zsetattr", "zsocket", "zstyle", "zsystem", "ztcp",
-}
-
 // programKeepsNames reports a static program word that cannot bind a name
 // of the calling shell: one of knownWordPrograms, or a program that is no
 // shell builtin, spelled as a plain name or path.
@@ -61,7 +41,7 @@ func programKeepsNames(program string) bool {
 	if slices.Contains(knownWordPrograms, base) {
 		return true
 	}
-	if base == "" || strings.HasPrefix(base, "-") || slices.Contains(shellBuiltinNames, base) {
+	if base == "" || strings.HasPrefix(base, "-") || actionfacts.ShellBuiltin(base) {
 		return false
 	}
 	for i := 0; i < len(program); i++ {
