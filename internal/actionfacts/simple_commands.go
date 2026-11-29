@@ -1082,9 +1082,9 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 		})
 		_, _, nested, _ := simpleNestedScript(call, nil, nil, nil)
 		if nested && simpleNeutralEnvChdirCall(call) {
-			// nice env -C DIR PROGRAM reads as env -C DIR PROGRAM does
-			// (rel-1-0-10:GAP-2316).
-			nested = false
+			// nice env -C DIR PROGRAM reads as env -C DIR PROGRAM does: no
+			// split of the call, only PROGRAM in DIR (rel-1-0-10:GAP-2316).
+			return simpleNeutralEnvChdirReading(input, call)
 		}
 		// A body that names USER or LOGNAME is read with the values its
 		// caller hands over (inherited).
@@ -3769,6 +3769,31 @@ func simpleNeutralEnvChdirCall(call *syntax.CallExpr) bool {
 	}
 	_, _, nested, _ := simpleNestedScriptArgs(call.Args[at+child:], nil, 0, nil, nil)
 	return !nested
+}
+
+// simpleNeutralEnvChdirReading is the one reading of a call
+// simpleNeutralEnvChdirCall accepts: PROGRAM in DIR, the reading the split
+// of the call gave before rel-1-0-10:GAP-2316 beside the whole call and its
+// cd form. Analyze reads a call behind a neutral wrapper only partially, so
+// the findings of the cd form the trusted dispatch judges count for env -C
+// DIR PROGRAM alone, not for the wrapped call: without this reading a
+// credential file read by its name in DIR lost the alert of the plain form.
+// The reading is the one the dispatch already judges as the child of the cd
+// form. None when the walk cannot place DIR (a relative DIR from no folder,
+// a folder reached from the stand-in folder).
+func simpleNeutralEnvChdirReading(input Input, call *syntax.CallExpr) []SimpleCommand {
+	home, _ := normalizeActiveHome(input.ActiveHome)
+	vars := map[string]string{"HOME": home}
+	cwdUnknown := false
+	script, _, nested, static := simpleNestedScript(call, vars, &cwdUnknown, nil)
+	if !nested || !static || cwdUnknown || strings.TrimSpace(script) == "" || len(script) > maxCommandBytes {
+		return nil
+	}
+	folder, changed, unknown := simpleNestedChildFolder(call.Args, vars, input.CWD, input.StandInCWD)
+	if !changed || unknown || folder == "" {
+		return nil
+	}
+	return []SimpleCommand{{Text: script, CWD: folder}}
 }
 
 // simpleNeutralEnvChdirSource reports a source that is one statement, a
