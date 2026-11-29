@@ -142,6 +142,8 @@ func TestLocalModelExportRejectsPathIDs(t *testing.T) {
 		`C:\models\example.gguf`,
 		`c:/models/example.gguf`,
 		`D:`,
+		`C:models/example.gguf`,
+		`c:example.gguf`,
 		`\\server\share\model.gguf`,
 		`\models\x.gguf`,
 		`/home/user/models/x.gguf`,
@@ -165,6 +167,7 @@ func TestLocalModelExportRejectsPathIDs(t *testing.T) {
 		"hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF:Q4_K_M",
 		"library/llama3:latest",
 		"x:latest",
+		"q:7b",
 	} {
 		if got := LocalModelExportID(id); got != id {
 			t.Errorf("LocalModelExportID(%q) = %q, want unchanged", id, got)

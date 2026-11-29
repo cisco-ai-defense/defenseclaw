@@ -191,11 +191,27 @@ func localModelIDIsPath(id string) bool {
 		strings.HasPrefix(strings.ToLower(id), "file:") {
 		return true
 	}
-	// Drive-letter forms: "C:", "C:/models/x.gguf".
+	// Drive-letter forms: "C:", "C:/models/x.gguf" and drive-relative
+	// "C:models/x.gguf" or "C:x.gguf". An Ollama name with a one-letter model
+	// ("x:latest") has a tag after the colon, never a slash or a model file.
 	if len(id) >= 2 && id[1] == ':' &&
-		((id[0] >= 'A' && id[0] <= 'Z') || (id[0] >= 'a' && id[0] <= 'z')) &&
-		(len(id) == 2 || id[2] == '/') {
-		return true
+		((id[0] >= 'A' && id[0] <= 'Z') || (id[0] >= 'a' && id[0] <= 'z')) {
+		rest := id[2:]
+		if rest == "" || strings.Contains(rest, "/") || localModelIDHasFileExtension(rest) {
+			return true
+		}
+	}
+	return false
+}
+
+// localModelIDHasFileExtension reports a name ending in a model file
+// extension, which a model tag never does.
+func localModelIDHasFileExtension(value string) bool {
+	lower := strings.ToLower(value)
+	for _, ext := range []string{".gguf", ".ggml", ".safetensors", ".onnx", ".ort", ".bin", ".pt", ".pth", ".ckpt", ".tflite", ".mlmodel", ".mlpackage"} {
+		if strings.HasSuffix(lower, ext) {
+			return true
+		}
 	}
 	return false
 }

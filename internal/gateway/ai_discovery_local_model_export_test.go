@@ -339,3 +339,25 @@ func numberValue(value any) int64 {
 		return -1
 	}
 }
+
+// TestSecureClientDropsPathModelIDFromAPI: a loopback runtime that reports a
+// path as its model ID exports neither the ID nor a key, so the record never
+// becomes a device model and the path never leaves the device.
+func TestSecureClientDropsPathModelIDFromAPI(t *testing.T) {
+	for _, id := range []string{`C:\models\example.gguf`, `C:models/example.gguf`, `/home/user/models/x.gguf`, `\\server\share\x.gguf`} {
+		signal := inventory.AISignal{
+			SignalID: "model_api_path", Category: inventory.SignalLocalModel, Detector: "model_api",
+			Model: &inventory.LocalModelInfo{ID: id, Status: "loaded", Format: "gguf", Provider: "localai"},
+		}
+		model, ok := aiDiscoveryV8LocalModelFields(signal)
+		if !ok {
+			t.Fatalf("%q: local model fields not built", id)
+		}
+		if value, present := model.id.Get(); present {
+			t.Errorf("%q: exported model id %q", id, value)
+		}
+		if value, present := model.key.Get(); present {
+			t.Errorf("%q: exported model key %q", id, value)
+		}
+	}
+}
