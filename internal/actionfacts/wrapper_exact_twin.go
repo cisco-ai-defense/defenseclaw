@@ -154,7 +154,14 @@ func exactWrapperChildIndex(words []string, static []bool) (int, bool) {
 		}
 		name := wrapperProgramName(word)
 		if !prefixWrapperPrograms[name] {
+			// chroot and nsenter are runners too: they run the next word in
+			// another root, namespace or folder (nsenter --wd), as a moved
+			// folder does, so the chain is no exact chain and the call keeps
+			// its readings. The twin judged the runner call again, a second
+			// reading of the whole call behind each such chain
+			// (rel-1-0-10:GAP-2316).
 			if index == 0 || wrappedShellPrograms[name] || run.Dir != "" || run.DirUnknown ||
+				name == "chroot" || name == "nsenter" ||
 				exactChainNamesOtherProgram(words[:index]) {
 				return 0, false
 			}
