@@ -376,6 +376,100 @@ func slimHookCheckBudget(t *testing.T, goos, goarch, path string) {
 	t.Logf("%s/%s: %d bytes", goos, goarch, info.Size())
 }
 
+// TestSlimHookEmbedsStayLF checks that every text file the windows/amd64
+// hook embeds (go:embed) keeps LF on a Windows checkout: .gitattributes sets
+// eol=lf (or -text) for it. The release builds the Windows hook on Linux from
+// LF bytes, while the Windows Native CI checks the tree out with
+// core.autocrlf=true and builds the hook from CRLF copies of the policies,
+// guardrail packs and the env var registry: 35,328 bytes more than the hook
+// the release ships, past slimHookMaxBytes at rel/1.0.11 45dcb7815d
+// (rel-1-0-10:GAP-2327). A new embedded text file needs its own line there.
+func TestSlimHookEmbedsStayLF(t *testing.T) {
+	gotool := goToolOrSkip(t)
+	gitTool, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not on PATH")
+	}
+	top, err := exec.Command(gitTool, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		t.Skipf("not a git work tree: %v", err)
+	}
+	// git resolves links in the top level; go list reports the folder as
+	// reached, so a checkout behind a link (macOS /tmp) compares both resolved.
+	root, err := filepath.EvalSymlinks(filepath.Clean(strings.TrimSpace(string(top))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(gotool, "list", "-deps", "-f", "{{if .EmbedFiles}}{{.Dir}}|{{join .EmbedFiles \"|\"}}{{end}}", ".")
+	cmd.Env = append(os.Environ(), "GOOS=windows", "GOARCH=amd64", "CGO_ENABLED=0")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list -deps: %v", err)
+	}
+	var embedded []string
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		fields := strings.Split(strings.TrimSpace(line), "|")
+		if len(fields) < 2 {
+			continue
+		}
+		dir, err := filepath.EvalSymlinks(fields[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel, err := filepath.Rel(root, dir)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue // module cache: not checked out by this tree
+		}
+		for _, name := range fields[1:] {
+			embedded = append(embedded, filepath.ToSlash(filepath.Join(rel, name)))
+		}
+	}
+	// Only tracked files: a checkout converts what it writes, and the OpenClaw
+	// plugin build syncs untracked (ignored) files into an embedded folder.
+	gitZ := func(args ...string) []string {
+		t.Helper()
+		run := exec.Command(gitTool, append([]string{"--literal-pathspecs"}, args...)...)
+		run.Dir = root
+		out, err := run.Output()
+		if err != nil {
+			t.Fatalf("git %s: %v", args[0], err)
+		}
+		return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	}
+	var texts []string
+	for _, file := range gitZ(append([]string{"ls-files", "-z", "--"}, embedded...)...) {
+		if file == "" {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// git's auto text detection: a NUL byte in the first 8000 bytes is binary.
+		if head := data[:min(len(data), 8000)]; strings.IndexByte(string(head), 0) < 0 {
+			texts = append(texts, file)
+		}
+	}
+	if len(texts) == 0 {
+		t.Fatal("go list found no tracked embedded text file in the hook")
+	}
+	// check-attr -z prints path NUL attribute NUL value NUL per attribute.
+	attrs := gitZ(append([]string{"check-attr", "-z", "text", "eol", "--"}, texts...)...)
+	keepsLF := map[string]bool{}
+	for i := 0; i+2 < len(attrs); i += 3 {
+		file, name, value := attrs[i], attrs[i+1], attrs[i+2]
+		if (name == "eol" && value == "lf") || (name == "text" && value == "unset") {
+			keepsLF[file] = true
+		}
+	}
+	for _, file := range texts {
+		if !keepsLF[file] {
+			t.Errorf("defenseclaw-hook embeds %s, which a Windows checkout turns CRLF: add \"%s text eol=lf\" to .gitattributes", file, file)
+		}
+	}
+	t.Logf("%d embedded text files keep LF", len(texts))
+}
+
 // slimHookPrebuiltExeEnv names the prebuilt Windows hook executable a native
 // run measures. Without it the run looks for defenseclaw-hook.exe in the folders
 // above the test's own, where the native build zip carries it (its root).
