@@ -593,7 +593,11 @@ func SimpleCommandsWith(input Input, facts Facts, operands *RelativeOperandMemo)
 			result = append(result, simpleTopLevelHereDocBodies(source, input)...)
 		}
 		if facts.Parse.Status == StatusPartial && len(source) <= maxCommandBytes {
+			// A neutral wrapper before env -C DIR reads as env -C DIR alone
+			// (simpleNeutralEnvChdirCall): the reading without the wrappers
+			// would place PROGRAM in this folder, not in DIR.
 			if reading, _, ok := simpleNeutralWrapperFreeReading(input, source); ok &&
+				!simpleNeutralEnvChdirSource(input, source) &&
 				!slices.ContainsFunc(result, func(simple SimpleCommand) bool { return simple.Text == reading.Text }) {
 				result = append(result, reading)
 			}
@@ -1077,6 +1081,16 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 			return redirect.Op == syntax.DplIn || redirect.Op == syntax.DplOut
 		})
 		_, _, nested, _ := simpleNestedScript(call, nil, nil, nil)
+		if nested && simpleNeutralEnvChdirCall(call) {
+			// nice env -C DIR PROGRAM reads as env -C DIR PROGRAM does: no
+			// split of the call, only PROGRAM in DIR (rel-1-0-10:GAP-2316).
+			// A DIR the walk cannot place (a relative DIR in a call with no
+			// folder) is split as on rel, which keeps the reading of the
+			// call in a folder the walk does not know.
+			if reading := simpleNeutralEnvChdirReading(input, call); reading != nil {
+				return reading
+			}
+		}
 		// A body that names USER or LOGNAME is read with the values its
 		// caller hands over (inherited).
 		inheritsUser := inherited != nil && (strings.Contains(parts[0].text, "USER") || strings.Contains(parts[0].text, "LOGNAME"))
@@ -3759,6 +3773,101 @@ func simpleEnvChdir(words []string, static []bool) (dir string, chdir, known boo
 		}
 	}
 	return dir, chdir, known
+}
+
+// simpleNeutralEnvChdirCall reports a call that runs, through static
+// context-neutral wrappers only (nice, timeout, nohup: GAP-1207), an env
+// call that moves the folder (env -C DIR PROGRAM, substrate-1:GAP-0685)
+// whose program is no shell body. Such a call reads as the env call alone
+// does, which the walk leaves whole: the trusted dispatch judges PROGRAM in
+// DIR through the cd form of the call, so the call has no split of its own.
+// Split, it added a reading of the whole call, the cd form of that reading
+// and PROGRAM in DIR a second time: three more dispatches of each hook
+// call for the same answer (rel-1-0-10:GAP-2316).
+func simpleNeutralEnvChdirCall(call *syntax.CallExpr) bool {
+	if call == nil || len(call.Assigns) != 0 || len(call.Args) < 2 {
+		return false
+	}
+	words := make([]string, len(call.Args))
+	static := make([]bool, len(call.Args))
+	for index, arg := range call.Args {
+		if words[index], static[index] = simpleStaticWord(arg, nil); !static[index] {
+			return false
+		}
+	}
+	at, neutral := 0, 0
+	for at < len(words) {
+		var child int
+		switch filepath.Base(words[at]) {
+		case "nohup":
+			child = 1
+			if at+1 < len(words) && words[at+1] == "--" {
+				child++
+			}
+		case "timeout":
+			child = simpleTimeoutChildIndex(words[at:])
+		case "nice":
+			child = simpleNiceChildIndex(words[at:])
+		}
+		if child <= 0 {
+			break
+		}
+		at += child
+		neutral++
+	}
+	if neutral == 0 || neutral > InlineChainWrappers || at >= len(words) || filepath.Base(words[at]) != "env" {
+		return false
+	}
+	env := words[at:]
+	if _, chdir, known := simpleEnvChdir(env, static[at:]); !chdir || !known {
+		return false
+	}
+	child := simpleEnvChildIndex(env)
+	if child <= 0 || at+child >= len(words) {
+		return false
+	}
+	_, _, nested, _ := simpleNestedScriptArgs(call.Args[at+child:], nil, 0, nil, nil)
+	return !nested
+}
+
+// simpleNeutralEnvChdirReading is the one reading of a call
+// simpleNeutralEnvChdirCall accepts: PROGRAM in DIR, the reading the split
+// of the call gave before rel-1-0-10:GAP-2316 beside the whole call and its
+// cd form. Analyze reads a call behind a neutral wrapper only partially, so
+// the findings of the cd form the trusted dispatch judges count for env -C
+// DIR PROGRAM alone, not for the wrapped call: without this reading a
+// credential file read by its name in DIR lost the alert of the plain form.
+// The reading is the one the dispatch already judges as the child of the cd
+// form. None when the walk cannot place DIR (a relative DIR from no folder,
+// a folder reached from the stand-in folder).
+func simpleNeutralEnvChdirReading(input Input, call *syntax.CallExpr) []SimpleCommand {
+	home, _ := normalizeActiveHome(input.ActiveHome)
+	vars := map[string]string{"HOME": home}
+	cwdUnknown := false
+	script, _, nested, static := simpleNestedScript(call, vars, &cwdUnknown, nil)
+	if !nested || !static || cwdUnknown || strings.TrimSpace(script) == "" || len(script) > maxCommandBytes {
+		return nil
+	}
+	folder, changed, unknown := simpleNestedChildFolder(call.Args, vars, input.CWD, input.StandInCWD)
+	if !changed || unknown || folder == "" {
+		return nil
+	}
+	return []SimpleCommand{{Text: script, CWD: folder}}
+}
+
+// simpleNeutralEnvChdirSource reports a source that is one statement, a
+// call simpleNeutralEnvChdirCall reads as its env call alone: one whose
+// DIR the walk places (simpleNeutralEnvChdirReading).
+func simpleNeutralEnvChdirSource(input Input, source string) bool {
+	if !strings.Contains(source, "env") {
+		return false
+	}
+	file, parsed := shellparse.Parse(source)
+	if !parsed || len(file.Stmts) != 1 || len(file.Stmts[0].Redirs) != 0 {
+		return false
+	}
+	call, _ := file.Stmts[0].Cmd.(*syntax.CallExpr)
+	return simpleNeutralEnvChdirCall(call) && simpleNeutralEnvChdirReading(input, call) != nil
 }
 
 // simpleNestedScript returns a static shell -c or eval body. eval shares the
