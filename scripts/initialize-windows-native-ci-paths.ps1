@@ -83,7 +83,8 @@ if ($StateOnRunnerDrive) {
     $probeFile = Join-Path $probeFolder 'long-name-probe.txt'
     New-Item -ItemType Directory -Force -Path $probeFolder | Out-Null
     [IO.File]::WriteAllText($probeFile, 'x')
-    $probeShort = "$(& cmd.exe /d /c "for %I in (`"$probeFile`") do @echo %~snxI")".Trim()
+    $probeOutput = & cmd.exe /d /c "for %I in (`"$probeFile`") do @echo %~snxI"
+    $probeShort = "$probeOutput".Trim()
     Remove-Item -LiteralPath $probeFolder -Recurse -Force
     if (-not $probeShort -or $probeShort -ieq 'long-name-probe.txt') {
         & fsutil.exe 8dot3name query | Out-Host
