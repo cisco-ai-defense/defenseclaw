@@ -9,12 +9,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package fullconfig links the parts of internal/config that need heavy
-// libraries: the v8 schema check (internal/config/v8schema), the SQLite
+// libraries: the v8 schema check (internal/config/v8schema), the generated
+// observability registries the v8 observability compile checks names against
+// (internal/observability registers them, rel-1-0-10:GAP-1829), the SQLite
 // driver the v9 migration opens the audit store with, and the Rego parser of
 // the migration's module refresh. Every program that links internal/config
 // imports it, except the hook, which reads config.yaml but never validates a
-// v8 document or migrates a config (TestEveryConfigProgramLinksTheFullConfig
-// in cmd/defenseclaw-hook).
+// v8 document, compiles a v8 observability block or migrates a config
+// (TestEveryConfigProgramLinksTheFullConfig in cmd/defenseclaw-hook).
 package fullconfig
 
 import (
@@ -24,6 +26,8 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	_ "github.com/defenseclaw/defenseclaw/internal/config/v8schema"
+	// Its init registers the generated registries (taxonomy.Registry).
+	_ "github.com/defenseclaw/defenseclaw/internal/observability"
 	"github.com/defenseclaw/defenseclaw/internal/policy/regodata"
 )
 

@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/observability/redaction"
 )
 
 // ManagedDataPaths returns the gateway's managed data objects for this
@@ -33,6 +32,8 @@ func (c *Config) ManagedDataPaths() managed.ManagedDataPaths {
 	if paths.JudgeBodyDBPath == "" {
 		paths.JudgeBodyDBPath = filepath.Join(dataDir, DefaultJudgeBodiesDBName)
 	}
-	paths.RedactionKeyPath = redaction.CorrelationKeyPath(dataDir)
+	// internal/observability/redaction.CorrelationKeyPath, without linking the
+	// redaction runtime (rel-1-0-10:GAP-1829).
+	paths.RedactionKeyPath = filepath.Join(dataDir, managed.RedactionCorrelationKeyFile)
 	return paths
 }
