@@ -2056,6 +2056,38 @@ func hostNamespaceEntryFallbackProof(facts actionfacts.Facts) bool {
 		if len(words) == 0 {
 			return false
 		}
+		// The common literal PID-1 form needs no second shell parse. Only
+		// canonical nsenter switches are accepted here; all other shapes
+		// still go through the ordinary direct-form proof below.
+		if strings.ToLower(path.Base(words[0])) == "nsenter" &&
+			len(words) >= 4 && words[1] == "-t" && words[2] == "1" {
+			selected, known := false, true
+			for _, word := range words[3:] {
+				if !strings.HasPrefix(word, "-") || word == "-" {
+					if selected {
+						return true
+					}
+					break
+				}
+				if len(word) < 2 || strings.HasPrefix(word, "--") {
+					known = false
+					break
+				}
+				for i := 1; i < len(word); i++ {
+					if !strings.ContainsRune("muinpUCT", rune(word[i])) {
+						known = false
+						break
+					}
+				}
+				if !known {
+					break
+				}
+				selected = true
+			}
+			if selected && known {
+				return true
+			}
+		}
 		var quoted []string
 		for _, word := range words {
 			quoted = append(quoted, "'"+strings.ReplaceAll(word, "'", "'\\''")+"'")
