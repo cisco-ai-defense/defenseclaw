@@ -1884,7 +1884,7 @@ jobs:
           cache-hit: ${{ steps.go.outputs.cache-hit }}
 
   darwin-gateway-test-binary:
-    # One internal/gateway test binary for the six darwin-gateway parts,
+    # One internal/gateway test binary for the ten darwin-gateway parts,
     # cross-compiled on Linux. The package's test compile (about 2,000 test
     # files, 18 MB of test source in one compile unit) peaks at 7.8 to 8.4 GB.
     # On the 7 GB hosted macOS runner it had to run paced (one compiler
@@ -1948,13 +1948,19 @@ jobs:
           cache-hit: ${{ steps.go.outputs.cache-hit }}
 
   darwin-gateway:
-    # The unix and darwin tests of internal/gateway in six time-balanced
+    # The unix and darwin tests of internal/gateway in ten time-balanced
     # parts on the binary of darwin-gateway-test-binary: no part compiles
-    # the package, so a part is its set-up (about 60 s) and its tests (1.0.11:
-    # 283 to 357 s a part on dc-mac with the /home automount off, 367 s
-    # planned), inside go test's 10-minute -timeout. The check names stay
-    # those of the parts of Unix Standalone Lifecycle.
-    name: Unix Standalone Lifecycle (macos-latest darwin gateway ${{ matrix.part }} of 6)
+    # the package, so a part is its set-up (about 60 s) and its tests, inside
+    # go test's 10-minute -timeout. The hosted macos-latest runner takes 1.48x
+    # the go-darwin.json (dc-mac) times: in six parts of 367 s planned, the
+    # 1,684 tests took 399 to 600 s a part (CI 46309958755 at rel/1.0.11
+    # 45dcb7815d: part 2 hit the -timeout with 119 tests unrun; CI
+    # 46268140882: parts 1, 2, 4 and 5 failed at 583 to 589 s), so the
+    # parts had no margin (rel GAP-2318). Ten parts plan 220 s each, about
+    # 371 s at most of hosted time (412 s at the slowest run seen), a
+    # third of the -timeout left for new tests and slow runners. The check
+    # names stay those of the parts of Unix Standalone Lifecycle.
+    name: Unix Standalone Lifecycle (macos-latest darwin gateway ${{ matrix.part }} of 10)
     needs: [changes, darwin-gateway-test-binary]
     if: ${{ !cancelled() && needs.changes.outputs.enterprise != 'false' && needs.darwin-gateway-test-binary.result == 'success' }}
     runs-on: macos-latest
@@ -1969,6 +1975,10 @@ jobs:
           - {part: 4, shard: 3}
           - {part: 5, shard: 4}
           - {part: 6, shard: 5}
+          - {part: 7, shard: 6}
+          - {part: 8, shard: 7}
+          - {part: 9, shard: 8}
+          - {part: 10, shard: 9}
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -1995,7 +2005,7 @@ jobs:
             echo "::error::the auto_home trigger is still mounted on /home"
             exit 1
           fi
-      - name: Go tests of the darwin paths in the gateway package, part ${{ matrix.part }} of 6
+      - name: Go tests of the darwin paths in the gateway package, part ${{ matrix.part }} of 10
         shell: bash
         env:
           GO_TEST_SHARD: ${{ matrix.shard }}
@@ -2026,9 +2036,9 @@ jobs:
             --match "$pattern" \
             --timings scripts/test-timings/go-darwin.json \
             --timings scripts/test-timings/go-linux.json \
-            --shard-count 6 \
+            --shard-count 10 \
             --shard-index "$GO_TEST_SHARD")"
-          echo "part $((GO_TEST_SHARD + 1)) of 6: $(tr '|' '\n' <<<"$pattern" | wc -l | tr -d ' ') tests"
+          echo "part $((GO_TEST_SHARD + 1)) of 10: $(tr '|' '\n' <<<"$pattern" | wc -l | tr -d ' ') tests"
           # The binary runs as go test -json runs it: in the package
           # directory, with -test.v=test2json and -test.paniconexit0, and
           # test2json writes the same events and exits with its status. The
