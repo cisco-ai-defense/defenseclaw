@@ -39,12 +39,24 @@ func ProjectSkillDirs(launchDir string) []string {
 	if start == "" {
 		return nil
 	}
+	roots := ancestorSkillRoots(start)
+	walkNestedSkillRoots(start, func(root string) { roots = append(roots, root) })
+	return uniquePaths(roots)
+}
 
+// ancestorSkillRoots are the .claude/skills roots of start and each parent
+// through the nearest repository root.
+func ancestorSkillRoots(start string) []string {
 	roots := make([]string, 0, 8)
 	for _, current := range projectAncestorDirs(start) {
 		roots = append(roots, filepath.Join(current, ".claude", "skills"))
 	}
+	return roots
+}
 
+// walkNestedSkillRoots reports each existing nested .claude/skills root below
+// start, in walk order, visiting at most discoveryDirLimit directories.
+func walkNestedSkillRoots(start string, found func(string)) {
 	visited := 0
 	_ = filepath.WalkDir(start, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
@@ -65,11 +77,10 @@ func ProjectSkillDirs(launchDir string) []string {
 		}
 		if strings.EqualFold(entry.Name(), "skills") &&
 			strings.EqualFold(filepath.Base(filepath.Dir(path)), ".claude") {
-			roots = append(roots, filepath.Clean(path))
+			found(filepath.Clean(path))
 		}
 		return nil
 	})
-	return uniquePaths(roots)
 }
 
 // SkillDirs resolves the immediate skill-name entries Claude Code loads from
