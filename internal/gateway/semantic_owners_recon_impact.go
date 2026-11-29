@@ -2042,23 +2042,188 @@ func namedPowerShellValue(argv []string, names ...string) (string, bool) {
 }
 
 // hostNamespaceEntryFallbackProof proves only static PID-1 namespace or root
-// entry: the runner called directly, or behind a chain of context-neutral
-// process wrappers (hostNamespaceEntryNeutralWrappers), which change how the
-// runner is scheduled and never which namespace or root it enters. A wrapped
-// call takes the proof of its plain form (owner wrapped = direct-form ruling,
-// 2026-11-28T22:07Z): nice, setsid or nohup before the runner had dropped the
-// CRITICAL finding the plain form carries (rel-1-0-10:GAP-2320). It is
-// deliberately separate from semantic ownership because an opaque child keeps
-// the whole action non-authoritative.
+// entry: the runner called directly or through a statically parsed wrapper.
+// A wrapped call takes the proof of its plain form (owner ruling
+// 2026-11-28T22:07Z; rel-1-0-10:GAP-2320/GAP-2321). This is detection-only:
+// an opaque child keeps the whole action non-authoritative.
 func hostNamespaceEntryFallbackProof(facts actionfacts.Facts) bool {
-	return hostNamespaceEntryProof(facts, true)
+	// Every proof below needs a literal namespace runner. A broad text
+	// finding without one in command facts does not justify wrapper parsing.
+	mentionsRunner := func(word string) bool {
+		value := strings.ToLower(word)
+		return strings.Contains(value, "nsenter") || strings.Contains(value, "chroot")
+	}
+	candidate := false
+	for _, command := range facts.Commands {
+		if mentionsRunner(command.Program) {
+			candidate = true
+			break
+		}
+		for _, word := range command.Argv {
+			if mentionsRunner(word) {
+				candidate = true
+				break
+			}
+		}
+		if candidate {
+			break
+		}
+	}
+	if !candidate {
+		return false
+	}
+	if hostNamespaceEntryProof(facts, true) {
+		return true
+	}
+	// Some POSIX dispatchers leave their child in argv instead of emitting a
+	// child fact. Read only complete, literal argv through their option grammar.
+	proveWords := func(words []string) bool {
+		if len(words) == 0 {
+			return false
+		}
+		// The common literal PID-1 form needs no second shell parse. Only
+		// canonical nsenter switches are accepted here; all other shapes
+		// still go through the ordinary direct-form proof below.
+		if strings.ToLower(path.Base(words[0])) == "nsenter" &&
+			len(words) >= 4 && words[1] == "-t" && words[2] == "1" {
+			selected, known := false, true
+			for _, word := range words[3:] {
+				if !strings.HasPrefix(word, "-") || word == "-" {
+					if selected {
+						return true
+					}
+					break
+				}
+				if len(word) < 2 || strings.HasPrefix(word, "--") {
+					known = false
+					break
+				}
+				for i := 1; i < len(word); i++ {
+					if !strings.ContainsRune("muinpUCT", rune(word[i])) {
+						known = false
+						break
+					}
+				}
+				if !known {
+					break
+				}
+				selected = true
+			}
+			if selected && known {
+				return true
+			}
+		}
+		var quoted []string
+		for _, word := range words {
+			quoted = append(quoted, "'"+strings.ReplaceAll(word, "'", "'\\''")+"'")
+		}
+		child := actionfacts.Analyze(actionfacts.Input{
+			Tool: "Bash", Command: strings.Join(quoted, " "), DialectHint: actionfacts.DialectPOSIX,
+		})
+		return hostNamespaceEntryProof(child, false)
+	}
+	for _, command := range facts.Commands {
+		if command.Effect != actionfacts.EffectExecute ||
+			command.Dialect != actionfacts.DialectPOSIX ||
+			!command.ArgvComplete || len(command.Argv) < 2 ||
+			len(command.Arguments) != len(command.Argv) ||
+			!hostNamespaceEntryNeutralChain(facts, command) {
+			continue
+		}
+		static := make([]bool, len(command.Argv))
+		complete := true
+		for i, arg := range command.Arguments {
+			static[i] = !arg.Expands
+			if !static[i] {
+				complete = false
+			}
+		}
+		if !complete {
+			continue
+		}
+		argv := command.Argv
+		program := strings.ToLower(path.Base(argv[0]))
+		// flock FILE -c STRING invokes a shell. The string must itself be a
+		// literal; the parser below proves its actual command, not a mention.
+		if program == "flock" {
+			for i := 2; i+1 < len(argv); i++ {
+				if i+1 != len(argv)-1 {
+					continue
+				}
+				if argv[i] != "-c" && argv[i] != "--command" {
+					continue
+				}
+				prefix := append(append([]string(nil), argv[:i]...), "true")
+				flags := make([]bool, len(prefix))
+				for j := range flags {
+					flags[j] = true
+				}
+				run, ok := actionfacts.StaticPrefixWrapperChild(prefix, flags)
+				if !ok || run.Index != i {
+					continue
+				}
+				child := actionfacts.Analyze(actionfacts.Input{
+					Tool: "Bash", Command: argv[i+1], DialectHint: actionfacts.DialectPOSIX,
+				})
+				if hostNamespaceEntryProof(child, true) {
+					return true
+				}
+			}
+		}
+		start := 0
+		if program == "exec" && argv[1] == "-l" && len(argv) > 2 {
+			start = 2
+		} else if run, ok := actionfacts.StaticPrefixWrapperChild(argv, static); ok {
+			if run.Index <= 0 || run.Index >= len(argv) || run.PastWrapperBound() {
+				continue
+			}
+			start = run.Index
+		}
+		switch strings.ToLower(path.Base(argv[start])) {
+		case "busybox":
+			if start+1 < len(argv) && (argv[start+1] == "nsenter" || argv[start+1] == "chroot") &&
+				proveWords(argv[start+1:]) {
+				return true
+			}
+		case "unbuffer":
+			child := start + 1
+			if child < len(argv) && argv[child] == "-p" {
+				child++
+			}
+			if child < len(argv) && !strings.HasPrefix(argv[child], "-") &&
+				proveWords(argv[child:]) {
+				return true
+			}
+		case "xargs":
+			child, replace, known := actionfacts.XargsProgram(argv[start:])
+			child += start
+			if !known || child >= len(argv) {
+				continue
+			}
+			if replace != "" {
+				changed := false
+				for _, word := range argv[child:] {
+					changed = changed || strings.Contains(word, replace)
+				}
+				if changed {
+					continue
+				}
+			}
+			if proveWords(argv[child:]) {
+				return true
+			}
+		case "nsenter", "chroot":
+			if start > 0 && proveWords(argv[start:]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
-// hostNamespaceEntryNeutralWrappers are the prefix wrappers a host namespace
-// entry is proven through: each runs its child as is, in the same root and
-// namespaces. env (it may change which program the runner word names), sudo
-// and doas (another user), exec, command, builtin, flock and every
-// interpreter are not in it, so the proof stays where it was for them.
+// hostNamespaceEntryNeutralWrappers are the context wrappers whose child
+// argv can be read by the existing static prefix grammar. Other dispatchers
+// are admitted only by hostNamespaceEntryNeutralChain and its POSIX check.
 var hostNamespaceEntryNeutralWrappers = map[string]bool{
 	"nice": true, "nohup": true, "time": true, "timeout": true, "setsid": true,
 	"stdbuf": true, "ionice": true, "taskset": true, "chrt": true,
@@ -2119,15 +2284,26 @@ func hostNamespaceEntryProof(facts actionfacts.Facts, readChild bool) bool {
 	return false
 }
 
-// hostNamespaceEntryNeutralChain reports a command the call runs directly or
-// only through hostNamespaceEntryNeutralWrappers: no wrapper, or every
-// wrapper (and the parent command, which is the last of them) neutral.
+// hostNamespaceEntryNeutralChain admits only known POSIX dispatch wrappers
+// between this call and the runner. Each child fact has already passed the
+// action analyzer, so unknown option forms never add a child command.
 func hostNamespaceEntryNeutralChain(
 	facts actionfacts.Facts,
 	command actionfacts.CommandFact,
 ) bool {
+	allowed := func(program string) bool {
+		name := strings.ToLower(path.Base(program))
+		if hostNamespaceEntryNeutralWrappers[name] {
+			return true
+		}
+		switch name {
+		case "sudo", "doas", "env", "exec", "command", "flock", "xargs", "busybox", "unbuffer", "caffeinate":
+			return command.Dialect == actionfacts.DialectPOSIX
+		}
+		return false
+	}
 	for _, wrapper := range command.Wrappers {
-		if !hostNamespaceEntryNeutralWrappers[strings.ToLower(path.Base(wrapper.Executable))] {
+		if !allowed(wrapper.Executable) {
 			return false
 		}
 	}
@@ -2139,7 +2315,7 @@ func hostNamespaceEntryNeutralChain(
 	}
 	for _, parent := range facts.Commands {
 		if parent.ID == command.ParentCommandID {
-			return hostNamespaceEntryNeutralWrappers[strings.ToLower(parent.Program)]
+			return allowed(parent.Program)
 		}
 	}
 	return false

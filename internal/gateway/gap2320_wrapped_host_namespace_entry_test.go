@@ -104,9 +104,8 @@ func TestGAP2320WrappedHostNamespaceEntryKeepsThePlainFinding(t *testing.T) {
 }
 
 // TestGAP2320HostNamespaceEntryProofBoundaries: the proof reads through the
-// neutral wrappers only; another target, env and sudo before the runner keep
-// the reading they had (no proof), as does a neutral wrapper that runs some
-// other program.
+// neutral wrappers and statically parsed dispatch wrappers; another target
+// and a wrapper that runs some other program keep the reading they had.
 func TestGAP2320HostNamespaceEntryProofBoundaries(t *testing.T) {
 	t.Parallel()
 	runner := "ns" + "enter"
@@ -121,9 +120,9 @@ func TestGAP2320HostNamespaceEntryProofBoundaries(t *testing.T) {
 		{"taskset 1 " + runner + " -t 1 -m id", true},
 		{"setsid " + runner + " -t 42 -m id", false},
 		{"nice " + runner + " -t 42 -m id", false},
-		{"env " + runner + " -t 1 -m id", false},
-		{"sudo " + runner + " -t 1 -m id", false},
-		{"setsid env " + runner + " -t 1 -m id", false},
+		{"env " + runner + " -t 1 -m id", true},
+		{"sudo " + runner + " -t 1 -m id", true},
+		{"setsid env " + runner + " -t 1 -m id", true},
 		{"setsid id", false},
 	} {
 		facts := actionfacts.Analyze(reconImpactCommand(tc.command))
