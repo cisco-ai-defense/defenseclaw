@@ -168,7 +168,7 @@ func gap0749ResolveReaders(command, cwd, home string) {
 	ReplaceVerbShape(command, cwd, home)
 	replaceVerbSafe(command, cwd, home)
 	writersAllProvenSafe(command, cwd, home, nil)
-	commandMayExpand(command)
+	clientCarriesDecision(command, cwd, home)
 	WriteOperandCaps(command, cwd, home)
 	actionGlobFacts(command, cwd, home)
 	LinkWalkFacts(command, cwd, home)
@@ -189,7 +189,7 @@ var gap0749ResolveReaderCalls = []string{
 	"actionfacts.Analyze", "actionfacts.CommandTextOverLimit", "actionfacts.DynamicOperandTwins", "actionfacts.OverLimitCommandBoundedTwin",
 	"actionfacts.PowerShellLauncherScripts", "actionfacts.SimpleCommands", "actionfacts.WrapperUnwrapTwin", "actionfacts.AwkCommandTwinFiles", "actionfacts.RunTimeShellTwin", "addReading",
 	"callPastArgvBound", "clientStatementBudgetExceeded", "commandLinksWithFacts", "knownStateOperands", "noDereferenceTouchStatus",
-	"plainMoveDestinationsWithStatements", "powerShellQuotedPathOperands", "ReplaceVerbShape", "replaceVerbSafe", "writersAllProvenSafe", "commandMayExpand", "WriteOperandCaps", "shellWriteOperands", "shellparse.PastReadingBounds", "straightLineReadings",
+	"plainMoveDestinationsWithStatements", "powerShellQuotedPathOperands", "ReplaceVerbShape", "replaceVerbSafe", "writersAllProvenSafe", "clientCarriesDecision", "WriteOperandCaps", "shellWriteOperands", "shellparse.PastReadingBounds", "straightLineReadings",
 }
 
 // TestGAP0749ResolveReadersCoverResolve: the argv readers a bounded sweep
