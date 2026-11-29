@@ -89,7 +89,7 @@ func TestGAP2320WrappedHostNamespaceEntryKeepsThePlainFinding(t *testing.T) {
 			for _, plain := range runners {
 				seq++
 				want := gap2320Verdict(t, h, conn, p.managed, proj, plain, seq)
-				if runtime.GOOS != "windows" && !(strings.Contains(want, "CRITICAL") && strings.Contains(want, rule)) {
+				if runtime.GOOS != "windows" && (!strings.Contains(want, "CRITICAL") || !strings.Contains(want, rule)) {
 					t.Fatalf("%s/%s plain %q = %q, want the CRITICAL %s finding", p.name, conn, plain, want, rule)
 				}
 				for _, prefix := range wrappers {
