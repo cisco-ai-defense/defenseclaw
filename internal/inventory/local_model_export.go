@@ -204,11 +204,19 @@ func localModelIDIsPath(id string) bool {
 	return false
 }
 
+// localModelFileExtensions lists every model file extension the scanners
+// recognize (modelArtifactFormat) plus Apple package forms. A test keeps it in
+// step with the export format vocabulary.
+var localModelFileExtensions = []string{
+	".gguf", ".ggml", ".safetensors", ".onnx", ".ort", ".tflite", ".q4nx",
+	".bin", ".pt", ".pth", ".ckpt", ".mlmodel", ".mlpackage", ".mlmodelc",
+}
+
 // localModelIDHasFileExtension reports a name ending in a model file
 // extension, which a model tag never does.
 func localModelIDHasFileExtension(value string) bool {
 	lower := strings.ToLower(value)
-	for _, ext := range []string{".gguf", ".ggml", ".safetensors", ".onnx", ".ort", ".bin", ".pt", ".pth", ".ckpt", ".tflite", ".mlmodel", ".mlpackage"} {
+	for _, ext := range localModelFileExtensions {
 		if strings.HasSuffix(lower, ext) {
 			return true
 		}

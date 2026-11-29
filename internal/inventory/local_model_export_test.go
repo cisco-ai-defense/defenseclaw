@@ -6,6 +6,7 @@ package inventory
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -175,5 +176,54 @@ func TestLocalModelExportRejectsPathIDs(t *testing.T) {
 		if LocalModelKey("ollama", id) == "" {
 			t.Errorf("LocalModelKey(%q) is empty", id)
 		}
+	}
+}
+
+// TestLocalModelFileExtensionsCoverScannerFormats keeps the path check in step
+// with every extension modelArtifactFormat admits without a content check.
+func TestLocalModelFileExtensionsCoverScannerFormats(t *testing.T) {
+	root := modelScanRoot{path: t.TempDir(), provider: "filesystem", specialized: true}
+	for _, ext := range []string{".gguf", ".ggml", ".safetensors", ".mlmodel", ".q4nx"} {
+		if _, _, ok := modelArtifactFormat(filepath.Join(root.path, "m"+ext), root); !ok {
+			t.Fatalf("scanner no longer admits %s; update this test", ext)
+		}
+		if !localModelIDHasFileExtension("m" + ext) {
+			t.Errorf("%s is a scanner model extension but not in localModelFileExtensions", ext)
+		}
+		if got := LocalModelExportID("C:private-model" + ext); got != "" {
+			t.Errorf("drive-relative %s path exported as %q", ext, got)
+		}
+	}
+}
+
+// TestLoopbackAPIPathModelIDIsNotExported drives a path-form ID through the
+// OpenAI-compatible loopback parser and the export boundary.
+func TestLoopbackAPIPathModelIDIsNotExported(t *testing.T) {
+	body := []byte(`{"object":"list","data":[` +
+		`{"id":"C:private-model.q4nx","object":"model"},` +
+		`{"id":"C:\\models\\example.gguf","object":"model"},` +
+		`{"id":"/home/user/models/x.gguf","object":"model"},` +
+		`{"id":"qwen2.5:0.5b","object":"model"}]}`)
+	observations, _, _, _, _, err := parseOpenAIModels(body, false, 16, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(observations) != 4 {
+		t.Fatalf("parser returned %d models, want all 4 so the export boundary is exercised", len(observations))
+	}
+	exported := map[string]bool{}
+	for _, observation := range observations {
+		id := observation.model.ID
+		if got := LocalModelExportID(id); got != "" {
+			exported[got] = true
+		}
+		if strings.ContainsAny(id, `\/`) || strings.HasPrefix(id, "C:") {
+			if LocalModelKey("other", id) != "" {
+				t.Errorf("path ID %q produced a key", id)
+			}
+		}
+	}
+	if len(exported) != 1 || !exported["qwen2.5:0.5b"] {
+		t.Fatalf("exported IDs = %v, want only qwen2.5:0.5b", exported)
 	}
 }
