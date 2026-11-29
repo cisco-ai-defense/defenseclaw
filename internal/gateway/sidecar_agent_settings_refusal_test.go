@@ -109,7 +109,7 @@ func TestRunGuardrailMultiAgentSettingsRefusalKeepsOtherConnectors(t *testing.T)
 			if after := readAgentFile(t, victimFile); !bytes.Equal(after, victimBefore) {
 				t.Errorf("the start rewrote the user's %s settings:\nbefore:\n%s\nafter:\n%s", tc.victim, victimBefore, after)
 			}
-			if !strings.Contains(string(readAgentFile(t, victimFile)), filepath.Join(dataDir, "hooks")) {
+			if !strings.Contains(string(readAgentFile(t, victimFile)), ownHookMarker(dataDir)) {
 				t.Errorf("the start removed the earlier %s hooks", tc.victim)
 			}
 			if after := readAgentFile(t, lockPath); !bytes.Equal(jsonConnectorEntry(t, after, tc.victim), jsonConnectorEntry(t, lockBefore, tc.victim)) {
@@ -214,7 +214,7 @@ func TestRunGuardrailMultiDisablingARefusedConnectorKeepsOtherConnectors(t *test
 			if err != nil || !reflect.DeepEqual(f.running(s), []string{tc.peer}) {
 				t.Fatalf("start after the fix with %s disabled: err=%v running=%v", tc.victim, err, f.running(s))
 			}
-			if strings.Contains(string(readAgentFile(t, f.settingsFile(tc.victim))), filepath.Join(f.dataDir, "hooks")) {
+			if strings.Contains(string(readAgentFile(t, f.settingsFile(tc.victim))), ownHookMarker(f.dataDir)) {
 				t.Errorf("the disabled %s still has DefenseClaw hooks after its file was fixed", tc.victim)
 			}
 			if entry := jsonConnectorEntry(t, readAgentFile(t, filepath.Join(f.dataDir, "hook_contract_lock.json")), tc.victim); entry != nil {
@@ -225,6 +225,13 @@ func TestRunGuardrailMultiDisablingARefusedConnectorKeepsOtherConnectors(t *test
 			}
 
 			f.cfg.Guardrail.Connectors[tc.victim] = config.PerConnectorGuardrailConfig{}
+			if tc.victim == "codex" {
+				// The removal cleared the Codex hook contract lock entry; on
+				// Windows a re-add takes its executable authority from the
+				// setup-selected receipt the CLI publishes (off Windows,
+				// from agent_discovery.json as before).
+				republishRefusalCodexAuthority(t, f.dataDir, f.codexAuthority)
+			}
 			s, err = f.boot(t)
 			if err != nil || !reflect.DeepEqual(f.running(s), []string{"claudecode", "codex"}) {
 				t.Fatalf("start after enabling %s again: err=%v running=%v", tc.victim, err, f.running(s))
@@ -321,7 +328,7 @@ func TestRunGuardrailRemovingARefusedConnectorStartsTheRemainingOne(t *testing.T
 			if err != nil || !reflect.DeepEqual(f.running(s), []string{tc.peer}) {
 				t.Fatalf("start after the fix with %s removed: err=%v running=%v", tc.victim, err, f.running(s))
 			}
-			if strings.Contains(string(readAgentFile(t, f.settingsFile(tc.victim))), filepath.Join(f.dataDir, "hooks")) {
+			if strings.Contains(string(readAgentFile(t, f.settingsFile(tc.victim))), ownHookMarker(f.dataDir)) {
 				t.Errorf("the removed %s still has DefenseClaw hooks after its file was fixed", tc.victim)
 			}
 			if entry := jsonConnectorEntry(t, readAgentFile(t, filepath.Join(f.dataDir, "hook_contract_lock.json")), tc.victim); entry != nil {
@@ -339,6 +346,9 @@ type agentSettingsRefusalFixture struct {
 	dataDir        string
 	codexConfig    string
 	claudeSettings string
+	// codexAuthority is the Codex executable evidence the Windows fixture
+	// staged (zero off Windows).
+	codexAuthority connector.SetupOpts
 }
 
 // newAgentSettingsRefusalFixture is a per-user action-mode install of real
@@ -373,7 +383,7 @@ func newAgentSettingsRefusalFixture(t *testing.T) *agentSettingsRefusalFixture {
 	}
 	prevCodex, prevClaude := connector.CodexConfigPathOverride, connector.ClaudeCodeSettingsPathOverride
 	connector.CodexConfigPathOverride, connector.ClaudeCodeSettingsPathOverride = f.codexConfig, f.claudeSettings
-	stageRefusalCodexAuthority(t, dataDir, filepath.Dir(f.codexConfig))
+	f.codexAuthority = stageRefusalCodexAuthority(t, dataDir, filepath.Dir(f.codexConfig))
 	t.Cleanup(func() {
 		connector.CodexConfigPathOverride, connector.ClaudeCodeSettingsPathOverride = prevCodex, prevClaude
 	})
