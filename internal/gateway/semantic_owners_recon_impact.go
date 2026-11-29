@@ -2056,6 +2056,19 @@ func hostNamespaceEntryFallbackProof(facts actionfacts.Facts) bool {
 		if len(words) == 0 {
 			return false
 		}
+		// A static child without a literal namespace runner cannot prove
+		// this finding. Avoid reparsing benign find -exec and xargs calls.
+		mentionsRunner := false
+		for _, word := range words {
+			name := strings.ToLower(path.Base(word))
+			if name == "nsenter" || name == "chroot" {
+				mentionsRunner = true
+				break
+			}
+		}
+		if !mentionsRunner {
+			return false
+		}
 		// The common literal PID-1 form needs no second shell parse. Only
 		// canonical nsenter switches are accepted here; all other shapes
 		// still go through the ordinary direct-form proof below.
