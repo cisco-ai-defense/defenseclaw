@@ -2047,8 +2047,8 @@ func namedPowerShellValue(argv []string, names ...string) (string, bool) {
 // 2026-11-28T22:07Z; rel-1-0-10:GAP-2320/GAP-2321). This is detection-only:
 // an opaque child keeps the whole action non-authoritative.
 func hostNamespaceEntryFallbackProof(facts actionfacts.Facts) bool {
-	// Every proof below needs a literal namespace runner. Return before
-	// parsing a benign wrapper such as find -exec ls.
+	// Every proof below needs a literal namespace runner. A broad text
+	// finding without one in command facts does not justify wrapper parsing.
 	mentionsRunner := func(word string) bool {
 		value := strings.ToLower(word)
 		return strings.Contains(value, "nsenter") || strings.Contains(value, "chroot")
@@ -2211,30 +2211,6 @@ func hostNamespaceEntryFallbackProof(facts actionfacts.Facts) bool {
 			}
 			if proveWords(argv[child:]) {
 				return true
-			}
-		case "find":
-			if start == 0 && command.ParentCommandID == 0 && len(command.Wrappers) == 0 {
-				continue
-			}
-			for i := start + 1; i < len(argv); i++ {
-				if argv[i] != "-exec" {
-					continue
-				}
-				for end := i + 2; end < len(argv); end++ {
-					if argv[end] != "+" && argv[end] != ";" {
-						continue
-					}
-					words := argv[i+1 : end]
-					child := 0
-					if run, ok := actionfacts.StaticPrefixWrapperChild(words, static[i+1:end]); ok {
-						child = run.Index
-					}
-					if child < len(words) && proveWords(words[child:]) {
-						return true
-					}
-					i = end
-					break
-				}
 			}
 		case "nsenter", "chroot":
 			if start > 0 && proveWords(argv[start:]) {

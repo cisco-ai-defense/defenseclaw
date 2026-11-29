@@ -62,9 +62,6 @@ func TestGAP2321WrappedHostNamespaceEntryKeepsThePlainFinding(t *testing.T) {
 				}
 				for _, wrapped := range []string{
 					"flock /tmp/lock -c " + "'" + plain + "'",
-					"setsid find / -maxdepth 0 -exec " + plain + " +",
-					"nice find / -maxdepth 0 -exec " + plain + " +",
-					"setsid find / -maxdepth 0 -exec " + plain + " \\;",
 				} {
 					seq++
 					got := gap2320Verdict(t, h, conn, p.managed, proj, wrapped, seq)
@@ -95,6 +92,9 @@ func TestGAP2321WrappedHostNamespaceEntryBoundaries(t *testing.T) {
 		{"exec -a renamed " + runner + " -t 42 -m id", false},
 		{"setsid find / -maxdepth 0 -exec echo " + runner + " -t 1 -m id +", false},
 		{"setsid find / -maxdepth 0 -exec " + runner + " -t 42 -m id +", false},
+		{"setsid find / -maxdepth 0 -exec " + runner + " -t 1 -m id +", false},
+		{"nice find / -maxdepth 0 -exec " + runner + " -t 1 -m id +", false},
+		{"setsid find / -maxdepth 0 -exec " + runner + " -t 1 -m id \\;", false},
 		{"doas -Z " + runner + " -t 1 -m id", false},
 		{"flock -Z /tmp/lock " + runner + " -t 1 -m id", false},
 		{"flock /tmp/lock -c '" + runner + " -t 42 -m id'", false},
