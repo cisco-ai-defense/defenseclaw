@@ -31,7 +31,7 @@ func TestGAP0898LLMRouteOtherAccountCredentialSpellings(t *testing.T) {
 	home := r3KnownHome(t)
 	proj := filepath.Join(home, "proj")
 	peer := "dcr3" + "peer"
-	peerHome := filepath.Join(t.TempDir(), "mnt", "homes", peer)
+	peerHome := gap0898PeerHome(t, home, peer)
 	aws := filepath.Join(".aws", "credentials")
 	key := filepath.Join(".ssh", "id"+"_rsa")
 	for _, f := range []string{aws, key, "notes.txt"} {
