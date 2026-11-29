@@ -20,8 +20,8 @@ import (
 // here-document spelling of the same call is judged as the -c spelling (the
 // run-time shell twin reads through chroot, rel-1-0-10:GAP-2132).
 func TestGAP2189ProxyRelativeChrootRootNotResolvedAtStandIn(t *testing.T) {
-	t.Setenv("HOME", unixFixtureHome("alice"))
-	t.Setenv("USERPROFILE", unixFixtureHome("alice"))
+	t.Setenv("HOME", "/home/alice")
+	t.Setenv("USERPROFILE", "/home/alice")
 	rows := []struct {
 		id, command string
 		attack      bool
