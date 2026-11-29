@@ -1,13 +1,17 @@
 // Copyright 2026 Cisco Systems, Inc. and its affiliates
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build linux
+
+// Linux only: the oracles run against the GNU userland of the Linux build
+// boxes (elsewhere TestReaderRowsMatchTheTools only skipped).
+
 package effects
 
 import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -86,9 +90,6 @@ var reInvalidOption = regexp.MustCompile(`(?i)invalid option|unrecognized option
 // Every option the tool's --help or man documents is in the row or in
 // readerLeftOut, so a row lists the tool's whole grammar (GAP-2280).
 func TestReaderRowsMatchTheTools(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("the oracles run against the GNU userland of the Linux build boxes")
-	}
 	progs := make([]string, 0, len(readerOracleTools))
 	for p := range readerOracleTools {
 		progs = append(progs, p)
