@@ -340,13 +340,21 @@ def test_connector_matrix_parts_balance_on_the_times_of_the_matrix_run() -> None
     assert max(weights) < 480
 
 
+def _gateway_shard_count(root: Path) -> int:
+    """The GO_TEST_SHARDS of the Go Gateway Test job, checked against its matrix."""
+    job = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]["go-test-gateway"]
+    shards = int(next(step["env"]["GO_TEST_SHARDS"] for step in job["steps"] if "GO_TEST_SHARDS" in step.get("env", {})))
+    assert job["strategy"]["matrix"]["shard"] == list(range(shards))
+    return shards
+
+
 def test_linux_gateway_shards_keep_ordinary_tests_covered() -> None:
     root = Path(__file__).resolve().parents[2]
     seconds = json.loads((root / "scripts/test-timings/go-linux.json").read_text(encoding="utf-8"))["tests"][
         "internal/gateway"
     ]
     files = discover_test_files(root / "internal/gateway")
-    shards = partition_test_files(files, 140, seconds)
+    shards = partition_test_files(files, _gateway_shard_count(root), seconds)
     names = [name for _, file_names in files for name in file_names]
     assert check_exact_cover(shards, names) == []
     assert sum("TestAgentHookDispatch_BlockFiresOnBlock" in shard for shard in shards) == 1
@@ -373,7 +381,7 @@ def test_linux_gateway_shard_timeouts_fit_the_job() -> None:
         assert seconds[name] > 30, name
     files = discover_test_files(root / "internal/gateway")
     weigh = go_test_shards.test_weigher(seconds)
-    for index, shard in enumerate(partition_test_files(files, 140, seconds)):
+    for index, shard in enumerate(partition_test_files(files, _gateway_shard_count(root), seconds)):
         planned = sum(weigh(name) for name in shard)
         # No shard reaches the cap: each keeps its 1.5x headroom.
         wanted = planned * go_test_shards.TIMEOUT_HEADROOM + go_test_shards.TIMEOUT_PAD_SECONDS
