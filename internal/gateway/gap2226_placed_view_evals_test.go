@@ -172,7 +172,16 @@ func TestGAP2226PlacedViewEvalsKeepEveryFinding(t *testing.T) {
 	for limit := 40.0; limit < 400_000; limit *= 1.2 {
 		limits = append(limits, uint64(limit))
 	}
-	for _, limit := range limits {
+	// Every budget runs in the plain builds (the Linux plain gate, the darwin
+	// gateway parts of CI). Under -race the whole test took 542 s on
+	// dc-build-2 (GOMAXPROCS=4) and more than 590 s on a hosted race runner,
+	// over what one gateway shard holds (CI runs 46219699704, 46087868844,
+	// cut off by the shard -timeout); a race build sweeps every third budget
+	// and the last.
+	for i, limit := range limits {
+		if hookAnswerRaceBuild && i%3 != 0 && i != len(limits)-1 {
+			continue
+		}
 		trustedActionDispatchMaxCost = limit
 		for at, command := range commands {
 			if at < 2 && limit%3 != 0 {

@@ -318,6 +318,18 @@ func TestGAP2249OwnShellWalkFolderTreeIsReference(t *testing.T) {
 			if !got[pair] {
 				t.Fatalf("%q in %q, home %q: missing reading %q", script, cwd, home, pair)
 			}
+			// has scans the kept lists of a text (the compact form of
+			// GAP-2249), and these checks were 73% of the test's time. Every
+			// reading is checked in the plain builds (the Linux plain gate, the
+			// darwin gateway parts of CI, Windows Native CI); under -race the
+			// test took 366 s on dc-build-2 (GOMAXPROCS=4) and more than 636 s
+			// on a hosted race runner, over what one gateway shard holds (CI
+			// runs 46087868844 and 46219699704), so a race build checks every
+			// 8th reading. The pairs and their count above are compared in full.
+			if hookAnswerRaceBuild && at%8 != 0 {
+				at++
+				continue
+			}
 			check(pair.text, pair.dir)
 			check(pair.text, pair.dir+"/")
 			check(pair.text, path.Dir(pair.dir))
