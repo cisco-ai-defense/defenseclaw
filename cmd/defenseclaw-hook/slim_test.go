@@ -315,14 +315,21 @@ func TestSlimHookSizeBudget(t *testing.T) {
 		t.Skip("builds the hook for two platforms")
 	}
 	if runtime.GOOS == "windows" {
-		// A native Windows run has no go tool or module source, so it cannot
-		// build the hook: it measures the defenseclaw-hook.exe the native build
-		// shipped next to the test binaries (built with the release flags, as
-		// the Linux run cross-builds it). Without one it skips, as at
-		// 1.0.10: no native build ships the executable yet (the INT native
-		// zip and the GitHub windows-native job both lack it), and the Linux
-		// run still checks the Windows build's size.
-		slimHookPrebuiltWindowsBudget(t)
+		// A native Windows run measures the defenseclaw-hook.exe the native
+		// build shipped next to the test binaries (built with the release
+		// flags, as the Linux run cross-builds it). Without one it builds the
+		// hook itself with the release flags when the go tool and the module
+		// source are there (the GitHub windows-native job, a native host with
+		// a toolchain); it skips only when it can do neither
+		// (rel-1-0-10:GAP-1830). The Linux run still checks both builds.
+		if exe := slimHookPrebuiltWindowsExe(t); exe != "" {
+			slimHookCheckBudget(t, "windows", "amd64", exe)
+			return
+		}
+		if _, err := exec.LookPath("go"); err != nil {
+			t.Skipf("no prebuilt defenseclaw-hook.exe and no go tool to build one: set %s, or have the native build ship it at the root of its zip", slimHookPrebuiltExeEnv)
+		}
+		slimHookBuildAndCheck(t, goToolOrSkip(t), slimHookReleaseTargets[0])
 		return
 	}
 	if runtime.GOOS != "linux" {
@@ -330,27 +337,43 @@ func TestSlimHookSizeBudget(t *testing.T) {
 		t.Skip("the size budget is checked on Linux, for the Windows and Linux builds")
 	}
 	gotool := goToolOrSkip(t)
-	for _, target := range []struct{ goos, goarch, ldflags string }{
-		{"windows", "amd64", "-s -w -H=windowsgui"},
-		{"linux", "amd64", "-s -w"},
-	} {
+	for _, target := range slimHookReleaseTargets {
 		t.Run(target.goos, func(t *testing.T) {
-			out := filepath.Join(t.TempDir(), "defenseclaw-hook")
-			cmd := exec.Command(gotool, "build", "-trimpath", "-buildvcs=false", "-ldflags", target.ldflags, "-o", out, ".")
-			cmd.Env = append(os.Environ(), "GOOS="+target.goos, "GOARCH="+target.goarch, "CGO_ENABLED=0")
-			if output, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("go build: %v\n%s", err, output)
-			}
-			info, err := os.Stat(out)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if info.Size() > slimHookMaxBytes {
-				t.Fatalf("%s/%s defenseclaw-hook is %d bytes, budget %d", target.goos, target.goarch, info.Size(), slimHookMaxBytes)
-			}
-			t.Logf("%s/%s: %d bytes", target.goos, target.goarch, info.Size())
+			slimHookBuildAndCheck(t, gotool, target)
 		})
 	}
+}
+
+// slimHookReleaseTargets are the release-flag hook builds the budget covers;
+// the Windows build comes first.
+var slimHookReleaseTargets = []slimHookTarget{
+	{"windows", "amd64", "-s -w -H=windowsgui"},
+	{"linux", "amd64", "-s -w"},
+}
+
+type slimHookTarget struct{ goos, goarch, ldflags string }
+
+func slimHookBuildAndCheck(t *testing.T, gotool string, target slimHookTarget) {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "defenseclaw-hook")
+	cmd := exec.Command(gotool, "build", "-trimpath", "-buildvcs=false", "-ldflags", target.ldflags, "-o", out, ".")
+	cmd.Env = append(os.Environ(), "GOOS="+target.goos, "GOARCH="+target.goarch, "CGO_ENABLED=0")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, output)
+	}
+	slimHookCheckBudget(t, target.goos, target.goarch, out)
+}
+
+func slimHookCheckBudget(t *testing.T, goos, goarch, path string) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() > slimHookMaxBytes {
+		t.Fatalf("%s/%s defenseclaw-hook is %d bytes, budget %d", goos, goarch, info.Size(), slimHookMaxBytes)
+	}
+	t.Logf("%s/%s: %d bytes", goos, goarch, info.Size())
 }
 
 // slimHookPrebuiltExeEnv names the prebuilt Windows hook executable a native
@@ -358,33 +381,25 @@ func TestSlimHookSizeBudget(t *testing.T) {
 // above the test's own, where the native build zip carries it (its root).
 const slimHookPrebuiltExeEnv = "DEFENSECLAW_SLIM_HOOK_EXE"
 
-func slimHookPrebuiltWindowsBudget(t *testing.T) {
+// slimHookPrebuiltWindowsExe returns the prebuilt hook a native Windows run
+// measures, or "" when there is none.
+func slimHookPrebuiltWindowsExe(t *testing.T) string {
 	t.Helper()
-	exe := os.Getenv(slimHookPrebuiltExeEnv)
-	if exe == "" {
-		dir, err := os.Getwd()
-		if err != nil {
-			t.Fatal(err)
-		}
-		for i := 0; i < 8 && exe == ""; i++ {
-			candidate := filepath.Join(dir, "defenseclaw-hook.exe")
-			if _, err := os.Stat(candidate); err == nil {
-				exe = candidate
-			}
-			dir = filepath.Dir(dir)
-		}
+	if exe := os.Getenv(slimHookPrebuiltExeEnv); exe != "" {
+		return exe
 	}
-	if exe == "" {
-		t.Skipf("no prebuilt defenseclaw-hook.exe: set %s, or have the native build ship it at the root of its zip", slimHookPrebuiltExeEnv)
-	}
-	info, err := os.Stat(exe)
+	dir, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Size() > slimHookMaxBytes {
-		t.Fatalf("windows/amd64 defenseclaw-hook is %d bytes, budget %d", info.Size(), slimHookMaxBytes)
+	for i := 0; i < 8; i++ {
+		candidate := filepath.Join(dir, "defenseclaw-hook.exe")
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate
+		}
+		dir = filepath.Dir(dir)
 	}
-	t.Logf("windows/amd64: %d bytes", info.Size())
+	return ""
 }
 
 // slimHookForbiddenEntry returns the slimHookForbidden entry dep matches,
