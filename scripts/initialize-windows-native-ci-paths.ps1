@@ -60,6 +60,26 @@ if ($StateOnRunnerDrive) {
     & diskpart.exe /s $script | Out-Host
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $volumeRoot)) { throw "could not attach the test volume $volumeRoot" }
     Remove-Item -LiteralPath $script -Force
+    # 8.3 short names on the test volume, as on the profile volume C:: a
+    # new non-system NTFS volume makes none, and the gateway tests of short
+    # names (TestGAP1553ShortNameTiersNative) need the volume to make them.
+    # Names are made when a file is created, so this comes before the
+    # state folders; the check creates a long name and reads its short one.
+    $volumeLetter = $volumeRoot.Substring(0, 2)
+    & fsutil.exe 8dot3name set $volumeLetter 0 | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "could not turn on 8.3 names on the test volume $volumeRoot" }
+    $probeFolder = Join-Path $volumeRoot 'dc-ci-short-name-probe'
+    $probeFile = Join-Path $probeFolder 'long-name-probe.txt'
+    New-Item -ItemType Directory -Force -Path $probeFolder | Out-Null
+    [IO.File]::WriteAllText($probeFile, 'x')
+    $probeShort = (& cmd.exe /d /c "for %I in (`"$probeFile`") do @echo %~snxI").Trim()
+    Remove-Item -LiteralPath $probeFolder -Recurse -Force
+    if (-not $probeShort -or $probeShort -ieq 'long-name-probe.txt') {
+        & fsutil.exe 8dot3name query | Out-Host
+        & fsutil.exe 8dot3name query $volumeLetter | Out-Host
+        throw "the test volume $volumeRoot makes no 8.3 names ($probeShort)"
+    }
+    Write-Host "test volume $volumeRoot makes 8.3 names ($probeShort)"
     $rootSecurity = [Security.AccessControl.DirectorySecurity]::new()
     $rootSecurity.SetAccessRuleProtection($true, $false)
     foreach ($sid in @('S-1-5-32-544', 'S-1-5-18')) {

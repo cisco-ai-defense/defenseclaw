@@ -24,6 +24,10 @@ schemas/telemetry/v8/registry.yaml text eol=lf
 schemas/telemetry/v8/semconv.lock.yaml text eol=lf
 policies/sandbox/egress/*.yaml text eol=lf
 internal/openshell/profiles/testdata/** text eol=lf
+# TestRenderGolden renders the embedded profile templates and compares the
+# result with the LF goldens above byte for byte; a CRLF checkout of the
+# templates (Windows Native CI, core.autocrlf=true) made every golden drift.
+internal/openshell/profiles/templates/** text eol=lf
 internal/openshell/policy/testdata/** text eol=lf
 # The signed Windows standalone module pins this exact compiler source by
 # SHA-256; Windows checkout newline conversion must not change its bytes.
