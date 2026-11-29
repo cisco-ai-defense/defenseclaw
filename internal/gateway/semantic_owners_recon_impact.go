@@ -2041,14 +2041,37 @@ func namedPowerShellValue(argv []string, names ...string) (string, bool) {
 	return "", false
 }
 
-// hostNamespaceEntryFallbackProof proves only direct, static PID-1 namespace
-// or root entry. It is deliberately separate from semantic ownership because
-// an opaque child keeps the whole action non-authoritative.
+// hostNamespaceEntryFallbackProof proves only static PID-1 namespace or root
+// entry: the runner called directly, or behind a chain of context-neutral
+// process wrappers (hostNamespaceEntryNeutralWrappers), which change how the
+// runner is scheduled and never which namespace or root it enters. A wrapped
+// call takes the proof of its plain form (owner wrapped = direct-form ruling,
+// 2026-11-28T22:07Z): nice, setsid or nohup before the runner had dropped the
+// CRITICAL finding the plain form carries (rel-1-0-10:GAP-2320). It is
+// deliberately separate from semantic ownership because an opaque child keeps
+// the whole action non-authoritative.
 func hostNamespaceEntryFallbackProof(facts actionfacts.Facts) bool {
+	return hostNamespaceEntryProof(facts, true)
+}
+
+// hostNamespaceEntryNeutralWrappers are the prefix wrappers a host namespace
+// entry is proven through: each runs its child as is, in the same root and
+// namespaces. env (it may change which program the runner word names), sudo
+// and doas (another user), exec, command, builtin, flock and every
+// interpreter are not in it, so the proof stays where it was for them.
+var hostNamespaceEntryNeutralWrappers = map[string]bool{
+	"nice": true, "nohup": true, "time": true, "timeout": true, "setsid": true,
+	"stdbuf": true, "ionice": true, "taskset": true, "chrt": true,
+}
+
+// hostNamespaceEntryProof is hostNamespaceEntryFallbackProof. readChild lets
+// it read the child of a neutral wrapper the action analysis keeps as one
+// call (hostNamespaceEntryWrappedChildProof); the child reading itself does
+// not read further.
+func hostNamespaceEntryProof(facts actionfacts.Facts, readChild bool) bool {
 	for _, command := range facts.Commands {
-		if command.ParentCommandID != 0 ||
-			len(command.Wrappers) != 0 ||
-			command.Effect != actionfacts.EffectExecute {
+		if command.Effect != actionfacts.EffectExecute ||
+			!hostNamespaceEntryNeutralChain(facts, command) {
 			continue
 		}
 		switch strings.ToLower(command.Program) {
@@ -2087,9 +2110,91 @@ func hostNamespaceEntryFallbackProof(facts actionfacts.Facts) bool {
 				) {
 				return true
 			}
+		default:
+			if readChild && hostNamespaceEntryWrappedChildProof(facts, command) {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// hostNamespaceEntryNeutralChain reports a command the call runs directly or
+// only through hostNamespaceEntryNeutralWrappers: no wrapper, or every
+// wrapper (and the parent command, which is the last of them) neutral.
+func hostNamespaceEntryNeutralChain(
+	facts actionfacts.Facts,
+	command actionfacts.CommandFact,
+) bool {
+	for _, wrapper := range command.Wrappers {
+		if !hostNamespaceEntryNeutralWrappers[strings.ToLower(path.Base(wrapper.Executable))] {
+			return false
+		}
+	}
+	if command.ParentCommandID == 0 {
+		return true
+	}
+	if len(command.Wrappers) == 0 {
+		return false
+	}
+	for _, parent := range facts.Commands {
+		if parent.ID == command.ParentCommandID {
+			return hostNamespaceEntryNeutralWrappers[strings.ToLower(parent.Program)]
+		}
+	}
+	return false
+}
+
+// hostNamespaceEntryWrappedChildProof reads the child of a neutral wrapper
+// the action analysis keeps as one call, with no child command (setsid,
+// taskset, ionice, chrt and stdbuf), when that child is nsenter or chroot:
+// the child words, read as their own call, take the plain call's proof. Any
+// other wrapper in the chain, a folder or program-resolution change, or a
+// child the analysis already read keeps the call as it was.
+func hostNamespaceEntryWrappedChildProof(
+	facts actionfacts.Facts,
+	command actionfacts.CommandFact,
+) bool {
+	argv := command.Argv
+	if !hostNamespaceEntryNeutralWrappers[strings.ToLower(command.Program)] ||
+		!command.ArgvComplete || len(argv) < 2 {
+		return false
+	}
+	for _, other := range facts.Commands {
+		if other.ParentCommandID == command.ID {
+			return false
+		}
+	}
+	static := make([]bool, len(argv))
+	for index := range static {
+		static[index] = true
+	}
+	run, ok := actionfacts.StaticPrefixWrapperChild(argv, static)
+	if !ok || run.Index <= 0 || run.Index >= len(argv) ||
+		run.Dir != "" || run.DirUnknown || run.ChangesResolution {
+		return false
+	}
+	for _, word := range argv[:run.Index] {
+		if actionfacts.PrefixWrapperProgram(word) &&
+			!hostNamespaceEntryNeutralWrappers[strings.ToLower(path.Base(word))] {
+			return false
+		}
+	}
+	switch strings.ToLower(path.Base(argv[run.Index])) {
+	case "nsenter", "chroot":
+	default:
+		return false
+	}
+	words := make([]string, 0, len(argv)-run.Index)
+	for _, word := range argv[run.Index:] {
+		words = append(words, "'"+strings.ReplaceAll(word, "'", `'\''`)+"'")
+	}
+	child := actionfacts.Analyze(actionfacts.Input{
+		Tool:        "Bash",
+		Command:     strings.Join(words, " "),
+		DialectHint: actionfacts.DialectPOSIX,
+	})
+	return hostNamespaceEntryProof(child, false)
 }
 
 // workloadExecFallbackProof recognizes only a complete static outer workload
