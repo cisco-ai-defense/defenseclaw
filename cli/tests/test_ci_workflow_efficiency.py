@@ -163,15 +163,15 @@ def test_ci_shards_slow_gateway_package_and_combines_go_coverage(tmp_path, capsy
     assert "GO_TEST_SHARDS: 165" in workflow
     assert "--exclude github.com/defenseclaw/defenseclaw/internal/audit" in workflow
     assert "--exclude github.com/defenseclaw/defenseclaw/internal/gateway" in workflow
-    # The three Linux jobs, the Go Pinned Tests shards, and the six darwin
+    # The three Linux jobs, the Go Pinned Tests shards, and the ten darwin
     # gateway parts, which weigh the unix and darwin tests by their macOS
     # times once go-darwin.json records internal/gateway and by their Linux
     # times until then.
     assert workflow.count("--timings scripts/test-timings/go-linux.json") == 5
     jobs = yaml.safe_load(workflow)["jobs"]
     parts = jobs["darwin-gateway"]["strategy"]["matrix"]["include"]
-    assert parts == [{"part": shard + 1, "shard": shard} for shard in range(6)]
-    assert '--shard-count 6 \\\n            --shard-index "$GO_TEST_SHARD")"' in workflow
+    assert parts == [{"part": shard + 1, "shard": shard} for shard in range(10)]
+    assert '--shard-count 10 \\\n            --shard-index "$GO_TEST_SHARD")"' in workflow
     assert (
         "--timings scripts/test-timings/go-darwin.json \\\n            --timings scripts/test-timings/go-linux.json \\"
         in workflow
@@ -234,7 +234,7 @@ def test_ci_shards_slow_gateway_package_and_combines_go_coverage(tmp_path, capsy
     assert mac_workspace in step["run"]
     assert 'sudo mount --bind "$GITHUB_WORKSPACE" "$mac_workspace"' in step["run"]
     gateway_parts = jobs["darwin-gateway"]
-    assert gateway_parts["name"] == "Unix Standalone Lifecycle (macos-latest darwin gateway ${{ matrix.part }} of 6)"
+    assert gateway_parts["name"] == "Unix Standalone Lifecycle (macos-latest darwin gateway ${{ matrix.part }} of 10)"
     assert "darwin-gateway-test-binary" in gateway_parts["needs"]
     assert "needs.darwin-gateway-test-binary.result == 'success'" in gateway_parts["if"]
     run = next(s["run"] for s in gateway_parts["steps"] if "test2json" in s.get("run", ""))
