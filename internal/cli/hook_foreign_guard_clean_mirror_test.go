@@ -244,7 +244,7 @@ func cleanOutagePayload(t *testing.T, fixture *foreignGuardFixture, event string
 // the account's lock and before the first ledger record; if they cannot be
 // removed the hook file and the ledger stay as they were.
 func TestForeignHookRemovalDropsCleanEntriesBeforeTheFirstRecord(t *testing.T) {
-	skipForeignHookLedgerOnWindows(t)
+	requireAdministratorTestToken(t, foreignHookLedgerAdmin)
 	useForeignHookGuardian(t, nil)
 	useInProcessCleanupAsSelf(t)
 	trace := traceForeignHookRemovals(t)
@@ -283,7 +283,7 @@ func TestForeignHookRemovalDropsCleanEntriesBeforeTheFirstRecord(t *testing.T) {
 // removal of the account's entries: the commit removes them again before it
 // lets go of the lock.
 func TestForeignHookRemovalDropsCleanEntriesAgainAtTheCommit(t *testing.T) {
-	skipForeignHookLedgerOnWindows(t)
+	requireAdministratorTestToken(t, foreignHookLedgerAdmin)
 	useForeignHookGuardian(t, nil)
 	useInProcessCleanupAsSelf(t)
 	home := t.TempDir()
@@ -319,7 +319,7 @@ func TestForeignHookRemovalDropsCleanEntriesAgainAtTheCommit(t *testing.T) {
 }
 
 func TestForeignHookRemovalRefusedWhenCleanEntriesCannotBeRemoved(t *testing.T) {
-	skipForeignHookLedgerOnWindows(t)
+	requireAdministratorTestToken(t, foreignHookLedgerAdmin)
 	g := useForeignHookGuardian(t, nil)
 	useInProcessCleanupAsSelf(t)
 	previous := enterpriseForeignHookDropCleanMirrors

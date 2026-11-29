@@ -24,6 +24,9 @@ GOLANGCI_LINT ?= go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$
 # this ref: the tree still carries older findings (#1228). Empty lints all.
 GOLANGCI_LINT_BASE ?= origin/main
 PLUGIN_DIR  := extensions/defenseclaw
+# Where sync-openclaw-extension copies the plugin: the tree //go:embed reads. The connector tests point
+# it at a scratch folder to run the sync itself (GAP-2272); builds never set it.
+OPENCLAW_EMBED_DIR ?= internal/gateway/connector/openclaw_extension
 # Packages the OpenClaw plugin loads from its own node_modules: each "dependencies" entry of
 # its package.json plus js-yaml's dependency argparse. OpenClaw refuses to load a plugin whose
 # declared dependency is missing, so the embed and the source install copy all of them, and
@@ -587,7 +590,7 @@ endif
 # actually want OpenClaw run `make extensions` (or `make plugin`) first.
 sync-openclaw-extension: _checkout-write-preflight
 	@set -e; \
-	embed_dir=internal/gateway/connector/openclaw_extension; \
+	embed_dir=$(OPENCLAW_EMBED_DIR); \
 	plugin_dist=$(PLUGIN_DIR)/dist; \
 	if [ ! -f "$$plugin_dist/index.js" ] && [ -f "$$embed_dir/dist/index.js" ]; then \
 	  echo "  • OpenClaw extension dist/ not built — keeping the previously synced tree under $$embed_dir/"; \
@@ -614,10 +617,11 @@ sync-openclaw-extension: _checkout-write-preflight
 	    $(PLUGIN_DIR)/dist/ "$$embed_dir/dist/"; \
 	else \
 	  mkdir -p "$$embed_dir/dist"; \
+	  embed_dist=$$(cd "$$embed_dir/dist" && pwd); \
 	  (cd $(PLUGIN_DIR)/dist && find . -name "*.js" -not -path "*/__tests__/*" -print \
 	    | while IFS= read -r f; do \
-	        mkdir -p "../../../$$embed_dir/dist/$$(dirname "$$f")"; \
-	        cp "$$f" "../../../$$embed_dir/dist/$$f"; \
+	        mkdir -p "$$embed_dist/$$(dirname "$$f")"; \
+	        cp "$$f" "$$embed_dist/$$f"; \
 	      done); \
 	fi; \
 	for dep in $(PLUGIN_RUNTIME_DEPS); do \

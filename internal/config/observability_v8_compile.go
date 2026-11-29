@@ -24,14 +24,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
-	"github.com/defenseclaw/defenseclaw/internal/observability"
+	"github.com/defenseclaw/defenseclaw/internal/observability/taxonomy"
 	"golang.org/x/text/unicode/norm"
 )
 
 const (
 	observabilityV8DefaultRedactionProfile  = "none"
 	observabilityV8DefaultSampler           = "parentbased_always_on"
-	observabilityV8DefaultSemanticProfile   = observability.RuntimeSemanticProfileID
+	observabilityV8DefaultSemanticProfile   = taxonomy.RuntimeSemanticProfileID
 	observabilityV8DefaultMetricTemporality = "delta"
 	observabilityV8DefaultTimeoutMS         = 10_000
 	observabilityV8DefaultQueueSize         = 2_048
@@ -78,6 +78,9 @@ var (
 const retiredLegacyV7ProfileName = "legacy-v7"
 
 func CompileObservabilityV8(source *ObservabilityV8Source) (*ObservabilityV8Plan, error) {
+	if _, linked := observabilityV8Registered(); !linked {
+		return nil, errObservabilityV8RegistryNotLinked
+	}
 	semanticProfileLock, err := resolveObservabilityV8SemanticLock()
 	if err != nil {
 		return nil, fmt.Errorf("observability.trace_policy.semantic_profile: %w", err)
@@ -118,7 +121,7 @@ func CompileObservabilityV8(source *ObservabilityV8Source) (*ObservabilityV8Plan
 	if err != nil {
 		return nil, err
 	}
-	resourceAttributeMap, resourceAttributes, err := compileObservabilityV8ResourceAttributes(
+	resourceAttributeMap, customResourceAttributes, err := compileObservabilityV8ResourceAttributes(
 		source.Resource.Attributes,
 	)
 	if err != nil {
@@ -155,7 +158,7 @@ func CompileObservabilityV8(source *ObservabilityV8Source) (*ObservabilityV8Plan
 	return newObservabilityV8Plan(ObservabilityV8EffectivePlan{
 		BucketCatalogVersion:     catalogVersion,
 		ResourceAttributes:       resourceAttributeMap,
-		ResourceAttributeEntries: resourceAttributes,
+		CustomResourceAttributes: customResourceAttributes,
 		TracePolicy:              tracePolicy,
 		MetricPolicy:             metricPolicy,
 		Local:                    local,
@@ -177,7 +180,7 @@ func compileObservabilityV8CatalogVersion(source *int) (int, error) {
 	return *source, nil
 }
 
-func compileObservabilityV8Buckets(defaults ObservabilityV8BucketPolicySource, overrides map[observability.Bucket]ObservabilityV8BucketPolicySource, knownProfiles map[string]struct{}) ([]ObservabilityV8EffectiveBucket, error) {
+func compileObservabilityV8Buckets(defaults ObservabilityV8BucketPolicySource, overrides map[taxonomy.Bucket]ObservabilityV8BucketPolicySource, knownProfiles map[string]struct{}) ([]ObservabilityV8EffectiveBucket, error) {
 	if len(overrides) > ObservabilityV8MaxMappingEntries {
 		return nil, fmt.Errorf("observability.buckets: too many entries")
 	}
@@ -187,7 +190,7 @@ func compileObservabilityV8Buckets(defaults ObservabilityV8BucketPolicySource, o
 		}
 	}
 	for bucket, policy := range overrides {
-		if !observability.IsBucket(bucket) {
+		if !taxonomy.IsBucket(bucket) {
 			return nil, fmt.Errorf("observability.buckets: unknown catalog-v1 bucket %q", bucket)
 		}
 		if policy.RedactionProfile != "" {
@@ -196,7 +199,7 @@ func compileObservabilityV8Buckets(defaults ObservabilityV8BucketPolicySource, o
 			}
 		}
 	}
-	catalogBuckets := observability.Buckets()
+	catalogBuckets := taxonomy.Buckets()
 	result := make([]ObservabilityV8EffectiveBucket, 0, len(catalogBuckets))
 	for _, bucket := range catalogBuckets {
 		collect := ObservabilityV8EffectiveCollect{Logs: true, Traces: true, Metrics: true}
@@ -400,18 +403,18 @@ func compileObservabilityV8MetricPolicy(source ObservabilityV8MetricPolicySource
 
 func compileObservabilityV8LocalDestination(buckets []ObservabilityV8EffectiveBucket, local ObservabilityV8EffectiveLocal) ObservabilityV8EffectiveDestination {
 	allBuckets := effectiveObservabilityV8BucketIDs(buckets)
-	profiles := make(map[observability.Bucket]string, len(buckets))
+	profiles := make(map[taxonomy.Bucket]string, len(buckets))
 	for _, bucket := range buckets {
 		profiles[bucket.Bucket] = bucket.RedactionProfile
 	}
 	return ObservabilityV8EffectiveDestination{
 		Name: ObservabilityV8LocalDestinationName, Kind: ObservabilityV8DestinationLocalSQLite, Enabled: true, Generated: true,
-		Capabilities:    ObservabilityV8DestinationCapabilities{Signals: []observability.Signal{observability.SignalLogs}},
-		SelectedSignals: []observability.Signal{observability.SignalLogs}, PolicyForm: ObservabilityV8PolicyImplicitLocal, FirstMatchPerSignal: true,
+		Capabilities:    ObservabilityV8DestinationCapabilities{Signals: []taxonomy.Signal{taxonomy.SignalLogs}},
+		SelectedSignals: []taxonomy.Signal{taxonomy.SignalLogs}, PolicyForm: ObservabilityV8PolicyImplicitLocal, FirstMatchPerSignal: true,
 		ReloadApplicability: ObservabilityV8EffectiveDestinationReload{
 			Policy: ObservabilityV8LiveReloadable, Transport: ObservabilityV8RestartRequired,
 		},
-		Routes:    []ObservabilityV8EffectiveRoute{{Index: 0, Name: "all-collected-logs-and-mandatory-floor", Generated: true, Signals: []observability.Signal{observability.SignalLogs}, Selector: ObservabilityV8EffectiveSelector{Buckets: allBuckets, BucketWildcard: true}, Action: ObservabilityV8RouteSend, RedactionProfileByBucket: profiles, IncludesMandatoryFloor: true}},
+		Routes:    []ObservabilityV8EffectiveRoute{{Index: 0, Name: "all-collected-logs-and-mandatory-floor", Generated: true, Signals: []taxonomy.Signal{taxonomy.SignalLogs}, Selector: ObservabilityV8EffectiveSelector{Buckets: allBuckets, BucketWildcard: true}, Action: ObservabilityV8RouteSend, RedactionProfileByBucket: profiles, IncludesMandatoryFloor: true}},
 		Transport: ObservabilityV8TransportPlan{Path: local.Path},
 	}
 }
@@ -442,7 +445,7 @@ func compileObservabilityV8Destination(
 	if len(source.Headers) > ObservabilityV8MaxMappingEntries {
 		return ObservabilityV8EffectiveDestination{}, 0, fmt.Errorf("%s.headers: too many entries", path)
 	}
-	if len(source.SignalOverrides) > len(observability.Signals()) {
+	if len(source.SignalOverrides) > len(taxonomy.Signals()) {
 		return ObservabilityV8EffectiveDestination{}, 0, fmt.Errorf("%s.signal_overrides: too many entries", path)
 	}
 	if err := validateObservabilityV8Headers(
@@ -522,17 +525,17 @@ func observabilityV8Capabilities(kind ObservabilityV8DestinationKind, preset str
 	if preset == "galileo" && kind != ObservabilityV8DestinationOTLP {
 		return ObservabilityV8DestinationCapabilities{}, fmt.Errorf("preset galileo requires kind otlp")
 	}
-	var signals []observability.Signal
+	var signals []taxonomy.Signal
 	switch kind {
 	case ObservabilityV8DestinationJSONL, ObservabilityV8DestinationConsole, ObservabilityV8DestinationSplunkHEC, ObservabilityV8DestinationHTTPJSONL:
-		signals = []observability.Signal{observability.SignalLogs}
+		signals = []taxonomy.Signal{taxonomy.SignalLogs}
 	case ObservabilityV8DestinationPrometheus:
-		signals = []observability.Signal{observability.SignalMetrics}
+		signals = []taxonomy.Signal{taxonomy.SignalMetrics}
 	case ObservabilityV8DestinationOTLP:
 		if preset == "galileo" {
-			signals = []observability.Signal{observability.SignalTraces}
+			signals = []taxonomy.Signal{taxonomy.SignalTraces}
 		} else {
-			signals = observability.Signals()
+			signals = taxonomy.Signals()
 		}
 	case ObservabilityV8DestinationLocalSQLite:
 		return ObservabilityV8DestinationCapabilities{}, fmt.Errorf("kind sqlite is generated and cannot appear in source")
@@ -548,7 +551,7 @@ func compileObservabilityV8CapabilityRoute(capabilities ObservabilityV8Destinati
 	allBuckets := effectiveObservabilityV8BucketIDs(buckets)
 	route := ObservabilityV8EffectiveRoute{
 		Index: 0, Name: "capability-default", Generated: true,
-		Signals:  append([]observability.Signal(nil), capabilities.Signals...),
+		Signals:  append([]taxonomy.Signal(nil), capabilities.Signals...),
 		Selector: ObservabilityV8EffectiveSelector{Buckets: allBuckets, BucketWildcard: true},
 		Action:   ObservabilityV8RouteSend,
 	}
@@ -632,10 +635,10 @@ func compileObservabilityV8AdvancedRoutes(source []ObservabilityV8RouteSource, p
 // the value could widen an actions or event_names list to "any"), and the
 // plan carries a retired_selector_value warning. Map values say why.
 var (
-	retiredObservabilityV8SelectorActions = map[observability.ProducerKey]string{
+	retiredObservabilityV8SelectorActions = map[taxonomy.ProducerKey]string{
 		"init-sandbox": "the legacy openshell-sandbox integration was removed",
 	}
-	retiredObservabilityV8SelectorEventNames = map[observability.EventName]string{
+	retiredObservabilityV8SelectorEventNames = map[taxonomy.EventName]string{
 		"defenseclaw.openshell.exit": "the legacy openshell-sandbox integration was removed",
 	}
 )
@@ -651,7 +654,7 @@ func compileObservabilityV8Selector(source ObservabilityV8SelectorSource, path s
 	if err := validateObservabilityV8SelectorPresence(source, path); err != nil {
 		return ObservabilityV8EffectiveSelector{}, err
 	}
-	selector := observability.Selector{Buckets: source.Buckets, Sources: source.Sources, Connectors: source.Connectors, Actions: source.Actions, EventNames: source.EventNames, MinSeverity: source.MinSeverity}
+	selector := taxonomy.Selector{Buckets: source.Buckets, Sources: source.Sources, Connectors: source.Connectors, Actions: source.Actions, EventNames: source.EventNames, MinSeverity: source.MinSeverity}
 	if err := selector.Validate(); err != nil {
 		return ObservabilityV8EffectiveSelector{}, fmt.Errorf("%s: %w", path, err)
 	}
@@ -673,10 +676,10 @@ func compileObservabilityV8Selector(source ObservabilityV8SelectorSource, path s
 		if action == "*" {
 			continue
 		}
-		if _, gateway := observability.GatewayEventClassification(action); gateway {
+		if observabilityV8IsGatewayEvent(action) {
 			continue
 		}
-		if _, audit := observability.AuditActionClassification(action); audit {
+		if observabilityV8IsAuditAction(action) {
 			continue
 		}
 		if _, retired := retiredObservabilityV8SelectorActions[action]; !retired {
@@ -684,7 +687,7 @@ func compileObservabilityV8Selector(source ObservabilityV8SelectorSource, path s
 		}
 	}
 	for _, eventName := range source.EventNames {
-		if eventName == "*" || observability.IsRegisteredEventName(eventName) {
+		if eventName == "*" || observabilityV8IsRegisteredEventName(eventName) {
 			continue
 		}
 		if _, retired := retiredObservabilityV8SelectorEventNames[eventName]; !retired {
@@ -693,15 +696,15 @@ func compileObservabilityV8Selector(source ObservabilityV8SelectorSource, path s
 	}
 	return ObservabilityV8EffectiveSelector{
 		Buckets: selectedBuckets, BucketWildcard: wildcard,
-		Sources:     append([]observability.Source(nil), source.Sources...),
+		Sources:     append([]taxonomy.Source(nil), source.Sources...),
 		Connectors:  append([]string(nil), source.Connectors...),
-		Actions:     append([]observability.ProducerKey(nil), source.Actions...),
-		EventNames:  append([]observability.EventName(nil), source.EventNames...),
+		Actions:     append([]taxonomy.ProducerKey(nil), source.Actions...),
+		EventNames:  append([]taxonomy.EventName(nil), source.EventNames...),
 		MinSeverity: source.MinSeverity,
 	}, nil
 }
 
-func stringObservabilityV8Sources(values []observability.Source) []string {
+func stringObservabilityV8Sources(values []taxonomy.Source) []string {
 	result := make([]string, len(values))
 	for index, value := range values {
 		result[index] = string(value)
@@ -709,7 +712,7 @@ func stringObservabilityV8Sources(values []observability.Source) []string {
 	return result
 }
 
-func stringObservabilityV8ProducerKeys(values []observability.ProducerKey) []string {
+func stringObservabilityV8ProducerKeys(values []taxonomy.ProducerKey) []string {
 	result := make([]string, len(values))
 	for index, value := range values {
 		result[index] = string(value)
@@ -740,14 +743,14 @@ func validateObservabilityV8SelectorPresence(source ObservabilityV8SelectorSourc
 	return nil
 }
 
-func compileObservabilityV8BucketSelector(source []observability.Bucket, required bool, path string) ([]observability.Bucket, bool, error) {
+func compileObservabilityV8BucketSelector(source []taxonomy.Bucket, required bool, path string) ([]taxonomy.Bucket, bool, error) {
 	if len(source) == 0 {
 		if required || source != nil {
 			return nil, false, fmt.Errorf("%s: must be nonempty", path)
 		}
 		return nil, false, nil
 	}
-	seen := make(map[observability.Bucket]struct{}, len(source))
+	seen := make(map[taxonomy.Bucket]struct{}, len(source))
 	for _, bucket := range source {
 		if bucket == "*" {
 			if len(source) != 1 {
@@ -755,7 +758,7 @@ func compileObservabilityV8BucketSelector(source []observability.Bucket, require
 			}
 			return nil, true, nil
 		}
-		if !observability.IsBucket(bucket) {
+		if !taxonomy.IsBucket(bucket) {
 			return nil, false, fmt.Errorf("%s: unknown catalog-v1 bucket %q", path, bucket)
 		}
 		if _, duplicate := seen[bucket]; duplicate {
@@ -763,16 +766,16 @@ func compileObservabilityV8BucketSelector(source []observability.Bucket, require
 		}
 		seen[bucket] = struct{}{}
 	}
-	return append([]observability.Bucket(nil), source...), false, nil
+	return append([]taxonomy.Bucket(nil), source...), false, nil
 }
 
-func validateObservabilityV8Signals(source []observability.Signal, capabilities ObservabilityV8DestinationCapabilities, path string) ([]observability.Signal, error) {
+func validateObservabilityV8Signals(source []taxonomy.Signal, capabilities ObservabilityV8DestinationCapabilities, path string) ([]taxonomy.Signal, error) {
 	if len(source) == 0 {
 		return nil, fmt.Errorf("%s: must be nonempty", path)
 	}
-	seen := make(map[observability.Signal]struct{}, len(source))
+	seen := make(map[taxonomy.Signal]struct{}, len(source))
 	for _, signal := range source {
-		if !observability.IsSignal(signal) {
+		if !taxonomy.IsSignal(signal) {
 			return nil, fmt.Errorf("%s: unknown signal %q", path, signal)
 		}
 		if !capabilities.Supports(signal) {
@@ -783,10 +786,10 @@ func validateObservabilityV8Signals(source []observability.Signal, capabilities 
 		}
 		seen[signal] = struct{}{}
 	}
-	return append([]observability.Signal(nil), source...), nil
+	return append([]taxonomy.Signal(nil), source...), nil
 }
 
-func validateObservabilityV8RouteProfile(profile string, signals []observability.Signal, action ObservabilityV8RouteAction, knownProfiles map[string]struct{}, path string) error {
+func validateObservabilityV8RouteProfile(profile string, signals []taxonomy.Signal, action ObservabilityV8RouteAction, knownProfiles map[string]struct{}, path string) error {
 	if profile == "" {
 		return nil
 	}
@@ -802,21 +805,21 @@ func validateObservabilityV8RouteProfile(profile string, signals []observability
 	return nil
 }
 
-func observabilityV8HasContentSignal(signals []observability.Signal) bool {
+func observabilityV8HasContentSignal(signals []taxonomy.Signal) bool {
 	for _, signal := range signals {
-		if signal == observability.SignalLogs || signal == observability.SignalTraces {
+		if signal == taxonomy.SignalLogs || signal == taxonomy.SignalTraces {
 			return true
 		}
 	}
 	return false
 }
 
-func observabilityV8RouteProfiles(buckets []observability.Bucket, explicit string, policies []ObservabilityV8EffectiveBucket) map[observability.Bucket]string {
-	policyByBucket := make(map[observability.Bucket]string, len(policies))
+func observabilityV8RouteProfiles(buckets []taxonomy.Bucket, explicit string, policies []ObservabilityV8EffectiveBucket) map[taxonomy.Bucket]string {
+	policyByBucket := make(map[taxonomy.Bucket]string, len(policies))
 	for _, policy := range policies {
 		policyByBucket[policy.Bucket] = policy.RedactionProfile
 	}
-	result := make(map[observability.Bucket]string, len(buckets))
+	result := make(map[taxonomy.Bucket]string, len(buckets))
 	for _, bucket := range buckets {
 		profile := explicit
 		if profile == "" {
@@ -827,23 +830,23 @@ func observabilityV8RouteProfiles(buckets []observability.Bucket, explicit strin
 	return result
 }
 
-func effectiveObservabilityV8BucketIDs(source []ObservabilityV8EffectiveBucket) []observability.Bucket {
-	result := make([]observability.Bucket, len(source))
+func effectiveObservabilityV8BucketIDs(source []ObservabilityV8EffectiveBucket) []taxonomy.Bucket {
+	result := make([]taxonomy.Bucket, len(source))
 	for index, bucket := range source {
 		result[index] = bucket.Bucket
 	}
 	return result
 }
 
-func unionObservabilityV8RouteSignals(routes []ObservabilityV8EffectiveRoute) []observability.Signal {
-	selected := make(map[observability.Signal]struct{}, len(observability.Signals()))
+func unionObservabilityV8RouteSignals(routes []ObservabilityV8EffectiveRoute) []taxonomy.Signal {
+	selected := make(map[taxonomy.Signal]struct{}, len(taxonomy.Signals()))
 	for _, route := range routes {
 		for _, signal := range route.Signals {
 			selected[signal] = struct{}{}
 		}
 	}
-	result := make([]observability.Signal, 0, len(selected))
-	for _, signal := range observability.Signals() {
+	result := make([]taxonomy.Signal, 0, len(selected))
+	for _, signal := range taxonomy.Signals() {
 		if _, ok := selected[signal]; ok {
 			result = append(result, signal)
 		}
@@ -853,7 +856,7 @@ func unionObservabilityV8RouteSignals(routes []ObservabilityV8EffectiveRoute) []
 
 func compileObservabilityV8Transport(
 	source ObservabilityV8DestinationSource,
-	selected []observability.Signal,
+	selected []taxonomy.Signal,
 	path string,
 ) (ObservabilityV8TransportPlan, error) {
 	if err := validateObservabilityV8KindSpecificFields(source, path); err != nil {
@@ -944,7 +947,7 @@ func compileObservabilityV8Transport(
 			if len(source.LoggerName) > 256 {
 				return ObservabilityV8TransportPlan{}, fmt.Errorf("%s.logger_name: must contain 1 through 256 bytes", path)
 			}
-			if !observabilityV8SignalsContain(selected, observability.SignalLogs) {
+			if !observabilityV8SignalsContain(selected, taxonomy.SignalLogs) {
 				return ObservabilityV8TransportPlan{}, fmt.Errorf("%s.logger_name: requires logs to be selected", path)
 			}
 		}
@@ -1026,7 +1029,7 @@ func setObservabilityV8Fields(fields ...string) map[string]struct{} {
 	return result
 }
 
-func validateObservabilityV8SourceTypeOverrides(overrides map[observability.ProducerKey]string, path string) error {
+func validateObservabilityV8SourceTypeOverrides(overrides map[taxonomy.ProducerKey]string, path string) error {
 	if len(overrides) > ObservabilityV8MaxMappingEntries {
 		return fmt.Errorf("%s: got %d entries, maximum is %d", path, len(overrides), ObservabilityV8MaxMappingEntries)
 	}
@@ -1036,8 +1039,8 @@ func validateObservabilityV8SourceTypeOverrides(overrides map[observability.Prod
 	}
 	sort.Strings(keys)
 	for _, rawKey := range keys {
-		key := observability.ProducerKey(rawKey)
-		if _, registered := observability.AuditActionClassification(key); !registered {
+		key := taxonomy.ProducerKey(rawKey)
+		if !observabilityV8IsAuditAction(key) {
 			return fmt.Errorf("%s: unregistered audit producer key %q", path, key)
 		}
 		value := overrides[key]
@@ -1048,7 +1051,7 @@ func validateObservabilityV8SourceTypeOverrides(overrides map[observability.Prod
 	return nil
 }
 
-func observabilityV8SignalsContain(signals []observability.Signal, expected observability.Signal) bool {
+func observabilityV8SignalsContain(signals []taxonomy.Signal, expected taxonomy.Signal) bool {
 	for _, signal := range signals {
 		if signal == expected {
 			return true
@@ -1261,7 +1264,7 @@ func observabilityV8ResolvedSourceProtocol(source ObservabilityV8DestinationSour
 
 func validateObservabilityV8ResolvedOTLPEndpoints(
 	transport ObservabilityV8TransportPlan,
-	selected []observability.Signal,
+	selected []taxonomy.Signal,
 	path string,
 ) error {
 	for _, signal := range selected {
@@ -1556,9 +1559,9 @@ func observabilityV8ValidGRPCMetadataName(normalized string) bool {
 
 func compileObservabilityV8ResourceAttributes(
 	attributes map[string]string,
-) (map[string]string, observability.TelemetryCustomResourceAttributes, error) {
+) (map[string]string, map[string]string, error) {
 	if len(attributes) > ObservabilityV8MaxResourceAttributes {
-		return nil, observability.TelemetryCustomResourceAttributes{}, fmt.Errorf(
+		return nil, nil, fmt.Errorf(
 			"observability.resource.attributes: got %d entries, maximum is %d",
 			len(attributes),
 			ObservabilityV8MaxResourceAttributes,
@@ -1568,18 +1571,18 @@ func compileObservabilityV8ResourceAttributes(
 	normalizedNames := make(map[string]string, len(attributes))
 	for name := range attributes {
 		if !utf8.ValidString(name) {
-			return nil, observability.TelemetryCustomResourceAttributes{}, fmt.Errorf("observability.resource.attributes: attribute names must be valid UTF-8")
+			return nil, nil, fmt.Errorf("observability.resource.attributes: attribute names must be valid UTF-8")
 		}
 		normalized := norm.NFC.String(name)
 		if first, exists := normalizedNames[normalized]; exists && first != name {
-			return nil, observability.TelemetryCustomResourceAttributes{}, fmt.Errorf("observability.resource.attributes: attribute names collide after NFC normalization")
+			return nil, nil, fmt.Errorf("observability.resource.attributes: attribute names collide after NFC normalization")
 		}
 		normalizedNames[normalized] = name
 		names = append(names, name)
 	}
 	sort.Strings(names)
 	if err := validateObservabilityV8ResourceAliasConflicts(attributes); err != nil {
-		return nil, observability.TelemetryCustomResourceAttributes{}, err
+		return nil, nil, err
 	}
 	var normalizedAttributes map[string]string
 	var custom map[string]string
@@ -1592,50 +1595,50 @@ func compileObservabilityV8ResourceAttributes(
 		value := attributes[name]
 		if !utf8.ValidString(name) || len(name) > ObservabilityV8MaxResourceKeyBytes ||
 			!observabilityV8ResourceKeyPattern.MatchString(name) {
-			return nil, observability.TelemetryCustomResourceAttributes{}, fmt.Errorf(
+			return nil, nil, fmt.Errorf(
 				"observability.resource.attributes: attribute names must match %s and contain at most %d ASCII bytes",
 				observabilityV8ResourceKeyPattern,
 				ObservabilityV8MaxResourceKeyBytes,
 			)
 		}
 		if !utf8.ValidString(value) {
-			return nil, observability.TelemetryCustomResourceAttributes{}, fmt.Errorf("observability.resource.attributes.%s: value must be valid UTF-8", name)
+			return nil, nil, fmt.Errorf("observability.resource.attributes.%s: value must be valid UTF-8", name)
 		}
 		if len(value) == 0 || len(value) > ObservabilityV8MaxResourceValueBytes {
-			return nil, observability.TelemetryCustomResourceAttributes{}, fmt.Errorf(
+			return nil, nil, fmt.Errorf(
 				"observability.resource.attributes.%s: value must contain 1 through %d UTF-8 bytes",
 				name,
 				ObservabilityV8MaxResourceValueBytes,
 			)
 		}
 		if strings.TrimSpace(value) == "" {
-			return nil, observability.TelemetryCustomResourceAttributes{}, fmt.Errorf("observability.resource.attributes.%s: value must not be blank", name)
+			return nil, nil, fmt.Errorf("observability.resource.attributes.%s: value must not be blank", name)
 		}
 		if strings.IndexFunc(value, unicode.IsControl) >= 0 {
-			return nil, observability.TelemetryCustomResourceAttributes{}, fmt.Errorf("observability.resource.attributes.%s: value must not contain control characters", name)
+			return nil, nil, fmt.Errorf("observability.resource.attributes.%s: value must not contain control characters", name)
 		}
 		if observabilityV8SecretBearingResourceKey(name) {
-			return nil, observability.TelemetryCustomResourceAttributes{}, fmt.Errorf("observability.resource.attributes.%s: secret-bearing resource attributes are prohibited", name)
+			return nil, nil, fmt.Errorf("observability.resource.attributes.%s: secret-bearing resource attributes are prohibited", name)
 		}
 		if observabilityV8PathBearingResourceKey(name) || observabilityV8LooksFilesystemPathResourceValue(value) {
-			return nil, observability.TelemetryCustomResourceAttributes{}, fmt.Errorf("observability.resource.attributes.%s: filesystem and home-directory paths are prohibited", name)
+			return nil, nil, fmt.Errorf("observability.resource.attributes.%s: filesystem and home-directory paths are prohibited", name)
 		}
 		if observabilityV8LooksSecretResourceValue(value) {
-			return nil, observability.TelemetryCustomResourceAttributes{}, fmt.Errorf("observability.resource.attributes.%s: value resembles credential material and is prohibited", name)
+			return nil, nil, fmt.Errorf("observability.resource.attributes.%s: value resembles credential material and is prohibited", name)
 		}
 		canonicalName := name
 		if name == "deployment.environment" {
 			canonicalName = "deployment.environment.name"
 		}
 		if observabilityV8ReservedResourceKey(name) && !observabilityV8ConfigurableCoreResourceKey(name) {
-			return nil, observability.TelemetryCustomResourceAttributes{}, fmt.Errorf(
+			return nil, nil, fmt.Errorf(
 				"observability.resource.attributes.%s: registered, process-owned, and retired alias keys cannot be configured as custom attributes",
 				name,
 			)
 		}
 		totalBytes += len(name) + len(value)
 		if totalBytes > ObservabilityV8MaxResourceTotalBytes {
-			return nil, observability.TelemetryCustomResourceAttributes{}, fmt.Errorf(
+			return nil, nil, fmt.Errorf(
 				"observability.resource.attributes: aggregate key and value data exceeds %d UTF-8 bytes",
 				ObservabilityV8MaxResourceTotalBytes,
 			)
@@ -1645,17 +1648,16 @@ func compileObservabilityV8ResourceAttributes(
 			custom[name] = value
 		}
 	}
-	sealed, err := observability.NewTelemetryCustomResourceAttributes(custom)
-	if err != nil {
+	if err := observabilityV8CheckCustomResourceAttributes(custom); err != nil {
 		// The generated registry owns the runtime contract. Config keeps its
 		// actionable path-specific checks above, and treats any disagreement as a
 		// closed validation failure rather than admitting an unbuildable plan.
-		return nil, observability.TelemetryCustomResourceAttributes{}, fmt.Errorf(
+		return nil, nil, fmt.Errorf(
 			"observability.resource.attributes: attributes violate the generated telemetry resource contract: %w",
 			err,
 		)
 	}
-	return normalizedAttributes, sealed, nil
+	return normalizedAttributes, custom, nil
 }
 
 // validateObservabilityV8ResourceAliasConflicts refuses a config_version 8
@@ -2024,13 +2026,13 @@ func observabilityV8TransportOrigin(destination ObservabilityV8EffectiveDestinat
 	return "source-with-adapter-defaults"
 }
 
-func validateObservabilityV8SignalOverrides(overrides map[observability.Signal]ObservabilityV8SignalOverrideSource, selected []observability.Signal, path string) error {
-	selectedSet := make(map[observability.Signal]struct{}, len(selected))
+func validateObservabilityV8SignalOverrides(overrides map[taxonomy.Signal]ObservabilityV8SignalOverrideSource, selected []taxonomy.Signal, path string) error {
+	selectedSet := make(map[taxonomy.Signal]struct{}, len(selected))
 	for _, signal := range selected {
 		selectedSet[signal] = struct{}{}
 	}
 	for signal := range overrides {
-		if !observability.IsSignal(signal) {
+		if !taxonomy.IsSignal(signal) {
 			return fmt.Errorf("%s: unknown signal %q", path, signal)
 		}
 		if _, ok := selectedSet[signal]; !ok {

@@ -577,22 +577,117 @@ func TestAllConnectors_ImplementInterface(t *testing.T) {
 // TestOpenClaw_ExtensionAvailable_OnFullBuild guards the build-time
 // embed contract. When the gateway is built normally (with
 // extensions/defenseclaw/dist populated and synced), the embedded
-// tree contains package.json and openClawExtensionAvailable() must
+// tree contains the plugin bundle and openClawExtensionAvailable() must
 // return true. If this ever flips to false, the Makefile sync step
 // is broken and Setup will refuse to install the plugin even though
 // it exists on disk.
+//
+// The guard keys on the bundle, not on the .placeholder marker: the tracked
+// marker stays in the tree after a sync (Makefile sync-openclaw-extension
+// keeps it so a build leaves the checkout clean), so a guard on the marker
+// skipped every build, full ones included (GAP-2272). A plain checkout build
+// embeds only the marker and has nothing to assert here;
+// TestOpenClaw_SyncTargetEmbedsACompleteBundle runs the sync itself, so the
+// contract is checked on every build.
 func TestOpenClaw_ExtensionAvailable_OnFullBuild(t *testing.T) {
 	t.Parallel()
 	// embed.FS always uses forward-slash paths; filepath.Join would emit
-	// backslashes on Windows and never match the embedded entry, so the
-	// skip would not fire and the test would spuriously fail on a Windows
-	// placeholder build. Use path.Join (and the shared constant) to mirror
-	// openClawExtensionAvailable.
-	if _, err := openClawExtensionFS.ReadFile(path.Join(openClawPluginRoot, openClawPlaceholderName)); err == nil {
-		t.Skip("gateway built without OpenClaw extension (placeholder present) — full-build assertion does not apply here")
+	// backslashes on Windows and never match the embedded entry. Use
+	// path.Join (and the shared constant) to mirror openClawExtensionAvailable.
+	if _, err := openClawExtensionFS.ReadFile(path.Join(openClawPluginRoot, "package.json")); err != nil {
+		t.Skip("gateway built without OpenClaw extension (only the placeholder is embedded); the sync contract runs in TestOpenClaw_SyncTargetEmbedsACompleteBundle")
 	}
 	if !openClawExtensionAvailable() {
-		t.Fatal("openClawExtensionAvailable() = false on a non-placeholder build — sync-openclaw-extension is broken")
+		t.Fatal("openClawExtensionAvailable() = false on a build that embeds the plugin — sync-openclaw-extension is broken")
+	}
+}
+
+// TestOpenClaw_SyncTargetEmbedsACompleteBundle runs the real
+// `make sync-openclaw-extension` recipe against a scratch plugin tree and a
+// scratch embed folder (OPENCLAW_EMBED_DIR), so the contract that
+// TestOpenClaw_ExtensionAvailable_OnFullBuild guards holds on a checkout that
+// never ran `make extensions` (GAP-2272): a built plugin yields a complete
+// bundle next to the kept placeholder, a stale tree is replaced, and a plugin
+// without dist/index.js leaves the previously synced tree alone.
+func TestOpenClaw_SyncTargetEmbedsACompleteBundle(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sync-openclaw-extension is a POSIX shell recipe; the Linux and macOS runs cover it")
+	}
+	makePath, err := exec.LookPath("make")
+	if err != nil {
+		t.Fatalf("make is not on PATH: %v", err)
+	}
+	root := connectorRepoRoot(t)
+	if _, err := os.Stat(filepath.Join(root, "Makefile")); err != nil {
+		t.Fatalf("no Makefile at the repository root %s: %v", root, err)
+	}
+
+	write := func(p, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runSync := func(plugin, embed string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, makePath, "-s", "-C", root, "sync-openclaw-extension",
+			"PLUGIN_DIR="+plugin, "OPENCLAW_EMBED_DIR="+embed, "PLUGIN_RUNTIME_DEPS=dep-a")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("make sync-openclaw-extension: %v\n%s", err, out)
+		}
+	}
+
+	scratch := t.TempDir()
+	plugin := filepath.Join(scratch, "plugin")
+	embed := filepath.Join(scratch, "embed")
+	write(filepath.Join(plugin, "package.json"), "{}")
+	write(filepath.Join(plugin, "openclaw.plugin.json"), "{}")
+	write(filepath.Join(plugin, "dist", "index.js"), "")
+	write(filepath.Join(plugin, "dist", "policy", "rules.js"), "")
+	write(filepath.Join(plugin, "dist", "__tests__", "rules.test.js"), "")
+	write(filepath.Join(plugin, "node_modules", "dep-a", "package.json"), "{}")
+	write(filepath.Join(embed, openClawPlaceholderName), "placeholder\n")
+	write(filepath.Join(embed, "stale.txt"), "from an earlier sync")
+
+	runSync(plugin, embed)
+	if !openClawBundleComplete(os.DirFS(embed), ".") {
+		t.Fatal("sync of a built plugin did not embed a complete bundle")
+	}
+	for _, want := range []string{openClawPlaceholderName, "dist/policy/rules.js", "node_modules/dep-a/package.json"} {
+		if _, err := os.Stat(filepath.Join(embed, filepath.FromSlash(want))); err != nil {
+			t.Errorf("sync left %s out of the embed folder: %v", want, err)
+		}
+	}
+	for _, gone := range []string{"stale.txt", "dist/__tests__"} {
+		if _, err := os.Stat(filepath.Join(embed, filepath.FromSlash(gone))); err == nil {
+			t.Errorf("sync kept %s in the embed folder", gone)
+		}
+	}
+
+	// A plugin whose dist/ has no index.js (not built) must not replace the
+	// tree synced before.
+	partial := filepath.Join(scratch, "partial")
+	write(filepath.Join(partial, "package.json"), "{}")
+	write(filepath.Join(partial, "openclaw.plugin.json"), "{}")
+	write(filepath.Join(partial, "dist", "fetch-interceptor.js"), "")
+	runSync(partial, embed)
+	if !openClawBundleComplete(os.DirFS(embed), ".") {
+		t.Fatal("sync of an unbuilt plugin discarded the bundle synced before")
+	}
+
+	// A fresh folder and an unbuilt plugin get the placeholder, not a bundle.
+	fresh := filepath.Join(scratch, "fresh")
+	runSync(partial, fresh)
+	if openClawBundleComplete(os.DirFS(fresh), ".") {
+		t.Fatal("sync of an unbuilt plugin into a fresh folder reported a complete bundle")
+	}
+	if _, err := os.Stat(filepath.Join(fresh, openClawPlaceholderName)); err != nil {
+		t.Errorf("sync of an unbuilt plugin into a fresh folder left no placeholder: %v", err)
 	}
 }
 

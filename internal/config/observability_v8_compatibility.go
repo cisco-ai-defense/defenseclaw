@@ -16,7 +16,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/defenseclaw/defenseclaw/internal/observability"
+	"github.com/defenseclaw/defenseclaw/internal/observability/taxonomy"
 	publicschemas "github.com/defenseclaw/defenseclaw/schemas"
 )
 
@@ -27,8 +27,8 @@ type observabilityV8CatalogCompatibilityProfile struct {
 }
 
 type observabilityV8CatalogTraceFamily struct {
-	EventName    observability.EventName
-	Bucket       observability.Bucket
+	EventName    taxonomy.EventName
+	Bucket       taxonomy.Bucket
 	Availability string
 }
 
@@ -50,9 +50,9 @@ func observabilityV8CatalogCompatibilityProfiles() (map[string]observabilityV8Ca
 				Availability string `json:"availability"`
 			} `json:"compatibility_manifests"`
 			Families []struct {
-				EventName             string               `json:"event_name"`
-				Signal                observability.Signal `json:"signal"`
-				Bucket                observability.Bucket `json:"bucket"`
+				EventName             string          `json:"event_name"`
+				Signal                taxonomy.Signal `json:"signal"`
+				Bucket                taxonomy.Bucket `json:"bucket"`
 				CompatibilityProfiles []struct {
 					ID           string `json:"id"`
 					Availability string `json:"availability"`
@@ -82,20 +82,20 @@ func observabilityV8CatalogCompatibilityProfiles() (map[string]observabilityV8Ca
 				ID: manifest.ID, Availability: manifest.Availability,
 			}
 		}
-		seen := make(map[string]map[observability.EventName]struct{})
+		seen := make(map[string]map[taxonomy.EventName]struct{})
 		for _, family := range catalog.Families {
-			if family.Signal != observability.SignalTraces {
+			if family.Signal != taxonomy.SignalTraces {
 				continue
 			}
-			eventName := observability.EventName(family.EventName)
-			if !observability.IsRegisteredEventNameForSignal(observability.SignalTraces, eventName) {
+			eventName := taxonomy.EventName(family.EventName)
+			if !observabilityV8IsRegisteredEventNameForSignal(taxonomy.SignalTraces, eventName) {
 				observabilityV8CatalogCompatibilityCache.err = fmt.Errorf(
 					"generated telemetry compatibility catalog contains unknown trace family %q",
 					family.EventName,
 				)
 				return
 			}
-			if !observability.IsBucket(family.Bucket) {
+			if !taxonomy.IsBucket(family.Bucket) {
 				observabilityV8CatalogCompatibilityCache.err = fmt.Errorf(
 					"generated telemetry compatibility catalog contains unknown bucket %q for trace family %q",
 					family.Bucket,
@@ -112,7 +112,7 @@ func observabilityV8CatalogCompatibilityProfiles() (map[string]observabilityV8Ca
 					return
 				}
 				if seen[profile.ID] == nil {
-					seen[profile.ID] = make(map[observability.EventName]struct{})
+					seen[profile.ID] = make(map[taxonomy.EventName]struct{})
 				}
 				if _, duplicate := seen[profile.ID][eventName]; duplicate {
 					observabilityV8CatalogCompatibilityCache.err = fmt.Errorf(
@@ -159,18 +159,18 @@ func observabilityV8CatalogCompatibilityProfiles() (map[string]observabilityV8Ca
 func compileObservabilityV8DestinationCompatibility(
 	destination ObservabilityV8EffectiveDestination,
 ) ([]ObservabilityV8EffectiveCompatibilityProfile, error) {
-	if !destination.Capabilities.Supports(observability.SignalTraces) ||
-		!effectiveObservabilityV8DestinationSelectsSignal(destination, observability.SignalTraces) {
+	if !destination.Capabilities.Supports(taxonomy.SignalTraces) ||
+		!effectiveObservabilityV8DestinationSelectsSignal(destination, taxonomy.SignalTraces) {
 		return nil, nil
 	}
 	profileID := ""
 	switch {
 	case destination.Preset == "galileo":
 		profileID = destination.PresetProfile
-	case destination.Name == observability.RuntimeLocalObservabilityDestination && destination.Kind == ObservabilityV8DestinationOTLP:
-		profileID = observability.RuntimeLocalObservabilityProfile
+	case destination.Name == taxonomy.RuntimeLocalObservabilityDestination && destination.Kind == ObservabilityV8DestinationOTLP:
+		profileID = taxonomy.RuntimeLocalObservabilityProfile
 	case destination.Kind == ObservabilityV8DestinationOTLP && destination.Preset == "":
-		profileID = observability.RuntimeOpenInferenceCompatibilityProfile
+		profileID = taxonomy.RuntimeOpenInferenceCompatibilityProfile
 	default:
 		return nil, nil
 	}
@@ -203,8 +203,8 @@ func constrainObservabilityV8CapabilityRouteToCompatibility(
 		return fmt.Errorf("capability-default compatibility route is incomplete")
 	}
 	families := destination.CompatibilityProfiles[0].EligibleSpanFamilies
-	eventNames := make([]observability.EventName, 0, len(families))
-	seen := make(map[observability.EventName]struct{}, len(families))
+	eventNames := make([]taxonomy.EventName, 0, len(families))
+	seen := make(map[taxonomy.EventName]struct{}, len(families))
 	for _, family := range families {
 		if family.Availability != "available" {
 			continue
@@ -225,7 +225,7 @@ func constrainObservabilityV8CapabilityRouteToCompatibility(
 
 func effectiveObservabilityV8DestinationSelectsSignal(
 	destination ObservabilityV8EffectiveDestination,
-	signal observability.Signal,
+	signal taxonomy.Signal,
 ) bool {
 	for _, selected := range destination.SelectedSignals {
 		if selected == signal {

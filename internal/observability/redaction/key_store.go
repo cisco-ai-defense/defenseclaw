@@ -15,6 +15,8 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+
+	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 
 // CorrelationKeyPath returns the file LoadOrCreateCorrelationKey keeps the
@@ -24,7 +26,7 @@ func CorrelationKeyPath(dataDir string) string {
 }
 
 const (
-	correlationKeyFilename   = "redaction-correlation.key"
+	correlationKeyFilename   = managed.RedactionCorrelationKeyFile
 	correlationKeyTempPrefix = ".redaction-correlation.key.tmp-"
 	keyInstallAttempts       = 128
 	keyTempRandomBytes       = 16

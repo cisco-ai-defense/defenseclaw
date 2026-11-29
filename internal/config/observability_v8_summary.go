@@ -6,7 +6,7 @@ package config
 import (
 	"sort"
 
-	"github.com/defenseclaw/defenseclaw/internal/observability"
+	"github.com/defenseclaw/defenseclaw/internal/observability/taxonomy"
 )
 
 // ObservabilityV8DestinationSummary is one compiled destination as the
@@ -17,7 +17,7 @@ type ObservabilityV8DestinationSummary struct {
 	Kind              ObservabilityV8DestinationKind
 	Enabled           bool
 	Preset            string
-	Signals           []observability.Signal
+	Signals           []taxonomy.Signal
 	RedactionProfiles []string
 }
 
@@ -77,7 +77,7 @@ func (plan *ObservabilityV8Plan) DestinationSummaries() []ObservabilityV8Destina
 		summaries = append(summaries, ObservabilityV8DestinationSummary{
 			Name: destination.Name, Kind: destination.Kind, Enabled: destination.Enabled,
 			Preset:            destination.Preset,
-			Signals:           append([]observability.Signal{}, destination.SelectedSignals...),
+			Signals:           append([]taxonomy.Signal{}, destination.SelectedSignals...),
 			RedactionProfiles: profiles,
 		})
 	}
