@@ -597,7 +597,7 @@ func SimpleCommandsWith(input Input, facts Facts, operands *RelativeOperandMemo)
 			// (simpleNeutralEnvChdirCall): the reading without the wrappers
 			// would place PROGRAM in this folder, not in DIR.
 			if reading, _, ok := simpleNeutralWrapperFreeReading(input, source); ok &&
-				!simpleNeutralEnvChdirSource(source) &&
+				!simpleNeutralEnvChdirSource(input, source) &&
 				!slices.ContainsFunc(result, func(simple SimpleCommand) bool { return simple.Text == reading.Text }) {
 				result = append(result, reading)
 			}
@@ -1084,7 +1084,12 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 		if nested && simpleNeutralEnvChdirCall(call) {
 			// nice env -C DIR PROGRAM reads as env -C DIR PROGRAM does: no
 			// split of the call, only PROGRAM in DIR (rel-1-0-10:GAP-2316).
-			return simpleNeutralEnvChdirReading(input, call)
+			// A DIR the walk cannot place (a relative DIR in a call with no
+			// folder) is split as on rel, which keeps the reading of the
+			// call in a folder the walk does not know.
+			if reading := simpleNeutralEnvChdirReading(input, call); reading != nil {
+				return reading
+			}
 		}
 		// A body that names USER or LOGNAME is read with the values its
 		// caller hands over (inherited).
@@ -3797,8 +3802,9 @@ func simpleNeutralEnvChdirReading(input Input, call *syntax.CallExpr) []SimpleCo
 }
 
 // simpleNeutralEnvChdirSource reports a source that is one statement, a
-// call simpleNeutralEnvChdirCall reads as its env call alone.
-func simpleNeutralEnvChdirSource(source string) bool {
+// call simpleNeutralEnvChdirCall reads as its env call alone: one whose
+// DIR the walk places (simpleNeutralEnvChdirReading).
+func simpleNeutralEnvChdirSource(input Input, source string) bool {
 	if !strings.Contains(source, "env") {
 		return false
 	}
@@ -3807,7 +3813,7 @@ func simpleNeutralEnvChdirSource(source string) bool {
 		return false
 	}
 	call, _ := file.Stmts[0].Cmd.(*syntax.CallExpr)
-	return simpleNeutralEnvChdirCall(call)
+	return simpleNeutralEnvChdirCall(call) && simpleNeutralEnvChdirReading(input, call) != nil
 }
 
 // simpleNestedScript returns a static shell -c or eval body. eval shares the
