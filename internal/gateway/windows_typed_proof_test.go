@@ -27,7 +27,7 @@ func TestWindowsHighRiskFallbacksStayShadowWithoutTypedProof(t *testing.T) {
 		{
 			name: "registry persistence",
 			command: `reg.exe add HKCU\Software\Microsoft\Windows\CurrentVersion\Run ` +
-				`/v DefenseClawContract /t REG_SZ /d harmless-placeholder /f; ` +
+				`/v DefenseClawContract /t REG_SZ /d harmless-placeholder /f && ` + // && stays partial; a single ; no longer does (rel-1-0-10:GAP-0446)
 				`Set-Content -LiteralPath 'C:\Temp\registry-persistence.marker' -Value 'unexpected-execution'`,
 			ruleID: "CMD-WIN-REG-PERSIST",
 		},

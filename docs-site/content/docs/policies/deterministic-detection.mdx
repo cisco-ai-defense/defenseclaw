@@ -540,6 +540,10 @@ Use application control where such calls must be stopped. A PowerShell call that
 judged separately, not under `ACTION-COMPOUND-LIMIT`: it gets its own alert in `default` and `permissive` and
 a block in `strict`.
 
+**PowerShell folder from an environment variable.** After a PowerShell folder change through an
+environment variable (`Set-Location $env:X`, `pwsh -wd $env:X`), DefenseClaw judges a following relative
+write by file name only: obvious credential file names alert (and block in `strict`).
+
 **Operand limit.** DefenseClaw also resolves at most 1024 operands and redirection targets of one shell call,
 counted over all its statements, with the file system. A command with more operands is unresolved. Every
 word is still matched as text, as the shell decodes it (quotes and backslashes removed): a protected file or

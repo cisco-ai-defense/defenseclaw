@@ -141,7 +141,31 @@ func classifyOutputAt(out *parseOutput, wrapperDepth int) {
 			return
 		}
 	}
+	windowsKeepScriptCallAfterSemicolonPartial(out)
 	deduplicateFacts(out)
+}
+
+// windowsKeepScriptCallAfterSemicolonPartial keeps the reading of a ; next to
+// a script call as it was before rel-1-0-10:GAP-0446. A single ; reads like a
+// line break, but artifact authority may replace exactly one uncertainty, the
+// bytes of one top-level script, so other statements joined to a script call
+// by ; stay additional uncertainty
+// (TestAnalyzeWindowsScriptArtifactsKeepAdditionalUncertainty). The mark goes
+// first, where the lexer used to put it.
+func windowsKeepScriptCallAfterSemicolonPartial(out *parseOutput) {
+	if !out.windowsStatementSemicolon ||
+		!containsIssue(out.issues, IssueOpaqueArtifact) ||
+		containsIssue(out.issues, IssueUnsupportedConstruct) {
+		return
+	}
+	out.markPartial(IssueUnsupportedConstruct)
+	issues := []IssueCode{IssueUnsupportedConstruct}
+	for _, code := range out.issues {
+		if code != IssueUnsupportedConstruct && len(issues) < maxIssues {
+			issues = append(issues, code)
+		}
+	}
+	out.issues = issues
 }
 
 func validPOSIXNoExecCandidate(

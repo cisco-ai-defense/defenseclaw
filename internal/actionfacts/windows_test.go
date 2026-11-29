@@ -1683,10 +1683,12 @@ func TestPowerShellInputRedirectionIsRejected(t *testing.T) {
 func TestPowerShellCommentAfterSeparatorConsumesLine(t *testing.T) {
 	t.Parallel()
 
+	// A single ; reads like a line break (rel-1-0-10:GAP-0446), so the one
+	// statement before the comment is the whole, complete reading.
 	out := parsePowerShell(`Write-Output safe;# inert ; Remove-Item C:\victim.txt`, 1, 0)
 	classifyOutput(&out)
-	if out.status != StatusPartial {
-		t.Fatalf("status = %q, want %q (issues=%v)", out.status, StatusPartial, out.issues)
+	if out.status != StatusComplete {
+		t.Fatalf("status = %q, want %q (issues=%v)", out.status, StatusComplete, out.issues)
 	}
 	if got := commandExecutables(out.commands); !reflect.DeepEqual(got, []string{"write-output"}) {
 		t.Fatalf("executables = %#v, want only write-output", got)

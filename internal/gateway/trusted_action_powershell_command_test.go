@@ -98,7 +98,10 @@ func TestTrustedActionPowerShellCommandBodyReduction(t *testing.T) {
 				t.Errorf("verdict = %q, want %q; parse=%+v findings=%v", got, want, recorded.Parse, FindingStrings(findings))
 			}
 			if recorded.Parse.Status == actionfacts.StatusComplete &&
-				(test.name == "unresolved body" || test.name == "body statement list and redirect") {
+				test.name == "unresolved body" {
+				// A single ; in the body reads like a line break
+				// (rel-1-0-10:GAP-0446), so "body statement list and
+				// redirect" may be complete; its verdict is checked above.
 				t.Errorf("uncertain body became complete: %+v", recorded.Parse)
 			}
 		})

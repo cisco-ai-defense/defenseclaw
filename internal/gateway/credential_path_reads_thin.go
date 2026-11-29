@@ -37,16 +37,27 @@ var credentialPathReadsWhole = 16
 // add such an answer, for the reads the secret-read digest counts and for
 // all reads that are no fixture, both for a call proven to keep its folder
 // and for one that is not (a relative read is then not exact), so the marks
-// do not depend on which facts read the record. Markers, reads the hook
+// do not depend on which facts read the record. The identity is the one
+// secretReadPathIdentity gives (provenSecretReadPathIdentity, with the call's
+// working folder): on a Windows host a Git Bash read under the folder or
+// with a drive letter is exact there and not to exactPathIdentity, and marks
+// made by exactPathIdentity dropped the reads that told two files apart
+// (rel-1-0-10:GAP-2315). The hook never changes the folder of a record it
+// thinned on Windows (placeSecretReadPaths places off Windows only, and only
+// a call with no folder). Markers, reads the hook
 // places later (CredentialReadPlaceable) and the first other read without a
 // resolved path (hasUnplacedRelativePath) are always kept. TestGAP0674ThinReadsDifferential* compare
 // every answer and the hook's verdict and audit rows with the whole record.
 func thinCredentialPathReads(facts actionfacts.Facts) {
-	facts.ThinCredentialPathReads(credentialPathReadsWhole, chainDistinctCredentialReads)
+	cwd := facts.CWD
+	facts.ThinCredentialPathReads(credentialPathReadsWhole, func(reads []actionfacts.PathFact) []bool {
+		return chainDistinctCredentialReads(reads, cwd)
+	})
 }
 
-// chainDistinctCredentialReads marks the reads thinCredentialPathReads keeps.
-func chainDistinctCredentialReads(reads []actionfacts.PathFact) []bool {
+// chainDistinctCredentialReads marks the reads thinCredentialPathReads keeps,
+// cwd being the call's working folder.
+func chainDistinctCredentialReads(reads []actionfacts.PathFact, cwd string) []bool {
 	keep := make([]bool, len(reads))
 	unplaced := false
 	for i, read := range reads {
@@ -75,7 +86,7 @@ func chainDistinctCredentialReads(reads []actionfacts.PathFact) []bool {
 		if credentialFileFixturePath(value) {
 			continue
 		}
-		identity, exact := exactPathIdentity(read)
+		identity, exact := provenSecretReadPathIdentity(cwd, read)
 		// secretReadPathIdentity: a relative read of a call not proven to keep
 		// its folder is not exact.
 		unprovenExact := exact && read.Absolute

@@ -153,10 +153,17 @@ DefenseClaw 1.0.11 follows 1.0.10. It is a fix release. It updates OpenShell to 
 - **A skill or Hermes plugin file that changes size during a scan is still checked.** The folder hash reads each file's own size instead of the size the folder listing reported, so a file that shrank or grew mid-scan is hashed and checked instead of skipped as too large or kept as unchanged.
 - **A skill folder that changes in the same moment it is scanned is read again on the next scan.** The skill cache no longer keeps a folder whose change time matches the scan time, so an edit made right then is not missed.
 
+- **PowerShell statements joined by `;`** are read like the same statements on separate lines, so a call such as `Get-ChildItem; Write-Output done` is read in full. A script call joined to other statements stays partly read, as before.
+- **Windows, Git Bash:** a read of a credentials file by a relative name, or by a `C:/...` spelling, names that file, so an upload of a different file of the same folder no longer counts as a read-then-upload chain.
+
 ### Removed
 - **`DEFENSECLAW_RELAY_FILES_MAX_BYTES`.** The relay now takes its upload cap from the gateway (`substrate.workspace_max_bytes`, 1 MiB to 64 GiB), so the environment variable is gone.
 
 ### Known limits
+
+- **Strict keeps blocking .example, .bak and .template copies of credential files on Windows.** `default` and `permissive` do not block them.
+
+- **A PowerShell folder taken from an environment variable is not followed.** After `Set-Location $env:X` or `pwsh -wd $env:X`, a following relative write is judged by its file name only: obvious credential file names alert, and block with `strict`.
 
 - **An OpenShell upgrade cannot be undone.** Rolling DefenseClaw back keeps OpenShell 0.1.9. An older OpenShell starts only after its gateway database (`~/.local/state/openshell/gateway/openshell.db`) is moved aside, which drops the records of your sandboxes, so pull their work back first.
 

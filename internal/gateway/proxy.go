@@ -6002,6 +6002,20 @@ func proxyBareReading(connectorName, toolName, args string) trustedActionRequest
 	}
 }
 
+// proxySemicolonPartialReading is action in the reading before
+// rel-1-0-10:GAP-0446 (actionfacts.Input.SemicolonStatementsPartial). ok is
+// false for a call with no finding yet (the old reading only kept a fallback
+// finding stronger) and for one with no ; in its text.
+func proxySemicolonPartialReading(action trustedActionRequest, findings []RuleFinding) (trustedActionRequest, bool) {
+	if len(findings) == 0 ||
+		!strings.ContainsRune(action.Input.Command, ';') && !bytes.ContainsRune(action.Input.Args, ';') {
+		return action, false
+	}
+	action.Input.SemicolonStatementsPartial = true
+	action.windowsPowerShellReading = nil
+	return action, true
+}
+
 // proxyPOSIXReading is a tool call judged with the Windows shell dialect, as
 // it is read without it (the POSIX default); ok is false when the call has
 // no Windows dialect reading.
@@ -6131,7 +6145,25 @@ func (p *GuardrailProxy) inspectToolCalls(ctx context.Context, toolCallsJSON jso
 		// the route is never weaker than rel where that reading proved more
 		// than the hook projection does (a Windows-spelled home file, a
 		// credential path of another account's home; rel-1-0-10:GAP-0872).
-		findings = mergeBoundedFindings(findings, dispatchTrustedAction(ctx, proxyBareReading(p.connectorName(), toolName, args)))
+		// A call that already has findings and joins statements with a ;
+		// takes that reading as rel read it, before rel-1-0-10:GAP-0446 (a
+		// single ; left a Windows shell parse partial), so a fallback finding
+		// of rel keeps its severity on this route without one more full
+		// dispatch of the call (FIXLEAD ruling 2026-11-28 on p99).
+		bare := proxyBareReading(p.connectorName(), toolName, args)
+		bareLegacy := false
+		if legacy, ok := proxySemicolonPartialReading(bare, findings); ok {
+			bare, bareLegacy = legacy, true
+		}
+		findings = mergeBoundedFindings(findings, dispatchTrustedAction(ctx, bare))
+		// A call whose only finding is the bare reading's is judged in the old
+		// reading of the call itself, and of its POSIX reading.
+		if legacy, ok := proxySemicolonPartialReading(action, findings); ok && !bareLegacy {
+			findings = mergeBoundedFindings(findings, trustedToolCallFindings(ctx, legacy, "", p.toolCallSecureClient(ctx)))
+			if posix, ok := proxyPOSIXReading(legacy); ok {
+				findings = mergeBoundedFindings(findings, trustedToolCallFindings(ctx, posix, "", p.toolCallSecureClient(ctx)))
+			}
+		}
 		// Each reading merged above joined its own effect findings: one that a
 		// 1.0.10 finding of another reading names folds into it.
 		findings = withEffectsFoldedIntoCall(findings)

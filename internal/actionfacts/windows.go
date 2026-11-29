@@ -908,7 +908,18 @@ func windowsLex(source string, dialect windowsDialect, out *parseOutput) ([]wind
 					operator += string(r)
 					i++
 				}
-				out.markPartial(IssueUnsupportedConstruct)
+				if operator != ";" {
+					// && and || are conditional pipeline chains and a lone &
+					// starts a background job: the reader does not model them.
+					// A single ; is PowerShell's unconditional statement
+					// separator, the same boundary as a line break, so it
+					// keeps the reading complete: the statements of a call
+					// joined by ; prove what the same statements one per line
+					// prove (rel-1-0-10:GAP-0446).
+					out.markPartial(IssueUnsupportedConstruct)
+				} else {
+					out.windowsStatementSemicolon = true
+				}
 				if !appendOperator(windowsSeparatorLexeme, operator, i+1) {
 					return lexemes, false
 				}

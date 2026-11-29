@@ -97,6 +97,12 @@ type Input struct {
 	// Windows shell's home. Such a call must not take the POSIX PowerShell
 	// tool home rewrite.
 	WindowsHookHost bool `json:"-"`
+	// SemicolonStatementsPartial is trusted caller context: the reading of
+	// a Windows shell call before rel-1-0-10:GAP-0446, where a single ;
+	// joining statements left the parse partial. The model-reply route
+	// judges a call in it too and keeps the stronger answer, so no finding
+	// of rel (a fallback severity) is given back.
+	SemicolonStatementsPartial bool `json:"-"`
 	// LoopBindsStraightLine is trusted caller context set by a gateway that
 	// judges the call in a tier that blocks only what the shell certainly
 	// runs (the default and permissive tiers). A function that replaces read,
