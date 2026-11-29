@@ -66,14 +66,11 @@ func useForeignHookGuardian(t *testing.T, policy map[string]config.EnterpriseCon
 	return useForeignHookRemovalRecords(t)
 }
 
-// skipForeignHookLedgerOnWindows skips a test that writes the removal
-// ledger under a standard Windows token: the protected write sets a
-// SYSTEM-owned DACL, which needs an administrator token. The elevated native
-// set and Windows Native CI run it (rel-1-0-10:GAP-1512).
-func skipForeignHookLedgerOnWindows(t *testing.T) {
-	t.Helper()
-	requireAdministratorTestToken(t, "the protected ledger write sets a SYSTEM-owned DACL")
-}
+// foreignHookLedgerAdmin is why a test that writes the removal ledger needs
+// an administrator token on Windows: the protected write sets a SYSTEM-owned
+// DACL. The elevated native set and Windows Native CI run it
+// (rel-1-0-10:GAP-1512).
+const foreignHookLedgerAdmin = "the protected ledger write sets a SYSTEM-owned DACL"
 
 // removals is the ledger ("" entries when there is none).
 func (g *foreignHookGuardian) removals(t *testing.T) []enterprisepolicy.ForeignHookRemoval {
@@ -524,7 +521,7 @@ func runForeignHookRemovalOrderCases(t *testing.T, cases []foreignHookRemovalOrd
 // The worker's pipe protocol and the real worker process are in
 // the Unix file.
 func TestForeignHookRemovalRecordsBeforeTheFileChanges(t *testing.T) {
-	skipForeignHookLedgerOnWindows(t)
+	requireAdministratorTestToken(t, foreignHookLedgerAdmin)
 	runForeignHookRemovalOrderCases(t, []foreignHookRemovalOrderCase{
 		{
 			name:       "the in-process guard",
@@ -599,7 +596,7 @@ func foreignHookTestOpenCodePlugins(t *testing.T, home string) []string {
 // the process that ran during the change stays denied, one started after
 // the commit is allowed.
 func TestForeignHookRemovalIsRecordedAheadBeforeTheFileChanges(t *testing.T) {
-	skipForeignHookLedgerOnWindows(t)
+	requireAdministratorTestToken(t, foreignHookLedgerAdmin)
 	g := useForeignHookGuardian(t, nil)
 	home := t.TempDir()
 	path := foreignHookTestCursorHook(t, home)
@@ -648,7 +645,7 @@ func TestForeignHookRemovalIsRecordedAheadBeforeTheFileChanges(t *testing.T) {
 // refuses the removal: the hook stays in place, the ledger is not replaced,
 // and the pass's later removals are refused.
 func TestForeignHookRemovalRefusedWhenTheLedgerCannotTakeIt(t *testing.T) {
-	skipForeignHookLedgerOnWindows(t)
+	requireAdministratorTestToken(t, foreignHookLedgerAdmin)
 	for _, tc := range []struct {
 		name  string
 		setup func(t *testing.T, g *foreignHookGuardian)
@@ -723,7 +720,7 @@ func TestForeignHookRemovalRefusedWhenTheLedgerCannotTakeIt(t *testing.T) {
 // on (the answer is cut). Another account's
 // removal never waits.
 func TestForeignHookRemovalWaitsForTheAccountsOnlineAnswer(t *testing.T) {
-	skipForeignHookLedgerOnWindows(t)
+	requireAdministratorTestToken(t, foreignHookLedgerAdmin)
 	for _, tc := range []struct {
 		name  string
 		start func(t *testing.T, home, path string) <-chan error
@@ -839,7 +836,7 @@ func TestReconcileForeignHooksHoldsNoLockWhileItCleans(t *testing.T) {
 // remove: a cleanup with nothing to remove finishes while a gateway exchange
 // holds the lock, without asking for it, and changes nothing.
 func TestInProcessForeignCleanupLocksOnlyToRemove(t *testing.T) {
-	skipForeignHookLedgerOnWindows(t)
+	requireAdministratorTestToken(t, foreignHookLedgerAdmin)
 	g := useForeignHookGuardian(t, nil)
 	useInProcessCleanupAsSelf(t)
 	home := t.TempDir()

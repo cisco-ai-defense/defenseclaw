@@ -24,7 +24,7 @@ import (
 // that write and then merges with it: nothing is lost, and per account,
 // connector and file the record made last wins (nanosecond times).
 func TestForeignHookLedgerWriteFromAnotherProcessIsNeverLost(t *testing.T) {
-	skipForeignHookLedgerOnWindows(t)
+	requireAdministratorTestToken(t, foreignHookLedgerAdmin)
 	g := useForeignHookGuardian(t, nil)
 	dir := filepath.Dir(g.ledger)
 	mark := agentprocess.Now()
@@ -74,7 +74,7 @@ func TestForeignHookLedgerWriteFromAnotherProcessIsNeverLost(t *testing.T) {
 // (2) One account's drain never delays another account's removal: the drain
 // waits on that account's own lock only.
 func TestForeignHookRemovalOfOneAccountDoesNotWaitForAnothersDrain(t *testing.T) {
-	skipForeignHookLedgerOnWindows(t)
+	requireAdministratorTestToken(t, foreignHookLedgerAdmin)
 	g := useForeignHookGuardian(t, nil)
 	_ = g
 	// Account 1002 has an online answer that does not finish.
@@ -97,7 +97,7 @@ func TestForeignHookRemovalOfOneAccountDoesNotWaitForAnothersDrain(t *testing.T)
 // (3) A contended lock never makes an agent that started after the change
 // look old: the mark is taken when the cleanup ended, before any wait.
 func TestForeignHookRemovalMarkIsTakenBeforeTheLockWait(t *testing.T) {
-	skipForeignHookLedgerOnWindows(t)
+	requireAdministratorTestToken(t, foreignHookLedgerAdmin)
 	g := useForeignHookGuardian(t, nil)
 	mark := agentprocess.Now()
 	if mark == "" {
