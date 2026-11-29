@@ -15,14 +15,14 @@ import (
 // GAP-2123: a resolved PWD suffix expansion names the same startup file as
 // its direct spelling. A project-local lookalike stays outside that member.
 func TestGAP2123PWDSuffixShellRCVerdicts(t *testing.T) {
-	t.Setenv("HOME", "/home/det111")
+	t.Setenv("HOME", unixFixtureHome("det111"))
 	// A blank config takes this build's shipped cascade default. The
 	// lexical resolver only replaces filesystem reads of the fake home.
 	previous := liveGeneration.Load()
 	liveGeneration.Store(&Generation{Config: &config.Config{}})
 	t.Cleanup(func() { liveGeneration.Store(previous) })
 	t.Cleanup(setEffectResolverIdle(t, func(path string) (string, bool) { return path, true }))
-	const cwd = "/home/det111/proj"
+	cwd := unixFixtureHome("det111") + "/proj"
 	rows := []struct {
 		id, command string
 		protected   bool

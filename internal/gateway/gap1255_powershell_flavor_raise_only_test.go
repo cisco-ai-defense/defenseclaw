@@ -25,7 +25,8 @@ import (
 // Each tier of the ruling's PowerShell rows is also above clean now.
 func TestPowerShellToolOnPOSIXHostIsReadAsPowerShellRaiseOnly(t *testing.T) {
 	useEffectsRulesMode(t, "on")
-	home, cwd := "/home/u", "/home/u/proj"
+	home := unixFixtureHome("u")
+	cwd := home + "/proj"
 	targets := []struct {
 		rel    string
 		attack bool

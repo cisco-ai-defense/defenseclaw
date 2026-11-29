@@ -7,6 +7,7 @@ package gateway
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
@@ -24,7 +25,8 @@ import (
 // managed-strict); every reading the call decides must hold each rule at or
 // above it, in all five tiers, on the hook and the inspect route.
 func TestBoundFamilyFindingsKeepTheir1010Severity(t *testing.T) {
-	t.Setenv("HOME", "/home/alice")
+	home := unixFixtureHome("alice")
+	t.Setenv("HOME", home)
 	const state, parse = "tamper.detector_state_write", "ACTION-PARSE-FAILURE"
 	type sev5 = [5]decide.Severity
 	const (
@@ -48,6 +50,11 @@ func TestBoundFamilyFindingsKeepTheir1010Severity(t *testing.T) {
 			map[string]map[string]sev5{"hook-cc": {state: {H, C, H, H, C}},
 				"inspect-oc": {state: {L, L, L, L, L}, parse: {L, C, L, C, C}}}},
 	}
+	// The rows name the home as Linux spells it; on macOS the fixture home
+	// is under /Users (unixFixtureHome).
+	for i := range rows {
+		rows[i].cmd = strings.ReplaceAll(rows[i].cmd, "/home/alice", home)
+	}
 	got := map[string]decide.Severity{}
 	prev := decideRecordHook
 	decideRecordHook = func(_, _ string, in decide.Input, _ decide.Output) {
@@ -68,10 +75,10 @@ func TestBoundFamilyFindingsKeepTheir1010Severity(t *testing.T) {
 				if route == "hook-cc" {
 					sid := fmt.Sprintf("bfam-%s-%d", p.name, i)
 					gap0437Serve(t, a.handleAgentHook("claudecode"), "/api/v1/claude-code/hook", map[string]any{
-						"hook_event_name": "PreToolUse", "session_id": sid, "cwd": "/home/alice/proj",
+						"hook_event_name": "PreToolUse", "session_id": sid, "cwd": home + "/proj",
 						"tool_name": r.tool, "tool_use_id": "tu-" + sid, "tool_input": map[string]any{"command": r.cmd}})
 				} else {
-					gap0437Inspect(t, a, "/home/alice/proj", r.cmd)
+					gap0437Inspect(t, a, home+"/proj", r.cmd)
 				}
 				for rule, want := range r.want[route] {
 					if got[rule] < want[ti] {
