@@ -24,7 +24,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -39,9 +38,6 @@ import (
 // with the reason, keeps its earlier hooks and the user's setting, and a start
 // after the fix guards it again.
 func TestRunGuardrailMultiAgentSettingsRefusalKeepsOtherConnectors(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("per-user Codex setup on Windows needs protected executable evidence")
-	}
 	cases := []struct {
 		name   string
 		victim string
@@ -140,9 +136,6 @@ func TestRunGuardrailMultiAgentSettingsRefusalKeepsOtherConnectors(t *testing.T)
 // set, the next start treated it as an orphan, and its failed teardown put the
 // guardrail into error for every connector on every boot.
 func TestRunGuardrailMultiDisablingARefusedConnectorKeepsOtherConnectors(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("per-user Codex setup on Windows needs protected executable evidence")
-	}
 	cases := []struct {
 		name   string
 		victim string
@@ -248,9 +241,6 @@ func TestRunGuardrailMultiDisablingARefusedConnectorKeepsOtherConnectors(t *test
 // refused connector for a teardown retry, as the multi-connector start does,
 // and the retry removes it once the file parses again.
 func TestRunGuardrailRemovingARefusedConnectorStartsTheRemainingOne(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("per-user Codex setup on Windows needs protected executable evidence")
-	}
 	cases := []struct {
 		name   string
 		victim string
@@ -383,6 +373,7 @@ func newAgentSettingsRefusalFixture(t *testing.T) *agentSettingsRefusalFixture {
 	}
 	prevCodex, prevClaude := connector.CodexConfigPathOverride, connector.ClaudeCodeSettingsPathOverride
 	connector.CodexConfigPathOverride, connector.ClaudeCodeSettingsPathOverride = f.codexConfig, f.claudeSettings
+	stageRefusalCodexAuthority(t, dataDir, filepath.Dir(f.codexConfig))
 	t.Cleanup(func() {
 		connector.CodexConfigPathOverride, connector.ClaudeCodeSettingsPathOverride = prevCodex, prevClaude
 	})
