@@ -1394,7 +1394,17 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 						}
 					}
 				}
-				script, shared, nested, static := simpleNestedScript(nestedCall, nestedVars, &innerCWDUnknown, &innerInterpreter)
+				// program is the word the script starts at when the script is
+				// the program a wrapper chain runs (simpleWrappedProgram): the
+				// wrappers from it on are read again in the script, so only
+				// those before it move the folder the script starts in.
+				var program *syntax.Word
+				var script string
+				var shared, nested, static bool
+				if len(nestedCall.Args) > 0 {
+					script, shared, nested, static = simpleNestedScriptRun(nestedCall.Args, nestedVars, 0, 0, &innerCWDUnknown, &innerInterpreter, &program)
+				}
+				programAt := slices.Index(nestedCall.Args, program)
 				if nested && !static && simplePotentialShellScript(call.Args, effective) && simpleRuntimeWords(call.Args) {
 					// A shell -c body, or a word that may be the -c option,
 					// whose text is made at run time: what runs is not known
@@ -1423,7 +1433,7 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 					innerInput.Command, innerInput.Args, innerInput.Argv = script, nil, nil
 					innerInput.CWD = state.cwd
 					var wrapperFolderUnknown, wrapperFolder bool
-					if folder, changed, unknown := simpleNestedChildFolder(nestedCall.Args, nestedVars, state.cwd, input.StandInCWD); changed {
+					if folder, changed, unknown := simpleNestedChildFolderBefore(nestedCall.Args, nestedVars, state.cwd, input.StandInCWD, programAt); changed {
 						innerInput.CWD = folder
 						wrapperFolder, wrapperFolderUnknown = true, unknown
 						innerCWDUnknown = innerCWDUnknown || unknown
@@ -1517,7 +1527,7 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 						capped := false
 						for _, dir := range mayRunIn[partIndex] {
 							if wrapperFolder {
-								folder, _, unknown := simpleNestedChildFolder(nestedCall.Args, nestedVars, dir, input.StandInCWD)
+								folder, _, unknown := simpleNestedChildFolderBefore(nestedCall.Args, nestedVars, dir, input.StandInCWD, programAt)
 								if unknown || folder == "" {
 									continue
 								}
@@ -3545,13 +3555,31 @@ func directoryStackTildeName(name string) bool {
 // the stand-in is not the caller's folder, so a step up from it names no
 // known place.
 func simpleNestedChildFolder(args []*syntax.Word, vars map[string]string, cwd, standIn string) (folder string, changed, unknown bool) {
+	return simpleNestedChildFolderBefore(args, vars, cwd, standIn, -1)
+}
+
+// simpleNestedChildFolderBefore is simpleNestedChildFolder for the wrappers
+// before args[stop] only (every wrapper when stop is negative). The nested
+// reading of a wrapper chain may be the program the chain runs, itself a
+// wrapper call (nice setsid nsenter --wd=DIR sh -c BODY is read as setsid
+// nsenter --wd=DIR sh -c BODY, simpleWrappedProgram): that reading moves to
+// DIR on its own, so its start folder is the one the wrappers before it name.
+// Counted for the whole chain, the step was taken twice and the body was read
+// one folder too high; the may-run-in pass read it in the caller's folder
+// until rel-1-0-10:GAP-1274 placed that pass through the wrapper folder too
+// (rel-1-0-10:GAP-2314).
+func simpleNestedChildFolderBefore(args []*syntax.Word, vars map[string]string, cwd, standIn string, stop int) (folder string, changed, unknown bool) {
 	words := make([]string, len(args))
 	static := make([]bool, len(args))
 	for i, arg := range args {
 		words[i], static[i] = simpleStaticScriptWord(arg, vars)
 	}
+	if stop < 0 || stop > len(words) {
+		stop = len(words)
+	}
 	folder = cwd
-	for depth := 0; depth < 8 && len(words) > 0 && static[0]; depth++ {
+	offset := 0
+	for depth := 0; depth < 8 && len(words) > 0 && static[0] && offset < stop; depth++ {
 		var child int
 		switch commandProgram(words[0]) {
 		case "chroot":
@@ -3635,7 +3663,7 @@ func simpleNestedChildFolder(args []*syntax.Word, vars map[string]string, cwd, s
 		if child <= 0 || child >= len(words) {
 			break
 		}
-		words, static = words[child:], static[child:]
+		words, static, offset = words[child:], static[child:], offset+child
 	}
 	return folder, changed, false
 }
