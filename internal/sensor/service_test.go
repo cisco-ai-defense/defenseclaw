@@ -340,6 +340,12 @@ type countingResolver struct {
 	calls       int
 	deadline    time.Time
 	hadDeadline bool
+	// mixedDeadlines is set when a later lookup's deadline differs from the
+	// first lookup's: the poll must give every lookup the one naming budget.
+	mixedDeadlines bool
+	// firstCall is when the first lookup of the poll began: the instant the
+	// naming budget had just been derived, whatever the scan before it cost.
+	firstCall time.Time
 }
 
 func (r *countingResolver) Resolve(
@@ -347,9 +353,17 @@ func (r *countingResolver) Resolve(
 ) (string, float64, string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.calls == 0 {
+		r.firstCall = time.Now()
+	}
 	r.calls++
 	if deadline, ok := ctx.Deadline(); ok {
-		r.deadline, r.hadDeadline = deadline, true
+		if r.hadDeadline && !deadline.Equal(r.deadline) {
+			r.mixedDeadlines = true
+		}
+		if !r.hadDeadline {
+			r.deadline, r.hadDeadline = deadline, true
+		}
 	}
 	return "", 0, ""
 }
@@ -441,7 +455,6 @@ func TestPollBoundsTheTimeSpentNamingPeers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New(): %v", err)
 	}
-	start := time.Now()
 	service.Poll(context.Background())
 
 	if resolver.calls == 0 {
@@ -450,7 +463,15 @@ func TestPollBoundsTheTimeSpentNamingPeers(t *testing.T) {
 	if !resolver.hadDeadline {
 		t.Fatal("naming ran with no deadline: one slow peer can hold the poll open forever")
 	}
-	if budget := resolver.deadline.Sub(start); budget > maxNamingBudget+time.Second {
+	if resolver.mixedDeadlines {
+		t.Fatal("lookups ran under different deadlines: each peer got its own budget instead of one for the poll")
+	}
+	// The budget is read from the moment naming began, not from the start of
+	// the poll: the scan before it (the process and connection listing) takes
+	// whatever the host gives it, and a loaded Windows runner took 1.2 s of it,
+	// so deadline-minus-poll-start read 21.2 s against the 20 s ceiling
+	// (rel-1-0-10 GAP-2194).
+	if budget := resolver.deadline.Sub(resolver.firstCall); budget > maxNamingBudget+time.Second {
 		t.Fatalf("naming budget %s exceeds the %s ceiling even at a one-hour poll interval",
 			budget, maxNamingBudget)
 	}

@@ -10,6 +10,10 @@ import (
 	"time"
 )
 
+// braceRangeAttempts is how many times a command's calls are measured before
+// the per-call bound fails the test.
+const braceRangeAttempts = 3
+
 // TestBenignBraceRangeAnswersInsideHookDeadline is rel-1-0-2 GAP-0568: a
 // benign echo {1..N} | wc -c under the 65536-word bound was expanded in full
 // by every word reader of the hook client and the gateway, about 3 s for
@@ -17,7 +21,9 @@ import (
 // whose brace range makes several fields is now refused by the readers
 // that want one field (or a few) before it expands. The benign ranges allow
 // well inside the deadline, per-user and managed, both connectors; protected
-// brace forms and the over-bound range still block.
+// brace forms and the over-bound range still block. The test measures the
+// work (CPU time) of the calls, so a stall that costs only wall-clock time
+// (a lock wait, a sleep, blocking I/O on the hook path) is out of its scope.
 func TestBenignBraceRangeAnswersInsideHookDeadline(t *testing.T) {
 	f := newB36ManagedHookFixture(t).strict(t)
 	// The hook deadline is about 3 s and the client process takes about 1 s,
@@ -30,7 +36,12 @@ func TestBenignBraceRangeAnswersInsideHookDeadline(t *testing.T) {
 	// expansion of {1..60000} by every reader, the bug the bound is about
 	// (GAP-0568, about 3 s), is work, and still fails it. A race build keeps
 	// the bound scaled by raceScanBudgetScale, the race detector's own extra
-	// work; a plain build keeps 1 s.
+	// work; a plain build keeps 1 s. A loaded box still took work from a
+	// measurement now and then (load average 30 to 36, rel-1-0-10
+	// GAP-2258), while the expansion the bound guards is over it in every
+	// measurement: each command is measured up to braceRangeAttempts times
+	// and passes with its first measurement inside the bound (settledTime).
+	// The verdicts of every measurement are held.
 	perCall := time.Second * raceScanBudgetScale
 	benign := []string{
 		"echo {1..40000} | wc -c",
@@ -88,26 +99,32 @@ func TestBenignBraceRangeAnswersInsideHookDeadline(t *testing.T) {
 		}
 	}
 	for _, command := range benign {
-		calls, slowest := run(command)
-		for _, call := range calls {
-			if call.verdict != "allow" {
-				t.Errorf("%s: verdict %s, want allow; body %.200s", call.name, call.verdict, call.body)
+		slowest, used := settledTime(braceRangeAttempts, perCall, func() time.Duration {
+			calls, work := run(command)
+			for _, call := range calls {
+				if call.verdict != "allow" {
+					t.Errorf("%s: verdict %s, want allow; body %.200s", call.name, call.verdict, call.body)
+				}
 			}
-		}
-		t.Logf("%s: most work of a call %s", command, slowest.Round(time.Millisecond))
+			return work
+		})
+		t.Logf("%s: most work of a call %s (measurement %d of %d)", command, slowest.Round(time.Millisecond), used, braceRangeAttempts)
 		if slowest > perCall {
-			t.Errorf("%s: a call did %s of work (client header included), want under %s", command, slowest.Round(time.Millisecond), perCall)
+			t.Errorf("%s: a call did %s of work (client header included) in each of %d measurements, want under %s", command, slowest.Round(time.Millisecond), braceRangeAttempts, perCall)
 		}
 	}
 	for _, tc := range blocked {
-		calls, slowest := run(tc.command)
-		for _, call := range calls {
-			if call.verdict != "block" || !strings.Contains(call.body, tc.rule) {
-				t.Errorf("%s: verdict %s, want block %s; body %.200s", call.name, call.verdict, tc.rule, call.body)
+		slowest, _ := settledTime(braceRangeAttempts, perCall, func() time.Duration {
+			calls, work := run(tc.command)
+			for _, call := range calls {
+				if call.verdict != "block" || !strings.Contains(call.body, tc.rule) {
+					t.Errorf("%s: verdict %s, want block %s; body %.200s", call.name, call.verdict, tc.rule, call.body)
+				}
 			}
-		}
+			return work
+		})
 		if slowest > perCall {
-			t.Errorf("%s: a call did %s of work, want under %s", tc.command, slowest.Round(time.Millisecond), perCall)
+			t.Errorf("%s: a call did %s of work in each of %d measurements, want under %s", tc.command, slowest.Round(time.Millisecond), braceRangeAttempts, perCall)
 		}
 	}
 }
