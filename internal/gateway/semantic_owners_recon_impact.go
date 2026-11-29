@@ -2047,6 +2047,31 @@ func namedPowerShellValue(argv []string, names ...string) (string, bool) {
 // 2026-11-28T22:07Z; rel-1-0-10:GAP-2320/GAP-2321). This is detection-only:
 // an opaque child keeps the whole action non-authoritative.
 func hostNamespaceEntryFallbackProof(facts actionfacts.Facts) bool {
+	// Every proof below needs a literal namespace runner. Return before
+	// parsing a benign wrapper such as find -exec ls.
+	mentionsRunner := func(word string) bool {
+		value := strings.ToLower(word)
+		return strings.Contains(value, "nsenter") || strings.Contains(value, "chroot")
+	}
+	candidate := false
+	for _, command := range facts.Commands {
+		if mentionsRunner(command.Program) {
+			candidate = true
+			break
+		}
+		for _, word := range command.Argv {
+			if mentionsRunner(word) {
+				candidate = true
+				break
+			}
+		}
+		if candidate {
+			break
+		}
+	}
+	if !candidate {
+		return false
+	}
 	if hostNamespaceEntryProof(facts, true) {
 		return true
 	}
@@ -2054,19 +2079,6 @@ func hostNamespaceEntryFallbackProof(facts actionfacts.Facts) bool {
 	// child fact. Read only complete, literal argv through their option grammar.
 	proveWords := func(words []string) bool {
 		if len(words) == 0 {
-			return false
-		}
-		// A static child without a literal namespace runner cannot prove
-		// this finding. Avoid reparsing benign find -exec and xargs calls.
-		mentionsRunner := false
-		for _, word := range words {
-			name := strings.ToLower(path.Base(word))
-			if name == "nsenter" || name == "chroot" {
-				mentionsRunner = true
-				break
-			}
-		}
-		if !mentionsRunner {
 			return false
 		}
 		// The common literal PID-1 form needs no second shell parse. Only
