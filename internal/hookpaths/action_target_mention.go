@@ -1759,6 +1759,15 @@ func actionLiteralArgumentProgramsOnly(file *syntax.File, home string) bool {
 // assignments) and returns the wrapped program's words. known is false for
 // a dynamic word or an option it does not know, such as env -S or -C.
 func actionLiteralCommandWords(args []*syntax.Word, home string) (words []*syntax.Word, known bool) {
+	return actionLiteralCommandWordsTo(args, home, false)
+}
+
+// actionLiteralCommandWordsTo is actionLiteralCommandWords; with
+// keepRunners it stops at a runner that runs its child in another root,
+// namespace or folder (commandRunsElsewhere: chroot, nsenter --wd=DIR,
+// unshare) and returns the runner call, as a call that starts with that
+// runner is read.
+func actionLiteralCommandWordsTo(args []*syntax.Word, home string, keepRunners bool) (words []*syntax.Word, known bool) {
 	for wrapper := 0; wrapper < 8 && len(args) > 0; wrapper++ {
 		program, fixed := staticProgramWord(args[0], home)
 		if !fixed {
@@ -1770,6 +1779,9 @@ func actionLiteralCommandWords(args []*syntax.Word, home string) (words []*synta
 		case "command", "builtin", "nohup", "exec", "nice", "env", "sudo", "doas", "timeout",
 			"stdbuf", "ionice", "setsid":
 		default:
+			if keepRunners && commandRunsElsewhere(program) {
+				return args, true
+			}
 			// Any other wrapper the shared reader knows (chroot, nsenter,
 			// unbuffer, taskset, flock, xargs ...) runs the program at its
 			// child index: a write behind it is no read the scan excuses
@@ -4096,6 +4108,13 @@ func actionPWDBuiltinKept(file *syntax.File, home string) bool {
 // A wrapper that starts a shell (sudo -s, sudo -i) has no wrapped command and
 // is not unwrapped; the wrapped program is then judged like any other call,
 // and a shell or an unknown program stays outside the read-only list.
+//
+// The chain stops at a runner that moves its child to another root,
+// namespace or folder (chroot, nsenter --wd=DIR, unshare): the call read is
+// that runner call, as the call that starts with the runner is read. Read
+// through the runner, setsid nsenter --wd=DIR cat FILE was a read of FILE in
+// the caller's folder that the read-only scans excused, where the plain
+// nsenter --wd=DIR cat FILE call is judged by every scan (rel-1-0-10:GAP-2319).
 func actionReadOnlyWrappedCall(call *syntax.CallExpr, home string) (*syntax.CallExpr, bool) {
 	program, known := staticProgramWord(call.Args[0], home)
 	if !known {
@@ -4106,7 +4125,7 @@ func actionReadOnlyWrappedCall(call *syntax.CallExpr, home string) (*syntax.Call
 	default:
 		return nil, false
 	}
-	words, ok := actionLiteralCommandWords(call.Args, home)
+	words, ok := actionLiteralCommandWordsTo(call.Args, home, true)
 	if !ok || len(words) == 0 || len(words) == len(call.Args) {
 		return nil, false
 	}
