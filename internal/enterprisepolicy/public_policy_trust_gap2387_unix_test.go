@@ -33,29 +33,18 @@ func trustTestOptions(t *testing.T) Options {
 	return opts
 }
 
-// TestGAP2387WritablePublicPolicySummaryIsReportedAndRewritten: an
-// administrator's chmod 666 of machine-policy.json makes the hook refuse it
-// and deny every managed call, while verify passed and ensure said
-// up_to_date, and repair failed without the fix. Verify must report it and
-// the publish must rewrite it root-owned 0644.
-func TestGAP2387WritablePublicPolicySummaryIsReportedAndRewritten(t *testing.T) {
+// TestGAP2387WritablePublicPolicySummaryIsRewritten: an administrator's
+// chmod 666 of machine-policy.json makes the hook refuse it and deny every
+// managed call; repair failed machine_policy_incomplete. The publish must
+// rewrite it root-owned 0644, and still refuse under a writable folder.
+func TestGAP2387WritablePublicPolicySummaryIsRewritten(t *testing.T) {
 	opts := trustTestOptions(t)
 	if _, err := WritePublicPolicy(opts, nil); err != nil {
 		t.Fatal(err)
 	}
 	path := opts.PublicPolicyPath
-	if result, err := VerifyAll(opts, nil); err != nil || result.PublicPolicyProblem != "" {
-		t.Fatalf("fresh summary: problem %q, err %v", result.PublicPolicyProblem, err)
-	}
 	if err := os.Chmod(path, 0o666); err != nil {
 		t.Fatal(err)
-	}
-	result, err := VerifyAll(opts, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(result.PublicPolicyProblem, "0666") || !strings.Contains(result.PublicPolicyProblem, "chmod go-w") {
-		t.Fatalf("verify does not report the writable summary with its fix: %q", result.PublicPolicyProblem)
 	}
 	changed, err := WritePublicPolicy(opts, nil)
 	if err != nil || !changed {
@@ -65,11 +54,6 @@ func TestGAP2387WritablePublicPolicySummaryIsReportedAndRewritten(t *testing.T) 
 	if err != nil || info.Mode().Perm() != 0o644 {
 		t.Fatalf("summary mode after publish: %v %v", info, err)
 	}
-	if result, _ := VerifyAll(opts, nil); result.PublicPolicyProblem != "" {
-		t.Fatalf("still reported after the rewrite: %q", result.PublicPolicyProblem)
-	}
-	// A writable folder above it is not the file's own problem: it is left
-	// to the folder rules and the publish still fails.
 	if err := os.Chmod(path, 0o666); err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,7 @@ package enterpriseunix
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -32,11 +33,11 @@ func TestGAP2345RefusedConfigFileNamesTheFileAndTheRun(t *testing.T) {
 		strings.Contains(message, "config.yaml edit rejected") {
 		t.Fatalf("config_rejected after a refused --config: %q", message)
 	}
-	if file, at := h.env.rejectedSource(); file != source || at == "" {
-		t.Fatalf("recorded source %q at %q", file, at)
-	}
 	requireOK(t, h.run(Options{Action: ActionEnsure, ConfigFile: good}))
-	if _, err := os.Stat(h.env.rejectedSourcePath()); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(h.env.P(h.env.Layout.LifecycleDir), "rejected-config.source")); !os.IsNotExist(err) {
 		t.Fatalf("rejected-config.source kept after a good --config: %v", err)
+	}
+	if after := messagesOf(h.run(Options{Action: ActionStatus}).Warnings, enterprisestatus.CodeConfigRejected); after != "" {
+		t.Fatalf("config_rejected after a good --config: %q", after)
 	}
 }
