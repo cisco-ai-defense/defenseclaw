@@ -126,6 +126,15 @@ func windowsEnterpriseMutationAction(action string) bool {
 	return false
 }
 
+// windowsEnterpriseInspectionAction reports the read-only health actions.
+func windowsEnterpriseInspectionAction(action string) bool {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "status", "verify":
+		return true
+	}
+	return false
+}
+
 // newWindowsEnterprisePrereq renders one prerequisite failure. The error text
 // is exactly the resilience-event line.
 func newWindowsEnterprisePrereq(check string, fields map[string]string) error {
@@ -162,6 +171,14 @@ func evaluateWindowsEnterprisePrerequisites(input windowsEnterprisePrereqInput, 
 	mutation := windowsEnterpriseMutationAction(input.Action)
 
 	if ops.elevated != nil && !ops.elevated() {
+		if input.Standalone && windowsEnterpriseInspectionAction(input.Action) {
+			// A standard account's standalone status or verify ends in the
+			// one-line elevation answer (GAP-1720). The installer findings
+			// are for an elevated run: these lines came first and named
+			// the healthy gateway's pid as a foreign port owner, since a
+			// standard account cannot read its image (rel-1-0-10 GAP-2375).
+			return nil
+		}
 		// Secure Client keeps its text. A standalone computer may be running
 		// the installed CLI, not Setup (cowork-1-0-8 GAP-0095).
 		remedy := "run Setup from an elevated administrator or LocalSystem context (the deployment system's machine context)"
