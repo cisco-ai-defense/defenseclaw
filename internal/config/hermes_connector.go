@@ -20,6 +20,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 
 // HermesConnectorMinProductVersion is the first release that reads
@@ -100,6 +102,11 @@ func (c *Config) ValidateHermesConnector() error {
 	}
 	if len(c.Connectors.Hermes.Profiles) > HermesMaxProfiles {
 		return settingErrorAt("connectors.hermes.profiles", fmt.Errorf("config: connectors.hermes.profiles lists %d profiles; at most %d are supported", len(c.Connectors.Hermes.Profiles), HermesMaxProfiles))
+	}
+	// The guardian covers the default Hermes profile only; a managed device
+	// must not carry a selection it would not enforce.
+	if managed.IsManagedEnterprise(c.DeploymentMode) {
+		return settingErrorAt("connectors.hermes.profiles", fmt.Errorf("config: connectors.hermes.profiles (Hermes named profiles) is not supported on managed installs yet"))
 	}
 	if c.SecureClientIntegration() {
 		return settingErrorAt("connectors.hermes.profiles", fmt.Errorf("config: connectors.hermes.profiles is not supported with the Secure Client integration"))

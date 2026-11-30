@@ -45,6 +45,11 @@ func TestValidateHermesConnector(t *testing.T) {
 		{"bad mode", map[string]HermesProfileConfig{"alpha": {Mode: "enforce"}}, "must be observe or action"},
 		{"too many", many, "at most 64"},
 	}
+	managedCfg := &Config{DeploymentMode: "managed_enterprise"}
+	managedCfg.Connectors.Hermes.Profiles = map[string]HermesProfileConfig{"alpha": {}}
+	if err := managedCfg.ValidateHermesConnector(); err == nil || !strings.Contains(err.Error(), "managed installs") {
+		t.Errorf("managed: err = %v, want a refusal", err)
+	}
 	for _, tc := range cases {
 		cfg := &Config{}
 		cfg.Connectors.Hermes.Profiles = tc.profiles

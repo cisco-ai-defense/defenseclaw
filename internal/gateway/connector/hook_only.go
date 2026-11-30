@@ -777,7 +777,7 @@ func (c *hookOnlyConnector) Capabilities(opts SetupOpts) ConnectorCapabilities {
 			RequiresOptIn:  true,
 			Notes: []string{
 				"Inventory includes the default profile skills directory and existing skills.external_dirs resolved relative to HERMES_HOME.",
-				"Named/multiplex profiles are unsupported and are not folded into this single-profile connector.",
+				"Skill inventory covers the default profile; the skills of selected named profiles (connectors.hermes.profiles, Preview) are not inventoried yet.",
 			},
 		}
 		caps.CodeGuard.Supported = true

@@ -72,7 +72,7 @@ Close every Hermes host and run `defenseclaw doctor` again. The warning includes
 
 ### What setup hermes actually does
 
-`setup hermes` is shorthand for `setup guardrail --connector hermes`. It stages hooks in the resolved default-profile `config.yaml`, adds only the exact 23 DefenseClaw `(event, command)` approval entries, and inventories the bounded default-profile sources. It preserves your `hooks_auto_accept` value and third-party approvals. The connector rejects named-profile homes, a non-default `active_profile` and multiplex gateways. Project plugins and other launch-directory sources are reported unverified.
+`setup hermes` is shorthand for `setup guardrail --connector hermes`. It stages hooks in the resolved default-profile `config.yaml`, adds only the exact 23 DefenseClaw `(event, command)` approval entries, and inventories the bounded default-profile sources. It preserves your `hooks_auto_accept` value and third-party approvals. With no named profiles selected, the connector refuses a Hermes home that has named profiles, a non-default `active_profile` or a `HERMES_HOME` inside `profiles/`. To guard named profiles too, select them ([Named profiles](#named-profiles-preview)). Project plugins and other launch-directory sources are reported unverified.
 
 On Windows the command is one directly quoted absolute `defenseclaw-hook.exe` argv. Hermes parses it with `shlex.split` and launches it with `subprocess.run(..., shell=False)`, so it must contain no PowerShell, `&`, `.ps1`, Bash or WSL. DefenseClaw does not install, locate, invoke or test Hermes's PortableGit.
 
@@ -92,12 +92,44 @@ On Linux the probe runs in a PID namespace of its own, inside a user namespace u
 
 Per-user setup accepts a Hermes git install that prints only its release date, for example `Hermes Agent vunknown (2026.9.24)`, when that date is a supported release.
 
+## Named profiles (Preview)
+
+Hermes runs a named profile from `~/.hermes/profiles/<name>`, a home with its own `config.yaml` hooks and its own `shell-hooks-allowlist.json`, and a single multiplexed Hermes gateway can serve the default profile and every named profile at once. DefenseClaw guards the named profiles you select, in addition to the default profile:
+
+```bash
+defenseclaw setup hermes --profile alpha --profile beta=action
+```
+
+- `--profile NAME[=MODE]` (repeat it for each profile) replaces the saved selection, `connectors.hermes.profiles` in `config.yaml`. `MODE` is `observe` or `action`; without it the profile uses the Hermes mode. `--no-profiles` guards the default profile only. A re-run without either keeps the saved selection.
+- Setup registers the same hooks and approvals in the default profile and in each selected profile, and keeps every profile's other settings, its own hooks and its own approvals. It never creates, moves, renames or deletes a profile.
+- Setup is all or nothing: when one profile cannot be set up, every profile it already changed is put back.
+- Every Hermes hook event is recorded with the profile it came from (`hermes_profile` in the audit record). The profile is the one Hermes names in the hook event, not a value the model can set.
+- An event is decided with its profile's mode. An event from a profile that is not selected, or whose profile cannot be told, uses the strictest mode configured for any profile. A guardrail profile assigned to the user, or a locked mode, still decides.
+- Restart the Hermes gateway and every Hermes session after setup so each profile loads the hooks.
+
+What it needs, and what it refuses without changing anything:
+
+| Requirement | Otherwise |
+| --- | --- |
+| Hermes 0.21.3 (2026.9.14) or later | Setup refuses the selection. Older releases do not register a named profile's hooks in a multiplexed gateway or do not name the profile in hook events. |
+| Every named profile Hermes can run is selected | Setup refuses: a multiplexed gateway would run the other profile unguarded. Select it or delete it (`hermes profile delete`). |
+| Each selected profile is a folder in `~/.hermes/profiles` | Setup refuses a missing profile, a symbolic link, or two folders that differ only in case. |
+| `HERMES_HOME` is unset or names `~/.hermes` | Setup refuses another Hermes root while profiles are selected. |
+| Linux or macOS, per-user install | Setup refuses a selection on Windows and on managed installs. |
+
+To stop guarding a profile, delete it in Hermes, or remove the Hermes connector (`defenseclaw setup remove hermes`). Teardown takes DefenseClaw's hooks and approvals out of every profile and keeps everything else.
+
+`defenseclaw doctor` shows a **Hermes hooks** row for each selected profile. Like the default profile's row, it reads the registration on disk and cannot see which hooks a running Hermes loaded.
+
+Inventory (skills, MCP servers, plugins) still covers the default profile only. A selection in `config.yaml` is read only by DefenseClaw 1.0.12 and later: run `defenseclaw setup hermes --no-profiles` before you install an earlier release.
+
 ## Files DefenseClaw will modify
 
 | What | Where |
 | --- | --- |
 | Hooks | `$HERMES_HOME/config.yaml`, `hooks` block (Windows default `%LOCALAPPDATA%\hermes\config.yaml`) |
 | Approvals | `shell-hooks-allowlist.json` in the same folder |
+| Named profiles (Preview) | `config.yaml` and `shell-hooks-allowlist.json` in each selected `~/.hermes/profiles/<name>` |
 | Hook program, macOS and Linux | `~/.defenseclaw/hooks/hermes-hook.sh` |
 | Reload state, Windows only | `hooks/hermes-direct-native-state.json` under the DefenseClaw data directory |
 | Hook program, Windows | `%USERPROFILE%\.local\bin\defenseclaw-hook.exe` (one-line install) or `%LOCALAPPDATA%\DefenseClaw\HookRuntime\defenseclaw-hook.exe` (Setup installer) |
@@ -231,7 +263,7 @@ When the configured home changes, for example after an upgrade from 1.0.3 on Win
 
 ## Limits
 
-- The connector covers the default profile only. Named-profile homes and multiplex gateways are rejected.
+- The connector covers the default profile, plus the named profiles you select on Linux and macOS ([Named profiles](#named-profiles-preview), Preview). Any other named profile is refused.
 - Only `pre_tool_call` blocks. The other events are attributed audit unless Hermes documents a compatible effect.
 - Hermes shows no block line for a call a hook blocks. DefenseClaw sends the rule and reason to the model as the tool error (`DefenseClaw blocked this call: <rule>: <reason>`), and the model relays it in its own words, so the Hermes screen, also with `/verbose`, may show only that paraphrase. The block itself holds. The rule and reason are always recorded: read them with `defenseclaw alerts` or in the Alerts panel of the DefenseClaw TUI.
 - Hermes 0.19/0.20 can run a call when a hook times out or cannot start. In the reviewed 0.21 contract, Setup or guardian reconciliation writes `fail_closed: true` for `pre_tool_call`, so a timeout or spawn error blocks after the Hermes host loads that registration. Restart every running Hermes host after the change. A killed hook can still let a call run on a non-2 exit with empty stdout. A valid block answer blocks in all supported versions; 0.21 also blocks on exit code 2.
