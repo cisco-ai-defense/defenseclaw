@@ -345,6 +345,13 @@ func EnsureCopilotVSCodeUser(req CopilotVSCodeUserRequest) (CopilotVSCodeUserRes
 		}
 	}
 	var errs []error
+	if req.HookFile && !req.DryRun {
+		// A chmod of the file or its folders leaves the bytes current but
+		// the user's Copilot unable to read them (GAP-2389, GAP-2393).
+		if err := repairCopilotUserHookModes(home, result.HookFile); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	hookFileWant, pluginWant := hooks, hooks
 	if req.AcceptPriorRelease && req.DryRun {
 		priors, err := renderCopilotVSCodeLocalHooksPriorReleases(goos, req.HookBinary, req.RecordedHookBinary)
@@ -788,7 +795,9 @@ func CopilotVSCodeUserFilesLeft(home, goos, hookBinary string) (bool, error) {
 }
 
 // CopilotVSCodeUserState reports, read-only, whether home holds
-// DefenseClaw's current Local hook file and plugin (verify and status).
+// DefenseClaw's current Local hook file and plugin (verify and status). A
+// Local hook file whose bytes are current but whose mode or folder modes
+// were changed is not current (copilotUserHookModeDrift).
 func CopilotVSCodeUserState(home, goos, hookBinary string) (hookFile, plugin bool) {
 	hooks, err := RenderCopilotVSCodeLocalHooks(goos, hookBinary)
 	if err != nil {
@@ -799,7 +808,8 @@ func CopilotVSCodeUserState(home, goos, hookBinary string) (hookFile, plugin boo
 		data, _, regular, err := readUserFile(path, int64(len(want)))
 		return err == nil && regular && bytes.Equal(data, want)
 	}
-	return same(CopilotVSCodeLocalHookFilePath(home), hooks),
+	hookFilePath := CopilotVSCodeLocalHookFilePath(home)
+	return same(hookFilePath, hooks) && !copilotUserHookModeDrift(home, hookFilePath),
 		same(CopilotPluginHooksPath(home), hooks) && same(filepath.Join(CopilotPluginDir(home), "plugin.json"), manifest)
 }
 

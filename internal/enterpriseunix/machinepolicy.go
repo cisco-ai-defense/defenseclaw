@@ -1034,7 +1034,7 @@ func (l *lifecycle) describeMachinePolicy(record *Deployment) []string {
 			continue
 		}
 		drift = append(drift, fmt.Sprintf(
-			"DefenseClaw's %s hook file is missing or modified for %d enrolled user(s): %s; the hook guardian rewrites it on its next pass",
+			"DefenseClaw's %s hook file is missing, modified or has changed permissions for %d enrolled user(s): %s; the hook guardian rewrites it on its next pass",
 			state.Connector, len(changed), firstPaths(changed)))
 		r.SecurityComplete = false
 	}
