@@ -4220,6 +4220,11 @@ func trustedUnparsedToolCallReason(reason string) bool {
 // and reading the whole line as CMD would hide its write. An exact
 // cmd /d /c wrapper that PowerShell cannot read may still use CMD grammar.
 //
+// A straight-line script PowerShell's own parser reads and the POSIX grammar
+// refuses, or one that assigns a PowerShell variable, is PowerShell by its
+// grammar (actionfacts.PowerShellGrammarOnly, rel-1-0-10:GAP-2411, GAP-2394),
+// however little of it our PowerShell model reads.
+//
 // For a call it places in no dialect it also returns the PowerShell reading it
 // made of the call, which the Windows hook readings reuse instead of parsing
 // the call again (windowsReadingTwinRequests).

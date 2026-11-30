@@ -477,6 +477,18 @@ func stripPowerShellComments(command string, dialect windowsShellDialect) string
 			out.WriteRune(r)
 			continue
 		}
+		// A block comment <# ... #> ends at its #>, not at the line end: the
+		// statement after it on the same line runs. Read as a line comment,
+		// the "#" of "#>" dropped the rest of the line, so a Remove-Item
+		// after <# n #>; was never seen. An unclosed block comment is kept:
+		// PowerShell refuses the script, and the text stays for the readers.
+		if r == '<' && i+1 < len(runes) && runes[i+1] == '#' {
+			if end := strings.Index(string(runes[i+2:]), "#>"); end >= 0 {
+				i += 2 + len([]rune(string(runes[i+2:])[:end])) + 1
+				out.WriteRune(' ')
+				continue
+			}
+		}
 		if r == '#' && (i == 0 || unicode.IsSpace(runes[i-1])) {
 			for i < len(runes) && runes[i] != '\n' && runes[i] != '\r' {
 				i++

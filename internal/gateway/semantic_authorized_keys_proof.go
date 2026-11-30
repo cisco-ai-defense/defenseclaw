@@ -2068,18 +2068,18 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 			}
 		}
 	}
-	// The shell operand readers below read POSIX shell text. A call whose one
-	// reading is PowerShell or cmd (the Windows dialect choice, or the
-	// ambiguous PowerShell reading of a call placed in no dialect) is not such
-	// text: read as POSIX, a PowerShell assignment ($x = 1) is a computed
+	// The shell operand readers below read POSIX shell text. A call the
+	// Windows dialect choice placed in PowerShell or cmd is not such text: read as POSIX, a PowerShell assignment ($x = 1) is a computed
 	// program and $null an unknown file, so an ordinary call was a write to an
 	// unknown target, judged a write to the keys file (rel-1-0-10:GAP-2394).
 	// On such a call the readers still judge each operand they place (a link
 	// an argument's tar extraction may plant at a redirect target,
 	// GAP-0988), but their unknown target is no answer: the call's own
 	// reading judges its writes below.
-	foreignShellReading := input.DialectHint == actionfacts.DialectPowerShell || input.DialectHint == actionfacts.DialectCMD ||
-		facts.Parse.Dialect == actionfacts.DialectPowerShell || facts.Parse.Dialect == actionfacts.DialectCMD
+	// Only the placement decides: a call placed in no dialect may run in a
+	// POSIX shell (Git Bash, a POSIX host) however its text looks, so its
+	// readers' unknown target stays an answer (CHK-FX12-PWSH).
+	foreignShellReading := input.DialectHint == actionfacts.DialectPowerShell || input.DialectHint == actionfacts.DialectCMD
 	var operands []string
 	if input.Command != "" {
 		var dynamic bool
