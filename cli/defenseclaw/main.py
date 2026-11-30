@@ -332,9 +332,29 @@ def _warn_failed_deferred_uninstall() -> None:
         ux.echo(f"  ⚠ {failed_deferred_uninstall_message(found)}", err=True)
 
 
+class _DefenseClawGroup(click.Group):
+    """The root group: a gateway verb typed here points at defenseclaw-gateway.
+
+    ``defenseclaw stop`` was answered with "Did you mean setup?" and
+    ``restart`` with ``reset``, which is destructive; the gateway is started,
+    stopped and restarted with its own command (GAP-2373).
+    """
+
+    _GATEWAY_VERBS = frozenset({"start", "stop", "restart"})
+
+    def resolve_command(self, ctx, args):  # type: ignore[no-untyped-def]
+        name = args[0] if args else ""
+        if name in self._GATEWAY_VERBS and self.get_command(ctx, name) is None:
+            ctx.fail(
+                f"No such command '{name}'. The gateway is controlled with its own command: "
+                f"defenseclaw-gateway {name}"
+            )
+        return super().resolve_command(ctx, args)
+
+
 # -h is the short form of --help on every command, as on defenseclaw-gateway
 # (GAP-2170). Child contexts inherit help_option_names from this group.
-@click.group(context_settings={"help_option_names": ["-h", "--help"]})
+@click.group(cls=_DefenseClawGroup, context_settings={"help_option_names": ["-h", "--help"]})
 @click.version_option(version=__version__, prog_name="defenseclaw")
 @click.option(
     "--version-json",
