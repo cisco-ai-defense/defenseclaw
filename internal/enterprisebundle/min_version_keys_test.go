@@ -378,3 +378,18 @@ func TestTokenomicsFloorNotRequiredForEarlierObservability(t *testing.T) {
 		t.Errorf("pricing with floor 1.0.10: %v", err)
 	}
 }
+
+// connectors.hermes (Hermes named profiles) is a 1.0.12 key: a bundle that
+// carries it needs min_product_version 1.0.12.
+func TestHermesProfilesNeedProductFloor112(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Connectors.Hermes.Profiles = map[string]config.HermesProfileConfig{"alpha": {}}
+	for _, floor := range []string{"", "1.0.10", "1.0.11"} {
+		if err := enterprisebundle.CheckKeyProductFloor(cfg, nil, floor); err == nil || !strings.Contains(err.Error(), "connectors.hermes") || !strings.Contains(err.Error(), "1.0.12") {
+			t.Errorf("floor %q: got %v, want a refusal naming connectors.hermes and 1.0.12", floor, err)
+		}
+	}
+	if err := enterprisebundle.CheckKeyProductFloor(cfg, nil, "1.0.12"); err != nil {
+		t.Errorf("floor 1.0.12: %v", err)
+	}
+}
