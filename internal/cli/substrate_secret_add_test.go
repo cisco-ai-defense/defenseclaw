@@ -186,6 +186,17 @@ func TestGAP1180ExpiryRangeAndUnits(t *testing.T) {
 	}
 }
 
+// TestGAP1178AddNamesTheSecretOnTheHost: secret_host_taken names the
+// secret that already covers the host and how to replace its value.
+func TestGAP1178AddNamesTheSecretOnTheHost(t *testing.T) {
+	t.Setenv("B1_TOK", "tok")
+	addAdmin(t, http.StatusConflict, `{"error":"Conflict","reason":"secret_host_taken","detail":"hm-gh"}`)
+	_, _, err := runSubstrate(t, newSubstrateSecretsAddCmd(), "hme-k", "--template", "github", "--host", "github.com", "--from-env", "B1_TOK")
+	if err == nil || !strings.Contains(err.Error(), "secrets set hm-gh") || !strings.Contains(err.Error(), "(secret_host_taken)") {
+		t.Fatalf("add on a taken host: %v", err)
+	}
+}
+
 func TestB1ParseExpiry(t *testing.T) {
 	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 	for _, c := range []struct {

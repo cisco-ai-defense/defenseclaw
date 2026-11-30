@@ -367,6 +367,43 @@ func TestB1BindingBasicStoredForm(t *testing.T) {
 	}
 }
 
+// TestGAP1178SecondOwnSecretOnAHostRefused: a second own secret for a
+// host one of yours already covers with the same header is refused
+// (secret_host_taken, naming the first) instead of stored and never
+// used; another host, another person, and the host after rm still work.
+func TestGAP1178SecondOwnSecretOnAHostRefused(t *testing.T) {
+	bf := newBindingFixture(t, nil)
+	if code, out := bf.add(t, "p-alice", `{"name":"gl-a","template":"gitlab","host":"gitlab.com","value":"v1"}`); code != http.StatusCreated {
+		t.Fatalf("first: %d %v", code, out)
+	}
+	code, out := bf.add(t, "p-alice", `{"name":"gl-k","template":"gitlab","host":"GitLab.com","value":"v2"}`)
+	if code != http.StatusConflict || out["reason"] != "secret_host_taken" || out["detail"] != "gl-a" {
+		t.Fatalf("second on the same host: %d %v", code, out)
+	}
+	// A waiting binding (outside the templates) also covers its host.
+	if code, out := bf.add(t, "p-alice", `{"name":"lab-1","template":"generic-bearer","host":"git.lab.example","value":"v"}`); code != http.StatusAccepted {
+		t.Fatalf("waiting: %d %v", code, out)
+	}
+	if code, out := bf.add(t, "p-alice", `{"name":"lab-2","template":"generic-bearer","host":"git.lab.example","value":"v"}`); code != http.StatusConflict || out["detail"] != "lab-1" {
+		t.Fatalf("second on a waiting host: %d %v", code, out)
+	}
+	if code, out := bf.add(t, "p-alice", `{"name":"gl-c","template":"gitlab","host":"git.corp.example","value":"v3"}`); code != http.StatusCreated {
+		t.Fatalf("another host: %d %v", code, out)
+	}
+	if code, out := bf.add(t, "p-bob", `{"name":"gl-b","template":"gitlab","host":"gitlab.com","value":"b"}`); code != http.StatusCreated {
+		t.Fatalf("another person: %d %v", code, out)
+	}
+	if len(bf.values.m) != 4 {
+		t.Fatalf("a refused add left a value behind: %v", bf.values.m)
+	}
+	if rec := bf.do(t, bf.admin, http.MethodDelete, "/api/v1/substrate/secrets/gl-a", "p-alice", ""); rec.Code != http.StatusOK {
+		t.Fatalf("rm: %d %s", rec.Code, rec.Body)
+	}
+	if code, out := bf.add(t, "p-alice", `{"name":"gl-k","template":"gitlab","host":"gitlab.com","value":"v2"}`); code != http.StatusCreated {
+		t.Fatalf("after rm: %d %v", code, out)
+	}
+}
+
 // TestGAP1181BindingAskNamesThePerson: the administrator's ask for a
 // binding outside the templates names the person by principal (not the
 // bare subject id) and says it is their own secret.

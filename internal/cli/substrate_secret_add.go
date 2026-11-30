@@ -148,6 +148,10 @@ the cluster adds the user name. generic-basic needs --user.
 			defer stop()
 			res, err := s.Client.AddSecret(ctx, api.AddSecretRequest{Name: name, Template: template, Host: host,
 				Value: value, Expires: exp, AllowEcho: allowEcho, User: usr})
+			if e, ok := api.AsError(err); ok && e.Reason == "secret_host_taken" && substrateBindingNameRE.MatchString(e.Detail) {
+				// Name the secret that already covers the host (GAP-1178).
+				return cliusage.WithExitCode(errors.New(substrateReasonText(e.Reason, e.Detail, "")), substrateAPIExit(e))
+			}
 			if err != nil {
 				return substrateFail(err)
 			}

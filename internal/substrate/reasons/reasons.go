@@ -79,6 +79,7 @@ var Table = []Reason{
 	{"secret_template_unknown", 400, API, "No approved template by that name is open to your profile.", "See the templates you can use with: defenseclaw substrate secrets templates", Person},
 	{"secret_binding_limit", 409, API, "You have the most bindings allowed.", "Remove one with: defenseclaw substrate secrets rm NAME", Person},
 	{"secret_name_taken", 409, API, "You or your administrator already have a secret by that name.", "Pick another name.", Person},
+	{"secret_host_taken", 409, API, "You already have a secret of your own on that host with the same header, and the cluster adds only one secret there.", "To change the value, replace it with: defenseclaw substrate secrets set NAME, or remove it first with: defenseclaw substrate secrets rm NAME", Person},
 	{"signin_ended", 401, API, "This sign-in was ended on the cluster: you signed out, or an administrator ended it.", "Sign in again: defenseclaw substrate login", Person},
 	{"revocation_unavailable", 503, API, "The cluster can't check ended sign-ins right now.", "Try again in a minute; if it stays, run defenseclaw substrate doctor.", Person},
 	{"signin_no_issue_time", 400, API, "This sign-in has no issue time the cluster can use (a static Kubernetes token, a legacy Secret-based ServiceAccount token, or a token whose issue time is ahead of the cluster's clock), so the cluster can't tell your later sign-ins from it.", "To stop the token everywhere, remove it at the cluster; to end only this sign-in, run defenseclaw substrate logout.", Person},

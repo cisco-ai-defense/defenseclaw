@@ -47,7 +47,37 @@ const (
 var (
 	errSubstrateBindingTaken = errors.New("name taken")
 	errSubstrateBindingLimit = errors.New("binding limit")
+	errSubstrateBindingHost  = errors.New("host taken")
 )
+
+// substrateOwnBindingOn returns the name of the caller's own binding that
+// already puts t's header on host (waiting or active, not expired). The
+// cluster adds one secret per header and host, so a second one would be
+// stored and never used while the first kept being sent (GAP-1178).
+func substrateOwnBindingOn(mine []secretbind.Binding, catalog []secretbind.Template, t secretbind.Template, host string, now time.Time) (string, bool) {
+	for _, x := range mine {
+		if x.State == secretbind.Denied || (!x.Expires.IsZero() && !x.Expires.After(now)) {
+			continue
+		}
+		xt, ok := secretbind.Find(catalog, x.Template)
+		if !ok || !strings.EqualFold(xt.Header, t.Header) {
+			continue
+		}
+		for _, h := range x.Hosts {
+			if strings.EqualFold(h, host) {
+				return x.Name, true
+			}
+		}
+	}
+	return "", false
+}
+
+// writeSubstrateHostTaken answers secret_host_taken with the name of the
+// caller's binding that already covers the host, so the launcher can say
+// which secret to replace.
+func writeSubstrateHostTaken(w http.ResponseWriter, name string) {
+	writeSubstrateJSON(w, http.StatusConflict, map[string]any{"error": http.StatusText(http.StatusConflict), "reason": "secret_host_taken", "detail": name})
+}
 
 // substrateAskPerson names the person in an administrator's ask: the
 // principal (email or user name) when the sign-in carries one, else
@@ -254,6 +284,11 @@ func (a *APIServer) substrateAddSecret(st *substrateState) http.HandlerFunc {
 			writeSubstrateJSONError(w, http.StatusConflict, "secret_binding_limit")
 			return
 		}
+		catalog := secretbind.Catalog(tmpls)
+		if other, ok := substrateOwnBindingOn(mine, catalog, t, host, now); ok {
+			writeSubstrateHostTaken(w, other)
+			return
+		}
 		b := secretbind.Binding{ID: secretbind.NewID(), Name: in.Name, Owner: owner, Template: t.Name, Hosts: []string{host},
 			State: secretbind.Active, Expires: in.Expires.UTC(), AllowEcho: in.AllowEcho && ss.AllowEchoBindings,
 			BasicUser: in.User, Created: now}
@@ -313,8 +348,9 @@ func (a *APIServer) substrateAddSecret(st *substrateState) http.HandlerFunc {
 			return
 		}
 		limit := ss.EffectiveMaxPerPerson()
+		hostTakenBy := ""
 		err = st.cfg.Bindings.Update(r.Context(), func(d *secretbind.Doc) error {
-			n := 0
+			var own []secretbind.Binding
 			for _, x := range d.Bindings {
 				if x.Owner != owner {
 					continue
@@ -322,10 +358,14 @@ func (a *APIServer) substrateAddSecret(st *substrateState) http.HandlerFunc {
 				if x.Name == b.Name {
 					return errSubstrateBindingTaken
 				}
-				n++
+				own = append(own, x)
 			}
-			if n >= limit {
+			if len(own) >= limit {
 				return errSubstrateBindingLimit
+			}
+			if other, ok := substrateOwnBindingOn(own, catalog, t, host, now); ok {
+				hostTakenBy = other
+				return errSubstrateBindingHost
 			}
 			d.Bindings = append(d.Bindings, b)
 			return nil
@@ -336,6 +376,10 @@ func (a *APIServer) substrateAddSecret(st *substrateState) http.HandlerFunc {
 			dropAsk()
 			status, code := http.StatusBadGateway, "secret_not_stored"
 			switch {
+			case errors.Is(err, errSubstrateBindingHost):
+				a.recordSubstrateSecretChange(r.Context(), st, b.Name, audit.SubstrateSecretBindingAdded, host, true)
+				writeSubstrateHostTaken(w, hostTakenBy)
+				return
 			case errors.Is(err, errSubstrateBindingTaken):
 				status, code = http.StatusConflict, "secret_name_taken"
 			case errors.Is(err, errSubstrateBindingLimit), errors.Is(err, secretbind.ErrFull):
