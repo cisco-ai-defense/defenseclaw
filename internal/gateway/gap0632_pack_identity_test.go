@@ -16,6 +16,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -105,8 +106,9 @@ func TestGAP0632PinnedPackIdentityKeepsStateProtection(t *testing.T) {
 	// from its own tier field (manifest posture, else tiers.yaml tier),
 	// never from its folder name; a legacy copy that names no tier keeps
 	// strict in a folder named strict and is default elsewhere
-	// (rel-1-0-10:GAP-1562 owner ruling). legacy drops the manifest; bare
-	// also drops tiers.yaml (a copy older than the tier table).
+	// (rel-1-0-10:GAP-1562 owner ruling). legacy drops the manifest and
+	// carries the source tier's column as tiers.yaml; bare has neither (a
+	// copy older than the tier table, as every copy of a bundled pack).
 	rows := []struct {
 		name, source, folder, selected, tier string
 		copy, legacy, bare, disabled         bool
@@ -145,8 +147,18 @@ func TestGAP0632PinnedPackIdentityKeepsStateProtection(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				if row.bare {
-					if err := os.Remove(filepath.Join(dir, "tiers.yaml")); err != nil && !os.IsNotExist(err) {
+				if row.legacy && !row.bare {
+					// The bundled packs carry no tiers.yaml (rel-1-0-10:GAP-2331);
+					// this copy carries its tier's built-in column as one.
+					tier, ok := decide.ParseTier(row.source)
+					if !ok {
+						t.Fatalf("tier %q", row.source)
+					}
+					column, err := decide.MarshalColumn(decide.Builtin().ColumnOf(tier))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(dir, decide.TiersFile), column, 0o600); err != nil {
 						t.Fatal(err)
 					}
 				}

@@ -23,14 +23,15 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 )
 
-// TestGAP0433ShippedPacksCarryTheBuiltinKeys: each shipped pack's
-// SEC-SECRET-ASSIGN carries the built-in key vocabulary exactly (the
-// generated catalog's, from the default pack), so the shipped packs give the
-// verdicts they gave when the words were a Go map.
+// TestGAP0433ShippedPacksCarryTheBuiltinKeys: the built-in key vocabulary
+// is complete, and each bundled pack's SEC-SECRET-ASSIGN has no keys block,
+// so it reads that vocabulary: the verdicts the bundled packs gave when they
+// carried the same lists (until rel-1-0-10:GAP-2331, whose 1.0.10 installer
+// refused the block), and when the words were a Go map.
 func TestGAP0433ShippedPacksCarryTheBuiltinKeys(t *testing.T) {
 	builtin := builtinSecretAssignmentKeys()
-	if len(builtin.words) == 0 || len(builtin.prefixes) == 0 || len(builtin.suffixes) == 0 {
-		t.Fatalf("built-in key vocabulary is incomplete: %d words, %d prefixes, %d suffixes",
+	if len(builtin.words) != 11 || len(builtin.prefixes) != 31 || len(builtin.suffixes) != 62 {
+		t.Fatalf("built-in key vocabulary: %d words, %d prefixes, %d suffixes, want 11, 31, 62",
 			len(builtin.words), len(builtin.prefixes), len(builtin.suffixes))
 	}
 	for _, tier := range []string{"default", "strict", "permissive"} {
@@ -38,30 +39,19 @@ func TestGAP0433ShippedPacksCarryTheBuiltinKeys(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var keys *guardrail.RuleKeysYAML
+		found := false
 		for _, file := range rp.RuleFiles {
 			for index := range file.Rules {
 				if file.Rules[index].ID == secretAssignmentRuleID {
-					keys = file.Rules[index].Keys
+					found = true
+					if file.Rules[index].Keys != nil {
+						t.Fatalf("%s: SEC-SECRET-ASSIGN carries a keys block", tier)
+					}
 				}
 			}
 		}
-		if keys == nil {
-			t.Fatalf("%s: SEC-SECRET-ASSIGN has no keys block", tier)
-		}
-		got := compileSecretAssignmentKeys(keys)
-		for _, set := range []struct {
-			name      string
-			got, want map[string]bool
-		}{{"words", got.words, builtin.words}, {"prefixes", got.prefixes, builtin.prefixes}, {"suffixes", got.suffixes, builtin.suffixes}} {
-			if len(set.got) != len(set.want) {
-				t.Fatalf("%s: %s has %d entries, built-in %d", tier, set.name, len(set.got), len(set.want))
-			}
-			for word := range set.want {
-				if !set.got[word] {
-					t.Fatalf("%s: %s lacks %q", tier, set.name, word)
-				}
-			}
+		if !found {
+			t.Fatalf("%s: no SEC-SECRET-ASSIGN", tier)
 		}
 	}
 }

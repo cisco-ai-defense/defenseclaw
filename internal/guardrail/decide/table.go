@@ -254,8 +254,9 @@ var alertMedium = Cell{Levels: true, Severity: SevMedium, Ceiling: CeilingAlert}
 func uniform(c Cell) [tierCount]Cell { return [tierCount]Cell{c, c, c} }
 
 // Builtin is the 1.0.10 tier table, row for row what the gateway's special
-// cases did before DET111 (characterized at a64bfdb931). Each built-in
-// pack's tiers.yaml is its column of this table (TestShippedTiersMatchBuiltin).
+// cases did before DET111 (characterized at a64bfdb931). The bundled packs
+// carry no tiers.yaml and use their tier's column of this table
+// (TestBuiltinColumnsParseAndBundledPacksCarryNone, rel-1-0-10:GAP-2331).
 func Builtin() *Table { return &builtin }
 
 // knownProtectedWriteRules are the rules RuleFor names for a Known write:

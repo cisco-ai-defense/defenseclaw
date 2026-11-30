@@ -17,41 +17,36 @@
 package decide
 
 import (
-	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
-// TestShippedTiersMatchBuiltin: each built-in pack's tiers.yaml is its tier's
-// column of Builtin(), byte for byte, and passes ParseColumn. With
-// DET111_WRITE_TIERS=1 the files are written from Builtin() instead.
-func TestShippedTiersMatchBuiltin(t *testing.T) {
+// TestBuiltinColumnsParseAndBundledPacksCarryNone: each tier's column of
+// Builtin() marshals to a tiers.yaml that ParseColumn reads back as that
+// tier, so a custom pack's column written from it loads. The bundled packs
+// carry no tiers.yaml and use the built-in column of their tier: the 1.0.10
+// loader refuses the file, and the 1.0.10 installer run over this release
+// checks the seeded packs with it (rel-1-0-10:GAP-2331). Until then they
+// carried this same column, byte for byte.
+func TestBuiltinColumnsParseAndBundledPacksCarryNone(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "policies", "guardrail")
 	for _, tier := range []Tier{TierDefault, TierPermissive, TierStrict} {
-		want, err := MarshalColumn(Builtin().ColumnOf(tier))
+		data, err := MarshalColumn(Builtin().ColumnOf(tier))
 		if err != nil {
 			t.Fatal(err)
 		}
-		path := filepath.Join(root, tier.String(), "tiers.yaml")
-		if os.Getenv("DET111_WRITE_TIERS") == "1" {
-			if err := os.WriteFile(path, want, 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
-		got, err := os.ReadFile(path)
+		col, err := ParseColumn(data)
 		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(got, want) {
-			t.Fatalf("%s is not the %s column of decide.Builtin(); regenerate with DET111_WRITE_TIERS=1\n--- want\n%s", path, tier, want)
-		}
-		col, err := ParseColumn(got)
-		if err != nil {
-			t.Fatalf("%s: %v", path, err)
+			t.Fatalf("%s column: %v", tier, err)
 		}
 		if col.Tier != tier {
-			t.Fatalf("%s names tier %v", path, col.Tier)
+			t.Fatalf("%s column names tier %v", tier, col.Tier)
+		}
+		if _, err := os.Stat(filepath.Join(root, tier.String(), TiersFile)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("the bundled %s pack carries %s (stat: %v): the 1.0.10 installer refuses it", tier, TiersFile, err)
 		}
 	}
 }
