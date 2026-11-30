@@ -14,9 +14,6 @@ import "strings"
 // before: the consumer then reads an unknown script. echo -e is not read
 // here: dash, macOS /bin/sh and /bin/echo print -e as text.
 
-// maxPrintOutput bounds the text a format reuse may produce.
-const maxPrintOutput = maxGrammarSource
-
 // printEscape reads the backslash escape at s[i] (s[i] == '\\') of a printf
 // format: \\ \a \b \f \n \r \t \v and \NNN (one to three octal digits). It
 // returns the byte, the length of the escape and false for any other escape,
@@ -103,7 +100,7 @@ func printfOutput(args []string) (string, bool) {
 			default:
 				out.WriteByte(c)
 			}
-			if out.Len() > maxPrintOutput {
+			if out.Len() > maxGrammarSource { // the text a format reuse may produce
 				return "", false
 			}
 		}

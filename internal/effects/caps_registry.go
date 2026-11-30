@@ -10,6 +10,7 @@ import "github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
 // max* cap this package compares a count against is added here.
 var (
 	_ = bounded.Register("effects.maxBraceWords", bounded.Items, int(maxBraceWords))
+	_ = bounded.Register("effects.maxCanonicalCode", bounded.Bytes, int(maxCanonicalCode))
 	_ = bounded.Register("effects.maxCodeLiterals", bounded.Items, int(maxCodeLiterals))
 	_ = bounded.Register("effects.maxCWDBytes", bounded.Bytes, int(maxCWDBytes))
 	_ = bounded.Register("effects.maxCWDCandidates", bounded.Items, int(maxCWDCandidates))
