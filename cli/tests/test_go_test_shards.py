@@ -488,6 +488,48 @@ def test_windows_operator_collector_matrix_fits_one_shard_timeout() -> None:
         assert 0 < float(tests[part]) <= 330, (part, tests.get(part))
 
 
+# Hosted Windows Native CI 46324012674 (rel d5fc0f30c1), gateway shards: the
+# times of tests go-windows.json did not record (each weighed the 0.153 s
+# "*"), and of the shard's longest test, cut off at the 840 s go.exe kill
+# after at least 310 s (312 to 318 s on the native Windows hosts). The three
+# TestRunGuardrail* tests stopped skipping on Windows in push 55
+# (rel-1-0-10:GAP-1527).
+GAP2330_HOSTED_SECONDS = {
+    "TestRunGuardrailMultiAgentSettingsRefusalKeepsOtherConnectors": 72.0,
+    "TestRunGuardrailMultiDisablingARefusedConnectorKeepsOtherConnectors": 42.5,
+    "TestRunGuardrailRemovingARefusedConnectorStartsTheRemainingOne": 33.3,
+    "TestGAP2321WrappedHostNamespaceEntryKeepsThePlainFinding": 38.9,
+    "TestGAP2320WrappedHostNamespaceEntryKeepsThePlainFinding": 11.3,
+    "TestRunGuardrailMultiRemovedAgentKeepsOtherConnectors": 7.9,
+    "TestTrustedDispatchMemoSameAnswer": 310.0,
+}
+
+
+def test_windows_gateway_shards_count_the_tests_hosted_runs_timed() -> None:
+    # rel-1-0-10:GAP-2330: unrecorded, the three tests (148 s on the hosted
+    # runner) weighed 0.153 s each, and the balancer put all three in gw2
+    # beside TestTrustedDispatchMemoSameAnswer: 389 s planned, about 600 s
+    # run, and go.exe (about 260 s of it the test build) hit its 840 s kill.
+    # Planned on the recorded times, no shard that holds one of them weighs
+    # more than 1.25 times the median shard at the hosted times.
+    import statistics
+
+    root = Path(__file__).resolve().parents[2]
+    workflow = (root / ".github/workflows/windows-native.yml").read_text(encoding="utf-8")
+    shard_count = int(re.search(r"\$nativeTestShardCount = (\d+)", workflow).group(1))
+    tests = json.loads((root / "scripts/test-timings/go-windows.json").read_text(encoding="utf-8"))["tests"][
+        "internal/gateway"
+    ]
+    names = {name for _, file_names in discover_test_files(root / "internal/gateway") for name in file_names}
+    assert set(GAP2330_HOSTED_SECONDS) <= names, sorted(set(GAP2330_HOSTED_SECONDS) - names)
+    shards = partition_test_files(discover_test_files(root / "internal/gateway"), shard_count, tests)
+    weigh = weigher_of(dict(tests, **GAP2330_HOSTED_SECONDS))
+    weights = [sum(weigh(name) for name in shard) for shard in shards]
+    for name in GAP2330_HOSTED_SECONDS:
+        holder = next(i for i, shard in enumerate(shards) if name in shard)
+        assert weights[holder] <= 1.25 * statistics.median(weights), (name, holder, round(weights[holder]))
+
+
 def test_match_keeps_the_tests_a_run_pattern_selects_and_still_covers_them(tmp_path: Path) -> None:
     # The CI connector matrix shards only the connector tests its -run
     # pattern selects; every selected test is in exactly one part.
