@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -25,7 +26,7 @@ import (
 // with a Role that is a pre-rollback hook object of the same chart. The chart
 // check accepted the broken shape because it counted plain objects as ready
 // for pre-rollback; it now treats them as the other release's, and it refuses
-// a hook account whose RoleBindings are all for other events.
+// a hook-scoped account with no RoleBinding for one of its Jobs' events.
 
 func TestGAP1174ReadyForTreatsPlainObjectsAsTheOtherReleaseInARollback(t *testing.T) {
 	plain := k8sObject{Kind: "RoleBinding", Metadata: map[string]any{"name": "defenseclaw-hooks"}}
@@ -48,7 +49,7 @@ func TestGAP1174ReadyForTreatsPlainObjectsAsTheOtherReleaseInARollback(t *testin
 
 // renderChanged renders this chart with one template edit and returns what the
 // hook readiness check reports.
-func renderChanged(t *testing.T, file, old, new string, n int) []string {
+func renderChanged(t *testing.T, file, old, repl string, n int) []string {
 	t.Helper()
 	helm := helmBinary(t)
 	dir := filepath.Join(t.TempDir(), "defenseclaw-substrate")
@@ -68,7 +69,7 @@ func renderChanged(t *testing.T, file, old, new string, n int) []string {
 	for k := 0; k < n; k++ {
 		i += 1 + bytes.Index(raw[i+1:], []byte(old))
 	}
-	raw = append(raw[:i:i], append([]byte(new), raw[i+len(old):]...)...)
+	raw = append(raw[:i:i], append([]byte(repl), raw[i+len(old):]...)...)
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +114,7 @@ func TestGAP1174ChartCheckFindsAPreRollbackAccountWithoutItsBinding(t *testing.T
 	errs := renderChanged(t, "rbac.yaml", ann, `(dict "hooks" "pre-upgrade")`, 3)
 	found := false
 	for _, e := range errs {
-		if strings.Contains(e, "defenseclaw-pre-rollback (pre-rollback): its ServiceAccount defenseclaw-store-check has RoleBindings for other events only") {
+		if strings.Contains(e, "defenseclaw-pre-rollback (pre-rollback): its hook ServiceAccount defenseclaw-store-check has no RoleBinding for pre-rollback") {
 			found = true
 		}
 		if strings.Contains(e, "(pre-upgrade)") {
@@ -122,5 +123,18 @@ func TestGAP1174ChartCheckFindsAPreRollbackAccountWithoutItsBinding(t *testing.T
 	}
 	if !found {
 		t.Errorf("a pre-rollback hook whose account is bound for pre-upgrade only passes the chart check (errors: %q)", errs)
+	}
+}
+
+// The store-check account with no RoleBinding at all (its binding names
+// another account): the hook runs, as itself, with no grant.
+func TestGAP1174ChartCheckFindsAHookAccountWithNoBinding(t *testing.T) {
+	const subj = "  name: defenseclaw-store-check\n  namespace: {{ .Release.Namespace }}"
+	errs := renderChanged(t, "rbac.yaml", subj, "  name: defenseclaw-store-check-gone\n  namespace: {{ .Release.Namespace }}", 1)
+	for _, ev := range []string{"pre-upgrade", "pre-rollback"} {
+		want := "defenseclaw-" + ev + " (" + ev + "): its hook ServiceAccount defenseclaw-store-check has no RoleBinding for " + ev
+		if !slices.ContainsFunc(errs, func(e string) bool { return strings.Contains(e, want) }) {
+			t.Errorf("a %s hook whose account has no RoleBinding passes the chart check (errors: %q)", ev, errs)
+		}
 	}
 }

@@ -193,10 +193,13 @@ func hookJobReadiness(t *testing.T, objs []k8sObject, report func(string)) int {
 					}
 				}
 			}
-			// An account bound for other events only has no grant for this
-			// one (GAP-1174: a store-check binding that lost pre-rollback).
-			if len(grants) > 0 && forEvent == 0 {
-				errorf("hook Job %v (%s): its ServiceAccount %s has RoleBindings for other events only", job.Metadata["name"], ev, sa)
+			// An account that exists only while its hooks run exists for
+			// what they call, so it has a RoleBinding for each of its Jobs'
+			// events (GAP-1174: a store-check binding that lost pre-rollback,
+			// or none at all, is the same 403 live). A plain account (the
+			// bootstrap's, whose grants depend on the values) is not held to it.
+			if hookEvents(saObj) != nil && forEvent == 0 {
+				errorf("hook Job %v (%s): its hook ServiceAccount %s has no RoleBinding for %s", job.Metadata["name"], ev, sa, ev)
 			}
 			for _, o := range mounts {
 				if err := readyFor(t, o, ev, jw); err != nil {
