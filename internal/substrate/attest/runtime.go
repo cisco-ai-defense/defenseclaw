@@ -797,8 +797,9 @@ func runsNothingOfFolder(s MCPServer, project string, files []AttachedFile) bool
 		// An image run with no mount, working folder, env file or entry
 		// point sees nothing of the folder (GAP-0575).
 		return containerRun(s.Args)
-	case runnerName(base):
-		// A runner (installed, or found on PATH): safe only when what it
+	case runnerName(base), resolved != "" && runnerName(strings.TrimSuffix(path.Base(resolved), ".exe")):
+		// A runner (installed, or found on PATH, also one a bare name
+		// resolves to through a link, GAP-0632): safe only when what it
 		// runs is not the folder's: an installed program (an absolute path
 		// outside the folder, also after -jar, GAP-0556), or a module (-m)
 		// the kit looked for and did not find in the folder (GAP-0556). Any

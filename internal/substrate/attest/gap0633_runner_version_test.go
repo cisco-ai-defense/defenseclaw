@@ -33,3 +33,35 @@ func TestGAP0633VersionedRunnerIsARunner(t *testing.T) {
 		}
 	}
 }
+
+// GAP-0632: a bare command that the kit resolved through a link to an
+// installed interpreter is judged by the resolved name too: srv -> python3
+// given a folder script runs the folder's code.
+func TestGAP0632BareNameResolvedToRunnerIsARunner(t *testing.T) {
+	resolve := func(name, target string) AttachedFile {
+		return AttachedFile{Role: RoleCommandPath, Path: name, Content: []byte(target)}
+	}
+	for name, r := range map[string]struct {
+		cmd, target string
+		args        []string
+	}{
+		"srv -> python3, folder script": {"srv", "/usr/bin/python3", []string{"/work/repo/tools/srv.py"}},
+		"srv -> node22, no args":        {"srv", "/usr/local/bin/node22", nil},
+		"srv -> bash -c":                {"srv", "/bin/bash", []string{"-c", "id"}},
+	} {
+		if d := repoServerDecision(t, r.cmd, r.args, nil, resolve(r.cmd, r.target)); !d.Unavailable {
+			t.Errorf("%s: %+v, want unscanned (the fail mode decides)", name, d)
+		}
+	}
+	for name, r := range map[string]struct {
+		cmd, target string
+		args        []string
+	}{
+		"srv -> installed program":           {"srv", "/usr/local/bin/mcp-server-git", []string{"--repository", "/work/repo"}},
+		"srv -> python3 given installed one": {"srv", "/usr/bin/python3", []string{"/usr/local/lib/mcp/srv.py"}},
+	} {
+		if d := repoServerDecision(t, r.cmd, r.args, nil, resolve(r.cmd, r.target)); d.Unavailable {
+			t.Errorf("%s: %+v, want decided by the config rules", name, d)
+		}
+	}
+}
