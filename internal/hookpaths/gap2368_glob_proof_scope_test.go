@@ -13,8 +13,9 @@ import (
 // are excused only under the call's own proof. One memo serves every
 // reading of an evaluation, so an answer given under the proof of one call
 // must not be handed to a later call without it; and a Get-ChildItem name
-// pattern (-Filter, -Include, -Exclude) is a path pattern, so a call that
-// names one proves nothing. The forms are the protected rows of
+// pattern (-Filter, -Include, -Exclude) is a path pattern the row does not
+// model, so a call that names one proves nothing and keeps the reading it
+// had before the row existed. The memo forms are the protected rows of
 // TestGAP2368PowerShellGlobWordsThatAreNoPathsNameNoTarget.
 func TestGAP2368GlobProofStaysWithItsCall(t *testing.T) {
 	home := `C:\Users\u`
@@ -32,10 +33,11 @@ func TestGAP2368GlobProofStaysWithItsCall(t *testing.T) {
 	}
 	for _, row := range []struct{ command, decision string }{
 		{`Get-ChildItem | Format-List *`, ""},
-		{`Get-ChildItem -Force | Format-List *`, ""},
-		{`Get-ChildItem -Filter *`, "protected-target"},
-		{`Get-ChildItem -Include *`, "protected-target"},
-		{`Get-ChildItem -Exclude x -Filter * | Format-List *`, "protected-target"},
+		{`Get-ChildItem | Format-List * > out.txt`, ""},
+		{`Get-ChildItem -Include * | Format-List * > out.txt`, "protected-target"},
+		{`Get-ChildItem -Filter * | Out-File out.txt`, "protected-target"},
+		{`Get-ChildItem -Filter * | Copy-Item -Destination b`, "protected-target"},
+		{`Get-ChildItem -Recurse -Filter * | Format-List * > out.txt`, "protected-target"},
 	} {
 		if got := decide(NewTargetMemo(), row.command); got != row.decision {
 			t.Errorf("%s: decision %q, want %q", row.command, got, row.decision)
