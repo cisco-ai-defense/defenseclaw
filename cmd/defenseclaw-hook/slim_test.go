@@ -327,6 +327,11 @@ func TestEveryIDEInventoryProgramLinksTheSQLiteDriver(t *testing.T) {
 // latency gate, and the diet of what DET111 added is rel-1-0-10:GAP-2169.
 // Owner OK 2026-11-28 (GAP-2169): 44 MiB stays the Windows hook budget for
 // 1.0.11 with no trim; the release-flag Windows hook measures 45,905,408 bytes.
+//
+// AIFW-38915 (#1485) raised main's budget to 52 MiB because main's hook still
+// embedded the telemetry tables it grew. The 1.0.11 hook does not link them
+// (GAP-1829): with #1485 merged it measures 42,870,784 bytes on Windows,
+// 38,359,202 on Linux and 35,959,906 on darwin/arm64, so 44 MiB stays.
 const slimHookMaxBytes = 44 << 20
 
 func TestSlimHookSizeBudget(t *testing.T) {
