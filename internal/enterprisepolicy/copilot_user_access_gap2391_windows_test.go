@@ -29,43 +29,31 @@ func gap2391Ensure(t *testing.T, home string, dryRun bool) CopilotVSCodeUserResu
 }
 
 // gap2391Deny adds an explicit deny-read entry for Guests (an account this
-// test does not run as), as icacls /deny <user>:(R) adds one for the user.
+// test does not run as), as icacls /deny <user>:(R) adds one for the user;
+// gap2391CountGuests makes the check read Guests as the file's account.
 func gap2391Deny(t *testing.T, path string) {
 	t.Helper()
-	gap2391DenyWith(t, path, windows.NO_INHERITANCE)
+	gap2391DenyFor(t, path, gap2391Guests(t), windows.NO_INHERITANCE)
 }
 
-func gap2391DenyWith(t *testing.T, path string, inheritance uint32) {
+func gap2391Guests(t *testing.T) *windows.SID {
 	t.Helper()
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
-	if err != nil {
-		t.Fatal(err)
-	}
-	old, _, err := sd.DACL()
-	if err != nil {
-		t.Fatal(err)
-	}
 	guests, err := windows.CreateWellKnownSid(windows.WinBuiltinGuestsSid)
 	if err != nil {
 		t.Fatal(err)
 	}
-	acl, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{{
-		AccessPermissions: windows.GENERIC_READ,
-		AccessMode:        windows.DENY_ACCESS,
-		Inheritance:       inheritance,
-		Trustee: windows.TRUSTEE{
-			TrusteeForm:  windows.TRUSTEE_IS_SID,
-			TrusteeType:  windows.TRUSTEE_IS_WELL_KNOWN_GROUP,
-			TrusteeValue: windows.TrusteeValueFromSID(guests),
-		},
-	}}, old)
-	if err != nil {
-		t.Fatal(err)
+	return guests
+}
+
+// gap2391CountGuests makes a deny for Guests count as one for the file's
+// account (the user's own deny in production), for the rest of the test.
+func gap2391CountGuests(t *testing.T) {
+	t.Helper()
+	previous := userFileDenyApplies
+	userFileDenyApplies = func(owner, sid *windows.SID) bool {
+		return sid.IsWellKnown(windows.WinBuiltinGuestsSid) || previous(owner, sid)
 	}
-	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
-		windows.DACL_SECURITY_INFORMATION|windows.UNPROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(func() { userFileDenyApplies = previous })
 }
 
 // gap2391Protect turns inheritance off and keeps only explicit entries for
@@ -97,6 +85,7 @@ func gap2391Protect(t *testing.T, path string) {
 // file was in place. Both are drift: status reports the file and the
 // guardian writes it again with the folder's entries.
 func TestGAP2391CopilotLocalHookFileAccessChangeIsDriftAndHealed(t *testing.T) {
+	gap2391CountGuests(t)
 	for name, change := range map[string]func(*testing.T, string){"deny": gap2391Deny, "protected": gap2391Protect} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
@@ -169,10 +158,8 @@ func gap2391DenyFor(t *testing.T, path string, sid *windows.SID, inheritance uin
 // file: verify and the guardian name it, and no pass writes the file again
 // (no rewrite loop).
 func TestGAP2391InheritedDenyIsReportedNotRewritten(t *testing.T) {
-	guests, err := windows.CreateWellKnownSid(windows.WinBuiltinGuestsSid)
-	if err != nil {
-		t.Fatal(err)
-	}
+	gap2391CountGuests(t)
+	guests := gap2391Guests(t)
 	type denied struct {
 		sid         *windows.SID
 		inheritance uint32
@@ -213,5 +200,26 @@ func TestGAP2391InheritedDenyIsReportedNotRewritten(t *testing.T) {
 				t.Fatal("status says the file is in place under an inherited deny-read")
 			}
 		})
+	}
+}
+
+// A deny for another account, on the file or passed down by the folder,
+// leaves the account's read alone: it is no drift, and the account's row
+// (and so Setup) does not fail for it.
+func TestGAP2391DenyForAnotherAccountIsNoDrift(t *testing.T) {
+	home := t.TempDir()
+	if result := gap2391Ensure(t, home, false); !result.HookFileOK {
+		t.Fatalf("placement: %+v", result)
+	}
+	path := CopilotVSCodeLocalHookFilePath(home)
+	gap2391DenyFor(t, path, gap2391Guests(t), windows.NO_INHERITANCE)
+	gap2391DenyFor(t, filepath.Dir(path), gap2391Guests(t), windows.OBJECT_INHERIT_ACE)
+	for _, dryRun := range []bool{true, false} {
+		if result := gap2391Ensure(t, home, dryRun); len(result.Changed) != 0 || (!dryRun && !result.HookFileOK) {
+			t.Fatalf("dry run %t: %+v, want the file in place", dryRun, result)
+		}
+	}
+	if file, _ := CopilotVSCodeUserState(home, "windows", gap2391HookBinary); !file {
+		t.Fatal("status says a deny for another account takes the file away")
 	}
 }

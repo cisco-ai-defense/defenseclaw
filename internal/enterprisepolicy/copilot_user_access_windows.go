@@ -6,6 +6,8 @@
 package enterprisepolicy
 
 import (
+	"unsafe"
+
 	"golang.org/x/sys/windows"
 )
 
@@ -27,6 +29,26 @@ const userFileReadRights = 0x1 | windows.GENERIC_READ | windows.GENERIC_ALL // F
 // deny the folder passes down comes back on the new file, so that drift is
 // reported and not rewritten (no rewrite loop). An access list that cannot
 // be read is no drift here: the content read reports it.
+// userFileDenyApplies reports a deny entry that can take read away from the
+// account the file belongs to: its owner (the guardian writes the file as
+// the user), or a group every account is in. A deny for another account
+// (icacls /deny Guests:(OI)(R) on the folder) leaves the account's read
+// alone: it is no drift, so it cannot fail the account's row or Setup.
+// Tests replace it.
+var userFileDenyApplies = func(owner, sid *windows.SID) bool {
+	if owner != nil && sid.Equals(owner) {
+		return true
+	}
+	for _, group := range []windows.WELL_KNOWN_SID_TYPE{
+		windows.WinWorldSid, windows.WinAuthenticatedUserSid, windows.WinBuiltinUsersSid, windows.WinInteractiveSid,
+	} {
+		if sid.IsWellKnown(group) {
+			return true
+		}
+	}
+	return false
+}
+
 func userFileAccessDrift(path string) (drift, rewriteHeals bool) {
 	// READ_CONTROL, without following a link. Verify reads as SYSTEM; the
 	// account a deny-read names cannot open the file at all (CreateFile
@@ -42,7 +64,7 @@ func userFileAccessDrift(path string) (drift, rewriteHeals bool) {
 		return false, false
 	}
 	defer windows.CloseHandle(handle)
-	sd, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	sd, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return false, false
 	}
@@ -50,6 +72,7 @@ func userFileAccessDrift(path string) (drift, rewriteHeals bool) {
 	if err != nil {
 		return false, false
 	}
+	owner, _, _ := sd.Owner()
 	explicit := control&windows.SE_DACL_PROTECTED != 0
 	inherited := false
 	if dacl, _, err := sd.DACL(); err == nil && dacl != nil {
@@ -62,7 +85,11 @@ func userFileAccessDrift(path string) (drift, rewriteHeals bool) {
 				continue
 			}
 			switch ace.Header.AceType {
-			case windows.ACCESS_DENIED_ACE_TYPE, 0x6, accessDeniedCallbackACEType, 0xC: // denied, denied object, denied callback (object)
+			case windows.ACCESS_DENIED_ACE_TYPE, accessDeniedCallbackACEType:
+				if !userFileDenyApplies(owner, (*windows.SID)(unsafe.Pointer(&ace.SidStart))) {
+					continue
+				}
+			case 0x6, 0xC: // denied object, denied callback object: the SID is at another offset
 			default:
 				continue
 			}
