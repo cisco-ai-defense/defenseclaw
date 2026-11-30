@@ -48,6 +48,34 @@ var (
 	errSubstrateBindingLimit = errors.New("binding limit")
 )
 
+// substrateSecretValueOK reports whether v can be stored as a secret
+// value: not empty, at most substrateSecretMaxSize bytes, UTF-8, and one
+// header line. Every value goes into a request header, so a CR or LF
+// (or another control character but a tab) is refused, the rule of
+// net/http for a header field value (GAP-1187).
+func substrateSecretValueOK(v string) bool {
+	if v == "" || len(v) > substrateSecretMaxSize || !utf8.ValidString(v) {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if c := v[i]; (c < 0x20 && c != '\t') || c == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// substrateStoredValueReason is the answer when a template cannot form
+// the stored value: secret_user_invalid for a basic template with no
+// valid user name, value_required for a value too large in its header
+// form (GAP-1187).
+func substrateStoredValueReason(err error) string {
+	if errors.Is(err, secretbind.ErrBasicUser) {
+		return "secret_user_invalid"
+	}
+	return "value_required"
+}
+
 // substrateBindingsOn reports whether people may add bindings: the mode is
 // bindings and the gateway has a store. values_only keeps set on listed
 // secrets; off reads no store at all.
@@ -167,7 +195,7 @@ func (a *APIServer) substrateAddSecret(st *substrateState) http.HandlerFunc {
 			writeSubstrateJSONError(w, http.StatusBadRequest, "value_required")
 			return
 		}
-		if in.Value == "" || len(in.Value) > substrateSecretMaxSize || !utf8.ValidString(in.Value) {
+		if !substrateSecretValueOK(in.Value) {
 			writeSubstrateJSONError(w, http.StatusBadRequest, "value_required")
 			return
 		}
@@ -177,7 +205,7 @@ func (a *APIServer) substrateAddSecret(st *substrateState) http.HandlerFunc {
 			return
 		}
 		if in.User != "" && t.Form != secretbind.FormBasic {
-			writeSubstrateJSONError(w, http.StatusBadRequest, "secret_invalid")
+			writeSubstrateJSONError(w, http.StatusBadRequest, "secret_user_invalid")
 			return
 		}
 		host := strings.ToLower(strings.TrimSpace(in.Host))
@@ -224,7 +252,11 @@ func (a *APIServer) substrateAddSecret(st *substrateState) http.HandlerFunc {
 			b.State, reason = secretbind.Waiting, "secret_binding_outside_templates"
 		}
 		stored, err := t.StoredValue(b, in.Value)
-		if err != nil || b.Check() != nil {
+		if err != nil {
+			writeSubstrateJSONError(w, http.StatusBadRequest, substrateStoredValueReason(err))
+			return
+		}
+		if b.Check() != nil {
 			writeSubstrateJSONError(w, http.StatusBadRequest, "secret_invalid")
 			return
 		}
@@ -353,7 +385,7 @@ func (a *APIServer) substrateStoredValue(st *substrateState, c substrateCaller, 
 		}
 		v, err := t.StoredValue(b, value)
 		if err != nil {
-			return "", "secret_invalid"
+			return "", substrateStoredValueReason(err)
 		}
 		return v, ""
 	}

@@ -129,8 +129,8 @@ the cluster adds the user name. generic-basic needs --user.
 			if !substrateBindingNameRE.MatchString(name) {
 				return cliusage.UsageError(cmd, fmt.Errorf("%q is not a secret name: use lowercase letters, digits and -, up to 63", name))
 			}
-			if usr != "" && strings.ContainsAny(usr, ": \t") {
-				return cliusage.UsageError(cmd, errors.New("--user cannot contain a colon or a space"))
+			if usr != "" && strings.ContainsFunc(usr, func(r rune) bool { return r == ':' || r <= ' ' || r == 0x7f }) {
+				return cliusage.UsageError(cmd, errors.New("--user cannot contain a colon or a space, or a control character"))
 			}
 			exp, err := substrateParseExpiry(expires, time.Now())
 			if err != nil {
