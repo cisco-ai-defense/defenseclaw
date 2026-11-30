@@ -6,12 +6,21 @@
   },
   "commands": [
     {
-      "command": "defenseclaw --help, --version, -v, version, help",
+      "command": "defenseclaw --help, --version, help",
       "managed_linux": "Offered",
       "managed_macos": "Offered",
       "managed_windows": "Offered",
       "per_user": "Linux, macOS, Windows",
       "note": "The launcher shows its own help; `help` explains the sandbox and status commands."
+    },
+    {
+      "command": "defenseclaw -v, version",
+      "managed_linux": "Offered",
+      "managed_macos": "Offered",
+      "managed_windows": "Offered",
+      "per_user": "Linux, macOS, Windows",
+      "per_user_path": "version",
+      "note": "Print the version, as `--version` does."
     },
     {
       "command": "defenseclaw status",

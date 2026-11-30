@@ -88,21 +88,27 @@ const perUserEverywhere = "Linux, macOS, Windows"
 // managedCommands is ordered as the documentation table is.
 var managedCommands = []managedCommand{
 	{
-		Command: "defenseclaw --help, --version, -v, version, help",
+		Command: "defenseclaw --help, --version, help",
 		Launcher: []launcherPattern{
 			{words: nil, exact: true},
 			{words: []string{"-h"}}, {words: []string{"--help"}}, {words: []string{"--version"}},
-			{words: []string{"-v"}, exact: true}, {words: []string{"version"}, exact: true},
 			{words: []string{"help"}, exact: true},
 			{words: []string{"help", "sandbox"}}, {words: []string{"help", "status"}},
 			{words: []string{"help", "-h"}}, {words: []string{"help", "--help"}},
 		},
 		Windows: managedOffered,
-		// version is a command of the binary itself, so it runs everywhere
-		// (GAP-2379, GAP-2405); help is every cobra root's.
-		Probes:  [][]string{{"version"}},
 		PerUser: perUserEverywhere,
 		Note:    "The launcher shows its own help; `help` explains the sandbox and status commands.",
+	},
+	{
+		// version is a command of the binary itself, so it runs everywhere
+		// (GAP-2379, GAP-2405).
+		Command:  "defenseclaw -v, version",
+		Launcher: []launcherPattern{{words: []string{"-v"}, exact: true}, {words: []string{"version"}, exact: true}},
+		Windows:  managedOffered,
+		Probes:   [][]string{{"version"}},
+		PerUser:  perUserEverywhere, PerUserPath: []string{"version"},
+		Note: "Print the version, as `--version` does.",
 	},
 	{
 		Command:  "defenseclaw status",
