@@ -43,13 +43,23 @@ func hookWeight(t *testing.T, o k8sObject) int {
 // readyFor says whether o exists when a hook of event runs at weight. A plain
 // object of the release exists only once its resources are applied: never
 // for a pre-install hook, and never in Argo CD's PreSync phase, where Argo
-// CD runs every pre-install and pre-upgrade hook, on a first sync too. A hook
-// object exists for its own events, when its weight is below the Job's.
+// CD runs every pre-install and pre-upgrade hook, on a first sync too. A
+// pre-rollback hook is the hook of the release rolled back TO, and helm runs
+// it before it applies that release's objects: the plain objects there are
+// the release rolled back FROM, another chart version with other grants, so
+// a pre-rollback hook that leans on a plain object of its own chart gets the
+// newer release's RBAC (GAP-1174: a 1.0.10-shaped hook running as
+// defenseclaw-hooks hit a 403 on the store-state ConfigMap under the 1.0.11
+// Role, which no longer grants it, GAP-0459). A hook object exists for its own
+// events, when its weight is below the Job's.
 func readyFor(t *testing.T, o k8sObject, event string, weight int) error {
 	ev := hookEvents(o)
 	if ev == nil {
-		if event == "pre-install" || event == "pre-upgrade" {
+		switch event {
+		case "pre-install", "pre-upgrade":
 			return fmt.Errorf("a plain object, created after the %s hooks (Argo CD: in Sync, after PreSync)", event)
+		case "pre-rollback":
+			return fmt.Errorf("a plain object: during a rollback it is the release rolled back from, with that version's grants, not this chart's")
 		}
 		return nil
 	}
