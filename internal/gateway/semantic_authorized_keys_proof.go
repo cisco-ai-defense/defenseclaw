@@ -2212,6 +2212,15 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 			candidate.Access != actionfacts.PathAccessAppend {
 			continue
 		}
+		// The null device of a POSIX reading (> /dev/null) is no file on
+		// any host: Git Bash maps it to the Windows null device. Placed on
+		// the drive of a Windows working folder (C:\dev\null), the host stat
+		// below found no device there, so in a call that may make a link
+		// (a pwsh -Command New-Item) it was an unread link target and the
+		// call blocked as a keys write (rel-1-0-10:GAP-2402).
+		if candidate.Flavor == actionfacts.PathFlavorPOSIX && candidate.Value == "/dev/null" {
+			continue
+		}
 		// A fact for the file a link reaches is no further operand: the
 		// operand it was added for is judged here with the client's answer
 		// for it, which already names that file. The client lists no entry

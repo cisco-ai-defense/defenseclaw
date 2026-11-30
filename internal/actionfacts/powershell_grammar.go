@@ -8,25 +8,52 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 )
 
-// PowerShellGrammarOnly reports a command that only the PowerShell grammar
-// reads: the POSIX shell grammar refuses it, and PowerShell's own parser
-// (internal/pwshparse, the port of the Microsoft parser) reads it with no
-// error. Such a call is PowerShell code whatever our PowerShell model makes of
-// its cmdlets: a POSIX shell cannot run it at all. The Windows dialect choice
-// asked only our model, which leaves a download-and-run it does not model
-// (a member call, a type literal, a second line) partial, so the call was
-// placed in no dialect, read as POSIX text with a syntax error, and its
-// PowerShell rules did not fire on the hooks whose shell tool does not name its
-// shell (rel-1-0-10:GAP-2411, GAP-2422).
+// PowerShellGrammarOnly reports a command that is PowerShell code by its
+// grammar, whatever our PowerShell model reads of its cmdlets. PowerShell's
+// own parser (internal/pwshparse, the port of the Microsoft parser) reads it
+// with no error, and either
+//   - the POSIX shell grammar refuses it, so a POSIX shell cannot run it at
+//     all (a member call, a type literal, a parenthesised cradle), or
+//   - a top-level statement is a PowerShell variable assignment ($x = 1,
+//     $r = Get-Process), a statement a POSIX shell reads only as running a
+//     program named by an expansion.
+//
+// The Windows dialect choice asked only our model, which leaves such a call
+// partial, so it was placed in no dialect and read as POSIX text: a
+// download-and-run that does not parse as POSIX got no PowerShell rule on the
+// hooks whose shell tool does not name its shell (rel-1-0-10:GAP-2411,
+// GAP-2422), and an ordinary assignment read as a computed program made a later
+// discard redirect an unknown write (GAP-2394).
 //
 // A call past the reading bounds of either grammar is not decided here.
 func PowerShellGrammarOnly(command string) bool {
 	if command == "" || len(command) > maxCommandBytes || shellparse.PastReadingBounds(command) {
 		return false
 	}
-	if _, parsed := shellparse.Parse(command); parsed {
+	result := pwshparse.ParseTreeOrDecline(command)
+	if result == nil || result.Root == nil || result.Unsupported || len(result.Errors) != 0 {
 		return false
 	}
-	result := pwshparse.ParseTreeOrDecline(command)
-	return result != nil && result.Root != nil && !result.Unsupported && len(result.Errors) == 0
+	if _, parsed := shellparse.Parse(command); !parsed {
+		return true
+	}
+	return powerShellTopLevelAssignment(result.Root)
+}
+
+// powerShellTopLevelAssignment reports a statement of the script's own blocks
+// (not one nested in a script block, a subexpression or a string) that
+// assigns a variable.
+func powerShellTopLevelAssignment(root *pwshparse.Node) bool {
+	for _, block := range root.Kids {
+		if block.Type != "NamedBlockAst" {
+			continue
+		}
+		for _, statement := range block.Kids {
+			if statement.Type == "AssignmentStatementAst" && len(statement.Kids) > 0 &&
+				statement.Kids[0].Type == "VariableExpressionAst" {
+				return true
+			}
+		}
+	}
+	return false
 }
