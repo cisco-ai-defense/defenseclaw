@@ -156,7 +156,7 @@ func comsubHeredocClose(command string) (string, bool) {
 }
 
 type posixWalker struct {
-	// loops is the one per-item loop budget of the call, shared with every
+	// loops is the one per-item loop budget of the parse, shared with every
 	// child walker (subshell, function body, substitution).
 	loops     *loopBudget
 	out       *Script
@@ -280,14 +280,19 @@ func (w *posixWalker) stmt(st *syntax.Stmt, cond, pipeIn bool) {
 				// /home/$u/.defenseclaw/config.yaml; done was an unread $u).
 				// A longer list, a glob or a substitution keeps the variable
 				// unknown in the body.
-				if items, split, ok := w.loopItems(wl); ok {
+				if items, split, ok := w.loopItems(wl); ok && (bodyNames(cmd.Do, wl.Name.Value) || loopVarImplicit(wl.Name.Value)) {
 					// The shell expands every item before the first
 					// iteration: each goes to a hidden variable no shell
 					// text can name, and each iteration binds the loop
 					// variable from its own (CHK-FX12-CANON round 5: a body
-					// that changes $X, $PWD or $1 changed later items).
+					// that changes $X, $PWD or $1 changed later items). The
+					// per-item reading is one LoopCopy statement beside the
+					// plain reading below, never instead of it (round 6).
 					w.loops.unrolling++
 					w.loops.unrolled++
+					copies := &Script{Dialect: DialectPOSIX}
+					outer := w.out
+					w.out = copies
 					temps := make([]string, len(items))
 					for i, item := range items {
 						temps[i] = fmt.Sprintf("\x00loop%d_%d", w.loops.unrolled, i)
@@ -301,14 +306,9 @@ func (w *posixWalker) stmt(st *syntax.Stmt, cond, pipeIn bool) {
 							w.stmt(inner, true, false)
 						}
 					}
+					w.out = outer
 					w.loops.unrolling--
-					unbind := []Assign{{Name: wl.Name.Value, Unbind: true}}
-					for _, temp := range temps {
-						unbind = append(unbind, Assign{Name: temp, Unbind: true})
-					}
-					w.add(&Stmt{Cmds: []*Cmd{{Assigns: unbind}}})
-					w.compoundRedirs(st, cond)
-					break
+					w.add(&Stmt{Cmds: []*Cmd{{Sub: copies, Cond: true, Span: span(st)}}, Cond: true, LoopCopy: true, Span: span(st)})
 				}
 				// the loop rebinds its variable: drop its static value.
 				if wl.Name != nil && wl.Name.Value != "" {
@@ -707,18 +707,16 @@ func (w *posixWalker) redirs(st *syntax.Stmt, c *Cmd) {
 	}
 }
 
-// word builds the neutral Word. A word of only literals and simple $VAR / ${VAR}
-// expansions gets Segs for the walker to resolve; anything with a command
-// substitution, arithmetic, process substitution or a complex parameter op is
-// dynamic (no Segs, a Reason).
 // maxLoopItems is the longest for-loop word list whose body is read once per
-// item (posixWalker.loopItems), and maxUnrolledLoops the most loops a call
-// reads so, across every walker of the call (loopBudget). A loop inside a
+// item (posixWalker.loopItems), and maxUnrolledLoops the most loops a parse
+// reads so, across every walker of the parse (loopBudget). A loop inside a
 // body read per item (also through a subshell, a function body or a
-// substitution), a longer list or a loop past the budget keeps the variable
-// unknown in the body, as before, so the read costs at most maxLoopItems
-// body walks per loop and stays linear in the text (CHK-FX12-CANON rounds
-// 4-5: nested lists multiplied).
+// substitution), a longer list or a loop past the budget has only the plain
+// reading (the variable unknown in the body), so the lowered text stays at
+// most maxLoopItems+1 bodies per loop (CHK-FX12-CANON rounds 4-5: nested
+// lists multiplied). The walk cost of the per-item reading is bounded apart
+// (loopCopyWork, loopCopyEffects; round 6: text a body runs, sh -c or eval,
+// is parsed again per item).
 const (
 	maxLoopItems     = 4
 	maxUnrolledLoops = 16
@@ -757,6 +755,50 @@ func (w *posixWalker) loopItems(wl *syntax.WordIter) ([]Word, []bool, bool) {
 		split = append(split, unquotedExp)
 	}
 	return items, split, true
+}
+
+// bodyNames reports a loop body whose text names the loop variable: a
+// parameter expansion of it, or $NAME / ${NAME in a literal or quoted text
+// the body may run (sh -c, eval). A body that names it nowhere, and that the
+// shell or a program does not read by itself (loopVarImplicit), reads the same
+// for every item, so the plain reading alone is that loop. A function defined
+// outside the loop that names it keeps the plain reading (the variable
+// unknown), as before the per-item reading existed.
+func bodyNames(body []*syntax.Stmt, name string) bool {
+	found := false
+	text := func(v string) bool {
+		return strings.Contains(v, "$"+name) || strings.Contains(v, "${"+name)
+	}
+	for _, st := range body {
+		syntax.Walk(st, func(n syntax.Node) bool {
+			if found {
+				return false
+			}
+			switch x := n.(type) {
+			case *syntax.ParamExp:
+				found = x.Param != nil && x.Param.Value == name
+			case *syntax.Lit:
+				found = text(x.Value)
+			case *syntax.SglQuoted:
+				found = text(x.Value)
+			}
+			return !found
+		})
+		if found {
+			return true
+		}
+	}
+	return false
+}
+
+// loopVarImplicit reports a loop variable the shell or a modeled program
+// reads without the body naming it: HOME through ~ and a bare cd, PWD, OLDPWD
+// and CDPATH through cd, PATH through command lookup, and the other names the
+// shell or a program gives a meaning (shellSpecialVar, envModeled). A body
+// that names such a variable nowhere still reads differently per item
+// (CHK-FX12-CANON round 6: `for HOME in DIR; do echo k >> ~/F; done`).
+func loopVarImplicit(name string) bool {
+	return envModeled[name] || shellSpecialVar(name)
 }
 
 // plainLoopWord reports a word made only of literal text, quotes and simple
@@ -799,6 +841,10 @@ func plainLoopWord(word *syntax.Word) (quoted, unquotedExp, ok bool) {
 	return quoted, unquotedExp, true
 }
 
+// word builds the neutral Word. A word of only literals and simple $VAR / ${VAR}
+// expansions gets Segs for the walker to resolve; anything with a command
+// substitution, arithmetic, process substitution or a complex parameter op is
+// dynamic (no Segs, a Reason).
 func (w *posixWalker) word(word *syntax.Word) Word {
 	if word == nil {
 		return Word{Reason: ReasonDynamicExpansion}

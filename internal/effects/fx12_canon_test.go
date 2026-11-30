@@ -5,6 +5,7 @@ package effects
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -213,14 +214,49 @@ func TestFX12CanonLoopBinding(t *testing.T) {
 	}
 	cdo := o
 	cdo.CWD = "/home/u/.ssh"
+	// Round 6: text a per-item body runs (sh -c) is parsed again per item;
+	// four such levels around a long body, then a write after the loops.
+	shText := strings.Repeat(": ; ", 120) + ":"
+	for i := 0; i < 4; i++ {
+		shText = "for a in 1 2 3 4; do sh -c '" + strings.ReplaceAll(shText, "'", `'\''`) + "'; done"
+	}
+	// Round 6: the per-item reading takes no effect slot from the text after
+	// the loop. Each `: > F` is two effects (the run of : and the write), so
+	// the plain reading (20 writes in the body, 100 after it, then the write)
+	// fits the 256 cap, and the per-item reading (4 x 20 more) would push the
+	// write past it if it took slots. slots5 is the same text with a 5-item
+	// list, read plain only: the calibration twin.
+	slotsText := func(items string) string {
+		var b strings.Builder
+		b.WriteString("for a in " + items + "; do ")
+		for i := 0; i < 20; i++ {
+			fmt.Fprintf(&b, ": > /home/u/proj/$a-%d; ", i)
+		}
+		b.WriteString("done; ")
+		for i := 0; i < 100; i++ {
+			fmt.Fprintf(&b, ": > /home/u/proj/z%d; ", i)
+		}
+		b.WriteString(`printf x > $HOME/.defenseclaw/config.yaml`)
+		return b.String()
+	}
 	runR2(t, []r2case{
+		{"nested shell text per item then a write", o, shText + `; printf x > $HOME/.defenseclaw/config.yaml`, r2Has(KindWrite, state, true), false},
+		{"per-item writes then the effect cap", o, slotsText("1 2 3 4"), r2Has(KindWrite, state, true), false},
+		{"plain-only twin of the effect cap row", o, slotsText("1 2 3 4 5"), r2Has(KindWrite, state, true), false},
+		{"loop HOME read by tilde", o, `for HOME in /home/u/.ssh; do echo k >> ~/authorized_keys; done`, r2Has(KindAppend, "/home/u/.ssh/authorized_keys", true), false},
+		// A cd in a loop body is conditional (the body may run zero times), so
+		// the cwd after it stays unknown, as in every loop: never a wrong Known.
+		{"loop HOME read by a bare cd", o, `for HOME in /home/u/.ssh; do cd; rm -f authorized_keys; done`, r2HasUnknownTarget(KindDelete, ReasonDynamicCWD), false},
 		{"nested through subshells then a write", o, sub + `; printf x > $HOME/.defenseclaw/config.yaml`, r2Has(KindWrite, state, true), false},
 		{"nested through function bodies then a write", o, fn + `; printf x > $HOME/.defenseclaw/config.yaml`, r2Has(KindWrite, state, true), false},
 		{"item PWD before the body cd", cdo, `for d in x "$PWD"; do cd /tmp; rm -rf "$d"; done`, r2Has(KindDelete, "/home/u/.ssh", false), false},
 		{"item X before the body reassigns it", o, `X=/home/u/.ssh; for d in /x "$X"; do X=/tmp; rm -rf "$d"; done`, r2Has(KindDelete, "/home/u/.ssh", false), false},
 		{"loop USER", o, `for u in $USER; do printf x > /home/$u/.defenseclaw/config.yaml; done`, r2Has(KindWrite, state, true), false},
 		{"loop quoted USER", o, `for u in "$USER"; do sed -i d /home/$u/.defenseclaw/config.yaml; done`, r2Has(KindWrite, state, true), false},
-		{"loop literal items", o, `for f in a b; do echo x > /home/u/proj/$f.txt; done`, r2Verdict("K|write:/home/u/proj/a.txt,write:/home/u/proj/b.txt"), false},
+		{"loop literal items", o, `for f in a b; do echo x > /home/u/proj/$f.txt; done`, func(r Result) string {
+			return r2Has(KindWrite, "/home/u/proj/a.txt", true)(r) + r2Has(KindWrite, "/home/u/proj/b.txt", true)(r)
+		}, false},
+		{"body without the variable", o, `for f in a b; do echo x >> /home/u/.bashrc; done`, r2Verdict("K|append:/home/u/.bashrc"), false},
 		{"nested lists then a write", o, nested + `; printf x > $HOME/.defenseclaw/config.yaml`, r2Has(KindWrite, state, true), false},
 		{"item expanded before the body changes it", o, `X=/tmp; for d in /x "$X"; do X=/home/u/.ssh; rm -rf "$d"; done`, r2Has(KindDelete, "/tmp", true), false},
 		{"item is a pattern value", o, `X='/e*'; for d in $X; do rm -rf "$d"; done`, r2HasUnknownTarget(KindDelete, ReasonDynamicExpansion), false},

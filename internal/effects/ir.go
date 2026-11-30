@@ -59,6 +59,12 @@ type Stmt struct {
 	// the state an exec / exit in the body left (GAP-0218 review round 3).
 	ExecMark bool
 	ExecFrom *Stmt
+	// LoopCopy marks the per-item reading of a for loop: one Cmd whose Sub
+	// holds the body once per item with the variable bound. The plain reading
+	// of the loop (the variable unknown, the body once) follows it as usual;
+	// the walker reads the copy beside it, from its own allowance and on a
+	// copy of its state (walker.loopCopies), so the copy can only add effects.
+	LoopCopy bool
 	Span     [2]int
 }
 

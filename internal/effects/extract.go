@@ -5,6 +5,7 @@
 package effects
 
 import (
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -362,6 +363,14 @@ type walker struct {
 	redirOut   []int
 	work       int // remaining work budget; 0 -> stop and emit a limit unknown (R3-1)
 	overBudget bool
+	// inCopy is set on the walker copy that reads a for loop per item
+	// (loopCopies); copyWork and copyEffects are what the per-item readings of
+	// the call may still use and have added, apart from work and the effect
+	// cap, so the plain reading and the text after a loop are read as without
+	// them (CHK-FX12-CANON round 6).
+	inCopy      bool
+	copyWork    int
+	copyEffects int
 	// pathDialect is the dialect of the frontend currently walking the text,
 	// used only to decide how a leading / is placed on Windows (review 6 #1). It
 	// is DialectNone when the top-level dialect was only guessed, so a guessed
@@ -523,6 +532,14 @@ func (s *childSpec) set(name, val string, ok bool) {
 
 const walkWorkBudget = 20000
 
+// loopCopyWork is the walk work the per-item readings of for loops may use in
+// one call, and loopCopyEffects the effects they may add, on top of
+// walkWorkBudget and maxEffects (walker.loopCopies).
+const (
+	loopCopyWork    = 2000
+	loopCopyEffects = 64
+)
+
 func newWalker(res *Result, o Options) *walker {
 	env := map[string]string{}
 	for k, v := range o.Env {
@@ -541,7 +558,7 @@ func newWalker(res *Result, o Options) *walker {
 	return &walker{res: res, o: o, funcs: map[string]bool{}, aliases: map[string]string{},
 		links: map[string]string{}, writeByKey: map[string]int{},
 		env: env, exported: exported, varsOwned: true, spec: &childSpec{},
-		curCWD: o.CWD, curHome: o.Home, work: walkWorkBudget, pathDialect: o.Dialect, curDialect: o.Dialect}
+		curCWD: o.CWD, curHome: o.Home, work: walkWorkBudget, copyWork: loopCopyWork, pathDialect: o.Dialect, curDialect: o.Dialect}
 }
 
 // spend consumes one unit of the per-call work budget. It returns false once
@@ -550,6 +567,15 @@ func newWalker(res *Result, o Options) *walker {
 func (w *walker) spend() bool {
 	if w.overBudget {
 		return false
+	}
+	if w.inCopy {
+		// A per-item loop reading stops at its own allowance, quietly: the
+		// plain reading of the loop is walked beside it.
+		if w.copyWork <= 0 {
+			return false
+		}
+		w.copyWork--
+		return true
 	}
 	w.work--
 	if w.work <= 0 {
@@ -589,6 +615,10 @@ func (w *walker) walkScript(s *Script, depth int) {
 		w.res.addUnknown(u.Reason)
 	}
 	for _, st := range s.Stmts {
+		if st.LoopCopy {
+			w.loopCopies(st, s.Dialect, depth)
+			continue
+		}
 		if st.ExecMark {
 			if w.execMarks == nil {
 				w.execMarks = map[*Stmt][2]bool{}
@@ -635,6 +665,47 @@ func (w *walker) walkScript(s *Script, depth int) {
 			}
 		}
 	}
+}
+
+// loopCopies reads the per-item copy of a for loop (Stmt.LoopCopy) beside
+// its plain reading. It walks on a copy of the walker, so no cwd, variable,
+// function, link, written-file or execution state it sets reaches the plain
+// reading or the text after the loop, and from the call's own allowance
+// (loopCopyWork, loopCopyEffects), so it takes neither work nor effect slots
+// from them: the copy only adds effects, and a call reads at least what it
+// reads without it. A copy inside a copy (a loop in text the body runs, such
+// as sh -c or eval) is not read: its plain reading is (CHK-FX12-CANON round
+// 6: nested text multiplied the walk).
+func (w *walker) loopCopies(st *Stmt, d Dialect, depth int) {
+	if w.inCopy || w.overBudget || w.copyWork <= 0 || len(st.Cmds) != 1 || st.Cmds[0].Sub == nil {
+		return
+	}
+	cw := *w
+	cw.inCopy = true
+	cw.wrapOuts = slices.Clone(w.wrapOuts)
+	cw.funcs, cw.aliases, cw.links = maps.Clone(w.funcs), maps.Clone(w.aliases), maps.Clone(w.links)
+	cw.writeByKey, cw.fileText = maps.Clone(w.writeByKey), maps.Clone(w.fileText)
+	cw.aliasDrive, cw.disabled, cw.execMarks = maps.Clone(w.aliasDrive), maps.Clone(w.disabled), maps.Clone(w.execMarks)
+	cw.varsOwned = false // env, exported and captured are copied on the first write (ownVars)
+	cw.capturedOut, cw.redirOut = slices.Clone(w.capturedOut), slices.Clone(w.redirOut)
+	cw.cwdStack, cw.cwdAlt = slices.Clone(w.cwdStack), slices.Clone(w.cwdAlt)
+	cw.stageIn, cw.stageOut = w.stageIn.clone(), w.stageOut.clone()
+	cw.positional = slices.Clone(w.positional)
+	if w.cdChain != nil {
+		ch := *w.cdChain
+		cw.cdChain = &ch
+	}
+	if w.spec != nil {
+		sp := *w.spec
+		sp.assigns = maps.Clone(w.spec.assigns)
+		cw.spec = &sp
+	}
+	if cw.deadStatement(st, d) {
+		cw.dead++
+	}
+	cw.enterStmt(st)
+	cw.walkScript(st.Cmds[0].Sub, depth)
+	w.cmdNo, w.copyWork, w.copyEffects = cw.cmdNo, cw.copyWork, cw.copyEffects
 }
 
 // walkCaptured walks a command substitution body: its output is the value
@@ -1006,7 +1077,12 @@ func (w *walker) leaveStmt() {
 }
 
 func (w *walker) emit(e Effect) int {
-	if len(w.res.Effects) >= w.o.maxEffects() {
+	if w.inCopy {
+		if w.copyEffects >= loopCopyEffects {
+			return 0
+		}
+		w.copyEffects++
+	} else if len(w.res.Effects)-w.copyEffects >= w.o.maxEffects() {
 		w.res.addUnknown(ReasonLimit)
 		return 0
 	}
@@ -1228,6 +1304,13 @@ type stageData struct {
 	// exactOutput), so a shell reading the pipe runs that text.
 	exact bool
 	text  string
+}
+
+// clone copies the slices of a stage's data (walker.loopCopies).
+func (s stageData) clone() stageData {
+	s.reads, s.fetches = slices.Clone(s.reads), slices.Clone(s.fetches)
+	s.content, s.agentContent = slices.Clone(s.content), slices.Clone(s.agentContent)
+	return s
 }
 
 // maxStageSources bounds the sources one stage carries, so a long pipeline of
