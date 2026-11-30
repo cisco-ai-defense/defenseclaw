@@ -160,6 +160,12 @@ var secretDirNames = []string{
 // some editors make) and a backup copy (".pgpass.old") count as the name
 // they stand for (GAP-1186).
 func isSecretName(rel string) (string, bool) {
+	// The name as it is first: a trimmed form must never let through a
+	// name that was held back (".env.example." matches .env.*, while
+	// ".env.example" is a template exception).
+	if p, ok := isSecretNameExact(rel); ok {
+		return p, true
+	}
 	dir, base := path.Split(rel)
 	if b := strings.TrimRight(base, " ."); b != "" && b != base {
 		rel = dir + b

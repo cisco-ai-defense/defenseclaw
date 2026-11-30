@@ -439,6 +439,12 @@ func (f *wsFrames) frameHeader() (done, ok bool) {
 	if (op > 2 && op < 8) || op > 0xa {
 		return false, false
 	}
+	if op >= 8 && (f.hdr[0]&0x80 == 0 || f.hdr[1]&0x7f > 125) {
+		// RFC 6455 5.5: a control frame is never fragmented and carries at
+		// most 125 bytes. A longer one would make the data after it read
+		// as control payload, so the stream is not followed.
+		return false, false
+	}
 	need := 2
 	switch f.hdr[1] & 0x7f {
 	case 126:

@@ -228,6 +228,8 @@ func TestSecretNamesToolCredentialFiles(t *testing.T) {
 		".git-credentials.bak", ".vault-token.bak", ".ansible-vault-pass", ".vault_pass.txt",
 		"client_secret.json", "client_secret_123-abc.apps.googleusercontent.com.json",
 		".secret_key_base", "wp-config.php", ".env ", "config/.env.", "secrets.yaml~",
+		// Held at base (.env.*): trimming must not turn them into a template.
+		".env.example.", ".env.sample ", ".env.test.example.",
 	}
 	for _, rel := range held {
 		if _, ok := isSecretName(rel); !ok {

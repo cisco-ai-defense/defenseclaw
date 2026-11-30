@@ -64,6 +64,16 @@ func TestGAP0832FramesCountOnlyData(t *testing.T) {
 	if !notUpgraded.feed(wsFrame(0x9, false, nil)) {
 		t.Fatal("after a non-101 answer every byte must count")
 	}
+	// A control frame longer than 125 bytes or without FIN cannot hide
+	// the data after it as control payload.
+	for _, bad := range [][]byte{{0x89, 0x7f, 0x40, 0, 0, 0, 0, 0, 0, 0}, {0x89, 126, 0x01, 0x00}, {0x09, 0x00}} {
+		f := wsFrames{response: true}
+		f.feed([]byte(wsTestResponse))
+		f.feed(bad)
+		if !f.feed(wsFrame(0x2, false, []byte("data"))) || !f.feed(wsFrame(0x9, false, nil)) {
+			t.Fatalf("after the bad control frame %x the stream must count every byte", bad)
+		}
+	}
 	reserved := wsFrames{response: true}
 	reserved.feed([]byte(wsTestResponse))
 	if !reserved.feed([]byte{0x83, 0x00}) || !reserved.feed(wsFrame(0x9, false, nil)) {
