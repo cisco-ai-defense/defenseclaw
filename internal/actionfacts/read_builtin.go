@@ -242,6 +242,7 @@ func ParseReadCall(call *syntax.CallExpr) (read ReadCall, ok bool) {
 	if read.OwnIFS && ReadIFSMixed(read.IFS) {
 		read.Elsewhere = true
 	}
+	read.Certain = read.Certain && !read.Elsewhere
 	return read, true
 }
 
