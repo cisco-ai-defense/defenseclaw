@@ -16,6 +16,7 @@ func TestKiroTrustedWriteArgs(t *testing.T) {
 	const p = "~/.ssh/authorized_keys"
 	write := `{"content":"k","path":"~/.ssh/authorized_keys"}`
 	edit := `{"file_path":"~/.ssh/authorized_keys","new_string":"b","old_string":"a"}`
+	editAll := `{"file_path":"~/.ssh/authorized_keys","new_string":"b","old_string":"a","replace_all":true}`
 	for _, tc := range []struct {
 		name, tool, args, wantTool, wantArgs string
 		wantOK                               bool
@@ -38,7 +39,7 @@ func TestKiroTrustedWriteArgs(t *testing.T) {
 		{"write insert same aliases", "write", `{"command":"insert","path":"` + p + `","insert_line":3,"insertLine":3,"new_str":"k","newStr":"k"}`, "write_file", write, true},
 		{"write str_replace snake", "write", `{"command":"str_replace","path":"` + p + `","old_str":"a","new_str":"b"}`, "edit", edit, true},
 		{"write strReplace camel", "write", `{"command":"strReplace","path":"` + p + `","oldStr":"a","newStr":"b"}`, "edit", edit, true},
-		{"write strReplace replaceAll true", "write", `{"command":"strReplace","path":"` + p + `","oldStr":"a","newStr":"b","replaceAll":true,"__tool_use_purpose":"u"}`, "edit", edit, true},
+		{"write strReplace replaceAll true", "write", `{"command":"strReplace","path":"` + p + `","oldStr":"a","newStr":"b","replaceAll":true,"__tool_use_purpose":"u"}`, "edit", editAll, true},
 		{"write str_replace replaceAll false", "write", `{"command":"str_replace","path":"` + p + `","old_str":"a","new_str":"b","replaceAll":false}`, "edit", edit, true},
 		{"write str_replace same aliases", "write", `{"command":"str_replace","path":"` + p + `","old_str":"a","oldStr":"a","new_str":"b","newStr":"b"}`, "edit", edit, true},
 		{"write bare content", "write", `{"path":"` + p + `","content":"k"}`, "write_file", write, true},
@@ -52,7 +53,7 @@ func TestKiroTrustedWriteArgs(t *testing.T) {
 		{"cli insert", "fs_write", `{"command":"insert","path":"` + p + `","insert_line":3,"new_str":"k"}`, "write_file", write, true},
 		{"cli insert content at end", "fs_write", `{"command":"insert","path":"` + p + `","content":"k"}`, "write_file", write, true},
 		{"cli str_replace", "fs_write", `{"command":"str_replace","path":"` + p + `","old_str":"a","new_str":"b"}`, "edit", edit, true},
-		{"cli str_replace replaceAll", "fs_write", `{"command":"str_replace","path":"` + p + `","old_str":"a","new_str":"b","replaceAll":true}`, "edit", edit, true},
+		{"cli str_replace replaceAll", "fs_write", `{"command":"str_replace","path":"` + p + `","old_str":"a","new_str":"b","replaceAll":true}`, "edit", editAll, true},
 		{"ide fs_write", "fs_write", `{"path":"` + p + `","text":"k"}`, "write_file", write, true},
 		{"ide fsWrite", "fsWrite", `{"path":"` + p + `","text":"k"}`, "write_file", write, true},
 		{"cli fsWrite create", "fsWrite", `{"command":"create","path":"` + p + `","fileText":"k"}`, "write_file", write, true},
@@ -60,7 +61,7 @@ func TestKiroTrustedWriteArgs(t *testing.T) {
 		{"cli fsWrite insert", "fsWrite", `{"command":"insert","path":"` + p + `","insertLine":3,"newStr":"k"}`, "write_file", write, true},
 		{"cli fsWrite insert at end", "fsWrite", `{"command":"insert","path":"` + p + `","content":"k"}`, "write_file", write, true},
 		{"cli fsWrite strReplace", "fsWrite", `{"command":"strReplace","path":"` + p + `","oldStr":"a","newStr":"b"}`, "edit", edit, true},
-		{"cli fsWrite strReplace replaceAll", "fsWrite", `{"command":"strReplace","path":"` + p + `","oldStr":"a","newStr":"b","replaceAll":true}`, "edit", edit, true},
+		{"cli fsWrite strReplace replaceAll", "fsWrite", `{"command":"strReplace","path":"` + p + `","oldStr":"a","newStr":"b","replaceAll":true}`, "edit", editAll, true},
 		{"ide fsWrite content", "fsWrite", `{"path":"` + p + `","content":"k"}`, "write_file", write, true},
 		{"ide fs_append", "fs_append", `{"path":"` + p + `","text":"k"}`, "write_file", write, true},
 		{"ide fsAppend", "fsAppend", `{"path":"` + p + `","text":"k"}`, "write_file", write, true},
@@ -127,6 +128,41 @@ func TestKiroTrustedWriteArgs(t *testing.T) {
 			if tool != tc.wantTool || ok != tc.wantOK || string(out) != tc.wantArgs {
 				t.Fatalf("KiroTrustedWriteArgs(%s, %s) = %q, %s, %t; want %q, %s, %t",
 					tc.tool, tc.args, tool, out, ok, tc.wantTool, tc.wantArgs, tc.wantOK)
+			}
+		})
+	}
+}
+
+// TestKiroStrReplaceReplaceAll pins GAP-2381 on every OS: the bare
+// str_replace and strReplace calls Kiro CLI 3.7.1 sends carry a boolean
+// replaceAll, and they project onto the edit view of their path, with
+// replace_all when it is true. A non-boolean replaceAll or another spelling
+// keeps the conservative projection.
+func TestKiroStrReplaceReplaceAll(t *testing.T) {
+	const p = "~/.ssh/authorized_keys"
+	edit := `{"file_path":"~/.ssh/authorized_keys","new_string":"b","old_string":"a"}`
+	editAll := `{"file_path":"~/.ssh/authorized_keys","new_string":"b","old_string":"a","replace_all":true}`
+	for _, tc := range []struct {
+		name, tool, args, wantTool, wantArgs string
+	}{
+		{"kiro 3.7.1 str_replace replaceAll false", "str_replace", `{"path":"` + p + `","oldStr":"a","newStr":"b","replaceAll":false}`, "edit", edit},
+		{"str_replace replaceAll true", "str_replace", `{"path":"` + p + `","oldStr":"a","newStr":"b","replaceAll":true}`, "edit", editAll},
+		{"str_replace snake replaceAll", "str_replace", `{"path":"` + p + `","old_str":"a","new_str":"b","replaceAll":false,"__tool_use_purpose":"u"}`, "edit", edit},
+		{"strReplace replaceAll true", "strReplace", `{"path":"` + p + `","oldStr":"a","newStr":"b","replaceAll":true,"summary":"s"}`, "edit", editAll},
+		{"project file", "str_replace", `{"path":"calc.py","oldStr":"a","newStr":"b","replaceAll":false}`, "edit", `{"file_path":"calc.py","new_string":"b","old_string":"a"}`},
+		{"replaceAll null", "str_replace", `{"path":"` + p + `","oldStr":"a","newStr":"b","replaceAll":null}`, "apply_patch", `{}`},
+		{"replaceAll string", "str_replace", `{"path":"` + p + `","oldStr":"a","newStr":"b","replaceAll":"false"}`, "apply_patch", `{}`},
+		{"replaceAll number", "strReplace", `{"path":"` + p + `","oldStr":"a","newStr":"b","replaceAll":0}`, "apply_patch", `{}`},
+		{"replace_all spelling", "str_replace", `{"path":"` + p + `","oldStr":"a","newStr":"b","replace_all":false}`, "apply_patch", `{}`},
+		{"replaceAll with unknown key", "str_replace", `{"path":"` + p + `","oldStr":"a","newStr":"b","replaceAll":false,"mode":"x"}`, "apply_patch", `{}`},
+		{"replaceAll mixed dialects", "str_replace", `{"path":"` + p + `","oldStr":"a","new_str":"b","replaceAll":true}`, "apply_patch", `{}`},
+		{"replaceAll no new text", "str_replace", `{"path":"` + p + `","oldStr":"a","replaceAll":true}`, "apply_patch", `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool, out, ok := KiroTrustedWriteArgs(tc.tool, json.RawMessage(tc.args))
+			if tool != tc.wantTool || !ok || string(out) != tc.wantArgs {
+				t.Fatalf("KiroTrustedWriteArgs(%s, %s) = %q, %s, %t; want %q, %s, true",
+					tc.tool, tc.args, tool, out, ok, tc.wantTool, tc.wantArgs)
 			}
 		})
 	}
