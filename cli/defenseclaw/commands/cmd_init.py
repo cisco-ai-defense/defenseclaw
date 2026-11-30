@@ -1702,13 +1702,20 @@ def _supported_action_connectors(
         if downgrades is not None:
             downgrades.append(warning)
         if not quiet:
-            ux.echo(
-                f"  ⚠ {key}: requested action but configuring in observe mode "
-                f"({warning['reason']}). Set "
-                "DEFENSECLAW_ALLOW_HOOK_CONTRACT_DRIFT=1 only for exploratory testing.",
-                err=True,
-            )
+            ux.echo(_action_downgrade_echo(key, warning), err=True)
     return out
+
+
+def _action_downgrade_echo(key: str, warning: dict) -> str:
+    """The warning for an action request configured in observe mode.
+
+    An agent that is not installed is told to be installed; the drift
+    variable is for an installed agent whose version has no known hook
+    contract (GAP-2339)."""
+    text = f"  ⚠ {key}: requested action but configuring in observe mode ({warning['reason']})."
+    if warning.get("not_installed"):
+        return text + f" Next: {warning['next_command']}."
+    return text + " Set DEFENSECLAW_ALLOW_HOOK_CONTRACT_DRIFT=1 only for exploratory testing."
 
 
 def _fresh_action_downgrade_record(
@@ -2077,7 +2084,13 @@ def _prompt_first_run(
     # Hook-contract downgrades still apply to the saved profile, but they
     # must not hide the checkbox — `defenseclaw setup` already uses the
     # requested action set here.
-    judge_candidates = [c for c in connectors if c in set(requested_action)]
+    # An agent that is not installed has nothing the judge could review yet
+    # (GAP-2339).
+    judge_candidates = [
+        c
+        for c in connectors
+        if c in set(requested_action) and not (downgrade_by_connector.get(c) or {}).get("not_installed")
+    ]
     if judge_candidates:
         judge_hook_connectors = _prompt_first_run_judge_connectors(
             judge_candidates,
@@ -2563,12 +2576,7 @@ def _activate_additional_connectors(
             )
             s["mode_warning"] = warning
             if not quiet:
-                ux.echo(
-                    f"  ⚠ {key}: requested action but configuring in observe mode "
-                    f"({warning['reason']}). Set "
-                    "DEFENSECLAW_ALLOW_HOOK_CONTRACT_DRIFT=1 only for exploratory testing.",
-                    err=True,
-                )
+                ux.echo(_action_downgrade_echo(key, warning), err=True)
             mode = "observe"
         pc.mode = "action" if mode == "action" else "observe"
         # An observe extra under a global observe mode follows the global
@@ -2764,10 +2772,27 @@ def _profile_label(report, connectors: list[str] | None) -> str:
     return f"mixed ({counts})"
 
 
+def _kept_connector_names(data_dir: str) -> list[str]:
+    """The connectors already configured in *data_dir*, [] when none or unreadable."""
+
+    from defenseclaw import config as cfg_mod
+
+    try:
+        return [n for n in cfg_mod.load(data_dir=data_dir).active_connectors() if n and n != "none"]
+    except Exception:  # noqa: BLE001 - the header is cosmetic
+        return []
+
+
 def _render_first_run_report(report, renderer, *, connectors: list[str] | None = None) -> None:
     target = (
         f"connectors={len(connectors)}" if connectors and len(connectors) > 1 else f"connector={report.connector}"
     )
+    if report.connector == "none" and not connectors:
+        kept = _kept_connector_names(report.data_dir)
+        if kept:
+            # A rerun that names no connector leaves the ones set up alone
+            # (GAP-2357).
+            target = f"connector={','.join(kept)} (kept)"
     subtitle = f"status={report.status} {target} profile={_profile_label(report, connectors)}"
     renderer.title("DefenseClaw First-Run", subtitle)
     renderer.section("Setup")
