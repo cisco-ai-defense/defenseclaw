@@ -269,6 +269,24 @@ func (w *posixWalker) stmt(st *syntax.Stmt, cond, pipeIn bool) {
 						w.add(&Stmt{Cmds: []*Cmd{{Sub: sub, Cond: true}}, Cond: true})
 					}
 				}
+				// A short list of plain words binds the variable to each in
+				// turn: the body is read once per item with the variable set,
+				// as the shell runs it (DET111 D1, a foreach header;
+				// rel-1-0-6:GAP-0630: for u in $USER; do printf x >
+				// /home/$u/.defenseclaw/config.yaml; done was an unread $u).
+				// A longer list, a glob or a substitution keeps the variable
+				// unknown in the body.
+				if items, ok := w.loopItems(wl); ok {
+					for _, item := range items {
+						w.add(&Stmt{Cmds: []*Cmd{{Assigns: []Assign{{Name: wl.Name.Value, ValueWord: item}}}}})
+						for _, inner := range cmd.Do {
+							w.stmt(inner, true, false)
+						}
+					}
+					w.add(&Stmt{Cmds: []*Cmd{{Assigns: []Assign{{Name: wl.Name.Value, Unbind: true}}}}})
+					w.compoundRedirs(st, cond)
+					break
+				}
 				// the loop rebinds its variable: drop its static value.
 				if wl.Name != nil && wl.Name.Value != "" {
 					w.add(&Stmt{Cmds: []*Cmd{{Assigns: []Assign{{Name: wl.Name.Value, Unbind: true}}}}})
@@ -670,6 +688,58 @@ func (w *posixWalker) redirs(st *syntax.Stmt, c *Cmd) {
 // expansions gets Segs for the walker to resolve; anything with a command
 // substitution, arithmetic, process substitution or a complex parameter op is
 // dynamic (no Segs, a Reason).
+// maxLoopItems is the longest for-loop word list whose body is read once per
+// item (posixWalker.loopItems); a longer list keeps the variable unknown in
+// the body, as before, so the read costs at most this many body walks.
+const maxLoopItems = 4
+
+// loopItems are the words a for loop binds its variable to, when each is a
+// plain word (a literal, quoted text or a parameter expansion: no glob, no
+// command or process substitution, no brace list) and there are at most
+// maxLoopItems of them.
+func (w *posixWalker) loopItems(wl *syntax.WordIter) ([]Word, bool) {
+	if wl.Name == nil || wl.Name.Value == "" || len(wl.Items) == 0 || len(wl.Items) > maxLoopItems {
+		return nil, false
+	}
+	items := make([]Word, 0, len(wl.Items))
+	for _, item := range wl.Items {
+		if !plainLoopWord(item) {
+			return nil, false
+		}
+		lw := w.word(item)
+		if lw.Glob || lw.ProcSub != nil || looksGlob(lw.Value) && !lw.Quoted {
+			return nil, false
+		}
+		items = append(items, lw)
+	}
+	return items, true
+}
+
+// plainLoopWord reports a word made only of literal text, quotes and simple
+// parameter expansions.
+func plainLoopWord(word *syntax.Word) bool {
+	var plain func(parts []syntax.WordPart) bool
+	plain = func(parts []syntax.WordPart) bool {
+		for _, part := range parts {
+			switch p := part.(type) {
+			case *syntax.Lit, *syntax.SglQuoted:
+			case *syntax.DblQuoted:
+				if !plain(p.Parts) {
+					return false
+				}
+			case *syntax.ParamExp:
+				if p.Exp != nil || p.Repl != nil || p.Slice != nil || p.Index != nil || p.Excl || p.Length || p.Width || p.Names != 0 {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+		return true
+	}
+	return word != nil && plain(word.Parts)
+}
+
 func (w *posixWalker) word(word *syntax.Word) Word {
 	if word == nil {
 		return Word{Reason: ReasonDynamicExpansion}
