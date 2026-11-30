@@ -695,7 +695,16 @@ func ensureOwnedUserFile(result *CopilotVSCodeUserResult, path string, want []by
 		return false, nil
 	}
 	if exists && regular && bytes.Equal(current, want) {
-		return true, nil
+		drift, rewriteHeals := userFileAccessDrift(path)
+		if !drift {
+			return true, nil
+		}
+		if !rewriteHeals {
+			// A deny the folder passes down comes back on a new file:
+			// status reports it (CopilotVSCodeUserState), and the file is
+			// not written again on every pass (GAP-2391).
+			return false, nil
+		}
 	}
 	if dryRun {
 		result.Changed = append(result.Changed, path)
@@ -797,7 +806,11 @@ func CopilotVSCodeUserState(home, goos, hookBinary string) (hookFile, plugin boo
 	manifest, _ := renderCopilotPluginManifest()
 	same := func(path string, want []byte) bool {
 		data, _, regular, err := readUserFile(path, int64(len(want)))
-		return err == nil && regular && bytes.Equal(data, want)
+		if err != nil || !regular || !bytes.Equal(data, want) {
+			return false
+		}
+		drift, _ := userFileAccessDrift(path)
+		return !drift
 	}
 	return same(CopilotVSCodeLocalHookFilePath(home), hooks),
 		same(CopilotPluginHooksPath(home), hooks) && same(filepath.Join(CopilotPluginDir(home), "plugin.json"), manifest)
