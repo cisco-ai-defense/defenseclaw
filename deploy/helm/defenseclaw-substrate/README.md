@@ -211,7 +211,12 @@ bundles:
   rollback as a revision in status pending-rollback (it writes the revision before it runs the hook), and every later
   `helm upgrade` fails with another operation in progress. Clear it with `helm -n NAMESPACE rollback RELEASE N`, where N is the
   revision `helm -n NAMESPACE history RELEASE` shows as deployed: that release passes the check and nothing changes. Every failed
-  pre-rollback hook says this too. If the store-state ConfigMap itself cannot be parsed, every rollback fails the same
+  1.0.11 or later pre-rollback hook that refuses, or cannot read the store state, says this too; a 1.0.10 hook prints
+  only the error, and the steps are the same. The hook that runs is the one of the release you roll back to, before helm
+  applies that release's objects, so it runs as that release's own hook account (`defenseclaw-store-check`, created for
+  the hook and deleted once it succeeds) and never relies on the RBAC of the release you roll back from. A modified chart
+  whose pre-rollback hook runs as `defenseclaw-hooks` fails with a 403 on the store-state ConfigMap under a 1.0.11 Role;
+  recover as above. If the store-state ConfigMap itself cannot be parsed, every rollback fails the same
   way, so repair it first (`kubectl -n NAMESPACE edit configmap defenseclaw-store-state`: set `schema_version` to the
   schema the store is at, or delete the ConfigMap and the leader writes a new one), then clear the revision. helm prints only that the hook failed; the refusal, with these steps, is in
   `kubectl -n NAMESPACE logs job/defenseclaw-pre-rollback`.
