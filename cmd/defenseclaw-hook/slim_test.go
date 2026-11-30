@@ -150,7 +150,13 @@ func TestSlimHookLinksNoGatewayPackages(t *testing.T) {
 // the rule loader, which the hook links so that a pinned custom pack sets
 // the outage mode exactly as the gateway reads it (rel-1-0-10:GAP-0603); it
 // costs about 1 ms of start CPU. The budget leaves 2 MiB of room.
-const slimHookMaxBytes = 50 << 20
+//
+// AIFW-38915 raised it from 50 MiB to 52 MiB: the embedded telemetry schema,
+// catalog and runtime tables for the local model fields
+// (defenseclaw.ai.model.*) grew the windows/amd64 hook to 52,436,992 bytes,
+// 8 KiB over 50 MiB, which main had already eaten down to about 10 KiB of room.
+// 52 MiB restores the 2 MiB of room this budget is meant to keep.
+const slimHookMaxBytes = 52 << 20
 
 func TestSlimHookSizeBudget(t *testing.T) {
 	if testing.Short() {
