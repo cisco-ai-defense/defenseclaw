@@ -125,10 +125,14 @@ func substrateAge(t time.Time, now time.Time) string {
 	return fmt.Sprintf("%dd", int(d.Hours()/24))
 }
 
-// substrateAskRun is the RUN column of approvals: "unattended" for an ask
-// an unattended run queued (with the time left before it is denied), else
-// "attached".
+// substrateAskRun is the RUN column of approvals: "secret binding" for a
+// person's ask to bind their own secret (no agent run, GAP-1181),
+// "unattended" for an ask an unattended run queued (with the time left
+// before it is denied), else "attached".
 func substrateAskRun(a api.Ask, now time.Time) string {
+	if a.Kind == "secret_binding" {
+		return "secret binding"
+	}
 	if !a.Unattended {
 		return "attached"
 	}

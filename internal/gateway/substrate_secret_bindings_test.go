@@ -367,6 +367,24 @@ func TestB1BindingBasicStoredForm(t *testing.T) {
 	}
 }
 
+// TestGAP1181BindingAskNamesThePerson: the administrator's ask for a
+// binding outside the templates names the person by principal (not the
+// bare subject id) and says it is their own secret.
+func TestGAP1181BindingAskNamesThePerson(t *testing.T) {
+	bf := newBindingFixture(t, nil)
+	if code, out := bf.add(t, "p-alice", `{"name":"gl-lab","template":"gitlab","host":"git.lab.example","value":"v"}`); code != http.StatusAccepted {
+		t.Fatalf("add outside template: %d %v", code, out)
+	}
+	list, _ := bf.asks.List(t.Context(), asks.ListRequest{All: true})
+	if len(list) != 1 {
+		t.Fatalf("asks: %+v", list)
+	}
+	want := "alice@example.com asks to bind their own secret gl-lab (template gitlab) to git.lab.example"
+	if a := list[0]; a.Summary != want || a.Kind != asks.KindSecretBinding {
+		t.Fatalf("ask summary %q kind %q, want %q", a.Summary, a.Kind, want)
+	}
+}
+
 // TestGAP1187SecretValueOneHeaderLine: a value goes into a request header,
 // so add and set refuse a CR, LF or other control character
 // (value_required), a basic value too large in its header form says

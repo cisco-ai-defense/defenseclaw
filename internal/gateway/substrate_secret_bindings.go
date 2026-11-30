@@ -31,6 +31,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/asks"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/egressspec"
+	"github.com/defenseclaw/defenseclaw/internal/substrate/identity"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/render"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/secretbind"
 )
@@ -47,6 +48,16 @@ var (
 	errSubstrateBindingTaken = errors.New("name taken")
 	errSubstrateBindingLimit = errors.New("binding limit")
 )
+
+// substrateAskPerson names the person in an administrator's ask: the
+// principal (email or user name) when the sign-in carries one, else
+// issuer#subject, never the bare subject id alone (GAP-1181).
+func substrateAskPerson(p identity.Person) string {
+	if pr := strings.TrimSpace(p.Principal); pr != "" {
+		return pr
+	}
+	return p.ID()
+}
 
 // substrateSecretValueOK reports whether v can be stored as a secret
 // value: not empty, at most substrateSecretMaxSize bytes, UTF-8, and one
@@ -277,7 +288,7 @@ func (a *APIServer) substrateAddSecret(st *substrateState) http.HandlerFunc {
 			ask, err = st.cfg.Asks.OpenAsk(r.Context(), asks.Ask{
 				Kind: asks.KindSecretBinding, OwnerID: ownerOf(c.person).ID(), Profile: profile,
 				Host: host, Tool: b.Name, Rule: asks.BindingRule(b.ID), Severity: "MEDIUM",
-				Summary:        fmt.Sprintf("%s asks to bind their secret %s (template %s) to %s", c.person.Subject, b.Name, t.Name, host),
+				Summary:        fmt.Sprintf("%s asks to bind their own secret %s (template %s) to %s", substrateAskPerson(c.person), b.Name, t.Name, host),
 				TimeoutSeconds: int64(ss.EffectiveAskTimeout() / time.Second),
 			})
 			if err != nil {
