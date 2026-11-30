@@ -1521,7 +1521,10 @@ def skill_actions(status: str, *, bundled: bool = False, install: str = "") -> t
             ]
         )
     elif status == "quarantined":
-        actions.append(CatalogMenuAction("r", "Restore", "Restore from quarantine"))
+        # A quarantined skill is no longer in its skill folder, so a scan
+        # cannot find it (GAP-2367); restore it first.
+        actions = [action for action in actions if action.key != "s"]
+        actions.append(CatalogMenuAction("r", "Restore", "Restore from quarantine, then scan"))
     elif status == "disabled":
         actions.extend(
             [

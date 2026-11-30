@@ -635,10 +635,16 @@ func (a *App) PolicyRemove(ctx context.Context, list string, hosts []string) err
 	if len(removed) == 0 {
 		return fmt.Errorf("%s is not in %s; `%s policy explain` shows where a block comes from", strings.Join(hosts, ", "), key, CommandName)
 	}
-	if next == nil {
-		next = []string{}
+	var err error
+	if len(next) == 0 {
+		// The last entry: drop the key (and an egress section nothing else
+		// is in) so config.yaml reads as it did before the first entry was
+		// added, not with an empty list left behind (GAP-2399).
+		err = a.unsetEgressList(list)
+	} else {
+		err = a.patchConfig(map[string]any{key: next})
 	}
-	if err := a.patchConfig(map[string]any{key: next}); err != nil {
+	if err != nil {
 		return err
 	}
 	a.ok("removed " + strings.Join(removed, ", ") + " from " + key)
@@ -647,6 +653,29 @@ func (a *App) PolicyRemove(ctx context.Context, list string, hosts []string) err
 	}
 	a.note("the daemon applies it to running sandboxes within a few seconds")
 	return nil
+}
+
+// unsetEgressList removes openshell.egress.<list> from config.yaml, and the
+// openshell.egress section with it when that list was all it held.
+func (a *App) unsetEgressList(list string) error {
+	a.defaults()
+	raw, err := os.ReadFile(a.ConfigPath)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("read %s: %w", a.ConfigPath, err)
+	}
+	var doc struct {
+		OpenShell struct {
+			Egress map[string]any `yaml:"egress"`
+		} `yaml:"openshell"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return fmt.Errorf("parse %s: %w", a.ConfigPath, err)
+	}
+	path := "openshell.egress." + list
+	if _, only := doc.OpenShell.Egress[list]; only && len(doc.OpenShell.Egress) == 1 {
+		path = "openshell.egress"
+	}
+	return a.patchChangesIf([]configwrite.Change{{Path: path, Unset: true}}, configwrite.SHA256Hex(raw))
 }
 
 // egressEditAttempts bounds how often addEgressHosts redoes an edit that
@@ -757,10 +786,6 @@ func (a *App) patchConfig(updates map[string]any) error {
 // through the daemon, not here. A Secure Client document is not refused by
 // the writer, so it is refused before it.
 func (a *App) patchConfigIf(updates map[string]any, expectSHA256 string) error {
-	a.defaults()
-	if a.Cfg != nil && managed.IsManagedEnterprise(a.Cfg.DeploymentMode) && !a.Cfg.StandaloneEnterprise() {
-		return managedConfigRefusal()
-	}
 	keys := make([]string, 0, len(updates))
 	for key := range updates {
 		keys = append(keys, key)
@@ -769,6 +794,15 @@ func (a *App) patchConfigIf(updates map[string]any, expectSHA256 string) error {
 	changes := make([]configwrite.Change, 0, len(keys))
 	for _, key := range keys {
 		changes = append(changes, configwrite.Change{Path: key, Value: updates[key]})
+	}
+	return a.patchChangesIf(changes, expectSHA256)
+}
+
+// patchChangesIf writes changes (sets or unsets) as patchConfigIf does.
+func (a *App) patchChangesIf(changes []configwrite.Change, expectSHA256 string) error {
+	a.defaults()
+	if a.Cfg != nil && managed.IsManagedEnterprise(a.Cfg.DeploymentMode) && !a.Cfg.StandaloneEnterprise() {
+		return managedConfigRefusal()
 	}
 	_, err := configwrite.Apply(context.Background(), a.ConfigPath, changes, configwrite.Options{
 		Actor:        configwrite.CurrentActor(configwrite.ActorPrefixCLI),
