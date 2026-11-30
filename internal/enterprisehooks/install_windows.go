@@ -1155,6 +1155,16 @@ func prepareWindowsGenericPath(home, raw string, target *windows.SID, wantDir, r
 				}
 				return nil
 			}
+			// A verify (enterprise hooks readiness, which the hot config undo
+			// polls every few seconds) must not put the managed DACL back on a
+			// folder a connector setup or teardown in another process relaxed
+			// for this account: that setup's next write there (a backup record
+			// in connector_backups\<connector>) failed with Access is denied
+			// and the Setup /ensure that removed Kiro rolled back with 1603
+			// (GAP-2328). The path stays unverified until the setup hardens it.
+			if !allowRepair && windowsSetupRelaxHeldByAnotherProcess(target) {
+				return fmt.Errorf("enterprise hooks: %s %s is held by a connector setup that runs now for this account, so it is not repaired; verify again once it ends: %w", label, current, err)
+			}
 			// A freshly created descendant inherits the directory's target/SY/BA
 			// ACEs but is not yet protected. Because it is still target-owned
 			// and has no inherited OWNER RIGHTS ACE, the impersonated target can

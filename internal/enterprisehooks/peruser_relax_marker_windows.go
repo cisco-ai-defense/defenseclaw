@@ -133,45 +133,62 @@ func clearWindowsSetupRelaxMarkerAsService(connectorName string, target *windows
 // record for target in one of the per-user connectors' machine folders,
 // younger than windowsGuardianSetupRelaxBound, whose process still runs.
 func windowsSetupRelaxInProgress(target *windows.SID) bool {
+	return windowsSetupRelaxHeld(target, false)
+}
+
+// windowsSetupRelaxHeldByAnotherProcess is windowsSetupRelaxInProgress for a
+// relax that a process other than this one holds: a running guardian's
+// connector setup or teardown seen from a lifecycle, readiness or verify
+// process (GAP-2328). A seam for tests.
+var windowsSetupRelaxHeldByAnotherProcess = func(target *windows.SID) bool {
+	return windowsSetupRelaxHeld(target, true)
+}
+
+func windowsSetupRelaxHeld(target *windows.SID, otherProcessOnly bool) bool {
 	if target == nil {
 		return false
 	}
+	self := windows.GetCurrentProcessId()
 	for _, name := range WindowsStandalonePerUserConnectorNames() {
 		path, err := windowsSetupRelaxMarkerPath(name, target)
 		if err != nil {
 			continue
 		}
-		if windowsSetupRelaxMarkerLive(path, target) {
+		marker, live := windowsSetupRelaxMarkerLive(path, target)
+		if live && (!otherProcessOnly || marker.ProcessID != self) {
 			return true
 		}
 	}
 	return false
 }
 
-func windowsSetupRelaxMarkerLive(path string, target *windows.SID) bool {
+// windowsSetupRelaxMarkerLive returns the trusted record at path and whether
+// it is live: for target, younger than windowsGuardianSetupRelaxBound, and
+// naming a process that still runs.
+func windowsSetupRelaxMarkerLive(path string, target *windows.SID) (windowsSetupRelaxMarker, bool) {
+	var marker windowsSetupRelaxMarker
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > windowsSetupRelaxMarkerMaxBytes {
-		return false
+		return marker, false
 	}
 	if validateWindowsManagedRuntimeMachineFileProtection(path, true) != nil {
-		return false
+		return marker, false
 	}
 	data, err := connector.ReadManagedHookRuntimeFile(path, "machine-protected setup relax record", windowsSetupRelaxMarkerMaxBytes)
 	if err != nil {
-		return false
+		return marker, false
 	}
-	var marker windowsSetupRelaxMarker
 	if err := decodeWindowsManagedRuntimeExactJSON(data, &marker); err != nil {
-		return false
+		return marker, false
 	}
 	if marker.SchemaVersion != windowsSetupRelaxMarkerSchema || marker.SID != target.String() || marker.ProcessID == 0 {
-		return false
+		return marker, false
 	}
 	age := time.Since(time.Unix(0, marker.Since))
 	if age < -time.Minute || age >= windowsGuardianSetupRelaxBound {
-		return false
+		return marker, false
 	}
-	return windowsProcessStillRuns(marker.ProcessID, marker.ProcessStart)
+	return marker, windowsProcessStillRuns(marker.ProcessID, marker.ProcessStart)
 }
 
 // windowsProcessStillRuns reports whether process pid, started at start,
