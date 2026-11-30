@@ -6,7 +6,7 @@
   },
   "commands": [
     {
-      "command": "defenseclaw --help, --version, help",
+      "command": "defenseclaw --help, --version, -v, version, help",
       "managed_linux": "Offered",
       "managed_macos": "Offered",
       "managed_windows": "Offered",
@@ -191,7 +191,7 @@
       "managed_windows": "Refused",
       "per_user": "Linux, macOS, Windows",
       "per_user_path": "agent",
-      "note": "Every other per-user command (acp, agent, aibom, codeguard, edge-connector, init, keys, migrate, observability, quickstart, registry, reset, settings, uninstall, version) belongs to the per-user install; each answers with the managed message and changes nothing."
+      "note": "Every other per-user command (acp, agent, aibom, codeguard, edge-connector, init, keys, migrate, observability, quickstart, registry, reset, settings, uninstall) belongs to the per-user install; each answers with the managed message and changes nothing."
     },
     {
       "command": "defenseclaw policy show",

@@ -25,7 +25,7 @@ This table says which `defenseclaw` commands a standard user gets on a computer 
 
 | Command | Managed Linux | Managed macOS | Managed Windows | Per-user install | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `defenseclaw --help, --version, help` | Offered | Offered | Offered | Linux, macOS, Windows | The launcher shows its own help; `help` explains the sandbox and status commands. |
+| `defenseclaw --help, --version, -v, version, help` | Offered | Offered | Offered | Linux, macOS, Windows | The launcher shows its own help; `help` explains the sandbox and status commands. |
 | `defenseclaw status` | Offered | Offered | Offered | Linux, macOS, Windows | Shows your own protection state: `protected`, `not protected`, `not confirmed`, or `excluded` for an account named in `enterprise.enrollment.exclude_users`; the reason says whether the machine policy still inspects its calls. An administrator's run shows the deployment. |
 | `defenseclaw routing status` | Offered | Offered | Offered | Linux, macOS, Windows | `routing status`, `routing budgets list` and `routing explain <id>` show your own model routing decisions and budgets, read from the managed gateway; `routing rules list` shows the routing rules (all of them to an administrator, none to a standard account). Every routing command that changes the config, and `routing test`, is set in the administrator config and answers with the key that owns it (exit 3); the other routing commands are not offered here; an administrator dry-runs a rule with `routing test --as-user` on a workstation that has the per-user install. |
 | `defenseclaw sandbox ...` | Offered | Offered | Not supported | Linux, macOS | OpenShell sandboxes run on Linux and macOS only. |
@@ -45,7 +45,7 @@ This table says which `defenseclaw` commands a standard user gets on a computer 
 | `defenseclaw mcp ...` | Refused | Refused | Refused | Linux, macOS, Windows | Same as `skill`. |
 | `defenseclaw plugin ...` | Refused | Refused | Refused | Linux, macOS, Windows | Same as `skill`. |
 | `defenseclaw tool ...` | Refused | Refused | Refused | Linux, macOS, Windows | Same as `skill`. |
-| `defenseclaw <other per-user command>` | Refused | Refused | Refused | Linux, macOS, Windows | Every other per-user command (acp, agent, aibom, codeguard, edge-connector, init, keys, migrate, observability, quickstart, registry, reset, settings, uninstall, version) belongs to the per-user install; each answers with the managed message and changes nothing. |
+| `defenseclaw <other per-user command>` | Refused | Refused | Refused | Linux, macOS, Windows | Every other per-user command (acp, agent, aibom, codeguard, edge-connector, init, keys, migrate, observability, quickstart, registry, reset, settings, uninstall) belongs to the per-user install; each answers with the managed message and changes nothing. |
 | `defenseclaw policy show` | Refused | Refused | Administrators only | Linux, macOS, Windows | A standard account is told to use an elevated prompt. |
 | `defenseclaw audit export` | Refused | Refused | Administrators only | Linux, macOS, Windows | The managed audit log is administrator-only. |
 | `defenseclaw audit compact` | Refused | Refused | Administrators only | Linux, macOS, Windows | Gives the disk space of deleted audit history back. An administrator runs it after stopping the gateway service. |
