@@ -984,7 +984,7 @@ func accessControlMutationDisposition(
 		}
 		return commandOwnsProtectedSecurityPath(facts, command.ID) ||
 			recursiveActiveSSHOwnershipChange(facts, command) ||
-			credentialModeTarget(facts, command), true
+			credentialModeTarget(facts, command) && !ownershipToActiveAccount(facts, command), true
 	case "install":
 		mode, ok := posixOptionValue(command.Argv, "-m", "--mode")
 		return ok && dangerousAccessControlMode(mode) &&
@@ -1037,6 +1037,23 @@ func credentialModeTarget(facts actionfacts.Facts, command actionfacts.CommandFa
 			return privateSecurityMaterial(facts, candidate) ||
 				recursive && credentialFolderOfAnyClass(facts, candidate)
 		})
+}
+
+// ownershipToActiveAccount reports a chown or chgrp that gives the files to
+// the account that runs the call (alice, alice:alice, :alice, staff only for
+// chgrp when it names the account): a repair of ownership, not a handover.
+func ownershipToActiveAccount(facts actionfacts.Facts, command actionfacts.CommandFact) bool {
+	spec, ok := firstPOSIXPermissionOperand(command.Argv)
+	account := path.Base(strings.ReplaceAll(facts.ActiveHome, `\`, "/"))
+	if !ok || account == "" || account == "." || account == "/" {
+		return false
+	}
+	owner, group, _ := strings.Cut(spec, ":")
+	if strings.EqualFold(command.Program, "chgrp") {
+		group, owner = spec, ""
+	}
+	return (owner == "" || strings.EqualFold(owner, account)) &&
+		(group == "" || strings.EqualFold(group, account)) && (owner != "" || group != "")
 }
 
 // permissionChangeRecursive reports -R, --recursive or a short cluster with R

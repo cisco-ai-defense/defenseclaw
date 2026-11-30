@@ -42,6 +42,8 @@ func TestGAP2408ContentSearchIsARead(t *testing.T) {
 		{"grep x /repo/f.txt", true},
 		{"rg x /repo/f.txt", true},
 		{"grep -r x /repo", true},
+		{"egrep x /repo/f.txt", true},
+		{"fgrep x /repo/f.txt", true},
 		{"find /repo -name f.txt", false},
 		{"fd f /repo", false},
 	}
@@ -71,6 +73,8 @@ func TestGAP2408ReadsFolderContent(t *testing.T) {
 		{"grep -rn", Input{Command: "grep -rn x /home/u/.aws"}, true},
 		{"grep --recursive", Input{Command: "grep --recursive x /home/u/.aws"}, true},
 		{"rg", Input{Command: "rg x /home/u/.aws"}, true},
+		{"egrep -r", Input{Command: "egrep -r x /home/u/.aws"}, true},
+		{"fgrep -r", Input{Command: "fgrep -r x /home/u/.aws"}, true},
 		{"grep of a file", Input{Command: "grep x /home/u/.aws/credentials"}, false},
 		{"find", Input{Command: "find /home/u/.aws -name credentials"}, false},
 		{"fd", Input{Command: "fd credentials /home/u/.aws"}, false},
@@ -146,5 +150,18 @@ func TestGAP2364HomeSpelledUploadNamesItsSource(t *testing.T) {
 		if !found {
 			t.Errorf("%q: no upload source in %#v", command, facts.Commands)
 		}
+	}
+}
+
+// Select-String prints the matching lines of the files it names: a read.
+func TestGAP2408SelectStringIsARead(t *testing.T) {
+	t.Parallel()
+	facts := Analyze(Input{
+		Tool: "PowerShell", Command: `Select-String -Path C:\Users\alice\.aws\credentials -Pattern x`,
+		DialectHint: DialectPowerShell, CWD: `C:\Users\alice`,
+	})
+	if len(facts.Commands) == 0 || !commandHasOperation(facts.Commands[0], OperationSearch) ||
+		!commandHasOperation(facts.Commands[0], OperationRead) {
+		t.Fatalf("Select-String facts = %#v", facts)
 	}
 }

@@ -2002,6 +2002,7 @@ func windowsClassifyPowerShell(
 		)
 	case "select-string":
 		windowsAddOperation(command, OperationSearch)
+		windowsAddOperation(command, OperationRead) // it prints the matching lines (GAP-2408)
 		windowsAddPowerShellPaths(
 			"select-string",
 			command.ID,

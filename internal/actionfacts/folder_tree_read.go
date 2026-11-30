@@ -95,6 +95,10 @@ func posixCopyRecursive(argv []string) bool {
 // credentials file in it, as cp -r of it is (rel-1-0-10:GAP-2408). find and fd
 // list names only and are not content readers.
 func ReadsFolderContent(command CommandFact) bool {
+	if !contentSearchProgram(strings.ToLower(command.Program)) &&
+		!(len(command.Argv) == 1 && strings.EqualFold(command.Program, "search_code")) {
+		return false
+	}
 	if command.Effect != EffectExecute || !hasFactOperation(command, OperationSearch) ||
 		!hasFactOperation(command, OperationRead) {
 		return false
@@ -107,6 +111,17 @@ func ReadsFolderContent(command CommandFact) bool {
 	case "grep", "egrep", "fgrep":
 		return credentialSearchRecursive(command.Argv, "grep")
 	case "rg", "ripgrep":
+		return true
+	}
+	return false
+}
+
+// contentSearchProgram is the one table of the programs that search the
+// content of files and print what they find: a read of the files they name.
+// find, fd and the name listers are not in it.
+func contentSearchProgram(program string) bool {
+	switch program {
+	case "grep", "egrep", "fgrep", "rg", "ripgrep":
 		return true
 	}
 	return false

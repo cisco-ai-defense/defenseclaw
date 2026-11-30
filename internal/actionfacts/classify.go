@@ -422,9 +422,9 @@ func classifyCommand(out *parseOutput, command *CommandFact) {
 		if requireCommandDialect(out, command, DialectPowerShell) {
 			classifyStructuredPowerShellGetChildItem(out, command)
 		}
-	case "grep", "rg", "ripgrep", "find", "fd":
+	case "grep", "egrep", "fgrep", "rg", "ripgrep", "find", "fd":
 		addOperation(command, OperationSearch)
-		if program == "grep" || program == "rg" || program == "ripgrep" {
+		if contentSearchProgram(program) {
 			// A content search reads the files it searches, as cat does
 			// (rel-1-0-10:GAP-2408); find and fd list names only.
 			addOperation(command, OperationRead)
@@ -2953,8 +2953,8 @@ func addPathOperands(out *parseOutput, command *CommandFact, access PathAccess, 
 
 func classifySearchPaths(out *parseOutput, command *CommandFact, program string) {
 	switch program {
-	case "grep":
-		classifyPatternSearchPaths(out, command, program)
+	case "grep", "egrep", "fgrep":
+		classifyPatternSearchPaths(out, command, "grep")
 	case "rg", "ripgrep":
 		classifyPatternSearchPaths(out, command, program)
 		if searchCommandOptionPresent(command.Argv, program, "--pre") {
