@@ -98,6 +98,7 @@ func extractShell(call Call, o Options) Result {
 	}
 	w.applyWorkdir(call.Workdir)
 	w.walkScript(script, 0)
+	w.runLoopCopies()
 	if inferred && dialect != DialectPOSIX && o.flavor() == FlavorWindows && posixOnlySyntax(call.Command) {
 		unionPOSIXReading(&res, dialect, script.RunsNothing, call, o)
 	}
@@ -145,6 +146,7 @@ func unionPOSIXReading(res *Result, guessed Dialect, runsNothing bool, call Call
 	w.pathDialect = DialectNone
 	w.applyWorkdir(call.Workdir)
 	w.walkScript(parsePOSIX(call.Command, o), 0)
+	w.runLoopCopies()
 	posixRuns := guessed == DialectPowerShell && runsNothing && len(alt.Unknowns) == 0 && onlyParseErrors(res.Unknowns)
 	have := make(map[unionKey]bool, len(res.Effects))
 	for _, e := range res.Effects {
@@ -322,6 +324,7 @@ func extractArgv(call Call, o Options) Result {
 	w.pathDialect = DialectPOSIX // argv is an explicit POSIX-style command vector
 	w.applyWorkdir(call.Workdir)
 	w.walkScript(s, 0)
+	w.runLoopCopies()
 	return res
 }
 
@@ -371,6 +374,10 @@ type walker struct {
 	inCopy      bool
 	copyWork    int
 	copyEffects int
+	// pending holds the per-item loop readings met by the walk, each on its
+	// own snapshot of the walker, for runLoopCopies once the walk is done.
+	// Every struct copy of a walker of the call shares it.
+	pending *[]pendingCopy
 	// pathDialect is the dialect of the frontend currently walking the text,
 	// used only to decide how a leading / is placed on Windows (review 6 #1). It
 	// is DialectNone when the top-level dialect was only guessed, so a guessed
@@ -533,12 +540,23 @@ func (s *childSpec) set(name, val string, ok bool) {
 const walkWorkBudget = 20000
 
 // loopCopyWork is the walk work the per-item readings of for loops may use in
-// one call, and loopCopyEffects the effects they may add, on top of
-// walkWorkBudget and maxEffects (walker.loopCopies).
+// one call, on top of walkWorkBudget; loopCopyEffects the most effects they
+// may add, and maxPendingCopies the most loops a call reads per item
+// (walker.loopCopies). The effects they add also stay within maxEffects.
 const (
-	loopCopyWork    = 2000
-	loopCopyEffects = 64
+	loopCopyWork     = 2000
+	loopCopyEffects  = 64
+	maxPendingCopies = 16
 )
+
+// pendingCopy is one per-item loop reading waiting for runLoopCopies: the
+// walker snapshot taken where the loop runs, and the LoopCopy statement.
+type pendingCopy struct {
+	w     *walker
+	st    *Stmt
+	d     Dialect
+	depth int
+}
 
 func newWalker(res *Result, o Options) *walker {
 	env := map[string]string{}
@@ -558,7 +576,8 @@ func newWalker(res *Result, o Options) *walker {
 	return &walker{res: res, o: o, funcs: map[string]bool{}, aliases: map[string]string{},
 		links: map[string]string{}, writeByKey: map[string]int{},
 		env: env, exported: exported, varsOwned: true, spec: &childSpec{},
-		curCWD: o.CWD, curHome: o.Home, work: walkWorkBudget, copyWork: loopCopyWork, pathDialect: o.Dialect, curDialect: o.Dialect}
+		curCWD: o.CWD, curHome: o.Home, work: walkWorkBudget, copyWork: loopCopyWork, pending: &[]pendingCopy{},
+		pathDialect: o.Dialect, curDialect: o.Dialect}
 }
 
 // spend consumes one unit of the per-call work budget. It returns false once
@@ -667,26 +686,29 @@ func (w *walker) walkScript(s *Script, depth int) {
 	}
 }
 
-// loopCopies reads the per-item copy of a for loop (Stmt.LoopCopy) beside
-// its plain reading. It walks on a copy of the walker, so no cwd, variable,
-// function, link, written-file or execution state it sets reaches the plain
-// reading or the text after the loop, and from the call's own allowance
-// (loopCopyWork, loopCopyEffects), so it takes neither work nor effect slots
-// from them: the copy only adds effects, and a call reads at least what it
-// reads without it. A copy inside a copy (a loop in text the body runs, such
-// as sh -c or eval) is not read: its plain reading is (CHK-FX12-CANON round
-// 6: nested text multiplied the walk).
+// loopCopies takes the per-item reading of a for loop (Stmt.LoopCopy) for
+// runLoopCopies: a snapshot of the walker where the loop runs, so the cwd,
+// variables, functions, links, written files and execution state it reads
+// are those of the loop, and none it sets reaches the plain reading or the
+// text after the loop. A copy inside a copy (a loop in text the body runs,
+// such as sh -c or eval) is not taken: its plain reading is (CHK-FX12-CANON
+// round 6: nested text multiplied the walk).
 func (w *walker) loopCopies(st *Stmt, d Dialect, depth int) {
-	if w.inCopy || w.overBudget || w.copyWork <= 0 || len(st.Cmds) != 1 || st.Cmds[0].Sub == nil {
+	if w.inCopy || w.overBudget || w.pending == nil || len(*w.pending) >= maxPendingCopies ||
+		len(st.Cmds) != 1 || st.Cmds[0].Sub == nil {
 		return
 	}
-	cw := *w
+	cw := new(walker)
+	*cw = *w
 	cw.inCopy = true
 	cw.wrapOuts = slices.Clone(w.wrapOuts)
 	cw.funcs, cw.aliases, cw.links = maps.Clone(w.funcs), maps.Clone(w.aliases), maps.Clone(w.links)
 	cw.writeByKey, cw.fileText = maps.Clone(w.writeByKey), maps.Clone(w.fileText)
 	cw.aliasDrive, cw.disabled, cw.execMarks = maps.Clone(w.aliasDrive), maps.Clone(w.disabled), maps.Clone(w.execMarks)
-	cw.varsOwned = false // env, exported and captured are copied on the first write (ownVars)
+	// The main walk goes on writing its own env, exported and captured maps
+	// in place before the copy is read: the snapshot owns copies of them.
+	cw.env, cw.exported, cw.captured = cloneEnv(w.env), cloneBools(w.exported), cloneCaptured(w.captured)
+	cw.varsOwned = true
 	cw.capturedOut, cw.redirOut = slices.Clone(w.capturedOut), slices.Clone(w.redirOut)
 	cw.cwdStack, cw.cwdAlt = slices.Clone(w.cwdStack), slices.Clone(w.cwdAlt)
 	cw.stageIn, cw.stageOut = w.stageIn.clone(), w.stageOut.clone()
@@ -700,12 +722,37 @@ func (w *walker) loopCopies(st *Stmt, d Dialect, depth int) {
 		sp.assigns = maps.Clone(w.spec.assigns)
 		cw.spec = &sp
 	}
-	if cw.deadStatement(st, d) {
-		cw.dead++
+	*w.pending = append(*w.pending, pendingCopy{w: cw, st: st, d: d, depth: depth})
+}
+
+// runLoopCopies reads the per-item loop readings the walk took, after the
+// whole call is read, from the call's own allowance (loopCopyWork,
+// loopCopyEffects) and only into the effect slots the call left free
+// (maxEffects): so they take neither work nor effect slots from the call,
+// every effect of the call keeps the place it has without them, and the
+// Result stays within the cap every reader of it assumes (effectrules
+// Project, the fetched-script rule). A per-item reading only adds effects
+// (CHK-FX12-CANON round 6).
+func (w *walker) runLoopCopies() {
+	if w.pending == nil {
+		return
 	}
-	cw.enterStmt(st)
-	cw.walkScript(st.Cmds[0].Sub, depth)
-	w.cmdNo, w.copyWork, w.copyEffects = cw.cmdNo, cw.copyWork, cw.copyEffects
+	work, effs, cmdNo := loopCopyWork, 0, w.cmdNo
+	for _, p := range *w.pending {
+		if work <= 0 || effs >= loopCopyEffects || len(w.res.Effects) >= w.o.maxEffects() {
+			break
+		}
+		cw := p.w
+		cw.copyWork, cw.copyEffects, cw.cmdNo = work, effs, cmdNo
+		if cw.deadStatement(p.st, p.d) {
+			cw.dead++
+		}
+		cw.enterStmt(p.st)
+		cw.walkScript(p.st.Cmds[0].Sub, p.depth)
+		work, effs, cmdNo = cw.copyWork, cw.copyEffects, cw.cmdNo
+	}
+	*w.pending = nil
+	w.cmdNo = cmdNo
 }
 
 // walkCaptured walks a command substitution body: its output is the value
@@ -1078,11 +1125,13 @@ func (w *walker) leaveStmt() {
 
 func (w *walker) emit(e Effect) int {
 	if w.inCopy {
-		if w.copyEffects >= loopCopyEffects {
+		// A per-item loop reading stops quietly at its allowance or at the
+		// cap: the plain reading of the loop is in the Result already.
+		if w.copyEffects >= loopCopyEffects || len(w.res.Effects) >= w.o.maxEffects() {
 			return 0
 		}
 		w.copyEffects++
-	} else if len(w.res.Effects)-w.copyEffects >= w.o.maxEffects() {
+	} else if len(w.res.Effects) >= w.o.maxEffects() {
 		w.res.addUnknown(ReasonLimit)
 		return 0
 	}

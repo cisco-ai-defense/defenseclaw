@@ -216,7 +216,9 @@ func TestFX12CanonLoopBinding(t *testing.T) {
 	cdo.CWD = "/home/u/.ssh"
 	// Round 6: text a per-item body runs (sh -c) is parsed again per item;
 	// four such levels around a long body, then a write after the loops.
-	shText := strings.Repeat(": ; ", 120) + ":"
+	// Each level names $a, so each is read per item too (F2: without it no
+	// per-item reading is made and the row would not reach the copy budget).
+	shText := strings.Repeat(": $a ; ", 120) + ":"
 	for i := 0; i < 4; i++ {
 		shText = "for a in 1 2 3 4; do sh -c '" + strings.ReplaceAll(shText, "'", `'\''`) + "'; done"
 	}
@@ -239,10 +241,29 @@ func TestFX12CanonLoopBinding(t *testing.T) {
 		b.WriteString(`printf x > $HOME/.defenseclaw/config.yaml`)
 		return b.String()
 	}
+	// capped also wants the Result within the effect cap every reader of it
+	// assumes (effectrules.Project keeps the first maxEffects; round 6 F1).
+	capped := func(check func(Result) string) func(Result) string {
+		return func(r Result) string {
+			if len(r.Effects) > defaultMaxEffects {
+				return fmt.Sprintf("%d effects, over the cap %d", len(r.Effects), defaultMaxEffects)
+			}
+			return check(r)
+		}
+	}
 	runR2(t, []r2case{
 		{"nested shell text per item then a write", o, shText + `; printf x > $HOME/.defenseclaw/config.yaml`, r2Has(KindWrite, state, true), false},
-		{"per-item writes then the effect cap", o, slotsText("1 2 3 4"), r2Has(KindWrite, state, true), false},
-		{"plain-only twin of the effect cap row", o, slotsText("1 2 3 4 5"), r2Has(KindWrite, state, true), false},
+		{"per-item writes then the effect cap", o, slotsText("1 2 3 4"), capped(r2Has(KindWrite, state, true)), false},
+		{"plain-only twin of the effect cap row", o, slotsText("1 2 3 4 5"), capped(r2Has(KindWrite, state, true)), false},
+		{"per-item writes fill only the free slots", o, slotsText("1 2 3 4") + "; " + strings.Repeat(": > /home/u/proj/w; ", 8), capped(r2Has(KindWrite, state, true)), false},
+		{"body that breaks keeps the plain reading", o, `for d in /tmp /home/u/.ssh; do rm -rf "$d"; break; done`, func(r Result) string {
+			for _, e := range r.Effects {
+				if e.Kind == KindDelete && e.TargetState == TargetStateKnown && e.Target.Path == "/home/u/.ssh" {
+					return "a Known delete of an item the loop never reaches"
+				}
+			}
+			return r2HasUnknownTarget(KindDelete, ReasonDynamicExpansion)(r)
+		}, false},
 		{"loop HOME read by tilde", o, `for HOME in /home/u/.ssh; do echo k >> ~/authorized_keys; done`, r2Has(KindAppend, "/home/u/.ssh/authorized_keys", true), false},
 		// A cd in a loop body is conditional (the body may run zero times), so
 		// the cwd after it stays unknown, as in every loop: never a wrong Known.

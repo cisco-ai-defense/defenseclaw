@@ -280,7 +280,7 @@ func (w *posixWalker) stmt(st *syntax.Stmt, cond, pipeIn bool) {
 				// /home/$u/.defenseclaw/config.yaml; done was an unread $u).
 				// A longer list, a glob or a substitution keeps the variable
 				// unknown in the body.
-				if items, split, ok := w.loopItems(wl); ok && (bodyNames(cmd.Do, wl.Name.Value) || loopVarImplicit(wl.Name.Value)) {
+				if items, split, ok := w.loopItems(wl); ok && !bodyJumps(cmd.Do) && (bodyNames(cmd.Do, wl.Name.Value) || loopVarImplicit(wl.Name.Value)) {
 					// The shell expands every item before the first
 					// iteration: each goes to a hidden variable no shell
 					// text can name, and each iteration binds the loop
@@ -781,6 +781,33 @@ func bodyNames(body []*syntax.Stmt, name string) bool {
 				found = text(x.Value)
 			case *syntax.SglQuoted:
 				found = text(x.Value)
+			}
+			return !found
+		})
+		if found {
+			return true
+		}
+	}
+	return false
+}
+
+// bodyJumps reports a loop body that may leave its iteration early: a break,
+// continue, return or exit command anywhere in it. The per-item reading reads
+// every item to the end, so such a body keeps only the plain reading (the
+// variable unknown), never a Known target of an item the loop never reaches
+// (CHK-FX12-CANON round 6 F4).
+func bodyJumps(body []*syntax.Stmt) bool {
+	found := false
+	for _, st := range body {
+		syntax.Walk(st, func(n syntax.Node) bool {
+			if found {
+				return false
+			}
+			if c, ok := n.(*syntax.CallExpr); ok && len(c.Args) > 0 {
+				switch c.Args[0].Lit() {
+				case "break", "continue", "return", "exit":
+					found = true
+				}
 			}
 			return !found
 		})
