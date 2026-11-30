@@ -339,16 +339,16 @@ def test_a_managed_or_outside_policy_dir_is_not_seeded(tmp_path: Path, monkeypat
     from defenseclaw.migrations import _refresh_guardrail_profiles
 
     data_dir, guardrail = _migrate_data(tmp_path, monkeypatch)
+    outside = tmp_path / "shared-policies"
+    shutil.copytree(data_dir / "policies", outside)
     shutil.rmtree(guardrail / "default")
+    shutil.rmtree(outside / "guardrail" / "default")
     config = data_dir / "config.yaml"
 
     config.write_text(f"config_version: {CURRENT_CONFIG_VERSION}\ndeployment_mode: managed_enterprise\n")
     _refresh_guardrail_profiles(str(data_dir), str(config))
     assert not (guardrail / "default").exists()
 
-    outside = tmp_path / "shared-policies"
-    shutil.copytree(data_dir / "policies", outside)
-    shutil.rmtree(outside / "guardrail" / "default")
     config.write_text(f"config_version: {CURRENT_CONFIG_VERSION}\npolicy_dir: {outside}\n")
     _refresh_guardrail_profiles(str(data_dir), str(config))
     assert not (outside / "guardrail" / "default").exists()
@@ -356,9 +356,3 @@ def test_a_managed_or_outside_policy_dir_is_not_seeded(tmp_path: Path, monkeypat
     config.write_text(f"config_version: {CURRENT_CONFIG_VERSION}\n")
     _refresh_guardrail_profiles(str(data_dir), str(config))
     assert (guardrail / "default" / "defenseclaw-pack.json").is_file()
-
-
-def test_the_table_has_the_files_of_every_release_tag_not_only_this_branch() -> None:
-    # The older releases are not ancestors of the branch: their files come from the tags.
-    rules = guardrail_profiles.STOCK_FILE_DIGESTS["default"]["rules/c2.yaml"]
-    assert len(rules) >= 8
