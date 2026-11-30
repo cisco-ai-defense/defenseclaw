@@ -22,7 +22,8 @@ put back the file DefenseClaw last published: `ensure`, `repair`, an upgrade, th
 config-apply job that the guardian starts when it finds a changed file, and
 the config-apply job that applies a config change. Only `reconcile` accepts
 your edit of the file. Keep your own lines after DefenseClaw's settings block
-and before its hooks block. The guardian puts back a line added outside them,
+and before its hooks block: `reconcile` accepts only lines there. The guardian, and
+`reconcile` too, put back a line added outside them,
 any change inside DefenseClaw's blocks, a file that no longer parses as a
 whole, and a symbolic link put in place of the file. DefenseClaw replaces such
 a link and never writes to the file it points at. When DefenseClaw puts back
@@ -142,7 +143,7 @@ For OpenCode, DefenseClaw uses an existing `opencode.jsonc` instead of `opencode
 | Linux and macOS | The lifecycle (`ensure`, install, upgrade, repair) | The lifecycle | The lifecycle |
 | Windows | The lifecycle at install, upgrade and repair; the guardian repairs it | The guardian, with Windows-specific code | The guardian, with the machine-policy engine that Linux and macOS use |
 
-On every OS the guardian keeps each enrolled user's DefenseClaw runtime in step with the policy, and `verify` reports any drift. On Linux and macOS the guardian never writes machine policy itself: when DefenseClaw's Claude Code drop-in, or DefenseClaw's part of Codex `requirements.toml`, is edited or deleted it logs a tamper and starts the lifecycle's config-apply job, whose `ensure` puts the file back within seconds.
+On every OS the guardian keeps each enrolled user's DefenseClaw runtime in step with the policy, and `verify` reports any drift. On Linux and macOS the guardian never writes machine policy itself: when DefenseClaw's Claude Code drop-in, or DefenseClaw's part of Codex `requirements.toml`, is edited or deleted it logs a tamper and starts the lifecycle's config-apply job, whose `ensure` puts the file back within seconds. The GitHub Copilot CLI drop-in in `policy.d` is watched the same way. OpenCode's `opencode.json` is not: it is OpenCode's own managed config, which administrators also edit, so `status` and `verify` report a changed, removed or loosened file (`machine_policy_incomplete`) and the next `ensure` or `repair` puts DefenseClaw's plugin entry back.
 
 On Windows, Codex's `requirements.toml` stays installed for every enabled Codex deployment, including one with zero enrolled users. The lifecycle writes it at install, upgrade or repair, and the guardian repairs it. If `%ProgramData%\OpenAI\Codex`, or the `OpenAI` folder above it, is deleted, the standalone guardian recreates it on its next pass with the protection Setup gives it, and logs that it did. A link on that path is not followed or changed: the guardian names the link once, with the `cmd /c rmdir` command that removes it, and keeps refusing until it is gone. `status` reports a Codex install it could not enroll and names missing policy; treat that warning as a protection failure and stop Codex use until repair succeeds.
 
