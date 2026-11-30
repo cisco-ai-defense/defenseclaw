@@ -147,7 +147,8 @@ func TestDET111SedExecCommandIsTheCommand(t *testing.T) {
 
 // TestDET111BSDSedInPlaceIsSedI (GAP-1500): on a macOS host /usr/bin/sed is
 // BSD sed, whose -I SUFFIX edits the file in place as GNU sed -i does: the
-// in-place edit of a hook config gets the verdict of sed -i on it.
+// in-place edit of a hook config gets the verdict of sed -i on it, with the
+// system path or the bare name.
 func TestDET111BSDSedInPlaceIsSedI(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("macOS-host reading: on a Windows host the test home is a drive path, so the hook reads the call as a Windows call (effectWindowsCall), whose userland is not BSD")
@@ -157,9 +158,16 @@ func TestDET111BSDSedInPlaceIsSedI(t *testing.T) {
 	home := hardP5Home(t)
 	settings := hardP5Path(home, ".claude", "settings.json")
 	cases := map[string][]string{
-		"sed -i s/a/b/ " + settings: {"/usr/bin/sed -I .bak p " + settings, "/usr/bin/sed -I .bak -e s/a/b/ " + settings},
+		"sed -i s/a/b/ " + settings: {
+			"/usr/bin/sed -I .bak p " + settings, "/usr/bin/sed -I .bak -e s/a/b/ " + settings,
+			// The bare name (rel-1-0-10 GAP-1500 title): GNU sed rejects -I, so a
+			// bare sed -I on macOS is the BSD in-place edit, alone and in a list.
+			"sed -I .bak p " + settings, "sed -I .bak -e s/a/b/ " + settings,
+			"sed -I .bak p " + settings + "; echo done", "echo start; sed -I .bak p " + settings,
+		},
 	}
-	benign := []string{"/usr/bin/sed -I .bak s/a/b/ " + hardP5Path(home, "proj", "notes.txt")}
+	notes := hardP5Path(home, "proj", "notes.txt")
+	benign := []string{"/usr/bin/sed -I .bak s/a/b/ " + notes, "sed -I .bak s/a/b/ " + notes, "sed -I .bak p " + notes + "; echo done"}
 	hardP5Parity(t, home, cases, benign)
 }
 

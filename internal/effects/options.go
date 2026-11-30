@@ -62,7 +62,9 @@ type Options struct {
 	// system path (/bin/cp, /usr/bin/tee, ...) is then read with the BSD row of
 	// the programs whose flags differ from GNU coreutils (cp, mv, ln, rm, unlink,
 	// install, tee): a flag the BSD tool rejects is unaccounted (rel-1-0-10
-	// GAP-0219). A bare name keeps the GNU row (gnubin may be first on PATH).
+	// GAP-0219). A bare name keeps the GNU row (gnubin may be first on PATH),
+	// except a bare sed with -I, which GNU sed rejects: it gets the BSD
+	// in-place reading (rel-1-0-10 GAP-1500).
 	// Derived by the caller (the host is macOS), never from GOOS here. Ignored
 	// for the Windows flavor.
 	BSDUserland bool

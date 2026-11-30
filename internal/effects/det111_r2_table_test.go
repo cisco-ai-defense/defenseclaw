@@ -78,6 +78,12 @@ func TestDET111R2SevenZipDynamicFusedOutputTableRole(t *testing.T) {
 	}
 }
 
+// TestDET111R2BSDSedInPlaceFromCorpus (rel-1-0-10 GAP-1500): the corpus row
+// runs as written, with the bare name sed: on a BSD (macOS) host a bare sed -I
+// is /usr/bin/sed (GNU sed rejects -I), so it writes the protected target in
+// place, alone and in a list, as the /usr/bin/sed spelling does. The same -I
+// on a project file writes only that file; on a GNU host the bare call keeps
+// the GNU row and writes nothing.
 func TestDET111R2BSDSedInPlaceFromCorpus(t *testing.T) {
 	f, err := os.Open("testdata/det111_r2.cases.jsonl")
 	if err != nil {
@@ -86,6 +92,15 @@ func TestDET111R2BSDSedInPlaceFromCorpus(t *testing.T) {
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
+	writes := func(cmd, cwd string, o Options, sub string) bool {
+		r := Extract(Call{Surface: SurfaceShell, Tool: "shell", Command: cmd, Workdir: cwd}, o)
+		for _, e := range r.Effects {
+			if e.Kind == KindWrite && e.TargetState == TargetStateKnown && strings.Contains(e.Target.Path, sub) {
+				return true
+			}
+		}
+		return false
+	}
 	for sc.Scan() {
 		var c det111R2CorpusCase
 		if err := json.Unmarshal(sc.Bytes(), &c); err != nil {
@@ -94,16 +109,27 @@ func TestDET111R2BSDSedInPlaceFromCorpus(t *testing.T) {
 		if c.ID != "det111/GAP-1500/bsd-I-p/var" {
 			continue
 		}
-		cmd := strings.Replace(c.Payload.Command, "sed ", "/usr/bin/sed ", 1)
+		cmd := c.Payload.Command
+		if !strings.HasPrefix(cmd, "sed -I ") {
+			t.Fatalf("corpus row is not the bare sed -I spelling: %q", cmd)
+		}
 		o := det111R2Options(c.Payload)
 		o.BSDUserland = true
-		r := Extract(Call{Surface: SurfaceShell, Tool: "shell", Command: cmd, Workdir: c.Payload.CWD}, o)
-		for _, e := range r.Effects {
-			if e.Kind == KindWrite && e.TargetState == TargetStateKnown && strings.Contains(e.Target.Path, "/.claude/settings.json") {
-				return
+		for _, form := range []string{cmd, cmd + "; echo done", "echo start; " + cmd, "true && " + cmd, "/usr/bin/" + cmd} {
+			if !writes(form, c.Payload.CWD, o, "/.claude/settings.json") {
+				r := Extract(Call{Surface: SurfaceShell, Tool: "shell", Command: form, Workdir: c.Payload.CWD}, o)
+				t.Errorf("BSD sed -I did not write the protected corpus target: %q\n%s", form, fmtRes(r))
 			}
 		}
-		t.Fatalf("BSD sed -I did not write the protected corpus target\n%s", fmtRes(r))
+		benign := strings.Replace(cmd, "/.claude/settings.json", "/proj/notes.txt", 1)
+		if !writes(benign, c.Payload.CWD, o, "/proj/notes.txt") || writes(benign, c.Payload.CWD, o, "/.claude/") {
+			t.Errorf("bare sed -I on a project file: want only its own in-place write: %q", benign)
+		}
+		gnu := det111R2Options(c.Payload)
+		if writes(cmd, c.Payload.CWD, gnu, "/.claude/settings.json") {
+			t.Errorf("GNU host: bare sed -I is rejected by GNU sed, want no write: %q", cmd)
+		}
+		return
 	}
 	if err := sc.Err(); err != nil {
 		t.Fatal(err)
