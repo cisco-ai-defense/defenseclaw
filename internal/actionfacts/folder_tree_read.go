@@ -96,7 +96,7 @@ func posixCopyRecursive(argv []string) bool {
 // list names only and are not content readers.
 func ReadsFolderContent(command CommandFact) bool {
 	if !contentSearchProgram(strings.ToLower(command.Program)) &&
-		!(len(command.Argv) == 1 && strings.EqualFold(command.Program, "search_code")) {
+		(len(command.Argv) != 1 || !strings.EqualFold(command.Program, "search_code")) {
 		return false
 	}
 	if command.Effect != EffectExecute || !hasFactOperation(command, OperationSearch) ||

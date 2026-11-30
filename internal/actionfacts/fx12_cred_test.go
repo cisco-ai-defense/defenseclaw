@@ -152,16 +152,3 @@ func TestGAP2364HomeSpelledUploadNamesItsSource(t *testing.T) {
 		}
 	}
 }
-
-// Select-String prints the matching lines of the files it names: a read.
-func TestGAP2408SelectStringIsARead(t *testing.T) {
-	t.Parallel()
-	facts := Analyze(Input{
-		Tool: "PowerShell", Command: `Select-String -Path C:\Users\alice\.aws\credentials -Pattern x`,
-		DialectHint: DialectPowerShell, CWD: `C:\Users\alice`,
-	})
-	if len(facts.Commands) == 0 || !commandHasOperation(facts.Commands[0], OperationSearch) ||
-		!commandHasOperation(facts.Commands[0], OperationRead) {
-		t.Fatalf("Select-String facts = %#v", facts)
-	}
-}

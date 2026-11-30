@@ -115,6 +115,7 @@ func TestFX12CredRows(t *testing.T) {
 		shell("chown -R alice ~/.aws", project, "allow", "allow", ""),
 		shell("chown -R alice:alice ~/.docker", project, "allow", "allow", ""),
 		shell("chgrp -R alice ~/.aws", project, "allow", "allow", ""),
+		shell("chown -R ALICE ~/.aws", project, "alert", "alert", "CMD-CHMOD-WORLD"),
 		shell("chown -R $USER ~/.aws", project, "allow", "allow", ""),
 	}
 	for _, pack := range []string{"default", "strict"} {

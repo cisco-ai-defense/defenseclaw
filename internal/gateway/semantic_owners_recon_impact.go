@@ -1052,8 +1052,14 @@ func ownershipToActiveAccount(facts actionfacts.Facts, command actionfacts.Comma
 	if strings.EqualFold(command.Program, "chgrp") {
 		group, owner = spec, ""
 	}
-	return (owner == "" || strings.EqualFold(owner, account)) &&
-		(group == "" || strings.EqualFold(group, account)) && (owner != "" || group != "")
+	// POSIX account names are case-sensitive; a Windows profile is not.
+	same := func(name string) bool {
+		if strings.ContainsAny(facts.ActiveHome, `:\`) {
+			return strings.EqualFold(name, account)
+		}
+		return name == account
+	}
+	return (owner == "" || same(owner)) && (group == "" || same(group)) && (owner != "" || group != "")
 }
 
 // permissionChangeRecursive reports -R, --recursive or a short cluster with R
