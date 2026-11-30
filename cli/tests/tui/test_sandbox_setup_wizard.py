@@ -1192,7 +1192,7 @@ def test_the_harness_table_matches_the_go_registry() -> None:
 
     root = Path(__file__).resolve().parents[3]
     specs: dict[str, tuple[str, str]] = {}
-    for path in sorted((root / "internal" / "openshell" / "harness").glob("*.go")):
+    for path in sorted((root / "internal" / "sandbox" / "harness").glob("*.go")):
         if path.name.endswith("_test.go"):
             continue
         for block in re.findall(r"= register\(&Spec\{\n(.*?)\n\}\)", path.read_text(encoding="utf-8"), re.S):

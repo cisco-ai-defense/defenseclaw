@@ -17,6 +17,9 @@ const modulePrefix = "github.com/defenseclaw/defenseclaw/internal/sandbox/"
 // backends are the backend subtrees under internal/sandbox.
 var backends = map[string]bool{"openshell": true}
 
+// backendModules are third-party modules only a backend may import, by backend.
+var backendModules = map[string]string{"github.com/ai-openshell/": "openshell"}
+
 // backendDebt are the backend packages a neutral package still imports
 // (test files included), by neutral package. It only shrinks: a new import
 // fails TestSandboxLayout, and so does an entry nothing uses any more.
@@ -61,7 +64,13 @@ func TestSandboxLayout(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if rel, ok := strings.CutPrefix(ip, modulePrefix); ok {
+			rel, ok := strings.CutPrefix(ip, modulePrefix)
+			for prefix, backend := range backendModules {
+				if strings.HasPrefix(ip, prefix) {
+					rel, ok = backend+"/"+ip, true
+				}
+			}
+			if ok {
 				if imports[dir] == nil {
 					imports[dir] = map[string]bool{}
 				}

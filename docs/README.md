@@ -19,7 +19,7 @@ procedures, package-local notes, generated schema references, and test fixtures.
 | Observability v8 | [`OBSERVABILITY.md`](OBSERVABILITY.md) | `schemas/telemetry/v8/`, `schemas/config/v8/`, `internal/observability/` |
 | Agent Substrate | [`SUBSTRATE.md`](SUBSTRATE.md), [`examples/substrate/eks/`](examples/substrate/eks/README.md) | `internal/substrate/`, `internal/cli/substrate*.go`, `deploy/helm/defenseclaw-substrate/` |
 | Gateway | [`reference/GATEWAY_SPEC.md`](reference/GATEWAY_SPEC.md) | `internal/gateway/` |
-| OpenShell sandbox | [`SANDBOX.md`](SANDBOX.md) (architecture, and what the retired standalone install left), [`OPENSHELL_SANDBOX_EVENTS.md`](OPENSHELL_SANDBOX_EVENTS.md) (telemetry) | `internal/sandbox/openshell/`, `internal/sandboxauth/`, `policies/sandbox/` |
+| OpenShell sandbox | [`SANDBOX.md`](SANDBOX.md) (architecture, and what the retired standalone install left), [`OPENSHELL_SANDBOX_EVENTS.md`](OPENSHELL_SANDBOX_EVENTS.md) (telemetry) | `internal/sandbox/` (OpenShell under `internal/sandbox/openshell/`), `internal/sandboxauth/`, `policies/sandbox/` |
 | Private upstream security | [`reference/PRIVATE_UPSTREAMS.md`](reference/PRIVATE_UPSTREAMS.md) | `internal/netguard/`, `internal/gateway/provider.go` |
 | Testing | [`TESTING.md`](TESTING.md), [`E2E.md`](E2E.md), [`SECURITY-TEST-SUITE.md`](SECURITY-TEST-SUITE.md) | `Makefile`, `.github/workflows/`, component tests |
 | Release engineering | [`RELEASE_RUNBOOK.md`](RELEASE_RUNBOOK.md) | `.github/workflows/release.yaml`, `scripts/install.sh`, `scripts/install.ps1` |

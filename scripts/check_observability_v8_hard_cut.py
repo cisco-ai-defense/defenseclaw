@@ -49,6 +49,10 @@ REMOVED_RUNTIME_PATHS = (
     "internal/sandbox/network_policy.go",
     "internal/sandbox/openshell.go",
     "internal/sandbox/policy.go",
+    "internal/sandbox/endpoints_test.go",
+    "internal/sandbox/install_test.go",
+    "internal/sandbox/network_policy_test.go",
+    "internal/sandbox/openshell_test.go",
     "cli/defenseclaw/tui/services/gateway_events.py",
     "internal/audit/sinkconfig",
     "internal/audit/sinks",
@@ -111,6 +115,8 @@ RULES = (
         "legacy-openshell-sandbox-runtime",
         re.compile(
             r"\bsandbox\.(?:OpenShell|NewWithFallback|ParseOpenShellPolicy)\b|"
+            r"\btype\s+(?:OpenShell\s+struct|OpenShellPolicy\b)|"
+            r"\bfunc\s+(?:NewWithFallback|ParseOpenShellPolicy|VerifyOpenShellBinary|StripPolicyHeader)\b|"
             r"\b(?:LookPath|Command|which)\(\s*[\"']openshell-sandbox[\"']|"
             r"\bWriteSandboxPolicy\b|\bEvaluateSandbox\b|\bopenclaw_cmd_prefix\b",
         ),

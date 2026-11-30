@@ -117,6 +117,14 @@ def test_hard_cut_checker_names_the_retired_sandbox_files_not_the_sandbox_layer(
         (item["rule"], item["path"]) for item in failures
     ]
 
+    # The retired runtime under a new file name is caught by its definitions.
+    _write(tmp_path, "internal/sandbox/runtime.go", "func NewWithFallback(binaryPath, policyDir, fallbackDir string) *OpenShell {\n")
+    _write(tmp_path, "internal/sandbox/endpoints_test.go", "package sandbox\n")
+    failures, _ = check(tmp_path)
+    pairs = [(item["rule"], item["path"]) for item in failures]
+    assert ("legacy-openshell-sandbox-runtime", "internal/sandbox/runtime.go") in pairs
+    assert ("removed-runtime-path", "internal/sandbox/endpoints_test.go") in pairs
+
 
 def test_hard_cut_checker_rejects_ambient_otel_direct_alert_sql_and_legacy_span_arm(tmp_path: Path) -> None:
     _write(
