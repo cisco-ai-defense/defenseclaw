@@ -1,0 +1,546 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package actionfacts
+
+import (
+	"strconv"
+	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// The read builtin as data (rel-1-0-10:GAP-2433, rel-1-0-6:GAP-1051). One
+// model says which variables a call of read sets and to what, and every
+// reader that follows a read uses it: the loop bindings and the statement
+// reads of the simple-command walk, the certain bindings that end a loop
+// word (simpleBinder.callBinds), the gateway here-string twin and the
+// hookpaths loop writer. The option words are split by the one grammar of the
+// builtin, hereDocBuiltinOptionTable["read"] (the union of the bash and zsh
+// spellings); readOptionEffects says what each letter does to the value. A
+// form the model does not read (a word made at run time, an array, a
+// descriptor it cannot follow, a letter whose zsh meaning reads from
+// elsewhere) is Unknown, with the reason: never a read that binds nothing.
+
+// readEffect is what one option letter of read does to its values.
+type readEffect uint8
+
+const (
+	// readKeeps leaves the values as they are: terminal-only options and the
+	// bash prompt.
+	readKeeps readEffect = iota
+	// readRaw (-r) reads a backslash as an ordinary character.
+	readRaw
+	// readDelim (-d) ends the record at the first character of its value, a
+	// NUL for the empty value.
+	readDelim
+	// readCount (-n) ends the record after that many characters.
+	readCount
+	// readExact (-N) reads that many characters: the delimiter and IFS are not
+	// special.
+	readExact
+	// readTimeout (-t) reads nothing for a static 0 and the record otherwise.
+	readTimeout
+	// readFD (-u) reads from that descriptor.
+	readFD
+	// readArray (-a in bash, -A in zsh) gives the fields to an array.
+	readArray
+	// readElsewhere takes the value from somewhere the model does not read.
+	readElsewhere
+	// readInvalid is a letter the shell does not have: the call fails.
+	readInvalid
+)
+
+// readOptionEffect is the effect of one letter in bash and in zsh.
+type readOptionEffect struct{ bash, zsh readEffect }
+
+// readOptionEffects covers every letter of hereDocBuiltinOptionTable["read"]
+// (TestReadOptionEffectsCoverTheGrammar).
+var readOptionEffects = map[byte]readOptionEffect{
+	'r': {readRaw, readRaw},
+	's': {readKeeps, readKeeps},
+	// bash: readline at a terminal; zsh: echo the words and assign nothing.
+	'e': {readKeeps, readElsewhere},
+	'E': {readInvalid, readKeeps},
+	'i': {readKeeps, readInvalid},
+	// bash: a prompt; zsh: read from the coprocess.
+	'p': {readKeeps, readElsewhere},
+	'd': {readDelim, readDelim},
+	// zsh: -n goes with -c or -l, the completion forms.
+	'n': {readCount, readElsewhere},
+	'N': {readExact, readInvalid},
+	// zsh: -t takes an optional number of its own.
+	't': {readTimeout, readElsewhere},
+	'u': {readFD, readFD},
+	'a': {readArray, readInvalid},
+	'A': {readInvalid, readArray},
+	'k': {readInvalid, readElsewhere},
+	'c': {readInvalid, readElsewhere},
+	'l': {readInvalid, readElsewhere},
+	'q': {readInvalid, readElsewhere},
+	'z': {readInvalid, readElsewhere},
+}
+
+// ReadUnsetIFS stands for an IFS that is not set (space, tab and newline)
+// where the model takes an IFS value: no IFS can hold a NUL.
+const ReadUnsetIFS = "\x00"
+
+// ReadCall is a call of the read builtin as the model reads it.
+type ReadCall struct {
+	// Names are the variables the call sets: its name operands, REPLY when it
+	// has none, the array of -a or -A.
+	Names []string
+	// Reply marks a call without name operands: REPLY takes the record as it
+	// is, not split.
+	Reply bool
+	// OwnIFS marks an IFS prefix assignment (IFS=: read ...), with its value.
+	OwnIFS bool
+	IFS    string
+	// FD is the descriptor read reads (-u), "0" for its standard input.
+	FD string
+	// Certain marks a call that sets its names whenever it reads a record:
+	// only -r and -s among its options (a prompt, a timeout, a delimiter, a
+	// count or a descriptor may end the read first, and zsh reads some
+	// letters otherwise).
+	Certain bool
+	// Unknown is why the model cannot give the values, "" when it can. The
+	// names then hold a value the walk does not know.
+	Unknown string
+	// Elsewhere marks a call that zsh reads from another source or does not
+	// assign (-p, -t, -n, -e): the values are bash's, and not certain.
+	Elsewhere bool
+	raw       bool
+	delim     rune
+	count     int
+	exact     bool
+	// none marks a call that reads nothing (-t 0, -n 0).
+	none bool
+}
+
+// ParseReadCall reads a call of read (also after builtin or command). ok is
+// false for any other call.
+func ParseReadCall(call *syntax.CallExpr) (read ReadCall, ok bool) {
+	if call == nil || len(call.Args) == 0 {
+		return ReadCall{}, false
+	}
+	at := 0
+	for at < len(call.Args) {
+		word, static := simpleStaticWord(call.Args[at], nil)
+		if !static {
+			return ReadCall{}, false
+		}
+		if word == "builtin" || word == "command" {
+			at++
+			continue
+		}
+		if word != "read" {
+			return ReadCall{}, false
+		}
+		break
+	}
+	if at == len(call.Args) {
+		return ReadCall{}, false
+	}
+	read = ReadCall{FD: "0", Certain: true, delim: '\n'}
+	unknown := func(reason string) {
+		if read.Unknown == "" {
+			read.Unknown = reason
+		}
+		read.Certain = false
+	}
+	for _, assign := range call.Assigns {
+		if assign.Name == nil || assign.Name.Value != "IFS" {
+			continue
+		}
+		switch {
+		case assign.Append || assign.Naked || assign.Array != nil || assign.Index != nil:
+			unknown("IFS prefix")
+		case assign.Value == nil:
+			read.OwnIFS, read.IFS = true, ""
+		default:
+			value, static := simpleStaticWord(assign.Value, nil)
+			if !static {
+				unknown("IFS made at run time")
+			}
+			read.OwnIFS, read.IFS = true, value
+		}
+	}
+	spec := hereDocBuiltinOptionTable["read"]
+	options := true
+	array := ""
+	for index := at + 1; index < len(call.Args); index++ {
+		word, static := simpleStaticWord(call.Args[index], nil)
+		if !static {
+			unknown("word made at run time")
+			options = false
+			continue
+		}
+		if options && word == "--" {
+			options = false
+			continue
+		}
+		if options && len(word) > 1 && word[0] == '-' {
+			for at := 1; at < len(word); at++ {
+				letter := word[at]
+				effect, known := readOptionEffects[letter]
+				if !known || !strings.ContainsRune(spec.letters, rune(letter)) {
+					unknown("option -" + string(letter))
+					read.none = true
+					continue
+				}
+				value, valueStatic, valued := "", true, strings.IndexByte(spec.valued, letter) >= 0
+				if valued {
+					switch {
+					case at+1 < len(word):
+						value = word[at+1:]
+					case index+1 < len(call.Args):
+						index++
+						value, valueStatic = simpleStaticWord(call.Args[index], nil)
+					default:
+						unknown("option -" + string(letter) + " without its value")
+						read.none = true
+					}
+				}
+				if name := read.apply(letter, effect, value, valueStatic, unknown); name != "" {
+					array = name
+				}
+				if valued {
+					break
+				}
+			}
+			continue
+		}
+		options = false
+		if !simpleVariableName(word) {
+			unknown("name " + word)
+			continue
+		}
+		read.Names = append(read.Names, word)
+	}
+	switch {
+	case array != "":
+		// bash gives the fields to the array and ignores the names; zsh -A
+		// takes the first name as the array.
+		read.Names = append([]string{array}, read.Names...)
+	case len(read.Names) == 0:
+		read.Names, read.Reply = []string{"REPLY"}, true
+	}
+	return read, true
+}
+
+// apply adds what one option letter does; it returns the array an array
+// option names.
+func (read *ReadCall) apply(letter byte, effect readOptionEffect, value string, static bool, unknown func(string)) (array string) {
+	if letter != 'r' && letter != 's' {
+		read.Certain = false
+	}
+	switch {
+	case effect.bash == readArray || effect.zsh == readArray && effect.bash == readInvalid:
+		unknown("array option -" + string(letter))
+	case effect.zsh == readElsewhere && effect.bash == readInvalid:
+		unknown("zsh option -" + string(letter))
+	case effect.zsh == readElsewhere || effect.zsh == readArray:
+		read.Elsewhere = true
+	}
+	semantic := effect.bash
+	if semantic == readInvalid {
+		semantic = effect.zsh
+	}
+	switch semantic {
+	case readRaw:
+		read.raw = true
+	case readDelim:
+		if !static {
+			unknown("delimiter made at run time")
+			break
+		}
+		read.delim = 0
+		for _, char := range value {
+			read.delim = char
+			break
+		}
+	case readCount, readExact:
+		count, err := strconv.Atoi(value)
+		if !static || err != nil || count < 0 {
+			unknown("count")
+			break
+		}
+		read.count, read.exact = count, semantic == readExact
+		read.none = read.none || count == 0
+	case readTimeout:
+		if seconds, err := strconv.ParseFloat(value, 64); static && err == nil && seconds == 0 {
+			read.none = true
+		}
+	case readFD:
+		if _, err := strconv.Atoi(value); !static || err != nil {
+			unknown("descriptor")
+			break
+		}
+		read.FD = value
+	case readArray:
+		if static && simpleVariableName(value) {
+			return value
+		}
+	}
+	return ""
+}
+
+// Binds reports whether the call can set its names: it reads a record.
+func (read ReadCall) Binds() bool { return !read.none }
+
+// readChar is one character of a record; quoted marks one a backslash
+// quoted (read without -r), which is never a delimiter or IFS.
+type readChar struct {
+	char   rune
+	quoted bool
+}
+
+// Readings returns the values the names take from input with ifs
+// (ReadUnsetIFS for an unset IFS), one list per record: each call of read,
+// or each pass of a while read loop, takes the next record. The text after
+// the last delimiter is a record too: read assigns it and fails, so a loop
+// does not run its body with it, but no reading is lost by keeping it. At
+// most limit records are read; truncated reports more.
+func (read ReadCall) Readings(input, ifs string, limit int) (readings [][]string, truncated bool) {
+	if read.none {
+		return nil, false
+	}
+	var record []readChar
+	runes := []rune(input)
+	add := func() bool {
+		if len(readings) == limit {
+			truncated = true
+			return false
+		}
+		readings = append(readings, read.values(record, ifs))
+		record = nil
+		return true
+	}
+	for at := 0; at < len(runes); at++ {
+		char := runes[at]
+		switch {
+		case !read.raw && char == '\\':
+			if at+1 == len(runes) {
+				// A backslash at the end of the input quotes nothing.
+				continue
+			}
+			at++
+			if runes[at] == '\n' {
+				// A backslash and a newline continue the record.
+				continue
+			}
+			record = append(record, readChar{runes[at], true})
+		case char == read.delim && !read.exact:
+			if !add() {
+				return readings, truncated
+			}
+			continue
+		default:
+			record = append(record, readChar{char: char})
+		}
+		if read.count > 0 && len(record) == read.count && !add() {
+			return readings, truncated
+		}
+	}
+	if len(record) != 0 {
+		add()
+	}
+	return readings, truncated
+}
+
+// values splits one record into the values of the names, as bash does: each
+// name but the last takes one field; the last takes the rest of the record
+// without the IFS whitespace that ends it, and without one other IFS
+// character that ends it when that is the only IFS character left. REPLY and
+// -N take the record as it is.
+func (read ReadCall) values(record []readChar, ifs string) []string {
+	if ifs == ReadUnsetIFS {
+		ifs = " \t\n"
+	}
+	text := func(chars []readChar) string {
+		var out strings.Builder
+		for _, char := range chars {
+			out.WriteRune(char.char)
+		}
+		return out.String()
+	}
+	out := make([]string, len(read.Names))
+	if read.Reply || read.exact {
+		out[0] = text(record)
+		return out
+	}
+	separator := func(char readChar) bool { return !char.quoted && strings.ContainsRune(ifs, char.char) }
+	white := func(char readChar) bool {
+		return separator(char) && (char.char == ' ' || char.char == '\t' || char.char == '\n')
+	}
+	at := 0
+	skipWhite := func() {
+		for at < len(record) && white(record[at]) {
+			at++
+		}
+	}
+	skipWhite()
+	for index := 0; index < len(out)-1; index++ {
+		start := at
+		for at < len(record) && !separator(record[at]) {
+			at++
+		}
+		out[index] = text(record[start:at])
+		skipWhite()
+		if at < len(record) && separator(record[at]) && !white(record[at]) {
+			at++
+			skipWhite()
+		}
+	}
+	rest := record[at:]
+	for len(rest) != 0 && white(rest[len(rest)-1]) {
+		rest = rest[:len(rest)-1]
+	}
+	if last := len(rest) - 1; last >= 0 && separator(rest[last]) {
+		only := true
+		for _, char := range rest[:last] {
+			only = only && !separator(char)
+		}
+		if only {
+			rest = rest[:last]
+		}
+	}
+	out[len(out)-1] = text(rest)
+	return out
+}
+
+// ReadInput is the text a read consumes, as words the walk expands and the
+// text between them. The zero ReadInput (Known false) is an input the model
+// does not have: the hook's standard input, a file, a program.
+type ReadInput struct {
+	parts []readInputPart
+	// Known reports an input the model reads.
+	Known bool
+	// Literal reports an input of literal words only.
+	Literal bool
+}
+
+type readInputPart struct {
+	word *syntax.Word
+	text string
+	// echo marks a word echo writes: zsh echo reads a backslash in it as an
+	// escape, so such a word is not read. option marks echo's first word,
+	// which is an option when it starts with -.
+	echo, option bool
+	// lines allows a newline in the value (a here-document body).
+	lines bool
+}
+
+// Text expands the input with value, the expansion of one word by the
+// caller's walk. known is false when a word has no static value, or a
+// value echo or a glob would change.
+func (input ReadInput) Text(value func(word *syntax.Word, lines bool) (string, bool)) (string, bool) {
+	if !input.Known {
+		return "", false
+	}
+	var out strings.Builder
+	for _, part := range input.parts {
+		if part.word == nil {
+			out.WriteString(part.text)
+			continue
+		}
+		text, known := value(part.word, part.lines)
+		if !known || part.echo && strings.ContainsAny(text, "\\*?[") || part.option && strings.HasPrefix(text, "-") {
+			return "", false
+		}
+		out.WriteString(text)
+	}
+	return out.String(), true
+}
+
+// ReadInputOf returns the input of descriptor fd for a read whose own
+// redirects are own, whose enclosing loop has the redirects around, and
+// whose standard input is the pipeline stage pipe (nil for none). The last
+// redirect of the descriptor wins, own before around; a descriptor no
+// redirect names is the stage for 0 and unknown otherwise.
+func ReadInputOf(own, around []*syntax.Redirect, pipe *syntax.Stmt, fd string) ReadInput {
+	for _, redirs := range [][]*syntax.Redirect{own, around} {
+		for index := len(redirs) - 1; index >= 0; index-- {
+			redir := redirs[index]
+			n := "0"
+			if redir.N != nil {
+				n = redir.N.Value
+			}
+			if n != fd {
+				continue
+			}
+			switch redir.Op {
+			case syntax.WordHdoc:
+				return ReadInput{parts: []readInputPart{{word: redir.Word}, {text: "\n"}}, Known: true,
+					Literal: simpleLiteralWord(redir.Word)}
+			case syntax.Hdoc, syntax.DashHdoc:
+				if redir.Hdoc == nil {
+					return ReadInput{Known: true, Literal: true}
+				}
+				return ReadInput{parts: []readInputPart{{word: redir.Hdoc, lines: true}}, Known: true,
+					Literal: simpleLiteralWord(redir.Hdoc)}
+			case syntax.RdrIn:
+				if redir.Word != nil && len(redir.Word.Parts) == 1 {
+					if sub, ok := redir.Word.Parts[0].(*syntax.ProcSubst); ok && sub.Op == syntax.CmdIn && len(sub.Stmts) == 1 {
+						return readStageInput(sub.Stmts[0])
+					}
+				}
+				return ReadInput{}
+			case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob, syntax.DplOut:
+				// Another direction of the same number: not this input.
+				continue
+			default:
+				return ReadInput{}
+			}
+		}
+	}
+	if fd != "0" || pipe == nil {
+		return ReadInput{}
+	}
+	return readStageInput(pipe)
+}
+
+// readStageInput returns what a static echo or printf stage writes: echo
+// its words joined by a space and a newline, printf '%s\n' or '%s' each word
+// with or without a newline. Any other stage is unknown.
+func readStageInput(stage *syntax.Stmt) ReadInput {
+	if stage == nil || stage.Negated || stage.Background || len(stage.Redirs) != 0 {
+		return ReadInput{}
+	}
+	call, ok := stage.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Assigns) != 0 || len(call.Args) < 2 {
+		return ReadInput{}
+	}
+	program, static := simpleStaticWord(call.Args[0], nil)
+	if !static {
+		return ReadInput{}
+	}
+	input := ReadInput{Known: true, Literal: true}
+	switch program {
+	case "echo":
+		// echo takes a leading -n, -e or -E as an option (readInputPart.option).
+		for index, word := range call.Args[1:] {
+			if index > 0 {
+				input.parts = append(input.parts, readInputPart{text: " "})
+			}
+			input.parts = append(input.parts, readInputPart{word: word, echo: true, option: index == 0})
+			input.Literal = input.Literal && simpleLiteralWord(word)
+		}
+		input.parts = append(input.parts, readInputPart{text: "\n"})
+	case "printf":
+		format, static := simpleStaticWord(call.Args[1], nil)
+		if !static || format != "%s\\n" && format != "%s" || len(call.Args) < 3 {
+			return ReadInput{}
+		}
+		for _, word := range call.Args[2:] {
+			input.parts = append(input.parts, readInputPart{word: word})
+			if format == "%s\\n" {
+				input.parts = append(input.parts, readInputPart{text: "\n"})
+			}
+			input.Literal = input.Literal && simpleLiteralWord(word)
+		}
+	default:
+		return ReadInput{}
+	}
+	return input
+}

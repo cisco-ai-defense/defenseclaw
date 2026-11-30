@@ -211,14 +211,16 @@ func hereStringPipeTwin(command, home string, split, straight bool) (string, boo
 			}
 		}
 		if call, ok := stmt.Cmd.(*syntax.CallExpr); ok {
-			if name, value, ok := actionfacts.HereStringRead(call, word); ok {
+			if names, values, ok := actionfacts.HereStringRead(call, word); ok {
 				all, some := readBinds(call)
 				if all || some {
 					mixed = mixed || !all
-					stmt.Cmd, stmt.Redirs, changed = &syntax.CallExpr{Assigns: []*syntax.Assign{{
-						Name:  &syntax.Lit{Value: name},
-						Value: &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: value}}},
-					}}}, rest, true
+					assigns := make([]*syntax.Assign, len(names))
+					for index, name := range names {
+						assigns[index] = &syntax.Assign{Name: &syntax.Lit{Value: name},
+							Value: &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: values[index]}}}}
+					}
+					stmt.Cmd, stmt.Redirs, changed = &syntax.CallExpr{Assigns: assigns}, rest, true
 					return true
 				}
 			}

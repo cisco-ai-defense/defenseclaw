@@ -1183,13 +1183,15 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 						// value of its last iteration, which the walk does not
 						// read. Only this loop's name goes: any other variable,
 						// also one that a later loop binds, keeps its value here.
-						name := simpleForkedScopeName(previousScope)
-						reading := func(state simpleShellState) bool { return slices.Contains(state.forked, name) }
+						names := simpleForkedScopeNames(previousScope)
+						reading := func(state simpleShellState) bool {
+							return slices.ContainsFunc(state.forked, func(forked string) bool { return slices.Contains(names, forked) })
+						}
 						unread := slices.DeleteFunc(slices.Clone(merged), reading)
 						for i := range merged {
 							merged[i] = merged[i].clone()
-							merged[i].forked = slices.DeleteFunc(merged[i].forked, func(forked string) bool { return forked == name })
-							simpleForgetUserVars(merged[i].vars, []string{name})
+							merged[i].forked = slices.DeleteFunc(merged[i].forked, func(forked string) bool { return slices.Contains(names, forked) })
+							simpleForgetUserVars(merged[i].vars, names)
 						}
 						if simpleOverStateBound(uniqueSimpleStates(merged)) {
 							// Values the readings gave other variables of the
@@ -1249,8 +1251,14 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 		emitted := make(map[SimpleCommand]bool)
 		var own []SimpleCommand
 		for _, prior := range variants {
-			if simpleReboundReading(prior, part) {
+			drop, forget := simpleReboundReading(prior, part)
+			if drop {
 				continue
+			}
+			if len(forget) != 0 {
+				prior = prior.clone()
+				simpleForgetUserVars(prior.vars, forget)
+				prior.forked = slices.DeleteFunc(prior.forked, func(name string) bool { return slices.Contains(forget, name) })
 			}
 			state := prior.clone()
 			simpleApplyLoopBinds(state.vars, part.binds, login)
@@ -1680,7 +1688,21 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 				state.cwdUnknown = nextCWD == ""
 			}
 			if part.read != nil {
-				state.vars[part.read.name] = part.read.word
+				if values, ok := part.read.values(state.vars); ok {
+					if !part.read.call.Certain {
+						// The read may end before it sets its names (a prompt, a
+						// timeout, a count, a zsh meaning): the state without
+						// them stays a reading too.
+						nextVariants = append(nextVariants, simpleHomeReadings(state.clone())...)
+					}
+					for index, name := range part.read.call.Names {
+						if value := values[index]; strings.ContainsAny(value, " \t\n*?[") {
+							delete(state.vars, name)
+						} else {
+							state.vars[name] = value
+						}
+					}
+				}
 			}
 			nextVariants = append(nextVariants, simpleHomeReadings(state)...)
 			if part.maySkip && (len(prior.forked) != 0 || simpleHomeChanged(prior, state)) {
@@ -2673,16 +2695,17 @@ func simpleApplyLoopBinds(vars map[string]string, binds []simpleLoopBind, login 
 		if bind.fork {
 			continue
 		}
-		active, hasLogin := login[bind.name]
+		name := bind.names[0]
+		active, hasLogin := login[name]
 		reads := hasLogin && len(bind.items) == 0
 		for _, word := range bind.items {
 			value, known := simpleStaticWord(word, vars)
 			reads = reads || hasLogin && (!known || value == active || strings.ContainsAny(value, "*?["))
 		}
 		if reads {
-			vars[bind.name] = active
+			vars[name] = active
 		} else {
-			delete(vars, bind.name)
+			delete(vars, name)
 		}
 	}
 }
@@ -5004,19 +5027,25 @@ func simplePrefixBindsUser(call *syntax.CallExpr, effective map[string]string) b
 }
 
 // simpleReboundReading reports a state that holds a word of a forked loop for
-// a statement that runs after code that can bind the variable again. The
-// state that left the variable unread stays, so the statement is read as it
-// was before the loop, and the statements before the binding keep the word.
-func simpleReboundReading(state simpleShellState, part sequenceStatement) bool {
+// a statement that runs after code that can bind the variable again. For the
+// one variable of a loop the state is dropped (drop): the state that left the
+// variable unread stays, so the statement is read as it was before the
+// loop, and the statements before the binding keep the word. For a read loop
+// of several names only the names that code binds are forgotten (forget):
+// the others keep the field of the record.
+func simpleReboundReading(state simpleShellState, part sequenceStatement) (drop bool, forget []string) {
 	for _, name := range state.forked {
 		for index := len(part.binds) - 1; index >= 0; index-- {
-			if bind := part.binds[index]; bind.fork && bind.name == name {
-				if bind.reboundAt(part.sourceStart) {
-					return true
+			if bind := part.binds[index]; bind.fork && slices.Contains(bind.names, name) {
+				if bind.reboundAt(name, part.sourceStart) {
+					if len(bind.names) == 1 {
+						return true, nil
+					}
+					forget = append(forget, name)
 				}
 				break
 			}
 		}
 	}
-	return false
+	return false, forget
 }

@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
@@ -58,10 +57,14 @@ func simpleLoopForks(iteration *syntax.WordIter) bool {
 // simpleSpan is a range of source offsets.
 type simpleSpan struct{ from, to int }
 
-// simpleReboundAt reports a statement that starts where the loop variable
+// reboundAt reports a statement that starts where the loop variable name
 // holds another value than the loop gave it (simpleReboundSpans).
-func (bind simpleLoopBind) reboundAt(offset int) bool {
-	return slices.ContainsFunc(bind.rebound, func(span simpleSpan) bool { return offset >= span.from && offset < span.to })
+func (bind simpleLoopBind) reboundAt(name string, offset int) bool {
+	index := slices.Index(bind.names, name)
+	if index < 0 || index >= len(bind.rebound) {
+		return false
+	}
+	return slices.ContainsFunc(bind.rebound[index], func(span simpleSpan) bool { return offset >= span.from && offset < span.to })
 }
 
 // simpleBinder finds where code gives a variable another value for certain.
@@ -289,22 +292,10 @@ func (b simpleBinder) callBinds(call *syntax.CallExpr) bool {
 		target, named := simpleStaticWord(call.Args[2], nil)
 		return static && named && option == "-v" && target == b.name
 	case "read":
-		for index := 1; index < len(call.Args); index++ {
-			value, static := simpleStaticWord(call.Args[index], nil)
-			switch {
-			case !static:
-				return false
-			case strings.HasPrefix(value, "-") && len(value) > 1:
-				// Only -r and -s read a line into the names. With another option
-				// (a prompt, a timeout, a delimiter, a count, a descriptor) the
-				// read may end without setting them.
-				if strings.Trim(value[1:], "rs") != "" {
-					return false
-				}
-			case value == b.name:
-				return true
-			}
-		}
+		// The read model: only a read that sets its names whenever it reads a
+		// record binds them for certain (ReadCall.Certain: -r and -s alone).
+		read, ok := ParseReadCall(call)
+		return ok && read.Certain && read.Binds() && slices.Contains(read.Names, b.name)
 	}
 	return false
 }
@@ -320,29 +311,88 @@ func (b simpleBinder) declBinds(decl *syntax.DeclClause) bool {
 	})
 }
 
-// simpleReadWord is the value that a read of a here-string leaves in its
-// variable.
-type simpleReadWord struct{ name, word string }
+// simpleReadWord is a read statement the walk follows: the call
+// (ParseReadCall) and what it reads (ReadInputOf).
+type simpleReadWord struct {
+	call  ReadCall
+	input ReadInput
+}
 
-// simpleHereStringRead returns the variable and value of read [-r] name <<<
-// word, for one plain word, the default IFS and the builtin: the shell holds
-// the word in name from the next statement on. via is the chain of calls that
-// run the function the read is in, outermost first (empty at the top level):
-// the read has the state of that call. The walk then reads a write through the
-// name as the path it names, instead of as an unresolved variable. Any other
-// form is left unread.
-func simpleHereStringRead(call *syntax.CallExpr, redirs []*syntax.Redirect, order func() *simpleScriptOrder, via []*syntax.CallExpr) *simpleReadWord {
-	if len(redirs) != 1 || redirs[0].Op != syntax.WordHdoc || redirs[0].N != nil {
+// simpleStatementRead returns the read of a statement whose input the model
+// reads (a here-string, a here-document, a process substitution of a static
+// echo or printf stage, or the stage before the block or subshell the read
+// starts), for the builtin with its own IFS or the default one: the shell
+// holds the values in the names from the next statement on. via is the
+// chain of calls that run the function the read is in, outermost first
+// (empty at the top level): the read has the state of that call. The walk
+// gives the names the values of that input where the statement runs
+// (simpleReadWord.values), so a write through a name is read as the path it
+// names. A read the model cannot give, or an input it does not have, leaves
+// the names as they were: the uncertain-operand limit (rel-1-0-10:GAP-0350)
+// that an assignment from the same input has.
+func simpleStatementRead(call *syntax.CallExpr, redirs []*syntax.Redirect, stage *syntax.Stmt, order func() *simpleScriptOrder, via []*syntax.CallExpr) *simpleReadWord {
+	read, ok := ParseReadCall(call)
+	if !ok || read.Unknown != "" || !read.Binds() || simpleReadsUserNames(read) {
 		return nil
 	}
-	name, word, ok := HereStringRead(call, redirs[0].Word)
-	if !ok {
+	input := ReadInputOf(redirs, nil, stage, read.FD)
+	if !input.Known {
 		return nil
 	}
-	if !order().readsHereString(call, via) {
+	// A redirect that can fail (read u <<< x > missing/out) stops the read
+	// before it sets anything.
+	for _, redir := range redirs {
+		if !simpleProcessInput(redir) && !simpleRedirectsHold([]*syntax.Redirect{redir}) {
+			return nil
+		}
+	}
+	runs := order().runsVia(call, via)
+	if !read.OwnIFS && order().ifsReachesAt(call, runs) || order().shadowsAt("read", call, runs) {
 		return nil
 	}
-	return &simpleReadWord{name: name, word: word}
+	return &simpleReadWord{call: read, input: input}
+}
+
+// values returns the value each name of the read takes from the first
+// record of its input, with vars the variables where it runs; ok is false
+// when the walk cannot expand the input.
+func (read *simpleReadWord) values(vars map[string]string) ([]string, bool) {
+	text, known := read.input.Text(simpleReadInputValue(vars))
+	if !known {
+		return nil, false
+	}
+	ifs := ReadUnsetIFS
+	if read.call.OwnIFS {
+		ifs = read.call.IFS
+	}
+	readings, _ := read.call.Readings(text, ifs, 1)
+	if len(readings) == 0 {
+		return nil, false
+	}
+	return readings[0], true
+}
+
+// simpleReadInputValue expands a word of a read input with vars.
+func simpleReadInputValue(vars map[string]string) func(*syntax.Word, bool) (string, bool) {
+	return func(word *syntax.Word, lines bool) (string, bool) {
+		return simpleStaticWordWithNewline(word, vars, lines, false)
+	}
+}
+
+// simpleProcessInput reports a redirect of input from a process
+// substitution (< <(...)), which opens a pipe and cannot fail.
+func simpleProcessInput(redir *syntax.Redirect) bool {
+	if redir.Op != syntax.RdrIn || redir.Word == nil || len(redir.Word.Parts) != 1 {
+		return false
+	}
+	sub, ok := redir.Word.Parts[0].(*syntax.ProcSubst)
+	return ok && sub.Op == syntax.CmdIn
+}
+
+// simpleReadsUserNames reports a read that sets USER or LOGNAME, which have
+// their own rule (CallBindsUserNames).
+func simpleReadsUserNames(read ReadCall) bool {
+	return slices.ContainsFunc(read.Names, func(name string) bool { return slices.Contains(simpleUserNames, name) })
 }
 
 // readsHereString reports a call of read that runs the builtin with the
@@ -377,33 +427,30 @@ func ReadBindsHereString(file *syntax.File, straight bool) func(call *syntax.Cal
 	}
 }
 
-// HereStringRead returns the variable and value of a call read [-r|-s] name
-// whose input is the here-string word: one plain word (letters, digits and
-// . / _ : @ % + , = -) that the default IFS leaves as it is. ok is false for
-// any other call or word, and for USER and LOGNAME, which have their own
-// rule. The caller checks the IFS, a function named read and the redirects
-// (ReadBindsHereString).
-func HereStringRead(call *syntax.CallExpr, word *syntax.Word) (name, value string, ok bool) {
-	if call == nil || word == nil || len(call.Assigns) != 0 || len(call.Args) < 2 || len(call.Args) > 3 {
-		return "", "", false
+// HereStringRead returns the variables and values of a call of read whose
+// input is the here-string word: one plain word (letters, digits and
+// . / _ : @ % + , = -) that the default IFS leaves as it is, read by the read
+// model (ParseReadCall) for a read that sets its names for certain. ok is
+// false for any other call or word, and for USER and LOGNAME, which have
+// their own rule. The caller checks the IFS, a function named read and the
+// redirects (ReadBindsHereString).
+func HereStringRead(call *syntax.CallExpr, word *syntax.Word) (names, values []string, ok bool) {
+	if call == nil || word == nil || len(call.Assigns) != 0 {
+		return nil, nil, false
 	}
-	if program, static := simpleStaticWord(call.Args[0], nil); !static || program != "read" {
-		return "", "", false
+	read, isRead := ParseReadCall(call)
+	if !isRead || read.Unknown != "" || !read.Certain || !read.Binds() || read.FD != "0" || simpleReadsUserNames(read) {
+		return nil, nil, false
 	}
-	if len(call.Args) == 3 {
-		if option, static := simpleStaticWord(call.Args[1], nil); !static || option != "-r" && option != "-s" {
-			return "", "", false
-		}
-	}
-	name, static := simpleStaticWord(call.Args[len(call.Args)-1], nil)
-	if !static || !simpleVariableName(name) || slices.Contains(simpleUserNames, name) {
-		return "", "", false
-	}
-	value, static = simpleStaticWord(word, nil)
+	value, static := simpleStaticWord(word, nil)
 	if !static || !simplePlainLiteral(value) {
-		return "", "", false
+		return nil, nil, false
 	}
-	return name, value, true
+	readings, _ := read.Readings(value+"\n", ReadUnsetIFS, 1)
+	if len(readings) != 1 {
+		return nil, nil, false
+	}
+	return read.Names, readings[0], true
 }
 
 // simpleRedirectsHold reports redirections that cannot fail: a here-document
@@ -493,7 +540,7 @@ func newSimpleScriptOrder(file *syntax.File, straight bool) *simpleScriptOrder {
 	if straight {
 		order.dead = order.deadSpans(file)
 		order.top = make(map[*syntax.FuncDecl]bool)
-		value, exact := "", true
+		value, exact := ReadUnsetIFS, true
 		for _, stmt := range file.Stmts {
 			switch cmd := stmt.Cmd.(type) {
 			case *syntax.FuncDecl:
@@ -696,7 +743,7 @@ func (order *simpleScriptOrder) straightIFS(node syntax.Node) (values []string, 
 	}
 	exact = true
 	for _, before := range order.runsAt(node) {
-		value, known := "", true
+		value, known := ReadUnsetIFS, true
 		for _, step := range order.steps {
 			if step.end > before {
 				break
@@ -961,12 +1008,15 @@ func (order *simpleScriptOrder) calledFrom(root, skip syntax.Node) []*syntax.Fun
 }
 
 // simpleForkLoopBind returns the states a forked loop starts its body with:
-// each of entry as it is (the variable unread, as for a list the walk cannot
+// each of entry as it is (the variables unread, as for a list the walk cannot
 // read; not for a loop that is certain to read its word), and with the
-// variable read once for every list word the walk can read. A word with several fields or a pattern is left to the first
-// reading. When the readings would pass maxForkedStates the words that can
-// name state come first; fits is false when not even one reading fits, and
-// the variable then stays unread.
+// variables read once for every list word, or every record of a read loop's
+// input (ReadCall.Readings), that the walk can read. All the names of one
+// read take the fields of one record together. A value with several fields
+// or a pattern is left to the first reading: its name stays unread in that
+// state. When the readings would pass maxForkedStates the ones that can name
+// state come first; fits is false when not even one reading fits, and the
+// variables then stay unread.
 func simpleForkLoopBind(entry []simpleShellState, bind simpleLoopBind, plain *simplePlainWords) (forked []simpleShellState, fits bool) {
 	room := maxForkedStates/len(entry) - 1
 	if room < 1 {
@@ -978,56 +1028,78 @@ func simpleForkLoopBind(entry []simpleShellState, bind simpleLoopBind, plain *si
 			forked = append(forked, prior)
 		}
 		type candidate struct {
-			value string
-			tier  int
+			values []string
+			tier   int
 		}
 		var candidates []candidate
 		var shared []string
 		login := path.Base(prior.vars["HOME"])
-		ifs := bind.readIFS(prior.vars)
-		for _, word := range bind.items {
-			value, known := simpleStaticWord(word, prior.vars)
-			if !known || strings.ContainsAny(value, " \t\n*?[") {
-				continue
+		consider := func(values []string, literal bool) {
+			if slices.ContainsFunc(candidates, func(seen candidate) bool { return slices.Equal(seen.values, values) }) ||
+				len(values) == 1 && slices.Contains(shared, values[0]) {
+				return
 			}
-			for _, reading := range bind.readings(value, ifs) {
-				if slices.ContainsFunc(candidates, func(seen candidate) bool { return seen.value == reading }) ||
-					slices.Contains(shared, reading) {
-					continue
-				}
-				tier := 2
+			tier := 2
+			for _, value := range values {
 				switch {
-				case reading == login || !simpleLiteralWord(word):
+				case value == login || !literal:
 					tier = 0
-				case strings.ContainsAny(reading, "/."):
+				case strings.ContainsAny(value, "/.") && tier > 1:
 					tier = 1
 				}
-				if tier == 2 && bind.token != "" && simplePlainName(reading) {
-					shared = append(shared, reading)
+			}
+			if tier == 2 && bind.token != "" && len(values) == 1 && simplePlainName(values[0]) {
+				shared = append(shared, values[0])
+				return
+			}
+			candidates = append(candidates, candidate{values, tier})
+		}
+		if bind.read {
+			if text, known := bind.input.Text(simpleReadInputValue(prior.vars)); known {
+				for _, ifs := range bind.readIFS(prior.vars) {
+					readings, _ := bind.call.Readings(text, ifs, maxForkedStates)
+					for _, values := range readings {
+						consider(values, bind.input.Literal)
+					}
+				}
+			}
+		} else {
+			for _, word := range bind.items {
+				value, known := simpleStaticWord(word, prior.vars)
+				if !known || strings.ContainsAny(value, " \t\n*?[") {
 					continue
 				}
-				candidates = append(candidates, candidate{reading, tier})
+				consider([]string{value}, simpleLiteralWord(word))
 			}
 		}
-		// The words that can name state come first when the list is long.
+		// The readings that can name state come first when the list is long.
 		slices.SortStableFunc(candidates, func(a, b candidate) int { return a.tier - b.tier })
-		values := make([]string, 0, len(candidates)+1)
+		readings := make([][]string, 0, len(candidates)+1)
 		for _, read := range candidates[:min(len(candidates), room-min(len(shared), 1))] {
-			values = append(values, read.value)
+			readings = append(readings, read.values)
 		}
 		if len(shared) != 0 {
-			values = append(values, bind.token)
+			readings = append(readings, []string{bind.token})
 			for _, word := range shared {
 				plain.add(bind.token, word)
 			}
 		}
-		for _, value := range values {
+		for _, values := range readings {
 			alt := prior.clone()
-			alt.vars[bind.name] = value
-			if !slices.Contains(alt.forked, bind.name) {
-				alt.forked = append(alt.forked, bind.name)
+			set := false
+			for index, name := range bind.names {
+				if strings.ContainsAny(values[index], " \t\n*?[") {
+					delete(alt.vars, name)
+					continue
+				}
+				alt.vars[name], set = values[index], true
+				if !slices.Contains(alt.forked, name) {
+					alt.forked = append(alt.forked, name)
+				}
 			}
-			forked = append(forked, alt)
+			if set {
+				forked = append(forked, alt)
+			}
 		}
 		if len(forked) == first {
 			forked = append(forked, prior)
@@ -1188,29 +1260,6 @@ func simpleLiteralWord(word *syntax.Word) bool {
 	return true
 }
 
-// readings are the values a read loop variable takes from one input word,
-// one for each IFS the read can have (ifsValues, from readIFS). read drops one trailing delimiter
-// of its IFS (while IFS=r read -r d, fed aliasdir, reads aliasdi), only when
-// that character is the one delimiter in the word: with another, the variable
-// keeps the word as it is. A for loop (no ifs) reads the word.
-func (bind simpleLoopBind) readings(value string, ifsValues []string) []string {
-	if len(ifsValues) == 0 {
-		return []string{value}
-	}
-	var out []string
-	for _, ifs := range ifsValues {
-		reading := value
-		if last, size := utf8.DecodeLastRuneInString(value); size > 0 && last != utf8.RuneError &&
-			strings.ContainsRune(ifs, last) && !strings.ContainsAny(value[:len(value)-size], ifs) {
-			reading = value[:len(value)-size]
-		}
-		if !slices.Contains(out, reading) {
-			out = append(out, reading)
-		}
-	}
-	return out
-}
-
 // simpleEnterForkedLoops forks the states at the start of each forked loop
 // around part that the walk has not entered yet. A loop whose readings do not
 // fit stays unread. ok is false when the scopes and the loops of part do not
@@ -1269,10 +1318,10 @@ func simpleForkedScopes(scope string) []string {
 	return scopes
 }
 
-// simpleForkedScopeName returns the variable of the forked loop of scope.
-func simpleForkedScopeName(scope string) string {
-	_, name, _ := strings.Cut(scope[strings.LastIndexByte(scope, '/')+1:], "=")
-	return name
+// simpleForkedScopeNames returns the variables of the forked loop of scope.
+func simpleForkedScopeNames(scope string) []string {
+	_, names, _ := strings.Cut(scope[strings.LastIndexByte(scope, '/')+1:], "=")
+	return strings.Split(names, ",")
 }
 
 // simpleParamNames returns the variables text expands. A statement in a
@@ -1297,39 +1346,31 @@ func simpleParamNames(text string) []string {
 	return names
 }
 
-// simpleReadLoopBind returns the binding of a while read [-r] name loop whose
-// input is one static word: name takes that word, as an iteration of a for
-// loop over it would. input is that word, from one static echo or printf
-// stage before the loop or a here-string after it (simpleEchoWord). The read
-// may have an IFS prefix (while IFS= read -r name). A backslash (read without
-// -r reads it as an escape), other options and a longer input leave it
-// unread.
-func simpleReadLoopBind(loop *syntax.WhileClause, input *syntax.Word, order *simpleScriptOrder, loops []syntax.Node) (simpleLoopBind, bool) {
-	if input == nil || loop.Until || len(loop.Cond) != 1 {
+// simpleReadLoopBind returns the binding of a while read loop whose input the
+// read model reads (ReadInputOf): the stage before the loop (pipe), a
+// redirect of the loop (redirs: a here-string, a here-document, a process
+// substitution of a static echo or printf stage) or of the read itself.
+// Every name of the read takes its field of each record (ParseReadCall,
+// ReadCall.Readings), as an iteration of a for loop over the records would.
+// The read may have an IFS of its own (while IFS=: read -r u rest). A read
+// the model cannot give, and an input it does not have, leave the names
+// unread here; the loop writer reads them as unknown words
+// (hookpaths.LoopWriterReachesState).
+func simpleReadLoopBind(loop *syntax.WhileClause, pipe *syntax.Stmt, redirs []*syntax.Redirect, order *simpleScriptOrder, loops []syntax.Node) (simpleLoopBind, bool) {
+	if loop.Until || len(loop.Cond) != 1 {
 		return simpleLoopBind{}, false
 	}
-	read, ok := loop.Cond[0].Cmd.(*syntax.CallExpr)
-	if !ok || loop.Cond[0].Negated || loop.Cond[0].Background || len(loop.Cond[0].Redirs) != 0 ||
-		len(read.Args) < 2 || len(read.Args) > 3 {
+	cond := loop.Cond[0]
+	call, ok := cond.Cmd.(*syntax.CallExpr)
+	if !ok || cond.Negated || cond.Background {
 		return simpleLoopBind{}, false
 	}
-	ifs, own, ok := simpleReadIFS(read.Assigns)
-	if !ok {
+	read, ok := ParseReadCall(call)
+	if !ok || read.Unknown != "" || !read.Binds() || simpleReadsUserNames(read) {
 		return simpleLoopBind{}, false
 	}
-	if program, static := simpleStaticWord(read.Args[0], nil); !static || program != "read" {
-		return simpleLoopBind{}, false
-	}
-	name, static := simpleStaticWord(read.Args[len(read.Args)-1], nil)
-	if !static || !simpleVariableName(name) || slices.Contains(simpleUserNames, name) {
-		return simpleLoopBind{}, false
-	}
-	if len(read.Args) == 3 {
-		if option, static := simpleStaticWord(read.Args[1], nil); !static || option != "-r" {
-			return simpleLoopBind{}, false
-		}
-	}
-	if text, static := simpleStaticWord(input, nil); static && strings.Contains(text, "\\") {
+	input := ReadInputOf(cond.Redirs, redirs, pipe, read.FD)
+	if !input.Known {
 		return simpleLoopBind{}, false
 	}
 	// A read with an IFS of its own reads with that one. In the straight-line
@@ -1337,16 +1378,18 @@ func simpleReadLoopBind(loop *syntax.WhileClause, input *syntax.Word, order *sim
 	// loop leave, when they leave a known one. Else it has the IFS the walk
 	// holds where the loop starts, and the ones the code around it can set
 	// (readIFS).
-	bind := simpleLoopBind{name: name, items: []*syntax.Word{input}, fork: true, read: true, fixedIFS: own,
-		rebound: simpleReboundSpans(loop.Do, name, order)}
-	if own {
-		bind.ifs = []string{ifs}
+	bind := simpleLoopBind{names: read.Names, fork: true, read: true, fixedIFS: read.OwnIFS, call: read, input: input}
+	for _, name := range read.Names {
+		bind.rebound = append(bind.rebound, simpleReboundSpans(loop.Do, name, order))
+	}
+	if read.OwnIFS {
+		bind.ifs = []string{read.IFS}
 	} else if values, exact := order.straightIFS(loop); exact {
 		bind.fixedIFS, bind.ifs = true, values
 	} else {
 		bind.outerIFS = simpleEnclosingIFS(order, loops, loop)
 	}
-	bind.certain = order.straight && !order.shadows("read", read)
+	bind.certain = order.straight && read.Certain && !order.shadows("read", call)
 	return bind, true
 }
 
@@ -1385,8 +1428,7 @@ func simpleEchoWord(input *syntax.Stmt) *syntax.Word {
 
 // readIFS returns the IFS values a read can have where the walk starts the
 // loop: the one IFS the read has (fixedIFS), or the value the walk holds
-// for the state (the default, written as an empty value here, which strips
-// nothing a word of the loop spells) and every static value an enclosing loop
+// for the state (ReadUnsetIFS when it sets none) and every static value an enclosing loop
 // or function assigns, which an earlier pass may have left. Code the walk has
 // not reached (after the loop, in the body, in a function it does not call
 // yet) cannot reach the read. A for loop has none.
@@ -1397,7 +1439,11 @@ func (bind simpleLoopBind) readIFS(vars map[string]string) []string {
 	if bind.fixedIFS {
 		return bind.ifs
 	}
-	sets := []string{vars["IFS"]}
+	current, set := vars["IFS"]
+	if !set {
+		current = ReadUnsetIFS
+	}
+	sets := []string{current}
 	for _, assign := range bind.outerIFS {
 		value := ""
 		if assign.Value != nil {
@@ -1473,26 +1519,4 @@ func simpleEnclosingIFS(order *simpleScriptOrder, loops []syntax.Node, loop *syn
 		collect(decl.Body, true)
 	}
 	return assigns
-}
-
-// simpleReadIFS returns the IFS a read call sets for itself with a prefix
-// assignment, and whether it sets one. Any other prefix is not read (ok is
-// false).
-func simpleReadIFS(assigns []*syntax.Assign) (ifs string, own, ok bool) {
-	switch len(assigns) {
-	case 0:
-		return "", false, true
-	case 1:
-		assign := assigns[0]
-		if assign.Name == nil || assign.Name.Value != "IFS" || assign.Append || assign.Naked ||
-			assign.Array != nil || assign.Index != nil {
-			return "", false, false
-		}
-		if assign.Value == nil {
-			return "", true, true
-		}
-		value, static := simpleStaticWord(assign.Value, nil)
-		return value, true, static
-	}
-	return "", false, false
 }
