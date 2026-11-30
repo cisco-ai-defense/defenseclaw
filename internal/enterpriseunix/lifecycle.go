@@ -1877,7 +1877,9 @@ func recordBinaries(env *Env, record *Deployment) map[string]string {
 }
 
 // configBytes picks the config to install: --config, else the installed
-// file, else the default. fromInstalled reports the installed file.
+// file, else the last applied config of an installed deployment
+// (lastAppliedConfig), else the default. fromInstalled reports the
+// installed file.
 func (l *lifecycle) configBytes() (data []byte, fromInstalled bool, err error) {
 	env := l.env
 	if l.opts.ConfigFile != "" {

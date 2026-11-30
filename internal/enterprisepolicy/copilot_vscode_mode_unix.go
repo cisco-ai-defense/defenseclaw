@@ -30,11 +30,22 @@ const copilotUserHookFileMode os.FileMode = 0o600
 // user's Copilot cannot read the file, which drops DefenseClaw's hooks,
 // so the guardian must see it as drift (GAP-2389, GAP-2393). A folder at
 // 0755, or group-writable under a user-private group, is a normal home
-// layout and not drift.
+// layout and not drift. Only entries the account that owns home owns count:
+// those are the ones the worker, running as that account, can restore, so
+// drift it reports is drift the next pass clears.
 func copilotUserHookModeDrift(home, path string) bool {
+	homeInfo, err := os.Lstat(filepath.Clean(home))
+	if err != nil {
+		return false
+	}
+	stat, ok := homeInfo.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	account := stat.Uid
 	for _, dir := range copilotUserHookDirs(home, path) {
 		info, err := os.Lstat(dir)
-		if err != nil || !info.IsDir() {
+		if err != nil || !info.IsDir() || !ownedBy(info, account) {
 			continue // a missing or replaced folder is the content check's case
 		}
 		if copilotUserHookDirMode(info.Mode().Perm()) != info.Mode().Perm() {
@@ -42,7 +53,7 @@ func copilotUserHookModeDrift(home, path string) bool {
 		}
 	}
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil || !info.Mode().IsRegular() || !ownedBy(info, account) {
 		return false
 	}
 	return info.Mode().Perm() != copilotUserHookFileMode

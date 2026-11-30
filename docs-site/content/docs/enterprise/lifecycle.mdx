@@ -491,7 +491,9 @@ with `config_invalid`, and on Windows with another code whose reason is in
 not come up healthy with it), the lifecycle puts the last applied config back and keeps the
 rejected file as `rejected-config.yaml` in the lifecycle directory. Until the config file is
 written again, `status` warns and `verify` fails with `config_rejected`. Push a corrected
-config or the previous one to clear it.
+config or the previous one to clear it. A deleted `config.yaml` is put back from the last
+applied config (`committed-config.yaml` in the lifecycle directory) by the next `ensure`,
+including the one the apply trigger starts, and that run warns with `config_reverted`.
 
 A config you supply is reported the same way on every OS. When Setup `/ensure CONFIG=` on
 Windows, or `ensure --config` on Linux and macOS, refuses the config or fails and rolls the deployment back, the

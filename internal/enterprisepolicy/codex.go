@@ -606,7 +606,7 @@ func (codexTarget) Reconcile(opts Options) (State, error) {
 		// own part, and puts back the published file over any other.
 		if tampered, ok := TamperedCodexRequirements(opts); ok {
 			opts.AdoptAdministratorEdits = false
-			state.detail("did not accept the edit of %s: a line was added outside the part between DefenseClaw's settings and hooks blocks, or DefenseClaw's own content changed; the published file is put back and the edited file is saved in the defenseclaw-replaced folder beside it. Keep your lines between those blocks, then run reconcile",
+			state.detail("did not accept the edit of %s: a line was added outside the part between DefenseClaw's settings and hooks blocks, DefenseClaw's own content changed, or a value turns off DefenseClaw's hooks; the published file is put back and the edited file is saved in the defenseclaw-replaced folder beside it. Keep your lines between those blocks, then run reconcile",
 				tampered)
 		}
 	}

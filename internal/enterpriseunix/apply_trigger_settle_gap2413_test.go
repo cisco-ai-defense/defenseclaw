@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Copyright 2026 Cisco Systems, Inc. and its affiliates
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -48,17 +50,23 @@ func holdLockWhileApplying(t *testing.T, h *testHost, hold time.Duration) {
 // on a healthy host (GAP-2413, GAP-2371). Both wait for the apply trigger
 // (ApplyTriggerSettle), then check or remove.
 func TestGAP2413VerifyAndUninstallWaitForTheApplyTriggerAnEnsureStarted(t *testing.T) {
-	h := newTestHost(t, "linux")
-	requireOK(t, h.run(Options{Action: ActionInstall, PayloadDir: h.payload("1.0.0")}))
-	h.env.ApplyTriggerSettle = 5 * time.Second // the lock wait stays 300 ms
-	writeFreshLedger(t, h)
-	holdLockWhileApplying(t, h, time.Second)
-	if r := h.run(Options{Action: ActionVerify}); !r.OK {
-		t.Fatalf("verify right after the apply trigger started: %+v", r.Errors)
-	}
-	holdLockWhileApplying(t, h, time.Second)
-	if r := h.run(Options{Action: ActionUninstall}); !r.OK {
-		t.Fatalf("uninstall right after the apply trigger started: %+v", r.Errors)
+	// The test fakes model the linux apply unit (activating); the darwin job
+	// state check is the same pre-existing applyTriggerRunning.
+	for _, goos := range []string{"linux"} {
+		t.Run(goos, func(t *testing.T) {
+			h := newTestHost(t, goos)
+			requireOK(t, h.run(Options{Action: ActionInstall, PayloadDir: h.payload("1.0.0")}))
+			h.env.ApplyTriggerSettle = 5 * time.Second // the lock wait stays 300 ms
+			writeFreshLedger(t, h)
+			holdLockWhileApplying(t, h, time.Second)
+			if r := h.run(Options{Action: ActionVerify}); !r.OK {
+				t.Fatalf("verify right after the apply trigger started: %+v", r.Errors)
+			}
+			holdLockWhileApplying(t, h, time.Second)
+			if r := h.run(Options{Action: ActionUninstall}); !r.OK {
+				t.Fatalf("uninstall right after the apply trigger started: %+v", r.Errors)
+			}
+		})
 	}
 }
 

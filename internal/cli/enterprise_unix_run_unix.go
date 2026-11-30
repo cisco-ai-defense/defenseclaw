@@ -432,10 +432,11 @@ func lifecycleResultHasError(result *enterprisestatus.Result, code string) bool 
 	return false
 }
 
-// onlyLifecycleBusy reports a failed result whose every error is
+// onlyLifecycleBusy reports a failed verify or status whose every error is
 // lifecycle_busy: another run held the lifecycle, so nothing was checked.
 func onlyLifecycleBusy(result *enterprisestatus.Result) bool {
-	if result.OK || len(result.Errors) == 0 {
+	if result.OK || len(result.Errors) == 0 ||
+		(result.Action != enterpriseunix.ActionVerify && result.Action != enterpriseunix.ActionStatus) {
 		return false
 	}
 	for _, e := range result.Errors {
