@@ -424,6 +424,11 @@ func classifyCommand(out *parseOutput, command *CommandFact) {
 		}
 	case "grep", "rg", "ripgrep", "find", "fd":
 		addOperation(command, OperationSearch)
+		if program == "grep" || program == "rg" || program == "ripgrep" {
+			// A content search reads the files it searches, as cat does
+			// (rel-1-0-10:GAP-2408); find and fd list names only.
+			addOperation(command, OperationRead)
+		}
 		classifySearchPaths(out, command, program)
 	case "gawk", "awk", "mawk", "nawk":
 		if !classifyPOSIXAwkRead(out, command) {

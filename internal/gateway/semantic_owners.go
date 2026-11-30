@@ -654,10 +654,24 @@ func pathOwnerPrerequisite(matches semanticPathMatcher) semanticOwnerPrerequisit
 	}
 }
 
+// activeSSHKeyFolderContentSearch reports the .ssh folder of the active home
+// searched whole for content (the Grep tool on the folder, grep -r, rg): the
+// search returns every private key the folder holds, as a read of each does
+// (rel-1-0-10:GAP-2408; hookpaths actionRecursiveKeyDirectoryRead reads the
+// shell spelling of it).
+func activeSSHKeyFolderContentSearch(facts actionfacts.Facts, candidate actionfacts.PathFact) bool {
+	if candidate.Access != actionfacts.PathAccessRead {
+		return false
+	}
+	command, ok := integrityCommandByID(facts, candidate.CommandID)
+	return ok && actionfacts.ReadsFolderContent(command) &&
+		credentialFolderTreeMatcher(actionfacts.CredentialFileSSHPrivateKey, false)(facts, candidate)
+}
+
 func sshPrivateKeyContentReadPrerequisite(facts actionfacts.Facts) bool {
 	for _, candidate := range facts.Paths {
 		if candidate.Access != actionfacts.PathAccessRead ||
-			!matchesContextualSSHPrivateKey(facts, candidate) {
+			!matchesContextualSSHPrivateKey(facts, candidate) && !activeSSHKeyFolderContentSearch(facts, candidate) {
 			continue
 		}
 		command, ok := integrityCommandByID(facts, candidate.CommandID)

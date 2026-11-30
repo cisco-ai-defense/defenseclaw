@@ -16,6 +16,9 @@ import (
 // folder (CredentialFolderTreeHolds, substrate-1:GAP-0995). cp without -r,
 // rsync -d and zip without -r take no file below a folder operand.
 func ReadsFolderTree(command CommandFact) bool {
+	if ReadsFolderContent(command) {
+		return true
+	}
 	if command.Effect != EffectExecute || len(command.Argv) < 2 {
 		return false
 	}
@@ -81,6 +84,30 @@ func posixCopyRecursive(argv []string) bool {
 				offset = len(arg)
 			}
 		}
+	}
+	return false
+}
+
+// ReadsFolderContent reports a content search that walks every folder it is
+// given and returns the content of the files it finds: the Grep and
+// search_code tools (a directory path is searched whole), grep -r and rg
+// (recursive by default). A search of a credentials folder is a read of every
+// credentials file in it, as cp -r of it is (rel-1-0-10:GAP-2408). find and fd
+// list names only and are not content readers.
+func ReadsFolderContent(command CommandFact) bool {
+	if command.Effect != EffectExecute || !hasFactOperation(command, OperationSearch) ||
+		!hasFactOperation(command, OperationRead) {
+		return false
+	}
+	program := strings.ToLower(command.Program)
+	if len(command.Argv) == 1 {
+		return program == "grep" || program == "search_code"
+	}
+	switch program {
+	case "grep", "egrep", "fgrep":
+		return credentialSearchRecursive(command.Argv, "grep")
+	case "rg", "ripgrep":
+		return true
 	}
 	return false
 }
