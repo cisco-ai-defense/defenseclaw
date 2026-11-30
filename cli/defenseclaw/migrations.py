@@ -4322,17 +4322,30 @@ def _refresh_guardrail_profiles(data_dir: str, config_path: str) -> None:
 
     from defenseclaw.guardrail_profiles import refresh_stock_profiles
 
-    policy_dir = _configured_policy_dir(data_dir, _read_config_text(config_path) or "")
-    result = refresh_stock_profiles(policy_dir, os.path.join(data_dir, "backups"))
+    text = _read_config_text(config_path) or ""
+    policy_dir = _configured_policy_dir(data_dir, text)
+    guardrail_dir = os.path.join(policy_dir, "guardrail")
+    copies = _rebased_profile_copies(config_path, guardrail_dir)
+    result = refresh_stock_profiles(
+        policy_dir,
+        os.path.join(data_dir, "backups"),
+        # A managed host's administrator owns policy_dir: nothing is put back there (as for Rego).
+        seed_missing=not _guardrail_runtime_migration_is_managed(text),
+        # GAP-1480: an edited pack the 1.0 migration made a copy of stays as the 0.8.x rollback needs it.
+        frozen=frozenset(copies),
+    )
     if result.refreshed:
         ux.ok(
             f"Updated guardrail rule packs {', '.join(result.refreshed)} to this release "
             f"(previous copies in {result.backup_dir})",
             indent="    ",
         )
-    guardrail_dir = os.path.join(policy_dir, "guardrail")
-    copies = _rebased_profile_copies(config_path, guardrail_dir)
-    kept = [name for name in result.kept_modified if name not in copies]
+    if result.seeded:
+        ux.ok(
+            f"Put back the guardrail rule packs {', '.join(result.seeded)} that were missing from {guardrail_dir}",
+            indent="    ",
+        )
+    whole_kept: list[str] = []
     for name in result.kept_modified:
         if name in copies:
             # GAP-1480: the config_version 9 migration made the edited folder
@@ -4345,9 +4358,19 @@ def _refresh_guardrail_profiles(data_dir: str, config_path: str) -> None:
                 "custom pack it does not get the rule changes of later releases",
                 indent="    ",
             )
-    if kept:
+        elif files := result.kept_files.get(name):
+            # GAP-2342: the other files of the pack were brought to this release; only these stay as they are.
+            ux.warn(
+                f"kept your edited {', '.join(files)} in guardrail rule pack {name} ({guardrail_dir}); "
+                "a kept file does not get this release's rule changes. To use this release's copy, "
+                "move the file out of the pack folder and run 'defenseclaw migrate'",
+                indent="    ",
+            )
+        else:
+            whole_kept.append(name)
+    if whole_kept:
         ux.warn(
-            f"kept edited guardrail rule packs {', '.join(kept)} in {guardrail_dir}; "
+            f"kept edited guardrail rule packs {', '.join(whole_kept)} in {guardrail_dir}; "
             "they do not get this release's rule changes. To use the new rules, move the folder "
             "aside and run 'defenseclaw init' to seed it again",
             indent="    ",

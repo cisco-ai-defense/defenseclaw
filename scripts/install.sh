@@ -759,7 +759,7 @@ exec > >(trap '' TERM; exec tee -ia "${LOG}") 2>&1
 # hold_hook_data_dir took; the EXIT trap gives back those still its own.
 DATA_LOCK_DIRS=()
 MADE_DATA_DIRS=()
-trap '[[ -z "${UNSWAPPED_STAGE:-}" ]] || drop_unswapped_stage; release_locks; rm -rf ${SELF_TMP:+"${SELF_TMP}"}' EXIT
+trap '[[ -z "${UNSWAPPED_STAGE:-}" ]] || drop_unswapped_stage; ! declare -F end_hook_fail_mode_hold >/dev/null || end_hook_fail_mode_hold; release_locks; rm -rf ${SELF_TMP:+"${SELF_TMP}"}' EXIT
 trap 'printf "\n"; err "Cancelled."; exit 130' INT TERM
 
 hook_data_dir_of() {
@@ -1273,6 +1273,16 @@ refresh_hook_fail_modes() {
 
 HOLD_PID=""
 HOLD_LOG=""
+hook_fail_mode_hold_owner_args() {
+    # The hold ends when this installer has gone, so a Ctrl+C that skips the
+    # EXIT trap (kill -9, a closed terminal) cannot leave it holding the lock
+    # until its 10 minutes pass (GAP-2347). A staged gateway of an older
+    # release does not know the flag: it is not passed.
+    local help
+    help="$("${STAGING}/bin/defenseclaw-gateway" connector refresh-fail-modes --help 2>&1)" || return 0
+    [[ "${help}" == *"--hold-owner"* ]] && printf '%s\n%s\n' --hold-owner "$$"
+    return 0
+}
 hold_hook_fail_modes() {
     # hold_hook_fail_modes PID: refresh_hook_fail_modes for the running
     # gateway PID, which is about to stop. The staged gateway refreshes, holds
@@ -1281,17 +1291,18 @@ hold_hook_fail_modes() {
     # runs or shuts down, and they would follow that open while it is down.
     # Returns once the first refresh is written and the lock held;
     # finish_hook_fail_mode_hold waits for the rest.
-    local probe=0 waited=0
+    local probe=0 waited=0 owner=()
     hook_fail_mode_refresh_probe || probe=$?
     case ${probe} in
         0) ;;
         1) return 0 ;;
         *) return 1 ;;
     esac
+    while IFS= read -r line; do owner+=("${line}"); done < <(hook_fail_mode_hold_owner_args)
     HOLD_LOG="${STAGING}/refresh-fail-modes.log"
     : >"${HOLD_LOG}"
     "${STAGING}/bin/defenseclaw-gateway" connector refresh-fail-modes \
-        --hold-timeout 10m --hold-until-exit "$1" >"${HOLD_LOG}" 2>&1 &
+        --hold-timeout 10m --hold-until-exit "$1" ${owner[@]+"${owner[@]}"} >"${HOLD_LOG}" 2>&1 &
     HOLD_PID=$!
     while ! grep -q "Holding the hook fail modes" "${HOLD_LOG}" 2>/dev/null; do
         if ! kill -0 "${HOLD_PID}" 2>/dev/null; then
@@ -1311,6 +1322,11 @@ hold_hook_fail_modes() {
         fi
         if [[ ${waited} -ge 600 ]]; then
             warn "The new gateway did not set the hooks' fail modes within a minute"
+            # What it said, and the usual reason: another install's hold on
+            # the hooks (an earlier run of this installer that was killed
+            # before it could let go ends it itself within 10 minutes).
+            cat "${HOLD_LOG}" >&2 || true
+            warn "Another install may still hold the hooks' fail modes: wait for it to finish (a hold of an earlier installer ends within 10 minutes), then run this installer again"
             end_hook_fail_mode_hold
             return 1
         fi
@@ -1338,9 +1354,17 @@ finish_hook_fail_mode_hold() {
 end_hook_fail_mode_hold() {
     # Let go of the hold early: the gateway did not stop.
     [[ -n "${HOLD_PID}" ]] || return 0
-    kill "${HOLD_PID}" 2>/dev/null || true
-    wait "${HOLD_PID}" 2>/dev/null || true
+    local pid="${HOLD_PID}" waited=0
     HOLD_PID=""
+    kill "${pid}" 2>/dev/null || true
+    # The lock goes with the helper process; make sure it is gone before the
+    # installer is (a helper that ignores TERM is killed).
+    while kill -0 "${pid}" 2>/dev/null && [[ ${waited} -lt 50 ]]; do
+        sleep 0.1
+        waited=$((waited + 1))
+    done
+    kill -0 "${pid}" 2>/dev/null && kill -KILL "${pid}" 2>/dev/null || true
+    wait "${pid}" 2>/dev/null || true
 }
 
 warn_running_sandboxes() {

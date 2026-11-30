@@ -1101,12 +1101,12 @@ def _fetch_checksums(repo: str, version: str, local_dir: str | None, workdir: st
 def _restore_rule_packs(
     repo: str, version: str, local_dir: str | None, workdir: str, result: ProfileRefreshResult | None = None
 ) -> None:
-    from defenseclaw.guardrail_profiles import restore_unedited_profiles, unedited_profiles
+    from defenseclaw.guardrail_profiles import restore_unedited_profiles, seeded_profiles
     from defenseclaw.migrations import _configured_policy_dir, _read_config_text
 
     data = _data_home()
     policy_dir = _configured_policy_dir(data, _read_config_text(_active_config_path()) or "")
-    if not unedited_profiles(policy_dir):
+    if not seeded_profiles(policy_dir):
         return
     name = f"defenseclaw-{version}-py3-none-any.whl"
     wheel = os.path.join(workdir, name)
@@ -1132,8 +1132,11 @@ def _restore_rule_packs(
             f"  → Rule packs {', '.join(result.refreshed)} are DefenseClaw {version}'s again "
             f"(previous copies in {result.backup_dir})"
         )
-    if result.kept_modified:
-        print(f"  → Kept your edited rule packs {', '.join(result.kept_modified)}")
+    if result.seeded:
+        print(f"  → Rule packs {', '.join(result.seeded)} were missing and are DefenseClaw {version}'s again")
+    for name in result.kept_modified:
+        files = result.kept_files.get(name)
+        print(f"  → Kept your edited {', '.join(files)} in rule pack {name}" if files else f"  → Kept your edited rule pack {name}")
 
 
 def _extract_rule_packs(wheel: str, destination: str) -> None:

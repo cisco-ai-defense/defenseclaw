@@ -2878,7 +2878,7 @@ def test_a_downgrade_keeps_a_rule_pack_the_user_edited(
     assert edited.read_bytes() == mine
     # The other pack was not edited and is the older release's.
     assert profile_digest(guardrail / "strict") == profile_digest(shipped / "strict")
-    assert "Kept your edited rule packs default" in capsys.readouterr().out
+    assert "Kept your edited rules/c2.yaml in rule pack default" in capsys.readouterr().out
 
 
 def test_a_downgrade_goes_on_when_the_older_releases_rule_packs_cannot_be_read(

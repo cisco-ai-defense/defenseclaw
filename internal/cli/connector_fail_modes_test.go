@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -537,5 +538,87 @@ func runRefreshFailModesHoldForTest(t *testing.T, dataDir string) {
 	}
 	if !strings.Contains(out.String(), "Hook fail modes closed for the install until the gateway starts: ") {
 		t.Fatalf("hold output %q names no install close", out.String())
+	}
+}
+
+// GAP-2347: an installer that was killed (kill -9, a closed terminal) cannot let go of the hold it started, and the
+// gateway it holds for is still running. --hold-owner ends the hold, with the second refresh and the lock released,
+// once the installer has exited.
+func TestRefreshFailModesHoldEndsWhenItsOwnerExits(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sleep(1) as the gateway and the installer")
+	}
+	home := t.TempDir()
+	isolateHookEnvForTest(t, home)
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte("config_version: 7\nguardrail:\n  mode: observe\n  hook_fail_mode: open\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeHookSidecarForTest(t, home, `{"version":2,"gateway_addr":"127.0.0.1:18970","fail_modes":{"codex":"open"}}`)
+	gateway := exec.Command("sleep", "60")
+	installer := exec.Command("sleep", "60")
+	for _, command := range []*exec.Cmd{gateway, installer} {
+		if err := command.Start(); err != nil {
+			t.Fatal(err)
+		}
+		command := command
+		t.Cleanup(func() { _ = command.Process.Kill(); _ = command.Wait() })
+	}
+
+	previousCfg, previousDir, previousJSON := cfg, connectorFlagDataDir, connectorFlagJSON
+	previousPID, previousOwner, previousTimeout := refreshFailModesHoldPID, refreshFailModesHoldOwner, refreshFailModesHoldTimeout
+	previousClosed := refreshFailModesClosed
+	t.Cleanup(func() {
+		cfg, connectorFlagDataDir, connectorFlagJSON = previousCfg, previousDir, previousJSON
+		refreshFailModesHoldPID, refreshFailModesHoldOwner, refreshFailModesHoldTimeout = previousPID, previousOwner, previousTimeout
+		refreshFailModesClosed = previousClosed
+		connectorRefreshFailModesCmd.SetOut(nil)
+	})
+	connectorFlagDataDir, connectorFlagJSON = home, false
+	refreshFailModesHoldPID, refreshFailModesHoldOwner, refreshFailModesHoldTimeout = gateway.Process.Pid, installer.Process.Pid, time.Minute
+	refreshFailModesClosed = true
+	reader, writer := io.Pipe()
+	connectorRefreshFailModesCmd.SetOut(writer)
+	done := make(chan error, 1)
+	go func() {
+		err := runConnectorRefreshFailModes(connectorRefreshFailModesCmd, nil)
+		_ = writer.Close()
+		done <- err
+	}()
+	holding := make(chan struct{})
+	go func() {
+		scanner := bufio.NewScanner(reader)
+		for scanner.Scan() {
+			if strings.HasPrefix(scanner.Text(), hookFailModeHoldMarker) {
+				close(holding)
+			}
+		}
+	}()
+	select {
+	case <-holding:
+	case err := <-done:
+		t.Fatalf("the hold ended before its owner exited: %v", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the hold never said it was holding")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("the hold ended while its owner and the gateway run: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	_ = installer.Process.Kill()
+	_ = installer.Wait()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the hold outlived its owner")
+	}
+	if got := oldHookFailMode(t, home, "codex"); got != "closed" {
+		t.Fatalf("after the hold ended the old hook reads %q, want closed", got)
+	}
+	if err := gateway.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatalf("the gateway the hold was for should still be running: %v", err)
 	}
 }
