@@ -22,16 +22,18 @@ put back the file DefenseClaw last published: `ensure`, `repair`, an upgrade, th
 config-apply job that the guardian starts when it finds a changed file, and
 the config-apply job that applies a config change. Only `reconcile` accepts
 your edit of the file. Keep your own lines after DefenseClaw's settings block
-and before its hooks block: `reconcile` accepts only lines there that do not turn
-off DefenseClaw's hooks. The guardian, and `reconcile` too, put back a line added outside them,
+and before its hooks block. The guardian puts back a line added outside them,
 any change inside DefenseClaw's blocks, a file that no longer parses as a
 whole, and a symbolic link put in place of the file. DefenseClaw replaces such
 a link and never writes to the file it points at. When DefenseClaw puts back
 the file over an edit, it first saves the edited file in
 `/etc/codex/defenseclaw-replaced/`, a folder only root can read. The change
 line names the saved file. DefenseClaw keeps the last 10 saved files and
-leaves them in place when it is removed. To keep an edit, copy your lines back
-and run `reconcile`. While a managed hook's
+leaves them in place when it is removed. `reconcile` accepts the file as it finds
+it, wherever your lines are, and the guardian then keeps that file; an edit the
+guardian put back before `reconcile` ran is not in the file any more. To keep an
+edit, copy your lines back and run `reconcile` right after, and check its
+`changes`. While a managed hook's
 current vendor policy differs from the digest in the trusted runtime descriptor,
 the hook keeps sending every call to the gateway, which inspects it under the
 managed policy, and raises a `HIGH` runtime alert

@@ -432,6 +432,33 @@ func lifecycleResultHasError(result *enterprisestatus.Result, code string) bool 
 	return false
 }
 
+// writeLifecycleSummary prints a short human-readable result. A result
+// with warnings never gets the green check: the headline says how many
+// there are.
+func writeLifecycleSummary(w io.Writer, action string, ok, noop bool, noopReason string, busy bool, errs, warns []string) {
+	switch {
+	case busy:
+		// Another run holds the lifecycle: a wait, not a failure (GAP-2371).
+		fmt.Fprintf(w, "! %s: another lifecycle run is still going, so nothing was checked (lifecycle_busy)\n", action)
+	case ok && noop && len(warns) > 0:
+		fmt.Fprintf(w, "! %s: nothing to do (%s), %s\n", action, noopReason, countNoun(len(warns), "warning"))
+	case ok && noop:
+		fmt.Fprintf(w, "✓ %s: nothing to do (%s)\n", action, noopReason)
+	case ok && len(warns) > 0:
+		fmt.Fprintf(w, "! %s: done with %s\n", action, countNoun(len(warns), "warning"))
+	case ok:
+		fmt.Fprintf(w, "✓ %s: done\n", action)
+	default:
+		fmt.Fprintf(w, "✗ %s failed\n", action)
+	}
+	for _, warning := range warns {
+		fmt.Fprintf(w, "  ! %s\n", warning)
+	}
+	for _, e := range errs {
+		fmt.Fprintf(w, "  ✗ %s\n", e)
+	}
+}
+
 // onlyLifecycleBusy reports a failed verify or status whose every error is
 // lifecycle_busy: another run held the lifecycle, so nothing was checked.
 func onlyLifecycleBusy(result *enterprisestatus.Result) bool {

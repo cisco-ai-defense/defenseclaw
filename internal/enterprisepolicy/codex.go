@@ -595,21 +595,6 @@ func (codexTarget) Reconcile(opts Options) (State, error) {
 		state.finish()
 		return state, nil
 	}
-	if opts.AdoptAdministratorEdits && exists && opts.goos() != "windows" {
-		// A line outside the administrator's part (after DefenseClaw's
-		// hooks block, where TOML puts it in DefenseClaw's last table, or
-		// before its settings block), or a change inside DefenseClaw's
-		// blocks, is what the guardian puts back. reconcile adopted it as
-		// the new published file, so the same edit was kept or reverted
-		// depending on whether reconcile ran before the guardian's pass
-		// (GAP-2383). reconcile accepts only edits of the administrator's
-		// own part, and puts back the published file over any other.
-		if tampered, ok := TamperedCodexRequirements(opts); ok {
-			opts.AdoptAdministratorEdits = false
-			state.detail("did not accept the edit of %s: a line was added outside the part between DefenseClaw's settings and hooks blocks, DefenseClaw's own content changed, or a value turns off DefenseClaw's hooks; the published file is put back and the edited file is saved in the defenseclaw-replaced folder beside it. Keep your lines between those blocks, then run reconcile",
-				tampered)
-		}
-	}
 	admin := codexAdminText(opts, path, current, exists, opts.AdoptAdministratorEdits)
 	rendered, conflicts, err := renderCodex(opts, admin, policy)
 	if err != nil {
