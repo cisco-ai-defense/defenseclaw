@@ -164,6 +164,38 @@ func TestB1SourceFromFile(t *testing.T) {
 	}
 }
 
+// TestGAP1187SourceRefusesNonHeaderValues: a value that is not UTF-8 or
+// holds a line break inside is refused before anything is sent (JSON
+// would turn bad bytes into U+FFFD); one trailing line end is still
+// dropped, and a tab is fine.
+func TestGAP1187SourceRefusesNonHeaderValues(t *testing.T) {
+	stored := sourceAdmin(t)
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"not UTF-8":   "\xff\xfe\xfa",
+		"two lines":   "line1\nline2\n",
+		"CRLF inside": "bogus-line1\r\nX-Injected: yes\r\nbogus-line2",
+		"NUL":         "a\x00b",
+	} {
+		p := filepath.Join(dir, strings.ReplaceAll(name, " ", "-"))
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := runSubstrate(t, newSubstrateSecretsSetCmd(), "TOK", "--from-file", p)
+		if err == nil || !strings.Contains(err.Error(), "value_required") {
+			t.Errorf("%s: err %v, want a value_required refusal", name, err)
+		}
+		if (*stored)["value"] != "" {
+			t.Fatalf("%s: a refused value was sent: %q", name, (*stored)["value"])
+		}
+	}
+	tab := filepath.Join(dir, "tab")
+	_ = os.WriteFile(tab, []byte("a\tb\n"), 0o600)
+	if _, _, err := runSubstrate(t, newSubstrateSecretsSetCmd(), "TOK", "--from-file", tab); err != nil || (*stored)["value"] != "a\tb" {
+		t.Fatalf("tab value: %v (stored %q)", err, (*stored)["value"])
+	}
+}
+
 func TestB1SourceToolMissingSaysReasonAndFix(t *testing.T) {
 	cases := []struct {
 		args []string

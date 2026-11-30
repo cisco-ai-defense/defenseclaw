@@ -36,6 +36,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/auth"
 	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/safetext"
 	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxcli"
+	"github.com/defenseclaw/defenseclaw/internal/substrate/asks"
 )
 
 // actorRef is how a person names an actor: "name" or "atespace/name".
@@ -126,10 +127,14 @@ func substrateAge(t time.Time, now time.Time) string {
 	return fmt.Sprintf("%dd", int(d.Hours()/24))
 }
 
-// substrateAskRun is the RUN column of approvals: "unattended" for an ask
-// an unattended run queued (with the time left before it is denied), else
-// "attached".
+// substrateAskRun is the RUN column of approvals: "secret binding" for a
+// person's ask to bind their own secret (no agent run, GAP-1181),
+// "unattended" for an ask an unattended run queued (with the time left
+// before it is denied), else "attached".
 func substrateAskRun(a api.Ask, now time.Time) string {
+	if a.Kind == asks.KindSecretBinding {
+		return "secret binding"
+	}
 	if !a.Unattended {
 		return "attached"
 	}
@@ -1094,9 +1099,9 @@ func newSubstrateSecretsListCmd() *cobra.Command {
 			}
 			substrateTable(w, []string{"NAME", "HOST", "KIND", "STATUS", "LAST USED", "EXPIRES", "AGENTS"}, rows)
 			for _, sec := range list {
-				if days, soon := substrateExpiresSoon(sec, now); soon {
-					fmt.Fprintf(w, "warning: %s expires in %d days. Renew it: remove it with defenseclaw substrate secrets rm %s and add it again with --expires.\n",
-						sec.Name, days, sec.Name)
+				if left, soon := substrateExpiresSoon(sec, now); soon {
+					fmt.Fprintf(w, "warning: %s expires in %s. Renew it: remove it with defenseclaw substrate secrets rm %s and add it again with --expires.\n",
+						sec.Name, left, sec.Name)
 				}
 			}
 			return nil

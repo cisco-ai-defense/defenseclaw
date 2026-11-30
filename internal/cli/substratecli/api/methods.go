@@ -235,7 +235,10 @@ type SessionCert struct {
 
 // Ask is a pending approval.
 type Ask struct {
-	ID       string    `json:"id"`
+	ID string `json:"id"`
+	// Kind is secret_binding for a person's ask to bind their own secret
+	// to a host; empty or another kind for an agent's request.
+	Kind     string    `json:"kind,omitempty"`
 	Atespace string    `json:"atespace,omitempty"`
 	Actor    string    `json:"actor,omitempty"`
 	Tool     string    `json:"tool,omitempty"`
