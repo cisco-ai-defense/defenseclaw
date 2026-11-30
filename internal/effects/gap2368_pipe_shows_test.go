@@ -5,11 +5,11 @@ package effects
 
 import "testing"
 
-// rel-1-0-10:GAP-2368 (checker round 2): with no row, a cmdlet fed by a pipe
-// showed what it was piped (an unknown program prints its input), so a read
-// upstream reached the call's output. The display, selection, job and
-// listing rows added for GAP-2368 must keep that: a read piped into them is
-// still shown. Same form as TestSecretFlowPowerShellCatIsARead.
+// rel-1-0-10:GAP-2368 (checker round 2, no-loss pin): before the GAP-2368
+// rows these cmdlets had no row, and a read piped into one was shown (it
+// reaches the call's output). The display, selection, job and listing rows
+// must keep that: a read piped into them is still shown, as at ba9204f525.
+// Same form as TestSecretFlowPowerShellCatIsARead.
 func TestGAP2368PipedReadIsShownThroughTheNewCmdletRows(t *testing.T) {
 	for _, stage := range []string{
 		`Out-String`, `Format-List *`, `Format-Table`, `Format-Wide`, `Select-Object -First 1`, `Sort-Object`,

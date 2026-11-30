@@ -157,12 +157,6 @@ type Program struct {
 	// Prints: a program outside PosAllRead that prints what it is piped
 	// (tee), so a read upstream of it reaches the call's output.
 	Prints bool
-	// PipeShows: a stage fed by a pipe shows what it is piped, as a program
-	// with no row does, without making its own operands printed reads. A
-	// PowerShell cmdlet binds its pipeline input to its parameters and
-	// formats, selects or echoes it (also in its errors), so a read upstream
-	// of it reaches the call's output (rel-1-0-10:GAP-2368).
-	PipeShows bool
 }
 
 // gnuLongOptions are every long option of the GNU tool (its --help on the build
@@ -1174,8 +1168,6 @@ func buildWindowsTable() {
 	// -Property *, Stop-Job -Name *), never a path, and none of them has a
 	// path parameter: they read and write no file (rel-1-0-10:GAP-2368).
 	// The sort alias is left out: in cmd, sort is sort.exe, whose /o writes.
-	// Each of these rows (and Get-ChildItem's) shows its pipeline input
-	// (PipeShows), as these cmdlets did with no row.
 	psInert := func(flags ...string) map[string]Flag {
 		m := map[string]Flag{}
 		for _, f := range flags {
@@ -1189,10 +1181,10 @@ func buildWindowsTable() {
 		}
 		return m
 	}
-	add(Program{Names: []string{"format-list", "fl", "format-table", "ft", "format-wide", "fw"}, Pos: PosNone, InertOperands: true, PipeShows: true,
+	add(Program{Names: []string{"format-list", "fl", "format-table", "ft", "format-wide", "fw"}, Pos: PosNone, InertOperands: true,
 		Flags: psSwitches(psInert("-property", "-groupby", "-view", "-expand", "-inputobject", "-column"),
 			"-autosize", "-wrap", "-hidetableheaders", "-force", "-showerror", "-displayerror", "-repeatheader")})
-	add(Program{Names: []string{"select-object", "select", "sort-object", "group-object", "group", "measure-object", "measure"}, Pos: PosNone, InertOperands: true, PipeShows: true,
+	add(Program{Names: []string{"select-object", "select", "sort-object", "group-object", "group", "measure-object", "measure"}, Pos: PosNone, InertOperands: true,
 		Flags: psSwitches(psInert("-property", "-excludeproperty", "-expandproperty", "-first", "-last", "-skip", "-skiplast", "-index", "-inputobject", "-top", "-bottom", "-culture"),
 			"-unique", "-wait", "-descending", "-stable", "-casesensitive", "-noelement", "-ashashtable", "-asstring", "-sum", "-average", "-maximum", "-minimum", "-line", "-word", "-character", "-ignorewhitespace", "-allstats", "-standarddeviation")})
 	// Get-ChildItem lists names: it reads its operands' metadata only, like
@@ -1202,13 +1194,13 @@ func buildWindowsTable() {
 	// Read as ignored values, a call that named one passed as free of path
 	// patterns (actionEffectsNoPathPattern); as unknown flags the call keeps
 	// its reading as before the row existed (rel-1-0-10:GAP-2368).
-	add(Program{Names: []string{"get-childitem", "gci"}, Pos: PosAllRead, MetadataOnly: true, PipeShows: true,
+	add(Program{Names: []string{"get-childitem", "gci"}, Pos: PosAllRead, MetadataOnly: true,
 		Flags: psSwitches(map[string]Flag{"-path": {Value: true, Role: RoleRead}, "-literalpath": {Value: true, Role: RoleRead},
 			"-depth": {Value: true, Role: RoleIgnore}, "-attributes": {Value: true, Role: RoleIgnore}},
 			"-recurse", "-force", "-name", "-directory", "-file", "-hidden", "-readonly", "-system", "-followsymlink")})
-	add(Program{Names: []string{"out-string", "oss"}, Pos: PosNone, InertOperands: true, PipeShows: true,
+	add(Program{Names: []string{"out-string", "oss"}, Pos: PosNone, InertOperands: true,
 		Flags: psSwitches(psInert("-width", "-inputobject"), "-stream", "-nonewline")})
-	add(Program{Names: []string{"get-process", "gps", "get-date", "get-job", "stop-job", "spjb", "remove-job", "rjb", "wait-job", "wjb", "receive-job", "rcjb"}, Pos: PosNone, InertOperands: true, PipeShows: true,
+	add(Program{Names: []string{"get-process", "gps", "get-date", "get-job", "stop-job", "spjb", "remove-job", "rjb", "wait-job", "wjb", "receive-job", "rcjb"}, Pos: PosNone, InertOperands: true,
 		Flags: psSwitches(psInert("-name", "-id", "-instanceid", "-state", "-filter", "-format", "-uformat", "-date", "-displayhint", "-timeout", "-job", "-location", "-command", "-childjobstate", "-hasmoredata", "-before", "-after", "-newest", "-year", "-month", "-day", "-hour", "-minute", "-second", "-millisecond", "-unixtimeseconds"),
 			"-force", "-any", "-keep", "-nowait", "-includechildjob", "-includeusername", "-fileversioninfo", "-module", "-asutc", "-wait", "-norecurse", "-autoremovejob", "-writeevents", "-writejobinresults", "-passthru")})
 	add(Program{Names: []string{"get-content", "gc", "cat"}, Pos: PosAllRead, PipeRole: RoleRead,
