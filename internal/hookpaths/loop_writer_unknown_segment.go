@@ -238,10 +238,11 @@ func (s *loopWriterScan) readLoop(stmt *syntax.Stmt, values actionValues, cwd st
 		actionValuesIFS(values))
 	if known {
 		// The walk follows no reading of a value with a pattern, nor more
-		// records than a for list it reads word by word, nor a read of USER
-		// or LOGNAME, a negated read or a stage a function replaces.
+		// records than a for list it reads word by word, nor an unquoted
+		// expansion a stage splits, a read of USER or LOGNAME, a negated read
+		// or a stage a function replaces.
 		records, truncated := read.Readings(text, actionfacts.ReadUnsetIFS, loopWriterMaxValues)
-		known = !truncated && len(records) <= loopWriterMaxValues && !strings.ContainsAny(text, "*?[") &&
+		known = !truncated && len(records) <= loopWriterMaxValues && !strings.ContainsAny(text, "*?[") && !input.SplitsUnquoted() &&
 			!loop.Cond[0].Negated && !slices.ContainsFunc(read.Names, func(name string) bool { return name == "USER" || name == "LOGNAME" }) &&
 			(input.Stage == nil || !s.declares(input.Program))
 	}

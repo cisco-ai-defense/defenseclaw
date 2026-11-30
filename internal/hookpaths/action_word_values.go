@@ -2388,14 +2388,15 @@ func actionUpdateValuesAs(stmt *syntax.Stmt, values actionValues, cwd, home stri
 // actionfacts.ReadInputOf): a here-string, a here-document, a process
 // substitution of a static stage, or a file the call reads from
 // (readIndirectSource). The values are bash's, also for a read zsh reads
-// otherwise (Elsewhere), as the walk keeps them; an array (-a, -A) holds the
+// otherwise (Elsewhere), as the walk keeps them, and the values of the shell's
+// IFS for an IFS prefix made at run time; an array (-a, -A) holds the
 // first field, and a value with IFS whitespace its first field, which an
 // unquoted use of the name writes. A read whose words the model cannot read
 // leaves the names as they were; an input it cannot read leaves them
 // without a value.
 func actionUpdateReadValues(stmt *syntax.Stmt, call *syntax.CallExpr, values actionValues, cwd, home string) {
 	read, ok := actionfacts.ParseReadCall(call)
-	if !ok || read.Unknown != "" && !read.Array || !read.Binds() {
+	if !ok || read.Unknown != "" && !read.Array && !read.IFSUnknown || !read.Binds() {
 		return
 	}
 	forget := func() {
@@ -2433,7 +2434,7 @@ func actionUpdateReadValues(stmt *syntax.Stmt, call *syntax.CallExpr, values act
 		return
 	}
 	ifs := actionValuesIFS(values)
-	if read.OwnIFS {
+	if read.OwnIFS && !read.IFSUnknown {
 		ifs = read.IFS
 	}
 	readings, _ := read.Readings(input, ifs, 1)

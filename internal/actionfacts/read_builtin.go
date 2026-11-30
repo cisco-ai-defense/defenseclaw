@@ -95,8 +95,9 @@ type ReadCall struct {
 	// is, not split. Array marks -a or -A: Names[0] is the array.
 	Reply, Array bool
 	// OwnIFS marks an IFS prefix assignment (IFS=: read ...), with its value.
-	OwnIFS bool
-	IFS    string
+	// IFSUnknown marks one made at run time.
+	OwnIFS, IFSUnknown bool
+	IFS                string
 	// FD is the descriptor read reads (-u), "0" for its standard input.
 	FD string
 	// Certain marks a call that sets its names whenever it reads a record:
@@ -169,6 +170,7 @@ func ParseReadCall(call *syntax.CallExpr) (read ReadCall, ok bool) {
 			value, static := simpleStaticWord(assign.Value, nil)
 			if !static {
 				unknown("IFS made at run time")
+				read.IFSUnknown = true
 			}
 			read.OwnIFS, read.IFS = true, value
 		}
@@ -520,6 +522,17 @@ func (input ReadInput) Text(value func(word *syntax.Word, lines bool) (string, b
 		out.WriteString(text + part.suffix)
 	}
 	return out.String(), true
+}
+
+// SplitsUnquoted reports a stage argument with an expansion outside quotes:
+// how many records it writes depends on the IFS where the stage runs.
+func (input ReadInput) SplitsUnquoted() bool {
+	for _, part := range input.parts {
+		if part.argument && part.word != nil && readUnquotedExpansion(part.word) {
+			return true
+		}
+	}
+	return false
 }
 
 // readUnquotedExpansion reports a word with an expansion outside quotes,

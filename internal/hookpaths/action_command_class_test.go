@@ -153,6 +153,7 @@ func TestR104ActionClassBoundedOrdinaryValues(t *testing.T) {
 		{`f=x read f < target-name.txt; echo ok > "$f"`, true},
 		{`read -a f < target-name.txt; echo ok > "$f"`, true},
 		{`read -r f rest < target-name.txt; echo ok > "$f"`, true},
+		{`IFS=$SEP read f < target-name.txt; echo ok > "$f"`, true},
 		{`read f < target-name.txt <<< report.txt; echo ok > "out/$f"`, false},
 		{`v=alias; if false; then v=report.txt; fi; echo ok > "$v"`, true},
 		{`if test "$COND"; then v=report.txt; fi; echo ok > "$v"`, true},

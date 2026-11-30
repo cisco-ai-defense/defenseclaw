@@ -142,6 +142,7 @@ func TestLoopWriterReachesStateReadsWhileReadLoops(t *testing.T) {
 		{"pattern-value", `while read u; do cp a.txt ` + state + `; done <<< '*'`, true},
 		{"shadowed-echo", `echo() { :; }; echo bob x | while read u rest; do cp a.txt ` + state + `; done`, true},
 		{"quoted-read", `while re''ad u; do cp a.txt ` + state + `; done < list.txt`, true},
+		{"split-unquoted", `X="x alice"; printf '%s\n' $X | while read u; do cp a.txt ` + state + `; done`, true},
 		{"sibling-literal", `echo bob x | while read u rest; do cp a.txt ` + state + `; done`, false},
 		{"sibling-here-string", `while IFS=: read u rest; do cp a.txt ` + state + `; done <<< "bob:alice"`, false},
 		{"sibling-records", "while read u; do cp a.txt " + state + "; done <<EOF\nbob\ncarol\nEOF", false},
