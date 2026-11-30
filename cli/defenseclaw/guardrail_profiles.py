@@ -470,7 +470,9 @@ def seeded_profiles(policy_dir: str) -> list[str]:
     dest_root = Path(policy_dir) / "guardrail" if policy_dir else None
     if dest_root is None or not dest_root.is_dir():
         return []
-    return [p.name for p in sorted(dest_root.iterdir()) if p.is_dir() and not p.is_symlink() and not p.name.startswith(".")]
+    return [
+        p.name for p in sorted(dest_root.iterdir()) if p.is_dir() and not p.is_symlink() and not p.name.startswith(".")
+    ]
 
 
 def restore_unedited_profiles(
@@ -574,7 +576,7 @@ def refresh_stock_profiles(
         try:
             if not dst.exists():
                 if seed_missing and dest_root.is_dir():
-                    # Staged beside it, so an interrupted copy never leaves a half pack that every later merge reads as an edit.
+                    # Staged beside it: an interrupted copy never leaves a half pack that later merges read as an edit.
                     seeding = dest_root / f".{profile.name}.seed"
                     shutil.rmtree(seeding, ignore_errors=True)
                     long_paths.copytree(profile, seeding)

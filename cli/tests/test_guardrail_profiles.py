@@ -285,14 +285,17 @@ def test_restore_puts_back_a_missing_pack_of_the_target_release(tmp_path: Path) 
     assert (tmp_path / "policies" / "guardrail" / "default" / "defenseclaw-pack.json").is_file()
 
 
-def test_a_user_file_that_would_repeat_a_category_keeps_the_pack_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_user_file_that_would_repeat_a_category_keeps_the_pack_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # The loader's own advice for a repeated category is to move the rules into the first file and delete the
     # second. Bringing back the deleted shipped file would repeat the category: the pack would be refused.
     data_dir, guardrail = _migrate_data(tmp_path, monkeypatch)
     pack = guardrail / "default"
     _older_release(monkeypatch, pack, "rules/secrets.yaml")
     (pack / "rules/commands.yaml").unlink()
-    (pack / "rules/aaa-mine.yaml").write_text("version: 1\ncategory: command\nrules:\n  - id: MINE-1\n    pattern: 'x'\n")
+    mine = "version: 1\ncategory: command\nrules:\n  - id: MINE-1\n    pattern: 'x'\n"
+    (pack / "rules/aaa-mine.yaml").write_text(mine)
     before = guardrail_profiles.profile_digest(pack)
 
     result = guardrail_profiles.refresh_stock_profiles(str(data_dir / "policies"), str(data_dir / "backups"))
@@ -304,7 +307,9 @@ def test_a_user_file_that_would_repeat_a_category_keeps_the_pack_whole(tmp_path:
     assert not list((guardrail).glob(".*"))  # no staging folder left behind
 
 
-def test_a_user_rule_that_a_refreshed_file_now_ships_keeps_the_pack_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_user_rule_that_a_refreshed_file_now_ships_keeps_the_pack_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     data_dir, guardrail = _migrate_data(tmp_path, monkeypatch)
     pack = guardrail / "default"
     _older_release(monkeypatch, pack, "rules/commands.yaml")
@@ -314,7 +319,7 @@ def test_a_user_rule_that_a_refreshed_file_now_ships_keeps_the_pack_whole(tmp_pa
 
     result = guardrail_profiles.refresh_stock_profiles(str(data_dir / "policies"), str(data_dir / "backups"))
 
-    assert result.kept_whole == {"default": f"the rule {rule_id} is in rules/mine.yaml and in rules/commands.yaml"} or rule_id in result.kept_whole["default"]
+    assert rule_id in result.kept_whole["default"]
     assert result.refreshed == []
 
 
@@ -322,7 +327,9 @@ def test_seeding_leaves_no_staging_folder(tmp_path: Path, monkeypatch: pytest.Mo
     data_dir, guardrail = _migrate_data(tmp_path, monkeypatch)
     shutil.rmtree(guardrail / "default")
 
-    result = guardrail_profiles.refresh_stock_profiles(str(data_dir / "policies"), str(data_dir / "backups"), seed_missing=True)
+    result = guardrail_profiles.refresh_stock_profiles(
+        str(data_dir / "policies"), str(data_dir / "backups"), seed_missing=True
+    )
 
     assert result.seeded == ["default"]
     assert sorted(p.name for p in guardrail.iterdir()) == ["default", "strict"]

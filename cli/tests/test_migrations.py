@@ -1824,7 +1824,9 @@ class TestRefreshGuardrailProfilesNamesTheRebasedCopy(unittest.TestCase):
         with open(config_path, "w") as f:
             yaml.safe_dump({"config_version": 9, "guardrail": {"rule_pack": "custom-default", "custom_packs": {
                 "custom-default": {"path": copy, "digest": "sha256:" + "b" * 64}}}}, f)
-        kept = ProfileRefreshResult(kept_modified=["default", "strict"], kept_whole={"strict": "the rule C-1 is in a.yaml and in b.yaml"})
+        kept = ProfileRefreshResult(
+            kept_modified=["default", "strict"], kept_whole={"strict": "the rule C-1 is in a.yaml and in b.yaml"}
+        )
         with patch("defenseclaw.guardrail_profiles.refresh_stock_profiles", return_value=kept), \
                 patch("defenseclaw.migrations.ux.warn") as warn:
             _refresh_guardrail_profiles(tmp, config_path)

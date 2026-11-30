@@ -3729,7 +3729,8 @@ def list_packs_cmd(app: AppContext, json_out: bool) -> None:
         except Exception:  # noqa: BLE001 - a listing never fails on this note.
             differs = []
         if differs:
-            desc = f"{desc[:-1] if desc.endswith('.') else desc}; your seeded copy differs from this release's ({', '.join(differs)})."
+            shown = desc[:-1] if desc.endswith(".") else desc
+            desc = f"{shown}; your seeded copy differs from this release's ({', '.join(differs)})."
         click.echo(f"      - {ux.accent(pname)}: {ux.dim(desc)}")
     click.echo()
 
