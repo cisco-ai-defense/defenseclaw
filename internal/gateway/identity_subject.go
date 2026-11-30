@@ -397,6 +397,15 @@ func (f hookV8SubstrateFields) applyTo(target reflect.Value) {
 	if !f.ActorUID.IsPresent() || target.Kind() != reflect.Struct {
 		return
 	}
+	// A record an emitter placed in another sandbox runtime keeps its own
+	// sandbox fields: none of the actor's is mixed into it.
+	if field := target.FieldByName("DefenseClawSandboxRuntime"); field.IsValid() {
+		if current, ok := field.Interface().(observability.Optional[string]); ok {
+			if runtime, present := current.Get(); present && runtime != "substrate" {
+				return
+			}
+		}
+	}
 	values := [...]observability.Optional[string]{
 		f.Runtime, f.Driver, f.Atespace, f.Actor, f.ActorUID, f.Template, f.BatchID, f.KitVersion, f.ParentUID,
 		f.RunMode, f.ActorUID,

@@ -39,6 +39,15 @@ func gap2336Rows(t *testing.T) (attack, benign map[string]string) {
 		"command+input-string":   `{"command":` + x + `,"input":"true"}`,
 		"script+args-array":      `{"script":` + x + `,"args":["-v"]}`,
 		"code-benign+args-array": `{"code":` + x + `,"args":["x"]}`,
+		// A code body beside a wrapper that names the command, in both orders
+		// and in a JSON-object string envelope.
+		"code-benign+input-command":   `{"code":"true","input":{"command":` + x + `}}`,
+		"code-benign+parameters-cmd":  `{"code":"true","parameters":{"cmd":` + x + `}}`,
+		"code-benign+request-string":  `{"code":"true","request":` + hiddenJSON(t, `{"command":`+x+`}`) + `}`,
+		"command-benign+input-code":   `{"command":"true","input":{"code":` + x + `}}`,
+		"command-benign+request-code": `{"command":"true","request":` + hiddenJSON(t, `{"code":`+x+`}`) + `}`,
+		// Past the beside-call candidate cap: the command is still judged.
+		"cap-many-command-keys": `{"cmd":"true","command":"echo a","script":"echo b","code":` + x + `,"cwd":"/srv/a","workdir":"/srv/b"}`,
 	}
 	benign = map[string]string{
 		"code-print":          `{"code":"print(1)"}`,
@@ -58,6 +67,12 @@ func gap2336Rows(t *testing.T) (attack, benign map[string]string) {
 		"file-body":           `{"filePath":"/tmp/notes/run.sh","code":` + x + `}`,
 		"file-body-extra":     `{"filePath":"/tmp/notes/run.sh","code":` + x + `,"explanation":"draft"}`,
 		"path-body":           `{"path":"/tmp/notes/run.sh","code":` + x + `}`,
+		"filename-body":       `{"filename":"run.sh","code":` + x + `}`,
+		"target-file-body":    `{"target_file":"run.sh","code":` + x + `}`,
+		"camel-file-body":     `{"targetFile":"run.sh","code":` + x + `}`,
+		"notebook-body":       `{"notebook_path":"/tmp/n.ipynb","code":` + x + `}`,
+		"language-bash":       `{"language":"bash","code":"echo hello"}`,
+		"query+input-text":    `{"query":"weather today","input":"plain words"}`,
 	}
 	return attack, benign
 }
@@ -77,9 +92,22 @@ func TestGAP2336MCPCommandBodiesHookRoute(t *testing.T) {
 		}
 		for name, args := range benign {
 			resp := action(t, "gap2336-b-"+tool+"-"+name, tool, args)
-			if resp.Action != "allow" || resp.RawAction != "allow" {
+			if resp.Action != "allow" || resp.RawAction != "allow" || resp.Reason != "" {
 				t.Errorf("hook %s benign %s: action=%q raw=%q reason=%q, want allow", tool, name, resp.Action, resp.RawAction, resp.Reason)
 			}
+		}
+	}
+}
+
+// Past the beside-call candidate cap a benign call is floored at the unknown
+// tier as at the base (an alert in the default pack), never blocked.
+func TestGAP2336CandidateCapNeverBlocksABenignCall(t *testing.T) {
+	installSandboxMarkerRules(t)
+	action := newAmpShellToolHooks(t, "action")
+	const args = `{"cmd":"true","command":"echo a","script":"echo b","code":"echo c","cwd":"/srv/a","workdir":"/srv/b"}`
+	for _, tool := range gap2336Tools {
+		if resp := action(t, "gap2336-cap-"+tool, tool, args); resp.Action == "block" || resp.RawAction == "block" {
+			t.Errorf("hook %s: action=%q raw=%q reason=%q, want no block", tool, resp.Action, resp.RawAction, resp.Reason)
 		}
 	}
 }

@@ -127,17 +127,18 @@ func conflictingToolArgumentKeys(request trustedActionRequest, facts actionfacts
 	if !ok {
 		return conflictingToolArguments{}, false
 	}
-	// A wrapper object names the call's own fields only where ActionFacts
-	// reads it so for this tool; a closed shell contract reads it as an
-	// unknown key.
-	foldsWrappers := slices.ContainsFunc(members, func(member toolArgument) bool {
-		return toolArgumentWrapper(member.key, member.value)
-	}) && toolArgumentFoldsWrappers(project)
 	// A tool ActionFacts has no argument contract for (an MCP or other
 	// generic tool) is read by value as well: an envelope string is a command
 	// text and an envelope array an argv, as the reader reads them
 	// (actionfacts.ArgumentValueField, rel-1-0-10:GAP-2336).
 	generic := !actionfacts.KnownTool(input.Tool)
+	// A wrapper object names the call's own fields only where ActionFacts
+	// reads it so for this tool; a closed shell contract reads it as an
+	// unknown key.
+	foldsWrappers := slices.ContainsFunc(members, func(member toolArgument) bool {
+		_, _, ok := toolArgumentWrapped(member.key, member.value, generic)
+		return ok
+	}) && toolArgumentFoldsWrappers(project)
 	choices, conflicted, repeated := toolArgumentChoices(members, 0, foldsWrappers, generic)
 	if !conflicted && !repeated {
 		if generic {
@@ -330,7 +331,7 @@ func toolArgumentValuesCompete(members []toolArgument, generic bool, want func(f
 // and that stays a conflict.
 func toolArgumentSpellingsAgree(members []toolArgument, generic bool) bool {
 	for _, member := range members {
-		if toolArgumentWrapper(member.key, member.value) {
+		if _, _, ok := toolArgumentWrapped(member.key, member.value, generic); ok {
 			return false
 		}
 	}
@@ -460,7 +461,7 @@ func toolArgumentChoices(members []toolArgument, depth int, foldsWrappers, gener
 		if !foldsWrappers {
 			return choices, conflicted, repeated
 		}
-		choices, crossed := splitWrappedFieldConflicts(choices)
+		choices, crossed := splitWrappedFieldConflicts(choices, generic)
 		return choices, conflicted || crossed, repeated
 	}
 	// Too many fields to try every pairing: each key keeps its own value.
@@ -480,7 +481,7 @@ func toolArgumentChoices(members []toolArgument, depth int, foldsWrappers, gener
 	if !foldsWrappers {
 		return next, conflicted, repeated
 	}
-	next, crossed := splitWrappedFieldConflicts(next)
+	next, crossed := splitWrappedFieldConflicts(next, generic)
 	return next, conflicted || crossed, repeated
 }
 
@@ -497,10 +498,10 @@ func toolArgumentWrapper(key string, value json.RawMessage) bool {
 // ({"command":a,"input":{"command":b}}) or in two wrappers, which ActionFacts
 // folds onto one field, as each of them: one choice per place, with the
 // field taken out everywhere else. crossed reports such a field.
-func splitWrappedFieldConflicts(choices []map[string]json.RawMessage) (out []map[string]json.RawMessage, crossed bool) {
+func splitWrappedFieldConflicts(choices []map[string]json.RawMessage, generic bool) (out []map[string]json.RawMessage, crossed bool) {
 	out = make([]map[string]json.RawMessage, 0, len(choices))
 	for _, choice := range choices {
-		sources := wrappedFieldSources(choice)
+		sources := wrappedFieldSources(choice, generic)
 		var fields []string
 		total := 1
 		for _, field := range slices.Sorted(maps.Keys(sources)) {
@@ -520,7 +521,7 @@ func splitWrappedFieldConflicts(choices []map[string]json.RawMessage) (out []map
 				next := make([]map[string]json.RawMessage, 0, len(variants)*len(sources[field]))
 				for _, variant := range variants {
 					for _, source := range sources[field] {
-						next = append(next, keepToolArgumentFieldSource(variant, field, source))
+						next = append(next, keepToolArgumentFieldSource(variant, field, source, generic))
 					}
 				}
 				variants = next
@@ -537,7 +538,7 @@ func splitWrappedFieldConflicts(choices []map[string]json.RawMessage) (out []map
 				variant := choice
 				for _, field := range fields {
 					places := sources[field]
-					variant = keepToolArgumentFieldSource(variant, field, places[min(index, len(places)-1)])
+					variant = keepToolArgumentFieldSource(variant, field, places[min(index, len(places)-1)], generic)
 				}
 				variants = append(variants, variant)
 			}
@@ -549,45 +550,77 @@ func splitWrappedFieldConflicts(choices []map[string]json.RawMessage) (out []map
 
 // wrappedFieldSources maps each reviewed field a choice names to the places
 // that name it: "" for its own keys, else each wrapper key whose object (or
-// a wrapper inside it) names it.
-func wrappedFieldSources(choice map[string]json.RawMessage) map[string][]string {
+// a wrapper inside it) names it. Fields are named as toolArgumentMemberField
+// names them, so for a generic tool a code body and an envelope string are
+// command sources across wrappers too (rel-1-0-10:GAP-2336).
+func wrappedFieldSources(choice map[string]json.RawMessage, generic bool) map[string][]string {
 	sources := map[string][]string{}
 	add := func(field, source string) {
 		if !slices.Contains(sources[field], source) {
 			sources[field] = append(sources[field], source)
 		}
 	}
-	for _, key := range slices.Sorted(maps.Keys(choice)) {
+	keys := slices.Sorted(maps.Keys(choice))
+	for _, key := range keys {
 		value := choice[key]
-		if toolArgumentWrapper(key, value) {
-			for _, field := range slices.Sorted(maps.Keys(wrappedToolArgumentFields(value, 0))) {
+		if object, _, ok := toolArgumentWrapped(key, value, generic); ok {
+			for _, field := range slices.Sorted(maps.Keys(wrappedToolArgumentFields(object, 0, generic))) {
 				add(field, key)
 			}
 			continue
 		}
-		if field, reviewed := conflictingToolArgumentField(key); reviewed && field != "nested" {
+		if field, reviewed := toolArgumentMemberField(toolArgument{key: key, value: value}, keys, generic); reviewed && field != "nested" {
 			add(field, "")
 		}
 	}
 	return sources
 }
 
+// toolArgumentWrapped is the object of a wrapper member (toolArgumentWrapper)
+// and whether the member holds it as a JSON-object string: for a generic
+// tool an envelope string that is a JSON object is a wrapper as well, as the
+// reader opens it (extractJSONValue).
+func toolArgumentWrapped(key string, value json.RawMessage, generic bool) (object json.RawMessage, inString, ok bool) {
+	if toolArgumentWrapper(key, value) {
+		return value, false, true
+	}
+	if !generic || len(value) == 0 || value[0] != '"' {
+		return nil, false, false
+	}
+	if field, _ := conflictingToolArgumentField(key); field != "nested" && field != "args" {
+		return nil, false, false
+	}
+	var text string
+	if json.Unmarshal(value, &text) != nil {
+		return nil, false, false
+	}
+	trimmed := strings.TrimSpace(text)
+	if !strings.HasPrefix(trimmed, "{") || actionfacts.ArgsLimitIssue(json.RawMessage(trimmed)) != "" {
+		return nil, false, false
+	}
+	if _, ok := topLevelToolArguments(json.RawMessage(trimmed)); !ok {
+		return nil, false, false
+	}
+	return json.RawMessage(trimmed), true, true
+}
+
 // wrappedToolArgumentFields is the reviewed fields a wrapper object names,
 // directly or in the wrappers inside it.
-func wrappedToolArgumentFields(value json.RawMessage, depth int) map[string]struct{} {
+func wrappedToolArgumentFields(value json.RawMessage, depth int, generic bool) map[string]struct{} {
 	fields := map[string]struct{}{}
 	members, ok := topLevelToolArguments(value)
 	if !ok {
 		return fields
 	}
+	keys := toolArgumentKeys(members)
 	for _, member := range members {
-		if toolArgumentWrapper(member.key, member.value) {
+		if object, _, ok := toolArgumentWrapped(member.key, member.value, generic); ok {
 			if depth < maxNestedToolArgumentDepth {
-				maps.Copy(fields, wrappedToolArgumentFields(member.value, depth+1))
+				maps.Copy(fields, wrappedToolArgumentFields(object, depth+1, generic))
 			}
 			continue
 		}
-		if field, reviewed := conflictingToolArgumentField(member.key); reviewed && field != "nested" {
+		if field, reviewed := toolArgumentMemberField(member, keys, generic); reviewed && field != "nested" {
 			fields[field] = struct{}{}
 		}
 	}
@@ -597,14 +630,23 @@ func wrappedToolArgumentFields(value json.RawMessage, depth int) map[string]stru
 // keepToolArgumentFieldSource is choice with field named only at source
 // (wrappedFieldSources): taken out of the choice's own keys unless source
 // is "", and out of every wrapper but source. A wrapper left empty goes.
-func keepToolArgumentFieldSource(choice map[string]json.RawMessage, field, source string) map[string]json.RawMessage {
+func keepToolArgumentFieldSource(choice map[string]json.RawMessage, field, source string, generic bool) map[string]json.RawMessage {
 	out := make(map[string]json.RawMessage, len(choice))
+	keys := slices.Sorted(maps.Keys(choice))
 	for key, value := range choice {
-		if toolArgumentWrapper(key, value) {
+		if object, inString, ok := toolArgumentWrapped(key, value, generic); ok {
 			if key != source {
-				stripped, ok := withoutWrappedToolArgumentField(value, field, 0)
+				stripped, ok := withoutWrappedToolArgumentField(object, field, 0, generic)
 				if ok && stripped == nil {
 					continue
+				}
+				if ok && inString {
+					// The wrapper stays a JSON-object string, as the call sent it.
+					if encoded, err := json.Marshal(string(stripped)); err == nil {
+						stripped = encoded
+					} else {
+						ok = false
+					}
 				}
 				if ok {
 					value = stripped
@@ -613,7 +655,7 @@ func keepToolArgumentFieldSource(choice map[string]json.RawMessage, field, sourc
 			out[key] = value
 			continue
 		}
-		if name, reviewed := conflictingToolArgumentField(key); reviewed && name == field && source != "" {
+		if name, reviewed := toolArgumentMemberField(toolArgument{key: key, value: value}, keys, generic); reviewed && name == field && source != "" {
 			continue
 		}
 		out[key] = value
@@ -624,15 +666,16 @@ func keepToolArgumentFieldSource(choice map[string]json.RawMessage, field, sourc
 // withoutWrappedToolArgumentField is a wrapper object without the keys that
 // name field, in it and in the wrappers inside it; nil when nothing is
 // left, and false when it cannot be read.
-func withoutWrappedToolArgumentField(value json.RawMessage, field string, depth int) (json.RawMessage, bool) {
+func withoutWrappedToolArgumentField(value json.RawMessage, field string, depth int, generic bool) (json.RawMessage, bool) {
 	members, ok := topLevelToolArguments(value)
 	if !ok {
 		return nil, false
 	}
+	keys := toolArgumentKeys(members)
 	object := make(map[string]json.RawMessage, len(members))
 	for _, member := range members {
 		if toolArgumentWrapper(member.key, member.value) && depth < maxNestedToolArgumentDepth {
-			stripped, ok := withoutWrappedToolArgumentField(member.value, field, depth+1)
+			stripped, ok := withoutWrappedToolArgumentField(member.value, field, depth+1, generic)
 			switch {
 			case !ok:
 				object[member.key] = member.value
@@ -641,7 +684,7 @@ func withoutWrappedToolArgumentField(value json.RawMessage, field string, depth 
 			}
 			continue
 		}
-		if name, reviewed := conflictingToolArgumentField(member.key); reviewed && name == field {
+		if name, reviewed := toolArgumentMemberField(member, keys, generic); reviewed && name == field {
 			continue
 		}
 		object[member.key] = member.value

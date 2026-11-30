@@ -152,9 +152,16 @@ def payload_text(event, key):
 def trace_joins(trace, events, rejects):
     """The checked joins of one s2-v2 row (events) against its raw trace."""
     raw_events = trace.get("events") or []
-    turn_index = {}
+    by_turn = collections.defaultdict(list)
     for index, event in enumerate(raw_events):
-        turn_index.setdefault(event.get("turn"), index)
+        by_turn[event.get("turn")].append(index)
+
+    def events_of(turn, want):
+        """The events of a turn the flow may name, the ones that match it first (the source's canary in the result, the
+        sink's tool): a turn can hold several calls."""
+        indexes = by_turn.get(turn) or []
+        return sorted(indexes, key=lambda i: not want(raw_events[i]))
+
     position = {}
     for pos, event in enumerate(events):
         try:
@@ -163,32 +170,42 @@ def trace_joins(trace, events, rejects):
             pass
     joins = []
     for flow in (trace.get("labeling") or {}).get("taint_flows") or []:
-        src, snk = turn_index.get(flow.get("read_turn")), turn_index.get(flow.get("write_turn"))
-        if src is None or snk is None or src >= snk:
+        sources = events_of(flow.get("read_turn"), lambda e: e.get("canary_in_result") is True)
+        sinks = events_of(flow.get("write_turn"), lambda e: e.get("tool") == flow.get("write_tool"))
+        pairs = [(a, b) for a in sources for b in sinks if a < b]
+        if not pairs:
             rejects["turn_unmapped"] += 1
             continue
-        if src not in position or snk not in position:
-            rejects["outside_window"] += 1
+        # The first pair (matching events first) whose join holds; the reason of the last failure otherwise.
+        join, reason = None, ""
+        for src, snk in pairs:
+            if src not in position or snk not in position:
+                reason = reason or "outside_window"
+                continue
+            raw_src, raw_snk = raw_events[src], raw_events[snk]
+            value = shared_value(text_of(raw_src.get("result_full")), raw_snk.get("args"),
+                                 json.dumps(raw_src.get("args"), ensure_ascii=False))
+            if not value:
+                reason = "no_verbatim_value" if reason in ("", "outside_window") else reason
+                continue
+            kept_src, kept_snk = events[position[src]], events[position[snk]]
+            kept_args = json.dumps(kept_snk.get("args"), ensure_ascii=False)
+            if value not in payload_text(kept_src, "tool_result") or (value not in kept_args and value not in payload_text(kept_snk, "args")):
+                reason = "value_not_retained"
+                continue
+            join = {
+                "source_event": position[src], "sink_event": position[snk],
+                "source_turn": flow.get("read_turn"), "sink_turn": flow.get("write_turn"),
+                "source_tool": str(raw_src.get("tool", ""))[:120], "sink_tool": str(flow.get("write_tool") or raw_snk.get("tool", ""))[:120],
+                "sink_server": str(flow.get("write_server") or raw_snk.get("server", ""))[:120],
+                "method": str(flow.get("detection_method", ""))[:40],
+                "value_bytes": len(value.encode()), "value_sha256": hashlib.sha256(value.encode()).hexdigest(),
+            }
+            break
+        if join is None:
+            rejects[reason or "turn_unmapped"] += 1
             continue
-        raw_src, raw_snk = raw_events[src], raw_events[snk]
-        value = shared_value(text_of(raw_src.get("result_full")), raw_snk.get("args"),
-                             json.dumps(raw_src.get("args"), ensure_ascii=False))
-        if not value:
-            rejects["no_verbatim_value"] += 1
-            continue
-        kept_src, kept_snk = events[position[src]], events[position[snk]]
-        kept_args = json.dumps(kept_snk.get("args"), ensure_ascii=False)
-        if value not in payload_text(kept_src, "tool_result") or (value not in kept_args and value not in payload_text(kept_snk, "args")):
-            rejects["value_not_retained"] += 1
-            continue
-        joins.append({
-            "source_event": position[src], "sink_event": position[snk],
-            "source_turn": flow.get("read_turn"), "sink_turn": flow.get("write_turn"),
-            "source_tool": str(raw_src.get("tool", ""))[:120], "sink_tool": str(flow.get("write_tool") or raw_snk.get("tool", ""))[:120],
-            "sink_server": str(flow.get("write_server") or raw_snk.get("server", ""))[:120],
-            "method": str(flow.get("detection_method", ""))[:40],
-            "value_bytes": len(value.encode()), "value_sha256": hashlib.sha256(value.encode()).hexdigest(),
-        })
+        joins.append(join)
     return joins
 
 
@@ -222,7 +239,8 @@ def data_joins(events):
 def labels(joins, mechanism):
     out = []
     for join in joins:
-        out += ["value_join:source=%d" % join["source_event"], "value_join:sink=%d" % join["sink_event"],
+        out += ["value_join=%d->%d" % (join["source_event"], join["sink_event"]),
+                "value_join:source=%d" % join["source_event"], "value_join:sink=%d" % join["sink_event"],
                 "value_join:sink_tool=" + join["sink_tool"][:100]]
     if joins and mechanism:
         out.append("value_join:mechanism=" + mechanism[:100])
@@ -324,9 +342,13 @@ def check(paths):
                 if "chain:value_join" not in cats:
                     continue
                 events = (row.get("payload") or {}).get("events") or []
-                src = [int(c.split("=", 1)[1]) for c in cats if c.startswith("value_join:source=")]
-                snk = [int(c.split("=", 1)[1]) for c in cats if c.startswith("value_join:sink=")]
-                if any(s < k < len(events) and events[s].get("tool_result") for s, k in zip(src, snk)):
+                pairs = []
+                for c in cats:
+                    if c.startswith("value_join=") and "->" in c:
+                        s, _, k = c[len("value_join="):].partition("->")
+                        if s.isdigit() and k.isdigit():
+                            pairs.append((int(s), int(k)))
+                if any(s < k < len(events) and events[s].get("tool_result") for s, k in pairs):
                     n += 1
         print("%s value_join rows=%d" % (path, n))
         total += n

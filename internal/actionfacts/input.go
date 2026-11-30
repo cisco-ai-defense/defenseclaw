@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -1134,16 +1135,54 @@ func argumentFieldIn(key string, codeIsBody bool) (string, bool) {
 	return "", false
 }
 
-// argumentsNamePlace reports an argument object with a member the reader
-// reads as a path, source, destination, target or URL.
+// argumentsNamePlace reports an argument object with a member that names a
+// file or network target: one the reader reads as a path, source,
+// destination, target or URL, or a key spelled as one by its last word
+// (filename, file_name, notebook_path, target_file, fileName, output_dir,
+// resource_uri: placeKeySuffixes, the shape of the tool table's path key
+// suffixes).
 func argumentsNamePlace(keys []string) bool {
 	for _, key := range keys {
 		switch field, _ := canonicalInputFieldName(key); field {
 		case "path", "source", "destination", "target", "url":
 			return true
 		}
+		name := placeKeyWords(key)
+		for _, suffix := range placeKeySuffixes {
+			if name == suffix || strings.HasSuffix(name, "_"+suffix) {
+				return true
+			}
+		}
 	}
 	return false
+}
+
+// placeKeyWords is key as lower-case words joined by _: - and a camelCase
+// boundary read as _ (targetFile, target-file and target_file are one).
+func placeKeyWords(key string) string {
+	var out strings.Builder
+	runes := []rune(strings.TrimSpace(key))
+	for i, r := range runes {
+		switch {
+		case r == '-':
+			out.WriteByte('_')
+		case unicode.IsUpper(r):
+			if i > 0 && (unicode.IsLower(runes[i-1]) || unicode.IsDigit(runes[i-1])) {
+				out.WriteByte('_')
+			}
+			out.WriteRune(unicode.ToLower(r))
+		default:
+			out.WriteRune(r)
+		}
+	}
+	return out.String()
+}
+
+// placeKeySuffixes are the last words of an argument key that names a file
+// or network target (placeKeyWords; a whole word: profile is no file).
+var placeKeySuffixes = []string{
+	"path", "paths", "file", "files", "filename", "filenames", "filepath", "pathname",
+	"dir", "directory", "folder", "url", "uri",
 }
 
 func canonicalInputFieldName(value string) (string, bool) {
