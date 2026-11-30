@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"github.com/defenseclaw/defenseclaw/internal/cliusage"
 	"io"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -142,13 +143,36 @@ func substrateAskRun(a api.Ask, now time.Time) string {
 // policy_conflict while the controller keeps it on the DefenseClaw rule only
 // (GAP-0398).
 func substrateActorState(a api.Actor) string {
-	if a.PolicyConflict == nil {
+	var marks []string
+	if a.PolicyConflict != nil {
+		marks = append(marks, "policy_conflict")
+	}
+	if a.KitRefused != nil {
+		// GAP-1177: the cluster refuses its kit, so it has no network.
+		marks = append(marks, "kit_refused")
+	}
+	if len(marks) == 0 {
 		return substrateDash(a.State)
 	}
 	if st := safetext.Line(a.State); st != "" {
-		return st + ", policy_conflict"
+		marks = append([]string{st}, marks...)
 	}
-	return "policy_conflict"
+	return strings.Join(marks, ", ")
+}
+
+// substrateKitRefusedLine says that the cluster refuses the agent's kit and
+// what to do, "" when it does not (GAP-1177).
+func substrateKitRefusedLine(a api.Actor) string {
+	kr := a.KitRefused
+	if kr == nil {
+		return ""
+	}
+	fix := kr.Fix
+	if fix == "" {
+		fix = "rebuild the template with the current kit (defenseclaw substrate template build) and start a new agent from it"
+	}
+	return fmt.Sprintf("kit_refused: the cluster (%s) does not accept this agent's DefenseClaw kit %s (it takes the kit of its own release and the one before), so the agent has no network. Fix: %s",
+		substrateDash(kr.Cluster), substrateDash(kr.Kit), fix)
 }
 
 // substratePolicyConflictLine says what policy_conflict means for the agent
@@ -346,6 +370,9 @@ Exit 75 means the cluster could not be reached; there is no document.`,
 				}
 				if line := substratePolicyConflictLine(a); line != "" {
 					fmt.Fprintln(w, "Policy:    "+line)
+				}
+				if line := substrateKitRefusedLine(a); line != "" {
+					fmt.Fprintln(w, "Kit:       "+line)
 				}
 				if e := substrateEgressInfo(ctx, s); e.Replaced() {
 					// GAP-0497: say which protections are off.
@@ -603,6 +630,13 @@ that onto the current kit without losing its work.`,
 				return substrateFail(err)
 			}
 			res, err := s.Client.Migrate(ctx, a.Atespace, a.Name)
+			if e, ok := api.AsError(err); ok && (e.Status == http.StatusNotFound || e.NotImplemented()) {
+				// GAP-1177: the agent was found above, so a 404 here is a
+				// cluster that does not move agents to a new kit; "no such
+				// item" said nothing about what to do.
+				return cliusage.WithExitCode(fmt.Errorf("this cluster can't move %s/%s to a new kit in place. Rebuild its template with the current kit "+
+					"(defenseclaw substrate template build) and start a new agent from it (defenseclaw substrate run --template TEMPLATE)", a.Atespace, a.Name), substrateExitRefused)
+			}
 			if err != nil {
 				return substrateFail(err)
 			}

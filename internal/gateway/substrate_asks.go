@@ -293,7 +293,13 @@ func (a *APIServer) substratePolicyExplain(st *substrateState) http.HandlerFunc 
 			pol, err := st.cfg.Policies.GetActorEgressPolicy(r.Context(), ateapi.Ref(reg.Atespace, reg.Name))
 			switch {
 			case ateapi.IsNotFound(err):
-				out["egress"] = map[string]any{"policy": "none", "note": "no policy: the actor has no network"}
+				eg := map[string]any{"policy": "none", "note": "no policy: the actor has no network"}
+				if kr := substrateKitRefusedView(reg); kr != nil {
+					// GAP-1177: say why and what to do.
+					eg["note"] = fmt.Sprintf("no policy: the actor has no network, because the cluster (%v) does not accept its DefenseClaw kit %v "+
+						"(it takes the kit of its own release and the one before); %v", kr["cluster"], kr["kit"], kr["fix"])
+				}
+				out["egress"] = eg
 			case err != nil:
 				out["egress"] = map[string]any{"policy": "unknown", "note": "the control API did not answer"}
 			default:
