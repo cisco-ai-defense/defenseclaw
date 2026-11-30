@@ -338,6 +338,17 @@ PY
 
 # upgrade_lane NAME FROM_VERSION INSTALL_FN: install FROM, upgrade to the
 # candidate, roll back, roll forward.
+# sha256_of FILE, and wheel_pack_sha WHEEL PROFILE RELPATH: the sha256 of a file of a seeded guardrail pack, on disk
+# and as the wheel ships it (python3 is on every runner; shasum and sha256sum are not on every one).
+sha256_of() { python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"; }
+wheel_pack_sha() {
+    python3 -I - "$1" "$2" "$3" <<'PY'
+import hashlib, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as wheel:
+    print(hashlib.sha256(wheel.read(f"defenseclaw/_data/policies/guardrail/{sys.argv[2]}/{sys.argv[3]}")).hexdigest())
+PY
+}
+
 upgrade_lane() {
     local name="$1" from="$2" installer="$3"
     enter_lane "${name}"
@@ -350,14 +361,33 @@ upgrade_lane() {
         plant_orphaned_claude_hooks
         plant_orphaned_opencode_plugin
     fi
+    local pack="${DC_HOME}/policies/guardrail/default" edited_sha="" up_out
+    if [[ "${name}" == upgrade-previous ]]; then
+        # GAP-2342: one edited file in a seeded pack used to keep the whole stale pack.
+        if [[ -f "${pack}/suppressions.yaml" ]]; then
+            printf '# edited by the lifecycle test\n' >> "${pack}/suppressions.yaml"
+            edited_sha="$(sha256_of "${pack}/suppressions.yaml")"
+        else
+            fail "the ${from} install did not seed ${pack}"
+        fi
+    fi
     log "${name}: upgrade ${from} -> ${TARGET}"
-    must install_candidate "${ASSETS}" || return 1
+    up_out="$(install_candidate "${ASSETS}" 2>&1)" || { printf '%s\n' "${up_out}"; fail "step failed: install_candidate"; return 1; }
+    printf '%s\n' "${up_out}"
     assert_versions "${TARGET}"
     assert_healthy
     assert_data_kept
     if [[ "${name}" == upgrade-previous ]]; then
         assert_no_orphaned_claude_hooks "the upgrade"
         assert_no_orphaned_opencode_plugin "the upgrade"
+        [[ "$(sha256_of "${pack}/suppressions.yaml")" == "${edited_sha}" ]] || fail "the upgrade changed the pack file the user edited"
+        local file
+        for file in rules/commands.yaml rules/secrets.yaml rules/sensitive-paths.yaml; do
+            [[ "$(sha256_of "${pack}/${file}")" == "$(wheel_pack_sha "${ASSETS}/defenseclaw-${TARGET}-py3-none-any.whl" default "${file}")" ]] \
+                || fail "the upgrade kept the old ${file} in the seeded default pack because another file of it was edited (on disk $(sha256_of "${pack}/${file}"), in the wheel $(wheel_pack_sha "${ASSETS}/defenseclaw-${TARGET}-py3-none-any.whl" default "${file}"))"
+        done
+        grep -q "kept your edited suppressions.yaml in guardrail rule pack default" <<<"${up_out}" \
+            || fail "the installer did not name the pack file it kept"
     fi
     [[ "$(cat "${DC_HOME}/previous/VERSION" 2>/dev/null)" == "${from}" ]] || fail "previous/VERSION is not ${from}"
     if [[ "${name}" == upgrade-previous && "$(id -u)" != 0 ]]; then
@@ -419,6 +449,16 @@ upgrade_lane() {
         ls -d "${DC_HOME}"/backups/rolled-back-* >/dev/null 2>&1 || fail "rolled-back data was not kept in backups/"
         grep -q "remove it with: rm -rf '${DC_HOME}/backups/rolled-back-" <<<"${out}" \
             || fail "the installer did not say how to remove the kept rolled-back data"
+        # GAP-2343: the installer advises moving a kept pack aside; the next upgrade puts it back.
+        log "${name}: a rule pack moved aside does not stop the next upgrade"
+        mkdir -p "${HOME}/pack-aside"
+        mv "${pack}" "${HOME}/pack-aside/default"
+        out="$(install_candidate "${ASSETS}" 2>&1)" || { printf '%s\n' "${out}"; fail "an upgrade after moving a rule pack aside failed"; return 1; }
+        printf '%s\n' "${out}"
+        assert_versions "${TARGET}"
+        assert_healthy
+        [[ -f "${pack}/defenseclaw-pack.json" ]] || fail "the upgrade did not put the moved pack back"
+        grep -q "Put back the guardrail rule packs default" <<<"${out}" || fail "the installer did not say it put the pack back"
     fi
     stop_lane
 }
