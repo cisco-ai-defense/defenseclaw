@@ -139,9 +139,36 @@ func TestReadCallReadings(t *testing.T) {
 }
 
 // Opus checker FX12-READ round 2: only an unquoted expansion splits into
-// arguments, at the shell's IFS.
+// arguments, at the shell's IFS. The expander is a plain one that returns
+// a value with whitespace (as the hookpaths value tracker does); the walk's
+// own refuses such an unquoted value, which leaves the input unknown.
 func TestReadInputSplitsOnlyUnquotedExpansions(t *testing.T) {
 	vars := map[string]string{"X": "x alice", "Y": "x:alice"}
+	value := func(word *syntax.Word, _ bool) (string, bool) {
+		var out strings.Builder
+		var walk func(parts []syntax.WordPart) bool
+		walk = func(parts []syntax.WordPart) bool {
+			for _, part := range parts {
+				switch part := part.(type) {
+				case *syntax.Lit:
+					out.WriteString(part.Value)
+				case *syntax.SglQuoted:
+					out.WriteString(part.Value)
+				case *syntax.DblQuoted:
+					if !walk(part.Parts) {
+						return false
+					}
+				case *syntax.ParamExp:
+					out.WriteString(vars[part.Param.Value])
+				default:
+					return false
+				}
+			}
+			return true
+		}
+		known := walk(word.Parts)
+		return out.String(), known
+	}
 	rows := []struct {
 		text, ifs, want string
 	}{
@@ -154,7 +181,7 @@ func TestReadInputSplitsOnlyUnquotedExpansions(t *testing.T) {
 	}
 	for _, row := range rows {
 		pipe := readTestStmt(t, row.text).Cmd.(*syntax.BinaryCmd)
-		got, known := ReadInputOf(nil, pipe.Y.Redirs, pipe.X, "0").Text(simpleReadInputValue(vars), row.ifs)
+		got, known := ReadInputOf(nil, pipe.Y.Redirs, pipe.X, "0").Text(value, row.ifs)
 		if !known || got != row.want {
 			t.Errorf("%q IFS %q: %q known=%t, want %q", row.text, row.ifs, got, known, row.want)
 		}
