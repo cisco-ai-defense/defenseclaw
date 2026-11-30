@@ -2297,7 +2297,9 @@ def scan(
     if not scan_dir and not remote:
         if _skill_is_quarantined(app, target, connector_flag):
             # GAP-2367: skill list shows the skill, so "not found" was wrong.
-            restore = f"defenseclaw skill restore {target}" + (f" --connector {connector_flag}" if connector_flag else "")
+            restore = f"defenseclaw skill restore {target}"
+            if connector_flag:
+                restore += f" --connector {connector_flag}"
             click.echo(
                 f"error: skill {target!r} is quarantined, so its files are not in a skill folder to scan. "
                 f"Run '{restore}' to put it back, then scan it again.",
