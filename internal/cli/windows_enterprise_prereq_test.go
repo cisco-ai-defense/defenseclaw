@@ -87,6 +87,15 @@ func TestGAP2375StandaloneInspectionByAStandardAccountLogsNoPrerequisite(t *test
 		if len(emitted) != 0 {
 			t.Fatalf("standalone %s by a standard account logged %v, want nothing", action, emitted)
 		}
+		// A volume or PowerShell policy finding still explains a refusal.
+		withVolume := ops
+		withVolume.volumeFindings = func() []windowsEnterpriseVolumeFinding {
+			return []windowsEnterpriseVolumeFinding{{Root: `D:\`, Err: errors.New("ReFS")}}
+		}
+		_ = evaluateWindowsEnterprisePrerequisites(windowsEnterprisePrereqInput{Action: action, Standalone: true}, withVolume)
+		if len(emitted) != 1 || !strings.Contains(emitted[0], `check="ntfs_volume"`) {
+			t.Fatalf("standalone %s by a standard account with a ReFS volume logged %v, want the volume finding alone", action, emitted)
+		}
 		emitted = nil
 		_ = evaluateWindowsEnterprisePrerequisites(windowsEnterprisePrereqInput{Action: action}, ops)
 		if len(emitted) == 0 || !strings.Contains(emitted[0], `check="elevated_token"`) {
