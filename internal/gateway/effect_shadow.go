@@ -5,7 +5,6 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -377,9 +376,15 @@ func effectMountedAccountHomes(res effects.Result, activeHome, login string, kno
 // effectActiveLogin is the hook account's login for the lane, from the
 // trusted identity the ~<login> twin reads (trustedActiveLogins, GAP-2378):
 // "" for a call that spells no ~, so such a call costs nothing.
+// effectNamesLogin reports call text that spells the login: a ~ (~, ~name),
+// or the login variables a POSIX shell inherits ($USER, $LOGNAME), so the
+// login is looked up only for such a call (rel-1-0-6:GAP-0630, GAP-0681).
+func effectNamesLogin(text string) bool {
+	return strings.Contains(text, "~") || strings.Contains(text, "USER") || strings.Contains(text, "LOGNAME")
+}
+
 func effectActiveLogin(ctx context.Context, in actionfacts.Input) string {
-	if !strings.Contains(in.Command, "~") && !bytes.Contains(in.Args, []byte("~")) &&
-		!slices.ContainsFunc(in.Argv, func(a string) bool { return strings.Contains(a, "~") }) {
+	if !effectNamesLogin(in.Command) && !effectNamesLogin(string(in.Args)) && !slices.ContainsFunc(in.Argv, effectNamesLogin) {
 		return ""
 	}
 	if logins := trustedActiveLogins(ctx, in.ActiveHome); len(logins) > 0 {
@@ -402,6 +407,18 @@ func effectAccountOptions(call effects.Call, opts effects.Options, login string)
 		return opts
 	}
 	opts.Login = login
+	if login != "" && opts.Env["HOME"] != "" {
+		// A POSIX shell inherits USER and LOGNAME from the agent, as it
+		// inherits HOME: $USER and ${LOGNAME} name the active login, so
+		// /home/$USER/x is the active home's x, not an unread word
+		// (rel-1-0-6:GAP-0630, GAP-0681: the $HOME spelling blocked).
+		env := make(map[string]string, len(opts.Env)+2)
+		for k, v := range opts.Env {
+			env[k] = v
+		}
+		env["USER"], env["LOGNAME"] = login, login
+		opts.Env = env
+	}
 	text := call.Command + "\n" + string(call.Args) + "\n" + strings.Join(call.Argv, "\n")
 	if !strings.Contains(text, "~") {
 		return opts
