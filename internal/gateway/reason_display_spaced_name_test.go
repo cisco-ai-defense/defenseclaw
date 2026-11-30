@@ -63,6 +63,11 @@ func TestAgentAssetPolicyFieldsSpacedNameStaysStrict(t *testing.T) {
 			t.Errorf("name %q was worded for the agent: %q", name, got)
 		}
 	}
+	// An escape inside the quotes would show a name that is not the asset's.
+	escaped := "ASSET-POLICY reason_code=admin-deny asset_type=skill asset_name=\"github\\x20tools\" connector=claudecode"
+	if got := agentAssetPolicySubject(escaped); got != "" {
+		t.Errorf("an escaped name was worded for the agent: %q", got)
+	}
 	// A plain name keeps its unquoted reason and sentence.
 	plain := assetPolicyResponseReason(config.AssetPolicyDecision{
 		Source: "admin-deny", TargetType: "skill", TargetName: "plain-name", Connector: "claudecode",

@@ -1257,7 +1257,7 @@ func TestSessionEndedBeforeAnyRequestIsNotAHookFailure(t *testing.T) {
 	sb.Hooks.NoModelCall = true
 	s := session{app: ta.App, spec: harness.ClaudeCode, sb: &sb}
 	s.printHookReach(&sb, false)
-	has(t, ta.output(), "Claude Code ended before it made any request, so nothing was blocked")
+	has(t, ta.output(), "DefenseClaw saw Claude Code make no model call, so it may have ended before it started")
 	lacks(t, ta.output(), "not reaching the daemon", "every tool call is being blocked")
 	if s.noHooks || s.exit(0) != nil {
 		t.Fatalf("a session that did no work ended as a hook failure: noHooks=%v exit=%v", s.noHooks, s.exit(0))

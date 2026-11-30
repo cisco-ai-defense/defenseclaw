@@ -382,7 +382,7 @@ class TestSkillQuarantineProvenance(unittest.TestCase):
 
         self.assertEqual(result.exit_code, 1, result.output)
         self.assertIn("is quarantined", result.output)
-        self.assertIn("defenseclaw skill restore dangerous", result.output)
+        self.assertIn("defenseclaw skill restore dangerous --connector codex", result.output)
         self.assertNotIn("was found in the configured skill folders", result.output)
 
     def test_scan_of_an_unknown_skill_still_says_not_found(self) -> None:

@@ -626,7 +626,9 @@ func agentAssetPolicyFields(reason string) (map[string]string, bool) {
 			return nil, false
 		}
 		raw, err := strconv.Unquote(quoted)
-		if err != nil || !agentAssetPolicySpacedNamePattern.MatchString(raw) || len(raw) > 64 {
+		// Only the plain quoted form: an escape (\x20) would show a name
+		// that is not the asset's.
+		if err != nil || quoted != `"`+raw+`"` || !agentAssetPolicySpacedNamePattern.MatchString(raw) || len(raw) > 64 {
 			return nil, false
 		}
 		spacedName = `"` + raw + `"`

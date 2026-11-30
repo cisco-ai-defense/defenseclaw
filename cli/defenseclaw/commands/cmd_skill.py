@@ -1433,14 +1433,14 @@ def _quarantine_copy_present(record: Any) -> bool:
     return record.state == "restoring" or os.path.lexists(record.quarantine_path)
 
 
-def _skill_is_quarantined(app: AppContext, name: str) -> bool:
+def _skill_is_quarantined(app: AppContext, name: str, connector: str | None = None) -> bool:
     """True when ``name`` has a held quarantine copy (a restore brings it back)."""
     if app.store is None:
         return False
     try:
         return any(
             record.state in ("pending", "active") and _quarantine_copy_present(record)
-            for record in app.store.list_quarantine_records("skill", name)
+            for record in app.store.list_quarantine_records("skill", name, connector or None)
         )
     except Exception:
         return False
@@ -2295,11 +2295,12 @@ def scan(
                     raise SystemExit(1)
 
     if not scan_dir and not remote:
-        if _skill_is_quarantined(app, target):
+        if _skill_is_quarantined(app, target, connector_flag):
             # GAP-2367: skill list shows the skill, so "not found" was wrong.
+            restore = f"defenseclaw skill restore {target}" + (f" --connector {connector_flag}" if connector_flag else "")
             click.echo(
                 f"error: skill {target!r} is quarantined, so its files are not in a skill folder to scan. "
-                f"Run 'defenseclaw skill restore {target}' to put it back, then scan it again.",
+                f"Run '{restore}' to put it back, then scan it again.",
                 err=True,
             )
             raise SystemExit(1)

@@ -16,7 +16,7 @@ This page lists the metrics the gateway exports over OTLP and the names they get
 - Prometheus adds the unit to the name when there is one: `_milliseconds`, `_seconds`, `_bytes`, `_nanoseconds`, and `_ratio` for a gauge whose unit is a plain number. A unit that only counts things, such as `{hook}`, adds nothing.
 - A counter ends in `_total`. A histogram has `_bucket`, `_sum` and `_count` series.
 - An up/down counter shows as a gauge.
-- Labels are the short names the bundled dashboards filter on (`connector`, `scanner`, `rule_id`, `severity`). They are exported only to a destination named `local-observability`. A destination with any other name exports longer canonical label names. See [Run Grafana locally](/docs/observability/local-observability).
+- Labels are the short names the bundled dashboards filter on (`connector`, `scanner`, `rule_id`, `severity`). The gateway's own Prometheus endpoint and an OTLP destination named `local-observability` use them. An OTLP destination with any other name exports longer canonical label names. See [Run Grafana locally](/docs/observability/local-observability).
 - Sandbox names, request IDs, session IDs and people are never metric labels.
 - A metric appears in Prometheus only after the gateway has recorded something for it, so a quiet system shows fewer series than this page lists. A metric listed with no labels exports none on the short-label destination.
 
