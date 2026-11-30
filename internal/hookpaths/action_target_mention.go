@@ -249,6 +249,14 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 		effectiveCWD := cwd
 		var directoryStack []string
 		var judgedWords []*syntax.Word
+		// The words the program table proves a call only reads
+		// (actionReadOperands, rel-1-0-10:GAP-2401): a POSIX reading of a
+		// POSIX home, for the protected-target scan (the state scan keeps
+		// its own reading).
+		var readOperands *actionReadOperands
+		if !stateOnly && !windowsHost && !spelledWindows && !actionPosixWindowsHome(home) {
+			readOperands = newActionReadOperands(command, cwd, home)
+		}
 		// replacedEntries: the link entries plain mv calls replaced so far,
 		// in the order the walk reads the statements.
 		var replacedEntries []string
@@ -674,6 +682,18 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 							pendingReads = append(pendingReads, pendingRead{word: word, cwd: effectiveCWD, vals: maps.Clone(values), enters: actionCallChangesDirectory(call, home) || callHasGlob, read: read})
 							judgedWords = append(judgedWords, word)
 							continue
+						}
+						// A word the program table proves the call only reads
+						// (the source of cp, both files of diff) is no write
+						// target; a call that removed or replaced a link keeps
+						// the GAP-2590 reading (rel-1-0-10:GAP-2401).
+						if len(removedEntries) == 0 && len(replacedEntries) == 0 && moved == nil &&
+							!actionWordHasUnquotedGlob(word, command) {
+							if value, known := actionWordValue(word, values, effectiveCWD, home); known &&
+								readOperands.wordIsRead(stmt, value, effectiveCWD) {
+								judgedWords = append(judgedWords, word)
+								continue
+							}
 						}
 						found = true
 						return false

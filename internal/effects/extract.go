@@ -3835,7 +3835,21 @@ func (w *walker) positionalOperands(ps []Word, p Program, ctx posCtx) []operand 
 			out = append(out, mk(wd, RolePerm))
 		}
 	case PosSourcesDest:
-		out = append(out, sourcesDestOperands(ps, ctx.destDir, p, hasRowFlag(ctx.words, p, rowFlags(p, noTargetDirFlags)))...)
+		operands := sourcesDestOperands(ps, ctx.destDir, p, hasRowFlag(ctx.words, p, rowFlags(p, noTargetDirFlags)))
+		if hasRowFlag(ctx.words, p, rowFlags(p, p.LinkFlags)) {
+			// cp -l / -s links each source at the destination (LinkFlags).
+			for index := range operands {
+				switch operands[index].role {
+				case RoleRead:
+					if !operands[index].remote {
+						operands[index].role = RoleLinkTarget
+					}
+				case RoleWrite:
+					operands[index].role = RoleLink
+				}
+			}
+		}
+		out = append(out, operands...)
 	case PosLinkTargetLink:
 		if len(ps) == 2 {
 			out = append(out, mk(ps[0], RoleLinkTarget))
