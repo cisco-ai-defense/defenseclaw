@@ -6271,7 +6271,7 @@ func actionWindowsWordNamesTarget(word, cwd, home string, stateOnly, sshDirector
 			return false
 		}
 		if strings.ContainsAny(candidate, "*?[]") {
-			return !stateOnly && (actionWindowsProtectedGlobReach(candidate, cwd, home) ||
+			return !stateOnly && memo.windowsGlobsArePaths() && (actionWindowsProtectedGlobReach(candidate, cwd, home) ||
 				actionWindowsDynamicKeyPath(candidate))
 		}
 		resolved, ok := actionWindowsPath(candidate, cwd, home)

@@ -38,6 +38,11 @@ type TargetMemo struct {
 	// excuseUnknownRoles widens that scan to the unknown tier
 	// (ActionMentionsNoKnownWrite): see unknownRolesExcused.
 	excuseUnknownRoles bool
+	// windowsGlobFree is set while a PowerShell call is judged whose program
+	// table reading proves no word of it is a path pattern
+	// (actionEffectsNoPathPattern): its glob words are property names, option
+	// values or text, matched against no protected file (rel-1-0-10:GAP-2368).
+	windowsGlobFree bool
 	// startup is the agent's shell startup for this evaluation, from the
 	// hook client's header (nil: the process's own).
 	startup *ShellStartup
@@ -496,6 +501,10 @@ func (m *TargetMemo) lstat(name string) (os.FileInfo, error) {
 	}
 	return info, err
 }
+
+// windowsGlobsArePaths reports whether a glob word of the call judged now may
+// be a path pattern (windowsGlobFree unset, or no memo).
+func (m *TargetMemo) windowsGlobsArePaths() bool { return m == nil || !m.windowsGlobFree }
 
 // nonWritesExcused is set for the scan ActionMentionsNoWriteRole runs; a nil memo
 // (a scan that carries none) never excuses.
