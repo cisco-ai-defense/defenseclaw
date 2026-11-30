@@ -978,8 +978,14 @@ func printSubstrateUsage(w io.Writer, u api.UsageAnswer, words [2]string, since 
 }
 
 func substrateUSD(v *float64) string {
-	if v == nil {
+	switch {
+	case v == nil:
 		return "-"
+	case *v > 0 && *v < 0.0001:
+		return "<$0.0001"
+	case *v > 0 && *v < 0.01:
+		// A cent rounds a real cost of a small model to $0.00 (GAP-1175).
+		return fmt.Sprintf("$%.4f", *v)
 	}
 	return fmt.Sprintf("$%.2f", *v)
 }
