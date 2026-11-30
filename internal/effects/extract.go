@@ -4092,8 +4092,8 @@ func (w *walker) effectForOperand(op operand, p Program, origin Origin, cond, fo
 	e.Target.Type = TargetPath
 	e.Target.Subtree = op.subtree
 	e.Target.Spelling = cap4k(op.value)
-	if abs, ok, reason := placePath(op.value, w.opts()); ok {
-		e.Target.Path = abs
+	if placeTarget(e, op.value, w.opts()) {
+		abs := e.Target.Path
 		e.Target.Physical = w.callLinkPhysical(e.Target)
 		if op.findFiltered {
 			// find deletes only the files below the root its predicates select:
@@ -4115,11 +4115,6 @@ func (w *walker) effectForOperand(op operand, p Program, origin Origin, cond, fo
 		if w.onAliasedDrive(abs) {
 			e.addReason(ReasonNonCanonicalPath, ScopeTarget)
 		}
-	} else {
-		if reason == ReasonNonCanonicalPath {
-			e.Target.Lexical = cap4k(lexicalCandidate(e.Target.Spelling, w.opts()))
-		}
-		e.addReason(reason, ScopeTarget)
 	}
 	// a destination that may be a directory: the real target is dir/basename,
 	// so the known path alone is not trusted (review R3-2).
@@ -4388,17 +4383,11 @@ func (w *walker) fillRedirTarget(e *Effect, t Word) {
 		return
 	}
 	e.Target.Spelling = cap4k(t.Value)
-	if abs, ok, reason := placePath(t.Value, w.opts()); ok {
-		e.Target.Path = abs
+	if placeTarget(e, t.Value, w.opts()) {
 		e.Target.Physical = w.callLinkPhysical(e.Target)
-		if w.onAliasedDrive(abs) {
+		if w.onAliasedDrive(e.Target.Path) {
 			e.addReason(ReasonNonCanonicalPath, ScopeTarget)
 		}
-	} else {
-		if reason == ReasonNonCanonicalPath {
-			e.Target.Lexical = cap4k(lexicalCandidate(e.Target.Spelling, w.opts()))
-		}
-		e.addReason(reason, ScopeTarget)
 	}
 }
 

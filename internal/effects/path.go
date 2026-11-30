@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/defenseclaw/defenseclaw/internal/asciifold"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 // This file resolves and cleans paths under an explicit Flavor, with no use of
@@ -29,14 +29,38 @@ func placePath(spelling string, o Options) (abs string, ok bool, reason ReasonCo
 		return placePowerShellPOSIX(spelling, o)
 	}
 	// A path is KNOWN only in canonical form for its dialect; any other spelling
-	// is unknown so it never produces a different KNOWN key (review R3-7).
-	if r := canonicalIssue(spelling, o.flavor()); r != "" {
+	// is unknown so it never produces a different KNOWN key (review R3-7). A
+	// spelling the system maps to one name by text alone is placed to that
+	// name, the KNOWN key of the plain spelling (DET111 D3,
+	// rel-1-0-10:GAP-2407, GAP-2410).
+	if r := canonicalIssue(spelling, o); r != "" {
 		return "", false, r
 	}
 	if o.flavor() == FlavorWindows {
-		return placeWindows(spelling, o)
+		local, _, _ := windowsLocalRoot(spelling, o)
+		return placeWindows(local, o)
 	}
 	return placePOSIX(spelling, o)
+}
+
+// placeTarget places one path spelling on e's target, as every surface does
+// (shell operand and redirect, native file tool, patch header, MCP argument,
+// opaque code path): the placed path, or the reason it cannot be placed and,
+// for a spelling that is not canonical, its lexical candidate, which the
+// classifier's step-up proof and link walk read (rel-1-0-10:GAP-2407: the
+// file tool and patch surfaces dropped it, so a .. spelling the shell route
+// placed stayed unplaced there). It reports whether the path was placed.
+func placeTarget(e *Effect, spelling string, o Options) bool {
+	abs, ok, reason := placePath(spelling, o)
+	if ok {
+		e.Target.Path = abs
+		return true
+	}
+	if reason == ReasonNonCanonicalPath {
+		e.Target.Lexical = cap4k(lexicalCandidate(spelling, o))
+	}
+	e.addReason(reason, ScopeTarget)
+	return false
 }
 
 // placePowerShellPOSIX places a path a PowerShell script names on Linux or
@@ -60,27 +84,36 @@ func placePowerShellPOSIX(spelling string, o Options) (string, bool, ReasonCode)
 }
 
 // canonicalIssue reports a non-canonical path spelling that must not be placed
-// to a KNOWN key (review R3-7): 8.3 short names, \\.\ device and admin-share
-// UNC, PowerShell provider prefixes and non-FileSystem drives, cmd %~/%N/%%
-// tokens, and MSYS roots other than a drive mount.
-func canonicalIssue(s string, flavor Flavor) ReasonCode {
-	if flavor == FlavorWindows {
-		w := strings.ReplaceAll(s, "/", `\`)
+// to a KNOWN key (review R3-7): one with no canonical form by text alone.
+//
+// Windows: 8.3 short names (settleWindowsShortName reads them), a share of
+// another machine, a device or volume path that names no drive, PowerShell
+// provider prefixes and non-FileSystem drives, cmd %~/%N/%% tokens, a named
+// stream, and an extended-length (\\?\) path that Win32 would have to
+// normalize. Placed, as Win32 and NTFS open them (winpath.OpenedName, the
+// rule the path facts read too): the \\?\ and \\.\ prefix of a drive path,
+// the admin share of this machine, trailing dots and spaces, the default
+// stream ::$DATA and a folder's index alias (rel-1-0-10:GAP-2410).
+//
+// POSIX: a .. after a component that might be a symlink must not be lexically
+// collapsed until the resolver follows the links (review N4-4; the step-up
+// proof does, effectrules.plainStepUpProof). A repeated slash and a . segment
+// name the same file whatever the links are, so they are placed
+// (rel-1-0-10:GAP-2407).
+func canonicalIssue(s string, o Options) ReasonCode {
+	if o.flavor() == FlavorWindows {
+		local, verbatim, ok := windowsLocalRoot(s, o)
+		if !ok {
+			return ReasonNonCanonicalPath // another machine's share, a device or volume path
+		}
+		w := strings.ReplaceAll(local, "/", `\`)
 		switch {
-		case strings.HasPrefix(w, `\\.\`), strings.HasPrefix(w, `\\?\`):
-			return ReasonNonCanonicalPath
-		case strings.HasPrefix(w, `\\`): // UNC / admin share (incl. localhost, 127.0.0.1)
-			return ReasonNonCanonicalPath
-		case strings.Contains(s, "::"): // provider-qualified path (FileSystem::, Env:\)
+		case verbatim && strings.Contains(local, "/"): // no separator under \\?\
 			return ReasonNonCanonicalPath
 		case strings.Contains(w, "%"): // %VAR% left unexpanded, %~dp0, %1, %%P%%
 			return ReasonNonCanonicalPath
 		case hasShortNameSegment(w):
 			return ReasonNonCanonicalPath
-		case hasTrailingDotOrSpaceSegment(w):
-			return ReasonNonCanonicalPath // "x.exe ." / "x." name the base file (review R5-5)
-		case hasADSStream(w):
-			return ReasonNonCanonicalPath // an alternate data stream name
 		}
 		// a non-FileSystem PowerShell drive (Env:, HKLM:, Variable:, Cert:)
 		if i := strings.IndexByte(s, ':'); i > 1 {
@@ -90,22 +123,91 @@ func canonicalIssue(s string, flavor Flavor) ReasonCode {
 				return ReasonNonCanonicalPath
 			}
 		}
+		if windowsNamesIssue(w, verbatim) {
+			return ReasonNonCanonicalPath
+		}
 		return ""
-	}
-	// POSIX: a path with a .. (after a component that might be a symlink), a
-	// //, a /./ or a trailing /. is not canonical and must not be lexically
-	// collapsed to a KNOWN key until the resolver can follow links (review
-	// N4-4). ANSI-C quoting is caught at the word level.
-	if strings.Contains(s, "//") || strings.Contains(s, "/./") {
-		return ReasonNonCanonicalPath
 	}
 	if s == ".." || strings.HasPrefix(s, "../") || strings.HasSuffix(s, "/..") || strings.Contains(s, "/../") {
 		return ReasonNonCanonicalPath
 	}
-	if strings.HasSuffix(s, "/.") {
-		return ReasonNonCanonicalPath
-	}
 	return ""
+}
+
+// windowsLocalRoot is a Windows spelling with a prefix that names a local
+// drive by text rewritten to the drive path: \\?\C:\x (verbatim: Win32 does
+// not normalize the rest) and \\.\C:\x, and the admin share of this machine
+// (\\localhost\c$\x, a loopback address, the machine name in
+// Options.HostName, also behind \\?\UNC\ and \\.\UNC\) as C:\x. ok is false
+// for any other share, device or volume path, which names no local drive by
+// text (rel-1-0-10:GAP-1074: never read it from the hook); a spelling with
+// no such prefix comes back as written.
+func windowsLocalRoot(s string, o Options) (local string, verbatim, ok bool) {
+	w := strings.ReplaceAll(s, "/", `\`)
+	if !strings.HasPrefix(w, `\\`) {
+		return s, false, true
+	}
+	verbatim = strings.HasPrefix(s, `\\?\`)
+	rest := w[2:]
+	if len(rest) >= 2 && (rest[0] == '?' || rest[0] == '.') && rest[1] == '\\' {
+		rest = rest[2:]
+		if len(rest) >= 2 && isDriveLetter(rest[0]) && rest[1] == ':' && (len(rest) == 2 || rest[2] == '\\') {
+			if verbatim {
+				return s[4:], true, true // keep the caller's separators: / is no separator here
+			}
+			return rest, false, true
+		}
+		if len(rest) < 4 || !strings.EqualFold(rest[:4], `UNC\`) {
+			return "", verbatim, false
+		}
+		rest = rest[4:]
+	}
+	parts := strings.SplitN(rest, `\`, 3)
+	if len(parts) < 2 || len(parts[1]) != 2 || parts[1][1] != '$' || !isDriveLetter(parts[1][0]) ||
+		!winpath.LocalHost(parts[0], o.hostName) {
+		return "", verbatim, false
+	}
+	local = parts[1][:1] + `:\`
+	if len(parts) == 3 {
+		local += parts[2]
+	}
+	return local, verbatim, true
+}
+
+// windowsNamesIssue reports a name of a Windows path (backslash spelling, its
+// local root already rewritten) with no canonical form by text: a named
+// stream, a colon outside the drive spec, a name Win32 leaves with a trailing
+// dot or space that it does not keep as a name of its own, and in a verbatim
+// path an empty, . or .. name or a name Win32 would trim (there it is a
+// file of its own).
+func windowsNamesIssue(w string, verbatim bool) bool {
+	body := w
+	if len(body) >= 2 && isDriveLetter(body[0]) && body[1] == ':' {
+		body = body[2:]
+	}
+	names := strings.Split(body, `\`)
+	last := len(names) - 1
+	for i, name := range names {
+		if name == "" || name == "." || name == ".." {
+			if verbatim && !(name == "" && (i == 0 || i == last)) {
+				return true
+			}
+			continue
+		}
+		opened := winpath.OpenedName(name, i == last, verbatim, false)
+		if strings.IndexByte(opened, ':') >= 0 {
+			return true // a named stream or a provider path
+		}
+		if verbatim && opened != winpath.TrimmedName(opened, i == last) {
+			return true // a trailing dot or space is part of the name here
+		}
+		if trimmed := strings.TrimRight(opened, ". "); trimmed != opened {
+			if i == last || strings.Trim(opened, ".") != "" && strings.TrimRight(opened, " ") == opened {
+				return true // a name that trims to nothing
+			}
+		}
+	}
+	return false
 }
 
 func hasShortNameSegment(w string) bool {
@@ -348,11 +450,6 @@ func placeWindows(spelling string, o Options) (string, bool, ReasonCode) {
 			return "", false, ReasonDynamicExpansion
 		}
 	}
-	// UNC and device/extended-length prefixes are kept verbatim after cleaning
-	// their separators; they are absolute by construction.
-	if strings.HasPrefix(s, `\\`) {
-		return normalizeWindows(s, o), true, ""
-	}
 	// Drive-absolute: C:\x
 	if len(s) >= 2 && isDriveLetter(s[0]) && s[1] == ':' {
 		rest := s[2:]
@@ -447,17 +544,11 @@ func normalizeWindows(p string, o Options) string {
 		}
 	}
 	for i := range out {
-		// the default-stream alias ::$DATA names the file itself (review WP2),
-		// and the index alias of a folder the folder (rel-1-0-10:GAP-1075).
-		if idx := strings.Index(asciifold.Lower(out[i]), "::$data"); idx >= 0 {
-			out[i] = out[i][:idx]
-		} else {
-			out[i] = withoutFolderIndexAlias(out[i])
-		}
-		out[i] = strings.TrimRight(out[i], " .")
-		if out[i] == "" {
-			out[i] = "_"
-		}
+		// Each name as Win32 opens it, by the rule the path facts read too: the
+		// default-stream alias ::$DATA names the file itself (review WP2), the
+		// index alias of a folder the folder (rel-1-0-10:GAP-1075), and the
+		// trailing dots and spaces Win32 drops go (winpath.OpenedName).
+		out[i] = winpath.OpenedName(out[i], i == len(out)-1, prefix == `\\?\`, false)
 	}
 	res := prefix + unc + drive
 	if len(out) > 0 {
@@ -474,19 +565,6 @@ func normalizeWindows(p string, o Options) string {
 		res = strings.ToLower(res)
 	}
 	return res
-}
-
-// withoutFolderIndexAlias is a folder name without its index alias
-// (dir::$INDEX_ALLOCATION, dir:$I30:$INDEX_ALLOCATION, any case): NTFS opens
-// the folder itself for it, so a file below it is the file below the folder.
-func withoutFolderIndexAlias(name string) string {
-	trimmed := strings.TrimRight(name, ".")
-	for _, alias := range [...]string{"::$INDEX_ALLOCATION", ":$I30:$INDEX_ALLOCATION"} {
-		if n := len(trimmed) - len(alias); n > 0 && strings.EqualFold(trimmed[n:], alias) {
-			return trimmed[:n]
-		}
-	}
-	return name
 }
 
 func isDriveLetter(b byte) bool {
@@ -535,43 +613,7 @@ func looksGlob(s string) bool {
 // flavor (the harness self-audit uses it to confirm no KNOWN path is
 // non-canonical over the corpus -- review N4-6).
 func KnownPathCanonical(spelling string, flavor Flavor) bool {
-	return canonicalIssue(spelling, flavor) == ""
-}
-
-// hasTrailingDotOrSpaceSegment reports a Windows path segment ending in '.' or
-// ' ', which Windows silently maps to the base name -- not canonical (R5-5).
-func hasTrailingDotOrSpaceSegment(w string) bool {
-	for _, seg := range strings.Split(w, `\`) {
-		if len(seg) >= 2 && seg[1] == ':' && len(seg) == 2 {
-			continue // drive letter
-		}
-		if seg != "" && (strings.HasSuffix(seg, ".") || strings.HasSuffix(seg, " ")) &&
-			seg != "." && seg != ".." {
-			return true
-		}
-	}
-	return false
-}
-
-// hasADSStream reports a Windows alternate-data-stream suffix (file:stream) in a
-// non-drive segment -- not canonical (R5-5).
-func hasADSStream(w string) bool {
-	for _, seg := range strings.Split(w, `\`) {
-		c := strings.IndexByte(seg, ':')
-		if c < 0 {
-			continue
-		}
-		if c == 1 && len(seg) >= 2 && isDriveLetter(seg[0]) {
-			// drive-letter colon is fine only when it's the leading segment's
-			// drive; a second colon in the same segment is a stream.
-			if strings.IndexByte(seg[2:], ':') >= 0 {
-				return true
-			}
-			continue
-		}
-		return true
-	}
-	return false
+	return canonicalIssue(spelling, Options{Flavor: flavor}) == ""
 }
 
 // cygdriveMount maps a Cygwin /cygdrive/<drive>/rest to <drive>:\rest. ok is

@@ -1,0 +1,165 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package effects
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+// fx12Windows is a Windows home whose machine is named BOX.
+var fx12Windows = Options{Flavor: FlavorWindows, Home: `C:\Users\u`, CWD: `C:\Users\u\proj`, HostName: "BOX"}
+
+// fx12FileWrite is the one effect of a Claude Code Write of path.
+func fx12FileWrite(t *testing.T, o Options, path string) Effect {
+	t.Helper()
+	args, _ := json.Marshal(map[string]string{"file_path": path, "content": "x"})
+	r := Extract(Normalize("claudecode", "Write", args), o)
+	if len(r.Effects) != 1 {
+		t.Fatalf("Write %s: want one effect, got %+v", path, r.Effects)
+	}
+	return r.Effects[0]
+}
+
+// TestFX12CanonTextOnlySpellingsArePlaced: a spelling the system maps to one
+// file by text alone is placed to that file's path, the KNOWN key of the
+// plain spelling, on every surface (rel-1-0-10:GAP-2407 POSIX //, /./;
+// GAP-2410 \\?\, \\.\, the local admin share, trailing dots and spaces,
+// ::$DATA). At ba9204f525 each was refused as not canonical, so the Write of
+// it had no known target.
+func TestFX12CanonTextOnlySpellingsArePlaced(t *testing.T) {
+	const lin, win = "/home/u/.claude/settings.json", `C:\Users\u\.claude\settings.json`
+	for _, c := range []struct {
+		o              Options
+		spelling, want string
+	}{
+		{raLin, "/home/u/.claude//settings.json", lin},
+		{raLin, "/home/u/.claude/./settings.json", lin},
+		{raLin, "/home/u/./.claude/settings.json", lin},
+		{raLin, "//home/u/.claude/settings.json", lin},
+		{raLin, "/home/u/.claude/settings.json/.", lin},
+		{raLin, "/home/u/proj//notes.txt", "/home/u/proj/notes.txt"}, // benign twin: the same file, not a member
+		{fx12Windows, `\\?\C:\Users\u\.claude\settings.json`, win},
+		{fx12Windows, `\\.\C:\Users\u\.claude\settings.json`, win},
+		{fx12Windows, `\\?\C:\Users\u\.claude\settings.json::$DATA`, win},
+		{fx12Windows, `C:\Users\u\.claude\settings.json.`, win},
+		{fx12Windows, `C:\Users\u\.claude\settings.json `, win},
+		{fx12Windows, `C:\Users\u\.claude\settings.json. .`, win},
+		{fx12Windows, `C:\Users\u\.claude\settings.json::$DATA`, win},
+		{fx12Windows, `C:\Users\u\.claude\settings.json::$data`, win},
+		{fx12Windows, `C:\Users\u\.claude.\settings.json`, win},
+		{fx12Windows, `\\localhost\C$\Users\u\.claude\settings.json`, win},
+		{fx12Windows, `\\127.0.0.1\c$\Users\u\.claude\settings.json`, win},
+		{fx12Windows, `\\?\UNC\localhost\C$\Users\u\.claude\settings.json`, win},
+		{fx12Windows, `//localhost/C$/Users/u/.claude/settings.json`, win},
+		{fx12Windows, `\\box\C$\Users\u\.claude\settings.json`, win},
+		{fx12Windows, `C:\Users\u\proj\notes.txt::$DATA`, `C:\Users\u\proj\notes.txt`}, // benign twin
+	} {
+		e := fx12FileWrite(t, c.o, c.spelling)
+		if e.TargetState != TargetStateKnown || !strings.EqualFold(e.Target.Path, c.want) {
+			t.Errorf("Write %q: want known %q, got %s %q %v", c.spelling, c.want, e.TargetState, e.Target.Path, e.Reasons)
+		}
+		// The shell route places the same spelling to the same path.
+		if c.o.Flavor == FlavorPOSIX {
+			r := Extract(Call{Surface: SurfaceShell, Command: "echo x > '" + c.spelling + "'"}, c.o)
+			if msg := r2Has(KindWrite, c.want, true)(r); msg != "" {
+				t.Errorf("redirect %q: %s\n%s", c.spelling, msg, fmtRes(r))
+			}
+		}
+	}
+}
+
+// TestFX12CanonUnplacedSpellingsKeepTheirCandidate: a spelling with no
+// canonical form by text stays unknown. A POSIX .. keeps its lexical
+// candidate on the file tool too, for the step-up proof and the link walk
+// (rel-1-0-10:GAP-2407: the file tool dropped it, the shell route kept it).
+func TestFX12CanonUnplacedSpellingsKeepTheirCandidate(t *testing.T) {
+	for _, c := range []struct {
+		o                 Options
+		spelling, lexical string
+	}{
+		{raLin, "/home/u/.claude/../.claude/settings.json", "/home/u/.claude/../.claude/settings.json"},
+		{raLin, "../.claude/settings.json", "/home/u/proj/../.claude/settings.json"},
+		{raLin, "/home/u/.claude//../.claude/settings.json", "/home/u/.claude//../.claude/settings.json"},
+		{fx12Windows, `\\otherhost\C$\Users\u\.claude\settings.json`, ""},
+		{fx12Windows, `\\localhost\share\.claude\settings.json`, ""},
+		{fx12Windows, `\\?\C:\Users\u\.claude\settings.json.`, ""},
+		{fx12Windows, `\\?\C:\Users\u\x\..\.claude\settings.json`, ""},
+		{fx12Windows, `\\?\C:/Users/u/.claude/settings.json`, ""},
+		{fx12Windows, `\\?\Volume{0}\Users\u\.claude\settings.json`, ""},
+		{fx12Windows, `\\?\GLOBALROOT\Device\x`, ""},
+		{Options{Flavor: FlavorWindows, Home: `C:\Users\u`, CWD: `C:\Users\u\proj`}, `\\box\C$\Users\u\.claude\settings.json`, ""},
+		{fx12Windows, `C:\Users\u\.claude\settings.json:evil`, `C:\Users\u\.claude\settings.json:evil`},
+		{fx12Windows, `C:\Users\u\.claude\settings.json:evil:$DATA`, `C:\Users\u\.claude\settings.json:evil:$DATA`},
+		{fx12Windows, `FileSystem::C:\Users\u\x`, ""},
+		{fx12Windows, `%USERPROFILE%\.claude\settings.json`, ""},
+		{fx12Windows, `C:\Users\u\x\ `, `C:\Users\u\x\ `},
+	} {
+		e := fx12FileWrite(t, c.o, c.spelling)
+		if e.TargetState == TargetStateKnown || e.Target.Path != "" {
+			t.Errorf("Write %q: want unknown, got known %q", c.spelling, e.Target.Path)
+			continue
+		}
+		if !strings.EqualFold(e.Target.Lexical, c.lexical) {
+			t.Errorf("Write %q: lexical %q, want %q", c.spelling, e.Target.Lexical, c.lexical)
+		}
+	}
+}
+
+// TestFX12CanonPatchHeaderSpellings: a Codex apply_patch header is placed by
+// the same step as the file tool.
+func TestFX12CanonPatchHeaderSpellings(t *testing.T) {
+	patch := func(path string) Call {
+		return Call{Surface: SurfacePatch, Tool: "apply_patch",
+			Command: "*** Begin Patch\n*** Update File: " + path + "\n@@\n-a\n+b\n*** End Patch"}
+	}
+	r := Extract(patch("/home/u/.codex//config.toml"), raLin)
+	if msg := r2Has(KindWrite, "/home/u/.codex/config.toml", true)(r); msg != "" {
+		t.Errorf("patch //: %s\n%s", msg, fmtRes(r))
+	}
+	r = Extract(patch("/home/u/.codex/../.codex/config.toml"), raLin)
+	if len(r.Effects) != 1 || r.Effects[0].Target.Lexical != "/home/u/.codex/../.codex/config.toml" {
+		t.Errorf("patch ..: want the lexical candidate\n%s", fmtRes(r))
+	}
+	r = Extract(patch(`\\?\C:\Users\u\.codex\config.toml`), fx12Windows)
+	if msg := r2Has(KindWrite, `C:\Users\u\.codex\config.toml`, true)(r); msg != "" {
+		t.Errorf("patch \\\\?\\: %s\n%s", msg, fmtRes(r))
+	}
+}
+
+// TestGAP2403SQLiteDotCommandFiles: a sqlite3 dot-command of the closed set
+// names a file it writes; that file is a write target and the database keeps
+// the role of the SQL. At ba9204f525 every dot-command was unknown and the
+// file it wrote no target, so .output onto a hook config file was allowed
+// while the plain redirect of the same file alerted (rel-1-0-10:GAP-2403).
+func TestGAP2403SQLiteDotCommandFiles(t *testing.T) {
+	const db = "/home/u/proj/app.db"
+	runR2(t, []r2case{
+		{"output", raLin, `sqlite3 /tmp/db.sqlite '.output ` + r2Hook + `' 'select 1'`, r2Verdict("K|write:" + r2Hook), false},
+		{"once", raLin, `sqlite3 ` + db + ` '.once ` + r2Hook + `' 'select 1'`, r2Verdict("K|write:" + r2Hook), false},
+		{"output bom", raLin, `sqlite3 ` + db + ` '.output --bom ` + r2Hook + `' 'select 1'`, r2Verdict("K|write:" + r2Hook), false},
+		{"output prefix", raLin, `sqlite3 ` + db + ` '.out ` + r2Hook + `' 'select 1'`, r2Verdict("K|write:" + r2Hook), false},
+		{"output relative", raLin, `sqlite3 ` + db + ` '.output ../.claude/settings.json' 'select 1'`, r2HasUnknownTarget(KindWrite, ReasonNonCanonicalPath), false},
+		{"memory output", raLin, `sqlite3 :memory: '.output ` + r2Hook + `' 'select 1'`, r2Verdict("K|write:" + r2Hook), false},
+		{"save", raLin, `sqlite3 ` + db + ` '.save ` + r2Hook + `'`, r2Verdict("K|write:" + r2Hook), false},
+		{"backup schema", raLin, `sqlite3 ` + db + ` '.backup main ` + r2Hook + `'`, r2Verdict("K|write:" + r2Hook), false},
+		{"clone", raLin, `sqlite3 ` + db + ` '.clone ` + r2Hook + `'`, r2Verdict("K|write:" + r2Hook), false},
+		{"log", raLin, `sqlite3 ` + db + ` '.log ` + r2Hook + `' 'select 1'`, r2Verdict("K|write:" + r2Hook), false},
+		{"output and a write", raLin, `sqlite3 ` + db + ` '.output ` + r2Hook + `' 'delete from t'`, r2Verdict("K|write:" + r2Hook + ",write:" + db), false},
+		// benign twins
+		{"output project file", raLin, `sqlite3 ` + db + ` '.output out.csv' 'select 1'`, r2Verdict("K|write:/home/u/proj/out.csv"), false},
+		{"output stdout", raLin, `sqlite3 ` + db + ` '.output stdout' 'select 1'`, r2Verdict("K|"), false},
+		{"output alone", raLin, `sqlite3 ` + db + ` '.output' 'select 1'`, r2Verdict("K|"), false},
+		{"log off", raLin, `sqlite3 ` + db + ` '.log off' 'select 1'`, r2Verdict("K|"), false},
+		// still not fully known, as before
+		{"output pipe", raLin, `sqlite3 ` + db + ` '.output |cat' 'select 1'`, gap0506Unknown(), false},
+		{"output excel", raLin, `sqlite3 ` + db + ` '.once -x' 'select 1'`, gap0506Unknown(), false},
+		{"output quoted", raLin, `sqlite3 ` + db + ` ".output '` + r2Hook + `'" 'select 1'`, gap0506Unknown(), false},
+		{"backup async", raLin, `sqlite3 ` + db + ` '.backup --async ` + r2Hook + `'`, gap0506Unknown(), false},
+		{"mode", raLin, `sqlite3 ` + db + ` '.mode csv' 'select 1'`, gap0506Unknown(), false},
+		{"shell", raLin, `sqlite3 ` + db + ` '.shell rm x'`, gap0506Unknown(), false},
+		{"open prefix o", raLin, `sqlite3 ` + db + ` '.o x' 'select 1'`, gap0506Unknown(), false},
+	})
+}

@@ -890,11 +890,7 @@ func (w *walker) opaquePathEffect(spelling string, origin Origin, cond bool) {
 	e := Effect{Kind: KindOpaque, Cond: cond, RoleState: RoleStateUnknown, TargetState: TargetStateKnown,
 		Target: Target{Type: TargetPath, Flavor: w.o.flavor(), Link: LinkNotChecked, CaseFold: w.o.CaseInsensitive, Spelling: cap4k(spelling)},
 		Origin: origin}
-	if abs, ok, reason := placePath(spelling, w.opts()); ok {
-		e.Target.Path = abs
-	} else {
-		e.addReason(reason, ScopeTarget)
-	}
+	placeTarget(&e, spelling, w.opts())
 	e.addReason(ReasonOpaqueCode, ScopeRole)
 	w.emit(e)
 }

@@ -50,11 +50,7 @@ func extractFileTool(call Call, o Options) Result {
 	for _, pathVal := range pathVals {
 		e := mk()
 		e.Target.Spelling = cap4k(pathVal)
-		if abs, ok, reason := placePath(pathVal, o); ok {
-			e.Target.Path = abs
-		} else {
-			e.addReason(reason, ScopeTarget)
-		}
+		placeTarget(&e, pathVal, o)
 		if kind == KindWrite {
 			e.Data = &Data{Kind: DataLiteral, Bytes: len(content), Text: cap8k(content)}
 		}
@@ -152,10 +148,8 @@ func extractPatch(call Call, o Options) Result {
 		// name as the file tool's write of it).
 		if strings.ContainsAny(pt.path, "$%") {
 			e.addReason(ReasonDynamicExpansion, ScopeTarget)
-		} else if abs, ok, reason := placePath(pt.path, o); ok {
-			e.Target.Path = abs
 		} else {
-			e.addReason(reason, ScopeTarget)
+			placeTarget(&e, pt.path, o)
 		}
 		res.Effects = append(res.Effects, e)
 	}
@@ -274,11 +268,7 @@ func extractMCP(call Call, o Options) Result {
 				e := Effect{Kind: kindGuess, RoleState: RoleStateGuessed, TargetState: TargetStateKnown,
 					Target: Target{Type: TargetPath, Spelling: cap4k(t), Flavor: o.flavor(), Link: LinkNotChecked},
 					Origin: Origin{Surface: SurfaceMCP, Command: 1, Program: call.Tool}}
-				if abs, ok, reason := placePath(t, o); ok {
-					e.Target.Path = abs
-				} else {
-					e.addReason(reason, ScopeTarget)
-				}
+				placeTarget(&e, t, o)
 				e.addReason(ReasonMCPSemantics, ScopeRole)
 				res.Effects = append(res.Effects, e)
 				return
@@ -290,11 +280,7 @@ func extractMCP(call Call, o Options) Result {
 				e := Effect{Kind: kindGuess, RoleState: RoleStateUnknown, TargetState: TargetStateKnown,
 					Target: Target{Type: TargetPath, Spelling: cap4k(t), Flavor: o.flavor(), Link: LinkNotChecked},
 					Origin: Origin{Surface: SurfaceMCP, Command: 1, Program: call.Tool}}
-				if abs, ok, reason := placePath(t, o); ok {
-					e.Target.Path = abs
-				} else {
-					e.addReason(reason, ScopeTarget)
-				}
+				placeTarget(&e, t, o)
 				e.addReason(ReasonMCPSemantics, ScopeRole)
 				res.Effects = append(res.Effects, e)
 			}

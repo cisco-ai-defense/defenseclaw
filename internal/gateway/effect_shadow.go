@@ -219,6 +219,18 @@ func effectCall(connector string, in actionfacts.Input, windowsArg ...bool) (eff
 	if flavor == effects.FlavorWindows && windowsShapedPath(in.ActiveHome) {
 		opts.Env = map[string]string{"USERPROFILE": in.ActiveHome}
 	}
+	// The file system's own name rules are inputs of the one resolver, as the
+	// legacy readers take them (rel-1-0-10:GAP-2407, GAP-2410): a
+	// case-folding host (macOS APFS) opens a protected file in any case, and
+	// on a Windows host this machine's admin share (\\NAME\c$) is its drive.
+	if flavor == effects.FlavorPOSIX && pathCaseFoldHost {
+		opts.CaseInsensitive = true
+	}
+	if flavor == effects.FlavorWindows && windowsPathHost {
+		if name, err := windowsLocalHostname(); err == nil {
+			opts.HostName = name
+		}
+	}
 	if (dialect == effects.DialectPOSIX || dialect == effects.DialectNone && flavor == effects.FlavorPOSIX) && in.ActiveHome != "" {
 		// A POSIX shell inherits HOME from the agent: $HOME and ${HOME} name
 		// the active home as ~ does, not an unread word (DET111 D3; the
