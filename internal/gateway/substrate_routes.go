@@ -1112,6 +1112,13 @@ func (a *APIServer) substrateUsage(st *substrateState) http.HandlerFunc {
 		}
 		c, ok := substrateCallerFrom(r.Context())
 		qs := r.URL.Query()
+		if qs.Get("all") == "1" && (!ok || !c.admin) {
+			// A non-administrator's all=1 was read as their own usage, and
+			// the CLI headed it "Everyone's usage" (GAP-1179): refuse it the
+			// way --by person is refused.
+			writeSubstrateJSONError(w, http.StatusForbidden, "usage_forbidden")
+			return
+		}
 		all := ok && c.admin && qs.Get("all") == "1"
 		owner := ""
 		if !all {
