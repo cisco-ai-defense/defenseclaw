@@ -452,7 +452,7 @@ func stripPowerShellComments(command string, dialect windowsShellDialect) string
 	runes := []rune(command)
 	var out strings.Builder
 	var quote rune
-	escaped := false
+	escaped, unclosedBlock := false, false
 	for i := 0; i < len(runes); i++ {
 		r := runes[i]
 		if escaped {
@@ -482,12 +482,22 @@ func stripPowerShellComments(command string, dialect windowsShellDialect) string
 		// the "#" of "#>" dropped the rest of the line, so a Remove-Item
 		// after <# n #>; was never seen. An unclosed block comment is kept:
 		// PowerShell refuses the script, and the text stays for the readers.
-		if r == '<' && i+1 < len(runes) && runes[i+1] == '#' {
-			if end := strings.Index(string(runes[i+2:]), "#>"); end >= 0 {
-				i += 2 + len([]rune(string(runes[i+2:])[:end])) + 1
+		// The close is searched in place, and once a search finds none no
+		// later <# searches again, so the scan stays linear in the text.
+		if r == '<' && !unclosedBlock && i+1 < len(runes) && runes[i+1] == '#' {
+			end := -1
+			for j := i + 2; j+1 < len(runes); j++ {
+				if runes[j] == '#' && runes[j+1] == '>' {
+					end = j
+					break
+				}
+			}
+			if end >= 0 {
+				i = end + 1
 				out.WriteRune(' ')
 				continue
 			}
+			unclosedBlock = true
 		}
 		if r == '#' && (i == 0 || unicode.IsSpace(runes[i-1])) {
 			for i < len(runes) && runes[i] != '\n' && runes[i] != '\r' {

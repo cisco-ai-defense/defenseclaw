@@ -31,10 +31,14 @@ func TestGAP2394UnplacedCallKeepsUnknownWriteTargets(t *testing.T) {
 					return
 				}
 				cwd := t.TempDir()
+				want := "alert"
+				if p.pack == "strict" || p.managed {
+					want = "block"
+				}
 				for _, command := range commands {
 					for _, r := range routes {
-						if got := fx12Hook(t, p, r, cwd, command); shapeParityRank[got.Action] < shapeParityRank["alert"] {
-							t.Errorf("%q via %s: %s", command, r.name, got)
+						if got := fx12Hook(t, p, r, cwd, command); shapeParityRank[got.Action] < shapeParityRank[want] {
+							t.Errorf("%q via %s: %s, want at least %s", command, r.name, got, want)
 						}
 					}
 				}

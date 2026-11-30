@@ -6,6 +6,7 @@ package gateway
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestStripPowerShellBlockComments: a <# ... #> block comment ends at its #>,
@@ -22,6 +23,15 @@ func TestStripPowerShellBlockComments(t *testing.T) {
 		got := stripPowerShellComments(c.in, windowsDialectPowerShell)
 		if !strings.Contains(got, c.keep) || c.drop != "" && strings.Contains(got, c.drop) {
 			t.Errorf("stripPowerShellComments(%q) = %q, want %q kept and %q dropped", c.in, got, c.keep, c.drop)
+		}
+	}
+	// Linear in the text: a megabyte of closed and of unclosed block
+	// comments (CHK-FX12-PWSH r2).
+	for _, in := range []string{strings.Repeat("<##>", 1<<18), strings.Repeat("<#", 1<<19)} {
+		start := time.Now()
+		stripPowerShellComments(in, windowsDialectPowerShell)
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Errorf("stripPowerShellComments of %d bytes took %s", len(in), elapsed)
 		}
 	}
 }
