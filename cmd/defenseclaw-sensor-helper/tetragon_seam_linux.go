@@ -25,6 +25,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/envvars"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/acquire"
+	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelpolicy"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/plane"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/tetragon"
@@ -58,6 +59,9 @@ func policyDialer(scope tetragon.Scope) kernelpolicy.DialFunc {
 // it in the state file and kernel_status reads it as it is now.
 func startKernelPolicy(ctx context.Context, logger *slog.Logger, homes []string, manifest string) *acquire.TetragonConfig {
 	intent := kernelPolicyIntent(envvars.Lookup, logger)
+	// This build carries one runnable backend, Tetragon, so auto selects it
+	// and no prober runs; mode off selects nothing at all.
+	backend := kernelbackend.Select(ctx, intent.Mode == kernelpolicy.ModeOff, kernelbackend.KindAuto, nil)
 	scope := tetragon.ScopeCleanup
 	if intent.Mode.LoadsPolicies() {
 		scope = tetragon.ScopePolicy
@@ -72,6 +76,7 @@ func startKernelPolicy(ctx context.Context, logger *slog.Logger, homes []string,
 		OwnObservePolicy: func(name string) bool { return controller.OwnsPolicy(name, kernelpolicy.FamilyObserve) },
 		KernelStatus: func(context.Context) (acquire.KernelStatus, error) {
 			status := kernelStatusOf(controller.Status(), intent)
+			status.Backend = kernelBackendStatus(backend)
 			withCustomer(&status, ledger, time.Now(), tetragonInstalled())
 			status.CountersEpoch = countersEpoch
 			return status, nil
@@ -90,6 +95,16 @@ func startKernelPolicy(ctx context.Context, logger *slog.Logger, homes []string,
 		})
 	}
 	return config
+}
+
+// kernelBackendStatus is the selection as kernel_status carries it.
+func kernelBackendStatus(selected kernelbackend.Selected) *acquire.KernelBackend {
+	caps := selected.Capabilities
+	return &acquire.KernelBackend{
+		Want: string(selected.Want), Kind: string(selected.Kind), Capped: selected.Capped, Reason: selected.Reason,
+		CanEnforce: caps.CanEnforce, RuntimePolicy: caps.RuntimePolicy, ReadDeny: caps.ReadDeny, Attest: caps.Attest,
+		Lineage: string(caps.Lineage),
+	}
 }
 
 // streamJournal writes each change of the Tetragon event stream to the
