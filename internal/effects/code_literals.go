@@ -82,8 +82,11 @@ func CanonicalCodeLiterals(program, code string) string {
 	return out.String()
 }
 
+// codeIdentByte reports a byte of an identifier: ASCII letters, digits and
+// _, and every byte of a UTF-8 sequence (Perl's use utf8, Python 3 and Ruby
+// take non-ASCII identifiers: sub éq{...} is a sub, not a q{} literal).
 func codeIdentByte(c byte) bool {
-	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
 }
 
 // codeCommentEnd is the end of a comment that starts at code[i], or i.
@@ -141,8 +144,8 @@ func canonicalLiteralAt(lang, code string, i int) (string, int, bool) {
 	case "python":
 		return pythonPrefixedLiteral(code, i)
 	case "perl":
-		if code[i] != 'q' || i > 0 && (code[i-1] == '>' || code[i-1] == '{' || code[i-1] == '%') {
-			return "", 0, false // ->q method, {q} key, %q hash
+		if code[i] != 'q' || i > 0 && (code[i-1] == '>' || code[i-1] == '{' || code[i-1] == '%' || code[i-1] == ':' || code[i-1] == '\'') {
+			return "", 0, false // ->q method, {q} key, %q hash, Pkg::q and Pkg'q names
 		}
 		interp := strings.HasPrefix(code[i:], "qq")
 		start := i + 1

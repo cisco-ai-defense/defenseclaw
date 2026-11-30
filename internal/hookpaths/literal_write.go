@@ -958,14 +958,22 @@ func literalInterpreterWritesDepth(code, language, cwd, home string, depth int) 
 	if len(code) > 16<<10 {
 		return nil
 	}
-	// The language's literal grammar is read once, by the effects table: a
-	// path or a mode spelled q(...), qq{...}, %q(...), r'...' or `...` is its
-	// plain quoted spelling here, so every writer pattern below proves it as
-	// it proves the plain spelling (rel-1-0-10 GAP-2334, GAP-2335).
-	code = effects.CanonicalCodeLiterals(language, code)
-	paths := literalInterpreterWritesBase(code, language, cwd, home)
-	if language == "perl" {
-		paths = append(paths, perlProvenWrites(code, cwd, home, depth)...)
+	// The language's literal grammar is read once, by the effects table: the
+	// code is read as written and, when it spells a path or a mode q(...),
+	// qq{...}, %q(...), r'...' or `...`, also with those literals in their
+	// plain quoted spelling, so every writer pattern below proves them as it
+	// proves the plain spelling. The written reading is always kept, so the
+	// second reading only adds (rel-1-0-10 GAP-2334, GAP-2335).
+	texts := []string{code}
+	if canon := effects.CanonicalCodeLiterals(language, code); canon != code {
+		texts = append(texts, canon)
+	}
+	var paths []string
+	for _, text := range texts {
+		paths = append(paths, literalInterpreterWritesBase(text, language, cwd, home)...)
+		if language == "perl" {
+			paths = append(paths, perlProvenWrites(text, cwd, home, depth)...)
+		}
 	}
 	return paths
 }

@@ -926,26 +926,45 @@ func (w *walker) inlineCode(c *Cmd, args []Word, origin Origin, cond bool) bool 
 	default:
 		return false
 	}
-	// A literal the language spells another way (q(...), r'...') is read
-	// as its plain spelling (rel-1-0-10 GAP-2334, GAP-2335).
-	code = CanonicalCodeLiterals(origin.Program, code)
-	seen := map[string]bool{}
-	readArgs, readLiterals := pythonOpenReadSources(origin.Program, code, ic.args)
-	// The stage-level stdout proof applies to every read in this command.
-	// Keep it only when there is exactly one recognized read and that read
-	// is the direct argument of print/write, so unrelated reads stay private.
-	readCount := len(pythonOpenArgRead.FindAllStringIndex(code, maxCodeLiterals)) +
-		len(pythonOpenSingleRead.FindAllStringIndex(code, maxCodeLiterals)) +
-		len(pythonOpenDoubleRead.FindAllStringIndex(code, maxCodeLiterals))
-	if readCount == 1 && (len(readArgs) > 0 || len(readLiterals) > 0) && pythonPrintOpenRead.MatchString(code) {
-		// The code prints what it reads on the call's stdout, as cat does:
-		// the stage shows its reads unless it is piped on or redirected
-		// (commandStage), so python3 -c 'print(open(sys.argv[1]).read())'
-		// KEY is the read cat KEY is (rel-1-0-10:GAP-0893).
-		w.printsOut = true
+	// The code is read as written and, when the language spells a literal
+	// another way (q(...), r'...'), also with each such literal in its plain
+	// spelling (CanonicalCodeLiterals): the union of both readings, so the
+	// plain spelling's proof is added and nothing the written reading
+	// proves can be lost (rel-1-0-10 GAP-2334, GAP-2335).
+	texts := []string{code}
+	if canon := CanonicalCodeLiterals(origin.Program, code); canon != code {
+		texts = append(texts, canon)
 	}
-	writeArgs, writeLiterals := pythonOpenWriteTargets(origin.Program, code, ic.args)
-	deleteArgs, deleteLiterals := inlineDeleteTargets(origin.Program, code, ic.args)
+	seen := map[string]bool{}
+	readArgs, readLiterals := map[int]bool{}, map[string]bool{}
+	writeArgs, writeLiterals := map[int]Kind{}, map[string]Kind{}
+	deleteArgs, deleteLiterals := map[int]bool{}, map[string]bool{}
+	var literals []string
+	for _, text := range texts {
+		ra, rl := pythonOpenReadSources(origin.Program, text, ic.args)
+		// The stage-level stdout proof applies to every read in this command.
+		// Keep it only when there is exactly one recognized read and that read
+		// is the direct argument of print/write, so unrelated reads stay private.
+		readCount := len(pythonOpenArgRead.FindAllStringIndex(text, maxCodeLiterals)) +
+			len(pythonOpenSingleRead.FindAllStringIndex(text, maxCodeLiterals)) +
+			len(pythonOpenDoubleRead.FindAllStringIndex(text, maxCodeLiterals))
+		if readCount == 1 && (len(ra) > 0 || len(rl) > 0) && pythonPrintOpenRead.MatchString(text) {
+			// The code prints what it reads on the call's stdout, as cat does:
+			// the stage shows its reads unless it is piped on or redirected
+			// (commandStage), so python3 -c 'print(open(sys.argv[1]).read())'
+			// KEY is the read cat KEY is (rel-1-0-10:GAP-0893).
+			w.printsOut = true
+		}
+		wa, wl := pythonOpenWriteTargets(origin.Program, text, ic.args)
+		da, dl := inlineDeleteTargets(origin.Program, text, ic.args)
+		mergeNew(readArgs, ra)
+		mergeNew(readLiterals, rl)
+		mergeNew(writeArgs, wa)
+		mergeNew(writeLiterals, wl)
+		mergeNew(deleteArgs, da)
+		mergeNew(deleteLiterals, dl)
+		literals = append(literals, codeLiterals(text)...)
+	}
 	emitRead := func(spelling string) {
 		if seen[spelling] {
 			return
@@ -971,7 +990,7 @@ func (w *walker) inlineCode(c *Cmd, args []Word, origin Origin, cond bool) bool 
 		}
 		emitRole(spelling, role)
 	}
-	for _, lit := range codeLiterals(code) {
+	for _, lit := range literals {
 		if kind, ok := writeLiterals[lit]; ok {
 			emitWrite(lit, kind)
 			continue
@@ -1041,6 +1060,15 @@ func (w *walker) inlineCode(c *Cmd, args []Word, origin Origin, cond bool) bool 
 		}
 	}
 	return true
+}
+
+// mergeNew adds to dst the keys of src it does not have yet.
+func mergeNew[K comparable, V any](dst, src map[K]V) {
+	for k, v := range src {
+		if _, ok := dst[k]; !ok {
+			dst[k] = v
+		}
+	}
 }
 
 // pathLike reports a word that looks like a path: a separator, or a leading .

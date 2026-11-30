@@ -87,6 +87,9 @@ func TestGAP2334CanonicalCodeLiterals(t *testing.T) {
 		{"node", "fs.writeFileSync(`/p/${n}`, 'y')", "fs.writeFileSync(`/p/${n}`, 'y')"},
 		// Other programs are not read.
 		{"php", `fopen(q(/p/x))`, `fopen(q(/p/x))`},
+		// A non-ASCII identifier byte or a package name before q: no literal.
+		{"perl", `sub éq{ unlink "/p/x" } éq();`, `sub éq{ unlink "/p/x" } éq();`},
+		{"perl", `Foo::q(unlink "/p/x"); Foo'q(1)`, `Foo::q(unlink "/p/x"); Foo'q(1)`},
 		// Left open: copied as written, in one scan.
 		{"perl", `print q(a; open(F, q(>), q(/p/x))`, `print q(a; open(F, q(>), q(/p/x))`},
 		{"perl", strings.Repeat("q(", 8000), strings.Repeat("q(", 8000)},
