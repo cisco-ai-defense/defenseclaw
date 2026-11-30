@@ -357,7 +357,7 @@ func simpleStatementRead(call *syntax.CallExpr, redirs []*syntax.Redirect, stage
 // record of its input, with vars the variables where it runs; ok is false
 // when the walk cannot expand the input.
 func (read *simpleReadWord) values(vars map[string]string) ([]string, bool) {
-	text, known := read.input.Text(simpleReadInputValue(vars))
+	text, known := read.input.Text(simpleReadInputValue(vars), simpleShellIFS(vars))
 	if !known {
 		return nil, false
 	}
@@ -370,6 +370,14 @@ func (read *simpleReadWord) values(vars map[string]string) ([]string, bool) {
 		return nil, false
 	}
 	return readings[0], true
+}
+
+// simpleShellIFS is the IFS vars hold, ReadUnsetIFS when they hold none.
+func simpleShellIFS(vars map[string]string) string {
+	if ifs, set := vars["IFS"]; set {
+		return ifs
+	}
+	return ReadUnsetIFS
 }
 
 // simpleReadInputValue expands a word of a read input with vars.
@@ -1060,7 +1068,7 @@ func simpleForkLoopBind(entry []simpleShellState, bind simpleLoopBind, plain *si
 			candidates = append(candidates, candidate{values, tier})
 		}
 		if bind.read {
-			if text, known := bind.input.Text(simpleReadInputValue(prior.vars)); known {
+			if text, known := bind.input.Text(simpleReadInputValue(prior.vars), simpleShellIFS(prior.vars)); known {
 				for _, ifs := range bind.readIFS(prior.vars) {
 					if ReadIFSMixed(ifs) && bind.certain && len(forked) == first {
 						// bash and zsh split such an IFS otherwise: the state
@@ -1449,11 +1457,7 @@ func (bind simpleLoopBind) readIFS(vars map[string]string) []string {
 	if bind.fixedIFS {
 		return bind.ifs
 	}
-	current, set := vars["IFS"]
-	if !set {
-		current = ReadUnsetIFS
-	}
-	sets := []string{current}
+	sets := []string{simpleShellIFS(vars)}
 	for _, assign := range bind.outerIFS {
 		value := ""
 		if assign.Value != nil {

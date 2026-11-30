@@ -145,6 +145,15 @@ func TestR104ActionClassBoundedOrdinaryValues(t *testing.T) {
 		{`read f < report.txt; echo ok > "out/$f"`, false},
 		{`echo ok > "out/run-$RANDOM.log"`, false},
 		{`read f < target-name.txt; echo ok > "$f"`, true},
+		// Opus checker FX12-READ round 2: the read model keeps the value a
+		// read zsh reads otherwise, an array's first field, and the last
+		// redirect of the descriptor (rel-1-0-10:GAP-2433).
+		{`read -e f < target-name.txt; echo ok > "$f"`, true},
+		{`IFS=', ' read f < target-name.txt; echo ok > "$f"`, true},
+		{`f=x read f < target-name.txt; echo ok > "$f"`, true},
+		{`read -a f < target-name.txt; echo ok > "$f"`, true},
+		{`read -r f rest < target-name.txt; echo ok > "$f"`, true},
+		{`read f < target-name.txt <<< report.txt; echo ok > "out/$f"`, false},
 		{`v=alias; if false; then v=report.txt; fi; echo ok > "$v"`, true},
 		{`if test "$COND"; then v=report.txt; fi; echo ok > "$v"`, true},
 	} {

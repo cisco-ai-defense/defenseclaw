@@ -62,6 +62,7 @@ func TestGAP2433EveryReadFormBindsItsNames(t *testing.T) {
 		{"trailing-separator", `while IFS=', ' read a u; do ` + write + `; done <<< "x,$USER ,"`},
 		{"many-records", "printf '%s\\n' " + strings.Repeat("w ", 300) + "$USER | while read u; do " + write + "; done"},
 		{"split-argument", `X="x $USER"; printf '%s\n' $X | while read u; do ` + write + `; done`},
+		{"quoted-argument", `X="x $USER"; printf '%s\n' "$X" | while read a u; do ` + write + `; done`},
 		{"file-input", `while read u rest; do ` + write + `; done < list.txt`},
 		{"file-input-one-name", `while read u; do ` + write + `; done < list.txt`},
 		{"program-input", `cat list.txt | while read u; do ` + write + `; done`},

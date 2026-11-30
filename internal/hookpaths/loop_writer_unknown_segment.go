@@ -234,7 +234,8 @@ func (s *loopWriterScan) readLoop(stmt *syntax.Stmt, values actionValues, cwd st
 	}
 	s.walk(loop.Cond[0], visit)
 	input := actionfacts.ReadInputOf(loop.Cond[0].Redirs, loopStmt.Redirs, pipe, read.FD)
-	text, known := input.Text(func(word *syntax.Word, _ bool) (string, bool) { return actionWordValue(word, values, cwd, s.home) })
+	text, known := input.Text(func(word *syntax.Word, _ bool) (string, bool) { return actionWordValue(word, values, cwd, s.home) },
+		actionValuesIFS(values))
 	if known {
 		// The walk follows no reading of a value with a pattern, nor more
 		// records than a for list it reads word by word, nor a read of USER

@@ -92,8 +92,8 @@ type ReadCall struct {
 	// has none, the array of -a or -A.
 	Names []string
 	// Reply marks a call without name operands: REPLY takes the record as it
-	// is, not split.
-	Reply bool
+	// is, not split. Array marks -a or -A: Names[0] is the array.
+	Reply, Array bool
 	// OwnIFS marks an IFS prefix assignment (IFS=: read ...), with its value.
 	OwnIFS bool
 	IFS    string
@@ -229,7 +229,7 @@ func ParseReadCall(call *syntax.CallExpr) (read ReadCall, ok bool) {
 	case array != "":
 		// bash gives the fields to the array and ignores the names; zsh -A
 		// takes the first name as the array.
-		read.Names = append([]string{array}, read.Names...)
+		read.Names, read.Array = append([]string{array}, read.Names...), true
 	case len(read.Names) == 0:
 		read.Names, read.Reply = []string{"REPLY"}, true
 	}
@@ -472,9 +472,11 @@ type readInputPart struct {
 }
 
 // Text expands the input with value, the expansion of one word by the
-// caller's walk. known is false when a word has no static value, or a
-// value echo or a glob would change.
-func (input ReadInput) Text(value func(word *syntax.Word, lines bool) (string, bool)) (string, bool) {
+// caller's walk, and ifs, the IFS of the shell where the stage runs
+// (ReadUnsetIFS when it sets none): an unquoted expansion in a stage's
+// arguments splits at it. known is false when a word has no static value,
+// or a value echo or a glob would change.
+func (input ReadInput) Text(value func(word *syntax.Word, lines bool) (string, bool), ifs string) (string, bool) {
 	if !input.Known {
 		return "", false
 	}
@@ -488,21 +490,25 @@ func (input ReadInput) Text(value func(word *syntax.Word, lines bool) (string, b
 		if !known || part.echo && strings.ContainsRune(text, '\\') || part.option && strings.HasPrefix(text, "-") {
 			return "", false
 		}
-		if part.argument && !simpleLiteralWord(part.word) {
-			if strings.ContainsAny(text, "*?[") {
-				return "", false
+		if part.argument && strings.ContainsAny(text, "*?[") && !simpleQuotedWord(part.word) {
+			// An unquoted glob makes the arguments the names it matches.
+			return "", false
+		}
+		if part.argument && readUnquotedExpansion(part.word) {
+			// The shell splits an unquoted expansion into arguments at IFS:
+			// printf writes each with its suffix, echo joins them with a
+			// space.
+			separators := ifs
+			if separators == ReadUnsetIFS {
+				separators = " \t\n"
 			}
-			// The shell splits an unquoted expansion into arguments: printf
-			// writes each with its suffix, echo joins them with a space.
-			if fields := strings.Fields(text); len(fields) > 1 {
+			if fields := strings.FieldsFunc(text, func(char rune) bool { return strings.ContainsRune(separators, char) }); len(fields) > 1 {
 				separator := part.suffix
 				if part.echo {
 					separator = " "
 				}
 				text = strings.Join(fields, separator)
 			}
-		} else if part.argument && strings.ContainsAny(text, "*?[") && !simpleQuotedWord(part.word) {
-			return "", false
 		}
 		if part.tabs {
 			lines := strings.Split(text, "\n")
@@ -514,6 +520,18 @@ func (input ReadInput) Text(value func(word *syntax.Word, lines bool) (string, b
 		out.WriteString(text + part.suffix)
 	}
 	return out.String(), true
+}
+
+// readUnquotedExpansion reports a word with an expansion outside quotes,
+// which the shell splits into fields.
+func readUnquotedExpansion(word *syntax.Word) bool {
+	for _, part := range word.Parts {
+		switch part.(type) {
+		case *syntax.ParamExp, *syntax.CmdSubst, *syntax.ArithmExp:
+			return true
+		}
+	}
+	return false
 }
 
 // simpleQuotedWord reports a word that is all quoted: a glob character in it

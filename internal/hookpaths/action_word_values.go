@@ -2387,11 +2387,15 @@ func actionUpdateValuesAs(stmt *syntax.Stmt, values actionValues, cwd, home stri
 // record of its input, through the read model (actionfacts.ParseReadCall,
 // actionfacts.ReadInputOf): a here-string, a here-document, a process
 // substitution of a static stage, or a file the call reads from
-// (readIndirectSource). A read the model does not give, or an input it
-// cannot read, leaves the names without a value.
+// (readIndirectSource). The values are bash's, also for a read zsh reads
+// otherwise (Elsewhere), as the walk keeps them; an array (-a, -A) holds the
+// first field, and a value with IFS whitespace its first field, which an
+// unquoted use of the name writes. A read whose words the model cannot read
+// leaves the names as they were; an input it cannot read leaves them
+// without a value.
 func actionUpdateReadValues(stmt *syntax.Stmt, call *syntax.CallExpr, values actionValues, cwd, home string) {
 	read, ok := actionfacts.ParseReadCall(call)
-	if !ok {
+	if !ok || read.Unknown != "" && !read.Array || !read.Binds() {
 		return
 	}
 	forget := func() {
@@ -2399,35 +2403,36 @@ func actionUpdateReadValues(stmt *syntax.Stmt, call *syntax.CallExpr, values act
 			delete(values, name)
 		}
 	}
-	if read.Unknown != "" || read.Elsewhere {
-		forget()
-		return
-	}
 	var input string
-	found := false
-	for index := len(stmt.Redirs) - 1; index >= 0 && !found; index-- {
+	found, chosen := false, false
+	for index := len(stmt.Redirs) - 1; index >= 0 && !chosen; index-- {
 		redir := stmt.Redirs[index]
-		if redir.Word == nil || redir.N != nil && redir.N.Value != read.FD || redir.N == nil && read.FD != "0" {
+		n := "0"
+		if redir.N != nil {
+			n = redir.N.Value
+		}
+		if redir.Word == nil && redir.Hdoc == nil || n != read.FD || actionOutputRedirect(redir.Op) {
 			continue
 		}
-		if redir.Op == syntax.RdrIn {
+		// The last redirect of the descriptor is the input.
+		chosen = true
+		if redir.Op == syntax.RdrIn && redir.Word != nil {
 			if path, ok := actionWordValue(redir.Word, values, cwd, home); ok {
 				input, found = readIndirectSource(path, cwd)
 			}
-			break
 		}
 	}
 	if !found {
 		text, known := actionfacts.ReadInputOf(stmt.Redirs, nil, nil, read.FD).Text(func(word *syntax.Word, _ bool) (string, bool) {
 			return actionWordValue(word, values, cwd, home)
-		})
+		}, actionValuesIFS(values))
 		input, found = text, known
 	}
 	if !found {
 		forget()
 		return
 	}
-	ifs := actionfacts.ReadUnsetIFS
+	ifs := actionValuesIFS(values)
 	if read.OwnIFS {
 		ifs = read.IFS
 	}
@@ -2436,13 +2441,34 @@ func actionUpdateReadValues(stmt *syntax.Stmt, call *syntax.CallExpr, values act
 		forget()
 		return
 	}
-	for index, name := range read.Names {
-		if len(readings[0][index]) > MaxWriteTargetPathBytes {
+	fields := readings[0]
+	if read.Array {
+		first := ""
+		if words := strings.Fields(input); len(words) != 0 {
+			first = words[0]
+		}
+		fields = []string{first}
+	}
+	for index, name := range read.Names[:len(fields)] {
+		value := fields[index]
+		if words := strings.Fields(value); len(words) > 1 {
+			value = words[0]
+		}
+		if len(value) > MaxWriteTargetPathBytes {
 			delete(values, name)
 			continue
 		}
-		values[name] = readings[0][index]
+		values[name] = value
 	}
+}
+
+// actionValuesIFS is the IFS values hold, actionfacts.ReadUnsetIFS when
+// they hold none.
+func actionValuesIFS(values actionValues) string {
+	if ifs, set := values["IFS"]; set {
+		return ifs
+	}
+	return actionfacts.ReadUnsetIFS
 }
 
 // actionEvalAssignmentName reports a shell variable name: a letter or _,

@@ -138,6 +138,29 @@ func TestReadCallReadings(t *testing.T) {
 	}
 }
 
+// Opus checker FX12-READ round 2: only an unquoted expansion splits into
+// arguments, at the shell's IFS.
+func TestReadInputSplitsOnlyUnquotedExpansions(t *testing.T) {
+	vars := map[string]string{"X": "x alice", "Y": "x:alice"}
+	rows := []struct {
+		text, ifs, want string
+	}{
+		{"printf '%s\\n' $X | while read u; do :; done", ReadUnsetIFS, "x\nalice\n"},
+		{"printf '%s\\n' \"$X\" | while read u; do :; done", ReadUnsetIFS, "x alice\n"},
+		{"echo $X | while read u; do :; done", ReadUnsetIFS, "x alice\n"},
+		{"printf '%s\\n' $Y | while read u; do :; done", ":", "x\nalice\n"},
+		{"printf '%s\\n' $Y | while read u; do :; done", ReadUnsetIFS, "x:alice\n"},
+		{"printf '%s' $X | while read u; do :; done", ReadUnsetIFS, "xalice"},
+	}
+	for _, row := range rows {
+		pipe := readTestStmt(t, row.text).Cmd.(*syntax.BinaryCmd)
+		got, known := ReadInputOf(nil, pipe.Y.Redirs, pipe.X, "0").Text(simpleReadInputValue(vars), row.ifs)
+		if !known || got != row.want {
+			t.Errorf("%q IFS %q: %q known=%t, want %q", row.text, row.ifs, got, known, row.want)
+		}
+	}
+}
+
 // rel-1-0-10:GAP-2433: the input of a read: a here-string, a here-document, a
 // process substitution or the stage of a static echo or printf, the
 // descriptor -u names; a file, a program or a dynamic word is unknown.
@@ -163,7 +186,7 @@ func TestReadInputOf(t *testing.T) {
 	for _, row := range rows {
 		stmt := readTestStmt(t, row.text)
 		input := ReadInputOf(nil, stmt.Redirs, nil, row.fd)
-		got, known := input.Text(simpleReadInputValue(nil))
+		got, known := input.Text(simpleReadInputValue(nil), ReadUnsetIFS)
 		if known != row.known || known && got != row.want {
 			t.Errorf("%q fd %s: %q known=%t, want %q known=%t", row.text, row.fd, got, known, row.want, row.known)
 		}
@@ -181,11 +204,12 @@ func TestReadInputOf(t *testing.T) {
 		{"echo a* | while read u; do :; done", "", false},
 		{"ls | while read u; do :; done", "", false},
 		{"printf '%d\\n' 1 | while read u; do :; done", "", false},
+		{"printf '%s\\n' $(echo a b) | while read u; do :; done", "", false},
 	}
 	for _, row := range stages {
 		pipe := readTestStmt(t, row.text).Cmd.(*syntax.BinaryCmd)
 		input := ReadInputOf(nil, pipe.Y.Redirs, pipe.X, "0")
-		got, known := input.Text(simpleReadInputValue(nil))
+		got, known := input.Text(simpleReadInputValue(nil), ReadUnsetIFS)
 		if known != row.known || known && got != row.want {
 			t.Errorf("%q: %q known=%t, want %q known=%t", row.text, got, known, row.want, row.known)
 		}
