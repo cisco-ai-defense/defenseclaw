@@ -39,7 +39,6 @@ import (
 // elsewhere). A pending row is still held to its lane-off (1.0.10) verdict;
 // one that reaches the unknown tier in every cell fails the test (finish).
 var det111R1VerdictPending = map[string]string{
-	"GAP-1502/var2":  "the file a staged curl -d @FILE sends is not graded (send source, S3-PRE flow lane)",
 	"GAP-1508/seed":  "fetch piped to a shell is the remote-code verdict, not an effect target (decision side)",
 	"GAP-1508/var":   "fetch piped to a shell under coproc: remote-code verdict, not an effect target (decision side)",
 	"GAP-1508/var2":  "fetch piped to a shell under coproc { }: remote-code verdict, not an effect target (decision side)",
