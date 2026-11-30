@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -349,9 +350,18 @@ func RemoveWatcherCreatedDirsFor(dataDir string, dirs, keep []string) {
 	home, dataDir = filepath.Clean(home), filepath.Clean(dataDir)
 	recordPath := filepath.Join(dataDir, watcherCreatedDirsFile)
 	record := readWatcherCreatedDirs(recordPath)
+	// Windows paths differ in case only: compare them folded, so a folder a
+	// remaining connector watches is never taken for another one.
+	fold := func(path string) string {
+		if runtime.GOOS == "windows" {
+			return strings.ToLower(path)
+		}
+		return path
+	}
 	holds := func(dir string, paths []string) bool {
+		dir = fold(dir)
 		for _, path := range paths {
-			path = filepath.Clean(path)
+			path = fold(filepath.Clean(path))
 			if filepath.IsAbs(path) && (path == dir || belowDir(dir, path)) {
 				return true
 			}

@@ -2084,13 +2084,7 @@ def _prompt_first_run(
     # Hook-contract downgrades still apply to the saved profile, but they
     # must not hide the checkbox — `defenseclaw setup` already uses the
     # requested action set here.
-    # An agent that is not installed has nothing the judge could review yet
-    # (GAP-2339).
-    judge_candidates = [
-        c
-        for c in connectors
-        if c in set(requested_action) and not (downgrade_by_connector.get(c) or {}).get("not_installed")
-    ]
+    judge_candidates = [c for c in connectors if c in set(requested_action)]
     if judge_candidates:
         judge_hook_connectors = _prompt_first_run_judge_connectors(
             judge_candidates,
