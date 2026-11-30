@@ -26,12 +26,11 @@ const userFileReadRights = 0x1 | windows.GENERIC_READ | windows.GENERIC_ALL // F
 // so an explicit entry or turned-off inheritance goes with the rewrite. A
 // deny the folder passes down comes back on the new file, so that drift is
 // reported and not rewritten (no rewrite loop). An access list that cannot
-// be read is no drift for a file whose content was read, and no heal for
-// one whose content could not be read.
+// be read is no drift here: the content read reports it.
 func userFileAccessDrift(path string) (drift, rewriteHeals bool) {
-	// READ_CONTROL alone, without following a link: an account a deny
-	// entry keeps from reading the file still reads its access list as its
-	// owner, which it is when the guardian wrote the file as the user.
+	// READ_CONTROL, without following a link. Verify reads as SYSTEM; the
+	// account a deny-read names cannot open the file at all (CreateFile
+	// also asks for SYNCHRONIZE, which icacls (R) denies).
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return false, false

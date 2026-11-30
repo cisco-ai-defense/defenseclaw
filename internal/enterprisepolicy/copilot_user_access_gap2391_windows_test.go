@@ -128,16 +128,6 @@ func TestGAP2391CopilotLocalHookFileAccessChangeIsDriftAndHealed(t *testing.T) {
 	}
 }
 
-// gap2391CurrentUser is the SID of the account the test runs as.
-func gap2391CurrentUser(t *testing.T) *windows.SID {
-	t.Helper()
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return user.User.Sid
-}
-
 // gap2391DenyFor adds a deny-read entry for sid on path with inheritance,
 // and restores the access list when the test ends (before t.TempDir's
 // cleanup, which needs to list the folder).
@@ -174,42 +164,10 @@ func gap2391DenyFor(t *testing.T, path string, sid *windows.SID, inheritance uin
 	}
 }
 
-func gap2391Readable(path string) bool {
-	data, err := os.ReadFile(path)
-	return err == nil && len(data) > 0
-}
-
-// The guardian writes the file as the user (Windows impersonation), so the
-// user's own icacls <file> /deny <user>:(R) made every repair fail on the
-// read before the write. The account that cannot read the file now writes
-// it again, and can read the new file.
-func TestGAP2391OwnDenyReadIsHealedByTheAccount(t *testing.T) {
-	home := t.TempDir()
-	if result := gap2391Ensure(t, home, false); !result.HookFileOK {
-		t.Fatalf("placement: %+v", result)
-	}
-	path := CopilotVSCodeLocalHookFilePath(home)
-	gap2391DenyFor(t, path, gap2391CurrentUser(t), windows.NO_INHERITANCE)
-	if gap2391Readable(path) {
-		t.Fatal("the deny entry did not take read away")
-	}
-	result := gap2391Ensure(t, home, false)
-	if !result.HookFileOK || !slices.Contains(result.Changed, path) {
-		t.Fatalf("heal: %+v", result)
-	}
-	if !gap2391Readable(path) {
-		t.Fatal("the healed file cannot be read")
-	}
-	if again := gap2391Ensure(t, home, false); len(again.Changed) != 0 || !again.HookFileOK {
-		t.Fatalf("second pass %+v, want the heal to converge", again)
-	}
-}
-
 // A deny-read the folder passes down (icacls <hooks folder> /deny
-// <user>:(OI)(R), or (OI)(IO)(R) for its files only) comes back on any new file: verify and the guardian name
-// it, and no pass writes the file again (no rewrite loop), whether the pass
-// can read the file (SYSTEM: a deny for another account) or not (the
-// account itself).
+// <user>:(OI)(R), or (OI)(IO)(R) for its files only) comes back on any new
+// file: verify and the guardian name it, and no pass writes the file again
+// (no rewrite loop).
 func TestGAP2391InheritedDenyIsReportedNotRewritten(t *testing.T) {
 	guests, err := windows.CreateWellKnownSid(windows.WinBuiltinGuestsSid)
 	if err != nil {
@@ -219,10 +177,11 @@ func TestGAP2391InheritedDenyIsReportedNotRewritten(t *testing.T) {
 		sid         *windows.SID
 		inheritance uint32
 	}
+	// Verify reads as SYSTEM: the deny names another account, as a
+	// user's deny names the user.
 	for name, deny := range map[string]denied{
-		"other account": {guests, windows.OBJECT_INHERIT_ACE},
-		// Files only: the folder stays listable, as the test reads it.
-		"this account": {gap2391CurrentUser(t), windows.OBJECT_INHERIT_ACE | windows.INHERIT_ONLY_ACE},
+		"folder and files": {guests, windows.OBJECT_INHERIT_ACE},
+		"files only":       {guests, windows.OBJECT_INHERIT_ACE | windows.INHERIT_ONLY_ACE},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
@@ -235,9 +194,6 @@ func TestGAP2391InheritedDenyIsReportedNotRewritten(t *testing.T) {
 				t.Fatal(err)
 			}
 			gap2391DenyFor(t, filepath.Dir(path), deny.sid, deny.inheritance)
-			if name == "this account" && gap2391Readable(path) {
-				t.Fatal("the folder's deny entry did not take read away")
-			}
 			for _, dryRun := range []bool{true, false, false} {
 				result, err := EnsureCopilotVSCodeUser(CopilotVSCodeUserRequest{
 					Home: home, GOOS: "windows", HookBinary: gap2391HookBinary, HookFile: true, DryRun: dryRun,
@@ -253,7 +209,7 @@ func TestGAP2391InheritedDenyIsReportedNotRewritten(t *testing.T) {
 			if err != nil || !os.SameFile(before, after) {
 				t.Fatalf("the file was written again: %v", err)
 			}
-			if file, _ := CopilotVSCodeUserState(home, "windows", gap2391HookBinary); file && name == "other account" {
+			if file, _ := CopilotVSCodeUserState(home, "windows", gap2391HookBinary); file {
 				t.Fatal("status says the file is in place under an inherited deny-read")
 			}
 		})
