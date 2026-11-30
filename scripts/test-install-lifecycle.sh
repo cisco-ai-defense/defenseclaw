@@ -383,8 +383,8 @@ upgrade_lane() {
         [[ "$(sha256_of "${pack}/suppressions.yaml")" == "${edited_sha}" ]] || fail "the upgrade changed the pack file the user edited"
         local file
         for file in rules/commands.yaml rules/secrets.yaml rules/sensitive-paths.yaml; do
-            [[ "$(sha256_of "${pack}/${file}")" == "$(wheel_pack_sha "${TARGET}" default "${file}")" ]] \
-                || fail "the upgrade kept the old ${file} in the seeded default pack because another file of it was edited"
+            [[ "$(sha256_of "${pack}/${file}")" == "$(wheel_pack_sha "${ASSETS}/defenseclaw-${TARGET}-py3-none-any.whl" default "${file}")" ]] \
+                || fail "the upgrade kept the old ${file} in the seeded default pack because another file of it was edited (on disk $(sha256_of "${pack}/${file}"), in the wheel $(wheel_pack_sha "${ASSETS}/defenseclaw-${TARGET}-py3-none-any.whl" default "${file}"))"
         done
         grep -q "kept your edited suppressions.yaml in guardrail rule pack default" <<<"${up_out}" \
             || fail "the installer did not name the pack file it kept"
