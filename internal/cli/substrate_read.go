@@ -35,6 +35,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/auth"
 	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/safetext"
 	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxcli"
+	"github.com/defenseclaw/defenseclaw/internal/substrate/asks"
 )
 
 // actorRef is how a person names an actor: "name" or "atespace/name".
@@ -130,7 +131,7 @@ func substrateAge(t time.Time, now time.Time) string {
 // "unattended" for an ask an unattended run queued (with the time left
 // before it is denied), else "attached".
 func substrateAskRun(a api.Ask, now time.Time) string {
-	if a.Kind == "secret_binding" {
+	if a.Kind == asks.KindSecretBinding {
 		return "secret binding"
 	}
 	if !a.Unattended {
