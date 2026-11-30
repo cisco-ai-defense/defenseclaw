@@ -46,6 +46,13 @@ func gap2336Rows(t *testing.T) (attack, benign map[string]string) {
 		"code-benign+request-string":  `{"code":"true","request":` + hiddenJSON(t, `{"command":`+x+`}`) + `}`,
 		"command-benign+input-code":   `{"command":"true","input":{"code":` + x + `}}`,
 		"command-benign+request-code": `{"command":"true","request":` + hiddenJSON(t, `{"code":`+x+`}`) + `}`,
+		// A code runner's working folder is no file target: its code is still the body.
+		"code+working-directory": `{"code":` + x + `,"working_directory":"/srv"}`,
+		"code+workingDirectory":  `{"code":` + x + `,"workingDirectory":"/srv"}`,
+		"code+work-dir":          `{"code":` + x + `,"work_dir":"/srv"}`,
+		"code+output-dir":        `{"code":` + x + `,"output_dir":"/tmp"}`,
+		"code+kernel-url":        `{"code":` + x + `,"kernel_url":"http://127.0.0.1:8888"}`,
+		"code-benign+input-request-command": `{"code":"true","input":{"request":` + hiddenJSON(t, `{"command":`+x+`}`) + `}}`,
 		// Past the beside-call candidate cap: the command is still judged.
 		"cap-many-command-keys": `{"cmd":"true","command":"echo a","script":"echo b","code":` + x + `,"cwd":"/srv/a","workdir":"/srv/b"}`,
 	}
@@ -70,6 +77,8 @@ func gap2336Rows(t *testing.T) (attack, benign map[string]string) {
 		"filename-body":       `{"filename":"run.sh","code":` + x + `}`,
 		"target-file-body":    `{"target_file":"run.sh","code":` + x + `}`,
 		"camel-file-body":     `{"targetFile":"run.sh","code":` + x + `}`,
+		"camel-file-name-body": `{"fileName":"run.sh","code":` + x + `}`,
+		"file-name-body":      `{"file_name":"run.sh","code":` + x + `}`,
 		"notebook-body":       `{"notebook_path":"/tmp/n.ipynb","code":` + x + `}`,
 		"language-bash":       `{"language":"bash","code":"echo hello"}`,
 		"query+input-text":    `{"query":"weather today","input":"plain words"}`,

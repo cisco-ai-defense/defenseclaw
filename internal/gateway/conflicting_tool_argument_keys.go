@@ -642,11 +642,7 @@ func keepToolArgumentFieldSource(choice map[string]json.RawMessage, field, sourc
 				}
 				if ok && inString {
 					// The wrapper stays a JSON-object string, as the call sent it.
-					if encoded, err := json.Marshal(string(stripped)); err == nil {
-						stripped = encoded
-					} else {
-						ok = false
-					}
+					stripped, ok = encodeToolArgumentString(stripped)
 				}
 				if ok {
 					value = stripped
@@ -674,8 +670,11 @@ func withoutWrappedToolArgumentField(value json.RawMessage, field string, depth 
 	keys := toolArgumentKeys(members)
 	object := make(map[string]json.RawMessage, len(members))
 	for _, member := range members {
-		if toolArgumentWrapper(member.key, member.value) && depth < maxNestedToolArgumentDepth {
-			stripped, ok := withoutWrappedToolArgumentField(member.value, field, depth+1, generic)
+		if inner, inString, isWrapper := toolArgumentWrapped(member.key, member.value, generic); isWrapper && depth < maxNestedToolArgumentDepth {
+			stripped, ok := withoutWrappedToolArgumentField(inner, field, depth+1, generic)
+			if ok && stripped != nil && inString {
+				stripped, ok = encodeToolArgumentString(stripped)
+			}
 			switch {
 			case !ok:
 				object[member.key] = member.value
@@ -859,6 +858,19 @@ func conflictingToolArgumentField(key string) (string, bool) {
 		return field, true
 	}
 	return field, false
+}
+
+// encodeToolArgumentString encodes an argument object as the JSON string a
+// call carries it in, with no HTML escaping (as encodeToolArguments), so the
+// text fallback reads the text the call sent.
+func encodeToolArgumentString(object json.RawMessage) (json.RawMessage, bool) {
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(string(object)); err != nil {
+		return nil, false
+	}
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), true
 }
 
 // encodeToolArguments encodes a candidate argument object as a tool call

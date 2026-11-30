@@ -1137,10 +1137,11 @@ func argumentFieldIn(key string, codeIsBody bool) (string, bool) {
 
 // argumentsNamePlace reports an argument object with a member that names a
 // file or network target: one the reader reads as a path, source,
-// destination, target or URL, or a key spelled as one by its last word
-// (filename, file_name, notebook_path, target_file, fileName, output_dir,
-// resource_uri: placeKeySuffixes, the shape of the tool table's path key
-// suffixes).
+// destination, target or URL, or a key spelled as a file by its last words
+// (filename, file_name, fileName, notebook_path, target_file:
+// placeKeySuffixes, the shape of the tool table's path key suffixes). A
+// folder the code runs in (cwd, working_directory, work_dir, output_dir) is
+// no file target: a code runner's code stays its body there.
 func argumentsNamePlace(keys []string) bool {
 	for _, key := range keys {
 		switch field, _ := canonicalInputFieldName(key); field {
@@ -1179,10 +1180,9 @@ func placeKeyWords(key string) string {
 }
 
 // placeKeySuffixes are the last words of an argument key that names a file
-// or network target (placeKeyWords; a whole word: profile is no file).
+// (placeKeyWords; whole words: profile is no file).
 var placeKeySuffixes = []string{
-	"path", "paths", "file", "files", "filename", "filenames", "filepath", "pathname",
-	"dir", "directory", "folder", "url", "uri",
+	"path", "paths", "file", "files", "filename", "filenames", "filepath", "pathname", "file_name", "file_path",
 }
 
 func canonicalInputFieldName(value string) (string, bool) {
