@@ -1189,9 +1189,12 @@ func buildWindowsTable() {
 			"-unique", "-wait", "-descending", "-stable", "-casesensitive", "-noelement", "-ashashtable", "-asstring", "-sum", "-average", "-maximum", "-minimum", "-line", "-word", "-character", "-ignorewhitespace", "-allstats", "-standarddeviation")})
 	// Get-ChildItem lists names: it reads its operands' metadata only, like
 	// stat or ls, so a pattern operand selects names it does not open.
+	// -Filter, -Include and -Exclude are name patterns of the files it
+	// lists: path patterns, read like the -Path operand, so a call that
+	// names one keeps its glob (no proof of a pattern-free call).
 	add(Program{Names: []string{"get-childitem", "gci"}, Pos: PosAllRead, MetadataOnly: true,
 		Flags: psSwitches(map[string]Flag{"-path": {Value: true, Role: RoleRead}, "-literalpath": {Value: true, Role: RoleRead},
-			"-filter": {Value: true, Role: RoleIgnore}, "-include": {Value: true, Role: RoleIgnore}, "-exclude": {Value: true, Role: RoleIgnore},
+			"-filter": {Value: true, Role: RoleRead}, "-include": {Value: true, Role: RoleRead}, "-exclude": {Value: true, Role: RoleRead},
 			"-depth": {Value: true, Role: RoleIgnore}, "-attributes": {Value: true, Role: RoleIgnore}},
 			"-recurse", "-force", "-name", "-directory", "-file", "-hidden", "-readonly", "-system", "-followsymlink")})
 	add(Program{Names: []string{"out-string", "oss"}, Pos: PosNone, InertOperands: true,

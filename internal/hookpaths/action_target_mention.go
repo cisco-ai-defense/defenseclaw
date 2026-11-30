@@ -6221,7 +6221,8 @@ var actionWindowsCandidateChecks atomic.Int64
 func actionWindowsWordNamesTarget(word, cwd, home string, stateOnly, sshDirectory bool, memo *TargetMemo) bool {
 	var check, checkOnce func(candidate string) bool
 	check = func(candidate string) bool {
-		key := memoWordKey{candidate: candidate, cwd: cwd, home: home, stateOnly: stateOnly, sshDirectory: sshDirectory}
+		key := memoWordKey{candidate: candidate, cwd: cwd, home: home, stateOnly: stateOnly, sshDirectory: sshDirectory,
+			globFree: !memo.windowsGlobsArePaths()}
 		if answer, ok := memo.word(key); ok {
 			return answer
 		}

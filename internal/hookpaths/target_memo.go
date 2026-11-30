@@ -303,6 +303,11 @@ type walkState struct {
 type memoWordKey struct {
 	candidate, cwd, home    string
 	stateOnly, sshDirectory bool
+	// globFree: the answer of a glob word depends on whether the call judged
+	// then proved its globs are no path patterns (windowsGlobFree). One memo
+	// serves every reading of an evaluation, so an answer given under that
+	// proof is never handed to a reading without it (rel-1-0-10:GAP-2368).
+	globFree bool
 }
 
 func (m *TargetMemo) prefix(key string) (walkState, bool) {
