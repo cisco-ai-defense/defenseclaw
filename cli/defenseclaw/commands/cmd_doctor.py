@@ -98,7 +98,9 @@ from defenseclaw.connector_paths import (
     devin_hook_config_path,
     devin_user_config_path,
     hermes_config_path,
+    hermes_profile_config_paths,
     hermes_profile_unsupported_reason,
+    hermes_selected_profiles,
     managed_plugin_path,
     normalize,
     opencode_custody_text,
@@ -10775,7 +10777,11 @@ def _check_hermes_hooks(
             r=r, remediation="run 'defenseclaw setup hermes --yes --restart' for the current HERMES_HOME",
         )
         return
-    unsupported = hermes_profile_unsupported_reason(selected_config)
+    profiles = sorted(hermes_selected_profiles())
+    unsupported = (
+        hermes_profile_unsupported_reason(selected_config, profiles)
+        if profiles else hermes_profile_unsupported_reason(selected_config)
+    )
     if unsupported:
         _emit(
             "fail",
@@ -10819,6 +10825,21 @@ def _check_hermes_hooks(
         )
         return
     _check_hook_health(cfg, "hermes", r)
+    # Each selected named profile (Preview) has its own hooks and approvals.
+    for name, profile_config in zip(profiles, hermes_profile_config_paths(selected_config, profiles)):
+        label = f"{_HERMES_HOOKS_LABEL} [{name}]"
+        if not os.path.isfile(profile_config):
+            _emit("fail", label, f"Hermes profile {name} has no registration at {profile_config}", r=r,
+                  remediation="run 'defenseclaw setup hermes --yes' to register the hooks in every selected profile")
+            continue
+        state, problem = unix_hermes_hook_problem(profile_config, script, check_approvals=True)
+        if state:
+            _emit("fail", label, f"{problem}; a Hermes tool call in profile {name} can run unchecked", r=r,
+                  remediation="run 'defenseclaw setup hermes --yes' to re-register the hooks")
+            continue
+        _emit("warn" if _hermes_host_running() else "pass", label,
+              f"registered at {profile_config}; loaded hooks cannot be verified; a new Hermes session or "
+              "gateway restart loads the current hooks; live=false", r=r)
 
 
 def _check_devin_hooks(
@@ -12568,7 +12589,9 @@ def _check_hook_health(cfg, connector: str, r: _DoctorResult) -> None:
                 remediation="set HERMES_HOME to the home in use, then run 'defenseclaw setup hermes --yes --restart'",
             )
             return
-        if locked_paths != [current_config]:
+        # The lock also lists each selected named profile's config (Preview).
+        expected = [current_config, *hermes_profile_config_paths(current_config, hermes_selected_profiles())]
+        if sorted(locked_paths) != sorted(expected):
             _emit("fail", label,
                   f"Hermes lock does not bind its current effective config {current_config}; live=false", r=r,
                   remediation="run 'defenseclaw setup hermes --yes --restart' for the current HERMES_HOME")

@@ -101,7 +101,9 @@ def test_hermes_reload_state_is_scoped_to_windows():
     # hermes-hook.sh and does not create this direct-native state file.
     source = (ROOT / "internal/gateway/connector/hook_only.go").read_text(encoding="utf-8")
     writer = source.split("func setupHermesFiles(", 1)[1].split("func hermesConfiguredHookCommand(", 1)[0]
-    assert 'if runtime.GOOS == "windows" {\n\t\tif err = writeHermesDirectNativeState(' in writer
+    # The default profile only: a Hermes named profile (Preview, Linux and
+    # macOS) never has a direct-native state file.
+    assert 'if runtime.GOOS == "windows" && defaultHome {\n\t\tif err = writeHermesDirectNativeState(' in writer
     for section in (setup, check, reference_setup):
         assert "macOS and Linux" in section and "Windows" in section
     assert state_file in setup and state_file in check and state_file in reference_setup
