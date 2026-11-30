@@ -1,0 +1,90 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// SPDX-License-Identifier: Apache-2.0
+
+package setup
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// substrate-1:GAP-1174. helm rollback from 1.0.11 to a 1.0.10-labelled chart
+// failed its pre-rollback hook with a 403 on the store-state ConfigMap: that
+// chart (an unpublished build from before GAP-0459) ran the hook as
+// defenseclaw-hooks and relied on that account's plain Role, but helm runs the
+// target's pre-rollback hook before it applies the target's objects, so the
+// Role in the cluster was 1.0.11's, which no longer grants the read. The
+// published 1.0.10 chart and this one run the hook as defenseclaw-store-check,
+// with a Role that is a pre-rollback hook object of the same chart. The chart
+// check accepted the broken shape because it counted plain objects as ready
+// for pre-rollback; it now treats them as the other release's.
+
+func TestGAP1174ReadyForTreatsPlainObjectsAsTheOtherReleaseInARollback(t *testing.T) {
+	plain := k8sObject{Kind: "RoleBinding", Metadata: map[string]any{"name": "defenseclaw-hooks"}}
+	hookObj := k8sObject{Kind: "RoleBinding", Metadata: map[string]any{"name": "defenseclaw-hooks-store-check",
+		"annotations": map[string]any{"helm.sh/hook": "pre-upgrade,pre-rollback", "helm.sh/hook-weight": "-10"}}}
+	if err := readyFor(t, plain, "pre-rollback", 0); err == nil {
+		t.Error("a plain RoleBinding counts as this chart's grant for a pre-rollback hook; during a rollback it is the release rolled back from")
+	}
+	if err := readyFor(t, hookObj, "pre-rollback", 0); err != nil {
+		t.Errorf("a pre-rollback hook RoleBinding at weight -10 is not ready for a weight 0 Job: %v", err)
+	}
+	// After the release's objects are applied (post-*) and on uninstall
+	// (pre-delete, the release's own objects), plain objects are this chart's.
+	for _, ev := range []string{"post-install", "post-upgrade", "post-rollback", "pre-delete"} {
+		if err := readyFor(t, plain, ev, 0); err != nil {
+			t.Errorf("%s: a plain object of the release is refused: %v", ev, err)
+		}
+	}
+}
+
+// The chart check finds the GAP-1174 shape in a real render: this chart with
+// the pre-rollback Job moved back to the plain defenseclaw-hooks account, as
+// the unpublished chart had it.
+func TestGAP1174ChartCheckFindsAPreRollbackHookOnAPlainAccount(t *testing.T) {
+	helm := helmBinary(t)
+	dir := filepath.Join(t.TempDir(), "defenseclaw-substrate")
+	if err := os.CopyFS(dir, os.DirFS(chartDir)); err != nil {
+		t.Fatal(err)
+	}
+	jobs := filepath.Join(dir, "templates", "hooks", "jobs.yaml")
+	raw, err := os.ReadFile(jobs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const line = `"name" "pre-rollback" "hook" "pre-rollback" "weight" "0" "step" "pre-rollback" "owner" false "sa" "store-check")`
+	if !bytes.Contains(raw, []byte(line)) {
+		t.Fatalf("templates/hooks/jobs.yaml has no pre-rollback Job under store-check: %q", line)
+	}
+	raw = bytes.Replace(raw, []byte(line), []byte(strings.Replace(line, ` "sa" "store-check"`, "", 1)), 1)
+	if err := os.WriteFile(jobs, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(helm, "template", "dc", dir, "--namespace", "defenseclaw-system", "--kube-version", chartKubeVersion)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("helm template: %v\n%s", err, stderr.String())
+	}
+	errs, _ := hookJobReadinessErrors(t, decodeObjects(t, out))
+	found := false
+	for _, e := range errs {
+		if strings.Contains(e, "defenseclaw-pre-rollback (pre-rollback)") && strings.Contains(e, "defenseclaw-hooks") {
+			found = true
+		}
+		if strings.Contains(e, "(pre-upgrade)") || strings.Contains(e, "(pre-install)") {
+			t.Errorf("only the pre-rollback Job moved, but: %s", e)
+		}
+	}
+	if !found {
+		t.Errorf("a pre-rollback hook Job on the plain defenseclaw-hooks account passes the chart check (errors: %q)", errs)
+	}
+}

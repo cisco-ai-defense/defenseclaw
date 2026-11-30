@@ -74,110 +74,123 @@ func TestChartHookJobsFindTheirAccountsAndGrantsFirst(t *testing.T) {
 	helm := helmBinary(t)
 	for _, c := range chartCases {
 		t.Run(c, func(t *testing.T) {
-			objs := decodeObjects(t, renderChart(t, helm, c))
-			byName := map[string]k8sObject{}
-			for _, o := range objs {
-				ns, _ := o.Metadata["namespace"].(string)
-				byName[o.Kind+"/"+ns+"/"+o.Metadata["name"].(string)] = o
-			}
-			get := func(kind, ns, name string) (k8sObject, bool) {
-				if o, ok := byName[kind+"/"+ns+"/"+name]; ok {
-					return o, true
-				}
-				if ns == "defenseclaw-system" {
-					o, ok := byName[kind+"//"+name]
-					return o, ok
-				}
-				return k8sObject{}, false
-			}
-			jobs := 0
-			for _, job := range objs {
-				events := hookEvents(job)
-				if job.Kind != "Job" || events == nil {
-					continue
-				}
-				jobs++
-				jw := hookWeight(t, job)
-				pod := dig(job.Spec, "template", "spec")
-				sa, _ := dig(pod, "serviceAccountName").(string)
-				saObj, ok := get("ServiceAccount", "defenseclaw-system", sa)
-				if !ok {
-					t.Errorf("hook Job %v runs as ServiceAccount %q, which the chart does not render", job.Metadata["name"], sa)
-					continue
-				}
-				// The account's RoleBindings, wherever they are, and their Roles.
-				type grant struct{ binding, role k8sObject }
-				var grants []grant
-				for _, b := range objs {
-					if b.Kind != "RoleBinding" {
-						continue
-					}
-					bound := slices.ContainsFunc(b.Subjects, func(s any) bool {
-						return dig(s, "kind") == "ServiceAccount" && dig(s, "name") == sa && dig(s, "namespace") == "defenseclaw-system"
-					})
-					if !bound {
-						continue
-					}
-					ns, _ := b.Metadata["namespace"].(string)
-					if ns == "" {
-						ns = "defenseclaw-system"
-					}
-					role, ok := get("Role", ns, fmt.Sprint(b.RoleRef["name"]))
-					if b.RoleRef["kind"] != "Role" || !ok {
-						t.Errorf("RoleBinding %v of %s binds %v %v, which the chart does not render", b.Metadata["name"], sa, b.RoleRef["kind"], b.RoleRef["name"])
-						continue
-					}
-					grants = append(grants, grant{b, role})
-				}
-				// The chart ConfigMaps and Secrets the Job mounts.
-				var mounts []k8sObject
-				for _, v := range asList(dig(pod, "volumes")) {
-					refs := []any{dig(v, "configMap"), dig(v, "secret")}
-					for _, src := range asList(dig(v, "projected", "sources")) {
-						refs = append(refs, dig(src, "configMap"), dig(src, "secret"))
-					}
-					for i, r := range refs {
-						if r == nil {
-							continue
-						}
-						kind, key := "ConfigMap", "name"
-						if i%2 == 1 {
-							kind = "Secret"
-						}
-						if i == 1 {
-							key = "secretName" // a secret volume; a projected one has name
-						}
-						if o, ok := get(kind, "defenseclaw-system", fmt.Sprint(dig(r, key))); ok {
-							mounts = append(mounts, o)
-						}
-					}
-				}
-				for _, ev := range events {
-					if err := readyFor(t, saObj, ev, jw); err != nil {
-						t.Errorf("hook Job %v (%s): its ServiceAccount %s is %v", job.Metadata["name"], ev, sa, err)
-					}
-					for _, g := range grants {
-						// A binding of the account for other events only is
-						// not this Job's grant.
-						if be := hookEvents(g.binding); be != nil && !slices.Contains(be, ev) {
-							continue
-						}
-						for _, o := range []k8sObject{g.binding, g.role} {
-							if err := readyFor(t, o, ev, jw); err != nil {
-								t.Errorf("hook Job %v (%s): %s %v of %s is %v", job.Metadata["name"], ev, o.Kind, o.Metadata["name"], sa, err)
-							}
-						}
-					}
-					for _, o := range mounts {
-						if err := readyFor(t, o, ev, jw); err != nil {
-							t.Errorf("hook Job %v (%s): the %s %v it mounts is %v", job.Metadata["name"], ev, o.Kind, o.Metadata["name"], err)
-						}
-					}
-				}
+			errs, jobs := hookJobReadinessErrors(t, decodeObjects(t, renderChart(t, helm, c)))
+			for _, e := range errs {
+				t.Error(e)
 			}
 			if jobs < 5 {
 				t.Fatalf("%d hook Jobs rendered, want chain-key, relay-session, pre-upgrade, pre-rollback, pre-delete", jobs)
 			}
 		})
 	}
+}
+
+// hookJobReadinessErrors is the check of TestChartHookJobsFindTheirAccountsAndGrantsFirst
+// over one render: what each hook Job would not find when it runs, and how many
+// hook Jobs there are.
+func hookJobReadinessErrors(t *testing.T, objs []k8sObject) ([]string, int) {
+	t.Helper()
+	var errs []string
+	errorf := func(format string, args ...any) { errs = append(errs, fmt.Sprintf(format, args...)) }
+	byName := map[string]k8sObject{}
+	for _, o := range objs {
+		ns, _ := o.Metadata["namespace"].(string)
+		byName[o.Kind+"/"+ns+"/"+o.Metadata["name"].(string)] = o
+	}
+	get := func(kind, ns, name string) (k8sObject, bool) {
+		if o, ok := byName[kind+"/"+ns+"/"+name]; ok {
+			return o, true
+		}
+		if ns == "defenseclaw-system" {
+			o, ok := byName[kind+"//"+name]
+			return o, ok
+		}
+		return k8sObject{}, false
+	}
+	jobs := 0
+	for _, job := range objs {
+		events := hookEvents(job)
+		if job.Kind != "Job" || events == nil {
+			continue
+		}
+		jobs++
+		jw := hookWeight(t, job)
+		pod := dig(job.Spec, "template", "spec")
+		sa, _ := dig(pod, "serviceAccountName").(string)
+		saObj, ok := get("ServiceAccount", "defenseclaw-system", sa)
+		if !ok {
+			errorf("hook Job %v runs as ServiceAccount %q, which the chart does not render", job.Metadata["name"], sa)
+			continue
+		}
+		// The account's RoleBindings, wherever they are, and their Roles.
+		type grant struct{ binding, role k8sObject }
+		var grants []grant
+		for _, b := range objs {
+			if b.Kind != "RoleBinding" {
+				continue
+			}
+			bound := slices.ContainsFunc(b.Subjects, func(s any) bool {
+				return dig(s, "kind") == "ServiceAccount" && dig(s, "name") == sa && dig(s, "namespace") == "defenseclaw-system"
+			})
+			if !bound {
+				continue
+			}
+			ns, _ := b.Metadata["namespace"].(string)
+			if ns == "" {
+				ns = "defenseclaw-system"
+			}
+			role, ok := get("Role", ns, fmt.Sprint(b.RoleRef["name"]))
+			if b.RoleRef["kind"] != "Role" || !ok {
+				errorf("RoleBinding %v of %s binds %v %v, which the chart does not render", b.Metadata["name"], sa, b.RoleRef["kind"], b.RoleRef["name"])
+				continue
+			}
+			grants = append(grants, grant{b, role})
+		}
+		// The chart ConfigMaps and Secrets the Job mounts.
+		var mounts []k8sObject
+		for _, v := range asList(dig(pod, "volumes")) {
+			refs := []any{dig(v, "configMap"), dig(v, "secret")}
+			for _, src := range asList(dig(v, "projected", "sources")) {
+				refs = append(refs, dig(src, "configMap"), dig(src, "secret"))
+			}
+			for i, r := range refs {
+				if r == nil {
+					continue
+				}
+				kind, key := "ConfigMap", "name"
+				if i%2 == 1 {
+					kind = "Secret"
+				}
+				if i == 1 {
+					key = "secretName" // a secret volume; a projected one has name
+				}
+				if o, ok := get(kind, "defenseclaw-system", fmt.Sprint(dig(r, key))); ok {
+					mounts = append(mounts, o)
+				}
+			}
+		}
+		for _, ev := range events {
+			if err := readyFor(t, saObj, ev, jw); err != nil {
+				errorf("hook Job %v (%s): its ServiceAccount %s is %v", job.Metadata["name"], ev, sa, err)
+			}
+			for _, g := range grants {
+				// A binding of the account for other events only is
+				// not this Job's grant.
+				if be := hookEvents(g.binding); be != nil && !slices.Contains(be, ev) {
+					continue
+				}
+				for _, o := range []k8sObject{g.binding, g.role} {
+					if err := readyFor(t, o, ev, jw); err != nil {
+						errorf("hook Job %v (%s): %s %v of %s is %v", job.Metadata["name"], ev, o.Kind, o.Metadata["name"], sa, err)
+					}
+				}
+			}
+			for _, o := range mounts {
+				if err := readyFor(t, o, ev, jw); err != nil {
+					errorf("hook Job %v (%s): the %s %v it mounts is %v", job.Metadata["name"], ev, o.Kind, o.Metadata["name"], err)
+				}
+			}
+		}
+	}
+	return errs, jobs
 }
