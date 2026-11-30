@@ -303,7 +303,9 @@ func lookupProgram(name string, flavor Flavor, dialect Dialect, bsd bool) (Progr
 // tool for certain: an absolute path in /bin or /usr/bin. A bare name is read
 // with the GNU row: GNU coreutils may come first on PATH (Homebrew gnubin), and
 // a GNU mutation the BSD row would reject must never be demoted (t-obs-b2 batch
-// review P2-3). Any other path is GNU or unknown, also the GNU row.
+// review P2-3). Any other path is GNU or unknown, also the GNU row. The one
+// bare exception is sed with -I, which GNU sed rejects (bareBSDInPlace,
+// rel-1-0-10 GAP-1500).
 func bsdSystemProgram(word string) bool {
 	i := strings.LastIndexByte(word, '/')
 	if i < 0 {

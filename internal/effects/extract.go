@@ -1872,12 +1872,12 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		}
 	}
 
-	bsdHost := w.o.BSDUserland && bsdSystemProgram(prog.Value)
+	bsdHost := w.o.BSDUserland && (bsdSystemProgram(prog.Value) || bareBSDInPlace(program, prog.Value, inner[1:]))
 	entry, known := lookupProgram(program, w.o.flavor(), dialect, bsdHost)
 	// A flag the BSD tool rejects (GAP-0219): /bin/cp and the rest are the BSD
 	// tools, which exit without a change. The GNU reading is kept (its effects
 	// stay visible) and the whole command is unaccounted: never a fully known
-	// claim, never dropped. A bare name never gets here (bsdSystemProgram).
+	// claim, never dropped. A bare name gets here only through bareBSDInPlace.
 	bsdReject := false
 	if bsd, ok := bsdTable[program]; ok && known && bsdHost && w.o.flavor() != FlavorWindows &&
 		dialect != DialectCMD && dialect != DialectPowerShell && bsdRejectsFlag(bsd, posixTable[program], inner[1:]) {
@@ -3242,6 +3242,34 @@ func hasPermissionMode(words []Word, flags []string) bool {
 			if value == flag || strings.HasPrefix(value, flag+":") {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// bareBSDInPlace reports a bare program name (no directory) whose words carry
+// an in-place flag only the BSD row has (sed -I, rel-1-0-10 GAP-1500). On a
+// BSD (macOS) host a bare sed is /usr/bin/sed unless GNU sed comes first on
+// PATH, and GNU sed rejects -I and changes nothing: reading the call with the
+// BSD row (the in-place write) fails closed. Only a call the BSD row accepts
+// whole switches: one with a flag BSD sed rejects keeps the GNU reading it had
+// (never the bsdReject path). Any other bare call keeps the GNU row
+// (bsdSystemProgram).
+func bareBSDInPlace(program, word string, args []Word) bool {
+	if strings.ContainsRune(word, '/') {
+		return false
+	}
+	p, ok := bsdTable[program]
+	return ok && len(p.InPlaceFlags) > 0 && !rowListsAny(posixTable[program], p.InPlaceFlags) &&
+		hasRowFlag(args, p, p.InPlaceFlags) && !bsdRejectsFlag(p, posixTable[program], args)
+}
+
+// rowListsAny reports a row that has one of the flags itself: a BSD-only
+// in-place flag GNU also accepts would not be BSD-only.
+func rowListsAny(p Program, names []string) bool {
+	for _, n := range names {
+		if _, ok := p.Flags[n]; ok || p.InPlace == n {
+			return true
 		}
 	}
 	return false
