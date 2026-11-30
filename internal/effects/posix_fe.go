@@ -158,10 +158,10 @@ func comsubHeredocClose(command string) (string, bool) {
 type posixWalker struct {
 	// loops is the one per-item loop budget of the call, shared with every
 	// child walker (subshell, function body, substitution).
-	loops *loopBudget
-	out                 *Script
-	pipeDepth           int
-	pipeLast            bool
+	loops     *loopBudget
+	out       *Script
+	pipeDepth int
+	pipeLast  bool
 	// link is the && / || relation of the statement being lowered to the one
 	// before it; every statement lowered while it is set carries it (round 8 F).
 	link Op
