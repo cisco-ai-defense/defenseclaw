@@ -1418,7 +1418,7 @@ jobs:
         with:
           name: install-smoke-assets
           path: ${{ runner.temp }}/assets
-      - run: scripts/test-install-data-dir-refresh.sh
+      - run: bash scripts/test-install-data-dir-refresh.sh
       - run: scripts/test-install-lifecycle.sh --assets "$RUNNER_TEMP/assets" --lanes "fresh fleet-opt-in upgrade-0.8.10 handoff drills"
 
   cowork-vm-package:

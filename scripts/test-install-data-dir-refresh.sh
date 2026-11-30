@@ -32,6 +32,7 @@ source <(sed -n '/^refresh_hook_fail_modes() {/,/^}/p' "$installer")
 source <(sed -n '/^hold_hook_fail_modes() {/,/^}/p' "$installer")
 source <(sed -n '/^finish_hook_fail_mode_hold() {/,/^}/p' "$installer")
 source <(sed -n '/^end_hook_fail_mode_hold() {/,/^}/p' "$installer")
+source <(sed -n '/^leave_hook_fail_mode_hold() {/,/^}/p' "$installer")
 source <(sed -n '/^hook_fail_mode_hold_owner_args() {/,/^}/p' "$installer")
 hook_fail_mode_refresh_probe() { return 0; }
 warn() { printf '%s\n' "$*" >&2; }
@@ -47,17 +48,27 @@ grep -q -- '--hold-until-exit 4242' "$DC_TEST_REFRESH_CALLS"
 # GAP-2347: the hold names its owner (this script, for a gateway that lists the flag) ...
 grep -q -- "--hold-owner $$" "$DC_TEST_REFRESH_CALLS"
 
-# ... and an install that ends (Ctrl+C, an error) takes the helper with it, so the next run is not held up for 10 minutes.
+# ... and an install that ends leaves no helper that holds the hooks (GAP-2347). A helper that watches its owner
+# lets go by itself once the installer is gone, so the exit path only has to forget it; one that cannot is ended.
 : > "$DC_TEST_REFRESH_CALLS"
 DC_TEST_HOLD_SLEEP=300 hold_hook_fail_modes 4242
 helper="$HOLD_PID"
+test -n "$HOLD_BOUND"
 kill -0 "$helper"
+leave_hook_fail_mode_hold
+test -z "$HOLD_PID"
+kill -0 "$helper"   # still running: it ends itself when it sees the installer gone
+kill "$helper"; wait "$helper" 2>/dev/null || true
+
+# end_hook_fail_mode_hold (the hold could not be taken, the gateway did not stop) ends the helper.
+DC_TEST_HOLD_SLEEP=300 hold_hook_fail_modes 4242
+helper="$HOLD_PID"
 end_hook_fail_mode_hold
-if kill -0 "$helper" 2>/dev/null; then echo "the hold helper outlived the install" >&2; exit 1; fi
+if kill -0 "$helper" 2>/dev/null; then echo "the hold helper outlived end_hook_fail_mode_hold" >&2; exit 1; fi
 test -z "$HOLD_PID"
 
-# Every way out of install.sh ends the hold: its EXIT trap does.
-grep -q "trap '.*end_hook_fail_mode_hold.*' EXIT" "$installer"
+# Every way out of install.sh runs leave_hook_fail_mode_hold: its EXIT trap does.
+grep -q "trap '.*leave_hook_fail_mode_hold.*' EXIT" "$installer"
 # A staged gateway that does not list the flag (an older release) is not passed it.
 printf '#!/bin/sh\necho "connector refresh-fail-modes [flags]"\n' > "$STAGING/bin/old-gateway"
 chmod 700 "$STAGING/bin/old-gateway"
@@ -66,4 +77,9 @@ mv "$STAGING/bin/old-gateway" "$STAGING/bin/defenseclaw-gateway"
 test -z "$(hook_fail_mode_hold_owner_args)"
 mv "$STAGING/bin/new-gateway" "$STAGING/bin/defenseclaw-gateway"
 test "$(hook_fail_mode_hold_owner_args | tr '\n' ' ')" = "--hold-owner $$ "
+# A helper that cannot watch its owner is ended on exit.
+HOLD_BOUND=""
+sleep 300 & HOLD_PID=$!; helper=$HOLD_PID
+leave_hook_fail_mode_hold
+if kill -0 "$helper" 2>/dev/null; then echo "an unbound hold helper outlived the install" >&2; exit 1; fi
 echo "test-install-data-dir-refresh: ok"

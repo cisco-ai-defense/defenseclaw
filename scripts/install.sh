@@ -759,7 +759,7 @@ exec > >(trap '' TERM; exec tee -ia "${LOG}") 2>&1
 # hold_hook_data_dir took; the EXIT trap gives back those still its own.
 DATA_LOCK_DIRS=()
 MADE_DATA_DIRS=()
-trap '[[ -z "${UNSWAPPED_STAGE:-}" ]] || drop_unswapped_stage; ! declare -F end_hook_fail_mode_hold >/dev/null || end_hook_fail_mode_hold; release_locks; rm -rf ${SELF_TMP:+"${SELF_TMP}"}' EXIT
+trap '[[ -z "${UNSWAPPED_STAGE:-}" ]] || drop_unswapped_stage; ! declare -F leave_hook_fail_mode_hold >/dev/null || leave_hook_fail_mode_hold; release_locks; rm -rf ${SELF_TMP:+"${SELF_TMP}"}' EXIT
 trap 'printf "\n"; err "Cancelled."; exit 130' INT TERM
 
 hook_data_dir_of() {
@@ -1273,6 +1273,7 @@ refresh_hook_fail_modes() {
 
 HOLD_PID=""
 HOLD_LOG=""
+HOLD_BOUND=""
 hook_fail_mode_hold_owner_args() {
     # The hold ends when this installer has gone, so a Ctrl+C that skips the
     # EXIT trap (kill -9, a closed terminal) cannot leave it holding the lock
@@ -1291,7 +1292,7 @@ hold_hook_fail_modes() {
     # runs or shuts down, and they would follow that open while it is down.
     # Returns once the first refresh is written and the lock held;
     # finish_hook_fail_mode_hold waits for the rest.
-    local probe=0 waited=0 owner=()
+    local probe=0 waited=0 owner=() line
     hook_fail_mode_refresh_probe || probe=$?
     case ${probe} in
         0) ;;
@@ -1299,6 +1300,8 @@ hold_hook_fail_modes() {
         *) return 1 ;;
     esac
     while IFS= read -r line; do owner+=("${line}"); done < <(hook_fail_mode_hold_owner_args)
+    HOLD_BOUND=""
+    [[ ${#owner[@]} -eq 0 ]] || HOLD_BOUND=1
     HOLD_LOG="${STAGING}/refresh-fail-modes.log"
     : >"${HOLD_LOG}"
     "${STAGING}/bin/defenseclaw-gateway" connector refresh-fail-modes \
@@ -1326,7 +1329,7 @@ hold_hook_fail_modes() {
             # the hooks (an earlier run of this installer that was killed
             # before it could let go ends it itself within 10 minutes).
             cat "${HOLD_LOG}" >&2 || true
-            warn "Another install may still hold the hooks' fail modes: wait for it to finish (a hold of an earlier installer ends within 10 minutes), then run this installer again"
+            warn "Another install may still hold the hooks' fail modes: wait for it to finish (one that was cancelled lets go within a minute; an older release's, within 10 minutes), then run this installer again"
             end_hook_fail_mode_hold
             return 1
         fi
@@ -1349,6 +1352,20 @@ finish_hook_fail_mode_hold() {
         warn "The new gateway's 'connector refresh-fail-modes' failed (exit ${rc})"
     fi
     return ${rc}
+}
+
+leave_hook_fail_mode_hold() {
+    # The EXIT trap: whichever way the install ends, no helper is left holding
+    # the hooks (GAP-2347). A helper that watches this installer (--hold-owner)
+    # sees it go, finishes its second refresh once the gateway it was stopping
+    # has exited (at most 30 s), and lets go itself: nothing is cut short. One
+    # that cannot watch is ended here.
+    [[ -n "${HOLD_PID}" ]] || return 0
+    if [[ -n "${HOLD_BOUND}" ]]; then
+        HOLD_PID=""
+        return 0
+    fi
+    end_hook_fail_mode_hold
 }
 
 end_hook_fail_mode_hold() {

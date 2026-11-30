@@ -427,6 +427,9 @@ class ProfileRefreshResult:
     kept_files: dict[str, list[str]] = field(default_factory=dict)
     # Profiles whose folder was missing and was put back from the bundle (GAP-2343).
     seeded: list[str] = field(default_factory=list)
+    # Profiles kept exactly as they are because bringing their unedited files to the bundle would have made the
+    # loader refuse the folder (a rule id or category twice), with the reason.
+    kept_whole: dict[str, str] = field(default_factory=dict)
     backup_dir: str = ""
     errors: list[str] = field(default_factory=list)
     # The digest each refreshed profile had right after the swap, so an undo
@@ -471,7 +474,13 @@ def seeded_profiles(policy_dir: str) -> list[str]:
 
 
 def restore_unedited_profiles(
-    policy_dir: str, backups_root: str, target_profiles: str | Path, result: ProfileRefreshResult | None = None
+    policy_dir: str,
+    backups_root: str,
+    target_profiles: str | Path,
+    result: ProfileRefreshResult | None = None,
+    *,
+    seed_missing: bool = True,
+    frozen: frozenset[str] | set[str] = frozenset(),
 ) -> ProfileRefreshResult:
     """Put a release's own profile files in place of the unedited seeded ones (GAP-1077).
 
@@ -484,7 +493,7 @@ def restore_unedited_profiles(
     """
 
     return refresh_stock_profiles(
-        policy_dir, backups_root, bundled=Path(target_profiles), result=result, seed_missing=True
+        policy_dir, backups_root, bundled=Path(target_profiles), result=result, seed_missing=seed_missing, frozen=frozen
     )
 
 
@@ -565,7 +574,11 @@ def refresh_stock_profiles(
         try:
             if not dst.exists():
                 if seed_missing and dest_root.is_dir():
-                    long_paths.copytree(profile, dst)
+                    # Staged beside it, so an interrupted copy never leaves a half pack that every later merge reads as an edit.
+                    seeding = dest_root / f".{profile.name}.seed"
+                    shutil.rmtree(seeding, ignore_errors=True)
+                    long_paths.copytree(profile, seeding)
+                    os.replace(seeding, dst)
                     result.seeded.append(profile.name)
                 continue
             current = profile_digest(dst)
@@ -584,6 +597,15 @@ def refresh_stock_profiles(
                 if kept:
                     result.kept_modified.append(profile.name)
                     result.kept_files[profile.name] = kept
+                if problem := _staged_conflicts(staged):
+                    # The loader refuses a pack with a rule id or a category twice: a rules file of the user's own
+                    # beside a refreshed shipped one. The folder stays as it was; the pack still loads.
+                    shutil.rmtree(staged, ignore_errors=True)
+                    result.kept_whole[profile.name] = problem
+                    if profile.name not in result.kept_modified:
+                        result.kept_modified.append(profile.name)
+                    result.kept_files.pop(profile.name, None)
+                    continue
                 if profile_digest(staged) == current:
                     shutil.rmtree(staged, ignore_errors=True)
                     continue
@@ -611,7 +633,7 @@ def _merge_into_stage(bundled: Path, current: Path, staged: Path) -> list[str]:
     wanted = {path.relative_to(bundled).as_posix(): path for path in _profile_files(bundled)}
     for rel, source in wanted.items():
         target = staged / rel
-        if target.is_symlink() or target.is_dir():
+        if target.is_dir():
             kept.append(rel)
             continue
         if not target.exists():
@@ -637,6 +659,45 @@ def _merge_into_stage(bundled: Path, current: Path, staged: Path) -> list[str]:
         except OSError:
             pass
     return sorted(kept)
+
+
+def _staged_conflicts(staged: Path) -> str:
+    """Why the loader would refuse the rule files of ``staged``: a category or a rule id in two files, else "".
+
+    These are the two checks that need every file of the pack (``validateRuleFiles``), the ones a merge of
+    shipped files with a user's own can break; a file that cannot be read keeps the folder as it is too.
+    """
+
+    import yaml
+
+    rules = staged / "rules"
+    if not rules.is_dir():
+        return ""
+    categories: dict[str, str] = {}
+    ids: dict[str, str] = {}
+    for path in sorted(p for p in rules.rglob("*") if p.is_file() and p.suffix.lower() in (".yaml", ".yml")):
+        rel = path.relative_to(staged).as_posix()
+        if rel == "rules/local-patterns.yaml":
+            continue
+        try:
+            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
+            return f"{rel} cannot be read"
+        if not isinstance(doc, dict):
+            continue
+        category = str(doc.get("category") or "").strip()
+        if category:
+            if category in categories:
+                return f"{rel} and {categories[category]} both have the category {category}"
+            categories[category] = rel
+        for rule in doc.get("rules") or []:
+            rule_id = str(rule.get("id") or "").strip() if isinstance(rule, dict) else ""
+            if not rule_id:
+                continue
+            if rule_id in ids:
+                return f"the rule {rule_id} is in {rel} and in {ids[rule_id]}"
+            ids[rule_id] = rel
+    return ""
 
 
 def _swap_in(staged: Path, dst: Path, backup: Path) -> None:

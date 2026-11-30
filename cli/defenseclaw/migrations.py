@@ -4329,8 +4329,9 @@ def _refresh_guardrail_profiles(data_dir: str, config_path: str) -> None:
     result = refresh_stock_profiles(
         policy_dir,
         os.path.join(data_dir, "backups"),
-        # A managed host's administrator owns policy_dir: nothing is put back there (as for Rego).
-        seed_missing=not _guardrail_runtime_migration_is_managed(text),
+        # A managed host's administrator owns policy_dir, and so does whoever owns a folder outside the data home:
+        # nothing is put back there (as for Rego).
+        seed_missing=not _guardrail_runtime_migration_is_managed(text) and _path_within(guardrail_dir, data_dir),
         # GAP-1480: an edited pack the 1.0 migration made a copy of stays as the 0.8.x rollback needs it.
         frozen=frozenset(copies),
     )
@@ -4345,7 +4346,6 @@ def _refresh_guardrail_profiles(data_dir: str, config_path: str) -> None:
             f"Put back the guardrail rule packs {', '.join(result.seeded)} that were missing from {guardrail_dir}",
             indent="    ",
         )
-    whole_kept: list[str] = []
     for name in result.kept_modified:
         if name in copies:
             # GAP-1480: the config_version 9 migration made the edited folder
@@ -4358,6 +4358,13 @@ def _refresh_guardrail_profiles(data_dir: str, config_path: str) -> None:
                 "custom pack it does not get the rule changes of later releases",
                 indent="    ",
             )
+        elif name in result.kept_whole:
+            ux.warn(
+                f"kept guardrail rule pack {name} in {guardrail_dir} as it is: bringing its unedited files to this "
+                f"release's would make the pack refused ({result.kept_whole[name]}). Fix that, then run "
+                "'defenseclaw migrate' to bring the pack to this release's rules",
+                indent="    ",
+            )
         elif files := result.kept_files.get(name):
             # GAP-2342: the other files of the pack were brought to this release; only these stay as they are.
             ux.warn(
@@ -4366,15 +4373,6 @@ def _refresh_guardrail_profiles(data_dir: str, config_path: str) -> None:
                 "move the file out of the pack folder and run 'defenseclaw migrate'",
                 indent="    ",
             )
-        else:
-            whole_kept.append(name)
-    if whole_kept:
-        ux.warn(
-            f"kept edited guardrail rule packs {', '.join(whole_kept)} in {guardrail_dir}; "
-            "they do not get this release's rule changes. To use the new rules, move the folder "
-            "aside and run 'defenseclaw init' to seed it again",
-            indent="    ",
-        )
     for error in result.errors:
         ux.warn(f"guardrail rule pack was not updated ({error})", indent="    ")
 

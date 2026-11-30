@@ -566,15 +566,18 @@ func TestRefreshFailModesHoldEndsWhenItsOwnerExits(t *testing.T) {
 
 	previousCfg, previousDir, previousJSON := cfg, connectorFlagDataDir, connectorFlagJSON
 	previousPID, previousOwner, previousTimeout := refreshFailModesHoldPID, refreshFailModesHoldOwner, refreshFailModesHoldTimeout
+	previousGrace := refreshFailModesOwnerGrace
 	previousClosed := refreshFailModesClosed
 	t.Cleanup(func() {
 		cfg, connectorFlagDataDir, connectorFlagJSON = previousCfg, previousDir, previousJSON
 		refreshFailModesHoldPID, refreshFailModesHoldOwner, refreshFailModesHoldTimeout = previousPID, previousOwner, previousTimeout
+		refreshFailModesOwnerGrace = previousGrace
 		refreshFailModesClosed = previousClosed
 		connectorRefreshFailModesCmd.SetOut(nil)
 	})
 	connectorFlagDataDir, connectorFlagJSON = home, false
 	refreshFailModesHoldPID, refreshFailModesHoldOwner, refreshFailModesHoldTimeout = gateway.Process.Pid, installer.Process.Pid, time.Minute
+	refreshFailModesOwnerGrace = 2 * time.Second
 	refreshFailModesClosed = true
 	reader, writer := io.Pipe()
 	connectorRefreshFailModesCmd.SetOut(writer)
@@ -607,6 +610,12 @@ func TestRefreshFailModesHoldEndsWhenItsOwnerExits(t *testing.T) {
 	}
 	_ = installer.Process.Kill()
 	_ = installer.Wait()
+	// The gateway the installer was stopping gets its grace: the hold is still on shortly after the owner is gone.
+	select {
+	case err := <-done:
+		t.Fatalf("the hold ended at once when its owner exited, with the gateway still running: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
 	select {
 	case err := <-done:
 		if err != nil {
