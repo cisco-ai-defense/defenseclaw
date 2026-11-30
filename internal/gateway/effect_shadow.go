@@ -265,7 +265,8 @@ func effectCall(connector string, in actionfacts.Input, windowsArg ...bool) (eff
 // every Windows hook call.
 func effectCallNamesShare(in actionfacts.Input) bool {
 	has := func(s string) bool { return strings.Contains(s, `\\`) || strings.Contains(s, "//") }
-	if has(in.Command) || has(string(in.Args)) {
+	// JSON doubles each backslash, so a share prefix is four in the raw args.
+	if has(in.Command) || strings.Contains(string(in.Args), `\\\\`) || strings.Contains(string(in.Args), "//") {
 		return true
 	}
 	for _, a := range in.Argv {
