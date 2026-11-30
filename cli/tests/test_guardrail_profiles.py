@@ -139,7 +139,7 @@ def _migrate_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     (data_dir / "config.yaml").write_text(f"config_version: {CURRENT_CONFIG_VERSION}\n")
-    return data_dir, _seed_default(data_dir / "policies", "strict")
+    return data_dir, _seed_default(data_dir / "policies", "strict", "permissive")
 
 
 def test_bundled_files_are_listed_as_stock_files() -> None:
@@ -332,7 +332,7 @@ def test_seeding_leaves_no_staging_folder(tmp_path: Path, monkeypatch: pytest.Mo
     )
 
     assert result.seeded == ["default"]
-    assert sorted(p.name for p in guardrail.iterdir()) == ["default", "strict"]
+    assert sorted(p.name for p in guardrail.iterdir()) == ["default", "permissive", "strict"]
 
 
 def test_a_managed_or_outside_policy_dir_is_not_seeded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
