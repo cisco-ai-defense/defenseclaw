@@ -2269,7 +2269,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		operandWords = w.joinNewItemName(operandWords)
 	}
 	ops, execCmds, opsUA := w.classifyOperands(operandWords, entry, dialect)
-	w.printsOut = stagePrints(entry, operandWords) || !known && c.PipeIn
+	w.printsOut = stagePrints(entry, operandWords) || (!known || entry.PipeShows) && c.PipeIn
 	if entry.Pos == PosInOut {
 		for _, op := range ops {
 			if op.role == RoleWrite {

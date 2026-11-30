@@ -194,7 +194,7 @@ func actionTargetDecision(command, cwd, home string, dialect actionfacts.Dialect
 		// option values or text (Format-List *, Stop-Job -Name *, curl
 		// --noproxy "*"), matched against no protected file
 		// (rel-1-0-10:GAP-2368).
-		if actionEffectsNoPathPattern(command, cwd, home) {
+		if memo.effectsNoPathPattern(command, cwd, home) {
 			memo.windowsGlobFree = true
 			defer func() { memo.windowsGlobFree = false }()
 		}
