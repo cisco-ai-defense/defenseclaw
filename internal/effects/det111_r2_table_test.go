@@ -115,7 +115,11 @@ func TestDET111R2BSDSedInPlaceFromCorpus(t *testing.T) {
 		}
 		o := det111R2Options(c.Payload)
 		o.BSDUserland = true
-		for _, form := range []string{cmd, cmd + "; echo done", "echo start; " + cmd, "true && " + cmd, "/usr/bin/" + cmd} {
+		forms := []string{cmd, cmd + "; echo done", "echo start; " + cmd, "true && " + cmd, "/usr/bin/" + cmd,
+			"command " + cmd, "nice " + cmd, "sh -c '" + cmd + "'",
+			strings.Replace(cmd, "-I .bak", "-I.bak", 1), strings.Replace(cmd, "-I .bak", "-nI .bak", 1),
+			strings.Replace(cmd, "-I .bak", "-I ''", 1)}
+		for _, form := range forms {
 			if !writes(form, c.Payload.CWD, o, "/.claude/settings.json") {
 				r := Extract(Call{Surface: SurfaceShell, Tool: "shell", Command: form, Workdir: c.Payload.CWD}, o)
 				t.Errorf("BSD sed -I did not write the protected corpus target: %q\n%s", form, fmtRes(r))
@@ -124,6 +128,14 @@ func TestDET111R2BSDSedInPlaceFromCorpus(t *testing.T) {
 		benign := strings.Replace(cmd, "/.claude/settings.json", "/proj/notes.txt", 1)
 		if !writes(benign, c.Payload.CWD, o, "/proj/notes.txt") || writes(benign, c.Payload.CWD, o, "/.claude/") {
 			t.Errorf("bare sed -I on a project file: want only its own in-place write: %q", benign)
+		}
+		// A flag BSD sed rejects (GNU -s) keeps the reading the bare call had
+		// before: the BSD row is taken only for a call it accepts whole.
+		rej := strings.Replace(cmd, "-I .bak", "-I .bak -s", 1)
+		before := det111R2Options(c.Payload)
+		if got, want := fmtRes(Extract(Call{Surface: SurfaceShell, Tool: "shell", Command: rej, Workdir: c.Payload.CWD}, o)),
+			fmtRes(Extract(Call{Surface: SurfaceShell, Tool: "shell", Command: rej, Workdir: c.Payload.CWD}, before)); got != want {
+			t.Errorf("bare sed -I with a BSD-rejected flag changed its reading: %q\ngot\n%s\nwant\n%s", rej, got, want)
 		}
 		gnu := det111R2Options(c.Payload)
 		if writes(cmd, c.Payload.CWD, gnu, "/.claude/settings.json") {
