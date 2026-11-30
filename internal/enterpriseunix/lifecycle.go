@@ -560,6 +560,14 @@ func (l *lifecycle) run(ctx context.Context) (failure int) {
 	// otherwise take it later and remove or change the deployment after
 	// the command was told to stop.
 	var lock *lifecycleLock
+	if l.opts.Action == ActionUninstall {
+		// The apply trigger an ensure just started holds the lock for 20 to
+		// 30 s; an uninstall then exited lifecycle_busy after its 5 s lock
+		// wait (GAP-2413). It waits for that run first, then for the lock.
+		waitCtx, stopWait := l.untilInterrupted(ctx)
+		env.waitForApplyTriggerFor(waitCtx, max(env.LockTimeout, env.ApplyTriggerSettle))
+		stopWait()
+	}
 	for {
 		lockCtx, stopLockWait := l.untilInterrupted(ctx)
 		var err error
