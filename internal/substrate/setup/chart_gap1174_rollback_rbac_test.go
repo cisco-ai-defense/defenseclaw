@@ -24,7 +24,8 @@ import (
 // published 1.0.10 chart and this one run the hook as defenseclaw-store-check,
 // with a Role that is a pre-rollback hook object of the same chart. The chart
 // check accepted the broken shape because it counted plain objects as ready
-// for pre-rollback; it now treats them as the other release's.
+// for pre-rollback; it now treats them as the other release's, and it refuses
+// a hook account whose RoleBindings are all for other events.
 
 func TestGAP1174ReadyForTreatsPlainObjectsAsTheOtherReleaseInARollback(t *testing.T) {
 	plain := k8sObject{Kind: "RoleBinding", Metadata: map[string]any{"name": "defenseclaw-hooks"}}
@@ -45,26 +46,30 @@ func TestGAP1174ReadyForTreatsPlainObjectsAsTheOtherReleaseInARollback(t *testin
 	}
 }
 
-// The chart check finds the GAP-1174 shape in a real render: this chart with
-// the pre-rollback Job moved back to the plain defenseclaw-hooks account, as
-// the unpublished chart had it.
-func TestGAP1174ChartCheckFindsAPreRollbackHookOnAPlainAccount(t *testing.T) {
+// renderChanged renders this chart with one template edit and returns what the
+// hook readiness check reports.
+func renderChanged(t *testing.T, file, old, new string, n int) []string {
+	t.Helper()
 	helm := helmBinary(t)
 	dir := filepath.Join(t.TempDir(), "defenseclaw-substrate")
 	if err := os.CopyFS(dir, os.DirFS(chartDir)); err != nil {
 		t.Fatal(err)
 	}
-	jobs := filepath.Join(dir, "templates", "hooks", "jobs.yaml")
-	raw, err := os.ReadFile(jobs)
+	path := filepath.Join(dir, "templates", "hooks", file)
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const line = `"name" "pre-rollback" "hook" "pre-rollback" "weight" "0" "step" "pre-rollback" "owner" false "sa" "store-check")`
-	if !bytes.Contains(raw, []byte(line)) {
-		t.Fatalf("templates/hooks/jobs.yaml has no pre-rollback Job under store-check: %q", line)
+	if c := bytes.Count(raw, []byte(old)); c < n {
+		t.Fatalf("templates/hooks/%s has %d of %q, want at least %d", file, c, old, n)
 	}
-	raw = bytes.Replace(raw, []byte(line), []byte(strings.Replace(line, ` "sa" "store-check"`, "", 1)), 1)
-	if err := os.WriteFile(jobs, raw, 0o600); err != nil {
+	// Replace the n-th occurrence only.
+	i := -1
+	for k := 0; k < n; k++ {
+		i += 1 + bytes.Index(raw[i+1:], []byte(old))
+	}
+	raw = append(raw[:i:i], append([]byte(new), raw[i+len(old):]...)...)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(helm, "template", "dc", dir, "--namespace", "defenseclaw-system", "--kube-version", chartKubeVersion)
@@ -74,10 +79,20 @@ func TestGAP1174ChartCheckFindsAPreRollbackHookOnAPlainAccount(t *testing.T) {
 	if err != nil {
 		t.Fatalf("helm template: %v\n%s", err, stderr.String())
 	}
-	errs, _ := hookJobReadinessErrors(t, decodeObjects(t, out))
+	var errs []string
+	hookJobReadiness(t, decodeObjects(t, out), func(e string) { errs = append(errs, e) })
+	return errs
+}
+
+// The chart check finds the GAP-1174 shape in a real render: this chart with
+// the pre-rollback Job moved back to the plain defenseclaw-hooks account, as
+// the unpublished chart had it.
+func TestGAP1174ChartCheckFindsAPreRollbackHookOnAPlainAccount(t *testing.T) {
+	const line = `"name" "pre-rollback" "hook" "pre-rollback" "weight" "0" "step" "pre-rollback" "owner" false "sa" "store-check")`
+	errs := renderChanged(t, "jobs.yaml", line, strings.Replace(line, ` "sa" "store-check"`, "", 1), 1)
 	found := false
 	for _, e := range errs {
-		if strings.Contains(e, "defenseclaw-pre-rollback (pre-rollback)") && strings.Contains(e, "defenseclaw-hooks") {
+		if strings.Contains(e, "defenseclaw-pre-rollback (pre-rollback): its ServiceAccount defenseclaw-hooks is a plain object") {
 			found = true
 		}
 		if strings.Contains(e, "(pre-upgrade)") || strings.Contains(e, "(pre-install)") {
@@ -86,5 +101,26 @@ func TestGAP1174ChartCheckFindsAPreRollbackHookOnAPlainAccount(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("a pre-rollback hook Job on the plain defenseclaw-hooks account passes the chart check (errors: %q)", errs)
+	}
+}
+
+// The same 403 without moving the Job: the store-check RoleBinding is a hook
+// of pre-upgrade only, so in a rollback the account exists with no grant.
+func TestGAP1174ChartCheckFindsAPreRollbackAccountWithoutItsBinding(t *testing.T) {
+	// SA, Role, RoleBinding of store-check carry the same annotation, in that
+	// order; the third is the RoleBinding.
+	const ann = `(dict "hooks" "pre-upgrade,pre-rollback")`
+	errs := renderChanged(t, "rbac.yaml", ann, `(dict "hooks" "pre-upgrade")`, 3)
+	found := false
+	for _, e := range errs {
+		if strings.Contains(e, "defenseclaw-pre-rollback (pre-rollback): its ServiceAccount defenseclaw-store-check has RoleBindings for other events only") {
+			found = true
+		}
+		if strings.Contains(e, "(pre-upgrade)") {
+			t.Errorf("the pre-upgrade grant is unchanged, but: %s", e)
+		}
+	}
+	if !found {
+		t.Errorf("a pre-rollback hook whose account is bound for pre-upgrade only passes the chart check (errors: %q)", errs)
 	}
 }

@@ -84,10 +84,7 @@ func TestChartHookJobsFindTheirAccountsAndGrantsFirst(t *testing.T) {
 	helm := helmBinary(t)
 	for _, c := range chartCases {
 		t.Run(c, func(t *testing.T) {
-			errs, jobs := hookJobReadinessErrors(t, decodeObjects(t, renderChart(t, helm, c)))
-			for _, e := range errs {
-				t.Error(e)
-			}
+			jobs := hookJobReadiness(t, decodeObjects(t, renderChart(t, helm, c)), func(e string) { t.Error(e) })
 			if jobs < 5 {
 				t.Fatalf("%d hook Jobs rendered, want chain-key, relay-session, pre-upgrade, pre-rollback, pre-delete", jobs)
 			}
@@ -95,13 +92,12 @@ func TestChartHookJobsFindTheirAccountsAndGrantsFirst(t *testing.T) {
 	}
 }
 
-// hookJobReadinessErrors is the check of TestChartHookJobsFindTheirAccountsAndGrantsFirst
-// over one render: what each hook Job would not find when it runs, and how many
-// hook Jobs there are.
-func hookJobReadinessErrors(t *testing.T, objs []k8sObject) ([]string, int) {
+// hookJobReadiness is the check of TestChartHookJobsFindTheirAccountsAndGrantsFirst
+// over one render: it reports, as it finds them, what each hook Job would not
+// find when it runs, and returns how many hook Jobs there are.
+func hookJobReadiness(t *testing.T, objs []k8sObject, report func(string)) int {
 	t.Helper()
-	var errs []string
-	errorf := func(format string, args ...any) { errs = append(errs, fmt.Sprintf(format, args...)) }
+	errorf := func(format string, args ...any) { report(fmt.Sprintf(format, args...)) }
 	byName := map[string]k8sObject{}
 	for _, o := range objs {
 		ns, _ := o.Metadata["namespace"].(string)
@@ -183,17 +179,24 @@ func hookJobReadinessErrors(t *testing.T, objs []k8sObject) ([]string, int) {
 			if err := readyFor(t, saObj, ev, jw); err != nil {
 				errorf("hook Job %v (%s): its ServiceAccount %s is %v", job.Metadata["name"], ev, sa, err)
 			}
+			forEvent := 0
 			for _, g := range grants {
 				// A binding of the account for other events only is
 				// not this Job's grant.
 				if be := hookEvents(g.binding); be != nil && !slices.Contains(be, ev) {
 					continue
 				}
+				forEvent++
 				for _, o := range []k8sObject{g.binding, g.role} {
 					if err := readyFor(t, o, ev, jw); err != nil {
 						errorf("hook Job %v (%s): %s %v of %s is %v", job.Metadata["name"], ev, o.Kind, o.Metadata["name"], sa, err)
 					}
 				}
+			}
+			// An account bound for other events only has no grant for this
+			// one (GAP-1174: a store-check binding that lost pre-rollback).
+			if len(grants) > 0 && forEvent == 0 {
+				errorf("hook Job %v (%s): its ServiceAccount %s has RoleBindings for other events only", job.Metadata["name"], ev, sa)
 			}
 			for _, o := range mounts {
 				if err := readyFor(t, o, ev, jw); err != nil {
@@ -202,5 +205,5 @@ func hookJobReadinessErrors(t *testing.T, objs []k8sObject) ([]string, int) {
 			}
 		}
 	}
-	return errs, jobs
+	return jobs
 }

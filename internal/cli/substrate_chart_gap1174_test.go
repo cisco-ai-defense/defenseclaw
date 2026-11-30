@@ -55,8 +55,10 @@ func TestGAP1174PreRollbackKubeSetupFailureCarriesTheRecovery(t *testing.T) {
 		t.Fatal("substrate-chart has no pre-rollback step")
 	}
 	var out bytes.Buffer
+	oldCtx := step.Context()
 	step.SetOut(&out)
 	step.SetContext(context.Background())
+	t.Cleanup(func() { step.SetOut(nil); step.SetContext(oldCtx) })
 	err = step.RunE(step, nil)
 	if err == nil {
 		t.Fatal("pre-rollback succeeded without a Kubernetes client")
