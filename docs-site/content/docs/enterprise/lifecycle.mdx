@@ -503,7 +503,9 @@ of the requested and the running config, a closed cause (`route_config_drift`,
 It never quotes the config or names accounts: the full result of the failed run is in the
 lifecycle log. On Windows the record is `config-rejected.json` beside `deployment.json`, and
 it no longer applies once `config.yaml` changes. On Linux and macOS the rejected file is kept
-as `rejected-config.yaml`.
+as `rejected-config.yaml`; for a refused `ensure --config` the message names that file and
+the time of the refused run and says that `config.yaml` was not changed. A later `ensure --config`
+clears it.
 
 The apply trigger watches the config file and the top level of the secrets and policies
 directories. `ensure` re-applies when the config or a secret changed, when an installed
