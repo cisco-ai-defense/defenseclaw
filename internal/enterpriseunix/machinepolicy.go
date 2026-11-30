@@ -826,7 +826,7 @@ func (l *lifecycle) machinePolicyDrift(p *plan) bool {
 	// (GAP-0536).
 	return !sameStrings(coveredMachinePolicy(p.machinePolicy, result), p.machinePolicy) ||
 		!sameStrings(coveredMachinePolicy(p.intended, result), p.machinePolicy) ||
-		missingClaudeVersionFloor(result) != ""
+		missingClaudeVersionFloor(result) != "" || result.PublicPolicyProblem != ""
 }
 
 // missingClaudeVersionFloor is DefenseClaw's Claude Code version floor
@@ -1036,6 +1036,14 @@ func (l *lifecycle) describeMachinePolicy(record *Deployment) []string {
 		drift = append(drift, fmt.Sprintf(
 			"DefenseClaw's %s hook file is missing, modified or has changed permissions for %d enrolled user(s): %s; the hook guardian rewrites it on its next pass",
 			state.Connector, len(changed), firstPaths(changed)))
+		r.SecurityComplete = false
+	}
+	if result.PublicPolicyProblem != "" {
+		// The hook's foreign-hook guard refuses the summary, so every managed
+		// hook call of every user is denied (GAP-2387).
+		drift = append(drift, fmt.Sprintf(
+			"the machine policy summary that every managed hook call reads is refused, so every hook call is denied: %s; `%s` rewrites it root-owned 0644",
+			boundedGuardianReason(result.PublicPolicyProblem), env.lifecycleCommand("ensure")))
 		r.SecurityComplete = false
 	}
 	return append(gone, drift...)
