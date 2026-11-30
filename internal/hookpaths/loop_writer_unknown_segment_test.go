@@ -5,7 +5,10 @@
 
 package hookpaths
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestLoopWriterReachesStateReadsTheTargetNotTheList(t *testing.T) {
 	home, cwd := "/h/people/alice", "/h/people/alice/work"
@@ -129,6 +132,16 @@ func TestLoopWriterReachesStateReadsWhileReadLoops(t *testing.T) {
 		{"array-read", `while read -a u; do cp a.txt ` + state + `; done <<< "alice"`, true},
 		{"descriptor-read", `while read -u 3 u; do cp a.txt ` + state + `; done 3< list.txt`, true},
 		{"nested-in-for", `for a in x; do while read u; do cp a.txt ` + state + `; done < list.txt; done`, true},
+		// Opus checker FX12-READ: the loop's own redirects, a bare read, more
+		// records than a for list is read for, a pattern value, a shadowed
+		// stage and a quoted read are read as well.
+		{"loop-in-process-substitution", `while read l; do :; done < <(for u in $(cat list.txt); do cp a.txt ` + state + `; done)`, true},
+		{"loop-output-redirect", `for u in $(cat list.txt); do printf a | while read l; do :; done > ` + state + `; done`, true},
+		{"bare-read-reply", `for x in 1; do read < /tmp/n; sed -i s/a/b/ /h/people/$REPLY/.defense` + `claw/config.yaml; done`, true},
+		{"many-records", "printf '%s\\n' " + strings.Repeat("w ", 40) + "alice | while read u; do cp a.txt " + state + "; done", true},
+		{"pattern-value", `while read u; do cp a.txt ` + state + `; done <<< '*'`, true},
+		{"shadowed-echo", `echo() { :; }; echo bob x | while read u rest; do cp a.txt ` + state + `; done`, true},
+		{"quoted-read", `while re''ad u; do cp a.txt ` + state + `; done < list.txt`, true},
 		{"sibling-literal", `echo bob x | while read u rest; do cp a.txt ` + state + `; done`, false},
 		{"sibling-here-string", `while IFS=: read u rest; do cp a.txt ` + state + `; done <<< "bob:alice"`, false},
 		{"sibling-records", "while read u; do cp a.txt " + state + "; done <<EOF\nbob\ncarol\nEOF", false},

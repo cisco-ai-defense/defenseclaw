@@ -4,6 +4,7 @@
 package actionfacts
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -39,7 +40,7 @@ const (
 	// readExact (-N) reads that many characters: the delimiter and IFS are not
 	// special.
 	readExact
-	// readTimeout (-t) reads nothing for a static 0 and the record otherwise.
+	// readTimeout (-t): bash reads nothing for 0; zsh tests for input first.
 	readTimeout
 	// readFD (-u) reads from that descriptor.
 	readFD
@@ -148,8 +149,15 @@ func ParseReadCall(call *syntax.CallExpr) (read ReadCall, ok bool) {
 		}
 		read.Certain = false
 	}
+	var prefixed []string
 	for _, assign := range call.Assigns {
 		if assign.Name == nil || assign.Name.Value != "IFS" {
+			// TMOUT and the like change how read ends; zsh restores a
+			// prefix that names one of the read's own variables.
+			read.Certain = false
+			if assign.Name != nil {
+				prefixed = append(prefixed, assign.Name.Value)
+			}
 			continue
 		}
 		switch {
@@ -225,7 +233,23 @@ func ParseReadCall(call *syntax.CallExpr) (read ReadCall, ok bool) {
 	case len(read.Names) == 0:
 		read.Names, read.Reply = []string{"REPLY"}, true
 	}
+	for _, name := range prefixed {
+		if slices.Contains(read.Names, name) {
+			// bash keeps the value read; zsh restores the prefix's.
+			read.Elsewhere = true
+		}
+	}
+	if read.OwnIFS && ReadIFSMixed(read.IFS) {
+		read.Elsewhere = true
+	}
 	return read, true
+}
+
+// ReadIFSMixed reports an IFS of whitespace and other characters, which
+// bash and zsh split otherwise (zsh does not merge the whitespace around
+// another separator): the bash values hold, not for certain.
+func ReadIFSMixed(ifs string) bool {
+	return ifs != ReadUnsetIFS && strings.ContainsAny(ifs, " \t\n") && strings.Trim(ifs, " \t\n") != ""
 }
 
 // apply adds what one option letter does; it returns the array an array
@@ -268,9 +292,8 @@ func (read *ReadCall) apply(letter byte, effect readOptionEffect, value string, 
 		read.count, read.exact = count, semantic == readExact
 		read.none = read.none || count == 0
 	case readTimeout:
-		if seconds, err := strconv.ParseFloat(value, 64); static && err == nil && seconds == 0 {
-			read.none = true
-		}
+		// bash -t 0 reads nothing; zsh -t tests for input and then reads it
+		// (Elsewhere): the reading of the record is kept, not certain.
 	case readFD:
 		if _, err := strconv.Atoi(value); !static || err != nil {
 			unknown("descriptor")
@@ -350,8 +373,9 @@ func (read ReadCall) Readings(input, ifs string, limit int) (readings [][]string
 
 // values splits one record into the values of the names, as bash does: each
 // name but the last takes one field; the last takes the rest of the record
-// without the IFS whitespace that ends it, and without one other IFS
-// character that ends it when that is the only IFS character left. REPLY and
+// without the IFS whitespace that ends it, or only the next field when
+// nothing but one separator follows that field (bash's get_word_from_string:
+// IFS whitespace, at most one other IFS character, IFS whitespace). REPLY and
 // -N take the record as it is.
 func (read ReadCall) values(record []readChar, ifs string) []string {
 	if ifs == ReadUnsetIFS {
@@ -396,14 +420,19 @@ func (read ReadCall) values(record []readChar, ifs string) []string {
 	for len(rest) != 0 && white(rest[len(rest)-1]) {
 		rest = rest[:len(rest)-1]
 	}
-	if last := len(rest) - 1; last >= 0 && separator(rest[last]) {
-		only := true
-		for _, char := range rest[:last] {
-			only = only && !separator(char)
-		}
-		if only {
-			rest = rest[:last]
-		}
+	word := at
+	for word < len(record) && !separator(record[word]) {
+		word++
+	}
+	field := record[at:word]
+	at = word
+	skipWhite()
+	if at < len(record) && separator(record[at]) && !white(record[at]) {
+		at++
+		skipWhite()
+	}
+	if at == len(record) {
+		rest = field
 	}
 	out[len(out)-1] = text(rest)
 	return out
@@ -418,6 +447,10 @@ type ReadInput struct {
 	Known bool
 	// Literal reports an input of literal words only.
 	Literal bool
+	// Stage and Program are the echo or printf call of a stage input: a
+	// function of that name the action declares replaces it.
+	Stage   *syntax.CallExpr
+	Program string
 }
 
 type readInputPart struct {
@@ -427,8 +460,14 @@ type readInputPart struct {
 	// escape, so such a word is not read. option marks echo's first word,
 	// which is an option when it starts with -.
 	echo, option bool
-	// lines allows a newline in the value (a here-document body).
-	lines bool
+	// argument marks a word of a stage's arguments: an unquoted expansion
+	// splits into several arguments and globs. suffix is what printf writes
+	// after each argument.
+	argument bool
+	suffix   string
+	// lines allows a newline in the value (a here-document body); tabs strips
+	// the leading tabs of each line (<<-).
+	lines, tabs bool
 }
 
 // Text expands the input with value, the expansion of one word by the
@@ -445,12 +484,48 @@ func (input ReadInput) Text(value func(word *syntax.Word, lines bool) (string, b
 			continue
 		}
 		text, known := value(part.word, part.lines)
-		if !known || part.echo && strings.ContainsAny(text, "\\*?[") || part.option && strings.HasPrefix(text, "-") {
+		if !known || part.echo && strings.ContainsRune(text, '\\') || part.option && strings.HasPrefix(text, "-") {
 			return "", false
 		}
-		out.WriteString(text)
+		if part.argument && !simpleLiteralWord(part.word) {
+			if strings.ContainsAny(text, "*?[") {
+				return "", false
+			}
+			// The shell splits an unquoted expansion into arguments: printf
+			// writes each with its suffix, echo joins them with a space.
+			if fields := strings.Fields(text); len(fields) > 1 {
+				separator := part.suffix
+				if part.echo {
+					separator = " "
+				}
+				text = strings.Join(fields, separator)
+			}
+		} else if part.argument && strings.ContainsAny(text, "*?[") && !simpleQuotedWord(part.word) {
+			return "", false
+		}
+		if part.tabs {
+			lines := strings.Split(text, "\n")
+			for index := range lines {
+				lines[index] = strings.TrimLeft(lines[index], "\t")
+			}
+			text = strings.Join(lines, "\n")
+		}
+		out.WriteString(text + part.suffix)
 	}
 	return out.String(), true
+}
+
+// simpleQuotedWord reports a word that is all quoted: a glob character in it
+// is literal.
+func simpleQuotedWord(word *syntax.Word) bool {
+	for _, part := range word.Parts {
+		switch part.(type) {
+		case *syntax.SglQuoted, *syntax.DblQuoted:
+		default:
+			return false
+		}
+	}
+	return len(word.Parts) != 0
 }
 
 // ReadInputOf returns the input of descriptor fd for a read whose own
@@ -477,8 +552,8 @@ func ReadInputOf(own, around []*syntax.Redirect, pipe *syntax.Stmt, fd string) R
 				if redir.Hdoc == nil {
 					return ReadInput{Known: true, Literal: true}
 				}
-				return ReadInput{parts: []readInputPart{{word: redir.Hdoc, lines: true}}, Known: true,
-					Literal: simpleLiteralWord(redir.Hdoc)}
+				return ReadInput{parts: []readInputPart{{word: redir.Hdoc, lines: true, tabs: redir.Op == syntax.DashHdoc}},
+					Known: true, Literal: simpleLiteralWord(redir.Hdoc)}
 			case syntax.RdrIn:
 				if redir.Word != nil && len(redir.Word.Parts) == 1 {
 					if sub, ok := redir.Word.Parts[0].(*syntax.ProcSubst); ok && sub.Op == syntax.CmdIn && len(sub.Stmts) == 1 {
@@ -515,7 +590,7 @@ func readStageInput(stage *syntax.Stmt) ReadInput {
 	if !static {
 		return ReadInput{}
 	}
-	input := ReadInput{Known: true, Literal: true}
+	input := ReadInput{Known: true, Literal: true, Stage: call, Program: program}
 	switch program {
 	case "echo":
 		// echo takes a leading -n, -e or -E as an option (readInputPart.option).
@@ -523,7 +598,7 @@ func readStageInput(stage *syntax.Stmt) ReadInput {
 			if index > 0 {
 				input.parts = append(input.parts, readInputPart{text: " "})
 			}
-			input.parts = append(input.parts, readInputPart{word: word, echo: true, option: index == 0})
+			input.parts = append(input.parts, readInputPart{word: word, echo: true, option: index == 0, argument: true})
 			input.Literal = input.Literal && simpleLiteralWord(word)
 		}
 		input.parts = append(input.parts, readInputPart{text: "\n"})
@@ -532,11 +607,12 @@ func readStageInput(stage *syntax.Stmt) ReadInput {
 		if !static || format != "%s\\n" && format != "%s" || len(call.Args) < 3 {
 			return ReadInput{}
 		}
+		suffix := ""
+		if format == "%s\\n" {
+			suffix = "\n"
+		}
 		for _, word := range call.Args[2:] {
-			input.parts = append(input.parts, readInputPart{word: word})
-			if format == "%s\\n" {
-				input.parts = append(input.parts, readInputPart{text: "\n"})
-			}
+			input.parts = append(input.parts, readInputPart{word: word, argument: true, suffix: suffix})
 			input.Literal = input.Literal && simpleLiteralWord(word)
 		}
 	default:

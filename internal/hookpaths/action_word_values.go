@@ -2334,7 +2334,9 @@ func actionUpdateValuesAs(stmt *syntax.Stmt, values actionValues, cwd, home stri
 			}
 		}
 		values[name] = result.String()
-	case "read", "mapfile", "readarray":
+	case "read":
+		actionUpdateReadValues(stmt, call, values, cwd, home)
+	case "mapfile", "readarray":
 		index := 1
 		for index < len(call.Args) {
 			word, ok := StaticWord(call.Args[index], home)
@@ -2375,16 +2377,69 @@ func actionUpdateValuesAs(stmt *syntax.Stmt, values actionValues, cwd, home stri
 			return
 		}
 		input = strings.TrimRight(input, "\r\n")
-		if program == "read" {
-			fields := strings.Fields(input)
-			if len(fields) == 0 {
-				delete(values, name)
-			} else {
-				values[name] = fields[0]
-			}
-		} else {
-			values[name+"[0]"] = strings.Split(input, "\n")[0]
+		values[name+"[0]"] = strings.Split(input, "\n")[0]
+	}
+}
+
+// actionUpdateReadValues gives the names of a read the values of the first
+// record of its input, through the read model (actionfacts.ParseReadCall,
+// actionfacts.ReadInputOf): a here-string, a here-document, a process
+// substitution of a static stage, or a file the call reads from
+// (readIndirectSource). A read the model does not give, or an input it
+// cannot read, leaves the names without a value.
+func actionUpdateReadValues(stmt *syntax.Stmt, call *syntax.CallExpr, values actionValues, cwd, home string) {
+	read, ok := actionfacts.ParseReadCall(call)
+	if !ok {
+		return
+	}
+	forget := func() {
+		for _, name := range read.Names {
+			delete(values, name)
 		}
+	}
+	if read.Unknown != "" || read.Elsewhere {
+		forget()
+		return
+	}
+	var input string
+	found := false
+	for index := len(stmt.Redirs) - 1; index >= 0 && !found; index-- {
+		redir := stmt.Redirs[index]
+		if redir.Word == nil || redir.N != nil && redir.N.Value != read.FD || redir.N == nil && read.FD != "0" {
+			continue
+		}
+		if redir.Op == syntax.RdrIn {
+			if path, ok := actionWordValue(redir.Word, values, cwd, home); ok {
+				input, found = readIndirectSource(path, cwd)
+			}
+			break
+		}
+	}
+	if !found {
+		text, known := actionfacts.ReadInputOf(stmt.Redirs, nil, nil, read.FD).Text(func(word *syntax.Word, _ bool) (string, bool) {
+			return actionWordValue(word, values, cwd, home)
+		})
+		input, found = text, known
+	}
+	if !found {
+		forget()
+		return
+	}
+	ifs := actionfacts.ReadUnsetIFS
+	if read.OwnIFS {
+		ifs = read.IFS
+	}
+	readings, _ := read.Readings(input, ifs, 1)
+	if len(readings) == 0 {
+		forget()
+		return
+	}
+	for index, name := range read.Names {
+		if len(readings[0][index]) > MaxWriteTargetPathBytes {
+			delete(values, name)
+			continue
+		}
+		values[name] = readings[0][index]
 	}
 }
 

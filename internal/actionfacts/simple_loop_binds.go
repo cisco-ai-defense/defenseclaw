@@ -336,7 +336,7 @@ func simpleStatementRead(call *syntax.CallExpr, redirs []*syntax.Redirect, stage
 		return nil
 	}
 	input := ReadInputOf(redirs, nil, stage, read.FD)
-	if !input.Known {
+	if !input.Known || input.Stage != nil && order().shadows(input.Program, input.Stage) {
 		return nil
 	}
 	// A redirect that can fail (read u <<< x > missing/out) stops the read
@@ -1042,11 +1042,16 @@ func simpleForkLoopBind(entry []simpleShellState, bind simpleLoopBind, plain *si
 			tier := 2
 			for _, value := range values {
 				switch {
-				case value == login || !literal:
+				case value == login:
 					tier = 0
-				case strings.ContainsAny(value, "/.") && tier > 1:
+				case (!literal || strings.ContainsAny(value, "/.")) && tier > 1:
 					tier = 1
 				}
+			}
+			if len(values) == 1 && !literal && !bind.read {
+				// A word of a for list that the walk expanded can name state
+				// as the login can.
+				tier = 0
 			}
 			if tier == 2 && bind.token != "" && len(values) == 1 && simplePlainName(values[0]) {
 				shared = append(shared, values[0])
@@ -1057,6 +1062,11 @@ func simpleForkLoopBind(entry []simpleShellState, bind simpleLoopBind, plain *si
 		if bind.read {
 			if text, known := bind.input.Text(simpleReadInputValue(prior.vars)); known {
 				for _, ifs := range bind.readIFS(prior.vars) {
+					if ReadIFSMixed(ifs) && bind.certain && len(forked) == first {
+						// bash and zsh split such an IFS otherwise: the state
+						// without the readings stays.
+						forked = append(forked, prior)
+					}
 					readings, _ := bind.call.Readings(text, ifs, maxForkedStates)
 					for _, values := range readings {
 						consider(values, bind.input.Literal)
@@ -1370,7 +1380,7 @@ func simpleReadLoopBind(loop *syntax.WhileClause, pipe *syntax.Stmt, redirs []*s
 		return simpleLoopBind{}, false
 	}
 	input := ReadInputOf(cond.Redirs, redirs, pipe, read.FD)
-	if !input.Known {
+	if !input.Known || input.Stage != nil && order.shadows(input.Program, input.Stage) {
 		return simpleLoopBind{}, false
 	}
 	// A read with an IFS of its own reads with that one. In the straight-line

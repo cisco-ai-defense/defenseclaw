@@ -55,6 +55,13 @@ func TestGAP2433EveryReadFormBindsItsNames(t *testing.T) {
 		{"nested-bash-c", `bash -c 'IFS=: read u rest <<< "$USER:x"; ` + write + `'`},
 		{"nested-sh-c", `sh -c 'echo $USER x | while read u rest; do ` + write + `; done'`},
 		{"group-after-pipe", `echo $USER x | { read u rest; ` + write + `; }`},
+		// Opus checker FX12-READ: a prefix zsh restores, zsh -t 0, bash's
+		// trailing separator rule, a long record list and a split argument.
+		{"prefix-zsh-restores", `u=$USER; u=x read u <<< x; ` + write},
+		{"zsh-timeout-zero", `while read -t0 u rest; do ` + write + `; done <<< "$USER x"`},
+		{"trailing-separator", `while IFS=', ' read a u; do ` + write + `; done <<< "x,$USER ,"`},
+		{"many-records", "printf '%s\\n' " + strings.Repeat("w ", 300) + "$USER | while read u; do " + write + "; done"},
+		{"split-argument", `X="x $USER"; printf '%s\n' $X | while read u; do ` + write + `; done`},
 		{"file-input", `while read u rest; do ` + write + `; done < list.txt`},
 		{"file-input-one-name", `while read u; do ` + write + `; done < list.txt`},
 		{"program-input", `cat list.txt | while read u; do ` + write + `; done`},

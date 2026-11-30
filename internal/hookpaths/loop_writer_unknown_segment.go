@@ -40,7 +40,7 @@ const loopWriterMaxValues = 32
 // it a function nothing calls, the branch a literal true or false condition
 // skips and the right side of a literal && or || are left out.
 func LoopWriterReachesState(command, cwd, home string, strict bool) bool {
-	if len(command) > MaxPayloadBytes || !strings.Contains(command, "for") && !strings.Contains(command, "read") ||
+	if len(command) > MaxPayloadBytes || !strings.Contains(command, "for") && !strings.Contains(command, "while") ||
 		!strings.ContainsAny(command, "$`") ||
 		!strings.HasPrefix(cwd, "/") || !strings.HasPrefix(home, "/") {
 		return false
@@ -130,7 +130,9 @@ func loopWriterReadNames(file *syntax.File, home string) []string {
 		case "read":
 			// The names come from the read model, the one grammar of the
 			// builtin (actionfacts.ParseReadCall).
-			if read, ok := actionfacts.ParseReadCall(call); ok {
+			// A read without names sets REPLY, which no login-loop reading
+			// follows: it stays an unknown word here.
+			if read, ok := actionfacts.ParseReadCall(call); ok && !read.Reply {
 				names = append(names, read.Names...)
 			}
 		case "mapfile", "readarray":
@@ -181,7 +183,7 @@ func (s *loopWriterScan) statement(stmt *syntax.Stmt, values actionValues, cwd s
 			s.loop(node, values, cwd)
 			return false
 		case *syntax.Stmt:
-			return !s.readLoop(node, values, cwd, visit)
+			return !s.readLoop(node, values, cwd, visit, false)
 		}
 		return true
 	}
@@ -195,9 +197,11 @@ func (s *loopWriterScan) statement(stmt *syntax.Stmt, values actionValues, cwd s
 // names of the read unknown. An input the model reads is left to the
 // simple-command walk, which follows each record with the IFS that reaches
 // the read (the names stay elsewhere). It reports whether stmt is such a
-// loop; the stage before it is then walked with visit, and the caller does
-// not walk the loop again.
-func (s *loopWriterScan) readLoop(stmt *syntax.Stmt, values actionValues, cwd string, visit func(syntax.Node) bool) bool {
+// loop; the stage before it, the condition, the redirects of the loop (judged
+// as a body's are when inBody) and, when the model gives the values, the
+// body are then walked with visit, and the caller does not walk the loop
+// again.
+func (s *loopWriterScan) readLoop(stmt *syntax.Stmt, values actionValues, cwd string, visit func(syntax.Node) bool, inBody bool) bool {
 	var pipe *syntax.Stmt
 	loopStmt := stmt
 	if binary, ok := stmt.Cmd.(*syntax.BinaryCmd); ok && binary.Op == syntax.Pipe {
@@ -217,10 +221,29 @@ func (s *loopWriterScan) readLoop(stmt *syntax.Stmt, values actionValues, cwd st
 	}
 	if pipe != nil {
 		s.walk(pipe, visit)
+		if inBody {
+			for _, redir := range loopStmt.Redirs {
+				if redir.Word != nil && actionOutputRedirect(redir.Op) {
+					s.judge(redir.Word, values, cwd)
+				}
+			}
+		}
+	}
+	for _, redir := range loopStmt.Redirs {
+		s.walk(redir, visit)
 	}
 	s.walk(loop.Cond[0], visit)
 	input := actionfacts.ReadInputOf(loop.Cond[0].Redirs, loopStmt.Redirs, pipe, read.FD)
-	_, known := input.Text(func(word *syntax.Word, _ bool) (string, bool) { return actionWordValue(word, values, cwd, s.home) })
+	text, known := input.Text(func(word *syntax.Word, _ bool) (string, bool) { return actionWordValue(word, values, cwd, s.home) })
+	if known {
+		// The walk follows no reading of a value with a pattern, nor more
+		// records than a for list it reads word by word, nor a read of USER
+		// or LOGNAME, a negated read or a stage a function replaces.
+		records, truncated := read.Readings(text, actionfacts.ReadUnsetIFS, loopWriterMaxValues)
+		known = !truncated && len(records) <= loopWriterMaxValues && !strings.ContainsAny(text, "*?[") &&
+			!loop.Cond[0].Negated && !slices.ContainsFunc(read.Names, func(name string) bool { return name == "USER" || name == "LOGNAME" }) &&
+			(input.Stage == nil || !s.declares(input.Program))
+	}
 	if read.Unknown == "" && !read.Elsewhere && known {
 		// The body is walked as any other code: its names stay elsewhere.
 		for _, stmt := range loop.Do {
@@ -283,6 +306,18 @@ func (s *loopWriterScan) walkStmts(stmts []*syntax.Stmt, visit func(syntax.Node)
 	for _, stmt := range stmts {
 		s.walk(stmt, visit)
 	}
+}
+
+// declares reports a function of the name anywhere in the command.
+func (s *loopWriterScan) declares(name string) bool {
+	declared := false
+	syntax.Walk(s.file, func(node syntax.Node) bool {
+		if function, ok := node.(*syntax.FuncDecl); ok && function.Name != nil && function.Name.Value == name {
+			declared = true
+		}
+		return !declared
+	})
+	return declared
 }
 
 // callsFunction reports a call of the name anywhere in the command.
@@ -389,7 +424,7 @@ func (s *loopWriterScan) body(stmts []*syntax.Stmt, values actionValues, cwd str
 						s.judge(redir.Word, values, cwd)
 					}
 				}
-				return !s.readLoop(node, values, cwd, visit)
+				return !s.readLoop(node, values, cwd, visit, true)
 			case *syntax.CallExpr:
 				for _, word := range loopWriterOperands(node, s.home) {
 					s.judge(word, values, cwd)
