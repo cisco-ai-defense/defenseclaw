@@ -1987,6 +1987,9 @@ guardrail_off() {
     ' "${config}"
 }
 
+# The PATH step comes before any "Next: defenseclaw ..." line: that command is
+# not found in this shell until the step is done (GAP-2344).
+ensure_path_hint
 if [[ -z "${PREV_VERSION}" ]]; then
     first_install_extras
 elif [[ "${RUN_QUICKSTART}" == true && ! -f "${DEFENSECLAW_HOME}/config.yaml" && -z "${DEFENSECLAW_CONFIG:-}" ]]; then
@@ -1999,7 +2002,6 @@ elif [[ "${RUN_QUICKSTART}" == true ]]; then
     warn "Skipped --quickstart: DefenseClaw is already configured. To run it now: ${QUICKSTART_HINT}"
 fi
 rm -rf "${STAGING}"
-ensure_path_hint
 outage_open_notice() {
     # An upgrade from 1.0.2 or 1.0.3 of a config that saves no hook fail
     # mode: gateway outages now run with a warning in the default and

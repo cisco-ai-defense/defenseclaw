@@ -1249,14 +1249,48 @@ def _registry_same_origin(registry_url: str, manifest_url: str) -> bool:
     return a_port == b_port
 
 
+def _call_scan_helper(call):  # type: ignore[no-untyped-def]
+    """Run a skill scan helper; return ``(result, cause)``.
+
+    The helpers print why they stop ("error: ...") to stderr and then exit
+    with no message, so a failed sync entry said only that the scan failed.
+    The text is captured and handed back as *cause*; what a helper printed is
+    printed again unless it failed (GAP-2369).
+    """
+    import contextlib
+    import io
+
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(buf):
+            result = call()
+    except SystemExit as exc:
+        lines = [ln.strip() for ln in buf.getvalue().splitlines() if ln.strip()]
+        cause = next((ln for ln in reversed(lines) if ln.lower().startswith("error")), lines[-1] if lines else "")
+        if cause.lower().startswith("error:"):
+            cause = cause[len("error:"):].strip()
+        if not cause and isinstance(exc.code, str):
+            cause = exc.code
+        raise _ScanHelperExit(cause) from exc
+    finally:
+        text = buf.getvalue()
+    if text:
+        click.echo(text, err=True, nl=not text.endswith("\n"))
+    return result
+
+
+class _ScanHelperExit(Exception):
+    """A scan helper stopped the process; the message is why it said it did."""
+
+
 def _scan_skill_via_clawhub(cmd_skill_module, app: AppContext, uri: str):  # type: ignore[no-untyped-def]
     # Reuse the existing helper so policy/option behaviour stays in
     # lockstep. The helper exits the process on hard errors; we wrap
     # that in a try so a single failure doesn't kill `registry sync`.
     try:
-        return cmd_skill_module._scan_from_clawhub(app, uri, as_json=True)  # type: ignore[attr-defined]
-    except SystemExit as exc:
-        raise RuntimeError(f"skill scan failed for {uri}") from exc
+        return _call_scan_helper(lambda: cmd_skill_module._scan_from_clawhub(app, uri, as_json=True))  # type: ignore[attr-defined]
+    except _ScanHelperExit as exc:
+        raise RuntimeError(f"skill scan failed for {uri}" + (f": {exc}" if str(exc) else "")) from exc
     except Exception as exc:  # noqa: BLE001 - keep the loop alive
         raise RuntimeError(f"skill scan failed for {uri}: {exc}") from exc
 
@@ -1276,17 +1310,19 @@ def _scan_skill_via_http(  # type: ignore[no-untyped-def]
             "sha256 is required for registry-managed http(s) skill source_url"
         )
     try:
-        return cmd_skill_module._scan_from_http(  # type: ignore[attr-defined]
-            app,
-            url,
-            as_json=True,
-            expected_sha256=expected_sha256,
-            require_sha256=require_sha256,
-            allow_private=allow_private,
-            auth_env=auth_env,
+        return _call_scan_helper(
+            lambda: cmd_skill_module._scan_from_http(  # type: ignore[attr-defined]
+                app,
+                url,
+                as_json=True,
+                expected_sha256=expected_sha256,
+                require_sha256=require_sha256,
+                allow_private=allow_private,
+                auth_env=auth_env,
+            )
         )
-    except SystemExit as exc:
-        raise RuntimeError(f"skill scan failed for {url}") from exc
+    except _ScanHelperExit as exc:
+        raise RuntimeError(f"skill scan failed for {url}" + (f": {exc}" if str(exc) else "")) from exc
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError(f"skill scan failed for {url}: {exc}") from exc
 
