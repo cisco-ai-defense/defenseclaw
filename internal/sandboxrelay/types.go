@@ -31,7 +31,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // WireVersion is the "v" of every JSON body this package defines.

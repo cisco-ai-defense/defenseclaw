@@ -99,5 +99,5 @@ async def test_sandbox_stop_shows_why_a_full_disk_microvm_keeps_running(monkeypa
 
 
 def test_sandbox_stop_kept_exit_matches_the_command_line() -> None:
-    # sandboxcli.ExitStopKept (internal/openshell/sandboxcli/lifecycle.go).
+    # sandboxcli.ExitStopKept (internal/sandbox/sandboxcli/lifecycle.go).
     assert sandbox_panel.SANDBOX_STOP_KEPT_EXIT == 5

@@ -56,8 +56,8 @@ import (
 	"strings"
 	"time"
 
-	osw "github.com/defenseclaw/defenseclaw/internal/openshell/workspace"
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
+	osw "github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/relay"
 )
 

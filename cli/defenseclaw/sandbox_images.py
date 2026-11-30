@@ -47,7 +47,7 @@ from defenseclaw.connector_contracts import (
     resolve_connector_contract,
 )
 
-# Mirrors internal/openshell/image: the store lives at
+# Mirrors internal/sandbox/openshell/image: the store lives at
 # <data_dir>/sandboxes/images.json and is bounded.
 IMAGE_STORE_RELATIVE = Path("sandboxes") / "images.json"
 MAX_IMAGE_STORE_BYTES = 4 << 20
@@ -62,7 +62,7 @@ SANDBOX_ONLY_CONTRACT_CONNECTORS = frozenset({"kiro"})
 # Sandbox hooks always fail closed (connector.SandboxFailMode).
 SANDBOX_FAIL_MODE = "closed"
 
-# Mirrors openshell.DefaultBaseImage (internal/openshell/version.go): the base
+# Mirrors openshell.DefaultBaseImage (internal/sandbox/openshell/version.go): the base
 # image.NewContext builds on when openshell.image.base is empty (GAP-0450).
 # cli/tests/test_sandbox_images.py ties the two together.
 DEFAULT_BASE_IMAGE = (

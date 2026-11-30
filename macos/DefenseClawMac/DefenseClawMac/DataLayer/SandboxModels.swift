@@ -9,7 +9,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // OpenShell sandboxes as the daemon's /api/v1/sandbox API describes them
-// (internal/openshell/sandboxapi). Pure models and decoding only, so the
+// (internal/sandbox/sandboxapi). Pure models and decoding only, so the
 // menu bar, Overview and the Sandboxes panel render from one snapshot and the
 // logic is testable without SwiftUI. Mirrors the TUI's sandbox_state.py.
 
@@ -21,7 +21,7 @@ let sandboxAdminMessage = "blocked by your organization's DefenseClaw policy"
 let sandboxHooksUnreachableWarning = "DefenseClaw hooks are not reaching the daemon; every tool call is being blocked"
 
 /// The OpenShell compute driver a gateway runs, as far as the app needs it:
-/// a port of the table in internal/openshell/driver.go (the TUI's
+/// a port of the table in internal/sandbox/openshell/driver.go (the TUI's
 /// COMPUTE_DRIVERS). A driver without host mounts runs every sandbox on a
 /// copy, and pull brings the work back.
 struct SandboxDriver: Sendable, Hashable {
@@ -669,7 +669,7 @@ struct SandboxSnapshot: Sendable {
     }
 }
 
-/// sandboxapi.reasonTexts (internal/openshell/sandboxapi/reasons.go), word
+/// sandboxapi.reasonTexts (internal/sandbox/sandboxapi/reasons.go), word
 /// for word, so the panel reads like `sandbox activity` and the alerts
 /// (the TUI's REASON_LABELS).
 enum SandboxReasonLabels {

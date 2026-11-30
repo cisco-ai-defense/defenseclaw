@@ -28,7 +28,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/packs"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
 

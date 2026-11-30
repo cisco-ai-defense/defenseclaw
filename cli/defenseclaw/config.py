@@ -2226,7 +2226,7 @@ class SandboxAdminConfig:
     and Agent Substrate actors take the same floor.
 
     Every field is optional; ``None`` / empty imposes no constraint. The Go
-    resolver (internal/openshell/packs) enforces them at every decision point;
+    resolver (internal/sandbox/packs) enforces them at every decision point;
     ``required_pack``'s posture is a floor user keys and run flags cannot
     loosen, and ``required_pack_digest`` pins its content.
     """

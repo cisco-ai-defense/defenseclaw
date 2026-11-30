@@ -24,7 +24,7 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	launchdstandalone "github.com/defenseclaw/defenseclaw/packaging/launchd-standalone"
 	systemdunits "github.com/defenseclaw/defenseclaw/packaging/systemd"
 )

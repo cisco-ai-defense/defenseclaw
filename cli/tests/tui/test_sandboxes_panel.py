@@ -744,7 +744,7 @@ def test_blocked_lines_read_like_the_cli_feed() -> None:
     # names a metadata address and says to use HTTPS for SSH. The words are
     # sandboxapi's (reasons.go, egress/guard.go), so the tables stay one.
     repo = Path(__file__).resolve().parents[3]
-    reasons, guard = repo / "internal/openshell/sandboxapi/reasons.go", repo / "internal/openshell/egress/guard.go"
+    reasons, guard = repo / "internal/sandbox/sandboxapi/reasons.go", repo / "internal/sandbox/egress/guard.go"
     if not reasons.is_file() or not guard.is_file():
         pytest.skip("Go sources not in this checkout")
     go = reasons.read_text(encoding="utf-8")

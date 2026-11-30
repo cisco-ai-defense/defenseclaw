@@ -15,7 +15,7 @@ import (
 // GAP-0629/GAP-0687: a second hand-made proc_pidpath call read the syscall
 // result as the path length, which the kernel never returns, so the macOS
 // foreground gateway proof never resolved. internal/procimage owns the one
-// call (a leaf package: internal/enterpriseunix imports internal/openshell, so
+// call (a leaf package: internal/enterpriseunix imports internal/sandbox/openshell, so
 // openshell cannot import enterpriseunix); every other package uses
 // procimage.Path, or enterpriseunix.ProcessImagePath, which wraps it.
 func TestGAP0687ProcPIDPathInfoHasOneResolver(t *testing.T) {

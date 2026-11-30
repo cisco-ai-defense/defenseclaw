@@ -133,7 +133,7 @@ var OpenShellLockableKeys = []string{
 //
 // The sandbox posture is layered: the selected policy pack supplies every
 // default, the keys below override it, `sandbox run` flags override those, and
-// Admin clamps the result (see internal/openshell/packs). Pack-governed keys
+// Admin clamps the result (see internal/sandbox/packs). Pack-governed keys
 // therefore stay unset (empty, zero, or nil) unless the operator sets them.
 //
 // The legacy openshell-sandbox (0.0.x) sub-keys policy_dir, mode, version,
@@ -746,7 +746,7 @@ func ParseOpenShellMemory(value string) (int64, error) {
 // OpenShellEgressPattern is a parsed egress host pattern: an exact host name,
 // "*.<host>" (every subdomain at any depth, not the apex), an IP address or a
 // CIDR prefix. It is the grammar of the DefenseClaw egress proxy's block and
-// allow lists (internal/openshell/egress), so every list the configuration or
+// allow lists (internal/sandbox/egress), so every list the configuration or
 // a sandbox policy pack hands the proxy parses there too.
 type OpenShellEgressPattern struct {
 	// Host is the DNS name of an exact or wildcard pattern: lower case,

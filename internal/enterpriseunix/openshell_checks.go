@@ -24,9 +24,9 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisestatus"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/posixacl"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // The install-mode verify rows. They answer one question for the

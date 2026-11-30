@@ -135,19 +135,19 @@ Each item: rule, why (the failure it prevents), then the check and the evidence 
 - [ ] **M-REQ-1** A new external requirement (Docker, VM, local model, GPU, extra, system package, OS version, egress) is optional and off by default unless the core guardrail path cannot run without it. Why: it must not break hosts that never asked for it.
   Check: review the diff of `pyproject.toml`, `packaging/` and install scripts. Evidence: `cli/defenseclaw/commands/cmd_doctor.py` (`@sym:_check_sandbox`).
 - [ ] **M-REQ-2** Never install or download silently: show a plan, ask or require a flag, pin by version and sha256, refuse on mismatch. Doctor only prints fixes. Why: unreviewed downloads are a supply-chain hole.
-  Check: `go test ./internal/openshell -run 'Installer|Digest'`. Evidence: `internal/openshell/version.go`, `internal/openshell/install.go`.
+  Check: `go test ./internal/sandbox/openshell -run 'Installer|Digest'`. Evidence: `internal/sandbox/openshell/version.go`, `internal/sandbox/openshell/install.go`.
 - [ ] **M-REQ-3** On managed hosts check and report a requirement, never install it; publish the result as a root-owned record and refuse the dependent feature with a stable code and a fix line. Why: a user-writable record would mark a host ready.
-  Check: `go test ./internal/openshell -run Prerequisites`. Evidence: `internal/openshell/prerequisites.go`.
+  Check: `go test ./internal/sandbox/openshell -run Prerequisites`. Evidence: `internal/sandbox/openshell/prerequisites.go`.
 - [ ] **M-REQ-4** Add a detection check with a stable ID that ends in pass, warn, fail or skip with a copy-paste fix (sudo marked), never a traceback. Surface it in `defenseclaw doctor` (and `status` when operators act on it). Why: operators learn what is missing before it fails.
-  Check: `defenseclaw doctor --json` on a host without the requirement. Evidence: `internal/openshell/doctor.go`, `cli/defenseclaw/commands/cmd_doctor.py`.
+  Check: `defenseclaw doctor --json` on a host without the requirement. Evidence: `internal/sandbox/openshell/doctor.go`, `cli/defenseclaw/commands/cmd_doctor.py`.
 - [ ] **M-REQ-5** Document the requirement in `docs-site` in a "You need" table (versions, disk, rights, first-start caveats) and in the install prerequisites. Why: it is the operator's only pre-flight list.
   Check: `grep -rn '<name>' docs-site/content/docs`. Evidence: `docs-site/content/docs/get-started/install.mdx`, `docs-site/content/docs/sandboxes/linux.mdx`.
 - [ ] **M-REQ-6** Test the missing case: binary, daemon, KVM, key or platform absent, asserting severity, reason code and fix text. Why: only the happy path gets tested otherwise.
-  Check: `pytest cli/tests/test_cmd_doctor_sandbox.py` and `go test ./internal/openshell/...`. Evidence: `internal/openshell/doctor_test.go`.
+  Check: `pytest cli/tests/test_cmd_doctor_sandbox.py` and `go test ./internal/sandbox/openshell/...`. Evidence: `internal/sandbox/openshell/doctor_test.go`.
 - [ ] **M-REQ-7** Refuse unsupported platforms by name in code even when config says enabled; never silently downgrade a required backend. Why: a config copied from another OS must not read as active.
-  Check: `go test ./internal/openshell -run SelectDriver`. Evidence: `internal/openshell/driver_select.go`.
+  Check: `go test ./internal/sandbox/openshell -run SelectDriver`. Evidence: `internal/sandbox/openshell/driver_select.go`.
 - [ ] **M-REQ-8** Bump a pinned external artifact (version, URL, digest) together, with tests. Why: a partial bump makes setup refuse its own installer.
-  Check: `go test ./internal/openshell -run Version`. Evidence: `internal/openshell/version.go`.
+  Check: `go test ./internal/sandbox/openshell -run Version`. Evidence: `internal/sandbox/openshell/version.go`.
 - [ ] **M-REQ-9** A new outbound destination is off until enabled, named in the docs, covered by an offline test, and, when the URL is user-configured or partially trusted (webhooks, scanners, registries, proxy passthrough), dialled through `internal/netguard` (dial-time IP validation, no redirects, no inline credentials). Why: a configurable URL becomes SSRF into loopback, link-local or cloud metadata, and air-gapped hosts must keep working.
   Check: `go test ./internal/netguard/...`; grep the diff for `http.Client{` without a netguard dialer. Evidence: `internal/netguard/netguard.go` (`@sym:IsHardDeniedIP`, `@sym:RejectInlineCredentials`), `internal/netguard/egress_route.go`.
 - [ ] **M-REQ-10** Give every external requirement one tier and use the same word in code, doctor and docs. Required: the core guardrail path cannot run without it; install fails fast and names it. Recommended: a feature degrades without it (the LLM judge, a local vLLM server); doctor warns and never fails. Optional: an opt-in feature (Docker or a MicroVM for sandboxes); doctor skips while the feature is off and fails only when it is enabled and missing. Why: operators and agents cannot otherwise tell a hard dependency from a suggestion.
@@ -162,17 +162,17 @@ Each item: rule, why (the failure it prevents), then the check and the evidence 
 - [ ] **M-SBX-1** Sandboxes stay off until `openshell.enabled` is set; the doctor section skips when off. Why: no cost or requirement for users who never asked.
   Check: `pytest cli/tests/test_cmd_doctor_sandbox.py`. Evidence: `cli/defenseclaw/commands/cmd_doctor.py`.
 - [ ] **M-SBX-2** Driver choice (docker, vm, auto, fallback) is an explicit setting with a typed refusal; a required MicroVM never falls back to Docker; macOS never uses Docker. Why: a silent downgrade weakens required isolation.
-  Check: `go test ./internal/openshell -run SelectDriver`. Evidence: `internal/openshell/driver_select.go`.
+  Check: `go test ./internal/sandbox/openshell -run SelectDriver`. Evidence: `internal/sandbox/openshell/driver_select.go`.
 - [ ] **M-SBX-3** Keep the Python `sandbox` commands in lockstep with the Go command tree and its golden file. Why: the two CLIs drift.
-  Check: `go test ./internal/cli ./internal/openshell/sandboxcli`. Evidence: `internal/cli/testdata/sandbox_commands.json`, `docs-site/content/docs/reference/sandbox-cli.mdx`.
+  Check: `go test ./internal/cli ./internal/sandbox/sandboxcli`. Evidence: `internal/cli/testdata/sandbox_commands.json`, `docs-site/content/docs/reference/sandbox-cli.mdx`.
 - [ ] **M-SBX-4** Built-in and custom sandbox packs load through the strict pack loader; keep `@sym:BuiltinPackNames` ordered loosest to strictest; a change to a built-in pack or egress feed updates the embedded copy and its test. Why: a leniently loaded pack or a stale feed changes sandbox posture silently.
-  Check: `go test ./policies/sandbox/... ./internal/openshell/packs/...`. Evidence: `policies/sandbox/packs.go`, `policies/sandbox/egress/embed_test.go`, `docs-site/content/docs/sandboxes/policy-packs.mdx`.
+  Check: `go test ./policies/sandbox/... ./internal/sandbox/packs/...`. Evidence: `policies/sandbox/packs.go`, `policies/sandbox/egress/embed_test.go`, `docs-site/content/docs/sandboxes/policy-packs.mdx`.
 - [ ] **M-SBX-5** Sandbox traffic leaves only through the DefenseClaw egress proxy and the rendered OpenShell policy; credentialed endpoints (hook ingress, LLM) are reachable only through their scoped rules. Why: a direct route bypasses egress policy and telemetry.
-  Check: `go test ./internal/openshell/egress/... ./internal/openshell/policy/...`. Evidence: `internal/openshell/egress`, `internal/openshell/policy`, `docs-site/content/docs/sandboxes/network.mdx`.
+  Check: `go test ./internal/sandbox/egress/... ./internal/sandbox/openshell/policy/...`. Evidence: `internal/sandbox/egress`, `internal/sandbox/openshell/policy`, `docs-site/content/docs/sandboxes/network.mdx`.
 - [ ] **M-SBX-6** Each sandbox authenticates with its own binding (random bearer stored only as a hash, scoped to one connector's hook routes); managed registrations and saved decisions stay scoped to the caller's uid; relayed calls use the sandboxrelay contract. Why: a shared or unscoped credential lets one sandbox or user act as another.
   Check: `go test ./internal/sandboxauth/... ./internal/sandboxreg/... ./internal/sandboxrelay/...`. Evidence: `internal/sandboxauth`, `internal/sandboxreg`, `internal/sandboxrelay`.
 - [ ] **M-SBX-7** Any feature that lets sandboxed code write into the mounted project keeps the nested-repository guard. Why: a planted `.git` config runs code on the host.
-  Check: `go test ./internal/openshell/nestguard/...`. Evidence: `internal/openshell/nestguard`.
+  Check: `go test ./internal/sandbox/nestguard/...`. Evidence: `internal/sandbox/nestguard`.
 
 ## SCN: scanners, judges and local models
 

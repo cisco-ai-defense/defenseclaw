@@ -29,7 +29,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/egress"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
 

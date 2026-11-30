@@ -18,7 +18,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/packs"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 )
 
 // GAP-0229: on a managed computer a required sandbox pack that does not

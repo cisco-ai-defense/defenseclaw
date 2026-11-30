@@ -8622,7 +8622,7 @@ _OPENSHELL_LOCKED_CONFIG_KEYS: dict[str, tuple[str, ...]] = {
 def openshell_admin_locks(cfg: object | Mapping[str, Any] | None) -> dict[str, str]:
     """The ``openshell.*`` keys an administrator constrains, with the reason.
 
-    Mirrors the openshell.admin switches the Go resolver (internal/openshell/
+    Mirrors the openshell.admin switches the Go resolver (internal/sandbox/
     packs) enforces; the config editor shows these keys read-only. In
     managed_enterprise the whole file is administrator-owned, which
     :func:`_openshell_section` handles separately.

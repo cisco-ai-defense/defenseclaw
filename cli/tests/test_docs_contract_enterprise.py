@@ -656,9 +656,9 @@ def test_windows_codex_held_file_rows_say_standalone_and_when_it_changes(name: s
 
 
 def test_sandbox_docs_name_the_openshell_release_setup_installs() -> None:
-    version_go = (ROOT / "internal/openshell/version.go").read_text(encoding="utf-8")
+    version_go = (ROOT / "internal/sandbox/openshell/version.go").read_text(encoding="utf-8")
     match = re.search(r'InstallerVersion = "(\d+\.\d+\.\d+)"', version_go)
-    assert match, "internal/openshell/version.go no longer defines InstallerVersion"
+    assert match, "internal/sandbox/openshell/version.go no longer defines InstallerVersion"
     pinned = match.group(1)
     assert f"Setup installs OpenShell {pinned}" in _flat("sandboxes/index.mdx")
     for page in (

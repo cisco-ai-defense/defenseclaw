@@ -35,7 +35,7 @@ import (
 //
 // The agent in an OpenShell sandbox installs and configures what it likes in
 // the sandbox's own home: MCP servers, skills, plugins, CLIs and packages the
-// host's scan never sees. The sandbox manager (internal/openshell/manager)
+// host's scan never sees. The sandbox manager (internal/sandbox/openshell/manager)
 // runs a read-only collector in every ready sandbox, checks what it sent and
 // writes it, file by file, into a private tree on the host
 // (<data_dir>/sandboxes/<name>/discovery/root: the sandbox's path P at

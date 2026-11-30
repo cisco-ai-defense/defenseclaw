@@ -34,8 +34,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/inventory"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/packs"
 	"github.com/defenseclaw/defenseclaw/internal/policy"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	policyassets "github.com/defenseclaw/defenseclaw/policies"
 	kernelcontrols "github.com/defenseclaw/defenseclaw/policies/kernel"
 )

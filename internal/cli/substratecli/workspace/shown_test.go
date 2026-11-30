@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	osw "github.com/defenseclaw/defenseclaw/internal/openshell/workspace"
+	osw "github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 )
 
 // GAP-0101: a file the agent names "x\nOther changes:\n  README.md" cannot

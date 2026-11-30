@@ -12,9 +12,9 @@ import (
 	//     posture only when the loader accepts it and its files hash to the
 	//     pin; without the loader every pinned selection was strict;
 	//   - the sandbox profile pack check (config.SandboxProfilePackCheck,
-	//     openshell/packs init): a profile floor the gateway refuses is a
+	//     sandbox/packs init): a profile floor the gateway refuses is a
 	//     config load error here too, which closes the outage.
 	// Both register in their package init, as in the gateway binary.
 	_ "github.com/defenseclaw/defenseclaw/internal/guardrail"
-	_ "github.com/defenseclaw/defenseclaw/internal/openshell/packs"
+	_ "github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 )

@@ -27,12 +27,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // SandboxController is the OpenShell sandbox manager behind the sandbox REST
-// API (/api/v1/sandbox/...). internal/openshell/manager implements it.
+// API (/api/v1/sandbox/...). internal/sandbox/openshell/manager implements it.
 // Errors are *sandboxapi.Error; anything else is reported as internal.
 type SandboxController interface {
 	Status(ctx context.Context) (*sandboxapi.Status, error)

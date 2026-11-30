@@ -138,7 +138,7 @@ which a Mac always runs sandboxes with and a Linux host with KVM can run them
 with (`/dev/kvm` opened read-write by the gateway's user, `e2fsprogs`, the
 `openshell-driver-vm` binary, and a gateway service umask of `0022` or lower:
 a stricter umask makes every MicroVM fail with `read /proc/self/status:
-Permission denied`, OpenShell issue 4014). `internal/openshell/driver.go` holds the
+Permission denied`, OpenShell issue 4014). `internal/sandbox/openshell/driver.go` holds the
 one table of what differs, and code asks its fields (`HostMounts`,
 `RunFilesInImage`, `SandboxLimits`, `GatewayIdentity`, `ImageRepository`),
 not the driver's name or `runtime.GOOS`.
@@ -391,7 +391,7 @@ The harness spec builds the environment passed to `openshell sandbox create
   sandbox keeps the zone it was created with.
 
 One shell fragment (`egressEnvScript` in
-`internal/openshell/harness/shellenv.go`) exports `HTTPS_PROXY`,
+`internal/sandbox/harness/shellenv.go`) exports `HTTPS_PROXY`,
 `HTTP_PROXY`, `NO_PROXY` (and their lowercase forms) and
 `NODE_USE_ENV_PROXY=1` from those two variables, only for a well-formed
 `http://` URL and in place of any proxy settings the caller's environment
@@ -464,7 +464,7 @@ The daemon's own `sandbox exec` probes run without the fragment and need no
 proxy.
 
 A client that ignores `HTTPS_PROXY` and connects directly is denied by
-OpenShell, which then files a draft policy proposal. `internal/openshell/triage`
+OpenShell, which then files a draft policy proposal. `internal/sandbox/openshell/triage`
 judges each proposal against the sandbox's own proxy decider, because
 approving one adds a direct OpenShell rule that bypasses the proxy:
 
@@ -680,7 +680,7 @@ Hook handlers then treat a sandbox request differently from a host request
 - The post-tool hook of a shell or fetch tool call tells the agent what the
   sandbox's egress proxy just refused
   (`internal/gateway/sandbox_egress_refusals.go`,
-  `internal/openshell/manager/egress_refusals.go`, #954). The body of a
+  `internal/sandbox/openshell/manager/egress_refusals.go`, #954). The body of a
   refused CONNECT never reaches the agent, which sees only a connection
   error. The manager keeps each binding's CONNECT refusals from the proxy's
   events, before the telemetry's folding and pacing, keyed by the binding of
@@ -787,7 +787,7 @@ runs.
 
 ## Egress proxy
 
-`internal/openshell/egress` is the general web path out of a sandbox. The
+`internal/sandbox/egress` is the general web path out of a sandbox. The
 policy reaches it through one rule, `defenseclaw_egress`: host
 `host.openshell.internal`, the egress port, `protocol: tcp` with `tls: skip`
 (a raw relay), for every binary (`/**`). OpenShell's HTTP parser rejects a
@@ -1094,7 +1094,7 @@ The rest of the package asks the decider this builds:
 - `Allow(ActionApprove)` checks the guard and the feed with it.
 
 No feed matcher is passed around: the policy uses the proxy's own feed.
-`internal/openshell/manager/egress_semantics_test.go` drives the policy
+`internal/sandbox/openshell/manager/egress_semantics_test.go` drives the policy
 layer, a live proxy, REST unblock and triage with the same inputs and pins
 that they agree.
 
@@ -1102,7 +1102,7 @@ that they agree.
 
 LLM traffic never goes through DefenseClaw. OpenShell adds a
 `_provider_<name>` rule for every provider attached to a sandbox, and only
-those rules substitute credential placeholders. `internal/openshell/profiles`
+those rules substitute credential placeholders. `internal/sandbox/openshell/profiles`
 renders the provider profiles, which the manager imports the first time a
 sandbox needs one (`defenseclaw sandbox setup` imports the ingress profile
 ahead of time):
@@ -1204,8 +1204,8 @@ profile, and OpenShell refuses to delete a profile a provider still uses.
 
 ## Sandbox policy
 
-`internal/openshell/policy` renders the typed OpenShell `SandboxPolicy`. The
-output is deterministic and golden-tested (`internal/openshell/policy/testdata`),
+`internal/sandbox/openshell/policy` renders the typed OpenShell `SandboxPolicy`. The
+output is deterministic and golden-tested (`internal/sandbox/openshell/policy/testdata`),
 because every policy reload closes connections.
 
 - **Landlock** is `hard_requirement`: a kernel without the needed ABI refuses
@@ -1235,7 +1235,7 @@ because every policy reload closes connections.
 
 ## Workspace
 
-`internal/openshell/workspace` gives the harness the project folder and
+`internal/sandbox/workspace` gives the harness the project folder and
 nothing else, and lets the operator take back what the agent did.
 
 ### Mount mode
@@ -1500,7 +1500,7 @@ something on the host runs git inside that subfolder: you, your editor, or a
 git-aware shell prompt.
 
 The daemon therefore runs a nested-repository guard
-(`internal/openshell/nestguard`) for every mounted sandbox while it is ready:
+(`internal/sandbox/nestguard`) for every mounted sandbox while it is ready:
 
 - Before the sandbox runs (at create and at every start), the manager records
   the `.git` entries the folder already holds. Those are never touched. When
@@ -1680,7 +1680,7 @@ cut to fit, with the harness and DefenseClaw ownership carried as labels.
 
 ## Overlay images
 
-`internal/openshell/image` builds one image per harness, uid and ingress port
+`internal/sandbox/openshell/image` builds one image per harness, uid and ingress port
 (and every other input) on top of the digest-pinned NVIDIA community base
 (`ghcr.io/nvidia/openshell-community/sandboxes/base@sha256:aeef1c63…`;
 `openshell.image.base` overrides it and must also be digest-pinned). When
@@ -1847,7 +1847,7 @@ settings planted: every known way to switch the managed hooks off or divert
 them. The hooks must still fire, and none of the planted programs may run.
 `HookFireOptions.RunFiles` mounts a sandbox's per-run files into every probe
 container. `TestLiveClaudeCodeRunConfig` (tag `openshell_integration`, in
-`internal/openshell/image`) and, for Codex, `TestLiveRunConfig` (on branch
+`internal/sandbox/openshell/image`) and, for Codex, `TestLiveRunConfig` (on branch
 `test/openshell-live`) use it to prove the per-run configuration below
 against the real harnesses; see [Testing](#testing).
 
@@ -1924,7 +1924,7 @@ compromised hook shows:
   finding's evidence names the response, the threshold and the tier, and
   `hooks.on_silence` / `hooks.silence_after` in the sandbox's `hooks` view
   feed the banner's `Hooks` line.
-- **Hook tamper** (`hook_tamper`, `internal/openshell/manager/hook_tamper.go`):
+- **Hook tamper** (`hook_tamper`, `internal/sandbox/openshell/manager/hook_tamper.go`):
   a tool that ran without a verdict. Per binding, the manager records each
   pre-tool decision and pairs it with the call's post-tool event. A
   post-tool event whose pre-tool event was denied, or never arrived, raises
@@ -2002,7 +2002,7 @@ imitates one.
 
 Sandbox hooks fail closed, so a session whose hooks cannot reach the ingress
 blocks every tool call while the harness may still exit 0
-(`internal/openshell/manager/reach.go`). The manager flags a session (the
+(`internal/sandbox/openshell/manager/reach.go`). The manager flags a session (the
 time since the sandbox last became ready) once, as a HIGH `hook_silence`
 finding and a `finding` activity entry with reason `hooks_unreachable`, when:
 
@@ -2291,7 +2291,7 @@ plus `{{if .Sandbox}}` branches) differs from the host hooks:
 
 ## Sandboxed connectors
 
-Each connector below has an overlay image recipe (`internal/openshell/harness`)
+Each connector below has an overlay image recipe (`internal/sandbox/harness`)
 and rendered hook artifacts (`SandboxArtifacts` in
 `internal/gateway/connector`). The tamper tier says whether the agent or a
 repository can switch the hooks off:
@@ -2526,7 +2526,7 @@ harness observations name the release that was measured.
   ([#966](https://github.com/cisco-ai-defense/defenseclaw/issues/966)). The
   image therefore compiles a small root-owned preload library
   (`/opt/defenseclaw-harness/copilot/lib/defenseclaw-pidfd.so`, from the
-  source in `internal/openshell/harness/copilot_pidfd.go`) that the launcher
+  source in `internal/sandbox/harness/copilot_pidfd.go`) that the launcher
   sets in `LD_PRELOAD` after its loader scrub. It acts only in the pinned
   native executable, whose resolved path is compiled in, and removes
   `LD_PRELOAD` from that process's environment at load, so hooks, tools and
@@ -2742,7 +2742,7 @@ harness observations name the release that was measured.
 
 ## Policy packs and admin constraints
 
-`internal/openshell/packs` resolves the sandbox posture for one run. A pack
+`internal/sandbox/packs` resolves the sandbox posture for one run. A pack
 bundles it in one file: network mode (`open`, `allowlist` or `deny`, which map
 to the `open`, `balanced` and `strict` profiles), approvals mode (`auto`,
 `triage` or `manual`), egress feeds, block and allow lists, ports and the
@@ -2976,7 +2976,7 @@ rebuilt from a live registration skips the host-run gate.
 
 `ensure` renders `<ConfigDir>/openshell/gateway.toml` from `enterprise.openshell`
 (`openshell.RenderedGateway`; root-owned, no secrets, a loopback bind). In
-`setup` mode `internal/openshell/install_tarball.go` installs NVIDIA's release
+`setup` mode `internal/sandbox/openshell/install_tarball.go` installs NVIDIA's release
 tarballs as the user after checking NVIDIA's SHA-256 file and a digest pinned in
 `openshell/version.go`. macOS finds `e2fsprogs` only in
 `enterprise.openshell.e2fsprogs_dir` (root-owned chain) or the user's own
@@ -3093,12 +3093,12 @@ the daemon, so every host is first-seen again after a restart (a host
 reached before is no exemption). A delete removes them and the counter's
 rows for the binding (`Counter.Forget`).
 
-The watcher side exists. `internal/openshell/stream` follows one sandbox
+The watcher side exists. `internal/sandbox/openshell/stream` follows one sandbox
 through the raw `WatchSandbox` RPC on its own connection (the SDK's watch
 follows status only): status, supervisor log lines, platform events, draft
 notifications and warnings. It persists its cursor through a callback, turns
 `OUT_OF_RANGE` after a gateway restart into a gap event and resubscribes, and
-backs off on transport errors. `internal/openshell/ocsf` parses the OCSF
+backs off on transport errors. `internal/sandbox/openshell/ocsf` parses the OCSF
 shorthand in log lines (classes `NET`, `HTTP`, `SSH`, `PROC`, `FINDING`,
 `LIFECYCLE`, `CONFIG`, `API`, `EVENT`); a fixture corpus captured on a live
 host backs its tests.
@@ -3297,7 +3297,7 @@ nothing of the vm driver, but the names of its caches carry the release
   before any sandbox command runs, except `teardown`. A Docker VM with
   Landlock on a Mac (Colima, OrbStack) may work, untested.
 - The daemon and the gateway run as the same non-root user.
-- `internal/openshell` doctor checks cover the platform, user, Landlock (ABI 3
+- `internal/sandbox/openshell` doctor checks cover the platform, user, Landlock (ABI 3
   or newer), Docker (Engine 28 or newer, BuildKit through the buildx plugin,
   host networking, file sharing, disk), systemd linger (the `Login session`
   row on macOS), the gateway service,
@@ -3315,24 +3315,24 @@ nothing of the vm driver, but the names of its caches carry the release
 
 | Concern | Source |
 | --- | --- |
-| OpenShell client, CLI, discovery, install, doctor, gateway config | [`../internal/openshell/`](../internal/openshell/) |
-| `WatchSandbox` stream and OCSF parser | [`../internal/openshell/stream/`](../internal/openshell/stream/), [`../internal/openshell/ocsf/`](../internal/openshell/ocsf/) |
-| Egress proxy | [`../internal/openshell/egress/`](../internal/openshell/egress/) |
+| OpenShell client, CLI, discovery, install, doctor, gateway config | [`../internal/sandbox/openshell/`](../internal/sandbox/openshell/) |
+| `WatchSandbox` stream and OCSF parser | [`../internal/sandbox/openshell/stream/`](../internal/sandbox/openshell/stream/), [`../internal/sandbox/openshell/ocsf/`](../internal/sandbox/openshell/ocsf/) |
+| Egress proxy | [`../internal/sandbox/egress/`](../internal/sandbox/egress/) |
 | Egress feeds | [`../policies/sandbox/egress/`](../policies/sandbox/egress/) |
-| Sandbox policy renderer | [`../internal/openshell/policy/`](../internal/openshell/policy/) |
-| Provider profiles | [`../internal/openshell/profiles/`](../internal/openshell/profiles/) |
-| Overlay images and hook-fire probe | [`../internal/openshell/image/`](../internal/openshell/image/) |
-| Harness specs and launchers | [`../internal/openshell/harness/`](../internal/openshell/harness/) |
+| Sandbox policy renderer | [`../internal/sandbox/openshell/policy/`](../internal/sandbox/openshell/policy/) |
+| Provider profiles | [`../internal/sandbox/openshell/profiles/`](../internal/sandbox/openshell/profiles/) |
+| Overlay images and hook-fire probe | [`../internal/sandbox/openshell/image/`](../internal/sandbox/openshell/image/) |
+| Harness specs and launchers | [`../internal/sandbox/harness/`](../internal/sandbox/harness/) |
 | Sandbox artifacts and hook scripts | [`../internal/gateway/connector/sandbox_artifacts.go`](../internal/gateway/connector/sandbox_artifacts.go), [`../internal/gateway/connector/hooks/_sandbox.sh`](../internal/gateway/connector/hooks/_sandbox.sh) |
-| Workspace: mount, masks, snapshot, undo, review, copy | [`../internal/openshell/workspace/`](../internal/openshell/workspace/) |
-| Policy packs and admin constraints | [`../internal/openshell/packs/`](../internal/openshell/packs/), [`../policies/sandbox/`](../policies/sandbox/) |
+| Workspace: mount, masks, snapshot, undo, review, copy | [`../internal/sandbox/workspace/`](../internal/sandbox/workspace/) |
+| Policy packs and admin constraints | [`../internal/sandbox/packs/`](../internal/sandbox/packs/), [`../policies/sandbox/`](../policies/sandbox/) |
 | Bindings, limiter, `FSView` | [`../internal/sandboxauth/`](../internal/sandboxauth/) |
 | Hook ingress | [`../internal/gateway/api_sandbox_ingress.go`](../internal/gateway/api_sandbox_ingress.go), [`../internal/gateway/sandbox_hook_scope.go`](../internal/gateway/sandbox_hook_scope.go) |
 | `openshell:` configuration | [`../internal/config/openshell.go`](../internal/config/openshell.go), [`../schemas/config/v8/defenseclaw-config.schema.json`](../schemas/config/v8/defenseclaw-config.schema.json) |
 | Telemetry producers | [`../internal/audit/sandbox_v8.go`](../internal/audit/sandbox_v8.go) |
-| `sandbox` commands (setup, run, lifecycle, pull, policy, images, teardown) | [`../internal/openshell/sandboxcli/`](../internal/openshell/sandboxcli/), [`../internal/cli/sandbox.go`](../internal/cli/sandbox.go) |
-| Shell wrappers (`sandbox enable`/`disable`) | [`../internal/openshell/wrapper/`](../internal/openshell/wrapper/) |
-| Nested-repository guard | [`../internal/openshell/nestguard/`](../internal/openshell/nestguard/), [`../internal/openshell/manager/guard.go`](../internal/openshell/manager/guard.go) |
+| `sandbox` commands (setup, run, lifecycle, pull, policy, images, teardown) | [`../internal/sandbox/sandboxcli/`](../internal/sandbox/sandboxcli/), [`../internal/cli/sandbox.go`](../internal/cli/sandbox.go) |
+| Shell wrappers (`sandbox enable`/`disable`) | [`../internal/sandbox/wrapper/`](../internal/sandbox/wrapper/) |
+| Nested-repository guard | [`../internal/sandbox/nestguard/`](../internal/sandbox/nestguard/), [`../internal/sandbox/openshell/manager/guard.go`](../internal/sandbox/openshell/manager/guard.go) |
 | Python `sandbox` stubs | [`../cli/defenseclaw/commands/cmd_sandbox.py`](../cli/defenseclaw/commands/cmd_sandbox.py) |
 | Python sandbox API client (REST and the activity stream) | [`../cli/defenseclaw/gateway.py`](../cli/defenseclaw/gateway.py) |
 | TUI Sandboxes panel, launch dialog and setup wizard | [`../cli/defenseclaw/tui/sandbox_panel.py`](../cli/defenseclaw/tui/sandbox_panel.py), [`../cli/defenseclaw/tui/services/sandbox_state.py`](../cli/defenseclaw/tui/services/sandbox_state.py), [`../cli/defenseclaw/tui/panels/setup.py`](../cli/defenseclaw/tui/panels/setup.py) |
@@ -3340,8 +3340,8 @@ nothing of the vm driver, but the names of its caches carry the release
 | Managed sandbox policy: floor, tighten, profile section | [`../internal/config/openshell_tighten.go`](../internal/config/openshell_tighten.go), [`../internal/config/guardrail_profiles.go`](../internal/config/guardrail_profiles.go), [`../internal/config/enterprise.go`](../internal/config/enterprise.go) |
 | Managed registrations, decisions and the relay wire types | [`../internal/sandboxreg/`](../internal/sandboxreg/), [`../internal/sandboxrelay/`](../internal/sandboxrelay/), [`../internal/gateway/sandbox_authority.go`](../internal/gateway/sandbox_authority.go), [`../internal/gateway/sandbox_relay.go`](../internal/gateway/sandbox_relay.go) |
 | Per-user sandbox daemon and the launcher | [`../internal/gateway/sandbox_daemon_runtime.go`](../internal/gateway/sandbox_daemon_runtime.go), [`../internal/cli/launcher.go`](../internal/cli/launcher.go) |
-| Require-sandbox gate and managed refusal messages | [`../internal/gateway/require_sandbox.go`](../internal/gateway/require_sandbox.go), [`../internal/openshell/sandboxapi/refusals.go`](../internal/openshell/sandboxapi/refusals.go) |
-| Rendered OpenShell gateway settings and the tarball install | [`../internal/openshell/gatewaycfg_rendered.go`](../internal/openshell/gatewaycfg_rendered.go), [`../internal/openshell/install_tarball.go`](../internal/openshell/install_tarball.go) |
+| Require-sandbox gate and managed refusal messages | [`../internal/gateway/require_sandbox.go`](../internal/gateway/require_sandbox.go), [`../internal/sandbox/sandboxapi/refusals.go`](../internal/sandbox/sandboxapi/refusals.go) |
+| Rendered OpenShell gateway settings and the tarball install | [`../internal/sandbox/openshell/gatewaycfg_rendered.go`](../internal/sandbox/openshell/gatewaycfg_rendered.go), [`../internal/sandbox/openshell/install_tarball.go`](../internal/sandbox/openshell/install_tarball.go) |
 | Reset of a retired standalone install (config_version 9 migration) | [`../internal/config/migrate_v9.go`](../internal/config/migrate_v9.go) (`migrateRetiredStandaloneSandbox`) |
 
 ## Testing
@@ -3349,7 +3349,7 @@ nothing of the vm driver, but the names of its caches carry the release
 Unit tests need no OpenShell or Docker:
 
 ```bash
-go test ./internal/openshell/... ./internal/sandboxauth/...
+go test ./internal/sandbox/openshell/... ./internal/sandboxauth/...
 go test -run Sandbox ./internal/gateway/ ./internal/gateway/connector/ \
   ./internal/audit/
 ```
@@ -3378,7 +3378,7 @@ MCP block and allow, safe mode, and the user-settings `processWrapper`,
 
 ```bash
 DEFENSECLAW_E2E_DATA_DIR=$(mktemp -d) \
-  go test -tags openshell_integration ./internal/openshell/image/ \
+  go test -tags openshell_integration ./internal/sandbox/openshell/image/ \
   -run TestLiveClaudeCodeRunConfig -v -timeout 60m
 ```
 
@@ -3386,9 +3386,9 @@ The other live tests need a real OpenShell 0.1.x gateway (with bind mounts
 enabled for the workspace tests) and Docker, so CI cannot run them. They are
 kept for dev hosts on branch `test/openshell-live`, one commit on top of
 this branch: the
-`openshell_integration` Go tests in `internal/openshell/`,
-`internal/openshell/image/`, `internal/openshell/workspace/`,
-`internal/openshell/sandboxcli/` and `internal/gateway/`, the end-to-end
+`openshell_integration` Go tests in `internal/sandbox/openshell/`,
+`internal/sandbox/openshell/image/`, `internal/sandbox/workspace/`,
+`internal/sandbox/sandboxcli/` and `internal/gateway/`, the end-to-end
 suite in `test/e2e/openshell/` (mock model servers, harness scenarios),
 `scripts/test-e2e-openshell.sh` and the manual OpenShell Integration E2E
 workflow. To run them against newer work, rebase that commit onto it. This

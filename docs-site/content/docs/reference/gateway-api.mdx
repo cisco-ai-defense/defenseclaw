@@ -902,7 +902,7 @@ DefenseClaw provider profiles, and `sandbox setup` imports the hook ingress
 provider profile when the gateway lacks it. The CLI keeps the terminal, the
 copy-mode workspace, the image builds, and the installer; see
 [Sandbox CLI](/docs/reference/sandbox-cli). The wire types are in
-[`internal/openshell/sandboxapi`](https://github.com/cisco-ai-defense/defenseclaw/blob/main/internal/openshell/sandboxapi/types.go),
+[`internal/sandbox/sandboxapi`](https://github.com/cisco-ai-defense/defenseclaw/blob/main/internal/sandbox/sandboxapi/types.go),
 and the router is `internal/gateway/api_sandbox.go`.
 
 **Auth and CSRF.** The routes sit on the main API port behind the same
@@ -1292,7 +1292,7 @@ are capped at 4 MiB, far below the main receiver's 64 MiB.
 
 ### Egress proxy
 
-The egress proxy (`internal/openshell/egress`) is the sandbox's general path
+The egress proxy (`internal/sandbox/egress`) is the sandbox's general path
 to the web. The harness launcher and the sandbox's shells set `HTTPS_PROXY`
 and `HTTP_PROXY` to `http://host.openshell.internal:<egress_port>`, with a
 per-sandbox username and password in the URL. `NO_PROXY` lists

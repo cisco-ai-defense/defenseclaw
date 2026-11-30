@@ -352,7 +352,7 @@ describe('recovery and repair advice', () => {
   });
 
   it('keeps legacy guest stop advice aligned with the manager', () => {
-    const manager = readFileSync(join(repo, 'internal/openshell/manager/box.go'), 'utf8');
+    const manager = readFileSync(join(repo, 'internal/sandbox/openshell/manager/box.go'), 'utf8');
     const autoStops = manager.includes('func (m *Manager) stopOldSupervisor(');
     const userStops = manager.includes('func (m *Manager) reconcileOldSupervisor(');
     assert.notEqual(autoStops, userStops, 'the legacy guest stop mechanism needs an explicit docs check');
@@ -955,7 +955,7 @@ describe('1.0.4 operator routes and limits', () => {
     const asksRow = tui.split('\n').find((line) => line.startsWith('| Asks |')) ?? '';
     const ui = source('cli/defenseclaw/tui/services/sandbox_state.py');
     const sandboxGuide = page('reference/sandbox-cli.mdx');
-    const manager = source('internal/openshell/manager/hostport.go');
+    const manager = source('internal/sandbox/openshell/manager/hostport.go');
     assert.match(ui, /A port on this machine asks only if the run named it [^\n]*\n[^\n]*with --host-port PORT; approve that ask to open the port/);
     assert.match(sandboxGuide, /A `--host-port` port reads `asks` until you approve its first connection/);
     assert.match(manager, /func \(m \*Manager\) hostPortAsk\(/);
@@ -2191,7 +2191,7 @@ describe('shell-command protected-file class matches the pages (rel-1-0-6 GAP-06
 // contains it and leaves it running; the pages say so.
 describe('policy stop of an unsynced MicroVM contains it (GAP-0044)', () => {
   it('matches lifecycle.go: an emergency stop with a failed flush returns containedStopRefusal', () => {
-    const go = source('internal/openshell/manager/lifecycle.go');
+    const go = source('internal/sandbox/openshell/manager/lifecycle.go');
     assert.match(go, /if why, ok := emergencyStop\(ctx\); ok \{\n\t+return containedStopRefusal\(name, flushErr, m\.containUnsynced\(ctx, b, why\)\)/, 'GAP-0044: emergency stop branch changed; re-check the pages');
   });
 });
@@ -2604,7 +2604,7 @@ describe('the CHANGELOG states the guardian hook-handle close (GAP-0755)', () =>
 // GH #1101 (p0 GAP-0677, GAP-0765): the limit messages the configuration pages quote.
 describe('policy test leaves unblocks out without --sandbox (GAP-2495)', () => {
   it('only the daemon path carries unblocks', () => {
-    const pt = source('internal/openshell/sandboxcli/policytest.go');
+    const pt = source('internal/sandbox/sandboxcli/policytest.go');
     assert.ok(pt.includes('viaDaemon := o.Sandbox != ""') && pt.includes('// no daemon (no unblocks apply), so CI can check a pack.') && !pt.includes('Egress.Unblocked'), 'the local policy test may now include unblocks: re-check sandboxes/guide.mdx Check the unblock and reference/sandbox-cli.mdx (GAP-2495)');
   });
 });

@@ -1540,7 +1540,7 @@
       "managed": "ignore",
       "consumers": [
         {
-          "location": "internal/openshell/image/claudecode_runconfig_integration_test.go",
+          "location": "internal/sandbox/openshell/image/claudecode_runconfig_integration_test.go",
           "description": "Live Claude Code run-config probe in the real overlay image (openshell_integration build tag)"
         }
       ],
@@ -1581,11 +1581,11 @@
       "managed": "allow",
       "consumers": [
         {
-          "location": "internal/openshell/sandbox_env.go",
+          "location": "internal/sandbox/openshell/sandbox_env.go",
           "description": "Go constant used when building the sandbox environment"
         },
         {
-          "location": "internal/openshell/harness/harness.go",
+          "location": "internal/sandbox/harness/harness.go",
           "description": "SetNoProxy sets it with NO_PROXY; the harness launchers export NO_PROXY from it"
         }
       ],
@@ -1605,15 +1605,15 @@
       "managed": "allow",
       "consumers": [
         {
-          "location": "internal/openshell/sandbox_env.go",
+          "location": "internal/sandbox/openshell/sandbox_env.go",
           "description": "Go constant used when building the sandbox environment"
         },
         {
-          "location": "internal/openshell/harness/harness.go",
+          "location": "internal/sandbox/harness/harness.go",
           "description": "Spec.Env sets it; the harness launchers export the proxy variables from it"
         },
         {
-          "location": "internal/openshell/harness/shellenv.go",
+          "location": "internal/sandbox/harness/shellenv.go",
           "description": "egressEnvScript exports the proxy variables from it for the launchers, login shells and sandbox exec"
         }
       ],
@@ -2151,11 +2151,11 @@
       "managed": "allow",
       "consumers": [
         {
-          "location": "internal/openshell/timezone.go",
+          "location": "internal/sandbox/openshell/timezone.go",
           "description": "Go constant and the host's zone the CLI sends with a create"
         },
         {
-          "location": "internal/openshell/harness/shellenv.go",
+          "location": "internal/sandbox/harness/shellenv.go",
           "description": "timeZoneScript: the in-image shells export TZ from it"
         }
       ],
@@ -3881,15 +3881,15 @@
       "managed": "ignore",
       "consumers": [
         {
-          "location": "internal/openshell/wrapper/wrapper.go",
+          "location": "internal/sandbox/wrapper/wrapper.go",
           "description": "Shell wrapper block bypass"
         },
         {
-          "location": "internal/openshell/sandboxcli/wrappers.go",
+          "location": "internal/sandbox/sandboxcli/wrappers.go",
           "description": "sandbox enable/disable wrapper management"
         },
         {
-          "location": "internal/openshell/sandboxcli/doctor.go",
+          "location": "internal/sandbox/sandboxcli/doctor.go",
           "description": "Doctor reports an active bypass"
         }
       ],
@@ -4346,7 +4346,7 @@
       "managed": "ignore",
       "consumers": [
         {
-          "location": "internal/openshell/harness/pin_reachability_test.go",
+          "location": "internal/sandbox/harness/pin_reachability_test.go",
           "description": "TestPinnedArchivesAreReachable runs only when the variable is 1"
         }
       ],
@@ -4753,11 +4753,11 @@
       "managed": "allow",
       "consumers": [
         {
-          "location": "internal/openshell/trustedca.go",
+          "location": "internal/sandbox/openshell/trustedca.go",
           "description": "Go constant naming the sandbox shell's original CA bundle variable"
         },
         {
-          "location": "internal/openshell/harness/shellenv.go",
+          "location": "internal/sandbox/harness/shellenv.go",
           "description": "Launcher and login-shell fragment records the original bundle to preserve caller overrides in nested shells"
         }
       ],
@@ -4779,11 +4779,11 @@
       "replacement_hint": "Unset it outside a DefenseClaw sandbox.",
       "consumers": [
         {
-          "location": "internal/openshell/sandbox_env.go",
+          "location": "internal/sandbox/openshell/sandbox_env.go",
           "description": "Go constant used when building the sandbox environment"
         },
         {
-          "location": "internal/openshell/harness/harness.go",
+          "location": "internal/sandbox/harness/harness.go",
           "description": "Spec.Env passes it to the sandbox so nested DefenseClaw invocations can detect the sandbox"
         },
         {
@@ -4811,11 +4811,11 @@
       "managed": "allow",
       "consumers": [
         {
-          "location": "internal/openshell/sandbox_env.go",
+          "location": "internal/sandbox/openshell/sandbox_env.go",
           "description": "Go constant used when building the sandbox environment"
         },
         {
-          "location": "internal/openshell/harness/harness.go",
+          "location": "internal/sandbox/harness/harness.go",
           "description": "Spec.Env passes it to the sandbox for attribution"
         }
       ],
@@ -4856,7 +4856,7 @@
       "managed": "allow",
       "consumers": [
         {
-          "location": "internal/openshell/sandbox_env.go",
+          "location": "internal/sandbox/openshell/sandbox_env.go",
           "description": "Go constant naming the provider credential and sandbox env var"
         },
         {
@@ -4880,7 +4880,7 @@
           "description": "Rendered Codex notify bridge authenticates with it"
         },
         {
-          "location": "internal/openshell/harness/codex.go",
+          "location": "internal/sandbox/harness/codex.go",
           "description": "Codex launcher adds it as the OTLP exporter Authorization with -c flags"
         }
       ],
@@ -7006,11 +7006,11 @@
           "description": "Rewrites the sandbox artifact goldens"
         },
         {
-          "location": "internal/openshell/policy/policy_test.go",
+          "location": "internal/sandbox/openshell/policy/policy_test.go",
           "description": "Rewrites the policy YAML goldens"
         },
         {
-          "location": "internal/openshell/profiles/profiles_test.go",
+          "location": "internal/sandbox/openshell/profiles/profiles_test.go",
           "description": "Rewrites the provider profile goldens"
         },
         {
@@ -7977,11 +7977,11 @@
       "managed": "allow",
       "consumers": [
         {
-          "location": "internal/openshell/sshshim.go",
+          "location": "internal/sandbox/openshell/sshshim.go",
           "description": "Shim probe: set for the probe run, stripped from the OpenShell CLI's environment"
         },
         {
-          "location": "internal/openshell/sshshim_test.go",
+          "location": "internal/sandbox/openshell/sshshim_test.go",
           "description": "Tests the probe answer and that the CLI never sees it"
         }
       ],

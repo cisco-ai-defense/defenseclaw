@@ -19748,7 +19748,7 @@ def _prompt_block_capability(connector: str) -> str:
     A proxy connector's LLM proxy inspects every model request, so its
     prompts block. A hook connector blocks prompts only when one of its
     contract's ``block_events`` is a prompt event (the gateway's own test,
-    internal/openshell/manager/hooks.go isPromptEvent: the name contains
+    internal/sandbox/openshell/manager/hooks.go isPromptEvent: the name contains
     "prompt"). A connector whose contracts disagree, or that the manifest
     does not know, gets no claim either way.
 

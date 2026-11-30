@@ -29,8 +29,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/observability/destinations/local"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/packs"
 	"github.com/defenseclaw/defenseclaw/internal/posixacl"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	policyassets "github.com/defenseclaw/defenseclaw/policies"
 )
 

@@ -396,7 +396,7 @@ def _refuse_gateway_redirect(response: requests.Response, **_kwargs: Any) -> req
 # Sandbox API (/api/v1/sandbox/...)
 # ---------------------------------------------------------------------------
 #
-# Mirrors the typed Go client in internal/openshell/sandboxapi. Every non-2xx
+# Mirrors the typed Go client in internal/sandbox/sandboxapi. Every non-2xx
 # answer carries {"code", "error", "detail", "violation"}; the codes are stable
 # machine tokens and "error" is the sentence to show a person.
 

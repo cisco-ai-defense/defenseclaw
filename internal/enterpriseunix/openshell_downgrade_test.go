@@ -25,7 +25,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 )
 
 // rel-1-0-10:GAP-1781: OpenShell has no down migration. A setup pin below

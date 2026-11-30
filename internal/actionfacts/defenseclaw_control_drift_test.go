@@ -50,7 +50,7 @@ func TestDefenseClawServiceNamesFollowTheInstallers(t *testing.T) {
 	found := 0
 	for _, file := range []string{
 		"internal/enterpriseunix/services.go", "internal/winpath/enterprise_layout.go",
-		"internal/managed/standalone_layout.go", "internal/openshell/launchagent_label.go",
+		"internal/managed/standalone_layout.go", "internal/sandbox/openshell/launchagent_label.go",
 	} {
 		source := readRepoSource(t, filepath.Join(root, file))
 		for _, match := range literal.FindAllStringSubmatch(source, -1) {

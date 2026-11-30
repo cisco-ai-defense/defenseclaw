@@ -69,7 +69,7 @@ SETUP_CHANGING_NOTICE = (
 class ComputeDriver:
     """The OpenShell compute driver a gateway runs, as far as the panel needs it.
 
-    A port of the table in internal/openshell/driver.go: ``label`` is what
+    A port of the table in internal/sandbox/openshell/driver.go: ``label`` is what
     the status line calls it, and a driver without ``host_mounts`` runs
     every sandbox on a copy (pull brings the work back).
     """
@@ -162,7 +162,7 @@ NO_ASKS_TEXT = (
     "with --host-port PORT; approve that ask to open the port."
 )
 
-# sandboxapi.reasonTexts (internal/openshell/sandboxapi/reasons.go), word for
+# sandboxapi.reasonTexts (internal/sandbox/sandboxapi/reasons.go), word for
 # word, so the panel reads like `sandbox activity` and the alerts; a test
 # holds the two tables together (GAP-0155). host_local is triage's reason of
 # a host-port ask, which the Go feed shows as the daemon's sentence.

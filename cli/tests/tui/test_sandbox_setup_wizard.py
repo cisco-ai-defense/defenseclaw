@@ -1185,7 +1185,7 @@ def test_openshell_validation(key: str, kind: str, value: str, ok: bool) -> None
 
 
 def test_the_harness_table_matches_the_go_registry() -> None:
-    """HARNESSES mirrors internal/openshell/harness: every registered Spec's name, command and display name."""
+    """HARNESSES mirrors internal/sandbox/harness: every registered Spec's name, command and display name."""
     import re
 
     from defenseclaw.tui.services.sandbox_state import HARNESSES, resolve_harness

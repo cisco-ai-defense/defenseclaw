@@ -98,6 +98,26 @@ def test_hard_cut_checker_ignores_empty_deleted_directory_but_not_source(tmp_pat
     assert any(item["rule"] == "removed-runtime-path" for item in failures)
 
 
+def test_hard_cut_checker_names_the_retired_sandbox_files_not_the_sandbox_layer(tmp_path: Path) -> None:
+    # 1.0.12 reuses internal/sandbox for the backend-neutral sandbox layer;
+    # the 0.0.x openshell-sandbox runtime files and API stay retired.
+    _write(tmp_path, "internal/sandbox/doc.go", "package sandbox\n")
+    _write(tmp_path, "internal/sandbox/openshell/client.go", "package openshell\n")
+    _write(tmp_path, "internal/gateway/x.go", 'import "github.com/defenseclaw/defenseclaw/internal/sandbox/packs"\n')
+    failures, _ = check(tmp_path)
+    assert failures == []
+
+    _write(tmp_path, "internal/sandbox/network_policy.go", "package sandbox\n")
+    _write(tmp_path, "internal/gateway/y.go", "p := sandbox.ParseOpenShellPolicy(raw)\n")
+    failures, _ = check(tmp_path)
+    assert ("removed-runtime-path", "internal/sandbox/network_policy.go") in [
+        (item["rule"], item["path"]) for item in failures
+    ]
+    assert ("legacy-openshell-sandbox-runtime", "internal/gateway/y.go") in [
+        (item["rule"], item["path"]) for item in failures
+    ]
+
+
 def test_hard_cut_checker_rejects_ambient_otel_direct_alert_sql_and_legacy_span_arm(tmp_path: Path) -> None:
     _write(
         tmp_path,

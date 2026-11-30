@@ -48,9 +48,9 @@ Claude Code, Codex, Cursor and Devin can. Kiro blocks a prompt only in Kiro IDE.
 | Block, native ask, fail-closed | `HookCapability{}` literals in `hook_only.go` and the per-connector files |
 | Hook contract versions | `cli/defenseclaw/inventory/hook_contracts.json` |
 | HITL behavior | `_hilt_support_note(<id>)` in `cmd_setup.py` |
-| OpenShell sandbox | `SandboxArtifacts()` and the `<connector>_sandbox.go` renderers; `internal/openshell/harness/` for image pins and verification |
+| OpenShell sandbox | `SandboxArtifacts()` and the `<connector>_sandbox.go` renderers; `internal/sandbox/harness/` for image pins and verification |
 
-The component renders from `docs-site/data/capability-matrix.json`. Go tests in `internal/gateway/connector` and `internal/openshell/harness` fail when its sandbox fields disagree with the code.
+The component renders from `docs-site/data/capability-matrix.json`. Go tests in `internal/gateway/connector` and `internal/sandbox/harness` fail when its sandbox fields disagree with the code.
 
 </Accordion>
 </Accordions>
