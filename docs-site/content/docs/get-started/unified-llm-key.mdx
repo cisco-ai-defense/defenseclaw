@@ -89,8 +89,10 @@ One key, `DEFENSECLAW_LLM_KEY`, powers the LLM judge and the skill, MCP and plug
        guardrail.judge.enabled:       true
        guardrail.judge.llm.model:     anthropic/claude-sonnet-4-5
        judge credentials:             DEFENSECLAW_LLM_KEY
-       guardrail.judge.hook_connectors: all
+       guardrail.judge.hook_connectors: claudecode
    ```
+
+   The command names `--connector claudecode`, so the judge covers Claude Code. To cover every connector, pass `--judge-hook-connectors all`.
 
 ### Check it worked
 
