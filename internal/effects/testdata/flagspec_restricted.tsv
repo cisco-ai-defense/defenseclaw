@@ -200,6 +200,7 @@ sed	bsd	-i	1	inert
 sed	bsd	-I	1	inert
 sed	bsd	-l	1	inert
 sed	bsd	-E	0	inert
+sed	bsd	-r	0	inert
 sed	bsd	-n	0	inert
 sed	bsd	-u	0	inert
 sed	bsd	-a	0	inert

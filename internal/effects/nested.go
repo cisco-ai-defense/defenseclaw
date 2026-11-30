@@ -315,10 +315,11 @@ func exactOutput(program string, args []Word, redirs []Redir, resolve func(Word)
 		}
 		return out, true
 	case "printf":
-		if len(args) != 1 || strings.ContainsAny(args[0].Value, `%\`) {
-			return "", false
+		values := make([]string, len(args))
+		for i, a := range args {
+			values[i] = a.Value
 		}
-		return args[0].Value, true
+		return printfOutput(values)
 	case "cat":
 		if len(args) > 1 || (len(args) == 1 && args[0].Value != "-") || !haveBody {
 			return "", false
@@ -921,6 +922,9 @@ func (w *walker) inlineCode(c *Cmd, args []Word, origin Origin, cond bool) bool 
 	default:
 		return false
 	}
+	// A literal the language spells another way (q(...), r'...') is read
+	// as its plain spelling (rel-1-0-10 GAP-2334, GAP-2335).
+	code = CanonicalCodeLiterals(origin.Program, code)
 	seen := map[string]bool{}
 	readArgs, readLiterals := pythonOpenReadSources(origin.Program, code, ic.args)
 	// The stage-level stdout proof applies to every read in this command.

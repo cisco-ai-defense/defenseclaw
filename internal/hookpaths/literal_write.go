@@ -14,6 +14,7 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 )
 
@@ -957,6 +958,11 @@ func literalInterpreterWritesDepth(code, language, cwd, home string, depth int) 
 	if len(code) > 16<<10 {
 		return nil
 	}
+	// The language's literal grammar is read once, by the effects table: a
+	// path or a mode spelled q(...), qq{...}, %q(...), r'...' or `...` is its
+	// plain quoted spelling here, so every writer pattern below proves it as
+	// it proves the plain spelling (rel-1-0-10 GAP-2334, GAP-2335).
+	code = effects.CanonicalCodeLiterals(language, code)
 	paths := literalInterpreterWritesBase(code, language, cwd, home)
 	if language == "perl" {
 		paths = append(paths, perlProvenWrites(code, cwd, home, depth)...)
