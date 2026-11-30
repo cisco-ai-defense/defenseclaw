@@ -88,6 +88,12 @@ func evidenceInCWDSpelling(targets map[string]string, cwd string) map[string]str
 			return cwd, true
 		}
 		if rest, below := strings.CutPrefix(path, logical+string(filepath.Separator)); below {
+			// Only a clean rest is respelled: the client keeps a .. step
+			// that crossed a link unclean, and joining it would clean it
+			// into a different file than the answer describes.
+			if rest == "" || filepath.Clean(rest) != rest {
+				return "", false
+			}
 			return filepath.Join(cwd, rest), true
 		}
 		return "", false
