@@ -1505,9 +1505,9 @@ func (a *APIServer) decisionConfigFrom(ctx context.Context, base *config.Config)
 		return base
 	}
 	if resolved := a.resolvedProfile(ctx); resolved != nil && resolved.derived != nil {
-		return resolved.derived
+		return hermesProfileDecisionConfig(ctx, resolved.derived)
 	}
-	return base
+	return hermesProfileDecisionConfig(ctx, base)
 }
 
 // snapshotRulePackGenerationFor is snapshotRulePackGeneration for a request:

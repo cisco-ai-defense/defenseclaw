@@ -2955,6 +2955,8 @@ func hookRuntimePolicyChanged(oldCfg, newCfg *config.Config, name string) bool {
 		oldCfg.EffectiveHookOutageFailModeForConnectorAtTier(name, oldTier) != newCfg.EffectiveHookOutageFailModeForConnectorAtTier(name, newTier) ||
 		oldTier != newTier ||
 		oldCfg.EffectiveGuardrailModeForConnector(name) != newCfg.EffectiveGuardrailModeForConnector(name) ||
+		oldCfg.SetupGuardrailModeForConnector(name) != newCfg.SetupGuardrailModeForConnector(name) ||
+		(config.NormalizeConnectorName(name) == "hermes" && !slices.Equal(oldCfg.HermesProfileNames(), newCfg.HermesProfileNames())) ||
 		oldCfg.EffectiveHILTForConnector(name).Enabled != newCfg.EffectiveHILTForConnector(name).Enabled
 }
 
@@ -5418,7 +5420,7 @@ func (s *Sidecar) runGuardrail(ctx context.Context) error {
 	if guardianManagedLifecycle {
 		fmt.Fprintf(os.Stderr, "[guardrail] managed_enterprise: connector lifecycle for %s is owned by the enterprise hook guardian; gateway will not write user hook files\n", conn.Name())
 	}
-	actionMode := strings.EqualFold(s.currentConfig().EffectiveGuardrailModeForConnector(conn.Name()), "action")
+	actionMode := strings.EqualFold(s.currentConfig().SetupGuardrailModeForConnector(conn.Name()), "action")
 	refuseAdmission := func(err error) error {
 		return &hookContractAdmissionRefusal{connectors: []string{conn.Name()}, err: err}
 	}
@@ -7722,7 +7724,7 @@ func (s *Sidecar) connectorSetupOptsChecked(conn connector.Connector, apiToken, 
 		HookFailMode:                     cfg.EffectiveHookOutageFailModeForConnectorAtTier(conn.Name(), policyTier),
 		PolicyTier:                       policyTier,
 		SecureClientHookDelivery:         cfg.SecureClientIntegration(),
-		GuardrailMode:                    cfg.EffectiveGuardrailModeForConnector(conn.Name()),
+		GuardrailMode:                    cfg.SetupGuardrailModeForConnector(conn.Name()),
 		HILTEnabled:                      cfg.EffectiveHILTForConnector(conn.Name()).Enabled,
 		InstallCodeGuard:                 false,
 		AgentVersion:                     agentVersion,

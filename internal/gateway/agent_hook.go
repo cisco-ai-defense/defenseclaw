@@ -177,6 +177,11 @@ type agentHookRequest struct {
 	// audit. Empty when the connector installs a single config, or when the
 	// config predates the marker.
 	HookSurface string
+	// HermesProfile and HermesProfileStatus are the Hermes named profile a
+	// Hermes hook came from and how it was told (hermesProfileAttribution);
+	// both empty for another connector and a default-only install.
+	HermesProfile       string
+	HermesProfileStatus string
 	// AgentIdentityID is the agent identity (agt-) the request runs under, ""
 	// when it has none. It scopes the agent ids the request mints.
 	AgentIdentityID    string
@@ -770,6 +775,9 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				req.ToolCallUnparsed = true
 			}
 		}
+		if strings.EqualFold(connectorName, "hermes") {
+			req.HermesProfile, req.HermesProfileStatus = hermesProfileAttribution(req.Payload, a.decisionConfig(r.Context()).HermesProfileNames())
+		}
 		a.hermesTasks.fill(&req)
 		if req.HookEventName == "" {
 			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", "missing_event", int64(len(b)))
@@ -900,6 +908,9 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			ctx = withCowork(ctx, r.Header, connectorName)
 		}
 		ctx = enrichAgentHookContext(ctx, req)
+		// The Hermes named profile decides the mode of every decision of the
+		// request from here on (hermesProfileDecisionConfig).
+		ctx = withHermesProfile(ctx, a.decisionConfig(ctx), &req)
 		ctx = withHookToolCallCapture(ctx, &hookToolCallCapture{})
 		ctx = withHookPanicCapture(ctx)
 		ctx = withHookJudgeFallbackNote(ctx)

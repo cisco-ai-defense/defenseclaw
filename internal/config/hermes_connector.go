@@ -125,3 +125,61 @@ func (c *Config) UsesMinProductVersion112Keys() []string {
 	}
 	return []string{"connectors.hermes"}
 }
+
+// WithHermesProfileMode returns a copy of c whose hermes connector mode is
+// mode, for one hook request from a Hermes named profile (Preview, GitHub
+// #1472). Precedence for that request, highest first: the Secure Client
+// integration (no overlay), guardrail.cascade.admin.locked mode, the
+// identity guardrail profile's own mode, then mode, then the usual
+// resolution (connector_hooks.hermes.mode, guardrail.connectors.hermes,
+// the application-protection overlay, guardrail.mode). mode "" returns c.
+// The copy shares everything else with c and is read-only.
+func (c *Config) WithHermesProfileMode(mode string) *Config {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if c == nil || mode == "" {
+		return c
+	}
+	out := *c
+	out.Guardrail.hermesProfileMode = mode
+	return &out
+}
+
+// hermesProfileModeFor is the Hermes named-profile mode of a per-request
+// copy for connector hermes, unless the cascade locks the mode or the
+// identity guardrail profile sets one.
+func (g *GuardrailConfig) hermesProfileModeFor(connector string) (string, bool) {
+	if g == nil || g.hermesProfileMode == "" || normalizeConnectorKey(connector) != "hermes" {
+		return "", false
+	}
+	if g.Cascade.Admin.locked("mode") || strings.TrimSpace(g.ProfileModeForConnector(connector)) != "" {
+		return "", false
+	}
+	return g.hermesProfileMode, true
+}
+
+// HermesStrictestMode is the strictest of the hermes connector mode and the
+// mode of every selected Hermes named profile: action when any is action.
+// Setup-time decisions (admission, the rendered hooks, status) and a hook
+// event whose profile is not selected or cannot be told use it, so no
+// profile's events run under a weaker mode than configured for them.
+func (c *Config) HermesStrictestMode() string {
+	mode := c.EffectiveGuardrailModeForConnector("hermes")
+	if c == nil || strings.EqualFold(strings.TrimSpace(mode), "action") {
+		return mode
+	}
+	for _, name := range c.HermesProfileNames() {
+		if profileMode, _ := c.HermesProfileMode(name); profileMode == "action" {
+			return "action"
+		}
+	}
+	return mode
+}
+
+// SetupGuardrailModeForConnector is the mode setup-time decisions read for
+// connector: HermesStrictestMode for hermes, else the connector mode.
+func (c *Config) SetupGuardrailModeForConnector(connector string) string {
+	if normalizeConnectorKey(connector) == "hermes" {
+		return c.HermesStrictestMode()
+	}
+	return c.EffectiveGuardrailModeForConnector(connector)
+}
