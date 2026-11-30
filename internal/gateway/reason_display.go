@@ -651,7 +651,9 @@ func agentAssetPolicyFields(reason string) (map[string]string, bool) {
 		values[key] = value
 	}
 	if spacedName != "" {
-		if values["asset_name"] != "x" {
+		// Other reasons (an MCP admission, a definition that cannot be
+		// proven) keep a spaced name redacted, as before.
+		if values["asset_name"] != "x" || values["reason_code"] != "admin-deny" {
 			return nil, false
 		}
 		values["asset_name"] = spacedName

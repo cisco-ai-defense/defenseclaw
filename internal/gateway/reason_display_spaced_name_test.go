@@ -63,6 +63,16 @@ func TestAgentAssetPolicyFieldsSpacedNameStaysStrict(t *testing.T) {
 			t.Errorf("name %q was worded for the agent: %q", name, got)
 		}
 	}
+	// Only an administrator's deny words a spaced name: the other reasons
+	// keep it redacted.
+	for _, code := range []string{"mcp-definition-unproven", "not-in-approved-registry", "mcp-admission-failed"} {
+		other := assetPolicyResponseReason(config.AssetPolicyDecision{
+			Source: code, TargetType: "mcp", TargetName: "wiki rogue", Connector: "claudecode",
+		})
+		if got := agentAssetPolicySubject(other); got != "" {
+			t.Errorf("%s: a spaced name was worded for the agent: %q", code, got)
+		}
+	}
 	// An escape inside the quotes would show a name that is not the asset's.
 	escaped := "ASSET-POLICY reason_code=admin-deny asset_type=skill asset_name=\"github\\x20tools\" connector=claudecode"
 	if got := agentAssetPolicySubject(escaped); got != "" {
