@@ -43,7 +43,14 @@ type EnterpriseConfig struct {
 	Trust         EnterpriseTrustConfig         `mapstructure:"trust"          yaml:"trust,omitempty"`
 	Coexistence   EnterpriseCoexistenceConfig   `mapstructure:"coexistence"    yaml:"coexistence,omitempty"`
 	Network       EnterpriseNetworkConfig       `mapstructure:"network"        yaml:"network,omitempty"`
-	Tetragon      EnterpriseTetragonConfig      `mapstructure:"tetragon"       yaml:"tetragon,omitempty"`
+	// Tetragon is the old name of Kernel, accepted through 1.1.x and
+	// removed in 1.2.0: a config that writes only enterprise.tetragon runs
+	// as that enterprise.kernel block (KernelBlock). Writing both is
+	// refused.
+	Tetragon EnterpriseTetragonConfig `mapstructure:"tetragon" yaml:"tetragon,omitempty"`
+	// Kernel is how the managed Linux sensor helper uses a kernel backend
+	// (Tetragon, or Shirudo as Preview) for DefenseClaw's kernel controls.
+	Kernel EnterpriseKernelConfig `mapstructure:"kernel" yaml:"kernel,omitempty"`
 	// OpenShell is how the lifecycle provides and pins OpenShell for
 	// managed sandboxes. Every key is lifecycle (restart-required).
 	OpenShell EnterpriseOpenShellConfig `mapstructure:"openshell" yaml:"openshell,omitempty"`
@@ -570,36 +577,134 @@ type EnterpriseTetragonConfig struct {
 // Two blocks with the same Effective value configure the helper identically,
 // so an absent block and one that spells out the defaults are the same intent.
 func (t EnterpriseTetragonConfig) Effective() EnterpriseTetragonConfig {
-	mode := strings.ToLower(strings.TrimSpace(t.Mode))
+	k := t.kernel().Effective()
+	return EnterpriseTetragonConfig{Mode: k.Mode, BurnIn: k.BurnIn, EnforceAck: k.EnforceAck, CustomerEvents: k.CustomerEvents}
+}
+
+// kernel is the old block under its new name. It has no backend key, so it
+// runs with the default, auto: Tetragon on every host the old block could run
+// on (auto prefers Shirudo only on a Shirudo-enforcing host, where Tetragon
+// cannot load its programs at all). So an upgraded host renders the same
+// drop-in and runs the same way it did.
+func (t EnterpriseTetragonConfig) kernel() EnterpriseKernelConfig {
+	return EnterpriseKernelConfig{Mode: t.Mode, BurnIn: t.BurnIn, EnforceAck: t.EnforceAck, CustomerEvents: t.CustomerEvents}
+}
+
+// Kernel backends (enterprise.kernel.backend).
+const (
+	// KernelBackendAuto (default) uses a Shirudo-enforcing host's shield when
+	// one is there, otherwise the host's Tetragon.
+	KernelBackendAuto = "auto"
+	// KernelBackendTetragon uses the host's Tetragon 1.7.x only.
+	KernelBackendTetragon = "tetragon"
+	// KernelBackendShirudo uses a Shirudo-enforcing host only (Preview).
+	KernelBackendShirudo = "shirudo"
+	// KernelBackendNative uses cn_proc and fanotify only: observation, never
+	// a kernel deny.
+	KernelBackendNative = "native"
+)
+
+// EnterpriseKernelConfig is enterprise.kernel: how the managed Linux sensor
+// helper uses a kernel backend for DefenseClaw's kernel controls. It applies
+// to the Linux standalone profile only, like enterprise.tetragon, its old
+// name: every key but backend means what it meant there. The lifecycle
+// renders the effective values into the helper's systemd drop-in; the helper
+// never reads config.yaml.
+//
+// Validation checks only the format. Every semantic condition (Plane C off,
+// a missing or stale enforce_ack, an absent backend) caps the mode at run
+// time with a status reason instead.
+type EnterpriseKernelConfig struct {
+	// Mode is off, consume (the default), observe or enforce.
+	Mode string `mapstructure:"mode" yaml:"mode,omitempty"`
+	// Backend is auto (the default), tetragon, shirudo or native. A named
+	// backend that the host does not have is never replaced by another one:
+	// the mode is capped at consume with a reason.
+	Backend string `mapstructure:"backend" yaml:"backend,omitempty"`
+	// BurnIn, EnforceAck and CustomerEvents are as in
+	// EnterpriseTetragonConfig. An enforce_ack approves one backend's
+	// digest: approving Tetragon does not approve Shirudo.
+	BurnIn         string              `mapstructure:"burn_in" yaml:"burn_in,omitempty"`
+	EnforceAck     TetragonEnforceAcks `mapstructure:"enforce_ack" yaml:"enforce_ack,omitempty"`
+	CustomerEvents string              `mapstructure:"customer_events" yaml:"customer_events,omitempty"`
+}
+
+// Effective returns the block with the defaults filled in and every value in
+// canonical form, as EnterpriseTetragonConfig.Effective does, and backend
+// lowercased (auto when unset or not a backend).
+func (k EnterpriseKernelConfig) Effective() EnterpriseKernelConfig {
+	mode := strings.ToLower(strings.TrimSpace(k.Mode))
 	switch mode {
 	case TetragonModeOff, TetragonModeConsume, TetragonModeObserve, TetragonModeEnforce:
 	default:
 		mode = TetragonModeConsume
 	}
-	events := strings.ToLower(strings.TrimSpace(t.CustomerEvents))
+	backend := strings.ToLower(strings.TrimSpace(k.Backend))
+	switch backend {
+	case KernelBackendTetragon, KernelBackendShirudo, KernelBackendNative:
+	default:
+		backend = KernelBackendAuto
+	}
+	events := strings.ToLower(strings.TrimSpace(k.CustomerEvents))
 	if events != TetragonCustomerEventsOff {
 		events = TetragonCustomerEventsAgent
 	}
-	return EnterpriseTetragonConfig{
+	return EnterpriseKernelConfig{
 		Mode:           mode,
-		BurnIn:         formatTetragonBurnIn(t.BurnInDuration()),
-		EnforceAck:     t.EnforceAck.Canonical(),
+		Backend:        backend,
+		BurnIn:         formatTetragonBurnIn(k.BurnInDuration()),
+		EnforceAck:     k.EnforceAck.Canonical(),
 		CustomerEvents: events,
 	}
 }
 
 // BurnInDuration is the effective burn_in: DefaultTetragonBurnIn when unset
 // or malformed, 0 when the burn-in is skipped.
-func (t EnterpriseTetragonConfig) BurnInDuration() time.Duration {
-	burnIn, err := parseTetragonBurnIn(t.BurnIn)
+func (k EnterpriseKernelConfig) BurnInDuration() time.Duration {
+	burnIn, err := parseTetragonBurnIn(k.BurnIn)
 	if err != nil {
 		return DefaultTetragonBurnIn
 	}
 	return burnIn
 }
 
+// BurnInDuration is the effective burn_in of the old block.
+func (t EnterpriseTetragonConfig) BurnInDuration() time.Duration { return t.kernel().BurnInDuration() }
+
 // IsDefault reports whether the block configures the helper exactly as an
 // absent block does.
+func (k EnterpriseKernelConfig) IsDefault() bool {
+	effective, defaults := k.Effective(), EnterpriseKernelConfig{}.Effective()
+	return effective.Mode == defaults.Mode && effective.Backend == defaults.Backend && effective.BurnIn == defaults.BurnIn &&
+		len(effective.EnforceAck) == 0 && effective.CustomerEvents == defaults.CustomerEvents
+}
+
+// Written reports whether the block sets any key.
+func (k EnterpriseKernelConfig) Written() bool { return !kernelEmpty(k) }
+
+// KernelBlock is the kernel block the sensor helper runs: enterprise.kernel,
+// or, when only the old enterprise.tetragon block is written, that block
+// under the new name. validateEnterpriseKernel refuses a config that writes
+// both, so this never merges two blocks.
+func (e EnterpriseConfig) KernelBlock() EnterpriseKernelConfig {
+	if kernelEmpty(e.Kernel) && !tetragonEmpty(e.Tetragon) {
+		return e.Tetragon.kernel()
+	}
+	return e.Kernel
+}
+
+// KernelBlockKey is the config path the kernel block is read from:
+// enterprise.tetragon when only the old name is written, else
+// enterprise.kernel. Status and verify name it in their fixes.
+func (e EnterpriseConfig) KernelBlockKey() string {
+	if kernelEmpty(e.Kernel) && !tetragonEmpty(e.Tetragon) {
+		return "enterprise.tetragon"
+	}
+	return "enterprise.kernel"
+}
+
+// IsDefault reports whether the old block configures the helper exactly as
+// an absent block does.
 func (t EnterpriseTetragonConfig) IsDefault() bool {
 	effective, defaults := t.Effective(), EnterpriseTetragonConfig{}.Effective()
 	return effective.Mode == defaults.Mode && effective.BurnIn == defaults.BurnIn &&
@@ -639,6 +744,11 @@ func tetragonEmpty(t EnterpriseTetragonConfig) bool {
 		len(t.EnforceAck.Canonical()) == 0 && strings.TrimSpace(t.CustomerEvents) == ""
 }
 
+func kernelEmpty(k EnterpriseKernelConfig) bool {
+	return strings.TrimSpace(k.Mode) == "" && strings.TrimSpace(k.Backend) == "" && strings.TrimSpace(k.BurnIn) == "" &&
+		len(k.EnforceAck.Canonical()) == 0 && strings.TrimSpace(k.CustomerEvents) == ""
+}
+
 // TetragonMode is the Tetragon mode the managed sensor helper runs with on
 // goos: enterprise.tetragon.mode (consume by default), capped at off where the
 // helper does not use Tetragon. reason is the status code of a cap that
@@ -655,8 +765,9 @@ func (c *Config) TetragonMode(goos string) (mode, reason string) {
 	if c == nil {
 		return TetragonModeOff, ""
 	}
-	written := !tetragonEmpty(c.Enterprise.Tetragon)
-	configured := c.Enterprise.Tetragon.Effective().Mode
+	block := c.Enterprise.KernelBlock()
+	written := !kernelEmpty(block)
+	configured := block.Effective().Mode
 	if goos != "linux" {
 		if written {
 			return TetragonModeOff, TetragonReasonNotApplicable
@@ -691,28 +802,48 @@ func planeCSelected(runtime AIRuntimeConfig) bool {
 	return false
 }
 
-// validateEnterpriseTetragon checks enterprise.tetragon's format on every OS
-// (one config may serve Linux, macOS and Windows hosts).
-func validateEnterpriseTetragon(t EnterpriseTetragonConfig) error {
-	if err := oneOf("enterprise.tetragon.mode", t.Mode,
+// validateEnterpriseKernel checks enterprise.kernel and its old name
+// enterprise.tetragon on every OS (one config may serve Linux, macOS and
+// Windows hosts). Writing both is refused: the old name is an alias, never a
+// second source to merge.
+func validateEnterpriseKernel(e EnterpriseConfig) error {
+	if !kernelEmpty(e.Kernel) && !tetragonEmpty(e.Tetragon) {
+		return fmt.Errorf("config: enterprise.kernel and enterprise.tetragon are both set; enterprise.tetragon is the old name of enterprise.kernel (accepted until 1.2.0): move its keys into enterprise.kernel and remove it")
+	}
+	if !tetragonEmpty(e.Tetragon) {
+		return validateEnterpriseKernelBlock("enterprise.tetragon", e.Tetragon.kernel(), false)
+	}
+	return validateEnterpriseKernelBlock("enterprise.kernel", e.Kernel, true)
+}
+
+// validateEnterpriseKernelBlock checks one block's format under its key.
+// The old block has no backend key.
+func validateEnterpriseKernelBlock(key string, t EnterpriseKernelConfig, hasBackend bool) error {
+	if hasBackend {
+		if err := oneOf(key+".backend", t.Backend,
+			KernelBackendAuto, KernelBackendTetragon, KernelBackendShirudo, KernelBackendNative); err != nil {
+			return err
+		}
+	}
+	if err := oneOf(key+".mode", t.Mode,
 		TetragonModeOff, TetragonModeConsume, TetragonModeObserve, TetragonModeEnforce); err != nil {
 		return err
 	}
 	if strings.TrimSpace(t.BurnIn) != "" {
 		if _, err := parseTetragonBurnIn(t.BurnIn); err != nil {
-			return fmt.Errorf("config: enterprise.tetragon.burn_in %q must be 0 or whole hours from 24h to 2160h", t.BurnIn)
+			return fmt.Errorf("config: %s.burn_in %q must be 0 or whole hours from 24h to 2160h", key, t.BurnIn)
 		}
 	}
 	acks := t.EnforceAck.Canonical()
 	if len(acks) > MaxTetragonEnforceAcks {
-		return fmt.Errorf("config: enterprise.tetragon.enforce_ack lists %d digests; list at most %d (the builds a ring upgrade runs at once)", len(acks), MaxTetragonEnforceAcks)
+		return fmt.Errorf("config: %s.enforce_ack lists %d digests; list at most %d (the builds a ring upgrade runs at once)", key, len(acks), MaxTetragonEnforceAcks)
 	}
 	for _, ack := range acks {
 		if !tetragonEnforceAckPattern.MatchString(ack) {
-			return fmt.Errorf("config: enterprise.tetragon.enforce_ack %q must be sha256: and 12 lowercase hex digits, the kernel_policy digest that `sudo %s enterprise linux tetragon verify --ready-for enforce` prints", ack, managed.StandaloneGatewayPath("linux"))
+			return fmt.Errorf("config: %s.enforce_ack %q must be sha256: and 12 lowercase hex digits, the kernel_policy digest that `sudo %s enterprise linux kernel verify --ready-for enforce` prints", key, ack, managed.StandaloneGatewayPath("linux"))
 		}
 	}
-	if err := oneOf("enterprise.tetragon.customer_events", t.CustomerEvents,
+	if err := oneOf(key+".customer_events", t.CustomerEvents,
 		TetragonCustomerEventsAgent, TetragonCustomerEventsOff); err != nil {
 		return err
 	}
@@ -1401,7 +1532,7 @@ func enterpriseBlockEmpty(e EnterpriseConfig) bool {
 		strings.TrimSpace(e.Trust.Mode) == "" && len(e.Trust.AllowedSigners) == 0 &&
 		strings.TrimSpace(e.Coexistence.PerUserInstall) == "" && e.Coexistence.DisableSelfUpdate == nil &&
 		strings.TrimSpace(e.Network.HTTPSProxy) == "" && strings.TrimSpace(e.Network.NoProxy) == "" &&
-		tetragonEmpty(e.Tetragon) &&
+		tetragonEmpty(e.Tetragon) && kernelEmpty(e.Kernel) &&
 		e.OpenShell == (EnterpriseOpenShellConfig{}) &&
 		len(e.Identity.TrustedConnectors) == 0 &&
 		accountJoinEmpty(e.AccountJoin) &&
@@ -1707,7 +1838,7 @@ func validateEnterpriseConfig(cfg *Config) error {
 			}
 		}
 	}
-	return validateEnterpriseTetragon(e.Tetragon)
+	return validateEnterpriseKernel(e)
 }
 
 // EgressProxy returns the administrator's outbound proxy for this managed

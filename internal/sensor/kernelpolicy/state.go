@@ -278,7 +278,7 @@ type FileState struct {
 }
 
 // State is the helper's whole published state, read by the root CLI, verify
-// and the gateway. It is the shape of `enterprise linux tetragon status
+// and the gateway. It is the shape of `enterprise linux kernel status
 // --json` and of the kernel_status reply.
 type State struct {
 	FileState

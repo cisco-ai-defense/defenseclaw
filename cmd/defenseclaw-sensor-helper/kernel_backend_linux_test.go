@@ -13,10 +13,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/sensor/acquire"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend"
+	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelpolicy"
 )
 
 // TestKernelBackendStatus pins what kernel_status says about the backend:
@@ -46,5 +49,37 @@ func TestKernelBackendStatus(t *testing.T) {
 	}
 	if err := json.Unmarshal(data, &old); err != nil || !old.Available {
 		t.Fatalf("old decode: %v %+v", err, old)
+	}
+}
+
+// A backend other than Tetragon never gets a Tetragon session: the Tetragon
+// runtime runs mode off (retire only), and kernel_status keeps the asked mode
+// and says why nothing loads. Tetragon and auto run the drop-in unchanged.
+func TestNonTetragonBackendTurnsTheTetragonRuntimeOff(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	asked := kernelpolicy.Intent{Mode: kernelpolicy.ModeEnforce, BurnIn: kernelpolicy.DefaultBurnIn}
+	for _, want := range []kernelbackend.Kind{"", kernelbackend.KindTetragon} {
+		asked.Backend = want
+		selected := kernelbackend.Select(context.Background(), false, want, nil)
+		if got := tetragonIntent(asked, selected, logger); got.Mode != kernelpolicy.ModeEnforce {
+			t.Fatalf("backend %q: tetragon runtime mode %s", want, got.Mode)
+		}
+		status := acquire.KernelStatus{Available: true, Mode: "enforce", Tetragon: &acquire.KernelTetragon{Connected: true}}
+		withBackend(&status, selected, asked)
+		if !status.Available || status.Tetragon == nil || status.Reason != "" {
+			t.Fatalf("backend %q: status %+v", want, status)
+		}
+	}
+	for _, want := range []kernelbackend.Kind{kernelbackend.KindShirudo, kernelbackend.KindNative} {
+		asked.Backend = want
+		selected := kernelbackend.Select(context.Background(), false, want, nil)
+		if got := tetragonIntent(asked, selected, logger); got.Mode != kernelpolicy.ModeOff {
+			t.Fatalf("backend %s: tetragon runtime mode %s, want off", want, got.Mode)
+		}
+		status := acquire.KernelStatus{Mode: "off", Tetragon: &acquire.KernelTetragon{}}
+		withBackend(&status, selected, asked)
+		if status.Available || status.Tetragon != nil || status.IntentMode != "enforce" || status.Reason == "" || len(status.Warnings) != 1 {
+			t.Fatalf("backend %s: status %+v", want, status)
+		}
 	}
 }

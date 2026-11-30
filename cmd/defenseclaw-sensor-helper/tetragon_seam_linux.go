@@ -19,7 +19,9 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -58,10 +60,11 @@ func policyDialer(scope tetragon.Scope) kernelpolicy.DialFunc {
 // helper's lifetime: the event sessions write it, the reconciler publishes
 // it in the state file and kernel_status reads it as it is now.
 func startKernelPolicy(ctx context.Context, logger *slog.Logger, homes []string, manifest string) *acquire.TetragonConfig {
-	intent := kernelPolicyIntent(envvars.Lookup, logger)
-	// This build carries one runnable backend, Tetragon, so auto selects it
+	asked := kernelPolicyIntent(envvars.Lookup, logger)
+	// This build carries one runnable backend, Tetragon: auto selects it
 	// and no prober runs; mode off selects nothing at all.
-	backend := kernelbackend.Select(ctx, intent.Mode == kernelpolicy.ModeOff, kernelbackend.KindAuto, nil)
+	backend := kernelbackend.Select(ctx, asked.Mode == kernelpolicy.ModeOff, asked.Backend, nil)
+	intent := tetragonIntent(asked, backend, logger)
 	scope := tetragon.ScopeCleanup
 	if intent.Mode.LoadsPolicies() {
 		scope = tetragon.ScopePolicy
@@ -76,7 +79,7 @@ func startKernelPolicy(ctx context.Context, logger *slog.Logger, homes []string,
 		OwnObservePolicy: func(name string) bool { return controller.OwnsPolicy(name, kernelpolicy.FamilyObserve) },
 		KernelStatus: func(context.Context) (acquire.KernelStatus, error) {
 			status := kernelStatusOf(controller.Status(), intent)
-			status.Backend = kernelBackendStatus(backend)
+			withBackend(&status, backend, asked)
 			withCustomer(&status, ledger, time.Now(), tetragonInstalled())
 			status.CountersEpoch = countersEpoch
 			return status, nil
@@ -95,6 +98,43 @@ func startKernelPolicy(ctx context.Context, logger *slog.Logger, homes []string,
 		})
 	}
 	return config
+}
+
+// tetragonIntent is the intent the Tetragon runtime runs. When the selected
+// backend is not Tetragon (native, or a named backend this host or build
+// lacks), the helper uses no Tetragon session at all: it runs mode off, which
+// retires only the policies it recorded earlier and streams nothing. A named
+// backend is never swapped for Tetragon.
+func tetragonIntent(asked kernelpolicy.Intent, backend kernelbackend.Selected, logger *slog.Logger) kernelpolicy.Intent {
+	if backend.Kind == "" || backend.Kind == kernelbackend.KindTetragon {
+		return asked
+	}
+	logger.Warn("kernel backend is not tetragon; DefenseClaw opens no Tetragon session and retires the policies it loaded",
+		"backend", backend.Kind, "want", backend.Want, "capped", backend.Capped, "reason", backend.Reason, "mode", asked.Mode)
+	off := asked
+	off.Mode = kernelpolicy.ModeOff
+	return off
+}
+
+// withBackend adds the selection to kernel_status. When the Tetragon runtime
+// was turned off because another backend was selected, the status keeps the
+// mode the drop-in asked for and says why nothing runs.
+func withBackend(status *acquire.KernelStatus, backend kernelbackend.Selected, asked kernelpolicy.Intent) {
+	status.Backend = kernelBackendStatus(backend)
+	if backend.Kind == "" || backend.Kind == kernelbackend.KindTetragon {
+		return
+	}
+	status.Available = false
+	status.IntentMode = string(asked.Mode)
+	status.Tetragon = nil
+	reason := backend.Reason
+	if reason == "" {
+		reason = kernelbackend.ReasonBackendNative + ": cn_proc and fanotify only, no kernel controls"
+	}
+	status.Reason = reason
+	if code, _, _ := strings.Cut(reason, ":"); code != "" && !slices.Contains(status.Warnings, code) {
+		status.Warnings = append(status.Warnings, code)
+	}
 }
 
 // kernelBackendStatus is the selection as kernel_status carries it.

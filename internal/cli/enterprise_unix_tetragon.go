@@ -22,7 +22,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 
-// unixTetragonOptions are the flags of `enterprise linux tetragon <action>`.
+// unixTetragonOptions are the flags of `enterprise linux kernel <action>`.
 type unixTetragonOptions struct {
 	pauseFor    time.Duration
 	untilReboot bool
@@ -32,18 +32,36 @@ type unixTetragonOptions struct {
 	json        bool
 }
 
-// newUnixTetragonCommand is `enterprise linux tetragon`: the root view of the
+// newUnixKernelCommand is `enterprise linux kernel`: the root view of the
 // DefenseClaw kernel controls the managed sensor helper keeps in the host's
-// Tetragon, and the break-glass pause of their enforcement. It reads the
-// helper's state files and writes only the pause file; it never connects to
-// Tetragon.
-func newUnixTetragonCommand() *cobra.Command {
+// kernel backend (Tetragon today), and the break-glass pause of their
+// enforcement. It reads the helper's state files and writes only the pause
+// file; it never connects to Tetragon.
+func newUnixKernelCommand() *cobra.Command {
+	return newUnixKernelGroup("kernel")
+}
+
+// newUnixTetragonAliasCommand is `enterprise linux tetragon`, the old name of
+// `enterprise linux kernel`, kept (hidden) until 1.2.0 so existing plays keep
+// working. It runs the same code with the same output and exit codes, and
+// prints one line on stderr naming the new command.
+func newUnixTetragonAliasCommand() *cobra.Command {
+	group := newUnixKernelGroup("tetragon")
+	group.Hidden = true
+	group.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		fmt.Fprintln(cmd.ErrOrStderr(), "note: `enterprise linux tetragon` is the old name of `enterprise linux kernel`; use that (the old name is removed in 1.2.0)")
+		return nil
+	}
+	return group
+}
+
+func newUnixKernelGroup(use string) *cobra.Command {
 	group := &cobra.Command{
-		Use:   "tetragon",
-		Short: "Check, show or pause DefenseClaw's kernel controls in the host's Tetragon",
-		Long: `Check whether this host is ready for a Tetragon mode, show what the managed
-sensor helper does with the host's Tetragon (enterprise.tetragon), or pause and
-resume the enforcement of DefenseClaw's kernel controls.
+		Use:   use,
+		Short: "Check, show or pause DefenseClaw's kernel controls in the host's kernel backend",
+		Long: `Check whether this host is ready for a kernel mode, show what the managed
+sensor helper does with the host's kernel backend (enterprise.kernel; Tetragon
+today), or pause and resume the enforcement of DefenseClaw's kernel controls.
 
 verify is the readiness check: without --ready-for it checks the mode the
 config asks for; with --ready-for consume, observe or enforce it checks what
@@ -68,7 +86,7 @@ config change.
 
 These commands read the helper's state files and write only the pause file;
 they never connect to Tetragon. Run as root:
-sudo ` + managed.StandaloneGatewayPath("linux") + ` enterprise linux tetragon ...
+sudo ` + managed.StandaloneGatewayPath("linux") + ` enterprise linux kernel ...
 
 Exit codes: 0 success, 1 failure, 2 invalid arguments.`,
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
@@ -82,10 +100,10 @@ Exit codes: 0 success, 1 failure, 2 invalid arguments.`,
 	}
 	group.SetFlagErrorFunc(lifecycleFlagError)
 	group.AddCommand(
-		newUnixTetragonActionCommand("verify", "Check that this host is ready for a Tetragon mode, with a fix for each failing check (read-only)"),
+		newUnixTetragonActionCommand("verify", "Check that this host is ready for a kernel mode, with a fix for each failing check (read-only)"),
 		newUnixTetragonActionCommand("status", "Show the kernel controls, the burn-in of each user, your policies, pauses, overrides and orphans (read-only)"),
 		newUnixTetragonActionCommand("pause", "Pause kernel enforcement for every user on this host until the pause expires (default 4h, at most 7d)"),
-		newUnixTetragonActionCommand("resume", "Remove the pause; the sensor helper re-applies enterprise.tetragon"),
+		newUnixTetragonActionCommand("resume", "Remove the pause; the sensor helper re-applies enterprise.kernel"),
 	)
 	return group
 }

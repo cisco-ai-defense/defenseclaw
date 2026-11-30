@@ -31,6 +31,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisestatus"
+	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelpolicy"
 )
 
@@ -44,7 +45,7 @@ import (
 //     for good (uninstall, purge, rollback), before binaries or state go;
 //   - reports the caps, the helper's published state and the problems verify
 //     fails on;
-//   - is the root CLI: `enterprise linux tetragon status|pause|resume`, which
+//   - is the root CLI: `enterprise linux kernel status|pause|resume`, which
 //     reads the helper's state files and writes only the pause file.
 
 // The warning and problem codes and their words are in tetragon_codes.go.
@@ -55,8 +56,8 @@ const tetragonInfoPath = "/var/run/tetragon/tetragon-info.json"
 // guardrailActionMode is the guardrail mode whose hooks block.
 const guardrailActionMode = "action"
 
-// tetragonIntent is enterprise.tetragon as the sensor helper's drop-in
-// carries it: the mode with the caps config alone decides applied (the OS,
+// tetragonIntent is enterprise.kernel (or its old name enterprise.tetragon)
+// as the sensor helper's drop-in carries it: the mode with the caps config alone decides applied (the OS,
 // Plane C), the canonical burn-in and approval, and the enrolled connectors
 // that may be anchored for a deny.
 type tetragonIntent struct {
@@ -70,7 +71,16 @@ type tetragonIntent struct {
 	Mode       string
 	// Reason is the status code of a cap that overrides Configured.
 	Reason string
-	BurnIn string
+	// Key is the config path the block was read from: enterprise.kernel, or
+	// enterprise.tetragon when only the old name is written.
+	Key string
+	// Backend is the kernel backend asked for: auto, or the one named.
+	Backend string
+	// KernelWritten is set when the config writes enterprise.kernel itself.
+	// Only then does the drop-in header name it; a host whose config writes
+	// the old block, or neither, renders the drop-in it always did.
+	KernelWritten bool
+	BurnIn        string
 	// EnforceAck are the approved digests, canonical (nil for none).
 	EnforceAck []string
 	// CustomerEvents is agent or off.
@@ -113,15 +123,16 @@ func (t tetragonIntent) capReason() string {
 // the enrolled (enabled) connectors.
 func tetragonIntentOf(cfg *config.Config, goos string, connectors []string) tetragonIntent {
 	if cfg == nil {
-		defaults := config.EnterpriseTetragonConfig{}.Effective()
-		return tetragonIntent{Configured: config.TetragonModeConsume, Mode: config.TetragonModeConsume,
-			BurnIn: defaults.BurnIn, CustomerEvents: defaults.CustomerEvents}
+		defaults := config.EnterpriseKernelConfig{}.Effective()
+		return tetragonIntent{Configured: config.TetragonModeConsume, Mode: config.TetragonModeConsume, Key: "enterprise.kernel",
+			Backend: defaults.Backend, BurnIn: defaults.BurnIn, CustomerEvents: defaults.CustomerEvents}
 	}
-	block := cfg.Enterprise.Tetragon
+	block := cfg.Enterprise.KernelBlock()
 	effective := block.Effective()
 	mode, reason := cfg.TetragonMode(goos)
 	intent := tetragonIntent{
 		Written: !block.IsDefault(), Configured: effective.Mode, Mode: mode, Reason: reason,
+		Key: cfg.Enterprise.KernelBlockKey(), Backend: effective.Backend, KernelWritten: cfg.Enterprise.Kernel.Written(),
 		BurnIn: effective.BurnIn, EnforceAck: effective.EnforceAck, CustomerEvents: effective.CustomerEvents,
 		PlaneC: cfg.PlaneCSelected(),
 	}
@@ -183,6 +194,16 @@ func machinePolicyAnchors(cfg *config.Config, goos string, connectors []string) 
 	return out
 }
 
+// keyName is the config path the block was read from; an intent built
+// without one (tests, the default intent of an unreadable config) names the
+// old key, as every message did before enterprise.kernel.
+func (t tetragonIntent) keyName() string {
+	if t.Key == "" {
+		return oldKernelKey
+	}
+	return t.Key
+}
+
 // helperMode is the mode the helper runs with this intent, after the caps.
 // Without a drop-in the helper runs its own default, consume, which is the
 // default intent's mode; a host without Plane C gets a drop-in that runs it
@@ -209,14 +230,20 @@ func (t tetragonIntent) rendersDropin() bool { return t.Written || t.DefaultPlan
 // value enforce_ack approves. ENFORCE_ACK is a comma list (one digest, or
 // several while a ring upgrade runs two builds); CUSTOMER_EVENTS appears only
 // when it is not the default, MACHINE_POLICY_CONNECTORS only when it names
-// one.
+// one, KERNEL_BACKEND only when it is not auto. The header names the config
+// key the block was read from, so an old enterprise.tetragon block renders
+// the header it always did.
 func (t tetragonIntent) dropin() []byte {
 	if !t.rendersDropin() {
 		return nil
 	}
 	var b strings.Builder
 	b.WriteString("# Written by the DefenseClaw enterprise lifecycle. Do not edit.\n")
-	fmt.Fprintf(&b, "# defenseclaw-derived: enterprise.tetragon kernel_policy=%s\n", kernelpolicy.Digest())
+	header := oldKernelKey
+	if t.KernelWritten {
+		header = "enterprise.kernel"
+	}
+	fmt.Fprintf(&b, "# defenseclaw-derived: %s kernel_policy=%s\n", header, kernelpolicy.Digest())
 	b.WriteString("[Service]\n")
 	lines := [][2]string{
 		{kernelpolicy.EnvMode, t.Mode},
@@ -229,6 +256,9 @@ func (t tetragonIntent) dropin() []byte {
 	}
 	if len(t.MachinePolicy) > 0 {
 		lines = append(lines, [2]string{kernelpolicy.EnvMachinePolicyConnectors, strings.Join(t.MachinePolicy, ",")})
+	}
+	if t.Backend != "" && t.Backend != config.KernelBackendAuto {
+		lines = append(lines, [2]string{kernelpolicy.EnvKernelBackend, t.Backend})
 	}
 	for _, line := range lines {
 		fmt.Fprintf(&b, "Environment=%s\n", systemdQuote(line[0]+"="+line[1]))
@@ -246,7 +276,7 @@ func (l *lifecycle) noteTetragonRestart(ctx context.Context, p *plan, changed ma
 		return
 	}
 	if unit, ok := l.helperUnit(); ok && l.env.Services.Active(ctx, unit) {
-		l.noteChange("the sensor helper restarted into enterprise.tetragon mode %s", p.config.Tetragon.helperMode())
+		l.noteChange("the sensor helper restarted into %s mode %s", p.config.Tetragon.keyName(), p.config.Tetragon.helperMode())
 	}
 }
 
@@ -291,7 +321,7 @@ func (l *lifecycle) waitHelperMode(ctx context.Context, unit Unit, wanted string
 			if l.opts.FromPackage {
 				retry = "retry the package command"
 			}
-			return fmt.Errorf("%s did not publish enterprise.tetragon mode %s within %s (%s); inspect `sudo journalctl -u defenseclaw-sensor-helper.service --no-pager`, correct the helper service failure, then %s",
+			return fmt.Errorf("%s did not publish kernel mode %s within %s (%s); inspect `sudo journalctl -u defenseclaw-sensor-helper.service --no-pager`, correct the helper service failure, then %s",
 				unit.Name, wanted, env.ReadyTimeout, last, retry)
 		}
 		select {
@@ -508,6 +538,9 @@ func tetragonFindings(in tetragonInputs) []tetragonFinding {
 			return
 		}
 		seen[code] = true
+		if facts.Key == "" {
+			facts.Key = intent.Key
+		}
 		out = append(out, tetragonFinding{Code: code, Message: tetragonMessage(code, facts), Problem: problem})
 	}
 	if goos != "linux" {
@@ -518,6 +551,14 @@ func tetragonFindings(in tetragonInputs) []tetragonFinding {
 	}
 	digest := kernelpolicy.Digest()
 	if haveIntent {
+		// This build runs DefenseClaw's kernel controls on Tetragon only: a
+		// named backend other than Tetragon loads none (never a fallback).
+		switch intent.Backend {
+		case config.KernelBackendShirudo:
+			add(true, kernelbackend.ReasonBackendUnavailable, tetragonFacts{Detail: intent.Backend})
+		case config.KernelBackendNative:
+			add(false, kernelbackend.ReasonBackendNative, tetragonFacts{})
+		}
 		if intent.Reason == config.TetragonReasonPlaneCOff {
 			add(false, config.TetragonReasonPlaneCOff, tetragonFacts{Mode: intent.Configured})
 		}
@@ -721,7 +762,7 @@ func hasWarningCode(r *enterprisestatus.Result, code string) bool {
 	return false
 }
 
-// ---- enterprise linux tetragon status|pause|resume ----
+// ---- enterprise linux kernel status|pause|resume ----
 
 // Tetragon CLI actions.
 const (
@@ -734,7 +775,7 @@ const (
 // (testdata/tetragon_status.schema.json).
 const TetragonStatusSchemaVersion = 1
 
-// TetragonOptions are the inputs of `enterprise linux tetragon <action>`.
+// TetragonOptions are the inputs of `enterprise linux kernel <action>`.
 type TetragonOptions struct {
 	Action      string
 	For         time.Duration
@@ -744,7 +785,7 @@ type TetragonOptions struct {
 	User string
 }
 
-// TetragonReport is the result of `enterprise linux tetragon <action>`, and
+// TetragonReport is the result of `enterprise linux kernel <action>`, and
 // with --json its exact output.
 type TetragonReport struct {
 	SchemaVersion int    `json:"schema_version"`
@@ -822,6 +863,11 @@ type TetragonIntentView struct {
 	// every eligible account (vendor machine policy, no targets.yaml row).
 	MachinePolicyConnectors []string `json:"machine_policy_connectors"`
 	Dropin                  bool     `json:"dropin"`
+	// Key is the config path the block was read from: enterprise.kernel,
+	// or enterprise.tetragon (its old name) when only that one is written.
+	// Backend is the kernel backend asked for (auto when unset).
+	Key     string `json:"config_key,omitempty"`
+	Backend string `json:"backend,omitempty"`
 }
 
 // TetragonHelperView is the sensor helper as its unit and state say.
@@ -954,7 +1000,7 @@ var tetragonLoginUID = func() int {
 	return os.Getuid()
 }
 
-// RunTetragon runs `enterprise linux tetragon <action>`.
+// RunTetragon runs `enterprise linux kernel <action>`.
 func RunTetragon(ctx context.Context, env *Env, opts TetragonOptions) *TetragonReport {
 	rep := &TetragonReport{
 		SchemaVersion: TetragonStatusSchemaVersion, Action: opts.Action,
@@ -973,7 +1019,7 @@ func RunTetragon(ctx context.Context, env *Env, opts TetragonOptions) *TetragonR
 	}
 	switch {
 	case env.GOOS != "linux":
-		rep.addError(codeUnsupportedPlatform, "Tetragon is a Linux sensor; enterprise linux tetragon runs on Linux hosts only")
+		rep.addError(codeUnsupportedPlatform, "Tetragon is a Linux sensor; enterprise linux kernel runs on Linux hosts only")
 		return finish(enterprisestatus.UnixExitInvalidArgs)
 	case env.Geteuid() != 0:
 		rep.addError(codeNotRoot, "run this command as root (sudo or the MDM agent): the sensor helper's state is root-only")
@@ -1009,7 +1055,8 @@ func RunTetragon(ctx context.Context, env *Env, opts TetragonOptions) *TetragonR
 			return finish(enterprisestatus.UnixExitFailure)
 		}
 		if had {
-			rep.Changes = append(rep.Changes, "resumed kernel enforcement for every user on this host; the sensor helper re-applies enterprise.tetragon on its next pass")
+			installed, _ := env.installedTetragonIntent()
+			rep.Changes = append(rep.Changes, "resumed kernel enforcement for every user on this host; the sensor helper re-applies "+installed.keyName()+" on its next pass")
 		} else {
 			rep.Changes = append(rep.Changes, "no pause was in force")
 		}
@@ -1083,6 +1130,7 @@ func (rep *TetragonReport) fill(env *Env, intent tetragonIntent, haveIntent bool
 		Approval:          approvalOf(intent),
 		EnforceConnectors: nonNil(intent.EnforceConnectors), GuardrailObserve: nonNil(intent.GuardrailObserve),
 		MachinePolicyConnectors: nonNil(intent.MachinePolicy), Dropin: intent.rendersDropin(),
+		Key: intent.Key, Backend: intent.Backend,
 	}
 	rep.Helper = TetragonHelperView{
 		Unit: unitSensorHelper, Running: running, PID: state.HelperPID, Mode: string(state.Intent.Mode),
@@ -1440,7 +1488,7 @@ func statusNext(in tetragonInputs, probes tetragonProbes, now time.Time) []strin
 		return nil
 	}
 	verify := func(args ...string) string {
-		return "  " + adminCommand(append([]string{"enterprise", "linux", "tetragon", "verify"}, args...)...)
+		return "  " + adminCommand(append([]string{"enterprise", "linux", "kernel", "verify"}, args...)...)
 	}
 	current := tetragonReadiness(in, mode, probes, now)
 	if !current.Ready {
@@ -1598,7 +1646,7 @@ func kernelControlsLine(rep *TetragonReport) string {
 	case "stale":
 		return rep.KernelPolicy + ", enforce_ack is for another build (" + rep.Intent.EnforceAck + ")"
 	}
-	return rep.KernelPolicy + ", not approved yet (set enterprise.tetragon.enforce_ack to it)"
+	return rep.KernelPolicy + ", not approved yet (set " + defaultStr(rep.Intent.Key, oldKernelKey) + ".enforce_ack to it)"
 }
 
 // WriteTetragonReport prints a report: JSON, or the text summary (lines
@@ -1615,7 +1663,7 @@ func WriteTetragonReport(w io.Writer, rep *TetragonReport, asJSON bool) error {
 	if (rep.Action == TetragonActionPause || rep.Action == TetragonActionResume) && rep.OK {
 		// The change is the answer; the host's state has its own command
 		// (and shows the helper's view only after its next pass).
-		fmt.Fprintf(w, "  check the host with: %s\n", adminCommand("enterprise", "linux", "tetragon", "status"))
+		fmt.Fprintf(w, "  check the host with: %s\n", adminCommand("enterprise", "linux", "kernel", "status"))
 		return nil
 	}
 	if rep.Helper.Unit == "" {

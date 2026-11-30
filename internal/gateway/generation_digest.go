@@ -144,41 +144,50 @@ func configDigest(cfg *config.Config, scope digestScope) (string, error) {
 	return sha256Digest(canonical), nil
 }
 
-// dropTetragonDefaults removes the enterprise.tetragon values equal to their
-// built-in defaults (mode consume, burn_in 168h, an empty enforce_ack,
-// customer_events agent) from the marshalled config, and the block (and an
-// enterprise block it leaves empty) once nothing is left: an absent block and
-// one that spells out the defaults are the same intent and digest the same.
-// An enforce_ack list of two or more digests is never a default; a one-item
-// list marshals as its string.
+// dropTetragonDefaults removes the enterprise.kernel and enterprise.tetragon
+// (its old name) values equal to their built-in defaults (mode consume,
+// backend auto, burn_in 168h, an empty enforce_ack, customer_events agent)
+// from the marshalled config, and a block (and an enterprise block it leaves
+// empty) once nothing is left: an absent block and one that spells out the
+// defaults are the same intent and digest the same. An enforce_ack list of
+// two or more digests is never a default; a one-item list marshals as its
+// string. A config that writes only the old block digests as it always did.
 func dropTetragonDefaults(doc any) {
 	root, _ := doc.(map[string]any)
 	enterprise, _ := root["enterprise"].(map[string]any)
-	tetragon, _ := enterprise["tetragon"].(map[string]any)
-	if tetragon == nil {
-		return
-	}
-	text := func(key string) string {
-		value, _ := tetragon[key].(string)
-		return value
-	}
-	written := config.EnterpriseTetragonConfig{Mode: text("mode"), BurnIn: text("burn_in"),
-		EnforceAck: config.TetragonEnforceAcks{text("enforce_ack")}, CustomerEvents: text("customer_events")}
-	effective, defaults := written.Effective(), config.EnterpriseTetragonConfig{}.Effective()
-	for key, isDefault := range map[string]bool{
-		"mode":            effective.Mode == defaults.Mode,
-		"burn_in":         effective.BurnIn == defaults.BurnIn,
-		"enforce_ack":     len(effective.EnforceAck) == 0,
-		"customer_events": effective.CustomerEvents == defaults.CustomerEvents,
-	} {
-		if _, isText := tetragon[key].(string); isDefault && isText {
-			delete(tetragon, key)
+	seen := false
+	for _, name := range []string{"tetragon", "kernel"} {
+		block, _ := enterprise[name].(map[string]any)
+		if block == nil {
+			continue
+		}
+		seen = true
+		text := func(key string) string {
+			value, _ := block[key].(string)
+			return value
+		}
+		written := config.EnterpriseKernelConfig{Mode: text("mode"), Backend: text("backend"), BurnIn: text("burn_in"),
+			EnforceAck: config.TetragonEnforceAcks{text("enforce_ack")}, CustomerEvents: text("customer_events")}
+		effective, defaults := written.Effective(), config.EnterpriseKernelConfig{}.Effective()
+		isDefault := map[string]bool{
+			"mode":            effective.Mode == defaults.Mode,
+			"burn_in":         effective.BurnIn == defaults.BurnIn,
+			"enforce_ack":     len(effective.EnforceAck) == 0,
+			"customer_events": effective.CustomerEvents == defaults.CustomerEvents,
+		}
+		if name == "kernel" {
+			isDefault["backend"] = effective.Backend == defaults.Backend
+		}
+		for key, dflt := range isDefault {
+			if _, isText := block[key].(string); dflt && isText {
+				delete(block, key)
+			}
+		}
+		if len(block) == 0 {
+			delete(enterprise, name)
 		}
 	}
-	if len(tetragon) == 0 {
-		delete(enterprise, "tetragon")
-	}
-	if len(enterprise) == 0 {
+	if seen && len(enterprise) == 0 {
 		delete(root, "enterprise")
 	}
 }

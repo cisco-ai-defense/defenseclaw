@@ -261,8 +261,9 @@ def config_get(app: AppContext, key: str, fmt: str, effective: bool) -> None:
     asset_policy.skill.denied[0].name. A key config.yaml leaves out prints
     its default, with a note on stderr. With --effective, guardrail levels
     (guardrail.block_at, guardrail.connectors.<c>.alert_at) and admission[.<type>]
-    print what the gateway resolves them to, and enterprise.tetragon[.<key>]
-    what the managed Linux sensor helper runs; admission keys config.yaml leaves
+    print what the gateway resolves them to, and enterprise.kernel[.<key>]
+    (or its old name enterprise.tetragon[.<key>]) what the managed Linux
+    sensor helper runs; admission keys config.yaml leaves
     out always print that resolved value, as do guardrail.cisco_trust_level and
     the guardrail levels when unset. Exits 1 when the key has no value
     and no default, and 2 for an unknown section.
@@ -552,21 +553,31 @@ def _effective_value(app: AppContext, parts: list[str]) -> tuple[object, str] | 
         return value, sources.get(parts[2], _whole_source(sources)) if len(parts) > 2 else _whole_source(sources)
     if parts[:2] == ["enterprise", "tetragon"] and len(parts) <= 3:
         return _tetragon_effective_value(app, cfg, parts[2:])
+    if parts[:2] == ["enterprise", "kernel"] and len(parts) <= 3:
+        return _tetragon_effective_value(app, cfg, parts[2:], kernel=True)
     return None
 
 
-def _tetragon_effective_value(app: AppContext, cfg: object, rest: list) -> tuple[object, str] | None:
-    """enterprise.tetragon[.<key>] as the managed Linux sensor helper runs it."""
-    from defenseclaw.config import effective_tetragon
+def _tetragon_effective_value(
+    app: AppContext, cfg: object, rest: list, *, kernel: bool = False
+) -> tuple[object, str] | None:
+    """enterprise.tetragon[.<key>], or with ``kernel`` enterprise.kernel[.<key>]
+    (read from its old name when only that one is written), as the managed
+    Linux sensor helper runs it."""
+    from defenseclaw.config import effective_kernel, effective_tetragon
     from defenseclaw.platform_support import host_os
 
     written = _show_data(app, source=True, effective=False, provenance=False)
-    view = effective_tetragon(
-        written,
-        deployment_mode=str(getattr(cfg, "deployment_mode", "") or ""),
-        runtime=getattr(getattr(cfg, "ai_discovery", None), "runtime", None),
-        os_name=host_os(),
-    )
+    effective = effective_kernel if kernel else effective_tetragon
+    try:
+        view = effective(
+            written,
+            deployment_mode=str(getattr(cfg, "deployment_mode", "") or ""),
+            runtime=getattr(getattr(cfg, "ai_discovery", None), "runtime", None),
+            os_name=host_os(),
+        )
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
     if not rest:
         return (
             {key: value for key, (value, _) in view.items()},

@@ -31,7 +31,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelpolicy"
 )
 
-// `enterprise linux tetragon verify [--ready-for MODE]`: the one-command
+// `enterprise linux kernel verify [--ready-for MODE]`: the one-command
 // readiness check (SPEC-TETRAGON-UX 5.2, 5.3). Without --ready-for it checks
 // the mode this host's config asks for; with it, what moving to that mode
 // needs. It changes nothing and never connects to Tetragon: it reads the
@@ -42,7 +42,7 @@ import (
 // management can gate on the exit code. tetragon status prints its Next:
 // footer from the same engine.
 
-// TetragonActionVerify is `enterprise linux tetragon verify`.
+// TetragonActionVerify is `enterprise linux kernel verify`.
 const TetragonActionVerify = "verify"
 
 // TetragonVerifySchemaVersion versions TetragonReadiness
@@ -99,7 +99,7 @@ const lsmListPath = "/sys/kernel/security/lsm"
 // must be to count as running now.
 const streamFresh = 2 * time.Minute
 
-// TetragonReadiness is the result of `enterprise linux tetragon verify`, and
+// TetragonReadiness is the result of `enterprise linux kernel verify`, and
 // with --json its exact output.
 type TetragonReadiness struct {
 	SchemaVersion int    `json:"schema_version"`
@@ -333,11 +333,11 @@ func tetragonReadiness(in tetragonInputs, readyFor string, probes tetragonProbes
 		case state.Pause.Pause != nil:
 			set(checkPause, checkWarn, withoutNextStep(tetragonMessage(kernelpolicy.WarnEnforcePaused,
 				tetragonFacts{Pause: state.Pause.Pause, SetBy: userLabel(state.Pause.Pause.SetByUID)}))+"; resume with:",
-				adminCommand("enterprise", "linux", "tetragon", "resume"))
+				adminCommand("enterprise", "linux", "kernel", "resume"))
 		default:
 			set(checkPause, checkWarn, withoutNextStep(tetragonMessage(kernelpolicy.WarnPauseInvalid,
 				tetragonFacts{PauseInvalid: state.Pause.Invalid}))+"; remove it with:",
-				adminCommand("enterprise", "linux", "tetragon", "resume"))
+				adminCommand("enterprise", "linux", "kernel", "resume"))
 		}
 		if len(state.Overrides) > 0 {
 			var parts []string
@@ -345,7 +345,7 @@ func tetragonReadiness(in tetragonInputs, readyFor string, probes tetragonProbes
 				parts = append(parts, string(family)+" "+overrideVerb(state.Overrides[family].Kind))
 			}
 			set(checkOverrides, checkWarn, "an operator changed DefenseClaw's policies in Tetragon ("+strings.Join(parts, ", ")+
-				"; the sensor helper does not undo it); to hand them back, change enterprise.tetragon.enforce_ack or mode in the admin config and apply it")
+				"; the sensor helper does not undo it); to hand them back, change "+intent.keyName()+".enforce_ack or mode in the admin config and apply it")
 		} else {
 			set(checkOverrides, checkPass, "no operator override")
 		}
@@ -519,7 +519,7 @@ func finishReadiness(rep *TetragonReadiness, checks map[string]TetragonCheck) *T
 // controls never loaded (GAP-0045). On a host whose mode loads none
 // (consume, off) there is nothing to check yet.
 func setPoliciesCheck(set func(id, status, message string, fix ...string), state kernelpolicy.State, intent tetragonIntent) {
-	status := adminCommand("enterprise", "linux", "tetragon", "status")
+	status := adminCommand("enterprise", "linux", "kernel", "status")
 	if !intent.helperModeLoadsPolicies() {
 		set(checkPolicies, checkInfo, "the sensor helper loads DefenseClaw's policies once mode observe runs; check again then")
 		return
@@ -1015,11 +1015,11 @@ func approvalFor(intent tetragonIntent, users []TetragonUserReadiness) *Tetragon
 
 // readinessNext is the next step after the checks.
 func readinessNext(rep *TetragonReadiness, failed []string) []string {
-	verify := adminCommand("enterprise", "linux", "tetragon", "verify", "--ready-for", rep.ReadyFor)
+	verify := adminCommand("enterprise", "linux", "kernel", "verify", "--ready-for", rep.ReadyFor)
 	switch {
 	case rep.ReadyFor == config.TetragonModeOff:
 		return []string{"This host runs mode off: DefenseClaw does not use Tetragon. Check a mode with:",
-			"  " + adminCommand("enterprise", "linux", "tetragon", "verify", "--ready-for", "consume")}
+			"  " + adminCommand("enterprise", "linux", "kernel", "verify", "--ready-for", "consume")}
 	case rep.ReadyFor == config.TetragonModeEnforce && modeRank(rep.Mode) < modeRank(config.TetragonModeObserve):
 		// The burn-in is measured in observe: name that step, not a fix.
 		text := "Not ready for enforce: this host runs " + rep.Mode + ", and the burn-in is measured in observe. Move to observe first"
@@ -1027,7 +1027,7 @@ func readinessNext(rep *TetragonReadiness, failed []string) []string {
 			text += " (and fix " + strings.Join(others, ", ") + ")"
 		}
 		return []string{text + "; check it with:",
-			"  " + adminCommand("enterprise", "linux", "tetragon", "verify", "--ready-for", config.TetragonModeObserve)}
+			"  " + adminCommand("enterprise", "linux", "kernel", "verify", "--ready-for", config.TetragonModeObserve)}
 	case len(failed) > 0:
 		return []string{
 			fmt.Sprintf("Not ready for %s: %d %s (%s). Fix %s, then run again:", rep.ReadyFor, len(failed),
@@ -1164,7 +1164,7 @@ func without(list []string, value string) []string {
 	return out
 }
 
-// RunTetragonVerify runs `enterprise linux tetragon verify [--ready-for]`.
+// RunTetragonVerify runs `enterprise linux kernel verify [--ready-for]`.
 func RunTetragonVerify(ctx context.Context, env *Env, readyFor string) *TetragonReadiness {
 	rep := &TetragonReadiness{SchemaVersion: TetragonVerifySchemaVersion, Action: TetragonActionVerify,
 		KernelPolicy: kernelpolicy.Digest(), Checks: []TetragonCheck{}, Users: []TetragonUserReadiness{}, Next: []string{},
@@ -1176,7 +1176,7 @@ func RunTetragonVerify(ctx context.Context, env *Env, readyFor string) *Tetragon
 	}
 	switch {
 	case env.GOOS != "linux":
-		return fail(enterprisestatus.UnixExitInvalidArgs, codeUnsupportedPlatform, "Tetragon is a Linux sensor; enterprise linux tetragon runs on Linux hosts only")
+		return fail(enterprisestatus.UnixExitInvalidArgs, codeUnsupportedPlatform, "Tetragon is a Linux sensor; enterprise linux kernel runs on Linux hosts only")
 	case readyFor != "" && modeRank(readyFor) == 0:
 		return fail(enterprisestatus.UnixExitInvalidArgs, codeInvalidArguments, fmt.Sprintf("--ready-for %q is not consume, observe or enforce", readyFor))
 	case env.Geteuid() != 0:

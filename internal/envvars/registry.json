@@ -450,6 +450,33 @@
       "since": "1.0.6"
     },
     {
+      "name": "DEFENSECLAW_SENSOR_KERNEL_BACKEND",
+      "category": "discovery",
+      "purpose": "The kernel backend the managed Linux sensor helper uses for DefenseClaw's kernel controls (enterprise.kernel.backend): tetragon (the host's Tetragon), shirudo (a Shirudo-enforcing host, Preview) or native (cn_proc and fanotify, observation only). Unset is auto: a Shirudo-enforcing host's shield when one is there, otherwise Tetragon. A named backend the host lacks is never replaced by another one: the helper opens no Tetragon session and reports kernel_backend_unavailable. Rendered by the enterprise lifecycle into the helper's systemd drop-in 30-defenseclaw-tetragon.conf only when it is not auto; read only by defenseclaw-sensor-helper --managed-enterprise.",
+      "default": "unset (auto)",
+      "accepted_values": [
+        "tetragon",
+        "shirudo",
+        "native",
+        "unset"
+      ],
+      "security_impact": "medium",
+      "surface_in_doctor": false,
+      "managed": "allow",
+      "consumers": [
+        {
+          "location": "internal/enterpriseunix/tetragon_cli.go",
+          "description": "The lifecycle renders enterprise.kernel.backend when it is not auto (the only writer)"
+        },
+        {
+          "location": "internal/sensor/kernelpolicy/types.go",
+          "description": "IntentFromLookup reads it; a malformed value falls back to auto"
+        }
+      ],
+      "since": "1.0.12",
+      "security_note": "Read from the root-owned drop-in only; the helper never reads config.yaml. A malformed value falls back to auto, and a named backend that is absent caps the helper at no kernel controls rather than switching backends."
+    },
+    {
       "name": "DEFENSECLAW_TASK_FAULTS",
       "category": "hook_internal",
       "purpose": "Path of the fault file the Agent Substrate relay gives a --task run; the actor kit hook adds one line for each hook call the gateway did not answer, so an agent that still exits 0 is not reported as a success. Set by the relay, not by people.",

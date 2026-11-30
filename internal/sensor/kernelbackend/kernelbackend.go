@@ -126,8 +126,9 @@ const (
 	// ReasonShirudoEnforcing: auto found a Shirudo-enforcing host, where
 	// Tetragon cannot load its programs.
 	ReasonShirudoEnforcing = "tetragon_unavailable_shirudo_enforcing"
-	// ReasonBackendInvalid: the drop-in's backend value was not a kind.
-	ReasonBackendInvalid = "kernel_backend_invalid"
+	// ReasonBackendNative: the administrator named the native backend, which
+	// observes only: no kernel control is loaded and Tetragon is not used.
+	ReasonBackendNative = "kernel_backend_native"
 )
 
 // Presence is one probe's answer.

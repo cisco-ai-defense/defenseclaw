@@ -20,6 +20,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelpolicy"
 )
 
@@ -167,6 +168,10 @@ type tetragonFacts struct {
 	ETA string
 	// Why says what the lifecycle was doing.
 	Why string
+	// Key is the config path of the kernel block the deployment writes
+	// (tetragonIntent.keyName): the messages name enterprise.tetragon, and
+	// tetragonMessage puts Key in its place when it is another one.
+	Key string
 }
 
 // tetragonCodeText is one code: its doctor spelling (when doctor reports it
@@ -184,9 +189,9 @@ type tetragonCodeText struct {
 }
 
 var (
-	gwVerifyEnforce = literal(adminCommand("enterprise", "linux", "tetragon", "verify", "--ready-for", "enforce"))
-	gwResume        = literal(adminCommand("enterprise", "linux", "tetragon", "resume"))
-	gwStatus        = literal(adminCommand("enterprise", "linux", "tetragon", "status"))
+	gwVerifyEnforce = literal(adminCommand("enterprise", "linux", "kernel", "verify", "--ready-for", "enforce"))
+	gwResume        = literal(adminCommand("enterprise", "linux", "kernel", "resume"))
+	gwStatus        = literal(adminCommand("enterprise", "linux", "kernel", "status"))
 	gwEnsure        = literal(adminCommand("enterprise", "linux", "ensure"))
 	gwRepair        = literal(adminCommand("enterprise", "linux", "repair"))
 	gwVerify        = literal(adminCommand("enterprise", "linux", "verify"))
@@ -243,6 +248,15 @@ var tetragonCodes = map[string]tetragonCodeText{
 		return "enterprise.tetragon.mode is " + defaultStr(f.Mode, "set") + ", but AI Discovery Plane C is off" +
 			" (the sensor helper runs with Tetragon off); " +
 			adminConfig("ai_discovery.runtime.enabled: true", "ai_discovery.runtime.enable_host_plane: true")
+	}},
+	kernelbackend.ReasonBackendUnavailable: {Message: func(f tetragonFacts) string {
+		return "enterprise.kernel.backend is " + defaultStr(f.Detail, "a backend") + ", which this host or this build does not have" +
+			" (the sensor helper loads no kernel control and does not fall back to Tetragon); set " +
+			literal("enterprise.kernel.backend: auto") + " in the admin config and apply it, or run the backend this host is meant to use"
+	}},
+	kernelbackend.ReasonBackendNative: {Message: func(tetragonFacts) string {
+		return "enterprise.kernel.backend is native (" + nativePlaneC + " and only observe: no kernel control is loaded and Tetragon is not used);" +
+			" set " + literal("enterprise.kernel.backend: auto") + " in the admin config and apply it to use the host's Tetragon"
 	}},
 	config.TetragonReasonNotApplicable: {Message: func(tetragonFacts) string {
 		return "enterprise.tetragon is set, but Tetragon runs only on Linux (this host ignores the block);" +
@@ -459,7 +473,7 @@ func tetragonMessage(fullCode string, f tetragonFacts) string {
 		f.Detail = strings.TrimSpace(detail)
 	}
 	if entry, ok := tetragonCodes[base]; ok {
-		return entry.Message(f)
+		return keyed(entry.Message(f), f.Key)
 	}
 	// A detail the caller already split off is part of what the helper wrote.
 	if !strings.Contains(fullCode, ":") && f.Detail != "" {
@@ -467,6 +481,19 @@ func tetragonMessage(fullCode string, f tetragonFacts) string {
 	}
 	return fullCode + " (reported by the sensor helper); see " + gwStatus
 }
+
+// keyed names the kernel block by the config path the deployment writes:
+// text is written with enterprise.tetragon, the old name an old config keeps
+// using; any other key replaces it.
+func keyed(text, key string) string {
+	if key == "" || key == oldKernelKey {
+		return text
+	}
+	return strings.ReplaceAll(text, oldKernelKey, key)
+}
+
+// oldKernelKey is the old name of enterprise.kernel, accepted until 1.2.0.
+const oldKernelKey = "enterprise.tetragon"
 
 // observedReasonWords say why an agent session is observed, not enforced.
 var observedReasonWords = map[string]string{

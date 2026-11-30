@@ -45,6 +45,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
+	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend"
 	kernel "github.com/defenseclaw/defenseclaw/policies/kernel"
 )
 
@@ -163,6 +164,11 @@ const (
 	// (enrollment.unenrolled_users is not deny). The helper enrolls each of
 	// them for every account of the enumerator's eligible-accounts record.
 	EnvMachinePolicyConnectors = "DEFENSECLAW_SENSOR_TETRAGON_MACHINE_POLICY_CONNECTORS"
+	// EnvKernelBackend is enterprise.kernel.backend when it is not auto:
+	// tetragon, shirudo or native (kernelbackend). The six variables above
+	// keep their names, so a drop-in still configures a helper of the
+	// previous release after a downgrade.
+	EnvKernelBackend = "DEFENSECLAW_SENSOR_KERNEL_BACKEND"
 )
 
 // MaxEnforceAcks bounds the digests enforce_ack may list: a release and
@@ -347,6 +353,8 @@ func AckMatches(ack string) bool { return kernel.AckMatches(ack) }
 // Intent is what the drop-in asks for. Only root-owned inputs reach it.
 type Intent struct {
 	Mode Mode
+	// Backend is the kernel backend the drop-in asks for; empty is auto.
+	Backend kernelbackend.Kind
 	// BurnIn is the covered time a user needs before it is enforced: 0, or
 	// MinBurnIn..MaxBurnIn.
 	BurnIn time.Duration
@@ -423,7 +431,8 @@ type Lookup func(name string) (string, bool)
 //   - a bad burn_in is the default 168h (longer is safer);
 //   - a bad enforce_ack, or a list with one bad digest or more than
 //     MaxEnforceAcks, is empty (no approval);
-//   - a bad customer_events is off (nothing forwarded).
+//   - a bad customer_events is off (nothing forwarded);
+//   - a bad backend is auto (empty).
 func IntentFromLookup(lookup Lookup) Intent {
 	intent := Intent{Mode: ModeConsume, BurnIn: DefaultBurnIn}
 	if lookup == nil {
@@ -462,6 +471,15 @@ func IntentFromLookup(lookup Lookup) Intent {
 		default:
 			intent.CustomerEvents = CustomerEventsOff
 			*notes = append(*notes, WarnConfigInvalid+":"+EnvCustomerEvents)
+		}
+	}
+	if value, ok := lookup(EnvKernelBackend); ok {
+		backend, err := kernelbackend.ParseKind(value)
+		switch {
+		case err != nil:
+			*notes = append(*notes, WarnConfigInvalid+":"+EnvKernelBackend)
+		case backend != kernelbackend.KindAuto:
+			intent.Backend = backend
 		}
 	}
 	intent.EnforceConnectors = connectorList(lookup, EnvEnforceConnectors, notes)
