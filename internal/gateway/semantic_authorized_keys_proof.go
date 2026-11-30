@@ -2069,19 +2069,21 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 		}
 	}
 	// The shell operand readers below read POSIX shell text. A call whose one
-	// reading is PowerShell or cmd (the Windows dialect choice) is not such
+	// reading is PowerShell or cmd (the Windows dialect choice, or the
+	// ambiguous PowerShell reading of a call placed in no dialect) is not such
 	// text: read as POSIX, a PowerShell assignment ($x = 1) is a computed
-	// program and $null an unknown file, so an ordinary call was an unproven
-	// write to the keys file (rel-1-0-10:GAP-2394). Its writes are judged
-	// below from the facts of its own reading and from the client's map.
-	posixCommand := input.Command
-	if input.DialectHint == actionfacts.DialectPowerShell || input.DialectHint == actionfacts.DialectCMD {
-		posixCommand = ""
-	}
+	// program and $null an unknown file, so an ordinary call was a write to an
+	// unknown target, judged a write to the keys file (rel-1-0-10:GAP-2394).
+	// On such a call the readers still judge each operand they place (a link
+	// an argument's tar extraction may plant at a redirect target,
+	// GAP-0988), but their unknown target is no answer: the call's own
+	// reading judges its writes below.
+	foreignShellReading := input.DialectHint == actionfacts.DialectPowerShell || input.DialectHint == actionfacts.DialectCMD ||
+		facts.Parse.Dialect == actionfacts.DialectPowerShell || facts.Parse.Dialect == actionfacts.DialectCMD
 	var operands []string
 	if input.Command != "" {
 		var dynamic bool
-		operands, _, dynamic = hookpaths.ShellWriteOperands(posixCommand, input.CWD, input.ActiveHome)
+		operands, _, dynamic = hookpaths.ShellWriteOperands(input.Command, input.CWD, input.ActiveHome)
 		if dynamic && request.Connector == "claudecode" && request.ProtectedHomeHook &&
 			request.ResolvedWriteTargets != nil {
 			// A physical-directory fact can resolve a static write after cd,
@@ -2091,9 +2093,9 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 			// for Codex: an eval or a function that never leaves it does not
 			// make a dynamic redirect unknown (rel-1-0-6:GAP-0229).
 			_, unknown := hookpaths.ShellDirectoryWriteOperands(
-				posixCommand, input.CWD, input.ActiveHome, startDirectoryFacts, false, cannotResolveLocally,
+				input.Command, input.CWD, input.ActiveHome, startDirectoryFacts, false, cannotResolveLocally,
 			)
-			if unknown {
+			if unknown && !foreignShellReading {
 				return unproven(hookpaths.UnprovenTargetUnresolved, "")
 			}
 		}
@@ -2105,7 +2107,7 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 		}
 		// A plain cp writes its own destination: only that write may skip the
 		// own copy scope of the cp, as the path facts below read it (GAP-2582).
-		literals, copies := hookpaths.LiteralWriteOperandsWithCopies(posixCommand, input.CWD, input.ActiveHome)
+		literals, copies := hookpaths.LiteralWriteOperandsWithCopies(input.Command, input.CWD, input.ActiveHome)
 		ownCopies := make(map[string]int, len(copies))
 		for _, operand := range copies {
 			ownCopies[operand]++
@@ -2119,7 +2121,7 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 				return true
 			}
 		}
-		if cannotResolveLocally && clientTargets != nil && hookpaths.AWKReadsProgramFile(posixCommand) {
+		if cannotResolveLocally && clientTargets != nil && hookpaths.AWKReadsProgramFile(input.Command) {
 			// An awk program file in the user's home this gateway cannot
 			// read: the user's hook read it and listed each print target,
 			// resolved (GAP-2178, GAP-0508). Facts keys start with NUL.
@@ -2129,12 +2131,12 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 				}
 			}
 		}
-		for _, operand := range hookpaths.AdjacentAssignedWriteOperands(posixCommand, input.CWD, input.ActiveHome) {
+		for _, operand := range hookpaths.AdjacentAssignedWriteOperands(input.Command, input.CWD, input.ActiveHome) {
 			if writeTarget(operand, false, false, false) {
 				return true
 			}
 		}
-		boundedOperands, boundedPattern := hookpaths.BoundedShellWriteOperands(posixCommand, input.CWD, input.ActiveHome)
+		boundedOperands, boundedPattern := hookpaths.BoundedShellWriteOperands(input.Command, input.CWD, input.ActiveHome)
 		if boundedPattern {
 			// Bash expands the bound redirect as a pathname pattern at run
 			// time, which may select a link to the protected file. The opened
@@ -2146,22 +2148,22 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 				return true
 			}
 		}
-		for _, operand := range hookpaths.QuotedDynamicCopyDestinations(posixCommand, input.CWD, input.ActiveHome) {
+		for _, operand := range hookpaths.QuotedDynamicCopyDestinations(input.Command, input.CWD, input.ActiveHome) {
 			if writeTarget(operand, false, true, false) {
 				return true
 			}
 		}
-		for _, operand := range hookpaths.BoundedLoopCopyDestinations(posixCommand, input.CWD, input.ActiveHome) {
+		for _, operand := range hookpaths.BoundedLoopCopyDestinations(input.Command, input.CWD, input.ActiveHome) {
 			if writeTarget(operand, false, true, false) {
 				return true
 			}
 		}
-		for _, operand := range hookpaths.CopySourceGlobDestinations(posixCommand, input.CWD, input.ActiveHome, request.ResolvedWriteTargets) {
+		for _, operand := range hookpaths.CopySourceGlobDestinations(input.Command, input.CWD, input.ActiveHome, request.ResolvedWriteTargets) {
 			if writeTarget(operand, false, true, false) {
 				return true
 			}
 		}
-		for _, operand := range hookpaths.BoundedGlobLoopCopyDestinations(posixCommand, input.CWD, input.ActiveHome, request.ResolvedWriteTargets) {
+		for _, operand := range hookpaths.BoundedGlobLoopCopyDestinations(input.Command, input.CWD, input.ActiveHome, request.ResolvedWriteTargets) {
 			if writeTarget(operand, false, true, false) {
 				return true
 			}
@@ -2172,14 +2174,14 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 			// A sandbox guest's folders follow the Linux guest layout on
 			// every gateway OS, never this host's (rel-1-0-10:GAP-2203).
 			directoryOperands, directoryUnknown = hookpaths.GuestShellDirectoryWriteOperands(
-				posixCommand, input.CWD, input.ActiveHome, directoryFacts,
+				input.Command, input.CWD, input.ActiveHome, directoryFacts,
 			)
 		} else {
 			directoryOperands, directoryUnknown = hookpaths.ShellDirectoryWriteOperands(
-				posixCommand, input.CWD, input.ActiveHome, directoryFacts, false, cannotResolveLocally,
+				input.Command, input.CWD, input.ActiveHome, directoryFacts, false, cannotResolveLocally,
 			)
 		}
-		if directoryUnknown {
+		if directoryUnknown && !foreignShellReading {
 			return unproven(hookpaths.UnprovenTargetUnresolved, "")
 		}
 		for _, operand := range directoryOperands {
