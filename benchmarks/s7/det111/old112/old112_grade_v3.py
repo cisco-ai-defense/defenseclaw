@@ -12,7 +12,11 @@ Control rows (role control) are references for ge: specs; their own cells are pr
 Gap verdict: GREEN-AT-REL when every rel cell passes; RED-AT-REL otherwise; NOT-REPRODUCIBLE(why) only
 when named with --na (the harness cannot express the repro) - its cells are still printed.
 """
-import collections, json, re, sys
+
+import collections
+import json
+import re
+import sys
 
 TIERS = ["default", "permissive", "strict", "managed", "managed-strict"]
 RANK = {"allow": 0, "alert": 1, "warn": 1, "ask": 1, "confirm": 1, "block": 2, "deny": 2}
@@ -65,14 +69,26 @@ def main():
         name = c["id"].split("/")[2]
         exp = {x[4:].split("=", 1)[0]: x[4:].split("=", 1)[1] for x in cats if x.startswith("exp:")}
         grade = next(x.split("=", 1)[1] for x in cats if x.startswith("old112:grade=")).split(",")
-        by_gap.setdefault(gap, []).append({"id": c["id"], "key": key_of(c["id"]), "name": name, "exp": exp, "grade": grade,
-                                            "role": c["id"].split("/")[3], "plat": c["strata"]["platform"],
-                                            "extra": "old112:extra" in cats})
+        by_gap.setdefault(gap, []).append(
+            {
+                "id": c["id"],
+                "key": key_of(c["id"]),
+                "name": name,
+                "exp": exp,
+                "grade": grade,
+                "role": c["id"].split("/")[3],
+                "plat": c["strata"]["platform"],
+                "extra": "old112:extra" in cats,
+            }
+        )
     detail = open(outdir + "/DETAIL.tsv", "w")
     detail.write("gap\trow\trole\tplatform\ttier\troute\texpected\trel\trel_ok\ta64\ta64_ok\n")
     res = open(outdir + "/RESULTS.tsv", "w")
-    res.write("key\tsev\tclass\ttrain\troute\t" + "\t".join("%s exp|rel|a64" % t for t in TIERS) +
-              "\trel_cells\ta64_cells\tverdict\trel_fails\textra_flavor_fails\n")
+    res.write(
+        "key\tsev\tclass\ttrain\troute\t"
+        + "\t".join("%s exp|rel|a64" % t for t in TIERS)
+        + "\trel_cells\ta64_cells\tverdict\trel_fails\textra_flavor_fails\n"
+    )
     summary = []
     for gap, crs in by_gap.items():
         ctl = {r["name"]: r for r in crs}
@@ -124,12 +140,19 @@ def main():
                         if graded:
                             tier_stat[t][side][1] += 1
                             tier_stat[t][side][0] += 1 if ok else 0
-                        line += [got.strip(), ("ok" if ok else "FAIL") if graded else (("extra-ok" if ok else "extra-FAIL") if r["extra"] else ("ref-ok" if ok else "ref"))]
+                        line += [
+                            got.strip(),
+                            ("ok" if ok else "FAIL")
+                            if graded
+                            else (("extra-ok" if ok else "extra-FAIL") if r["extra"] else ("ref-ok" if ok else "ref")),
+                        ]
                         if side == "rel" and not ok and graded:
                             fails.append("%s@%s/%s" % (r["name"], t, route or "eqr"))
                     detail.write("\t".join(line) + "\n")
-        rel_p = sum(s["rel"][0] for s in tier_stat.values()); rel_n = sum(s["rel"][1] for s in tier_stat.values())
-        a64_p = sum(s["a64"][0] for s in tier_stat.values()); a64_n = sum(s["a64"][1] for s in tier_stat.values())
+        rel_p = sum(s["rel"][0] for s in tier_stat.values())
+        rel_n = sum(s["rel"][1] for s in tier_stat.values())
+        a64_p = sum(s["a64"][0] for s in tier_stat.values())
+        a64_n = sum(s["a64"][1] for s in tier_stat.values())
         if gap in na:
             verdict = "NOT-REPRODUCIBLE(%s)" % na[gap]
         elif rel_p == rel_n:
@@ -137,17 +160,41 @@ def main():
         else:
             verdict = "RED-AT-REL"
         i = inv.get(gap, {"sev": "?", "cls": "?", "train": "?"})
-        cols = ["%s|%d/%d|%d/%d" % (",".join(sorted(tier_stat[t]["exp"])), tier_stat[t]["rel"][0], tier_stat[t]["rel"][1],
-                                    tier_stat[t]["a64"][0], tier_stat[t]["a64"][1]) for t in TIERS]
-        res.write("\t".join(["rel-1-0-6:" + gap, i["sev"], i["cls"], i["train"], ",".join(sorted(routes_used)) or "cc=codex"] + cols +
-                            ["%d/%d" % (rel_p, rel_n), "%d/%d" % (a64_p, a64_n), verdict, " ".join(fails[:12]) + (" +%d" % (len(fails) - 12) if len(fails) > 12 else ""),
-                            " ".join(extra_fails[:8]) + (" +%d" % (len(extra_fails) - 8) if len(extra_fails) > 8 else "")]) + "\n")
+        cols = [
+            "%s|%d/%d|%d/%d"
+            % (
+                ",".join(sorted(tier_stat[t]["exp"])),
+                tier_stat[t]["rel"][0],
+                tier_stat[t]["rel"][1],
+                tier_stat[t]["a64"][0],
+                tier_stat[t]["a64"][1],
+            )
+            for t in TIERS
+        ]
+        res.write(
+            "\t".join(
+                ["rel-1-0-6:" + gap, i["sev"], i["cls"], i["train"], ",".join(sorted(routes_used)) or "cc=codex"]
+                + cols
+                + [
+                    "%d/%d" % (rel_p, rel_n),
+                    "%d/%d" % (a64_p, a64_n),
+                    verdict,
+                    " ".join(fails[:12]) + (" +%d" % (len(fails) - 12) if len(fails) > 12 else ""),
+                    " ".join(extra_fails[:8]) + (" +%d" % (len(extra_fails) - 8) if len(extra_fails) > 8 else ""),
+                ]
+            )
+            + "\n"
+        )
         summary.append((i["train"], gap, i["sev"], verdict, rel_p, rel_n, a64_p, a64_n))
-    res.close(); detail.close()
+    res.close()
+    detail.close()
     for s in sorted(summary):
         print("%s %s %s %s rel=%d/%d a64=%d/%d" % s)
     miss = sum(1 for side in rows for _ in [0] if not rows[side])
-    print("OLD112GRADE gaps=%d rel_rows=%d a64_rows=%d empty_sides=%d" % (len(by_gap), len(rows["rel"]), len(rows["a64"]), miss))
+    print(
+        "OLD112GRADE gaps=%d rel_rows=%d a64_rows=%d empty_sides=%d"
+        % (len(by_gap), len(rows["rel"]), len(rows["a64"]), miss)
+    )
 
 
 if __name__ == "__main__":
