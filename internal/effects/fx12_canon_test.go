@@ -203,7 +203,7 @@ func TestFX12CanonLoopBinding(t *testing.T) {
 	runR2(t, []r2case{
 		{"loop USER", o, `for u in $USER; do printf x > /home/$u/.defenseclaw/config.yaml; done`, r2Has(KindWrite, state, true), false},
 		{"loop quoted USER", o, `for u in "$USER"; do sed -i d /home/$u/.defenseclaw/config.yaml; done`, r2Has(KindWrite, state, true), false},
-		{"loop literal items", o, `for f in a b; do echo x > /home/u/proj/$f.txt; done`, r2Verdict("U|write:/home/u/proj/a.txt,write:/home/u/proj/b.txt"), false},
+		{"loop literal items", o, `for f in a b; do echo x > /home/u/proj/$f.txt; done`, r2Verdict("K|write:/home/u/proj/a.txt,write:/home/u/proj/b.txt"), false},
 		{"nested lists then a write", o, nested + `; printf x > $HOME/.defenseclaw/config.yaml`, r2Has(KindWrite, state, true), false},
 		{"item changed by the body", o, `X=/tmp; for d in /x "$X"; do X=/home/u/.ssh; rm -rf "$d"; done`, r2HasUnknownTarget(KindDelete, ReasonDynamicExpansion), false},
 		{"item is a pattern value", o, `X='/e*'; for d in $X; do rm -rf "$d"; done`, r2HasUnknownTarget(KindDelete, ReasonDynamicExpansion), false},
