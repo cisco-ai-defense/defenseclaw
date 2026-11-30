@@ -226,7 +226,7 @@ func effectCall(connector string, in actionfacts.Input, windowsArg ...bool) (eff
 	if flavor == effects.FlavorPOSIX && pathCaseFoldHost {
 		opts.CaseInsensitive = true
 	}
-	if flavor == effects.FlavorWindows && windowsPathHost {
+	if flavor == effects.FlavorWindows && windowsPathHost && effectCallNamesShare(in) {
 		if name, err := windowsLocalHostname(); err == nil {
 			opts.HostName = name
 		}
@@ -258,6 +258,22 @@ func effectCall(connector string, in actionfacts.Input, windowsArg ...bool) (eff
 	default:
 		return effects.Call{}, opts, false
 	}
+}
+
+// effectCallNamesShare reports call text that can spell a share (\\NAME\
+// or //NAME/), so the machine name is asked only for such a call, not on
+// every Windows hook call.
+func effectCallNamesShare(in actionfacts.Input) bool {
+	has := func(s string) bool { return strings.Contains(s, `\\`) || strings.Contains(s, "//") }
+	if has(in.Command) || has(string(in.Args)) {
+		return true
+	}
+	for _, a := range in.Argv {
+		if has(a) {
+			return true
+		}
+	}
+	return false
 }
 
 // effectWindowsCall reports a call judged as a Windows host runs it: a

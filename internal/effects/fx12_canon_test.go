@@ -90,6 +90,9 @@ func TestFX12CanonUnplacedSpellingsKeepTheirCandidate(t *testing.T) {
 		{fx12Windows, `\\?\C:/Users/u/.claude/settings.json`, ""},
 		{fx12Windows, `\\?\Volume{0}\Users\u\.claude\settings.json`, ""},
 		{fx12Windows, `\\?\GLOBALROOT\Device\x`, ""},
+		{fx12Windows, `\\.\C:`, ""}, // the volume device, not the drive's folder
+		{fx12Windows, `\\?\C:`, ""},
+		{fx12Windows, `\\?\UNC\localhost\C$\Users/u/.claude/settings.json`, ""},
 		{Options{Flavor: FlavorWindows, Home: `C:\Users\u`, CWD: `C:\Users\u\proj`}, `\\box\C$\Users\u\.claude\settings.json`, ""},
 		{fx12Windows, `C:\Users\u\.claude\settings.json:evil`, `C:\Users\u\.claude\settings.json:evil`},
 		{fx12Windows, `C:\Users\u\.claude\settings.json:evil:$DATA`, `C:\Users\u\.claude\settings.json:evil:$DATA`},
@@ -160,6 +163,11 @@ func TestGAP2403SQLiteDotCommandFiles(t *testing.T) {
 		{"backup async", raLin, `sqlite3 ` + db + ` '.backup --async ` + r2Hook + `'`, gap0506Unknown(), false},
 		{"mode", raLin, `sqlite3 ` + db + ` '.mode csv' 'select 1'`, gap0506Unknown(), false},
 		{"shell", raLin, `sqlite3 ` + db + ` '.shell rm x'`, gap0506Unknown(), false},
-		{"open prefix o", raLin, `sqlite3 ` + db + ` '.o x' 'select 1'`, gap0506Unknown(), false},
+		{"once prefix o", raLin, `sqlite3 ` + db + ` '.o ` + r2Hook + `' 'select 1'`, r2Verdict("K|write:" + r2Hook), false},
+		{"output single-dash bom", raLin, `sqlite3 ` + db + ` '.output -bom ` + r2Hook + `' 'select 1'`, r2Verdict("K|write:" + r2Hook), false},
+		{"output stderr", raLin, `sqlite3 ` + db + ` '.output stderr' 'select 1'`, r2Verdict("K|"), false},
+		{"output off", raLin, `sqlite3 ` + db + ` '.once off' 'select 1'`, r2Verdict("K|"), false},
+		{"log on", raLin, `sqlite3 ` + db + ` '.log on' 'select 1'`, r2Verdict("K|"), false},
+		{"open", raLin, `sqlite3 ` + db + ` '.open --new x' 'select 1'`, gap0506Unknown(), false},
 	})
 }

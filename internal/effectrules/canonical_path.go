@@ -30,6 +30,7 @@ func caseCanonical(e *effects.Effect, sets map[string]protectedSet, flavor effec
 	}
 	t.Path = caseFoldToSets(t.Path, sets)
 	t.Lexical = caseFoldToSets(t.Lexical, sets)
+	t.Physical = caseFoldToSets(t.Physical, sets)
 }
 
 // caseFoldToSets is p with its longest prefix that is a set member, folder or

@@ -73,13 +73,14 @@ func sqliteOperands(ps []Word, ctx posCtx, mk func(Word, Role) operand) []operan
 
 // sqliteDotFile reads one sqlite3 argument that is a dot-command (dot is
 // false for SQL). The closed set names a file the command writes and never
-// changes the database: .output and .once FILE (with --bom), .save and
-// .backup [DB] FILE, .clone FILE, .log FILE; sqlite3 also takes a
-// command by a prefix of its name, so a prefix of two or more letters of
-// output or once, or three or more of save, backup or clone, is read as that
-// command. file is empty for one that names no file (.output alone or
-// stdout, .log off). ok is false for any other dot-command, an option the
-// set does not list, a |command target, quoting, or a second line.
+// changes the database: .output and .once FILE (with --bom or -bom), .save
+// and .backup [DB] FILE, .clone FILE, .log FILE; sqlite3 also takes a
+// command by a prefix of its name, so .o (sqlite3 reads it as .once), a
+// prefix of two or more letters of output, or three or more of save, backup
+// or clone, is read as that command. file is empty for one that names no
+// file (.output alone, stdout, stderr or off; .log on, off, stdout or
+// stderr). ok is false for any other dot-command, an option the set does not
+// list, a |command target, quoting, or a second line.
 func sqliteDotFile(text string) (file string, ok, dot bool) {
 	text = strings.TrimSpace(text)
 	if !strings.HasPrefix(text, ".") {
@@ -97,8 +98,8 @@ func sqliteDotFile(text string) (file string, ok, dot bool) {
 		return len(name) >= least && strings.HasPrefix(full, name)
 	}
 	switch {
-	case prefixOf("output", 2) || prefixOf("once", 2):
-		if len(args) > 0 && args[0] == "--bom" {
+	case prefixOf("output", 2) || prefixOf("once", 1):
+		if len(args) > 0 && (args[0] == "--bom" || args[0] == "-bom") {
 			args = args[1:]
 		}
 		switch {
@@ -106,7 +107,7 @@ func sqliteDotFile(text string) (file string, ok, dot bool) {
 			return "", true, true
 		case len(args) > 1 || strings.HasPrefix(args[0], "-"):
 			return "", false, true
-		case args[0] == "stdout":
+		case args[0] == "stdout" || args[0] == "stderr" || args[0] == "off":
 			return "", true, true
 		}
 	case prefixOf("save", 3) || prefixOf("backup", 3):
@@ -125,7 +126,7 @@ func sqliteDotFile(text string) (file string, ok, dot bool) {
 			return "", false, true
 		}
 		switch args[0] {
-		case "off", "stdout", "stderr":
+		case "on", "off", "stdout", "stderr":
 			return "", true, true
 		}
 	default:

@@ -108,7 +108,7 @@ func canonicalIssue(s string, o Options) ReasonCode {
 		}
 		w := strings.ReplaceAll(local, "/", `\`)
 		switch {
-		case verbatim && strings.Contains(local, "/"): // no separator under \\?\
+		case verbatim && strings.Contains(s[4:], "/"): // no separator under \\?\
 			return ReasonNonCanonicalPath
 		case strings.Contains(w, "%"): // %VAR% left unexpanded, %~dp0, %1, %%P%%
 			return ReasonNonCanonicalPath
@@ -151,7 +151,9 @@ func windowsLocalRoot(s string, o Options) (local string, verbatim, ok bool) {
 	rest := w[2:]
 	if len(rest) >= 2 && (rest[0] == '?' || rest[0] == '.') && rest[1] == '\\' {
 		rest = rest[2:]
-		if len(rest) >= 2 && isDriveLetter(rest[0]) && rest[1] == ':' && (len(rest) == 2 || rest[2] == '\\') {
+		// A drive path needs its root: a bare \\.\C: or \\?\C: opens the volume
+		// device, not the drive's folder (CHK-FX12-CANON).
+		if len(rest) >= 3 && isDriveLetter(rest[0]) && rest[1] == ':' && rest[2] == '\\' {
 			if verbatim {
 				return s[4:], true, true // keep the caller's separators: / is no separator here
 			}
@@ -189,7 +191,7 @@ func windowsNamesIssue(w string, verbatim bool) bool {
 	last := len(names) - 1
 	for i, name := range names {
 		if name == "" || name == "." || name == ".." {
-			if verbatim && !(name == "" && (i == 0 || i == last)) {
+			if verbatim && (name != "" || i != 0 && i != last) {
 				return true
 			}
 			continue
