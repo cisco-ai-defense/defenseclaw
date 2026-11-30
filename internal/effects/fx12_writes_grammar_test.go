@@ -3,7 +3,10 @@
 
 package effects
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestGAP2334PrintfOutputGrammar: printf FORMAT [ARG...] prints what its
 // escapes and %s say, so the text it pipes is the exact input of the next
@@ -19,7 +22,7 @@ func TestGAP2334PrintfOutputGrammar(t *testing.T) {
 		{[]string{`a\nx\n.\nw\nq\n`}, "a\nx\n.\nw\nq\n"},
 		{[]string{`%s\n`, "1d", "w", "q"}, "1d\nw\nq\n"},
 		{[]string{"--", `%s %s\n`, "a", "b", "c"}, "a b\nc \n"},
-		{[]string{`100%%\t\\\101\0\n`}, "100%\t\\A\x00\n"},
+		{[]string{`100%%\t\\\101\n`}, "100%\t\\A\n"},
 		{[]string{`\044a\nx\n.\nwq\n`}, "$a\nx\n.\nwq\n"},
 		{[]string{"plain"}, "plain"},
 		{[]string{"no conversion", "extra"}, "no conversion"},
@@ -33,7 +36,7 @@ func TestGAP2334PrintfOutputGrammar(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{`%d\n`, "1"}, {`%5s`, "x"}, {`%b`, `a\n`}, {`\x41`}, {`\u0041`}, {`a\c`}, {`a\`}, {`%`},
-		{"-v", "x", "y"}, {}, {`\e[0m`}, {`say \"hi\"`}, {`it\'s`}, {`\0101`}, {`\1011`},
+		{"-v", "x", "y"}, {}, {`\e[0m`}, {`say \"hi\"`}, {`it\'s`}, {`\0101`}, {`\1011`}, {`w a\0b\n`}, {`\000`},
 	} {
 		if got, ok := printfOutput(args); ok {
 			t.Errorf("printf %q = %q, true; want not exact", args, got)
@@ -44,6 +47,9 @@ func TestGAP2334PrintfOutputGrammar(t *testing.T) {
 		if got, ok := exactOutput("echo", args, nil, nil); ok {
 			t.Errorf("echo %v = %q, true; want not exact", args, got)
 		}
+	}
+	if got, ok := exactOutput("printf", []Word{w(`%s\n`), {Value: "*", Static: true, Glob: true}}, nil, nil); ok {
+		t.Errorf("printf %%s\\n * = %q, true; want not exact (the shell expands the glob)", got)
 	}
 	if got, ok := exactOutput("printf", []Word{w(`%s\n`), w("x"), w("y")}, nil, nil); !ok || got != "x\ny\n" {
 		t.Errorf(`printf %%s\n x y = %q, %v`, got, ok)
@@ -81,6 +87,12 @@ func TestGAP2334CanonicalCodeLiterals(t *testing.T) {
 		{"node", "fs.writeFileSync(`/p/${n}`, 'y')", "fs.writeFileSync(`/p/${n}`, 'y')"},
 		// Other programs are not read.
 		{"php", `fopen(q(/p/x))`, `fopen(q(/p/x))`},
+		// Left open: copied as written, in one scan.
+		{"perl", `print q(a; open(F, q(>), q(/p/x))`, `print q(a; open(F, q(>), q(/p/x))`},
+		{"perl", strings.Repeat("q(", 8000), strings.Repeat("q(", 8000)},
+		{"ruby", `x = %q(a`, `x = %q(a`},
+		{"node", "x = `a", "x = `a"},
+		{"python3", `x = r`, `x = r`},
 	}
 	for _, c := range cases {
 		if got := CanonicalCodeLiterals(c.program, c.code); got != c.want {

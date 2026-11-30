@@ -228,7 +228,9 @@ func delimitedLiteral(code string, i, j int, interp bool) (string, int, bool) {
 	}
 	k := perlDelimitedEnd(code, j)
 	if k < 0 {
-		return "", 0, false // left open: not a literal this reader knows
+		// Left open: the rest is copied as written (one scan, not one per
+		// later q).
+		return code[i:], len(code), true
 	}
 	text := code[j+1 : k]
 	if strings.Contains(text, `\`) || strings.ContainsRune(text, '\n') {
@@ -264,7 +266,7 @@ func perlQuoteLikeEnd(code string, i int) int {
 	if i > 0 && (codeIdentByte(code[i-1]) || strings.IndexByte("$@&%{>", code[i-1]) >= 0) {
 		return i
 	}
-	parts, j := 0, i
+	var parts, j int
 	switch rest := code[i:]; {
 	case strings.HasPrefix(rest, "tr"):
 		parts, j = 2, i+2

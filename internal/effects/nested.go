@@ -255,8 +255,9 @@ func stdoutToAgentStderr(redirs []Redir) bool {
 
 // exactOutput is the exact text a command prints on stdout when it is a
 // printer whose output does not depend on anything the call does not show:
-// echo with no -e and no backslash (dash's echo reads escapes), printf with
-// one format that has no % and no backslash, cat of a static here-document or
+// echo with no -e and no backslash (dash's echo reads escapes), printf whose
+// format and words the printf grammar reads (printfOutput; no glob word), cat
+// of a static here-document or
 // here-string (resolve, when set, resolves the here-string word). Where the
 // text goes (a pipe, a redirect) is the caller's question.
 func exactOutput(program string, args []Word, redirs []Redir, resolve func(Word) Word) (string, bool) {
@@ -317,6 +318,9 @@ func exactOutput(program string, args []Word, redirs []Redir, resolve func(Word)
 	case "printf":
 		values := make([]string, len(args))
 		for i, a := range args {
+			if a.Glob {
+				return "", false // the shell expands it to names the call does not show
+			}
 			values[i] = a.Value
 		}
 		return printfOutput(values)

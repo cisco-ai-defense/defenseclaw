@@ -22,7 +22,7 @@ const maxPrintOutput = maxGrammarSource
 // returns the byte, the length of the escape and false for any other escape,
 // where implementations differ or the grammar does not read it (\" and \',
 // an octal escape followed by a fourth octal digit, \c, \e, \x, \u, a
-// trailing backslash): those stay not exact.
+// trailing backslash, a NUL): those stay not exact.
 func printEscape(s string, i int) (byte, int, bool) {
 	if i+1 >= len(s) {
 		return 0, 0, false
@@ -50,7 +50,9 @@ func printEscape(s string, i int) (byte, int, bool) {
 			v = v*8 + int(s[i+n]-'0')
 			n++
 		}
-		if v > 0xff || i+n < len(s) && s[i+n] >= '0' && s[i+n] <= '7' {
+		// A NUL ends a name for ed and the other C-string readers, but not
+		// for the shell's lexer: not exact.
+		if v == 0 || v > 0xff || i+n < len(s) && s[i+n] >= '0' && s[i+n] <= '7' {
 			return 0, 0, false
 		}
 		return byte(v), n, true

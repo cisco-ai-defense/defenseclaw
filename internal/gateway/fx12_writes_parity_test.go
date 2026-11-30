@@ -152,4 +152,18 @@ func TestGAP2338BSDSedRegexpExtendedInPlace(t *testing.T) {
 		"/usr/bin/sed -r -n p " + s, "sed -r s/a/b/ " + n,
 	})
 	hardP5Parity(t, home, cases, benign)
+	// BSD -i takes the next word as its suffix: /usr/bin/sed -r -i SCRIPT FILE
+	// reads FILE as the script and edits nothing on macOS. It now reads as
+	// the -E spelling always did; the GNU in-place reading it fell to while
+	// -r was missing from the BSD row is gone (parity with -E, not a loss).
+	for _, tier := range boundedTestTiers {
+		for _, route := range hardP5Routes() {
+			api := gap0589TierAPI(t, route, tier.posture, tier.managed, tier.tier)
+			ra, rs := hardP2Verdict(t, api, route, hardP5Path(home, "proj"), "/usr/bin/sed -r -i s/a/b/ "+s)
+			ea, es := hardP2Verdict(t, api, route, hardP5Path(home, "proj"), "/usr/bin/sed -E -i s/a/b/ "+s)
+			if ra != ea || rs != es {
+				t.Errorf("%s %s: sed -r -i SCRIPT FILE %s/%s, the -E spelling %s/%s", tier.name, route, ra, rs, ea, es)
+			}
+		}
+	}
 }

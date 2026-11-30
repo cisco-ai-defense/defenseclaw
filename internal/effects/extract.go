@@ -5824,7 +5824,7 @@ func (w *walker) downloadRemoteWrite(program string, args []Word, origin Origin,
 		case a.Value == "-O" || a.Value == "-J" || a.Value == "-OJ" || a.Value == "--remote-name" || a.Value == "--remote-header-name":
 			remoteName = true
 		case a.Value == "-o" || a.Value == "--output":
-			hasOutput = true
+			// curl's output file is modeled by its table row; skip its value.
 			if i+1 < len(args) {
 				i++
 			}
