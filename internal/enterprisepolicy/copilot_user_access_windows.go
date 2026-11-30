@@ -25,15 +25,25 @@ const userFileReadRights = 0x1 | windows.GENERIC_READ | windows.GENERIC_ALL // F
 // guardian writes these files with only the entries the folder passes down,
 // so an explicit entry or turned-off inheritance goes with the rewrite. A
 // deny the folder passes down comes back on the new file, so that drift is
-// reported and not rewritten (no rewrite loop). A file whose access list
-// cannot be read is no drift here: the content read reports it.
+// reported and not rewritten (no rewrite loop). An access list that cannot
+// be read is no drift for a file whose content was read, and no heal for
+// one whose content could not be read.
 func userFileAccessDrift(path string) (drift, rewriteHeals bool) {
-	file, err := openGuardFile(path)
+	// READ_CONTROL alone, without following a link: an account a deny
+	// entry keeps from reading the file still reads its access list as its
+	// owner, which it is when the guardian wrote the file as the user.
+	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return false, false
 	}
-	defer file.Close()
-	sd, err := windows.GetSecurityInfo(windows.Handle(file.Fd()), windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	handle, err := windows.CreateFile(name, windows.READ_CONTROL,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		return false, false
+	}
+	defer windows.CloseHandle(handle)
+	sd, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return false, false
 	}
