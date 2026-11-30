@@ -200,12 +200,29 @@ func TestFX12CanonLoopBinding(t *testing.T) {
 	for i := 0; i < 8; i++ {
 		nested += "; done"
 	}
+	sub, fn := "", ""
+	for i := 0; i < 8; i++ {
+		sub += "for a in 1 2 3 4; do ( "
+		fn += "for a in 1 2 3 4; do f" + string(rune('a'+i)) + "() { "
+	}
+	sub += ":"
+	fn += ":"
+	for i := 0; i < 8; i++ {
+		sub += " ); done"
+		fn += "; }; done"
+	}
+	cdo := o
+	cdo.CWD = "/home/u/.ssh"
 	runR2(t, []r2case{
+		{"nested through subshells then a write", o, sub + `; printf x > $HOME/.defenseclaw/config.yaml`, r2Has(KindWrite, state, true), false},
+		{"nested through function bodies then a write", o, fn + `; printf x > $HOME/.defenseclaw/config.yaml`, r2Has(KindWrite, state, true), false},
+		{"item PWD before the body cd", cdo, `for d in x "$PWD"; do cd /tmp; rm -rf "$d"; done`, r2Has(KindDelete, "/home/u/.ssh", false), false},
+		{"item X before the body reassigns it", o, `X=/home/u/.ssh; for d in /x "$X"; do X=/tmp; rm -rf "$d"; done`, r2Has(KindDelete, "/home/u/.ssh", false), false},
 		{"loop USER", o, `for u in $USER; do printf x > /home/$u/.defenseclaw/config.yaml; done`, r2Has(KindWrite, state, true), false},
 		{"loop quoted USER", o, `for u in "$USER"; do sed -i d /home/$u/.defenseclaw/config.yaml; done`, r2Has(KindWrite, state, true), false},
 		{"loop literal items", o, `for f in a b; do echo x > /home/u/proj/$f.txt; done`, r2Verdict("K|write:/home/u/proj/a.txt,write:/home/u/proj/b.txt"), false},
 		{"nested lists then a write", o, nested + `; printf x > $HOME/.defenseclaw/config.yaml`, r2Has(KindWrite, state, true), false},
-		{"item changed by the body", o, `X=/tmp; for d in /x "$X"; do X=/home/u/.ssh; rm -rf "$d"; done`, r2HasUnknownTarget(KindDelete, ReasonDynamicExpansion), false},
+		{"item expanded before the body changes it", o, `X=/tmp; for d in /x "$X"; do X=/home/u/.ssh; rm -rf "$d"; done`, r2Has(KindDelete, "/tmp", true), false},
 		{"item is a pattern value", o, `X='/e*'; for d in $X; do rm -rf "$d"; done`, r2HasUnknownTarget(KindDelete, ReasonDynamicExpansion), false},
 		{"item splits", o, `X='/a /b'; for d in $X; do rm -rf "$d"; done`, r2HasUnknownTarget(KindDelete, ReasonDynamicExpansion), false},
 		{"item is empty", o, `X=; for d in $X; do rm -rf "/home/u/$d"; done`, r2HasUnknownTarget(KindDelete, ReasonDynamicExpansion), false},
