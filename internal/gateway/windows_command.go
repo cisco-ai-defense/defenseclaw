@@ -31,6 +31,14 @@ func windowsCommandFindingsWithOptions(
 	if !ok {
 		return windowsSensitivePathFindingsWithOptions(text, toolName, false, options)
 	}
+	if dialect == windowsDialectUnknown {
+		switch options.shellDialect {
+		case actionfacts.DialectPowerShell:
+			dialect = windowsDialectPowerShell
+		case actionfacts.DialectCMD:
+			dialect = windowsDialectCMD
+		}
+	}
 
 	pipeline, dialect := unwrapWindowsCommand(command, dialect, 0)
 	var segments []string

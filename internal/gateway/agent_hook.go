@@ -4253,6 +4253,13 @@ func selectWindowsShellDialectReading(tool, command string, input actionfacts.In
 	if cappedPowerShellReading(powerShell) {
 		return actionfacts.DialectPowerShell, nil
 	}
+	// Text only the PowerShell grammar reads is PowerShell code, however much
+	// of it our PowerShell model reads: a POSIX shell cannot run it, so its
+	// POSIX reading (a syntax error) is no reading of the call
+	// (actionfacts.PowerShellGrammarOnly, rel-1-0-10:GAP-2411).
+	if actionfacts.PowerShellGrammarOnly(command) {
+		return actionfacts.DialectPowerShell, nil
+	}
 	return "", &windowsHintedReading{input: powerShellInput, facts: powerShell}
 }
 

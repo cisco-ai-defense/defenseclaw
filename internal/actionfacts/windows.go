@@ -1353,6 +1353,13 @@ func windowsProjectCommands(
 		}
 		command := windowsCommandFact(ids[i], pipelineIDs[i], parsedCommand, dialect, out)
 		for _, redirect := range parsedCommand.redirects {
+			if dialect == windowsPowerShell && redirect.access != PathAccessRead &&
+				powerShellNullVariable(redirect.target) {
+				// > $null, 2>$null, *> $null: PowerShell discards the stream
+				// redirected to the $null automatic variable; it is no file
+				// and no dynamic target (rel-1-0-10:GAP-2394).
+				continue
+			}
 			if redirect.target.expands || redirect.target.wildcard {
 				out.markPartial(IssueDynamicWord)
 				continue
@@ -4466,6 +4473,21 @@ func windowsCMDPathOperand(value string) bool {
 	}
 	return strings.HasPrefix(value, "/") &&
 		strings.ContainsAny(value[1:], `/\`)
+}
+
+// powerShellNullVariable reports a PowerShell word that is the $null
+// automatic variable alone, in any letter case and also braced (${null}):
+// a redirect to it discards the stream. A quoted word is the literal text, a
+// file named $null.
+func powerShellNullVariable(word windowsWord) bool {
+	if word.quote != QuoteNone || word.wildcard {
+		return false
+	}
+	switch strings.ToLower(word.value) {
+	case "$null", "${null}":
+		return true
+	}
+	return false
 }
 
 // windowsNullDeviceOperand reports a cmd or PowerShell operand that names

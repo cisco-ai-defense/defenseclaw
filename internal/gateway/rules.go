@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
@@ -981,6 +982,12 @@ type ruleScanOptions struct {
 	// (midStreamScanState, GAP-0515). Nil: none.
 	memo     *midStreamScanState
 	memoRole string
+	// shellDialect is the dialect the call's one shell reading was placed in
+	// (the Windows dialect choice, actionfacts.Input.DialectHint). The
+	// Windows command recognizers read the text of a tool that does not name
+	// its shell (shell, exec, bash, ...) in it, as they read the text of the
+	// PowerShell or cmd tool (rel-1-0-10:GAP-2411). Empty: by the tool label.
+	shellDialect actionfacts.Dialect
 }
 
 // scanTexts is the two views a rule scan reads text through: the memo's,

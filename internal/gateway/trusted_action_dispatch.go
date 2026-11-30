@@ -1876,6 +1876,7 @@ func dispatchTrustedActionWith(
 	options := ruleScanOptions{
 		includeToolCallOnly: true,
 		excludeTrustExploit: true,
+		shellDialect:        request.Input.DialectHint,
 	}
 	if request.stateProofOnly {
 		options.onlyRule = loginGuessProvesRule
