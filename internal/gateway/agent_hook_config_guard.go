@@ -226,6 +226,10 @@ func newAgentHookConfigGuard(cwd, home string) *agentHookConfigGuard {
 		}
 		if hermes := hermespath.ConfigPathForUserHome(guard.home); hermes != "" {
 			guard.files = append(guard.files, gatewayconnector.AgentHookConfigFile{Path: hermes, Format: gatewayconnector.AgentHookConfigHermesYAML})
+			// Each selected Hermes named profile has its own hooks.
+			for _, profile := range hermesGuardedProfileConfigs(hermes) {
+				guard.files = append(guard.files, gatewayconnector.AgentHookConfigFile{Path: profile, Format: gatewayconnector.AgentHookConfigHermesYAML})
+			}
 		}
 		if physical, err := seamEvalSymlinks(guard.home); err == nil && physical != guard.home {
 			guard.physicalHome = physical

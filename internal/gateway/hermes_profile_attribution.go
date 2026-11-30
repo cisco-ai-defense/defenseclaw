@@ -18,8 +18,10 @@ package gateway
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 )
@@ -157,4 +159,31 @@ func hermesProfileSessionScope(req *agentHookRequest) string {
 		return ""
 	}
 	return req.HermesProfile
+}
+
+// hermesGuardedProfiles is the committed configuration's Hermes profile
+// selection, for the agent hook config guard, which has no configuration of
+// its own (applyHermesProfilePosture sets it at start and on every commit).
+var hermesGuardedProfiles atomic.Pointer[[]string]
+
+func applyHermesProfilePosture(cfg *config.Config) {
+	if cfg == nil {
+		return
+	}
+	names := cfg.HermesProfileNames()
+	hermesGuardedProfiles.Store(&names)
+}
+
+// hermesGuardedProfileConfigs are the config.yaml files of the selected
+// Hermes named profiles under the root config rootConfig.
+func hermesGuardedProfileConfigs(rootConfig string) []string {
+	names := hermesGuardedProfiles.Load()
+	if names == nil || len(*names) == 0 || rootConfig == "" {
+		return nil
+	}
+	out := make([]string, 0, len(*names))
+	for _, name := range *names {
+		out = append(out, filepath.Join(filepath.Dir(rootConfig), "profiles", name, "config.yaml"))
+	}
+	return out
 }

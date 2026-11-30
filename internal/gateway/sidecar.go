@@ -653,6 +653,7 @@ func NewSidecar(cfg *config.Config, store *audit.Store, logger *audit.Logger) (*
 	SetUserEmailCollectionEnabled(cfg.AIDiscovery.IncludeUserEmail || cfg.SecureClientIntegration())
 	setAgentIdentityConfig(cfg)
 	applyIdentityPosture(cfg)
+	applyHermesProfilePosture(cfg)
 	setProviderRegistryManagedEnterprise(managed.IsManagedEnterprise(cfg.DeploymentMode))
 	return sidecar, nil
 }
@@ -2538,6 +2539,7 @@ func (s *Sidecar) applyConfigReloadSnapshot(
 	SetUserEmailCollectionEnabled(next.AIDiscovery.IncludeUserEmail || next.SecureClientIntegration())
 	setAgentIdentityConfig(&next)
 	applyIdentityPosture(&next)
+	applyHermesProfilePosture(&next)
 	setProviderRegistryManagedEnterprise(nextManagedEnterprise)
 
 	// The judge is wired before the generation is published: a request
