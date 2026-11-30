@@ -80,6 +80,14 @@ func TestGAP2337ModelRowsNameTheActorUID(t *testing.T) {
 		t.Fatalf("applyTo replaced the emitter's driver with %q", d)
 	}
 
+	// A record an emitter placed in another sandbox runtime gets none of the
+	// actor's fields.
+	other := observability.LogModelRequestInput{DefenseClawSandboxRuntime: observability.Present("openshell")}
+	id.applyTo(&other)
+	if other.AteActorUid.IsPresent() || other.DefenseClawSandboxSubstrateActorUid.IsPresent() {
+		t.Fatal("applyTo mixed the Substrate actor into an openshell record")
+	}
+
 	// Another account's record gets no person and so no actor.
 	if requestIdentityFor(ctx, "someone-else") != nil {
 		t.Fatal("the person's identity was put on another user's record")
