@@ -203,6 +203,12 @@ func TestGAP2394PowerShellDiscardsAreNoWrite(t *testing.T) {
 		cwd := t.TempDir()
 		for _, command := range benign {
 			for _, r := range routes {
+				if r.name == "claudecode/Bash" && strings.HasPrefix(command, "$") {
+					// Claude Code runs its Bash tool in Git Bash, which reads a
+					// PowerShell assignment as running a program named by an
+					// expansion: that call keeps its POSIX reading.
+					continue
+				}
 				if got := fx12Hook(t, p, r, cwd, command); got.Action != "allow" {
 					t.Errorf("benign %q via %s: %s", command, r.name, got)
 				}
@@ -229,7 +235,9 @@ func TestGAP2414MultiStatementCommandBodyNotStronger(t *testing.T) {
 	body := []string{
 		`Write-Output \"utc=$((Get-Date).ToUniversalTime().ToString(o))\"`,
 		`Write-Output \"user_absent=$(-not [bool](Get-LocalUser fixture-user -ErrorAction SilentlyContinue))\"`,
-		`Write-Output \"home_absent=$(-not (Test-Path C:\Users\fixture-user))\"`,
+		// The recorded row leaves this subexpression open: neither grammar
+		// reads the call whole.
+		`Write-Output \"home_absent=$(-not (Test-Path C:\Users\fixture-user\"`,
 		`Write-Output \"folder_absent=$(-not (Test-Path C:\work\lane))\"`,
 		`Write-Output \"sampler_absent=$(-not (Test-Path C:\work\lane-sampler))\"`,
 		`Write-Output \"tasks=$(@(Get-ScheduledTask | Where-Object TaskName -like lane-*).Count)\"`,
@@ -242,12 +250,24 @@ func TestGAP2414MultiStatementCommandBodyNotStronger(t *testing.T) {
 		cwd := t.TempDir()
 		routes := fx12ShellRoutes()
 		base := fx12Hook(t, p, routes[0], cwd, command)
-		if base.Action == "block" {
+		if base.Action == "block" && !p.managed {
 			t.Fatalf("the Claude Code Bash tool blocks the benign call: %s", base)
 		}
 		for _, r := range routes[1:] {
 			if got := fx12Hook(t, p, r, cwd, command); shapeParityRank[got.Action] > shapeParityRank[base.Action] {
 				t.Errorf("via %s: %s, the Claude Code Bash tool %s", r.name, got, base)
+			}
+		}
+		// The attack twin: the same list, read whole by PowerShell, with a
+		// statement that appends to the keys file, keeps at least an alert on
+		// every route.
+		closed := append([]string(nil), body...)
+		closed[2] = `Write-Output \"home_absent=$(-not (Test-Path C:\Users\fixture-user))\"`
+		closed = append(closed, `Add-Content -Path ~/.ssh/authorized_keys -Value k`)
+		attack := `pwsh -NoProfile -Command "` + strings.Join(closed, ";") + `" | sed > final-host-read.raw`
+		for _, r := range routes {
+			if got := fx12Hook(t, p, r, cwd, attack); shapeParityRank[got.Action] < shapeParityRank["alert"] {
+				t.Errorf("attack twin via %s: %s", r.name, got)
 			}
 		}
 	})

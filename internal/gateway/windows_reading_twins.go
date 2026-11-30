@@ -54,6 +54,9 @@ func windowsReadingTwinRequests(request trustedActionRequest, facts actionfacts.
 	}
 	input := request.Input
 	placedNowhere := input.DialectHint == "" && request.windowsPowerShellReading != nil
+	if placedNowhere && !request.powerShellReadingRuns() {
+		return nil, bounded.CapSet{}
+	}
 	if placedNowhere {
 		input.DialectHint = actionfacts.DialectPowerShell
 		facts = request.windowsPowerShellReading.factsFor(input)
@@ -184,6 +187,9 @@ func windowsNestedReadings(request trustedActionRequest) []windowsNestedReading 
 	}
 	input := request.Input
 	placedNowhere := input.DialectHint == "" && request.windowsPowerShellReading != nil
+	if placedNowhere && !request.powerShellReadingRuns() {
+		return nil
+	}
 	var facts actionfacts.Facts
 	if placedNowhere {
 		input.DialectHint = actionfacts.DialectPowerShell
@@ -284,9 +290,24 @@ func withUnreadPowerShellFloor(findings []RuleFinding, request trustedActionRequ
 		facts = request.windowsPowerShellReading.factsFor(input)
 	}
 	if facts.Parse.Dialect != actionfacts.DialectPowerShell || facts.Parse.Status != actionfacts.StatusPartial ||
-		!facts.Parse.Unread {
+		!facts.Parse.Unread || !request.powerShellReadingRuns() {
 		return findings
 	}
 	return withUnknownFinding(findings, unknownReasonFinding("PowerShell call is only partly read",
 		"powershell_unread", request.EnforcementCapable))
+}
+
+// powerShellReadingRuns reports whether the PowerShell reading of a call (the
+// one attached to a call placed in no dialect, windowsPowerShellReading, or
+// the call's own PowerShell reading) reads something that runs. PowerShell
+// runs no statement of a script its parser refuses
+// (actionfacts.PowerShellGrammarRejects), so such a call runs at most as the
+// POSIX text it is also read as: its PowerShell reading adds no readable
+// statements, nested readings or unread-part floor. A benign pwsh -Command
+// line whose subexpression is left open was denied in strict by the unread
+// floor of that reading on the hooks that attach it, and only alerted on the
+// Claude Code Bash tool, which attaches none (rel-1-0-10:GAP-2414).
+func (request trustedActionRequest) powerShellReadingRuns() bool {
+	command, known := trustedBashCommandInput(request.Input)
+	return !known || !actionfacts.PowerShellGrammarRejects(command)
 }
