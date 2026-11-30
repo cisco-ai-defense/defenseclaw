@@ -34,8 +34,8 @@ var secretAssignmentParts = regexp.MustCompile(
 // (max_tokens, num_tokens, is_secret), and the words after one that make the
 // key describe the credential rather than hold it (token_count,
 // password_field, secret_name, api_key_header). It is rule pack data, the
-// rule's keys block (GAP-0433); the built-in vocabulary is the default
-// pack's (builtinSecretAssignmentKeys).
+// rule's keys block (GAP-0433); the built-in vocabulary is
+// builtinSecretAssignmentKeys.
 type secretAssignmentKeys struct {
 	words, prefixes, suffixes map[string]bool
 }
@@ -57,18 +57,32 @@ func newSecretAssignmentKeys(words, prefixes, suffixes []string) *secretAssignme
 	return &secretAssignmentKeys{words: set(words), prefixes: set(prefixes), suffixes: set(suffixes)}
 }
 
-// builtinSecretAssignmentKeys is the vocabulary of the built-in catalog's
-// SEC-SECRET-ASSIGN (rules_catalog_generated.go, from the default pack's
-// keys block): what a pack whose rule has no keys block reads, list by list.
+// builtinSecretAssignmentKeys is the built-in vocabulary of SEC-SECRET-ASSIGN:
+// what every bundled pack and a pack whose rule has no keys block read, list
+// by list. It lives here, not in the bundled packs' secrets.yaml: the 1.0.10
+// rule loader refuses a keys block, and an installer of 1.0.10 run over this
+// release reads the seeded packs (rel-1-0-10:GAP-2331). Until 1.0.11 cut
+// 029d42b173 the bundled packs carried these same lists.
 var builtinSecretAssignmentKeys = sync.OnceValue(func() *secretAssignmentKeys {
-	for _, category := range defaultRuleCategories() {
-		for _, rule := range category.Rules {
-			if rule.ID == secretAssignmentRuleID && rule.assignmentKeys != nil {
-				return rule.assignmentKeys
-			}
-		}
-	}
-	return &secretAssignmentKeys{}
+	return newSecretAssignmentKeys(
+		[]string{
+			"password", "passwd", "pwd", "passphrase", "secret", "token", "apikey", "privatekey", "encryptionkey",
+			"signingkey", "credential",
+		},
+		[]string{
+			"max", "min", "num", "total", "prompt", "completion", "input", "output", "is", "has", "use", "enable",
+			"disable", "require", "show", "hide", "get", "set", "confirm", "reset", "forgot", "change", "update",
+			"invalid", "wrong", "bad", "missing", "empty", "no", "next", "page",
+		},
+		[]string{
+			"count", "type", "types", "length", "len", "min", "max", "field", "fields", "name", "names", "header",
+			"headers", "ttl", "expiry", "expires", "expiration", "policy", "file", "path", "id", "label", "prefix",
+			"suffix", "endpoint", "url", "uri", "ref", "regex", "pattern", "env", "var", "variable", "param",
+			"params", "arn", "version", "rotation", "required", "enabled", "disabled", "hint", "help", "placeholder",
+			"format", "mask", "masked", "input", "prompt", "manager", "store", "provider", "source", "location",
+			"dir", "directory", "hash", "hashed", "salt", "rules", "strength", "reset",
+		},
+	)
 })
 
 // compileSecretAssignmentKeys is the vocabulary a pack rule's keys block

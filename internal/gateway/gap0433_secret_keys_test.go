@@ -138,7 +138,7 @@ func TestGAP0433KeysAreReadOnlyByTheAssignmentRule(t *testing.T) {
 		name, from, to string
 	}{
 		{"other rule", "  - id: SEC-AWS-KEY\n", "  - id: SEC-AWS-KEY\n    keys:\n      words: [pin]\n"},
-		{"upper case word", "      words: [password,", "      words: [PIN, password,"},
+		{"upper case word", "    # The key vocabulary is built in", "    keys:\n      words: [PIN, password]\n    # The key vocabulary is built in"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir := gap0433PackCopy(t, "default")

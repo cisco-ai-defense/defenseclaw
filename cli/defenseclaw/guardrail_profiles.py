@@ -166,6 +166,9 @@ STOCK_PROFILE_DIGESTS: dict[str, frozenset[str]] = {
             # 1.0.11 (det111/engine-train-9 T23E6, rel 7177ac08f9): tiers.yaml, the secrets.yaml rules and the
             # commands.yaml changes of the T23e train.
             "b217bb47a4f6e447cc0b5c1dd1586f064543dbd0e413de44fc57e5eb213909e9",
+            # 1.0.11 (r111/fix-2331, rel-1-0-10:GAP-2331): no tiers.yaml and no SEC-SECRET-ASSIGN keys block (both
+            # built in), so the 1.0.10 installer accepts the seeded profile.
+            "924cac9c858ded216a3ab674ca6f59dba96b06174c765db5e8f21faa503174ac",
         }
     ),
     "permissive": frozenset(
@@ -280,6 +283,9 @@ STOCK_PROFILE_DIGESTS: dict[str, frozenset[str]] = {
             # 1.0.11 (det111/engine-train-9 T23E6, rel 7177ac08f9): tiers.yaml, the secrets.yaml rules and the
             # commands.yaml changes of the T23e train.
             "2322caa5e681f7f191ba2df924e9798dd4b19d92efbf65a775347f5b61f88686",
+            # 1.0.11 (r111/fix-2331, rel-1-0-10:GAP-2331): no tiers.yaml and no SEC-SECRET-ASSIGN keys block (both
+            # built in), so the 1.0.10 installer accepts the seeded profile.
+            "f2dfcf5863dd7bf35d4c87a048723b19d432840c75391d40e8dbd9f217b8406f",
         }
     ),
     "strict": frozenset(
@@ -393,6 +399,9 @@ STOCK_PROFILE_DIGESTS: dict[str, frozenset[str]] = {
             # 1.0.11 (det111/engine-train-9 T23E6, rel 7177ac08f9): tiers.yaml, the secrets.yaml rules and the
             # commands.yaml changes of the T23e train.
             "8245154b570ab339bf21786dd167b273b13ebc80eb2704e736cb2b9c071f9344",
+            # 1.0.11 (r111/fix-2331, rel-1-0-10:GAP-2331): no tiers.yaml and no SEC-SECRET-ASSIGN keys block (both
+            # built in), so the 1.0.10 installer accepts the seeded profile.
+            "b999bd046c38cf122e6d1dd2f789713c4ab850d413aedd5ccdab7694c4561bfc",
         }
     ),
 }

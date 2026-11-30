@@ -10,10 +10,10 @@ keywords:
 ---
 
 <Callout type="info" title="Preview">
-Editing `tiers.yaml` in a custom pack is a preview feature. The bundled packs ship the built-in table unchanged.
+Editing `tiers.yaml` in a custom pack is a preview feature. The bundled packs use the built-in table unchanged.
 </Callout>
 
-Every rule pack has a `tiers.yaml` next to `defenseclaw-pack.json`. It names the pack's tier (`default`, `permissive` or `strict`) and holds the pack's column of the tier table: for each kind of finding (a row), the least action it gets and how its severity counts, for a per-user install and for a managed computer. The bundled `default`, `permissive` and `strict` packs each carry their column of the built-in table.
+A rule pack may have a `tiers.yaml` next to `defenseclaw-pack.json`. It names the pack's tier (`default`, `permissive` or `strict`) and holds the pack's column of the tier table: for each kind of finding (a row), the least action it gets and how its severity counts, for a per-user install and for a managed computer. The bundled `default`, `permissive` and `strict` packs have no `tiers.yaml`: they use the built-in column of their tier, so the installer of an earlier release still accepts them if you install that release again. Releases before 1.0.11 refuse a pack that has a `tiers.yaml`.
 
 A pack without `tiers.yaml` uses the built-in column of its tier. The gateway reads the file with the rest of the pack, under the same digest pin, so a change reaches enforcement only through a new pin. See [rules and custom packs](/docs/policies/rules).
 

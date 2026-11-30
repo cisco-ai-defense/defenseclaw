@@ -25,19 +25,41 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 )
 
-// Each shipped pack loads its tiers.yaml (DET111 D4): the column names the
-// pack's own tier, and a pack without one keeps the built-in column.
+// The bundled packs carry no tiers.yaml (rel-1-0-10:GAP-2331): each keeps
+// the built-in column and its manifest names its tier. A copy that carries
+// its tier's built-in column as tiers.yaml (DET111 D4) loads it, and the
+// column names the pack's own tier.
 func TestShippedPacksLoadTheirTiers(t *testing.T) {
-	for _, name := range []string{"default", "permissive", "strict"} {
-		rp, err := LoadRulePack(filepath.Join("..", "..", "policies", "guardrail", name))
+	for _, tier := range []decide.Tier{decide.TierDefault, decide.TierPermissive, decide.TierStrict} {
+		name := tier.String()
+		source := filepath.Join("..", "..", "policies", "guardrail", name)
+		rp, err := LoadRulePack(source)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if rp.Tiers == nil {
-			t.Fatalf("%s: no tiers.yaml loaded", name)
+		if rp.Tiers != nil {
+			t.Fatalf("%s: the bundled pack loaded a tiers.yaml", name)
 		}
-		if got := rp.Tiers.Tier.String(); got != name {
-			t.Fatalf("%s: tiers.yaml names tier %s", name, got)
+		if got := rp.Posture(); got != name {
+			t.Fatalf("%s: posture %q", name, got)
+		}
+		dir := filepath.Join(t.TempDir(), name)
+		if err := os.CopyFS(dir, os.DirFS(source)); err != nil {
+			t.Fatal(err)
+		}
+		column, err := decide.MarshalColumn(decide.Builtin().ColumnOf(tier))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, decide.TiersFile), column, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rp, err = LoadRulePack(dir)
+		if err != nil {
+			t.Fatalf("%s copy with tiers.yaml: %v", name, err)
+		}
+		if rp.Tiers == nil || rp.Tiers.Tier != tier {
+			t.Fatalf("%s copy: tiers.yaml column %+v", name, rp.Tiers)
 		}
 	}
 }
@@ -47,9 +69,6 @@ func TestShippedPacksLoadTheirTiers(t *testing.T) {
 func TestRulePackTiersAreChecked(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "pack")
 	if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "policies", "guardrail", "default"))); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(dir, decide.TiersFile)); err != nil {
 		t.Fatal(err)
 	}
 	write := func(rel, text string) {

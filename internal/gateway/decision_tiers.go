@@ -33,9 +33,8 @@ import (
 
 // The tier table of a pack directory is decide.Builtin() with the pack's own
 // tiers.yaml column in the pack's own tier (DET111 D4), so a pack's cells,
-// not only its tier name, decide its verdicts. A built-in pack's column is
-// the built-in table itself (TestShippedTiersMatchBuiltin), so it decides
-// with decide.Builtin().
+// not only its tier name, decide its verdicts. A bundled pack has no
+// tiers.yaml (rel-1-0-10:GAP-2331), so it decides with decide.Builtin().
 //
 // A build notes the table of each pack it loads on that pack
 // (notePackTable); a published generation makes the tables of its own packs
