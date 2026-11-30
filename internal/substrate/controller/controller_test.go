@@ -208,7 +208,7 @@ func TestKitSkew(t *testing.T) {
 		t.Fatalf("old kit: %v", err)
 	}
 	ev := r.sink.Events(controller.EventKitRefused)
-	if len(ev) != 1 || !strings.Contains(ev[0].Message, "migrate") {
+	if len(ev) != 1 || !strings.Contains(ev[0].Message, "template build") || !strings.Contains(ev[0].Message, "new agent") {
 		t.Fatalf("kit events = %+v", ev)
 	}
 }

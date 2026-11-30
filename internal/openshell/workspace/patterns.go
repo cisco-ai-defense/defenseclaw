@@ -115,19 +115,34 @@ func matchAny(patterns []string, rel string) (string, bool) {
 
 // Built-in secret file names. These mirror the credential names the hook
 // layer refuses to trust as source files (codex_hook.go) and the files the
-// action-fact classifiers treat as credential stores.
+// action-fact classifiers treat as credential stores, plus the tool
+// credential files people keep in a project folder (GAP-1186: direnv,
+// Terraform, gh, gcloud, cargo, Maven, OCI, boto, s3cmd, Ansible vault
+// passwords, OAuth client secrets). docs-site substrate/open-source.mdx
+// lists them; keep the two in step.
 var secretFilePatterns = []string{
-	".env", ".env.*", "*.env",
+	".env", ".env.*", "*.env", ".envrc",
 	".netrc", "_netrc", ".npmrc", ".pypirc", ".git-credentials", ".pgpass",
-	".my.cnf", ".htpasswd", ".vault-token", ".dockercfg",
+	".my.cnf", ".htpasswd", ".vault-token", ".dockercfg", ".dockerconfigjson",
+	".boto", ".s3cfg", ".ansible-vault-pass*", ".vault_pass*", ".vault-pass*",
+	".secret_key_base", "wp-config.php",
 	"credentials", "credentials.json", "credentials.yml", "credentials.yaml",
+	"credentials.toml", "credentials.db", "credentials.tfrc.json",
+	"application_default_credentials.json", "client_secret*.json",
 	"auth.json", "secrets.json", "secrets.yml", "secrets.yaml", "secrets.toml",
 	".secrets", "service-account*.json", "serviceaccount*.json",
 	"*-service-account.json", "*serviceAccountKey*.json", "kubeconfig",
-	"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk",
+	"*.tfvars", "*.tfvars.json",
+	"**/.config/gh/hosts.yml", "**/.m2/settings.xml", "**/.m2/settings-security.xml",
+	// SSH private keys, also renamed copies (id_rsa_work); *.pub is an exception.
+	"id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
 	"*.pem", "*.key", "*.p12", "*.pfx", "*.p8", "*.jks", "*.keystore", "*.kdbx",
 	"*.ppk", "*.ovpn", "*.tfstate", "*.tfstate.backup",
 }
+
+// backupSuffixes mark a copy of a file (id_rsa.bak, .pgpass.old): a copy of
+// a secret file is a secret file (GAP-1186).
+var backupSuffixes = []string{".bak", ".backup", ".old", ".orig", ".save", "~"}
 
 // Names in secretFilePatterns that are conventionally templates.
 var secretFileExceptions = []string{
@@ -137,11 +152,39 @@ var secretFileExceptions = []string{
 
 // Directories that are credential stores wherever they appear.
 var secretDirNames = []string{
-	".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".password-store",
+	".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".password-store", ".oci",
 }
 
 // isSecretName reports whether rel names a credential file by convention.
+// A name with trailing spaces or dots (".env ", which Windows tools and
+// some editors make) and a backup copy (".pgpass.old") count as the name
+// they stand for (GAP-1186).
 func isSecretName(rel string) (string, bool) {
+	// The name as it is first: a trimmed form must never let through a
+	// name that was held back (".env.example." matches .env.*, while
+	// ".env.example" is a template exception).
+	if p, ok := isSecretNameExact(rel); ok {
+		return p, true
+	}
+	dir, base := path.Split(rel)
+	if b := strings.TrimRight(base, " ."); b != "" && b != base {
+		rel = dir + b
+	}
+	if p, ok := isSecretNameExact(rel); ok {
+		return p, true
+	}
+	lower := strings.ToLower(rel)
+	for _, suf := range backupSuffixes {
+		if strings.HasSuffix(lower, suf) && len(rel) > len(suf) {
+			if p, ok := isSecretNameExact(rel[:len(rel)-len(suf)]); ok {
+				return p, true
+			}
+		}
+	}
+	return "", false
+}
+
+func isSecretNameExact(rel string) (string, bool) {
 	if _, ok := matchAny(secretFileExceptions, rel); ok {
 		return "", false
 	}

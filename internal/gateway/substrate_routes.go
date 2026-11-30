@@ -37,8 +37,10 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/calloutapi"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/chainstate"
+	"github.com/defenseclaw/defenseclaw/internal/substrate/controller"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/identity"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/registry"
+	"github.com/defenseclaw/defenseclaw/internal/version"
 )
 
 // The admin listener: people sign in with OIDC (the launcher's device
@@ -375,6 +377,7 @@ type substrateActorRow struct {
 	Name              string                `json:"name"`
 	Owner             string                `json:"owner"`
 	PolicyConflict    map[string]any        `json:"policy_conflict,omitempty"`
+	KitRefused        map[string]any        `json:"kit_refused,omitempty"`
 	Profile           string                `json:"profile"`
 	RegistrationKey   string                `json:"registration_key"`
 	State             string                `json:"state,omitempty"`
@@ -393,6 +396,7 @@ func (st *substrateState) actorRow(reg registry.Registration) substrateActorRow 
 		Owner: reg.Person.Principal, Deleted: reg.Deleted,
 		Attribution: substrateAttribution(reg), Foreign: reg.Attributed,
 		PolicyConflict: substratePolicyConflictView(reg),
+		KitRefused:     substrateKitRefusedView(reg),
 	}
 	if reg.Unattended {
 		var rule SubstrateUnattendedAsk // no rule: deny (D12)
@@ -430,6 +434,9 @@ func (st *substrateState) actorView(reg registry.Registration) map[string]any {
 	if row.PolicyConflict != nil {
 		v["policy_conflict"] = row.PolicyConflict
 	}
+	if row.KitRefused != nil {
+		v["kit_refused"] = row.KitRefused
+	}
 	if row.Budget != "" {
 		v["budget"] = row.Budget
 	}
@@ -446,6 +453,28 @@ func substratePolicyConflictView(reg registry.Registration) map[string]any {
 	return map[string]any{
 		"since": reg.PolicyConflict.Since, "reverts": reg.PolicyConflict.Reverts,
 		"fix": "defenseclaw substrate policy reset " + reg.Atespace + "/" + reg.Name,
+	}
+}
+
+// substrateKitVersion is this gateway's release: the controller of the same
+// release accepts a kit of it and of the release before (KitAccepted).
+// Tests replace it.
+var substrateKitVersion = func() string { return version.Current().BinaryVersion }
+
+// substrateKitRefusedView says that the controller refuses the actor's kit
+// (sandbox.kit_refused: not of this release or the one before, so the actor
+// has no network), with what to do, nil otherwise. The controller keeps the
+// refusal in memory only; the registration's kit version gives the same
+// answer here, so list, status, policy explain and doctor can show it
+// (GAP-1177).
+func substrateKitRefusedView(reg registry.Registration) map[string]any {
+	ours := substrateKitVersion()
+	if reg.Deleted || reg.KitVersion == "" || controller.KitAccepted(ours, reg.KitVersion) {
+		return nil
+	}
+	return map[string]any{
+		"kit": reg.KitVersion, "cluster": ours,
+		"fix": "rebuild the template with the current kit (defenseclaw substrate template build) and start a new agent from it",
 	}
 }
 
@@ -1112,6 +1141,13 @@ func (a *APIServer) substrateUsage(st *substrateState) http.HandlerFunc {
 		}
 		c, ok := substrateCallerFrom(r.Context())
 		qs := r.URL.Query()
+		if qs.Get("all") == "1" && (!ok || !c.admin) {
+			// A non-administrator's all=1 was read as their own usage, and
+			// the CLI headed it "Everyone's usage" (GAP-1179): refuse it the
+			// way --by person is refused.
+			writeSubstrateJSONError(w, http.StatusForbidden, "usage_forbidden")
+			return
+		}
 		all := ok && c.admin && qs.Get("all") == "1"
 		owner := ""
 		if !all {

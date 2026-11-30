@@ -148,6 +148,55 @@ func TestB1SecretsTemplates(t *testing.T) {
 	}
 }
 
+// TestGAP1180ExpiryRangeAndUnits: a value in the --expires format but out
+// of range says why (400 days, after now, after today), not "use a number
+// of days..."; the expiry warning names hours under a day and never
+// "1 days".
+func TestGAP1180ExpiryRangeAndUnits(t *testing.T) {
+	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+	for in, want := range map[string]string{
+		"500d":       "at most 400 days",
+		"9601h":      "at most 400 days",
+		"2029-01-01": "at most 400 days",
+		"2020-01-01": "not after today",
+		"2026-11-22": "not after today",
+		"0d":         "after now",
+		"-5d":        "after now",
+		"tomorrow":   "use a number of days",
+		"5x":         "use a number of days",
+		"xd":         "use a number of days",
+	} {
+		_, err := substrateParseExpiry(in, now)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("--expires %s: %v, want %q", in, err, want)
+		}
+	}
+	if got, err := substrateParseExpiry("400d", now); err != nil || !got.Equal(now.Add(400*24*time.Hour)) {
+		t.Errorf("400d: %v %v", got, err)
+	}
+	// The warning of secrets list: hours under a day, never "1 days".
+	exp := time.Now().UTC().Add(time.Hour - time.Minute).Format(time.RFC3339)
+	useFakeAdmin(t, &fakeAdmin{h: map[string]func(http.ResponseWriter, *http.Request){
+		"GET secrets": jsonReply(map[string]any{"secrets": []map[string]any{{"name": "hmz-k", "scope": "per_person",
+			"kind": "template", "template": "github", "hosts": []string{"github.com"}, "status": "set", "expires": exp}}}),
+	}})
+	out, _, err := runSubstrate(t, newSubstrateSecretsListCmd())
+	if err != nil || !strings.Contains(out, "warning: hmz-k expires in 1 hour.") || strings.Contains(out, "1 days") {
+		t.Fatalf("list warning: %v\n%s", err, out)
+	}
+}
+
+// TestGAP1178AddNamesTheSecretOnTheHost: secret_host_taken names the
+// secret that already covers the host and how to replace its value.
+func TestGAP1178AddNamesTheSecretOnTheHost(t *testing.T) {
+	t.Setenv("B1_TOK", "tok")
+	addAdmin(t, http.StatusConflict, `{"error":"Conflict","reason":"secret_host_taken","detail":"hm-gh"}`)
+	_, _, err := runSubstrate(t, newSubstrateSecretsAddCmd(), "hme-k", "--template", "github", "--host", "github.com", "--from-env", "B1_TOK")
+	if err == nil || !strings.Contains(err.Error(), "secrets set hm-gh") || !strings.Contains(err.Error(), "(secret_host_taken)") {
+		t.Fatalf("add on a taken host: %v", err)
+	}
+}
+
 func TestB1ParseExpiry(t *testing.T) {
 	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
