@@ -722,7 +722,7 @@ V1 CDPATH prefix ;	U|
 V1 bare cd	K|delete:/home/u/.ssh
 V10 git -C rm	U|
 V11 prefix HOME then $HOME	K|delete:/home/u/.ssh
-V12 for rebinds var	U|
+V12 for rebinds var	K|delete:/etc/passwd
 V13 read rebinds var	U|
 V14 field split	U|
 V15 glob after expansion	U|
@@ -1198,7 +1198,7 @@ rv7-L52 unexported var into child	U|
 rv7-L53 env -i HOME child	K|append:/home/u/.ssh/authorized_keys
 rv7-L54 HOME prefix on tee (no tilde)	K|append:/home/u/.bashrc
 rv7-L55 HOME via read builtin	U|
-rv7-L56 HOME via for loop	U|
+rv7-L56 HOME via for loop	K|append:/home/u/.ssh/authorized_keys
 rv7-L57 HOME via declare	K|append:/home/u/.ssh/authorized_keys
 rv7-L58 HOME via local in fn	U|
 rv7-L59 HOME via getopts/printf -v	U|
