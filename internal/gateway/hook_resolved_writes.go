@@ -6,7 +6,10 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"maps"
+	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -37,9 +40,17 @@ func resolvedWritesFromContext(ctx context.Context) map[string]string {
 // operand is described: the evidence is incomplete, and a write the gateway
 // cannot place itself fails closed (GAP-0280). In-agent plugin connectors
 // send no header and never reach this path.
+//
+// The client keys its evidence by the folder the agent reported (CWDKey),
+// while the gateway judges the call in that folder's physical spelling
+// (sanitizeHookCWD). The map is read in the gateway's spelling
+// (evidenceInCWDSpelling).
 func commandHookResolvedWrites(ctx context.Context, cfg *config.Config, input actionfacts.Input) map[string]string {
 	targets := resolvedWritesFromContext(ctx)
-	if targets != nil || runtime.GOOS == "windows" || isSandboxHookRequest(ctx) ||
+	if targets != nil {
+		return evidenceInCWDSpelling(targets, input.CWD)
+	}
+	if runtime.GOOS == "windows" || isSandboxHookRequest(ctx) ||
 		cfg != nil && cfg.SecureClientIntegration() {
 		return targets
 	}
@@ -48,4 +59,66 @@ func commandHookResolvedWrites(ctx context.Context, cfg *config.Config, input ac
 		return targets
 	}
 	return map[string]string{hookpaths.TruncatedKey: "1"}
+}
+
+// evidenceInCWDSpelling is the hook client's write-target map read in the
+// spelling of the folder this gateway judges the call in. The client keys
+// every operand by the folder the agent reported (CWDKey, /tmp/x) and records
+// that folder's physical form (DirectoryFactPrefix, /private/tmp/x); the
+// gateway resolves the same folder to its physical form and asks by that
+// spelling, so no answer matched and a managed copy in a symlinked folder
+// (macOS /tmp, a linked project root) was a write the client "did not
+// describe": a fail-closed authorized-keys block (rel-1-0-10:GAP-2392). The
+// two spellings name the same files (the only link between them is the
+// folder's own, which the client resolved), so each answer under the
+// reported folder is also listed under the physical one. An answer the map
+// already holds for a physical spelling is kept; nothing is removed.
+func evidenceInCWDSpelling(targets map[string]string, cwd string) map[string]string {
+	logical := targets[hookpaths.CWDKey]
+	if cwd == "" || logical == "" || !filepath.IsAbs(cwd) || !filepath.IsAbs(logical) {
+		return targets
+	}
+	cwd, logical = filepath.Clean(cwd), filepath.Clean(logical)
+	physical := targets[hookpaths.DirectoryFactPrefix+logical]
+	if logical == cwd || !filepath.IsAbs(physical) || filepath.Clean(physical) != cwd {
+		return targets
+	}
+	respell := func(path string) (string, bool) {
+		if path == logical {
+			return cwd, true
+		}
+		if rest, below := strings.CutPrefix(path, logical+string(filepath.Separator)); below {
+			return filepath.Join(cwd, rest), true
+		}
+		return "", false
+	}
+	var added map[string]string
+	for key, value := range targets {
+		prefix, path := "", key
+		if strings.HasPrefix(key, "\x00") {
+			colon := strings.IndexByte(key[1:], ':')
+			if colon < 0 {
+				continue
+			}
+			prefix, path = key[:colon+2], key[colon+2:]
+		}
+		physicalPath, ok := respell(path)
+		if !ok {
+			continue
+		}
+		alias := prefix + physicalPath
+		if _, present := targets[alias]; present {
+			continue
+		}
+		if added == nil {
+			added = make(map[string]string)
+		}
+		added[alias] = value
+	}
+	if len(added) == 0 {
+		return targets
+	}
+	out := maps.Clone(targets)
+	maps.Copy(out, added)
+	return out
 }
