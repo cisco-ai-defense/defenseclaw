@@ -1271,7 +1271,7 @@ def _call_scan_helper(call):  # type: ignore[no-untyped-def]
             cause = cause[len("error:"):].strip()
         if not cause and isinstance(exc.code, str):
             cause = exc.code
-        raise _ScanHelperExit(cause) from exc
+        raise _ScanHelperExitError(cause) from exc
     finally:
         text = buf.getvalue()
     if text:
@@ -1279,7 +1279,7 @@ def _call_scan_helper(call):  # type: ignore[no-untyped-def]
     return result
 
 
-class _ScanHelperExit(Exception):
+class _ScanHelperExitError(Exception):
     """A scan helper stopped the process; the message is why it said it did."""
 
 
@@ -1289,7 +1289,7 @@ def _scan_skill_via_clawhub(cmd_skill_module, app: AppContext, uri: str):  # typ
     # that in a try so a single failure doesn't kill `registry sync`.
     try:
         return _call_scan_helper(lambda: cmd_skill_module._scan_from_clawhub(app, uri, as_json=True))  # type: ignore[attr-defined]
-    except _ScanHelperExit as exc:
+    except _ScanHelperExitError as exc:
         raise RuntimeError(f"skill scan failed for {uri}" + (f": {exc}" if str(exc) else "")) from exc
     except Exception as exc:  # noqa: BLE001 - keep the loop alive
         raise RuntimeError(f"skill scan failed for {uri}: {exc}") from exc
@@ -1321,7 +1321,7 @@ def _scan_skill_via_http(  # type: ignore[no-untyped-def]
                 auth_env=auth_env,
             )
         )
-    except _ScanHelperExit as exc:
+    except _ScanHelperExitError as exc:
         raise RuntimeError(f"skill scan failed for {url}" + (f": {exc}" if str(exc) else "")) from exc
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError(f"skill scan failed for {url}: {exc}") from exc

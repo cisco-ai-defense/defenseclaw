@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import io
-import os
-import re
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
