@@ -86,3 +86,17 @@ func TestFX12CanonLoginVariablesNameTheHome(t *testing.T) {
 		}
 	}
 }
+
+// TestFX12CanonLoopReadOfAgentsFileStaysAllowed: the GAP-1043 benign loop
+// that reads AGENTS.md in two folders stays allowed in all five tiers now
+// that the loop variable is bound per item (rel-1-0-6:GAP-0630).
+func TestFX12CanonLoopReadOfAgentsFileStaysAllowed(t *testing.T) {
+	fx12EffectsOn(t)
+	for _, command := range []string{`for d in / /home; do cat "$d/AGENTS.md"; done`, `for f in a.txt b.txt; do cp $f /tmp/$f.bak; done`} {
+		for tier, action := range fx12LoginLaneVerdicts(t, command, "/home/alice") {
+			if action != decide.Allow {
+				t.Errorf("benign %s %s: %v, want allow", command, tier, action)
+			}
+		}
+	}
+}
