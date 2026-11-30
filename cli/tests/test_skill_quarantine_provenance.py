@@ -370,6 +370,29 @@ class TestSkillQuarantineProvenance(unittest.TestCase):
             ("skill", "restore", "dangerous", "--connector", "codex"),
         )
 
+    # GAP-2367: a quarantined skill is listed, so scanning it by name must not
+    # say it was not found in the skill folders; it names the restore command.
+    def test_scan_of_a_quarantined_skill_names_restore(self) -> None:
+        self.create_skill("codex")
+        self.invoke(["quarantine", "dangerous", "--connector", "codex"])
+
+        result = self.runner.invoke(
+            skill, ["scan", "dangerous", "--connector", "codex"], obj=self.app, catch_exceptions=False,
+        )
+
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.assertIn("is quarantined", result.output)
+        self.assertIn("defenseclaw skill restore dangerous", result.output)
+        self.assertNotIn("was found in the configured skill folders", result.output)
+
+    def test_scan_of_an_unknown_skill_still_says_not_found(self) -> None:
+        result = self.runner.invoke(
+            skill, ["scan", "no-such-skill", "--connector", "codex"], obj=self.app, catch_exceptions=False,
+        )
+
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.assertIn("was found in the configured skill folders", result.output)
+
 
 if __name__ == "__main__":
     unittest.main()
