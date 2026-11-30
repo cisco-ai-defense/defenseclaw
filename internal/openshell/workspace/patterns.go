@@ -157,31 +157,50 @@ var secretDirNames = []string{
 
 // isSecretName reports whether rel names a credential file by convention.
 // A name with trailing spaces or dots (".env ", which Windows tools and
-// some editors make) and a backup copy (".pgpass.old") count as the name
-// they stand for (GAP-1186).
+// some editors make) and a backup copy (".pgpass.old", "creds.json.bak.old",
+// ".pgpass ~") count as the name they stand for (GAP-1186).
 func isSecretName(rel string) (string, bool) {
-	// The name as it is first: a trimmed form must never let through a
+	// The name as it is first: a stripped form must never let through a
 	// name that was held back (".env.example." matches .env.*, while
-	// ".env.example" is a template exception).
+	// ".env.example" is a template exception). Every stripped form below
+	// only adds names.
 	if p, ok := isSecretNameExact(rel); ok {
 		return p, true
 	}
-	dir, base := path.Split(rel)
-	if b := strings.TrimRight(base, " ."); b != "" && b != base {
-		rel = dir + b
-	}
-	if p, ok := isSecretNameExact(rel); ok {
-		return p, true
-	}
-	lower := strings.ToLower(rel)
-	for _, suf := range backupSuffixes {
-		if strings.HasSuffix(lower, suf) && len(rel) > len(suf) {
-			if p, ok := isSecretNameExact(rel[:len(rel)-len(suf)]); ok {
-				return p, true
-			}
+	// Strip trailing spaces and dots or one backup suffix at a time, as
+	// often as they appear, and try each shorter name. Every step makes the
+	// name shorter, so the loop ends.
+	for {
+		next := stripOneDisguise(rel)
+		if next == rel {
+			return "", false
+		}
+		rel = next
+		if p, ok := isSecretNameExact(rel); ok {
+			return p, true
 		}
 	}
-	return "", false
+}
+
+// stripOneDisguise removes trailing spaces and dots from the last path
+// element of rel, or, when there are none, one backup suffix. It returns
+// rel unchanged when there is nothing to remove or removing it would leave
+// an empty name.
+func stripOneDisguise(rel string) string {
+	dir, base := path.Split(rel)
+	if b := strings.TrimRight(base, " ."); b != base {
+		if b == "" {
+			return rel
+		}
+		return dir + b
+	}
+	lower := strings.ToLower(base)
+	for _, suf := range backupSuffixes {
+		if strings.HasSuffix(lower, suf) && len(base) > len(suf) {
+			return dir + base[:len(base)-len(suf)]
+		}
+	}
+	return rel
 }
 
 func isSecretNameExact(rel string) (string, bool) {
@@ -191,8 +210,14 @@ func isSecretNameExact(rel string) (string, bool) {
 	return matchAny(secretFilePatterns, rel)
 }
 
+// isSecretDirName reports whether name is a credential store directory. A
+// folder name with trailing spaces or dots (".kube ", ".aws.") counts as the
+// folder it stands for, as file names do in isSecretName (GAP-1186).
 func isSecretDirName(name string) bool {
 	name = strings.ToLower(name)
+	if t := strings.TrimRight(name, " ."); t != "" {
+		name = t
+	}
 	for _, d := range secretDirNames {
 		if name == d {
 			return true

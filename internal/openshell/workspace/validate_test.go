@@ -250,6 +250,38 @@ func TestSecretNamesToolCredentialFiles(t *testing.T) {
 	}
 }
 
+// TestGAP1186FolderNamesAndBackupChains: a credential folder with trailing
+// spaces or dots in its name, a backup of a backup and a backup suffix
+// after a trailing space are held back like the names they stand for.
+func TestGAP1186FolderNamesAndBackupChains(t *testing.T) {
+	held := []string{
+		".kube /config", ".docker /config.json", ".aws./credentials", ".ssh . /id_rsa",
+		"proj/.gnupg /pubring.kbx", "credentials.json.bak.old", ".pgpass ~", ".netrc.old.bak ",
+		".env.bak.bak.bak.bak.bak.bak.bak.bak.bak.bak",
+	}
+	for _, rel := range held {
+		if !secretByName(nil, rel) {
+			t.Errorf("%q is not held back", rel)
+		}
+	}
+	kept := []string{"kube/config", "docker /config.json", "README.md.bak.old", "main.go~ ", "./.", "a/..", "notes.txt.orig.bak"}
+	for _, rel := range kept {
+		if secretByName(nil, rel) {
+			t.Errorf("%q is held back, want copied", rel)
+		}
+	}
+	for _, d := range []string{".kube ", ".AWS.", ".ssh. ."} {
+		if !isSecretDirName(d) {
+			t.Errorf("isSecretDirName(%q) = false, want true", d)
+		}
+	}
+	for _, d := range []string{".", "..", " ", "kube", ".kubex"} {
+		if isSecretDirName(d) {
+			t.Errorf("isSecretDirName(%q) = true, want false", d)
+		}
+	}
+}
+
 // TestNamesAndLabels keeps the workspace name rule and the one OpenShell
 // calls use identical: a name one accepts and the other refuses would write
 // host state for a sandbox that can never be created or addressed.

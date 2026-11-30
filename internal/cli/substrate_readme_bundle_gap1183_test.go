@@ -33,7 +33,7 @@ import (
 func TestGAP1183ChartReadmeBundleSigns(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "helm", "defenseclaw-substrate", "README.md"))
 	if err != nil {
-		t.Skipf("chart README not found: %v", err)
+		t.Fatalf("chart README not found (moved? update this test): %v", err)
 	}
 	section := string(raw)
 	if i := strings.Index(section, "## Signed policy bundles"); i >= 0 {
