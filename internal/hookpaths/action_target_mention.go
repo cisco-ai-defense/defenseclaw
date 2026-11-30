@@ -2656,19 +2656,26 @@ func actionExpandGlobWalk(pattern, literal string, hidden, userView bool, dots f
 		}
 		var next []string
 		for _, dir := range paths {
+			// reads counts the folders this step read; a match that is a
+			// file gives its count back below (rel-1-0-10:GAP-2360).
 			if reads++; reads > actionGlobMaxReads || len(next) >= actionGlobMaxNames {
 				complete, capped = false, true
 				break
 			}
 			directory, err := actionGlobOpenDir(dir)
 			if err != nil {
-				if errors.Is(err, fs.ErrNotExist) && !hidden || errors.Is(err, syscall.ENOTDIR) || actionGlobInvalidName(err) {
+				if errors.Is(err, syscall.ENOTDIR) {
+					reads-- // A file is no folder read (rel-1-0-10:GAP-2360).
+					continue
+				}
+				if errors.Is(err, fs.ErrNotExist) && !hidden || actionGlobInvalidName(err) {
 					continue
 				}
 				// A file the previous component matched that cannot be
 				// opened (NTUSER.DAT, which Windows holds open in a profile)
 				// has no entries either (rel-1-0-6:GAP-0211).
 				if !hidden && actionGlobNotDirectory(dir, err) {
+					reads--
 					continue
 				}
 				// A process that runs as the user cannot list what the
@@ -2717,7 +2724,12 @@ func actionExpandGlobWalk(pattern, literal string, hidden, userView bool, dots f
 			_ = directory.Close()
 			if err != nil && err != io.EOF && actionGlobNotDirectory(dir, err) {
 				// A file the previous component matched has no entries;
-				// the shell skips it (*/* in a project with files).
+				// the shell skips it (*/* in a project with files). It is
+				// no folder read either: the read bound counts folders, and
+				// counting the files made git add */* in a project of 64
+				// files a capped walk, a protected write
+				// (rel-1-0-10:GAP-2360).
+				reads--
 				continue
 			}
 			if err != nil && err != io.EOF {
