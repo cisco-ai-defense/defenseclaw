@@ -1054,9 +1054,9 @@ func newSubstrateSecretsListCmd() *cobra.Command {
 			}
 			substrateTable(w, []string{"NAME", "HOST", "KIND", "STATUS", "LAST USED", "EXPIRES", "AGENTS"}, rows)
 			for _, sec := range list {
-				if days, soon := substrateExpiresSoon(sec, now); soon {
-					fmt.Fprintf(w, "warning: %s expires in %d days. Renew it: remove it with defenseclaw substrate secrets rm %s and add it again with --expires.\n",
-						sec.Name, days, sec.Name)
+				if left, soon := substrateExpiresSoon(sec, now); soon {
+					fmt.Fprintf(w, "warning: %s expires in %s. Renew it: remove it with defenseclaw substrate secrets rm %s and add it again with --expires.\n",
+						sec.Name, left, sec.Name)
 				}
 			}
 			return nil

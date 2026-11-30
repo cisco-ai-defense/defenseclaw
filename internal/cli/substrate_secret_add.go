@@ -180,28 +180,41 @@ the cluster adds the user name. generic-basic needs --user.
 }
 
 // substrateParseExpiry reads --expires: empty (no expiry), Nd, Nh or a
-// date (YYYY-MM-DD, the end of that day in UTC). The gateway enforces
-// the 400-day limit.
+// date (YYYY-MM-DD, the end of that day in UTC), at most 400 days ahead
+// (the gateway's limit). A value in that format but out of range gets
+// its own message, not the format one (GAP-1180).
 func substrateParseExpiry(s string, now time.Time) (time.Time, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return time.Time{}, nil
 	}
-	bad := fmt.Errorf("--expires %q: use a number of days (90d), hours (12h) or a date (2027-01-31)", s)
+	const most = 400 * 24 * time.Hour
+	tooFar := fmt.Errorf("--expires %q: a secret can be used for at most 400 days; give 400d or less, or an earlier date", s)
 	if n := len(s); n > 1 && (s[n-1] == 'd' || s[n-1] == 'h') {
-		unit, most := time.Hour, 400*24
+		unit := time.Hour
 		if s[n-1] == 'd' {
-			unit, most = 24*time.Hour, 400
+			unit = 24 * time.Hour
 		}
 		v, err := strconv.Atoi(s[:n-1])
-		if err != nil || v <= 0 || v > most {
-			return time.Time{}, bad
+		switch {
+		case err != nil:
+			// Not a number: the format message below.
+		case v <= 0:
+			return time.Time{}, fmt.Errorf("--expires %q: give a time after now, at least 1h or 1d", s)
+		case time.Duration(v) > most/unit:
+			return time.Time{}, tooFar
+		default:
+			return now.UTC().Add(time.Duration(v) * unit), nil
 		}
-		return now.UTC().Add(time.Duration(v) * unit), nil
+	} else if d, err := time.Parse("2006-01-02", s); err == nil {
+		end := d.Add(24*time.Hour - time.Second)
+		switch {
+		case !d.After(now):
+			return time.Time{}, fmt.Errorf("--expires %q: that date is not after today (UTC); give a later date", s)
+		case end.Sub(now) > most:
+			return time.Time{}, tooFar
+		}
+		return end, nil
 	}
-	d, err := time.Parse("2006-01-02", s)
-	if err != nil || !d.After(now) {
-		return time.Time{}, bad
-	}
-	return d.Add(24*time.Hour - time.Second), nil
+	return time.Time{}, fmt.Errorf("--expires %q: use a number of days (90d), hours (12h) or a date (2027-01-31)", s)
 }
