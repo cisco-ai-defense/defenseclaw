@@ -196,7 +196,7 @@ class HintEngine:
         if state.panel_view == "detail":
             # The open detail scrolls with PgUp/PgDn; at 80x24 it shows only
             # a few lines, so the hint says how to read the rest (GAP-2374).
-            return "KEYS  PgUp/PgDn scroll detail | Enter or Esc close | j/k move | y copy | d dismiss."
+            return "KEYS  PgUp/PgDn scroll detail | Enter/Esc close | j/k move | y copy | d dismiss."
         scope, _sep, search = state.filter_active.partition(", search ")
         if scope == "All severities":
             # All is not a filter; name the way back to the default queue
