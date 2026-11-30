@@ -126,9 +126,19 @@ func TestFX12CanonPatchHeaderSpellings(t *testing.T) {
 	if len(r.Effects) != 1 || r.Effects[0].Target.Lexical != "/home/u/.codex/../.codex/config.toml" {
 		t.Errorf("patch ..: want the lexical candidate\n%s", fmtRes(r))
 	}
-	r = Extract(patch(`\\?\C:\Users\u\.codex\config.toml`), fx12Windows)
-	if msg := r2Has(KindWrite, `C:\Users\u\.codex\config.toml`, true)(r); msg != "" {
-		t.Errorf("patch \\\\?\\: %s\n%s", msg, fmtRes(r))
+	for _, p := range []string{`\\?\C:\Users\u\.codex\config.toml`, `\\localhost\C$\Users\u\.codex\config.toml`,
+		`C:\Users\u\.codex\config.toml::$DATA`, `C:\Users\u\.codex\config.toml.`} {
+		r = Extract(patch(p), fx12Windows)
+		if msg := r2Has(KindWrite, `C:\Users\u\.codex\config.toml`, true)(r); msg != "" {
+			t.Errorf("patch %s: %s\n%s", p, msg, fmtRes(r))
+		}
+	}
+	// a $ a runner could expand stays unknown, a remote share too
+	for _, p := range []string{`C:\Users\$U\.codex\config.toml`, `\\otherhost\C$\Users\u\.codex\config.toml`, `%USERPROFILE%\.codex\config.toml`} {
+		r = Extract(patch(p), fx12Windows)
+		if len(r.Effects) != 1 || r.Effects[0].TargetState == TargetStateKnown {
+			t.Errorf("patch %s: want an unknown target\n%s", p, fmtRes(r))
+		}
 	}
 }
 

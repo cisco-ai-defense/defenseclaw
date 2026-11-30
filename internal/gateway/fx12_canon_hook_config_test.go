@@ -262,6 +262,22 @@ func TestFX12CanonWindowsAliasesOnTheLane(t *testing.T) {
 			}
 		}
 	}
+	codex := home + `\.codex\config.toml`
+	patch := func(p string) map[string]any {
+		return map[string]any{"command": "*** Begin Patch\n*** Update File: " + p + "\n@@\n [features]\n-hooks = true\n+hooks = false\n*** End Patch"}
+	}
+	plainPatch := fx12LaneVerdicts(t, "codex", "apply_patch", patch(codex), home, cwd)
+	if plainPatch["strict"] != decide.Block {
+		t.Fatalf("plain Windows apply_patch: %v, want a block in strict", plainPatch)
+	}
+	for _, p := range []string{`\\?\` + codex, codex + ".", codex + "::$DATA", `\\localhost\C$\Users\u\.codex\config.toml`} {
+		got := fx12LaneVerdicts(t, "codex", "apply_patch", patch(p), home, cwd)
+		for tier, want := range plainPatch {
+			if got[tier] != want {
+				t.Errorf("apply_patch %s %s: %v, the plain spelling %v", p, tier, got[tier], want)
+			}
+		}
+	}
 	for _, p := range []string{`C:\Users\u\proj\notes.txt.`, `C:\Users\u\proj\notes.txt::$DATA`, `\\?\C:\Users\u\proj\notes.txt`} {
 		for tier, action := range fx12LaneVerdicts(t, "claudecode", "Write", write(p), home, cwd) {
 			if action != decide.Allow {

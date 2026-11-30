@@ -146,7 +146,7 @@ func extractPatch(call Call, o Options) Result {
 		// its spelling stays on the effect so the protected-set grade still
 		// reads the name (a \\host\c$ share to a credential file is the same
 		// name as the file tool's write of it).
-		if strings.ContainsAny(pt.path, "$%") {
+		if patchHeaderExpands(pt.path, o) {
 			e.addReason(ReasonDynamicExpansion, ScopeTarget)
 		} else {
 			placeTarget(&e, pt.path, o)
@@ -154,6 +154,26 @@ func extractPatch(call Call, o Options) Result {
 		res.Effects = append(res.Effects, e)
 	}
 	return res
+}
+
+// patchHeaderExpands reports a $ or % in a patch header path that a runner
+// expanding the text could read as a variable. The $ of a Win32 name rule is
+// no expansion: the admin share of this machine (\\localhost\c$) and the
+// default stream (::$DATA) name the file itself (rel-1-0-10:GAP-2410).
+func patchHeaderExpands(p string, o Options) bool {
+	if !strings.ContainsAny(p, "$%") {
+		return false
+	}
+	if o.flavor() == FlavorWindows {
+		if local, _, ok := windowsLocalRoot(p, o); ok {
+			p = local
+		}
+		const stream = "::$DATA"
+		if n := len(p) - len(stream); n > 0 && strings.EqualFold(p[n:], stream) {
+			p = p[:n]
+		}
+	}
+	return strings.ContainsAny(p, "$%")
 }
 
 type patchTarget struct {
