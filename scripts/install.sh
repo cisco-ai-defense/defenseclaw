@@ -2709,8 +2709,12 @@ restore_snapshot() {
         if [[ "${moved}" == true && -f "${SNAP}/VENV_RESTORING" && ! -d "${SNAP}/venv" ]]; then
             [[ -d "${VENV}" ]] || moved=false
         elif [[ "${moved}" == true ]]; then
+            # The failed release's venv is not kept with its data: it is the
+            # release's own packages (about 1 GB), which the release assets
+            # rebuild, and it made a rolled-back upgrade keep a 1 GB copy on
+            # a nearly full disk (GAP-2384).
             if [[ -d "${VENV}" ]]; then
-                { [[ "${kept}" == true ]] && mv "${VENV}" "${failed}/venv"; } || rm -rf "${VENV}" || moved=false
+                rm -rf "${VENV}" || moved=false
             fi
             if [[ "${moved}" == true && -d "${SNAP}/venv" ]]; then mv "${SNAP}/venv" "${VENV}" || moved=false; fi
         fi
