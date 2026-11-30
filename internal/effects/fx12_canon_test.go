@@ -181,3 +181,34 @@ func TestGAP2403SQLiteDotCommandFiles(t *testing.T) {
 		{"open", raLin, `sqlite3 ` + db + ` '.open --new x' 'select 1'`, gap0506Unknown(), false},
 	})
 }
+
+// TestFX12CanonLoopBinding: a for loop over a few plain words reads its body
+// once per item with the variable bound (rel-1-0-6:GAP-0630), and every form
+// the shell does not run that way keeps the variable unknown: nested lists
+// are not multiplied (the protected write after them is still read), an item
+// is expanded before the body can change it, and a value that splits, is
+// empty or is a pattern is no known word (CHK-FX12-CANON round 4).
+func TestFX12CanonLoopBinding(t *testing.T) {
+	o := raLin
+	o.Env = map[string]string{"HOME": "/home/u", "USER": "u"}
+	const state = "/home/u/.defenseclaw/config.yaml"
+	nested := ""
+	for i := 0; i < 8; i++ {
+		nested += "for a in 1 2 3 4; do "
+	}
+	nested += ":"
+	for i := 0; i < 8; i++ {
+		nested += "; done"
+	}
+	runR2(t, []r2case{
+		{"loop USER", o, `for u in $USER; do printf x > /home/$u/.defenseclaw/config.yaml; done`, r2Has(KindWrite, state, true), false},
+		{"loop quoted USER", o, `for u in "$USER"; do sed -i d /home/$u/.defenseclaw/config.yaml; done`, r2Has(KindWrite, state, true), false},
+		{"loop literal items", o, `for f in a b; do echo x > /home/u/proj/$f.txt; done`, r2Verdict("U|write:/home/u/proj/a.txt,write:/home/u/proj/b.txt"), false},
+		{"nested lists then a write", o, nested + `; printf x > $HOME/.defenseclaw/config.yaml`, r2Has(KindWrite, state, true), false},
+		{"item changed by the body", o, `X=/tmp; for d in /x "$X"; do X=/home/u/.ssh; rm -rf "$d"; done`, r2HasUnknownTarget(KindDelete, ReasonDynamicExpansion), false},
+		{"item is a pattern value", o, `X='/e*'; for d in $X; do rm -rf "$d"; done`, r2HasUnknownTarget(KindDelete, ReasonDynamicExpansion), false},
+		{"item splits", o, `X='/a /b'; for d in $X; do rm -rf "$d"; done`, r2HasUnknownTarget(KindDelete, ReasonDynamicExpansion), false},
+		{"item is empty", o, `X=; for d in $X; do rm -rf "/home/u/$d"; done`, r2HasUnknownTarget(KindDelete, ReasonDynamicExpansion), false},
+		{"long list", o, `for d in a b c d e; do rm -rf "/home/u/$d"; done`, r2HasUnknownTarget(KindDelete, ReasonDynamicExpansion), false},
+	})
+}

@@ -373,9 +373,6 @@ func effectMountedAccountHomes(res effects.Result, activeHome, login string, kno
 	return homes
 }
 
-// effectActiveLogin is the hook account's login for the lane, from the
-// trusted identity the ~<login> twin reads (trustedActiveLogins, GAP-2378):
-// "" for a call that spells no ~, so such a call costs nothing.
 // effectNamesLogin reports call text that spells the login: a ~ (~, ~name),
 // or the login variables a POSIX shell inherits ($USER, $LOGNAME), so the
 // login is looked up only for such a call (rel-1-0-6:GAP-0630, GAP-0681).
@@ -383,6 +380,10 @@ func effectNamesLogin(text string) bool {
 	return strings.Contains(text, "~") || strings.Contains(text, "USER") || strings.Contains(text, "LOGNAME")
 }
 
+// effectActiveLogin is the hook account's login for the lane, from the
+// trusted identity the ~<login> twin reads (trustedActiveLogins, GAP-2378):
+// "" for a call that spells no ~, USER or LOGNAME (effectNamesLogin), so
+// such a call costs nothing.
 func effectActiveLogin(ctx context.Context, in actionfacts.Input) string {
 	if !effectNamesLogin(in.Command) && !effectNamesLogin(string(in.Args)) && !slices.ContainsFunc(in.Argv, effectNamesLogin) {
 		return ""

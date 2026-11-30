@@ -7,6 +7,7 @@ package effects
 import (
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
@@ -155,9 +156,12 @@ func comsubHeredocClose(command string) (string, bool) {
 }
 
 type posixWalker struct {
-	out       *Script
-	pipeDepth int
-	pipeLast  bool
+	// unrolling counts the for-loop bodies being read per item around the
+	// walk; unrolled the loops read so in this script (posixWalker.loopItems).
+	unrolling, unrolled int
+	out                 *Script
+	pipeDepth           int
+	pipeLast            bool
 	// link is the && / || relation of the statement being lowered to the one
 	// before it; every statement lowered while it is set carries it (round 8 F).
 	link Op
@@ -276,13 +280,16 @@ func (w *posixWalker) stmt(st *syntax.Stmt, cond, pipeIn bool) {
 				// /home/$u/.defenseclaw/config.yaml; done was an unread $u).
 				// A longer list, a glob or a substitution keeps the variable
 				// unknown in the body.
-				if items, ok := w.loopItems(wl); ok {
-					for _, item := range items {
-						w.add(&Stmt{Cmds: []*Cmd{{Assigns: []Assign{{Name: wl.Name.Value, ValueWord: item}}}}})
+				if items, split, ok := w.loopItems(wl, cmd.Do); ok {
+					w.unrolling++
+					w.unrolled++
+					for i, item := range items {
+						w.add(&Stmt{Cmds: []*Cmd{{Assigns: []Assign{{Name: wl.Name.Value, ValueWord: item, Split: split[i]}}}}})
 						for _, inner := range cmd.Do {
 							w.stmt(inner, true, false)
 						}
 					}
+					w.unrolling--
 					w.add(&Stmt{Cmds: []*Cmd{{Assigns: []Assign{{Name: wl.Name.Value, Unbind: true}}}}})
 					w.compoundRedirs(st, cond)
 					break
@@ -689,55 +696,132 @@ func (w *posixWalker) redirs(st *syntax.Stmt, c *Cmd) {
 // substitution, arithmetic, process substitution or a complex parameter op is
 // dynamic (no Segs, a Reason).
 // maxLoopItems is the longest for-loop word list whose body is read once per
-// item (posixWalker.loopItems); a longer list keeps the variable unknown in
-// the body, as before, so the read costs at most this many body walks.
-const maxLoopItems = 4
+// item (posixWalker.loopItems), and maxUnrolledLoops the most loops a script
+// reads so. A loop inside a body read per item, a longer list or a loop past
+// the budget keeps the variable unknown in the body, as before, so the read
+// costs at most maxLoopItems body walks per loop and stays linear in the
+// text (CHK-FX12-CANON round 4: nested lists multiplied).
+const (
+	maxLoopItems     = 4
+	maxUnrolledLoops = 16
+)
 
-// loopItems are the words a for loop binds its variable to, when each is a
-// plain word (a literal, quoted text or a parameter expansion: no glob, no
-// command or process substitution, no brace list) and there are at most
-// maxLoopItems of them.
-func (w *posixWalker) loopItems(wl *syntax.WordIter) ([]Word, bool) {
-	if wl.Name == nil || wl.Name.Value == "" || len(wl.Items) == 0 || len(wl.Items) > maxLoopItems {
-		return nil, false
+// loopItems are the words a for loop binds its variable to, and for each
+// whether the shell splits it (an unquoted parameter expansion), when every
+// item is a plain word (a literal, quoted text or a simple parameter
+// expansion: no glob, no command or process substitution, no brace list),
+// there are at most maxLoopItems of them, the loop is not inside a body read
+// per item and the budget has room. An item with an expansion is bound only
+// when the body assigns nothing: the shell expands every item before the
+// first iteration, and the walker binds each in turn.
+func (w *posixWalker) loopItems(wl *syntax.WordIter, body []*syntax.Stmt) ([]Word, []bool, bool) {
+	if wl.Name == nil || wl.Name.Value == "" || len(wl.Items) == 0 || len(wl.Items) > maxLoopItems ||
+		w.unrolling > 0 || w.unrolled >= maxUnrolledLoops {
+		return nil, nil, false
 	}
 	items := make([]Word, 0, len(wl.Items))
+	split := make([]bool, 0, len(wl.Items))
+	expands := false
 	for _, item := range wl.Items {
-		if !plainLoopWord(item) {
-			return nil, false
+		quoted, unquotedExp, ok := plainLoopWord(item)
+		if !ok {
+			return nil, nil, false
 		}
 		lw := w.word(item)
-		if lw.Glob || lw.ProcSub != nil || looksGlob(lw.Value) && !lw.Quoted {
-			return nil, false
+		if lw.Glob || lw.ProcSub != nil || looksGlob(lw.Value) && !quoted {
+			return nil, nil, false
 		}
+		expands = expands || !lw.Static
 		items = append(items, lw)
+		split = append(split, unquotedExp)
 	}
-	return items, true
+	if expands && w.bodyAssigns(body) {
+		return nil, nil, false
+	}
+	return items, split, true
+}
+
+// bodyAssigns reports a loop body that may change a variable: an assignment
+// word, a builtin that sets or removes one (read, mapfile, declare, local,
+// export, unset, eval, source, let, getopts, printf -v), or a call of a
+// function the script defined.
+func (w *posixWalker) bodyAssigns(body []*syntax.Stmt) bool {
+	assigns := false
+	for _, st := range body {
+		syntax.Walk(st, func(node syntax.Node) bool {
+			if assigns {
+				return false
+			}
+			switch n := node.(type) {
+			case *syntax.Assign, *syntax.DeclClause, *syntax.LetClause:
+				assigns = true
+			case *syntax.CallExpr:
+				if len(n.Args) == 0 {
+					break
+				}
+				name := n.Args[0].Lit()
+				switch name {
+				case "read", "mapfile", "readarray", "declare", "typeset", "local", "export", "readonly",
+					"unset", "eval", "source", ".", "let", "getopts":
+					assigns = true
+				case "printf":
+					for _, a := range n.Args[1:] {
+						if strings.HasPrefix(a.Lit(), "-v") {
+							assigns = true
+						}
+					}
+				}
+				if slices.Contains(w.out.Funcs, name) {
+					assigns = true
+				}
+			}
+			return !assigns
+		})
+		if assigns {
+			return true
+		}
+	}
+	return false
 }
 
 // plainLoopWord reports a word made only of literal text, quotes and simple
-// parameter expansions.
-func plainLoopWord(word *syntax.Word) bool {
-	var plain func(parts []syntax.WordPart) bool
-	plain = func(parts []syntax.WordPart) bool {
-		for _, part := range parts {
-			switch p := part.(type) {
-			case *syntax.Lit, *syntax.SglQuoted:
-			case *syntax.DblQuoted:
-				if !plain(p.Parts) {
-					return false
-				}
-			case *syntax.ParamExp:
-				if p.Exp != nil || p.Repl != nil || p.Slice != nil || p.Index != nil || p.Excl || p.Length || p.Width || p.Names != 0 {
-					return false
-				}
-			default:
-				return false
-			}
-		}
-		return true
+// parameter expansions, whether it is quoted as a whole, and whether it has
+// an unquoted expansion (which the shell splits and expands as a pathname).
+func plainLoopWord(word *syntax.Word) (quoted, unquotedExp, ok bool) {
+	if word == nil || len(word.Parts) == 0 {
+		return false, false, false
 	}
-	return word != nil && plain(word.Parts)
+	simple := func(p *syntax.ParamExp) bool {
+		return p.Exp == nil && p.Repl == nil && p.Slice == nil && p.Index == nil && !p.Excl && !p.Length && !p.Width && p.Names == 0
+	}
+	quoted = len(word.Parts) == 1
+	for _, part := range word.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			quoted = false
+		case *syntax.SglQuoted:
+		case *syntax.DblQuoted:
+			for _, inner := range p.Parts {
+				switch q := inner.(type) {
+				case *syntax.Lit:
+				case *syntax.ParamExp:
+					if !simple(q) {
+						return false, false, false
+					}
+				default:
+					return false, false, false
+				}
+			}
+		case *syntax.ParamExp:
+			if !simple(p) {
+				return false, false, false
+			}
+			quoted, unquotedExp = false, true
+		default:
+			return false, false, false
+		}
+	}
+	return quoted, unquotedExp, true
 }
 
 func (w *posixWalker) word(word *syntax.Word) Word {

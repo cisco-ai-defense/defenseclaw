@@ -206,6 +206,11 @@ type Assign struct {
 	// Unbind marks a name a for-loop rebinds: the walker drops it so later
 	// commands do not read a stale static value (review N3).
 	Unbind bool
+	// Split marks a for-loop item bound per iteration (posixWalker.loopItems)
+	// whose value the shell splits into fields and expands as a pathname: a
+	// value that is empty, holds a blank or is a pattern is not one known word,
+	// so the variable is unknown for that iteration.
+	Split bool
 	// NoValue marks a declaration that names the variable without giving it a
 	// value (`export X`, `declare +x X`): only its attributes change.
 	NoValue bool

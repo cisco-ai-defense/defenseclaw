@@ -1635,6 +1635,9 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		}
 		w.ownVars()
 		delete(w.captured, a.Name)
+		if a.Split && rv.Static && (rv.Value == "" || rv.Glob || looksGlob(rv.Value) || strings.ContainsAny(rv.Value, " \t\n")) {
+			rv.Static = false
+		}
 		if rv.Static {
 			w.ownVars()
 			w.env[a.Name] = rv.Value
