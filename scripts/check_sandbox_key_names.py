@@ -58,19 +58,23 @@ ALLOWED_PREFIXES = ("internal/config/migrate_v9", "docs-site/content/docs/enterp
 
 def tracked() -> list[str]:
     out = subprocess.run(
-        ["git", "-C", str(ROOT), "ls-files", "*.go", "cli/defenseclaw/*.py", "docs-site/content/docs/*.mdx"],
+        ["git", "-C", str(ROOT), "ls-files", "*.go", "cli/defenseclaw/*.py", "docs-site/content/docs/*.mdx", "macos/*.swift"],
         capture_output=True, text=True, check=True,
     ).stdout.split()
     return [
         f for f in out
-        if not f.endswith("_test.go") and "/_data/" not in f and "/testdata/" not in f
+        if not f.endswith("_test.go") and "/Tests/" not in f and "/_data/" not in f and "/testdata/" not in f
         and f not in ALLOWED_FILES and not f.startswith(ALLOWED_PREFIXES)
     ]
 
 
 # Constraint and origin IDs that are API identifiers and keep their spelling
 # (the openshell.admin.<key> constraint IDs are kept by the rule below).
-KEPT_IDS = {"openshell.gateway.compute_driver"}
+KEPT_IDS = {
+    "openshell.gateway.compute_driver",
+    "openshell.egress.block",  # Constraint of a user block (packs egress.go)
+    "openshell.egress.allow",  # Constraint of a user allow entry (packs egress.go)
+}
 
 
 def findings(line: str) -> list[str]:
@@ -82,11 +86,9 @@ def findings(line: str) -> list[str]:
         before, after = line[match.start() - 1 : match.start()], line[match.end() : match.end() + 2]
         if head == "admin" and rest:
             continue
-        if before and before in QUOTES and after[:1] and after[:1] in QUOTES:
-            continue
         if head == "admin" and after[:1] == "." and after[1:2] and after[1:2] in QUOTES:
             continue
-        if line[max(0, match.start() - 40) : match.start()].rstrip().endswith(("Constraint:", "constraint=")):
+        if line[max(0, match.start() - 40) : match.start()].rstrip(" \"'").endswith(("Constraint:", "constraint=")):
             continue
         if match.group(0) in KEPT_IDS:
             continue

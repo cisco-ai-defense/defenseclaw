@@ -6148,6 +6148,11 @@ class Config:
                 " — run 'defenseclaw migrate' first."
             )
         existing = _existing_document_for_save(path, current)
+        on_disk = sandbox_keys.document_config_version(existing)
+        if on_disk >= CONFIG_VERSION_V9 and on_disk != version and is_current_schema(on_disk):
+            # config.yaml was migrated (or moved back) since this Config was
+            # loaded: the save keeps the shape the file has now.
+            version = on_disk
         # Lists are replaced as a unit by the modeled delta. If another
         # process changed registry sources after this Config was loaded, a
         # whole-list save would silently discard that process's source.

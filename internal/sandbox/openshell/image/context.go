@@ -353,14 +353,14 @@ func trustedCAImageName(i int) string { return fmt.Sprintf("defenseclaw-trusted-
 func trustedCAStep(c *Context) string {
 	dir, bundle := openshell.SandboxTrustedCADir, openshell.SandboxSystemCABundle
 	var b strings.Builder
-	b.WriteString("# The trusted CAs of " + openshell.TrustedCAKey + " (a TLS-inspecting proxy's root): in the system store, which\n" +
+	b.WriteString("# The trusted CAs of " + openshell.TrustedCAImageKey + " (a TLS-inspecting proxy's root): in the system store, which\n" +
 		"# this build's downloads use and the sandbox shells add to OpenShell's bundle.\n")
 	fmt.Fprintf(&b, "RUN install -d -o root -g root -m 0755 %s\n", dir)
 	for i := range c.TrustedCAs.Certs {
 		fmt.Fprintf(&b, "COPY --chown=0:0 --chmod=0644 %s %s/%s\n", trustedCAContextName(i), dir, trustedCAImageName(i))
 	}
 	b.WriteString(`RUN set -eu; PATH=` + connector.SandboxHookPATH + `; ` +
-		`command -v update-ca-certificates >/dev/null 2>&1 || { echo "` + openshell.TrustedCAKey + `: the base image has no update-ca-certificates (the ca-certificates package), so its system store cannot take the trusted CAs" >&2; exit 1; }; ` +
+		`command -v update-ca-certificates >/dev/null 2>&1 || { echo "` + openshell.TrustedCAImageKey + `: the base image has no update-ca-certificates (the ca-certificates package), so its system store cannot take the trusted CAs" >&2; exit 1; }; ` +
 		`update-ca-certificates >/dev/null; ` +
 		`for f in ` + dir + `/*.crt; do line="$(sed -n 2p "$f")"; grep -qxF -- "$line" ` + bundle + ` || { echo "update-ca-certificates did not add $f to ` + bundle + `" >&2; exit 1; }; done` + "\n")
 	b.WriteString("# The build's own downloads (npm, uv, pip, curl) go through the proxy too, and Node, npm, pip and uv do not\n" +

@@ -157,13 +157,6 @@ var configMigrateCmd = &cobra.Command{
 			}
 			return printConfigMigrateV10Result(cmd, down, nil)
 		}
-		if configMigrateTo == config.ConfigVersionV10 && version >= config.ConfigVersionV9 {
-			up, err := config.MigrateV10(ctx, config.MigrateV10Input{ConfigPath: path, DryRun: configMigrateDryRun})
-			if err != nil {
-				return err
-			}
-			return printConfigMigrateV10Result(cmd, up, nil)
-		}
 		input, err := configMigrateV9Input(path)
 		if err != nil {
 			return err
@@ -173,18 +166,25 @@ var configMigrateCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if configMigrateTo == config.ConfigVersionV9 {
+		// A managed configuration is the administrator's: it stays on
+		// config_version 9, which this release reads (mapped in memory).
+		if configMigrateTo == config.ConfigVersionV9 || input.Managed && version <= config.ConfigVersionV9 {
 			return printConfigMigrateResult(cmd, result)
 		}
+		// MigrateV9 ran first on a config_version 9 or 10 file too: it folds
+		// a legacy custom-providers.json and completes a pending v9 record.
 		// 8 -> 9 -> 10: the second step reads what the first wrote (or, for
 		// --dry-run, would write).
 		upInput := config.MigrateV10Input{ConfigPath: path, DryRun: configMigrateDryRun}
-		if configMigrateDryRun || result.Record.FromVersion == config.ConfigVersionV9 {
+		if configMigrateDryRun {
 			upInput.Source = result.Migrated
 		}
 		up, err := config.MigrateV10(ctx, upInput)
 		if err != nil {
 			return err
+		}
+		if result.Record.FromVersion >= config.ConfigVersionV9 && result.ProvidersFold == nil && len(result.Written) == 0 {
+			result = nil // nothing ran before the 9 -> 10 step
 		}
 		return printConfigMigrateV10Result(cmd, up, result)
 	},
@@ -637,14 +637,24 @@ func printConfigMigrateV10Result(cmd *cobra.Command, result *config.MigrateV10Re
 			ProvidersFold *config.ProvidersFold   `json:"providers_fold,omitempty"`
 		}{Migrated: !result.Already && !configMigrateDryRun, DryRun: configMigrateDryRun, Written: written, Record: result.Record}
 		if prior != nil {
-			payload.PriorRecord, payload.ProvidersFold = &prior.Record, prior.ProvidersFold
+			if prior.Record.FromVersion == config.ObservabilityV8ConfigVersion {
+				payload.PriorRecord = &prior.Record
+			}
+			payload.ProvidersFold = prior.ProvidersFold
 		}
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(payload)
 	}
 	if prior != nil {
-		if err := printConfigMigrateResult(cmd, prior); err != nil {
+		if prior.Record.FromVersion != config.ObservabilityV8ConfigVersion {
+			// The file was on 9 or 10: only the providers fold is news.
+			if prior.ProvidersFold != nil {
+				if err := printProvidersFold(out, prior.ProvidersFold, prior.Written, configMigrateDryRun); err != nil {
+					return err
+				}
+			}
+		} else if err := printConfigMigrateResult(cmd, prior); err != nil {
 			return err
 		}
 	}

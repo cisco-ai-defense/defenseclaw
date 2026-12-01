@@ -15,7 +15,7 @@
 
 import Foundation
 
-/// The sentence every openshell.admin refusal starts with (sandboxapi.AdminMessage).
+/// The sentence every sandbox.admin refusal starts with (sandboxapi.AdminMessage).
 let sandboxAdminMessage = "blocked by your organization's DefenseClaw policy"
 /// sandboxapi.HooksUnreachableWarning.
 let sandboxHooksUnreachableWarning = "DefenseClaw hooks are not reaching the daemon; every tool call is being blocked"
@@ -1142,21 +1142,21 @@ enum SandboxDecoding {
     }
 }
 
-/// openshell.* config keys an administrator constrains, with the reason
+/// sandbox.* config keys an administrator constrains, with the reason
 /// (mirrors openshell_admin_locks in tui/panels/setup.py).
 enum SandboxAdminLocks {
     static let lockedConfigKeys: [String: [String]] = [
-        "pack": ["openshell.pack", "openshell.pack_dir"],
-        "profile": ["openshell.profile"],
-        "yolo": ["openshell.yolo"],
-        "workdir.mode": ["openshell.workdir.mode"],
-        "workdir.unmask": ["openshell.workdir.unmask"],
-        "mcp.import": ["openshell.mcp.import"],
-        "mcp.host_ports": ["openshell.mcp.host_ports"],
-        "resources": ["openshell.resources.cpu", "openshell.resources.memory"],
+        "pack": ["sandbox.pack", "sandbox.pack_dir"],
+        "profile": ["sandbox.profile"],
+        "yolo": ["sandbox.yolo"],
+        "workdir.mode": ["sandbox.workdir.mode"],
+        "workdir.unmask": ["sandbox.workdir.unmask"],
+        "mcp.import": ["sandbox.mcp.import"],
+        "mcp.host_ports": ["sandbox.mcp.host_ports"],
+        "resources": ["sandbox.resources.cpu", "sandbox.resources.memory"],
     ]
 
-    /// `admin` is the openshell.admin mapping as scalars ("true"/"false") and
+    /// `admin` is the sandbox.admin mapping as scalars ("true"/"false") and
     /// lists; `managed` marks an administrator-owned config.yaml.
     static func locks(admin: [String: Any], managed: Bool, keys: [String]) -> [String: String] {
         if managed {
@@ -1175,17 +1175,17 @@ enum SandboxAdminLocks {
             return (admin[key] as? String)?.lowercased() == "true"
         }
         if let required = admin["required_pack"] as? String, !required.isEmpty {
-            lock(["openshell.pack", "openshell.pack_dir"], "your organization requires the \(required) pack")
+            lock(["sandbox.pack", "sandbox.pack_dir"], "your organization requires the \(required) pack")
         }
-        if isFalse("allow_yolo") { lock(["openshell.yolo"], "skip-permissions mode is not allowed") }
-        if isFalse("allow_mount") { lock(["openshell.workdir.mode"], "your organization requires copy mode") }
-        if isFalse("allow_host_ports") { lock(["openshell.mcp.host_ports"], "opening host ports is not allowed") }
+        if isFalse("allow_yolo") { lock(["sandbox.yolo"], "skip-permissions mode is not allowed") }
+        if isFalse("allow_mount") { lock(["sandbox.workdir.mode"], "your organization requires copy mode") }
+        if isFalse("allow_host_ports") { lock(["sandbox.mcp.host_ports"], "opening host ports is not allowed") }
         if isFalse("allow_unblock") {
-            lock(["openshell.egress.allow", "openshell.egress.unblocked", "openshell.egress.feed"],
+            lock(["sandbox.egress.allow", "sandbox.egress.unblocked", "sandbox.egress.feed"],
                  "unblocking and allow entries are not allowed")
         }
         if isTrue("block_large_uploads") {
-            lock(["openshell.egress.block_large_uploads"], "your organization blocks large uploads to first-seen hosts")
+            lock(["sandbox.egress.block_large_uploads"], "your organization blocks large uploads to first-seen hosts")
         }
         for entry in (admin["locked"] as? [String]) ?? [] {
             if let targets = lockedConfigKeys[entry] {

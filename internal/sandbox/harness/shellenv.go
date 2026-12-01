@@ -143,7 +143,7 @@ esac
 // variables are left as they are, so an intercepted connection still fails
 // rather than verifying with less. An image without trusted CAs is left
 // alone. POSIX sh, like egressEnvScript.
-const trustedCAScript = `# The trusted CAs of ` + openshell.TrustedCAKey + ` are in this image's system store, but
+const trustedCAScript = `# The trusted CAs of ` + openshell.TrustedCAImageKey + ` are in this image's system store, but
 # OpenShell's sandbox bundle is made from its supervisor's own store: every runtime
 # gets OpenShell's bundle plus them. The first shell records OpenShell's bundle,
 # so a SSL_CERT_FILE set before a nested shell starts is the caller's own.

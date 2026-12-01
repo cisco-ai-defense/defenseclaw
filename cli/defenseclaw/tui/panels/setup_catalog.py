@@ -553,7 +553,7 @@ def task_status(
     if wizard == SetupWizard.SANDBOX:
         if not _flag(cfg, "sandbox.enabled"):
             return TaskStatus("off")
-        return TaskStatus("ok", _short(f"on · {_text(cfg, 'openshell.profile') or 'pack default'}"))
+        return TaskStatus("ok", _short(f"on · {_text(cfg, 'sandbox.profile') or 'pack default'}"))
     if wizard == SetupWizard.NOTIFICATIONS_ROUTING:
         return TaskStatus("ok", "on") if _flag(cfg, "notifications.enabled") else TaskStatus("off", "off")
     if wizard == SetupWizard.WEBHOOKS:

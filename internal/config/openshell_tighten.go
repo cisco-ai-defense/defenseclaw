@@ -1225,7 +1225,7 @@ func (c *Config) SandboxAdvisories(goos string) []string {
 			}
 		}
 	}
-	note("openshell.admin", c.Sandbox.Admin.RequiredFor)
+	note(SandboxKey+".admin", c.Sandbox.Admin.RequiredFor)
 	profiles := make([]string, 0, len(c.Guardrail.Profiles))
 	for name := range c.Guardrail.Profiles {
 		profiles = append(profiles, name)
@@ -1273,7 +1273,7 @@ func (c *Config) SandboxAdvisories(goos string) []string {
 				"without a config change; pin it with the digest %s", where, pack, sandboxPackDigestHint(goos, pack)))
 		}
 	}
-	unpinned("openshell.admin", c.Sandbox.Admin.RequiredPack, c.Sandbox.Admin.RequiredPackDigest)
+	unpinned(SandboxKey+".admin", c.Sandbox.Admin.RequiredPack, c.Sandbox.Admin.RequiredPackDigest)
 	for _, name := range profiles {
 		if s := c.Guardrail.Profiles[name].Sandbox; s != nil && !sameSandboxPack(s.RequiredPack, c.Sandbox.Admin.RequiredPack) {
 			unpinned("guardrail.profiles["+strconv.Quote(name)+"].sandbox", s.RequiredPack, s.RequiredPackDigest)

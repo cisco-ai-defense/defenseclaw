@@ -63,6 +63,10 @@ const (
 	MaxTrustedCAs = 64
 	// TrustedCAKey is the configuration key that names the file.
 	TrustedCAKey = "sandbox.openshell.trusted_ca_bundle"
+	// TrustedCAImageKey names the key in the image build and the sandbox
+	// shells. Those bytes are part of the image content hash, so they keep
+	// the config_version 9 spelling and an upgrade rebuilds no image.
+	TrustedCAImageKey = "openshell.trusted_ca_bundle" // config_version 9 spelling, kept
 	// SandboxTrustedCADir is where an overlay image keeps the trusted CAs,
 	// one file per certificate, for update-ca-certificates. It exists only
 	// in an image built with trusted CAs.

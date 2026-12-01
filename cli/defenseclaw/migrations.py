@@ -3758,6 +3758,7 @@ def _migrate_config_v10(ctx: MigrationContext) -> None:
         result = migrate_config_v10(config_path=config_path)
     except ConfigInspectError as exc:
         raise MigrationError(f"the config_version 10 migration failed: {exc}") from exc
+    _report_providers_fold(ctx, result)
     record = result.get("record") or {}
     if result.get("migrated"):
         ctx.changes.append(
@@ -3802,16 +3803,17 @@ def _legacy_providers_overlay_pending(config_path: str, data_dir: str) -> bool:
 
 def _fold_legacy_providers_overlay(ctx: MigrationContext) -> None:
     """Fold a legacy custom-providers.json into llm_providers of a config
-    that is already config_version 9 (GAP-0163). The one implementation is
-    Go (``defenseclaw-gateway config migrate --to 9``): the lists are unioned,
+    that is already on its target config_version (GAP-0163). The one
+    implementation is Go (``defenseclaw-gateway config migrate --to 10``, which
+    folds before it moves anything, and leaves a managed config on 9): the lists are unioned,
     config.yaml keeps its values, and a field both set to different values
     folds nothing. That refusal is a warning, not a failure: config.yaml and
     the file stay as they are and the gateway keeps merging the file."""
-    from defenseclaw.config_inspect import ConfigInspectError, migrate_config_v9
+    from defenseclaw.config_inspect import ConfigInspectError, migrate_config_v10
 
     config_path = os.path.abspath(os.path.expanduser(ctx.active_config_path()))
     try:
-        result = migrate_config_v9(config_path=config_path)
+        result = migrate_config_v10(config_path=config_path)
     except ConfigInspectError as exc:
         raise MigrationError(f"folding the legacy custom-providers.json into config.yaml failed: {exc}") from exc
     _report_providers_fold(ctx, result)
@@ -3984,11 +3986,12 @@ def migrate(
         )
     ctx.openclaw_home = os.path.expanduser(openclaw_home or _configured_openclaw_home(config_path))
 
-    target = (
-        _FIRST_V8_CONFIG_VERSION
-        if version <= _FIRST_V8_CONFIG_VERSION and _secure_client_stays_on_v8(config_path)
-        else CURRENT_CONFIG_VERSION
-    )
+    if version <= _FIRST_V8_CONFIG_VERSION and _secure_client_stays_on_v8(config_path):
+        target = _FIRST_V8_CONFIG_VERSION
+    elif version <= 9 and _managed_stays_on_v9(config_path):
+        target = 9
+    else:
+        target = CURRENT_CONFIG_VERSION
     steps = _pending_migration_steps(version, from_version, data_dir, config_path, target)
     names = [name for name, _step in steps]
     if check:
@@ -4120,6 +4123,7 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
 
     put: dict[str, object] = {}
     moved: dict[str, object] = {}
+    spelled: dict[str, str] = {}  # held name -> the name in this file
     for key, value in keys.items():
         entry = newer_config_key(key)
         held = key
@@ -4127,6 +4131,7 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
             # Set aside from a config_version 9 file (openshell.*); this file
             # holds it under sandbox: (config_version 10).
             key = sandbox_keys.sandbox_key_v10(key)[0] or key
+        spelled[held] = key
         if entry is None or config_value(current, key) not in (None, ""):
             continue
         if entry[0] != held and not _set_aside_owner_is_there(current, key, items):
@@ -4271,7 +4276,11 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
                     f"Could not put back the Substrate profile assignment of {held.get('profile')} "
                     f"({plain_error(exc)}). It is kept in {path}: {json.dumps(held['value'], sort_keys=True)}"
                 )
-    later = {key: value for key, value in keys.items() if newer_config_key(key) is None or key in moved or key in refused}
+    later = {
+        key: value
+        for key, value in keys.items()
+        if newer_config_key(key) is None or spelled.get(key, key) in moved or spelled.get(key, key) in refused
+    }
     try:
         if later or kept_decisions or kept_assignments:
             from defenseclaw.upgrade_shim import _write_private_json
@@ -4656,6 +4665,14 @@ def display_step_name(name: str) -> str:
     return _LEGACY_STEP_PREFIX.sub("", name)
 
 
+def _managed_stays_on_v9(config_path: str) -> bool:
+    """A managed configuration stays on config_version 9: the administrator
+    owns it, and fleets that still run 1.0.11 read only 9. This release
+    maps it in memory (``config migrate --to 10`` leaves it as well)."""
+    text = _read_config_text(config_path)
+    return text is not None and _guardrail_runtime_migration_is_managed(text)
+
+
 def _secure_client_stays_on_v8(config_path: str) -> bool:
     """A Secure Client config stays on config_version 8 (issue #1092): the
     8 -> 9 step has nothing to do for it, as when 8 was the current version."""
@@ -4861,13 +4878,9 @@ def _pending_migration_steps(
         if step is None:
             raise MigrationError(f"no migration from config_version {number} to {number + 1}")
         steps.append((f"config_version {number} → {number + 1}", _config_version_step(step, number + 1, config_path)))
-    # Once config.yaml is on 9 (8 -> 9 folds the overlay itself); the 9 -> 10
-    # step before it keeps the providers as they are.
-    if (
-        current >= 9
-        and all(name == _V10_STEP_NAME for name, _step in steps)
-        and _legacy_providers_overlay_pending(config_path, data_dir)
-    ):
+    # Once config.yaml is on its target (the 8 -> 9 and 9 -> 10 steps fold
+    # the overlay themselves).
+    if current >= 9 and not steps and _legacy_providers_overlay_pending(config_path, data_dir):
         steps.append((_PROVIDERS_FOLD_STEP_NAME, _fold_legacy_providers_overlay))
     if _connector_roster_pending(config_path, data_dir):
         steps.append(("update renamed and removed connectors", _migrate_connector_roster))
