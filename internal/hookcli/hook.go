@@ -362,16 +362,19 @@ var HookFailureIO = func() (io.Reader, io.Writer, io.Writer) { return os.Stdin, 
 // open). Cobra reports these as 1, which Claude Code, Codex, Kiro, Hermes,
 // Copilot and Antigravity all run the call on: hookexec answers with the
 // connector's own block for the event the raw arguments name (GAP-0862,
-// GAP-0982). A Secure Client hook keeps its upstream statuses, Kiro's
-// blocking 2 included; an open hook and an unknown connector keep 1.
+// GAP-0982). A Secure Client hook never fails closed, so it keeps Cobra's 1,
+// which every connector runs the call on; the Windows standalone binary on a
+// Secure Client host keeps Kiro's blocking 2. An open hook and an unknown
+// connector keep 1.
 func answerHookFailureClosed(failure HookFailureContext, err error) (int, bool) {
 	name := strings.ToLower(strings.TrimSpace(failure.Connector))
 	if !HookPreRunFailsClosed(failure) || !slices.Contains(hookexec.SupportedConnectors(), name) {
 		return 0, false
 	}
-	managed := failure.managed || implicitEnterpriseManagedHook()
+	standalone := implicitEnterpriseManagedHook()
+	managed := failure.managed || standalone
 	if managed && SecureClientHost() {
-		if name == "kiro" {
+		if name == "kiro" && standalone {
 			return 2, true
 		}
 		return 0, false
