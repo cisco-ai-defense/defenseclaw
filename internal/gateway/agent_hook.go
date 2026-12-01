@@ -1171,6 +1171,11 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				if cfg := a.decisionConfig(ctx); cfg != nil {
 					secureClient = cfg.SecureClientIntegration()
 				}
+				if secureClient {
+					// Secure Client never fails closed: a call it could not
+					// inspect whole is recorded as an alert, not refused.
+					mode = "observe"
+				}
 				resp = oversizeUninspectedHookResponse(profile, req, mode, resp,
 					secureClient || sandboxHookForConnector(ctx, connectorName))
 			}

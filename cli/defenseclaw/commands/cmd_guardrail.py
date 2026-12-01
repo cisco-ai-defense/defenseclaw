@@ -2212,8 +2212,10 @@ def fail_mode_cmd(
     the strict policy) and allows a call only while the hook proves the
     gateway service is not running (an accepted call the gateway does not
     answer in time still blocks). Secure
-    Client keeps its own default. ``DEFENSECLAW_STRICT_AVAILABILITY=1``
-    forces transport and missing-token failures closed.
+    Client hooks never fail closed: a saved ``closed`` is kept as
+    provenance only. Outside Secure Client,
+    ``DEFENSECLAW_STRICT_AVAILABILITY=1`` forces transport and
+    missing-token failures closed.
 
     Without an argument this prints the current value. With
     ``open`` or ``closed`` it persists the choice to ~/.defenseclaw/
@@ -2320,6 +2322,14 @@ def fail_mode_cmd(
                 indent="  ",
             )
             click.echo(f"  {ux.dim('Switch to closed:')} defenseclaw guardrail fail-mode closed")
+        elif secure_client:
+            # A saved closed does not close a Secure Client hook, so there is
+            # no repair to name.
+            ux.subhead(
+                "Secure Client hooks never fail closed: every connector stays open, and the saved "
+                "closed is kept only as requested policy provenance.",
+                indent="  ",
+            )
         else:
             # Name only the configured upstream fail-open connectors (GAP-2116,
             # GAP-0336).

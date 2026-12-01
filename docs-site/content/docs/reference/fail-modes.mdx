@@ -15,7 +15,7 @@ On a per-user install, an explicit saved `guardrail.hook_fail_mode` selects the 
 
 | Control | Effect | Default and scope |
 | --- | --- | --- |
-| `guardrail.hook_fail_mode` | An explicit saved `closed` or `open` selects the outage mode. Other failures still block outside Secure Client. Under `closed` a recovered evaluator panic blocks every event whose native hook can block, Claude Code `PostToolBatch` included, but never a stop, session-end or idle event. Managed refusals below block in either mode. | Per-user: an unset value follows the policy tier ([Per-user installs](#per-user-installs)). Managed standalone: `closed` by default. Secure Client: unset is `open` ([Secure Client](#secure-client)). Per connector: `guardrail.connectors.<name>.hook_fail_mode`. |
+| `guardrail.hook_fail_mode` | An explicit saved `closed` or `open` selects the outage mode. Other failures still block outside Secure Client. Under `closed` a recovered evaluator panic blocks every event whose native hook can block, Claude Code `PostToolBatch` included, but never a stop, session-end or idle event. Managed refusals below block in either mode. | Per-user: an unset value follows the policy tier ([Per-user installs](#per-user-installs)). Managed standalone: `closed` by default. Secure Client: always `open`, set or unset ([Secure Client](#secure-client)). Per connector: `guardrail.connectors.<name>.hook_fail_mode`. |
 | `DEFENSECLAW_FAIL_MODE` | Not read by 1.0.4 hooks in any profile: per-user outages follow an explicit saved mode or, when unset, the current policy tier; managed hooks use the administrator's installed mode. Hooks rendered by 1.0.3 or earlier read it until the upgrade renders them again ([The environment does not set the fail mode](#the-environment-does-not-set-the-fail-mode)). | On a per-user host, save `guardrail.hook_fail_mode: closed` or select the strict policy to block an outage. |
 
 An explicit saved `closed` or `open` wins over the policy tier on a per-user install, with two exceptions that stay closed even when `open` is saved: OpenClaw under the strict policy (its plugin tool inspection runs in-process) and ZeptoClaw model requests (a proxy connector with no hooks). On a managed computer the value comes from the administrator's config. An administrator-selected `open` permits only eligible outages; integrity and response failures still block as listed below. With the foreign-hook guard, `open` covers an outage only for a Linux or macOS session that has a clean-session note; every other guarded call blocks.
@@ -33,7 +33,7 @@ Per-user connectors resolve an explicit saved connector or global value first, t
 
 Under the Secure Client integration none of these values apply: every connector is `open`, and an explicit `closed` is not honored ([Secure Client](#secure-client)).
 
-`config validate`, `config set` and `guardrail fail-mode` accept only `open` or `closed`, in lower case; any other value (`OPEN`, `banana`) is refused. The `--fail-mode` flag of `defenseclaw init`, `quickstart` and `setup <connector>` takes either case and saves it in lower case. Per-user Cursor writes `failClosed: true` in observe and action mode, so a hook process that never answers blocks. On a managed computer the running hook follows the administrator's resolved fail mode.
+`config validate`, `config set` and `guardrail fail-mode` accept only `open` or `closed`, in lower case; any other value (`OPEN`, `banana`) is refused. The `--fail-mode` flag of `defenseclaw init`, `quickstart` and `setup <connector>` takes either case and saves it in lower case. Per-user Cursor writes `failClosed: true` in observe and action mode, so a hook process that never answers blocks. On a managed standalone computer the running hook follows the administrator's resolved fail mode; under Secure Client it is always open.
 
 ### Per-user installs
 
@@ -242,7 +242,7 @@ An already-completed result event cannot undo its side effect, and an observatio
 
 ## Set a closed posture
 
-On a per-user install, save an explicit closed outage choice with `defenseclaw guardrail fail-mode closed`. If no explicit mode is saved, the strict policy also closes outages: `defenseclaw guardrail use-pack strict`. On a managed host, an administrator sets `guardrail.hook_fail_mode: closed` (the default) or the connector's value in the managed config and applies it. A persisted setting and refreshed registration reach Codex TUI and other agent hooks even when an app server outlives its launch shell.
+On a per-user install, save an explicit closed outage choice with `defenseclaw guardrail fail-mode closed`. If no explicit mode is saved, the strict policy also closes outages: `defenseclaw guardrail use-pack strict`. On a managed standalone host, an administrator sets `guardrail.hook_fail_mode: closed` (the default) or the connector's value in the managed config and applies it. Secure Client has no closed posture: its hooks never fail closed. A persisted setting and refreshed registration reach Codex TUI and other agent hooks even when an app server outlives its launch shell.
 
 On a managed standalone computer, hooks reject an invalid runtime, an unverified gateway peer or missing or refused credentials in every fail mode. The administrator's `open` covers only classified outages.
 

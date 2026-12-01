@@ -1388,9 +1388,13 @@ func validWindowsCursorManagedDigest(value string) bool {
 }
 
 func cursorManagedPolicyFailMode(state windowsCursorManagedPolicyState) string {
+	// Secure Client hooks never fail closed, whatever a stored state says.
+	if secureClientHookDelivery() {
+		return "open"
+	}
 	// Pre-upgrade protected state omitted the mode and always rendered closed.
 	// Otherwise the adapter runs the administrator's mode (owner decision
-	// 2026-10-20; under Secure Client #1163).
+	// 2026-10-20).
 	if state.HookFailMode == "" {
 		return "closed"
 	}
@@ -1432,6 +1436,15 @@ func renderWindowsCursorManagedAdapter(state windowsCursorManagedPolicyState) ([
 	if state.HookFailMode != aggregate {
 		return nil, errors.New("enterprise hooks: Cursor shared failClosed flag does not match target modes")
 	}
+	if secureClientHookDelivery() {
+		// Secure Client hooks never fail closed: a closed target mode stored
+		// before this rule renders open, and the next write stores open.
+		open := make(map[string]string, len(state.Targets))
+		for _, target := range state.Targets {
+			open[target.SID] = "open"
+		}
+		return connector.RenderWindowsCursorEnterpriseAdapterForTargets(state.HookExecutable, open)
+	}
 	return connector.RenderWindowsCursorEnterpriseAdapterForTargets(state.HookExecutable, state.TargetFailModes)
 }
 
@@ -1462,6 +1475,9 @@ func cursorManagedAggregateFailMode(modes map[string]string) string {
 
 func cursorManagedSetTargetFailMode(state *windowsCursorManagedPolicyState, sid, mode string) {
 	state.TargetFailModes = cursorManagedTargetModes(*state)
+	if secureClientHookDelivery() {
+		mode = "open" // Secure Client hooks never fail closed.
+	}
 	state.TargetFailModes[sid] = canonicalHookFailMode(mode)
 	state.HookFailMode = cursorManagedAggregateFailMode(state.TargetFailModes)
 }
