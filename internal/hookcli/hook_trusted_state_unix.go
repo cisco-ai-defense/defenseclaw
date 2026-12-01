@@ -199,6 +199,23 @@ func NativeConnectorHookNoop([]string) bool { return false }
 // the managed runtime from the root-owned descriptor.
 func implicitEnterpriseManagedHook() bool { return false }
 
+// preRunStandaloneManagedHook reports a Unix standalone hook before its
+// runtime is prepared (a pre-run failure): the root-owned runtime descriptor
+// exists. A Secure Client host never uses that runtime.
+func preRunStandaloneManagedHook() bool {
+	if standaloneHookGOOS == "linux" {
+		return true // Linux has no Secure Client profile.
+	}
+	return standaloneDescriptorPresent()
+}
+
+// standaloneDescriptorPresent reports the standalone runtime descriptor; a
+// variable for tests.
+var standaloneDescriptorPresent = func() bool {
+	layout, err := managed.StandaloneLayoutFor(standaloneHookGOOS)
+	return err == nil && pathExists(layout.DescriptorPath)
+}
+
 // prepareEnterpriseManagedHookRuntime loads the Unix managed runtime and
 // returns false because Unix has no launcher tombstone. A missing descriptor
 // remains a fail-closed invocation even after machine policy is removed.

@@ -16,6 +16,7 @@ func TestSecureClientPreRunFailureNeverBlocks(t *testing.T) {
 	previous := SecureClientHost
 	SecureClientHost = func() bool { return true }
 	t.Cleanup(func() { SecureClientHost = previous })
+	stubPreRunStandalone(t, false)
 	for _, name := range []string{"kiro", "codex", "claudecode", "cursor", "copilot"} {
 		failure := HookFailureContext{Connector: name, managed: true}
 		if code, answered := answerHookFailureClosed(failure, errors.New("unknown flag: --bogus")); answered {

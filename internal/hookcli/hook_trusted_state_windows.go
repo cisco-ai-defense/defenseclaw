@@ -80,6 +80,10 @@ func implicitEnterpriseManagedHook() bool {
 	return standaloneEnterpriseHookCheck(nativeHookExecutable())
 }
 
+// preRunStandaloneManagedHook reports the Windows standalone binary before
+// its runtime is prepared (a pre-run failure).
+func preRunStandaloneManagedHook() bool { return implicitEnterpriseManagedHook() }
+
 var NativeHookRuntimeSnapshot struct {
 	sync.Mutex
 	prepared   bool
