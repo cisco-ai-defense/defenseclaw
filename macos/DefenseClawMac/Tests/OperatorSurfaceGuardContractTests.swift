@@ -36,25 +36,42 @@ enum OperatorSurfaceGuardContractTests {
         let runtime = try source(root, "DefenseClawMac/Features/RuntimeFeaturesView.swift")
 
         // Gateway lifecycle never overlaps install.sh, which owns the gateway:
-        // one admission check in runCommand, atomic with a claim the installer reads.
+        // one synchronous main-actor claim, taken before the Task is scheduled,
+        // that the installer reads before it takes ownership.
+        let claimBody = try body(of: "private func claimGatewayLifecycle() -> Bool {", in: state)
+        let busy = claimBody.range(of: "guard !installerState.isBusy else {")?.lowerBound
+        let take = claimBody.range(of: "gatewayLifecycleCommandsInFlight += 1")?.lowerBound
+        expect(busy != nil && take != nil && busy! < take!,
+               "claimGatewayLifecycle must refuse while the installer is busy, then take the claim")
+        expect(!claimBody.contains("await") && claimBody.contains("notify("),
+               "the claim is synchronous and a refusal tells the user why")
+        expect(try body(of: "private func releaseGatewayLifecycle() {", in: state)
+                .contains("gatewayLifecycleCommandsInFlight -= 1"), "releaseGatewayLifecycle must drop the claim")
         let lifecycle = try body(of: "func runGatewayLifecycle(_ action: String) {", in: state)
-        expect(!lifecycle.contains("installerState"),
-               "the installer check belongs at command admission (runCommand), not before the Task")
+        let claimed = lifecycle.range(of: "guard claimGatewayLifecycle() else { return }")?.lowerBound
+        let task = lifecycle.range(of: "Task {")
+        expect(claimed != nil && task != nil && claimed! < task!.lowerBound,
+               "runGatewayLifecycle must take the claim before the Task is scheduled")
+        if let task {
+            let taskBody = lifecycle[task.upperBound...]
+            let released = taskBody.range(of: "defer { releaseGatewayLifecycle() }")?.lowerBound
+            let runs = taskBody.range(of: "await runCommand(")?.lowerBound
+            expect(released != nil && runs != nil && released! < runs!,
+                   "the Task must release the claim when the command finishes")
+            expect(taskBody.contains("gatewayLifecycleClaimed: true"),
+                   "the Task must tell runCommand that the claim is already held")
+        }
         let run = try between("func runCommand(", "func configureDetectedConnector", in: state)
-        let installerCheck = run.range(of: "if gatewayLifecycle, installerState.isBusy {")
-        let claim = run.range(of: "if gatewayLifecycle { gatewayLifecycleCommandsInFlight += 1 }")
-        let release = run.range(of: "defer { if gatewayLifecycle { gatewayLifecycleCommandsInFlight -= 1 } }")
-        let dispatch = run.range(of: "await activity.run(")
-        expect(installerCheck != nil && claim != nil && release != nil && dispatch != nil,
-               "runCommand must check the installer, claim the lifecycle command and release the claim")
-        if let installerCheck, let claim, let release, let dispatch {
-            expect(installerCheck.upperBound < claim.lowerBound && claim.upperBound < release.lowerBound
-                   && release.upperBound < dispatch.lowerBound,
-                   "installer check, claim, release and dispatch must come in that order")
-            expect(!run[installerCheck.upperBound..<claim.lowerBound].contains("await"),
-                   "no suspension may separate the installer check from the lifecycle claim")
-            expect(run[installerCheck.upperBound..<claim.lowerBound].contains("notify("),
-                   "an installer refusal must tell the user why")
+        let ownClaim = run.range(of: "if claimedHere, !claimGatewayLifecycle() {")?.lowerBound
+        let ownRelease = run.range(of: "defer { if claimedHere { releaseGatewayLifecycle() } }")?.lowerBound
+        let dispatch = run.range(of: "await activity.run(")?.lowerBound
+        expect(run.contains("let claimedHere = gatewayLifecycle && !gatewayLifecycleClaimed"),
+               "runCommand must claim lifecycle commands that arrive without a claim")
+        expect(ownClaim != nil && ownRelease != nil && dispatch != nil && ownClaim! < ownRelease! && ownRelease! < dispatch!,
+               "runCommand must claim, then arrange the release, before dispatching")
+        if let ownClaim {
+            expect(!run[run.startIndex..<ownClaim].contains("await"),
+                   "runCommand must claim before its first suspension")
         }
         let installer = try body(of: "func runReleaseInstaller(version: String) async {", in: state)
         let claimCheck = installer.range(of: "gatewayLifecycleCommandsInFlight == 0")?.lowerBound

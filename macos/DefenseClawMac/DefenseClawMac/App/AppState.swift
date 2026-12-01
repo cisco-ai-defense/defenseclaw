@@ -200,9 +200,9 @@ final class AppState {
     /// An installation switch closes the dialog, and a confirm that outlives
     /// the switch is refused.
     @ObservationIgnored private var gatewayStopRequestGeneration: Int?
-    /// Gateway lifecycle commands admitted by runCommand and not yet finished.
-    /// runReleaseInstaller refuses while any exist; the Activity row appears
-    /// only after the runner reservation, so the entries list cannot say this.
+    /// Gateway lifecycle claims taken by claimGatewayLifecycle and not yet
+    /// released. runReleaseInstaller refuses while any exist; the Activity row
+    /// appears only after the runner reservation, so the entries list cannot.
     @ObservationIgnored private var gatewayLifecycleCommandsInFlight = 0
     var firstRunSetupInProgress = false
     var firstRunSetupNeedsCompletion = false
@@ -1024,7 +1024,8 @@ final class AppState {
         successEffects: [String] = [],
         suggestedNextAction: String = "",
         refreshOnSuccess: Bool = false,
-        outputSummary: ((CLIResult) -> String)? = nil
+        outputSummary: ((CLIResult) -> String)? = nil,
+        gatewayLifecycleClaimed: Bool = false
     ) async -> CLIResult {
         if let upgradeID = runtimeUpgradeRunID, upgradeID != runID, mutation {
             return CLIResult(exitCode: 75, output: "A runtime upgrade is in progress. Wait for it to finish before making other changes.")
@@ -1043,15 +1044,13 @@ final class AppState {
                 output: "Automatic gateway startup is still running. Wait for its result or cancel it in Activity before starting, stopping, or restarting the gateway."
             )
         }
-        // install.sh stops, swaps and restarts the gateway itself. This check
-        // and the claim below run on the main actor with no suspension between
-        // them, and runReleaseInstaller refuses while a claim exists, so neither
-        // can start inside the other's admission window.
-        if gatewayLifecycle, installerState.isBusy {
-            let reason = "DefenseClaw is installing a release, which stops and restarts the gateway itself. Wait for the install to finish, then try again."
-            notify(title: "DefenseClaw", body: reason, id: "gateway-lifecycle-installer-\(Date().timeIntervalSince1970)")
-            return CLIResult(exitCode: 75, output: "Operation refused by the Mac app: \(reason)")
+        // A lifecycle command that arrives without a claim (not through
+        // runGatewayLifecycle) takes one here, before its first suspension.
+        let claimedHere = gatewayLifecycle && !gatewayLifecycleClaimed
+        if claimedHere, !claimGatewayLifecycle() {
+            return CLIResult(exitCode: 75, output: "Operation refused by the Mac app: \(Self.gatewayLifecycleInstallerReason)")
         }
+        defer { if claimedHere { releaseGatewayLifecycle() } }
         // Any user mutation during the startup probe supersedes that probe,
         // including an explicit Stop that finishes before the probe returns.
         if mutation { commandGeneration += 1 }
@@ -1060,8 +1059,6 @@ final class AppState {
         let arguments = SecretStandardInputTransport.arguments(
             arguments, binary: binary, standardInput: standardInput, runtimeVersion: installedRuntimeVersion
         )
-        if gatewayLifecycle { gatewayLifecycleCommandsInFlight += 1 }
-        defer { if gatewayLifecycle { gatewayLifecycleCommandsInFlight -= 1 } }
         let result = await activity.run(
             id: runID,
             title: title,
@@ -1898,8 +1895,12 @@ final class AppState {
         case "stop": effect = "Gateway stopped"
         default: effect = "Gateway restarted"
         }
+        // Claimed before the Task is scheduled, so an install started while
+        // the Task waits for the runner reservation sees the claim and refuses.
+        guard claimGatewayLifecycle() else { return }
         selectedPanel = .activity
         Task {
+            defer { releaseGatewayLifecycle() }
             _ = await runCommand(
                 title: Self.gatewayActionTitle(action.capitalized),
                 binary: "defenseclaw-gateway",
@@ -1908,9 +1909,33 @@ final class AppState {
                 category: "daemon",
                 origin: "Overview",
                 successEffects: [effect],
-                refreshOnSuccess: true
+                refreshOnSuccess: true,
+                gatewayLifecycleClaimed: true
             )
         }
+    }
+
+    static let gatewayLifecycleInstallerReason = "DefenseClaw is installing a release, which stops and restarts the gateway itself. Wait for the install to finish, then try again."
+
+    /// The one admission rule between gateway lifecycle commands and
+    /// install.sh, which stops, swaps and restarts the gateway itself. It is
+    /// synchronous on the main actor: the installer check and the claim cannot
+    /// be split, and runReleaseInstaller refuses while a claim is held.
+    private func claimGatewayLifecycle() -> Bool {
+        guard !installerState.isBusy else {
+            notify(
+                title: "DefenseClaw",
+                body: Self.gatewayLifecycleInstallerReason,
+                id: "gateway-lifecycle-installer-\(Date().timeIntervalSince1970)"
+            )
+            return false
+        }
+        gatewayLifecycleCommandsInFlight += 1
+        return true
+    }
+
+    private func releaseGatewayLifecycle() {
+        gatewayLifecycleCommandsInFlight -= 1
     }
 
     func requestGatewayStop() {
