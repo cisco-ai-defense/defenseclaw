@@ -441,6 +441,10 @@ func TestDescendantsLinkChainNamesEveryLink(t *testing.T) {
 	// A dangling folder link: the hook file would be made where no value
 	// names it.
 	w.fs.symlink("/home/alice/.kiro", "/home/alice/gone/kiro")
+	// A folder link written with a trailing slash is an ordinary link.
+	w.fs.mkdir("/home/alice/cfg/copilot/hooks")
+	w.fs.file("/home/alice/cfg/copilot/hooks/defenseclaw.json", 0o600)
+	w.fs.symlink("/home/alice/.copilot", "/home/alice/cfg/copilot/")
 	roots := w.roots(nativeProc(4001, 1, 100, 1001, aliceClaudeNew))
 	c := w.compile(Input{Roots: roots.Roots, OptIn: []string{kernel.ControlAgentHookConfigWrite},
 		Controls: &Scope{Mode: PolicyEnforce, UIDs: []int{1001}}, Descendants: &Scope{Mode: PolicyEnforce, UIDs: []int{1001}}})
@@ -465,8 +469,13 @@ func TestDescendantsLinkChainNamesEveryLink(t *testing.T) {
 			}
 		}
 	}
-	if slices.Contains(c.Notes, NoteSymlinkedName+":/home/alice/.cursor/hooks.json") {
-		t.Fatalf("a chain under the home was reported: %v", c.Notes)
+	for _, name := range []string{"/home/alice/.cursor/hooks.json", "/home/alice/.copilot/hooks/defenseclaw.json"} {
+		if slices.Contains(c.Notes, NoteSymlinkedName+":"+name) {
+			t.Fatalf("a chain under the home was reported: %v", c.Notes)
+		}
+	}
+	if got := hookValues(*p, "path_unlink"); !slices.Contains(got, "/home/alice/.copilot") {
+		t.Fatalf("path_unlink lacks the trailing-slash folder link: %v", got)
 	}
 	for _, want := range []string{"/home/alice/.codex/hooks.json", "/home/alice/.kiro/hooks/defenseclaw.json"} {
 		if !slices.Contains(c.Notes, NoteSymlinkedName+":"+want) {

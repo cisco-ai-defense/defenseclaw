@@ -484,6 +484,8 @@ func linkNamesOf(fsys FS, homes []string, rels []string, kept map[string]bool) (
 					if !path.IsAbs(target) {
 						target = path.Join(path.Dir(dn), target)
 					}
+					// As written: an absolute target may end in a slash.
+					target = path.Clean(target)
 					// A dangling link: the file it would lead to is not
 					// made yet, and no value names where it would be.
 					if !linkTargetExists(fsys, target) {
