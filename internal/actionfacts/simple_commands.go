@@ -1709,6 +1709,8 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 					nextVariants = append(nextVariants, simpleHomeReadings(other)...)
 				}
 				state = after[0]
+			} else {
+				simpleForgetWrittenArrays(state.vars, stmt)
 			}
 			nextVariants = append(nextVariants, simpleHomeReadings(state)...)
 			if part.maySkip && (len(prior.forked) != 0 || simpleHomeChanged(prior, state)) {

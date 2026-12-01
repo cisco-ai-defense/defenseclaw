@@ -199,6 +199,13 @@ func simpleArrayOf(vars map[string]string, name string) (elements []string, ok b
 func simpleArrayElement(vars map[string]string, name string, index syntax.ArithmExpr) (string, bool) {
 	elements, held := simpleArrayOf(vars, name)
 	if !held {
+		// NAME is element 0 of its array in bash, whatever else it holds:
+		// ${u[0]} of a variable the walk knows is its value.
+		if word, isWord := index.(*syntax.Word); isWord && word.Lit() == "0" {
+			if value, known := vars[name]; known {
+				return value, true
+			}
+		}
 		return "", false
 	}
 	number := func(word *syntax.Word) (int, bool) {
@@ -312,4 +319,105 @@ func simpleArrayWord(word *syntax.Word, vars map[string]string) (*syntax.Word, m
 	}
 	maps.Copy(merged, extra)
 	return &syntax.Word{Parts: parts}, merged, true
+}
+
+// simpleForgetWrittenArrays forgets each array the walk holds that stmt, a
+// statement the walk does not follow as a read or an assignment, may write:
+// a builtin that binds names (read, mapfile, printf -v, unset, declare and
+// the others) when a word of it spells the array name, every array when
+// such a word is one the walk cannot read, and every array for a command
+// word it cannot read or one that runs code (eval, source). The elements it
+// held, and NAME, would else stay certain after the write.
+func simpleForgetWrittenArrays(vars map[string]string, stmt *syntax.Stmt) {
+	var held []string
+	for key := range vars {
+		if name, isLength := strings.CutSuffix(key, simpleArrayLength); isLength {
+			held = append(held, name)
+		}
+	}
+	if len(held) == 0 {
+		return
+	}
+	forget := func(text string, known bool) {
+		for _, name := range held {
+			if !known || simpleSpellsIdentifier(text, name) {
+				// A write of an element may be one of element 0, which is
+				// NAME: the name is unknown as a whole.
+				simpleClearArray(vars, name)
+			}
+		}
+	}
+	switch cmd := stmt.Cmd.(type) {
+	case *syntax.CallExpr:
+		if len(cmd.Args) == 0 {
+			return
+		}
+		program, known := simpleStaticWord(cmd.Args[0], nil)
+		if !known {
+			forget("", false)
+			return
+		}
+		words := cmd.Args[1:]
+		switch program {
+		case "eval", "source", ".", "builtin", "command", "exec", "trap":
+			forget("", false)
+			return
+		case "printf":
+			// printf writes only with -v: the name is the next word, or
+			// attached to the option.
+			// An option word the walk cannot read may be -v.
+			var names []*syntax.Word
+			for index, word := range words {
+				text, known := simpleStaticWord(word, nil)
+				if !known {
+					names = append(names, word)
+					break
+				}
+				if text == "--" || !strings.HasPrefix(text, "-") {
+					break
+				}
+				if text == "-v" && index+1 < len(words) {
+					names = append(names, words[index+1])
+				} else if strings.HasPrefix(text, "-v") {
+					names = append(names, word)
+				}
+			}
+			words = names
+		case "read", "mapfile", "readarray", "unset", "getopts", "let", "wait",
+			"declare", "typeset", "local", "export", "readonly", "set":
+		default:
+			return
+		}
+		for _, word := range words {
+			forget(simpleStaticWord(word, nil))
+		}
+	case *syntax.DeclClause:
+		for _, assign := range cmd.Args {
+			switch {
+			case assign.Name != nil:
+				forget(assign.Name.Value, true)
+			case assign.Value != nil:
+				forget(simpleStaticWord(assign.Value, nil))
+			}
+		}
+	}
+}
+
+// simpleSpellsIdentifier reports text with name as a name of its own: not
+// inside a longer name.
+func simpleSpellsIdentifier(text, name string) bool {
+	identifier := func(char byte) bool {
+		return char == '_' || char >= '0' && char <= '9' || char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z'
+	}
+	for from := 0; ; {
+		index := strings.Index(text[from:], name)
+		if index < 0 {
+			return false
+		}
+		start, end := from+index, from+index+len(name)
+		if (start == 0 || !identifier(text[start-1])) && (end == len(text) || !identifier(text[end])) {
+			return true
+		}
+		from = end
+	}
 }

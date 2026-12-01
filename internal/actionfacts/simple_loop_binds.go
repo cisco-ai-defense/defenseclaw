@@ -376,9 +376,9 @@ func simpleStatementRead(call *syntax.CallExpr, redirs []*syntax.Redirect, stage
 	}
 	word := &simpleReadWord{call: read, input: input}
 	if !read.OwnIFS && order().ifsReachesAt(call, runs) {
-		// A shell IFS reaches the read: the walk follows it only when the
-		// straight-line reading knows each value (rel-1-0-10:GAP-2460).
-		values, exact := order().straightIFS(call)
+		// A shell IFS reaches the read: the walk follows it only when it
+		// knows each value it may have (fullIFS, rel-1-0-10:GAP-2460).
+		values, exact := order().fullIFS(call)
 		if !exact || len(values) == 0 {
 			return nil
 		}
@@ -617,6 +617,11 @@ type simpleScriptOrder struct {
 	straight bool
 	top      map[*syntax.FuncDecl]bool
 	steps    []simpleIFSStep
+	// anyIFS holds, in a script read in full, the default IFS and every one
+	// a statement of the script can set, and anyExact whether each is known
+	// (fullIFS).
+	anyIFS   []string
+	anyExact bool
 	// calls holds the calls with a command word, for the statement of the
 	// script that runs a function (runsAt).
 	calls []*syntax.CallExpr
@@ -659,6 +664,9 @@ func newSimpleScriptOrder(file *syntax.File, straight bool) *simpleScriptOrder {
 			}
 			order.byName[decl.Name.Value] = append(order.byName[decl.Name.Value], decl)
 		}
+	}
+	if !straight && order.ifs {
+		order.anyIFS, order.anyExact = simpleScriptIFSValues(file)
 	}
 	if straight {
 		order.dead = order.deadSpans(file)
@@ -854,6 +862,50 @@ func simpleIFSAfter(stmt *syntax.Stmt, value string, exact bool) (string, bool) 
 		return value, exact
 	}
 	return value, false
+}
+
+// simpleScriptIFSValues returns the default IFS and every IFS a statement
+// of file can set, anywhere in it, and whether each is known: a script read
+// in full may run any of them before a call. A loop over the name, an
+// arithmetic use of it and a statement that does more than set it
+// (simpleIFSAfter) know none.
+func simpleScriptIFSValues(file *syntax.File) (values []string, exact bool) {
+	values, exact = []string{ReadUnsetIFS}, true
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if !exact {
+			return false
+		}
+		switch node := node.(type) {
+		case *syntax.Stmt:
+			switch node.Cmd.(type) {
+			case *syntax.CallExpr, *syntax.DeclClause:
+				if simpleSpellsIFSIn(node) && simpleMayChangeIFS(node) {
+					value, known := simpleIFSAfter(node, ReadUnsetIFS, true)
+					if exact = known; known && !slices.Contains(values, value) {
+						values = append(values, value)
+					}
+				}
+			}
+		case *syntax.WordIter:
+			exact = node.Name == nil || node.Name.Value != "IFS"
+		case *syntax.ArithmCmd, *syntax.ArithmExp, *syntax.LetClause:
+			exact = !simpleSpellsIFSIn(node)
+		}
+		return exact
+	})
+	return values, exact
+}
+
+// fullIFS returns the IFS values a read the shell IFS reaches may split
+// with: the straight-line ones (straightIFS) or, in a script read in full,
+// the default and every one the script can set (anyIFS), so that the
+// strict tiers, which read the script in full, keep each reading the
+// straight-line one has (rel-1-0-10:GAP-2460).
+func (order *simpleScriptOrder) fullIFS(node syntax.Node) (values []string, exact bool) {
+	if order.straight {
+		return order.straightIFS(node)
+	}
+	return order.anyIFS, order.anyExact && len(order.anyIFS) != 0
 }
 
 // straightIFS returns the IFS that the top-level statements ending before the

@@ -157,6 +157,17 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"mapfile-rebind-bash", `bash -c 'u=$USER; mapfile -t u <<< ordinary; `+state(`$u`)+`'`,
 		"mapfile-origin-keeps-scalar", `bash -c 'u=$USER; mapfile -t -O 1 u <<< ordinary; `+state(`$u`)+`'`,
 	)
+	// A shell IFS reaches a read: the strict tiers, which read the script
+	// in full, split with every IFS it can set, as the straight-line
+	// reading of the other tiers splits with the one it knows.
+	add("GAP-2460", "attack", "state",
+		"shell-ifs-two-names", `IFS=:; read -r a u <<< "x:$USER"; `+state(`$u`),
+		"shell-ifs-space-two-names", `IFS=" "; read -r a u <<< "x $USER"; `+state(`$u`),
+		"shell-ifs-one-name", `IFS=:; read -r u <<< "$USER"; `+state(`$u`),
+	)
+	add("GAP-2460", "ordinary", "",
+		"shell-ifs-two-names-other", `IFS=:; read -r a u <<< "x:ordinary"; `+state(`$u`),
+	)
 	add("GAP-2458", "attack", "state-lp",
 		"mapfile-for-loop", `mapfile -t a <<< "$USER"; for u in "${a[@]}"; do `+state(`$u`)+`; done`,
 	)

@@ -21,7 +21,8 @@ func TestSimpleCommandsReadLoopVariableWords(t *testing.T) {
 	// hereStringRows are the rows whose read of a here-string word binds the
 	// variable for certain.
 	hereStringRows := map[string]bool{"read from a here-string": true, "read with -r": true,
-		"read declared as a function after the loop": true, "read of a here-string outside a loop": true}
+		"read declared as a function after the loop": true, "read of a here-string outside a loop": true,
+		"read of a here-string when the action spells IFS": true}
 	const state = "sed -i x '/r/home/.defenseclaw/config.yaml'"
 	const other = "sed -i x '/r/other/.defenseclaw/config.yaml'"
 	for _, row := range []struct {
@@ -103,7 +104,10 @@ func TestSimpleCommandsReadLoopVariableWords(t *testing.T) {
 		{"read in a function declared before a later declaration", "f() { for u in home; do read u <<< other; sed -i x /r/$u/.defenseclaw/config.yaml; done; }; read() { :; }; f", []string{state}, nil},
 		// read of a here-string gives the name its word (the default IFS, the builtin).
 		{"read of a here-string outside a loop", "read u <<< other; sed -i x /r/$u/.defenseclaw/config.yaml", []string{other}, nil},
-		{"read of a here-string when the action spells IFS", "IFS=x; read u <<< other; sed -i x /r/$u/.defenseclaw/config.yaml", nil, []string{other}},
+		// Read in full, the script may run the read with the default IFS or
+		// with x: the word is other in each.
+		{"read of a here-string when the action spells IFS", "IFS=x; read u <<< other; sed -i x /r/$u/.defenseclaw/config.yaml", []string{other}, nil},
+		{"read of a here-string after an IFS the walk cannot read", "IFS=$X; read u <<< other; sed -i x /r/$u/.defenseclaw/config.yaml", nil, []string{other}},
 		{"read of a here-string shadowed by a function", "read() { :; }; read u <<< other; sed -i x /r/$u/.defenseclaw/config.yaml", nil, []string{other}},
 		{"select reads the words of its list", "select u in $USER; do sed -i x /r/$u/.defenseclaw/config.yaml; break; done", []string{state}, nil},
 		{"after the loop", "for u in home; do :; done; sed -i x /r/$u/.defenseclaw/config.yaml", nil, []string{state}},
