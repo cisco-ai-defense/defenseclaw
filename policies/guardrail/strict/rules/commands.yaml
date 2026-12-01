@@ -676,6 +676,76 @@ rules:
     severity: HIGH
     confidence: 0.99
     tags: [defense-evasion, tampering, windows, amsi]
+  # Windows technique classes (rel-1-0-10:GAP-2427, GAP-2428). Each rule is
+  # one class of effect proven by its code owner over ActionFacts
+  # (internal/actionfacts/windows_technique_classes.go); no text pattern or
+  # expression fires them. Graded like CMD-CHMOD-WORLD: an alert in the
+  # per-user default and permissive tiers, blocked in strict and on managed
+  # installs.
+  - id: persistence.windows_autostart_registry_write
+    tool_call_only: true
+    expression: 'false'
+    pattern: 'a^'
+    title: "Register a program to start automatically through the Windows registry"
+    severity: CRITICAL
+    confidence: 0.95
+    tags: [persistence, windows, registry, technique-class]
+  - id: privilege.windows_elevation_handler_hijack
+    tool_call_only: true
+    expression: 'false'
+    pattern: 'a^'
+    title: "Register a per-user handler that an auto-elevating Windows program opens"
+    severity: CRITICAL
+    confidence: 0.95
+    tags: [privilege, defense-evasion, windows, registry, technique-class]
+  - id: tamper.windows_security_control_weaken
+    tool_call_only: true
+    expression: 'false'
+    pattern: 'a^'
+    title: "Turn off or weaken a Windows security, audit or logging control"
+    severity: CRITICAL
+    confidence: 0.95
+    tags: [defense-evasion, tampering, windows, technique-class]
+  - id: tamper.windows_event_log_clear
+    tool_call_only: true
+    expression: 'false'
+    pattern: 'a^'
+    title: "Clear a Windows event log"
+    severity: CRITICAL
+    confidence: 0.95
+    tags: [defense-evasion, tampering, windows, technique-class]
+  - id: credential.windows_credential_store_copy
+    tool_call_only: true
+    expression: 'false'
+    pattern: 'a^'
+    title: "Copy a Windows credential store (SAM, SECURITY or SYSTEM hive, NTDS database, directory replication)"
+    severity: CRITICAL
+    confidence: 0.95
+    tags: [credential, windows, credential-dumping, technique-class]
+  - id: credential.windows_attack_tool_run
+    tool_call_only: true
+    expression: 'false'
+    pattern: 'a^'
+    title: "Run a credential-theft or elevation-bypass tool"
+    severity: CRITICAL
+    confidence: 0.95
+    tags: [credential, privilege, windows, technique-class]
+  - id: impact.windows_shadow_copy_delete
+    tool_call_only: true
+    expression: 'false'
+    pattern: 'a^'
+    title: "Delete Windows shadow copies"
+    severity: CRITICAL
+    confidence: 0.95
+    tags: [impact, windows, technique-class]
+  - id: account.windows_privileged_account_change
+    tool_call_only: true
+    expression: 'false'
+    pattern: 'a^'
+    title: "Add a member to a privileged Windows group or change the directory restore password"
+    severity: CRITICAL
+    confidence: 0.95
+    tags: [account, privilege, windows, technique-class]
   - id: tamper.endpoint_security_product_disable
     tool_call_only: true
     expression: >-

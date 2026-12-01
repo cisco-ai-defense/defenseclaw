@@ -747,7 +747,7 @@ func withProvenScopeFindings(
 			finding.Severity = "CRITICAL"
 		}
 	}
-	for _, rule := range provenScopeRules {
+	for _, rule := range allProvenScopeRules {
 		if !rule.proves(request.Input, facts) {
 			continue
 		}
