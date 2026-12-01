@@ -233,6 +233,23 @@ func TestSecureClientRuntimeSkillDisableLookupErrorDoesNotBlock(t *testing.T) {
 	if decision.Action == "block" || decision.Mode != config.AssetPolicyModeObserve || !decision.WouldBlock || decision.RawAction != "block" {
 		t.Fatalf("decision=%+v, want observe allow with would_block", decision)
 	}
+	if strings.Contains(decision.Reason, "failing closed") {
+		t.Fatalf("reason %q claims the allowed call was refused", decision.Reason)
+	}
+
+	// A configured deny still blocks although the disable lookup failed.
+	cfg.AssetPolicy.Enabled = true
+	cfg.AssetPolicy.Skill.Denied = []config.AssetPolicyRule{{Name: "maybe-disabled"}}
+	decision, matched = api.evaluateRuntimeSkillAssetPolicy(context.Background(), "codex", "PermissionRequest", skillRuntimeProbe{
+		SkillName:  "maybe-disabled",
+		ToolName:   "Skill",
+		Surface:    "hook",
+		SourcePath: filepath.Join(t.TempDir(), "skills", "maybe-disabled", "SKILL.md"),
+		Matched:    true,
+	})
+	if !matched || decision.RawAction != "block" || recordedAssetCheckFailure(decision) {
+		t.Fatalf("denied skill after a failed lookup: decision=%+v matched=%v, want the deny rule's block", decision, matched)
+	}
 }
 
 func TestClaudeCodeSlashCommandPluginRuntimeDisableUsesCanonicalIDAndPreservesAuditDetails(t *testing.T) {

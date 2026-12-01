@@ -472,9 +472,10 @@ func TestPendingFailureHookDecisionIsTheClosedFallback(t *testing.T) {
 func TestSecureClientPendingFailureRecordsTheOpenAnswer(t *testing.T) {
 	for _, tc := range []struct {
 		action     string
+		observed   bool // the evaluated answer already carried would_block
 		wouldBlock bool
-	}{{"allow", false}, {"alert", false}, {"block", true}} {
-		got := pendingFailureHookDecision(agentHookResponse{Action: tc.action, Reason: "evaluated"}, true)
+	}{{"allow", false, false}, {"alert", false, false}, {"block", false, true}, {"allow", true, true}} {
+		got := pendingFailureHookDecision(agentHookResponse{Action: tc.action, Reason: "evaluated", WouldBlock: tc.observed}, true)
 		if got.Action != "allow" || got.RawAction != tc.action || got.WouldBlock != tc.wouldBlock ||
 			got.Reason != hookexec.ManagedGatewayNoAnswerReason {
 			t.Fatalf("%s after a Secure Client journal failure = %+v, want allow (raw %s, would_block %v)",

@@ -276,7 +276,7 @@ func (a *APIServer) clientLeftHookDecision(ctx context.Context, connectorName st
 // open answer, with would_block when the evaluated answer was a block.
 func pendingFailureHookDecision(resp agentHookResponse, secureClient bool) agentHookResponse {
 	if secureClient {
-		blocked := resp.Action == "block"
+		blocked := resp.Action == "block" || resp.WouldBlock
 		open := failedOpenHookDelivery(resp, hookexec.ManagedGatewayNoAnswerReason)
 		open.WouldBlock = blocked
 		return open
