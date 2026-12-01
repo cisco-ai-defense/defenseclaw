@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -2841,7 +2842,14 @@ func assetPolicyResponseReason(decision config.AssetPolicyDecision) string {
 		parts = append(parts, "asset_type="+decision.TargetType)
 	}
 	if decision.TargetName != "" {
-		parts = append(parts, "asset_name="+decision.TargetName)
+		name := decision.TargetName
+		if strings.Contains(name, " ") {
+			// A name with a space is quoted so the reason still splits into
+			// fields on spaces and the name cannot pass for another field
+			// (GAP-2350). Plain names stay as they were.
+			name = strconv.Quote(name)
+		}
+		parts = append(parts, "asset_name="+name)
 	}
 	if decision.Connector != "" {
 		parts = append(parts, "connector="+decision.Connector)

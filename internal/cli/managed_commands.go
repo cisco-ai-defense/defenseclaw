@@ -101,6 +101,16 @@ var managedCommands = []managedCommand{
 		Note:    "The launcher shows its own help; `help` explains the sandbox and status commands.",
 	},
 	{
+		// version is a command of the binary itself, so it runs everywhere
+		// (GAP-2379, GAP-2405).
+		Command:  "defenseclaw -v, version",
+		Launcher: []launcherPattern{{words: []string{"-v"}, exact: true}, {words: []string{"version"}, exact: true}},
+		Windows:  managedOffered,
+		Probes:   [][]string{{"version"}},
+		PerUser:  perUserEverywhere, PerUserPath: []string{"version"},
+		Note: "Print the version, as `--version` does.",
+	},
+	{
 		Command:  "defenseclaw status",
 		Launcher: []launcherPattern{{words: []string{"status"}}},
 		Windows:  managedOffered,
@@ -260,9 +270,9 @@ var managedCommands = []managedCommand{
 	{
 		Command: "defenseclaw <other per-user command>",
 		Windows: managedRefused,
-		Probes:  [][]string{{"acp"}, {"agent"}, {"aibom"}, {"codeguard"}, {"edge-connector"}, {"init"}, {"keys"}, {"migrate"}, {"observability"}, {"quickstart"}, {"registry"}, {"reset"}, {"settings"}, {"uninstall"}, {"version"}},
+		Probes:  [][]string{{"acp"}, {"agent"}, {"aibom"}, {"codeguard"}, {"edge-connector"}, {"init"}, {"keys"}, {"migrate"}, {"observability"}, {"quickstart"}, {"registry"}, {"reset"}, {"settings"}, {"uninstall"}},
 		PerUser: perUserEverywhere, PerUserPath: []string{"agent"},
-		Note: "Every other per-user command (acp, agent, aibom, codeguard, edge-connector, init, keys, migrate, observability, quickstart, registry, reset, settings, uninstall, version) belongs to the per-user install; each answers with the managed message and changes nothing.",
+		Note: "Every other per-user command (acp, agent, aibom, codeguard, edge-connector, init, keys, migrate, observability, quickstart, registry, reset, settings, uninstall) belongs to the per-user install; each answers with the managed message and changes nothing.",
 	},
 	{
 		Command: "defenseclaw policy show",

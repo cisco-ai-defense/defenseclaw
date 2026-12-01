@@ -11173,6 +11173,8 @@ class DefenseClawTUI(SandboxPanelMixin, PolicyPanelMixin, RoutingPanelMixin, Vau
             return "detail"
         if active_panel == "inventory" and self.inventory_model.detail_open:
             return "detail"
+        if active_panel == "alerts" and self.alerts_model.detail_open:
+            return "detail"
         return ""
 
     def _active_filter_label(self) -> str:

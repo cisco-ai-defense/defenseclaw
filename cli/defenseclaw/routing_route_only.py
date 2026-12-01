@@ -322,9 +322,16 @@ def enable(cfg: Any, connector: str) -> dict[str, Any]:
     _check_host(cfg)
     if connector not in ROUTE_ONLY_CONNECTORS:
         raise RouteOnlyError(f"{connector} has no route-only support (supported: {_SUPPORTED})")
-    if not cfg.routing.enabled or not cfg.routing.models:
+    if not cfg.routing.models:
         raise RouteOnlyError(
-            "turn on semantic routing with at least one model first (routing.enabled and routing.models)"
+            "semantic routing has no model yet; add one with: defenseclaw routing models add, "
+            "then run: defenseclaw routing enable"
+        )
+    if not cfg.routing.enabled:
+        # A model was added but routing itself is still off (GAP-2353).
+        raise RouteOnlyError(
+            "semantic routing is off; run: defenseclaw routing enable, restart the gateway, "
+            "then enable this connector again"
         )
     connectors, upstreams = _route_only(cfg)
     detected = detect_upstream(connector)

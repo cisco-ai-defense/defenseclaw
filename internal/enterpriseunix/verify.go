@@ -50,7 +50,11 @@ func (l *lifecycle) readOnly(ctx context.Context) int {
 	statusBusy := false
 	busyMessage := ""
 	var unsettled []*enterprisebundle.Receipt
-	if env.waitForApplyTrigger(ctx) {
+	applyWait := env.LockTimeout
+	if l.opts.Action == ActionVerify {
+		applyWait = max(applyWait, env.ApplyTriggerSettle)
+	}
+	if env.waitForApplyTriggerFor(ctx, applyWait) {
 		// The apply trigger is applying a changed config.yaml, secret or
 		// policy file: until it commits, the files differ from the record and
 		// the gateway may not read the new file yet. status and verify said
@@ -307,13 +311,21 @@ func (e *Env) applyTriggerRunning(ctx context.Context) bool {
 	return strings.HasPrefix(status.State, "activating")
 }
 
-// waitForApplyTrigger waits up to LockTimeout for a running apply trigger to
-// finish, the way status and verify wait for the lifecycle lock, and reports
-// whether it is still running. A no-op apply launchd started a few seconds
-// after an ensure --config made detect.sh --require-healthy print busy on a
-// healthy host when verify did not wait for it.
-func (e *Env) waitForApplyTrigger(ctx context.Context) bool {
-	deadline := e.Now().Add(e.LockTimeout)
+// ApplyTriggerSettleWait is how long verify and uninstall wait for a running
+// apply trigger to finish. Every config-changing ensure starts it, and its
+// own ensure takes 20 to 30 s on macOS: with the 5 s lock wait, a verify or
+// uninstall run right after ensure exited 75 lifecycle_busy (verify "failed")
+// on a healthy host (GAP-2371, GAP-2413). status keeps the lock wait and
+// reports pending_apply.
+const ApplyTriggerSettleWait = 2 * time.Minute
+
+// waitForApplyTriggerFor waits up to wait for a running apply trigger to
+// finish and reports whether it is still running. A no-op apply launchd
+// started a few seconds after an ensure --config made detect.sh
+// --require-healthy print busy on a healthy host when verify did not wait
+// for it.
+func (e *Env) waitForApplyTriggerFor(ctx context.Context, wait time.Duration) bool {
+	deadline := e.Now().Add(wait)
 	for e.applyTriggerRunning(ctx) {
 		if !e.Now().Before(deadline) {
 			return true

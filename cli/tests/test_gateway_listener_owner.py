@@ -207,10 +207,10 @@ def _row(addr: str, uid: int) -> str:
 @pytest.mark.parametrize(
     ("host", "tcp", "tcp6", "expected"),
     [
-        ("127.0.0.1", _row("0100007F", 1009), "", "uid 1009"),
-        ("::1", "", _row("00000000000000000000000001000000", 1009), "uid 1009"),
+        ("127.0.0.1", _row("0100007F", 1009), "", "a process of another account"),
+        ("::1", "", _row("00000000000000000000000001000000", 1009), "a process of another account"),
         ("127.0.0.1", _row("0100007F", 1000), "", ""),
-        ("127.0.0.1", _row("0200007F", 1000) + _row("0100007F", 1009), "", "uid 1009"),
+        ("127.0.0.1", _row("0200007F", 1000) + _row("0100007F", 1009), "", "a process of another account"),
         ("127.0.0.1", _row("0200007F", 1009), "", ""),
         ("127.0.0.1", _row("0500000A", 1009), "", ""),
         ("127.0.0.1", "", "", ""),
@@ -226,8 +226,21 @@ def test_linux_listener_owner(tmp_path, host, tcp, tcp6, expected) -> None:
         problem = gateway._foreign_loopback_listener_uncached(18960, str(tmp_path), host=host)
     if expected:
         assert expected in problem
+        # GAP-2340: a user is not told the other account's uid or login.
+        assert "uid" not in problem and "1009" not in problem
     else:
         assert problem == ""
+
+
+def test_linux_listener_owner_names_the_account_to_root(tmp_path) -> None:
+    (tmp_path / "tcp").write_text(_HEADER + _row("0100007F", 1009), encoding="ascii")
+    (tmp_path / "tcp6").write_text(_HEADER, encoding="ascii")
+    with (
+        mock.patch.object(gateway.sys, "platform", "linux"),
+        mock.patch.object(gateway.os, "getuid", return_value=0, create=True),
+    ):
+        problem = gateway._foreign_loopback_listener_uncached(18960, str(tmp_path))
+    assert "uid 1009" in problem
 
 
 def test_mac_listener_owner_checks_the_configured_address() -> None:
