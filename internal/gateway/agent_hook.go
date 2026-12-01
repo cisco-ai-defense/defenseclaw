@@ -1112,13 +1112,18 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				unparsedAnswer = &answer
 			}
 		}
+		// Secure Client never fails closed: a call whose session start has no
+		// verdict yet, or whose start check did not finish, goes on to its own
+		// evaluation and is recorded with SESSION-START-PENDING. A start policy
+		// verdict still blocks.
+		startIncomplete := false
 		if !gated && !hookSideRefusal(ctx) && sessionStartGateEvent(req.HookEventName) {
-			if reason, refuse := a.sessionStartGate.await(ctx, startGateKey, sessionStartGateWait(connectorName, req.HookEventName),
-				a.sessionStartArrival(ctx, profile, connectorName), a.sessionStartCheck(connectorName)); refuse &&
-				!(sessionStartCheckIncomplete(reason) && a.secureClientHookChecksFailOpen(ctx)) {
-				// Secure Client never fails closed: a call whose session start
-				// has no verdict yet, or whose start check did not finish, goes
-				// on to its own evaluation. A start policy verdict still blocks.
+			reason, refuse := a.sessionStartGate.await(ctx, startGateKey, sessionStartGateWait(connectorName, req.HookEventName),
+				a.sessionStartArrival(ctx, profile, connectorName), a.sessionStartCheck(connectorName))
+			switch {
+			case refuse && sessionStartCheckIncomplete(reason) && a.secureClientHookChecksFailOpen(ctx):
+				startIncomplete = true
+			case refuse:
 				resp, gated = a.sessionStartGateRefusal(ctx, profile, connectorName, req, payload, reason), true
 			}
 		}
@@ -1194,6 +1199,16 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			// The gateway inspected only the bounded head. Keep the allow
 			// decision, but make its audit and telemetry severity conspicuous.
 			resp.Severity = "HIGH"
+		}
+		if startIncomplete {
+			// Record the call that ran without a session-start verdict; its
+			// own verdict stands.
+			if !slices.Contains(resp.Findings, sessionStartPendingFinding) {
+				resp.Findings = append(resp.Findings, sessionStartPendingFinding)
+			}
+			if resp.Action == "allow" || resp.Action == "alert" {
+				setupWarning = strings.TrimSpace(setupWarning + " " + secureClientSessionStartIncompleteNote)
+			}
 		}
 		if setupWarning != "" && (resp.Action == "allow" || resp.Action == "alert") {
 			resp.Reason = strings.TrimSpace(resp.Reason + " " + setupWarning)

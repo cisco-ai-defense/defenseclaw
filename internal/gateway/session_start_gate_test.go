@@ -337,18 +337,22 @@ func TestSecureClientCodexCallIsNotBlockedByAnIncompleteSessionStart(t *testing.
 			h.api.scannerCfg.Enterprise.Profile = profile
 			blocks := profile == "standalone"
 
+			// Either way the call is recorded with SESSION-START-PENDING.
 			pending := h.api.sessionStartGate.begin(sessionStartGateKey(ctx, "codex", "pending"))
 			action, findings := h.toolCall("pending")
-			if got := action == guardrailActionBlock || slices.Contains(findings, "SESSION-START-PENDING"); got != blocks {
-				t.Fatalf("pending start: action=%q findings=%v, want blocked=%v", action, findings, blocks)
+			if (action == guardrailActionBlock) != blocks || !slices.Contains(findings, "SESSION-START-PENDING") {
+				t.Fatalf("pending start: action=%q findings=%v, want blocked=%v with SESSION-START-PENDING", action, findings, blocks)
 			}
 			pending.finish(false, "")
 
 			unfinished := h.api.sessionStartGate.begin(sessionStartGateKey(ctx, "codex", "unfinished"))
 			unfinished.finish(true, sessionStartUnfinishedReason)
 			action, findings = h.toolCall("unfinished")
-			if got := action == guardrailActionBlock || slices.Contains(findings, "SESSION-START-BLOCKED"); got != blocks {
+			if (action == guardrailActionBlock) != blocks {
 				t.Fatalf("unfinished start check: action=%q findings=%v, want blocked=%v", action, findings, blocks)
+			}
+			if !blocks && !slices.Contains(findings, "SESSION-START-PENDING") {
+				t.Fatalf("unfinished start check: findings=%v, want SESSION-START-PENDING recorded", findings)
 			}
 
 			verdict := h.api.sessionStartGate.begin(sessionStartGateKey(ctx, "codex", "verdict"))
