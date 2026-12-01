@@ -115,9 +115,12 @@ extension View {
     /// Floating chrome (banners, callouts that sit above content): Liquid
     /// Glass on macOS 26 and later, the previous opaque fill before that.
     /// Content cards deliberately do not use glass — it is reserved for the
-    /// control and navigation layer.
+    /// control and navigation layer. Glass needs the macOS 26 SDK (Swift
+    /// 6.2); an Xcode 16 build (Swift 6.1, the CI toolchain) has the opaque
+    /// fill only.
     @ViewBuilder
     func dcFloatingSurface(tint: Color? = nil, fallback: Color, fallbackForeground: Color? = nil) -> some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             // Tinted glass changes with appearance and what is behind it, so
             // text uses the adaptive primary color instead of fixed white.
@@ -126,8 +129,15 @@ extension View {
                 in: .rect(cornerRadius: DCMetrics.floatingCornerRadius)
             )
         } else {
-            foregroundStyle(fallbackForeground ?? Color.primary)
-                .background(fallback, in: RoundedRectangle(cornerRadius: DCMetrics.floatingCornerRadius))
+            dcOpaqueSurface(fallback: fallback, fallbackForeground: fallbackForeground)
         }
+        #else
+        dcOpaqueSurface(fallback: fallback, fallbackForeground: fallbackForeground)
+        #endif
+    }
+
+    private func dcOpaqueSurface(fallback: Color, fallbackForeground: Color?) -> some View {
+        foregroundStyle(fallbackForeground ?? Color.primary)
+            .background(fallback, in: RoundedRectangle(cornerRadius: DCMetrics.floatingCornerRadius))
     }
 }

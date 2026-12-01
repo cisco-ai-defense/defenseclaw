@@ -14,9 +14,6 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// Copyright 2026 Cisco Systems, Inc. and its affiliates
-// SPDX-License-Identifier: Apache-2.0
-
 import SwiftUI
 
 struct RuntimeFeaturesView: View {
@@ -41,7 +38,7 @@ struct RuntimeFeaturesView: View {
         switch area {
         case .routing: Runtime1010Features.routing + Runtime1010Features.pricing + [Runtime1010Features.context, Runtime1010Features.configuration]
         case .substrate: Runtime1010Features.substrate
-        case .controls: Runtime1010Features.guardrail
+        case .controls: controlActions
         }
     }
     private var readKey: String { "\(appState.installationGeneration)|\(tab)|\(period)|\(grouping)|\(refreshID)" }
@@ -205,9 +202,15 @@ struct RuntimeFeaturesView: View {
         }
     }
 
+    /// Set up Cowork appears only when the runtime's setup catalog reports
+    /// cowork, as in the command palette (CommandRegistry.paletteCommands).
+    private var controlActions: [RuntimeFeatureAction] {
+        Runtime1010Features.guardrail.filter { $0.id != "cowork" || appState.runtimeSetupCommands?.contains("cowork") == true }
+    }
+
     private var controlsContent: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ForEach(Runtime1010Features.guardrail) { item in
+            ForEach(controlActions) { item in
                 GroupBox(item.title) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(item.help).foregroundStyle(.secondary)
