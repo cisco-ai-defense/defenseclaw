@@ -216,7 +216,7 @@ struct OverviewView: View {
         switch action {
         case .startGateway:
             Button(gatewayActionTitle("Start")) { runGatewayLifecycle("start") }
-                .disabled(!appState.installationMutationsAllowed || appState.gatewayStartupInProgress)
+                .disabled(appState.gatewayLifecycleLocked)
         case .openSetup:
             Button("Open Setup") { appState.selectedPanel = .setup }
         case .runHealthCheck:
@@ -288,20 +288,13 @@ struct OverviewView: View {
 
     @ViewBuilder
     private var gatewayControl: some View {
-        let locked = !appState.installationMutationsAllowed || appState.gatewayStartupInProgress
+        let locked = appState.gatewayLifecycleLocked
         if appState.gatewayReachable {
             Menu("Gateway") {
                 Button(gatewayActionTitle("Restart")) { runGatewayLifecycle("restart") }
                     .disabled(locked)
                 Button(gatewayActionTitle("Stop") + "…") { appState.requestGatewayStop() }
                     .disabled(locked)
-                Divider()
-                Button("Gateway Status") {
-                    runOverviewCommand(title: "Gateway status", binary: "defenseclaw-gateway", arguments: ["status"], category: "info")
-                }
-                Button("Show Provenance") {
-                    runOverviewCommand(title: "Show gateway provenance", binary: "defenseclaw-gateway", arguments: ["provenance", "show"], category: "info")
-                }
                 Divider()
                 Button("Gateway Settings…") {
                     appState.selectedSettingsTab = .connection
@@ -366,6 +359,13 @@ struct OverviewView: View {
                         }
                         Button("Check Credentials") {
                             runOverviewCommand(title: "Check credentials", arguments: ["keys", "check"], category: "info")
+                        }
+                        // Read-only, so available while the gateway is unreachable.
+                        Button("Gateway Status") {
+                            runOverviewCommand(title: "Gateway status", binary: "defenseclaw-gateway", arguments: ["status"], category: "info")
+                        }
+                        Button("Show Gateway Provenance") {
+                            runOverviewCommand(title: "Show gateway provenance", binary: "defenseclaw-gateway", arguments: ["provenance", "show"], category: "info")
                         }
                         Divider()
                         Button("Open Command Palette") { appState.commandPalettePresented = true }
@@ -439,7 +439,7 @@ struct OverviewView: View {
                         runGatewayLifecycle("start")
                     }
                     .controlSize(.small)
-                    .disabled(!appState.installationMutationsAllowed || appState.gatewayStartupInProgress)
+                    .disabled(appState.gatewayLifecycleLocked)
                 }
             }
         }

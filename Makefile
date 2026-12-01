@@ -1152,6 +1152,7 @@ macos-app-test-scripts:
 	macos/DefenseClawMac/script/test_main_window_lifecycle.sh
 	macos/DefenseClawMac/script/test_numeric_safety.sh
 	macos/DefenseClawMac/script/test_operator_asset_lists.sh
+	macos/DefenseClawMac/script/test_operator_surface_guards.sh
 	macos/DefenseClawMac/script/test_output_safety.sh
 	macos/DefenseClawMac/script/test_overview_read_only_guidance.sh
 	macos/DefenseClawMac/script/test_panel_registry.sh

@@ -223,7 +223,9 @@ struct FirstRunView: View {
         switch step {
         case .agents: "DefenseClaw installs its hooks into the agents you select. Nothing changes until you initialize on the last step."
         case .protection: "Start in Observe to see what DefenseClaw finds, or enforce policy right away. You can change this later in Setup."
-        case .review: "These are the exact commands DefenseClaw will run. Each one is recorded in Activity."
+        case .review: startGateway
+            ? "These are the setup commands DefenseClaw will run, each recorded in Activity. The gateway is then started or restarted, also recorded in Activity."
+            : "These are the exact commands DefenseClaw will run. Each one is recorded in Activity."
         }
     }
 

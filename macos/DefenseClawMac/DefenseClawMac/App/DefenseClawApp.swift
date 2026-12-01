@@ -35,10 +35,6 @@ struct DefenseClawApp: App {
         AppDelegate.startApplication = { [weak state] in state?.start() }
     }
 
-    private var gatewayControlsLocked: Bool {
-        !appState.installationMutationsAllowed || appState.gatewayStartupInProgress
-    }
-
     @ViewBuilder
     private func goButton(_ panel: PanelID, index: Int) -> some View {
         let button = Button(panel.title) { appState.selectedPanel = panel }
@@ -106,11 +102,11 @@ struct DefenseClawApp: App {
             }
             CommandMenu("Gateway") {
                 Button(AppState.gatewayActionTitle("Start")) { appState.runGatewayLifecycle("start") }
-                    .disabled(appState.gatewayReachable || gatewayControlsLocked)
+                    .disabled(appState.gatewayReachable || appState.gatewayLifecycleLocked)
                 Button(AppState.gatewayActionTitle("Restart")) { appState.runGatewayLifecycle("restart") }
-                    .disabled(!appState.gatewayReachable || gatewayControlsLocked)
+                    .disabled(!appState.gatewayReachable || appState.gatewayLifecycleLocked)
                 Button(AppState.gatewayActionTitle("Stop") + "…") { appState.requestGatewayStop() }
-                    .disabled(!appState.gatewayReachable || gatewayControlsLocked)
+                    .disabled(!appState.gatewayReachable || appState.gatewayLifecycleLocked)
                 Divider()
                 Button("Gateway Settings…") {
                     appState.selectedSettingsTab = .connection

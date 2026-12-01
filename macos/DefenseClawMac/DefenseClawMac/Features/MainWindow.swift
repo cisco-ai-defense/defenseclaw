@@ -69,9 +69,9 @@ struct MainWindow: View {
             titleVisibility: .visible
         ) {
             Button(AppState.gatewayActionTitle("Stop"), role: .destructive) {
-                appState.runGatewayLifecycle("stop")
+                appState.confirmGatewayStop()
             }
-            .disabled(!appState.installationMutationsAllowed || appState.gatewayStartupInProgress)
+            .disabled(appState.gatewayLifecycleLocked)
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Live monitoring stops until the gateway is started again, and agent hooks follow their configured failure mode. Audit, Logs, Activity, and alert history remain available.")

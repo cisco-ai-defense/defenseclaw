@@ -226,7 +226,9 @@ struct RuntimeFeaturesView: View {
     @MainActor private func load() async {
         let generation = appState.installationGeneration
         let key = readKey
-        status = [:]; detail = [:]; error = ""; unappliedReads = 0
+        // A superseded read skips its own cleanup, so each new read resets
+        // `loading` before any early return (a runtime that became unavailable).
+        status = [:]; detail = [:]; error = ""; unappliedReads = 0; loading = false
         guard available, area != .controls else { return }
         loading = true
         defer { if readKey == key { loading = false } }

@@ -196,6 +196,10 @@ final class AppState {
     /// entry points (Overview and the Gateway menu) ask first. The main
     /// window presents the dialog.
     var gatewayStopConfirmationPresented = false
+    /// The installation generation the open Stop confirmation was asked for.
+    /// An installation switch closes the dialog, and a confirm that outlives
+    /// the switch is refused.
+    @ObservationIgnored private var gatewayStopRequestGeneration: Int?
     var firstRunSetupInProgress = false
     var firstRunSetupNeedsCompletion = false
     @ObservationIgnored private var alertRefreshInProgress = false
@@ -229,6 +233,13 @@ final class AppState {
 
     var updateOperationInProgress: Bool {
         updateCheckInProgress || installerState.isBusy
+    }
+
+    /// Gateway Start, Stop and Restart need a writable installation and no
+    /// other owner of the gateway: automatic startup, or install.sh, which
+    /// stops, swaps and restarts the gateway itself.
+    var gatewayLifecycleLocked: Bool {
+        !installationMutationsAllowed || gatewayStartupInProgress || installerState.isBusy
     }
 
     // Pulse state
@@ -485,6 +496,9 @@ final class AppState {
         // public actors were intentionally retained during preparation.
         installationGeneration += 1
         let generation = installationGeneration
+        // A Stop confirmation asked for the previous installation must not
+        // stop the gateway of the next one.
+        gatewayStopConfirmationPresented = false
         let pathsChanged = !resolved.hasSamePaths(as: installationContext)
         let previousAudit = audit
         let nextAudit = pathsChanged ? AuditStore(url: resolved.auditDBURL) : previousAudit
@@ -1863,6 +1877,14 @@ final class AppState {
     /// fixed UI call sites.
     func runGatewayLifecycle(_ action: String) {
         guard ["start", "stop", "restart"].contains(action) else { return }
+        guard !installerState.isBusy else {
+            notify(
+                title: "DefenseClaw",
+                body: "DefenseClaw is installing a release, which stops and restarts the gateway itself. Wait for the install to finish, then try again.",
+                id: "gateway-lifecycle-installer-\(Date().timeIntervalSince1970)"
+            )
+            return
+        }
         let effect: String
         switch action {
         case "start": effect = "Gateway started"
@@ -1886,7 +1908,24 @@ final class AppState {
 
     func requestGatewayStop() {
         AppDelegate.openMainWindow()
+        gatewayStopRequestGeneration = installationGeneration
         gatewayStopConfirmationPresented = true
+    }
+
+    /// Runs the Stop the dialog confirmed, only against the installation it
+    /// was asked for.
+    func confirmGatewayStop() {
+        let requested = gatewayStopRequestGeneration
+        gatewayStopRequestGeneration = nil
+        guard requested == installationGeneration, !installationBindInProgress else {
+            notify(
+                title: "DefenseClaw",
+                body: "The selected installation changed, so the gateway was not stopped. Choose Stop Gateway again for this installation.",
+                id: "gateway-stop-stale-\(Date().timeIntervalSince1970)"
+            )
+            return
+        }
+        runGatewayLifecycle("stop")
     }
 
     static func gatewayActionTitle(_ action: String) -> String {

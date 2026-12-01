@@ -140,6 +140,22 @@ struct SetupView: View {
         return groups
     }
 
+    private static let routingDestination = "Model Routing, Budgets & Usage"
+    private static let runtimeControlsDestination = "Guardrail Cascade & Runtime Controls…"
+    private static let substrateDestination = "Agent Substrate"
+    private static let redactionDestination = "Redaction Policy — inspect profiles, buckets, destinations, and routes"
+
+    /// Search filters the Policy and Runtime destinations as it does wizard tiles.
+    private func destinationMatches(_ title: String) -> Bool {
+        let query = wizardSearch.trimmingCharacters(in: .whitespaces).lowercased()
+        return query.isEmpty || title.lowercased().contains(query)
+    }
+
+    private var policyDestinationsVisible: Bool {
+        [Self.routingDestination, Self.runtimeControlsDestination, Self.substrateDestination, Self.redactionDestination]
+            .contains(where: destinationMatches)
+    }
+
     private func wizardTile(_ wizard: WizardDefinition) -> some View {
         Button {
             activeWizard = wizard
@@ -177,7 +193,7 @@ struct SetupView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Cisco.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
                 }
-                if !wizardSearch.isEmpty, wizardGroups.isEmpty {
+                if !wizardSearch.isEmpty, wizardGroups.isEmpty, !policyDestinationsVisible {
                     Text("No setup areas match “\(wizardSearch)”.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -198,20 +214,28 @@ struct SetupView: View {
                         }
                     }
                 }
-                if wizardSearch.isEmpty {
+                if policyDestinationsVisible {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Policy and Runtime").font(.title3.weight(.semibold))
                             .accessibilityAddTraits(.isHeader)
                         HStack {
-                            Button("Model Routing, Budgets & Usage") { appState.selectedPanel = .routing }
-                            Button("Guardrail Cascade & Runtime Controls…") { showRuntimeControls = true }
-                            Button("Agent Substrate") { appState.selectedPanel = .substrate }
+                            if destinationMatches(Self.routingDestination) {
+                                Button(Self.routingDestination) { appState.selectedPanel = .routing }
+                            }
+                            if destinationMatches(Self.runtimeControlsDestination) {
+                                Button(Self.runtimeControlsDestination) { showRuntimeControls = true }
+                            }
+                            if destinationMatches(Self.substrateDestination) {
+                                Button(Self.substrateDestination) { appState.selectedPanel = .substrate }
+                            }
                         }
                         .disabled(!Runtime1010Features.supported(appState.installedRuntimeVersion))
-                        Button { showRedactionPolicy = true } label: {
-                            Label("Redaction Policy — inspect profiles, buckets, destinations, and routes", systemImage: "eye.slash")
+                        if destinationMatches(Self.redactionDestination) {
+                            Button { showRedactionPolicy = true } label: {
+                                Label(Self.redactionDestination, systemImage: "eye.slash")
+                            }
+                            .disabled(appState.runtimeSetupCommands?.contains("redaction") != true)
                         }
-                        .disabled(appState.runtimeSetupCommands?.contains("redaction") != true)
                     }
                 }
 
