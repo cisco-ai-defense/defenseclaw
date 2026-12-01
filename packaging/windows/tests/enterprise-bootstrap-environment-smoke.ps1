@@ -2020,8 +2020,36 @@ if ($Worker) {
     }
 }
 
+# The certification CODEX_HOME fixture goes under the disposable profile the
+# harness passes as TEMP, not beside this script: the product accepts it only
+# on a local fixed NTFS volume, and the checkout drive of a hosted runner (D:)
+# is not one on every runner. A TEMP off such a volume fails here, naming the
+# fixture, rather than as a product refusal.
+$certificationCodexParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+$certificationCodexDrive = [IO.DriveInfo]::new(
+    [IO.Path]::GetPathRoot($certificationCodexParent)
+)
+$certificationCodexFormat = if ($certificationCodexDrive.IsReady) {
+    $certificationCodexDrive.DriveFormat
+} else {
+    'not-ready'
+}
+if ($certificationCodexDrive.DriveType -ne [IO.DriveType]::Fixed -or
+    -not [string]::Equals(
+        $certificationCodexFormat,
+        'NTFS',
+        [StringComparison]::OrdinalIgnoreCase
+    )) {
+    throw (
+        'smoke fixture: the certification CODEX_HOME needs TEMP on a local ' +
+        "fixed NTFS volume; TEMP $certificationCodexParent is on " +
+        "$($certificationCodexDrive.Name) " +
+        "(type=$($certificationCodexDrive.DriveType) " +
+        "format=$certificationCodexFormat)"
+    )
+}
 $certificationCodexHome = [IO.Path]::Combine(
-    $PSScriptRoot,
+    $certificationCodexParent,
     ".codex-defenseclaw-cert-$certificationRunID"
 )
 $managedRootsExistedBeforeStatus = @{
