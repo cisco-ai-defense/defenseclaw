@@ -826,7 +826,7 @@ func planeCSelected(runtime AIRuntimeConfig) bool {
 // second source to merge.
 func validateEnterpriseKernel(e EnterpriseConfig) error {
 	if !kernelEmpty(e.Kernel) && !tetragonEmpty(e.Tetragon) {
-		return fmt.Errorf("config: enterprise.kernel and enterprise.tetragon are both set; enterprise.tetragon is the old name of enterprise.kernel (accepted until 1.2.0): move its keys into enterprise.kernel and remove it")
+		return errKernelBothSet
 	}
 	if !tetragonEmpty(e.Tetragon) {
 		return validateEnterpriseKernelBlock("enterprise.tetragon", e.Tetragon.kernel(), false)
