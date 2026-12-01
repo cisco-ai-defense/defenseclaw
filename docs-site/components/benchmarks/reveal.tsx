@@ -8,7 +8,7 @@ import { useEffect, useRef, type ComponentProps } from 'react';
  * The server renders the final state (data-animate="static"), so the chart
  * reads correctly without JavaScript and in screenshots. After hydration a
  * figure that is still below the fold switches to "pending" (marks hidden)
- * and to "entered" when a fifth of it is visible; the keyframes in
+ * and to "entered" when 15% of it is visible (the shared first-view rule); the keyframes in
  * benchmarks.module.css run on "entered" only. A figure already on screen,
  * and every figure under reduced motion, stays static.
  */
@@ -29,7 +29,7 @@ export function RevealFigure(props: ComponentProps<'figure'>) {
           io.disconnect();
         }
       },
-      { threshold: 0.2 },
+      { threshold: 0.15 },
     );
     io.observe(el);
     return () => io.disconnect();

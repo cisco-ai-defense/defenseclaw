@@ -24,22 +24,38 @@ interface Props {
 export function QuadrantFigure({ id, variant, title, sub, summary, legend, caption, numbers }: Props) {
   const [metric, setMetric] = useState<Metric>('f1');
   const [near, setNear] = useState(false);
+  const [seen, setSeen] = useState(false);
   const wellRef = useRef<HTMLDivElement>(null);
 
+  // Two observers: fetch the plot a screen early, play its entrance only once
+  // 15% of the well is on screen (the shared first-view rule).
   useEffect(() => {
     const el = wellRef.current;
     if (!el) return;
-    const io = new IntersectionObserver(
+    const early = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
           setNear(true);
-          io.disconnect();
+          early.disconnect();
         }
       },
       { rootMargin: '320px 0px' },
     );
-    io.observe(el);
-    return () => io.disconnect();
+    const view = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setSeen(true);
+          view.disconnect();
+        }
+      },
+      { threshold: 0.15 },
+    );
+    early.observe(el);
+    view.observe(el);
+    return () => {
+      early.disconnect();
+      view.disconnect();
+    };
   }, []);
 
   const titleId = `${id}-title`;
@@ -71,7 +87,7 @@ export function QuadrantFigure({ id, variant, title, sub, summary, legend, capti
         ref={wellRef}
         className={variant === 'teaser' ? `${styles.well} ${styles.quadWell} ${styles.quadWellTeaser}` : `${styles.well} ${styles.quadWell}`}
       >
-        {near ? <QuadrantPlot metric={metric} titleId={titleId} summary={summary} /> : null}
+        {near ? <QuadrantPlot metric={metric} titleId={titleId} summary={summary} play={seen} /> : null}
       </div>
       <div className={styles.foot}>
         {variant === 'full' ? (

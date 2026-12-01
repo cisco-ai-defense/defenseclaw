@@ -22,14 +22,19 @@ import styles from './benchmarks.module.css';
 const X_MAX = 80;
 const LABEL_SIZE = 12;
 
-const SHORT_LABEL: Record<string, string> = {
-  llamafirewall: 'LlamaFirewall',
-  qwen3guard: 'Qwen3Guard',
-  'granite-guardian': 'Granite Guardian',
-  'llama-guard-4': 'Llama Guard 4',
-  invariant: 'Invariant',
-  nemo: 'NeMo',
-  'guardrails-ai': 'Guardrails AI',
+// Shorter labels tried in turn when the full one does not fit (narrow screens).
+const SHORT_LABELS: Record<string, string[]> = {
+  a: ['(a) Rules', '(a)'],
+  b: ['(b) Strict', '(b)'],
+  c: ['(c) + decision model', '(c)'],
+  d: ['(d)'],
+  llamafirewall: ['LlamaFirewall'],
+  qwen3guard: ['Qwen3Guard'],
+  'granite-guardian': ['Granite Guardian'],
+  'llama-guard-4': ['Llama Guard 4'],
+  invariant: ['Invariant'],
+  nemo: ['NeMo'],
+  'guardrails-ai': ['Guardrails AI'],
 };
 
 interface Box {
@@ -154,9 +159,7 @@ function placeLabels(
       placed.set(p.key, null);
       continue;
     }
-    const options = (mergedText ? [mergedText, '(a, b) Rules'] : [p.label, SHORT_LABEL[p.key]]).filter(
-      (t): t is string => Boolean(t),
-    );
+    const options = mergedText ? [mergedText, '(a, b) Rules', '(a, b)'] : [p.label, ...(SHORT_LABELS[p.key] ?? [])];
     let result: Placed | null = null;
     for (const text of options) {
       const tw = textWidth(text, p.dc);
@@ -239,9 +242,11 @@ export interface QuadrantPlotProps {
   metric: Metric;
   titleId: string;
   summary: string;
+  /** True once the figure is on screen: the entrance waits for it. */
+  play: boolean;
 }
 
-export default function QuadrantPlot({ metric, titleId, summary }: QuadrantPlotProps) {
+export default function QuadrantPlot({ metric, titleId, summary, play }: QuadrantPlotProps) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const wrapRef = useRef<HTMLDivElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
@@ -269,7 +274,7 @@ export default function QuadrantPlot({ metric, titleId, summary }: QuadrantPlotP
     return () => ro.disconnect();
   }, []);
 
-  const ready = size !== null;
+  const ready = size !== null && play;
   useEffect(() => {
     if (!ready) return;
     let second = 0;

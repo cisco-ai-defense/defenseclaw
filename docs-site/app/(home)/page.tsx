@@ -109,8 +109,8 @@ export default function HomePage() {
           <div className={styles.bandCopy}>
             <h2 id="compare-heading">How the cascade compares</h2>
             <p>
-              F1 against the share of benign calls that raised an alert, on the same thirteen public tool-call sets
-              for every tool. Up and to the left is better.
+              F1 against the share of benign calls that raised an alert, on the same 13 tool-call sets for every
+              tool. Up and to the left is better.
             </p>
             <p>
               The rules alone are the most precise layer. The decision model and the LLM judge add the coverage that

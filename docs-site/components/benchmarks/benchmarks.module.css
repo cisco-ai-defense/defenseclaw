@@ -890,17 +890,17 @@
 
 .figure[data-animate='entered'] :is(.range, .bar, .connector) {
   animation: vizGrow var(--motion-enter) var(--ease-out) both;
-  animation-delay: calc(var(--i, 0) * 40ms);
+  animation-delay: calc(var(--i, 0) * 28ms);
 }
 
 .figure[data-animate='entered'] .dot {
   animation: vizSlide var(--motion-enter) var(--ease-out) both;
-  animation-delay: calc(var(--i, 0) * 40ms);
+  animation-delay: calc(var(--i, 0) * 28ms);
 }
 
 .figure[data-animate='entered'] .ring {
   animation: vizFadeIn var(--motion-base) ease both;
-  animation-delay: calc(var(--i, 0) * 45ms);
+  animation-delay: calc(var(--i, 0) * 28ms);
 }
 
 /* ── Small screens ────────────────────────────────────────────────────── */
@@ -935,8 +935,24 @@
     padding-inline: 0.6rem;
   }
 
+  /* Four-column charts: the name on its own line, the track, then the two
+   * figures side by side. */
   .rows4 {
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .rows4 .rowLabel,
+  .rows4 .colHead > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .rows4 .rowValue {
+    justify-content: flex-start;
+    padding-top: 0;
+  }
+
+  .rows4 .colHead > :first-child {
+    display: none;
   }
 
   .row > .track,
