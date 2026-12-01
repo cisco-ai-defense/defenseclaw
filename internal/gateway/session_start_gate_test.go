@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -317,5 +318,26 @@ func TestSessionStartArrivalWaitDoesNotHoldCallerRunSlot(t *testing.T) {
 	slot.mu.Unlock()
 	if !held || len(run) != 1 {
 		t.Fatalf("after the wait the request holds its slot = %v (tokens %d), want true (1)", held, len(run))
+	}
+}
+
+// Secure Client never fails closed: a Codex SessionStart does not run the
+// registration repair (the Guardian owns its registrations), so a failed
+// repair cannot refuse the start or block the session's calls.
+func TestSecureClientCodexSessionStartNeverRefusesOnRegistration(t *testing.T) {
+	h := newSessionStartGateHarness(t)
+	h.api.scannerCfg.DeploymentMode = string(config.DeploymentModeManagedEnterprise)
+	h.api.scannerCfg.Enterprise.Profile = "secure_client"
+	if code, out := h.post("SessionStart", "secure-client", nil); code == http.StatusServiceUnavailable {
+		t.Fatalf("Secure Client SessionStart was refused: %v", out)
+	}
+	select {
+	case <-h.started:
+		t.Fatal("Secure Client SessionStart ran the registration repair")
+	default:
+	}
+	if action, findings := h.toolCall("secure-client"); slices.Contains(findings, "SESSION-START-BLOCKED") ||
+		slices.Contains(findings, "SESSION-START-PENDING") {
+		t.Fatalf("tool call after a Secure Client start: action=%q findings=%v", action, findings)
 	}
 }

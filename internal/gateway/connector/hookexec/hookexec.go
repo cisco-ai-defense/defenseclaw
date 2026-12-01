@@ -4143,23 +4143,14 @@ func managedRuntimeFailureMode(opts Options, _ string) string {
 }
 
 // managedPeerFailMode is the fail mode of a managed peer-verification
-// failure. A hook whose gateway service is proven not running follows its
-// own fail mode. A refused connection to an existing socket remains an
-// unverified peer failure. That is an authenticated Secure Client
-// hook (opts.SecureClient, set only on a host the strict Secure Client
-// classifier verified, and secureClientHook, #1163) or a standalone hook,
-// whose fail mode is the administrator's (owner decision 2026-10-20). A
-// Secure Client hook whose gateway service's security descriptor denies it
-// a status query follows its fail mode too: that is permission drift, not
-// evidence of another peer, and nothing was sent to the port. So does a
-// Secure Client hook whose listener owner stayed unconfirmed through its
-// retries with no foreign owner identified (errManagedGatewayPeerUnconfirmed:
-// an owner table it could not read, a connection row that had not appeared,
-// a service PID that moved). A standalone hook keeps both closed (only a
-// proven stopped service is its outage, ManagedOutageFailsOpen). Every other
-// peer failure (a positively identified foreign owner of the gateway port, a
-// peer that failed the structural checks) fails closed. A Secure Client hook
-// is open for every peer failure (secureClientFailsOpen).
+// failure. A Secure Client hook is open for every peer failure
+// (secureClientFailsOpen): its hooks never fail closed, and nothing was sent
+// to the port. A standalone hook (managedNativeDecision) whose gateway
+// service is proven not running follows the administrator's fail mode (owner
+// decision 2026-10-20); every other peer failure (another owner of the
+// gateway port, an owner that stayed unconfirmed, an unreadable service, a
+// refused connection to an existing socket, a peer that failed the
+// structural checks) fails closed.
 func managedPeerFailMode(opts Options, failMode string, err error) string {
 	if secureClientFailsOpen(opts) {
 		return "open"
@@ -4167,11 +4158,7 @@ func managedPeerFailMode(opts Options, failMode string, err error) string {
 	if errors.Is(err, errManagedGatewayPortHeld) {
 		return "closed"
 	}
-	secureClient := opts.SecureClient && secureClientHook(opts)
-	if errors.Is(err, errManagedGatewayNotRunning) && (secureClient || managedNativeDecision(opts)) {
-		return failMode
-	}
-	if secureClient && (errors.Is(err, errManagedGatewayServiceUnreadable) || errors.Is(err, errManagedGatewayPeerUnconfirmed)) {
+	if errors.Is(err, errManagedGatewayNotRunning) && managedNativeDecision(opts) {
 		return failMode
 	}
 	return "closed"

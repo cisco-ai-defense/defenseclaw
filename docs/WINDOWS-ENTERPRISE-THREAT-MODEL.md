@@ -512,8 +512,10 @@ to the scan; runtime hook rules still apply to its tool calls.
 2. The request goes to a loopback-only endpoint and names its connector scope.
 3. Before sending a request, the managed hook resolves the exact running
    gateway PID from SCM and verifies that the connected loopback peer PID is
-   that same process. A missing, stopped, changed, or mismatched PID is a
-   fail-closed result. The standalone hook applies the same check, and before
+   that same process. Neither profile sends credentials or a payload to a
+   missing, stopped, changed, or mismatched PID: a managed standalone hook
+   fails closed, and a Secure Client hook lets the call run and records the
+   failure (W-25). The standalone hook applies the same check, and before
    the call it also runs the foreign-hook guard (W-50). The standalone
    OpenCode and Amp plugins call the gateway from the agent's own runtime and
    cannot compare PIDs. Before each request they send only the credential's

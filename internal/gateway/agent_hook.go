@@ -762,8 +762,10 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 		// start never reached this gateway runs the same repair in that start's
 		// place (sessionStartCheck, GAP-1448), from nothing in the call. A
 		// sandboxed Codex has no host registration to repair: its hooks are
-		// baked into the sandbox image.
-		if req.HookEventName == "SessionStart" {
+		// baked into the sandbox image. The Guardian owns Secure Client
+		// registrations, and Secure Client never fails closed, so its start
+		// skips this check as sessionStartCheck does.
+		if req.HookEventName == "SessionStart" && !a.secureClientHookChecksFailOpen(r.Context()) {
 			if refusal := a.codexStartRegistrationRefusal(r.Context(), connectorName); refusal != "" {
 				a.recordConnectorHookRejection(r.Context(), connectorName, req.HookEventName, "registration_recovery", int64(len(b)))
 				startVerdictReason = refusal

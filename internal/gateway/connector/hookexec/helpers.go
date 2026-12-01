@@ -386,7 +386,9 @@ func logHookFailureOf(opts Options, sp spec, reason, category, failMode string, 
 			if blocked && !opts.ManagedEnterprise && !opts.SecureClient && appendMarker() {
 				return
 			}
-			fmt.Fprintln(os.Stderr, "defenseclaw: local failure record could not be opened"+noSpaceDetail(openErr, logDir))
+			if !quietManagedFailureStderr(opts) { // a Secure Client hook writes nothing to stderr
+				fmt.Fprintln(os.Stderr, "defenseclaw: local failure record could not be opened"+noSpaceDetail(openErr, logDir))
+			}
 			noteUnrecordedLocalDeny(opts, eventID, "the account's hook-failure log cannot be opened")
 			return
 		}
@@ -400,7 +402,9 @@ func logHookFailureOf(opts Options, sp spec, reason, category, failMode string, 
 		return
 	}
 	if err != nil || n != len(line) {
-		fmt.Fprintln(os.Stderr, "defenseclaw: local failure record could not be appended"+noSpaceDetail(err, logDir))
+		if !quietManagedFailureStderr(opts) { // a Secure Client hook writes nothing to stderr
+			fmt.Fprintln(os.Stderr, "defenseclaw: local failure record could not be appended"+noSpaceDetail(err, logDir))
+		}
 		noteUnrecordedLocalDeny(opts, eventID, "the account's hook-failure log cannot be written")
 		return
 	}

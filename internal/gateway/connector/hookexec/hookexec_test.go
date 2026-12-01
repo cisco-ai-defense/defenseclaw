@@ -2420,8 +2420,8 @@ func TestManagedEnterpriseMissingOrDisabledHomeFailsClosed(t *testing.T) {
 						// A Secure Client hook never fails closed: the call
 						// runs, and the reason is in the durable record, not
 						// on the agent's stderr.
-						if code != 0 {
-							t.Fatalf("code = %d, want the Secure Client allow; stdout=%q", code, out.String())
+						if code != 0 || out.Len() != 0 {
+							t.Fatalf("code = %d stdout=%q, want the Secure Client silent allow", code, out.String())
 						}
 						requireQuietManagedStderr(t, errb.String())
 						return

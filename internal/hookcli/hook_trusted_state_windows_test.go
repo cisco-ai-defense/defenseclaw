@@ -474,11 +474,13 @@ func TestSecureClientUnenrolledAccountTakesTheOpenDefault(t *testing.T) {
 	}{
 		{"unregistered", unregistered, false, "0", enterprisehooks.WindowsManagedSIDUnregisteredReason, true},
 		{"pending", pending, false, "0", enterprisehooks.WindowsManagedEnrollmentPendingReason, true},
-		{"unregistered strict", unregistered, false, "1", enterprisehooks.WindowsManagedSIDUnregisteredReason, false},
-		{"pending strict", pending, false, "true", enterprisehooks.WindowsManagedEnrollmentPendingReason, false},
+		// Secure Client hooks never fail closed: strict availability and an
+		// invalid runtime state stay open too.
+		{"unregistered strict", unregistered, false, "1", enterprisehooks.WindowsManagedSIDUnregisteredReason, true},
+		{"pending strict", pending, false, "true", enterprisehooks.WindowsManagedEnrollmentPendingReason, true},
 		{"pending standalone", pending, true, "0", enterprisehooks.WindowsManagedEnrollmentPendingReason, false},
-		{"reason text without the sentinel", errors.New(enterprisehooks.WindowsManagedSIDUnregisteredReason + `: C:\Users\x`), false, "0", "enterprise_managed_runtime_state_invalid", false},
-		{"state invalid", errors.New("tampered managed ownership state"), false, "0", "enterprise_managed_runtime_state_invalid", false},
+		{"reason text without the sentinel", errors.New(enterprisehooks.WindowsManagedSIDUnregisteredReason + `: C:\Users\x`), false, "0", "enterprise_managed_runtime_state_invalid", true},
+		{"state invalid", errors.New("tampered managed ownership state"), false, "0", "enterprise_managed_runtime_state_invalid", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			standalone, err := tc.standalone, tc.err
@@ -794,11 +796,10 @@ func TestManagedRuntimeDriftReasonMatchesEnterpriseHooks(t *testing.T) {
 	}
 }
 
-// On a Secure Client host, drifted runtime state follows the configured
-// mode the resolver recovered from authenticated state, closed when none was
-// recovered; a boundary stays closed and strict whatever mode the runtime
-// reports. Off a Secure Client host every resolver failure stays closed and
-// strict.
+// On a Secure Client host every resolver failure, drift and a boundary
+// alike, is delivered open and not strict: Secure Client hooks never fail
+// closed, whatever mode the runtime reports or the environment asks for. Off
+// a Secure Client host every resolver failure stays closed and strict.
 func TestEnterpriseManagedHookRuntimeFailureClassSelectsDelivery(t *testing.T) {
 	_, _ = stageTrustedNativeHookForTest(t, "closed")
 	savedSecureClient := SecureClientHost
@@ -810,28 +811,23 @@ func TestEnterpriseManagedHookRuntimeFailureClassSelectsDelivery(t *testing.T) {
 		failMode   string
 		strictEnv  string
 		wantReason string
-		wantMode   string
-		wantStrict bool
 	}{
 		{
 			name:       "drift open",
 			err:        fmt.Errorf("%w: %w", enterprisehooks.ErrWindowsManagedRuntimeDrift, cause),
 			failMode:   "open",
 			wantReason: enterprisehooks.WindowsManagedRuntimeDriftReason,
-			wantMode:   "open",
 		},
 		{
 			name:       "drift closed",
 			err:        fmt.Errorf("%w: %w", enterprisehooks.ErrWindowsManagedRuntimeDrift, cause),
 			failMode:   "closed",
 			wantReason: enterprisehooks.WindowsManagedRuntimeDriftReason,
-			wantMode:   "closed",
 		},
 		{
 			name:       "drift with no recovered mode",
 			err:        fmt.Errorf("%w: %w", enterprisehooks.ErrWindowsManagedRuntimeDrift, cause),
 			wantReason: enterprisehooks.WindowsManagedRuntimeDriftReason,
-			wantMode:   "closed",
 		},
 		{
 			name:       "drift open under strict availability",
@@ -839,16 +835,12 @@ func TestEnterpriseManagedHookRuntimeFailureClassSelectsDelivery(t *testing.T) {
 			failMode:   "open",
 			strictEnv:  "1",
 			wantReason: enterprisehooks.WindowsManagedRuntimeDriftReason,
-			wantMode:   "open",
-			wantStrict: true,
 		},
 		{
 			name:       "boundary",
 			err:        fmt.Errorf("%w: %w", enterprisehooks.ErrWindowsManagedRuntimeBoundary, cause),
 			failMode:   "open",
 			wantReason: "enterprise_managed_runtime_state_invalid",
-			wantMode:   "closed",
-			wantStrict: true,
 		},
 		{
 			name: "boundary wrapping drift",
@@ -856,8 +848,6 @@ func TestEnterpriseManagedHookRuntimeFailureClassSelectsDelivery(t *testing.T) {
 				fmt.Errorf("%w: %w", enterprisehooks.ErrWindowsManagedRuntimeDrift, cause)),
 			failMode:   "open",
 			wantReason: "enterprise_managed_runtime_state_invalid",
-			wantMode:   "closed",
-			wantStrict: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -876,13 +866,12 @@ func TestEnterpriseManagedHookRuntimeFailureClassSelectsDelivery(t *testing.T) {
 			SecureClientHost = func() bool { return true }
 			opts := BuildHookOptionsForRuntime("claudecode", "PreToolUse", "", "open", true)
 			if opts.ManagedRuntimeFailure != tc.wantReason ||
-				opts.FailMode != tc.wantMode ||
-				opts.StrictAvailability != tc.wantStrict ||
+				opts.FailMode != "open" ||
+				opts.StrictAvailability ||
 				!opts.ManagedEnterprise ||
 				!opts.SecureClient ||
 				opts.AuthenticatedManagedToken != nil {
-				t.Fatalf("Secure Client delivery = %+v, want reason=%q mode=%q strict=%t",
-					opts, tc.wantReason, tc.wantMode, tc.wantStrict)
+				t.Fatalf("Secure Client delivery = %+v, want reason=%q open and not strict", opts, tc.wantReason)
 			}
 			// Off a Secure Client host the hook keeps the fail-closed,
 			// strict contract for every resolver failure, drift included.

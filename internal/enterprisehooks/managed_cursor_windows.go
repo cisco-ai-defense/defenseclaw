@@ -1399,13 +1399,13 @@ func cursorManagedPolicyFailMode(state windowsCursorManagedPolicyState) string {
 
 // cursorMachineHookFlagMode is the delivery mode the machine hooks.json
 // records in Cursor's failClosed flag, which covers a hook process that never
-// answers. Under Secure Client it is the policy's mode (#1163), so the default
-// opens as it does on 26.8.4; every other profile closes it, as
+// answers. Secure Client hooks never fail closed, so under Secure Client it is
+// always open, whatever the policy's mode; every other profile closes it, as
 // effectiveFailClosed does for a per-user registration. The adapter still
 // makes the configured gateway-outage decision whenever it runs.
-func cursorMachineHookFlagMode(failMode string) string {
+func cursorMachineHookFlagMode(string) string {
 	if secureClientHookDelivery() {
-		return failMode
+		return "open"
 	}
 	return "closed"
 }

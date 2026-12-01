@@ -1741,6 +1741,7 @@ def _set_connector_fail_mode(app: AppContext, requested: str, mode: str | None, 
 
     if (
         mode == "closed" and not restart and gc.enabled and _tracks_runtime_fail_mode(app.cfg, key)
+        and not _secure_client_fail_mode(app)
         and (runtime_state.desired != "closed" or not runtime_state.current)
     ):
         ux.err(f"{label} still has a hook that is not verified closed.", indent="  ")
@@ -1785,17 +1786,10 @@ def _set_connector_fail_mode(app: AppContext, requested: str, mode: str | None, 
             indent="  ",
         )
         ux.subhead(_upstream_fail_open_note(key), indent="    ")
-    elif normalize_connector(key) == "hermes" and mode == "closed":
-        ux.warn(f"Invalid or unavailable gateway responses will now BLOCK {label} tool calls.", indent="  ")
-        ux.subhead(_HERMES_UPSTREAM_TIMEOUT_NOTE, indent="    ")
     elif mode == "closed":
-        ux.warn(f"Invalid or unavailable gateway responses will now BLOCK {label}.", indent="  ")
-        ux.subhead(
-            "A 4xx, malformed or incomplete response, timeout, or connection failure "
-            + _CLOSED_FAILURE_SIGNALS.get(normalize_connector(key), "will exit 2 from this connector's hooks.")
-            + " Make sure your gateway is healthy first.",
-            indent="    ",
-        )
+        # Only Secure Client reaches here (outage_only is false): its hooks
+        # never fail closed, so closed is saved provenance only.
+        ux.subhead(f"{label} keeps failing open; closed is saved only as requested policy provenance.", indent="  ")
     else:
         if normalize_connector(key) == "amp":
             ux.subhead(_AMP_OUTAGE_RECORD_NOTE, indent="  ")
@@ -2384,7 +2378,7 @@ def fail_mode_cmd(
         if not fail_mode_targets and _tracks_runtime_fail_mode(app.cfg, single_connector)
         else None
     )
-    if mode == "closed" and not restart and gc.enabled:
+    if mode == "closed" and not restart and gc.enabled and not secure_client:
         unclosed = [
             name for name in fail_mode_targets
             if _tracks_runtime_fail_mode(app.cfg, name)
@@ -2470,11 +2464,6 @@ def fail_mode_cmd(
     # upstream whatever is saved (GAP-0336): closed is provenance for them.
     upstream_open = [name for name in active_names if upstream_fail_open(app.cfg, name)]
     upstream_labels = ", ".join(_connector_label(name) for name in upstream_open)
-    upstream_note = (
-        f" {upstream_labels} {'remains' if len(upstream_open) == 1 else 'remain'} fail-open."
-        if upstream_open
-        else ""
-    )
     outage_only = not secure_client
     if outage_only and all(_is_proxy_connector(name) for name in active_names):
         if single_explicit:
@@ -2501,21 +2490,13 @@ def fail_mode_cmd(
         )
         for name in upstream_open:
             ux.subhead(_upstream_fail_open_note(name), indent="    ")
-    elif mode == "closed" and guardrail_off:
-        ux.subhead(
-            "Once the guardrail is enabled, invalid or unavailable gateway responses will BLOCK "
-            "supported connectors." + upstream_note,
-            indent="  ",
-        )
     elif mode == "closed":
-        ux.warn(
-            "Invalid or unavailable gateway responses will now BLOCK supported connectors.",
-            indent="  ",
-        )
+        # Only Secure Client reaches here (outage_only is false): its hooks
+        # never fail closed, so closed is saved provenance only.
         ux.subhead(
-            "A 4xx, malformed/incomplete response, timeout, or connection failure blocks connectors "
-            "with a native fail-closed surface." + upstream_note,
-            indent="    ",
+            ("Once the guardrail is enabled, hooks" if guardrail_off else "Hooks")
+            + " keep failing open; closed is saved only as requested policy provenance.",
+            indent="  ",
         )
     elif all(_is_proxy_connector(name) for name in active_names):
         # GAP-2448: OpenClaw/ZeptoClaw have no hooks; the plugin blocks while
