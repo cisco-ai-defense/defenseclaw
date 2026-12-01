@@ -207,7 +207,7 @@ func init() {
 func printProvidersFold(out io.Writer, fold *config.ProvidersFold, written []string, dryRun bool) error {
 	switch {
 	case fold.Refused != "":
-		fmt.Fprintf(out, "config.yaml is config_version 9; %s was not folded into it.\n", fold.Overlay)
+		fmt.Fprintf(out, "config.yaml is already migrated; %s was not folded into it.\n", fold.Overlay)
 	case dryRun:
 		fmt.Fprintf(out, "Would fold %s into config.yaml llm_providers.custom: %s.\n", fold.Overlay, strings.Join(fold.Folded, ", "))
 	default:
