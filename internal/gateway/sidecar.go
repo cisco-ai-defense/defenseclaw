@@ -7721,6 +7721,8 @@ func (s *Sidecar) connectorSetupOptsChecked(conn connector.Connector, apiToken, 
 		HookAPITokenScoped:       setupTokens.hookTokenScoped,
 		GatewayToken:             strings.TrimSpace(apiToken),
 		WorkspaceDir:             cfg.ConnectorWorkspaceDir(),
+		// The Hermes named profiles Setup registers besides the default one.
+		HermesProfiles: cfg.HermesProfileNames(),
 		// The hooks' outage mode (config.HookOutageFailMode); Secure Client
 		// renders the resolved mode as is (#1163).
 		HookFailMode:                     cfg.EffectiveHookOutageFailModeForConnectorAtTier(conn.Name(), policyTier),

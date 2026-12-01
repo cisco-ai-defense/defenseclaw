@@ -10777,7 +10777,8 @@ def _check_hermes_hooks(
             r=r, remediation="run 'defenseclaw setup hermes --yes --restart' for the current HERMES_HOME",
         )
         return
-    profiles = sorted(hermes_selected_profiles())
+    profiles = sorted(hermes_selected_profiles(_hermes_profiles_config_file(cfg)))
+    _check_hermes_profiles_applied(cfg, profiles, r)
     unsupported = (
         hermes_profile_unsupported_reason(selected_config, profiles)
         if profiles else hermes_profile_unsupported_reason(selected_config)
@@ -10840,6 +10841,43 @@ def _check_hermes_hooks(
         _emit("warn" if _hermes_host_running() else "pass", label,
               f"registered at {profile_config}; loaded hooks cannot be verified; a new Hermes session or "
               "gateway restart loads the current hooks; live=false", r=r)
+
+
+def _hermes_profiles_config_file(cfg) -> str | None:
+    """The config.yaml of cfg's data directory, where setup saves
+    connectors.hermes.profiles."""
+    data_dir = getattr(cfg, "data_dir", "") or ""
+    if not data_dir:
+        return None
+    from defenseclaw.config import config_path_for_data_dir
+
+    return str(config_path_for_data_dir(data_dir))
+
+
+def _check_hermes_profiles_applied(cfg, profiles: list[str], r: _DoctorResult) -> None:
+    """Warn when the saved Hermes profile selection is not the one the last
+    setup applied (hermes-home-setup.json), for example a profile removed from
+    config.yaml by hand while its folder still exists."""
+    data_dir = getattr(cfg, "data_dir", "") or ""
+    record = os.path.join(data_dir, "hermes-home-setup.json") if data_dir else ""
+    applied: list[str] = []
+    try:
+        with open(record, encoding="utf-8") as handle:
+            document = json.load(handle)
+        if isinstance(document, dict) and isinstance(document.get("profiles"), list):
+            applied = sorted(str(name) for name in document["profiles"])
+    except (OSError, ValueError):
+        applied = []
+    if not profiles and not applied:
+        return
+    if applied != profiles:
+        _emit(
+            "warn", "Hermes profiles",
+            f"selected {', '.join(profiles) or 'none'} but the last setup applied {', '.join(applied) or 'none'}",
+            r=r, remediation="run 'defenseclaw setup hermes --yes' to apply the selection",
+        )
+        return
+    _emit("pass", "Hermes profiles", f"guarded besides the default profile: {', '.join(profiles)} (Preview)", r=r)
 
 
 def _check_devin_hooks(
@@ -12590,7 +12628,10 @@ def _check_hook_health(cfg, connector: str, r: _DoctorResult) -> None:
             )
             return
         # The lock also lists each selected named profile's config (Preview).
-        expected = [current_config, *hermes_profile_config_paths(current_config, hermes_selected_profiles())]
+        expected = [
+            current_config,
+            *hermes_profile_config_paths(current_config, hermes_selected_profiles(_hermes_profiles_config_file(cfg))),
+        ]
         if sorted(locked_paths) != sorted(expected):
             _emit("fail", label,
                   f"Hermes lock does not bind its current effective config {current_config}; live=false", r=r,

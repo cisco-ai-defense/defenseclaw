@@ -51,8 +51,9 @@ const (
 
 // hermesProfileAttribution reads the profile of a Hermes hook payload
 // against the selected profiles. It returns ("", "") when nothing is to be
-// recorded: no profile field and no selection (a default-only install on
-// any Hermes release keeps its 1.0.11 records).
+// recorded: no selection and no profile field or the default profile (a
+// default-only install keeps its 1.0.11 records). With no selection a named
+// profile is still recorded (unselected), with no policy change.
 func hermesProfileAttribution(payload map[string]interface{}, selected []string) (label, status string) {
 	raw, present := payload["profile"]
 	if !present || raw == nil {
@@ -66,6 +67,9 @@ func hermesProfileAttribution(payload map[string]interface{}, selected []string)
 		return "invalid", hermesProfileAmbiguous
 	}
 	switch {
+	case value == "default" && len(selected) == 0:
+		// A default-only install keeps its 1.0.11 records and session keys.
+		return "", ""
 	case value == "default":
 		return value, hermesProfileDefault
 	case value == "custom":

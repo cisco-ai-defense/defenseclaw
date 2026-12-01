@@ -125,6 +125,7 @@ func TestHermesProfileAttribution(t *testing.T) {
 		{"absent with a selection", map[string]interface{}{}, selected, "unknown", hermesProfileUnattributed},
 		{"tool argument named profile", map[string]interface{}{"extra": map[string]interface{}{"profile": "alpha"}}, selected, "unknown", hermesProfileUnattributed},
 		{"absent, default-only", map[string]interface{}{}, nil, "", ""},
+		{"default, default-only", map[string]interface{}{"profile": "default"}, nil, "", ""},
 		{"named, default-only", map[string]interface{}{"profile": "alpha"}, nil, "alpha", hermesProfileUnselected},
 	} {
 		label, status := hermesProfileAttribution(tc.payload, tc.selected)
@@ -279,7 +280,23 @@ func TestHermesProfileContextOnlyForHermes(t *testing.T) {
 	if got := hermesProfileDecisionConfig(ctx, cfg); got == cfg || got.HookModeForConnector("hermes") != "action" {
 		t.Fatal("beta's request did not get beta's mode")
 	}
-	if hermesProfileDecisionConfig(ctx, cfg) != hermesProfileDecisionConfig(ctx, cfg) {
+	first, again := hermesProfileDecisionConfig(ctx, cfg), hermesProfileDecisionConfig(ctx, cfg)
+	if first != again {
 		t.Fatal("the per-request copy is not reused")
+	}
+}
+
+// The sidecar's setup options carry the selection: without it every gateway
+// start refused Hermes once a selected profile existed.
+func TestConnectorSetupOptsCarryHermesProfiles(t *testing.T) {
+	s := multiBootSidecar(t)
+	s.cfg.Connectors.Hermes.Profiles = map[string]config.HermesProfileConfig{"beta": {Mode: "action"}, "alpha": {}}
+	conn := &bootStubConnector{stubConnector: stubConnector{name: "hermes"}}
+	opts := mustConnectorSetupOpts(t, s, conn, "tok", "127.0.0.1:4000", "127.0.0.1:18970")
+	if strings.Join(opts.HermesProfiles, ",") != "alpha,beta" {
+		t.Fatalf("setup HermesProfiles = %v, want [alpha beta]", opts.HermesProfiles)
+	}
+	if opts.GuardrailMode != "action" {
+		t.Fatalf("setup GuardrailMode = %q, want the strictest profile mode", opts.GuardrailMode)
 	}
 }

@@ -272,6 +272,15 @@ func TestHermesProfilesRefusedUnchanged(t *testing.T) {
 		{name: "case-folded profile name", profiles: []string{"alpha"}, selected: []string{"alpha", "beta"}, prepare: func(t *testing.T, f *hermesProfileFixture) {
 			f.write(t, filepath.Join(f.root, "profiles", "Beta", "config.yaml"), "x: 1\n")
 		}, want: "ambiguous"},
+		{name: "profile config is a symbolic link", profiles: []string{"alpha", "beta"}, selected: []string{"alpha", "beta"}, prepare: func(t *testing.T, f *hermesProfileFixture) {
+			if err := os.Remove(f.beta); err != nil {
+				t.Fatal(err)
+			}
+			delete(f.files, f.beta)
+			if err := os.Symlink(f.defaults, f.beta); err != nil {
+				t.Fatal(err)
+			}
+		}, want: "is not a regular file"},
 		{name: "deselect an existing profile", profiles: []string{"alpha", "beta"}, selected: []string{"alpha"}, want: `"beta" is not selected`},
 	}
 	for _, tc := range cases {

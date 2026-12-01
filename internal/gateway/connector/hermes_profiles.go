@@ -92,13 +92,6 @@ func (h hermesHome) allowlistLogical() string {
 	return hermesProfileReceiptPrefix + h.profile + "-" + hermesAllowlistLogicalName
 }
 
-func (h hermesHome) label() string {
-	if h.profile == "" {
-		return "default"
-	}
-	return h.profile
-}
-
 const hermesProfileReceiptPrefix = "profile-"
 
 // hermesProfilesDir is <root>/profiles for the root config.yaml.
@@ -308,6 +301,18 @@ func validateHermesProfiles(opts SetupOpts, rootConfig string, selected []string
 		return fmt.Errorf("inspect Hermes profiles directory: %w", err)
 	}
 	for _, id := range selected {
+		if _, ok := found[id]; ok {
+			// A profile's own files are written in place: a link to another
+			// home's file would bind two homes' receipts to one file.
+			for _, file := range []string{"config.yaml", HermesAllowlistFileName} {
+				path := filepath.Join(profilesDir, id, file)
+				if info, err := os.Lstat(path); err == nil && (info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular()) {
+					return fmt.Errorf("Hermes named profile %q: %s is not a regular file; DefenseClaw writes only a profile's own files; no changes made", id, path) //nolint:staticcheck // Preserve the product or platform name in this operator diagnostic.
+				} else if err != nil && !os.IsNotExist(err) {
+					return fmt.Errorf("inspect Hermes named profile %q: %w", id, err) //nolint:staticcheck // Preserve the product or platform name in this operator diagnostic.
+				}
+			}
+		}
 		if _, ok := found[id]; !ok {
 			return fmt.Errorf("Hermes named profile %q is selected but %s is not a profile directory; create it with 'hermes profile create %s', or remove it from connectors.hermes.profiles, and retry; no changes made", id, filepath.Join(profilesDir, id), id) //nolint:staticcheck // Preserve the product or platform name in this operator diagnostic.
 		}
@@ -561,4 +566,11 @@ func (c *hookOnlyConnector) orphanedHermesProfileHomes(opts SetupOpts, rootConfi
 		}
 	}
 	return found
+}
+
+// hermesNamedProfileConfig reports whether path is the config.yaml of a
+// named profile (<root>/profiles/<id>/config.yaml). The default home is
+// never inside profiles/ (validateHermesProfiles refuses that).
+func hermesNamedProfileConfig(path string) bool {
+	return strings.EqualFold(filepath.Base(filepath.Dir(filepath.Dir(filepath.Clean(path)))), "profiles")
 }

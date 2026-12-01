@@ -12878,8 +12878,15 @@ def _hermes_profile_options(connector: str):
     return decorate
 
 
+def _hermes_profile_config_file(app: AppContext) -> str:
+    """The config.yaml setup writes connectors.hermes.profiles to."""
+    from defenseclaw.config import config_path_for_data_dir
+
+    return str(config_path_for_data_dir(getattr(app.cfg, "data_dir", None)))
+
+
 def _resolve_hermes_profile_selection(
-    profiles: tuple[str, ...], no_profiles: bool
+    profiles: tuple[str, ...], no_profiles: bool, config_file: str | None = None
 ) -> dict[str, str]:
     """The Hermes profile selection a setup run applies: --profile, none
     with --no-profiles, else the saved connectors.hermes.profiles."""
@@ -12888,7 +12895,7 @@ def _resolve_hermes_profile_selection(
     if no_profiles:
         return {}
     if not profiles:
-        return connector_paths.hermes_selected_profiles()
+        return connector_paths.hermes_selected_profiles(config_file)
     selection: dict[str, str] = {}
     for item in profiles:
         name, _, mode = str(item).strip().partition("=")
@@ -12913,9 +12920,8 @@ def _resolve_hermes_profile_selection(
 def _save_hermes_profile_selection(app: AppContext, selection: dict[str, str]) -> None:
     """Write connectors.hermes.profiles when the selection changed."""
     from defenseclaw import config_writer
-    from defenseclaw.config import config_path_for_data_dir
 
-    target = str(config_path_for_data_dir(getattr(app.cfg, "data_dir", None)))
+    target = _hermes_profile_config_file(app)
     if connector_paths.hermes_selected_profiles(target) == selection:
         return
     if selection:
@@ -12976,7 +12982,13 @@ def _setup_observability_alias(
     if connector == "opencode":
         _refuse_opencode_v1_before_questions(app)
     if connector == "hermes":
-        selection = _resolve_hermes_profile_selection(hermes_profiles, no_hermes_profiles)
+        selection = _resolve_hermes_profile_selection(
+            hermes_profiles, no_hermes_profiles, _hermes_profile_config_file(app)
+        )
+        if selection and str(getattr(app.cfg, "deployment_mode", "") or "").strip() == "managed_enterprise":
+            raise click.ClickException(
+                "Hermes named profiles are not supported on managed installs yet; no changes made"
+            )
         if selection:
             unsupported = connector_paths.hermes_profile_unsupported_reason(selected=list(selection))
         else:

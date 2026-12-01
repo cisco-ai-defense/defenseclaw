@@ -1166,8 +1166,10 @@ func (c *hookOnlyConnector) Setup(ctx context.Context, opts SetupOpts) error {
 			// first write, so a failed run leaves Verify checking more homes,
 			// never fewer; a run that succeeds narrows it to the selection.
 			prior := readHermesSetUpRecord(opts.DataDir).Profiles
-			if err := recordHermesProfiles(opts.DataDir, unionHermesProfiles(prior, opts.HermesProfiles)); err != nil {
-				return fmt.Errorf("record the Hermes profiles; no changes made: %w", err)
+			if intent := unionHermesProfiles(prior, opts.HermesProfiles); len(intent) > 0 {
+				if err := recordHermesProfiles(opts.DataDir, intent); err != nil {
+					return fmt.Errorf("record the Hermes profiles; no changes made: %w", err)
+				}
 			}
 			if err := c.setup(ctx, opts, configPath); err != nil {
 				return err
@@ -1177,7 +1179,9 @@ func (c *hookOnlyConnector) Setup(ctx context.Context, opts SetupOpts) error {
 			// still lists a profile Setup no longer registers fails Verify
 			// for it.
 			_ = recordHermesHomeSetUp(opts.DataDir, filepath.Dir(configPath), time.Now())
-			_ = recordHermesProfiles(opts.DataDir, opts.HermesProfiles)
+			if len(opts.HermesProfiles) > 0 || len(prior) > 0 {
+				_ = recordHermesProfiles(opts.DataDir, opts.HermesProfiles)
+			}
 			return nil
 		})
 	}
@@ -4266,6 +4270,11 @@ func setupHermesFilesFor(opts SetupOpts, home hermesHome, hookScript string) (_ 
 		return nil, err
 	}
 
+	// The profile directory is checked again right before each write, so a
+	// profile deleted meanwhile is not recreated (the writes create parents).
+	if !hermesProfileDirPresent(home) {
+		return nil, fmt.Errorf("Hermes profile directory %s is gone; DefenseClaw does not create profiles", home.dir()) //nolint:staticcheck // Preserve the product or platform name in this operator diagnostic.
+	}
 	if err = patchHermesHooks(configPath, hookScript, opts.HookExecutable, opts); err != nil {
 		return nil, err
 	}
@@ -4282,6 +4291,9 @@ func setupHermesFilesFor(opts SetupOpts, home hermesHome, hookScript string) (_ 
 	}
 
 	command := hermesConfiguredHookCommand(hookScript, opts.HookExecutable)
+	if !hermesProfileDirPresent(home) {
+		return nil, fmt.Errorf("Hermes profile directory %s is gone; DefenseClaw does not create profiles", home.dir()) //nolint:staticcheck // Preserve the product or platform name in this operator diagnostic.
+	}
 	if err = patchHermesAllowlist(allowlistPath, command, hermesHookExecutablePath(hookScript, hermesHookExecutable(runtime.GOOS, opts))); err != nil {
 		return nil, err
 	}
@@ -5023,6 +5035,10 @@ func patchHermesHooks(path, hookScript, hookExecutable string, setup ...SetupOpt
 	hookCommand := hermesConfiguredHookCommand(hookScript, hookExecutable)
 	recognizedCommands := hermesRecognizedHookCommands(hookCommand)
 	recordDir := hermesRecordDir(hookScript)
+	if hermesNamedProfileConfig(path) {
+		// The record of written entries is the default profile's.
+		recordDir = ""
+	}
 	var prior hermesHomeSetUp
 	if recordDir != "" {
 		prior = readHermesSetUpRecord(recordDir)
@@ -5444,7 +5460,7 @@ func removeStaleHermesHookEntries(
 func removeHermesHooks(path, hookScript string, backup *managedFileBackup) (err error) {
 	// The record of the entries Setup wrote goes with them, once the file is done.
 	prior := hermesHomeSetUp{}
-	if recordDir := hermesRecordDir(hookScript); recordDir != "" {
+	if recordDir := hermesRecordDir(hookScript); recordDir != "" && !hermesNamedProfileConfig(path) {
 		prior = readHermesSetUpRecord(recordDir)
 		defer func() {
 			if err == nil && prior.Hooks != nil {

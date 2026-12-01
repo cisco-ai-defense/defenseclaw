@@ -262,7 +262,7 @@ func (s *Sidecar) applySandboxHarnessEvidence(connectorName, agentVersion, agent
 	if strings.TrimSpace(agentExecutable) != "" || !connector.CachedAgentNotFound(cfg.DataDir, connectorName) {
 		return agentVersion, resolution
 	}
-	if !strings.EqualFold(strings.TrimSpace(cfg.EffectiveGuardrailModeForConnector(connectorName)), "action") {
+	if !strings.EqualFold(strings.TrimSpace(cfg.SetupGuardrailModeForConnector(connectorName)), "action") {
 		return agentVersion, resolution
 	}
 	evidence, ok, err := sandboxHarnessHookContract(cfg, connectorName)
