@@ -135,7 +135,10 @@ func TestDoctorStartsAndRegistersAFirstGateway(t *testing.T) {
 		f.busy["127.0.0.1:17670"] = true
 		f.doctor.PortHolder = func(string, int) (daemon.PortHolder, error) { return daemon.PortHolder{UID: 4242}, nil }
 		r := f.run()
-		svc := expectCheck(t, r, "gateway-service", openshell.StatusFail, "127.0.0.1:17670, the gateway's port, is held by a process of another account (uid 4242")
+		svc := expectCheck(t, r, "gateway-service", openshell.StatusFail, "127.0.0.1:17670, the gateway's port, is held by a process of another account")
+		if strings.Contains(svc.Detail, "4242") {
+			t.Fatalf("the other account's uid is shown to a user: %q", svc.Detail)
+		}
 		// The hand-over disables the other account's unit: a plain stop
 		// starts it again at that account's next login (GAP-0205).
 		if svc.Fix == nil || svc.Fix.Apply != nil || !strings.Contains(svc.Fix.Summary, "one OpenShell gateway runs on a machine") ||

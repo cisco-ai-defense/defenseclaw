@@ -106,7 +106,7 @@ func launcherActive() bool {
 func prepareLauncherRoot(root *cobra.Command) {
 	var others []*cobra.Command
 	for _, command := range root.Commands() {
-		if command.Name() != "sandbox" && command.Name() != "substrate" {
+		if command.Name() != "sandbox" && command.Name() != "substrate" && command.Name() != "version" {
 			others = append(others, command)
 		}
 	}

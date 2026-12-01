@@ -516,7 +516,7 @@ func (a *App) adminConstraints() []string {
 	return out
 }
 
-// PolicyEdit adds hosts to openshell.egress.allow or openshell.egress.block.
+// PolicyEdit adds hosts to sandbox.egress.allow or sandbox.egress.block.
 func (a *App) PolicyEdit(ctx context.Context, list string, hosts []string) error {
 	if a.ManagedHost() || onManagedHost() || a.managedSeen != nil {
 		return managedConfigRefusal()
@@ -598,8 +598,8 @@ func (a *App) ManagedPolicyDecision(ctx context.Context, list string, hosts []st
 	return nil
 }
 
-// PolicyRemove removes hosts from openshell.egress.allow or
-// openshell.egress.block (`sandbox policy allow|block --remove`), entries
+// PolicyRemove removes hosts from sandbox.egress.allow or
+// sandbox.egress.block (`sandbox policy allow|block --remove`), entries
 // matched as written, letter case aside: before it, only `config unset`
 // emptied a whole list, and a block entry stays a block no unblock lifts
 // (GAP-0151).
@@ -635,10 +635,16 @@ func (a *App) PolicyRemove(ctx context.Context, list string, hosts []string) err
 	if len(removed) == 0 {
 		return fmt.Errorf("%s is not in %s; `%s policy explain` shows where a block comes from", strings.Join(hosts, ", "), key, CommandName)
 	}
-	if next == nil {
-		next = []string{}
+	var err error
+	if len(next) == 0 {
+		// The last entry: drop the key (and an egress section nothing else
+		// is in) so config.yaml reads as it did before the first entry was
+		// added, not with an empty list left behind (GAP-2399).
+		err = a.unsetEgressList(list)
+	} else {
+		err = a.patchConfig(map[string]any{key: next})
 	}
-	if err := a.patchConfig(map[string]any{key: next}); err != nil {
+	if err != nil {
 		return err
 	}
 	a.ok("removed " + strings.Join(removed, ", ") + " from " + key)
@@ -649,12 +655,43 @@ func (a *App) PolicyRemove(ctx context.Context, list string, hosts []string) err
 	return nil
 }
 
+// unsetEgressList removes sandbox.egress.<list> from config.yaml, and the
+// egress section with it when that list was all it held. The v10 path is
+// written as the v9 openshell.egress path on a v9 file (configwrite).
+func (a *App) unsetEgressList(list string) error {
+	a.defaults()
+	raw, err := os.ReadFile(a.ConfigPath)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("read %s: %w", a.ConfigPath, err)
+	}
+	type egressSection struct {
+		Egress map[string]any `yaml:"egress"`
+	}
+	var doc struct {
+		ConfigVersion int           `yaml:"config_version"`
+		OpenShell     egressSection `yaml:"openshell"`
+		Sandbox       egressSection `yaml:"sandbox"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return fmt.Errorf("parse %s: %w", a.ConfigPath, err)
+	}
+	egress := doc.Sandbox.Egress
+	if doc.ConfigVersion < config.ConfigVersionV10 {
+		egress = doc.OpenShell.Egress
+	}
+	path := config.SandboxKey + ".egress." + list
+	if _, only := egress[list]; only && len(egress) == 1 {
+		path = config.SandboxKey + ".egress"
+	}
+	return a.patchChangesIf([]configwrite.Change{{Path: path, Unset: true}}, configwrite.SHA256Hex(raw))
+}
+
 // egressEditAttempts bounds how often addEgressHosts redoes an edit that
 // another writer overtook.
 const egressEditAttempts = 5
 
 // addEgressHosts appends the hosts it does not already have to
-// openshell.egress.<list> and returns the ones it added. The list is read
+// sandbox.egress.<list> and returns the ones it added. The list is read
 // from the config.yaml the write replaces, not from a.Cfg, which was loaded
 // when the command started, and the write is checked against those bytes:
 // the daemon saves its "always" decisions to the same lists while this runs,
@@ -764,10 +801,6 @@ func (a *App) patchConfig(updates map[string]any) error {
 // through the daemon, not here. A Secure Client document is not refused by
 // the writer, so it is refused before it.
 func (a *App) patchConfigIf(updates map[string]any, expectSHA256 string) error {
-	a.defaults()
-	if a.Cfg != nil && managed.IsManagedEnterprise(a.Cfg.DeploymentMode) && !a.Cfg.StandaloneEnterprise() {
-		return managedConfigRefusal()
-	}
 	keys := make([]string, 0, len(updates))
 	for key := range updates {
 		keys = append(keys, key)
@@ -776,6 +809,15 @@ func (a *App) patchConfigIf(updates map[string]any, expectSHA256 string) error {
 	changes := make([]configwrite.Change, 0, len(keys))
 	for _, key := range keys {
 		changes = append(changes, configwrite.Change{Path: key, Value: updates[key]})
+	}
+	return a.patchChangesIf(changes, expectSHA256)
+}
+
+// patchChangesIf writes changes (sets or unsets) as patchConfigIf does.
+func (a *App) patchChangesIf(changes []configwrite.Change, expectSHA256 string) error {
+	a.defaults()
+	if a.Cfg != nil && managed.IsManagedEnterprise(a.Cfg.DeploymentMode) && !a.Cfg.StandaloneEnterprise() {
+		return managedConfigRefusal()
 	}
 	_, err := configwrite.Apply(context.Background(), a.ConfigPath, changes, configwrite.Options{
 		Actor:        configwrite.CurrentActor(configwrite.ActorPrefixCLI),

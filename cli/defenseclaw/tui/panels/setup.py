@@ -7479,6 +7479,7 @@ def observability_wizard_fields(
                 WizardFormField("Index", "string", "--index", value="defenseclaw", default="defenseclaw"),
                 WizardFormField("Source", "string", "--source", value="defenseclaw", default="defenseclaw"),
                 WizardFormField("Sourcetype", "string", "--sourcetype", value="_json", default="_json"),
+                WizardFormField("Allow Private Networks", "bool", "--allow-private-networks", value="no", default="no"),
                 WizardFormField("HEC Token", "password", "--token"),
             ),
         )
@@ -7561,6 +7562,14 @@ def observability_wizard_fields(
                 ),
                 WizardFormField(
                     "Signals", "string", "--signals", value="traces,metrics,logs", default="traces,metrics,logs"
+                ),
+                WizardFormField(
+                    "Allow Private Networks",
+                    "bool",
+                    "--allow-private-networks",
+                    value="no",
+                    default="no",
+                    hint="Turn on to send to a collector on this computer or a private network.",
                 ),
             ),
         )

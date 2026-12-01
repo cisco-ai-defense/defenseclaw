@@ -1487,7 +1487,8 @@ func (m *Manager) view(b *box) sandboxapi.Sandbox {
 		Silent: !b.silentSince.IsZero(), SilentSince: b.silentSince,
 		IngressRefused: b.hooks.ingressRefused, LastIngressRefusedAt: b.hooks.lastIngressRefused,
 		Unreachable: !b.reach.since.IsZero(), UnreachableSince: b.reach.since, UnreachableReason: b.reach.reason,
-		NoHookYet: !b.reach.since.IsZero() && b.reach.noHookYet,
+		NoHookYet:   !b.reach.since.IsZero() && b.reach.noHookYet,
+		NoModelCall: b.reach.firstWork.IsZero(),
 	}
 	if b.placeholderInSessionLocked() {
 		v.Hooks.PlaceholderRefusedAt = b.hooks.placeholderAt

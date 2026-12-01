@@ -50,6 +50,26 @@ import (
 // ErrSandboxNotFound ends a watch whose sandbox no longer exists.
 var ErrSandboxNotFound = errors.New("stream: sandbox not found")
 
+// ErrConnectionClosed ends a watch whose gateway connection was closed under
+// it (the manager replaced the connection). It is not a failure: the caller
+// follows the next connection (GAP-2400).
+var ErrConnectionClosed = errors.New("stream: the gateway connection was closed")
+
+// connectionClosedError is ErrConnectionClosed with the sandbox and the
+// transport's own error, which Unwrap still returns.
+type connectionClosedError struct {
+	sandbox string
+	err     error
+}
+
+func (e *connectionClosedError) Error() string {
+	return fmt.Sprintf("stream: watch %s: the gateway connection was closed: %v", e.sandbox, e.err)
+}
+
+func (e *connectionClosedError) Unwrap() error { return e.err }
+
+func (e *connectionClosedError) Is(target error) bool { return target == ErrConnectionClosed }
+
 // Kind classifies an Event.
 type Kind string
 
@@ -311,7 +331,7 @@ func (w *Watcher) Run(ctx context.Context, handle func(Event)) error {
 			// watch (grpc: the client connection is closing): every
 			// resubscription on it fails the same way. The caller follows
 			// a new connection.
-			return fmt.Errorf("stream: watch %s: the gateway connection was closed: %w", w.cfg.Sandbox, err)
+			return &connectionClosedError{sandbox: w.cfg.Sandbox, err: err}
 		}
 
 		wait := w.jitter(delay)

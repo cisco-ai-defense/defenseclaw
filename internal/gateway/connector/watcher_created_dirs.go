@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -332,6 +333,75 @@ func writeWatcherCreatedDirs(path string, dirs []string) error {
 		return err
 	}
 	return safefile.Write(path, append(data, '\n'))
+}
+
+// RemoveWatcherCreatedDirsFor removes, once a connector is removed, the
+// folders the install watcher created for it that are still empty: each
+// recorded folder below the home that is one of dirs (the connector's skill
+// and plugin folders) or holds one, deepest first. A folder that is, or
+// holds, one of keep (the folders a remaining connector still watches), one
+// with anything in it and one reached through a link stay (GAP-2354).
+func RemoveWatcherCreatedDirsFor(dataDir string, dirs, keep []string) {
+	home := strings.TrimSpace(userHomeDir())
+	dataDir = strings.TrimSpace(dataDir)
+	if home == "" || dataDir == "" || !filepath.IsAbs(home) || len(dirs) == 0 {
+		return
+	}
+	home, dataDir = filepath.Clean(home), filepath.Clean(dataDir)
+	recordPath := filepath.Join(dataDir, watcherCreatedDirsFile)
+	record := readWatcherCreatedDirs(recordPath)
+	// Windows paths differ in case only: compare them folded, so a folder a
+	// remaining connector watches is never taken for another one.
+	fold := func(path string) string {
+		if runtime.GOOS == "windows" {
+			return strings.ToLower(path)
+		}
+		return path
+	}
+	holds := func(dir string, paths []string) bool {
+		dir = fold(dir)
+		for _, path := range paths {
+			path = fold(filepath.Clean(path))
+			if filepath.IsAbs(path) && (path == dir || belowDir(dir, path)) {
+				return true
+			}
+		}
+		return false
+	}
+	var candidates []string
+	for _, dir := range record.Dirs {
+		dir = filepath.Clean(dir)
+		if !belowDir(home, dir) || dir == dataDir || belowDir(dataDir, dir) {
+			continue
+		}
+		if holds(dir, dirs) && !holds(dir, keep) {
+			candidates = append(candidates, dir)
+		}
+	}
+	sort.Slice(candidates, func(i, j int) bool { return len(candidates[i]) > len(candidates[j]) })
+	removed := map[string]bool{}
+	for _, dir := range candidates {
+		if !realDirectoryChain(home, dir) {
+			continue
+		}
+		if err := os.Remove(dir); err == nil { // only empty folders go
+			removed[dir] = true
+		}
+	}
+	if len(removed) == 0 {
+		return
+	}
+	var kept []string
+	for _, dir := range record.Dirs {
+		if !removed[filepath.Clean(dir)] {
+			kept = append(kept, dir)
+		}
+	}
+	if len(kept) == 0 {
+		_ = os.Remove(recordPath)
+		return
+	}
+	_ = writeWatcherCreatedDirs(recordPath, kept)
 }
 
 // RemoveCreatedDirsOf removes, once conn's registration is gone, the folders

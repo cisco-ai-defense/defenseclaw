@@ -34,6 +34,10 @@ type Result struct {
 	// policy (disabled, ownership: off, or moved off the route).
 	Retired []State `json:"retired,omitempty"`
 	Changed bool    `json:"changed"`
+	// PublicPolicyProblem (verify) is why the hook's trust check refuses the
+	// public machine policy summary, which denies every managed hook call
+	// (a mode or owner another account could use), or "" (GAP-2387).
+	PublicPolicyProblem string `json:"public_policy_problem,omitempty"`
 }
 
 var errRecordedPolicyBytesChanged = errors.New("writable policy bytes differ from the recorded publication")
@@ -282,6 +286,7 @@ func VerifyAll(opts Options, connectors []string) (Result, error) {
 		}
 	}
 	result.MachinePolicyConnectors = reconciledConnectors(inPlace)
+	result.PublicPolicyProblem = publicPolicyTrustProblem(opts)
 	return result, errors.Join(errs...)
 }
 

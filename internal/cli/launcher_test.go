@@ -158,7 +158,7 @@ func launcherTestRoot(ran *[]string) *cobra.Command {
 func TestLauncherRefusesEveryCommandThatIsNotSandbox(t *testing.T) {
 	for _, args := range [][]string{
 		{"policy", "explain"}, {"setup", "gateway"}, {"enterprise", "linux", "status"}, {"start"},
-		{"sandboxes"}, {"--bogus"}, {"-v"}, {"--version-json"}, {"unknown-command"},
+		{"sandboxes"}, {"--bogus"}, {"--version-json"}, {"unknown-command"},
 	} {
 		var ran []string
 		root := launcherTestRoot(&ran)

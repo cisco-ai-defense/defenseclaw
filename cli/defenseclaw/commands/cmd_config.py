@@ -133,14 +133,20 @@ def config_validate(quiet: bool) -> None:
     """Verify the config file parses and references valid enums."""
     result = validate_config()
     if quiet:
-        raise SystemExit(0 if result.ok and not result.not_checked else 1)
+        # A file that is not there is nothing valid, as for status and doctor
+        # (GAP-2341).
+        raise SystemExit(0 if result.ok and result.exists and not result.not_checked else 1)
 
     click.echo()
     click.echo(f"  {ux.bold('Config:')} {result.path}")
     if result.exists:
         ux.ok("file exists", indent="  ")
     else:
+        # Nothing to check, so nothing is called valid: exit 1 like status
+        # and doctor (GAP-2341).
         ux.warn(f"file does not exist yet — {config_module.first_run_hint()}")
+        click.echo()
+        raise SystemExit(1)
 
     if result.not_checked:
         # Nothing was judged, so nothing is called valid (GAP-1395).
@@ -1729,6 +1735,18 @@ def config_set(app: AppContext, key: str, value: str, as_json: bool, expect_sha2
         # One clean absolute spelling, stored once: the move, the records, the approvals and the
         # seals all name this folder, so a later move and uninstall find them (GAP-0939).
         parsed = config_module.clean_data_dir(parsed, os.fspath(config_module.default_data_path()))
+    from defenseclaw.config_writer import machine_managed_standalone
+
+    if (
+        not machine_managed_standalone()
+        and not os.path.lexists(config_module.config_path())
+        and not os.path.lexists(config_module.default_data_path())
+    ):
+        # status and doctor say DefenseClaw is not initialized; a set must not
+        # create a data folder and a config the account never initialized
+        # (GAP-2380). A data folder that exists (an edge node, say) is not that.
+        # A managed device keeps its refused write (exit 3).
+        raise click.ClickException(f"{config_module.not_initialized_error()} config.yaml was not changed.")
     check_candidate = _connector_roster_check([parts])
     _write_config_change(app, [Change(key, parsed)], expect_sha256, "set", check_candidate=check_candidate)
 

@@ -124,7 +124,12 @@ func (m *Manager) watchLoop(ctx context.Context, b *box, name string) {
 			go m.reconcileOne(context.WithoutCancel(ctx), name)
 			return
 		}
-		if err != nil {
+		if errors.Is(err, stream.ErrConnectionClosed) {
+			// The connection was replaced under the watch (a delete that
+			// reconnects does it); the next pass follows the new one. It
+			// is not a failure, so it carries no error code (GAP-2400).
+			m.logf("sandbox %s: watch: the OpenShell connection was replaced; following the new one", name)
+		} else if err != nil {
 			m.logf("%s: watch %s: %v", gatewaylog.ErrCodeOpenShellWatchFailed, name, err)
 		}
 		t := time.NewTimer(watchRetry)
