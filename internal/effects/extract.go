@@ -145,6 +145,18 @@ func unionPOSIXReading(res *Result, guessed Dialect, runsNothing bool, call Call
 	w.applyWorkdir(call.Workdir)
 	w.walkScript(parsePOSIX(call.Command, o), 0)
 	posixRuns := guessed == DialectPowerShell && runsNothing && len(alt.Unknowns) == 0 && onlyParseErrors(res.Unknowns)
+	// An effect of the POSIX reading that has no room under the cap every
+	// reader of the Result assumes is dropped, and the call says so with the
+	// cap unknown the walker sets itself (rel-1-0-10:GAP-2452): appended past
+	// the cap it was dropped by the projection with no unknown, so a
+	// protected write past it allowed. A POSIX reading the walker itself cut
+	// at the cap carries that unknown over too.
+	capped := false
+	for _, u := range alt.Unknowns {
+		if u.Code == ReasonLimit {
+			capped = true
+		}
+	}
 	have := make(map[unionKey]bool, len(res.Effects))
 	for _, e := range res.Effects {
 		if e.TargetState == TargetStateKnown && e.RoleState == RoleStateKnown {
@@ -190,6 +202,10 @@ func unionPOSIXReading(res *Result, guessed Dialect, runsNothing bool, call Call
 			}
 		}
 		if len(p.at) == 0 {
+			if len(res.Effects) >= o.maxEffects() {
+				capped = true
+				continue
+			}
 			res.Effects = append(res.Effects, e)
 			p.at = []int{len(res.Effects) - 1}
 		}
@@ -233,6 +249,9 @@ func unionPOSIXReading(res *Result, guessed Dialect, runsNothing bool, call Call
 	}
 	if posixRuns {
 		res.Unknowns = nil
+	}
+	if capped {
+		res.addUnknown(ReasonLimit)
 	}
 }
 
