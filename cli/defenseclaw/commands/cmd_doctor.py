@@ -1180,6 +1180,29 @@ def sandbox_doctor_report(binary: str) -> tuple[dict | None, str]:
     return report, ""
 
 
+def sandbox_backends_report(binary: str) -> dict | None:
+    """Run ``sandbox backends --json`` (probes only, no daemon) and return its report, or None."""
+    try:
+        completed = subprocess.run(
+            [binary, "sandbox", "backends", "--json"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=SANDBOX_DOCTOR_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError, UnicodeError):
+        return None
+    stdout = completed.stdout if isinstance(completed.stdout, str) else ""
+    if completed.returncode != 0 or len(stdout) > _SANDBOX_DOCTOR_MAX_OUTPUT_CHARS:
+        return None
+    try:
+        report = json.loads(stdout)
+    except json.JSONDecodeError:
+        return None
+    return report if isinstance(report, dict) else None
+
+
 # The Gateway row's words for an OpenShell release DefenseClaw starts no
 # sandbox on (openshell.ErrSandboxRelease: older than 0.1.5, or a prerelease).
 _SANDBOX_RELEASE_REFUSED = "runs no DefenseClaw sandbox"

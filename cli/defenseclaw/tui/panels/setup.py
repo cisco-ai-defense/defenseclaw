@@ -5347,6 +5347,43 @@ class SandboxMachineCheck:
     # starts MicroVMs (openshell.MicroVMStartsOnMac, GAP-1775). Only the
     # wizard's text follows it: the default stays the docker driver.
     microvm_starts: bool = False
+    # One line per backend of ``sandbox backends --json`` (sandbox_backend_lines);
+    # empty when it did not answer.
+    backends: tuple[str, ...] = ()
+
+
+def sandbox_backend_lines(report: Any) -> tuple[str, ...]:
+    """One line per backend of a ``sandbox backends --json`` report, for the Sandbox wizard."""
+    if not isinstance(report, Mapping):
+        return ()
+    rows = report.get("backends")
+    if not isinstance(rows, list):
+        return ()
+    lines: list[str] = []
+    for row in rows:
+        if not isinstance(row, Mapping) or not str(row.get("name") or "").strip():
+            continue
+        label = str(row.get("display_name") or row.get("name")).strip()
+        if row.get("preview"):
+            label += " (preview)"
+        if row.get("platform") == "refused":
+            lines.append(f"{label}: not on this machine ({str(row.get('platform_reason') or 'refused').strip()})")
+            continue
+        version = str(row.get("version") or "").strip()
+        supported = str(row.get("supported") or "").strip()
+        if not row.get("installed"):
+            state = "not installed"
+        elif version and not row.get("version_supported"):
+            state = f"{version}, not supported (DefenseClaw drives {supported})"
+        else:
+            state = f"installed {version}".strip()
+        enabled = row.get("enabled")
+        if enabled is None:
+            on = "your organization decides"
+        else:
+            on = "sandboxes on" if enabled else "sandboxes off"
+        lines.append(f"{label}: {state} · {on}")
+    return tuple(lines)
 
 
 _DOCTOR_GLYPHS = {"pass": "✓", "warn": "⚠", "fail": "✗"}
@@ -5676,6 +5713,19 @@ def sandbox_wizard_fields(
             "section",
             hint=_sandbox_credential_summary(llm=str(get_config_value(cfg, "sandbox.llm", "") or "")),
             visible_when=is_setup,
+        ),
+        *(
+            (
+                WizardFormField(
+                    "Backends",
+                    "section",
+                    value="; ".join(machine.backends),
+                    hint="What defenseclaw sandbox backends lists (read-only).",
+                    visible_when=is_setup,
+                ),
+            )
+            if machine is not None and machine.backends
+            else ()
         ),
         WizardFormField(
             "This machine",

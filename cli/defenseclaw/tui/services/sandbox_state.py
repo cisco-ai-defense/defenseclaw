@@ -30,6 +30,8 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any
 
+from defenseclaw import sandbox_backends
+
 # How long the panel waits before asking again after the daemon did not give it the policy.
 MANAGED_EXPLAIN_RETRY_SECONDS = 30
 # How long a live policy change stays on the panel as a chip.
@@ -389,6 +391,21 @@ def sandbox_keys_hint(
     return f"KEYS  t view | c connect | s stop | d delete | U undo | {workspace} | {last}"
 
 
+def backend_label(name: str) -> str:
+    """A sandbox backend as the panel names it: its display name, or a name this build does not know as is."""
+    name = name.strip() or sandbox_backends.DEFAULT
+    info = sandbox_backends.lookup(name)
+    return info.label if info is not None else name
+
+
+def launch_backends(status: SandboxStatus) -> tuple[str, ...]:
+    """The backends the launch screen offers, the configured one first; none with one set up (no picker)."""
+    if len(status.backends) < 2:
+        return ()
+    first = status.backend if status.backend in status.backends else status.backends[0]
+    return (first, *(name for name in status.backends if name != first))
+
+
 def _text(value: Any) -> str:
     return "" if value is None else str(value)
 
@@ -542,6 +559,9 @@ class SandboxRow:
     name: str
     harness: str = ""
     harness_name: str = ""
+    # The sandbox backend it runs on; empty from a daemon of a release
+    # before backends, which ran OpenShell only.
+    backend: str = ""
     phase: str = ""
     pack: str = ""
     profile: str = ""
@@ -768,6 +788,7 @@ def decode_sandbox(raw: Any) -> SandboxRow | None:
         name=name,
         harness=_text(item.get("harness")),
         harness_name=_text(item.get("harness_name")),
+        backend=_safe(item.get("backend")).strip(),
         phase=_text(item.get("phase")).lower(),
         pack=_text(item.get("pack")),
         profile=_text(item.get("profile")),
@@ -1213,6 +1234,10 @@ class SandboxStatus:
     # gateway.driver: the compute driver the gateway runs ("docker", "vm");
     # empty from a daemon older than the field, or before a gateway answered.
     driver: str = ""
+    # The configured sandbox backend and the backends set up for the
+    # account; empty from a daemon of a release before backends.
+    backend: str = ""
+    backends: tuple[str, ...] = ()
     # The caller's own policy on a managed computer (``managed`` of the
     # status), None everywhere else.
     managed: ManagedPolicy | None = None
@@ -1247,6 +1272,8 @@ def decode_status(raw: Any) -> SandboxStatus:
         gateway_elsewhere=_text(item.get("gateway_elsewhere")),
         gateway=gateway_text.strip(),
         driver=driver,
+        backend=_safe(item.get("backend")).strip(),
+        backends=tuple(name for name in (_safe(b).strip() for b in _list(item.get("backends"))) if name),
         ingress_addr=_text(item.get("ingress_addr")),
         egress_addr=_text(item.get("egress_addr")),
         pack=_text(item.get("pack")),
@@ -2361,7 +2388,7 @@ class SandboxesPanelModel:
             if compact:
                 return ("Sandbox", "Destination", "Binary", "Risk", "Reason")
             return ("Sandbox", "Kind", "Destination", "Binary", "Risk", "Reason")
-        if self.substrate_rows:
+        if self.runtime_column:
             if compact:
                 return ("Name", "Runtime", "Phase", "Harness", "Blocked", "Alerts")
             return (
@@ -2439,17 +2466,22 @@ class SandboxesPanelModel:
                 )
                 for row in self.rows
             )
-        if self.substrate_rows:
+        if self.runtime_column:
             rows = self._with_runtime(rows, compact)
         return _fit_last_cell(self.data_table_columns(compact), rows, width)
 
+    @property
+    def runtime_column(self) -> bool:
+        """Whether the table has a Runtime column: with Agent Substrate agents, or more than one backend set up."""
+        return bool(self.substrate_rows) or len(self.status.backends) > 1
+
     def _with_runtime(self, rows: tuple[tuple[str, ...], ...], compact: bool) -> tuple[tuple[str, ...], ...]:
-        """OpenShell rows with their Runtime cell, then one row per Agent Substrate agent."""
+        """Sandbox rows with their Runtime cell (the backend), then one row per Agent Substrate agent."""
         out: list[tuple[str, ...]] = []
-        for row in rows:
+        for row, sandbox in zip(rows, self.rows, strict=True):
             # Compact rows leave out Sites and Tool calls (the Enter
             # detail shows them) to make room for Runtime at 80 columns.
-            cells = (row[0], RUNTIME_OPENSHELL, *row[1:])
+            cells = (row[0], sandbox.backend or RUNTIME_OPENSHELL, *row[1:])
             if compact:
                 cells = (*cells[:4], cells[5], cells[7])
             out.append(cells)
@@ -2607,6 +2639,7 @@ class SandboxesPanelModel:
         pairs = [
             ("Name", row.name),
             ("Harness", row.harness_label),
+            ("Backend", backend_label(row.backend)),
             ("Phase", row.phase or "-"),
             ("Up", row.uptime_text),
             ("Policy", row.policy_label),

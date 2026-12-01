@@ -66,6 +66,7 @@ from defenseclaw.tui.services.sandbox_state import (
     detached_run_text,
     fit,
     harness_command,
+    launch_backends,
     review_pairs,
     undo_done_text,
     undo_is_empty,
@@ -356,15 +357,17 @@ async def load_substrate_list() -> SubstrateList:
 
 def probe_sandbox_machine() -> Any:
     """Blocking ``defenseclaw-gateway sandbox doctor --json`` for the Sandbox wizard (run in a thread)."""
-    from defenseclaw.commands.cmd_doctor import sandbox_doctor_report
+    from defenseclaw.commands.cmd_doctor import sandbox_backends_report, sandbox_doctor_report
     from defenseclaw.gateway import resolve_gateway_binary
-    from defenseclaw.tui.panels.setup import sandbox_machine_check
+    from defenseclaw.tui.panels.setup import sandbox_backend_lines, sandbox_machine_check
 
     binary = resolve_gateway_binary()
     if not binary:
         return sandbox_machine_check(None, "defenseclaw-gateway is not installed (run 'defenseclaw upgrade')")
     report, problem = sandbox_doctor_report(binary)
-    return sandbox_machine_check(report, problem)
+    check = sandbox_machine_check(report, problem)
+    lines = sandbox_backend_lines(sandbox_backends_report(binary))
+    return replace(check, backends=lines) if lines else check
 
 
 class SandboxPanelMixin:
@@ -1334,7 +1337,12 @@ class SandboxPanelMixin:
             self.notify_toast("warn", f"No harness may run: {ADMIN_MESSAGE}.")  # type: ignore[attr-defined]
             return
         launch = await self.push_screen_wait(  # type: ignore[attr-defined]
-            SandboxLaunchScreen(choices, folder=self._sandbox_default_folder(), copy_only=model.status.copy_only_note)
+            SandboxLaunchScreen(
+                choices,
+                folder=self._sandbox_default_folder(),
+                copy_only=model.status.copy_only_note,
+                backends=launch_backends(model.status),
+            )
         )
         if launch is None:
             self._set_status("New run cancelled.")  # type: ignore[attr-defined]
