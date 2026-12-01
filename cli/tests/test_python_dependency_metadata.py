@@ -85,7 +85,9 @@ class _Dist:
         (
             ">=1.93.2,!=1.94.0,!=1.94.1,!=1.94.2,!=1.95.0,!=1.96.0,!=1.96.1",
             "1.95.0",
-            ["cisco-ai-mcp-scanner 4.8.8: litellm 1.95.0 violates !=1.94.0,!=1.94.1,!=1.94.2,!=1.95.0,!=1.96.0,!=1.96.1,>=1.93.2"],
+            [
+                "cisco-ai-mcp-scanner 4.8.8: litellm 1.95.0 violates !=1.94.0,!=1.94.1,!=1.94.2,!=1.95.0,!=1.96.0,!=1.96.1,>=1.93.2"
+            ],
         ),
         # ... and so is an exact pin the environment does not hold.
         ("==1.93.2", "1.103.10", ["cisco-ai-mcp-scanner 4.8.8: litellm 1.103.10 violates ==1.93.2"]),
@@ -117,7 +119,6 @@ def test_other_unmet_requirements_fail(monkeypatch: pytest.MonkeyPatch) -> None:
     ]
 
 
-
 def test_a_distribution_seen_twice_is_checked_once(monkeypatch: pytest.MonkeyPatch) -> None:
     # A RHEL venv lists every distribution under lib64 and lib.
     module = _checker()
@@ -125,13 +126,40 @@ def test_a_distribution_seen_twice_is_checked_once(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(module.metadata, "distributions", lambda path=None: [scanner, scanner])
     assert module.problems() == ["cisco-ai-mcp-scanner 4.8.8: missing puremagic"]
 
+
+def test_two_installed_versions_are_reported_and_both_checked(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = _checker()
+    dists = [
+        _Dist("cisco-ai-mcp-scanner", "4.8.8", ["litellm>=1.93.2"]),
+        _Dist("cisco-ai-mcp-scanner", "4.8.7", ["litellm==1.93.2"]),
+        _Dist("litellm", "1.103.10", []),
+    ]
+    monkeypatch.setattr(module.metadata, "distributions", lambda path=None: list(dists))
+    assert module.problems() == [
+        "cisco-ai-mcp-scanner: installed twice, 4.8.8 and 4.8.7",
+        "cisco-ai-mcp-scanner 4.8.7: litellm 1.103.10 violates ==1.93.2",
+    ]
+
+
 @pytest.mark.skipif(shutil.which("uv") is None, reason="uv exports the release requirements")
 def test_release_requirements_pin_the_secure_litellm_and_the_attested_scanner() -> None:
     # The same export `make dist-requirements` ships next to the wheel.
     completed = subprocess.run(
-        [shutil.which("uv"), "export", "--frozen", "--no-dev", "--no-emit-project", "--no-header",
-         "--format", "requirements-txt"],
-        cwd=REPO_ROOT, capture_output=True, text=True, check=True, timeout=120,
+        [
+            shutil.which("uv"),
+            "export",
+            "--frozen",
+            "--no-dev",
+            "--no-emit-project",
+            "--no-header",
+            "--format",
+            "requirements-txt",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
     )
     lines = completed.stdout.splitlines()
     pins = [line.split(" ", 1)[0] for line in lines if line and not line.startswith((" ", "#"))]

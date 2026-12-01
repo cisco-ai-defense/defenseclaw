@@ -30,6 +30,7 @@ from packaging.requirements import InvalidRequirement, Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 
+
 def _environment(extra: str = "") -> dict[str, str]:
     return {"extra": extra}
 
@@ -43,14 +44,20 @@ def problems(paths: list[str] | None = None) -> list[str]:
             installed.setdefault(canonicalize_name(name), dist.version)
     found: list[str] = []
     python_version = platform.python_version()
-    checked: set[str] = set()
+    checked: dict[str, str] = {}
     for dist in dists:
         name = dist.metadata.get("Name")
-        # A venv whose lib64 links to lib (RHEL) lists every distribution
-        # twice; check the one that imports, once.
-        if not name or canonicalize_name(name) in checked:
+        if not name:
             continue
-        checked.add(canonicalize_name(name))
+        key = canonicalize_name(name)
+        if key in checked:
+            # A venv whose lib64 links to lib (RHEL) lists every distribution
+            # twice: the same version is the same files. Two versions are two
+            # installed copies, and both are checked.
+            if checked[key] == dist.version:
+                continue
+            found.append(f"{name}: installed twice, {checked[key]} and {dist.version}")
+        checked.setdefault(key, dist.version)
         requires_python = dist.metadata.get("Requires-Python")
         if requires_python and not SpecifierSet(requires_python).contains(python_version, prereleases=True):
             found.append(f"{name} {dist.version}: Python {python_version} violates Requires-Python {requires_python}")
