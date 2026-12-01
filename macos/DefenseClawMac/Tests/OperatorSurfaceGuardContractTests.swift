@@ -35,13 +35,36 @@ enum OperatorSurfaceGuardContractTests {
         let setup = try source(root, "DefenseClawMac/Features/SetupView.swift")
         let runtime = try source(root, "DefenseClawMac/Features/RuntimeFeaturesView.swift")
 
-        // Gateway lifecycle never overlaps install.sh, which owns the gateway.
+        // Gateway lifecycle never overlaps install.sh, which owns the gateway:
+        // one admission check in runCommand, atomic with a claim the installer reads.
         let lifecycle = try body(of: "func runGatewayLifecycle(_ action: String) {", in: state)
-        let installerGuard = lifecycle.range(of: "guard !installerState.isBusy else {")?.lowerBound
-        let schedule = lifecycle.range(of: "await runCommand(")?.lowerBound
-        expect(installerGuard != nil && schedule != nil && installerGuard! < schedule!,
-               "runGatewayLifecycle must refuse while the installer is busy, before scheduling the command")
-        expect(lifecycle.contains("notify("), "an installer refusal must tell the user why")
+        expect(!lifecycle.contains("installerState"),
+               "the installer check belongs at command admission (runCommand), not before the Task")
+        let run = try between("func runCommand(", "func configureDetectedConnector", in: state)
+        let installerCheck = run.range(of: "if gatewayLifecycle, installerState.isBusy {")
+        let claim = run.range(of: "if gatewayLifecycle { gatewayLifecycleCommandsInFlight += 1 }")
+        let release = run.range(of: "defer { if gatewayLifecycle { gatewayLifecycleCommandsInFlight -= 1 } }")
+        let dispatch = run.range(of: "await activity.run(")
+        expect(installerCheck != nil && claim != nil && release != nil && dispatch != nil,
+               "runCommand must check the installer, claim the lifecycle command and release the claim")
+        if let installerCheck, let claim, let release, let dispatch {
+            expect(installerCheck.upperBound < claim.lowerBound && claim.upperBound < release.lowerBound
+                   && release.upperBound < dispatch.lowerBound,
+                   "installer check, claim, release and dispatch must come in that order")
+            expect(!run[installerCheck.upperBound..<claim.lowerBound].contains("await"),
+                   "no suspension may separate the installer check from the lifecycle claim")
+            expect(run[installerCheck.upperBound..<claim.lowerBound].contains("notify("),
+                   "an installer refusal must tell the user why")
+        }
+        let installer = try body(of: "func runReleaseInstaller(version: String) async {", in: state)
+        let claimCheck = installer.range(of: "gatewayLifecycleCommandsInFlight == 0")?.lowerBound
+        let ownership = installer.range(of: "installerState = .downloading(version: version)")?.lowerBound
+        expect(claimCheck != nil && ownership != nil && claimCheck! < ownership!,
+               "runReleaseInstaller must refuse while a gateway lifecycle command is admitted, before taking ownership")
+        if let claimCheck, let ownership {
+            expect(!installer[claimCheck..<ownership].contains("await"),
+                   "no suspension may separate the installer's claim check from taking ownership")
+        }
         expect(state.contains("!installationMutationsAllowed || gatewayStartupInProgress || installerState.isBusy"),
                "gatewayLifecycleLocked must include the installer")
         expect(!app.contains("gatewayControlsLocked"), "the Gateway menu must use the shared lifecycle lock")
@@ -104,11 +127,32 @@ enum OperatorSurfaceGuardContractTests {
         expect(reset != nil && early != nil && reset! < early!,
                "load() must clear loading before its unavailable-runtime return")
 
+        // "Applying" shows only while polling runs; a failed poll is not "Applying".
+        expect(runtime.contains("Text(routingApplyState(applying: applying, health: health))"),
+               "the routing apply line must come from routingApplyState")
+        let apply = try body(of: "private func routingApplyState(applying: Bool, health: [String: Any]) -> String {", in: runtime)
+        let sixReads = apply.range(of: "if unappliedReads >= 6 {")?.lowerBound
+        let polling = apply.range(of: "if loading { return \"Applying:")?.lowerBound
+        let unknown = apply.range(of: "Not confirmed:")?.lowerBound
+        expect(sixReads != nil && polling != nil && unknown != nil && sixReads! < polling! && polling! < unknown!,
+               "six reads say Not applied, an active poll says Applying, and a stopped poll says Not confirmed")
+        expect(apply.contains("guard applying else { return \"Gateway: "),
+               "an applied change keeps the gateway state line")
+
         print("OperatorSurfaceGuardContractTests passed")
     }
 
     private static func source(_ root: URL, _ path: String) throws -> String {
         try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    /// The text from `start` up to `end` (a function with a multi-line signature).
+    private static func between(_ start: String, _ end: String, in source: String) throws -> String {
+        guard let from = source.range(of: start),
+              let to = source.range(of: end, range: from.upperBound..<source.endIndex) else {
+            throw TestError("missing \(start) .. \(end)")
+        }
+        return String(source[from.upperBound..<to.lowerBound])
     }
 
     /// The brace-balanced body after `signature`.

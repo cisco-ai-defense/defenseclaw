@@ -127,7 +127,7 @@ struct RuntimeFeaturesView: View {
                 let applying = enabled && health["state"] as? String == "disabled"
                 Text("Routing \(enabled ? "on" : "off") · classifier \(RuntimeFeatureJSON.render(status["classifier"]))")
                     .font(.headline)
-                Text(applying ? (unappliedReads < 6 ? "Applying: waiting for the gateway to load this change." : "Not applied: the gateway still has routing disabled. Review Activity and restart the gateway if needed.") : "Gateway: \(RuntimeFeatureJSON.render(health["state"]))")
+                Text(routingApplyState(applying: applying, health: health))
                     .foregroundStyle(applying ? Cisco.orange : .secondary)
                 ForEach((status["warnings"] as? [String] ?? []).indices, id: \.self) { index in
                     Text((status["warnings"] as? [String] ?? [])[index]).foregroundStyle(Cisco.orange)
@@ -221,6 +221,17 @@ struct RuntimeFeaturesView: View {
             Text("Cascade settings include alignment and per-profile or per-connector overrides. OpenClaw settings include native hooks, the prompt gate, installation policy, and externally managed plugin layouts. Gemini Decisions protocol is also available in Setup → Config Editor → Decision Model.")
                 .font(.caption).foregroundStyle(.secondary)
         }
+    }
+
+    /// "Applying" only while load() is still polling; a poll that stopped
+    /// early (a failed read) leaves the outcome unknown.
+    private func routingApplyState(applying: Bool, health: [String: Any]) -> String {
+        guard applying else { return "Gateway: \(RuntimeFeatureJSON.render(health["state"]))" }
+        if unappliedReads >= 6 {
+            return "Not applied: the gateway still has routing disabled. Review Activity and restart the gateway if needed."
+        }
+        if loading { return "Applying: waiting for the gateway to load this change." }
+        return "Not confirmed: reading the gateway state failed before it loaded this change. Review Activity, then Refresh."
     }
 
     @MainActor private func load() async {
