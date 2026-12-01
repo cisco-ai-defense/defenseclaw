@@ -670,7 +670,9 @@ def test_scanner_recovery_docs_match_dependency_and_registry_contracts() -> None
     assert 'requires-python = ">=3.11,<3.14"' in pyproject
     mcp_words = " ".join(mcp_docs.split())
     assert "DefenseClaw itself needs Python 3.11 to 3.13" in mcp_words
-    assert "every supported runtime includes MCP scanning" in mcp_words
+    # MCP Scanner 4.8.x needs Python 3.11.4 or newer; the installers ship 3.12 or 3.13.
+    assert "a runtime on Python 3.11.0 to 3.11.3 has no MCP scanning" in mcp_words
+    assert "The installers ship Python 3.12 or 3.13, which include it" in mcp_words
     assert "including a POSIX release install" not in mcp_words
     assert "every supported runtime includes it" in " ".join(registry_docs.split())
     assert "affected skill scans fail" in registry_docs
