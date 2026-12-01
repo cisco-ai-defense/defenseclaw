@@ -22,6 +22,14 @@ import (
 	"unicode/utf8"
 )
 
+// RawCommandDialect is the grammar the analysis reads a raw command of tool
+// in (chooseRawCommandDialect), for a caller that reads the call before it is
+// analyzed.
+func RawCommandDialect(tool string, hint Dialect, source string) Dialect {
+	dialect, _ := chooseRawCommandDialect(tool, hint, source)
+	return dialect
+}
+
 // chooseRawCommandDialect infers a grammar only for exact, known generic
 // execution tools. Explicit hints and Windows-owned tools always win. A
 // POSIX-named tool also yields to a narrow native-Windows-plus-PowerShell

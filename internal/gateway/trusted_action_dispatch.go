@@ -751,8 +751,14 @@ func dispatchTrustedActionOnceIn(
 				// of the call fill (made below, after this copy), not the disk
 				// again for every set (effectShadowFacts, rel-1-0-10:GAP-2302).
 				effectRequest.targetMemo = request.targetMemo
-				findings = joinEffectFindings(withFloorRaiseOnlyMark(effectRequest, findings, 0),
-					effectLiveFindings(effectRequest, mode, effectsRulesTierFor(), generation))
+				effects := effectLiveFindings(effectRequest, mode, effectsRulesTierFor(), generation)
+				// A PowerShell path computed from known parts is read written
+				// out by the lane too (powerShellPathValueEffectRequest).
+				if twin, ok := powerShellPathValueEffectRequest(effectRequest); ok {
+					effects = withPowerShellPathValueEffects(effects,
+						effectLiveFindings(twin, mode, effectsRulesTierFor(), generation))
+				}
+				findings = joinEffectFindings(withFloorRaiseOnlyMark(effectRequest, findings, 0), effects)
 			}()
 		case effectRulesShadow:
 			// Shadow: compute and record beside today's rules, off the hook's
