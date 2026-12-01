@@ -1,0 +1,66 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package sandboxapi
+
+// BackendsReport is `defenseclaw sandbox backends --json`: every sandbox
+// backend this build has, probed on this computer without the daemon, the
+// network or a container. testdata/backends.schema.json pins the shape;
+// the TUI's Backends view reads it.
+type BackendsReport struct {
+	// Managed says an organization manages sandboxes on this computer: it
+	// decides the backend and whether sandboxes are on.
+	Managed  bool         `json:"managed"`
+	Backends []BackendRow `json:"backends"`
+}
+
+// BackendRow is one backend of a BackendsReport.
+type BackendRow struct {
+	Name        string `json:"name"`
+	DisplayName string `json:"display_name"`
+	Preview     bool   `json:"preview"`
+	// Installed says the backend's program is on PATH (or where
+	// sandbox.openshell.binary says).
+	Installed bool `json:"installed"`
+	// Version is the installed release ("" when it is not installed or did
+	// not say).
+	Version string `json:"version,omitempty"`
+	// Supported is the release range DefenseClaw drives (">=0.1.6 <0.2.0").
+	Supported string `json:"supported"`
+	// VersionSupported says Version is in Supported.
+	VersionSupported bool `json:"version_supported"`
+	// Platform is "supported", or "refused" with PlatformReason saying why
+	// (Windows, WSL2, an Intel Mac).
+	Platform       string `json:"platform"`
+	PlatformReason string `json:"platform_reason,omitempty"`
+	// Driver is the compute driver the backend runs sandboxes with on this
+	// operating system ("" where the platform is refused).
+	Driver string `json:"driver,omitempty"`
+	// Configured says sandbox.backend names it (or it is the default).
+	Configured bool `json:"configured"`
+	// Enabled says sandboxes are on and run with this backend; null on a
+	// managed computer, where the organization decides (sandbox doctor
+	// says what it decided).
+	Enabled *bool `json:"enabled"`
+	// Capabilities is the closed capability map of the backend table.
+	Capabilities map[string]bool `json:"capabilities"`
+}
+
+// The platform verdicts of a BackendRow.
+const (
+	BackendPlatformSupported = "supported"
+	BackendPlatformRefused   = "refused"
+)

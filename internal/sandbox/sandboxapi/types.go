@@ -59,6 +59,9 @@ type ReadyRequest struct {
 	// Pack is the run's --pack, which the ready's policy view judges the
 	// agent under, as the create does (GAP-1551); empty is the default pack.
 	Pack string `json:"pack,omitempty"`
+	// Backend is the command's --backend ("" when not given), which the
+	// daemon checks against the backends it set up (BackendRefusal).
+	Backend string `json:"backend,omitempty"`
 }
 
 // PolicyDecisionRequest records one managed user's lasting host decision
@@ -397,6 +400,9 @@ type CreateRequest struct {
 	Name string `json:"name,omitempty"`
 	// Harness is the connector to run (claudecode, codex).
 	Harness string `json:"harness"`
+	// Backend is the command's --backend ("" when not given), which the
+	// daemon checks against the backends it set up (BackendRefusal).
+	Backend string `json:"backend,omitempty"`
 	// Project is the absolute host path of the launch folder. In mount mode
 	// the daemon validates and mounts it; in copy mode it only labels the
 	// sandbox (the CLI stages and uploads the copy after create).
@@ -1263,6 +1269,9 @@ type UnblockResponse struct {
 // ExplainRequest is the query of GET /policy/explain: either Sandbox (the
 // posture a sandbox runs with, against the current config) or run flags.
 type ExplainRequest struct {
+	// Backend is the command's --backend ("" when not given), which the
+	// daemon checks against the backends it set up (BackendRefusal).
+	Backend string   `json:"backend,omitempty"`
 	Sandbox string   `json:"sandbox,omitempty"`
 	Harness string   `json:"harness,omitempty"`
 	Pack    string   `json:"pack,omitempty"`

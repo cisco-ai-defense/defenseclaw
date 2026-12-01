@@ -709,6 +709,7 @@ func (r ExplainRequest) Query() url.Values {
 			q.Set(k, v)
 		}
 	}
+	set("backend", r.Backend)
 	set("sandbox", r.Sandbox)
 	set("harness", r.Harness)
 	set("pack", r.Pack)
@@ -755,7 +756,7 @@ func (r ExplainRequest) Query() url.Values {
 func ParseExplainQuery(q url.Values) ExplainRequest {
 	b := func(k string) bool { v, _ := strconv.ParseBool(q.Get(k)); return v }
 	req := ExplainRequest{
-		Sandbox: q.Get("sandbox"), Harness: q.Get("harness"), Pack: q.Get("pack"),
+		Backend: q.Get("backend"), Sandbox: q.Get("sandbox"), Harness: q.Get("harness"), Pack: q.Get("pack"),
 		Profile: q.Get("profile"), Project: q.Get("project"),
 		Copy: b("copy"), Safe: b("safe"), Yolo: b("yolo"), Unmask: q["unmask"], Sources: b("sources"),
 	}

@@ -1183,7 +1183,7 @@ def sandbox_doctor_report(binary: str) -> tuple[dict | None, str]:
 # The Gateway row's words for an OpenShell release DefenseClaw starts no
 # sandbox on (openshell.ErrSandboxRelease: older than 0.1.5, or a prerelease).
 _SANDBOX_RELEASE_REFUSED = "runs no DefenseClaw sandbox"
-_OPENSHELL_UPGRADE_COMMAND = "defenseclaw sandbox setup --install-openshell"
+_OPENSHELL_UPGRADE_COMMAND = "defenseclaw sandbox setup --install"
 
 
 def openshell_floor_upgrade_notice(cfg) -> str:

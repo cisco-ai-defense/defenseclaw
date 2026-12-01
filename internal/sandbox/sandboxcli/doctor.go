@@ -1176,7 +1176,7 @@ func (a *App) wrapperBypassHint(ctx context.Context, commands []string, managed 
 	if err != nil {
 		return ""
 	}
-	ex, err := api.Explain(ctx, sandboxapi.ExplainRequest{})
+	ex, err := api.Explain(ctx, sandboxapi.ExplainRequest{Backend: a.Backend})
 	if err != nil || ex.Managed == nil {
 		return ""
 	}

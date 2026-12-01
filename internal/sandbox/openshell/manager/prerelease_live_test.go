@@ -60,7 +60,7 @@ func TestAPrereleaseOfSandboxMinRunsNoSandbox(t *testing.T) {
 		_, err := e.tryCreate(sandboxapi.CreateRequest{Name: "fresh", Project: e.otherProject("other")})
 		apiErr := wantCode(t, err, sandboxapi.CodeUnavailable)
 		if !strings.Contains(apiErr.Message, "OpenShell "+release+" runs no DefenseClaw sandbox: OpenShell "+openshell.SupportedMin+" or later is required") ||
-			apiErr.Detail != "upgrade OpenShell "+release+" to "+openshell.InstallerVersion+" in place with `defenseclaw sandbox setup --install-openshell`" {
+			apiErr.Detail != "upgrade OpenShell "+release+" to "+openshell.InstallerVersion+" in place with `defenseclaw sandbox setup --install`" {
 			t.Fatalf("create on %s = %+v", release, apiErr)
 		}
 		if e.boxOf("fresh") != nil {
@@ -100,7 +100,7 @@ func TestAPrereleaseOfSandboxMinRunsNoSandbox(t *testing.T) {
 // (NVIDIA/OpenShell#4231). The feed's line, and the refusals of a stop or
 // a start, all say so; any other error state keeps upgrade, stop, start.
 func TestOldGatewayTimeoutWayOnStartsWithoutAStop(t *testing.T) {
-	upgrade := "upgrade OpenShell 0.1.3 to " + openshell.InstallerVersion + " in place with `defenseclaw sandbox setup --install-openshell`"
+	upgrade := "upgrade OpenShell 0.1.3 to " + openshell.InstallerVersion + " in place with `defenseclaw sandbox setup --install`"
 	deleteFirst := "this OpenShell can neither stop nor start a sandbox in its error state, and DefenseClaw stops no OpenShell gateway, so upgrades none, " +
 		"while OpenShell has not reported a MicroVM on it stopped: save or sync any accessible work outside the guest first; `defenseclaw sandbox delete box` deletes it and its work, after which " + upgrade
 	timedOut := func(got string) bool {

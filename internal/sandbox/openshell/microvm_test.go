@@ -312,7 +312,7 @@ func TestDoctorMicroVMChecks(t *testing.T) {
 			_ = os.Remove(f.vmDriverPath())
 			f.fake.FailNext(openshelltest.MethodHealth, errors.New("connection refused"))
 		}, want: checkWant{"vm-driver", fail, "openshell-driver-vm is not installed (the nvidia/openshell/openshell formula installs it)"},
-			fix: &fixWant{command: "defenseclaw sandbox setup --install-openshell", manual: true}},
+			fix: &fixWant{command: "defenseclaw sandbox setup --install", manual: true}},
 		{name: "driver in driver_dir", setup: func(f *doctorFixture) {
 			dir := filepath.Join(f.home, "libexec")
 			touchExecutable(f.t, filepath.Join(dir, "openshell-driver-vm"))
@@ -689,7 +689,7 @@ const (
 // starts and restarts. doctor --fix takes neither.
 func wantUnmanagedFix(t *testing.T, c *openshell.Check, first string) {
 	t.Helper()
-	if c.Fix == nil || c.Fix.Automatic || c.Fix.Apply != nil || c.Fix.Command != "defenseclaw sandbox setup --install-openshell" ||
+	if c.Fix == nil || c.Fix.Automatic || c.Fix.Apply != nil || c.Fix.Command != "defenseclaw sandbox setup --install" ||
 		!strings.HasPrefix(c.Fix.Summary, first+". DefenseClaw starts and restarts the gateway only through Homebrew's nvidia/openshell/openshell service, and the OpenShell 0.1.1") ||
 		!strings.HasSuffix(c.Fix.Summary, "was installed another way. For a gateway DefenseClaw starts and restarts, stop that one and remove that OpenShell "+
 			"(DefenseClaw's install step would find it and install nothing), then install the formula") {

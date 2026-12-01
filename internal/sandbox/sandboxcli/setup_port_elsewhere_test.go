@@ -104,6 +104,6 @@ func TestSetupInstallsNothingWhileAnotherAccountHoldsTheGatewayPort(t *testing.T
 	has(t, ta.output(), "Gateway service: nvidia/openshell/openshell is not installed; 127.0.0.1:17670, the gateway's port, is held by a process of another account",
 		"→ one OpenShell gateway runs on a machine, under the account that started it, and this account's would not get its port: run sandboxes from that account, "+
 			"or have it hand its gateway over (`brew services stop nvidia/openshell/openshell` as that account), then install OpenShell in this account: "+
-			"defenseclaw sandbox setup --install-openshell")
+			"defenseclaw sandbox setup --install")
 	lacks(t, ta.output(), "Install OpenShell", "Run sandboxes in OpenShell MicroVMs?")
 }

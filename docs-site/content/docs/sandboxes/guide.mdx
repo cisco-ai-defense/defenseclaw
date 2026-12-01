@@ -478,11 +478,11 @@ Run `defenseclaw sandbox doctor` first; each failed check names its fix. These a
 
 #### No gateway service installed
 
-**You see:** the **Gateway** check's fix is `defenseclaw sandbox setup --install-openshell`.
+**You see:** the **Gateway** check's fix is `defenseclaw sandbox setup --install`.
 
 **Cause:** there is no gateway service to start: no `nvidia/openshell` formula on a Mac, no `openshell-gateway` user unit on Linux. `--fix` does not install one.
 
-**Fix:** run `defenseclaw sandbox setup --install-openshell`.
+**Fix:** run `defenseclaw sandbox setup --install`.
 
 **Check:** the **Gateway service** check passes.
 
@@ -490,9 +490,9 @@ Run `defenseclaw sandbox doctor` first; each failed check names its fix. These a
 
 **You see:** the **Gateway** and **Gateway service** checks say the OpenShell at a path ``was installed another way``.
 
-**Cause:** OpenShell came from somewhere other than the formula or NVIDIA's installer, such as release binaries. `--install-openshell` installs nothing where a supported CLI already exists.
+**Cause:** OpenShell came from somewhere other than the formula or NVIDIA's installer, such as release binaries. `--install` installs nothing where a supported CLI already exists.
 
-**Fix:** while its gateway answers, setup uses it, but DefenseClaw cannot start or restart it, so restart it yourself after a gateway change (on a Mac, save or sync each running guest’s work first, then run `defenseclaw sandbox stop NAME` for each one; the stop requests a disk sync, and a failed sync can lose later changes). With no gateway answering, start it yourself. For a gateway DefenseClaw manages, stop that gateway, remove that OpenShell, then run `defenseclaw sandbox setup --install-openshell`. On Linux the doctor compares `gateway.toml` and `gateway.env` with the start of your `openshell-gateway` process and warns until you restart it.
+**Fix:** while its gateway answers, setup uses it, but DefenseClaw cannot start or restart it, so restart it yourself after a gateway change (on a Mac, save or sync each running guest’s work first, then run `defenseclaw sandbox stop NAME` for each one; the stop requests a disk sync, and a failed sync can lose later changes). With no gateway answering, start it yourself. For a gateway DefenseClaw manages, stop that gateway, remove that OpenShell, then run `defenseclaw sandbox setup --install`. On Linux the doctor compares `gateway.toml` and `gateway.env` with the start of your `openshell-gateway` process and warns until you restart it.
 
 **Check:** the **Gateway service** check passes or only warns, and `sandbox status` lists the gateway.
 
@@ -502,7 +502,7 @@ Run `defenseclaw sandbox doctor` first; each failed check names its fix. These a
 
 **Cause:** DefenseClaw drives a range of OpenShell releases ([requirements](/docs/sandboxes#requirements)). Older than the range or missing: setup offers the install. Inside the range but older than 0.1.6 (a 0.1.6 prerelease counts as older): DefenseClaw creates and starts no sandbox, the **Gateway** check fails and setup offers the upgrade in place. When the CLI is already 0.1.9 but the old gateway still answers (an upgrade that left it running), the check adds ``the CLI installed here is OpenShell 0.1.9``, and its fix restarts the gateway service. Newer than the range: setup does not downgrade it. Installed, but a gateway, registration or mTLS check fails: that is not the install's fault.
 
-**Fix:** answer yes (the default) to the upgrade question in `defenseclaw sandbox setup`, or run `defenseclaw sandbox setup --yes` or `--install-openshell`, which upgrade without asking. `--non-interactive` alone keeps the release you have, and setup then stops on the **Gateway** check. For a newer release, remove it first. For a failing gateway check, run the fix the check prints. The TUI shows the fix as the hint of **Install OpenShell**.
+**Fix:** answer yes (the default) to the upgrade question in `defenseclaw sandbox setup`, or run `defenseclaw sandbox setup --yes` or `--install`, which upgrade without asking. `--non-interactive` alone keeps the release you have, and setup then stops on the **Gateway** check. For a newer release, remove it first. For a failing gateway check, run the fix the check prints. The TUI shows the fix as the hint of **Install OpenShell**.
 
 **Check:** the **Gateway** and **OpenShell CLI** rows pass.
 
@@ -587,7 +587,7 @@ If the message is `DefenseClaw is restarting or upgrading the OpenShell gateway`
 
 **Cause:** the gateway that answers is not the one the CLI's install runs.
 
-**Fix:** run `defenseclaw sandbox doctor --fix`, which restarts the `openshell-gateway` unit (Linux) or Homebrew's `nvidia/openshell/openshell` service (Mac). If it still answers with another release, the service runs another OpenShell's gateway. Stop that gateway (`systemctl --user stop openshell-gateway`, or `brew services stop nvidia/openshell/openshell`), remove that OpenShell, then run `defenseclaw sandbox setup --install-openshell`.
+**Fix:** run `defenseclaw sandbox doctor --fix`, which restarts the `openshell-gateway` unit (Linux) or Homebrew's `nvidia/openshell/openshell` service (Mac). If it still answers with another release, the service runs another OpenShell's gateway. Stop that gateway (`systemctl --user stop openshell-gateway`, or `brew services stop nvidia/openshell/openshell`), remove that OpenShell, then run `defenseclaw sandbox setup --install`.
 
 **Check:** the **Gateway** check shows the CLI's release.
 

@@ -399,7 +399,7 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 			}
 		}
 		if !install {
-			return fmt.Errorf("OpenShell %s is needed; rerun with --install-openshell, or install it yourself and rerun setup", openshell.InstallerVersion)
+			return fmt.Errorf("OpenShell %s is needed; rerun with --install, or install it yourself and rerun setup", openshell.InstallerVersion)
 		}
 		inst := a.Installer(func(*openshell.InstallPlan) (bool, error) {
 			if o.InstallOpenShell || o.Yes {
@@ -433,7 +433,7 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 			return &Silent{Err: fmt.Errorf("install OpenShell: %w", err)}
 		case errors.Is(err, openshell.ErrSudo):
 			a.bad("install OpenShell: " + strings.TrimPrefix(err.Error(), "openshell: ") + "; nothing was installed")
-			a.note("→ an administrator installs the openshell package (`" + CommandName + " setup --install-openshell` from an account with sudo), then run `" +
+			a.note("→ an administrator installs the openshell package (`" + CommandName + " setup --install` from an account with sudo), then run `" +
 				CommandName + " setup` here")
 			return &Silent{Err: fmt.Errorf("install OpenShell: %w", err)}
 		case errors.Is(err, openshell.ErrSandboxesRunning), errors.Is(err, openshell.ErrRuntimeImages):
@@ -442,7 +442,7 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 			// waits for the sandboxes named, and setup cannot finish
 			// without it.
 			a.bad("OpenShell " + rep.CLIVersion + " is kept: " + strings.TrimPrefix(err.Error(), "openshell: "))
-			a.note("→ then upgrade it: `" + CommandName + " setup --install-openshell`")
+			a.note("→ then upgrade it: `" + CommandName + " setup --install`")
 			return &Silent{Err: fmt.Errorf("upgrade OpenShell: %w", err)}
 		case err != nil:
 			return fmt.Errorf("install OpenShell: %w", err)
@@ -1045,7 +1045,7 @@ func (a *App) installerHow() string {
 // release DefenseClaw installs, whose CLI check (cli) warns, the in-place
 // upgrade (DoctorReport.OpenShellUpgradeAvailable). For a supported release
 // the question's default is no, as the install's, so --yes and
-// --non-interactive keep it; --install-openshell upgrades it. A legacy
+// --non-interactive keep it; --install upgrades it. A legacy
 // release (DoctorReport.OpenShellLegacy: older than openshell.SupportedMin,
 // the hosts DefenseClaw 1.0.0 to 1.0.3 left on 0.1.1 to 0.1.4, the 0.1.5
 // release, and a 0.1.6 prerelease) runs no sandbox, so the default is yes and --yes takes it;
@@ -1088,7 +1088,7 @@ func (a *App) offerOpenShellUpgrade(ctx context.Context, o SetupOptions, rep *op
 		// The upgrade's own gate (openshell.PrepareUpgrade) refuses it
 		// under them: it is not offered.
 		a.warn("OpenShell " + rep.CLIVersion + " is kept: the upgrade to " + openshell.InstallerVersion + " restarts the gateway, and " + heldBack(held))
-		a.note("→ then upgrade: `" + CommandName + " setup --install-openshell`")
+		a.note("→ then upgrade: `" + CommandName + " setup --install`")
 		return rep, nil
 	}
 	// What the restart does to the sandboxes on the gateway, of every
@@ -1143,7 +1143,7 @@ func (a *App) offerOpenShellUpgrade(ctx context.Context, o SetupOptions, rep *op
 	case errors.Is(err, openshell.ErrSudo):
 		// Nothing ran: the release installed goes on working.
 		a.warn("OpenShell " + rep.CLIVersion + " is kept, the upgrade did not run: " + strings.TrimPrefix(err.Error(), "openshell: "))
-		a.note("→ an administrator upgrades the machine's openshell package (`" + CommandName + " setup --install-openshell` from an account with sudo), then `" +
+		a.note("→ an administrator upgrades the machine's openshell package (`" + CommandName + " setup --install` from an account with sudo), then `" +
 			CommandName + " doctor --fix` here restarts your gateway on it")
 		return rep, nil
 	case errors.Is(err, openshell.ErrHomebrewPrefix):
@@ -1297,7 +1297,7 @@ func homebrewPrefixHint(err error) string {
 		owner = pe.Owner
 	}
 	return "Homebrew installs formulas only as the account that owns its prefix (" + owner + "): install OpenShell from that account (`" +
-		CommandName + " setup --install-openshell` there), or have it give this account the prefix, then run `" + CommandName + " setup` here"
+		CommandName + " setup --install` there), or have it give this account the prefix, then run `" + CommandName + " setup` here"
 }
 
 // consentGatewayRestart decides whether setup restarts the OpenShell
@@ -1580,7 +1580,7 @@ func microVMChanges(rep *openshell.DoctorReport, state *openshell.GatewayConfigS
 
 // prepareMicroVMs installs, with consent, what the MicroVM driver needs
 // on this Mac: e2fsprogs, and a driver signed for Apple's Hypervisor. It
-// follows the OpenShell install's consent: --install-openshell or --yes
+// follows the OpenShell install's consent: --install or --yes
 // consent, --non-interactive alone installs nothing, and a no stops setup
 // with the command to run. It returns the doctor report of the machine as
 // it is then.

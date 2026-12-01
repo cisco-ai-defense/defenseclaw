@@ -40,7 +40,7 @@ import (
 // starts and installs nothing.
 func TestDoctorRefusesAnAccountWithoutTheServiceWhileAnotherHoldsThePort(t *testing.T) {
 	const (
-		install  = "defenseclaw sandbox setup --install-openshell"
+		install  = "defenseclaw sandbox setup --install"
 		refusal  = "one OpenShell gateway runs on a machine, under the account that started it, and this account's would not get its port: run sandboxes from that account, or have it hand its gateway over ("
 		heldBy   = "127.0.0.1:17670, the gateway's port, is held by "
 		otherUID = 502

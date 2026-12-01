@@ -76,7 +76,7 @@ Setup asks the MicroVM question on every Mac, also when the OpenShell gateway al
 
 Setup installs OpenShell and `e2fsprogs`, switches the gateway to MicroVMs (a backed-up change to its `gateway.toml`, one restart), turns off OpenShell's usage telemetry, and builds the harness images. The MicroVM settings apply to every sandbox on the gateway. Flags are in the [sandbox CLI reference](/docs/reference/sandbox-cli).
 
-You can also run setup from the TUI (`defenseclaw tui`, `0`, **Sandboxes (OpenShell)**) or the macOS app (**Setup**, **Sandbox**). The app never installs OpenShell: run `defenseclaw sandbox setup --install-openshell` in a terminal first.
+You can also run setup from the TUI (`defenseclaw tui`, `0`, **Sandboxes (OpenShell)**) or the macOS app (**Setup**, **Sandbox**). The app never installs OpenShell: run `defenseclaw sandbox setup --install` in a terminal first.
 
 ![DefenseClaw TUI Setup, Sandboxes (OpenShell) form on a Mac: Docker, Landlock through MicroVMs, OpenShell and the MicroVM driver ticked, the MicroVM settings, OpenShell telemetry off, shell wrappers and build images now](/images/sandboxes/screens/tui-setup.png)
 
@@ -93,7 +93,7 @@ You can also run setup from the TUI (`defenseclaw tui`, `0`, **Sandboxes (OpenSh
     { type: "prompt", text: "Run sandboxes in OpenShell MicroVMs? Each sandbox gets its own kernel and disk (sets compute_driver = \"vm\" in the gateway's gateway.toml and restarts the gateway; OpenShell calls this driver experimental, and sandboxes made on the docker driver cannot start after the switch) [y/N] ", reply: "y", pauseMs: 800 },
     { type: "prompt", text: "Install OpenShell 0.1.9 with NVIDIA's installer? (Homebrew; sha256 verified) [y/N] ", reply: "y", pauseMs: 800 },
     { type: "out", text: "✗ install OpenShell: this account cannot write to /opt/homebrew/Library/Taps, which ec2-user owns, so Homebrew at /opt/homebrew cannot install the nvidia/openshell formula as this account" },
-    { type: "out", text: "→ Homebrew installs formulas only as the account that owns its prefix (ec2-user): install OpenShell from that account (`defenseclaw sandbox setup --install-openshell` there), or have it give this account the prefix, then run `defenseclaw sandbox setup` here" },
+    { type: "out", text: "→ Homebrew installs formulas only as the account that owns its prefix (ec2-user): install OpenShell from that account (`defenseclaw sandbox setup --install` there), or have it give this account the prefix, then run `defenseclaw sandbox setup` here" },
     { type: "spacer", pauseMs: 900 },
     { type: "dim", text: "# install a Homebrew of your own, put it first on PATH, run setup again" },
     { type: "cmd", text: "mkdir -p ~/homebrew && curl -fsSL https://github.com/Homebrew/brew/tarball/main | tar xz --strip-components 1 -C ~/homebrew && eval \"$(~/homebrew/bin/brew shellenv)\"", pauseMs: 700 },
@@ -271,7 +271,7 @@ Run `defenseclaw sandbox doctor` first. These are the macOS-only failures it rep
 
 **Cause:** the gateway runs the Docker driver, and the kernel of Docker Desktop's Linux VM has no Landlock. Older Docker Desktop releases (kernel 6.12-linuxkit) have none. Docker Desktop 29.8 (kernel 7.0.14-linuxkit) has Landlock ABI 8. DefenseClaw probes the VM kernel and refuses only a VM without Landlock, or one it cannot check, before it builds anything.
 
-**Fix:** update Docker Desktop to 29.8 or newer and turn on **Settings → Resources → Network → Enable host networking** (the OpenShell supervisor needs it). With OpenShell 0.1.6 to 0.1.8, MicroVMs do not start on a Mac ([MicroVM create is refused](/docs/sandboxes/guide#microvm-create-is-refused-on-linux-with-kvm)), and setup asks the MicroVM question with no as the default, so Docker is the way to run sandboxes there. From OpenShell 0.1.9 MicroVMs start on a Mac and you can choose them at the setup question: run `defenseclaw sandbox setup --install-openshell` to upgrade (the upgrade cannot be undone), then answer yes to the MicroVM question. The default answer, and `--yes`, still keep sandboxes on Docker. Sandboxes made on the Docker driver cannot start on MicroVMs: setup lists them first, and after the switch they can only be deleted.
+**Fix:** update Docker Desktop to 29.8 or newer and turn on **Settings → Resources → Network → Enable host networking** (the OpenShell supervisor needs it). With OpenShell 0.1.6 to 0.1.8, MicroVMs do not start on a Mac ([MicroVM create is refused](/docs/sandboxes/guide#microvm-create-is-refused-on-linux-with-kvm)), and setup asks the MicroVM question with no as the default, so Docker is the way to run sandboxes there. From OpenShell 0.1.9 MicroVMs start on a Mac and you can choose them at the setup question: run `defenseclaw sandbox setup --install` to upgrade (the upgrade cannot be undone), then answer yes to the MicroVM question. The default answer, and `--yes`, still keep sandboxes on Docker. Sandboxes made on the Docker driver cannot start on MicroVMs: setup lists them first, and after the switch they can only be deleted.
 
 **Check:** the **Gateway compute driver** row reads `docker`, the driver this Mac is configured for. It reads `vm` only after you switch to MicroVMs.
 
@@ -323,7 +323,7 @@ If your organization re-signs `openshell-driver-vm` with its own Developer ID an
 
 **Cause:** the first start of an image prepares a MicroVM disk of about 5 GB, which takes about a minute. The timeout means the volume ran full while the disk was prepared.
 
-**Fix:** wait a minute. After a timeout, check **Disk space** in `defenseclaw sandbox doctor`, then run `defenseclaw sandbox image prune`. Do not stop a sandbox in the `ProvisioningTimedOut` or `ImagePreparationTimedOut` error state: OpenShell refuses the stop while its cleanup runs. Wait a minute, then run `defenseclaw sandbox start NAME`. On OpenShell older than 0.1.6, first run `defenseclaw sandbox setup --install-openshell`.
+**Fix:** wait a minute. After a timeout, check **Disk space** in `defenseclaw sandbox doctor`, then run `defenseclaw sandbox image prune`. Do not stop a sandbox in the `ProvisioningTimedOut` or `ImagePreparationTimedOut` error state: OpenShell refuses the stop while its cleanup runs. Wait a minute, then run `defenseclaw sandbox start NAME`. On OpenShell older than 0.1.6, first run `defenseclaw sandbox setup --install`.
 
 **Check:** the next start takes a few seconds.
 

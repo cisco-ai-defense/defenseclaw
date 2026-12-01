@@ -96,7 +96,7 @@ func formulaKegInstalled(prefix string) bool {
 // for NVIDIA's formula, no keg or no receipt. That formula writes no
 // gateway certificates and has no gateway service, and Homebrew installs
 // NVIDIA's only once it is removed: `defenseclaw sandbox setup
-// --install-openshell` keeps a supported CLI it finds, so it is no fix
+// --install` keeps a supported CLI it finds, so it is no fix
 // while it is there (GAP-2507).
 func otherFormulaTap(prefix string) string {
 	if prefix == "" {

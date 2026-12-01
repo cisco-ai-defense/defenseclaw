@@ -304,7 +304,7 @@ func TestAHostLeftOnAnOlderOpenShellUpgradesInPlace(t *testing.T) {
 	_, err := e.tryCreate(sandboxapi.CreateRequest{Name: "fresh", Project: e.otherProject("other")})
 	apiErr := wantCode(t, err, sandboxapi.CodeUnavailable)
 	if !strings.Contains(apiErr.Message, "OpenShell 0.1.3 runs no DefenseClaw sandbox") || !strings.Contains(apiErr.Message, "OpenShell 0.1.6 or later is required") ||
-		apiErr.Detail != "upgrade OpenShell 0.1.3 to "+openshell.InstallerVersion+" in place with `defenseclaw sandbox setup --install-openshell`" {
+		apiErr.Detail != "upgrade OpenShell 0.1.3 to "+openshell.InstallerVersion+" in place with `defenseclaw sandbox setup --install`" {
 		t.Fatalf("create on 0.1.3 = %+v", apiErr)
 	}
 	if e.boxOf("fresh") != nil {

@@ -175,7 +175,7 @@ func (r *doctorRun) noHomebrewPKI(dir string) error {
 }
 
 // otherFormulaStep says why the openshell formula of tap is replaced and
-// by whom: `defenseclaw sandbox setup --install-openshell` keeps the
+// by whom: `defenseclaw sandbox setup --install` keeps the
 // supported CLI it finds, so it installs the GatewayFormula formula only
 // once that one is removed, and NVIDIA's installer runs Homebrew as the
 // account that runs it (GAP-2507).

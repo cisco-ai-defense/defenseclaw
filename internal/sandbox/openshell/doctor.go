@@ -88,7 +88,7 @@ const (
 	CheckIDTelemetry         = "telemetry"
 	CheckIDDockerNamespace   = "docker-namespace"
 	CheckIDPortPrefix        = "port-"
-	installOpenShellCommand  = "defenseclaw sandbox setup --install-openshell"
+	installOpenShellCommand  = "defenseclaw sandbox setup --install"
 	setupCommand             = "defenseclaw sandbox setup"
 )
 

@@ -64,7 +64,7 @@ func unmanagedReportOn(mac, answers bool, driver openshell.ComputeDriver, more f
 		svc.Status, svc.Detail = openshell.StatusFail, r.Service.Unit+" is not installed"
 		fix := &openshell.Fix{Summary: startIt + service + ", and the OpenShell 0.1.1 at " + cli + " was installed another way. " +
 			"For a gateway DefenseClaw starts and restarts, stop that one and remove that OpenShell (DefenseClaw's install step would find it " +
-			"and install nothing), then install the formula", Command: "defenseclaw sandbox setup --install-openshell"}
+			"and install nothing), then install the formula", Command: "defenseclaw sandbox setup --install"}
 		svc.Fix = fix
 		c := r.Get(openshell.CheckIDGatewayVersion)
 		c.Title, c.Status, c.Detail, c.Fix = "Gateway", openshell.StatusFail, "the gateway is not answering: connection refused", fix

@@ -493,7 +493,7 @@ func TestDoctorOffersTheUpgrade(t *testing.T) {
 	r := f.run()
 	c := expectCheck(t, r, openshell.CheckIDCLI, openshell.StatusWarn,
 		"0.1.1 at /usr/bin/openshell; OpenShell "+openshell.InstallerVersion+" applies a credential only where its provider places it")
-	if c.Fix == nil || c.Fix.Command != "defenseclaw sandbox setup --install-openshell" || c.Fix.Automatic || c.Fix.Apply != nil ||
+	if c.Fix == nil || c.Fix.Command != "defenseclaw sandbox setup --install" || c.Fix.Automatic || c.Fix.Apply != nil ||
 		c.Fix.Summary != "upgrade OpenShell to "+openshell.InstallerVersion+" in place (this pulls its supervisor images from ghcr.io and restarts the gateway, "+
 			"which drops the connections of every sandbox on it)" {
 		t.Fatalf("openshell-cli fix = %+v", c.Fix)
@@ -523,7 +523,7 @@ func TestDoctorOffersTheUpgrade(t *testing.T) {
 	f = newDoctorFixture(t)
 	f.onMicroVMs()
 	c = expectCheck(t, f.run(), openshell.CheckIDCLI, openshell.StatusWarn, "0.1.1 at ")
-	if c.Fix == nil || c.Fix.Command != "defenseclaw sandbox setup --install-openshell" ||
+	if c.Fix == nil || c.Fix.Command != "defenseclaw sandbox setup --install" ||
 		c.Fix.Summary != "upgrade OpenShell to "+openshell.InstallerVersion+" in place (this restarts the gateway; save or sync each MicroVM guest's work first; raw stop on OpenShell older than 0.1.5 may not flush the guest, so save its work outside the guest before it; then stop running sandboxes with `defenseclaw sandbox stop NAME` for DefenseClaw sandboxes or `openshell sandbox stop NAME` for raw OpenShell sandboxes; a failed sync can lose later changes)" {
 		t.Fatalf("openshell-cli fix on MicroVMs = %+v", c.Fix)
 	}
@@ -630,7 +630,7 @@ func TestDoctorChecks(t *testing.T) {
 		pass, warn, fail, skip = openshell.StatusPass, openshell.StatusWarn, openshell.StatusFail, openshell.StatusSkip
 		restart                = "systemctl --user restart openshell-gateway"
 		start                  = "systemctl --user enable --now openshell-gateway"
-		install                = "defenseclaw sandbox setup --install-openshell"
+		install                = "defenseclaw sandbox setup --install"
 	)
 	docker := func(out string, err error) func(*doctorFixture) {
 		return func(f *doctorFixture) { f.runner.On("docker info", out, err) }
@@ -883,7 +883,7 @@ func TestDoctorChecks(t *testing.T) {
 			then: func(t *testing.T, _ *doctorFixture, r *openshell.DoctorReport) {
 				c := r.Get(openshell.CheckIDGatewayVersion)
 				if !strings.HasSuffix(c.Detail, "; the CLI installed here is OpenShell 0.1.1") || c.Fix == nil || c.Fix.RestartsGateway ||
-					c.Fix.Command != "defenseclaw sandbox setup --install-openshell" || !r.OpenShellUpgradeNeeded() || !r.OpenShellUpgradeAvailable() {
+					c.Fix.Command != "defenseclaw sandbox setup --install" || !r.OpenShellUpgradeNeeded() || !r.OpenShellUpgradeAvailable() {
 					t.Fatalf("gateway-version = %+v (fix %+v), upgrade needed %v", c, c.Fix, r.OpenShellUpgradeNeeded())
 				}
 			}},
@@ -1137,7 +1137,7 @@ func TestDoctorChecks(t *testing.T) {
 // the release binaries in ~/.local/bin, a registered gateway that was
 // stopped and no openshell-gateway user unit, the doctor's Gateway fix was
 // "install OpenShell, whose openshell-gateway service runs the gateway:
-// defenseclaw sandbox setup --install-openshell". That command found the
+// defenseclaw sandbox setup --install". That command found the
 // supported CLI and installed nothing ("✓ OpenShell 0.1.1 is already
 // installed"), then stopped on the same fix. The Gateway and Gateway
 // service checks name that OpenShell and the way on: start its gateway
@@ -1149,7 +1149,7 @@ func TestDoctorChecks(t *testing.T) {
 func TestDoctorOnLinuxWithoutTheUserUnit(t *testing.T) {
 	const (
 		notFound = "LoadState=not-found\nActiveState=inactive\nSubState=dead\n"
-		install  = "defenseclaw sandbox setup --install-openshell"
+		install  = "defenseclaw sandbox setup --install"
 	)
 	release := func(t *testing.T, version string) (*doctorFixture, string) {
 		f := newDoctorFixture(t)
@@ -1363,7 +1363,7 @@ func (keepOpen) Close() error { return nil }
 // TestDoctorOnAGatewayOfAnotherRelease: with the supported OpenShell 0.1.1
 // CLI and a gateway answering with 0.0.40 (or 0.1.2), the Gateway fix was
 // "install OpenShell 0.1.1" (or "reinstall OpenShell so the CLI and
-// gateway match") with `defenseclaw sandbox setup --install-openshell`,
+// gateway match") with `defenseclaw sandbox setup --install`,
 // which finds the supported CLI and installs nothing: every run of setup
 // and the doctor ended on the same fix. The gateway that answers is not
 // the one that CLI's install runs: the fix says which release answers and
@@ -1376,7 +1376,7 @@ func (keepOpen) Close() error { return nil }
 // the install upgrades keeps the install.
 func TestDoctorOnAGatewayOfAnotherRelease(t *testing.T) {
 	const (
-		install = "defenseclaw sandbox setup --install-openshell"
+		install = "defenseclaw sandbox setup --install"
 		restart = "systemctl --user restart openshell-gateway"
 		unit    = "the gateway that answers runs OpenShell 0.0.40, not the OpenShell 0.1.1 installed here, so installing OpenShell would change nothing: " +
 			"restart the openshell-gateway user service so it runs the gateway installed with the CLI"

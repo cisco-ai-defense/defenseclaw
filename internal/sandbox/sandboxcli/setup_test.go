@@ -465,7 +465,7 @@ func TestSetupNeedsConsentToInstall(t *testing.T) {
 		r.Get(openshell.CheckIDCLI).Status = openshell.StatusFail
 	})
 	ta.HostDoctor = missing
-	wantErr(t, ta.Setup(bg, SetupOptions{NonInteractive: true}), "--install-openshell")
+	wantErr(t, ta.Setup(bg, SetupOptions{NonInteractive: true}), "rerun with --install,")
 	has(t, ta.output(), "✗ OpenShell not installed")
 	inst := &fakeInstaller{}
 	ta.Installer = func(consent func(*openshell.InstallPlan) (bool, error)) Installer {
@@ -521,7 +521,7 @@ func upgradableReport(edit func(*openshell.DoctorReport)) func(context.Context, 
 	return hostReport(func(r *openshell.DoctorReport) {
 		c := r.Get(openshell.CheckIDCLI)
 		c.Status, c.Detail = openshell.StatusWarn, "0.1.1 at /usr/bin/openshell; OpenShell "+openshell.InstallerVersion+" fixes a supervisor bug"
-		c.Fix = &openshell.Fix{Summary: "upgrade OpenShell to " + openshell.InstallerVersion + " in place", Command: "defenseclaw sandbox setup --install-openshell"}
+		c.Fix = &openshell.Fix{Summary: "upgrade OpenShell to " + openshell.InstallerVersion + " in place", Command: "defenseclaw sandbox setup --install"}
 		if edit != nil {
 			edit(r)
 		}
@@ -541,7 +541,7 @@ func TestSetupNeedsTheUpgradeOnAReleaseThatRunsNoSandbox(t *testing.T) {
 	old := upgradableReport(func(r *openshell.DoctorReport) {
 		c := r.Get(openshell.CheckIDGatewayVersion)
 		c.Status, c.Detail = openshell.StatusFail, (&openshell.ErrSandboxRelease{Found: v}).Error()
-		c.Fix = &openshell.Fix{Summary: "upgrade OpenShell to " + openshell.InstallerVersion + " in place", Command: "defenseclaw sandbox setup --install-openshell"}
+		c.Fix = &openshell.Fix{Summary: "upgrade OpenShell to " + openshell.InstallerVersion + " in place", Command: "defenseclaw sandbox setup --install"}
 	})
 	for _, tc := range []struct {
 		name     string
@@ -582,7 +582,7 @@ func TestSetupNeedsTheUpgradeOnAReleaseThatRunsNoSandbox(t *testing.T) {
 			// The upgrade was offered (and kept) before setup stopped.
 			has(t, ta.output(), "OpenShell 0.1.1 at /usr/bin/openshell; OpenShell "+openshell.InstallerVersion+" fixes a supervisor bug",
 				"✗ Gateway version: OpenShell 0.1.1 runs no DefenseClaw sandbox: OpenShell "+openshell.SupportedMin+" or later is required",
-				"→ upgrade OpenShell to "+openshell.InstallerVersion+" in place: defenseclaw sandbox setup --install-openshell")
+				"→ upgrade OpenShell to "+openshell.InstallerVersion+" in place: defenseclaw sandbox setup --install")
 		})
 	}
 }
@@ -596,7 +596,7 @@ func TestSetupNeedsTheUpgradeOnAReleaseThatRunsNoSandbox(t *testing.T) {
 // and an upgrade the installer refused before its script (still running
 // MicroVMs, the supervisor images Docker could not pull) keeps it too.
 func TestSetupOffersTheUpgrade(t *testing.T) {
-	const later = "→ upgrade OpenShell to " + openshell.InstallerVersion + " in place: defenseclaw sandbox setup --install-openshell\n"
+	const later = "→ upgrade OpenShell to " + openshell.InstallerVersion + " in place: defenseclaw sandbox setup --install\n"
 	const names = "(dc-claude-theirs-a, dc-claude-theirs-b)"
 	question := "Upgrade OpenShell 0.1.1 to " + openshell.InstallerVersion + " in place with NVIDIA's installer? (OpenShell 0.1.1 runs no DefenseClaw sandbox; sudo; sha256 verified; pulls OpenShell's " +
 		openshell.InstallerVersion + " supervisor images from ghcr.io; restarts the gateway: it drops the connections of the 2 sandboxes running on it " + names + "; " + openShellUpgradeOneWay + ") [Y/n]"
@@ -626,7 +626,7 @@ func TestSetupOffersTheUpgrade(t *testing.T) {
 		{"MicroVMs running", "", true, SetupOptions{}, openshell.DriverVM, 2, nil, false,
 			[]string{"⚠ OpenShell 0.1.1 is kept: the upgrade to " + openshell.InstallerVersion + " restarts the gateway, and DefenseClaw makes it only once OpenShell " +
 				"reports every MicroVM sandbox on the gateway stopped, which it does not for these: dc-claude-theirs-a (ready): save or sync any accessible guest work first, then `defenseclaw sandbox stop dc-claude-theirs-a` (DefenseClaw sandbox), or on an older or unknown gateway release, raw stop may not flush the guest: save its work outside the guest first, then `openshell sandbox stop dc-claude-theirs-a` (raw OpenShell sandbox); " +
-				"dc-claude-theirs-b (ready): save or sync any accessible guest work first, then `defenseclaw sandbox stop dc-claude-theirs-b` (DefenseClaw sandbox), or on an older or unknown gateway release, raw stop may not flush the guest: save its work outside the guest first, then `openshell sandbox stop dc-claude-theirs-b` (raw OpenShell sandbox); then try again", "→ then upgrade: `defenseclaw sandbox setup --install-openshell`"}},
+				"dc-claude-theirs-b (ready): save or sync any accessible guest work first, then `defenseclaw sandbox stop dc-claude-theirs-b` (DefenseClaw sandbox), or on an older or unknown gateway release, raw stop may not flush the guest: save its work outside the guest first, then `openshell sandbox stop dc-claude-theirs-b` (raw OpenShell sandbox); then try again", "→ then upgrade: `defenseclaw sandbox setup --install`"}},
 		{"MicroVMs running, --install-openshell", "", false, flag, openshell.DriverVM, 2, nil, false,
 			[]string{"⚠ OpenShell 0.1.1 is kept: the upgrade to " + openshell.InstallerVersion + " restarts the gateway, and DefenseClaw makes it only once OpenShell"}},
 		{"no MicroVM running", "", false, flag, openshell.DriverVM, 0, nil, true,
@@ -637,7 +637,7 @@ func TestSetupOffersTheUpgrade(t *testing.T) {
 		// GAP-0056, GAP-0064: sudo refused or cancelled before the script.
 		{"no sudo", "", false, flag, "", 0, fmt.Errorf("%w: cancelled at sudo's password prompt", openshell.ErrSudo), true,
 			[]string{"⚠ OpenShell 0.1.1 is kept, the upgrade did not run: the install needs sudo: cancelled at sudo's password prompt",
-				"→ an administrator upgrades the machine's openshell package (`defenseclaw sandbox setup --install-openshell` from an account with sudo)"}},
+				"→ an administrator upgrades the machine's openshell package (`defenseclaw sandbox setup --install` from an account with sudo)"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ta := setupApp(t, tc.input, "", true)
@@ -918,7 +918,7 @@ func TestSetupOnAGatewayOfAnotherRelease(t *testing.T) {
 		wantErr(t, ta.Setup(bg, o), "the OpenShell gateway is not usable yet (Gateway); see `defenseclaw sandbox doctor`")
 		has(t, ta.output(), "✓ OpenShell 0.1.1", "✗ Gateway: OpenShell 0.0.40 is older than 0.1.1",
 			"→ "+fix+": systemctl --user restart openshell-gateway\n")
-		lacks(t, ta.output(), "Install OpenShell", "already installed", "is needed", "--install-openshell")
+		lacks(t, ta.output(), "Install OpenShell", "already installed", "is needed", "setup --install")
 		if inst.ran {
 			t.Fatalf("%+v: the installer ran", o)
 		}
@@ -970,7 +970,7 @@ func TestSetupOffersTheInstallOnlyForTheCLI(t *testing.T) {
 			c := r.Get(openshell.CheckIDCLI)
 			c.Status, c.Detail = openshell.StatusFail, "OpenShell 0.2.0 is not supported; DefenseClaw drives >=0.1.1 <0.2.0"
 			c.Fix = &openshell.Fix{Summary: "DefenseClaw's install step does not downgrade OpenShell: remove OpenShell 0.2.0, then install OpenShell 0.1.1",
-				Command: "defenseclaw sandbox setup --install-openshell"}
+				Command: "defenseclaw sandbox setup --install"}
 		}, "OpenShell CLI", "✗ OpenShell CLI: OpenShell 0.2.0 is not supported", "→ DefenseClaw's install step does not downgrade OpenShell: remove OpenShell 0.2.0"},
 	} {
 		for _, o := range []SetupOptions{{}, {InstallOpenShell: true}, {NonInteractive: true}} {
@@ -1268,7 +1268,7 @@ func TestSetupFoldsTheMicroVMDriverIntoOpenShell(t *testing.T) {
 		ta.IO.TTY = false
 		ta.GOOS = "darwin"
 		ta.HostDoctor = noOpenShell(tc.driverThere)
-		wantErr(t, ta.Setup(bg, SetupOptions{NonInteractive: true}), "--install-openshell")
+		wantErr(t, ta.Setup(bg, SetupOptions{NonInteractive: true}), "rerun with --install,")
 		has(t, ta.output(), tc.line)
 	}
 }

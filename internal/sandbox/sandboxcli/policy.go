@@ -63,7 +63,8 @@ func (a *App) explain(ctx context.Context, o PolicyOptions) (*sandboxapi.Explain
 	}
 	// Every view needs provenance to replace generic admin origins with the
 	// caller's resolved owner. --sources only controls the summary's tags.
-	req := sandboxapi.ExplainRequest{Sandbox: o.Sandbox, Pack: o.Pack, Profile: o.Profile, Copy: o.Copy, Safe: o.Safe, Unmask: o.Unmask, Sources: true}
+	req := sandboxapi.ExplainRequest{Sandbox: o.Sandbox, Pack: o.Pack, Profile: o.Profile, Copy: o.Copy, Safe: o.Safe, Unmask: o.Unmask, Sources: true,
+		Backend: a.Backend}
 	if o.Harness != "" {
 		spec, err := ResolveHarness(o.Harness)
 		if err != nil {

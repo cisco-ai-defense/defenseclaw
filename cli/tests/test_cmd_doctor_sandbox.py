@@ -36,7 +36,7 @@ REPORT = {
             "detail": "openshell is not installed",
             "fix": {
                 "summary": "install OpenShell",
-                "command": "defenseclaw sandbox setup --install-openshell",
+                "command": "defenseclaw sandbox setup --install",
                 "sudo": True,
                 "automatic": False,
             },
@@ -241,7 +241,7 @@ def test_each_go_check_becomes_one_row(tmp_path: Path, monkeypatch, capsys) -> N
     assert (result.passed, result.failed, result.warned, result.skipped) == (1, 1, 2, 1)
     cli_row = result.checks[1]
     assert cli_row["section"] == "sandbox"
-    assert cli_row["remediation"] == "install OpenShell: defenseclaw sandbox setup --install-openshell"
+    assert cli_row["remediation"] == "install OpenShell: defenseclaw sandbox setup --install"
     assert result.checks[2]["remediation"].endswith("(or 'defenseclaw sandbox doctor --fix')")
     assert result.checks[0]["remediation"] == ""
     printed = capsys.readouterr().out
@@ -344,14 +344,14 @@ def test_the_upgrade_names_the_openshell_floor_and_doctor_still_fails(tmp_path: 
         "connections bypass the sandbox policy when it could not inspect them (NVIDIA/OpenShell#4494); "
         "upgrade OpenShell to 0.1.5 in place"
     )
-    fix = {"summary": "upgrade OpenShell to 0.1.5 in place", "command": "defenseclaw sandbox setup --install-openshell"}
+    fix = {"summary": "upgrade OpenShell to 0.1.5 in place", "command": "defenseclaw sandbox setup --install"}
     binary = _gateway(tmp_path, json.dumps({"checks": [
         {"id": "gateway-version", "title": "Gateway", "status": "fail", "detail": refused, "fix": fix},
     ]}))
     monkeypatch.setattr("defenseclaw.gateway.resolve_gateway_binary", lambda: binary)
     assert cmd_doctor.openshell_floor_upgrade_notice(_cfg(True)) == (
         f"Sandboxes: {refused}. Until then DefenseClaw starts no sandbox and `defenseclaw doctor` fails its "
-        "Gateway check. Stop running sandboxes first, then run: defenseclaw sandbox setup --install-openshell"
+        "Gateway check. Stop running sandboxes first, then run: defenseclaw sandbox setup --install"
     )
     result = _DoctorResult()
     _check_sandbox(_cfg(True), result)

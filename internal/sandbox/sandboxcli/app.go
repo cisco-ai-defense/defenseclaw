@@ -163,6 +163,13 @@ type App struct {
 	GOARCH string
 	// WSL reports a Linux kernel running under Windows (WSL2).
 	WSL func() bool
+	// Backend is the command's --backend after UseBackend ("" when not
+	// given); the create, ready and explain requests of a run, policy show
+	// and explain and doctor carry it, and the daemon checks it.
+	Backend string
+	// ProbeRunner runs the probes of `sandbox backends` (default
+	// openshell.ExecRunner).
+	ProbeRunner openshell.Runner
 	// Geteuid is the effective uid (sandboxes refuse root).
 	Geteuid func() int
 	// DiskFree is the free space of the file system holding a path
@@ -329,6 +336,9 @@ func (a *App) defaults() {
 		}
 		if a.LookPath == nil {
 			a.LookPath = exec.LookPath
+		}
+		if a.ProbeRunner == nil {
+			a.ProbeRunner = openshell.ExecRunner{}
 		}
 		if a.Getenv == nil {
 			a.Getenv = os.Getenv
@@ -667,6 +677,12 @@ func apiError(err error) error {
 		return errors.New(callerLimitText)
 	}
 	switch e.Code {
+	case sandboxapi.CodeInvalid:
+		if strings.Contains(e.Message+" "+e.Detail, `unknown field "backend"`) {
+			// A daemon of a release before --backend decodes strictly and
+			// refuses the field it does not know.
+			return errors.New(backendPredatesText())
+		}
 	case sandboxapi.CodeUnavailable:
 		if daemonUnreachable(e) {
 			// Keep the transport cause: a verified peer failure and a refused
@@ -701,6 +717,15 @@ func apiError(err error) error {
 		}
 	}
 	return e
+}
+
+// backendPredatesText is what a command given --backend says when the
+// daemon is of an older release, which has no such field.
+func backendPredatesText() string {
+	if onManagedHost() {
+		return "your sandbox service predates --backend; leave --backend out (your organization sets the backend on this computer)"
+	}
+	return "the DefenseClaw daemon predates --backend; restart it so it runs this release (`defenseclaw-gateway restart`), or leave --backend out"
 }
 
 // refusalError is a daemon refusal as apiError words it. It keeps the

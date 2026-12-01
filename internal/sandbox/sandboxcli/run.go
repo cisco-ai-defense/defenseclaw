@@ -158,7 +158,7 @@ func (a *App) Run(ctx context.Context, o RunOptions) (err error) {
 	// A managed computer whose OpenShell is not ready yet installs or starts
 	// it for this run: the run's own policy decides first, so a pack, agent
 	// or group the organization forbids installs nothing (GAP-0812).
-	st, err := a.preflight(ctx, api, sandboxapi.ReadyRequest{Harness: spec.Name, Pack: o.Pack}, func(ctx context.Context, st *sandboxapi.Status) (bool, error) {
+	st, err := a.preflight(ctx, api, sandboxapi.ReadyRequest{Harness: spec.Name, Pack: o.Pack, Backend: a.Backend}, func(ctx context.Context, st *sandboxapi.Status) (bool, error) {
 		ex, err := a.runPolicyRefusal(ctx, api, st, spec, project, o, true)
 		if err != nil || ex == nil || ex.Managed == nil {
 			return true, err
@@ -332,7 +332,7 @@ func (a *App) Run(ctx context.Context, o RunOptions) (err error) {
 	if _, runFiles := spec.Provider.(connector.SandboxRunConfigProvider); runFiles && drv.ImageCache != "" {
 		if again, err := api.Explain(ctx, sandboxapi.ExplainRequest{
 			Harness: spec.Name, Pack: o.Pack, Profile: o.Profile, Project: project, Copy: req.Copy, Safe: o.Safe, Unmask: o.Unmask,
-			Run: explainRun(spec, req),
+			Run: explainRun(spec, req), Backend: a.Backend,
 		}); err == nil {
 			ex.VMFirstBoot = again.VMFirstBoot
 		}
@@ -483,6 +483,7 @@ func (a *App) runPolicyRefusal(ctx context.Context, api API, st *sandboxapi.Stat
 	beforeReady bool) (*sandboxapi.Explain, error) {
 	ex, err := api.Explain(ctx, sandboxapi.ExplainRequest{
 		Harness: spec.Name, Pack: o.Pack, Profile: o.Profile, Project: project, Copy: o.Copy, Safe: o.Safe, Unmask: o.Unmask,
+		Backend: a.Backend,
 	})
 	if err != nil {
 		if st.Managed != nil && harnessUnenrolled(err) {
@@ -1684,6 +1685,7 @@ func (a *App) managedRefusal(ctx context.Context, api API, spec *harness.Spec, p
 	req := sandboxapi.CreateRequest{
 		Name: o.Name, Harness: spec.Name, Project: project, Pack: o.Pack, Profile: o.Profile, Copy: true, Safe: o.Safe,
 		Unmask: o.Unmask, HostPorts: o.HostPorts, NoMCP: o.NoMCP, CPU: o.CPU, Memory: o.Memory, ProcessTree: o.ProcessTree,
+		Backend: a.Backend,
 	}
 	sb, err := api.Create(ctx, req)
 	if err != nil {
@@ -1724,6 +1726,7 @@ func (a *App) createRequest(spec *harness.Spec, project string, o RunOptions, co
 		Name: strings.TrimSpace(o.Name), Harness: spec.Name, Project: project, Pack: o.Pack, Profile: o.Profile,
 		Copy: copyMode, Safe: o.Safe, Context: o.Context, Unmask: o.Unmask, HostPorts: o.HostPorts, NoMCP: o.NoMCP,
 		CPU: o.CPU, Memory: o.Memory, NoSnapshot: o.NoSnapshot, NoBuild: o.NoBuild, Env: env, ProcessTree: o.ProcessTree,
+		Backend: a.Backend,
 		// The sandbox's clock reads like this machine's.
 		TimeZone: openshell.HostTimeZone(a.Getenv),
 	}

@@ -136,6 +136,9 @@ func (a *APIServer) sandboxAPIHandler() http.Handler {
 		if err := decodeSandboxBody(r, &req, false); err != nil {
 			return nil, err
 		}
+		if err := a.checkSandboxBackend(req.Backend); err != nil {
+			return nil, err
+		}
 		return c.Create(ctx, req)
 	}))
 	mux.HandleFunc("GET "+sandboxapi.PathSandboxes+"/{name}", a.sandboxCall(func(ctx context.Context, c SandboxController, r *http.Request) (any, error) {
@@ -259,7 +262,11 @@ func (a *APIServer) sandboxAPIHandler() http.Handler {
 		return c.PolicyDecision(ctx, req)
 	}))
 	mux.HandleFunc("GET "+sandboxapi.PathPolicyExplain, a.sandboxCall(func(ctx context.Context, c SandboxController, r *http.Request) (any, error) {
-		return c.Explain(ctx, sandboxapi.ParseExplainQuery(r.URL.Query()))
+		req := sandboxapi.ParseExplainQuery(r.URL.Query())
+		if err := a.checkSandboxBackend(req.Backend); err != nil {
+			return nil, err
+		}
+		return c.Explain(ctx, req)
 	}))
 	mux.HandleFunc("POST "+sandboxapi.PathPolicyTest, a.sandboxCall(func(ctx context.Context, c SandboxController, r *http.Request) (any, error) {
 		var req sandboxapi.PolicyTestRequest
@@ -371,6 +378,10 @@ func (a *APIServer) handleSandboxReady(w http.ResponseWriter, r *http.Request) {
 	}
 	var req sandboxapi.ReadyRequest
 	if err := decodeSandboxBody(r, &req, true); err != nil {
+		writeSandboxError(w, err)
+		return
+	}
+	if err := a.checkSandboxBackend(req.Backend); err != nil {
 		writeSandboxError(w, err)
 		return
 	}

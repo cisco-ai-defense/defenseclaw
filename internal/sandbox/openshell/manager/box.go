@@ -722,7 +722,7 @@ func (m *Manager) upgradeWayOn(release string) string {
 			"but a failed sync can lose later changes; this OpenShell neither stops nor starts a MicroVM whose workload completed or that is in its error state; " +
 			"after saving accessible work outside the guest, `defenseclaw sandbox delete NAME` ends it and deletes its work)"
 	}
-	return "upgrade OpenShell " + v.String() + " to " + openshell.InstallerVersion + " in place with `defenseclaw sandbox setup --install-openshell`"
+	return "upgrade OpenShell " + v.String() + " to " + openshell.InstallerVersion + " in place with `defenseclaw sandbox setup --install`"
 }
 
 // lingeringStartRefusal refuses the start of the sandbox name, which
