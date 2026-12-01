@@ -64,7 +64,7 @@ Policy lives in the chart values (`config:`) and in the profiles. Change them th
 - **The change is checked first.** `helm upgrade` checks the new config and refuses one that does not load.
 - **Running agents.** The controller rewrites their allow lists within about 5 seconds, without a restart. Suspended agents get the new policy before they resume. [When a config change takes effect](/docs/substrate/reference#when-a-config-change-takes-effect) lists every setting, and the few that wait for a pod restart.
 - **Rollback.** `helm rollback`, or revert the commit. Nothing on a laptop needs to change.
-- **Trust anchors.** Who may sign policy for the cluster is set at install and held in a Secret only platform admins can change. Staged, signed policy bundles per atespace (`defenseclaw substrate bundle apply`, `status` and `rollback`; Preview) are for administrators and are described in the [chart README](https://github.com/cisco-ai-defense/defenseclaw/tree/main/deploy/helm/defenseclaw-substrate#signed-policy-bundles).
+- **Trust anchors.** Who may sign policy for the cluster is set at install and held in a Secret only platform admins can change. Staged, signed policy bundles per atespace (Preview) are for administrators and are described in the [chart README](https://github.com/cisco-ai-defense/defenseclaw/tree/main/deploy/helm/defenseclaw-substrate#signed-policy-bundles).
 
 ## Upgrades
 
