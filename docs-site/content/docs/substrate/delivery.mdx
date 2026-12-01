@@ -8,8 +8,6 @@ keywords:
   - fleet management agents
 ---
 
-{/* Commands checked against sub/a6 77468de3d5 and the chart README (sub/a8). */}
-
 On laptops, an MDM (Intune, Jamf) delivers DefenseClaw, its config and its policy, and keeps them in place. Kubernetes has no MDM. Its equivalents are a package manager (Helm), a source of truth in git (GitOps with Argo CD or Flux), and Kubernetes access control. DefenseClaw uses those, and keeps the trust model it already has: **signed artifacts, verified by DefenseClaw itself.**
 
 ## What gets delivered
@@ -32,23 +30,24 @@ On laptops, an MDM (Intune, Jamf) delivers DefenseClaw, its config and its polic
 
 ```bash
 helm install defenseclaw oci://ghcr.io/cisco-ai-defense/charts/defenseclaw-substrate \
-  --version 1.0.10 -n defenseclaw-system -f defenseclaw-values.yaml
-defenseclaw substrate setup
+  --version 1.0.11 -n defenseclaw-system -f defenseclaw-values.yaml
+defenseclaw substrate setup --install-file install.yaml --namespace defenseclaw-system --yes
+ate-setup deploy ate-system --config install.yaml
 ```
 
-`setup` writes the `SubstrateInstall` overlay: it registers the egress callout, and sets the route timeouts that long model streams need. When your Substrate version supports it, it also opts the callout in to reading bodies. It refuses when another callout is registered.
+`setup` adds DefenseClaw's settings to the `SubstrateInstall` file that `ate-setup` reads: the egress callout and the router client the gateway attaches terminals through. Add `--capability route-timeouts` (the timeouts long model streams need) and `--capability body-mode` (the callout reads request bodies) only when your Substrate build has those settings; both are off by default. `--namespace` is the namespace the chart runs in (its default is `defenseclaw`). The result is written as `FILE.new`; `--yes` replaces the file and keeps the old one as `FILE.bak`. It refuses when another callout is registered. `ate-setup deploy` applies the file.
 
 Check the signatures before installing, the same way as release downloads:
 
 ```bash
-cosign verify ghcr.io/cisco-ai-defense/defenseclaw-gateway:1.0.10 ...
+cosign verify ghcr.io/cisco-ai-defense/defenseclaw-gateway:1.0.11 ...
 ```
 
 </Tab>
 
 <Tab value="GitOps">
 
-Commit the chart reference and `defenseclaw-values.yaml` to the repo Argo CD or Flux watches. Changes go through review like any other cluster change. DefenseClaw needs nothing beyond what the chart installs. Run `defenseclaw substrate setup` once, and again after a Substrate upgrade.
+Commit the chart reference and `defenseclaw-values.yaml` to the repo Argo CD or Flux watches. Changes go through review like any other cluster change. DefenseClaw needs nothing beyond what the chart installs. Run `defenseclaw substrate setup --install-file install.yaml --namespace defenseclaw-system` once, and again after a Substrate upgrade.
 
 **Preview.** Run `defenseclaw substrate setup --overlay-only` (also `--no-chart`) to write the `SubstrateInstall` file for the repo. It makes the same checks as plain `setup`, never runs Helm, and prints the chart values the overlay assumes (`callout.port`, and `config.substrate.identity.issuer` with `--issuer`) so the values file in your repo can match. Commit the file and apply it with `ate-setup deploy`; Argo CD or Flux owns the chart. The overlay is Substrate's object, so it survives `helm uninstall` and every sync of the chart. `--overlay-only --remove` takes the overlay back out the same way.
 
@@ -65,7 +64,7 @@ Policy lives in the chart values (`config:`) and in the profiles. Change them th
 - **The change is checked first.** `helm upgrade` checks the new config and refuses one that does not load.
 - **Running agents.** The controller rewrites their allow lists within about 5 seconds, without a restart. Suspended agents get the new policy before they resume. [When a config change takes effect](/docs/substrate/reference#when-a-config-change-takes-effect) lists every setting, and the few that wait for a pod restart.
 - **Rollback.** `helm rollback`, or revert the commit. Nothing on a laptop needs to change.
-- **Trust anchors.** Who may sign policy for the cluster is set at install and held in a Secret only platform admins can change. Staged, signed rollouts per atespace are for administrators and are described in the management documentation, not here.
+- **Trust anchors.** Who may sign policy for the cluster is set at install and held in a Secret only platform admins can change. Staged, signed policy bundles per atespace (Preview) are for administrators and are described in the [chart README](https://github.com/cisco-ai-defense/defenseclaw/tree/main/deploy/helm/defenseclaw-substrate#signed-policy-bundles).
 
 ## Upgrades
 

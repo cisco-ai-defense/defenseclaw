@@ -20,7 +20,7 @@
 
 .DESCRIPTION
       powershell -File scripts\test-install-lifecycle.ps1 -Assets DIR [-PreviousAssets DIR]
-          [-Lanes "fresh fleet-opt-in setup-import files-in-use failure-drill failure-drill-exit3 policy upgrade-previous shim upgrade-0.8.3"]
+          [-Lanes "fresh fleet-opt-in setup-import files-in-use files-in-use-venv failure-drill failure-drill-exit3 policy upgrade-previous shim upgrade-0.8.3"]
           [-CodexExe PATH] [-Root DIR] [-Keep]
 
     upgrade-previous and shim need -PreviousAssets (an older 1.x release); the
@@ -653,8 +653,11 @@ function Test-Shim {
 
 # A continuously mapped hook image cannot be replaced on Windows. The first
 # attempt keeps its old bytes and proves the restored state; after that call exits, the
-# same install completes. A program running from the venv also stops the
-# install before any change.
+# same install completes. The venv half (a program running from the venv
+# stops the install before any change) is the files-in-use-venv lane: the two
+# halves each repeat only the first install, and on one hosted runner they took
+# 13.6 minutes together, five installs of 150 to 170 s back to back (CI run
+# 46376362360), the longest job of the run.
 function Test-FilesInUse {
     Enter-Lane files-in-use
     Check ((Install-Candidate $Seed) -eq 0) "install of $(Get-AssetVersion $Seed) failed"
@@ -693,6 +696,17 @@ function Test-FilesInUse {
     Check ((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Bin "defenseclaw-hook.exe")).Hash -ne $oldHookSha) "the retry did not publish the new hook at its canonical path"
     Check (-not (Test-Path -LiteralPath (Join-Path $DcHome ".lifecycle-txn.json"))) "the retry left its lifecycle record"
     Check (-not (Test-Path -LiteralPath (Join-Path $DcHome ".install.lock"))) "the retry left its install lock"
+    Assert-DataKept
+    Check (-not @(Get-ChildItem -LiteralPath $Bin -Filter "*.old-*").Count) "stale .old-* files were not removed"
+}
+
+# The venv half of the files-in-use lane on a fresh install of this tree:
+# a program running from the venv stops the install before any change, and
+# an install waits for a CLI that exits.
+function Test-FilesInUseVenv {
+    Enter-Lane files-in-use-venv
+    Check ((Install-Candidate $Assets) -eq 0) "install of $Target failed"
+    if (-not (Initialize-Gateway)) { return }
 
     Write-Log "re-run while the CLI runs from the venv (must stop, nothing changed)"
     $holder = Start-Held (Join-Path $DcHome ".venv\Scripts\python.exe") @("-c", "import time; time.sleep(900)")
@@ -951,6 +965,7 @@ try {
             "upgrade-previous" { Invoke-Lane $lane { Test-UpgradePrevious } }
             "shim" { Invoke-Lane $lane { Test-Shim } }
             "files-in-use" { Invoke-Lane $lane { Test-FilesInUse } }
+            "files-in-use-venv" { Invoke-Lane $lane { Test-FilesInUseVenv } }
             "setup-import" { Invoke-Lane $lane { Test-SetupImport } }
             "failure-drill" { Invoke-Lane $lane { Test-FailureDrill } }
             "failure-drill-exit3" { Invoke-Lane $lane { Test-FailureDrillExit3 } }

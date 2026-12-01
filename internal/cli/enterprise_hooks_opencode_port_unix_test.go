@@ -272,6 +272,37 @@ func openCodeUserCannotReadNow(uid int) bool {
 	return openCodeUserCannotRead[uid]
 }
 
+// openCodeHealthyReadsAnswerInTime makes the pass wait, for each uid given,
+// until that account's read has answered before it looks at the read's
+// deadline (enterpriseHookOpenCodeReadBeforeWait; an answer that is in when
+// the deadline is also ready counts, GAP-0059). A test that shortens the
+// deadline so a hung or late read ends quickly gives the healthy accounts
+// the same deadline; on a loaded hosted macOS runner their in-process read
+// took longer than 200 ms and was reported as not answering (CI run
+// 44119800556: "bob got no port while alices read had not started", both
+// ent1001 and ent1002 "did not answer within 200ms"). With the hook only the
+// accounts not given here can time out, so what the test proves (a hung or
+// late read stops nobody else) no longer rests on how fast the runner reads
+// a small file. The wait is bounded so a read that never answers still
+// fails the test instead of hanging it.
+func openCodeHealthyReadsAnswerInTime(t *testing.T, uids ...int) {
+	t.Helper()
+	previous := enterpriseHookOpenCodeReadBeforeWait
+	t.Cleanup(func() { enterpriseHookOpenCodeReadBeforeWait = previous })
+	healthy := map[int]bool{}
+	for _, uid := range uids {
+		healthy[uid] = true
+	}
+	enterpriseHookOpenCodeReadBeforeWait = func(uid int, answered func() bool) {
+		if !healthy[uid] {
+			return
+		}
+		for ceiling := time.Now().Add(30 * time.Second); !answered() && time.Now().Before(ceiling); {
+			time.Sleep(time.Millisecond)
+		}
+	}
+}
+
 func openCodePortIn(t *testing.T, home string) int {
 	t.Helper()
 	data, err := os.ReadFile(enterprisepolicy.OpenCodeServiceConfigPath(home))
@@ -779,6 +810,7 @@ func TestManagedGuardianOpenCodeReadWorkerTimesOut(t *testing.T) {
 	homes, _, setEligible := openCodePortGuardianWith(t, true, 1001)
 	writeOpenCodePortFile(t, homes[1001], 25002)
 	enterpriseHookOpenCodeReadTimeout = 200 * time.Millisecond
+	openCodeHealthyReadsAnswerInTime(t, 1002)
 	setOpenCodeReadHang(1001)
 	setEligible(nil, 1001, 1002)
 	done := make(chan string, 1)
@@ -804,6 +836,7 @@ func TestManagedGuardianOpenCodeLateReadWorkerSharesNoFaultState(t *testing.T) {
 	homes, _, setEligible := openCodePortGuardianWith(t, true, 1001)
 	writeOpenCodePortFile(t, homes[1001], 25002)
 	enterpriseHookOpenCodeReadTimeout = 200 * time.Millisecond
+	openCodeHealthyReadsAnswerInTime(t, 1002)
 	inner := enterpriseHookWorkerRunner
 	gate, finished := make(chan struct{}), make(chan struct{})
 	var once sync.Once

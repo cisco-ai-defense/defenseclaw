@@ -1,0 +1,48 @@
+# Copyright 2026 Cisco Systems, Inc. and its affiliates
+# SPDX-License-Identifier: Apache-2.0
+
+name: Install cosign on Linux or macOS
+description: >-
+  Puts cosign v2.6.3 (cosign-linux-amd64 or cosign-darwin-arm64, pinned by
+  SHA-256) on PATH for the deb, rpm and pkg enterprise upgrade lanes, which
+  verify the previous release with it. sigstore/cosign-installer also fetches
+  the binary's detached signature with one unretried curl -fsL; on hosted
+  runners in eastus and eastus2 that fetch failed with exit 22 (HTTP error)
+  on every try of PR 1519 while the same URL served 200 elsewhere and the
+  binary before it downloaded. This step fetches only the binary, with
+  retries, and checks it against its pin. The pins were taken through the
+  cosign-installer chain (bootstrap v2.4.1 by its pinned digest,
+  release-cosign.pub by its pinned digest, verify-blob of each v2.6.3
+  signature) and match the cosign_checksums.txt of the v2.6.3 release, as
+  for install-cosign-windows.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        COSIGN_VERSION: v2.6.3
+        COSIGN_LINUX_AMD64_SHA256: 7c78a7f2efc00088bd788a758db6e0928e79f3e0eb83eb5d3c499ed98da4c4f4
+        COSIGN_DARWIN_ARM64_SHA256: ff497a698f125f3130b04f000b2cb0dd163bcaf00b5e776ef536035e6d0b3f3e
+        RUNNER_PLATFORM: ${{ runner.os }}-${{ runner.arch }}
+      run: |
+        set -euo pipefail
+        case "$RUNNER_PLATFORM" in
+          Linux-X64) asset=cosign-linux-amd64; want=$COSIGN_LINUX_AMD64_SHA256 ;;
+          macOS-ARM64) asset=cosign-darwin-arm64; want=$COSIGN_DARWIN_ARM64_SHA256 ;;
+          *) echo "::error::no pinned cosign $COSIGN_VERSION for $RUNNER_PLATFORM"; exit 1 ;;
+        esac
+        dir="$RUNNER_TEMP/cosign-bin"
+        mkdir -p "$dir"
+        curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$dir/cosign" \
+          "https://github.com/sigstore/cosign/releases/download/$COSIGN_VERSION/$asset"
+        if command -v sha256sum >/dev/null; then
+          got=$(sha256sum "$dir/cosign" | cut -d' ' -f1)
+        else
+          got=$(shasum -a 256 "$dir/cosign" | cut -d' ' -f1)
+        fi
+        if [ "$got" != "$want" ]; then
+          echo "::error::cosign $COSIGN_VERSION $asset has SHA-256 $got, want $want"
+          exit 1
+        fi
+        chmod +x "$dir/cosign"
+        echo "$dir" >> "$GITHUB_PATH"
