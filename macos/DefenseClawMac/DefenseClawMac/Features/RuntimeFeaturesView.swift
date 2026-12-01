@@ -41,7 +41,7 @@ struct RuntimeFeaturesView: View {
         case .controls: controlActions
         }
     }
-    private var readKey: String { "\(appState.installationGeneration)|\(tab)|\(period)|\(grouping)|\(refreshID)" }
+    private var readKey: String { "\(appState.installationGeneration)|\(available)|\(tab)|\(period)|\(grouping)|\(refreshID)" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
