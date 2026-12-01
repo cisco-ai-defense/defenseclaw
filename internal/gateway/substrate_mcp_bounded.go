@@ -638,28 +638,22 @@ func substrateMCPVariantPath(path []string) string {
 	return strings.Join(path, "\x00")
 }
 
+// substrateMCPVariantGroup is the field group of one member: an envelope
+// object (or a JSON-object string) is its own group at its path, and every
+// other value takes the field the reader reads it as
+// (actionfacts.ArgumentValueField: an envelope string is a command text and
+// an envelope array an argv), the same rule the hook routes' conflict check
+// uses (rel-1-0-10:GAP-2336).
 func substrateMCPVariantGroup(field string, value any, parent []string) string {
-	if field == "nested" {
-		switch value.(type) {
-		case map[string]any, substrateMCPVariantString:
-			return "nested\x00" + substrateMCPVariantPath(parent)
-		case []any, substrateMCPVariantArrayString:
-			return "argv"
-		case string:
-			return "command"
+	switch value.(type) {
+	case map[string]any, substrateMCPVariantString:
+		if field == "nested" || field == "args" {
+			return field + "\x00" + substrateMCPVariantPath(parent)
 		}
+	case substrateMCPVariantArrayString:
+		value = []any{}
 	}
-	if field == "args" {
-		switch value.(type) {
-		case map[string]any, substrateMCPVariantString:
-			return "args\x00" + substrateMCPVariantPath(parent)
-		case []any, substrateMCPVariantArrayString:
-			return "argv"
-		case string:
-			return "command"
-		}
-	}
-	return field
+	return actionfacts.ArgumentValueField(field, value)
 }
 
 func substrateMCPVariantCopy(v any, parent []string, selected map[string][]string, focus bool) any {
