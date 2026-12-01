@@ -2099,7 +2099,8 @@ _PER_USER_OUTAGE_RULE = (
     "policy tier: the default (balanced) and permissive rule packs let a call run with a warning while "
     "the gateway is not running, strict blocks it. "
     "Outside Secure Client, every other failure (an error or unusable gateway answer, a missing token, "
-    "an install or upgrade) blocks."
+    "an install or upgrade) blocks, except an ordinary tool call a verified gateway did not answer in "
+    "time, which follows the outage mode (docs: Fail modes)."
 )
 
 

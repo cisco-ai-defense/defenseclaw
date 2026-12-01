@@ -206,7 +206,7 @@ On a per-user install, an explicit saved `guardrail.hook_fail_mode` sets the out
       - Claude Code (claudecode): open (default tier)
       - Codex (codex): closed (strict tier)
 
-  On a per-user install an explicit saved mode wins (except OpenClaw under the strict policy and ZeptoClaw model requests, which stay closed); a managed standalone computer uses the administrator mode, and Secure Client is always open. When unset, the gateway-outage mode follows the policy tier: the default (balanced) and permissive rule packs let a call run with a warning while the gateway is not running, strict blocks it. Outside Secure Client, every other failure (an error or unusable gateway answer, a missing token, an install or upgrade) blocks.
+  On a per-user install an explicit saved mode wins (except OpenClaw under the strict policy and ZeptoClaw model requests, which stay closed); a managed standalone computer uses the administrator mode, and Secure Client is always open. When unset, the gateway-outage mode follows the policy tier: the default (balanced) and permissive rule packs let a call run with a warning while the gateway is not running, strict blocks it. Outside Secure Client, every other failure (an error or unusable gateway answer, a missing token, an install or upgrade) blocks, except an ordinary tool call a verified gateway did not answer in time, which follows the outage mode (docs: Fail modes).
   Fail closed during an outage: defenseclaw guardrail fail-mode closed
   Gateway down: defenseclaw-gateway start; defenseclaw doctor if it does not start
 ```
