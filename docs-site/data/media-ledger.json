@@ -265,11 +265,15 @@
   "sandboxes": {
     "videos": [
       "openshell-defenseclaw",
-      "openshell-isolation"
+      "openshell-isolation",
+      "sandbox-vault",
+      "sandbox-vault-codex"
     ],
     "images": [
       "/images/posters/openshell-defenseclaw.jpg",
-      "/images/posters/openshell-isolation.jpg"
+      "/images/posters/openshell-isolation.jpg",
+      "/images/posters/sandbox-vault-codex.jpg",
+      "/images/posters/sandbox-vault.jpg"
     ],
     "demos": [],
     "replays": 0
@@ -468,6 +472,7 @@
       "/images/sandboxes/screens/tui-ai-discovery-sandbox.png",
       "/images/sandboxes/screens/tui-alerts-sandbox.png",
       "/images/sandboxes/screens/tui-sandboxes-windows-unsupported.png",
+      "/images/sandboxes/screens/vault-tui-panel.png",
       "/images/tui/overview.png",
       "/images/tui/policies-posture.png",
       "/images/tui/setup.png"

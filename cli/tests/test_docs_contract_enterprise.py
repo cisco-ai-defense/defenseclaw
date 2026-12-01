@@ -580,7 +580,7 @@ FACTS = [
          "unpulled copy-mode work remains only through the last successful disk sync if the guest sync fails"),
     ]),
     ("per_user_uninstall_stops_on_a_running_sandbox", [
-        (("get-started/install.mdx",),
+        (("get-started/uninstall.mdx",),
          "A running sandbox stops the uninstall before any change"),
         (("reference/cli.mdx",),
          "if DefenseClaw cannot read the sandbox list"),

@@ -453,7 +453,7 @@ const featureSources: FeatureSource[] = [
   {
     id: 'install',
     label: 'Install',
-    href: '/docs/get-started/install',
+    href: '/docs/get-started/quickstart',
     group: 'Operate',
     note: 'Open source: the one-line installer. Enterprise: the .rpm, .pkg or Setup.exe package.',
   },

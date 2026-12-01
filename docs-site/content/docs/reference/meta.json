@@ -3,6 +3,8 @@
   "pages": [
     "cli",
     "setup-commands",
+    "first-run",
+    "build-from-source",
     "setup-guardrail",
     "sandbox-cli",
     "source-of-truth",

@@ -162,7 +162,7 @@ def test_concepts_page_states_the_gateway_is_on_no_path() -> None:
     [
         ("docs-site/content/docs/enterprise/linux.mdx", "defenseclaw-gateway enterprise linux status", True),
         ("docs-site/content/docs/enterprise/linux.mdx", "sudo defenseclaw-gateway enterprise linux status", True),
-        ("docs-site/content/docs/get-started/install.mdx", "defenseclaw-gateway enterprise macos ensure --json", True),
+        ("docs-site/content/docs/get-started/quickstart.mdx", "defenseclaw-gateway enterprise macos ensure --json", True),
         ("docs-site/content/docs/enterprise/operations.mdx", "defenseclaw-gateway config validate ./config.yaml", True),
         ("docs-site/content/docs/enterprise/sandboxes.mdx", "defenseclaw-gateway config validate FILE", True),
         ("docs-site/content/docs/policies/rules.mdx", "defenseclaw-gateway rulepack validate --dir PACK", True),
@@ -189,7 +189,7 @@ def test_concepts_page_states_the_gateway_is_on_no_path() -> None:
         ("docs-site/content/docs/enterprise/linux.mdx", "defenseclaw-gateway", False),
         ("docs-site/content/docs/enterprise/sandboxes.mdx", "defenseclaw-gateway sandbox-daemon", False),
         # The per-user install types it bare.
-        ("docs-site/content/docs/get-started/install.mdx", "defenseclaw-gateway status", False),
+        ("docs-site/content/docs/get-started/quickstart.mdx", "defenseclaw-gateway status", False),
         ("docs-site/content/docs/policies/rules.mdx", "defenseclaw-gateway restart", False),
         # Windows pages are the Windows test's.
         ("docs-site/content/docs/enterprise/windows.mdx", "defenseclaw-gateway status --json", False),

@@ -151,6 +151,16 @@ defenseclaw keys check
 | Azure OpenAI | Endpoint, API version, deployment aliases | [Azure OpenAI](/docs/get-started/unified-llm-key#azure-openai) |
 | Ollama, vLLM, LM Studio | A `base_url`; no key | [Provider catalog](/docs/get-started/unified-llm-key#bifrost-provider-catalog) |
 
+### What ships in the install
+
+| Backend | Status |
+| --- | --- |
+| OpenAI, Anthropic, generic OpenAI-compatible | Bundled. LiteLLM is a base dependency. |
+| AWS Bedrock | Bundled. `boto3` ships in the base dependencies, so SigV4, IAM credential modes and Anthropic-on-Bedrock bearer tokens work. |
+| Google Vertex AI | The gateway routes Vertex through its bundled Bifrost backend. The Python CLI scanner and judge paths need the `[vertex]` extra (about 286 MB of dependencies); in a source checkout, `uv sync --extra vertex`. Never modify a release-managed runtime. |
+| Azure OpenAI | Bundled, through LiteLLM's `azure_openai` adapter. |
+| Self-hosted or internal endpoints | Bundled. Add with `defenseclaw setup provider add` ([custom providers](#custom-providers-for-internal-or-self-hosted-endpoints)). |
+
 DefenseClaw reads keys from the process environment first, then `~/.defenseclaw/.env`. It does not use the OS keychain or an external secret manager.
 
 ## The `keys` subcommands

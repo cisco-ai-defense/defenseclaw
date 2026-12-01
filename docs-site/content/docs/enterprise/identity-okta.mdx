@@ -160,7 +160,7 @@ By hand, the same checks are `getent passwd alice`, `id alice`, `sudo sssctl dom
 
 ### Install DefenseClaw and deliver the profiles
 
-Install DefenseClaw for the Okta users as for any Linux user: a [per-user install](/docs/get-started/download) for each user, or the [standalone enterprise package](/docs/enterprise/linux). Then give it profiles that name the complete Okta groups as `id -Gn` prints them. Matching ignores case, so avoid groups whose names differ only by case.
+Install DefenseClaw for the Okta users as for any Linux user: a [per-user install](/docs/get-started/quickstart) for each user, or the [standalone enterprise package](/docs/enterprise/linux). Then give it profiles that name the complete Okta groups as `id -Gn` prints them. Matching ignores case, so avoid groups whose names differ only by case.
 
 - **Standalone enterprise profile.** Start from `admin-config.example.yaml`: it sets three profiles, assigns two of them to the groups `contractors` and `ml-research`, and makes `okta-standard` (block at HIGH) the default for everyone else. Change the group names, then apply it as root. `ensure` validates the file first and keeps the installed config when it is invalid.
 

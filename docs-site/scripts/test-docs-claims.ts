@@ -1156,7 +1156,7 @@ describe('1.0.4 operator routes and limits', () => {
   });
 
   it('gives an executable uninstall route after sandbox teardown', () => {
-    const uninstall = page('get-started/install.mdx');
+    const uninstall = page('get-started/uninstall.mdx');
     assert.match(uninstall, /If you already ran `defenseclaw sandbox teardown`.*add `--stop-sandboxes`/);
     assert.match(uninstall, /--stop-sandboxes.*running sandboxes/i);
   });
@@ -1194,7 +1194,7 @@ describe('1.0.4 operator routes and limits', () => {
 
   it('qualifies every "a saved choice wins" claim in the first-run table, quickstart and init help (GAP-0884)', () => {
     const exception = 'except OpenClaw under the strict policy and ZeptoClaw model requests, which stay closed';
-    const firstRun = page('get-started/first-run.mdx');
+    const firstRun = page('reference/first-run.mdx');
     assert.ok(firstRun.includes('a saved choice wins over the policy, ' + exception + '. Omitted'));
     assert.ok(firstRun.includes('(except OpenClaw under the strict policy and ZeptoClaw model requests, which stay closed despite a saved `open`)'));
     assert.ok(!firstRun.includes('a saved choice wins over the policy. Omitted'));
@@ -1603,7 +1603,7 @@ describe('Known limits by lead decision (rel-1-0-4 P1 reconcile)', () => {
 type DocRow = { gap: string; page: string; section?: string; has?: string[]; lacks?: string[] };
 const r105Rows: DocRow[] = [
   // Final docs sync (LEAD STEER 06:36 EDT 10-30; KNOWN-ISSUES-1.0.5.md): GAP-2632 uninstall leaves ACP entries, GAP-2635 admin scan output, GAP-2638 Bedrock full id + region, GAP-2639 hook judge needs an Anthropic Bedrock model (1.0.6: product fixes for GAP-2638/2639/2640, rows track the new text).
-  { gap: "GAP-2632", page: "get-started/install.mdx", section: "Uninstall", has: ["uninstall also removes the guarded ACP entries it wrote in the editor's settings, with their contract locks in `~/.defenseclaw/acp`", "Every other entry in that file stays.", "`defenseclaw acp remove --client <client> --agent <agent>` removes one without uninstalling."], lacks: ["In 1.0.5 `defenseclaw uninstall` leaves the guarded ACP entries", "run `defenseclaw acp remove --client <client> --agent <agent>` for each editor and agent first"] },
+  { gap: "GAP-2632", page: "get-started/uninstall.mdx", has: ["uninstall also removes the guarded ACP entries it wrote in the editor's settings, with their contract locks in `~/.defenseclaw/acp`", "Every other entry in that file stays.", "`defenseclaw acp remove --client <client> --agent <agent>` removes one without uninstalling."], lacks: ["In 1.0.5 `defenseclaw uninstall` leaves the guarded ACP entries", "run `defenseclaw acp remove --client <client> --agent <agent>` for each editor and agent first"] },
   // rel-1-0-6:GAP-0013 (product fix of GAP-2635): the admin scan prints the admission result and its audit row carries it.
   { gap: "GAP-2635", page: "scanning/skill-scanner.mdx", has: ["An administrator scan outside the watcher never blocks or quarantines the skill.", "It prints the preset (`preset: quiet`)", "a `policy:` line with what install admission would decide for the skill", "`policy: rejected - the policy would refuse this skill at install (...)`", "`policy: accepted - the policy would admit this skill at install (...)` for one it admits (an INFO-only one)", "The scan's audit row carries that decision, as an install-time scan's row does: `verdict=block` for a skill the policy refuses, `verdict=clean` for one it admits"], lacks: ["but no policy result line", "the scan's audit row shows `verdict=warn` for any skill with findings", "On managed Windows it prints no policy result line"] },
   { gap: "GAP-2638", page: "reference/setup-guardrail.mdx", has: ["The short names `haiku-4.5` and `luna` become their full ids, and setup refuses any other name that is not a Bedrock model id.", "Without `--bedrock-region`, setup saves `AWS_REGION`, then `AWS_DEFAULT_REGION`, then `us-east-1`"], lacks: ["A short alias such as `haiku-4.5` fails the ping"] },
@@ -1752,8 +1752,8 @@ const r105Rows: DocRow[] = [
   { gap: "GAP-0669", page: "stories/cursor-secret-exfil.mdx", has: ["cursor gateway outage=open (failClosed=true)", "`failClosed=true` in `hooks.json` only covers a hook process that cannot answer."], lacks: ["cursor hook failures=closed"] },
   { gap: "GAP-2132", page: "guardrail/setup-problems.mdx", has: ["`defenseclaw doctor` shows `Config file` (`canonical schema valid`) and `Rule pack` as `[PASS]`"], lacks: ["shows `Config validation` and `Rule pack` as `[PASS]`"] },
   { gap: "GAP-2132", page: "reference/keys.mdx", has: ["`defenseclaw doctor` shows `Config file` (`canonical schema valid`) as `[PASS]` on every OS"], lacks: ["shows `Config validation` as `[PASS]`", "on Windows the row is `Config file`"] },
-  { gap: "GAP-2145", page: "get-started/first-run.mdx", has: ["`init` does not ask for an outage mode and saves none", "Omitted, nothing is saved: the default and permissive policies let a call run with a warning, strict blocks it."], lacks: ["closed on a new install", "On a new install the fail mode prompt offers `closed`"] },
-  { gap: "GAP-2238", page: "get-started/first-guardrail.mdx", has: ["Claude Code claudecode enabled observe open default"], lacks: ["observe closed default"] },
+  { gap: "GAP-2145", page: "reference/first-run.mdx", has: ["`init` does not ask for an outage mode and saves none", "Omitted, nothing is saved: the default and permissive policies let a call run with a warning, strict blocks it."], lacks: ["closed on a new install", "On a new install the fail mode prompt offers `closed`"] },
+  { gap: "GAP-2238", page: "get-started/quickstart.mdx", has: ["Claude Code claudecode enabled observe open default"], lacks: ["observe closed default"] },
   { gap: "GAP-2238", page: "stories/switch-connectors.mdx", has: ["Claude Code claudecode enabled observe open default", "Codex codex enabled observe open default"], lacks: ["observe closed default"] },
   { gap: "GAP-2210", page: "get-started/upgrade.mdx", has: ["1.0.5 upgrades any 1.0 release.", "This is a legacy path that is no longer supported."], lacks: ["1.0.4 supports upgrades from", "the supported bridge"] },
   { gap: "GAP-2173", page: "get-started/upgrade.mdx", section: "Upgrade", has: ["DefenseClaw refuses every agent call that gets no answer from the gateway.", "with a saved `open` too: an install or upgrade is not a gateway outage", "DefenseClaw is being installed or upgraded for this account, and its gateway starts again when that is done. Try again in a moment", "The installer waits up to 3 minutes for a slow gateway start, and the window ends when the installer exits, also if it fails."], lacks: ["12 to 16 seconds"] },
@@ -1836,7 +1836,7 @@ const r105Rows: DocRow[] = [
   { gap: "GAP-2250", page: "support-matrix.mdx", section: "Hook floods on Windows", has: ["every hook decision adds about 40 KiB to the account's audit database (`audit.db`)", "can also pass its 256 MiB alarm and hook answers can take seconds", "A call the gateway took but did not answer in time is blocked in every policy tier, never let through", "This is a Windows disk-write limit."] },
   { gap: "GAP-2250", page: "get-started/windows/paths-troubleshooting.mdx", has: ["audit.db grows fast or hook answers are slow during a tool-call flood", "/docs/support-matrix#hook-floods-on-windows"] },
   { gap: "GAP-0244", page: "support-matrix.mdx", section: "Hook floods on Windows", has: ["After a long flood the gateway on Windows keeps much of the memory the flood used.", "This is a Windows limit of 1.0.6.", "run `defenseclaw-gateway restart`"] },
-  { gap: "GAP-2216", page: "get-started/install.mdx", has: ["| Python | 3.11-3.13 |", "`uv` and Python 3.11-3.13 from python.org"], lacks: ["3.10-3.13"] },
+  { gap: "GAP-2216", page: "reference/build-from-source.mdx", has: ["| Python | 3.11-3.13 |", "`uv` and Python 3.11-3.13 from python.org"], lacks: ["3.10-3.13"] },
   { gap: "GAP-2216", page: "scanning/skill-scanner.mdx", has: ["DefenseClaw needs Python 3.11 to 3.13 (the package refuses Python 3.10)"], lacks: ["DefenseClaw itself still runs on Python 3.10"] },
   { gap: "GAP-2216", page: "scanning/mcp-scanner.mdx", has: ["itself needs Python 3.11 to 3.13 (the package refuses Python 3.10)"], lacks: ["DefenseClaw itself also supports Python 3.10"] },
   { gap: "GAP-2216", page: "scanning/registries.mdx", has: ["DefenseClaw needs Python 3.11 to 3.13, so every"], lacks: ["any Python 3.10 runtime"] },
@@ -1869,7 +1869,7 @@ const r105Rows: DocRow[] = [
   { gap: "GAP-1678", page: "reference/cli.mdx", section: "Observability rows", has: ["| Codex OTel environment |", "| Connector OTLP: CONNECTOR |", "| Native OTLP credentials |"] },
   { gap: "GAP-1689", page: "enterprise/ai-defense-key.mdx", has: ["`! secret set: done with N warnings`", "The warnings are the host's normal status, not a failed store."] },
   { gap: "GAP-1568", page: "enterprise/ai-defense-key.mdx", has: ["`! secret remove: done with N warnings`", "`! secret remove: nothing to do (up_to_date), N warnings`"] },
-  { gap: "GAP-1573", page: "get-started/install.mdx", section: "Check it worked", has: ["`✓ All components in sync.`", "piped to another command, as above, they use text"] },
+  { gap: "GAP-1573", page: "get-started/quickstart.mdx", section: "Check the install", has: ["`✓ All components in sync.`", "piped to another command, as above, they use text"] },
   { gap: "GAP-1581", page: "get-started/upgrade.mdx", section: "Rollback", has: ["A previous install that never ran `defenseclaw init` has no configuration, and what rollback does then depends on the gateway:", "If the gateway is running, rollback must start the previous gateway, which refuses with `no config.yaml exists yet`. Rollback then undoes itself and exits 1", "There is nothing to fix there:", "If the gateway is stopped, rollback completes and exits 0, and the previous install runs with no `config.yaml`", "run `defenseclaw rollback` again to roll forward to your current install and its configuration"], lacks: ["Rollback needs a previous install that was initialized. If that install never ran `defenseclaw init`, rollback says `no config.yaml exists yet`, undoes itself and exits 1; the current install stays."] },
   { gap: "GAP-1567", page: "policies/recipes.mdx", has: ["A copy into `~/.defenseclaw` from an agent counts as a change to DefenseClaw's own files, which the packs protect (see [Modes](/docs/guardrail/packs-and-modes#modes))."] },
   { gap: "GAP-2419", page: "policies/recipes.mdx", has: ["(see [Modes](/docs/guardrail/packs-and-modes#modes))"], lacks: ["In action mode DefenseClaw blocks an agent that copies into", "with the permissive pack it only reports it", "In every mode, observe included, DefenseClaw blocks an agent that copies into"] },
@@ -1985,10 +1985,10 @@ const r105Rows: DocRow[] = [
   { gap: "GAP-2224", page: "stories/cursor-secret-exfil.mdx", has: ["✓ cursor gateway outage=open (failClosed=true)", "This is the output in a terminal. Piped to another command or saved to a file, the same lines start with `OK` and `i` instead of the check mark and the info sign."] },
   { gap: "GAP-2349", page: "tui.mdx", section: "Panels", has: ["The one exception is Sandboxes: there `P`, `R` and `A` are the", "On Sandboxes, press `p` for"] },
   { gap: "GAP-2228", page: "tui.mdx", has: ["generation and policy digest as its own segment, right after the gateway:", "The active policy and mode are a separate segment further along the line"], lacks: ["example `policy strict · action · gen 10 · 8b19ede82344`", "ends with the policy the running"] },
-  { gap: "GAP-2345", page: "get-started/first-run.mdx", section: "Path A: interactive (`defenseclaw init`)", has: ["1. **Select active connector(s)**: every installed hook connector is pre-selected", "2. **Scanner mode** (`local`, `remote` or `both`, default `local`).", "3. **Select connector(s) for action enforcement**", "**Select action connector(s) for LLM judge**", "5. **Do you want to use a decision model?** (default no).", "6. **Start gateway after setup?** (default yes), then **Run targeted readiness checks?** (default yes)."], lacks: ["pre-selects every installed hook connector and configures them all in `observe` mode. It then shows one checklist"] },
+  { gap: "GAP-2345", page: "reference/first-run.mdx", section: "Path A: interactive (`defenseclaw init`)", has: ["1. **Select active connector(s)**: every installed hook connector is pre-selected", "2. **Scanner mode** (`local`, `remote` or `both`, default `local`).", "3. **Select connector(s) for action enforcement**", "**Select action connector(s) for LLM judge**", "5. **Do you want to use a decision model?** (default no).", "6. **Start gateway after setup?** (default yes), then **Run targeted readiness checks?** (default yes)."], lacks: ["pre-selects every installed hook connector and configures them all in `observe` mode. It then shows one checklist"] },
   { gap: "GAP-2223", page: "connectors/codex.mdx", has: ["A per-user install writes no `.env` block", "On a managed Linux or macOS computer, setup keeps a marked block in `$CODEX_HOME/.env`"], lacks: ["On Linux and macOS, setup keeps a marked block in `$CODEX_HOME/.env`"] },
   { gap: "GAP-2361", page: "enterprise/operations.mdx", has: ["On a managed standalone computer `/health` carries the `policy`", "`curl http://127.0.0.1:18970/health`, even under `sudo`, has no `policy` key", "sudo curl -s --unix-socket /opt/cisco/defenseclaw/run/hook.sock http://localhost/health"], lacks: ["The gateway stamps it on `/health` and `/status`"] },
-  { gap: "GAP-2342", page: "get-started/first-run.mdx", has: ["You do not need `init` before `quickstart`.", "If `init` chose no agent and started the gateway, `quickstart --connector <name>` restarts the gateway so it loads the agent and writes its hooks."] },
+  { gap: "GAP-2342", page: "reference/first-run.mdx", has: ["You do not need `init` before `quickstart`.", "If `init` chose no agent and started the gateway, `quickstart --connector <name>` restarts the gateway so it loads the agent and writes its hooks."] },
   { gap: "GAP-0010", page: "connectors/kiro.mdx", section: "ACP guard", has: ["In enterprise managed mode an administrator enrolls each user, editor and agent with `/opt/defenseclaw/bin/defenseclaw-gateway enterprise acp enroll` (`/opt/cisco/defenseclaw/bin/defenseclaw-gateway` on macOS), and the user runs the setup command it reports.", "Managed ACP is Preview"], lacks: ["ACP editors are not supported in enterprise managed mode"] },
   { gap: "GAP-2190", page: "connectors/codex.mdx", section: "Files DefenseClaw will modify", has: ["| Connector credentials | `~/.defenseclaw/hooks` | `%USERPROFILE%\\.defenseclaw\\hooks` | | Proxy bypass for cloud credentials (managed Linux and macOS only) | `$CODEX_HOME/.env` (marked block; a per-user install writes none) | not written |"] },
   { gap: "GAP-1536", page: "enterprise/mdm/intune-macos.mdx", has: ["| Upload script | Your edited copy of `defenseclaw-enterprise.sh`, with the config added |"], lacks: ["the wrapper is about"] },
@@ -2668,9 +2668,9 @@ describe('setup summary, ASCII markers and the no-connector gateway match the pa
     const py = source('cli/defenseclaw/commands/cmd_setup.py');
     assert.ok(py.includes('("guardrail.mode", gc.effective_mode(gc.connector)),') && py.includes('("guardrail.rule_pack", gc.effective_rule_pack(gc.connector) or "default"),'), 'single-connector setup summary no longer prints the connector values: re-check policies/defaults.mdx');
     const ux = source('cli/defenseclaw/ux.py');
-    assert.ok(ux.includes('"✓": "OK",') && ux.includes('"ℹ": "i",'), 'ASCII markers changed: re-check stories/cursor-secret-exfil.mdx and get-started/install.mdx');
+    assert.ok(ux.includes('"✓": "OK",') && ux.includes('"ℹ": "i",'), 'ASCII markers changed: re-check stories/cursor-secret-exfil.mdx and get-started/quickstart.mdx');
     const boot = source('cli/defenseclaw/bootstrap.py');
-    assert.ok(boot.includes('if roster is None and cfg.active_connectors() and _running_gateway_has_no_connector(cfg):') && boot.includes('guardrail.get("last_error") == "no connector configured"'), 'first run no longer restarts a gateway that booted with no connector: re-check get-started/first-run.mdx');
+    assert.ok(boot.includes('if roster is None and cfg.active_connectors() and _running_gateway_has_no_connector(cfg):') && boot.includes('guardrail.get("last_error") == "no connector configured"'), 'first run no longer restarts a gateway that booted with no connector: re-check reference/first-run.mdx');
     assert.ok(source('internal/gateway/sidecar.go').includes('s.health.SetGuardrail(StateDisabled, "no connector configured", details)'), 'the gateway no longer reports a no-connector boot on /health: re-check bootstrap._running_gateway_has_no_connector');
   });
 });
@@ -2889,11 +2889,11 @@ describe('first-run prompts, Codex .env block scope and managed hook sockets mat
     let at = -1;
     for (const needle of order) {
       const next = wizard.indexOf(needle, at + 1);
-      assert.ok(next > at, `first-run prompt moved or renamed: ${needle}: re-check get-started/first-run.mdx Path A`);
+      assert.ok(next > at, `first-run prompt moved or renamed: ${needle}: re-check reference/first-run.mdx Path A`);
       at = next;
     }
     for (const title of ['title = "Select active connector(s). Detected connectors are pre-selected."', 'title="Select connector(s) for action enforcement."', '"  " + ux.bold("Require human approval for risky actions?")', 'title="Select action connector(s) for LLM judge."']) {
-      assert.ok(init.includes(title), `first-run prompt renamed: ${title}: re-check get-started/first-run.mdx Path A`);
+      assert.ok(init.includes(title), `first-run prompt renamed: ${title}: re-check reference/first-run.mdx Path A`);
     }
   });
   it('writes the Codex .env block only on a managed install', () => {

@@ -47,7 +47,7 @@ export const baseOptions: BaseLayoutProps = {
     url: '/',
   },
   // Primary navigation, left to right, follows the reader's path: get
-  // started, download, pick a connector, check what works on which OS,
+  // started, download (the Quickstart's install step), pick a connector, check what works on which OS,
   // roll out to a fleet. The interactive tools sit in one menu so the
   // bar stays short. Icons show in the docs sidebar and the mobile menu;
   // the desktop home bar renders the text only.
@@ -63,8 +63,8 @@ export const baseOptions: BaseLayoutProps = {
       type: 'main',
       text: 'Download',
       icon: <Download />,
-      url: '/docs/get-started/download',
-      active: 'url',
+      url: '/docs/get-started/quickstart#install',
+      active: 'none',
     },
     {
       type: 'main',

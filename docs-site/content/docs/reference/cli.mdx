@@ -62,7 +62,7 @@ DefenseClaw ships three binaries. Each row below is on the Python CLI unless it 
 | Command | Use it for |
 | --- | --- |
 | `defenseclaw init` | Interactive first-run wizard. On a TTY it pre-selects installed hook connectors and lets you choose observe or action for each. Scripted multi-connector flags are `--observe-all` and `--action-connectors`; an explicit `--connector` keeps the single-connector path. `--api-port` and `--proxy-port` set the gateway API and guardrail proxy ports of a new configuration. |
-| `defenseclaw quickstart` | Zero-prompt first run for one connector with safe defaults. Pass `--connector <name>` when more than one is configured or detected. See [init and quickstart](/docs/get-started/first-run). |
+| `defenseclaw quickstart` | Zero-prompt first run for one connector with safe defaults. Pass `--connector <name>` when more than one is configured or detected. See [init and quickstart](/docs/reference/first-run). |
 | `defenseclaw doctor` | Health and repair check. See [Doctor](#doctor). |
 | `defenseclaw status` | Gateway state, the Policy line, and one block per active connector. The Policy line names the generation and the first 12 hex characters of the effective policy digest ([below](#policy-generation-and-digest)). `--json` adds a `policy` object. Secure Client has neither the Policy line nor the `policy` object. A connector whose hook files or registration drifted, or whose agent's own settings turn its hooks off (for example `disableAllHooks`), shows `DEGRADED` with the first problem and the step that fixes it. |
 | `defenseclaw version [--json] [--no-drift-exit]` | Versions of the CLI, the gateway binary and the OpenClaw plugin (`(not used)` unless OpenClaw is an active connector). Exits `1` when the versions differ (not with `--json` or `--no-drift-exit`) or a component fails to report. |
@@ -460,8 +460,8 @@ On a managed standalone device these are refused with exit `3`; see [Managed dev
 
 | Command | Interactive | Scripted | Notes |
 | --- | --- | --- | --- |
-| [`init`](/docs/get-started/first-run) | On a TTY | `--non-interactive --yes` plus option flags | `--fail-mode`, `--observe-all` and `--action-connectors` cover what it asks. |
-| [`quickstart`](/docs/get-started/first-run) | No | Always | Zero-prompt by design; use `init` for the wizard. |
+| [`init`](/docs/reference/first-run) | On a TTY | `--non-interactive --yes` plus option flags | `--fail-mode`, `--observe-all` and `--action-connectors` cover what it asks. |
+| [`quickstart`](/docs/reference/first-run) | No | Always | Zero-prompt by design; use `init` for the wizard. |
 | [`setup guardrail`](/docs/connectors/aliases) | Default | `--non-interactive` plus flags | Missing flags fall back to wizard defaults. Hook fail mode and judge fallback models have no flag here. |
 | [`setup <connector>`](/docs/connectors/aliases) | Yes | Flags plus `--yes` | With other connectors configured the default, also under `--yes`, is to add; `--replace` switches. With `--mode`, a TTY run does not ask for the mode again. |
 | `setup routing` | No | `--enable`, `--disable`, `--status` | The vLLM Semantic Router container: needs Docker. For the `rules` classifier use `defenseclaw routing setup`. |

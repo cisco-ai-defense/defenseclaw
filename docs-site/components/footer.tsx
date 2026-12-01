@@ -25,15 +25,14 @@ const columns: FooterColumn[] = [
     links: [
       { text: 'What is DefenseClaw', href: '/docs/get-started/what-is-defenseclaw' },
       { text: 'Quickstart', href: '/docs/get-started/quickstart' },
-      { text: 'Install', href: '/docs/get-started/install' },
-      { text: 'First run', href: '/docs/get-started/first-run' },
       { text: 'Upgrade', href: '/docs/get-started/upgrade' },
+      { text: 'Uninstall', href: '/docs/get-started/uninstall' },
     ],
   },
   {
     title: 'Download',
     links: [
-      { text: 'Install commands', href: '/docs/get-started/download' },
+      { text: 'Install commands', href: '/docs/get-started/quickstart#install' },
       { text: 'Windows guide', href: '/docs/get-started/windows' },
       { text: 'Command builder', href: '/docs/command-generator' },
       { text: 'Releases', href: `${site.repo.url}/releases`, external: true },

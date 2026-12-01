@@ -26,7 +26,7 @@ def page(name: str) -> str:
 
 def test_quickstart_explains_installer_choice_and_init() -> None:
     text = page("get-started/quickstart.mdx")
-    assert "<include>../../snippets/install-commands.mdx</include>" in text
+    assert '<InstallCommand command="curl -LsSf https://github.com/cisco-ai-defense/defenseclaw/releases/latest/download/install.sh | bash"' in text
     assert "defenseclaw setup <connector>" in text
     assert re.search(r"install.{0,90}(?:asks|pick|choose).{0,50}agent|install.{0,90}agent.{0,50}guard", text, re.I)
     assert re.search(r"defenseclaw init --connector [a-z]+", text)
@@ -88,7 +88,7 @@ def test_identity_redaction_warns_about_qualified_account_name() -> None:
 
 def test_quickstart_contract_accepts_equivalent_wording(monkeypatch) -> None:
     equivalent = """
-    <include>../../snippets/install-commands.mdx</include>
+    <InstallCommand command="curl -LsSf https://github.com/cisco-ai-defense/defenseclaw/releases/latest/download/install.sh | bash" />
     During installation, choose the agent to guard. The installer then prints
     the next command. Add others later using defenseclaw setup <connector>.
     ```bash

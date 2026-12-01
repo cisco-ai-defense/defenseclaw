@@ -127,8 +127,8 @@ The mirror must serve the paths GitHub serves: `releases/latest` (a redirect to 
 | Installed | Run |
 | --- | --- |
 | 0.8.8, 0.8.9 or 0.8.10 on macOS or Linux | `defenseclaw upgrade --yes` |
-| 0.8.7 or older on macOS or Linux | The `install.sh` command on [Install](/docs/get-started/download) |
-| Any 0.x version on Windows | The `install.ps1` command on [Install](/docs/get-started/download) |
+| 0.8.7 or older on macOS or Linux | The `install.sh` command on [Install](/docs/get-started/quickstart) |
+| Any 0.x version on Windows | The `install.ps1` command on [Install](/docs/get-started/quickstart) |
 | The 0.8.x macOS app | Download `DefenseClawMac-<version>-macos-arm64.dmg` from the latest release once; later updates use the app's Update button |
 
 `defenseclaw upgrade` on 0.8.7 or older, and on Windows, stops with a message such as `missing release-provenance.json; refusing before services are stopped`. Nothing was changed; use the install command.
@@ -241,7 +241,7 @@ Fixes for installer messages and failed upgrades on macOS, Linux and Windows.
 
 **Cause.** The platform is unsupported: an Intel Mac, Windows on ARM64 or x86. Rosetta and x64 emulation do not change that.
 
-**Fix.** Use a supported computer ([Install](/docs/get-started/download)).
+**Fix.** Use a supported computer ([Install](/docs/get-started/quickstart)).
 
 **Check.** The installer's message names the unsupported architecture.
 
@@ -370,7 +370,7 @@ Or go from 1.0.4 to 1.0.5 first, then back to 1.0.2: the 1.0.5 helper keeps that
 
 **Cause.** `defenseclaw upgrade` cannot upgrade 0.8.7 or older, or any 0.x on Windows.
 
-**Fix.** Run the install command from [Install](/docs/get-started/download). See [Upgrading from 0.x to 1.0](/docs/get-started/upgrade#upgrading-from-0x-to-10).
+**Fix.** Run the install command from [Install](/docs/get-started/quickstart). See [Upgrading from 0.x to 1.0](/docs/get-started/upgrade#upgrading-from-0x-to-10).
 
 **Check.** `defenseclaw --version` shows the new version.
 

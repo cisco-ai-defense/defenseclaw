@@ -38,8 +38,8 @@ export default function HomePage() {
             </p>
             <FirstBlockRunbook className={styles.heroRunbook} />
             <p className={styles.heroAfter}>
-              Release archives, the macOS menu-bar app and checksum steps are on the{' '}
-              <Link href="/docs/get-started/download">Download page</Link>.
+              OS requirements, the macOS menu-bar app and the one-step install-and-setup command are in the{' '}
+              <Link href="/docs/get-started/quickstart#install">Quickstart</Link>.
             </p>
           </div>
           <div className={styles.heroDemo}>
@@ -100,7 +100,7 @@ export default function HomePage() {
             <Link className="editorial-button editorial-button-primary" href="/docs/get-started/quickstart">
               Start the 5-minute quickstart
             </Link>
-            <Link className="editorial-button" href="/docs/get-started/download">Download page</Link>
+            <Link className="editorial-button" href="/docs/get-started/quickstart#install">Install commands</Link>
           </div>
         </div>
       </section>

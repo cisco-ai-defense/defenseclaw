@@ -578,7 +578,7 @@ def test_preflight_skips_a_python3_that_does_not_run(tmp_path: Path) -> None:
 
 
 def test_install_docs_cover_the_windows_source_build() -> None:
-    text = " ".join((ROOT / "docs-site/content/docs/get-started/install.mdx").read_text(encoding="utf-8").split())
+    text = " ".join((ROOT / "docs-site/content/docs/reference/build-from-source.mdx").read_text(encoding="utf-8").split())
     assert "Build from source on Windows" in text
     assert "Git Bash" in text and "py -3" in text and "core.autocrlf=false" in text
 
@@ -638,7 +638,7 @@ def test_repository_operator_pointers_delegate_to_the_canonical_website() -> Non
         "docs/CONFIG_FILES.md": "https://cisco-ai-defense.github.io/defenseclaw/docs/reference/configuration/",
         "docs/CONNECTOR-MATRIX.md": "https://cisco-ai-defense.github.io/defenseclaw/docs/connectors/compatibility/",
         "docs/ENV-VARS.md": "https://cisco-ai-defense.github.io/defenseclaw/docs/reference/env-vars/",
-        "docs/INSTALL.md": "https://cisco-ai-defense.github.io/defenseclaw/docs/get-started/install/",
+        "docs/INSTALL.md": "https://cisco-ai-defense.github.io/defenseclaw/docs/get-started/quickstart/",
         "docs/QUICKSTART.md": "https://cisco-ai-defense.github.io/defenseclaw/docs/get-started/quickstart/",
         "docs/REGISTRIES.md": "https://cisco-ai-defense.github.io/defenseclaw/docs/scanning/registries/",
         "docs/SPLUNK_APP.md": "https://cisco-ai-defense.github.io/defenseclaw/docs/observability/splunk/",
@@ -735,17 +735,17 @@ def test_published_posix_install_examples_default_to_latest_release() -> None:
         assert "INSTALL_URL=" not in text
         assert "INSTALL_VERSION" not in text
 
-    # The install page shows the command in an <InstallCommand> per OS tab, before
-    # anything else the page asks the reader to do.
+    # The Quickstart's install step shows the command in an <InstallCommand> per
+    # OS tab, before anything else the page asks the reader to do.
     install_page = (
-        ROOT / "docs-site/content/docs/get-started/install.mdx"
+        ROOT / "docs-site/content/docs/get-started/quickstart.mdx"
     ).read_text(encoding="utf-8")
     assert f'<InstallCommand command="{LATEST_POSIX_INSTALL_COMMAND}"' in install_page
     assert LATEST_WINDOWS_INSTALL_COMMAND in install_page
     assert "raw.githubusercontent.com/cisco-ai-defense/defenseclaw/" not in install_page
     assert "INSTALL_VERSION" not in install_page
     assert install_page.index(LATEST_POSIX_INSTALL_COMMAND) < install_page.index(
-        "## Check it worked"
+        "### Check the install"
     )
 
 
@@ -1023,7 +1023,9 @@ def test_v9_migration_docs_name_the_released_config_v8_source() -> None:
         "reference/migrate-v9.mdx",
         "get-started/upgrade.mdx",
         "get-started/upgrade.mdx",
-        "get-started/install.mdx",
+        "get-started/quickstart.mdx",
+        "get-started/uninstall.mdx",
+        "reference/build-from-source.mdx",
         "reference/cli.mdx",
         "reference/configuration.mdx",
         "enterprise/lifecycle.mdx",

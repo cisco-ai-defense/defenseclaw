@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Install and download facts for the landing page and /docs/get-started/download.
+ * Install and download facts for the landing page and the install step of /docs/get-started/quickstart.
  *
  * Every value comes from the installers and the release pipeline, never from
  * marketing copy:

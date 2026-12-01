@@ -104,7 +104,7 @@ def test_no_contract_pages_describe_the_gateway_start_gates_as_the_code_does():
     assert "In observe mode a version with no contract gets a warning in the gateway log" in text
     setup = (REPO / "cli/defenseclaw/commands/cmd_setup.py").read_text(encoding="utf-8")
     assert "the gateway installs no" not in setup
-    first_run = _page("get-started/first-run.mdx")
+    first_run = _page("reference/first-run.mdx")
     assert "has no hook contract is downgraded to observe" not in first_run
     assert "For Claude Code and Codex the gateway then does not start" not in first_run
     assert (
@@ -139,7 +139,7 @@ def test_pages_do_not_say_a_version_with_no_contract_is_saved_in_observe():
         not in trouble
     )
     assert "is not switched to observe" in trouble
-    first_run = _page("get-started/first-run.mdx")
+    first_run = _page("reference/first-run.mdx")
     assert "`defenseclaw quickstart --connector <name>` for quickstart" in first_run
     registry = json.loads((REPO / "internal/envvars/registry.json").read_text(encoding="utf-8"))
     drift = next(v for v in registry["entries"] if v["name"] == "DEFENSECLAW_ALLOW_HOOK_CONTRACT_DRIFT")

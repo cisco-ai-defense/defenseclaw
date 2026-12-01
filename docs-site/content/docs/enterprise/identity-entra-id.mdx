@@ -109,7 +109,7 @@ The script adds the SID to the built-in **Users** group with the Windows API `Ne
 
 ### Install DefenseClaw
 
-Install per user as in [Install](/docs/get-started/download), or deploy the standalone enterprise profile with Setup or your MDM ([Enterprise on Windows](/docs/enterprise/windows), [Intune on Windows](/docs/enterprise/mdm/intune-windows)). A per-user install has no group list on Windows, so only `users`, `connectors` and `agents` assignments can match there. The standalone enterprise profile reads each user's token groups through the SYSTEM enumerator.
+Install per user as in [Install](/docs/get-started/quickstart), or deploy the standalone enterprise profile with Setup or your MDM ([Enterprise on Windows](/docs/enterprise/windows), [Intune on Windows](/docs/enterprise/mdm/intune-windows)). A per-user install has no group list on Windows, so only `users`, `connectors` and `agents` assignments can match there. The standalone enterprise profile reads each user's token groups through the SYSTEM enumerator.
 
 ## 3. Linux
 
@@ -146,7 +146,7 @@ $ getent group defenseclaw-ml-team
 $
 ```
 
-Assign profiles by `users`, or add a local group of your own. Install DefenseClaw per user as that user, as in [Install](/docs/get-started/download). The Entra role is only for sign-in; DefenseClaw does not use it. The standalone enterprise package on an Entra Linux VM is Preview.
+Assign profiles by `users`, or add a local group of your own. Install DefenseClaw per user as that user, as in [Install](/docs/get-started/quickstart). The Entra role is only for sign-in; DefenseClaw does not use it. The standalone enterprise package on an Entra Linux VM is Preview.
 
 ### Himmelblau
 

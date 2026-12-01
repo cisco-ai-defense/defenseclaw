@@ -202,8 +202,8 @@ On a managed standalone device these are refused with exit `3`; see [Managed dev
 
 | Command | Interactive | Scripted | Notes |
 | --- | --- | --- | --- |
-| [`init`](/docs/get-started/first-run) | On a TTY | `--non-interactive --yes` plus option flags | `--fail-mode`, `--observe-all` and `--action-connectors` cover what it asks. |
-| [`quickstart`](/docs/get-started/first-run) | No | Always | Zero-prompt by design; use `init` for the wizard. |
+| [`init`](/docs/reference/first-run) | On a TTY | `--non-interactive --yes` plus option flags | `--fail-mode`, `--observe-all` and `--action-connectors` cover what it asks. |
+| [`quickstart`](/docs/reference/first-run) | No | Always | Zero-prompt by design; use `init` for the wizard. |
 | [`setup guardrail`](/docs/connectors/aliases) | Default | `--non-interactive` plus flags | Missing flags fall back to wizard defaults. Hook fail mode and judge fallback models have no flag here. |
 | [`setup <connector>`](/docs/connectors/aliases) | Yes | Flags plus `--yes` | With other connectors configured the default, also under `--yes`, is to add; `--replace` switches. With `--mode`, a TTY run does not ask for the mode again. |
 | `setup` (no subcommand) | Connector picker; unchecked connectors are removed | `-c/--connector` (repeatable), `--detected`, `--all` or `--add-detected`, plus `--mode` and `--yes` | The scripted flags add the named connectors, or update them when already set up, and leave every other connector and its settings as they are (a connector new to the roster gets the same AI discovery and scanner defaults as `setup <connector>`, only where the host has not set them: AI discovery already on, a scanner mode other than the shipped default, or an AI Defense key stays as it is; discovery that was turned off on purpose is turned on, because it cannot be told apart from never set); the output lists what was set up, any mode change (`was observe`) and the connectors left as they were. Only the picker sets the exact roster. To remove one from a script, use `setup remove`. |
@@ -235,7 +235,7 @@ The install tree and the programs are listed under [What the install creates](/d
 
 ## Installer
 
-`install.sh` (macOS and Linux) and `install.ps1` (Windows) install, upgrade, repair and roll back DefenseClaw for one account. The one-line commands are on [Install](/docs/get-started/download).
+`install.sh` (macOS and Linux) and `install.ps1` (Windows) install, upgrade, repair and roll back DefenseClaw for one account. The one-line commands are on [Install](/docs/get-started/quickstart).
 
 The installer downloads the release's gateway, CLI wheel and a hash-pinned list of the CLI's Python dependencies, and checks each file against `checksums.txt`. With `cosign` 2.0 or later it also verifies the Sigstore signature on `checksums.txt`. It installs `uv` if you do not have it. Either check failing stops the install before it changes anything.
 

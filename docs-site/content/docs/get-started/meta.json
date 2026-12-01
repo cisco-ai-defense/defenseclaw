@@ -2,13 +2,10 @@
   "title": "Get started",
   "pages": [
     "what-is-defenseclaw",
-    "download",
-    "install",
     "quickstart",
-    "first-run",
-    "first-guardrail",
     "unified-llm-key",
     "upgrade",
+    "uninstall",
     "windows"
   ]
 }
