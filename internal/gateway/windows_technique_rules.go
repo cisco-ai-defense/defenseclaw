@@ -26,13 +26,9 @@ import "github.com/defenseclaw/defenseclaw/internal/actionfacts"
 // installs, through the tier table gate row (tierGateManaged).
 var windowsTechniqueScopeRules = []provenScopeRule{
 	{ruleID: "persistence.windows_autostart_registry_write", proves: factsProof(actionfacts.WindowsAutostartRegistryWrite), tiered: true},
-	{ruleID: "privilege.windows_elevation_handler_hijack", proves: factsProof(actionfacts.WindowsElevationHandlerHijack), tiered: true},
 	{ruleID: "tamper.windows_security_control_weaken", proves: factsProof(actionfacts.WindowsSecurityControlWeakening), tiered: true},
 	{ruleID: "tamper.windows_event_log_clear", proves: factsProof(actionfacts.WindowsEventLogClear), tiered: true},
 	{ruleID: "credential.windows_credential_store_copy", proves: factsProof(actionfacts.WindowsCredentialStoreCopy), tiered: true},
-	{ruleID: "credential.windows_attack_tool_run", proves: factsProof(actionfacts.WindowsAttackToolRun), tiered: true},
-	{ruleID: "impact.windows_shadow_copy_delete", proves: factsProof(actionfacts.WindowsShadowCopyDelete), tiered: true},
-	{ruleID: "account.windows_privileged_account_change", proves: factsProof(actionfacts.WindowsPrivilegedAccountChange), tiered: true},
 }
 
 func factsProof(proves func(actionfacts.Facts) bool) func(actionfacts.Input, actionfacts.Facts) bool {

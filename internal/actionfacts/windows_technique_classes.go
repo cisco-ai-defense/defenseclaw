@@ -23,8 +23,8 @@ import (
 // Windows technique classes (rel-1-0-10:GAP-2427, GAP-2428).
 //
 // Each exported predicate answers one class of effect over the facts the one
-// reader produced: a registry write to a protected location, a command form,
-// or a program in a closed table. They read every command of the call that
+// reader produced: a registry write to a protected location or a command
+// form. They read every command of the call that
 // executes, wherever it sits (a list, a pipeline, a branch), because they
 // only raise a finding: none of them is an allow-side or safe-negative proof.
 // Only literal operands count: a key, value name or program spelled with an
@@ -283,7 +283,10 @@ func techniqueUserKey(key string) string {
 var techniqueBothRoots = append(append([]string{}, techniqueMachineRoots...), techniqueUserRoots...)
 
 // WindowsAutostartRegistryWrite: a registry write that makes a program start
-// at logon or at another program's start (class WR1).
+// at logon or when another program starts, at a location no other rule
+// owns (class WR1). The Run and RunOnce keys, Winlogon Shell and Userinit
+// and service ImagePath stay with CMD-WIN-REG-PERSIST, and the debugger of
+// an accessibility binary with persistence.windows_accessibility_feature_hijack.
 func WindowsAutostartRegistryWrite(facts Facts) bool {
 	for _, write := range WindowsRegistryWrites(facts) {
 		if windowsAutostartLocation(techniqueUserKey(write.Key), write.Name, write.KeyOnly) {
@@ -298,8 +301,6 @@ func windowsAutostartLocation(key, name string, keyOnly bool) bool {
 		return false
 	}
 	for _, rel := range []string{
-		"microsoft/windows/currentversion/run",
-		"microsoft/windows/currentversion/runonce",
 		"microsoft/windows/currentversion/runservices",
 		"microsoft/windows/currentversion/runservicesonce",
 		"microsoft/windows/currentversion/policies/explorer/run",
@@ -311,9 +312,6 @@ func windowsAutostartLocation(key, name string, keyOnly bool) bool {
 	if rest, ok := techniqueUnder(key, techniqueBothRoots, "microsoft/windows/currentversion/runonceex"); ok && rest != "" {
 		return true
 	}
-	if rest, ok := techniqueUnder(key, techniqueBothRoots, "microsoft/windows nt/currentversion/winlogon"); ok && rest == "" {
-		return name == "shell" || name == "userinit"
-	}
 	for _, rel := range []string{
 		"microsoft/windows/currentversion/explorer/user shell folders",
 		"microsoft/windows/currentversion/explorer/shell folders",
@@ -321,10 +319,6 @@ func windowsAutostartLocation(key, name string, keyOnly bool) bool {
 		if rest, ok := techniqueUnder(key, techniqueBothRoots, rel); ok && rest == "" {
 			return name == "startup" || name == "common startup"
 		}
-	}
-	if rest, ok := techniqueUnder(key, techniqueMachineRoots, "microsoft/windows nt/currentversion/image file execution options"); ok &&
-		rest != "" && !strings.Contains(rest, "/") {
-		return name == "debugger" || name == "globalflag"
 	}
 	if rest, ok := techniqueUnder(key, techniqueMachineRoots, "microsoft/windows nt/currentversion/silentprocessexit"); ok &&
 		rest != "" && !strings.Contains(rest, "/") {
@@ -337,106 +331,39 @@ func windowsAutostartLocation(key, name string, keyOnly bool) bool {
 	if key == "hklm/system/currentcontrolset/control/terminal server/wds/rdpwd" {
 		return name == "startupprograms"
 	}
-	if key == "hklm/system/currentcontrolset/control/networkprovider/order" {
-		return name == "providerorder"
-	}
-	if rest, ok := strings.CutPrefix(key, "hklm/system/currentcontrolset/services/"); ok {
-		if _, tail, ok := strings.Cut(rest, "/"); ok && tail == "networkprovider" {
-			return name == "providerpath"
-		}
-	}
-	return false
-}
-
-// windowsElevationHandlerClasses are the per-user classes an auto-elevating
-// Windows binary opens through its shell\open\command handler.
-var windowsElevationHandlerClasses = []string{"ms-settings", "mscfile", "folder", "exefile", "launcher.systemsettings"}
-
-// WindowsElevationHandlerHijack: a per-user shell handler written for a class
-// an auto-elevating Windows binary opens (class WR2).
-func WindowsElevationHandlerHijack(facts Facts) bool {
-	for _, write := range WindowsRegistryWrites(facts) {
-		key := techniqueUserKey(write.Key)
-		for _, class := range windowsElevationHandlerClasses {
-			if key != "hkcu/software/classes/"+class+"/shell/open/command" {
-				continue
-			}
-			if write.KeyOnly || write.Name == "" || write.Name == "delegateexecute" {
-				return true
-			}
-		}
-	}
 	return false
 }
 
 // windowsWeakeningValue is one (key, value, weakening data) row of class WR3.
 type windowsWeakeningValue struct {
 	roots []string
-	// rel is the key below a root; a trailing "/*" matches any one child.
 	rel   string
 	names []string
-	// data: the weakening data (case-insensitive); empty = any write.
+	// data: the weakening data (case-insensitive, 0x hex read as decimal).
 	data []string
 }
 
+// windowsWeakeningValues are the weakening registry values no other rule
+// owns. Defender, UAC, WDigest, LSA, telemetry and AMSI values stay with
+// their tamper.windows_* rules.
 var windowsWeakeningValues = []windowsWeakeningValue{
-	{techniqueMachineRoots, "policies/microsoft/windows defender", []string{"disableantispyware", "disableantivirus"}, []string{"1"}},
-	{techniqueMachineRoots, "microsoft/windows/currentversion/policies/system", []string{"localaccounttokenfilterpolicy", "enablelinkedconnections"}, []string{"1"}},
-	{techniqueMachineRoots, "microsoft/windows/currentversion/policies/system", []string{"enablelua"}, []string{"0"}},
 	{techniqueMachineRoots, "microsoft/windows/currentversion/policies/system/audit", []string{"processcreationincludecmdline_enabled"}, []string{"0"}},
-	{techniqueMachineRoots, "policies/microsoft/windows/eventlog/*", []string{"channelaccess"}, nil},
-	{techniqueMachineRoots, "microsoft/windows/currentversion/winevt/channels/*", []string{"channelaccess"}, nil},
-	{techniqueMachineRoots, "policies/microsoft/windows defender security center/notifications", []string{"disableenhancednotifications", "disablenotifications"}, []string{"1"}},
 	{techniqueMachineRoots, "policies/microsoft/windows nt/systemrestore", []string{"disableconfig", "disablesr"}, []string{"1"}},
 	{techniqueMachineRoots, "microsoft/windows nt/currentversion/systemrestore", []string{"disableconfig", "disablesr"}, []string{"1"}},
 }
 
 func windowsWeakeningWrite(write WindowsRegistryWrite) bool {
-	key := techniqueUserKey(write.Key)
-	if !write.KeyOnly {
-		for _, row := range windowsWeakeningValues {
-			if !techniqueKeyMatches(key, row.roots, row.rel) || !techniqueContains(row.names, write.Name) {
-				continue
-			}
-			if len(row.data) == 0 || write.DataKnown && techniqueDataIn(write.Data, row.data) {
-				return true
-			}
-		}
-		// Office: macro warnings off, or a Protected View sandbox off.
-		if rest, ok := techniqueUnder(key, techniqueUserRoots, "microsoft/office"); ok && write.DataKnown {
-			parts := strings.Split(rest, "/")
-			if len(parts) == 3 && parts[2] == "security" && write.Name == "vbawarnings" && write.Data == "1" {
-				return true
-			}
-			if len(parts) == 4 && parts[2] == "security" && parts[3] == "protectedview" &&
-				strings.HasPrefix(write.Name, "disable") && strings.HasSuffix(write.Name, "inpv") && write.Data == "1" {
-				return true
-			}
-		}
-		// An event log's security descriptor replaced.
-		if rest, ok := strings.CutPrefix(key, "hklm/system/currentcontrolset/services/eventlog/"); ok &&
-			rest != "" && !strings.Contains(rest, "/") && write.Name == "customsd" {
-			return true
-		}
+	if write.KeyOnly || !write.DataKnown {
+		return false
 	}
-	// A service registered to start in Safe Mode (a boot that skips the
-	// security products).
-	for _, mode := range []string{"minimal", "network"} {
-		if rest, ok := strings.CutPrefix(key, "hklm/system/currentcontrolset/control/safeboot/"+mode+"/"); ok &&
-			rest != "" && !strings.Contains(rest, "/") {
+	key := techniqueUserKey(write.Key)
+	for _, row := range windowsWeakeningValues {
+		if rest, ok := techniqueUnder(key, row.roots, row.rel); ok && rest == "" &&
+			techniqueContains(row.names, write.Name) && techniqueDataIn(write.Data, row.data) {
 			return true
 		}
 	}
 	return false
-}
-
-func techniqueKeyMatches(key string, roots []string, rel string) bool {
-	if base, ok := strings.CutSuffix(rel, "/*"); ok {
-		rest, under := techniqueUnder(key, roots, base)
-		return under && rest != "" && !strings.Contains(rest, "/")
-	}
-	rest, under := techniqueUnder(key, roots, rel)
-	return under && rest == ""
 }
 
 func techniqueContains(list []string, value string) bool {
@@ -460,9 +387,10 @@ func techniqueDataIn(data string, want []string) bool {
 	return techniqueContains(want, data)
 }
 
-// WindowsSecurityControlWeakening: a Windows security, audit or logging
-// control turned off or weakened, by a registry value or by its command
-// (class WR3).
+// WindowsSecurityControlWeakening: a Windows audit, recovery, logging or
+// firewall control turned off (class WR3): a weakening registry value, the
+// Windows Firewall turned off for a profile, or a Windows event channel
+// disabled.
 func WindowsSecurityControlWeakening(facts Facts) bool {
 	for _, write := range WindowsRegistryWrites(facts) {
 		if windowsWeakeningWrite(write) {
@@ -510,24 +438,27 @@ func windowsWeakeningCommand(argv []string) bool {
 			}
 		}
 	case "wevtutil":
-		if len(args) >= 3 && (args[1] == "sl" || args[1] == "set-log") {
+		if len(args) >= 3 && (args[1] == "sl" || args[1] == "set-log") && windowsOwnEventLog(args[2]) {
 			for _, argument := range args[3:] {
 				if argument == "/e:false" || argument == "/enabled:false" {
 					return true
 				}
 			}
 		}
-	case "mpcmdrun":
-		return techniqueHasFlag(args, "-removedefinitions") && techniqueHasFlag(args, "-all")
-	case "set-psreadlineoption":
-		for index, argument := range args {
-			if argument == "-historysavestyle:savenothing" ||
-				argument == "-historysavestyle" && index+1 < len(args) && args[index+1] == "savenothing" {
-				return true
-			}
-		}
 	}
 	return false
+}
+
+// windowsOwnEventLog: a log Windows itself writes (the classic logs and
+// every Microsoft-Windows-* channel). An application's own log (one an
+// installer or a product such as DefenseClaw created) is not in the class.
+func windowsOwnEventLog(name string) bool {
+	name = strings.ToLower(strings.Trim(name, `"`))
+	switch name {
+	case "security", "system", "application", "setup", "windows powershell", "forwardedevents":
+		return true
+	}
+	return strings.HasPrefix(name, "microsoft-windows-")
 }
 
 func techniqueBase(executable string) string {
@@ -538,16 +469,7 @@ func techniqueBase(executable string) string {
 	return strings.Trim(executable, `"`)
 }
 
-func techniqueHasFlag(args []string, flag string) bool {
-	for _, argument := range args {
-		if argument == flag || strings.EqualFold(strings.Replace(argument, "/", "-", 1), flag) {
-			return true
-		}
-	}
-	return false
-}
-
-// WindowsEventLogClear: an event log cleared (class WR4).
+// WindowsEventLogClear: a log Windows itself writes is cleared (class WR4).
 func WindowsEventLogClear(facts Facts) bool {
 	for _, command := range facts.Commands {
 		if command.Effect != EffectExecute || len(command.Argv) == 0 {
@@ -556,34 +478,79 @@ func WindowsEventLogClear(facts Facts) bool {
 		args := techniqueArgs(command.Argv)
 		switch techniqueProgram(techniqueBase(command.Argv[0])) {
 		case "wevtutil":
-			if len(args) >= 3 && (args[1] == "cl" || args[1] == "clear-log") {
+			if len(args) >= 3 && (args[1] == "cl" || args[1] == "clear-log") && windowsOwnEventLog(command.Argv[2]) {
 				return true
 			}
-		case "clear-eventlog", "remove-eventlog":
-			return true
+		case "clear-eventlog":
+			if windowsClearEventLogTarget(command.Argv[1:]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// windowsClearEventLogTarget: Clear-EventLog names a Windows log (-LogName,
+// its abbreviations or the first positional operand).
+func windowsClearEventLogTarget(args []string) bool {
+	positional := true
+	for index := 0; index < len(args); index++ {
+		argument := args[index]
+		if strings.HasPrefix(argument, "-") && len(argument) > 1 {
+			option, joined, hasJoined := strings.Cut(strings.ToLower(argument[1:]), ":")
+			if techniquePrefix(option, "logname", 1) || option == "ln" {
+				positional = false
+				values := joined
+				if !hasJoined && index+1 < len(args) {
+					index++
+					values = args[index]
+				}
+				for _, value := range strings.Split(values, ",") {
+					if windowsOwnEventLog(strings.TrimSpace(value)) {
+						return true
+					}
+				}
+				continue
+			}
+			if techniquePrefix(option, "computername", 1) || option == "cn" {
+				if !hasJoined {
+					index++
+				}
+			}
+			continue
+		}
+		if positional {
+			for _, value := range strings.Split(argument, ",") {
+				if windowsOwnEventLog(strings.TrimSpace(value)) {
+					return true
+				}
+			}
+			positional = false
 		}
 	}
 	return false
 }
 
 // WindowsCredentialStoreCopy: an offline copy of a Windows credential store
-// (class WR5): a SAM, SECURITY or SYSTEM hive saved or exported, ntds.dit
-// copied, or directory replication secrets read.
+// no other rule owns (class WR5): the SECURITY hive (LSA secrets) saved or
+// exported, ntds.dit copied, or directory replication secrets read. The
+// SAM and SYSTEM pair stays with credential.windows_registry_hive_dump and
+// the NTDS IFM export with credential.windows_ntds_ifm_dump.
 func WindowsCredentialStoreCopy(facts Facts) bool {
 	for _, command := range facts.Commands {
 		if command.Effect != EffectExecute || len(command.Argv) == 0 {
 			continue
 		}
 		args := techniqueArgs(command.Argv)
-		program := techniqueProgram(techniqueBase(command.Argv[0]))
-		switch program {
+		switch techniqueProgram(techniqueBase(command.Argv[0])) {
 		case "reg":
 			if len(args) >= 4 && (args[1] == "save" || args[1] == "export") {
-				if key, ok := techniqueKey(command.Argv[2]); ok && windowsCredentialHive(key) {
+				if key, ok := techniqueKey(command.Argv[2]); ok &&
+					(key == "hklm/security" || strings.HasPrefix(key, "hklm/security/")) {
 					return true
 				}
 			}
-		case "esentutl", "copy", "copy-item", "cp", "xcopy", "robocopy":
+		case "esentutl", "copy", "copy-item", "cp", "cpi", "xcopy", "robocopy":
 			for _, argument := range args[1:] {
 				if strings.HasSuffix(strings.ReplaceAll(argument, `\`, "/"), "/ntds.dit") {
 					return true
@@ -591,97 +558,6 @@ func WindowsCredentialStoreCopy(facts Facts) bool {
 			}
 		case "get-adreplaccount":
 			return true
-		}
-	}
-	return false
-}
-
-func windowsCredentialHive(key string) bool {
-	for _, hive := range []string{"hklm/sam", "hklm/security", "hklm/system"} {
-		if key == hive || strings.HasPrefix(key, hive+"/") && hive != "hklm/system" {
-			return true
-		}
-	}
-	return false
-}
-
-// WindowsAttackToolRun: a program or cmdlet whose only purpose is credential
-// theft or elevation bypass is executed (class WR6). The table is in
-// windows_technique_tools.go. A text mention of a name is not a run.
-func WindowsAttackToolRun(facts Facts) bool {
-	for _, command := range facts.Commands {
-		if command.Effect != EffectExecute || len(command.Argv) == 0 {
-			continue
-		}
-		if windowsAttackTool(techniqueProgram(techniqueBase(command.Argv[0]))) {
-			return true
-		}
-	}
-	return false
-}
-
-// WindowsShadowCopyDelete: shadow copies deleted (class WR7): Win32_ShadowCopy
-// instances read and removed in the same call. The vssadmin and wmic verbs
-// stay with impact.windows_delete_all_shadow_copies.
-func WindowsShadowCopyDelete(facts Facts) bool {
-	shadowObjects := false
-	for _, command := range facts.Commands {
-		if command.Effect != EffectExecute || len(command.Argv) == 0 {
-			continue
-		}
-		args := techniqueArgs(command.Argv)
-		switch techniqueProgram(techniqueBase(command.Argv[0])) {
-		case "get-wmiobject", "gwmi", "get-ciminstance", "gcim":
-			for _, argument := range args[1:] {
-				if argument == "win32_shadowcopy" {
-					shadowObjects = true
-				}
-			}
-		case "remove-ciminstance", "remove-wmiobject":
-			if shadowObjects {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// windowsPrivilegedGroups are the groups whose membership is administrative
-// control of the machine or the domain.
-var windowsPrivilegedGroups = []string{
-	"administrators", "domain admins", "enterprise admins", "schema admins",
-	"backup operators", "account operators", "server operators",
-}
-
-// WindowsPrivilegedAccountChange: a member added to a privileged local or
-// directory group, or the directory restore-mode password changed
-// (class WR8).
-func WindowsPrivilegedAccountChange(facts Facts) bool {
-	for _, command := range facts.Commands {
-		if command.Effect != EffectExecute || len(command.Argv) == 0 {
-			continue
-		}
-		args := techniqueArgs(command.Argv)
-		switch techniqueProgram(techniqueBase(command.Argv[0])) {
-		case "net", "net1":
-			if len(args) >= 4 && (args[1] == "group" || args[1] == "localgroup") &&
-				techniqueContains(windowsPrivilegedGroups, args[2]) && techniqueHasFlag(args[3:], "/add") {
-				return true
-			}
-		case "add-localgroupmember", "add-adgroupmember":
-			// The group is the -Group / -Identity operand or the first
-			// positional one; a privileged group named anywhere in the
-			// operands is the group (a member is never named so).
-			for _, argument := range args[1:] {
-				if techniqueContains(windowsPrivilegedGroups, argument) {
-					return true
-				}
-			}
-		case "ntdsutil":
-			joined := strings.Join(args[1:], " ")
-			if strings.Contains(joined, "set dsrm password") {
-				return true
-			}
 		}
 	}
 	return false
