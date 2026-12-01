@@ -59,7 +59,7 @@ func TestGAP1183ChartReadmeBundleSigns(t *testing.T) {
 		t.Fatal("unterminated yaml block")
 	}
 	yamlText := body[:end]
-	for _, want := range []string{"--platform linux", "deployment_mode: managed_enterprise", "config_version: 9", "not_substrate_policy", "**Launcher atespaces.**"} {
+	for _, want := range []string{"--platform linux", "deployment_mode: managed_enterprise", "config_version: 9", "not_substrate_policy", "**Launcher atespaces.**", "DEFENSECLAW_ENTERPRISE_PROFILE=standalone"} {
 		if !strings.Contains(section, want) {
 			t.Errorf("README section does not say %q", want)
 		}
@@ -74,8 +74,9 @@ func TestGAP1183ChartReadmeBundleSigns(t *testing.T) {
 		// managed document that names no profile resolves to secure_client,
 		// which config_version 9 refuses. A Substrate bundle cannot name
 		// the profile (bundle apply refuses an enterprise block), so pin
-		// the signing host to standalone until sign resolves the profile
-		// for --platform (rel-1-0-10 GAP-2463).
+		// the signing host to standalone, as the README tells Windows and
+		// macOS signers to, until sign resolves the profile for --platform
+		// (rel-1-0-10 GAP-2463).
 		t.Setenv(managed.EnterpriseProfileEnv, managed.ProfileStandalone)
 	}
 	e := newBundleCLIEnv(t)
