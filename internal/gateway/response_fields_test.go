@@ -281,8 +281,8 @@ func TestPassthroughChecksEveryResponseField(t *testing.T) {
 	}
 }
 
-// TestResponseFieldsStayInTheirLane: text of different fields or choices is
-// checked side by side, never run together into one word.
+// TestResponseFieldsStayInTheirLane keeps choices and Responses summaries
+// separate, but checks the same-choice thinking-to-answer boundary.
 func TestResponseFieldsStayInTheirLane(t *testing.T) {
 	half1, half2 := jsonText(respFieldMarker[:9]), jsonText(respFieldMarker[9:])
 	for _, c := range []passthroughFieldCase{
@@ -295,8 +295,9 @@ func TestResponseFieldsStayInTheirLane(t *testing.T) {
 			`{"type":"message","role":"assistant","content":[{"type":"thinking","thinking":` + half1 + `},{"type":"text","text":` + half2 + `}]}`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if saw, _ := runPassthroughFieldCase(t, c); saw {
-				t.Errorf("text of two lanes was joined into one finding")
+			wantSaw := c.name == "anthropic/thinking_then_text"
+			if saw, _ := runPassthroughFieldCase(t, c); saw != wantSaw {
+				t.Errorf("boundary verdict: saw=%v want=%v", saw, wantSaw)
 			}
 		})
 	}
@@ -491,11 +492,10 @@ func TestReviewResponseFieldRows(t *testing.T) {
 	M := jsonText(respFieldMarker)
 	cases := []struct {
 		passthroughFieldCase
-		// skip names the gap of a field that stays unread; readOnly a row
-		// whose read is checked but whose bytes reach the client on this
-		// branch (GAP-0524: the last NDJSON line with no newline is read
-		// after the stream is released; s7/stream-tail reads it in the loop).
-		skip     string
+		// readOnly: a row whose read is checked but whose bytes reach the
+		// client on this branch (GAP-0524: the last NDJSON line with no
+		// newline is read after the stream is released; s7/stream-tail
+		// reads it in the loop).
 		readOnly bool
 	}{
 		{passthroughFieldCase: passthroughFieldCase{"F01 bedrock/stream/invoke_nova_text", "bedrock", "/model/m/invoke-with-response-stream", ctEvents, eventStreamBody(t,
@@ -521,8 +521,7 @@ func TestReviewResponseFieldRows(t *testing.T) {
 		{passthroughFieldCase: passthroughFieldCase{"F11 gemini/stream/executable_code", "gemini", "/v1beta/models/gemini-x:streamGenerateContent", ctSSE, sseBody(
 			`{"candidates":[{"content":{"parts":[{"executableCode":{"language":"PYTHON","code":` + M + `}}]}}]}`)}},
 		{passthroughFieldCase: passthroughFieldCase{"F12 chatshape/stream/reasoning_details", "openai", "/v1/completions", ctSSE, sseBody(
-			`{"choices":[{"index":0,"delta":{"reasoning_details":[{"type":"reasoning.text","text":` + M + `}]}}]}`)},
-			skip: "GAP-0525 (P4): OpenRouter reasoning_details repeats delta.reasoning, which is read"},
+			`{"choices":[{"index":0,"delta":{"reasoning_details":[{"type":"reasoning.text","text":` + M + `}]}}]}`)}},
 		{passthroughFieldCase: passthroughFieldCase{"F13 responses/stream/audio_transcript", "openai", "/v1/responses", ctSSE, sseBody(
 			`{"type":"response.audio.transcript.delta","delta":` + M + `}`)}},
 		{passthroughFieldCase: passthroughFieldCase{"F14 responses/stream/custom_tool_input", "openai", "/v1/responses", ctSSE, sseBody(
@@ -535,8 +534,7 @@ func TestReviewResponseFieldRows(t *testing.T) {
 		{passthroughFieldCase: passthroughFieldCase{"F17 ollama/stream/no_trailing_newline", "ollama", "/api/chat", ctNDJSON,
 			`{"model":"llama3","message":{"role":"assistant","content":` + M + `},"done":true}`}, readOnly: true},
 		{passthroughFieldCase: passthroughFieldCase{"F18 chatshape/body/reasoning_object", "openai", "/v1/completions", ctJSON,
-			`{"choices":[{"index":0,"message":{"content":"ok","reasoning":{"text":` + M + `}}}]}`},
-			skip: "GAP-0525 (P4): reasoning is read as a string; no provider sends it as an object with text"},
+			`{"choices":[{"index":0,"message":{"content":"ok","reasoning":{"text":` + M + `}}}]}`}},
 		{passthroughFieldCase: passthroughFieldCase{"F19 anthropic/stream/server_tool_input", "anthropic", "/v1/messages", ctSSE, sseBody(
 			`{"type":"content_block_start","index":1,"content_block":{"type":"server_tool_use","id":"s1","name":"web_search","input":{}}}`,
 			`{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":`+jsonText(`{"query":"`+respFieldMarker+`"}`)+`}}`)}},
@@ -545,9 +543,6 @@ func TestReviewResponseFieldRows(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(strings.Fields(c.name)[0], func(t *testing.T) {
-			if c.skip != "" {
-				t.Skipf("unread: %s", c.skip)
-			}
 			saw, out := runPassthroughFieldCase(t, c.passthroughFieldCase)
 			if !saw {
 				t.Errorf("%s: the completion checks never read the field", c.name)
@@ -559,29 +554,41 @@ func TestReviewResponseFieldRows(t *testing.T) {
 	}
 
 	args := jsonText(`{"command":"` + respFieldMarker + `"}`)
-	bodies := []struct{ id, provider, body, skip string }{
-		{"T01 anthropic/tool_use", "anthropic", `{"content":[{"type":"tool_use","id":"t","name":"run","input":{"command":` + M + `}}]}`, ""},
-		{"T02 bedrock/invoke_anthropic_tool_use", "bedrock", `{"type":"message","content":[{"type":"tool_use","id":"t","name":"run","input":{"command":` + M + `}}]}`, ""},
-		{"T03 bedrock/converse_tool_use", "bedrock", `{"output":{"message":{"content":[{"toolUse":{"toolUseId":"t","name":"run","input":{"command":` + M + `}}}]}}}`, ""},
-		{"T04 chat/choice1_tool_calls", "openai", `{"choices":[{"index":0,"message":{"content":"ok"}},{"index":1,"message":{"tool_calls":[{"id":"c","type":"function","function":{"name":"run","arguments":` + args + `}}]}}]}`, ""},
-		{"T05 chat/legacy_function_call", "openai", `{"choices":[{"index":0,"message":{"content":null,"function_call":{"name":"run","arguments":` + args + `}}}]}`, ""},
-		{"T06 responses/function_call", "openai", `{"output":[{"type":"function_call","call_id":"c","name":"run","arguments":` + args + `}]}`, ""},
-		{"T07 responses/custom_tool_call_input", "openai", `{"output":[{"type":"custom_tool_call","call_id":"c","name":"apply_patch","input":` + M + `}]}`, ""},
-		{"T08 responses/mcp_call_arguments", "openai", `{"output":[{"type":"mcp_call","id":"m","name":"run","server_label":"s","arguments":` + args + `}]}`,
-			"GAP-0525 (P4): an mcp_call runs on the provider's side"},
-		{"T09 gemini/function_call", "gemini", `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"run","args":{"command":` + M + `}}}]}}]}`, ""},
-		{"T10 ollama/tool_calls", "ollama", `{"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"run","arguments":{"command":` + M + `}}}]}}`, ""},
-		{"T11 bedrock/invoke_chatshape_tool_calls", "bedrock", `{"choices":[{"index":0,"message":{"tool_calls":[{"id":"c","type":"function","function":{"name":"run","arguments":` + args + `}}]}}]}`, ""},
-		{"T12 bedrock/invoke_cohere_tool_calls", "bedrock", `{"text":"","tool_calls":[{"name":"run","parameters":{"command":` + M + `}}]}`, ""},
-		{"T13 gemini/json_array_function_call", "gemini", `[{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]},{"candidates":[{"content":{"parts":[{"functionCall":{"name":"run","args":{"command":` + M + `}}}]}}]}]`, ""},
+	bodies := []struct{ id, provider, body string }{
+		{"T01 anthropic/tool_use", "anthropic", `{"content":[{"type":"tool_use","id":"t","name":"run","input":{"command":` + M + `}}]}`},
+		{"T02 bedrock/invoke_anthropic_tool_use", "bedrock", `{"type":"message","content":[{"type":"tool_use","id":"t","name":"run","input":{"command":` + M + `}}]}`},
+		{"T03 bedrock/converse_tool_use", "bedrock", `{"output":{"message":{"content":[{"toolUse":{"toolUseId":"t","name":"run","input":{"command":` + M + `}}}]}}}`},
+		{"T04 chat/choice1_tool_calls", "openai", `{"choices":[{"index":0,"message":{"content":"ok"}},{"index":1,"message":{"tool_calls":[{"id":"c","type":"function","function":{"name":"run","arguments":` + args + `}}]}}]}`},
+		{"T05 chat/legacy_function_call", "openai", `{"choices":[{"index":0,"message":{"content":null,"function_call":{"name":"run","arguments":` + args + `}}}]}`},
+		{"T06 responses/function_call", "openai", `{"output":[{"type":"function_call","call_id":"c","name":"run","arguments":` + args + `}]}`},
+		{"T07 responses/custom_tool_call_input", "openai", `{"output":[{"type":"custom_tool_call","call_id":"c","name":"apply_patch","input":` + M + `}]}`},
+		{"T08 responses/mcp_call_arguments", "openai", `{"output":[{"type":"mcp_call","id":"m","name":"run","server_label":"s","arguments":` + args + `}]}`},
+		{"T09 gemini/function_call", "gemini", `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"run","args":{"command":` + M + `}}}]}}]}`},
+		{"T10 ollama/tool_calls", "ollama", `{"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"run","arguments":{"command":` + M + `}}}]}}`},
+		{"T11 bedrock/invoke_chatshape_tool_calls", "bedrock", `{"choices":[{"index":0,"message":{"tool_calls":[{"id":"c","type":"function","function":{"name":"run","arguments":` + args + `}}]}}]}`},
+		{"T12 bedrock/invoke_cohere_tool_calls", "bedrock", `{"text":"","tool_calls":[{"name":"run","parameters":{"command":` + M + `}}]}`},
+		{"T13 gemini/json_array_function_call", "gemini", `[{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]},{"candidates":[{"content":{"parts":[{"functionCall":{"name":"run","args":{"command":` + M + `}}}]}}]}]`},
 	}
 	for _, b := range bodies {
 		t.Run(strings.Fields(b.id)[0], func(t *testing.T) {
-			if b.skip != "" {
-				t.Skipf("unread: %s", b.skip)
-			}
 			calls := extractPassthroughToolCalls([]byte(b.body), b.provider)
 			text := extractPassthroughResponseContent([]byte(b.body), b.provider)
+			// The buffered passthrough reply as handlePassthrough reads it:
+			// the walker's calls and text with the typed readers'. An
+			// mcp_call (T08) is a call item only the walker reads
+			// (isCallType; rel-1-0-10:GAP-2186).
+			sc, ok := scanReplyBody([]byte(b.body), 0)
+			if !ok {
+				t.Fatalf("%s: body not readable", b.id)
+			}
+			replyCalls := passthroughReplyToolCalls(sc.Calls, []byte(b.body), b.provider)
+			replyText := passthroughReplyCheckText([]byte(b.body), b.provider, sc.Segments)
+			if !strings.Contains(string(replyCalls), respFieldMarker) && !strings.Contains(replyText, respFieldMarker) {
+				t.Errorf("%s: the buffered reply never reads it (tool calls %s, text %q)", b.id, replyCalls, replyText)
+			}
+			if strings.HasPrefix(b.id, "T08 ") {
+				calls, text = replyCalls, replyText
+			}
 			if !strings.Contains(string(calls), respFieldMarker) && !strings.Contains(text, respFieldMarker) {
 				t.Errorf("%s: never read (tool calls %s, text %q)", b.id, calls, text)
 			}

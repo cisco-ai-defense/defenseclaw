@@ -10,18 +10,17 @@
 
 package observability
 
-// The runtime capability tuple is the telemetry vocabulary compiled into this
-// binary. Configuration still derives its effective tuple from the embedded
-// registry and semantic-convention lock, then verifies that source tuple against
-// these capabilities. A different tuple therefore requires a new profile ID and
-// runtime support rather than silently changing an existing profile's meaning.
+import "github.com/defenseclaw/defenseclaw/internal/observability/taxonomy"
+
+// The runtime capability tuple lives in internal/observability/taxonomy
+// (semantic_profile.go there); these are its names here.
 const (
-	RuntimeSemanticProfileID                 = "defenseclaw-genai-rich-v1"
-	RuntimeTraceSchemaVersion                = "defenseclaw-trace-v1"
-	RuntimeGenAISemconvProfile               = "otel-genai-b028dceecdad117461a785c3af35315e7184e813"
-	RuntimeOpenInferenceProfile              = "openinference-semantic-conventions-v0.1.30"
-	RuntimeOpenInferenceCompatibilityProfile = "openinference-v1"
-	RuntimeGalileoCompatibilityProfile       = "galileo-rich-v2"
-	RuntimeLocalObservabilityDestination     = "local-observability"
-	RuntimeLocalObservabilityProfile         = "local-observability-v1"
+	RuntimeSemanticProfileID                 = taxonomy.RuntimeSemanticProfileID
+	RuntimeTraceSchemaVersion                = taxonomy.RuntimeTraceSchemaVersion
+	RuntimeGenAISemconvProfile               = taxonomy.RuntimeGenAISemconvProfile
+	RuntimeOpenInferenceProfile              = taxonomy.RuntimeOpenInferenceProfile
+	RuntimeOpenInferenceCompatibilityProfile = taxonomy.RuntimeOpenInferenceCompatibilityProfile
+	RuntimeGalileoCompatibilityProfile       = taxonomy.RuntimeGalileoCompatibilityProfile
+	RuntimeLocalObservabilityDestination     = taxonomy.RuntimeLocalObservabilityDestination
+	RuntimeLocalObservabilityProfile         = taxonomy.RuntimeLocalObservabilityProfile
 )

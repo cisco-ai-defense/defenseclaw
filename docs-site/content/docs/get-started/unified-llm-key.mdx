@@ -89,8 +89,10 @@ One key, `DEFENSECLAW_LLM_KEY`, powers the LLM judge and the skill, MCP and plug
        guardrail.judge.enabled:       true
        guardrail.judge.llm.model:     anthropic/claude-sonnet-4-5
        judge credentials:             DEFENSECLAW_LLM_KEY
-       guardrail.judge.hook_connectors: all
+       guardrail.judge.hook_connectors: claudecode
    ```
+
+   The command names `--connector claudecode`, so the judge covers Claude Code. To cover every connector, pass `--judge-hook-connectors all`.
 
 ### Check it worked
 
@@ -537,6 +539,14 @@ internal proxy in front of it), the `--domain` value should be the
 regional Bedrock runtime host — that's the URL the agent's outbound
 calls actually carry. Internal Bedrock mirrors should use the mirror's
 host plus `--base-url`.
+
+A Bedrock Converse stream can pause with no bytes for the client. When the
+model's signed reasoning ends in a number or a key-like value that
+DefenseClaw is still checking and the model then goes quiet, nothing is sent
+until the reasoning continues or the message ends: Converse has no empty
+event the gateway could send meanwhile, and signed reasoning must reach the
+client unchanged. If your client has a stream idle timeout, set it longer
+than the model's longest pause.
 
 The same shape works for Vertex AI (`--vertex-project-id`,
 `--vertex-region`, `--vertex-auth-mode`,

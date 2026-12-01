@@ -168,6 +168,13 @@ func WritePublicPolicy(opts Options, connectors []string) (bool, error) {
 		return false, err
 	}
 	current, exists, err := readPolicyFile(opts, opts.PublicPolicyPath)
+	if publicPolicyReplaceable(opts, err) {
+		// DefenseClaw renders every byte of the summary, so one at a mode or
+		// owner the trust check refuses (which denies every managed hook
+		// call) is replaced, not read: the atomic write gives it a new
+		// root-owned 0644 inode (GAP-2387).
+		current, exists, err = nil, false, nil
+	}
 	if err != nil {
 		return false, err
 	}
@@ -176,6 +183,33 @@ func WritePublicPolicy(opts Options, connectors []string) (bool, error) {
 	}
 	_, err = writePolicyFile(opts, opts.PublicPolicyPath, data)
 	return err == nil, err
+}
+
+// publicPolicyReplaceable reports a summary read refused for the file's own
+// mode or owner while its folders are trusted (Linux and macOS; Windows
+// gives the file its DACL on every write).
+func publicPolicyReplaceable(opts Options, err error) bool {
+	var untrusted *untrustedPolicyFileError
+	if !errors.As(err, &untrusted) || opts.goos() == "windows" {
+		return false
+	}
+	return validateTrustedAncestors(opts, platformPath(opts, opts.PublicPolicyPath)) == nil
+}
+
+// publicPolicyTrustProblem is why the trust check refuses the summary, or ""
+// when it is absent or trusted.
+func publicPolicyTrustProblem(opts Options) string {
+	if opts.PublicPolicyPath == "" || opts.SkipTrustChecks || opts.goos() == "windows" {
+		return ""
+	}
+	path := platformPath(opts, opts.PublicPolicyPath)
+	if _, err := os.Lstat(path); err != nil {
+		return ""
+	}
+	if err := validateTrustedPolicyFile(opts, path); err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 // ErrNoPublicPolicy reports that the host has no standalone machine policy.

@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # ruff: noqa: E501
 """The fixture root a run rewrites its corpus to does not depend on the run label or directory (rel-1-0-10 GAP-0495, GAP-0736)."""
+
 from __future__ import annotations
 
 import json
@@ -20,7 +21,10 @@ import s7gate as G  # noqa: E402, N812
 
 class FixtureRoot(unittest.TestCase):
     def test_two_run_directories_share_one_root_and_one_rewritten_byte_stream(self):
-        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"S7_FIXTURE_ROOT": os.path.join(td, "fx")}):
+        with (
+            tempfile.TemporaryDirectory() as td,
+            mock.patch.dict(os.environ, {"S7_FIXTURE_ROOT": os.path.join(td, "fx")}),
+        ):
             a, b = os.path.join(td, "runs", "wr3-rel"), os.path.join(td, "runs", "wr3-head")
             self.assertEqual(G.fixture_root(a), G.fixture_root(b))
             self.assertNotIn("wr3", G.fixture_root(a))
@@ -33,6 +37,25 @@ class FixtureRoot(unittest.TestCase):
                 G.rewrite_corpus(src, dst, G.make_fixture(run))
                 outs.append(Path(dst).read_bytes())
             self.assertEqual(outs[0], outs[1], "the label must not be in the rewritten corpus")
+
+    def test_project_folders_exist_in_every_fixture_home_and_survive_a_second_make(self):
+        """One fixture state per box: the project folders the aidev cases cd into are made, never left to box history (GAP-2191)."""
+        with (
+            tempfile.TemporaryDirectory() as td,
+            mock.patch.dict(os.environ, {"S7_FIXTURE_ROOT": os.path.join(td, "fx")}),
+        ):
+            fx = G.make_fixture(os.path.join(td, "runs", "one"))
+            want = [
+                os.path.join("Desktop", "defenseclaw-1"),
+                os.path.join("Desktop", "agent-security-ui-work", "agent-security-ui"),
+            ]
+            for home in ("home", "Users"):
+                for rel in want:
+                    self.assertTrue(os.path.isdir(os.path.join(fx, home, "alice", rel)), f"{home}/alice/{rel} missing")
+            keep = os.path.join(fx, "Users", "alice", want[0], "kept.txt")
+            Path(keep).write_text("x")
+            self.assertEqual(G.make_fixture(os.path.join(td, "runs", "two")), fx)
+            self.assertTrue(os.path.exists(keep), "a second make must not remove a file of the shared tree")
 
     def test_default_root_is_label_free(self):
         with mock.patch.dict(os.environ, {}, clear=False):

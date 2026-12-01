@@ -23,6 +23,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	"github.com/defenseclaw/defenseclaw/internal/observability/redaction"
+	"github.com/defenseclaw/defenseclaw/internal/observability/redaction/v8catalog"
 )
 
 // NewLocalProjectionBinding converts one compiled plan and exact redaction
@@ -36,7 +37,7 @@ func NewLocalProjectionBinding(
 	if plan == nil || engine == nil || plan.Digest() == "" {
 		return nil, fmt.Errorf("observability local projection binding dependencies are invalid")
 	}
-	catalog, err := plan.RedactionProfileCatalog()
+	catalog, err := v8catalog.FromPlan(plan)
 	if err != nil {
 		return nil, fmt.Errorf("observability local projection binding catalog is invalid")
 	}

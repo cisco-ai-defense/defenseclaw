@@ -14,7 +14,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"runtime"
 	"strings"
 	"time"
@@ -283,7 +282,7 @@ func newUnixLifecycleCommand(platform, action, summary string) *cobra.Command {
 	// wait for another lifecycle run (GAP-2409).
 	switch action {
 	case "verify":
-		cmd.Long = summary + ".\n\nverify first waits up to 5s for another lifecycle run to finish. If that run is still going, it checks nothing and exits 75 (lifecycle_busy)."
+		cmd.Long = summary + ".\n\nverify first waits up to 5s for another lifecycle run to finish, and up to 2m for the config apply trigger an ensure started. If that run is still going, it checks nothing and exits 75 (lifecycle_busy), which is not a failure."
 	case "status":
 		cmd.Long = summary + ".\n\nRun as root, status first waits up to 5s for another lifecycle run to finish. If that run is still going, the change is pending apply, which is not a failure: status reports ok with pending_apply and the installed version, names the run in a lifecycle_busy warning, checks nothing else and exits 75 so you run it again."
 	}
@@ -482,30 +481,6 @@ func init() {
 		newEnterpriseSecretCheckCommand(),
 	)
 	enterpriseCmd.AddCommand(enterpriseLinuxCmd, enterpriseMacOSCmd, enterpriseSecretCmd)
-}
-
-// writeLifecycleSummary prints a short human-readable result. A result
-// with warnings never gets the green check: the headline says how many
-// there are.
-func writeLifecycleSummary(w io.Writer, action string, ok, noop bool, noopReason string, errs, warns []string) {
-	switch {
-	case ok && noop && len(warns) > 0:
-		fmt.Fprintf(w, "! %s: nothing to do (%s), %s\n", action, noopReason, countNoun(len(warns), "warning"))
-	case ok && noop:
-		fmt.Fprintf(w, "✓ %s: nothing to do (%s)\n", action, noopReason)
-	case ok && len(warns) > 0:
-		fmt.Fprintf(w, "! %s: done with %s\n", action, countNoun(len(warns), "warning"))
-	case ok:
-		fmt.Fprintf(w, "✓ %s: done\n", action)
-	default:
-		fmt.Fprintf(w, "✗ %s failed\n", action)
-	}
-	for _, warning := range warns {
-		fmt.Fprintf(w, "  ! %s\n", warning)
-	}
-	for _, e := range errs {
-		fmt.Fprintf(w, "  ✗ %s\n", e)
-	}
 }
 
 func joinMessages(parts []string) string { return strings.Join(parts, "; ") }

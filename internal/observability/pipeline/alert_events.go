@@ -27,6 +27,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	"github.com/defenseclaw/defenseclaw/internal/observability/redaction"
+	"github.com/defenseclaw/defenseclaw/internal/observability/redaction/v8catalog"
 )
 
 const alertCanonicalProducer = "observability_alert_projection"
@@ -64,7 +65,7 @@ func NewAlertCanonicalEventFactory(
 	if plan == nil || builder == nil || nilAlertDependency(projector) || plan.Digest() == "" {
 		return nil, fmt.Errorf("observability alert event factory dependencies are invalid")
 	}
-	catalog, err := plan.RedactionProfileCatalog()
+	catalog, err := v8catalog.FromPlan(plan)
 	if err != nil {
 		return nil, fmt.Errorf("observability alert event factory profile catalog is invalid")
 	}

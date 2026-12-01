@@ -133,14 +133,20 @@ def config_validate(quiet: bool) -> None:
     """Verify the config file parses and references valid enums."""
     result = validate_config()
     if quiet:
-        raise SystemExit(0 if result.ok and not result.not_checked else 1)
+        # A file that is not there is nothing valid, as for status and doctor
+        # (GAP-2341).
+        raise SystemExit(0 if result.ok and result.exists and not result.not_checked else 1)
 
     click.echo()
     click.echo(f"  {ux.bold('Config:')} {result.path}")
     if result.exists:
         ux.ok("file exists", indent="  ")
     else:
+        # Nothing to check, so nothing is called valid: exit 1 like status
+        # and doctor (GAP-2341).
         ux.warn(f"file does not exist yet — {config_module.first_run_hint()}")
+        click.echo()
+        raise SystemExit(1)
 
     if result.not_checked:
         # Nothing was judged, so nothing is called valid (GAP-1395).
@@ -774,6 +780,33 @@ def _shadowed_mode_notes(changes: list) -> list[str]:
         return notes
     except Exception:  # noqa: BLE001 - the change is committed; the hint is best effort
         return []
+
+
+#: Classifiers that run inside the gateway: it reads routing.enabled on a reload
+#: without a restart with them. vllm_sr (and any other value, or none) starts a
+#: router container at boot, so a change stays restart-bound (rel-1-0-10
+#: GAP-1669). RESTART_KEYS stays the conservative list: it cannot see the
+#: classifier.
+_IN_GATEWAY_ROUTING_CLASSIFIERS = frozenset({"rules", "systemone"})
+
+
+def _routing_enabled_applies_on_reload(pending: list[str], changed: list[str], path: str) -> str:
+    """The in-gateway classifier config.yaml names when routing.enabled is the
+    only routing key this write changed (it applies on reload), else ""."""
+    if "routing.enabled" not in pending:
+        return ""
+    if any(key.startswith("routing.") and key != "routing.enabled" for key in changed):
+        return ""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            document = yaml.safe_load(handle)
+    except (OSError, yaml.YAMLError):
+        return ""
+    routing = document.get("routing") if isinstance(document, dict) else None
+    classifier = routing.get("classifier") if isinstance(routing, dict) else None
+    if isinstance(classifier, str) and classifier.strip() in _IN_GATEWAY_ROUTING_CLASSIFIERS:
+        return classifier.strip()
+    return ""
 
 
 def _shadowed_hilt_notes(changes: list) -> list[str]:
@@ -1461,6 +1494,13 @@ def _write_config_change(
     for note in _seed_moved_data_dir(changes, str(getattr(before_cfg, "data_dir", "") or "")):
         click.echo(note, err=note.startswith("warning:"))
     pending = result.restart_required
+    classifier = _routing_enabled_applies_on_reload(pending, result.changed, path)
+    if classifier:
+        click.echo(
+            "routing.enabled applies on reload: the gateway reads it without a restart "
+            f"with the {classifier} classifier."
+        )
+        pending = [key for key in pending if key != "routing.enabled"]
     if pending:
         click.echo(f"Restart the gateway to apply {', '.join(pending)}: defenseclaw-gateway restart")
     for note in _refresh_stopped_gateway_hooks(before_cfg):
@@ -1695,6 +1735,18 @@ def config_set(app: AppContext, key: str, value: str, as_json: bool, expect_sha2
         # One clean absolute spelling, stored once: the move, the records, the approvals and the
         # seals all name this folder, so a later move and uninstall find them (GAP-0939).
         parsed = config_module.clean_data_dir(parsed, os.fspath(config_module.default_data_path()))
+    from defenseclaw.config_writer import machine_managed_standalone
+
+    if (
+        not machine_managed_standalone()
+        and not os.path.lexists(config_module.config_path())
+        and not os.path.lexists(config_module.default_data_path())
+    ):
+        # status and doctor say DefenseClaw is not initialized; a set must not
+        # create a data folder and a config the account never initialized
+        # (GAP-2380). A data folder that exists (an edge node, say) is not that.
+        # A managed device keeps its refused write (exit 3).
+        raise click.ClickException(f"{config_module.not_initialized_error()} config.yaml was not changed.")
     check_candidate = _connector_roster_check([parts])
     _write_config_change(app, [Change(key, parsed)], expect_sha256, "set", check_candidate=check_candidate)
 

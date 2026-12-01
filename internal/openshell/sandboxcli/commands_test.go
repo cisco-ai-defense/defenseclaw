@@ -1503,6 +1503,23 @@ func TestPolicyEdit(t *testing.T) {
 		t.Fatalf("egress after the removals = %+v", ta.Cfg.OpenShell.Egress)
 	}
 	wantErr(t, ta.PolicyRemove(bg, "block", []string{"paste.example"}), "paste.example is not in openshell.egress.block")
+	// GAP-2399: removing the last entry leaves no empty list behind, and the
+	// last list of the egress section takes the section with it.
+	raw, err := os.ReadFile(ta.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "block:") {
+		t.Fatalf("config.yaml keeps an empty block list after the last removal:\n%s", raw)
+	}
+	ta.Cfg = loadConfig(t, ta)
+	ta.ok(t, ta.PolicyRemove(bg, "allow", []string{"registry.npmjs.org"}))
+	if raw, err = os.ReadFile(ta.ConfigPath); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "egress") {
+		t.Fatalf("config.yaml keeps an empty egress section after both lists were emptied:\n%s", raw)
+	}
 	off := false
 	for _, c := range []struct {
 		name  string

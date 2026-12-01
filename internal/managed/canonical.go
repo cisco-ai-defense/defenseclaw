@@ -726,6 +726,10 @@ func reportCanonicalResult(result CanonicalResult, opts CanonicalOptions) {
 // RepairWindowsManagedDataPaths and AssessWindowsManagedDataPaths. Empty
 // fields are skipped. Paths that do not exist are reported as
 // CanonicalMissing and are not created.
+// RedactionCorrelationKeyFile is the file name of the redaction correlation
+// key in data_dir (internal/observability/redaction.CorrelationKeyPath).
+const RedactionCorrelationKeyFile = "redaction-correlation.key"
+
 type ManagedDataPaths struct {
 	// DataDir is the managed data_dir.
 	DataDir string

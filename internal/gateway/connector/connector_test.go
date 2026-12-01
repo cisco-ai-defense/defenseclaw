@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -576,22 +577,117 @@ func TestAllConnectors_ImplementInterface(t *testing.T) {
 // TestOpenClaw_ExtensionAvailable_OnFullBuild guards the build-time
 // embed contract. When the gateway is built normally (with
 // extensions/defenseclaw/dist populated and synced), the embedded
-// tree contains package.json and openClawExtensionAvailable() must
+// tree contains the plugin bundle and openClawExtensionAvailable() must
 // return true. If this ever flips to false, the Makefile sync step
 // is broken and Setup will refuse to install the plugin even though
 // it exists on disk.
+//
+// The guard keys on the bundle, not on the .placeholder marker: the tracked
+// marker stays in the tree after a sync (Makefile sync-openclaw-extension
+// keeps it so a build leaves the checkout clean), so a guard on the marker
+// skipped every build, full ones included (GAP-2272). A plain checkout build
+// embeds only the marker and has nothing to assert here;
+// TestOpenClaw_SyncTargetEmbedsACompleteBundle runs the sync itself, so the
+// contract is checked on every build.
 func TestOpenClaw_ExtensionAvailable_OnFullBuild(t *testing.T) {
 	t.Parallel()
 	// embed.FS always uses forward-slash paths; filepath.Join would emit
-	// backslashes on Windows and never match the embedded entry, so the
-	// skip would not fire and the test would spuriously fail on a Windows
-	// placeholder build. Use path.Join (and the shared constant) to mirror
-	// openClawExtensionAvailable.
-	if _, err := openClawExtensionFS.ReadFile(path.Join(openClawPluginRoot, openClawPlaceholderName)); err == nil {
-		t.Skip("gateway built without OpenClaw extension (placeholder present) — full-build assertion does not apply here")
+	// backslashes on Windows and never match the embedded entry. Use
+	// path.Join (and the shared constant) to mirror openClawExtensionAvailable.
+	if _, err := openClawExtensionFS.ReadFile(path.Join(openClawPluginRoot, "package.json")); err != nil {
+		t.Skip("gateway built without OpenClaw extension (only the placeholder is embedded); the sync contract runs in TestOpenClaw_SyncTargetEmbedsACompleteBundle")
 	}
 	if !openClawExtensionAvailable() {
-		t.Fatal("openClawExtensionAvailable() = false on a non-placeholder build — sync-openclaw-extension is broken")
+		t.Fatal("openClawExtensionAvailable() = false on a build that embeds the plugin — sync-openclaw-extension is broken")
+	}
+}
+
+// TestOpenClaw_SyncTargetEmbedsACompleteBundle runs the real
+// `make sync-openclaw-extension` recipe against a scratch plugin tree and a
+// scratch embed folder (OPENCLAW_EMBED_DIR), so the contract that
+// TestOpenClaw_ExtensionAvailable_OnFullBuild guards holds on a checkout that
+// never ran `make extensions` (GAP-2272): a built plugin yields a complete
+// bundle next to the kept placeholder, a stale tree is replaced, and a plugin
+// without dist/index.js leaves the previously synced tree alone.
+func TestOpenClaw_SyncTargetEmbedsACompleteBundle(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sync-openclaw-extension is a POSIX shell recipe; the Linux and macOS runs cover it")
+	}
+	makePath, err := exec.LookPath("make")
+	if err != nil {
+		t.Fatalf("make is not on PATH: %v", err)
+	}
+	root := connectorRepoRoot(t)
+	if _, err := os.Stat(filepath.Join(root, "Makefile")); err != nil {
+		t.Fatalf("no Makefile at the repository root %s: %v", root, err)
+	}
+
+	write := func(p, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runSync := func(plugin, embed string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, makePath, "-s", "-C", root, "sync-openclaw-extension",
+			"PLUGIN_DIR="+plugin, "OPENCLAW_EMBED_DIR="+embed, "PLUGIN_RUNTIME_DEPS=dep-a")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("make sync-openclaw-extension: %v\n%s", err, out)
+		}
+	}
+
+	scratch := t.TempDir()
+	plugin := filepath.Join(scratch, "plugin")
+	embed := filepath.Join(scratch, "embed")
+	write(filepath.Join(plugin, "package.json"), "{}")
+	write(filepath.Join(plugin, "openclaw.plugin.json"), "{}")
+	write(filepath.Join(plugin, "dist", "index.js"), "")
+	write(filepath.Join(plugin, "dist", "policy", "rules.js"), "")
+	write(filepath.Join(plugin, "dist", "__tests__", "rules.test.js"), "")
+	write(filepath.Join(plugin, "node_modules", "dep-a", "package.json"), "{}")
+	write(filepath.Join(embed, openClawPlaceholderName), "placeholder\n")
+	write(filepath.Join(embed, "stale.txt"), "from an earlier sync")
+
+	runSync(plugin, embed)
+	if !openClawBundleComplete(os.DirFS(embed), ".") {
+		t.Fatal("sync of a built plugin did not embed a complete bundle")
+	}
+	for _, want := range []string{openClawPlaceholderName, "dist/policy/rules.js", "node_modules/dep-a/package.json"} {
+		if _, err := os.Stat(filepath.Join(embed, filepath.FromSlash(want))); err != nil {
+			t.Errorf("sync left %s out of the embed folder: %v", want, err)
+		}
+	}
+	for _, gone := range []string{"stale.txt", "dist/__tests__"} {
+		if _, err := os.Stat(filepath.Join(embed, filepath.FromSlash(gone))); err == nil {
+			t.Errorf("sync kept %s in the embed folder", gone)
+		}
+	}
+
+	// A plugin whose dist/ has no index.js (not built) must not replace the
+	// tree synced before.
+	partial := filepath.Join(scratch, "partial")
+	write(filepath.Join(partial, "package.json"), "{}")
+	write(filepath.Join(partial, "openclaw.plugin.json"), "{}")
+	write(filepath.Join(partial, "dist", "fetch-interceptor.js"), "")
+	runSync(partial, embed)
+	if !openClawBundleComplete(os.DirFS(embed), ".") {
+		t.Fatal("sync of an unbuilt plugin discarded the bundle synced before")
+	}
+
+	// A fresh folder and an unbuilt plugin get the placeholder, not a bundle.
+	fresh := filepath.Join(scratch, "fresh")
+	runSync(partial, fresh)
+	if openClawBundleComplete(os.DirFS(fresh), ".") {
+		t.Fatal("sync of an unbuilt plugin into a fresh folder reported a complete bundle")
+	}
+	if _, err := os.Stat(filepath.Join(fresh, openClawPlaceholderName)); err != nil {
+		t.Errorf("sync of an unbuilt plugin into a fresh folder left no placeholder: %v", err)
 	}
 }
 
@@ -4428,7 +4524,9 @@ func TestIsDefenseClawCodexProxyRedirect(t *testing.T) {
 // bearer so Codex never receives the master API bearer and the credential
 // never appears in an endpoint URL.
 func TestCodex_Setup_WritesOtelBlock(t *testing.T) {
-	skipManagedWindowsCodexHostSetup(t)
+	if codexManagedSetupRefusedOnWindows(t) {
+		return
+	}
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.toml")
 	if err := os.WriteFile(configPath, []byte(`model = "gpt-5"
@@ -4552,7 +4650,9 @@ func TestCodex_Setup_WritesOtelBlock(t *testing.T) {
 }
 
 func TestCodex_Setup_SourceCaptureEnablesPromptLoggingAndTeardownRestores(t *testing.T) {
-	skipManagedWindowsCodexHostSetup(t)
+	if codexManagedSetupRefusedOnWindows(t) {
+		return
+	}
 
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.toml")
@@ -4733,8 +4833,8 @@ hooks = false
 }
 
 func TestCodexManagedSetupRepairsUserHooksFalseWithoutLosingProjectTrust(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("managed Windows Codex uses the machine requirements installer")
+	if codexManagedSetupRefusedOnWindows(t) {
+		return
 	}
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "codex", "config.toml")
@@ -5296,9 +5396,17 @@ func TestCodexRepairRefusesSharedMatcherDriftWithoutChangingUserHandlerSemantics
 		t.Fatalf("write shared matcher edit: %v", err)
 	}
 
+	// A refusal before any change that names the group and the entry to
+	// delete, so `defenseclaw setup` stops before it restarts the gateway
+	// (GAP-2007).
 	err = conn.Setup(context.Background(), opts)
-	if err == nil || !strings.Contains(err.Error(), "unrelated handler semantics") {
-		t.Fatalf("repair error = %v, want shared matcher refusal", err)
+	if !errors.Is(err, ErrAgentConfigRefusal) || !errors.Is(err, ErrSetupRefusedUnchanged) {
+		t.Fatalf("repair error = %v, want a shared matcher refusal (ErrAgentConfigRefusal)", err)
+	}
+	for _, want := range []string{"PreToolUse matcher group 1", "^UserSelectedMatcher$", "delete that [[hooks.PreToolUse.hooks]] entry"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal does not name %q: %v", want, err)
+		}
 	}
 	after, readErr := os.ReadFile(registrationPath)
 	if readErr != nil {
@@ -5549,10 +5657,9 @@ env_key = "OPENAI_API_KEY"
 	}
 }
 
+const editedWindowsHookBinaryName = "defenseclaw-hook-edited.exe"
+
 func TestCodexTeardownRemovesHealedEditedHookPaths(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows Codex registers the native hook launcher, not hooks/codex-hook.sh (GAP-1032 is the shell-script form)")
-	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.toml")
 	original := []byte("# personal\nmodel = \"gpt-5\"\n[profiles.review]\nmodel = \"gpt-5.1\"\n")
@@ -5561,6 +5668,21 @@ func TestCodexTeardownRemovesHealedEditedHookPaths(t *testing.T) {
 	}
 	CodexConfigPathOverride = path
 	defer func() { CodexConfigPathOverride = "" }()
+	// Unix registers hooks/codex-hook.sh (GAP-1032 is that script form).
+	// Windows Codex registers the native launcher instead: the registration
+	// that gets edited is the launcher's path.
+	registered, edited := "/hooks/codex-hook.sh", "/xhooks/codex-hook.sh"
+	if runtime.GOOS == "windows" {
+		previousInspector := codexPolicyInspector
+		codexPolicyInspector = func(context.Context, SetupOpts) (codexEffectivePolicy, error) {
+			return codexEffectivePolicy{Source: "healed edited hook paths test"}, nil
+		}
+		defer func() { codexPolicyInspector = previousInspector }()
+		setHookBinaryOverride(t, filepath.Join(dir, "DefenseClaw", windowsHookBinaryName))
+		// An edited launcher name: a defenseclaw-* executable beside the
+		// launcher is DefenseClaw's own edited entry (isRenamedDefenseClawHookExecutable).
+		registered, edited = windowsHookBinaryName, editedWindowsHookBinaryName
+	}
 	c := NewCodexConnector()
 	opts := SetupOpts{DataDir: filepath.Join(dir, ".defenseclaw"), APIAddr: "127.0.0.1:18970"}
 	if err := c.Setup(context.Background(), opts); err != nil {
@@ -5570,11 +5692,11 @@ func TestCodexTeardownRemovesHealedEditedHookPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	edited := bytes.ReplaceAll(installed, []byte("/hooks/codex-hook.sh"), []byte("/xhooks/codex-hook.sh"))
-	if bytes.Equal(edited, installed) {
+	editedConfig := bytes.ReplaceAll(installed, []byte(registered), []byte(edited))
+	if bytes.Equal(editedConfig, installed) {
 		t.Fatal("test did not edit a hook registration")
 	}
-	if err := os.WriteFile(path, edited, 0o600); err != nil {
+	if err := os.WriteFile(path, editedConfig, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Setup(context.Background(), opts); err != nil {
@@ -5587,9 +5709,11 @@ func TestCodexTeardownRemovesHealedEditedHookPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(got), "xhooks") || strings.Contains(string(got), "hooks.state") ||
+	if strings.Contains(string(got), "xhooks") || strings.Contains(string(got), editedWindowsHookBinaryName) || strings.Contains(string(got), "hooks.state") ||
 		!bytes.Contains(got, []byte("# personal")) {
-		t.Fatalf("edited hooks or trust state survived teardown: %s", got)
+		t.Fatalf("edited hooks or trust state survived teardown (edited path %v, trust state %v, hook tables %d, personal %v)",
+			strings.Contains(string(got), "xhooks") || strings.Contains(string(got), editedWindowsHookBinaryName),
+			strings.Contains(string(got), "hooks.state"), strings.Count(string(got), "[[hooks."), bytes.Contains(got, []byte("# personal")))
 	}
 }
 
@@ -6138,7 +6262,9 @@ func TestCodexSurgicalRestorePreservesEditedTelemetryEnvironment(t *testing.T) {
 }
 
 func TestCodex_TeardownKeepsScopedOTLPTokenWhenConfigCleanupFails(t *testing.T) {
-	skipManagedWindowsCodexHostSetup(t)
+	if codexManagedSetupRefusedOnWindows(t) {
+		return
+	}
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.toml")
 	if err := os.WriteFile(configPath, []byte("model = \"gpt-5\"\n"), 0o600); err != nil {
@@ -7158,9 +7284,44 @@ func TestZeptoClaw_Route_SkipsEntriesWithNoAPIKey(t *testing.T) {
 	}
 }
 
+// zeptoClawSetupRefusedOnWindows is the Windows branch of the ZeptoClaw setup
+// tests (rel-1-0-10:GAP-1529). The proxy connector needs the guardrail proxy,
+// which DefenseClaw does not host on native Windows, so there the contract is
+// that Setup refuses with the platform error and leaves the vendor config and
+// the data dir untouched. It reports true on Windows (the caller returns).
+func zeptoClawSetupRefusedOnWindows(t *testing.T) bool {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "zeptoclaw-config.json")
+	original := `{"providers":{"openrouter":{"api_key":"sk-or-test","api_base":"https://openrouter.ai/api/v1"}}}`
+	if err := os.WriteFile(configPath, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ZeptoClawConfigPathOverride = configPath
+	defer func() { ZeptoClawConfigPathOverride = "" }()
+	opts := SetupOpts{DataDir: dir, ProxyAddr: "127.0.0.1:4000", APIAddr: "127.0.0.1:18970"}
+	err := NewZeptoClawConnector().Setup(context.Background(), opts)
+	if err == nil || !strings.Contains(err.Error(), "requires the guardrail proxy") {
+		t.Fatalf("ZeptoClaw Setup on Windows = %v, want the platform refusal", err)
+	}
+	if got, rerr := os.ReadFile(configPath); rerr != nil || string(got) != original {
+		t.Fatalf("a refused ZeptoClaw Setup changed the vendor config: %v %q", rerr, got)
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if e.Name() != "zeptoclaw-config.json" {
+			t.Fatalf("a refused ZeptoClaw Setup left %q in the data dir", e.Name())
+		}
+	}
+	return true
+}
+
 func TestZeptoClaw_Setup_IsIdempotent(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("ZeptoClaw setup is unsupported on native Windows")
+	if zeptoClawSetupRefusedOnWindows(t) {
+		return
 	}
 	// On every sidecar boot, Setup runs. If it overwrites the backup each
 	// time, the second boot captures the already-patched api_base (the
@@ -7253,8 +7414,8 @@ func TestZeptoClaw_Setup_UsesHookFailMode(t *testing.T) {
 }
 
 func TestZeptoClaw_Setup_LoadsProviderSnapshot(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("ZeptoClaw setup is unsupported on native Windows")
+	if zeptoClawSetupRefusedOnWindows(t) {
+		return
 	}
 	// After Setup(), the connector must retain the user's provider table
 	// in memory so Route() can look up upstreams. Otherwise we'd have to
@@ -9586,8 +9747,8 @@ func TestClaudeCode_VerifyCleanChecksEveryManagedEnvKeyWithoutValidHooks(t *test
 }
 
 func TestZeptoClaw_Setup_Surface1_PatchesConfig(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("ZeptoClaw setup is unsupported on native Windows")
+	if zeptoClawSetupRefusedOnWindows(t) {
+		return
 	}
 	dir := t.TempDir()
 
@@ -9663,8 +9824,8 @@ func TestZeptoClaw_Setup_Surface1_PatchesConfig(t *testing.T) {
 }
 
 func TestZeptoClaw_Setup_PreservesExistingHooks(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("ZeptoClaw setup is unsupported on native Windows")
+	if zeptoClawSetupRefusedOnWindows(t) {
+		return
 	}
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "zeptoclaw-config.json")
@@ -9767,8 +9928,8 @@ func TestZeptoClaw_Teardown_Surface1_RestoresConfig(t *testing.T) {
 }
 
 func TestZeptoClaw_Setup_ProducesValidZeptoClawConfig(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("ZeptoClaw setup is unsupported on native Windows")
+	if zeptoClawSetupRefusedOnWindows(t) {
+		return
 	}
 	// Regression test: before the fix, Setup wrote config["hooks"] as
 	// {before_tool: <string path>, ...}, which ZeptoClaw rejected with
@@ -10177,6 +10338,7 @@ func TestHookScript_EnvFailModeIsNotRead(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell scripts not supported on windows")
 	}
+	warmNativeGatewayForHookTests(t)
 	for _, agent := range []struct {
 		conn    Connector
 		script  string
@@ -10202,6 +10364,7 @@ func TestHookScript_EnvFailModeIsNotRead(t *testing.T) {
 			{"open", "open", "strict", true},
 		} {
 			t.Run(agent.conn.Name()+"/"+tc.installed+"/env="+tc.env, func(t *testing.T) {
+				parallelHookCase(t)
 				home := t.TempDir()
 				hookDir := filepath.Join(home, "hooks")
 				opts := SetupOpts{DataDir: home, APIAddr: "127.0.0.1:1", APIToken: "scoped-test-token", HookFailMode: tc.installed}
@@ -10622,10 +10785,11 @@ func TestManagedEnterpriseHookFailsClosedWhenTokenIsMissing(t *testing.T) {
 	)
 	cmd.Stdin = strings.NewReader(`{"hook_event_name":"PreToolUse"}`)
 	cmd.Env = append(os.Environ(), "DEFENSECLAW_STRICT_AVAILABILITY=0")
-	err = cmd.Run()
-	exitErr, ok := err.(*exec.ExitError)
-	if !ok || exitErr.ExitCode() != 2 {
-		t.Fatalf("managed missing-token hook error = %v, want exit 2", err)
+	out, err := cmd.Output()
+	// Codex reads a non-zero status as a hook failure: the block is its deny
+	// object with exit 0 (GAP-1755).
+	if err != nil || !codexBlockAnswer("PreToolUse", 0, string(out)) {
+		t.Fatalf("managed missing-token hook error = %v, stdout %q, want exit 0 and the PreToolUse deny", err, out)
 	}
 }
 
@@ -11142,8 +11306,8 @@ func TestPatchOpenClawConfig_Concurrent(t *testing.T) {
 }
 
 func TestZeptoClaw_Setup_EmptyProviders_Fails(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("ZeptoClaw setup is unsupported on native Windows")
+	if zeptoClawSetupRefusedOnWindows(t) {
+		return
 	}
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "zeptoclaw-config.json")
@@ -12568,15 +12732,44 @@ func TestCodexOtelBlockLooksManaged_AcceptsLegacyExporterOnlyBlock(t *testing.T)
 	}
 }
 
-// skipManagedWindowsCodexHostSetup skips a test of managed Codex host Setup
-// on Windows: there the managed hooks are machine policy that the
-// administrator-owned requirements installer writes, and host Setup refuses
-// them by design.
-func skipManagedWindowsCodexHostSetup(t *testing.T) {
+// codexManagedSetupRefusedOnWindows is the Windows branch of the managed Codex
+// host Setup tests (rel-1-0-10:GAP-1530). There the managed hooks are machine
+// policy that the administrator-owned requirements installer writes, so host
+// Setup refuses them by design: the contract is the named refusal, the user's
+// config.toml and the data dir untouched, and no registration read back from
+// the user config. It reports true on Windows (the caller returns).
+func codexManagedSetupRefusedOnWindows(t *testing.T) bool {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("managed Windows Codex hooks are machine policy that the requirements installer writes; host Setup refuses them")
+	if runtime.GOOS != "windows" {
+		return false
 	}
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "config.toml")
+	const original = "model = \"gpt-5\"\n"
+	if err := os.WriteFile(configPath, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prior := CodexConfigPathOverride
+	CodexConfigPathOverride = configPath
+	t.Cleanup(func() { CodexConfigPathOverride = prior })
+	dataDir := filepath.Join(dir, "dc")
+	opts := SetupOpts{DataDir: dataDir, APIAddr: "127.0.0.1:18970", APIToken: "hook-token", ManagedEnterprise: true}
+	conn := NewCodexConnector()
+	err := conn.Setup(context.Background(), opts)
+	if err == nil || !strings.Contains(err.Error(), "administrator-owned machine requirements installer") {
+		t.Fatalf("managed Codex Setup on Windows = %v, want the machine requirements refusal", err)
+	}
+	if got, readErr := os.ReadFile(configPath); readErr != nil || string(got) != original {
+		t.Fatalf("a refused managed Codex Setup changed the user config: %v %q", readErr, got)
+	}
+	if _, statErr := os.Stat(dataDir); !os.IsNotExist(statErr) {
+		t.Fatalf("a refused managed Codex Setup created the data dir (err=%v)", statErr)
+	}
+	registered, reason, checkErr := conn.checkOwnedHookContract(opts)
+	if checkErr != nil || registered || !strings.Contains(reason, "not verified from the user config.toml") {
+		t.Fatalf("managed Windows Codex registration check = %v %q %v, want not verified from the user config.toml", registered, reason, checkErr)
+	}
+	return true
 }
 
 func TestClaudeCodeWatchPathsForUnverifiedHomeKeepProjectEntries(t *testing.T) {

@@ -30,6 +30,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	"github.com/defenseclaw/defenseclaw/internal/observability/pipeline"
 	"github.com/defenseclaw/defenseclaw/internal/observability/redaction"
+	"github.com/defenseclaw/defenseclaw/internal/observability/redaction/v8catalog"
 	"github.com/defenseclaw/defenseclaw/internal/observability/runtimegraph"
 )
 
@@ -192,7 +193,7 @@ func (reporter *ReloadReporter) persist(
 	if err != nil {
 		return &ReporterError{}
 	}
-	catalog, err := graph.Plan().RedactionProfileCatalog()
+	catalog, err := v8catalog.FromPlan(graph.Plan())
 	if err != nil {
 		return &ReporterError{}
 	}

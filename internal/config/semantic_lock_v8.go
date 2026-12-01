@@ -17,7 +17,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/defenseclaw/defenseclaw/internal/observability"
+	"github.com/defenseclaw/defenseclaw/internal/observability/taxonomy"
 	publicschemas "github.com/defenseclaw/defenseclaw/schemas"
 	"gopkg.in/yaml.v3"
 )
@@ -132,11 +132,11 @@ func resolveObservabilityV8SemanticLockDocuments(
 		registered.OpenInferenceProfile != "openinference-semantic-conventions-v"+openInference.Version {
 		return ObservabilityV8SemanticProfileLock{}, fmt.Errorf("semantic profile members disagree with semconv.lock.yaml")
 	}
-	if selected.ID != observability.RuntimeSemanticProfileID ||
-		registered.TraceSchemaVersion != observability.RuntimeTraceSchemaVersion ||
-		registered.GenAISemconvProfile != observability.RuntimeGenAISemconvProfile ||
-		registered.OpenInferenceProfile != observability.RuntimeOpenInferenceProfile ||
-		registered.GalileoCompatibilityProfile != observability.RuntimeGalileoCompatibilityProfile {
+	if selected.ID != taxonomy.RuntimeSemanticProfileID ||
+		registered.TraceSchemaVersion != taxonomy.RuntimeTraceSchemaVersion ||
+		registered.GenAISemconvProfile != taxonomy.RuntimeGenAISemconvProfile ||
+		registered.OpenInferenceProfile != taxonomy.RuntimeOpenInferenceProfile ||
+		registered.GalileoCompatibilityProfile != taxonomy.RuntimeGalileoCompatibilityProfile {
 		return ObservabilityV8SemanticProfileLock{}, fmt.Errorf(
 			"semantic profile %s is unsupported by compiled runtime capabilities",
 			selected.ID,

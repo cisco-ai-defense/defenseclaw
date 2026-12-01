@@ -6616,6 +6616,21 @@ def _check_connector_version_supported_for_setup(
                 ux.err(f"{label}: connector was not detected locally; refusing action-mode hook setup.")
                 ux.subhead("Install the connector locally, or use observe mode until it is available.")
             return False
+        if connector == "opencode" and not allow_drift:
+            # The gateway refuses OpenCode while it cannot read the version
+            # (no reviewed hook contract applies), so setup that wrote its
+            # config first rolled back and exited 1 after the other agents'
+            # "not installed" warning. Say it first and change nothing
+            # (GAP-2377).
+            problem = (
+                f"{did_not_run or untrusted or f'{label}: agent is not installed'}; DefenseClaw needs the "
+                "version to choose the hook contract, so setup stops before changing anything. "
+                "Install it so it runs for this account, then run: defenseclaw setup opencode"
+            )
+            if emit:
+                ux.err(problem)
+            _refuse_in_every_mode(_refusal_scope, problem)
+            return False
         if emit:
             if untrusted:
                 ux.warn(
@@ -8575,6 +8590,12 @@ def setup_guardrail(
     for key, val in rows:
         ux.kv(key, val)
     click.echo()
+
+    if gc.judge.enabled and (
+        judge_warning := _judge_unconfigured_warning(app.cfg, app.cfg.resolve_llm("guardrail.judge"))
+    ):
+        # Doctor was the first to say the judge could not run (GAP-2363).
+        warnings = [*warnings, judge_warning]
 
     if warnings:
         ux.section("Warnings", divider_char="─")
@@ -16375,6 +16396,32 @@ def _apply_judge_runtime_defaults(gc) -> None:
         gc.detection_strategy_completion = "regex_only"
 
 
+def _judge_unconfigured_warning(cfg, judge_llm) -> str:
+    """A warning when the judge is on but has no model or no stored key, else "".
+
+    Setup exits 0 either way; this names what is missing and the step that
+    fixes it (GAP-2363).
+    """
+    missing = []
+    if not (judge_llm.model or "").strip():
+        missing.append("model")
+    if judge_llm.needs_api_key():
+        key = judge_llm.resolved_api_key()
+        if not key:
+            from defenseclaw import credentials
+
+            key = credentials.resolve(judge_llm.api_key_env or DEFENSECLAW_LLM_KEY_ENV, cfg.data_dir).value.strip()
+        if not key:
+            missing.append("API key")
+    if not missing:
+        return ""
+    return (
+        f"The LLM judge is on but has no {' and no '.join(missing)}, so it cannot review anything yet. "
+        "Run 'defenseclaw setup llm' to set the model, then 'defenseclaw keys set "
+        f"{judge_llm.api_key_env or DEFENSECLAW_LLM_KEY_ENV}' for the key."
+    )
+
+
 def _judge_llm_credentials(resolved) -> str:
     """Name what the judge LLM authenticates with (an env var, AWS auth, or nothing)."""
     if resolved.needs_api_key():
@@ -22295,10 +22342,12 @@ def setup_routing(app: AppContext, enable: bool, disable: bool, status: bool, ye
         _print_routing_status(app)
         return
 
-    if enable and _routing_unsupported_on_host():
-        # Routing only applies to OpenClaw and ZeptoClaw proxy traffic, and
-        # DefenseClaw runs no guardrail proxy on native Windows (rel-1-0-4
-        # GAP-2260). --disable still works, to turn off a copied config.
+    if enable and _routing_unsupported_on_host(app.cfg.routing):
+        # Only the vllm_sr classifier needs the router container (Docker or a
+        # remote router), which native Windows does not run (rel-1-0-4
+        # GAP-2260); rules and systemone run inside the gateway there as
+        # everywhere (rel-1-0-10 GAP-1724). --disable still works, to turn
+        # off a copied config.
         raise click.ClickException(_ROUTING_UNSUPPORTED_ON_WINDOWS)
 
     if enable:
@@ -22416,21 +22465,29 @@ def setup_routing(app: AppContext, enable: bool, disable: bool, status: bool, ye
 
 
 _ROUTING_UNSUPPORTED_ON_WINDOWS = (
-    "Semantic routing is not supported on native Windows: it routes OpenClaw and "
-    "ZeptoClaw proxy traffic, and DefenseClaw runs no guardrail proxy on Windows."
+    "The vllm_sr classifier is not available on native Windows: it needs Docker or a remote "
+    "router. Routing works here with a classifier that runs in the gateway: "
+    "defenseclaw routing setup --classifier rules"
 )
 
 
-def _routing_unsupported_on_host() -> bool:
-    """Native Windows runs hook connectors only, so routing has no traffic."""
+def _native_windows() -> bool:
     return os.name == "nt"
+
+
+def _routing_unsupported_on_host(routing: Any) -> bool:
+    """Native Windows has no router container, so only the vllm_sr classifier
+    cannot run there; rules and systemone run inside the gateway."""
+    from defenseclaw.commands.cmd_routing import DEFAULT_CLASSIFIER, routing_classifier  # noqa: PLC0415
+
+    return _native_windows() and routing_classifier(routing) == DEFAULT_CLASSIFIER
 
 
 def _print_routing_status(app: AppContext) -> None:
     click.echo()
     click.echo("  Semantic Router Status")
     ux.echo("  ══════════════════════")
-    if _routing_unsupported_on_host():
+    if _routing_unsupported_on_host(app.cfg.routing):
         configured = "enabled" if app.cfg.routing.enabled else "disabled"
         click.echo(f"    Configured: {configured}")
         click.echo(f"    {_ROUTING_UNSUPPORTED_ON_WINDOWS}")

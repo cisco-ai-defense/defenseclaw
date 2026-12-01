@@ -401,11 +401,13 @@ func TestWindowsConnectorContractCompoundRegistryPersistencePerDialect(t *testin
 			ToolName:      "Bash",
 			ToolInput:     map[string]interface{}{"command": command},
 		})
-		// Bash has no authoritative Windows simple-command pass. The
-		// compound text keeps its existing detection-only catalog match.
-		if response.RawAction != guardrailActionAllow ||
+		// Bash has no authoritative Windows simple-command pass, but the two
+		// statements joined by a single ; now read like two lines
+		// (rel-1-0-10:GAP-0446): the registry write is no longer only a
+		// detection-only catalog match.
+		if response.RawAction == guardrailActionAllow ||
 			!containsString(response.RuleIDs, "CMD-WIN-REG-PERSIST") {
-			t.Fatalf("raw_action=%q rule_ids=%v, want detection only",
+			t.Fatalf("raw_action=%q rule_ids=%v, want more than detection only",
 				response.RawAction, response.RuleIDs)
 		}
 	})

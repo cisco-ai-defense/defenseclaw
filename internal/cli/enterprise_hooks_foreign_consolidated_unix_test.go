@@ -365,7 +365,6 @@ func TestStandaloneForeignCleanupWorkersDoNotHoldTheLock(t *testing.T) {
 // another connector's, a second commit, and takes at most its bound of
 // commits per connector.
 func TestForeignHookFenceSessionCommitsOneRemovalAtATime(t *testing.T) {
-	skipForeignHookLedgerOnWindows(t)
 	g := useForeignHookGuardian(t, nil)
 	cleanups := []enterpriseHookWorkerForeignCleanup{{Connector: "cursor"}, {Connector: "claudecode"}}
 	session := func(uid, home string) *enterpriseForeignHookFenceSession {

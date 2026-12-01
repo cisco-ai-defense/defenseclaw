@@ -340,13 +340,21 @@ def test_connector_matrix_parts_balance_on_the_times_of_the_matrix_run() -> None
     assert max(weights) < 480
 
 
+def _gateway_shard_count(root: Path) -> int:
+    """The GO_TEST_SHARDS of the Go Gateway Test job, checked against its matrix."""
+    job = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]["go-test-gateway"]
+    shards = int(next(step["env"]["GO_TEST_SHARDS"] for step in job["steps"] if "GO_TEST_SHARDS" in step.get("env", {})))
+    assert job["strategy"]["matrix"]["shard"] == list(range(shards))
+    return shards
+
+
 def test_linux_gateway_shards_keep_ordinary_tests_covered() -> None:
     root = Path(__file__).resolve().parents[2]
     seconds = json.loads((root / "scripts/test-timings/go-linux.json").read_text(encoding="utf-8"))["tests"][
         "internal/gateway"
     ]
     files = discover_test_files(root / "internal/gateway")
-    shards = partition_test_files(files, 124, seconds)
+    shards = partition_test_files(files, _gateway_shard_count(root), seconds)
     names = [name for _, file_names in files for name in file_names]
     assert check_exact_cover(shards, names) == []
     assert sum("TestAgentHookDispatch_BlockFiresOnBlock" in shard for shard in shards) == 1
@@ -373,7 +381,7 @@ def test_linux_gateway_shard_timeouts_fit_the_job() -> None:
         assert seconds[name] > 30, name
     files = discover_test_files(root / "internal/gateway")
     weigh = go_test_shards.test_weigher(seconds)
-    for index, shard in enumerate(partition_test_files(files, 124, seconds)):
+    for index, shard in enumerate(partition_test_files(files, _gateway_shard_count(root), seconds)):
         planned = sum(weigh(name) for name in shard)
         # No shard reaches the cap: each keeps its 1.5x headroom.
         wanted = planned * go_test_shards.TIMEOUT_HEADROOM + go_test_shards.TIMEOUT_PAD_SECONDS
@@ -478,6 +486,48 @@ def test_windows_operator_collector_matrix_fits_one_shard_timeout() -> None:
     for part in OPERATOR_COLLECTOR_PARTS:
         assert part in names, part
         assert 0 < float(tests[part]) <= 330, (part, tests.get(part))
+
+
+# Hosted Windows Native CI 46324012674 (rel d5fc0f30c1), gateway shards: the
+# times of tests go-windows.json did not record (each weighed the 0.153 s
+# "*"), and of the shard's longest test, cut off at the 840 s go.exe kill
+# after at least 310 s (312 to 318 s on the native Windows hosts). The three
+# TestRunGuardrail* tests stopped skipping on Windows in push 55
+# (rel-1-0-10:GAP-1527).
+GAP2330_HOSTED_SECONDS = {
+    "TestRunGuardrailMultiAgentSettingsRefusalKeepsOtherConnectors": 72.0,
+    "TestRunGuardrailMultiDisablingARefusedConnectorKeepsOtherConnectors": 42.5,
+    "TestRunGuardrailRemovingARefusedConnectorStartsTheRemainingOne": 33.3,
+    "TestGAP2321WrappedHostNamespaceEntryKeepsThePlainFinding": 38.9,
+    "TestGAP2320WrappedHostNamespaceEntryKeepsThePlainFinding": 11.3,
+    "TestRunGuardrailMultiRemovedAgentKeepsOtherConnectors": 7.9,
+    "TestTrustedDispatchMemoSameAnswer": 310.0,
+}
+
+
+def test_windows_gateway_shards_count_the_tests_hosted_runs_timed() -> None:
+    # rel-1-0-10:GAP-2330: unrecorded, the three tests (148 s on the hosted
+    # runner) weighed 0.153 s each, and the balancer put all three in gw2
+    # beside TestTrustedDispatchMemoSameAnswer: 389 s planned, about 600 s
+    # run, and go.exe (about 260 s of it the test build) hit its 840 s kill.
+    # Planned on the recorded times, no shard that holds one of them weighs
+    # more than 1.25 times the median shard at the hosted times.
+    import statistics
+
+    root = Path(__file__).resolve().parents[2]
+    workflow = (root / ".github/workflows/windows-native.yml").read_text(encoding="utf-8")
+    shard_count = int(re.search(r"\$nativeTestShardCount = (\d+)", workflow).group(1))
+    tests = json.loads((root / "scripts/test-timings/go-windows.json").read_text(encoding="utf-8"))["tests"][
+        "internal/gateway"
+    ]
+    names = {name for _, file_names in discover_test_files(root / "internal/gateway") for name in file_names}
+    assert set(GAP2330_HOSTED_SECONDS) <= names, sorted(set(GAP2330_HOSTED_SECONDS) - names)
+    shards = partition_test_files(discover_test_files(root / "internal/gateway"), shard_count, tests)
+    weigh = weigher_of(dict(tests, **GAP2330_HOSTED_SECONDS))
+    weights = [sum(weigh(name) for name in shard) for shard in shards]
+    for name in GAP2330_HOSTED_SECONDS:
+        holder = next(i for i, shard in enumerate(shards) if name in shard)
+        assert weights[holder] <= 1.25 * statistics.median(weights), (name, holder, round(weights[holder]))
 
 
 def test_match_keeps_the_tests_a_run_pattern_selects_and_still_covers_them(tmp_path: Path) -> None:
@@ -787,7 +837,10 @@ def test_windows_gateway_jobs_plan_inside_their_job_budget() -> None:
     # The gateway (gwN) and connector (cnN) parts have their own runners
     # since one runner running both took 14 to 18 minutes (Windows Native CI
     # 44948629287): 32 gateway shards plan at most 419 s (its largest test,
-    # the floor) and 16 connector shards at most 375 s.
+    # the floor) and 18 connector shards at most 335 s (GAP-2145: three
+    # GAP-1923 tests of 85 to 156 s each had no recorded time and all landed
+    # in cn4, 650 s of its 660 s; 16 shards planned on the refreshed times
+    # left 35% at best, 18 leave 43%).
     import json
 
     root = Path(__file__).resolve().parents[2]
@@ -808,6 +861,40 @@ def test_windows_gateway_jobs_plan_inside_their_job_budget() -> None:
         ]
         assert max(jobs) <= 480, (package, [round(seconds) for seconds in jobs])
         assert sum(jobs) / shard_count <= 420, (package, round(sum(jobs) / shard_count))
+        if kind == "connector":
+            # GAP-2145: each cnN runs its tests under go test -timeout=11m
+            # (660 s); the go test build and link take about 45 s more. Keep
+            # 35% of the timeout free, so a slow hosted runner (up to a third
+            # slower) still ends in time.
+            assert max(jobs) + 45 <= 0.65 * 11 * 60, [round(seconds) for seconds in jobs]
+
+
+def test_plain_gateway_shards_plan_on_plain_times() -> None:
+    # substrate-1 GAP-1107: the plain 16-shard gateway gate planned on the
+    # -race times of go-linux.json, where the GAP-0429 stream tests weigh
+    # 17-25 s but take 53-69 s plain (they run larger plain-only tables);
+    # the planner put seven of them in one shard, which ran 753 s at
+    # GOMAXPROCS=4 on dc-build-1 (three shards over go test's 600 s default
+    # timeout). Planned on go-linux-plain.json first, the same run measured
+    # every shard under 600 s. Keep the plain file recording those tests and
+    # the heaviest plan inside 560 s (the 600 s default less room for the
+    # test binary's start and a slower box). 1.0.11 grew the package to
+    # 9,824 planned plain seconds (one plain run of every gateway test, 16
+    # shards at GOMAXPROCS=4 on dc-build-1, 2026-11-29: 554-706 s a shard):
+    # 16 shards plan 614 s each, 18 plan 546 s.
+    root = Path(__file__).resolve().parents[2]
+    plain, linux = (
+        json.loads((root / "scripts/test-timings" / name).read_text(encoding="utf-8"))
+        for name in ("go-linux-plain.json", "go-linux.json")
+    )
+    recorded = plain["tests"]["internal/gateway"]
+    for name in ("TestGAP0429StreamedSecretHeldPassthrough", "TestGAP0429StreamedSecretHeldRawForward"):
+        assert recorded[name] >= linux["tests"]["internal/gateway"][name], name
+    tests = package_test_seconds([plain, linux], "internal/gateway")
+    weigh = weigher_of(tests)
+    shards = partition_test_files(discover_test_files(root / "internal/gateway"), 18, tests)
+    jobs = [sum(weigh(name) for name in names) for names in shards]
+    assert max(jobs) <= 560, [round(seconds) for seconds in jobs]
 
 
 def test_test_timing_files_have_no_duplicate_keys() -> None:
