@@ -25,12 +25,11 @@ import type { ComponentProps } from 'react';
 import { cn } from '@/lib/utils';
 import { DocsCodeBlock } from '@/components/code-block';
 import {
-  BenchmarkCost,
   BenchmarkHeadToHead,
-  BenchmarkLatency,
   BenchmarkQuadrant,
   BenchmarkSetRecall,
   BenchmarkStats,
+  BenchmarkTimeAndCost,
 } from '@/components/benchmarks';
 
 function Callout(props: ComponentProps<typeof FumadocsCallout>) {
@@ -155,8 +154,7 @@ export const mdxComponents: MDXComponents = {
   ConnectorLabel,
   BenchmarkStats,
   BenchmarkQuadrant,
-  BenchmarkLatency,
-  BenchmarkCost,
+  BenchmarkTimeAndCost,
   BenchmarkSetRecall,
   BenchmarkHeadToHead,
 };

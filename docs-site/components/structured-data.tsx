@@ -137,26 +137,6 @@ export function TechArticleSchema({
   );
 }
 
-export function FAQPageSchema({
-  questions,
-}: {
-  questions: { question: string; answer: string }[];
-}) {
-  return (
-    <JsonLd
-      data={{
-        '@context': 'https://schema.org',
-        '@type': 'FAQPage',
-        mainEntity: questions.map((q) => ({
-          '@type': 'Question',
-          name: q.question,
-          acceptedAnswer: { '@type': 'Answer', text: q.answer },
-        })),
-      }}
-    />
-  );
-}
-
 export function SoftwareApplicationSchema() {
   return (
     <JsonLd

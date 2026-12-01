@@ -52,7 +52,7 @@ const SETUP_LABEL: Record<SetupId, string> = {
   b: '(b) Rules, strict',
   c: '(c) Rules + decision model',
   d: '(d) Full cascade',
-  e: '(e) 8 s wait, test only',
+  e: '(e) 8\u00a0s wait, test only',
 };
 
 function setupPoint(id: SetupId): QuadPoint {
@@ -60,7 +60,7 @@ function setupPoint(id: SetupId): QuadPoint {
   const e = setupById('e');
   const note =
     id === 'd'
-      ? `As shipped: the hook waits at most ${TIME_AND_COST.modelWaitSeconds} s for the model layers. Setup (e), the 8-second test wait, lands on the same spot (F1 ${e.f1}, ${e.benignAlerted} alerted).`
+      ? `As shipped: the hook waits at most ${TIME_AND_COST.modelWaitSeconds}\u00a0s for the model layers. Setup (e), the 8-second test wait, lands on the same spot (F1 ${e.f1}, ${e.benignAlerted} alerted).`
       : s.layers;
   return {
     key: id,
@@ -81,7 +81,7 @@ function setupPoint(id: SetupId): QuadPoint {
       [s.recall, 'recall'],
       [s.benignAlerted, 'of benign calls alerted'],
       [s.blockRecall, 'block recall'],
-      [`${s.p50Ms} / ${s.p95Ms} ms`, 'hook time p50 / p95'],
+      [`${s.p50Ms} / ${s.p95Ms}\u00a0ms`, 'hook time p50 / p95'],
       [`USD ${s.usdPer1k}`, 'per 1,000 calls'],
     ],
   };

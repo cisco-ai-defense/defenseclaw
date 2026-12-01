@@ -3,4 +3,4 @@
 // checked against it by scripts/test-benchmark-data.ts).
 export { BenchmarkStats } from './stat-strip';
 export { BenchmarkQuadrant } from './quadrant';
-export { BenchmarkLatency, BenchmarkCost, BenchmarkSetRecall, BenchmarkHeadToHead } from './row-charts';
+export { BenchmarkTimeAndCost, BenchmarkSetRecall, BenchmarkHeadToHead } from './row-charts';

@@ -159,6 +159,12 @@ export function setupById(id: SetupId): CascadeSetup {
   return setup;
 }
 
+/**
+ * "Which benchmark answers which question": the build the end-to-end rows
+ * describe. Charts carry it as their label; the run date stays on that page.
+ */
+export const CASCADE_BUILD: Printed = '1.0.10 release candidate';
+
 /** "The whole cascade: end-to-end" > "Data". */
 export const CASCADE_DATA = {
   sets: '13',

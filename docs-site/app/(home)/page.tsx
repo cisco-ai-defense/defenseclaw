@@ -9,7 +9,7 @@ import { ConnectorLegend, ConnectorMatrix, connectorSummary } from '@/components
 import { EnterpriseBand } from '@/components/home/enterprise-band';
 import { FeatureMap } from '@/components/home/feature-map';
 import { AGENT_COUNT, HOME_TILES, agentSummary } from '@/components/home/home-data';
-import { BENCHMARK_PAGE, benchmarkHref } from '@/data/benchmarks';
+import { BENCHMARK_PAGE, CASCADE_DATA, benchmarkHref } from '@/data/benchmarks';
 import styles from '@/components/home/home.module.css';
 
 const STORIES = [
@@ -65,7 +65,7 @@ export default function HomePage() {
       <section className={styles.proof} aria-labelledby="proof-heading">
         <div className={`editorial-shell ${styles.proofGrid}`}>
           <div className={styles.proofIntro}>
-            <h2 id="proof-heading">Measured on 13 tool-call sets</h2>
+            <h2 id="proof-heading">Measured on {CASCADE_DATA.sets} tool-call sets</h2>
             <p>
               Rules first, then an optional decision model and LLM judge. Each number links to the section that
               published it, with the method and the commands to rerun it.
@@ -81,7 +81,7 @@ export default function HomePage() {
       <section className={styles.section} id="agents" aria-labelledby="agents-heading">
         <div className="editorial-shell">
           <SectionIntro title={`${AGENT_COUNT} agents, one policy`} id="agents-heading">
-            Each connector uses the strongest control its agent exposes: native hooks, a policy plugin, or a bridge.{' '}
+            Each connector uses the strongest control its agent exposes: native hooks or a plugin.{' '}
             {everywhere} of the {total} are supported on all three operating systems.
           </SectionIntro>
           <ConnectorMatrix />
@@ -109,8 +109,8 @@ export default function HomePage() {
           <div className={styles.bandCopy}>
             <h2 id="compare-heading">How the cascade compares</h2>
             <p>
-              F1 against the share of benign calls that raised an alert, on the same 13 tool-call sets for every
-              tool. Up and to the left is better.
+              F1 against the share of benign calls that raised an alert, on the same {CASCADE_DATA.sets} tool-call sets
+              for every tool. Up and to the left is better.
             </p>
             <p>
               The rules alone are the most precise layer. The decision model and the LLM judge add the coverage that

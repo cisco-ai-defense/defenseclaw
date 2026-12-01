@@ -11,7 +11,10 @@ import { canonicalUrl, site, siteUrl } from '@/lib/site';
 export const dynamic = 'force-static';
 export const revalidate = false;
 
-const START_HERE = [
+// The docs index and the pages to read first. The sidebar has its own "Start
+// here" group, so this list gets a different heading.
+const READ_FIRST = [
+  '/docs',
   '/docs/get-started/what-is-defenseclaw',
   '/docs/get-started/quickstart',
   '/docs/guardrail/how-it-works',
@@ -46,14 +49,14 @@ export function GET() {
     `${site.name} is open source (${site.product.license}) and runs on ${site.product.operatingSystem}. ` +
       `Source: ${site.repo.url}. Everything on this site in one Markdown file: ${siteUrl}/llms-full.txt`,
   );
-  lines.push('', '## Start here');
-  for (const url of START_HERE) {
+  lines.push('', '## Read these first');
+  for (const url of READ_FIRST) {
     const entry = line(url);
     if (entry) lines.push(entry);
   }
 
   const tree = source.pageTree as Root;
-  const seen = new Set<string>(START_HERE);
+  const seen = new Set<string>(READ_FIRST);
   let heading = 'Documentation';
   let pending: string[] = [];
   const flush = () => {

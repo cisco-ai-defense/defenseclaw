@@ -10,6 +10,7 @@ import GithubSlugger from 'github-slugger';
 import {
   BENCHMARK_ANCHORS,
   BENIGN_CODING_CALLS,
+  CASCADE_BUILD,
   CASCADE_DATA,
   CASCADE_SETUPS,
   LLAMAFIREWALL_TIME_AND_COST,
@@ -77,6 +78,16 @@ function sentenceHas(figure: string, keyword: RegExp) {
 }
 
 describe('data/benchmarks.ts matches the benchmarks page', () => {
+  it('the build the cascade charts are labelled with', () => {
+    const [index] = findTable(all, /^question$/i, /^build and date$/i);
+    assert.ok(index, 'the "which benchmark answers which question" table');
+    const build = column(index, /^build and date$/i);
+    const section = column(index, /^section$/i);
+    const row = index.rows.find((r) => r[section].includes(`#${BENCHMARK_ANCHORS.cascade}`));
+    assert.ok(row, 'a row for the whole cascade');
+    assert.ok(row[build].startsWith(`${CASCADE_BUILD},`), `cascade build "${row[build]}" starts with "${CASCADE_BUILD},"`);
+  });
+
   it('pooled result: every setup and every column', () => {
     const [pooled] = findTable(all, /^precision$/i, /^F1/i, /USD per 1,000/i);
     assert.ok(pooled, 'pooled result table');

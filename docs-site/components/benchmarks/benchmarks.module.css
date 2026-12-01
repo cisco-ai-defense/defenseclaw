@@ -510,7 +510,7 @@
   background: var(--viz-other);
 }
 
-/* ── Row charts (latency, cost, dumbbells) ────────────────────────────── */
+/* ── Row charts (time and cost, dumbbells) ────────────────────────────── */
 
 .rows {
   display: grid;
@@ -733,22 +733,6 @@
   border-color: var(--viz-other);
 }
 
-.bar {
-  position: absolute;
-  top: 50%;
-  left: 0;
-  width: max(2px, var(--to));
-  height: 12px;
-  border-radius: 0 4px 4px 0;
-  background: var(--viz-dc);
-  transform: translateY(-50%);
-  transform-origin: left center;
-}
-
-.barOther {
-  background: var(--viz-other);
-}
-
 .connector {
   position: absolute;
   top: 50%;
@@ -841,6 +825,11 @@
   letter-spacing: -0.01em;
 }
 
+.statValue .statPrefix {
+  margin-right: 0.2rem;
+  margin-left: 0;
+}
+
 .statLabel {
   color: var(--viz-ink-2);
   font-size: 0.8125rem;
@@ -884,11 +873,11 @@
   to { left: var(--at); opacity: 1; }
 }
 
-.figure[data-animate='pending'] :is(.range, .bar, .connector, .dot, .ring) {
+.figure[data-animate='pending'] :is(.range, .connector, .dot, .ring) {
   opacity: 0;
 }
 
-.figure[data-animate='entered'] :is(.range, .bar, .connector) {
+.figure[data-animate='entered'] :is(.range, .connector) {
   animation: vizGrow var(--motion-enter) var(--ease-out) both;
   animation-delay: calc(var(--i, 0) * 28ms);
 }
@@ -1003,7 +992,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .figure :is(.range, .bar, .connector, .dot, .ring),
+  .figure :is(.range, .connector, .dot, .ring),
   .point,
   .whisker,
   .pathDraw,
@@ -1015,14 +1004,13 @@
     transition: none !important;
   }
 
-  .figure[data-animate='pending'] :is(.range, .bar, .connector, .dot, .ring) {
+  .figure[data-animate='pending'] :is(.range, .connector, .dot, .ring) {
     opacity: 1;
   }
 }
 
 @media (forced-colors: active) {
   .dot,
-  .bar,
   .markDc,
   .markOther {
     forced-color-adjust: none;

@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import {
+  CASCADE_BUILD,
   CASCADE_DATA,
   benchmarkHref,
   headToHeadWins,
@@ -9,6 +10,8 @@ import styles from './benchmarks.module.css';
 
 interface Stat {
   value: string;
+  /** A small unit before the value (USD) or after it (ms). */
+  prefix?: string;
   unit?: string;
   label: string;
   detail: string;
@@ -45,7 +48,8 @@ function docsStats(): Stat[] {
       href: benchmarkHref('timeAndCost'),
     },
     {
-      value: `USD ${cascade.usdPer1k}`,
+      value: cascade.usdPer1k,
+      prefix: 'USD',
       label: 'per 1,000 calls, full cascade',
       detail: `USD ${rules.usdPer1k} with the rules alone`,
       href: benchmarkHref('timeAndCost'),
@@ -57,16 +61,18 @@ function homeStats(): Stat[] {
   const rules = setupById('a');
   const cascade = setupById('d');
   const { wins, total } = headToHeadWins();
+  // Each stat names its setup, and the detail line gives the other setup's
+  // figure, so the rules-only speed is never read as the cascade's.
   return [
     {
       value: cascade.f1,
-      label: 'F1 with the full cascade',
+      label: 'F1, full cascade',
       detail: `95% interval ${cascade.f1Low} to ${cascade.f1High}`,
       href: benchmarkHref('pooled'),
     },
     {
       value: cascade.benignAlerted,
-      label: 'of benign calls alerted',
+      label: 'of benign calls alerted, full cascade',
       detail: `${rules.benignAlerted} with the rules alone`,
       href: benchmarkHref('pooled'),
     },
@@ -74,13 +80,13 @@ function homeStats(): Stat[] {
       value: rules.p50Ms,
       unit: 'ms',
       label: 'p50 hook time, rules alone',
-      detail: 'no model is called',
+      detail: `${cascade.p50Ms} ms with the full cascade`,
       href: benchmarkHref('timeAndCost'),
     },
     {
       value: `${wins} of ${total}`,
       label: 'other tools with a lower F1',
-      detail: 'on the same sets, with the same labels',
+      detail: 'than the full cascade, each on the sets it covers',
       href: benchmarkHref('otherTools'),
     },
   ];
@@ -104,6 +110,7 @@ export function BenchmarkStats({ variant = 'docs', className }: { variant?: 'doc
           <li key={stat.label}>
             <Link href={stat.href} className={styles.stat}>
               <span className={styles.statValue}>
+                {stat.prefix ? <small className={styles.statPrefix}>{stat.prefix}</small> : null}
                 {stat.value}
                 {stat.unit ? <small>{stat.unit}</small> : null}
               </span>
@@ -114,8 +121,8 @@ export function BenchmarkStats({ variant = 'docs', className }: { variant?: 'doc
         ))}
       </ul>
       <p className={styles.statFoot}>
-        Pooled over {CASCADE_DATA.sets} third-party tool-call sets: {CASCADE_DATA.attackCases} attacks and{' '}
-        {CASCADE_DATA.benignCases} benign calls, alert level.{' '}
+        DefenseClaw {CASCADE_BUILD}, pooled over {CASCADE_DATA.sets} third-party tool-call sets:{' '}
+        {CASCADE_DATA.attackCases} attacks and {CASCADE_DATA.benignCases} benign calls, alert level.{' '}
         <Link href={benchmarkHref('cascade')}>How it was measured</Link>
       </p>
     </section>

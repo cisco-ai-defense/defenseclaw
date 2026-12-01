@@ -99,7 +99,7 @@ function layoutFor(w: number, h: number): Layout {
     ih,
     x,
     y,
-    xTicks: narrow ? [0, 1, 5, 10, 25, 75] : [0, 1, 2.5, 5, 10, 25, 50, 75],
+    xTicks: narrow ? [0, 2.5, 10, 25, 75] : [0, 1, 2.5, 5, 10, 25, 50, 75],
     yTicks: [0, 0.2, 0.4, 0.6, 0.8, 1],
   };
 }
@@ -194,8 +194,12 @@ interface Arrow {
   samples: [number, number][];
 }
 
-/** A curved arrow from one point's edge to the next, bending to the upper side. */
-function arrowPath(layout: Layout, from: QuadPoint, to: QuadPoint, metric: Metric): Arrow | null {
+/**
+ * A curved arrow from one point's edge to the next. It bends away from `away`
+ * (the third point of the cascade path), so the two arrows of the path never
+ * run side by side; without that point it bends up the screen.
+ */
+function arrowPath(layout: Layout, from: QuadPoint, to: QuadPoint, metric: Metric, away?: QuadPoint): Arrow | null {
   const fy = from.y[metric];
   const ty = to.y[metric];
   if (fy === null || ty === null) return null;
@@ -213,10 +217,18 @@ function arrowPath(layout: Layout, from: QuadPoint, to: QuadPoint, metric: Metri
   const sy = y1 + uy * (radius(from) + 5);
   const ex = x2 - ux * (radius(to) + 8);
   const ey = y2 - uy * (radius(to) + 8);
-  // Perpendicular pointing up the screen.
   let px = -uy;
   let py = ux;
-  if (py > 0) {
+  const awayY = away ? away.y[metric] : null;
+  if (away && awayY !== null) {
+    // Flip the bend to the side of the line that does not hold `away`.
+    const mx = (x1 + x2) / 2;
+    const my = (y1 + y2) / 2;
+    if (px * (layout.x(away.x) - mx) + py * (layout.y(awayY) - my) > 0) {
+      px = -px;
+      py = -py;
+    }
+  } else if (py > 0) {
     px = -px;
     py = -py;
   }
@@ -232,6 +244,12 @@ function arrowPath(layout: Layout, from: QuadPoint, to: QuadPoint, metric: Metri
     d: `M${sx.toFixed(1)},${sy.toFixed(1)} Q${qx.toFixed(1)},${qy.toFixed(1)} ${ex.toFixed(1)},${ey.toFixed(1)}`,
     samples,
   };
+}
+
+/** The rows a docked (phone) tooltip keeps: the two values the point plots. */
+function onAxes(label: string, metric: Metric): boolean {
+  if (label === 'of benign calls alerted') return true;
+  return metric === 'f1' ? label.startsWith('F1') : label === metric;
 }
 
 function tickText(v: number): string {
@@ -307,7 +325,7 @@ export default function QuadrantPlot({ metric, titleId, summary, play }: Quadran
     const c = byKey('c');
     const d = byKey('d');
     if (!a || !c || !d) return [];
-    return [arrowPath(layout, a, c, metric), arrowPath(layout, c, d, metric)].filter((x): x is Arrow => x !== null);
+    return [arrowPath(layout, a, c, metric, d), arrowPath(layout, c, d, metric, a)].filter((x): x is Arrow => x !== null);
   }, [layout, metric]);
 
   const labels = useMemo(
@@ -326,6 +344,11 @@ export default function QuadrantPlot({ metric, titleId, summary, play }: Quadran
     const el = tipRef.current;
     if (!layout || !activePoint || !el) return;
     if (layout.narrow) {
+      // Docked across the plot, on the half away from the point, so the
+      // focused point stays in sight.
+      const low = layout.m.top + layout.y(activePoint.y[metric] ?? 0) > layout.h / 2;
+      el.style.top = low ? '0.5rem' : 'auto';
+      el.style.bottom = low ? 'auto' : '0.5rem';
       el.style.visibility = 'visible';
       return;
     }
@@ -530,9 +553,9 @@ export default function QuadrantPlot({ metric, titleId, summary, play }: Quadran
           aria-hidden
         >
           <strong>{activePoint.dc ? `DefenseClaw ${activePoint.title}` : activePoint.title}</strong>
-          <p className={styles.tooltipNote}>{activePoint.note}</p>
+          {layout.narrow ? null : <p className={styles.tooltipNote}>{activePoint.note}</p>}
           <dl>
-            {activePoint.details.map(([v, label]) => (
+            {(layout.narrow ? activePoint.details.filter(([, label]) => onAxes(label, metric)) : activePoint.details).map(([v, label]) => (
               <div key={label} style={{ display: 'contents' }}>
                 <dt>
                   <span className={activePoint.dc ? styles.lineKey : `${styles.lineKey} ${styles.lineKeyOther}`} />

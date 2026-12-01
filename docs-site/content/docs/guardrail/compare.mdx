@@ -1,6 +1,6 @@
 ---
 title: DefenseClaw compared with other guardrails
-description: How DefenseClaw differs from LlamaFirewall, LLM Guard, NeMo Guardrails, Guardrails AI, Invariant Guardrails, CodeShield and the Llama Guard, Qwen3Guard and Granite Guardian models, from each project's own documentation, next to the benchmark results on the same public sets.
+description: How DefenseClaw differs from LlamaFirewall, LLM Guard, NeMo Guardrails, Guardrails AI, Invariant Guardrails, CodeShield and the Llama Guard, Qwen3Guard and Granite Guardian models, from each project's own documentation, with links to the benchmark results on the same sets.
 keywords:
   - DefenseClaw vs LlamaFirewall
   - DefenseClaw vs NeMo Guardrails
@@ -15,9 +15,9 @@ keywords:
 <Callout type="info" title="Who wrote this page">
 Cisco publishes this page about its own product. The feature tables list only what each
 project's own documentation, repository or model card states, as published in
-December 2026; "Not stated" means those sources do not say. The benchmark numbers come
-from the [guardrail benchmarks](/docs/guardrail/benchmarks#next-to-other-tools), which
-the DefenseClaw project ran with the same labels for every tool.
+December 2026; "Not stated" means those sources do not say. The benchmark results are
+on the [guardrail benchmarks](/docs/guardrail/benchmarks#next-to-other-tools) page;
+the DefenseClaw project ran them with the same labels for every tool.
 </Callout>
 
 These tools do different jobs. DefenseClaw sits in the hooks of AI coding agents on a
@@ -62,24 +62,20 @@ verdict as an observation ([how the guardrail works](/docs/guardrail/how-it-work
 
 ## Benchmark results on the same sets
 
-Each tool ran at its best setting from earlier runs and was scored with the same labels
-on the sets it covers, next to DefenseClaw's full cascade (rules, decision model and
-LLM judge) on the same sets.
+Each tool was scored at its best setting, with the same labels, on the sets it covers,
+next to DefenseClaw's full cascade (rules, decision model and LLM judge) on the same
+sets. The results live on the benchmarks page:
 
-<BenchmarkHeadToHead id="compare-head-to-head" />
-
-<BenchmarkQuadrant variant="teaser" id="compare-quadrant" />
-
-What the numbers do not show:
-
-- **Speed and cost.** The cascade's hook time and model cost against LlamaFirewall's
-  are in [Time and cost](/docs/guardrail/benchmarks#time-and-cost).
-- **Your own traffic.** The sets are public tool-call, prompt and tool-result sets.
-  Rerun the harness on your own data with the steps in
-  [Reproduce it](/docs/guardrail/benchmarks#reproduce-it).
-- **The rules alone.** A new install runs the rules only, with no model. Their
-  precision and benign-alert rate are in the
-  [pooled result](/docs/guardrail/benchmarks#pooled-result).
+- [Next to other tools](/docs/guardrail/benchmarks#next-to-other-tools): F1 and benign
+  calls alerted for each tool, on the sets it covers.
+- [Pooled result](/docs/guardrail/benchmarks#pooled-result): score against benign
+  calls alerted over every set, for the tools that ran them all, and for the rules
+  alone, which a new install runs with no model.
+- [Time and cost](/docs/guardrail/benchmarks#time-and-cost): hook time and model cost,
+  with LlamaFirewall's.
+- [Reproduce it](/docs/guardrail/benchmarks#reproduce-it): rerun the harness on your
+  own traffic. The sets are third-party tool-call, prompt and tool-result sets, not
+  your workload.
 
 ## When another tool may fit better
 

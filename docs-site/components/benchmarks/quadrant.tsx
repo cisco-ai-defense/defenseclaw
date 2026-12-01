@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import {
+  CASCADE_BUILD,
   CASCADE_DATA,
   CASCADE_SETUPS,
   OTHER_TOOLS,
@@ -119,7 +120,8 @@ export function BenchmarkQuadrant({ variant = 'full', id }: { variant?: 'full' |
       sub={
         <>
           Pooled over {CASCADE_DATA.sets} third-party tool-call sets ({CASCADE_DATA.attackCases} attacks,{' '}
-          {CASCADE_DATA.benignCases} benign calls), alert level. Up and to the left is better.
+          {CASCADE_DATA.benignCases} benign calls), alert level, DefenseClaw {CASCADE_BUILD}. Up and to the left is
+          better.
         </>
       }
       summary={summary}

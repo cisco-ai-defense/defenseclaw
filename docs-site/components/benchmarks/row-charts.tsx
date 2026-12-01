@@ -3,6 +3,8 @@ import type { CSSProperties, ReactNode } from 'react';
 import { scaleLinear, scaleLog } from 'd3-scale';
 import {
   BENIGN_CODING_CALLS,
+  CASCADE_BUILD,
+  CASCADE_DATA,
   CASCADE_SETUPS,
   LLAMAFIREWALL_TIME_AND_COST,
   OTHER_TOOLS,
@@ -105,18 +107,18 @@ const SETUP_NOTE: Record<CascadeSetup['role'], string> = {
 };
 
 // ---------------------------------------------------------------------------
-// Hook time, p50 to p95, log scale
+// Hook time (p50 to p95, log scale) and cost per 1,000 calls, one row per setup
 
-export function BenchmarkLatency({ id = 'bench-latency' }: { id?: string }) {
+export function BenchmarkTimeAndCost({ id = 'bench-time-cost' }: { id?: string }) {
   const domain: [number, number] = [10, 30000];
   const scale: Scale = scaleLog().domain(domain).range([0, 100]).clamp(true);
-  const ticks: Tick[] = [10, 100, 1000, 10000, 30000].map((ms) => ({
+  const ticks: Tick[] = [10, 100, 1000, 10000].map((ms) => ({
     at: scale(ms),
-    label: ms >= 1000 ? `${(ms / 1000).toLocaleString('en-US')} s` : `${ms} ms`,
+    label: ms >= 1000 ? `${(ms / 1000).toLocaleString('en-US')}\u00a0s` : `${ms}\u00a0ms`,
   }));
   const waitSeconds = TIME_AND_COST.modelWaitSeconds;
   const waitAt = pct(scale(value(waitSeconds) * 1000));
-  const llamaP95 = LLAMAFIREWALL_TIME_AND_COST.p95Ms;
+  const llama = LLAMAFIREWALL_TIME_AND_COST;
   const rules = setupById('a');
   const cascade = setupById('d');
 
@@ -124,16 +126,22 @@ export function BenchmarkLatency({ id = 'bench-latency' }: { id?: string }) {
     <RevealFigure className={`${styles.figure} not-prose`} aria-labelledby={`${id}-title`} id={id}>
       <Head
         id={id}
-        title="Hook time per tool call"
-        sub={<>p50 to p95 for each setup on a log scale. The dashed line is the longest the hook waits for the model layers ({waitSeconds} s).</>}
+        title="Hook time and cost per tool call"
+        sub={
+          <>
+            Hook time from p50 to p95 on a log scale, and USD per 1,000 calls, DefenseClaw {CASCADE_BUILD}. The
+            dashed line is the longest the hook waits for the model layers ({waitSeconds}&nbsp;s).
+          </>
+        }
       />
-      <div className={styles.rows} role="table" aria-labelledby={`${id}-title`} style={gridStyle(ticks)}>
+      <div className={`${styles.rows} ${styles.rows4}`} role="table" aria-labelledby={`${id}-title`} style={gridStyle(ticks)}>
         <div className={`${styles.row} ${styles.colHead}`} role="row">
           <span role="columnheader">Setup</span>
           <span className={styles.track} role="columnheader" aria-hidden>
-            <span className={styles.refLabel} style={{ left: waitAt }}>{waitSeconds} s wait limit</span>
+            <span className={styles.refLabel} style={{ left: waitAt }}>{waitSeconds}&nbsp;s wait limit</span>
           </span>
-          <span role="columnheader">p50 / p95</span>
+          <span role="columnheader">Hook time, p50 / p95</span>
+          <span role="columnheader">USD per 1,000 calls</span>
         </div>
         {CASCADE_SETUPS.map((setup, i) => {
           const from = pct(scale(value(setup.p50Ms)));
@@ -151,7 +159,10 @@ export function BenchmarkLatency({ id = 'bench-latency' }: { id?: string }) {
                 <span className={`${styles.ring} ${styles.ringDc}`} style={{ '--at': to, '--i': i } as CSSProperties} />
               </span>
               <span className={styles.rowValue} role="cell">
-                {setup.p50Ms} / {setup.p95Ms} ms
+                {setup.p50Ms} / {setup.p95Ms}&nbsp;ms
+              </span>
+              <span className={styles.rowValue} role="cell">
+                USD {setup.usdPer1k}
               </span>
             </div>
           );
@@ -159,20 +170,23 @@ export function BenchmarkLatency({ id = 'bench-latency' }: { id?: string }) {
         <div className={styles.row} role="row">
           <span className={styles.rowLabel} role="rowheader">
             LlamaFirewall
-            <small>p95 only, the next best F1</small>
+            <small>the next best F1; p95 and model cost only</small>
           </span>
           <span className={styles.track} role="cell" aria-hidden>
             <span className={styles.refLine} style={{ left: waitAt }} />
             <span
               className={`${styles.ring} ${styles.ringOther}`}
-              style={{ '--at': pct(scale(value(llamaP95))), '--i': CASCADE_SETUPS.length } as CSSProperties}
+              style={{ '--at': pct(scale(value(llama.p95Ms))), '--i': CASCADE_SETUPS.length } as CSSProperties}
             />
           </span>
           <span className={styles.rowValue} role="cell">
-            p95 {llamaP95} ms
+            p95 {llama.p95Ms}&nbsp;ms
+          </span>
+          <span className={styles.rowValue} role="cell">
+            about USD {llama.usdPer1k}
           </span>
         </div>
-        <AxisRow ticks={ticks} name="log scale" valueColumns={1} />
+        <AxisRow ticks={ticks} name="log scale" valueColumns={2} />
       </div>
       <div className={styles.foot}>
         <Legend
@@ -180,82 +194,18 @@ export function BenchmarkLatency({ id = 'bench-latency' }: { id?: string }) {
             { key: styles.keyDot, label: 'p50 (median)' },
             { key: `${styles.keyRing} ${styles.ringDc}`, label: 'p95' },
             { key: styles.keyRange, label: 'p50 to p95' },
-            { key: styles.keyRef, label: `${waitSeconds} s: longest wait for the model layers` },
+            { key: styles.keyRef, label: `${waitSeconds}\u00a0s: longest wait for the model layers` },
           ]}
         />
         <figcaption className={styles.caption}>
-          The rules answer in {rules.p50Ms} ms at p50. The full cascade (d) takes {cascade.p50Ms} ms at p50 and{' '}
-          {cascade.p95Ms} ms at p95, and its p99 is {TIME_AND_COST.cascadeP99Ms} ms; LlamaFirewall&rsquo;s p95 is{' '}
-          {llamaP95} ms. Hook time is built from measured parts, not timed end to end.{' '}
-          <Link href={benchmarkHref('timeAndCost')}>How hook time was measured</Link>
-        </figcaption>
-      </div>
-    </RevealFigure>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// USD per 1,000 calls, linear scale
-
-export function BenchmarkCost({ id = 'bench-cost' }: { id?: string }) {
-  const max = 0.9;
-  const scale: Scale = scaleLinear().domain([0, max]).range([0, 100]).clamp(true);
-  const ticks: Tick[] = [0, 0.2, 0.4, 0.6, 0.8].map((usd) => ({
-    at: scale(usd),
-    label: usd === 0 ? '0' : usd.toFixed(2),
-  }));
-  const llamaUsd = LLAMAFIREWALL_TIME_AND_COST.usdPer1k;
-
-  return (
-    <RevealFigure className={`${styles.figure} not-prose`} aria-labelledby={`${id}-title`} id={id}>
-      <Head
-        id={id}
-        title="Cost per 1,000 tool calls"
-        sub="Model calls at list price plus CPU time at an assumed price per core-second. Your prices will differ."
-      />
-      <div className={styles.rows} role="table" aria-labelledby={`${id}-title`} style={gridStyle(ticks)}>
-        <div className={`${styles.row} ${styles.colHead}`} role="row">
-          <span role="columnheader">Setup</span>
-          <span className={styles.track} role="columnheader" aria-hidden />
-          <span role="columnheader">USD per 1,000 calls</span>
-        </div>
-        {CASCADE_SETUPS.map((setup, i) => (
-          <div className={styles.row} role="row" key={setup.id}>
-            <span className={styles.rowLabel} role="rowheader">
-              {setupName(setup)}
-              <small>
-                {setup.id === 'd'
-                  ? `decision model ${TIME_AND_COST.decisionModelUsdPer1k} + judge ${TIME_AND_COST.judgeUsdPer1k}`
-                  : SETUP_NOTE[setup.role]}
-              </small>
-            </span>
-            <span className={styles.track} role="cell" aria-hidden>
-              <span className={styles.bar} style={{ '--to': pct(scale(value(setup.usdPer1k))), '--i': i } as CSSProperties} />
-            </span>
-            <span className={styles.rowValue} role="cell">USD {setup.usdPer1k}</span>
-          </div>
-        ))}
-        <div className={styles.row} role="row">
-          <span className={styles.rowLabel} role="rowheader">
-            LlamaFirewall
-            <small>model cost, the next best F1</small>
-          </span>
-          <span className={styles.track} role="cell" aria-hidden>
-            <span
-              className={`${styles.bar} ${styles.barOther}`}
-              style={{ '--to': pct(scale(value(llamaUsd))), '--i': CASCADE_SETUPS.length } as CSSProperties}
-            />
-          </span>
-          <span className={styles.rowValue} role="cell">about USD {llamaUsd}</span>
-        </div>
-        <AxisRow ticks={ticks} name="USD, linear" valueColumns={1} />
-      </div>
-      <div className={styles.foot}>
-        <figcaption className={styles.caption}>
-          The rules alone cost USD {setupById('a').usdPer1k} per 1,000 calls (CPU only). In the full cascade the judge
-          was sent on {TIME_AND_COST.judgeShareOfCalls} of the calls ({TIME_AND_COST.judgeRequests} requests for{' '}
-          {TIME_AND_COST.judgeCalls} calls).{' '}
-          <Link href={benchmarkHref('timeAndCost')}>How cost was computed</Link>
+          The rules answer in {rules.p50Ms}&nbsp;ms at p50 for USD {rules.usdPer1k} per 1,000 calls (CPU only). The
+          full cascade (d) takes {cascade.p50Ms}&nbsp;ms at p50 and {cascade.p95Ms}&nbsp;ms at p95 (p99{' '}
+          {TIME_AND_COST.cascadeP99Ms}&nbsp;ms) and costs USD {cascade.usdPer1k}: the decision model{' '}
+          {TIME_AND_COST.decisionModelUsdPer1k} and the judge {TIME_AND_COST.judgeUsdPer1k}, sent on{' '}
+          {TIME_AND_COST.judgeShareOfCalls} of the calls. LlamaFirewall&rsquo;s p95 is {llama.p95Ms}&nbsp;ms. Hook
+          time is built from measured parts, not timed end to end; cost is model calls at list price plus CPU time at
+          an assumed price, so your prices will differ. The DefenseClaw project ran these measurements.{' '}
+          <Link href={benchmarkHref('timeAndCost')}>How time and cost were measured</Link>
         </figcaption>
       </div>
     </RevealFigure>
@@ -302,7 +252,7 @@ export function BenchmarkSetRecall({ id = 'bench-per-set' }: { id?: string }) {
       <Head
         id={id}
         title="Recall per set: rules alone and the full cascade"
-        sub="Alert-level recall on each set, with the share of benign calls that raised an alert."
+        sub={`Alert-level recall on each set, with the share of benign calls that raised an alert, DefenseClaw ${CASCADE_BUILD}.`}
       />
       <div className={`${styles.rows} ${styles.rows4}`} role="table" aria-labelledby={`${id}-title`} style={gridStyle(ticks)}>
         <div className={`${styles.row} ${styles.colHead}`} role="row">
@@ -381,7 +331,7 @@ export function BenchmarkHeadToHead({ id = 'bench-head-to-head' }: { id?: string
       <Head
         id={id}
         title="F1 on the same sets: each tool against DefenseClaw"
-        sub="Each tool's best setting from earlier runs, scored with the same labels on the sets it covers, next to DefenseClaw's full cascade (d) on those sets."
+        sub={`Each tool's best setting from earlier runs, scored with the same labels on the sets it covers, next to DefenseClaw's full cascade (d), ${CASCADE_BUILD}, on those sets.`}
       />
       <div className={`${styles.rows} ${styles.rows4}`} role="table" aria-labelledby={`${id}-title`} style={gridStyle(ticks)}>
         <div className={`${styles.row} ${styles.colHead}`} role="row">
@@ -428,8 +378,9 @@ export function BenchmarkHeadToHead({ id = 'bench-head-to-head' }: { id?: string
         />
         <figcaption className={styles.caption}>
           DefenseClaw has the higher F1 in {wins} of the {total} comparisons. LLM Guard covers {llmGuard.setsCovered} of
-          the 13 sets and CodeShield {codeShield.setsCovered}, so DefenseClaw&rsquo;s F1 is computed on those sets too (
-          {llmGuard.defenseClawF1} and {codeShield.defenseClawF1}).{' '}
+          the {CASCADE_DATA.sets} sets and CodeShield {codeShield.setsCovered}, so DefenseClaw&rsquo;s F1 is computed on
+          those sets too ({llmGuard.defenseClawF1} and {codeShield.defenseClawF1}). The DefenseClaw project ran these
+          benchmarks on its own product.{' '}
           <Link href={benchmarkHref('otherTools')}>Comparison table</Link>
         </figcaption>
       </div>

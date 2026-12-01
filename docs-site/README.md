@@ -33,6 +33,7 @@ npm run validate-snippets       # bash syntax in docs/ and site shell fences
 npm run test:policy-creator      # policy-creator unit tests
 npm run test:feature-demos       # feature-demo data/component tests
 npm run test:search              # lazy startup, prefix results, index budget
+npm run test:benchmark-data      # chart data matches the benchmarks page tables
 npm run build                    # static export plus postbuild checks
 ```
 
@@ -44,6 +45,8 @@ npm run build                    # static export plus postbuild checks
 - **Fails** above **1168px** unless the diagram opted in via `<Flow oversize />` / `<Sequence oversize />`.
 
 Authoring contract for new diagrams lives in [`components/diagram/AUTHORING.md`](components/diagram/AUTHORING.md).
+
+`validate-home-links` also runs in `postbuild`: every link on the built landing page (`out/index.html`), including `#fragment` targets, must resolve to a page in `out/`, and links that land on a "This page moved" stub are reported.
 
 ## Search memory budget
 
@@ -97,6 +100,14 @@ Regenerating before a release:
 
 OpenClaw, ZeptoClaw (proxy mode) and the Copilot VS Code extension are left out of these tables on purpose. Their own pages are unchanged.
 
+## Benchmark data and charts
+
+The charts and headline numbers on `/docs/guardrail/benchmarks/` and the landing page, and the numbers on their social cards, render from one typed file, `data/benchmarks.ts`. Its values are strings copied as the benchmarks page prints them, so a chart can never show a figure the page does not. Other docs pages link to the benchmarks page instead of repeating its numbers.
+
+- `npm run test:benchmark-data` (also in `postbuild`) reads the tables and sentences of `content/docs/guardrail/benchmarks.mdx` and fails when a value in the data file differs, or when a section anchor the charts link to is gone.
+- When the benchmark numbers change, edit the MDX tables first, then the data file, then run the test.
+- The renderers live in `components/benchmarks/`. Every chart keeps the table it summarizes on the page and has a caption and a "Show the numbers" or table text alternative.
+
 ## SEO assets
 
 | File | Purpose |
@@ -109,7 +120,7 @@ OpenClaw, ZeptoClaw (proxy mode) and the Copilot VS Code extension are left out 
 | `app/api/search/route.ts` | Static FlexSearch index (`fumadocs-core/search/flexsearch`). The dialog at `components/search.tsx` queries it through `flexsearchStaticClient`. |
 | `app/icon.svg` | Cisco-blue bridge mark used for favicons + browser tab icon. |
 | `app/docs-og/[...slug]/route.tsx` | Per-page OG images, 1200x630 PNG, pre-rendered at build time. |
-| `components/structured-data.tsx` | JSON-LD: Organization, WebSite, BreadcrumbList, TechArticle, SoftwareSourceCode, FAQPage. |
+| `components/structured-data.tsx` | JSON-LD: Organization, WebSite, BreadcrumbList, TechArticle, SoftwareSourceCode, SoftwareApplication, and a Dataset on the benchmarks page. Add FAQPage only to a page with a real question-and-answer section. |
 
 ## Deployment
 
