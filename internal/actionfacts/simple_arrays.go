@@ -120,11 +120,11 @@ func simpleArrayElement(vars map[string]string, name string, index syntax.Arithm
 		n, err := strconv.Atoi(lit)
 		return n, err == nil
 	}
-	at := -1
+	var at int
 	switch typed := index.(type) {
 	case *syntax.Word:
-		switch lit := typed.Lit(); {
-		case lit == "@" || lit == "*":
+		switch typed.Lit() {
+		case "@", "*":
 			if len(elements) != 1 {
 				return "", false
 			}
