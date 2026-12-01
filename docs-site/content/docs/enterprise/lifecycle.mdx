@@ -101,7 +101,7 @@ package transaction, so read that file or run `verify` afterwards. A later `ensu
 `repair` that applies the deployment removes a failed result.
 
 If the computer runs [Tetragon](/docs/enterprise/tetragon), a release that changes a
-kernel control changes the digest that `enterprise.tetragon.enforce_ack` approves, so
+kernel control changes the digest that `enterprise.kernel.enforce_ack` approves, so
 with `mode: enforce` every user falls back to monitor mode (`kernel_enforce_ack_stale`)
 until the approval matches: push the old and the new digest as a list while the rings
 upgrade ([Upgrades](/docs/enterprise/tetragon#upgrades)).

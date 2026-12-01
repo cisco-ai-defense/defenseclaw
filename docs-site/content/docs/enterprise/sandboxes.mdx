@@ -775,7 +775,7 @@ A user's policy that differs from what you expect may reflect group membership t
 
 One of DefenseClaw's two kernel controls (an SSH private key open, or an in-place write of a shell profile or autostart entry), or one of your own enforcing Tetragon policies, denied the open. Only processes below an enrolled user's command-line agent are affected.
 
-**Fix.** Run `enterprise linux tetragon status --user <name>`, then `audit export`. `enterprise linux tetragon pause` unblocks now. See [the help-desk runbook](/docs/enterprise/tetragon#when-a-control-blocks-something).
+**Fix.** Run `enterprise linux kernel status --user <name>`, then `audit export`. `enterprise linux kernel pause` unblocks now. See [the help-desk runbook](/docs/enterprise/tetragon#when-a-control-blocks-something).
 
 **Check.** The agent's open succeeds, and `tetragon status` no longer reports a would-block for the user.
 
@@ -783,7 +783,7 @@ One of DefenseClaw's two kernel controls (an SSH private key open, or an in-plac
 
 Plane C is off (`ai_discovery.runtime.enable_host_plane`), the helper cannot reach the socket, or the user has no anchored agent.
 
-**Fix.** Run `enterprise linux tetragon verify --ready-for consume`. See [Tetragon on a Linux fleet](/docs/enterprise/tetragon#troubleshooting).
+**Fix.** Run `enterprise linux kernel verify --ready-for consume`. See [Tetragon on a Linux fleet](/docs/enterprise/tetragon#troubleshooting).
 
 **Check.** The command reports ready.
 

@@ -52,6 +52,14 @@ type Plan struct {
 	Connect  bool
 	Controls *Scope
 	Burnin   *Scope
+	// Descendants is the scope of the opt-in controls' policy when the
+	// intent turns any on: the controls scope (whether or not an operator
+	// deleted the controls policy itself), in monitor when an operator
+	// moved the descendants policy to monitor, nil when one deleted it.
+	// Its burn-in mirror is derived in Compile from the burn-in scope.
+	Descendants *Scope
+	// wanted is the controls scope before the controls deletion override.
+	wanted *Scope
 	// Effective is the mode that actually runs.
 	Effective Mode
 	UIDs      map[int]UIDStatus
@@ -73,6 +81,25 @@ type Plan struct {
 //   - a family an operator moved to monitor loads in monitor, and one an
 //     operator deleted is not loaded, until the intent changes.
 func MakePlan(in PlanInput) Plan {
+	plan := makePlan(in)
+	if len(in.Intent.Controls) == 0 || plan.wanted == nil {
+		return plan
+	}
+	override, overridden := in.Overrides[FamilyDescendants]
+	switch {
+	case overridden && override.Kind == OverrideDeleted:
+	case overridden && override.Kind == OverrideMonitor:
+		scope := *plan.wanted
+		scope.Mode = PolicyMonitor
+		plan.Descendants = &scope
+	default:
+		scope := *plan.wanted
+		plan.Descendants = &scope
+	}
+	return plan
+}
+
+func makePlan(in PlanInput) Plan {
 	plan := Plan{Effective: in.Intent.Mode, UIDs: map[int]UIDStatus{}}
 	if !in.Intent.Mode.LoadsPolicies() {
 		return plan
@@ -118,6 +145,7 @@ func MakePlan(in PlanInput) Plan {
 	// and lets an administrator measure before turning hooks to action.
 	monitorAll := Scope{Mode: PolicyMonitor, UIDs: uids}
 	controls := func(scope Scope) {
+		plan.wanted = &scope
 		if !hasOverride(FamilyControls, OverrideDeleted) {
 			plan.Controls = &scope
 		}

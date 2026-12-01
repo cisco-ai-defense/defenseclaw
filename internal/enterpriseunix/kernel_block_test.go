@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelpolicy"
+	kernel "github.com/defenseclaw/defenseclaw/policies/kernel"
 )
 
 // kernelTestConfig is tetragonTestConfig with the block written under
@@ -128,5 +129,28 @@ func TestKernelStatusNamesABackendThatLoadsNothing(t *testing.T) {
 	native := find("native")
 	if native == nil || native.Code != "kernel_backend_native" || native.Problem {
 		t.Fatalf("native: %+v", native)
+	}
+}
+
+// Opt-in controls reach the helper as expanded ids, and the drop-in header,
+// status and the approval name the digest of that selection: the built-in
+// set's ack does not approve it.
+func TestKernelControlsRenderAndChangeTheDigest(t *testing.T) {
+	dropin := installDropin(t, kernelTestConfig, "    mode: observe\n    controls: [kernel.agent_hook_config_write]\n")
+	want := kernel.DigestOf(kernel.Selection{Controls: []string{kernel.ControlAgentHookConfigWrite}})
+	if want == kernelpolicy.Digest() || !strings.Contains(dropin, "kernel_policy="+want+"\n") ||
+		!strings.Contains(dropin, "Environment="+kernelpolicy.EnvKernelControls+"=kernel.agent_hook_config_write\n") {
+		t.Fatalf("drop-in:\n%s", dropin)
+	}
+	intent := tetragonIntent{Mode: "enforce", EnforceAck: []string{kernelpolicy.Digest()}, Controls: []string{kernel.ControlAgentHookConfigWrite}}
+	if got := approvalOf(intent); got != "stale" {
+		t.Fatalf("approval with the built-in ack = %s", got)
+	}
+	intent.EnforceAck = []string{want}
+	if got := approvalOf(intent); got != "approved" {
+		t.Fatalf("approval with the selection ack = %s", got)
+	}
+	if (tetragonIntent{}).digest() != kernelpolicy.Digest() {
+		t.Fatal("no opt-in changed the digest")
 	}
 }

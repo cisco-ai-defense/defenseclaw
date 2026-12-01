@@ -33,6 +33,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/enterprisestatus"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelpolicy"
+	kernel "github.com/defenseclaw/defenseclaw/policies/kernel"
 )
 
 // Tetragon on managed Linux, from the lifecycle's side. The sensor helper
@@ -76,6 +77,9 @@ type tetragonIntent struct {
 	Key string
 	// Backend is the kernel backend asked for: auto, or the one named.
 	Backend string
+	// Controls are the opt-in control ids enterprise.kernel.controls turns
+	// on (kernel.Expand), nil for none. They change the digest (digest).
+	Controls []string
 	// KernelWritten is set when the config writes enterprise.kernel itself.
 	// Only then does the drop-in header name it; a host whose config writes
 	// the old block, or neither, renders the drop-in it always did.
@@ -133,7 +137,8 @@ func tetragonIntentOf(cfg *config.Config, goos string, connectors []string) tetr
 	intent := tetragonIntent{
 		Written: !block.IsDefault(), Configured: effective.Mode, Mode: mode, Reason: reason,
 		Key: cfg.Enterprise.KernelBlockKey(), Backend: effective.Backend, KernelWritten: cfg.Enterprise.Kernel.Written(),
-		BurnIn: effective.BurnIn, EnforceAck: effective.EnforceAck, CustomerEvents: effective.CustomerEvents,
+		Controls: effective.Controls,
+		BurnIn:   effective.BurnIn, EnforceAck: effective.EnforceAck, CustomerEvents: effective.CustomerEvents,
 		PlaneC: cfg.PlaneCSelected(),
 	}
 	// The default block is capped the same way a written one is, with no
@@ -194,6 +199,12 @@ func machinePolicyAnchors(cfg *config.Config, goos string, connectors []string) 
 	return out
 }
 
+// digest is the kernel_policy digest of the controls this intent renders:
+// the built-in set's digest when it turns on no opt-in control.
+func (t tetragonIntent) digest() string {
+	return kernel.DigestOf(kernel.Selection{Controls: t.Controls})
+}
+
 // keyName is the config path the block was read from; an intent built
 // without one (tests, the default intent of an unreadable config) names the
 // old key, as every message did before enterprise.kernel.
@@ -243,7 +254,7 @@ func (t tetragonIntent) dropin() []byte {
 	if t.KernelWritten {
 		header = "enterprise.kernel"
 	}
-	fmt.Fprintf(&b, "# defenseclaw-derived: %s kernel_policy=%s\n", header, kernelpolicy.Digest())
+	fmt.Fprintf(&b, "# defenseclaw-derived: %s kernel_policy=%s\n", header, t.digest())
 	b.WriteString("[Service]\n")
 	lines := [][2]string{
 		{kernelpolicy.EnvMode, t.Mode},
@@ -259,6 +270,9 @@ func (t tetragonIntent) dropin() []byte {
 	}
 	if t.Backend != "" && t.Backend != config.KernelBackendAuto {
 		lines = append(lines, [2]string{kernelpolicy.EnvKernelBackend, t.Backend})
+	}
+	if len(t.Controls) > 0 {
+		lines = append(lines, [2]string{kernelpolicy.EnvKernelControls, strings.Join(t.Controls, ",")})
 	}
 	for _, line := range lines {
 		fmt.Fprintf(&b, "Environment=%s\n", systemdQuote(line[0]+"="+line[1]))
@@ -549,7 +563,7 @@ func tetragonFindings(in tetragonInputs) []tetragonFinding {
 		}
 		return out
 	}
-	digest := kernelpolicy.Digest()
+	digest := intent.digest()
 	if haveIntent {
 		// This build runs DefenseClaw's kernel controls on Tetragon only: a
 		// named backend other than Tetragon loads none (never a fallback).
@@ -1079,6 +1093,9 @@ func RunTetragon(ctx context.Context, env *Env, opts TetragonOptions) *TetragonR
 	if !haveIntent {
 		in.Intent = tetragonIntentOf(nil, env.GOOS, nil)
 	}
+	// The digest enforce_ack approves is the one of the controls this
+	// config turns on.
+	rep.KernelPolicy, rep.ApproveWith = in.Intent.digest(), "enforce_ack: "+in.Intent.digest()
 	now := env.Now()
 	rep.progress = map[int]burnInProgress{}
 	for _, user := range state.UIDs {
@@ -1201,7 +1218,7 @@ func approvalOf(intent tetragonIntent) string {
 		return "not_needed"
 	case len(intent.EnforceAck) == 0:
 		return "missing"
-	case !intent.approves(kernelpolicy.Digest()):
+	case !intent.approves(intent.digest()):
 		return "stale"
 	}
 	return "approved"

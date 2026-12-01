@@ -306,10 +306,11 @@ func (c *Client) ConfigurePolicy(ctx context.Context, name string, mode pb.Traci
 
 // ownPolicyName is the only shape of policy name DefenseClaw loads:
 // defenseclaw-<family>-<first 8 hex of the rendered YAML's sha256>.
-var ownPolicyName = lazyregexp.New(`^defenseclaw-(observe|connect|controls|controls-burnin)-[0-9a-f]{8}$`)
+var ownPolicyName = lazyregexp.New(`^defenseclaw-(observe|connect|controls|controls-burnin|descendants|descendants-burnin)-[0-9a-f]{8}$`)
 
 // OwnPolicyFamily returns the family (observe, connect, controls,
-// controls-burnin) of a DefenseClaw policy name. A matching name is only a
+// controls-burnin, descendants, descendants-burnin) of a DefenseClaw policy
+// name. A matching name is only a
 // candidate: the helper's own state decides whether DefenseClaw loaded it.
 func OwnPolicyFamily(name string) (string, bool) {
 	match := ownPolicyName.FindStringSubmatch(name)

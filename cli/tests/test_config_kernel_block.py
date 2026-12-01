@@ -49,9 +49,11 @@ def test_effective_kernel_matches_the_old_view(monkeypatch: pytest.MonkeyPatch) 
     old = effective_tetragon(_doc("tetragon", **block), **_MANAGED)
     via_alias = effective_kernel(_doc("tetragon", **block), **_MANAGED)
     assert via_alias.pop("backend") == ("auto", "builtin")
+    assert via_alias.pop("controls")[0] == []
     assert via_alias == old
     renamed = effective_kernel(_doc("kernel", **block), **_MANAGED)
     assert renamed.pop("backend") == ("auto", "builtin")
+    assert renamed.pop("controls")[0] == []
     assert {key: value for key, (value, _) in renamed.items()} == {key: value for key, (value, _) in old.items()}
     assert renamed["mode"][1] == "config:enterprise.kernel.mode"
 
@@ -65,3 +67,14 @@ def test_effective_kernel_backend(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     capped = effective_kernel(_doc("kernel", mode="observe"), **dict(_MANAGED, os_name="darwin"))
     assert capped["mode"][0] == "off" and "macOS and Windows ignore enterprise.kernel" in capped["mode"][1]
+
+
+def test_effective_kernel_controls(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DEFENSECLAW_DEPLOYMENT_MODE", raising=False)
+    view = effective_kernel(
+        _doc("kernel", controls=["kernel.agent_hook_config_write", "KERNEL.CREDENTIAL_FILE_READ"]), **_MANAGED
+    )
+    assert view["controls"][0] == ["kernel.agent_hook_config_write", "kernel.credential_file_read"]
+    assert "Preview" in view["controls"][1]
+    # The old name has no controls key.
+    assert effective_kernel(_doc("tetragon", mode="observe"), **_MANAGED)["controls"][0] == []

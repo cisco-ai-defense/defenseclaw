@@ -1384,8 +1384,8 @@ attributes:
   normalization:
     id: enum-v1
     overrides:
-      enum: [kernel.ssh_private_key_read, kernel.persistence_write, kernel.ssh_authorized_keys_write]
-    notes: The three built-in controls. kernel.ssh_private_key_read maps to the guardrail rule PATH-SSH-KEY, kernel.persistence_write to persistence.shell_profile_write and kernel.ssh_authorized_keys_write to persistence.ssh_authorized_keys_write
+      enum: [kernel.ssh_private_key_read, kernel.persistence_write, kernel.ssh_authorized_keys_write, kernel.credential_file_read.aws_credentials, kernel.credential_file_read.aws_config, kernel.credential_file_read.gcloud, kernel.credential_file_read.azure, kernel.credential_file_read.kube, kernel.credential_file_read.docker, kernel.agent_hook_config_write]
+    notes: The three built-in controls and the opt-in descendants controls (Preview; the kernel.credential_file_read.* ids map to PATH-AWS-CREDS, PATH-AWS-CONFIG, secrets.cloud_credential_read, PATH-KUBE and PATH-DOCKER, kernel.agent_hook_config_write to tamper.agent_hook_config_write). kernel.ssh_private_key_read maps to the guardrail rule PATH-SSH-KEY, kernel.persistence_write to persistence.shell_profile_write and kernel.ssh_authorized_keys_write to persistence.ssh_authorized_keys_write
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.ai.runtime.kernel.event
   type: string
@@ -1416,8 +1416,8 @@ attributes:
   normalization:
     id: enum-v1
     overrides:
-      enum: [observe, connect, controls, controls-burnin]
-    notes: observe records file accesses, connect records per-binary connections, controls holds the two enforce-capable controls for users whose burn-in is complete, and controls-burnin holds the same selectors in monitor mode for the rest
+      enum: [observe, connect, controls, controls-burnin, descendants, descendants-burnin]
+    notes: observe records file accesses, connect records per-binary connections, controls holds the two enforce-capable controls for users whose burn-in is complete, controls-burnin holds the same selectors in monitor mode for the rest, and descendants and descendants-burnin do the same for the opt-in controls, for the agent's descendants only
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.ai.runtime.kernel.mode
   type: string
@@ -1832,7 +1832,7 @@ attributes:
   normalization:
     id: enum-v1
     overrides:
-      enum: [kernel.ssh_private_key_read, kernel.persistence_write, kernel.ssh_authorized_keys_write, customer]
+      enum: [kernel.ssh_private_key_read, kernel.persistence_write, kernel.ssh_authorized_keys_write, kernel.credential_file_read.aws_credentials, kernel.credential_file_read.aws_config, kernel.credential_file_read.gcloud, kernel.credential_file_read.azure, kernel.credential_file_read.kube, kernel.credential_file_read.docker, kernel.agent_hook_config_write, customer]
     notes: The DefenseClaw control of a denial or would-block, or customer for an event of the host's own Tetragon policy
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.ai.model.provenance.quantized

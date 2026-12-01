@@ -544,7 +544,7 @@ so run it as root. A standard user gets `unknown` in `value` and `jamf` format.
   while dpkg lists the package half-configured or rpm lists two versions of it
   (an install cut short by a power loss), so the MDM runs the deployment again.
 - `--require-tetragon consume|observe|enforce` (Linux only) also runs
-  `enterprise linux tetragon verify --ready-for MODE --json`; a failing check is
+  `enterprise linux kernel verify --ready-for MODE --json`; a failing check is
   `tetragon-not-ready:<first failing check>` in `value` and `jamf` format. The
   macOS copy refuses it with "Linux only". See
   [Tetragon on a Linux fleet](/docs/enterprise/tetragon#check-the-fleet).

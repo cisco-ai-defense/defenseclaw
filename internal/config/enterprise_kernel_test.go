@@ -174,3 +174,26 @@ func TestEnterpriseKernelDecodes(t *testing.T) {
 		t.Fatalf("decoded %+v", cfg.Enterprise.Kernel)
 	}
 }
+
+// enterprise.kernel.controls takes the opt-in family names and ids (any
+// case, repeats folded); anything else is refused by name. Effective is the
+// expanded, sorted id list, and only a block with controls is not default.
+func TestEnterpriseKernelControls(t *testing.T) {
+	cfg := managedKernelConfig(EnterpriseKernelConfig{Controls: []string{"kernel.credential_file_read", "KERNEL.AGENT_HOOK_CONFIG_WRITE"}})
+	if err := resolveEnterpriseConfig(&cfg, "linux", ""); err != nil {
+		t.Fatal(err)
+	}
+	got := cfg.Enterprise.Kernel.Effective().Controls
+	if len(got) != 7 || got[0] != "kernel.agent_hook_config_write" || cfg.Enterprise.Kernel.IsDefault() {
+		t.Fatalf("effective controls = %v", got)
+	}
+	for _, bad := range [][]string{{"kernel.ssh_private_key_read"}, {"kernel.everything"}, {"kernel.credential_file_read.npmrc"}} {
+		cfg := managedKernelConfig(EnterpriseKernelConfig{Controls: bad})
+		if err := resolveEnterpriseConfig(&cfg, "linux", ""); err == nil || !strings.Contains(err.Error(), "enterprise.kernel.controls") {
+			t.Errorf("%v: %v", bad, err)
+		}
+	}
+	if (EnterpriseKernelConfig{Controls: []string{}}).Written() {
+		t.Fatal("an empty controls list writes the block")
+	}
+}

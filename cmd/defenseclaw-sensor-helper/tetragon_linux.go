@@ -72,7 +72,7 @@ func kernelPolicyStart(ctx context.Context, logger *slog.Logger, intent kernelpo
 		ExtraPrefixes: agentPrefixes(os.LookupEnv),
 		Customer:      customer,
 	})
-	logger.Info("kernel policy controller starting", "mode", intent.Mode, "kernel_policy", kernelpolicy.Digest(),
+	logger.Info("kernel policy controller starting", "mode", intent.Mode, "kernel_policy", intent.Digest(), "opt_in_controls", intent.Controls,
 		"burn_in", intent.BurnIn.String(), "enforce_ack_set", len(intent.EnforceAcks) > 0, "approval", intent.Approval(),
 		"enforce_connectors", intent.EnforceConnectors, "machine_policy_connectors", intent.MachinePolicyConnectors,
 		"customer_events", intent.CustomerEventsSetting())

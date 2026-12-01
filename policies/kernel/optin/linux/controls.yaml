@@ -1,0 +1,107 @@
+# DefenseClaw opt-in kernel controls (managed Linux only, Preview).
+#
+# Off by default: a control here is rendered only when the administrator
+# lists it, or its family, in enterprise.kernel.controls. They live outside
+# linux/ so the kernel_policy digest of a host that enables none of them stays
+# the one it always was; enabling any of them changes the digest, so an
+# enforcing host moves to monitor until the administrator approves the new
+# value in enterprise.kernel.enforce_ack.
+#
+# subject: descendants means the processes an agent starts and their
+# children, never the agent process itself: the agent's own file tools and its
+# provider SDK (Bedrock, Vertex) read credentials and rewrite their own
+# settings in-process, and those stay hook decisions. Paths: "files" are exact
+# home-relative names, "postfixes" match the end of any path (project files an
+# agent reads in every folder). Rendered into the defenseclaw-descendants
+# policies, never into defenseclaw-controls.
+version: 1
+controls:
+  # Agent descendants may not open these cloud and cluster credential files.
+  # A CLI the agent's shell runs (aws, gcloud, az, kubectl, docker) is a
+  # descendant too and is refused: those CLIs can print the secrets, so none
+  # is exempt. ~/.npmrc and ~/.netrc stay hook rules (npm and git read them).
+  - id: kernel.credential_file_read.aws_credentials
+    rule_id: PATH-AWS-CREDS
+    subject: descendants
+    access: open
+    files:
+      - .aws/credentials
+  - id: kernel.credential_file_read.aws_config
+    rule_id: PATH-AWS-CONFIG
+    subject: descendants
+    access: open
+    files:
+      - .aws/config
+  - id: kernel.credential_file_read.gcloud
+    rule_id: secrets.cloud_credential_read
+    subject: descendants
+    access: open
+    files:
+      - .config/gcloud/application_default_credentials.json
+      - .config/gcloud/credentials.db
+      - .config/gcloud/access_tokens.db
+  - id: kernel.credential_file_read.azure
+    rule_id: secrets.cloud_credential_read
+    subject: descendants
+    access: open
+    files:
+      - .azure/accessTokens.json
+      - .azure/msal_token_cache.json
+      - .azure/msal_token_cache.bin
+      - .azure/service_principal_entries.json
+  - id: kernel.credential_file_read.kube
+    rule_id: PATH-KUBE
+    subject: descendants
+    access: open
+    files:
+      - .kube/config
+  - id: kernel.credential_file_read.docker
+    rule_id: PATH-DOCKER
+    subject: descendants
+    access: open
+    files:
+      - .docker/config.json
+  # Agent descendants may not write an agent's hook registration or settings
+  # files, by any spelling: no write open (O_TRUNC included), no new hard link
+  # to them or at their names, no rename onto or away from them, no symlink
+  # at their names. The home files are the per-user files the gateway's hook
+  # guard knows; the postfixes are the project files every agent reads in any
+  # folder (a gateway test keeps both lists equal to the guard's).
+  - id: kernel.agent_hook_config_write
+    rule_id: tamper.agent_hook_config_write
+    subject: descendants
+    access: write
+    links: true
+    files:
+      - .claude/settings.json
+      - .claude/settings.local.json
+      - .codex/config.toml
+      - .codex/hooks.json
+      - .config/opencode/plugins/defenseclaw.js
+      - .config/opencode/config.json
+      - .config/opencode/opencode.json
+      - .config/opencode/opencode.jsonc
+      - .opencode/opencode.json
+      - .opencode/opencode.jsonc
+      - .cursor/hooks.json
+      - .config/devin/config.json
+      - .copilot/hooks/defenseclaw.json
+      - .copilot/settings.json
+      - .copilot/config.json
+      - .config/amp/plugins/defenseclaw.ts
+      - .gemini/config/hooks.json
+      - .kiro/hooks/defenseclaw.json
+      - .kiro/agents/defenseclaw.json
+      - .kiro/agents/kiro_default.json
+      - .kiro/settings/cli.json
+    postfixes:
+      - /.claude/settings.json
+      - /.claude/settings.local.json
+      - /.github/copilot/settings.json
+      - /.github/copilot/settings.local.json
+      - /.github/hooks/defenseclaw.json
+      - /.codex/config.toml
+      - /.devin/hooks.v1.json
+      - /.kiro/hooks/defenseclaw.json
+      - /.kiro/agents/defenseclaw.json
+      - /.kiro/agents/kiro_default.json

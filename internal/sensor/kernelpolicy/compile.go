@@ -57,6 +57,13 @@ type Input struct {
 	Controls      *Scope
 	Burnin        *Scope
 	BurninDeleted bool
+	// OptIn are the opt-in control ids the intent turns on. With any,
+	// Descendants mirrors Controls (its mode can differ by an operator
+	// override) and the descendants-burnin policy mirrors the burn-in one,
+	// unless DescendantsBurninDeleted.
+	OptIn                    []string
+	Descendants              *Scope
+	DescendantsBurninDeleted bool
 }
 
 // Compiled is the result of a Compile.
@@ -179,6 +186,34 @@ func Compile(in Input) (Compiled, error) {
 	}
 	if err := compileFamily(FamilyBurnin, burnin); err != nil {
 		return Compiled{}, err
+	}
+	if len(in.OptIn) > 0 {
+		var optin []kernel.Control
+		for _, id := range in.OptIn {
+			if control, ok := set.OptInControl(id); ok {
+				optin = append(optin, control)
+			}
+		}
+		descendantsBurnin := burnin
+		if in.DescendantsBurninDeleted {
+			descendantsBurnin = nil
+		}
+		for _, f := range []struct {
+			family Family
+			scope  *Scope
+		}{{FamilyDescendants, in.Descendants}, {FamilyDescendantsBurnin, descendantsBurnin}} {
+			if f.scope == nil {
+				continue
+			}
+			tp, meta, notes := compileDescendants(fsys, in, *f.scope, homes, optin)
+			out.Notes = append(out.Notes, notes...)
+			if len(tp.Spec.LsmHooks) == 0 {
+				continue
+			}
+			if err := add(f.family, f.scope.Mode, tp, meta, lintOpts); err != nil {
+				return Compiled{}, err
+			}
+		}
 	}
 	countAnchored(&out, in)
 	sort.SliceStable(out.Policies, func(i, j int) bool {
@@ -467,18 +502,22 @@ func validBinary(p string) bool {
 	return p != "" && len(p) <= maxBinaryLen && path.IsAbs(p) && path.Clean(p) == p && !strings.ContainsRune(p, 0)
 }
 
-// compileControls renders one controls-family policy.
-//
-// Every selector shares one file_open hook: Tetragon 1.7.0 keeps only the
-// last lsmhooks entry of a hook name in a policy, so a second file_open entry
-// silently replaced the first, and the SSH key and shell profile selectors
-// never ran (GAP-0218, cilium/tetragon#4578). Equal and Prefix cannot share
-// one matchArgs entry, so the exact files and the directories are separate
-// selectors of that hook. An enforcing policy, or a monitor policy with no
-// live root, anchors on binaries; a monitor policy with live roots anchors on
-// one group of at most MaxPIDs pids instead. The SSH NoPost exemption comes
-// first. That is at most four selectors, within MaxSelectors.
-func compileControls(fsys FS, set kernel.Set, in Input, scope Scope, homes map[int]string) (tracingPolicy, Policy, []string, []int) {
+// anchorSet is who a controls-family policy covers and how it is anchored:
+// the enrolled users of the scope, the binaries of one uid (binaryUID) or a
+// group of live root pids (monitor only), and the homes its paths come from.
+// The controls policy and its opt-in mirror (descendants) share it, so both
+// cover exactly the same sessions.
+type anchorSet struct {
+	uids      []int
+	binList   []string
+	binaryUID int
+	pids      []int
+	over      []int
+	homeDirs  []string
+	notes     []string
+}
+
+func anchorsFor(in Input, scope Scope, homes map[int]string) anchorSet {
 	var notes []string
 	uidSet := map[int]bool{}
 	for _, uid := range scope.UIDs {
@@ -491,9 +530,8 @@ func compileControls(fsys FS, set kernel.Set, in Input, scope Scope, homes map[i
 		uids = append(uids, uid)
 	}
 	sort.Ints(uids)
-	tp := basePolicy()
 	if len(uids) == 0 {
-		return tp, Policy{}, append(notes, "controls: no enrolled user"), nil
+		return anchorSet{notes: append(notes, "controls: no enrolled user")}
 	}
 	// A binary selector can carry only one uid set. Keep its binaries from
 	// one uid: taking the union of both would deny one enrolled user's
@@ -580,6 +618,27 @@ func compileControls(fsys FS, set kernel.Set, in Input, scope Scope, homes map[i
 			homeDirs = append(homeDirs, homes[uid])
 		}
 	}
+	return anchorSet{uids: uids, binList: binList, binaryUID: binaryUID, pids: pids, over: over, homeDirs: homeDirs, notes: notes}
+}
+
+// compileControls renders one controls-family policy.
+//
+// Every selector shares one file_open hook: Tetragon 1.7.0 keeps only the
+// last lsmhooks entry of a hook name in a policy, so a second file_open entry
+// silently replaced the first, and the SSH key and shell profile selectors
+// never ran (GAP-0218, cilium/tetragon#4578). Equal and Prefix cannot share
+// one matchArgs entry, so the exact files and the directories are separate
+// selectors of that hook. An enforcing policy, or a monitor policy with no
+// live root, anchors on binaries; a monitor policy with live roots anchors on
+// one group of at most MaxPIDs pids instead. The SSH NoPost exemption comes
+// first. That is at most four selectors, within MaxSelectors.
+func compileControls(fsys FS, set kernel.Set, in Input, scope Scope, homes map[int]string) (tracingPolicy, Policy, []string, []int) {
+	a := anchorsFor(in, scope, homes)
+	tp := basePolicy()
+	if len(a.uids) == 0 {
+		return tp, Policy{}, a.notes, nil
+	}
+	notes, uids, binList, binaryUID, pids, over, homeDirs := a.notes, a.uids, a.binList, a.binaryUID, a.pids, a.over, a.homeDirs
 
 	ssh, _ := set.Control(kernel.ControlSSHPrivateKeyRead)
 	persist, _ := set.Control(kernel.ControlPersistenceWrite)
@@ -715,6 +774,123 @@ func compileControls(fsys FS, set kernel.Set, in Input, scope Scope, homes map[i
 		meta.Paths.Exact[p] = kernel.ControlSSHAuthorizedKeysWrite
 	}
 	return tp, meta, notes, over
+}
+
+// compileDescendants renders the opt-in controls into one descendants-family
+// policy with the anchors of the controls policy of the same scope. Every
+// hook starts with a NoPost selector for the agent process itself (its
+// binaries without followChildren, or its pids without followForks), so only
+// the processes it starts and their children are denied: the agent's own
+// in-process reads of its provider credentials and its writes of its own
+// settings never are (design 5.2). Lint refuses a provider-credential or
+// agent-state path in an Override selector unless that exemption leads the
+// hook. Selector budget per hook: the exemption plus at most four.
+func compileDescendants(fsys FS, in Input, scope Scope, homes map[int]string, optin []kernel.Control) (tracingPolicy, Policy, []string) {
+	a := anchorsFor(in, scope, homes)
+	tp := basePolicy()
+	if len(a.uids) == 0 || len(optin) == 0 {
+		return tp, Policy{}, nil
+	}
+	notes := []string(nil)
+	meta := Policy{UIDs: a.uids, PIDs: a.pids, BinaryUID: a.binaryUID, Binaries: a.binList,
+		Paths: PathIndex{Exact: map[string]string{}, Prefixes: map[string]string{}, Postfixes: map[string]string{}}}
+	if scope.Mode == PolicyEnforce {
+		meta.UIDs = []int{a.binaryUID}
+	}
+	var readFiles, writeFiles, writePostfixes []string
+	links := false
+	for _, control := range optin {
+		exact, _, n := pathsFor(fsys, a.homeDirs, control.Files, nil, false)
+		notes = append(notes, n...)
+		for _, p := range exact {
+			meta.Paths.Exact[p] = control.ID
+		}
+		for _, p := range control.Postfixes {
+			meta.Paths.Postfixes[p] = control.ID
+		}
+		if control.Access == kernel.AccessWrite {
+			writeFiles = append(writeFiles, exact...)
+			writePostfixes = append(writePostfixes, control.Postfixes...)
+			links = links || control.Links
+		} else {
+			readFiles = append(readFiles, exact...)
+		}
+	}
+	readFiles, writeFiles, writePostfixes = dedupe(readFiles), dedupe(writeFiles), dedupe(writePostfixes)
+	uidValues := make([]string, len(a.uids))
+	for i, uid := range a.uids {
+		uidValues[i] = strconv.Itoa(uid)
+	}
+	eperm := eperm
+	// root is the exemption of the agent process itself.
+	root := func() []tpSelector {
+		noPost := []tpAction{{Action: "NoPost"}}
+		switch {
+		case len(a.binList) > 0:
+			return []tpSelector{{MatchNamespaces: hostNS(), MatchBinaries: []tpBinaries{{Operator: "In", Values: a.binList}}, MatchActions: noPost}}
+		case len(a.pids) > 0:
+			return []tpSelector{{MatchNamespaces: hostNS(), MatchPIDs: []tpPIDs{{Operator: "In", Values: a.pids}}, MatchActions: noPost}}
+		}
+		return nil
+	}
+	deny := func(pathAt int, operator string, paths []string, write bool) []tpSelector {
+		if len(paths) == 0 {
+			return nil
+		}
+		sel := tpSelector{MatchNamespaces: hostNS()}
+		uidMatch := tpMatchArg{Args: []int{2}, Operator: "InMap", Values: uidValues}
+		switch {
+		case len(a.binList) > 0:
+			sel.MatchBinaries = []tpBinaries{{Operator: "In", Values: a.binList, FollowChildren: true}}
+			uidMatch = tpMatchArg{Args: []int{2}, Operator: "Equal", Values: []string{strconv.Itoa(a.binaryUID)}}
+		case len(a.pids) > 0:
+			sel.MatchPIDs = []tpPIDs{{Operator: "In", FollowForks: true, Values: a.pids}}
+		default:
+			return nil
+		}
+		sel.MatchArgs = []tpMatchArg{{Args: []int{pathAt}, Operator: operator, Values: paths}}
+		if write {
+			sel.MatchArgs = append(sel.MatchArgs, tpMatchArg{Args: []int{1}, Operator: "Mask", Values: []string{writeMask}})
+		}
+		sel.MatchArgs = append(sel.MatchArgs, uidMatch)
+		sel.MatchActions = []tpAction{{Action: "Override", ArgError: &eperm}, {Action: "Post"}}
+		return []tpSelector{sel}
+	}
+	hook := func(name string, args []tpArg, selectors []tpSelector) {
+		if len(selectors) == 0 {
+			return
+		}
+		tp.Spec.LsmHooks = append(tp.Spec.LsmHooks, tpLsm{Hook: name, Args: args, Selectors: append(root(), selectors...)})
+	}
+	var open []tpSelector
+	open = append(open, deny(0, "Equal", readFiles, false)...)
+	open = append(open, deny(0, "Equal", writeFiles, true)...)
+	open = append(open, deny(0, "Postfix", writePostfixes, true)...)
+	hook("file_open", fileArgs(true), open)
+	if links {
+		linkFiles, n := dentryPaths(fsys, writeFiles)
+		notes = append(notes, n...)
+		for _, h := range []struct {
+			name    string
+			args    []tpArg
+			targets []int
+		}{
+			{"path_link", dentryArgs(0, 2), []int{0, 1}},
+			{"path_rename", dentryArgs(1, 3), []int{0, 1}},
+			{"path_symlink", symlinkArgs(), []int{0}},
+		} {
+			var selectors []tpSelector
+			for _, at := range h.targets {
+				selectors = append(selectors, deny(at, "Equal", linkFiles, false)...)
+			}
+			for _, at := range h.targets {
+				selectors = append(selectors, deny(at, "Postfix", writePostfixes, false)...)
+			}
+			hook(h.name, h.args, selectors)
+		}
+	}
+	// No hook: nothing to anchor, which the controls policy already reports.
+	return tp, meta, notes
 }
 
 // dentryArgs are the arguments of a path_link or path_rename hook: the

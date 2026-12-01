@@ -30,6 +30,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/netguard"
+	kernel "github.com/defenseclaw/defenseclaw/policies/kernel"
 )
 
 // EnterpriseConfig selects and tunes the managed_enterprise profile. It is
@@ -627,6 +628,13 @@ type EnterpriseKernelConfig struct {
 	BurnIn         string              `mapstructure:"burn_in" yaml:"burn_in,omitempty"`
 	EnforceAck     TetragonEnforceAcks `mapstructure:"enforce_ack" yaml:"enforce_ack,omitempty"`
 	CustomerEvents string              `mapstructure:"customer_events" yaml:"customer_events,omitempty"`
+	// Controls turns on opt-in kernel controls (Preview, off by default):
+	// kernel.credential_file_read (or one of its kernel.credential_file_read.*
+	// ids) and kernel.agent_hook_config_write. They deny for the processes an
+	// agent starts, never the agent itself. Any of them changes the
+	// kernel_policy digest, so enforce_ack must approve the new value and a
+	// new burn-in starts. It can only add denials, never remove one.
+	Controls []string `mapstructure:"controls" yaml:"controls,omitempty"`
 }
 
 // Effective returns the block with the defaults filled in and every value in
@@ -649,12 +657,18 @@ func (k EnterpriseKernelConfig) Effective() EnterpriseKernelConfig {
 	if events != TetragonCustomerEventsOff {
 		events = TetragonCustomerEventsAgent
 	}
+	// A list that does not expand selects none: the narrower side.
+	controls, err := kernel.Expand(k.Controls)
+	if err != nil || len(controls) == 0 {
+		controls = nil
+	}
 	return EnterpriseKernelConfig{
 		Mode:           mode,
 		Backend:        backend,
 		BurnIn:         formatTetragonBurnIn(k.BurnInDuration()),
 		EnforceAck:     k.EnforceAck.Canonical(),
 		CustomerEvents: events,
+		Controls:       controls,
 	}
 }
 
@@ -676,7 +690,7 @@ func (t EnterpriseTetragonConfig) BurnInDuration() time.Duration { return t.kern
 func (k EnterpriseKernelConfig) IsDefault() bool {
 	effective, defaults := k.Effective(), EnterpriseKernelConfig{}.Effective()
 	return effective.Mode == defaults.Mode && effective.Backend == defaults.Backend && effective.BurnIn == defaults.BurnIn &&
-		len(effective.EnforceAck) == 0 && effective.CustomerEvents == defaults.CustomerEvents
+		len(effective.EnforceAck) == 0 && effective.CustomerEvents == defaults.CustomerEvents && len(effective.Controls) == 0
 }
 
 // Written reports whether the block sets any key.
@@ -746,7 +760,7 @@ func tetragonEmpty(t EnterpriseTetragonConfig) bool {
 
 func kernelEmpty(k EnterpriseKernelConfig) bool {
 	return strings.TrimSpace(k.Mode) == "" && strings.TrimSpace(k.Backend) == "" && strings.TrimSpace(k.BurnIn) == "" &&
-		len(k.EnforceAck.Canonical()) == 0 && strings.TrimSpace(k.CustomerEvents) == ""
+		len(k.EnforceAck.Canonical()) == 0 && strings.TrimSpace(k.CustomerEvents) == "" && len(k.Controls) == 0
 }
 
 // TetragonMode is the Tetragon mode the managed sensor helper runs with on
@@ -823,6 +837,9 @@ func validateEnterpriseKernelBlock(key string, t EnterpriseKernelConfig, hasBack
 		if err := oneOf(key+".backend", t.Backend,
 			KernelBackendAuto, KernelBackendTetragon, KernelBackendShirudo, KernelBackendNative); err != nil {
 			return err
+		}
+		if _, err := kernel.Expand(t.Controls); err != nil {
+			return fmt.Errorf("config: %s.controls: %w", key, err)
 		}
 	}
 	if err := oneOf(key+".mode", t.Mode,

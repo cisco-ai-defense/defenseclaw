@@ -6960,6 +6960,24 @@
                 "agent",
                 "off"
               ]
+            },
+            "controls": {
+              "description": "Opt-in kernel controls (Preview, off by default), for the processes an agent starts and never the agent itself: kernel.credential_file_read (AWS, gcloud, Azure, kube and docker credential files; or one of its ids) and kernel.agent_hook_config_write (agent hook registration and settings files). Any of them changes the kernel_policy digest: approve the new value in enforce_ack, and each user burns in again.",
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "kernel.credential_file_read",
+                  "kernel.agent_hook_config_write",
+                  "kernel.credential_file_read.aws_credentials",
+                  "kernel.credential_file_read.aws_config",
+                  "kernel.credential_file_read.gcloud",
+                  "kernel.credential_file_read.azure",
+                  "kernel.credential_file_read.kube",
+                  "kernel.credential_file_read.docker"
+                ]
+              }
             }
           }
         },

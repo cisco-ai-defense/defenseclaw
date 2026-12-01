@@ -238,6 +238,8 @@ func (p Policy) withMode(mode PolicyMode) (Policy, error) {
 type PathIndex struct {
 	Exact    map[string]string
 	Prefixes map[string]string
+	// Postfixes match the end of a path (descendants policies only).
+	Postfixes map[string]string `json:",omitempty"`
 }
 
 // ControlOf returns the control id a path belongs to, or "".
@@ -247,6 +249,11 @@ func (p PathIndex) ControlOf(path string) string {
 	}
 	for prefix, id := range p.Prefixes {
 		if strings.HasPrefix(path, prefix) {
+			return id
+		}
+	}
+	for postfix, id := range p.Postfixes {
+		if strings.HasSuffix(path, postfix) {
 			return id
 		}
 	}

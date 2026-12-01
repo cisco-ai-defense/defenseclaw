@@ -37,6 +37,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sensor/platform"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/scoring"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/tactics"
+	kernel "github.com/defenseclaw/defenseclaw/policies/kernel"
 )
 
 // Finding is one scored runtime observation about one process.
@@ -167,7 +168,16 @@ var kernelControlRules = map[string]string{
 }
 
 // KernelControlRuleID is the guardrail rule id of a kernel control, or "".
-func KernelControlRuleID(control string) string { return kernelControlRules[control] }
+// An opt-in control carries its rule id in the embedded catalog.
+func KernelControlRuleID(control string) string {
+	if rule, ok := kernelControlRules[control]; ok {
+		return rule
+	}
+	if opt, ok := kernel.MustLoad().OptInControl(control); ok {
+		return opt.RuleID
+	}
+	return ""
+}
 
 // KernelEvent is one access a DefenseClaw kernel control decided: denied
 // (blocked) or, with its policy in monitor mode, counted (would_block).

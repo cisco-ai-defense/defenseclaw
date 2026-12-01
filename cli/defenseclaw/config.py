@@ -5316,6 +5316,13 @@ def effective_kernel(
     else:
         text = _tetragon_text(backend).lower()
         view["backend"] = (text if text in KERNEL_BACKENDS else "auto", f"config:enterprise.{key}.backend")
+    controls = block.get("controls") if key == "kernel" else None
+    if not controls:
+        view["controls"] = ([], "builtin (no opt-in control)")
+    else:
+        items = controls if isinstance(controls, list) else [controls]
+        names = sorted({_tetragon_text(item).lower() for item in items if item is not None and _tetragon_text(item)})
+        view["controls"] = (names, "config:enterprise.kernel.controls (Preview; changes the kernel_policy digest)")
     return view
 
 

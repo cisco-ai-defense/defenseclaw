@@ -43,3 +43,29 @@ func TestIntentReadsTheKernelBackend(t *testing.T) {
 		t.Fatalf("no drop-in: backend %q", got.Backend)
 	}
 }
+
+// The drop-in's opt-in controls: expanded, sorted ids; a list with one
+// unknown name turns on none (the narrower side) and is noted.
+func TestIntentReadsTheKernelControls(t *testing.T) {
+	read := func(value string) Intent {
+		return IntentFromLookup(func(name string) (string, bool) { return value, name == EnvKernelControls })
+	}
+	got := read("kernel.agent_hook_config_write, kernel.credential_file_read.kube")
+	if !slices.Equal(got.Controls, []string{"kernel.agent_hook_config_write", "kernel.credential_file_read.kube"}) || len(got.Problems) != 0 {
+		t.Fatalf("controls %v problems %v", got.Controls, got.Problems)
+	}
+	if got.Digest() == Digest() || got.Approves() {
+		t.Fatal("opt-in controls kept the built-in digest")
+	}
+	got.EnforceAcks = []string{got.Digest()}
+	if !got.Approves() {
+		t.Fatal("the selection's own digest does not approve it")
+	}
+	bad := read("kernel.agent_hook_config_write,kernel.anything")
+	if bad.Controls != nil || !slices.Contains(bad.Problems, WarnConfigInvalid+":"+EnvKernelControls) {
+		t.Fatalf("bad list: %v %v", bad.Controls, bad.Problems)
+	}
+	if none := read(""); none.Controls != nil || none.Digest() != Digest() {
+		t.Fatalf("empty: %v", none.Controls)
+	}
+}

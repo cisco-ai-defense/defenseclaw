@@ -12,7 +12,9 @@
 // and computes its kernel_policy digest.
 //
 // The set ships inside the binary and is the only thing that can ever become
-// a kernel deny: there are no per-host or per-user control keys. It is kept
+// a kernel deny: there are no per-host or per-user control paths. Besides the
+// built-in controls it carries opt-in controls (Preview), off unless
+// enterprise.kernel.controls names them (Selection, DigestOf). It is kept
 // out of policyassets.Files, so it is never seeded into a per-user policy
 // directory and never installed as a vendor policy file.
 //
@@ -44,6 +46,12 @@ import (
 //go:embed linux/*.yaml
 var files embed.FS
 
+// optinFiles are the opt-in controls (Preview). They are a separate tree so
+// the default digest input stays exactly the files above.
+//
+//go:embed optin/linux/*.yaml
+var optinFiles embed.FS
+
 const (
 	// ControlSSHPrivateKeyRead denies agent descendants opens of the user's
 	// SSH private keys.
@@ -71,6 +79,21 @@ const (
 	// AccessOpen matches any open; AccessWrite only opens for writing.
 	AccessOpen  = "open"
 	AccessWrite = "write"
+
+	// SubjectDescendants: the processes an agent starts and their children,
+	// never the agent process itself. Every opt-in control has it.
+	SubjectDescendants = "descendants"
+
+	// FamilyCredentialFileRead names every kernel.credential_file_read.*
+	// opt-in control at once in enterprise.kernel.controls.
+	FamilyCredentialFileRead = "kernel.credential_file_read"
+	// ControlAgentHookConfigWrite denies agent descendants writes of the
+	// agents' hook registration and settings files.
+	ControlAgentHookConfigWrite = "kernel.agent_hook_config_write"
+
+	// optinDigestVersion versions the digest input of a selection with
+	// opt-in controls (the default selection keeps digestVersion).
+	optinDigestVersion = 2
 )
 
 var ackPattern = regexp.MustCompile(`^sha256:[0-9a-f]{12}$`)
@@ -94,6 +117,12 @@ type Control struct {
 	// not be renamed away or replaced by a rename (path_rename). Only a
 	// control with Links names them.
 	RenameDirs []string `yaml:"rename_dirs"`
+	// Subject is SubjectDescendants for an opt-in control, empty for the
+	// built-in ones (which anchor on the agent and its descendants).
+	Subject string `yaml:"subject"`
+	// Postfixes match the end of any opened path ("/.claude/settings.json"
+	// in any folder). Only opt-in controls name them.
+	Postfixes []string `yaml:"postfixes"`
 }
 
 // ObserveGroup is one path group of the observe policy.
@@ -128,6 +157,18 @@ type Set struct {
 	Controls []Control
 	Observe  Observe
 	Connect  Connect
+	// OptIn are the opt-in controls, rendered only when selected.
+	OptIn []Control
+}
+
+// OptInControl returns the opt-in control with id.
+func (s Set) OptInControl(id string) (Control, bool) {
+	for _, control := range s.OptIn {
+		if control.ID == id {
+			return control, true
+		}
+	}
+	return Control{}, false
 }
 
 type controlsFile struct {
@@ -160,6 +201,7 @@ var (
 type digests struct {
 	controls string // hex sha256 of the embedded files
 	full     string // hex sha256 of the canonical digest input
+	optin    string // hex sha256 of the opt-in files
 }
 
 // embeddedFiles returns the embedded files in name order.
@@ -237,7 +279,92 @@ func load() (Set, digests, error) {
 		return Set{}, digests{}, err
 	}
 	full := sha256.Sum256(canonical)
-	return set, digests{controls: controlsSum, full: hex.EncodeToString(full[:])}, nil
+	optin, optinSum, err := loadOptIn()
+	if err != nil {
+		return Set{}, digests{}, err
+	}
+	set.OptIn = optin
+	return set, digests{controls: controlsSum, full: hex.EncodeToString(full[:]), optin: optinSum}, nil
+}
+
+// loadOptIn parses and validates the opt-in controls and hashes their files
+// the way load hashes the built-in ones.
+func loadOptIn() ([]Control, string, error) {
+	var names []string
+	err := fs.WalkDir(optinFiles, "optin", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || path.Ext(name) != ".yaml" {
+			return err
+		}
+		names = append(names, name)
+		return nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	sort.Strings(names)
+	hash := sha256.New()
+	var controls []Control
+	for _, name := range names {
+		data, err := optinFiles.ReadFile(name)
+		if err != nil {
+			return nil, "", err
+		}
+		fmt.Fprintf(hash, "%s\x00%d\x00", name, len(data))
+		hash.Write(data)
+		var file controlsFile
+		if err := strictYAML(data, &file); err != nil {
+			return nil, "", fmt.Errorf("kernel opt-in controls: %s: %w", name, err)
+		}
+		if file.Version != 1 {
+			return nil, "", fmt.Errorf("kernel opt-in controls: %s: unsupported file version", name)
+		}
+		controls = append(controls, file.Controls...)
+	}
+	if err := validateOptIn(controls); err != nil {
+		return nil, "", err
+	}
+	return controls, hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+// optInID reports whether id has the shape of an opt-in control.
+func optInID(id string) bool {
+	return id == ControlAgentHookConfigWrite || strings.HasPrefix(id, FamilyCredentialFileRead+".")
+}
+
+func validateOptIn(controls []Control) error {
+	seen := map[string]bool{}
+	for _, control := range controls {
+		switch {
+		case !optInID(control.ID):
+			return fmt.Errorf("kernel opt-in controls: unknown control %q", control.ID)
+		case seen[control.ID]:
+			return fmt.Errorf("kernel opt-in controls: duplicate control %q", control.ID)
+		case control.RuleID == "":
+			return fmt.Errorf("kernel opt-in controls: %s has no rule_id", control.ID)
+		case control.Subject != SubjectDescendants:
+			return fmt.Errorf("kernel opt-in controls: %s subject %q (only %s)", control.ID, control.Subject, SubjectDescendants)
+		case control.Access != AccessOpen && control.Access != AccessWrite:
+			return fmt.Errorf("kernel opt-in controls: %s access %q", control.ID, control.Access)
+		case len(control.Dirs) != 0 || len(control.RenameDirs) != 0 || len(control.ExemptBinaries) != 0:
+			// No exemption: an exempt CLI could print the secret it reads.
+			return fmt.Errorf("kernel opt-in controls: %s names only files and postfixes", control.ID)
+		case len(control.Files)+len(control.Postfixes) == 0:
+			return fmt.Errorf("kernel opt-in controls: %s names no path", control.ID)
+		case control.Links && control.Access != AccessWrite:
+			return fmt.Errorf("kernel opt-in controls: %s links needs a write control", control.ID)
+		}
+		seen[control.ID] = true
+		if err := validateRelative(control.ID, control.Files, nil); err != nil {
+			return err
+		}
+		for _, postfix := range control.Postfixes {
+			if !path.IsAbs(postfix) || path.Clean(postfix) != postfix || strings.Count(postfix, "/") < 2 ||
+				strings.Contains(postfix, "/../") || strings.HasSuffix(postfix, "/") {
+				return fmt.Errorf("kernel opt-in controls: %s postfix %q is not a clean /dir/name suffix", control.ID, postfix)
+			}
+		}
+	}
+	return nil
 }
 
 func strictYAML(data []byte, out any) error {
@@ -252,6 +379,9 @@ func strictYAML(data []byte, out any) error {
 func validate(set Set) error {
 	seen := map[string]bool{}
 	for _, control := range set.Controls {
+		if control.Subject != "" || len(control.Postfixes) != 0 {
+			return fmt.Errorf("kernel controls: %s: subject and postfixes are for opt-in controls only", control.ID)
+		}
 		switch control.ID {
 		case ControlSSHPrivateKeyRead, ControlPersistenceWrite, ControlSSHAuthorizedKeysWrite:
 		default:
@@ -368,4 +498,111 @@ func ValidAck(value string) bool {
 // AckMatches reports whether ack approves this build's control set.
 func AckMatches(ack string) bool {
 	return ack != "" && ack == Digest()
+}
+
+// Selection is what a host renders beyond the built-in controls: the
+// opt-in controls enterprise.kernel.controls turns on (ids, as Expand
+// returns them). The zero Selection is the built-in set alone.
+type Selection struct {
+	Controls []string
+}
+
+// OptInFamilies are the names enterprise.kernel.controls accepts besides
+// the individual opt-in control ids.
+func OptInFamilies() []string {
+	return []string{ControlAgentHookConfigWrite, FamilyCredentialFileRead}
+}
+
+// Expand turns enterprise.kernel.controls (control ids and family names, in
+// any order and case) into the sorted opt-in control ids they name. A name
+// that is neither is an error.
+func Expand(names []string) ([]string, error) {
+	set := MustLoad()
+	chosen := map[string]bool{}
+	for _, raw := range names {
+		name := strings.ToLower(strings.TrimSpace(raw))
+		if name == "" {
+			continue
+		}
+		matched := false
+		for _, control := range set.OptIn {
+			if control.ID == name || (name == FamilyCredentialFileRead && strings.HasPrefix(control.ID, FamilyCredentialFileRead+".")) {
+				chosen[control.ID], matched = true, true
+			}
+		}
+		if !matched {
+			return nil, fmt.Errorf("kernel controls: unknown opt-in control %q (known: %s and the %s.* ids)",
+				raw, strings.Join(OptInFamilies(), ", "), FamilyCredentialFileRead)
+		}
+	}
+	out := make([]string, 0, len(chosen))
+	for id := range chosen {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// FullDigestOf is the kernel_policy digest of a selection, "sha256:" and 64
+// hex. The zero Selection is FullDigest: its input is exactly the input the
+// digest had before opt-in controls existed, so every existing enforce_ack
+// keeps approving a host that enables none. Any opt-in control adds the
+// sorted ids and the opt-in files' hash to the input (version 2), so an ack
+// of the built-in set never approves a host that denies more.
+func FullDigestOf(sel Selection) (string, error) {
+	MustLoad()
+	ids, err := Expand(sel.Controls)
+	if err != nil {
+		return "", err
+	}
+	if len(ids) == 0 {
+		return FullDigest(), nil
+	}
+	canonical, err := json.Marshal(map[string]any{
+		"v":           optinDigestVersion,
+		"controls":    sums.controls,
+		"schema":      Schema,
+		"optin":       ids,
+		"optin_files": sums.optin,
+	})
+	if err != nil {
+		return "", err
+	}
+	full := sha256.Sum256(canonical)
+	return "sha256:" + hex.EncodeToString(full[:]), nil
+}
+
+// DigestOf is FullDigestOf's short form, the value enforce_ack must equal for
+// a host that renders sel. A selection that does not expand yields "",
+// which no ack matches.
+func DigestOf(sel Selection) string {
+	full, err := FullDigestOf(sel)
+	if err != nil {
+		return ""
+	}
+	return full[:len("sha256:")+AckHexLength]
+}
+
+// AckMatchesFor reports whether ack approves sel on this build.
+func AckMatchesFor(sel Selection, ack string) bool {
+	digest := DigestOf(sel)
+	return ack != "" && digest != "" && ack == digest
+}
+
+// OptInControlOf returns the opt-in control a path belongs to, by its home
+// file or postfix, for attributing an event; false when none matches.
+func OptInControlOf(file string) (Control, bool) {
+	for _, control := range MustLoad().OptIn {
+		for _, rel := range control.Files {
+			if strings.HasSuffix(file, "/"+rel) {
+				return control, true
+			}
+		}
+		for _, postfix := range control.Postfixes {
+			if strings.HasSuffix(file, postfix) {
+				return control, true
+			}
+		}
+	}
+	return Control{}, false
 }

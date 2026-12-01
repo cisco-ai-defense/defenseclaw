@@ -1637,7 +1637,7 @@ OpenShell keep their roles; see
 setup, the readiness check and the pause runbook are on
 [Tetragon on a Linux fleet](/docs/enterprise/tetragon),
 and the settings are under
-[`enterprise.tetragon`](/docs/enterprise/configuration).
+[`enterprise.kernel`](/docs/enterprise/configuration).
 
 If you run Tetragon policies of your own on kprobe or LSM hooks, the helper
 also reports their events when they hit an AI agent (`customer_events`, on by
@@ -1659,7 +1659,7 @@ per-user installer refuses to run on a managed computer). So the TUI Runtime
 panel, `agent discovery runtime status` and `defenseclaw doctor` have no
 managed Tetragon lines. The administrator's surfaces are the Go commands
 (`sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux discovery`,
-`enterprise linux tetragon verify`, `tetragon status` and
+`enterprise linux kernel verify`, `tetragon status` and
 `defenseclaw-gateway status`), the telemetry and the agent's own answers.
 
 When the Plane C entry carries a backend, `enterprise linux discovery` adds

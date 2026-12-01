@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-func isControlsFamily(f Family) bool { return f == FamilyControls || f == FamilyBurnin }
+func isControlsFamily(f Family) bool { return isEnforcingFamily(f) || isBurninFamily(f) }
 
 func sortedLoaded(byName map[string]LoadedPolicy) []string {
 	names := make([]string, 0, len(byName))
@@ -53,7 +53,7 @@ func (c *Controller) pass(ctx context.Context, trigger string) {
 	}
 	c.rescan()
 	c.tallyMu.Lock()
-	resets := c.burn.Sync(Digest(), c.enrollment, now)
+	resets := c.burn.Sync(c.cfg.Intent.Digest(), c.enrollment, now)
 	c.tallyMu.Unlock()
 	for uid, reason := range resets {
 		uid := uid
@@ -110,7 +110,7 @@ func (c *Controller) pass(ctx context.Context, trigger string) {
 		},
 	})
 	if stale := contains(plan.Warnings, WarnEnforceAckStale); stale && !c.lastStale {
-		c.change(Change{Event: EventAckStale, Reason: "enforce_ack does not match " + Digest()})
+		c.change(Change{Event: EventAckStale, Reason: "enforce_ack does not match " + intent.Digest()})
 		c.lastStale = stale
 	} else if !stale {
 		c.lastStale = false
@@ -119,6 +119,9 @@ func (c *Controller) pass(ctx context.Context, trigger string) {
 		Enrollment: c.enrollment, Installs: c.installs, Roots: c.roots.Roots, FS: c.cfg.FS,
 		Observe: plan.Observe, Connect: plan.Connect, Controls: plan.Controls, Burnin: plan.Burnin,
 		BurninDeleted: c.st.Overrides[FamilyBurnin].Kind == OverrideDeleted,
+		OptIn:         intent.Controls, Descendants: plan.Descendants,
+		DescendantsBurninDeleted: c.st.Overrides[FamilyDescendantsBurnin].Kind == OverrideDeleted ||
+			c.st.Overrides[FamilyBurnin].Kind == OverrideDeleted,
 	})
 	if err != nil {
 		c.cfg.Logger.Error("kernel policy did not compile", "error", err)
@@ -425,7 +428,7 @@ func (c *Controller) apply(ctx context.Context, g guardedClient, agent Agent, li
 	}
 
 	// B. add.
-	for _, family := range []Family{FamilyObserve, FamilyConnect, FamilyBurnin, FamilyControls} {
+	for _, family := range []Family{FamilyObserve, FamilyConnect, FamilyBurnin, FamilyControls, FamilyDescendantsBurnin, FamilyDescendants} {
 		for _, p := range compiled.Policies {
 			if p.Family != family {
 				continue

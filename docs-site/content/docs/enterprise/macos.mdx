@@ -520,7 +520,7 @@ Grant the access with a PPPC payload (`com.apple.TCC.configuration-profile-polic
 The code requirement needs a signed build. On an unsigned build, grant Full
 Disk Access to that path by hand in System Settings, then restart the helper with
 `sudo launchctl kickstart -k system/com.cisco.defenseclaw.sensor-helper`. A config
-that carries `enterprise.tetragon` is accepted and ignored on macOS;
+that carries `enterprise.kernel` is accepted and ignored on macOS;
 `enterprise macos status --json` and `enterprise macos verify` report `tetragon_not_applicable`; plain `status` does not print it.
 
 ## Machine policy

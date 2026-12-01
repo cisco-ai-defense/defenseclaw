@@ -95,10 +95,24 @@ const (
 	FamilyConnect  Family = "connect"
 	FamilyControls Family = "controls"
 	FamilyBurnin   Family = "controls-burnin"
+	// FamilyDescendants and FamilyDescendantsBurnin carry the opt-in
+	// controls (enterprise.kernel.controls), for the agent's descendants
+	// only. They mirror controls and controls-burnin: the same users,
+	// connectors, mode and anchors, in a policy of their own (the controls
+	// policy's file_open hook has no selector left).
+	FamilyDescendants       Family = "descendants"
+	FamilyDescendantsBurnin Family = "descendants-burnin"
 )
 
 // Families lists every family in load order.
-var Families = []Family{FamilyObserve, FamilyConnect, FamilyControls, FamilyBurnin}
+var Families = []Family{FamilyObserve, FamilyConnect, FamilyControls, FamilyBurnin, FamilyDescendants, FamilyDescendantsBurnin}
+
+// isEnforcingFamily reports a family that denies in enforce mode: controls,
+// or its opt-in mirror descendants.
+func isEnforcingFamily(f Family) bool { return f == FamilyControls || f == FamilyDescendants }
+
+// isBurninFamily reports a family that only measures (always monitor).
+func isBurninFamily(f Family) bool { return f == FamilyBurnin || f == FamilyDescendantsBurnin }
 
 // PolicyMode is a loaded policy's mode. Monitor elides Override; a deny only
 // happens in enforce.
@@ -169,6 +183,10 @@ const (
 	// keep their names, so a drop-in still configures a helper of the
 	// previous release after a downgrade.
 	EnvKernelBackend = "DEFENSECLAW_SENSOR_KERNEL_BACKEND"
+	// EnvKernelControls is enterprise.kernel.controls expanded: the comma
+	// list of opt-in control ids the helper renders (Preview). Unset is
+	// none.
+	EnvKernelControls = "DEFENSECLAW_SENSOR_KERNEL_CONTROLS"
 )
 
 // MaxEnforceAcks bounds the digests enforce_ack may list: a release and
@@ -194,7 +212,7 @@ const (
 
 // policyNamePattern is the only shape of name the helper may ever delete,
 // and only when its own state also recorded it.
-var policyNamePattern = lazyregexp.New(`^defenseclaw-(observe|connect|controls|controls-burnin)-[0-9a-f]{8}$`)
+var policyNamePattern = lazyregexp.New(`^defenseclaw-(observe|connect|controls|controls-burnin|descendants|descendants-burnin)-[0-9a-f]{8}$`)
 
 // IsDefenseClawName reports whether name has the shape of a policy this
 // package loads. Matching the shape is necessary, never sufficient, to touch
@@ -355,6 +373,9 @@ type Intent struct {
 	Mode Mode
 	// Backend is the kernel backend the drop-in asks for; empty is auto.
 	Backend kernelbackend.Kind
+	// Controls are the opt-in control ids the drop-in turns on, sorted
+	// (kernel.Expand). They change the kernel_policy digest (Digest).
+	Controls []string
 	// BurnIn is the covered time a user needs before it is enforced: 0, or
 	// MinBurnIn..MaxBurnIn.
 	BurnIn time.Duration
@@ -378,12 +399,26 @@ type Intent struct {
 
 // Key identifies the intent for the purpose of clearing operator overrides:
 // an override lasts until the mode or the approval changes.
-func (i Intent) Key() string { return string(i.Mode) + "|" + strings.Join(i.EnforceAcks, ",") }
+func (i Intent) Key() string {
+	key := string(i.Mode) + "|" + strings.Join(i.EnforceAcks, ",")
+	if len(i.Controls) > 0 {
+		key += "|" + strings.Join(i.Controls, ",")
+	}
+	return key
+}
 
-// Approves reports whether enforce_ack approves this build's control set.
+// Selection is what the intent renders beyond the built-in controls.
+func (i Intent) Selection() kernel.Selection { return kernel.Selection{Controls: i.Controls} }
+
+// Digest is the kernel_policy digest of this intent's selection: Digest()
+// when it turns on no opt-in control.
+func (i Intent) Digest() string { return kernel.DigestOf(i.Selection()) }
+
+// Approves reports whether enforce_ack approves this build's control set as
+// the intent selects it.
 func (i Intent) Approves() bool {
 	for _, ack := range i.EnforceAcks {
-		if AckMatches(ack) {
+		if kernel.AckMatchesFor(i.Selection(), ack) {
 			return true
 		}
 	}
@@ -480,6 +515,14 @@ func IntentFromLookup(lookup Lookup) Intent {
 			*notes = append(*notes, WarnConfigInvalid+":"+EnvKernelBackend)
 		case backend != kernelbackend.KindAuto:
 			intent.Backend = backend
+		}
+	}
+	if value, ok := lookup(EnvKernelControls); ok && strings.TrimSpace(value) != "" {
+		// A list that does not expand turns on nothing: the narrower side.
+		if ids, err := kernel.Expand(strings.Split(value, ",")); err != nil {
+			*notes = append(*notes, WarnConfigInvalid+":"+EnvKernelControls)
+		} else if len(ids) > 0 {
+			intent.Controls = ids
 		}
 	}
 	intent.EnforceConnectors = connectorList(lookup, EnvEnforceConnectors, notes)

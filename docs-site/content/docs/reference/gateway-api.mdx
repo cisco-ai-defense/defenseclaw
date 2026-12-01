@@ -292,7 +292,7 @@ linux status` compares its `kernel_policy` with `components.kernel_policy`
 | Key | Meaning |
 | --- | --- |
 | `available`, `reason` | Whether the helper runs the kernel-policy reconciler; when it does not, the reason |
-| `mode`, `intent_mode` | The `enterprise.tetragon` mode the helper runs, and the mode the drop-in asks for before any cap |
+| `mode`, `intent_mode` | The `enterprise.kernel` mode the helper runs, and the mode the drop-in asks for before any cap |
 | `kernel_policy` | The digest of the kernel controls this build ships, the value `enforce_ack` approves |
 | `approval` | `not_needed`, `missing`, `stale` or `approved` |
 | `applied` | `true` when the helper's last pass left Tetragon with the policies the config calls for |
@@ -551,7 +551,7 @@ On a managed Linux computer the Plane C entry of the snapshot carries a `backend
 | Key | Meaning |
 | --- | --- |
 | `kind` | `tetragon`, or `native` for `cn_proc` and `fanotify` |
-| `version`, `mode`, `socket` | Tetragon's version, the effective `enterprise.tetragon` mode the helper runs, and the socket it reads |
+| `version`, `mode`, `socket` | Tetragon's version, the effective `enterprise.kernel` mode the helper runs, and the socket it reads |
 | `events_lost`, `loss_known` | What Tetragon reports losing. `loss_known: false` means its counters could not be read: show the loss as unknown, not as zero |
 | `fallback_reason` | When `kind` is `native` although Tetragon is wanted: a reason code, a colon and the detail, for example `tetragon_tcp_api` |
 | `policies` | DefenseClaw's own policies in Tetragon: `name`, `mode`, `state` and `error` |

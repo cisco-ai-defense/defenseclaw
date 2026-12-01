@@ -251,7 +251,7 @@ func tetragonReadiness(in tetragonInputs, readyFor string, probes tetragonProbes
 	hostMode := intent.helperMode()
 	rep := &TetragonReadiness{
 		SchemaVersion: TetragonVerifySchemaVersion, Action: TetragonActionVerify, Mode: hostMode, ReadyFor: readyFor,
-		KernelPolicy: kernelpolicy.Digest(), Checks: []TetragonCheck{}, Users: []TetragonUserReadiness{}, Next: []string{},
+		KernelPolicy: intent.digest(), Checks: []TetragonCheck{}, Users: []TetragonUserReadiness{}, Next: []string{},
 		Errors: []enterprisestatus.Message{},
 	}
 	rank := modeRank(readyFor)
@@ -1004,7 +1004,7 @@ func finishedBurnIn(users []TetragonUserReadiness) int {
 func approvalFor(intent tetragonIntent, users []TetragonUserReadiness) *TetragonApproval {
 	enforce := intent
 	enforce.Mode = config.TetragonModeEnforce
-	out := &TetragonApproval{State: approvalOf(enforce), Digest: kernelpolicy.Digest(), EnforceAck: intent.ack(), Users: len(users)}
+	out := &TetragonApproval{State: approvalOf(enforce), Digest: intent.digest(), EnforceAck: intent.ack(), Users: len(users)}
 	for _, user := range users {
 		if user.Ready {
 			out.ReadyUsers++

@@ -26,6 +26,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/redaction"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/plane"
+	kernel "github.com/defenseclaw/defenseclaw/policies/kernel"
 	pb "github.com/defenseclaw/defenseclaw/third_party/tetragon/api/v1/tetragon"
 )
 
@@ -366,6 +367,16 @@ func (m *Mapper) mapHook(hook hookEvent, at time.Time) []plane.Event {
 		}
 		event.Outcome = plane.OutcomeWouldBlock
 		if family == "controls" && m.config.PolicyMode != nil && m.config.PolicyMode(hook.policy) == "enforce" {
+			event.Outcome = plane.OutcomeBlocked
+		}
+	case "descendants", "descendants-burnin":
+		// The opt-in controls, for the agent's descendants only.
+		if control, ok := kernel.OptInControlOf(file); ok {
+			event.Control = control.ID
+			write = write || control.Access == kernel.AccessWrite
+		}
+		event.Outcome = plane.OutcomeWouldBlock
+		if family == "descendants" && m.config.PolicyMode != nil && m.config.PolicyMode(hook.policy) == "enforce" {
 			event.Outcome = plane.OutcomeBlocked
 		}
 	default:
