@@ -2137,13 +2137,43 @@ func (a *APIServer) serveGuardrailProfileResolve(w http.ResponseWriter, r *http.
 	if len(warnings) > 0 {
 		out["warnings"] = warnings
 	}
-	out["effective"] = profileEffectiveView(effective, connectorName)
+	effectiveView := profileEffectiveView(effective, connectorName)
+	if !own && config.IsProfileMeet(decision.Name) {
+		addMeetMemberRulePacks(set, effectiveView, meetMembers(decision.Candidates), connectorName)
+	}
+	out["effective"] = effectiveView
 	if !own {
 		// The other profiles are the administrator's (owner rule: users see
 		// only their own policy).
 		out["profiles"] = guardrailProfileDigests(set)
 	}
 	a.writeJSON(w, http.StatusOK, out)
+}
+
+// addMeetMemberRulePacks says, for an administrator's view of a meet, which
+// rule pack each member scans with. The meet's own rule_pack_dir is a
+// diagnostic projection (the first pack), so an account in a strict and a
+// default group read as if the strict pack were dropped, although every
+// member scans with its own rules (GAP-2362, GAP-2397).
+func addMeetMemberRulePacks(set *guardrailProfileSet, view map[string]any, members []string, connectorName string) {
+	var packs []map[string]any
+	for _, member := range members {
+		derived, ok := set.derivedProfile(member)
+		if !ok || derived.Config == nil {
+			continue
+		}
+		packs = append(packs, map[string]any{
+			"profile":       member,
+			"rule_pack_dir": derived.Config.EffectiveRulePackDirForConnector(connectorName),
+		})
+	}
+	if len(packs) == 0 {
+		return
+	}
+	view["member_rule_packs"] = packs
+	view["note"] = "this is the strictest combination of the profiles that may apply; rule_pack_dir, alert_at and the other " +
+		"values here are a diagnostic projection. Every member scans with its own rule pack (member_rule_packs) and " +
+		"its own thresholds, and the strongest member action applies"
 }
 
 // handleOwnProfileExplain serves GET managed.OwnProfileExplainPath on the

@@ -18,7 +18,7 @@
 # End-to-end install/upgrade/rollback test for scripts/install.sh.
 #
 #   scripts/test-install-lifecycle.sh --assets DIR [--previous-assets DIR]
-#       [--lanes "fresh upgrade-previous sandbox-rollback upgrade-0.8.10 handoff drills macos-app"] [--keep]
+#       [--lanes "fresh upgrade-previous sandbox-rollback upgrade-no-agent-runtime upgrade-0.8.10 handoff drills macos-app"] [--keep]
 #
 # upgrade-0.X.Y upgrades from any published 0.x release (upgrade-0.8.4 imports
 # a pre-v8 configuration).
@@ -682,6 +682,49 @@ lane_drills() {
     stop_lane
 }
 
+# rel-1-0-10 GAP-2384: a per-user upgrade run from a shell whose PATH lacks the
+# agent launcher's interpreter (node for Codex under ~/.local/bin; cron or a
+# non-login sudo shell). Discovery read Codex's version as empty, the upgraded
+# gateway refused Codex in action mode, and the installer restored the previous
+# install with its gateway stopped and kept a 1 GB failed copy. The launcher
+# here runs through an interpreter in its own folder, which the upgrade's PATH
+# does not have.
+lane_upgrade_no_agent_runtime() {
+    local runtime launcher prev="$1" failed
+    enter_lane upgrade-no-agent-runtime
+    runtime="${HOME}/.agent-runtime/bin"
+    launcher="${HOME}/.local/bin/claude"
+    mkdir -p "${runtime}" "${HOME}/.local/bin" "${HOME}/.claude"
+    printf '#!/bin/sh\nexec /bin/sh "$@"\n' > "${runtime}/dcagentrt"
+    printf '#!/usr/bin/env dcagentrt\ncase "$1" in --version) echo "2.1.187 (Claude Code)" ;; esac\nexit 0\n' > "${launcher}"
+    chmod 755 "${runtime}/dcagentrt" "${launcher}"
+    # The interpreter's folder is on PATH for the first install and setup only.
+    local base_path="${PATH}"
+    export PATH="${runtime}:${base_path}"
+    log "upgrade-no-agent-runtime: install ${prev} with Claude Code in action mode"
+    must install_previous || return 1
+    must "${HOME}/.local/bin/defenseclaw" init --non-interactive --no-start-gateway --no-verify --skip-install \
+        --connector claudecode --profile action >/dev/null || return 1
+    PORT="$(free_port)"
+    must "${DC_HOME}/.venv/bin/python" -I -c 'import sys, yaml; p, port = sys.argv[1], int(sys.argv[2]); c = yaml.safe_load(open(p)); c.setdefault("gateway", {})["api_port"] = port; yaml.safe_dump(c, open(p, "w"), sort_keys=False)' "${DC_HOME}/config.yaml" "${PORT}" || return 1
+    echo "lifecycle-marker" > "${DC_HOME}/lifecycle-marker.txt"
+    must "${HOME}/.local/bin/defenseclaw-gateway" start >/dev/null || return 1
+    assert_versions "${prev}"
+    assert_healthy || return 1
+    log "upgrade-no-agent-runtime: upgrade ${prev} -> ${TARGET} with the interpreter off PATH"
+    export PATH="${base_path}"
+    if ! "${launcher}" --version >/dev/null 2>&1; then :; else fail "the launcher still runs without its interpreter (bad fixture)"; return 1; fi
+    must install_candidate "${ASSETS}" || return 1
+    assert_versions "${TARGET}"
+    assert_healthy
+    assert_data_kept
+    for failed in "${DC_HOME}"/.failed-*; do
+        [[ -e "${failed}" ]] || continue
+        fail "a successful upgrade left ${failed}"
+    done
+    stop_lane
+}
+
 cleanup() {
     local home
     for home in ${LANE_HOMES[@]+"${LANE_HOMES[@]}"}; do
@@ -711,6 +754,10 @@ for lane in ${LANES}; do
             LEGACY_VERSION="${lane#upgrade-}"
             upgrade_lane "${lane}" "${LEGACY_VERSION}" install_legacy || true
             LEGACY_VERSION="0.8.10" ;;
+        upgrade-no-agent-runtime)
+            [[ -n "${PREVIOUS_ASSETS}" ]] || { echo "upgrade-no-agent-runtime needs --previous-assets" >&2; exit 2; }
+            prev="$(version_of "$(basename "$(ls "${PREVIOUS_ASSETS}"/defenseclaw-*-py3-none-any.whl | head -1)")")"
+            lane_upgrade_no_agent_runtime "${prev}" || true ;;
         handoff) lane_handoff || true ;;
         drills) lane_drills || true ;;
         macos-app)

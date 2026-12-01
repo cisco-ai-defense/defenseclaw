@@ -428,7 +428,25 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 			Message: word(sandboxapi.HostRunUnavailable(connectorName, avail.Why, avail.Code, floor.RequestAccess))}
 	}
 	return requireSandboxOutcome{Outcome: requireSandboxRefused, Code: requireSandboxReasonRequired, Profile: decision,
-		Message: word(sandboxapi.HostRunRefusedOn(connectorName, surface, profile, cwd, floor.RequestAccess))}
+		Message: word(sandboxapi.HostRunRefusedOn(connectorName, surface, requiredByProfile(cfg, profile, connectorName), cwd, floor.RequestAccess))}
+}
+
+// requiredByProfile is profile when the profile's own sandbox section lists
+// connectorName in required_for (any member of a meet), and "" when the
+// requirement comes from the organization's openshell.admin alone, so the
+// refusal does not blame a profile that has no sandbox rule (GAP-2395).
+func requiredByProfile(cfg *config.Config, profile, connectorName string) string {
+	names := []string{profile}
+	if members, ok := config.ProfileMeetMembers(profile); ok {
+		names = members
+	}
+	for _, name := range names {
+		if p, ok := cfg.Guardrail.Profiles[strings.TrimSpace(name)]; ok && p.Sandbox != nil &&
+			connectorListed(p.Sandbox.RequiredFor, connectorName) {
+			return profile
+		}
+	}
+	return ""
 }
 
 // requireSandboxHostRun runs the gate for one host hook. When the outcome

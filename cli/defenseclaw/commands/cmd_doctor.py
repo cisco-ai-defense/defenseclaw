@@ -5560,6 +5560,8 @@ def _check_skill_scanner_launcher(cfg, r: _DoctorResult, scanner_settings) -> No
             f"Scanner: {name}",
             f"'{binary}' not found in the managed environment or on PATH",
             r=r,
+            # The other FAIL rows name their fix; this one did not (GAP-2348).
+            remediation=_scanner_repair_hint(),
         )
         return
     probe_path = path

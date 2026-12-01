@@ -62,7 +62,7 @@ allow tool calls if the gateway is stopped, even after the installer replaces
 the plugin on disk. Keep those agents closed until the gateway is healthy.
 Managed installs keep the fail mode the administrator set.
 
-If a step fails, the installer puts the previous version back, restarts it and keeps the failed attempt in `~/.defenseclaw/.failed-<time>`. Every run writes a log to `~/.defenseclaw/logs/`. On Windows the installer continues in a new PowerShell window so the running command can release its files.
+If a step fails, the installer puts the previous version back, restarts it and keeps the failed attempt's data in `~/.defenseclaw/.failed-<time>` (on Linux and macOS without its Python environment, which the release rebuilds). Every run writes a log to `~/.defenseclaw/logs/`. On Windows the installer continues in a new PowerShell window so the running command can release its files.
 
 | Command | What it does |
 | --- | --- |

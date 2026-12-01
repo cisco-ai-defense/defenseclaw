@@ -524,6 +524,7 @@ func renderNoAnswer(opts Options, sp spec, failMode string) watchdogAnswer {
 	// Rendering only: the failure is logged when the watchdog answers.
 	rendered.Home = ""
 	rendered.FailureLogHome = nil
+	rendered.renderOnly = true
 	rendered.answerWatch = nil
 	// Preparing a fallback must not consume this session's warning marker:
 	// the request may still receive a gateway answer before the deadline.
@@ -571,6 +572,7 @@ func renderVisibleOutage(opts Options, sp spec, mode, reason string) (stdout, st
 	rendered := opts
 	rendered.Stdout, rendered.Stderr = &out, &errb
 	rendered.Home, rendered.FailureLogHome, rendered.answerWatch = "", nil, nil
+	rendered.renderOnly = true
 	rendered.OutageFailModeNow = func() string { return mode }
 	code = failUnreachable(rendered, sp, mode, reason)
 	return out.Bytes(), errb.Bytes(), code
@@ -750,6 +752,7 @@ func renderClaimedFailure(opts Options, sp spec, reason, failMode string, closed
 	// Rendering only: the claiming call writes the row, and the once-per-
 	// session warning marker is left for it (HookDir).
 	rendered.Home, rendered.FailureLogHome, rendered.answerWatch, rendered.HookDir = "", nil, nil, ""
+	rendered.renderOnly = true
 	if closed {
 		rendered.FailMode = "closed"
 	}
@@ -837,6 +840,7 @@ func (w *answerWatchdog) managedOutageSeen(opts Options, sp spec, failMode strin
 	rendered := outage
 	rendered.Stdout, rendered.Stderr = &out, &errb
 	rendered.Home, rendered.FailureLogHome, rendered.HookDir, rendered.answerWatch = "", nil, "", nil
+	rendered.renderOnly = true
 	code := failUnreachable(rendered, sp, failMode, reason)
 	logged := outage
 	logged.answerWatch = nil
@@ -897,6 +901,7 @@ func renderPerUserRestartAnswer(opts Options, sp spec, failMode, reason string) 
 	rendered := outage
 	rendered.Stdout, rendered.Stderr = &out, &errb
 	rendered.Home, rendered.FailureLogHome, rendered.HookDir = "", nil, ""
+	rendered.renderOnly = true
 	answer := &perUserRestartAnswer{mode: mode}
 	code := failUnreachable(rendered, sp, mode, reason)
 	logged := outage
@@ -1431,6 +1436,7 @@ func (w *answerWatchdog) gatewayAnsweredError(opts Options, sp spec, status int)
 		rendered := closedOpts
 		rendered.Stdout, rendered.Stderr = &stdout, &stderr
 		rendered.Home, rendered.FailureLogHome, rendered.answerWatch = "", nil, nil
+		rendered.renderOnly = true
 		answer.code = failResponse(rendered, sp, "closed", "incomplete gateway response")
 		answer.out, answer.err = stdout.Bytes(), stderr.Bytes()
 		logged := closedOpts

@@ -389,6 +389,13 @@ type Options struct {
 	// failureLog is the hook-failure log the answer watchdog opens ahead of
 	// its deadline (preparedFailureLog); the first failure line takes it.
 	failureLog *preparedFailureLog
+	// renderOnly marks a copy of the call's options that only renders an
+	// answer the watchdog may give later (renderNoAnswer and the other
+	// renders): it writes no durable decision record. The watchdog's
+	// logFailure, run when it actually answers, writes the one record. A
+	// managed Windows call the gateway answered left four Warning events
+	// from these renders (rel-1-0-10 GAP-2418).
+	renderOnly bool
 	// AnswerWatchdog is the answer watchdog the hook command armed for this
 	// call before Run (ArmAnswerWatchdog). Run adopts it: it holds all of
 	// Run's output and gives the call's fail-closed answer at the answer

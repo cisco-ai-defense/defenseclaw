@@ -2028,6 +2028,9 @@ guardrail_off() {
     ' "${config}"
 }
 
+# The PATH step comes before any "Next: defenseclaw ..." line: that command is
+# not found in this shell until the step is done (GAP-2344).
+ensure_path_hint
 if [[ -z "${PREV_VERSION}" ]]; then
     first_install_extras
 elif [[ "${RUN_QUICKSTART}" == true && ! -f "${DEFENSECLAW_HOME}/config.yaml" && -z "${DEFENSECLAW_CONFIG:-}" ]]; then
@@ -2040,7 +2043,6 @@ elif [[ "${RUN_QUICKSTART}" == true ]]; then
     warn "Skipped --quickstart: DefenseClaw is already configured. To run it now: ${QUICKSTART_HINT}"
 fi
 rm -rf "${STAGING}"
-ensure_path_hint
 outage_open_notice() {
     # An upgrade from 1.0.2 or 1.0.3 of a config that saves no hook fail
     # mode: gateway outages now run with a warning in the default and
@@ -2750,8 +2752,12 @@ restore_snapshot() {
         if [[ "${moved}" == true && -f "${SNAP}/VENV_RESTORING" && ! -d "${SNAP}/venv" ]]; then
             [[ -d "${VENV}" ]] || moved=false
         elif [[ "${moved}" == true ]]; then
+            # The failed release's venv is not kept with its data: it is the
+            # release's own packages (about 1 GB), which the release assets
+            # rebuild, and it made a rolled-back upgrade keep a 1 GB copy on
+            # a nearly full disk (GAP-2384).
             if [[ -d "${VENV}" ]]; then
-                { [[ "${kept}" == true ]] && mv "${VENV}" "${failed}/venv"; } || rm -rf "${VENV}" || moved=false
+                rm -rf "${VENV}" || moved=false
             fi
             if [[ "${moved}" == true && -d "${SNAP}/venv" ]]; then mv "${SNAP}/venv" "${VENV}" || moved=false; fi
         fi

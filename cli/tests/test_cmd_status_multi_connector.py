@@ -1564,3 +1564,14 @@ def test_policy_row_names_the_config_generation_that_survives_a_restart(capsys) 
     assert len(rows) == 2, rows
     assert rows[0].rstrip().endswith("config generation 18, sha256:cccccccccccc"), rows
     assert rows[1].rstrip().endswith("sha256:cccccccccccc") and "generation" not in rows[1], rows
+
+
+def test_status_agent_line_shows_the_state_before_the_fail_mode_sentence(monkeypatch):
+    # GAP-2370: RUNNING and DEGRADED sat after a 550-character fail-mode
+    # sentence, so at 80 columns the state was buried six lines down.
+    monkeypatch.setattr(cmd_status.shutil, "which", lambda name: "/bin/true")
+    monkeypatch.setattr("defenseclaw.doctor_health._last_scan_found_no_agent", lambda data_dir, connector: False)
+    cfg = _cfg(["claudecode"])
+    out = _render_live(cfg, {"connectors": [{"name": "claudecode", "state": "running"}]})
+    row = next(line for line in out.splitlines() if "Claude Code (claudecode)" in line)
+    assert row.index("RUNNING") < row.index("fail-mode=") < row.index("source=")
