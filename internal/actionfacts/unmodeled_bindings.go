@@ -98,7 +98,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 	stmtOf := map[syntax.Command]*syntax.Stmt{}
 	// literals are the names the body assigns one literal word, never
 	// another value: a word that expands one is read with it.
-	literals, ambiguous := map[string]string{}, map[string]bool{}
+	literals, ambiguous, assigned := map[string]string{}, map[string]bool{}, map[string]bool{}
 	// declared are the functions the body declares: a call of one runs the
 	// function, not the builtin of that name.
 	declared := map[string]bool{}
@@ -120,6 +120,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 			if typed.Value != nil && typed.Index == nil && typed.Array == nil && !typed.Append {
 				value, known = simpleStaticWord(typed.Value, nil)
 			}
+			assigned[typed.Name.Value] = true
 			if prior, seen := literals[typed.Name.Value]; !known || seen && prior != value {
 				ambiguous[typed.Name.Value] = true
 			}
@@ -237,7 +238,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 					// T5: printf -v of an array element the walk does not follow.
 					mark("T5")
 				}
-				if unmodeledPrintfDynamic(args, literals) && reaches(nil, typed, false) {
+				if unmodeledPrintfDynamic(args, literals, assigned) && reaches(nil, typed, false) {
 					// T6: a printf -v whose option or name word is known only
 					// at run time.
 					mark("T6")
@@ -465,17 +466,37 @@ func unmodeledMapfileOptions(args []*syntax.Word) bool {
 }
 
 // unmodeledPrintfDynamic reports a printf whose option words before the
-// format, or whose -v name, are known only at run time.
-func unmodeledPrintfDynamic(args []*syntax.Word, literals map[string]string) bool {
+// format, or whose -v name, the call computes at run time: a word that
+// expands only names the call assigns, one of them a value the walk cannot
+// read. A word from the environment ($fmt the call never sets) is the
+// format of an ordinary printf, not a binding of the call.
+func unmodeledPrintfDynamic(args []*syntax.Word, literals map[string]string, assigned map[string]bool) bool {
+	computed := func(word *syntax.Word) bool {
+		names := 0
+		local := true
+		syntax.Walk(word, func(node syntax.Node) bool {
+			switch typed := node.(type) {
+			case *syntax.ParamExp:
+				if typed.Param != nil {
+					names++
+					local = local && assigned[typed.Param.Value]
+				}
+			case *syntax.CmdSubst, *syntax.ProcSubst:
+				names++
+			}
+			return true
+		})
+		return names != 0 && local
+	}
 	for index, arg := range args {
 		value, known := simpleStaticWord(arg, literals)
 		if !known {
-			return true
+			return computed(arg)
 		}
 		if value == "-v" {
 			if index+1 < len(args) {
 				_, named := simpleStaticWord(args[index+1], literals)
-				return !named
+				return !named && computed(args[index+1])
 			}
 			return false
 		}
