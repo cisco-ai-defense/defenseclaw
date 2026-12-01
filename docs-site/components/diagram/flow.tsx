@@ -22,8 +22,9 @@ import {
   parseOutcomes,
   zoneStroke,
 } from './shared';
-import { EdgeLine, NodeShape, type EdgeStyle } from './shapes';
-import { DiagramLegend, autoLegend } from './legend';
+import { EdgeLine, NodeShape } from '../visual/primitives';
+import type { EdgeStyle } from '../visual/tokens';
+import { DiagramLegend, autoLegend } from '../visual/legend';
 import { DiagramLightbox } from './lightbox';
 
 // Marker symbols. <Node>, <Edge> and <Zone> are pure data carriers —
@@ -123,6 +124,9 @@ export interface NodeProps {
   // Outcome chips under the title: "allow · alert · block" or a list of
   // words. A node whose whole text is verdict words gets chips anyway.
   outcomes?: string | string[];
+  // One or two sentences on the node's role, shown in its tooltip when a
+  // reader hovers or focuses it, and in the text outline.
+  note?: string;
   children?: React.ReactNode;
 }
 
@@ -199,6 +203,7 @@ interface ResolvedNode {
   tag?: string;
   glyph?: GlyphName;
   outcomes?: Outcome[];
+  note?: string;
   zone?: string;
   width: number;
   height: number;
@@ -497,6 +502,7 @@ export function Flow({
       tag,
       glyph: p.icon,
       outcomes,
+      note: p.note,
       zone: p.zone,
       // A vertical process should read like an intentional operating
       // procedure, not a skinny stack of unrelated cards. Give each step a
@@ -709,6 +715,7 @@ export function Flow({
       data-layout={layoutDirection.toLowerCase()}
       data-process-rail={processRail ? 'true' : undefined}
       data-live={hasLive && animate ? 'true' : undefined}
+      data-viz-graph=""
       viewBox={`0 0 ${width} ${height}`}
       {...svgAttrs}
       style={sizeStyle}
@@ -716,6 +723,7 @@ export function Flow({
       aria-label={ariaLabel}
       preserveAspectRatio="xMidYMid meet"
     >
+      <g className="viz-zoom-layer">
       {/* Zone frames sit underneath everything else. */}
       {placedZones.length > 0 && (
         <g className="fd-flow-zones">
@@ -756,6 +764,7 @@ export function Flow({
           processStep={processRail ? (rankById.get(node.id) ?? 0) + 1 : undefined}
         />
       ))}
+      </g>
     </svg>
   );
 
@@ -771,6 +780,7 @@ export function Flow({
       oversize={oversize}
       mobile={mobileMode}
       legend={legendItems.length > 0 ? <DiagramLegend items={legendItems} /> : undefined}
+      textAlternative={<FlowOutline nodes={resolved} edges={resolvedEdges} zones={zones} direction={layoutDirection} numbered={processRail} />}
       mobileFallback={
         mobileMode === 'stack' ? (
           <FlowStack
@@ -926,6 +936,89 @@ function FlowStack({
         );
       })}
     </div>
+  );
+}
+
+// The text version of a Flow, for readers who cannot see the drawing:
+// the same nodes and arrows as an outline, grouped by zone in declaration
+// order, in reading order. Collapsed under the caption.
+function FlowOutline({
+  nodes,
+  edges,
+  zones,
+  direction,
+  numbered,
+}: {
+  nodes: ResolvedNode[];
+  edges: ResolvedEdge[];
+  zones: ResolvedZone[];
+  direction: 'LR' | 'TB';
+  numbered: boolean;
+}) {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const zoneById = new Map(zones.map((z) => [z.id, z]));
+  const readingOrder = (a: ResolvedNode, b: ResolvedNode) =>
+    direction === 'LR' ? a.x - b.x || a.y - b.y : a.y - b.y || a.x - b.x;
+  const groups: { zone?: ResolvedZone; nodes: ResolvedNode[] }[] = zones.map((zone) => ({
+    zone,
+    nodes: zone.members
+      .map((m) => byId.get(m))
+      .filter((n): n is ResolvedNode => Boolean(n))
+      .sort(readingOrder),
+  }));
+  const loose = nodes.filter((n) => !n.zone || !zoneById.has(n.zone)).sort(readingOrder);
+  if (loose.length > 0) groups.push({ nodes: loose });
+  const title = (n: ResolvedNode | undefined) => n?.lines[0] || n?.id || '';
+  const List = numbered ? 'ol' : 'ul';
+  const items = (group: { nodes: ResolvedNode[] }) => (
+    <List>
+      {group.nodes.map((node) => {
+        const out = edges.filter((e) => e.from === node.id);
+        const details = node.lines.slice(1).filter(Boolean);
+        return (
+          <li key={node.id}>
+            <strong>{title(node)}</strong>
+            {details.length > 0 && <span>: {details.join(', ')}</span>}
+            <span className="diagram-text-role"> ({KIND_TO_STYLE[node.kind].label.toLowerCase()})</span>
+            {node.note && <span>. {node.note}</span>}
+            {out.length > 0 && (
+              <ul>
+                {out.map((e, i) => {
+                  const target = byId.get(e.to);
+                  const targetZone = target?.zone ? zoneById.get(target.zone) : undefined;
+                  const crosses = Boolean(targetZone) && target?.zone !== node.zone;
+                  return (
+                    <li key={i}>
+                      {e.label ? `${e.label} ` : ''}
+                      <span aria-hidden>{e.variant === 'bidirectional' ? '↔' : '→'}</span>
+                      <span className="sr-only">{e.variant === 'bidirectional' ? ' both ways with ' : ' to '}</span> {title(target)}
+                      {crosses && targetZone ? ` (${targetZone.label})` : ''}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </li>
+        );
+      })}
+    </List>
+  );
+  return (
+    <details className="diagram-text">
+      <summary>Text version of this diagram</summary>
+      {groups.length === 1 && !groups[0].zone
+        ? items(groups[0])
+        : groups.map((group, gi) => (
+            <div key={group.zone?.id ?? `loose-${gi}`} className="diagram-text-group">
+              {group.zone && (
+                <p className="diagram-text-zone">
+                  {ZONE_TONE_STYLE[group.zone.tone].label}: {group.zone.label}
+                </p>
+              )}
+              {items(group)}
+            </div>
+          ))}
+    </details>
   );
 }
 
@@ -1113,7 +1206,17 @@ function FlowNode({
   const nodeAnimDelay = `${Math.min(rank, 12) * 40}ms`;
 
   return (
-    <g className="fd-flow-node" data-kind={node.kind} style={{ animationDelay: nodeAnimDelay }}>
+    <g
+      className="fd-flow-node"
+      data-kind={node.kind}
+      data-node-id={node.id}
+      data-title={node.lines[0] || node.id}
+      data-detail={node.lines.slice(1).join(' ') || undefined}
+      data-kind-label={KIND_TO_STYLE[node.kind].label}
+      data-note={node.note}
+      data-rank={rank}
+      style={{ animationDelay: nodeAnimDelay }}
+    >
       <NodeShape x={x} y={y} width={node.width} height={node.height} kind={node.kind} emphasis={node.emphasis} />
 
       <g transform={`translate(${x}, ${y})`}>
@@ -1276,6 +1379,7 @@ function FlowEdge({
         startDot={portDot}
         flow={style === 'live' && animate}
         animationDelay={`${edgeDelayMs}ms`}
+        attrs={{ 'data-edge': '', 'data-from': edge.from, 'data-to': edge.to, 'data-rank': fromRank, 'data-label': edge.label }}
       />
       {edge.label && (
         <EdgeLabelChip
@@ -1285,6 +1389,7 @@ function FlowEdge({
           background={labelBackground}
           emphasis={style === 'live'}
           animationDelay={`${edgeDelayMs + 200}ms`}
+          attrs={{ 'data-edge-label': '', 'data-from': edge.from, 'data-to': edge.to, 'data-rank': fromRank }}
         />
       )}
     </g>
@@ -1301,6 +1406,7 @@ function EdgeLabelChip({
   background,
   emphasis,
   animationDelay,
+  attrs,
 }: {
   x: number;
   y: number;
@@ -1308,12 +1414,14 @@ function EdgeLabelChip({
   background: string;
   emphasis?: boolean;
   animationDelay?: string;
+  attrs?: Record<string, string | number | undefined>;
 }) {
   const chipW = measureEdgeLabel(label);
   const chipH = 20;
   return (
     <foreignObject
       className="fd-flow-edge-label"
+      {...attrs}
       x={x - chipW / 2}
       y={y - chipH / 2}
       width={chipW}

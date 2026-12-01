@@ -8,8 +8,9 @@ import {
   Glyph,
   isDiagramKind,
 } from './shared';
-import { EdgeLine, NodeShape, type EdgeStyle } from './shapes';
-import { DiagramLegend, autoLegend } from './legend';
+import { EdgeLine, NodeShape } from '../visual/primitives';
+import type { EdgeStyle } from '../visual/tokens';
+import { DiagramLegend, autoLegend } from '../visual/legend';
 import { type DiagramFit } from './flow';
 import { DiagramLightbox } from './lightbox';
 
@@ -20,6 +21,9 @@ export interface ParticipantSpec {
   label: string;
   kind?: DiagramKind;
   emphasis?: boolean;
+  // One or two sentences on the participant's role, shown in its tooltip
+  // and in the text outline.
+  note?: string;
 }
 
 export interface MessageProps {
@@ -280,7 +284,9 @@ export function Sequence({
       // vertically. Both renders ship in the same SSR HTML; no JS for
       // the swap, and the expanded view still shows this drawing.
       className="fd-seq-svg"
+      data-viz-graph=""
     >
+      <g className="viz-zoom-layer">
       {/*
         Animation cadence (gated on the parent figure's
         `data-animate="entered"`, so SSR paints the final state until
@@ -297,6 +303,7 @@ export function Sequence({
         <line
           key={`lifeline-${p.id}`}
           className="fd-seq-lifeline"
+          data-lifeline={p.id}
           x1={p.x}
           x2={p.x}
           y1={lifelineTop}
@@ -316,6 +323,7 @@ export function Sequence({
       {resolved.map((p, i) => (
         <ParticipantPill
           key={`pill-${p.id}`}
+          rank={i}
           p={p}
           animationDelay={`${i * 50}ms`}
         />
@@ -358,6 +366,7 @@ export function Sequence({
           return (
             <SequenceNote
               key={`m-${i}`}
+              attrs={{ 'data-edge': '', 'data-from': m.from, 'data-to': m.to, 'data-rank': i, 'data-label': m.label }}
               y={y}
               x1={Math.min(resolved[m.fromIdx].x, resolved[m.toIdx].x)}
               x2={Math.max(resolved[m.fromIdx].x, resolved[m.toIdx].x)}
@@ -370,6 +379,7 @@ export function Sequence({
         return (
           <SequenceArrow
             key={`m-${i}`}
+            attrs={{ 'data-edge': '', 'data-from': m.from, 'data-to': m.to, 'data-rank': i, 'data-label': m.label }}
             y={y}
             from={resolved[m.fromIdx]}
             to={resolved[m.toIdx]}
@@ -381,6 +391,7 @@ export function Sequence({
           />
         );
       })}
+      </g>
     </svg>
   );
 
@@ -393,6 +404,7 @@ export function Sequence({
       oversize={oversize}
       mobile={messages.length > 0 ? 'stack' : 'scale'}
       legend={legendItems.length > 0 ? <DiagramLegend items={legendItems} /> : undefined}
+      textAlternative={<SequenceOutline participants={resolved} messages={messages} />}
       mobileFallback={
         <SequenceTimelineList
           participants={resolved}
@@ -496,9 +508,11 @@ function SequenceContainer({
 
 function ParticipantPill({
   p,
+  rank,
   animationDelay,
 }: {
   p: ResolvedParticipant;
+  rank: number;
   // Per-participant entrance delay; gated on the parent figure's
   // `data-animate="entered"`, so SSR paints the pill in its final
   // state until JS hydrates and the diagram scrolls into view.
@@ -509,7 +523,16 @@ function ParticipantPill({
   const x = p.x - p.pillW / 2;
   const y = TOP_MARGIN;
   return (
-    <g className="fd-seq-pill" data-kind={kind} style={animationDelay ? { animationDelay } : undefined}>
+    <g
+      className="fd-seq-pill"
+      data-kind={kind}
+      data-node-id={p.id}
+      data-title={p.label}
+      data-kind-label={style.label}
+      data-note={p.note}
+      data-rank={rank}
+      style={animationDelay ? { animationDelay } : undefined}
+    >
       <NodeShape x={x} y={y} width={p.pillW} height={p.pillH} kind={kind} emphasis={p.emphasis} />
       <foreignObject x={x} y={y} width={p.pillW} height={p.pillH}>
         <ForeignDiv
@@ -569,7 +592,9 @@ function SequenceArrow({
   diagramWidth,
   animationDelay,
   labelAnimationDelay,
+  attrs,
 }: {
+  attrs?: Record<string, string | number | undefined>;
   y: number;
   from: ResolvedParticipant;
   to: ResolvedParticipant;
@@ -589,7 +614,7 @@ function SequenceArrow({
     const cx = from.x;
     const r = 14;
     return (
-      <g className="fd-seq-message" style={animationDelay ? { animationDelay } : undefined}>
+      <g className="fd-seq-message" {...attrs} style={animationDelay ? { animationDelay } : undefined}>
         <EdgeLine
           className="fd-seq-line"
           points={[
@@ -622,7 +647,7 @@ function SequenceArrow({
   const x2 = to.x - dir * 4;
 
   return (
-    <g className="fd-seq-message" style={animationDelay ? { animationDelay } : undefined}>
+    <g className="fd-seq-message" {...attrs} style={animationDelay ? { animationDelay } : undefined}>
       <EdgeLine
         className="fd-seq-line"
         points={[
@@ -711,7 +736,9 @@ function SequenceNote({
   label,
   animationDelay,
   labelAnimationDelay,
+  attrs,
 }: {
+  attrs?: Record<string, string | number | undefined>;
   y: number;
   x1: number;
   x2: number;
@@ -729,7 +756,7 @@ function SequenceNote({
   const left = (x1 + x2) / 2 - width / 2;
   const height = 32;
   return (
-    <g className="fd-seq-message" style={animationDelay ? { animationDelay } : undefined}>
+    <g className="fd-seq-message" {...attrs} style={animationDelay ? { animationDelay } : undefined}>
       <rect
         x={left}
         y={y - height / 2}
@@ -772,5 +799,54 @@ function SequenceNote({
         </ForeignDiv>
       </foreignObject>
     </g>
+  );
+}
+
+// The text version of a Sequence: participants with their roles, then the
+// numbered messages, collapsed under the caption.
+function SequenceOutline({
+  participants,
+  messages,
+}: {
+  participants: ResolvedParticipant[];
+  messages: ResolvedMessage[];
+}) {
+  if (messages.length === 0) return null;
+  return (
+    <details className="diagram-text">
+      <summary>Text version of this diagram</summary>
+      <p className="diagram-text-zone">Participants</p>
+      <ul>
+        {participants.map((p) => (
+          <li key={p.id}>
+            <strong>{p.label}</strong>
+            <span className="diagram-text-role"> ({KIND_TO_STYLE[isDiagramKind(p.kind) ? p.kind : 'generic'].label.toLowerCase()})</span>
+            {p.note && <span>. {p.note}</span>}
+          </li>
+        ))}
+      </ul>
+      <p className="diagram-text-zone">Messages, in order</p>
+      <ol>
+        {messages.map((m, i) => {
+          const from = participants[m.fromIdx];
+          const to = participants[m.toIdx];
+          if (m.note) {
+            return (
+              <li key={i}>
+                Note{from.id !== to.id ? ` across ${from.label} to ${to.label}` : ` on ${from.label}`}: {m.label}
+              </li>
+            );
+          }
+          const kind = m.kind === 'return' ? ' (reply)' : m.kind === 'async' ? ' (async)' : '';
+          return (
+            <li key={i}>
+              {from.label} to {to.label}
+              {kind}
+              {m.label ? `: ${m.label}` : ''}
+            </li>
+          );
+        })}
+      </ol>
+    </details>
   );
 }

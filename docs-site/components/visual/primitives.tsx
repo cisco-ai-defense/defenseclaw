@@ -1,18 +1,111 @@
 import * as React from 'react';
+import { GLYPHS, type GlyphName } from './glyphs';
 import {
   CYLINDER_RY,
-  KIND_TO_STYLE,
+  EDGE_STYLE,
   NODE_RADIUS,
+  OUTCOME_CHIP_H,
+  OUTCOME_STYLE,
+  ROLE_STYLE,
   STACK_OFFSET,
   STRIPE_WIDTH,
   lozengePoint,
-  orthogonalRoute,
-  smoothPath,
-  type DiagramKind,
-  type EdgeVariant,
-  type Point,
-} from './shared';
+  type EdgePaint,
+  type EdgeStyle,
+  type Outcome,
+  type VisualRole,
+} from './tokens';
+import { arrowHeadPath, edgePath, orthogonalRoute, type Point } from './geometry';
 
+// Server-safe SVG primitives shared by every visual: the role glyph, an
+// outcome chip, node silhouettes and edges. Plain SVG painted with the
+// --diagram-* tokens; no hooks, so they render on the server.
+
+// A glyph from glyphs.ts as an inline SVG. Inside a foreignObject it is an
+// ordinary inline <svg>; inside an SVG pass x and y to place it.
+export function Glyph({
+  name,
+  size = 16,
+  strokeWidth = 2,
+  x,
+  y,
+  className,
+  style,
+}: {
+  name: GlyphName;
+  size?: number;
+  strokeWidth?: number;
+  x?: number;
+  y?: number;
+  className?: string;
+  style?: React.CSSProperties;
+}) {
+  const nodes = GLYPHS[name] ?? GLYPHS.panel;
+  return (
+    <svg
+      x={x}
+      y={y}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+      className={className}
+      style={style}
+    >
+      {nodes.map(([tag, attrs], i) => React.createElement(tag, { key: i, ...attrs }))}
+    </svg>
+  );
+}
+
+// One outcome chip: icon and word in the outcome color on its tint.
+export function OutcomeChip({ outcome }: { outcome: Outcome }) {
+  const style = OUTCOME_STYLE[outcome.tone];
+  return (
+    <span
+      className="diagram-outcome"
+      data-tone={outcome.tone}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '4px',
+        height: `${OUTCOME_CHIP_H}px`,
+        padding: '0 8px',
+        boxSizing: 'border-box',
+        borderRadius: '2px',
+        border: `1px solid color-mix(in oklab, ${style.color} 45%, transparent)`,
+        background: style.fill,
+        color: style.color,
+        fontSize: '11.5px',
+        fontWeight: 650,
+        lineHeight: 1,
+        whiteSpace: 'nowrap',
+      }}
+    >
+      <Glyph name={style.glyph} size={12} strokeWidth={2.4} />
+      <span style={{ color: 'var(--diagram-text)' }}>{outcome.word}</span>
+    </span>
+  );
+}
+
+// Wrapper for the HTML <div> that lives inside a foreignObject. We emit
+// `xmlns="http://www.w3.org/1999/xhtml"` so the SVG remains valid in any
+// context where it might be served as a standalone asset, but TypeScript's
+// HTMLDivElement type doesn't carry the xmlns attribute. The cast contains
+// the untyped attribute so callers can stay strongly typed.
+const ForeignDiv = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(function ForeignDiv(props, ref) {
+  const extraProps = { xmlns: 'http://www.w3.org/1999/xhtml' } as Record<string, string>;
+  return <div ref={ref} {...extraProps} {...props} />;
+});
+
+export { ForeignDiv };
+
+// ---------------------------------------------------------------------------
 // Node silhouettes and edges, shared by <Flow>, <Sequence> and the
 // hand-drawn architecture diagrams. Everything here is plain SVG painted
 // with the --diagram-* tokens, so it follows the site theme and needs no
@@ -26,8 +119,8 @@ export interface NodeColors {
   dash?: string;
 }
 
-export function nodeColors(kind: DiagramKind, emphasis?: boolean): NodeColors {
-  const style = KIND_TO_STYLE[kind];
+export function nodeColors(kind: VisualRole, emphasis?: boolean): NodeColors {
+  const style = ROLE_STYLE[kind];
   if (emphasis || kind === 'gateway') {
     return {
       fill: 'var(--diagram-node-emphasis-bg)',
@@ -74,10 +167,10 @@ export function NodeShape({
   y: number;
   width: number;
   height: number;
-  kind: DiagramKind;
+  kind: VisualRole;
   emphasis?: boolean;
 }) {
-  const shape = KIND_TO_STYLE[kind].shape;
+  const shape = ROLE_STYLE[kind].shape;
   const c = nodeColors(kind, emphasis);
   const r = NODE_RADIUS;
   const base = { fill: c.fill, stroke: c.stroke, strokeWidth: c.strokeWidth, strokeDasharray: c.dash };
@@ -126,7 +219,7 @@ export function NodeShape({
     return (
       <>
         {card}
-        <path d={sheet} style={{ fill: `color-mix(in oklab, ${KIND_TO_STYLE[kind].accent} var(--diagram-tint-strong), var(--diagram-node-bg))`, stroke: 'none' }} />
+        <path d={sheet} style={{ fill: `color-mix(in oklab, ${ROLE_STYLE[kind].accent} var(--diagram-tint-strong), var(--diagram-node-bg))`, stroke: 'none' }} />
         <path d={edge} style={{ fill: 'none', stroke: c.stroke, strokeWidth: 1, strokeLinejoin: 'round' }} />
         {c.rail && <path d={railPath(x, y, height)} style={{ fill: c.rail }} />}
       </>
@@ -144,28 +237,8 @@ export function NodeShape({
 // ---------------------------------------------------------------------------
 // Edges
 
-export type EdgeStyle = EdgeVariant | 'live';
-
-export interface EdgePaint {
-  stroke: string;
-  width: number;
-  dash?: string;
-  cap: 'round' | 'butt';
-}
-
 export function edgePaint(style: EdgeStyle): EdgePaint {
-  switch (style) {
-    case 'live':
-      return { stroke: 'var(--diagram-accent-blue)', width: 2, cap: 'round' };
-    case 'block':
-      return { stroke: 'var(--diagram-outcome-block)', width: 2, cap: 'round' };
-    case 'dashed':
-      return { stroke: 'var(--diagram-edge)', width: 1.5, dash: '5 4', cap: 'butt' };
-    case 'dotted':
-      return { stroke: 'var(--diagram-edge)', width: 1.6, dash: '0.1 4', cap: 'round' };
-    default:
-      return { stroke: 'var(--diagram-edge)', width: 1.5, cap: 'round' };
-  }
+  return EDGE_STYLE[style] ?? EDGE_STYLE.solid;
 }
 
 const ARROW_LEN = 7;
@@ -178,11 +251,7 @@ function unit(a: Point, b: Point): Point {
 }
 
 function arrowHead(tip: Point, dir: Point): string {
-  const base = { x: tip.x - dir.x * ARROW_LEN, y: tip.y - dir.y * ARROW_LEN };
-  const perp = { x: -dir.y, y: dir.x };
-  const a = { x: base.x + perp.x * ARROW_HALF, y: base.y + perp.y * ARROW_HALF };
-  const b = { x: base.x - perp.x * ARROW_HALF, y: base.y - perp.y * ARROW_HALF };
-  return `M ${tip.x} ${tip.y} L ${a.x} ${a.y} L ${b.x} ${b.y} Z`;
+  return arrowHeadPath(tip, dir, ARROW_LEN, ARROW_HALF);
 }
 
 function octagon(c: Point, r: number): string {
@@ -226,6 +295,9 @@ export interface EdgeLineProps {
   className?: string;
   animationDelay?: string;
   radius?: number;
+  // Extra attributes on the edge group, e.g. the data-edge / data-from /
+  // data-to contract the d3 enhancer reads.
+  attrs?: Record<string, string | number | undefined>;
 }
 
 export function EdgeLine({
@@ -238,6 +310,7 @@ export function EdgeLine({
   className = 'fd-flow-edge',
   animationDelay,
   radius,
+  attrs,
 }: EdgeLineProps) {
   if (points.length < 2) return null;
   const paint = edgePaint(style);
@@ -251,10 +324,10 @@ export function EdgeLine({
   let drawn = route;
   if (arrowEnd) drawn = trimEnd(drawn, isBlock ? STOP_R * 2 - 1 : ARROW_LEN - 1.5);
   if (arrowStart) drawn = trimStart(drawn, ARROW_LEN - 1.5);
-  const d = smoothPath(drawn, radius);
+  const d = edgePath(drawn, radius);
   const stopCenter = { x: tip.x - endDir.x * STOP_R, y: tip.y - endDir.y * STOP_R };
   return (
-    <g className={className} data-edge-style={style} style={animationDelay ? { animationDelay } : undefined}>
+    <g className={className} data-edge-style={style} {...attrs} style={animationDelay ? { animationDelay } : undefined}>
       <path
         d={d}
         style={{

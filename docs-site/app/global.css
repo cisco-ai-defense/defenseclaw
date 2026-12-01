@@ -584,14 +584,6 @@
   stroke-width: 2;
 }
 
-@keyframes bp-run {
-  0%   { stroke-dashoffset: 1.02; opacity: 0; }
-  2%   { opacity: 1; }
-  88%  { stroke-dashoffset: 0.02; opacity: 1; }
-  95%  { opacity: 0; }
-  100% { stroke-dashoffset: 0.02; opacity: 0; }
-}
-
 @keyframes bp-pulse {
   0%   { opacity: 0; }
   3%   { opacity: 0.95; }
@@ -600,12 +592,6 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  [data-motion='on'][data-inview='true'] .bp-packet {
-    animation-name: bp-run;
-    animation-timing-function: linear;
-    animation-iteration-count: infinite;
-  }
-
   [data-motion='on'][data-inview='true'] .bp-pulse {
     animation-name: bp-pulse;
     animation-duration: var(--bp-loop, 8s);
@@ -626,6 +612,155 @@
   display: block;
   width: 100%;
   height: auto;
+}
+
+/* Shared visual primitives: interaction states set by the d3 enhancer
+ * (components/visual/interactions.ts) on any [data-viz-graph] drawing.
+ * Hover or focus a node: its paths stay, the rest dims. */
+[data-viz-graph] [data-node-id],
+[data-viz-graph] [data-edge],
+[data-viz-graph] [data-edge-label],
+[data-viz-graph] [data-lifeline] {
+  transition: opacity var(--motion-base, 200ms) cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+[data-viz-graph] .is-dim {
+  opacity: 0.26;
+}
+
+[data-viz-graph][data-enhanced] [data-node-id] {
+  cursor: pointer;
+  outline: none;
+}
+
+.diagram-canvas svg[data-enhanced] {
+  cursor: zoom-in;
+}
+
+[data-viz-graph] [data-node-id]:focus-visible .fd-node-box {
+  stroke: var(--brand-cisco) !important;
+  stroke-width: 2.5px !important;
+  stroke-dasharray: none !important;
+}
+
+[data-viz-graph] [data-edge].is-hot > path:first-child {
+  stroke-width: 2.25px;
+}
+
+/* The one tooltip (design system 6): raised surface, hairline, pop
+ * shadow; the same content shows on keyboard focus. */
+.viz-tooltip {
+  position: absolute;
+  z-index: 30;
+  margin: 0;
+  padding: 0.6rem 0.75rem 0.65rem;
+  border: 1px solid var(--diagram-border);
+  background: var(--surface-raised, var(--diagram-canvas));
+  box-shadow: var(--shadow-pop, 0 12px 32px -16px rgb(10 13 16 / 0.28));
+  color: var(--diagram-text);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  pointer-events: none;
+}
+
+.viz-tooltip-kicker {
+  margin: 0;
+  color: var(--diagram-muted);
+  font-size: 0.68rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.viz-tooltip-title {
+  margin: 0.15rem 0 0;
+  font-weight: 650;
+}
+
+.viz-tooltip-detail {
+  margin: 0.2rem 0 0;
+  color: var(--diagram-muted);
+}
+
+.viz-tooltip-note {
+  margin: 0.35rem 0 0;
+}
+
+.viz-tooltip-links {
+  margin: 0.45rem 0 0;
+  padding: 0.4rem 0 0;
+  border-top: 1px solid var(--diagram-row-rule);
+  list-style: none;
+}
+
+.viz-tooltip-links > li {
+  margin: 0.1rem 0 0;
+}
+
+.viz-tooltip-verb {
+  color: var(--diagram-muted);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .viz-tooltip {
+    animation: flow-fade-in var(--motion-base, 200ms) ease-out both;
+  }
+}
+
+/* Expanded view: the drawing fills the panel and pans and zooms (d3-zoom). */
+.diagram-modal-surface > svg {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  cursor: grab;
+  touch-action: none;
+}
+
+.diagram-modal-surface > svg:active {
+  cursor: grabbing;
+}
+
+.diagram-zoom-btn {
+  min-width: 2rem;
+  height: 1.75rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--color-fd-border);
+  background: var(--color-fd-card);
+  color: var(--color-fd-muted-foreground);
+  font-size: 0.8rem;
+  font-weight: 650;
+  line-height: 1;
+}
+
+.diagram-zoom-btn:hover,
+.diagram-zoom-btn:focus-visible {
+  border-color: var(--brand-cisco);
+  color: var(--color-fd-foreground);
+}
+
+.diagram-zoom-hint {
+  position: absolute;
+  left: 1rem;
+  bottom: 0.6rem;
+  margin: 0;
+  color: var(--diagram-muted);
+  font-size: 0.72rem;
+  pointer-events: none;
+}
+
+.diagram-text-zone {
+  margin: 0.6rem 0 0;
+  color: var(--diagram-text);
+  font-weight: 650;
+}
+
+.diagram-text-role {
+  color: var(--diagram-muted);
+}
+
+.diagram-text-group + .diagram-text-group {
+  margin-top: 0.25rem;
 }
 
 .diagram-timeline {

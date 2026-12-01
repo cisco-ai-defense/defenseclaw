@@ -1,5 +1,5 @@
-import { Glyph, KIND_TO_STYLE, OUTCOME_STYLE, type DiagramKind, type GlyphName, type OutcomeTone } from './shared';
-import { edgePaint, type EdgeStyle } from './shapes';
+import { Glyph, edgePaint } from './primitives';
+import { ROLE_STYLE as KIND_TO_STYLE, OUTCOME_STYLE, type VisualRole as DiagramKind, type GlyphName, type OutcomeTone, type EdgeStyle } from './tokens';
 
 // The key under a diagram: the roles it draws (glyph in the role color and
 // the role's name) and the edge styles whose meaning is fixed site-wide.
@@ -105,4 +105,3 @@ export function autoLegend(kinds: DiagramKind[], edgeStyles: EdgeStyle[]): Legen
   return items;
 }
 
-export type { EdgeStyle };
