@@ -35,7 +35,10 @@ func TestGAP1183ChartReadmeBundleSigns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("chart README not found (moved? update this test): %v", err)
 	}
-	section := string(raw)
+	// A Windows checkout (core.autocrlf=true, as on Windows Native CI and
+	// the native test boxes) gives this README CRLF line ends: parse it
+	// as text, not as LF bytes.
+	section := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	if i := strings.Index(section, "## Signed policy bundles"); i >= 0 {
 		section = section[i:]
 	} else {

@@ -177,7 +177,10 @@ func TestGAP1187SourceRefusesNonHeaderValues(t *testing.T) {
 		"CRLF inside": "bogus-line1\r\nX-Injected: yes\r\nbogus-line2",
 		"NUL":         "a\x00b",
 	} {
-		p := filepath.Join(dir, strings.ReplaceAll(name, " ", "-"))
+		// The "value-" prefix keeps the file name off the DOS device
+		// names (NUL, CON, ...): on Windows a file called NUL is the null
+		// device, which --from-file refuses as not a regular file.
+		p := filepath.Join(dir, "value-"+strings.ReplaceAll(name, " ", "-"))
 		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
