@@ -1158,6 +1158,7 @@ macos-app-test-scripts:
 	macos/DefenseClawMac/script/test_policy_models.sh
 	macos/DefenseClawMac/script/test_redaction_commands.sh
 	macos/DefenseClawMac/script/test_resource_boundaries.sh
+	macos/DefenseClawMac/script/test_runtime_1010_features.sh
 	macos/DefenseClawMac/script/test_runtime_contract_surfaces.sh
 	macos/DefenseClawMac/script/test_sandbox_inspection.sh
 	macos/DefenseClawMac/script/test_sandbox_models.sh

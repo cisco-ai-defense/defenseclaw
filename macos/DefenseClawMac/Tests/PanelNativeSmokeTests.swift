@@ -67,6 +67,18 @@ struct PanelNativeSmokeTests {
             window.title = "Parity fixture: " + name
             window.makeKeyAndOrderFront(nil)
             try? await Task.sleep(for: .seconds(2))
+            if name.hasPrefix("opencode-") {
+                func scrollViews(_ view: NSView) -> [NSScrollView] {
+                    (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews)
+                }
+                for scroll in scrollViews(host) {
+                    if let document = scroll.documentView {
+                        document.scroll(NSPoint(x: 0, y: max(0, document.bounds.height - scroll.contentView.bounds.height)))
+                        scroll.reflectScrolledClipView(scroll.contentView)
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(400))
+            }
             capture(name, host)
             let nativeTables = tables(host)
             if name == "palette" {
