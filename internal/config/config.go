@@ -42,6 +42,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/envvars"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/netguard"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 	"github.com/defenseclaw/defenseclaw/internal/version"
 )
@@ -4248,6 +4249,7 @@ func setDefaultsForPlatform(dataDir, goos string, deterministic bool) {
 	viper.SetDefault(SandboxKey+".approvals.debounce_ms", DefaultOpenShellApprovalDebounceMs)
 	viper.SetDefault(SandboxOpenShellKey+".token_delivery", DefaultOpenShellTokenDelivery)
 	viper.SetDefault(SandboxKey+".llm", DefaultOpenShellLLM)
+	viper.SetDefault(SandboxKey+".backend", sandboxbackend.Default)
 
 	viper.SetDefault("watch.debounce_ms", 500)
 	viper.SetDefault("watch.auto_block", true)

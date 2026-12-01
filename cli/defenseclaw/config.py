@@ -2407,6 +2407,9 @@ class SandboxConfig:
     """
 
     enabled: bool = False
+    # The backend new sandboxes use (sandbox_backends; --backend overrides
+    # it). A config_version 9 file has none: it is OpenShell.
+    backend: str = "openshell"
     ingress_port: int = 0
     pack: str = ""
     pack_dir: str = ""
@@ -9121,6 +9124,7 @@ def _merge_sandbox(raw: dict[str, Any] | None, data_dir: str = "") -> SandboxCon
     harness_versions = _openshell_mapping(image.get("harness_versions"))
     return SandboxConfig(
         enabled=_coerce_bool(raw.get("enabled", False)),
+        backend=_openshell_str(raw.get("backend")) or "openshell",
         ingress_port=_openshell_int(raw.get("ingress_port")),
         pack=_openshell_str(raw.get("pack")),
         # Only an absent key takes the default: an explicit empty pack_dir

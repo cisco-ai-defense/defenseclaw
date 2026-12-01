@@ -213,6 +213,7 @@ openshell:
 	tr := true
 	want := SandboxConfig{
 		Enabled: true,
+		Backend: "openshell",
 		Pack:    "balanced",
 		PackDir: packDir,
 		Profile: "strict",

@@ -32,6 +32,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
 // OpenShell sandbox profiles, from loosest to strictest. They name the
@@ -148,6 +149,10 @@ type SandboxConfig struct {
 	// Enabled turns on the sandbox ingress and egress listeners and the
 	// sandbox API. Off by default.
 	Enabled bool `mapstructure:"enabled" yaml:"enabled,omitempty"`
+	// Backend is the sandbox backend new sandboxes use (a name of
+	// sandboxbackend; `--backend` overrides it per command). A
+	// config_version 9 file has none: it is OpenShell.
+	Backend string `mapstructure:"backend" yaml:"backend,omitempty"`
 	// IngressPort is the sandbox hook ingress listener; 0 means api_port+1.
 	// Every backend's hooks post to it.
 	IngressPort int `mapstructure:"ingress_port" yaml:"ingress_port,omitempty"`
@@ -1151,6 +1156,7 @@ func (o *SandboxConfig) Validate() error {
 	check(validateOpenShellEnum("token_delivery", o.OpenShell.TokenDelivery, true,
 		OpenShellTokenDeliveryProvider, OpenShellTokenDeliveryEnv))
 	check(validateOpenShellEnum("llm", o.LLM, true, OpenShellLLMChoices...))
+	check(validateOpenShellEnum("backend", o.Backend, true, sandboxbackend.Names()...))
 	check(validateOpenShellNonNegative("workdir.max_upload_mb", o.Workdir.MaxUploadMB))
 	check(validateOpenShellNonNegative("workdir.git_depth", o.Workdir.GitDepth))
 	check(validateOpenShellUndoIgnored(o.Workdir.UndoIgnored))

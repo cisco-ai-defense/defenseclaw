@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
 type Environment string
@@ -160,6 +161,7 @@ func DefaultConfig() *Config {
 			},
 			Approvals: SandboxApprovalsConfig{DebounceMs: DefaultOpenShellApprovalDebounceMs},
 			LLM:       DefaultOpenShellLLM,
+			Backend:   sandboxbackend.Default,
 			OpenShell: SandboxOpenShellConfig{Binary: DefaultOpenShellBinary, TokenDelivery: DefaultOpenShellTokenDelivery},
 		},
 		Watch: WatchConfig{
