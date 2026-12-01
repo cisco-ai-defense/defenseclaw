@@ -114,12 +114,32 @@ func simpleClearArray(vars map[string]string, name string) {
 
 // simpleSetArray gives the array name the elements from origin on. With
 // keep the elements the array has before origin and after the new ones stay
-// (mapfile -O); else the array holds only the new ones. An element with a
-// glob character is unknown: an unquoted use of it globs.
+// (mapfile -O); else the array holds only the new ones. Under keep a plain
+// NAME is element 0 of the array (bash keeps it under -O 1), and an array
+// the walk no longer holds (NAME changed after it was set) is forgotten,
+// NAME read as element 0 as it is. An element with a glob character is
+// unknown: an unquoted use of it globs.
 func simpleSetArray(vars map[string]string, name string, elements []string, origin int, keep bool) {
 	var before []string
 	if keep {
-		before, _ = simpleArrayOf(vars, name)
+		var held bool
+		before, held = simpleArrayOf(vars, name)
+		if !held {
+			if _, stale := vars[name+simpleArrayLength]; stale {
+				simpleForgetArray(vars, name)
+				if origin == 0 && len(elements) != 0 {
+					if value := elements[0]; strings.ContainsAny(value, " \t\n*?[") {
+						delete(vars, name)
+					} else {
+						vars[name] = value
+					}
+				}
+				return
+			}
+			if scalar, has := vars[name]; has {
+				before = []string{scalar}
+			}
+		}
 	}
 	simpleClearArray(vars, name)
 	length := max(origin+len(elements), len(before))

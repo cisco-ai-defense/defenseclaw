@@ -409,8 +409,8 @@ func (read *simpleReadWord) values(vars map[string]string, flavor ShellFlavors, 
 // apply returns the states after the statement in the shell flavors, the
 // first the bash one: one per distinct set of values the flavors read, and
 // state as it was when the call may set nothing (a read that is not
-// certain, a flavor the model cannot read, zsh for mapfile and read -a,
-// which it does not have). A value the walk cannot use as a word (IFS
+// certain, a flavor the model cannot read, zsh for read -a, mapfile in
+// every flavor: a shell without the builtin). A value the walk cannot use as a word (IFS
 // whitespace or a glob character) leaves its name without a value. An
 // input the walk cannot expand in any flavor leaves the names as they were,
 // the uncertain-operand limit (rel-1-0-10:GAP-0350).
@@ -454,10 +454,14 @@ func (read *simpleReadWord) apply(state simpleShellState, flavors ShellFlavors) 
 	if len(out) == 0 {
 		return []simpleShellState{state}
 	}
-	if keep || read.ifs != nil || read.mapfile == nil && !read.call.Certain {
+	if keep || read.ifs != nil || read.mapfile != nil || !read.call.Certain {
 		// The call may end before it sets its names (a prompt, a timeout, a
 		// count, a zsh meaning, a builtin zsh does not have), or a shell IFS
-		// reaches it: the state without them stays a reading too.
+		// reaches it: the state without them stays a reading too. mapfile and
+		// readarray are bash 4 builtins: sh, dash, ksh and bash 3.2 (macOS
+		// /bin/sh and /bin/bash) have none, and the hook cannot know the
+		// version a body runs, so the state before the call stays a reading
+		// in every flavor.
 		out = append(out, state)
 	}
 	return out

@@ -187,6 +187,16 @@ func TestSimpleCommandsShellTailBindings(t *testing.T) {
 		{"zsh unsplit argument", `X="x $USER"; printf '%s\n' $X | { read a u; ` + write(`$u`) + `; }`, true},
 		{"zsh unsplit argument in zsh", `zsh -c 'X="x $USER"; printf "%s\n" $X | { read a u; ` + write(`$u`) + `; }'`, true},
 		{"bash split argument", `X="x $USER"; printf '%s\n' $X | while read u; do ` + write(`$u`) + `; done`, true},
+		// mapfile is a bash 4 builtin: sh, dash, ksh and bash 3.2 have none,
+		// so the binding before it stays a reading; -O 1 keeps element 0.
+		{"mapfile rebinding in sh", `sh -c 'u=$USER; mapfile -t u <<< ordinary; ` + write(`$u`) + `'`, true},
+		{"mapfile rebinding in dash", `dash -c 'u=$USER; mapfile -t u <<< ordinary; ` + write(`$u`) + `'`, true},
+		{"mapfile rebinding in ksh", `ksh -c 'u=$USER; mapfile -t u <<< ordinary; ` + write(`$u`) + `'`, true},
+		{"readarray rebinding in sh", `sh -c 'u=$USER; readarray -t u <<< ordinary; ` + write(`$u`) + `'`, true},
+		{"mapfile rebinding in bash", `bash -c 'u=$USER; mapfile -t u <<< ordinary; ` + write(`$u`) + `'`, true},
+		{"mapfile origin keeps the scalar", `bash -c 'u=$USER; mapfile -t -O 1 u <<< ordinary; ` + write(`$u`) + `'`, true},
+		{"mapfile origin keeps element 0", `bash -c 'u=$USER; mapfile -t -O 1 u <<< ordinary; ` + write(`${u[0]}`) + `'`, true},
+		{"mapfile rebinding at the top level", `u=$USER; mapfile -t u <<< ordinary; ` + write(`$u`), true},
 		// Benign twins.
 		{"mapfile keeps the newline", `mapfile a <<< "$USER"; ` + write(`"${a[0]}"`), false},
 		{"mapfile of another word", `mapfile -t a <<< "ordinary"; ` + write(`${a[0]}`), false},
@@ -198,6 +208,8 @@ func TestSimpleCommandsShellTailBindings(t *testing.T) {
 		{"array element after another element write", `printf '%s\n' x $USER | { mapfile -t a; a[0]=y; ` + write(`${a[1]}`) + `; }`, true},
 		{"array element after an array append", `printf '%s\n' x $USER | { mapfile -t a; a+=(y); ` + write(`${a[1]}`) + `; }`, true},
 		{"appended element", `mapfile -t a <<< "x"; a+=($USER); ` + write(`${a[1]}`), true},
+		{"mapfile rebinding of another word", `sh -c 'u=other; mapfile -t u <<< ordinary; ` + write(`$u`) + `'`, false},
+		{"mapfile origin keeps another word", `bash -c 'u=other; mapfile -t -O 1 u <<< "$USER"; ` + write(`$u`) + `'`, false},
 		{"pipe read in bash", `bash -c 'echo $USER | read u; ` + write(`$u`) + `'`, false},
 		{"zsh unsplit in bash", `bash -c 'X="x $USER"; printf "%s\n" $X | { read a u; ` + write(`$u`) + `; }'`, false},
 	} {

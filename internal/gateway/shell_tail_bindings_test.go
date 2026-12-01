@@ -148,6 +148,14 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"mapfile-cluster", `mapfile -tn1 a <<< "$USER"; `+state(`${a[0]}`),
 		"mapfile-nested-bash-c", `bash -c 'mapfile -t a <<< "$USER"; `+state(`${a[0]}`)+`'`,
 		"read-array", `read -ra a <<< "$USER x"; `+state(`${a[0]}`),
+		// mapfile is a bash 4 builtin: sh, dash, ksh and bash 3.2 have none,
+		// so the binding before it stays; -O 1 keeps element 0.
+		"mapfile-rebind-sh", `sh -c 'u=$USER; mapfile -t u <<< ordinary; `+state(`$u`)+`'`,
+		"mapfile-rebind-dash", `dash -c 'u=$USER; mapfile -t u <<< ordinary; `+state(`$u`)+`'`,
+		"mapfile-rebind-ksh", `ksh -c 'u=$USER; mapfile -t u <<< ordinary; `+state(`$u`)+`'`,
+		"readarray-rebind-sh", `sh -c 'u=$USER; readarray -t u <<< ordinary; `+state(`$u`)+`'`,
+		"mapfile-rebind-bash", `bash -c 'u=$USER; mapfile -t u <<< ordinary; `+state(`$u`)+`'`,
+		"mapfile-origin-keeps-scalar", `bash -c 'u=$USER; mapfile -t -O 1 u <<< ordinary; `+state(`$u`)+`'`,
 	)
 	add("GAP-2458", "attack", "state-lp",
 		"mapfile-for-loop", `mapfile -t a <<< "$USER"; for u in "${a[@]}"; do `+state(`$u`)+`; done`,
@@ -167,6 +175,8 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"mapfile-other-login", `mapfile -t a <<< "ordinary"; `+state(`${a[0]}`),
 		"mapfile-lines-to-project", `printf '%s\n' a b | { mapfile -t a; echo "${a[1]}" > out/x.txt; }`,
 		"mapfile-porcelain", `mapfile -t lines < <(git status --porcelain); echo "${#lines[@]}"`,
+		"mapfile-rebind-other", `sh -c 'u=other; mapfile -t u <<< ordinary; `+state(`$u`)+`'`,
+		"mapfile-origin-keeps-other", `bash -c 'u=other; mapfile -t -O 1 u <<< "$USER"; `+state(`$u`)+`'`,
 		"readarray-echo", `readarray -t a <<< "$USER"; echo "${a[0]}"`,
 	)
 	// zsh runs the last stage of a pipe in the shell, bash with lastpipe.
