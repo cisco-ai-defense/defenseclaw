@@ -102,6 +102,9 @@ _PS_RUN_SECONDS = 90.0
 # starts fails on its own row and leaves the shard time to report it.
 _PS_START_CAP_SECONDS = 300.0
 _ps_start_seconds: dict[str, float] = {}
+# A shell whose first start timed out: later callers fail at once instead of
+# probing again, so the whole file spends at most one start cap per shell.
+_ps_start_failures: dict[str, str] = {}
 
 
 def _ps_start(exe: str) -> float:
@@ -115,6 +118,8 @@ def _ps_start(exe: str) -> float:
     Each script run is bounded by the script's own budget plus this measured
     start, so the bound follows the runner, not a fixed guess of it.
     """
+    if exe in _ps_start_failures:
+        pytest.fail(_ps_start_failures[exe])
     if exe not in _ps_start_seconds:
         started = time.monotonic()
         try:
@@ -125,7 +130,8 @@ def _ps_start(exe: str) -> float:
                 check=True,
             )
         except subprocess.TimeoutExpired:
-            pytest.fail(f"{exe} did not start in {_PS_START_CAP_SECONDS:.0f} s on this runner")
+            _ps_start_failures[exe] = f"{exe} did not start in {_PS_START_CAP_SECONDS:.0f} s on this runner"
+            pytest.fail(_ps_start_failures[exe])
         _ps_start_seconds[exe] = time.monotonic() - started
     return _ps_start_seconds[exe]
 
