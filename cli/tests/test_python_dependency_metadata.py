@@ -117,6 +117,14 @@ def test_other_unmet_requirements_fail(monkeypatch: pytest.MonkeyPatch) -> None:
     ]
 
 
+
+def test_a_distribution_seen_twice_is_checked_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A RHEL venv lists every distribution under lib64 and lib.
+    module = _checker()
+    scanner = _Dist("cisco-ai-mcp-scanner", "4.8.8", ["puremagic>=1.28"])
+    monkeypatch.setattr(module.metadata, "distributions", lambda path=None: [scanner, scanner])
+    assert module.problems() == ["cisco-ai-mcp-scanner 4.8.8: missing puremagic"]
+
 @pytest.mark.skipif(shutil.which("uv") is None, reason="uv exports the release requirements")
 def test_release_requirements_pin_the_secure_litellm_and_the_attested_scanner() -> None:
     # The same export `make dist-requirements` ships next to the wheel.

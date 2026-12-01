@@ -43,10 +43,14 @@ def problems(paths: list[str] | None = None) -> list[str]:
             installed.setdefault(canonicalize_name(name), dist.version)
     found: list[str] = []
     python_version = platform.python_version()
+    checked: set[str] = set()
     for dist in dists:
         name = dist.metadata.get("Name")
-        if not name:
+        # A venv whose lib64 links to lib (RHEL) lists every distribution
+        # twice; check the one that imports, once.
+        if not name or canonicalize_name(name) in checked:
             continue
+        checked.add(canonicalize_name(name))
         requires_python = dist.metadata.get("Requires-Python")
         if requires_python and not SpecifierSet(requires_python).contains(python_version, prereleases=True):
             found.append(f"{name} {dist.version}: Python {python_version} violates Requires-Python {requires_python}")
