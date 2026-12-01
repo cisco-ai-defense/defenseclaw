@@ -1351,7 +1351,7 @@ def _run_first_run_locked(options: FirstRunOptions, locks: InitLocks) -> FirstRu
         app.logger = logger
 
         if connector == "none":
-            setup.append(StepResult("Guardrail", "skip", "no connector requested"))
+            setup.append(StepResult("Guardrail", "skip", "no connector requested" + _kept_connectors_note(cfg)))
         else:
             setup.append(_quiet_guardrail_setup(app, connector, verbose=options.verbose))
         rollback_first_run_transaction = any(step.status == "fail" for step in setup)
@@ -1872,6 +1872,16 @@ def _action_downgrade_record(connector: str, discovery=None) -> dict:
         # alone cannot fix that, so name the install first (GAP-2383).
         record["reason"] = "Hermes is not installed, so its version cannot be checked yet"
         record["next_command"] = f"{HERMES_INSTALL_HINT}, then run: defenseclaw setup hermes --mode action"
+        return record
+    if signal is not None and not getattr(signal, "installed", True) and not getattr(signal, "binary_path", ""):
+        # The agent is absent, not its contract unknown (GAP-2339): say so, and
+        # put the install ahead of the setup rerun.
+        from defenseclaw.commands.cmd_setup import _CONNECTOR_META
+
+        label = _CONNECTOR_META.get(key, {}).get("label", key)
+        record["reason"] = f"{label} is not installed, so its version cannot be checked yet"
+        record["not_installed"] = True
+        record["next_command"] = f"install {label}, then run: defenseclaw setup {key} --mode action"
         return record
     if (
         signal is not None
@@ -2642,9 +2652,23 @@ def _agent_installation_readiness(cfg: Config, connector: str) -> StepResult:
     )
 
 
+def _kept_connectors_note(cfg: Config) -> str:
+    """What a run that names no connector says about the ones already set up.
+
+    A rerun of init to check health left the connector alone but printed that
+    none was requested, as if none protected the agent (GAP-2357)."""
+    try:
+        active = [name for name in cfg.active_connectors() if name and name != "none"]
+    except Exception:  # noqa: BLE001 - the note is optional
+        return ""
+    if not active:
+        return ""
+    return f"; the configured connector {', '.join(active)} is left as it is"
+
+
 def _connector_readiness(cfg: Config, connector: str) -> StepResult:
     if connector == "none":
-        return StepResult("Connector", "skip", "no connector requested")
+        return StepResult("Connector", "skip", "no connector requested" + _kept_connectors_note(cfg))
     if connector == "openclaw":
         if not shutil.which("openclaw"):
             # The gateway writes openclaw.json even without OpenClaw (GAP-1523).

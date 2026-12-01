@@ -99,7 +99,7 @@ explains other accounts.`,
 	}
 	explain.Flags().StringVar(&user, "user", "", "your account name or uid (the default); other accounts are for administrators")
 	explain.Flags().StringVar(&connectorName, "connector", "", "connector name, for example codex")
-	explain.Flags().StringVar(&agent, "agent", "", "agent identity (agt- and 16 hex digits)")
+	explain.Flags().StringVar(&agent, "agent", "", "narrow the explanation to one agent identity (agt- and 16 hex digits)")
 	explain.Flags().BoolVar(&asJSON, "json", false, "print JSON (the default); a refusal is printed as JSON too")
 	profile := &cobra.Command{Use: "profile", Short: "Your guardrail profile", Args: cobra.NoArgs}
 	profile.AddCommand(explain)

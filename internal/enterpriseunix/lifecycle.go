@@ -560,6 +560,14 @@ func (l *lifecycle) run(ctx context.Context) (failure int) {
 	// otherwise take it later and remove or change the deployment after
 	// the command was told to stop.
 	var lock *lifecycleLock
+	if l.opts.Action == ActionUninstall {
+		// The apply trigger an ensure just started holds the lock for 20 to
+		// 30 s; an uninstall then exited lifecycle_busy after its 5 s lock
+		// wait (GAP-2413). It waits for that run first, then for the lock.
+		waitCtx, stopWait := l.untilInterrupted(ctx)
+		env.waitForApplyTriggerFor(waitCtx, max(env.LockTimeout, env.ApplyTriggerSettle))
+		stopWait()
+	}
 	for {
 		lockCtx, stopLockWait := l.untilInterrupted(ctx)
 		var err error
@@ -1869,7 +1877,9 @@ func recordBinaries(env *Env, record *Deployment) map[string]string {
 }
 
 // configBytes picks the config to install: --config, else the installed
-// file, else the default. fromInstalled reports the installed file.
+// file, else the last applied config of an installed deployment
+// (lastAppliedConfig), else the default. fromInstalled reports the
+// installed file.
 func (l *lifecycle) configBytes() (data []byte, fromInstalled bool, err error) {
 	env := l.env
 	if l.opts.ConfigFile != "" {
@@ -1884,9 +1894,37 @@ func (l *lifecycle) configBytes() (data []byte, fromInstalled bool, err error) {
 		return data, true, nil
 	}
 	if errors.Is(err, os.ErrNotExist) {
+		if committed := l.lastAppliedConfig(); committed != nil {
+			// A deleted config.yaml of an installed deployment is put back
+			// from the last applied config. The default stub (no connectors)
+			// replaced it and became the committed config, so every user was
+			// denied "not enrolled" and nothing could revert it (GAP-2417).
+			if !hasMessageCode(l.result.Warnings, codeConfigReverted) {
+				l.result.AddWarning(codeConfigReverted, fmt.Sprintf(
+					"%s was missing; the last applied config is back in place (from %s)",
+					env.Layout.ConfigPath, filepath.Join(env.Layout.LifecycleDir, committedConfigName)))
+			}
+			return committed, false, nil
+		}
 		return DefaultConfig(env.Layout), false, nil
 	}
 	return nil, false, err
+}
+
+// lastAppliedConfig is the committed copy of the config the installed
+// deployment applied, when there is a deployment and the copy is that
+// config, else nil (a first install gets the default).
+func (l *lifecycle) lastAppliedConfig() []byte {
+	env := l.env
+	record, err := env.loadDeployment()
+	if err != nil || record == nil || record.ConfigSHA256 == "" {
+		return nil
+	}
+	committed, err := readBounded(env.committedConfigPath(), maxInputBytes)
+	if err != nil || sha256Bytes(committed) != record.ConfigSHA256 {
+		return nil
+	}
+	return committed
 }
 
 // installedConfigWritable says how an account other than root could write
