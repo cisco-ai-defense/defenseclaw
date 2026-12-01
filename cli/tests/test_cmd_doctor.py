@@ -60,8 +60,8 @@ from defenseclaw.config import (
     GatewayConfig,
     GuardrailConfig,
     LLMConfig,
-    OpenShellConfig,
     PerConnectorGuardrailConfig,
+    SandboxConfig,
 )
 
 
@@ -378,7 +378,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, model="", port=4000),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         result = _DoctorResult()
 
@@ -404,7 +404,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, model="", port=4000),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         result = _DoctorResult()
         with patch.object(
@@ -429,7 +429,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, model="openai/gpt-4", port=4000, connector="openclaw"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         result = _DoctorResult()
         _check_proxy_interception(cfg, result, live_health={"interception": {"verified": False}})
@@ -448,7 +448,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, model="openai/gpt-4", port=4000, connector="openclaw"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         result = _DoctorResult()
         with (
@@ -479,7 +479,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, model="openai/gpt-4", port=4000, connector="openclaw"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         result = _DoctorResult()
         with (
@@ -530,7 +530,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, model="openai/gpt-4", port=4000, connector="openclaw"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         result = _DoctorResult()
         _check_proxy_interception(cfg, result, live_health={"uptime_ms": 2000})
@@ -554,7 +554,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, model="openai/gpt-4", port=4000, connector="openclaw"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         result = _DoctorResult()
         result.record("fail", "OpenClaw gateway", "not reachable at 127.0.0.1:20497")
@@ -574,7 +574,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, model="openai/gpt-4", port=4000, connector="openclaw"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         result = _DoctorResult()
         _check_proxy_interception(
@@ -605,7 +605,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, model="openai/gpt-4", port=4000, connector="openclaw"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         now = datetime.now(timezone.utc)
 
@@ -637,7 +637,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, model="openai/gpt-4", port=4000, connector="openclaw"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         result = _DoctorResult()
         stale = (datetime.now(timezone.utc) - timedelta(minutes=4)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -658,7 +658,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, port=4000, connector="zeptoclaw"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         result = _DoctorResult()
         _check_proxy_interception(cfg, result, live_health={"interception": {"verified": False}})
@@ -673,7 +673,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, port=4000, connector="codex"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         result = _DoctorResult()
         _check_proxy_interception(cfg, result, live_health={"interception": {"verified": False}})
@@ -688,7 +688,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, model="openai/gpt-4", port=4000, connector="openclaw"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         result = _DoctorResult()
         _check_proxy_interception(cfg, result, live_health={"guardrail": {"state": "running"}})
@@ -712,7 +712,7 @@ class DoctorGuardrailTests(unittest.TestCase):
                 connectors={"openclaw": PerConnectorGuardrailConfig(enabled=False)},
             ),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         interception = _DoctorResult()
         _check_proxy_interception(
@@ -763,7 +763,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(connector="codex"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         cfg.claw.mode = "codex"
         result = _DoctorResult()
@@ -818,7 +818,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, connector="claudecode"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         cfg.claw.mode = "claudecode"
         result = _DoctorResult()
@@ -855,7 +855,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(connector="codex"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         cfg.claw.mode = "codex"
         result = _DoctorResult()
@@ -886,7 +886,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             plugin_dir="/tmp/defenseclaw/plugins",
             policy_dir="/tmp/defenseclaw/policies",
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         cfg._source_config_version = 8
         result = _DoctorResult()
@@ -917,7 +917,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=False, connector="codex"),
             gateway=gateway,
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         cfg.claw.mode = "codex"
         cfg._source_config_version = 8
@@ -1325,7 +1325,7 @@ class DoctorGuardrailTests(unittest.TestCase):
                 connector="codex",
             ),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         cfg.claw.mode = "codex"
         result = _DoctorResult()
@@ -1353,7 +1353,7 @@ class DoctorGuardrailTests(unittest.TestCase):
                 connector="cursor",
             ),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         cfg.claw.mode = "cursor"
         result = _DoctorResult()
@@ -1404,7 +1404,7 @@ class DoctorGuardrailTests(unittest.TestCase):
                 connector="codex",
             ),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         cfg.claw.mode = "codex"
         result = _DoctorResult()
@@ -1433,7 +1433,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, mode="action", connector="claudecode"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         cfg.guardrail.hilt.enabled = True
         cfg.guardrail.profiles = {"read_only": GuardrailProfile(mode="observe")}
@@ -1461,7 +1461,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, mode="action", connector="openclaw"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         result = _DoctorResult()
         _check_hilt_support(cfg, "openclaw", result)
@@ -1477,7 +1477,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, mode="action", connector="codex"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         cfg.guardrail.hilt.enabled = True
         result = _DoctorResult()
@@ -1495,7 +1495,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, mode="observe", connector="hermes"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         cfg.guardrail.hilt.enabled = True
 
@@ -1517,7 +1517,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, mode="observe", connector="codex"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         cfg.guardrail.hilt.enabled = True
         result = _DoctorResult()
@@ -1542,7 +1542,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, mode="action", connector="amp"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         cfg.claw.mode = "amp"
         cfg.llm.model = "ollama/qwen2.5:0.5b"
@@ -1562,7 +1562,7 @@ class DoctorGuardrailTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, mode="action", connector="copilot"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         cfg.guardrail.hilt.enabled = True
 
@@ -1617,7 +1617,7 @@ class DoctorHookReachabilityTests(unittest.TestCase):
             policy_dir=os.path.join(tmp, ".defenseclaw", "policies"),
             guardrail=GuardrailConfig(enabled=True, mode="action", connector=connector),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
 
 
@@ -1895,7 +1895,7 @@ class DoctorLLMKeyProviderRoutingTests(unittest.TestCase):
                 api_key_env=api_key_env,
             ),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
 
     @patch.dict(os.environ, {"BIFROST_API_KEY": "ABSKtest-not-an-anthropic-key"}, clear=False)
@@ -2081,7 +2081,7 @@ class DoctorCacheWriteTests(unittest.TestCase):
             policy_dir=os.path.join(tmpdir, "policies"),
             guardrail=GuardrailConfig(),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         _write_doctor_cache(cfg, result)
         return os.path.join(tmpdir, DOCTOR_CACHE_FILENAME)
@@ -2128,7 +2128,7 @@ class DoctorCacheWriteTests(unittest.TestCase):
             policy_dir="",
             guardrail=GuardrailConfig(),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         _write_doctor_cache(cfg, _DoctorResult())
 
@@ -2405,7 +2405,7 @@ class BedrockRoutingTests(unittest.TestCase):
                 api_key_env=api_key_env,
             ),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
 
     @patch.dict(os.environ, {"AWS_BEARER_TOKEN_BEDROCK": "ABSKtoken=="}, clear=False)
@@ -2467,7 +2467,7 @@ class CiscoAIDefenseProbeTests(unittest.TestCase):
             policy_dir="/tmp/defenseclaw/policies",
             guardrail=GuardrailConfig(enabled=True, scanner_mode="remote"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
             cisco_ai_defense=CiscoAIDefenseConfig(
                 endpoint=endpoint,
                 api_key_env="CISCO_AI_DEFENSE_API_KEY",
@@ -2608,7 +2608,7 @@ class DoctorGeneratedHookFreshnessTests(unittest.TestCase):
             llm=LLMConfig(),
             guardrail=GuardrailConfig(connector="codex"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
 
     def _write_hook(self, data_dir: str, filename: str, text: str) -> None:
@@ -2964,7 +2964,7 @@ class DoctorGatewayHomeMismatchTests(unittest.TestCase):
             llm=LLMConfig(),
             guardrail=GuardrailConfig(connector="codex"),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
 
     def test_warns_when_foreign_home_holds_the_port(self):
@@ -3401,7 +3401,7 @@ class DoctorFixDryRunTests(unittest.TestCase):
             llm=LLMConfig(),
             guardrail=GuardrailConfig(),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         cfg.acp = None  # no ACP binding, so the ACP guard repair stays a noop
         return cfg
@@ -3642,7 +3642,7 @@ class CustomProviderOverlayChecksTests(unittest.TestCase):
             policy_dir=os.path.join(data_dir, "policies"),
             guardrail=GuardrailConfig(),
             gateway=GatewayConfig(),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
 
     def _write_overlay(self, data_dir: str, body: str) -> None:
@@ -3942,7 +3942,7 @@ class DoctorHttpProbeRedirectTests(unittest.TestCase):
     def test_sidecar_health_parses_complete_large_multi_connector_document(self):
         self.assertGreater(len(self.health_body), 2_000)
         cfg = SimpleNamespace(
-            openshell=None,
+            sandbox=None,
             gateway=SimpleNamespace(api_port=self.port, fleet_mode="enabled"),
         )
         result = _DoctorResult()
@@ -3980,7 +3980,7 @@ class DoctorHttpProbeRedirectTests(unittest.TestCase):
     )
     def test_sidecar_health_surfaces_oversized_document_reason(self, _probe):
         cfg = SimpleNamespace(
-            openshell=None,
+            sandbox=None,
             gateway=SimpleNamespace(api_port=self.port),
         )
         result = _DoctorResult()
@@ -4188,7 +4188,7 @@ class TestSandboxSubsystemDoctor(unittest.TestCase):
             data_dir=data_dir,
             audit_db=os.path.join(data_dir, "audit.db"),
             gateway=GatewayConfig(host="127.0.0.1"),
-            openshell=OpenShellConfig(),
+            sandbox=SandboxConfig(),
         )
         cfg._source_config_version = 8
         return cfg
@@ -4264,7 +4264,7 @@ class TestSandboxSubsystemDoctor(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as data_dir:
             cfg = self._cfg(data_dir)
-            cfg.openshell.enabled = True
+            cfg.sandbox.enabled = True
             result = _DoctorResult()
             with (
                 patch("defenseclaw.commands.cmd_doctor.sys.platform", "linux"),
@@ -4285,7 +4285,7 @@ class TestSandboxSubsystemDoctor(unittest.TestCase):
         stale = dict(health, sandbox={"state": "disabled"})
         with tempfile.TemporaryDirectory() as data_dir:
             cfg = self._cfg(data_dir)
-            cfg.openshell.enabled = True
+            cfg.sandbox.enabled = True
             with patch("defenseclaw.commands.cmd_doctor.sys.platform", "linux"):
                 status, detail = _gateway_service_health_assessment(cfg, stale)
             self.assertEqual(status, "repairable", detail)
@@ -4445,7 +4445,7 @@ def _hilt_profile_cfg(profile):
         policy_dir="/tmp/defenseclaw/policies",
         guardrail=GuardrailConfig(enabled=True, mode="action", connector="codex"),
         gateway=GatewayConfig(),
-        openshell=OpenShellConfig(),
+        sandbox=SandboxConfig(),
     )
     cfg.guardrail.hilt.enabled = True
     cfg.guardrail.profiles = {"read_only": profile or GuardrailProfile()}

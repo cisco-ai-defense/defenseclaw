@@ -616,7 +616,7 @@ def validate_config_field(field: ConfigField) -> ValidationResult:
         problem = decision_model_url_error(value)
         if problem:
             return ValidationResult("error", problem)
-    if field.key.startswith("openshell."):
+    if field.key.startswith("sandbox."):
         openshell_result = _validate_openshell_field(field.key, value)
         if openshell_result is not None:
             return openshell_result
@@ -711,7 +711,7 @@ SPECIAL_WRITER_PREFIXES: tuple[str, ...] = (
     "asset_policy.connectors.",
     "guardrail.connectors.",
     "guardrail.judge.hook_connectors.",
-    "openshell.",
+    "sandbox.",
 )
 
 
@@ -921,7 +921,7 @@ def apply_config_field(cfg: object | dict[str, Any], key: str, value: str) -> No
     if key.startswith("guardrail.judge.hook_connectors."):
         _apply_judge_hook_connector_toggle(cfg, key, value)
         return
-    if key.startswith("openshell."):
+    if key.startswith("sandbox."):
         _apply_openshell_field(cfg, key, value)
         return
     _apply_typed_field(cfg, key, value)
@@ -1210,45 +1210,45 @@ def _is_secret_name(name: str) -> bool:
 
 OPENSHELL_INHERIT_CHOICE = "inherit"
 _OPENSHELL_TRISTATE_KEYS = frozenset(
-    {"openshell.yolo", "openshell.mcp.import", "openshell.approvals.agent_proposals"}
+    {"sandbox.yolo", "sandbox.mcp.import", "sandbox.approvals.agent_proposals"}
 )
 _OPENSHELL_INHERIT_STRING_KEYS = frozenset(
-    {"openshell.profile", "openshell.workdir.mode", "openshell.egress.feed"}
+    {"sandbox.profile", "sandbox.workdir.mode", "sandbox.egress.feed"}
 )
 _OPENSHELL_BOOL_KEYS = frozenset(
     {
-        "openshell.enabled",
-        "openshell.upstream_telemetry",
-        "openshell.keep_headless",
-        "openshell.workdir.undo_ignored.enabled",
-        "openshell.egress.block_large_uploads",
+        "sandbox.enabled",
+        "sandbox.openshell.upstream_telemetry",
+        "sandbox.openshell.keep_headless",
+        "sandbox.workdir.undo_ignored.enabled",
+        "sandbox.egress.block_large_uploads",
     }
 )
 _OPENSHELL_INT_KEYS = frozenset(
     {
-        "openshell.ingress_port",
-        "openshell.egress_port",
-        "openshell.workdir.max_upload_mb",
-        "openshell.workdir.git_depth",
-        "openshell.workdir.undo_ignored.max_mb",
-        "openshell.egress.large_upload_mb",
-        "openshell.approvals.debounce_ms",
+        "sandbox.ingress_port",
+        "sandbox.openshell.egress_port",
+        "sandbox.workdir.max_upload_mb",
+        "sandbox.workdir.git_depth",
+        "sandbox.workdir.undo_ignored.max_mb",
+        "sandbox.egress.large_upload_mb",
+        "sandbox.approvals.debounce_ms",
     }
 )
-_OPENSHELL_PORT_LIST_KEYS = frozenset({"openshell.egress.ports", "openshell.mcp.host_ports"})
+_OPENSHELL_PORT_LIST_KEYS = frozenset({"sandbox.egress.ports", "sandbox.mcp.host_ports"})
 _OPENSHELL_STRING_LIST_KEYS = frozenset(
     {
-        "openshell.workdir.masks",
-        "openshell.workdir.unmask",
-        "openshell.egress.block",
-        "openshell.egress.allow",
-        "openshell.egress.unblocked",
-        "openshell.harnesses",
-        "openshell.workdir.undo_ignored.dirs",
+        "sandbox.workdir.masks",
+        "sandbox.workdir.unmask",
+        "sandbox.egress.block",
+        "sandbox.egress.allow",
+        "sandbox.egress.unblocked",
+        "sandbox.harnesses",
+        "sandbox.workdir.undo_ignored.dirs",
     }
 )
 # Keys only the daemon and the sandbox commands write.
-_OPENSHELL_READ_ONLY_KEYS = frozenset({"openshell.wrappers", "openshell.admin"})
+_OPENSHELL_READ_ONLY_KEYS = frozenset({"sandbox.wrappers", "sandbox.admin"})
 _OPENSHELL_CPU = re.compile(r"^(\d+(\.\d+)?|\d+m)$")
 _OPENSHELL_MEMORY = re.compile(r"^\d+(\.\d+)?(Ki|Mi|Gi|Ti|K|M|G|T|k)?$")
 # config.openShellNamePattern.
@@ -1260,7 +1260,7 @@ _OPENSHELL_UNDO_IGNORED_DIR = re.compile(r"^\.?[A-Za-z0-9_-][A-Za-z0-9._-]{0,127
 def _validate_openshell_field(key: str, value: str) -> ValidationResult | None:
     """Validation for ``openshell.*`` keys, or None to fall through."""
 
-    if key in {"openshell.ingress_port", "openshell.egress_port"}:
+    if key in {"sandbox.ingress_port", "sandbox.openshell.egress_port"}:
         try:
             port = int(value or "0")
         except ValueError:
@@ -1275,7 +1275,7 @@ def _validate_openshell_field(key: str, value: str) -> ValidationResult | None:
             return ValidationResult("error", "expected an integer")
         if number < 0:
             return ValidationResult("error", "value must be zero or greater")
-        if key == "openshell.workdir.undo_ignored.max_mb" and number > 1 << 20:
+        if key == "sandbox.workdir.undo_ignored.max_mb" and number > 1 << 20:
             return ValidationResult("error", f"at most {1 << 20} MB")
         return ValidationResult()
     if key in _OPENSHELL_PORT_LIST_KEYS:
@@ -1283,13 +1283,13 @@ def _validate_openshell_field(key: str, value: str) -> ValidationResult | None:
             if not item.isdigit() or not 1 <= int(item) <= 65535:
                 return ValidationResult("error", f"{item!r} is not a port between 1 and 65535")
         return ValidationResult()
-    if key == "openshell.resources.cpu" and value and not _OPENSHELL_CPU.match(value):
+    if key == "sandbox.resources.cpu" and value and not _OPENSHELL_CPU.match(value):
         return ValidationResult("error", "CPU is cores or millicores, for example 2, 1.5 or 500m")
-    if key == "openshell.resources.memory" and value and not _OPENSHELL_MEMORY.match(value):
+    if key == "sandbox.resources.memory" and value and not _OPENSHELL_MEMORY.match(value):
         return ValidationResult("error", "memory is bytes with an optional suffix, for example 512Mi or 4Gi")
-    if key == "openshell.harnesses":
+    if key == "sandbox.harnesses":
         return _validate_openshell_harnesses(value)
-    if key == "openshell.workdir.undo_ignored.dirs":
+    if key == "sandbox.workdir.undo_ignored.dirs":
         for name in split_csv(value):
             if not _OPENSHELL_UNDO_IGNORED_DIR.match(name) or name == ".git":
                 return ValidationResult("error", f"{name!r} is not a directory name such as node_modules or .venv")
@@ -1342,9 +1342,9 @@ def _apply_openshell_field(cfg: object | dict[str, Any], key: str, value: str) -
         parsed = split_csv(text)
     else:
         parsed = text
-    if key == "openshell.mcp.import" and not isinstance(cfg, dict):
+    if key == "sandbox.mcp.import" and not isinstance(cfg, dict):
         # The dataclass spells the YAML key ``import`` as ``import_``.
-        key = "openshell.mcp.import_"
+        key = "sandbox.mcp.import_"
     set_config_value(cfg, key, parsed)
 
 

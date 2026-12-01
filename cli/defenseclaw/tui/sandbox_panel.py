@@ -414,7 +414,7 @@ class SandboxPanelMixin:
         self._stop_sandbox_stream()
 
     def _sandbox_config_enabled(self) -> bool:
-        openshell = getattr(getattr(self, "config", None), "openshell", None)
+        openshell = getattr(getattr(self, "config", None), "sandbox", None)
         return getattr(openshell, "enabled", False) is True
 
     def _sandbox_poll_tick(self) -> None:

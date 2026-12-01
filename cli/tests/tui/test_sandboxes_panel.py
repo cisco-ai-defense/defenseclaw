@@ -1212,7 +1212,7 @@ def test_review_and_undo_text() -> None:
 def test_admin_policy_from_config() -> None:
     cfg = SimpleNamespace(
         deployment_mode="managed_enterprise",
-        openshell=SimpleNamespace(admin=SimpleNamespace(allow_unblock=False, allowed_harnesses=["codex"])),
+        sandbox=SimpleNamespace(admin=SimpleNamespace(allow_unblock=False, allowed_harnesses=["codex"])),
     )
     # A managed computer's policy is the daemon's to give, not config.yaml's to read.
     assert admin_policy_from_config(cfg) == AdminPolicy()
@@ -1282,7 +1282,7 @@ def test_harness_choices_follow_config_and_organization() -> None:
 def _config() -> SimpleNamespace:
     return SimpleNamespace(
         gateway=SimpleNamespace(api_port=18970, host="127.0.0.1", token="token"),
-        openshell=SimpleNamespace(enabled=True, harnesses=["claudecode"], wrappers=[], admin=None),
+        sandbox=SimpleNamespace(enabled=True, harnesses=["claudecode"], wrappers=[], admin=None),
     )
 
 
@@ -2237,7 +2237,7 @@ def test_u_names_the_organization_policy_when_unblocking_is_refused() -> None:
 
 def test_a_saved_unblock_the_organization_turned_off_says_so() -> None:
     cfg = SimpleNamespace(
-        openshell=SimpleNamespace(
+        sandbox=SimpleNamespace(
             admin=SimpleNamespace(allow_unblock=False, allowed_harnesses=[]),
             egress=SimpleNamespace(unblocked=["*.webhook.site", "pastebin.com"]),
         )

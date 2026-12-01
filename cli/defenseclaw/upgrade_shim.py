@@ -169,6 +169,12 @@ NEWER_CONFIG_KEYS = (
     ("substrate.relay_tls", (1, 0, 11)),
     ("substrate.secret_templates", (1, 0, 11)),
     ("substrate.self_service_secrets", (1, 0, 11)),
+    # config_version 10 (1.0.12) holds the sandbox keys under sandbox: and
+    # enterprise.sandbox.openshell; config_version 9 under openshell: and
+    # enterprise.openshell. A downgrade maps a v10 file back before it sets
+    # keys aside, so these catch only what that mapping cannot carry.
+    ("sandbox", (1, 0, 12)),
+    ("enterprise.sandbox", (1, 0, 12)),
 )
 # More keys added after 1.0.9, in the same path language: a "*" segment is
 # one entry of a map of named entries (a connector, a profile). 1.0.9

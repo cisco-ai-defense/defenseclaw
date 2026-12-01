@@ -131,8 +131,6 @@ class TestSubstrateDataclassesMatchSchema(unittest.TestCase):
             self.assertIs(node.get("additionalProperties"), False, where)
             hints = typing.get_type_hints(cls)
             fields = sorted(f.name for f in dataclasses.fields(cls))
-            if cls.__name__ == "OpenShellAdminConfig":
-                return  # shared with openshell.admin, covered by its own tests
             self.assertEqual(fields, sorted(node["properties"]), where)
             for f in dataclasses.fields(cls):
                 hint = hints[f.name]

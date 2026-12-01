@@ -74,7 +74,7 @@ def _gateway(tmp_path: Path, stdout: str, *, stderr: str = "", code: int = 0) ->
 
 
 def _cfg(enabled: bool) -> SimpleNamespace:
-    return SimpleNamespace(openshell=SimpleNamespace(enabled=enabled))
+    return SimpleNamespace(sandbox=SimpleNamespace(enabled=enabled))
 
 
 @pytest.fixture(autouse=True)

@@ -37,7 +37,7 @@ from defenseclaw.config import (
     Config,
     GatewayConfig,
     GuardrailConfig,
-    OpenShellConfig,
+    SandboxConfig,
 )
 from defenseclaw.context import AppContext
 from defenseclaw.main import cli
@@ -67,7 +67,7 @@ def _make_app_context(data_dir: str, **overrides) -> AppContext:
         policy_dir=os.path.join(data_dir, "policies"),
         guardrail=overrides.get("guardrail", GuardrailConfig()),
         gateway=overrides.get("gateway", GatewayConfig()),
-        openshell=overrides.get("openshell", OpenShellConfig()),
+        sandbox=overrides.get("sandbox", SandboxConfig()),
         cisco_ai_defense=overrides.get("cisco_ai_defense", CiscoAIDefenseConfig()),
     )
     ctx = AppContext()

@@ -1198,7 +1198,7 @@ def openshell_floor_upgrade_notice(cfg) -> str:
     from defenseclaw.gateway import resolve_gateway_binary
     from defenseclaw.platform_support import host_os
 
-    if host_os() == "windows" or getattr(getattr(cfg, "openshell", None), "enabled", False) is not True:
+    if host_os() == "windows" or getattr(getattr(cfg, "sandbox", None), "enabled", False) is not True:
         return ""
     binary = resolve_gateway_binary()
     report = sandbox_doctor_report(binary)[0] if binary else None
@@ -1322,7 +1322,7 @@ def _prefetch_sandbox_report(
     cfg,
 ) -> tuple[ThreadPoolExecutor | None, tuple[str, Future[tuple[dict | None, str]], str | None] | None]:
     """Start the read-only Go probe without letting a worker emit doctor rows."""
-    if getattr(getattr(cfg, "openshell", None), "enabled", False) is not True:
+    if getattr(getattr(cfg, "sandbox", None), "enabled", False) is not True:
         return None, None
     from defenseclaw.gateway import resolve_gateway_binary
     from defenseclaw.platform_support import host_os
@@ -1369,7 +1369,7 @@ def _check_sandbox(
     from defenseclaw.gateway import resolve_gateway_binary
     from defenseclaw.platform_support import host_os
 
-    openshell = getattr(cfg, "openshell", None)
+    openshell = getattr(cfg, "sandbox", None)
     # Identity check: a stand-in config object must not read as enabled.
     enabled = getattr(openshell, "enabled", False) is True
     if host_os() == "windows":
@@ -1486,7 +1486,7 @@ def _check_sandbox_kernel_feed(
     from defenseclaw.gateway import resolve_gateway_binary
     from defenseclaw.platform_support import host_os
 
-    openshell = getattr(cfg, "openshell", None)
+    openshell = getattr(cfg, "sandbox", None)
     if (os_name or host_os()) != "linux" or getattr(openshell, "enabled", False) is not True:
         return
     if not os.path.exists(unit_path or _SANDBOX_FEED_UNIT):
@@ -5740,7 +5740,7 @@ def _subsystem_expected_enabled(cfg, sub: str) -> bool | None:
         # manager fails). Where sandboxes are unsupported (a platform other
         # than Linux or macOS, managed_enterprise) it reports them disabled
         # on purpose, which is no stale sidecar.
-        oc = getattr(cfg, "openshell", None)
+        oc = getattr(cfg, "sandbox", None)
         if oc is None:
             return None
         if not bool(getattr(oc, "enabled", False)):

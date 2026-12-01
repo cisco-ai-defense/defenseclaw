@@ -46,10 +46,10 @@ from defenseclaw.config import (
     GuardrailConfig,
     InspectLLMConfig,
     MCPScannerConfig,
-    OpenShellConfig,
     PerConnectorAssetPolicy,
     PerConnectorAssetTypePolicy,
     PerConnectorGuardrailConfig,
+    SandboxConfig,
     SeverityAction,
     SkillScannerConfig,
     WatchConfig,
@@ -63,7 +63,7 @@ from defenseclaw.config import (
     _merge_guardrail,
     _merge_inspect_llm,
     _merge_mcp_scanner,
-    _merge_openshell,
+    _merge_sandbox,
     _merge_webhooks,
     config_path,
     default_config,
@@ -1666,7 +1666,7 @@ class TestConfigTopLevelSections(unittest.TestCase):
                 policy_dir=os.path.join(tmpdir, "policies"),
                 environment="linux",
                 guardrail=GuardrailConfig(host="10.200.0.1"),
-                openshell=OpenShellConfig(enabled=True),
+                sandbox=SandboxConfig(enabled=True),
             )
             cfg.save()
 
@@ -1897,7 +1897,7 @@ class TestOpenShellLegacyKeys(unittest.TestCase):
     """The openshell-sandbox (0.0.x) sub-keys are accepted and ignored."""
 
     def test_merge_openshell_ignores_legacy_keys(self):
-        oc = _merge_openshell({
+        oc = _merge_sandbox({
             "mode": "standalone",
             "binary": "openshell",
             "policy_dir": "/etc/openshell/policies",
@@ -1906,8 +1906,8 @@ class TestOpenShellLegacyKeys(unittest.TestCase):
             "auto_pair": False,
             "host_networking": True,
         })
-        self.assertEqual(oc, OpenShellConfig())
-        self.assertEqual(_merge_openshell(None), OpenShellConfig())
+        self.assertEqual(oc, SandboxConfig())
+        self.assertEqual(_merge_sandbox(None), SandboxConfig())
 
     def test_load_accepts_legacy_openshell_keys(self):
         import yaml
@@ -1928,7 +1928,7 @@ class TestOpenShellLegacyKeys(unittest.TestCase):
                 mock_dp.return_value = Path(tmpdir)
                 cfg = load()
                 for key in ("mode", "sandbox_home", "version"):
-                    self.assertFalse(hasattr(cfg.openshell, key), key)
+                    self.assertFalse(hasattr(cfg.sandbox, key), key)
 
 
 class TestAPIBindHost(unittest.TestCase):

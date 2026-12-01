@@ -406,7 +406,7 @@ def _bedrock_judge_cfg(tmp_path, auth_mode: str):
         GatewayConfig,
         GuardrailConfig,
         LLMConfig,
-        OpenShellConfig,
+        SandboxConfig,
     )
 
     cfg = Config(
@@ -417,7 +417,7 @@ def _bedrock_judge_cfg(tmp_path, auth_mode: str):
         policy_dir=str(tmp_path / "pol"),
         guardrail=GuardrailConfig(enabled=True, mode="action", connector="claudecode"),
         gateway=GatewayConfig(),
-        openshell=OpenShellConfig(),
+        sandbox=SandboxConfig(),
     )
     cfg.claw.mode = "claudecode"
     cfg.llm = LLMConfig(api_key_env="DEFENSECLAW_LLM_KEY")

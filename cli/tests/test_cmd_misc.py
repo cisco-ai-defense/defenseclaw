@@ -131,7 +131,7 @@ class TestStatusCommand(unittest.TestCase):
         mock_client = MagicMock()
         mock_client.is_running.return_value = False
         mock_client_cls.return_value = mock_client
-        self.app.cfg.openshell.enabled = True
+        self.app.cfg.sandbox.enabled = True
 
         with patch.object(cmd_status, "_host_is_windows", return_value=False):
             result = self.runner.invoke(cmd_status.status, [], obj=self.app, catch_exceptions=False)

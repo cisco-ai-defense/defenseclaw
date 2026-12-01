@@ -3024,7 +3024,7 @@ def _fleet_health_payload(cfg, client) -> dict:
 
 def _sandboxes_enabled(cfg) -> bool:
     # Identity check, as doctor's: a stand-in config must not read as on.
-    return getattr(getattr(cfg, "openshell", None), "enabled", False) is True
+    return getattr(getattr(cfg, "sandbox", None), "enabled", False) is True
 
 
 def _host_is_windows() -> bool:

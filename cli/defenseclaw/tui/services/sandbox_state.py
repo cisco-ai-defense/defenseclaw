@@ -1283,7 +1283,7 @@ def admin_policy_from_config(cfg: object | None) -> AdminPolicy:
     mode = str(getattr(cfg, "deployment_mode", "") or "").strip().lower()
     if mode in {"managed_enterprise", "managed"}:
         return AdminPolicy()
-    openshell = getattr(cfg, "openshell", None)
+    openshell = getattr(cfg, "sandbox", None)
     admin = getattr(openshell, "admin", None)
     if admin is None:
         return AdminPolicy()
@@ -1733,7 +1733,7 @@ class SandboxesPanelModel:
     def set_config(self, cfg: object | None) -> None:
         if not self.managed_explain:
             self.admin = admin_policy_from_config(cfg)
-        openshell = getattr(cfg, "openshell", None)
+        openshell = getattr(cfg, "sandbox", None)
         self.wrappers = tuple(str(w) for w in (getattr(openshell, "wrappers", None) or ()) if str(w).strip())
         self.harnesses = tuple(str(h) for h in (getattr(openshell, "harnesses", None) or ()) if str(h).strip())
         egress = getattr(openshell, "egress", None)

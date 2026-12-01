@@ -221,7 +221,7 @@ def test_sandbox_subsystem_expectation_follows_openshell_enabled(
 ):
     # The gateway runs the sandbox subsystem when openshell.enabled is set.
     cfg = SimpleNamespace(
-        openshell=SimpleNamespace(enabled=enabled),
+        sandbox=SimpleNamespace(enabled=enabled),
         deployment_mode=deployment_mode,
     )
     with patch("defenseclaw.commands.cmd_doctor.sys.platform", platform):
@@ -1471,7 +1471,7 @@ def test_fix_gateway_service_restarts_deterministic_config_runtime_drift(
     if drift == "watcher":
         cfg.gateway.watcher = SimpleNamespace(enabled=False)
     if drift == "sandbox":
-        cfg.openshell = SimpleNamespace(enabled=False)
+        cfg.sandbox = SimpleNamespace(enabled=False)
     (tmp_path / "gateway.pid").write_text("4242", encoding="utf-8")
     before_trust = _strong_gateway_trust(str(tmp_path), pid=4242)
     after_trust = _strong_gateway_trust(
@@ -1659,7 +1659,7 @@ def test_fix_gateway_service_does_not_restart_operational_subsystem_errors(
     elif subsystem == "telemetry":
         cfg._source_config_version = 8
     else:
-        cfg.openshell = SimpleNamespace(enabled=True)
+        cfg.sandbox = SimpleNamespace(enabled=True)
     peer = _strong_gateway_trust(str(tmp_path))
 
     with (
@@ -1905,7 +1905,7 @@ def test_fix_gateway_service_reports_started_with_operational_upstream_state(
 def test_fix_gateway_service_restarts_stale_enabled_subsystem(tmp_path):
     cfg = _cfg(str(tmp_path), token="configured")
     cfg.guardrail = SimpleNamespace(enabled=True)
-    cfg.openshell = SimpleNamespace(enabled=False)
+    cfg.sandbox = SimpleNamespace(enabled=False)
     (tmp_path / "gateway.pid").write_text("4242", encoding="utf-8")
     before_trust = _strong_gateway_trust(str(tmp_path), pid=4242)
     after_trust = _strong_gateway_trust(

@@ -233,11 +233,11 @@ def _load_settings(data_dir: str | os.PathLike[str] | None, name: str) -> Sandbo
         from defenseclaw import config as dc_config
 
         cfg = dc_config.load(data_dir=data_dir, without_guardrail_profiles=True)
-        image = cfg.openshell.image
+        image = cfg.sandbox.openshell.image
         return SandboxImageSettings(
             harness_pin=str((image.harness_versions or {}).get(name, "") or "").strip(),
             base_image=str(image.base or "").strip(),
-            ingress_port=cfg.openshell.effective_ingress_port(cfg.gateway.api_port),
+            ingress_port=cfg.sandbox.effective_ingress_port(cfg.gateway.api_port),
             driver=str(cfg.enterprise_openshell.driver or ""),
         )
     except Exception:  # noqa: BLE001 - no readable config means no evidence

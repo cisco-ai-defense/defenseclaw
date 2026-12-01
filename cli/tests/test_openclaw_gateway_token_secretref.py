@@ -149,7 +149,7 @@ def test_setup_detect_missing_or_invalid_file(tmp_path):
 
 
 def _openclaw_cfg(tmp_path, setting):
-    from defenseclaw.config import Config, GatewayConfig, GuardrailConfig, OpenShellConfig
+    from defenseclaw.config import Config, GatewayConfig, GuardrailConfig, SandboxConfig
     from defenseclaw.file_permissions import make_private_directory
 
     data_dir = os.path.realpath(str(tmp_path / "dchome"))
@@ -161,7 +161,7 @@ def _openclaw_cfg(tmp_path, setting):
         policy_dir=os.path.join(data_dir, "policies"),
         guardrail=GuardrailConfig(),
         gateway=GatewayConfig(),
-        openshell=OpenShellConfig(),
+        sandbox=SandboxConfig(),
     )
     make_private_directory(cfg.data_dir)
     cfg.claw.mode = "openclaw"
@@ -490,7 +490,7 @@ def test_agent_fallback_ignores_secret_ref_text(monkeypatch):
 
 
 def _cfg_with_keys(tmp_path, dotenv_body: str, llm_env: str = ""):
-    from defenseclaw.config import Config, GatewayConfig, GuardrailConfig, OpenShellConfig
+    from defenseclaw.config import Config, GatewayConfig, GuardrailConfig, SandboxConfig
 
     data_dir = tmp_path / "dc"
     data_dir.mkdir()
@@ -503,7 +503,7 @@ def _cfg_with_keys(tmp_path, dotenv_body: str, llm_env: str = ""):
         policy_dir=str(data_dir / "pol"),
         guardrail=GuardrailConfig(),
         gateway=GatewayConfig(),
-        openshell=OpenShellConfig(),
+        sandbox=SandboxConfig(),
     )
     if llm_env:
         cfg.llm.api_key_env = llm_env

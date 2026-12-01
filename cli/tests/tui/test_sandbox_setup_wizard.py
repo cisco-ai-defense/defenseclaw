@@ -74,7 +74,7 @@ def test_defaults_set_up_every_harness_with_mounts_and_telemetry_off() -> None:
 
 
 def test_configured_harnesses_seed_the_toggles() -> None:
-    fields = sandbox_wizard_fields({"openshell": {"harnesses": ["codex"]}})
+    fields = sandbox_wizard_fields({"sandbox": {"harnesses": ["codex"]}})
     values = {field.label: field.value for field in fields}
     assert values["Claude Code"] == "no" and values["Codex"] == "yes"
 
@@ -280,10 +280,10 @@ def test_every_harness_is_offered_and_setups_defaults_are_on() -> None:
     fields = _set(_set(list(sandbox_wizard_fields({})), "OpenCode", "yes"), "Codex", "no")
     assert build_wizard_args(SetupWizard.SANDBOX, fields)[3:7] == ("--harness", "claudecode", "--harness", "opencode")
     # Configured ones are on; an organization allowlist limits the choice.
-    assert [label for label, value in _harness_toggles({"openshell": {"harnesses": ["hermes"]}}) if value == "yes"] == [
+    assert [label for label, value in _harness_toggles({"sandbox": {"harnesses": ["hermes"]}}) if value == "yes"] == [
         "Hermes Agent"
     ]
-    admin = {"openshell": {"admin": {"allowed_harnesses": ["opencode"]}}}
+    admin = {"sandbox": {"admin": {"allowed_harnesses": ["opencode"]}}}
     assert _harness_toggles(admin) == [("OpenCode", "yes")]
 
 
@@ -707,14 +707,14 @@ def test_the_answers_are_the_consent() -> None:
 
 
 def test_harnesses_follow_the_organization_allowlist() -> None:
-    cfg = {"openshell": {"admin": {"allowed_harnesses": ["codex"]}}}
+    cfg = {"sandbox": {"admin": {"allowed_harnesses": ["codex"]}}}
     fields = list(wizard_form_defs(SetupWizard.SANDBOX, cfg))
     labels = [field.label for field in fields]
     assert "Codex" in labels and "Claude Code" not in labels
     assert "--harness claudecode" not in " ".join(build_wizard_args(SetupWizard.SANDBOX, fields))
     assert "allows: codex" in next(field for field in fields if field.label == "Harnesses").hint
 
-    model = SetupPanelModel({"openshell": {"admin": {"allowed_harnesses": ["openclaw"]}}}, os_name="linux")
+    model = SetupPanelModel({"sandbox": {"admin": {"allowed_harnesses": ["openclaw"]}}}, os_name="linux")
     model.open_goal_menu(SetupWizard.SANDBOX)
     assert ADMIN_POLICY_MESSAGE in _row(model, "Harnesses").value
     assert model.submit_wizard_form().intent is None
@@ -1022,7 +1022,7 @@ def test_credential_summary_follows_openshell_llm(tmp_path: Path) -> None:
 
 def test_wizard_credentials_row_reads_openshell_llm(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ANTHROPIC_API_KEY", "a")
-    fields = sandbox_wizard_fields({"openshell": {"llm": "none"}})
+    fields = sandbox_wizard_fields({"sandbox": {"llm": "none"}})
     row = next(f for f in fields if f.label == "Credentials")
     assert "none shared (openshell.llm none" in row.hint
     assert "ANTHROPIC_API_KEY" not in row.hint
@@ -1033,7 +1033,7 @@ def test_wizard_credentials_row_reads_openshell_llm(monkeypatch: pytest.MonkeyPa
 
 def test_admin_constraints_make_their_keys_read_only_with_the_reason() -> None:
     cfg = {
-        "openshell": {
+        "sandbox": {
             "profile": "strict",
             "admin": {
                 "required_pack": "balanced",
@@ -1047,17 +1047,17 @@ def test_admin_constraints_make_their_keys_read_only_with_the_reason() -> None:
         }
     }
     locks = openshell_admin_locks(cfg)
-    assert locks["openshell.egress.block_large_uploads"] == "your organization blocks large uploads to first-seen hosts"
-    assert locks["openshell.pack"] == "your organization requires the balanced pack"
-    assert locks["openshell.yolo"] == "skip-permissions mode is not allowed"
-    assert locks["openshell.workdir.mode"] == "your organization requires copy mode"
-    assert locks["openshell.mcp.host_ports"] == "opening host ports is not allowed"
-    assert locks["openshell.egress.unblocked"] == "unblocking and allow entries are not allowed"
-    assert "openshell.admin.locked: resources" in locks["openshell.resources.memory"]
-    assert "openshell.admin.locked: mcp.import" in locks["openshell.mcp.import"]
-    assert "openshell.profile" not in locks
+    assert locks["sandbox.egress.block_large_uploads"] == "your organization blocks large uploads to first-seen hosts"
+    assert locks["sandbox.pack"] == "your organization requires the balanced pack"
+    assert locks["sandbox.yolo"] == "skip-permissions mode is not allowed"
+    assert locks["sandbox.workdir.mode"] == "your organization requires copy mode"
+    assert locks["sandbox.mcp.host_ports"] == "opening host ports is not allowed"
+    assert locks["sandbox.egress.unblocked"] == "unblocking and allow entries are not allowed"
+    assert "openshell.admin.locked: resources" in locks["sandbox.resources.memory"]
+    assert "openshell.admin.locked: mcp.import" in locks["sandbox.mcp.import"]
+    assert "sandbox.profile" not in locks
 
-    pack = _field(cfg, "openshell.pack")
+    pack = _field(cfg, "sandbox.pack")
     assert pack.interactive is False
     # A short value that fits the column; the reason is the row's hint.
     assert pack.value == "(unset) (locked)"
@@ -1065,14 +1065,14 @@ def test_admin_constraints_make_their_keys_read_only_with_the_reason() -> None:
         "Read-only: blocked by your organization's DefenseClaw policy; your organization requires the balanced pack."
     )
     # The admin switches clamp these: the row shows the value that takes effect.
-    assert _field(cfg, "openshell.yolo").value == "inherit → off by policy"
-    assert _field(cfg, "openshell.workdir.mode").value == "inherit → copy by policy"
-    assert _field({**cfg, "openshell": {**cfg["openshell"], "yolo": False}}, "openshell.yolo").value == (
+    assert _field(cfg, "sandbox.yolo").value == "inherit → off by policy"
+    assert _field(cfg, "sandbox.workdir.mode").value == "inherit → copy by policy"
+    assert _field({**cfg, "sandbox": {**cfg["sandbox"], "yolo": False}}, "sandbox.yolo").value == (
         "false (locked)"
     )
-    assert _field(cfg, "openshell.egress.block_large_uploads").value == "(unset) → on by policy"
-    assert _field(cfg, "openshell.profile").interactive is True
-    policy = _field(cfg, "openshell.admin")
+    assert _field(cfg, "sandbox.egress.block_large_uploads").value == "(unset) → on by policy"
+    assert _field(cfg, "sandbox.profile").interactive is True
+    policy = _field(cfg, "sandbox.admin")
     assert "required_pack=balanced" in policy.value and "allow_unblock=false" in policy.value
     assert "block_large_uploads=true" in policy.value
 
@@ -1080,14 +1080,14 @@ def test_admin_constraints_make_their_keys_read_only_with_the_reason() -> None:
 def test_a_locked_row_says_why_when_focused_or_edited() -> None:
     from defenseclaw.tui.app import DefenseClawTUI
 
-    cfg = {"openshell": {"admin": {"required_pack": "balanced", "allow_yolo": False}}}
+    cfg = {"sandbox": {"admin": {"required_pack": "balanced", "allow_yolo": False}}}
     app = DefenseClawTUI(config=None)
     app.setup_model = SetupPanelModel(cfg, os_name="linux")
     model = app.setup_model
     model.mode = "config"
     model.active_section = next(i for i, section in enumerate(model.sections) if section.name == "OpenShell Sandboxes")
     fields = model.sections[model.active_section].fields
-    model.active_line = next(i for i, field in enumerate(fields) if field.key == "openshell.yolo")
+    model.active_line = next(i for i, field in enumerate(fields) if field.key == "sandbox.yolo")
     reason = "Read-only: blocked by your organization's DefenseClaw policy; skip-permissions mode is not allowed."
     assert model.focused_row_metadata().hint == reason
     assert model.focused_row_action().description == reason
@@ -1099,44 +1099,44 @@ def test_a_locked_row_says_why_when_focused_or_edited() -> None:
 
 
 def test_managed_enterprise_makes_the_whole_section_read_only() -> None:
-    section = _section({"deployment_mode": "managed_enterprise", "openshell": {"enabled": True}})
+    section = _section({"deployment_mode": "managed_enterprise", "sandbox": {"enabled": True}})
     assert all(not field.interactive for field in section.fields)
     assert "Administrator-owned" in section.summary
 
 
 def test_min_profile_limits_the_profile_choices() -> None:
-    field = _field({"openshell": {"admin": {"min_profile": "balanced"}}}, "openshell.profile")
+    field = _field({"sandbox": {"admin": {"min_profile": "balanced"}}}, "sandbox.profile")
     assert field.options == ("inherit", "balanced", "strict")
     assert "at least balanced" in field.hint
 
 
 def test_pack_governed_keys_show_inherit_until_set() -> None:
     cfg = dc_config.Config()
-    assert _field(cfg, "openshell.yolo").value == "inherit"
-    assert _field(cfg, "openshell.mcp.import").value == "inherit"
-    cfg.openshell.mcp.import_ = False
-    assert _field(cfg, "openshell.mcp.import").value == "false"
-    assert _field(cfg, "openshell.wrappers").interactive is False
+    assert _field(cfg, "sandbox.yolo").value == "inherit"
+    assert _field(cfg, "sandbox.mcp.import").value == "inherit"
+    cfg.sandbox.mcp.import_ = False
+    assert _field(cfg, "sandbox.mcp.import").value == "false"
+    assert _field(cfg, "sandbox.wrappers").interactive is False
 
 
 def test_edits_are_written_with_the_go_types() -> None:
     cfg = dc_config.Config()
     for key, value in (
-        ("openshell.enabled", "true"),
-        ("openshell.yolo", "false"),
-        ("openshell.mcp.import", "true"),
-        ("openshell.approvals.agent_proposals", "inherit"),
-        ("openshell.profile", "inherit"),
-        ("openshell.workdir.mode", "copy"),
-        ("openshell.egress.ports", "80, 443"),
-        ("openshell.mcp.host_ports", "5432"),
-        ("openshell.egress.block", "paste.example, webhook.example"),
-        ("openshell.ingress_port", "0"),
-        ("openshell.approvals.debounce_ms", "1500"),
-        ("openshell.wrappers", "claudecode"),
+        ("sandbox.enabled", "true"),
+        ("sandbox.yolo", "false"),
+        ("sandbox.mcp.import", "true"),
+        ("sandbox.approvals.agent_proposals", "inherit"),
+        ("sandbox.profile", "inherit"),
+        ("sandbox.workdir.mode", "copy"),
+        ("sandbox.egress.ports", "80, 443"),
+        ("sandbox.mcp.host_ports", "5432"),
+        ("sandbox.egress.block", "paste.example, webhook.example"),
+        ("sandbox.ingress_port", "0"),
+        ("sandbox.approvals.debounce_ms", "1500"),
+        ("sandbox.wrappers", "claudecode"),
     ):
         apply_config_field(cfg, key, value)
-    o = cfg.openshell
+    o = cfg.sandbox
     assert o.enabled is True and o.yolo is False and o.mcp.import_ is True
     assert o.approvals.agent_proposals is None
     assert o.profile == "" and o.workdir.mode == "copy"
@@ -1149,30 +1149,30 @@ def test_edits_are_written_with_the_go_types() -> None:
 @pytest.mark.parametrize(
     ("key", "kind", "value", "ok"),
     [
-        ("openshell.ingress_port", "int", "0", True),
-        ("openshell.ingress_port", "int", "18971", True),
-        ("openshell.egress_port", "int", "70000", False),
-        ("openshell.egress.ports", "string", "80,443", True),
-        ("openshell.egress.ports", "string", "80,http", False),
-        ("openshell.mcp.host_ports", "string", "0", False),
-        ("openshell.resources.cpu", "string", "500m", True),
-        ("openshell.resources.cpu", "string", "lots", False),
-        ("openshell.resources.memory", "string", "4Gi", True),
-        ("openshell.resources.memory", "string", "4 gigs", False),
-        ("openshell.harnesses", "string", "claudecode,codex", True),
+        ("sandbox.ingress_port", "int", "0", True),
+        ("sandbox.ingress_port", "int", "18971", True),
+        ("sandbox.openshell.egress_port", "int", "70000", False),
+        ("sandbox.egress.ports", "string", "80,443", True),
+        ("sandbox.egress.ports", "string", "80,http", False),
+        ("sandbox.mcp.host_ports", "string", "0", False),
+        ("sandbox.resources.cpu", "string", "500m", True),
+        ("sandbox.resources.cpu", "string", "lots", False),
+        ("sandbox.resources.memory", "string", "4Gi", True),
+        ("sandbox.resources.memory", "string", "4 gigs", False),
+        ("sandbox.harnesses", "string", "claudecode,codex", True),
         # Every Go harness, by name or command, as `sandbox setup --harness` writes them.
-        ("openshell.harnesses", "string", "devin,antigravity,agy,cursor-agent,kiro,claude-code", True),
+        ("sandbox.harnesses", "string", "devin,antigravity,agy,cursor-agent,kiro,claude-code", True),
         # The gateway loads a well-formed unknown name; the sandbox commands refuse it (a warning).
-        ("openshell.harnesses", "string", "notaharness-example", True),
-        ("openshell.harnesses", "string", "not a name", False),
-        ("openshell.harnesses", "string", "-leading", False),
-        ("openshell.workdir.git_depth", "int", "-1", False),
-        ("openshell.workdir.undo_ignored.max_mb", "int", "500", True),
-        ("openshell.workdir.undo_ignored.max_mb", "int", "1048577", False),
-        ("openshell.workdir.undo_ignored.dirs", "string", "node_modules, .venv, vendor", True),
-        ("openshell.workdir.undo_ignored.dirs", "string", "web/node_modules", False),
-        ("openshell.workdir.undo_ignored.dirs", "string", ".git", False),
-        ("openshell.workdir.undo_ignored.dirs", "string", "..", False),
+        ("sandbox.harnesses", "string", "notaharness-example", True),
+        ("sandbox.harnesses", "string", "not a name", False),
+        ("sandbox.harnesses", "string", "-leading", False),
+        ("sandbox.workdir.git_depth", "int", "-1", False),
+        ("sandbox.workdir.undo_ignored.max_mb", "int", "500", True),
+        ("sandbox.workdir.undo_ignored.max_mb", "int", "1048577", False),
+        ("sandbox.workdir.undo_ignored.dirs", "string", "node_modules, .venv, vendor", True),
+        ("sandbox.workdir.undo_ignored.dirs", "string", "web/node_modules", False),
+        ("sandbox.workdir.undo_ignored.dirs", "string", ".git", False),
+        ("sandbox.workdir.undo_ignored.dirs", "string", "..", False),
     ],
 )
 def test_openshell_validation(key: str, kind: str, value: str, ok: bool) -> None:

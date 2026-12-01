@@ -950,7 +950,7 @@ class PoliciesPanelModel:
     # ---- inputs -----------------------------------------------------------
 
     def set_config(self, config: object | None) -> None:
-        openshell = getattr(config, "openshell", None)
+        openshell = getattr(config, "sandbox", None)
         pack = str(getattr(openshell, "pack", "") or "").strip()
         self.sandbox_active = pack or DEFAULT_SANDBOX_PACK
         guardrail = getattr(config, "guardrail", None)
