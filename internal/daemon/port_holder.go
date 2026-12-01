@@ -54,14 +54,16 @@ var managedHost = managed.IsStandaloneManagedHost
 
 // String names the holder for an operator: "PID 123 (defenseclaw-gateway)",
 // "PID 123 of another account (uid 1001, alice)" or "a process of another
-// account (uid 1001, alice)".
+// account (uid 1001, alice)" (root only).
 //
-// A non-root user on a managed computer is told only that the holder is
-// "a process of another account": the other account's name, uid and PID
-// are the organization's to see, not a colleague's (privacy rule, plan
-// section 7.3). Root (an administrator) always gets the full description.
+// A non-root user is told only that the holder is "a process of another
+// account" when another account holds the port: the other account's name,
+// uid and PID are the organization's to see, not a colleague's (privacy
+// rule, plan section 7.3; GAP-2340 for a computer that is not managed). On a
+// managed computer even a holder of unknown owner is not described further.
+// Root (an administrator) always gets the full description.
 func (holder PortHolder) String(ownUID int) string {
-	if ownUID != 0 && managedHost() {
+	if ownUID != 0 && (managedHost() || (holder.UID >= 0 && holder.UID != ownUID)) {
 		return holder.anotherAccountOnly(ownUID)
 	}
 	account := ""

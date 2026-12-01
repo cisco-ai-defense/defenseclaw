@@ -70,6 +70,53 @@ func TestWindowsEnterprisePrerequisitesFatalOnlyForMutations(t *testing.T) {
 	}
 }
 
+// rel-1-0-10 GAP-2375: a standard account's standalone status or verify logs
+// no prerequisite line (its answer is the one-line elevation refusal); the
+// Secure Client profile and an elevated run keep every finding.
+func TestGAP2375StandaloneInspectionByAStandardAccountLogsNoPrerequisite(t *testing.T) {
+	for _, action := range []string{"status", "verify", "Status"} {
+		var emitted []string
+		ops := cleanWindowsEnterprisePrereqOps(&emitted)
+		ops.elevated = func() bool { return false }
+		ops.missingPrivileges = func() ([]string, error) { return []string{"SeBackupPrivilege"}, nil }
+		ops.loopback.listenerPID = func(string, int) (int, error) { return 4242, nil }
+		ops.loopback.processImage = func(int) (string, error) { return "", errors.New("access is denied") }
+		if err := evaluateWindowsEnterprisePrerequisites(windowsEnterprisePrereqInput{Action: action, Standalone: true}, ops); err != nil {
+			t.Fatalf("%s: %v", action, err)
+		}
+		if len(emitted) != 0 {
+			t.Fatalf("standalone %s by a standard account logged %v, want nothing", action, emitted)
+		}
+		// A volume or PowerShell policy finding still explains a refusal.
+		withVolume := ops
+		withVolume.volumeFindings = func() []windowsEnterpriseVolumeFinding {
+			return []windowsEnterpriseVolumeFinding{{Root: `D:\`, Err: errors.New("ReFS")}}
+		}
+		_ = evaluateWindowsEnterprisePrerequisites(windowsEnterprisePrereqInput{Action: action, Standalone: true}, withVolume)
+		if len(emitted) != 1 || !strings.Contains(emitted[0], `check="ntfs_volume"`) {
+			t.Fatalf("standalone %s by a standard account with a ReFS volume logged %v, want the volume finding alone", action, emitted)
+		}
+		emitted = nil
+		_ = evaluateWindowsEnterprisePrerequisites(windowsEnterprisePrereqInput{Action: action}, ops)
+		if len(emitted) == 0 || !strings.Contains(emitted[0], `check="elevated_token"`) {
+			t.Fatalf("Secure Client %s by a standard account logged %v, want the elevation finding first", action, emitted)
+		}
+	}
+	var emitted []string
+	ops := cleanWindowsEnterprisePrereqOps(&emitted)
+	ops.missingPrivileges = func() ([]string, error) { return []string{"SeBackupPrivilege"}, nil }
+	_ = evaluateWindowsEnterprisePrerequisites(windowsEnterprisePrereqInput{Action: "status", Standalone: true}, ops)
+	if len(emitted) != 1 || !strings.Contains(emitted[0], `check="token_privileges"`) {
+		t.Fatalf("elevated standalone status logged %v, want the privilege finding", emitted)
+	}
+	emitted = nil
+	ops.elevated = func() bool { return false }
+	_ = evaluateWindowsEnterprisePrerequisites(windowsEnterprisePrereqInput{Action: "ensure", Standalone: true}, ops)
+	if len(emitted) == 0 || !strings.Contains(emitted[0], `check="elevated_token"`) {
+		t.Fatalf("standalone ensure by a standard account logged %v, want the elevation finding", emitted)
+	}
+}
+
 func TestWindowsEnterprisePrerequisitesJoinEveryFatalFinding(t *testing.T) {
 	var emitted []string
 	ops := cleanWindowsEnterprisePrereqOps(&emitted)

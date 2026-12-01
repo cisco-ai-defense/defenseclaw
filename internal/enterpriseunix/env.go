@@ -328,9 +328,13 @@ type Env struct {
 	// ensure plans it. Production sets it; rooted tests may replace it.
 	ApplyTriggerDebounce func(context.Context, string) error
 
-	LockTimeout  time.Duration
-	ReadyTimeout time.Duration
-	PollInterval time.Duration
+	LockTimeout time.Duration
+	// ApplyTriggerSettle is how long verify and uninstall wait for a running
+	// apply trigger (ApplyTriggerSettleWait in production; tests leave it 0,
+	// which waits LockTimeout).
+	ApplyTriggerSettle time.Duration
+	ReadyTimeout       time.Duration
+	PollInterval       time.Duration
 	// GuardianReportTimeout bounds how long a change waits for the hook
 	// guardian's report on its targets.
 	GuardianReportTimeout time.Duration
@@ -378,6 +382,7 @@ func NewEnv(goos, productVersion string) (*Env, error) {
 	env.ApplyTriggerDebounce = debounceApplyTrigger
 	env.SelfUnit = selfUnitFromEnv(env.Services, os.Getenv(LifecycleUnitEnv))
 	env.StartTransactionWatch = env.startTransactionWatch
+	env.ApplyTriggerSettle = ApplyTriggerSettleWait
 	return env, nil
 }
 
