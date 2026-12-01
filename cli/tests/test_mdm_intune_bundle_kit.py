@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import tarfile
+import time
 from pathlib import Path
 
 import pytest
@@ -94,12 +95,47 @@ def _windows_shells() -> tuple[str, str]:
     return pwsh, ps51
 
 
+# How long one script of these tests may run once its shell has started.
+_PS_RUN_SECONDS = 90.0
+# How long the first start of a shell may take: a third of the 960 s the
+# Windows Python shard gives its whole pytest process, so a shell that never
+# starts fails on its own row and leaves the shard time to report it.
+_PS_START_CAP_SECONDS = 300.0
+_ps_start_seconds: dict[str, float] = {}
+
+
+def _ps_start(exe: str) -> float:
+    """Seconds ``exe`` took to start and exit on this runner, measured once.
+
+    The first start of a shell is its cold start, and on a hosted runner it
+    is not a constant: the first 32-bit Windows PowerShell 5.1 (SysWOW64) run
+    of the Windows Python shard 11 on main 51c387ac3f was still not done
+    after 90 s, while that whole test takes 6 s on other runners (every
+    PowerShell run of this file was 3 to 10 times slower on that runner).
+    Each script run is bounded by the script's own budget plus this measured
+    start, so the bound follows the runner, not a fixed guess of it.
+    """
+    if exe not in _ps_start_seconds:
+        started = time.monotonic()
+        try:
+            subprocess.run(
+                [exe, "-NoProfile", "-NonInteractive", "-Command", "exit 0"],
+                capture_output=True,
+                timeout=_PS_START_CAP_SECONDS,
+                check=True,
+            )
+        except subprocess.TimeoutExpired:
+            pytest.fail(f"{exe} did not start in {_PS_START_CAP_SECONDS:.0f} s on this runner")
+        _ps_start_seconds[exe] = time.monotonic() - started
+    return _ps_start_seconds[exe]
+
+
 def _run_ps(exe: str, script: Path, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script), *args],
         capture_output=True,
         text=True,
-        timeout=90,
+        timeout=_PS_RUN_SECONDS + _ps_start(exe),
         env=env,
     )
 
