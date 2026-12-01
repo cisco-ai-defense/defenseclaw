@@ -67,14 +67,14 @@ func validateTrustedElement(path string, wantDir bool) error {
 		return fmt.Errorf("%s: expected a regular file", path)
 	}
 	if info.Mode().Perm()&0o022 != 0 {
-		return fmt.Errorf("%s: group/other-writable mode %04o is not trusted for machine policy", path, info.Mode().Perm())
+		return fmt.Errorf("%s: group/other-writable mode %04o is not trusted for machine policy; take group and other write away (chmod go-w), then run repair", path, info.Mode().Perm())
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return fmt.Errorf("%s: cannot inspect owner", path)
 	}
 	if !trustedOwner(st.Uid) {
-		return fmt.Errorf("%s: owner uid %d is not an administrator", path, st.Uid)
+		return fmt.Errorf("%s: owner uid %d is not root, so it is not trusted for machine policy; give it to root (chown root), then run repair", path, st.Uid)
 	}
 	return nil
 }

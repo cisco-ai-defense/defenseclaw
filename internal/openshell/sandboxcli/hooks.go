@@ -359,6 +359,14 @@ func (s *session) printHookReach(after *sandboxapi.Sandbox, endedElsewhere bool)
 			"if it did, run: " + CommandName + " doctor")
 		return
 	}
+	if after.Hooks.NoModelCall && !after.Hooks.Unreachable && after.Hooks.HookFailed == 0 && after.Hooks.IngressRefused == 0 {
+		// The harness ended before it made one model call (the user left
+		// Claude Code's trust question, say): it ran nothing, so nothing was
+		// blocked and the hooks have not failed (GAP-2396).
+		a.note("no hook of this session reached DefenseClaw, and DefenseClaw saw " + s.harnessName() +
+			" make no model call, so it may have ended before it started; if it did run, run: " + CommandName + " doctor")
+		return
+	}
 	s.noHooks = true
 	reason := firstNonEmpty(after.Hooks.UnreachableReason, "not one hook request of this session reached DefenseClaw")
 	a.println(a.style("✗ "+hooksWarningText(reason), ansiRed, ansiBold))
