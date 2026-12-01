@@ -210,6 +210,31 @@ func TestEvaluateRuntimeSkillAssetPolicyDisableLookupErrorFailsClosed(t *testing
 	}
 }
 
+// Secure Client never fails closed: a runtime-disable lookup that fails is
+// recorded as would-block in observe mode and the call runs.
+func TestSecureClientRuntimeSkillDisableLookupErrorDoesNotBlock(t *testing.T) {
+	cfg := &config.Config{AssetPolicy: config.DefaultAssetPolicy()}
+	cfg.DeploymentMode = string(config.DeploymentModeManagedEnterprise)
+	cfg.Enterprise.Profile = "secure_client"
+	cfg.AssetPolicy.Skill.RuntimeDetection.Enabled = true
+	store, _ := testStoreAndLogger(t)
+	store.Close()
+	api := &APIServer{scannerCfg: cfg, store: store}
+
+	decision, matched := api.evaluateRuntimeSkillAssetPolicy(context.Background(), "codex", "PermissionRequest", skillRuntimeProbe{
+		SkillName: "maybe-disabled",
+		ToolName:  "Skill",
+		Surface:   "hook",
+		Matched:   true,
+	})
+	if !matched || decision.Source != "runtime-disable-error" {
+		t.Fatalf("decision=%+v matched=%v, want a recorded runtime-disable-error", decision, matched)
+	}
+	if decision.Action == "block" || decision.Mode != config.AssetPolicyModeObserve || !decision.WouldBlock || decision.RawAction != "block" {
+		t.Fatalf("decision=%+v, want observe allow with would_block", decision)
+	}
+}
+
 func TestClaudeCodeSlashCommandPluginRuntimeDisableUsesCanonicalIDAndPreservesAuditDetails(t *testing.T) {
 	cfg := &config.Config{AssetPolicy: config.DefaultAssetPolicy()}
 	enablePluginRuntimeDetection(cfg)

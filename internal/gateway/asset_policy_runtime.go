@@ -1263,11 +1263,15 @@ func (a *APIServer) runtimeSkillAssetPolicyDecision(
 	targetType := runtimeSkillAssetTargetType(probe)
 	runtimeSurface := coalesceRuntimeSurface(probe.Surface, "hook")
 	if probe.RuntimeDisableOnly && (a == nil || a.store == nil) {
-		return runtimeAssetDisableBlockDecision(
+		var cfg *config.Config
+		if a != nil {
+			cfg = a.decisionConfig(ctx)
+		}
+		return secureClientAssetCheckFailure(cfg, runtimeAssetDisableBlockDecision(
 			targetType, probe.SkillName, connector, runtimeSurface,
 			"runtime provenance store is unavailable - failing closed",
 			"runtime-provenance-error",
-		), true
+		)), true
 	}
 	paths := []string{probe.SourcePath}
 	if strings.TrimSpace(probe.SourcePath) == "" && len(probe.SourcePaths) > 0 {
@@ -1654,9 +1658,9 @@ func (a *APIServer) runtimeAssetDisableDecision(ctx context.Context, cfg *config
 	}
 	disabled, err := pe.IsDisabledForConnector(targetType, name, connector)
 	if err != nil {
-		return runtimeAssetDisableBlockDecision(targetType, name, connector, runtimeSurface,
+		return secureClientAssetCheckFailure(cfg, runtimeAssetDisableBlockDecision(targetType, name, connector, runtimeSurface,
 			fmt.Sprintf("%s %q runtime-disable check failed - failing closed: %v", targetType, name, err),
-			"runtime-disable-error"), true
+			"runtime-disable-error")), true
 	}
 	if !disabled {
 		return config.AssetPolicyDecision{}, false
@@ -1903,8 +1907,8 @@ func (a *APIServer) pluginJournalBlockDecision(ctx context.Context, cfg *config.
 	}
 	entries, err := a.store.ListActionsByType("plugin")
 	if err != nil {
-		return runtimeAssetDisableBlockDecision("plugin", name, connector, runtimeSurface,
-			fmt.Sprintf("plugin %q block check failed - failing closed: %v", name, err), "runtime-disable-error"), true
+		return secureClientAssetCheckFailure(cfg, runtimeAssetDisableBlockDecision("plugin", name, connector, runtimeSurface,
+			fmt.Sprintf("plugin %q block check failed - failing closed: %v", name, err), "runtime-disable-error")), true
 	}
 	for _, entry := range entries {
 		if strings.TrimSpace(entry.Connector) != "" && !config.SameConnector(entry.Connector, connector) {
@@ -1948,6 +1952,19 @@ func deniedPluginMarketplaceNames(cfg *config.Config, plugin string) []string {
 	return names
 }
 
+// secureClientAssetCheckFailure answers an asset check that could not
+// complete (its lookup failed or its store is missing). Secure Client never
+// fails closed, so there the failure is recorded as would-block in observe
+// mode and the call runs; every other deployment keeps the block. A runtime
+// disable or a deny rule is a verdict and does not come here.
+func secureClientAssetCheckFailure(cfg *config.Config, decision config.AssetPolicyDecision) config.AssetPolicyDecision {
+	if cfg == nil || !cfg.SecureClientIntegration() {
+		return decision
+	}
+	decision.Mode, decision.Action, decision.WouldBlock = config.AssetPolicyModeObserve, "allow", true
+	return decision
+}
+
 func runtimeAssetDisableBlockDecision(targetType, name, connector, runtimeSurface, reason, source string) config.AssetPolicyDecision {
 	return config.AssetPolicyDecision{
 		Enabled:            true,
@@ -1968,7 +1985,9 @@ func runtimeAssetDisableBlockDecision(targetType, name, connector, runtimeSurfac
 
 func (a *APIServer) runtimeAssetIdentityDecision(ctx context.Context, targetType, name, connector, runtimeSurface string) config.AssetPolicyDecision {
 	mode := config.AssetPolicyModeObserve
-	if cfg := a.decisionConfig(ctx); cfg != nil && assetRuntimeModeIsAction(
+	// Secure Client never fails closed: an identity it cannot read is
+	// recorded as would-block, not refused.
+	if cfg := a.decisionConfig(ctx); cfg != nil && !cfg.SecureClientIntegration() && assetRuntimeModeIsAction(
 		cfg.EffectiveAssetPolicyModeForConnector(connector),
 	) {
 		mode = config.AssetPolicyModeAction

@@ -1274,7 +1274,7 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 					connectorName, journalErr)
 				// No answer leaves this process unjournaled. The 503
 				// closes the managed hook before the proposal is offered.
-				resp = pendingFailureHookDecision(resp)
+				resp = pendingFailureHookDecision(resp, a.secureClientHookChecksFailOpen(ctx))
 				// A journal failure is a store problem, not load: no
 				// capacity outcome.
 				persistCtx := telemetryPersistenceCtx
