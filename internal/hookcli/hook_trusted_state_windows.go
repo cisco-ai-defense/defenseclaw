@@ -553,22 +553,6 @@ func enterpriseManagedHookRuntimeFailureReason() string {
 	return "enterprise_managed_runtime_state_invalid"
 }
 
-// enterpriseManagedHookRuntimeDriftFailMode is the fail mode of a drifted
-// managed runtime: the configured mode the resolver recovered from
-// authenticated state, or closed when it could not establish one. Only a
-// Secure Client hook uses it (secureClientRuntimeFailureDelivery).
-func enterpriseManagedHookRuntimeDriftFailMode() string {
-	nativeEnterpriseHookRuntimeSnapshot.Lock()
-	defer nativeEnterpriseHookRuntimeSnapshot.Unlock()
-	if nativeEnterpriseHookRuntimeSnapshot.prepared &&
-		enterprisehooks.WindowsManagedRuntimeFailureClassOf(nativeEnterpriseHookRuntimeSnapshot.err) ==
-			enterprisehooks.WindowsManagedRuntimeFailureDrift &&
-		nativeEnterpriseHookRuntimeSnapshot.failMode == "open" {
-		return "open"
-	}
-	return "closed"
-}
-
 // windowsManagedRuntimeHomeAbsent reports whether the account's DefenseClaw
 // data folder the protected policy names does not exist.
 func windowsManagedRuntimeHomeAbsent(home string) bool {

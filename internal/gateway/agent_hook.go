@@ -624,13 +624,16 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			return
 		}
 		// A retained registration follows its configured outage mode while
-		// setup is unfinished. An absent agent remains denied until restart.
+		// setup is unfinished. An absent agent remains denied until restart,
+		// except under Secure Client, which never fails closed: its call goes
+		// through the ordinary policy path with the setup warning.
 		setupWarning := ""
 		if reason, state := a.health.connectorHookAdmission(connectorName); reason != "" {
 			cfg := a.runtimeConfigSnapshot()
-			if state != connectorHookSkipped && cfg != nil && !cfg.SecureClientIntegration() &&
-				!managed.IsManagedEnterprise(cfg.DeploymentMode) &&
-				cfg.EffectiveHookOutageFailModeForConnector(connectorName) == "open" {
+			if cfg != nil && cfg.SecureClientIntegration() ||
+				state != connectorHookSkipped && cfg != nil && !cfg.SecureClientIntegration() &&
+					!managed.IsManagedEnterprise(cfg.DeploymentMode) &&
+					cfg.EffectiveHookOutageFailModeForConnector(connectorName) == "open" {
 				// Continue through the ordinary policy path so a protected
 				// call can still receive its block during setup.
 				setupWarning = reason
@@ -3791,6 +3794,10 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 				Severity: "HIGH", Confidence: 1.0, Tags: []string{"tool-arguments"},
 			}},
 		}
+		if a.secureClientHookChecksFailOpen(ctx) {
+			// Secure Client never fails closed: recorded, not refused.
+			verdict.Action, verdict.Reason = "alert", secureClientUnparsedToolCallReason(req.ConnectorName)
+		}
 	case structuredToolEvent:
 		if req.ToolArgsProjectionUncertain {
 			a.recordParserUncertaintyMetricV8(ctx, req.ConnectorName, 1)
@@ -4058,6 +4065,10 @@ func unparsedToolCallReason(connectorName string) string {
 func trustedUnparsedToolCallReason(reason string) bool {
 	if reason == oversizeUninspectedReason || reason == copilotObserveUnparsedReason ||
 		reason == copilotObserveProtectedUnparsedReason {
+		return true
+	}
+	if secureClientUnparsedReason(strings.TrimPrefix(reason,
+		"rule "+unparsedProtectedPatchRuleID+": SSH authorized keys mutation; ")) {
 		return true
 	}
 	name, ok := strings.CutPrefix(reason, unparsedToolCallReasonPrefix)

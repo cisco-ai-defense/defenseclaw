@@ -529,6 +529,12 @@ func registrationRepairStep(err error) string {
 // It cannot judge a start payload it never received.
 func (a *APIServer) sessionStartCheck(connectorName string) func(context.Context) (bool, string) {
 	return func(ctx context.Context) (bool, string) {
+		if a.secureClientHookChecksFailOpen(ctx) {
+			// The Guardian owns Secure Client registrations, and Secure
+			// Client never fails closed: a failed registration check never
+			// blocks the session.
+			return false, ""
+		}
 		if refusal := a.codexStartRegistrationRefusal(ctx, connectorName); refusal != "" {
 			return true, refusal
 		}

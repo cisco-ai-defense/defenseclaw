@@ -2160,17 +2160,17 @@ def _hook_fail_mode_source_text(gc: object, key: str, has_override: bool, global
 
     saved_text = str(getattr(gc, "hook_fail_mode", "") or "").strip()
     global_saved = bool(getattr(gc, "_hook_fail_mode_saved", True)) and bool(saved_text)
-    if has_override:
-        return f"per-connector override (global default: {global_fm if global_saved else 'not set'})."
     resolver = getattr(gc, "hook_fail_mode_resolution", None)
     mode, source = resolver(key) if callable(resolver) else (global_fm, "config:guardrail.hook_fail_mode")
+    if source == "secure-client":
+        return f"{mode} under Secure Client, whose hooks never fail closed."
+    if has_override:
+        return f"per-connector override (global default: {global_fm if global_saved else 'not set'})."
     if source.startswith("pack-default:"):
         tier = source.split(":", 1)[1] or "default"
         return f"{mode} by default in the {tier} policy tier (guardrail.hook_fail_mode is not set)."
     if source == "managed-default":
         return f"{mode} by default on a managed install (guardrail.hook_fail_mode is not set)."
-    if source == "secure-client-default":
-        return f"{mode} by default under Secure Client (guardrail.hook_fail_mode is not set)."
     if source.startswith("config:") and source != "config:guardrail.hook_fail_mode":
         return f"{mode} from {source.split(':', 1)[1]}."
     return f"inherited from global default ({global_fm})."
@@ -2237,6 +2237,8 @@ def fail_mode_cmd(
     """
     managed_host = str(getattr(app.cfg, "deployment_mode", "") or "").strip().lower() == "managed_enterprise"
     secure_client = _secure_client_fail_mode(app)
+    if secure_client and mode == "closed":
+        ux.warn("Secure Client hooks never fail closed: a saved 'closed' is kept in config.yaml but does not apply.")
     single_explicit = False
     if connector_flag:
         if not _single_connector_uses_global_scope(app, connector_flag):

@@ -301,10 +301,10 @@ func TestStandaloneDevinHookFailModeFollowsTheConfig(t *testing.T) {
 	}
 }
 
-// TestSecureClientHookFailModesHonorPolicy keeps #1163 scoped to Secure
-// Client: there an explicit policy wins for every connector (codex,
-// claudecode and cursor included) and an unset policy resolves to open.
-func TestSecureClientHookFailModesHonorPolicy(t *testing.T) {
+// TestSecureClientHookFailModesAreAlwaysOpen: Secure Client hooks never fail
+// closed, so every connector (codex, claudecode and cursor included) is open,
+// and an explicit closed, global or per connector, is not honored there.
+func TestSecureClientHookFailModesAreAlwaysOpen(t *testing.T) {
 	cfg := &Config{DeploymentMode: "managed_enterprise", Enterprise: EnterpriseConfig{Profile: "secure_client"}}
 	cfg.Guardrail.Mode = "observe"
 	cfg.Guardrail.HookFailMode = "open"
@@ -321,10 +321,17 @@ func TestSecureClientHookFailModesHonorPolicy(t *testing.T) {
 			t.Errorf("secure client %s fail mode = %q, want open", connector, got)
 		}
 		cfg.Guardrail.Connectors[connector] = PerConnectorGuardrailConfig{HookFailMode: "closed"}
-		if got := cfg.EffectiveHookFailModeForConnector(connector); got != "closed" {
-			t.Errorf("explicit secure client %s fail mode = %q, want closed", connector, got)
+		if got := cfg.EffectiveHookFailModeForConnector(connector); got != "open" {
+			t.Errorf("explicit closed secure client %s fail mode = %q, want open", connector, got)
+		}
+		if got := cfg.EffectiveHookOutageFailModeForConnector(connector); got != "open" {
+			t.Errorf("explicit closed secure client %s outage mode = %q, want open", connector, got)
 		}
 		cfg.Guardrail.Connectors[connector] = PerConnectorGuardrailConfig{HookFailMode: "open"}
+	}
+	cfg.Guardrail.HookFailMode = "closed"
+	if got := cfg.EffectiveActionHookFailModeForConnector("copilot"); got != "open" {
+		t.Errorf("global closed secure client copilot action fail mode = %q, want open", got)
 	}
 }
 
@@ -332,7 +339,7 @@ func TestSecureClientHookFailModesHonorPolicy(t *testing.T) {
 // unset hook fail mode is open under Secure Client and closed for OSS,
 // standalone enterprise and every other managed install (Cursor outside
 // Secure Client keeps its action->closed / observe->open rule). Explicit
-// closed always wins.
+// closed wins everywhere except Secure Client, which never fails closed.
 func TestUnsetHookFailModeIsOpenOnlyUnderSecureClient(t *testing.T) {
 	profiles := []struct {
 		name, deploymentMode, profile string
@@ -355,8 +362,8 @@ func TestUnsetHookFailModeIsOpenOnlyUnderSecureClient(t *testing.T) {
 				t.Errorf("%s/%s unset fail mode = %q, want %q", p.name, connector, got, want)
 			}
 			cfg.Guardrail.HookFailMode = "closed"
-			if got := cfg.EffectiveHookFailModeForConnector(connector); got != "closed" {
-				t.Errorf("%s/%s explicit closed fail mode = %q, want closed", p.name, connector, got)
+			if got := cfg.EffectiveHookFailModeForConnector(connector); got != want {
+				t.Errorf("%s/%s explicit closed fail mode = %q, want %q", p.name, connector, got, want)
 			}
 		}
 	}
@@ -375,8 +382,8 @@ func TestUnsetHookFailModeIsOpenOnlyUnderSecureClient(t *testing.T) {
 			t.Errorf("secure client %s codex \"Open\" fail mode = %q, want open", mode, got)
 		}
 		sc.Guardrail.HookFailMode = "invalid"
-		if got := sc.EffectiveHookFailModeForConnector("codex"); got != "closed" {
-			t.Errorf("secure client %s codex invalid fail mode = %q, want closed", mode, got)
+		if got := sc.EffectiveHookFailModeForConnector("codex"); got != "open" {
+			t.Errorf("secure client %s codex invalid fail mode = %q, want open", mode, got)
 		}
 	}
 

@@ -2504,9 +2504,9 @@ def test_claude_settings_env_closed_does_not_verify_a_render_that_reads_the_env(
     [
         ("codex", "closed", False, "fail"),
         ("devin", "closed", False, "fail"),
-        ("devin", "closed", True, "warn"),
-        # A per-user render no longer carries an open line (sa-port-peer pins it
-        # closed), so the Secure Client open case has no per-user fixture here.
+        # A Secure Client config never desires closed (its hooks never fail
+        # closed), and a per-user render no longer carries an open line
+        # (sa-port-peer pins it closed), so Secure Client has no fixture here.
     ],
 )
 def test_doctor_never_passes_a_render_that_reads_the_agent_env(

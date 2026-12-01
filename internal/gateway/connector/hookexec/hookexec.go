@@ -613,6 +613,11 @@ func runHook(ctx context.Context, opts Options) int {
 	// only (internal/cli: the Windows runtime generation or the Unix runtime
 	// descriptor), never from a connector or the caller's environment.
 	failMode := normalizeFailMode(opts.FailMode)
+	if secureClientFailsOpen(opts) {
+		// A Secure Client hook never fails closed (secureClientFailsOpen):
+		// every failure path below reads this open mode.
+		failMode, opts.FailMode, opts.StrictAvailability = "open", "open", false
+	}
 	if opts.StrictAvailability && !opts.ManagedEnterprise && (sp.connector == "copilot" || sp.connector == "antigravity") {
 		// Strict availability closes a per-user Copilot CLI or Antigravity
 		// hook whatever mode it was rendered with, as copilot-hook.sh and
@@ -2374,12 +2379,35 @@ func answeredErrorReason(opts Options) string {
 // authentication refusal, a local event binding or hook contract mismatch),
 // an invalid request or a budget the hook spent itself. Outside Secure
 // Client it is closed whatever the user or administrator chose for outages;
-// Secure Client keeps failMode.
+// a Secure Client hook is open (secureClientFailsOpen).
 func nonOutageFailMode(opts Options, failMode string) string {
-	if opts.SecureClient {
-		return failMode
+	if secureClientFailsOpen(opts) {
+		return "open"
 	}
 	return "closed"
+}
+
+// secureClientFailsOpen reports a Secure Client hook. A Secure Client hook
+// never fails closed: every failure it meets allows the call and records the
+// failure in the hook-failure log, whatever the administrator's config, the
+// runtime state or the environment say. That covers a gateway outage or an
+// answer that came too late, an HTTP error or unusable answer, a missing or
+// unreadable token, an oversized payload, an invalid, drifted or unenrolled
+// runtime, a gateway peer it cannot verify, an install or upgrade window and
+// an unbound hook command. Only the gateway's verdict blocks a call. Every
+// other profile keeps its own fail modes.
+func secureClientFailsOpen(opts Options) bool {
+	return quietManagedFailureStderr(opts)
+}
+
+// secureClientOpen applies secureClientFailsOpen to a failure answer: a
+// Secure Client hook answers it open, without strict availability.
+func secureClientOpen(opts *Options, failMode string) string {
+	if !secureClientFailsOpen(*opts) {
+		return failMode
+	}
+	opts.FailMode, opts.StrictAvailability = "open", false
+	return "open"
 }
 
 // withManagedOutage marks opts for a failure caused by err, a gateway outage
@@ -2697,12 +2725,11 @@ func handleMissingToken(opts Options, sp spec, failMode, tokenFile string) int {
 
 // secureClientAvailabilityMode is the fail mode of a managed hook's local
 // availability gap: a missing, empty or unreadable token, or a payload over
-// the cap. Under Secure Client the configured mode decides; strict
-// availability (an install window or an invalid runtime) still closes. Every
-// other managed hook stays closed.
-func secureClientAvailabilityMode(opts Options, failMode string) string {
-	if opts.SecureClient && secureClientHook(opts) && !opts.StrictAvailability {
-		return failMode
+// the cap. A Secure Client hook is open (secureClientFailsOpen). Every other
+// managed hook stays closed.
+func secureClientAvailabilityMode(opts Options, _ string) string {
+	if secureClientFailsOpen(opts) {
+		return "open"
 	}
 	return "closed"
 }
@@ -2816,18 +2843,12 @@ func handleOversized(ctx context.Context, opts Options, sp spec, failMode string
 	return emitFailOpenAllow(opts, sp, managedHookOversizedReason)
 }
 
-// ManagedHookBlockMessage is the only text a Secure Client hook
-// (quietManagedFailureStderr) writes to stderr on a failure path, and only
-// when it blocks on a failure rather than a gateway verdict. Agents surface
-// hook stderr to the user (Claude Code makes it the block message), so those
-// failures carry no diagnostics there: every decision is already in the
-// durable record (recordManagedHookDecision).
-const ManagedHookBlockMessage = "Cisco AI Defense could not verify this request; it was blocked by your organization's policy."
-
 // quietManagedFailureStderr reports a hook whose failure paths keep their
 // diagnostics off the agent's stderr: an authenticated Secure Client hook
 // (opts.SecureClient and secureClientHook), whose installer and Guardian
-// repair the endpoint and whose every decision is in the durable record.
+// repair the endpoint and whose every decision is in the durable record
+// (recordManagedHookDecision). Agents surface hook stderr to the user, and
+// such a hook never blocks on a failure (secureClientFailsOpen).
 // Per-user hooks and the standalone profiles keep their diagnostics and
 // fail-closed texts, which tell the user what to do.
 func quietManagedFailureStderr(opts Options) bool {
@@ -2835,13 +2856,10 @@ func quietManagedFailureStderr(opts Options) bool {
 }
 
 // writeFailureDiagnostic writes a failure path's stderr line. A Secure Client
-// hook (quietManagedFailureStderr) writes ManagedHookBlockMessage when it
-// blocks and nothing when it allows; every other hook keeps its diagnostic.
-func writeFailureDiagnostic(opts Options, blocked bool, format string, args ...any) {
+// hook (quietManagedFailureStderr) writes nothing; every other hook keeps its
+// diagnostic.
+func writeFailureDiagnostic(opts Options, _ bool, format string, args ...any) {
 	if quietManagedFailureStderr(opts) {
-		if blocked {
-			fmt.Fprintln(opts.Stderr, ManagedHookBlockMessage)
-		}
 		return
 	}
 	fmt.Fprintf(opts.Stderr, format, args...)
@@ -3620,8 +3638,12 @@ func failResponse(opts Options, sp spec, failMode, reason string) int {
 // runs (managedLifecycleActive), the call is closed, with strict
 // availability, so an install or upgrade that starts during a call closes
 // it as well (GAP-0893, GAP-0894, GAP-0916, GAP-1074, GAP-1075). It returns
-// the fail mode to answer with.
+// the fail mode to answer with. A Secure Client hook stays open through its
+// lifecycle (secureClientFailsOpen).
 func closeDuringInstall(opts *Options, failMode string) string {
+	if secureClientFailsOpen(*opts) {
+		return secureClientOpen(opts, failMode)
+	}
 	perUser := perUserInstallInProgress(*opts)
 	if !perUser && !managedLifecycleActive(*opts) {
 		return failMode
@@ -4109,19 +4131,13 @@ func ManagedEnrollmentGap(reason string) bool {
 const ManagedRuntimeDriftReason = "enterprise_managed_runtime_drift"
 
 // managedRuntimeFailureMode is the fail mode of a managed runtime failure.
-// A Secure Client hook (opts.SecureClient and secureClientHook) on an
-// account that is not enrolled yet (ManagedEnrollmentGap) follows its fail
-// mode, which internal/cli sets to the profile's open default (#1163) or to
-// closed under strict availability. Drifted runtime state with no integrity
-// finding (ManagedRuntimeDriftReason) is repairable drift, so a Secure
-// Client hook follows its fail mode there too: internal/cli supplies the
-// configured mode the resolver recovered from authenticated state, or closed
-// when none could be established. Every other runtime failure (a missing or
-// invalid runtime the account could have changed, an integrity boundary),
-// and every failure outside Secure Client, fails closed.
-func managedRuntimeFailureMode(opts Options, reason string) string {
-	if opts.SecureClient && secureClientHook(opts) && (ManagedEnrollmentGap(reason) || reason == ManagedRuntimeDriftReason) {
-		return normalizeFailMode(opts.FailMode)
+// A Secure Client hook is open for every runtime failure (an account not
+// enrolled yet, drifted state, a missing or invalid runtime): it never fails
+// closed (secureClientFailsOpen). Every failure outside Secure Client fails
+// closed.
+func managedRuntimeFailureMode(opts Options, _ string) string {
+	if secureClientFailsOpen(opts) {
+		return "open"
 	}
 	return "closed"
 }
@@ -4142,8 +4158,12 @@ func managedRuntimeFailureMode(opts Options, reason string) string {
 // a service PID that moved). A standalone hook keeps both closed (only a
 // proven stopped service is its outage, ManagedOutageFailsOpen). Every other
 // peer failure (a positively identified foreign owner of the gateway port, a
-// peer that failed the structural checks) fails closed.
+// peer that failed the structural checks) fails closed. A Secure Client hook
+// is open for every peer failure (secureClientFailsOpen).
 func managedPeerFailMode(opts Options, failMode string, err error) string {
+	if secureClientFailsOpen(opts) {
+		return "open"
+	}
 	if errors.Is(err, errManagedGatewayPortHeld) {
 		return "closed"
 	}

@@ -801,10 +801,10 @@ def proxy_outage_source(cfg: Any, connector: str) -> str:
     guardrail = cfg.guardrail
     mode, source = guardrail.hook_fail_mode_resolution(connector)
     effective = normalize_fail_mode(guardrail.effective_hook_outage_fail_mode(connector))
-    if source == "secure-client-default":
+    if source == "secure-client":
         return (
-            f"set by Secure Client ({effective} unless the administrator chose otherwise); "
-            "the policy tier does not change it."
+            f"set by Secure Client ({effective}: its hooks never fail closed); "
+            "neither a saved mode nor the policy tier changes it."
         )
     if source == "managed-default":
         return (

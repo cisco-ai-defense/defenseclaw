@@ -407,8 +407,8 @@ func logHookFailureOf(opts Options, sp spec, reason, category, failMode string, 
 	if entry.EventID != "" && opts.Stderr != nil && !quietManagedFailureStderr(opts) {
 		// The answer names the record, so the refusal can be looked up
 		// although the gateway that writes the audit log did not see it
-		// (mgmt-p1 GAP-0134). A Secure Client block shows only
-		// ManagedHookBlockMessage; its row keeps the event id.
+		// (mgmt-p1 GAP-0134). A Secure Client hook writes nothing to the
+		// agent's stderr; its row keeps the event id.
 		fmt.Fprintf(opts.Stderr, "defenseclaw: event_id=%s: this refusal is recorded in %s\n",
 			entry.EventID, filepath.Join(logDir, "hook-failures.jsonl"))
 	}
