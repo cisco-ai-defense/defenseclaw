@@ -321,6 +321,45 @@ func TestSessionStartArrivalWaitDoesNotHoldCallerRunSlot(t *testing.T) {
 	}
 }
 
+// Secure Client never fails closed: a Codex call whose session start has no
+// verdict yet (SESSION-START-PENDING), or whose start check did not finish,
+// goes on to its own evaluation instead of being blocked. A start blocked by
+// a verdict still blocks, and a standalone host keeps both refusals.
+func TestSecureClientCodexCallIsNotBlockedByAnIncompleteSessionStart(t *testing.T) {
+	previous := sessionStartGateMaxWait
+	t.Cleanup(func() { sessionStartGateMaxWait = previous })
+	sessionStartGateMaxWait = 50 * time.Millisecond
+	ctx := withAuthenticatedHookConnector(context.Background(), "codex")
+	for _, profile := range []string{"secure_client", "standalone"} {
+		t.Run(profile, func(t *testing.T) {
+			h := newSessionStartGateHarness(t)
+			h.api.scannerCfg.DeploymentMode = string(config.DeploymentModeManagedEnterprise)
+			h.api.scannerCfg.Enterprise.Profile = profile
+			blocks := profile == "standalone"
+
+			pending := h.api.sessionStartGate.begin(sessionStartGateKey(ctx, "codex", "pending"))
+			action, findings := h.toolCall("pending")
+			if got := action == guardrailActionBlock || slices.Contains(findings, "SESSION-START-PENDING"); got != blocks {
+				t.Fatalf("pending start: action=%q findings=%v, want blocked=%v", action, findings, blocks)
+			}
+			pending.finish(false, "")
+
+			unfinished := h.api.sessionStartGate.begin(sessionStartGateKey(ctx, "codex", "unfinished"))
+			unfinished.finish(true, sessionStartUnfinishedReason)
+			action, findings = h.toolCall("unfinished")
+			if got := action == guardrailActionBlock || slices.Contains(findings, "SESSION-START-BLOCKED"); got != blocks {
+				t.Fatalf("unfinished start check: action=%q findings=%v, want blocked=%v", action, findings, blocks)
+			}
+
+			verdict := h.api.sessionStartGate.begin(sessionStartGateKey(ctx, "codex", "verdict"))
+			verdict.finish(true, "rule CODEX-START: blocked by policy")
+			if action, findings := h.toolCall("verdict"); action != guardrailActionBlock || !slices.Contains(findings, "SESSION-START-BLOCKED") {
+				t.Fatalf("start blocked by a verdict: action=%q findings=%v, want block", action, findings)
+			}
+		})
+	}
+}
+
 // Secure Client never fails closed: a Codex SessionStart does not run the
 // registration repair (the Guardian owns its registrations), so a failed
 // repair cannot refuse the start or block the session's calls.

@@ -603,6 +603,13 @@ func sessionStartVerdictBlocks(resp agentHookResponse) bool {
 	return strings.EqualFold(resp.RawAction, guardrailActionBlock) && resp.Mode == "action"
 }
 
+// sessionStartCheckIncomplete reports a gate refusal that is no start policy
+// verdict: the start's verdict did not arrive in the call's window, or its
+// check did not finish.
+func sessionStartCheckIncomplete(reason string) bool {
+	return reason == sessionStartPendingReason || reason == sessionStartBlockedReason(sessionStartUnfinishedReason)
+}
+
 // sessionStartGateRefusal answers a call the gate refuses, in the
 // connector's verdict shape and mode.
 func (a *APIServer) sessionStartGateRefusal(

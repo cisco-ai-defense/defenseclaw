@@ -1114,7 +1114,11 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 		}
 		if !gated && !hookSideRefusal(ctx) && sessionStartGateEvent(req.HookEventName) {
 			if reason, refuse := a.sessionStartGate.await(ctx, startGateKey, sessionStartGateWait(connectorName, req.HookEventName),
-				a.sessionStartArrival(ctx, profile, connectorName), a.sessionStartCheck(connectorName)); refuse {
+				a.sessionStartArrival(ctx, profile, connectorName), a.sessionStartCheck(connectorName)); refuse &&
+				!(sessionStartCheckIncomplete(reason) && a.secureClientHookChecksFailOpen(ctx)) {
+				// Secure Client never fails closed: a call whose session start
+				// has no verdict yet, or whose start check did not finish, goes
+				// on to its own evaluation. A start policy verdict still blocks.
 				resp, gated = a.sessionStartGateRefusal(ctx, profile, connectorName, req, payload, reason), true
 			}
 		}
