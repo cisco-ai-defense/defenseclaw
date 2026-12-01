@@ -744,8 +744,10 @@ func TestInvocationRefusesAnSSHThatShares(t *testing.T) {
 	}
 }
 
-// spawnSites are the files under internal/sandbox/openshell that start processes
-// themselves, and why each needs no ssh shim. Everything that runs the
+// spawnSites are the files of the sandbox layer (internal/sandbox) that start
+// processes themselves, and why each needs no ssh shim. OpenShell backend files
+// are keyed relative to internal/sandbox/openshell, the neutral packages by their
+// own directory (sandboxcli/...), as when they all lived under internal/openshell. Everything that runs the
 // OpenShell CLI for a sandbox session goes through Invocation.Command
 // (cli.go), which gives it the shim; a new process spawn elsewhere must
 // either do the same or be added here with its reason.
@@ -762,10 +764,19 @@ var spawnSites = map[string]string{
 
 func TestOnlyKnownFilesStartProcesses(t *testing.T) {
 	found := map[string]bool{}
-	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return err
 		}
+		rel, err := filepath.Rel("..", path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if !strings.Contains(rel, "/") {
+			return nil // internal/sandbox's own doc file, not a package that runs anything
+		}
+		key := strings.TrimPrefix(rel, "openshell/")
 		f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
 		if err != nil {
 			return err
@@ -784,7 +795,7 @@ func TestOnlyKnownFilesStartProcesses(t *testing.T) {
 			if pkg, ok := sel.X.(*ast.Ident); ok {
 				switch pkg.Name + "." + sel.Sel.Name {
 				case "exec.Command", "exec.CommandContext", "processutil.CommandContext", "os.StartProcess", "syscall.Exec", "syscall.ForkExec", "exec.Cmd":
-					found[filepath.ToSlash(path)] = true
+					found[key] = true
 				}
 			}
 			return true
