@@ -108,6 +108,9 @@ func TestOptInCatalog(t *testing.T) {
 				}
 			}
 		}
+		if !control.Links {
+			t.Fatalf("%s does not deny the name changes of its files", control.ID)
+		}
 		if strings.HasPrefix(control.ID, FamilyCredentialFileRead) && (control.Access != AccessOpen || len(control.Postfixes) != 0) {
 			t.Fatalf("%s must be an exact-file open control", control.ID)
 		}
@@ -127,7 +130,7 @@ func TestOptInCatalog(t *testing.T) {
 }
 
 func TestOptInValidationRefusesWideningShapes(t *testing.T) {
-	base := Control{ID: ControlAgentHookConfigWrite, RuleID: "r", Subject: SubjectDescendants, Access: AccessWrite, Files: []string{".a/b"}}
+	base := Control{ID: ControlAgentHookConfigWrite, RuleID: "r", Subject: SubjectDescendants, Access: AccessWrite, Links: true, Files: []string{".a/b"}}
 	for name, mutate := range map[string]func(*Control){
 		"agent subject":   func(c *Control) { c.Subject = "" },
 		"directory":       func(c *Control) { c.Dirs = []string{".config/"} },
@@ -137,7 +140,7 @@ func TestOptInValidationRefusesWideningShapes(t *testing.T) {
 		"dotdot postfix":  func(c *Control) { c.Postfixes = []string{"/a/../b"} },
 		"absolute file":   func(c *Control) { c.Files = []string{"/etc/shadow"} },
 		"unknown id":      func(c *Control) { c.ID = "kernel.anything" },
-		"read links":      func(c *Control) { c.Access, c.Links = AccessOpen, true },
+		"no links":        func(c *Control) { c.Links = false },
 	} {
 		control := base
 		mutate(&control)

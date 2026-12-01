@@ -1318,8 +1318,8 @@ enterprise:
 
 | Control | Rule | What a process the agent starts cannot do |
 | --- | --- | --- |
-| `kernel.credential_file_read` | `PATH-AWS-CREDS`, `PATH-AWS-CONFIG`, `PATH-KUBE`, `PATH-DOCKER`, `secrets.cloud_credential_read` | Open `~/.aws/credentials`, `~/.aws/config`, the gcloud application default credentials and token databases, the Azure token caches, `~/.kube/config` or `~/.docker/config.json`, by any path spelling or tool. You can also list one of its parts, such as `kernel.credential_file_read.kube` |
-| `kernel.agent_hook_config_write` | `tamper.agent_hook_config_write` | Write, truncate, hard-link, rename onto or away from, or symlink an agent's hook or settings file: the per-user files under the home and the project files every agent reads (for example `.claude/settings.json`, `.github/copilot/settings.json`, `.kiro/hooks/defenseclaw.json`) |
+| `kernel.credential_file_read` | `PATH-AWS-CREDS`, `PATH-AWS-CONFIG`, `PATH-KUBE`, `PATH-DOCKER`, `secrets.cloud_credential_read` | Open `~/.aws/credentials`, `~/.aws/config`, the gcloud application default credentials and token databases, the Azure token caches, `~/.kube/config` or `~/.docker/config.json`, by any path spelling or tool, or hard-link or rename one (or a folder it is in) to open it under another name. You can also list one of its parts, such as `kernel.credential_file_read.kube` |
+| `kernel.agent_hook_config_write` | `tamper.agent_hook_config_write` | Write (including opening it to empty it), hard-link, rename onto or away from, or symlink an agent's hook or settings file, or rename a folder it is in: the per-user files under the home and the project files every agent reads (for example `.claude/settings.json`, `.github/copilot/settings.json`, `.kiro/hooks/defenseclaw.json`) |
 
 Things to know before you turn them on:
 
@@ -1327,6 +1327,9 @@ Things to know before you turn them on:
 - `~/.npmrc` and `~/.netrc` are not in the set (`npm` and `git` read them on every run); they stay hook rules.
 - A process outside the agent's process tree is not covered, for example a command handed to a `tmux` server or `systemd-run --user` that was already running.
 - Like the built-in controls, they deny only for connectors whose guardrail is in action mode, only on Linux, and only with Tetragon 1.7.x and BPF LSM.
+- `kernel.agent_hook_config_write` does not deny deleting a hook or settings file, or shortening it with the `truncate` command.
+- Deleting the `defenseclaw-controls-*` policy with `tetra` also stops the `defenseclaw-descendants-*` policy, until the intent changes.
+- Before you downgrade to a release earlier than 1.0.12, remove `controls` and apply the change, then check that `enterprise linux kernel status` lists no `defenseclaw-descendants-*` policy. Older helpers do not know these policies and cannot remove them.
 
 ### Burn-in
 

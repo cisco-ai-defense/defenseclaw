@@ -18,8 +18,8 @@ import (
 )
 
 // The drop-in's backend: unset and auto leave Backend empty (auto), a named
-// backend is carried, and a malformed value is auto with a note, like every
-// other malformed drop-in value.
+// backend is carried, and a malformed value is kept as unknown with a note:
+// the selection caps it, it never runs as Tetragon.
 func TestIntentReadsTheKernelBackend(t *testing.T) {
 	for value, want := range map[string]kernelbackend.Kind{
 		"":         "",
@@ -36,7 +36,7 @@ func TestIntentReadsTheKernelBackend(t *testing.T) {
 		}
 	}
 	intent := IntentFromLookup(func(name string) (string, bool) { return "falco", name == EnvKernelBackend })
-	if intent.Backend != "" || !slices.Contains(intent.Problems, WarnConfigInvalid+":"+EnvKernelBackend) {
+	if intent.Backend != kernelbackend.KindUnknown || !slices.Contains(intent.Problems, WarnConfigInvalid+":"+EnvKernelBackend) {
 		t.Fatalf("falco: backend %q problems %v", intent.Backend, intent.Problems)
 	}
 	if got := IntentFromLookup(func(string) (string, bool) { return "", false }); got.Backend != "" {

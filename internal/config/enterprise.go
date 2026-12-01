@@ -583,18 +583,15 @@ func (t EnterpriseTetragonConfig) Effective() EnterpriseTetragonConfig {
 }
 
 // kernel is the old block under its new name. It has no backend key, so it
-// runs with the default, auto: Tetragon on every host the old block could run
-// on (auto prefers Shirudo only on a Shirudo-enforcing host, where Tetragon
-// cannot load its programs at all). So an upgraded host renders the same
-// drop-in and runs the same way it did.
+// runs with the default, auto, which uses the host's Tetragon. So an upgraded
+// host renders the same drop-in and runs the same way it did.
 func (t EnterpriseTetragonConfig) kernel() EnterpriseKernelConfig {
 	return EnterpriseKernelConfig{Mode: t.Mode, BurnIn: t.BurnIn, EnforceAck: t.EnforceAck, CustomerEvents: t.CustomerEvents}
 }
 
 // Kernel backends (enterprise.kernel.backend).
 const (
-	// KernelBackendAuto (default) uses a Shirudo-enforcing host's shield when
-	// one is there, otherwise the host's Tetragon.
+	// KernelBackendAuto (default) uses the host's Tetragon in this release.
 	KernelBackendAuto = "auto"
 	// KernelBackendTetragon uses the host's Tetragon 1.7.x only.
 	KernelBackendTetragon = "tetragon"
@@ -623,8 +620,8 @@ type EnterpriseKernelConfig struct {
 	// the mode is capped at consume with a reason.
 	Backend string `mapstructure:"backend" yaml:"backend,omitempty"`
 	// BurnIn, EnforceAck and CustomerEvents are as in
-	// EnterpriseTetragonConfig. An enforce_ack approves one backend's
-	// digest: approving Tetragon does not approve Shirudo.
+	// EnterpriseTetragonConfig. An enforce_ack approves the digest of the
+	// built-in controls plus the opt-in Controls turned on.
 	BurnIn         string              `mapstructure:"burn_in" yaml:"burn_in,omitempty"`
 	EnforceAck     TetragonEnforceAcks `mapstructure:"enforce_ack" yaml:"enforce_ack,omitempty"`
 	CustomerEvents string              `mapstructure:"customer_events" yaml:"customer_events,omitempty"`

@@ -6905,7 +6905,7 @@
           "description": "Linux standalone only: how the root sensor helper uses a kernel backend for DefenseClaw's built-in kernel controls. consume reads the backend's events; observe also loads the controls in monitor mode; enforce lets them deny once enforce_ack matches. enterprise.tetragon is its old name (accepted until 1.2.0; do not write both). macOS and Windows ignore it.",
           "properties": {
             "backend": {
-              "description": "auto (default): a Shirudo-enforcing host's DefenseClaw shield when there is one (Preview), otherwise the host's Tetragon. tetragon, shirudo or native (cn_proc and fanotify, observation only) name one backend; a named backend the host lacks is never replaced by another one.",
+              "description": "auto (default): the host's Tetragon in this release. tetragon, shirudo (Preview) or native (cn_proc and fanotify, observation only) name one backend; a named backend the host lacks is never replaced by another one.",
               "type": "string",
               "enum": [
                 "auto",

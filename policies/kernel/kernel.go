@@ -350,8 +350,10 @@ func validateOptIn(controls []Control) error {
 			return fmt.Errorf("kernel opt-in controls: %s names only files and postfixes", control.ID)
 		case len(control.Files)+len(control.Postfixes) == 0:
 			return fmt.Errorf("kernel opt-in controls: %s names no path", control.ID)
-		case control.Links && control.Access != AccessWrite:
-			return fmt.Errorf("kernel opt-in controls: %s links needs a write control", control.ID)
+		case !control.Links:
+			// A rename of the file, or of a folder it is in, and a new hard
+			// link to it are other names a child could open it by.
+			return fmt.Errorf("kernel opt-in controls: %s must set links (every opt-in control denies the name changes of its files)", control.ID)
 		}
 		seen[control.ID] = true
 		if err := validateRelative(control.ID, control.Files, nil); err != nil {

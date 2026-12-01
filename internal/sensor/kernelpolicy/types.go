@@ -365,13 +365,11 @@ func (d Dirs) Lock() string { return d.State + "/tetragon.lock" }
 // they are rendered for, and no per-host input.
 func Digest() string { return kernel.Digest() }
 
-// AckMatches reports whether ack approves this build's control set.
-func AckMatches(ack string) bool { return kernel.AckMatches(ack) }
-
 // Intent is what the drop-in asks for. Only root-owned inputs reach it.
 type Intent struct {
 	Mode Mode
-	// Backend is the kernel backend the drop-in asks for; empty is auto.
+	// Backend is the kernel backend the drop-in asks for; empty is auto,
+	// and a name this build does not know is kernelbackend.KindUnknown.
 	Backend kernelbackend.Kind
 	// Controls are the opt-in control ids the drop-in turns on, sorted
 	// (kernel.Expand). They change the kernel_policy digest (Digest).
@@ -509,11 +507,13 @@ func IntentFromLookup(lookup Lookup) Intent {
 		}
 	}
 	if value, ok := lookup(EnvKernelBackend); ok {
+		// A name this build does not know is kept as unknown, which the
+		// backend selection caps with a reason: never run as Tetragon.
 		backend, err := kernelbackend.ParseKind(value)
-		switch {
-		case err != nil:
+		if err != nil {
 			*notes = append(*notes, WarnConfigInvalid+":"+EnvKernelBackend)
-		case backend != kernelbackend.KindAuto:
+		}
+		if backend != kernelbackend.KindAuto {
 			intent.Backend = backend
 		}
 	}

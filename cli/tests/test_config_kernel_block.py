@@ -13,12 +13,20 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import yaml
 
-from defenseclaw.config import effective_kernel, effective_tetragon, kernel_block
+from defenseclaw.config import (
+    KERNEL_OPTIN_FAMILIES,
+    effective_kernel,
+    effective_tetragon,
+    expand_kernel_controls,
+    kernel_block,
+)
 
 _PLANE_C = SimpleNamespace(enabled=True, enable_host_plane=True, planes=["a", "b", "c"])
 _MANAGED = {"deployment_mode": "managed_enterprise", "runtime": _PLANE_C, "os_name": "linux"}
@@ -74,7 +82,47 @@ def test_effective_kernel_controls(monkeypatch: pytest.MonkeyPatch) -> None:
     view = effective_kernel(
         _doc("kernel", controls=["kernel.agent_hook_config_write", "KERNEL.CREDENTIAL_FILE_READ"]), **_MANAGED
     )
-    assert view["controls"][0] == ["kernel.agent_hook_config_write", "kernel.credential_file_read"]
+    # Families expand to their ids, as Go's Effective shows them.
+    credentials = KERNEL_OPTIN_FAMILIES["kernel.credential_file_read"]
+    assert view["controls"][0] == ["kernel.agent_hook_config_write", *credentials]
     assert "Preview" in view["controls"][1]
+    for bad in (["kernel.ssh_private_key_read"], ["kernel.credential_file_read.npmrc"]):
+        with pytest.raises(ValueError, match="enterprise.kernel.controls"):
+            effective_kernel(_doc("kernel", controls=bad), **_MANAGED)
     # The old name has no controls key.
     assert effective_kernel(_doc("tetragon", mode="observe"), **_MANAGED)["controls"][0] == []
+
+
+def test_a_block_of_empty_values_is_not_written() -> None:
+    # Go's kernelEmpty: an empty value writes nothing, so the old block runs.
+    document = _doc("kernel", mode="")
+    document["enterprise"]["tetragon"] = {"mode": "observe"}
+    assert kernel_block(document) == ({"mode": "observe"}, "tetragon")
+    assert kernel_block(_doc("kernel", controls=[], enforce_ack="")) == ({"controls": [], "enforce_ack": ""}, "kernel")
+
+
+def test_effective_tetragon_shows_a_kernel_only_block(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DEFENSECLAW_DEPLOYMENT_MODE", raising=False)
+    view = effective_tetragon(_doc("kernel", mode="observe", burn_in="24h"), **_MANAGED)
+    assert view["mode"] == ("observe", "config:enterprise.kernel.mode")
+    assert view["burn_in"][0] == "24h"
+
+
+def test_expand_kernel_controls() -> None:
+    assert expand_kernel_controls([" KERNEL.AGENT_HOOK_CONFIG_WRITE", "kernel.agent_hook_config_write", None, ""]) == [
+        "kernel.agent_hook_config_write"
+    ]
+    assert expand_kernel_controls(["kernel.credential_file_read.kube"]) == ["kernel.credential_file_read.kube"]
+    with pytest.raises(ValueError):
+        expand_kernel_controls(["kernel.everything"])
+
+
+def test_optin_table_matches_the_catalog() -> None:
+    catalog = Path(__file__).resolve().parents[2] / "policies" / "kernel" / "optin" / "linux" / "controls.yaml"
+    if not catalog.is_file():
+        pytest.skip("the policies tree is not next to the CLI (installed wheel)")
+    ids = sorted(control["id"] for control in yaml.safe_load(catalog.read_text())["controls"])
+    mirrored = sorted({control for family in KERNEL_OPTIN_FAMILIES.values() for control in family})
+    assert mirrored == ids
+    for family, members in KERNEL_OPTIN_FAMILIES.items():
+        assert all(member == family or member.startswith(family + ".") for member in members)

@@ -69,11 +69,12 @@ var overrideForbiddenDirs = []string{
 var overrideForbiddenFiles = []string{"/claude.md", "/agents.md", "/.mcp.json", "/mcp.json"}
 
 // descendantsWaivable are the forbidden fragments a descendants-family
-// Override may name, behind the agent-process exemption that leads its hook:
-// the provider credentials and agent state roots that the opt-in controls
-// protect from the agent's children. The agent's own reads and writes of
-// them are exempt, which is what rule 4 protects. The hook runtime, the
-// repository and the instruction files stay forbidden everywhere.
+// Override may name, behind the agent-process exemption that leads its hook,
+// and then only in a value of the opt-in catalog (optInValues): the provider
+// credentials and agent state roots that the opt-in controls protect from
+// the agent's children. The agent's own reads and writes of them are exempt,
+// which is what rule 4 protects. The hook runtime, the repository and the
+// instruction files stay forbidden everywhere.
 var descendantsWaivable = map[string]bool{
 	"/.aws/": true, "/.config/gcloud/": true, "/.azure/": true, "/.kube/": true, "/.docker/": true,
 	"/.claude/": true, "/.codex/": true, "/.cursor/": true, "/.config/github-copilot/": true,
@@ -371,7 +372,7 @@ func lintSelectors(h int, args []tpArg, selectors []tpSelector, lsm, enforcing, 
 				add(2, h, s, "Override selector mixes the binaries and pid anchors (they are alternatives)")
 			}
 		}
-		if descendants && override && !(rootExempt && exemptsAnchorOf(selectors[0], sel)) {
+		if descendants && override && (!rootExempt || !exemptsAnchorOf(selectors[0], sel)) {
 			add(2, h, s, "a descendants Override must follow the anchor its hook's agent-process exemption names")
 		}
 		if noPost && descendants {
@@ -435,6 +436,16 @@ func lintPaths(h, s int, arg tpMatchArg, override, waived bool, opts LintOptions
 	if arg.Operator != "Equal" && arg.Operator != "Prefix" {
 		add(6, h, s, "path operator %q is not Equal or Prefix", arg.Operator)
 	}
+	// A descendants Override waives rule 4 only for the opt-in catalog's own
+	// files and their folders under an enrolled home, never for another path
+	// under the same fragment (an agent's credential file in its state root).
+	var values map[string]bool
+	catalog := func() map[string]bool {
+		if values == nil {
+			values = optInValues(opts.Homes)
+		}
+		return values
+	}
 	for _, value := range arg.Values {
 		trimmed := strings.TrimSuffix(value, "/")
 		switch {
@@ -466,7 +477,7 @@ func lintPaths(h, s int, arg tpMatchArg, override, waived bool, opts LintOptions
 			}
 		}
 		if override {
-			if fragment := forbiddenOverride(value); fragment != "" && !(waived && descendantsWaivable[fragment] && waivableOnly(value)) {
+			if fragment := forbiddenOverride(value); fragment != "" && (!waived || !catalog()[trimmed] || !descendantsWaivable[fragment] || !waivableOnly(value)) {
 				add(4, h, s, "Override selector names %q (%s)", value, strings.Trim(fragment, "/"))
 			}
 		}

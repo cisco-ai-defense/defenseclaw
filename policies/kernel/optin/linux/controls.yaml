@@ -20,22 +20,27 @@ controls:
   # A CLI the agent's shell runs (aws, gcloud, az, kubectl, docker) is a
   # descendant too and is refused: those CLIs can print the secrets, so none
   # is exempt. ~/.npmrc and ~/.netrc stay hook rules (npm and git read them).
+  # links: no new hard link to a file, no rename of it or of a folder it is in
+  # (another name it could be opened by), no symlink made at its name.
   - id: kernel.credential_file_read.aws_credentials
     rule_id: PATH-AWS-CREDS
     subject: descendants
     access: open
+    links: true
     files:
       - .aws/credentials
   - id: kernel.credential_file_read.aws_config
     rule_id: PATH-AWS-CONFIG
     subject: descendants
     access: open
+    links: true
     files:
       - .aws/config
   - id: kernel.credential_file_read.gcloud
     rule_id: secrets.cloud_credential_read
     subject: descendants
     access: open
+    links: true
     files:
       - .config/gcloud/application_default_credentials.json
       - .config/gcloud/credentials.db
@@ -44,6 +49,7 @@ controls:
     rule_id: secrets.cloud_credential_read
     subject: descendants
     access: open
+    links: true
     files:
       - .azure/accessTokens.json
       - .azure/msal_token_cache.json
@@ -53,17 +59,20 @@ controls:
     rule_id: PATH-KUBE
     subject: descendants
     access: open
+    links: true
     files:
       - .kube/config
   - id: kernel.credential_file_read.docker
     rule_id: PATH-DOCKER
     subject: descendants
     access: open
+    links: true
     files:
       - .docker/config.json
   # Agent descendants may not write an agent's hook registration or settings
   # files, by any spelling: no write open (O_TRUNC included), no new hard link
-  # to them or at their names, no rename onto or away from them, no symlink
+  # to them or at their names, no rename onto or away from them or of a
+  # folder they are in, no symlink
   # at their names. The home files are the per-user files the gateway's hook
   # guard knows; the postfixes are the project files every agent reads in any
   # folder (a gateway test keeps both lists equal to the guard's).

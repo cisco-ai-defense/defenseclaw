@@ -452,7 +452,7 @@
     {
       "name": "DEFENSECLAW_SENSOR_KERNEL_BACKEND",
       "category": "discovery",
-      "purpose": "The kernel backend the managed Linux sensor helper uses for DefenseClaw's kernel controls (enterprise.kernel.backend): tetragon (the host's Tetragon), shirudo (a Shirudo-enforcing host, Preview) or native (cn_proc and fanotify, observation only). Unset is auto: a Shirudo-enforcing host's shield when one is there, otherwise Tetragon. A named backend the host lacks is never replaced by another one: the helper opens no Tetragon session and reports kernel_backend_unavailable. Rendered by the enterprise lifecycle into the helper's systemd drop-in 30-defenseclaw-tetragon.conf only when it is not auto; read only by defenseclaw-sensor-helper --managed-enterprise.",
+      "purpose": "The kernel backend the managed Linux sensor helper uses for DefenseClaw's kernel controls (enterprise.kernel.backend): tetragon (the host's Tetragon), shirudo (a Shirudo-enforcing host, Preview) or native (cn_proc and fanotify, observation only). Unset is auto, which uses the host's Tetragon in this release. A named backend the host lacks, or a value this build does not know, is never replaced by another one: the helper opens no Tetragon session and reports kernel_backend_unavailable. Rendered by the enterprise lifecycle into the helper's systemd drop-in 30-defenseclaw-tetragon.conf only when it is not auto; read only by defenseclaw-sensor-helper --managed-enterprise.",
       "default": "unset (auto)",
       "accepted_values": [
         "tetragon",
@@ -470,11 +470,11 @@
         },
         {
           "location": "internal/sensor/kernelpolicy/types.go",
-          "description": "IntentFromLookup reads it; a malformed value falls back to auto"
+          "description": "IntentFromLookup reads it; a value it does not know is kept as unknown, which the backend selection caps"
         }
       ],
       "since": "1.0.12",
-      "security_note": "Read from the root-owned drop-in only; the helper never reads config.yaml. A malformed value falls back to auto, and a named backend that is absent caps the helper at no kernel controls rather than switching backends."
+      "security_note": "Read from the root-owned drop-in only; the helper never reads config.yaml. A malformed value and a named backend that is absent both cap the helper at no kernel controls (kernel_backend_unavailable) rather than switching backends."
     },
     {
       "name": "DEFENSECLAW_SENSOR_KERNEL_CONTROLS",

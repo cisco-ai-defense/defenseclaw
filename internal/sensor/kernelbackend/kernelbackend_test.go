@@ -42,7 +42,7 @@ func TestSelectOffProbesNothing(t *testing.T) {
 		if len(calls) != 0 {
 			t.Fatalf("off with backend %s probed %v", want, calls)
 		}
-		if got.Kind != "" || got.LoadsPolicies() || got.Want != want {
+		if got.Kind != "" || got.loads() || got.Want != want {
 			t.Fatalf("off with backend %s selected %+v", want, got)
 		}
 	}
@@ -50,7 +50,7 @@ func TestSelectOffProbesNothing(t *testing.T) {
 
 func TestSelectAutoIsTetragonWithoutShirudo(t *testing.T) {
 	got := Select(context.Background(), false, "", nil)
-	if got.Want != KindAuto || got.Kind != KindTetragon || got.Capped || got.Reason != "" || !got.LoadsPolicies() {
+	if got.Want != KindAuto || got.Kind != KindTetragon || got.Capped || got.Reason != "" || !got.loads() {
 		t.Fatalf("auto without a shirudo prober = %+v", got)
 	}
 	calls := map[Kind]int{}
@@ -75,7 +75,7 @@ func TestSelectAutoPrefersShirudoEnforcing(t *testing.T) {
 // backend that is absent is capped, never replaced by another backend.
 func TestSelectExplicitNeverSwaps(t *testing.T) {
 	got := Select(context.Background(), false, KindShirudo, nil)
-	if got.Kind != KindShirudo || !got.Capped || got.LoadsPolicies() ||
+	if got.Kind != KindShirudo || !got.Capped || got.loads() ||
 		!strings.HasPrefix(got.Reason, ReasonBackendUnavailable+": shirudo is not available in this build") {
 		t.Fatalf("explicit shirudo without a prober = %+v", got)
 	}
@@ -85,7 +85,7 @@ func TestSelectExplicitNeverSwaps(t *testing.T) {
 		t.Fatalf("explicit shirudo absent = %+v", got)
 	}
 	got = Select(context.Background(), false, KindShirudo, countingProbes(calls, map[Kind]bool{KindShirudo: true}))
-	if got.Kind != KindShirudo || got.Capped || got.Reason != "" || !got.LoadsPolicies() {
+	if got.Kind != KindShirudo || got.Capped || got.Reason != "" || !got.loads() {
 		t.Fatalf("explicit shirudo present = %+v", got)
 	}
 	// Tetragon as named runs its own reachability checks: no probe here.
@@ -98,7 +98,7 @@ func TestSelectExplicitNeverSwaps(t *testing.T) {
 
 func TestNativeNeverLoadsPolicies(t *testing.T) {
 	got := Select(context.Background(), false, KindNative, nil)
-	if got.Kind != KindNative || got.Capped || got.LoadsPolicies() || got.Capabilities.CanEnforce {
+	if got.Kind != KindNative || got.Capped || got.loads() || got.Capabilities.CanEnforce {
 		t.Fatalf("native = %+v", got)
 	}
 }
@@ -110,7 +110,17 @@ func TestParseKind(t *testing.T) {
 			t.Fatalf("ParseKind(%q) = %q, %v", value, got, err)
 		}
 	}
-	if got, err := ParseKind("falco"); err == nil || got != KindAuto {
+	for _, value := range []string{"falco", "unknown", "shirudo2"} {
+		if got, err := ParseKind(value); err == nil || got != KindUnknown {
+			t.Fatalf("ParseKind(%q) = %q, %v", value, got, err)
+		}
+	}
+	// An unknown backend is capped, never run as Tetragon.
+	if got := Select(context.Background(), false, KindUnknown, nil); !got.Capped || got.Kind != KindUnknown || got.loads() ||
+		!strings.HasPrefix(got.Reason, ReasonBackendUnavailable+":") {
+		t.Fatalf("unknown = %+v", got)
+	}
+	if got, err := ParseKind("falco"); err == nil || got != KindUnknown {
 		t.Fatalf("ParseKind(falco) = %q, %v", got, err)
 	}
 }
@@ -123,4 +133,10 @@ func TestCapabilityTable(t *testing.T) {
 	if got := CapabilitiesOf(KindAuto); got.CanEnforce {
 		t.Fatalf("auto has capabilities of its own: %+v", got)
 	}
+}
+
+// loads reports whether a selection runs DefenseClaw's kernel controls:
+// never in off, never when capped, never on a backend that cannot enforce.
+func (s Selected) loads() bool {
+	return s.Kind != "" && !s.Capped && s.Capabilities.CanEnforce
 }

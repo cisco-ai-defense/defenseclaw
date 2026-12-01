@@ -5267,15 +5267,67 @@ def effective_tetragon(
     Tetragon version) are reported by
     ``sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel verify``.
     """
-    return _effective_kernel_block(
-        tetragon_block(document), "tetragon", deployment_mode=deployment_mode, runtime=runtime, os_name=os_name
-    )
+    # The old name and enterprise.kernel are one block: a config that writes
+    # only enterprise.kernel runs those values, so this view shows them too.
+    block, key = kernel_block(document)
+    return _effective_kernel_block(block, key, deployment_mode=deployment_mode, runtime=runtime, os_name=os_name)
 
 
 # enterprise.kernel: the new name of enterprise.tetragon (accepted until
 # 1.2.0), plus backend. They mirror Go's EnterpriseConfig.KernelBlock and
 # EnterpriseKernelConfig.Effective.
 KERNEL_BACKENDS = ("auto", "tetragon", "shirudo", "native")
+
+# The opt-in kernel controls (Preview), by family, as Go's kernel.Expand reads
+# enterprise.kernel.controls. policies/kernel/optin/linux/controls.yaml is the
+# source; a CLI test keeps this table equal to it.
+KERNEL_OPTIN_FAMILIES: dict[str, tuple[str, ...]] = {
+    "kernel.agent_hook_config_write": ("kernel.agent_hook_config_write",),
+    "kernel.credential_file_read": (
+        "kernel.credential_file_read.aws_config",
+        "kernel.credential_file_read.aws_credentials",
+        "kernel.credential_file_read.azure",
+        "kernel.credential_file_read.docker",
+        "kernel.credential_file_read.gcloud",
+        "kernel.credential_file_read.kube",
+    ),
+}
+
+
+def expand_kernel_controls(names: list[Any]) -> list[str]:
+    """The sorted opt-in control ids ``names`` turn on: a family name or an id,
+    any case, repeats folded. Raises ValueError naming an unknown entry, as Go's
+    loader refuses it."""
+    ids = {control for family in KERNEL_OPTIN_FAMILIES.values() for control in family}
+    out: set[str] = set()
+    for item in names:
+        name = _tetragon_text(item).lower() if item is not None else ""
+        if not name:
+            continue
+        if name in KERNEL_OPTIN_FAMILIES:
+            out.update(KERNEL_OPTIN_FAMILIES[name])
+        elif name in ids:
+            out.add(name)
+        else:
+            raise ValueError(f"enterprise.kernel.controls: {name!r} is not an opt-in kernel control or family")
+    return sorted(out)
+
+
+def _kernel_block_written(block: dict[str, Any]) -> bool:
+    """Whether a block sets any value, as Go's kernelEmpty reads it: a key
+    written as an empty string (or an empty ack or controls list) is not."""
+    for key, value in block.items():
+        if value is None:
+            continue
+        if key == "enforce_ack":
+            if _tetragon_acks(value):
+                return True
+        elif key == "controls":
+            if (value if isinstance(value, list) else [value]):
+                return True
+        elif _tetragon_text(value):
+            return True
+    return False
 
 
 def kernel_block(document: Any) -> tuple[dict[str, Any], str]:
@@ -5287,13 +5339,13 @@ def kernel_block(document: Any) -> tuple[dict[str, Any], str]:
     kernel = enterprise.get("kernel") if isinstance(enterprise, dict) else None
     kernel = dict(kernel) if isinstance(kernel, dict) else {}
     old = tetragon_block(document)
-    if kernel and old:
+    if not _kernel_block_written(kernel) and _kernel_block_written(old):
+        return old, "tetragon"
+    if _kernel_block_written(kernel) and _kernel_block_written(old):
         raise ValueError(
             "enterprise.kernel and enterprise.tetragon are both set; enterprise.tetragon is the old name of "
             "enterprise.kernel (accepted until 1.2.0): move its keys into enterprise.kernel and remove it"
         )
-    if old:
-        return old, "tetragon"
     return kernel, "kernel"
 
 
@@ -5320,8 +5372,7 @@ def effective_kernel(
     if not controls:
         view["controls"] = ([], "builtin (no opt-in control)")
     else:
-        items = controls if isinstance(controls, list) else [controls]
-        names = sorted({_tetragon_text(item).lower() for item in items if item is not None and _tetragon_text(item)})
+        names = expand_kernel_controls(controls if isinstance(controls, list) else [controls])
         view["controls"] = (names, "config:enterprise.kernel.controls (Preview; changes the kernel_policy digest)")
     return view
 

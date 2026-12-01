@@ -49,14 +49,19 @@ const (
 	KindShirudo Kind = "shirudo"
 	// KindNative is cn_proc and fanotify: observation only, never a deny.
 	KindNative Kind = "native"
+	// KindUnknown stands for a backend name this build does not know (a
+	// hand-edited drop-in, or one a newer release wrote before a downgrade).
+	// It is never a value to configure: Select caps it with a reason, and
+	// nothing falls back to Tetragon.
+	KindUnknown Kind = "unknown"
 )
 
 // Kinds lists every value enterprise.kernel.backend accepts, auto first.
 var Kinds = []Kind{KindAuto, KindTetragon, KindShirudo, KindNative}
 
 // ParseKind reads enterprise.kernel.backend. Empty is auto. Anything else
-// that is not a kind is an error; the caller falls back to auto and notes it,
-// as every other malformed drop-in value does.
+// that is not a kind is an error with KindUnknown, which the caller keeps
+// (Select caps it) and notes.
 func ParseKind(value string) (Kind, error) {
 	kind := Kind(strings.ToLower(strings.TrimSpace(value)))
 	if kind == "" {
@@ -67,7 +72,7 @@ func ParseKind(value string) (Kind, error) {
 			return kind, nil
 		}
 	}
-	return KindAuto, fmt.Errorf("kernelbackend: unknown backend %q", value)
+	return KindUnknown, fmt.Errorf("kernelbackend: unknown backend %q", value)
 }
 
 // Lineage is how a backend ties a kernel event to the agent process tree.
@@ -207,10 +212,4 @@ func Select(ctx context.Context, off bool, want Kind, probes Probes) Selected {
 	}
 	out.Capabilities = CapabilitiesOf(out.Kind)
 	return out
-}
-
-// LoadsPolicies reports whether the selected backend runs DefenseClaw's
-// kernel controls: never in off, never when capped, never on native.
-func (s Selected) LoadsPolicies() bool {
-	return s.Kind != "" && !s.Capped && s.Capabilities.CanEnforce
 }

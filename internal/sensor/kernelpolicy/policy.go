@@ -212,6 +212,8 @@ type Policy struct {
 	Paths PathIndex
 
 	tp tracingPolicy
+	// digest is the kernel_policy digest the header names.
+	digest string
 }
 
 // withMode returns p rendered in mode. Only a binary-scoped policy may be
@@ -226,7 +228,7 @@ func (p Policy) withMode(mode PolicyMode) (Policy, error) {
 			}
 		}
 	}
-	data, err := render(p.Family, p.tp, mode)
+	data, err := render(p.Family, p.tp, mode, p.digest)
 	if err != nil {
 		return p, err
 	}
@@ -260,15 +262,18 @@ func (p PathIndex) ControlOf(path string) string {
 	return ""
 }
 
-func header(family Family) []byte {
+func header(family Family, digest string) []byte {
+	if digest == "" {
+		digest = Digest()
+	}
 	return []byte(fmt.Sprintf("# defenseclaw-derived: tetragon-policy family=%s kernel_policy=%s\n"+
 		"# Written by defenseclaw-sensor-helper. Do not edit: the helper reconciles this policy.\n",
-		family, Digest()))
+		family, digest))
 }
 
 // render returns the text for tp in mode: the header, the mode option (the
 // Post-only families carry none) and the body.
-func render(family Family, tp tracingPolicy, mode PolicyMode) ([]byte, error) {
+func render(family Family, tp tracingPolicy, mode PolicyMode, digest string) ([]byte, error) {
 	if mode != "" {
 		tp.Spec.Options = []tpOption{{Name: modeOption, Value: string(mode)}}
 	}
@@ -276,5 +281,5 @@ func render(family Family, tp tracingPolicy, mode PolicyMode) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(header(family), body...), nil
+	return append(header(family, digest), body...), nil
 }

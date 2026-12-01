@@ -97,7 +97,15 @@ func Compile(in Input) (Compiled, error) {
 	out := Compiled{Anchored: map[int]int{}}
 	homes, notes := resolveHomes(fsys, in.Enrollment)
 	out.Notes = append(out.Notes, notes...)
+	// A descendants policy's header names the digest the helper approves for
+	// the opt-in selection it renders. The built-in policies keep the
+	// built-in digest, so turning an opt-in on never rewrites (and reloads)
+	// them.
+	optInDigest := kernel.DigestOf(kernel.Selection{Controls: in.OptIn})
 	add := func(family Family, mode PolicyMode, tp tracingPolicy, meta Policy, lintOpts LintOptions) error {
+		if family == FamilyDescendants || family == FamilyDescendantsBurnin {
+			meta.digest = optInDigest
+		}
 		policy, dropped, err := finalize(family, mode, tp, meta, lintOpts)
 		out.Notes = append(out.Notes, dropped...)
 		if err != nil {
@@ -361,14 +369,62 @@ func usablePath(resolved string, override bool) bool {
 	return !override || forbiddenOverride(resolved) == ""
 }
 
+// optInValues are the paths the opt-in catalog names under homes: each file
+// and every folder between the home and it. A descendants Override may name
+// one of them where rule 4 forbids its fragment, and nothing else there.
+func optInValues(homes []string) map[string]bool {
+	out := map[string]bool{}
+	for _, control := range kernel.MustLoad().OptIn {
+		for _, rel := range control.Files {
+			for _, home := range homes {
+				home = strings.TrimSuffix(home, "/")
+				for p := path.Join(home, rel); p != home && strings.HasPrefix(p, home+"/"); p = path.Dir(p) {
+					out[p] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+// descendantsUsable reports whether a resolved path may become a value of a
+// descendants Override: a usable path that names no fragment rule 4 forbids,
+// or one of the catalog's own values under a home. A user who points a
+// protected name elsewhere (a link into ~/.git, say) drops that one path,
+// never the selector every other path shares.
+func descendantsUsable(resolved string, catalog map[string]bool) bool {
+	if !usablePath(resolved, false) {
+		return false
+	}
+	fragment := forbiddenOverride(resolved)
+	return fragment == "" || (catalog[resolved] && descendantsWaivable[fragment] && waivableOnly(resolved))
+}
+
+// ancestorsOf are the folders between the home and each home-relative file,
+// nearest last: ".config/gcloud/x" gives ".config" and ".config/gcloud".
+func ancestorsOf(files []string) []string {
+	seen := map[string]bool{}
+	for _, rel := range files {
+		for dir := path.Dir(strings.TrimSuffix(rel, "/")); dir != "." && dir != "/" && dir != ""; dir = path.Dir(dir) {
+			seen[dir] = true
+		}
+	}
+	return sortedKeys(seen)
+}
+
 // pathsFor resolves a control's exact files and directories for every home.
 func pathsFor(fsys FS, homes []string, files, dirs []string, override bool) (exact, prefixes, notes []string) {
+	return pathsWith(fsys, homes, files, dirs, func(resolved string) bool { return usablePath(resolved, override) })
+}
+
+// pathsWith is pathsFor with the test a resolved path must pass.
+func pathsWith(fsys FS, homes []string, files, dirs []string, usable func(string) bool) (exact, prefixes, notes []string) {
 	one := func(home, rel string, dir bool) (string, bool) {
 		resolved, ok := resolveUnder(fsys, home, strings.TrimSuffix(rel, "/"), dir)
 		switch {
 		case !ok:
 			notes = append(notes, "path_outside_home:"+filepath.Join(home, rel))
-		case !usablePath(resolved, override):
+		case !usable(resolved):
 			notes = append(notes, "path_not_usable:"+filepath.Join(home, rel))
 			ok = false
 		}
@@ -797,21 +853,30 @@ func compileDescendants(fsys FS, in Input, scope Scope, homes map[int]string, op
 	if scope.Mode == PolicyEnforce {
 		meta.UIDs = []int{a.binaryUID}
 	}
-	var readFiles, writeFiles, writePostfixes []string
-	links := false
+	catalog := optInValues(a.homeDirs)
+	usable := func(resolved string) bool { return descendantsUsable(resolved, catalog) }
+	var readFiles, writeFiles, writePostfixes, folders []string
 	for _, control := range optin {
-		exact, _, n := pathsFor(fsys, a.homeDirs, control.Files, nil, false)
+		exact, _, n := pathsWith(fsys, a.homeDirs, control.Files, nil, usable)
+		notes = append(notes, n...)
+		// Every folder a file is in: renaming one renames the file.
+		dirs, _, n := pathsWith(fsys, a.homeDirs, ancestorsOf(control.Files), nil, usable)
 		notes = append(notes, n...)
 		for _, p := range exact {
 			meta.Paths.Exact[p] = control.ID
 		}
+		for _, p := range dirs {
+			if _, named := meta.Paths.Exact[p]; !named {
+				meta.Paths.Exact[p] = control.ID
+			}
+		}
+		folders = append(folders, dirs...)
 		for _, p := range control.Postfixes {
 			meta.Paths.Postfixes[p] = control.ID
 		}
 		if control.Access == kernel.AccessWrite {
 			writeFiles = append(writeFiles, exact...)
 			writePostfixes = append(writePostfixes, control.Postfixes...)
-			links = links || control.Links
 		} else {
 			readFiles = append(readFiles, exact...)
 		}
@@ -867,27 +932,34 @@ func compileDescendants(fsys FS, in Input, scope Scope, homes map[int]string, op
 	open = append(open, deny(0, "Equal", writeFiles, true)...)
 	open = append(open, deny(0, "Postfix", writePostfixes, true)...)
 	hook("file_open", fileArgs(true), open)
-	if links {
-		linkFiles, n := dentryPaths(fsys, writeFiles)
-		notes = append(notes, n...)
-		for _, h := range []struct {
-			name    string
-			args    []tpArg
-			targets []int
-		}{
-			{"path_link", dentryArgs(0, 2), []int{0, 1}},
-			{"path_rename", dentryArgs(1, 3), []int{0, 1}},
-			{"path_symlink", symlinkArgs(), []int{0}},
-		} {
-			var selectors []tpSelector
-			for _, at := range h.targets {
-				selectors = append(selectors, deny(at, "Equal", linkFiles, false)...)
-			}
-			for _, at := range h.targets {
-				selectors = append(selectors, deny(at, "Postfix", writePostfixes, false)...)
-			}
-			hook(h.name, h.args, selectors)
+	// Every opt-in control denies the name changes of its files (the catalog
+	// requires links): a new hard link to a file or at its name, a rename
+	// onto or away from it or of a folder it is in, a symlink at its name.
+	// A credential file renamed or linked elsewhere is the same secret under
+	// a name no open selector matches.
+	files := dedupe(append(append([]string(nil), readFiles...), writeFiles...))
+	linkFiles, n := dentryPaths(fsys, files)
+	renamePaths, n2 := dentryPaths(fsys, dedupe(append(append([]string(nil), files...), folders...)))
+	notes = append(notes, n...)
+	notes = append(notes, n2...)
+	for _, h := range []struct {
+		name    string
+		paths   []string
+		args    []tpArg
+		targets []int
+	}{
+		{"path_link", linkFiles, dentryArgs(0, 2), []int{0, 1}},
+		{"path_rename", renamePaths, dentryArgs(1, 3), []int{0, 1}},
+		{"path_symlink", linkFiles, symlinkArgs(), []int{0}},
+	} {
+		var selectors []tpSelector
+		for _, at := range h.targets {
+			selectors = append(selectors, deny(at, "Equal", h.paths, false)...)
 		}
+		for _, at := range h.targets {
+			selectors = append(selectors, deny(at, "Postfix", writePostfixes, false)...)
+		}
+		hook(h.name, h.args, selectors)
 	}
 	// No hook: nothing to anchor, which the controls policy already reports.
 	return tp, meta, notes
@@ -1009,7 +1081,7 @@ func finalize(family Family, mode PolicyMode, tp tracingPolicy, meta Policy, opt
 			return nil, dropped, err
 		}
 		tp.Metadata.Name = policyName(family, hash)
-		data, err := render(family, tp, mode)
+		data, err := render(family, tp, mode, meta.digest)
 		if err != nil {
 			return nil, dropped, err
 		}
