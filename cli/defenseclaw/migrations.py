@@ -3741,8 +3741,34 @@ def _note_unscannable_mcp(ctx: MigrationContext, config_path: str, blocked: set[
         )
 
 
-CONFIG_MIGRATIONS: dict[int, Callable[[MigrationContext], None]] = {8: _migrate_config_v9}
+def _migrate_config_v10(ctx: MigrationContext) -> None:
+    """config_version 9 -> 10: one sandbox model (``sandbox:``).
+
+    The one implementation is Go (``defenseclaw-gateway config migrate --to
+    10``, ``internal/config/migrate_v10.go``): it moves openshell to sandbox
+    (the OpenShell-only keys under sandbox.openshell) and enterprise.openshell
+    to enterprise.sandbox.openshell, keeps ``config.yaml.v9.bak`` and writes
+    ``migration-v10.json``. Every value is kept; ``config migrate --to 9``
+    moves them back for a release that reads config_version 9.
+    """
+    from defenseclaw.config_inspect import ConfigInspectError, migrate_config_v10
+
+    config_path = os.path.abspath(os.path.expanduser(ctx.active_config_path()))
+    try:
+        result = migrate_config_v10(config_path=config_path)
+    except ConfigInspectError as exc:
+        raise MigrationError(f"the config_version 10 migration failed: {exc}") from exc
+    record = result.get("record") or {}
+    if result.get("migrated"):
+        ctx.changes.append(
+            f"moved {len(record.get('moved') or [])} sandbox keys to sandbox: (config_version 10); "
+            f"recorded in {os.path.join(os.path.dirname(config_path), 'migration-v10.json')}"
+        )
+
+
+CONFIG_MIGRATIONS: dict[int, Callable[[MigrationContext], None]] = {8: _migrate_config_v9, 9: _migrate_config_v10}
 _V9_STEP_NAME = "config_version 8 → 9"
+_V10_STEP_NAME = "config_version 9 → 10"
 _PROVIDERS_FOLD_STEP_NAME = "fold the legacy custom-providers.json into config.yaml"
 
 
@@ -3840,17 +3866,20 @@ def _preview_config_v9(config_path: str, gateway_binary: str) -> None:
     A config the new release can not migrate fails the check before the
     installer swaps anything; otherwise the operator sees what will move.
     """
-    from defenseclaw.config_inspect import ConfigInspectError, migrate_config_v9
+    from defenseclaw.config_inspect import ConfigInspectError, migrate_config_v10
 
     try:
-        preview = migrate_config_v9(config_path=config_path, dry_run=True, gateway_binary=gateway_binary)
+        preview = migrate_config_v10(config_path=config_path, dry_run=True, gateway_binary=gateway_binary)
     except ConfigInspectError as exc:
-        raise MigrationError(f"the config_version 9 migration check failed: {exc}") from exc
+        raise MigrationError(f"the config_version 10 migration check failed: {exc}") from exc
+    prior = preview.get("prior_record")
+    if isinstance(prior, dict):
+        ux.echo(
+            f"  {ux.dim('→')} config_version 9: {len(prior.get('moved') or [])} policy values move into "
+            f"config.yaml, {len(prior.get('conflicts') or [])} conflicts"
+        )
     record = preview.get("record") or {}
-    ux.echo(
-        f"  {ux.dim('→')} config_version 9: {len(record.get('moved') or [])} policy values move into "
-        f"config.yaml, {len(record.get('conflicts') or [])} conflicts"
-    )
+    ux.echo(f"  {ux.dim('→')} config_version 10: {len(record.get('moved') or [])} sandbox keys move to sandbox:")
 
 def _check_staged_gateway_accepts(config_path: str, data_dir: str, gateway_binary: str) -> None:
     """Fail the upgrade check when the staged gateway would refuse this config.
@@ -3981,7 +4010,7 @@ def migrate(
                 raise MigrationError(f"the v8 conversion check failed: {exc}") from exc
         if version >= _FIRST_V8_CONFIG_VERSION and gateway_binary:
             if _V9_STEP_NAME in names:
-                # The staged migration validates the resulting v9 document and
+                # The staged migration validates the resulting document and
                 # its assets. The original v8 document may still contain keys
                 # that the migration removes, such as update_check.
                 _preview_config_v9(config_path, gateway_binary)
@@ -4087,13 +4116,20 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
     items = record.get("items")
     items = items if isinstance(items, dict) else {}
     current = yaml.safe_load(_read_config_text(config_path) or "") or {}
+    from defenseclaw import sandbox_keys
+
     put: dict[str, object] = {}
     moved: dict[str, object] = {}
     for key, value in keys.items():
         entry = newer_config_key(key)
+        held = key
+        if sandbox_keys.document_config_version(current) >= sandbox_keys.CONFIG_VERSION_V10:
+            # Set aside from a config_version 9 file (openshell.*); this file
+            # holds it under sandbox: (config_version 10).
+            key = sandbox_keys.sandbox_key_v10(key)[0] or key
         if entry is None or config_value(current, key) not in (None, ""):
             continue
-        if entry[0] != key and not _set_aside_owner_is_there(current, key, items):
+        if entry[0] != held and not _set_aside_owner_is_there(current, key, items):
             # A key inside a list item or a map value (rel-1-0-10:GAP-0644) goes back only onto
             # the item it came from: same place, same name. Never onto another model.
             moved[key] = value
@@ -4825,7 +4861,13 @@ def _pending_migration_steps(
         if step is None:
             raise MigrationError(f"no migration from config_version {number} to {number + 1}")
         steps.append((f"config_version {number} → {number + 1}", _config_version_step(step, number + 1, config_path)))
-    if not steps and current >= 9 and _legacy_providers_overlay_pending(config_path, data_dir):
+    # Once config.yaml is on 9 (8 -> 9 folds the overlay itself); the 9 -> 10
+    # step before it keeps the providers as they are.
+    if (
+        current >= 9
+        and all(name == _V10_STEP_NAME for name, _step in steps)
+        and _legacy_providers_overlay_pending(config_path, data_dir)
+    ):
         steps.append((_PROVIDERS_FOLD_STEP_NAME, _fold_legacy_providers_overlay))
     if _connector_roster_pending(config_path, data_dir):
         steps.append(("update renamed and removed connectors", _migrate_connector_roster))

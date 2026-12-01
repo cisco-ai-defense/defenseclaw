@@ -133,6 +133,20 @@ def inspect_v8_config(
     return _decode_wire(payload, operation)
 
 
+def migrate_config_v10(
+    *,
+    config_path: str,
+    dry_run: bool = False,
+    gateway_binary: str | None = None,
+) -> dict[str, Any]:
+    """Run the one migration to config_version 10 (``defenseclaw-gateway config
+    migrate --to 10``): 9 -> 10 moves openshell to sandbox, and a config_version
+    8 file gets 8 -> 9 first (its record is ``prior_record``). Returns the JSON
+    result, as :func:`migrate_config_v9`.
+    """
+    return _gateway_config_migrate(10, config_path=config_path, dry_run=dry_run, gateway_binary=gateway_binary)
+
+
 def migrate_config_v9(
     *,
     config_path: str,
@@ -147,14 +161,25 @@ def migrate_config_v9(
     returns ``{"message": ...}``, the helper's own sentence (it also says
     when there is no record to acknowledge, GAP-1677).
     """
+    return _gateway_config_migrate(9, config_path=config_path, dry_run=dry_run, ack=ack, gateway_binary=gateway_binary)
 
+
+def _gateway_config_migrate(
+    to: int,
+    *,
+    config_path: str,
+    dry_run: bool = False,
+    ack: bool = False,
+    gateway_binary: str | None = None,
+) -> dict[str, Any]:
+    """``defenseclaw-gateway config migrate --to <to>`` and its JSON result."""
     try:
         binary = gateway_binary if gateway_binary is not None else resolve_trusted_gateway_binary()
     except UnsafePathError as exc:
         raise ConfigInspectError(unsafe_gateway_remedy(exc)) from exc
     if not binary:
         raise ConfigInspectError("defenseclaw-gateway is required to migrate config.yaml; run defenseclaw upgrade")
-    argv = [binary, "config", "migrate", "--to", "9", "--config", config_path]
+    argv = [binary, "config", "migrate", "--to", str(to), "--config", config_path]
     if ack:
         argv.append("--ack")
     else:
@@ -444,7 +469,7 @@ def _decode_wire(payload: dict[str, Any], operation: str) -> ConfigV8WireResult:
     expected_kind = "validation" if operation == "validate" else "effective"
     if payload.get("wire_version") != CONFIG_V8_WIRE_VERSION:
         raise ConfigInspectError("configuration helper protocol is incompatible; run defenseclaw upgrade")
-    if payload.get("kind") != expected_kind or payload.get("config_version") not in (8, 9):
+    if payload.get("kind") != expected_kind or payload.get("config_version") not in (8, 9, 10):
         raise ConfigInspectError("configuration helper returned an incompatible response; run defenseclaw upgrade")
     effective = payload.get("effective")
     if operation == "effective" and not isinstance(effective, dict):
@@ -495,7 +520,7 @@ def _decode_validation_failure(value: str | None, operation: str) -> tuple[str, 
         not isinstance(payload, dict)
         or payload.get("wire_version") != CONFIG_V8_WIRE_VERSION
         or payload.get("kind") != "validation_error"
-        or payload.get("config_version") not in (8, 9)
+        or payload.get("config_version") not in (8, 9, 10)
     ):
         return None
     field_path = payload.get("path")

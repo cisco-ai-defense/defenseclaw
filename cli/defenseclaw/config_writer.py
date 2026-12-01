@@ -133,6 +133,8 @@ RESTART_KEYS = (
     "enterprise.network",
     "enterprise.openshell",
     "enterprise.sandbox",
+    # The backend a sandbox runs on is read at start (M-CFG-7).
+    "sandbox.backend",
     "enterprise.cowork_vm_sensor",
     "environment",
     "tenant_id",

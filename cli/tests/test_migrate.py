@@ -99,12 +99,12 @@ def test_current_config_is_a_no_op(data_dir: Path, recorded: list[str]) -> None:
 
 
 def test_config_from_a_newer_release_is_refused(data_dir: Path) -> None:
-    config = _write_config(data_dir, "config_version: 10\n")
+    config = _write_config(data_dir, "config_version: 11\n")
 
     with pytest.raises(ConfigTooNewError):
         migrate(str(data_dir), check=True)
 
-    assert config.read_text(encoding="utf-8") == "config_version: 10\n"
+    assert config.read_text(encoding="utf-8") == "config_version: 11\n"
 
 
 def test_v7_import_runs_only_steps_after_the_previous_version(data_dir: Path, recorded: list[str]) -> None:
@@ -218,7 +218,7 @@ def test_v8_update_check_preflight_uses_migrated_document(
     monkeypatch.setattr(migrations, "_check_staged_gateway_accepts", reject_original)
     result = migrate(str(data_dir), check=True, gateway_binary="/staged/defenseclaw-gateway")
 
-    assert result.applied == ["config_version 8 → 9"]
+    assert result.applied == ["config_version 8 → 9", "config_version 9 → 10"]
     assert seen == [str(config)]
 
 
@@ -293,8 +293,8 @@ def test_v8_config_runs_the_go_v9_step(
     result = migrate(str(data_dir), from_version="1.0.0")
 
     assert calls == [str(config)]
-    assert result.applied == ["config_version 8 → 9"]
-    assert result.to_config_version == 9
+    assert result.applied == ["config_version 8 → 9", "config_version 9 → 10"]
+    assert result.to_config_version == 10
     out = capsys.readouterr().out
     # GAP-1225: the upgrade names the custom rules that stopped blocking tool calls.
     assert "3 custom rule(s) now detection-only for tool calls: ACME-A, ACME-B, CUSTOM-CMD-SUDO" in out
@@ -817,7 +817,7 @@ def test_the_fold_step_warns_and_changes_nothing_when_fields_disagree(
     result = migrate(str(data_dir))
 
     assert calls == [str(config)]
-    assert result.applied == [migrations._PROVIDERS_FOLD_STEP_NAME]
+    assert result.applied == ["config_version 9 → 10", migrations._PROVIDERS_FOLD_STEP_NAME]
     out = capsys.readouterr().out
     assert "acme-gw (base_url: config.yaml's value is in use)" in out
     assert "Neither file was changed" in out
@@ -877,7 +877,8 @@ def test_migrate_puts_back_the_keys_a_downgrade_set_aside(data_dir: Path, monkey
 
     migrate(str(data_dir))
 
-    assert yaml.safe_load(config.read_text(encoding="utf-8"))["openshell"]["trusted_ca_bundle"] == "~/proxy-root-ca.pem"
+    # Set aside from a config_version 9 file, put back on the config_version 10 one.
+    assert yaml.safe_load(config.read_text(encoding="utf-8"))["sandbox"]["openshell"]["trusted_ca_bundle"] == "~/proxy-root-ca.pem"
     assert not record.exists()
 
 

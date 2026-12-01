@@ -216,7 +216,7 @@ def _config_writer_python_validation(monkeypatch: pytest.MonkeyPatch):
 
 @pytest.fixture(autouse=True)
 def _config_v9_migration_stand_in(monkeypatch: pytest.MonkeyPatch):
-    """Stand in for ``defenseclaw-gateway config migrate --to 9``.
+    """Stand in for ``defenseclaw-gateway config migrate --to 9`` and ``--to 10``.
 
     The migration itself is Go (internal/config/migrate_v9.go, tested
     there); a Python test that runs ``migrate`` on a config_version 8 file
@@ -239,7 +239,43 @@ def _config_v9_migration_stand_in(monkeypatch: pytest.MonkeyPatch):
         record = {"from_version": 8 if changed else 9, "to_version": 9, "moved": [], "conflicts": []}
         return {"migrated": changed and not dry_run, "dry_run": dry_run, "written": [], "record": record}
 
+    def migrate_v10(*, config_path: str, dry_run: bool = False, gateway_binary=None):
+        # The Go step (internal/config/migrate_v10.go, tested there): an 8 file
+        # gets 8 -> 9 first; a 9 file has openshell: mapped to sandbox: as the
+        # loader maps it in memory, plus the version.
+        import yaml
+        from defenseclaw import sandbox_keys
+
+        prior = migrate(config_path=config_path, dry_run=dry_run)
+        path = Path(config_path)
+        text = path.read_text(encoding="utf-8")
+        if dry_run and prior["record"]["from_version"] == 8:
+            text = re.sub(r"(?m)^config_version:[ \t]*8\b", "config_version: 9", text, count=1)
+        document = yaml.safe_load(text) or {}
+        changed = isinstance(document, dict) and document.get("config_version") == 9
+        enterprise = document.get("enterprise") if changed else None
+        if changed and "openshell" not in document and not (isinstance(enterprise, dict) and "openshell" in enterprise):
+            # Nothing to move: only the version line, so the file keeps its bytes otherwise.
+            if not dry_run:
+                path.write_text(re.sub(r"(?m)^config_version:[ \t]*9\b", "config_version: 10", text, count=1),
+                                encoding="utf-8")
+        elif changed:
+            enabled = isinstance(document.get("openshell"), dict) and "enabled" in document["openshell"]
+            document = sandbox_keys.map_legacy_sandbox_document(document)
+            if enabled:
+                document["sandbox"] = {"enabled": document["sandbox"].pop("enabled"), "backend": "openshell",
+                                       **document["sandbox"]}
+            document["config_version"] = 10
+            if not dry_run:
+                path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+        record = {"from_version": 9 if changed else 10, "to_version": 10, "moved": [], "conflicts": []}
+        result = {"migrated": changed and not dry_run, "dry_run": dry_run, "written": [], "record": record}
+        if prior["record"]["from_version"] == 8:
+            result["prior_record"] = prior["record"]
+        return result
+
     monkeypatch.setattr(config_inspect, "migrate_config_v9", migrate)
+    monkeypatch.setattr(config_inspect, "migrate_config_v10", migrate_v10)
 
 
 @pytest.fixture(autouse=True)

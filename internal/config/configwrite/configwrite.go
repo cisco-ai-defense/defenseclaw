@@ -646,7 +646,7 @@ var restartKeys = []string{
 	// gateway reloads the last five hot with an in-process classifier.
 	"claw", "agent", "routing.port", "routing.version", "routing.remote", "routing.algorithm",
 	"routing.enabled", "routing.classifier", "routing.models", "routing.signals", "routing.decisions", "plugin_dir",
-	"deployment_mode", "enterprise.profile", "enterprise.network", "enterprise.openshell", "enterprise.sandbox", "enterprise.cowork_vm_sensor",
+	"deployment_mode", "enterprise.profile", "enterprise.network", "enterprise.openshell", "enterprise.sandbox", "sandbox.backend", "enterprise.cowork_vm_sensor",
 	"environment", "tenant_id", "workspace_id", "discovery_source",
 	// Fleet keys that require a restart (MQTT connections, signing keys).
 	// Hot-reloadable fleet keys: auto_register, allow_key_over_http,

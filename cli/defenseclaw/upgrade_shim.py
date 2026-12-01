@@ -541,6 +541,7 @@ def _upgrade(version: str | None, *, yes: bool) -> int:
     if _key(version) < _key(installed):
         try:
             released, was_running = _release_route_only(version, yes=yes)
+            _migrate_config_down(version)
             _set_aside_newer_keys(version)
         except BaseException:
             shutil.rmtree(workdir, ignore_errors=True)
@@ -869,6 +870,64 @@ def is_newer_config_key(key: str) -> bool:
     """Whether ``key`` (a concrete key a downgrade set aside) is one this release has."""
 
     return newer_config_key(key) is not None
+
+
+#: The first release that reads config_version 10 (the sandbox: block).
+_CONFIG_V10_SINCE = (1, 0, 12)
+
+
+def _config_version_of(path: str) -> int | None:
+    """config_version of the config.yaml at ``path``, or None when it cannot be read."""
+    try:
+        import yaml
+
+        with open(path, encoding="utf-8-sig") as stream:
+            raw = yaml.safe_load(stream)
+    except Exception:  # noqa: BLE001 - no config or one that does not parse: the installer names it
+        return None
+    version = raw.get("config_version") if isinstance(raw, dict) else None
+    return version if type(version) is int else None
+
+
+def _migrate_config_down(version: str) -> None:
+    """Move a config_version 10 config.yaml back to 9 for a release before 1.0.12.
+
+    That release refuses config_version 10, so its installer would stop. The
+    gateway of this release moves the sandbox: keys back to openshell:,
+    keeping every value (``config migrate --to 9``, config.yaml.v10.bak
+    keeps the replaced bytes), before the keys the older release lacks are
+    set aside. When it cannot, the downgrade stops and nothing changes.
+    """
+
+    if _key(version) >= _CONFIG_V10_SINCE:
+        return
+    config = _active_config_path()
+    current = _config_version_of(config)
+    if current is None or current < 10:
+        return
+    from defenseclaw.gateway_path import canonical_install_path, path_gateway
+
+    gateway = path_gateway(honor_override=False) or canonical_install_path()
+    command = f"defenseclaw-gateway config migrate --to 9 --config {config}"
+    try:
+        completed = subprocess.run(  # noqa: S603 - the installed gateway
+            [gateway, "config", "migrate", "--to", "9", "--config", config],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ShimError(
+            f"DefenseClaw {version} reads config_version 9, and config.yaml could not be moved back ({exc}); "
+            f"run {command}, then the downgrade again"
+        ) from None
+    if completed.returncode != 0:
+        why = (completed.stderr or completed.stdout or "").strip().splitlines()
+        raise ShimError(
+            f"DefenseClaw {version} reads config_version 9, and config.yaml could not be moved back"
+            + (f" ({why[-1]})" if why else "")
+            + f"; fix that, run {command}, then the downgrade again"
+        )
 
 
 def _set_aside_newer_keys(version: str) -> None:

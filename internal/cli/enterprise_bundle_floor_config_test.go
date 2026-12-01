@@ -123,7 +123,7 @@ func TestGAP2035FloorCheckRefusesAnUnreadableConfigBeforeADowngrade(t *testing.T
 	d := newRouteFloorDevice(t)
 	writeFloorCheckConfig(t, "ai_discovery: [unclosed\n")
 	refusedWithFloorExit(t, d.floorCheck("1.0.10"), "could not be read")
-	if err := d.floorCheck("1.0.11"); err != nil {
-		t.Fatalf("floor-check 1.0.11 = %v; an upgrade must not read the config", err)
+	if err := d.floorCheck("1.0.12"); err != nil {
+		t.Fatalf("floor-check 1.0.12 = %v; an upgrade must not read the config", err)
 	}
 }

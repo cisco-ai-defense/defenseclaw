@@ -247,15 +247,15 @@ class ConfigSaveError(OSError):
 # The ``config_version`` this build reads and writes. Raise it only together
 # with a ``defenseclaw.migrations.CONFIG_MIGRATIONS`` step and the Go
 # gateway's MaxSupportedConfigVersion.
-CURRENT_CONFIG_VERSION = 9
-#: The first config_version of the current schema family. A v8 file still
-#: loads (the gateway migrates it in memory) until ``defenseclaw migrate``
-#: rewrites it as 9.
+CURRENT_CONFIG_VERSION = 10
+#: The first config_version of the current schema family. A v8 or v9 file
+#: still loads (the gateway maps it in memory) until ``defenseclaw migrate``
+#: rewrites it as 10.
 FIRST_CURRENT_CONFIG_VERSION = 8
 
 
 def is_current_schema(version: Any) -> bool:
-    """Whether ``config_version`` is one this build loads and writes (8 or 9)."""
+    """Whether ``config_version`` is one this build loads and writes (8 to 10)."""
     return type(version) is int and FIRST_CURRENT_CONFIG_VERSION <= version <= CURRENT_CONFIG_VERSION
 
 

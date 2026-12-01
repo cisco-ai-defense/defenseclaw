@@ -25,7 +25,7 @@ def test_upgrade_keeps_a_cursor_open_it_cannot_attribute(tmp_path, capsys, relea
         guardrail["connectors"] = {"cursor": {"hook_fail_mode": "open"}}
         key = "guardrail.connectors.cursor.hook_fail_mode"
     path = tmp_path / "config.yaml"
-    path.write_text(yaml.safe_dump({"config_version": 9, "guardrail": guardrail, "observability": {}}), encoding="utf-8")
+    path.write_text(yaml.safe_dump({"config_version": 10, "guardrail": guardrail, "observability": {}}), encoding="utf-8")
     result = migrate(str(tmp_path), from_version=release)
     assert not result.changed
     saved = yaml.safe_load(path.read_text(encoding="utf-8"))["guardrail"]
@@ -44,7 +44,7 @@ def test_upgrade_keeps_an_action_mode_closed_cursor_value(tmp_path, shape):
     else:
         guardrail["connectors"] = {"cursor": {"hook_fail_mode": "closed"}}
     path = tmp_path / "config.yaml"
-    path.write_text(yaml.safe_dump({"config_version": 9, "guardrail": guardrail, "observability": {}}), encoding="utf-8")
+    path.write_text(yaml.safe_dump({"config_version": 10, "guardrail": guardrail, "observability": {}}), encoding="utf-8")
     migrate(str(tmp_path), from_version="1.0.3")
     assert load(data_dir=str(tmp_path)).guardrail.effective_hook_fail_mode("cursor") == "closed"
 

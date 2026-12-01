@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.defenseclaw.dev/config/v9/defenseclaw-config.schema.json",
-  "title": "DefenseClaw configuration v9",
-  "description": "Canonical source schema for DefenseClaw config_version 9, the current version written by this build; config_version 8 sources remain accepted as migration input. Every defined configuration object is closed; extensible maps declare the schema of their values explicitly.",
+  "title": "DefenseClaw configuration v10",
+  "description": "Canonical source schema for DefenseClaw config_version 10, the current version written by this build; config_version 8 and 9 sources remain accepted as migration input. Every defined configuration object is closed; extensible maps declare the schema of their values explicitly.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -35,7 +35,7 @@
       "if": {
         "properties": {
           "config_version": {
-            "const": 9
+            "enum": [9, 10]
           }
         },
         "required": [
@@ -49,6 +49,10 @@
     {
       "if": { "properties": { "config_version": { "enum": [8, 9] } }, "required": ["config_version"] },
       "then": { "properties": { "sandbox": false, "enterprise": { "properties": { "sandbox": false } } } }
+    },
+    {
+      "if": { "properties": { "config_version": { "const": 10 } }, "required": ["config_version"] },
+      "then": { "$ref": "#/$defs/v10SourceConstraints" }
     }
   ],
   "properties": {
@@ -56,9 +60,10 @@
       "type": "integer",
       "enum": [
         8,
-        9
+        9,
+        10
       ],
-      "description": "Required configuration schema version. 9 is the single-source-of-truth layout: the v8 keys marked x-defenseclaw-removed-in: 9 are migration input only."
+      "description": "Required configuration schema version. 9 is the single-source-of-truth layout: the v8 keys marked x-defenseclaw-removed-in: 9 are migration input only. 10 moves openshell to sandbox and enterprise.openshell to enterprise.sandbox.openshell (x-defenseclaw-removed-in: 10)."
     },
     "llm": {
       "$ref": "#/$defs/llm"
@@ -138,7 +143,8 @@
       "$ref": "#/$defs/scanners"
     },
     "openshell": {
-      "$ref": "#/$defs/openShell"
+      "$ref": "#/$defs/openShell",
+      "x-defenseclaw-removed-in": 10
     },
     "sandbox": {
       "$ref": "#/$defs/sandbox"
@@ -6960,6 +6966,7 @@
         "openshell": {
           "type": "object",
           "additionalProperties": false,
+          "x-defenseclaw-removed-in": 10,
           "description": "How the lifecycle provides and pins OpenShell for managed sandboxes (standalone profile). DefenseClaw never ships OpenShell.",
           "properties": {
             "install": {
@@ -7677,6 +7684,13 @@
         "$ref": "#/$defs/mcpScannerAnalyzer"
       },
       "description": "Analyzers to run; an empty list lets the scanner choose (auto)."
+    },
+    "v10SourceConstraints": {
+      "description": "Additional constraints for a config_version 10 source: openshell moved to sandbox (the OpenShell-only keys under sandbox.openshell) and enterprise.openshell to enterprise.sandbox.openshell.",
+      "properties": {
+        "openshell": false,
+        "enterprise": { "properties": { "openshell": false } }
+      }
     },
     "v9SourceConstraints": {
       "description": "Additional constraints for a config_version 9 source: removed v8 keys and v9-only value shapes.",
