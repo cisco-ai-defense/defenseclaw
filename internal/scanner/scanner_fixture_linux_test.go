@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -21,7 +22,7 @@ import (
 func scannerFixtureRunning(t *testing.T, pid int) bool {
 	t.Helper()
 	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if errors.Is(err, fs.ErrNotExist) {
+	if scannerProcGone(err) {
 		return false
 	}
 	if err != nil {
@@ -36,4 +37,11 @@ func scannerFixtureRunning(t *testing.T, pid int) bool {
 	}
 	state := strings.Fields(stat[end+1:])[0]
 	return state != "Z" && state != "X"
+}
+
+// scannerProcGone reports whether a read of /proc/<pid>/stat failed because
+// the process is gone. A process that exits after the open and before the
+// read makes the read fail with ESRCH, not with a missing file.
+func scannerProcGone(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH)
 }

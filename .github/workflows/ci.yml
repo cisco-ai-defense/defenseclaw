@@ -276,95 +276,32 @@ jobs:
     # Every Go test job stays under 20 minutes: up to about 6.5 minutes to
     # set up and build the race test binary (377 s at most on 11-13), and a
     # shard's tests. A hung test hits the shard's go test -timeout first (its
-    # planned seconds x1.5 + 60 s, at most 12 minutes:
+    # planned seconds x1.5 + 60 s, at least 10 and at most 12 minutes:
     # go_test_shards.py --timeout), so the job fails with Go's goroutine dump
     # and the name of the test, not a cancelled job.
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        # Balanced on the test times the shards record
-        # (scripts/test-timings/go-linux.json); the slowest test takes about
-        # 3 minutes on a hosted runner (5.5 before 11-13). About 3.2 hours of hosted race test
-        # time in 28 shards leaves each one under 7 minutes, with room for the
-        # run-to-run spread of the hosted runners (the same tests ran 0.75x to
-        # 1.3x their recorded times; 24 shards of 8.2 minutes reached 11).
-        # 2026-10-31: on 710e2cc0d8 the 28 shards ran 8 to 12.5 minutes and
-        # shard 4 hit the 11m -timeout twice (the gateway race time grew to
-        # about 4.5 hours), so 36 shards bring each back to about 7.5 minutes.
-        # 2026-11-10: the times recorded on the red runs of rel/1.0.9 (U12,
-        # U16, U17) total about 4.6 hours, 7.7 minutes in 36 shards; 40 keep
-        # each under 7 minutes.
-        # 2026-11-13: Substrate (#1456) added 100 gateway tests the timings
-        # did not record; each weighed 0.24 s, and three of them (186 s) joined
-        # shard 15, which ran 662 s into the 11m -timeout. Refreshed from 7
-        # runs of rel/1.0.10 and #1456 (the Substrate tests included), the 40
-        # shards plan 377-379 s each (3.8 hours, slowest run of each test).
-        # 2026-11-14: rel batch 10 brought
-        # TestACPPermissionAfterABlockedReportIsNeverBelowTheBlock (667 s under
-        # -race on #1456 push 14, split into one test per pack); weighed, the
-        # 40 shards would plan 447 s, over the 440 s that keeps 1.5x headroom
-        # under the 720 s cap. 42 shards plan at most 426 s.
-        # 2026-11-15: feat/substrate (PR #1456) adds Substrate, secret-read
-        # marker and A+B gateway tests that weigh about 705 s more; with them
-        # every one of 42 shards plans over the 720 s cap, and 44 shards plan
-        # at most 704 s. rel takes 44 first so feat and rel keep one count.
-        # 2026-11-15: with the GAP-0865 race timings (int/r110-b11d3 24d5ff5ad8), feat/substrate
-        # (PR #1456) gateway tests plan over the 720 s cap up to 52 shards; 54 shards plan at
-        # most 710 s there. rel takes the count first so feat and rel keep one.
-        # 2026-11-16: rel/1.0.10 4269debe92 (feat/substrate merged): four of the 54 shards
-        # hit the 12-minute -timeout (run 43831888457; shards ran 310-721 s against a flat
-        # 490 s plan, tests the timings did not record weighing 0.25 s). Refreshed from that
-        # run, with the two tests over the 440 s budget split (rel-1-0-10:GAP-0941), the
-        # 54 shards would plan 505 s each; 72 shards plan at most 384 s (a 636 s -timeout).
-        # 2026-11-16 push 5 (rel-1-0-10:GAP-0941, lead ruling): with every timing of push 5 (td327fix7, chainmerge,
-        # the per-tier parity tests and the untimed tests INT timed) 72 shards plan up to 460 s and 76 just pass the
-        # 440 s budget. With the 37 tests over 4 s that no timing covered added, 84 shards plan up to 405 s, 86 exactly
-        # 396 s (90%), and 88 shards plan at most 391 s: the largest single test (TestGAP0980Round2ReviewRows), the floor.
-        # 2026-11-17 (rel-1-0-10:GAP-1032): refreshed from the hosted runs of #1457 on da4177e225 and f1ccff5b7a (slowest
-        # of the two), the gateway race time is 11.3 hours: every one of 88 shards plans 461 s or more, over the 440 s
-        # budget (shard 87 of run 44074568058 hit its -timeout). Three tests alone weighed more than one shard holds
-        # (TestGAP0980Round2ReviewRows 582 s, TestChainStatementFindingsKeepTheStrictest 510 s,
-        # TestChainStatementFindingsAfterABackgroundStatement 443 s); each now runs as one test per tier or pack, and
-        # 96 shards plan at most 425 s.
-        # 2026-11-18 (rel-1-0-10 FU9): with the hosted-runner times of the shards that hit the limit on #1457 (5579b0be66)
-        # the gateway race time is 12.3 hours and every one of 96 shards plans 460 s; one test weighs more than a shard
-        # holds (TestPatchDecoyHeaderNeverWeakerThanTheSinglePatchManagedStrict 469 s), so it runs as two tests (even and
-        # odd fixture cases), and 104 shards plan at most 428 s: the largest single test (its Default tier), the floor.
-        # Managed and Permissive were still weighed 155 s (they take about 430-470 s like the other tiers; shard 46 of #1457
-        # on 085f0e48d9 timed out in Managed), so every tier now runs as an even and an odd half (about 214-234 s each).
-        # 102 shards would plan 438.9 s, 1 s under the 440 s budget; 104 keep about 10 s of it and plan at most 430.5 s.
-        # 2026-11-18 (rel-1-0-10 FU10b, lead ruling 15:05Z): the GAP-0429/GAP-1091/GAP-1265 streamed-hold tests of
-        # s7/g0429fix-r2 add 2,576 s of race time (internal/gateway 48,136 s): 104 shards plan up to 463 s (755 s with
-        # the 1.5x headroom and pad, over the 720 s cap), 112 shards plan at most 430 s (705 s).
-        # 2026-11-20 (rel-1-0-10 FU12, GAP-1603): the -race times of the FU11/FU12 gateway tests (2,252 s more,
-        # internal/gateway 51,325 s) put every one of 112 shards at 458 s, over the 440 s budget, and one test alone
-        # weighed 630 s (TestGAP0849NewItemSpellingsGetThePlainVerdict), so it runs as one test per tier (138-169 s
-        # each). 117 shards plan 438.8 s, 1 s under the budget; 120 keep about 12 s of it and plan at most 427.8 s.
-        # 2026-11-21 (rel-1-0-10 FU12, FX13-RACE): 103 gateway tests over 2 s had no -race figure and weighed the
-        # 0.235 s median, so shard 71 held TestGAP1307QuietOpenRunReachesClient (327 s: nine 30 s quiet upstreams)
-        # and TestGAP1320MaskedReleaseSendsNoRawRunStart (36 s) on top of a full plan and hit its 702 s -timeout
-        # twice (c5da0ae1d4, a8837eabba). Their -race times (dc-int-gates, 120-shard run at c5da0ae1d4) add 1,952 s;
-        # 120 shards then plan over 440 s and 124 plan at most about 430 s (705 s).
-        # 2026-11-22 (rel/1.0.11, rel-1-0-10:GAP-1874): on #1493 (6482f711e8, ca00c26689) shards 96, 77 and 27 hit the
-        # 690 s -timeout; the gateway race time is 15.7 hours (internal/gateway 56,657 s, refreshed from both runs).
-        # TestFindRegexGlobAndLinkFollowKeepTheHookFileFiveTiers weighed 456 s, more than a shard holds, so it runs
-        # as one test per connector; 129 shards plan 439 s, 1 s under the 440 s budget, and 132 plan at most 432 s:
-        # the largest single test (TestGAP0805LauncherSpellingsManagedStrict), the floor.
-        # 2026-11-25 (rel/1.0.11 push 44, rel-1-0-10:GAP-2202): on #1493 (712c31be08) shards 58, 66, 80 and 121 hit the
-        # 711 s -timeout. The substrate-1 tests of FOLD-2 were recorded at 50-125 s and took up to 517 s on the hosted
-        # race runners (TestGAP0377SandboxGuestPlacementKeepsS7CandidateMatrix), and the GAP-0009 hook-audit tests had no
-        # figure. Each GAP-0377 row set now runs as one test per pack (142-191 s) and go-linux.json records the 712c
-        # times of 61 tests that ran over 1.5x their figure (internal/gateway 59,831 s): 132 shards plan 453 s, 137
-        # plan 436.8 s, 3 s under the 440 s budget, and 140 plan at most 432.5 s, the floor.
-        # 2026-11-29 (rel/1.0.11 c12cd6855c, CI-MAP): on #1493 (runs 46087868844, 46174318422, 46219699704) 5 to 7 shards a
-        # run hit their 700-711 s -timeout. 352 gateway tests of 1.0.11 had no figure (each weighed the 0.24 s of "*"; 53 of
-        # them take over 30 s under -race) and 51 ran over 1.5x theirs. go-linux.json records the slowest
-        # time of those 403 tests over the three runs (internal/gateway 69,589 s), and race builds sample
-        # TestGAP2249OwnShellWalkFolderTreeIsReference and TestGAP2226PlacedViewEvalsKeepEveryFinding, the two that weighed
-        # more than a shard holds (636 s and 590 s when cut off). 160 shards plan 435 s, 5 s under the 440 s budget, and
-        # 165 plan at most 432 s (the floor, TestGAP0805LauncherSpellingsManagedStrict), most of them 422-425 s.
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164]
+        # Balanced on the -race test times the shards record
+        # (scripts/test-timings/go-linux.json). The race shards run without
+        # -cover: under -race, go test forces -covermode=atomic, and the
+        # atomic counter in every covered block of internal/gateway is itself
+        # race-instrumented. On 4 cores (a hosted runner) that cost 1.74x the
+        # race time of three slow serial tests, 4.4x for one of them
+        # (TestGAP2226KnownFolderIDsAreReference 359 s with -cover, 82 s
+        # without; CI-FAST2 exp2). The coverage of the package comes from the
+        # plain coverage shards of Go Gateway Coverage, which run every
+        # gateway test once more. Before this the 165 race/coverage shards
+        # ran 115-668 s of tests on a flat 422 s plan, and the gateway jobs
+        # took 14-18 minutes (CI run 46376362360). The -race times without
+        # -cover come from the whole suite in ten 4-core slices of a build
+        # box (CI-FAST2 exp3, about 1.2x a hosted runner). 130 shards plan
+        # at most the largest single test (428 s,
+        # TestConnectorNativeShapesNeverWeakerThanClaudeCodeDefault) and
+        # about 413 s each, so every shard keeps its 1.5x -timeout headroom
+        # under the 720 s cap; more shards would not end the job sooner.
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129]
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -377,10 +314,10 @@ jobs:
           cache: npm
           cache-dependency-path: extensions/defenseclaw/package-lock.json
       - run: make plugin
-      - name: Run gateway race/coverage shard
+      - name: Run gateway race shard
         env:
           GO_TEST_SHARD: ${{ matrix.shard }}
-          GO_TEST_SHARDS: 165
+          GO_TEST_SHARDS: 130
         run: |
           set -euo pipefail
           plan=(python3 scripts/go_test_shards.py
@@ -400,7 +337,6 @@ jobs:
           # goroutine dump), annotates failed tests and keeps the test times.
           set +e
           go test -json -race -gcflags=modernc.org/...=-d=checkptr=0 -count=1 -timeout "$test_timeout" \
-            -coverprofile="coverage-go-gateway-$GO_TEST_SHARD.out" \
             -run "$test_regex" \
             ./internal/gateway 2>&1 |
             python3 scripts/go_test_report.py --timings "go-test-timings-gateway-$GO_TEST_SHARD.json" \
@@ -409,11 +345,6 @@ jobs:
           test_status=${PIPESTATUS[0]}
           set -e
           exit "$test_status"
-      - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
-        with:
-          name: go-coverage-gateway-${{ matrix.shard }}
-          path: coverage-go-gateway-${{ matrix.shard }}.out
-          retention-days: 1
       - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
         # The test times scripts/update_test_timings.py go reads.
         if: ${{ !cancelled() }}
@@ -425,6 +356,84 @@ jobs:
       - uses: ./.github/actions/go-cache-save
         if: ${{ matrix.shard == 0 }}
         with:
+          cache-hit: ${{ steps.go.outputs.cache-hit }}
+
+  go-test-gateway-coverage:
+    # The coverage profile of internal/gateway: every gateway test once more,
+    # without -race, -covermode=atomic as the other parts of the combined
+    # profile. Plain, the package's tests take about a tenth of their race
+    # time with the counters on (CI-FAST2 exp2/exp5 on 4 cores), so 40
+    # shards plan about 250 s each, balanced on
+    # scripts/test-timings/go-linux-cover.json. A failing test fails the
+    # shard, as in the race shards. Its own Go cache entry: the shared entry
+    # holds -race objects, and this job builds every dependency without it.
+    name: Go Gateway Coverage (shard ${{ matrix.shard }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.go != 'false' }}
+    runs-on: ubuntu-latest
+    # The budget of Go Gateway Test.
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        id: go
+        with:
+          cache-name: gateway-cover
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: extensions/defenseclaw/package-lock.json
+      - run: make plugin
+      - name: Run gateway coverage shard
+        env:
+          GO_TEST_SHARD: ${{ matrix.shard }}
+          GO_TEST_SHARDS: 40
+        run: |
+          set -euo pipefail
+          plan=(python3 scripts/go_test_shards.py
+            --package-dir internal/gateway
+            --timings scripts/test-timings/go-linux-cover.json
+            --shard-count "$GO_TEST_SHARDS"
+            --shard-index "$GO_TEST_SHARD")
+          test_regex="$("${plan[@]}")"
+          test_timeout="$("${plan[@]}" --timeout)"
+          echo "gateway coverage shard $GO_TEST_SHARD: go test -timeout $test_timeout"
+          set +e
+          go test -json -covermode=atomic -count=1 -timeout "$test_timeout" \
+            -coverprofile="coverage-go-gateway-$GO_TEST_SHARD.out" \
+            -run "$test_regex" \
+            ./internal/gateway 2>&1 |
+            python3 scripts/go_test_report.py --timings "go-cover-timings-gateway-$GO_TEST_SHARD.json" \
+              --untimed-against scripts/test-timings/go-linux-cover.json \
+              --annotate "Gateway coverage shard $GO_TEST_SHARD failed"
+          test_status=${PIPESTATUS[0]}
+          set -e
+          exit "$test_status"
+      - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: go-coverage-gateway-${{ matrix.shard }}
+          path: coverage-go-gateway-${{ matrix.shard }}.out
+          retention-days: 1
+      - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        # The plain coverage times (go-linux-cover.json); not go-test-timings-*,
+        # which refresh the -race times of go-linux.json.
+        if: ${{ !cancelled() }}
+        with:
+          name: go-cover-timings-gateway-${{ matrix.shard }}
+          path: go-cover-timings-gateway-${{ matrix.shard }}.json
+          retention-days: 14
+          if-no-files-found: ignore
+      - uses: ./.github/actions/go-cache-save
+        if: ${{ matrix.shard == 0 }}
+        with:
+          cache-name: gateway-cover
           cache-hit: ${{ steps.go.outputs.cache-hit }}
 
   go-test-audit:
@@ -843,11 +852,11 @@ jobs:
 
   go-test:
     # Preserve the existing required-check name while combining the complete
-    # race/coverage suite from the gateway and audit shards plus all remaining
-    # packages. A pull request without Go changes skips the shards and runs
+    # race suite and coverage from the gateway (race and coverage shards) and
+    # audit shards plus all remaining packages. A pull request without Go changes skips the shards and runs
     # only Go Pinned Tests, if any.
     name: Go Test
-    needs: [changes, go-test-gateway, go-test-audit, go-test-other, go-test-throughput, go-test-frozen-gateway, go-pinned]
+    needs: [changes, go-test-gateway, go-test-gateway-coverage, go-test-audit, go-test-other, go-test-throughput, go-test-frozen-gateway, go-pinned]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -856,6 +865,7 @@ jobs:
         env:
           GO_SUITE: ${{ needs.changes.outputs.go }}
           GATEWAY_RESULT: ${{ needs.go-test-gateway.result }}
+          GATEWAY_COVERAGE_RESULT: ${{ needs.go-test-gateway-coverage.result }}
           AUDIT_RESULT: ${{ needs.go-test-audit.result }}
           OTHER_RESULT: ${{ needs.go-test-other.result }}
           THROUGHPUT_RESULT: ${{ needs.go-test-throughput.result }}
@@ -869,6 +879,7 @@ jobs:
             exit 0
           fi
           test "$GATEWAY_RESULT" = success
+          test "$GATEWAY_COVERAGE_RESULT" = success
           test "$AUDIT_RESULT" = success
           test "$OTHER_RESULT" = success
           test "$THROUGHPUT_RESULT" = success
@@ -893,9 +904,9 @@ jobs:
           mapfile -t coverage_parts < <(
             find coverage-parts -type f -name 'coverage-go-*.out' -print | sort
           )
-          # 165 gateway + 5 audit + 32 remaining-package shards, plus the
-          # frozen-gateway job.
-          test "${#coverage_parts[@]}" -eq 203
+          # 40 gateway coverage + 5 audit + 32 remaining-package shards, plus
+          # the frozen-gateway job.
+          test "${#coverage_parts[@]}" -eq 78
           python3 scripts/merge_go_coverage.py \
             --output coverage.out \
             "${coverage_parts[@]}"
@@ -1514,7 +1525,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [fresh, fleet-opt-in, setup-import, files-in-use, failure-drill, failure-drill-exit3, policy]
+        lane: [fresh, fleet-opt-in, setup-import, files-in-use, files-in-use-venv, failure-drill, failure-drill-exit3, policy]
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -2079,7 +2090,8 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.enterprise != 'false' }}
     runs-on: ubuntu-latest
-    # The snapshot build takes 10 to 14 minutes on hosted runners (rel/1.0.10 11.6, PR 1456 12 to 15): 15 was no margin; 20 is the pull request job ceiling (test_ci_workflow_efficiency).
+    # The full snapshot took 10 to 14 minutes on hosted runners (rel/1.0.10 11.6, PR 1456 12 to 15); the
+    # linux/amd64 subset builds 5 of its targets. 20 is the pull request job ceiling (test_ci_workflow_efficiency).
     timeout-minutes: 20
     outputs:
       linux-version: ${{ steps.linux.outputs.version }}
@@ -2090,8 +2102,8 @@ jobs:
       - uses: ./.github/actions/setup-go
         id: go
         with:
-          # The snapshot cross-compiles every release target (~8 minutes with
-          # a cold build cache): its own entry, keyed on its config too.
+          # The snapshot builds the lanes' linux/amd64 targets: its own entry,
+          # keyed on its config too.
           cache-name: goreleaser-snapshot
           cache-files: .goreleaser.yaml
       # GoReleaser comes straight from its GitHub release, pinned by version
@@ -2117,19 +2129,30 @@ jobs:
           echo "$dir" >> "$GITHUB_PATH"
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
       # The managed Linux packages install the scanner runtime (GAP-1527);
-      # nfpm takes these trees, so they are built first.
-      - name: Build the managed Linux scanner runtimes
+      # nfpm takes this tree, so it is built first.
+      - name: Build the managed Linux scanner runtime
         shell: bash
         run: |
           set -euo pipefail
-          for target in linux-amd64 linux-arm64; do
-            packaging/unix/build-scanner-runtime.sh --target "$target" --out-dir "scanner-runtime/$target"
-          done
+          packaging/unix/build-scanner-runtime.sh --target linux-amd64 --out-dir scanner-runtime/linux-amd64
+      # The lanes install only the linux/amd64 deb and rpm. A snapshot of the
+      # whole release config also cross-compiled every other release target
+      # (darwin, windows, linux/arm64: about 640 s of this 13-minute job, CI
+      # run 46376362360). scripts/goreleaser_ci_subset.py keeps the release
+      # config's own defenseclaw-enterprise nfpm and the builds it packages,
+      # unchanged but for the one target, and fails when the release config
+      # does not make that package; the release builds every target as before,
+      # and GoReleaser Release Snapshot builds the whole config on every
+      # enterprise change, off the lanes' path.
       - name: Build the Linux packages with the release GoReleaser config
         env:
           # A snapshot needs no tag history; the version is 9.9.9-SNAPSHOT-<commit>.
           GORELEASER_CURRENT_TAG: v9.9.9
-        run: goreleaser release --snapshot --clean --skip=sbom,sign,publish,validate
+        run: |
+          set -euo pipefail
+          uv run --no-project --with pyyaml==6.0.3 python scripts/goreleaser_ci_subset.py \
+            --nfpm defenseclaw-enterprise --target linux/amd64 --out "$RUNNER_TEMP/goreleaser-lanes.yaml"
+          goreleaser release --snapshot --clean --skip=archive,sbom,sign,publish,validate -f "$RUNNER_TEMP/goreleaser-lanes.yaml"
       - name: Collect the linux/amd64 packages
         id: linux
         shell: bash
@@ -2149,6 +2172,64 @@ jobs:
       - uses: ./.github/actions/go-cache-save
         with:
           cache-name: goreleaser-snapshot
+          cache-files: .goreleaser.yaml
+          cache-hit: ${{ steps.go.outputs.cache-hit }}
+
+  # The whole release GoReleaser config, as the release runs it but unsigned
+  # and unpublished: every build target (darwin, windows, linux/arm64 too),
+  # the archives and every nfpm package, with both Linux scanner runtimes.
+  # Enterprise Install Lane Assets builds only the linux/amd64 packages the
+  # lanes install (scripts/goreleaser_ci_subset.py); this job keeps a pull
+  # request that breaks any other part of the config red. Nothing waits on its
+  # output, so it runs beside the lanes (10 to 14 minutes, under the CI
+  # critical path) and Enterprise Required needs it (CI-FAST3).
+  enterprise-release-snapshot:
+    name: GoReleaser Release Snapshot
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.enterprise != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        id: go
+        with:
+          # Every release target: its own entry, keyed on its config too.
+          cache-name: goreleaser-release
+          cache-files: .goreleaser.yaml
+      - name: Install GoReleaser
+        env:
+          GORELEASER_VERSION: v2.15.4
+          GORELEASER_SHA256: aae00c71a4a6d55e08cce9273a1516bdce33c1e07cffb7e502fa6fec4377dede
+        run: |
+          set -euo pipefail
+          [[ "$(uname -s)/$(uname -m)" == Linux/x86_64 ]] || { echo "::error::the pinned GoReleaser checksum is for Linux x86_64"; exit 1; }
+          dir="$RUNNER_TEMP/goreleaser"
+          mkdir -p "$dir"
+          curl -fsSL --retry 5 --retry-delay 5 --retry-connrefused -o "$dir/goreleaser.tar.gz" \
+            "https://github.com/goreleaser/goreleaser/releases/download/${GORELEASER_VERSION}/goreleaser_Linux_x86_64.tar.gz"
+          echo "${GORELEASER_SHA256}  $dir/goreleaser.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/goreleaser.tar.gz" -C "$dir" goreleaser
+          "$dir/goreleaser" --version
+          echo "$dir" >> "$GITHUB_PATH"
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+      - name: Build the managed Linux scanner runtimes
+        shell: bash
+        run: |
+          set -euo pipefail
+          for target in linux-amd64 linux-arm64; do
+            packaging/unix/build-scanner-runtime.sh --target "$target" --out-dir "scanner-runtime/$target"
+          done
+      - name: Build every target with the release GoReleaser config
+        env:
+          # A snapshot needs no tag history; the version is 9.9.9-SNAPSHOT-<commit>.
+          GORELEASER_CURRENT_TAG: v9.9.9
+        run: goreleaser release --snapshot --clean --skip=sbom,sign,publish,validate
+      - uses: ./.github/actions/go-cache-save
+        with:
+          cache-name: goreleaser-release
           cache-files: .goreleaser.yaml
           cache-hit: ${{ steps.go.outputs.cache-hit }}
 
@@ -2420,9 +2501,7 @@ jobs:
           enable-cache: true
           # Only main writes the uv cache; other refs restore it.
           save-cache: ${{ github.ref == 'refs/heads/main' }}
-      - uses: sigstore/cosign-installer@dc72c7d5c4d10cd6bcb8cf6e3fd625a9e5e537da # v3.7.0
-        with:
-          cosign-release: "v2.6.3"
+      - uses: ./.github/actions/install-cosign-unix
       - name: Fetch and verify the latest release's enterprise package
         id: previous
         shell: bash
@@ -2488,9 +2567,7 @@ jobs:
           enable-cache: true
           # Only main writes the uv cache; other refs restore it.
           save-cache: ${{ github.ref == 'refs/heads/main' }}
-      - uses: sigstore/cosign-installer@dc72c7d5c4d10cd6bcb8cf6e3fd625a9e5e537da # v3.7.0
-        with:
-          cosign-release: "v2.6.3"
+      - uses: ./.github/actions/install-cosign-unix
       - name: Fetch and verify the latest release's enterprise package
         id: previous
         shell: bash
@@ -2534,11 +2611,12 @@ jobs:
 
   enterprise-upgrade-windows:
     # The Windows lane of Enterprise Upgrade Lane: it needs only the
-    # standalone Setup, not the GoReleaser packages. One lane in two jobs on
-    # fresh runners (CI run 44977112541: 14.1 min as one job): each part
-    # installs the previous release, stores the credential and upgrades,
-    # then runs its step groups; together they run every step once, in
-    # order (test_ci_workflow_efficiency).
+    # standalone Setup, not the GoReleaser packages. One lane in three jobs
+    # on fresh runners (CI run 44977112541: 14.1 min as one job; as two,
+    # "refused config and operate" took 13.3 min, the second-longest job of
+    # CI run 46376362360): each part installs the previous release, stores
+    # the credential and upgrades, then runs its step groups; together they
+    # run every step once, in order (test_ci_workflow_efficiency).
     name: Enterprise Upgrade Lane (Windows, ${{ matrix.part }})
     needs: [changes, enterprise-install-assets-windows]
     if: ${{ !cancelled() && needs.changes.outputs.enterprise != 'false' && needs.enterprise-install-assets-windows.result == 'success' }}
@@ -2551,9 +2629,12 @@ jobs:
           - part: drift
             key: drift
             groups: drift
-          - part: refused config and operate
-            key: refusal-operate
-            groups: refusal operate
+          - part: refused config
+            key: refusal
+            groups: refusal
+          - part: operate
+            key: operate
+            groups: operate
     env:
       GH_TOKEN: ${{ github.token }}
       LANE_ASSET: setup
@@ -2722,6 +2803,7 @@ jobs:
     needs:
       - changes
       - enterprise-install-assets
+      - enterprise-release-snapshot
       - enterprise-install-assets-windows
       - enterprise-fleet-compiler-payload
       - enterprise-linux-install
@@ -2742,6 +2824,7 @@ jobs:
       - name: Require every enterprise gate
         env:
           INSTALL_ASSETS: ${{ needs.enterprise-install-assets.result }}
+          RELEASE_SNAPSHOT: ${{ needs.enterprise-release-snapshot.result }}
           INSTALL_ASSETS_WINDOWS: ${{ needs.enterprise-install-assets-windows.result }}
           FLEET_COMPILER: ${{ needs.enterprise-fleet-compiler-payload.result }}
           LINUX_INSTALL: ${{ needs.enterprise-linux-install.result }}
@@ -2760,7 +2843,7 @@ jobs:
         shell: bash
         run: |
           status=0
-          for gate in INSTALL_ASSETS INSTALL_ASSETS_WINDOWS FLEET_COMPILER LINUX_INSTALL MACOS_INSTALL WINDOWS_INSTALL UPGRADE UPGRADE_PKG UPGRADE_WINDOWS SETUP_CONTRACTS MACOS_PACKAGING UNIX_LIFECYCLE DARWIN_GATEWAY_BINARY DARWIN_GATEWAY; do
+          for gate in INSTALL_ASSETS RELEASE_SNAPSHOT INSTALL_ASSETS_WINDOWS FLEET_COMPILER LINUX_INSTALL MACOS_INSTALL WINDOWS_INSTALL UPGRADE UPGRADE_PKG UPGRADE_WINDOWS SETUP_CONTRACTS MACOS_PACKAGING UNIX_LIFECYCLE DARWIN_GATEWAY_BINARY DARWIN_GATEWAY; do
             result=${!gate}
             echo "$gate: $result"
             if [ "$ENTERPRISE" = false ] && [ "$result" = skipped ]; then

@@ -20,10 +20,10 @@ The merge gate covers:
   manual/release-candidate runs retain both exhaustive telemetry-registry
   modules and the complete TUI suite;
 - PowerShell parsing of every script and module, the standalone
-  managed-enterprise lifecycle smokes (`packaging/windows/tests`), the
-  `install.ps1` bootstrap and offline contract tests
-  (`cli/tests/test_install_ps1.py`), and the harness self-test (timeout,
-  redaction and process-tree cleanup contracts);
+  managed-enterprise lifecycle smokes (`packaging/windows/tests`), and the
+  harness self-test (timeout, redaction and process-tree cleanup contracts);
+  the `install.ps1` bootstrap and offline contract tests
+  (`cli/tests/test_install_ps1.py`) run in the Python suite shards;
 - the connector contract on a per-user install: `contract-assets` builds this
   tree's release-shaped Windows assets (`scripts/build-release-assets.sh ...
   windows/amd64`), and each `connector-contract` cell (codex, claudecode, amp,
@@ -41,7 +41,8 @@ The merge gate covers:
 - the install lifecycle on the same assets (`install-lifecycle`): install,
   version, status, doctor, the TUI at 80x24, a repair re-run, and a full
   uninstall that leaves no files, processes, Run value or Path entry; then the
-  `fresh` and `files-in-use` lanes of `scripts/test-install-lifecycle.ps1`.
+  `fresh`, `files-in-use` and `files-in-use-venv` lanes of
+  `scripts/test-install-lifecycle.ps1`.
 
 Failure diagnostics are bounded, secret-redacted, retained for five
 days, and followed by unconditional process, listener, and temporary-state

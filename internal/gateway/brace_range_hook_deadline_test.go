@@ -31,7 +31,7 @@ func TestBenignBraceRangeAnswersInsideHookDeadline(t *testing.T) {
 	// (GAP-0568, about 3 s), is work, and still fails it. A race build keeps
 	// the bound scaled by raceScanBudgetScale, the race detector's own extra
 	// work; a plain build keeps 1 s.
-	perCall := time.Second * raceScanBudgetScale
+	perCall := time.Second * raceScanBudgetScale()
 	benign := []string{
 		"echo {1..40000} | wc -c",
 		"echo {1..60000} | wc -c",

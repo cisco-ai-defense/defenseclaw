@@ -115,12 +115,21 @@ func TestPrivateKeyGlobOfACallWithNoFolderAnswersInsideTheProductionBudgetInEver
 	}
 	judged, warmed := 0, false
 	for _, p := range gap0437Packs {
-		// The production deadline, as gap0437Server sets it (inspectScanTimeout
-		// scaled by raceScanBudgetScale, which is 1 here): nothing raises it.
+		// The production deadline, as gap0437Server sets it: inspectScanTimeout
+		// scaled by raceScanBudgetScale, which is 1 in a plain build and 3 in a
+		// -cover one (the Linux Go Gateway Coverage shards, where the counter
+		// in every covered block slows the scan; this file ran on no Linux job
+		// before them, the race build skips it above). Nothing else raises it.
 		a := gap0437Server(t, p, "openclaw", "action")
-		if a.inspectToolScanTimeout != inspectScanTimeout {
-			t.Fatalf("%s: scan deadline %s, want the production %s", p.name, a.inspectToolScanTimeout, inspectScanTimeout)
+		deadline := inspectScanTimeout * raceScanBudgetScale()
+		if a.inspectToolScanTimeout != deadline {
+			t.Fatalf("%s: scan deadline %s, want the production %s x %d", p.name, a.inspectToolScanTimeout, inspectScanTimeout, raceScanBudgetScale())
 		}
+		// The product's wall-clock deadline, not the work deadline of
+		// gap0437Server (workScanDeadline, rel-1-0-10:GAP-2365): this test is
+		// the check of a pack that stalls without using the CPU, which only the
+		// wall clock sees.
+		a.inspectScanDeadline = nil
 		if !warmed {
 			// One untimed answer reads the first wide folder cold, so the one
 			// retry below is left for a pause of the box.
@@ -142,7 +151,7 @@ func TestPrivateKeyGlobOfACallWithNoFolderAnswersInsideTheProductionBudgetInEver
 			}
 			if rec.Code != http.StatusOK {
 				t.Errorf("%s %.60q: status %d after one retry on the production %s deadline, want 200 (a pack that stalls without CPU answers 504 both times): %s",
-					p.name, row.command, rec.Code, inspectScanTimeout, rec.Body.String())
+					p.name, row.command, rec.Code, deadline, rec.Body.String())
 				continue
 			}
 			var out map[string]any
