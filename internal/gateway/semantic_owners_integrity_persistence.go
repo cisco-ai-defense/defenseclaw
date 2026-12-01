@@ -2229,13 +2229,18 @@ const unresolvedWriteTargetTitle = "A write target could not be resolved (unread
 // unreadWriteToolCallTitle is the title of the authorized-keys block of a
 // patch tool call whose arguments name no write target this gateway can
 // read (trustedUnreadPatchCall).
-const unreadWriteToolCallTitle = "Write tool call in an argument shape DefenseClaw cannot read; " +
-	"it cannot verify which file the call writes and the file may be protected. Update DefenseClaw if this repeats"
+// It holds no "; ", which splits a matched reason (agentMatchedRules).
+const unreadWriteToolCallTitle = "Write tool call in an argument shape DefenseClaw cannot read. " +
+	"It cannot verify which file the call writes and the file may be protected. Update DefenseClaw if this repeats"
 
-// trustedUnreadPatchCall reports a patch tool call, with no command text,
-// whose arguments hold no patch this gateway can read the targets of.
+// trustedUnreadPatchCall reports the patch with no arguments a connector
+// projects a write call onto when it cannot read the call's arguments
+// (connector.KiroUnverifiedWriteArgs): no patch text, so no target the
+// gateway could name. A patch whose text does not parse keeps the keys
+// title: its text can still name the keys file.
 func trustedUnreadPatchCall(input actionfacts.Input, facts actionfacts.Facts) bool {
-	if !actionfacts.ApplyPatchTool(input.Tool) || input.Command != "" {
+	if !actionfacts.ApplyPatchTool(input.Tool) || input.Command != "" ||
+		strings.TrimSpace(string(input.Args)) != "{}" {
 		return false
 	}
 	_, known := hookpaths.ApplyPatchWriteTargets(input.Tool, input.Args, "", facts.CWD, facts.ActiveHome)

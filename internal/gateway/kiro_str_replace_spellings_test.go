@@ -132,6 +132,19 @@ func TestKiroStrReplaceFlagSpellingsAcrossTiers(t *testing.T) {
 					}
 				}
 			}
+			// Only the replace-all edit applies here (two hook entries share
+			// the old text) and it turns both DefenseClaw hooks off: blocked
+			// under either spelling of the flag.
+			for _, flag := range []string{"replace_all", "replaceAll"} {
+				name := pack.name + "/" + mode + "/claude settings every hook type/" + flag
+				out := kiroTierHook(t, a, home, project, map[string]any{"path": settings,
+					"oldStr": `"type": "command"`, "newStr": `"type": "none"`, flag: true})
+				action, severity, rules := g0432Verdict(out)
+				if out["raw_action"] != "block" || !slices.Contains(rules, agentHookConfigDisableRuleID) ||
+					mode == "action" && action != "block" {
+					t.Errorf("%s: answered %s raw=%v %s %v, want a block by %s", name, action, out["raw_action"], severity, rules, agentHookConfigDisableRuleID)
+				}
+			}
 			for name, args := range unread {
 				name = pack.name + "/" + mode + "/unread/" + name
 				out := kiroTierHook(t, a, home, project, args)
@@ -145,7 +158,8 @@ func TestKiroStrReplaceFlagSpellingsAcrossTiers(t *testing.T) {
 					t.Errorf("%s: answered %s in %s mode, want %s", name, action, mode, want)
 				}
 				if !strings.Contains(reason, "argument shape DefenseClaw cannot read") ||
-					strings.Contains(reason, "SSH authorized keys mutation") {
+					strings.Contains(reason, "SSH authorized keys mutation") || strings.Contains(reason, "<redacted") ||
+					mode == "action" && !strings.Contains(reason, agentBlockNoRetry) {
 					t.Errorf("%s: reason %q, want the unread-call reason, not the SSH keys title", name, reason)
 				}
 			}
