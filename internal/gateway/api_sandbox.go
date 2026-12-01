@@ -266,7 +266,11 @@ func (a *APIServer) sandboxAPIHandler() http.Handler {
 		if err := a.checkSandboxBackend(req.Backend); err != nil {
 			return nil, err
 		}
-		return c.Explain(ctx, req)
+		ex, err := c.Explain(ctx, req)
+		if ex != nil && ex.Backend == "" {
+			ex.Backend = a.configuredSandboxBackend()
+		}
+		return ex, err
 	}))
 	mux.HandleFunc("POST "+sandboxapi.PathPolicyTest, a.sandboxCall(func(ctx context.Context, c SandboxController, r *http.Request) (any, error) {
 		var req sandboxapi.PolicyTestRequest
@@ -340,6 +344,7 @@ func (a *APIServer) handleSandboxStatus(w http.ResponseWriter, r *http.Request) 
 		if !st.Enabled {
 			st.GatewayElsewhere = sandboxGatewayElsewhere()
 		}
+		a.stampSandboxBackends(st)
 		st.IngressAddr = a.SandboxIngressAddr()
 		st.DaemonUID = daemonUID()
 		a.writeJSON(w, http.StatusOK, st)
@@ -355,6 +360,7 @@ func (a *APIServer) writeSandboxStatus(w http.ResponseWriter, st *sandboxapi.Sta
 		writeSandboxError(w, err)
 		return
 	}
+	a.stampSandboxBackends(st)
 	st.DaemonUID = daemonUID()
 	st.DockerGroupMissing = openshell.DockerGroupMissingInProcess()
 	a.writeJSON(w, http.StatusOK, st)

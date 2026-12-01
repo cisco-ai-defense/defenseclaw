@@ -36,6 +36,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
 // box is the manager's live state of one sandbox. rec is persisted; the
@@ -1415,7 +1416,8 @@ func (m *Manager) decorate(v *sandboxapi.Sandbox, proxy ProxyControl, bindingID 
 func (m *Manager) view(b *box) sandboxapi.Sandbox {
 	r := b.rec
 	v := sandboxapi.Sandbox{
-		Name: r.Name, ID: r.ID, Harness: r.Harness, Pack: r.Pack, PackDigest: r.PackDigest,
+		Backend: sandboxbackend.OpenShell,
+		Name:    r.Name, ID: r.ID, Harness: r.Harness, Pack: r.Pack, PackDigest: r.PackDigest,
 		Profile: r.Profile, NetworkMode: r.NetworkMode, Approvals: r.Approvals, Yolo: launchYolo(b),
 		WorkdirMode: r.WorkdirMode, Project: r.Project, Workdir: r.Workdir, Image: r.Image, ImageID: r.ImageID,
 		RunImage: r.RunImage, RunImageID: r.RunImageID, Driver: r.Driver, DriverReason: r.DriverReason,

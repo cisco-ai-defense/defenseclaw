@@ -58,15 +58,26 @@ func (a *App) List(ctx context.Context, format OutputFormat) error {
 		a.note("no sandboxes; start one with `" + CommandName + " run claude` in a project folder")
 		return nil
 	}
+	st, stErr := api.Status(ctx)
+	// A BACKEND column only with more than one backend set up.
+	backendColumn := stErr == nil && sandboxapi.BackendColumn(st)
 	rows := make([][]string, 0, len(list))
 	for _, sb := range list {
-		rows = append(rows, []string{
+		row := []string{
 			sb.Name, firstNonEmpty(sb.HarnessName, sb.Harness), phaseText(sb), sb.WorkdirMode, networkText(sb),
 			humanDuration(time.Duration(sb.UptimeSeconds) * time.Second), hooksText(sb), a.tildePath(sb.Project),
-		})
+		}
+		if backendColumn {
+			row = slices.Insert(row, 2, sandboxapi.BackendText(sb.Backend))
+		}
+		rows = append(rows, row)
 	}
-	a.table([]string{"NAME", "HARNESS", "PHASE", "MODE", "NETWORK", "UPTIME", "HOOKS", "PROJECT"}, rows)
-	if st, err := api.Status(ctx); err == nil && st.Gateway != nil {
+	header := []string{"NAME", "HARNESS", "PHASE", "MODE", "NETWORK", "UPTIME", "HOOKS", "PROJECT"}
+	if backendColumn {
+		header = slices.Insert(header, 2, "BACKEND")
+	}
+	a.table(header, rows)
+	if stErr == nil && st.Gateway != nil {
 		if note := otherDriverNote(list, st.Gateway.Driver); note != "" {
 			a.note(note)
 		}

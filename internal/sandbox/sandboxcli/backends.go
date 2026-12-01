@@ -51,6 +51,15 @@ func (a *App) UseBackend(flag string) (string, error) {
 	return name, nil
 }
 
+// backendName is the backend a command works with: its --backend, else
+// sandbox.backend, else OpenShell.
+func (a *App) backendName() string {
+	if a.Backend != "" {
+		return a.Backend
+	}
+	return sandboxapi.BackendName(firstNonEmpty(sandboxapi.SetUpBackends(a.Cfg)...))
+}
+
 // BackendsOptions are `sandbox backends`'s.
 type BackendsOptions struct {
 	Output OutputFormat

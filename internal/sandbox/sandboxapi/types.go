@@ -89,6 +89,12 @@ const (
 type Status struct {
 	// Enabled mirrors sandbox.enabled.
 	Enabled bool `json:"enabled"`
+	// Backend is the configured sandbox backend (sandbox.backend, else
+	// openshell) and Backends the backends set up for the account. Both
+	// are empty from a daemon of a release before backends, which ran
+	// OpenShell only (BackendName).
+	Backend  string   `json:"backend,omitempty"`
+	Backends []string `json:"backends,omitempty"`
 	// Available reports that the daemon is connected to a supported local
 	// OpenShell gateway; Reason says why not.
 	Available bool   `json:"available"`
@@ -541,6 +547,9 @@ type Sandbox struct {
 	// serves. Empty on the docker driver.
 	RunImage   string `json:"run_image,omitempty"`
 	RunImageID string `json:"run_image_id,omitempty"`
+	// Backend is the sandbox backend the sandbox runs on; empty from a
+	// daemon of a release before backends (BackendName: OpenShell).
+	Backend string `json:"backend,omitempty"`
 	// Driver is the compute driver the sandbox runs on (docker or vm), and
 	// DriverReason why on a managed host (openshell.DriverReason*, such as
 	// kvm_missing when the docker fallback replaced the MicroVM driver).
@@ -1318,6 +1327,9 @@ type ExplainRun struct {
 
 // Explain is the resolved sandbox posture with provenance.
 type Explain struct {
+	// Backend is the backend of the explained sandbox, or the one a
+	// sandbox would get now (empty from an older daemon: OpenShell).
+	Backend    string `json:"backend,omitempty"`
 	Pack       string `json:"pack"`
 	PackSource string `json:"pack_source"`
 	PackDigest string `json:"pack_digest"`

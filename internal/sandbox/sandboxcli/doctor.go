@@ -1391,8 +1391,11 @@ func (a *App) RunDoctor(ctx context.Context, o DoctorOptions) error {
 			OpenShellUpgrade bool `json:"openshell_upgrade"`
 			// OpenShellInstallVersion is the release setup installs.
 			OpenShellInstallVersion string `json:"openshell_install_version"`
+			// Backend is the backend the report checks.
+			Backend string `json:"backend"`
 			*openshell.DoctorReport
-		}{doctorOK(rep), rep.OK() && !off && refusal == nil, rep.OpenShellInstallNeeded(), rep.OpenShellUpgradeAvailable(), openshell.InstallerVersion, rep}); err != nil {
+		}{doctorOK(rep), rep.OK() && !off && refusal == nil, rep.OpenShellInstallNeeded(), rep.OpenShellUpgradeAvailable(), openshell.InstallerVersion,
+			a.backendName(), rep}); err != nil {
 			return err
 		}
 	} else {

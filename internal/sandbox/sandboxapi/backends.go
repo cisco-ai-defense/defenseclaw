@@ -16,6 +16,12 @@
 
 package sandboxapi
 
+import (
+	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
+)
+
 // BackendsReport is `defenseclaw sandbox backends --json`: every sandbox
 // backend this build has, probed on this computer without the daemon, the
 // network or a container. testdata/backends.schema.json pins the shape;
@@ -58,6 +64,23 @@ type BackendRow struct {
 	// Capabilities is the closed capability map of the backend table.
 	Capabilities map[string]bool `json:"capabilities"`
 }
+
+// BackendName is a backend field as read: empty, from a daemon of a
+// release before backends (which ran OpenShell only), is OpenShell.
+func BackendName(s string) string {
+	if s = strings.TrimSpace(s); s == "" {
+		return sandboxbackend.OpenShell
+	}
+	return s
+}
+
+// BackendText is a backend for a table cell: its display name, or a
+// value this build does not know made printable.
+func BackendText(s string) string { return backendLabel(BackendName(s)) }
+
+// BackendColumn says a text table of sandboxes names each one's backend:
+// only with more than one backend set up.
+func BackendColumn(st *Status) bool { return st != nil && len(st.Backends) > 1 }
 
 // The platform verdicts of a BackendRow.
 const (

@@ -22,6 +22,25 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
+// stampSandboxBackends fills a status's configured backend and the
+// backends set up, from this daemon's configuration.
+func (a *APIServer) stampSandboxBackends(st *sandboxapi.Status) {
+	if st == nil {
+		return
+	}
+	st.Backends = sandboxapi.SetUpBackends(a.runtimeConfigSnapshot())
+	st.Backend = a.configuredSandboxBackend()
+}
+
+// configuredSandboxBackend is sandbox.backend, else OpenShell ("" for a
+// value this build does not have, which config validation refuses).
+func (a *APIServer) configuredSandboxBackend() string {
+	if set := sandboxapi.SetUpBackends(a.runtimeConfigSnapshot()); len(set) > 0 {
+		return set[0]
+	}
+	return ""
+}
+
 // checkSandboxBackend refuses the backend a create, ready or explain
 // request names ("" passes) when this daemon has not set it up. The
 // daemon's own configuration decides, never the command's: on a managed
