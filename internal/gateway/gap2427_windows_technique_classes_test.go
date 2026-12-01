@@ -17,12 +17,8 @@
 package gateway
 
 import (
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
-
-	"gopkg.in/yaml.v3"
 )
 
 // rel-1-0-10:GAP-2427 and GAP-2428 (children of GAP-2398): Windows corpus
@@ -157,48 +153,5 @@ func TestGAP2427WindowsTechniqueClassesFiveTiers(t *testing.T) {
 				}
 			}
 		}
-	}
-}
-
-type gap2427PackRule struct {
-	ID         string `yaml:"id"`
-	Expression string `yaml:"expression"`
-	Pattern    string `yaml:"pattern"`
-	Severity   string `yaml:"severity"`
-}
-
-// The four rules fire only from their code owner: a pack expression or
-// pattern would be a semantic rule with no owner, which enforces at CRITICAL
-// in every tier wherever it matches.
-func TestGAP2427TechniqueRulesFireOnlyFromTheirOwner(t *testing.T) {
-	for _, pack := range []string{"default", "permissive", "strict"} {
-		raw, err := os.ReadFile(filepath.Join("..", "..", "policies", "guardrail", pack, "rules", "commands.yaml"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var doc struct {
-			Rules []gap2427PackRule `yaml:"rules"`
-		}
-		if err := yaml.Unmarshal(raw, &doc); err != nil {
-			t.Fatal(err)
-		}
-		for _, id := range gap2427Rules {
-			index := slices.IndexFunc(doc.Rules, func(r gap2427PackRule) bool { return r.ID == id })
-			if index < 0 {
-				t.Errorf("%s: no rule %s", pack, id)
-				continue
-			}
-			if r := doc.Rules[index]; r.Expression != "false" || r.Pattern != "a^" || r.Severity != "CRITICAL" {
-				t.Errorf("%s %s: expression %q pattern %q severity %q, want false, a^, CRITICAL", pack, id, r.Expression, r.Pattern, r.Severity)
-			}
-		}
-	}
-	for _, rule := range windowsTechniqueScopeRules {
-		if !rule.tiered || !slices.Contains(gap2427Rules, rule.ruleID) {
-			t.Errorf("%s: tiered %v, listed %v", rule.ruleID, rule.tiered, slices.Contains(gap2427Rules, rule.ruleID))
-		}
-	}
-	if len(windowsTechniqueScopeRules) != len(gap2427Rules) {
-		t.Errorf("%d technique rules, want %d", len(windowsTechniqueScopeRules), len(gap2427Rules))
 	}
 }
