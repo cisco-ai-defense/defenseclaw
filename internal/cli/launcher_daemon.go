@@ -28,8 +28,8 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // The user's sandbox daemon is a user unit the package installs (Linux:

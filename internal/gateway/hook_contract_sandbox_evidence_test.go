@@ -29,8 +29,8 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/harness"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/image"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/image"
 )
 
 const (
@@ -74,7 +74,7 @@ func currentRecord(t *testing.T, cfg *config.Config, host sandboxEvidenceHost, n
 		t.Fatalf("no %s harness", name)
 	}
 	c, err := image.NewContext(image.BuildSpec{
-		Harness: spec, HarnessVersion: cfg.OpenShell.Image.HarnessVersions[name], BaseImage: cfg.OpenShell.Image.Base,
+		Harness: spec, HarnessVersion: cfg.Sandbox.OpenShell.Image.HarnessVersions[name], BaseImage: cfg.Sandbox.OpenShell.Image.Base,
 		UID: host.UID, GID: host.GID, IngressPort: cfg.OpenShellIngressPort(), FailMode: connector.SandboxFailMode,
 		DefenseClawVersion: host.Release, Owner: evidenceTestOwner, MicroVM: microVM,
 	})
@@ -154,7 +154,7 @@ func TestSandboxHarnessHookContractRefusesAnImageThatIsNotCurrentAndVerified(t *
 			// Built while the config named another base image; a sandbox
 			// would run (and build) one on the configured base now.
 			based := *cfg
-			based.OpenShell.Image.Base = "registry.example/base@sha256:" + strings.Repeat("ab", 32)
+			based.Sandbox.OpenShell.Image.Base = "registry.example/base@sha256:" + strings.Repeat("ab", 32)
 			return []image.Record{currentRecord(t, &based, *host, "claudecode", false)}
 		}},
 		{"rebuilt: the tag names another image", func(_ *testing.T, _ *config.Config, host *sandboxEvidenceHost, rec image.Record) []image.Record {
@@ -232,13 +232,13 @@ func TestSandboxHarnessHookContractHonorsAnExplicitDockerDriverOnLinux(t *testin
 	host.ImageID = func(context.Context, string) (string, error) { return vm.ImageID, nil }
 	writeImageStore(t, cfg.DataDir, vm)
 	for _, driver := range []string{"", "auto", "vm"} {
-		cfg.Enterprise.OpenShell.Driver = driver
+		cfg.Enterprise.Sandbox.OpenShell.Driver = driver
 		if evidence, ok, err := sandboxHarnessHookContractFor(cfg, "claudecode", host); err != nil || !ok || !evidence.Record.MicroVM {
 			t.Fatalf("driver %q: MicroVM-verified image not accepted on Linux (ok=%v err=%v)", driver, ok, err)
 		}
 	}
 	for _, driver := range []string{"docker", " Docker "} {
-		cfg.Enterprise.OpenShell.Driver = driver
+		cfg.Enterprise.Sandbox.OpenShell.Driver = driver
 		if _, ok, err := sandboxHarnessHookContractFor(cfg, "claudecode", host); err != nil || ok {
 			t.Fatalf("driver %q: MicroVM image accepted for the docker driver (ok=%v err=%v)", driver, ok, err)
 		}

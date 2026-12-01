@@ -36,9 +36,9 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/cliusage"
 	"github.com/defenseclaw/defenseclaw/internal/hookcli"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/harness"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxcli"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxcli"
 )
 
 // A nested run (inside a sandbox) launches the harness natively: no
@@ -383,7 +383,7 @@ var (
 // (the first one holds the command's words), or a fmt verb standing for it.
 func sandboxHints(t *testing.T) map[string][]string {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join("..", "openshell", "sandboxcli", "*.go"))
+	files, err := filepath.Glob(filepath.Join("..", "sandbox", "sandboxcli", "*.go"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("sandboxcli sources: %v", err)
 	}
@@ -496,7 +496,7 @@ func TestSandboxPackCommandsWithoutAConfig(t *testing.T) {
 		if err := sandboxPreRun(cmd, nil); err != nil {
 			t.Fatalf("sandbox %s without config.yaml: %v", path, err)
 		}
-		if cfg == nil || cfg.OpenShell.PackDir != filepath.Join(home, "policies", "sandbox") {
+		if cfg == nil || cfg.Sandbox.PackDir != filepath.Join(home, "policies", "sandbox") {
 			t.Fatalf("sandbox %s: cfg = %+v", path, cfg)
 		}
 	}

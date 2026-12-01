@@ -24,7 +24,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell/egress"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 )
 
 // Policy is a compiled profile: its egress Decider (feeds and host lists),

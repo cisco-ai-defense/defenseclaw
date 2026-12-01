@@ -74,7 +74,7 @@ def _gateway(tmp_path: Path, stdout: str, *, stderr: str = "", code: int = 0) ->
 
 
 def _cfg(enabled: bool) -> SimpleNamespace:
-    return SimpleNamespace(openshell=SimpleNamespace(enabled=enabled))
+    return SimpleNamespace(sandbox=SimpleNamespace(enabled=enabled))
 
 
 @pytest.fixture(autouse=True)
@@ -206,10 +206,10 @@ def test_windows_reports_the_platform_limit(monkeypatch) -> None:
     monkeypatch.setattr("defenseclaw.platform_support.host_os", lambda: "windows")
     result = _DoctorResult()
     _check_sandbox(_cfg(True), result)
-    # GAP-0246: skipped, not a warning, whatever openshell.enabled holds.
+    # GAP-0246: skipped, not a warning, whatever sandbox.enabled holds.
     assert _rows(result) == [("skip", "Sandboxes", "doctor.sandbox.platform")]
     assert result.checks[0]["detail"].endswith("Linux and macOS only; Windows and WSL2 are not supported; "
-                                               "openshell.enabled has no effect here")
+                                               "sandbox.enabled has no effect here")
 
 
 def test_a_missing_gateway_fails_with_a_repair_that_reinstalls_at_the_current_version(monkeypatch) -> None:

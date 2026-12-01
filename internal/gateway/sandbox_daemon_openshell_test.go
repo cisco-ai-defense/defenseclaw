@@ -36,9 +36,9 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/harness"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
@@ -1167,7 +1167,7 @@ func TestSandboxDaemonSetupModeCLI(t *testing.T) {
 	if f.d.home == "" {
 		t.Skip("no home directory")
 	}
-	if got := f.d.config().OpenShell.EffectiveBinary(); got != filepath.Join(f.d.home, ".local", "bin", "openshell") {
+	if got := f.d.config().Sandbox.OpenShell.EffectiveBinary(); got != filepath.Join(f.d.home, ".local", "bin", "openshell") {
 		t.Fatalf("setup-mode binary = %q", got)
 	}
 	g := newSandboxDaemonFixture(t, func(o *SandboxDaemonOptions) {
@@ -1178,13 +1178,13 @@ func TestSandboxDaemonSetupModeCLI(t *testing.T) {
 	restore := adminOpenShell
 	t.Cleanup(func() { adminOpenShell = restore })
 	adminOpenShell = func(string, string) (string, error) { return "", errors.New("not installed") }
-	if got := g.d.buildConfig().OpenShell.EffectiveBinary(); got != "openshell" {
+	if got := g.d.buildConfig().Sandbox.OpenShell.EffectiveBinary(); got != "openshell" {
 		t.Fatalf("prerequisite-mode binary without an administrator install = %q", got)
 	}
 	// The administrator's CLI by path: a macOS LaunchAgent's PATH holds no
 	// /usr/local/bin.
 	adminOpenShell = func(_, name string) (string, error) { return "/usr/local/bin/" + name, nil }
-	if got := g.d.buildConfig().OpenShell.EffectiveBinary(); got != "/usr/local/bin/openshell" {
+	if got := g.d.buildConfig().Sandbox.OpenShell.EffectiveBinary(); got != "/usr/local/bin/openshell" {
 		t.Fatalf("prerequisite-mode binary = %q", got)
 	}
 }

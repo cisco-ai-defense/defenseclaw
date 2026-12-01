@@ -1461,12 +1461,17 @@ var (
 		"quarantine_dir": true, "plugin_dir": true, "policy_dir": true, "environment": true,
 		"tenant_id": true, "workspace_id": true, "deployment_mode": true, "discovery_source": true,
 		"claw": true, "agent": true, "acp": true, "inspect_llm": true, "cisco_ai_defense": true,
-		"scanners": true, "openshell": true, "substrate": true, "watch": true, "firewall": true, "guardrail": true,
+		"scanners": true, "openshell": true, "sandbox": true, "substrate": true, "watch": true, "firewall": true, "guardrail": true,
 		"gateway": true, "cloud_auth": true, "asset_policy": true, "registries": true,
 		"claude_code": true, "codex": true, "connector_hooks": true, "application_protection": true,
 		"managed": true, "enterprise": true, "fleet": true, "connectors": true, "admission": true,
 		"llm_providers": true, "observability": true,
 	}
+	// defenseClawLegacyConfigRoots are guard sections a document of an older
+	// config_version still holds at its top level although the Go model
+	// has no field of that name: openshell: before config_version 10
+	// (sandbox: from 10). Both stay guarded.
+	defenseClawLegacyConfigRoots = map[string]bool{"openshell": true}
 	// defenseClawWeakValues are the values of a mode option that move a guard to
 	// a weaker state.
 	defenseClawWeakValues = map[string]bool{"observe": true, "open": true}

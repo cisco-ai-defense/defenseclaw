@@ -29,7 +29,7 @@ import (
 // runtimes a subject's agents use, and how an Agent Substrate actor runs.
 // runtimes applies on computers and in clusters. sandbox_class,
 // idle_suspend_after, unattended_asks, ask_timeout and actor_secrets are
-// Substrate keys: openshell.admin refuses them, and a profile's values
+// Substrate keys: sandbox.admin refuses them, and a profile's values
 // apply to actors only. The host sandbox keys (SandboxHostOnlyKeys) are
 // refused in substrate.admin and ignored for actors.
 
@@ -55,7 +55,7 @@ const (
 var sandboxActorSecretName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$`)
 
 // SandboxSubstrateOnlyKeys are the floor keys only Agent Substrate actors
-// read; openshell.admin refuses them.
+// read; sandbox.admin refuses them.
 var SandboxSubstrateOnlyKeys = []string{"sandbox_class", "idle_suspend_after", "idle_suspend_tasks", "unattended_asks", "ask_timeout", "actor_secrets",
 	"ask_hosts", "url_rules", "git_push"}
 
@@ -119,7 +119,7 @@ func validateGoDuration(field, value string, minimum, maximum time.Duration, min
 	return nil
 }
 
-// hostScopeError refuses the Substrate keys in openshell.admin: a computer
+// hostScopeError refuses the Substrate keys in sandbox.admin: a computer
 // runs no actor, so they would silently do nothing there.
 func (a *SandboxAdminConfig) hostScopeError(prefix string) error {
 	var errs []error

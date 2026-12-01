@@ -54,7 +54,7 @@ func TestHostRunRefusalCounterCarriesConfiguredDriver(t *testing.T) {
 	for _, driver := range []string{"docker", "vm"} {
 		t.Run(driver, func(t *testing.T) {
 			a, _ := requireSandboxTestAPI(t, "")
-			a.scannerCfg.Enterprise.OpenShell.Driver = driver
+			a.scannerCfg.Enterprise.Sandbox.OpenShell.Driver = driver
 			capture := &managedRefusalCounterCapture{}
 			logger := audit.NewLogger(nil)
 			logger.SetRuntimeV8Emitter(capture)

@@ -30,7 +30,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/hookcli"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // The launcher cuts the real command tree down in place, so these tests run
@@ -205,11 +205,11 @@ func TestLauncherManagedConfigTakesThePortsAndGatewayFromTheDaemon(t *testing.T)
 	if got.OpenShellIngressPort() != 19971 || got.OpenShellEgressPort() != 19972 {
 		t.Errorf("ports = %d/%d, want the daemon's 19971/19972", got.OpenShellIngressPort(), got.OpenShellEgressPort())
 	}
-	if got.OpenShell.Gateway.Name != "managed-gw" || got.OpenShell.Gateway.Workspace != "team" ||
-		got.OpenShell.Pack != "balanced" || got.OpenShell.Profile != "strict" || !got.OpenShell.Enabled {
-		t.Errorf("OpenShell = %+v, want the daemon's gateway, pack and profile", got.OpenShell)
+	if got.Sandbox.OpenShell.Gateway.Name != "managed-gw" || got.Sandbox.OpenShell.Gateway.Workspace != "team" ||
+		got.Sandbox.Pack != "balanced" || got.Sandbox.Profile != "strict" || !got.Sandbox.Enabled {
+		t.Errorf("OpenShell = %+v, want the daemon's gateway, pack and profile", got.Sandbox)
 	}
-	if base.OpenShellIngressPort() != defaultIngress || base.OpenShellEgressPort() != defaultEgress || base.OpenShell.Gateway.Name != "" {
+	if base.OpenShellIngressPort() != defaultIngress || base.OpenShellEgressPort() != defaultEgress || base.Sandbox.OpenShell.Gateway.Name != "" {
 		t.Error("the base config was modified")
 	}
 
@@ -221,8 +221,8 @@ func TestLauncherManagedConfigTakesThePortsAndGatewayFromTheDaemon(t *testing.T)
 	}
 	// An organization pack is the administrator's file: the CLI does not
 	// load it by name from the user's own pack folder (GAP-0478).
-	if org := launcherManagedConfig(base, &sandboxapi.Status{Enabled: true, Pack: "contractors"}); org.OpenShell.Pack != "" {
-		t.Errorf("organization pack copied into openshell.pack: %q", org.OpenShell.Pack)
+	if org := launcherManagedConfig(base, &sandboxapi.Status{Enabled: true, Pack: "contractors"}); org.Sandbox.Pack != "" {
+		t.Errorf("organization pack copied into sandbox.pack: %q", org.Sandbox.Pack)
 	}
 	// An unreachable daemon leaves the config as it was.
 	if launcherManagedConfig(base, nil) != base {

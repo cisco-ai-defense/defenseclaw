@@ -46,7 +46,7 @@ Set these in every standalone config. On Linux and macOS the lifecycle fills in 
 
 | Key | Value |
 | --- | --- |
-| `config_version` | `9` (a `8` file is migrated) |
+| `config_version` | `9` (a `8` file is migrated). DefenseClaw 1.0.12 also reads `10`; 1.0.11 and older refuse it. |
 | `deployment_mode` | `managed_enterprise` |
 | `enterprise.profile` | `standalone` |
 | `data_dir` | Linux: exactly `/var/lib/defenseclaw` or unset. macOS: exactly `/opt/cisco/defenseclaw/runtime` or unset. Windows: leave unset. |
@@ -388,7 +388,7 @@ The gateway reads the credential the same way as the AI Defense key. The value n
 
 ## Sandbox policy pushdown
 
-A managed config also accepts the `openshell.admin` block (organization-wide limits for agents that run in NVIDIA OpenShell sandboxes), the `sandbox` section of each guardrail profile, and the `enterprise.openshell` block that says how OpenShell is provided. A standalone install runs sandboxes for its standard users under the policy their directory group selects. [Sandboxes on managed computers](/docs/enterprise/sandboxes) covers the install modes, requiring sandboxes and what users see; the [sandbox reference](/docs/enterprise/sandboxes) has the keys. The Secure Client profile does not run sandboxes and refuses every `sandbox` section and every `openshell.admin` key added for managed sandboxes. The trust rules for a custom required pack on a managed host, and two complete examples, are in [Sandbox policy packs and admin controls](/docs/sandboxes/policy-packs/).
+A managed config also accepts the `openshell.admin` block (organization-wide limits for agents that run in NVIDIA OpenShell sandboxes), the `sandbox` section of each guardrail profile, and the `enterprise.openshell` block that says how OpenShell is provided. DefenseClaw 1.0.12 also reads config_version 10, where the `openshell:` block is `sandbox:` (the OpenShell-only keys under `sandbox.openshell:`) and `enterprise.openshell` is `enterprise.sandbox.openshell`. Keep config_version 9 while any device runs 1.0.11 or older, because those releases refuse config_version 10. A standalone install runs sandboxes for its standard users under the policy their directory group selects. [Sandboxes on managed computers](/docs/enterprise/sandboxes) covers the install modes, requiring sandboxes and what users see; the [sandbox reference](/docs/enterprise/sandboxes) has the keys. The Secure Client profile does not run sandboxes and refuses every `sandbox` section and every `openshell.admin` key added for managed sandboxes. The trust rules for a custom required pack on a managed host, and two complete examples, are in [Sandbox policy packs and admin controls](/docs/sandboxes/policy-packs/).
 
 ## Sample configs
 

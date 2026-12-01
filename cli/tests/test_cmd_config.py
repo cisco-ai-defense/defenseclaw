@@ -698,8 +698,8 @@ class UndeclaredKeyWordingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "config.yaml")
             with open(path, "w", encoding="utf-8") as stream:
-                stream.write("config_version: 10\n")
-            self.assertIn("newer DefenseClaw (config_version 10)", cmd_config._not_current_message(path))
+                stream.write("config_version: 11\n")
+            self.assertIn("newer DefenseClaw (config_version 11)", cmd_config._not_current_message(path))
             with open(path, "w", encoding="utf-8") as stream:
                 stream.write("config_version: 7\n")
             self.assertIn("run 'defenseclaw migrate'", cmd_config._not_current_message(path))

@@ -39,8 +39,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/manager"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 	"github.com/defenseclaw/defenseclaw/internal/vault"
@@ -197,7 +197,7 @@ type SandboxIngressConfig struct {
 	OnGeneration func(registration string, generation uint64)
 	// Vault is the account's vault that sandbox hook calls capture secrets
 	// into (sandbox_vault_capture.go); nil captures nothing. It is set from
-	// openshell.vault.auto_capture.
+	// sandbox.vault.auto_capture.
 	Vault *vault.Store
 }
 

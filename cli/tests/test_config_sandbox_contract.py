@@ -25,7 +25,7 @@ from defenseclaw import config as cfgmod
 
 
 def test_floor_fields_mirror_go():
-    fields = {f.name: f.default for f in dataclasses.fields(cfgmod.OpenShellAdminConfig)}
+    fields = {f.name: f.default for f in dataclasses.fields(cfgmod.SandboxAdminConfig)}
     for name in cfgmod._OPENSHELL_ADMIN_FLOOR_KEYS:
         assert name in fields, name
         assert fields[name] in (None, ""), name
@@ -35,17 +35,17 @@ def test_floor_fields_mirror_go():
     # Python reads only the driver; the rest of enterprise.openshell is Go's.
     # None of it is a per-user openshell.* key (GAP-0094).
     assert ent == {"driver"}
-    assert "gateway_port" not in {f.name for f in dataclasses.fields(cfgmod.OpenShellConfig)}
+    assert "gateway_port" not in {f.name for f in dataclasses.fields(cfgmod.SandboxConfig)}
 
 
 def test_unset_floor_keys_are_never_written(tmp_path, monkeypatch):
     monkeypatch.setenv("DEFENSECLAW_HOME", str(tmp_path))
     cfg = cfgmod.load()
-    cfg.openshell.admin.request_access = "it-help@example.com"
+    cfg.sandbox.admin.request_access = "it-help@example.com"
     cfg.guardrail.profiles["p1"] = cfgmod.GuardrailProfile(description="contract")
     cfg.save()
     doc = yaml.safe_load((tmp_path / "config.yaml").read_text(encoding="utf-8"))
-    admin = doc["openshell"]["admin"]
+    admin = doc["sandbox"]["admin"]
     assert admin["request_access"] == "it-help@example.com"
     for name in cfgmod._OPENSHELL_ADMIN_FLOOR_KEYS:
         if name != "request_access":

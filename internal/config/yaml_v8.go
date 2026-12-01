@@ -284,6 +284,9 @@ func parseV8YAML(source string, data []byte) (*V8YAMLDocument, error) {
 	if err := rejectV9RemovedKeys(source, root); err != nil {
 		return nil, err
 	}
+	if err := rejectV10RemovedKeys(source, root); err != nil {
+		return nil, err
+	}
 	if !v9SecureClientDocument(root) {
 		dropRetiredScannerKeys(root)
 	}
@@ -708,6 +711,31 @@ func v8YAMLLegacyError(source, path string, node *yaml.Node, target string) erro
 	return v8Error(source, V8YAMLErrorLegacyKeyForbidden, path, node,
 		"a legacy v7 configuration key is not accepted by the v8 entrypoint",
 		"run defenseclaw upgrade; use "+target)
+}
+
+// rejectV10RemovedKeys refuses, in a config_version 10 source, the
+// config_version 9 sandbox blocks it replaced: openshell: (sandbox: and
+// sandbox.openshell) and enterprise.openshell (enterprise.sandbox.openshell).
+// An older source keeps them; the loader maps them in memory
+// (MapLegacySandboxSource) and MigrateV10 moves them.
+func rejectV10RemovedKeys(source string, root *yaml.Node) error {
+	if DocumentConfigVersion(root) < ConfigVersionV10 {
+		return nil
+	}
+	if node := v8YAMLMapValue(root, LegacySandboxKey); node != nil {
+		return v10RemovedKeyAction(source, "$.openshell", node,
+			"move its keys under sandbox (the OpenShell-only keys under sandbox.openshell); "+
+				"`defenseclaw migrate` does this for a config_version 9 file")
+	}
+	if node := v8YAMLMapValue(v8YAMLMapValue(root, "enterprise"), "openshell"); node != nil {
+		return v10RemovedKeyAction(source, "$.enterprise.openshell", node, "use "+EnterpriseSandboxOpenShellKey)
+	}
+	return nil
+}
+
+func v10RemovedKeyAction(source, path string, node *yaml.Node, action string) error {
+	return v8Error(source, V8YAMLErrorLegacyKeyForbidden, path, node,
+		"a retired configuration key is not accepted in config_version 10", action)
 }
 
 func v9RemovedKeyError(source, path string, node *yaml.Node, target string) error {

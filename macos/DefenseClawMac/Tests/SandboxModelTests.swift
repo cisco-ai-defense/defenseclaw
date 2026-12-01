@@ -37,6 +37,7 @@ struct SandboxModelTests {
         activitySummariesArePlain()
         decodesSandboxAPIErrorBodies()
         adminLocksMirrorThePythonEditor()
+        configReadsTheSandboxKeysOfEitherVersion()
         decodingToleratesOmittedFields()
         theStatusNamesTheGatewaysComputeDriver()
         copyRowsPullAndUndoTheLastApply()
@@ -467,21 +468,44 @@ struct SandboxModelTests {
         expect(SandboxDecoding.message(for: degraded) == "\(sandboxAdminMessage): no", "degraded 403 reads plainly")
     }
 
+    /// The app names config_version 10 keys; a config_version 9 config.yaml
+    /// holds them under openshell: and enterprise.openshell (SandboxKeyV9).
+    private static func configReadsTheSandboxKeysOfEitherVersion() {
+        let v9: YAMLNode = .mapping([
+            "config_version": .scalar("9"),
+            "openshell": .mapping(["enabled": .scalar("true"), "gateway": .mapping(["name": .scalar("gw")]),
+                                   "harnesses": .sequence([.scalar("claudecode")])]),
+            "enterprise": .mapping(["openshell": .mapping(["install": .scalar("setup")])]),
+        ])
+        expect(v9["sandbox.enabled"]?.bool == true, "v9 shared key")
+        expect(v9["sandbox.openshell.gateway.name"]?.string == "gw", "v9 OpenShell-only key")
+        expect(v9["sandbox.harnesses"]?.sequence?.count == 1, "v9 list")
+        expect(v9["enterprise.sandbox.openshell.install"]?.string == "setup", "v9 enterprise block")
+        expect(v9["sandbox.backend"] == nil, "v9 has no backend")
+        let v10: YAMLNode = .mapping([
+            "config_version": .scalar("10"),
+            "sandbox": .mapping(["enabled": .scalar("true"), "openshell": .mapping(["binary": .scalar("os")])]),
+        ])
+        expect(v10["sandbox.enabled"]?.bool == true, "v10 shared key")
+        expect(v10["sandbox.openshell.binary"]?.string == "os", "v10 OpenShell-only key")
+        expect(v10["openshell.enabled"] == nil, "v10 reads no openshell: block")
+    }
+
     private static func adminLocksMirrorThePythonEditor() {
-        let keys = ["openshell.pack", "openshell.yolo", "openshell.profile", "openshell.egress.unblocked",
-                    "openshell.resources.cpu", "openshell.egress.block_large_uploads"]
+        let keys = ["sandbox.pack", "sandbox.yolo", "sandbox.profile", "sandbox.egress.unblocked",
+                    "sandbox.resources.cpu", "sandbox.egress.block_large_uploads"]
         let locks = SandboxAdminLocks.locks(
             admin: ["required_pack": "balanced", "allow_yolo": "false", "allow_unblock": false,
                     "block_large_uploads": "true", "locked": ["resources"]],
             managed: false,
             keys: keys
         )
-        expect(locks["openshell.pack"] == "your organization requires the balanced pack", "required pack")
-        expect(locks["openshell.yolo"] == "skip-permissions mode is not allowed", "yolo")
-        expect(locks["openshell.egress.unblocked"] == "unblocking and allow entries are not allowed", "unblock")
-        expect(locks["openshell.resources.cpu"]?.contains("openshell.admin.locked: resources") == true, "locked")
-        expect(locks["openshell.profile"] == nil, "profile stays editable")
-        expect(locks["openshell.egress.block_large_uploads"] == "your organization blocks large uploads to first-seen hosts",
+        expect(locks["sandbox.pack"] == "your organization requires the balanced pack", "required pack")
+        expect(locks["sandbox.yolo"] == "skip-permissions mode is not allowed", "yolo")
+        expect(locks["sandbox.egress.unblocked"] == "unblocking and allow entries are not allowed", "unblock")
+        expect(locks["sandbox.resources.cpu"]?.contains("openshell.admin.locked: resources") == true, "locked")
+        expect(locks["sandbox.profile"] == nil, "profile stays editable")
+        expect(locks["sandbox.egress.block_large_uploads"] == "your organization blocks large uploads to first-seen hosts",
                "upload block")
         let managed = SandboxAdminLocks.locks(admin: [:], managed: true, keys: keys)
         expect(managed.count == keys.count, "managed_enterprise locks every key")

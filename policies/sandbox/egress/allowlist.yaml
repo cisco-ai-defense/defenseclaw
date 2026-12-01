@@ -1,7 +1,7 @@
 # DefenseClaw sandbox egress allowlist feed (balanced profile).
 #
 # In allowlist mode (`--profile balanced`) the DefenseClaw egress proxy
-# (internal/openshell/egress) allows only the destinations below, plus
+# (internal/sandbox/egress) allows only the destinations below, plus
 # `openshell.egress.allow` and unblock decisions; everything else is blocked
 # with category not_allowlisted and can be unblocked. The blocklist feed still
 # applies on top. "open" mode does not use this file. The balanced sandbox

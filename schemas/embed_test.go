@@ -344,6 +344,7 @@ func TestDefenseClawConfigV8SchemaIdentityAndClosure(t *testing.T) {
 		"fleet",
 		"connectors",
 		"substrate",
+		"sandbox",
 	}
 	if len(properties) != len(allowedTopLevel) {
 		t.Errorf("top-level property count = %d, want %d", len(properties), len(allowedTopLevel))
@@ -354,8 +355,8 @@ func TestDefenseClawConfigV8SchemaIdentityAndClosure(t *testing.T) {
 		}
 	}
 	version := schemaMap(t, properties, "config_version")
-	if got, ok := version["enum"].([]any); !ok || len(got) != 2 || got[0] != float64(8) || got[1] != float64(9) {
-		t.Fatalf("config_version enum = %v, want [8 9]", version["enum"])
+	if got, ok := version["enum"].([]any); !ok || len(got) != 3 || got[0] != float64(8) || got[1] != float64(9) || got[2] != float64(10) {
+		t.Fatalf("config_version enum = %v, want [8 9 10]", version["enum"])
 	}
 	for _, legacy := range []string{"audit_db", "audit_sinks", "judge_bodies_db", "otel", "splunk"} {
 		if _, ok := properties[legacy]; ok {

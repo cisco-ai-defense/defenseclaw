@@ -1962,7 +1962,11 @@ def _schema_enum_values(schema: dict) -> dict[str, set]:
 
 # Keys both releases have whose allowed values 1.0.10 widens, and what a downgrade does with a
 # value 1.0.9 refuses (rel-1-0-10:GAP-0767): the decision is set aside whole.
-_WIDENED_SINCE_1_0_9 = {"routing.decisions[].conditions[].type": "decision set aside"}
+_WIDENED_SINCE_1_0_9 = {
+    "routing.decisions[].conditions[].type": "decision set aside",
+    # config_version 10 (1.0.12): a downgrade moves the file back to 9 first (_migrate_config_down).
+    "config_version": "moved back to 9",
+}
 
 
 def test_every_value_new_since_1_0_9_is_handled_on_a_downgrade() -> None:

@@ -25,7 +25,7 @@ import (
 	"slices"
 	"testing"
 
-	osw "github.com/defenseclaw/defenseclaw/internal/openshell/workspace"
+	osw "github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 )
 
 // RV1 P1-1: a run that shared the root .env with --unmask must not share a

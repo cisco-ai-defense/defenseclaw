@@ -1162,7 +1162,7 @@ final class AppState {
     /// Whether the sandbox API is worth polling: sandboxes are on in
     /// config.yaml or at the daemon, or the operator is looking at them.
     private var sandboxesWatched: Bool {
-        config.raw["openshell.enabled"]?.bool == true || sandbox.status.enabled || selectedPanel == .sandboxes
+        config.raw["sandbox.enabled"]?.bool == true || sandbox.status.enabled || selectedPanel == .sandboxes
     }
 
     /// Refresh status, sandboxes, asks and new activity (pulse-driven). A

@@ -301,7 +301,7 @@ type Config struct {
 	// never rewrites an explicit value. Set only by the loader.
 	rulePackDirDeclared bool
 	// openShellPackDirDeclared records that the config source sets
-	// openshell.pack_dir, which the standalone sandbox packs default never
+	// sandbox.pack_dir, which the standalone sandbox packs default never
 	// rewrites; legacyOpenShellPackDir is the pre-1.0.2 default folder a
 	// standalone host still reads its packs from
 	// (standaloneOpenShellPackDirDefault). Set only by the loader.
@@ -397,7 +397,7 @@ type Config struct {
 	InspectLLM      InspectLLMConfig     `mapstructure:"inspect_llm"      yaml:"inspect_llm,omitempty"`
 	CiscoAIDefense  CiscoAIDefenseConfig `mapstructure:"cisco_ai_defense" yaml:"cisco_ai_defense"`
 	Scanners        ScannersConfig       `mapstructure:"scanners"         yaml:"scanners"`
-	OpenShell       OpenShellConfig      `mapstructure:"openshell"        yaml:"openshell"`
+	Sandbox         SandboxConfig        `mapstructure:"sandbox"          yaml:"sandbox"`
 	Watch           WatchConfig          `mapstructure:"watch"            yaml:"watch"`
 	Firewall        FirewallConfig       `mapstructure:"firewall"         yaml:"firewall"`
 	Guardrail       GuardrailConfig      `mapstructure:"guardrail"        yaml:"guardrail"`
@@ -3190,8 +3190,8 @@ func applyRuntimeV8DataDirDefaultsForPlatform(candidate *Config, document *V8YAM
 			}
 		}
 	}
-	if !has("openshell", "pack_dir") {
-		candidate.OpenShell.PackDir = join(dataDir, "policies", DefaultOpenShellPackDirName)
+	if !has(sandboxSectionKey(root), "pack_dir") {
+		candidate.Sandbox.PackDir = join(dataDir, "policies", DefaultOpenShellPackDirName)
 		if candidate.StandaloneEnterprise() {
 			standaloneOpenShellPackDirDefault(candidate, dataDir, goos)
 		}
@@ -3289,9 +3289,18 @@ func loadConfigSourceCheckedWithLayout(
 
 	setDefaultsForPlatform(dataDir, targetGOOS, deterministicDefaults)
 
+	// The typed decode reads the config_version 10 sandbox shape; an older
+	// document's openshell: block is mapped onto it in memory.
+	decodeBytes, err := MapLegacySandboxSource(sourceBytes)
+	if err != nil {
+		if ReportConfigLoadError != nil {
+			ReportConfigLoadError(context.Background(), "read_config")
+		}
+		return nil, fmt.Errorf("config: read %s: %w", configFile, err)
+	}
 	var cfg Config
 	read := false
-	if split := splitProfileSubtrees(sourceBytes); split != nil {
+	if split := splitProfileSubtrees(decodeBytes); split != nil {
 		// Secure Client and a source the direct decode refuses keep the
 		// whole-source viper read.
 		if read = split.load(&cfg) && !resolvesToSecureClient(&cfg, pinnedDeploymentMode); !read {
@@ -3303,7 +3312,7 @@ func loadConfigSourceCheckedWithLayout(
 		}
 	}
 	if !read {
-		if err := viper.ReadConfig(bytes.NewReader(sourceBytes)); err != nil {
+		if err := viper.ReadConfig(bytes.NewReader(decodeBytes)); err != nil {
 			if ReportConfigLoadError != nil {
 				ReportConfigLoadError(context.Background(), "read_config")
 			}
@@ -3350,7 +3359,7 @@ func loadConfigSourceCheckedWithLayout(
 	cfg.offlineInspection = inspection
 	cfg.rulePackDirDeclared = viper.InConfig("guardrail.rule_pack_dir")
 	cfg.CheckCustomRulePacks()
-	cfg.openShellPackDirDeclared = viper.InConfig("openshell.pack_dir")
+	cfg.openShellPackDirDeclared = viper.InConfig(SandboxKey + ".pack_dir")
 	cfg.legacyConnectorRouteSelectors = legacyConnectorRouteSelectorPaths(viper.Get("observability.destinations"))
 	// Move retired connector IDs to their replacement before any connector
 	// key is normalized or checked for duplicates.
@@ -3536,7 +3545,11 @@ func loadConfigSourceCheckedWithLayout(
 		if ReportConfigLoadError != nil {
 			ReportConfigLoadError(context.Background(), "openshell_invalid")
 		}
-		return nil, fmt.Errorf("config: openshell: %w", settingErrorAt("openshell", err))
+		section := SandboxKey
+		if cfg.ConfigVersion < ConfigVersionV10 {
+			section = LegacySandboxKey
+		}
+		return nil, fmt.Errorf("config: %s: %w", section, settingErrorAt(section, err))
 	}
 	if subErr := cfg.Substrate.Validate(); subErr != nil {
 		if ReportConfigLoadError != nil {
@@ -4226,15 +4239,15 @@ func setDefaultsForPlatform(dataDir, goos string, deterministic bool) {
 	// Pack-governed openshell keys (profile, yolo, workdir.mode, upload caps,
 	// egress lists, mcp.import) deliberately have no loader default so an
 	// unset key inherits the selected sandbox policy pack.
-	viper.SetDefault("openshell.binary", DefaultOpenShellBinary)
-	viper.SetDefault("openshell.pack_dir", join(dataDir, "policies", DefaultOpenShellPackDirName))
-	viper.SetDefault("openshell.workdir.git_depth", DefaultOpenShellGitDepth)
-	viper.SetDefault("openshell.workdir.on_exit", DefaultOpenShellOnExit)
-	viper.SetDefault("openshell.workdir.undo_ignored.max_mb", DefaultOpenShellUndoIgnoredMaxMB)
-	viper.SetDefault("openshell.workdir.undo_ignored.dirs", DefaultOpenShellUndoIgnoredDirs)
-	viper.SetDefault("openshell.approvals.debounce_ms", DefaultOpenShellApprovalDebounceMs)
-	viper.SetDefault("openshell.token_delivery", DefaultOpenShellTokenDelivery)
-	viper.SetDefault("openshell.llm", DefaultOpenShellLLM)
+	viper.SetDefault(SandboxOpenShellKey+".binary", DefaultOpenShellBinary)
+	viper.SetDefault(SandboxKey+".pack_dir", join(dataDir, "policies", DefaultOpenShellPackDirName))
+	viper.SetDefault(SandboxKey+".workdir.git_depth", DefaultOpenShellGitDepth)
+	viper.SetDefault(SandboxKey+".workdir.on_exit", DefaultOpenShellOnExit)
+	viper.SetDefault(SandboxKey+".workdir.undo_ignored.max_mb", DefaultOpenShellUndoIgnoredMaxMB)
+	viper.SetDefault(SandboxKey+".workdir.undo_ignored.dirs", DefaultOpenShellUndoIgnoredDirs)
+	viper.SetDefault(SandboxKey+".approvals.debounce_ms", DefaultOpenShellApprovalDebounceMs)
+	viper.SetDefault(SandboxOpenShellKey+".token_delivery", DefaultOpenShellTokenDelivery)
+	viper.SetDefault(SandboxKey+".llm", DefaultOpenShellLLM)
 
 	viper.SetDefault("watch.debounce_ms", 500)
 	viper.SetDefault("watch.auto_block", true)

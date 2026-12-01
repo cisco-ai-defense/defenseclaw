@@ -71,7 +71,7 @@ To follow one agent across sessions, join on `defenseclaw.agent.identity.id`. Jo
 Email is off by default and has no CLI or TUI switch. After you review the privacy impact, add this to `~/.defenseclaw/config.yaml` and run `defenseclaw config validate`:
 
 ```yaml
-config_version: 9
+config_version: 10
 ai_discovery:
   include_user_email: true
 ```
@@ -95,7 +95,7 @@ On a managed host the hook guardian reads each enrolled account's own profile; y
 No record carries `defenseclaw.user.principal` or `defenseclaw.session.kerberos_principal` unless you opt in. The domain, directory, source and assurance are sent either way.
 
 ```yaml
-config_version: 9
+config_version: 10
 ai_discovery:
   include_user_principal: true
 ```

@@ -810,7 +810,7 @@ def _validate_preflight_values(value: Any, source_name: str, path: str = "$") ->
             _validate_preflight_values(child, source_name, child_path)
         if path == "$":
             version = value.get("config_version")
-            if type(version) is not int or version not in (8, 9):
+            if type(version) is not int or version not in (8, 9, 10):
                 raise V8ConfigError(
                     source_name,
                     "$.config_version",
@@ -1048,6 +1048,29 @@ def retired_key_replacement(field: str) -> str:
     return ""
 
 
+def _reject_v10_removed_keys(document: dict[str, Any], source_name: str) -> None:
+    """Name the replacement for a config_version 9 sandbox block a config_version
+    10 source still carries (Go rejectV10RemovedKeys)."""
+
+    def refuse(parts: tuple[str, ...], action: str) -> None:
+        raise V8ConfigError(
+            source_name,
+            _json_path(parts),
+            "legacy-key-forbidden",
+            f"a retired configuration key is not accepted in config_version 10; {action}",
+        )
+
+    if "openshell" in document:
+        refuse(
+            ("openshell",),
+            "move its keys under sandbox (the OpenShell-only keys under sandbox.openshell); "
+            "`defenseclaw migrate` does this for a config_version 9 file",
+        )
+    enterprise = document.get("enterprise")
+    if isinstance(enterprise, dict) and "openshell" in enterprise:
+        refuse(("enterprise", "openshell"), "use enterprise.sandbox.openshell")
+
+
 def _reject_v9_removed_keys(document: dict[str, Any], source_name: str) -> None:
     """Name the replacement for a v8 key a config_version 9 source still carries."""
 
@@ -1092,9 +1115,12 @@ def _reject_v9_removed_keys(document: dict[str, Any], source_name: str) -> None:
 
 
 def _validate_schema(document: dict[str, Any], source_name: str) -> None:
-    v9 = document.get("config_version") == 9
+    version = document.get("config_version")
+    v9 = type(version) is int and version >= 9
     if v9:
         _reject_v9_removed_keys(document, source_name)
+    if type(version) is int and version >= 10:
+        _reject_v10_removed_keys(document, source_name)
     errors = sorted(
         _schema_validator().iter_errors(document),
         key=lambda error: tuple(str(part) for part in error.absolute_path),

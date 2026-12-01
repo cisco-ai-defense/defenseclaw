@@ -77,7 +77,7 @@ def test_go_lint_vets_the_openshell_integration_tag() -> None:
     # The live Claude Code run-config test sits behind the openshell_integration
     # build tag, so a plain `go vet ./...` never compiles it (GAP-0280).
     vet = _recipe(MAKEFILE.read_text(encoding="utf-8"), "go-vet")
-    tagged = "go vet -tags openshell_integration ./internal/openshell/image/"
+    tagged = "go vet -tags openshell_integration ./internal/sandbox/openshell/image/"
     assert vet.index("go vet ./...") < vet.index(tagged)
 
 

@@ -32,7 +32,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
@@ -74,8 +74,8 @@ func captureRequireSandboxRecords(t *testing.T) *[]requireSandboxRecord {
 // published the version and the administrator's remedy in the trusted record.
 func TestSandboxPrerequisiteNamesInstalledUnsupportedOpenShell(t *testing.T) {
 	cfg := &config.Config{}
-	cfg.Enterprise.OpenShell.Install = config.EnterpriseOpenShellInstallPrerequisite
-	record := sandboxPrerequisitesRecord{Version: 1, Install: cfg.Enterprise.OpenShell.Install, Driver: "docker"}
+	cfg.Enterprise.Sandbox.OpenShell.Install = config.EnterpriseOpenShellInstallPrerequisite
+	record := sandboxPrerequisitesRecord{Version: 1, Install: cfg.Enterprise.Sandbox.OpenShell.Install, Driver: "docker"}
 	if err := json.Unmarshal([]byte(`{"missing":[{"item":"openshell cli","detail":"openshell is not installed"}]}`), &record); err != nil {
 		t.Fatal(err)
 	}
@@ -187,13 +187,13 @@ func TestSandboxPrerequisiteRecord(t *testing.T) {
 	link := filepath.Join(dir, "link.json")
 	linked := testenv.TrySymlink(t, ready, link)
 	docker := &config.Config{}
-	docker.OpenShell.Enabled = true
+	docker.Sandbox.Enabled = true
 	setup := &config.Config{}
-	setup.OpenShell.Enabled = true
-	setup.Enterprise.OpenShell.Install = config.EnterpriseOpenShellInstallSetup
+	setup.Sandbox.Enabled = true
+	setup.Enterprise.Sandbox.OpenShell.Install = config.EnterpriseOpenShellInstallSetup
 	vm := &config.Config{}
-	vm.OpenShell.Enabled = true
-	vm.Enterprise.OpenShell.Driver = config.EnterpriseOpenShellDriverVM
+	vm.Sandbox.Enabled = true
+	vm.Enterprise.Sandbox.OpenShell.Driver = config.EnterpriseOpenShellDriverVM
 	for name, tc := range map[string]struct {
 		path string
 		cfg  *config.Config
@@ -242,8 +242,8 @@ func TestSandboxPrerequisiteRecord(t *testing.T) {
 	// and the fallback part are read apart, and a record without a
 	// fallback part has no docker set up.
 	auto := &config.Config{}
-	auto.OpenShell.Enabled = true
-	auto.Enterprise.OpenShell.Driver = config.EnterpriseOpenShellDriverAuto
+	auto.Sandbox.Enabled = true
+	auto.Enterprise.Sandbox.OpenShell.Driver = config.EnterpriseOpenShellDriverAuto
 	both := write("auto.json", `{"version":1,"install":"prerequisite","driver":"auto","ready":false,"missing":[{"item":"kvm"}],`+
 		`"fallback":{"driver":"docker","ready":true}}`)
 	vmOnly := write("auto-nofb.json", `{"version":1,"install":"prerequisite","driver":"auto","ready":true}`)
@@ -366,7 +366,7 @@ func TestRequireSandboxRecordsCarryTheProfile(t *testing.T) {
 	api, _ := requireSandboxTestAPI(t, "")
 	cfg := api.scannerCfg
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
-		"contractors": {Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"claudecode"}}},
+		"contractors": {Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"claudecode"}}},
 	}
 	cfg.Guardrail.DefaultProfile = "contractors"
 	api.initGuardrailProfiles(cfg)
@@ -409,11 +409,11 @@ func TestRequireSandboxFailsClosed(t *testing.T) {
 	useSandboxAvailability(t, sandboxDevicesUsable)
 	restore := requireSandboxFloor
 	t.Cleanup(func() { requireSandboxFloor = restore })
-	for name, floor := range map[string]func(*config.Config, string) (config.OpenShellAdminConfig, string, error){
-		"unloadable": func(*config.Config, string) (config.OpenShellAdminConfig, string, error) {
-			return config.OpenShellAdminConfig{}, "", errors.New("contradictory sandbox policy")
+	for name, floor := range map[string]func(*config.Config, string) (config.SandboxAdminConfig, string, error){
+		"unloadable": func(*config.Config, string) (config.SandboxAdminConfig, string, error) {
+			return config.SandboxAdminConfig{}, "", errors.New("contradictory sandbox policy")
 		},
-		"panic": func(*config.Config, string) (config.OpenShellAdminConfig, string, error) {
+		"panic": func(*config.Config, string) (config.SandboxAdminConfig, string, error) {
 			panic("forced require-sandbox gate failure")
 		},
 	} {
@@ -443,7 +443,7 @@ func TestRequireSandboxFailsClosed(t *testing.T) {
 	}
 
 	// A failed gate never refuses an event it does not judge.
-	requireSandboxFloor = func(*config.Config, string) (config.OpenShellAdminConfig, string, error) { panic("forced") }
+	requireSandboxFloor = func(*config.Config, string) (config.SandboxAdminConfig, string, error) { panic("forced") }
 	api, _ := requireSandboxTestAPI(t, "", "claudecode")
 	peer := withManagedHookPeer(context.Background(), managedHookPeer{UID: 1001, Name: "alice"})
 	req := agentHookRequest{ConnectorName: "claudecode", HookEventName: "PostToolUse", CWD: "/p"}

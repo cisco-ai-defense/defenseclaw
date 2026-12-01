@@ -28,6 +28,8 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from defenseclaw import sandbox_keys
+
 # Go: DefaultGatewayAPIPort and the guardrail.port loader default.
 DEFAULT_GATEWAY_API_PORT = 18970
 DEFAULT_GUARDRAIL_PORT = 4000
@@ -248,8 +250,32 @@ def _port(value: Any, default: int = 0) -> int:
 
 
 def openshell_error(document: Mapping[str, Any]) -> tuple[str, str] | None:
-    """Return ``(path, action)`` for the first ``openshell`` problem, or None."""
-    section = _mapping(document.get("openshell"))
+    """Return ``(path, action)`` for the first sandbox-section problem, or None.
+
+    The checks read the section in the config_version 10 shape (``sandbox:``
+    with ``sandbox.openshell``; an older ``openshell:`` block is mapped
+    first) and report the path as the document spells it.
+    """
+    version = sandbox_keys.document_config_version(document)
+    try:
+        view = sandbox_keys.sandbox_view(document)
+    except sandbox_keys.LegacySandboxConflictError as exc:
+        return exc.new, f"keep only {exc.new}; remove {exc.old}"
+    sandbox = _mapping(view.get(sandbox_keys.SANDBOX_KEY))
+    # The checks below name config_version 9 paths: flatten the
+    # sandbox.openshell keys back next to the shared ones.
+    section = {key: value for key, value in sandbox.items() if key != sandbox_keys.LEGACY_SANDBOX_KEY}
+    section.update(_mapping(sandbox.get(sandbox_keys.LEGACY_SANDBOX_KEY)))
+    error = _section_error(document, section)
+    if error is None or version < sandbox_keys.CONFIG_VERSION_V10:
+        return error
+    path, action = error
+    head, bracket, index = path.partition("[")
+    renamed, _ = sandbox_keys.sandbox_key_v10(head)
+    return renamed + bracket + index, action
+
+
+def _section_error(document: Mapping[str, Any], section: Mapping[str, Any]) -> tuple[str, str] | None:
     if not section:
         return None
     egress = _mapping(section.get("egress"))

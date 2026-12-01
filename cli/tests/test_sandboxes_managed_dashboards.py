@@ -131,7 +131,7 @@ def test_saved_searches_use_only_real_scheduling_keys() -> None:
 def test_driver_variable_lists_only_drivers_defenseclaw_accepts() -> None:
     board = json.loads(BOARD.read_text(encoding="utf-8"))
     driver = next(v for v in board["templating"]["list"] if v["name"] == "driver")
-    # internal/openshell/driver.go accepts docker and vm only; podman and kubernetes are refused.
+    # internal/sandbox/openshell/driver.go accepts docker and vm only; podman and kubernetes are refused.
     assert driver["query"] == "docker,vm"
     assert [o["value"] for o in driver["options"]] == ["$__all", "docker", "vm"]
 

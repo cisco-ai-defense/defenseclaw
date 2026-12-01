@@ -774,7 +774,7 @@
     "path": "sandbox run",
     "use": "run \u003charness\u003e [flags] [-- harness-args...]",
     "short": "Run a harness in a sandbox on this folder",
-    "long": "Runs the harness in a new sandbox on the current folder: on Linux (the Docker driver)\nlive-mounted by default with a pre-session snapshot, or a copy with --copy; on macOS\n(the MicroVM driver) every run works on a copy. The harness is claude, codex,\ncopilot, opencode, kiro, hermes or antigravity (its command, agy,\nworks too; amp, cursor-agent and devin are not verified yet, so they do not run).\nSkip-permissions mode is on by default;\n--safe keeps the harness's own prompts. The harness gets your terminal; when it exits\nyou get a summary, a review of changed files that can run code on your machine, and\nthe choice to keep or undo the changes (from a copy: to bring them back, or leave them\nin the sandbox for later pull --apply, --branch or --patch-out FILE). Arguments after -- go to the harness.\n\nA headless run in the foreground (--prompt, or the harness's own print flag after --)\ndeletes its sandbox when it ends and nothing is left in it to bring back or undo, as\n--rm does; --keep (or openshell.keep_headless) keeps it. Interactive sessions and\n--detach runs keep their sandbox.",
+    "long": "Runs the harness in a new sandbox on the current folder: on Linux (the Docker driver)\nlive-mounted by default with a pre-session snapshot, or a copy with --copy; on macOS\n(the MicroVM driver) every run works on a copy. The harness is claude, codex,\ncopilot, opencode, kiro, hermes or antigravity (its command, agy,\nworks too; amp, cursor-agent and devin are not verified yet, so they do not run).\nSkip-permissions mode is on by default;\n--safe keeps the harness's own prompts. The harness gets your terminal; when it exits\nyou get a summary, a review of changed files that can run code on your machine, and\nthe choice to keep or undo the changes (from a copy: to bring them back, or leave them\nin the sandbox for later pull --apply, --branch or --patch-out FILE). Arguments after -- go to the harness.\n\nA headless run in the foreground (--prompt, or the harness's own print flag after --)\ndeletes its sandbox when it ends and nothing is left in it to bring back or undo, as\n--rm does; --keep (or sandbox.openshell.keep_headless) keeps it. Interactive sessions and\n--detach runs keep their sandbox.",
     "example": "  defenseclaw sandbox run claude\n  defenseclaw sandbox run codex --copy --name fix-tests\n  defenseclaw sandbox run claude --detach --prompt \"fix the failing tests\"\n  defenseclaw sandbox run claude --credential STRIPE_API_KEY=api.stripe.com -- --model sonnet",
     "flags": [
       {
@@ -1032,7 +1032,7 @@
     "path": "sandbox teardown",
     "use": "teardown",
     "short": "Remove every DefenseClaw sandbox, provider, profile, image, gateway change and wrapper",
-    "long": "Deletes DefenseClaw's sandboxes, OpenShell providers and provider profiles and its\nharness images, restores the OpenShell gateway configuration that setup changed (when\nnobody changed it since), removes the shell wrappers and turns openshell.enabled off.\nOpenShell itself stays installed. \"defenseclaw uninstall\" runs it.",
+    "long": "Deletes DefenseClaw's sandboxes, OpenShell providers and provider profiles and its\nharness images, restores the OpenShell gateway configuration that setup changed (when\nnobody changed it since), removes the shell wrappers and turns sandbox.enabled off.\nOpenShell itself stays installed. \"defenseclaw uninstall\" runs it.",
     "flags": [
       {
         "name": "dry-run",
@@ -1056,7 +1056,7 @@
     "path": "sandbox unblock",
     "use": "unblock \u003chost\u003e",
     "short": "Lift an egress block for one sandbox or for every sandbox",
-    "long": "Lifts a block of the blocklist feed or of the profile's default (IP addresses under\nopen, hosts off the allowlist under balanced) for one sandbox (--sandbox NAME) or for\nevery sandbox (--always). With --always, --sandbox NAME names the sandbox whose policy\nchecks the unblock; on a managed computer, which keeps it for you through one of your\nsandboxes, your only sandbox is used without it. It cannot lift a block-list entry: remove your own with\n`defenseclaw sandbox policy block --remove HOST`; a pack's, the repository\npolicy's (.defenseclaw/sandbox.yaml) and your organization's stay. Nor does it open\na private network (add the exact host to openshell.egress.allow), this machine (run\nthe sandbox with --host-port PORT) or a cloud metadata or link-local address.",
+    "long": "Lifts a block of the blocklist feed or of the profile's default (IP addresses under\nopen, hosts off the allowlist under balanced) for one sandbox (--sandbox NAME) or for\nevery sandbox (--always). With --always, --sandbox NAME names the sandbox whose policy\nchecks the unblock; on a managed computer, which keeps it for you through one of your\nsandboxes, your only sandbox is used without it. It cannot lift a block-list entry: remove your own with\n`defenseclaw sandbox policy block --remove HOST`; a pack's, the repository\npolicy's (.defenseclaw/sandbox.yaml) and your organization's stay. Nor does it open\na private network (add the exact host to sandbox.egress.allow), this machine (run\nthe sandbox with --host-port PORT) or a cloud metadata or link-local address.",
     "flags": [
       {
         "name": "always",
@@ -1073,7 +1073,7 @@
     "path": "sandbox undo",
     "use": "undo \u003cname\u003e",
     "short": "Restore the project folder to its pre-session snapshot",
-    "long": "Restore a mounted project folder to its pre-session snapshot, after a preview. Files git ignores\n(dependency directories, build output) have no copy in the snapshot: undo deletes what the session\nwrote to Python bytecode caches and names the rest, with what to do about them, unless\nopenshell.workdir.undo_ignored has the snapshot keep a copy of node_modules, .venv and the like,\nwhich undo then restores.\n\nFor a copy-mode sandbox (every sandbox on macOS), undo reverts its last `pull --apply` instead; edits you\nmade since stay.",
+    "long": "Restore a mounted project folder to its pre-session snapshot, after a preview. Files git ignores\n(dependency directories, build output) have no copy in the snapshot: undo deletes what the session\nwrote to Python bytecode caches and names the rest, with what to do about them, unless\nsandbox.workdir.undo_ignored has the snapshot keep a copy of node_modules, .venv and the like,\nwhich undo then restores.\n\nFor a copy-mode sandbox (every sandbox on macOS), undo reverts its last `pull --apply` instead; edits you\nmade since stay.",
     "flags": [
       {
         "name": "json",

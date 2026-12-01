@@ -106,7 +106,7 @@ BOOTSTRAP_PYTHON := $(shell if [ -x "$(VENV_BIN)/python$(EXE)" ]; then printf '%
         security-suite-test security-suite-eval contextual-judge-test \
         connector-matrix-test go-connector-matrix-test py-connector-matrix-test \
         test-verbose test-file lint py-lint go-lint go-vet go-lint-analyzers go-mod-no-toolchain check-quiet-startup repro-flags-parity assemble-parity ts-test rego-test clean \
-        check check-audit-actions check-error-codes check-schemas telemetry-generate telemetry-check generate-guardrail-catalog check-guardrail-catalog check-opencode-plugins skill-check check-managed-paths check-grafana-dashboards check-observability-v8-hard-cut check-v7 check-provider-coverage check-llm-catalog check-llm-catalog-live check-version-sync \
+        check check-audit-actions check-error-codes check-schemas check-sandbox-key-names telemetry-generate telemetry-check generate-guardrail-catalog check-guardrail-catalog check-opencode-plugins skill-check check-managed-paths check-grafana-dashboards check-observability-v8-hard-cut check-v7 check-provider-coverage check-llm-catalog check-llm-catalog-live check-version-sync \
         set-version \
         _bundle-data _stage-extension-fingerprint _checkout-write-preflight _source-install-preflight _source-install-dev-preflight _source-dev-install source-migrate source-acp-refresh source-restart-gateway \
         proto proto-check proto-tools \
@@ -1302,7 +1302,7 @@ test-file: pycli
 # too and will fail the build on drift.
 # ---------------------------------------------------------------------------
 
-check: check-v7 check-observability-v8-hard-cut check-grafana-dashboards check-provider-coverage check-llm-catalog check-guardrail-catalog check-opencode-plugins skill-check check-managed-paths
+check: check-v7 check-sandbox-key-names check-observability-v8-hard-cut check-grafana-dashboards check-provider-coverage check-llm-catalog check-guardrail-catalog check-opencode-plugins skill-check check-managed-paths
 
 # The dependency-free v2 adapter is inlined into both shipped bridges.
 check-opencode-plugins:
@@ -1322,6 +1322,10 @@ check-error-codes: pycli
 
 check-schemas: pycli
 	@$(VENV_BIN)/python$(EXE) scripts/check_schemas.py
+
+# config_version 10: text names sandbox.* keys, not their config_version 9 openshell.* paths.
+check-sandbox-key-names: pycli
+	@$(VENV_BIN)/python$(EXE) scripts/check_sandbox_key_names.py
 
 telemetry-generate: pycli
 	@$(VENV_BIN)/python$(EXE) scripts/generate_telemetry_registry.py --write
@@ -1477,7 +1481,7 @@ go-vet: sync-openclaw-extension
 	go vet ./...
 	@# The live Claude Code run-config test is behind a build tag, so
 	@# `go vet ./...` does not compile it; vet it here so it cannot rot (GAP-0280).
-	go vet -tags openshell_integration ./internal/openshell/image/
+	go vet -tags openshell_integration ./internal/sandbox/openshell/image/
 
 # golangci-lint $(GOLANGCI_LINT_VERSION) on the lines changed since the merge
 # base with $(GOLANGCI_LINT_BASE). A missing linter fails the gate. The one

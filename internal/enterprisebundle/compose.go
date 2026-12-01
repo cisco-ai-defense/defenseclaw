@@ -61,7 +61,7 @@ func Compose(ctx context.Context, in ComposeInput) (*Manifest, []byte, error) {
 	}
 	// Judge the config by the target platforms, never by the signer's own
 	// operating system (GAP-0005): a Linux workstation signs a macOS-only
-	// key such as enterprise.openshell.e2fsprogs_dir for a darwin target,
+	// key such as enterprise.sandbox.openshell.e2fsprogs_dir for a darwin target,
 	// and every signer refuses it for a Linux or Windows target. The
 	// per-platform digest loads below check each remaining target.
 	platforms := canonicalPlatforms(in.Platforms)

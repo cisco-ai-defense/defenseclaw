@@ -1,0 +1,276 @@
+# Copyright 2026 Cisco Systems, Inc. and its affiliates
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""The sandbox key table (sandbox_keys.py, mirror of internal/config/sandbox_keys.go)
+and the config_version 10 model on a config_version 9 file: load maps it in memory,
+save and the writer keep its openshell: shape."""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+import re
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+import yaml
+from defenseclaw import config as cfgmod
+from defenseclaw import config_writer, sandbox_keys
+from defenseclaw.openshell_validation import openshell_error
+
+_GO = Path(__file__).resolve().parents[2] / "internal" / "config" / "sandbox_keys.go"
+
+
+def _go_block(source: str, start: str) -> list[str]:
+    block = source.split(start, 1)[1].split("}", 1)[0]
+    return re.findall(r'"([a-z_]+)"', block)
+
+
+def test_the_key_table_is_the_go_table() -> None:
+    source = _GO.read_text(encoding="utf-8")
+    assert set(_go_block(source, "var sandboxSharedKeys = map[string]bool{")) == sandbox_keys.SANDBOX_SHARED_KEYS
+    assert tuple(_go_block(source, "var SandboxOpenShellOnlyKeys = []string{")) == sandbox_keys.SANDBOX_OPENSHELL_ONLY_KEYS
+    assert not sandbox_keys.SANDBOX_SHARED_KEYS & set(sandbox_keys.SANDBOX_OPENSHELL_ONLY_KEYS)
+
+
+def test_every_v9_dataclass_key_has_one_home() -> None:
+    # Every key the 1.0.11 openshell: block modeled is shared or OpenShell-only.
+    modeled = {f.name for f in dataclasses.fields(cfgmod.SandboxConfig)} - {"openshell"}
+    modeled |= {f.name for f in dataclasses.fields(cfgmod.SandboxOpenShellConfig)}
+    assert modeled == set(sandbox_keys.SANDBOX_SHARED_KEYS) | set(sandbox_keys.SANDBOX_OPENSHELL_ONLY_KEYS)
+    assert {f.name for f in dataclasses.fields(cfgmod.SandboxOpenShellConfig)} == set(
+        sandbox_keys.SANDBOX_OPENSHELL_ONLY_KEYS
+    )
+
+
+@pytest.mark.parametrize(
+    ("v10", "v9", "ok"),
+    [
+        ("sandbox.pack", "openshell.pack", True),
+        ("sandbox.ingress_port", "openshell.ingress_port", True),
+        ("sandbox.admin.required_pack", "openshell.admin.required_pack", True),
+        ("sandbox.egress.block", "openshell.egress.block", True),
+        ("sandbox.openshell.binary", "openshell.binary", True),
+        ("sandbox.openshell.gateway.name", "openshell.gateway.name", True),
+        ("sandbox.openshell.upstream_telemetry", "openshell.upstream_telemetry", True),
+        ("enterprise.sandbox.openshell", "enterprise.openshell", True),
+        ("enterprise.sandbox.openshell.driver", "enterprise.openshell.driver", True),
+        ("guardrail.mode", "guardrail.mode", True),
+        ("sandbox", "", False),
+        ("sandbox.openshell", "", False),
+        ("sandbox.backend", "", False),
+        ("sandbox.box.binary", "", False),
+        ("enterprise.sandbox", "", False),
+        ("enterprise.sandbox.box", "", False),
+    ],
+)
+def test_key_paths_v10_to_v9(v10: str, v9: str, ok: bool) -> None:
+    assert sandbox_keys.sandbox_key_v9(v10) == (v9, ok)
+    if ok:
+        assert sandbox_keys.sandbox_key_v10(v9) == (v10, True)
+        assert sandbox_keys.sandbox_key_for(10, v10) == (v10, True)
+        assert sandbox_keys.sandbox_key_for(9, v10) == (v9, True)
+    else:
+        assert sandbox_keys.sandbox_display_key(9, v10) == v10
+
+
+def test_the_whole_openshell_block_has_no_v10_path() -> None:
+    assert sandbox_keys.sandbox_key_v10("openshell") == ("", False)
+
+
+_V9 = {
+    "config_version": 9,
+    "openshell": {
+        "enabled": True,
+        "binary": "/opt/openshell",
+        "gateway": {"name": "team"},
+        "ingress_port": 19001,
+        "egress_port": 19002,
+        "pack": "strict",
+        "keep_headless": True,
+        "image": {"base": "registry.example/base:1"},
+        "upstream_telemetry": True,
+        "token_delivery": "env",
+        "trusted_ca_bundle": "/etc/ca.pem",
+        "admin": {"min_profile": "balanced"},
+        "egress": {"block": ["paste.example"]},
+    },
+    "enterprise": {"profile": "p", "openshell": {"driver": "vm"}},
+}
+
+
+def test_map_and_inverse_round_trip_and_leave_the_input_alone() -> None:
+    before = yaml.safe_dump(_V9)
+    v10 = sandbox_keys.map_legacy_sandbox_document(_V9)
+    assert yaml.safe_dump(_V9) == before
+    assert "openshell" not in v10
+    sandbox = v10["sandbox"]
+    assert set(sandbox) == {"enabled", "ingress_port", "pack", "admin", "egress", "openshell"}
+    assert set(sandbox["openshell"]) == {
+        "binary", "gateway", "egress_port", "keep_headless", "image", "upstream_telemetry", "token_delivery",
+        "trusted_ca_bundle",
+    }
+    assert v10["enterprise"] == {"profile": "p", "sandbox": {"openshell": {"driver": "vm"}}}
+    assert sandbox_keys.map_sandbox_document_to_v9(v10) == _V9
+    # v9 order: the shared and backend keys interleave as the 1.0.11 dataclass wrote them.
+    order = list(sandbox_keys.map_sandbox_document_to_v9(v10)["openshell"])
+    assert order == sorted(order, key=sandbox_keys._V9_ORDER.index)
+
+
+def test_the_inverse_drops_backend_openshell_and_refuses_what_v9_cannot_hold() -> None:
+    assert sandbox_keys.sandbox_section_to_v9({"backend": "openshell", "pack": "open"}) == {"pack": "open"}
+    with pytest.raises(sandbox_keys.V10OnlySandboxKeyError, match="sandbox.backend"):
+        sandbox_keys.sandbox_section_to_v9({"backend": "box"})
+    with pytest.raises(sandbox_keys.V10OnlySandboxKeyError, match="sandbox.box"):
+        sandbox_keys.sandbox_section_to_v9({"box": {}})
+    with pytest.raises(sandbox_keys.V10OnlySandboxKeyError, match="enterprise.sandbox.box"):
+        sandbox_keys.map_sandbox_document_to_v9({"enterprise": {"sandbox": {"box": {}}}})
+
+
+def test_both_blocks_are_refused_in_both_directions() -> None:
+    with pytest.raises(sandbox_keys.LegacySandboxConflictError, match="keep only sandbox"):
+        sandbox_keys.map_legacy_sandbox_document({"openshell": {}, "sandbox": {}})
+    with pytest.raises(sandbox_keys.LegacySandboxConflictError, match="keep only enterprise.sandbox"):
+        sandbox_keys.map_legacy_sandbox_document({"enterprise": {"openshell": {}, "sandbox": {}}})
+    with pytest.raises(sandbox_keys.LegacySandboxConflictError):
+        sandbox_keys.map_sandbox_document_to_v9({"openshell": {}, "sandbox": {}})
+
+
+def test_sandbox_view_maps_only_documents_below_v10() -> None:
+    assert "sandbox" in sandbox_keys.sandbox_view(_V9)
+    v10 = {"config_version": 10, "sandbox": {"pack": "open"}, "openshell": {"pack": "strict"}}
+    assert sandbox_keys.sandbox_view(v10) == v10
+    assert sandbox_keys.sandbox_section_key(v10) == "sandbox"
+    assert sandbox_keys.sandbox_section_key(_V9) == "openshell"
+    assert sandbox_keys.sandbox_section_key({}) == "openshell"
+    assert sandbox_keys.document_config_version({"config_version": True}) == 0
+    assert sandbox_keys.document_config_version({"config_version": " 10 "}) == 10
+
+
+def _write(tmpdir: str, document: dict) -> str:
+    path = os.path.join(tmpdir, "config.yaml")
+    with open(path, "w", encoding="utf-8") as f:
+        yaml.safe_dump({**document, "data_dir": tmpdir}, f, sort_keys=False)
+    return path
+
+
+def _load(tmpdir: str) -> cfgmod.Config:
+    with patch("defenseclaw.config.default_data_path") as mock_dp:
+        mock_dp.return_value = Path(tmpdir)
+        return cfgmod.load()
+
+
+def test_a_v9_file_loads_into_the_v10_model() -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        _write(tmpdir, {k: v for k, v in _V9.items() if k != "enterprise"})
+        cfg = _load(tmpdir)
+        assert cfg.sandbox.enabled is True
+        assert cfg.sandbox.pack == "strict"
+        assert cfg.sandbox.ingress_port == 19001
+        assert cfg.sandbox.admin.min_profile == "balanced"
+        assert cfg.sandbox.egress.block == ["paste.example"]
+        assert cfg.sandbox.openshell.binary == "/opt/openshell"
+        assert cfg.sandbox.openshell.gateway.name == "team"
+        assert cfg.sandbox.openshell.effective_egress_port(18970) == 19002
+        assert cfg.sandbox.openshell.upstream_telemetry is True
+        assert cfg.sandbox.openshell.token_delivery == "env"
+        assert not hasattr(cfg, "openshell")
+
+
+def test_the_enterprise_driver_is_read_from_either_shape() -> None:
+    assert cfgmod._merge_enterprise_openshell({"sandbox": {"openshell": {"driver": "docker"}}}).driver == "docker"
+    view = sandbox_keys.sandbox_view({"config_version": 9, "enterprise": {"openshell": {"driver": "vm"}}})
+    assert cfgmod._merge_enterprise_openshell(view["enterprise"]).driver == "vm"
+
+
+def test_a_v9_file_with_a_sandbox_block_too_is_refused() -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        _write(tmpdir, {"config_version": 9, "openshell": {"pack": "open"}, "sandbox": {"pack": "strict"}})
+        with pytest.raises(ValueError, match="keep only sandbox"):
+            _load(tmpdir)
+
+
+def test_saving_a_v9_file_keeps_its_openshell_shape() -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = _write(tmpdir, {"config_version": 9, "openshell": {"pack": "open", "binary": "/opt/openshell"}})
+        cfg = _load(tmpdir)
+        cfg.sandbox.pack = "strict"
+        cfg.sandbox.openshell.token_delivery = "env"
+        cfg.sandbox.egress.block = ["paste.example"]
+        cfg.save()
+        saved = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        assert "sandbox" not in saved
+        assert saved["config_version"] == 9
+        assert saved["openshell"]["pack"] == "strict"
+        assert saved["openshell"]["binary"] == "/opt/openshell"
+        assert saved["openshell"]["token_delivery"] == "env"
+        assert saved["openshell"]["egress"]["block"] == ["paste.example"]
+        again = _load(tmpdir)
+        assert again.sandbox.pack == "strict"
+        assert again.sandbox.openshell.token_delivery == "env"
+
+
+def test_the_writer_spells_a_v10_path_the_way_the_document_holds_it() -> None:
+    current = b"config_version: 9\nopenshell:\n  pack: open\n"
+    out, changed = config_writer._patch(
+        current,
+        [config_writer.Change("sandbox.pack", "strict"), config_writer.Change("sandbox.openshell.binary", "/opt/os")],
+        "config.yaml",
+    )
+    doc = yaml.safe_load(out)
+    assert doc["openshell"] == {"pack": "strict", "binary": "/opt/os"}
+    assert "sandbox" not in doc
+    assert changed == ["openshell.pack", "openshell.binary"]
+    # The 1.0.11 spelling still works on a v9 file.
+    out, _ = config_writer._patch(current, [config_writer.Change("openshell.pack", "balanced")], "config.yaml")
+    assert yaml.safe_load(out)["openshell"]["pack"] == "balanced"
+    with pytest.raises(config_writer.ConfigWriteError, match="needs config_version 10; run `defenseclaw migrate`"):
+        config_writer._patch(current, [config_writer.Change("sandbox.backend", "openshell")], "config.yaml")
+
+
+def test_the_writer_refuses_an_old_path_on_a_v10_document() -> None:
+    current = b"config_version: 10\nsandbox:\n  pack: open\n"
+    with pytest.raises(config_writer.ConfigWriteError, match="openshell.pack was renamed sandbox.pack"):
+        config_writer._patch(current, [config_writer.Change("openshell.pack", "strict")], "config.yaml")
+    with pytest.raises(config_writer.ConfigWriteError, match="was split into sandbox and sandbox.openshell"):
+        config_writer._patch(current, [config_writer.Change("openshell", {})], "config.yaml")
+
+
+def test_enterprise_sandbox_needs_a_restart() -> None:
+    assert config_writer.restart_required(["enterprise.sandbox.openshell.driver"]) == [
+        "enterprise.sandbox.openshell.driver"
+    ]
+
+
+def test_the_section_validation_names_the_path_the_document_spells() -> None:
+    v9 = {"config_version": 9, "openshell": {"binary": "bin/openshell"}}
+    assert openshell_error(v9)[0] == "openshell.binary"
+    v10 = {"config_version": 10, "sandbox": {"openshell": {"binary": "bin/openshell"}}}
+    assert openshell_error(v10)[0] == "sandbox.openshell.binary"
+    v10 = {"config_version": 10, "sandbox": {"admin": {"require_copy_for": ["relative/*"]}}}
+    assert openshell_error(v10)[0] == "sandbox.admin.require_copy_for[0]"
+    assert openshell_error({"config_version": 9, "openshell": {}, "sandbox": {}})[0] == "sandbox"
+
+
+def test_no_text_names_a_sandbox_key_by_its_v9_path() -> None:
+    import subprocess
+    import sys
+
+    script = Path(__file__).resolve().parents[2] / "scripts" / "check_sandbox_key_names.py"
+    run = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, check=False)
+    assert run.returncode == 0, run.stdout + run.stderr

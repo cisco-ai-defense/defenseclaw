@@ -15,7 +15,7 @@ keywords:
   - quarantine
 ---
 
-Admission decides whether a skill, MCP server or plugin may be installed and run. `config.yaml` (`config_version: 9`) answers it with two sections: `admission:` maps a scan severity to an action, and `asset_policy:` holds the block and allow lists. The decision flow is drawn on [Scanning and admission](/docs/scanning). To change the lists day to day, see [Change the lists](#change-the-lists).
+Admission decides whether a skill, MCP server or plugin may be installed and run. `config.yaml` (`config_version: 10`) answers it with two sections: `admission:` maps a scan severity to an action, and `asset_policy:` holds the block and allow lists. The decision flow is drawn on [Scanning and admission](/docs/scanning). To change the lists day to day, see [Change the lists](#change-the-lists).
 
 An admin config may contain at most 4 MiB of source text and 65,536 parsed YAML nodes, including repeated `asset_policy` entries. Split or simplify large lists before applying them. The parser also limits nesting depth to 32.
 

@@ -14,7 +14,7 @@ import (
 )
 
 // AgentRelease is an agent build the kit layer installs over the OpenShell
-// harness base. The harness pin (internal/openshell/harness) stays as it is;
+// harness base. The harness pin (internal/sandbox/harness) stays as it is;
 // an actor image needs a newer agent when its model requires one
 // (substrate-1 GAP-0114: Bedrock serves Claude Haiku 5.5 to Claude Code
 // 2.1.280 and newer, and the harness pins 2.1.156).
@@ -63,7 +63,7 @@ func claudePlatform(arch string) string {
 // HarnessReleases are the agent releases the actor kit installs for the
 // connectors whose agent is a harness install (npm package, vendor archive),
 // not one file: the version is built into the base image by the harness
-// (internal/openshell/harness keeps one extra, reviewed pin for each, beside
+// (internal/sandbox/harness keeps one extra, reviewed pin for each, beside
 // the OpenShell default). They are the releases the cert hosts run (the 1.0.10
 // connector version sweep, plans/r110/streams/CS/LATEST.md), so CERT-110 tests
 // the build users have. Claude Code is in AgentReleases instead (its file is

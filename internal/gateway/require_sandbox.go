@@ -27,7 +27,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // The require-sandbox gate (plan §6.1, spec §2.11).
@@ -125,8 +125,8 @@ func (o requireSandboxOutcome) auditExtra() map[string]string {
 }
 
 // requireSandboxFloor is F, the caller's sandbox floor for profile ("" =
-// openshell.admin alone): config.SandboxFloor (tests replace it).
-var requireSandboxFloor = func(cfg *config.Config, profile string) (config.OpenShellAdminConfig, string, error) {
+// sandbox.admin alone): config.SandboxFloor (tests replace it).
+var requireSandboxFloor = func(cfg *config.Config, profile string) (config.SandboxAdminConfig, string, error) {
 	return cfg.SandboxFloor(profile)
 }
 
@@ -202,10 +202,10 @@ func connectorListed(list []string, connectorName string) bool {
 	return false
 }
 
-// requiredAnywhere reports whether openshell.admin or any profile's
+// requiredAnywhere reports whether sandbox.admin or any profile's
 // sandbox section requires connectorName.
 func requiredAnywhere(cfg *config.Config, connectorName string) bool {
-	if connectorListed(cfg.OpenShell.Admin.RequiredFor, connectorName) {
+	if connectorListed(cfg.Sandbox.Admin.RequiredFor, connectorName) {
 		return true
 	}
 	for _, p := range cfg.Guardrail.Profiles {
@@ -433,7 +433,7 @@ func (a *APIServer) requireSandboxDecision(ctx context.Context, connectorName, e
 
 // requiredByProfile is profile when the profile's own sandbox section lists
 // connectorName in required_for (any member of a meet), and "" when the
-// requirement comes from the organization's openshell.admin alone, so the
+// requirement comes from the organization's sandbox.admin alone, so the
 // refusal does not blame a profile that has no sandbox rule (GAP-2395).
 func requiredByProfile(cfg *config.Config, profile, connectorName string) string {
 	names := []string{profile}

@@ -128,7 +128,7 @@ def test_the_config_schema_id_names_the_version_it_describes() -> None:
     schema = json.loads(
         (Path(__file__).resolve().parents[2] / "schemas/config/v8/defenseclaw-config.schema.json").read_text()
     )
-    assert "v9" in schema["title"]
+    assert "v10" in schema["title"]
     assert schema["$id"] == "https://schemas.defenseclaw.dev/config/v9/defenseclaw-config.schema.json"
 
 

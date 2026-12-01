@@ -44,12 +44,12 @@ func TestOpenShellLoaderDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFromFile: %v", err)
 	}
-	o := cfg.OpenShell
+	o := cfg.Sandbox
 	if o.Enabled {
-		t.Fatal("openshell.enabled must default to false")
+		t.Fatal("sandbox.enabled must default to false")
 	}
-	if o.Binary != "openshell" || o.EffectiveBinary() != "openshell" {
-		t.Fatalf("binary = %q", o.Binary)
+	if o.OpenShell.Binary != "openshell" || o.OpenShell.EffectiveBinary() != "openshell" {
+		t.Fatalf("binary = %q", o.OpenShell.Binary)
 	}
 	if want := filepath.Join(cfg.DataDir, "policies", "sandbox"); o.PackDir != want {
 		t.Fatalf("pack_dir = %q, want %q", o.PackDir, want)
@@ -60,14 +60,14 @@ func TestOpenShellLoaderDefaults(t *testing.T) {
 	if u := o.Workdir.UndoIgnored; u.Enabled || u.MaxMB != 500 || strings.Join(u.Dirs, ",") != "node_modules,.venv,venv" {
 		t.Fatalf("undo_ignored defaults = %+v", u)
 	}
-	if u := (OpenShellUndoIgnoredConfig{}); u.EffectiveMaxBytes() != 500<<20 || strings.Join(u.EffectiveDirs(), ",") != "node_modules,.venv,venv" {
+	if u := (SandboxUndoIgnoredConfig{}); u.EffectiveMaxBytes() != 500<<20 || strings.Join(u.EffectiveDirs(), ",") != "node_modules,.venv,venv" {
 		t.Fatalf("undo_ignored effective defaults = %d, %v", u.EffectiveMaxBytes(), u.EffectiveDirs())
 	}
 	if o.Approvals.DebounceMs != 3000 || !o.Approvals.AgentProposalsEnabled() {
 		t.Fatalf("approvals defaults = %+v", o.Approvals)
 	}
-	if o.TokenDelivery != "provider" {
-		t.Fatalf("token_delivery = %q", o.TokenDelivery)
+	if o.OpenShell.TokenDelivery != "provider" {
+		t.Fatalf("token_delivery = %q", o.OpenShell.TokenDelivery)
 	}
 	if o.LLM != "auto" {
 		t.Fatalf("llm = %q, want auto", o.LLM)
@@ -81,7 +81,7 @@ func TestOpenShellLoaderDefaults(t *testing.T) {
 	if !o.Admin.IsZero() {
 		t.Fatalf("admin defaults = %+v", o.Admin)
 	}
-	if (OpenShellAdminConfig{BlockLargeUploads: true}).IsZero() {
+	if (SandboxAdminConfig{BlockLargeUploads: true}).IsZero() {
 		t.Fatal("admin.block_large_uploads alone must count as a constraint")
 	}
 	if got, want := cfg.OpenShellIngressPort(), DefaultGatewayAPIPort+1; got != want {
@@ -91,7 +91,7 @@ func TestOpenShellLoaderDefaults(t *testing.T) {
 		t.Fatalf("egress port = %d, want %d", got, want)
 	}
 
-	defaults := DefaultConfig().OpenShell
+	defaults := DefaultConfig().Sandbox
 	defaults.PackDir = o.PackDir
 	if !reflect.DeepEqual(defaults, o) {
 		t.Fatalf("DefaultConfig().OpenShell diverges from loader defaults\ndefault: %+v\nloaded:  %+v", defaults, o)
@@ -112,8 +112,8 @@ func TestOpenShellLoaderDefaults(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if cfg.OpenShell.PackDir != "" {
-			t.Fatalf("%s: pack_dir = %q, want empty", name, cfg.OpenShell.PackDir)
+		if cfg.Sandbox.PackDir != "" {
+			t.Fatalf("%s: pack_dir = %q, want empty", name, cfg.Sandbox.PackDir)
 		}
 	}
 }
@@ -132,10 +132,10 @@ func TestOpenShellRetiredMiddlewareIsIgnored(t *testing.T) {
 			if err != nil {
 				t.Fatalf("1.0.6 config did not load: %v", err)
 			}
-			if cfg.OpenShell.TokenDelivery != "env" {
-				t.Fatalf("adjacent token_delivery = %q, want env", cfg.OpenShell.TokenDelivery)
+			if cfg.Sandbox.OpenShell.TokenDelivery != "env" {
+				t.Fatalf("adjacent token_delivery = %q, want env", cfg.Sandbox.OpenShell.TokenDelivery)
 			}
-			encoded, err := yaml.Marshal(cfg.OpenShell)
+			encoded, err := yaml.Marshal(cfg.Sandbox)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -152,8 +152,8 @@ func TestOpenShellTokenDeliveryWithoutRetiredKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.OpenShell.TokenDelivery != "env" {
-		t.Fatalf("token_delivery = %q, want env", cfg.OpenShell.TokenDelivery)
+	if cfg.Sandbox.OpenShell.TokenDelivery != "env" {
+		t.Fatalf("token_delivery = %q, want env", cfg.Sandbox.OpenShell.TokenDelivery)
 	}
 }
 
@@ -208,32 +208,25 @@ openshell:
 	if err != nil {
 		t.Fatalf("LoadFromFile: %v", err)
 	}
-	o := cfg.OpenShell
+	o := cfg.Sandbox
 	f := false
 	tr := true
-	want := OpenShellConfig{
-		Enabled:      true,
-		Binary:       binary,
-		Gateway:      OpenShellGatewayConfig{Name: "openshell", Workspace: "team"},
-		EgressPort:   19500,
-		Pack:         "balanced",
-		PackDir:      packDir,
-		Profile:      "strict",
-		Yolo:         &f,
-		LLM:          "bedrock",
-		KeepHeadless: true,
-		Workdir: OpenShellWorkdirConfig{Mode: "copy", Masks: []string{".env*"}, Unmask: []string{".env.example"}, MaxUploadMB: 100, GitDepth: 50, OnExit: "keep",
-			UndoIgnored: OpenShellUndoIgnoredConfig{Enabled: true, MaxMB: 64, Dirs: []string{"vendor"}}},
-		Egress:            OpenShellEgressConfig{Block: []string{"paste.example"}, Allow: []string{"*.npmjs.org"}, Unblocked: []string{"webhook.site"}, Ports: []int{443, 8443}, LargeUploadMB: 10, BlockLargeUploads: true, Feed: "none"},
-		Image:             OpenShellImageConfig{Base: "registry.example/base@sha256:abc", HarnessVersions: map[string]string{"codex": "0.146.0"}},
-		Approvals:         OpenShellApprovalsConfig{DebounceMs: 1500, AgentProposals: &f},
-		Resources:         OpenShellResourcesConfig{CPU: "2", Memory: "4Gi"},
-		Harnesses:         []string{"claude-code", "codex"},
-		Wrappers:          []string{"claudecode"},
-		MCP:               OpenShellMCPConfig{Import: &f, HostPorts: []int{5432}},
-		TokenDelivery:     "env",
-		UpstreamTelemetry: true,
-		Admin: OpenShellAdminConfig{
+	want := SandboxConfig{
+		Enabled: true,
+		Pack:    "balanced",
+		PackDir: packDir,
+		Profile: "strict",
+		Yolo:    &f,
+		LLM:     "bedrock",
+		Workdir: SandboxWorkdirConfig{Mode: "copy", Masks: []string{".env*"}, Unmask: []string{".env.example"}, MaxUploadMB: 100, GitDepth: 50, OnExit: "keep",
+			UndoIgnored: SandboxUndoIgnoredConfig{Enabled: true, MaxMB: 64, Dirs: []string{"vendor"}}},
+		Egress:    SandboxEgressConfig{Block: []string{"paste.example"}, Allow: []string{"*.npmjs.org"}, Unblocked: []string{"webhook.site"}, Ports: []int{443, 8443}, LargeUploadMB: 10, BlockLargeUploads: true, Feed: "none"},
+		Approvals: SandboxApprovalsConfig{DebounceMs: 1500, AgentProposals: &f},
+		Resources: SandboxResourcesConfig{CPU: "2", Memory: "4Gi"},
+		Harnesses: []string{"claude-code", "codex"},
+		Wrappers:  []string{"claudecode"},
+		MCP:       SandboxMCPConfig{Import: &f, HostPorts: []int{5432}},
+		Admin: SandboxAdminConfig{
 			RequiredPack:      "strict",
 			MinProfile:        "balanced",
 			AllowYolo:         &f,
@@ -243,9 +236,10 @@ openshell:
 			EgressAllowOnly:   []string{"*.corp.example"},
 			BlockLargeUploads: true,
 			RequireCopyFor:    []string{"/src/customer-*"},
-			MaxResources:      OpenShellResourcesConfig{CPU: "500m", Memory: "8Gi"},
+			MaxResources:      SandboxResourcesConfig{CPU: "500m", Memory: "8Gi"},
 			Locked:            []string{"profile", "yolo"},
 		},
+		OpenShell: SandboxOpenShellConfig{Binary: binary, Gateway: OpenShellGatewayConfig{Name: "openshell", Workspace: "team"}, EgressPort: 19500, KeepHeadless: true, Image: OpenShellImageConfig{Base: "registry.example/base@sha256:abc", HarnessVersions: map[string]string{"codex": "0.146.0"}}, TokenDelivery: "env", UpstreamTelemetry: true},
 	}
 	if !reflect.DeepEqual(o, want) {
 		t.Fatalf("decoded openshell section\n got: %+v\nwant: %+v", o, want)
@@ -264,10 +258,10 @@ openshell:
 	}
 	// Config.Save writes the section with omitempty: a zero section adds no
 	// openshell block, and an explicit one survives a round trip unchanged.
-	if data, err := yaml.Marshal(OpenShellConfig{}); err != nil || strings.TrimSpace(string(data)) != "{}" {
+	if data, err := yaml.Marshal(SandboxConfig{}); err != nil || strings.TrimSpace(string(data)) != "{}" {
 		t.Fatalf("zero section marshals to %q, %v", data, err)
 	}
-	var out OpenShellConfig
+	var out SandboxConfig
 	data, err := yaml.Marshal(o)
 	if err == nil {
 		err = yaml.Unmarshal(data, &out)
@@ -280,56 +274,56 @@ openshell:
 func TestOpenShellValidate(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		edit func(*OpenShellConfig)
+		edit func(*SandboxConfig)
 		want string
 	}{
-		{"same ports", func(o *OpenShellConfig) { o.IngressPort, o.EgressPort = 19001, 19001 }, "must differ"},
-		{"port range", func(o *OpenShellConfig) { o.EgressPort = 70000 }, "egress_port"},
-		{"profile", func(o *OpenShellConfig) { o.Profile = "wide" }, "profile"},
-		{"workdir mode", func(o *OpenShellConfig) { o.Workdir.Mode = "overlay" }, "workdir.mode"},
-		{"on exit", func(o *OpenShellConfig) { o.Workdir.OnExit = "delete" }, "workdir.on_exit"},
-		{"feed", func(o *OpenShellConfig) { o.Egress.Feed = "custom" }, "egress.feed"},
-		{"token delivery", func(o *OpenShellConfig) { o.TokenDelivery = "file" }, "token_delivery"},
-		{"llm", func(o *OpenShellConfig) { o.LLM = "vertex" }, "llm"},
-		{"negative upload", func(o *OpenShellConfig) { o.Workdir.MaxUploadMB = -1 }, "max_upload_mb"},
-		{"undo_ignored cap", func(o *OpenShellConfig) { o.Workdir.UndoIgnored.MaxMB = -1 }, "workdir.undo_ignored.max_mb"},
-		{"undo_ignored path", func(o *OpenShellConfig) { o.Workdir.UndoIgnored.Dirs = []string{"node_modules", "web/node_modules"} }, "workdir.undo_ignored.dirs[1]"},
-		{"undo_ignored git", func(o *OpenShellConfig) { o.Workdir.UndoIgnored.Dirs = []string{".git"} }, "workdir.undo_ignored.dirs[0]"},
-		{"absolute mask", func(o *OpenShellConfig) { o.Workdir.Masks = []string{".env", "/srv/app/.env"} }, "workdir.masks[1]"},
-		{"escaping unmask", func(o *OpenShellConfig) { o.Workdir.Unmask = []string{"../../secrets/app.key"} }, "workdir.unmask[0]"},
-		{"proxy port zero", func(o *OpenShellConfig) { o.Egress.Ports = []int{0} }, "egress.ports[0]"},
-		{"host port", func(o *OpenShellConfig) { o.MCP.HostPorts = []int{65536} }, "mcp.host_ports[0]"},
-		{"inner wildcard", func(o *OpenShellConfig) { o.Egress.Allow = []string{"a.*.example"} }, "egress.allow[0]"},
-		{"unblocked glob", func(o *OpenShellConfig) { o.Egress.Unblocked = []string{"ok.example", "a.*.example"} }, "egress.unblocked[1]"},
-		{"harness", func(o *OpenShellConfig) { o.Harnesses = []string{"claude code"} }, "harnesses[0]"},
-		{"image harness", func(o *OpenShellConfig) { o.Image.HarnessVersions = map[string]string{"bad name": "1"} }, "image.harness_versions"},
-		{"dotted image harness", func(o *OpenShellConfig) {
-			o.Image.HarnessVersions = map[string]string{"claude.code": "1"}
+		{"same ports", func(o *SandboxConfig) { o.IngressPort, o.OpenShell.EgressPort = 19001, 19001 }, "must differ"},
+		{"port range", func(o *SandboxConfig) { o.OpenShell.EgressPort = 70000 }, "egress_port"},
+		{"profile", func(o *SandboxConfig) { o.Profile = "wide" }, "profile"},
+		{"workdir mode", func(o *SandboxConfig) { o.Workdir.Mode = "overlay" }, "workdir.mode"},
+		{"on exit", func(o *SandboxConfig) { o.Workdir.OnExit = "delete" }, "workdir.on_exit"},
+		{"feed", func(o *SandboxConfig) { o.Egress.Feed = "custom" }, "egress.feed"},
+		{"token delivery", func(o *SandboxConfig) { o.OpenShell.TokenDelivery = "file" }, "token_delivery"},
+		{"llm", func(o *SandboxConfig) { o.LLM = "vertex" }, "llm"},
+		{"negative upload", func(o *SandboxConfig) { o.Workdir.MaxUploadMB = -1 }, "max_upload_mb"},
+		{"undo_ignored cap", func(o *SandboxConfig) { o.Workdir.UndoIgnored.MaxMB = -1 }, "workdir.undo_ignored.max_mb"},
+		{"undo_ignored path", func(o *SandboxConfig) { o.Workdir.UndoIgnored.Dirs = []string{"node_modules", "web/node_modules"} }, "workdir.undo_ignored.dirs[1]"},
+		{"undo_ignored git", func(o *SandboxConfig) { o.Workdir.UndoIgnored.Dirs = []string{".git"} }, "workdir.undo_ignored.dirs[0]"},
+		{"absolute mask", func(o *SandboxConfig) { o.Workdir.Masks = []string{".env", "/srv/app/.env"} }, "workdir.masks[1]"},
+		{"escaping unmask", func(o *SandboxConfig) { o.Workdir.Unmask = []string{"../../secrets/app.key"} }, "workdir.unmask[0]"},
+		{"proxy port zero", func(o *SandboxConfig) { o.Egress.Ports = []int{0} }, "egress.ports[0]"},
+		{"host port", func(o *SandboxConfig) { o.MCP.HostPorts = []int{65536} }, "mcp.host_ports[0]"},
+		{"inner wildcard", func(o *SandboxConfig) { o.Egress.Allow = []string{"a.*.example"} }, "egress.allow[0]"},
+		{"unblocked glob", func(o *SandboxConfig) { o.Egress.Unblocked = []string{"ok.example", "a.*.example"} }, "egress.unblocked[1]"},
+		{"harness", func(o *SandboxConfig) { o.Harnesses = []string{"claude code"} }, "harnesses[0]"},
+		{"image harness", func(o *SandboxConfig) { o.OpenShell.Image.HarnessVersions = map[string]string{"bad name": "1"} }, "image.harness_versions"},
+		{"dotted image harness", func(o *SandboxConfig) {
+			o.OpenShell.Image.HarnessVersions = map[string]string{"claude.code": "1"}
 		}, "image.harness_versions"},
-		{"relative binary", func(o *OpenShellConfig) { o.Binary = "bin/openshell" }, "binary"},
-		{"working directory binary", func(o *OpenShellConfig) { o.Binary = "./openshell" }, "binary"},
-		{"backslash binary", func(o *OpenShellConfig) { o.Binary = `tools\openshell.exe` }, "binary"},
-		{"home binary", func(o *OpenShellConfig) { o.Binary = "~/bin/openshell" }, "binary"},
-		{"cpu", func(o *OpenShellConfig) { o.Resources.CPU = "0" }, "resources.cpu"},
-		{"memory", func(o *OpenShellConfig) { o.Resources.Memory = "4GB" }, "resources.memory"},
-		{"admin profile", func(o *OpenShellConfig) { o.Admin.MinProfile = "none" }, "admin.min_profile"},
-		{"admin locked", func(o *OpenShellConfig) { o.Admin.Locked = []string{"enabled"} }, "admin.locked[0]"},
-		{"admin max", func(o *OpenShellConfig) { o.Admin.MaxResources.CPU = "lots" }, "admin.max_resources.cpu"},
-		{"relative copy glob", func(o *OpenShellConfig) {
+		{"relative binary", func(o *SandboxConfig) { o.OpenShell.Binary = "bin/openshell" }, "binary"},
+		{"working directory binary", func(o *SandboxConfig) { o.OpenShell.Binary = "./openshell" }, "binary"},
+		{"backslash binary", func(o *SandboxConfig) { o.OpenShell.Binary = `tools\openshell.exe` }, "binary"},
+		{"home binary", func(o *SandboxConfig) { o.OpenShell.Binary = "~/bin/openshell" }, "binary"},
+		{"cpu", func(o *SandboxConfig) { o.Resources.CPU = "0" }, "resources.cpu"},
+		{"memory", func(o *SandboxConfig) { o.Resources.Memory = "4GB" }, "resources.memory"},
+		{"admin profile", func(o *SandboxConfig) { o.Admin.MinProfile = "none" }, "admin.min_profile"},
+		{"admin locked", func(o *SandboxConfig) { o.Admin.Locked = []string{"enabled"} }, "admin.locked[0]"},
+		{"admin max", func(o *SandboxConfig) { o.Admin.MaxResources.CPU = "lots" }, "admin.max_resources.cpu"},
+		{"relative copy glob", func(o *SandboxConfig) {
 			o.Admin.RequireCopyFor = []string{"/src/customer-*", "customer-*"}
 		}, "admin.require_copy_for[1]"},
-		{"every host blocked", func(o *OpenShellConfig) { o.Egress.Block = []string{"*"} }, "egress.block[0]"},
-		{"admin allow-only everything", func(o *OpenShellConfig) { o.Admin.EgressAllowOnly = []string{"*"} }, "admin.egress_allow_only[0]"},
-		{"admin block", func(o *OpenShellConfig) { o.Admin.EgressBlock = []string{"x.example/path"} }, "admin.egress_block[0]"},
-		{"pack digest format", func(o *OpenShellConfig) {
+		{"every host blocked", func(o *SandboxConfig) { o.Egress.Block = []string{"*"} }, "egress.block[0]"},
+		{"admin allow-only everything", func(o *SandboxConfig) { o.Admin.EgressAllowOnly = []string{"*"} }, "admin.egress_allow_only[0]"},
+		{"admin block", func(o *SandboxConfig) { o.Admin.EgressBlock = []string{"x.example/path"} }, "admin.egress_block[0]"},
+		{"pack digest format", func(o *SandboxConfig) {
 			o.Admin.RequiredPack, o.Admin.RequiredPackDigest = "strict", "sha256:ABC"
 		}, "admin.required_pack_digest"},
-		{"pack digest without a pack", func(o *OpenShellConfig) {
+		{"pack digest without a pack", func(o *SandboxConfig) {
 			o.Admin.RequiredPackDigest = "sha256:" + strings.Repeat("a", 64)
 		}, "needs admin.required_pack"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			o := DefaultConfig().OpenShell
+			o := DefaultConfig().Sandbox
 			tc.edit(&o)
 			err := o.Validate()
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -338,27 +332,27 @@ func TestOpenShellValidate(t *testing.T) {
 		})
 	}
 
-	valid := DefaultConfig().OpenShell
+	valid := DefaultConfig().Sandbox
 	valid.Workdir.Masks = []string{".env.*", "secrets/**", "**/*.pem"}
 	valid.Workdir.Unmask = []string{".env.example", "./certs/dev.pem"}
 	valid.Egress.Block = []string{"Paste.Example.", "*.ngrok.io", "203.0.113.9", "[2001:db8::1]", "198.51.100.0/24"}
 	valid.Admin.RequireCopyFor = []string{"/src/customer-*", "~/clients/*", "**/customer-*"}
-	valid.Resources = OpenShellResourcesConfig{CPU: "1.5", Memory: "512Mi"}
+	valid.Resources = SandboxResourcesConfig{CPU: "1.5", Memory: "512Mi"}
 	valid.Admin.Locked = append([]string(nil), OpenShellLockableKeys...)
 	valid.Admin.RequiredPack, valid.Admin.RequiredPackDigest = "strict", "sha256:"+strings.Repeat("0f", 32)
-	valid.Image.HarnessVersions = map[string]string{"codex": "0.146.0", "claude_code-2": "1"}
+	valid.OpenShell.Image.HarnessVersions = map[string]string{"codex": "0.146.0", "claude_code-2": "1"}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid section rejected: %v", err)
 	}
 	for _, binary := range []string{"", "openshell", " openshell-0.1 ", "openshell.exe",
 		filepath.Join(openShellTestRoot(), "opt", "openshell", "bin", "openshell")} {
-		o := DefaultConfig().OpenShell
-		o.Binary = binary
+		o := DefaultConfig().Sandbox
+		o.OpenShell.Binary = binary
 		if err := o.Validate(); err != nil {
 			t.Errorf("binary %q rejected: %v", binary, err)
 		}
 	}
-	var nilSection *OpenShellConfig
+	var nilSection *SandboxConfig
 	if err := nilSection.Validate(); err != nil {
 		t.Fatalf("nil section: %v", err)
 	}
@@ -369,7 +363,7 @@ func TestConfigValidateOpenShellListeners(t *testing.T) {
 		cfg := DefaultConfig()
 		cfg.Gateway.APIPort = 18970
 		cfg.Guardrail.Port = 4000
-		cfg.OpenShell.Enabled = true
+		cfg.Sandbox.Enabled = true
 		if edit != nil {
 			edit(cfg)
 		}
@@ -381,24 +375,24 @@ func TestConfigValidateOpenShellListeners(t *testing.T) {
 		want string // "" is valid
 	}{
 		{"derived ports", nil, ""},
-		{"explicit distinct ports", func(c *Config) { c.OpenShell.IngressPort, c.OpenShell.EgressPort = 19001, 19002 }, ""},
+		{"explicit distinct ports", func(c *Config) { c.Sandbox.IngressPort, c.Sandbox.OpenShell.EgressPort = 19001, 19002 }, ""},
 		{"default api port", func(c *Config) { c.Gateway.APIPort = 0 }, ""},
-		{"ingress on the derived egress port", func(c *Config) { c.OpenShell.IngressPort = 18972 }, "resolve to the same port 18972"},
-		{"egress on the derived ingress port", func(c *Config) { c.OpenShell.EgressPort = 18971 }, "resolve to the same port 18971"},
-		{"egress on the api port", func(c *Config) { c.OpenShell.EgressPort = 18970 }, "egress_port 18970 collides with gateway.api_port"},
-		{"ingress on the guardrail port", func(c *Config) { c.OpenShell.IngressPort = 4000 }, "ingress_port 4000 collides with guardrail.port"},
+		{"ingress on the derived egress port", func(c *Config) { c.Sandbox.IngressPort = 18972 }, "resolve to the same port 18972"},
+		{"egress on the derived ingress port", func(c *Config) { c.Sandbox.OpenShell.EgressPort = 18971 }, "resolve to the same port 18971"},
+		{"egress on the api port", func(c *Config) { c.Sandbox.OpenShell.EgressPort = 18970 }, "egress_port 18970 collides with gateway.api_port"},
+		{"ingress on the guardrail port", func(c *Config) { c.Sandbox.IngressPort = 4000 }, "ingress_port 4000 collides with guardrail.port"},
 		{"derived port on the guardrail port", func(c *Config) { c.Guardrail.Port = 18972 }, "egress_port 18972 collides with guardrail.port"},
 		{"derived port out of range", func(c *Config) { c.Gateway.APIPort = 65535 }, "leaves no room"},
 		{"explicit ports near the top", func(c *Config) {
-			c.Gateway.APIPort, c.OpenShell.IngressPort, c.OpenShell.EgressPort = 65535, 65533, 65534
+			c.Gateway.APIPort, c.Sandbox.IngressPort, c.Sandbox.OpenShell.EgressPort = 65535, 65533, 65534
 		}, ""},
 		{"disabled integration binds nothing", func(c *Config) {
-			c.OpenShell.Enabled = false
-			c.Guardrail.Port, c.OpenShell.EgressPort = 18971, 18970
+			c.Sandbox.Enabled = false
+			c.Guardrail.Port, c.Sandbox.OpenShell.EgressPort = 18971, 18970
 		}, ""},
 		{"section errors come first", func(c *Config) {
-			c.OpenShell.Enabled = false
-			c.OpenShell.Profile = "wide"
+			c.Sandbox.Enabled = false
+			c.Sandbox.Profile = "wide"
 		}, "profile"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -603,7 +597,7 @@ func TestPolicyConnectorsUnionsSandboxHarnesses(t *testing.T) {
 	if got := cfg.PolicyConnectors(); len(got) != 0 {
 		t.Fatalf("unconfigured PolicyConnectors() = %v", got)
 	}
-	cfg.OpenShell.Harnesses = []string{"Codex", "claude-code", " "}
+	cfg.Sandbox.Harnesses = []string{"Codex", "claude-code", " "}
 	if got, want := cfg.PolicyConnectors(), []string{"claudecode", "codex"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("harness-only PolicyConnectors() = %v, want %v", got, want)
 	}

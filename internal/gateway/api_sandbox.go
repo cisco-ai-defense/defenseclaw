@@ -27,12 +27,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
 // SandboxController is the OpenShell sandbox manager behind the sandbox REST
-// API (/api/v1/sandbox/...). internal/openshell/manager implements it.
+// API (/api/v1/sandbox/...). internal/sandbox/openshell/manager implements it.
 // Errors are *sandboxapi.Error; anything else is reported as internal.
 type SandboxController interface {
 	Status(ctx context.Context) (*sandboxapi.Status, error)
@@ -295,7 +295,7 @@ func (a *APIServer) sandboxCall(fn func(context.Context, SandboxController, *htt
 }
 
 func (a *APIServer) sandboxDisabledError() *sandboxapi.Error {
-	if cfg := a.runtimeConfigSnapshot(); cfg != nil && cfg.OpenShell.Enabled {
+	if cfg := a.runtimeConfigSnapshot(); cfg != nil && cfg.Sandbox.Enabled {
 		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "the sandbox subsystem is not running; see `defenseclaw sandbox doctor`")
 	}
 	st := sandboxapi.Status{GatewayElsewhere: sandboxGatewayElsewhere()}
@@ -328,7 +328,7 @@ func (a *APIServer) handleSandboxStatus(w http.ResponseWriter, r *http.Request) 
 		cfg := a.runtimeConfigSnapshot()
 		st := &sandboxapi.Status{Reason: a.sandboxDisabledError().Message}
 		if cfg != nil {
-			st.Enabled = cfg.OpenShell.Enabled
+			st.Enabled = cfg.Sandbox.Enabled
 		}
 		if !st.Enabled {
 			st.GatewayElsewhere = sandboxGatewayElsewhere()

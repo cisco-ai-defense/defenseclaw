@@ -206,7 +206,7 @@ def test_init_cursor_posture_saves_no_fail_mode(app) -> None:
 
 
 def _write(tmp_path, guardrail: dict, **extra) -> None:
-    doc = {"config_version": 9, "guardrail": guardrail, "observability": {}, **extra}
+    doc = {"config_version": 10, "guardrail": guardrail, "observability": {}, **extra}
     (tmp_path / "config.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
 
 

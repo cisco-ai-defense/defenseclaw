@@ -34,8 +34,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/inventory"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/packs"
 	"github.com/defenseclaw/defenseclaw/internal/policy"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	policyassets "github.com/defenseclaw/defenseclaw/policies"
 	kernelcontrols "github.com/defenseclaw/defenseclaw/policies/kernel"
 )
@@ -121,9 +121,9 @@ var configDigestRuntimeKeys = map[string]struct{}{
 // dropped, paths under data_dir rewritten to ${data_dir}. Map keys marshal
 // sorted, so the JSON is canonical.
 func configDigest(cfg *config.Config, scope digestScope) (string, error) {
-	if canonical := cfg.OpenShellPackDirForDigest(); canonical != cfg.OpenShell.PackDir {
+	if canonical := cfg.OpenShellPackDirForDigest(); canonical != cfg.Sandbox.PackDir {
 		copy := *cfg
-		copy.OpenShell.PackDir = canonical
+		copy.Sandbox.PackDir = canonical
 		cfg = &copy
 	}
 	raw, err := yaml.Marshal(cfg)

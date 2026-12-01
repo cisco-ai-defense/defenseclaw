@@ -925,7 +925,7 @@ On a managed Windows computer `status`, `audit findings` and `connector list-bac
 | `defenseclaw-gateway policy digest [--json]` | Compute the effective policy digest from `config.yaml` and the policy assets it names (rule packs, Rego modules, signature packs, scanner policies), the way the gateway does when it applies a configuration. Compare it with `policy.effective_digest` on the gateway's `/health` to see whether the running gateway applies this configuration. See [Policy generation and digest](#policy-generation-and-digest). Secure Client does not provide `policy digest`; it returns an unknown-command error. |
 | `defenseclaw-gateway policy evaluate [--target-type T] [--target-name N] [--severity S] [--findings N]` | Dry-run the admission policy for one input. |
 | `defenseclaw-gateway rulepack validate [--dir DIR] [--json]` | Validate a rule-pack directory the way the gateway does when it loads one, without starting it; without `--dir` it validates the embedded default pack. `defenseclaw guardrail validate-pack` runs this. |
-| `defenseclaw-gateway config validate [FILE] [--json] [--data-dir DIR]` | Read-only check of a candidate `config.yaml` with the compiler and loader the gateway runs at start: schema, guardrail profiles and assignments, every profile's sandbox floor combined with `openshell.admin`, rule packs and destinations. A managed standalone file also gets the layout rules `ensure` applies (every OS refuses a `gateway.api_bind` other than `127.0.0.1`, and Linux and macOS also refuse a `gateway.api_port` other than `18970`; on a managed computer `data_dir` too). A refusal names the setting and the profile, for example `guardrail.profiles["contractors"]: sandbox: allowed: false contradicts required_for [claudecode]`. Exits 1 when the gateway or `ensure` would refuse the file. Without `FILE` it checks the installed config: on a managed computer, the managed one. |
+| `defenseclaw-gateway config validate [FILE] [--json] [--data-dir DIR]` | Read-only check of a candidate `config.yaml` with the compiler and loader the gateway runs at start: schema, guardrail profiles and assignments, every profile's sandbox floor combined with `sandbox.admin`, rule packs and destinations. A managed standalone file also gets the layout rules `ensure` applies (every OS refuses a `gateway.api_bind` other than `127.0.0.1`, and Linux and macOS also refuse a `gateway.api_port` other than `18970`; on a managed computer `data_dir` too). A refusal names the setting and the profile, for example `guardrail.profiles["contractors"]: sandbox: allowed: false contradicts required_for [claudecode]`. Exits 1 when the gateway or `ensure` would refuse the file. Without `FILE` it checks the installed config: on a managed computer, the managed one. |
 | `defenseclaw-gateway config migrate [--dry-run] [--json] [--ack] [--config FILE] [--data-dir DIR] [--to 9]` | The migration that `defenseclaw config migrate` and `defenseclaw migrate` run: moves `policies/rego/data.json`, the `*_actions` keys, `rule_pack_dir`, the v8 scanner keys, `update_check` and, on a per-user install, the operator block and allow entries of `audit.db` into `config.yaml`. See [Upgrade](#upgrade). |
 | `defenseclaw-gateway provenance show` | Print the config schema version, content hash, generation, and binary version. |
 | `defenseclaw-gateway connector reconcile\|verify\|teardown\|list-backups [--connector X] [--json]` | Low-level lifecycle for one connector, outside the `setup` flow: refresh its installed registration, check it left no residual state, remove its config patches, or list its pristine backups. Without `--connector` it uses the active connector. `defenseclaw uninstall` uses these. |
@@ -954,7 +954,7 @@ model and [Configuration](/docs/reference/configuration) for every key.
 | `defenseclaw config validate [--quiet]` | Check that `config.yaml` parses and uses valid values. Exit `0` valid, `1` not. `--quiet` only sets the exit code. |
 | `defenseclaw config path` | Print the files and directories DefenseClaw uses. |
 | `defenseclaw config reference [observability] [--format yaml\|json-schema\|markdown] [--output FILE]` | Print this release's configuration reference. `--format json-schema` covers every section with each field's allowed values. |
-| `defenseclaw config migrate [--dry-run] [--ack] [--json]` | Migrate `config.yaml` to `config_version` 9, or acknowledge the migration. See [Upgrade](#upgrade). |
+| `defenseclaw config migrate [--dry-run] [--ack] [--json]` | Migrate `config.yaml` to the current `config_version`, or acknowledge the migration. See [Upgrade](#upgrade). |
 | `defenseclaw settings save` | Write the current resolved configuration to disk and record an activity event, as the TUI Setup panel does. |
 
 ### Read a section or a key
@@ -1092,7 +1092,7 @@ a connector on purpose use `defenseclaw guardrail disable --connector
   Error: config.yaml was not changed: guardrail.block_at is not in the expected format. Use one of CRITICAL, HIGH, MEDIUM, LOW in any case (empty inherits).
   ```
 
-  The schema that names itself `v8` accepts `config_version` 8 and 9 files.
+  The schema that names itself `v8` accepts `config_version` 8, 9 and 10 files.
   A key the schema does not know is rejected the same way. A malformed path or
   invalid `--json` exits `2`.
 
@@ -1119,7 +1119,7 @@ is saved, but the running gateway keeps the old value until you run
 `defenseclaw-gateway restart`, and `config set` names the key after it saves:
 
 - `data_dir`, `deployment_mode`, `enterprise.profile`, `enterprise.network`,
-  `enterprise.openshell`, `environment`, `tenant_id`, `workspace_id` and
+  `enterprise.sandbox.openshell`, `environment`, `tenant_id`, `workspace_id` and
   `discovery_source`
 - `gateway.*` (the listener, authentication and upstream keys), except
   `gateway.watcher.*` and `gateway.config_reload.*` other than
@@ -1245,15 +1245,17 @@ Every registry command takes `--json`, except `wizard`.
 | --- | --- |
 | `defenseclaw upgrade [--version X.Y.Z] [--yes]` | Download the latest (or the given) release's installer, check it against that release's `checksums.txt`, and run it. The installer keeps your configuration and data, migrates them, restarts the gateway, and restores the previous install if anything fails. See [Upgrade DefenseClaw](/docs/get-started/upgrade). `--version` without a value (or followed by another option) exits 2 with `--version needs a release number, for example: defenseclaw upgrade --version 1.2.3`, and changes nothing. |
 | `defenseclaw rollback [--yes]` | Swap the live install with the one the last upgrade replaced. Run it again to roll forward. |
-| `defenseclaw migrate [--check] [--from-version X.Y.Z] [--data-dir DIR] [--json]` | Bring configuration and data to this version's schema, including the `config_version` 9 step below. The installer runs it on every upgrade; `--check` lists the pending steps and changes nothing. Exits `2` for a configuration written by a newer release. `--from-version` names the release that wrote the data; a value newer than this release prints a warning. An empty `config.yaml` is refused (exit `1`) with the repair: restore your copy or remove it and run `defenseclaw init`. |
-| `defenseclaw config migrate [--dry-run] [--ack] [--json]` | Run only the `config.yaml` step: migrate to `config_version` 9, preview it with `--dry-run`, or mark the record as read with `--ack`. With no migration record, `--ack` says `There is no config_version 9 migration record (<path>); nothing to acknowledge.` |
+| `defenseclaw migrate [--check] [--from-version X.Y.Z] [--data-dir DIR] [--json]` | Bring configuration and data to this version's schema, including the `config.yaml` migration step below. The installer runs it on every upgrade; `--check` lists the pending steps and changes nothing. Exits `2` for a configuration written by a newer release. `--from-version` names the release that wrote the data; a value newer than this release prints a warning. An empty `config.yaml` is refused (exit `1`) with the repair: restore your copy or remove it and run `defenseclaw init`. |
+| `defenseclaw config migrate [--dry-run] [--ack] [--json]` | Run only the `config.yaml` step: migrate to the current `config_version`, preview it with `--dry-run`, or mark the record as read with `--ack`. With no migration record, `--ack` says `There is no config_version 9 migration record (<path>); nothing to acknowledge.` |
 | `defenseclaw-gateway config migrate [--dry-run] [--ack] [--json]` | The same migration from the Go binary, which both Python commands call. `--config FILE` and `--data-dir DIR` select the file; `--to` is the target version (default 9). The gateway also reads a version 8 file as version 9 in memory when it loads it, so it starts either way. |
 
 ### Migrate `config.yaml` to version 9
 
-A fresh `defenseclaw init` writes `config_version: 9`. Run `defenseclaw migrate --check` to see what is pending, then `defenseclaw migrate` (or the upgrade, or `defenseclaw config migrate`) to apply it. A real run keeps `config.yaml.v8.bak`, writes `migration-v9.json` and renames a retired `policies/rego/data.json` to `data.json.migrated-v9`. `defenseclaw doctor` shows a **Config migration** row until you run `defenseclaw config migrate --ack`. Running the migration on a version 9 file prints `config.yaml is already config_version 9; nothing to migrate.` and changes nothing.
+A fresh `defenseclaw init` writes `config_version: 10`. Run `defenseclaw migrate --check` to see what is pending, then `defenseclaw migrate` (or the upgrade, or `defenseclaw config migrate`) to apply it. A real run keeps `config.yaml.v8.bak`, writes `migration-v9.json` and renames a retired `policies/rego/data.json` to `data.json.migrated-v9`. `defenseclaw doctor` shows a **Config migration** row until you run `defenseclaw config migrate --ack`. Running the migration on a file that is already current prints `config.yaml is already config_version 10; nothing to migrate.` and changes nothing.
 
-The moved keys, sample output and the way back are in [Migrate to config version 9](/docs/reference/migrate-v9).
+The moved keys, sample output and the way back for the version 9 step are in [Migrate to config version 9](/docs/reference/migrate-v9).
+
+The step from `config_version` 9 to 10 moves the `openshell:` block to `sandbox:` (the OpenShell-only keys go under `sandbox.openshell:`) and `enterprise.openshell` to `enterprise.sandbox.openshell`. It keeps `config.yaml.v9.bak` and writes `migration-v10.json`. A version 9 file still loads before you run it. `defenseclaw config set` accepts the new key names on both versions. Before you downgrade to a release older than 1.0.12, run `defenseclaw-gateway config migrate --to 9`, which moves the file back to version 9 and keeps every value; `defenseclaw-gateway config migrate --to 10` is the same step forward.
 
 ## Uninstall / disable
 

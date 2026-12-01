@@ -22,7 +22,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell/statecarry"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/statecarry"
 )
 
 func newSandboxCarryStateCmd() *cobra.Command {

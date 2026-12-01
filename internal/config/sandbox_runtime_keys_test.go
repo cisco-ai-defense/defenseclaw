@@ -244,7 +244,7 @@ func TestSandboxRuntimeKeysLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := LoadFromFile(path); err == nil || !strings.Contains(err.Error(), "admin.sandbox_class is an Agent Substrate key") {
-		t.Fatalf("openshell.admin sandbox_class: %v", err)
+		t.Fatalf("sandbox.admin sandbox_class: %v", err)
 	}
 	cluster := "config_version: 9\nsubstrate:\n  admin:\n    allow_mount: true\ndata_dir: " + dir + "\n"
 	if err := os.WriteFile(path, []byte(cluster), 0o600); err != nil {

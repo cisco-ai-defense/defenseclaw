@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	osw "github.com/defenseclaw/defenseclaw/internal/openshell/workspace"
+	osw "github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 )
 
 // GAP-0575 (GAP-0530 residual): the NTFS forms of .git (GIT~1, git~1,

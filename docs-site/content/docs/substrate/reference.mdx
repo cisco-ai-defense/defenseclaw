@@ -235,7 +235,7 @@ The `substrate` section of the DefenseClaw configuration. On a cluster it comes 
 | `substrate.self_service_secrets.allow_echo_bindings` | `false` | Preview. Lets a person bind their own secret to an echo host with `--allow-echo` |
 | `substrate.secret_templates` | `[]` | Preview. The templates people may use. Each entry has `name`, and optionally `hosts`, `header`, `form` (`bearer`, `basic` or `raw`), `basic_user` and `profiles`. A built-in name keeps its built-in values for any field left out |
 | `substrate.allow_passthrough_for` | `[]` | Hosts that are not inspected. Never given a secret |
-| `substrate.admin` | none | The cluster floor, the same keys as `openshell.admin` plus the Substrate keys below. Profiles tighten it |
+| `substrate.admin` | none | The cluster floor, the same keys as `sandbox.admin` plus the Substrate keys below. Profiles tighten it |
 
 Profile keys for Substrate: `profile_assignments[].match.substrate` (`atespaces`, `templates`, `workloads`). To assign a profile to a Kubernetes ServiceAccount (open source, `login --kube`), use `match.users: [system:serviceaccount:NAMESPACE:NAME]` for one ServiceAccount, or `match.groups: [system:serviceaccounts:NAMESPACE]` for all of a namespace's. The `sandbox` section of a profile is the same as for OpenShell (`required_for`, `allowed_harnesses`, `egress_allow_only`, `allow_unblock`, `user_approvals` and the rest). See [Managed enterprise](/docs/substrate/enterprise).
 
@@ -255,7 +255,7 @@ Keys of the `sandbox` section (and of `substrate.admin`) for the runtime:
 | `actor_secrets` | key names | Values a program inside the actor may read, keys of the Secret in `callout.actorSecrets.secretName`. Matched by exact value on prompts and egress | Intersection |
 | `git_push` | `allow`, `ask`, `deny` | Whether `pull --push-branch` pushes an agent's work to its origin (Preview). Unset: `substrate.git.push_branch` | `deny` wins, then `ask` |
 
-`openshell.admin` refuses `sandbox_class`, `idle_suspend_after`, `idle_suspend_tasks`, `unattended_asks`, `ask_timeout`, `actor_secrets`, `ask_hosts`, `url_rules` and `git_push`. `substrate.admin` refuses `allow_mount`, `allow_host_ports`, `process_tree`, `driver_fallback`, `require_copy_for` and locked `workdir.*` keys.
+`sandbox.admin` refuses `sandbox_class`, `idle_suspend_after`, `idle_suspend_tasks`, `unattended_asks`, `ask_timeout`, `actor_secrets`, `ask_hosts`, `url_rules` and `git_push`. `substrate.admin` refuses `allow_mount`, `allow_host_ports`, `process_tree`, `driver_fallback`, `require_copy_for` and locked `workdir.*` keys.
 
 ### When a config change takes effect
 

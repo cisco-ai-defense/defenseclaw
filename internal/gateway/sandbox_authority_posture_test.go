@@ -25,7 +25,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
 
@@ -50,11 +50,11 @@ func postureFixture(t *testing.T) *sandboxFixture {
 	f := newSandboxFixture(t, config.EnterpriseEnrollmentConfig{}, nil)
 	off, on := false, true
 	f.cfg.DeploymentMode = string(config.DeploymentModeManagedEnterprise)
-	f.cfg.OpenShell.Admin.AllowYolo = &off
+	f.cfg.Sandbox.Admin.AllowYolo = &off
 	f.cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
-		"contractors":   {Description: "Contractors", Sandbox: &config.OpenShellAdminConfig{RequiredPack: "strict"}},
-		"engineering":   {Description: "Engineering", Sandbox: &config.OpenShellAdminConfig{AllowYolo: &on, EgressAllowOnly: []string{"github.com"}}},
-		"offline-floor": {Description: "Offline floor", Sandbox: &config.OpenShellAdminConfig{MinProfile: "strict"}},
+		"contractors":   {Description: "Contractors", Sandbox: &config.SandboxAdminConfig{RequiredPack: "strict"}},
+		"engineering":   {Description: "Engineering", Sandbox: &config.SandboxAdminConfig{AllowYolo: &on, EgressAllowOnly: []string{"github.com"}}},
+		"offline-floor": {Description: "Offline floor", Sandbox: &config.SandboxAdminConfig{MinProfile: "strict"}},
 	}
 	f.setGroups(sbxAlice, "dc-sbx-contractors")
 	f.setGroups(sbxBob, "dc-sbx-devs")
@@ -75,7 +75,7 @@ func postureExplain(t *testing.T, f *sandboxFixture, peer managedHookPeer, req s
 
 func TestSandboxExplainCarriesForeignSandboxActionAndSource(t *testing.T) {
 	f := postureFixture(t)
-	f.cfg.OpenShell.Admin.ForeignSandboxes = config.OpenShellForeignSandboxesAlert
+	f.cfg.Sandbox.Admin.ForeignSandboxes = config.OpenShellForeignSandboxesAlert
 	f.cfg.Guardrail.Profiles["contractors"].Sandbox.ForeignSandboxes = config.OpenShellForeignSandboxesStop
 	got := postureExplain(t, f, sbxAlice, sandboxrelay.ExplainRequest{Sources: true})
 	if got.ForeignSandboxes != config.OpenShellForeignSandboxesStop || got.Sources["foreign_sandboxes"] != sandboxapi.ExplainSourceProfile {

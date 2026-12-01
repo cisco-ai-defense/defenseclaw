@@ -283,10 +283,10 @@ func TestProvenMeetCoversUncertainSandboxProfile(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Guardrail.Mode = "observe"
 		cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
-			"sandboxed": {Mode: "action", BlockAt: "HIGH", Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"codex", "claudecode"}}},
+			"sandboxed": {Mode: "action", BlockAt: "HIGH", Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"codex", "claudecode"}}},
 			"low":       {Mode: "action", BlockAt: "LOW"},
-			"weaker":    {Mode: "observe", Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"codex"}}},
-			"stronger":  {Mode: "observe", Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"codex", "claudecode", "hermes"}}},
+			"weaker":    {Mode: "observe", Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"codex"}}},
+			"stronger":  {Mode: "observe", Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"codex", "claudecode", "hermes"}}},
 		}
 		cfg.Guardrail.DefaultProfile = "weaker"
 		cfg.Guardrail.ProfileAssignments = assignments
@@ -315,8 +315,8 @@ func TestProvenMeetCoversUncertainSandboxProfile(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Guardrail.Mode = "observe"
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
-		"sandboxed": {Mode: "action", BlockAt: "LOW", Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"codex", "claudecode"}}},
-		"weaker":    {Mode: "observe", Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"codex"}}},
+		"sandboxed": {Mode: "action", BlockAt: "LOW", Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"codex", "claudecode"}}},
+		"weaker":    {Mode: "observe", Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"codex"}}},
 	}
 	cfg.Guardrail.DefaultProfile = "weaker"
 	cfg.Guardrail.ProfileAssignments = []config.ProfileAssignment{group, unknown}
@@ -562,7 +562,7 @@ func TestUnprovenFactsWithIncomparableProfilesApplyTheirMeet(t *testing.T) {
 	p := identityTestPlatforms[0]
 	cfg := &config.Config{}
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
-		"strict":  {Mode: "action", BlockAt: "LOW", Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"codex"}}},
+		"strict":  {Mode: "action", BlockAt: "LOW", Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"codex"}}},
 		"default": {Mode: "action", BlockAt: "HIGH"},
 	}
 	cfg.Guardrail.ProfileAssignments = []config.ProfileAssignment{{Profile: "strict", Match: config.ProfileMatch{Groups: []string{p.group}}}}
@@ -723,7 +723,7 @@ func TestMeetNamesNoMemberToTheAccount(t *testing.T) {
 	p := identityTestPlatforms[0]
 	cfg := &config.Config{}
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
-		"strict":  {Mode: "action", BlockAt: "LOW", Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"codex"}}},
+		"strict":  {Mode: "action", BlockAt: "LOW", Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"codex"}}},
 		"default": {Mode: "action", BlockAt: "HIGH"},
 	}
 	cfg.Guardrail.ProfileAssignments = []config.ProfileAssignment{

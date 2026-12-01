@@ -24,7 +24,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell/harness"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
 )
 
 // GAP-0413: a Codex template asked GPT-5.6 Luna (a Bedrock model id) on the

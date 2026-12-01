@@ -37,9 +37,9 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/cliusage"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/image"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/image"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxruntime"
 )
@@ -187,7 +187,7 @@ func planSandboxOpenShellExec(ctx context.Context, goos string, args []string) (
 			return openShellExecTrustedFile(p, "OpenShell gateway")
 		})
 		if err != nil {
-			return openShellExecPlan{}, fmt.Errorf("%w: %v (the administrator installs OpenShell for enterprise.openshell.install: prerequisite)",
+			return openShellExecPlan{}, fmt.Errorf("%w: %v (the administrator installs OpenShell for enterprise.sandbox.openshell.install: prerequisite)",
 				errOpenShellPrerequisiteMissing, err)
 		}
 		binDir = filepath.Dir(binary)
@@ -335,7 +335,7 @@ var openShellExecDockerContext = func(ctx context.Context) (string, error) {
 
 // openShellE2fsprogs is the e2fsprogs directory the macOS MicroVM driver
 // gets first on its PATH (D5): the folder of the administrator's
-// enterprise.openshell.e2fsprogs_dir that holds mke2fs and debugfs, found
+// enterprise.sandbox.openshell.e2fsprogs_dir that holds mke2fs and debugfs, found
 // by the rule ensure checks (openshell.AdminE2fsprogsToolDir, GAP-0506),
 // when it passes the managed trust check. Without an administrator value,
 // the account's own build wins before the package fallback; a Homebrew keg
@@ -495,7 +495,7 @@ func sandboxOpenShellVMProbe(home, configPath, gatewayExecutable string) openshe
 }
 
 // sandboxOpenShellAdminSettings asks the managed gateway for
-// enterprise.openshell (the zero value when it is unreachable): the install
+// enterprise.sandbox.openshell (the zero value when it is unreachable): the install
 // mode, the administrator's e2fsprogs directory and the caller's own docker
 // fallback.
 func sandboxOpenShellAdminSettings(ctx context.Context) sandboxrelay.EnterpriseOpenShell {

@@ -1198,7 +1198,7 @@ def openshell_floor_upgrade_notice(cfg) -> str:
     from defenseclaw.gateway import resolve_gateway_binary
     from defenseclaw.platform_support import host_os
 
-    if host_os() == "windows" or getattr(getattr(cfg, "openshell", None), "enabled", False) is not True:
+    if host_os() == "windows" or getattr(getattr(cfg, "sandbox", None), "enabled", False) is not True:
         return ""
     binary = resolve_gateway_binary()
     report = sandbox_doctor_report(binary)[0] if binary else None
@@ -1322,7 +1322,7 @@ def _prefetch_sandbox_report(
     cfg,
 ) -> tuple[ThreadPoolExecutor | None, tuple[str, Future[tuple[dict | None, str]], str | None] | None]:
     """Start the read-only Go probe without letting a worker emit doctor rows."""
-    if getattr(getattr(cfg, "openshell", None), "enabled", False) is not True:
+    if getattr(getattr(cfg, "sandbox", None), "enabled", False) is not True:
         return None, None
     from defenseclaw.gateway import resolve_gateway_binary
     from defenseclaw.platform_support import host_os
@@ -1363,23 +1363,23 @@ def _check_sandbox(
 ) -> None:
     """The Sandbox section: the Go ``sandbox doctor`` checks, one row each.
 
-    Skipped (one row) while ``openshell.enabled`` is off, so hosts that never
+    Skipped (one row) while ``sandbox.enabled`` is off, so hosts that never
     set sandboxes up do not pay for Docker and OpenShell probes.
     """
     from defenseclaw.gateway import resolve_gateway_binary
     from defenseclaw.platform_support import host_os
 
-    openshell = getattr(cfg, "openshell", None)
+    openshell = getattr(cfg, "sandbox", None)
     # Identity check: a stand-in config object must not read as enabled.
     enabled = getattr(openshell, "enabled", False) is True
     if host_os() == "windows":
-        # Skipped whatever openshell.enabled holds: a team config can carry
+        # Skipped whatever sandbox.enabled holds: a team config can carry
         # it from Linux or macOS, and the platform wins (GAP-0246).
         _emit(
             "skip",
             "Sandboxes",
             "OpenShell sandboxes run on Linux and macOS only; Windows and WSL2 are not supported"
-            + ("; openshell.enabled has no effect here" if enabled else ""),
+            + ("; sandbox.enabled has no effect here" if enabled else ""),
             r=r,
             check_id="doctor.sandbox.platform",
             reason_code="sandbox-platform-unsupported",
@@ -1389,7 +1389,7 @@ def _check_sandbox(
         _emit(
             "skip",
             "Sandboxes",
-            "off (openshell.enabled is false); run 'defenseclaw sandbox setup' to run agents in OpenShell sandboxes",
+            "off (sandbox.enabled is false); run 'defenseclaw sandbox setup' to run agents in OpenShell sandboxes",
             r=r,
             check_id="doctor.sandbox.enabled",
             reason_code="sandbox-disabled",
@@ -1486,7 +1486,7 @@ def _check_sandbox_kernel_feed(
     from defenseclaw.gateway import resolve_gateway_binary
     from defenseclaw.platform_support import host_os
 
-    openshell = getattr(cfg, "openshell", None)
+    openshell = getattr(cfg, "sandbox", None)
     if (os_name or host_os()) != "linux" or getattr(openshell, "enabled", False) is not True:
         return
     if not os.path.exists(unit_path or _SANDBOX_FEED_UNIT):
@@ -5736,11 +5736,11 @@ def _subsystem_expected_enabled(cfg, sub: str) -> bool | None:
         return True
     if sub == "sandbox":
         # The gateway runs the sandbox subsystem when OpenShell sandboxes are
-        # on (openshell.enabled: running, or degraded while a listener or the
+        # on (sandbox.enabled: running, or degraded while a listener or the
         # manager fails). Where sandboxes are unsupported (a platform other
         # than Linux or macOS, managed_enterprise) it reports them disabled
         # on purpose, which is no stale sidecar.
-        oc = getattr(cfg, "openshell", None)
+        oc = getattr(cfg, "sandbox", None)
         if oc is None:
             return None
         if not bool(getattr(oc, "enabled", False)):
@@ -19750,7 +19750,7 @@ def _prompt_block_capability(connector: str) -> str:
     A proxy connector's LLM proxy inspects every model request, so its
     prompts block. A hook connector blocks prompts only when one of its
     contract's ``block_events`` is a prompt event (the gateway's own test,
-    internal/openshell/manager/hooks.go isPromptEvent: the name contains
+    internal/sandbox/openshell/manager/hooks.go isPromptEvent: the name contains
     "prompt"). A connector whose contracts disagree, or that the manifest
     does not know, gets no claim either way.
 

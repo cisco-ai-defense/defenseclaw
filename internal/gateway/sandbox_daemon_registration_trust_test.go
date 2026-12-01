@@ -84,7 +84,7 @@ func TestSandboxDaemonRestartTakesTheFloorFromTheGateway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := f.d.configForSandbox("dc-claude-1").OpenShell.Admin
+	got := f.d.configForSandbox("dc-claude-1").Sandbox.Admin
 	if slices.Contains(got.AllowedCredentials, "*") || !slices.Equal(got.AllowedCredentials, want.AllowedCredentials) ||
 		got.MinProfile != want.MinProfile || !reflect.DeepEqual(got.AllowYolo, want.AllowYolo) ||
 		got.ForeignSandboxes != want.ForeignSandboxes {
@@ -117,16 +117,16 @@ func TestSandboxDaemonForeignSandboxesFollowThePersonsFloor(t *testing.T) {
 	if !f.d.floorClosed() {
 		t.Fatal("the fixture must start on the closed floor")
 	}
-	if got := f.d.config().OpenShell.Admin.ForeignSandboxes; got == config.OpenShellForeignSandboxesAlert {
+	if got := f.d.config().Sandbox.Admin.ForeignSandboxes; got == config.OpenShellForeignSandboxesAlert {
 		t.Fatalf("the closed floor without the person's alert says %q", got)
 	}
 
-	gate.cfg.OpenShell.Admin.ForeignSandboxes = config.OpenShellForeignSandboxesAlert
+	gate.cfg.Sandbox.Admin.ForeignSandboxes = config.OpenShellForeignSandboxesAlert
 	if s := settings(); s.ForeignSandboxes != config.OpenShellForeignSandboxesAlert {
 		t.Fatalf("settings carry foreign_sandboxes %q", s.ForeignSandboxes)
 	}
 	f.d.refreshSettings(context.Background())
-	closed := f.d.config().OpenShell.Admin
+	closed := f.d.config().Sandbox.Admin
 	if closed.ForeignSandboxes != config.OpenShellForeignSandboxesAlert || closed.Allowed == nil || *closed.Allowed {
 		t.Fatalf("the closed floor = %+v, want it closed with the person's alert", closed)
 	}
@@ -137,10 +137,10 @@ func TestSandboxDaemonForeignSandboxesFollowThePersonsFloor(t *testing.T) {
 	if f.d.floorClosed() {
 		t.Fatal("the gateway confirmed the registration, but the floor stayed closed")
 	}
-	if got := f.d.configForSandbox("dc-claude-1").OpenShell.Admin.ForeignSandboxes; got != config.OpenShellForeignSandboxesAlert {
+	if got := f.d.configForSandbox("dc-claude-1").Sandbox.Admin.ForeignSandboxes; got != config.OpenShellForeignSandboxesAlert {
 		t.Fatalf("the registration floor says foreign_sandboxes %q", got)
 	}
-	if got := f.d.config().OpenShell.Admin.ForeignSandboxes; got != config.OpenShellForeignSandboxesAlert {
+	if got := f.d.config().Sandbox.Admin.ForeignSandboxes; got != config.OpenShellForeignSandboxesAlert {
 		t.Fatalf("the daemon's floor says foreign_sandboxes %q", got)
 	}
 }
@@ -152,14 +152,14 @@ func TestSandboxDaemonForeignSandboxesFollowThePersonsFloor(t *testing.T) {
 func TestSandboxDaemonDecisionConfirmsTheSandboxPolicy(t *testing.T) {
 	f := newFreshFixture(t)
 	no := false
-	strict := config.OpenShellAdminConfig{EgressBlock: []string{"example.org"}, AllowUnblock: &no}
+	strict := config.SandboxAdminConfig{EgressBlock: []string{"example.org"}, AllowUnblock: &no}
 	if err := f.d.regs.put(daemonRegistration{ID: "reg-1", Sandbox: "dc-a", Profile: "strict", Digest: "sha256:v1", Generation: 7,
 		Floor: strict, UpdatedAt: time.Now(), Confirmed: true}); err != nil {
 		t.Fatal(err)
 	}
 	f.set(sandboxrelay.CurrentPolicy{V: 1, Generation: 8, Digest: "sha256:v2", Profile: "loose"}, nil)
 	f.d.confirmSandboxPolicy(context.Background(), "dc-a")
-	admin := f.d.configForSandbox("dc-a").OpenShell.Admin
+	admin := f.d.configForSandbox("dc-a").Sandbox.Admin
 	if len(admin.EgressBlock) != 0 || admin.AllowUnblock != nil || f.calls.Load() != 1 {
 		t.Fatalf("after the confirmation the sandbox resolves under %+v (calls %d)", admin, f.calls.Load())
 	}
