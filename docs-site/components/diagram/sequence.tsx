@@ -3,12 +3,13 @@ import {
   type DiagramKind,
   type MessageKind,
   KIND_TO_STYLE,
-  DiagramDefs,
   estimateTextWidth,
-  DiagramKindIcon,
   ForeignDiv,
-  nextDiagramId,
+  Glyph,
+  isDiagramKind,
 } from './shared';
+import { EdgeLine, NodeShape, type EdgeStyle } from './shapes';
+import { DiagramLegend, autoLegend } from './legend';
 import { type DiagramFit } from './flow';
 import { DiagramLightbox } from './lightbox';
 
@@ -30,6 +31,9 @@ export interface MessageProps {
   // active span instead of an arrow — useful for "Sinks fan-out" or
   // similar grouping callouts.
   note?: boolean;
+  // Part of the path the diagram is about: blue, and while the figure is
+  // in view a dash flows along it (never under reduced motion).
+  emphasis?: boolean;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -48,6 +52,8 @@ interface SequenceProps {
   // Marks the diagram as one we know is wider than the article
   // column. Suppresses the build-time width gate's hard-fail.
   oversize?: boolean;
+  // The key under the drawing; false hides it.
+  legend?: boolean;
   children?: React.ReactNode;
 }
 
@@ -127,6 +133,7 @@ export function Sequence({
   participants,
   fit = 'auto',
   oversize = false,
+  legend,
   children,
 }: SequenceProps) {
   if (participants.length === 0) {
@@ -227,8 +234,16 @@ export function Sequence({
     Math.max(40, messages.length * MESSAGE_GAP) +
     BOTTOM_MARGIN;
 
-  const id = nextDiagramId('fd-seq');
   const ariaLabel = caption ?? 'Sequence diagram';
+  const messageStyle = (m: ResolvedMessage): EdgeStyle =>
+    m.emphasis ? 'live' : m.kind === 'return' ? 'dashed' : m.kind === 'async' ? 'dotted' : 'solid';
+  const legendItems =
+    legend === false
+      ? []
+      : autoLegend(
+          resolved.map((p) => (isDiagramKind(p.kind) ? p.kind : 'generic')),
+          messages.filter((m) => !m.note).map(messageStyle),
+        );
 
   // Same three-mode contract as <Flow>. 'native' keeps natural
   // pixels (parent figure scrolls); 'scale'/'auto' use viewBox plus
@@ -266,8 +281,6 @@ export function Sequence({
       // the swap, and the expanded view still shows this drawing.
       className="fd-seq-svg"
     >
-      <DiagramDefs id={id} />
-
       {/*
         Animation cadence (gated on the parent figure's
         `data-animate="entered"`, so SSR paints the final state until
@@ -290,11 +303,10 @@ export function Sequence({
           y2={totalHeight - BOTTOM_MARGIN + 8}
           style={{
             stroke: p.emphasis
-              ? 'var(--diagram-accent-blue)'
+              ? 'color-mix(in oklab, var(--diagram-accent-blue) 70%, var(--diagram-canvas))'
               : 'var(--diagram-border-strong)',
-            strokeWidth: p.emphasis ? 1.5 : 1,
+            strokeWidth: p.emphasis ? 2 : 1,
             strokeDasharray: p.emphasis ? undefined : '3 5',
-            opacity: p.emphasis ? 0.72 : 1,
             animationDelay: `${participants.length * 50 + 80}ms`,
           }}
         />
@@ -362,8 +374,7 @@ export function Sequence({
             from={resolved[m.fromIdx]}
             to={resolved[m.toIdx]}
             label={m.label}
-            kind={m.kind ?? 'sync'}
-            markerId={id}
+            edgeStyle={messageStyle(m)}
             diagramWidth={totalWidth}
             animationDelay={messageDelay}
             labelAnimationDelay={labelDelay}
@@ -381,6 +392,7 @@ export function Sequence({
       ariaLabel={ariaLabel}
       oversize={oversize}
       mobile={messages.length > 0 ? 'stack' : 'scale'}
+      legend={legendItems.length > 0 ? <DiagramLegend items={legendItems} /> : undefined}
       mobileFallback={
         <SequenceTimelineList
           participants={resolved}
@@ -492,34 +504,13 @@ function ParticipantPill({
   // state until JS hydrates and the diagram scrolls into view.
   animationDelay?: string;
 }) {
-  const kind: DiagramKind = p.kind ?? 'generic';
+  const kind: DiagramKind = isDiagramKind(p.kind) ? p.kind : 'generic';
   const style = KIND_TO_STYLE[kind];
-  const accent = style.accent ?? 'var(--diagram-accent-slate)';
   const x = p.x - p.pillW / 2;
   const y = TOP_MARGIN;
-  const stroke = p.emphasis
-    ? 'var(--diagram-accent-blue)'
-    : 'var(--diagram-node-border)';
   return (
-    <g
-      className="fd-seq-pill"
-      style={animationDelay ? { animationDelay } : undefined}
-    >
-      <rect
-        x={x}
-        y={y}
-        width={p.pillW}
-        height={p.pillH}
-        rx={7}
-        ry={7}
-        style={{
-          fill: p.emphasis
-            ? 'var(--diagram-node-emphasis-bg)'
-            : 'var(--diagram-node-bg)',
-          stroke,
-          strokeWidth: p.emphasis ? 1.5 : 1,
-        }}
-      />
+    <g className="fd-seq-pill" data-kind={kind} style={animationDelay ? { animationDelay } : undefined}>
+      <NodeShape x={x} y={y} width={p.pillW} height={p.pillH} kind={kind} emphasis={p.emphasis} />
       <foreignObject x={x} y={y} width={p.pillW} height={p.pillH}>
         <ForeignDiv
           style={{
@@ -529,8 +520,8 @@ function ParticipantPill({
             flexDirection: 'row',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: '8px',
-            padding: `6px ${PILL_PAD_X}px`,
+            gap: '7px',
+            padding: `${style.shape === 'cylinder' ? 9 : 6}px ${PILL_PAD_X}px 6px ${PILL_PAD_X + 2}px`,
             boxSizing: 'border-box',
             fontFamily: 'var(--font-sans), system-ui, sans-serif',
             fontSize: '12.5px',
@@ -546,10 +537,10 @@ function ParticipantPill({
             style={{
               display: 'inline-flex',
               flex: '0 0 auto',
-              color: p.emphasis ? 'var(--diagram-accent-blue)' : accent,
+              color: p.emphasis ? 'var(--diagram-accent-blue)' : style.accent,
             }}
           >
-            <DiagramKindIcon kind={kind} size={14} />
+            <Glyph name={style.glyph} size={15} strokeWidth={1.9} />
           </span>
           <span
             style={{
@@ -574,8 +565,7 @@ function SequenceArrow({
   from,
   to,
   label,
-  kind,
-  markerId,
+  edgeStyle,
   diagramWidth,
   animationDelay,
   labelAnimationDelay,
@@ -584,55 +574,33 @@ function SequenceArrow({
   from: ResolvedParticipant;
   to: ResolvedParticipant;
   label?: string;
-  kind: MessageKind;
-  markerId: string;
-  // Labels are kept inside [20, diagramWidth - 6] (clear of the step numbers) so a label wider than
-  // its arrow never runs off the drawing.
+  edgeStyle: EdgeStyle;
+  // Labels are kept inside [20, diagramWidth - 6] (clear of the step
+  // numbers) so a label wider than its arrow never runs off the drawing.
   diagramWidth: number;
   // Row-staggered entrance delay; gated on the parent figure's
-  // `data-animate="entered"`. The arrow slides in from the left
-  // (transform-origin set in global.css), the label fades in 200ms
-  // later so it never lands before the line it sits on.
+  // `data-animate="entered"`. The label fades in 200ms later so it
+  // never lands before the line it sits on.
   animationDelay?: string;
   labelAnimationDelay?: string;
 }) {
-  const isReturn = kind === 'return';
-  const isAsync = kind === 'async';
-  // Replies are dashed and one step lighter; they keep full opacity so
-  // the line still clears 3:1 against the canvas.
-  const stroke = from.emphasis || to.emphasis
-    ? 'var(--diagram-accent-blue)'
-    : isReturn
-      ? 'var(--diagram-edge)'
-      : 'var(--diagram-edge-strong)';
-  const arrow =
-    from.emphasis || to.emphasis
-      ? `${markerId}-arrow-emphasis`
-      : `${markerId}-arrow`;
-  const dasharray = isReturn ? '5 4' : isAsync ? '2 4' : undefined;
-  const opacity = 1;
-
-  // Self-message: render a small loop on the right side of the lifeline.
+  // Self-message: a small loop on the right side of the lifeline.
   if (from.id === to.id) {
     const cx = from.x;
     const r = 14;
     return (
-      <g
-        className="fd-seq-message"
-        style={animationDelay ? { animationDelay } : undefined}
-      >
-        <path
-          d={`M ${cx} ${y} h ${r} a ${r} ${r} 0 0 1 0 ${r * 2} h -${r}`}
-          style={{
-            fill: 'none',
-            stroke,
-            strokeWidth: 1.4,
-            strokeOpacity: opacity,
-            strokeDasharray: dasharray,
-            strokeLinecap: 'round',
-            strokeLinejoin: 'round',
-          }}
-          markerEnd={`url(#${arrow})`}
+      <g className="fd-seq-message" style={animationDelay ? { animationDelay } : undefined}>
+        <EdgeLine
+          className="fd-seq-line"
+          points={[
+            { x: cx + 4, y },
+            { x: cx + r * 1.6, y },
+            { x: cx + r * 1.6, y: y + r * 2 },
+            { x: cx + 4, y: y + r * 2 },
+          ]}
+          style={edgeStyle}
+          flow={edgeStyle === 'live'}
+          radius={10}
         />
         {label && (
           <SequenceLabelChip
@@ -650,27 +618,19 @@ function SequenceArrow({
 
   // Pull arrow endpoints in slightly so they don't kiss the lifeline.
   const dir = to.x > from.x ? 1 : -1;
-  const x1 = from.x + dir * 4;
+  const x1 = from.x + dir * 5;
   const x2 = to.x - dir * 4;
 
   return (
-    <g
-      className="fd-seq-message"
-      style={animationDelay ? { animationDelay } : undefined}
-    >
-      <line
-        x1={x1}
-        y1={y}
-        x2={x2}
-        y2={y}
-        style={{
-          stroke,
-          strokeWidth: 1.4,
-          strokeOpacity: opacity,
-          strokeDasharray: dasharray,
-          strokeLinecap: 'round',
-        }}
-        markerEnd={`url(#${arrow})`}
+    <g className="fd-seq-message" style={animationDelay ? { animationDelay } : undefined}>
+      <EdgeLine
+        className="fd-seq-line"
+        points={[
+          { x: x1, y },
+          { x: x2, y },
+        ]}
+        style={edgeStyle}
+        flow={edgeStyle === 'live'}
       />
       {label && (
         <SequenceLabelChip
@@ -678,6 +638,7 @@ function SequenceArrow({
           y={y - 16}
           label={label}
           anchor="middle"
+          emphasis={edgeStyle === 'live'}
           diagramWidth={diagramWidth}
           animationDelay={labelAnimationDelay}
         />
@@ -691,6 +652,7 @@ function SequenceLabelChip({
   y,
   label,
   anchor,
+  emphasis,
   diagramWidth,
   animationDelay,
 }: {
@@ -698,6 +660,7 @@ function SequenceLabelChip({
   y: number;
   label: string;
   anchor: 'start' | 'middle' | 'end';
+  emphasis?: boolean;
   diagramWidth: number;
   animationDelay?: string;
 }) {
@@ -725,11 +688,11 @@ function SequenceLabelChip({
           boxSizing: 'border-box',
           fontFamily: 'var(--font-sans), system-ui, sans-serif',
           fontSize: '12px',
-          fontWeight: 560,
+          fontWeight: emphasis ? 640 : 560,
           lineHeight: 1.15,
-          color: 'var(--diagram-edge-label)',
+          color: emphasis ? 'var(--diagram-accent-blue-text)' : 'var(--diagram-edge-label)',
           background: 'var(--diagram-canvas)',
-          borderRadius: '4px',
+          borderRadius: '2px',
           whiteSpace: 'nowrap',
           overflow: 'hidden',
           textOverflow: 'ellipsis',
@@ -759,31 +722,28 @@ function SequenceNote({
   const padding = 14;
   // When the note spans a single participant (x1 === x2), give the
   // banner a sensible width based on the label rather than collapsing
-  // it to zero. Empty-rect notes are how mermaid renders a no-op and
-  // we want our equivalent to read clearly.
+  // it to zero.
   const minWidth = Math.max(120, Math.min(280, label.length * 6.6 + padding * 2));
   const naturalWidth = x2 - x1 + padding * 2;
   const width = Math.max(naturalWidth, minWidth);
   const left = (x1 + x2) / 2 - width / 2;
   const height = 32;
   return (
-    <g
-      className="fd-seq-message"
-      style={animationDelay ? { animationDelay } : undefined}
-    >
+    <g className="fd-seq-message" style={animationDelay ? { animationDelay } : undefined}>
       <rect
         x={left}
         y={y - height / 2}
         width={width}
         height={height}
-        rx={4}
-        ry={4}
+        rx={2}
+        ry={2}
         style={{
           fill: 'var(--diagram-note-bg)',
-          stroke: 'var(--diagram-accent-amber)',
-          strokeWidth: 1.2,
+          stroke: 'color-mix(in oklab, var(--diagram-accent-amber) 55%, var(--diagram-border))',
+          strokeWidth: 1,
         }}
       />
+      <rect x={left} y={y - height / 2} width={3} height={height} style={{ fill: 'var(--diagram-accent-amber)' }} />
       <foreignObject
         className="fd-seq-message-label"
         x={left}

@@ -4,21 +4,26 @@ import type { Graph, GraphLabel, NodeLabel as DagreNodeLabel, EdgeLabel } from '
 import {
   type DiagramKind,
   type EdgeVariant,
+  type GlyphName,
+  type Outcome,
   type ZoneTone,
   ARTICLE_WIDTH_TARGET,
   KIND_TO_STYLE,
-  STRIPE_WIDTH,
   ZONE_TONE_STYLE,
-  DiagramDefs,
+  Glyph,
   estimateTextWidth,
+  glyphFor,
   NodeLabel,
   ForeignDiv,
   flattenToLines,
   measureLabel,
   orthogonalRoute,
-  smoothPath,
-  nextDiagramId,
+  outcomeTone,
+  parseOutcomes,
+  zoneStroke,
 } from './shared';
+import { EdgeLine, NodeShape, type EdgeStyle } from './shapes';
+import { DiagramLegend, autoLegend } from './legend';
 import { DiagramLightbox } from './lightbox';
 
 // Marker symbols. <Node>, <Edge> and <Zone> are pure data carriers —
@@ -69,14 +74,16 @@ const ZONE_PAD_BOTTOM = 16;
 const ZONE_TB_NODESEP = 30;
 const ZONE_TB_EDGESEP = 16;
 const ZONE_TB_RANKSEP = 64;
-const ZONE_RADIUS = 8;
-// The zone header is a tab on the top border: the trust level in the
-// tone color, then the zone label. Half of it sits above the border,
-// so ZONE_PAD_TOP (24) still clears it by 13px.
+const ZONE_RADIUS = 4;
+// The zone header is a tab on the top border: the trust level's glyph and
+// name in the tone color, then the zone label. Half of it sits above the
+// border, so ZONE_PAD_TOP (24) still clears it by 13px.
 const ZONE_BADGE_HEIGHT = 22;
 const ZONE_BADGE_INSET = 12;
 const ZONE_BADGE_PAD_X = 8;
 const ZONE_BADGE_GAP = 7;
+// 12px glyph plus a 4px gap in front of the trust level.
+const ZONE_BADGE_GLYPH = 16;
 // Flows wider than this become a stacked list on phones (see
 // FlowProps.mobile). At 390px the canvas is about 340px wide, so a
 // 460px drawing would already shrink to ~74% and its 14px titles to
@@ -91,6 +98,7 @@ function measureZoneBadge(label: string, tone: ZoneTone): number {
   // semibold, plus 4px of safety.
   return Math.ceil(
     ZONE_BADGE_PAD_X * 2 +
+      ZONE_BADGE_GLYPH +
       estimateTextWidth(ZONE_TONE_STYLE[tone].label, 10.5) * 1.05 +
       ZONE_BADGE_GAP +
       estimateTextWidth(label, 11.5) +
@@ -109,6 +117,12 @@ export interface NodeProps {
   // runs as ("root", "user"). Only use it when it carries meaning;
   // the role glyph already tells readers what kind of thing it is.
   tag?: string;
+  // Glyph in front of the title, when the kind's glyph is not the best
+  // cue (a name from components/diagram/glyphs.ts, e.g. "globe").
+  icon?: GlyphName;
+  // Outcome chips under the title: "allow · alert · block" or a list of
+  // words. A node whose whole text is verdict words gets chips anyway.
+  outcomes?: string | string[];
   children?: React.ReactNode;
 }
 
@@ -116,7 +130,11 @@ export interface EdgeProps {
   from: string;
   to: string;
   label?: string;
+  // solid (default) call · dashed reply or event · dotted set-up or
+  // optional · bidirectional · block (refused here).
   variant?: EdgeVariant;
+  // The path the diagram is about: blue, and while the figure is in view
+  // a dash flows along it (never under reduced motion).
   emphasis?: boolean;
 }
 
@@ -173,10 +191,14 @@ interface PlacedZone extends ResolvedZone, Rect {
 
 interface ResolvedNode {
   id: string;
+  // The kind it draws as: a generic node in an external zone is drawn as
+  // an external service.
   kind: DiagramKind;
   emphasis: boolean;
   lines: string[];
   tag?: string;
+  glyph?: GlyphName;
+  outcomes?: Outcome[];
   zone?: string;
   width: number;
   height: number;
@@ -246,7 +268,36 @@ interface FlowProps {
   kindLabels?: boolean;
   // Phone behaviour; see FlowMobile.
   mobile?: FlowMobile;
+  // The key under the drawing (roles and fixed edge styles). Shown when
+  // the diagram has three or more roles or a styled edge; false hides it.
+  legend?: boolean;
+  // Let the dash flow along `emphasis` edges while the figure is in view.
+  // Never runs under reduced motion; false keeps the path static.
+  animate?: boolean;
   children?: React.ReactNode;
+}
+
+function explicitOutcomes(value: string | string[] | undefined): Outcome[] | undefined {
+  if (value === undefined) return undefined;
+  if (Array.isArray(value)) {
+    const out: Outcome[] = [];
+    for (const word of value) {
+      const tone = outcomeTone(word);
+      if (tone) out.push({ word: word.toLowerCase(), tone });
+      else console.warn(`[diagram] outcome "${word}" is not a verdict word; dropping it.`);
+    }
+    return out.length > 0 ? out : undefined;
+  }
+  const parsed = parseOutcomes(value) ?? (outcomeTone(value) ? [{ word: value.toLowerCase(), tone: outcomeTone(value)! }] : null);
+  if (!parsed) console.warn(`[diagram] outcomes="${value}" has a word that is not a verdict; dropping them.`);
+  return parsed ?? undefined;
+}
+
+// How an Edge draws: the live path wins over its variant.
+function edgeStyleOf(edge: { variant: EdgeVariant; emphasis: boolean }): EdgeStyle {
+  if (edge.emphasis) return 'live';
+  if (edge.variant === 'bidirectional') return 'solid';
+  return edge.variant;
 }
 
 // Read all <Node>/<Edge>/<Zone> children, ignore stray whitespace/p-tags
@@ -357,6 +408,8 @@ export function Flow({
   oversize = false,
   kindLabels = false,
   mobile = 'auto',
+  legend,
+  animate = true,
   children,
 }: FlowProps) {
   const { nodes: nodeProps, edges: edgeProps, zones: zoneSpecs } = partitionChildren(children);
@@ -364,6 +417,13 @@ export function Flow({
   // Every zone-specific branch below keys off this, so a Flow without
   // (populated) zones takes exactly the pre-zone code path.
   const hasZones = zones.length > 0;
+  const zoneToneById = new Map(zones.map((zone) => [zone.id, zone.tone]));
+  // A generic node in an external zone is an external service.
+  const drawKindOf = (p: NodeProps): DiagramKind => {
+    const kind: DiagramKind = p.kind && Object.hasOwn(KIND_TO_STYLE, p.kind) ? p.kind : 'generic';
+    if (kind === 'generic' && p.zone !== undefined && zoneToneById.get(p.zone) === 'external') return 'external';
+    return kind;
+  };
 
   if (nodeProps.length === 0) {
     return (
@@ -380,11 +440,12 @@ export function Flow({
   // promote a TB chain when its measured width still fits the article.
   const isLinear = isLinearChain(nodeProps, edgeProps);
   const compactNodeWidth = nodeProps.reduce((sum, node) => {
-    const kind = node.kind ?? 'generic';
+    const kind = drawKindOf(node);
     const measured = measureLabel(flattenToLines(node.children), {
       kind,
       compact: true,
       tag: node.tag ?? (kindLabels ? KIND_TO_STYLE[kind].label : undefined),
+      outcomes: explicitOutcomes(node.outcomes),
     });
     return sum + measured.width;
   }, 0);
@@ -415,16 +476,18 @@ export function Flow({
   // Gateway nodes are always emphasized — every diagram in the docs
   // points at `defenseclaw-gateway` as the system-under-design.
   const resolved: ResolvedNode[] = nodeProps.map((p) => {
-    const kind: DiagramKind = p.kind ?? 'generic';
+    const kind = drawKindOf(p);
     const emphasis = Boolean(p.emphasis) || kind === 'gateway';
     const lines = flattenToLines(p.children);
     const tag = p.tag ?? (kindLabels ? KIND_TO_STYLE[kind].label : undefined);
+    const outcomes = explicitOutcomes(p.outcomes);
     const measured = measureLabel(lines, {
       kind,
       compact: compactMode,
       dense: denseMode,
       tag,
       emphasis,
+      outcomes,
     });
     return {
       id: p.id,
@@ -432,6 +495,8 @@ export function Flow({
       emphasis,
       lines: measured.lines,
       tag,
+      glyph: p.icon,
+      outcomes,
       zone: p.zone,
       // A vertical process should read like an intentional operating
       // procedure, not a skinny stack of unrelated cards. Give each step a
@@ -601,7 +666,6 @@ export function Flow({
   const rankById = new Map<string, number>();
   nodesByRank.forEach((n, i) => rankById.set(n.id, i));
 
-  const id = nextDiagramId('fd-flow');
   const ariaLabel = caption ?? 'Flow diagram';
 
   // Fit mode controls how the SVG sizes within its container.
@@ -635,11 +699,16 @@ export function Flow({
       ? { width, height }
       : ({} as { width?: number; height?: number });
 
+  const edgeStyles = resolvedEdges.map(edgeStyleOf);
+  const hasLive = edgeStyles.includes('live');
+  const legendItems = legend === false ? [] : autoLegend(resolved.map((n) => n.kind), edgeStyles);
+
   const svg = (
     <svg
       className="fd-flow-svg"
       data-layout={layoutDirection.toLowerCase()}
       data-process-rail={processRail ? 'true' : undefined}
+      data-live={hasLive && animate ? 'true' : undefined}
       viewBox={`0 0 ${width} ${height}`}
       {...svgAttrs}
       style={sizeStyle}
@@ -647,8 +716,6 @@ export function Flow({
       aria-label={ariaLabel}
       preserveAspectRatio="xMidYMid meet"
     >
-      <DiagramDefs id={id} />
-
       {/* Zone frames sit underneath everything else. */}
       {placedZones.length > 0 && (
         <g className="fd-flow-zones">
@@ -663,7 +730,8 @@ export function Flow({
         <FlowEdge
           key={`e-${i}`}
           edge={edge}
-          markerId={id}
+          sourceKind={idToNode.get(edge.from)?.kind ?? 'generic'}
+          animate={animate}
           fromRank={rankById.get(edge.from) ?? 0}
           labelBackground={labelBackground(edge, placedZones)}
         />
@@ -702,6 +770,7 @@ export function Flow({
       ariaLabel={ariaLabel}
       oversize={oversize}
       mobile={mobileMode}
+      legend={legendItems.length > 0 ? <DiagramLegend items={legendItems} /> : undefined}
       mobileFallback={
         mobileMode === 'stack' ? (
           <FlowStack
@@ -809,11 +878,15 @@ function FlowStack({
                   <li
                     key={node.id}
                     className="diagram-stack-node"
+                    data-kind={node.kind}
                     data-emphasis={node.emphasis ? 'true' : undefined}
                     style={{ ['--node-accent' as string]: KIND_TO_STYLE[node.kind].accent } as React.CSSProperties}
                   >
                     {node.tag && <span className="diagram-stack-tag">{node.tag}</span>}
                     <span className="diagram-stack-title">
+                      <span className="diagram-stack-glyph" aria-hidden="true">
+                        <Glyph name={glyphFor(node.kind, title(node), node.glyph)} size={15} strokeWidth={2} />
+                      </span>
                       {numbered && <span className="diagram-stack-step">{stepById.get(node.id)}.</span>}
                       {title(node)}
                     </span>
@@ -1035,47 +1108,13 @@ function FlowNode({
   rank: number;
   processStep?: number;
 }) {
-  const style = KIND_TO_STYLE[node.kind];
   const x = node.x - node.width / 2;
   const y = node.y - node.height / 2;
-  const strokeColor = node.emphasis
-    ? 'var(--diagram-accent-blue)'
-    : 'var(--diagram-node-border)';
-  const strokeWidth = node.emphasis ? 1.5 : 1;
-  const nodeAnimDelay = `${rank * 60}ms`;
+  const nodeAnimDelay = `${Math.min(rank, 12) * 40}ms`;
 
   return (
-    <g className="fd-flow-node" style={{ animationDelay: nodeAnimDelay }}>
-      <rect
-        x={x}
-        y={y}
-        width={node.width}
-        height={node.height}
-        rx={7}
-        ry={7}
-        style={{
-          fill: node.emphasis
-            ? 'var(--diagram-node-emphasis-bg)'
-            : 'var(--diagram-node-bg)',
-          stroke: strokeColor,
-          strokeWidth,
-        }}
-      />
-
-      {/* A thin role rail inside the card's left edge. It pairs with
-          the role glyph in front of the title, so color is never the
-          only cue. */}
-      {style.accent && (
-        <rect
-          x={x + 0.5}
-          y={y + 6}
-          width={STRIPE_WIDTH}
-          height={Math.max(0, node.height - 12)}
-          rx={1.5}
-          ry={1.5}
-          style={{ fill: node.emphasis ? 'var(--diagram-accent-blue)' : style.accent }}
-        />
-      )}
+    <g className="fd-flow-node" data-kind={node.kind} style={{ animationDelay: nodeAnimDelay }}>
+      <NodeShape x={x} y={y} width={node.width} height={node.height} kind={node.kind} emphasis={node.emphasis} />
 
       <g transform={`translate(${x}, ${y})`}>
         <NodeLabel
@@ -1085,6 +1124,8 @@ function FlowNode({
           kind={node.kind}
           emphasis={node.emphasis}
           tag={node.tag}
+          glyph={node.glyph}
+          outcomes={node.outcomes}
         />
       </g>
 
@@ -1102,17 +1143,11 @@ function FlowNode({
             fontVariantNumeric: 'tabular-nums',
           }}
         >
-          {processStep}
+          {String(processStep).padStart(2, '0')}
         </text>
       )}
     </g>
   );
-}
-
-// Strong enough to read as a boundary (about 3:1 against the canvas in
-// both themes), still quieter than the cards inside it.
-function zoneStroke(tone: ZoneTone): string {
-  return `color-mix(in oklab, ${ZONE_TONE_STYLE[tone].accent} 62%, var(--diagram-border))`;
 }
 
 function FlowZone({ zone }: { zone: PlacedZone }) {
@@ -1138,9 +1173,9 @@ function FlowZone({ zone }: { zone: PlacedZone }) {
   );
 }
 
-// The zone's header tab, straddling its top border: the trust level in
-// the tone color (it carries the zone's meaning, so it is spelled out
-// rather than left to the tint), then the zone label.
+// The zone's header tab, straddling its top border: the trust level's
+// glyph and name in the tone color (it carries the zone's meaning, so it
+// is spelled out rather than left to the tint), then the zone label.
 function FlowZoneBadge({ zone }: { zone: PlacedZone }) {
   const tone = ZONE_TONE_STYLE[zone.tone];
   return (
@@ -1162,7 +1197,7 @@ function FlowZoneBadge({ zone }: { zone: PlacedZone }) {
           padding: `0 ${ZONE_BADGE_PAD_X - 1}px`,
           boxSizing: 'border-box',
           border: `1.25px solid ${zoneStroke(zone.tone)}`,
-          borderRadius: '5px',
+          borderRadius: '2px',
           background: 'var(--diagram-canvas)',
           whiteSpace: 'nowrap',
           overflow: 'hidden',
@@ -1173,11 +1208,15 @@ function FlowZoneBadge({ zone }: { zone: PlacedZone }) {
         <span
           style={{
             flex: '0 0 auto',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '4px',
             color: tone.accent,
             fontSize: '10.5px',
             fontWeight: 700,
           }}
         >
+          <Glyph name={tone.glyph} size={12} strokeWidth={2.2} />
           {tone.label}
         </span>
         <span
@@ -1200,67 +1239,43 @@ function FlowZoneBadge({ zone }: { zone: PlacedZone }) {
 
 function FlowEdge({
   edge,
-  markerId,
+  sourceKind,
+  animate,
   fromRank,
   labelBackground,
 }: {
   edge: ResolvedEdge;
-  markerId: string;
+  // The kind of the node the edge leaves: a connector marks its hook
+  // point with a dot where the edge starts.
+  sourceKind: DiagramKind;
+  animate: boolean;
   // Fill behind the label: the zone it sits in, or the canvas.
   labelBackground: string;
-  // Source-node rank. The edge animation starts a half-step after the
-  // source node's entrance lands so the line "draws out" of an
-  // already-visible node.
+  // Source-node rank. The edge fades in a half-step after its source
+  // node so the line reads as leaving an already-visible node.
   fromRank: number;
 }) {
   if (edge.points.length < 2) return null;
-  const isEmphasis = edge.emphasis;
-  const stroke = isEmphasis ? 'var(--diagram-accent-blue)' : 'var(--diagram-edge)';
-  const strokeWidth = isEmphasis ? 1.6 : 1.25;
-  const dasharray = edge.variant === 'dashed' ? '6 5' : undefined;
-  const arrow = isEmphasis ? `${markerId}-arrow-emphasis` : `${markerId}-arrow`;
-
-  const d = smoothPath(edge.points);
-
-  // For bidirectional edges, mark both ends with arrowheads. SVG
-  // `marker-start` works in conjunction with `marker-end`.
-  const markerStart =
-    edge.variant === 'bidirectional' ? `url(#${arrow})` : undefined;
-  const markerEnd = `url(#${arrow})`;
-
-  // Place the edge label at the midpoint. Dagre also computes an
-  // (x, y) for edge labels but only when we set width/height on the
-  // edge — which we did — so prefer that for accuracy.
+  const style = edgeStyleOf(edge);
   const firstPoint = edge.points[0];
   const lastPoint = edge.points[edge.points.length - 1];
   const mid = edge.labelPoint ?? {
     x: (firstPoint.x + lastPoint.x) / 2,
     y: (firstPoint.y + lastPoint.y) / 2,
   };
-
-  // Edge starts as soon as the source node has settled (rank * 60ms +
-  // half a step). The label fades in 240ms after the line begins so
-  // it never lands before the path it sits on is visible.
-  const edgeDelayMs = (fromRank + 0.5) * 60;
-  const edgeAnimDelay = `${edgeDelayMs}ms`;
-  const labelAnimDelay = `${edgeDelayMs + 240}ms`;
+  const edgeDelayMs = (Math.min(fromRank, 12) + 0.5) * 40;
+  const portDot =
+    sourceKind === 'connector' && edge.variant !== 'bidirectional' ? 'var(--diagram-role-connector)' : undefined;
 
   return (
     <g>
-      <path
-        className="fd-flow-edge"
-        d={d}
-        style={{
-          fill: 'none',
-          stroke,
-          strokeWidth,
-          strokeLinecap: 'round',
-          strokeLinejoin: 'round',
-          strokeDasharray: dasharray,
-          animationDelay: edgeAnimDelay,
-        }}
-        markerStart={markerStart}
-        markerEnd={markerEnd}
+      <EdgeLine
+        points={edge.points}
+        style={style}
+        arrowStart={edge.variant === 'bidirectional'}
+        startDot={portDot}
+        flow={style === 'live' && animate}
+        animationDelay={`${edgeDelayMs}ms`}
       />
       {edge.label && (
         <EdgeLabelChip
@@ -1268,7 +1283,8 @@ function FlowEdge({
           y={mid.y}
           label={edge.label}
           background={labelBackground}
-          animationDelay={labelAnimDelay}
+          emphasis={style === 'live'}
+          animationDelay={`${edgeDelayMs + 200}ms`}
         />
       )}
     </g>
@@ -1283,12 +1299,14 @@ function EdgeLabelChip({
   y,
   label,
   background,
+  emphasis,
   animationDelay,
 }: {
   x: number;
   y: number;
   label: string;
   background: string;
+  emphasis?: boolean;
   animationDelay?: string;
 }) {
   const chipW = measureEdgeLabel(label);
@@ -1313,9 +1331,9 @@ function EdgeLabelChip({
           boxSizing: 'border-box',
           fontFamily: 'var(--font-sans), system-ui, sans-serif',
           fontSize: '11.5px',
-          fontWeight: 560,
+          fontWeight: emphasis ? 640 : 560,
           lineHeight: 1,
-          color: 'var(--diagram-edge-label)',
+          color: emphasis ? 'var(--diagram-accent-blue-text)' : 'var(--diagram-edge-label)',
           background,
           borderRadius: '4px',
           whiteSpace: 'nowrap',
