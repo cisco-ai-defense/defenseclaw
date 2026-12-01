@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/acp"
@@ -27,7 +26,7 @@ import (
 // replacement. In every tier (default, strict, permissive, managed,
 // managed-strict) that edit is blocked under either spelling, a replace-all
 // edit of a project file is allowed, and a flag that is not one boolean
-// makes the action unread: blocked with the unread-action reason.
+// makes the action unread: the HIGH unread-action block.
 func TestACPEditCarriesTheReplaceAllFlag(t *testing.T) {
 	t.Run("projection", func(t *testing.T) {
 		for flag, want := range map[string]string{
@@ -104,8 +103,11 @@ func TestACPEditCarriesTheReplaceAllFlag(t *testing.T) {
 				"flags disagree": {"path": calc, "oldStr": "return a - b", "newStr": "return a + b", "replace_all": true, "replaceAll": false},
 			} {
 				got := permission(input)
-				if got.Action != "block" || !strings.Contains(got.Reason, "could not read the action") {
-					t.Errorf("%s: answered %+v, want the unread-action block", name, got)
+				// The unread refusal (acpUnreadToolCallVerdict); its reason
+				// reaches the guard redacted, and the same edit with a
+				// boolean flag is allowed above.
+				if got.Action != "block" || got.RawAction != "block" || got.Severity != "HIGH" {
+					t.Errorf("%s: answered %+v, want the unread-action HIGH block", name, got)
 				}
 			}
 		})
