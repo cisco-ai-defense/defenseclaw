@@ -300,7 +300,7 @@ func (a *App) wrappedHarnesses() []string {
 	return names
 }
 
-// recordWrappers mirrors the wrapped harnesses into openshell.wrappers
+// recordWrappers mirrors the wrapped harnesses into sandbox.wrappers
 // (best effort: the rc files are the truth). A managed computer has no
 // per-user config.yaml to write: the rc files are all it records (GAP-0292).
 func (a *App) recordWrappers() {
@@ -315,7 +315,7 @@ func (a *App) recordWrappers() {
 		names = []string{}
 	}
 	if err := a.patchConfig(map[string]any{config.SandboxKey + ".wrappers": names}); err != nil {
-		a.warn("could not record openshell.wrappers: " + err.Error())
+		a.warn("could not record sandbox.wrappers: " + err.Error())
 		return
 	}
 	a.Cfg.Sandbox.Wrappers = names

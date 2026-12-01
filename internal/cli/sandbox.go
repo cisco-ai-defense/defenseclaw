@@ -455,7 +455,7 @@ Then it records the harnesses, offers shell wrappers and builds the harness imag
 	f.BoolVar(&o.NoWrappers, "no-wrappers", false, "do not offer the shell wrappers")
 	f.BoolVar(&o.NonInteractive, "non-interactive", false, "never prompt: take the defaults and skip steps that need consent")
 	f.BoolVarP(&o.Yes, "yes", "y", false, "answer every question with its default")
-	f.StringSliceVar(&o.Harnesses, "harness", nil, "harness to set up, added to openshell.harnesses (repeatable; default: openshell.harnesses, else claude and codex)")
+	f.StringSliceVar(&o.Harnesses, "harness", nil, "harness to set up, added to sandbox.harnesses (repeatable; default: sandbox.harnesses, else claude and codex)")
 	f.BoolVar(&o.UpstreamTelemetry, "upstream-telemetry", false, "keep OpenShell's anonymous usage telemetry on")
 	f.BoolVar(&o.SkipImages, "skip-images", false, "do not build the harness images now (the first run builds them)")
 	f.BoolVar(&o.RestartGateway, "restart-gateway", false, "restart the OpenShell gateway to apply its configuration even while sandboxes run on it")
@@ -510,7 +510,7 @@ in the sandbox for later pull --apply, --branch or --patch-out FILE). Arguments 
 
 A headless run in the foreground (--prompt, or the harness's own print flag after --)
 deletes its sandbox when it ends and nothing is left in it to bring back or undo, as
---rm does; --keep (or openshell.keep_headless) keeps it. Interactive sessions and
+--rm does; --keep (or sandbox.openshell.keep_headless) keeps it. Interactive sessions and
 --detach runs keep their sandbox.`,
 		Example: `  defenseclaw sandbox run claude
   defenseclaw sandbox run codex --copy --name fix-tests
@@ -557,7 +557,7 @@ deletes its sandbox when it ends and nothing is left in it to bring back or undo
 	f.BoolVar(&o.Keep, "keep", false, "keep the sandbox of a headless run (--prompt), which is otherwise deleted at its end when nothing is left in it to bring back or undo")
 	f.StringVarP(&o.Prompt, "prompt", "p", "", "run the harness headless with this prompt")
 	f.StringArrayVar(&o.Env, "env", nil, "KEY=VALUE non-secret variable for the sandbox (repeatable)")
-	f.StringVar(&o.LLM, "llm", "", "model credential to share: auto, none, anthropic, claude-oauth, openai, bedrock or gemini (default: openshell.llm, which is auto unless set)")
+	f.StringVar(&o.LLM, "llm", "", "model credential to share: auto, none, anthropic, claude-oauth, openai, bedrock or gemini (default: sandbox.llm, which is auto unless set)")
 	f.StringVar(&o.BedrockRegion, "bedrock-region", "", "Amazon Bedrock region for --llm bedrock (default $AWS_REGION, then $AWS_DEFAULT_REGION, then us-east-1)")
 	f.BoolVar(&o.NoSnapshot, "no-snapshot", false, "skip the pre-session snapshot (and so undo)")
 	f.BoolVar(&o.NoBuild, "no-build", false, "fail instead of building a missing harness image")
@@ -803,7 +803,7 @@ func newSandboxUndoCmd() *cobra.Command {
 		Long: "Restore a mounted project folder to its pre-session snapshot, after a preview. Files git ignores\n" +
 			"(dependency directories, build output) have no copy in the snapshot: undo deletes what the session\n" +
 			"wrote to Python bytecode caches and names the rest, with what to do about them, unless\n" +
-			"openshell.workdir.undo_ignored has the snapshot keep a copy of node_modules, .venv and the like,\n" +
+			"sandbox.workdir.undo_ignored has the snapshot keep a copy of node_modules, .venv and the like,\n" +
 			"which undo then restores.\n\n" +
 			"For a copy-mode sandbox (every sandbox on macOS), undo reverts its last `pull --apply` instead; edits you\n" +
 			"made since stay.",
@@ -902,7 +902,7 @@ checks the unblock; on a managed computer, which keeps it for you through one of
 sandboxes, your only sandbox is used without it. It cannot lift a block-list entry: remove your own with
 ` + "`defenseclaw sandbox policy block --remove HOST`" + `; a pack's, the repository
 policy's (.defenseclaw/sandbox.yaml) and your organization's stay. Nor does it open
-a private network (add the exact host to openshell.egress.allow), this machine (run
+a private network (add the exact host to sandbox.egress.allow), this machine (run
 the sandbox with --host-port PORT) or a cloud metadata or link-local address.`,
 		Args: cobra.ExactArgs(1),
 		RunE: sandboxRunE(func(ctx context.Context, app *sandboxcli.App, _ *cobra.Command, args []string) error {
@@ -1078,7 +1078,7 @@ is applied.`,
 				return app.PolicyEdit(ctx, list, args)
 			}),
 		}
-		edit.Flags().BoolVar(&remove, "remove", false, "remove the hosts from openshell.egress."+list+" instead")
+		edit.Flags().BoolVar(&remove, "remove", false, "remove the hosts from sandbox.egress."+list+" instead")
 		edit.Flags().StringVar(&decisionSandbox, "sandbox", "", "on a managed computer, use this sandbox's policy to check the decision")
 		cmd.AddCommand(edit)
 	}
@@ -1225,7 +1225,7 @@ func newSandboxTeardownCmd() *cobra.Command {
 		Short: "Remove every DefenseClaw sandbox, provider, profile, image, gateway change and wrapper",
 		Long: `Deletes DefenseClaw's sandboxes, OpenShell providers and provider profiles and its
 harness images, restores the OpenShell gateway configuration that setup changed (when
-nobody changed it since), removes the shell wrappers and turns openshell.enabled off.
+nobody changed it since), removes the shell wrappers and turns sandbox.enabled off.
 OpenShell itself stays installed. "defenseclaw uninstall" runs it.`,
 		Args:        cobra.NoArgs,
 		Annotations: map[string]string{sandboxConfigOptional: "true"},

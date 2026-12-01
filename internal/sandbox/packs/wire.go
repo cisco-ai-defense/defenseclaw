@@ -40,7 +40,7 @@ type effectiveFields Effective
 // effectiveWire is an Effective's JSON wire form (the managed gateway's
 // sandboxrelay.ResolveResponse.Effective): every exported field, which
 // holds the pack's content, plus what Floor, AllowYolo, MaxResources,
-// Explain and Digest answer from. "floor" uses openshell.admin's key names
+// Explain and Digest answer from. "floor" uses sandbox.admin's key names
 // (floorJSON), so a reader that only needs F decodes that member as
 // configuration.
 type effectiveWire struct {
@@ -114,7 +114,7 @@ func (e *Effective) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// floorJSON is a floor's wire form: a JSON object with openshell.admin's
+// floorJSON is a floor's wire form: a JSON object with sandbox.admin's
 // key names, in key order, unset keys left out. Digest covers this form,
 // so a floor that round-trips through it keeps its digest.
 func floorJSON(f config.SandboxAdminConfig) (json.RawMessage, error) {

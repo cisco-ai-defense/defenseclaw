@@ -178,7 +178,7 @@ func (a *App) PolicySuggest(ctx context.Context, o SuggestOptions) error {
 	case o.PackOut != "":
 		a.ok(fmt.Sprintf("wrote %s: pack %s, extends %s, %s to allow", o.PackOut, s.PackName, suggestBase,
 			plural(int64(len(s.Allow)), "host", "hosts")))
-		home := "<openshell.pack_dir>/" + s.PackName + "/" + packs.PackFileName
+		home := "<sandbox.pack_dir>/" + s.PackName + "/" + packs.PackFileName
 		if dir := a.packDir(); dir != "" {
 			home = a.tildePath(filepath.Join(dir, s.PackName, packs.PackFileName))
 		}
@@ -426,7 +426,7 @@ func (s *suggestion) render(day, sandbox string) string {
 	}
 	fmt.Fprintf(&b, "# Recorded by `%s policy suggest` on %s from what %s reached.\n", CommandName, day, from)
 	b.WriteString("# Review every host before you lock a project to this pack; nothing is applied until you\n")
-	fmt.Fprintf(&b, "# run with it: %s run --pack <this file>, or put it at <openshell.pack_dir>/%s/%s.\n",
+	fmt.Fprintf(&b, "# run with it: %s run --pack <this file>, or put it at <sandbox.pack_dir>/%s/%s.\n",
 		CommandName, s.PackName, packs.PackFileName)
 	b.WriteString("version: 1\n")
 	fmt.Fprintf(&b, "name: %s\n", s.PackName)

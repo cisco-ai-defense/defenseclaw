@@ -34,7 +34,7 @@ type posture struct {
 	// blockUploads is the large-upload block (egress.block_large_uploads).
 	blockUploads                 bool
 	adminBlock, allowOnly, block []string
-	// admin names the settings an openshell.admin constraint decided.
+	// admin names the settings a sandbox.admin constraint decided.
 	admin map[string]bool
 }
 

@@ -163,7 +163,7 @@ func sandboxManagedStamp(reg sandboxreg.Registration) audit.SandboxManaged {
 		stamp.InstallMode = ""
 	}
 	if !sandboxOpenShellVersion.MatchString(stamp.OpenShellVersion) {
-		// enterprise.openshell.version in prerequisite mode is a range
+		// enterprise.sandbox.openshell.version in prerequisite mode is a range
 		// (">=0.1.1 <0.2.0"), not the version the user runs: the managed
 		// families refuse a stamp the registry does not take, which cost
 		// every resolved and re-matched record (GAP-0470).

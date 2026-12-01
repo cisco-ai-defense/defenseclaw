@@ -115,7 +115,7 @@ esac
 `
 
 // trustedCAScript gives every runtime in a sandbox the trusted CAs of
-// openshell.trusted_ca_bundle, in an image that has them
+// sandbox.openshell.trusted_ca_bundle, in an image that has them
 // (openshell.SandboxTrustedCADir exists only there). They are in the
 // image's system store, but OpenShell's supervisor makes the bundle it sets
 // SSL_CERT_FILE, REQUESTS_CA_BUNDLE, CURL_CA_BUNDLE and GIT_SSL_CAINFO to

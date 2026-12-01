@@ -509,7 +509,7 @@ func TestStartRotatesBinding(t *testing.T) {
 	}
 }
 
-// openshell.workdir.undo_ignored reaches the snapshots of a mounted project,
+// sandbox.workdir.undo_ignored reaches the snapshots of a mounted project,
 // the one at create and the one each start takes, from the configuration
 // the daemon holds then: off, they keep no copy of ignored directories; on,
 // they keep the configured names (or node_modules, .venv and venv) up to

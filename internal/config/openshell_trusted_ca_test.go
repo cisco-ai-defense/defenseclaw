@@ -21,7 +21,7 @@ import (
 	"testing"
 )
 
-// openshell.trusted_ca_bundle (#1296): an absolute or ~/ path in a per-user
+// sandbox.openshell.trusted_ca_bundle (#1296): an absolute or ~/ path in a per-user
 // configuration, an absolute one in a managed configuration.
 func TestOpenShellTrustedCABundleValidation(t *testing.T) {
 	for _, p := range []string{"", "/etc/defenseclaw/corp.pem", "~/certs/corp.pem"} {

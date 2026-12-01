@@ -785,7 +785,7 @@ func sharedResourcesViolation(d openshell.Driver, shared *packs.Resources, max c
 }
 
 // limitsNote says that the cpu and memory limits asked for (a flag, or
-// openshell.resources) do nothing on a driver that sets no per-sandbox
+// sandbox.resources) do nothing on a driver that sets no per-sandbox
 // limits (the vm driver); "" otherwise. The CLI prints the same text
 // before the create (sandboxcli's limitsIgnoredText) and does not repeat
 // this one.

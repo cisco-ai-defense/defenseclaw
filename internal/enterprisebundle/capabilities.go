@@ -64,7 +64,7 @@ func AbsentSectionWarnings(raw []byte) ([]Warning, error) {
 	var warnings []Warning
 	if nodeAt(root, "enterprise", "openshell") == nil && nodeAt(root, "openshell") == nil &&
 		nodeAt(root, "enterprise", "sandbox") == nil && nodeAt(root, "sandbox") == nil {
-		warnings = append(warnings, Warning{Code: "sandbox_section_absent", Message: "config.yaml has no sandbox or enterprise.openshell section; applying this full config can switch sandbox protection off"})
+		warnings = append(warnings, Warning{Code: "sandbox_section_absent", Message: "config.yaml has no sandbox or enterprise.sandbox.openshell section; applying this full config can switch sandbox protection off"})
 	}
 	sections := []struct{ path, code string }{
 		{"guardrail", "guardrail_section_absent"},

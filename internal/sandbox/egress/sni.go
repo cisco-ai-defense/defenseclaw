@@ -114,7 +114,7 @@ func (p *Proxy) screenFirstFlight(t *tunnel, client net.Conn, r io.Reader) ([]by
 		case kind == flightOpaque && isWebPort(t.dec.Port):
 			p.refuseTunnel(t, client, fmt.Sprintf("The tunnel to port %d carried neither TLS nor an HTTP/1.x request. "+
 				"Tunnels to the web ports carry only TLS or HTTP/1.x requests for the tunnel's own host (HTTP/2 needs TLS); "+
-				"other protocols need a port the operator adds to openshell.egress.ports.", t.dec.Port))
+				"other protocols need a port the operator adds to sandbox.egress.ports.", t.dec.Port))
 			return nil, flightUnknown, errTunnelRefused
 		}
 		return flight, kind, nil

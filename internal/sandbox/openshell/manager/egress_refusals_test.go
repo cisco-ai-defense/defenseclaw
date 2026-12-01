@@ -226,9 +226,9 @@ func TestEgressRefusalRemedies(t *testing.T) {
 		{"x.corp-banned.example:443", "blocked by the organization's policy",
 			"the user can't approve this. Request access: your IT help desk. Quote: rule egress_block, host x.corp-banned.example, sandbox rembox."},
 		{"drop.example.org:443", "on the sandbox's block list", "only removing it from the block list allows it"},
-		{"10.1.2.3:443", "private network", "only the user's DefenseClaw operator can open it (openshell.egress.allow)"},
+		{"10.1.2.3:443", "private network", "only the user's DefenseClaw operator can open it (sandbox.egress.allow)"},
 		{"169.254.169.254:443", "this machine or a metadata address", "sandboxes never reach it"},
-		{"example.org:22", "port the proxy does not relay", "only the user's DefenseClaw operator can add the port (openshell.egress.ports)"},
+		{"example.org:22", "port the proxy does not relay", "only the user's DefenseClaw operator can add the port (sandbox.egress.ports)"},
 		{"93.184.216.34:443", "an IP address instead of a host name",
 			"the user can allow it for this sandbox with `defenseclaw sandbox unblock 93.184.216.34 --sandbox rembox`"},
 	} {

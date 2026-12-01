@@ -33,7 +33,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 
-// Trusted CAs for sandboxes (openshell.trusted_ca_bundle).
+// Trusted CAs for sandboxes (sandbox.openshell.trusted_ca_bundle).
 //
 // Behind a TLS-inspecting proxy (a corporate secure web gateway) every
 // provider certificate is re-signed by the organization's CA. The host
@@ -62,7 +62,7 @@ const (
 	// MaxTrustedCAs caps the certificates in it.
 	MaxTrustedCAs = 64
 	// TrustedCAKey is the configuration key that names the file.
-	TrustedCAKey = "openshell.trusted_ca_bundle"
+	TrustedCAKey = "sandbox.openshell.trusted_ca_bundle"
 	// SandboxTrustedCADir is where an overlay image keeps the trusted CAs,
 	// one file per certificate, for update-ca-certificates. It exists only
 	// in an image built with trusted CAs.
@@ -215,7 +215,7 @@ var (
 // file (owner, modes and every ancestor); tests replace it.
 var TrustedCAFileCheck = managed.ValidateTrustedFilePath
 
-// LoadTrustedCAs reads and parses the file openshell.trusted_ca_bundle
+// LoadTrustedCAs reads and parses the file sandbox.openshell.trusted_ca_bundle
 // names. path is absolute or starts with "~/" (the caller's home). admin
 // marks an administrator's configuration (managed_enterprise): the path
 // must be absolute and the file administrator-owned, so no user can put a
@@ -273,7 +273,7 @@ func LoadTrustedCAs(path string, admin bool) (TrustedCAs, error) {
 
 // publicRootSources are where a host keeps the public roots of its
 // distribution, without the CAs an administrator added: what a sandbox
-// image's system store holds before openshell.trusted_ca_bundle. Debian
+// image's system store holds before sandbox.openshell.trusted_ca_bundle. Debian
 // and Ubuntu keep Mozilla's set as files, RHEL and Fedora as a p11-kit
 // source (its PEM blocks), macOS as /etc/ssl/cert.pem (the keychain's
 // added roots are not in it).

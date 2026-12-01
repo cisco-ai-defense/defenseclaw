@@ -222,7 +222,7 @@ func guardViolation(key, host string, dec egress.Decision) error {
 		return &Violation{
 			Key: key, Source: SourceUser, Attempted: host, Constraint: "defenseclaw",
 			Message: "unblocks never open private networks: " + key,
-			Detail:  "add the exact host name or address to openshell.egress.allow to reach " + host,
+			Detail:  "add the exact host name or address to sandbox.egress.allow to reach " + host,
 		}
 	}
 	return fmt.Errorf("sandbox policy: %s is not a destination the egress proxy reaches: %s", host, dec.Reason)
@@ -254,7 +254,7 @@ func (e *Effective) blockRefusal(key, host string, dec egress.Decision) *Violati
 }
 
 // The layers an egress.block entry comes from (Effective.BlockOrigin); the
-// user's own openshell.egress.block is BlockFromConfig.
+// user's own sandbox.egress.block is BlockFromConfig.
 const (
 	BlockFromConfig     = "config"
 	BlockFromPack       = "pack"
@@ -265,7 +265,7 @@ const (
 // BlockOrigin names the layer whose entry puts host on the effective block
 // list, in the order blockVerdict explains a refusal by it: the pack's,
 // the repository policy's, the host egress firewall's deny rules, else the
-// user's own openshell.egress.block. "" when no entry matches.
+// user's own sandbox.egress.block. "" when no entry matches.
 func (e *Effective) BlockOrigin(host string) string {
 	if _, ok := firstMatch(e.Egress.Block, host); !ok {
 		return ""
@@ -283,7 +283,7 @@ func (e *Effective) BlockOrigin(host string) string {
 }
 
 // blockVerdict refuses a host on the block list (the pack's egress.block and
-// openshell.egress.block). The egress proxy applies those entries before any
+// sandbox.egress.block). The egress proxy applies those entries before any
 // unblock decision, after only the guard and the administrator's lists, so
 // neither an unblock nor an approval, which bypasses the proxy, may lift
 // them: reaching the host takes removing the entry.
@@ -314,7 +314,7 @@ func (e *Effective) blockVerdict(key, host string) *Violation {
 	}
 	return &Violation{
 		Key: key, Source: SourceUser, Attempted: host, Constraint: "openshell.egress.block",
-		Message: "blocked by your own openshell.egress.block list: " + key,
+		Message: "blocked by your own sandbox.egress.block list: " + key,
 		Detail:  host + " matches " + glob + "; remove the entry to reach it: defenseclaw sandbox policy block --remove " + shellWord(glob),
 	}
 }

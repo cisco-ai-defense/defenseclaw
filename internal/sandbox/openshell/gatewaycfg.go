@@ -235,7 +235,7 @@ type GatewayConfigurator struct {
 	Rendered *RenderedPaths
 	// Managed marks a host the administrator's DefenseClaw lifecycle
 	// manages: what the MicroVM driver lacks is the administrator's to
-	// provide, so fix hints name enterprise.openshell, not Homebrew. A
+	// provide, so fix hints name enterprise.sandbox.openshell, not Homebrew. A
 	// Rendered configuration implies it.
 	Managed bool
 	// AccountVM, with Rendered, is the identity the account's gateway runs
@@ -291,7 +291,7 @@ func gatewayExecutable(lookPath func(string) (string, error), cli string) string
 }
 
 // brewPrefixOfCLI is the Homebrew prefix that holds the OpenShell CLI cli
-// (openshell.binary): a per-user Homebrew whose brew is not on PATH is still
+// (sandbox.openshell.binary): a per-user Homebrew whose brew is not on PATH is still
 // the one the CLI was installed by (GAP-0286). "" when cli is not a formula
 // link of a prefix.
 func brewPrefixOfCLI(lookPath func(string) (string, error), cli string) string {

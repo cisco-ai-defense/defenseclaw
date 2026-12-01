@@ -310,7 +310,7 @@ func unknownWhy(b *box, here *Gateway) string {
 			": run the command again once the gateway answers"
 	}
 	return what + ", and it lives on " + gatewayMismatch(b.rec, here) + ", which DefenseClaw could not read" + failed +
-		": connect DefenseClaw to that gateway (openshell.gateway) or start it, so DefenseClaw sees the sandbox and you can stop it there; " +
+		": connect DefenseClaw to that gateway (sandbox.openshell.gateway) or start it, so DefenseClaw sees the sandbox and you can stop it there; " +
 		"if it no longer exists, `defenseclaw sandbox delete " + b.rec.Name + "` releases DefenseClaw's side"
 }
 

@@ -27,7 +27,7 @@ import (
 
 // rel-1-0-10:GAP-2064: on a managed computer `sandbox run` builds the
 // harness image in the account's daemon, on the organization's
-// openshell.image.base and harness_versions, while `sandbox image build`
+// sandbox.openshell.image.base and harness_versions, while `sandbox image build`
 // (also --force) builds it in the launcher from a configuration that had
 // neither, so it kept the previous base tag. The launcher takes both from
 // the daemon's status, as it takes the ports and the gateway.

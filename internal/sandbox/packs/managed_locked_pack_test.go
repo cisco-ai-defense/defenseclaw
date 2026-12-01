@@ -25,7 +25,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 )
 
-// GAP-0510: a managed standalone configuration whose locked openshell.pack
+// GAP-0510: a managed standalone configuration whose locked sandbox.pack
 // inherits workspace.mode: mount (extends balanced) is refused at load with
 // the pack's field and the fix, as every user's policy refused it at each
 // explain and run; the same pack in copy mode loads.
@@ -54,7 +54,7 @@ func TestLockedManagedPackMountIsRefusedAtLoad(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), `openshell.pack "wk-locked"`) || !strings.Contains(err.Error(), tc.want) {
+			if err == nil || !strings.Contains(err.Error(), `sandbox.pack "wk-locked"`) || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("ValidateGuardrailProfiles() = %v, want %q", err, tc.want)
 			}
 		})

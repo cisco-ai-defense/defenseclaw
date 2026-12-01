@@ -135,39 +135,39 @@ func TestResolveLayering(t *testing.T) {
 		source Source
 		origin string
 	}{
-		{"pack by user", func(o *config.SandboxConfig) { o.Pack = "balanced" }, Flags{}, "pack", "balanced", SourceUser, "openshell.pack"},
+		{"pack by user", func(o *config.SandboxConfig) { o.Pack = "balanced" }, Flags{}, "pack", "balanced", SourceUser, "sandbox.pack"},
 		{"pack by flag", func(o *config.SandboxConfig) { o.Pack = "balanced" }, Flags{Pack: "strict"}, "pack", "strict", SourceFlag, "--pack"},
 		{"profile from pack", func(o *config.SandboxConfig) { o.Pack = "balanced" }, Flags{}, "profile", "balanced", SourcePack, "pack balanced"},
-		{"profile by user", func(o *config.SandboxConfig) { o.Profile = "strict" }, Flags{}, "profile", "strict", SourceUser, "openshell.profile"},
+		{"profile by user", func(o *config.SandboxConfig) { o.Profile = "strict" }, Flags{}, "profile", "strict", SourceUser, "sandbox.profile"},
 		{"profile by flag", func(o *config.SandboxConfig) { o.Profile = "strict" }, Flags{Profile: "balanced"}, "profile", "balanced", SourceFlag, "--profile"},
 		{"network follows profile", nil, Flags{Profile: "strict"}, "network.mode", NetworkDeny, SourceFlag, "profile strict"},
-		{"yolo by user", func(o *config.SandboxConfig) { o.Yolo = boolPtr(false) }, Flags{}, "yolo", "false", SourceUser, "openshell.yolo"},
+		{"yolo by user", func(o *config.SandboxConfig) { o.Yolo = boolPtr(false) }, Flags{}, "yolo", "false", SourceUser, "sandbox.yolo"},
 		{"yolo by flag", func(o *config.SandboxConfig) { o.Yolo = boolPtr(false) }, Flags{Yolo: true}, "yolo", "true", SourceFlag, "--yolo"},
 		{"safe wins", nil, Flags{Yolo: true, Safe: true}, "yolo", "false", SourceFlag, "--safe"},
 		{"yolo from strict pack", func(o *config.SandboxConfig) { o.Pack = "strict" }, Flags{}, "yolo", "false", SourcePack, "pack strict"},
-		{"workdir by user", func(o *config.SandboxConfig) { o.Workdir.Mode = "copy" }, Flags{}, "workdir.mode", "copy", SourceUser, "openshell.workdir.mode"},
+		{"workdir by user", func(o *config.SandboxConfig) { o.Workdir.Mode = "copy" }, Flags{}, "workdir.mode", "copy", SourceUser, "sandbox.workdir.mode"},
 		{"workdir by flag", nil, Flags{Copy: true}, "workdir.mode", "copy", SourceFlag, "--copy"},
-		{"masks merge", func(o *config.SandboxConfig) { o.Workdir.Masks = []string{"secrets/**"} }, Flags{}, "workdir.masks", "", SourceUser, "pack open + openshell.workdir.masks"},
-		{"unmask by user", func(o *config.SandboxConfig) { o.Workdir.Unmask = []string{"certs/dev.pem"} }, Flags{}, "workdir.unmask", "", SourceUser, "pack open + openshell.workdir.unmask"},
+		{"masks merge", func(o *config.SandboxConfig) { o.Workdir.Masks = []string{"secrets/**"} }, Flags{}, "workdir.masks", "", SourceUser, "pack open + sandbox.workdir.masks"},
+		{"unmask by user", func(o *config.SandboxConfig) { o.Workdir.Unmask = []string{"certs/dev.pem"} }, Flags{}, "workdir.unmask", "", SourceUser, "pack open + sandbox.workdir.unmask"},
 		{"unmask by user over a pack without unmask", func(o *config.SandboxConfig) {
 			o.Pack, o.PackDir = "team", teamPackDir(t)
 			o.Workdir.Unmask = []string{"certs/dev.pem"}
-		}, Flags{}, "workdir.unmask", "certs/dev.pem", SourceUser, "openshell.workdir.unmask"},
+		}, Flags{}, "workdir.unmask", "certs/dev.pem", SourceUser, "sandbox.workdir.unmask"},
 		{"unmask merge flag", func(o *config.SandboxConfig) { o.Workdir.Unmask = []string{".env.example"} }, Flags{Unmask: []string{"certs/dev.pem", ".env.example"}}, "workdir.unmask", ".env.example, .env.sample, .env.template, .env.dist, certs/dev.pem", SourceFlag, "--unmask"},
 		{"upload cap by user", func(o *config.SandboxConfig) { o.Workdir.MaxUploadMB = 50 }, Flags{}, "workdir.max_upload_mb", "50", SourceUser, ""},
 		{"git depth by user", func(o *config.SandboxConfig) { o.Workdir.GitDepth = 20 }, Flags{}, "workdir.git_depth", "20", SourceUser, ""},
 		{"on exit by user", func(o *config.SandboxConfig) { o.Workdir.OnExit = "keep" }, Flags{}, "workdir.on_exit", "keep", SourceUser, ""},
-		{"feed off", func(o *config.SandboxConfig) { o.Egress.Feed = "none" }, Flags{}, "egress.feeds", "(none)", SourceUser, "openshell.egress.feed"},
-		{"feed builtin", func(o *config.SandboxConfig) { o.Egress.Feed = "builtin" }, Flags{}, "egress.feeds", "builtin", SourceUser, "openshell.egress.feed"},
-		{"block merges", func(o *config.SandboxConfig) { o.Egress.Block = []string{"Paste.Example."} }, Flags{}, "egress.block", "paste.example", SourceUser, "pack open + openshell.egress.block"},
+		{"feed off", func(o *config.SandboxConfig) { o.Egress.Feed = "none" }, Flags{}, "egress.feeds", "(none)", SourceUser, "sandbox.egress.feed"},
+		{"feed builtin", func(o *config.SandboxConfig) { o.Egress.Feed = "builtin" }, Flags{}, "egress.feeds", "builtin", SourceUser, "sandbox.egress.feed"},
+		{"block merges", func(o *config.SandboxConfig) { o.Egress.Block = []string{"Paste.Example."} }, Flags{}, "egress.block", "paste.example", SourceUser, "pack open + sandbox.egress.block"},
 		{"allow merges", func(o *config.SandboxConfig) { o.Egress.Allow = []string{"*.corp.example"} }, Flags{}, "egress.allow", "*.corp.example", SourceUser, ""},
-		{"ports replace", func(o *config.SandboxConfig) { o.Egress.Ports = []int{443, 8443, 443} }, Flags{}, "egress.ports", "443, 8443", SourceUser, "openshell.egress.ports"},
+		{"ports replace", func(o *config.SandboxConfig) { o.Egress.Ports = []int{443, 8443, 443} }, Flags{}, "egress.ports", "443, 8443", SourceUser, "sandbox.egress.ports"},
 		{"large upload by user", func(o *config.SandboxConfig) { o.Egress.LargeUploadMB = 5 }, Flags{}, "egress.large_upload_mb", "5", SourceUser, ""},
-		{"mcp import by user", func(o *config.SandboxConfig) { o.MCP.Import = boolPtr(false) }, Flags{}, "mcp.import", "false", SourceUser, "openshell.mcp.import"},
+		{"mcp import by user", func(o *config.SandboxConfig) { o.MCP.Import = boolPtr(false) }, Flags{}, "mcp.import", "false", SourceUser, "sandbox.mcp.import"},
 		{"no-mcp flag", func(o *config.SandboxConfig) { o.MCP.Import = boolPtr(true) }, Flags{NoMCP: true}, "mcp.import", "false", SourceFlag, "--no-mcp"},
 		{"host ports by user", func(o *config.SandboxConfig) { o.MCP.HostPorts = []int{5432} }, Flags{}, "mcp.host_ports", "5432", SourceUser, ""},
 		{"host ports by flag", func(o *config.SandboxConfig) { o.MCP.HostPorts = []int{5432} }, Flags{HostPorts: []int{6379, 5432}}, "mcp.host_ports", "5432, 6379", SourceFlag, "--host-port"},
-		{"cpu by user", func(o *config.SandboxConfig) { o.Resources.CPU = "2" }, Flags{}, "resources.cpu", "2", SourceUser, "openshell.resources.cpu"},
+		{"cpu by user", func(o *config.SandboxConfig) { o.Resources.CPU = "2" }, Flags{}, "resources.cpu", "2", SourceUser, "sandbox.resources.cpu"},
 		{"cpu by flag", func(o *config.SandboxConfig) { o.Resources.CPU = "2" }, Flags{CPU: "500m"}, "resources.cpu", "500m", SourceFlag, "--cpu"},
 		{"memory by flag", nil, Flags{Memory: "4Gi"}, "resources.memory", "4Gi", SourceFlag, "--memory"},
 		{"harness", nil, Flags{Harness: "claude-code"}, "harness", "claudecode", SourceFlag, ""},
@@ -201,7 +201,7 @@ func TestResolveLayering(t *testing.T) {
 }
 
 // The large-upload block is off unless the pack, the user's
-// openshell.egress.block_large_uploads or the administrator turns it on.
+// sandbox.egress.block_large_uploads or the administrator turns it on.
 // The user's key cannot turn a pack's block off, and under the
 // administrator's block the report it acts on stays on: a pack that turns it
 // off gets the default threshold, and the user who picked that pack is told.
@@ -228,7 +228,7 @@ func TestResolveLargeUploadBlock(t *testing.T) {
 	}{
 		{"default", nil, false, SourcePack, "pack open", 25, nil},
 		{"user", func(o *config.SandboxConfig) { o.Egress.BlockLargeUploads = true }, true, SourceUser,
-			"openshell.egress.block_large_uploads", 25, nil},
+			"sandbox.egress.block_large_uploads", 25, nil},
 		{"pack", func(o *config.SandboxConfig) { o.Pack = "blocking" }, true, SourcePack, "pack blocking", 5, nil},
 		{"user over a blocking pack", func(o *config.SandboxConfig) {
 			o.Pack, o.Egress.BlockLargeUploads = "blocking", true
@@ -246,7 +246,7 @@ func TestResolveLargeUploadBlock(t *testing.T) {
 		// is off, and whoever asked for it is told.
 		{"user over a pack without the report", func(o *config.SandboxConfig) {
 			o.Pack, o.Egress.BlockLargeUploads = "silent", true
-		}, false, SourceUser, "openshell.egress.block_large_uploads", 0, &Violation{
+		}, false, SourceUser, "sandbox.egress.block_large_uploads", 0, &Violation{
 			Key: "egress.block_large_uploads", Source: SourceUser, Attempted: "true", Enforced: "false",
 			Constraint: "egress.large_upload_mb", Detail: "above 0",
 		}},
@@ -726,7 +726,7 @@ func TestResolveLockedFlagsAcceptTightening(t *testing.T) {
 		{"stricter --profile", Flags{Profile: "strict"}, "profile=strict"},
 		{"same --profile", Flags{Profile: "open"}, "profile=open"},
 		{"stricter built-in --pack", Flags{Pack: "balanced"}, "pack=balanced"},
-		// openshell.yolo still applies over the chosen pack.
+		// sandbox.yolo still applies over the chosen pack.
 		{"strictest built-in --pack", Flags{Pack: "strict"}, "pack=strict profile=strict yolo=true mode=copy"},
 		{"same --pack", Flags{Pack: "open"}, "pack=open"},
 		{"--pack and --profile", Flags{Pack: "strict", Profile: "balanced"}, "pack=strict profile=balanced"},
@@ -1151,7 +1151,7 @@ func TestResolveAllowList(t *testing.T) {
 		{"custom allowlist pack keeps its own list", func(o *config.SandboxConfig) { o.Pack, o.PackDir = "team", root }, Flags{},
 			[]string{"git.corp.example"}, []string{"pypi.org"}, false, "", "pack team"},
 		{"user entries merge", func(o *config.SandboxConfig) { o.Egress.Allow = []string{"API.Example.com"} }, Flags{Profile: "balanced"},
-			[]string{"api.example.com"}, nil, true, "", "pack open + the curated allowlist of pack balanced + openshell.egress.allow"},
+			[]string{"api.example.com"}, nil, true, "", "pack open + the curated allowlist of pack balanced + sandbox.egress.allow"},
 		{"broad user entries are ignored", func(o *config.SandboxConfig) { o.Egress.Allow = []string{"*", "*.com", "api.example.com"} }, Flags{},
 			[]string{"api.example.com"}, []string{"*", "*.com"}, false, "defenseclaw", ""},
 		{"unblock off drops a chosen custom pack's entries", func(o *config.SandboxConfig) {
@@ -1246,12 +1246,12 @@ func TestResolveErrors(t *testing.T) {
 		{"unmask flag escapes the project", testConfig(nil), Flags{Unmask: []string{".env", "../../secrets/app.key"}}, `--unmask: "../../secrets/app.key"`},
 		{"absolute unmask flag", testConfig(nil), Flags{Unmask: []string{"/srv/app/.env"}}, "--unmask"},
 		{"home unmask flag", testConfig(nil), Flags{Unmask: []string{"~/notes.txt"}}, "--unmask"},
-		{"absolute user mask", testConfig(func(o *config.SandboxConfig) { o.Workdir.Masks = []string{"/srv/app/.env"} }), Flags{}, "openshell.workdir.masks[0]"},
-		{"escaping user unmask", testConfig(func(o *config.SandboxConfig) { o.Workdir.Unmask = []string{"a/../../b"} }), Flags{}, "openshell.workdir.unmask[0]"},
+		{"absolute user mask", testConfig(func(o *config.SandboxConfig) { o.Workdir.Masks = []string{"/srv/app/.env"} }), Flags{}, "sandbox.workdir.masks[0]"},
+		{"escaping user unmask", testConfig(func(o *config.SandboxConfig) { o.Workdir.Unmask = []string{"a/../../b"} }), Flags{}, "sandbox.workdir.unmask[0]"},
 		{"cpu flag", testConfig(nil), Flags{CPU: "lots"}, "--cpu"},
-		{"memory config", testConfig(func(o *config.SandboxConfig) { o.Resources.Memory = "4GB" }), Flags{}, "openshell.resources.memory"},
+		{"memory config", testConfig(func(o *config.SandboxConfig) { o.Resources.Memory = "4GB" }), Flags{}, "sandbox.resources.memory"},
 		{"missing pack flag", testConfig(nil), Flags{Pack: "nope"}, "--pack"},
-		{"broken user pack", testConfig(func(o *config.SandboxConfig) { o.Pack, o.PackDir = "broken", root }), Flags{}, "openshell.pack"},
+		{"broken user pack", testConfig(func(o *config.SandboxConfig) { o.Pack, o.PackDir = "broken", root }), Flags{}, "sandbox.pack"},
 		{"bad admin ceiling", testConfig(func(o *config.SandboxConfig) { o.Admin.MaxResources.CPU = "x" }), Flags{}, "max_resources"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1372,7 +1372,7 @@ func TestAdminStatusFor(t *testing.T) {
 		t.Fatalf("nil = %+v", got)
 	}
 	cfg := testConfig(nil)
-	if got := AdminStatusFor(cfg); got.Configured || got.Authority != AuthorityAdvisory || got.Detail != "no openshell.admin constraints" {
+	if got := AdminStatusFor(cfg); got.Configured || got.Authority != AuthorityAdvisory || got.Detail != "no sandbox.admin constraints" {
 		t.Fatalf("unconfigured = %+v", got)
 	}
 	cfg.Sandbox.Admin.MinProfile = "balanced"

@@ -42,7 +42,7 @@ import (
 )
 
 // The per-user tarball install is the managed-enterprise "setup" install
-// mode (enterprise.openshell.install: setup). The user's sandbox daemon, a
+// mode (enterprise.sandbox.openshell.install: setup). The user's sandbox daemon, a
 // process of that user, installs NVIDIA's release tarballs into the user's
 // own ~/.local at first use: the CLI and the gateway in ~/.local/bin and the
 // MicroVM driver in ~/.local/libexec/openshell. It needs no administrator
@@ -477,7 +477,7 @@ func (t *TarballInstaller) networkError(rawURL string, err error) error {
 			host = u.Hostname()
 		}
 		return fmt.Errorf("%w (%s) to install OpenShell %s: %v; check the network and the proxy your administrator set in enterprise.network, "+
-			"or ask your administrator to install OpenShell (enterprise.openshell.install: prerequisite)",
+			"or ask your administrator to install OpenShell (enterprise.sandbox.openshell.install: prerequisite)",
 			ErrTarballOffline, host, t.Version, err)
 	}
 	return fmt.Errorf("openshell: download %s: %w", rawURL, err)

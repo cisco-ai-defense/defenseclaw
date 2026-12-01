@@ -66,7 +66,7 @@ func harnessList() string {
 	return strings.Join(parts, ", ")
 }
 
-// LLM credential selections for --llm and openshell.llm.
+// LLM credential selections for --llm and sandbox.llm.
 const (
 	LLMAuto        = config.OpenShellLLMAuto
 	LLMNone        = config.OpenShellLLMNone
@@ -80,12 +80,12 @@ const (
 // Where a run's model credential choice comes from, for its messages.
 const (
 	llmFromFlag   = "--llm"
-	llmFromConfig = "openshell.llm"
+	llmFromConfig = config.SandboxKey + ".llm"
 )
 
 // runLLM is the model credential choice of a run: --llm, else
-// openshell.llm, else auto; where it came from; and, when a configured
-// provider is one the harness has no credential for (openshell.llm is one
+// sandbox.llm, else auto; where it came from; and, when a configured
+// provider is one the harness has no credential for (sandbox.llm is one
 // key for every harness), the note that the run takes auto instead. A
 // harness that shares no model credential at all (it logs in inside) takes
 // auto without the note, which every one of its runs would repeat. The flag
@@ -125,7 +125,7 @@ type llmChoice struct {
 	Hosts []string
 	// Note explains a run without a credential.
 	Note string
-	// Configured is the openshell.llm choice the run took, when it came
+	// Configured is the sandbox.llm choice the run took, when it came
 	// from there rather than --llm (the run's record keeps it, so a resume
 	// with the same --llm is not told it is ignored).
 	Configured string
@@ -208,7 +208,7 @@ var modelKeyVariables = map[string][]string{
 // environment (and, for Codex, ~/.codex/auth.json): auto takes the first of
 // llmCandidates that is set, an Amazon Bedrock key last. reserved are
 // variable names --credential already binds; they win. from names where the
-// choice came from (--llm or openshell.llm), for the messages.
+// choice came from (--llm or sandbox.llm), for the messages.
 func (a *App) detectLLM(spec *harness.Spec, choice, from, region string, reserved map[string]bool) (llmChoice, error) {
 	choice = strings.ToLower(strings.TrimSpace(choice))
 	if choice == "" {
@@ -275,7 +275,7 @@ func (a *App) detectLLM(spec *harness.Spec, choice, from, region string, reserve
 	if choice != LLMAuto {
 		hint := a.llmHint(spec, choice)
 		if from == llmFromConfig {
-			hint += "; `--llm auto` overrides openshell.llm for one run"
+			hint += "; `--llm auto` overrides sandbox.llm for one run"
 		}
 		return llmChoice{}, fmt.Errorf("%s %s: no credential found (%s)", from, choice, hint)
 	}

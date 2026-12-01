@@ -37,7 +37,7 @@ const BaseAliasRepository = "defenseclaw/sandbox-base"
 // so the build runs on exactly that image without a registry. BuildKit
 // resolves FROM name@sha256:... in the registry even with --pull=false, so
 // a base an administrator built in the person's Docker engine
-// (openshell.image.base set to name@sha256:<image ID>) failed with "pull
+// (sandbox.openshell.image.base set to name@sha256:<image ID>) failed with "pull
 // access denied" and no sandbox started (GAP-0230). A base Docker does not
 // hold is built as before and pulled by its digest. The content hash, and
 // so the tag and the record, stay those of the base reference: only the

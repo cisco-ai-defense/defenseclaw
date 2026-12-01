@@ -40,7 +40,7 @@ import (
 //	ports       Ports
 //	AdminBlock  refused; never unblockable (the organization's policy)
 //	AllowOnly   when set, everything outside it refused; never unblockable
-//	Block       the pack's and openshell.egress.block: refused, not
+//	Block       the pack's and sandbox.egress.block: refused, not
 //	            unblockable; reaching the host takes removing the entry
 //	unblocks    per-sandbox and "always" unblocks allow (none when
 //	            openshell.admin.allow_unblock is false)
@@ -258,7 +258,7 @@ func (e *Effective) DecideEgress(host string, port int) EgressDecision {
 type EgressCheck struct {
 	EgressDecision
 	// Source names where the deciding rule comes from: the list holding
-	// the pattern that matched ("pack balanced", "openshell.egress.block",
+	// the pattern that matched ("pack balanced", "sandbox.egress.block",
 	// "openshell.admin.egress_block", the repository policy), the feed, or
 	// the setting whose default decided ("network.mode allowlist (profile
 	// balanced from pack balanced)").

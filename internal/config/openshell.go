@@ -58,7 +58,7 @@ const (
 	OpenShellOnExitUndo = "undo"
 )
 
-// Egress blocklist feed selectors for openshell.egress.feed.
+// Egress blocklist feed selectors for sandbox.egress.feed.
 const (
 	OpenShellFeedBuiltin = "builtin"
 	OpenShellFeedNone    = "none"
@@ -71,7 +71,7 @@ const (
 	OpenShellTokenDeliveryEnv      = "env"
 )
 
-// The model credential a sandbox run shares (openshell.llm, and `sandbox run
+// The model credential a sandbox run shares (sandbox.llm, and `sandbox run
 // --llm`, which overrides it for one run): auto takes the first one found for
 // the harness, none shares none, and a provider shares that one only.
 const (
@@ -84,7 +84,7 @@ const (
 	OpenShellLLMGemini      = "gemini"
 )
 
-// OpenShellLLMChoices are the values openshell.llm and `sandbox run --llm`
+// OpenShellLLMChoices are the values sandbox.llm and `sandbox run --llm`
 // take.
 var OpenShellLLMChoices = []string{
 	OpenShellLLMAuto, OpenShellLLMNone, OpenShellLLMAnthropic, OpenShellLLMClaudeOAuth,
@@ -102,7 +102,7 @@ const (
 	DefaultOpenShellTokenDelivery      = OpenShellTokenDeliveryProvider
 	DefaultOpenShellLLM                = OpenShellLLMAuto
 	// DefaultOpenShellUndoIgnoredMaxMB caps the copies of
-	// openshell.workdir.undo_ignored, in MiB.
+	// sandbox.workdir.undo_ignored, in MiB.
 	DefaultOpenShellUndoIgnoredMaxMB = 500
 	// DefaultOpenShellPackDirName is the directory under <policy_dir> that
 	// holds custom sandbox policy packs (<name>/pack.yaml), mirroring the
@@ -111,7 +111,7 @@ const (
 )
 
 // DefaultOpenShellUndoIgnoredDirs are the directories
-// openshell.workdir.undo_ignored keeps a copy of when it names none: the
+// sandbox.workdir.undo_ignored keeps a copy of when it names none: the
 // installed-package directories whose files run on this machine.
 var DefaultOpenShellUndoIgnoredDirs = []string{"node_modules", ".venv", "venv"}
 
@@ -253,7 +253,7 @@ type SandboxWorkdirConfig struct {
 	UndoIgnored SandboxUndoIgnoredConfig `mapstructure:"undo_ignored" yaml:"undo_ignored,omitempty"`
 }
 
-// OpenShellUndoIgnoredConfig is openshell.workdir.undo_ignored. The undo
+// OpenShellUndoIgnoredConfig is sandbox.workdir.undo_ignored. The undo
 // point of a mounted project (Linux mount mode) holds no copy of what git
 // ignores, so undo only reports what a session changed in node_modules or
 // .venv; with Enabled, each undo point keeps a copy of the directories named
@@ -394,7 +394,7 @@ type SandboxMCPConfig struct {
 // optional; an unset field imposes no constraint. The Allow* switches are
 // tri-state so an absent key never reads as "false".
 //
-// It is runtime-neutral: OpenShell sandboxes read it from openshell.admin
+// It is runtime-neutral: OpenShell sandboxes read it from sandbox.admin
 // and guardrail.profiles.<p>.sandbox, and Agent Substrate actors take the
 // same floor. The YAML keys and the Python mirror's field names are
 // unchanged.
@@ -431,7 +431,7 @@ type SandboxAdminConfig struct {
 	EgressAllowOnly []string `mapstructure:"egress_allow_only" yaml:"egress_allow_only,omitempty"`
 	// BlockLargeUploads turns the large-upload block on for every sandbox
 	// whatever its pack and the user's keys say
-	// (openshell.egress.block_large_uploads), and keeps the report it acts
+	// (sandbox.egress.block_large_uploads), and keeps the report it acts
 	// on from being turned off: a pack's large_upload_mb of 0 takes the
 	// default threshold. False imposes nothing.
 	BlockLargeUploads bool `mapstructure:"block_large_uploads" yaml:"block_large_uploads,omitempty"`
@@ -445,7 +445,7 @@ type SandboxAdminConfig struct {
 	Locked []string `mapstructure:"locked" yaml:"locked,omitempty"`
 
 	// The keys below serve managed identity-based sandboxes. The same type
-	// is openshell.admin (the organization floor: the loosest anyone gets)
+	// is sandbox.admin (the organization floor: the loosest anyone gets)
 	// and guardrail.profiles.<p>.sandbox (a tighten-only overlay, combined
 	// by TightenSandboxAdmin). Intersect lists (AllowedHarnesses,
 	// AllowedCredentials, EgressAllowOnly, RequiredFor) are unset = no
@@ -486,13 +486,13 @@ type SandboxAdminConfig struct {
 	RequestAccess string `mapstructure:"request_access" yaml:"request_access,omitempty"`
 	// DriverFallback is none or docker ("" = unset): none refuses a Linux
 	// sandbox that wants the MicroVM driver where KVM is not available for
-	// the user, instead of the host's enterprise.openshell.driver_fallback
+	// the user, instead of the host's enterprise.sandbox.openshell.driver_fallback
 	// (docker by default). none wins; docker never loosens a none.
 	DriverFallback string `mapstructure:"driver_fallback" yaml:"driver_fallback,omitempty"`
 
 	// The runtime keys (PLAN §7.3, sandbox_runtime_keys.go). Runtimes
 	// applies on computers and in clusters; the others are Agent Substrate
-	// keys that openshell.admin refuses. Their JSON names are omitted when
+	// keys that sandbox.admin refuses. Their JSON names are omitted when
 	// unset, so the floor digest of a floor without them is unchanged.
 
 	// Runtimes lists the sandbox runtimes the subject's agents may use:
@@ -633,7 +633,7 @@ func effectiveAPIPort(apiPort int) int {
 
 // PolicyConnectors returns the connectors whose rule packs and hook
 // configuration DefenseClaw serves: the active host connectors plus every
-// harness enabled for OpenShell sandboxes (openshell.harnesses), which can run
+// harness enabled for OpenShell sandboxes (sandbox.harnesses), which can run
 // in a sandbox without being installed on the host. The result is normalized,
 // deduplicated and sorted. Use it for rule packs and hook config only; roster,
 // status and inventory surfaces keep using ActiveConnectors.
@@ -906,7 +906,7 @@ func NormalizeOpenShellEgressPattern(pattern string) string {
 // prefixes stay as they are, and an entry that does not parse is kept
 // lowercased and trimmed (validation refuses it).
 //
-// Only the administrator's block list widens so: openshell.egress.block and
+// Only the administrator's block list widens so: sandbox.egress.block and
 // the packs' block lists, and openshell.admin.egress_allow_only, match
 // exactly (widening an allow-only list would open more than it names).
 func OpenShellAdminBlockPatterns(entries []string) []string {
@@ -1093,7 +1093,7 @@ func (c *Config) validateOpenShellListeners() error {
 }
 
 // validateOpenShellTrustedCABundle checks the shape of
-// openshell.trusted_ca_bundle; the file itself is read when an image is
+// sandbox.openshell.trusted_ca_bundle; the file itself is read when an image is
 // built and by `sandbox doctor`.
 func validateOpenShellTrustedCABundle(p string) error {
 	switch {
@@ -1110,7 +1110,7 @@ func validateOpenShellTrustedCABundle(p string) error {
 }
 
 // validateManagedTrustedCABundle: an administrator's
-// openshell.trusted_ca_bundle names a file by absolute path (the gateway's
+// sandbox.openshell.trusted_ca_bundle names a file by absolute path (the gateway's
 // service account has no home of the user's).
 func (c *Config) validateManagedTrustedCABundle() error {
 	if p := c.Sandbox.OpenShell.TrustedCABundle; p != "" && managed.IsManagedEnterprise(c.DeploymentMode) && !strings.HasPrefix(p, "/") {
@@ -1180,7 +1180,7 @@ func (o *SandboxConfig) Validate() error {
 	return errors.Join(errs...)
 }
 
-// validateAs checks one floor section: openshell.admin (prefix "admin") or a
+// validateAs checks one floor section: sandbox.admin (prefix "admin") or a
 // profile's sandbox section (prefix "sandbox", the same type).
 func (a *SandboxAdminConfig) validateAs(prefix string) error {
 	a.foldEnumCase()
@@ -1260,14 +1260,14 @@ func validateOpenShellNonNegative(field string, value int) error {
 	return nil
 }
 
-// openShellAdminEnumKeys are the floor settings (openshell.admin and a
+// openShellAdminEnumKeys are the floor settings (sandbox.admin and a
 // guardrail profile's sandbox section) whose values are lowercase words.
 var openShellAdminEnumKeys = []string{"when_unavailable", "user_approvals", "on_silence", "foreign_sandboxes", "driver_fallback", "min_profile",
 	"sandbox_class", "unattended_asks", "git_push"}
 
 // foldOpenShellEnumCase lowercases, in a parsed config document, the string
 // values of the administrator's OpenShell settings whose values are
-// lowercase words (enterprise.openshell and the sandbox floors): a value in
+// lowercase words (enterprise.sandbox.openshell and the sandbox floors): a value in
 // any letter case means the same (#1226). The schema lists only the
 // lowercase words, so `install: Prerequisite`, `driver: VM` or
 // `foreign_sandboxes: Alert` were refused by config validate and ensure

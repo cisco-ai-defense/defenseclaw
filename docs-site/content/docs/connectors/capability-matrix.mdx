@@ -83,7 +83,7 @@ Claude Code (`PreToolUse`, in Manual mode only; other permission modes block), A
 | Not available yet | The harness needs a vendor account before its first turn, so the hook check cannot run. `sandbox run` builds the image, then refuses it. |
 | Preview | A sign-in path that is available but may change. The connector's page says which sign-ins `sandbox run` shares. |
 
-`openshell.harnesses` (Claude Code and Codex when empty) decides which images `defenseclaw sandbox setup` and a bare `defenseclaw sandbox image build` build, and which `defenseclaw sandbox doctor` checks. `sandbox setup --harness` (repeatable) replaces that list, so name every harness you want. `sandbox image build <harness>` builds what you name without changing the list, and `sandbox run` builds a missing image on first use. Every sandbox hook fails closed.
+`sandbox.harnesses` (Claude Code and Codex when empty) decides which images `defenseclaw sandbox setup` and a bare `defenseclaw sandbox image build` build, and which `defenseclaw sandbox doctor` checks. `sandbox setup --harness` (repeatable) replaces that list, so name every harness you want. `sandbox image build <harness>` builds what you name without changing the list, and `sandbox run` builds a missing image on first use. Every sandbox hook fails closed.
 
 ### "I want fail-closed on transport failures"
 

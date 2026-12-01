@@ -125,7 +125,7 @@ type Decision struct {
 	NoUnblock bool
 }
 
-// AdminRule is the openshell.admin key whose list refuses with category c
+// AdminRule is the sandbox.admin key whose list refuses with category c
 // (egress_block, egress_allow_only), "" for any other category: the
 // organization's lists, which the person can't approve or unblock, and
 // whose refusal names the rule (sandboxapi.AccessRefused).
@@ -190,7 +190,7 @@ type DeciderOptions struct {
 	AdminBlock []string
 	AllowOnly  []string
 	// Block and Allow are operator patterns (the sandbox pack's and the
-	// user's openshell.egress.block/allow, firewall deny rules): exact hosts,
+	// user's sandbox.egress.block/allow, firewall deny rules): exact hosts,
 	// "*." wildcards, IP literals or CIDRs. Block wins over everything
 	// except the guard and the administrator's lists; Allow overrides the
 	// blocklist feed and the mode defaults (allowlist mode, open-mode IP
@@ -211,7 +211,7 @@ type DeciderOptions struct {
 	// itself, loopback, link-local or metadata addresses
 	// (CategoryHostInternal).
 	//
-	// openshell.egress.allow and sandbox packs accept names, "*." wildcards
+	// sandbox.egress.allow and sandbox packs accept names, "*." wildcards
 	// and single IP addresses, not CIDRs, so DefaultUnblockHint points
 	// operators at names and IP addresses only (and, with NoUnblock, which
 	// drops the user's own entries, at the administrator).

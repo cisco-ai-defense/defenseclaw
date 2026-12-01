@@ -132,7 +132,7 @@ func TestResolveSubjectReadsOnlyTheAdministratorsPacks(t *testing.T) {
 	}
 	// The administrator's own references load here.
 	if eff, _ := mustResolve(t, cfg, Flags{Subject: carol, Pack: "corp"}); eff.Pack.Name != "corp" {
-		t.Fatalf("openshell.pack: %s", eff.Pack.Name)
+		t.Fatalf("sandbox.pack: %s", eff.Pack.Name)
 	}
 	eff, violations := mustResolve(t, cfg, Flags{Subject: carol, Floor: &required, Pack: "strictcorp"})
 	wantViolations(t, violations)
@@ -203,7 +203,7 @@ func TestResolveFloorAndBytesNeedASubject(t *testing.T) {
 }
 
 // A --pack that openshell.admin.locked drops takes its bytes with it: the
-// run falls back to the administrator's file for openshell.pack, never to
+// run falls back to the administrator's file for sandbox.pack, never to
 // bytes that claim its reference (GAP-0073).
 func TestResolveLockedPackIgnoresBytesForTheConfiguredPack(t *testing.T) {
 	root := t.TempDir()
@@ -329,7 +329,7 @@ func TestResolveUserPack(t *testing.T) {
 	wantViolations(t, violations, Violation{Key: "pack", Constraint: requiredPackConstraint})
 }
 
-// Flags.Floor replaces openshell.admin in every clamp, and the floor keys
+// Flags.Floor replaces sandbox.admin in every clamp, and the floor keys
 // that shape the posture itself apply.
 func TestResolveFloor(t *testing.T) {
 	cfg := testConfig(nil)
@@ -355,7 +355,7 @@ func TestResolveFloor(t *testing.T) {
 	wantClamped(t, eff, "observe.process_tree", "true", "false", "openshell.admin.process_tree")
 	wantClamped(t, eff, "hooks.on_silence", OnSilenceStop, OnSilenceAlert, "openshell.admin.on_silence")
 	wantClamped(t, eff, "hooks.silence_after", "1m", "10m", "openshell.admin.max_silence_after")
-	// The configuration's own openshell.admin is not the floor any more.
+	// The configuration's own sandbox.admin is not the floor any more.
 	if base, _ := mustResolve(t, cfg, Flags{Yolo: true}); !base.Yolo || base.Admin.Configured {
 		t.Fatalf("base yolo %v admin %+v", base.Yolo, base.Admin)
 	}
@@ -510,7 +510,7 @@ func TestEffectiveDigest(t *testing.T) {
 
 // The wire form carries what the accessors answer from: a decoded policy
 // keeps its floor, its digest and its pack content, and the managed
-// daemon's reader of the "floor" member gets openshell.admin's keys
+// daemon's reader of the "floor" member gets sandbox.admin's keys
 // (GAP-0081).
 func TestEffectiveWireRoundTrip(t *testing.T) {
 	cfg := testConfig(nil)
@@ -638,8 +638,8 @@ func TestCloneFloorCopiesEveryReference(t *testing.T) {
 }
 
 // GAP-0675: a managed daemon has no config file, so the configured value
-// of a locked openshell.pack must reach it in the floor. Resolved by the
-// gateway and again by the daemon (no openshell.pack of its own, the
+// of a locked sandbox.pack must reach it in the floor. Resolved by the
+// gateway and again by the daemon (no sandbox.pack of its own, the
 // floor the gateway sent), a run that passes a looser --pack runs the
 // locked pack on both sides.
 func TestManagedFloorCarriesALockedPack(t *testing.T) {

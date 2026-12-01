@@ -49,6 +49,6 @@ func TestB2GitPushFloorAndOffSwitch(t *testing.T) {
 		t.Fatal("push_branch default is not ask")
 	}
 	if !strings.Contains(strings.Join(SandboxSubstrateOnlyKeys, ","), "git_push") {
-		t.Fatal("git_push is not a Substrate-only floor key (openshell.admin would take it)")
+		t.Fatal("git_push is not a Substrate-only floor key (sandbox.admin would take it)")
 	}
 }

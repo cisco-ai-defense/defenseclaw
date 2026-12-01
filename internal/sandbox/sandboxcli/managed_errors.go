@@ -32,7 +32,7 @@ import (
 
 // Refusals on a managed computer (plan §7.1). The daemon passes the managed
 // gateway's refusal on as its sentence and the bare reason code
-// (sandbox_not_allowed), and its own policy refusals with the openshell.admin
+// (sandbox_not_allowed), and its own policy refusals with the sandbox.admin
 // key that refused them; the per-user wording of those printed both, with
 // the next steps of an unmanaged install. ManagedError words them for the
 // user: the organization's sentence with the caller's own profile and the
@@ -331,7 +331,7 @@ func (a *App) managedOffError(ctx context.Context, api API, before bool) error {
 	return &DisabledError{Message: st.OffMessage(), Enabled: st.Enabled}
 }
 
-// managedAccessRules are the openshell.admin rules an egress refusal names
+// managedAccessRules are the sandbox.admin rules an egress refusal names
 // in the access-refused form (sandboxapi.AccessRefused).
 var managedAccessRules = map[string]bool{
 	"egress_allow_only": true, "egress_block": true, "allow_unblock": true, "user_approvals": true,
@@ -356,7 +356,7 @@ var managedReasonTexts = map[string]string{
 	sandboxrelay.ReasonUnavailable:         "sandboxes aren't available for your account on this computer",
 }
 
-// adminKeyNote is an openshell.admin key a policy text names in
+// adminKeyNote is a sandbox.admin key a policy text names in
 // parentheses: the managed user has no such file.
 var adminKeyNote = lazyregexp.New(`\s*\(openshell\.admin\.[a-z_]+\)`)
 

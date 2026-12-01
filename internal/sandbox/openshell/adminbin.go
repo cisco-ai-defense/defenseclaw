@@ -25,7 +25,7 @@ import (
 	"strings"
 )
 
-// The administrator's OpenShell on a managed host (enterprise.openshell.install:
+// The administrator's OpenShell on a managed host (enterprise.sandbox.openshell.install:
 // prerequisite). The administrator installs NVIDIA's packages machine-wide
 // (the rpm or deb on Linux; on macOS the binaries copied to /usr/local/bin,
 // since a Homebrew prefix belongs to the person who ran brew), and an

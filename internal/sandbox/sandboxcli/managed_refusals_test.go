@@ -60,7 +60,7 @@ func TestBannerUnderApprovalsNone(t *testing.T) {
 }
 
 // GAP-0508: a managed refusal is printed as the daemon built it, without
-// the openshell.admin key a framing added.
+// the sandbox.admin key a framing added.
 func TestAPIErrorPrintsManagedRefusalVerbatim(t *testing.T) {
 	msg := sandboxapi.AccessRefused("allow_unblock", "example.org", "tt-2", "pm28a", "it-security@example.com")
 	err := apiError(&sandboxapi.Error{Code: sandboxapi.CodeAdminViolation, Message: msg,

@@ -1240,7 +1240,7 @@ func (e *harnessEnv) addNetworkRule(sandbox, rule, host string, port uint32) {
 // with no floor there, a profile floor that allows only Bedrock refuses an
 // --llm anthropic create, and its user_approvals none removes a rule the
 // person approved. A managed sandbox whose policy carries no floor gets
-// none of it (closedFloor); outside managed mode openshell.admin bounds it.
+// none of it (closedFloor); outside managed mode sandbox.admin bounds it.
 func TestManagedFloorIsTheSandboxs(t *testing.T) {
 	e, auth := managedEnv(t, func(c *config.Config) { c.Sandbox.Profile = config.OpenShellProfileBalanced })
 	e.live(sandboxapi.CreateRequest{Name: "floorbox"})
@@ -1283,7 +1283,7 @@ func TestManagedFloorIsTheSandboxs(t *testing.T) {
 	}
 	oss := newEnv(t, func(c *config.Config) { c.Sandbox.Admin.RequestAccess = "desk@example.com" })
 	if got := oss.m.floor(nil); got.RequestAccess != "desk@example.com" {
-		t.Fatalf("the floor outside managed mode = %+v, want openshell.admin", got)
+		t.Fatalf("the floor outside managed mode = %+v, want sandbox.admin", got)
 	}
 }
 

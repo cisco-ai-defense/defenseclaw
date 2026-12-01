@@ -63,7 +63,7 @@ SANDBOX_ONLY_CONTRACT_CONNECTORS = frozenset({"kiro"})
 SANDBOX_FAIL_MODE = "closed"
 
 # Mirrors openshell.DefaultBaseImage (internal/sandbox/openshell/version.go): the base
-# image.NewContext builds on when openshell.image.base is empty (GAP-0450).
+# image.NewContext builds on when sandbox.openshell.image.base is empty (GAP-0450).
 # cli/tests/test_sandbox_images.py ties the two together.
 DEFAULT_BASE_IMAGE = (
     "ghcr.io/nvidia/openshell-community/sandboxes/base"

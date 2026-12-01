@@ -55,7 +55,7 @@ var sandboxRegistrationStore = func(dataDir string) (sandboxreg.Store, error) {
 }
 
 // sandboxFloorFor is Config.SandboxFloor: the sandbox floor F of a profile
-// ("" = openshell.admin alone) and its digest. Tests replace it; while it
+// ("" = sandbox.admin alone) and its digest. Tests replace it; while it
 // is nil the views list the organization's keys and the profile's keys
 // apart and leave the resolved floor out.
 var sandboxFloorFor = (*config.Config).SandboxFloor
@@ -126,7 +126,7 @@ func newEnterpriseSandboxPackDigestCommand(platform string) *cobra.Command {
 openshell.admin.required_pack_digest and a profile's sandbox.required_pack_digest
 pin. <pack> is a pack.yaml, a pack directory, a built-in pack (open, balanced,
 strict) or a pack name in the packs directory (--pack-dir, or the installed
-deployment's openshell.pack_dir when root can read its config).
+deployment's sandbox.pack_dir when root can read its config).
 
 It reads the file and the packs it extends, and nothing else. It also says
 whether a managed deployment's gateway would accept the file where it is: a
@@ -166,7 +166,7 @@ required pack must be an administrator-owned file other users cannot modify.`,
 	return cmd
 }
 
-// installedSandboxPackDir is the installed deployment's openshell.pack_dir,
+// installedSandboxPackDir is the installed deployment's sandbox.pack_dir,
 // or "" when its config does not load (none installed yet).
 func installedSandboxPackDir(cmd *cobra.Command) string {
 	runtimeCommand = cmd
@@ -400,7 +400,7 @@ type registrationExplain struct {
 }
 
 // sandboxPolicyView is the sandbox policy of a profile: the organization's
-// keys (openshell.admin, everyone's floor), the profile's overlay, the
+// keys (sandbox.admin, everyone's floor), the profile's overlay, the
 // resolved floor F and its digest when the config can resolve it, and the
 // source of each key.
 type sandboxPolicyView struct {
@@ -614,7 +614,7 @@ func printSandboxKeySources(w io.Writer, p sandboxPolicyView) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	fmt.Fprintln(w, "\nSources (organization = openshell.admin for everyone, profile = this profile's sandbox section):")
+	fmt.Fprintln(w, "\nSources (organization = sandbox.admin for everyone, profile = this profile's sandbox section):")
 	for _, k := range keys {
 		fmt.Fprintf(w, "  %-26s %s\n", k, p.Sources[k])
 	}

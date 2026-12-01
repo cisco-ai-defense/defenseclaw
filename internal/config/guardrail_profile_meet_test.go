@@ -70,7 +70,7 @@ func TestStoredLongMeetMembersBindTheFloorAfterRestart(t *testing.T) {
 	}
 }
 
-// The meet's sandbox floor tightens openshell.admin by every member: false
+// The meet's sandbox floor tightens sandbox.admin by every member: false
 // wins, blocks and requirements are unions, allows intersections. Where no
 // sandbox satisfies every member, no sandbox runs and an agent a member
 // requires in one does not run on the host either.

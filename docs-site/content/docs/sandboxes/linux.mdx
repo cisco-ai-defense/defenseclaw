@@ -40,7 +40,7 @@ Install and configure OpenShell sandboxes on Linux with `defenseclaw sandbox set
 | Kernel | Landlock ABI 3 or newer in `cat /sys/kernel/security/lsm`. |
 | Docker | Rootful Docker Engine 28 or newer with buildx, and your user in the `docker` group. Rootless Docker is not supported. |
 | Disk | 5 GiB free for Docker (10 GiB recommended). The first image build downloads about 3 GB. |
-| Git | Git 2.29 or newer (`sudo dnf install git` or `sudo apt-get install git`). A copy-mode run copies your project with it, and the pre-session snapshot of a git repository uses it. `defenseclaw sandbox doctor` checks it (**Host Git**): the row fails where every run works on a copy (a MicroVM, which mounts no host folders, a managed computer, or `openshell.workdir.mode copy`) and warns otherwise ([Managed command availability](/docs/enterprise/managed-commands)). |
+| Git | Git 2.29 or newer (`sudo dnf install git` or `sudo apt-get install git`). A copy-mode run copies your project with it, and the pre-session snapshot of a git repository uses it. `defenseclaw sandbox doctor` checks it (**Host Git**): the row fails where every run works on a copy (a MicroVM, which mounts no host folders, a managed computer, or `sandbox.workdir.mode copy`) and warns otherwise ([Managed command availability](/docs/enterprise/managed-commands)). |
 | OpenShell | 0.1.6 or newer. Setup installs it, or upgrades an older one, after asking. |
 
 Turn on linger so the gateway keeps running after you log out: `sudo loginctl enable-linger $USER`.
@@ -64,7 +64,7 @@ DefenseClaw sandbox setup
   Checking this machine…  ✓ linux/arm64  ✓ Landlock  ✓ Docker 29.4.0  ✗ OpenShell not installed
 Install OpenShell … with NVIDIA's installer? (sudo; sha256 verified) [y/N] y
   ✓ gateway configured and restarted
-  ✓ openshell.enabled is on in ~/.defenseclaw/config.yaml
+  ✓ sandbox.enabled is on in ~/.defenseclaw/config.yaml
   ✓ the daemon runs the sandbox subsystem (ingress 127.0.0.1:18971, egress proxy 127.0.0.1:18972)
 
   ✓ Done →  cd <project> && defenseclaw sandbox run claude
@@ -136,8 +136,8 @@ You can also run setup from the TUI (`defenseclaw tui`, `0`, **Sandboxes (OpenSh
     { type: "out", text: "    Claude Code (claude)  model credential AWS_BEARER_TOKEN_BEDROCK ✓" },
     { type: "out", text: "    Codex (codex)         model credential AWS_BEARER_TOKEN_BEDROCK ✓" },
     { type: "out", text: "  Other harnesses: amp (not verified yet), antigravity, copilot, cursor-agent (not verified yet), devin (not verified yet), hermes, kiro, opencode" },
-    { type: "ok", text: "  ✓ openshell.enabled is on in ~/.defenseclaw/config.yaml" },
-    { type: "out", text: "  openshell.binary is /bin/openshell: the daemon runs the OpenShell CLI from there, as that folder may not be on the PATH it started with" },
+    { type: "ok", text: "  ✓ sandbox.enabled is on in ~/.defenseclaw/config.yaml" },
+    { type: "out", text: "  sandbox.openshell.binary is /bin/openshell: the daemon runs the OpenShell CLI from there, as that folder may not be on the PATH it started with" },
     { type: "prompt", text: "Make `claude` and `codex` run sandboxed automatically? (shell wrapper; undo any time) [y/N] ", reply: "", pauseMs: 800 },
     { type: "prompt", text: "Build the Claude Code image now? (the first build downloads about 3 GB; otherwise the first `defenseclaw sandbox run claude` builds it) [Y/n] ", reply: "", pauseMs: 800 },
     { type: "out", text: "  Building the Claude Code image (the first build downloads about 3 GB)…" },
@@ -198,7 +198,7 @@ Continue with [run an agent](/docs/sandboxes/first-session).
 
 - **OpenShell 0.1.9**, installed with NVIDIA's installer pinned by SHA-256, using `sudo`. DefenseClaw runs sandboxes on 0.1.6 up to, not including, 0.2.0. An older 0.1 release only connects so that setup can upgrade it.
 - **The gateway** listens on `127.0.0.1:17670` with mutual TLS. Setup turns on project-folder mounts for the Docker driver in `~/.config/openshell/gateway.toml`, turns OpenShell's usage telemetry off in `gateway.env`, backs both files up and restarts the gateway once. The compute driver is `docker` unless you choose MicroVMs.
-- **DefenseClaw's config:** `openshell.enabled: true`, and `openshell.harnesses` lists the harnesses setup prepared (`--harness NAME` adds one; the default is Claude Code and Codex).
+- **DefenseClaw's config:** `sandbox.enabled: true`, and `sandbox.harnesses` lists the harnesses setup prepared (`--harness NAME` adds one; the default is Claude Code and Codex).
 - **Harness images**, built and checked that their hooks reach DefenseClaw. `defenseclaw sandbox image list` shows them.
 - **Shell wrappers** for `claude` and `codex`, if you said yes (`--no-wrappers` skips them).
 
@@ -208,7 +208,7 @@ Continue with [run an agent](/docs/sandboxes/first-session).
 
 On a host with KVM, the `vm` driver is intended to run each sandbox as a small virtual machine with its own kernel, including when the host kernel has no Landlock. Setup offers it when `/dev/kvm` exists and stops with the way on if something is missing: access to `/dev/kvm`, `e2fsprogs` 1.43 or newer, and the `openshell-driver-vm` download. Every MicroVM run works on a copy, so [`sandbox pull NAME --apply`](/docs/sandboxes/guide#pull-on-macos) brings the work into your project (`--branch` or `--patch-out FILE` saves it elsewhere).
 
-With OpenShell 0.1.6, MicroVM sandboxes on Linux with KVM do not start on either per-user or managed computers. OpenShell gives the sandbox account ownership of the guest root folder, so DefenseClaw cannot trust its `localhost` resolver and refuses and deletes the sandbox. Until a fixed OpenShell release is supported, use Docker. On a per-user computer, run `defenseclaw sandbox setup` and answer no to MicroVMs. On a managed computer, ask your administrator to set `enterprise.openshell.driver: docker` and run `ensure`; `driver_fallback: docker` does not cover this refusal. See [the sandbox guide](/docs/sandboxes/guide#microvm-create-is-refused-on-linux-with-kvm).
+With OpenShell 0.1.6, MicroVM sandboxes on Linux with KVM do not start on either per-user or managed computers. OpenShell gives the sandbox account ownership of the guest root folder, so DefenseClaw cannot trust its `localhost` resolver and refuses and deletes the sandbox. Until a fixed OpenShell release is supported, use Docker. On a per-user computer, run `defenseclaw sandbox setup` and answer no to MicroVMs. On a managed computer, ask your administrator to set `enterprise.sandbox.openshell.driver: docker` and run `ensure`; `driver_fallback: docker` does not cover this refusal. See [the sandbox guide](/docs/sandboxes/guide#microvm-create-is-refused-on-linux-with-kvm).
 
 ## One OpenShell gateway per machine
 

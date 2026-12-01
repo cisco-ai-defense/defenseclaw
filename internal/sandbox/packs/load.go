@@ -233,11 +233,11 @@ func packFilePath(ref, packDir, home string) (string, error) {
 	if packNamePattern.MatchString(ref) {
 		packDir = strings.TrimSpace(packDir)
 		if packDir == "" {
-			return "", packErr(ref, "", "not_found", "no built-in pack named %q and openshell.pack_dir is not set", ref)
+			return "", packErr(ref, "", "not_found", "no built-in pack named %q and sandbox.pack_dir is not set", ref)
 		}
 		dir, err := expandHome(packDir, home)
 		if err != nil {
-			return "", packErr(ref, "", "not_found", "openshell.pack_dir %q: %v", packDir, err)
+			return "", packErr(ref, "", "not_found", "sandbox.pack_dir %q: %v", packDir, err)
 		}
 		target = filepath.Join(dir, ref)
 	} else {
@@ -259,11 +259,11 @@ func packFilePath(ref, packDir, home string) (string, error) {
 func (l *loader) loadNamed(name string) (*Pack, error) {
 	packDir := strings.TrimSpace(l.packDir)
 	if packDir == "" {
-		return nil, packErr(name, "", "not_found", "no built-in pack named %q and openshell.pack_dir is not set", name)
+		return nil, packErr(name, "", "not_found", "no built-in pack named %q and sandbox.pack_dir is not set", name)
 	}
 	dir, err := expandHome(packDir, l.subject.Home)
 	if err != nil {
-		return nil, packErr(name, "", "not_found", "openshell.pack_dir %q: %v", packDir, err)
+		return nil, packErr(name, "", "not_found", "sandbox.pack_dir %q: %v", packDir, err)
 	}
 	candidate := filepath.Join(dir, name)
 	if _, err := os.Lstat(candidate); errors.Is(err, fs.ErrNotExist) {

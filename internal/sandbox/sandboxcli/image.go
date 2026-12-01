@@ -296,7 +296,7 @@ type ImageBuildOptions struct {
 }
 
 // ImageBuild builds the harnesses' overlay images (default: the
-// configured openshell.harnesses, else every supported harness), for the
+// configured sandbox.harnesses, else every supported harness), for the
 // compute driver the gateway runs (gatewayDriverNow).
 func (a *App) ImageBuild(ctx context.Context, o ImageBuildOptions) error {
 	if err := a.CheckSupported(); err != nil {
@@ -514,13 +514,13 @@ func managedNextDriver(m *sandboxapi.ManagedStatus) (name string, certain bool) 
 }
 
 // defaultHarnesses are the harnesses setup selects, and image commands and
-// doctor cover, when neither the command nor openshell.harnesses names any:
+// doctor cover, when neither the command nor sandbox.harnesses names any:
 // Claude Code and Codex. Every other sandbox harness is opt-in by name
-// (setup --harness, openshell.harnesses), and one whose verification is
+// (setup --harness, sandbox.harnesses), and one whose verification is
 // unverified builds an image that never passes the hook-fire probe.
 var defaultHarnesses = []string{"claudecode", "codex"}
 
-// harnesses resolves names, defaulting to openshell.harnesses and then to
+// harnesses resolves names, defaulting to sandbox.harnesses and then to
 // defaultHarnesses.
 func (a *App) harnesses(names []string) ([]*harness.Spec, error) {
 	if len(names) == 0 && a.Cfg != nil {

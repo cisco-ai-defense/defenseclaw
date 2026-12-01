@@ -994,25 +994,25 @@ def test_credential_summary_counts_a_bedrock_key_last(tmp_path: Path) -> None:
 
 
 def test_credential_summary_follows_openshell_llm(tmp_path: Path) -> None:
-    # Runs take openshell.llm (the wrappers, the TUI and the app pass no --llm),
+    # Runs take sandbox.llm (the wrappers, the TUI and the app pass no --llm),
     # as sandboxcli.runLLM does, and so does Go `sandbox setup`.
     keys = {"AWS_BEARER_TOKEN_BEDROCK": "b", "ANTHROPIC_API_KEY": "a", "OPENAI_API_KEY": "o"}
     assert _sandbox_credential_summary(keys, str(tmp_path), llm="bedrock") == (
         "Claude Code: AWS_BEARER_TOKEN_BEDROCK found · Codex: AWS_BEARER_TOKEN_BEDROCK found"
     )
     assert _sandbox_credential_summary(keys, str(tmp_path), llm="none") == (
-        "Claude Code: none shared (openshell.llm none; log in inside the sandbox)"
-        " · Codex: none shared (openshell.llm none; log in inside the sandbox)"
+        "Claude Code: none shared (sandbox.llm none; log in inside the sandbox)"
+        " · Codex: none shared (sandbox.llm none; log in inside the sandbox)"
     )
     # A provider without its key refuses the run; one the harness has no
     # credential for takes auto.
     missing = _sandbox_credential_summary({"ANTHROPIC_API_KEY": "a"}, str(tmp_path), llm="bedrock")
     assert missing == (
-        "Claude Code: none found (openshell.llm bedrock: runs are refused until you set AWS_BEARER_TOKEN_BEDROCK)"
-        " · Codex: none found (openshell.llm bedrock: runs are refused until you set AWS_BEARER_TOKEN_BEDROCK)"
+        "Claude Code: none found (sandbox.llm bedrock: runs are refused until you set AWS_BEARER_TOKEN_BEDROCK)"
+        " · Codex: none found (sandbox.llm bedrock: runs are refused until you set AWS_BEARER_TOKEN_BEDROCK)"
     )
     assert _sandbox_credential_summary(keys, str(tmp_path), llm="claude-oauth") == (
-        "Claude Code: none found (openshell.llm claude-oauth: runs are refused until you set CLAUDE_CODE_OAUTH_TOKEN)"
+        "Claude Code: none found (sandbox.llm claude-oauth: runs are refused until you set CLAUDE_CODE_OAUTH_TOKEN)"
         " · Codex: OPENAI_API_KEY found"
     )
     assert _sandbox_credential_summary(keys, str(tmp_path), llm=" AUTO ") == (
@@ -1024,7 +1024,7 @@ def test_wizard_credentials_row_reads_openshell_llm(monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv("ANTHROPIC_API_KEY", "a")
     fields = sandbox_wizard_fields({"sandbox": {"llm": "none"}})
     row = next(f for f in fields if f.label == "Credentials")
-    assert "none shared (openshell.llm none" in row.hint
+    assert "none shared (sandbox.llm none" in row.hint
     assert "ANTHROPIC_API_KEY" not in row.hint
 
 
@@ -1252,12 +1252,12 @@ async def test_long_hints_wrap_instead_of_running_off_the_screen(monkeypatch) ->
 
 
 def test_credential_summary_says_a_provider_that_does_not_apply_gives_way_to_auto(tmp_path: Path) -> None:
-    # openshell.llm gemini names no credential Claude Code or Codex has, so
+    # sandbox.llm gemini names no credential Claude Code or Codex has, so
     # both run as auto, which here finds nothing: the summary says why.
     summary = _sandbox_credential_summary({}, str(tmp_path / "nothing"), llm="gemini")
     assert summary == (
-        "Claude Code: none found (openshell.llm gemini does not apply to Claude Code, so auto; log in inside the sandbox)"
-        " · Codex: none found (openshell.llm gemini does not apply to Codex, so auto; log in inside the sandbox)"
+        "Claude Code: none found (sandbox.llm gemini does not apply to Claude Code, so auto; log in inside the sandbox)"
+        " · Codex: none found (sandbox.llm gemini does not apply to Codex, so auto; log in inside the sandbox)"
     )
     # auto itself keeps the plain wording.
     assert _sandbox_credential_summary({}, str(tmp_path / "nothing")).count("(log in inside the sandbox)") == 2

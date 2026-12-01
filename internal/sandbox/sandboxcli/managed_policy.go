@@ -1105,7 +1105,7 @@ const legacyDaemonHarness = "the agent your sandbox service is configured to run
 // legacyManagedPermission asks an older daemon's existing explain endpoint
 // whether sandboxes may run. Its status did not carry that verdict, so
 // absence must not mean a denial or an approval. For each harness this
-// CLI's openshell.harnesses names it asks about that harness; with none,
+// CLI's sandbox.harnesses names it asks about that harness; with none,
 // it asks once without a harness, which the daemon answers for the harness
 // its own managed configuration runs (managedConnector in
 // internal/gateway: the first of its harnesses, else Claude Code). The

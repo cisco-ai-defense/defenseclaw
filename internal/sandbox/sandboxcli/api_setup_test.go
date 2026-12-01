@@ -43,7 +43,7 @@ func TestAPIBeforeGatewaySetupNamesNextStep(t *testing.T) {
 		t.Fatalf("api() = %v, want a DisabledError", err)
 	}
 	if !disabled.Enabled {
-		t.Fatalf("Enabled = false, want the configured openshell.enabled")
+		t.Fatalf("Enabled = false, want the configured sandbox.enabled")
 	}
 	for _, want := range []string{"defenseclaw setup gateway", "defenseclaw-gateway start"} {
 		if !strings.Contains(disabled.Message, want) {

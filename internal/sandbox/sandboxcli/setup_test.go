@@ -104,11 +104,11 @@ func TestSetupWaitDaemonRefusesSquattedIngress(t *testing.T) {
 	if ready || down {
 		t.Fatalf("waitDaemon = ready %t, down %t; output:\n%s", ready, down, ta.output())
 	}
-	has(t, ta.output(), "ingress", "openshell.ingress_port", "restart")
+	has(t, ta.output(), "ingress", "sandbox.ingress_port", "restart")
 	lacks(t, ta.output(), "the daemon runs the sandbox subsystem")
 	ta.fresh()
 	wantExit(t, ta.Setup(bg, SetupOptions{Yes: true, SkipImages: true, NoWrappers: true}), 1)
-	has(t, ta.output(), "not ready for sandboxes yet", "openshell.ingress_port", "restart")
+	has(t, ta.output(), "not ready for sandboxes yet", "sandbox.ingress_port", "restart")
 }
 
 // GAP-0701: another account's gateway holds this account's ingress port
@@ -130,7 +130,7 @@ func TestSetupMovesASandboxPortAnotherProcessHolds(t *testing.T) {
 	_ = ta.Setup(bg, SetupOptions{Yes: true, SkipImages: true, NoWrappers: true})
 	has(t, ta.output(), "sandbox.ingress_port is ")
 	if got := loadConfig(t, ta).Sandbox.IngressPort; got == 0 || got == held {
-		t.Fatalf("openshell.ingress_port = %d after setup, want a free port other than the held %d; output:\n%s", got, held, ta.output())
+		t.Fatalf("sandbox.ingress_port = %d after setup, want a free port other than the held %d; output:\n%s", got, held, ta.output())
 	}
 }
 
@@ -1215,7 +1215,7 @@ func TestSetupCopyOnlyWithoutMounts(t *testing.T) {
 	ta.gateway.state.BindMounts = mountsOn
 	ta.Cfg.Sandbox.Workdir.Mode = "copy"
 	ta.ok(t, ta.Setup(bg, again))
-	has(t, ta.output(), "openshell.workdir.mode is copy")
+	has(t, ta.output(), "sandbox.workdir.mode is copy")
 }
 
 // macReport is a doctor report of an Apple-silicon Mac, ready for the
@@ -1613,7 +1613,7 @@ func TestSetupInstallsWhatTheMicroVMDriverNeeds(t *testing.T) {
 // PATH it started with, so after setup put a per-user Homebrew's openshell
 // on the shell's PATH the first sandbox failed with "openshell: executable
 // file not found in $PATH" until the daemon restarted (GAP-0112). Setup
-// records the CLI's path as openshell.binary unless it lies where every
+// records the CLI's path as sandbox.openshell.binary unless it lies where every
 // package and NVIDIA's installer put it, or the user chose a binary.
 func TestSetupRecordsACLIThePathOfTheDaemonMayNotHave(t *testing.T) {
 	for _, tc := range []struct {
@@ -1636,7 +1636,7 @@ func TestSetupRecordsACLIThePathOfTheDaemonMayNotHave(t *testing.T) {
 	ta.HostDoctor = macReport(openshell.DriverVM, func(r *openshell.DoctorReport) { r.CLIPath = "/Users/a/homebrew/bin/openshell" })
 	useGateway(ta)
 	ta.ok(t, ta.Setup(bg, SetupOptions{NonInteractive: true, SkipImages: true, NoWrappers: true}))
-	has(t, ta.output(), "openshell.binary is /Users/a/homebrew/bin/openshell: the daemon runs the OpenShell CLI from there")
+	has(t, ta.output(), "sandbox.openshell.binary is /Users/a/homebrew/bin/openshell: the daemon runs the OpenShell CLI from there")
 	if cfg, _ := os.ReadFile(ta.ConfigPath); !strings.Contains(string(cfg), "binary: /Users/a/homebrew/bin/openshell") {
 		t.Fatalf("config.yaml:\n%s", cfg)
 	}
@@ -1692,7 +1692,7 @@ func TestSetupListsTheSandboxesASwitchStrands(t *testing.T) {
 // TestSetupTelemetryQuestionSaysItRestartsTheGateway pins that the
 // telemetry question says, before it is answered, that a yes edits
 // gateway.env and restarts the shared gateway, with what runs on it (manual
-// test R2-31). A saved openshell.upstream_telemetry: true (an earlier "keep
+// test R2-31). A saved sandbox.openshell.upstream_telemetry: true (an earlier "keep
 // it") is not asked again, and not overwritten (R2-67).
 func TestSetupTelemetryQuestionSaysItRestartsTheGateway(t *testing.T) {
 	for _, tc := range []struct {
@@ -1720,7 +1720,7 @@ func TestSetupTelemetryQuestionSaysItRestartsTheGateway(t *testing.T) {
 	ta.gateway.state.BindMounts = mountsOn
 	ta.gateway.state.DockerNamespace = openshell.AccountDockerNamespace(1000)
 	ta.ok(t, ta.Setup(bg, SetupOptions{SkipImages: true, NoWrappers: true}))
-	has(t, ta.output(), "OpenShell's anonymous usage telemetry stays on (openshell.upstream_telemetry is true in")
+	has(t, ta.output(), "OpenShell's anonymous usage telemetry stays on (sandbox.openshell.upstream_telemetry is true in")
 	lacks(t, ta.output(), "Disable OpenShell's anonymous usage telemetry?")
 	if len(ta.gateway.planned) != 0 || !loadConfig(t, ta).Sandbox.OpenShell.UpstreamTelemetry {
 		t.Fatalf("setup changed the gateway (%+v) or the saved answer", ta.gateway.planned)
@@ -1728,7 +1728,7 @@ func TestSetupTelemetryQuestionSaysItRestartsTheGateway(t *testing.T) {
 }
 
 // TestSetupCredentialFollowsOpenShellLLM pins that setup's credential line
-// reports what the configured openshell.llm choice finds: a provider
+// reports what the configured sandbox.llm choice finds: a provider
 // without its key is a refused run (no sandbox to log in inside), none
 // shares nothing whatever keys are set, and a harness with no model
 // credentials only logs in inside.
@@ -1742,13 +1742,13 @@ func TestSetupCredentialFollowsOpenShellLLM(t *testing.T) {
 		not       []string
 	}{
 		{"provider without its key", "bedrock", map[string]string{"ANTHROPIC_API_KEY": "k"}, claude,
-			"model credential none found: runs are refused until you set AWS_BEARER_TOKEN_BEDROCK (openshell.llm bedrock; `--llm auto` overrides it for one run)",
+			"model credential none found: runs are refused until you set AWS_BEARER_TOKEN_BEDROCK (sandbox.llm bedrock; `--llm auto` overrides it for one run)",
 			[]string{"log in inside the sandbox", "ANTHROPIC_API_KEY"}},
 		{"claude-oauth without its token", "claude-oauth", map[string]string{"ANTHROPIC_API_KEY": "k"}, claude,
-			"model credential none found: runs are refused until you set CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token` (openshell.llm claude-oauth;",
+			"model credential none found: runs are refused until you set CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token` (sandbox.llm claude-oauth;",
 			[]string{"log in inside the sandbox", "ANTHROPIC_API_KEY"}},
 		{"none", "none", map[string]string{"ANTHROPIC_API_KEY": "k"}, claude,
-			"model credential none shared (openshell.llm none): you log in inside the sandbox on the first run",
+			"model credential none shared (sandbox.llm none): you log in inside the sandbox on the first run",
 			[]string{"ANTHROPIC_API_KEY", "found"}},
 		{"provider with its key", "bedrock", map[string]string{EnvBedrockToken: "b", "ANTHROPIC_API_KEY": "k"}, claude,
 			"model credential AWS_BEARER_TOKEN_BEDROCK ✓", nil},
@@ -1769,7 +1769,7 @@ func TestSetupCredentialFollowsOpenShellLLM(t *testing.T) {
 }
 
 // TestSetupHarnessAddsToTheConfiguredOnes pins that --harness adds to
-// openshell.harnesses instead of replacing it (manual test R2-72).
+// sandbox.harnesses instead of replacing it (manual test R2-72).
 func TestSetupHarnessAddsToTheConfiguredOnes(t *testing.T) {
 	ta := setupApp(t, "", "  harnesses: [codex, copilot, kiro]\n", true)
 	ta.IO.TTY = false
@@ -1783,7 +1783,7 @@ func TestSetupHarnessAddsToTheConfiguredOnes(t *testing.T) {
 	} {
 		ta.ok(t, ta.fresh().Setup(bg, SetupOptions{NonInteractive: true, SkipImages: true, NoWrappers: true, Harnesses: []string{step.harness}}))
 		if c := loadConfig(t, ta); !slices.Equal(c.Sandbox.Harnesses, step.want) {
-			t.Fatalf("after setup --harness %s, openshell.harnesses = %v, want %v", step.harness, c.Sandbox.Harnesses, step.want)
+			t.Fatalf("after setup --harness %s, sandbox.harnesses = %v, want %v", step.harness, c.Sandbox.Harnesses, step.want)
 		}
 	}
 	has(t, ta.output(), "  Set up before: codex, copilot, kiro\n")
@@ -1829,7 +1829,7 @@ func TestDoctorReportsDefenseClawChecks(t *testing.T) {
 // daemon row each printed the raw gRPC dial error, and the summary counted
 // one cause three times. The daemon row now leans on the Gateway row.
 // TestDoctorNamesTheOrganizationConstraints (GAP-0252): the row said
-// "advisory: openshell.admin is enforced but advisory: you own config.yaml"
+// "advisory: sandbox.admin is enforced but advisory: you own config.yaml"
 // and named none of the constraints. It says whose the block is once, and
 // lists each constraint in force.
 func TestDoctorNamesTheOrganizationConstraints(t *testing.T) {
@@ -1846,7 +1846,7 @@ func TestDoctorNamesTheOrganizationConstraints(t *testing.T) {
 	}
 }
 
-// GAP-0087 (#1209): an openshell.admin block with only required_for
+// GAP-0087 (#1209): a sandbox.admin block with only required_for
 // printed an empty constraint list on a per-user gateway, where the key
 // refuses no host run. The row names it and says it has no effect there.
 func TestDoctorSaysRequiredForHasNoEffectOnAPerUserGateway(t *testing.T) {
@@ -2064,7 +2064,7 @@ func TestDoctorFixRecordsItsGatewayEdit(t *testing.T) {
 		t.Fatalf("receipt = %+v, %v, %v", r, rerr, err)
 	}
 	if mode := loadConfig(t, ta).Sandbox.Workdir.Mode; mode != config.OpenShellWorkdirCopy {
-		t.Fatalf("openshell.workdir.mode = %q after the bind-mount fix", mode)
+		t.Fatalf("sandbox.workdir.mode = %q after the bind-mount fix", mode)
 	}
 }
 
@@ -2076,7 +2076,7 @@ func TestDoctorVerdict(t *testing.T) {
 	ta.HostDoctor, ta.images.recs = hostReport(nil), readyImages(ta)
 	ta.daemon.status.Enabled = false
 	ta.ok(t, ta.RunDoctor(bg, DoctorOptions{}))
-	has(t, ta.output(), "not ready for sandboxes yet: openshell.enabled is false: sandboxes are off (defenseclaw sandbox setup)")
+	has(t, ta.output(), "not ready for sandboxes yet: sandbox.enabled is false: sandboxes are off (defenseclaw sandbox setup)")
 	ta.ok(t, ta.fresh().RunDoctor(bg, DoctorOptions{Output: OutputJSON}))
 	var rep struct{ OK, Ready bool }
 	if err := json.Unmarshal(ta.out.Bytes(), &rep); err != nil || !rep.OK || rep.Ready {
@@ -2300,7 +2300,7 @@ func TestTeardownWithDockerStoppedChangesNothing(t *testing.T) {
 // TestTeardownDryRunListsEveryStep pins the dry run a newcomer reads: every
 // step, "none" and "nothing to restore" included, the provider profiles
 // labeled by whose they are, and a closing "nothing was changed" (manual
-// test R2-40). A teardown with only openshell.enabled left turns it off.
+// test R2-40). A teardown with only sandbox.enabled left turns it off.
 func TestTeardownDryRunListsEveryStep(t *testing.T) {
 	ta := newTestApp(t, "")
 	writeConfig(t, ta, "")
@@ -2325,18 +2325,18 @@ func TestTeardownDryRunListsEveryStep(t *testing.T) {
 		"  images            defenseclaw/sandbox:claudecode-1\n",
 		"  gateway config    nothing to restore (setup recorded no change to it)\n",
 		"  shell wrappers    none\n",
-		"  config            turn openshell.enabled off in "+ta.ConfigPath+"\n",
+		"  config            turn sandbox.enabled off in "+ta.ConfigPath+"\n",
 		"dry run: nothing was changed\n")
 	lacks(t, ta.output(), profiles.IngressProfileID(ownPort+1000))
 	if !loadConfig(t, ta).Sandbox.Enabled {
 		t.Fatal("the dry run changed the config")
 	}
-	// Only openshell.enabled is left: teardown still turns it off.
+	// Only sandbox.enabled is left: teardown still turns it off.
 	ta = newTestApp(t, "")
 	writeConfig(t, ta, "")
 	ta.ok(t, ta.Teardown(bg, TeardownOptions{Yes: true}))
 	if strings.Contains(ta.output(), "nothing to tear down") || loadConfig(t, ta).Sandbox.Enabled {
-		t.Fatalf("teardown left openshell.enabled on:\n%s", ta.output())
+		t.Fatalf("teardown left sandbox.enabled on:\n%s", ta.output())
 	}
 }
 

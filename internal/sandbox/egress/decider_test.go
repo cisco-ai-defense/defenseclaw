@@ -266,7 +266,7 @@ func TestDecidePrivateNetworksOpenThroughOperatorAllow(t *testing.T) {
 	}{
 		// Wider than the private range (0.0.0.0/0, ::/0 and 172.0.0.0/8 open
 		// public literals only), or only unblocked: still closed.
-		{wantPrivate, "openshell.egress.allow", []string{"10.1.2.3", "172.16.0.1", "[fd00::1]", "192.168.1.51", "9.9.200.1", "10.9.1.1", "db.lan", "nas.lan"}},
+		{wantPrivate, "sandbox.egress.allow", []string{"10.1.2.3", "172.16.0.1", "[fd00::1]", "192.168.1.51", "9.9.200.1", "10.9.1.1", "db.lan", "nas.lan"}},
 		// This machine and what only it reaches stay closed.
 		{wantHost, "--host-port", []string{"127.0.0.1", "localhost", "host.openshell.internal", "metadata.google.internal", "169.254.169.254",
 			ownV4, "[fd20:ce::254]", "168.63.129.16", "[fec0::1]"}},
@@ -279,7 +279,7 @@ func TestDecidePrivateNetworksOpenThroughOperatorAllow(t *testing.T) {
 	}
 }
 
-// The private-network hint names only entries openshell.egress.allow
+// The private-network hint names only entries sandbox.egress.allow
 // accepts, and each of them opens the destination it is meant for: the
 // configuration takes names, "*." wildcards and single IP addresses, not
 // CIDRs. With openshell.admin.allow_unblock: false the sandbox policy drops
@@ -287,13 +287,13 @@ func TestDecidePrivateNetworksOpenThroughOperatorAllow(t *testing.T) {
 // instead.
 func TestPrivateNetworkHintMatchesConfig(t *testing.T) {
 	hint := DefaultUnblockHint(testPrincipal, Decision{Host: "wiki.example.com", Port: 443, Category: CategoryPrivateNetwork})
-	for _, want := range []string{"openshell.egress.allow", "exact host name", "IP address", "*.corp"} {
+	for _, want := range []string{"sandbox.egress.allow", "exact host name", "IP address", "*.corp"} {
 		if !strings.Contains(hint, want) {
 			t.Errorf("hint %q does not mention %q", hint, want)
 		}
 	}
 	if strings.Contains(hint, "CIDR") || strings.Contains(hint, "/8") {
-		t.Errorf("hint %q suggests a CIDR, which openshell.egress.allow rejects", hint)
+		t.Errorf("hint %q suggests a CIDR, which sandbox.egress.allow rejects", hint)
 	}
 	// Config also accepts CIDR prefixes (the proxy's pattern grammar); the
 	// hint deliberately suggests the simplest entries that open one private
@@ -327,7 +327,7 @@ func TestPrivateNetworkHintMatchesConfig(t *testing.T) {
 	for _, host := range []string{"10.9.9.9", "wiki.corp"} {
 		dec := d.Decide(testPrincipal, host, 443)
 		hint := DefaultUnblockHint(testPrincipal, dec)
-		if dec.Category != CategoryPrivateNetwork || !dec.NoUnblock || strings.Contains(hint, "openshell.egress.allow") ||
+		if dec.Category != CategoryPrivateNetwork || !dec.NoUnblock || strings.Contains(hint, "sandbox.egress.allow") ||
 			strings.Contains(hint, "sandbox unblock") || !strings.Contains(hint, "administrator") || !strings.Contains(hint, "openshell.admin.egress_allow_only") {
 			t.Errorf("without unblocking: Decide(%s) = %+v, hint %q", host, dec, hint)
 		}

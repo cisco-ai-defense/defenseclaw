@@ -690,7 +690,7 @@ func (a *App) Unblock(ctx context.Context, o UnblockOptions) error {
 	}
 	// One line, the daemon's own: it says where the unblock applies and
 	// where it is kept, which only it knows (a managed computer keeps it in
-	// the organization's gateway, not in openshell.egress.unblocked; #1205).
+	// the organization's gateway, not in sandbox.egress.unblocked; #1205).
 	a.ok(firstNonEmpty(res.Message, "unblocked "+res.Host))
 	return nil
 }

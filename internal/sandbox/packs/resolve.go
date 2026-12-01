@@ -59,7 +59,7 @@ const (
 	SourceUser Source = "user"
 	// SourceFlag is a `sandbox run` flag.
 	SourceFlag Source = "flag"
-	// SourceAdmin is an openshell.admin constraint.
+	// SourceAdmin is a sandbox.admin constraint.
 	SourceAdmin Source = "admin"
 	// SourceGateway is what the OpenShell gateway the sandbox runs on
 	// decides: its compute driver (ConstraintComputeDriver).
@@ -128,14 +128,14 @@ type Flags struct {
 	// caller's own account (OSS); the managed gateway passes the peer's
 	// uid and home, never its own. With a Subject this process reads no
 	// pack the subject named: a custom Pack is either UserPack's bytes or
-	// one of the administrator's own references, openshell.pack and the
+	// one of the administrator's own references, sandbox.pack and the
 	// floor's required pack (checkSubjectPack).
 	Subject *Subject
 	// Floor is not a flag: F, the organization's floor for the run's
 	// guardrail profile (config.Config.SandboxFloor); nil is
-	// openshell.admin alone (OSS). It replaces openshell.admin in every
+	// sandbox.admin alone (OSS). It replaces sandbox.admin in every
 	// clamp, and a required pack it names must be at least as strict as
-	// openshell.admin's (checkFloorPack). Only the managed gateway has a
+	// sandbox.admin's (checkFloorPack). Only the managed gateway has a
 	// floor, so it needs a Subject.
 	Floor *config.SandboxAdminConfig
 	// FloorProfile is not a flag either: the caller's own guardrail
@@ -147,7 +147,7 @@ type Flags struct {
 	// parsed instead of reading the file Pack names. It needs a Subject,
 	// and Pack must then be the path of that file, outside the
 	// administrator's pack folders. The bytes stand only for --pack, never
-	// for openshell.pack or a required pack.
+	// for sandbox.pack or a required pack.
 	UserPack []byte
 	// ProjectReal is not a flag: in managed mode, Project with its
 	// symbolic links resolved by the daemon, as the user.
@@ -168,7 +168,7 @@ const (
 	AuthorityAdvisory Authority = "advisory"
 )
 
-// AdminStatus describes openshell.admin for doctor and status surfaces.
+// AdminStatus describes sandbox.admin for doctor and status surfaces.
 type AdminStatus struct {
 	Configured bool      `json:"configured"`
 	Authority  Authority `json:"authority"`
@@ -187,7 +187,7 @@ type Setting struct {
 	Value string `json:"value"`
 	// Source is the layer that decided the value.
 	Source Source `json:"source"`
-	// Origin names it precisely: "pack open", "openshell.profile",
+	// Origin names it precisely: "pack open", "sandbox.profile",
 	// "--profile", "openshell.admin.min_profile".
 	Origin string `json:"origin"`
 	// Requested is the value an admin constraint replaced.
@@ -221,7 +221,7 @@ func (v *Violation) Error() string {
 	return v.Message + " (" + v.Detail + ")"
 }
 
-// Admin reports whether an openshell.admin constraint refused the request
+// Admin reports whether a sandbox.admin constraint refused the request
 // (as opposed to the pack, the profile, or a DefenseClaw invariant).
 func (v *Violation) Admin() bool {
 	return strings.HasPrefix(v.Constraint, "openshell.admin.")
@@ -252,7 +252,7 @@ type Workspace struct {
 // turns it into the egress proxy's decider, whose order (see egress.go) is
 // the one semantics: the guard (this machine never, private networks only
 // through an allow entry) → Ports → AdminBlock and AllowOnly (never
-// unblockable) → Block (the pack's and openshell.egress.block; not
+// unblockable) → Block (the pack's and sandbox.egress.block; not
 // unblockable: remove the entry) → unblocks → Allow (exempts a host from
 // the feeds, unless openshell.admin.allow_unblock is false) → Feeds
 // (unblockable) → AllowOnly entries → the network mode (open allows names
@@ -275,7 +275,7 @@ type Egress struct {
 	// BlockLargeUploads cuts the upload that crosses LargeUploadMB to a
 	// first-seen destination and refuses later requests there
 	// (egress.Principal.BlockLargeUploads): the pack's
-	// egress.block_large_uploads, or openshell.egress.block_large_uploads,
+	// egress.block_large_uploads, or sandbox.egress.block_large_uploads,
 	// or openshell.admin.block_large_uploads, which also keeps LargeUploadMB
 	// above 0 and at most the default (or the required pack's own). Without
 	// the administrator's key a LargeUploadMB of 0 leaves it off: it acts on
@@ -316,7 +316,7 @@ type Effective struct {
 	// Harness is the requested harness, or empty when none was requested or
 	// it was refused (see FirstFatal).
 	Harness string `json:"harness,omitempty"`
-	// AnyHarness reports that neither the pack nor openshell.admin limits
+	// AnyHarness reports that neither the pack nor sandbox.admin limits
 	// the harness: every harness may run and AllowedHarnesses is empty.
 	AnyHarness bool `json:"any_harness"`
 	// ProcessTree is observe.process_tree: the sandbox's processes are
@@ -363,7 +363,7 @@ type Effective struct {
 	// floorProfile is the guardrail profile whose openshell floor applies to
 	// the caller (Flags.FloorProfile; "" outside a managed computer): the
 	// name a refusal of a profile-set rule gives instead of the
-	// openshell.admin key.
+	// sandbox.admin key.
 	floorProfile string
 	// policySources: see PolicySources.
 	policySources []string
@@ -513,7 +513,7 @@ const ConstraintComputeDriver = "openshell.gateway.compute_driver"
 var osHostname = os.Hostname
 
 // Resolve computes the effective sandbox posture: the selected pack, then the
-// user's openshell keys, then the run flags, clamped by openshell.admin.
+// user's openshell keys, then the run flags, clamped by sandbox.admin.
 // Every loosening the policy refuses is returned as a Violation and the
 // clamped value is applied; a refused harness is Fatal, so check FirstFatal
 // before starting a sandbox. An error means the posture cannot be computed at
@@ -628,7 +628,7 @@ func Resolve(cfg *config.Config, flags Flags) (*Effective, []Violation, error) {
 }
 
 // PolicySources returns the host paths the sandbox policy is read from:
-// openshell.pack_dir, the files of the custom packs openshell.pack and
+// sandbox.pack_dir, the files of the custom packs sandbox.pack and
 // openshell.admin.required_pack name, and the file of every other custom
 // pack this Resolve loaded (a --pack). A custom pack is trusted because the
 // current user owns it, and in mount
@@ -721,10 +721,10 @@ func validateFlags(flags Flags) error {
 // globs are checked, for configurations that did not come through the
 // loader's validation.
 func validateWorkdirGlobs(o config.SandboxConfig) error {
-	if err := config.ValidateOpenShellProjectGlobs("openshell.workdir.masks", o.Workdir.Masks); err != nil {
+	if err := config.ValidateOpenShellProjectGlobs("sandbox.workdir.masks", o.Workdir.Masks); err != nil {
 		return fmt.Errorf("sandbox policy: %w", err)
 	}
-	if err := config.ValidateOpenShellProjectGlobs("openshell.workdir.unmask", o.Workdir.Unmask); err != nil {
+	if err := config.ValidateOpenShellProjectGlobs("sandbox.workdir.unmask", o.Workdir.Unmask); err != nil {
 		return fmt.Errorf("sandbox policy: %w", err)
 	}
 	return nil
@@ -919,7 +919,7 @@ func (r *resolver) selectPack(o config.SandboxConfig, flags Flags) (*Pack, error
 	case strings.TrimSpace(flags.Pack) != "":
 		ref, from = strings.TrimSpace(flags.Pack), layer{SourceFlag, "--pack"}
 	case strings.TrimSpace(o.Pack) != "":
-		ref, from = strings.TrimSpace(o.Pack), layer{SourceUser, "openshell.pack"}
+		ref, from = strings.TrimSpace(o.Pack), layer{SourceUser, "sandbox.pack"}
 	}
 	if required := strings.TrimSpace(r.admin.RequiredPack); required != "" {
 		// In managed_enterprise config.yaml is administrator-owned; a pack
@@ -1003,7 +1003,7 @@ func (r *resolver) requiredPackRefusal(from Source, ref string, required, chosen
 func (r *resolver) resolveProfile(o config.SandboxConfig, flags Flags) {
 	profile, from := r.eff.Pack.Profile(), r.packLayer
 	if o.Profile != "" {
-		profile, from = o.Profile, layer{SourceUser, "openshell.profile"}
+		profile, from = o.Profile, layer{SourceUser, "sandbox.profile"}
 	}
 	if p := strings.TrimSpace(flags.Profile); p != "" {
 		profile, from = p, layer{SourceFlag, "--profile"}
@@ -1088,7 +1088,7 @@ func approvalsRank(mode string) int {
 func (r *resolver) resolveYolo(o config.SandboxConfig, flags Flags) {
 	yolo, from := r.eff.Pack.Harness.Yolo, r.packLayer
 	if o.Yolo != nil {
-		yolo, from = *o.Yolo, layer{SourceUser, "openshell.yolo"}
+		yolo, from = *o.Yolo, layer{SourceUser, "sandbox.yolo"}
 	}
 	switch {
 	case flags.Safe:
@@ -1196,7 +1196,7 @@ func (r *resolver) resolveWorkspace(o config.SandboxConfig, flags Flags) {
 
 	mode, from := pack.Workspace.Mode, r.packLayer
 	if o.Workdir.Mode != "" {
-		mode, from = o.Workdir.Mode, layer{SourceUser, "openshell.workdir.mode"}
+		mode, from = o.Workdir.Mode, layer{SourceUser, "sandbox.workdir.mode"}
 	}
 	if flags.Copy {
 		mode, from = config.OpenShellWorkdirCopy, layer{SourceFlag, "--copy"}
@@ -1256,7 +1256,7 @@ func (r *resolver) resolveWorkspace(o config.SandboxConfig, flags Flags) {
 	ws.Mode = mode
 
 	ws.Masks = mergeLists(pack.Workspace.Masks, o.Workdir.Masks)
-	masksFrom := mergedLayer(r.packLayer, len(o.Workdir.Masks) > 0, "openshell.workdir.masks")
+	masksFrom := mergedLayer(r.packLayer, len(o.Workdir.Masks) > 0, "sandbox.workdir.masks")
 	ws.Masks, masksFrom = r.addRepo("workspace.masks", ws.Masks, r.repoList(func(rp *RepoPolicy) []string { return rp.Masks }), masksFrom)
 	r.set("workdir.masks", listValue(ws.Masks), masksFrom)
 
@@ -1269,9 +1269,9 @@ func (r *resolver) resolveWorkspace(o config.SandboxConfig, flags Flags) {
 	case len(flags.Unmask) > 0:
 		unmaskFrom = layer{SourceFlag, "--unmask"}
 	case len(o.Workdir.Unmask) > 0 && len(pack.Workspace.Unmask) > 0:
-		unmaskFrom = mergedLayer(r.packLayer, true, "openshell.workdir.unmask")
+		unmaskFrom = mergedLayer(r.packLayer, true, "sandbox.workdir.unmask")
 	case len(o.Workdir.Unmask) > 0:
-		unmaskFrom = layer{SourceUser, "openshell.workdir.unmask"}
+		unmaskFrom = layer{SourceUser, "sandbox.workdir.unmask"}
 	}
 	r.set("workdir.unmask", listValue(ws.Unmask), unmaskFrom)
 
@@ -1282,19 +1282,19 @@ func (r *resolver) resolveWorkspace(o config.SandboxConfig, flags Flags) {
 
 	ws.MaxUploadMB, from = pack.Workspace.MaxUploadMB, r.packLayer
 	if o.Workdir.MaxUploadMB > 0 {
-		ws.MaxUploadMB, from = o.Workdir.MaxUploadMB, layer{SourceUser, "openshell.workdir.max_upload_mb"}
+		ws.MaxUploadMB, from = o.Workdir.MaxUploadMB, layer{SourceUser, "sandbox.workdir.max_upload_mb"}
 	}
 	r.set("workdir.max_upload_mb", strconv.Itoa(ws.MaxUploadMB), from)
 
 	ws.GitDepth, from = config.DefaultOpenShellGitDepth, layerDefault
 	if o.Workdir.GitDepth > 0 && o.Workdir.GitDepth != config.DefaultOpenShellGitDepth {
-		ws.GitDepth, from = o.Workdir.GitDepth, layer{SourceUser, "openshell.workdir.git_depth"}
+		ws.GitDepth, from = o.Workdir.GitDepth, layer{SourceUser, "sandbox.workdir.git_depth"}
 	}
 	r.set("workdir.git_depth", strconv.Itoa(ws.GitDepth), from)
 
 	ws.OnExit, from = config.DefaultOpenShellOnExit, layerDefault
 	if o.Workdir.OnExit != "" && o.Workdir.OnExit != config.DefaultOpenShellOnExit {
-		ws.OnExit, from = o.Workdir.OnExit, layer{SourceUser, "openshell.workdir.on_exit"}
+		ws.OnExit, from = o.Workdir.OnExit, layer{SourceUser, "sandbox.workdir.on_exit"}
 	}
 	r.set("workdir.on_exit", ws.OnExit, from)
 }
@@ -1307,9 +1307,9 @@ func (r *resolver) resolveEgress(o config.SandboxConfig) error {
 	feeds, from := append([]string{}, pack.Egress.Feeds...), r.packLayer
 	switch o.Egress.Feed {
 	case config.OpenShellFeedBuiltin:
-		feeds, from = appendUnique(feeds, FeedBuiltin), layer{SourceUser, "openshell.egress.feed"}
+		feeds, from = appendUnique(feeds, FeedBuiltin), layer{SourceUser, "sandbox.egress.feed"}
 	case config.OpenShellFeedNone:
-		feeds, from = []string{}, layer{SourceUser, "openshell.egress.feed"}
+		feeds, from = []string{}, layer{SourceUser, "sandbox.egress.feed"}
 	}
 	switch {
 	case !containsString(feeds, FeedBuiltin) && unblockForbidden:
@@ -1327,7 +1327,7 @@ func (r *resolver) resolveEgress(o config.SandboxConfig) error {
 
 	userBlock := normalizeGlobs(o.Egress.Block)
 	eg.Block = mergeLists(pack.Egress.Block, userBlock)
-	blockFrom := mergedLayer(r.packLayer, len(userBlock) > 0, "openshell.egress.block")
+	blockFrom := mergedLayer(r.packLayer, len(userBlock) > 0, "sandbox.egress.block")
 	eg.Block, blockFrom = r.addRepo("egress.block", eg.Block, r.repoList(func(rp *RepoPolicy) []string { return rp.Block }), blockFrom)
 	r.set("egress.block", listValue(eg.Block), blockFrom)
 	// A host name on the administrator's list blocks its subdomains too;
@@ -1356,7 +1356,7 @@ func (r *resolver) resolveEgress(o config.SandboxConfig) error {
 	}
 	eg.LargeUploadMB, from = pack.Egress.LargeUploadMB, r.packLayer
 	if o.Egress.LargeUploadMB > 0 {
-		eg.LargeUploadMB, from = o.Egress.LargeUploadMB, layer{SourceUser, "openshell.egress.large_upload_mb"}
+		eg.LargeUploadMB, from = o.Egress.LargeUploadMB, layer{SourceUser, "sandbox.egress.large_upload_mb"}
 	}
 	if rp := r.repo; rp != nil {
 		switch {
@@ -1397,7 +1397,7 @@ func (r *resolver) resolveEgress(o config.SandboxConfig) error {
 const adminBlockUploadsConstraint = "openshell.admin.block_large_uploads"
 
 // resolveUploadBlock turns the large-upload block on when the pack, the
-// user's openshell.egress.block_large_uploads or the administrator asks.
+// user's sandbox.egress.block_large_uploads or the administrator asks.
 // The user's key only turns it on: a pack that blocks keeps blocking. The
 // block acts on the large-upload report, so without one (large_upload_mb
 // 0, which only the administrator's block overrules) it is off: nothing
@@ -1406,7 +1406,7 @@ func (r *resolver) resolveUploadBlock(o config.SandboxConfig) {
 	eg := &r.eff.Egress
 	block, from := r.eff.Pack.Egress.BlockLargeUploads, r.packLayer
 	if o.Egress.BlockLargeUploads && !block {
-		block, from = true, layer{SourceUser, "openshell.egress.block_large_uploads"}
+		block, from = true, layer{SourceUser, "sandbox.egress.block_large_uploads"}
 	}
 	if r.repo != nil && r.repo.BlockLargeUploads && !block {
 		r.repoRequested["egress.block_large_uploads"] = "false"
@@ -1422,7 +1422,7 @@ func (r *resolver) resolveUploadBlock(o config.SandboxConfig) {
 			r.violate(Violation{
 				Key: key, Source: from.source, Attempted: "true", Enforced: "false", Constraint: "egress.large_upload_mb",
 				Message: "the large-upload block is off: it cuts uploads over egress.large_upload_mb, which is 0 in the " + r.eff.Pack.Name + " pack",
-				Detail:  "set openshell.egress.large_upload_mb above 0 to block large uploads",
+				Detail:  "set sandbox.egress.large_upload_mb above 0 to block large uploads",
 			})
 		}
 		eg.BlockLargeUploads = false
@@ -1512,7 +1512,7 @@ func (r *resolver) resolveAllow(o config.SandboxConfig, unblockForbidden bool) e
 	case len(userAllow) > 0:
 		eg.Allow = mergeLists(eg.Allow, userAllow)
 		operator = mergeLists(operator, userAllow)
-		from = mergedLayer(from, true, "openshell.egress.allow")
+		from = mergedLayer(from, true, "sandbox.egress.allow")
 	}
 	r.eff.curatedAllow = nil
 	for _, glob := range curated {
@@ -1528,7 +1528,7 @@ func (r *resolver) resolveAllow(o config.SandboxConfig, unblockForbidden bool) e
 	return nil
 }
 
-// resolvePorts applies openshell.egress.ports, which replaces the pack's
+// resolvePorts applies sandbox.egress.ports, which replaces the pack's
 // list. Over a required pack only the pack's own ports can be kept.
 //
 // A deny-mode pack may list no ports, as it runs without the proxy. Under a
@@ -1553,7 +1553,7 @@ func (r *resolver) resolvePorts(o config.SandboxConfig) {
 	requested := uniqueInts(o.Egress.Ports)
 	if !r.required {
 		eg.Ports = requested
-		r.set("egress.ports", joinInts(eg.Ports), layer{SourceUser, "openshell.egress.ports"})
+		r.set("egress.ports", joinInts(eg.Ports), layer{SourceUser, "sandbox.egress.ports"})
 		return
 	}
 	kept := []int{}
@@ -1564,13 +1564,13 @@ func (r *resolver) resolvePorts(o config.SandboxConfig) {
 	}
 	if len(kept) == len(requested) {
 		eg.Ports = kept
-		r.set("egress.ports", joinInts(eg.Ports), layer{SourceUser, "openshell.egress.ports"})
+		r.set("egress.ports", joinInts(eg.Ports), layer{SourceUser, "sandbox.egress.ports"})
 		return
 	}
 	if len(kept) > 0 {
 		eg.Ports = kept
 	}
-	r.clamp("egress.ports", joinInts(requested), joinInts(eg.Ports), layer{SourceUser, "openshell.egress.ports"},
+	r.clamp("egress.ports", joinInts(requested), joinInts(eg.Ports), layer{SourceUser, "sandbox.egress.ports"},
 		requiredPackConstraint, "the required "+pack.Name+" sandbox pack reaches only ports "+joinInts(pack.Egress.Ports))
 }
 
@@ -1580,7 +1580,7 @@ func (r *resolver) resolveMCP(o config.SandboxConfig, flags Flags) {
 
 	imp, from := pack.MCP.Import, r.packLayer
 	if o.MCP.Import != nil {
-		imp, from = *o.MCP.Import, layer{SourceUser, "openshell.mcp.import"}
+		imp, from = *o.MCP.Import, layer{SourceUser, "sandbox.mcp.import"}
 	}
 	if flags.NoMCP {
 		imp, from = false, layer{SourceFlag, "--no-mcp"}
@@ -1612,7 +1612,7 @@ func (r *resolver) resolveMCP(o config.SandboxConfig, flags Flags) {
 		ports []int
 		from  layer
 	}{
-		{o.MCP.HostPorts, layer{SourceUser, "openshell.mcp.host_ports"}},
+		{o.MCP.HostPorts, layer{SourceUser, "sandbox.mcp.host_ports"}},
 		{flags.HostPorts, layer{SourceFlag, "--host-port"}},
 	} {
 		for _, port := range req.ports {
@@ -1670,9 +1670,9 @@ func (r *resolver) resolveResources(o config.SandboxConfig, flags Flags) error {
 	}
 	res := &r.eff.Resources
 	quantities := []quantity{
-		{"resources.cpu", o.Resources.CPU, layer{SourceUser, "openshell.resources.cpu"},
+		{"resources.cpu", o.Resources.CPU, layer{SourceUser, "sandbox.resources.cpu"},
 			r.admin.MaxResources.CPU, config.ParseOpenShellCPU, &res.CPU},
-		{"resources.memory", o.Resources.Memory, layer{SourceUser, "openshell.resources.memory"},
+		{"resources.memory", o.Resources.Memory, layer{SourceUser, "sandbox.resources.memory"},
 			r.admin.MaxResources.Memory, config.ParseOpenShellMemory, &res.Memory},
 	}
 	if flags.CPU != "" {

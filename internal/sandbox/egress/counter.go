@@ -29,7 +29,7 @@ import (
 )
 
 // DefaultLargeUploadBytes is the default large-upload threshold (the
-// openshell.egress.large_upload_mb default of 25).
+// sandbox.egress.large_upload_mb default of 25).
 const DefaultLargeUploadBytes int64 = 25 << 20
 
 const defaultMaxDestinations = 8192

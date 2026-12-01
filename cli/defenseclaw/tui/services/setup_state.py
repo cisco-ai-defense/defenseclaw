@@ -1298,7 +1298,7 @@ def _validate_openshell_field(key: str, value: str) -> ValidationResult | None:
 
 
 def _validate_openshell_harnesses(value: str) -> ValidationResult:
-    """openshell.harnesses as the gateway loads it and the sandbox commands read it.
+    """sandbox.harnesses as the gateway loads it and the sandbox commands read it.
 
     The gateway refuses only a malformed name (config.validateOpenShellNames,
     the v8 schema's connectorName). ``sandbox setup``, ``doctor`` and

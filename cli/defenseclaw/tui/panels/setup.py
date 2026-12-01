@@ -246,7 +246,7 @@ def _wizard_action_family(wizard: SetupWizard) -> tuple[str, ...]:
         return ()
     return family
 
-# The sentence every openshell.admin refusal starts with (sandboxapi.AdminMessage).
+# The sentence every sandbox.admin refusal starts with (sandboxapi.AdminMessage).
 ADMIN_POLICY_MESSAGE = "blocked by your organization's DefenseClaw policy"
 # Choice value for pack-governed openshell keys left unset.
 OPENSHELL_INHERIT = OPENSHELL_INHERIT_CHOICE
@@ -5194,7 +5194,7 @@ def _build_notifications_routing_args(fields: Sequence[WizardFormField]) -> tupl
 # --- Sandbox wizard (slot 13) ---------------------------------------------
 
 # (connector name, wizard label, command) for every harness the Go tree runs
-# (harness.Names()); with openshell.harnesses empty, setup's defaults are on.
+# (harness.Names()); with sandbox.harnesses empty, setup's defaults are on.
 SANDBOX_WIZARD_HARNESSES: tuple[tuple[str, str, str], ...] = SANDBOX_HARNESS_SPECS
 
 
@@ -5249,7 +5249,7 @@ def _sandbox_credential_summary(
     """Which model credential each harness would share (names only, never values).
 
     Mirrors ``sandboxcli.runLLM`` and ``detectLLM`` for a run without
-    ``--llm``, which takes ``openshell.llm`` (*llm*): under ``auto`` (the
+    ``--llm``, which takes ``sandbox.llm`` (*llm*): under ``auto`` (the
     default) environment variables, and for Codex the API key in auth.json,
     with an Amazon Bedrock key (``AWS_BEARER_TOKEN_BEDROCK``) last; ``none``
     shares nothing; a provider shares only its own key, and a run without it
@@ -5265,7 +5265,7 @@ def _sandbox_credential_summary(
         return next((name for name in names if str(env.get(name, "")).strip()), "")
 
     bedrock = ("bedrock", "AWS_BEARER_TOKEN_BEDROCK", lambda: first("AWS_BEARER_TOKEN_BEDROCK"))
-    # (openshell.llm choice, the variable a refusal names, the source found)
+    # (sandbox.llm choice, the variable a refusal names, the source found)
     harnesses = (
         (
             "Claude Code",
@@ -5290,7 +5290,7 @@ def _sandbox_credential_summary(
     parts = []
     for label, candidates in harnesses:
         if choice == "none":
-            parts.append(f"{label}: none shared (openshell.llm none; log in inside the sandbox)")
+            parts.append(f"{label}: none shared (sandbox.llm none; log in inside the sandbox)")
             continue
         chosen = [c for c in candidates if c[0] == choice]
         found = ""
@@ -5302,12 +5302,12 @@ def _sandbox_credential_summary(
             parts.append(f"{label}: {found} found")
         elif chosen:
             parts.append(
-                f"{label}: none found (openshell.llm {choice}: runs are refused until you set {chosen[0][1]})"
+                f"{label}: none found (sandbox.llm {choice}: runs are refused until you set {chosen[0][1]})"
             )
         elif choice != "auto":
             # A provider the harness has no credential for gives way to auto.
             parts.append(
-                f"{label}: none found (openshell.llm {choice} does not apply to {label}, so auto; "
+                f"{label}: none found (sandbox.llm {choice} does not apply to {label}, so auto; "
                 "log in inside the sandbox)"
             )
         else:
@@ -8631,7 +8631,7 @@ _OPENSHELL_LOCKED_CONFIG_KEYS: dict[str, tuple[str, ...]] = {
 def openshell_admin_locks(cfg: object | Mapping[str, Any] | None) -> dict[str, str]:
     """The ``openshell.*`` keys an administrator constrains, with the reason.
 
-    Mirrors the openshell.admin switches the Go resolver (internal/sandbox/
+    Mirrors the sandbox.admin switches the Go resolver (internal/sandbox/
     packs) enforces; the config editor shows these keys read-only. In
     managed_enterprise the whole file is administrator-owned, which
     :func:`_openshell_section` handles separately.
@@ -8735,7 +8735,7 @@ def _openshell_section(cfg: object | Mapping[str, Any] | None) -> ConfigSection:
     """The ``openshell:`` keys (OpenShell 0.1 sandboxes).
 
     Keys the selected sandbox policy pack governs stay "inherit" unless set.
-    Keys an administrator constrains (openshell.admin) are read-only with the
+    Keys an administrator constrains (sandbox.admin) are read-only with the
     reason; in managed_enterprise every key is (the file is administrator-owned).
     """
 

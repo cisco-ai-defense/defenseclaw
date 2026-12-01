@@ -324,7 +324,7 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(body, &req)
 		scope, msg := "sandbox", "unblocked "+req.Host+" for sandbox "+req.Sandbox
 		if req.Always {
-			scope, msg = "always", "unblocked "+req.Host+" for every sandbox (saved to openshell.egress.unblocked)"
+			scope, msg = "always", "unblocked "+req.Host+" for every sandbox (saved to sandbox.egress.unblocked)"
 		}
 		if d.managed {
 			msg = "unblocked " + req.Host + " for every sandbox of yours (kept by your organization's DefenseClaw gateway)"

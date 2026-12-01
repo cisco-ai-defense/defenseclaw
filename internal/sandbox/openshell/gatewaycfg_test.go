@@ -992,7 +992,7 @@ func TestGatewayServiceState(t *testing.T) {
 		}
 	})
 	// GAP-0286: a per-user Homebrew whose brew the shell has not loaded is
-	// still the prefix the OpenShell CLI (openshell.binary) lives in; its
+	// still the prefix the OpenShell CLI (sandbox.openshell.binary) lives in; its
 	// service and gateway.toml are asked there.
 	t.Run("homebrew prefix of the CLI that is not on PATH", func(t *testing.T) {
 		prefix := filepath.Join(realTempDir(t), "homebrew")

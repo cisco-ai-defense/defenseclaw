@@ -31,7 +31,7 @@ import (
 )
 
 // BaseFloor is the floor a run under cfg gets without a managed floor
-// (Flags.Floor nil): openshell.admin. A run's own floor is
+// (Flags.Floor nil): sandbox.admin. A run's own floor is
 // Effective.Floor. BaseFloor is for the readers that have no run to ask:
 // Resolve's OSS default, and the configuration views that show the
 // organization's constraints without resolving one (the sandbox CLI's
@@ -65,7 +65,7 @@ func (r *resolver) defaultPack() string {
 }
 
 // Floor is F, the floor the run was clamped by: Flags.Floor, or
-// openshell.admin when none was given. The caller gets its own copy.
+// sandbox.admin when none was given. The caller gets its own copy.
 func (e *Effective) Floor() config.SandboxAdminConfig {
 	if e == nil {
 		return config.SandboxAdminConfig{}
@@ -106,7 +106,7 @@ func (e *Effective) Digest() string {
 // sandbox runs under; host facts and paths stay out.
 type digestView struct {
 	V int `json:"v"`
-	// Floor is the floor's wire form (floorJSON): openshell.admin's key
+	// Floor is the floor's wire form (floorJSON): sandbox.admin's key
 	// names, keys in order, unset keys left out.
 	Floor            json.RawMessage `json:"floor"`
 	Pack             string          `json:"pack"`
@@ -208,14 +208,14 @@ func adminStatusFor(cfg *config.Config, floor config.SandboxAdminConfig) AdminSt
 	case managed.IsManagedEnterprise(cfg.DeploymentMode):
 		status.Authority = AuthorityAuthoritative
 		if status.Configured {
-			status.Detail = "openshell.admin is authoritative: config.yaml is administrator-owned (managed_enterprise)"
+			status.Detail = "sandbox.admin is authoritative: config.yaml is administrator-owned (managed_enterprise)"
 		} else {
-			status.Detail = "no openshell.admin constraints in the administrator-owned config.yaml"
+			status.Detail = "no sandbox.admin constraints in the administrator-owned config.yaml"
 		}
 	case status.Configured:
-		status.Detail = "openshell.admin is enforced but advisory: you own config.yaml and can edit it"
+		status.Detail = "sandbox.admin is enforced but advisory: you own config.yaml and can edit it"
 	default:
-		status.Detail = "no openshell.admin constraints"
+		status.Detail = "no sandbox.admin constraints"
 	}
 	return status
 }
@@ -262,7 +262,7 @@ func init() { config.SandboxProfilePackCheck = ProfilePackCheck }
 // (profilePack, pinned by profileDigest when set) that does not load, does
 // not match its pin, or is looser in any setting (looserPackKey) than the
 // organization's pack (basePack, openshell.admin.required_pack) or, with no
-// organization pack, than the default pack (openshell.pack, else balanced),
+// organization pack, than the default pack (sandbox.pack, else balanced),
 // as Resolve does at each create given Flags.Floor. It has the signature of
 // config.SandboxProfilePackCheck, the hook the configuration load (and so
 // `ensure`) calls for every profile floor with a pack or a pin of its own;
@@ -275,7 +275,7 @@ func ProfilePackCheck(cfg *config.Config, basePack, profilePack, profileDigest s
 	}
 	base := cfg.Sandbox.Admin
 	if strings.TrimSpace(basePack) != strings.TrimSpace(base.RequiredPack) {
-		// The pin belongs to openshell.admin's own pack.
+		// The pin belongs to sandbox.admin's own pack.
 		base.RequiredPack, base.RequiredPackDigest = basePack, ""
 	}
 	// A profile's pack comes with its own pin (TightenOpenShellAdmin).
@@ -288,7 +288,7 @@ func ProfilePackCheck(cfg *config.Config, basePack, profilePack, profileDigest s
 // checkFloorPack refuses a floor (r.admin) that drops base's required pack,
 // names a pack that does not match the floor's own pin, or names one looser
 // than base's pack, or, when base has none, than the default pack
-// (openshell.pack, else balanced).
+// (sandbox.pack, else balanced).
 // A profile's sandbox section only tightens, and a pack is the one floor key
 // whose strictness is in its content: extends: is an authoring aid, not a
 // guarantee, so the packs are compared setting by setting. It fails closed:
@@ -302,7 +302,7 @@ func (r *resolver) checkFloorPack(o config.SandboxConfig, base config.SandboxAdm
 		return nil
 	case baseRef == "":
 		// No organization pack: users otherwise get the default pack (the
-		// administrator's openshell.pack, else balanced), and a profile's
+		// administrator's sandbox.pack, else balanced), and a profile's
 		// pack may only tighten it (GAP-0268).
 		var err error
 		if def := strings.TrimSpace(o.Pack); def != "" {

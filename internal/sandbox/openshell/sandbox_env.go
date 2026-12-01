@@ -20,7 +20,7 @@ package openshell
 // it launches (registered in internal/envvars/registry.json).
 const (
 	// EnvSandboxToken carries the per-sandbox ingress binding token. By
-	// default (openshell.token_delivery=provider), it is delivered as an
+	// default (sandbox.openshell.token_delivery=provider), it is delivered as an
 	// OpenShell provider credential, so the workload only sees a
 	// revision-scoped placeholder that the OpenShell supervisor substitutes
 	// at the ingress endpoint; hooks must read it at request time.

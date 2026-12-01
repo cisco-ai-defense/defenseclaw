@@ -35,7 +35,7 @@ func managedFromJSON(t *testing.T, doc string) *sandboxapi.ManagedStatus {
 	return m
 }
 
-// GAP-1987: openshell.enabled false is the organization's switch. It holds
+// GAP-1987: sandbox.enabled false is the organization's switch. It holds
 // for every account, so status and run say so even while another account's
 // gateway holds the port.
 func TestStatusAndRunSayTheOrganizationTurnedSandboxesOffBeforeAnotherAccount(t *testing.T) {

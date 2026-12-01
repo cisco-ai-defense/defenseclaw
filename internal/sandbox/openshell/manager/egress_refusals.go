@@ -559,9 +559,9 @@ func refusalRemedy(h refusedHost, sandbox string, honored bool) string {
 	case h.category == egress.CategoryHostInternal:
 		return "sandboxes never reach it"
 	case h.category == egress.CategoryPrivateNetwork:
-		return "only the user's DefenseClaw operator can open it (openshell.egress.allow)"
+		return "only the user's DefenseClaw operator can open it (sandbox.egress.allow)"
 	case h.category == egress.CategoryPortNotAllowed:
-		return "only the user's DefenseClaw operator can add the port (openshell.egress.ports)"
+		return "only the user's DefenseClaw operator can add the port (sandbox.egress.ports)"
 	case h.category == egress.CategoryOperatorBlock:
 		return "only removing it from the block list allows it"
 	case h.category == egress.CategoryAdminBlock || h.category == egress.CategoryAdminAllowOnly,

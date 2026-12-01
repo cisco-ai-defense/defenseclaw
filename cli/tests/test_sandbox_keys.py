@@ -265,3 +265,12 @@ def test_the_section_validation_names_the_path_the_document_spells() -> None:
     v10 = {"config_version": 10, "sandbox": {"admin": {"require_copy_for": ["relative/*"]}}}
     assert openshell_error(v10)[0] == "sandbox.admin.require_copy_for[0]"
     assert openshell_error({"config_version": 9, "openshell": {}, "sandbox": {}})[0] == "sandbox"
+
+
+def test_no_text_names_a_sandbox_key_by_its_v9_path() -> None:
+    import subprocess
+    import sys
+
+    script = Path(__file__).resolve().parents[2] / "scripts" / "check_sandbox_key_names.py"
+    run = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, check=False)
+    assert run.returncode == 0, run.stdout + run.stderr

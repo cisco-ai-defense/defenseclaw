@@ -214,7 +214,7 @@ type App struct {
 	// the managed gateway settings call. ok is false if it did not answer.
 	ManagedE2fsprogsDir func(context.Context) (dir string, ok bool)
 	// ManagedTrustedCAs reads the administrator's trusted CAs
-	// (openshell.trusted_ca_bundle) through the managed gateway settings
+	// (sandbox.openshell.trusted_ca_bundle) through the managed gateway settings
 	// call: their PEM, or why the gateway could not use the file. ok is
 	// false if it did not answer.
 	ManagedTrustedCAs func(context.Context) (pem, problem string, ok bool)
@@ -229,7 +229,7 @@ type App struct {
 	// not allow sandboxes is refused with nothing started (GAP-0534).
 	ManagedAccountPolicy func(ctx context.Context, harness string) (*sandboxapi.ManagedExplain, error)
 	// ManagedOrganizationOff asks the managed gateway whether the
-	// organization turned sandboxes off (openshell.enabled false), without
+	// organization turned sandboxes off (sandbox.enabled false), without
 	// the account's sandbox daemon (nil, or false, when this is no managed
 	// computer or the gateway does not answer). A run reads it before it
 	// refuses an account its profile denies, so the organization's switch
@@ -605,7 +605,7 @@ func (a *App) project() (string, error) {
 
 // DisabledError is the daemon's refusal while sandboxes are off, or the
 // refusal before the gateway is set up (Enabled then reports the configured
-// openshell.enabled). With --output json the command prints {"enabled": ...,
+// sandbox.enabled). With --output json the command prints {"enabled": ...,
 // "available": false, "reason": ...} like `sandbox status --json` (GAP-1817,
 // GAP-1918).
 type DisabledError struct {
@@ -691,7 +691,7 @@ func apiError(err error) error {
 	case sandboxapi.CodeAdminViolation:
 		if sandboxapi.IsPolicyRefusal(e.Message) {
 			// A managed refusal is complete (sandboxapi.AccessRefusedWhy):
-			// framing it again named the openshell.admin key (GAP-0508).
+			// framing it again named the sandbox.admin key (GAP-0508).
 			return &refusalError{text: e.Message, err: e}
 		}
 		return &refusalError{text: violationMessage(e.Violation, e.Message, e.Detail, true), err: e}
@@ -727,7 +727,7 @@ const adminLimitMessage = "limited by your organization's DefenseClaw policy"
 
 // violationMessage renders a refused setting with why and what to do.
 // Admin refusals read "blocked by your organization's DefenseClaw policy:
-// <key> — <why> (<openshell.admin constraint>); <next step>", and clamps
+// <key> — <why> (<sandbox.admin constraint>); <next step>", and clamps
 // the run goes ahead with "limited by your organization's DefenseClaw
 // policy: <key> — <why> (<constraint>); running with <value> instead of
 // <asked>".
@@ -786,7 +786,7 @@ func (a *App) tuiOffered() bool {
 }
 
 // violationText is violationMessage for a user on a managed computer: the
-// openshell.admin key that refused or limited the setting is the
+// sandbox.admin key that refused or limited the setting is the
 // organization's file, which the user does not have, so the text names the
 // caller's own profile and the rule instead ("(profile contractors, rule
 // allow_host_ports)"). It is violationMessage elsewhere (GAP-0628).

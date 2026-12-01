@@ -112,24 +112,24 @@ func DefaultUnblockHint(p Principal, d Decision) string {
 			"`defenseclaw sandbox run --host-port PORT`."
 	case d.Category == CategoryPrivateNetwork && d.NoUnblock:
 		// openshell.admin.allow_unblock: false drops the allow entries the
-		// user adds, so openshell.egress.allow would change nothing.
+		// user adds, so sandbox.egress.allow would change nothing.
 		return "Tell the user DefenseClaw blocked this private-network destination. Their organization's DefenseClaw policy " +
 			"ignores allow entries they add, so only their administrator can open it, by adding the exact host name or the IP " +
 			"address to openshell.admin.egress_allow_only or to a required sandbox pack. Do not try to reach it another way."
 	case d.Category == CategoryPrivateNetwork:
 		return "Tell the user DefenseClaw blocked this private-network destination. `defenseclaw sandbox unblock` does not " +
 			"open private networks; the operator can, by adding the exact host name or the IP address to " +
-			"openshell.egress.allow in the DefenseClaw configuration (a \"*.\" wildcard opens private addresses only " +
+			"sandbox.egress.allow in the DefenseClaw configuration (a \"*.\" wildcard opens private addresses only " +
 			"for intranet names such as *.corp). Do not try to reach it another way."
 	case d.Category == CategoryPortNotAllowed:
-		return "Only the configured web ports are relayed. The operator can add ports with openshell.egress.ports in the " +
+		return "Only the configured web ports are relayed. The operator can add ports with sandbox.egress.ports in the " +
 			"DefenseClaw configuration; prefer an HTTPS alternative (for example an HTTPS git remote instead of SSH)."
 	case d.Category == CategoryAdminBlock || d.Category == CategoryAdminAllowOnly:
 		return "This destination is blocked by your organization's DefenseClaw policy and cannot be unblocked. " +
 			"Tell the user; only their administrator can allow it. Do not try to reach it another way."
 	case d.Category == CategoryOperatorBlock:
 		return "This destination is on the sandbox's block list (the sandbox pack's egress.block or " +
-			"openshell.egress.block in the DefenseClaw configuration). `defenseclaw sandbox unblock` does not lift it; " +
+			"sandbox.egress.block in the DefenseClaw configuration). `defenseclaw sandbox unblock` does not lift it; " +
 			"only removing the entry allows it. Do not try to reach it another way."
 	case d.Source == SourceFeed || d.Source == SourceDefault || d.Category == CategoryLargeUpload:
 		// Unblockable in principle, but the administrator turned unblocking

@@ -294,7 +294,7 @@ func TestProxyPerPrincipalDeciders(t *testing.T) {
 	check("a", a, "other.example:443", http.StatusForbidden, CategoryNotAllowlisted)
 	check("a", a, "other.example:8443", http.StatusForbidden, CategoryPortNotAllowed)
 	check("b", b, "example.com:443", http.StatusForbidden, CategoryOperatorBlock)
-	if _, blk := h.refused(b, "example.com:443"); blk.Unblockable || !strings.Contains(blk.HowToUnblock, "openshell.egress.block") {
+	if _, blk := h.refused(b, "example.com:443"); blk.Unblockable || !strings.Contains(blk.HowToUnblock, "sandbox.egress.block") {
 		t.Errorf("operator block body = %+v", blk)
 	}
 	check("b", b, "other.example:8443", http.StatusOK, "")
@@ -326,7 +326,7 @@ func TestProxyGuardRefusals(t *testing.T) {
 	h.resolver.set("own.example.com", []string{ownV6})
 	h.resolver.set("lan-device.example.net", []string{"2620:fe::1"})
 
-	hints := map[Category]string{CategoryHostInternal: "--host-port", CategoryPrivateNetwork: "openshell.egress.allow"}
+	hints := map[Category]string{CategoryHostInternal: "--host-port", CategoryPrivateNetwork: "sandbox.egress.allow"}
 	targets := map[string]Category{
 		"127.0.0.1:443": CategoryHostInternal, "[::1]:443": CategoryHostInternal, "169.254.169.254:80": CategoryHostInternal,
 		"[::ffff:127.0.0.1]:443": CategoryHostInternal, "0.0.0.0:443": CategoryHostInternal,
@@ -403,7 +403,7 @@ func TestProxyOperatorAllowOpensPrivateNetworks(t *testing.T) {
 	for _, target := range []string{"wiki.example.com:443", "10.9.9.9:443", "nas.lan:443", "internal-lb.cloud.example:443"} {
 		resp, b := h.refused(h.cred, target)
 		if resp.status != http.StatusForbidden || b.Category != CategoryPrivateNetwork || b.Unblockable ||
-			!strings.Contains(b.HowToUnblock, "openshell.egress.allow") || strings.Contains(b.HowToUnblock, "--host-port") {
+			!strings.Contains(b.HowToUnblock, "sandbox.egress.allow") || strings.Contains(b.HowToUnblock, "--host-port") {
 			t.Errorf("CONNECT %s = %d %+v", target, resp.status, b)
 		}
 	}
@@ -412,7 +412,7 @@ func TestProxyOperatorAllowOpensPrivateNetworks(t *testing.T) {
 	for _, target := range []string{"10.9.9.9:443", "wiki.example.com:443", "nas.lan:443"} {
 		resp, b := h.refused(locked, target)
 		if resp.status != http.StatusForbidden || b.Category != CategoryPrivateNetwork || b.Unblockable ||
-			strings.Contains(b.HowToUnblock, "openshell.egress.allow") || !strings.Contains(b.HowToUnblock, "administrator") {
+			strings.Contains(b.HowToUnblock, "sandbox.egress.allow") || !strings.Contains(b.HowToUnblock, "administrator") {
 			t.Errorf("CONNECT %s without unblocking = %d %+v", target, resp.status, b)
 		}
 	}
@@ -426,8 +426,8 @@ func TestProxyRefusalMatrix(t *testing.T) {
 		category Category // empty: Go's HTTP server rejects the request line itself
 		hint     string
 	}{
-		{"example.com:22", http.StatusForbidden, CategoryPortNotAllowed, "openshell.egress.ports"},
-		{"example.com:8080", http.StatusForbidden, CategoryPortNotAllowed, "openshell.egress.ports"},
+		{"example.com:22", http.StatusForbidden, CategoryPortNotAllowed, "sandbox.egress.ports"},
+		{"example.com:8080", http.StatusForbidden, CategoryPortNotAllowed, "sandbox.egress.ports"},
 		{"example.com", http.StatusBadRequest, CategoryInvalidDestination, "CONNECT host:port"},
 		{"exa$mple.com:443", http.StatusBadRequest, CategoryInvalidDestination, ""},
 		{"127.1:443", http.StatusBadRequest, CategoryInvalidDestination, ""},

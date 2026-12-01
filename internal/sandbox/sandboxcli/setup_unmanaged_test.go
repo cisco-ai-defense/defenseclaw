@@ -203,7 +203,7 @@ func TestSetupUsesAGatewayRunAnotherWay(t *testing.T) {
 				has(t, out, line, "⚠ Gateway service: "+gatewayWarn+"\n",
 					"→ setup uses this gateway as it runs: after a gateway change, restart it yourself, the way you started it\n",
 					"then you restart the gateway, the way you started it, so it loads the change (DefenseClaw cannot restart it)",
-					"✓ openshell.enabled is on")
+					"✓ sandbox.enabled is on")
 				if leavesVM {
 					// The restart is the user's, and it stops what runs on it (GAP-1743).
 					has(t, out, "not ready for sandboxes yet: restart the OpenShell gateway yourself, the way you started it, so it runs the docker driver (restarting it stops every ",

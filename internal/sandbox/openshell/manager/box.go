@@ -716,7 +716,7 @@ func (m *Manager) upgradeWayOn(release string) string {
 		return ""
 	}
 	if m.managedMode() {
-		return "on this managed computer the OpenShell release is your administrator's (enterprise.openshell.version): ask IT for " +
+		return "on this managed computer the OpenShell release is your administrator's (enterprise.sandbox.openshell.version): ask IT for " +
 			openshell.InstallerVersion + " or later; where DefenseClaw installs OpenShell for you, your gateway moves to it once OpenShell reports each of " +
 			"your sandboxes stopped (save or sync any accessible work first; `defenseclaw sandbox stop NAME` requests a disk sync before stopping a running one, " +
 			"but a failed sync can lose later changes; this OpenShell neither stops nor starts a MicroVM whose workload completed or that is in its error state; " +
@@ -902,7 +902,7 @@ func unprotectedWayOn(b *box, here *Gateway, kind string, phase audit.SandboxPha
 	way := legacyWayOn(b.rec.Name, phase, b.rec.Driver)
 	if !atConnectedPlace(b, here) {
 		way = "it runs on " + gatewayMismatch(b.rec, here) + ", not the gateway DefenseClaw is connected to: connect DefenseClaw to that gateway " +
-			"(openshell.gateway), then " + way
+			"(sandbox.openshell.gateway), then " + way
 	}
 	return way
 }
@@ -1548,7 +1548,7 @@ func (m *Manager) view(b *box) sandboxapi.Sandbox {
 			" again (`defenseclaw sandbox setup`), and deleting it releases DefenseClaw's side only")
 	} else if b.elsewhere != "" {
 		v.Warnings = append(slices.Clip(v.Warnings), "this sandbox was created on "+b.elsewhere+
-			", not the gateway DefenseClaw is connected to; DefenseClaw keeps it until it connects there again (openshell.gateway), "+
+			", not the gateway DefenseClaw is connected to; DefenseClaw keeps it until it connects there again (sandbox.openshell.gateway), "+
 			"or until you delete it, which releases DefenseClaw's side only")
 	}
 	displaySafe(&v)

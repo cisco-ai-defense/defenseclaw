@@ -35,7 +35,7 @@ import (
 // denies everything but DefenseClaw's model, registry and inspection
 // endpoints), which would leave a sandbox almost nothing. Sandbox egress is
 // narrowed by the network profile instead (allowlist mode with the curated
-// allowlist feed) and by openshell.egress.allow.
+// allowlist feed) and by sandbox.egress.allow.
 //
 // Only outbound TCP-capable deny rules with a destination apply. A rule
 // scoped to a port or port range applies when it covers one of ports (the

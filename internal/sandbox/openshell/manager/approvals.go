@@ -1069,19 +1069,19 @@ func (m *Manager) DecideApproval(ctx context.Context, id string, d sandboxapi.Ap
 			}
 		}
 		if d.Always && cur.Verdict == triage.Ask && cur.Reason == triage.ReasonPrivateNetwork {
-			// "Always" saves the host to openshell.egress.unblocked, and
+			// "Always" saves the host to sandbox.egress.unblocked, and
 			// the proxy's guard refuses private networks before any
 			// unblock: every future sandbox would ask again.
 			return nil, &sandboxapi.Error{Code: sandboxapi.CodeInvalid,
 				Message: cur.Host + " is on your private network, which is opened per sandbox, not for future sandboxes",
-				Detail:  "approve it for this sandbox, or add " + cur.Host + " to openshell.egress.allow to open it for every sandbox"}
+				Detail:  "approve it for this sandbox, or add " + cur.Host + " to sandbox.egress.allow to open it for every sandbox"}
 		}
 		if err := triage.CheckProposal(eff, p, d.Always); err != nil {
 			return nil, m.violationErrorFor(ctx, err, a.sandbox, audit.SandboxPolicyRuleAdd, host)
 		}
 		// The managed gateway re-checks the host against the floor,
 		// records the person and keeps an "always"; outside managed mode an
-		// "always" joins openshell.egress.unblocked. A host port reaches
+		// "always" joins sandbox.egress.unblocked. A host port reaches
 		// the managed gateway too, for this session. An approval names one
 		// host: triage refuses a proposal of more than one destination
 		// host (ReasonMultipleHosts), above for an agent's proposal, and a
@@ -1425,7 +1425,7 @@ func (m *Manager) managedMode() bool {
 // managed sandbox whose policy carries no floor, and a managed call with
 // no sandbox (eff nil), get closedFloor: nothing is approved, unblocked
 // or handed over on a floor DefenseClaw does not know. Outside managed
-// mode a policy without one is bounded by openshell.admin.
+// mode a policy without one is bounded by sandbox.admin.
 func (m *Manager) floor(eff *packs.Effective) config.SandboxAdminConfig {
 	if f, ok := effectiveFloor(eff); ok {
 		return f
@@ -1438,7 +1438,7 @@ func (m *Manager) floor(eff *packs.Effective) config.SandboxAdminConfig {
 
 // effectiveFloor reads F from a resolved policy through the floor accessor
 // of packs.Effective (Floor, which returns the Flags.Floor the policy was
-// resolved under, or openshell.admin without one); ok is false for no
+// resolved under, or sandbox.admin without one); ok is false for no
 // policy, or one without the accessor. A variable so tests can give a
 // sandbox a floor that differs from the daemon's configuration.
 var effectiveFloor = func(eff *packs.Effective) (config.SandboxAdminConfig, bool) {
@@ -1561,7 +1561,7 @@ func (m *Manager) accessRefusal(b *box, f config.SandboxAdminConfig, why, rule, 
 	return sandboxapi.AccessRefusedWhy(why, rule, host, m.profileOf(b), name, f.RequestAccess)
 }
 
-// adminRule is the floor rule (the openshell.admin key) that refuses with
+// adminRule is the floor rule (the sandbox.admin key) that refuses with
 // the organization's violation v, "" for any other refusal.
 func adminRule(v *packs.Violation) string {
 	if v == nil || !v.Admin() {
@@ -1596,8 +1596,8 @@ func (m *Manager) actorRef(actor string) string {
 // own state. In managed mode the managed gateway re-checks every one
 // against the user's floor and keeps what lasts (an "always", a user
 // block), recording the person; stored reports it kept this one. Outside
-// it, an "always" allow or unblock joins openshell.egress.unblocked and a
-// user block openshell.egress.block (Persist); a session decision keeps
+// it, an "always" allow or unblock joins sandbox.egress.unblocked and a
+// user block sandbox.egress.block (Persist); a session decision keeps
 // nothing. A sandbox without a registration fails closed in managed mode.
 func (m *Manager) keepDecision(ctx context.Context, b *box, kind, host, scope, approvalID string) (stored bool, err error) {
 	return m.keepDecisionAt(ctx, b, kind, host, 0, scope, approvalID)

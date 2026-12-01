@@ -26,7 +26,7 @@
 //
 // Neither variable is a way around an organization's policy: both only turn
 // the run into a host run. On a managed host whose organization requires the
-// harness in a sandbox (openshell.admin or a profile's sandbox required_for),
+// harness in a sandbox (sandbox.admin or a profile's sandbox required_for),
 // the harness's host hooks are refused by the managed gateway's
 // require-sandbox gate, which never reads these variables.
 package wrapper

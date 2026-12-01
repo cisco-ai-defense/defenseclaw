@@ -981,7 +981,7 @@ func (m *Manager) EndCreate(name, id string) {
 }
 
 // keepIgnored is what a mounted project's undo point keeps a copy of
-// (openshell.workdir.undo_ignored): the directory names and the cap on the
+// (sandbox.workdir.undo_ignored): the directory names and the cap on the
 // copies, or nothing while the key is off.
 func (m *Manager) keepIgnored() ([]string, int64) {
 	u := m.config().Sandbox.Workdir.UndoIgnored

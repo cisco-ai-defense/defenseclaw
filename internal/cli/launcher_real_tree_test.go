@@ -222,7 +222,7 @@ func TestLauncherManagedConfigTakesThePortsAndGatewayFromTheDaemon(t *testing.T)
 	// An organization pack is the administrator's file: the CLI does not
 	// load it by name from the user's own pack folder (GAP-0478).
 	if org := launcherManagedConfig(base, &sandboxapi.Status{Enabled: true, Pack: "contractors"}); org.Sandbox.Pack != "" {
-		t.Errorf("organization pack copied into openshell.pack: %q", org.Sandbox.Pack)
+		t.Errorf("organization pack copied into sandbox.pack: %q", org.Sandbox.Pack)
 	}
 	// An unreachable daemon leaves the config as it was.
 	if launcherManagedConfig(base, nil) != base {

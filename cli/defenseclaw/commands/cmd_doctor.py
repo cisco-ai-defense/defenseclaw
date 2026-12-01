@@ -1363,7 +1363,7 @@ def _check_sandbox(
 ) -> None:
     """The Sandbox section: the Go ``sandbox doctor`` checks, one row each.
 
-    Skipped (one row) while ``openshell.enabled`` is off, so hosts that never
+    Skipped (one row) while ``sandbox.enabled`` is off, so hosts that never
     set sandboxes up do not pay for Docker and OpenShell probes.
     """
     from defenseclaw.gateway import resolve_gateway_binary
@@ -1373,13 +1373,13 @@ def _check_sandbox(
     # Identity check: a stand-in config object must not read as enabled.
     enabled = getattr(openshell, "enabled", False) is True
     if host_os() == "windows":
-        # Skipped whatever openshell.enabled holds: a team config can carry
+        # Skipped whatever sandbox.enabled holds: a team config can carry
         # it from Linux or macOS, and the platform wins (GAP-0246).
         _emit(
             "skip",
             "Sandboxes",
             "OpenShell sandboxes run on Linux and macOS only; Windows and WSL2 are not supported"
-            + ("; openshell.enabled has no effect here" if enabled else ""),
+            + ("; sandbox.enabled has no effect here" if enabled else ""),
             r=r,
             check_id="doctor.sandbox.platform",
             reason_code="sandbox-platform-unsupported",
@@ -1389,7 +1389,7 @@ def _check_sandbox(
         _emit(
             "skip",
             "Sandboxes",
-            "off (openshell.enabled is false); run 'defenseclaw sandbox setup' to run agents in OpenShell sandboxes",
+            "off (sandbox.enabled is false); run 'defenseclaw sandbox setup' to run agents in OpenShell sandboxes",
             r=r,
             check_id="doctor.sandbox.enabled",
             reason_code="sandbox-disabled",
@@ -5736,7 +5736,7 @@ def _subsystem_expected_enabled(cfg, sub: str) -> bool | None:
         return True
     if sub == "sandbox":
         # The gateway runs the sandbox subsystem when OpenShell sandboxes are
-        # on (openshell.enabled: running, or degraded while a listener or the
+        # on (sandbox.enabled: running, or degraded while a listener or the
         # manager fails). Where sandboxes are unsupported (a platform other
         # than Linux or macOS, managed_enterprise) it reports them disabled
         # on purpose, which is no stale sidecar.

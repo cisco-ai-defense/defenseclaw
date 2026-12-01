@@ -763,7 +763,7 @@ func shadowRemediation(name, host string, reached bool) string {
 		(!p.Prefix.IsValid() || p.Prefix.IsSingleIP()) && p.String() == host {
 		return check + "block it: defenseclaw sandbox policy block " + host + "."
 	}
-	return check + "add it to openshell.egress.block."
+	return check + "add it to sandbox.egress.block."
 }
 
 // observeInference counts a model call OpenShell's inference route

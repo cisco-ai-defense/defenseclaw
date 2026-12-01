@@ -32,7 +32,7 @@ var AdminE2fsprogsTools = []string{"mke2fs", "debugfs"}
 const PackageE2fsprogsDir = "/opt/cisco/defenseclaw/share/e2fsprogs"
 
 // AdminE2fsprogsToolDir is the folder the MicroVM driver gets e2fsprogs
-// from under the administrator's enterprise.openshell.e2fsprogs_dir: its
+// from under the administrator's enterprise.sandbox.openshell.e2fsprogs_dir: its
 // sbin or bin (an e2fsprogs install prefix, the layout of Homebrew's keg
 // and of make install), else the folder itself when it holds the tools.
 // The first of them holding both mke2fs and debugfs wins, so the one folder
@@ -85,7 +85,7 @@ func managedE2fsprogsToolDir(adminDir, packageDir, home string, uid int, trusted
 			if problem := inaccessibleE2fsprogsProblem(adminDir); problem != "" {
 				return "", problem
 			}
-			return "", fmt.Sprintf("the administrator's e2fsprogs %s holds no mke2fs and debugfs side by side; set enterprise.openshell.e2fsprogs_dir to the install prefix or the folder that holds both tools", adminDir)
+			return "", fmt.Sprintf("the administrator's e2fsprogs %s holds no mke2fs and debugfs side by side; set enterprise.sandbox.openshell.e2fsprogs_dir to the install prefix or the folder that holds both tools", adminDir)
 		}
 		if trustedAdmin == nil {
 			return "", fmt.Sprintf("the administrator's e2fsprogs %s cannot be trusted without a directory check", tools)
@@ -130,7 +130,7 @@ func managedE2fsprogsToolDir(adminDir, packageDir, home string, uid int, trusted
 	if problem := inaccessibleE2fsprogsProblem(packageDir); problem != "" {
 		return "", problem
 	}
-	return "", "MicroVM sandboxes need mke2fs and debugfs in the administrator's enterprise.openshell.e2fsprogs_dir, your own ~/.local/opt/e2fsprogs/sbin, or the managed package; a Homebrew keg is not used on a managed computer"
+	return "", "MicroVM sandboxes need mke2fs and debugfs in the administrator's enterprise.sandbox.openshell.e2fsprogs_dir, your own ~/.local/opt/e2fsprogs/sbin, or the managed package; a Homebrew keg is not used on a managed computer"
 }
 
 // inaccessibleE2fsprogsProblem is used only after no complete pair could be

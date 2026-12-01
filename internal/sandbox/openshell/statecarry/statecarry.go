@@ -21,7 +21,7 @@
 // running while `defenseclaw rollback` puts back the data directory of the
 // install the last upgrade replaced. That data directory is from before the
 // upgrade, so it has none of what DefenseClaw set up for the sandboxes
-// since: openshell.enabled was off, the gateway opened no sandbox ingress
+// since: sandbox.enabled was off, the gateway opened no sandbox ingress
 // and the hook bindings were gone, so every hook of a running sandbox failed
 // closed ("gateway unreachable") and `sandbox list` refused, under the
 // restored install and under the next upgrade, which starts from the data
@@ -72,7 +72,7 @@ type Options struct {
 	// DataDir and Config are the install it makes live.
 	DataDir, Config string
 	// OnlyIfUnset carries nothing when the live install has a sandbox setup
-	// of its own (openshell.enabled on, or a sandbox record). An upgrade
+	// of its own (sandbox.enabled on, or a sandbox record). An upgrade
 	// after a rollback by an earlier release uses it: the older install may
 	// have set up sandboxes since, and then its setup is the one in use.
 	OnlyIfUnset bool

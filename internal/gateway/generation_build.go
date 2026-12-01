@@ -327,7 +327,7 @@ func buildGeneration(ctx context.Context, in generationInputs) (*Generation, err
 var loadSandboxGenerationPack = packs.LoadGenerationPack
 
 // loadSandboxRequiredPacks loads every custom required sandbox pack that a
-// floor of cfg names (openshell.admin, alone and with each guardrail
+// floor of cfg names (sandbox.admin, alone and with each guardrail
 // profile's sandbox section) as the sandbox routes load it. A pack that
 // does not load (malformed, a value it does not build with, missing, a
 // file standard users could change, or content other than its pin) fails

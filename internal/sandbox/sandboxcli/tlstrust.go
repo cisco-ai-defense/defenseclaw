@@ -32,7 +32,7 @@ import (
 
 // CheckIDTLSTrust is the doctor row of sandbox TLS trust: whether probed
 // certificates, as this network presents them, verify with what a sandbox
-// trusts (the image's public roots plus openshell.trusted_ca_bundle).
+// trusts (the image's public roots plus sandbox.openshell.trusted_ca_bundle).
 const CheckIDTLSTrust = "tls-trust"
 
 // Probe a build download host as well as model providers: providers may be
@@ -51,7 +51,7 @@ type TLSTrust struct {
 	// would get it.
 	Chain func(ctx context.Context, host string) ([]*x509.Certificate, error)
 	// SandboxRoots are the public roots a sandbox image trusts without
-	// openshell.trusted_ca_bundle, and where they were read from
+	// sandbox.openshell.trusted_ca_bundle, and where they were read from
 	// (openshell.PublicRoots).
 	SandboxRoots func() (*x509.CertPool, string, error)
 	// HostRoots is what this computer trusts (nil: the system's).

@@ -30,9 +30,9 @@ import (
 )
 
 // Compute driver selection for managed sandboxes (owner decision
-// 2026-10-10): on Linux, enterprise.openshell.driver vm or auto wants the
+// 2026-10-10): on Linux, enterprise.sandbox.openshell.driver vm or auto wants the
 // MicroVM driver; where KVM does not work for the user, the sandbox falls back
-// to the docker driver (enterprise.openshell.driver_fallback: docker, the
+// to the docker driver (enterprise.sandbox.openshell.driver_fallback: docker, the
 // default) with every profile floor unchanged, or is refused (none). The
 // probe runs per user at sandbox start, never at login, and its result and the
 // chosen driver go on the sandbox record, the registration, the banner,

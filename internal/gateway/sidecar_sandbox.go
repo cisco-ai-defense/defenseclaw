@@ -57,7 +57,7 @@ var _ SandboxController = (*manager.Manager)(nil)
 const sandboxListenerHost = "127.0.0.1"
 
 // sandboxRuntime is the OpenShell sandbox subsystem the API owns while
-// openshell.enabled: the hook ingress, the egress proxy and the manager.
+// sandbox.enabled: the hook ingress, the egress proxy and the manager.
 // It restarts with the API, whose restart rules cover the listener ports.
 type sandboxRuntime struct {
 	api        *APIServer
@@ -731,9 +731,9 @@ func (rt *sandboxRuntime) serveEgressOn(ctx context.Context, ln net.Listener, ke
 }
 
 // sandboxConfigPersister keeps "always" sandbox decisions in config.yaml
-// (openshell.egress.unblocked / block) through the same write transaction
+// (sandbox.egress.unblocked / block) through the same write transaction
 // the guardrail config API uses, so the ConfigManager reloads them. Always
-// approvals and unblocks never go to openshell.egress.allow: an allow entry
+// approvals and unblocks never go to sandbox.egress.allow: an allow entry
 // lets its name resolve to private addresses, an unblock does not.
 type sandboxConfigPersister struct {
 	api *APIServer

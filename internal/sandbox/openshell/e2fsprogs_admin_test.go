@@ -173,7 +173,7 @@ func TestManagedE2fsprogsToolDirUsesTheGatewayOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	if dir, problem := ManagedE2fsprogsToolDir("", home, uid, trust); dir != "" ||
-		!strings.Contains(problem, "enterprise.openshell.e2fsprogs_dir") ||
+		!strings.Contains(problem, "enterprise.sandbox.openshell.e2fsprogs_dir") ||
 		!strings.Contains(problem, "~/.local/opt/e2fsprogs/sbin") ||
 		!strings.Contains(problem, "Homebrew keg is not used") {
 		t.Fatalf("no account build = %q, %q", dir, problem)

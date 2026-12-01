@@ -761,7 +761,7 @@ func envValue(env []string, key string) string {
 
 // The managed gateway unit's stop sync dials the registration the account's
 // sandbox daemon registered its managed gateway under (the managed
-// openshell.gateway.name, the default name when unset or unread), not the
+// sandbox.openshell.gateway.name, the default name when unset or unread), not the
 // openshell CLI's active one, and notes an unsynced sandbox in the daemon's
 // own state directory, whose feed reads it (GAP-0380, GAP-2081).
 func TestManagedGatewayStopSyncsTheDaemonsRegistration(t *testing.T) {

@@ -93,7 +93,7 @@ func TestRepoPolicyTightens(t *testing.T) {
 		!containsString(eff.Workspace.Review, "scripts/**") || !containsString(eff.Workspace.Review, RepoPolicyPath) {
 		t.Fatalf("lists: block %v masks %v review %v", eff.Egress.Block, eff.Workspace.Masks, eff.Workspace.Review)
 	}
-	wantSetting(t, eff, "egress.block", listValue(eff.Egress.Block), SourceRepo, "pack open + openshell.egress.block + "+RepoPolicyConstraint)
+	wantSetting(t, eff, "egress.block", listValue(eff.Egress.Block), SourceRepo, "pack open + sandbox.egress.block + "+RepoPolicyConstraint)
 	if dec := eff.DecideEgress("files.example.net", 443); dec.Allowed || dec.Rule != RuleBlock {
 		t.Fatalf("decision = %+v", dec)
 	}

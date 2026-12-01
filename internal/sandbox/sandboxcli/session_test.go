@@ -200,11 +200,11 @@ func TestW4B2CopyApplyKeepsNewlyAttachedSession(t *testing.T) {
 // when it ends and nothing is left in it to bring back or undo, by the rules
 // of --rm: a mounted folder's changes nobody kept keep their undo point, and
 // a copy whose work was not brought back keeps the sandbox, saying why.
-// --keep and openshell.keep_headless keep it; interactive sessions and
+// --keep and sandbox.openshell.keep_headless keep it; interactive sessions and
 // detached runs are unchanged (#948).
 func TestHeadlessRunDeletesItsSandbox(t *testing.T) {
 	const gone = "sandbox " + sbName + " deleted: nothing is left in it to bring back or undo " +
-		"(a one-prompt run's sandbox; --keep or openshell.keep_headless keeps it)"
+		"(a one-prompt run's sandbox; --keep or sandbox.openshell.keep_headless keeps it)"
 	piped := func(ta *testApp) {
 		ta.IO.TTY = false
 		noChanges(ta)
@@ -234,7 +234,7 @@ func TestHeadlessRunDeletesItsSandbox(t *testing.T) {
 		{name: "one prompt on a terminal", setup: noChanges, opts: RunOptions{Harness: "claude", Prompt: "reply ok"},
 			check: deleted(false), want: []string{gone}},
 		{name: "changes nobody kept keep the undo point", setup: changed, opts: RunOptions{Harness: "claude", Prompt: "fix it"},
-			check: deleted(true), want: []string{"sandbox " + sbName + " deleted (a one-prompt run's sandbox; --keep or openshell.keep_headless keeps it); " +
+			check: deleted(true), want: []string{"sandbox " + sbName + " deleted (a one-prompt run's sandbox; --keep or sandbox.openshell.keep_headless keeps it); " +
 				"its undo point is kept because nobody accepted the changes", "undo: defenseclaw sandbox undo " + sbName}},
 		{name: "changes kept with --yes", setup: changed, opts: RunOptions{Harness: "claude", Prompt: "fix it", Yes: true},
 			check: deleted(false), want: []string{"kept: the changes stay in the folder", gone}},
@@ -1890,7 +1890,7 @@ func TestConnectPassesTheRunsOptionsAndBanner(t *testing.T) {
 	has(t, ta.output(), "Model     mock-model", "OPENAI_API_KEY comes from --credential", "Secret    OPENAI_API_KEY → host.openshell.internal:38221 only")
 }
 
-// PR 1022 live retest N4: with openshell.egress.block_large_uploads on, the
+// PR 1022 live retest N4: with sandbox.egress.block_large_uploads on, the
 // run banner said only "network: open + blocklist". Its Uploads line names
 // what the block cuts, from the policy the sandbox runs under, on a run and
 // on a connect; the organization's block says whose it is.
@@ -1898,7 +1898,7 @@ func TestConnectPassesTheRunsOptionsAndBanner(t *testing.T) {
 // The block only reports an upload to a host the user unblocked or an allow
 // list names (egress.exemptFromUploadBlock): the line said every first
 // upload over the threshold is cut, with files.example.net on
-// openshell.egress.allow (PR 1022 review of N4).
+// sandbox.egress.allow (PR 1022 review of N4).
 func TestBannerNamesTheLargeUploadBlock(t *testing.T) {
 	const cut = "Uploads   an upload of more than 1 MiB to a host the sandbox has not contacted before is cut, except to "
 	policy := func(source string, extra ...sandboxapi.Setting) func(sandboxapi.ExplainRequest, *sandboxapi.Explain) {

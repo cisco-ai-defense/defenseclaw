@@ -38,7 +38,7 @@ func TestOpenShellEnumValuesTakeAnyCase(t *testing.T) {
 	o := &SandboxConfig{}
 	o.Admin.ForeignSandboxes = "Alert"
 	if err := o.Validate(); err != nil || o.Admin.ForeignSandboxes != "alert" {
-		t.Fatalf("loader: openshell.admin mixed case = %v, %q", err, o.Admin.ForeignSandboxes)
+		t.Fatalf("loader: sandbox.admin mixed case = %v, %q", err, o.Admin.ForeignSandboxes)
 	}
 	// The user's own settings keep their exact words (the shared
 	// config_validation_cases corpus refuses `llm: Bedrock`).

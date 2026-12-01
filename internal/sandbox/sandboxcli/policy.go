@@ -311,9 +311,9 @@ func coveredBy(globs []string, entry string) bool {
 
 func adminText(s sandboxapi.AdminStatus) string {
 	if !s.Configured {
-		return "no openshell.admin constraints"
+		return "no sandbox.admin constraints"
 	}
-	// The detail names the authority itself ("openshell.admin is
+	// The detail names the authority itself ("sandbox.admin is
 	// enforced but advisory: …"): once is enough.
 	switch {
 	case s.Detail == "":
@@ -431,7 +431,7 @@ func (a *App) PolicyExplain(ctx context.Context, o PolicyOptions) error {
 	if !managedHost {
 		if lines := a.adminConstraints(); len(lines) > 0 {
 			a.println()
-			a.line(a.bold("Organization constraints") + " (openshell.admin)")
+			a.line(a.bold("Organization constraints") + " (sandbox.admin)")
 			for _, l := range lines {
 				a.line("  " + l)
 			}
@@ -471,7 +471,7 @@ const (
 	explainConstraintWidth = explainWidth - 4 - 23
 )
 
-// adminConstraints lists every openshell.admin key the configuration sets,
+// adminConstraints lists every sandbox.admin key the configuration sets,
 // whatever the pack: a required pack does not hide the others.
 func (a *App) adminConstraints() []string {
 	if a.Cfg == nil {

@@ -25,7 +25,7 @@ import (
 
 // Error codes. They are stable machine tokens; Message is for people.
 const (
-	// CodeDisabled: openshell.enabled is false (or the platform has no
+	// CodeDisabled: sandbox.enabled is false (or the platform has no
 	// sandbox support).
 	CodeDisabled = "disabled"
 	// CodeUnavailable: the daemon is not connected to a supported local
@@ -44,7 +44,7 @@ const (
 	// a git directory outside the folder, a compute driver that mounts no
 	// host folders, and the like; Detail says why); it can run in copy mode.
 	CodeNeedsCopy = "needs_copy"
-	// CodeAdminViolation: openshell.admin refused the request ("blocked by
+	// CodeAdminViolation: sandbox.admin refused the request ("blocked by
 	// your organization's DefenseClaw policy").
 	CodeAdminViolation = "admin_violation"
 	// CodePolicyViolation: the pack, profile or a DefenseClaw invariant
@@ -63,7 +63,7 @@ const (
 	CodeInternal = "internal"
 )
 
-// DisabledMessage is what every surface says while openshell.enabled is
+// DisabledMessage is what every surface says while sandbox.enabled is
 // false: sandbox run, connect and list, the gateway API and the manager.
 const DisabledMessage = "OpenShell sandboxes are off; run `defenseclaw sandbox setup` to turn them on"
 
@@ -101,7 +101,7 @@ const UnavailableSetupChanging = "your organization changed how sandboxes run on
 	"try again in a few minutes"
 
 // OrganizationOffReason is ManagedStatus.Unavailable and the refusal text
-// while the organization has turned sandboxes off (openshell.enabled false).
+// while the organization has turned sandboxes off (sandbox.enabled false).
 const OrganizationOffReason = "sandboxes are turned off by your organization"
 
 // accountNotAllowedTail is shared by the two forms of the refusal an account

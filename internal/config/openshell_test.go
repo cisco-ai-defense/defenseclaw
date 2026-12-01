@@ -46,7 +46,7 @@ func TestOpenShellLoaderDefaults(t *testing.T) {
 	}
 	o := cfg.Sandbox
 	if o.Enabled {
-		t.Fatal("openshell.enabled must default to false")
+		t.Fatal("sandbox.enabled must default to false")
 	}
 	if o.OpenShell.Binary != "openshell" || o.OpenShell.EffectiveBinary() != "openshell" {
 		t.Fatalf("binary = %q", o.OpenShell.Binary)

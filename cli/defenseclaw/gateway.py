@@ -439,7 +439,7 @@ class SandboxAPIError(Exception):
 
     @property
     def admin(self) -> bool:
-        """Whether an openshell.admin constraint refused the request."""
+        """Whether a sandbox.admin constraint refused the request."""
         return self.code == "admin_violation" or bool(self.violation and self.violation.get("admin"))
 
     @property

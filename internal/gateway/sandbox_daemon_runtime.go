@@ -552,7 +552,7 @@ func useCurrentPack(cp sandboxrelay.CurrentPolicy) error {
 }
 
 // managedResolveFloor reads the organization floor F of a resolve answer:
-// the "floor" member of its packs.Effective wire form, in openshell.admin's
+// the "floor" member of its packs.Effective wire form, in sandbox.admin's
 // key names. An answer without one cannot be applied (fail closed).
 func managedResolveFloor(resp sandboxrelay.ResolveResponse) (config.SandboxAdminConfig, error) {
 	if len(resp.Effective) == 0 {
@@ -1154,7 +1154,7 @@ func (d *SandboxDaemon) freshSettings(ctx context.Context) sandboxrelay.DaemonSe
 // the managed gateway now and not trusted within sandboxDaemonSettingsTTL:
 // they carry the administrator's trusted CAs, which decide the image a new
 // sandbox may run. A run right after the administrator pointed
-// openshell.trusted_ca_bundle at a file the gateway refuses started from
+// sandbox.openshell.trusted_ca_bundle at a file the gateway refuses started from
 // the image of the CAs before, while doctor already said none can be used
 // (GAP-0201). A failed read refuses the create.
 func (d *SandboxDaemon) createSettings(ctx context.Context) (sandboxrelay.DaemonSettings, error) {
@@ -2252,7 +2252,7 @@ func managedPostureFatal(me sandboxapi.ManagedExplain) *sandboxapi.Violation {
 }
 
 // managedExplainFloor is the organization floor a managed explain names,
-// in openshell.admin's terms. A setting the explain allows is left unset;
+// in sandbox.admin's terms. A setting the explain allows is left unset;
 // the keys it does not carry (min_profile, required_pack, max_resources)
 // are judged by the managed gateway when the run resolves.
 func managedExplainFloor(me sandboxapi.ManagedExplain) config.SandboxAdminConfig {

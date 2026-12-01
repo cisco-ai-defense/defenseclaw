@@ -65,9 +65,9 @@ func TestListAndStatus(t *testing.T) {
 		t.Fatalf("list json = %s, %v", ta.out.String(), err)
 	}
 	ta.out.Reset()
-	ta.daemon.status.Admin = sandboxapi.AdminStatus{Configured: true, Authority: "advisory", Detail: "openshell.admin is advisory: you own config.yaml"}
+	ta.daemon.status.Admin = sandboxapi.AdminStatus{Configured: true, Authority: "advisory", Detail: "sandbox.admin is advisory: you own config.yaml"}
 	ta.ok(t, ta.Status(bg, "", OutputText))
-	has(t, ta.output(), "Sandboxes       on", "openshell 0.1.1", "Organization    openshell.admin is advisory: you own config.yaml")
+	has(t, ta.output(), "Sandboxes       on", "openshell 0.1.1", "Organization    sandbox.admin is advisory: you own config.yaml")
 	ta.ok(t, ta.fresh().Status(bg, "a-box", OutputText))
 	has(t, ta.output(), "skip-permissions on", "managed tier", "9 requests, 4 tool calls, 1 blocked",
 		"3 destinations contacted, 1 blocked, 2.0 KiB up, 1.0 MiB down")
@@ -400,7 +400,7 @@ func TestUnblock(t *testing.T) {
 	// GAP-0609: --sandbox with --always names the sandbox whose policy
 	// checks it (a managed computer's spelling).
 	ta.ok(t, ta.Unblock(bg, UnblockOptions{Host: "files.example", Sandbox: "box", Always: true}))
-	has(t, ta.output(), "unblocked webhook.site for sandbox box", "unblocked paste.example for every sandbox (saved to openshell.egress.unblocked)",
+	has(t, ta.output(), "unblocked webhook.site for sandbox box", "unblocked paste.example for every sandbox (saved to sandbox.egress.unblocked)",
 		"unblocked files.example for every sandbox")
 	if n := strings.Count(ta.output(), "\n"); n != 3 {
 		t.Fatalf("output (one line each):\n%s", ta.output())
@@ -458,18 +458,18 @@ func TestUndo(t *testing.T) {
 		// Off, a dependency directory undo cannot restore names the key that
 		// makes the next undo point keep a copy of it (#944).
 		{name: "the key that keeps a copy", undo: &workspace.UndoResult{Preview: true, Ignored: []workspace.IgnoredChange{deps}}, undos: 1,
-			want: []string{"openshell.workdir.undo_ignored.enabled: true in ", "config.yaml makes each undo point keep a copy of " +
+			want: []string{"sandbox.workdir.undo_ignored.enabled: true in ", "config.yaml makes each undo point keep a copy of " +
 				"node_modules, .venv, venv (up to 500 MB), so undo restores them; it applies from the next session's start"}},
 		{name: "a directory the key does not name", setup: undoIgnoredOn,
 			undo: &workspace.UndoResult{Preview: true, Ignored: []workspace.IgnoredChange{vendor}}, undos: 1,
-			want: []string{"add vendor to openshell.workdir.undo_ignored.dirs in "}, not: []string{"undo_ignored.enabled: true"}},
+			want: []string{"add vendor to sandbox.workdir.undo_ignored.dirs in "}, not: []string{"undo_ignored.enabled: true"}},
 		{name: "a kept copy is restored", input: "y\n", undo: &workspace.UndoResult{Changes: readme, Ignored: []workspace.IgnoredChange{restoredDeps}},
 			undos: 2, want: []string{"restore node_modules/ from the copy the undo point keeps (1 file added or changed during the session)",
 				"restored: 1 file restored (node_modules/ too, from the copy the undo point keeps)"},
 			not: []string{"undo cannot restore", "undo_ignored"}},
 		{name: "a copy past the cap", setup: undoIgnoredOn, undo: &workspace.UndoResult{Preview: true, Ignored: []workspace.IgnoredChange{overCap}}, undos: 1,
 			want: []string{"undo cannot restore node_modules/ (1 file added or changed during the session, including .bin/tool): " +
-				"delete it and reinstall the packages (for example `npm ci`) (its copy would pass openshell.workdir.undo_ignored.max_mb, 64 MB)"},
+				"delete it and reinstall the packages (for example `npm ci`) (its copy would pass sandbox.workdir.undo_ignored.max_mb, 64 MB)"},
 			not: []string{"makes each undo point keep a copy"}},
 		{name: "commits", opts: UndoOptions{Preview: true}, undos: 1,
 			undo: &workspace.UndoResult{Preview: true, HeadBefore: before, HeadAfter: after, BranchBefore: "main", BranchAfter: "main",
@@ -1651,7 +1651,7 @@ func TestPolicyEditKeepsConcurrentWrites(t *testing.T) {
 // An organization's refusal names the key, the reason, the constraint and
 // the way on (manual test M9: "blocked by your organization's DefenseClaw
 // policy: harness" and nothing else). The violations are the ones package
-// packs produces for each openshell.admin constraint.
+// packs produces for each sandbox.admin constraint.
 func TestAdminRefusalsSayWhy(t *testing.T) {
 	on, off := true, false
 	project := filepath.Join(t.TempDir(), "work", "app")
@@ -1785,7 +1785,7 @@ func TestPolicyOutputFormatting(t *testing.T) {
 			t.Fatalf("explain line of %d characters:\n%s", n, line)
 		}
 	}
-	has(t, out, "more; -o json lists all)", "Organization constraints (openshell.admin)",
+	has(t, out, "more; -o json lists all)", "Organization constraints (sandbox.admin)",
 		"required_pack          strict", "allow_yolo             false", "require_copy_for       ~/clients/*", "egress_allow_only      *.github.com",
 		"egress.allow: 1 entry outside the organization's allow-only list: not reachable")
 }
@@ -1806,7 +1806,7 @@ func TestPolicyShowsTheLargeUploadBlock(t *testing.T) {
 	ta.ok(t, ta.fresh().PolicyShow(bg, PolicyOptions{}))
 	has(t, ta.output(), "egress.block_large_uploads  true (an upload of more than 10 MiB to a host the sandbox had not contacted is cut)")
 	ta.ok(t, ta.fresh().PolicyExplain(bg, PolicyOptions{}))
-	has(t, ta.output(), "openshell.admin.block_large_uploads", "Organization constraints (openshell.admin)", "block_large_uploads    true")
+	has(t, ta.output(), "openshell.admin.block_large_uploads", "Organization constraints (sandbox.admin)", "block_large_uploads    true")
 }
 
 func TestPackCommands(t *testing.T) {
@@ -1873,13 +1873,13 @@ func TestEnableDisableWrappers(t *testing.T) {
 	}
 	has(t, string(bashrc), "sandbox run codex")
 	if c := loadConfig(t, ta); !slices.Equal(c.Sandbox.Wrappers, []string{"claudecode", "codex"}) {
-		t.Fatalf("openshell.wrappers = %v", c.Sandbox.Wrappers)
+		t.Fatalf("sandbox.wrappers = %v", c.Sandbox.Wrappers)
 	}
 	ta.ok(t, ta.Disable(WrapperOptions{Harness: "claude"}))
 	zshrc, _ = os.ReadFile(filepath.Join(ta.home, ".zshrc"))
 	lacks(t, string(zshrc), "sandbox run")
 	if c := loadConfig(t, ta); !slices.Equal(c.Sandbox.Wrappers, []string{"codex"}) {
-		t.Fatalf("openshell.wrappers = %v", c.Sandbox.Wrappers)
+		t.Fatalf("sandbox.wrappers = %v", c.Sandbox.Wrappers)
 	}
 	if err := ta.Enable(WrapperOptions{Harness: "claude", Shell: "tcsh"}); err == nil {
 		t.Fatal("an unsupported shell was accepted")
@@ -1912,7 +1912,7 @@ func TestEnableRefusesWhileSandboxesCannotRun(t *testing.T) {
 				t.Fatalf(".zshrc was written: %v", statErr)
 			}
 			if c := loadConfig(t, ta); len(c.Sandbox.Wrappers) != 0 {
-				t.Fatalf("openshell.wrappers = %v", c.Sandbox.Wrappers)
+				t.Fatalf("sandbox.wrappers = %v", c.Sandbox.Wrappers)
 			}
 			// disable still works, to undo a wrapper an older build wrote.
 			ta.ok(t, ta.Disable(WrapperOptions{Harness: "claude"}))
@@ -1928,7 +1928,7 @@ func TestWrappersInACustomRCFile(t *testing.T) {
 	custom := filepath.Join(ta.home, "dotfiles", "shell.rc")
 	ta.ok(t, ta.Enable(WrapperOptions{Harness: "claude", Shell: "bash", RC: custom}))
 	if c := loadConfig(t, ta); !slices.Equal(c.Sandbox.Wrappers, []string{"claudecode"}) {
-		t.Fatalf("openshell.wrappers = %v", c.Sandbox.Wrappers)
+		t.Fatalf("sandbox.wrappers = %v", c.Sandbox.Wrappers)
 	}
 	has(t, ta.wrappersCheck(bg, false).Detail, "~/dotfiles/shell.rc")
 	ta.ok(t, ta.Teardown(bg, TeardownOptions{DryRun: true}))
@@ -1938,7 +1938,7 @@ func TestWrappersInACustomRCFile(t *testing.T) {
 		t.Fatalf("custom rc after disable = %+v, %v", b, err)
 	}
 	if c := loadConfig(t, ta); len(c.Sandbox.Wrappers) != 0 {
-		t.Fatalf("openshell.wrappers = %v", c.Sandbox.Wrappers)
+		t.Fatalf("sandbox.wrappers = %v", c.Sandbox.Wrappers)
 	}
 	if r, err := ta.loadReceipt(); err != nil || len(r.Wrappers) != 0 {
 		t.Fatalf("receipt wrappers after the last disable = %+v, %v", r, err)
@@ -1954,7 +1954,7 @@ func TestResolveHarness(t *testing.T) {
 	}
 	wantErr(t, errOf(ResolveHarness("vim")), "claude (Claude Code)")
 	// Certification AG-MAC-F8: Antigravity is named as image build, image
-	// list and openshell.harnesses name it, and its command agy works too;
+	// list and sandbox.harnesses name it, and its command agy works too;
 	// Kiro by its connector name, not the kiro-cli-chat nobody types.
 	for _, in := range []string{"antigravity", "agy", "Antigravity"} {
 		if spec, err := ResolveHarness(in); err != nil || spec.Name != "antigravity" {

@@ -138,7 +138,7 @@ def branch_name_problem(value: str) -> str | None:
     return None
 # The next step after an openshell.admin.allow_unblock refusal.
 ADMIN_UNBLOCK_NEXT = "ask your DefenseClaw administrator (openshell.admin.allow_unblock is off)"
-# A saved unblock (openshell.egress.unblocked) the organization's policy ignores.
+# A saved unblock (sandbox.egress.unblocked) the organization's policy ignores.
 ADMIN_UNBLOCK_IGNORED = "your saved unblock is off: openshell.admin.allow_unblock"
 # u on a tool block: DefenseClaw's rules decided it, not the egress policy.
 TOOL_BLOCK_HINT = (
@@ -322,7 +322,7 @@ SANDBOX_HARNESS_SPECS: tuple[tuple[str, str, str], ...] = (
     ("kiro", "Kiro CLI", "kiro-cli-chat"),
     ("opencode", "OpenCode", "opencode"),
 )
-# sandboxcli.defaultHarnesses: the harnesses when openshell.harnesses is empty.
+# sandboxcli.defaultHarnesses: the harnesses when sandbox.harnesses is empty.
 DEFAULT_SANDBOX_HARNESSES: tuple[str, ...] = ("claudecode", "codex")
 # Harness command names (what the user types; sandboxcli.ResolveHarness takes them).
 _HARNESS_COMMANDS = {name: command for name, _label, command in SANDBOX_HARNESS_SPECS}
@@ -1263,7 +1263,7 @@ def decode_status(raw: Any) -> SandboxStatus:
 
 @dataclass(frozen=True)
 class AdminPolicy:
-    """The openshell.admin switches the panel honours before asking the daemon."""
+    """The sandbox.admin switches the panel honours before asking the daemon."""
 
     allow_unblock: bool | None = None
     allowed_harnesses: tuple[str, ...] = ()
@@ -1274,7 +1274,7 @@ class AdminPolicy:
 
 
 def admin_policy_from_config(cfg: object | None) -> AdminPolicy:
-    """The openshell.admin switches of a computer the user administers.
+    """The sandbox.admin switches of a computer the user administers.
 
     A managed computer's policy is not the user's to read from config.yaml:
     there the daemon answers (``admin_policy_from_explain``), so this reads
@@ -1520,7 +1520,7 @@ class SandboxesPanelModel:
     admin: AdminPolicy = field(default_factory=AdminPolicy)
     wrappers: tuple[str, ...] = ()
     harnesses: tuple[str, ...] = ()
-    # openshell.egress.unblocked: the hosts every sandbox may reach.
+    # sandbox.egress.unblocked: the hosts every sandbox may reach.
     saved_unblocks: tuple[str, ...] = ()
     _toasted: dict[tuple[str, str], float] = field(default_factory=dict)
     # Views whose selected item went away in a refresh. The cursor moved to
@@ -2200,7 +2200,7 @@ class SandboxesPanelModel:
         )
 
     def saved_unblock_ignored(self, row: ActivityRow) -> bool:
-        """A block of a host openshell.egress.unblocked lists, while the organization turns unblocks off."""
+        """A block of a host sandbox.egress.unblocked lists, while the organization turns unblocks off."""
         return (
             self.admin.unblock_refused
             and row.blocked_destination
@@ -2819,7 +2819,7 @@ def undo_unrestored(response: Any) -> tuple[dict[str, Any], ...]:
     Files the snapshot holds no copy of: what git ignores and, outside git,
     dependency folders. Undo deletes Python bytecode caches (removed) and puts
     back the directories its undo point keeps a copy of (restored,
-    ``openshell.workdir.undo_ignored``).
+    ``sandbox.workdir.undo_ignored``).
     """
     result = _dict(_dict(response).get("result"))
     return tuple(c for c in _ignored(result) if not c.get("removed") and not c.get("restored"))
@@ -2845,7 +2845,7 @@ def undo_unrestored_lines(response: Any, limit: int = 8) -> tuple[str, ...]:
                 what += f" and {count - len(executables)} more that run on this machine"
         remedy = _text(change.get("remedy"))
         if change.get("over_cap"):
-            remedy += " (its copy would pass openshell.workdir.undo_ignored.max_mb)"
+            remedy += " (its copy would pass sandbox.workdir.undo_ignored.max_mb)"
         lines.append(f"undo cannot restore {path} ({what})" + (f": {remedy}" if remedy else ""))
     if len(unrestored) > limit:
         lines.append(

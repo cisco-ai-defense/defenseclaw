@@ -14,7 +14,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 
-// On a managed standalone host an undeclared openshell.pack_dir is
+// On a managed standalone host an undeclared sandbox.pack_dir is
 // <policy_dir>/sandbox, the administrator's folder that ensure and verify
 // check and the docs stage packs in, not the service-writable
 // <data_dir>/policies/sandbox (rel-1-0-2:GAP-0099, #1206). A custom required
@@ -51,7 +51,7 @@ guardrail:
 				t.Fatal(err)
 			}
 			if cfg.Sandbox.PackDir != want {
-				t.Fatalf("openshell.pack_dir = %q, want <policy_dir>/sandbox %q", cfg.Sandbox.PackDir, want)
+				t.Fatalf("sandbox.pack_dir = %q, want <policy_dir>/sandbox %q", cfg.Sandbox.PackDir, want)
 			}
 			if advisory := cfg.OpenShellPackDirAdvisory(); advisory != "" {
 				t.Fatalf("advisory without a legacy folder: %q", advisory)
@@ -65,7 +65,7 @@ guardrail:
 				t.Fatalf("a required pack staged as documented is refused: %v", err)
 			}
 			if staged := filepath.Join(layout.PolicyDir, DefaultOpenShellPackDirName); cfg.Sandbox.PackDir != staged {
-				t.Fatalf("openshell.pack_dir with the documented policy_dir = %q, want %q", cfg.Sandbox.PackDir, staged)
+				t.Fatalf("sandbox.pack_dir with the documented policy_dir = %q, want %q", cfg.Sandbox.PackDir, staged)
 			}
 
 			explicit := minimal + "openshell:\n  pack_dir: /opt/corp/sandbox-packs\n"
@@ -74,7 +74,7 @@ guardrail:
 				t.Fatal(err)
 			}
 			if cfg.Sandbox.PackDir != "/opt/corp/sandbox-packs" {
-				t.Fatalf("an explicit openshell.pack_dir must be kept: got %q", cfg.Sandbox.PackDir)
+				t.Fatalf("an explicit sandbox.pack_dir must be kept: got %q", cfg.Sandbox.PackDir)
 			}
 		})
 	}

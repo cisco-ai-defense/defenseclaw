@@ -153,7 +153,7 @@ func sandboxUnavailableText(avail sandboxAvailability) string {
 
 // sandboxDriverClaim checks the compute driver the caller's daemon chose
 // at sandbox start (its own KVM probe, as the user) against
-// enterprise.openshell.driver and the caller's driver_fallback under floor
+// enterprise.sandbox.openshell.driver and the caller's driver_fallback under floor
 // F, and returns the driver and reason to register, or a typed refusal. A
 // daemon that names no driver gets the gateway's own view (avail). The
 // docker fallback is only for a MicroVM configuration on Linux whose
@@ -229,7 +229,7 @@ func sandboxOperational(cfg *config.Config, floor config.SandboxAdminConfig) san
 	return out
 }
 
-// sandboxEnterprise is enterprise.openshell as the caller's daemon runs
+// sandboxEnterprise is enterprise.sandbox.openshell as the caller's daemon runs
 // with it under floor F: the wanted driver and the caller's own fallback.
 func sandboxEnterprise(cfg *config.Config, floor config.SandboxAdminConfig) sandboxrelay.EnterpriseOpenShell {
 	e := cfg.Enterprise.Sandbox.OpenShell
@@ -250,7 +250,7 @@ func sandboxEnterprise(cfg *config.Config, floor config.SandboxAdminConfig) sand
 }
 
 // sandboxRenderedGateway is the gateway.toml the lifecycle renders from
-// enterprise.openshell and its independent pinned digest. Reading a digest
+// enterprise.sandbox.openshell and its independent pinned digest. Reading a digest
 // of gateway.toml itself would accept a hand edit as its own baseline.
 var sandboxRenderedGateway = func(goos string) (path, digest string) {
 	layout, err := managed.StandaloneLayoutFor(goos)

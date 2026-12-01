@@ -126,7 +126,7 @@ func TestConfigValidateRefusesManagedLiteralCandidates(t *testing.T) {
 	}
 }
 
-// GAP-0049: a staged managed candidate that omits openshell.pack_dir got the
+// GAP-0049: a staged managed candidate that omits sandbox.pack_dir got the
 // loader's default under its own folder, so `config validate` refused a
 // custom pack in <policy_dir>/sandbox that ensure, with the installed
 // config, accepts. The default follows the file's data_dir and policy_dir.

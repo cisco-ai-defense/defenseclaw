@@ -3029,7 +3029,7 @@ func aiDiscoveryNeedsRestart(oldCfg, newCfg *config.Config) bool {
 	// application_protection acts on discovery reports, so the rebuilt
 	// service's first report applies an edit at once. The scan record
 	// folders a full scan reads are fixed when the service is built: the
-	// sandboxes' one exists only while openshell.enabled is on, which a
+	// sandboxes' one exists only while sandbox.enabled is on, which a
 	// hot-reloaded `sandbox setup` turns on, so what a sandbox scan found
 	// never reached the inventory until the gateway restarted (GAP-1962).
 	return !reflect.DeepEqual(oldCfg.AIDiscovery, newCfg.AIDiscovery) ||

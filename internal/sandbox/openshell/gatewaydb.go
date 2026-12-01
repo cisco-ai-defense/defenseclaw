@@ -75,7 +75,7 @@ func GatewayDBNewerText(newer, have string) string {
 // move the database aside, which loses the gateway's sandbox records, or
 // have the organization pin newer again.
 func GatewayDBRecovery(newer string) string {
-	return "ask IT to pin OpenShell " + newer + " or newer again (enterprise.openshell.version); or, only if you can lose OpenShell's records of " +
+	return "ask IT to pin OpenShell " + newer + " or newer again (enterprise.sandbox.openshell.version); or, only if you can lose OpenShell's records of " +
 		"your sandboxes, stop your sandboxes and move ~/.local/state/openshell/gateway/openshell.db (with openshell.db-wal and " +
 		"openshell.db-shm beside it) to another folder: the next sandbox command then starts this OpenShell on a new database, " +
 		"and the stopped containers of the sandboxes it no longer knows stay in docker until you remove them (`docker rm`)"

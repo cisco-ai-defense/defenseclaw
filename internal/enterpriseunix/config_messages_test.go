@@ -85,7 +85,7 @@ func TestManagedConfigEnumLeavesOutTheUnsetChoice(t *testing.T) {
 		t.Fatalf("connector hook_fail_mode error = %q", got)
 	}
 	// GAP-2226: config validate on a managed host (PlainConfigRefusal) words
-	// enterprise.openshell.install the same way.
+	// enterprise.sandbox.openshell.install the same way.
 	install := &config.V8SchemaError{Path: "$.enterprise.openshell.install", Keyword: "enum", Expected: `one of ["","prerequisite","setup"]`, Value: "bogusmode"}
 	got, ok := h.env.PlainConfigRefusal(install, "/tmp/admin.yaml", nil)
 	if !ok || !strings.Contains(got, "allowed values: prerequisite, setup.") || strings.Contains(got, "allowed values: ,") {

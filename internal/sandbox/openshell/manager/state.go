@@ -148,7 +148,7 @@ type record struct {
 	Verify *verifyRecord `json:"verify,omitempty"`
 
 	// TokenDelivery is how the sandbox received its ingress token
-	// (openshell.token_delivery at create).
+	// (sandbox.openshell.token_delivery at create).
 	TokenDelivery string `json:"token_delivery,omitempty"`
 
 	// Gateway, GatewayEndpoint and GatewayWorkspace say where the sandbox
@@ -553,7 +553,7 @@ func RecordedSandboxes(dataDir string) []RecordedSandbox {
 // RemoveSandboxState is the local half of the daemon's delete (cleanup and
 // deleteRetained) for a sandbox that is gone from the OpenShell gateway
 // while the daemon is not running: sandbox teardown deletes it there
-// directly, and turns openshell.enabled off, so no daemon would reconcile
+// directly, and turns sandbox.enabled off, so no daemon would reconcile
 // it later. It releases a live mount (the protection pins PlanMount set in
 // the project's .git, and the mask files), deletes the pre-session snapshot
 // and its refs or the copy-mode state, the run files, a kept run log and the

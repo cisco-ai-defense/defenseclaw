@@ -33,14 +33,14 @@ import (
 
 // Rendered-config mode. On a standalone managed host the administrator's
 // DefenseClaw lifecycle renders the OpenShell gateway's configuration from
-// enterprise.openshell into a root-owned file (gateway.toml, and gateway.env
+// enterprise.sandbox.openshell into a root-owned file (gateway.toml, and gateway.env
 // for the settings that are not TOML) and nothing else writes it. The user's
 // sandbox daemon reads that file, never edits it, and compares what the
 // gateway it drives actually runs against it (drift).
 
 // ErrRenderedGateway means a change was asked of a gateway whose
 // configuration the administrator renders.
-var ErrRenderedGateway = errors.New("openshell: the gateway configuration is rendered from enterprise.openshell by your administrator and cannot be changed here")
+var ErrRenderedGateway = errors.New("openshell: the gateway configuration is rendered from enterprise.sandbox.openshell by your administrator and cannot be changed here")
 
 // RenderedPaths are the rendered files a GatewayConfigurator reads in place
 // of the user's own gateway.toml and gateway.env.
@@ -87,8 +87,9 @@ func (r RenderedGateway) dockerNamespace() string {
 	return ManagedDockerNamespace
 }
 
-// renderedHeader marks the files the lifecycle owns.
-const renderedHeader = "# Written by the DefenseClaw enterprise lifecycle from enterprise.openshell. Do not edit.\n"
+// renderedHeader marks the files the lifecycle owns. Its bytes are part of
+// the rendered digest, so they stay the same across upgrades.
+const renderedHeader = "# Written by the DefenseClaw enterprise lifecycle from enterprise.openshell. Do not edit.\n" // config_version 9 spelling, kept
 
 // GatewayRenderedDigestFile pins the lifecycle's intended render independently
 // of gateway.toml, so a later hand edit cannot redefine its own baseline.
@@ -363,7 +364,7 @@ type SettingDrift struct {
 }
 
 func (d SettingDrift) String() string {
-	return fmt.Sprintf("%s is %s, enterprise.openshell renders %s", d.Field, d.Have, d.Want)
+	return fmt.Sprintf("%s is %s, enterprise.sandbox.openshell renders %s", d.Field, d.Have, d.Want)
 }
 
 // Drift lists where the gateway configuration s describes differs from want.

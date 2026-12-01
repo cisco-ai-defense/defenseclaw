@@ -31,7 +31,7 @@
 //
 // Resolve layers pack ⊕ user openshell keys ⊕ run flags ⊕ the project's
 // repository policy (.defenseclaw/sandbox.yaml, which only tightens) and
-// then clamps the result by openshell.admin, reporting every attempted
+// then clamps the result by sandbox.admin, reporting every attempted
 // loosening as a Violation; Effective.Allow checks runtime actions against
 // the same policy.
 package packs
@@ -237,7 +237,7 @@ type WorkspacePolicy struct {
 	// Masks are project-relative globs of secret files that appear empty.
 	Masks []string `yaml:"masks" json:"masks"`
 	// Unmask are project-relative globs that stay visible despite a mask,
-	// such as committed templates (.env.example). openshell.workdir.unmask
+	// such as committed templates (.env.example). sandbox.workdir.unmask
 	// and --unmask add to them.
 	Unmask []string `yaml:"unmask" json:"unmask"`
 	// Review are project-relative globs of files that can run code on the
@@ -423,7 +423,7 @@ func ParseIn(data []byte, source, packDir string) (*Pack, error) {
 }
 
 // loadParent loads the parent of the pack at source: a built-in pack or a
-// custom pack in openshell.pack_dir, by name.
+// custom pack in sandbox.pack_dir, by name.
 func loadParent(source, ref string, parent parentLoader) (*Pack, error) {
 	ref = strings.TrimSpace(ref)
 	if parent == nil {
@@ -431,7 +431,7 @@ func loadParent(source, ref string, parent parentLoader) (*Pack, error) {
 	}
 	if !packNamePattern.MatchString(ref) {
 		return nil, packErr(source, "extends", "invalid_value",
-			"%q must name a built-in pack (%s) or a custom pack in openshell.pack_dir", truncateText(ref, 80), strings.Join(BuiltinNames(), ", "))
+			"%q must name a built-in pack (%s) or a custom pack in sandbox.pack_dir", truncateText(ref, 80), strings.Join(BuiltinNames(), ", "))
 	}
 	base, err := parent(ref)
 	if err == nil {
@@ -869,7 +869,7 @@ func (v *validator) ports(field string, ports []int) []int {
 }
 
 // projectGlobs accepts project-relative globs under the same rules as the
-// openshell.workdir keys (config.ValidateOpenShellProjectGlob): no absolute
+// sandbox.workdir keys (config.ValidateOpenShellProjectGlob): no absolute
 // paths, no ".." segments, no NUL bytes.
 func (v *validator) projectGlobs(field string, globs []string) []string {
 	if !v.listLimit(field, len(globs), MaxListEntries) {

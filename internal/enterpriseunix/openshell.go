@@ -29,10 +29,10 @@ import (
 	systemdunits "github.com/defenseclaw/defenseclaw/packaging/systemd"
 )
 
-// Enterprise OpenShell lifecycle (spec section 2.8). When openshell.enabled
+// Enterprise OpenShell lifecycle (spec section 2.8). When sandbox.enabled
 // is set on a standalone managed host the lifecycle
 //
-//   - renders the OpenShell gateway's configuration from enterprise.openshell
+//   - renders the OpenShell gateway's configuration from enterprise.sandbox.openshell
 //     into root-owned files under <ConfigDir>/openshell (openshell_render.go),
 //   - installs and enables, for every account, the user units that run the
 //     account's sandbox daemon and its OpenShell gateway, and the root-owned
@@ -117,17 +117,17 @@ const (
 // openshellSettings are the sandbox settings the lifecycle derives from the
 // validated administrator config.
 type openshellSettings struct {
-	// Enabled is openshell.enabled.
+	// Enabled is sandbox.enabled.
 	Enabled bool
 	// Install is prerequisite or setup; Driver docker, vm or auto (auto on
 	// Linux only: the per-user KVM probe picks vm or docker at sandbox
 	// start).
 	Install, Driver string
 	// Fallback is the host's docker fallback of the MicroVM driver
-	// (enterprise.openshell.driver_fallback tightened by openshell.admin):
+	// (enterprise.sandbox.openshell.driver_fallback tightened by sandbox.admin):
 	// docker, none, or "" where none applies (macOS, the docker driver).
 	Fallback string
-	// Version is the effective enterprise.openshell.version: an exact version,
+	// Version is the effective enterprise.sandbox.openshell.version: an exact version,
 	// a range or "" (any supported release). RaisedFrom keeps a lower pin.
 	Version, RaisedFrom string
 	// FloorConflict says the configured range ends at or below the floor.
@@ -136,11 +136,11 @@ type openshellSettings struct {
 	E2fsprogsDir  string
 	// TelemetryAllowed is openshell.admin.allow_upstream_telemetry.
 	TelemetryAllowed bool
-	// RequiredFor says openshell.admin or a profile's sandbox section sets
+	// RequiredFor says sandbox.admin or a profile's sandbox section sets
 	// required_for, which the docker_group_members advisory then covers
 	// (GAP-0554).
 	RequiredFor bool
-	// AllowDowngrade is enterprise.openshell.allow_downgrade: a setup pin
+	// AllowDowngrade is enterprise.sandbox.openshell.allow_downgrade: a setup pin
 	// below a release an account ran is applied, with a warning per
 	// account, instead of refused (rel-1-0-10:GAP-1781).
 	AllowDowngrade bool
@@ -178,7 +178,7 @@ func openshellSettingsOf(goos string, cfg *config.Config) openshellSettings {
 	return s
 }
 
-// requiredForConfigured reports whether openshell.admin or any guardrail
+// requiredForConfigured reports whether sandbox.admin or any guardrail
 // profile's sandbox section sets required_for.
 func requiredForConfigured(cfg *config.Config) bool {
 	if cfg == nil {
@@ -456,7 +456,7 @@ type desiredLink struct {
 // openshellPlan is what one apply installs for the sandbox subsystem.
 type openshellPlan struct {
 	// downgraded are the accounts that already ran a release above the
-	// setup pin, which enterprise.openshell.allow_downgrade let through:
+	// setup pin, which enterprise.sandbox.openshell.allow_downgrade let through:
 	// ensure warns for each (rel-1-0-10:GAP-1781). The switch then removes
 	// their install record, so only this plan still knows them.
 	downgraded []accountAbovePin
@@ -483,7 +483,7 @@ type openshellPlan struct {
 }
 
 // planOpenShell adds the sandbox subsystem to the plan: its files, folders
-// and links when openshell.enabled is set, and the links to remove when it
+// and links when sandbox.enabled is set, and the links to remove when it
 // is not. Files the previous deployment wrote that are no longer wanted are
 // removed by the plan's stale list.
 func (l *lifecycle) planOpenShell(ctx context.Context, p *plan) error {
@@ -510,14 +510,14 @@ func (l *lifecycle) planOpenShell(ctx context.Context, p *plan) error {
 		return nil
 	}
 	if settings.FloorConflict {
-		return fmt.Errorf("enterprise.openshell.version %q has no release at or above the OpenShell %s floor; set a range that includes %s or later",
+		return fmt.Errorf("enterprise.sandbox.openshell.version %q has no release at or above the OpenShell %s floor; set a range that includes %s or later",
 			settings.Version, openshell.SupportedMin, openshell.SupportedMin)
 	}
 
 	// An enabled setup needs a release this build can install. Older releases
 	// refused an enabled setup without that pin too.
 	if settings.Install == config.EnterpriseOpenShellInstallSetup && openshell.TarballPins[settings.Version] == nil {
-		return fmt.Errorf("enterprise.openshell.version %q is not a release this DefenseClaw build can install in setup mode; set it to one of: %s",
+		return fmt.Errorf("enterprise.sandbox.openshell.version %q is not a release this DefenseClaw build can install in setup mode; set it to one of: %s",
 			settings.Version, strings.Join(openshell.PinnedTarballReleases(), ", "))
 	}
 	// OpenShell has no down migration: a pin below a release an account
@@ -583,7 +583,7 @@ func (l *lifecycle) planOpenShell(ctx context.Context, p *plan) error {
 }
 
 // planPackagedMacOSSandbox keeps, with the sandbox subsystem off, what the
-// macOS pkg installs whatever openshell.enabled says
+// macOS pkg installs whatever sandbox.enabled says
 // (scripts/build-macos-enterprise-pkg.sh): the launcher and the launch
 // agents as the pkg wrote them. A pkg has no remover, so they are part of the
 // deployment: ensure keeps or restores them, and uninstall removes them with
@@ -791,7 +791,7 @@ type openshellApplied struct {
 	GatewayPort  int    `json:"gateway_port"`
 	Rendered     string `json:"rendered,omitempty"`
 	DaemonInputs string `json:"daemon_inputs,omitempty"`
-	// E2fsprogsDir is enterprise.openshell.e2fsprogs_dir.
+	// E2fsprogsDir is enterprise.sandbox.openshell.e2fsprogs_dir.
 	E2fsprogsDir string `json:"e2fsprogs_dir,omitempty"`
 	// DockerNamespace is the OpenShell sandbox namespace (sandbox_label) of
 	// the docker gateways the render starts: the docker driver and the

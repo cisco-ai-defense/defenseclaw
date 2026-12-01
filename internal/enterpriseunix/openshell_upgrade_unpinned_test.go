@@ -48,7 +48,7 @@ func TestPackageUpgradeKeepsUnpinnedDisabledOpenShellConfig(t *testing.T) {
 			if err != nil || upgraded.ProductVersion != "1.0.4" || h.read(h.env.Layout.ConfigPath) != string(legacy) {
 				t.Fatalf("upgrade changed prior state: record %+v, error %v", upgraded, err)
 			}
-			if got := messagesOf(r.Warnings, codeOpenShellPrerequisite); !strings.Contains(got, "enterprise.openshell.version") {
+			if got := messagesOf(r.Warnings, codeOpenShellPrerequisite); !strings.Contains(got, "enterprise.sandbox.openshell.version") {
 				t.Fatalf("unpin fix not named: warnings %+v", r.Warnings)
 			}
 		})

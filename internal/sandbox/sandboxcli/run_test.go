@@ -379,7 +379,7 @@ func TestBannerOffersNoTUIOnAManagedComputer(t *testing.T) {
 
 // GAP-0628: a limit or refusal that comes from the caller's profile names
 // the profile and the rule on a managed computer, not the organization's
-// openshell.admin key the user has no file for.
+// sandbox.admin key the user has no file for.
 func TestViolationTextNamesTheProfileOnAManagedComputer(t *testing.T) {
 	ta := newTestApp(t, "")
 	v := &sandboxapi.Violation{Key: "mcp.host_ports", Admin: true, Constraint: "openshell.admin.allow_host_ports",
@@ -616,7 +616,7 @@ func TestRunBanner(t *testing.T) {
 	})
 }
 
-// openshell.llm is the default of --llm, so a run the shell wrapper, the
+// sandbox.llm is the default of --llm, so a run the shell wrapper, the
 // TUI or the macOS app starts (none passes --llm) shares the model
 // credential it names; --llm overrides it for one run, a provider the
 // harness has no credential for gives way to auto, which the run says, and
@@ -647,7 +647,7 @@ func TestRunLLMFromConfig(t *testing.T) {
 			}
 		}
 	}
-	fallback := "openshell.llm is gemini, which Claude Code cannot use, so this run shares the credential --llm auto finds"
+	fallback := "sandbox.llm is gemini, which Claude Code cannot use, so this run shares the credential --llm auto finds"
 	runCases(t, []runCase{
 		{name: "bedrock from the config", setup: configured("bedrock", both), opts: RunOptions{Harness: "claude"},
 			check: profile(profiles.ClaudeBedrockMantleID), not: []string{"bedrock-test-not-a-secret", fallback}},
@@ -656,7 +656,7 @@ func TestRunLLMFromConfig(t *testing.T) {
 		{name: "auto from the config", setup: configured("auto", both), opts: RunOptions{Harness: "claude"},
 			check: profile(profiles.AnthropicID)},
 		{name: "none from the config", setup: configured("none", both), opts: RunOptions{Harness: "claude"},
-			check: profile(""), want: []string{"no model credential is shared (openshell.llm none)"}},
+			check: profile(""), want: []string{"no model credential is shared (sandbox.llm none)"}},
 		{name: "a provider the harness cannot use", setup: configured("gemini", both), opts: RunOptions{Harness: "claude"},
 			check: profile(profiles.AnthropicID), want: []string{fallback}},
 	})
@@ -672,13 +672,13 @@ func TestRunLLMFromConfig(t *testing.T) {
 	ta = newTestApp(t, "")
 	configured("bedrock", map[string]string{"ANTHROPIC_API_KEY": "k"})(ta)
 	wantErr(t, ta.Run(bg, RunOptions{Harness: "codex"}),
-		"openshell.llm bedrock: no credential found (set AWS_BEARER_TOKEN_BEDROCK; `--llm auto` overrides openshell.llm for one run)")
+		"sandbox.llm bedrock: no credential found (set AWS_BEARER_TOKEN_BEDROCK; `--llm auto` overrides sandbox.llm for one run)")
 	if n := ta.creates(); n != 0 {
 		t.Fatalf("create calls = %d, want none", n)
 	}
 }
 
-// openshell.llm is one key for every harness: a harness that shares no
+// sandbox.llm is one key for every harness: a harness that shares no
 // model credential (Kiro, Cursor Agent, Amp, Devin) takes auto without a
 // note on every run; one that shares others but not this one is told.
 func TestRunLLMNotesOnlyAHarnessWithOtherCredentials(t *testing.T) {
@@ -1585,7 +1585,7 @@ func TestCopyLimitsOnTheMicroVMDriver(t *testing.T) {
 		ta.Workspace = &failingCopy{fakeCopy: ta.copy, stageErr: large}
 		err := ta.Run(bg, RunOptions{Harness: "claude", Copy: true, Name: "bigbox"})
 		wantErr(t, err, "stage the project copy: the copy (files and history) is", "above the",
-			"; raise openshell.workdir.max_upload_mb (in MB, 500 by default) in "+ta.tildePath(ta.ConfigPath)+" to copy a larger project")
+			"; raise sandbox.workdir.max_upload_mb (in MB, 500 by default) in "+ta.tildePath(ta.ConfigPath)+" to copy a larger project")
 		if strings.Contains(err.Error(), onlyWay) != (driver == "vm") {
 			t.Errorf("%s: %v", driver, err)
 		}

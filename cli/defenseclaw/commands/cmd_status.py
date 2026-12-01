@@ -395,9 +395,9 @@ def status(app: AppContext, as_json: bool) -> None:
     ux.echo()
 
     if _host_is_windows():
-        # The platform wins over openshell.enabled, which a team config can
+        # The platform wins over sandbox.enabled, which a team config can
         # carry from Linux or macOS (GAP-0246).
-        note = " (openshell.enabled has no effect here)" if _sandboxes_enabled(cfg) else ""
+        note = " (sandbox.enabled has no effect here)" if _sandboxes_enabled(cfg) else ""
         _status_row("Sandbox", ux.dim("not supported on Windows" + note))
     elif _sandboxes_enabled(cfg):
         _status_row("Sandbox", ux._style("on", fg="green") + ux.dim(" (details: defenseclaw sandbox status)"))

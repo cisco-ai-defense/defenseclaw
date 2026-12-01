@@ -47,7 +47,7 @@ func restoredPaths(changes []IgnoredChange) []string {
 	return out
 }
 
-// With openshell.workdir.undo_ignored on, the snapshot keeps a copy of the
+// With sandbox.workdir.undo_ignored on, the snapshot keeps a copy of the
 // dependency directories git ignores, and undo puts them back as they
 // were: an edited command, a new package, a deleted file, a retargeted
 // symlink and a new executable (#944). Review says undo restores them, and

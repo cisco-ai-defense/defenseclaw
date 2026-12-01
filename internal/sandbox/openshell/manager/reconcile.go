@@ -755,7 +755,7 @@ func (m *Manager) reconcileOne(ctx context.Context, name string) {
 // is not found there, or another sandbox has its name), and reports a
 // sandbox created on another gateway registration, endpoint or workspace
 // than gw's: DefenseClaw followed the CLI's active gateway to another one,
-// say, or openshell.gateway changed. Not finding it on gw proves nothing
+// say, or sandbox.openshell.gateway changed. Not finding it on gw proves nothing
 // then, and releasing it would revoke the binding and drop the snapshot of
 // a sandbox that may still run. It is reported (once per place) instead.
 // So is a sandbox created on another compute driver than gw runs now: the

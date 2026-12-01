@@ -284,7 +284,7 @@ func (a *App) runDoctorFor(ctx context.Context, machine openshell.ComputeDriver)
 		case managed:
 			// Without the daemon's answer the policy and the runtime are not
 			// known here: the defaults of a configuration this account does
-			// not have would misstate them ("no openshell.admin constraints").
+			// not have would misstate them ("no sandbox.admin constraints").
 			const unknown = "not known here: your sandbox service did not answer (see DefenseClaw daemon)"
 			rep.Checks = append(rep.Checks,
 				openshell.Check{ID: CheckIDAdmin, Title: "Organization policy", Status: openshell.StatusSkip, Detail: unknown},
@@ -536,7 +536,7 @@ func (a *App) hostGitCheck(ctx context.Context, managed, copyOnly bool) openshel
 
 // everyRunCopies reports whether every sandbox run of this account works
 // on a copy of its project: on a managed computer (the floor makes the
-// workspace a copy), with openshell.workdir.mode copy, or on a compute
+// workspace a copy), with sandbox.workdir.mode copy, or on a compute
 // driver that mounts no host folders.
 func (a *App) everyRunCopies(managed bool, driver string) bool {
 	if managed {
@@ -858,7 +858,7 @@ func (a *App) probeDaemon(ctx context.Context, managed bool) *statusProbe {
 			// setup would stop there (GAP-0307).
 			c.Status, c.Detail = openshell.StatusSkip, "running; sandboxes are off for this account: the OpenShell gateway on this machine is another account's (see Gateway service)"
 		case !st.Enabled:
-			c.Status, c.Detail = openshell.StatusWarn, "openshell.enabled is false: sandboxes are off"
+			c.Status, c.Detail = openshell.StatusWarn, "sandbox.enabled is false: sandboxes are off"
 			c.Fix = &openshell.Fix{Summary: "turn sandboxes on", Command: CommandName + " setup"}
 		case st.Managed != nil && st.PortConflict != nil && st.ManagedOff() != sandboxapi.ManagedOffUnavailable:
 			// An install reason (the case below) outranks the port.
@@ -987,7 +987,7 @@ func gatewayText(g *sandboxapi.Gateway) string {
 // imagesCheck reports the hook-verified harness images a sandbox can start
 // from on the driver the gateway runs: the MicroVM ones (microVM) on the vm
 // driver, which boots no other, else the docker ones. It covers the
-// configured harnesses' (openshell.harnesses, else defaultHarnesses), which
+// configured harnesses' (sandbox.harnesses, else defaultHarnesses), which
 // it warns about when one is not built, and every other harness built for
 // this user and DefenseClaw (`sandbox run kiro` builds one without
 // configuring it). An image Docker no longer has does not count, whatever
@@ -1215,11 +1215,11 @@ func (a *App) adminCheck() openshell.Check {
 	c := openshell.Check{ID: CheckIDAdmin, Title: "Organization policy", Status: openshell.StatusPass}
 	s := packs.AdminStatusFor(a.Cfg)
 	if !s.Configured {
-		c.Detail = "no openshell.admin constraints"
+		c.Detail = "no sandbox.admin constraints"
 		return c
 	}
 	// What is in force, and once whose it is: the row said "advisory:
-	// openshell.admin is enforced but advisory" and named no constraint
+	// sandbox.admin is enforced but advisory" and named no constraint
 	// (GAP-0252).
 	whose := "advisory (you own config.yaml and can change it)"
 	if s.Authority == packs.AuthorityAuthoritative {
@@ -1235,7 +1235,7 @@ func (a *App) adminCheck() openshell.Check {
 	return c
 }
 
-// adminConstraints names each openshell.admin constraint in force, briefly.
+// adminConstraints names each sandbox.admin constraint in force, briefly.
 func adminConstraints(ad config.SandboxAdminConfig) []string {
 	var out []string
 	no := func(allowed *bool, what string) {

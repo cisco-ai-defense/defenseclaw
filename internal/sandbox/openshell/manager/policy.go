@@ -126,7 +126,7 @@ func errUnrecorded(name string) error {
 // lift the blocklist feed or open private networks, drop block entries,
 // relax the network mode. Create refuses such a mount (PlanMount with the
 // policy sources protected); every later resolution checks again, because
-// the configuration (openshell.pack_dir, openshell.pack) can move the
+// the configuration (sandbox.pack_dir, sandbox.pack) can move the
 // policy under a running sandbox, which then fails closed.
 func (m *Manager) checkPolicySources(mode, project string, eff *packs.Effective) error {
 	if mode != config.OpenShellWorkdirMount || project == "" {
@@ -137,7 +137,7 @@ func (m *Manager) checkPolicySources(mode, project string, eff *packs.Effective)
 			m.logf("%s: the sandbox policy source %s overlaps the mounted project %s", gatewaylog.ErrCodeOpenShellPackInvalid, src, project)
 			return &sandboxapi.Error{Code: sandboxapi.CodePackInvalid,
 				Message: "the sandbox policy pack is inside the project folder the sandbox writes, so the agent could change its own policy",
-				Detail:  src + " overlaps " + project + "; keep custom packs outside the project (for example in openshell.pack_dir), or run with --copy"}
+				Detail:  src + " overlaps " + project + "; keep custom packs outside the project (for example in sandbox.pack_dir), or run with --copy"}
 		}
 	}
 	return nil
@@ -229,7 +229,7 @@ func (m *Manager) policyRestored(b *box, eff *packs.Effective) {
 }
 
 // orgPolicy resolves what binds a sandbox whose own policy cannot be
-// resolved: the administrator's constraints (openshell.admin, including a
+// resolved: the administrator's constraints (sandbox.admin, including a
 // required pack) and DefenseClaw's own, which do not depend on the pack the
 // user chose, under the built-in default pack with the sandbox's harness,
 // project and gateway port.

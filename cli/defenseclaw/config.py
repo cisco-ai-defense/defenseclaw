@@ -2114,7 +2114,7 @@ class ScannersConfig:
 # Sandbox profiles, loosest to strictest (mirrors OpenShellProfile* in
 # internal/config/openshell.go).
 OPENSHELL_PROFILES = ("open", "balanced", "strict")
-# openshell.llm and ``sandbox run --llm`` (mirrors OpenShellLLMChoices).
+# sandbox.llm and ``sandbox run --llm`` (mirrors OpenShellLLMChoices).
 OPENSHELL_LLM_CHOICES = ("auto", "none", "anthropic", "claude-oauth", "openai", "bedrock", "gemini")
 # openshell keys an administrator can lock against ``sandbox run`` flags
 # (mirrors OpenShellLockableKeys).
@@ -2136,7 +2136,7 @@ class OpenShellGatewayConfig:
     workspace: str = ""
 
 
-# openshell.workdir.undo_ignored defaults (mirror
+# sandbox.workdir.undo_ignored defaults (mirror
 # DefaultOpenShellUndoIgnoredMaxMB and DefaultOpenShellUndoIgnoredDirs).
 OPENSHELL_UNDO_IGNORED_MAX_MB = 500
 OPENSHELL_UNDO_IGNORED_DIRS = ("node_modules", ".venv", "venv")
@@ -2144,7 +2144,7 @@ OPENSHELL_UNDO_IGNORED_DIRS = ("node_modules", ".venv", "venv")
 
 @dataclass
 class SandboxUndoIgnoredConfig:
-    """``openshell.workdir.undo_ignored``: keep, with a mounted project's undo
+    """``sandbox.workdir.undo_ignored``: keep, with a mounted project's undo
     point, a copy of the dependency directories git ignores, so ``sandbox
     undo`` restores them (Linux mount mode; copy mode is unaffected)."""
 
@@ -2220,10 +2220,10 @@ class SandboxMCPConfig:
 
 @dataclass
 class SandboxAdminConfig:
-    """Administrator sandbox constraints (``openshell.admin``).
+    """Administrator sandbox constraints (``sandbox.admin``).
 
     Runtime-neutral (Go ``config.SandboxAdminConfig``): OpenShell sandboxes
-    read it from ``openshell.admin`` and ``guardrail.profiles.<p>.sandbox``,
+    read it from ``sandbox.admin`` and ``guardrail.profiles.<p>.sandbox``,
     and Agent Substrate actors take the same floor.
 
     Every field is optional; ``None`` / empty imposes no constraint. The Go
@@ -2249,7 +2249,7 @@ class SandboxAdminConfig:
     max_resources: SandboxResourcesConfig = field(default_factory=SandboxResourcesConfig)
     locked: list[str] = field(default_factory=list)
     # Managed identity-based sandbox floor keys (mirrors the Go fields of
-    # the same names). The same type is ``openshell.admin`` (the organization
+    # the same names). The same type is ``sandbox.admin`` (the organization
     # floor) and ``guardrail.profiles.<p>.sandbox`` (a tighten-only overlay).
     # ``None`` is unset (no constraint); the schema refuses an explicit
     # empty list.
@@ -2270,7 +2270,7 @@ class SandboxAdminConfig:
     driver_fallback: str = ""  # docker | none ("" = unset)
     # The runtime keys (Go sandbox_runtime_keys.go, PLAN 7.3). ``runtimes``
     # applies on computers and in clusters; the others are Agent Substrate
-    # keys that ``openshell.admin`` refuses. None / "" is unset.
+    # keys that ``sandbox.admin`` refuses. None / "" is unset.
     runtimes: list[str] | None = None  # openshell | substrate (unset = both)
     sandbox_class: str = ""  # gvisor | microvm (microvm wins)
     idle_suspend_after: str = ""  # Go duration, >= 1m (the shortest wins)
@@ -2316,7 +2316,7 @@ _OPENSHELL_ADMIN_FLOOR_KEYS = (
     "git_push",
 )
 
-# The Agent Substrate floor keys, refused in openshell.admin (Go
+# The Agent Substrate floor keys, refused in sandbox.admin (Go
 # SandboxSubstrateOnlyKeys).
 _SANDBOX_SUBSTRATE_ONLY_KEYS = (
     "sandbox_class",
@@ -2333,7 +2333,7 @@ _SANDBOX_SUBSTRATE_ONLY_KEYS = (
 
 @dataclass
 class EnterpriseOpenShellConfig:
-    """``enterprise.openshell`` as far as Python reads it: the compute driver.
+    """``enterprise.sandbox.openshell`` as far as Python reads it: the compute driver.
 
     The other keys (``install``, ``driver_fallback``, ``version``,
     ``gateway_port``, ``e2fsprogs_dir``, ``allow_downgrade``) are the
@@ -3219,7 +3219,7 @@ class GuardrailProfile:
     rules: GuardrailRulesConfig | None = None
     block_message: str = ""
     connectors: dict[str, PerConnectorGuardrailConfig] = field(default_factory=dict)
-    # Tightens openshell.admin for subjects of this profile; None adds nothing.
+    # Tightens sandbox.admin for subjects of this profile; None adds nothing.
     sandbox: SandboxAdminConfig | None = None
     # Tightens routing.admin for subjects of this profile (Go
     # RoutingPolicyConfig); kept as a mapping, None adds nothing.
@@ -3790,7 +3790,7 @@ def validate_guardrail_profiles(gc: GuardrailConfig) -> None:
 
 # --- Sandbox floors ---------------------------------------------------------
 #
-# openshell.admin is the organization floor and guardrail.profiles.<p>.sandbox
+# sandbox.admin is the organization floor and guardrail.profiles.<p>.sandbox
 # tightens it (Go TightenSandboxAdmin). validate_sandbox_floors mirrors the Go
 # loader's refusals of the managed floor keys message for message (the shared
 # corpus internal/config/testdata/sandbox_floor_cases.yaml pins both). It reads
@@ -4143,7 +4143,7 @@ def _sandbox_ask_keys_error(section: Mapping[str, Any], prefix: str) -> str | No
 
 
 def _sandbox_host_scope_error(admin: Mapping[str, Any]) -> str | None:
-    """openshell.admin refuses the Agent Substrate keys (Go hostScopeError)."""
+    """sandbox.admin refuses the Agent Substrate keys (Go hostScopeError)."""
     for key in _SANDBOX_SUBSTRATE_ONLY_KEYS:
         if admin.get(key) not in (None, ""):
             return (
@@ -4332,8 +4332,8 @@ def _sandbox_tighten_error(base: Mapping[str, Any], overlay: Mapping[str, Any]) 
 
     def intersection_error(key: str, noun: str, left: list[Any], right: list[Any]) -> str:
         return (
-            f"sandbox: combined with openshell.admin, {key} [{', '.join(str(v) for v in right)}] leaves no {noun} "
-            f"(openshell.admin allows [{', '.join(str(v) for v in left)}])"
+            f"sandbox: combined with sandbox.admin, {key} [{', '.join(str(v) for v in right)}] leaves no {noun} "
+            f"(sandbox.admin allows [{', '.join(str(v) for v in left)}])"
         )
 
     pack, pin = str(overlay.get("required_pack") or "").strip(), str(overlay.get("required_pack_digest") or "")
@@ -4341,7 +4341,7 @@ def _sandbox_tighten_error(base: Mapping[str, Any], overlay: Mapping[str, Any]) 
     same_pack = _sandbox_pack_key(pack) == _sandbox_pack_key(base.get("required_pack"))
     if pack and pin and base_pin and pin != base_pin and same_pack:
         return (
-            f"sandbox: combined with openshell.admin, required_pack_digest {pin} contradicts {base_pin} "
+            f"sandbox: combined with sandbox.admin, required_pack_digest {pin} contradicts {base_pin} "
             f"for the same pack {_go_quote(pack)}: no pack content matches both"
         )
     harnesses_base, harnesses = base.get("allowed_harnesses"), overlay.get("allowed_harnesses")
@@ -4366,7 +4366,7 @@ def _sandbox_tighten_error(base: Mapping[str, Any], overlay: Mapping[str, Any]) 
     required = _sandbox_union(base.get("required_for") or [], overlay.get("required_for") or [])
     if (base.get("allowed") is False or overlay.get("allowed") is False) and required:
         return (
-            f"sandbox: combined with openshell.admin, allowed: false contradicts required_for [{', '.join(required)}]: "
+            f"sandbox: combined with sandbox.admin, allowed: false contradicts required_for [{', '.join(required)}]: "
             "a required agent could not run anywhere"
         )
     if isinstance(harnesses_base, list) and isinstance(harnesses, list):
@@ -4379,7 +4379,7 @@ def _sandbox_tighten_error(base: Mapping[str, Any], overlay: Mapping[str, Any]) 
         outside = _sandbox_connectors_outside(_sandbox_canonical_names(required), allowed)
         if outside:
             return (
-                f"sandbox: combined with openshell.admin, required_for [{', '.join(outside)}] is outside "
+                f"sandbox: combined with sandbox.admin, required_for [{', '.join(outside)}] is outside "
                 f"allowed_harnesses [{', '.join(allowed)}]: a required agent could not run anywhere"
             )
     return None
@@ -4388,7 +4388,7 @@ def _sandbox_tighten_error(base: Mapping[str, Any], overlay: Mapping[str, Any]) 
 def validate_sandbox_floors(raw: Mapping[str, Any] | None) -> None:
     """Refuse what the Go loader refuses in the sandbox floors of a raw
     document: every profile ``sandbox`` section (alone and combined with
-    ``openshell.admin``), then ``openshell.admin``'s managed keys, and both
+    ``sandbox.admin``), then ``sandbox.admin``'s managed keys, and both
     under the Secure Client integration. Raises :class:`ValueError` with the
     Go message after its ``config: `` prefix."""
     from defenseclaw import config_writer
@@ -5604,8 +5604,8 @@ class Config:
     update: UpdateConfig = field(default_factory=UpdateConfig)
     # The unified decision model (decision_model:); off by default.
     decision_model: DecisionModelConfig = field(default_factory=DecisionModelConfig)
-    # enterprise.sandbox.openshell (enterprise.openshell before
-    # config_version 10) as loaded. Load only: Python never writes the
+    # enterprise.sandbox.openshell as loaded (config_version 9: enterprise.openshell).
+    # Load only: Python never writes the
     # enterprise block (the lifecycle owns it), so saves leave it alone.
     enterprise_openshell: EnterpriseOpenShellConfig = field(
         default_factory=EnterpriseOpenShellConfig, repr=False, compare=False
@@ -9084,7 +9084,7 @@ def _merge_openshell_resources(raw: Any) -> SandboxResourcesConfig:
 
 
 def _merge_openshell_undo_ignored(raw: Any) -> SandboxUndoIgnoredConfig:
-    """``openshell.workdir.undo_ignored`` with the Go loader defaults for absent keys."""
+    """``sandbox.workdir.undo_ignored`` with the Go loader defaults for absent keys."""
     raw = _openshell_mapping(raw)
     dirs = raw.get("dirs")
     return SandboxUndoIgnoredConfig(
@@ -9185,7 +9185,7 @@ def _openshell_optional_str_list(value: Any) -> list[str] | None:
 
 
 def _merge_openshell_admin(raw: Any) -> SandboxAdminConfig:
-    """Parse ``openshell.admin`` or a profile's ``sandbox`` section (one type,
+    """Parse ``sandbox.admin`` or a profile's ``sandbox`` section (one type,
     as Go ``SandboxAdminConfig``)."""
     admin = _openshell_mapping(raw)
     return SandboxAdminConfig(

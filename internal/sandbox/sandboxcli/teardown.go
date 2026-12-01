@@ -77,7 +77,7 @@ type teardownPlan struct {
 	// or sandboxes are off): teardown then removes the local state of the
 	// recorded sandboxes it deletes on the gateway itself, and of those
 	// already gone from it (stale), which no daemon reconciles once
-	// openshell.enabled is off (manager.RemoveSandboxState).
+	// sandbox.enabled is off (manager.RemoveSandboxState).
 	offline bool
 	// recorded are the sandboxes the daemon keeps records of, by name.
 	recorded map[string]manager.RecordedSandbox
@@ -94,7 +94,7 @@ type teardownPlan struct {
 	gwErr         error
 	client        openshell.Client
 	// disable is set when config.yaml turns sandboxes on
-	// (openshell.enabled), which teardown turns off last.
+	// (sandbox.enabled), which teardown turns off last.
 	disable bool
 	// unhanded says, per copy-mode sandbox, the work it holds that never
 	// came back to the folder (see unhandedWork).
@@ -491,9 +491,9 @@ func (a *App) printTeardown(p *teardownPlan, o TeardownOptions) {
 	}
 	switch {
 	case p.disable:
-		row("config", "turn openshell.enabled off in "+a.tildePath(a.ConfigPath))
+		row("config", "turn sandbox.enabled off in "+a.tildePath(a.ConfigPath))
 	case full && a.Cfg != nil:
-		row("config", "openshell.enabled is already off")
+		row("config", "sandbox.enabled is already off")
 	}
 	if p.gwErr != nil {
 		a.warn("the OpenShell gateway is not reachable (" + truncate(p.gwErr.Error(), 120) + "); only what DefenseClaw can see locally is removed")
@@ -796,9 +796,9 @@ func (a *App) runTeardown(ctx context.Context, p *teardownPlan, o TeardownOption
 	a.pruneWrapperFiles()
 	if p.disable {
 		if err := a.patchConfig(map[string]any{config.SandboxKey + ".enabled": false, config.SandboxKey + ".wrappers": []string{}}); err != nil {
-			a.warn("could not turn openshell.enabled off: " + err.Error())
+			a.warn("could not turn sandbox.enabled off: " + err.Error())
 		} else {
-			a.ok("openshell.enabled is off")
+			a.ok("sandbox.enabled is off")
 		}
 	}
 	if len(errs) > 0 {

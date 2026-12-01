@@ -84,7 +84,7 @@ const (
 
 // Status is GET /api/v1/sandbox/status: the sandbox subsystem as a whole.
 type Status struct {
-	// Enabled mirrors openshell.enabled.
+	// Enabled mirrors sandbox.enabled.
 	Enabled bool `json:"enabled"`
 	// Available reports that the daemon is connected to a supported local
 	// OpenShell gateway; Reason says why not.
@@ -111,7 +111,7 @@ type Status struct {
 	Pack    string      `json:"pack,omitempty"`
 	Profile string      `json:"profile,omitempty"`
 	Admin   AdminStatus `json:"admin"`
-	// ImageBase and HarnessVersions are the openshell.image base and
+	// ImageBase and HarnessVersions are the sandbox.openshell.image base and
 	// harness_versions the daemon builds harness images with: a managed
 	// computer's launcher builds `sandbox image build` with them too, on
 	// the base its runs use (rel-1-0-10:GAP-2064).
@@ -309,7 +309,7 @@ type ManagedStatus struct {
 	OpenShellVersion          string `json:"openshell_version,omitempty"`
 	InstalledOpenShellVersion string `json:"installed_openshell_version,omitempty"`
 	// GatewayPort is the port the organization gives the caller's OpenShell
-	// gateway (enterprise.openshell.gateway_port; 0 from an older daemon).
+	// gateway (enterprise.sandbox.openshell.gateway_port; 0 from an older daemon).
 	GatewayPort int `json:"gateway_port,omitempty"`
 	// DriverReason is why Driver (openshell.DriverReason*): the reason of
 	// the caller's last sandbox start, or of the managed gateway's view
@@ -379,7 +379,7 @@ type Gateway struct {
 	Driver string `json:"driver,omitempty"`
 }
 
-// AdminStatus says whether openshell.admin constrains sandboxes and how far
+// AdminStatus says whether sandbox.admin constrains sandboxes and how far
 // it binds the user.
 type AdminStatus struct {
 	Configured bool `json:"configured"`
@@ -941,7 +941,7 @@ type Violation struct {
 	Enforced   string `json:"enforced,omitempty"`
 	Constraint string `json:"constraint"`
 	Fatal      bool   `json:"fatal,omitempty"`
-	// Admin marks an openshell.admin constraint ("blocked by your
+	// Admin marks a sandbox.admin constraint ("blocked by your
 	// organization's DefenseClaw policy").
 	Admin   bool   `json:"admin,omitempty"`
 	Message string `json:"message"`
@@ -1228,7 +1228,7 @@ const (
 type ApprovalDecision struct {
 	Decision string `json:"decision"`
 	// Always keeps the decision for future sandboxes (approve: the hosts
-	// join openshell.egress.unblocked; reject: openshell.egress.block).
+	// join sandbox.egress.unblocked; reject: sandbox.egress.block).
 	Always bool   `json:"always,omitempty"`
 	Reason string `json:"reason,omitempty"`
 }
@@ -1246,7 +1246,7 @@ type UnblockRequest struct {
 	Host string `json:"host"`
 	// Sandbox scopes the unblock to one sandbox; empty requires Always.
 	Sandbox string `json:"sandbox,omitempty"`
-	// Always keeps the unblock for every sandbox (openshell.egress.allow).
+	// Always keeps the unblock for every sandbox (sandbox.egress.allow).
 	Always bool `json:"always,omitempty"`
 }
 
@@ -1614,7 +1614,7 @@ const CategoryLargeUpload = "large_upload"
 
 // The Category of a block-list refusal whose entry is the pack's, the
 // repository policy's (.defenseclaw/sandbox.yaml) or the host egress
-// firewall's deny rules; the user's own openshell.egress.block keeps the
+// firewall's deny rules; the user's own sandbox.egress.block keeps the
 // proxy's operator_block.
 const (
 	CategoryPackBlock       = "pack_block"

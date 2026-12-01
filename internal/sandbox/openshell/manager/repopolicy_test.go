@@ -137,7 +137,7 @@ func TestPolicyTestUsesTheSandboxDecider(t *testing.T) {
 
 // TestRepoPolicyBlocksSayWhose (GAP-0125): a host the repository policy
 // blocks showed on the feed as "(on your block list)", so a user looked
-// for an openshell.egress.block entry they never set. The line names the
+// for a sandbox.egress.block entry they never set. The line names the
 // repository policy.
 func TestRepoPolicyBlocksSayWhose(t *testing.T) {
 	e := newEnv(t, nil)

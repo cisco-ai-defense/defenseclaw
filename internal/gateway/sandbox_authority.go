@@ -801,8 +801,8 @@ func (a *APIServer) sandboxViewGeneration(cfg *config.Config, reg sandboxreg.Reg
 	return binary.BigEndian.Uint64(sum.Sum(nil)[:8]) >> 1
 }
 
-// sandboxFloorFor is the floor F for profile ("" = openshell.admin alone)
-// and its digest: openshell.admin tightened by the profile's sandbox
+// sandboxFloorFor is the floor F for profile ("" = sandbox.admin alone)
+// and its digest: sandbox.admin tightened by the profile's sandbox
 // section (config.SandboxFloor). An error fails closed: the routes answer
 // sandbox_policy_unloadable.
 var sandboxFloorFor = func(cfg *config.Config, profile string) (config.SandboxAdminConfig, string, error) {

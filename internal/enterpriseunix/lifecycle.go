@@ -1524,7 +1524,7 @@ func (l *lifecycle) buildPlan(ctx context.Context, record *Deployment, account A
 			env.Layout.ConfigPath, writable, env.lifecycleCommand(ActionEnsure))}
 	}
 	// The applied config, unchanged, on the release that applied it, refused
-	// because a sandbox pack it names (the required pack of openshell.admin
+	// because a sandbox pack it names (the required pack of sandbox.admin
 	// or of a profile) was edited in place into one that does not load: no
 	// config to refuse but a policy that does not build, as
 	// policyAssetsChanged reports one the gateway's policy digest refuses:

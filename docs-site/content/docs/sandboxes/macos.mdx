@@ -137,7 +137,7 @@ You can also run setup from the TUI (`defenseclaw tui`, `0`, **Sandboxes (OpenSh
     { type: "out", text: "    Claude Code (claude)  model credential AWS_BEARER_TOKEN_BEDROCK ✓" },
     { type: "out", text: "    Codex (codex)         model credential AWS_BEARER_TOKEN_BEDROCK ✓" },
     { type: "out", text: "  Other harnesses: amp (not verified yet), antigravity, copilot, cursor-agent (not verified yet), devin (not verified yet), hermes, kiro, opencode" },
-    { type: "ok", text: "  ✓ openshell.enabled is on in ~/.defenseclaw/config.yaml" },
+    { type: "ok", text: "  ✓ sandbox.enabled is on in ~/.defenseclaw/config.yaml" },
     { type: "prompt", text: "Make `claude` and `codex` run sandboxed automatically? (shell wrapper; undo any time) [y/N] ", reply: "", pauseMs: 800 },
     { type: "prompt", text: "Build the Claude Code image now? (the first build downloads about 3 GB; otherwise the first `defenseclaw sandbox run claude` builds it) [Y/n] ", reply: "", pauseMs: 800 },
     { type: "out", text: "  Building the Claude Code image (the first build downloads about 3 GB)…" },
@@ -204,7 +204,7 @@ Uploading the copy (412 files, 3.1 MiB)…
 ⚠ not copied (git ignores them, or they are package caches): node_modules/, dist/; install the dependencies inside the sandbox
 ```
 
-The copy is a shallow git clone (`openshell.workdir.git_depth`) plus your working tree, up to `openshell.workdir.max_upload_mb`. Secret files are held back.
+The copy is a shallow git clone (`sandbox.workdir.git_depth`) plus your working tree, up to `sandbox.workdir.max_upload_mb`. Secret files are held back.
 
 ## Bring the changes back
 
@@ -229,7 +229,7 @@ The gateway listens on `127.0.0.1:17670` for the account that started it, so onl
 
 ## Undo
 
-`defenseclaw sandbox teardown` removes this install's sandboxes, images and MicroVM disks, restores the gateway configuration from before setup and turns `openshell.enabled` off. OpenShell stays installed.
+`defenseclaw sandbox teardown` removes this install's sandboxes, images and MicroVM disks, restores the gateway configuration from before setup and turns `sandbox.enabled` off. OpenShell stays installed.
 
 ## Common problems
 
@@ -353,7 +353,7 @@ If your organization re-signs `openshell-driver-vm` with its own Developer ID an
 
 **Cause:** the daemon started before your shell had the OpenShell CLI on its `PATH`.
 
-**Fix:** run `defenseclaw sandbox setup` again (it records the path as `openshell.binary`), or run `defenseclaw-gateway restart` from this shell.
+**Fix:** run `defenseclaw sandbox setup` again (it records the path as `sandbox.openshell.binary`), or run `defenseclaw-gateway restart` from this shell.
 
 **Check:** the run starts.
 

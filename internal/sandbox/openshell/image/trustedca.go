@@ -28,7 +28,7 @@ import (
 // TrustedCAsFor is the BuildSpec.TrustedCAs of an image built under cfg:
 // on a managed computer's sandbox daemon the administrator's CAs as the
 // managed gateway relayed them (OpenShellConfig.TrustedCAPEM, or the reason
-// it could not read them), else the file openshell.trusted_ca_bundle names,
+// it could not read them), else the file sandbox.openshell.trusted_ca_bundle names,
 // which in a managed configuration must be administrator-owned. An error
 // means no image may be built or used: a sandbox without the CAs the
 // operator named would fail every intercepted TLS connection.

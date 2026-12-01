@@ -123,7 +123,7 @@ type BatcherOptions struct {
 	// during one still interrupts it.
 	Tunnels TunnelActivity
 	// Debounce collects approvals until none arrived for this long
-	// (openshell.approvals.debounce_ms; default 3s).
+	// (sandbox.approvals.debounce_ms; default 3s).
 	Debounce time.Duration
 	// MaxDelay caps how long debouncing may postpone a batch (default 30s).
 	MaxDelay time.Duration

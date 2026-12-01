@@ -333,7 +333,7 @@ func DriverUnavailable(why, requestAccess string) string {
 }
 
 // accessRuleTexts say why the caller's floor refuses host, by the rule
-// that refuses it (the openshell.admin key).
+// that refuses it (the sandbox.admin key).
 var accessRuleTexts = map[string]string{
 	"egress_allow_only": "is not on your profile's allowed hosts",
 	"egress_block":      "is blocked by your organization",
@@ -345,7 +345,7 @@ var accessRuleTexts = map[string]string{
 }
 
 // AccessRefused is the refusal of an ask or unblock for host that the
-// caller's floor does not allow (rule is the refusing openshell.admin
+// caller's floor does not allow (rule is the refusing sandbox.admin
 // key), with the facts to quote in an access request.
 func AccessRefused(rule, host, profile, sandbox, requestAccess string) string {
 	return AccessRefusedWhy("", rule, host, profile, sandbox, requestAccess)

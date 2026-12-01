@@ -71,7 +71,7 @@ const (
 )
 
 // StageOptions configures Stage. Mask and size settings normally come from
-// openshell.workdir (masks, unmask, max_upload_mb, git_depth).
+// sandbox.workdir (masks, unmask, max_upload_mb, git_depth).
 type StageOptions struct {
 	// FolderName, when set, names the copy's folder in the sandbox in place
 	// of RepoName (which keeps ASCII only). The Agent Substrate launcher

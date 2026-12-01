@@ -514,7 +514,7 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 		// (GAP-0579).
 		changes.DockerNamespace = a.accountDockerNamespace(ctx, state)
 	}
-	// A saved openshell.upstream_telemetry: true is an earlier answer to
+	// A saved sandbox.openshell.upstream_telemetry: true is an earlier answer to
 	// keep it, which setup does not ask again.
 	keepTelemetry := o.UpstreamTelemetry || a.Cfg.Sandbox.OpenShell.UpstreamTelemetry
 	telemetryOff := !keepTelemetry
@@ -528,7 +528,7 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 	} else {
 		switch {
 		case keepTelemetry && !o.UpstreamTelemetry && state.TelemetryEnabled():
-			a.note("OpenShell's anonymous usage telemetry stays on (openshell.upstream_telemetry is true in " + a.tildePath(a.ConfigPath) + ")")
+			a.note("OpenShell's anonymous usage telemetry stays on (sandbox.openshell.upstream_telemetry is true in " + a.tildePath(a.ConfigPath) + ")")
 		case !keepTelemetry && state.TelemetryEnabled():
 			// Say what a yes costs before it is given: an edit of
 			// gateway.env (which the Homebrew service's wrapper sources on
@@ -726,7 +726,7 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 		a.note("without project mounts every run works on a copy (`--copy`)")
 	}
 
-	// 4. Harnesses and credentials. --harness adds to openshell.harnesses.
+	// 4. Harnesses and credentials. --harness adds to sandbox.harnesses.
 	specs, err := a.harnesses(o.Harnesses)
 	if err != nil {
 		return err
@@ -759,18 +759,18 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 	switch {
 	case microVM:
 		// The driver clamps every run to a copy, and `policy explain`
-		// names it: openshell.workdir.mode is not the reason to record.
+		// names it: sandbox.workdir.mode is not the reason to record.
 	case copyOnly && (mode == "" || mode == config.OpenShellWorkdirMount):
 		updates[config.SandboxKey+".workdir.mode"] = config.OpenShellWorkdirCopy
 	case (changes.EnableBindMounts || !copyOnly) && mode == config.OpenShellWorkdirCopy:
-		a.note("openshell.workdir.mode is copy in " + a.tildePath(a.ConfigPath) + ", so runs still work on a copy; " +
+		a.note("sandbox.workdir.mode is copy in " + a.tildePath(a.ConfigPath) + ", so runs still work on a copy; " +
 			"set it to mount (or remove it) to mount the folder live")
 	}
 	if err := a.patchConfig(updates); err != nil {
 		return err
 	}
 	a.Cfg.Sandbox.Enabled, a.Cfg.Sandbox.Harnesses, a.Cfg.Sandbox.OpenShell.UpstreamTelemetry = true, names, !telemetryOff
-	a.ok("openshell.enabled is on in " + a.tildePath(a.ConfigPath))
+	a.ok("sandbox.enabled is on in " + a.tildePath(a.ConfigPath))
 	if port, ok := moved[ingressPortKey]; ok {
 		a.Cfg.Sandbox.IngressPort = port
 		a.ok(fmt.Sprintf("%s is %d in %s", ingressPortKey, port, a.tildePath(a.ConfigPath)))
@@ -781,7 +781,7 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 	}
 	if bin != "" {
 		a.Cfg.Sandbox.OpenShell.Binary = bin
-		a.note("openshell.binary is " + a.tildePath(bin) + ": the daemon runs the OpenShell CLI from there, as that folder may not be on the PATH it started with")
+		a.note("sandbox.openshell.binary is " + a.tildePath(bin) + ": the daemon runs the OpenShell CLI from there, as that folder may not be on the PATH it started with")
 	}
 
 	// 6. Wrappers, for the harness commands people type.
@@ -834,7 +834,7 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 	// every profile import briefly drops running sandboxes' connections).
 	// A harness named with --harness gets its image; on a terminal, setup
 	// asks before it downloads one for a harness it picked itself (the
-	// defaults, openshell.harnesses).
+	// defaults, sandbox.harnesses).
 	if !o.SkipImages {
 		for _, s := range specs {
 			build := assume || len(o.Harnesses) > 0
@@ -1176,8 +1176,8 @@ func (a *App) offerOpenShellUpgrade(ctx context.Context, o SetupOptions, rep *op
 // CLI in by its bare name, as NVIDIA's installer and the packages place it.
 var daemonPathDirs = []string{"/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"}
 
-// cliBinaryToRecord is the full path to record as openshell.binary: the
-// CLI the doctor found by its bare name, when openshell.binary is still the
+// cliBinaryToRecord is the full path to record as sandbox.openshell.binary: the
+// CLI the doctor found by its bare name, when sandbox.openshell.binary is still the
 // default and the CLI lies outside daemonPathDirs. The daemon keeps the
 // PATH of its start, and a shell that put a per-user Homebrew on PATH
 // afterwards found a CLI the daemon could not run ("openshell: executable
@@ -1835,7 +1835,7 @@ var launchedCommands = map[string]string{"kiro-cli-chat": "kiro-cli"}
 
 // namelessCommands are harness commands that do not say which harness they
 // run: the harness is named by its connector name, as `image build`,
-// `image list` and openshell.harnesses name it (Antigravity's agy).
+// `image list` and sandbox.harnesses name it (Antigravity's agy).
 var namelessCommands = map[string]bool{"agy": true}
 
 // HarnessArg is how a user names spec on the command line (`sandbox run`,
@@ -1861,7 +1861,7 @@ func HarnessArgs() []string {
 	return out
 }
 
-// mergeHarnesses is openshell.harnesses with specs added: setting up one
+// mergeHarnesses is sandbox.harnesses with specs added: setting up one
 // more harness keeps those set up before. Entries that name a known
 // harness are recorded by its connector name.
 func mergeHarnesses(configured []string, specs []*harness.Spec) []string {
@@ -1921,7 +1921,7 @@ func (a *App) printHarnesses(specs []*harness.Spec, configured []string) {
 }
 
 // credentialText is the model credential a run of s would share, or the
-// next step when there is none. It follows openshell.llm as a run does: a
+// next step when there is none. It follows sandbox.llm as a run does: a
 // configured provider without its key refuses the run (there is no sandbox
 // to log in inside), and none shares nothing whatever keys are set.
 func (a *App) credentialText(s *harness.Spec) string {
@@ -2022,10 +2022,10 @@ func (a *App) waitDaemon(ctx context.Context, driver openshell.ComputeDriver) (r
 			if missingListeners {
 				var missing []string
 				if st.IngressAddr == "" {
-					missing = append(missing, "ingress (openshell.ingress_port)")
+					missing = append(missing, "ingress (sandbox.ingress_port)")
 				}
 				if st.EgressAddr == "" {
-					missing = append(missing, "egress (openshell.egress_port)")
+					missing = append(missing, "egress (sandbox.openshell.egress_port)")
 				}
 				a.warn("the daemon does not hold its sandbox " + strings.Join(missing, " and ") + " listener; another process may hold the port. Free or move the port, then restart it with `defenseclaw-gateway restart` and rerun setup")
 				return false, false, false

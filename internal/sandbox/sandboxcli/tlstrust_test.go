@@ -98,7 +98,7 @@ func TestTLSTrustCheck(t *testing.T) {
 	c = tlsApp(t, lab, "").tlsTrustCheck(ctx, false)
 	if c.Status != openshell.StatusFail || !strings.Contains(c.Detail, "TLS inspection") || !strings.Contains(c.Detail, `"Corp Inspection Root CA"`) ||
 		!strings.Contains(c.Detail, "unable to get local issuer certificate") || c.Fix == nil ||
-		c.Fix.Command != "defenseclaw config set openshell.trusted_ca_bundle /path/to/proxy-root-ca.pem" ||
+		c.Fix.Command != "defenseclaw config set sandbox.openshell.trusted_ca_bundle /path/to/proxy-root-ca.pem" ||
 		!strings.Contains(c.Fix.Summary, "exempt api.anthropic.com, api.openai.com, api.githubcopilot.com and the other model provider hosts") {
 		t.Fatalf("intercepted: %+v %+v", c, c.Fix)
 	}
@@ -134,7 +134,7 @@ func TestTLSTrustCheck(t *testing.T) {
 	}
 	c = tlsApp(t, lab, bad).tlsTrustCheck(ctx, false)
 	if c.Status != openshell.StatusFail || !strings.Contains(c.Detail, "no sandbox image is built") || !strings.Contains(c.Detail, "PRIVATE KEY") ||
-		c.Fix == nil || !strings.Contains(c.Fix.Command, "config unset openshell.trusted_ca_bundle") {
+		c.Fix == nil || !strings.Contains(c.Fix.Command, "config unset sandbox.openshell.trusted_ca_bundle") {
 		t.Fatalf("bad file: %+v", c)
 	}
 
@@ -190,7 +190,7 @@ func TestTLSTrustChecksInspectedDownloadHost(t *testing.T) {
 			app.GOOS = goos
 			c := app.tlsTrustCheck(context.Background(), false)
 			if c.Status != openshell.StatusFail || !strings.Contains(c.Detail, `registry.npmjs.org present a certificate from "Corp Inspection Root CA", which this computer trusts but sandboxes do not`) ||
-				c.Fix == nil || c.Fix.Command != "defenseclaw config set openshell.trusted_ca_bundle /path/to/proxy-root-ca.pem" ||
+				c.Fix == nil || c.Fix.Command != "defenseclaw config set sandbox.openshell.trusted_ca_bundle /path/to/proxy-root-ca.pem" ||
 				strings.Contains(c.Fix.Summary, "exempt registry.npmjs.org") {
 				t.Fatalf("download host inspected without CA: %+v", c)
 			}
@@ -232,18 +232,18 @@ func TestTLSTrustCheckManaged(t *testing.T) {
 	if c.Status != openshell.StatusFail || c.Fix == nil || c.Fix.Command != "" || !strings.Contains(c.Fix.Summary, "ask your administrator") {
 		t.Fatalf("managed, intercepted: %+v %+v", c, c.Fix)
 	}
-	if !strings.Contains(c.Fix.Summary, "ask your administrator to exempt api.anthropic.com") || !strings.Contains(c.Fix.Summary, "and to set openshell.trusted_ca_bundle") {
+	if !strings.Contains(c.Fix.Summary, "ask your administrator to exempt api.anthropic.com") || !strings.Contains(c.Fix.Summary, "and to set sandbox.openshell.trusted_ca_bundle") {
 		t.Fatalf("managed, intercepted fix: %+v", c.Fix)
 	}
 	// The administrator's CA relayed: the inspected provider still fails
 	// the supervisor's model calls, so the fix is the exemption alone.
 	if c = managedApp(string(lab.corp.PEM), "", true).tlsTrustCheck(ctx, true); c.Status != openshell.StatusFail ||
-		!strings.Contains(c.Detail, "your organization's openshell.trusted_ca_bundle") || !strings.Contains(c.Detail, "OpenShell's sandbox supervisor") ||
+		!strings.Contains(c.Detail, "your organization's sandbox.openshell.trusted_ca_bundle") || !strings.Contains(c.Detail, "OpenShell's sandbox supervisor") ||
 		c.Fix == nil || c.Fix.Command != "" || !strings.Contains(c.Fix.Summary, "ask your administrator to exempt api.anthropic.com") ||
 		strings.Contains(c.Fix.Summary, "and to set") {
 		t.Fatalf("managed, CA relayed: %+v %+v", c, c.Fix)
 	}
-	if c = managedApp("", "openshell.trusted_ca_bundle /etc/corp.pem: writable by group staff", true).tlsTrustCheck(ctx, true); c.Status != openshell.StatusFail ||
+	if c = managedApp("", "sandbox.openshell.trusted_ca_bundle /etc/corp.pem: writable by group staff", true).tlsTrustCheck(ctx, true); c.Status != openshell.StatusFail ||
 		!strings.Contains(c.Detail, "your organization's trusted CAs cannot be used") || !strings.Contains(c.Fix.Summary, "administrator") {
 		t.Fatalf("managed, CA refused: %+v", c)
 	}

@@ -155,7 +155,7 @@ func (r *resolver) dropLockedFlags(o config.SandboxConfig, flags Flags) Flags {
 }
 
 // configuredPack loads the pack a run uses without --pack: the required pack
-// when openshell.admin sets one, else openshell.pack.
+// when sandbox.admin sets one, else sandbox.pack.
 func (r *resolver) configuredPack(o config.SandboxConfig) (*Pack, error) {
 	if required := strings.TrimSpace(r.admin.RequiredPack); required != "" {
 		return r.loadPack(required, o.PackDir, r.managed)
@@ -201,12 +201,12 @@ type packCacheKey struct {
 // loadSelected loads a pack the run selects. byFlag says ref is --pack:
 // only then do the bytes the daemon read as the user (Flags.UserPack)
 // stand in for it, never a second read of the file here. They never stand
-// in for openshell.pack or a required pack, whose files are the
+// in for sandbox.pack or a required pack, whose files are the
 // administrator's (GAP-0073); every other reference is loadPack. The bytes
 // are the file at the --pack path (checkSubjectPack keeps it a path
 // outside the administrator's pack folders), which this process does not
 // even inspect. A custom parent they extend is looked up in
-// openshell.pack_dir, must be the administrator's in managed_enterprise,
+// sandbox.pack_dir, must be the administrator's in managed_enterprise,
 // and must be in the chain of the pack the subject's own policy runs
 // without --pack (offeredParent): bytes cannot pull another profile's pack
 // into the subject's Effective.
@@ -247,9 +247,9 @@ func (r *resolver) loadSelected(o config.SandboxConfig, ref string, byFlag bool)
 	return pack, nil
 }
 
-// offeredParent reports whether name, a custom pack in openshell.pack_dir,
+// offeredParent reports whether name, a custom pack in sandbox.pack_dir,
 // is in the chain of the pack the run uses without --pack (configuredPack:
-// the floor's required pack, else openshell.pack): the subject's own policy
+// the floor's required pack, else sandbox.pack): the subject's own policy
 // includes it already, so bytes that extend it reveal nothing new.
 func (r *resolver) offeredParent(o config.SandboxConfig, name string) bool {
 	dir, err := expandHome(strings.TrimSpace(o.PackDir), r.subject.Home)

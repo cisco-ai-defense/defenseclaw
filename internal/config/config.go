@@ -301,7 +301,7 @@ type Config struct {
 	// never rewrites an explicit value. Set only by the loader.
 	rulePackDirDeclared bool
 	// openShellPackDirDeclared records that the config source sets
-	// openshell.pack_dir, which the standalone sandbox packs default never
+	// sandbox.pack_dir, which the standalone sandbox packs default never
 	// rewrites; legacyOpenShellPackDir is the pre-1.0.2 default folder a
 	// standalone host still reads its packs from
 	// (standaloneOpenShellPackDirDefault). Set only by the loader.

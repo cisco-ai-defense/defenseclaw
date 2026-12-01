@@ -202,7 +202,7 @@ func newOSHost(t *testing.T, goos string) *osHost {
 }
 
 // sandboxConfig is the published sample config with the sandbox subsystem
-// on and enterprise.openshell set by mutate.
+// on and enterprise.sandbox.openshell set by mutate.
 func sandboxConfig(t *testing.T, goos string, on bool, settings map[string]any) []byte {
 	t.Helper()
 	file := "linux-standalone.yaml"
@@ -246,7 +246,7 @@ func TestRefusedOpenShellSetupPinKeepsAppliedPrerequisites(t *testing.T) {
 		t.Fatalf("applied prerequisites = %+v, %v", record, err)
 	}
 	r := h.ensure(sandboxConfig(t, "darwin", true, map[string]any{"install": "setup", "driver": "vm"}))
-	if r.OK || !strings.Contains(fmt.Sprint(r.Errors), "enterprise.openshell.version") {
+	if r.OK || !strings.Contains(fmt.Sprint(r.Errors), "enterprise.sandbox.openshell.version") {
 		t.Fatalf("missing pin was accepted: %+v", r)
 	}
 	if after := h.read(h.env.prerequisitesPath()); after != before {
@@ -283,7 +283,7 @@ func TestUnpinnedSetupCannotUseMatchingDeploymentRecord(t *testing.T) {
 			}
 
 			r := h.run(Options{Action: ActionEnsure, PayloadDir: h.payloadOnce()})
-			if r.OK || !strings.Contains(fmt.Sprint(r.Errors), "enterprise.openshell.version") {
+			if r.OK || !strings.Contains(fmt.Sprint(r.Errors), "enterprise.sandbox.openshell.version") {
 				t.Fatalf("matched record bypassed setup pin refusal: errors %+v, warnings %+v", r.Errors, r.Warnings)
 			}
 			if got := h.read(h.env.Layout.ConfigPath); got != string(unpinned) {
@@ -449,7 +449,7 @@ func TestSandboxOffInstallsNothingAndOffRemovesEverything(t *testing.T) {
 }
 
 // The macOS pkg installs the launcher and the launch agents whatever
-// openshell.enabled says, and nothing but uninstall removes them: an ensure
+// sandbox.enabled says, and nothing but uninstall removes them: an ensure
 // from the package with sandboxes off keeps them (the postinstall removed the
 // launcher as a stale link), and an uninstall leaves neither behind.
 func TestMacOSPackageKeepsTheLauncherAndAgentsWithSandboxesOff(t *testing.T) {
@@ -1105,7 +1105,7 @@ func TestSandboxPrerequisiteRows(t *testing.T) {
 		}
 		var gotFix bool
 		for _, w := range r.Warnings {
-			if w.Code == codeOpenShellPrerequisite && strings.Contains(w.Message, "enterprise.openshell.install: setup") {
+			if w.Code == codeOpenShellPrerequisite && strings.Contains(w.Message, "enterprise.sandbox.openshell.install: setup") {
 				gotFix = true
 			}
 		}
@@ -1171,8 +1171,8 @@ func TestSandboxPrerequisiteRows(t *testing.T) {
 		h.runner.replies = map[string]fakeReply{"rpm -q --qf %{VERSION} openshell": {result: CommandResult{Stdout: []byte("0.1.3")}},
 			"rpm -q --qf %{VERSION} openshell-gateway": {result: CommandResult{Stdout: []byte("0.1.3")}}}
 		for pin, fix := range map[string]string{
-			">=0.1.1 <0.2.0": "install a release that satisfies enterprise.openshell.version version=>=0.1.6 <0.2.0",
-			"0.1.3":          "install a release that satisfies enterprise.openshell.version version=0.1.6",
+			">=0.1.1 <0.2.0": "install a release that satisfies enterprise.sandbox.openshell.version version=>=0.1.6 <0.2.0",
+			"0.1.3":          "install a release that satisfies enterprise.sandbox.openshell.version version=0.1.6",
 		} {
 			r := h.ensure(sandboxConfig(t, "linux", true, map[string]any{"install": "prerequisite", "driver": "docker", "version": pin}))
 			requireOK(t, r)
@@ -1196,7 +1196,7 @@ func TestSandboxPrerequisiteRows(t *testing.T) {
 		// included (GAP-0621).
 		for _, r := range []*enterprisestatus.Result{r, h.run(Options{Action: ActionStatus}), h.run(Options{Action: ActionVerify})} {
 			if state, _ := rowState(r, "sandbox openshell pin"); !strings.HasPrefix(state, "ok: "+openshell.InstallerVersion) ||
-				!strings.Contains(state, "enterprise.openshell.version pins 0.1.3, which runs no sandbox") || !strings.HasSuffix(state, "set the pin to "+openshell.InstallerVersion) {
+				!strings.Contains(state, "enterprise.sandbox.openshell.version pins 0.1.3, which runs no sandbox") || !strings.HasSuffix(state, "set the pin to "+openshell.InstallerVersion) {
 				t.Errorf("%s: pin row = %q", r.Action, state)
 			}
 		}
@@ -1264,7 +1264,7 @@ func TestSandboxPrerequisiteRows(t *testing.T) {
 			}
 		}
 		if runtime.GOOS != "darwin" {
-			// The config load validates enterprise.openshell for the running
+			// The config load validates enterprise.sandbox.openshell for the running
 			// OS and refuses e2fsprogs_dir off macOS, so the rest runs on a Mac.
 			return
 		}

@@ -1370,7 +1370,7 @@ func (a *App) Delete(ctx context.Context, o DeleteOptions) error {
 				// them off" for a profile's denial or another account's gateway.
 				return errors.New(st.OffMessage() + " Kept sandboxes cannot be deleted until the account gateway runs; once sandboxes are on for your account, " + again)
 			}
-			return errors.New("the administrator has turned sandboxes off (openshell.enabled); kept sandboxes cannot be deleted until the account gateway runs. Ask the administrator to turn sandboxes on temporarily, then " + again)
+			return errors.New("the administrator has turned sandboxes off (sandbox.enabled); kept sandboxes cannot be deleted until the account gateway runs. Ask the administrator to turn sandboxes on temporarily, then " + again)
 		}
 	}
 	var errs []error

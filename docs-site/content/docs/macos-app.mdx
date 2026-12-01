@@ -85,7 +85,7 @@ The Overview panel shows a **Sandboxes** card: the status line and counts of act
 
 ### Sandboxes panel
 
-Open **Sandboxes** in the sidebar (Govern) or press `⌘⇧B`. The sidebar item shows waiting asks. The header has the daemon's status line, your organization's policy when `openshell.admin` is set, **Copy run command** (`cd <project> && defenseclaw sandbox run claude`) and **Refresh**. When sandboxes are off the panel offers **Open Setup**; when unavailable, **Run sandbox doctor**.
+Open **Sandboxes** in the sidebar (Govern) or press `⌘⇧B`. The sidebar item shows waiting asks. The header has the daemon's status line, your organization's policy when `sandbox.admin` is set, **Copy run command** (`cd <project> && defenseclaw sandbox run claude`) and **Refresh**. When sandboxes are off the panel offers **Open Setup**; when unavailable, **Run sandbox doctor**.
 
 | Part | What it has |
 | --- | --- |
@@ -93,7 +93,7 @@ Open **Sandboxes** in the sidebar (Govern) or press `⌘⇧B`. The sidebar item 
 | Selected sandbox | Harness, project, skip-permissions mode, tool calls, hook events, last tool block, undo, run image, alerts. |
 | Asks | Each waiting ask with **Approve**, **Always…** (asks first) and **Reject**. |
 | Vault (Preview) | Your [vault](/docs/sandboxes/vault) secrets: name, host, status, source, last use and uses, never a value. **Confirm…** (for a secret captured from a sandbox, still **unconfirmed**), **Add…**, **Replace value…**, **Set host…**, **Rename…** and **Remove…** run `defenseclaw sandbox vault ...`; a value is typed hidden and sent on standard input. |
-| Activity | The 60 newest feed events. A blocked destination you can lift has an **Unblock** menu: **Only in** the sandbox, or **In every sandbox (always)…**, which asks first and adds the host to `openshell.egress.unblocked`. Private networks stay closed. |
+| Activity | The 60 newest feed events. A blocked destination you can lift has an **Unblock** menu: **Only in** the sandbox, or **In every sandbox (always)…**, which asks first and adds the host to `sandbox.egress.unblocked`. Private networks stay closed. |
 
 Actions for the selected sandbox:
 
@@ -110,7 +110,7 @@ The alerts are the same as in the TUI (see [Alerts and notifications](/docs/tui#
 
 ### Sandbox wizard
 
-**Setup → Sandbox** runs `defenseclaw sandbox setup --non-interactive` plus the flags your answers choose, like the [TUI wizard](/docs/tui#sandbox-wizard). Fields: the action (`setup`, or `doctor` to only check), **Claude Code** and **Codex** (at least one; defaults follow `openshell.harnesses`), **OpenShell telemetry off**, **Shell wrappers** and **Build images now**. Telemetry off is the default and writes to `~/.config/openshell/gateway.env`; off passes `--upstream-telemetry`. There is no mounts question: setup sets `compute_driver = "vm"` in the gateway's `gateway.toml`, restarts the gateway once, and every run works on a copy. The first run of each image prepares its MicroVM disk, which takes about a minute and 5 GB.
+**Setup → Sandbox** runs `defenseclaw sandbox setup --non-interactive` plus the flags your answers choose, like the [TUI wizard](/docs/tui#sandbox-wizard). Fields: the action (`setup`, or `doctor` to only check), **Claude Code** and **Codex** (at least one; defaults follow `sandbox.harnesses`), **OpenShell telemetry off**, **Shell wrappers** and **Build images now**. Telemetry off is the default and writes to `~/.config/openshell/gateway.env`; off passes `--upstream-telemetry`. There is no mounts question: setup sets `compute_driver = "vm"` in the gateway's `gateway.toml`, restarts the gateway once, and every run works on a copy. The first run of each image prepares its MicroVM disk, which takes about a minute and 5 GB.
 
 The app never installs OpenShell. When OpenShell or e2fsprogs is missing, run this in Terminal first. It installs NVIDIA's `nvidia/openshell` Homebrew formula and e2fsprogs and starts the gateway with `brew services`:
 
@@ -122,4 +122,4 @@ On OpenShell 0.1.1 to 0.1.5, which run no new sandbox, the same command upgrades
 
 ### Config editor
 
-**Setup → Config Editor** has an **OpenShell Sandboxes** section for the `openshell:` keys, with the same read-only rules as the [TUI config editor](/docs/tui#sandbox-settings-in-the-config-editor). In a `managed_enterprise` install the whole section is read-only.
+**Setup → Config Editor** has an **OpenShell Sandboxes** section for the `sandbox:` keys, with the same read-only rules as the [TUI config editor](/docs/tui#sandbox-settings-in-the-config-editor). In a `managed_enterprise` install the whole section is read-only.

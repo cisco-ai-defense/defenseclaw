@@ -72,7 +72,7 @@ func (e *InputError) Unwrap() error { return e.Err }
 // wider than the subject's (a pack folder only the service can read): a
 // confused deputy that would show another profile's pack in the
 // subject's Effective. A custom --pack is either one of the
-// administrator's own references (openshell.pack, the floor's required
+// administrator's own references (sandbox.pack, the floor's required
 // pack) or the bytes the daemon read as the subject (UserPack), and those
 // bytes must come from a path outside the administrator's pack folders,
 // so they cannot wear the name or the source of an administrator's pack.
@@ -92,7 +92,7 @@ func (r *resolver) checkSubjectPack(cfg *config.Config, flags Flags) error {
 		return refuse
 	}
 	if packNamePattern.MatchString(ref) {
-		// A name is a pack in openshell.pack_dir, the administrator's.
+		// A name is a pack in sandbox.pack_dir, the administrator's.
 		return refuse
 	}
 	file, err := expandHome(ref, r.subject.Home)

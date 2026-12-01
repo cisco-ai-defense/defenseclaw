@@ -405,7 +405,7 @@ type Policy struct {
 	// Resolver resolves destination names for the proxy's dial-time address
 	// checks; nil uses net.DefaultResolver.
 	Resolver egress.Resolver
-	// AgentProposals is openshell.approvals.agent_proposals; false rejects
+	// AgentProposals is sandbox.approvals.agent_proposals; false rejects
 	// every proposal.
 	AgentProposals bool
 	// HarnessFetches are requests the sandbox's harness binary makes around
@@ -516,7 +516,7 @@ func Classify(ctx context.Context, p Proposal, pol Policy) Decision {
 	if !pol.AgentProposals {
 		host, port := firstEndpoint(p)
 		return Decision{Verdict: Reject, Reason: ReasonAgentProposalOff, Kind: KindNetworkRule, Host: host, Port: port,
-			Message: "agent policy proposals are turned off (openshell.approvals.agent_proposals)"}
+			Message: "agent policy proposals are turned off (sandbox.approvals.agent_proposals)"}
 	}
 	if len(p.Endpoints) == 0 {
 		return Decision{Verdict: Reject, Reason: ReasonNoEndpoints, Kind: KindNetworkRule,
@@ -1119,11 +1119,11 @@ func truncate(s string, n int) string {
 // DefenseClaw configuration, through the gateway's ConfigManager so the
 // running daemon reloads them.
 type Persister interface {
-	// AllowAlways adds host to openshell.egress.unblocked. It must not
-	// write openshell.egress.allow: an allow entry is operator
+	// AllowAlways adds host to sandbox.egress.unblocked. It must not
+	// write sandbox.egress.allow: an allow entry is operator
 	// configuration that also opens the private addresses the name
 	// resolves to, which one click on an agent-chosen name must never do.
 	AllowAlways(ctx context.Context, host string) error
-	// BlockAlways adds host to openshell.egress.block.
+	// BlockAlways adds host to sandbox.egress.block.
 	BlockAlways(ctx context.Context, host string) error
 }

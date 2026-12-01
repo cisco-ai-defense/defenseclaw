@@ -2554,7 +2554,7 @@ def _v8_failure_detail(cfg_path: str, exc: ConfigInspectError) -> str:
     wire record.
 
     The Go helper reports a failure outside its schema pass (the runtime
-    loader's checks, such as openshell.binary or an openshell.egress
+    loader's checks, such as sandbox.openshell.binary or a sandbox.egress
     pattern) only as "configuration could not be compiled safely" at "$".
     For those, the Python mirror (``load_validate_v8``, value-free) says
     which field it is and what it takes.

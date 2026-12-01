@@ -73,7 +73,7 @@ type EnterpriseCoworkVMSensorConfig struct {
 	SignatureSHA256 string `mapstructure:"signature_sha256" yaml:"signature_sha256,omitempty"`
 }
 
-// enterprise.openshell values.
+// enterprise.sandbox.openshell values.
 const (
 	// EnterpriseOpenShellInstallPrerequisite: the administrator installs
 	// OpenShell; DefenseClaw verifies it (the default).
@@ -88,8 +88,8 @@ const (
 	// KVM probe passes at sandbox start, else docker (Linux; vm on macOS).
 	EnterpriseOpenShellDriverAuto = "auto"
 
-	// enterprise.openshell.driver_fallback (and the tighten-only
-	// openshell.admin / profile sandbox key of the same name): what a Linux
+	// enterprise.sandbox.openshell.driver_fallback (and the tighten-only
+	// sandbox.admin / profile sandbox key of the same name): what a Linux
 	// sandbox gets when the MicroVM driver is wanted and KVM is not
 	// available for the user. docker (the default) falls back to the docker
 	// driver with every profile floor unchanged; none refuses the sandbox.
@@ -971,20 +971,20 @@ var (
 	enterpriseOpenShellVersionRange = lazyregexp.New(`^>=([0-9]+\.[0-9]+\.[0-9]+)(?: <([0-9]+\.[0-9]+\.[0-9]+))?$`)
 )
 
-// validateEnterpriseOpenShell checks enterprise.openshell (standalone only;
+// validateEnterpriseOpenShell checks enterprise.sandbox.openshell (standalone only;
 // Secure Client refuses the key with the rest of the block). Whether the
 // host meets the mode, driver and version is judged by ensure and the
 // sandbox daemon, not here: driver vm with install prerequisite on Linux is
 // accepted.
 func validateEnterpriseOpenShell(cfg *Config, goos string) error {
 	o := cfg.Enterprise.Sandbox.OpenShell
-	if err := oneOf("enterprise.openshell.install", o.Install, EnterpriseOpenShellInstallPrerequisite, EnterpriseOpenShellInstallSetup); err != nil {
+	if err := oneOf(EnterpriseSandboxOpenShellKey+".install", o.Install, EnterpriseOpenShellInstallPrerequisite, EnterpriseOpenShellInstallSetup); err != nil {
 		return err
 	}
-	if err := oneOf("enterprise.openshell.driver", o.Driver, EnterpriseOpenShellDriverDocker, EnterpriseOpenShellDriverVM, EnterpriseOpenShellDriverAuto); err != nil {
+	if err := oneOf(EnterpriseSandboxOpenShellKey+".driver", o.Driver, EnterpriseOpenShellDriverDocker, EnterpriseOpenShellDriverVM, EnterpriseOpenShellDriverAuto); err != nil {
 		return err
 	}
-	if err := oneOf("enterprise.openshell.driver_fallback", o.DriverFallback, EnterpriseOpenShellFallbackDocker, EnterpriseOpenShellFallbackNone); err != nil {
+	if err := oneOf(EnterpriseSandboxOpenShellKey+".driver_fallback", o.DriverFallback, EnterpriseOpenShellFallbackDocker, EnterpriseOpenShellFallbackNone); err != nil {
 		return err
 	}
 	if v := strings.TrimSpace(o.Version); v != "" {
@@ -992,40 +992,40 @@ func validateEnterpriseOpenShell(cfg *Config, goos string) error {
 		bounds := enterpriseOpenShellVersionRange.FindStringSubmatch(v)
 		switch {
 		case !exact && bounds == nil:
-			return fmt.Errorf("config: enterprise.openshell.version %q must be an exact version or a range with a lower bound and optional upper bound", o.Version)
+			return fmt.Errorf("config: enterprise.sandbox.openshell.version %q must be an exact version or a range with a lower bound and optional upper bound", o.Version)
 		case bounds != nil && bounds[2] != "" && compareDottedVersions(bounds[1], bounds[2]) >= 0:
-			return fmt.Errorf("config: enterprise.openshell.version %q is an empty range", o.Version)
+			return fmt.Errorf("config: enterprise.sandbox.openshell.version %q is an empty range", o.Version)
 		case bounds != nil && o.Install == EnterpriseOpenShellInstallSetup:
-			return fmt.Errorf("config: enterprise.openshell.version %q is a range; install: setup needs an exact version", o.Version)
+			return fmt.Errorf("config: enterprise.sandbox.openshell.version %q is a range; install: setup needs an exact version", o.Version)
 		}
 	}
 	if dir := o.E2fsprogsDir; dir != "" {
 		if goos != "darwin" {
-			return fmt.Errorf("config: enterprise.openshell.e2fsprogs_dir applies to macOS only")
+			return fmt.Errorf("config: enterprise.sandbox.openshell.e2fsprogs_dir applies to macOS only")
 		}
 		// A macOS path, judged as one on whatever host validates the config.
 		if !path.IsAbs(dir) || path.Clean(dir) != dir {
-			return fmt.Errorf("config: enterprise.openshell.e2fsprogs_dir %q must be a clean absolute path", dir)
+			return fmt.Errorf("config: enterprise.sandbox.openshell.e2fsprogs_dir %q must be a clean absolute path", dir)
 		}
 	}
 	port, note := o.GatewayPort, ""
 	if port == 0 && cfg.StandaloneEnterprise() {
 		// The gateway binds the default port on every standalone host.
-		port, note = DefaultEnterpriseOpenShellGatewayPort, " (the default; set enterprise.openshell.gateway_port)"
+		port, note = DefaultEnterpriseOpenShellGatewayPort, " (the default; set enterprise.sandbox.openshell.gateway_port)"
 	}
 	if port != 0 {
 		if port < 1024 || port > 65535 {
-			return fmt.Errorf("config: enterprise.openshell.gateway_port %d must be between 1024 and 65535", port)
+			return fmt.Errorf("config: enterprise.sandbox.openshell.gateway_port %d must be between 1024 and 65535", port)
 		}
 		for _, other := range []struct {
 			name string
 			port int
 		}{
 			{"gateway.api_port", effectiveAPIPort(cfg.Gateway.APIPort)}, {"guardrail.port", cfg.Guardrail.Port},
-			{"openshell.ingress_port", cfg.OpenShellIngressPort()}, {"openshell.egress_port", cfg.OpenShellEgressPort()},
+			{SandboxKey + ".ingress_port", cfg.OpenShellIngressPort()}, {SandboxOpenShellKey + ".egress_port", cfg.OpenShellEgressPort()},
 		} {
 			if other.port == port {
-				return fmt.Errorf("config: enterprise.openshell.gateway_port %d collides with %s%s", port, other.name, note)
+				return fmt.Errorf("config: enterprise.sandbox.openshell.gateway_port %d collides with %s%s", port, other.name, note)
 			}
 		}
 	}
@@ -1033,7 +1033,7 @@ func validateEnterpriseOpenShell(cfg *Config, goos string) error {
 }
 
 // SandboxDriver is the compute driver managed sandboxes want on goos:
-// enterprise.openshell.driver, else vm on macOS and docker on Linux. macOS
+// enterprise.sandbox.openshell.driver, else vm on macOS and docker on Linux. macOS
 // resolves auto to vm; an explicit docker setting remains docker. On Linux auto stays
 // auto (the per-user KVM probe at sandbox start decides).
 func (o EnterpriseOpenShellConfig) SandboxDriver(goos string) string {
@@ -1049,7 +1049,7 @@ func (o EnterpriseOpenShellConfig) SandboxDriver(goos string) string {
 
 // SandboxDriverFallback is the fallback a user with floor F gets on goos
 // when the MicroVM driver is wanted and KVM is not available for them:
-// docker or none, the stricter of enterprise.openshell.driver_fallback
+// docker or none, the stricter of enterprise.sandbox.openshell.driver_fallback
 // (default docker) and F's driver_fallback (a profile may only tighten it to
 // none). It is "" where no fallback applies: macOS and the
 // docker driver.
@@ -1181,7 +1181,7 @@ func standaloneRulePackDefaultWithExists(cfg *Config, dataDir, goos string, exis
 // service can write) to <policy_dir>/sandbox: the administrator-owned folder
 // ensure and verify check (enterpriseunix sandboxPackDir), the docs stage
 // packs in, and validateManagedSandboxPack requires a custom required pack
-// to be in (GAP-0099). Callers keep an explicit openshell.pack_dir. A host
+// to be in (GAP-0099). Callers keep an explicit sandbox.pack_dir. A host
 // upgraded from a release that read its packs from the old folder keeps
 // reading them there while that folder holds entries and <policy_dir>/sandbox
 // is known to be absent, so an upgrade loses no staged pack;

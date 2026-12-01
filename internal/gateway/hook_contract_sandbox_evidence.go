@@ -120,7 +120,7 @@ func dockerImageID(ctx context.Context, tag string) (string, error) {
 // sandboxEvidenceTargets lists the image kinds (MicroVM or not) a sandbox
 // of this host can run: macOS runs the MicroVM driver only (unless the
 // docker driver is configured), Linux the docker driver or the MicroVM
-// driver, and only the docker driver when enterprise.openshell.driver says
+// driver, and only the docker driver when enterprise.sandbox.openshell.driver says
 // docker (GAP-0451; vm and auto may fall back to docker). Other platforms
 // run no OpenShell sandbox. cli/defenseclaw/sandbox_images.py image_kinds
 // mirrors it.

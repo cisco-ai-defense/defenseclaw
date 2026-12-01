@@ -266,7 +266,7 @@ type ProfileImporter interface {
 type CLIProfileImporter struct {
 	Binary string
 	// BinaryFunc, when set, names the CLI at each import instead of Binary:
-	// the daemon reads openshell.binary from its live configuration, which
+	// the daemon reads sandbox.openshell.binary from its live configuration, which
 	// setup changes while the daemon runs.
 	BinaryFunc func() string
 	Runner     openshell.Runner

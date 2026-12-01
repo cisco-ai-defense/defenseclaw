@@ -182,21 +182,21 @@ func TestTightenOpenShellAdminContradictions(t *testing.T) {
 		field, want   string
 	}{
 		{"allowed false from the base with required_for", SandboxAdminConfig{Allowed: bp(false)}, SandboxAdminConfig{RequiredFor: []string{"codex"}},
-			"allowed", "sandbox: combined with openshell.admin, allowed: false contradicts required_for [codex]: a required agent could not run anywhere"},
+			"allowed", "sandbox: combined with sandbox.admin, allowed: false contradicts required_for [codex]: a required agent could not run anywhere"},
 		{"required_for from the base with allowed false", SandboxAdminConfig{RequiredFor: []string{"claudecode"}}, SandboxAdminConfig{Allowed: bp(false)},
 			"allowed", "allowed: false contradicts required_for [claudecode]"},
 		{"harnesses", SandboxAdminConfig{AllowedHarnesses: []string{"claudecode", "codex"}}, SandboxAdminConfig{AllowedHarnesses: []string{"opencode"}},
-			"allowed_harnesses", "sandbox: combined with openshell.admin, allowed_harnesses [opencode] leaves no harness (openshell.admin allows [claudecode, codex])"},
+			"allowed_harnesses", "sandbox: combined with sandbox.admin, allowed_harnesses [opencode] leaves no harness (sandbox.admin allows [claudecode, codex])"},
 		{"credentials", SandboxAdminConfig{AllowedCredentials: []string{"openai"}}, SandboxAdminConfig{AllowedCredentials: []string{"bedrock"}},
-			"allowed_credentials", "allowed_credentials [bedrock] leaves no credential (openshell.admin allows [openai])"},
+			"allowed_credentials", "allowed_credentials [bedrock] leaves no credential (sandbox.admin allows [openai])"},
 		{"egress", SandboxAdminConfig{EgressAllowOnly: []string{"*.corp.example"}}, SandboxAdminConfig{EgressAllowOnly: []string{"github.com"}},
-			"egress_allow_only", "egress_allow_only [github.com] leaves no destination (openshell.admin allows [*.corp.example])"},
+			"egress_allow_only", "egress_allow_only [github.com] leaves no destination (sandbox.admin allows [*.corp.example])"},
 		{"two pins for one pack", SandboxAdminConfig{RequiredPack: "/p/pack.yaml", RequiredPackDigest: "sha256:aa"},
 			SandboxAdminConfig{RequiredPack: "/p", RequiredPackDigest: "sha256:bb"}, "required_pack_digest",
-			`sandbox: combined with openshell.admin, required_pack_digest sha256:bb contradicts sha256:aa for the same pack "/p": no pack content matches both`},
+			`sandbox: combined with sandbox.admin, required_pack_digest sha256:bb contradicts sha256:aa for the same pack "/p": no pack content matches both`},
 		{"required agent outside the profile's harnesses", SandboxAdminConfig{RequiredFor: []string{"claude-code"}},
 			SandboxAdminConfig{AllowedHarnesses: []string{"codex"}}, "required_for",
-			"sandbox: combined with openshell.admin, required_for [claudecode] is outside allowed_harnesses [codex]: a required agent could not run anywhere"},
+			"sandbox: combined with sandbox.admin, required_for [claudecode] is outside allowed_harnesses [codex]: a required agent could not run anywhere"},
 		{"profile requires an agent the base's harnesses leave out", SandboxAdminConfig{AllowedHarnesses: []string{"codex", "opencode"}},
 			SandboxAdminConfig{RequiredFor: []string{"codex", "claudecode"}}, "required_for",
 			"required_for [claudecode] is outside allowed_harnesses [codex, opencode]"},
@@ -249,7 +249,7 @@ func TestValidateSandboxProfiles(t *testing.T) {
 	}{
 		{name: "valid", mutate: func(*Config) {}},
 		{name: "contradiction", mutate: func(c *Config) { c.Sandbox.Admin.Allowed = bp(false) },
-			want: `guardrail.profiles["contractors"]: sandbox: combined with openshell.admin, allowed: false contradicts required_for`},
+			want: `guardrail.profiles["contractors"]: sandbox: combined with sandbox.admin, allowed: false contradicts required_for`},
 		{name: "unknown connector", mutate: func(c *Config) { c.Guardrail.Profiles["offline-floor"].Sandbox.RequiredFor = []string{"notepad"} },
 			want: `guardrail.profiles["offline-floor"]: sandbox.required_for[0]: "notepad" is not a known connector`},
 		{name: "none mixed", mutate: func(c *Config) {
@@ -271,12 +271,12 @@ func TestValidateSandboxProfiles(t *testing.T) {
 			c.Guardrail.Profiles["contractors"].Sandbox.AllowedHarnesses = []string{"codex"}
 		}, want: `guardrail.profiles["contractors"]: sandbox: required_for [claudecode] is outside allowed_harnesses [codex]: a required agent could not run anywhere`},
 		{name: "required agent outside the base harnesses", mutate: func(c *Config) { c.Sandbox.Admin.AllowedHarnesses = []string{"codex", "opencode"} },
-			want: `guardrail.profiles["contractors"]: sandbox: combined with openshell.admin, required_for [claudecode] is outside allowed_harnesses [codex]`},
+			want: `guardrail.profiles["contractors"]: sandbox: combined with sandbox.admin, required_for [claudecode] is outside allowed_harnesses [codex]`},
 		{name: "same pack, two pins", mutate: func(c *Config) {
 			c.Sandbox.Admin.RequiredPack, c.Sandbox.Admin.RequiredPackDigest = "/srv/packs/acme", "sha256:"+strings.Repeat("a", 64)
 			s := c.Guardrail.Profiles["contractors"].Sandbox
 			s.RequiredPack, s.RequiredPackDigest = "/srv/packs/acme/pack.yaml", "sha256:"+strings.Repeat("b", 64)
-		}, want: `sandbox: combined with openshell.admin, required_pack_digest sha256:bbbb`},
+		}, want: `sandbox: combined with sandbox.admin, required_pack_digest sha256:bbbb`},
 		{name: "secure client refuses the profiles", mutate: func(c *Config) {
 			c.DeploymentMode, c.Enterprise.Profile = "managed_enterprise", "secure_client"
 		}, want: "not supported with the Secure Client integration"},
@@ -346,7 +346,7 @@ func TestSandboxProfilePackCheckHook(t *testing.T) {
 
 // On a managed standalone host a profile or base pack must live in
 // <policy_dir>/sandbox/: a path where it really is, a custom name where
-// openshell.pack_dir puts it; "~" paths and links out are refused. A
+// sandbox.pack_dir puts it; "~" paths and links out are refused. A
 // built-in pack name is not a file.
 func TestManagedSandboxPackLocation(t *testing.T) {
 	dir := t.TempDir()
@@ -405,7 +405,7 @@ func TestManagedSandboxPackLocation(t *testing.T) {
 }
 
 // Secure Client stays byte-identical: every managed floor key under
-// openshell.admin is refused with the pinned text, and a config without
+// sandbox.admin is refused with the pinned text, and a config without
 // them still loads.
 func TestSecureClientRefusesManagedFloorKeysGolden(t *testing.T) {
 	sc := func(admin SandboxAdminConfig) *Config {
@@ -455,7 +455,7 @@ func TestSecureClientRefusesManagedFloorKeysGolden(t *testing.T) {
 }
 
 // Profiles without a sandbox section keep their digests (pinned from before
-// the sandbox section existed), with or without an openshell.admin floor; a
+// the sandbox section existed), with or without a sandbox.admin floor; a
 // profile with one digests it.
 func TestGuardrailProfileDigestStableWithoutSandbox(t *testing.T) {
 	const pinned = "sha256:7298830b7990cee230c2af75a8a6f009d79ef61296448a1ba8f817de3966755e"
@@ -470,10 +470,10 @@ func TestGuardrailProfileDigestStableWithoutSandbox(t *testing.T) {
 	}
 	base.Sandbox.Admin = SandboxAdminConfig{EgressBlock: []string{"paste.example"}}
 	if derived, err = base.DeriveGuardrailProfiles(); err != nil || derived["watch"].Digest != pinned {
-		t.Fatalf("openshell.admin moved a profile digest: %v, %v", derived["watch"].Digest, err)
+		t.Fatalf("sandbox.admin moved a profile digest: %v, %v", derived["watch"].Digest, err)
 	}
 	if derived["watch"].SandboxDigest == "" || !reflect.DeepEqual(derived["watch"].Sandbox, base.Sandbox.Admin) {
-		t.Fatalf("watch floor = %+v %s, want openshell.admin", derived["watch"].Sandbox, derived["watch"].SandboxDigest)
+		t.Fatalf("watch floor = %+v %s, want sandbox.admin", derived["watch"].Sandbox, derived["watch"].SandboxDigest)
 	}
 	p := base.Guardrail.Profiles["watch"]
 	p.Sandbox = &SandboxAdminConfig{AllowMount: bp(false)}
@@ -667,12 +667,12 @@ func TestEnterpriseOpenShellValidation(t *testing.T) {
 		{"setup range", "linux", EnterpriseOpenShellConfig{Install: "setup", Version: ">=0.1.1"}, "install: setup needs an exact version"},
 		{"empty range", "linux", EnterpriseOpenShellConfig{Version: ">=0.2.0 <0.1.0"}, "is an empty range"},
 		{"bad version", "linux", EnterpriseOpenShellConfig{Version: "latest"}, "must be an exact version"},
-		{"bad install", "linux", EnterpriseOpenShellConfig{Install: "bundled"}, "enterprise.openshell.install"},
+		{"bad install", "linux", EnterpriseOpenShellConfig{Install: "bundled"}, "enterprise.sandbox.openshell.install"},
 		{"e2fsprogs on linux", "linux", EnterpriseOpenShellConfig{E2fsprogsDir: "/opt/e2fsprogs"}, "applies to macOS only"},
 		{"relative e2fsprogs", "darwin", EnterpriseOpenShellConfig{E2fsprogsDir: "opt/e2fsprogs"}, "must be a clean absolute path"},
 		{"low port", "linux", EnterpriseOpenShellConfig{GatewayPort: 80}, "between 1024 and 65535"},
 		{"api port", "linux", EnterpriseOpenShellConfig{GatewayPort: 18970}, "collides with gateway.api_port"},
-		{"ingress port", "linux", EnterpriseOpenShellConfig{GatewayPort: 18971}, "collides with openshell.ingress_port"},
+		{"ingress port", "linux", EnterpriseOpenShellConfig{GatewayPort: 18971}, "collides with sandbox.ingress_port"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -724,19 +724,19 @@ func TestEnterpriseOpenShellStandaloneDefaults(t *testing.T) {
 	}
 	cfg := standalone(EnterpriseOpenShellConfig{}, DefaultEnterpriseOpenShellGatewayPort)
 	if err := resolveEnterpriseConfig(cfg, "linux", "standalone"); err == nil ||
-		!strings.Contains(err.Error(), "gateway_port 17670 collides with gateway.api_port (the default; set enterprise.openshell.gateway_port)") {
+		!strings.Contains(err.Error(), "gateway_port 17670 collides with gateway.api_port (the default; set enterprise.sandbox.openshell.gateway_port)") {
 		t.Fatalf("default port collision: %v", err)
 	}
 	// GAP-0553: the refusal names the setting, so `config validate` shows it
 	// instead of "configuration could not be compiled safely" at "$".
 	var setting *SettingError
 	if err := resolveEnterpriseConfig(standalone(EnterpriseOpenShellConfig{}, DefaultEnterpriseOpenShellGatewayPort), "linux", "standalone"); !errors.As(err, &setting) ||
-		setting.Path != "enterprise.openshell.gateway_port" || !strings.Contains(setting.Detail(), "collides with gateway.api_port") {
-		t.Fatalf("default port collision is not a setting error at enterprise.openshell.gateway_port: %#v", err)
+		setting.Path != "enterprise.sandbox.openshell.gateway_port" || !strings.Contains(setting.Detail(), "collides with gateway.api_port") {
+		t.Fatalf("default port collision is not a setting error at enterprise.sandbox.openshell.gateway_port: %#v", err)
 	}
 	if err := resolveEnterpriseConfig(standalone(EnterpriseOpenShellConfig{Install: "bundled"}, 0), "linux", "standalone"); !errors.As(err, &setting) ||
-		setting.Path != "enterprise.openshell.install" {
-		t.Fatalf("a bad install value is not a setting error at enterprise.openshell.install: %#v", err)
+		setting.Path != "enterprise.sandbox.openshell.install" {
+		t.Fatalf("a bad install value is not a setting error at enterprise.sandbox.openshell.install: %#v", err)
 	}
 	if err := resolveEnterpriseConfig(standalone(EnterpriseOpenShellConfig{GatewayPort: 17680}, DefaultEnterpriseOpenShellGatewayPort), "linux", "standalone"); err != nil {
 		t.Fatalf("a moved gateway port: %v", err)

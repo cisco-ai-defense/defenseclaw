@@ -827,7 +827,7 @@ func TestDoctorChecks(t *testing.T) {
 			f.onBrew()
 			off := false
 			f.doctor.WantTelemetry = &off
-		}, want: []checkWant{{"telemetry", warn, "gateway.env, which the Homebrew service would read) but openshell.upstream_telemetry is false"}},
+		}, want: []checkWant{{"telemetry", warn, "gateway.env, which the Homebrew service would read) but sandbox.openshell.upstream_telemetry is false"}},
 			then: func(t *testing.T, f *doctorFixture, r *openshell.DoctorReport) {
 				applyFixes(t, r, openshell.CheckIDTelemetry)
 				st, err := f.doctor.Gateway.Read()
@@ -1042,7 +1042,7 @@ func TestDoctorChecks(t *testing.T) {
 		{name: "restart pending", setup: func(f *doctorFixture) { f.writeTOML(enabledTOML, f.started.Add(time.Minute)) },
 			want: []checkWant{{"bind-mounts", warn, "has not been restarted"}}, fix: &fixWant{command: restart, auto: true}},
 		{name: "telemetry differs from config", setup: func(f *doctorFixture) { off := false; f.doctor.WantTelemetry = &off },
-			want: []checkWant{{"telemetry", warn, "gateway.env) but openshell.upstream_telemetry is false"}},
+			want: []checkWant{{"telemetry", warn, "gateway.env) but sandbox.openshell.upstream_telemetry is false"}},
 			then: func(t *testing.T, f *doctorFixture, r *openshell.DoctorReport) {
 				applyFixes(t, r, openshell.CheckIDTelemetry)
 				if st, _ := f.doctor.Gateway.Read(); st.TelemetryEnabled() {

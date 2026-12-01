@@ -969,7 +969,7 @@ class SandboxPanelMixin:
     async def _sandbox_unblock(self, sandbox: str, host: str) -> None:
         # A managed computer's daemon ends a session unblock at the sandbox's
         # next start and keeps an "always" one in the organization's gateway,
-        # not in openshell.egress.unblocked (#1205, GAP-0435).
+        # not in sandbox.egress.unblocked (#1205, GAP-0435).
         managed = self.sandbox_model.managed
         actions = []
         if sandbox:
@@ -987,7 +987,7 @@ class SandboxPanelMixin:
                     "Your organization's DefenseClaw gateway keeps it for every sandbox of yours while your "
                     "organization's policy allows it (asks first); private networks stay closed."
                     if managed
-                    else "Adds the host to openshell.egress.unblocked (asks first); private networks stay closed."
+                    else "Adds the host to sandbox.egress.unblocked (asks first); private networks stay closed."
                 ),
             )
         )
@@ -1020,7 +1020,7 @@ class SandboxPanelMixin:
                     "Every sandbox of yours, now and future, may reach it while your organization's policy allows it "
                     "(kept by your organization's DefenseClaw gateway). "
                     if managed
-                    else "Every sandbox, now and future, may reach it (openshell.egress.unblocked). "
+                    else "Every sandbox, now and future, may reach it (sandbox.egress.unblocked). "
                 )
                 + "Private networks and this machine stay closed.",
                 MenuAction("always", "Unblock everywhere", variant="warning"),
@@ -1054,7 +1054,7 @@ class SandboxPanelMixin:
                     "Every future sandbox of yours may reach it too (kept by your organization's DefenseClaw gateway "
                     "while your organization's policy allows it)."
                     if self.sandbox_model.managed
-                    else "Every future sandbox may reach it too (openshell.egress.unblocked)."
+                    else "Every future sandbox may reach it too (sandbox.egress.unblocked)."
                 ),
                 MenuAction("always", "Always allow", variant="warning"),
                 cancel_first=True,
@@ -1071,7 +1071,7 @@ class SandboxPanelMixin:
             kept = (
                 " (kept by your organization's DefenseClaw gateway)"
                 if self.sandbox_model.managed
-                else " (saved to openshell.egress.unblocked)"
+                else " (saved to sandbox.egress.unblocked)"
             )
             saved = kept if result.get("persisted") else ""
             message = f"always allowed {target}{saved}" + (f"; {message}" if message else "")

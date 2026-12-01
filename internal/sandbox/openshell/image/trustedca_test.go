@@ -32,7 +32,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/openshelltest"
 )
 
-// #1296: the trusted CAs of openshell.trusted_ca_bundle go into the image's
+// #1296: the trusted CAs of sandbox.openshell.trusted_ca_bundle go into the image's
 // system store, first, one file per certificate, and the content hash, the
 // tag and a label name them; an image without any is the image it was.
 func TestTrustedCAsAreBakedIntoTheSystemStore(t *testing.T) {
@@ -154,7 +154,7 @@ func TestTrustedCAsFor(t *testing.T) {
 	if got, err := TrustedCAsFor(cfg); err != nil || !bytes.Equal(got, ca.PEM) {
 		t.Fatalf("relayed: %q %v", got, err)
 	}
-	cfg.Sandbox.OpenShell.TrustedCAError = "openshell.trusted_ca_bundle /etc/corp.pem: writable by group staff"
+	cfg.Sandbox.OpenShell.TrustedCAError = "sandbox.openshell.trusted_ca_bundle /etc/corp.pem: writable by group staff"
 	if _, err := TrustedCAsFor(cfg); err == nil || !strings.Contains(err.Error(), "writable by group staff") {
 		t.Fatalf("relayed error: %v", err)
 	}

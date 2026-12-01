@@ -556,7 +556,7 @@ func TestUnblockRefusals(t *testing.T) {
 	}
 	// GAP-0508: the refusal has the managed shape of every other one: the
 	// rule in words, "You can't approve this", the contact and the Quote
-	// line, and no openshell.admin key the profile may have set.
+	// line, and no sandbox.admin key the profile may have set.
 	want := "Blocked by your organization's DefenseClaw policy: webhook.site can't be unblocked under your profile (rule allow_unblock). " +
 		"You can't approve this.\nRequest access: your IT help desk. Quote: rule allow_unblock, host webhook.site, sandbox openbox."
 	for _, req := range []sandboxapi.UnblockRequest{{Host: "webhook.site", Sandbox: "openbox"}, {Host: "webhook.site", Always: true}} {
@@ -584,7 +584,7 @@ func TestUnblockRefusals(t *testing.T) {
 	}
 }
 
-// Saved "always" decisions (openshell.egress.unblocked) reach the proxy as
+// Saved "always" decisions (sandbox.egress.unblocked) reach the proxy as
 // unblocks, which lift the blocklist and allowlist but never open private
 // addresses, and stop counting once unblocking is forbidden.
 func TestAlwaysDecisionsAreUnblocks(t *testing.T) {
@@ -669,7 +669,7 @@ func TestSandboxLargeUploadBlockFollowsConfig(t *testing.T) {
 	e.setConfig(func(c *config.Config) { c.Sandbox.Egress.BlockLargeUploads = true })
 	e.m.refreshEgress()
 	if !blocks() {
-		t.Fatal("openshell.egress.block_large_uploads did not reach the sandbox's credential")
+		t.Fatal("sandbox.egress.block_large_uploads did not reach the sandbox's credential")
 	}
 	if moved := e.events("upbox", sandboxapi.ActivityLifecycle, sandboxapi.ReasonPolicyChanged); len(moved) != 1 ||
 		!strings.Contains(moved[0].Message, "the sandbox policy changed: large uploads to first-seen hosts reported → blocked") {
@@ -799,7 +799,7 @@ func TestLargeUploadToAnExemptHost(t *testing.T) {
 			eventually(t, "the large-upload finding", func() bool { return len(e.tel.findingsOf(audit.SandboxFindingLargeUpload)) == 1 })
 			_ = conn.Close()
 			f := e.tel.findingsOf(audit.SandboxFindingLargeUpload)[0]
-			advises := strings.Contains(f.Remediation, "openshell.egress.block_large_uploads: true cuts such uploads")
+			advises := strings.Contains(f.Remediation, "sandbox.egress.block_large_uploads: true cuts such uploads")
 			if f.Severity != "MEDIUM" || advises == block || (block && !strings.Contains(f.Remediation, "exempt")) {
 				t.Fatalf("finding = %+v", f)
 			}

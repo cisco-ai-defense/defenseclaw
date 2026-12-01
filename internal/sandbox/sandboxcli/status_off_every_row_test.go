@@ -80,7 +80,7 @@ var offCases = []offCase{
 	{kind: sandboxapi.ManagedOffNone, name: "none", enabled: true, elsewhere: "", managed: elsewhereJSON},
 	{kind: sandboxapi.ManagedOffOrganization, name: "organization", enabled: false, elsewhere: "another account", managed: orgOffJSON,
 		allow: []string{orgPhrase}, closed: true, daemonStatus: openshell.StatusSkip, daemonHas: orgPhrase},
-	// The organization off with openshell.enabled still true (S1, D1).
+	// The organization off with sandbox.enabled still true (S1, D1).
 	{kind: sandboxapi.ManagedOffOrganization, name: "organization-enabled", enabled: true, elsewhere: "another account", managed: orgOffJSON,
 		allow: []string{orgPhrase}, closed: true, daemonStatus: openshell.StatusSkip, daemonHas: orgPhrase},
 	{kind: sandboxapi.ManagedOffProfile, name: "profile", enabled: true, elsewhere: "another account", managed: deniedPrerequisiteJSON,

@@ -44,7 +44,7 @@ import (
 // gateway's own access; and the host by the OpenShell prerequisites the
 // lifecycle last found.
 //
-// On Linux the MicroVM driver (enterprise.openshell.driver vm or auto)
+// On Linux the MicroVM driver (enterprise.sandbox.openshell.driver vm or auto)
 // falls back to docker where KVM does not work for the account, unless the
 // account's driver_fallback is none (owner decision 2026-10-10): the
 // fallback needs the same docker access as the docker driver, and the answer
@@ -292,7 +292,7 @@ type sandboxPrerequisitesRecord struct {
 var sandboxOpenShellPrerequisite = func(cfg *config.Config, _ int, driver string) string {
 	if cfg != nil && strings.Contains(cfg.Enterprise.Sandbox.OpenShell.Version, "<") {
 		if _, _, possible := openshell.ManagedVersionPin(cfg.Enterprise.Sandbox.OpenShell.Version, false); !possible {
-			return "enterprise.openshell.version has no release at or above the OpenShell " + openshell.SupportedMin + " floor; ask your administrator to set a supported range"
+			return "enterprise.sandbox.openshell.version has no release at or above the OpenShell " + openshell.SupportedMin + " floor; ask your administrator to set a supported range"
 		}
 	}
 	record, ok := readSandboxPrerequisites(sandboxPrerequisitesPath(runtime.GOOS))
@@ -463,17 +463,25 @@ func sandboxPrerequisiteWhy(cfg *config.Config, goos, driver string, record sand
 	return why
 }
 
+// pinDetail is the prerequisites detail of an installed release that is not
+// the pin (enterpriseunix versionAllowed).
+const (
+	pinDetail       = " is installed, enterprise.sandbox.openshell.version pins "
+	legacyPinDetail = " is installed, enterprise.openshell.version pins " // config_version 9 spelling, in a record a 1.0.11 or older lifecycle wrote
+)
+
 func installedOpenShellPrerequisite(detail string) string {
 	detail = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(detail), "openshell: "))
+	detail = strings.Replace(detail, legacyPinDetail, pinDetail, 1)
 	switch {
 	case strings.HasPrefix(detail, "OpenShell ") &&
 		(strings.Contains(detail, " runs no DefenseClaw sandbox") || strings.Contains(detail, " is not supported")):
 		return detail + "; ask your administrator to upgrade OpenShell"
-	case strings.Contains(detail, " is installed, enterprise.openshell.version pins "):
-		if _, pin, ok := strings.Cut(detail, " is installed, enterprise.openshell.version pins "); ok {
+	case strings.Contains(detail, pinDetail):
+		if _, pin, ok := strings.Cut(detail, pinDetail); ok {
 			if fields := strings.Fields(pin); len(fields) > 0 {
 				if _, raised, _ := openshell.ManagedVersionPin(fields[0], false); raised {
-					return "OpenShell " + detail + "; enterprise.openshell.version is below the OpenShell " + openshell.SupportedMin +
+					return "OpenShell " + detail + "; enterprise.sandbox.openshell.version is below the OpenShell " + openshell.SupportedMin +
 						" floor; ask your administrator to set the pin to " + openshell.SupportedMin + " or later"
 				}
 			}
@@ -502,7 +510,7 @@ func sandboxOpenShellRefused(version string) string {
 }
 
 // sandboxDriverFor is the compute driver managed sandboxes want on goos:
-// enterprise.openshell.driver (docker, vm or auto), else vm on macOS and
+// enterprise.sandbox.openshell.driver (docker, vm or auto), else vm on macOS and
 // docker on Linux.
 func sandboxDriverFor(cfg *config.Config, goos string) string {
 	if cfg == nil {

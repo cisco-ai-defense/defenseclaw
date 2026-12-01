@@ -114,7 +114,7 @@ type BuildSpec struct {
 	// file is checked against the completed image's resolver before the
 	// image is recorded. It is part of the content hash only when set.
 	MicroVM bool
-	// TrustedCAs is the PEM bundle of openshell.trusted_ca_bundle
+	// TrustedCAs is the PEM bundle of sandbox.openshell.trusted_ca_bundle
 	// (openshell.ParseTrustedCAs): CA certificates the image's system store
 	// takes, so programs in the sandbox trust a TLS-inspecting proxy's
 	// re-signed certificates (the shells add them to OpenShell's bundle,

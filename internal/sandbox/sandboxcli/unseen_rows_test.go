@@ -51,7 +51,7 @@ func TestStatusAndDoctorNameAnUnseenSandbox(t *testing.T) {
 	ta.daemon.status.Unprotected = append(ta.daemon.status.Unprotected,
 		sandboxapi.UnprotectedSandbox{Name: "unseen", Phase: "unknown", Reason: sandboxapi.UnprotectedUnknown, Detail: why},
 		sandboxapi.UnprotectedSandbox{Name: "away", Phase: "ready", Stop: "defenseclaw sandbox stop away",
-			Detail: "it runs on gateway old, not the gateway DefenseClaw is connected to: connect DefenseClaw to that gateway (openshell.gateway), then stop it"})
+			Detail: "it runs on gateway old, not the gateway DefenseClaw is connected to: connect DefenseClaw to that gateway (sandbox.openshell.gateway), then stop it"})
 	c := row(ta)
 	if c == nil || c.Status != openshell.StatusFail || c.Fix == nil || !strings.Contains(c.Detail, "unseen: "+sandboxapi.UnknownUnprotected) ||
 		strings.Contains(c.Detail, "held") || strings.Contains(c.Detail, "away") || c.Fix.Summary != "unseen: "+why {
@@ -73,7 +73,7 @@ func TestStatusAndDoctorNameAnUnseenSandbox(t *testing.T) {
 // doctor now checks it, and says how to install it (on a managed computer,
 // whom to ask). GAP-2117: a mount-mode run of a folder that is not a git
 // repository works without git, so the row fails only where every run
-// works on a copy (a managed computer, openshell.workdir.mode copy, a
+// works on a copy (a managed computer, sandbox.workdir.mode copy, a
 // driver that mounts no host folders) and warns otherwise.
 func TestDoctorChecksTheHostGitEveryRunNeeds(t *testing.T) {
 	check := func(git func(context.Context) (string, error), mode string) *openshell.Check {

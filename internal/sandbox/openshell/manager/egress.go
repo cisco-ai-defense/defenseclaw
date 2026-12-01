@@ -46,7 +46,7 @@ import (
 
 // unblockIndex serves a sandbox decider's unblock lookups: the unblocks
 // scoped to the principal's sandbox (live) and the "always" ones, which
-// exist only as the saved openshell.egress.unblocked, so taking one out of
+// exist only as the saved sandbox.egress.unblocked, so taking one out of
 // the configuration takes it back. The decider consults them only after its
 // guard, the administrator's lists and the block list, and not at all while
 // the administrator forbids unblocking, so an unblock never lifts more than
@@ -64,7 +64,7 @@ func (u unblockIndex) Unblocked(p egress.Principal, host string) (egress.Unblock
 }
 
 // unblockIndex returns the index with the saved "always" decisions: cfg's
-// openshell.egress.unblocked, or in managed mode the registration's saved
+// sandbox.egress.unblocked, or in managed mode the registration's saved
 // unblocks and "always" approvals the floor f still allows (the daemon's
 // configuration keeps none there). Configuration validation keeps the
 // saved list parseable; an entry that is not is skipped.
@@ -915,7 +915,7 @@ func providerReopenedText(ep providerEndpoint) string {
 }
 
 // Unblock lifts an egress block for one sandbox or, with Always, for every
-// sandbox (the host joins openshell.egress.unblocked). The policy's check
+// sandbox (the host joins sandbox.egress.unblocked). The policy's check
 // (packs ActionUnblock) asks the same decider the proxy uses, so only what
 // an unblock can lift there is accepted: the blocklist feed and the mode
 // defaults, never the guard (this machine, private networks), the
@@ -1024,7 +1024,7 @@ func (m *Manager) unblock(ctx context.Context, req sandboxapi.UnblockRequest, ap
 		}
 		m.refreshEgress()
 		resp.Scope, resp.Persisted = string(audit.SandboxApprovalScopeAlways), true
-		resp.Message = "unblocked " + host + " for every sandbox (saved to openshell.egress.unblocked)"
+		resp.Message = "unblocked " + host + " for every sandbox (saved to sandbox.egress.unblocked)"
 		if m.managedMode() {
 			// Where it is kept, in terms the person can use: no
 			// configuration key they could edit (#1205).
@@ -1178,7 +1178,7 @@ func (m *Manager) PolicyDecision(ctx context.Context, req sandboxapi.PolicyDecis
 // organization's refusal by a rule of the floor reads as every managed
 // refusal does (accessRefusal: the rule, "You can't approve this", the
 // contact and the Quote line), not as a setting's refusal that names the
-// openshell.admin key, which the person's profile may have set (GAP-0508).
+// sandbox.admin key, which the person's profile may have set (GAP-0508).
 func (m *Manager) decisionViolation(ctx context.Context, err error, b *box, eff *packs.Effective, op audit.SandboxPolicyOperation, host string) error {
 	sandbox := ""
 	if b != nil {
@@ -1249,7 +1249,7 @@ func (m *Manager) confirmPolicy(ctx context.Context, sandbox string) {
 // EgressUnblock reports whether a sandbox's egress proxy reaches host
 // because of an unblock decision, and that decision's scope: "sandbox" (an
 // unblock for this sandbox) or "always" (one saved to
-// openshell.egress.unblocked). It asks the decider and principal the
+// sandbox.egress.unblocked). It asks the decider and principal the
 // sandbox's proxy credential carries, so it says what the proxy does now: a
 // host the proxy refuses (the organization's lists, the block list, an
 // unblock ignored under allow_unblock: false, a suspended credential) or
@@ -1914,7 +1914,7 @@ func (m *Manager) egressEvent(ctx context.Context, e egress.Event, repeats int) 
 			return
 		}
 		remediation := "Review what the agent uploaded; block the destination if it is not expected " +
-			"(openshell.egress.block_large_uploads: true cuts such uploads)."
+			"(sandbox.egress.block_large_uploads: true cuts such uploads)."
 		if p, ok := m.creds.Lookup(e.BindingID); ok && p.BlockLargeUploads {
 			// Under the block only an exempt destination is reported.
 			remediation = "Review what the agent uploaded. The large-upload block is on, but " + e.Host +
@@ -2163,7 +2163,7 @@ func categoryText(e egress.Event) string {
 }
 
 // LargeUploadBytes is the configured first-seen-host upload alert threshold
-// for the proxy's counter (openshell.egress.large_upload_mb, 0 disables).
+// for the proxy's counter (sandbox.egress.large_upload_mb, 0 disables).
 // It applies only to a principal without its own: every sandbox's proxy
 // credential carries the threshold of its resolved pack (largeUploadBytes),
 // re-registered whenever its policy is.

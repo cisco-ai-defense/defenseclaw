@@ -59,7 +59,7 @@ type Mount struct {
 }
 
 // MountOptions configures PlanMount. Values normally come from the
-// openshell.workdir config block and `sandbox run` flags.
+// sandbox.workdir config block and `sandbox run` flags.
 type MountOptions struct {
 	// Project is the launch folder.
 	Project string
@@ -71,7 +71,7 @@ type MountOptions struct {
 	Home string
 	// TargetRoot is the container directory mounts live under ("/work").
 	TargetRoot string
-	// Masks are extra secret globs (openshell.workdir.masks). Unlike the
+	// Masks are extra secret globs (sandbox.workdir.masks). Unlike the
 	// built-in names they also hide tracked files.
 	Masks []string
 	// Unmask lists paths or globs (relative to the project, or absolute

@@ -337,7 +337,7 @@ func selectGateway(userDir, systemDir, pinned string) (string, string, error) {
 		return names[0], "", nil
 	}
 	if len(names) > 1 {
-		return "", "", fmt.Errorf("%w: several gateways are registered (%s) and none is active; pin one with openshell.gateway.name", ErrNoGateway, strings.Join(names, ", "))
+		return "", "", fmt.Errorf("%w: several gateways are registered (%s) and none is active; pin one with sandbox.openshell.gateway.name", ErrNoGateway, strings.Join(names, ", "))
 	}
 	return "", "", fmt.Errorf("%w under %s (is OpenShell installed?)", ErrNoGateway, userDir)
 }

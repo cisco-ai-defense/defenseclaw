@@ -71,7 +71,7 @@ type session struct {
 	cliErr *heldOutput
 	// autoRm marks an rm the run did not ask for: a headless run's sandbox,
 	// which goes by the rules of --rm unless --keep or
-	// openshell.keep_headless keeps it (App.headlessRm). The end of the
+	// sandbox.openshell.keep_headless keeps it (App.headlessRm). The end of the
 	// session says why it went, or why it stayed, without naming --rm.
 	autoRm bool
 	// keptWhy says why a sandbox the end of its session was to delete
@@ -2316,7 +2316,7 @@ func (s *session) keepUnpulled() {
 }
 
 // autoRmKeep is what keeps the sandbox of a headless run (App.headlessRm).
-const autoRmKeep = "a one-prompt run's sandbox; --keep or openshell.keep_headless keeps it"
+const autoRmKeep = "a one-prompt run's sandbox; --keep or sandbox.openshell.keep_headless keeps it"
 
 // notDeleted drops the session's rm, saying why the sandbox stays: a
 // warning for --rm, which asked for the delete; for a headless run's

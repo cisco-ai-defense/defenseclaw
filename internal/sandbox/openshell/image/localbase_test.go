@@ -84,7 +84,7 @@ func localBaseDocker(t *testing.T, c *Context, baseID, repoDigest string, onBase
 	}}
 }
 
-// GAP-0230: openshell.image.base names an image the administrator built in
+// GAP-0230: sandbox.openshell.image.base names an image the administrator built in
 // the person's Docker engine by its image ID. The overlay builds FROM a
 // local name of exactly that image, never from the registry, with the
 // classic store (found by ID) and the containerd store (a repo digest);

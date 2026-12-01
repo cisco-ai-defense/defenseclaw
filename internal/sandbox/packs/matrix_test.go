@@ -33,14 +33,14 @@ import (
 var updateGolden = flag.Bool("update", false, "rewrite testdata/resolve_matrix.golden")
 
 // TestResolveMatrix pins the posture of every combination of an
-// organization floor (openshell.admin), a guardrail profile's sandbox
+// organization floor (sandbox.admin), a guardrail profile's sandbox
 // section over it (Flags.Floor), the pack a user selects (none, a built-in,
 // the --pack bytes of a custom one), the run flags and a repository policy.
 // Run with -update after a deliberate change and review the diff.
 func TestResolveMatrix(t *testing.T) {
 	root := t.TempDir()
 	packDir := filepath.Join(root, "packs")
-	// openshell.pack of the "locked" base: an administrator's file outside
+	// sandbox.pack of the "locked" base: an administrator's file outside
 	// the pack folder, stricter than the bytes "forged" sends for it.
 	corp := filepath.Join(writePack(t, filepath.Join(root, "admin"), "corp", denyPack("corp")), PackFileName)
 	balanced, err := Builtin(config.OpenShellProfileBalanced)

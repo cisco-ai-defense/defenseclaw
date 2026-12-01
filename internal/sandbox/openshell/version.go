@@ -98,7 +98,7 @@ const TarballBaseURL = "https://github.com/NVIDIA/OpenShell/releases/download/"
 // com.apple.security.hypervisor entitlement (since 0.1.3), so it is
 // installed as shipped. Add a release with
 // InstallerVersion; a release without an entry cannot be installed. The
-// managed hosts DefenseClaw 1.0.3 set up with enterprise.openshell.version
+// managed hosts DefenseClaw 1.0.3 set up with enterprise.sandbox.openshell.version
 // "0.1.3" need no entry for it:
 // setup mode raises an older pin to InstallerVersion (ManagedVersionPin), so a
 // release older than SupportedMin is never listed.
@@ -114,7 +114,7 @@ var TarballPins = map[string]map[string]string{
 		"openshell-driver-vm-aarch64-unknown-linux-gnu.tar.gz": "3d4a95329550472477ad1f5c108b10de194490e3404d2261e5556201a0d2d33d",
 		"openshell-driver-vm-aarch64-apple-darwin.tar.gz":      "92b90edd2f1795bf99bf708203a1b7fa13026486426a65435049f068e0393df7",
 	},
-	// SupportedMin: an exact enterprise.openshell.version pin of it is
+	// SupportedMin: an exact enterprise.sandbox.openshell.version pin of it is
 	// kept (ManagedVersionPin), so its tarballs stay installable until
 	// SupportedMin moves past it.
 	"0.1.6": {

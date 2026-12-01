@@ -240,7 +240,7 @@ func TestCLIProfileImporter(t *testing.T) {
 	if !bytes.Equal(run.files[0], p.YAML) || !bytes.Equal(run.files[1], append([]byte("resource_version: 7\n"), p.YAML...)) {
 		t.Fatalf("files:\n%s\n%s", run.files[0], run.files[1])
 	}
-	// The daemon reads openshell.binary at each import: setup changes it
+	// The daemon reads sandbox.openshell.binary at each import: setup changes it
 	// while the daemon runs.
 	imp.BinaryFunc = func() string { return "/Users/a/homebrew/bin/openshell" }
 	must(t, imp.Import(t.Context(), "openshell", p, 0))

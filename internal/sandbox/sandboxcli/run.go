@@ -549,7 +549,7 @@ func firstStartFailure(err error) bool {
 // headlessRm reports whether a run's sandbox goes at the end of its session
 // though it has no --rm: a headless run in the foreground (--prompt, or the
 // harness's print mode, as the shell wrapper's `claude -p` passes it) that
-// created its sandbox, without --keep or openshell.keep_headless. It goes
+// created its sandbox, without --keep or sandbox.openshell.keep_headless. It goes
 // by the rules of --rm: a copy whose work was not brought back is kept, and
 // a mounted folder's undo point stays when its changes could not be
 // reviewed or nobody kept them. A detached run keeps its sandbox, and a run
@@ -1843,7 +1843,7 @@ func (a *App) stageHint(err error, d openshell.Driver) string {
 	if !errors.As(err, &large) || large.Entries {
 		return a.diskFullHint(err)
 	}
-	hint := "raise openshell.workdir.max_upload_mb (in MB, 500 by default) in " + a.tildePath(a.ConfigPath) + " to copy a larger project"
+	hint := "raise sandbox.workdir.max_upload_mb (in MB, 500 by default) in " + a.tildePath(a.ConfigPath) + " to copy a larger project"
 	if !d.HostMounts {
 		hint += "; " + mountRefusal(d) + ", so a copy is the only way this project runs on this gateway, and the sandbox's own disk must hold it with its git history"
 		if disk := sandboxDisk(d); disk != "" {
@@ -2359,7 +2359,7 @@ func resumeGrants(o RunOptions, sb *sandboxapi.Sandbox) []string {
 // else "". The network label ("open + blocklist") says nothing of it. The
 // proxy only reports an upload to a host that is exempt from the block
 // (egress.exemptFromUploadBlock): one the user unblocked, one on an allow
-// list (openshell.egress.allow, a custom or required pack's egress.allow),
+// list (sandbox.egress.allow, a custom or required pack's egress.allow),
 // or one on the organization's allowed list (egress.allow_only). With that
 // list set, every host the sandbox may reach is on it, so the block cuts
 // nothing and the line says uploads are only reported. Otherwise it names

@@ -315,14 +315,14 @@ func TestApprovalAlwaysDecisions(t *testing.T) {
 }
 
 // "Always" is refused for a destination on the user's network, by name or
-// answer (openshell.egress.unblocked never opens one); approving it once works.
+// answer (sandbox.egress.unblocked never opens one); approving it once works.
 func TestPrivateNameApproveAlwaysRefused(t *testing.T) {
 	e := liveEnv(t, "lanalways", nil)
 	e.dns.set("db.lan.example.org", "10.0.0.5")
 	ids := []string{e.propose("lanalways", "wiki.corp"), e.propose("lanalways", "db.lan.example.org")}
 	e.draft("lanalways")
 	for _, ask := range e.waitAsks("lanalways", 2) {
-		if err := e.decide(ask.ID, approveAlways); !sandboxapi.IsCode(err, sandboxapi.CodeInvalid) || !strings.Contains(err.Error(), "openshell.egress.allow") {
+		if err := e.decide(ask.ID, approveAlways); !sandboxapi.IsCode(err, sandboxapi.CodeInvalid) || !strings.Contains(err.Error(), "sandbox.egress.allow") {
 			t.Fatalf("approve always %s: %v", ask.Host, err)
 		}
 		must(t, e.decide(ask.ID, approve))

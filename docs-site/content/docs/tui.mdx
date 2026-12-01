@@ -432,7 +432,7 @@ its menu bar, notifications and Sandboxes panel.
 The header shows the state (`READY`, `OFF`, `WAITING`, `UNAVAILABLE` or
 `UNREACHABLE`), how many sandboxes run, how many asks wait, the gateway with
 its compute driver (`docker`, or `MicroVM` for OpenShell's `vm` driver), and
-your organization's policy when `openshell.admin` is set. `OFF` points to the
+your organization's policy when `sandbox.admin` is set. `OFF` points to the
 [Sandbox wizard](#sandbox-wizard); `UNAVAILABLE` gives the daemon's reason and
 suggests `defenseclaw sandbox doctor`.
 
@@ -454,7 +454,7 @@ the details window takes the keys of its view, and `Esc` closes it.
 | `t` | Switch between Sandboxes, Activity and Asks |
 | `j`/`k` or `Up`/`Down` | Move through the view |
 | `Enter` | Open the highlighted row's details |
-| `u` | Unblock a blocked destination: in Activity the selected one, elsewhere the newest one of the selected sandbox. The dialog says why DefenseClaw blocked it. Choose **Only in** the sandbox (until it is deleted) or **In every sandbox (always)**, which asks again and adds the host to `openshell.egress.unblocked`. Tool blocks (`⊘`) come from DefenseClaw's guardrail rules, so `u` does not apply to them |
+| `u` | Unblock a blocked destination: in Activity the selected one, elsewhere the newest one of the selected sandbox. The dialog says why DefenseClaw blocked it. Choose **Only in** the sandbox (until it is deleted) or **In every sandbox (always)**, which asks again and adds the host to `sandbox.egress.unblocked`. Tool blocks (`⊘`) come from DefenseClaw's guardrail rules, so `u` does not apply to them |
 | `a` / `A` / `x` | Approve the selected ask once, always approve it (asks again; every future sandbox may reach it too, and a toast confirms what was saved), or reject it. An approval applies when the agent is idle. `A` is not offered for a port on this machine, a private or IP-literal address, or a proposal with allowed IPs: those open for one sandbox only. Outside Asks, `a` switches to Asks when one waits |
 | `c` | Connect: start the sandbox if it is stopped and attach its harness |
 | `n` | New run: open the [launch dialog](#start-a-run-from-the-tui) |
@@ -477,9 +477,9 @@ agent), `P` pulls its work, and `d` deletes it after one confirmation. The
 other keys are for OpenShell sandboxes.
 
 Blocks of private networks, cloud metadata addresses and your organization's
-block lists cannot be lifted here. When `openshell.admin.allow_unblock` is
+block lists cannot be lifted here. When `sandbox.admin.allow_unblock` is
 `false`, `u` and `A` say "blocked by your organization's DefenseClaw policy"
-and what to do instead, and a host your `openshell.egress.unblocked` lists but
+and what to do instead, and a host your `sandbox.egress.unblocked` lists but
 the policy blocks again says "your saved unblock is off". The confirmations of
 delete, undo and the "always" choices start on **Cancel**. A sandbox that
 works on a copy has no review: `P` brings its work back, and `U` reverts the
@@ -525,8 +525,8 @@ could lift.
 `n` opens **New sandboxed run**:
 
 - **Harness:** every harness DefenseClaw runs, with the ones in
-  `openshell.harnesses` first and only those
-  `openshell.admin.allowed_harnesses` allows.
+  `sandbox.harnesses` first and only those
+  `sandbox.admin.allowed_harnesses` allows.
 - **Project folder:** the only folder the agent sees. Your home folder, a
   folder that contains it, and top-level system folders are refused.
 - **Name** (optional), **Network profile** (the pack's, `open`, `balanced` or
@@ -584,8 +584,8 @@ rather than a finished setup.
 
 | Field | Flag | Default |
 | --- | --- | --- |
-| Harnesses (Claude Code, Codex, Amp, Antigravity, GitHub Copilot CLI, Cursor Agent, Devin CLI, Hermes Agent, Kiro CLI, OpenCode) | `--harness <name>` for each one on | The ones in `openshell.harnesses`, else Claude Code and Codex; only harnesses `openshell.admin.allowed_harnesses` allows are listed |
-| Credentials | none | Names the model key `defenseclaw sandbox run` would share with each harness, never its value. It follows `openshell.llm`, as a run without `--llm` does. Under `auto` (the default) that is `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` for Claude Code, and `OPENAI_API_KEY`, `CODEX_API_KEY` or the API key a `codex login --with-api-key` stored in `auth.json` (in `$CODEX_HOME`, else `~/.codex`) for Codex; each list ends with `AWS_BEARER_TOKEN_BEDROCK` for Amazon Bedrock. A ChatGPT login is not shared, so it is not counted. With `none` nothing is shared; with a provider only its key counts, and without it runs are refused |
+| Harnesses (Claude Code, Codex, Amp, Antigravity, GitHub Copilot CLI, Cursor Agent, Devin CLI, Hermes Agent, Kiro CLI, OpenCode) | `--harness <name>` for each one on | The ones in `sandbox.harnesses`, else Claude Code and Codex; only harnesses `sandbox.admin.allowed_harnesses` allows are listed |
+| Credentials | none | Names the model key `defenseclaw sandbox run` would share with each harness, never its value. It follows `sandbox.llm`, as a run without `--llm` does. Under `auto` (the default) that is `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` for Claude Code, and `OPENAI_API_KEY`, `CODEX_API_KEY` or the API key a `codex login --with-api-key` stored in `auth.json` (in `$CODEX_HOME`, else `~/.codex`) for Codex; each list ends with `AWS_BEARER_TOKEN_BEDROCK` for Amazon Bedrock. A ChatGPT login is not shared, so it is not counted. With `none` nothing is shared; with a provider only its key counts, and without it runs are refused |
 | This machine | none | Docker, Landlock, OpenShell and bind-mount status, one per line, from a `sandbox doctor` check that runs when the form opens. When the gateway runs (or is set to run) OpenShell's MicroVM driver, Landlock reads `Landlock (MicroVM)`, and the MicroVM driver's own check (e2fsprogs, the driver's signature) takes the place of the bind-mount line |
 | Install OpenShell | `--install-openshell` | On when OpenShell is missing, its gateway needs attention, or the MicroVM driver's check fails: NVIDIA's pinned, SHA-256-verified installer, which uses `sudo` on Linux and installs the `nvidia/openshell` Homebrew formula on macOS. On macOS it also lets setup install e2fsprogs, which the MicroVM driver needs. Off on OpenShell 0.1.1 to 0.1.5, whose hint offers the upgrade: on, setup upgrades it to 0.1.9 in place, which restarts the OpenShell gateway (on a Mac only once no MicroVM sandbox runs) |
 | Mount Project Folder | `--no-mounts` when off | On: enables bind mounts on your local OpenShell gateway, and DefenseClaw mounts only the folder you launch from and the read-only settings Claude Code and Codex sandboxes need. Off: no Claude Code or Codex sandbox can start, and other harnesses run on a copy. Turning bind mounts on restarts the OpenShell gateway (see below). Not shown on macOS: setup runs sandboxes there in OpenShell MicroVMs, which mount no host folders, and the form says so under **MicroVMs** |
@@ -604,14 +604,14 @@ ends.
 ## Sandbox settings in the config editor
 
 In Setup, `c` opens the config editor. Its **OpenShell Sandboxes** section
-edits the `openshell:` keys described in the
+edits the `sandbox:` keys described in the
 [configuration reference](/docs/reference/configuration#openshell-sandbox-settings).
 Keys the selected policy pack governs show `inherit` until you set them, and
 `defenseclaw sandbox policy explain` shows every resolved setting with its
-source. The **Organization Policy** row summarizes `openshell.admin`; the
+source. The **Organization Policy** row summarizes `sandbox.admin`; the
 editor never changes it, so edit `config.yaml` directly.
 
-Keys an administrator constrains through `openshell.admin` are read-only. The
+Keys an administrator constrains through `sandbox.admin` are read-only. The
 row shows the value that takes effect, for example `open (locked)`, or
 `true → off by policy` for `yolo` under `allow_yolo: false`. Its hint, which
 `Enter` or `Space` also shows in the status line, reads "Read-only: blocked by
@@ -620,7 +620,7 @@ offers only profiles at least as strict as `admin.min_profile`. In a
 `managed_enterprise` install every key of the section is read-only, because
 the administrator owns `config.yaml`.
 
-| `openshell.admin` setting | Read-only `openshell` keys |
+| `sandbox.admin` setting | Read-only `sandbox` keys |
 | --- | --- |
 | `required_pack` | `pack`, `pack_dir` |
 | `allow_yolo: false` | `yolo` |

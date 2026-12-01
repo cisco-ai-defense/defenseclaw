@@ -572,7 +572,7 @@ func v8SchemaDeclaredExpectation(validation *V8SchemaViolation) string {
 			return words
 		}
 		if v8SchemaPathPatterns[fmt.Sprint(current)] {
-			// openshell.trusted_ca_bundle and pack_dir (rel-1-0-4 GAP-0590).
+			// sandbox.openshell.trusted_ca_bundle and pack_dir (rel-1-0-4 GAP-0590).
 			return "an absolute path or one starting with ~/"
 		}
 		return "a value matching the schema-declared pattern"

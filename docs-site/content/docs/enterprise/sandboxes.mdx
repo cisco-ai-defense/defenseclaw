@@ -210,6 +210,8 @@ Use real directories and files owned by root, with no symlinks or ACL entries th
 
 Add the keys to the admin `config.yaml`, then apply it. Every `enterprise.openshell` key is in [`enterprise.openshell` keys](#enterpriseopenshell-keys).
 
+DefenseClaw 1.0.12 also reads config_version 10, where the `openshell:` block is `sandbox:` (the OpenShell-only keys under `sandbox.openshell:`) and `enterprise.openshell` is `enterprise.sandbox.openshell`. Keep config_version 9 while any device runs 1.0.11 or older, because those releases refuse config_version 10.
+
 ```yaml title="config.yaml"
 openshell:
   enabled: true

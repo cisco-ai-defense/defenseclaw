@@ -24,7 +24,7 @@ Lift a block that stopped your agent, for one sandbox or for all of them, and an
 #### Before you start
 
 - A sandbox is running or kept. See [run an agent](/docs/sandboxes/first-session).
-- The block is one you may lift. An unblock never opens this machine, private networks or cloud metadata addresses, and never overrides your own `openshell.egress.block` entries or your organization's.
+- The block is one you may lift. An unblock never opens this machine, private networks or cloud metadata addresses, and never overrides your own `sandbox.egress.block` entries or your organization's.
 
 <Steps>
 
@@ -53,7 +53,7 @@ defenseclaw sandbox unblock webhook.site --sandbox myapp-7f3a
 defenseclaw sandbox unblock webhook.site --always
 ```
 
-`--always` adds the host to `openshell.egress.unblocked` in `config.yaml`. A managed `unblock HOST --sandbox NAME` without `--always` lasts for that sandbox's current session only. After a stop and start, DefenseClaw's destination rule applies again.
+`--always` adds the host to `sandbox.egress.unblocked` in `config.yaml`. A managed `unblock HOST --sandbox NAME` without `--always` lasts for that sandbox's current session only. After a stop and start, DefenseClaw's destination rule applies again.
 
 In the TUI, select the blocked destination in the Sandboxes panel and press `u`, then choose the sandbox or **In every sandbox (always)**. In the macOS app, use **Unblock** in the notification, the menu bar or the Sandboxes panel.
 
@@ -123,7 +123,7 @@ The command says what the sandbox's policy decides for the destination and why, 
 
 ### Undo an unblock
 
-Remove an `--always` unblock by deleting the host from `openshell.egress.unblocked`. Remove a host you blocked yourself with `defenseclaw sandbox policy block --remove HOST`.
+Remove an `--always` unblock by deleting the host from `sandbox.egress.unblocked`. Remove a host you blocked yourself with `defenseclaw sandbox policy block --remove HOST`.
 
 ## End of session
 
@@ -153,7 +153,7 @@ When a session on a mounted folder ends, DefenseClaw asks:
 Keep changes? [Y] keep  [u] undo everything  [d] show diff (then Enter)
 ```
 
-`y` keeps them. `u` restores the folder to its pre-session snapshot. `d` shows the diff, then asks again. `--yes` keeps without asking, and `openshell.workdir.on_exit` (`ask`, `keep` or `undo`) sets the default.
+`y` keeps them. `u` restores the folder to its pre-session snapshot. `d` shows the diff, then asks again. `--yes` keeps without asking, and `sandbox.workdir.on_exit` (`ask`, `keep` or `undo`) sets the default.
 
 ### Undo the session
 
@@ -170,7 +170,7 @@ defenseclaw sandbox undo myapp-7f3a
 Restore ~/code/myapp to the snapshot? (the sandbox is stopped first) [y/N]
 ```
 
-In a git project undo restores the working tree, HEAD, branch and staging area, and it saves the session's state in a commit first, so an undo can be undone. `--preview` only shows the changes. Files git ignores, such as `node_modules/`, are not in the snapshot: undo names them so you can reinstall, or you can turn on `openshell.workdir.undo_ignored`. Flags and edge cases: [`sandbox undo`](/docs/reference/sandbox-cli).
+In a git project undo restores the working tree, HEAD, branch and staging area, and it saves the session's state in a commit first, so an undo can be undone. `--preview` only shows the changes. Files git ignores, such as `node_modules/`, are not in the snapshot: undo names them so you can reinstall, or you can turn on `sandbox.workdir.undo_ignored`. Flags and edge cases: [`sandbox undo`](/docs/reference/sandbox-cli).
 
 ### Pull on macOS
 
@@ -301,7 +301,7 @@ For GitHub, `--github-write` does the same for `GH_TOKEN` and `GITHUB_TOKEN`, bo
 `--llm auto` (the default) shares the first model credential it finds for the harness, for example `ANTHROPIC_API_KEY` for Claude Code. `--llm` picks one explicitly (`anthropic`, `claude-oauth`, `openai`, `bedrock` or `gemini`), and `--llm none` shares nothing. To set it for every run:
 
 ```yaml
-openshell:
+sandbox:
   llm: bedrock    # auto (the default) | none | anthropic | claude-oauth | openai | bedrock | gemini
 ```
 
@@ -325,7 +325,7 @@ Inside the sandbox the service is at `host.openshell.internal:5432`. The first c
 
 ### Undo
 
-`defenseclaw sandbox delete NAME` deletes a sandbox. `defenseclaw sandbox disable claude` removes a wrapper. Unset `openshell.llm` to return to `auto`.
+`defenseclaw sandbox delete NAME` deletes a sandbox. `defenseclaw sandbox disable claude` removes a wrapper. Unset `sandbox.llm` to return to `auto`.
 
 ## MCP servers
 
@@ -447,7 +447,7 @@ Start with the doctor. It checks the platform, your user, Landlock, Docker, syst
 defenseclaw sandbox doctor
 ```
 
-Every failed check names its fix on the next line (`→ …`). `--fix` applies the fixes that need only your user (starting or restarting the gateway, turning bind mounts on), after asking. It does not install OpenShell. The command exits 1 when a check fails and ends with `✗ not ready for sandboxes: N checks failed`. `--json` prints the report with `ok` (every check passed) and `ready` (sandboxes are also turned on, and `defenseclaw sandbox run` does not refuse this machine). While `openshell.enabled` is false the last line reads `not ready for sandboxes yet`. On a Mac whose gateway runs the docker driver on Docker Desktop, the last line also reads `not ready for sandboxes yet`, with the reason `sandbox run` refuses, when Docker Desktop's Linux VM has no usable Landlock or could not be checked. `defenseclaw doctor` shows the same checks in its **Sandbox** section.
+Every failed check names its fix on the next line (`→ …`). `--fix` applies the fixes that need only your user (starting or restarting the gateway, turning bind mounts on), after asking. It does not install OpenShell. The command exits 1 when a check fails and ends with `✗ not ready for sandboxes: N checks failed`. `--json` prints the report with `ok` (every check passed) and `ready` (sandboxes are also turned on, and `defenseclaw sandbox run` does not refuse this machine). While `sandbox.enabled` is false the last line reads `not ready for sandboxes yet`. On a Mac whose gateway runs the docker driver on Docker Desktop, the last line also reads `not ready for sandboxes yet`, with the reason `sandbox run` refuses, when Docker Desktop's Linux VM has no usable Landlock or could not be checked. `defenseclaw doctor` shows the same checks in its **Sandbox** section.
 
 Exit statuses: 3 means the platform or deployment is unsupported (Windows, WSL2, an Intel Mac, or running as root), 4 means `pull --apply` left your working tree alone and put the changes on a branch and in a patch file (a conflict, or git older than 2.38), 69 means no hook of the session reached DefenseClaw, and a harness's own non-zero status is passed through.
 
@@ -470,7 +470,7 @@ Run `defenseclaw sandbox doctor` first; each failed check names its fix. These a
 
 **You see:** ``OpenShell sandboxes are off; run `defenseclaw sandbox setup` to turn them on``.
 
-**Cause:** `openshell.enabled` is false.
+**Cause:** `sandbox.enabled` is false.
 
 **Fix:** run `defenseclaw sandbox setup`.
 
@@ -545,7 +545,7 @@ If the OpenShell gateway does not answer, or a global OpenShell policy prevents 
 
 **Cause:** With OpenShell 0.1.6, MicroVM sandboxes on Linux with KVM do not start on per-user or managed computers. OpenShell gives the sandbox account ownership of the guest root folder; on a managed computer, the OpenShell gateway also runs as the enrolled account. DefenseClaw cannot trust the guest's `localhost` resolver and refuses the sandbox.
 
-**Fix:** Until a fixed OpenShell release is supported, use Docker. On a per-user computer, run `defenseclaw sandbox setup` and answer no to MicroVMs. On a managed computer, ask your administrator to set `enterprise.openshell.driver: docker` and run `ensure`. On a Mac, Docker needs Docker Desktop 29.8 or newer with **Enable host networking** on ([macOS](/docs/sandboxes/macos#docker-desktops-vm-has-no-landlock)). `driver_fallback: docker` does not cover this refusal.
+**Fix:** Until a fixed OpenShell release is supported, use Docker. On a per-user computer, run `defenseclaw sandbox setup` and answer no to MicroVMs. On a managed computer, ask your administrator to set `enterprise.sandbox.openshell.driver: docker` and run `ensure`. On a Mac, Docker needs Docker Desktop 29.8 or newer with **Enable host networking** on ([macOS](/docs/sandboxes/macos#docker-desktops-vm-has-no-landlock)). `driver_fallback: docker` does not cover this refusal.
 
 #### OpenShell issues that are open upstream
 
@@ -599,7 +599,7 @@ If the message is `DefenseClaw is restarting or upgrading the OpenShell gateway`
 
 **Fix:** stop that gateway, then start the service. For another account's gateway, hand it over ([Linux](/docs/sandboxes/linux#one-openshell-gateway-per-machine), [macOS](/docs/sandboxes/macos#one-openshell-gateway-per-mac)). `--fix` leaves this to you.
 
-If another program, such as another account's DefenseClaw gateway, already listens on your sandbox ingress or egress port, `defenseclaw sandbox setup` offers the next free port and writes it as `openshell.ingress_port` or `openshell.egress_port`; answer no to keep your port and free it yourself. When your own daemon holds a port, the doctor does not report it as held by another process, even while another account holds the other one.
+If another program, such as another account's DefenseClaw gateway, already listens on your sandbox ingress or egress port, `defenseclaw sandbox setup` offers the next free port and writes it as `sandbox.ingress_port` or `sandbox.openshell.egress_port`; answer no to keep your port and free it yourself. When your own daemon holds a port, the doctor does not report it as held by another process, even while another account holds the other one.
 
 **Check:** `defenseclaw sandbox doctor` shows the gateway service active.
 
@@ -631,9 +631,9 @@ These problems appear while a sandbox runs or when you pull its work back. Befor
 
 **You see:** ``copy mode: the OpenShell MicroVM (vm) driver mounts no host folders; …``. Or ``--context mounts a folder into the sandbox read-only, and the OpenShell MicroVM (vm) driver mounts no host folders``. Or ``stage the project copy: the copy (files and history) is …, above the … limit``.
 
-**Cause:** the first is expected on a Mac: every run works on a copy. `--context` needs a mount. The third means the copy passed `openshell.workdir.max_upload_mb`.
+**Cause:** the first is expected on a Mac: every run works on a copy. `--context` needs a mount. The third means the copy passed `sandbox.workdir.max_upload_mb`.
 
-**Fix:** bring the work back with `defenseclaw sandbox pull NAME --apply` (or `--branch`, `--patch-out FILE`). Run without `--context` and put a copy of the reference folder inside the project. Raise `openshell.workdir.max_upload_mb`, or shrink the project (`openshell.workdir.git_depth` for shallower history).
+**Fix:** bring the work back with `defenseclaw sandbox pull NAME --apply` (or `--branch`, `--patch-out FILE`). Run without `--context` and put a copy of the reference folder inside the project. Raise `sandbox.workdir.max_upload_mb`, or shrink the project (`sandbox.workdir.git_depth` for shallower history).
 
 **Check:** the run starts.
 
@@ -779,7 +779,7 @@ Every stop or restart of the OpenShell gateway syncs the disk of each MicroVM th
 
 #### A policy limit refused the setting
 
-**You see:** ``blocked by your organization's DefenseClaw policy: <key>``, an `openshell.admin` limit.
+**You see:** ``blocked by your organization's DefenseClaw policy: <key>``, a `sandbox.admin` limit.
 
 **Fix:** run `defenseclaw sandbox policy explain` to see which limit. See [sandbox policy](/docs/sandboxes/policy-packs).
 

@@ -468,7 +468,7 @@ type Doctor struct {
 	// Tests can supply the same check for a rooted fixture.
 	TrustedE2fsprogsDir  func(path, label string) error
 	TrustedE2fsprogsFile func(path, label string) error
-	// WantTelemetry is openshell.upstream_telemetry; nil only reports.
+	// WantTelemetry is sandbox.openshell.upstream_telemetry; nil only reports.
 	WantTelemetry *bool
 	// BindMountsOptional downgrades disabled bind mounts to a warning
 	// (copy-only workdir mode, and no configured harness whose per-run
@@ -1826,7 +1826,7 @@ func (r *doctorRun) checkRegistration() {
 		c.Fix = r.registrationFix()
 	case errors.Is(err, ErrRemoteGateway):
 		c.Status, c.Detail = StatusFail, err.Error()
-		c.Fix = &Fix{Summary: "select the local gateway with openshell.gateway.name, or `openshell gateway select " + DefaultGatewayName + "`"}
+		c.Fix = &Fix{Summary: "select the local gateway with sandbox.openshell.gateway.name, or `openshell gateway select " + DefaultGatewayName + "`"}
 	default:
 		c.Status, c.Detail = StatusFail, err.Error()
 	}
@@ -2211,7 +2211,7 @@ func (r *doctorRun) configUnknown() string {
 }
 
 // telemetryCheck compares OpenShell's usage telemetry with
-// openshell.upstream_telemetry. The setting is gateway.env's, which a
+// sandbox.openshell.upstream_telemetry. The setting is gateway.env's, which a
 // gateway no gateway service runs has loaded only once its user restarted
 // it after the file changed (manual).
 func (r *doctorRun) telemetryCheck(ctx context.Context, tele *Check, st *GatewayConfigState, envErr error) {
@@ -2247,7 +2247,7 @@ func (r *doctorRun) telemetryCheck(ctx context.Context, tele *Check, st *Gateway
 	case r.WantTelemetry != nil && *r.WantTelemetry != on:
 		want := strconv.FormatBool(*r.WantTelemetry)
 		tele.Status = StatusWarn
-		tele.Detail = fmt.Sprintf("OpenShell usage telemetry is %s%s but openshell.upstream_telemetry is %s", state, where, want)
+		tele.Detail = fmt.Sprintf("OpenShell usage telemetry is %s%s but sandbox.openshell.upstream_telemetry is %s", state, where, want)
 		tele.Fix = r.gatewayChangeFix(fmt.Sprintf(change, want), "",
 			r.applyGateway(GatewayChanges{Env: map[string]string{EnvTelemetryEnabled: want}}))
 	case manual && r.restartPending(ctx, &envOnly):

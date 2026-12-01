@@ -21,7 +21,7 @@ import (
 	"testing"
 )
 
-// enterprise.openshell.driver takes auto, and driver_fallback docker or none.
+// enterprise.sandbox.openshell.driver takes auto, and driver_fallback docker or none.
 func TestEnterpriseOpenShellDriverFallbackValidation(t *testing.T) {
 	for _, tc := range []struct {
 		driver, fallback string
@@ -31,8 +31,8 @@ func TestEnterpriseOpenShellDriverFallbackValidation(t *testing.T) {
 		{driver: "vm", fallback: "none"},
 		{driver: "auto", fallback: "docker"},
 		{driver: "docker", fallback: "none"},
-		{driver: "kvm", wantErr: `enterprise.openshell.driver="kvm" is not one of docker, vm, auto`},
-		{driver: "vm", fallback: "podman", wantErr: `enterprise.openshell.driver_fallback="podman" is not one of docker, none`},
+		{driver: "kvm", wantErr: `enterprise.sandbox.openshell.driver="kvm" is not one of docker, vm, auto`},
+		{driver: "vm", fallback: "podman", wantErr: `enterprise.sandbox.openshell.driver_fallback="podman" is not one of docker, none`},
 	} {
 		cfg := &Config{}
 		cfg.Enterprise.Sandbox.OpenShell = EnterpriseOpenShellConfig{Driver: tc.driver, DriverFallback: tc.fallback}

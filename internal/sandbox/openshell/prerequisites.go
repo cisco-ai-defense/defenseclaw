@@ -34,7 +34,7 @@ type PrerequisitesRecord struct {
 	Version int `json:"version"`
 	// CheckedAt is when the lifecycle last checked, RFC 3339 UTC.
 	CheckedAt string `json:"checked_at"`
-	// Install and Driver are the enterprise.openshell settings it checked.
+	// Install and Driver are the enterprise.sandbox.openshell settings it checked.
 	Install string `json:"install"`
 	Driver  string `json:"driver"`
 	// Ready is true when nothing is missing.
