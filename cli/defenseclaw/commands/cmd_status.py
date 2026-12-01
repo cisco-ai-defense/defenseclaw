@@ -1198,33 +1198,35 @@ def _print_agents(
                 suffix += _hook_runtime_degraded_suffix(cfg, conn, credential_refused=True)
             else:
                 suffix += _hook_runtime_degraded_suffix(cfg, conn)
+            # The state comes right after the mode and the long fail-mode
+            # sentence last, so a degraded agent shows on the first line at 80
+            # columns instead of after 550 characters (GAP-2370).
             _echo_wrapped(
                 f"                {friendly} ({conn}) — mode={mode or '?'}"
-                f"{fail_mode_suffix}{source_suffix}{disclosure_suffix}{suffix}",
+                f"{suffix}{fail_mode_suffix}{source_suffix}{disclosure_suffix}",
                 18,
             )
             _print_agent_counters(hc, indent="                  ")
         else:
-            dim_text = ux.dim(
-                f"{friendly} ({conn}) — mode={mode or '?'}{fail_mode_suffix}{source_suffix}{disclosure_suffix}"
-            )
+            dim_text = ux.dim(f"{friendly} ({conn}) — mode={mode or '?'}")
+            dim_tail = ux.dim(f"{fail_mode_suffix}{source_suffix}{disclosure_suffix}")
             if conn in removed_agent_reasons:
                 suffix = _connector_state_verb("not running") + ux.dim(
                     f" (not enforced: {removed_agent_reasons[conn]})"
                 )
-                _echo_wrapped(f"                {dim_text}{suffix}", 18)
+                _echo_wrapped(f"                {dim_text}{suffix}{dim_tail}", 18)
             elif conn in agent_missing:
                 suffix = _connector_state_verb("off") + ux.dim(f" ({_agent_missing_detail(conn)})")
-                _echo_wrapped(f"                {dim_text}{suffix}", 18)
+                _echo_wrapped(f"                {dim_text}{suffix}{dim_tail}", 18)
             elif conn == "openclaw" and openclaw_implied_but_not_installed(cfg):
                 suffix = _connector_state_verb("off") + ux.dim(" (OpenClaw is not installed)")
-                _echo_wrapped(f"                {dim_text}{suffix}", 18)
+                _echo_wrapped(f"                {dim_text}{suffix}{dim_tail}", 18)
             elif conn.strip().lower() in refused_by_agent_settings:
                 # Rerunning setup cannot help: the agent's own settings refuse
                 # the hooks, and the reason names their fix (GAP-0578).
                 reason = refused_by_agent_settings[conn.strip().lower()]
                 suffix = _connector_state_verb("not running") + ux.dim(f" (not enforced: {reason})")
-                _echo_wrapped(f"                {dim_text}{suffix}", 18)
+                _echo_wrapped(f"                {dim_text}{suffix}{dim_tail}", 18)
             elif conn.strip().lower() in not_started:
                 # Setup failed when the gateway started (GAP-1714). This comes
                 # before the OpenCode runtime branch: a connector the gateway
@@ -1233,7 +1235,7 @@ def _print_agents(
                 suffix = _connector_state_verb("not running") + ux.dim(
                     f" ({_connector_not_started_detail(health, conn.strip().lower(), conn.strip().lower())})"
                 )
-                _echo_wrapped(f"                {dim_text}{suffix}", 18)
+                _echo_wrapped(f"                {dim_text}{suffix}{dim_tail}", 18)
             elif conn == "opencode" and not sidecar_down:
                 # With the sidecar stopped the header already says no
                 # connector is enforced; tag none of them (GAP-1871).
@@ -1244,7 +1246,7 @@ def _print_agents(
                 )
                 suffix = _connector_state_verb(runtime_state)
                 suffix += ux.dim(f" ({runtime_detail})")
-                _echo_wrapped(f"                {dim_text}{suffix}", 18)
+                _echo_wrapped(f"                {dim_text}{suffix}{dim_tail}", 18)
             else:
                 # A drifted or removed hook registration shows with the
                 # gateway stopped too (GAP-1230).
@@ -1254,7 +1256,7 @@ def _print_agents(
                     else _hook_runtime_degraded_suffix(cfg, conn)
                 )
                 _echo_wrapped(
-                    f"                {dim_text}{degraded}",
+                    f"                {dim_text}{degraded}{dim_tail}",
                     18,
                 )
     if hermes_plugins:
