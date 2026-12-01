@@ -117,7 +117,7 @@ What it needs, and what it refuses. A refusal changes no Hermes file:
 | `HERMES_HOME` is unset or names `~/.hermes` | Setup refuses another Hermes root while profiles are selected. |
 | Linux or macOS, per-user install | Setup refuses a selection on Windows and on managed installs. |
 
-`setup hermes --profile` saves the selection in `config.yaml` before the gateway sets up the hooks. When the gateway refuses it, for example for an older Hermes, setup reports why and the hooks stay as they were: the default profile stays guarded, and an event from a named profile is decided with the strictest mode configured for any profile. Fix the cause and run setup again.
+`setup hermes --profile` saves the selection in `config.yaml` before the gateway sets up the hooks. When the gateway refuses it, for example for an older Hermes, setup reports why and the existing hooks stay as they were: a default profile set up earlier stays guarded, and an event from a named profile is decided with the strictest mode configured for any profile. Fix the cause and run setup again.
 
 To stop guarding a profile, delete it in Hermes, or remove the Hermes connector (`defenseclaw setup remove hermes`). Teardown takes DefenseClaw's hooks and approvals out of every profile and keeps everything else.
 

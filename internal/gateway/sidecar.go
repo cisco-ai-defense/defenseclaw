@@ -7847,7 +7847,8 @@ func (s *Sidecar) setupOneConnector(ctx context.Context, conn connector.Connecto
 	// surface a warning, keeping the other connectors running (DN1), instead of
 	// shipping an unverified enforcing hook.
 	contractResolution := connector.ResolveHookContract(conn.Name(), opts.AgentVersion)
-	actionMode := strings.EqualFold(s.currentConfig().EffectiveGuardrailModeForConnector(conn.Name()), "action")
+	// The strictest mode: a Hermes profile in action gets enforcing hooks.
+	actionMode := strings.EqualFold(s.currentConfig().SetupGuardrailModeForConnector(conn.Name()), "action")
 	strictUnknownVersion := strings.EqualFold(strings.TrimSpace(conn.Name()), "opencode")
 	previousLock := connector.LoadHookContractLockEntry(s.currentConfig().DataDir, conn.Name())
 	// See runGuardrail: an unchanged agent refused by this release's contract

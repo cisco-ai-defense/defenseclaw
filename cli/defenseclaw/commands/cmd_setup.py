@@ -12985,7 +12985,7 @@ def _setup_observability_alias(
         selection = _resolve_hermes_profile_selection(
             hermes_profiles, no_hermes_profiles, _hermes_profile_config_file(app)
         )
-        if selection and str(getattr(app.cfg, "deployment_mode", "") or "").strip() == "managed_enterprise":
+        if selection and str(getattr(app.cfg, "deployment_mode", "") or "").strip().lower() == "managed_enterprise":
             raise click.ClickException(
                 "Hermes named profiles are not supported on managed installs yet; no changes made"
             )

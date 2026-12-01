@@ -485,3 +485,34 @@ func contains(list []string, value string) bool {
 	}
 	return false
 }
+
+// A profile file swapped for a link after Setup is never written through.
+func TestHermesProfilesTeardownLeavesALinkedProfileFile(t *testing.T) {
+	f := newHermesProfileFixture(t, "alpha")
+	conn := NewHermesConnector()
+	opts := f.opts(t, "alpha")
+	if err := conn.Setup(context.Background(), opts); err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	outside := filepath.Join(t.TempDir(), "elsewhere.yaml")
+	const elsewhere = "other: file\n"
+	if err := os.WriteFile(outside, []byte(elsewhere), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(f.alpha); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, f.alpha); err != nil {
+		t.Fatal(err)
+	}
+	err := conn.Teardown(context.Background(), opts)
+	if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("Teardown error = %v, want the linked profile file named", err)
+	}
+	if got := readHookFileForTest(t, outside); got != elsewhere {
+		t.Fatalf("Teardown wrote through the link: %q", got)
+	}
+	if hermesHomeHoldsDefenseClawHooks(t, conn, opts, f.defaults) {
+		t.Fatal("Teardown left the default profile's hooks")
+	}
+}

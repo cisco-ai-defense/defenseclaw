@@ -498,6 +498,12 @@ func (c *hookOnlyConnector) releaseHermesProfileHomes(opts SetupOpts, homes []he
 			discardManagedFileBackup(opts.DataDir, c.name, home.allowlistLogical())
 			continue
 		}
+		// A profile file swapped for a link after Setup is left alone: the
+		// writes follow links and would change another file.
+		if linked := hermesProfileLinkedFile(home); linked != "" {
+			errs = append(errs, fmt.Sprintf("Hermes profile %s: %s is not a regular file; DefenseClaw's entries there were left in place", home.profile, linked))
+			continue
+		}
 		for _, failure := range c.releaseHermesHomeAs(opts, home) {
 			errs = append(errs, fmt.Sprintf("Hermes profile %s (%s): %s", home.profile, home.config, failure))
 		}
@@ -573,4 +579,18 @@ func (c *hookOnlyConnector) orphanedHermesProfileHomes(opts SetupOpts, rootConfi
 // never inside profiles/ (validateHermesProfiles refuses that).
 func hermesNamedProfileConfig(path string) bool {
 	return strings.EqualFold(filepath.Base(filepath.Dir(filepath.Dir(filepath.Clean(path)))), "profiles")
+}
+
+// hermesProfileLinkedFile is the named profile's config.yaml or allowlist
+// when it exists and is not a regular file (a symbolic link), else "".
+func hermesProfileLinkedFile(home hermesHome) string {
+	if home.profile == "" {
+		return ""
+	}
+	for _, path := range []string{home.config, home.allowlist()} {
+		if info, err := os.Lstat(path); err == nil && (info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular()) {
+			return path
+		}
+	}
+	return ""
 }
