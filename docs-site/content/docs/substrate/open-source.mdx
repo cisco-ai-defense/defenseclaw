@@ -22,7 +22,7 @@ This page follows one developer, on their own cluster, from install to a finishe
 
 - A Kubernetes cluster, version 1.34 or later, with [Agent Substrate](https://ate.dev) `1.0.x` installed. For a first try, a Linux machine with Docker and the upstream `kind` [quickstart](https://ate.dev/docs/get-started/quickstart/) is enough. For EKS, follow the [EKS guide](/docs/substrate/eks). GKE works with the upstream guide. `kind` and ordinary cloud nodes run the `gvisor` sandbox. The `microvm` sandbox needs nodes with KVM.
 - `kubectl` and `helm` pointed at that cluster, and the `kubectl ate` plugin.
-- DefenseClaw 1.0.10 or later on your laptop. Any OS works, because the agent doesn't run on your laptop.
+- DefenseClaw 1.0.11 or later on your laptop. Any OS works, because the agent doesn't run on your laptop.
 - A model key: an Anthropic or OpenAI API key, or an Amazon Bedrock key. It goes into the cluster once, and agents never see it.
 - A way to sign in. Either an OpenID Connect (OIDC) provider the launcher can use (device flow; for a trial, Keycloak is enough), or nothing at all: without `substrate.identity.oidc`, the cluster accepts your Kubernetes identity.
 
@@ -40,7 +40,7 @@ Create the namespace, label it so Substrate admits it, and install the chart:
 kubectl create namespace defenseclaw-system
 kubectl label namespace defenseclaw-system ate.dev/api-access=true
 helm install defenseclaw oci://ghcr.io/cisco-ai-defense/charts/defenseclaw-substrate \
-  --version 1.0.10 -n defenseclaw-system -f my-values.yaml
+  --version 1.0.11 -n defenseclaw-system -f my-values.yaml
 ```
 
 The chart installs the gateway (two replicas, with a separate single-replica leader that holds the state), the controller that writes each agent's network allow list, and the egress callout that checks each web request. The values file sets your OIDC issuer (or none), the atespaces the launcher may create agents in, and the model providers. The [reference](/docs/substrate/reference#configuration) lists the keys.
@@ -89,7 +89,7 @@ defenseclaw substrate setup --install-file install.yaml --namespace defenseclaw-
 defenseclaw substrate verify --install-file install.yaml
 ```
 
-`verify` reads the cluster with `kubectl` and checks that the Substrate version is in the tested range, that the actor-token issuer is unique to this cluster and the gateway can read the keys that sign actor tokens, that DefenseClaw holds the access it needs, that the egress callout is registered, that the actor Service serves only actor routes, and that nobody else can reach agents through the router. It also reads the snapshot bucket named in the install file's `storage.snapshotLocation` with your own `aws` or `gcloud` CLI and checks that it is encrypted, blocks public access, expires old snapshots and is in the cluster's region. A failed check names the fix. `verify` changes nothing, but it needs more than read access to the release namespace (`kubectl` can create a ServiceAccount token and a port-forward, and your cloud identity can read the bucket's settings): see [what `verify` needs](/docs/substrate/reference#what-verify-needs). A check that cannot read what it needs warns and says why; see [Troubleshooting](/docs/substrate/troubleshooting#verify-cannot-read-the-snapshot-bucket). If the chart's `managedAtespaces` lists atespaces, add `--managed-atespaces A,B` so `verify` also checks DefenseClaw's editor grant there.
+`verify` reads the cluster with `kubectl` and checks that the Substrate version is in the supported range (`substrate.supported_versions`), that the actor-token issuer is unique to this cluster and the gateway can read the keys that sign actor tokens, that DefenseClaw holds the access it needs, that the egress callout is registered, that the actor Service serves only actor routes, and that nobody else can reach agents through the router. It also checks that the sign-in server answers, which signed policy bundles are in force, that no agent has a policy conflict, that the worker drain is running and that relay TLS is ready. It also reads the snapshot bucket named in the install file's `storage.snapshotLocation` with your own `aws` or `gcloud` CLI and checks that it is encrypted, blocks public access, expires old snapshots and is in the cluster's region. A failed check names the fix. `verify` changes nothing, but it needs more than read access to the release namespace (`kubectl` can create a ServiceAccount token and a port-forward, and your cloud identity can read the bucket's settings): see [what `verify` needs](/docs/substrate/reference#what-verify-needs). A check that cannot read what it needs warns and says why; see [Troubleshooting](/docs/substrate/troubleshooting#verify-cannot-read-the-snapshot-bucket). If the chart's `managedAtespaces` lists atespaces, add `--managed-atespaces A,B` so `verify` also checks DefenseClaw's editor grant there.
 
 ![defenseclaw substrate verify --install-file install.yaml --namespace dc on an EKS cluster named my-cluster: substrate_version, issuer_unique, actor_keys, snapshot_bucket (s3://my-cluster-snapshots-3f9a1c is encrypted, private, expiring and in the cluster's region), openfga_grants, callout_registered, actor_service_routes and api_access_label all pass, ingress_clients warns that 1 other router client can reach every actor, and the run ends with cluster verified](/images/substrate/oss/verify-eks-passing.png)
 
@@ -171,19 +171,19 @@ Make a signing key once, then build the Claude Code (or Codex) image from the Op
 defenseclaw substrate template keygen --out ./keys
 defenseclaw substrate template build --connector claudecode \
   --from registry.example.test/harness/claudecode@sha256:... \
-  --to registry.example.test/actors/claudecode:1.0.10 \
+  --to registry.example.test/actors/claudecode:1.0.11 \
   --hook-binary defenseclaw-actor-hook --relay-binary defenseclaw-actor-relay \
   --key ./keys/attestation.key \
-  --session-key relay-session.pub
+  --session-key relay-session.pub --kit-version 1.0.11
 ```
 
-`template build` adds the DefenseClaw hook and relay to the base image, scans the agent's config, skills, plugins and MCP servers, and pushes the image with a signed record of the result (the attestation). A skill or MCP server with a finding at HIGH or above stops the build. If a finding is a known false positive, `--accept-finding RULE-ID --reason "..."` lets the build pass and records the rule and the reason in the attestation. `--connector` takes any of the ten agents (`claudecode`, `codex`, `opencode`, `copilot`, `hermes`, `kiro`, `antigravity`, `cursor`, `amp` or `devin`; see the [template flags](/docs/substrate/reference#template-flags)). The kits come from the kit generator in the repository (`deploy/images/actor-kit/kitgen`); [Agents and features](/docs/substrate/agents) says which agents are proven on a model. `template scan IMAGE` scans an image without changing it. The relay in the image accepts only session tokens signed with that key by the gateway, and asks the gateway about each one (`--verify-url`, by default the actor listener's `/api/v1/substrate/relay/verify`), so a token that doesn't name the agent's own person, or whose sign-in was ended, is refused. For an install in another namespace, add `--session-issuer https://defenseclaw-admin.NAMESPACE.svc.cluster.local`. Run `defenseclaw substrate template build --help` for every flag.
+Give `--kit-version` the DefenseClaw release you run: the default, `dev`, is not a release: a released cluster refuses to start a new agent from such a template, and an agent already running from one gets no network. `template build` adds the DefenseClaw hook and relay to the base image, scans the agent's config, skills, plugins and MCP servers, and pushes the image with a signed record of the result (the attestation). A skill or MCP server with a finding at HIGH or above stops the build. If a finding is a known false positive, `--accept-finding RULE-ID --reason "..."` lets the build pass and records the rule and the reason in the attestation. `--connector` takes any of the ten agents (`claudecode`, `codex`, `opencode`, `copilot`, `hermes`, `kiro`, `antigravity`, `cursor`, `amp` or `devin`; see the [template flags](/docs/substrate/reference#template-flags)). The kits come from the kit generator in the repository (`deploy/images/actor-kit/kitgen`); [Agents and features](/docs/substrate/agents) says what each agent supports. `template scan IMAGE` scans an image without changing it. The relay in the image accepts only session tokens signed with that key by the gateway, and asks the gateway about each one (`--verify-url`, by default the actor listener's `/api/v1/substrate/relay/verify`), so a token that doesn't name the agent's own person, or whose sign-in was ended, is refused. For an install in another namespace, add `--session-issuer https://defenseclaw-admin.NAMESPACE.svc.cluster.local`. Run `defenseclaw substrate template build --help` for every flag.
 
 ![defenseclaw substrate template build stopped by the build scan: BLOCKED, the build scan blocked the image because of the MCP server notes in /work/.mcp.json (a template build blocks HIGH findings), the counts of 1 skill and 1 MCP server scanned with 1 high finding, a CLEAN line for the github skill, and the note that the hook files are root-owned](/images/substrate/oss/mcp-build-refused.png)
 
 A plugin folder in a personal skills folder (`~/.claude/skills`) does not load as a plugin in Substrate actors, because personal config is restricted (`CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG=1`). Claude Code loads it as skills only. The scan still checks it and prints a note. Install it as a marketplace plugin and enable it at project or managed scope instead.
 
-Agents from an image that was not built and checked this way get no network at all. Substrate needs the image pinned by digest.
+An agent from an image that was not built and checked this way is refused at start, and one already running from it gets no network. Substrate needs the image pinned by digest.
 
 After a build, and every time you move a pinned agent version, start the agent the way an actor does: `deploy/images/actor-kit/startcheck.sh IMAGE` (it needs docker) runs the image's interactive and `--task` commands with no network and fails if the agent exits at launch or refuses its configuration. A new agent release can drop a setting the kit passes, and the image still builds.
 
@@ -191,13 +191,13 @@ Then check the image and publish it. `publish` copies it to the registry the clu
 
 ```bash
 defenseclaw substrate template verify registry.example.test/actors/claudecode@sha256:... --anchors ./keys/attestation.pub
-defenseclaw substrate template publish registry.example.test/actors/claudecode@sha256:... registry.example.test/team/claudecode:1.0.10 \
+defenseclaw substrate template publish registry.example.test/actors/claudecode@sha256:... registry.example.test/team/claudecode:1.0.11 \
   --anchors ./keys/attestation.pub --template dc-eng/claude
 ```
 
 A template can't be changed once it exists. If `dc-eng/claude` already has another image or other settings, `publish` creates `claude-<8 digits of the digest>` and prints the name; give that name to `run --template`. Nothing is ever deleted.
 
-Keep `attestation.key` where only builds can read it (mode 0600); the controller needs only `attestation.pub`. The build scans with skill-scanner and mcp-scanner, so they must be installed where you build. An image built with an earlier DefenseClaw build is refused with a rebuild hint; the output is deterministic, so a rebuild keeps the digest.
+Keep `attestation.key` where only builds can read it (mode 0600); the controller needs only `attestation.pub`. The build scans with skill-scanner and mcp-scanner, so they must be installed where you build. The cluster takes an image whose DefenseClaw kit has a release version with the cluster's major version and a minor version no lower than one below its own; newer minors are accepted too, so a 1.0.x cluster takes every 1.x kit. A new agent from any other kit, such as one built with the default `dev`, is refused at start; an agent already running gets no network: bring a running agent's work home with `pull NAME --apply`, rebuild the template with an accepted `--kit-version`, publish it with `template publish ... --template ATESPACE/NAME` (an administrator step; it creates the ActorTemplate for the new image, since the old template stays pinned to the refused image), and start a new agent from the template that command names. `defenseclaw substrate migrate` can't move an agent to a new kit in place. The build output is deterministic: the same inputs give the same digest.
 
 </Step>
 
@@ -230,7 +230,7 @@ Ctrl-] detaches; the agent keeps running.
 
 Claude Code starts below the banner, in `/work/myapp`. The first start takes about 30 to 40 seconds, because the actor is created, your folder is copied and the actor is resumed from its template snapshot. The agent is the sandbox, so the folder is already trusted there: Claude Code opens on its own prompt, without asking whether you trust the folder.
 
-![defenseclaw substrate run claude in Terminal on a Mac: Started dc-eng/claude-955e765b (Claude Code, profile eng), Copying this folder into the agent, Held back from the copy: .env (1 file) with the --unmask hint, the DefenseClaw agent banner with the profile eng, the notes that asks appear on the bottom line (Ctrl-\ answers) and Ctrl-) detaches, then Claude Code's own first screen in /work/myapp asking whether you trust the folder](/images/substrate/oss/run-banner-macos.png)
+![defenseclaw substrate run claude in Terminal on a Mac: Started dc-eng/claude-955e765b (Claude Code, profile eng), Copying this folder into the agent, Held back from the copy: .env (1 file) with the --unmask hint, the DefenseClaw agent banner with the profile eng, the notes that asks appear on the bottom line (Ctrl-\ answers) and Ctrl plus the right bracket key detaches, then Claude Code's own first screen in /work/myapp asking whether you trust the folder](/images/substrate/oss/run-banner-macos.png)
 
 **Secrets inside source files (Preview).** On Linux and macOS, a file whose text holds a credential (a key in `config.py`, a token in `deploy/aws.ini`) is not held back whole when every credential in it can be replaced. The uploaded copy gets the file with each value replaced by a placeholder, `DC_SECRET_1`, `DC_SECRET_2` and so on, so the agent can still read and change the rest of it. Your own file is not changed, and the map from placeholder to line stays on your computer: the copy carries placeholders, never the values. `run` says what it replaced:
 
@@ -316,8 +316,8 @@ defenseclaw substrate connect claude-b66c97d1
 ```
 
 ```text
-NAME                       AGENT       PROFILE  STATE      AGE  BATCH
-dc-eng/claude-b66c97d1     claudecode  eng      suspended  3h   -
+NAME                    AGENT       PROFILE  STATE      ACTIVITY               AGE  BATCH  BUDGET
+dc-eng/claude-b66c97d1  claudecode  eng      suspended  suspended since 14:05Z  3h   -      -
 ```
 
 The agent resumes where it stopped, with its terminal, its running processes and its files, usually in under a second. The screen comes back as you left it.
@@ -396,7 +396,7 @@ Error: the cluster has no free worker for a new agent right now; nothing was sta
 ## What you give up compared with OpenShell
 
 - No live folder. The agent works on a copy or a clone; `push` sends your newer changes when you ask (Preview).
-- No ports on your machine (`--host-port`) and no local MCP servers. MCP servers must be in the image or reachable over the network.
+- No ports on your machine (`--host-port`). A laptop MCP server reaches the agent only through `--mcp` while you are attached (Preview); other MCP servers must be in the image or reachable over the network.
 - No process-tree or kernel feed. Substrate reports each agent's CPU and memory, not its processes.
 
 See [Agents and features](/docs/substrate/agents) for the full list.

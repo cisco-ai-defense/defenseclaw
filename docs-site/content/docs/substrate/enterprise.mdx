@@ -38,7 +38,7 @@ Install the signed chart in its own namespace. Substrate admits only namespaces 
 kubectl create namespace defenseclaw-system
 kubectl label namespace defenseclaw-system ate.dev/api-access=true
 helm install defenseclaw oci://ghcr.io/cisco-ai-defense/charts/defenseclaw-substrate \
-  --version 1.0.10 -n defenseclaw-system -f defenseclaw-values.yaml
+  --version 1.0.11 -n defenseclaw-system -f defenseclaw-values.yaml
 defenseclaw substrate setup --install-file install.yaml --namespace defenseclaw-system --yes
 defenseclaw substrate verify --install-file install.yaml
 ```
@@ -87,7 +87,7 @@ config:
 
 ### Write the profiles
 
-These are the same profiles as on managed laptops, plus a `substrate` match. The `sandbox` section applies to OpenShell and Agent Substrate alike, and a profile can only tighten the company floor (`substrate.admin` in the cluster). A few keys are for Agent Substrate only: `runtimes`, `sandbox_class`, `idle_suspend_after`, `unattended_asks`, `ask_timeout`, `actor_secrets`, `ask_hosts` and `url_rules`.
+These are the same profiles as on managed laptops, plus a `substrate` match. The `sandbox` section applies to OpenShell and Agent Substrate alike, and a profile can only tighten the company floor (`substrate.admin` in the cluster). `runtimes` says where a profile's agents may run. A few keys are for Agent Substrate only: `sandbox_class`, `idle_suspend_after`, `idle_suspend_tasks`, `unattended_asks`, `ask_timeout`, `actor_secrets`, `ask_hosts`, `url_rules` and `git_push`.
 
 ```yaml
 guardrail:
@@ -159,14 +159,14 @@ The platform team builds the approved agent images once, signs them with the com
 
 ```bash
 defenseclaw substrate template build --connector claudecode --from REGISTRY/harness/claudecode@sha256:... \
-  --to REGISTRY/actors/claudecode:1.0.10 --hook-binary defenseclaw-actor-hook --relay-binary defenseclaw-actor-relay \
-  --key attestation.key --session-key relay-session.pub
+  --to REGISTRY/actors/claudecode:1.0.11 --hook-binary defenseclaw-actor-hook --relay-binary defenseclaw-actor-relay \
+  --key attestation.key --session-key relay-session.pub --kit-version 1.0.11
 defenseclaw substrate template verify REGISTRY/actors/claudecode@sha256:... --anchors attestation.pub
 defenseclaw substrate template publish REGISTRY/actors/claudecode@sha256:... TARGET:TAG --anchors attestation.pub \
   --template eng-payments/claude --class microvm
 ```
 
-`relay-session.pub` is the public half of the gateway's relay session key (Secret `defenseclaw-relay-session`, which the chart creates; [the open-source setup](/docs/substrate/open-source) shows how to read it). The relay checks each session token with that key, then asks the gateway (`--verify-url`, by default the actor listener's `/api/v1/substrate/relay/verify`), which refuses a token that doesn't name the agent's own person, or whose sign-in was ended (`logout`, `admin revoke`; Preview). Every image asks the gateway; a kit with session keys and no `verify_url` is refused at build and the relay won't start with one. Each build is scanned and attested, and the controller admits only an image whose attestation verifies against the anchors. A finding at HIGH or above stops the build; a known false positive can be accepted with `--accept-finding RULE-ID --reason "..."`, and both are recorded in the attestation. A template made any other way, for example with plain `kubectl ate create actor-template`, still starts, but its agents get no network. The admin sees why in `doctor --cluster` and in the fleet view.
+`--kit-version` is the DefenseClaw release the kit comes from. Give it: the default, `dev`, is not a release, and a released cluster refuses its agents (`sandbox.kit_refused`). `relay-session.pub` is the public half of the gateway's relay session key (Secret `defenseclaw-relay-session`, which the chart creates; [the open-source setup](/docs/substrate/open-source) shows how to read it). The relay checks each session token with that key, then asks the gateway (`--verify-url`, by default the actor listener's `/api/v1/substrate/relay/verify`), which refuses a token that doesn't name the agent's own person, or whose sign-in was ended (`logout`, `admin revoke`; Preview). Every image asks the gateway; a kit with session keys and no `verify_url` is refused at build and the relay won't start with one. Each build is scanned and attested, and the controller admits only an image whose attestation verifies against the anchors. A finding at HIGH or above stops the build; a known false positive can be accepted with `--accept-finding RULE-ID --reason "..."`, and both are recorded in the attestation. A template made any other way, for example with plain `kubectl ate create actor-template`, still starts, but its agents get no network. The admin sees why in `doctor --cluster` and in the fleet view.
 
 </Step>
 
