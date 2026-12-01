@@ -138,9 +138,11 @@ func isNoPost(sel tpSelector) bool {
 //  4. no hook runtime, provider credential, agent state root or repository
 //     path in an Override selector;
 //  5. no exec hook, no kprobe Override, nothing but file_open, path_link,
-//     path_rename, path_symlink and tcp_connect;
+//     path_rename, path_symlink and tcp_connect (and, in a descendants
+//     policy, path_unlink and path_truncate);
 //  6. every path is absolute, clean, inside an enrolled home (or a listed
-//     system path) and free of symlinks;
+//     system path) and free of symlinks (a dentry value may end in one: it
+//     names the link itself);
 //  7. one entry per LSM hook name (Tetragon 1.7.0 keeps only the last one,
 //     cilium/tetragon#4578), at most 5 selectors per hook, 4 pids per
 //     selector, DNS-1123 names,
@@ -211,10 +213,11 @@ func Lint(data []byte, opts LintOptions) []Violation {
 		}
 	}
 	for h, hook := range tp.Spec.LsmHooks {
-		// Rule 5: the LSM hooks are file_open and the two name changes of
-		// a protected file (path_link, path_rename). Exec hooks are never
-		// rendered, with or without Override.
-		if !allowedLSMHooks[hook.Hook] {
+		// Rule 5: the LSM hooks are file_open and the name changes of a
+		// protected file (path_link, path_rename, path_symlink), plus the
+		// delete and truncate of an opt-in hook file in a descendants policy.
+		// Exec hooks are never rendered, with or without Override.
+		if !allowedLSMHooks[hook.Hook] && (!descendants || !descendantsLSMHooks[hook.Hook]) {
 			add(5, h, -1, "LSM hook %q is not allowed", hook.Hook)
 		}
 		lintSelectors(h, hook.Args, hook.Selectors, true, enforcing, descendants, opts, add)
@@ -249,7 +252,7 @@ func lintSelectors(h int, args []tpArg, selectors []tpSelector, lsm, enforcing, 
 		if uidResolves[arg.Resolve] {
 			uidIndex = i
 		}
-		if (arg.Type == "file" || arg.Type == "dentry") && arg.Resolve == "" {
+		if (arg.Type == "file" || arg.Type == "dentry" || arg.Type == "path") && arg.Resolve == "" {
 			pathIndex[i] = true
 		}
 	}
@@ -341,7 +344,7 @@ func lintSelectors(h int, args []tpArg, selectors []tpSelector, lsm, enforcing, 
 			}
 			if pathIndex[at] {
 				waived := descendants && rootExempt && override && exemptsAnchorOf(selectors[0], sel)
-				lintPaths(h, s, arg, override, waived, opts, add)
+				lintPaths(h, s, arg, args[at].Type == "dentry", override, waived, opts, add)
 			}
 		}
 		if lsm && len(pathIndex) == 0 {
@@ -396,6 +399,10 @@ func lintSelectors(h int, args []tpArg, selectors []tpSelector, lsm, enforcing, 
 // allowedLSMHooks are the LSM hooks a DefenseClaw policy may name.
 var allowedLSMHooks = map[string]bool{"file_open": true, "path_link": true, "path_rename": true, "path_symlink": true}
 
+// descendantsLSMHooks are the further LSM hooks a descendants policy may
+// name: removing or truncating a hook file (kernel.agent_hook_config_write).
+var descendantsLSMHooks = map[string]bool{"path_unlink": true, "path_truncate": true}
+
 // uidResolves are the argument resolutions that read a uid: the opener of a
 // file (file_open) and the owner of a linked or renamed inode (path_link,
 // path_rename carry no credentials).
@@ -413,7 +420,7 @@ func mapOperator(operator string) bool {
 	return operator == "InMap" || operator == "NotInMap"
 }
 
-func lintPaths(h, s int, arg tpMatchArg, override, waived bool, opts LintOptions,
+func lintPaths(h, s int, arg tpMatchArg, dentry, override, waived bool, opts LintOptions,
 	add func(rule, hook, selector int, format string, args ...any)) {
 	if arg.Operator == "Postfix" {
 		// Only a descendants Override names a postfix, and only one of the
@@ -463,7 +470,13 @@ func lintPaths(h, s int, arg tpMatchArg, override, waived bool, opts LintOptions
 			add(6, h, s, "path %q is outside every enrolled home", value)
 		}
 		if opts.FS != nil {
-			if real, err := opts.FS.EvalSymlinks(trimmed); err == nil && real != trimmed {
+			// A dentry is named by its real folder and its own name, so its
+			// last part may be a link (a rename or delete of the link).
+			resolve := trimmed
+			if dentry {
+				resolve = path.Dir(trimmed)
+			}
+			if real, err := opts.FS.EvalSymlinks(resolve); err == nil && real != resolve {
 				add(6, h, s, "path %q resolves to %q; a symlink is left in it", value, real)
 			}
 		}

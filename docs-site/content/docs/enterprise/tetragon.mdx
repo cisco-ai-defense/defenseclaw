@@ -1115,7 +1115,6 @@ reports in its load-error or error state is the problem
 | The ack went stale after an upgrade | The release changed a control, so the digest changed | Push the list form of `enforce_ack` with the old and the new digest |
 | `protected_file_extra_links:<path>` | A protected file has a second hard link | Remove the other name (`find ~ -samefile <path>`) |
 | `kernel_link_rename_not_covered:<path>` | The home is not on the root mount | The open control and the protected-file watch still cover the file |
-| `kernel_protected_name_symlinked:<path>` | An opt-in hook or settings file name is a symlink (Preview) | The file it points to is protected, but a process an agent starts can remove the name and make a new file there. Replace the link with the file itself |
 | Tetragon restarted and my own policies are gone | A restart drops policies added with `tetra` | Put the policies you keep in `/etc/tetragon/tetragon.tp.d` |
 | A pause is still on | The default pause is 4 hours | `tetragon status` shows who set it and when it ends; `tetragon resume` ends it |
 | An enforced user's running agent session is not denied (`kernel_sessions_predate_controls`) | The session started before the controls policy loaded: enforce turned on or Tetragon restarted | Restart the session; the restarted session is denied. An agent's own update keeps the old controls policy enforcing for running sessions until they exit |
@@ -1320,7 +1319,7 @@ enterprise:
 | Control | Rule | What a process the agent starts cannot do |
 | --- | --- | --- |
 | `kernel.credential_file_read` | `PATH-AWS-CREDS`, `PATH-AWS-CONFIG`, `PATH-KUBE`, `PATH-DOCKER`, `secrets.cloud_credential_read` | Open `~/.aws/credentials`, `~/.aws/config`, the gcloud application default credentials and token databases, the Azure token caches, `~/.kube/config` or `~/.docker/config.json`, by any path spelling or tool, or hard-link or rename one (or a folder it is in) to open it under another name. You can also list one of its parts, such as `kernel.credential_file_read.kube` |
-| `kernel.agent_hook_config_write` | `tamper.agent_hook_config_write` | Write (including opening it to empty it), hard-link, rename onto or away from, or symlink an agent's hook or settings file, or rename a folder a per-user one is in: the per-user files under the home and the project files every agent reads (for example `.claude/settings.json`, `.github/copilot/settings.json`, `.kiro/hooks/defenseclaw.json`) |
+| `kernel.agent_hook_config_write` | `tamper.agent_hook_config_write` | Write (including opening it to empty it or shortening it with `truncate`), delete, hard-link, rename onto or away from, or symlink an agent's hook or settings file, or rename a folder a per-user one is in (when a per-user file's name is a symlink, the link itself cannot be removed or replaced either): the per-user files under the home and the project files every agent reads (for example `.claude/settings.json`, `.github/copilot/settings.json`, `.kiro/hooks/defenseclaw.json`) |
 
 Things to know before you turn them on:
 
@@ -1328,7 +1327,7 @@ Things to know before you turn them on:
 - `~/.npmrc` and `~/.netrc` are not in the set (`npm` and `git` read them on every run); they stay hook rules.
 - A process outside the agent's process tree is not covered, for example a command handed to a `tmux` server or `systemd-run --user` that was already running.
 - Like the built-in controls, they deny only for connectors whose guardrail is in action mode, only on Linux, and only with Tetragon 1.7.x and BPF LSM.
-- `kernel.agent_hook_config_write` does not deny deleting a hook or settings file, shortening it with the `truncate` command, or renaming a project's folder (for example a repository's `.claude` folder).
+- `kernel.agent_hook_config_write` also denies deleting a project's hook or settings file, so a command the agent runs to remove a folder that holds one (for example `rm -rf` of a cloned repository with a `.claude/settings.json`) fails on that file. It does not deny renaming a project's folder (for example a repository's `.claude` folder).
 - Deleting the `defenseclaw-controls-*` policy with `tetra` also stops the `defenseclaw-descendants-*` policy, until the intent changes.
 - Before you downgrade to a release earlier than 1.0.12, remove `controls` and apply the change, then check that `enterprise linux kernel status` lists no `defenseclaw-descendants-*` policy. Older helpers do not know these policies and cannot remove them.
 

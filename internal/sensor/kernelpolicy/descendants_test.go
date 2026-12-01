@@ -13,6 +13,7 @@
 package kernelpolicy
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -139,9 +140,20 @@ func TestDescendantsPolicyExemptsTheAgentItself(t *testing.T) {
 	if got := p.Paths.ControlOf("/home/alice/.aws"); got != "kernel.credential_file_read.aws_config" && got != "kernel.credential_file_read.aws_credentials" {
 		t.Fatalf("folder attribution = %q", got)
 	}
-	for _, want := range []string{"file_open", "path_link", "path_rename", "path_symlink"} {
+	for _, want := range []string{"file_open", "path_link", "path_rename", "path_symlink", "path_unlink", "path_truncate"} {
 		if !hooks[want] {
 			t.Fatalf("no %s hook: %v", want, hooks)
+		}
+	}
+	// Delete and truncate(2) cover the hook files, never a credential (a
+	// credential removed is no secret read).
+	for _, hook := range []string{"path_unlink", "path_truncate"} {
+		got := hookValues(*p, hook)
+		if !slices.Contains(got, "/home/alice/.claude/settings.json") || !slices.Contains(got, "/.kiro/hooks/defenseclaw.json") {
+			t.Fatalf("%s lacks the hook files: %v", hook, got)
+		}
+		if slices.Contains(got, "/home/alice/.aws/credentials") || slices.Contains(got, "/home/alice/.claude") {
+			t.Fatalf("%s names a credential or a folder: %v", hook, got)
 		}
 	}
 	text := string(p.YAML)
@@ -309,22 +321,170 @@ func TestDescendantsPlantedLinkDropsOnlyItsPath(t *testing.T) {
 			t.Fatalf("policy lost %s:\n%s", kept, text)
 		}
 	}
-	// A hook file name that is a symlink: the file it points to is denied,
-	// and the name, which no value can match, is named in a note.
-	if !strings.Contains(text, "/home/alice/.cursor/hooks.d/real.json") {
-		t.Fatalf("policy lost the cursor hook file it points to:\n%s", text)
+	// A hook file name that is a symlink: the file it points to is denied
+	// for write opens and truncate, and the link itself cannot be removed or
+	// renamed, so no new file can take its name.
+	for hook, want := range map[string]string{
+		"file_open":     "/home/alice/.cursor/hooks.d/real.json",
+		"path_truncate": "/home/alice/.cursor/hooks.d/real.json",
+		"path_unlink":   "/home/alice/.cursor/hooks.json",
+	} {
+		if got := hookValues(*p, hook); !slices.Contains(got, want) {
+			t.Fatalf("%s lacks %s: %v", hook, want, got)
+		}
 	}
-	for _, want := range []string{"path_not_usable:/home/alice/.docker/config.json", "path_not_usable:/home/alice/.claude/settings.json",
-		NoteSymlinkedName + ":/home/alice/.cursor/hooks.json"} {
+	for _, want := range []string{"path_not_usable:/home/alice/.docker/config.json", "path_not_usable:/home/alice/.claude/settings.json"} {
 		if !slices.Contains(c.Notes, want) {
 			t.Fatalf("no note %s: %v", want, c.Notes)
 		}
 	}
+	// The planted link into another agent's credential is dropped: its name
+	// is no value either.
+	if got := hookValues(*p, "path_unlink"); slices.Contains(got, "/home/alice/.claude/settings.json") {
+		t.Fatalf("path_unlink names a dropped hook file: %v", got)
+	}
 	rename := hookValues(*p, "path_rename")
-	for _, want := range []string{"/home/alice/dotfiles", "/home/alice/dotfiles/aws", "/home/alice/.kube/configs", "/home/alice/.kube"} {
+	for _, want := range []string{"/home/alice/dotfiles", "/home/alice/dotfiles/aws", "/home/alice/.kube/configs", "/home/alice/.kube",
+		"/home/alice/.cursor/hooks.json", "/home/alice/.cursor/hooks.d", "/home/alice/.cursor"} {
 		if !slices.Contains(rename, want) {
 			t.Fatalf("path_rename lacks %s: %v", want, rename)
 		}
+	}
+}
+
+// A hook folder that is itself a symlink (~/.kiro linked into a dotfiles
+// folder): the files are denied where they are, and the link, which no
+// open value names, cannot be removed or renamed, nor can the folders the
+// files are in. Lint accepts a dentry value whose last part is a link and
+// still refuses one with a link before it.
+func TestDescendantsSymlinkedHookFolderNamesTheLink(t *testing.T) {
+	w := newWorld(t, baseTargets)
+	w.fs.mkdir("/home/alice/dotfiles/kiro/hooks")
+	w.fs.file("/home/alice/dotfiles/kiro/hooks/defenseclaw.json", 0o600)
+	w.fs.symlink("/home/alice/.kiro", "/home/alice/dotfiles/kiro")
+	roots := w.roots(nativeProc(4001, 1, 100, 1001, aliceClaudeNew))
+	c := w.compile(Input{Roots: roots.Roots, OptIn: []string{kernel.ControlAgentHookConfigWrite},
+		Controls: &Scope{Mode: PolicyEnforce, UIDs: []int{1001}}, Descendants: &Scope{Mode: PolicyEnforce, UIDs: []int{1001}}})
+	p := findPolicy(c, FamilyDescendants)
+	if p == nil {
+		t.Fatalf("no descendants policy: %v", c.Notes)
+	}
+	for _, note := range c.Notes {
+		if strings.HasPrefix(note, "kernel_policy_lint:") {
+			t.Fatalf("a selector was dropped: %v", c.Notes)
+		}
+	}
+	for hook, want := range map[string][]string{
+		"file_open":     {"/home/alice/dotfiles/kiro/hooks/defenseclaw.json"},
+		"path_truncate": {"/home/alice/dotfiles/kiro/hooks/defenseclaw.json"},
+		"path_unlink":   {"/home/alice/dotfiles/kiro/hooks/defenseclaw.json", "/home/alice/.kiro"},
+		"path_rename":   {"/home/alice/.kiro", "/home/alice/dotfiles/kiro/hooks", "/home/alice/dotfiles/kiro", "/home/alice/dotfiles"},
+	} {
+		got := hookValues(*p, hook)
+		for _, value := range want {
+			if !slices.Contains(got, value) {
+				t.Fatalf("%s lacks %s: %v", hook, value, got)
+			}
+		}
+	}
+	if got := hookValues(*p, "file_open"); slices.Contains(got, "/home/alice/.kiro/hooks/defenseclaw.json") {
+		t.Fatalf("file_open names a path through a link: %v", got)
+	}
+	opts := LintOptions{Homes: []string{"/home/alice"}, FS: w.fs}
+	if v := Lint(p.YAML, opts); len(v) != 0 {
+		t.Fatalf("lint: %v", v)
+	}
+	// A dentry value with a link before its last part never matches: refused.
+	tp := p.tp
+	tp.Spec.LsmHooks = append([]tpLsm(nil), p.tp.Spec.LsmHooks...)
+	for h, hook := range tp.Spec.LsmHooks {
+		if hook.Hook != "path_unlink" {
+			continue
+		}
+		hook.Selectors = append([]tpSelector(nil), hook.Selectors...)
+		sel := hook.Selectors[1]
+		sel.MatchArgs = append([]tpMatchArg(nil), sel.MatchArgs...)
+		sel.MatchArgs[0].Values = []string{"/home/alice/.kiro/hooks/defenseclaw.json"}
+		hook.Selectors[1] = sel
+		tp.Spec.LsmHooks[h] = hook
+	}
+	data, err := render(FamilyDescendants, tp, PolicyEnforce, p.digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := false
+	for _, v := range Lint(data, opts) {
+		refused = refused || v.Rule == 6
+	}
+	if !refused {
+		t.Fatal("lint accepted a dentry value with a link before its last part")
+	}
+}
+
+// Delete and truncate hooks are a descendants policy's only: lint refuses
+// them in a controls policy.
+func TestLintRefusesUnlinkOutsideDescendants(t *testing.T) {
+	w := newWorld(t, baseTargets)
+	roots := w.roots(nativeProc(4001, 1, 100, 1001, aliceClaudeNew))
+	c := w.compile(Input{Roots: roots.Roots, OptIn: []string{kernel.ControlAgentHookConfigWrite},
+		Controls: &Scope{Mode: PolicyEnforce, UIDs: []int{1001}}, Descendants: &Scope{Mode: PolicyEnforce, UIDs: []int{1001}}})
+	p := findPolicy(c, FamilyDescendants)
+	if p == nil {
+		t.Fatalf("no descendants policy: %v", c.Notes)
+	}
+	tp := p.tp
+	tp.Metadata.Name = strings.Replace(tp.Metadata.Name, "descendants", "controls", 1)
+	data, err := render(FamilyControls, tp, PolicyEnforce, p.digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := map[string]bool{}
+	for _, v := range Lint(data, LintOptions{Homes: []string{"/home/alice"}, FS: w.fs}) {
+		if v.Rule == 5 && v.Hook >= 0 {
+			refused[tp.Spec.LsmHooks[v.Hook].Hook] = true
+		}
+	}
+	if !refused["path_unlink"] || !refused["path_truncate"] {
+		t.Fatalf("controls family accepted delete or truncate hooks: %v", refused)
+	}
+}
+
+// A monitor scope names only the homes of the users its anchor follows, so
+// twelve enrolled users with one live session stay far under the 512-value
+// lists and no selector is dropped; the enrolled users without a session
+// name no path.
+func TestDescendantsMonitorNamesOnlyAnchoredHomes(t *testing.T) {
+	targets := baseTargets
+	uids := []int{1001, 1002}
+	for i := 0; i < 10; i++ {
+		uid := 2001 + i
+		targets += fmt.Sprintf("- user: u%d\n  uid: %d\n  user_home: /home/u%d\n  connector: codex\n", uid, uid, uid)
+		uids = append(uids, uid)
+	}
+	w := newWorld(t, targets)
+	for _, uid := range uids[2:] {
+		w.fs.mkdir(fmt.Sprintf("/home/u%d", uid))
+	}
+	roots := w.roots(nativeProc(4001, 1, 100, 1001, aliceClaudeNew), codexProc(5001, 1, 120, 1002))
+	c := w.compile(Input{Roots: roots.Roots, OptIn: allOptIn(t),
+		Burnin: &Scope{Mode: PolicyMonitor, UIDs: uids}})
+	for _, note := range c.Notes {
+		if strings.HasPrefix(note, "kernel_policy_lint:") {
+			t.Fatalf("a selector was dropped: %v", c.Notes)
+		}
+	}
+	p := findPolicy(c, FamilyDescendantsBurnin)
+	if p == nil {
+		t.Fatalf("no descendants policy: %v", c.Notes)
+	}
+	rename := hookValues(*p, "path_rename")
+	for _, want := range []string{"/home/alice/.aws/credentials", "/home/bob/.aws/credentials"} {
+		if !slices.Contains(rename, want) {
+			t.Fatalf("path_rename lacks %s: %v", want, rename)
+		}
+	}
+	if text := string(p.YAML); strings.Contains(text, "/home/u20") {
+		t.Fatalf("policy names a home no anchored session is in:\n%s", text)
 	}
 }
 
@@ -402,11 +562,13 @@ func TestDescendantsHeaderNamesTheSelectionDigest(t *testing.T) {
 // uidMaskPaths reads a deny selector: its uid values, whether it carries the
 // write Mask, and its path values.
 func uidMaskPaths(sel tpSelector) (uid []string, mask bool, paths []string) {
-	for _, arg := range sel.MatchArgs {
+	// The uid condition is the last one of a deny selector (its argument
+	// position differs by hook).
+	for i, arg := range sel.MatchArgs {
 		switch {
 		case arg.Operator == "Mask":
 			mask = true
-		case len(arg.Args) == 1 && arg.Args[0] == 2:
+		case i == len(sel.MatchArgs)-1:
 			uid = arg.Values
 		default:
 			paths = append(paths, arg.Values...)

@@ -70,10 +70,10 @@ controls:
     files:
       - .docker/config.json
   # Agent descendants may not write an agent's hook registration or settings
-  # files, by any spelling: no write open (O_TRUNC included), no new hard link
-  # to them or at their names, no rename onto or away from them (or, for the
-  # home files, of a folder they are in), no symlink
-  # at their names. The home files are the per-user files the gateway's hook
+  # files, by any spelling: no write open (O_TRUNC included), no truncate(2),
+  # no delete, no new hard link to them or at their names, no rename onto or
+  # away from them (or, for the home files, of a folder they are in, or of a
+  # symlink on the way to one), no symlink at their names. The home files are the per-user files the gateway's hook
   # guard knows; the postfixes are the project files every agent reads in any
   # folder (a gateway test keeps both lists equal to the guard's).
   - id: kernel.agent_hook_config_write

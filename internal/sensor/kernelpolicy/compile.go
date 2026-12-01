@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -415,27 +416,68 @@ func descendantsUsable(home, rel, resolved string) bool {
 	return descendantsWaived(resolved, homes) && forbiddenOverride(path.Join(home, rel)) == fragment
 }
 
-// symlinkedNames notes each home file name of a write control that is itself
-// a symlink and that none of the control's postfixes covers (NoteSymlinkedName).
-func symlinkedNames(fsys FS, homes []string, control kernel.Control) []string {
-	var notes []string
+// linkNamesOf are the symlinks on the way from each enrolled home to a
+// write control's file whose resolved path was kept: ~/.cursor/hooks.json
+// linked to ~/.cursor/hooks.d/real.json, or ~/.cursor itself linked to a
+// dotfiles folder. A value of the open selector names the file a link points
+// to, never the link, so removing or replacing the link would leave a name at
+// which a new file matches no selector. Each one is named the way Tetragon
+// names its dentry: its real folder and its own name. A link whose name rule
+// 4 forbids and does not waive is left out (the file it points to stays
+// denied).
+func linkNamesOf(fsys FS, homes []string, rels []string, kept map[string]bool) []string {
+	seen := map[string]bool{}
 	for _, home := range homes {
-		for _, rel := range control.Files {
-			name := path.Join(home, rel)
-			info, err := fsys.Lstat(name)
-			if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		home = strings.TrimSuffix(home, "/")
+		for _, rel := range rels {
+			if resolved, ok := resolveUnder(fsys, home, rel, false); !ok || !kept[resolved] {
 				continue
 			}
-			covered := false
-			for _, postfix := range control.Postfixes {
-				covered = covered || strings.HasSuffix(name, postfix)
-			}
-			if !covered {
-				notes = append(notes, NoteSymlinkedName+":"+name)
+			for p := path.Join(home, rel); p != home && strings.HasPrefix(p, home+"/"); p = path.Dir(p) {
+				parent, err := fsys.EvalSymlinks(path.Dir(p))
+				if err != nil || (parent != home && !inside(home, parent)) {
+					continue
+				}
+				name := path.Join(parent, path.Base(p))
+				info, err := fsys.Lstat(name)
+				if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+					continue
+				}
+				if usablePath(name, false) && (forbiddenOverride(name) == "" || descendantsWaived(name, homes)) {
+					seen[name] = true
+				}
 			}
 		}
 	}
-	return notes
+	return sortedKeys(seen)
+}
+
+// descendantsHomes are the homes the opt-in controls name. Enforce scope
+// already names one home (the binary user's). A monitor scope names only the
+// homes of the users its anchor follows: the owners of its live root pids, or
+// the binary user. Every other home names files no anchored process is
+// matched on, and listing every enrolled home overflowed the 512-value lists
+// past about eight users, which dropped the rename selector from burn-in.
+// At most MaxPIDs homes, so each list stays far under maxValues.
+func descendantsHomes(in Input, a anchorSet, homes map[int]string) []string {
+	owners := map[int]bool{}
+	switch {
+	case len(a.pids) > 0:
+		for _, root := range in.Roots {
+			if slices.Contains(a.pids, root.PID) {
+				owners[root.UID] = true
+			}
+		}
+	case len(a.binList) > 0:
+		owners[a.binaryUID] = true
+	}
+	var dirs []string
+	for _, uid := range a.uids {
+		if owners[uid] && homes[uid] != "" {
+			dirs = append(dirs, homes[uid])
+		}
+	}
+	return dirs
 }
 
 // foldersOf are the folders between each resolved file and the enrolled home
@@ -493,6 +535,14 @@ func pathsWith(fsys FS, homes []string, files, dirs []string, usable func(home, 
 		}
 	}
 	return dedupe(exact), dedupe(prefixes), notes
+}
+
+func toSet(values []string) map[string]bool {
+	set := make(map[string]bool, len(values))
+	for _, value := range values {
+		set[value] = true
+	}
+	return set
 }
 
 func dedupe(values []string) []string {
@@ -903,18 +953,27 @@ func compileDescendants(fsys FS, in Input, scope Scope, homes map[int]string, op
 	if scope.Mode == PolicyEnforce {
 		meta.UIDs = []int{a.binaryUID}
 	}
-	var readFiles, writeFiles, writePostfixes, folders []string
+	homeDirs := descendantsHomes(in, a, homes)
+	var readFiles, writeFiles, writePostfixes, folders, linkNames []string
 	for _, control := range optin {
-		exact, _, n := pathsWith(fsys, a.homeDirs, control.Files, nil, descendantsUsable)
+		exact, _, n := pathsWith(fsys, homeDirs, control.Files, nil, descendantsUsable)
 		notes = append(notes, n...)
-		if control.Access == kernel.AccessWrite {
-			notes = append(notes, symlinkedNames(fsys, a.homeDirs, control)...)
-		}
 		for _, p := range exact {
 			meta.Paths.Exact[p] = control.ID
 		}
-		// Every folder a file is in: renaming one renames the file.
-		dirs := foldersOf(exact, a.homeDirs)
+		var names []string
+		if control.Access == kernel.AccessWrite {
+			// A link on the way to a hook file: removing or replacing it
+			// would free the name the agent reads.
+			names = linkNamesOf(fsys, homeDirs, control.Files, toSet(exact))
+			for _, p := range names {
+				meta.Paths.Exact[p] = control.ID
+			}
+			linkNames = append(linkNames, names...)
+		}
+		// Every folder a file (or a link to it) is in: renaming one renames
+		// the file.
+		dirs := foldersOf(append(append([]string(nil), exact...), names...), homeDirs)
 		for _, p := range dirs {
 			if _, named := meta.Paths.Exact[p]; !named {
 				meta.Paths.Exact[p] = control.ID
@@ -948,16 +1007,18 @@ func compileDescendants(fsys FS, in Input, scope Scope, homes map[int]string, op
 		}
 		return nil
 	}
-	deny := func(pathAt int, operator string, paths []string, write bool) []tpSelector {
+	// deny is one Override selector on the path argument at pathAt of a hook
+	// whose uid argument is at uidAt.
+	deny := func(pathAt, uidAt int, operator string, paths []string, write bool) []tpSelector {
 		if len(paths) == 0 {
 			return nil
 		}
 		sel := tpSelector{MatchNamespaces: hostNS()}
-		uidMatch := tpMatchArg{Args: []int{2}, Operator: "InMap", Values: uidValues}
+		uidMatch := tpMatchArg{Args: []int{uidAt}, Operator: "InMap", Values: uidValues}
 		switch {
 		case len(a.binList) > 0:
 			sel.MatchBinaries = []tpBinaries{{Operator: "In", Values: a.binList, FollowChildren: true}}
-			uidMatch = tpMatchArg{Args: []int{2}, Operator: "Equal", Values: []string{strconv.Itoa(a.binaryUID)}}
+			uidMatch = tpMatchArg{Args: []int{uidAt}, Operator: "Equal", Values: []string{strconv.Itoa(a.binaryUID)}}
 		case len(a.pids) > 0:
 			sel.MatchPIDs = []tpPIDs{{Operator: "In", FollowForks: true, Values: a.pids}}
 		default:
@@ -978,9 +1039,9 @@ func compileDescendants(fsys FS, in Input, scope Scope, homes map[int]string, op
 		tp.Spec.LsmHooks = append(tp.Spec.LsmHooks, tpLsm{Hook: name, Args: args, Selectors: append(root(), selectors...)})
 	}
 	var open []tpSelector
-	open = append(open, deny(0, "Equal", readFiles, false)...)
-	open = append(open, deny(0, "Equal", writeFiles, true)...)
-	open = append(open, deny(0, "Postfix", writePostfixes, true)...)
+	open = append(open, deny(0, 2, "Equal", readFiles, false)...)
+	open = append(open, deny(0, 2, "Equal", writeFiles, true)...)
+	open = append(open, deny(0, 2, "Postfix", writePostfixes, true)...)
 	hook("file_open", fileArgs(true), open)
 	// Every opt-in control denies the name changes of its files (the catalog
 	// requires links): a new hard link to a file or at its name, a rename
@@ -992,25 +1053,35 @@ func compileDescendants(fsys FS, in Input, scope Scope, homes map[int]string, op
 	// matches: named, like the built-in controls' files.
 	notes = append(notes, extraLinkNotes(fsys, files)...)
 	linkFiles, n := dentryPaths(fsys, files)
-	renamePaths, n2 := dentryPaths(fsys, dedupe(append(append([]string(nil), files...), folders...)))
+	renamePaths, n2 := dentryPaths(fsys, dedupe(append(append(append([]string(nil), files...), folders...), linkNames...)))
+	// A hook file, or a link on the way to it, removed: the agent loses its
+	// hooks, and a new file at the name is one no selector matches.
+	unlinkPaths, n3 := dentryPaths(fsys, dedupe(append(append([]string(nil), writeFiles...), linkNames...)))
 	notes = append(notes, n...)
 	notes = append(notes, n2...)
+	notes = append(notes, n3...)
 	for _, h := range []struct {
 		name    string
 		paths   []string
 		args    []tpArg
 		targets []int
+		uidAt   int
 	}{
-		{"path_link", linkFiles, dentryArgs(0, 2), []int{0, 1}},
-		{"path_rename", renamePaths, dentryArgs(1, 3), []int{0, 1}},
-		{"path_symlink", linkFiles, symlinkArgs(), []int{0}},
+		{"path_link", linkFiles, dentryArgs(0, 2), []int{0, 1}, 2},
+		{"path_rename", renamePaths, dentryArgs(1, 3), []int{0, 1}, 2},
+		{"path_symlink", linkFiles, symlinkArgs(), []int{0}, 2},
+		// Delete and truncate(2) of a hook file (an open that truncates is
+		// a write open, denied above). Only the write control's files: a
+		// credential removed is no secret read.
+		{"path_unlink", unlinkPaths, unlinkArgs(), []int{0}, 1},
+		{"path_truncate", writeFiles, truncateArgs(), []int{0}, 1},
 	} {
 		var selectors []tpSelector
 		for _, at := range h.targets {
-			selectors = append(selectors, deny(at, "Equal", h.paths, false)...)
+			selectors = append(selectors, deny(at, h.uidAt, "Equal", h.paths, false)...)
 		}
 		for _, at := range h.targets {
-			selectors = append(selectors, deny(at, "Postfix", writePostfixes, false)...)
+			selectors = append(selectors, deny(at, h.uidAt, "Postfix", writePostfixes, false)...)
 		}
 		hook(h.name, h.args, selectors)
 	}
@@ -1028,6 +1099,25 @@ func dentryArgs(source, target int) []tpArg {
 		{Index: source, Type: "dentry"},
 		{Index: target, Type: "dentry"},
 		{Index: source, Type: "uint32", Resolve: "d_inode.i_uid.val", Label: "owner_uid"},
+	}
+}
+
+// unlinkArgs are the arguments of a path_unlink hook: the name removed and
+// the owner of its inode (the hook carries no credentials). For a symlink
+// that is the link's own inode.
+func unlinkArgs() []tpArg {
+	return []tpArg{
+		{Index: 1, Type: "dentry"},
+		{Index: 1, Type: "uint32", Resolve: "d_inode.i_uid.val", Label: "owner_uid"},
+	}
+}
+
+// truncateArgs are the arguments of a path_truncate hook (truncate(2), which
+// follows links, so the path is the file itself) and the file's owner.
+func truncateArgs() []tpArg {
+	return []tpArg{
+		{Index: 0, Type: "path"},
+		{Index: 0, Type: "uint32", Resolve: "dentry.d_inode.i_uid.val", Label: "owner_uid"},
 	}
 }
 

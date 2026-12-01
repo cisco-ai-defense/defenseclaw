@@ -60,3 +60,39 @@ func TestMapperMapsDescendantsEvents(t *testing.T) {
 		t.Fatalf("family %q %v", family, ok)
 	}
 }
+
+// A delete or truncate of a hook file from the descendants policy is a write
+// of the hook-config control, and a rename onto one names the hook file, not
+// the new file moved there.
+func TestMapperNamesTheHookFileOfADescendantsChange(t *testing.T) {
+	policy := "defenseclaw-descendants-0a1b2c3d"
+	mapper := NewMapper(MapperConfig{
+		Homes:      []string{fixtureHome},
+		PolicyMode: func(name string) string { return map[string]string{policy: "enforce"}[name] },
+		Owns:       func(name string) bool { return name == policy },
+	})
+	settings := fixtureHome + "/.claude/settings.json"
+	for _, tc := range []struct {
+		name     string
+		function string
+		args     []*pb.KprobeArgument
+	}{
+		{"delete", "security_path_unlink", []*pb.KprobeArgument{pathArg(settings)}},
+		{"truncate", "security_path_truncate", []*pb.KprobeArgument{pathArg(settings)}},
+		{"rename onto", "security_path_rename", []*pb.KprobeArgument{pathArg(fixtureHome + "/new.json"), pathArg(settings)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			event := lsmOf(tc.function, tc.args...)
+			event.GetProcessLsm().PolicyName = policy
+			batch := mapper.Map(event)
+			if len(batch.Events) != 1 {
+				t.Fatalf("%d events", len(batch.Events))
+			}
+			got := batch.Events[0]
+			if got.Path != settings || got.Control != "kernel.agent_hook_config_write" || got.Kind != plane.KindFileWrite ||
+				got.Outcome != plane.OutcomeBlocked {
+				t.Fatalf("event %+v", got)
+			}
+		})
+	}
+}

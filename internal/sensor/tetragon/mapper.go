@@ -358,6 +358,9 @@ func (m *Mapper) mapHook(hook hookEvent, at time.Time) []plane.Event {
 		// protected one, and changing a name is a write.
 		file, write = protectedName(hook.args, file), true
 	}
+	if removesOrTruncates(hook.function) {
+		write = true
+	}
 	event.Path = file
 	switch family {
 	case "controls", "controls-burnin":
@@ -371,8 +374,10 @@ func (m *Mapper) mapHook(hook hookEvent, at time.Time) []plane.Event {
 		}
 	case "descendants", "descendants-burnin":
 		// The opt-in controls, for the agent's descendants only.
-		if control, ok := kernel.OptInControlOf(file); ok {
-			event.Control = control.ID
+		// A rename onto a hook file names the new file first: the event
+		// is about the path an opt-in control names.
+		if named, control, ok := optInPath(hook.args, file); ok {
+			event.Path, event.Control = named, control.ID
 			write = write || control.Access == kernel.AccessWrite
 		}
 		event.Outcome = plane.OutcomeWouldBlock
@@ -535,6 +540,28 @@ func writeFlags(flags string) bool {
 func nameChange(function string) bool {
 	return strings.HasSuffix(function, "path_link") || strings.HasSuffix(function, "path_rename") ||
 		strings.HasSuffix(function, "path_symlink")
+}
+
+// removesOrTruncates reports whether an LSM function removes a name or
+// shortens a file (path_unlink, path_truncate): both are writes.
+func removesOrTruncates(function string) bool {
+	return strings.HasSuffix(function, "path_unlink") || strings.HasSuffix(function, "path_truncate")
+}
+
+// optInPath is the first path of an event an opt-in control names, and that
+// control; first when none does.
+func optInPath(args []*pb.KprobeArgument, first string) (string, kernel.Control, bool) {
+	if control, ok := kernel.OptInControlOf(first); ok {
+		return first, control, true
+	}
+	for _, arg := range args {
+		if p := arg.GetPathArg(); p != nil {
+			if control, ok := kernel.OptInControlOf(p.GetPath()); ok {
+				return p.GetPath(), control, true
+			}
+		}
+	}
+	return first, kernel.Control{}, false
 }
 
 // protectedName is the path of a link or rename event the authorized keys
