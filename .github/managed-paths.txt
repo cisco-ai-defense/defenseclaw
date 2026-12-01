@@ -168,3 +168,6 @@ scripts/gen_managed_commands_docs.py
 # Test data of the Substrate chart goldens (values and rendered output for a managed_enterprise install). The Go
 # chart tests read them and already run in the Go suite; the files change nothing on a managed computer.
 deploy/helm/defenseclaw-substrate/tests/
+# Screenshot of the macOS app Model Routing panel in its managed state; an
+# image, so it changes nothing on a managed computer.
+macos/DefenseClawMac/images/runtime-1.0.10/routing-managed.png
