@@ -53,6 +53,9 @@ type SandboxController interface {
 	// Destinations returns what the sandbox reached or tried to reach, by
 	// host and kind (model provider, shadow AI, ...).
 	Destinations(ctx context.Context, name string) (*sandboxapi.Destinations, error)
+	// RenderedPolicy is the backend-native policy one of this daemon's
+	// sandboxes runs with now (policy show --rendered).
+	RenderedPolicy(ctx context.Context, name string) (*sandboxapi.RenderedPolicy, error)
 	// ReportWorkspace records a copy-mode workspace step the CLI ran.
 	ReportWorkspace(ctx context.Context, name string, report sandboxapi.WorkspaceReport) error
 	// ReportDisk names in the feed a filling MicroVM disk a session found.
@@ -260,6 +263,13 @@ func (a *APIServer) sandboxAPIHandler() http.Handler {
 			return nil, err
 		}
 		return c.PolicyDecision(ctx, req)
+	}))
+	mux.HandleFunc("GET "+sandboxapi.PathPolicyRendered, a.sandboxCall(func(ctx context.Context, c SandboxController, r *http.Request) (any, error) {
+		name := strings.TrimSpace(r.URL.Query().Get("name"))
+		if name == "" {
+			return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "name the sandbox: ?name=<sandbox>")
+		}
+		return c.RenderedPolicy(ctx, name)
 	}))
 	mux.HandleFunc("GET "+sandboxapi.PathPolicyExplain, a.sandboxCall(func(ctx context.Context, c SandboxController, r *http.Request) (any, error) {
 		req := sandboxapi.ParseExplainQuery(r.URL.Query())

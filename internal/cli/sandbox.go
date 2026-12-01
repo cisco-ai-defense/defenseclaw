@@ -1030,6 +1030,8 @@ func newSandboxPolicyCmd() *cobra.Command {
 		backendFlag(sub)
 		if explain {
 			sub.Flags().BoolVar(&o.Sources, "sources", false, "on a managed computer, say where each value of your policy comes from")
+		} else {
+			sub.Flags().BoolVar(&o.Rendered, "rendered", false, "print the backend-native policy the sandbox runs with now, as the backend holds it (needs --sandbox)")
 		}
 		cmd.AddCommand(sub)
 	}

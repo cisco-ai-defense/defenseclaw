@@ -53,7 +53,10 @@ type PolicyOptions struct {
 	// Sources labels each value of a managed computer's explain with where
 	// it comes from (your organization, your profile, the pack, ...).
 	Sources bool
-	Output  OutputFormat
+	// Rendered prints the backend-native policy of Sandbox as the backend
+	// holds it now (policy show --rendered).
+	Rendered bool
+	Output   OutputFormat
 }
 
 func (a *App) explain(ctx context.Context, o PolicyOptions) (*sandboxapi.Explain, error) {
@@ -152,6 +155,9 @@ func (a *App) folderRepoPolicyNote(o PolicyOptions, ex *sandboxapi.Explain) stri
 
 // PolicyShow prints the effective sandbox policy.
 func (a *App) PolicyShow(ctx context.Context, o PolicyOptions) error {
+	if o.Rendered {
+		return a.policyShowRendered(ctx, o)
+	}
 	ex, err := a.explain(ctx, o)
 	if err != nil {
 		return err

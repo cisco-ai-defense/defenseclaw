@@ -601,7 +601,19 @@ SANDBOX_COMMANDS: tuple[_Cmd, ...] = (
         flags=(_OUTPUT, _JSON, _Flag("tree", "bool", "show each process under its parent")),
     ),
     _Cmd(("policy",), "Show, explain and adjust the sandbox policy"),
-    _Cmd(("policy", "show"), "Show the effective sandbox policy", flags=(*_policy_flags(), _BACKEND)),
+    _Cmd(
+        ("policy", "show"),
+        "Show the effective sandbox policy",
+        flags=(
+            *_policy_flags(),
+            _BACKEND,
+            _Flag(
+                "rendered",
+                "bool",
+                "print the backend-native policy the sandbox runs with now, as the backend holds it (needs --sandbox)",
+            ),
+        ),
+    ),
     _Cmd(
         ("policy", "explain"),
         "Show every resolved setting and where it comes from (pack, config, flag, organization)",

@@ -92,6 +92,9 @@ type fakeDaemon struct {
 	statusWithoutAllowed bool
 	// onList can model a managed daemon waiting for a stopped account gateway.
 	onList func(context.Context)
+	// rendered answers policy show --rendered; nil answers as a daemon of
+	// a release before it (no route).
+	rendered *sandboxapi.RenderedPolicy
 	// onExplain, when set, edits the explain answer to a request.
 	onExplain func(req sandboxapi.ExplainRequest, ex *sandboxapi.Explain)
 	// createMCP and createWarnings are what create reports.
@@ -275,6 +278,8 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(e.HTTPStatus())
 		_ = json.NewEncoder(w).Encode(e)
+	case path == sandboxapi.PathPolicyRendered && d.rendered != nil:
+		reply(d.rendered)
 	case path == sandboxapi.PathPolicyExplain:
 		ex := d.explain
 		if d.onExplain != nil {

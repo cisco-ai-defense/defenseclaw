@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rendered_policy.schema.json",
+  "title": "defenseclaw sandbox policy show --rendered --json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["backend", "sandbox", "source", "files"],
+  "properties": {
+    "backend": {"type": "string", "minLength": 1},
+    "sandbox": {"type": "string", "minLength": 1},
+    "source": {"enum": ["live", "pending"]},
+    "files": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "format", "content"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "format": {"type": "string", "minLength": 1},
+          "content": {"type": "string"}
+        }
+      }
+    }
+  }
+}

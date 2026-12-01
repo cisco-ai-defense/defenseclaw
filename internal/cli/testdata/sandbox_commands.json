@@ -602,6 +602,11 @@
         "type": "string"
       },
       {
+        "name": "rendered",
+        "type": "bool",
+        "default": "false"
+      },
+      {
         "name": "safe",
         "type": "bool",
         "default": "false"

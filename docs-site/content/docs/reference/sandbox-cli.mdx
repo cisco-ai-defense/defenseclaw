@@ -1744,9 +1744,18 @@ Shows the effective policy of one sandbox (`--sandbox`), or the policy a
 its digest, the profile, network and approvals modes, the organization
 policy, the main settings, and any setting a limit refused.
 
+`--rendered --sandbox NAME` prints the policy the backend enforces for that
+sandbox now, in the backend's own format (for OpenShell, its policy YAML), as
+the daemon reads it from the backend: every approval, unblock and host-port
+change since the sandbox started is in it. `--json` wraps it as `backend`,
+`sandbox`, `source` (`live`) and `files` (each with `name`, `format` and
+`content`). It needs `--sandbox`, because host ports, mounts and the run-as
+user exist only per sandbox.
+
 ```bash
 defenseclaw sandbox policy show
 defenseclaw sandbox policy show --harness codex --profile balanced --copy
+defenseclaw sandbox policy show --rendered --sandbox dc-claude-app-1a2b
 ```
 
 {/* AUTOGEN-BEGIN: sandbox-flags policy show */}
@@ -1759,6 +1768,7 @@ defenseclaw sandbox policy show --harness codex --profile balanced --copy
 | `-o`, `--output` | text | `text` | Output format: text or json. |
 | `--pack` | text |  | Resolve with this pack. |
 | `--profile` | text |  | Resolve with this profile. |
+| `--rendered` | switch |  | Print the backend-native policy the sandbox runs with now, as the backend holds it (needs --sandbox). |
 | `--safe` | switch |  | Resolve for a --safe run. |
 | `--sandbox` | text |  | The policy of this sandbox. |
 | `--unmask` | text, repeatable |  | Resolve with these --unmask globs. |
