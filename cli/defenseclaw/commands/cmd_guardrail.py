@@ -2098,7 +2098,8 @@ _PER_USER_OUTAGE_RULE = (
     "administrator mode, and Secure Client is always open. When unset, the gateway-outage mode follows the "
     "policy tier: the default (balanced) and permissive rule packs let a call run with a warning while "
     "the gateway is not running, strict blocks it. "
-    "Every other failure (an error or unusable gateway answer, a missing token, an install or upgrade) blocks."
+    "Outside Secure Client, every other failure (an error or unusable gateway answer, a missing token, "
+    "an install or upgrade) blocks."
 )
 
 
