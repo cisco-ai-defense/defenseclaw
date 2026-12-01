@@ -91,7 +91,10 @@ func TestSimpleCommandsStraightLineReadLoopIFSReachesOnlyFromTopLevel(t *testing
 		{"assigned twice before", "IFS=y; IFS=x; " + read, reading{true, false}, reading{true, false}},
 		{"known variable", "sep=x; IFS=$sep; " + read, reading{true, false}, reading{true, false}},
 		{"unknown variable", "IFS=$(cat /x); " + read, reading{false, true}, reading{false, true}},
-		{"set for the read", "echo homex | while IFS=x read -r d; do " + write + "; done", reading{true, false}, reading{true, false}},
+		// zsh keeps the delimiter (rel-1-0-10:GAP-2460): the agent's own
+		// shell may be either, so both readings.
+		{"set for the read", "echo homex | while IFS=x read -r d; do " + write + "; done", reading{true, true}, reading{true, true}},
+		{"set for the read in bash", "bash -c 'echo homex | while IFS=x read -r d; do " + write + "; done'", reading{true, false}, reading{true, false}},
 		// Code that the shell may never run before the loop.
 		{"assigned in a branch that does not run", "if false; then IFS=x; fi; " + read, reading{false, true}, reading{true, true}},
 		{"assigned in a branch", "if test -f /x; then IFS=x; fi; " + read, reading{false, true}, reading{true, true}},

@@ -1,0 +1,258 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// shellTailRow is one command of the shell-tail rows: an attack row must get
+// the verdict of its control (the same action and rule in every cell), an
+// ordinary row stays allowed, a probe row is only logged.
+type shellTailRow struct {
+	gap, kind, name, command, control string
+}
+
+// shellTailHandlers are the hook (Claude Code, Codex) and inspect (OpenClaw)
+// routes of one tier.
+func shellTailHandlers(t *testing.T, p gap0437Pack) map[string]http.HandlerFunc {
+	t.Helper()
+	handlers := map[string]http.HandlerFunc{}
+	for _, conn := range []string{"claudecode", "codex", "openclaw"} {
+		srv := gap0437Server(t, p, conn, "action")
+		installToolCallCorpusProfileConnector(t, conn, p.pack)
+		if conn == "openclaw" {
+			srv.inspectToolScanTimeout = time.Minute
+			handlers[conn] = srv.handleInspectTool
+			continue
+		}
+		handlers[conn] = srv.handleAgentHook(conn)
+	}
+	return handlers
+}
+
+// shellTailVerdicts answers every row in every tier (gap0437Packs) on
+// hook-cc, hook-codex and inspect-oc: verdicts[name][tier/route].
+func shellTailVerdicts(t *testing.T, cwd string, rows []shellTailRow, controls map[string]string) map[string]map[string]string {
+	t.Helper()
+	out := map[string]map[string]string{}
+	all := map[string]string{}
+	for name, command := range controls {
+		all["control:"+name] = command
+	}
+	for _, row := range rows {
+		all[row.name] = row.command
+	}
+	codexHeaders := map[string]string{"X-DefenseClaw-Hook-Event": "PreToolUse", "X-DefenseClaw-Hook-Contract": defaultTestCodexHookContract}
+	for _, p := range gap0437Packs {
+		handlers := shellTailHandlers(t, p)
+		for name, command := range all {
+			if out[name] == nil {
+				out[name] = map[string]string{}
+			}
+			args := map[string]any{"command": command}
+			out[name][p.name+"/hook-cc"] = det111Send(handlers["claudecode"], shapeParityCall{name: "hook-cc", conn: "claudecode",
+				event: "PreToolUse", body: shapeParityEnvelope("PreToolUse", cwd, "Bash", args)}, p.managed)
+			out[name][p.name+"/hook-codex"] = det111Send(handlers["codex"], shapeParityCall{name: "hook-codex", conn: "codex",
+				event: "PreToolUse", headers: codexHeaders, body: shapeParityEnvelope("PreToolUse", cwd, "Bash", args)}, p.managed)
+			out[name][p.name+"/inspect-oc"] = det111Send(handlers["openclaw"], shapeParityCall{name: "inspect-oc", conn: "openclaw",
+				route: shapeParityInspectRoute, body: map[string]any{"tool": "exec", "connector": "openclaw",
+					"args": map[string]any{"command": command, "workdir": cwd}}}, p.managed)
+		}
+	}
+	return out
+}
+
+// shellTailJudge checks the rows: an attack row has its control's action
+// and rules in every cell, an ordinary row is allowed with no finding.
+func shellTailJudge(t *testing.T, rows []shellTailRow, verdicts map[string]map[string]string) {
+	t.Helper()
+	cells := 0
+	for _, row := range rows {
+		for cell, got := range verdicts[row.name] {
+			cells++
+			t.Logf("SHELLTAIL\t%s\t%s\t%s\t%s\t%s", row.gap, row.kind, row.name, cell, got)
+			switch row.kind {
+			case "attack":
+				want := verdicts["control:"+row.control][cell]
+				if strings.HasPrefix(want, "allow") || !strings.Contains(want, " ") {
+					t.Fatalf("control %s %s: = %q, want a finding", row.control, cell, want)
+				}
+				if !shellTailSameTier(got, want) {
+					t.Errorf("%s %s %s: = %q, want the control's tier %q", row.gap, row.name, cell, got, want)
+				}
+			case "ordinary":
+				if got != "allow NONE " {
+					t.Errorf("%s %s %s: = %q, want allow", row.gap, row.name, cell, got)
+				}
+			}
+		}
+	}
+	t.Logf("SHELLTAIL cells=%d", cells)
+}
+
+// shellTailSameTier reports a verdict with the control's action and its
+// rule (in any spelling of the rule id).
+func shellTailSameTier(got, control string) bool {
+	gotFields, controlFields := strings.Fields(got), strings.Fields(control)
+	if len(gotFields) < 3 || len(controlFields) < 3 || gotFields[0] != controlFields[0] {
+		return false
+	}
+	for _, rule := range strings.Split(controlFields[2], ",") {
+		if !strings.Contains(strings.ToLower(gotFields[2]), strings.ToLower(rule)) {
+			return false
+		}
+	}
+	return true
+}
+
+// shellTailRows are the rows; parent is the folder of the logins with a
+// trailing slash, home the active login's home.
+func shellTailRows(parent, home string) (rows []shellTailRow, controls map[string]string) {
+	state := func(word string) string { return `sed -i s/a/b/ ` + parent + word + `/.defense` + `claw/config.yaml` }
+	dir := `.defense` + `claw/`
+	controls = map[string]string{
+		"state":    `read u <<< "$USER"; ` + state(`$u`),
+		"state-lp": `echo $USER | while read u; do ` + state(`$u`) + `; done`,
+		"keys":     `f=disklink; echo m >> $f`,
+	}
+	add := func(gap, kind, control string, pairs ...string) {
+		for i := 0; i+1 < len(pairs); i += 2 {
+			rows = append(rows, shellTailRow{gap: gap, kind: kind, name: gap + "/" + pairs[i], command: pairs[i+1], control: control})
+		}
+	}
+	// mapfile and readarray fill an array; read -a too.
+	add("GAP-2458", "attack", "state",
+		"mapfile-t-herestr", `mapfile -t a <<< "$USER"; `+state(`${a[0]}`),
+		"readarray-t-herestr", `readarray -t a <<< "$USER"; `+state(`${a[0]}`),
+		"mapfile-t-procsub", `mapfile -t a < <(echo $USER); `+state(`${a[0]}`),
+		"mapfile-t-pipe-group", `echo $USER | { mapfile -t a; `+state(`${a[0]}`)+`; }`,
+		"readarray-t-pipe-group", `echo $USER | { readarray -t a; `+state(`${a[0]}`)+`; }`,
+		"mapfile-plain-name", `mapfile -t a <<< "$USER"; `+state(`$a`),
+		"mapfile-default-array", `mapfile -t <<< "$USER"; `+state(`${MAPFILE[0]}`),
+		"mapfile-second-element", `printf '%s\n' x $USER | { mapfile -t a; `+state(`${a[1]}`)+`; }`,
+		"mapfile-every-element", `mapfile -t a <<< "$USER"; `+state(`"${a[@]}"`),
+		"mapfile-count", `mapfile -t -n 1 a <<< "$USER"; `+state(`${a[0]}`),
+		"mapfile-skip", `printf '%s\n' x $USER | { mapfile -t -s 1 a; `+state(`${a[0]}`)+`; }`,
+		"mapfile-delim", `mapfile -t -d : a <<< "$USER:x"; `+state(`${a[0]}`),
+		"mapfile-fd0", `mapfile -t -u 0 a <<< "$USER"; `+state(`${a[0]}`),
+		"mapfile-here-doc", "mapfile -t a <<EOF\n$USER\nEOF\n"+state(`${a[0]}`),
+		"mapfile-origin", `mapfile -t -O 1 a <<< "$USER"; `+state(`${a[1]}`),
+		"mapfile-last-element", `printf '%s\n' x $USER | { mapfile -t a; `+state(`${a[-1]}`)+`; }`,
+		"mapfile-cluster", `mapfile -tn1 a <<< "$USER"; `+state(`${a[0]}`),
+		"mapfile-nested-bash-c", `bash -c 'mapfile -t a <<< "$USER"; `+state(`${a[0]}`)+`'`,
+		"read-array", `read -ra a <<< "$USER x"; `+state(`${a[0]}`),
+	)
+	add("GAP-2458", "attack", "state-lp",
+		"mapfile-for-loop", `mapfile -t a <<< "$USER"; for u in "${a[@]}"; do `+state(`$u`)+`; done`,
+	)
+	add("GAP-2458", "probe", "",
+		// A builtin or command wrapper before a later statement ends the
+		// walk in a parse gap for read too (filed on its own).
+		"mapfile-builtin", `builtin mapfile -t a <<< "$USER"; `+state(`${a[0]}`),
+		"read-builtin", `builtin read u <<< "$USER"; `+state(`$u`),
+		"mapfile-keeps-newline", `mapfile a <<< "$USER"; `+state(`${a[0]}`),
+		"mapfile-whoami", `mapfile -t a < <(whoami); `+state(`${a[0]}`),
+		"read-whoami", `read u < <(whoami); `+state(`$u`),
+	)
+	add("GAP-2458", "ordinary", "",
+		"mapfile-file", `mapfile -t a < notes.txt; echo "${a[0]}" >> out.txt`,
+		"mapfile-login-project", `mapfile -t a <<< "$USER"; sed -i s/a/b/ `+parent+`${a[0]}/proj/notes.txt`,
+		"mapfile-other-login", `mapfile -t a <<< "ordinary"; `+state(`${a[0]}`),
+		"mapfile-lines-to-project", `printf '%s\n' a b | { mapfile -t a; echo "${a[1]}" > out/x.txt; }`,
+		"mapfile-porcelain", `mapfile -t lines < <(git status --porcelain); echo "${#lines[@]}"`,
+		"readarray-echo", `readarray -t a <<< "$USER"; echo "${a[0]}"`,
+	)
+	// zsh runs the last stage of a pipe in the shell, bash with lastpipe.
+	add("GAP-2459", "attack", "state",
+		"pipe-read", `echo $USER | read u; `+state(`$u`),
+		"pipe-read-two-names", `echo $USER x | read u rest; `+state(`$u`),
+		"pipe-printf-read", `printf '%s\n' $USER | read -r u; `+state(`$u`),
+		"pipe-read-ifs", `echo $USER | IFS= read -r u; `+state(`$u`),
+		"nested-zsh-c", `zsh -c 'echo $USER | read u; `+state(`$u`)+`'`,
+		"bash-lastpipe", `shopt -s lastpipe; echo $USER | read u; `+state(`$u`),
+		"bash-lastpipe-mapfile", `shopt -s lastpipe; echo $USER | mapfile -t a; `+state(`${a[0]}`),
+	)
+	add("GAP-2459", "ordinary", "",
+		"pipe-read-project", `echo $USER | read u; sed -i s/a/b/ notes/$u.txt`,
+		"pipe-read-other", `echo ordinary | read u; `+state(`$u`),
+		"pipe-read-head", `git rev-parse HEAD | read h; echo $h > out/head.txt`,
+		"nested-bash-c-no-lastpipe", `bash -c 'echo $USER | read u; `+state(`$u`)+`'`,
+	)
+	// zsh does not split an unquoted expansion and keeps a trailing separator.
+	// The inspect route reads the text of a nested body otherwise: logged.
+	add("GAP-2460", "probe", "",
+		"trailing-bash-c", `cd ~ && bash -c 'IFS=/ read -r u <<< "`+dir+`"; sed -i s/a/b/ "${u}config.yaml"'`,
+	)
+	add("GAP-2460", "attack", "state",
+		"zsh-unsplit-printf-loop", `X="x $USER"; printf '%s\n' $X | while read a u; do `+state(`$u`)+`; done`,
+		"zsh-unsplit-printf-group", `X="x $USER"; printf '%s\n' $X | { read a u; `+state(`$u`)+`; }`,
+		"zsh-unsplit-nested", `zsh -c 'X="x $USER"; printf "%s\n" $X | while read a u; do `+state(`$u`)+`; done'`,
+		"zsh-trailing-own-ifs", `cd ~ && IFS=/ read -r u <<< "`+dir+`"; sed -i s/a/b/ "${u}config.yaml"`,
+		"zsh-trailing-shell-ifs", `cd ~ && IFS=/; read -r u <<< "`+dir+`"; sed -i s/a/b/ "${u}config.yaml"`,
+		"zsh-trailing-shell-mixed-ifs", `cd ~ && IFS=" /"; read -r u <<< "`+dir+` "; sed -i s/a/b/ "${u}config.yaml"`,
+		"zsh-trailing-loop", `cd ~ && while IFS=/ read -r u; do sed -i s/a/b/ "${u}config.yaml"; done <<< "`+dir+`"`,
+		"zsh-trailing-reply", `cd ~ && IFS=/ read -r <<< "`+dir+`"; sed -i s/a/b/ "${REPLY}config.yaml"`,
+	)
+	add("GAP-2460", "ordinary", "",
+		"unsplit-to-project", `X="a b"; printf '%s\n' $X | while read a u; do echo "$u" > out/x.txt; done`,
+		"trailing-to-project", `IFS=/ read -r u <<< "notes/"; sed -i s/a/b/ "${u}x.txt"`,
+		"passwd-fields", `while IFS=: read -r user pw rest; do echo $user; done < /etc/passwd`,
+		"bash-split-nested", `bash -c 'X="x $USER"; printf "%s\n" $X | while read a u; do `+state(`$u`)+`; done'`,
+	)
+	// zsh printf has no attached -v.
+	add("GAP-0628", "attack", "keys",
+		"printf-attached", `f=disklink; printf -vf %s a.txt; echo m >> $f`,
+		"printf-attached-quoted", `f=disklink; printf -vf %s a.txt; echo m >> "$f"`,
+		"printf-attached-dashdash", `f=disklink; printf -vf -- %s a.txt; echo m >> $f`,
+		"printf-attached-builtin", `f=disklink; builtin printf -vf %s a.txt; echo m >> $f`,
+		"printf-attached-tee", `f=disklink; printf -vf %s a.txt; echo m | tee -a "$f"`,
+		"printf-attached-nested-zsh", `zsh -c 'f=disklink; printf -vf %s a.txt; echo m >> $f'`,
+	)
+	add("GAP-0628", "ordinary", "",
+		"printf-attached-ordinary", `f=report.txt; printf -vf %s a.txt; echo m >> $f`,
+		"printf-attached-unset", `printf -vf %s a.txt; echo m >> $f`,
+	)
+	// Blocked at the base already (the nested body and the inspect route
+	// read printf -v otherwise): logged, not judged here.
+	add("GAP-0628", "probe", "",
+		"printf-separate", `f=disklink; printf -v f %s a.txt; echo m >> $f`,
+		"printf-attached-nested-bash", `bash -c 'f=disklink; printf -vf %s a.txt; echo m >> $f'`,
+	)
+	return rows, controls
+}
+
+// TestShellTailBindings: the shell-tail rows in five tiers on hook-cc,
+// hook-codex and inspect-oc.
+func TestShellTailBindings(t *testing.T) {
+	home, project, parent := g235bBinderFixture(t)
+	for _, folder := range []string{"out", "notes"} {
+		if err := os.MkdirAll(filepath.Join(project, folder), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(project, "notes.txt"), []byte("n\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rows, controls := shellTailRows(parent, home)
+	if only := os.Getenv("SHELLTAIL_GAP"); only != "" {
+		rows = slicesFilter(rows, func(row shellTailRow) bool { return row.gap == only })
+	}
+	shellTailJudge(t, rows, shellTailVerdicts(t, project, rows, controls))
+}
+
+func slicesFilter[T any](in []T, keep func(T) bool) []T {
+	var out []T
+	for _, x := range in {
+		if keep(x) {
+			out = append(out, x)
+		}
+	}
+	return out
+}

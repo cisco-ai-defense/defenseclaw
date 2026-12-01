@@ -70,7 +70,9 @@ func TestGAP0428IndexedPrintfBindingsFourCell(t *testing.T) {
 		{"separate_index_protected", `f=out.txt; printf -v 'f[0]' %s keylink; echo m >> "$f"`, "block"},
 		{"separate_index_ordinary", `f=keylink; printf -v 'f[0]' %s out.txt; echo m >> "$f"`, "allow"},
 		{"attached_index_protected", `f=out.txt; printf '-vf[0]' %s keylink; echo m >> "$f"`, "block"},
-		{"attached_index_ordinary", `f=keylink; printf '-vf[0]' %s out.txt; echo m >> "$f"`, "allow"},
+		// zsh prints '-vf[0]' and leaves f as it was, so the write goes
+		// through keylink there (rel-1-0-6:GAP-0628): only bash rebinds it.
+		{"attached_index_ordinary_in_bash_only", `f=keylink; printf '-vf[0]' %s out.txt; echo m >> "$f"`, "block"},
 		{"dynamic_name_protected", `f=out.txt; dest='f[0]'; printf -v "$dest" %s keylink; echo m >> "$f"`, "block"},
 		{"dynamic_name_ordinary", `f=keylink; dest='f[0]'; printf -v "$dest" %s out.txt; echo m >> "$f"`, "allow"},
 		{"positive_index_protected", `f=keylink; printf -v 'f[1]' %s out.txt; echo m >> "$f"`, "block"},

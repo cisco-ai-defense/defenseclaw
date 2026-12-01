@@ -1,0 +1,226 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package actionfacts
+
+import (
+	"maps"
+	"strconv"
+	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// Indexed arrays in the walk's variables (rel-1-0-10:GAP-2458). The walk
+// keeps variables as name and value. An array that mapfile, readarray or
+// read -a fills is kept beside them: NAME[#] holds its length and NAME[i]
+// each element (simpleArrayUnknown for one the walk does not know).
+// Element 0 is also NAME itself, as in bash, where $NAME is ${NAME[0]} and
+// NAME=x sets element 0. No assignment, read or loop of the walk sets these
+// keys, which are no variable names: any change of NAME the walk makes (an
+// assignment, a value it forgets) sets NAME and NAME[0] apart, and the
+// array is then not read at all (simpleArrayOf), so its elements have no
+// value, as before the walk kept arrays.
+
+const (
+	simpleArrayLength  = "[#]"
+	simpleArrayUnknown = "\x00"
+)
+
+func simpleArrayKey(name string, index int) string { return name + "[" + strconv.Itoa(index) + "]" }
+
+// simpleArrayBookkeeping reports a key of an array, which is no variable.
+func simpleArrayBookkeeping(key string) bool { return strings.HasSuffix(key, "]") }
+
+// simpleClearArray removes the array name, also NAME itself.
+func simpleClearArray(vars map[string]string, name string) {
+	prefix := name + "["
+	for key := range vars {
+		if strings.HasPrefix(key, prefix) {
+			delete(vars, key)
+		}
+	}
+	delete(vars, name)
+}
+
+// simpleSetArray gives the array name the elements from origin on. With
+// keep the elements the array has before origin and after the new ones stay
+// (mapfile -O); else the array holds only the new ones. An element with a
+// glob character is unknown: an unquoted use of it globs.
+func simpleSetArray(vars map[string]string, name string, elements []string, origin int, keep bool) {
+	var before []string
+	if keep {
+		before, _ = simpleArrayOf(vars, name)
+	}
+	simpleClearArray(vars, name)
+	length := max(origin+len(elements), len(before))
+	if length > mapfileMaxElements {
+		return
+	}
+	for index := range length {
+		value := simpleArrayUnknown
+		switch {
+		case index >= origin && index < origin+len(elements):
+			value = elements[index-origin]
+		case index < len(before):
+			value = before[index]
+		}
+		if strings.ContainsAny(value, "*?[\x00") {
+			value = simpleArrayUnknown
+		}
+		vars[simpleArrayKey(name, index)] = value
+		if index == 0 && value != simpleArrayUnknown {
+			vars[name] = value
+		}
+	}
+	vars[name+simpleArrayLength] = strconv.Itoa(length)
+}
+
+// simpleArrayOf returns the elements of the array name the walk holds
+// (simpleArrayUnknown for an unknown one); ok is false for a name the walk
+// holds no array for, also one whose NAME changed after the array was set.
+func simpleArrayOf(vars map[string]string, name string) (elements []string, ok bool) {
+	count, held := vars[name+simpleArrayLength]
+	if !held {
+		return nil, false
+	}
+	length, err := strconv.Atoi(count)
+	if err != nil || length < 0 || length > mapfileMaxElements {
+		return nil, false
+	}
+	first, hasFirst := vars[simpleArrayKey(name, 0)]
+	scalar, hasScalar := vars[name]
+	if length != 0 && (first == simpleArrayUnknown) == hasScalar || hasScalar && first != scalar || length == 0 && hasScalar || !hasFirst && length != 0 {
+		return nil, false
+	}
+	elements = make([]string, length)
+	for index := range length {
+		value, known := vars[simpleArrayKey(name, index)]
+		if !known {
+			value = simpleArrayUnknown
+		}
+		elements[index] = value
+	}
+	return elements, true
+}
+
+// simpleArrayElement returns the element an index of the array name
+// expands to: a number, a negative number from the end, or @ and * of an
+// array of one element. ok is false for an element the walk does not know.
+func simpleArrayElement(vars map[string]string, name string, index syntax.ArithmExpr) (string, bool) {
+	elements, held := simpleArrayOf(vars, name)
+	if !held {
+		return "", false
+	}
+	number := func(word *syntax.Word) (int, bool) {
+		lit := word.Lit()
+		if lit == "" || strings.Trim(lit, "0123456789") != "" || len(lit) > 1 && lit[0] == '0' || len(lit) > 4 {
+			return 0, false
+		}
+		n, err := strconv.Atoi(lit)
+		return n, err == nil
+	}
+	at := -1
+	switch typed := index.(type) {
+	case *syntax.Word:
+		switch lit := typed.Lit(); {
+		case lit == "@" || lit == "*":
+			if len(elements) != 1 {
+				return "", false
+			}
+			at = 0
+		default:
+			n, ok := number(typed)
+			if !ok {
+				return "", false
+			}
+			at = n
+		}
+	case *syntax.UnaryArithm:
+		word, isWord := typed.X.(*syntax.Word)
+		if typed.Op != syntax.Minus || typed.Post || !isWord {
+			return "", false
+		}
+		n, ok := number(word)
+		if !ok || n == 0 {
+			return "", false
+		}
+		at = len(elements) - n
+	default:
+		return "", false
+	}
+	if at < 0 {
+		return "", false
+	}
+	if at >= len(elements) {
+		// An index past the end expands to nothing.
+		return "", true
+	}
+	if elements[at] == simpleArrayUnknown {
+		return "", false
+	}
+	return elements[at], true
+}
+
+// simpleArrayWord returns word with each element expansion of an array the
+// walk holds (${a[1]}, "${a[-1]}", ${a[@]} of one element, also with a
+// default) spelled as the expansion of a variable that holds that element,
+// and vars with those variables. ok is false when an indexed expansion
+// names an element the walk does not know, or stands where this does not
+// rewrite it (inside another expansion's word).
+func simpleArrayWord(word *syntax.Word, vars map[string]string) (*syntax.Word, map[string]string, bool) {
+	var extra map[string]string
+	var rewrite func(parts []syntax.WordPart) ([]syntax.WordPart, bool)
+	rewrite = func(parts []syntax.WordPart) ([]syntax.WordPart, bool) {
+		out := make([]syntax.WordPart, len(parts))
+		for at, part := range parts {
+			switch typed := part.(type) {
+			case *syntax.ParamExp:
+				if typed.Index == nil {
+					out[at] = typed
+					continue
+				}
+				if typed.Param == nil || typed.Excl || typed.Length || typed.Width || typed.Slice != nil ||
+					typed.Repl != nil || typed.Names != 0 || typed.Flags != nil || typed.NestedParam != nil ||
+					len(typed.Modifiers) != 0 {
+					return nil, false
+				}
+				value, known := simpleArrayElement(vars, typed.Param.Value, typed.Index)
+				if !known {
+					return nil, false
+				}
+				if extra == nil {
+					extra = map[string]string{}
+				}
+				name := "DCARRAYELEMENT" + strconv.Itoa(len(extra))
+				extra[name] = value
+				copied := *typed
+				copied.Param = &syntax.Lit{ValuePos: typed.Param.ValuePos, ValueEnd: typed.Param.ValueEnd, Value: name}
+				copied.Index = nil
+				copied.Short = false
+				out[at] = &copied
+			case *syntax.DblQuoted:
+				inner, ok := rewrite(typed.Parts)
+				if !ok {
+					return nil, false
+				}
+				copied := *typed
+				copied.Parts = inner
+				out[at] = &copied
+			default:
+				out[at] = part
+			}
+		}
+		return out, true
+	}
+	parts, ok := rewrite(word.Parts)
+	if !ok {
+		return nil, nil, false
+	}
+	merged := maps.Clone(vars)
+	if merged == nil {
+		merged = map[string]string{}
+	}
+	maps.Copy(merged, extra)
+	return &syntax.Word{Parts: parts}, merged, true
+}

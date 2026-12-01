@@ -311,11 +311,17 @@ func (b simpleBinder) declBinds(decl *syntax.DeclClause) bool {
 	})
 }
 
-// simpleReadWord is a read statement the walk follows: the call
-// (ParseReadCall) and what it reads (ReadInputOf).
+// simpleReadWord is a read or mapfile statement the walk follows: the call
+// (ParseReadCall, or ParseMapfileCall when mapfile is set) and what it
+// reads (ReadInputOf).
 type simpleReadWord struct {
-	call  ReadCall
-	input ReadInput
+	call    ReadCall
+	mapfile *MapfileCall
+	input   ReadInput
+	// ifs are the IFS values of the shell where a read without an IFS of
+	// its own runs, when an IFS the straight-line reading knows reaches it
+	// (simpleScriptOrder.straightIFS); nil is the default IFS.
+	ifs []string
 }
 
 // simpleStatementRead returns the read of a statement whose input the model
@@ -332,10 +338,21 @@ type simpleReadWord struct {
 // that an assignment from the same input has.
 func simpleStatementRead(call *syntax.CallExpr, redirs []*syntax.Redirect, stage *syntax.Stmt, order func() *simpleScriptOrder, via []*syntax.CallExpr) *simpleReadWord {
 	read, ok := ParseReadCall(call)
-	if !ok || read.Unknown != "" || !read.Binds() || simpleReadsUserNames(read) {
+	var mapfile *MapfileCall
+	fd, builtin := read.FD, "read"
+	switch {
+	case !ok:
+		// mapfile and readarray fill an array from the same inputs
+		// (rel-1-0-10:GAP-2458).
+		parsed, isMapfile := ParseMapfileCall(call)
+		if !isMapfile || parsed.Unknown != "" || slices.Contains(simpleUserNames, parsed.Array) {
+			return nil
+		}
+		mapfile, fd, builtin = &parsed, parsed.FD, parsed.Program
+	case read.Unknown != "" && !read.ArrayOnly || !read.Binds() || simpleReadsUserNames(read):
 		return nil
 	}
-	input := ReadInputOf(redirs, nil, stage, read.FD)
+	input := ReadInputOf(redirs, nil, stage, fd)
 	if !input.Known || input.Stage != nil && order().shadows(input.Program, input.Stage) {
 		return nil
 	}
@@ -347,29 +364,123 @@ func simpleStatementRead(call *syntax.CallExpr, redirs []*syntax.Redirect, stage
 		}
 	}
 	runs := order().runsVia(call, via)
-	if !read.OwnIFS && order().ifsReachesAt(call, runs) || order().shadowsAt("read", call, runs) {
+	if mapfile != nil {
+		// mapfile does not split: IFS does not reach it.
+		if order().shadowsAt(builtin, call, runs) {
+			return nil
+		}
+		return &simpleReadWord{mapfile: mapfile, input: input}
+	}
+	if order().shadowsAt("read", call, runs) {
 		return nil
 	}
-	return &simpleReadWord{call: read, input: input}
+	word := &simpleReadWord{call: read, input: input}
+	if !read.OwnIFS && order().ifsReachesAt(call, runs) {
+		// A shell IFS reaches the read: the walk follows it only when the
+		// straight-line reading knows each value (rel-1-0-10:GAP-2460).
+		values, exact := order().straightIFS(call)
+		if !exact || len(values) == 0 {
+			return nil
+		}
+		word.ifs = values
+	}
+	return word
 }
 
 // values returns the value each name of the read takes from the first
-// record of its input, with vars the variables where it runs; ok is false
-// when the walk cannot expand the input.
-func (read *simpleReadWord) values(vars map[string]string) ([]string, bool) {
-	text, known := read.input.Text(simpleReadInputValue(vars), simpleShellIFS(vars))
+// record of its input in a shell flavor, with vars the variables where it
+// runs; ok is false when the walk cannot expand the input.
+func (read *simpleReadWord) values(vars map[string]string, flavor ShellFlavors, ifs string) ([]string, bool) {
+	text, known := read.input.TextIn(flavor, simpleReadInputValue(vars), simpleShellIFS(vars))
 	if !known {
 		return nil, false
 	}
-	ifs := ReadUnsetIFS
-	if read.call.OwnIFS {
-		ifs = read.call.IFS
+	if read.call.ArrayOnly {
+		fields, ok := read.call.ArrayFields(text, ifs)
+		return fields, ok
 	}
-	readings, _ := read.call.Readings(text, ifs, 1)
+	readings, _ := read.call.ReadingsIn(flavor, text, ifs, 1)
 	if len(readings) == 0 {
 		return nil, false
 	}
 	return readings[0], true
+}
+
+// apply returns the states after the statement in the shell flavors, the
+// first the bash one: one per distinct set of values the flavors read, and
+// state as it was when the call may set nothing (a read that is not
+// certain, a flavor the model cannot read, zsh for mapfile and read -a,
+// which it does not have). A value the walk cannot use as a word (IFS
+// whitespace or a glob character) leaves its name without a value. An
+// input the walk cannot expand in any flavor leaves the names as they were,
+// the uncertain-operand limit (rel-1-0-10:GAP-0350).
+func (read *simpleReadWord) apply(state simpleShellState, flavors ShellFlavors) []simpleShellState {
+	var out []simpleShellState
+	var seen [][]string
+	keep := false
+	ifs := read.ifs
+	switch {
+	case read.call.OwnIFS:
+		ifs = []string{read.call.IFS}
+	case ifs == nil:
+		ifs = []string{ReadUnsetIFS}
+	}
+	for _, flavor := range flavors.Each() {
+		if flavor == FlavorZsh && (read.mapfile != nil || read.call.Array) {
+			keep = true
+			continue
+		}
+		for _, value := range ifs {
+			var values []string
+			ok := false
+			if read.mapfile != nil {
+				text, known := read.input.TextIn(flavor, simpleReadInputValue(state.vars), simpleShellIFS(state.vars))
+				if known {
+					values, ok = read.mapfile.Elements(text)
+				}
+			} else {
+				values, ok = read.values(state.vars, flavor, value)
+			}
+			if !ok {
+				keep = true
+				continue
+			}
+			if !slices.ContainsFunc(seen, func(prior []string) bool { return slices.Equal(prior, values) }) {
+				seen = append(seen, values)
+				out = append(out, read.set(state, values))
+			}
+		}
+	}
+	if len(out) == 0 {
+		return []simpleShellState{state}
+	}
+	if keep || read.ifs != nil || read.mapfile == nil && !read.call.Certain {
+		// The call may end before it sets its names (a prompt, a timeout, a
+		// count, a zsh meaning, a builtin zsh does not have), or a shell IFS
+		// reaches it: the state without them stays a reading too.
+		out = append(out, state)
+	}
+	return out
+}
+
+// set returns state with the values the call gives its names or array.
+func (read *simpleReadWord) set(state simpleShellState, values []string) simpleShellState {
+	next := state.clone()
+	switch {
+	case read.mapfile != nil:
+		simpleSetArray(next.vars, read.mapfile.Array, values, read.mapfile.Origin, read.mapfile.KeepsBefore())
+	case read.call.ArrayOnly:
+		simpleSetArray(next.vars, read.call.Names[0], values, 0, false)
+	default:
+		for index, name := range read.call.Names {
+			if value := values[index]; strings.ContainsAny(value, " \t\n*?[") {
+				delete(next.vars, name)
+			} else {
+				next.vars[name] = value
+			}
+		}
+	}
+	return next
 }
 
 // simpleShellIFS is the IFS vars hold, ReadUnsetIFS when they hold none.
@@ -1025,7 +1136,7 @@ func (order *simpleScriptOrder) calledFrom(root, skip syntax.Node) []*syntax.Fun
 // state. When the readings would pass maxForkedStates the ones that can name
 // state come first; fits is false when not even one reading fits, and the
 // variables then stay unread.
-func simpleForkLoopBind(entry []simpleShellState, bind simpleLoopBind, plain *simplePlainWords) (forked []simpleShellState, fits bool) {
+func simpleForkLoopBind(entry []simpleShellState, bind simpleLoopBind, plain *simplePlainWords, flavors ShellFlavors) (forked []simpleShellState, fits bool) {
 	room := maxForkedStates/len(entry) - 1
 	if room < 1 {
 		return nil, false
@@ -1068,14 +1179,20 @@ func simpleForkLoopBind(entry []simpleShellState, bind simpleLoopBind, plain *si
 			candidates = append(candidates, candidate{values, tier})
 		}
 		if bind.read {
-			if text, known := bind.input.Text(simpleReadInputValue(prior.vars), simpleShellIFS(prior.vars)); known {
+			// Each shell flavor writes and splits the input its own way
+			// (rel-1-0-10:GAP-2460): every reading of each is a pass.
+			for _, flavor := range flavors.Each() {
+				text, known := bind.input.TextIn(flavor, simpleReadInputValue(prior.vars), simpleShellIFS(prior.vars))
+				if !known {
+					continue
+				}
 				for _, ifs := range bind.readIFS(prior.vars) {
 					if ReadIFSMixed(ifs) && bind.certain && len(forked) == first {
 						// bash and zsh split such an IFS otherwise: the state
 						// without the readings stays.
 						forked = append(forked, prior)
 					}
-					readings, _ := bind.call.Readings(text, ifs, maxForkedStates)
+					readings, _ := bind.call.ReadingsIn(flavor, text, ifs, maxForkedStates)
 					for _, values := range readings {
 						consider(values, bind.input.Literal)
 					}
@@ -1282,7 +1399,7 @@ func simpleLiteralWord(word *syntax.Word) bool {
 // around part that the walk has not entered yet. A loop whose readings do not
 // fit stays unread. ok is false when the scopes and the loops of part do not
 // match.
-func simpleEnterForkedLoops(states map[string][]simpleShellState, part sequenceStatement, unread map[string]bool, plain *simplePlainWords) bool {
+func simpleEnterForkedLoops(states map[string][]simpleShellState, part sequenceStatement, unread map[string]bool, plain *simplePlainWords, flavors ShellFlavors) bool {
 	scopes := simpleForkedScopes(part.scope)
 	var binds []simpleLoopBind
 	for _, bind := range part.binds {
@@ -1301,7 +1418,7 @@ func simpleEnterForkedLoops(states map[string][]simpleShellState, part sequenceS
 		if entry == nil {
 			return false
 		}
-		if forked, fits := simpleForkLoopBind(entry, binds[index], plain); fits {
+		if forked, fits := simpleForkLoopBind(entry, binds[index], plain, flavors); fits {
 			states[scope] = forked
 		} else {
 			unread[scope] = true

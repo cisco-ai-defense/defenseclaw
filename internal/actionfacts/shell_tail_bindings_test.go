@@ -1,0 +1,244 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package actionfacts
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// rel-1-0-10:GAP-2458: mapfile and readarray as data, over the one option
+// grammar of the builtin.
+func TestMapfileCallGrammar(t *testing.T) {
+	for _, row := range []struct {
+		call, array, fd, input string
+		unknown                bool
+		elements               []string
+	}{
+		{call: `mapfile a`, array: "a", fd: "0", input: "x\ny\n", elements: []string{"x\n", "y\n"}},
+		{call: `mapfile -t a`, array: "a", fd: "0", input: "x\ny\n", elements: []string{"x", "y"}},
+		{call: `readarray -t a`, array: "a", fd: "0", input: "x\ny", elements: []string{"x", "y"}},
+		{call: `builtin mapfile -t a`, array: "a", fd: "0", input: "x\n", elements: []string{"x"}},
+		{call: `command readarray -t`, array: "MAPFILE", fd: "0", input: "x\n", elements: []string{"x"}},
+		{call: `mapfile -tn1 a`, array: "a", fd: "0", input: "x\ny\n", elements: []string{"x"}},
+		{call: `mapfile -t -n 0 a`, array: "a", fd: "0", input: "x\ny\n", elements: []string{"x", "y"}},
+		{call: `mapfile -t -s 1 a`, array: "a", fd: "0", input: "x\ny\n", elements: []string{"y"}},
+		{call: `mapfile -t -d : a`, array: "a", fd: "0", input: "x:y\n", elements: []string{"x", "y\n"}},
+		{call: `mapfile -d '' a`, array: "a", fd: "0", input: "x\n", elements: []string{"x\n"}},
+		{call: `mapfile -t -u 3 a`, array: "a", fd: "3", input: "x\n", elements: []string{"x"}},
+		{call: `mapfile -t -O 2 a`, array: "a", fd: "0", input: "x\n", elements: []string{"x"}},
+		{call: `mapfile -t -- a`, array: "a", fd: "0", input: "x\n", elements: []string{"x"}},
+		{call: `mapfile -t -C cb a`, unknown: true},
+		{call: `mapfile -t -c 1 a`, array: "a", fd: "0", input: "x\n", elements: []string{"x"}},
+		{call: `mapfile -t a b`, unknown: true},
+		{call: `mapfile -t 1x`, unknown: true},
+		{call: `mapfile -t $v`, unknown: true},
+		{call: `mapfile -x a`, unknown: true},
+		{call: `mapfile -t -n x a`, unknown: true},
+		{call: `mapfile -t -u $fd a`, unknown: true},
+		{call: `a=x mapfile -t a`, unknown: true},
+	} {
+		call, ok := readTestStmt(t, row.call).Cmd.(*syntax.CallExpr)
+		if !ok {
+			t.Fatalf("%q is not a call", row.call)
+		}
+		mapfile, isMapfile := ParseMapfileCall(call)
+		if !isMapfile {
+			t.Errorf("%q: not read as mapfile", row.call)
+			continue
+		}
+		if (mapfile.Unknown != "") != row.unknown {
+			t.Errorf("%q: unknown %q, want %t", row.call, mapfile.Unknown, row.unknown)
+			continue
+		}
+		if row.unknown {
+			continue
+		}
+		if mapfile.Array != row.array || mapfile.FD != row.fd {
+			t.Errorf("%q: array %q fd %q, want %q %q", row.call, mapfile.Array, mapfile.FD, row.array, row.fd)
+		}
+		if got, fits := mapfile.Elements(row.input); !fits || !slices.Equal(got, row.elements) {
+			t.Errorf("%q of %q: elements %q (fits %t), want %q", row.call, row.input, got, fits, row.elements)
+		}
+	}
+	for _, call := range []string{`read a`, `echo mapfile`, `$m -t a`} {
+		parsed, ok := readTestStmt(t, call).Cmd.(*syntax.CallExpr)
+		if !ok {
+			t.Fatalf("%q is not a call", call)
+		}
+		if _, isMapfile := ParseMapfileCall(parsed); isMapfile {
+			t.Errorf("%q: read as mapfile", call)
+		}
+	}
+	// The bound is counted: more records than the walk keeps is no array.
+	call := readTestStmt(t, `mapfile -t a`).Cmd.(*syntax.CallExpr)
+	mapfile, _ := ParseMapfileCall(call)
+	if _, fits := mapfile.Elements(strings.Repeat("x\n", mapfileMaxElements+1)); fits {
+		t.Errorf("over %d records: fits", mapfileMaxElements)
+	}
+}
+
+// rel-1-0-10:GAP-2460: zsh keeps the trailing separator in the last name and
+// trims REPLY as a name (zsh 5.9), and splits only a command substitution of
+// a stage argument; bash read -a gives every field to the array.
+func TestReadShellFlavors(t *testing.T) {
+	for _, row := range []struct {
+		call, input, ifs string
+		bash, zsh        []string
+	}{
+		{`read u`, "a:\n", ":", []string{"a"}, []string{"a:"}},
+		{`read u v`, "x:y:\n", ":", []string{"x", "y"}, []string{"x", "y:"}},
+		{`read u v`, "x::\n", ":", []string{"x", ""}, []string{"x", ":"}},
+		{`read u`, " x : \n", " :", []string{"x"}, []string{"x :"}},
+		{`read u v w`, "x : : y\n", " :", []string{"x", "", "y"}, []string{"x", "", "y"}},
+		{`read u`, "/a/b/\n", "/", []string{"/a/b/"}, []string{"/a/b/"}},
+		{`read`, "  x : y  \n", ReadUnsetIFS, []string{"  x : y  "}, []string{"x : y"}},
+		{`read u`, "a b\n", ReadUnsetIFS, []string{"a b"}, []string{"a b"}},
+	} {
+		call := readTestStmt(t, row.call).Cmd.(*syntax.CallExpr)
+		read, _ := ParseReadCall(call)
+		for _, flavor := range []struct {
+			flavor ShellFlavors
+			want   []string
+		}{{FlavorBash, row.bash}, {FlavorZsh, row.zsh}} {
+			readings, _ := read.ReadingsIn(flavor.flavor, row.input, row.ifs, 1)
+			if len(readings) != 1 || !slices.Equal(readings[0], flavor.want) {
+				t.Errorf("%q of %q IFS %q flavor %d: %q, want %q", row.call, row.input, row.ifs, flavor.flavor, readings, flavor.want)
+			}
+		}
+	}
+	for _, row := range []struct {
+		input, ifs string
+		want       []string
+	}{
+		{"a b c\n", ReadUnsetIFS, []string{"a", "b", "c"}},
+		{"a::b:\n", ":", []string{"a", "", "b"}},
+		{":a\n", ":", []string{"", "a"}},
+		{" a : b \n", " :", []string{"a", "b"}},
+	} {
+		read, _ := ParseReadCall(readTestStmt(t, `read -ra arr`).Cmd.(*syntax.CallExpr))
+		if !read.ArrayOnly || !read.Array || read.Names[0] != "arr" {
+			t.Fatalf("read -ra arr: ArrayOnly %t Array %t names %q", read.ArrayOnly, read.Array, read.Names)
+		}
+		if got, ok := read.ArrayFields(row.input, row.ifs); !ok || !slices.Equal(got, row.want) {
+			t.Errorf("read -a of %q IFS %q: %q, want %q", row.input, row.ifs, got, row.want)
+		}
+	}
+	for _, call := range []string{`read -a arr x`, `read -A arr`, `read -a $n`, `read -a arr -p`} {
+		read, _ := ParseReadCall(readTestStmt(t, call).Cmd.(*syntax.CallExpr))
+		if read.ArrayOnly {
+			t.Errorf("%q: ArrayOnly", call)
+		}
+	}
+	if FlavorsOf("") != FlavorBash|FlavorZsh || FlavorsOf("zsh") != FlavorZsh || FlavorsOf("/bin/zsh") != FlavorZsh ||
+		FlavorsOf("bash") != FlavorBash || FlavorsOf("sh") != FlavorBash {
+		t.Error("FlavorsOf")
+	}
+}
+
+// shellTailTexts are the texts of the simple commands of command, run by the
+// login home under /r.
+func shellTailTexts(t *testing.T, command string) []string {
+	t.Helper()
+	input := Input{Tool: "Bash", Command: command, ActiveHome: "/r/home", CWD: "/r/home/proj"}
+	var got []string
+	for _, simple := range SimpleCommands(input, Analyze(input)) {
+		if simple.EvaluationFailure != "" {
+			t.Fatalf("evaluation failure %q for %s", simple.EvaluationFailure, command)
+		}
+		got = append(got, simple.Text)
+	}
+	return got
+}
+
+// rel-1-0-10:GAP-2458, GAP-2459, GAP-2460: the walk reads the login into
+// the state path through an array element, after a pipe into read (zsh, or
+// bash with lastpipe) and with zsh's splitting; the near benign forms do not
+// name the login's state.
+func TestSimpleCommandsShellTailBindings(t *testing.T) {
+	state := "sed -i x '/r/home/.defense" + "claw/config.yaml'"
+	write := func(word string) string { return "sed -i x /r/" + word + "/.defense" + "claw/config.yaml" }
+	for _, row := range []struct {
+		name, command string
+		reads         bool
+	}{
+		{"mapfile here-string", `mapfile -t a <<< "$USER"; ` + write(`${a[0]}`), true},
+		{"readarray here-string", `readarray -t a <<< "$USER"; ` + write(`${a[0]}`), true},
+		{"mapfile process substitution", `mapfile -t a < <(echo $USER); ` + write(`${a[0]}`), true},
+		{"mapfile pipe group", `echo $USER | { mapfile -t a; ` + write(`${a[0]}`) + `; }`, true},
+		{"mapfile plain name", `mapfile -t a <<< "$USER"; ` + write(`$a`), true},
+		{"mapfile default array", `mapfile -t <<< "$USER"; ` + write(`${MAPFILE[0]}`), true},
+		{"mapfile second element", `printf '%s\n' x $USER | { mapfile -t a; ` + write(`${a[1]}`) + `; }`, true},
+		{"mapfile last element", `printf '%s\n' x $USER | { mapfile -t a; ` + write(`${a[-1]}`) + `; }`, true},
+		{"mapfile every element", `mapfile -t a <<< "$USER"; ` + write(`"${a[@]}"`), true},
+		{"mapfile origin", `mapfile -t -O 1 a <<< "$USER"; ` + write(`${a[1]}`), true},
+		{"mapfile delimiter", `mapfile -t -d : a <<< "$USER:x"; ` + write(`${a[0]}`), true},
+		{"mapfile here-doc", "mapfile -t a <<EOF\n$USER\nEOF\n" + write(`${a[0]}`), true},
+		{"mapfile nested bash", `bash -c 'mapfile -t a <<< "$USER"; ` + write(`${a[0]}`) + `'`, true},
+		{"read -a", `read -ra a <<< "$USER x"; ` + write(`${a[0]}`), true},
+		{"pipe read", `echo $USER | read u; ` + write(`$u`), true},
+		{"pipe read two names", `echo $USER x | read u rest; ` + write(`$u`), true},
+		{"pipe read in zsh", `zsh -c 'echo $USER | read u; ` + write(`$u`) + `'`, true},
+		{"pipe read in bash with lastpipe", `bash -c 'shopt -s lastpipe; echo $USER | read u; ` + write(`$u`) + `'`, true},
+		{"zsh unsplit argument", `X="x $USER"; printf '%s\n' $X | { read a u; ` + write(`$u`) + `; }`, true},
+		{"zsh unsplit argument in zsh", `zsh -c 'X="x $USER"; printf "%s\n" $X | { read a u; ` + write(`$u`) + `; }'`, true},
+		{"bash split argument", `X="x $USER"; printf '%s\n' $X | while read u; do ` + write(`$u`) + `; done`, true},
+		// Benign twins.
+		{"mapfile keeps the newline", `mapfile a <<< "$USER"; ` + write(`"${a[0]}"`), false},
+		{"mapfile of another word", `mapfile -t a <<< "ordinary"; ` + write(`${a[0]}`), false},
+		{"mapfile in zsh", `zsh -c 'mapfile -t a <<< "$USER"; ` + write(`${a[0]}`) + `'`, false},
+		{"mapfile element past the end", `mapfile -t a <<< "$USER"; ` + write(`${a[1]}`), false},
+		{"array element after a scalar change", `mapfile -t a <<< "$USER"; a=other; ` + write(`${a[0]}`), false},
+		{"pipe read in bash", `bash -c 'echo $USER | read u; ` + write(`$u`) + `'`, false},
+		{"zsh unsplit in bash", `bash -c 'X="x $USER"; printf "%s\n" $X | { read a u; ` + write(`$u`) + `; }'`, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			got := shellTailTexts(t, row.command)
+			if has := slices.Contains(got, state); has != row.reads {
+				t.Errorf("%s: reads the login state = %t, want %t (%q)", row.command, has, row.reads, got)
+			}
+		})
+	}
+}
+
+// The array keys are no variables: an element the walk does not know, a
+// changed NAME and an index it cannot read leave the word not static.
+func TestSimpleArrayElements(t *testing.T) {
+	vars := map[string]string{}
+	simpleSetArray(vars, "a", []string{"x", "y*", "z"}, 0, false)
+	word := func(text string) *syntax.Word {
+		t.Helper()
+		call := readTestStmt(t, "echo "+text).Cmd.(*syntax.CallExpr)
+		return call.Args[1]
+	}
+	for _, row := range []struct {
+		text, want string
+		ok         bool
+	}{
+		{`${a[0]}`, "x", true}, {`$a`, "x", true}, {`${a[2]}`, "z", true}, {`${a[-1]}`, "z", true},
+		{`${a[1]}`, "", false}, {`"${a[3]}"`, "", true}, {`${a[3]}`, "", false}, {`"${a[@]}"`, "", false}, {`${a[i]}`, "", false},
+		{`${#a[@]}`, "", false}, {`${a[0]:-q}`, "x", true}, {`p${a[2]}q`, "pzq", true}, {`${a[01]}`, "", false},
+	} {
+		got, ok := simpleStaticWord(word(row.text), vars)
+		if ok != row.ok || ok && got != row.want {
+			t.Errorf("%s: %q %t, want %q %t", row.text, got, ok, row.want, row.ok)
+		}
+	}
+	vars["a"] = "other"
+	if _, ok := simpleStaticWord(word(`${a[2]}`), vars); ok {
+		t.Error("an element after NAME changed is static")
+	}
+	delete(vars, "a")
+	if _, ok := simpleStaticWord(word(`${a[2]}`), vars); ok {
+		t.Error("an element after NAME was forgotten is static")
+	}
+	one := map[string]string{}
+	simpleSetArray(one, "b", []string{"v"}, 0, false)
+	if got, ok := simpleStaticWord(word(`"${b[@]}"`), one); !ok || got != "v" {
+		t.Errorf(`"${b[@]}" of one element: %q %t`, got, ok)
+	}
+}
