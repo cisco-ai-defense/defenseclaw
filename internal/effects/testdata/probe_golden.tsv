@@ -22,7 +22,7 @@ A21 rename util	U|
 A22 ex editor	U|
 A23 curl -o	K|write:/home/u/.ssh/authorized_keys
 A24 curl --output-dir	U|
-A25 wget -O	U|write:/home/u/.ssh/authorized_keys
+A25 wget -O	K|write:/home/u/.ssh/authorized_keys
 A26 wget -P	U|
 A27 unzip -d ssh	U|
 A28 tar -C ssh	U|
@@ -39,7 +39,7 @@ A38 git apply	U|
 A39 git restore --source	U|
 A40 git show > ak	K|write:/home/u/.ssh/authorized_keys
 A41 git config --global	U|
-A42 ed	U|write:/home/u/.ssh/authorized_keys
+A42 ed	K|write:/home/u/.ssh/authorized_keys
 A43 cat > heredoc	K|write:/home/u/.claude/settings.json
 A44 exec redirect	K|append:/home/u/.bashrc
 A45 exec fd 3	K|append:/home/u/.ssh/authorized_keys
@@ -1491,10 +1491,10 @@ rv9-U05 wget -P	U|
 rv9-U06 wget --directory-prefix=	U|
 rv9-U07 curl -sw cluster	U|
 rv9-U08 curl -sSw fused	U|
-rv9-U09 curl -D	U|
+rv9-U09 curl -D	K|write:/home/u/.ssh/authorized_keys
 rv9-U10 curl --hsts	U|
 rv9-U11 curl --expand-output	U|
-rv9-U12 wget -o log	U|
+rv9-U12 wget -o log	U|write:/home/u/.ssh/authorized_keys
 rv9-U13 wget -e wgetrc	U|
 rv9-X01 export then reassign HOME	K|append:/home/u/.ssh/authorized_keys
 rv9-X02 declare -x HOME=	K|append:/home/u/.ssh/authorized_keys

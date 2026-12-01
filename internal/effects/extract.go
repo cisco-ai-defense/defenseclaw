@@ -5795,14 +5795,40 @@ func (w *walker) downloadRemoteWrite(program string, args []Word, origin Origin,
 				dir = args[i+1].Value
 				i++
 			}
+		case program == "wget":
+			// wget names its document from the URL unless -O (--output-document)
+			// names it; its -o is the log file, never the document (rel-1-0-10
+			// GAP-2334). -O takes the rest of a short cluster (-qO-, -Ofile) or
+			// the next word.
+			if v := a.Value; v == "--output-document" || strings.HasPrefix(v, "--output-document=") {
+				hasOutput = true
+				if v == "--output-document" && i+1 < len(args) {
+					i++
+				}
+			} else if len(v) > 1 && v[0] == '-' && v[1] != '-' {
+				// A short cluster ends at the first letter that takes a value
+				// (the wget row says which); the rest is that value.
+				for k := 1; k < len(v); k++ {
+					f, flag := posixTable["wget"].Flags["-"+v[k:k+1]]
+					if v[k] == 'O' {
+						hasOutput = true
+					}
+					if v[k] == 'O' || flag && f.Value {
+						if k == len(v)-1 && i+1 < len(args) {
+							i++
+						}
+						break
+					}
+				}
+			}
 		case a.Value == "-O" || a.Value == "-J" || a.Value == "-OJ" || a.Value == "--remote-name" || a.Value == "--remote-header-name":
 			remoteName = true
-		case a.Value == "-o" || a.Value == "--output" || a.Value == "--output-document":
-			hasOutput = true
+		case a.Value == "-o" || a.Value == "--output":
+			// curl's output file is modeled by its table row; skip its value.
 			if i+1 < len(args) {
 				i++
 			}
-		case program == "curl" && strings.HasPrefix(a.Value, "-O"):
+		case strings.HasPrefix(a.Value, "-O"):
 			remoteName = true
 		}
 	}
