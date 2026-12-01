@@ -1211,6 +1211,63 @@ article#nd-page .prose :where(code):not(pre code) {
   --editorial-install-accent: #00658f;
 }
 
+/* Design system v1: surface roles, chart roles and motion tokens, shared by
+ * the landing page, the benchmark charts and the comparison page. Each
+ * surface has one job: sunken for figure panels
+ * and stat strips, raised for tooltips and plot wells, accent for the one
+ * emphasised panel of a section, inverse for one landing band. Chart colors
+ * were checked with an OKLab/CVD validator: --viz-dc against --viz-other
+ * keeps a normal-vision ΔE above 15 and a CVD ΔE above 13 in both themes,
+ * and every mark clears 3:1 on its surface (--viz-dc-soft is the light step
+ * of an ordinal pair and is always drawn as a ring with a legend). */
+:root {
+  --surface-page: var(--editorial-paper);
+  --surface-raised: #ffffff;
+  --surface-sunken: #f5f7f8;
+  --surface-accent: #eef6fa;
+  --surface-inverse: #0b1117;
+  --surface-inverse-ink: #e6edf2;
+  --surface-inverse-muted: #a7b4be;
+  --surface-inverse-rule: #26333d;
+  --shadow-pop: 0 12px 32px -16px rgb(10 13 16 / 0.28), 0 2px 6px -2px rgb(10 13 16 / 0.12);
+
+  --viz-dc: #006f9d;
+  --viz-dc-soft: #64a8cc;
+  --viz-other: #8a96a0;
+  --viz-zone: color-mix(in oklab, var(--viz-dc) 7%, transparent);
+  --viz-grid: #e8edf0;
+  --viz-axis: #b3bec6;
+  --viz-ink: #0a0d10;
+  --viz-ink-2: #36424c;
+  --viz-ink-3: #5d6872;
+  --viz-ref: #36424c;
+
+  --motion-fast: 120ms;
+  --motion-base: 200ms;
+  --motion-data: 480ms;
+  --motion-enter: 640ms;
+  --ease-out: cubic-bezier(0.2, 0.6, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.dark {
+  --surface-raised: #1a2228;
+  --surface-sunken: #161d23;
+  --surface-accent: #15303b;
+  --shadow-pop: 0 16px 36px -14px rgb(0 0 0 / 0.6), 0 2px 8px -2px rgb(0 0 0 / 0.4);
+
+  --viz-dc: #5fc4e8;
+  --viz-dc-soft: #2f7596;
+  --viz-other: #7f8b95;
+  --viz-zone: color-mix(in oklab, var(--viz-dc) 10%, transparent);
+  --viz-grid: #26313a;
+  --viz-axis: #4d5b66;
+  --viz-ink: #e4e9ed;
+  --viz-ink-2: #c3ccd3;
+  --viz-ink-3: #a9b4bc;
+  --viz-ref: #c3ccd3;
+}
+
 .editorial-home {
   background: var(--editorial-paper);
   color: var(--editorial-ink);

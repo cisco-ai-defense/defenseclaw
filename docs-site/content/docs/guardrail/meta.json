@@ -27,6 +27,7 @@
     "false-blocks",
     "setup-problems",
     "---Benchmarks---",
-    "benchmarks"
+    "benchmarks",
+    "compare"
   ]
 }

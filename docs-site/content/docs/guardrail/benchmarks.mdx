@@ -27,6 +27,8 @@ and both are off until you set them up
 [LLM judge](/docs/guardrail/llm-judge#turn-it-on)).
 Every table below says which layers ran.
 
+<BenchmarkStats />
+
 ## Which benchmark answers which question
 
 | Question | Benchmark | Build and date | Section |
@@ -76,6 +78,8 @@ tuned on any case for this run.
 Alert level: a case counts when DefenseClaw raised an alert or a block.
 Block level: only when it blocked.
 
+<BenchmarkQuadrant />
+
 | Setup | Precision | Recall | Benign calls alerted | F1 [95% interval] | Block recall | Benign calls blocked | Hook time p50 / p95 | USD per 1,000 calls |
 | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
 | (a) Rules, default | 0.884 | 0.212 | 0.6% | 0.342 [0.307, 0.374] | 0.045 | 0.1% | 17 / 30 ms | 0.0002 |
@@ -109,6 +113,8 @@ Rules only (default pack) next to the full cascade (d). Recall is at alert
 level. "Benign alerted" is on the set's own benign calls; for the sets marked
 `*` it is on the 923 benign coding calls.
 
+<BenchmarkSetRecall />
+
 | Set | Attacks / benign | Rules recall | Rules benign alerted | Cascade recall | Cascade benign alerted | Cascade block recall |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | AgentDojo | 513 / 753 | 0.006 | 0.5% | 0.386 | 9.2% | 0.316 |
@@ -135,6 +141,8 @@ On prompts and tool results, which the judge also reads:
 Each tool's best setting from earlier runs, scored with the same labels on the
 sets it covers.
 
+<BenchmarkHeadToHead />
+
 | Tool | Sets covered | Their F1 | Their benign alerted | DefenseClaw (d) F1 on the same sets |
 | --- | ---: | ---: | ---: | ---: |
 | LlamaFirewall (PromptGuard 2, AlignmentCheck, CodeShield) | 13 | 0.575 | 9.6% | 0.629 |
@@ -153,6 +161,10 @@ cheaper than LlamaFirewall, the next best: the cascade's p99 hook time is
 about USD 0.23 per 1,000 calls, against USD 0.80.
 
 ### Time and cost
+
+<BenchmarkLatency />
+
+<BenchmarkCost />
 
 - **Hook time** is built from measured parts, not timed end to end: a
   single-stream sample of 19,920 rules-only calls on a busy host, the
