@@ -131,7 +131,15 @@ func actionPrintfBinding(call *syntax.CallExpr, values actionValues, cwd, home s
 	}
 	// The format follows -vNAME directly, -v NAME one word later.
 	option, fixed := actionWordValue(call.Args[formatIndex-1], values, cwd, home)
-	return name, formatIndex, ok, fixed && len(option) > 2 && strings.HasPrefix(option, "-v")
+	attached = fixed && len(option) > 2 && strings.HasPrefix(option, "-v")
+	// -- ends the options: the format is the word after it
+	// (rel-1-0-10:GAP-2480).
+	if formatIndex < len(call.Args) {
+		if word, known := actionWordValue(call.Args[formatIndex], values, cwd, home); known && word == "--" {
+			formatIndex++
+		}
+	}
+	return name, formatIndex, ok, attached
 }
 
 func actionPrintfBindingWords(call *syntax.CallExpr, values actionValues, cwd, home string) (string, int, bool) {
