@@ -34,32 +34,55 @@ func migrateKernelV10(root *yaml.Node) error {
 		return nil
 	}
 	old, current := mapKeyIndex(enterprise, "tetragon"), mapKeyIndex(enterprise, "kernel")
-	switch {
-	case old < 0:
+	if old < 0 {
 		return nil
-	case current >= 0:
-		return errKernelBothSet
+	}
+	if current >= 0 {
+		// As load does, an empty block of either name is no block.
+		switch {
+		case emptyYAMLValue(enterprise.Content[old+1]):
+			removeMapPair(enterprise, old)
+			return nil
+		case !emptyYAMLValue(enterprise.Content[current+1]):
+			return errKernelBothSet
+		}
+		removeMapPair(enterprise, current)
+		old = mapKeyIndex(enterprise, "tetragon")
 	}
 	enterprise.Content[old].Value = "kernel"
 	return nil
+}
+
+// removeMapPair removes the key at index at of a mapping and its value.
+func removeMapPair(mapping *yaml.Node, at int) {
+	mapping.Content = append(mapping.Content[:at], mapping.Content[at+2:]...)
 }
 
 // migrateKernelV9Down renames enterprise.kernel back to enterprise.tetragon
 // for a config_version 9 build, which knows only that name. It refuses what
 // config_version 9 cannot hold: a backend other than auto, and opt-in
 // controls. backend: auto is the only backend such a build runs, so that one
-// key is dropped. A document that has both names is refused.
+// key is dropped (with its comments), as is an empty controls list. A
+// document that has both names with content is refused.
 func migrateKernelV9Down(root *yaml.Node) error {
 	enterprise := v8YAMLMapValue(root, "enterprise")
 	if enterprise == nil || enterprise.Kind != yaml.MappingNode {
 		return nil
 	}
 	at := mapKeyIndex(enterprise, "kernel")
-	switch {
-	case at < 0:
+	if at < 0 {
 		return nil
-	case mapKeyIndex(enterprise, "tetragon") >= 0:
-		return errKernelBothSet
+	}
+	if old := mapKeyIndex(enterprise, "tetragon"); old >= 0 {
+		switch {
+		case emptyYAMLValue(enterprise.Content[at+1]):
+			removeMapPair(enterprise, at)
+			return nil
+		case !emptyYAMLValue(enterprise.Content[old+1]):
+			return errKernelBothSet
+		}
+		removeMapPair(enterprise, old)
+		at = mapKeyIndex(enterprise, "kernel")
 	}
 	block := enterprise.Content[at+1]
 	if block.Kind == yaml.MappingNode {
@@ -68,8 +91,11 @@ func migrateKernelV9Down(root *yaml.Node) error {
 				"remove it, apply the change, then migrate")
 		}
 		if i := mapKeyIndex(block, "backend"); i >= 0 {
+			if block.Content[i+1].Kind != yaml.ScalarNode {
+				return fmt.Errorf("config: enterprise.kernel.backend is not a plain value; write auto or remove it, then migrate")
+			}
 			value := strings.TrimSpace(block.Content[i+1].Value)
-			if block.Content[i+1].Kind != yaml.ScalarNode || (value != "" && value != "auto") {
+			if value != "" && value != "auto" {
 				return fmt.Errorf("config: enterprise.kernel.backend %q cannot be written as config_version 9, which runs only auto: "+
 					"set it to auto or remove it, then migrate", value)
 			}

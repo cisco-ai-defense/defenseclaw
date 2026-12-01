@@ -54,8 +54,8 @@ func TestMigrateKernelRefusals(t *testing.T) {
 		from, to int
 		want     string
 	}{
-		"both names up":   {"config_version: 9\nenterprise:\n  tetragon: {mode: monitor}\n  kernel: {mode: enforce}\n", 9, 10, "both set"},
-		"both names down": {"config_version: 10\nenterprise:\n  tetragon: {mode: monitor}\n  kernel: {mode: enforce}\n", 10, 9, "both set"},
+		"both names up":   {"config_version: 9\nenterprise:\n  tetragon: {mode: consume}\n  kernel: {mode: enforce}\n", 9, 10, "both set"},
+		"both names down": {"config_version: 10\nenterprise:\n  tetragon: {mode: consume}\n  kernel: {mode: enforce}\n", 10, 9, "both set"},
 		"opt-in controls": {"config_version: 10\nenterprise:\n  kernel:\n    mode: enforce\n    controls: [kernel.agent_hook_config_write]\n", 10, 9, "controls"},
 		"named backend":   {"config_version: 10\nenterprise:\n  kernel: {mode: enforce, backend: shirudo}\n", 10, 9, `backend "shirudo"`},
 	} {
@@ -67,15 +67,35 @@ func TestMigrateKernelRefusals(t *testing.T) {
 	}
 }
 
+// An empty block of either name is no block, as at load: it is dropped and
+// the other one moves.
+func TestMigrateKernelEmptyBlockIsNoBlock(t *testing.T) {
+	for name, c := range map[string]struct {
+		src, want string
+		from, to  int
+	}{
+		"empty old name up":   {"config_version: 9\nenterprise:\n  tetragon: {}\n  kernel:\n    mode: enforce\n", "config_version: 10\nenterprise:\n  kernel:\n    mode: enforce\n", 9, 10},
+		"empty new name up":   {"config_version: 9\nenterprise:\n  tetragon:\n    mode: enforce\n  kernel:\n", "config_version: 10\nenterprise:\n  kernel:\n    mode: enforce\n", 9, 10},
+		"empty new name down": {"config_version: 10\nenterprise:\n  tetragon:\n    mode: enforce\n  kernel: {}\n", "config_version: 9\nenterprise:\n  tetragon:\n    mode: enforce\n", 10, 9},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, _, _, err := migrateV10Document("config.yaml", []byte(c.src), c.from, c.to)
+			if err != nil || string(out) != c.want {
+				t.Fatalf("got %q, %v\nwant %q", out, err, c.want)
+			}
+		})
+	}
+}
+
 // Down to config_version 9: backend auto (the only backend a 1.0.11 helper
 // runs) and an empty controls list are dropped; nothing else changes.
 func TestMigrateKernelV9DownDropsAutoBackend(t *testing.T) {
-	src := "config_version: 10\nenterprise:\n  kernel:\n    mode: monitor\n    backend: auto\n    controls: []\n    burn_in: 48h\n"
+	src := "config_version: 10\nenterprise:\n  kernel:\n    mode: consume\n    backend: auto\n    controls: []\n    burn_in: 48h\n"
 	out, _, _, err := migrateV10Document("config.yaml", []byte(src), 10, 9)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "config_version: 9\nenterprise:\n  tetragon:\n    mode: monitor\n    burn_in: 48h\n"
+	want := "config_version: 9\nenterprise:\n  tetragon:\n    mode: consume\n    burn_in: 48h\n"
 	if string(out) != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", out, want)
 	}

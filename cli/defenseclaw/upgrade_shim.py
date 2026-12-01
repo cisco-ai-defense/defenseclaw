@@ -175,6 +175,9 @@ NEWER_CONFIG_KEYS = (
     # keys aside, so these catch only what that mapping cannot carry.
     ("sandbox", (1, 0, 12)),
     ("enterprise.sandbox", (1, 0, 12)),
+    # enterprise.kernel (1.0.12) is the new name of enterprise.tetragon; a
+    # managed config, the only one that holds it, stays on config_version 9.
+    ("enterprise.kernel", (1, 0, 12)),
 )
 # More keys added after 1.0.9, in the same path language: a "*" segment is
 # one entry of a map of named entries (a connector, a profile). 1.0.9
