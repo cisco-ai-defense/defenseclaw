@@ -22,7 +22,7 @@ func TestSandboxOnlyUncertaintyDoesNotRefuseObserveHookOrInspect(t *testing.T) {
 	cfg.Guardrail.DefaultProfile = "watch"
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
 		"watch": {Mode: "observe"},
-		"other": {Mode: "observe", Sandbox: &config.OpenShellAdminConfig{EgressBlock: []string{"blocked.example"}}},
+		"other": {Mode: "observe", Sandbox: &config.SandboxAdminConfig{EgressBlock: []string{"blocked.example"}}},
 	}
 	cfg.Guardrail.ProfileAssignments = []config.ProfileAssignment{{
 		Profile: "other", Match: config.ProfileMatch{Users: []string{p.name}},
@@ -61,7 +61,7 @@ func TestRequiredSandboxUncertaintyRefusesStandaloneHostHook(t *testing.T) {
 			cfg.Guardrail.DefaultProfile = "watch"
 			cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
 				"watch": {Mode: "observe"},
-				"other": {Mode: "observe", Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"codex"}}},
+				"other": {Mode: "observe", Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"codex"}}},
 			}
 			if provenWatch {
 				cfg.Guardrail.ProfileAssignments = append(cfg.Guardrail.ProfileAssignments,

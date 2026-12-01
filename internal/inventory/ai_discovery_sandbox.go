@@ -87,7 +87,7 @@ var sandboxNamePattern = lazyregexp.New(`^[a-z0-9][a-z0-9._-]{0,127}$`)
 // SandboxScanDirForConfig is <data_dir>/sandboxes while sandboxes are on, and
 // empty otherwise and on Windows, where sandboxes do not run.
 func SandboxScanDirForConfig(cfg *config.Config) string {
-	if cfg == nil || !cfg.OpenShell.Enabled || runtime.GOOS == "windows" || cfg.DataDir == "" {
+	if cfg == nil || !cfg.Sandbox.Enabled || runtime.GOOS == "windows" || cfg.DataDir == "" {
 		return ""
 	}
 	return filepath.Join(cfg.DataDir, "sandboxes")

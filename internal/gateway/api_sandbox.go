@@ -295,7 +295,7 @@ func (a *APIServer) sandboxCall(fn func(context.Context, SandboxController, *htt
 }
 
 func (a *APIServer) sandboxDisabledError() *sandboxapi.Error {
-	if cfg := a.runtimeConfigSnapshot(); cfg != nil && cfg.OpenShell.Enabled {
+	if cfg := a.runtimeConfigSnapshot(); cfg != nil && cfg.Sandbox.Enabled {
 		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "the sandbox subsystem is not running; see `defenseclaw sandbox doctor`")
 	}
 	st := sandboxapi.Status{GatewayElsewhere: sandboxGatewayElsewhere()}
@@ -328,7 +328,7 @@ func (a *APIServer) handleSandboxStatus(w http.ResponseWriter, r *http.Request) 
 		cfg := a.runtimeConfigSnapshot()
 		st := &sandboxapi.Status{Reason: a.sandboxDisabledError().Message}
 		if cfg != nil {
-			st.Enabled = cfg.OpenShell.Enabled
+			st.Enabled = cfg.Sandbox.Enabled
 		}
 		if !st.Enabled {
 			st.GatewayElsewhere = sandboxGatewayElsewhere()

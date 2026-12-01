@@ -24,7 +24,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 )
 
-func managedTestConfig(edit func(*config.OpenShellConfig)) *config.Config {
+func managedTestConfig(edit func(*config.SandboxConfig)) *config.Config {
 	cfg := testConfig(edit)
 	cfg.DeploymentMode = "managed_enterprise"
 	return cfg
@@ -35,7 +35,7 @@ func managedTestConfig(edit func(*config.OpenShellConfig)) *config.Config {
 func TestManagedDefaultPackIsBalanced(t *testing.T) {
 	me := ownSubject(t, t.TempDir())
 	cfg := managedTestConfig(nil)
-	floor := config.OpenShellAdminConfig{}
+	floor := config.SandboxAdminConfig{}
 	eff, _ := mustResolve(t, cfg, Flags{Subject: me, Floor: &floor, Harness: "claudecode"})
 	if eff.Pack.Name != ManagedDefaultPack || eff.NetworkMode != NetworkAllowlist || eff.Approvals != ApprovalsTriage {
 		t.Fatalf("managed default: pack %s network %s approvals %s", eff.Pack.Name, eff.NetworkMode, eff.Approvals)

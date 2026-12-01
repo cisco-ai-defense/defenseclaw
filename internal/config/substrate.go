@@ -116,7 +116,7 @@ type SubstrateConfig struct {
 	AllowPassthroughFor []string `mapstructure:"allow_passthrough_for" yaml:"allow_passthrough_for,omitempty"`
 	// Admin is the organization floor for Substrate actors, the same keys
 	// as openshell.admin; guardrail profiles tighten it.
-	Admin OpenShellAdminConfig `mapstructure:"admin" yaml:"admin,omitempty"`
+	Admin SandboxAdminConfig `mapstructure:"admin" yaml:"admin,omitempty"`
 	// Bundles is signed policy bundles (substrate_bundles.go).
 	Bundles SubstrateBundlesConfig `mapstructure:"bundles" yaml:"bundles,omitempty"`
 	// Activity is the agent state in list and status and the notification

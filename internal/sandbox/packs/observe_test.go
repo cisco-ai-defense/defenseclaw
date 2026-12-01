@@ -71,13 +71,13 @@ func TestResolveProcessTree(t *testing.T) {
 	root := t.TempDir()
 	watching := writePack(t, root, "watching", strings.Replace(customPack("watching"), "hooks: {fail_mode: closed}",
 		"hooks: {fail_mode: closed}\nobserve: {process_tree: true}", 1))
-	eff, _ = mustResolve(t, testConfig(func(o *config.OpenShellConfig) { o.PackDir, o.Pack = root, "watching" }), Flags{})
+	eff, _ = mustResolve(t, testConfig(func(o *config.SandboxConfig) { o.PackDir, o.Pack = root, "watching" }), Flags{})
 	if !eff.ProcessTree {
 		t.Fatal("the pack's observe.process_tree is not applied")
 	}
 	wantSetting(t, eff, "observe.process_tree", "true", SourcePack, "pack watching")
 
-	eff, violations = mustResolve(t, testConfig(func(o *config.OpenShellConfig) {
+	eff, violations = mustResolve(t, testConfig(func(o *config.SandboxConfig) {
 		o.PackDir, o.Admin.RequiredPack = root, watching
 	}), Flags{})
 	wantViolations(t, violations)

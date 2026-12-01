@@ -110,7 +110,7 @@ func TestProfileMeetObserverMainHookFindingCannotEnterEnforcingToolChain(t *test
 				}
 			}
 			if !tc.covered {
-				b.Sandbox = &config.OpenShellAdminConfig{EgressBlock: []string{"observer.example"}}
+				b.Sandbox = &config.SandboxAdminConfig{EgressBlock: []string{"observer.example"}}
 			}
 			aRule := meetVerdictRule("A-OTHER", "absent-marker", "HIGH")
 			if tc.sameID {
@@ -222,11 +222,11 @@ func TestProfileMeetAuditsObserveAndSameIDFindingsFromEveryMember(t *testing.T) 
 			idA, idB := "A-FINDING", "B-FINDING"
 			if tc.observeA {
 				a.Mode = "observe"
-				a.Sandbox = &config.OpenShellAdminConfig{EgressBlock: []string{"a.example"}}
+				a.Sandbox = &config.SandboxAdminConfig{EgressBlock: []string{"a.example"}}
 			}
 			if tc.observeB {
 				b.Mode = "observe"
-				b.Sandbox = &config.OpenShellAdminConfig{EgressBlock: []string{"observe.example"}}
+				b.Sandbox = &config.SandboxAdminConfig{EgressBlock: []string{"observe.example"}}
 			}
 			if tc.sameID {
 				idA, idB = "SHARED-ID", "SHARED-ID"
@@ -258,7 +258,7 @@ func TestProfileMeetAuditsObserveAndSameIDFindingsFromEveryMember(t *testing.T) 
 func TestProfileMeetHookJudgeKeepsEachMembersFinding(t *testing.T) {
 	a := config.GuardrailProfile{Mode: "action", BlockAt: "CRITICAL", AlertAt: "LOW"}
 	b := config.GuardrailProfile{Mode: "observe", BlockAt: "HIGH", AlertAt: "LOW",
-		Sandbox: &config.OpenShellAdminConfig{EgressBlock: []string{"observe.example"}}}
+		Sandbox: &config.SandboxAdminConfig{EgressBlock: []string{"observe.example"}}}
 	api, ctx := meetVerdictFixture(t, a, b, nil, nil)
 	judgeConfig := config.JudgeConfig{Enabled: true, Injection: true, HookConnectors: []string{"codex"}}
 	api.scannerCfg.Guardrail.Judge = judgeConfig
@@ -320,7 +320,7 @@ func (*delayedMemberJudgeProvider) ChatCompletionStream(context.Context, *ChatRe
 }
 
 func TestProfileMeetHookJudgePreservesLaterActionMemberUnderSharedDeadline(t *testing.T) {
-	a := config.GuardrailProfile{Mode: "observe", Sandbox: &config.OpenShellAdminConfig{EgressBlock: []string{"observer.example"}}}
+	a := config.GuardrailProfile{Mode: "observe", Sandbox: &config.SandboxAdminConfig{EgressBlock: []string{"observer.example"}}}
 	b := config.GuardrailProfile{Mode: "action", BlockAt: "HIGH", AlertAt: "LOW"}
 	api, ctx := meetVerdictFixture(t, a, b, nil, nil)
 	judgeConfig := config.JudgeConfig{Enabled: true, Injection: true, HookConnectors: []string{"codex"}, HookTimeout: 2}

@@ -49,7 +49,7 @@ func TestSandboxDaemonRevalidateBoundsEachCallOnASilentGateway(t *testing.T) {
 	names := []string{"dc-a", "dc-b", "dc-c"}
 	for i, name := range names {
 		r := daemonRegistration{ID: fmt.Sprintf("reg-%d", i), Sandbox: name,
-			Floor: config.OpenShellAdminConfig{MinProfile: "balanced"}, UpdatedAt: time.Now()}
+			Floor: config.SandboxAdminConfig{MinProfile: "balanced"}, UpdatedAt: time.Now()}
 		if err := f.d.regs.put(r); err != nil {
 			t.Fatal(err)
 		}
@@ -84,7 +84,7 @@ func TestSandboxDaemonRevalidateBoundsEachCallOnASilentGateway(t *testing.T) {
 	if left < 0 || left > bound {
 		t.Fatalf("the confirmation call had deadline %s, want its own bound of at most %s", left, bound)
 	}
-	if admin := f.d.config().OpenShell.Admin; admin.MinProfile != "strict" {
+	if admin := f.d.config().Sandbox.Admin; admin.MinProfile != "strict" {
 		t.Fatalf("a silent gateway opened the closed floor: %+v", admin)
 	}
 	for _, name := range names {
@@ -96,7 +96,7 @@ func TestSandboxDaemonRevalidateBoundsEachCallOnASilentGateway(t *testing.T) {
 	// The gateway answers again: the next pass asks every registration.
 	f.relay.currentCtx = nil
 	f.relay.current = func(string) (sandboxrelay.CurrentPolicy, error) {
-		return sandboxrelay.CurrentPolicy{V: 1, Generation: 4, Floor: &config.OpenShellAdminConfig{MinProfile: "balanced"}}, nil
+		return sandboxrelay.CurrentPolicy{V: 1, Generation: 4, Floor: &config.SandboxAdminConfig{MinProfile: "balanced"}}, nil
 	}
 	f.d.revalidate(context.Background())
 	for _, name := range names {
@@ -104,7 +104,7 @@ func TestSandboxDaemonRevalidateBoundsEachCallOnASilentGateway(t *testing.T) {
 			t.Fatalf("%s not confirmed once the gateway answered", name)
 		}
 	}
-	if admin := f.d.config().OpenShell.Admin; admin.MinProfile != "balanced" {
+	if admin := f.d.config().Sandbox.Admin; admin.MinProfile != "balanced" {
 		t.Fatalf("floor after the gateway answered = %+v", admin)
 	}
 }

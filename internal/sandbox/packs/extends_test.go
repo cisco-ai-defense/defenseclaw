@@ -163,7 +163,7 @@ func TestExtendsRefusals(t *testing.T) {
 func TestExtendsResolveCuratedAllow(t *testing.T) {
 	root := t.TempDir()
 	writePack(t, root, "team", "version: 1\nname: team\nextends: balanced\negress: {allow: [artifacts.example.com]}\n")
-	eff, violations := mustResolve(t, testConfig(func(o *config.OpenShellConfig) { o.Pack, o.PackDir = "team", root }), Flags{})
+	eff, violations := mustResolve(t, testConfig(func(o *config.SandboxConfig) { o.Pack, o.PackDir = "team", root }), Flags{})
 	wantViolations(t, violations)
 	if containsString(eff.curatedAllow, "artifacts.example.com") || !containsString(eff.curatedAllow, "registry.npmjs.org") ||
 		!containsString(eff.Egress.Allow, "artifacts.example.com") {
@@ -173,7 +173,7 @@ func TestExtendsResolveCuratedAllow(t *testing.T) {
 	if err != nil || len(opts.Allowlists) != 1 || !reflect.DeepEqual(opts.Allow, []string{"artifacts.example.com"}) {
 		t.Fatalf("egress options allow %v allowlists %d: %v", opts.Allow, len(opts.Allowlists), err)
 	}
-	eff, violations = mustResolve(t, testConfig(func(o *config.OpenShellConfig) {
+	eff, violations = mustResolve(t, testConfig(func(o *config.SandboxConfig) {
 		o.Pack, o.PackDir, o.Admin.AllowUnblock = "team", root, boolPtr(false)
 	}), Flags{})
 	v := onlyViolation(t, violations)
@@ -189,7 +189,7 @@ func TestExtendsPolicySourcesAndTrust(t *testing.T) {
 	root := t.TempDir()
 	baseDir := writePack(t, root, "base", "version: 1\nname: base\nextends: strict\n")
 	teamDir := writePack(t, root, "team", "version: 1\nname: team\nextends: base\n")
-	eff, _ := mustResolve(t, testConfig(func(o *config.OpenShellConfig) { o.Pack, o.PackDir = "team", root }), Flags{})
+	eff, _ := mustResolve(t, testConfig(func(o *config.SandboxConfig) { o.Pack, o.PackDir = "team", root }), Flags{})
 	sources := eff.PolicySources()
 	if !containsString(sources, filepath.Join(baseDir, PackFileName)) || !containsString(sources, filepath.Join(teamDir, PackFileName)) {
 		t.Fatalf("PolicySources() = %v", sources)

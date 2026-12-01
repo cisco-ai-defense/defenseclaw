@@ -36,18 +36,18 @@ func TrustedCAsFor(cfg *config.Config) ([]byte, error) {
 	if cfg == nil {
 		return nil, nil
 	}
-	o := cfg.OpenShell
-	if e := strings.TrimSpace(o.TrustedCAError); e != "" {
+	o := cfg.Sandbox
+	if e := strings.TrimSpace(o.OpenShell.TrustedCAError); e != "" {
 		return nil, fmt.Errorf("your organization's trusted CAs cannot be used: %s", e)
 	}
-	if o.TrustedCAPEM != "" {
-		cas, err := openshell.ParseTrustedCAs([]byte(o.TrustedCAPEM))
+	if o.OpenShell.TrustedCAPEM != "" {
+		cas, err := openshell.ParseTrustedCAs([]byte(o.OpenShell.TrustedCAPEM))
 		if err != nil {
 			return nil, fmt.Errorf("your organization's trusted CAs cannot be used: %w", err)
 		}
 		return cas.PEM, nil
 	}
-	cas, err := openshell.LoadTrustedCAs(o.TrustedCABundle, managed.IsManagedEnterprise(cfg.DeploymentMode))
+	cas, err := openshell.LoadTrustedCAs(o.OpenShell.TrustedCABundle, managed.IsManagedEnterprise(cfg.DeploymentMode))
 	if err != nil {
 		return nil, err
 	}

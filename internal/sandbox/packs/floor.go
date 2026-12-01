@@ -39,11 +39,11 @@ import (
 // fingerprints the configuration). On a managed host those CLI views move
 // to the daemon's Status.Managed (L7), which carries the caller's own
 // floor; BaseFloor goes once they have.
-func BaseFloor(cfg *config.Config) config.OpenShellAdminConfig {
+func BaseFloor(cfg *config.Config) config.SandboxAdminConfig {
 	if cfg == nil {
-		return config.OpenShellAdminConfig{}
+		return config.SandboxAdminConfig{}
 	}
-	return cfg.OpenShell.Admin
+	return cfg.Sandbox.Admin
 }
 
 // DefaultPackFor is the pack a run under cfg gets when neither the
@@ -66,18 +66,18 @@ func (r *resolver) defaultPack() string {
 
 // Floor is F, the floor the run was clamped by: Flags.Floor, or
 // openshell.admin when none was given. The caller gets its own copy.
-func (e *Effective) Floor() config.OpenShellAdminConfig {
+func (e *Effective) Floor() config.SandboxAdminConfig {
 	if e == nil {
-		return config.OpenShellAdminConfig{}
+		return config.SandboxAdminConfig{}
 	}
 	return cloneFloor(e.admin)
 }
 
 // MaxResources is the floor's max_resources (the workload check's and the
 // start's limits); zero, which limits nothing, on a nil Effective.
-func (e *Effective) MaxResources() config.OpenShellResourcesConfig {
+func (e *Effective) MaxResources() config.SandboxResourcesConfig {
 	if e == nil {
-		return config.OpenShellResourcesConfig{}
+		return config.SandboxResourcesConfig{}
 	}
 	return e.admin.MaxResources
 }
@@ -168,7 +168,7 @@ func (e *Effective) computeDigest() (string, error) {
 
 // cloneFloor copies f with its own lists and switches, so a caller cannot
 // change the floor an Effective holds.
-func cloneFloor(f config.OpenShellAdminConfig) config.OpenShellAdminConfig {
+func cloneFloor(f config.SandboxAdminConfig) config.SandboxAdminConfig {
 	for _, list := range []*[]string{
 		&f.AllowedHarnesses, &f.EgressBlock, &f.EgressAllowOnly, &f.RequireCopyFor, &f.Locked,
 		&f.RequiredFor, &f.AllowedCredentials, &f.Runtimes, &f.ActorSecrets, &f.AskHosts,
@@ -197,7 +197,7 @@ func cloneFloor(f config.OpenShellAdminConfig) config.OpenShellAdminConfig {
 }
 
 // adminStatusFor is AdminStatusFor for the floor a run is clamped by.
-func adminStatusFor(cfg *config.Config, floor config.OpenShellAdminConfig) AdminStatus {
+func adminStatusFor(cfg *config.Config, floor config.SandboxAdminConfig) AdminStatus {
 	status := AdminStatus{Authority: AuthorityAdvisory}
 	if cfg == nil {
 		status.Detail = "no configuration"
@@ -273,7 +273,7 @@ func ProfilePackCheck(cfg *config.Config, basePack, profilePack, profileDigest s
 	if cfg == nil {
 		return errors.New("sandbox policy: no configuration")
 	}
-	base := cfg.OpenShell.Admin
+	base := cfg.Sandbox.Admin
 	if strings.TrimSpace(basePack) != strings.TrimSpace(base.RequiredPack) {
 		// The pin belongs to openshell.admin's own pack.
 		base.RequiredPack, base.RequiredPackDigest = basePack, ""
@@ -282,7 +282,7 @@ func ProfilePackCheck(cfg *config.Config, basePack, profilePack, profileDigest s
 	floor := base
 	floor.RequiredPack, floor.RequiredPackDigest = profilePack, strings.TrimSpace(profileDigest)
 	r := &resolver{admin: floor, subject: callerSubject(), managed: managed.IsManagedEnterprise(cfg.DeploymentMode)}
-	return r.checkFloorPack(cfg.OpenShell, base)
+	return r.checkFloorPack(cfg.Sandbox, base)
 }
 
 // checkFloorPack refuses a floor (r.admin) that drops base's required pack,
@@ -293,7 +293,7 @@ func ProfilePackCheck(cfg *config.Config, basePack, profilePack, profileDigest s
 // whose strictness is in its content: extends: is an authoring aid, not a
 // guarantee, so the packs are compared setting by setting. It fails closed:
 // a pack that does not load refuses.
-func (r *resolver) checkFloorPack(o config.OpenShellConfig, base config.OpenShellAdminConfig) error {
+func (r *resolver) checkFloorPack(o config.SandboxConfig, base config.SandboxAdminConfig) error {
 	baseRef := strings.TrimSpace(base.RequiredPack)
 	ref := strings.TrimSpace(r.admin.RequiredPack)
 	var basePack *Pack

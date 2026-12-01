@@ -30,7 +30,7 @@ func TestCredentialRefusalProviderGrammar(t *testing.T) {
 		if custom {
 			profile = ""
 		}
-		v := credentialsRefusal(config.OpenShellAdminConfig{AllowedCredentials: []string{"allowed-provider"}}, profile, custom)
+		v := credentialsRefusal(config.SandboxAdminConfig{AllowedCredentials: []string{"allowed-provider"}}, profile, custom)
 		if v == nil || !strings.Contains(v.Detail, "delivers "+c.noun+",") {
 			t.Errorf("%s: refusal = %+v, want %q", c.provider, v, c.noun)
 		}

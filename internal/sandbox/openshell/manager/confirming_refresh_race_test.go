@@ -34,7 +34,7 @@ import (
 // view after cfgSeen already points at the new configuration, leaving the
 // stopped sandbox on the closed-floor deny until another policy change.
 func TestRefreshPoliciesSerializesOverlappingFloorChanges(t *testing.T) {
-	e, _ := managedEnv(t, func(c *config.Config) { c.OpenShell.Profile = config.OpenShellProfileBalanced })
+	e, _ := managedEnv(t, func(c *config.Config) { c.Sandbox.Profile = config.OpenShellProfileBalanced })
 	var calls atomic.Int32
 	var armed atomic.Bool
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -51,10 +51,10 @@ func TestRefreshPoliciesSerializesOverlappingFloorChanges(t *testing.T) {
 	e.live(sandboxapi.CreateRequest{Name: "stopped-box"})
 	e.register("stopped-box")
 	e.stopBox("stopped-box")
-	real := e.config().OpenShell.Admin
+	real := e.config().Sandbox.Admin
 	no := false
 	e.setConfig(func(c *config.Config) {
-		c.OpenShell.Admin = config.OpenShellAdminConfig{MinProfile: "strict", Allowed: &no}
+		c.Sandbox.Admin = config.SandboxAdminConfig{MinProfile: "strict", Allowed: &no}
 	})
 	e.m.RefreshPolicies()
 	closed, err := e.m.Get(t.Context(), "stopped-box")
@@ -73,7 +73,7 @@ func TestRefreshPoliciesSerializesOverlappingFloorChanges(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the old resolution did not reach the stopped sandbox")
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin = real })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin = real })
 	newDone := make(chan struct{})
 	go func() { e.m.RefreshPolicies(); close(newDone) }()
 	// Without serialization the new resolution can finish while the old

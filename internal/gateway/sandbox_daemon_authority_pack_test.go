@@ -43,7 +43,7 @@ func requiredPackAnswer(t *testing.T, dir, name string) (sandboxrelay.ResolveRes
 		t.Fatal(err)
 	}
 	cfg := config.DefaultConfig()
-	cfg.OpenShell.Admin.RequiredPack = file
+	cfg.Sandbox.Admin.RequiredPack = file
 	eff, _, err := packs.Resolve(cfg, packs.Flags{})
 	if err != nil {
 		t.Fatal(err)

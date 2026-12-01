@@ -212,7 +212,7 @@ type SandboxDaemon struct {
 	// floorMu guards the default floor for new runs and no-run views. Existing
 	// sandboxes resolve against their own confirmed registration floors.
 	floorMu sync.Mutex
-	floor   *config.OpenShellAdminConfig
+	floor   *config.SandboxAdminConfig
 
 	// Lazy listeners (D3).
 	listenMu     sync.Mutex
@@ -442,7 +442,7 @@ func (d *SandboxDaemon) buildConfig() *config.Config {
 // configWithFloor is the configuration the manager would read under floor:
 // what an explain or a policy test of the caller's own policy resolves
 // against, without changing the floor the running sandboxes use.
-func (d *SandboxDaemon) configWithFloor(floor config.OpenShellAdminConfig) *config.Config {
+func (d *SandboxDaemon) configWithFloor(floor config.SandboxAdminConfig) *config.Config {
 	return d.buildConfigWith(&floor)
 }
 
@@ -458,7 +458,7 @@ func (d *SandboxDaemon) configForSandbox(name string) *config.Config {
 }
 
 // buildConfigWith is buildConfig under floor (nil: the closed floor).
-func (d *SandboxDaemon) buildConfigWith(floor *config.OpenShellAdminConfig) *config.Config {
+func (d *SandboxDaemon) buildConfigWith(floor *config.SandboxAdminConfig) *config.Config {
 	s := d.currentSettings()
 	cfg := config.DefaultConfig()
 	cfg.DataDir = d.opts.StateDir
@@ -467,30 +467,30 @@ func (d *SandboxDaemon) buildConfigWith(floor *config.OpenShellAdminConfig) *con
 		cfg.Gateway.APIPort, _ = strconv.Atoi(port)
 	}
 	op := s.Operational
-	o := &cfg.OpenShell
+	o := &cfg.Sandbox
 	o.Enabled = s.Enabled && s.Available
-	o.IngressPort, o.EgressPort = op.IngressPort, op.EgressPort
-	o.Gateway.Name, o.Gateway.Workspace = op.GatewayName, op.GatewayWorkspace
-	o.Image.Base, o.Image.HarnessVersions = op.Image.Base, op.Image.HarnessVersions
+	o.IngressPort, o.OpenShell.EgressPort = op.IngressPort, op.EgressPort
+	o.OpenShell.Gateway.Name, o.OpenShell.Gateway.Workspace = op.GatewayName, op.GatewayWorkspace
+	o.OpenShell.Image.Base, o.OpenShell.Image.HarnessVersions = op.Image.Base, op.Image.HarnessVersions
 	o.Approvals.DebounceMs, o.Approvals.AgentProposals = op.Approvals.DebounceMs, op.Approvals.AgentProposals
 	o.Vault.AutoCapture = op.VaultAutoCapture
 	o.MCP.Import, o.MCP.HostPorts = op.MCP.Import, op.MCP.HostPorts
 	o.Harnesses, o.Wrappers = op.Harnesses, op.Wrappers
-	o.TokenDelivery = op.TokenDelivery
-	o.LLM, o.KeepHeadless, o.UpstreamTelemetry = op.LLM, op.KeepHeadless, op.UpstreamTelemetry
+	o.OpenShell.TokenDelivery = op.TokenDelivery
+	o.LLM, o.OpenShell.KeepHeadless, o.OpenShell.UpstreamTelemetry = op.LLM, op.KeepHeadless, op.UpstreamTelemetry
 	// Only the administrator's trusted CAs: the account names none.
-	o.TrustedCAPEM, o.TrustedCAError = op.TrustedCAs, op.TrustedCAError
+	o.OpenShell.TrustedCAPEM, o.OpenShell.TrustedCAError = op.TrustedCAs, op.TrustedCAError
 	o.Workdir.Mode = config.OpenShellWorkdirCopy
 	if s.Enterprise.Install == config.EnterpriseOpenShellInstallSetup {
 		if d.home != "" {
 			// Setup mode's OpenShell is the one the daemon installed into
 			// the account's ~/.local, which the unit's PATH does not hold.
-			o.Binary = openShellCLI(d.home)
+			o.OpenShell.Binary = openShellCLI(d.home)
 		}
 	} else if cli, err := adminOpenShell(runtime.GOOS, openshell.DefaultBinary); err == nil {
 		// Prerequisite mode's is the administrator's, which the PATH of a
 		// macOS LaunchAgent (/usr/bin:/bin:...) does not hold either.
-		o.Binary = cli
+		o.OpenShell.Binary = cli
 	}
 	if floor != nil {
 		o.Admin = *floor
@@ -514,9 +514,9 @@ func (d *SandboxDaemon) buildConfigWith(floor *config.OpenShellAdminConfig) *con
 // looser than any organization floor. It holds the manager only: an explain,
 // a status or a policy test asks the managed gateway for the caller's own
 // floor instead, and a create resolves there first (GAP-0197).
-func closedSandboxFloor() config.OpenShellAdminConfig {
+func closedSandboxFloor() config.SandboxAdminConfig {
 	off := false
-	return config.OpenShellAdminConfig{
+	return config.SandboxAdminConfig{
 		MinProfile: "strict", AllowYolo: &off, AllowMount: &off, AllowHostPorts: &off,
 		AllowUnblock: &off, AllowLearnMode: &off, Allowed: &off,
 	}
@@ -529,7 +529,7 @@ func (d *SandboxDaemon) reloadConfig() { d.cfg.Store(d.buildConfig()) }
 // carries, so this daemon resolves the run's sandbox with that pack and never
 // reads the administrator's root-only pack file, which it cannot read
 // (GAP-0440). The pack must match the floor's required_pack_digest pin.
-func useAuthorityPack(resp sandboxrelay.ResolveResponse, floor config.OpenShellAdminConfig) (*packs.Pack, error) {
+func useAuthorityPack(resp sandboxrelay.ResolveResponse, floor config.SandboxAdminConfig) (*packs.Pack, error) {
 	pack, err := packs.AuthorityPack(resp.Effective, resp.RequiredPack, floor)
 	if err == nil {
 		err = packs.UseAuthorityPack(floor, pack)
@@ -554,15 +554,15 @@ func useCurrentPack(cp sandboxrelay.CurrentPolicy) error {
 // managedResolveFloor reads the organization floor F of a resolve answer:
 // the "floor" member of its packs.Effective wire form, in openshell.admin's
 // key names. An answer without one cannot be applied (fail closed).
-func managedResolveFloor(resp sandboxrelay.ResolveResponse) (config.OpenShellAdminConfig, error) {
+func managedResolveFloor(resp sandboxrelay.ResolveResponse) (config.SandboxAdminConfig, error) {
 	if len(resp.Effective) == 0 {
-		return config.OpenShellAdminConfig{}, errors.New("the managed gateway's policy answer has no effective policy")
+		return config.SandboxAdminConfig{}, errors.New("the managed gateway's policy answer has no effective policy")
 	}
 	var wire struct {
-		Floor *config.OpenShellAdminConfig `yaml:"floor"`
+		Floor *config.SandboxAdminConfig `yaml:"floor"`
 	}
 	if err := yaml.Unmarshal(resp.Effective, &wire); err != nil || wire.Floor == nil {
-		return config.OpenShellAdminConfig{}, errors.New("the managed gateway's policy answer has no organization floor")
+		return config.SandboxAdminConfig{}, errors.New("the managed gateway's policy answer has no organization floor")
 	}
 	return *wire.Floor, nil
 }
@@ -1333,7 +1333,7 @@ func (d *SandboxDaemon) pollRegistrations(ctx context.Context, adopt bool) []dae
 // earlier one that read the registrations before it.
 func (d *SandboxDaemon) adoptRunningFloor(phases map[string]string) bool {
 	floor := d.regs.newestFloor(func(name string) bool { return sandboxMayRun(phases[name]) })
-	var newest *config.OpenShellAdminConfig
+	var newest *config.SandboxAdminConfig
 	if floor == nil {
 		newest = d.regs.newestFloor(nil)
 	}
@@ -2176,7 +2176,7 @@ func (d *SandboxDaemon) managedConnector(name string) string {
 // with it refused every valid user (GAP-0197). A gateway that does not
 // answer fails the view with its reason. mcp are the caller's MCP servers
 // a new run would bring along, which the answer judges.
-func (d *SandboxDaemon) managedExplain(ctx context.Context, req sandboxapi.ExplainRequest, mcp []config.MCPServerEntry) (sandboxapi.ManagedExplain, config.OpenShellAdminConfig, error) {
+func (d *SandboxDaemon) managedExplain(ctx context.Context, req sandboxapi.ExplainRequest, mcp []config.MCPServerEntry) (sandboxapi.ManagedExplain, config.SandboxAdminConfig, error) {
 	ereq := sandboxrelay.ExplainRequest{Connector: d.managedConnector(req.Harness), Sources: req.Sources}
 	if claims := managedMCPClaims(mcp); len(claims) > 0 {
 		ereq.MCP = claims
@@ -2202,13 +2202,13 @@ func (d *SandboxDaemon) managedExplain(ctx context.Context, req sandboxapi.Expla
 			Unmask: req.Unmask}
 		overlay, pack, err := runFiles(ereq.ProjectReal, req.Pack)
 		if err != nil {
-			return sandboxapi.ManagedExplain{}, config.OpenShellAdminConfig{}, err
+			return sandboxapi.ManagedExplain{}, config.SandboxAdminConfig{}, err
 		}
 		ereq.RepoOverlay, ereq.UserPack = overlay, pack
 	}
 	me, err := d.relay.Explain(ctx, ereq)
 	if err != nil {
-		return sandboxapi.ManagedExplain{}, config.OpenShellAdminConfig{}, managedRelayError(err)
+		return sandboxapi.ManagedExplain{}, config.SandboxAdminConfig{}, managedRelayError(err)
 	}
 	if registered && reg.Confirmed {
 		return me, reg.Floor, nil
@@ -2255,7 +2255,7 @@ func managedPostureFatal(me sandboxapi.ManagedExplain) *sandboxapi.Violation {
 // in openshell.admin's terms. A setting the explain allows is left unset;
 // the keys it does not carry (min_profile, required_pack, max_resources)
 // are judged by the managed gateway when the run resolves.
-func managedExplainFloor(me sandboxapi.ManagedExplain) config.OpenShellAdminConfig {
+func managedExplainFloor(me sandboxapi.ManagedExplain) config.SandboxAdminConfig {
 	off, on := false, true
 	deny := func(allowed bool) *bool {
 		if allowed {
@@ -2263,7 +2263,7 @@ func managedExplainFloor(me sandboxapi.ManagedExplain) config.OpenShellAdminConf
 		}
 		return &off
 	}
-	f := config.OpenShellAdminConfig{
+	f := config.SandboxAdminConfig{
 		Allowed: deny(me.Allowed), RequiredFor: slices.Clone(me.RequiredFor), WhenUnavailable: me.WhenUnavailable,
 		Runtimes:         slices.Clone(me.Runtimes),
 		AllowedHarnesses: slices.Clone(me.AllowedHarnesses), AllowedCredentials: slices.Clone(me.AllowedCredentials),
@@ -3379,11 +3379,11 @@ type daemonRegistration struct {
 	Profile string `json:"profile,omitempty"`
 	// PinnedProfile is CurrentPolicy.PinnedProfile: the profile the sandbox
 	// was created under while its floor is still pinned to it (GAP-0285).
-	PinnedProfile string                      `json:"pinned_profile,omitempty"`
-	Provisional   bool                        `json:"provisional,omitempty"`
-	Digest        string                      `json:"digest,omitempty"`
-	Generation    uint64                      `json:"generation,omitempty"`
-	Floor         config.OpenShellAdminConfig `json:"floor"`
+	PinnedProfile string                    `json:"pinned_profile,omitempty"`
+	Provisional   bool                      `json:"provisional,omitempty"`
+	Digest        string                    `json:"digest,omitempty"`
+	Generation    uint64                    `json:"generation,omitempty"`
+	Floor         config.SandboxAdminConfig `json:"floor"`
 	// Driver and DriverReason are the compute driver the sandbox was
 	// created on and why (openshell.DriverReason*); it never switches.
 	Driver        string `json:"driver,omitempty"`
@@ -3437,7 +3437,7 @@ func loadDaemonRegistrations(path string) (*daemonRegistrations, error) {
 		if reg.ID != "" && reg.Sandbox != "" {
 			// The file belongs to the account. Keep only the registration
 			// identity until policy/current confirms its complete floor.
-			reg.Floor = config.OpenShellAdminConfig{}
+			reg.Floor = config.SandboxAdminConfig{}
 			r.byName[reg.Sandbox] = reg
 		}
 	}
@@ -3487,7 +3487,7 @@ func (r *daemonRegistrations) newest() (daemonRegistration, bool) {
 
 // newestFloor is the floor of the newest live registration the managed
 // gateway confirmed whose sandbox runs (runs nil: any sandbox), or nil.
-func (r *daemonRegistrations) newestFloor(runs func(sandbox string) bool) *config.OpenShellAdminConfig {
+func (r *daemonRegistrations) newestFloor(runs func(sandbox string) bool) *config.SandboxAdminConfig {
 	var best *daemonRegistration
 	for _, reg := range r.list() {
 		if reg.Revoked || !reg.Confirmed || (runs != nil && !runs(reg.Sandbox)) {

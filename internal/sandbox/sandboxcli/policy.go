@@ -527,7 +527,7 @@ func (a *App) PolicyEdit(ctx context.Context, list string, hosts []string) error
 	if list != "allow" && list != "block" {
 		return fmt.Errorf("unknown egress list %q", list)
 	}
-	key := "openshell.egress." + list
+	key := config.SandboxKey + ".egress." + list
 	wanted := make([]string, 0, len(hosts))
 	for _, h := range hosts {
 		h = config.NormalizeOpenShellEgressPattern(h)
@@ -607,14 +607,14 @@ func (a *App) PolicyRemove(ctx context.Context, list string, hosts []string) err
 	if len(hosts) == 0 {
 		return errors.New("name at least one host")
 	}
-	key := "openshell.egress." + list
+	key := config.SandboxKey + ".egress." + list
 	var current []string
 	if a.Cfg != nil {
 		switch list {
 		case "allow":
-			current = a.Cfg.OpenShell.Egress.Allow
+			current = a.Cfg.Sandbox.Egress.Allow
 		case "block":
-			current = a.Cfg.OpenShell.Egress.Block
+			current = a.Cfg.Sandbox.Egress.Block
 		default:
 			return fmt.Errorf("unknown egress list %q", list)
 		}
@@ -668,20 +668,27 @@ func (a *App) addEgressHosts(list string, hosts []string) ([]string, error) {
 		if err != nil && !os.IsNotExist(err) {
 			return nil, fmt.Errorf("read %s: %w", a.ConfigPath, err)
 		}
+		type egressLists struct {
+			Egress struct {
+				Allow []string `yaml:"allow"`
+				Block []string `yaml:"block"`
+			} `yaml:"egress"`
+		}
 		var doc struct {
-			OpenShell struct {
-				Egress struct {
-					Allow []string `yaml:"allow"`
-					Block []string `yaml:"block"`
-				} `yaml:"egress"`
-			} `yaml:"openshell"`
+			ConfigVersion int         `yaml:"config_version"`
+			OpenShell     egressLists `yaml:"openshell"`
+			Sandbox       egressLists `yaml:"sandbox"`
 		}
 		if err := yaml.Unmarshal(raw, &doc); err != nil {
 			return nil, fmt.Errorf("parse %s: %w", a.ConfigPath, err)
 		}
-		current := doc.OpenShell.Egress.Allow
+		lists := doc.Sandbox
+		if doc.ConfigVersion < config.ConfigVersionV10 {
+			lists = doc.OpenShell
+		}
+		current := lists.Egress.Allow
 		if list == "block" {
-			current = doc.OpenShell.Egress.Block
+			current = lists.Egress.Block
 		}
 		next := slices.Clone(current)
 		var added []string
@@ -694,7 +701,7 @@ func (a *App) addEgressHosts(list string, hosts []string) ([]string, error) {
 		if len(added) == 0 {
 			return nil, nil
 		}
-		err = a.patchConfigIf(map[string]any{"openshell.egress." + list: next}, configwrite.SHA256Hex(raw))
+		err = a.patchConfigIf(map[string]any{config.SandboxKey + ".egress." + list: next}, configwrite.SHA256Hex(raw))
 		if errors.Is(err, configwrite.ErrConflict) {
 			continue
 		}
@@ -791,7 +798,7 @@ type PackOptions struct {
 
 func (a *App) packDir() string {
 	if a.Cfg != nil {
-		return a.Cfg.OpenShell.PackDir
+		return a.Cfg.Sandbox.PackDir
 	}
 	return ""
 }

@@ -58,7 +58,7 @@ func TestManagedApprovalsRowMatchesTheGatewaysCheck(t *testing.T) {
 			t.Fatalf("approvals %q allow_unblock %v: %q, want %q", tc.approvals, tc.unblock, got, tc.want)
 		}
 		// The row agrees with what the gateway does with `approve --always`.
-		floor := config.OpenShellAdminConfig{UserApprovals: tc.approvals, AllowUnblock: &no}
+		floor := config.SandboxAdminConfig{UserApprovals: tc.approvals, AllowUnblock: &no}
 		if tc.unblock {
 			floor.AllowUnblock = &yes
 		}

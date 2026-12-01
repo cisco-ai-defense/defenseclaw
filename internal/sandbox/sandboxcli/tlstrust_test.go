@@ -79,7 +79,7 @@ func (l *tlsLab) trust(t *testing.T) TLSTrust {
 
 func tlsApp(t *testing.T, lab *tlsLab, bundle string) *App {
 	cfg := &config.Config{}
-	cfg.OpenShell.TrustedCABundle = bundle
+	cfg.Sandbox.OpenShell.TrustedCABundle = bundle
 	return &App{Cfg: cfg, GOOS: "linux", TLSTrust: lab.trust(t), Now: time.Now}
 }
 

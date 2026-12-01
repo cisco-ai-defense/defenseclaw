@@ -232,7 +232,7 @@ func credentialProvider(profileID string) string {
 // profile llmProfile ("" for none), and any --credential binding (custom),
 // must each be on openshell.admin.allowed_credentials when it is set;
 // [none] allows no credentials at all.
-func credentialsRefusal(f config.OpenShellAdminConfig, llmProfile string, custom bool) *packs.Violation {
+func credentialsRefusal(f config.SandboxAdminConfig, llmProfile string, custom bool) *packs.Violation {
 	if len(f.AllowedCredentials) == 0 {
 		return nil
 	}

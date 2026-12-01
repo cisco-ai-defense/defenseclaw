@@ -301,8 +301,8 @@ func TestDestinationsAreKeptAndForgotten(t *testing.T) {
 // again: the large-upload block cuts an upload to it again.
 func TestDestinationsCountTheProxysTraffic(t *testing.T) {
 	e := newEnv(t, func(c *config.Config) {
-		c.OpenShell.Egress.LargeUploadMB = 1
-		c.OpenShell.Egress.BlockLargeUploads = true
+		c.Sandbox.Egress.LargeUploadMB = 1
+		c.Sandbox.Egress.BlockLargeUploads = true
 	})
 	e.run()
 	proxy := startLiveProxyWith(t, e, func(o *egress.Options) { o.Sink = e.m.EgressSink() })

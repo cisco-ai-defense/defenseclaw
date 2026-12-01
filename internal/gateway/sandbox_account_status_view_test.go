@@ -62,7 +62,7 @@ func TestSandboxStatusNamesTheProfileRefusalThroughTheRealExplainRoute(t *testin
 	no := false
 	f := newSandboxFixture(t, config.EnterpriseEnrollmentConfig{}, nil)
 	f.cfg.Guardrail.Profiles["no-sandbox"] = config.GuardrailProfile{Description: "No sandboxes", Mode: "action",
-		Sandbox: &config.OpenShellAdminConfig{Allowed: &no}}
+		Sandbox: &config.SandboxAdminConfig{Allowed: &no}}
 	f.cfg.Guardrail.ProfileAssignments = append([]config.ProfileAssignment{
 		{Profile: "no-sandbox", Match: config.ProfileMatch{Groups: []string{"dc-sbx-nosandbox"}}},
 	}, f.cfg.Guardrail.ProfileAssignments...)
@@ -83,7 +83,7 @@ func TestSandboxStatusNamesTheProfileRefusalThroughTheRealExplainRoute(t *testin
 
 	newApp := func(primary string) (*sandboxcli.App, *bytes.Buffer) {
 		cfg := &config.Config{DataDir: t.TempDir()}
-		cfg.OpenShell.Enabled = true
+		cfg.Sandbox.Enabled = true
 		cfg.Guardrail.Connector = primary
 		out := &bytes.Buffer{}
 		return &sandboxcli.App{

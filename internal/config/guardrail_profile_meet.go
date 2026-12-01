@@ -121,7 +121,7 @@ func ProfileMeetMembers(name string) ([]string, bool) {
 // host either (closedMeetSandboxFloor). The contact text stays
 // openshell.admin's, so no member's text is shown to the caller.
 func (c *Config) meetSandboxFloor(members []string) (SandboxAdminConfig, string, error) {
-	f, err := TightenSandboxAdmin(c.OpenShell.Admin, nil)
+	f, err := TightenSandboxAdmin(c.Sandbox.Admin, nil)
 	if err != nil {
 		return SandboxAdminConfig{}, "", err
 	}
@@ -155,8 +155,8 @@ func (c *Config) meetSandboxFloor(members []string) (SandboxAdminConfig, string,
 	if closed {
 		f = closedMeetSandboxFloor(f, nil)
 	}
-	f.RequestAccess = c.OpenShell.Admin.RequestAccess
-	digest, err := sandboxFloorDigest(f, c.OpenShell.PackDir)
+	f.RequestAccess = c.Sandbox.Admin.RequestAccess
+	digest, err := sandboxFloorDigest(f, c.Sandbox.PackDir)
 	if err != nil {
 		return SandboxAdminConfig{}, "", err
 	}

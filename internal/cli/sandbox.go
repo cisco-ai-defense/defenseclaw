@@ -234,9 +234,9 @@ func managedSandboxCommandConfig() *config.Config {
 	c := config.DefaultConfig()
 	c.DeploymentMode = string(config.DeploymentModeManagedEnterprise)
 	c.Enterprise.Profile = managed.ProfileStandalone
-	c.OpenShell.Enabled = true
+	c.Sandbox.Enabled = true
 	if cli := setupModeOpenShellCLI(); cli != "" {
-		c.OpenShell.Binary = cli
+		c.Sandbox.OpenShell.Binary = cli
 	}
 	return c
 }

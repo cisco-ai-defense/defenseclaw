@@ -69,7 +69,7 @@ func TestCheckDecisionTruthTable(t *testing.T) {
 			session: RuleUserApprovals, always: RuleUserApprovals, unblock: RuleUserApprovals, unblockAlways: RuleUserApprovals}},
 	}
 	for _, row := range rows {
-		f := config.OpenShellAdminConfig{UserApprovals: row.approvals, AllowUnblock: row.unblock}
+		f := config.SandboxAdminConfig{UserApprovals: row.approvals, AllowUnblock: row.unblock}
 		for _, c := range []cell{session, always, unblock, unblockAlways, block, blockS} {
 			err := CheckDecision(f, decision(c.kind, c.scope, "api.example.org"))
 			want, refusedCell := row.refusedBy[c]
@@ -93,7 +93,7 @@ func TestCheckDecisionTruthTable(t *testing.T) {
 // whatever the approvals settings, while a user block of the same host
 // still passes; and what is not a decision is refused as such.
 func TestCheckDecisionDirectRoutePastFloor(t *testing.T) {
-	f := config.OpenShellAdminConfig{
+	f := config.SandboxAdminConfig{
 		EgressBlock:     []string{"pastebin.com", "203.0.113.0/24"},
 		EgressAllowOnly: []string{"api.anthropic.com", "*.amazonaws.com", "github.com", "203.0.113.7"},
 	}
@@ -144,7 +144,7 @@ func TestCheckDecisionDirectRoutePastFloor(t *testing.T) {
 // user blocks still pass. The gateway's decisions route and the daemon cap
 // saved decisions with this check (GAP-0224 tests the reload).
 func TestCheckDecisionStrictFloorKeepsNothingForFutureSandboxes(t *testing.T) {
-	f := config.OpenShellAdminConfig{MinProfile: " Strict "}
+	f := config.SandboxAdminConfig{MinProfile: " Strict "}
 	for _, tc := range []struct {
 		kind, scope, rule string
 	}{
@@ -163,7 +163,7 @@ func TestCheckDecisionStrictFloorKeepsNothingForFutureSandboxes(t *testing.T) {
 			t.Errorf("%s/%s = %v, want refused by %s", tc.kind, tc.scope, err, tc.rule)
 		}
 	}
-	if err := CheckApprovals(config.OpenShellAdminConfig{MinProfile: config.OpenShellProfileBalanced},
+	if err := CheckApprovals(config.SandboxAdminConfig{MinProfile: config.OpenShellProfileBalanced},
 		sandboxrelay.DecisionEgressAllow, sandboxrelay.DecisionScopeAlways); err != nil {
 		t.Fatalf("a balanced floor refused an always allow: %v", err)
 	}
@@ -172,13 +172,13 @@ func TestCheckDecisionStrictFloorKeepsNothingForFutureSandboxes(t *testing.T) {
 // A decision for this computer is a host-port ask's answer: allow_host_ports
 // decides it, for the session only, whatever the egress lists say.
 func TestCheckDecisionHostPort(t *testing.T) {
-	allowOnly := config.OpenShellAdminConfig{EgressAllowOnly: []string{"api.anthropic.com"}}
+	allowOnly := config.SandboxAdminConfig{EgressAllowOnly: []string{"api.anthropic.com"}}
 	if err := CheckDecision(allowOnly, decision(sandboxrelay.DecisionEgressAllow, sandboxrelay.DecisionScopeSession, "HOST.OPENSHELL.INTERNAL")); err != nil {
 		t.Fatalf("a host port under egress_allow_only = %v", err)
 	}
 	no := false
 	var refusal *DecisionRefusedError
-	if err := CheckDecision(config.OpenShellAdminConfig{AllowHostPorts: &no},
+	if err := CheckDecision(config.SandboxAdminConfig{AllowHostPorts: &no},
 		decision(sandboxrelay.DecisionEgressAllow, sandboxrelay.DecisionScopeSession, sandboxruntime.OpenShellHostAlias)); !errors.As(err, &refusal) || refusal.Rule != RuleAllowHostPorts {
 		t.Fatalf("a host port under allow_host_ports false = %v", err)
 	}
@@ -186,11 +186,11 @@ func TestCheckDecisionHostPort(t *testing.T) {
 		decision(sandboxrelay.DecisionEgressAllow, sandboxrelay.DecisionScopeAlways, sandboxruntime.OpenShellHostAlias),
 		decision(sandboxrelay.DecisionUnblock, sandboxrelay.DecisionScopeSession, sandboxruntime.OpenShellHostAlias),
 	} {
-		if err := CheckDecision(config.OpenShellAdminConfig{}, d); !errors.As(err, &refusal) || refusal.Rule != RuleInvalid {
+		if err := CheckDecision(config.SandboxAdminConfig{}, d); !errors.As(err, &refusal) || refusal.Rule != RuleInvalid {
 			t.Errorf("%+v = %v, want refused as invalid", d, err)
 		}
 	}
-	if err := CheckDecision(config.OpenShellAdminConfig{UserApprovals: config.OpenShellUserApprovalsNone},
+	if err := CheckDecision(config.SandboxAdminConfig{UserApprovals: config.OpenShellUserApprovalsNone},
 		decision(sandboxrelay.DecisionEgressAllow, sandboxrelay.DecisionScopeSession, sandboxruntime.OpenShellHostAlias)); !errors.As(err, &refusal) || refusal.Rule != RuleUserApprovals {
 		t.Fatalf("a host port under user_approvals none = %v", err)
 	}

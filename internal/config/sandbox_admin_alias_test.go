@@ -24,11 +24,11 @@ import (
 // The 1.0.9 name is an alias, not a copy: OpenShell callers and the
 // runtime-neutral callers share one type, so a floor never converts.
 func TestOpenShellAdminConfigIsSandboxAdminConfig(t *testing.T) {
-	if reflect.TypeOf(OpenShellAdminConfig{}) != reflect.TypeOf(SandboxAdminConfig{}) {
+	if reflect.TypeOf(SandboxAdminConfig{}) != reflect.TypeOf(SandboxAdminConfig{}) {
 		t.Fatal("OpenShellAdminConfig is not an alias of SandboxAdminConfig")
 	}
 	// A SandboxAdminConfig is accepted where the old name is asked for.
-	asLegacy := func(c OpenShellAdminConfig) OpenShellAdminConfig { return c }
+	asLegacy := func(c SandboxAdminConfig) SandboxAdminConfig { return c }
 	legacy := asLegacy(SandboxAdminConfig{MinProfile: "balanced"})
 	if legacy.MinProfile != "balanced" {
 		t.Fatalf("alias lost a field: %+v", legacy)

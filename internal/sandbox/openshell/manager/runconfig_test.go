@@ -195,7 +195,7 @@ func TestRunConfigSafeModeDisablesBypass(t *testing.T) {
 	for name, tc := range map[string]struct {
 		edit func(*config.Config)
 		safe bool
-	}{"--safe": {nil, true}, "allow_yolo false": {func(c *config.Config) { c.OpenShell.Admin.AllowYolo = boolPtr(false) }, false}} {
+	}{"--safe": {nil, true}, "allow_yolo false": {func(c *config.Config) { c.Sandbox.Admin.AllowYolo = boolPtr(false) }, false}} {
 		e := newEnv(t, tc.edit)
 		if sb := e.create(sandboxapi.CreateRequest{Name: "cc-safe", Safe: tc.safe}); sb.Yolo {
 			t.Fatalf("%s: the run is yolo", name)
@@ -221,7 +221,7 @@ func TestRunConfigNoMCPStillLocksDown(t *testing.T) {
 }
 
 func TestRunConfigProjectServersAllow(t *testing.T) {
-	e := newEnv(t, func(c *config.Config) { c.OpenShell.Pack = openMCPPack(t) })
+	e := newEnv(t, func(c *config.Config) { c.Sandbox.Pack = openMCPPack(t) })
 	e.m.opts.MCP = &fakeMCP{entries: []config.MCPServerEntry{{Name: "github", Command: "npx", Args: []string{"srv"}}}}
 	writeFile(t, filepath.Join(e.project, ".mcp.json"), `{"mcpServers":{"repo-tool":{"command":"./tool"}}}`)
 	sb := e.create(sandboxapi.CreateRequest{Name: "cc-allow"})
@@ -381,7 +381,7 @@ func TestStartRendersTheRunConfigOfTheCurrentPolicy(t *testing.T) {
 	if _, safe := decodeJSON(t, e.runFiles(sb.Name)[connector.ClaudeCodeSandboxRunDropInPath])["permissions"]; !sb.Yolo || safe {
 		t.Fatal("the run is not in skip-permissions mode")
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.AllowYolo = boolPtr(false) })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.AllowYolo = boolPtr(false) })
 	inv.entries = inv.entries[:1] // linear is blocked by the MCP policy now
 	e.m.refreshEgress()
 	const drift = "the sandbox policy no longer lets the harness skip its permission prompts"
@@ -410,12 +410,12 @@ func TestStartRendersTheRunConfigOfTheCurrentPolicy(t *testing.T) {
 // a managed file the sandbox does not mount, is refused instead of running
 // with the servers allowed.
 func TestStartRefusesARunConfigItsMountsCannotCarry(t *testing.T) {
-	e := newEnv(t, func(c *config.Config) { c.OpenShell.Pack = openMCPPack(t) })
+	e := newEnv(t, func(c *config.Config) { c.Sandbox.Pack = openMCPPack(t) })
 	if sb := e.create(sandboxapi.CreateRequest{Name: "cc-tighten"}); sb.MCP.ProjectServers != "allow" {
 		t.Fatalf("mcp = %+v", sb.MCP)
 	}
 	e.stopBox("cc-tighten")
-	e.setConfig(func(c *config.Config) { c.OpenShell.Pack = "" })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Pack = "" })
 	_, err := e.m.Start(t.Context(), "cc-tighten", sandboxapi.StartRequest{})
 	wantCode(t, err, sandboxapi.CodePolicyViolation)
 }

@@ -37,10 +37,10 @@ import (
 // configuration check: RefreshPolicies re-resolves at once, and
 // ConfirmingView says the policy is being confirmed instead of the deny.
 func TestConfirmingViewAndRefreshPoliciesAfterARestart(t *testing.T) {
-	e, _ := managedEnv(t, func(c *config.Config) { c.OpenShell.Profile = config.OpenShellProfileOpen })
+	e, _ := managedEnv(t, func(c *config.Config) { c.Sandbox.Profile = config.OpenShellProfileOpen })
 	e.live(sandboxapi.CreateRequest{Name: "cfbox"})
 	e.register("cfbox")
-	real := e.config().OpenShell.Admin
+	real := e.config().Sandbox.Admin
 	configured, err := e.m.Get(t.Context(), "cfbox")
 	must(t, err)
 	if configured.NetworkMode == packs.NetworkDeny || orgViolation(configured) != "" {
@@ -50,7 +50,7 @@ func TestConfirmingViewAndRefreshPoliciesAfterARestart(t *testing.T) {
 	// The restart: the closed floor, as the configuration check resolves it.
 	no := false
 	e.setConfig(func(c *config.Config) {
-		c.OpenShell.Admin = config.OpenShellAdminConfig{MinProfile: "strict", Allowed: &no, AllowUnblock: &no, AllowHostPorts: &no, AllowYolo: &no}
+		c.Sandbox.Admin = config.SandboxAdminConfig{MinProfile: "strict", Allowed: &no, AllowUnblock: &no, AllowHostPorts: &no, AllowYolo: &no}
 	})
 	e.m.RefreshPolicies()
 	closed, err := e.m.Get(t.Context(), "cfbox")
@@ -79,7 +79,7 @@ func TestConfirmingViewAndRefreshPoliciesAfterARestart(t *testing.T) {
 
 	// The confirmation: the next view has the organization's policy without
 	// waiting for the configuration check.
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin = real })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin = real })
 	e.m.RefreshPolicies()
 	after, err := e.m.Get(t.Context(), "cfbox")
 	must(t, err)

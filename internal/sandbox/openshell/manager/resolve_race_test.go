@@ -33,7 +33,7 @@ import (
 // land after the refresh's: the stopped sandbox's status would show the
 // closed floor again until the next configuration change (GAP-0616).
 func TestSandboxResolveOutsideRefreshCannotRepublishAnOlderFloor(t *testing.T) {
-	e, _ := managedEnv(t, func(c *config.Config) { c.OpenShell.Profile = config.OpenShellProfileBalanced })
+	e, _ := managedEnv(t, func(c *config.Config) { c.Sandbox.Profile = config.OpenShellProfileBalanced })
 	var armed atomic.Bool
 	entered, release := make(chan struct{}), make(chan struct{})
 	e.m.opts.Config = func() *config.Config {
@@ -47,10 +47,10 @@ func TestSandboxResolveOutsideRefreshCannotRepublishAnOlderFloor(t *testing.T) {
 	e.live(sandboxapi.CreateRequest{Name: "stopped-box"})
 	e.register("stopped-box")
 	e.stopBox("stopped-box")
-	real := e.config().OpenShell.Admin
+	real := e.config().Sandbox.Admin
 	no := false
 	e.setConfig(func(c *config.Config) {
-		c.OpenShell.Admin = config.OpenShellAdminConfig{MinProfile: "strict", Allowed: &no}
+		c.Sandbox.Admin = config.SandboxAdminConfig{MinProfile: "strict", Allowed: &no}
 	})
 	e.m.RefreshPolicies()
 	if closed, err := e.m.Get(t.Context(), "stopped-box"); err != nil || orgViolation(closed) == "" {
@@ -70,7 +70,7 @@ func TestSandboxResolveOutsideRefreshCannotRepublishAnOlderFloor(t *testing.T) {
 		t.Fatal("the outside resolution did not read the configuration")
 	}
 	// The registration is confirmed and the policies are refreshed.
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin = real })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin = real })
 	newDone := make(chan struct{})
 	go func() { e.m.RefreshPolicies(); close(newDone) }()
 	select {

@@ -468,9 +468,9 @@ func (a *App) printUndo(r *workspace.UndoResult, preview bool) {
 // cap, the cap.
 func (a *App) printUnrestored(list []workspace.IgnoredChange) {
 	const shown = 8
-	u := config.OpenShellUndoIgnoredConfig{}
+	u := config.SandboxUndoIgnoredConfig{}
 	if a.Cfg != nil {
-		u = a.Cfg.OpenShell.Workdir.UndoIgnored
+		u = a.Cfg.Sandbox.Workdir.UndoIgnored
 	}
 	// The dependency directories the key would cover, and the names it
 	// would need added to its dirs.

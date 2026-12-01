@@ -97,7 +97,7 @@ func (a *App) runLLM(spec *harness.Spec, flag string) (choice, from, note string
 	}
 	c := ""
 	if a.Cfg != nil {
-		c = strings.ToLower(strings.TrimSpace(a.Cfg.OpenShell.LLM))
+		c = strings.ToLower(strings.TrimSpace(a.Cfg.Sandbox.LLM))
 	}
 	if c == "" || c == LLMAuto {
 		return LLMAuto, llmFromFlag, ""
@@ -393,7 +393,7 @@ func (a *App) providerHint(spec *harness.Spec, choice string) string {
 // CLAUDE_CODE_OAUTH_TOKEN on this machine, past the shell wrapper when it
 // is on.
 func (a *App) claudeSetupToken(spec *harness.Spec) string {
-	if a.Cfg != nil && slices.Contains(a.Cfg.OpenShell.Wrappers, spec.Name) {
+	if a.Cfg != nil && slices.Contains(a.Cfg.Sandbox.Wrappers, spec.Name) {
 		return "`" + wrapper.EnvBypass + "=1 claude setup-token`"
 	}
 	return "`claude setup-token`"

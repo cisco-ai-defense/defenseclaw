@@ -35,7 +35,7 @@ import (
 // tries to remove that rule; it returns the start's refusal and the rule.
 func sessionRuleStart(t *testing.T, name string, stopFails bool) (*harnessEnv, *sandboxapi.Error, string) {
 	t.Helper()
-	e, _ := managedEnv(t, func(c *config.Config) { c.OpenShell.Profile = config.OpenShellProfileBalanced })
+	e, _ := managedEnv(t, func(c *config.Config) { c.Sandbox.Profile = config.OpenShellProfileBalanced })
 	e.live(sandboxapi.CreateRequest{Name: name})
 	e.register(name)
 	host := "session.example.org"

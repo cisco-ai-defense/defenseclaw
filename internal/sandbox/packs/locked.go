@@ -31,7 +31,7 @@ const lockedConstraint = "openshell.admin.locked"
 // the organization's own list has it, else the sandbox section of the
 // caller's profile, whose locks the floor adds (r102 GAP-0562).
 func (r *resolver) lockConstraint(key string) string {
-	if r.floorProfile == "" || (config.OpenShellAdminConfig{Locked: r.baseLocked}).IsLocked(key) {
+	if r.floorProfile == "" || (config.SandboxAdminConfig{Locked: r.baseLocked}).IsLocked(key) {
 		return lockedConstraint
 	}
 	return "guardrail.profiles[" + strconv.Quote(r.floorProfile) + "].sandbox.locked"
@@ -47,7 +47,7 @@ func (r *resolver) lockConstraint(key string) string {
 // (lockedPackKeys); a --profile at least as strict as the configured
 // profile; --cpu and --memory at or below the configured request; and
 // --unmask and --host-port entries the configuration already has.
-func (r *resolver) dropLockedFlags(o config.OpenShellConfig, flags Flags) Flags {
+func (r *resolver) dropLockedFlags(o config.SandboxConfig, flags Flags) Flags {
 	if len(r.admin.Locked) == 0 {
 		return flags
 	}
@@ -156,7 +156,7 @@ func (r *resolver) dropLockedFlags(o config.OpenShellConfig, flags Flags) Flags 
 
 // configuredPack loads the pack a run uses without --pack: the required pack
 // when openshell.admin sets one, else openshell.pack.
-func (r *resolver) configuredPack(o config.OpenShellConfig) (*Pack, error) {
+func (r *resolver) configuredPack(o config.SandboxConfig) (*Pack, error) {
 	if required := strings.TrimSpace(r.admin.RequiredPack); required != "" {
 		return r.loadPack(required, o.PackDir, r.managed)
 	}
@@ -210,7 +210,7 @@ type packCacheKey struct {
 // and must be in the chain of the pack the subject's own policy runs
 // without --pack (offeredParent): bytes cannot pull another profile's pack
 // into the subject's Effective.
-func (r *resolver) loadSelected(o config.OpenShellConfig, ref string, byFlag bool) (*Pack, error) {
+func (r *resolver) loadSelected(o config.SandboxConfig, ref string, byFlag bool) (*Pack, error) {
 	ref = strings.TrimSpace(ref)
 	if !byFlag || r.packBytes == nil || ref != r.packBytesRef {
 		return r.loadPack(ref, o.PackDir, false)
@@ -251,7 +251,7 @@ func (r *resolver) loadSelected(o config.OpenShellConfig, ref string, byFlag boo
 // is in the chain of the pack the run uses without --pack (configuredPack:
 // the floor's required pack, else openshell.pack): the subject's own policy
 // includes it already, so bytes that extend it reveal nothing new.
-func (r *resolver) offeredParent(o config.OpenShellConfig, name string) bool {
+func (r *resolver) offeredParent(o config.SandboxConfig, name string) bool {
 	dir, err := expandHome(strings.TrimSpace(o.PackDir), r.subject.Home)
 	if err != nil || dir == "" || !filepath.IsAbs(dir) {
 		return false
@@ -278,7 +278,7 @@ func (r *resolver) offeredParent(o config.OpenShellConfig, name string) bool {
 // a tightening flag sets them. The pack always decides what
 // "workdir.unmask" and "mcp.host_ports" protect (its masks and its host-port
 // access); "resources" is never the pack's.
-func (r *resolver) lockedPackKeys(o config.OpenShellConfig, flags Flags) []string {
+func (r *resolver) lockedPackKeys(o config.SandboxConfig, flags Flags) []string {
 	candidates := []struct {
 		key     string
 		decides bool
@@ -305,7 +305,7 @@ func (r *resolver) lockedPackKeys(o config.OpenShellConfig, flags Flags) []strin
 // locked the candidate must be at least as strict in every setting; with
 // other keys locked, in the settings behind those keys. The candidate is
 // loaded once, and selectPack runs that load.
-func (r *resolver) packFlagAllowed(o config.OpenShellConfig, flags Flags, ref string, baseline *Pack) (string, string, bool) {
+func (r *resolver) packFlagAllowed(o config.SandboxConfig, flags Flags, ref string, baseline *Pack) (string, string, bool) {
 	keys := r.lockedPackKeys(o, flags)
 	if len(keys) == 0 || (keys[0] != "pack" && strings.TrimSpace(r.admin.RequiredPack) != "") {
 		// Nothing locked depends on the pack, or a required pack runs

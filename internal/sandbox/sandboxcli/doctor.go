@@ -88,10 +88,10 @@ func (a *App) defaultDoctor() *openshell.Doctor {
 		d.Rendered = managedRenderedGateway()
 	}
 	if a.Cfg != nil {
-		o := a.Cfg.OpenShell
-		d.CLI = o.EffectiveBinary()
-		d.Discover = openshell.DiscoverOptions{Gateway: o.Gateway.Name}
-		want := o.UpstreamTelemetry
+		o := a.Cfg.Sandbox
+		d.CLI = o.OpenShell.EffectiveBinary()
+		d.Discover = openshell.DiscoverOptions{Gateway: o.OpenShell.Gateway.Name}
+		want := o.OpenShell.UpstreamTelemetry
 		d.WantTelemetry = &want
 		d.BindMountsOptional = o.Workdir.Mode == config.OpenShellWorkdirCopy && len(mountedSettingsHarnesses(o.Harnesses)) == 0
 		// Every MicroVM gets the gateway-wide resources, which an
@@ -542,7 +542,7 @@ func (a *App) everyRunCopies(managed bool, driver string) bool {
 	if managed {
 		return true
 	}
-	if a.Cfg != nil && a.Cfg.OpenShell.Workdir.Mode == config.OpenShellWorkdirCopy {
+	if a.Cfg != nil && a.Cfg.Sandbox.Workdir.Mode == config.OpenShellWorkdirCopy {
 		return true
 	}
 	d, known := openshell.LookupDriver(driver)
@@ -1236,7 +1236,7 @@ func (a *App) adminCheck() openshell.Check {
 }
 
 // adminConstraints names each openshell.admin constraint in force, briefly.
-func adminConstraints(ad config.OpenShellAdminConfig) []string {
+func adminConstraints(ad config.SandboxAdminConfig) []string {
 	var out []string
 	no := func(allowed *bool, what string) {
 		if allowed != nil && !*allowed {
@@ -1276,7 +1276,7 @@ func adminConstraints(ad config.OpenShellAdminConfig) []string {
 	if ad.BlockLargeUploads {
 		out = append(out, "large uploads blocked")
 	}
-	if r := ad.MaxResources; r != (config.OpenShellResourcesConfig{}) {
+	if r := ad.MaxResources; r != (config.SandboxResourcesConfig{}) {
 		var caps []string
 		if r.CPU != "" {
 			caps = append(caps, r.CPU+" CPUs")

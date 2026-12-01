@@ -128,8 +128,11 @@ var OpenShellLockableKeys = []string{
 	"yolo",
 }
 
-// OpenShellConfig configures the NVIDIA OpenShell 0.1.x sandbox integration
-// (`defenseclaw sandbox …`).
+// SandboxConfig is the sandbox block (`defenseclaw sandbox …`): the keys
+// every sandbox backend shares, with each backend's own keys one level
+// down. config_version 10 writes it as sandbox:; an older document's
+// openshell: block is mapped onto it in memory when it is read
+// (MapLegacySandboxSource), so the model is the same for every version.
 //
 // The sandbox posture is layered: the selected policy pack supplies every
 // default, the keys below override it, `sandbox run` flags override those, and
@@ -141,19 +144,13 @@ var OpenShellLockableKeys = []string{
 // schema (a 0.8.x config holds them) and ignored. The config_version 9
 // migration drops all six and resets the addresses a standalone install
 // pointed at its sandbox's veth link (migrateRetiredStandaloneSandbox).
-type OpenShellConfig struct {
+type SandboxConfig struct {
 	// Enabled turns on the sandbox ingress and egress listeners and the
 	// sandbox API. Off by default.
 	Enabled bool `mapstructure:"enabled" yaml:"enabled,omitempty"`
-	// Binary is the upstream `openshell` CLI used for terminal attach, file
-	// transfer, port forwarding and gateway registration: a command name
-	// looked up on PATH or an absolute path.
-	Binary  string                 `mapstructure:"binary"  yaml:"binary,omitempty"`
-	Gateway OpenShellGatewayConfig `mapstructure:"gateway" yaml:"gateway,omitempty"`
 	// IngressPort is the sandbox hook ingress listener; 0 means api_port+1.
+	// Every backend's hooks post to it.
 	IngressPort int `mapstructure:"ingress_port" yaml:"ingress_port,omitempty"`
-	// EgressPort is the DefenseClaw egress proxy; 0 means api_port+2.
-	EgressPort int `mapstructure:"egress_port" yaml:"egress_port,omitempty"`
 	// Pack selects the sandbox policy pack: a built-in name (open, balanced,
 	// strict), a custom pack name under PackDir, or an absolute path to a
 	// pack.yaml or its directory. Empty selects the default pack (open).
@@ -172,24 +169,46 @@ type OpenShellConfig struct {
 	// (OpenShellLLMChoices): the default of `sandbox run --llm`, so the runs
 	// the shell wrappers, the TUI and the macOS app start, which pass no
 	// --llm, take it too. Empty means auto.
-	LLM string `mapstructure:"llm" yaml:"llm,omitempty"`
+	LLM       string                 `mapstructure:"llm" yaml:"llm,omitempty"`
+	Workdir   SandboxWorkdirConfig   `mapstructure:"workdir"   yaml:"workdir,omitempty"`
+	Egress    SandboxEgressConfig    `mapstructure:"egress"    yaml:"egress,omitempty"`
+	Approvals SandboxApprovalsConfig `mapstructure:"approvals" yaml:"approvals,omitempty"`
+	Vault     SandboxVaultConfig     `mapstructure:"vault"     yaml:"vault,omitempty"`
+	Resources SandboxResourcesConfig `mapstructure:"resources" yaml:"resources,omitempty"`
+	Harnesses []string               `mapstructure:"harnesses" yaml:"harnesses,omitempty"`
+	Wrappers  []string               `mapstructure:"wrappers"  yaml:"wrappers,omitempty"`
+	MCP       SandboxMCPConfig       `mapstructure:"mcp"       yaml:"mcp,omitempty"`
+	// Admin holds the administrator's constraints. In managed_enterprise the
+	// config file is administrator-owned and Admin is authoritative;
+	// elsewhere it is still enforced, but the user owns the file.
+	Admin SandboxAdminConfig `mapstructure:"admin" yaml:"admin,omitempty"`
+	// OpenShell holds the keys only the NVIDIA OpenShell 0.1.x backend reads
+	// (sandbox.openshell).
+	OpenShell SandboxOpenShellConfig `mapstructure:"openshell" yaml:"openshell,omitempty"`
+}
+
+// SandboxOpenShellConfig is sandbox.openshell: the keys only the OpenShell
+// backend reads. config_version 9 held them directly under openshell:.
+type SandboxOpenShellConfig struct {
+	// Binary is the upstream `openshell` CLI used for terminal attach, file
+	// transfer, port forwarding and gateway registration: a command name
+	// looked up on PATH or an absolute path.
+	Binary  string                 `mapstructure:"binary"  yaml:"binary,omitempty"`
+	Gateway OpenShellGatewayConfig `mapstructure:"gateway" yaml:"gateway,omitempty"`
+	// EgressPort is the DefenseClaw egress proxy; 0 means api_port+2. Only
+	// OpenShell sandboxes leave through it.
+	EgressPort int `mapstructure:"egress_port" yaml:"egress_port,omitempty"`
 	// KeepHeadless keeps the sandbox a one-prompt `sandbox run --prompt` (or
 	// a harness print mode, such as the shell wrapper's `claude -p`) creates
 	// in the foreground, as `sandbox run --keep` does for one run. By default
 	// that sandbox is deleted when the run ends and nothing is left in it to
 	// bring back or undo, by the rules of --rm.
-	KeepHeadless      bool                     `mapstructure:"keep_headless"      yaml:"keep_headless,omitempty"`
-	Workdir           OpenShellWorkdirConfig   `mapstructure:"workdir"            yaml:"workdir,omitempty"`
-	Egress            OpenShellEgressConfig    `mapstructure:"egress"             yaml:"egress,omitempty"`
-	Image             OpenShellImageConfig     `mapstructure:"image"              yaml:"image,omitempty"`
-	Approvals         OpenShellApprovalsConfig `mapstructure:"approvals"          yaml:"approvals,omitempty"`
-	Vault             OpenShellVaultConfig     `mapstructure:"vault"              yaml:"vault,omitempty"`
-	Resources         OpenShellResourcesConfig `mapstructure:"resources"          yaml:"resources,omitempty"`
-	Harnesses         []string                 `mapstructure:"harnesses"          yaml:"harnesses,omitempty"`
-	Wrappers          []string                 `mapstructure:"wrappers"           yaml:"wrappers,omitempty"`
-	MCP               OpenShellMCPConfig       `mapstructure:"mcp"                yaml:"mcp,omitempty"`
-	UpstreamTelemetry bool                     `mapstructure:"upstream_telemetry" yaml:"upstream_telemetry,omitempty"`
-	TokenDelivery     string                   `mapstructure:"token_delivery"     yaml:"token_delivery,omitempty"`
+	KeepHeadless bool                 `mapstructure:"keep_headless" yaml:"keep_headless,omitempty"`
+	Image        OpenShellImageConfig `mapstructure:"image"         yaml:"image,omitempty"`
+	// UpstreamTelemetry lets OpenShell send its own usage telemetry. Other
+	// backends' phone-home is always off.
+	UpstreamTelemetry bool   `mapstructure:"upstream_telemetry" yaml:"upstream_telemetry,omitempty"`
+	TokenDelivery     string `mapstructure:"token_delivery"     yaml:"token_delivery,omitempty"`
 	// TrustedCABundle names a PEM file of CA certificates sandboxes trust
 	// besides the image's public roots: the root of a TLS-inspecting proxy
 	// that re-signs provider certificates (#1296). Every overlay image
@@ -202,14 +221,11 @@ type OpenShellConfig struct {
 	TrustedCABundle string `mapstructure:"trusted_ca_bundle" yaml:"trusted_ca_bundle,omitempty"`
 	// TrustedCAPEM and TrustedCAError are runtime only: the trusted CAs a
 	// managed computer's sandbox daemon got from the managed gateway (the
-	// administrator's openshell.trusted_ca_bundle, read there), or why the
-	// gateway could not read them. Never read from or written to a file.
+	// administrator's sandbox.openshell.trusted_ca_bundle, read there), or
+	// why the gateway could not read them. Never read from or written to a
+	// file.
 	TrustedCAPEM   string `mapstructure:"-" yaml:"-" json:"-"`
 	TrustedCAError string `mapstructure:"-" yaml:"-" json:"-"`
-	// Admin holds the administrator's constraints. In managed_enterprise the
-	// config file is administrator-owned and Admin is authoritative;
-	// elsewhere it is still enforced, but the user owns the file.
-	Admin SandboxAdminConfig `mapstructure:"admin" yaml:"admin,omitempty"`
 }
 
 // OpenShellGatewayConfig selects the local OpenShell gateway registration and
@@ -221,7 +237,7 @@ type OpenShellGatewayConfig struct {
 }
 
 // OpenShellWorkdirConfig controls how the project folder reaches the sandbox.
-type OpenShellWorkdirConfig struct {
+type SandboxWorkdirConfig struct {
 	// Mode overrides the pack's workspace mode (mount|copy).
 	Mode string `mapstructure:"mode" yaml:"mode,omitempty"`
 	// Masks adds secret-file globs to the pack's masks.
@@ -234,7 +250,7 @@ type OpenShellWorkdirConfig struct {
 	OnExit      string `mapstructure:"on_exit"       yaml:"on_exit,omitempty"`
 	// UndoIgnored keeps, with a mounted project's undo point, a copy of the
 	// dependency directories git ignores, so `sandbox undo` restores them.
-	UndoIgnored OpenShellUndoIgnoredConfig `mapstructure:"undo_ignored" yaml:"undo_ignored,omitempty"`
+	UndoIgnored SandboxUndoIgnoredConfig `mapstructure:"undo_ignored" yaml:"undo_ignored,omitempty"`
 }
 
 // OpenShellUndoIgnoredConfig is openshell.workdir.undo_ignored. The undo
@@ -245,7 +261,7 @@ type OpenShellWorkdirConfig struct {
 // byte copies otherwise, up to MaxMB of file content, and undo restores
 // them. A directory whose copy would pass the cap is reported as before.
 // Copy mode, every sandbox on a Mac, has no undo point and is unaffected.
-type OpenShellUndoIgnoredConfig struct {
+type SandboxUndoIgnoredConfig struct {
 	Enabled bool `mapstructure:"enabled" yaml:"enabled,omitempty"`
 	// MaxMB caps the copies of one undo point, in MiB; 0 means
 	// DefaultOpenShellUndoIgnoredMaxMB.
@@ -256,7 +272,7 @@ type OpenShellUndoIgnoredConfig struct {
 }
 
 // EffectiveMaxBytes is the cap on the copies, in bytes.
-func (u OpenShellUndoIgnoredConfig) EffectiveMaxBytes() int64 {
+func (u SandboxUndoIgnoredConfig) EffectiveMaxBytes() int64 {
 	mb := u.MaxMB
 	if mb <= 0 {
 		mb = DefaultOpenShellUndoIgnoredMaxMB
@@ -265,7 +281,7 @@ func (u OpenShellUndoIgnoredConfig) EffectiveMaxBytes() int64 {
 }
 
 // EffectiveDirs are the directory names kept.
-func (u OpenShellUndoIgnoredConfig) EffectiveDirs() []string {
+func (u SandboxUndoIgnoredConfig) EffectiveDirs() []string {
 	var out []string
 	for _, d := range u.Dirs {
 		if d = strings.TrimSpace(d); d != "" {
@@ -282,7 +298,7 @@ func (u OpenShellUndoIgnoredConfig) EffectiveDirs() []string {
 // a directory name matched at any depth.
 var openShellUndoIgnoredDir = lazyregexp.New(`^\.?[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$`)
 
-func validateOpenShellUndoIgnored(u OpenShellUndoIgnoredConfig) error {
+func validateOpenShellUndoIgnored(u SandboxUndoIgnoredConfig) error {
 	if u.MaxMB < 0 || u.MaxMB > 1<<20 {
 		return fmt.Errorf("workdir.undo_ignored.max_mb %d must be between 0 and %d", u.MaxMB, 1<<20)
 	}
@@ -295,7 +311,7 @@ func validateOpenShellUndoIgnored(u OpenShellUndoIgnoredConfig) error {
 }
 
 // OpenShellEgressConfig adds to the pack's egress posture.
-type OpenShellEgressConfig struct {
+type SandboxEgressConfig struct {
 	Block []string `mapstructure:"block" yaml:"block,omitempty"`
 	Allow []string `mapstructure:"allow" yaml:"allow,omitempty"`
 	// Ports replaces the pack's proxy port list when non-empty.
@@ -326,7 +342,7 @@ type OpenShellImageConfig struct {
 }
 
 // OpenShellApprovalsConfig tunes OpenShell draft-proposal handling.
-type OpenShellApprovalsConfig struct {
+type SandboxApprovalsConfig struct {
 	// DebounceMs batches approvals until hooks have been quiet this long,
 	// because every OpenShell policy reload closes open connections.
 	DebounceMs int `mapstructure:"debounce_ms" yaml:"debounce_ms,omitempty"`
@@ -337,12 +353,12 @@ type OpenShellApprovalsConfig struct {
 
 // AgentProposalsEnabled reports whether agent-submitted proposals are
 // accepted for triage (default true).
-func (a OpenShellApprovalsConfig) AgentProposalsEnabled() bool {
+func (a SandboxApprovalsConfig) AgentProposalsEnabled() bool {
 	return a.AgentProposals == nil || *a.AgentProposals
 }
 
 // OpenShellVaultConfig tunes the sandbox credential vault.
-type OpenShellVaultConfig struct {
+type SandboxVaultConfig struct {
 	// AutoCapture moves a secret with a well-known issuer shape that shows
 	// up in a sandboxed agent's hook call (a prompt, a tool call, a tool's
 	// output, the agent's reply) into the account's vault and answers the
@@ -352,7 +368,7 @@ type OpenShellVaultConfig struct {
 
 // AutoCaptureEnabled reports whether sandbox hook calls capture secrets
 // into the vault (default true).
-func (v OpenShellVaultConfig) AutoCaptureEnabled() bool {
+func (v SandboxVaultConfig) AutoCaptureEnabled() bool {
 	return v.AutoCapture == nil || *v.AutoCapture
 }
 
@@ -360,13 +376,13 @@ func (v OpenShellVaultConfig) AutoCaptureEnabled() bool {
 // ceiling). CPU is cores or millicores ("2", "1.5", "500m"); Memory is bytes
 // with an optional binary or decimal suffix ("512Mi", "4Gi", "2G"). Empty
 // means unlimited.
-type OpenShellResourcesConfig struct {
+type SandboxResourcesConfig struct {
 	CPU    string `mapstructure:"cpu"    yaml:"cpu,omitempty"`
 	Memory string `mapstructure:"memory" yaml:"memory,omitempty"`
 }
 
 // OpenShellMCPConfig controls how the harness's MCP servers come along.
-type OpenShellMCPConfig struct {
+type SandboxMCPConfig struct {
 	// Import overrides the pack's MCP import default.
 	Import *bool `mapstructure:"import" yaml:"import,omitempty"`
 	// HostPorts are host localhost ports the user consented to open for
@@ -420,8 +436,8 @@ type SandboxAdminConfig struct {
 	// default threshold. False imposes nothing.
 	BlockLargeUploads bool `mapstructure:"block_large_uploads" yaml:"block_large_uploads,omitempty"`
 	// RequireCopyFor lists project path globs that must use copy mode.
-	RequireCopyFor []string                 `mapstructure:"require_copy_for" yaml:"require_copy_for,omitempty"`
-	MaxResources   OpenShellResourcesConfig `mapstructure:"max_resources"    yaml:"max_resources,omitempty"`
+	RequireCopyFor []string               `mapstructure:"require_copy_for" yaml:"require_copy_for,omitempty"`
+	MaxResources   SandboxResourcesConfig `mapstructure:"max_resources"    yaml:"max_resources,omitempty"`
 	// Locked lists openshell keys (OpenShellLockableKeys) that `sandbox run`
 	// flags may not loosen. Flags that only tighten a locked key (--safe,
 	// --copy, --no-mcp, a stricter --pack or --profile, a smaller resource
@@ -547,18 +563,13 @@ const (
 	OpenShellRequestAccessFallback = "contact your IT help desk"
 )
 
-// OpenShellAdminConfig is the name SandboxAdminConfig had through 1.0.9.
-// The OpenShell packages still use it; it stays until they move to the
-// runtime-neutral name.
-type OpenShellAdminConfig = SandboxAdminConfig
-
 // IsZero reports whether no administrator constraint is configured.
 func (a SandboxAdminConfig) IsZero() bool {
 	return a.RequiredPack == "" && a.RequiredPackDigest == "" && a.MinProfile == "" && a.AllowYolo == nil &&
 		a.AllowMount == nil && a.AllowHostPorts == nil && a.AllowUnblock == nil &&
 		a.AllowLearnMode == nil && len(a.AllowedHarnesses) == 0 &&
 		len(a.EgressBlock) == 0 && len(a.EgressAllowOnly) == 0 && !a.BlockLargeUploads &&
-		len(a.RequireCopyFor) == 0 && a.MaxResources == (OpenShellResourcesConfig{}) &&
+		len(a.RequireCopyFor) == 0 && a.MaxResources == (SandboxResourcesConfig{}) &&
 		len(a.Locked) == 0 &&
 		a.Allowed == nil && len(a.RequiredFor) == 0 && a.WhenUnavailable == "" && a.UserApprovals == "" &&
 		len(a.AllowedCredentials) == 0 && a.OnSilence == "" && a.MaxSilenceAfter == "" &&
@@ -579,7 +590,7 @@ func (a SandboxAdminConfig) IsLocked(key string) bool {
 }
 
 // EffectiveBinary returns the openshell CLI to run.
-func (o *OpenShellConfig) EffectiveBinary() string {
+func (o *SandboxOpenShellConfig) EffectiveBinary() string {
 	if b := strings.TrimSpace(o.Binary); b != "" {
 		return b
 	}
@@ -588,7 +599,7 @@ func (o *OpenShellConfig) EffectiveBinary() string {
 
 // EffectiveIngressPort returns the sandbox hook ingress port for a gateway
 // API port (0 selects the default API port).
-func (o *OpenShellConfig) EffectiveIngressPort(apiPort int) int {
+func (o *SandboxConfig) EffectiveIngressPort(apiPort int) int {
 	if o.IngressPort > 0 {
 		return o.IngressPort
 	}
@@ -596,7 +607,7 @@ func (o *OpenShellConfig) EffectiveIngressPort(apiPort int) int {
 }
 
 // EffectiveEgressPort returns the egress proxy port for a gateway API port.
-func (o *OpenShellConfig) EffectiveEgressPort(apiPort int) int {
+func (o *SandboxOpenShellConfig) EffectiveEgressPort(apiPort int) int {
 	if o.EgressPort > 0 {
 		return o.EgressPort
 	}
@@ -605,12 +616,12 @@ func (o *OpenShellConfig) EffectiveEgressPort(apiPort int) int {
 
 // OpenShellIngressPort returns the sandbox hook ingress port of this config.
 func (c *Config) OpenShellIngressPort() int {
-	return c.OpenShell.EffectiveIngressPort(c.Gateway.APIPort)
+	return c.Sandbox.EffectiveIngressPort(c.Gateway.APIPort)
 }
 
 // OpenShellEgressPort returns the egress proxy port of this config.
 func (c *Config) OpenShellEgressPort() int {
-	return c.OpenShell.EffectiveEgressPort(c.Gateway.APIPort)
+	return c.Sandbox.OpenShell.EffectiveEgressPort(c.Gateway.APIPort)
 }
 
 func effectiveAPIPort(apiPort int) int {
@@ -646,7 +657,7 @@ func (c *Config) PolicyConnectors() []string {
 	for _, name := range c.ActiveConnectors() {
 		add(name)
 	}
-	for _, name := range c.OpenShell.Harnesses {
+	for _, name := range c.Sandbox.Harnesses {
 		add(name)
 	}
 	sort.Strings(names)
@@ -1034,7 +1045,7 @@ func (c *Config) ValidateOpenShell() error {
 	if c == nil {
 		return nil
 	}
-	if err := c.OpenShell.Validate(); err != nil {
+	if err := c.Sandbox.Validate(); err != nil {
 		return err
 	}
 	if err := c.validateSecureClientOpenShell(); err != nil {
@@ -1043,10 +1054,10 @@ func (c *Config) ValidateOpenShell() error {
 	if err := c.validateManagedTrustedCABundle(); err != nil {
 		return err
 	}
-	if err := c.validateManagedSandboxPack("admin", c.OpenShell.Admin.RequiredPack); err != nil {
+	if err := c.validateManagedSandboxPack("admin", c.Sandbox.Admin.RequiredPack); err != nil {
 		return err
 	}
-	if !c.OpenShell.Enabled {
+	if !c.Sandbox.Enabled {
 		return nil
 	}
 	return c.validateOpenShellListeners()
@@ -1102,7 +1113,7 @@ func validateOpenShellTrustedCABundle(p string) error {
 // openshell.trusted_ca_bundle names a file by absolute path (the gateway's
 // service account has no home of the user's).
 func (c *Config) validateManagedTrustedCABundle() error {
-	if p := c.OpenShell.TrustedCABundle; p != "" && managed.IsManagedEnterprise(c.DeploymentMode) && !strings.HasPrefix(p, "/") {
+	if p := c.Sandbox.OpenShell.TrustedCABundle; p != "" && managed.IsManagedEnterprise(c.DeploymentMode) && !strings.HasPrefix(p, "/") {
 		return fmt.Errorf("trusted_ca_bundle %q: a managed configuration needs an absolute path to an administrator-owned file", p)
 	}
 	return nil
@@ -1112,7 +1123,7 @@ func (c *Config) validateManagedTrustedCABundle() error {
 // schema owns shape; this also protects programmatic configs and checks what
 // the schema cannot express (quantities, distinct ports, known lockable keys).
 // Config.ValidateOpenShell adds the checks that need the rest of the config.
-func (o *OpenShellConfig) Validate() error {
+func (o *SandboxConfig) Validate() error {
 	if o == nil {
 		return nil
 	}
@@ -1122,11 +1133,11 @@ func (o *OpenShellConfig) Validate() error {
 			errs = append(errs, err)
 		}
 	}
-	check(validateOpenShellBinary(o.Binary))
-	check(validateOpenShellTrustedCABundle(o.TrustedCABundle))
+	check(validateOpenShellBinary(o.OpenShell.Binary))
+	check(validateOpenShellTrustedCABundle(o.OpenShell.TrustedCABundle))
 	check(validateOpenShellPort("ingress_port", o.IngressPort, true))
-	check(validateOpenShellPort("egress_port", o.EgressPort, true))
-	if o.IngressPort != 0 && o.IngressPort == o.EgressPort {
+	check(validateOpenShellPort("egress_port", o.OpenShell.EgressPort, true))
+	if o.IngressPort != 0 && o.IngressPort == o.OpenShell.EgressPort {
 		check(fmt.Errorf("ingress_port and egress_port must differ (both %d)", o.IngressPort))
 	}
 	check(validateOpenShellEnum("profile", o.Profile, true,
@@ -1137,7 +1148,7 @@ func (o *OpenShellConfig) Validate() error {
 		OpenShellOnExitAsk, OpenShellOnExitKeep, OpenShellOnExitUndo))
 	check(validateOpenShellEnum("egress.feed", o.Egress.Feed, true,
 		OpenShellFeedBuiltin, OpenShellFeedNone))
-	check(validateOpenShellEnum("token_delivery", o.TokenDelivery, true,
+	check(validateOpenShellEnum("token_delivery", o.OpenShell.TokenDelivery, true,
 		OpenShellTokenDeliveryProvider, OpenShellTokenDeliveryEnv))
 	check(validateOpenShellEnum("llm", o.LLM, true, OpenShellLLMChoices...))
 	check(validateOpenShellNonNegative("workdir.max_upload_mb", o.Workdir.MaxUploadMB))
@@ -1158,7 +1169,7 @@ func (o *OpenShellConfig) Validate() error {
 	check(validateOpenShellEgressPatterns("egress.unblocked", o.Egress.Unblocked))
 	check(validateOpenShellNames("harnesses", o.Harnesses))
 	check(validateOpenShellNames("wrappers", o.Wrappers))
-	for name := range o.Image.HarnessVersions {
+	for name := range o.OpenShell.Image.HarnessVersions {
 		if !openShellHarnessVersionKey.MatchString(name) {
 			check(fmt.Errorf("image.harness_versions: invalid harness name %q (use letters, digits, \"_\" and \"-\")", name))
 		}
@@ -1274,8 +1285,8 @@ func foldOpenShellEnumCase(root *yaml.Node) {
 			}
 		}
 	}
-	lower(v8YAMLMapValue(v8YAMLMapValue(root, "enterprise"), "openshell"), "install", "driver", "driver_fallback")
-	lower(v8YAMLMapValue(v8YAMLMapValue(root, "openshell"), "admin"), openShellAdminEnumKeys...)
+	lower(enterpriseOpenShellNode(root), "install", "driver", "driver_fallback")
+	lower(v8YAMLMapValue(sandboxSectionNode(root), "admin"), openShellAdminEnumKeys...)
 	if profiles := v8YAMLMapValue(v8YAMLMapValue(root, "guardrail"), "profiles"); profiles != nil && profiles.Kind == yaml.MappingNode {
 		for i := 1; i < len(profiles.Content); i += 2 {
 			lower(v8YAMLMapValue(profiles.Content[i], "sandbox"), openShellAdminEnumKeys...)
@@ -1334,7 +1345,7 @@ func validateOpenShellEgressPatterns(field string, patterns []string) error {
 	return nil
 }
 
-func validateOpenShellResources(field string, r OpenShellResourcesConfig) error {
+func validateOpenShellResources(field string, r SandboxResourcesConfig) error {
 	if r.CPU != "" {
 		if _, err := ParseOpenShellCPU(r.CPU); err != nil {
 			return fmt.Errorf("%s.%w", field, err)

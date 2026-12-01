@@ -139,8 +139,8 @@ func TestEgressRefusalsTellOfAnSSHRefusal(t *testing.T) {
 // host after it is the same news.
 func TestEgressRefusalsTellOfALargeUploadCut(t *testing.T) {
 	e := newEnv(t, func(c *config.Config) {
-		c.OpenShell.Egress.LargeUploadMB = 1
-		c.OpenShell.Egress.BlockLargeUploads = true
+		c.Sandbox.Egress.LargeUploadMB = 1
+		c.Sandbox.Egress.BlockLargeUploads = true
 	})
 	_, advance := e.fakeClock(time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC))
 	e.run()
@@ -212,8 +212,8 @@ func TestEgressRefusalsEndWithTheSession(t *testing.T) {
 // around it.
 func TestEgressRefusalRemedies(t *testing.T) {
 	e := newEnv(t, func(c *config.Config) {
-		c.OpenShell.Admin.EgressBlock = []string{"corp-banned.example"}
-		c.OpenShell.Egress.Block = []string{"drop.example.org"}
+		c.Sandbox.Admin.EgressBlock = []string{"corp-banned.example"}
+		c.Sandbox.Egress.Block = []string{"drop.example.org"}
 	})
 	proxy := startLiveProxyWith(t, e, func(o *egress.Options) { o.Sink = e.m.EgressSink() })
 	e.create(sandboxapi.CreateRequest{Name: "rembox"})
@@ -258,7 +258,7 @@ func TestEgressRefusalRemedies(t *testing.T) {
 	if status, _ := proxy.connect(t, "rembox", "webhook.site:443"); status != http.StatusForbidden {
 		t.Fatal("webhook.site was not refused")
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.AllowUnblock = boolPtr(false) })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.AllowUnblock = boolPtr(false) })
 	e.m.refreshEgress()
 	if got := e.m.EgressRefusals(b.ID, b.SandboxName); len(got) != 1 || got[0].Remedy != "only the user's administrator can allow it" {
 		t.Fatalf("under allow_unblock: false = %+v", got)

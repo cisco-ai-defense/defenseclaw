@@ -61,8 +61,8 @@ func (g *gatewayService) configurator() *openshell.GatewayConfigurator {
 		d := openshell.DiscoverOptions{}
 		cli := ""
 		if g.app.Cfg != nil {
-			d.Gateway = g.app.Cfg.OpenShell.Gateway.Name
-			cli = g.app.Cfg.OpenShell.EffectiveBinary()
+			d.Gateway = g.app.Cfg.Sandbox.OpenShell.Gateway.Name
+			cli = g.app.Cfg.Sandbox.OpenShell.EffectiveBinary()
 		}
 		g.cfg = &openshell.GatewayConfigurator{Discover: d, CLI: cli, StopSync: g.app.stopSyncSpec(), Out: g.app.IO.Err,
 			StopSyncWritten: func(res *openshell.GatewayApplyResult) {

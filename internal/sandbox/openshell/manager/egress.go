@@ -68,7 +68,7 @@ func (u unblockIndex) Unblocked(p egress.Principal, host string) (egress.Unblock
 // unblocks and "always" approvals the floor f still allows (the daemon's
 // configuration keeps none there). Configuration validation keeps the
 // saved list parseable; an entry that is not is skipped.
-func (m *Manager) unblockIndex(cfg *config.Config, registration string, f config.OpenShellAdminConfig) unblockIndex {
+func (m *Manager) unblockIndex(cfg *config.Config, registration string, f config.SandboxAdminConfig) unblockIndex {
 	saved, _ := egress.NewMemoryUnblocks()
 	if m.managedMode() {
 		for _, d := range m.savedDecisions(registration, f) {
@@ -78,7 +78,7 @@ func (m *Manager) unblockIndex(cfg *config.Config, registration string, f config
 		}
 		return unblockIndex{live: m.unblocks, saved: saved}
 	}
-	for _, host := range cfg.OpenShell.Egress.Unblocked {
+	for _, host := range cfg.Sandbox.Egress.Unblocked {
 		_ = saved.Add(egress.Unblock{Pattern: host})
 	}
 	return unblockIndex{live: m.unblocks, saved: saved}
@@ -1216,7 +1216,7 @@ func (m *Manager) decisionViolation(ctx context.Context, err error, b *box, eff 
 // (min_profile). The person can't change either, so the refusal reads as
 // every managed refusal does, with the request-access line (GAP-0175). ""
 // for a pack or profile the person chose.
-func floorRule(v *packs.Violation, f config.OpenShellAdminConfig) string {
+func floorRule(v *packs.Violation, f config.SandboxAdminConfig) string {
 	switch {
 	case strings.HasPrefix(v.Constraint, "pack ") && strings.TrimSpace(f.RequiredPack) != "":
 		return "required_pack"

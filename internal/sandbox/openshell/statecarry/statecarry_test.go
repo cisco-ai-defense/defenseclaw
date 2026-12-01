@@ -236,9 +236,9 @@ func TestRollbackThenUpgradeKeepsTheSandboxSetupOfARunningSandbox(t *testing.T) 
 	if err != nil {
 		t.Fatalf("1.0.2 cannot load the carried config: %v", err)
 	}
-	if !cfg.OpenShell.Enabled || !reflect.DeepEqual(cfg.OpenShell.Harnesses, []string{"codex", "claudecode"}) ||
-		cfg.OpenShell.UpstreamTelemetry {
-		t.Fatalf("1.0.2 reads openshell = %+v", cfg.OpenShell)
+	if !cfg.Sandbox.Enabled || !reflect.DeepEqual(cfg.Sandbox.Harnesses, []string{"codex", "claudecode"}) ||
+		cfg.Sandbox.OpenShell.UpstreamTelemetry {
+		t.Fatalf("1.0.2 reads openshell = %+v", cfg.Sandbox)
 	}
 }
 

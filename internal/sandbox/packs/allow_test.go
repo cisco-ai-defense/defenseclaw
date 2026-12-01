@@ -37,33 +37,33 @@ func withHostname(t *testing.T, name string) {
 }
 
 // Configuration edits the policy tables share.
-func admin(edit func(*config.OpenShellAdminConfig)) func(*config.OpenShellConfig) {
-	return func(o *config.OpenShellConfig) { edit(&o.Admin) }
+func admin(edit func(*config.SandboxAdminConfig)) func(*config.SandboxConfig) {
+	return func(o *config.SandboxConfig) { edit(&o.Admin) }
 }
 
 var (
-	unblockOff   = admin(func(a *config.OpenShellAdminConfig) { a.AllowUnblock = boolPtr(false) })
-	hostPortsOff = admin(func(a *config.OpenShellAdminConfig) { a.AllowHostPorts = boolPtr(false) })
+	unblockOff   = admin(func(a *config.SandboxAdminConfig) { a.AllowUnblock = boolPtr(false) })
+	hostPortsOff = admin(func(a *config.SandboxAdminConfig) { a.AllowHostPorts = boolPtr(false) })
 )
 
-func adminBlock(entries ...string) func(*config.OpenShellConfig) {
-	return admin(func(a *config.OpenShellAdminConfig) { a.EgressBlock = entries })
+func adminBlock(entries ...string) func(*config.SandboxConfig) {
+	return admin(func(a *config.SandboxAdminConfig) { a.EgressBlock = entries })
 }
 
-func allowOnly(entries ...string) func(*config.OpenShellConfig) {
-	return admin(func(a *config.OpenShellAdminConfig) { a.EgressAllowOnly = entries })
+func allowOnly(entries ...string) func(*config.SandboxConfig) {
+	return admin(func(a *config.SandboxAdminConfig) { a.EgressAllowOnly = entries })
 }
 
-func required(pack string) func(*config.OpenShellConfig) {
-	return admin(func(a *config.OpenShellAdminConfig) { a.RequiredPack = pack })
+func required(pack string) func(*config.SandboxConfig) {
+	return admin(func(a *config.SandboxAdminConfig) { a.RequiredPack = pack })
 }
 
-func blockList(entries ...string) func(*config.OpenShellConfig) {
-	return func(o *config.OpenShellConfig) { o.Egress.Block = entries }
+func blockList(entries ...string) func(*config.SandboxConfig) {
+	return func(o *config.SandboxConfig) { o.Egress.Block = entries }
 }
 
-func allowList(entries ...string) func(*config.OpenShellConfig) {
-	return func(o *config.OpenShellConfig) { o.Egress.Allow = entries }
+func allowList(entries ...string) func(*config.SandboxConfig) {
+	return func(o *config.SandboxConfig) { o.Egress.Allow = entries }
 }
 
 func TestAllowActions(t *testing.T) {
@@ -84,8 +84,8 @@ func TestAllowActions(t *testing.T) {
 	byHostPorts := outcome{constraint: "openshell.admin.allow_host_ports"}
 	byCopy := outcome{constraint: "openshell.admin.require_copy_for"}
 	byRequired := outcome{constraint: "openshell.admin.required_pack"}
-	copyFor := func(pattern string) func(*config.OpenShellConfig) {
-		return admin(func(a *config.OpenShellAdminConfig) { a.RequireCopyFor = []string{pattern} })
+	copyFor := func(pattern string) func(*config.SandboxConfig) {
+		return admin(func(a *config.SandboxAdminConfig) { a.RequireCopyFor = []string{pattern} })
 	}
 	unblock := func(host string) Action { return Action{Kind: ActionUnblock, Host: host} }
 	approve := func(host string, port int) Action { return Action{Kind: ActionApprove, Host: host, Port: port} }
@@ -95,7 +95,7 @@ func TestAllowActions(t *testing.T) {
 	mount := func(path string) Action { return Action{Kind: ActionMount, Path: path} }
 	for _, tc := range []struct {
 		name   string
-		edit   func(*config.OpenShellConfig)
+		edit   func(*config.SandboxConfig)
 		flags  Flags
 		action Action
 		want   outcome
@@ -106,7 +106,7 @@ func TestAllowActions(t *testing.T) {
 		{"unblock outside allow-only", allowOnly("*.corp.example"), Flags{}, unblock("pypi.org"), byAllowOnly},
 		{"unblock inside allow-only", allowOnly("*.corp.example"), Flags{}, unblock("git.corp.example"), allowed},
 		{"unblock under the strict profile", nil, Flags{Profile: "strict"}, unblock("pypi.org"), outcome{constraint: "profile strict"}},
-		{"unblock under an admin-forced strict profile", admin(func(a *config.OpenShellAdminConfig) { a.MinProfile = "strict" }), Flags{},
+		{"unblock under an admin-forced strict profile", admin(func(a *config.SandboxAdminConfig) { a.MinProfile = "strict" }), Flags{},
 			unblock("pypi.org"), outcome{constraint: "openshell.admin.min_profile"}},
 		{"unblock a glob", nil, Flags{}, unblock("*.example.com"), invalid},
 		{"unblock nothing", nil, Flags{}, unblock(""), invalid},
@@ -116,7 +116,7 @@ func TestAllowActions(t *testing.T) {
 		{"approve once with unblock on", nil, Flags{}, approve("api.example.com", 443), allowed},
 		// The policy checks against the proxy's own feed; no matcher to pass.
 		{"approve a feed subdomain when unblock is off", unblockOff, Flags{}, approve("x.pastebin.com", 443), byUnblock},
-		{"approve an allowed feed host when unblock is off", admin(func(a *config.OpenShellAdminConfig) {
+		{"approve an allowed feed host when unblock is off", admin(func(a *config.SandboxAdminConfig) {
 			a.AllowUnblock, a.EgressAllowOnly = boolPtr(false), []string{"webhook.site"}
 		}), Flags{}, approve("webhook.site", 443), byUnblock},
 		// The proxy's guard: other names of this machine, intranet names.
@@ -135,7 +135,7 @@ func TestAllowActions(t *testing.T) {
 		// Block entries are applied before unblocks, so an approval, which
 		// bypasses the proxy, cannot lift them either.
 		{"approve a blocklisted host", blockList("paste.example"), Flags{}, approve("paste.example", 443), byBlock},
-		{"approve a blocklisted host when unblock is off", func(o *config.OpenShellConfig) {
+		{"approve a blocklisted host when unblock is off", func(o *config.SandboxConfig) {
 			o.Egress.Block, o.Admin.AllowUnblock = []string{"paste.example"}, boolPtr(false)
 		}, Flags{}, approve("Paste.Example.", 443), byBlock},
 		{"unblock a blocklisted host", blockList("*.paste.example"), Flags{}, unblock("a.paste.example"), byBlock},
@@ -155,7 +155,7 @@ func TestAllowActions(t *testing.T) {
 		{"approve the Podman host alias", nil, Flags{}, approve("host.containers.internal", OpenShellGatewayPort), guard},
 		{"approve a feed host", nil, Flags{}, approve("webhook.site", 443), allowed},
 		{"approve a feed host when unblock is off", unblockOff, Flags{}, approve("webhook.site", 443), byUnblock},
-		{"approve a feed host with the feed off", func(o *config.OpenShellConfig) { o.Egress.Feed = "none" }, Flags{}, approve("webhook.site", 443), allowed},
+		{"approve a feed host with the feed off", func(o *config.SandboxConfig) { o.Egress.Feed = "none" }, Flags{}, approve("webhook.site", 443), allowed},
 		{"approve a private address", nil, Flags{}, approve("10.0.0.5", 5432), allowed},
 		{"approve a private address when unblock is off", unblockOff, Flags{}, approve("10.0.0.5", 5432), byUnblock},
 		{"approve a CGNAT address when unblock is off", unblockOff, Flags{}, approve("100.64.1.2", 443), byUnblock},
@@ -217,7 +217,7 @@ func TestAllowActions(t *testing.T) {
 		{"host port zero", nil, Flags{}, Action{Kind: ActionHostPort}, invalid},
 
 		{"mount", nil, Flags{}, mount("/src/app"), allowed},
-		{"mount off", admin(func(a *config.OpenShellAdminConfig) { a.AllowMount = boolPtr(false) }), Flags{},
+		{"mount off", admin(func(a *config.SandboxAdminConfig) { a.AllowMount = boolPtr(false) }), Flags{},
 			mount("/src/app"), outcome{constraint: "openshell.admin.allow_mount"}},
 		{"mount a copy-only project", copyFor("/src/customer-*"), Flags{}, mount("/src/customer-a/lib"), byCopy},
 		{"mount a parent of a copy-only project", copyFor("/src/customer-acme"), Flags{Copy: true}, mount("/src"), byCopy},
@@ -231,17 +231,17 @@ func TestAllowActions(t *testing.T) {
 		{"mount under a chosen copy-mode pack", nil, Flags{Pack: "strict"}, mount("/src/app"), allowed},
 
 		{"yolo", nil, Flags{}, Action{Kind: ActionYolo}, allowed},
-		{"yolo off", admin(func(a *config.OpenShellAdminConfig) { a.AllowYolo = boolPtr(false) }), Flags{},
+		{"yolo off", admin(func(a *config.SandboxAdminConfig) { a.AllowYolo = boolPtr(false) }), Flags{},
 			Action{Kind: ActionYolo}, outcome{constraint: "openshell.admin.allow_yolo"}},
 		{"yolo under a required pack that keeps the prompts", required("strict"), Flags{}, Action{Kind: ActionYolo}, byRequired},
 		{"yolo under a required pack that skips the prompts", required("open"), Flags{}, Action{Kind: ActionYolo}, allowed},
 		{"yolo under a chosen pack that keeps the prompts", nil, Flags{Pack: "strict"}, Action{Kind: ActionYolo}, allowed},
 		{"learn", nil, Flags{}, Action{Kind: ActionLearnMode}, allowed},
-		{"learn off", admin(func(a *config.OpenShellAdminConfig) { a.AllowLearnMode = boolPtr(false) }), Flags{},
+		{"learn off", admin(func(a *config.SandboxAdminConfig) { a.AllowLearnMode = boolPtr(false) }), Flags{},
 			Action{Kind: ActionLearnMode}, outcome{constraint: "openshell.admin.allow_learn_mode"}},
 
 		{"harness", nil, Flags{}, Action{Kind: ActionHarness, Harness: "codex"}, allowed},
-		{"harness refused", admin(func(a *config.OpenShellAdminConfig) { a.AllowedHarnesses = []string{"codex"} }), Flags{},
+		{"harness refused", admin(func(a *config.SandboxAdminConfig) { a.AllowedHarnesses = []string{"codex"} }), Flags{},
 			Action{Kind: ActionHarness, Harness: "Claude-Code"}, outcome{constraint: "openshell.admin.allowed_harnesses", fatal: true}},
 		{"harness malformed", nil, Flags{}, Action{Kind: ActionHarness, Harness: "a b"}, invalid},
 
@@ -282,7 +282,7 @@ func TestAllowActions(t *testing.T) {
 }
 
 func TestAllowMessages(t *testing.T) {
-	eff, _ := mustResolve(t, testConfig(func(o *config.OpenShellConfig) {
+	eff, _ := mustResolve(t, testConfig(func(o *config.SandboxConfig) {
 		o.Admin.EgressBlock = []string{"*.ngrok.io"}
 	}), Flags{})
 	err := eff.Allow(Action{Kind: ActionUnblock, Host: "x.ngrok.io"})
@@ -302,8 +302,8 @@ func TestAllowMessages(t *testing.T) {
 }
 
 func TestDecideEgress(t *testing.T) {
-	feedTeam := func(edit func(*config.OpenShellAdminConfig)) func(*config.OpenShellConfig) {
-		return admin(func(a *config.OpenShellAdminConfig) {
+	feedTeam := func(edit func(*config.SandboxAdminConfig)) func(*config.SandboxConfig) {
+		return admin(func(a *config.SandboxAdminConfig) {
 			a.RequiredPack = "feedteam"
 			if edit != nil {
 				edit(a)
@@ -312,7 +312,7 @@ func TestDecideEgress(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name        string
-		edit        func(*config.OpenShellConfig)
+		edit        func(*config.SandboxConfig)
 		flags       Flags
 		host        string
 		port        int
@@ -323,21 +323,21 @@ func TestDecideEgress(t *testing.T) {
 	}{
 		{"open web", nil, Flags{}, "example.org", 443, true, RuleNetworkOpen, "", false},
 		{"feed hit", nil, Flags{}, "WEBHOOK.site.", 443, false, RuleFeed, "Webhook.site", true},
-		{"feed off", func(o *config.OpenShellConfig) { o.Egress.Feed = "none" }, Flags{}, "webhook.site", 443, true, RuleNetworkOpen, "", false},
+		{"feed off", func(o *config.SandboxConfig) { o.Egress.Feed = "none" }, Flags{}, "webhook.site", 443, true, RuleNetworkOpen, "", false},
 		{"allow exempts from the feed", allowList("webhook.site"), Flags{}, "webhook.site", 443, true, RuleAllow, "webhook.site", false},
 		{"user block", blockList("*.example.org"), Flags{}, "cdn.example.org", 443, false, RuleBlock, "*.example.org", false},
-		{"block beats allow", func(o *config.OpenShellConfig) {
+		{"block beats allow", func(o *config.SandboxConfig) {
 			o.Egress.Block, o.Egress.Allow = []string{"example.org"}, []string{"example.org"}
 		}, Flags{}, "example.org", 443, false, RuleBlock, "example.org", false},
 		{"apex is not a subdomain", blockList("*.example.org"), Flags{}, "example.org", 443, true, RuleNetworkOpen, "", false},
 		{"port outside the list", nil, Flags{}, "example.org", 22, false, RulePort, "22", false},
 		{"port unchecked", nil, Flags{}, "example.org", 0, true, RuleNetworkOpen, "", false},
-		{"user ports", func(o *config.OpenShellConfig) { o.Egress.Ports = []int{8443} }, Flags{}, "example.org", 443, false, RulePort, "443", false},
+		{"user ports", func(o *config.SandboxConfig) { o.Egress.Ports = []int{8443} }, Flags{}, "example.org", 443, false, RulePort, "443", false},
 		{"allowlist hit", nil, Flags{Profile: "balanced"}, "example.org", 443, false, RuleNetworkAllowlist, "", true},
 		{"allowlist pack entry", nil, Flags{Pack: "balanced"}, "pypi.org", 443, true, RuleAllow, "pypi.org", false},
 		{"deny profile", nil, Flags{Profile: "strict"}, "pypi.org", 443, false, RuleNetworkDeny, "", false},
 		{"deny profile feed host", nil, Flags{Profile: "strict"}, "webhook.site", 443, false, RuleNetworkDeny, "", false},
-		{"admin block", func(o *config.OpenShellConfig) {
+		{"admin block", func(o *config.SandboxConfig) {
 			o.Admin.EgressBlock, o.Egress.Allow = []string{"*.ngrok.io"}, []string{"a.ngrok.io"}
 		}, Flags{}, "a.ngrok.io", 443, false, RuleAdminBlock, "*.ngrok.io", false},
 		// #946: a host name on the administrator's list covers the host and
@@ -347,7 +347,7 @@ func TestDecideEgress(t *testing.T) {
 		{"admin block of a domain covers a subdomain", adminBlock("example.net"), Flags{}, "www.example.net", 443, false, RuleAdminBlock, "*.example.net", false},
 		{"admin block of a domain covers a deep subdomain", adminBlock("example.net"), Flags{}, "a.b.example.net", 0, false, RuleAdminBlock, "*.example.net", false},
 		{"admin block of a domain is not a suffix match", adminBlock("example.net"), Flags{}, "myexample.net", 443, true, RuleNetworkOpen, "", false},
-		{"admin block of a domain beats an allow entry", func(o *config.OpenShellConfig) {
+		{"admin block of a domain beats an allow entry", func(o *config.SandboxConfig) {
 			o.Admin.EgressBlock, o.Egress.Allow = []string{"ngrok.io"}, []string{"a.ngrok.io"}
 		}, Flags{}, "a.ngrok.io", 443, false, RuleAdminBlock, "*.ngrok.io", false},
 		{"admin block of an address stays exact", adminBlock("93.184.216.34"), Flags{}, "93.184.216.35", 443, false, RuleIPLiteral, "", true},
@@ -358,15 +358,15 @@ func TestDecideEgress(t *testing.T) {
 		{"feed inside allow-only", allowOnly("*.pastebin.com"), Flags{}, "x.pastebin.com", 443, false, RuleFeed, "Pastebin", true},
 		{"unblock disabled", unblockOff, Flags{}, "webhook.site", 443, false, RuleFeed, "Webhook.site", false},
 		{"required pack allow entry exempts from the feed", feedTeam(nil), Flags{}, "x.pastebin.com", 443, true, RuleAllow, "x.pastebin.com", false},
-		{"nothing exempts from the feed when unblock is off", feedTeam(func(a *config.OpenShellAdminConfig) { a.AllowUnblock = boolPtr(false) }),
+		{"nothing exempts from the feed when unblock is off", feedTeam(func(a *config.SandboxAdminConfig) { a.AllowUnblock = boolPtr(false) }),
 			Flags{}, "x.pastebin.com", 443, false, RuleFeed, "Pastebin", false},
 		{"raised profile uses the curated allowlist", nil, Flags{Profile: "balanced"}, "registry.npmjs.org", 443, true, RuleAllow, "registry.npmjs.org", false},
-		{"admin floor uses the curated allowlist", admin(func(a *config.OpenShellAdminConfig) { a.MinProfile = "balanced" }), Flags{},
+		{"admin floor uses the curated allowlist", admin(func(a *config.SandboxAdminConfig) { a.MinProfile = "balanced" }), Flags{},
 			"pypi.org", 443, true, RuleAllow, "pypi.org", false},
 		{"user allow-everything is ignored", allowList("*", "*.com"), Flags{Profile: "balanced"}, "example.com", 443, false, RuleNetworkAllowlist, "", true},
 		// The reported bypass: an admin balanced floor, no unblocking, and a
 		// user allow-everything entry.
-		{"floor with a user allow-everything entry", func(o *config.OpenShellConfig) {
+		{"floor with a user allow-everything entry", func(o *config.SandboxConfig) {
 			o.Egress.Allow, o.Admin.MinProfile, o.Admin.AllowUnblock = []string{"*"}, "balanced", boolPtr(false)
 		}, Flags{}, "webhook.site", 443, false, RuleFeed, "Webhook.site", false},
 		// The proxy's guard and IP-literal rule are part of the verdict.
@@ -392,11 +392,11 @@ func TestDecideEgress(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := testConfig(tc.edit)
-			if cfg.OpenShell.Admin.RequiredPack == "feedteam" {
+			if cfg.Sandbox.Admin.RequiredPack == "feedteam" {
 				root := t.TempDir()
 				writePack(t, root, "feedteam", strings.Replace(customPack("feedteam"), "network: {mode: open}",
 					"network: {mode: open}\negress: {allow: [x.pastebin.com]}", 1))
-				cfg.OpenShell.PackDir = root
+				cfg.Sandbox.PackDir = root
 			}
 			eff, _ := mustResolve(t, cfg, tc.flags)
 			got := eff.DecideEgress(tc.host, tc.port)
@@ -507,7 +507,7 @@ func TestApproveThisMachinesAddresses(t *testing.T) {
 		}
 	}
 	// The host-port switches apply to this machine's addresses too.
-	off, _ := mustResolve(t, testConfig(func(o *config.OpenShellConfig) { o.Admin.AllowHostPorts = boolPtr(false) }), Flags{})
+	off, _ := mustResolve(t, testConfig(func(o *config.SandboxConfig) { o.Admin.AllowHostPorts = boolPtr(false) }), Flags{})
 	var v *Violation
 	if err := off.Allow(Action{Kind: ActionApprove, Host: "192.168.1.20", Port: 5432}); !errors.As(err, &v) ||
 		v.Constraint != "openshell.admin.allow_host_ports" {
@@ -530,7 +530,7 @@ func TestBlockListIsNotUnblockable(t *testing.T) {
 	root := t.TempDir()
 	writePack(t, root, "team", strings.Replace(customPack("team"), "network: {mode: open}",
 		"network: {mode: open}\negress: {block: ['*.paste.example']}", 1))
-	eff, _ := mustResolve(t, testConfig(func(o *config.OpenShellConfig) {
+	eff, _ := mustResolve(t, testConfig(func(o *config.SandboxConfig) {
 		o.Pack, o.PackDir, o.Egress.Block = "team", root, []string{"drop.example"}
 	}), Flags{})
 	for _, tc := range []struct {
@@ -614,7 +614,7 @@ func TestCuratedAllowlistOpensNoPrivateNetwork(t *testing.T) {
 	public := []netip.Addr{netip.MustParseAddr("104.16.0.1")}
 	for _, tc := range []struct {
 		name        string
-		edit        func(*config.OpenShellConfig)
+		edit        func(*config.SandboxConfig)
 		flags       Flags
 		host        string
 		opens       bool
@@ -622,11 +622,11 @@ func TestCuratedAllowlistOpensNoPrivateNetwork(t *testing.T) {
 	}{
 		{"balanced pack", nil, Flags{Pack: "balanced"}, "registry.npmjs.org", false, true},
 		{"balanced profile over the open pack", nil, Flags{Profile: "balanced"}, "pypi.org", false, true},
-		{"administrator's balanced floor", func(o *config.OpenShellConfig) { o.Admin.MinProfile = "balanced" }, Flags{}, "github.com", false, true},
-		{"required balanced pack", func(o *config.OpenShellConfig) { o.Admin.RequiredPack = "balanced" }, Flags{}, "crates.io", false, true},
-		{"the user's own entry for a curated name", func(o *config.OpenShellConfig) { o.Egress.Allow = []string{"registry.npmjs.org"} },
+		{"administrator's balanced floor", func(o *config.SandboxConfig) { o.Admin.MinProfile = "balanced" }, Flags{}, "github.com", false, true},
+		{"required balanced pack", func(o *config.SandboxConfig) { o.Admin.RequiredPack = "balanced" }, Flags{}, "crates.io", false, true},
+		{"the user's own entry for a curated name", func(o *config.SandboxConfig) { o.Egress.Allow = []string{"registry.npmjs.org"} },
 			Flags{Pack: "balanced"}, "registry.npmjs.org", true, true},
-		{"the user's own entry", func(o *config.OpenShellConfig) { o.Egress.Allow = []string{"db.corp-tools.example"} },
+		{"the user's own entry", func(o *config.SandboxConfig) { o.Egress.Allow = []string{"db.corp-tools.example"} },
 			Flags{Pack: "balanced"}, "db.corp-tools.example", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

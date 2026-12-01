@@ -573,7 +573,7 @@ func TestRunSafeDropsBypassFlags(t *testing.T) {
 	}
 	ta = newTestApp(t, "")
 	off := false
-	ta.Cfg.OpenShell.Admin.AllowYolo = &off
+	ta.Cfg.Sandbox.Admin.AllowYolo = &off
 	sb := sampleSandbox("box")
 	sb.Launch.Yolo = false
 	ta.filterBypass(harnessSpec(t, "claudecode"), &sb, []string{"--dangerously-skip-permissions"})
@@ -632,7 +632,7 @@ func TestRunLLMFromConfig(t *testing.T) {
 	}
 	configured := func(llm string, env map[string]string) func(*testApp) {
 		return func(ta *testApp) {
-			ta.Cfg.OpenShell.LLM = llm
+			ta.Cfg.Sandbox.LLM = llm
 			for k, v := range env {
 				ta.env[k] = v
 			}
@@ -683,7 +683,7 @@ func TestRunLLMFromConfig(t *testing.T) {
 // note on every run; one that shares others but not this one is told.
 func TestRunLLMNotesOnlyAHarnessWithOtherCredentials(t *testing.T) {
 	ta := newTestApp(t, "")
-	ta.Cfg.OpenShell.LLM = LLMBedrock
+	ta.Cfg.Sandbox.LLM = LLMBedrock
 	for _, h := range []string{"kiro", "cursor", "amp", "devin"} {
 		spec := harnessSpec(t, h)
 		if choice, from, note := ta.runLLM(spec, ""); choice != LLMAuto || from != llmFromFlag || note != "" {
@@ -694,7 +694,7 @@ func TestRunLLMNotesOnlyAHarnessWithOtherCredentials(t *testing.T) {
 	if _, _, note := ta.runLLM(claude, ""); note != "" {
 		t.Fatalf("runLLM(claude) notes %q for a provider it can use", note)
 	}
-	ta.Cfg.OpenShell.LLM = LLMGemini
+	ta.Cfg.Sandbox.LLM = LLMGemini
 	if _, _, note := ta.runLLM(claude, ""); !strings.Contains(note, "which Claude Code cannot use") {
 		t.Fatalf("runLLM(claude) with gemini: note = %q", note)
 	}
@@ -1079,7 +1079,7 @@ func TestBanner(t *testing.T) {
 			[]int{3000, 4000}, []string{"Host      localhost:4000 (opens when you approve",
 				"not allowed by the strict sandbox pack: mcp.host_ports — the pack does not open host ports"}, []string{"localhost:3000"}},
 		{"the organization keeps the prompts", func(ta *testApp, sb *sandboxapi.Sandbox) {
-			ta.Cfg.OpenShell.Admin.AllowYolo, sb.Launch.Yolo = &off, false
+			ta.Cfg.Sandbox.Admin.AllowYolo, sb.Launch.Yolo = &off, false
 		}, nil, []string{"skip-permissions OFF (your organization disables skip-permissions)"}, nil},
 		{"the harness keeps the prompts", func(_ *testApp, sb *sandboxapi.Sandbox) { sb.Launch.Yolo = false }, nil,
 			[]string{"skip-permissions OFF (harness prompts kept)"}, nil},
@@ -1757,12 +1757,12 @@ func TestRunRefusals(t *testing.T) {
 		{name: "the hook ingress port", opts: RunOptions{Harness: "claude", HostPorts: []int{3000, ingress}},
 			want: []string{fmt.Sprintf("--host-port %d: DefenseClaw never opens DefenseClaw's sandbox hook ingress (port %d) to a sandbox — choose another port", ingress, ingress)}},
 		{name: "host ports the organization disables", opts: RunOptions{Harness: "claude", HostPorts: []int{3000}},
-			setup: func(ta *testApp) { ta.Cfg.OpenShell.Admin.AllowHostPorts = &off },
+			setup: func(ta *testApp) { ta.Cfg.Sandbox.Admin.AllowHostPorts = &off },
 			want: []string{"--host-port 3000: blocked by your organization's DefenseClaw policy: mcp.host_ports — host ports cannot be opened to sandboxes " +
 				"(openshell.admin.allow_host_ports); run it without --host-port"}},
 		// Manual R2-104: the refusal of the organization's required pack.
 		{name: "a host port the required pack refuses", opts: RunOptions{Harness: "claude", HostPorts: []int{38790}}, setup: func(ta *testApp) {
-			ta.Cfg.OpenShell.Admin.RequiredPack = "strict"
+			ta.Cfg.Sandbox.Admin.RequiredPack = "strict"
 			ta.daemon.explain.Settings = append(ta.daemon.explain.Settings, sandboxapi.Setting{Key: "pack", Value: "strict", Source: "admin",
 				Origin: "openshell.admin.required_pack"})
 		}, want: []string{"--host-port 38790: not allowed by the strict sandbox pack your organization requires (openshell.admin.required_pack)"}},

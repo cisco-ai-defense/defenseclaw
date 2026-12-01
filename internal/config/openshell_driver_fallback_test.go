@@ -35,7 +35,7 @@ func TestEnterpriseOpenShellDriverFallbackValidation(t *testing.T) {
 		{driver: "vm", fallback: "podman", wantErr: `enterprise.openshell.driver_fallback="podman" is not one of docker, none`},
 	} {
 		cfg := &Config{}
-		cfg.Enterprise.OpenShell = EnterpriseOpenShellConfig{Driver: tc.driver, DriverFallback: tc.fallback}
+		cfg.Enterprise.Sandbox.OpenShell = EnterpriseOpenShellConfig{Driver: tc.driver, DriverFallback: tc.fallback}
 		err := validateEnterpriseOpenShell(cfg, "linux")
 		switch {
 		case tc.wantErr == "" && err != nil:
@@ -49,10 +49,10 @@ func TestEnterpriseOpenShellDriverFallbackValidation(t *testing.T) {
 // The wanted driver and the fallback a user gets: macOS is MicroVM only,
 // the docker driver has no fallback, and none wins from either side.
 func TestEnterpriseOpenShellSandboxDriverAndFallback(t *testing.T) {
-	none := OpenShellAdminConfig{DriverFallback: EnterpriseOpenShellFallbackNone}
+	none := SandboxAdminConfig{DriverFallback: EnterpriseOpenShellFallbackNone}
 	for _, tc := range []struct {
 		goos, driver, fallback string
-		floor                  OpenShellAdminConfig
+		floor                  SandboxAdminConfig
 		wantDriver, wantFb     string
 	}{
 		{goos: "linux", wantDriver: "docker", wantFb: ""},
@@ -62,7 +62,7 @@ func TestEnterpriseOpenShellSandboxDriverAndFallback(t *testing.T) {
 		{goos: "linux", driver: "vm", wantDriver: "vm", wantFb: "docker"},
 		{goos: "linux", driver: "vm", fallback: "none", wantDriver: "vm", wantFb: "none"},
 		{goos: "linux", driver: "auto", floor: none, wantDriver: "auto", wantFb: "none"},
-		{goos: "linux", driver: "vm", fallback: "none", floor: OpenShellAdminConfig{DriverFallback: "docker"}, wantDriver: "vm", wantFb: "none"},
+		{goos: "linux", driver: "vm", fallback: "none", floor: SandboxAdminConfig{DriverFallback: "docker"}, wantDriver: "vm", wantFb: "none"},
 		{goos: "linux", driver: "docker", fallback: "none", wantDriver: "docker", wantFb: ""},
 	} {
 		o := EnterpriseOpenShellConfig{Driver: tc.driver, DriverFallback: tc.fallback}
@@ -87,7 +87,7 @@ func TestTightenOpenShellAdminDriverFallback(t *testing.T) {
 		{"docker", "", "docker"},
 		{"", "docker", "docker"},
 	} {
-		got, err := TightenOpenShellAdmin(OpenShellAdminConfig{DriverFallback: tc.base}, &OpenShellAdminConfig{DriverFallback: tc.overlay})
+		got, err := TightenOpenShellAdmin(SandboxAdminConfig{DriverFallback: tc.base}, &SandboxAdminConfig{DriverFallback: tc.overlay})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -95,11 +95,11 @@ func TestTightenOpenShellAdminDriverFallback(t *testing.T) {
 			t.Errorf("base %q overlay %q: driver_fallback = %q, want %q", tc.base, tc.overlay, got.DriverFallback, tc.want)
 		}
 	}
-	a := OpenShellAdminConfig{DriverFallback: "podman"}
+	a := SandboxAdminConfig{DriverFallback: "podman"}
 	if err := a.validateManagedFloor("sandbox"); err == nil || !strings.Contains(err.Error(), `sandbox.driver_fallback "podman" must be one of docker, none`) {
 		t.Fatalf("bad driver_fallback: %v", err)
 	}
-	if (OpenShellAdminConfig{DriverFallback: "none"}).IsZero() {
+	if (SandboxAdminConfig{DriverFallback: "none"}).IsZero() {
 		t.Fatal("IsZero ignores driver_fallback")
 	}
 }

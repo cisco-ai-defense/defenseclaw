@@ -49,33 +49,33 @@ func TestResolveMatrix(t *testing.T) {
 	}
 	bases := []struct {
 		name string
-		edit func(*config.OpenShellConfig)
+		edit func(*config.SandboxConfig)
 	}{
-		{"none", func(*config.OpenShellConfig) {}},
-		{"org", func(o *config.OpenShellConfig) {
+		{"none", func(*config.SandboxConfig) {}},
+		{"org", func(o *config.SandboxConfig) {
 			a := &o.Admin
 			a.AllowYolo = boolPtr(false)
 			a.EgressBlock = []string{"exfil.example.net"}
-			a.MaxResources = config.OpenShellResourcesConfig{CPU: "2"}
+			a.MaxResources = config.SandboxResourcesConfig{CPU: "2"}
 			a.RequireCopyFor = []string{"/src/customer-*"}
 		}},
 		// A pinned required pack: a profile's own pack must be at least as
 		// strict, and comes with its own pin.
-		{"pinned", func(o *config.OpenShellConfig) {
+		{"pinned", func(o *config.SandboxConfig) {
 			o.Admin.RequiredPack, o.Admin.RequiredPackDigest = config.OpenShellProfileBalanced, balanced.Digest
 		}},
 		// A locked configured pack: bytes that claim its file never run.
-		{"locked", func(o *config.OpenShellConfig) {
+		{"locked", func(o *config.SandboxConfig) {
 			o.Pack = corp
 			o.Admin.Locked = []string{"pack"}
 		}},
 	}
 	profiles := []struct {
 		name    string
-		overlay func(*config.OpenShellAdminConfig) // nil: no profile floor
+		overlay func(*config.SandboxAdminConfig) // nil: no profile floor
 	}{
 		{"none", nil},
-		{"contractors", func(a *config.OpenShellAdminConfig) {
+		{"contractors", func(a *config.SandboxAdminConfig) {
 			a.MinProfile = config.OpenShellProfileBalanced
 			a.AllowMount = boolPtr(false)
 			a.AllowLearnMode = boolPtr(false)
@@ -85,7 +85,7 @@ func TestResolveMatrix(t *testing.T) {
 			a.ProcessTree = boolPtr(true)
 			a.RequestAccess = "ask the IT help desk"
 		}},
-		{"lockdown", func(a *config.OpenShellAdminConfig) {
+		{"lockdown", func(a *config.SandboxAdminConfig) {
 			// A profile's pack replaces the base pack and its pin together
 			// (TightenOpenShellAdmin).
 			a.RequiredPack, a.RequiredPackDigest = "strict", ""
@@ -125,8 +125,8 @@ func TestResolveMatrix(t *testing.T) {
 			for _, pack := range userPacks {
 				for _, run := range runs {
 					for _, repo := range repos {
-						cfg := testConfig(func(o *config.OpenShellConfig) { o.PackDir = packDir })
-						base.edit(&cfg.OpenShell)
+						cfg := testConfig(func(o *config.SandboxConfig) { o.PackDir = packDir })
+						base.edit(&cfg.Sandbox)
 						flags := run.flags
 						flags.Pack, flags.UserPack = pack.flags.Pack, pack.flags.UserPack
 						if profile.overlay != nil || flags.UserPack != nil {
@@ -134,7 +134,7 @@ func TestResolveMatrix(t *testing.T) {
 							flags.Subject = subject
 						}
 						if profile.overlay != nil {
-							floor := cloneFloor(cfg.OpenShell.Admin)
+							floor := cloneFloor(cfg.Sandbox.Admin)
 							profile.overlay(&floor)
 							flags.Floor = &floor
 						}

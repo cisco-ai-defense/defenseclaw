@@ -215,7 +215,7 @@ func TestHeadlessRunDeletesItsSandbox(t *testing.T) {
 	}
 	keptConfig := func(ta *testApp) {
 		piped(ta)
-		ta.Cfg.OpenShell.KeepHeadless = true
+		ta.Cfg.Sandbox.OpenShell.KeepHeadless = true
 	}
 	kept := func(name string) func(*testing.T, *testApp) {
 		return func(t *testing.T, ta *testApp) {
@@ -2199,7 +2199,7 @@ func TestSessionSummary(t *testing.T) {
 			ta.env["OPENAI_API_KEY"] = env
 			ta.daemon.toolCalls = 1
 			if wrapped {
-				ta.Cfg.OpenShell.Wrappers = []string{"claudecode"}
+				ta.Cfg.Sandbox.Wrappers = []string{"claudecode"}
 			}
 		}
 	}

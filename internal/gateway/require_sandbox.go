@@ -126,7 +126,7 @@ func (o requireSandboxOutcome) auditExtra() map[string]string {
 
 // requireSandboxFloor is F, the caller's sandbox floor for profile ("" =
 // openshell.admin alone): config.SandboxFloor (tests replace it).
-var requireSandboxFloor = func(cfg *config.Config, profile string) (config.OpenShellAdminConfig, string, error) {
+var requireSandboxFloor = func(cfg *config.Config, profile string) (config.SandboxAdminConfig, string, error) {
 	return cfg.SandboxFloor(profile)
 }
 
@@ -205,7 +205,7 @@ func connectorListed(list []string, connectorName string) bool {
 // requiredAnywhere reports whether openshell.admin or any profile's
 // sandbox section requires connectorName.
 func requiredAnywhere(cfg *config.Config, connectorName string) bool {
-	if connectorListed(cfg.OpenShell.Admin.RequiredFor, connectorName) {
+	if connectorListed(cfg.Sandbox.Admin.RequiredFor, connectorName) {
 		return true
 	}
 	for _, p := range cfg.Guardrail.Profiles {

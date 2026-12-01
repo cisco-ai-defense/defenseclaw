@@ -602,7 +602,7 @@ func TestAWithdrawalCutShortStillRestoresTheNextSessionsNetwork(t *testing.T) {
 		t.Run(map[bool]string{false: "same daemon", true: "after a daemon restart"}[restart], func(t *testing.T) {
 			// token_delivery env: no provider, so no detached provider can
 			// stand in for the record of what to restore.
-			e, b := legacyMicroVMWithALateWriter(t, "cut", &lateWriterGuest{}, func(c *config.Config) { c.OpenShell.TokenDelivery = config.OpenShellTokenDeliveryEnv })
+			e, b := legacyMicroVMWithALateWriter(t, "cut", &lateWriterGuest{}, func(c *config.Config) { c.Sandbox.OpenShell.TokenDelivery = config.OpenShellTokenDeliveryEnv })
 			if len(b.rec.Providers) != 0 {
 				t.Fatalf("precondition: a sandbox without providers; got %v", b.rec.Providers)
 			}

@@ -42,11 +42,11 @@ func TestAuthorityPackOfAStricterRun(t *testing.T) {
 	root := t.TempDir()
 	dir := writePack(t, root, "contractors", "version: 1\nname: contractors\nextends: balanced\negress: {allow: [artifacts.example.com]}\n")
 	file := filepath.Join(dir, PackFileName)
-	cfg := managedTestConfig(func(o *config.OpenShellConfig) {
+	cfg := managedTestConfig(func(o *config.SandboxConfig) {
 		o.PackDir = root
 		o.Admin.RequiredPack = file
 	})
-	floor := cfg.OpenShell.Admin
+	floor := cfg.Sandbox.Admin
 	eff, violations := mustResolve(t, cfg, Flags{Subject: ownSubject(t, t.TempDir()), Floor: &floor, FloorProfile: "contractors", Pack: "strict"})
 	wantViolations(t, violations)
 	if eff.Pack.Name != "strict" {
@@ -93,8 +93,8 @@ func TestSubjectPackRefusalIsAnInputError(t *testing.T) {
 	trustAllPacks(t)
 	root := t.TempDir()
 	writePack(t, root, "contractors", "version: 1\nname: contractors\nextends: balanced\n")
-	cfg := managedTestConfig(func(o *config.OpenShellConfig) { o.PackDir = root })
-	floor := config.OpenShellAdminConfig{}
+	cfg := managedTestConfig(func(o *config.SandboxConfig) { o.PackDir = root })
+	floor := config.SandboxAdminConfig{}
 	_, _, err := Resolve(cfg, Flags{Subject: ownSubject(t, t.TempDir()), Floor: &floor, Pack: "contractors"})
 	var input *InputError
 	if !errors.As(err, &input) || !strings.Contains(err.Error(), "is not a pack this computer can load for you") {
@@ -106,7 +106,7 @@ func TestAuthorityPackStandsInForTheRootOnlyFile(t *testing.T) {
 	root := t.TempDir()
 	dir := writePack(t, root, "contractors", "version: 1\nname: contractors\nextends: balanced\negress: {allow: [artifacts.example.com]}\n")
 	file := filepath.Join(dir, PackFileName)
-	cfg := testConfig(func(o *config.OpenShellConfig) {
+	cfg := testConfig(func(o *config.SandboxConfig) {
 		o.PackDir = root
 		o.Admin.RequiredPack = file
 	})
@@ -119,7 +119,7 @@ func TestAuthorityPackStandsInForTheRootOnlyFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	floor := cfg.OpenShell.Admin
+	floor := cfg.Sandbox.Admin
 	got, err := AuthorityPack(wire, nil, floor)
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("authority pack = %+v, %v\nwant %+v", got, err, want)

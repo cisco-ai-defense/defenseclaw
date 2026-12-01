@@ -137,10 +137,10 @@ func (a *App) trustedCASource(ctx context.Context, managed bool) (cas openshell.
 		cas, err = openshell.ParseTrustedCAs([]byte(pem))
 		return cas, from, true, err
 	}
-	if a.Cfg == nil || a.Cfg.OpenShell.TrustedCABundle == "" {
+	if a.Cfg == nil || a.Cfg.Sandbox.OpenShell.TrustedCABundle == "" {
 		return openshell.TrustedCAs{}, "", true, nil
 	}
-	from = a.Cfg.OpenShell.TrustedCABundle
+	from = a.Cfg.Sandbox.OpenShell.TrustedCABundle
 	cas, err = openshell.LoadTrustedCAs(from, false)
 	return cas, from, true, err
 }

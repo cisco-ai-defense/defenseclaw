@@ -42,7 +42,7 @@ func TestLockedManagedPackMountIsRefusedAtLoad(t *testing.T) {
 		{pack: "wk-copy"},
 	} {
 		t.Run(tc.pack, func(t *testing.T) {
-			cfg := managedTestConfig(func(o *config.OpenShellConfig) {
+			cfg := managedTestConfig(func(o *config.SandboxConfig) {
 				o.PackDir, o.Pack = dir, tc.pack
 				o.Admin.Locked = []string{"pack"}
 			})

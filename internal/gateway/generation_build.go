@@ -250,7 +250,7 @@ func buildGeneration(ctx context.Context, in generationInputs) (*Generation, err
 		if err != nil {
 			return nil, fmt.Errorf("generation: %w", err)
 		}
-		g.sandboxPacks, g.sandboxPackDir = loaded, cfg.OpenShell.PackDir
+		g.sandboxPacks, g.sandboxPackDir = loaded, cfg.Sandbox.PackDir
 		for ref, pack := range loaded {
 			if scope.bundleFile(pack.Source) {
 				// Attest the exact validated copy this generation publishes,
@@ -360,7 +360,7 @@ func loadSandboxRequiredPacks(cfg *config.Config, scope digestScope, offline boo
 		}
 		assetPath := ref
 		if !filepath.IsAbs(assetPath) {
-			assetPath = filepath.Join(cfg.OpenShell.PackDir, ref)
+			assetPath = filepath.Join(cfg.Sandbox.PackDir, ref)
 		}
 		if offline && !scope.bundleFile(assetPath) {
 			// A signer cannot inspect assets outside the bundle. Runtime
@@ -374,9 +374,9 @@ func loadSandboxRequiredPacks(cfg *config.Config, scope digestScope, offline boo
 				// A signer hashes staged bundle data before the installer
 				// promotes it to administrator ownership. This generation is
 				// never published; runtime still uses the trusted loader.
-				pack, err = packs.LoadRequired(subject, ref, cfg.OpenShell.PackDir, false)
+				pack, err = packs.LoadRequired(subject, ref, cfg.Sandbox.PackDir, false)
 			} else {
-				pack, err = loadSandboxGenerationPack(subject, ref, cfg.OpenShell.PackDir)
+				pack, err = loadSandboxGenerationPack(subject, ref, cfg.Sandbox.PackDir)
 			}
 			switch {
 			case err == nil:

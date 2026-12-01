@@ -29,8 +29,8 @@ import (
 // refuses the run, naming the profile and the setting; a stricter one runs.
 func TestManagedPackFlagUnderRequiredPack(t *testing.T) {
 	me := ownSubject(t, t.TempDir())
-	cfg := managedTestConfig(func(o *config.OpenShellConfig) { o.Admin.RequiredPack = "balanced" })
-	floor := config.OpenShellAdminConfig{RequiredPack: "balanced"}
+	cfg := managedTestConfig(func(o *config.SandboxConfig) { o.Admin.RequiredPack = "balanced" })
+	floor := config.SandboxAdminConfig{RequiredPack: "balanced"}
 	_, violations := mustResolve(t, cfg, Flags{Subject: me, Floor: &floor, FloorProfile: "contractors", Pack: "open"})
 	v := FirstFatal(violations)
 	if v == nil || v.Key != "pack" || v.Constraint != requiredPackConstraint ||
@@ -43,7 +43,7 @@ func TestManagedPackFlagUnderRequiredPack(t *testing.T) {
 		t.Fatalf("--pack strict: pack %s network %s", eff.Pack.Name, eff.NetworkMode)
 	}
 	// Outside managed computers the run keeps the required pack, as before.
-	_, violations = mustResolve(t, testConfig(func(o *config.OpenShellConfig) { o.Admin.RequiredPack = "balanced" }), Flags{Pack: "open"})
+	_, violations = mustResolve(t, testConfig(func(o *config.SandboxConfig) { o.Admin.RequiredPack = "balanced" }), Flags{Pack: "open"})
 	if FirstFatal(violations) != nil || len(violations) != 1 {
 		t.Fatalf("OSS --pack open: %+v", violations)
 	}
@@ -55,14 +55,14 @@ func TestManagedPackFlagUnderRequiredPack(t *testing.T) {
 func TestManagedHostPortFlagRefusesTheRun(t *testing.T) {
 	me := ownSubject(t, t.TempDir())
 	off := false
-	floor := config.OpenShellAdminConfig{AllowHostPorts: &off}
+	floor := config.SandboxAdminConfig{AllowHostPorts: &off}
 	_, violations := mustResolve(t, managedTestConfig(nil), Flags{Subject: me, Floor: &floor, FloorProfile: "contractors", HostPorts: []int{8080}})
 	v := FirstFatal(violations)
 	if v == nil || v.Key != "mcp.host_ports" || v.Constraint != "openshell.admin.allow_host_ports" || v.Attempted != "8080" ||
 		!strings.Contains(v.Detail, "your profile contractors doesn't let sandboxes reach ports on this computer") {
 		t.Fatalf("managed --host-port: %+v", violations)
 	}
-	_, violations = mustResolve(t, testConfig(func(o *config.OpenShellConfig) { o.Admin.AllowHostPorts = &off }), Flags{HostPorts: []int{8080}})
+	_, violations = mustResolve(t, testConfig(func(o *config.SandboxConfig) { o.Admin.AllowHostPorts = &off }), Flags{HostPorts: []int{8080}})
 	if FirstFatal(violations) != nil || len(violations) != 1 {
 		t.Fatalf("OSS --host-port: %+v", violations)
 	}
@@ -77,7 +77,7 @@ func TestManagedRepoMountIsClampedToCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	me := ownSubject(t, t.TempDir())
-	floor := config.OpenShellAdminConfig{}
+	floor := config.SandboxAdminConfig{}
 	eff, violations := mustResolve(t, managedTestConfig(nil), Flags{Subject: me, Floor: &floor, RepoPolicy: repo})
 	if FirstFatal(violations) != nil || len(violations) != 1 || violations[0].Constraint != ConstraintManagedCopyOnly ||
 		violations[0].Message != ReasonManagedCopyOnly || violations[0].Enforced != config.OpenShellWorkdirCopy {

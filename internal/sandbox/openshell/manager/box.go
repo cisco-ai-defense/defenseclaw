@@ -1330,7 +1330,7 @@ func sharedLimitsOf(b *box) openshell.ComputeDriver {
 func (m *Manager) sharedLimitsWarnings(views []sandboxapi.Sandbox, drivers []openshell.ComputeDriver) {
 	type limit struct {
 		driver openshell.ComputeDriver
-		max    config.OpenShellResourcesConfig
+		max    config.SandboxResourcesConfig
 	}
 	warnings := map[limit]string{}
 	for i := range views {
@@ -1362,7 +1362,7 @@ func (m *Manager) sharedLimitsWarnings(views []sandboxapi.Sandbox, drivers []ope
 
 // sharedLimitsWarning is sharedLimitsWarnings' text for driver d; "" when
 // what its sandboxes get fits the maximum.
-func (m *Manager) sharedLimitsWarning(d openshell.Driver, max config.OpenShellResourcesConfig) string {
+func (m *Manager) sharedLimitsWarning(d openshell.Driver, max config.SandboxResourcesConfig) string {
 	var shared *packs.Resources
 	if m.opts.GatewayResources != nil {
 		if res, err := m.opts.GatewayResources(); err == nil {

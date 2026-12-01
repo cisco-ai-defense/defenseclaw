@@ -102,7 +102,7 @@ func TestSandboxDaemonIgnoresAnAnswerWithoutAFloor(t *testing.T) {
 	if loaded.applyLive("dc-a", noFloor) {
 		t.Fatal("an answer without a floor confirmed a loaded registration")
 	}
-	if r, _ := loaded.get("dc-a"); r.Confirmed || !reflect.DeepEqual(r.Floor, config.OpenShellAdminConfig{}) {
+	if r, _ := loaded.get("dc-a"); r.Confirmed || !reflect.DeepEqual(r.Floor, config.SandboxAdminConfig{}) {
 		t.Fatalf("loaded registration after an answer without a floor: %+v", r)
 	}
 }
@@ -220,7 +220,7 @@ func TestColdStoppedSandboxKeepsItsRequiredPack(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.DefaultConfig()
-	cfg.OpenShell.Admin.RequiredPack = file
+	cfg.Sandbox.Admin.RequiredPack = file
 	eff, _, err := packs.Resolve(cfg, packs.Flags{})
 	if err != nil {
 		t.Fatal(err)
@@ -243,7 +243,7 @@ func TestColdStoppedSandboxKeepsItsRequiredPack(t *testing.T) {
 	if err := os.RemoveAll(filepath.Dir(file)); err != nil {
 		t.Fatal(err)
 	}
-	floor := config.OpenShellAdminConfig{RequiredPack: file, RequestAccess: "it-help@example.com"}
+	floor := config.SandboxAdminConfig{RequiredPack: file, RequestAccess: "it-help@example.com"}
 
 	var answers atomic.Bool
 	created := map[string]any{"pack": "contractors-b10", "profile": "balanced", "network_mode": "allowlist", "approvals": "triage"}

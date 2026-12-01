@@ -31,7 +31,7 @@ func TestSetupGivesTheGatewayADockerNamespaceOfItsOwn(t *testing.T) {
 		t.Helper()
 		ta := setupApp(t, "", "", false)
 		ta.IO.TTY = false
-		ta.Cfg.OpenShell.Enabled = false
+		ta.Cfg.Sandbox.Enabled = false
 		useGateway(ta)
 		if prepare != nil {
 			prepare(ta)

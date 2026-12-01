@@ -295,7 +295,7 @@ func (m *Manager) triagePolicy(b *box, eff *packs.Effective) triage.Policy {
 	}
 	return triage.Policy{
 		Effective: eff, Decider: d, Principal: m.principal(rec.BindingID, scopeID(rec.ID, rec.Name), rec.Name, d, eff),
-		Resolver: m.opts.Resolver, AgentProposals: cfg.OpenShell.Approvals.AgentProposalsEnabled(),
+		Resolver: m.opts.Resolver, AgentProposals: cfg.Sandbox.Approvals.AgentProposalsEnabled(),
 		HarnessFetches: harnessFetches(rec.Harness),
 	}
 }
@@ -1426,14 +1426,14 @@ func (m *Manager) managedMode() bool {
 // no sandbox (eff nil), get closedFloor: nothing is approved, unblocked
 // or handed over on a floor DefenseClaw does not know. Outside managed
 // mode a policy without one is bounded by openshell.admin.
-func (m *Manager) floor(eff *packs.Effective) config.OpenShellAdminConfig {
+func (m *Manager) floor(eff *packs.Effective) config.SandboxAdminConfig {
 	if f, ok := effectiveFloor(eff); ok {
 		return f
 	}
 	if m.managedMode() {
 		return closedFloor()
 	}
-	return m.config().OpenShell.Admin
+	return m.config().Sandbox.Admin
 }
 
 // effectiveFloor reads F from a resolved policy through the floor accessor
@@ -1441,31 +1441,31 @@ func (m *Manager) floor(eff *packs.Effective) config.OpenShellAdminConfig {
 // resolved under, or openshell.admin without one); ok is false for no
 // policy, or one without the accessor. A variable so tests can give a
 // sandbox a floor that differs from the daemon's configuration.
-var effectiveFloor = func(eff *packs.Effective) (config.OpenShellAdminConfig, bool) {
+var effectiveFloor = func(eff *packs.Effective) (config.SandboxAdminConfig, bool) {
 	if eff == nil {
-		return config.OpenShellAdminConfig{}, false
+		return config.SandboxAdminConfig{}, false
 	}
 	if fp, ok := any(eff).(interface {
-		Floor() config.OpenShellAdminConfig
+		Floor() config.SandboxAdminConfig
 	}); ok {
 		return fp.Floor(), true
 	}
-	return config.OpenShellAdminConfig{}, false
+	return config.SandboxAdminConfig{}, false
 }
 
 // closedFloor is the floor of a managed sandbox whose floor is unknown: no
 // approvals, no credentials, no unblocks, no host ports, and foreign
 // sandboxes stop.
-func closedFloor() config.OpenShellAdminConfig {
+func closedFloor() config.SandboxAdminConfig {
 	off := false
-	return config.OpenShellAdminConfig{
+	return config.SandboxAdminConfig{
 		UserApprovals: config.OpenShellUserApprovalsNone, AllowedCredentials: []string{config.OpenShellCredentialsNone},
 		AllowUnblock: &off, AllowHostPorts: &off, ForeignSandboxes: config.OpenShellForeignSandboxesStop,
 	}
 }
 
 // requestAccess is the floor's request-access contact.
-func requestAccess(f config.OpenShellAdminConfig) string {
+func requestAccess(f config.SandboxAdminConfig) string {
 	if s := strings.TrimSpace(f.RequestAccess); s != "" {
 		return s
 	}
@@ -1475,7 +1475,7 @@ func requestAccess(f config.OpenShellAdminConfig) string {
 // decisionRefusal is the API error of a decision the floor refuses
 // (sandboxreg.CheckDecision or CheckApprovals) for sandbox b: the managed
 // refusal (accessRefusal) with the check's own words.
-func (m *Manager) decisionRefusal(err error, b *box, f config.OpenShellAdminConfig, host string) error {
+func (m *Manager) decisionRefusal(err error, b *box, f config.SandboxAdminConfig, host string) error {
 	var refusal *sandboxreg.DecisionRefusedError
 	if !errors.As(err, &refusal) {
 		return err
@@ -1551,7 +1551,7 @@ func (m *Manager) profileOf(b *box) string {
 // the rule. Every such refusal has this one shape, with the profile, the
 // sandbox and f's request-access contact (GAP-0508, GAP-0468, GAP-0502).
 // Callers must not hold m.mu.
-func (m *Manager) accessRefusal(b *box, f config.OpenShellAdminConfig, why, rule, host string) string {
+func (m *Manager) accessRefusal(b *box, f config.SandboxAdminConfig, why, rule, host string) string {
 	name := ""
 	if b != nil {
 		m.mu.Lock()
@@ -1717,7 +1717,7 @@ func (m *Manager) noteDecision(registration string, d sandboxrelay.Decision) {
 // savedDecisions are a registration's saved decisions the floor f still
 // allows (sandboxreg.CheckDecision): saved decisions are capped by the
 // floor whenever the sandbox's policy resolves.
-func (m *Manager) savedDecisions(registration string, f config.OpenShellAdminConfig) []sandboxrelay.Decision {
+func (m *Manager) savedDecisions(registration string, f config.SandboxAdminConfig) []sandboxrelay.Decision {
 	if registration == "" {
 		return nil
 	}

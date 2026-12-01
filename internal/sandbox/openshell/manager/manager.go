@@ -465,8 +465,8 @@ func New(opts Options) (*Manager, error) {
 	m.kfeed = newKernelFeed(opts.KernelFeed, opts.DefenseClawVersion, opts.Logf)
 	m.sink = newEgressSink(m)
 	debounce := time.Duration(config.DefaultOpenShellApprovalDebounceMs) * time.Millisecond
-	if cfg := opts.Config(); cfg != nil && cfg.OpenShell.Approvals.DebounceMs > 0 {
-		debounce = time.Duration(cfg.OpenShell.Approvals.DebounceMs) * time.Millisecond
+	if cfg := opts.Config(); cfg != nil && cfg.Sandbox.Approvals.DebounceMs > 0 {
+		debounce = time.Duration(cfg.Sandbox.Approvals.DebounceMs) * time.Millisecond
 	}
 	m.batcher = triage.NewBatcher(triage.BatcherOptions{
 		Apply:    batchApplier{m: m},
@@ -984,7 +984,7 @@ func (m *Manager) EndCreate(name, id string) {
 // (openshell.workdir.undo_ignored): the directory names and the cap on the
 // copies, or nothing while the key is off.
 func (m *Manager) keepIgnored() ([]string, int64) {
-	u := m.config().OpenShell.Workdir.UndoIgnored
+	u := m.config().Sandbox.Workdir.UndoIgnored
 	if !u.Enabled {
 		return nil, 0
 	}

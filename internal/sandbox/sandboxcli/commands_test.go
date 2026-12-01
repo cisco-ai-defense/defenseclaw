@@ -433,7 +433,7 @@ func TestUndo(t *testing.T) {
 	restoredDeps, overCap, vendor := deps, deps, deps
 	restoredDeps.Restored, overCap.OverCap, vendor.Path = true, true, "vendor/"
 	undoIgnoredOn := func(ta *testApp) {
-		ta.Cfg.OpenShell.Workdir.UndoIgnored = config.OpenShellUndoIgnoredConfig{Enabled: true, MaxMB: 64}
+		ta.Cfg.Sandbox.Workdir.UndoIgnored = config.SandboxUndoIgnoredConfig{Enabled: true, MaxMB: 64}
 	}
 	readme := []workspace.TreeChange{{Path: "README.md", Status: "M"}}
 	before, after := strings.Repeat("a", 40), strings.Repeat("b", 40)
@@ -1488,47 +1488,47 @@ func TestPolicyEdit(t *testing.T) {
 	writeConfig(t, ta, "")
 	ta.ok(t, ta.PolicyEdit(bg, "allow", []string{"Registry.NPMjs.org", "*.pypi.org"}))
 	ta.ok(t, ta.PolicyEdit(bg, "block", []string{"paste.example"}))
-	if c := loadConfig(t, ta); !slices.Equal(c.OpenShell.Egress.Allow, []string{"registry.npmjs.org", "*.pypi.org"}) ||
-		!slices.Equal(c.OpenShell.Egress.Block, []string{"paste.example"}) {
-		t.Fatalf("egress = %+v", c.OpenShell.Egress)
+	if c := loadConfig(t, ta); !slices.Equal(c.Sandbox.Egress.Allow, []string{"registry.npmjs.org", "*.pypi.org"}) ||
+		!slices.Equal(c.Sandbox.Egress.Block, []string{"paste.example"}) {
+		t.Fatalf("egress = %+v", c.Sandbox.Egress)
 	}
 	// GAP-0151: no command took one entry off a list; `config unset` emptied
 	// the whole list. (Each command loads config.yaml as it starts.)
 	ta.Cfg = loadConfig(t, ta)
 	ta.ok(t, ta.fresh().PolicyRemove(bg, "allow", []string{"*.PyPI.org", "other.example"}))
-	has(t, ta.output(), "removed *.pypi.org from openshell.egress.allow", "other.example is not in openshell.egress.allow")
+	has(t, ta.output(), "removed *.pypi.org from sandbox.egress.allow", "other.example is not in sandbox.egress.allow")
 	ta.ok(t, ta.PolicyRemove(bg, "block", []string{"paste.example"}))
 	ta.Cfg = loadConfig(t, ta)
-	if !slices.Equal(ta.Cfg.OpenShell.Egress.Allow, []string{"registry.npmjs.org"}) || len(ta.Cfg.OpenShell.Egress.Block) != 0 {
-		t.Fatalf("egress after the removals = %+v", ta.Cfg.OpenShell.Egress)
+	if !slices.Equal(ta.Cfg.Sandbox.Egress.Allow, []string{"registry.npmjs.org"}) || len(ta.Cfg.Sandbox.Egress.Block) != 0 {
+		t.Fatalf("egress after the removals = %+v", ta.Cfg.Sandbox.Egress)
 	}
-	wantErr(t, ta.PolicyRemove(bg, "block", []string{"paste.example"}), "paste.example is not in openshell.egress.block")
+	wantErr(t, ta.PolicyRemove(bg, "block", []string{"paste.example"}), "paste.example is not in sandbox.egress.block")
 	off := false
 	for _, c := range []struct {
 		name  string
-		admin config.OpenShellAdminConfig
+		admin config.SandboxAdminConfig
 		host  string
 		want  string
 	}{
-		{"a catch-all", config.OpenShellAdminConfig{}, "*", ""},
-		{"a managed install", config.OpenShellAdminConfig{}, "x.example", sandboxapi.AdminMessage},
-		{"a Secure Client install", config.OpenShellAdminConfig{}, "x.example", sandboxapi.AdminMessage},
-		{"egress_block", config.OpenShellAdminConfig{EgressBlock: []string{"example.net"}}, "example.net",
+		{"a catch-all", config.SandboxAdminConfig{}, "*", ""},
+		{"a managed install", config.SandboxAdminConfig{}, "x.example", sandboxapi.AdminMessage},
+		{"a Secure Client install", config.SandboxAdminConfig{}, "x.example", sandboxapi.AdminMessage},
+		{"egress_block", config.SandboxAdminConfig{EgressBlock: []string{"example.net"}}, "example.net",
 			"blocked by your organization's DefenseClaw policy: egress.allow — example.net is on your organization's blocklist (example.net) (openshell.admin.egress_block)"},
-		{"egress_block wildcard", config.OpenShellAdminConfig{EgressBlock: []string{"*.example.net"}}, "*.api.example.net", "openshell.admin.egress_block"},
-		{"egress_block subdomain", config.OpenShellAdminConfig{EgressBlock: []string{"example.net"}}, "www.example.net",
+		{"egress_block wildcard", config.SandboxAdminConfig{EgressBlock: []string{"*.example.net"}}, "*.api.example.net", "openshell.admin.egress_block"},
+		{"egress_block subdomain", config.SandboxAdminConfig{EgressBlock: []string{"example.net"}}, "www.example.net",
 			"www.example.net is on your organization's blocklist (example.net) (openshell.admin.egress_block)"},
-		{"egress_block subdomain wildcard", config.OpenShellAdminConfig{EgressBlock: []string{"Example.NET."}}, "*.cdn.example.net",
+		{"egress_block subdomain wildcard", config.SandboxAdminConfig{EgressBlock: []string{"Example.NET."}}, "*.cdn.example.net",
 			"*.cdn.example.net is on your organization's blocklist (Example.NET.) (openshell.admin.egress_block)"},
-		{"egress_allow_only", config.OpenShellAdminConfig{EgressAllowOnly: []string{"*.github.com"}}, "example.com",
+		{"egress_allow_only", config.SandboxAdminConfig{EgressAllowOnly: []string{"*.github.com"}}, "example.com",
 			"example.com is not on your organization's list of allowed destinations (openshell.admin.egress_allow_only)"},
-		{"allow_unblock", config.OpenShellAdminConfig{AllowUnblock: &off}, "example.com",
+		{"allow_unblock", config.SandboxAdminConfig{AllowUnblock: &off}, "example.com",
 			"your own allow entries are ignored; ask your administrator to add destinations (openshell.admin.allow_unblock)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			ta := newTestApp(t, "")
 			writeConfig(t, ta, "")
-			ta.Cfg.OpenShell.Admin = c.admin
+			ta.Cfg.Sandbox.Admin = c.admin
 			managedInstall := strings.HasSuffix(c.name, "install")
 			switch c.name {
 			case "a managed install":
@@ -1557,11 +1557,11 @@ func TestPolicyEdit(t *testing.T) {
 	}
 	ta = newTestApp(t, "")
 	writeConfig(t, ta, "")
-	ta.Cfg.OpenShell.Admin = config.OpenShellAdminConfig{EgressAllowOnly: []string{"*.github.com"}, EgressBlock: []string{"example.net", "*.example.org", "example.org"}}
+	ta.Cfg.Sandbox.Admin = config.SandboxAdminConfig{EgressAllowOnly: []string{"*.github.com"}, EgressBlock: []string{"example.net", "*.example.org", "example.org"}}
 	ta.ok(t, ta.PolicyEdit(bg, "allow", []string{"api.github.com"}))
 	// Only the organization's blocklist widens: an allow entry for a
 	// subdomain of a bare allow-only name is still refused.
-	ta.Cfg.OpenShell.Admin.EgressAllowOnly = []string{"github.com"}
+	ta.Cfg.Sandbox.Admin.EgressAllowOnly = []string{"github.com"}
 	wantErr(t, ta.PolicyEdit(bg, "allow", []string{"api.github.com"}), "api.github.com is not on your organization's list of allowed destinations")
 	if c := ta.adminCheck(); c.Status != openshell.StatusPass || strings.Contains(c.Detail, "subdomains") {
 		t.Fatalf("doctor check = %+v", c)
@@ -1574,7 +1574,7 @@ func TestPolicyAllowWarnsWhenTheGuardAlwaysRefusesAnAddress(t *testing.T) {
 	ta.ok(t, ta.PolicyEdit(bg, "allow", []string{"169.254.169.254", "registry.npmjs.org"}))
 	has(t, ta.output(), "169.254.169.254 is a loopback, link-local, cloud metadata or reserved address", "this allow entry cannot open it")
 	lacks(t, ta.output(), "registry.npmjs.org is a loopback")
-	if got := loadConfig(t, ta).OpenShell.Egress.Allow; !slices.Equal(got, []string{"169.254.169.254", "registry.npmjs.org"}) {
+	if got := loadConfig(t, ta).Sandbox.Egress.Allow; !slices.Equal(got, []string{"169.254.169.254", "registry.npmjs.org"}) {
 		t.Fatalf("saved allow entries = %v", got)
 	}
 }
@@ -1601,7 +1601,7 @@ func TestPolicyEditKeepsConcurrentWrites(t *testing.T) {
 	// The daemon saves an always-block after ta.Cfg was loaded.
 	writeConfig(t, ta, "  egress:\n    block:\n      - evil.example\n")
 	ta.ok(t, ta.PolicyEdit(bg, "block", []string{"other.example"}))
-	if got := loadConfig(t, ta).OpenShell.Egress.Block; !slices.Equal(got, []string{"evil.example", "other.example"}) {
+	if got := loadConfig(t, ta).Sandbox.Egress.Block; !slices.Equal(got, []string{"evil.example", "other.example"}) {
 		t.Fatalf("block = %v, want the host the daemon saved kept", got)
 	}
 
@@ -1623,7 +1623,7 @@ func TestPolicyEditKeepsConcurrentWrites(t *testing.T) {
 			t.Fatalf("%s: %v", hosts[i], err)
 		}
 	}
-	got := loadConfig(t, ta).OpenShell.Egress.Block
+	got := loadConfig(t, ta).Sandbox.Egress.Block
 	for _, h := range append([]string{"evil.example", "other.example"}, hosts...) {
 		if !slices.Contains(got, h) {
 			t.Fatalf("block = %v, lost %s", got, h)
@@ -1643,33 +1643,33 @@ func TestAdminRefusalsSayWhy(t *testing.T) {
 	}
 	for _, c := range []struct {
 		name   string
-		admin  config.OpenShellAdminConfig
+		admin  config.SandboxAdminConfig
 		action packs.Action
 		want   string
 	}{
-		{"allowed_harnesses", config.OpenShellAdminConfig{AllowedHarnesses: []string{"claudecode"}}, packs.Action{Kind: packs.ActionHarness, Harness: "codex"},
+		{"allowed_harnesses", config.SandboxAdminConfig{AllowedHarnesses: []string{"claudecode"}}, packs.Action{Kind: packs.ActionHarness, Harness: "codex"},
 			"blocked by your organization's DefenseClaw policy: harness — your organization allows only claude (openshell.admin.allowed_harnesses); ask your administrator if you need it"},
-		{"allow_unblock", config.OpenShellAdminConfig{AllowUnblock: &off}, packs.Action{Kind: packs.ActionUnblock, Host: "example.org"},
+		{"allow_unblock", config.SandboxAdminConfig{AllowUnblock: &off}, packs.Action{Kind: packs.ActionUnblock, Host: "example.org"},
 			"blocked by your organization's DefenseClaw policy: egress.unblock — blocked destinations cannot be unblocked; ask your administrator (openshell.admin.allow_unblock)"},
-		{"egress_block", config.OpenShellAdminConfig{EgressBlock: []string{"*.example.net"}}, packs.Action{Kind: packs.ActionUnblock, Host: "www.example.net"},
+		{"egress_block", config.SandboxAdminConfig{EgressBlock: []string{"*.example.net"}}, packs.Action{Kind: packs.ActionUnblock, Host: "www.example.net"},
 			"egress.unblock — www.example.net matches *.example.net on your organization's blocklist (openshell.admin.egress_block); ask your administrator if you need it"},
-		{"egress_allow_only", config.OpenShellAdminConfig{EgressAllowOnly: []string{"*.github.com"}}, packs.Action{Kind: packs.ActionUnblock, Host: "example.org"},
+		{"egress_allow_only", config.SandboxAdminConfig{EgressAllowOnly: []string{"*.github.com"}}, packs.Action{Kind: packs.ActionUnblock, Host: "example.org"},
 			"— example.org is not on your organization's list of allowed destinations (openshell.admin.egress_allow_only); ask your administrator if you need it"},
-		{"allow_mount", config.OpenShellAdminConfig{AllowMount: &off}, packs.Action{Kind: packs.ActionMount, Path: project},
+		{"allow_mount", config.SandboxAdminConfig{AllowMount: &off}, packs.Action{Kind: packs.ActionMount, Path: project},
 			"workdir.mode — live host mounts are disabled; use copy mode (openshell.admin.allow_mount); run it with --copy (a sandbox that mounts the folder live must be deleted and run again with --copy)"},
-		{"require_copy_for", config.OpenShellAdminConfig{AllowMount: &on, RequireCopyFor: []string{project}}, packs.Action{Kind: packs.ActionMount, Path: project},
+		{"require_copy_for", config.SandboxAdminConfig{AllowMount: &on, RequireCopyFor: []string{project}}, packs.Action{Kind: packs.ActionMount, Path: project},
 			"your organization requires copy mode for projects matching " + project + " (openshell.admin.require_copy_for); run it with --copy"},
-		{"allow_host_ports", config.OpenShellAdminConfig{AllowHostPorts: &off}, packs.Action{Kind: packs.ActionHostPort, Port: 3000},
+		{"allow_host_ports", config.SandboxAdminConfig{AllowHostPorts: &off}, packs.Action{Kind: packs.ActionHostPort, Port: 3000},
 			"mcp.host_ports — host ports cannot be opened to sandboxes (openshell.admin.allow_host_ports); run it without --host-port"},
-		{"allow_yolo", config.OpenShellAdminConfig{AllowYolo: &off}, packs.Action{Kind: packs.ActionYolo},
+		{"allow_yolo", config.SandboxAdminConfig{AllowYolo: &off}, packs.Action{Kind: packs.ActionYolo},
 			"yolo — skip-permissions mode is disabled; the harness keeps its permission prompts (openshell.admin.allow_yolo)"},
-		{"allow_learn_mode", config.OpenShellAdminConfig{AllowLearnMode: &off}, packs.Action{Kind: packs.ActionLearnMode},
+		{"allow_learn_mode", config.SandboxAdminConfig{AllowLearnMode: &off}, packs.Action{Kind: packs.ActionLearnMode},
 			"learn — learn mode is disabled (openshell.admin.allow_learn_mode)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			cfg := &config.Config{DataDir: t.TempDir()}
-			cfg.OpenShell.Enabled = true
-			cfg.OpenShell.Admin = c.admin
+			cfg.Sandbox.Enabled = true
+			cfg.Sandbox.Admin = c.admin
 			eff, _, err := packs.Resolve(cfg, packs.Flags{Harness: "claudecode", Project: project})
 			if err != nil {
 				t.Fatal(err)
@@ -1743,7 +1743,7 @@ func TestPolicyShowExplainSuggest(t *testing.T) {
 func TestPolicyOutputFormatting(t *testing.T) {
 	on, off := true, false
 	ta := newTestApp(t, "")
-	ta.Cfg.OpenShell.Admin = config.OpenShellAdminConfig{RequiredPack: "strict", AllowYolo: &off, AllowMount: &on,
+	ta.Cfg.Sandbox.Admin = config.SandboxAdminConfig{RequiredPack: "strict", AllowYolo: &off, AllowMount: &on,
 		RequireCopyFor: []string{"~/clients/*"}, EgressAllowOnly: []string{"*.github.com"}}
 	var masks []string
 	for i := 0; i < 24; i++ {
@@ -1783,7 +1783,7 @@ func TestPolicyShowsTheLargeUploadBlock(t *testing.T) {
 		sandboxapi.Setting{Key: "egress.block_large_uploads", Value: "false", Source: "pack", Origin: "pack balanced"})
 	ta.ok(t, ta.PolicyShow(bg, PolicyOptions{}))
 	lacks(t, ta.output(), "egress.block_large_uploads")
-	ta.Cfg.OpenShell.Admin.BlockLargeUploads = true
+	ta.Cfg.Sandbox.Admin.BlockLargeUploads = true
 	ta.daemon.explain.Settings[len(ta.daemon.explain.Settings)-1] = sandboxapi.Setting{Key: "egress.block_large_uploads", Value: "true",
 		Source: "admin", Origin: "openshell.admin.block_large_uploads"}
 	ta.ok(t, ta.fresh().PolicyShow(bg, PolicyOptions{}))
@@ -1794,7 +1794,7 @@ func TestPolicyShowsTheLargeUploadBlock(t *testing.T) {
 
 func TestPackCommands(t *testing.T) {
 	ta := newTestApp(t, "")
-	ta.Cfg.OpenShell.PackDir = filepath.Join(ta.Cfg.DataDir, "policies", "sandbox")
+	ta.Cfg.Sandbox.PackDir = filepath.Join(ta.Cfg.DataDir, "policies", "sandbox")
 	ta.ok(t, ta.PackList(PackOptions{}))
 	has(t, ta.output(), "open", "balanced", "strict", "sha256:")
 	ta.ok(t, ta.fresh().PackList(PackOptions{Output: OutputJSON}))
@@ -1815,7 +1815,7 @@ func TestPackCommands(t *testing.T) {
 	// cut with "…" (manual test L10).
 	ta.out.Reset()
 	key := "a_key_no_pack_format_has_ever_had_" + strings.Repeat("x", 60)
-	writeFile(t, filepath.Join(ta.Cfg.OpenShell.PackDir, "broken", "pack.yaml"), "version: 1\nname: broken\n"+key+": 1\n")
+	writeFile(t, filepath.Join(ta.Cfg.Sandbox.PackDir, "broken", "pack.yaml"), "version: 1\nname: broken\n"+key+": 1\n")
 	ta.ok(t, ta.PackList(PackOptions{}))
 	has(t, ta.output(), "invalid (see below)", "✗ broken: ", key)
 	lacks(t, ta.output(), "…")
@@ -1825,8 +1825,8 @@ func TestPackCommands(t *testing.T) {
 // policy show and explain name the chain.
 func TestPackChainIsShown(t *testing.T) {
 	ta := newTestApp(t, "")
-	ta.Cfg.OpenShell.PackDir = filepath.Join(ta.Cfg.DataDir, "policies", "sandbox")
-	file := filepath.Join(ta.Cfg.OpenShell.PackDir, "team", "pack.yaml")
+	ta.Cfg.Sandbox.PackDir = filepath.Join(ta.Cfg.DataDir, "policies", "sandbox")
+	file := filepath.Join(ta.Cfg.Sandbox.PackDir, "team", "pack.yaml")
 	writeFile(t, file, "version: 1\nname: team\nextends: balanced\negress: {allow: [example.org]}\n")
 	ta.ok(t, ta.PackList(PackOptions{}))
 	has(t, ta.output(), "custom, extends balanced")
@@ -1855,14 +1855,14 @@ func TestEnableDisableWrappers(t *testing.T) {
 		t.Fatalf(".zshrc:\n%s", zshrc)
 	}
 	has(t, string(bashrc), "sandbox run codex")
-	if c := loadConfig(t, ta); !slices.Equal(c.OpenShell.Wrappers, []string{"claudecode", "codex"}) {
-		t.Fatalf("openshell.wrappers = %v", c.OpenShell.Wrappers)
+	if c := loadConfig(t, ta); !slices.Equal(c.Sandbox.Wrappers, []string{"claudecode", "codex"}) {
+		t.Fatalf("openshell.wrappers = %v", c.Sandbox.Wrappers)
 	}
 	ta.ok(t, ta.Disable(WrapperOptions{Harness: "claude"}))
 	zshrc, _ = os.ReadFile(filepath.Join(ta.home, ".zshrc"))
 	lacks(t, string(zshrc), "sandbox run")
-	if c := loadConfig(t, ta); !slices.Equal(c.OpenShell.Wrappers, []string{"codex"}) {
-		t.Fatalf("openshell.wrappers = %v", c.OpenShell.Wrappers)
+	if c := loadConfig(t, ta); !slices.Equal(c.Sandbox.Wrappers, []string{"codex"}) {
+		t.Fatalf("openshell.wrappers = %v", c.Sandbox.Wrappers)
 	}
 	if err := ta.Enable(WrapperOptions{Harness: "claude", Shell: "tcsh"}); err == nil {
 		t.Fatal("an unsupported shell was accepted")
@@ -1877,7 +1877,7 @@ func TestEnableRefusesWhileSandboxesCannotRun(t *testing.T) {
 		setup func(*testApp)
 		want  string
 	}{
-		{"config off", func(ta *testApp) { ta.Cfg.OpenShell.Enabled = false }, "sandboxes are off"},
+		{"config off", func(ta *testApp) { ta.Cfg.Sandbox.Enabled = false }, "sandboxes are off"},
 		{"daemon off", func(ta *testApp) { ta.daemon.status.Enabled = false }, "sandboxes are off"},
 		{"unavailable", func(ta *testApp) { ta.daemon.status.Available = false }, "sandboxes are unavailable"},
 	} {
@@ -1894,8 +1894,8 @@ func TestEnableRefusesWhileSandboxesCannotRun(t *testing.T) {
 			if _, statErr := os.Stat(filepath.Join(ta.home, ".zshrc")); !errors.Is(statErr, os.ErrNotExist) {
 				t.Fatalf(".zshrc was written: %v", statErr)
 			}
-			if c := loadConfig(t, ta); len(c.OpenShell.Wrappers) != 0 {
-				t.Fatalf("openshell.wrappers = %v", c.OpenShell.Wrappers)
+			if c := loadConfig(t, ta); len(c.Sandbox.Wrappers) != 0 {
+				t.Fatalf("openshell.wrappers = %v", c.Sandbox.Wrappers)
 			}
 			// disable still works, to undo a wrapper an older build wrote.
 			ta.ok(t, ta.Disable(WrapperOptions{Harness: "claude"}))
@@ -1910,8 +1910,8 @@ func TestWrappersInACustomRCFile(t *testing.T) {
 	writeConfig(t, ta, "")
 	custom := filepath.Join(ta.home, "dotfiles", "shell.rc")
 	ta.ok(t, ta.Enable(WrapperOptions{Harness: "claude", Shell: "bash", RC: custom}))
-	if c := loadConfig(t, ta); !slices.Equal(c.OpenShell.Wrappers, []string{"claudecode"}) {
-		t.Fatalf("openshell.wrappers = %v", c.OpenShell.Wrappers)
+	if c := loadConfig(t, ta); !slices.Equal(c.Sandbox.Wrappers, []string{"claudecode"}) {
+		t.Fatalf("openshell.wrappers = %v", c.Sandbox.Wrappers)
 	}
 	has(t, ta.wrappersCheck(bg, false).Detail, "~/dotfiles/shell.rc")
 	ta.ok(t, ta.Teardown(bg, TeardownOptions{DryRun: true}))
@@ -1920,8 +1920,8 @@ func TestWrappersInACustomRCFile(t *testing.T) {
 	if b, err := wrapper.Read(custom); err != nil || len(b.Wraps) != 0 {
 		t.Fatalf("custom rc after disable = %+v, %v", b, err)
 	}
-	if c := loadConfig(t, ta); len(c.OpenShell.Wrappers) != 0 {
-		t.Fatalf("openshell.wrappers = %v", c.OpenShell.Wrappers)
+	if c := loadConfig(t, ta); len(c.Sandbox.Wrappers) != 0 {
+		t.Fatalf("openshell.wrappers = %v", c.Sandbox.Wrappers)
 	}
 	if r, err := ta.loadReceipt(); err != nil || len(r.Wrappers) != 0 {
 		t.Fatalf("receipt wrappers after the last disable = %+v, %v", r, err)
@@ -2048,7 +2048,7 @@ func TestDetectLLMNotes(t *testing.T) {
 		{"claude none", nil, claude, "none", nil, []string{"stores a real token the agent can read"}, ""},
 		{"claude not installed", func(ta *testApp) { ta.LookPath = func(string) (string, error) { return "", errors.New("not found") } }, claude, "", nil,
 			[]string{"(set ANTHROPIC_API_KEY, or set AWS_BEARER_TOKEN_BEDROCK for Amazon Bedrock); a login inside"}, "setup-token"},
-		{"claude wrapped", func(ta *testApp) { ta.Cfg.OpenShell.Wrappers = []string{"claudecode"} }, claude, "", nil,
+		{"claude wrapped", func(ta *testApp) { ta.Cfg.Sandbox.Wrappers = []string{"claudecode"} }, claude, "", nil,
 			[]string{"CLAUDE_CODE_OAUTH_TOKEN from `DEFENSECLAW_NO_SANDBOX=1 claude setup-token`"}, ""},
 		{"hermes provider key", nil, harnessSpec(t, "hermes"), "", map[string]bool{"HERMES_DEFENSECLAW_API_KEY": true},
 			[]string{"HERMES_DEFENSECLAW_API_KEY comes from --credential"}, ""},

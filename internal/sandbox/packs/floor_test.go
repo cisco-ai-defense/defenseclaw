@@ -56,7 +56,7 @@ func TestResolveExplicitSubject(t *testing.T) {
 	peerPack := writePack(t, filepath.Join(peerHome, "packs"), "team", customPack("team"))
 	const peerUID = 5151
 	fakeOwners(t, func(fs.FileInfo) int { return peerUID })
-	cfg := testConfig(func(o *config.OpenShellConfig) {
+	cfg := testConfig(func(o *config.SandboxConfig) {
 		o.PackDir, o.Pack = "~/packs", "team"
 		o.Admin.RequireCopyFor = []string{"~/customer-*"}
 	})
@@ -110,11 +110,11 @@ func TestResolveSubjectReadsOnlyTheAdministratorsPacks(t *testing.T) {
 		inspected = append(inspected, info.Name())
 		return owner(info)
 	}
-	cfg := testConfig(func(o *config.OpenShellConfig) { o.PackDir, o.Pack = packDir, "corp" })
+	cfg := testConfig(func(o *config.SandboxConfig) { o.PackDir, o.Pack = packDir, "corp" })
 	cfg.PolicyDir = filepath.Join(root, "policy")
 	carolHome := t.TempDir()
 	carol := &Subject{UID: 5151, Home: carolHome}
-	required := config.OpenShellAdminConfig{RequiredPack: "strictcorp"}
+	required := config.SandboxAdminConfig{RequiredPack: "strictcorp"}
 	const refused = "is not a pack this computer can load for you"
 
 	for _, ref := range []string{
@@ -181,7 +181,7 @@ func TestResolveSubjectReadsOnlyTheAdministratorsPacks(t *testing.T) {
 	// Under a required pack the offered chain is that pack's, and any
 	// other --pack is a violation: the required pack runs.
 	r := &resolver{admin: required, subject: *carol, explicit: true}
-	if !r.offeredParent(cfg.OpenShell, "strictcorp") || r.offeredParent(cfg.OpenShell, "corp") {
+	if !r.offeredParent(cfg.Sandbox, "strictcorp") || r.offeredParent(cfg.Sandbox, "corp") {
 		t.Fatal("offered parents under a required pack")
 	}
 	_, violations = mustResolve(t, cfg, Flags{Subject: carol, Floor: &required, Pack: mine, UserPack: extends("contractors")})
@@ -192,7 +192,7 @@ func TestResolveSubjectReadsOnlyTheAdministratorsPacks(t *testing.T) {
 // the account it resolves for (GAP-0082).
 func TestResolveFloorAndBytesNeedASubject(t *testing.T) {
 	cfg := testConfig(nil)
-	floor := config.OpenShellAdminConfig{AllowYolo: boolPtr(false)}
+	floor := config.SandboxAdminConfig{AllowYolo: boolPtr(false)}
 	if _, _, err := Resolve(cfg, Flags{Floor: &floor}); err == nil || !strings.Contains(err.Error(), "floor needs the account") {
 		t.Fatalf("floor without a subject: %v", err)
 	}
@@ -208,7 +208,7 @@ func TestResolveFloorAndBytesNeedASubject(t *testing.T) {
 func TestResolveLockedPackIgnoresBytesForTheConfiguredPack(t *testing.T) {
 	root := t.TempDir()
 	corp := filepath.Join(writePack(t, filepath.Join(root, "admin"), "corp", denyPack("corp")), PackFileName)
-	cfg := testConfig(func(o *config.OpenShellConfig) {
+	cfg := testConfig(func(o *config.SandboxConfig) {
 		o.PackDir, o.Pack = filepath.Join(root, "packs"), corp
 		o.Admin.Locked = []string{"pack"}
 	})
@@ -247,7 +247,7 @@ func TestResolveProjectRealRequireCopy(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	cfg := testConfig(func(o *config.OpenShellConfig) {
+	cfg := testConfig(func(o *config.SandboxConfig) {
 		o.Admin.RequireCopyFor = []string{filepath.Join(root, "src", "customer-*")}
 	})
 	// A link in the user's home this process cannot follow.
@@ -283,7 +283,7 @@ func TestResolveUserPack(t *testing.T) {
 	root := t.TempDir()
 	packDir := filepath.Join(root, "packs")
 	me := ownSubject(t, root)
-	cfg := testConfig(func(o *config.OpenShellConfig) { o.PackDir = packDir })
+	cfg := testConfig(func(o *config.SandboxConfig) { o.PackDir = packDir })
 	mine := filepath.Join(root, "mine", PackFileName)
 	body := []byte(customPack("team"))
 	for _, ref := range []string{mine, "~/mine/pack.yaml"} {
@@ -311,7 +311,7 @@ func TestResolveUserPack(t *testing.T) {
 	// the administrator's in managed_enterprise.
 	writePack(t, packDir, "base", customPack("base"))
 	child := []byte("version: 1\nname: child\nextends: base\nharness: {yolo: false}\n")
-	offered := testConfig(func(o *config.OpenShellConfig) { o.PackDir, o.Pack = packDir, "base" })
+	offered := testConfig(func(o *config.SandboxConfig) { o.PackDir, o.Pack = packDir, "base" })
 	if eff, _ := mustResolve(t, offered, Flags{Subject: me, Pack: mine, UserPack: child}); eff.Pack.Extends != "base" {
 		t.Fatalf("extends %q", eff.Pack.Extends)
 	}
@@ -321,7 +321,7 @@ func TestResolveUserPack(t *testing.T) {
 
 	// Under a required pack, bytes with its content are not a loosening.
 	writePack(t, packDir, "corp", customPack("corp"))
-	required := testConfig(func(o *config.OpenShellConfig) { o.PackDir, o.Admin.RequiredPack = packDir, "corp" })
+	required := testConfig(func(o *config.SandboxConfig) { o.PackDir, o.Admin.RequiredPack = packDir, "corp" })
 	elsewhere := filepath.Join(t.TempDir(), "corp.yaml")
 	_, violations := mustResolve(t, required, Flags{Subject: me, Pack: elsewhere, UserPack: []byte(customPack("corp"))})
 	wantViolations(t, violations)
@@ -334,9 +334,9 @@ func TestResolveUserPack(t *testing.T) {
 func TestResolveFloor(t *testing.T) {
 	cfg := testConfig(nil)
 	me := ownSubject(t, t.TempDir())
-	floor := config.OpenShellAdminConfig{
+	floor := config.SandboxAdminConfig{
 		AllowYolo:       boolPtr(false),
-		MaxResources:    config.OpenShellResourcesConfig{CPU: "2"},
+		MaxResources:    config.SandboxResourcesConfig{CPU: "2"},
 		ProcessTree:     boolPtr(true),
 		OnSilence:       OnSilenceStop,
 		MaxSilenceAfter: "30s",
@@ -360,12 +360,12 @@ func TestResolveFloor(t *testing.T) {
 		t.Fatalf("base yolo %v admin %+v", base.Yolo, base.Admin)
 	}
 
-	denied := config.OpenShellAdminConfig{Allowed: boolPtr(false)}
+	denied := config.SandboxAdminConfig{Allowed: boolPtr(false)}
 	_, violations = mustResolve(t, cfg, Flags{Subject: me, Floor: &denied})
 	if v := FirstFatal(violations); v == nil || v.Constraint != "openshell.admin.allowed" || !v.Admin() {
 		t.Fatalf("allowed false: %+v", violations)
 	}
-	bad := config.OpenShellAdminConfig{MaxSilenceAfter: "soon"}
+	bad := config.SandboxAdminConfig{MaxSilenceAfter: "soon"}
 	if _, _, err := Resolve(cfg, Flags{Subject: me, Floor: &bad}); err == nil || !strings.Contains(err.Error(), "max_silence_after") {
 		t.Fatalf("bad max_silence_after: %v", err)
 	}
@@ -376,7 +376,7 @@ func TestResolveFloor(t *testing.T) {
 		t.Fatal("changing a returned floor changed the Effective")
 	}
 	var none *Effective
-	if none.AllowYolo() || none.Digest() != "" || none.MaxResources() != (config.OpenShellResourcesConfig{}) || !none.Floor().IsZero() {
+	if none.AllowYolo() || none.Digest() != "" || none.MaxResources() != (config.SandboxResourcesConfig{}) || !none.Floor().IsZero() {
 		t.Fatal("a nil Effective must allow nothing and report nothing")
 	}
 }
@@ -385,7 +385,7 @@ func TestResolveFloor(t *testing.T) {
 // organization's in every setting: Resolve re-checks it at each create, and
 // ProfilePackCheck (the configuration load's hook) refuses it at load.
 func TestResolveFloorPackStrictness(t *testing.T) {
-	cfg := testConfig(func(o *config.OpenShellConfig) { o.Admin.RequiredPack = "balanced" })
+	cfg := testConfig(func(o *config.SandboxConfig) { o.Admin.RequiredPack = "balanced" })
 	me := ownSubject(t, t.TempDir())
 	for _, tc := range []struct {
 		name, pack, err string
@@ -396,7 +396,7 @@ func TestResolveFloorPackStrictness(t *testing.T) {
 		{"dropped", "", "drops the organization's required pack balanced"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			floor := config.OpenShellAdminConfig{RequiredPack: tc.pack}
+			floor := config.SandboxAdminConfig{RequiredPack: tc.pack}
 			_, _, err := Resolve(cfg, Flags{Subject: me, Floor: &floor})
 			check := ProfilePackCheck(cfg, "balanced", tc.pack, "")
 			for _, got := range []error{err, check} {
@@ -413,10 +413,10 @@ func TestResolveFloorPackStrictness(t *testing.T) {
 	}
 	// The organization's pin holds under a profile's own pack, and the
 	// profile's pack comes with its own pin (TightenOpenShellAdmin).
-	pinned := testConfig(func(o *config.OpenShellConfig) {
+	pinned := testConfig(func(o *config.SandboxConfig) {
 		o.Admin.RequiredPack, o.Admin.RequiredPackDigest = "balanced", "sha256:"+strings.Repeat("0", 64)
 	})
-	floor := config.OpenShellAdminConfig{RequiredPack: "strict"}
+	floor := config.SandboxAdminConfig{RequiredPack: "strict"}
 	for _, err := range []error{
 		func() error { _, _, err := Resolve(pinned, Flags{Subject: me, Floor: &floor}); return err }(),
 		ProfilePackCheck(pinned, "balanced", "strict", ""),
@@ -463,7 +463,7 @@ func TestProfilePackTightensTheDefaultPackAndMatchesItsPin(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := testConfig(nil)
-			floor := config.OpenShellAdminConfig{RequiredPack: tc.pack, RequiredPackDigest: tc.digest}
+			floor := config.SandboxAdminConfig{RequiredPack: tc.pack, RequiredPackDigest: tc.digest}
 			_, _, resolveErr := Resolve(cfg, Flags{Subject: me, Floor: &floor})
 			cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{"contractors": {Sandbox: &floor}}
 			loadErr := cfg.ValidateGuardrailProfiles()
@@ -495,12 +495,12 @@ func TestEffectiveDigest(t *testing.T) {
 	if other := digest(Flags{Harness: "claudecode", Subject: &Subject{UID: 7, Home: t.TempDir()}}); other != base {
 		t.Fatalf("digest depends on the account: %s %s", base, other)
 	}
-	floor := config.OpenShellAdminConfig{EgressBlock: []string{"files.example.net"}}
+	floor := config.SandboxAdminConfig{EgressBlock: []string{"files.example.net"}}
 	for _, changed := range []Flags{
 		{Harness: "codex"},
 		{Harness: "claudecode", Copy: true},
 		{Harness: "claudecode", Subject: me, Floor: &floor},
-		{Harness: "claudecode", Subject: me, Floor: &config.OpenShellAdminConfig{RequestAccess: "ask the help desk"}},
+		{Harness: "claudecode", Subject: me, Floor: &config.SandboxAdminConfig{RequestAccess: "ask the help desk"}},
 	} {
 		if d := digest(changed); d == base {
 			t.Fatalf("flags %+v kept digest %s", changed, d)
@@ -514,11 +514,11 @@ func TestEffectiveDigest(t *testing.T) {
 // (GAP-0081).
 func TestEffectiveWireRoundTrip(t *testing.T) {
 	cfg := testConfig(nil)
-	floor := config.OpenShellAdminConfig{
+	floor := config.SandboxAdminConfig{
 		RequiredPack:    "strict",
 		AllowYolo:       boolPtr(false),
 		AllowMount:      boolPtr(false),
-		MaxResources:    config.OpenShellResourcesConfig{CPU: "2", Memory: "4Gi"},
+		MaxResources:    config.SandboxResourcesConfig{CPU: "2", Memory: "4Gi"},
 		EgressBlock:     []string{"files.example.net"},
 		Allowed:         boolPtr(true),
 		RequiredFor:     []string{"claudecode"},
@@ -553,7 +553,7 @@ func TestEffectiveWireRoundTrip(t *testing.T) {
 	}
 	// The daemon reads only "floor", with a YAML decoder.
 	var wire struct {
-		Floor *config.OpenShellAdminConfig `yaml:"floor"`
+		Floor *config.SandboxAdminConfig `yaml:"floor"`
 	}
 	if err := yaml.Unmarshal(data, &wire); err != nil || wire.Floor == nil || !reflect.DeepEqual(*wire.Floor, floor) {
 		t.Fatalf("yaml floor %+v: %v", wire.Floor, err)
@@ -624,8 +624,8 @@ func TestCloneFloorCopiesEveryReference(t *testing.T) {
 			}
 		}
 	}
-	build := func() config.OpenShellAdminConfig {
-		var f config.OpenShellAdminConfig
+	build := func() config.SandboxAdminConfig {
+		var f config.SandboxAdminConfig
 		fill(reflect.ValueOf(&f).Elem())
 		return f
 	}
@@ -643,13 +643,13 @@ func TestCloneFloorCopiesEveryReference(t *testing.T) {
 // floor the gateway sent), a run that passes a looser --pack runs the
 // locked pack on both sides.
 func TestManagedFloorCarriesALockedPack(t *testing.T) {
-	gateway := testConfig(func(o *config.OpenShellConfig) {
+	gateway := testConfig(func(o *config.SandboxConfig) {
 		o.Pack, o.Admin.Locked = "strict", []string{"pack"}
 	})
-	daemonWith := func(floor config.OpenShellAdminConfig) *config.Config {
-		return testConfig(func(o *config.OpenShellConfig) { o.Admin = floor })
+	daemonWith := func(floor config.SandboxAdminConfig) *config.Config {
+		return testConfig(func(o *config.SandboxConfig) { o.Admin = floor })
 	}
-	flags := func(floor config.OpenShellAdminConfig) Flags {
+	flags := func(floor config.SandboxAdminConfig) Flags {
 		return Flags{Subject: ownSubject(t, t.TempDir()), Floor: &floor, Harness: "claudecode", Pack: "open"}
 	}
 	plain, _, err := gateway.SandboxFloor("")
@@ -674,7 +674,7 @@ func TestManagedFloorCarriesALockedPack(t *testing.T) {
 		}
 	}
 	// Without the lock the configured pack is only a default: no floor change.
-	unlocked := testConfig(func(o *config.OpenShellConfig) { o.Pack = "strict" })
+	unlocked := testConfig(func(o *config.SandboxConfig) { o.Pack = "strict" })
 	if f, _, err := unlocked.SandboxManagedFloor(""); err != nil || f.RequiredPack != "" {
 		t.Fatalf("unlocked managed floor = %+v %v", f, err)
 	}
@@ -692,10 +692,10 @@ func TestLockedRefusalNamesTheProfileLock(t *testing.T) {
 		{"profile lock", nil, `guardrail.profiles["engineering"].sandbox.locked`, "your profile engineering locks pack"},
 		{"organization lock", []string{"pack"}, lockedConstraint, "your organization locked pack"},
 	} {
-		cfg := testConfig(func(o *config.OpenShellConfig) {
+		cfg := testConfig(func(o *config.SandboxConfig) {
 			o.Pack, o.Admin.Locked = "strict", tc.baseLocked
 		})
-		floor := config.OpenShellAdminConfig{Locked: []string{"pack"}}
+		floor := config.SandboxAdminConfig{Locked: []string{"pack"}}
 		_, violations := mustResolve(t, cfg, Flags{Subject: ownSubject(t, t.TempDir()), Floor: &floor, FloorProfile: "engineering",
 			Harness: "claudecode", Pack: "open"})
 		wantViolations(t, violations, Violation{Key: "pack", Constraint: tc.want, Detail: tc.detail})

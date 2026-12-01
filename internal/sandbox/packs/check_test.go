@@ -31,7 +31,7 @@ import (
 func TestCheckEgressMatchesTheDecider(t *testing.T) {
 	root := t.TempDir()
 	writePack(t, root, "team", "version: 1\nname: team\nextends: balanced\negress: {allow: [artifacts.example.com], block: [bad.example.com]}\n")
-	cfg := testConfig(func(o *config.OpenShellConfig) {
+	cfg := testConfig(func(o *config.SandboxConfig) {
 		o.PackDir = root
 		o.Egress.Block = []string{"mine.example.org"}
 		o.Admin.EgressBlock = []string{"corp-banned.example"}

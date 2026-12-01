@@ -81,7 +81,7 @@ func TestDoctorChecksTheHostGitEveryRunNeeds(t *testing.T) {
 		ta := newTestApp(t, "")
 		ta.HostDoctor = func(context.Context, *openshell.Doctor) *openshell.DoctorReport { return &openshell.DoctorReport{} }
 		ta.HostGit = git
-		ta.Cfg.OpenShell.Workdir.Mode = mode
+		ta.Cfg.Sandbox.Workdir.Mode = mode
 		return ta.runDoctor(bg).Get(CheckIDHostGit)
 	}
 	if c := check(func(context.Context) (string, error) { return "2.47.3", nil }, ""); c == nil || c.Status != openshell.StatusPass || c.Detail != "git 2.47.3" {

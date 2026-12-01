@@ -86,7 +86,7 @@ func TestRepoPolicyTightens(t *testing.T) {
 	// The lists it adds to keep everything else, name it in their
 	// provenance, and its block entries refuse an unblock with its name.
 	rp := mustRepoPolicy(t, "version: 1\negress: {block: [files.example.net]}\nworkspace: {masks: [\"config/*.secret\"], review: [scripts/**]}\n")
-	eff, _ := mustResolve(t, testConfig(func(o *config.OpenShellConfig) { o.Egress.Block = []string{"other.example.org"} }),
+	eff, _ := mustResolve(t, testConfig(func(o *config.SandboxConfig) { o.Egress.Block = []string{"other.example.org"} }),
 		Flags{RepoPolicy: rp})
 	if !containsAll(eff.Egress.Block, []string{"other.example.org", "files.example.net"}) ||
 		!containsString(eff.Workspace.Masks, ".env") || !containsString(eff.Workspace.Masks, "config/*.secret") ||
@@ -102,7 +102,7 @@ func TestRepoPolicyTightens(t *testing.T) {
 		t.Fatalf("unblock = %v", err)
 	}
 	// The administrator's clamps still apply on top.
-	eff, _ = mustResolve(t, testConfig(func(o *config.OpenShellConfig) { o.Admin.MinProfile = "strict" }),
+	eff, _ = mustResolve(t, testConfig(func(o *config.SandboxConfig) { o.Admin.MinProfile = "strict" }),
 		Flags{RepoPolicy: mustRepoPolicy(t, "version: 1\nnetwork: {mode: allowlist}\n")})
 	wantSetting(t, eff, "profile", "strict", SourceAdmin, "openshell.admin.min_profile")
 }

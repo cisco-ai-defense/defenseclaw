@@ -128,8 +128,8 @@ func TestExplainNamesTheDriver(t *testing.T) {
 // again at every start. Unknown values fail closed under a maximum.
 func TestResourcesOnVM(t *testing.T) {
 	shared := packs.Resources{CPU: "2", Memory: "2048Mi"}
-	vmWith := func(t *testing.T, max config.OpenShellResourcesConfig, read bool) *harnessEnv {
-		e := newVMEnv(t, func(c *config.Config) { c.OpenShell.Admin.MaxResources = max })
+	vmWith := func(t *testing.T, max config.SandboxResourcesConfig, read bool) *harnessEnv {
+		e := newVMEnv(t, func(c *config.Config) { c.Sandbox.Admin.MaxResources = max })
 		useOpenCode(t, e)
 		if read {
 			e.m.opts.GatewayResources = func() (packs.Resources, error) { return shared, nil }
@@ -137,7 +137,7 @@ func TestResourcesOnVM(t *testing.T) {
 		return e
 	}
 
-	e := vmWith(t, config.OpenShellResourcesConfig{}, true)
+	e := vmWith(t, config.SandboxResourcesConfig{}, true)
 	sb := e.create(sandboxapi.CreateRequest{Name: "vmres", Harness: "opencode", Copy: true, CPU: "4", Memory: "8Gi"})
 	if findWarning(sb.Warnings, "cpu/memory limits have no effect on the OpenShell vm driver: every MicroVM gets [openshell.drivers.vm] vcpus and mem_mib") == "" {
 		t.Fatalf("warnings = %q", sb.Warnings)
@@ -156,14 +156,14 @@ func TestResourcesOnVM(t *testing.T) {
 
 	for _, tc := range []struct {
 		name string
-		max  config.OpenShellResourcesConfig
+		max  config.SandboxResourcesConfig
 		read bool
 		want string
 	}{
-		{"above the maximum", config.OpenShellResourcesConfig{CPU: "1"}, true,
+		{"above the maximum", config.SandboxResourcesConfig{CPU: "1"}, true,
 			"caps sandbox cpu at 1, and every sandbox on the vm driver gets 2 ([openshell.drivers.vm] vcpus)"},
-		{"memory above the maximum", config.OpenShellResourcesConfig{Memory: "1Gi"}, true, "([openshell.drivers.vm] mem_mib)"},
-		{"unknown under a maximum", config.OpenShellResourcesConfig{CPU: "8"}, false, "cannot be read"},
+		{"memory above the maximum", config.SandboxResourcesConfig{Memory: "1Gi"}, true, "([openshell.drivers.vm] mem_mib)"},
+		{"unknown under a maximum", config.SandboxResourcesConfig{CPU: "8"}, false, "cannot be read"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := vmWith(t, tc.max, tc.read)
@@ -180,7 +180,7 @@ func TestResourcesOnVM(t *testing.T) {
 	}
 
 	// Within the maximum it runs, until the gateway-wide values outgrow it.
-	e = vmWith(t, config.OpenShellResourcesConfig{CPU: "4", Memory: "4Gi"}, true)
+	e = vmWith(t, config.SandboxResourcesConfig{CPU: "4", Memory: "4Gi"}, true)
 	e.create(sandboxapi.CreateRequest{Name: "grows", Harness: "opencode", Copy: true})
 	e.stopBox("grows")
 	shared.CPU = "8"
@@ -199,7 +199,7 @@ func TestResourcesOnVM(t *testing.T) {
 // it does not keep running.
 func TestTheWorkloadCheckJudgesWhatTheMicroVMGot(t *testing.T) {
 	e := newVMEnv(t, func(c *config.Config) {
-		c.OpenShell.Admin.MaxResources = config.OpenShellResourcesConfig{CPU: "2", Memory: "4Gi"}
+		c.Sandbox.Admin.MaxResources = config.SandboxResourcesConfig{CPU: "2", Memory: "4Gi"}
 	})
 	useOpenCode(t, e)
 	e.m.opts.GatewayResources = func() (packs.Resources, error) { return packs.Resources{CPU: "2", Memory: "4096Mi"}, nil }
@@ -288,7 +288,7 @@ func TestMicroVMGuestResolverBeforeSession(t *testing.T) {
 // every new MicroVM would fail the same way.
 func TestTheViewJudgesVMResourcesAsTheStartDoes(t *testing.T) {
 	shared := packs.Resources{CPU: "4", Memory: "2048Mi"}
-	e := newVMEnv(t, func(c *config.Config) { c.OpenShell.Admin.MaxResources = config.OpenShellResourcesConfig{CPU: "4"} })
+	e := newVMEnv(t, func(c *config.Config) { c.Sandbox.Admin.MaxResources = config.SandboxResourcesConfig{CPU: "4"} })
 	useOpenCode(t, e)
 	e.m.opts.GatewayResources = func() (packs.Resources, error) { return shared, nil }
 	e.create(sandboxapi.CreateRequest{Name: "vmcap", Harness: "opencode", Copy: true})
@@ -308,7 +308,7 @@ func TestTheViewJudgesVMResourcesAsTheStartDoes(t *testing.T) {
 	}
 
 	// The organization lowers the maximum below what every MicroVM gets.
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.MaxResources.CPU = "2" })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.MaxResources.CPU = "2" })
 	e.m.refreshEgress() // the config loop's re-resolution: the view judges the sandbox's own floor
 	if w := warnings(); !slices.Contains(w, over) || findWarning(w, "your organization now caps") != "" {
 		t.Fatalf("warnings = %q", w)

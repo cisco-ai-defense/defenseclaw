@@ -38,7 +38,7 @@ func TestRequireSandboxSubstrateOnlyPointsToTheLauncher(t *testing.T) {
 		for _, hook := range requireSandboxHooks {
 			t.Run(devices.name+"/"+hook.connector, func(t *testing.T) {
 				api, store := requireSandboxTestAPI(t, "", hook.connector)
-				api.scannerCfg.OpenShell.Admin.Runtimes = []string{config.SandboxRuntimeSubstrate}
+				api.scannerCfg.Sandbox.Admin.Runtimes = []string{config.SandboxRuntimeSubstrate}
 				out := postRequireSandboxHook(t, api, hook, requireSandboxProject(t), nil, nil)
 				want := sandboxapi.HostRunRefusedSubstrate(hook.connector, "", "", "it-security@example.com")
 				if out["action"] != "block" || out["reason"] != want {
@@ -64,7 +64,7 @@ func TestRequireSandboxBothRuntimesKeepsTheSandboxCommand(t *testing.T) {
 	useSandboxAvailability(t, sandboxDevicesUsable)
 	hook := requireSandboxHooks[0]
 	api, _ := requireSandboxTestAPI(t, "", hook.connector)
-	api.scannerCfg.OpenShell.Admin.Runtimes = []string{config.SandboxRuntimeOpenShell, config.SandboxRuntimeSubstrate}
+	api.scannerCfg.Sandbox.Admin.Runtimes = []string{config.SandboxRuntimeOpenShell, config.SandboxRuntimeSubstrate}
 	project := requireSandboxProject(t)
 	out := postRequireSandboxHook(t, api, hook, project, nil, nil)
 	if want := sandboxapi.HostRunRefused(hook.connector, "", project, "it-security@example.com"); out["reason"] != want {

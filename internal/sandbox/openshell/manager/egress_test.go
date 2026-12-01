@@ -62,18 +62,18 @@ func TestEgressSemanticsAgree(t *testing.T) {
 		policyAllowed *bool
 	}
 	yes := true
-	block := func(o *config.OpenShellConfig, hosts ...string) { o.Egress.Block = hosts }
-	allow := func(hosts ...string) func(*config.OpenShellConfig) {
-		return func(o *config.OpenShellConfig) { o.Egress.Allow = hosts }
+	block := func(o *config.SandboxConfig, hosts ...string) { o.Egress.Block = hosts }
+	allow := func(hosts ...string) func(*config.SandboxConfig) {
+		return func(o *config.SandboxConfig) { o.Egress.Allow = hosts }
 	}
-	allowOnly := func(hosts ...string) func(*config.OpenShellConfig) {
-		return func(o *config.OpenShellConfig) { o.Admin.EgressAllowOnly = hosts }
+	allowOnly := func(hosts ...string) func(*config.SandboxConfig) {
+		return func(o *config.SandboxConfig) { o.Admin.EgressAllowOnly = hosts }
 	}
-	noUnblock := func(o *config.OpenShellConfig) { o.Admin.AllowUnblock = boolPtr(false) }
+	noUnblock := func(o *config.SandboxConfig) { o.Admin.AllowUnblock = boolPtr(false) }
 	team, balanced := sandboxapi.CreateRequest{Pack: "team"}, sandboxapi.CreateRequest{Profile: "balanced"}
 	for _, tc := range []struct {
 		name string
-		edit func(*config.OpenShellConfig)
+		edit func(*config.SandboxConfig)
 		req  sandboxapi.CreateRequest
 		host string
 		port int
@@ -84,14 +84,14 @@ func TestEgressSemanticsAgree(t *testing.T) {
 			want{category: egress.CategoryWebhookCatcher, unblockable: true, triage: triage.Reject, afterTriage: triage.Approve}},
 		{"open-mode IP literal is blocked until unblocked", nil, sandboxapi.CreateRequest{}, "93.184.216.34", 443,
 			want{category: egress.CategoryIPLiteral, unblockable: true, triage: triage.Reject, afterTriage: triage.Approve}},
-		{"user block list is not one-click unblockable", func(o *config.OpenShellConfig) { block(o, "drop.example.org") },
+		{"user block list is not one-click unblockable", func(o *config.SandboxConfig) { block(o, "drop.example.org") },
 			sandboxapi.CreateRequest{}, "drop.example.org", 443,
 			want{category: egress.CategoryOperatorBlock, unblockCode: sandboxapi.CodePolicyViolation, triage: triage.Reject}},
 		{"pack block list is not unblockable", nil, team, "a.paste.example", 443,
 			want{category: egress.CategoryOperatorBlock, unblockCode: sandboxapi.CodePolicyViolation, triage: triage.Reject}},
 		{"pack allow list lifts the feed", nil, team, "webhook.site", 443, want{allowed: true, triage: triage.Approve}},
 		{"pack ports", nil, team, "example.org", 8443, want{allowed: true, triage: triage.Approve}},
-		{"admin block is never unblockable", func(o *config.OpenShellConfig) { o.Admin.EgressBlock = []string{"*.ngrok.io"} },
+		{"admin block is never unblockable", func(o *config.SandboxConfig) { o.Admin.EgressBlock = []string{"*.ngrok.io"} },
 			sandboxapi.CreateRequest{}, "a.ngrok.io", 443,
 			want{category: egress.CategoryAdminBlock, unblockCode: sandboxapi.CodeAdminViolation, triage: triage.Reject}},
 		{"outside admin allow-only", allowOnly("*.corp.example"), sandboxapi.CreateRequest{}, "pypi.org", 443,
@@ -102,7 +102,7 @@ func TestEgressSemanticsAgree(t *testing.T) {
 		{"user allow lifts the feed", allow("webhook.site"), sandboxapi.CreateRequest{}, "webhook.site", 443, want{allowed: true, triage: triage.Approve}},
 		{"no unblocking: the feed is final", noUnblock, sandboxapi.CreateRequest{}, "webhook.site", 443,
 			want{category: egress.CategoryWebhookCatcher, unblockCode: sandboxapi.CodeAdminViolation, triage: triage.Reject}},
-		{"no unblocking: a required pack's allow entry does not lift the feed", func(o *config.OpenShellConfig) {
+		{"no unblocking: a required pack's allow entry does not lift the feed", func(o *config.SandboxConfig) {
 			noUnblock(o)
 			o.Admin.RequiredPack = "team"
 		}, sandboxapi.CreateRequest{}, "webhook.site", 443,
@@ -125,9 +125,9 @@ func TestEgressSemanticsAgree(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, func(c *config.Config) {
-				c.OpenShell.PackDir = packDir
+				c.Sandbox.PackDir = packDir
 				if tc.edit != nil {
-					tc.edit(&c.OpenShell)
+					tc.edit(&c.Sandbox)
 				}
 			})
 			e.dns.set("rebind.example.org", "127.0.0.1")
@@ -205,7 +205,7 @@ func TestStrictSandboxHasNoProxy(t *testing.T) {
 // Every sandbox is decided by its own pack and admin resolution: one
 // sandbox's block list, ports, mode and unblocks never reach another.
 func TestPerSandboxDeciders(t *testing.T) {
-	e := newEnv(t, func(c *config.Config) { c.OpenShell.PackDir = writeTeamPack(t) })
+	e := newEnv(t, func(c *config.Config) { c.Sandbox.PackDir = writeTeamPack(t) })
 	proxy := startLiveProxy(t, e)
 	e.create(sandboxapi.CreateRequest{Name: "teambox", Pack: "team"})
 	e.create(sandboxapi.CreateRequest{Name: "openbox", Project: e.otherProject("open")})
@@ -242,7 +242,7 @@ func TestUnblockLoadsTheBlockListJustWritten(t *testing.T) {
 	e := newEnv(t, nil)
 	e.create(sandboxapi.CreateRequest{Name: "balbox", Profile: "balanced"})
 	e.m.opts.SyncConfig = func(context.Context) error {
-		e.setConfig(func(c *config.Config) { c.OpenShell.Egress.Block = []string{"example.org"} })
+		e.setConfig(func(c *config.Config) { c.Sandbox.Egress.Block = []string{"example.org"} })
 		return nil
 	}
 	resp, err := e.m.Unblock(t.Context(), sandboxapi.UnblockRequest{Host: "example.org", Sandbox: "balbox"})
@@ -257,7 +257,7 @@ func TestUnblockLoadsTheBlockListJustWritten(t *testing.T) {
 // it alone and its direct rules answer to the organization's policy alone.
 func TestUnresolvablePolicyFailsClosed(t *testing.T) {
 	packDir := writeTeamPack(t)
-	e := newEnv(t, func(c *config.Config) { c.OpenShell.PackDir = packDir })
+	e := newEnv(t, func(c *config.Config) { c.Sandbox.PackDir = packDir })
 	e.run()
 	proxy := startLiveProxy(t, e)
 	e.live(sandboxapi.CreateRequest{Name: "teambox", Pack: "team"})
@@ -269,7 +269,7 @@ func TestUnresolvablePolicyFailsClosed(t *testing.T) {
 
 	packFile := filepath.Join(packDir, "team", "pack.yaml")
 	must(t, os.Remove(packFile))
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.EgressBlock = []string{"example.org"} })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.EgressBlock = []string{"example.org"} })
 	e.m.refreshEgress()
 	if status, body := proxy.connect(t, "openbox", "example.org:443"); status != http.StatusForbidden || body.Category != egress.CategoryAdminBlock {
 		t.Fatalf("openbox CONNECT example.org = %d %+v, want the admin block", status, body)
@@ -317,7 +317,7 @@ func TestUnresolvablePolicyFailsClosed(t *testing.T) {
 // policy, and its start refuses with the reason.
 func TestUnresolvablePolicyRecordSaysWhatToDo(t *testing.T) {
 	packDir := writeTeamPack(t)
-	e := newEnv(t, func(c *config.Config) { c.OpenShell.PackDir = packDir })
+	e := newEnv(t, func(c *config.Config) { c.Sandbox.PackDir = packDir })
 	e.create(sandboxapi.CreateRequest{Name: "runbox", Pack: "team"})
 	e.create(sandboxapi.CreateRequest{Name: "idlebox", Pack: "team", Project: e.otherProject("idle")})
 	run, idle := e.boxOf("runbox"), e.boxOf("idlebox")
@@ -347,7 +347,7 @@ func TestUnresolvablePolicyRecordSaysWhatToDo(t *testing.T) {
 // refusals raised a second alert about a stale or revoked credential.
 func TestRestartSuspendsAnUnresolvableSandboxsCredential(t *testing.T) {
 	packDir := writeTeamPack(t)
-	e := newEnv(t, func(c *config.Config) { c.OpenShell.PackDir = packDir })
+	e := newEnv(t, func(c *config.Config) { c.Sandbox.PackDir = packDir })
 	e.live(sandboxapi.CreateRequest{Name: "teambox", Pack: "team"})
 	e.stop()
 	must(t, os.Remove(filepath.Join(packDir, "team", "pack.yaml")))
@@ -364,7 +364,7 @@ func TestRestartSuspendsAnUnresolvableSandboxsCredential(t *testing.T) {
 // policy or the deny network mode ends all of the sandbox's.
 func TestOpenTunnelsFollowPolicyChanges(t *testing.T) {
 	packDir := writeTeamPack(t)
-	e := newEnv(t, func(c *config.Config) { c.OpenShell.PackDir = packDir })
+	e := newEnv(t, func(c *config.Config) { c.Sandbox.PackDir = packDir })
 	proxy := startLiveProxy(t, e)
 	e.create(sandboxapi.CreateRequest{Name: "openbox"})
 	e.create(sandboxapi.CreateRequest{Name: "teambox", Pack: "team", Project: e.otherProject("team")})
@@ -378,8 +378,8 @@ func TestOpenTunnelsFollowPolicyChanges(t *testing.T) {
 		t.Fatal("a tunnel did not stay open")
 	}
 	e.setConfig(func(c *config.Config) {
-		c.OpenShell.Egress.Block = []string{"drop.example.org"}
-		c.OpenShell.Admin.EgressBlock = []string{"example.org"}
+		c.Sandbox.Egress.Block = []string{"drop.example.org"}
+		c.Sandbox.Admin.EgressBlock = []string{"example.org"}
 	})
 	e.m.refreshEgress()
 	if userBlocked() || adminBlocked() || !kept() || !team() {
@@ -393,7 +393,7 @@ func TestOpenTunnelsFollowPolicyChanges(t *testing.T) {
 	if team() || !kept() {
 		t.Fatal("want the tunnel of the sandbox whose policy cannot be resolved ended, and only that one")
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.MinProfile = config.OpenShellProfileStrict })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.MinProfile = config.OpenShellProfileStrict })
 	e.m.refreshEgress()
 	if kept() {
 		t.Fatal("an open tunnel of a sandbox moved to the deny network mode survived")
@@ -401,7 +401,7 @@ func TestOpenTunnelsFollowPolicyChanges(t *testing.T) {
 }
 
 func TestDeciderAndUnblocks(t *testing.T) {
-	e := newEnv(t, func(c *config.Config) { c.OpenShell.Egress.Block = []string{"blocked.example.com"} })
+	e := newEnv(t, func(c *config.Config) { c.Sandbox.Egress.Block = []string{"blocked.example.com"} })
 	proxy := &fakeProxy{counter: egress.NewCounter(egress.CounterOptions{})}
 	e.m.AttachProxy(proxy)
 	e.run()
@@ -438,7 +438,7 @@ func TestDeciderAndUnblocks(t *testing.T) {
 	if err != nil || resp.Scope != "always" || !slices.Equal(e.persist.allowed(), []string{"pastebin.com"}) || !e.decideEgress("otherbox", "pastebin.com").Allowed {
 		t.Fatalf("always = %+v, %v (persisted %v)", resp, err, e.persist.allowed())
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Egress.Unblocked = nil })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Egress.Unblocked = nil })
 	e.m.refreshEgress()
 	if e.decideEgress("otherbox", "pastebin.com").Allowed {
 		t.Fatal("the always unblock outlived its removal from the configuration")
@@ -449,7 +449,7 @@ func TestDeciderAndUnblocks(t *testing.T) {
 	// A configuration change rebuilds the deciders on its own, and swaps the
 	// default one too, retiring pooled upstream connections.
 	sets := proxy.swaps()
-	e.setConfig(func(c *config.Config) { c.OpenShell.Egress.Block = []string{"late.example.com"} })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Egress.Block = []string{"late.example.com"} })
 	eventually(t, "the deciders rebuilt", func() bool { return !e.decideEgress("egbox", "late.example.com").Allowed && proxy.swaps() > sets })
 }
 
@@ -501,7 +501,7 @@ func TestEgressUnblockFollowsTheProxy(t *testing.T) {
 		t.Fatalf("always unblock = %s and %s, want always for both", got, gotOther)
 	}
 	// An unblock the policy no longer honors lifts nothing.
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.AllowUnblock = boolPtr(false) })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.AllowUnblock = boolPtr(false) })
 	e.m.refreshEgress()
 	if got := unblocked(eg, "webhook.site"); got != "-" {
 		t.Fatalf("webhook.site under allow_unblock: false = %s", got)
@@ -513,8 +513,8 @@ func TestEgressUnblockFollowsTheProxy(t *testing.T) {
 // only for what it forbids), recorded as no-change policy records.
 func TestUnblockRefusals(t *testing.T) {
 	e := newEnv(t, func(c *config.Config) {
-		c.OpenShell.Admin.AllowUnblock = boolPtr(false)
-		c.OpenShell.Admin.EgressBlock = []string{"example.com"}
+		c.Sandbox.Admin.AllowUnblock = boolPtr(false)
+		c.Sandbox.Admin.EgressBlock = []string{"example.com"}
 	})
 	e.create(sandboxapi.CreateRequest{Name: "openbox"})
 	e.create(sandboxapi.CreateRequest{Name: "strictbox", Pack: "strict", Project: e.otherProject("strict")})
@@ -544,12 +544,12 @@ func TestUnblockRefusals(t *testing.T) {
 	}
 	// The large-upload block refuses hosts the policy itself allows, which
 	// only an unblock lifts: with it on, such a host is not "not blocked".
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.BlockLargeUploads = true })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.BlockLargeUploads = true })
 	if got := unblock(sandboxapi.UnblockRequest{Host: "files.example.net", Sandbox: "openbox"}); got.Code != sandboxapi.CodeAdminViolation ||
 		got.Violation == nil || got.Violation.Constraint != "openshell.admin.allow_unblock" || strings.Contains(got.Message, "is not blocked") {
 		t.Fatalf("host under the large-upload block = %+v", got)
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.BlockLargeUploads = false })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.BlockLargeUploads = false })
 	if got := unblock(sandboxapi.UnblockRequest{Host: "www.example.net", Sandbox: "strictbox"}); got.Violation == nil ||
 		got.Violation.Constraint == "openshell.admin.allow_unblock" || !strings.Contains(got.Violation.Detail, "defenseclaw sandbox approvals") {
 		t.Fatalf("strict sandbox = %+v", got)
@@ -589,8 +589,8 @@ func TestUnblockRefusals(t *testing.T) {
 // addresses, and stop counting once unblocking is forbidden.
 func TestAlwaysDecisionsAreUnblocks(t *testing.T) {
 	e := newEnv(t, func(c *config.Config) {
-		c.OpenShell.Profile = config.OpenShellProfileBalanced
-		c.OpenShell.Egress.Unblocked = []string{"cdn.example.org", "webhook.site"}
+		c.Sandbox.Profile = config.OpenShellProfileBalanced
+		c.Sandbox.Egress.Unblocked = []string{"cdn.example.org", "webhook.site"}
 	})
 	e.m.AttachProxy(&fakeProxy{counter: egress.NewCounter(egress.CounterOptions{})})
 	e.create(sandboxapi.CreateRequest{Name: "alwaysbox"})
@@ -602,7 +602,7 @@ func TestAlwaysDecisionsAreUnblocks(t *testing.T) {
 	if dec := e.decideEgress("alwaysbox", "other.example.org"); dec.Allowed {
 		t.Fatalf("unlisted host allowed in allowlist mode: %+v", dec)
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.AllowUnblock = boolPtr(false) })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.AllowUnblock = boolPtr(false) })
 	e.m.refreshEgress()
 	if e.decideEgress("alwaysbox", "cdn.example.org").Allowed || e.decideEgress("alwaysbox", "cdn.example.org").Unblockable {
 		t.Fatal("saved unblock applied after allow_unblock=false")
@@ -616,7 +616,7 @@ func TestStrictProfileRevokesTheProxyCredential(t *testing.T) {
 	e.create(sandboxapi.CreateRequest{Name: "strictbox"})
 	id := e.binding("strictbox").ID
 	for _, profile := range []string{config.OpenShellProfileStrict, ""} {
-		e.setConfig(func(c *config.Config) { c.OpenShell.Admin.MinProfile = profile })
+		e.setConfig(func(c *config.Config) { c.Sandbox.Admin.MinProfile = profile })
 		e.m.refreshEgress()
 		if _, ok := e.m.creds.Lookup(id); ok != (profile == "") {
 			t.Fatalf("min_profile %q: proxy credential registered = %v", profile, ok)
@@ -630,7 +630,7 @@ func TestSandboxLargeUploadThresholdIsItsOwn(t *testing.T) {
 	dir := t.TempDir()
 	pack := strings.Replace(strings.Replace(teamPack, "name: team", "name: small", 1), "ports: [443, 8443]", "ports: [443, 8443]\n  large_upload_mb: 7", 1)
 	writeFile(t, filepath.Join(dir, "small", "pack.yaml"), pack)
-	e := newEnv(t, func(c *config.Config) { c.OpenShell.PackDir = dir })
+	e := newEnv(t, func(c *config.Config) { c.Sandbox.PackDir = dir })
 	e.create(sandboxapi.CreateRequest{Name: "smallbox", Pack: "small"})
 	e.create(sandboxapi.CreateRequest{Name: "defaultbox", Project: e.otherProject("default")})
 	threshold := func(name string) int64 {
@@ -643,7 +643,7 @@ func TestSandboxLargeUploadThresholdIsItsOwn(t *testing.T) {
 	if got, base := threshold("smallbox"), threshold("defaultbox"); got != 7<<20 || base <= 0 || base == 7<<20 {
 		t.Fatalf("thresholds = %d and %d, want the small pack's 7 MiB and the default pack's", got, base)
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Egress.LargeUploadMB = 3 })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Egress.LargeUploadMB = 3 })
 	e.m.refreshEgress()
 	if threshold("defaultbox") != 3<<20 {
 		t.Fatalf("defaultbox threshold after the change = %d, want 3 MiB", threshold("defaultbox"))
@@ -666,7 +666,7 @@ func TestSandboxLargeUploadBlockFollowsConfig(t *testing.T) {
 	if blocks() {
 		t.Fatal("the open pack blocks large uploads")
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Egress.BlockLargeUploads = true })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Egress.BlockLargeUploads = true })
 	e.m.refreshEgress()
 	if !blocks() {
 		t.Fatal("openshell.egress.block_large_uploads did not reach the sandbox's credential")
@@ -676,8 +676,8 @@ func TestSandboxLargeUploadBlockFollowsConfig(t *testing.T) {
 		t.Fatalf("policy-change feed = %+v", moved)
 	}
 	e.setConfig(func(c *config.Config) {
-		c.OpenShell.Egress.BlockLargeUploads = false
-		c.OpenShell.Admin.BlockLargeUploads = true
+		c.Sandbox.Egress.BlockLargeUploads = false
+		c.Sandbox.Admin.BlockLargeUploads = true
 	})
 	e.m.refreshEgress()
 	if !blocks() {
@@ -694,8 +694,8 @@ func TestSandboxLargeUploadBlockFollowsConfig(t *testing.T) {
 // refused, and an unblock of the host lifts the block.
 func TestLargeUploadBlockCutsAndRefuses(t *testing.T) {
 	e := newEnv(t, func(c *config.Config) {
-		c.OpenShell.Egress.LargeUploadMB = 1
-		c.OpenShell.Egress.BlockLargeUploads = true
+		c.Sandbox.Egress.LargeUploadMB = 1
+		c.Sandbox.Egress.BlockLargeUploads = true
 	})
 	e.run()
 	proxy := startLiveProxyWith(t, e, func(o *egress.Options) { o.Sink = e.m.EgressSink() })
@@ -780,9 +780,9 @@ func TestLargeUploadToAnExemptHost(t *testing.T) {
 	for _, block := range []bool{false, true} {
 		t.Run(fmt.Sprintf("block %v", block), func(t *testing.T) {
 			e := newEnv(t, func(c *config.Config) {
-				c.OpenShell.Egress.LargeUploadMB = 1
-				c.OpenShell.Egress.BlockLargeUploads = block
-				c.OpenShell.Egress.Allow = []string{"files.example.net"}
+				c.Sandbox.Egress.LargeUploadMB = 1
+				c.Sandbox.Egress.BlockLargeUploads = block
+				c.Sandbox.Egress.Allow = []string{"files.example.net"}
 			})
 			e.run()
 			proxy := startLiveProxyWith(t, e, func(o *egress.Options) { o.Sink = e.m.EgressSink() })
@@ -1164,7 +1164,7 @@ func TestRequiredStrictPackTurnsRunningEgressOff(t *testing.T) {
 	off := func() []sandboxapi.ActivityEvent {
 		return e.events("basebox", sandboxapi.ActivityLifecycle, sandboxapi.ReasonEgressOff)
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.RequiredPack = "strict" })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.RequiredPack = "strict" })
 	e.m.refreshEgress()
 	status, body := proxy.connect(t, "basebox", "example.org:443")
 	if status != http.StatusForbidden || body.Category != egress.CategoryEgressOff ||
@@ -1186,7 +1186,7 @@ func TestRequiredStrictPackTurnsRunningEgressOff(t *testing.T) {
 	if len(off()) != 1 || len(moved()) != 1 {
 		t.Fatalf("a repeated configuration said %d egress-off and %d policy-change lines", len(off()), len(moved()))
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.RequiredPack = "" })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.RequiredPack = "" })
 	e.m.refreshEgress()
 	if status, _ := proxy.connect(t, "basebox", "example.org:443"); status != http.StatusOK {
 		t.Fatalf("CONNECT after the relax = %d", status)
@@ -1204,7 +1204,7 @@ func TestAdminEgressChangeIsAnnouncedPerSandbox(t *testing.T) {
 	e.live(sandboxapi.CreateRequest{Name: "twobox", Project: e.otherProject("two")})
 	e.create(sandboxapi.CreateRequest{Name: "idlebox", Project: e.otherProject("idle")})
 	e.stopBox("idlebox")
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.EgressBlock = []string{"example.com", "*.example.org"} })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.EgressBlock = []string{"example.com", "*.example.org"} })
 	e.m.refreshEgress()
 	for _, name := range []string{"onebox", "twobox"} {
 		if moved := e.events(name, sandboxapi.ActivityLifecycle, sandboxapi.ReasonPolicyChanged); len(moved) != 1 ||
@@ -1229,7 +1229,7 @@ func TestStatusReportsTheSessionsSkipPermissions(t *testing.T) {
 			return strings.Contains(w, "skip-permissions stays on in the session running now") && strings.Contains(w, "openshell.admin.allow_yolo")
 		})
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.AllowYolo = boolPtr(false) })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.AllowYolo = boolPtr(false) })
 	e.m.refreshEgress()
 	if got := e.get("yolobox"); got.Launch.Yolo || got.Yolo || !got.SessionYolo || !warned(got) {
 		t.Fatalf("after allow_yolo false = launch %v, yolo %v, session %v, warnings %q", got.Launch.Yolo, got.Yolo, got.SessionYolo, got.Warnings)
@@ -1248,7 +1248,7 @@ func TestStatusReportsTheSessionsSkipPermissions(t *testing.T) {
 // dropped the constraint behind them; the view reports the ones the
 // configuration applies now.
 func TestViolationsFollowThePolicy(t *testing.T) {
-	e := newEnv(t, func(c *config.Config) { c.OpenShell.Admin.RequiredPack = "strict" })
+	e := newEnv(t, func(c *config.Config) { c.Sandbox.Admin.RequiredPack = "strict" })
 	e.live(sandboxapi.CreateRequest{Name: "clampbox", Pack: "open"})
 	pack := func() bool {
 		return slices.ContainsFunc(e.get("clampbox").Violations, func(v sandboxapi.Violation) bool { return v.Key == "pack" })
@@ -1256,7 +1256,7 @@ func TestViolationsFollowThePolicy(t *testing.T) {
 	if !pack() {
 		t.Fatalf("violations under the required pack = %+v", e.get("clampbox").Violations)
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.RequiredPack = "" })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.RequiredPack = "" })
 	e.m.refreshEgress()
 	if got := e.get("clampbox"); pack() || got.Pack != "open" || got.Approvals == "manual" {
 		t.Fatalf("after the constraint went: violations %+v, pack %s, approvals %s", got.Violations, got.Pack, got.Approvals)
@@ -1272,9 +1272,9 @@ func TestCredentialEndpointsFollowThePolicy(t *testing.T) {
 		edit         func(c *config.Config)
 		code, reason string
 	}{
-		{"admin block", func(c *config.Config) { c.OpenShell.Admin.EgressBlock = []string{"api.stripe.com"} }, sandboxapi.CodeAdminViolation, policyReasonAdmin},
-		{"admin allow-only", func(c *config.Config) { c.OpenShell.Admin.EgressAllowOnly = []string{"registry.example.org"} }, sandboxapi.CodeAdminViolation, policyReasonAdmin},
-		{"block list", func(c *config.Config) { c.OpenShell.Egress.Block = []string{"api.stripe.com"} }, sandboxapi.CodePolicyViolation, policyReasonBlocklist},
+		{"admin block", func(c *config.Config) { c.Sandbox.Admin.EgressBlock = []string{"api.stripe.com"} }, sandboxapi.CodeAdminViolation, policyReasonAdmin},
+		{"admin allow-only", func(c *config.Config) { c.Sandbox.Admin.EgressAllowOnly = []string{"registry.example.org"} }, sandboxapi.CodeAdminViolation, policyReasonAdmin},
+		{"block list", func(c *config.Config) { c.Sandbox.Egress.Block = []string{"api.stripe.com"} }, sandboxapi.CodePolicyViolation, policyReasonBlocklist},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, nil)
@@ -1302,7 +1302,7 @@ func TestCredentialEndpointsFollowThePolicy(t *testing.T) {
 // egress_block at create and on every later start.
 func TestModelProviderEndpointsFollowTheAdminLists(t *testing.T) {
 	llm := &sandboxapi.LLMCredential{Profile: profiles.AnthropicID, Credentials: map[string]string{"ANTHROPIC_API_KEY": "sk-test"}}
-	e := newEnv(t, func(c *config.Config) { c.OpenShell.Admin.EgressAllowOnly = []string{"registry.example.org"} })
+	e := newEnv(t, func(c *config.Config) { c.Sandbox.Admin.EgressAllowOnly = []string{"registry.example.org"} })
 	_, err := e.tryCreate(sandboxapi.CreateRequest{Name: "llmbox", LLM: llm})
 	if apiErr := wantCode(t, err, sandboxapi.CodeAdminViolation); apiErr.Violation == nil || apiErr.Violation.Key != "llm" ||
 		apiErr.Violation.Attempted != "api.anthropic.com" {
@@ -1312,7 +1312,7 @@ func TestModelProviderEndpointsFollowTheAdminLists(t *testing.T) {
 	e = newEnv(t, nil)
 	e.create(sandboxapi.CreateRequest{Name: "llmbox", LLM: llm})
 	e.stopBox("llmbox")
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.EgressBlock = []string{"api.anthropic.com"} })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.EgressBlock = []string{"api.anthropic.com"} })
 	_, err = e.m.Start(t.Context(), "llmbox", sandboxapi.StartRequest{})
 	wantCode(t, err, sandboxapi.CodeAdminViolation)
 }
@@ -1333,7 +1333,7 @@ func TestTheModelChannelClosesAndReopensWithThePolicy(t *testing.T) {
 		got, err := e.client.GetSandbox(t.Context(), "mcbox")
 		return err == nil && slices.Contains(got.Spec.Providers, provider)
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.EgressAllowOnly = []string{"registry.example.org"} })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.EgressAllowOnly = []string{"registry.example.org"} })
 	if !e.m.enforceAll(t.Context()) || attached() {
 		t.Fatal("the model provider stayed attached under an allow-only list without its endpoint")
 	}
@@ -1351,7 +1351,7 @@ func TestTheModelChannelClosesAndReopensWithThePolicy(t *testing.T) {
 	}
 
 	e.setConfig(func(c *config.Config) {
-		c.OpenShell.Admin.EgressAllowOnly = []string{"registry.example.org", "api.anthropic.com"}
+		c.Sandbox.Admin.EgressAllowOnly = []string{"registry.example.org", "api.anthropic.com"}
 	})
 	if !e.m.enforceAll(t.Context()) || !attached() {
 		t.Fatal("the model provider was not attached again once the policy allows its endpoint")
@@ -1386,7 +1386,7 @@ func TestAContainedLegacyGuestGetsNoProviderBack(t *testing.T) {
 		got, err := e.client.GetSandbox(t.Context(), "legacymc")
 		return err == nil && slices.Contains(got.Spec.Providers, provider)
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.EgressAllowOnly = []string{"registry.example.org"} })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.EgressAllowOnly = []string{"registry.example.org"} })
 	if !e.m.enforceAll(t.Context()) || attached() {
 		t.Fatal("the model provider stayed attached under an allow-only list without its endpoint")
 	}
@@ -1395,7 +1395,7 @@ func TestAContainedLegacyGuestGetsNoProviderBack(t *testing.T) {
 	b.rec.OldSupervisorNetworkClosed = true
 	e.m.mu.Unlock()
 	e.setConfig(func(c *config.Config) {
-		c.OpenShell.Admin.EgressAllowOnly = []string{"registry.example.org", "api.anthropic.com"}
+		c.Sandbox.Admin.EgressAllowOnly = []string{"registry.example.org", "api.anthropic.com"}
 	})
 	attaches := e.fake.Calls(openshelltest.MethodAttachProvider)
 	e.m.enforceAll(t.Context())
@@ -1501,7 +1501,7 @@ func TestPackInsideTheMountIsRefused(t *testing.T) {
 	if apiErr := wantCode(t, err, sandboxapi.CodePackInvalid); !strings.Contains(apiErr.Message, "inside the project") || len(e.ws.planned) != 0 {
 		t.Fatalf("refusal = %+v, planned %v", apiErr, e.ws.planned)
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.PackDir = filepath.Join(e.project, ".defenseclaw") })
+	e.setConfig(func(c *config.Config) { c.Sandbox.PackDir = filepath.Join(e.project, ".defenseclaw") })
 	_, err = e.tryCreate(sandboxapi.CreateRequest{Name: "selfpack", Pack: "lanpack"})
 	wantCode(t, err, sandboxapi.CodePackInvalid)
 	if sb := e.create(sandboxapi.CreateRequest{Name: "copypack", Pack: inside, Copy: true}); sb.WorkdirMode != config.OpenShellWorkdirCopy {
@@ -1514,7 +1514,7 @@ func TestPackInsideTheMountIsRefused(t *testing.T) {
 func TestMountProtectsPolicySources(t *testing.T) {
 	packDir := filepath.Join(t.TempDir(), "packs")
 	file := writeFile(t, filepath.Join(packDir, "lanpack", "pack.yaml"), privatePack)
-	e := newEnv(t, func(c *config.Config) { c.OpenShell.PackDir = packDir })
+	e := newEnv(t, func(c *config.Config) { c.Sandbox.PackDir = packDir })
 	e.create(sandboxapi.CreateRequest{Name: "mountbox", Pack: "lanpack"})
 	if p := e.ws.lastMount.Protected; !slices.Contains(p, packDir) || !slices.Contains(p, file) || !slices.Contains(e.ws.lastSnapshot.Protected, file) {
 		t.Fatalf("mount protected = %v, snapshot protected = %v; want %s and %s", p, e.ws.lastSnapshot.Protected, packDir, file)
@@ -1526,13 +1526,13 @@ func TestMountProtectsPolicySources(t *testing.T) {
 func TestPolicyMovedIntoTheMountFailsClosed(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "packs")
 	writeFile(t, filepath.Join(outside, "lanpack", "pack.yaml"), strings.Replace(privatePack, "allow: [10.0.0.9]", "allow: []", 1))
-	e := newEnv(t, func(c *config.Config) { c.OpenShell.PackDir = outside })
+	e := newEnv(t, func(c *config.Config) { c.Sandbox.PackDir = outside })
 	e.live(sandboxapi.CreateRequest{Name: "movebox", Pack: "lanpack"})
 	id := e.binding("movebox").ID
 	registered := func() bool { _, ok := e.m.creds.Lookup(id); return ok }
 	inside := filepath.Join(e.project, ".defenseclaw")
 	writeFile(t, filepath.Join(inside, "lanpack", "pack.yaml"), privatePack) // the agent opened a private address
-	e.setConfig(func(c *config.Config) { c.OpenShell.PackDir = inside })
+	e.setConfig(func(c *config.Config) { c.Sandbox.PackDir = inside })
 	e.m.refreshEgress()
 	if registered() {
 		t.Fatal("the proxy credential survived a pack the sandbox can write")
@@ -1543,7 +1543,7 @@ func TestPolicyMovedIntoTheMountFailsClosed(t *testing.T) {
 		t.Fatalf("private proposal = %s, asks %+v; want it left alone while the policy is refused", e.chunkStatus("movebox", chunkID), asks)
 	}
 	// Back to the pack outside the project: triage asks about the private address.
-	e.setConfig(func(c *config.Config) { c.OpenShell.PackDir = outside })
+	e.setConfig(func(c *config.Config) { c.Sandbox.PackDir = outside })
 	e.m.refreshEgress()
 	if !registered() {
 		t.Fatal("the proxy credential was not restored")

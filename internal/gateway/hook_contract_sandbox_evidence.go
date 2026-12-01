@@ -127,12 +127,12 @@ func dockerImageID(ctx context.Context, tag string) (string, error) {
 func sandboxEvidenceTargets(cfg *config.Config, goos string) []bool {
 	switch goos {
 	case "darwin":
-		if cfg.Enterprise.OpenShell.SandboxDriver(goos) == config.EnterpriseOpenShellDriverDocker {
+		if cfg.Enterprise.Sandbox.OpenShell.SandboxDriver(goos) == config.EnterpriseOpenShellDriverDocker {
 			return []bool{false}
 		}
 		return []bool{true}
 	case "linux":
-		if strings.EqualFold(strings.TrimSpace(cfg.Enterprise.OpenShell.Driver), config.EnterpriseOpenShellDriverDocker) {
+		if strings.EqualFold(strings.TrimSpace(cfg.Enterprise.Sandbox.OpenShell.Driver), config.EnterpriseOpenShellDriverDocker) {
 			return []bool{false}
 		}
 		return []bool{false, true}
@@ -184,7 +184,7 @@ func sandboxHarnessHookContractFor(cfg *config.Config, connectorName string, hos
 		// The same BuildSpec the sandbox manager selects its image with
 		// (manager.Manager.image, sandboxcli builderImages.spec).
 		c, err := image.NewContext(image.BuildSpec{
-			Harness: spec, HarnessVersion: cfg.OpenShell.Image.HarnessVersions[spec.Name], BaseImage: cfg.OpenShell.Image.Base,
+			Harness: spec, HarnessVersion: cfg.Sandbox.OpenShell.Image.HarnessVersions[spec.Name], BaseImage: cfg.Sandbox.OpenShell.Image.Base,
 			UID: host.UID, GID: host.GID, IngressPort: cfg.OpenShellIngressPort(), FailMode: connector.SandboxFailMode,
 			DefenseClawVersion: host.Release, Owner: owner, MicroVM: microVM, TrustedCAs: trusted,
 		})

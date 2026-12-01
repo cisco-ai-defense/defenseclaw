@@ -248,7 +248,7 @@ func TestCreateGivesTheHostTimeZone(t *testing.T) {
 // opens the ingress itself (no ingress provider carries its rule); it keeps
 // authenticating after a restart, whatever the setting says by then.
 func TestCreateTokenDeliveryEnv(t *testing.T) {
-	e := newEnv(t, func(c *config.Config) { c.OpenShell.TokenDelivery = config.OpenShellTokenDeliveryEnv })
+	e := newEnv(t, func(c *config.Config) { c.Sandbox.OpenShell.TokenDelivery = config.OpenShellTokenDeliveryEnv })
 	sb := e.create(sandboxapi.CreateRequest{})
 	if !strings.HasPrefix(sb.Name, "myapp-") || !openshell.ValidNewSandboxName(sb.Name) {
 		t.Fatalf("generated name %q", sb.Name)
@@ -267,7 +267,7 @@ func TestCreateTokenDeliveryEnv(t *testing.T) {
 		t.Fatalf("ingress rule = %#v (present %t)", rule, ok)
 	}
 	e.stopBox(sb.Name)
-	e.setConfig(func(c *config.Config) { c.OpenShell.TokenDelivery = config.OpenShellTokenDeliveryProvider })
+	e.setConfig(func(c *config.Config) { c.Sandbox.OpenShell.TokenDelivery = config.OpenShellTokenDeliveryProvider })
 	e.startBox(sb.Name, sandboxapi.StartRequest{})
 	if b, err := e.store.Match(token); err != nil || b.SandboxName != sb.Name {
 		t.Fatalf("the sandbox's token no longer authenticates after a restart: %v", err)
@@ -312,13 +312,13 @@ func TestCreateRejections(t *testing.T) {
 		code string
 		msg  string
 	}{
-		{"disabled", func(c *config.Config) { c.OpenShell.Enabled = false }, sandboxapi.CreateRequest{}, sandboxapi.CodeDisabled, ""},
+		{"disabled", func(c *config.Config) { c.Sandbox.Enabled = false }, sandboxapi.CreateRequest{}, sandboxapi.CodeDisabled, ""},
 		{"unknown harness", nil, sandboxapi.CreateRequest{Harness: "nope"}, sandboxapi.CodeInvalid, ""},
 		{"relative project", nil, sandboxapi.CreateRequest{Project: "rel/path"}, sandboxapi.CodeInvalid, ""},
 		{"bad name", nil, sandboxapi.CreateRequest{Name: "Bad_Name"}, sandboxapi.CodeInvalid, ""},
 		// Generated names fit OpenShell 0.1.1's limit; a longer one is refused before anything is created.
 		{"name over OpenShell's limit", nil, sandboxapi.CreateRequest{Name: "dc-claude-m1-calc-7500"}, sandboxapi.CodeInvalid, "at most 19 characters"},
-		{"harness not allowed by admin", func(c *config.Config) { c.OpenShell.Admin.AllowedHarnesses = []string{"codex"} },
+		{"harness not allowed by admin", func(c *config.Config) { c.Sandbox.Admin.AllowedHarnesses = []string{"codex"} },
 			sandboxapi.CreateRequest{}, sandboxapi.CodeAdminViolation, "blocked by your organization's DefenseClaw policy"},
 		{"unknown llm profile", nil, sandboxapi.CreateRequest{LLM: &sandboxapi.LLMCredential{Profile: "defenseclaw-openai"}}, sandboxapi.CodeInvalid, ""},
 		{"llm credential missing", nil, sandboxapi.CreateRequest{LLM: &sandboxapi.LLMCredential{Profile: profiles.AnthropicID}}, sandboxapi.CodeInvalid, ""},
@@ -522,7 +522,7 @@ func TestSnapshotsKeepTheConfiguredIgnoredDirs(t *testing.T) {
 		t.Fatalf("off: snapshot keeps %v up to %d bytes", o.KeepIgnored, o.KeepIgnoredBytes)
 	}
 	e.setConfig(func(c *config.Config) {
-		c.OpenShell.Workdir.UndoIgnored = config.OpenShellUndoIgnoredConfig{Enabled: true}
+		c.Sandbox.Workdir.UndoIgnored = config.SandboxUndoIgnoredConfig{Enabled: true}
 	})
 	if _, err := e.m.Stop(t.Context(), sb.Name); err != nil {
 		t.Fatal(err)
@@ -534,7 +534,7 @@ func TestSnapshotsKeepTheConfiguredIgnoredDirs(t *testing.T) {
 		t.Fatalf("defaults: snapshot keeps %v up to %d bytes", o.KeepIgnored, o.KeepIgnoredBytes)
 	}
 	e.setConfig(func(c *config.Config) {
-		c.OpenShell.Workdir.UndoIgnored = config.OpenShellUndoIgnoredConfig{Enabled: true, MaxMB: 64, Dirs: []string{"vendor"}}
+		c.Sandbox.Workdir.UndoIgnored = config.SandboxUndoIgnoredConfig{Enabled: true, MaxMB: 64, Dirs: []string{"vendor"}}
 	})
 	if _, err := e.m.Delete(t.Context(), sb.Name, sandboxapi.DeleteRequest{}); err != nil {
 		t.Fatal(err)
@@ -549,10 +549,10 @@ func TestSnapshotsKeepTheConfiguredIgnoredDirs(t *testing.T) {
 // or learn mode the organization disallowed since refuses the start.
 func TestStartRechecksAdminPolicy(t *testing.T) {
 	for name, edit := range map[string]func(c *config.Config, project string){
-		"allowed_harnesses": func(c *config.Config, _ string) { c.OpenShell.Admin.AllowedHarnesses = []string{"codex"} },
-		"allow_mount":       func(c *config.Config, _ string) { c.OpenShell.Admin.AllowMount = boolPtr(false) },
-		"require_copy_for":  func(c *config.Config, project string) { c.OpenShell.Admin.RequireCopyFor = []string{project} },
-		"allow_learn_mode":  func(c *config.Config, _ string) { c.OpenShell.Admin.AllowLearnMode = boolPtr(false) },
+		"allowed_harnesses": func(c *config.Config, _ string) { c.Sandbox.Admin.AllowedHarnesses = []string{"codex"} },
+		"allow_mount":       func(c *config.Config, _ string) { c.Sandbox.Admin.AllowMount = boolPtr(false) },
+		"require_copy_for":  func(c *config.Config, project string) { c.Sandbox.Admin.RequireCopyFor = []string{project} },
+		"allow_learn_mode":  func(c *config.Config, _ string) { c.Sandbox.Admin.AllowLearnMode = boolPtr(false) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, nil)
@@ -739,7 +739,7 @@ func TestOneLiveMountPerFolder(t *testing.T) {
 // A mounted sandbox does not start while its project holds a secret its
 // create-time masks leave visible, nor when the rescan cannot finish.
 func TestStartRescansForSecrets(t *testing.T) {
-	e := newEnv(t, func(c *config.Config) { c.OpenShell.Workdir.Masks = []string{"config/prod.yaml"} })
+	e := newEnv(t, func(c *config.Config) { c.Sandbox.Workdir.Masks = []string{"config/prod.yaml"} })
 	e.ws.masked = []workspace.MaskedPath{{Rel: ".env", Reason: "name"}, {Rel: ".aws", Dir: true, Reason: "name"}}
 	e.create(sandboxapi.CreateRequest{Name: "maskbox"})
 	e.stopBox("maskbox")
@@ -787,18 +787,18 @@ func TestReviewNamesUnmaskedSecrets(t *testing.T) {
 func TestStartRefusesLimitsAboveALowerMaximum(t *testing.T) {
 	for _, tc := range []struct {
 		name, memory string
-		max          config.OpenShellResourcesConfig
+		max          config.SandboxResourcesConfig
 		refuse       bool
 	}{
-		{"lowered below the limit", "4Gi", config.OpenShellResourcesConfig{Memory: "2Gi"}, true},
-		{"set over an unlimited sandbox", "", config.OpenShellResourcesConfig{CPU: "2"}, true},
-		{"within the cap", "1Gi", config.OpenShellResourcesConfig{Memory: "2Gi"}, false},
+		{"lowered below the limit", "4Gi", config.SandboxResourcesConfig{Memory: "2Gi"}, true},
+		{"set over an unlimited sandbox", "", config.SandboxResourcesConfig{CPU: "2"}, true},
+		{"within the cap", "1Gi", config.SandboxResourcesConfig{Memory: "2Gi"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, nil)
 			e.create(sandboxapi.CreateRequest{Name: "resbox", Memory: tc.memory})
 			e.stopBox("resbox")
-			e.setConfig(func(c *config.Config) { c.OpenShell.Admin.MaxResources = tc.max })
+			e.setConfig(func(c *config.Config) { c.Sandbox.Admin.MaxResources = tc.max })
 			e.m.refreshEgress() // the config loop's re-resolution: the view judges the sandbox's own floor
 			warned := findWarning(e.get("resbox").Warnings, "your organization now caps sandbox") != ""
 			_, err := e.m.Start(t.Context(), "resbox", sandboxapi.StartRequest{})
@@ -813,13 +813,13 @@ func TestStartRefusesLimitsAboveALowerMaximum(t *testing.T) {
 			}
 		})
 	}
-	if v := resourceViolation(nil, config.OpenShellResourcesConfig{CPU: "1"}); v != nil {
+	if v := resourceViolation(nil, config.SandboxResourcesConfig{CPU: "1"}); v != nil {
 		t.Fatalf("a record without limits was judged: %+v", v)
 	}
-	if v := resourceViolation(&packs.Resources{CPU: "500m"}, config.OpenShellResourcesConfig{CPU: "1"}); v != nil {
+	if v := resourceViolation(&packs.Resources{CPU: "500m"}, config.SandboxResourcesConfig{CPU: "1"}); v != nil {
 		t.Fatalf("a limit within the cap = %+v", v)
 	}
-	if v := resourceViolation(&packs.Resources{CPU: "2"}, config.OpenShellResourcesConfig{CPU: "1"}); v == nil || v.Key != "resources.cpu" || !v.Admin() {
+	if v := resourceViolation(&packs.Resources{CPU: "2"}, config.SandboxResourcesConfig{CPU: "1"}); v == nil || v.Key != "resources.cpu" || !v.Admin() {
 		t.Fatalf("a limit over the cap = %+v", v)
 	}
 }
@@ -1290,7 +1290,7 @@ func TestOperationsLeaveASandboxThatTookTheName(t *testing.T) {
 // process ended, which on the MicroVM driver keeps the VM running), longer
 // than the floor allows, and leaves the running one (GAP-0012).
 func TestDeleteStoppedAfterCountsStoppedAndCompleted(t *testing.T) {
-	e := newEnv(t, func(c *config.Config) { c.OpenShell.Admin.DeleteStoppedAfter = "2h" })
+	e := newEnv(t, func(c *config.Config) { c.Sandbox.Admin.DeleteStoppedAfter = "2h" })
 	_, advance := e.fakeClock(time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC))
 	e.create(sandboxapi.CreateRequest{Name: "stopbox"})
 	e.create(sandboxapi.CreateRequest{Name: "donebox", Project: e.otherProject("done")})

@@ -96,7 +96,7 @@ func TestSetupWaitDaemonRefusesSquattedIngress(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = squatter.Close() })
-	ta.Cfg.OpenShell.IngressPort = squatter.Addr().(*net.TCPAddr).Port
+	ta.Cfg.Sandbox.IngressPort = squatter.Addr().(*net.TCPAddr).Port
 	// The fake daemon reports the same listener state as one that lost its
 	// configured ingress port to the other account.
 	ta.daemon.status.IngressAddr = ""
@@ -122,14 +122,14 @@ func TestSetupMovesASandboxPortAnotherProcessHolds(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = squatter.Close() })
 	held := squatter.Addr().(*net.TCPAddr).Port
-	ta.Cfg.OpenShell.IngressPort = held
+	ta.Cfg.Sandbox.IngressPort = held
 	ta.HostDoctor = hostReport(func(rep *openshell.DoctorReport) {
 		rep.Checks = append(rep.Checks, openshell.Check{ID: openshell.CheckIDPortPrefix + "ingress", Title: "Sandbox ingress port",
 			Status: openshell.StatusFail, Detail: fmt.Sprintf("127.0.0.1:%d is in use by another process", held)})
 	})
 	_ = ta.Setup(bg, SetupOptions{Yes: true, SkipImages: true, NoWrappers: true})
-	has(t, ta.output(), "openshell.ingress_port is ")
-	if got := loadConfig(t, ta).OpenShell.IngressPort; got == 0 || got == held {
+	has(t, ta.output(), "sandbox.ingress_port is ")
+	if got := loadConfig(t, ta).Sandbox.IngressPort; got == 0 || got == held {
 		t.Fatalf("openshell.ingress_port = %d after setup, want a free port other than the held %d; output:\n%s", got, held, ta.output())
 	}
 }
@@ -267,7 +267,7 @@ func (f *fakeInstaller) Upgrade(context.Context) (*openshell.InstallResult, erro
 func TestSetupNonInteractive(t *testing.T) {
 	ta := setupApp(t, "", "", false)
 	ta.IO.TTY = false
-	ta.Cfg.OpenShell.Enabled = false
+	ta.Cfg.Sandbox.Enabled = false
 	toml := filepath.Join(t.TempDir(), "gateway.toml")
 	writeFile(t, toml, "[openshell.drivers.docker]\nenable_bind_mounts = true\n")
 	ta.gateway.applyRes = &openshell.GatewayApplyResult{Files: []openshell.AppliedFile{{Path: toml, Backup: toml + ".defenseclaw.bak"}}, Restarted: true}
@@ -279,8 +279,8 @@ func TestSetupNonInteractive(t *testing.T) {
 	if r, err := ta.loadReceipt(); err != nil || len(r.GatewayFiles) != 1 || r.GatewayFiles[0].Backup != toml+".defenseclaw.bak" || r.GatewayFiles[0].SHA256 == "" {
 		t.Fatalf("receipt = %+v, %v", r, err)
 	}
-	if c := loadConfig(t, ta); !c.OpenShell.Enabled || !slices.Equal(c.OpenShell.Harnesses, []string{"claudecode", "codex"}) || c.OpenShell.UpstreamTelemetry {
-		t.Fatalf("config openshell = %+v", c.OpenShell)
+	if c := loadConfig(t, ta); !c.Sandbox.Enabled || !slices.Equal(c.Sandbox.Harnesses, []string{"claudecode", "codex"}) || c.Sandbox.OpenShell.UpstreamTelemetry {
+		t.Fatalf("config openshell = %+v", c.Sandbox)
 	}
 	if !slices.Equal(ta.images.built, []string{"claudecode", "codex"}) {
 		t.Fatalf("images built = %v", ta.images.built)
@@ -1195,25 +1195,25 @@ func TestSetupCopyOnlyWithoutMounts(t *testing.T) {
 		"enable them with `defenseclaw sandbox doctor --fix`, then `cd <project> && defenseclaw sandbox run codex`")
 	lacks(t, ta.output(), "Done →", "Building the Codex image")
 	c := loadConfig(t, ta)
-	if c.OpenShell.Workdir.Mode != "copy" || !slices.Equal(c.OpenShell.Harnesses, []string{"codex"}) {
-		t.Fatalf("config = %+v", c.OpenShell)
+	if c.Sandbox.Workdir.Mode != "copy" || !slices.Equal(c.Sandbox.Harnesses, []string{"codex"}) {
+		t.Fatalf("config = %+v", c.Sandbox)
 	}
 	// Setup again, allowing mounts this time: copy remains selected until
 	// the operator explicitly changes it.
-	ta.Cfg.OpenShell.Workdir.Mode = c.OpenShell.Workdir.Mode
+	ta.Cfg.Sandbox.Workdir.Mode = c.Sandbox.Workdir.Mode
 	ta.gateway.applyRes = &openshell.GatewayApplyResult{}
 	again := SetupOptions{NonInteractive: true, Yes: true, SkipImages: true, Harnesses: []string{"codex"}}
 	ta.ok(t, ta.Setup(bg, again))
 	if len(ta.gateway.planned) != 1 || !ta.gateway.planned[0].EnableBindMounts {
 		t.Fatalf("gateway plans = %+v", ta.gateway.planned)
 	}
-	if c := loadConfig(t, ta); c.OpenShell.Workdir.Mode != config.OpenShellWorkdirCopy {
-		t.Fatalf("workdir.mode after allowing mounts = %q, want copy", c.OpenShell.Workdir.Mode)
+	if c := loadConfig(t, ta); c.Sandbox.Workdir.Mode != config.OpenShellWorkdirCopy {
+		t.Fatalf("workdir.mode after allowing mounts = %q, want copy", c.Sandbox.Workdir.Mode)
 	}
 	// Mounts already on and a copy mode in the config: setup says why runs
 	// still copy.
 	ta.gateway.state.BindMounts = mountsOn
-	ta.Cfg.OpenShell.Workdir.Mode = "copy"
+	ta.Cfg.Sandbox.Workdir.Mode = "copy"
 	ta.ok(t, ta.Setup(bg, again))
 	has(t, ta.output(), "openshell.workdir.mode is copy")
 }
@@ -1325,8 +1325,8 @@ func TestSetupOnMacOSPlansMicroVMsNotBindMounts(t *testing.T) {
 			t.Fatalf("upstream %t: telemetry question asked = %t:\n%s", upstream, asked, ta.output())
 		}
 		// The driver clamps runs to a copy: the mode is not recorded.
-		if c := loadConfig(t, ta); c.OpenShell.Workdir.Mode != "" {
-			t.Fatalf("workdir.mode = %q, want none", c.OpenShell.Workdir.Mode)
+		if c := loadConfig(t, ta); c.Sandbox.Workdir.Mode != "" {
+			t.Fatalf("workdir.mode = %q, want none", c.Sandbox.Workdir.Mode)
 		}
 	}
 }
@@ -1716,13 +1716,13 @@ func TestSetupTelemetryQuestionSaysItRestartsTheGateway(t *testing.T) {
 		}
 	}
 	ta := setupApp(t, "", "  upstream_telemetry: true\n", false)
-	ta.Cfg.OpenShell.UpstreamTelemetry = true
+	ta.Cfg.Sandbox.OpenShell.UpstreamTelemetry = true
 	ta.gateway.state.BindMounts = mountsOn
 	ta.gateway.state.DockerNamespace = openshell.AccountDockerNamespace(1000)
 	ta.ok(t, ta.Setup(bg, SetupOptions{SkipImages: true, NoWrappers: true}))
 	has(t, ta.output(), "OpenShell's anonymous usage telemetry stays on (openshell.upstream_telemetry is true in")
 	lacks(t, ta.output(), "Disable OpenShell's anonymous usage telemetry?")
-	if len(ta.gateway.planned) != 0 || !loadConfig(t, ta).OpenShell.UpstreamTelemetry {
+	if len(ta.gateway.planned) != 0 || !loadConfig(t, ta).Sandbox.OpenShell.UpstreamTelemetry {
 		t.Fatalf("setup changed the gateway (%+v) or the saved answer", ta.gateway.planned)
 	}
 }
@@ -1757,7 +1757,7 @@ func TestSetupCredentialFollowsOpenShellLLM(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			ta := newTestApp(t, "")
-			ta.Cfg.OpenShell.LLM = c.llm
+			ta.Cfg.Sandbox.LLM = c.llm
 			for k, v := range c.env {
 				ta.env[k] = v
 			}
@@ -1773,7 +1773,7 @@ func TestSetupCredentialFollowsOpenShellLLM(t *testing.T) {
 func TestSetupHarnessAddsToTheConfiguredOnes(t *testing.T) {
 	ta := setupApp(t, "", "  harnesses: [codex, copilot, kiro]\n", true)
 	ta.IO.TTY = false
-	ta.Cfg.OpenShell.Harnesses = []string{"codex", "copilot", "kiro"}
+	ta.Cfg.Sandbox.Harnesses = []string{"codex", "copilot", "kiro"}
 	for _, step := range []struct {
 		harness string
 		want    []string
@@ -1782,8 +1782,8 @@ func TestSetupHarnessAddsToTheConfiguredOnes(t *testing.T) {
 		{"claude", []string{"codex", "copilot", "kiro", "claudecode"}},
 	} {
 		ta.ok(t, ta.fresh().Setup(bg, SetupOptions{NonInteractive: true, SkipImages: true, NoWrappers: true, Harnesses: []string{step.harness}}))
-		if c := loadConfig(t, ta); !slices.Equal(c.OpenShell.Harnesses, step.want) {
-			t.Fatalf("after setup --harness %s, openshell.harnesses = %v, want %v", step.harness, c.OpenShell.Harnesses, step.want)
+		if c := loadConfig(t, ta); !slices.Equal(c.Sandbox.Harnesses, step.want) {
+			t.Fatalf("after setup --harness %s, openshell.harnesses = %v, want %v", step.harness, c.Sandbox.Harnesses, step.want)
 		}
 	}
 	has(t, ta.output(), "  Set up before: codex, copilot, kiro\n")
@@ -1835,9 +1835,9 @@ func TestDoctorReportsDefenseClawChecks(t *testing.T) {
 func TestDoctorNamesTheOrganizationConstraints(t *testing.T) {
 	ta := newTestApp(t, "")
 	off := false
-	ta.Cfg.OpenShell.Admin = config.OpenShellAdminConfig{MinProfile: "balanced", AllowedHarnesses: []string{"claudecode", "codex"},
+	ta.Cfg.Sandbox.Admin = config.SandboxAdminConfig{MinProfile: "balanced", AllowedHarnesses: []string{"claudecode", "codex"},
 		AllowYolo: &off, EgressBlock: []string{"paste.example"}, RequireCopyFor: []string{"~/customers/**"},
-		MaxResources: config.OpenShellResourcesConfig{CPU: "4", Memory: "8Gi"}, Locked: []string{"profile"}}
+		MaxResources: config.SandboxResourcesConfig{CPU: "4", Memory: "8Gi"}, Locked: []string{"profile"}}
 	c := ta.adminCheck()
 	want := "advisory (you own config.yaml and can change it): profile balanced or stricter, harnesses claudecode, codex only, " +
 		"no skip-permissions, copy mode for ~/customers/**, 1 blocked host, at most 4 CPUs and 8Gi memory, locked: profile"
@@ -1851,7 +1851,7 @@ func TestDoctorNamesTheOrganizationConstraints(t *testing.T) {
 // refuses no host run. The row names it and says it has no effect there.
 func TestDoctorSaysRequiredForHasNoEffectOnAPerUserGateway(t *testing.T) {
 	ta := newTestApp(t, "")
-	ta.Cfg.OpenShell.Admin = config.OpenShellAdminConfig{RequiredFor: []string{"claudecode"}}
+	ta.Cfg.Sandbox.Admin = config.SandboxAdminConfig{RequiredFor: []string{"claudecode"}}
 	c := ta.adminCheck()
 	want := "advisory (you own config.yaml and can change it): sandbox required for claudecode; " +
 		"required_for has no effect on a per-user gateway: only a managed computer refuses host runs"
@@ -1911,7 +1911,7 @@ func TestDoctorComparesTheDaemonsOwnUID(t *testing.T) {
 // the gateway runs MicroVMs.
 func TestDoctorJudgesMicroVMsAgainstTheAdminMaximum(t *testing.T) {
 	ta := newTestApp(t, "")
-	ta.Cfg.OpenShell.Admin.MaxResources = config.OpenShellResourcesConfig{CPU: "1500m", Memory: "3Gi"}
+	ta.Cfg.Sandbox.Admin.MaxResources = config.SandboxResourcesConfig{CPU: "1500m", Memory: "3Gi"}
 	ta.daemon.status.Gateway.Driver = string(openshell.DriverVM)
 	var cpu, mem int64
 	ta.HostDoctor = func(ctx context.Context, d *openshell.Doctor) *openshell.DoctorReport {
@@ -2044,7 +2044,7 @@ func TestDoctorFixNamesChecksAsItAsked(t *testing.T) {
 func TestDoctorFixRecordsItsGatewayEdit(t *testing.T) {
 	ta := newTestApp(t, "")
 	writeConfig(t, ta, "  workdir:\n    mode: copy\n")
-	ta.Cfg.OpenShell.Workdir.Mode = config.OpenShellWorkdirCopy
+	ta.Cfg.Sandbox.Workdir.Mode = config.OpenShellWorkdirCopy
 	toml := filepath.Join(t.TempDir(), "gateway.toml")
 	writeFile(t, toml, "setup's edit\n")
 	ta.ok(t, ta.recordGatewayApply(&openshell.GatewayApplyResult{Files: []openshell.AppliedFile{{Path: toml, Backup: toml + ".first.bak"}}}))
@@ -2063,7 +2063,7 @@ func TestDoctorFixRecordsItsGatewayEdit(t *testing.T) {
 	if r, rerr := ta.loadReceipt(); err != nil || rerr != nil || len(r.GatewayFiles) != 1 || r.GatewayFiles[0].Backup != toml+".first.bak" || r.GatewayFiles[0].SHA256 != sum {
 		t.Fatalf("receipt = %+v, %v, %v", r, rerr, err)
 	}
-	if mode := loadConfig(t, ta).OpenShell.Workdir.Mode; mode != config.OpenShellWorkdirCopy {
+	if mode := loadConfig(t, ta).Sandbox.Workdir.Mode; mode != config.OpenShellWorkdirCopy {
 		t.Fatalf("openshell.workdir.mode = %q after the bind-mount fix", mode)
 	}
 }
@@ -2085,7 +2085,7 @@ func TestDoctorVerdict(t *testing.T) {
 
 	ta = newTestApp(t, "")
 	ta.HostDoctor, ta.images.recs = hostReport(nil), readyImages(ta)
-	ta.Cfg.OpenShell.Admin.AllowedHarnesses = []string{"claudecode"}
+	ta.Cfg.Sandbox.Admin.AllowedHarnesses = []string{"claudecode"}
 	ta.ok(t, ta.RunDoctor(bg, DoctorOptions{}))
 	has(t, ta.output(), "hook-verified: claudecode 2.1.156; codex not allowed by your organization's policy (openshell.admin.allowed_harnesses)",
 		"ready for sandboxes")
@@ -2134,7 +2134,7 @@ func TestDoctorCountsTheImagesForTheGatewayDriver(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ta := newTestApp(t, "")
-			ta.Cfg.OpenShell.Harnesses = []string{"claudecode"}
+			ta.Cfg.Sandbox.Harnesses = []string{"claudecode"}
 			ta.HostDoctor = hostReport(func(r *openshell.DoctorReport) { r.Driver = tc.driver })
 			ta.images.recs = readyImages(ta)
 			ta.images.recs[0].MicroVM = tc.microVMImage
@@ -2156,7 +2156,7 @@ func TestDoctorWrapperHintNamesAConfiguredHarness(t *testing.T) {
 		{[]string{"kiro"}, "none"},
 	} {
 		ta := newTestApp(t, "")
-		ta.Cfg.OpenShell.Harnesses = tc.harnesses
+		ta.Cfg.Sandbox.Harnesses = tc.harnesses
 		if c := ta.wrappersCheck(bg, false); c.Detail != tc.want {
 			t.Errorf("harnesses %v: wrappers check = %q, want %q", tc.harnesses, c.Detail, tc.want)
 		}
@@ -2268,8 +2268,8 @@ func TestTeardownRemovesEverythingDefenseClawCreated(t *testing.T) {
 	if b, _ := wrapper.Read(rc); len(b.Wraps) != 0 {
 		t.Fatalf("wrappers left: %+v", b)
 	}
-	if c := loadConfig(t, ta); c.OpenShell.Enabled || len(c.OpenShell.Wrappers) != 0 {
-		t.Fatalf("config after teardown = %+v", c.OpenShell)
+	if c := loadConfig(t, ta); c.Sandbox.Enabled || len(c.Sandbox.Wrappers) != 0 {
+		t.Fatalf("config after teardown = %+v", c.Sandbox)
 	}
 }
 
@@ -2289,7 +2289,7 @@ func TestTeardownWithDockerStoppedChangesNothing(t *testing.T) {
 		t.Fatal("teardown went on without Docker")
 	}
 	has(t, ta.output(), "Docker: Cannot connect to the Docker daemon", "--keep-images", "nothing was changed")
-	if ta.calls("DELETE", "dc-claude-live") != 0 || len(ta.images.removed) != 0 || !loadConfig(t, ta).OpenShell.Enabled {
+	if ta.calls("DELETE", "dc-claude-live") != 0 || len(ta.images.removed) != 0 || !loadConfig(t, ta).Sandbox.Enabled {
 		t.Fatal("the refused teardown changed something")
 	}
 
@@ -2328,14 +2328,14 @@ func TestTeardownDryRunListsEveryStep(t *testing.T) {
 		"  config            turn openshell.enabled off in "+ta.ConfigPath+"\n",
 		"dry run: nothing was changed\n")
 	lacks(t, ta.output(), profiles.IngressProfileID(ownPort+1000))
-	if !loadConfig(t, ta).OpenShell.Enabled {
+	if !loadConfig(t, ta).Sandbox.Enabled {
 		t.Fatal("the dry run changed the config")
 	}
 	// Only openshell.enabled is left: teardown still turns it off.
 	ta = newTestApp(t, "")
 	writeConfig(t, ta, "")
 	ta.ok(t, ta.Teardown(bg, TeardownOptions{Yes: true}))
-	if strings.Contains(ta.output(), "nothing to tear down") || loadConfig(t, ta).OpenShell.Enabled {
+	if strings.Contains(ta.output(), "nothing to tear down") || loadConfig(t, ta).Sandbox.Enabled {
 		t.Fatalf("teardown left openshell.enabled on:\n%s", ta.output())
 	}
 }

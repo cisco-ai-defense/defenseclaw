@@ -139,31 +139,31 @@ func TestTrustedCAsFor(t *testing.T) {
 	if got, err := TrustedCAsFor(cfg); err != nil || got != nil {
 		t.Fatalf("unset: %q %v", got, err)
 	}
-	cfg.OpenShell.TrustedCABundle = file
+	cfg.Sandbox.OpenShell.TrustedCABundle = file
 	if got, err := TrustedCAsFor(cfg); err != nil || !bytes.Equal(got, ca.PEM) {
 		t.Fatalf("file: %q %v", got, err)
 	}
-	cfg.OpenShell.TrustedCABundle = file + ".missing"
+	cfg.Sandbox.OpenShell.TrustedCABundle = file + ".missing"
 	if _, err := TrustedCAsFor(cfg); err == nil || !strings.Contains(err.Error(), openshell.TrustedCAKey) {
 		t.Fatalf("missing file: %v", err)
 	}
 	// A managed computer's daemon: only what the gateway relayed counts.
 	cfg.DeploymentMode = string(config.DeploymentModeManagedEnterprise)
-	cfg.OpenShell.TrustedCABundle = ""
-	cfg.OpenShell.TrustedCAPEM = string(ca.PEM)
+	cfg.Sandbox.OpenShell.TrustedCABundle = ""
+	cfg.Sandbox.OpenShell.TrustedCAPEM = string(ca.PEM)
 	if got, err := TrustedCAsFor(cfg); err != nil || !bytes.Equal(got, ca.PEM) {
 		t.Fatalf("relayed: %q %v", got, err)
 	}
-	cfg.OpenShell.TrustedCAError = "openshell.trusted_ca_bundle /etc/corp.pem: writable by group staff"
+	cfg.Sandbox.OpenShell.TrustedCAError = "openshell.trusted_ca_bundle /etc/corp.pem: writable by group staff"
 	if _, err := TrustedCAsFor(cfg); err == nil || !strings.Contains(err.Error(), "writable by group staff") {
 		t.Fatalf("relayed error: %v", err)
 	}
-	cfg.OpenShell.TrustedCAError, cfg.OpenShell.TrustedCAPEM = "", "not pem"
+	cfg.Sandbox.OpenShell.TrustedCAError, cfg.Sandbox.OpenShell.TrustedCAPEM = "", "not pem"
 	if _, err := TrustedCAsFor(cfg); err == nil {
 		t.Fatal("a relayed bundle that does not parse was accepted")
 	}
 	// The administrator's own file: absolute, administrator-owned.
-	cfg.OpenShell.TrustedCAPEM, cfg.OpenShell.TrustedCABundle = "", "~/corp.pem"
+	cfg.Sandbox.OpenShell.TrustedCAPEM, cfg.Sandbox.OpenShell.TrustedCABundle = "", "~/corp.pem"
 	if _, err := TrustedCAsFor(cfg); err == nil || !strings.Contains(err.Error(), "absolute path") {
 		t.Fatalf("managed ~ path: %v", err)
 	}

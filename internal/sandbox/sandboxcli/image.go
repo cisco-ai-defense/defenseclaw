@@ -99,8 +99,8 @@ func (b *builderImages) spec(h *harness.Spec, microVM bool) (image.BuildSpec, er
 		DefenseClawVersion: manager.ImageVersion(), MicroVM: microVM,
 	}
 	if a.Cfg != nil {
-		bs.HarnessVersion = a.Cfg.OpenShell.Image.HarnessVersions[h.Name]
-		bs.BaseImage = a.Cfg.OpenShell.Image.Base
+		bs.HarnessVersion = a.Cfg.Sandbox.OpenShell.Image.HarnessVersions[h.Name]
+		bs.BaseImage = a.Cfg.Sandbox.OpenShell.Image.Base
 		bs.IngressPort = a.Cfg.OpenShellIngressPort()
 		trusted, err := image.TrustedCAsFor(a.Cfg)
 		if err != nil {
@@ -524,7 +524,7 @@ var defaultHarnesses = []string{"claudecode", "codex"}
 // defaultHarnesses.
 func (a *App) harnesses(names []string) ([]*harness.Spec, error) {
 	if len(names) == 0 && a.Cfg != nil {
-		names = a.Cfg.OpenShell.Harnesses
+		names = a.Cfg.Sandbox.Harnesses
 	}
 	if len(names) == 0 {
 		names = defaultHarnesses

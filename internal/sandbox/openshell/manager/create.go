@@ -101,7 +101,7 @@ func (r *rollback) run(m *Manager, sandbox string) {
 // step it completed is rolled back when a later one fails.
 func (m *Manager) Create(ctx context.Context, req sandboxapi.CreateRequest) (*sandboxapi.Sandbox, error) {
 	cfg := m.createConfig(ctx)
-	if !cfg.OpenShell.Enabled {
+	if !cfg.Sandbox.Enabled {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeDisabled, sandboxapi.DisabledMessage)
 	}
 	if err := m.listenersReady(); err != nil {
@@ -359,7 +359,7 @@ func (m *Manager) create(ctx context.Context, gw *Gateway, b *box, in createInpu
 	rec.Verify = verifyExpectation(img, spec, arts)
 	rec.Verify.LocalhostResolver = gw.Driver.Name == openshell.DriverVM
 	rec.ProviderEndpoints = providerEndpoints(name, llm, creds)
-	if strings.EqualFold(cfg.OpenShell.TokenDelivery, config.OpenShellTokenDeliveryEnv) {
+	if strings.EqualFold(cfg.Sandbox.OpenShell.TokenDelivery, config.OpenShellTokenDeliveryEnv) {
 		rec.TokenDelivery = config.OpenShellTokenDeliveryEnv
 	}
 	if eff.Pack != nil {
@@ -756,7 +756,7 @@ func (m *Manager) driverResources(d openshell.Driver, eff *packs.Effective) (*pa
 // sharedResourcesViolation refuses the gateway-wide cpu and memory every
 // sandbox of d gets when they exceed an administrator's maximum or, with a
 // maximum set, are unknown (nil).
-func sharedResourcesViolation(d openshell.Driver, shared *packs.Resources, max config.OpenShellResourcesConfig) *packs.Violation {
+func sharedResourcesViolation(d openshell.Driver, shared *packs.Resources, max config.SandboxResourcesConfig) *packs.Violation {
 	if strings.TrimSpace(max.CPU) == "" && strings.TrimSpace(max.Memory) == "" {
 		return nil
 	}
@@ -995,7 +995,7 @@ func (m *Manager) image(ctx context.Context, cfg *config.Config, spec *harness.S
 			spec.DisplayName, err, openshell.TrustedCAKey)
 	}
 	bs := image.BuildSpec{
-		Harness: spec, HarnessVersion: cfg.OpenShell.Image.HarnessVersions[spec.Name], BaseImage: cfg.OpenShell.Image.Base,
+		Harness: spec, HarnessVersion: cfg.Sandbox.OpenShell.Image.HarnessVersions[spec.Name], BaseImage: cfg.Sandbox.OpenShell.Image.Base,
 		UID: uid, GID: gid, IngressPort: m.opts.IngressPort, FailMode: connector.SandboxFailMode,
 		DefenseClawVersion: m.opts.DefenseClawVersion, MicroVM: image.MicroVMTarget(d), TrustedCAs: trusted,
 	}

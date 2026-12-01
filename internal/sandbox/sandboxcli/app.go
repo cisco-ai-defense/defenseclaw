@@ -486,7 +486,7 @@ func (a *App) api() (API, error) {
 	c, err := sandboxapi.ClientForConfig(a.Cfg)
 	if errors.Is(err, sandboxapi.ErrNoGatewayToken) {
 		// GAP-1918: --json stays machine-readable before the gateway exists.
-		return nil, &DisabledError{Message: err.Error(), Enabled: a.Cfg.OpenShell.Enabled}
+		return nil, &DisabledError{Message: err.Error(), Enabled: a.Cfg.Sandbox.Enabled}
 	}
 	if err != nil {
 		return nil, err
@@ -517,10 +517,10 @@ func (a *App) cli(gateway string) openshell.CLI {
 	bin := openshell.DefaultBinary
 	ws := ""
 	if a.Cfg != nil {
-		bin = a.Cfg.OpenShell.EffectiveBinary()
-		ws = a.Cfg.OpenShell.Gateway.Workspace
+		bin = a.Cfg.Sandbox.OpenShell.EffectiveBinary()
+		ws = a.Cfg.Sandbox.OpenShell.Gateway.Workspace
 		if gateway == "" {
-			gateway = a.Cfg.OpenShell.Gateway.Name
+			gateway = a.Cfg.Sandbox.OpenShell.Gateway.Name
 		}
 	}
 	return openshell.CLI{Binary: bin, Gateway: gateway, Workspace: ws}
@@ -528,8 +528,8 @@ func (a *App) cli(gateway string) openshell.CLI {
 
 // gatewayName is the OpenShell registration the daemon drives.
 func (a *App) gatewayName(ctx context.Context) (string, error) {
-	if a.Cfg != nil && a.Cfg.OpenShell.Gateway.Name != "" {
-		return a.Cfg.OpenShell.Gateway.Name, nil
+	if a.Cfg != nil && a.Cfg.Sandbox.OpenShell.Gateway.Name != "" {
+		return a.Cfg.Sandbox.OpenShell.Gateway.Name, nil
 	}
 	api, err := a.api()
 	if err == nil {
@@ -572,8 +572,8 @@ func (a *App) dialOpenShell(ctx context.Context) (openshell.Client, *openshell.R
 	opts := openshell.DiscoverOptions{}
 	cliOpts := openshell.ClientOptions{}
 	if a.Cfg != nil {
-		opts.Gateway = a.Cfg.OpenShell.Gateway.Name
-		cliOpts.Workspace = a.Cfg.OpenShell.Gateway.Workspace
+		opts.Gateway = a.Cfg.Sandbox.OpenShell.Gateway.Name
+		cliOpts.Workspace = a.Cfg.Sandbox.OpenShell.Gateway.Workspace
 	}
 	reg, err := openshell.Discover(opts)
 	if err != nil {

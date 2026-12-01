@@ -35,13 +35,13 @@ func TestGAP2064LauncherBuildsImagesOnTheDaemonsBase(t *testing.T) {
 	const base = "local/openshell-base@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	status := &sandboxapi.Status{Enabled: true, ImageBase: base, HarnessVersions: map[string]string{"codex": "0.1.2"}}
 	cfg := launcherManagedConfig(config.DefaultConfig(), status)
-	if cfg.OpenShell.Image.Base != base || cfg.OpenShell.Image.HarnessVersions["codex"] != "0.1.2" {
-		t.Fatalf("launcher image base %q, harness versions %v; want the daemon's %q, codex 0.1.2", cfg.OpenShell.Image.Base, cfg.OpenShell.Image.HarnessVersions, base)
+	if cfg.Sandbox.OpenShell.Image.Base != base || cfg.Sandbox.OpenShell.Image.HarnessVersions["codex"] != "0.1.2" {
+		t.Fatalf("launcher image base %q, harness versions %v; want the daemon's %q, codex 0.1.2", cfg.Sandbox.OpenShell.Image.Base, cfg.Sandbox.OpenShell.Image.HarnessVersions, base)
 	}
 	// A daemon that names none leaves the launcher's own.
 	own := config.DefaultConfig()
-	own.OpenShell.Image.Base = "mine"
-	if got := launcherManagedConfig(own, &sandboxapi.Status{Enabled: true}).OpenShell.Image.Base; got != "mine" {
+	own.Sandbox.OpenShell.Image.Base = "mine"
+	if got := launcherManagedConfig(own, &sandboxapi.Status{Enabled: true}).Sandbox.OpenShell.Image.Base; got != "mine" {
 		t.Fatalf("an empty daemon base replaced the launcher's: %q", got)
 	}
 }

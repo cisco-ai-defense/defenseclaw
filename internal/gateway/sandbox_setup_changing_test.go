@@ -35,7 +35,7 @@ import (
 // block, no contact); no record at all is still a missing setup.
 func TestSandboxSetupSwitchIsANoticeNotAMissingSetup(t *testing.T) {
 	docker := &config.Config{}
-	docker.Enterprise.OpenShell.Driver = config.EnterpriseOpenShellDriverDocker
+	docker.Enterprise.Sandbox.OpenShell.Driver = config.EnterpriseOpenShellDriverDocker
 	vmRecord := sandboxPrerequisitesRecord{Version: 1, Install: config.EnterpriseOpenShellInstallPrerequisite, Driver: "vm"}
 	vmRecord.Ready = true
 	if got := sandboxPrerequisiteWhy(docker, "linux", "docker", vmRecord, true); got != sandboxrelay.UnavailableSetupChanging {
@@ -63,7 +63,7 @@ func TestSandboxSetupSwitchIsANoticeNotAMissingSetup(t *testing.T) {
 // another switch, starts over.
 func TestSandboxSetupSwitchThatDoesNotCompleteReadsAsNotSetUp(t *testing.T) {
 	docker := &config.Config{}
-	docker.Enterprise.OpenShell.Driver = config.EnterpriseOpenShellDriverDocker
+	docker.Enterprise.Sandbox.OpenShell.Driver = config.EnterpriseOpenShellDriverDocker
 	vmRecord := sandboxPrerequisitesRecord{Version: 1, Install: config.EnterpriseOpenShellInstallPrerequisite, Driver: "vm"}
 	vmRecord.Ready = true
 	clock := &sandboxSetupSwitchClock{}

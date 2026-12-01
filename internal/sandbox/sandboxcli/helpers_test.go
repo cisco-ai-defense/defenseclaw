@@ -1122,7 +1122,7 @@ func newTestApp(t *testing.T, input string, sandboxes ...sandboxapi.Sandbox) *te
 	t.Setenv("DEFENSECLAW_HOME", filepath.Join(root, "data"))
 	cfg := &config.Config{DataDir: filepath.Join(root, "data")}
 	cfg.Gateway.APIPort = 18970
-	cfg.OpenShell.Enabled = true
+	cfg.Sandbox.Enabled = true
 	ta.App = &App{
 		Cfg: cfg, ConfigPath: filepath.Join(root, "data", "config.yaml"), API: ta.daemon.client(), LifecycleDir: filepath.Join(root, "openshell"),
 		IO:       IO{In: ta.in, Out: ta.out, Err: ta.err, TTY: true},

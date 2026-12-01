@@ -290,8 +290,8 @@ type sandboxPrerequisitesRecord struct {
 // the host's (install mode, driver, version, binaries, devices); the
 // account's own access to the driver's devices is judged by the probe.
 var sandboxOpenShellPrerequisite = func(cfg *config.Config, _ int, driver string) string {
-	if cfg != nil && strings.Contains(cfg.Enterprise.OpenShell.Version, "<") {
-		if _, _, possible := openshell.ManagedVersionPin(cfg.Enterprise.OpenShell.Version, false); !possible {
+	if cfg != nil && strings.Contains(cfg.Enterprise.Sandbox.OpenShell.Version, "<") {
+		if _, _, possible := openshell.ManagedVersionPin(cfg.Enterprise.Sandbox.OpenShell.Version, false); !possible {
 			return "enterprise.openshell.version has no release at or above the OpenShell " + openshell.SupportedMin + " floor; ask your administrator to set a supported range"
 		}
 	}
@@ -352,11 +352,11 @@ func sandboxConfiguredSetup(cfg *config.Config, goos string) (install, driver st
 	if cfg == nil {
 		return "", ""
 	}
-	install = strings.ToLower(strings.TrimSpace(cfg.Enterprise.OpenShell.Install))
+	install = strings.ToLower(strings.TrimSpace(cfg.Enterprise.Sandbox.OpenShell.Install))
 	if install == "" {
 		install = config.EnterpriseOpenShellInstallPrerequisite
 	}
-	return install, cfg.Enterprise.OpenShell.SandboxDriver(goos)
+	return install, cfg.Enterprise.Sandbox.OpenShell.SandboxDriver(goos)
 }
 
 // readSandboxPrerequisites reads the lifecycle's record at path. ok is
@@ -508,21 +508,21 @@ func sandboxDriverFor(cfg *config.Config, goos string) string {
 	if cfg == nil {
 		return config.EnterpriseOpenShellConfig{}.SandboxDriver(goos)
 	}
-	return cfg.Enterprise.OpenShell.SandboxDriver(goos)
+	return cfg.Enterprise.Sandbox.OpenShell.SandboxDriver(goos)
 }
 
 // sandboxDriverFallbackFor is the docker fallback of an account with floor
 // F on goos: docker, none, or "" where none applies.
-func sandboxDriverFallbackFor(cfg *config.Config, goos string, floor config.OpenShellAdminConfig) string {
+func sandboxDriverFallbackFor(cfg *config.Config, goos string, floor config.SandboxAdminConfig) string {
 	if cfg == nil {
 		return ""
 	}
-	return cfg.Enterprise.OpenShell.SandboxDriverFallback(goos, floor)
+	return cfg.Enterprise.Sandbox.OpenShell.SandboxDriverFallback(goos, floor)
 }
 
 // check reports whether a sandbox can run for uid (known is false when the
 // caller has no kernel-verified uid) under floor F, and on which driver.
-func (p *sandboxAvailabilityProbe) check(cfg *config.Config, uid int, known bool, floor config.OpenShellAdminConfig) sandboxAvailability {
+func (p *sandboxAvailabilityProbe) check(cfg *config.Config, uid int, known bool, floor config.SandboxAdminConfig) sandboxAvailability {
 	if p.goos == "windows" {
 		return sandboxUnavailable(sandboxUnavailableWindows)
 	}
@@ -532,7 +532,7 @@ func (p *sandboxAvailabilityProbe) check(cfg *config.Config, uid int, known bool
 		}
 		return sandboxUnavailable(sandboxUnavailablePlatform)
 	}
-	if cfg == nil || !cfg.OpenShell.Enabled {
+	if cfg == nil || !cfg.Sandbox.Enabled {
 		return sandboxUnavailable(sandboxUnavailableOff)
 	}
 	if !known {

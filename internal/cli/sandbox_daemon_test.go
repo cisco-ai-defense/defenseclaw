@@ -301,7 +301,7 @@ func TestSandboxPreRunOnAManagedComputer(t *testing.T) {
 	if err := sandboxPreRun(list, nil); err != nil {
 		t.Fatalf("managed computer: %v", err)
 	}
-	if cfg == nil || cfg.DeploymentMode != "managed_enterprise" || !cfg.OpenShell.Enabled {
+	if cfg == nil || cfg.DeploymentMode != "managed_enterprise" || !cfg.Sandbox.Enabled {
 		t.Fatalf("managed cfg = %+v", cfg)
 	}
 	untrusted := errors.New("sandboxapi: the managed runtime descriptor is not trusted: owner")

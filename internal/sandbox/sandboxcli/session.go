@@ -1509,8 +1509,8 @@ func (s *session) onExit(changed bool) (string, bool) {
 		return "k", false
 	}
 	policy := config.OpenShellOnExitAsk
-	if a.Cfg != nil && a.Cfg.OpenShell.Workdir.OnExit != "" {
-		policy = a.Cfg.OpenShell.Workdir.OnExit
+	if a.Cfg != nil && a.Cfg.Sandbox.Workdir.OnExit != "" {
+		policy = a.Cfg.Sandbox.Workdir.OnExit
 	}
 	switch policy {
 	case config.OpenShellOnExitKeep:
@@ -1809,7 +1809,7 @@ func (s *session) continueHint() {
 	}
 	line := "continue this conversation: " + CommandName + " connect " + s.sb.Name + " -- " + args
 	if own, ok := ownResumeHint[s.spec.Name]; ok {
-		wrapped := strings.Fields(own)[0] == s.spec.Command && a.Cfg != nil && slices.Contains(a.Cfg.OpenShell.Wrappers, s.spec.Name)
+		wrapped := strings.Fields(own)[0] == s.spec.Command && a.Cfg != nil && slices.Contains(a.Cfg.Sandbox.Wrappers, s.spec.Name)
 		switch {
 		case wrapped && s.hadTurn:
 			line += " (the `" + own + " …` " + s.spec.DisplayName + " printed resumes it in this sandbox too: the shell wrapper is on)"

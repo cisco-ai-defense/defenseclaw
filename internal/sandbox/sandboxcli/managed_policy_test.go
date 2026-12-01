@@ -89,7 +89,7 @@ func TestManagedDoctorUsesLegacyDaemonPolicyExplanation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ta := newTestApp(t, "")
-			ta.Cfg.OpenShell.Harnesses = tc.configured
+			ta.Cfg.Sandbox.Harnesses = tc.configured
 			ta.daemon.status.Managed = managedStatusFixture()
 			ta.daemon.statusWithoutAllowed = true
 			var asked []string
@@ -199,7 +199,7 @@ func TestManagedPromptReasonUsesTheSandboxPolicy(t *testing.T) {
 	withManagedHost(t)
 	ta := newTestApp(t, "")
 	off := false
-	ta.Cfg.OpenShell.Admin.AllowYolo = &off
+	ta.Cfg.Sandbox.Admin.AllowYolo = &off
 	sb := &sandboxapi.Sandbox{Launch: sandboxapi.Launch{Yolo: false}}
 	if got := ta.promptsKept(sb); got != "harness prompts kept" {
 		t.Fatalf("base floor overrode the sandbox's managed policy: %q", got)
@@ -213,7 +213,7 @@ func TestManagedPromptReasonUsesTheSandboxPolicy(t *testing.T) {
 func TestManagedPolicyEditRefusesBeforeReadingTheLocalFloor(t *testing.T) {
 	withManagedHost(t)
 	ta := newTestApp(t, "")
-	ta.Cfg.OpenShell.Admin.EgressAllowOnly = []string{"other.example"}
+	ta.Cfg.Sandbox.Admin.EgressAllowOnly = []string{"other.example"}
 	err := ta.PolicyEdit(context.Background(), "allow", []string{"example.org"})
 	if err == nil || !strings.Contains(err.Error(), "administrator-owned") {
 		t.Fatalf("managed policy edit = %v", err)
@@ -291,7 +291,7 @@ func TestPolicyExplainManagedPrintsSafely(t *testing.T) {
 
 func TestPolicyExplainManagedUsesTheDaemonNotTheLocalConfig(t *testing.T) {
 	ta := newTestApp(t, "")
-	ta.Cfg.OpenShell.Admin.RequiredPack = "local-secret-pack"
+	ta.Cfg.Sandbox.Admin.RequiredPack = "local-secret-pack"
 	ta.daemon.explain.Managed = managedExplainFixture()
 	ta.ok(t, ta.PolicyExplain(bg, PolicyOptions{Sources: true}))
 	out := ta.output()
@@ -696,7 +696,7 @@ func TestManagedComputerNeverFallsBackToLocalResolutionWhenTheDaemonIsDown(t *te
 	// A pack directory the user can read must not be listed or shown either.
 	ta = newTestApp(t, "")
 	ta.API = downPackAPI{API: ta.API}
-	ta.Cfg.OpenShell.PackDir = t.TempDir()
+	ta.Cfg.Sandbox.PackDir = t.TempDir()
 	wantErr(t, ta.PackList(PackOptions{}), "not running")
 	lacks(t, ta.output(), "balanced", "built-in")
 	wantErr(t, ta.PackShow("balanced", PackOptions{}), "not running")
@@ -735,7 +735,7 @@ func TestDoctorRowsOnAManagedComputer(t *testing.T) {
 	ta.daemon.status.Managed = managedStatusFixture()
 	ta.daemon.status.Managed.Provisional = true
 	ta.daemon.status.Managed.PendingRestart = true
-	ta.Cfg.OpenShell.Admin.RequiredPack = "local-secret-pack"
+	ta.Cfg.Sandbox.Admin.RequiredPack = "local-secret-pack"
 	rep := ta.runDoctor(bg)
 	policy, runtime := rep.Get(CheckIDAdmin), rep.Get("managed-runtime")
 	if policy == nil || runtime == nil {

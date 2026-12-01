@@ -206,9 +206,9 @@ func testVerify() verifyRecord {
 func TestWorkloadProblems(t *testing.T) {
 	vm, _ := openshell.LookupDriver("vm")
 	docker, _ := openshell.LookupDriver("docker")
-	var none config.OpenShellResourcesConfig
-	capped := func(cpu, memory string) config.OpenShellResourcesConfig {
-		return config.OpenShellResourcesConfig{CPU: cpu, Memory: memory}
+	var none config.SandboxResourcesConfig
+	capped := func(cpu, memory string) config.SandboxResourcesConfig {
+		return config.SandboxResourcesConfig{CPU: cpu, Memory: memory}
 	}
 	for _, tc := range []struct {
 		name   string
@@ -216,7 +216,7 @@ func TestWorkloadProblems(t *testing.T) {
 		edit   func(a *workloadAnswer)
 		want   string // "" passes
 		// limits is the organization's max_resources.
-		limits config.OpenShellResourcesConfig
+		limits config.SandboxResourcesConfig
 	}{
 		{"as prepared on vm", vm, nil, "", none},
 		{"as prepared on docker", docker, nil, "", none},

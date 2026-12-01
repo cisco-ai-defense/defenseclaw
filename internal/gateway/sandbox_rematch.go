@@ -251,7 +251,7 @@ func (a *APIServer) sandboxProfileDigest(ctx context.Context, profile string) (s
 // opens; the forward is part of the running sandbox, so only a stop takes
 // it back (GAP-0467). A run that can't be resolved returns nil and keeps
 // the effective digest.
-func sandboxRematchResolve(cfg *config.Config, peer managedHookPeer, reg sandboxreg.Registration, run sandboxreg.Run, floor config.OpenShellAdminConfig) (*packs.Effective, string) {
+func sandboxRematchResolve(cfg *config.Config, peer managedHookPeer, reg sandboxreg.Registration, run sandboxreg.Run, floor config.SandboxAdminConfig) (*packs.Effective, string) {
 	in, err := sandboxRunInput(reg, run)
 	if err != nil {
 		return nil, ""

@@ -137,7 +137,7 @@ type Flags struct {
 	// clamp, and a required pack it names must be at least as strict as
 	// openshell.admin's (checkFloorPack). Only the managed gateway has a
 	// floor, so it needs a Subject.
-	Floor *config.OpenShellAdminConfig
+	Floor *config.SandboxAdminConfig
 	// FloorProfile is not a flag either: the caller's own guardrail
 	// profile whose sandbox section Floor is ("" for the organization's
 	// floor alone). A refusal of the floor's required pack names it.
@@ -345,7 +345,7 @@ type Effective struct {
 	RepoTightened []string    `json:"repo_tightened,omitempty"`
 
 	// admin is the floor F (Floor).
-	admin config.OpenShellAdminConfig
+	admin config.SandboxAdminConfig
 	// requiredPack: Pack is openshell.admin.required_pack, whose posture is
 	// a floor for runtime actions too (or a pack at least as strict that
 	// runs in its place on a managed computer, in which case requiredLoaded
@@ -453,7 +453,7 @@ var layerDefault = layer{SourceDefault, "defenseclaw default"}
 
 type resolver struct {
 	eff       *Effective
-	admin     config.OpenShellAdminConfig
+	admin     config.SandboxAdminConfig
 	packLayer layer
 	userPack  bool // the pack was selected by the user or a flag
 	// required: the pack is openshell.admin.required_pack, whose posture
@@ -525,7 +525,7 @@ func Resolve(cfg *config.Config, flags Flags) (*Effective, []Violation, error) {
 	if err := validateFlags(flags); err != nil {
 		return nil, nil, err
 	}
-	o := cfg.OpenShell
+	o := cfg.Sandbox
 	if err := validateWorkdirGlobs(o); err != nil {
 		return nil, nil, err
 	}
@@ -544,7 +544,7 @@ func Resolve(cfg *config.Config, flags Flags) (*Effective, []Violation, error) {
 		explicit:     flags.Subject != nil,
 		firewallFile: cfg.Firewall.ConfigFile,
 		floorProfile: strings.TrimSpace(flags.FloorProfile),
-		baseLocked:   cfg.OpenShell.Admin.Locked,
+		baseLocked:   cfg.Sandbox.Admin.Locked,
 		eff: &Effective{
 			Admin:         adminStatusFor(cfg, floor),
 			admin:         floor,
@@ -566,7 +566,7 @@ func Resolve(cfg *config.Config, flags Flags) (*Effective, []Violation, error) {
 	if flags.Floor != nil {
 		// Each create re-checks what ensure and the load checked: the
 		// pack files may have changed since.
-		if err := r.checkFloorPack(o, cfg.OpenShell.Admin); err != nil {
+		if err := r.checkFloorPack(o, cfg.Sandbox.Admin); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -644,7 +644,7 @@ func (e *Effective) PolicySources() []string {
 	return append([]string(nil), e.policySources...)
 }
 
-func (r *resolver) policySources(o config.OpenShellConfig) []string {
+func (r *resolver) policySources(o config.SandboxConfig) []string {
 	var sources []string
 	if dir, err := expandHome(strings.TrimSpace(o.PackDir), r.subject.Home); err == nil && filepath.IsAbs(dir) {
 		sources = append(sources, filepath.Clean(dir))
@@ -720,7 +720,7 @@ func validateFlags(flags Flags) error {
 // validateWorkdirGlobs checks the user's mask and unmask globs the way pack
 // globs are checked, for configurations that did not come through the
 // loader's validation.
-func validateWorkdirGlobs(o config.OpenShellConfig) error {
+func validateWorkdirGlobs(o config.SandboxConfig) error {
 	if err := config.ValidateOpenShellProjectGlobs("openshell.workdir.masks", o.Workdir.Masks); err != nil {
 		return fmt.Errorf("sandbox policy: %w", err)
 	}
@@ -913,7 +913,7 @@ func (r *resolver) clampByDriver(requested string, from layer, why string) {
 	}
 }
 
-func (r *resolver) selectPack(o config.OpenShellConfig, flags Flags) (*Pack, error) {
+func (r *resolver) selectPack(o config.SandboxConfig, flags Flags) (*Pack, error) {
 	ref, from := "", layer{SourceDefault, "default pack"}
 	switch {
 	case strings.TrimSpace(flags.Pack) != "":
@@ -1000,7 +1000,7 @@ func (r *resolver) requiredPackRefusal(from Source, ref string, required, chosen
 	return v
 }
 
-func (r *resolver) resolveProfile(o config.OpenShellConfig, flags Flags) {
+func (r *resolver) resolveProfile(o config.SandboxConfig, flags Flags) {
 	profile, from := r.eff.Pack.Profile(), r.packLayer
 	if o.Profile != "" {
 		profile, from = o.Profile, layer{SourceUser, "openshell.profile"}
@@ -1085,7 +1085,7 @@ func approvalsRank(mode string) int {
 	}
 }
 
-func (r *resolver) resolveYolo(o config.OpenShellConfig, flags Flags) {
+func (r *resolver) resolveYolo(o config.SandboxConfig, flags Flags) {
 	yolo, from := r.eff.Pack.Harness.Yolo, r.packLayer
 	if o.Yolo != nil {
 		yolo, from = *o.Yolo, layer{SourceUser, "openshell.yolo"}
@@ -1190,7 +1190,7 @@ var reviewFloor = []string{
 	PackFileName, RepoPolicyPath,
 }
 
-func (r *resolver) resolveWorkspace(o config.OpenShellConfig, flags Flags) {
+func (r *resolver) resolveWorkspace(o config.SandboxConfig, flags Flags) {
 	pack := r.eff.Pack
 	ws := &r.eff.Workspace
 
@@ -1299,7 +1299,7 @@ func (r *resolver) resolveWorkspace(o config.OpenShellConfig, flags Flags) {
 	r.set("workdir.on_exit", ws.OnExit, from)
 }
 
-func (r *resolver) resolveEgress(o config.OpenShellConfig) error {
+func (r *resolver) resolveEgress(o config.SandboxConfig) error {
 	pack := r.eff.Pack
 	eg := &r.eff.Egress
 	unblockForbidden := isFalse(r.admin.AllowUnblock)
@@ -1402,7 +1402,7 @@ const adminBlockUploadsConstraint = "openshell.admin.block_large_uploads"
 // block acts on the large-upload report, so without one (large_upload_mb
 // 0, which only the administrator's block overrules) it is off: nothing
 // would be cut, and the policy must not say uploads are.
-func (r *resolver) resolveUploadBlock(o config.OpenShellConfig) {
+func (r *resolver) resolveUploadBlock(o config.SandboxConfig) {
 	eg := &r.eff.Egress
 	block, from := r.eff.Pack.Egress.BlockLargeUploads, r.packLayer
 	if o.Egress.BlockLargeUploads && !block {
@@ -1443,7 +1443,7 @@ func (r *resolver) resolveUploadBlock(o config.OpenShellConfig) {
 // not the operator's word for a destination: they admit the names but open
 // no private network their DNS answers lead to, so the ones no operator
 // entry repeats are kept apart (curatedAllow) for EgressOptions.
-func (r *resolver) resolveAllow(o config.OpenShellConfig, unblockForbidden bool) error {
+func (r *resolver) resolveAllow(o config.SandboxConfig, unblockForbidden bool) error {
 	pack := r.eff.Pack
 	eg := &r.eff.Egress
 	const key = "egress.allow"
@@ -1537,7 +1537,7 @@ func (r *resolver) resolveAllow(o config.OpenShellConfig, unblockForbidden bool)
 // list anyway (egress.DeciderOptions.Ports), and triage checks proposals
 // against this list, so an empty one would refuse every proposal the
 // proxy's ports allow.
-func (r *resolver) resolvePorts(o config.OpenShellConfig) {
+func (r *resolver) resolvePorts(o config.SandboxConfig) {
 	pack := r.eff.Pack
 	eg := &r.eff.Egress
 	eg.Ports = append([]int{}, pack.Egress.Ports...)
@@ -1574,7 +1574,7 @@ func (r *resolver) resolvePorts(o config.OpenShellConfig) {
 		requiredPackConstraint, "the required "+pack.Name+" sandbox pack reaches only ports "+joinInts(pack.Egress.Ports))
 }
 
-func (r *resolver) resolveMCP(o config.OpenShellConfig, flags Flags) {
+func (r *resolver) resolveMCP(o config.SandboxConfig, flags Flags) {
 	pack := r.eff.Pack
 	m := &r.eff.MCP
 
@@ -1659,7 +1659,7 @@ func (r *resolver) resolveMCP(o config.OpenShellConfig, flags Flags) {
 	r.set("mcp.project_servers", m.ProjectServers, r.packLayer)
 }
 
-func (r *resolver) resolveResources(o config.OpenShellConfig, flags Flags) error {
+func (r *resolver) resolveResources(o config.SandboxConfig, flags Flags) error {
 	type quantity struct {
 		key       string
 		requested string

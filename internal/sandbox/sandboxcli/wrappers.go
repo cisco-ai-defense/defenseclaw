@@ -25,6 +25,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/wrapper"
@@ -92,7 +93,7 @@ func (a *App) wrapperPreflight(spec *harness.Spec) (API, error) {
 	// On a managed computer the daemon, not a local configuration, says
 	// whether sandboxes are on, and its answer names the organization's
 	// contact where this one would send the user to `sandbox setup` (GAP-0362).
-	if a.Cfg != nil && !a.Cfg.OpenShell.Enabled && !a.ManagedHost() {
+	if a.Cfg != nil && !a.Cfg.Sandbox.Enabled && !a.ManagedHost() {
 		return nil, why(errors.New(sandboxapi.DisabledMessage))
 	}
 	api, err := a.api()
@@ -307,15 +308,15 @@ func (a *App) recordWrappers() {
 		return
 	}
 	names := a.wrappedHarnesses()
-	if slices.Equal(names, a.Cfg.OpenShell.Wrappers) {
+	if slices.Equal(names, a.Cfg.Sandbox.Wrappers) {
 		return
 	}
 	if names == nil {
 		names = []string{}
 	}
-	if err := a.patchConfig(map[string]any{"openshell.wrappers": names}); err != nil {
+	if err := a.patchConfig(map[string]any{config.SandboxKey + ".wrappers": names}); err != nil {
 		a.warn("could not record openshell.wrappers: " + err.Error())
 		return
 	}
-	a.Cfg.OpenShell.Wrappers = names
+	a.Cfg.Sandbox.Wrappers = names
 }

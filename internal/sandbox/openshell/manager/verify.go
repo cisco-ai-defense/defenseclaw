@@ -313,7 +313,7 @@ type workloadLimits struct {
 	cpuMillis, memoryBytes int64
 }
 
-func adminLimits(max config.OpenShellResourcesConfig) workloadLimits {
+func adminLimits(max config.SandboxResourcesConfig) workloadLimits {
 	l := workloadLimits{cpu: strings.TrimSpace(max.CPU), memory: strings.TrimSpace(max.Memory)}
 	if n, err := config.ParseOpenShellCPU(l.cpu); l.cpu != "" && err == nil {
 		l.cpuMillis = n

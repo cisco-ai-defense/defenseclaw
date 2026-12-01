@@ -765,13 +765,13 @@ func (a *APIServer) sandboxPolicyKey(ctx context.Context, cfg *config.Config) st
 		return ""
 	}
 	inputs := sandboxDigestOf(struct {
-		OpenShell           config.OpenShellConfig
+		OpenShell           config.SandboxConfig
 		EnterpriseOpenShell config.EnterpriseOpenShellConfig
 		Profiles            map[string]config.GuardrailProfile
 		Assignments         []config.ProfileAssignment
 		DefaultProfile      string
 		Enrollment          config.EnterpriseEnrollmentConfig
-	}{cfg.OpenShell, cfg.Enterprise.OpenShell, cfg.Guardrail.Profiles, cfg.Guardrail.ProfileAssignments,
+	}{cfg.Sandbox, cfg.Enterprise.Sandbox.OpenShell, cfg.Guardrail.Profiles, cfg.Guardrail.ProfileAssignments,
 		cfg.Guardrail.DefaultProfile, cfg.Enterprise.Enrollment})
 	if inputs == "" {
 		return ""
@@ -805,11 +805,11 @@ func (a *APIServer) sandboxViewGeneration(cfg *config.Config, reg sandboxreg.Reg
 // and its digest: openshell.admin tightened by the profile's sandbox
 // section (config.SandboxFloor). An error fails closed: the routes answer
 // sandbox_policy_unloadable.
-var sandboxFloorFor = func(cfg *config.Config, profile string) (config.OpenShellAdminConfig, string, error) {
+var sandboxFloorFor = func(cfg *config.Config, profile string) (config.SandboxAdminConfig, string, error) {
 	return cfg.SandboxManagedFloor(profile)
 }
 
-func sandboxStoredMeetFloor(cfg *config.Config, profile string, members []string) (config.OpenShellAdminConfig, string, error) {
+func sandboxStoredMeetFloor(cfg *config.Config, profile string, members []string) (config.SandboxAdminConfig, string, error) {
 	if len(members) != 0 {
 		return cfg.SandboxManagedFloorWithMembers(profile, members)
 	}
@@ -826,18 +826,18 @@ func sandboxStoredMeetFloor(cfg *config.Config, profile string, members []string
 // to both floors, so it still reaches a running sandbox. Floors that do not
 // combine (a contradiction, or a create profile no longer defined) fail
 // closed like any floor that does not load.
-func sandboxRegistrationFloor(cfg *config.Config, reg sandboxreg.Registration) (config.OpenShellAdminConfig, string, error) {
+func sandboxRegistrationFloor(cfg *config.Config, reg sandboxreg.Registration) (config.SandboxAdminConfig, string, error) {
 	floor, digest, err := sandboxStoredMeetFloor(cfg, reg.Profile, reg.ProfileMembers)
 	if err != nil || reg.CreateProfile == nil || *reg.CreateProfile == reg.Profile {
 		return floor, digest, err
 	}
 	created, createdDigest, err := sandboxStoredMeetFloor(cfg, *reg.CreateProfile, reg.CreateProfileMembers)
 	if err != nil {
-		return config.OpenShellAdminConfig{}, "", fmt.Errorf("the floor of profile %q the sandbox was created under: %w", *reg.CreateProfile, err)
+		return config.SandboxAdminConfig{}, "", fmt.Errorf("the floor of profile %q the sandbox was created under: %w", *reg.CreateProfile, err)
 	}
 	pinned, err := config.TightenOpenShellAdmin(floor, &created)
 	if err != nil {
-		return config.OpenShellAdminConfig{}, "", err
+		return config.SandboxAdminConfig{}, "", err
 	}
 	if access := strings.TrimSpace(floor.RequestAccess); access != "" {
 		// The contact of the profile the person is assigned to now.
@@ -883,7 +883,7 @@ func sandboxDigestOf(v any) string {
 }
 
 // sandboxRequestAccess is the request-access contact of floor F.
-func sandboxRequestAccess(f config.OpenShellAdminConfig) string {
+func sandboxRequestAccess(f config.SandboxAdminConfig) string {
 	if text := strings.TrimSpace(f.RequestAccess); text != "" {
 		return text
 	}

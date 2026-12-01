@@ -50,15 +50,15 @@ func TestSandboxFloorKeysDecode(t *testing.T) {
 		t.Fatal(err)
 	}
 	f, tr := false, true
-	want := OpenShellAdminConfig{
+	want := SandboxAdminConfig{
 		Allowed: &tr, RequiredFor: []string{"claudecode", "codex"}, WhenUnavailable: OpenShellWhenUnavailableAlert,
 		UserApprovals: OpenShellUserApprovalsSession, AllowedCredentials: []string{"bedrock"},
 		OnSilence: OpenShellOnSilenceStop, MaxSilenceAfter: "5m", ProcessTree: &tr,
 		ForeignSandboxes: OpenShellForeignSandboxesAlert, AllowUpstreamTelemetry: &f,
 		DeleteStoppedAfter: "14d", RequestAccess: "it-help@example.com",
 	}
-	if !reflect.DeepEqual(cfg.OpenShell.Admin, want) {
-		t.Errorf("openshell.admin = %+v", cfg.OpenShell.Admin)
+	if !reflect.DeepEqual(cfg.Sandbox.Admin, want) {
+		t.Errorf("openshell.admin = %+v", cfg.Sandbox.Admin)
 	}
 	got := cfg.Guardrail.Profiles["contractors"].Sandbox
 	if got == nil || !reflect.DeepEqual(*got, want) {
@@ -89,9 +89,9 @@ func TestSandboxFloorSchemaRefusesEmptyLists(t *testing.T) {
 
 // Every openshell.admin key, set alone, counts as a configured constraint.
 func TestOpenShellAdminIsZeroCoversEveryField(t *testing.T) {
-	typ := reflect.TypeOf(OpenShellAdminConfig{})
+	typ := reflect.TypeOf(SandboxAdminConfig{})
 	for i := 0; i < typ.NumField(); i++ {
-		var a OpenShellAdminConfig
+		var a SandboxAdminConfig
 		f := reflect.ValueOf(&a).Elem().Field(i)
 		switch f.Kind() {
 		case reflect.String:
@@ -124,7 +124,7 @@ func TestEnterpriseOpenShellSchemaAndEmptiness(t *testing.T) {
 			t.Errorf("enterprise.openshell %s accepted", bad)
 		}
 	}
-	if enterpriseBlockEmpty(EnterpriseConfig{OpenShell: EnterpriseOpenShellConfig{Install: EnterpriseOpenShellInstallSetup}}) {
+	if enterpriseBlockEmpty(EnterpriseConfig{Sandbox: EnterpriseSandboxConfig{OpenShell: EnterpriseOpenShellConfig{Install: EnterpriseOpenShellInstallSetup}}}) {
 		t.Fatal("an enterprise block with only openshell counts as empty")
 	}
 	// Outside managed_enterprise an enterprise block is refused, openshell

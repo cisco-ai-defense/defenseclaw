@@ -148,20 +148,19 @@ func DefaultConfig() *Config {
 			PluginScanner: "defenseclaw",
 			CodeGuard:     filepath.Join(dataDir, "codeguard-rules"),
 		},
-		OpenShell: OpenShellConfig{
-			Binary:  DefaultOpenShellBinary,
+		Sandbox: SandboxConfig{
 			PackDir: filepath.Join(dataDir, "policies", DefaultOpenShellPackDirName),
-			Workdir: OpenShellWorkdirConfig{
+			Workdir: SandboxWorkdirConfig{
 				GitDepth: DefaultOpenShellGitDepth,
 				OnExit:   DefaultOpenShellOnExit,
-				UndoIgnored: OpenShellUndoIgnoredConfig{
+				UndoIgnored: SandboxUndoIgnoredConfig{
 					MaxMB: DefaultOpenShellUndoIgnoredMaxMB,
 					Dirs:  append([]string(nil), DefaultOpenShellUndoIgnoredDirs...),
 				},
 			},
-			Approvals:     OpenShellApprovalsConfig{DebounceMs: DefaultOpenShellApprovalDebounceMs},
-			TokenDelivery: DefaultOpenShellTokenDelivery,
-			LLM:           DefaultOpenShellLLM,
+			Approvals: SandboxApprovalsConfig{DebounceMs: DefaultOpenShellApprovalDebounceMs},
+			LLM:       DefaultOpenShellLLM,
+			OpenShell: SandboxOpenShellConfig{Binary: DefaultOpenShellBinary, TokenDelivery: DefaultOpenShellTokenDelivery},
 		},
 		Watch: WatchConfig{
 			DebounceMs:         500,

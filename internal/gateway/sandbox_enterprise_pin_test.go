@@ -39,8 +39,8 @@ func TestGAP0608SandboxEnterpriseVersionFloor(t *testing.T) {
 		{"prerequisite", "0.1.7", "0.1.7"},
 		{"", ">=0.1.1 <0.2.0", ">=0.1.6 <0.2.0"},
 	} {
-		cfg.Enterprise.OpenShell = config.EnterpriseOpenShellConfig{Install: tc.install, Driver: "docker", Version: tc.pin}
-		if got := sandboxEnterprise(cfg, config.OpenShellAdminConfig{}).Version; got != tc.want {
+		cfg.Enterprise.Sandbox.OpenShell = config.EnterpriseOpenShellConfig{Install: tc.install, Driver: "docker", Version: tc.pin}
+		if got := sandboxEnterprise(cfg, config.SandboxAdminConfig{}).Version; got != tc.want {
 			t.Errorf("install %q pin %q: daemon version %q, want %q", tc.install, tc.pin, got, tc.want)
 		}
 	}
@@ -48,7 +48,7 @@ func TestGAP0608SandboxEnterpriseVersionFloor(t *testing.T) {
 
 func TestGAP0608ImpossibleRangeIsUnavailable(t *testing.T) {
 	cfg := &config.Config{}
-	cfg.Enterprise.OpenShell.Version = ">=0.1.1 <0.1.6"
+	cfg.Enterprise.Sandbox.OpenShell.Version = ">=0.1.1 <0.1.6"
 	if why := sandboxOpenShellPrerequisite(cfg, 0, "docker"); !strings.Contains(why, "no release at or above the OpenShell 0.1.6 floor") {
 		t.Errorf("unavailable reason = %q", why)
 	}

@@ -533,7 +533,7 @@ func (m *Manager) foreignSandbox(sb *openshell.Sandbox, live map[string]*openshe
 // person's newest registration, which the managed daemon keeps, or the
 // strictest before any.
 func (m *Manager) foreignSandboxAction() string {
-	var floors []config.OpenShellAdminConfig
+	var floors []config.SandboxAdminConfig
 	for _, b := range m.liveBoxes() {
 		if m.registrationOf(b) == "" {
 			continue
@@ -544,7 +544,7 @@ func (m *Manager) foreignSandboxAction() string {
 		floors = append(floors, m.floor(eff))
 	}
 	if len(floors) == 0 {
-		floors = append(floors, m.config().OpenShell.Admin)
+		floors = append(floors, m.config().Sandbox.Admin)
 	}
 	for _, f := range floors {
 		if !strings.EqualFold(strings.TrimSpace(f.ForeignSandboxes), config.OpenShellForeignSandboxesAlert) {

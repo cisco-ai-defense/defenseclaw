@@ -2368,7 +2368,7 @@ func diffConfigs(oldCfg, newCfg *config.Config) ConfigDiff {
 	oldEffectiveGateway := effectiveGatewayConfigForDiff(oldCfg.Gateway)
 	newEffectiveGateway := effectiveGatewayConfigForDiff(newCfg.Gateway)
 	add("gateway", oldEffectiveGateway, newEffectiveGateway)
-	add("openshell", oldCfg.OpenShell, newCfg.OpenShell)
+	add("sandbox", oldCfg.Sandbox, newCfg.Sandbox)
 	// The v8 action keys of a Secure Client source, which main compared here;
 	// no Secure Client hot set lists them, so an edit is restart-required.
 	for _, key := range []string{"skill_actions", "mcp_actions", "plugin_actions"} {
@@ -2471,7 +2471,7 @@ func diffConfigs(oldCfg, newCfg *config.Config) ConfigDiff {
 		"connectors.openclaw.hooks.prompt_gate": {},
 		// Sandbox settings are read per launch, and the sandbox listeners
 		// rebind in-process (apiNeedsRestart).
-		"openshell": {},
+		"sandbox": {},
 		// applyConfigReload rebuilds the discovery service and restarts the
 		// discovery and runtime-plane workers in-process (aiRestart). Keeping
 		// it restart-required failed the whole reload, so a profile edit saved
@@ -2515,7 +2515,7 @@ func diffConfigs(oldCfg, newCfg *config.Config) ConfigDiff {
 	if secureClient {
 		hotReloadable = map[string]struct{}{
 			"acp": {}, "guardrail": {}, "guardrail.profiles": {}, "webhooks": {}, "observability": {},
-			"notifications": {}, "registries": {}, "openshell": {}, "cisco_ai_defense": {},
+			"notifications": {}, "registries": {}, "sandbox": {}, "cisco_ai_defense": {},
 		}
 	}
 	// standalone: inspectorNeedsRebuild covers the enterprise AI Defense

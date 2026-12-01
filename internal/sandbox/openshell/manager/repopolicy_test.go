@@ -90,7 +90,7 @@ func TestCreateKeepsTheRepoPolicy(t *testing.T) {
 func TestExplainNamesThePackChain(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "team", "pack.yaml"), "version: 1\nname: team\nextends: balanced\negress: {allow: [example.org]}\n")
-	e := newEnv(t, func(c *config.Config) { c.OpenShell.PackDir = dir })
+	e := newEnv(t, func(c *config.Config) { c.Sandbox.PackDir = dir })
 	ex, err := e.m.Explain(t.Context(), sandboxapi.ExplainRequest{Harness: "claudecode", Pack: "team", Project: e.project})
 	must(t, err)
 	if ex.Pack != "team" || len(ex.PackChain) != 1 || ex.PackChain[0].Name != "balanced" || !ex.PackChain[0].Builtin ||

@@ -558,7 +558,7 @@ type CurrentPolicy struct {
 	RevokedReason string `json:"revoked_reason,omitempty"`
 	// Floor is the complete gateway-owned policy floor. A managed daemon
 	// adopts it after confirmation instead of its user-writable cache.
-	Floor *config.OpenShellAdminConfig `json:"floor,omitempty"`
+	Floor *config.SandboxAdminConfig `json:"floor,omitempty"`
 	// RequiredPack is the gateway-owned content of Floor.RequiredPack when
 	// that pack is custom. A daemon must never install its user-owned cache.
 	RequiredPack json.RawMessage `json:"required_pack,omitempty"`

@@ -473,7 +473,7 @@ func TestStartOnVMComparesTheBakedRunConfig(t *testing.T) {
 	// Stricter: skip-permissions is no longer allowed.
 	e.create(sandboxapi.CreateRequest{Name: "vm-yolo", Copy: true, Yolo: true, Project: e.otherProject("yolo")})
 	e.stopBox("vm-yolo")
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.AllowYolo = boolPtr(false) })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.AllowYolo = boolPtr(false) })
 	_, err := e.m.Start(t.Context(), "vm-yolo", sandboxapi.StartRequest{})
 	// A copy's work is reached only by a start (pull starts it): the
 	// refusal does not send the user to delete before it is pulled.
@@ -515,7 +515,7 @@ func TestStartOnDockerRecordsTheRewrittenDigests(t *testing.T) {
 	e.create(sandboxapi.CreateRequest{Name: "dk-yolo", Yolo: true})
 	before := readRecord(t, e, "dk-yolo")
 	e.stopBox("dk-yolo")
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.AllowYolo = boolPtr(false) })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.AllowYolo = boolPtr(false) })
 	e.startBox("dk-yolo", sandboxapi.StartRequest{})
 	files := e.runFiles("dk-yolo")
 	e.m.mu.Lock()

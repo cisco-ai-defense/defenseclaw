@@ -91,9 +91,9 @@ func sandboxViewsFixture(t *testing.T, uid int) (*fakeRegStore, string) {
 	managedHostCallerUID = func() int { return uid }
 	cfg = &config.Config{DeploymentMode: "managed_enterprise", DataDir: t.TempDir()}
 	cfg.Enterprise.Profile = "standalone"
-	cfg.OpenShell.Admin.EgressAllowOnly = []string{"api.example.net"}
+	cfg.Sandbox.Admin.EgressAllowOnly = []string{"api.example.net"}
 	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{
-		"contractors": {Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"claudecode"}, RequestAccess: "it-security@example.com"}},
+		"contractors": {Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"claudecode"}, RequestAccess: "it-security@example.com"}},
 	}
 	return store, platform
 }
@@ -232,8 +232,8 @@ func TestEnterpriseSandboxExplainRegistration(t *testing.T) {
 		}
 	}
 	// Floor wired: the user's own rows follow.
-	sandboxFloorFor = func(c *config.Config, profile string) (config.OpenShellAdminConfig, string, error) {
-		f := c.OpenShell.Admin
+	sandboxFloorFor = func(c *config.Config, profile string) (config.SandboxAdminConfig, string, error) {
+		f := c.Sandbox.Admin
 		f.RequiredFor = []string{"claudecode"}
 		f.RequestAccess = "it-security@example.com"
 		return f, "sha256:feed", nil
@@ -266,13 +266,13 @@ func TestEnterpriseSandboxExplainRegistration(t *testing.T) {
 // profile really changes, the profile.
 func TestSandboxPolicySourcesFollowTheResolvedFloor(t *testing.T) {
 	sandboxViewsFixture(t, 0)
-	cfg.OpenShell.Admin.AllowedHarnesses = []string{"claudecode"}
-	cfg.Guardrail.Profiles["contractors"] = config.GuardrailProfile{Sandbox: &config.OpenShellAdminConfig{
+	cfg.Sandbox.Admin.AllowedHarnesses = []string{"claudecode"}
+	cfg.Guardrail.Profiles["contractors"] = config.GuardrailProfile{Sandbox: &config.SandboxAdminConfig{
 		AllowedHarnesses: []string{"claudecode", "codex"}, // looser: the floor keeps the organization's list
 		RequiredFor:      []string{"claudecode"},
 	}}
-	sandboxFloorFor = func(c *config.Config, profile string) (config.OpenShellAdminConfig, string, error) {
-		f := c.OpenShell.Admin
+	sandboxFloorFor = func(c *config.Config, profile string) (config.SandboxAdminConfig, string, error) {
+		f := c.Sandbox.Admin
 		f.RequiredFor = []string{"claudecode"}
 		return f, "sha256:feed", nil
 	}
@@ -293,8 +293,8 @@ func TestSandboxPolicySourcesFollowTheResolvedFloor(t *testing.T) {
 // It shows refuse, the organization's.
 func TestSandboxPolicyShowsTheWinningWhenUnavailable(t *testing.T) {
 	sandboxViewsFixture(t, 0)
-	cfg.OpenShell.Admin = config.OpenShellAdminConfig{}
-	cfg.Guardrail.Profiles["contractors"] = config.GuardrailProfile{Sandbox: &config.OpenShellAdminConfig{
+	cfg.Sandbox.Admin = config.SandboxAdminConfig{}
+	cfg.Guardrail.Profiles["contractors"] = config.GuardrailProfile{Sandbox: &config.SandboxAdminConfig{
 		RequiredFor: []string{"claudecode"}, WhenUnavailable: config.OpenShellWhenUnavailableAlert,
 	}}
 	sandboxFloorFor = (*config.Config).SandboxFloor
@@ -456,8 +456,8 @@ func TestPolicyVerifySandboxRows(t *testing.T) {
 		return "contractors", "group", `CORP\Contractors`, false, nil
 	}
 	c := &config.Config{}
-	c.OpenShell.Enabled = true
-	c.Guardrail.Profiles = map[string]config.GuardrailProfile{"contractors": {Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"claudecode", "codex"}}}}
+	c.Sandbox.Enabled = true
+	c.Guardrail.Profiles = map[string]config.GuardrailProfile{"contractors": {Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"claudecode", "codex"}}}}
 	states := []enterprisepolicy.State{
 		{Connector: "claudecode", Route: enterprisepolicy.RouteMachinePolicy, Covered: true},
 		{Connector: "codex", Route: enterprisepolicy.RoutePerUser},
@@ -522,9 +522,9 @@ func TestPolicyVerifyJudgesKVMAccessNotOnlyTheGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := &config.Config{}
-	c.OpenShell.Enabled = true
-	c.Enterprise.OpenShell.Driver, c.Enterprise.OpenShell.DriverFallback = config.EnterpriseOpenShellDriverAuto, config.EnterpriseOpenShellFallbackDocker
-	c.Guardrail.Profiles = map[string]config.GuardrailProfile{"eng": {Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"claudecode"}}}}
+	c.Sandbox.Enabled = true
+	c.Enterprise.Sandbox.OpenShell.Driver, c.Enterprise.Sandbox.OpenShell.DriverFallback = config.EnterpriseOpenShellDriverAuto, config.EnterpriseOpenShellFallbackDocker
+	c.Guardrail.Profiles = map[string]config.GuardrailProfile{"eng": {Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"claudecode"}}}}
 	states := []enterprisepolicy.State{{Connector: "claudecode", Route: enterprisepolicy.RouteMachinePolicy, Covered: true}}
 	row := func(check string) enterprisePolicySandboxRow {
 		t.Helper()
@@ -576,9 +576,9 @@ func TestPolicyVerifyHonoursAKVMACLEntryThatDenies(t *testing.T) {
 	}
 	enterpriseAccountGroups = func(int) ([]string, error) { return []string{"users", "kvm", "docker"}, nil }
 	c := &config.Config{}
-	c.OpenShell.Enabled = true
-	c.Enterprise.OpenShell.Driver = config.EnterpriseOpenShellDriverVM
-	c.Guardrail.Profiles = map[string]config.GuardrailProfile{"eng": {Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"claudecode"}}}}
+	c.Sandbox.Enabled = true
+	c.Enterprise.Sandbox.OpenShell.Driver = config.EnterpriseOpenShellDriverVM
+	c.Guardrail.Profiles = map[string]config.GuardrailProfile{"eng": {Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"claudecode"}}}}
 	states := []enterprisepolicy.State{{Connector: "claudecode", Route: enterprisepolicy.RouteMachinePolicy, Covered: true}}
 	var kvm *enterprisePolicySandboxRow
 	for _, r := range buildEnterprisePolicySandbox(c, "linux", "eng1", 1001, states).Rows {
@@ -609,8 +609,8 @@ func TestPolicyVerifyRequiredPackRows(t *testing.T) {
 	states := []enterprisepolicy.State{{Connector: "claudecode", Route: enterprisepolicy.RouteMachinePolicy, Covered: true}}
 	rows := func(pack, pin string) *enterprisePolicySandbox {
 		c := &config.Config{}
-		c.OpenShell.Enabled = true
-		c.Guardrail.Profiles = map[string]config.GuardrailProfile{"contractors": {Sandbox: &config.OpenShellAdminConfig{
+		c.Sandbox.Enabled = true
+		c.Guardrail.Profiles = map[string]config.GuardrailProfile{"contractors": {Sandbox: &config.SandboxAdminConfig{
 			RequiredFor: []string{"claudecode"}, RequiredPack: pack, RequiredPackDigest: pin}}}
 		return buildEnterprisePolicySandbox(c, "linux", "alice", 1001, states)
 	}

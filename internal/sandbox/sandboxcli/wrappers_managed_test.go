@@ -38,7 +38,7 @@ func managedTestApp(t *testing.T, required ...string) *testApp {
 	ta.Cfg.Enterprise.Profile = managed.ProfileStandalone
 	// The launcher's configuration may say sandboxes are off (a status it
 	// could not read); the daemon decides.
-	ta.Cfg.OpenShell.Enabled = false
+	ta.Cfg.Sandbox.Enabled = false
 	ta.daemon.status.Managed = &sandboxapi.ManagedStatus{Profile: "contractors"}
 	ta.daemon.explain.Managed = &sandboxapi.ManagedExplain{Allowed: true, RequiredFor: required}
 	ta.env["SHELL"] = "/bin/bash"

@@ -34,10 +34,10 @@ import (
 // nothing; a real change says what moved without the OpenShell profile,
 // whose built-in pack names are not the organization's profile.
 func TestManagedRestartAnnouncesNoPolicyChange(t *testing.T) {
-	e, _ := managedEnv(t, func(c *config.Config) { c.OpenShell.Profile = config.OpenShellProfileOpen })
+	e, _ := managedEnv(t, func(c *config.Config) { c.Sandbox.Profile = config.OpenShellProfileOpen })
 	e.live(sandboxapi.CreateRequest{Name: "rsbox"})
 	e.register("rsbox")
-	real := e.config().OpenShell.Admin
+	real := e.config().Sandbox.Admin
 	moved := func() []sandboxapi.ActivityEvent {
 		return e.events("rsbox", sandboxapi.ActivityLifecycle, sandboxapi.ReasonPolicyChanged)
 	}
@@ -50,18 +50,18 @@ func TestManagedRestartAnnouncesNoPolicyChange(t *testing.T) {
 	e.m.mu.Unlock()
 	no := false
 	e.setConfig(func(c *config.Config) {
-		c.OpenShell.Admin = config.OpenShellAdminConfig{MinProfile: "strict", Allowed: &no, AllowUnblock: &no, AllowHostPorts: &no}
+		c.Sandbox.Admin = config.SandboxAdminConfig{MinProfile: "strict", Allowed: &no, AllowUnblock: &no, AllowHostPorts: &no}
 	})
 	e.m.refreshEgress()
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin = real })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin = real })
 	e.m.refreshEgress()
 	if got := moved(); len(got) != 0 {
 		t.Fatalf("an unchanged policy announced a change across a restart: %+v", got)
 	}
 
 	e.setConfig(func(c *config.Config) {
-		c.OpenShell.Admin.MinProfile = config.OpenShellProfileBalanced
-		c.OpenShell.Admin.EgressAllowOnly = []string{"github.com"}
+		c.Sandbox.Admin.MinProfile = config.OpenShellProfileBalanced
+		c.Sandbox.Admin.EgressAllowOnly = []string{"github.com"}
 	})
 	e.m.refreshEgress()
 	got := moved()

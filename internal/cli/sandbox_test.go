@@ -496,7 +496,7 @@ func TestSandboxPackCommandsWithoutAConfig(t *testing.T) {
 		if err := sandboxPreRun(cmd, nil); err != nil {
 			t.Fatalf("sandbox %s without config.yaml: %v", path, err)
 		}
-		if cfg == nil || cfg.OpenShell.PackDir != filepath.Join(home, "policies", "sandbox") {
+		if cfg == nil || cfg.Sandbox.PackDir != filepath.Join(home, "policies", "sandbox") {
 			t.Fatalf("sandbox %s: cfg = %+v", path, cfg)
 		}
 	}

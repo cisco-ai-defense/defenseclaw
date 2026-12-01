@@ -68,7 +68,7 @@ func TestSandboxCurrentCarriesTheRequiredPackTheSandboxRuns(t *testing.T) {
 	gate := newSandboxFixture(t, config.EnterpriseEnrollmentConfig{}, nil)
 	gate.setGroups(peer, "dc-sbx-devs")
 	file := writeRequiredPack(t, t.TempDir(), "r103-pack")
-	gate.cfg.OpenShell.Admin.RequiredPack = file
+	gate.cfg.Sandbox.Admin.RequiredPack = file
 	resp := gate.live(peer, 1)
 	floor, err := managedResolveFloor(resp)
 	if err != nil || floor.RequiredPack != file {
@@ -113,8 +113,8 @@ func TestSandboxDaemonForeignStopReachesALiveRegistration(t *testing.T) {
 	peer := ownPeer(t)
 	file := writeRequiredPack(t, t.TempDir(), "r103-pack")
 	f, _, gate, gateway := upgradeFloorFixtureWith(t, false, peer, func(g *sandboxFixture) {
-		g.cfg.OpenShell.Admin.RequiredPack = file
-		g.cfg.OpenShell.Admin.ForeignSandboxes = config.OpenShellForeignSandboxesAlert
+		g.cfg.Sandbox.Admin.RequiredPack = file
+		g.cfg.Sandbox.Admin.ForeignSandboxes = config.OpenShellForeignSandboxesAlert
 	})
 	f.relay.settings = func() (sandboxrelay.DaemonSettings, error) {
 		rec := gate.do(peer, http.MethodGet, sandboxrelay.PathSettings, nil, nil)
@@ -140,17 +140,17 @@ func TestSandboxDaemonForeignStopReachesALiveRegistration(t *testing.T) {
 		if !ok || !reg.Confirmed || reg.Floor.ForeignSandboxes != want || reg.Floor.RequiredPack != file {
 			t.Fatalf("registration = %+v, want confirmed with foreign_sandboxes %q and the required pack", reg, want)
 		}
-		if got := f.d.configForSandbox("dc-claude-1").OpenShell.Admin.ForeignSandboxes; got != want {
+		if got := f.d.configForSandbox("dc-claude-1").Sandbox.Admin.ForeignSandboxes; got != want {
 			t.Fatalf("the sandbox resolves under foreign_sandboxes %q, want %q", got, want)
 		}
 	}
 	foreign(config.OpenShellForeignSandboxesAlert)
 
-	gate.cfg.OpenShell.Admin.ForeignSandboxes = config.OpenShellForeignSandboxesStop
+	gate.cfg.Sandbox.Admin.ForeignSandboxes = config.OpenShellForeignSandboxesStop
 	f.d.pollOnce(ctx)
 	foreign(config.OpenShellForeignSandboxesStop)
 
-	gate.cfg.OpenShell.Admin.ForeignSandboxes = config.OpenShellForeignSandboxesAlert
+	gate.cfg.Sandbox.Admin.ForeignSandboxes = config.OpenShellForeignSandboxesAlert
 	f.d.pollOnce(ctx)
 	foreign(config.OpenShellForeignSandboxesAlert)
 }
@@ -162,7 +162,7 @@ func TestSandboxDaemonForeignStopReachesALiveRegistration(t *testing.T) {
 // again. An unreachable gateway keeps the confirmed floor, as before.
 func TestSandboxDaemonUnloadablePolicyClosesTheFloor(t *testing.T) {
 	f := newSandboxDaemonFixture(t)
-	alert := config.OpenShellAdminConfig{ForeignSandboxes: config.OpenShellForeignSandboxesAlert, RequestAccess: "it-help@example.com"}
+	alert := config.SandboxAdminConfig{ForeignSandboxes: config.OpenShellForeignSandboxesAlert, RequestAccess: "it-help@example.com"}
 	r := daemonRegistration{ID: "reg-1", Sandbox: "dc-a", Profile: "engineering", Digest: "sha256:v1", Generation: 4,
 		Floor: alert, UpdatedAt: time.Now().UTC(), Confirmed: true}
 	if err := f.d.regs.put(r); err != nil {
@@ -196,7 +196,7 @@ func TestSandboxDaemonUnloadablePolicyClosesTheFloor(t *testing.T) {
 	if f.d.regs.changeCount() == before {
 		t.Fatal("closing the floor is not a change the next adoption re-resolves")
 	}
-	admin := f.d.configForSandbox("dc-a").OpenShell.Admin
+	admin := f.d.configForSandbox("dc-a").Sandbox.Admin
 	if admin.ForeignSandboxes == config.OpenShellForeignSandboxesAlert || admin.Allowed == nil || *admin.Allowed {
 		t.Fatalf("after the unloadable answer the sandbox resolves under %+v, want the closed floor", admin)
 	}

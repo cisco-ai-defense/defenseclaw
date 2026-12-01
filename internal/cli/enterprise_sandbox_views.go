@@ -173,7 +173,7 @@ func installedSandboxPackDir(cmd *cobra.Command) string {
 	if enterpriseDiscoveryPinManagedEnv() != nil || enterpriseDiscoveryLoadConfig(cmd) != nil || cfg == nil {
 		return ""
 	}
-	return cfg.OpenShell.PackDir
+	return cfg.Sandbox.PackDir
 }
 
 // sandboxPackDigestOf loads ref with the administrator-owned file rule a
@@ -411,14 +411,14 @@ type sandboxPolicyView struct {
 	Digest       string            `json:"digest,omitempty"`
 	Sources      map[string]string `json:"sources,omitempty"`
 	FloorError   string            `json:"floor_error,omitempty"`
-	floor        config.OpenShellAdminConfig
+	floor        config.SandboxAdminConfig
 	hasFloor     bool
-	base         config.OpenShellAdminConfig
-	overlay      *config.OpenShellAdminConfig
+	base         config.SandboxAdminConfig
+	overlay      *config.SandboxAdminConfig
 }
 
 // adminKeyMap is the set keys of an admin config as the YAML shows them.
-func adminKeyMap(v config.OpenShellAdminConfig) map[string]any {
+func adminKeyMap(v config.SandboxAdminConfig) map[string]any {
 	raw, err := yaml.Marshal(v)
 	if err != nil {
 		return nil
@@ -436,9 +436,9 @@ func sandboxPolicyOf(c *config.Config, profile string) sandboxPolicyView {
 	if c == nil {
 		return view
 	}
-	base := c.OpenShell.Admin
+	base := c.Sandbox.Admin
 	view.Organization = adminKeyMap(base)
-	var overlay *config.OpenShellAdminConfig
+	var overlay *config.SandboxAdminConfig
 	if p, ok := c.Guardrail.Profiles[profile]; ok && profile != "" {
 		overlay = p.Sandbox
 	}
@@ -518,7 +518,7 @@ func explainRegistration(c *config.Config, reg sandboxreg.Registration) registra
 
 // managedExplainOfFloor is the explain the registration's user is shown, from
 // the floor F the registration runs under.
-func managedExplainOfFloor(reg sandboxreg.Registration, f config.OpenShellAdminConfig, sources map[string]string) *sandboxapi.ManagedExplain {
+func managedExplainOfFloor(reg sandboxreg.Registration, f config.SandboxAdminConfig, sources map[string]string) *sandboxapi.ManagedExplain {
 	on := func(v *bool) bool { return v == nil || *v }
 	updated := sandboxreg.PolicyUpdatedAt(reg)
 	m := &sandboxapi.ManagedExplain{

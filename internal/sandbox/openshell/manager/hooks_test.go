@@ -963,7 +963,7 @@ func TestHookSilenceResponse(t *testing.T) {
 		{"a custom pack's silence_after", "quick", "user", "stop", "; stopping the sandbox (hooks.on_silence: stop)", 2 * time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newEnv(t, func(c *config.Config) { c.OpenShell.PackDir = quick })
+			e := newEnv(t, func(c *config.Config) { c.Sandbox.PackDir = quick })
 			now, advance := e.fakeClock(time.Now())
 			e.create(sandboxapi.CreateRequest{Name: "silentbox", Pack: tc.pack})
 			b := e.boxOf("silentbox")
@@ -1062,7 +1062,7 @@ func TestHookSilenceWithAnUnresolvedPolicy(t *testing.T) {
 	dir := t.TempDir()
 	file := writeFile(t, filepath.Join(dir, "alerting", "pack.yaml"), strings.Replace(strings.Replace(teamPack, "name: team", "name: alerting", 1),
 		"hooks: {fail_mode: closed}", "hooks: {fail_mode: closed, on_silence: alert, silence_after: 2m}", 1))
-	e := newEnv(t, func(c *config.Config) { c.OpenShell.PackDir = dir })
+	e := newEnv(t, func(c *config.Config) { c.Sandbox.PackDir = dir })
 	now, advance := e.fakeClock(time.Now())
 	e.create(sandboxapi.CreateRequest{Name: "lostpack", Pack: "alerting"})
 	b := e.boxOf("lostpack")

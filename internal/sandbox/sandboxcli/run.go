@@ -559,7 +559,7 @@ func (a *App) headlessRm(o RunOptions, headless bool) bool {
 	if !headless || o.Detach || o.Rm || o.Keep {
 		return false
 	}
-	return a.Cfg == nil || !a.Cfg.OpenShell.KeepHeadless
+	return a.Cfg == nil || !a.Cfg.Sandbox.OpenShell.KeepHeadless
 }
 
 func printMode(spec *harness.Spec, args []string) bool {
@@ -915,7 +915,7 @@ func (a *App) readyManaged(ctx context.Context, api API, st *sandboxapi.Status, 
 	// command read where it is.
 	if a.Cfg != nil && a.OpenShellCLI != nil {
 		if cli := a.OpenShellCLI(); cli != "" {
-			a.Cfg.OpenShell.Binary = cli
+			a.Cfg.Sandbox.OpenShell.Binary = cli
 		}
 	}
 	return ready, nil

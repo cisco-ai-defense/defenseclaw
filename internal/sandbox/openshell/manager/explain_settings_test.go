@@ -29,7 +29,7 @@ import (
 // user-tier agent and an explain that names no agent keep the stop.
 func TestExplainSettingsSilenceFollowsTheAgentsTier(t *testing.T) {
 	cfg := &config.Config{}
-	cfg.OpenShell.Admin.OnSilence = packs.OnSilenceStop
+	cfg.Sandbox.Admin.OnSilence = packs.OnSilenceStop
 	eff, _, err := packs.Resolve(cfg, packs.Flags{Harness: "claudecode"})
 	if err != nil {
 		t.Fatal(err)

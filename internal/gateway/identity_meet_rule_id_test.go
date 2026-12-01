@@ -197,9 +197,9 @@ func TestObserveOnlyMeetOverTheRuleLimitObservesInsteadOfRefusing(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			profiles := map[string]config.GuardrailProfile{
 				"a": {Mode: tc.aMode, BlockAt: "HIGH", RulePackDir: meetRulePackDir(t, root, "OBS-A"),
-					Sandbox: &config.OpenShellAdminConfig{EgressBlock: []string{"a.example"}}},
+					Sandbox: &config.SandboxAdminConfig{EgressBlock: []string{"a.example"}}},
 				"b": {Mode: tc.bMode, BlockAt: "HIGH", RulePackDir: meetRulePackDir(t, root, "OBS-B"),
-					Sandbox: &config.OpenShellAdminConfig{EgressBlock: []string{"b.example"}}},
+					Sandbox: &config.SandboxAdminConfig{EgressBlock: []string{"b.example"}}},
 			}
 			set, _ := meetOfTwoAssignments(t, "observe", profiles, "a", "b", "codex")
 			set.rules[effectiveRulePackKey(set.profiles["a"].Config, "codex")] = aRules

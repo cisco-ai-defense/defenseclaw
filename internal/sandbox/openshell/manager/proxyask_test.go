@@ -37,7 +37,7 @@ import (
 // session opens the site (an allow the managed gateway checks with the
 // ask's id).
 func TestProxyRefusalRaisesAnAsk(t *testing.T) {
-	e, auth := managedEnv(t, func(c *config.Config) { c.OpenShell.Profile = config.OpenShellProfileBalanced })
+	e, auth := managedEnv(t, func(c *config.Config) { c.Sandbox.Profile = config.OpenShellProfileBalanced })
 	proxy := startLiveProxyWith(t, e, func(o *egress.Options) { o.Sink = e.m.EgressSink() })
 	e.live(sandboxapi.CreateRequest{Name: "pxbox"})
 	reg := e.register("pxbox")
@@ -101,8 +101,8 @@ func TestProxyRefusalRaisesAnAsk(t *testing.T) {
 // decider ignores unblocks.
 func TestProxyAskUnderAllowUnblockFalse(t *testing.T) {
 	e, auth := managedEnv(t, func(c *config.Config) {
-		c.OpenShell.Profile = config.OpenShellProfileBalanced
-		c.OpenShell.Admin.AllowUnblock = boolPtr(false)
+		c.Sandbox.Profile = config.OpenShellProfileBalanced
+		c.Sandbox.Admin.AllowUnblock = boolPtr(false)
 	})
 	proxy := startLiveProxyWith(t, e, func(o *egress.Options) { o.Sink = e.m.EgressSink() })
 	e.live(sandboxapi.CreateRequest{Name: "nubox"})
@@ -134,11 +134,11 @@ func TestProxyAskUnderAllowUnblockFalse(t *testing.T) {
 // network, approvals auto).
 func TestProxyRefusalAsksOnlyWhenTheUserDecides(t *testing.T) {
 	for name, edit := range map[string]func(*config.Config){
-		"user_approvals none": func(c *config.Config) { c.OpenShell.Admin.UserApprovals = config.OpenShellUserApprovalsNone },
+		"user_approvals none": func(c *config.Config) { c.Sandbox.Admin.UserApprovals = config.OpenShellUserApprovalsNone },
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, _ := managedEnv(t, func(c *config.Config) {
-				c.OpenShell.Profile = config.OpenShellProfileBalanced
+				c.Sandbox.Profile = config.OpenShellProfileBalanced
 				edit(c)
 			})
 			proxy := startLiveProxyWith(t, e, func(o *egress.Options) { o.Sink = e.m.EgressSink() })
@@ -161,7 +161,7 @@ func TestProxyRefusalAsksOnlyWhenTheUserDecides(t *testing.T) {
 // it "port 443 on your machine", the words of a host-port ask: both are
 // asks DefenseClaw raises itself. It names the destination.
 func TestProxyAskRejectNamesTheDestination(t *testing.T) {
-	e, _ := managedEnv(t, func(c *config.Config) { c.OpenShell.Profile = config.OpenShellProfileBalanced })
+	e, _ := managedEnv(t, func(c *config.Config) { c.Sandbox.Profile = config.OpenShellProfileBalanced })
 	proxy := startLiveProxyWith(t, e, func(o *egress.Options) { o.Sink = e.m.EgressSink() })
 	e.live(sandboxapi.CreateRequest{Name: "rjbox"})
 	e.register("rjbox")
@@ -184,7 +184,7 @@ func TestProxyAskRejectNamesTheDestination(t *testing.T) {
 // it and status counted it, though nothing could answer it any more. The
 // stop ends it as expired.
 func TestStoppedSandboxEndsItsAsks(t *testing.T) {
-	e, _ := managedEnv(t, func(c *config.Config) { c.OpenShell.Profile = config.OpenShellProfileBalanced })
+	e, _ := managedEnv(t, func(c *config.Config) { c.Sandbox.Profile = config.OpenShellProfileBalanced })
 	proxy := startLiveProxyWith(t, e, func(o *egress.Options) { o.Sink = e.m.EgressSink() })
 	e.live(sandboxapi.CreateRequest{Name: "stbox"})
 	e.register("stbox")

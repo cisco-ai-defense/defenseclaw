@@ -153,14 +153,14 @@ func openshellSettingsOf(goos string, cfg *config.Config) openshellSettings {
 	if cfg == nil {
 		return s
 	}
-	o := cfg.Enterprise.OpenShell
-	s.Enabled = cfg.OpenShell.Enabled
+	o := cfg.Enterprise.Sandbox.OpenShell
+	s.Enabled = cfg.Sandbox.Enabled
 	s.Install = strings.ToLower(strings.TrimSpace(o.Install))
 	if s.Install == "" {
 		s.Install = config.EnterpriseOpenShellInstallPrerequisite
 	}
 	s.Driver = o.SandboxDriver(goos)
-	s.Fallback = o.SandboxDriverFallback(goos, cfg.OpenShell.Admin)
+	s.Fallback = o.SandboxDriverFallback(goos, cfg.Sandbox.Admin)
 	s.Version = strings.TrimSpace(o.Version)
 	if v, raised, possible := openshell.ManagedVersionPin(s.Version, s.Install == config.EnterpriseOpenShellInstallSetup); raised {
 		s.Version, s.RaisedFrom = v, s.Version
@@ -172,7 +172,7 @@ func openshellSettingsOf(goos string, cfg *config.Config) openshellSettings {
 		s.GatewayPort = config.DefaultEnterpriseOpenShellGatewayPort
 	}
 	s.E2fsprogsDir = o.E2fsprogsDir
-	s.TelemetryAllowed = cfg.OpenShell.Admin.AllowUpstreamTelemetry != nil && *cfg.OpenShell.Admin.AllowUpstreamTelemetry
+	s.TelemetryAllowed = cfg.Sandbox.Admin.AllowUpstreamTelemetry != nil && *cfg.Sandbox.Admin.AllowUpstreamTelemetry
 	s.RequiredFor = requiredForConfigured(cfg)
 	s.AllowDowngrade = o.AllowDowngrade
 	return s
@@ -184,7 +184,7 @@ func requiredForConfigured(cfg *config.Config) bool {
 	if cfg == nil {
 		return false
 	}
-	if len(cfg.OpenShell.Admin.RequiredFor) > 0 {
+	if len(cfg.Sandbox.Admin.RequiredFor) > 0 {
 		return true
 	}
 	for _, p := range cfg.Guardrail.Profiles {

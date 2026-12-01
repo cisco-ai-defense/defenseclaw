@@ -44,9 +44,10 @@ type EnterpriseConfig struct {
 	Coexistence   EnterpriseCoexistenceConfig   `mapstructure:"coexistence"    yaml:"coexistence,omitempty"`
 	Network       EnterpriseNetworkConfig       `mapstructure:"network"        yaml:"network,omitempty"`
 	Tetragon      EnterpriseTetragonConfig      `mapstructure:"tetragon"       yaml:"tetragon,omitempty"`
-	// OpenShell is how the lifecycle provides and pins OpenShell for
-	// managed sandboxes. Every key is lifecycle (restart-required).
-	OpenShell EnterpriseOpenShellConfig `mapstructure:"openshell" yaml:"openshell,omitempty"`
+	// Sandbox is enterprise.sandbox: how the lifecycle provides and pins
+	// each sandbox backend for managed sandboxes. Every key is lifecycle
+	// (restart-required).
+	Sandbox EnterpriseSandboxConfig `mapstructure:"sandbox" yaml:"sandbox,omitempty"`
 	// Identity names trusted connectors (trusted_connectors.go). Lifecycle
 	// (restart-required); honoured only from a signed bundle.
 	Identity EnterpriseIdentityConfig `mapstructure:"identity" yaml:"identity,omitempty"`
@@ -100,8 +101,14 @@ const (
 	DefaultEnterpriseOpenShellGatewayPort = 17670
 )
 
-// EnterpriseOpenShellConfig is enterprise.openshell. DefenseClaw never
-// ships OpenShell: Install chooses who installs it.
+// EnterpriseSandboxConfig is enterprise.sandbox: one block per sandbox
+// backend. config_version 9 held the OpenShell block as enterprise.openshell.
+type EnterpriseSandboxConfig struct {
+	OpenShell EnterpriseOpenShellConfig `mapstructure:"openshell" yaml:"openshell,omitempty"`
+}
+
+// EnterpriseOpenShellConfig is enterprise.sandbox.openshell. DefenseClaw
+// never ships OpenShell: Install chooses who installs it.
 type EnterpriseOpenShellConfig struct {
 	// Install is prerequisite or setup ("" = prerequisite).
 	Install string `mapstructure:"install" yaml:"install,omitempty"`
@@ -944,7 +951,7 @@ func resolveEnterpriseConfig(cfg *Config, goos, pinnedProfile string) error {
 			// read (a staged candidate's own folder); re-base it on that
 			// data_dir, as the installed config gets it, so validate and
 			// ensure find the same packs folder (GAP-0049).
-			cfg.OpenShell.PackDir = joinPathForPlatform(goos, cfg.DataDir, "policies", DefaultOpenShellPackDirName)
+			cfg.Sandbox.PackDir = joinPathForPlatform(goos, cfg.DataDir, "policies", DefaultOpenShellPackDirName)
 			standaloneOpenShellPackDirDefault(cfg, cfg.DataDir, goos)
 		}
 	}
@@ -953,7 +960,7 @@ func resolveEnterpriseConfig(cfg *Config, goos, pinnedProfile string) error {
 	}
 	// The schema takes only the lowercase values; every reader compares them
 	// exactly, so a loader without the schema keeps them lowercase too.
-	o := &cfg.Enterprise.OpenShell
+	o := &cfg.Enterprise.Sandbox.OpenShell
 	o.Install, o.Driver = strings.ToLower(strings.TrimSpace(o.Install)), strings.ToLower(strings.TrimSpace(o.Driver))
 	o.DriverFallback = strings.ToLower(strings.TrimSpace(o.DriverFallback))
 	return enterpriseSettingError(validateEnterpriseOpenShell(cfg, goos))
@@ -970,7 +977,7 @@ var (
 // sandbox daemon, not here: driver vm with install prerequisite on Linux is
 // accepted.
 func validateEnterpriseOpenShell(cfg *Config, goos string) error {
-	o := cfg.Enterprise.OpenShell
+	o := cfg.Enterprise.Sandbox.OpenShell
 	if err := oneOf("enterprise.openshell.install", o.Install, EnterpriseOpenShellInstallPrerequisite, EnterpriseOpenShellInstallSetup); err != nil {
 		return err
 	}
@@ -1183,7 +1190,7 @@ func standaloneOpenShellPackDirDefault(cfg *Config, dataDir, goos string) {
 	cfg.legacyOpenShellPackDir = ""
 	implicit := joinPathForPlatform(goos, dataDir, "policies", DefaultOpenShellPackDirName)
 	policyDir := strings.TrimSpace(cfg.PolicyDir)
-	if policyDir == "" || joinPathForPlatform(goos, strings.TrimSpace(cfg.OpenShell.PackDir)) != implicit {
+	if policyDir == "" || joinPathForPlatform(goos, strings.TrimSpace(cfg.Sandbox.PackDir)) != implicit {
 		return
 	}
 	packDir := joinPathForPlatform(goos, policyDir, DefaultOpenShellPackDirName)
@@ -1198,7 +1205,7 @@ func standaloneOpenShellPackDirDefault(cfg *Config, dataDir, goos string) {
 			}
 		}
 	}
-	cfg.OpenShell.PackDir = packDir
+	cfg.Sandbox.PackDir = packDir
 }
 
 // OpenShellPackDirForDigest uses the declared default when a live upgraded
@@ -1208,17 +1215,17 @@ func (c *Config) OpenShellPackDirForDigest() string {
 	if c == nil {
 		return ""
 	}
-	if c.legacyOpenShellPackDir != "" && c.OpenShell.PackDir == c.legacyOpenShellPackDir {
+	if c.legacyOpenShellPackDir != "" && c.Sandbox.PackDir == c.legacyOpenShellPackDir {
 		return joinPathForPlatform(runtime.GOOS, c.PolicyDir, DefaultOpenShellPackDirName)
 	}
-	return c.OpenShell.PackDir
+	return c.Sandbox.PackDir
 }
 
 // OpenShellPackDirAdvisory is the status and verify warning of a managed
 // standalone host that still reads its sandbox packs from the folder releases
 // before 1.0.2 used (standaloneOpenShellPackDirDefault), or "".
 func (c *Config) OpenShellPackDirAdvisory() string {
-	if c == nil || c.legacyOpenShellPackDir == "" || c.OpenShell.PackDir != c.legacyOpenShellPackDir {
+	if c == nil || c.legacyOpenShellPackDir == "" || c.Sandbox.PackDir != c.legacyOpenShellPackDir {
 		return ""
 	}
 	packDir := filepath.Join(c.PolicyDir, DefaultOpenShellPackDirName)
@@ -1402,7 +1409,7 @@ func enterpriseBlockEmpty(e EnterpriseConfig) bool {
 		strings.TrimSpace(e.Coexistence.PerUserInstall) == "" && e.Coexistence.DisableSelfUpdate == nil &&
 		strings.TrimSpace(e.Network.HTTPSProxy) == "" && strings.TrimSpace(e.Network.NoProxy) == "" &&
 		tetragonEmpty(e.Tetragon) &&
-		e.OpenShell == (EnterpriseOpenShellConfig{}) &&
+		e.Sandbox.OpenShell == (EnterpriseOpenShellConfig{}) &&
 		len(e.Identity.TrustedConnectors) == 0 &&
 		accountJoinEmpty(e.AccountJoin) &&
 		e.CoworkVMSensor == (EnterpriseCoworkVMSensorConfig{})

@@ -86,7 +86,7 @@ func (r *resolver) checkSubjectPack(cfg *config.Config, flags Flags) error {
 	refuse := &InputError{Err: fmt.Errorf("sandbox policy: --pack %q is not a pack this computer can load for you; "+
 		"use a built-in pack (%s) or a pack file of your own", truncateText(ref, 120), strings.Join(BuiltinNames(), ", "))}
 	if flags.UserPack == nil {
-		if ref == strings.TrimSpace(cfg.OpenShell.Pack) || ref == strings.TrimSpace(r.admin.RequiredPack) {
+		if ref == strings.TrimSpace(cfg.Sandbox.Pack) || ref == strings.TrimSpace(r.admin.RequiredPack) {
 			return nil
 		}
 		return refuse
@@ -102,7 +102,7 @@ func (r *resolver) checkSubjectPack(cfg *config.Config, flags Flags) error {
 	}
 	file = filepath.Clean(file)
 	var folders []string
-	if dir, err := expandHome(strings.TrimSpace(cfg.OpenShell.PackDir), r.subject.Home); err == nil && filepath.IsAbs(dir) {
+	if dir, err := expandHome(strings.TrimSpace(cfg.Sandbox.PackDir), r.subject.Home); err == nil && filepath.IsAbs(dir) {
 		folders = append(folders, filepath.Clean(dir))
 	}
 	if policyDir := strings.TrimSpace(cfg.PolicyDir); filepath.IsAbs(policyDir) {

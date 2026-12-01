@@ -117,7 +117,7 @@ func (e *Effective) UnmarshalJSON(data []byte) error {
 // floorJSON is a floor's wire form: a JSON object with openshell.admin's
 // key names, in key order, unset keys left out. Digest covers this form,
 // so a floor that round-trips through it keeps its digest.
-func floorJSON(f config.OpenShellAdminConfig) (json.RawMessage, error) {
+func floorJSON(f config.SandboxAdminConfig) (json.RawMessage, error) {
 	doc, err := yaml.Marshal(f)
 	if err != nil {
 		return nil, fmt.Errorf("sandbox policy: encode the floor: %w", err)
@@ -135,15 +135,15 @@ func floorJSON(f config.OpenShellAdminConfig) (json.RawMessage, error) {
 
 // floorFromJSON decodes floorJSON's form. An unknown key fails: a floor
 // this build cannot read in full is not applied.
-func floorFromJSON(data json.RawMessage) (config.OpenShellAdminConfig, error) {
-	var f config.OpenShellAdminConfig
+func floorFromJSON(data json.RawMessage) (config.SandboxAdminConfig, error) {
+	var f config.SandboxAdminConfig
 	if len(bytes.TrimSpace(data)) == 0 || bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
 		return f, errors.New("sandbox policy: the policy has no organization floor")
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&f); err != nil {
-		return config.OpenShellAdminConfig{}, fmt.Errorf("sandbox policy: decode the organization floor: %w", err)
+		return config.SandboxAdminConfig{}, fmt.Errorf("sandbox policy: decode the organization floor: %w", err)
 	}
 	return f, nil
 }

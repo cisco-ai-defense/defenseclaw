@@ -64,7 +64,7 @@ var (
 func TestMain(m *testing.M) {
 	restore := egress.OverrideInterfaceAddrsForTest(testInterfaceAddrs)
 	var err error
-	resolve := func(edit func(*config.OpenShellConfig), flags packs.Flags) *packs.Effective {
+	resolve := func(edit func(*config.SandboxConfig), flags packs.Flags) *packs.Effective {
 		eff, e := resolveEffective(edit, flags)
 		if e != nil {
 			err = e
@@ -73,7 +73,7 @@ func TestMain(m *testing.M) {
 	}
 	effOpen, effBalanced = resolve(nil, packs.Flags{}), resolve(nil, packs.Flags{Profile: "balanced"})
 	effStrict = resolve(nil, packs.Flags{Profile: "strict"})
-	effNoUnblock = resolve(func(o *config.OpenShellConfig) { o.Admin.AllowUnblock = boolPtr(false) }, packs.Flags{})
+	effNoUnblock = resolve(func(o *config.SandboxConfig) { o.Admin.AllowUnblock = boolPtr(false) }, packs.Flags{})
 	code := 1
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "resolve the test policies:", err)
@@ -134,18 +134,18 @@ func testPolicy(eff *packs.Effective) Policy {
 	return Policy{Effective: eff, Resolver: testResolver, AgentProposals: true}
 }
 
-func resolveEffective(edit func(*config.OpenShellConfig), flags packs.Flags) (*packs.Effective, error) {
+func resolveEffective(edit func(*config.SandboxConfig), flags packs.Flags) (*packs.Effective, error) {
 	cfg := &config.Config{}
 	cfg.Gateway.APIPort = 18970
 	cfg.Guardrail.Port = 4000
 	if edit != nil {
-		edit(&cfg.OpenShell)
+		edit(&cfg.Sandbox)
 	}
 	eff, _, err := packs.Resolve(cfg, flags)
 	return eff, err
 }
 
-func effective(t *testing.T, edit func(*config.OpenShellConfig), flags packs.Flags) *packs.Effective {
+func effective(t *testing.T, edit func(*config.SandboxConfig), flags packs.Flags) *packs.Effective {
 	t.Helper()
 	eff, err := resolveEffective(edit, flags)
 	if err != nil {
@@ -193,11 +193,11 @@ func liveChunk(host string, port uint32) openshell.PolicyChunk {
 }
 
 func TestClassify(t *testing.T) {
-	withAllow := effective(t, func(o *config.OpenShellConfig) { o.Egress.Allow = []string{"api.internal-tools.example"} }, packs.Flags{Profile: "balanced"})
-	adminBlock := effective(t, func(o *config.OpenShellConfig) { o.Admin.EgressBlock = []string{"*.corp-blocked.example"} }, packs.Flags{})
-	adminDomain := effective(t, func(o *config.OpenShellConfig) { o.Admin.EgressBlock = []string{"corp-blocked.example"} }, packs.Flags{})
-	noHostPorts := effective(t, func(o *config.OpenShellConfig) { o.Admin.AllowHostPorts = boolPtr(false) }, packs.Flags{})
-	blocked := effective(t, func(o *config.OpenShellConfig) { o.Egress.Block = []string{"drop.example.org"} }, packs.Flags{})
+	withAllow := effective(t, func(o *config.SandboxConfig) { o.Egress.Allow = []string{"api.internal-tools.example"} }, packs.Flags{Profile: "balanced"})
+	adminBlock := effective(t, func(o *config.SandboxConfig) { o.Admin.EgressBlock = []string{"*.corp-blocked.example"} }, packs.Flags{})
+	adminDomain := effective(t, func(o *config.SandboxConfig) { o.Admin.EgressBlock = []string{"corp-blocked.example"} }, packs.Flags{})
+	noHostPorts := effective(t, func(o *config.SandboxConfig) { o.Admin.AllowHostPorts = boolPtr(false) }, packs.Flags{})
+	blocked := effective(t, func(o *config.SandboxConfig) { o.Egress.Block = []string{"drop.example.org"} }, packs.Flags{})
 	nr, hp := KindNetworkRule, KindHostPort
 	for _, tc := range []struct {
 		eff     *packs.Effective
@@ -276,7 +276,7 @@ func TestClassifyDenyPackWithoutPortsUnderOpenProfile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "noports", packs.PackFileName), []byte(pack), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	pol := testPolicy(effective(t, func(o *config.OpenShellConfig) { o.PackDir = dir }, packs.Flags{Pack: "noports", Profile: "open"}))
+	pol := testPolicy(effective(t, func(o *config.SandboxConfig) { o.PackDir = dir }, packs.Flags{Pack: "noports", Profile: "open"}))
 	if got := Classify(context.Background(), proposal("registry.example.org", 443), pol); got.Verdict != Approve {
 		t.Fatalf("Classify(registry.example.org:443) = %+v, want approved on a port the proxy relays", got)
 	}
@@ -493,8 +493,8 @@ func TestClassifyRuleShape(t *testing.T) {
 // allowlist, open-mode IP literals) for that sandbox only, and never the
 // administrator's lists, the block list or the private-network checks.
 func TestClassifyUnblocked(t *testing.T) {
-	adminBlock := effective(t, func(o *config.OpenShellConfig) { o.Admin.EgressBlock = []string{"webhook.site"} }, packs.Flags{})
-	userBlock := effective(t, func(o *config.OpenShellConfig) { o.Egress.Block = []string{"webhook.site"} }, packs.Flags{})
+	adminBlock := effective(t, func(o *config.SandboxConfig) { o.Admin.EgressBlock = []string{"webhook.site"} }, packs.Flags{})
+	userBlock := effective(t, func(o *config.SandboxConfig) { o.Egress.Block = []string{"webhook.site"} }, packs.Flags{})
 	unblocks, err := egress.NewMemoryUnblocks(
 		egress.Unblock{Pattern: "api.internal-tools.example"}, egress.Unblock{Pattern: "webhook.site"},
 		egress.Unblock{Pattern: "10.1.2.3"}, egress.Unblock{Pattern: "93.184.216.34", SandboxID: "sb-a"},
@@ -544,7 +544,7 @@ func TestClassifyUnblocked(t *testing.T) {
 // as named (no lookup), so a stricter approvals or network mode, a
 // destination off the allow list or a closed port takes the approval away.
 func TestApprovesAutomatically(t *testing.T) {
-	requiredStrict := effective(t, func(o *config.OpenShellConfig) { o.Admin.RequiredPack = "strict" }, packs.Flags{})
+	requiredStrict := effective(t, func(o *config.SandboxConfig) { o.Admin.RequiredPack = "strict" }, packs.Flags{})
 	for _, tc := range []struct {
 		name string
 		eff  *packs.Effective
@@ -591,9 +591,9 @@ func TestClassifyResolvesNames(t *testing.T) {
 		set("feedaddr.example.org", "93.184.216.35").
 		set("registry.npmjs.org", "10.0.0.9").
 		set("gone.example.org")
-	allowed := effective(t, func(o *config.OpenShellConfig) { o.Egress.Allow = []string{"db.corp-tools.example"} }, packs.Flags{})
-	blockedAddr := effective(t, func(o *config.OpenShellConfig) { o.Egress.Block = []string{"93.184.216.35"} }, packs.Flags{})
-	adminAddr := effective(t, func(o *config.OpenShellConfig) { o.Admin.EgressBlock = []string{"93.184.216.0/24"} }, packs.Flags{})
+	allowed := effective(t, func(o *config.SandboxConfig) { o.Egress.Allow = []string{"db.corp-tools.example"} }, packs.Flags{})
+	blockedAddr := effective(t, func(o *config.SandboxConfig) { o.Egress.Block = []string{"93.184.216.35"} }, packs.Flags{})
+	adminAddr := effective(t, func(o *config.SandboxConfig) { o.Admin.EgressBlock = []string{"93.184.216.0/24"} }, packs.Flags{})
 	for _, tc := range []struct {
 		eff     *packs.Effective
 		host    string
@@ -790,7 +790,7 @@ func TestCheckApprovalAndUnblock(t *testing.T) {
 	}
 	// #946: an administrator's domain covers its subdomains, for approvals
 	// and unblocks alike, and the refusal names the organization's list.
-	domain := effective(t, func(o *config.OpenShellConfig) { o.Admin.EgressBlock = []string{"example.net"} }, packs.Flags{})
+	domain := effective(t, func(o *config.SandboxConfig) { o.Admin.EgressBlock = []string{"example.net"} }, packs.Flags{})
 	for _, host := range []string{"example.net", "www.example.net", "a.b.example.net"} {
 		for _, always := range []bool{false, true} {
 			if err := CheckApproval(domain, host, 443, always); err == nil || !strings.Contains(err.Error(), "on your organization's blocklist") {

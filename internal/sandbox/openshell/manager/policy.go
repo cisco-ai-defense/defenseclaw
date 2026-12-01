@@ -336,7 +336,7 @@ func driverStartRefusal(gw *Gateway, rec record) error {
 // current openshell.admin.max_resources: the template cannot change, so the
 // sandbox must not start again under the larger (or no) limit. Records from
 // before the limits were recorded (nil) are not judged.
-func resourceViolation(applied *packs.Resources, max config.OpenShellResourcesConfig) *packs.Violation {
+func resourceViolation(applied *packs.Resources, max config.SandboxResourcesConfig) *packs.Violation {
 	if applied == nil {
 		return nil
 	}

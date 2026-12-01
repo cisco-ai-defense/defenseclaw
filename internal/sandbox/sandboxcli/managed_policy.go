@@ -1119,7 +1119,7 @@ func (a *App) legacyManagedPermission(ctx context.Context) (bool, []string, erro
 	}
 	var names []string
 	if a.Cfg != nil {
-		names = a.Cfg.OpenShell.Harnesses
+		names = a.Cfg.Sandbox.Harnesses
 	}
 	if len(names) == 0 {
 		ex, err := api.Explain(ctx, sandboxapi.ExplainRequest{})

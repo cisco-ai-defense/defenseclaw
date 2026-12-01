@@ -63,8 +63,8 @@ func TestRunReadiesManagedOpenShellAtFirstRun(t *testing.T) {
 		t.Fatalf("ready request = %s, want the run's harness", r[0].Body)
 	}
 	has(t, ta.output()+ta.err.String(), "Installing OpenShell 0.1.3 for your account and starting it (first run only)")
-	if ta.Cfg.OpenShell.Binary != cli {
-		t.Fatalf("openshell CLI after ready = %q", ta.Cfg.OpenShell.Binary)
+	if ta.Cfg.Sandbox.OpenShell.Binary != cli {
+		t.Fatalf("openshell CLI after ready = %q", ta.Cfg.Sandbox.OpenShell.Binary)
 	}
 	// Installed: the daemon stops the gateway while no sandbox runs, and
 	// the next run starts it, installing nothing (GAP-0465).

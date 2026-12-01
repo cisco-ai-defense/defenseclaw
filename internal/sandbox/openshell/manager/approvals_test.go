@@ -271,7 +271,7 @@ func TestOpenShellDenialsCountConnections(t *testing.T) {
 // recorded as a no-change policy record (not degraded health), while
 // approving once still works.
 func TestApprovalAlwaysDecisions(t *testing.T) {
-	e := liveEnv(t, "askbox", func(c *config.Config) { c.OpenShell.Profile = config.OpenShellProfileBalanced })
+	e := liveEnv(t, "askbox", func(c *config.Config) { c.Sandbox.Profile = config.OpenShellProfileBalanced })
 	a, b := e.propose("askbox", "a.example.org"), e.propose("askbox", "b.example.org")
 	e.propose("askbox", "c.example.org")
 	e.draft("askbox")
@@ -296,7 +296,7 @@ func TestApprovalAlwaysDecisions(t *testing.T) {
 	if err := e.decide("ap_missing", approve); !sandboxapi.IsCode(err, sandboxapi.CodeNotFound) {
 		t.Fatalf("unknown id: %v", err)
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.AllowUnblock = boolPtr(false) })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.AllowUnblock = boolPtr(false) })
 	if apiErr := wantCode(t, e.decide(byHost["c.example.org"], approveAlways), sandboxapi.CodeAdminViolation); !sandboxapi.IsPolicyRefusal(apiErr.Message) {
 		t.Fatalf("message = %q", apiErr.Message)
 	}
@@ -428,7 +428,7 @@ func TestReproposalsCollapseOnlyWhenUnchanged(t *testing.T) {
 // Approvals decided before another policy change still land: OpenShell's
 // review token changes with the policy, so the manager reads a fresh one.
 func TestApprovalsUseLiveReviewTokens(t *testing.T) {
-	e := liveEnv(t, "tokbox", func(c *config.Config) { c.OpenShell.Approvals.DebounceMs = 150 })
+	e := liveEnv(t, "tokbox", func(c *config.Config) { c.Sandbox.Approvals.DebounceMs = 150 })
 	door := e.addChunk("tokbox", chunk("allow_host_openshell_internal_5432", "host.openshell.internal", 5432))
 	e.draft("tokbox")
 	asks := e.waitAsks("tokbox", 1)
@@ -482,13 +482,13 @@ func TestApprovalShowsAndChecksTheWholeProposal(t *testing.T) {
 		!strings.Contains(got.Reason, "3000, 22") {
 		t.Fatalf("ask = %+v", got)
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.AllowHostPorts = boolPtr(false) })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.AllowHostPorts = boolPtr(false) })
 	wantCode(t, e.decide(got.ID, approve), sandboxapi.CodeAdminViolation)
 	if s := e.chunkStatus("wholebox", id); s != "pending" {
 		t.Fatalf("refused proposal = %s", s)
 	}
 	// Always is refused for proposals that reach this machine.
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.AllowHostPorts = nil })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.AllowHostPorts = nil })
 	if err := e.decide(got.ID, approveAlways); !sandboxapi.IsCode(err, sandboxapi.CodeInvalid) {
 		t.Fatalf("approve always: %v", err)
 	}
@@ -507,7 +507,7 @@ func TestPrivateAllowedIPsAsk(t *testing.T) {
 	if e.chunkStatus("ipbox", id) != "pending" || !ask.Risky || !slices.Equal(ask.AllowedIPs, []string{"10.0.0.0/8"}) || !strings.Contains(ask.Reason, "10.0.0.0/8") {
 		t.Fatalf("ask = %+v", ask)
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.AllowUnblock = boolPtr(false) })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.AllowUnblock = boolPtr(false) })
 	wantCode(t, e.decide(ask.ID, approve), sandboxapi.CodeAdminViolation)
 	e.deleteBox("ipbox", sandboxapi.DeleteRequest{})
 	if asks, _ := e.m.Approvals(t.Context(), ""); len(asks) != 0 {
@@ -721,10 +721,10 @@ func TestRemovedRulesAreAudited(t *testing.T) {
 	e.dns.set("later1.example.org", "127.0.0.1")
 	e.dns.set("later2.example.org", "169.254.169.254")
 	e.m.enforceAll(t.Context())
-	e.setConfig(func(c *config.Config) { c.OpenShell.Egress.Block = []string{"drop.example.org"} })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Egress.Block = []string{"drop.example.org"} })
 	e.m.enforceAll(t.Context())
 	e.setConfig(func(c *config.Config) {
-		c.OpenShell.Admin.EgressBlock = []string{"org1.example.org", "org2.example.org"}
+		c.Sandbox.Admin.EgressBlock = []string{"org1.example.org", "org2.example.org"}
 	})
 	e.m.enforceAll(t.Context())
 	got := map[string]string{}
@@ -743,7 +743,7 @@ func TestRemovedRulesAreAudited(t *testing.T) {
 		t.Fatalf("rule_remove records = %v, or no feed event for a rule that resolves to this machine", got)
 	}
 	e.setConfig(func(c *config.Config) {
-		c.OpenShell.Admin.RequiredPack = filepath.Join(t.TempDir(), "gone", "pack.yaml")
+		c.Sandbox.Admin.RequiredPack = filepath.Join(t.TempDir(), "gone", "pack.yaml")
 	})
 	e.m.enforceAll(t.Context())
 	if e.hasRule("auditbox", ruleFor("keep.example.org")) || !e.hasRule("auditbox", "defenseclaw_egress") ||
@@ -784,7 +784,7 @@ func TestTighterPolicyRemovesAutomaticApprovals(t *testing.T) {
 	if !kept(auto, own) || !e.tel.removed(rebound, policyReasonApprovalRequired) {
 		t.Fatal("want the automatic rule that now resolves privately removed (and recorded), the others kept")
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.RequiredPack = "strict" })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.RequiredPack = "strict" })
 	e.m.refreshEgress()
 	e.m.enforceAll(t.Context())
 	if !kept(own) || !e.tel.removed(auto, policyReasonApprovalRequired) {
@@ -833,7 +833,7 @@ func TestAutomaticMergeTakesUserAuthority(t *testing.T) {
 	if changed {
 		t.Fatal("a user approval merged into an automatic rule made it the user's")
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.RequiredPack = "strict" })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.RequiredPack = "strict" })
 	e.m.refreshEgress()
 	e.m.enforceAll(t.Context())
 	if e.hasRule("merged", rule) {
@@ -847,7 +847,7 @@ func TestAutomaticMergeTakesUserAuthority(t *testing.T) {
 func TestConfigChangeIsEnforcedAfterAnEgressRefresh(t *testing.T) {
 	e := liveEnv(t, "cfgbox", nil)
 	rule := e.approveRule("cfgbox", "gone.example.org")
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.EgressBlock = []string{"gone.example.org"} })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.EgressBlock = []string{"gone.example.org"} })
 	e.m.refreshEgress()
 	deadline := time.Now().Add(6 * time.Second)
 	for e.hasRule("cfgbox", rule) {
@@ -962,7 +962,7 @@ func TestDeclaredHostPortAsks(t *testing.T) {
 	}
 
 	e.create(sandboxapi.CreateRequest{Name: "hpadmin", HostPorts: []int{38830}, Project: e.otherProject("admin")})
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.AllowHostPorts = boolPtr(false) })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.AllowHostPorts = boolPtr(false) })
 	e.m.refreshEgress()
 	e.ocsf("hpadmin", "NET:OPEN [MED] DENIED /usr/bin/curl(0) -> host.openshell.internal:38830 [reason:transparent_tcp_mapping_denied]", time.Now())
 	got := e.events("hpadmin", sandboxapi.ActivityEgressBlocked, sandboxapi.ReasonHostPortClosed)
@@ -1013,8 +1013,8 @@ func TestHostPortAsksReachTheAgent(t *testing.T) {
 // approve it, and the sandbox view says asks are refused.
 func TestHostPortUnderApprovalsNoneIsRefused(t *testing.T) {
 	e := newEnv(t, func(c *config.Config) {
-		c.OpenShell.Admin.UserApprovals = config.OpenShellUserApprovalsNone
-		c.OpenShell.Admin.RequestAccess = "it-security@example.com"
+		c.Sandbox.Admin.UserApprovals = config.OpenShellUserApprovalsNone
+		c.Sandbox.Admin.RequestAccess = "it-security@example.com"
 	})
 	e.live(sandboxapi.CreateRequest{Name: "nonebox", HostPorts: []int{38830}})
 	b := e.binding("nonebox")

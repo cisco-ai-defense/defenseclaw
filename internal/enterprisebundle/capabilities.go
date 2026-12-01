@@ -62,7 +62,8 @@ func AbsentSectionWarnings(raw []byte) ([]Warning, error) {
 		return nil, err
 	}
 	var warnings []Warning
-	if nodeAt(root, "enterprise", "openshell") == nil && nodeAt(root, "openshell") == nil {
+	if nodeAt(root, "enterprise", "openshell") == nil && nodeAt(root, "openshell") == nil &&
+		nodeAt(root, "enterprise", "sandbox") == nil && nodeAt(root, "sandbox") == nil {
 		warnings = append(warnings, Warning{Code: "sandbox_section_absent", Message: "config.yaml has no sandbox or enterprise.openshell section; applying this full config can switch sandbox protection off"})
 	}
 	sections := []struct{ path, code string }{
@@ -86,10 +87,14 @@ func capabilitySet(raw []byte) (map[string]bool, error) {
 	}
 	on := map[string]bool{}
 	field := func(path ...string) *yaml.Node { return nodeAt(root, path...) }
-	if truthy(field("openshell", "enabled")) {
+	if truthy(field("openshell", "enabled")) || truthy(field("sandbox", "enabled")) {
 		on["sandbox"] = true
 	}
-	if section := field("enterprise", "openshell"); section != nil && section.Kind == yaml.MappingNode && len(section.Content) > 0 {
+	section := field("enterprise", "sandbox", "openshell")
+	if section == nil {
+		section = field("enterprise", "openshell")
+	}
+	if section != nil && section.Kind == yaml.MappingNode && len(section.Content) > 0 {
 		on["enterprise.openshell"] = true
 		for i := 0; i+1 < len(section.Content); i += 2 {
 			on["enterprise.openshell."+section.Content[i].Value] = true

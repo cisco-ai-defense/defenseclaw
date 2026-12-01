@@ -792,9 +792,9 @@ func (e *Env) checkRequiredSandboxPacks(cfg *config.Config) error {
 				mapped = e.P(ref)
 			}
 			if e.Root == "" {
-				pack, err = packs.LoadGenerationPack(subject, mapped, cfg.OpenShell.PackDir)
+				pack, err = packs.LoadGenerationPack(subject, mapped, cfg.Sandbox.PackDir)
 			} else {
-				pack, err = packs.LoadRequired(subject, mapped, e.P(cfg.OpenShell.PackDir), false)
+				pack, err = packs.LoadRequired(subject, mapped, e.P(cfg.Sandbox.PackDir), false)
 			}
 			if err != nil {
 				return fmt.Errorf("required sandbox pack %s does not load: %w", ref, err)

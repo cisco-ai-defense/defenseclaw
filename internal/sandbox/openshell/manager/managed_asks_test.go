@@ -53,17 +53,17 @@ type fakeAuthority struct {
 	// cfgFloor is the floor of the person's profile while profile is
 	// unset: the daemon's configuration, which on a managed daemon carries
 	// the floor of the newest registration.
-	cfgFloor func() config.OpenShellAdminConfig
+	cfgFloor func() config.SandboxAdminConfig
 	// profile, when set, is the floor of the profile the registrations
 	// resolved: the gateway's and each sandbox's own (effectiveFloor).
 	// gatewayOnly, when set, is the gateway's alone (it changed after the
 	// sandbox's policy resolved). noFloor gives the sandboxes' policies
 	// no floor.
-	profile, gatewayOnly atomic.Pointer[config.OpenShellAdminConfig]
+	profile, gatewayOnly atomic.Pointer[config.SandboxAdminConfig]
 	noFloor              atomic.Bool
 	// listFloor caps the saved decisions the gateway lists, as the
 	// gateway's decisions route caps them by the person's floor now.
-	listFloor atomic.Pointer[config.OpenShellAdminConfig]
+	listFloor atomic.Pointer[config.SandboxAdminConfig]
 
 	mu      sync.Mutex
 	decided []sandboxrelay.DecisionRequest
@@ -83,7 +83,7 @@ type fakeAuthority struct {
 }
 
 // floor is the floor of the person's profile.
-func (a *fakeAuthority) floor() config.OpenShellAdminConfig {
+func (a *fakeAuthority) floor() config.SandboxAdminConfig {
 	if f := a.profile.Load(); f != nil {
 		return *f
 	}
@@ -222,15 +222,15 @@ func managedEnv(t *testing.T, edit func(*config.Config)) (*harnessEnv, *fakeAuth
 	t.Helper()
 	auth := &fakeAuthority{t: t}
 	prev := effectiveFloor
-	effectiveFloor = func(eff *packs.Effective) (config.OpenShellAdminConfig, bool) {
+	effectiveFloor = func(eff *packs.Effective) (config.SandboxAdminConfig, bool) {
 		if eff == nil || auth.noFloor.Load() {
-			return config.OpenShellAdminConfig{}, false
+			return config.SandboxAdminConfig{}, false
 		}
 		return auth.floor(), true
 	}
 	t.Cleanup(func() { effectiveFloor = prev })
 	e := newEnv(t, edit)
-	auth.cfgFloor = func() config.OpenShellAdminConfig { return e.config().OpenShell.Admin }
+	auth.cfgFloor = func() config.SandboxAdminConfig { return e.config().Sandbox.Admin }
 	e.m.opts.Persist = auth
 	// A managed daemon's reconcile looks into the user's containers: never
 	// this machine's in a test.
@@ -243,7 +243,7 @@ func TestManagedAskDecisionsMissingGatewayRouteReachTelemetryOnce(t *testing.T) 
 	e, auth := managedEnv(t, nil)
 	e.live(sandboxapi.CreateRequest{Name: "askbox"})
 	e.register("askbox")
-	e.setConfig(func(c *config.Config) { c.OpenShell.Profile = config.OpenShellProfileBalanced })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Profile = config.OpenShellProfileBalanced })
 	e.m.refreshEgress()
 	e.propose("askbox", "rejected.example.org")
 	e.draft("askbox")
@@ -251,7 +251,7 @@ func TestManagedAskDecisionsMissingGatewayRouteReachTelemetryOnce(t *testing.T) 
 	if _, err := e.m.DecideApproval(t.Context(), rejectID, sandboxapi.ApprovalDecision{Decision: sandboxapi.DecisionReject}); err != nil {
 		t.Fatalf("reject ask: %v", err)
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.UserApprovals = config.OpenShellUserApprovalsSession })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.UserApprovals = config.OpenShellUserApprovalsSession })
 	e.m.refreshEgress()
 	e.propose("askbox", "bounded.example.org")
 	e.draft("askbox")
@@ -275,7 +275,7 @@ func TestManagedAskDecisionsMissingGatewayRouteReachTelemetryOnce(t *testing.T) 
 	if len(got) != 2 || len(auth.decisions()) != 1 {
 		t.Fatalf("gateway approval was relayed twice: records=%+v, decisions=%+v", got, auth.decisions())
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.UserApprovals = "" })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.UserApprovals = "" })
 	e.m.refreshEgress()
 	e.propose("askbox", "always-rejected.example.org")
 	e.draft("askbox")
@@ -295,7 +295,7 @@ func TestManagedAskDecisionReadsIdentityUnderManagerLock(t *testing.T) {
 	e, _ := managedEnv(t, nil)
 	e.live(sandboxapi.CreateRequest{Name: "askbox"})
 	e.register("askbox")
-	e.setConfig(func(c *config.Config) { c.OpenShell.Profile = config.OpenShellProfileBalanced })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Profile = config.OpenShellProfileBalanced })
 	e.m.refreshEgress()
 	e.propose("askbox", "locked.example.org")
 	e.draft("askbox")
@@ -343,11 +343,11 @@ func TestManagedManagerResolvesEachSandboxUnderItsOwnFloor(t *testing.T) {
 			return nil
 		}
 		cfg := *e.config()
-		cfg.OpenShell.Admin.MinProfile = profile
-		cfg.OpenShell.Admin.EgressBlock = []string{blocked[name]}
-		cfg.OpenShell.Admin.DeleteStoppedAfter = retention[name]
+		cfg.Sandbox.Admin.MinProfile = profile
+		cfg.Sandbox.Admin.EgressBlock = []string{blocked[name]}
+		cfg.Sandbox.Admin.DeleteStoppedAfter = retention[name]
 		allowProposals := proposals[name]
-		cfg.OpenShell.Approvals.AgentProposals = &allowProposals
+		cfg.Sandbox.Approvals.AgentProposals = &allowProposals
 		return &cfg
 	}
 	for name, want := range floors {
@@ -425,8 +425,8 @@ func (e *harnessEnv) register(name string) string {
 // agent's proposals are refused instead of asking.
 func TestManagedAsksTruthTable(t *testing.T) {
 	e, auth := managedEnv(t, func(c *config.Config) {
-		c.OpenShell.Profile = config.OpenShellProfileBalanced
-		c.OpenShell.Admin.RequestAccess = "it-security@example.com"
+		c.Sandbox.Profile = config.OpenShellProfileBalanced
+		c.Sandbox.Admin.RequestAccess = "it-security@example.com"
 	})
 	e.live(sandboxapi.CreateRequest{Name: "askbox"})
 	reg := e.register("askbox")
@@ -443,7 +443,7 @@ func TestManagedAsksTruthTable(t *testing.T) {
 		{config.OpenShellUserApprovalsSession, no, true, false, false, false},
 	} {
 		e.setConfig(func(c *config.Config) {
-			c.OpenShell.Admin.UserApprovals, c.OpenShell.Admin.AllowUnblock = row.approvals, row.unblock
+			c.Sandbox.Admin.UserApprovals, c.Sandbox.Admin.AllowUnblock = row.approvals, row.unblock
 		})
 		name := row.approvals + "/" + map[bool]string{true: "unset", false: "false"}[row.unblock == nil]
 		for _, always := range []bool{false, true} {
@@ -491,7 +491,7 @@ func TestManagedAsksTruthTable(t *testing.T) {
 		t.Fatalf("the managed gateway decided %d times, want the 8 allowed cells", got)
 	}
 	// none: the agent's proposals are refused at once, with the contact.
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.UserApprovals = config.OpenShellUserApprovalsNone })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.UserApprovals = config.OpenShellUserApprovalsNone })
 	id := e.propose("askbox", "late.example.org")
 	e.draft("askbox")
 	e.waitChunk("askbox", id, "rejected")
@@ -524,7 +524,7 @@ func TestManagedDecisionsKeptByTheGateway(t *testing.T) {
 		t.Fatal("the kept unblock does not reach the sandbox's decider")
 	}
 	// A user block only tightens, and is kept.
-	e.setConfig(func(c *config.Config) { c.OpenShell.Profile = config.OpenShellProfileBalanced })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Profile = config.OpenShellProfileBalanced })
 	e.m.refreshEgress()
 	e.propose("keepbox", "example.org")
 	e.draft("keepbox")
@@ -532,13 +532,13 @@ func TestManagedDecisionsKeptByTheGateway(t *testing.T) {
 	if r, err := e.m.DecideApproval(t.Context(), asks[0].ID, sandboxapi.ApprovalDecision{Decision: "reject", Always: true}); err != nil || !r.Persisted {
 		t.Fatalf("reject always = %+v, %v", r, err)
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Profile = config.OpenShellProfileOpen })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Profile = config.OpenShellProfileOpen })
 	e.m.refreshEgress()
 	if e.decideEgress("keepbox", "example.org").Allowed {
 		t.Fatal("the kept user block does not reach the sandbox's decider")
 	}
 	// The floor tightens: the next resolve takes the always unblock back.
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.UserApprovals = config.OpenShellUserApprovalsSession })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.UserApprovals = config.OpenShellUserApprovalsSession })
 	must(t, e.m.Reconcile(t.Context()))
 	if e.decideEgress("keepbox", "webhook.site").Allowed {
 		t.Fatal("an always unblock the floor no longer allows still opens the host")
@@ -600,7 +600,7 @@ func TestManagedForeignSandboxes(t *testing.T) {
 		t.Fatalf("feed = %+v", got)
 	}
 	// alert: reported once, left running.
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.ForeignSandboxes = config.OpenShellForeignSandboxesAlert })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.ForeignSandboxes = config.OpenShellForeignSandboxesAlert })
 	_, err = e.client.CreateSandbox(t.Context(), "devbox", &openshell.SandboxSpec{}, openshell.CreateSandboxOptions{})
 	must(t, err)
 	must(t, e.m.Reconcile(t.Context()))
@@ -663,7 +663,7 @@ func TestManagedForeignSandboxOnAnotherGateway(t *testing.T) {
 	}
 	// alert: reported once, left running, and not counted against the
 	// managed gateway's idle stop.
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.ForeignSandboxes = config.OpenShellForeignSandboxesAlert })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.ForeignSandboxes = config.OpenShellForeignSandboxesAlert })
 	_, err := pc.CreateSandbox(t.Context(), "raw2", &openshell.SandboxSpec{}, openshell.CreateSandboxOptions{})
 	must(t, err)
 	must(t, e.m.Reconcile(t.Context()))
@@ -763,7 +763,7 @@ func TestManagedSessionUnblockEndsAtStop(t *testing.T) {
 // stops, like a session unblock: after the start the host is refused again
 // and asks again. An answer for always is what outlives the stop.
 func TestManagedSessionApprovalEndsAtStop(t *testing.T) {
-	e, _ := managedEnv(t, func(c *config.Config) { c.OpenShell.Profile = config.OpenShellProfileBalanced })
+	e, _ := managedEnv(t, func(c *config.Config) { c.Sandbox.Profile = config.OpenShellProfileBalanced })
 	_, advance := e.fakeClock(time.Date(2026, 10, 13, 9, 0, 0, 0, time.UTC))
 	proxy := startLiveProxyWith(t, e, func(o *egress.Options) { o.Sink = e.m.EgressSink() })
 	e.live(sandboxapi.CreateRequest{Name: "pabox"})
@@ -810,7 +810,7 @@ func TestManagedSessionApprovalEndsAtStop(t *testing.T) {
 // for always, which the managed gateway keeps, stays, and so does one
 // DefenseClaw approved on its own.
 func TestManagedSessionRuleEndsAtStop(t *testing.T) {
-	e, _ := managedEnv(t, func(c *config.Config) { c.OpenShell.Profile = config.OpenShellProfileBalanced })
+	e, _ := managedEnv(t, func(c *config.Config) { c.Sandbox.Profile = config.OpenShellProfileBalanced })
 	e.live(sandboxapi.CreateRequest{Name: "srbox"})
 	e.register("srbox")
 	approveRule := func(host string, always bool) string {
@@ -847,7 +847,7 @@ func TestManagedSessionRuleEndsAtStop(t *testing.T) {
 // Outside managed mode an approval for the session lasts as long as the
 // sandbox: nothing ends at a stop.
 func TestUnmanagedSessionApprovalsOutliveAStop(t *testing.T) {
-	e := newEnv(t, func(c *config.Config) { c.OpenShell.Profile = config.OpenShellProfileBalanced })
+	e := newEnv(t, func(c *config.Config) { c.Sandbox.Profile = config.OpenShellProfileBalanced })
 	e.live(sandboxapi.CreateRequest{Name: "ombox"})
 	e.propose("ombox", "session.example.org")
 	e.draft("ombox")
@@ -948,7 +948,7 @@ func TestManagedForeignRules(t *testing.T) {
 // Under user_approvals none, the rules the person approved are removed,
 // and outside managed mode a rule of any name is judged by the policy.
 func TestUserApprovalsNoneRemovesUserRules(t *testing.T) {
-	e := liveEnv(t, "nonebox", func(c *config.Config) { c.OpenShell.Profile = config.OpenShellProfileBalanced })
+	e := liveEnv(t, "nonebox", func(c *config.Config) { c.Sandbox.Profile = config.OpenShellProfileBalanced })
 	e.propose("nonebox", "user.example.org")
 	e.draft("nonebox")
 	asks := e.waitAsks("nonebox", 1)
@@ -959,7 +959,7 @@ func TestUserApprovalsNoneRemovesUserRules(t *testing.T) {
 		RuleName: "corp_paste", Rule: types.NetworkPolicyRule{Name: "corp_paste", Endpoints: []types.PolicyNetworkEndpoint{{Host: "paste.example.net", Port: 443}},
 			Binaries: []types.PolicyNetworkBinary{{Path: "/usr/bin/curl"}}}}}}, openshell.PolicyUpdateOptions{})
 	must(t, err)
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.EgressBlock = []string{"paste.example.net"} })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.EgressBlock = []string{"paste.example.net"} })
 	e.m.enforceAll(t.Context())
 	if e.hasRule("nonebox", "corp_paste") {
 		t.Fatal("a rule named outside allow_* to a host the organization blocks was kept")
@@ -967,7 +967,7 @@ func TestUserApprovalsNoneRemovesUserRules(t *testing.T) {
 	if !e.hasRule("nonebox", rule) {
 		t.Fatal("the user's rule went before user_approvals none")
 	}
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.UserApprovals = config.OpenShellUserApprovalsNone })
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.UserApprovals = config.OpenShellUserApprovalsNone })
 	e.m.enforceAll(t.Context())
 	if e.hasRule("nonebox", rule) {
 		t.Fatal("the user's rule survived user_approvals none")
@@ -987,9 +987,9 @@ func TestUserApprovalsNoneRemovesUserRules(t *testing.T) {
 // approve it, and the request-access Quote line.
 func TestAllowOnlyRejectionCarriesTheManagedRefusal(t *testing.T) {
 	e := liveEnv(t, "listbox", func(c *config.Config) {
-		c.OpenShell.Profile = config.OpenShellProfileBalanced
-		c.OpenShell.Admin.EgressAllowOnly = []string{"github.com"}
-		c.OpenShell.Admin.RequestAccess = "it-security@example.com"
+		c.Sandbox.Profile = config.OpenShellProfileBalanced
+		c.Sandbox.Admin.EgressAllowOnly = []string{"github.com"}
+		c.Sandbox.Admin.RequestAccess = "it-security@example.com"
 	})
 	e.propose("listbox", "api.example.net")
 	e.draft("listbox")
@@ -1013,8 +1013,8 @@ func TestAllowOnlyRejectionCarriesTheManagedRefusal(t *testing.T) {
 // under the sandbox's registration, with the host and the rule.
 func TestManagedAllowOnlyRefusalIsRecorded(t *testing.T) {
 	e, auth := managedEnv(t, func(c *config.Config) {
-		c.OpenShell.Profile = config.OpenShellProfileBalanced
-		c.OpenShell.Admin.EgressAllowOnly = []string{"github.com"}
+		c.Sandbox.Profile = config.OpenShellProfileBalanced
+		c.Sandbox.Admin.EgressAllowOnly = []string{"github.com"}
 	})
 	e.live(sandboxapi.CreateRequest{Name: "listbox"})
 	reg := e.register("listbox")
@@ -1192,16 +1192,16 @@ func TestAllowedCredentials(t *testing.T) {
 			t.Errorf("credentialProvider(%q) = %q, want %q", profile, got, provider)
 		}
 	}
-	only := func(names ...string) config.OpenShellAdminConfig {
-		return config.OpenShellAdminConfig{AllowedCredentials: names}
+	only := func(names ...string) config.SandboxAdminConfig {
+		return config.SandboxAdminConfig{AllowedCredentials: names}
 	}
 	for _, tc := range []struct {
-		f       config.OpenShellAdminConfig
+		f       config.SandboxAdminConfig
 		llm     string
 		custom  bool
 		refused bool
 	}{
-		{config.OpenShellAdminConfig{}, profiles.AnthropicID, true, false},
+		{config.SandboxAdminConfig{}, profiles.AnthropicID, true, false},
 		{only("bedrock"), profiles.ClaudeBedrockMantleID, false, false},
 		{only("bedrock"), profiles.AnthropicID, false, true},
 		{only("bedrock"), "", true, true},
@@ -1214,7 +1214,7 @@ func TestAllowedCredentials(t *testing.T) {
 			t.Errorf("credentialsRefusal(%v, %q, %v) = %+v, want refused %v", tc.f.AllowedCredentials, tc.llm, tc.custom, v, tc.refused)
 		}
 	}
-	e := newEnv(t, func(c *config.Config) { c.OpenShell.Admin.AllowedCredentials = []string{"bedrock"} })
+	e := newEnv(t, func(c *config.Config) { c.Sandbox.Admin.AllowedCredentials = []string{"bedrock"} })
 	_, err := e.tryCreate(sandboxapi.CreateRequest{Name: "credbox",
 		LLM: &sandboxapi.LLMCredential{Profile: profiles.AnthropicID, Credentials: map[string]string{"ANTHROPIC_API_KEY": "dccert-block-marker"}}})
 	if apiErr := wantCode(t, err, sandboxapi.CodeAdminViolation); !strings.Contains(apiErr.Detail, "anthropic") {
@@ -1242,7 +1242,7 @@ func (e *harnessEnv) addNetworkRule(sandbox, rule, host string, port uint32) {
 // person approved. A managed sandbox whose policy carries no floor gets
 // none of it (closedFloor); outside managed mode openshell.admin bounds it.
 func TestManagedFloorIsTheSandboxs(t *testing.T) {
-	e, auth := managedEnv(t, func(c *config.Config) { c.OpenShell.Profile = config.OpenShellProfileBalanced })
+	e, auth := managedEnv(t, func(c *config.Config) { c.Sandbox.Profile = config.OpenShellProfileBalanced })
 	e.live(sandboxapi.CreateRequest{Name: "floorbox"})
 	e.register("floorbox")
 	e.propose("floorbox", "user.example.org")
@@ -1253,8 +1253,8 @@ func TestManagedFloorIsTheSandboxs(t *testing.T) {
 	eventually(t, "the person's rule", func() bool {
 		return e.approvedRules("floorbox")[rule] == actorOperator && e.hasRule("floorbox", rule)
 	})
-	auth.profile.Store(&config.OpenShellAdminConfig{AllowedCredentials: []string{"bedrock"}, UserApprovals: config.OpenShellUserApprovalsNone})
-	if !e.config().OpenShell.Admin.IsZero() {
+	auth.profile.Store(&config.SandboxAdminConfig{AllowedCredentials: []string{"bedrock"}, UserApprovals: config.OpenShellUserApprovalsNone})
+	if !e.config().Sandbox.Admin.IsZero() {
 		t.Fatal("the daemon's configuration carries a floor")
 	}
 	_, err := e.tryCreate(sandboxapi.CreateRequest{Name: "credbox", Project: e.otherProject("cred"),
@@ -1281,7 +1281,7 @@ func TestManagedFloorIsTheSandboxs(t *testing.T) {
 	if err := sandboxreg.CheckApprovals(e.m.floor(nil), sandboxrelay.DecisionEgressAllow, sandboxrelay.DecisionScopeSession); err == nil {
 		t.Fatal("the closed floor lets the person approve")
 	}
-	oss := newEnv(t, func(c *config.Config) { c.OpenShell.Admin.RequestAccess = "desk@example.com" })
+	oss := newEnv(t, func(c *config.Config) { c.Sandbox.Admin.RequestAccess = "desk@example.com" })
 	if got := oss.m.floor(nil); got.RequestAccess != "desk@example.com" {
 		t.Fatalf("the floor outside managed mode = %+v, want openshell.admin", got)
 	}
@@ -1412,7 +1412,7 @@ func TestManagedHostPortAsksReachTheGateway(t *testing.T) {
 	e.ocsf("hpbox", "CONFIG:PUBLISHED [INFO] Policy DNS mapped host.openshell.internal resolved=127.0.0.1 synthetic=198.18.0.2 ports=18971,18972 mapping_id=m1", time.Now())
 	e.ocsf("hpbox", "NET:OPEN [MED] DENIED /usr/bin/curl(0) -> 198.18.0.2:38830 [reason:transparent_tcp_mapping_denied]", time.Now())
 	ask := e.waitAsks("hpbox", 1)[0]
-	auth.gatewayOnly.Store(&config.OpenShellAdminConfig{AllowHostPorts: boolPtr(false)})
+	auth.gatewayOnly.Store(&config.SandboxAdminConfig{AllowHostPorts: boolPtr(false)})
 	if _, err := e.m.DecideApproval(t.Context(), ask.ID, approve); !sandboxapi.IsCode(err, sandboxapi.CodeAdminViolation) {
 		t.Fatalf("approve past the gateway's floor = %v", err)
 	}
@@ -1570,7 +1570,7 @@ func TestManagedPolicyAllowAndBlockUseTheGatewayDecisionStore(t *testing.T) {
 		}
 	}
 	off := false
-	auth.gatewayOnly.Store(&config.OpenShellAdminConfig{AllowUnblock: &off})
+	auth.gatewayOnly.Store(&config.SandboxAdminConfig{AllowUnblock: &off})
 	if _, err := e.m.PolicyDecision(t.Context(), sandboxapi.PolicyDecisionRequest{Host: "another.example.org", Kind: "allow"}); !sandboxapi.IsCode(err, sandboxapi.CodeAdminViolation) || len(auth.decisions()) != 2 {
 		t.Fatalf("an allow outside the gateway floor was saved: %v, %+v", err, auth.decisions())
 	}
@@ -1586,7 +1586,7 @@ func TestManagedPolicyAllowFollowsTheCurrentStrictFloor(t *testing.T) {
 	e, auth := managedEnv(t, nil)
 	e.live(sandboxapi.CreateRequest{Name: "oldbox"})
 	e.register("oldbox")
-	strict := config.OpenShellAdminConfig{MinProfile: config.OpenShellProfileStrict}
+	strict := config.SandboxAdminConfig{MinProfile: config.OpenShellProfileStrict}
 	auth.gatewayOnly.Store(&strict)
 	_, err := e.m.PolicyDecision(t.Context(), sandboxapi.PolicyDecisionRequest{Host: "api.example.org", Kind: "allow", Sandbox: "oldbox"})
 	if !sandboxapi.IsCode(err, sandboxapi.CodeAdminViolation) || !strings.Contains(err.Error(), "strict sandbox profile") {
@@ -1612,21 +1612,21 @@ func TestManagedPolicyAllowRefusesDestinationsTheSandboxCannotUnblock(t *testing
 		{name: "pack block list", host: "a.paste.example", pack: "team"},
 		{name: "network deny", host: "example.org", pack: "strict"},
 		{name: "unblocks disabled", host: "webhook.site", edit: func(c *config.Config) {
-			c.OpenShell.Admin.AllowUnblock = boolPtr(false)
+			c.Sandbox.Admin.AllowUnblock = boolPtr(false)
 		}, requestAccess: true},
 		// GAP-0175: the organization's required pack and strict profile
 		// refuse with the request-access line, naming the floor rule.
 		{name: "required pack block list", host: "a.paste.example", pack: "team", edit: func(c *config.Config) {
-			c.OpenShell.Admin.RequiredPack = "team"
+			c.Sandbox.Admin.RequiredPack = "team"
 		}, requestAccess: true, rule: "rule required_pack"},
 		{name: "required strict profile", host: "example.org", pack: "strict", edit: func(c *config.Config) {
-			c.OpenShell.Admin.MinProfile = config.OpenShellProfileStrict
+			c.Sandbox.Admin.MinProfile = config.OpenShellProfileStrict
 		}, requestAccess: true, rule: "rule min_profile"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, auth := managedEnv(t, tc.edit)
 			if tc.pack == "team" {
-				e.setConfig(func(c *config.Config) { c.OpenShell.PackDir = writeTeamPack(t) })
+				e.setConfig(func(c *config.Config) { c.Sandbox.PackDir = writeTeamPack(t) })
 			}
 			req := sandboxapi.CreateRequest{Name: "allowbox", Pack: tc.pack}
 			if tc.pack == "strict" {
@@ -1682,7 +1682,7 @@ func TestManagedReloadDecisionsFollowsTheCurrentFloor(t *testing.T) {
 		return slices.Clone(st.decisions[reg])
 	}
 
-	auth.listFloor.Store(&config.OpenShellAdminConfig{MinProfile: config.OpenShellProfileStrict})
+	auth.listFloor.Store(&config.SandboxAdminConfig{MinProfile: config.OpenShellProfileStrict})
 	e.m.ReloadDecisions(t.Context(), reg)
 	if e.decideEgress("keepbox", "webhook.site").Allowed {
 		t.Fatal("a saved unblock the strict floor no longer keeps still opens the host after the reload")
@@ -1719,8 +1719,8 @@ func TestManagedReloadDecisionsFollowsTheCurrentFloor(t *testing.T) {
 func TestManagedCreateUsesPinnedFloorAfterDefaultChanges(t *testing.T) {
 	e := newEnv(t, nil)
 	strict := *e.config()
-	strict.OpenShell.Admin.AllowYolo = boolPtr(false)
-	e.setConfig(func(c *config.Config) { c.OpenShell.Admin.AllowYolo = boolPtr(true) })
+	strict.Sandbox.Admin.AllowYolo = boolPtr(false)
+	e.setConfig(func(c *config.Config) { c.Sandbox.Admin.AllowYolo = boolPtr(true) })
 	ctx := WithCreateConfig(t.Context(), &strict)
 	sb, err := e.m.Create(ctx, sandboxapi.CreateRequest{
 		Name: "pinned-floor", Harness: "claudecode", Project: e.project, Yolo: true,
@@ -1743,9 +1743,9 @@ func TestManagedCreateUsesPinnedFloorAfterDefaultChanges(t *testing.T) {
 func TestManagedDecisionsConfirmTheSandboxPolicyFirst(t *testing.T) {
 	no := boolPtr(false)
 	e, _ := managedEnv(t, func(c *config.Config) {
-		c.OpenShell.Profile = config.OpenShellProfileBalanced
-		c.OpenShell.Admin.AllowUnblock = no
-		c.OpenShell.Admin.UserApprovals = config.OpenShellUserApprovalsSession
+		c.Sandbox.Profile = config.OpenShellProfileBalanced
+		c.Sandbox.Admin.AllowUnblock = no
+		c.Sandbox.Admin.UserApprovals = config.OpenShellUserApprovalsSession
 	})
 	e.live(sandboxapi.CreateRequest{Name: "pinbox"})
 	e.register("pinbox")
@@ -1754,7 +1754,7 @@ func TestManagedDecisionsConfirmTheSandboxPolicyFirst(t *testing.T) {
 		e.m.opts.ConfirmPolicy = func(_ context.Context, name string) {
 			confirmed = append(confirmed, name)
 			e.setConfig(func(c *config.Config) {
-				c.OpenShell.Admin.AllowUnblock, c.OpenShell.Admin.UserApprovals = unblock, approvals
+				c.Sandbox.Admin.AllowUnblock, c.Sandbox.Admin.UserApprovals = unblock, approvals
 			})
 		}
 	}
@@ -1789,10 +1789,10 @@ func TestManagedDecisionsConfirmTheSandboxPolicyFirst(t *testing.T) {
 // floor of the sandbox in force decides, not the closed floor.
 func TestManagedForeignAlertUnderTheRegistrationFloor(t *testing.T) {
 	e, auth := managedEnv(t, nil)
-	alert := e.config().OpenShell.Admin
+	alert := e.config().Sandbox.Admin
 	alert.ForeignSandboxes = config.OpenShellForeignSandboxesAlert
 	auth.profile.Store(&alert)
-	if e.config().OpenShell.Admin.ForeignSandboxes == config.OpenShellForeignSandboxesAlert {
+	if e.config().Sandbox.Admin.ForeignSandboxes == config.OpenShellForeignSandboxesAlert {
 		t.Fatal("the daemon's own floor must say stop for this test")
 	}
 	e.live(sandboxapi.CreateRequest{Name: "mine"})
@@ -1824,7 +1824,7 @@ func TestManagedForeignAlertUnderTheRegistrationFloor(t *testing.T) {
 // action stop.
 func TestManagedForeignStopAfterTheRegistrationFloorTightens(t *testing.T) {
 	e, auth := managedEnv(t, nil)
-	alert := e.config().OpenShell.Admin
+	alert := e.config().Sandbox.Admin
 	alert.ForeignSandboxes = config.OpenShellForeignSandboxesAlert
 	auth.profile.Store(&alert)
 	e.live(sandboxapi.CreateRequest{Name: "mine"})
@@ -1870,7 +1870,7 @@ func TestManagedCreateFloorBindsTheReservedSandbox(t *testing.T) {
 	e.m.opts.ConfigForSandbox = func(string) *config.Config { return nil } // no registration kept
 	pinned := func(block string) context.Context {
 		cfg := *e.config()
-		cfg.OpenShell.Admin.EgressBlock = []string{block}
+		cfg.Sandbox.Admin.EgressBlock = []string{block}
 		return WithCreateConfig(context.Background(), &cfg)
 	}
 	req := sandboxapi.CreateRequest{Name: "newbox", Harness: "claudecode", Project: e.project, Copy: true}
@@ -1895,7 +1895,7 @@ func TestManagedCreateFloorBindsTheReservedSandbox(t *testing.T) {
 		t.Fatalf("same-name create = %v, want a conflict", err)
 	}
 	if cfg := e.m.configForSandbox("newbox"); cfg != nil {
-		t.Fatalf("the sandbox holding the name borrowed the failed create's floor: %v", cfg.OpenShell.Admin.EgressBlock)
+		t.Fatalf("the sandbox holding the name borrowed the failed create's floor: %v", cfg.Sandbox.Admin.EgressBlock)
 	}
 	if _, err := e.m.resolveBox(b); err == nil {
 		t.Fatal("the sandbox holding the name resolves after a failed same-name create")

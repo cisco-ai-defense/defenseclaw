@@ -304,38 +304,38 @@ func launcherManagedConfig(base *config.Config, status *sandboxapi.Status) *conf
 	}
 	out := *base
 	if port := launcherAddrPort(status.IngressAddr); port > 0 {
-		out.OpenShell.IngressPort = port
+		out.Sandbox.IngressPort = port
 	}
 	if port := launcherAddrPort(status.EgressAddr); port > 0 {
-		out.OpenShell.EgressPort = port
+		out.Sandbox.OpenShell.EgressPort = port
 	}
 	if gateway := status.Gateway; gateway != nil {
 		if gateway.Name != "" {
-			out.OpenShell.Gateway.Name = gateway.Name
+			out.Sandbox.OpenShell.Gateway.Name = gateway.Name
 		}
 		if gateway.Workspace != "" {
-			out.OpenShell.Gateway.Workspace = gateway.Workspace
+			out.Sandbox.OpenShell.Gateway.Workspace = gateway.Workspace
 		}
 	}
 	if packs.IsBuiltin(status.Pack) {
 		// An organization pack is the administrator's file, which this
 		// process cannot read: the daemon applies it, and a command that
 		// needs its settings asks the daemon (GAP-0478).
-		out.OpenShell.Pack = status.Pack
+		out.Sandbox.Pack = status.Pack
 	}
 	if status.Profile != "" {
-		out.OpenShell.Profile = status.Profile
+		out.Sandbox.Profile = status.Profile
 	}
 	// The image inputs the daemon's own builds use (a run's): `sandbox
 	// image build` built on the launcher's default base and kept the old
 	// tag (rel-1-0-10:GAP-2064).
 	if status.ImageBase != "" {
-		out.OpenShell.Image.Base = status.ImageBase
+		out.Sandbox.OpenShell.Image.Base = status.ImageBase
 	}
 	if len(status.HarnessVersions) > 0 {
-		out.OpenShell.Image.HarnessVersions = maps.Clone(status.HarnessVersions)
+		out.Sandbox.OpenShell.Image.HarnessVersions = maps.Clone(status.HarnessVersions)
 	}
-	out.OpenShell.Enabled = status.Enabled
+	out.Sandbox.Enabled = status.Enabled
 	return &out
 }
 

@@ -36,7 +36,7 @@ func TestAPIBeforeGatewaySetupNamesNextStep(t *testing.T) {
 	t.Setenv("DEFENSECLAW_GATEWAY_TOKEN", "")
 	t.Setenv("OPENCLAW_GATEWAY_TOKEN", "")
 	cfg := &config.Config{}
-	cfg.OpenShell.Enabled = true
+	cfg.Sandbox.Enabled = true
 	_, err := (&App{Cfg: cfg}).api()
 	var disabled *DisabledError
 	if !errors.As(err, &disabled) {

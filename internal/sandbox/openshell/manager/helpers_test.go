@@ -781,8 +781,8 @@ func newDaemonEnv(t *testing.T, d daemonOptions, edit func(*config.Config)) *har
 	cfg := &config.Config{DataDir: e.dataDir}
 	cfg.Gateway.APIPort = e.apiPort
 	cfg.Guardrail.Port = 4000
-	cfg.OpenShell.Enabled = true
-	cfg.OpenShell.Approvals.DebounceMs = 10
+	cfg.Sandbox.Enabled = true
+	cfg.Sandbox.Approvals.DebounceMs = 10
 	if edit != nil {
 		edit(cfg)
 	}
@@ -806,9 +806,9 @@ func newDaemonEnv(t *testing.T, d daemonOptions, edit func(*config.Config)) *har
 	e.persist = &fakePersister{save: func(block bool, host string) {
 		e.setConfig(func(c *config.Config) {
 			if block {
-				c.OpenShell.Egress.Block = append(slices.Clip(c.OpenShell.Egress.Block), host)
+				c.Sandbox.Egress.Block = append(slices.Clip(c.Sandbox.Egress.Block), host)
 			} else {
-				c.OpenShell.Egress.Unblocked = append(slices.Clip(c.OpenShell.Egress.Unblocked), host)
+				c.Sandbox.Egress.Unblocked = append(slices.Clip(c.Sandbox.Egress.Unblocked), host)
 			}
 		})
 	}}

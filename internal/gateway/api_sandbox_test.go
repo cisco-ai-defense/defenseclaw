@@ -188,7 +188,7 @@ func sandboxTestAPI(t *testing.T, ctl SandboxController, enabled bool) (*APIServ
 	store, logger := testStoreAndLogger(t)
 	cfg := &config.Config{}
 	cfg.Gateway.Token = "test-token"
-	cfg.OpenShell.Enabled = enabled
+	cfg.Sandbox.Enabled = enabled
 	api := NewAPIServer("127.0.0.1:0", NewSidecarHealth(), nil, store, logger, cfg)
 	if ctl != nil {
 		api.SetSandboxController(ctl)

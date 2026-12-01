@@ -49,7 +49,7 @@ type Installer interface {
 func (a *App) defaultInstaller(consent func(*openshell.InstallPlan) (bool, error)) Installer {
 	d := openshell.DiscoverOptions{}
 	if a.Cfg != nil {
-		d.Gateway = a.Cfg.OpenShell.Gateway.Name
+		d.Gateway = a.Cfg.Sandbox.OpenShell.Gateway.Name
 	}
 	return &openshell.Installer{
 		Out: a.IO.Out, Consent: consent, Discover: d,
@@ -516,7 +516,7 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 	}
 	// A saved openshell.upstream_telemetry: true is an earlier answer to
 	// keep it, which setup does not ask again.
-	keepTelemetry := o.UpstreamTelemetry || a.Cfg.OpenShell.UpstreamTelemetry
+	keepTelemetry := o.UpstreamTelemetry || a.Cfg.Sandbox.OpenShell.UpstreamTelemetry
 	telemetryOff := !keepTelemetry
 	if a.GOOS == "darwin" && unmanaged {
 		// No Homebrew service: whoever starts the gateway gives it its
@@ -731,12 +731,12 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 	if err != nil {
 		return err
 	}
-	names := mergeHarnesses(a.Cfg.OpenShell.Harnesses, specs)
+	names := mergeHarnesses(a.Cfg.Sandbox.Harnesses, specs)
 	a.printHarnesses(specs, names)
 
 	// 5. The configuration.
 	updates := map[string]any{
-		"openshell.enabled": true, "openshell.harnesses": names, "openshell.upstream_telemetry": !telemetryOff,
+		config.SandboxKey + ".enabled": true, config.SandboxKey + ".harnesses": names, config.SandboxOpenShellKey + ".upstream_telemetry": !telemetryOff,
 	}
 	// A sandbox port another program holds (another account's gateway on
 	// this account's api_port + 1) keeps the daemon from listening there,
@@ -751,17 +751,17 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 	}
 	// The daemon runs the CLI from the PATH it started with, which may not
 	// have the folder this shell found it in (a Homebrew of your own).
-	bin := cliBinaryToRecord(a.Cfg.OpenShell.Binary, rep.CLIPath)
+	bin := cliBinaryToRecord(a.Cfg.Sandbox.OpenShell.Binary, rep.CLIPath)
 	if bin != "" {
-		updates["openshell.binary"] = bin
+		updates[config.SandboxOpenShellKey+".binary"] = bin
 	}
-	mode := a.Cfg.OpenShell.Workdir.Mode
+	mode := a.Cfg.Sandbox.Workdir.Mode
 	switch {
 	case microVM:
 		// The driver clamps every run to a copy, and `policy explain`
 		// names it: openshell.workdir.mode is not the reason to record.
 	case copyOnly && (mode == "" || mode == config.OpenShellWorkdirMount):
-		updates["openshell.workdir.mode"] = config.OpenShellWorkdirCopy
+		updates[config.SandboxKey+".workdir.mode"] = config.OpenShellWorkdirCopy
 	case (changes.EnableBindMounts || !copyOnly) && mode == config.OpenShellWorkdirCopy:
 		a.note("openshell.workdir.mode is copy in " + a.tildePath(a.ConfigPath) + ", so runs still work on a copy; " +
 			"set it to mount (or remove it) to mount the folder live")
@@ -769,18 +769,18 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 	if err := a.patchConfig(updates); err != nil {
 		return err
 	}
-	a.Cfg.OpenShell.Enabled, a.Cfg.OpenShell.Harnesses, a.Cfg.OpenShell.UpstreamTelemetry = true, names, !telemetryOff
+	a.Cfg.Sandbox.Enabled, a.Cfg.Sandbox.Harnesses, a.Cfg.Sandbox.OpenShell.UpstreamTelemetry = true, names, !telemetryOff
 	a.ok("openshell.enabled is on in " + a.tildePath(a.ConfigPath))
 	if port, ok := moved[ingressPortKey]; ok {
-		a.Cfg.OpenShell.IngressPort = port
+		a.Cfg.Sandbox.IngressPort = port
 		a.ok(fmt.Sprintf("%s is %d in %s", ingressPortKey, port, a.tildePath(a.ConfigPath)))
 	}
 	if port, ok := moved[egressPortKey]; ok {
-		a.Cfg.OpenShell.EgressPort = port
+		a.Cfg.Sandbox.OpenShell.EgressPort = port
 		a.ok(fmt.Sprintf("%s is %d in %s", egressPortKey, port, a.tildePath(a.ConfigPath)))
 	}
 	if bin != "" {
-		a.Cfg.OpenShell.Binary = bin
+		a.Cfg.Sandbox.OpenShell.Binary = bin
 		a.note("openshell.binary is " + a.tildePath(bin) + ": the daemon runs the OpenShell CLI from there, as that folder may not be on the PATH it started with")
 	}
 
@@ -1192,8 +1192,8 @@ func cliBinaryToRecord(configured, found string) string {
 
 // The config keys of the sandbox listener ports.
 const (
-	ingressPortKey = "openshell.ingress_port"
-	egressPortKey  = "openshell.egress_port"
+	ingressPortKey = config.SandboxKey + ".ingress_port"
+	egressPortKey  = config.SandboxOpenShellKey + ".egress_port"
 )
 
 // sandboxPortProbe opens a listener to find a free port (net.Listen; tests
@@ -1948,7 +1948,7 @@ func (a *App) credentialText(s *harness.Spec) string {
 // (best effort: the daemon imports missing profiles at the first run too).
 // With token_delivery: env no sandbox uses it.
 func (a *App) importIngressProfile(ctx context.Context) {
-	if strings.EqualFold(a.Cfg.OpenShell.TokenDelivery, config.OpenShellTokenDeliveryEnv) {
+	if strings.EqualFold(a.Cfg.Sandbox.OpenShell.TokenDelivery, config.OpenShellTokenDeliveryEnv) {
 		return
 	}
 	p, err := profiles.Render(profiles.IngressID, profiles.Input{IngressPort: a.Cfg.OpenShellIngressPort()})
@@ -1963,7 +1963,7 @@ func (a *App) importIngressProfile(ctx context.Context) {
 	if _, err := c.GetProfile(ctx, p.ID); err == nil || !openshell.IsNotFound(err) {
 		return
 	}
-	imp := manager.CLIProfileImporter{Binary: a.Cfg.OpenShell.EffectiveBinary()}
+	imp := manager.CLIProfileImporter{Binary: a.Cfg.Sandbox.OpenShell.EffectiveBinary()}
 	if err := imp.Import(ctx, reg.Name, p, 0); err != nil {
 		a.warn("could not import the " + p.ID + " provider profile (the first run imports it): " + err.Error())
 	}
@@ -2077,7 +2077,7 @@ func (a *App) stopSyncSpec() *openshell.StopSync {
 	}
 	s := &openshell.StopSync{Binary: bin}
 	if a.Cfg != nil {
-		s.Gateway = a.Cfg.OpenShell.Gateway.Name
+		s.Gateway = a.Cfg.Sandbox.OpenShell.Gateway.Name
 	}
 	return s
 }

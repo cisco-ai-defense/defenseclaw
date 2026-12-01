@@ -46,7 +46,7 @@ var authorityPacks struct {
 // stricter pack in its place (GAP-0563). It is nil when the floor requires
 // no custom pack. An answer without the pack, or with a pack that does not
 // match the floor's pin, fails.
-func AuthorityPack(effective, required []byte, floor config.OpenShellAdminConfig) (*Pack, error) {
+func AuthorityPack(effective, required []byte, floor config.SandboxAdminConfig) (*Pack, error) {
 	ref := strings.TrimSpace(floor.RequiredPack)
 	if ref == "" || IsBuiltin(ref) {
 		return nil, nil
@@ -78,7 +78,7 @@ func AuthorityPack(effective, required []byte, floor config.OpenShellAdminConfig
 // UseAuthorityPack makes pack (an AuthorityPack) stand in for floor's
 // required pack in this process's trusted loads. A pack that does not match
 // the floor's pin is refused.
-func UseAuthorityPack(floor config.OpenShellAdminConfig, pack *Pack) error {
+func UseAuthorityPack(floor config.SandboxAdminConfig, pack *Pack) error {
 	ref := strings.TrimSpace(floor.RequiredPack)
 	if ref == "" || IsBuiltin(ref) || pack == nil {
 		return nil
@@ -153,7 +153,7 @@ func authorityPack(ref string) *Pack {
 // checkAuthorityPack holds pack to floor's pin and restores what its wire
 // form leaves out: the egress.allow entries of a built-in ancestor
 // (builtinAllow), which must be this build's built-in pack.
-func checkAuthorityPack(pack *Pack, floor config.OpenShellAdminConfig) error {
+func checkAuthorityPack(pack *Pack, floor config.SandboxAdminConfig) error {
 	if pin := strings.TrimSpace(floor.RequiredPackDigest); pin != "" && pack.Digest != pin {
 		return fmt.Errorf("sandbox policy: openshell.admin.required_pack %s has digest %s, not the pinned openshell.admin.required_pack_digest %s",
 			pack.Name, pack.Digest, pin)

@@ -49,33 +49,33 @@ func TestManagedSettingsRelayTheTrustedCAs(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{DeploymentMode: string(config.DeploymentModeManagedEnterprise)}
-	if op := sandboxOperational(cfg, config.OpenShellAdminConfig{}); op.TrustedCAs != "" || op.TrustedCAError != "" {
+	if op := sandboxOperational(cfg, config.SandboxAdminConfig{}); op.TrustedCAs != "" || op.TrustedCAError != "" {
 		t.Fatalf("unset: %+v", op)
 	}
-	cfg.OpenShell.TrustedCABundle = file
-	op := sandboxOperational(cfg, config.OpenShellAdminConfig{})
+	cfg.Sandbox.OpenShell.TrustedCABundle = file
+	op := sandboxOperational(cfg, config.SandboxAdminConfig{})
 	if op.TrustedCAs != string(ca.PEM) || op.TrustedCAError != "" {
 		t.Fatalf("relayed: %+v", op)
 	}
-	digest := sandboxSettingsDigest(cfg, config.OpenShellAdminConfig{})
+	digest := sandboxSettingsDigest(cfg, config.SandboxAdminConfig{})
 	trusted = false
-	op = sandboxOperational(cfg, config.OpenShellAdminConfig{})
+	op = sandboxOperational(cfg, config.SandboxAdminConfig{})
 	if op.TrustedCAs != "" || !strings.Contains(op.TrustedCAError, "writable by group staff") {
 		t.Fatalf("untrusted file: %+v", op)
 	}
-	if sandboxSettingsDigest(cfg, config.OpenShellAdminConfig{}) == digest {
+	if sandboxSettingsDigest(cfg, config.SandboxAdminConfig{}) == digest {
 		t.Fatal("a refused CA file left the settings digest unchanged")
 	}
 
 	d := &SandboxDaemon{}
 	d.settings = sandboxrelay.DaemonSettings{Enabled: true, Available: true,
 		Operational: sandboxrelay.OperationalSettings{TrustedCAs: string(ca.PEM)}}
-	got := d.buildConfigWith(nil).OpenShell
-	if got.TrustedCAPEM != string(ca.PEM) || got.TrustedCAError != "" || got.TrustedCABundle != "" {
+	got := d.buildConfigWith(nil).Sandbox
+	if got.OpenShell.TrustedCAPEM != string(ca.PEM) || got.OpenShell.TrustedCAError != "" || got.OpenShell.TrustedCABundle != "" {
 		t.Fatalf("daemon config: %+v", got)
 	}
 	d.settings.Operational = sandboxrelay.OperationalSettings{TrustedCAError: "refused"}
-	if got = d.buildConfigWith(nil).OpenShell; got.TrustedCAPEM != "" || got.TrustedCAError != "refused" {
+	if got = d.buildConfigWith(nil).Sandbox; got.OpenShell.TrustedCAPEM != "" || got.OpenShell.TrustedCAError != "refused" {
 		t.Fatalf("daemon config, refused: %+v", got)
 	}
 }

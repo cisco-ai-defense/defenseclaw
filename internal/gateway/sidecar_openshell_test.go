@@ -23,7 +23,7 @@ import (
 func openShellReloadConfig(edit func(*config.Config)) *config.Config {
 	cfg := &config.Config{}
 	cfg.Gateway.APIPort = 18970
-	cfg.OpenShell.Enabled = true
+	cfg.Sandbox.Enabled = true
 	if edit != nil {
 		edit(cfg)
 	}
@@ -55,7 +55,7 @@ func TestAPIListenAddrIsAPIBindOrLoopback(t *testing.T) {
 // other openshell key is read per sandbox launch and must hot-reload.
 func TestAPINeedsRestartForOpenShellListenersOnly(t *testing.T) {
 	base := openShellReloadConfig(nil)
-	disabled := func(c *config.Config) { c.OpenShell.Enabled = false }
+	disabled := func(c *config.Config) { c.Sandbox.Enabled = false }
 	for _, tc := range []struct {
 		name    string
 		oldCfg  *config.Config
@@ -64,16 +64,16 @@ func TestAPINeedsRestartForOpenShellListenersOnly(t *testing.T) {
 	}{
 		{"enable", openShellReloadConfig(disabled), base, true},
 		{"disable", base, openShellReloadConfig(disabled), true},
-		{"ingress port", base, openShellReloadConfig(func(c *config.Config) { c.OpenShell.IngressPort = 19971 }), true},
-		{"egress port", base, openShellReloadConfig(func(c *config.Config) { c.OpenShell.EgressPort = 19972 }), true},
-		{"explicit port equal to derived", base, openShellReloadConfig(func(c *config.Config) { c.OpenShell.IngressPort = 18971 }), false},
+		{"ingress port", base, openShellReloadConfig(func(c *config.Config) { c.Sandbox.IngressPort = 19971 }), true},
+		{"egress port", base, openShellReloadConfig(func(c *config.Config) { c.Sandbox.OpenShell.EgressPort = 19972 }), true},
+		{"explicit port equal to derived", base, openShellReloadConfig(func(c *config.Config) { c.Sandbox.IngressPort = 18971 }), false},
 		{"disabled port move", openShellReloadConfig(disabled),
-			openShellReloadConfig(func(c *config.Config) { c.OpenShell.Enabled = false; c.OpenShell.EgressPort = 19972 }), false},
-		{"profile", base, openShellReloadConfig(func(c *config.Config) { c.OpenShell.Profile = "strict" }), false},
-		{"pack", base, openShellReloadConfig(func(c *config.Config) { c.OpenShell.Pack = "balanced" }), false},
-		{"admin", base, openShellReloadConfig(func(c *config.Config) { c.OpenShell.Admin.MinProfile = "strict" }), false},
-		{"egress lists", base, openShellReloadConfig(func(c *config.Config) { c.OpenShell.Egress.Block = []string{"paste.example"} }), false},
-		{"harnesses", base, openShellReloadConfig(func(c *config.Config) { c.OpenShell.Harnesses = []string{"codex"} }), false},
+			openShellReloadConfig(func(c *config.Config) { c.Sandbox.Enabled = false; c.Sandbox.OpenShell.EgressPort = 19972 }), false},
+		{"profile", base, openShellReloadConfig(func(c *config.Config) { c.Sandbox.Profile = "strict" }), false},
+		{"pack", base, openShellReloadConfig(func(c *config.Config) { c.Sandbox.Pack = "balanced" }), false},
+		{"admin", base, openShellReloadConfig(func(c *config.Config) { c.Sandbox.Admin.MinProfile = "strict" }), false},
+		{"egress lists", base, openShellReloadConfig(func(c *config.Config) { c.Sandbox.Egress.Block = []string{"paste.example"} }), false},
+		{"harnesses", base, openShellReloadConfig(func(c *config.Config) { c.Sandbox.Harnesses = []string{"codex"} }), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := apiNeedsRestart(tc.oldCfg, tc.newCfg); got != tc.restart {
@@ -86,11 +86,11 @@ func TestAPINeedsRestartForOpenShellListenersOnly(t *testing.T) {
 // The openshell section hot-reloads.
 func TestDiffConfigsTreatsOpenShellSectionAsHot(t *testing.T) {
 	diff := diffConfigs(openShellReloadConfig(nil), openShellReloadConfig(func(c *config.Config) {
-		c.OpenShell.Enabled = false
-		c.OpenShell.Profile = "balanced"
-		c.OpenShell.Admin.AllowedHarnesses = []string{"codex"}
+		c.Sandbox.Enabled = false
+		c.Sandbox.Profile = "balanced"
+		c.Sandbox.Admin.AllowedHarnesses = []string{"codex"}
 	}))
-	if !slices.Contains(diff.Changed, "openshell") || len(diff.RestartRequired) != 0 {
+	if !slices.Contains(diff.Changed, "sandbox") || len(diff.RestartRequired) != 0 {
 		t.Errorf("changed=%v restart=%v, want a hot reload", diff.Changed, diff.RestartRequired)
 	}
 }

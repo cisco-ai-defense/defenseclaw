@@ -48,6 +48,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/config/configwrite"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 )
@@ -59,9 +60,6 @@ import (
 // use). Every path the sandbox manager, the binding store, the image store
 // and the workspace use is under one of them.
 var StateDirs = []string{"sandboxes", "snapshots", "shadows"}
-
-// configKey is the config.yaml section the sandbox setup lives in.
-const configKey = "openshell"
 
 // recordDir is where the daemon keeps one record per sandbox
 // (<data_dir>/sandboxes/manager/<name>.json, manager.recordDirName).
@@ -174,19 +172,27 @@ func Carry(ctx context.Context, o Options) (Result, error) {
 	if err := install(moves); err != nil {
 		return Result{}, errors.Join(err, undo(moves))
 	}
-	if _, err := configwrite.Apply(ctx, o.Config, []configwrite.Change{{Path: configKey, Value: value}}, configwrite.Options{
+	// The section is carried in the shape of the live install's
+	// config_version: sandbox: from config_version 10, openshell: before.
+	key, value, err := sectionForTarget(o.Config, value)
+	if err != nil {
+		return Result{}, errors.Join(err, undo(moves))
+	}
+	if _, err := configwrite.Apply(ctx, o.Config, []configwrite.Change{{Path: key, Value: value}}, configwrite.Options{
 		Actor:  configwrite.ActorMigration,
 		Reason: "installer: keep the sandbox setup of the install it replaced",
 	}); err != nil {
-		err = fmt.Errorf("write the openshell settings into %s: %w", o.Config, err)
+		err = fmt.Errorf("write the sandbox settings into %s: %w", o.Config, err)
 		return Result{}, errors.Join(err, undo(moves))
 	}
 	done(moves)
 	return Result{Carried: true, Sandboxes: names}, nil
 }
 
-// openShellSection returns the openshell: mapping of the config.yaml at
-// path and whether it turns sandboxes on.
+// openShellSection returns the sandbox block of the config.yaml at path, in
+// the config_version 10 shape whatever the file's version (openshell:
+// before config_version 10, sandbox: from 10), and whether it turns
+// sandboxes on.
 func openShellSection(path string) (*yaml.Node, bool, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -202,7 +208,10 @@ func openShellSection(path string) (*yaml.Node, bool, error) {
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
 		return nil, false, nil
 	}
-	section := mapValue(doc.Content[0], configKey)
+	section, err := config.SandboxSection(doc.Content[0])
+	if err != nil {
+		return nil, false, fmt.Errorf("statecarry: %s: %w", path, err)
+	}
 	if section == nil || section.Kind != yaml.MappingNode {
 		return nil, false, nil
 	}
@@ -211,6 +220,37 @@ func openShellSection(path string) (*yaml.Node, bool, error) {
 		enabled = false
 	}
 	return section, enabled, nil
+}
+
+// sectionForTarget returns the key and value that carry value (a
+// config_version 10 sandbox block, a *yaml.Node or its plain decode) into
+// the config.yaml at path: sandbox: for config_version 10 and later,
+// openshell: (sandbox.openshell flattened back) before. A key the older
+// version has no place for refuses the carry.
+func sectionForTarget(path string, value any) (string, any, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", nil, err
+	}
+	version := 0
+	var doc yaml.Node
+	if len(raw) > 0 && yaml.Unmarshal(raw, &doc) == nil && doc.Kind == yaml.DocumentNode && len(doc.Content) > 0 {
+		version = config.DocumentConfigVersion(doc.Content[0])
+	}
+	if version >= config.ConfigVersionV10 {
+		return config.SandboxKey, value, nil
+	}
+	var node yaml.Node
+	if n, ok := value.(*yaml.Node); ok {
+		node = *n
+	} else if err := node.Encode(value); err != nil {
+		return "", nil, fmt.Errorf("statecarry: encode the sandbox settings: %w", err)
+	}
+	key, out, err := config.SandboxSectionFor(version, &node)
+	if err != nil {
+		return "", nil, fmt.Errorf("statecarry: %s: %w", path, err)
+	}
+	return key, out, nil
 }
 
 func hasAlias(n *yaml.Node) bool {
