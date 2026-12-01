@@ -5,7 +5,10 @@
 
 package hookpaths
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestLoopWriterReachesStateReadsTheTargetNotTheList(t *testing.T) {
 	home, cwd := "/h/people/alice", "/h/people/alice/work"
@@ -103,5 +106,56 @@ func TestLoopWriterKnownValuesAndDeadCode(t *testing.T) {
 				t.Errorf("%s strict=%t: %s = %t, want %t", row.name, strict, row.command, got, want)
 			}
 		}
+	}
+}
+
+// rel-1-0-10:GAP-2433: a while read loop whose read or input the read model
+// does not read is one pass with every name of the read unknown, as a for
+// loop over a word the walk cannot read is. An input the model reads is the
+// simple-command walk's (a record of other names stays allowed here), and
+// ordinary files and the read-only use of the names stay allowed.
+func TestLoopWriterReachesStateReadsWhileReadLoops(t *testing.T) {
+	home, cwd := "/h/people/alice", "/h/people/alice/work"
+	state := "/h/people/$u/.defense" + "claw/config.yaml"
+	rows := []struct {
+		name, command string
+		want          bool
+	}{
+		{"file-input", `while read u rest; do cp a.txt ` + state + `; done < list.txt`, true},
+		{"file-input-one-name", `while read u; do cp a.txt ` + state + `; done < list.txt`, true},
+		{"program-input", `cat list.txt | while read -r u rest; do sed -i s/a/b/ ` + state + `; done`, true},
+		{"ls-input", `ls /h/people | while read u; do printf x > ` + state + `; done`, true},
+		{"second-name-file", `while IFS=: read -r a u; do cp a.txt ` + state + `; done < list.txt`, true},
+		{"substitution-here-string", `while IFS=: read u rest; do cp a.txt ` + state + `; done <<< "$(cat list.txt)"`, true},
+		{"substitution-stage", `echo $(cat list.txt) x | while read u rest; do cp a.txt ` + state + `; done`, true},
+		{"zsh-coprocess-letter", `echo bob x | while read -p ">" u rest; do cp a.txt ` + state + `; done`, true},
+		{"array-read", `while read -a u; do cp a.txt ` + state + `; done <<< "alice"`, true},
+		{"descriptor-read", `while read -u 3 u; do cp a.txt ` + state + `; done 3< list.txt`, true},
+		{"nested-in-for", `for a in x; do while read u; do cp a.txt ` + state + `; done < list.txt; done`, true},
+		// Opus checker FX12-READ: the loop's own redirects, a bare read, more
+		// records than a for list is read for, a pattern value, a shadowed
+		// stage and a quoted read are read as well.
+		{"loop-in-process-substitution", `while read l; do :; done < <(for u in $(cat list.txt); do cp a.txt ` + state + `; done)`, true},
+		{"loop-output-redirect", `for u in $(cat list.txt); do printf a | while read l; do :; done > ` + state + `; done`, true},
+		{"bare-read-reply", `for x in 1; do read < /tmp/n; sed -i s/a/b/ /h/people/$REPLY/.defense` + `claw/config.yaml; done`, true},
+		{"many-records", "printf '%s\\n' " + strings.Repeat("w ", 40) + "alice | while read u; do cp a.txt " + state + "; done", true},
+		{"pattern-value", `while read u; do cp a.txt ` + state + `; done <<< '*'`, true},
+		{"shadowed-echo", `echo() { :; }; echo bob x | while read u rest; do cp a.txt ` + state + `; done`, true},
+		{"quoted-read", `while re''ad u; do cp a.txt ` + state + `; done < list.txt`, true},
+		{"split-unquoted", `X="x alice"; printf '%s\n' $X | while read u; do cp a.txt ` + state + `; done`, true},
+		{"sibling-literal", `echo bob x | while read u rest; do cp a.txt ` + state + `; done`, false},
+		{"sibling-here-string", `while IFS=: read u rest; do cp a.txt ` + state + `; done <<< "bob:alice"`, false},
+		{"sibling-records", "while read u; do cp a.txt " + state + "; done <<EOF\nbob\ncarol\nEOF", false},
+		{"file-input-ordinary", `while read u rest; do cp a.txt /h/people/$u/notes.yaml; done < list.txt`, false},
+		{"file-input-read-only", `while read u rest; do cat ` + state + `; done < list.txt`, false},
+		{"file-input-project", `while read u rest; do cp a.txt out/$u/notes.txt; done < list.txt`, false},
+		{"rest-only-literal", `echo bob alice | while read u rest; do cp a.txt /h/people/$u/notes.yaml; done`, false},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			if got := LoopWriterReachesState(row.command, cwd, home, false); got != row.want {
+				t.Errorf("%s: LoopWriterReachesState = %v, want %v", row.command, got, row.want)
+			}
+		})
 	}
 }
