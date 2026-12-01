@@ -438,6 +438,9 @@ func TestDescendantsLinkChainNamesEveryLink(t *testing.T) {
 	w.fs.file("/home/alice/real/hooks.json", 0o600)
 	w.fs.symlink("/srv/shared/hooks.json", "/home/alice/real/hooks.json")
 	w.fs.symlink("/home/alice/.codex/hooks.json", "/srv/shared/hooks.json")
+	// A dangling folder link: the hook file would be made where no value
+	// names it.
+	w.fs.symlink("/home/alice/.kiro", "/home/alice/gone/kiro")
 	roots := w.roots(nativeProc(4001, 1, 100, 1001, aliceClaudeNew))
 	c := w.compile(Input{Roots: roots.Roots, OptIn: []string{kernel.ControlAgentHookConfigWrite},
 		Controls: &Scope{Mode: PolicyEnforce, UIDs: []int{1001}}, Descendants: &Scope{Mode: PolicyEnforce, UIDs: []int{1001}}})
@@ -465,8 +468,10 @@ func TestDescendantsLinkChainNamesEveryLink(t *testing.T) {
 	if slices.Contains(c.Notes, NoteSymlinkedName+":/home/alice/.cursor/hooks.json") {
 		t.Fatalf("a chain under the home was reported: %v", c.Notes)
 	}
-	if !slices.Contains(c.Notes, NoteSymlinkedName+":/home/alice/.codex/hooks.json") {
-		t.Fatalf("a chain through /srv was not reported: %v", c.Notes)
+	for _, want := range []string{"/home/alice/.codex/hooks.json", "/home/alice/.kiro/hooks/defenseclaw.json"} {
+		if !slices.Contains(c.Notes, NoteSymlinkedName+":"+want) {
+			t.Fatalf("a link chain to %s that cannot be named was not reported: %v", want, c.Notes)
+		}
 	}
 	if v := Lint(p.YAML, LintOptions{Homes: []string{"/home/alice"}, FS: w.fs}); len(v) != 0 {
 		t.Fatalf("lint: %v", v)

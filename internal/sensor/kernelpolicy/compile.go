@@ -434,7 +434,7 @@ const maxLinkHops = 40
 // so removing or replacing a link would free a name at which a new file
 // matches no selector. Each link is named the way Tetragon names its dentry:
 // its real folder and its own name. A link that cannot be named (outside
-// the home, in a root rule 4 does not waive, unreadable, or past
+// the home, in a root rule 4 does not waive, unreadable, dangling, or past
 // maxLinkHops) is reported with NoteSymlinkedName for its catalog name; the
 // file it points to stays denied.
 func linkNamesOf(fsys FS, homes []string, rels []string, kept map[string]bool) (names, notes []string) {
@@ -484,6 +484,12 @@ func linkNamesOf(fsys FS, homes []string, rels []string, kept map[string]bool) (
 					if !path.IsAbs(target) {
 						target = path.Join(path.Dir(dn), target)
 					}
+					// A dangling link: the file it would lead to is not
+					// made yet, and no value names where it would be.
+					if !linkTargetExists(fsys, target) {
+						uncovered = true
+						break
+					}
 					// The link replaces q in p: walk what the rest of p now
 					// goes through.
 					queue = append(queue, path.Clean(target+strings.TrimPrefix(p, q)))
@@ -495,6 +501,17 @@ func linkNamesOf(fsys FS, homes []string, rels []string, kept map[string]bool) (
 		}
 	}
 	return sortedKeys(seen), notes
+}
+
+// linkTargetExists reports whether a link's target exists, itself a link or
+// not: its folder resolves and its own name is there.
+func linkTargetExists(fsys FS, target string) bool {
+	parent, err := fsys.EvalSymlinks(path.Dir(target))
+	if err != nil {
+		return false
+	}
+	_, err = fsys.Lstat(path.Join(parent, path.Base(target)))
+	return err == nil
 }
 
 // descendantsHomes are the homes the opt-in controls name. Enforce scope
