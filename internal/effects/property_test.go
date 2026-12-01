@@ -293,13 +293,6 @@ var refClass = func() map[string]string {
 		"attrib", "certutil", "bitsadmin", "set-content", "add-content", "out-file", "copy-item", "cpi", "move-item", "mi", "remove-item", "ri",
 		"new-item", "ni", "set-acl", "invoke-webrequest", "invoke-restmethod", "iwr", "irm", "tee-object")
 	add("reads", "type", "get-content", "gc")
-	// Get-ChildItem lists names (metadata), never content (rel-1-0-10:GAP-2368)
-	add("reads", "get-childitem", "gci")
-	// display, selection, process, date and job cmdlets: their operands are
-	// property, process or job names, never files (rel-1-0-10:GAP-2368)
-	add("inert", "format-list", "fl", "format-table", "ft", "format-wide", "fw", "select-object", "select", "sort-object",
-		"group-object", "group", "measure-object", "measure", "out-string", "oss", "get-process", "gps", "get-date", "get-job",
-		"stop-job", "spjb", "remove-job", "rjb", "wait-job", "wjb", "receive-job", "rcjb")
 	add("shell", "cmd", "powershell", "pwsh", "invoke-expression", "iex", "start-process", "saps")
 	return m
 }()

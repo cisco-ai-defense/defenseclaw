@@ -38,15 +38,6 @@ type TargetMemo struct {
 	// excuseUnknownRoles widens that scan to the unknown tier
 	// (ActionMentionsNoKnownWrite): see unknownRolesExcused.
 	excuseUnknownRoles bool
-	// windowsGlobFree is set while a PowerShell call is judged whose program
-	// table reading proves no word of it is a path pattern
-	// (actionEffectsNoPathPattern): its glob words are property names, option
-	// values or text, matched against no protected file (rel-1-0-10:GAP-2368).
-	windowsGlobFree bool
-	// noPathPattern keeps the answers of actionEffectsNoPathPattern by
-	// command, cwd and home: the decision reads the call once per statement
-	// and per reading, and each answer is a full program-table reading.
-	noPathPattern map[string]bool
 	// startup is the agent's shell startup for this evaluation, from the
 	// hook client's header (nil: the process's own).
 	startup *ShellStartup
@@ -307,11 +298,6 @@ type walkState struct {
 type memoWordKey struct {
 	candidate, cwd, home    string
 	stateOnly, sshDirectory bool
-	// globFree: the answer of a glob word depends on whether the call judged
-	// then proved its globs are no path patterns (windowsGlobFree). One memo
-	// serves every reading of an evaluation, so an answer given under that
-	// proof is never handed to a reading without it (rel-1-0-10:GAP-2368).
-	globFree bool
 }
 
 func (m *TargetMemo) prefix(key string) (walkState, bool) {
@@ -509,33 +495,6 @@ func (m *TargetMemo) lstat(name string) (os.FileInfo, error) {
 		m.mu.Unlock()
 	}
 	return info, err
-}
-
-// windowsGlobsArePaths reports whether a glob word of the call judged now may
-// be a path pattern (windowsGlobFree unset, or no memo).
-func (m *TargetMemo) windowsGlobsArePaths() bool { return m == nil || !m.windowsGlobFree }
-
-// effectsNoPathPattern is actionEffectsNoPathPattern, read once per
-// command, cwd and home in one evaluation.
-func (m *TargetMemo) effectsNoPathPattern(command, cwd, home string) bool {
-	if m == nil {
-		return actionEffectsNoPathPattern(command, cwd, home)
-	}
-	key := command + "\x00" + cwd + "\x00" + home
-	m.mu.Lock()
-	answer, ok := m.noPathPattern[key]
-	m.mu.Unlock()
-	if ok {
-		return answer
-	}
-	answer = actionEffectsNoPathPattern(command, cwd, home)
-	m.mu.Lock()
-	if m.noPathPattern == nil {
-		m.noPathPattern = make(map[string]bool)
-	}
-	m.noPathPattern[key] = answer
-	m.mu.Unlock()
-	return answer
 }
 
 // nonWritesExcused is set for the scan ActionMentionsNoWriteRole runs; a nil memo

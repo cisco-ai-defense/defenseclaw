@@ -188,17 +188,6 @@ func actionTargetDecision(command, cwd, home string, dialect actionfacts.Dialect
 		// Every reading of this decision shares one memo.
 		memo = NewTargetMemo()
 	}
-	if dialect == actionfacts.DialectPowerShell && actionWindowsHome(home) && memo.windowsGlobsArePaths() {
-		// A PowerShell call whose every word the program table reads, and
-		// that names no path pattern: its * and ? words are property names,
-		// option values or text (Format-List *, Stop-Job -Name *, curl
-		// --noproxy "*"), matched against no protected file
-		// (rel-1-0-10:GAP-2368).
-		if memo.effectsNoPathPattern(command, cwd, home) {
-			memo.windowsGlobFree = true
-			defer func() { memo.windowsGlobFree = false }()
-		}
-	}
 	var globs *actionGlobs
 	if facts != nil {
 		globs = &actionGlobs{facts: facts}
