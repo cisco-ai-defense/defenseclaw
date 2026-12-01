@@ -98,10 +98,12 @@ func extractShell(call Call, o Options) Result {
 	}
 	w.applyWorkdir(call.Workdir)
 	w.walkScript(script, 0)
-	w.runLoopCopies()
 	if inferred && dialect != DialectPOSIX && o.flavor() == FlavorWindows && posixOnlySyntax(call.Command) {
 		unionPOSIXReading(&res, dialect, script.RunsNothing, call, o)
 	}
+	// After the union: the POSIX reading's mutations keep the slots they
+	// have without the per-item readings (CHK-FX12-CANON round 6 re-check P2).
+	w.runLoopCopies()
 	return res
 }
 
@@ -738,6 +740,13 @@ func (w *walker) runLoopCopies() {
 		return
 	}
 	work, effs, cmdNo := loopCopyWork, 0, w.cmdNo
+	// A copy reads nested text the plain reading does not (sh -c "$x" with x
+	// bound), so it may meet a structure-level unknown (a limit, a parse
+	// failure) that turns whole-call rules off. Such unknowns are the
+	// copy's own: the call keeps the ones its plain reading has (round 6
+	// re-check P3).
+	unknowns := slices.Clone(w.res.Unknowns)
+	defer func() { w.res.Unknowns = unknowns }()
 	for _, p := range *w.pending {
 		if work <= 0 || effs >= loopCopyEffects || len(w.res.Effects) >= w.o.maxEffects() {
 			break
