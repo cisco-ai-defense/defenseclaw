@@ -131,7 +131,8 @@ def test_skill_list_to_row_status_precedence_matches_go_oracle() -> None:
 def test_skill_actions_and_intents_match_go_branches() -> None:
     assert action_keys(skill_actions("blocked")) == ["s", "i", "u", "a"]
     assert action_keys(skill_actions("allowed")) == ["s", "i", "b", "d"]
-    assert action_keys(skill_actions("quarantined")) == ["s", "i", "r"]
+    # GAP-2367: a quarantined skill is not in its folder, so Scan is not offered.
+    assert action_keys(skill_actions("quarantined")) == ["i", "r"]
     assert action_keys(skill_actions("disabled")) == ["s", "i", "e", "b"]
     assert action_keys(skill_actions("clean")) == ["s", "i", "b", "a", "d", "q", "n"]
     for status in ("blocked", "allowed", "quarantined", "disabled", "clean", ""):

@@ -103,6 +103,11 @@ VERSION_PROBE_TIMED_OUT = "version probe timed out"
 #: The error of an agent whose CLI the current command did not run because it
 #: only sets up other connectors (GAP-0901).
 VERSION_NOT_PROBED = "version not probed: not being set up"
+# A launcher script whose interpreter is not on this process's PATH (a
+# ``#!/usr/bin/env node`` Codex or Claude Code launcher run from cron, a
+# non-login ``sudo`` shell or an MDM) exits 127 before the agent runs: the
+# environment, not the agent, failed the probe (GAP-2384).
+VERSION_PROBE_INTERPRETER_MISSING = "version probe exited 127"
 VERSION_EXECUTABLE_CHANGED = "version probe: the executable could not be shown unchanged while it was being read"
 PACKAGE_MANAGER_CONFIG_TIMEOUT_SECONDS = 5.0
 _ANTIGRAVITY_BINARY_MAX_BYTES = 256 << 20
@@ -1374,9 +1379,16 @@ def _keep_versions_of_slow_unchanged_agents(
     require_trusted_binary_paths: bool = False,
 ) -> None:
     """Keep the last observed version of a CLI whose probe only timed out
-    or was not run (:func:`restrict_probes`), or whose binary this scan did
-    not find at all while the binary the last scan probed is still there,
-    unchanged (GAP-0231).
+    or was not run (:func:`restrict_probes`), whose launcher could not start
+    because its interpreter is not on this PATH (exit 127, Linux and macOS,
+    GAP-2384), or whose binary this scan did not find at all while the
+    binary the last scan probed is still there, unchanged (GAP-0231).
+
+    A per-user upgrade run without ``node`` on PATH (cron, a non-login sudo
+    shell) read Codex's version as empty, so the upgraded gateway refused
+    Codex in action mode and the installer restored the previous install
+    with its gateway stopped. The version is kept only for the same binary
+    path whose file is unchanged since the scan that read it.
 
     Setup rescans every agent and republishes this cache, and the gateway
     reads each peer's version from it when it restarts. On a busy host one
@@ -1415,7 +1427,11 @@ def _keep_versions_of_slow_unchanged_agents(
         and (
             (
                 signal.binary_path
-                and (VERSION_PROBE_TIMED_OUT in (signal.error or "") or signal.error == VERSION_NOT_PROBED)
+                and (
+                    VERSION_PROBE_TIMED_OUT in (signal.error or "")
+                    or signal.error == VERSION_NOT_PROBED
+                    or (not_found and VERSION_PROBE_INTERPRETER_MISSING in (signal.error or ""))
+                )
             )
             or (not_found and not signal.binary_path and not signal.error)
         )

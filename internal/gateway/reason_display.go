@@ -482,6 +482,11 @@ var agentAssetPolicyValuePattern = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._:@/-]
 // format characters still fail the match and stay redacted.
 var agentAssetPolicyNamePattern = lazyregexp.New(`^[\p{L}\p{N}][\p{L}\p{M}\p{N}._:@/-]{0,127}$`)
 
+// agentAssetPolicySpacedNamePattern is the shape of an asset_name with single
+// spaces between plain words ("my server"): the agent shows it quoted. Quotes,
+// controls, runs of spaces and other punctuation stay redacted (GAP-2350).
+var agentAssetPolicySpacedNamePattern = lazyregexp.New(`^[\p{L}\p{N}][\p{L}\p{M}\p{N}._:@/-]*(?: [\p{L}\p{N}][\p{L}\p{M}\p{N}._:@/-]*){1,7}$`)
+
 // Only the fixed runtime-disable template and known admission verdict kinds
 // may become an agent sentence. Scanner errors and finding titles can contain
 // untrusted text, so the subject names their category without copying them.
@@ -612,6 +617,24 @@ func agentAssetPolicySubject(reason string) string {
 // (assetPolicyResponseReason), when every field is a known key with a plain
 // value; anything else stays redacted.
 func agentAssetPolicyFields(reason string) (map[string]string, bool) {
+	// A name with spaces is quoted (assetPolicyResponseReason): take it out
+	// first, check it, and show it quoted in the sentence (GAP-2350).
+	spacedName := ""
+	const nameKey = " asset_name=\""
+	if i := strings.Index(reason, nameKey); i >= 0 {
+		quoted, err := strconv.QuotedPrefix(reason[i+len(" asset_name="):])
+		if err != nil {
+			return nil, false
+		}
+		raw, err := strconv.Unquote(quoted)
+		// Only the plain quoted form: an escape (\x20) would show a name
+		// that is not the asset's.
+		if err != nil || quoted != `"`+raw+`"` || !agentAssetPolicySpacedNamePattern.MatchString(raw) || len(raw) > 64 {
+			return nil, false
+		}
+		spacedName = `"` + raw + `"`
+		reason = reason[:i] + " asset_name=x" + reason[i+len(" asset_name=")+len(quoted):]
+	}
 	fields := strings.Split(reason, " ")
 	if len(fields) < 2 || fields[0] != "ASSET-POLICY" {
 		return nil, false
@@ -627,6 +650,14 @@ func agentAssetPolicyFields(reason string) (map[string]string, bool) {
 			return nil, false
 		}
 		values[key] = value
+	}
+	if spacedName != "" {
+		// Other reasons (an MCP admission, a definition that cannot be
+		// proven) keep a spaced name redacted, as before.
+		if values["asset_name"] != "x" || values["reason_code"] != "admin-deny" {
+			return nil, false
+		}
+		values["asset_name"] = spacedName
 	}
 	return values, true
 }

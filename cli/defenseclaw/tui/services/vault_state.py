@@ -19,6 +19,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+NAME_RULE_HINT = "Use letters, digits and _, starting with a letter or _."
+HOST_RULE_HINT = "Give only a host such as api.stripe.com, without https:// or a path."
 
 STATUS_TEXT = {"ready": "ready", "needs_host": "needs a host", "exposed": "exposed: rotate", "unconfirmed": "unconfirmed"}
 
@@ -287,6 +289,22 @@ class VaultPanelModel:
             title = f"Add {self.pending_name} for {self.pending_host}: value"
         return title, hint, password
 
+    def prompt_error(self, prompt: str, text: str) -> str | None:
+        """Why the prompt would refuse ``text``, or None when it is acceptable.
+
+        The text box shows this under the input and keeps what was typed
+        (GAP-2358), so the status bar the modal covers is not the only place
+        the reason appears.
+        """
+        value = text.strip()
+        if not value:
+            return None
+        if prompt in (PROMPT_ADD_NAME, PROMPT_RENAME) and not _NAME.match(value):
+            return NAME_RULE_HINT
+        if prompt in (PROMPT_ADD_HOST, PROMPT_BIND) and not _plausible_host(value):
+            return HOST_RULE_HINT
+        return None
+
     def answer_prompt(self, prompt: str, text: str) -> VaultPanelAction:
         """The next step for a prompt's answer: another prompt, an intent, or
         a hint saying why the answer was refused (the prompt is then asked
@@ -298,13 +316,13 @@ class VaultPanelModel:
         if prompt == PROMPT_ADD_NAME:
             if not _NAME.match(value):
                 return VaultPanelAction("prompt", prompt=PROMPT_ADD_NAME,
-                                        hint="Use letters, digits and _, starting with a letter or _.")
+                                        hint=NAME_RULE_HINT)
             self.pending_name = value
             return VaultPanelAction("prompt", prompt=PROMPT_ADD_HOST)
         if prompt == PROMPT_ADD_HOST:
             if not _plausible_host(value):
                 return VaultPanelAction("prompt", prompt=PROMPT_ADD_HOST,
-                                        hint="Give only a host such as api.stripe.com, without https:// or a path.")
+                                        hint=HOST_RULE_HINT)
             self.pending_host = value
             return VaultPanelAction("prompt", prompt=PROMPT_ADD_VALUE)
         if prompt == PROMPT_ADD_VALUE:
@@ -327,7 +345,7 @@ class VaultPanelModel:
         if prompt == PROMPT_BIND:
             if not _plausible_host(value):
                 return VaultPanelAction("prompt", prompt=PROMPT_BIND,
-                                        hint="Give only a host such as api.stripe.com, without https:// or a path.")
+                                        hint=HOST_RULE_HINT)
             return VaultPanelAction("intent", VaultCommandIntent(
                 f"sandbox vault bind {row.name} --host {value}",
                 ("sandbox", "vault", "bind", "--host", value, row.name),
@@ -335,7 +353,7 @@ class VaultPanelModel:
         if prompt == PROMPT_RENAME:
             if not _NAME.match(value):
                 return VaultPanelAction("prompt", prompt=PROMPT_RENAME,
-                                        hint="Use letters, digits and _, starting with a letter or _.")
+                                        hint=NAME_RULE_HINT)
             return VaultPanelAction("intent", VaultCommandIntent(
                 f"sandbox vault rename {row.name} {value}", ("sandbox", "vault", "rename", row.name, value),
                 hint=f"Rename {row.name} to {value} (the variable the sandbox sees)."))

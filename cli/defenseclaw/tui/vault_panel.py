@@ -129,7 +129,14 @@ class VaultPanelMixin:
                 return
             self._apply_vault_action(self.vault_model.answer_prompt(prompt, value))
 
-        self.push_screen(FieldEditorScreen(title, hint=hint, password=password), done)  # type: ignore[attr-defined]
+        # A refused name or host stays in the box with the reason under it,
+        # instead of closing the prompt and asking again (GAP-2358).
+        def check(text: str) -> str | None:
+            return self.vault_model.prompt_error(prompt, text)
+
+        self.push_screen(  # type: ignore[attr-defined]
+            FieldEditorScreen(title, hint=hint, password=password, validator=check), done
+        )
 
     def _vault_command_done(self) -> None:
         self._schedule_vault_load()

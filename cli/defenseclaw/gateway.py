@@ -699,6 +699,10 @@ def _foreign_loopback_listener_uncached(port: int, proc_net: str = "/proc/self/n
         foreign_owners = owners - {own_uid}
         if not foreign_owners:
             return ""
+        if own_uid != 0:
+            # Another account's login and uid are not for a colleague to see
+            # (GAP-2340); an administrator gets the full description.
+            return "a process of another account"
         uid = min(foreign_owners)
         try:
             import pwd
