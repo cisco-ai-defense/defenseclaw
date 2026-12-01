@@ -169,6 +169,8 @@ STOCK_PROFILE_DIGESTS: dict[str, frozenset[str]] = {
             # 1.0.11 (r111/fix-2331, rel-1-0-10:GAP-2331): no tiers.yaml and no SEC-SECRET-ASSIGN keys block (both
             # built in), so the 1.0.10 installer accepts the seeded profile.
             "924cac9c858ded216a3ab674ca6f59dba96b06174c765db5e8f21faa503174ac",
+            # 1.0.12 (r112/fx-winrules, rel-1-0-10:GAP-2427/2428): the four Windows technique-class rules.
+            "dab4c81356f39e567f177a2806fb4ff9cbe21d36ebb0da4d97fad6a934459680",
         }
     ),
     "permissive": frozenset(
@@ -286,6 +288,8 @@ STOCK_PROFILE_DIGESTS: dict[str, frozenset[str]] = {
             # 1.0.11 (r111/fix-2331, rel-1-0-10:GAP-2331): no tiers.yaml and no SEC-SECRET-ASSIGN keys block (both
             # built in), so the 1.0.10 installer accepts the seeded profile.
             "f2dfcf5863dd7bf35d4c87a048723b19d432840c75391d40e8dbd9f217b8406f",
+            # 1.0.12 (r112/fx-winrules, rel-1-0-10:GAP-2427/2428): the four Windows technique-class rules.
+            "8379cf5f915bdb730fe04ce4c610b103beb85a845cbad2e8f5e4028b581b6567",
         }
     ),
     "strict": frozenset(
@@ -402,6 +406,8 @@ STOCK_PROFILE_DIGESTS: dict[str, frozenset[str]] = {
             # 1.0.11 (r111/fix-2331, rel-1-0-10:GAP-2331): no tiers.yaml and no SEC-SECRET-ASSIGN keys block (both
             # built in), so the 1.0.10 installer accepts the seeded profile.
             "b999bd046c38cf122e6d1dd2f789713c4ab850d413aedd5ccdab7694c4561bfc",
+            # 1.0.12 (r112/fx-winrules, rel-1-0-10:GAP-2427/2428): the four Windows technique-class rules.
+            "fc6998bbbad76c72fc3be48240e271b6a7ed7c741104825a66645eb07ce950b2",
         }
     ),
 }
