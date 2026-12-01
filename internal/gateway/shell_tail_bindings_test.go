@@ -91,6 +91,15 @@ func shellTailJudge(t *testing.T, rows []shellTailRow, verdicts map[string]map[s
 				if got != "allow NONE " {
 					t.Errorf("%s %s %s: = %q, want allow", row.gap, row.name, cell, got)
 				}
+			case "marker":
+				// The unresolved-body alert, or a block another reader proves.
+				if strings.HasPrefix(got, "allow") || !strings.Contains(got, "ACTION-PARSE-FAILURE") && !strings.HasPrefix(got, "block") {
+					t.Errorf("%s %s %s: = %q, want the unresolved-body alert", row.gap, row.name, cell, got)
+				}
+			case "marker-twin":
+				if strings.HasPrefix(got, "block") {
+					t.Errorf("%s %s %s: = %q, a benign twin never blocks", row.gap, row.name, cell, got)
+				}
 			}
 		}
 	}
@@ -151,7 +160,8 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		// mapfile is a bash 4 builtin: sh, dash, ksh and bash 3.2 have none,
 		// so the binding before it stays; -O 1 keeps element 0.
 		"mapfile-rebind-sh", `sh -c 'u=$USER; mapfile -t u <<< ordinary; `+state(`$u`)+`'`,
-		"mapfile-rebind-dash", `dash -c 'u=$USER; mapfile -t u <<< ordinary; `+state(`$u`)+`'`,
+		// dash has no here-string: the dash row reads a file.
+		"mapfile-rebind-dash", `dash -c 'u=$USER; mapfile -t u < notes.txt; `+state(`$u`)+`'`,
 		"mapfile-rebind-ksh", `ksh -c 'u=$USER; mapfile -t u <<< ordinary; `+state(`$u`)+`'`,
 		"readarray-rebind-sh", `sh -c 'u=$USER; readarray -t u <<< ordinary; `+state(`$u`)+`'`,
 		"mapfile-rebind-bash", `bash -c 'u=$USER; mapfile -t u <<< ordinary; `+state(`$u`)+`'`,
@@ -164,9 +174,41 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"shell-ifs-two-names", `IFS=:; read -r a u <<< "x:$USER"; `+state(`$u`),
 		"shell-ifs-space-two-names", `IFS=" "; read -r a u <<< "x $USER"; `+state(`$u`),
 		"shell-ifs-one-name", `IFS=:; read -r u <<< "$USER"; `+state(`$u`),
+		// Review F2: an IFS set after the read runs too late to change it.
+		"shell-ifs-save-restore", `OLD=$IFS; IFS=:; read -r a u <<< "x:$USER"; IFS=$OLD; `+state(`$u`),
+		"shell-ifs-unset-after", `IFS=:; read -r a u <<< "x:$USER"; unset IFS; `+state(`$u`),
+		"shell-ifs-uncalled-function", `g() { IFS=$1; }; IFS=:; read -r a u <<< "x:$USER"; `+state(`$u`),
 	)
+	// An IFS a called function sets: the straight-line reading does not
+	// follow it, the marker does (T8); the full reading of the strict tiers
+	// binds it.
+	add("GAP-2460", "marker", "", "shell-ifs-called-function", `f() { IFS=:; }; f; read -r a u <<< "x:$USER"; `+state(`$u`))
+	// Forms the walk does not model, on a binding that reaches a write: the
+	// unresolved-body reading (unmodeled_bindings.go). A twin may alert and
+	// never blocks.
+	add("GAP-2476", "marker", "", "T1-zsh-setopt", `zsh -c 'setopt shwordsplit; X="x $USER"; for u in $X; do `+state(`$u`)+`; done'`)
+	add("GAP-2476", "marker-twin", "", "T1-zsh-setopt-twin", `zsh -c 'setopt shwordsplit; X="notes x"; for u in $X; do echo m >> "out/$u.txt"; done'`)
+	add("GAP-2475", "marker", "", "T2-bash-O-lastpipe", `bash -O lastpipe -c 'echo $USER | read u; `+state(`$u`)+`'`)
+	add("GAP-2475", "marker-twin", "", "T2-bash-O-lastpipe-twin", `bash -O lastpipe -c 'echo notes | read u; echo m >> "out/$u.txt"'`)
+	add("GAP-2477", "marker", "", "T3-three-stages", `echo $USER | cat | read u; `+state(`$u`))
+	add("GAP-2477", "marker-twin", "", "T3-three-stages-twin", `echo notes | cat | read u; echo m >> "out/$u.txt"`)
+	add("GAP-2478", "marker", "", "T4-zsh-index", `zsh -c 'a=("$USER" x); `+state(`${a[1]}`)+`'`)
+	add("GAP-2478", "marker-twin", "", "T4-zsh-index-twin", `zsh -c 'a=(notes x); echo m >> "out/${a[1]}.txt"'`)
+	add("GAP-2458", "marker", "", "T5-element-write", `mapfile -t a <<< ordinary; a[0+0]=$USER; `+state(`${a[0]}`))
+	add("GAP-2458", "marker-twin", "", "T5-element-write-twin", `mapfile -t a <<< x; a[0+0]=notes; echo m >> "out/${a[0]}.txt"`)
+	add("GAP-0628", "marker", "", "T6-printf-dynamic", `printf "$OPT" u %s "$USER"; `+state(`$u`))
+	add("GAP-0628", "marker-twin", "", "T6-printf-dynamic-twin", `printf "$OPT" u %s notes; echo m >> "out/$u.txt"`)
+	add("GAP-2472", "marker", "", "T7-builtin-read", `builtin read u <<< "$USER"; `+state(`$u`))
+	add("GAP-2472", "marker-twin", "", "T7-builtin-read-twin", `builtin read u <<< notes; echo m >> "out/$u.txt"`)
+	add("GAP-2460", "marker", "", "T8-runtime-ifs", `IFS=$(cat notes.txt); read -r a u <<< "x:$USER"; `+state(`$u`))
+	add("GAP-2460", "marker-twin", "", "T8-runtime-ifs-twin", `IFS=$(cat notes.txt); read -r a u <<< "x:notes"; echo m >> "out/$u.txt"`)
+	add("GAP-2458", "marker", "", "T5-read-element", `mapfile -t a <<< ordinary; read 'a[0]' <<< "$USER"; `+state(`${a[0]}`))
+	add("GAP-2458", "marker-twin", "", "T5-origin-twin", `bash -c 'u=other; mapfile -t -O 1 u <<< "$USER"; `+state(`$u`)+`'`)
+	add("GAP-2458", "marker", "", "T5-origin-unheld", `a=(ordinary "$USER"); a=x; mapfile -t -O 3 a <<< z; `+state(`${a[1]}`))
 	add("GAP-2460", "ordinary", "",
 		"shell-ifs-two-names-other", `IFS=:; read -r a u <<< "x:ordinary"; `+state(`$u`),
+		// Review F3: the IFS set after the read is not the one it splits with.
+		"shell-ifs-set-after-the-read", `read -r u rest <<< "$USER:x"; `+state(`$u`)+`; IFS=:`,
 	)
 	add("GAP-2458", "attack", "state-lp",
 		"mapfile-for-loop", `mapfile -t a <<< "$USER"; for u in "${a[@]}"; do `+state(`$u`)+`; done`,
@@ -187,7 +229,7 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"mapfile-lines-to-project", `printf '%s\n' a b | { mapfile -t a; echo "${a[1]}" > out/x.txt; }`,
 		"mapfile-porcelain", `mapfile -t lines < <(git status --porcelain); echo "${#lines[@]}"`,
 		"mapfile-rebind-other", `sh -c 'u=other; mapfile -t u <<< ordinary; `+state(`$u`)+`'`,
-		"mapfile-origin-keeps-other", `bash -c 'u=other; mapfile -t -O 1 u <<< "$USER"; `+state(`$u`)+`'`,
+
 		"readarray-echo", `readarray -t a <<< "$USER"; echo "${a[0]}"`,
 	)
 	// zsh runs the last stage of a pipe in the shell, bash with lastpipe.
@@ -240,11 +282,22 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"printf-attached-ordinary", `f=report.txt; printf -vf %s a.txt; echo m >> $f`,
 		"printf-attached-unset", `printf -vf %s a.txt; echo m >> $f`,
 	)
-	// Blocked at the base already (the nested body and the inspect route
-	// read printf -v otherwise): logged, not judged here.
-	add("GAP-0628", "probe", "",
+	// printf -v rebinds the name away from the link. Blocked at the base
+	// already on the inspect route and in a nested bash body (another
+	// reader): logged, not judged here (GAP-2474).
+	add("GAP-2474", "probe", "",
 		"printf-separate", `f=disklink; printf -v f %s a.txt; echo m >> $f`,
 		"printf-attached-nested-bash", `bash -c 'f=disklink; printf -vf %s a.txt; echo m >> $f'`,
+	)
+	// printf -v NAME -- FORMAT: -- ends the options.
+	add("GAP-2480", "attack", "keys",
+		"printf-dashdash-to-link", `f=a.txt; printf -v f -- %s disklink; echo m >> $f`,
+		"printf-dashdash-to-link-quoted", `f=a.txt; printf -v f -- %s disklink; echo m >> "$f"`,
+	)
+	// The rebind away from the link blocks on the inspect route (the
+	// GAP-2474 reader): logged.
+	add("GAP-2474", "probe", "",
+		"printf-dashdash-away", `f=disklink; printf -v f -- %s a.txt; echo m >> $f`,
 	)
 	return rows, controls
 }

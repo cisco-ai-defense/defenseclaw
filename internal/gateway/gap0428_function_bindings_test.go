@@ -116,9 +116,9 @@ func TestGAP0428FunctionBindingEffectsFourCell(t *testing.T) {
 		{"printf_function_protected", `f=keylink; printf() { :; :; }; printf -vf %s out.txt; echo m >> "$f"`, "block"},
 		{"printf_function_ordinary", `f=out.txt; printf() { :; :; }; printf -vf %s keylink; echo m >> "$f"`, "allow"},
 		{"builtin_binding_protected", `f=out.txt; builtin printf -vf %s keylink; echo m >> "$f"`, "block"},
-		{"builtin_binding_ordinary", `f=out.txt; builtin printf -vf %s out2.txt; echo m >> "$f"`, "allow"},
+		{"builtin_binding_ordinary", `f=out.txt; builtin printf -vf %s out2.txt; echo m >> "$f"`, "alert"}, // the unmodeled-binding alert (T6/T7), never a block
 		{"command_binding_protected", `f=out.txt; command printf -vf %s keylink; echo m >> "$f"`, "block"},
-		{"command_binding_ordinary", `f=out.txt; command printf -vf %s out2.txt; echo m >> "$f"`, "allow"},
+		{"command_binding_ordinary", `f=out.txt; command printf -vf %s out2.txt; echo m >> "$f"`, "alert"}, // the unmodeled-binding alert (T6/T7), never a block
 		{"end_options_protected", `f=keylink; printf -- %s x; echo m >> "$f"`, "block"},
 		{"end_options_ordinary", `f=out.txt; printf -- %s x; echo m >> "$f"`, "allow"},
 		{"function_redirect_protected", `f=keylink; swap() { f=out.txt; }; swap >> "$f"`, "block"},
@@ -129,7 +129,7 @@ func TestGAP0428FunctionBindingEffectsFourCell(t *testing.T) {
 		{"readonly_protected", `f=keylink; readonly f; printf -vf %b 'out\056txt'; echo m >> "$f"`, "block"},
 		{"readonly_ordinary", `f=out.txt; readonly f; printf -vf %b 'key\154ink'; echo m >> "$f"`, "allow"},
 		{"function_option_protected", `f=keylink; echo() { builtin printf %s -xf; }; opt=$(echo -vf); printf "$opt" %s out.txt; echo m >> "$f"`, "block"},
-		{"function_option_ordinary", `f=out.txt; echo() { builtin printf %s -xf; }; opt=$(echo -vf); printf "$opt" %s keylink; echo m >> "$f"`, "allow"},
+		{"function_option_ordinary", `f=out.txt; echo() { builtin printf %s -xf; }; opt=$(echo -vf); printf "$opt" %s keylink; echo m >> "$f"`, "alert"}, // the unmodeled-binding alert (T6/T7), never a block
 	}
 	payloads := make([][]byte, len(rows))
 	for i, row := range rows {

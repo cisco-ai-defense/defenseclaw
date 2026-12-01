@@ -147,6 +147,10 @@ func shellTailTexts(t *testing.T, command string) []string {
 	input := Input{Tool: "Bash", Command: command, ActiveHome: "/r/home", CWD: "/r/home/proj"}
 	var got []string
 	for _, simple := range SimpleCommands(input, Analyze(input)) {
+		if simple.EvaluationFailure == EvaluationFailureUnresolvedBody {
+			// The unmodeled-binding marker (unmodeled_bindings.go).
+			continue
+		}
 		if simple.EvaluationFailure != "" {
 			t.Fatalf("evaluation failure %q for %s", simple.EvaluationFailure, command)
 		}
@@ -190,7 +194,8 @@ func TestSimpleCommandsShellTailBindings(t *testing.T) {
 		// mapfile is a bash 4 builtin: sh, dash, ksh and bash 3.2 have none,
 		// so the binding before it stays a reading; -O 1 keeps element 0.
 		{"mapfile rebinding in sh", `sh -c 'u=$USER; mapfile -t u <<< ordinary; ` + write(`$u`) + `'`, true},
-		{"mapfile rebinding in dash", `dash -c 'u=$USER; mapfile -t u <<< ordinary; ` + write(`$u`) + `'`, true},
+		// dash has no here-string (a syntax error, nothing runs): a file input.
+		{"mapfile rebinding in dash", `dash -c 'u=$USER; mapfile -t u < list.txt; ` + write(`$u`) + `'`, true},
 		{"mapfile rebinding in ksh", `ksh -c 'u=$USER; mapfile -t u <<< ordinary; ` + write(`$u`) + `'`, true},
 		{"readarray rebinding in sh", `sh -c 'u=$USER; readarray -t u <<< ordinary; ` + write(`$u`) + `'`, true},
 		{"mapfile rebinding in bash", `bash -c 'u=$USER; mapfile -t u <<< ordinary; ` + write(`$u`) + `'`, true},
@@ -198,6 +203,12 @@ func TestSimpleCommandsShellTailBindings(t *testing.T) {
 		{"mapfile origin keeps element 0", `bash -c 'u=$USER; mapfile -t -O 1 u <<< ordinary; ` + write(`${u[0]}`) + `'`, true},
 		{"mapfile rebinding at the top level", `u=$USER; mapfile -t u <<< ordinary; ` + write(`$u`), true},
 		{"shell IFS read", `IFS=:; read -r a u <<< "x:$USER"; ` + write(`$u`), true},
+		// The full reading counts the IFS statements that can run before the
+		// read (review F2, F3).
+		{"shell IFS saved and restored", `OLD=$IFS; IFS=:; read -r a u <<< "x:$USER"; IFS=$OLD; ` + write(`$u`), true},
+		{"shell IFS unset after the read", `IFS=:; read -r a u <<< "x:$USER"; unset IFS; ` + write(`$u`), true},
+		{"shell IFS in an uncalled function", `g() { IFS=$1; }; IFS=:; read -r a u <<< "x:$USER"; ` + write(`$u`), true},
+		{"shell IFS set after the read", `read -r u rest <<< "$USER:x"; ` + write(`$u`) + `; IFS=:`, false},
 		{"element 0 of a scalar", `u=$USER; ` + write(`${u[0]}`), true},
 		{"array kept by a printf without -v", `mapfile -t a <<< "$USER"; printf '%s\n' "${a[@]}"; ` + write(`${a[0]}`), true},
 		// Benign twins.

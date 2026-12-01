@@ -617,11 +617,9 @@ type simpleScriptOrder struct {
 	straight bool
 	top      map[*syntax.FuncDecl]bool
 	steps    []simpleIFSStep
-	// anyIFS holds, in a script read in full, the default IFS and every one
-	// a statement of the script can set, and anyExact whether each is known
-	// (fullIFS).
-	anyIFS   []string
-	anyExact bool
+	// file is the script, kept in a script read in full for the IFS a
+	// statement before a read can set (fullIFS).
+	file *syntax.File
 	// calls holds the calls with a command word, for the statement of the
 	// script that runs a function (runsAt).
 	calls []*syntax.CallExpr
@@ -666,7 +664,7 @@ func newSimpleScriptOrder(file *syntax.File, straight bool) *simpleScriptOrder {
 		}
 	}
 	if !straight && order.ifs {
-		order.anyIFS, order.anyExact = simpleScriptIFSValues(file)
+		order.file = file
 	}
 	if straight {
 		order.dead = order.deadSpans(file)
@@ -865,47 +863,107 @@ func simpleIFSAfter(stmt *syntax.Stmt, value string, exact bool) (string, bool) 
 }
 
 // simpleScriptIFSValues returns the default IFS and every IFS a statement
-// of file can set, anywhere in it, and whether each is known: a script read
-// in full may run any of them before a call. A loop over the name, an
-// arithmetic use of it and a statement that does more than set it
-// (simpleIFSAfter) know none.
-func simpleScriptIFSValues(file *syntax.File) (values []string, exact bool) {
+// of file can set before the read at node can run, and whether each is
+// known: a statement that ends before it, one in a loop around it (it runs
+// again before the next pass), and one in the body of a function the script
+// calls. A statement after the read in straight code runs too late
+// (rel-1-0-10:GAP-2460 review F3). A loop over the name, an arithmetic use
+// of it and a statement that does more than set it (simpleIFSAfter) before
+// the read know none.
+func simpleScriptIFSValues(file *syntax.File, node syntax.Node) (values []string, exact bool) {
 	values, exact = []string{ReadUnsetIFS}, true
-	syntax.Walk(file, func(node syntax.Node) bool {
+	var loops []syntax.Node
+	called := map[string]bool{}
+	syntax.Walk(file, func(walked syntax.Node) bool {
+		switch typed := walked.(type) {
+		case *syntax.ForClause, *syntax.WhileClause:
+			if simpleWithin(walked, node) {
+				loops = append(loops, walked)
+			}
+		case *syntax.CallExpr:
+			if len(typed.Args) != 0 {
+				if name, static := simpleStaticWord(typed.Args[0], nil); static {
+					called[name] = true
+				}
+			}
+		}
+		return true
+	})
+	runsBefore := func(stmt syntax.Node, function *syntax.FuncDecl) bool {
+		if function != nil {
+			return function.Name != nil && called[function.Name.Value]
+		}
+		if stmt.End().Offset() <= node.Pos().Offset() {
+			return true
+		}
+		for _, loop := range loops {
+			if simpleWithin(loop, stmt) {
+				return true
+			}
+		}
+		return false
+	}
+	var function *syntax.FuncDecl
+	syntax.Walk(file, func(walked syntax.Node) bool {
 		if !exact {
 			return false
 		}
-		switch node := node.(type) {
-		case *syntax.Stmt:
-			switch node.Cmd.(type) {
-			case *syntax.CallExpr, *syntax.DeclClause:
-				if simpleSpellsIFSIn(node) && simpleMayChangeIFS(node) {
-					value, known := simpleIFSAfter(node, ReadUnsetIFS, true)
-					if exact = known; known && !slices.Contains(values, value) {
-						values = append(values, value)
-					}
-				}
-			}
-		case *syntax.WordIter:
-			exact = node.Name == nil || node.Name.Value != "IFS"
-		case *syntax.ArithmCmd, *syntax.ArithmExp, *syntax.LetClause:
-			exact = !simpleSpellsIFSIn(node)
+		if decl, isDecl := walked.(*syntax.FuncDecl); isDecl {
+			outer := function
+			function = decl
+			syntax.Walk(decl.Body, func(inner syntax.Node) bool {
+				return simpleScriptIFSStep(inner, function, runsBefore, &values, &exact)
+			})
+			function = outer
+			return false
 		}
-		return exact
+		return simpleScriptIFSStep(walked, function, runsBefore, &values, &exact)
 	})
 	return values, exact
 }
 
+// simpleScriptIFSStep adds the IFS a node of simpleScriptIFSValues sets.
+func simpleScriptIFSStep(node syntax.Node, function *syntax.FuncDecl, runsBefore func(syntax.Node, *syntax.FuncDecl) bool, values *[]string, exact *bool) bool {
+	if !*exact {
+		return false
+	}
+	switch typed := node.(type) {
+	case *syntax.Stmt:
+		switch typed.Cmd.(type) {
+		case *syntax.CallExpr, *syntax.DeclClause:
+			if simpleSpellsIFSIn(typed) && simpleMayChangeIFS(typed) && runsBefore(typed, function) {
+				value, known := simpleIFSAfter(typed, ReadUnsetIFS, true)
+				if *exact = known; known && !slices.Contains(*values, value) {
+					*values = append(*values, value)
+				}
+			}
+		}
+	case *syntax.WordIter:
+		if typed.Name != nil && typed.Name.Value == "IFS" && runsBefore(typed, function) {
+			*exact = false
+		}
+	case *syntax.ArithmCmd, *syntax.ArithmExp, *syntax.LetClause:
+		if simpleSpellsIFSIn(typed) && runsBefore(typed, function) {
+			*exact = false
+		}
+	}
+	return *exact
+}
+
 // fullIFS returns the IFS values a read the shell IFS reaches may split
 // with: the straight-line ones (straightIFS) or, in a script read in full,
-// the default and every one the script can set (anyIFS), so that the
-// strict tiers, which read the script in full, keep each reading the
-// straight-line one has (rel-1-0-10:GAP-2460).
+// the default and every one a statement that can run before the read sets
+// (simpleScriptIFSValues), so that the strict tiers, which read the script
+// in full, keep each reading the straight-line one has (rel-1-0-10:GAP-2460).
 func (order *simpleScriptOrder) fullIFS(node syntax.Node) (values []string, exact bool) {
 	if order.straight {
 		return order.straightIFS(node)
 	}
-	return order.anyIFS, order.anyExact && len(order.anyIFS) != 0
+	if order.file == nil {
+		return nil, false
+	}
+	values, exact = simpleScriptIFSValues(order.file, node)
+	return values, exact && len(values) != 0
 }
 
 // straightIFS returns the IFS that the top-level statements ending before the

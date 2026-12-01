@@ -1,0 +1,573 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package actionfacts
+
+import (
+	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// Bindings the walk does not model. The walk reads read, mapfile, readarray,
+// printf -v, a pipe last stage and IFS in the forms it knows; around them are
+// forms that change what a name holds in ways it does not follow: zsh
+// options, shell options given by flag, environment or a quoted word, a ksh
+// last stage, a pipe-all or a longer pipe into a read, a zsh array index,
+// mapfile options and element writes, a printf whose option words are known
+// only at run time, a builtin or command wrapper, and an IFS the walk cannot
+// read. When such a form sits on a binding that a later write target
+// expands, the call is marked unmodeled: the unresolved-body reading
+// (EvaluationFailureUnresolvedBody), the alert of every pack and never a
+// block. A form whose names no write target expands marks nothing.
+// (rel-1-0-10:GAP-2458, GAP-2459, GAP-2460, GAP-2472, GAP-2475, GAP-2476,
+// GAP-2477, GAP-2478; rel-1-0-6:GAP-0628.)
+
+// unmodeledMaxBodies bounds the shell bodies the detectors read: the call
+// and its nested -c bodies (counted).
+const unmodeledMaxBodies = 8
+
+// unmodeledPrefilter holds words one of which every detected form spells.
+var unmodeledPrefilter = []string{"read", "mapfile", "printf", "setopt", "unsetopt", "emulate", "IFS", "=(", "|&"}
+
+// unmodeledWriters are programs whose operands are write targets.
+var unmodeledWriters = map[string]bool{
+	"cp": true, "mv": true, "ln": true, "tee": true, "install": true, "rm": true, "unlink": true, "touch": true,
+	"chmod": true, "chown": true, "chgrp": true, "dd": true, "truncate": true, "sed": true, "gsed": true, "perl": true,
+	"mkdir": true, "rmdir": true, "rsync": true, "tar": true, "curl": true, "wget": true, "patch": true,
+}
+
+// unmodeledOptions are the options of the shell a body runs in.
+type unmodeledOptions struct {
+	// zshOptions: zsh runs with an option that changes word splitting or
+	// emulation (zsh -y, -o NAME, --emulate).
+	zshOptions bool
+	// lastStage: the last pipe stage may run in the shell in a way the walk
+	// does not read (bash -O, BASHOPTS, a quoted shopt word, ksh).
+	lastStage bool
+	// walkGap: the walk of the call ended in a parse gap (T7).
+	walkGap bool
+}
+
+// SimpleUnmodeledBinding returns the detector (T1 to T8) that marks the shell
+// command as unmodeled, "" for none.
+func SimpleUnmodeledBinding(command string) string {
+	return simpleUnmodeledBinding(command, true)
+}
+
+// simpleUnmodeledBinding is SimpleUnmodeledBinding; walkGap reports a walk
+// that ended in a parse gap, the only case a builtin or command wrapper
+// marks (T7): a wrapped builtin the walk reads is modeled.
+func simpleUnmodeledBinding(command string, walkGap bool) string {
+	if command == "" || len(command) > maxCommandBytes || !unmodeledSpellsAny(command, unmodeledPrefilter) {
+		return ""
+	}
+	budget := unmodeledMaxBodies
+	return simpleUnmodeledIn(command, FlavorsOf(""), unmodeledOptions{walkGap: walkGap}, &budget)
+}
+
+func unmodeledSpellsAny(text string, words []string) bool {
+	for _, word := range words {
+		if strings.Contains(text, word) {
+			return true
+		}
+	}
+	return false
+}
+
+func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOptions, budget *int) string {
+	if *budget <= 0 {
+		return ""
+	}
+	*budget--
+	file, ok := shellparse.Parse(source)
+	if !ok {
+		return ""
+	}
+	zsh := flavors.Has(FlavorZsh)
+	found := ""
+	mark := func(detector string) {
+		if found == "" {
+			found = detector
+		}
+	}
+	// stmtOf holds the statement of each command: a write target of the
+	// statement itself (its redirects, opened before the command runs) is
+	// not one the command binds.
+	stmtOf := map[syntax.Command]*syntax.Stmt{}
+	// literals are the names the body assigns one literal word, never
+	// another value: a word that expands one is read with it.
+	literals, ambiguous := map[string]string{}, map[string]bool{}
+	// declared are the functions the body declares: a call of one runs the
+	// function, not the builtin of that name.
+	declared := map[string]bool{}
+	syntax.Walk(file, func(node syntax.Node) bool {
+		switch typed := node.(type) {
+		case *syntax.FuncDecl:
+			if typed.Name != nil {
+				declared[typed.Name.Value] = true
+			}
+		case *syntax.Stmt:
+			if typed.Cmd != nil {
+				stmtOf[typed.Cmd] = typed
+			}
+		case *syntax.Assign:
+			if typed.Name == nil {
+				return true
+			}
+			value, known := "", false
+			if typed.Value != nil && typed.Index == nil && typed.Array == nil && !typed.Append {
+				value, known = simpleStaticWord(typed.Value, nil)
+			}
+			if prior, seen := literals[typed.Name.Value]; !known || seen && prior != value {
+				ambiguous[typed.Name.Value] = true
+			}
+			literals[typed.Name.Value] = value
+		}
+		return true
+	})
+	for name := range ambiguous {
+		delete(literals, name)
+	}
+	reaches := func(names map[string]bool, after syntax.Node, indexed bool) bool {
+		end := after.End()
+		if command, isCommand := after.(syntax.Command); isCommand && stmtOf[command] != nil {
+			end = stmtOf[command].End()
+		}
+		return unmodeledReachesWrite(file, names, int(end.Offset()), indexed)
+	}
+	zshOptionsSet := zsh && options.zshOptions
+	lastStage := options.lastStage
+	// arrays are the arrays the body fills; zshArrays the ones zsh has
+	// too (an array assignment: zsh has no mapfile or read -a).
+	arrays, zshArrays := map[string]bool{}, map[string]bool{}
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if found != "" {
+			return false
+		}
+		switch typed := node.(type) {
+		case *syntax.BinaryCmd:
+			if typed.Op != syntax.Pipe && typed.Op != syntax.PipeAll {
+				return true
+			}
+			stages := unmodeledStages(typed)
+			last := stages[len(stages)-1]
+			names := unmodeledBinders(last)
+			if len(names) == 0 || !reaches(names, typed, false) {
+				return true
+			}
+			_, plain := last.Cmd.(*syntax.CallExpr)
+			switch {
+			case zsh && (typed.Op == syntax.PipeAll || len(stages) > 2 || !plain):
+				// T3: zsh runs the last stage in the shell; the walk reads only
+				// a plain two-stage pipe into a call.
+				mark("T3")
+			case lastStage:
+				// T2: a last stage the shell may run in the shell by an option
+				// or a ksh the walk does not read.
+				mark("T2")
+			}
+			return false
+		case *syntax.Assign:
+			if typed.Name != nil && typed.Array != nil {
+				arrays[typed.Name.Value] = true
+				zshArrays[typed.Name.Value] = true
+			}
+			if typed.Name != nil && typed.Index != nil && arrays[typed.Name.Value] {
+				// T5: an element write the walk follows only for a literal
+				// number.
+				if word, isWord := typed.Index.(*syntax.Word); !isWord || strings.Trim(word.Lit(), "0123456789") != "" || word.Lit() == "" {
+					if reaches(map[string]bool{typed.Name.Value: true}, typed, false) {
+						mark("T5")
+					}
+				}
+			}
+		case *syntax.CallExpr:
+			if len(typed.Args) == 0 {
+				return true
+			}
+			program, static := simpleStaticWord(typed.Args[0], nil)
+			if !static {
+				return true
+			}
+			args := typed.Args[1:]
+			switch program {
+			case "setopt", "unsetopt", "emulate":
+				if zsh {
+					zshOptionsSet = true
+				}
+			case "shopt", "set":
+				for _, arg := range args {
+					if value, known := simpleStaticWord(arg, nil); !known || value != arg.Lit() || value == "lastpipe" && program == "set" {
+						// A quoted or computed option word: the walk reads
+						// lastpipe only as a literal.
+						lastStage = true
+					}
+				}
+			case "mapfile", "readarray":
+				name := unmodeledMapfileArray(args)
+				arrays[name] = true
+				if (unmodeledMapfileOptions(args) || len(typed.Assigns) != 0) && reaches(map[string]bool{name: true}, typed, false) {
+					// T5: mapfile options whose effect the walk does not read.
+					mark("T5")
+				}
+			case "read":
+				if element := unmodeledElementName(args, arrays); element != "" && reaches(map[string]bool{element: true}, typed, false) {
+					// T5: a read of an array element the walk does not follow.
+					mark("T5")
+				}
+				if read, parsed := ParseReadCall(typed); parsed {
+					names := map[string]bool{}
+					for _, name := range read.Names {
+						names[name] = true
+					}
+					if read.Array {
+						for name := range names {
+							arrays[name] = true
+						}
+					}
+					if !read.OwnIFS && unmodeledIFSUnknown(file, typed) && reaches(names, typed, false) {
+						// T8: an IFS the walk cannot read reaches the read.
+						mark("T8")
+					}
+				}
+			case "printf":
+				if element := unmodeledElementName(args, arrays); element != "" && reaches(map[string]bool{element: true}, typed, false) {
+					// T5: printf -v of an array element the walk does not follow.
+					mark("T5")
+				}
+				if unmodeledPrintfDynamic(args, literals) && reaches(nil, typed, false) {
+					// T6: a printf -v whose option or name word is known only
+					// at run time.
+					mark("T6")
+				}
+			case "declare", "typeset", "local", "let", "unset", "eval":
+				for name := range arrays {
+					if unmodeledWritesArray(args, name) && reaches(map[string]bool{name: true}, typed, false) {
+						// T5: an element write by a builtin the walk does not
+						// follow.
+						mark("T5")
+					}
+				}
+			case "builtin", "command":
+				if options.walkGap && !declared[program] && len(args) != 0 {
+					if wrapped, known := simpleStaticWord(args[0], nil); known && (wrapped == "read" || wrapped == "mapfile" || wrapped == "readarray" || wrapped == "printf") &&
+						reaches(nil, typed, false) {
+						// T7: a wrapped binding builtin ends the walk.
+						mark("T7")
+					}
+				}
+			case "bash", "sh", "zsh", "ksh", "mksh", "ksh93", "dash":
+				body, bodyOptions, ok := unmodeledShellBody(program, typed)
+				if ok {
+					if detector := simpleUnmodeledIn(body, FlavorsOf(program), bodyOptions, budget); detector != "" {
+						mark(detector)
+					}
+				}
+			}
+			if zshOptionsSet && zsh && found == "" {
+				// T1: a zsh option changes how the words of a binding split.
+				if names := unmodeledBinders(&syntax.Stmt{Cmd: typed}); len(names) != 0 && reaches(names, typed, false) {
+					mark("T1")
+				}
+			}
+		case *syntax.DeclClause:
+			for _, assign := range typed.Args {
+				name := ""
+				switch {
+				case assign.Name != nil:
+					name = assign.Name.Value
+				case assign.Value != nil:
+					if value, known := simpleStaticWord(assign.Value, nil); !known {
+						name = "*"
+					} else {
+						name, _, _ = strings.Cut(value, "[")
+					}
+				}
+				for array := range arrays {
+					if (name == "*" || name == array) && reaches(map[string]bool{array: true}, typed, false) {
+						// T5: a declaration that writes an element of an array
+						// (declare a[0]=x, local a, a word known only at run
+						// time).
+						mark("T5")
+					}
+				}
+			}
+		case *syntax.ForClause:
+			if zshOptionsSet && zsh {
+				if iter, isIter := typed.Loop.(*syntax.WordIter); isIter && iter.Name != nil &&
+					unmodeledReachesWrite(file, map[string]bool{iter.Name.Value: true}, int(iter.Pos().Offset()), false) {
+					mark("T1")
+				}
+			}
+		case *syntax.ParamExp:
+			if zsh && typed.Param != nil && typed.Index != nil && zshArrays[typed.Param.Value] {
+				// T4: zsh indexes arrays from 1, the walk from 0.
+				if unmodeledReachesWrite(file, map[string]bool{typed.Param.Value: true}, 0, true) {
+					mark("T4")
+				}
+			}
+		}
+		return true
+	})
+	return found
+}
+
+// unmodeledStages returns the stages of a pipeline, first to last.
+func unmodeledStages(pipe *syntax.BinaryCmd) []*syntax.Stmt {
+	var stages []*syntax.Stmt
+	if inner, nested := pipe.X.Cmd.(*syntax.BinaryCmd); nested && (inner.Op == syntax.Pipe || inner.Op == syntax.PipeAll) {
+		stages = append(stages, unmodeledStages(inner)...)
+	} else {
+		stages = append(stages, pipe.X)
+	}
+	return append(stages, pipe.Y)
+}
+
+// unmodeledBinders returns the names a read, mapfile, readarray or
+// printf -v in stmt binds.
+func unmodeledBinders(stmt *syntax.Stmt) map[string]bool {
+	names := map[string]bool{}
+	syntax.Walk(stmt, func(node syntax.Node) bool {
+		call, isCall := node.(*syntax.CallExpr)
+		if !isCall || len(call.Args) == 0 {
+			return true
+		}
+		program, _ := simpleStaticWord(call.Args[0], nil)
+		switch program {
+		case "read":
+			if read, parsed := ParseReadCall(call); parsed {
+				for _, name := range read.Names {
+					names[name] = true
+				}
+			}
+			if len(call.Args) == 1 {
+				names["REPLY"] = true
+			}
+		case "mapfile", "readarray":
+			names[unmodeledMapfileArray(call.Args[1:])] = true
+		case "printf":
+			for index, arg := range call.Args[1:] {
+				value, _ := simpleStaticWord(arg, nil)
+				if value == "-v" && index+2 < len(call.Args) {
+					if name, known := simpleStaticWord(call.Args[index+2], nil); known {
+						names[name] = true
+					}
+				} else if strings.HasPrefix(value, "-v") && len(value) > 2 {
+					names[value[2:]] = true
+				}
+			}
+		}
+		return true
+	})
+	return names
+}
+
+// unmodeledReachesWrite reports a write target after offset after that
+// expands one of names (any name when names is nil; only an indexed one
+// when indexed): an output redirect, or an operand of a writer program.
+func unmodeledReachesWrite(file *syntax.File, names map[string]bool, after int, indexed bool) bool {
+	expands := func(word *syntax.Word) bool {
+		hit := false
+		syntax.Walk(word, func(node syntax.Node) bool {
+			if exp, isExp := node.(*syntax.ParamExp); isExp && exp.Param != nil &&
+				(names == nil || names[exp.Param.Value]) && (!indexed || exp.Index != nil) {
+				hit = true
+			}
+			return !hit
+		})
+		return hit
+	}
+	reached := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if reached {
+			return false
+		}
+		switch typed := node.(type) {
+		case *syntax.Redirect:
+			if int(typed.Pos().Offset()) < after || typed.Word == nil {
+				return true
+			}
+			switch typed.Op {
+			case syntax.RdrOut, syntax.AppOut, syntax.ClbOut, syntax.RdrAll, syntax.AppAll, syntax.RdrInOut:
+				reached = expands(typed.Word)
+			}
+		case *syntax.CallExpr:
+			if len(typed.Args) < 2 || int(typed.Pos().Offset()) < after {
+				return true
+			}
+			if program, known := simpleStaticWord(typed.Args[0], nil); known && unmodeledWriters[program] {
+				for _, arg := range typed.Args[1:] {
+					if expands(arg) {
+						reached = true
+					}
+				}
+			}
+		}
+		return !reached
+	})
+	return reached
+}
+
+// unmodeledMapfileArray returns the array a mapfile or readarray call fills.
+func unmodeledMapfileArray(args []*syntax.Word) string {
+	name := "MAPFILE"
+	for index := 0; index < len(args); index++ {
+		value, known := simpleStaticWord(args[index], nil)
+		if !known {
+			continue
+		}
+		if strings.HasPrefix(value, "-") && len(value) > 1 {
+			if strings.ContainsAny(value[len(value)-1:], "dnOsuC") && index+1 < len(args) {
+				index++
+			}
+			continue
+		}
+		name = value
+	}
+	return name
+}
+
+// unmodeledElementName returns the array a word NAME[...] of a binding
+// builtin writes an element of, "" for none.
+func unmodeledElementName(args []*syntax.Word, arrays map[string]bool) string {
+	for _, arg := range args {
+		value, known := simpleStaticWord(arg, nil)
+		if !known {
+			continue
+		}
+		value = strings.TrimPrefix(value, "-v")
+		if name, _, indexed := strings.Cut(value, "["); indexed && arrays[name] {
+			return name
+		}
+	}
+	return ""
+}
+
+// unmodeledMapfileOptions reports a mapfile or readarray call with an option
+// whose effect the walk does not read (-O, -C, -u, -s) or an option word
+// known only at run time.
+func unmodeledMapfileOptions(args []*syntax.Word) bool {
+	for _, arg := range args {
+		value, known := simpleStaticWord(arg, nil)
+		if !known {
+			return true
+		}
+		if value == "--" || !strings.HasPrefix(value, "-") {
+			break
+		}
+		if strings.ContainsAny(value, "OCus") {
+			return true
+		}
+	}
+	return false
+}
+
+// unmodeledPrintfDynamic reports a printf whose option words before the
+// format, or whose -v name, are known only at run time.
+func unmodeledPrintfDynamic(args []*syntax.Word, literals map[string]string) bool {
+	for index, arg := range args {
+		value, known := simpleStaticWord(arg, literals)
+		if !known {
+			return true
+		}
+		if value == "-v" {
+			if index+1 < len(args) {
+				_, named := simpleStaticWord(args[index+1], literals)
+				return !named
+			}
+			return false
+		}
+		if !strings.HasPrefix(value, "-") || value == "--" {
+			return false
+		}
+	}
+	return false
+}
+
+// unmodeledWritesArray reports builtin words that may write an element of
+// the array name: a word that spells it, or one known only at run time.
+func unmodeledWritesArray(args []*syntax.Word, name string) bool {
+	for _, arg := range args {
+		value, known := simpleStaticWord(arg, nil)
+		if !known || simpleSpellsIdentifier(value, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// unmodeledIFSUnknown reports a read that an IFS the full reading cannot
+// value may reach (simpleScriptIFSValues): the walk leaves it unbound.
+func unmodeledIFSUnknown(file *syntax.File, call *syntax.CallExpr) bool {
+	if _, exact := simpleScriptIFSValues(file, call); !exact {
+		return true
+	}
+	// The straight-line reading follows the IFS of top-level statements
+	// only: one a called function sets is unmodeled there.
+	called := map[string]bool{}
+	var functions []*syntax.FuncDecl
+	syntax.Walk(file, func(node syntax.Node) bool {
+		switch typed := node.(type) {
+		case *syntax.FuncDecl:
+			functions = append(functions, typed)
+		case *syntax.CallExpr:
+			if len(typed.Args) != 0 {
+				if name, static := simpleStaticWord(typed.Args[0], nil); static {
+					called[name] = true
+				}
+			}
+		}
+		return true
+	})
+	for _, decl := range functions {
+		if decl.Name != nil && called[decl.Name.Value] && simpleSpellsIFSIn(decl.Body) {
+			return true
+		}
+	}
+	return false
+}
+
+// unmodeledShellBody returns the -c body of a shell call and the options of
+// the shell that runs it.
+func unmodeledShellBody(program string, call *syntax.CallExpr) (string, unmodeledOptions, bool) {
+	var options unmodeledOptions
+	options.lastStage = program == "ksh" || program == "mksh" || program == "ksh93"
+	for _, assign := range call.Assigns {
+		if assign.Name != nil && (assign.Name.Value == "BASHOPTS" || assign.Name.Value == "SHELLOPTS") {
+			options.lastStage = true
+		}
+	}
+	for index := 1; index < len(call.Args); index++ {
+		value, known := simpleStaticWord(call.Args[index], nil)
+		if !known {
+			return "", options, false
+		}
+		switch {
+		case value == "-O" || value == "+O" || program != "zsh" && (value == "-o" || value == "+o"):
+			// A shell option by flag: the walk reads lastpipe only from
+			// the body text.
+			options.lastStage = true
+			index++
+			continue
+		case program == "zsh" && (value == "-o" || value == "+o"):
+			options.zshOptions = true
+			index++
+			continue
+		case program == "zsh" && (strings.HasPrefix(value, "--") || strings.HasPrefix(value, "-") && strings.Contains(value, "y")):
+			options.zshOptions = true
+		}
+		if strings.HasPrefix(value, "-") && !strings.HasPrefix(value, "--") && strings.Contains(value, "c") {
+			if index+1 >= len(call.Args) {
+				return "", options, false
+			}
+			body, static := simpleStaticWord(call.Args[index+1], nil)
+			return body, options, static
+		}
+		if !strings.HasPrefix(value, "-") && !strings.HasPrefix(value, "+") {
+			return "", options, false
+		}
+	}
+	return "", options, false
+}

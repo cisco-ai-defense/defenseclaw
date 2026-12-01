@@ -15,6 +15,10 @@ func simpleTextsOf(t *testing.T, command string, straight bool) []string {
 	input := Input{Tool: "Bash", Command: command, ActiveHome: "/r/home", CWD: "/r/home/proj", LoopBindsStraightLine: straight}
 	var got []string
 	for _, simple := range SimpleCommands(input, Analyze(input)) {
+		if simple.EvaluationFailure == EvaluationFailureUnresolvedBody {
+			// The unmodeled-binding marker (unmodeled_bindings.go).
+			continue
+		}
 		if simple.EvaluationFailure != "" {
 			t.Fatalf("evaluation failure %q for %s", simple.EvaluationFailure, command)
 		}

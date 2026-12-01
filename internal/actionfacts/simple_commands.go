@@ -630,6 +630,12 @@ func SimpleCommandsWith(input Input, facts Facts, operands *RelativeOperandMemo)
 			})
 		}
 	}
+	walkGap := slices.ContainsFunc(result, func(simple SimpleCommand) bool { return simple.EvaluationFailure == "parse" })
+	if facts.Parse.Dialect != DialectPowerShell && simpleUnmodeledBinding(shellCommandText(input), walkGap) != "" {
+		// A binding the walk does not model reaches a write target: the call
+		// is unmodeled, the unresolved-body reading (unmodeled_bindings.go).
+		result = append(result, SimpleCommand{EvaluationFailure: EvaluationFailureUnresolvedBody})
+	}
 	return result
 }
 

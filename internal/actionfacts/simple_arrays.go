@@ -392,8 +392,11 @@ func simpleForgetWrittenArrays(vars map[string]string, stmt *syntax.Stmt) {
 			forget(simpleStaticWord(word, nil))
 		}
 	case *syntax.DeclClause:
+		local := cmd.Variant != nil && cmd.Variant.Value == "local"
 		for _, assign := range cmd.Args {
 			switch {
+			case assign.Name != nil && assign.Naked && assign.Index == nil && !local:
+				// declare -r u, export u: an attribute, the value stays.
 			case assign.Name != nil:
 				forget(assign.Name.Value, true)
 			case assign.Value != nil:

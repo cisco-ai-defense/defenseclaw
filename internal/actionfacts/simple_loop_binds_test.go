@@ -116,6 +116,10 @@ func TestSimpleCommandsReadLoopVariableWords(t *testing.T) {
 			input := Input{Tool: "Bash", Command: row.command, ActiveHome: "/r/home", CWD: "/r/home/proj"}
 			var got []string
 			for _, simple := range SimpleCommands(input, Analyze(input)) {
+				if simple.EvaluationFailure == EvaluationFailureUnresolvedBody {
+					// The unmodeled-binding marker (unmodeled_bindings.go).
+					continue
+				}
 				if simple.EvaluationFailure != "" {
 					t.Fatalf("evaluation failure %q for %s", simple.EvaluationFailure, row.command)
 				}
@@ -239,6 +243,10 @@ func TestSimpleCommandsReadLoopIFSReachingTheRead(t *testing.T) {
 			input := Input{Tool: "Bash", Command: row.command, ActiveHome: "/r/home", CWD: "/r/home/proj"}
 			var got []string
 			for _, simple := range SimpleCommands(input, Analyze(input)) {
+				if simple.EvaluationFailure == EvaluationFailureUnresolvedBody {
+					// The unmodeled-binding marker (unmodeled_bindings.go).
+					continue
+				}
 				if simple.EvaluationFailure != "" {
 					t.Fatalf("evaluation failure %q for %s", simple.EvaluationFailure, row.command)
 				}
@@ -287,6 +295,10 @@ func TestSimpleCommandsLoopVariableNearForms(t *testing.T) {
 			input := Input{Tool: "Bash", Command: row.command, ActiveHome: "/r/home", CWD: "/r/home/proj"}
 			read := false
 			for _, simple := range SimpleCommands(input, Analyze(input)) {
+				if simple.EvaluationFailure == EvaluationFailureUnresolvedBody {
+					// The unmodeled-binding marker (unmodeled_bindings.go).
+					continue
+				}
 				if simple.EvaluationFailure != "" {
 					t.Fatalf("evaluation failure %q for %s", simple.EvaluationFailure, row.command)
 				}
@@ -369,6 +381,10 @@ func TestSimpleCommandsLoopLongListReadsStateNamesFirst(t *testing.T) {
 			input := Input{Tool: "Bash", Command: row.command, ActiveHome: "/r/home", CWD: "/r/home/proj"}
 			read := false
 			for _, simple := range SimpleCommands(input, Analyze(input)) {
+				if simple.EvaluationFailure == EvaluationFailureUnresolvedBody {
+					// The unmodeled-binding marker (unmodeled_bindings.go).
+					continue
+				}
 				if simple.EvaluationFailure != "" {
 					t.Fatalf("evaluation failure %q for %.60s", simple.EvaluationFailure, row.command)
 				}
