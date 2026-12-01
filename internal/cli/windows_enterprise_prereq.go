@@ -126,6 +126,15 @@ func windowsEnterpriseMutationAction(action string) bool {
 	return false
 }
 
+// windowsEnterpriseInspectionAction reports the read-only health actions.
+func windowsEnterpriseInspectionAction(action string) bool {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "status", "verify":
+		return true
+	}
+	return false
+}
+
 // newWindowsEnterprisePrereq renders one prerequisite failure. The error text
 // is exactly the resilience-event line.
 func newWindowsEnterprisePrereq(check string, fields map[string]string) error {
@@ -160,8 +169,16 @@ func evaluateWindowsEnterprisePrerequisites(input windowsEnterprisePrereqInput, 
 		fatal = append(fatal, err)
 	}
 	mutation := windowsEnterpriseMutationAction(input.Action)
+	// A standard account's standalone status or verify ends in the one-line
+	// elevation answer (GAP-1720). The elevation, privilege and loopback
+	// findings say nothing more to that account: they came first, and the
+	// loopback one named the healthy gateway's pid as a foreign port owner,
+	// since a standard account cannot read its image (rel-1-0-10
+	// GAP-2375). Volume and PowerShell policy findings are still logged.
+	elevated := ops.elevated == nil || ops.elevated()
+	inspection := !elevated && input.Standalone && windowsEnterpriseInspectionAction(input.Action)
 
-	if ops.elevated != nil && !ops.elevated() {
+	if !elevated && !inspection {
 		// Secure Client keeps its text. A standalone computer may be running
 		// the installed CLI, not Setup (cowork-1-0-8 GAP-0095).
 		remedy := "run Setup from an elevated administrator or LocalSystem context (the deployment system's machine context)"
@@ -191,7 +208,7 @@ func evaluateWindowsEnterprisePrerequisites(input windowsEnterprisePrereqInput, 
 		add(lockdown)
 		report(advisory)
 	}
-	if ops.missingPrivileges != nil {
+	if ops.missingPrivileges != nil && !inspection {
 		missing, err := ops.missingPrivileges()
 		if err != nil {
 			report(newWindowsEnterprisePrereq(prereqCheckPrivileges, map[string]string{
@@ -206,7 +223,7 @@ func evaluateWindowsEnterprisePrerequisites(input windowsEnterprisePrereqInput, 
 			}))
 		}
 	}
-	if ops.gatewayPort != nil && ops.loopback.listenerPID != nil {
+	if ops.gatewayPort != nil && ops.loopback.listenerPID != nil && !inspection {
 		port := ops.gatewayPort(input)
 		gateway := ""
 		if ops.gatewayImage != nil {
