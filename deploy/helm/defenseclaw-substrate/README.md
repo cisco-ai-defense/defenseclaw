@@ -1,8 +1,8 @@
 # defenseclaw-substrate
 
 DefenseClaw for [Agent Substrate](https://github.com/agent-substrate/substrate) actors: the gateway, its leader,
-the controller and the egress callout, in one namespace (one release per namespace). Tested with Substrate
-`>=1.0.0 <1.1.0` on Kubernetes 1.34 or later (Substrate needs pod certificates).
+the controller and the egress callout, in one namespace (one release per namespace). For Substrate `>=1.0.0 <1.1.0`
+(`defenseclaw substrate doctor` warns outside this range) on Kubernetes 1.34 or later (Substrate needs pod certificates).
 
 ## Install
 
@@ -28,13 +28,14 @@ for an admin to apply.
 | Service `defenseclaw-actor` (port 80) | the actor listener only: the one DefenseClaw host in egress policies |
 | Service `defenseclaw-admin` (port 443) | launcher, fleet and bundle APIs; never reachable from actors |
 | Deployment `defenseclaw-gateway-leader` (1, Recreate), PVC `defenseclaw-store`, Service `defenseclaw-leader` | stateful steps (tool chains, intent, asks); the PVC is kept on uninstall |
-| Deployment `defenseclaw-controller` (2, one active by lease, PDB) | policies, admission, drift, idle suspend |
+| Deployment `defenseclaw-controller` (1, Recreate) | policies, admission, drift, idle suspend |
 | Deployment `defenseclaw-callout` (HPA min 2, PDB), Service, ConfigMap `defenseclaw-callout` | the atenet-egress ext_proc callout and its config |
 | ConfigMap `defenseclaw-config` | config.yaml, rendered from `config:` (the single source) |
 | Role and RoleBinding `defenseclaw-gateway-secrets`, in each namespace a Kubernetes source of `config.substrate.secrets` names | the secrets admin API writes those Secrets: create, plus get and patch by name (every Secret of the namespace for a `{person}` name); a source in the release or Substrate namespace fails the render |
-| Role and RoleBinding `defenseclaw-<release namespace>-egress-read`, in the Substrate namespace (the chart's only standing grant there) | the controller's ServiceAccount alone: `get` on the `atenet-egress` ConfigMap alone (no list or watch, nothing else there), to detect a replaced egress callout (GAP-0505). The gateway gets the controller's result through the leader. Without the grant the controller warns and doctor says it cannot verify the egress callout |
+| Role and RoleBinding `defenseclaw-<release namespace>-egress-read`, in the Substrate namespace (the chart's only standing grant there) | the controller's ServiceAccount alone: `get` on the `atenet-egress` ConfigMap alone (no list or watch, nothing else there), to detect a replaced egress callout. The gateway gets the controller's result through the leader. Without the grant the controller warns and doctor says it cannot verify the egress callout |
 | NetworkPolicies | default deny; actor listener and callout from atenet-egress only; admin from this namespace (not worker pods) and `networkPolicy.adminFrom`; leader from the release |
-| Hook Jobs | bootstrap (post-install/upgrade), pre-upgrade, pre-rollback, pre-delete |
+| Namespace `defenseclaw-user-secrets` (`substrate.credentialProvider.createUserSecretsNamespace`) | where people's own secret values live (`config.substrate.self_service_secrets.namespace`); kept on uninstall. `false` when the namespace already exists |
+| Hook Jobs | chain-key and relay-session (pre-install/upgrade: create the callout token and relay Secrets when absent), bootstrap (post-install/upgrade, with `bootstrap.ownerTokenSecret`), pre-upgrade, pre-rollback, pre-delete |
 
 ## Values
 
@@ -47,8 +48,8 @@ Every value is checked by `values.schema.json`. The main ones:
 | `config.substrate.identity.revocation` | `{enabled: true, sync_interval: 5s, max_stale: 60s, max_tokens_per_person: 64}` | ended sign-ins: the leader keeps the list on its volume, each gateway replica pulls it every `sync_interval` and refuses sign-ins with `revocation_unavailable` when its copy is older than `max_stale`; `enabled` takes a gateway restart, and managed installs may not turn it off |
 | `config.substrate.launcher_atespaces` | {} | profile to atespaces; only DefenseClaw edits these |
 | `managedAtespaces` | [] | other atespaces DefenseClaw writes egress policy in |
-| `substrate.namespace`, `substrate.apiAddress`, `substrate.apiAudience` | ate-system | where Substrate runs |
-| `substrate.actorKeys.url` | `""` | the key set the gateway verifies actor tokens with (`config.substrate.identity.keys_url`); empty is the idp Service, `https://idp.<substrate.namespace>.svc/openid/v1/jwks`. The token's `iss` is compared with `config.substrate.identity.issuer` as a string, so a unique per-cluster issuer need not resolve (GAP-0194). A URL on another in-cluster Service or a private address may need a change to `networkPolicy.egress` |
+| `substrate.namespace`, `substrate.apiAddress`, `substrate.apiAudience` | `ate-system`, `api.ate-system.svc:443`, `api.ate-system.svc` | where Substrate runs |
+| `substrate.actorKeys.url` | `""` | the key set the gateway verifies actor tokens with (`config.substrate.identity.keys_url`); empty is the idp Service, `https://idp.<substrate.namespace>.svc/openid/v1/jwks`. The token's `iss` is compared with `config.substrate.identity.issuer` as a string, so a unique per-cluster issuer need not resolve. A URL on another in-cluster Service or a private address may need a change to `networkPolicy.egress` |
 | `substrate.actorKeys.caConfigMap` | `""` | a ConfigMap (key `ca.crt`) with the PEM CA of the keys URL certificate, mounted on the gateway as `keys_ca_file`; empty is the servicedns trust bundle, which signs the idp Service certificate |
 | `substrate.credentialProvider.*` | grant on, namespace `defenseclaw-actor-secrets` | the launcher atespaces' grant in the Kubernetes credential provider policy |
 | `substrate.launcher.keyReplay`, `substrate.files.push`, `substrate.files.sync` | unset (config defaults: `ask`, `true`, `true`) | Preview. The launcher key replay mode (`ask`, `on`, `off`; `off` is the admin-off switch) and the switches that refuse the upload of a push or a sync batch. Each fills `config.substrate.launcher.key_replay`, `files.push` and `files.sync` unless `config` sets it; `config` wins |
@@ -63,7 +64,7 @@ Every value is checked by `values.schema.json`. The main ones:
 | `gateway.skillScanner.image.repository`, `.tag`, `.digest` | ghcr.io/cisco-ai-defense/defenseclaw-scanner, the chart version, "" | the sidecar image; a digest wins over the tag |
 | `gateway.skillScanner.resources` | 100m CPU and 256Mi requested, 1Gi limit | the sidecar's resources |
 | `gateway.args` | [] | replaces the whole container argument list (`serve --substrate ...` included); for an added flag use `gateway.extraArgs` |
-| `gateway.authDelegatorBinding` | "" | name of the one cluster-wide object: the gateway's ClusterRoleBinding to `system:auth-delegator`, rendered only for the Kubernetes sign-in (no OIDC issuer); "" is `defenseclaw-auth-delegator-<namespace>-<release>` |
+| `gateway.authDelegatorBinding` | "" | name of the gateway's cluster-wide ClusterRoleBinding to `system:auth-delegator`, rendered only for the Kubernetes sign-in (no OIDC issuer); "" is `defenseclaw-auth-delegator-<namespace>-<release>` |
 | `gateway.relayCASecret` | `defenseclaw-relay-ca` | the relay CA (keys `ca.pem`, `ca-key.pem`, Preview): the gateway signs each relay's TLS serving certificate with it and checks the relay on attach (`config.substrate.relay_tls`). The relay-session hook creates it when absent and never replaces it; uninstall keeps it. To rotate it, make a new CA, put its certificate first in `ca.pem` with the old CA certificate after it, put the new key in `ca-key.pem`, and restart the gateway: it signs with the first CA and trusts both. Remove the old certificate from `ca.pem` after 24 hours (one relay certificate lifetime), when every relay has renewed onto the new CA; until then relays still on an old-CA certificate keep working. If the old CA key leaked, do not keep the old CA: put only the new CA certificate in `ca.pem` and the new key in `ca-key.pem`, and restart every gateway replica. The old CA is then no longer trusted, so whoever holds its key cannot mint relay certificates the gateway accepts. At the next attach the gateway refuses the relay's old certificate, and the relay asks for a new one at once: its renewal is refused (`renewal_ca_dropped`), so it asks again without proof, which follows `config.substrate.relay_cert_reissue`. With `flag` (the default outside managed installs) it gets a certificate from the new CA with a HIGH audit row, and attach works again. With `refuse` (the managed default) that request is refused with a HIGH audit row naming `previous_ca: dropped`, so for each running agent the owner or an administrator runs `defenseclaw substrate recover NAME` (list them with `defenseclaw substrate list`); the next attach then works. Suspending and resuming an agent also gives it a new certificate. Without either, attach to an agent fails until its old certificate expires (at most 24 hours) |
 | `callout.actorSecrets.secretName` | "" | exposed `actor_secrets` values for exact-value DLP, mounted read-only in the callout (egress) and the gateway (/llm); sets `config.substrate.extproc.actor_secrets_dir` |
 | `networkPolicy.adminFrom` | [] | extra peers for the admin port |
@@ -88,7 +89,8 @@ Every value is checked by `values.schema.json`. The main ones:
 | `homeSizeLimit` | `4Gi` | the disk `emptyDir` each pod keeps `DEFENSECLAW_HOME` in outside managed mode: the local audit database (`audit.db` and its write-ahead log) and local state. An init container gives it to the gateway account (`0700`, as root with only `CHOWN` and `FOWNER`), as the audit store's directory trust check requires. It must hold `config.observability.local.max_store_mb` twice over plus 256 MiB for the write-ahead log; the chart refuses a smaller one. On this disk volume the kubelet evicts the pod at once when the volume passes `homeSizeLimit`: the local store is lost and no `ALERT audit_store_full` is logged (that alert comes from a write that finds no space: a memory volume, or a full node disk). The pods set no `ephemeral-storage` request, so the scheduler does not count this volume: leave room for `homeSizeLimit` per DefenseClaw pod on the nodes' disks. It is lost when the pod is replaced, and each gateway replica holds only what it handled; the durable audit record is an export destination under `config.observability.destinations` |
 | `homeMedium` | "" | `""` is the disk volume above; `Memory` makes it a memory `emptyDir` (tmpfs) with no init container, for a namespace whose policy refuses a root init container. A tmpfs counts against the memory limit of the container that writes it, so the chart refuses `Memory` unless every DefenseClaw pod (`gateway`, `leader`, `controller`, `callout`) sets `resources.limits.memory` and `resources.requests.memory` with the limit at least `homeSizeLimit` plus the request (the request is the process headroom, never counted below the chart default request of that pod); otherwise the store would grow into an OOM kill instead of a full store. The defaults (`4Gi`, a `1024` MiB cap, limits of 512Mi to 2Gi) do not fit; see [A memory home volume](#a-memory-home-volume) |
 | `config.observability.local.max_store_mb` | `1024` | the local audit store size cap (MiB): retention deletes the oldest audit history once the store passes nine tenths of it, down to seven tenths, the newest hour too when the cap needs it, checked every 30 seconds (a busy replica writes about 25 KB per hook post, about 4.3 GiB an hour at 50 posts a second). Required: without a cap the store can outgrow its volume. On the default disk volume the pod is then evicted and its local store lost; on a memory volume (or a full node disk) audit writes fail, every hook that needs an audit record fails closed, and the gateway log says `ALERT audit_store_full` |
-| `observability.redactionProfile` | `sensitive` | the redaction profile of every record the gateway keeps in its audit store and sends, unless `config.observability.defaults.redaction_profile` names one: credentials, secrets and PII in prompts, model answers and tool results are replaced before they are written (GAP-0426). `none` keeps them whole; use it only when the store and every destination share an approved trust boundary |
+| `observability.redactionProfile` | `sensitive` | the redaction profile of every record the gateway keeps in its audit store and sends, unless `config.observability.defaults.redaction_profile` names one: credentials, secrets and PII in prompts, model answers and tool results are replaced before they are written. `none` keeps them whole; use it only when the store and every destination share an approved trust boundary |
+| `observability.tokenomics.enabled`, `observability.tokenomics.defaultPricing` | true, true | cost for budgets and `defenseclaw substrate usage`: the gateway prices calls from `config.observability.pricing`, which the chart seeds from its reviewed price table unless `config` sets it. `enabled: false` turns cost off (no spend, no cost column); `defaultPricing: false` keeps your own prices only |
 | `observability.local.enabled` | false | a local OTel collector for trying the chart (debug exporter), and an otlp destination `chart-collector` to it in `config.observability.destinations` unless one with that name is set. For a real backend, add your own destination under `config.observability.destinations` |
 | `bundles.enabled`, `bundles.anchorsSecret`, `bundles.inbox` | off, `defenseclaw-bundle-anchors`, `defenseclaw-bundle-inbox` | signed policy bundles; see below |
 | `bundles.oci.enabled`, `bundles.oci.stages`, `bundles.oci.timeout`, `bundles.oci.authHosts` | off, [], "", [] | Preview: the controller pulls a stage's signed bundle by digest from an OCI registry; rendered into `config.substrate.bundles.oci` unless `config` sets it. Needs `bundles.enabled`; see "OCI registry bundles" |
@@ -138,9 +140,44 @@ token service it does not name:
 ## Signed policy bundles
 
 A bundle is signed with `defenseclaw-gateway enterprise bundle sign --platform linux --device-group <cluster group>` from a
-directory whose `config.yaml` holds only `guardrail.profiles` (description and `sandbox`) and `guardrail.profile_assignments`
-with `match.substrate`. It is applied to a stage: named atespaces, or `all` for every other atespace. The controller layers a
-stage's active bundle over `config.yaml` for its atespaces; `substrate.admin` still tightens every profile.
+directory whose `config.yaml` holds `config_version: 9`, `deployment_mode: managed_enterprise` and, for the cluster, only
+`guardrail.profiles` (description and `sandbox`) and `guardrail.profile_assignments` with `match.substrate`. Sign it for
+`--platform linux` only: the other platforms refuse guardrail profiles. The other `sign` flags are the usual ones (`--in DIR`,
+`--out FILE`, `--tenant`, `--version`, `--created-by`, and `--key` with `--key-id`). On a Windows or macOS workstation, run
+`sign` with `DEFENSECLAW_ENTERPRISE_PROFILE=standalone` set: without it, `sign` reads the file as a Secure Client config there
+and refuses `config_version: 9`. For example:
+
+```yaml
+config_version: 9
+deployment_mode: managed_enterprise
+guardrail:
+  profiles:
+    eng:
+      description: Engineering agents
+      sandbox:
+        egress_allow_only: [github.com, pypi.org]
+  profile_assignments:
+    - profile: eng
+      match:
+        substrate:
+          atespaces: [team-a]
+```
+
+`sign` warns that the `sandbox`, `observability`, `asset_policy` and `machine_policy` sections are absent; the cluster does
+not read them from a bundle. `bundle apply` refuses an assignment with any other `match` key (`groups`, `users`, ...) with
+`not_substrate_policy`.
+
+The bundle is applied to a stage: named atespaces, or `all` for every other atespace. The controller layers a stage's active
+bundle over `config.yaml` for its atespaces: a bundle profile replaces the `sandbox` section of the profile of the same name
+(or adds the profile), and the bundle's assignments replace the `match.substrate` assignments of `config.yaml`.
+`substrate.admin` still tightens every profile.
+
+**Launcher atespaces.** An agent started with `defenseclaw substrate run` in a launcher atespace
+(`substrate.launcher_atespaces`) gets the person's profile: the `config.yaml` assignment that selects the person (by group or
+user), or the launcher atespace's own profile. `match.substrate` assignments, of `config.yaml` or of a bundle, select only
+agents the launcher did not start, so a bundle assignment that names a launcher atespace changes nothing there, even when the
+stage is enforced. To change what launcher agents get with a bundle, redefine their profile by name (for example `eng`): the
+bundle's `sandbox` section then applies to every launcher agent with that profile in the stage's atespaces.
 
 1. Create the anchors Secret (key `bundle-anchors.json`, the enterprise anchors format) and give only administrators access to
    it: `kubectl -n <ns> create secret generic defenseclaw-bundle-anchors --from-file=bundle-anchors.json`.
@@ -211,7 +248,12 @@ bundles:
   rollback as a revision in status pending-rollback (it writes the revision before it runs the hook), and every later
   `helm upgrade` fails with another operation in progress. Clear it with `helm -n NAMESPACE rollback RELEASE N`, where N is the
   revision `helm -n NAMESPACE history RELEASE` shows as deployed: that release passes the check and nothing changes. Every failed
-  pre-rollback hook says this too. If the store-state ConfigMap itself cannot be parsed, every rollback fails the same
+  1.0.11 or later pre-rollback hook that refuses, or cannot read the store state, says this too; a 1.0.10 hook prints
+  only the error, and the steps are the same. The hook that runs is the one of the release you roll back to, before helm
+  applies that release's objects, so it runs as that release's own hook account (`defenseclaw-store-check`, created for
+  the hook and deleted once it succeeds) and never relies on the RBAC of the release you roll back from. A modified chart
+  whose pre-rollback hook runs as `defenseclaw-hooks` fails with a 403 on the store-state ConfigMap under a 1.0.11 Role;
+  recover as above. If the store-state ConfigMap itself cannot be parsed, every rollback fails the same
   way, so repair it first (`kubectl -n NAMESPACE edit configmap defenseclaw-store-state`: set `schema_version` to the
   schema the store is at, or delete the ConfigMap and the leader writes a new one), then clear the revision. helm prints only that the hook failed; the refusal, with these steps, is in
   `kubectl -n NAMESPACE logs job/defenseclaw-pre-rollback`.
@@ -229,11 +271,11 @@ bundles:
 
 - **The actor listener is plain HTTP inside the cluster.** Agent Substrate v1.0.0's egress gateway verifies an
   `https` rule's upstream only against the public CAs in its image, so it refuses a certificate from any in-cluster
-  CA (CERTIFICATE_VERIFY_FAILED; checked on v1.0.0). Egress therefore reaches the actor Service with an `http` rule on
+  CA (CERTIFICATE_VERIFY_FAILED). Egress therefore reaches the actor Service with an `http` rule on
   port 80, and the NetworkPolicy admits only atenet-egress to that port. The actor's own connection to egress, and
   everything past DefenseClaw, stay as the policy says. The hop from egress to the gateway carries the actor JWT in
   the clear on the cluster network: someone who can read pod traffic on a node could replay it until it expires
-  (15 minutes by default). Node and network access are out of scope (threat model B4); use a CNI with encryption
+  (5 minutes). Node and network access are out of scope (threat model B4); use a CNI with encryption
   (for example WireGuard) where that matters.
 - **Use the full Service names.** An actor resolves only the names in its egress policy, so policies and agent
   settings use `defenseclaw-actor.<namespace>.svc.cluster.local`, never the short `.svc` name.
