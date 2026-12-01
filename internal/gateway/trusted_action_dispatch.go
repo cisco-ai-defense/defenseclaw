@@ -436,6 +436,11 @@ type trustedActionRequest struct {
 	// reading it had before the Windows dialect, and what that reading
 	// proves is kept (posixReadingTwinRequest, rel-1-0-10:GAP-0850).
 	posixReadingTwin bool
+	// grammarPlacementTwin is a Windows hook call that only the grammar rule
+	// placed in PowerShell (selectWindowsShellDialectPlacement): it is also
+	// judged in the reading it had without that rule, and what that reading
+	// proves by a rule is kept (grammarPlacementTwinRequest).
+	grammarPlacementTwin bool
 	// launcherDepth is the number of shell launchers whose body this request
 	// reads (launcherBodyTwinRequest), bounded by maxLauncherBodyDepth.
 	launcherDepth int
@@ -681,6 +686,15 @@ func dispatchTrustedActionOnceIn(
 		}()
 	}
 	request.posixReadingTwin = false
+	// A call only the grammar rule placed in PowerShell is judged in the
+	// reading it had before that rule as well, and the rule proofs of that
+	// reading are kept (grammarPlacementTwinRequest).
+	if twin, ok := grammarPlacementTwinRequest(request); ok {
+		defer func() {
+			findings = withTwinRuleProofs(findings, dispatchTrustedAction(parent, twin))
+		}()
+	}
+	request.grammarPlacementTwin = false
 	if request.byNameGuestCWD == "" {
 		request.byNameGuestCWD = copyModeByNameGuestCWD(parent, request)
 	}
@@ -13829,6 +13843,45 @@ func cmdReadingTwinRequest(request trustedActionRequest) (trustedActionRequest, 
 	return twin, true
 }
 
+// grammarPlacementTwinRequest is the reading a Windows hook call had before
+// the grammar rule placed it in PowerShell (grammarPlacementTwin): no dialect
+// hint, each statement read in the dialect its own text shows. The rule
+// (actionfacts.PowerShellGrammarOnly) knows that a POSIX shell cannot run the
+// call, but a tool that does not say which shell runs it may hand it to
+// cmd.exe, which runs a cmd /c ... & copy /Y A B line statement by statement.
+// Read only as PowerShell, such a call lost the accessibility binary
+// replacement its last statement proves in that earlier reading. The twin
+// records nothing and makes no further readings, and only what it proves by a
+// rule is kept (withTwinRuleProofs): never its parse-failure or unknown tier,
+// which is the POSIX syntax error the grammar rule set aside, so the call is
+// never weaker than the earlier reading and gains no unknown tier from it.
+func grammarPlacementTwinRequest(request trustedActionRequest) (trustedActionRequest, bool) {
+	if !request.grammarPlacementTwin || request.readingTwin || request.simpleCommandPass ||
+		request.Input.DialectHint != actionfacts.DialectPowerShell {
+		return trustedActionRequest{}, false
+	}
+	twin := windowsReadingTwin(request)
+	twin.Input.DialectHint = ""
+	twin.windowsShellDialect, twin.windowsPowerShellReading = false, nil
+	twin.posixReadingTwin, twin.grammarPlacementTwin = false, false
+	return twin, true
+}
+
+// withTwinRuleProofs is withTwinProvenBlocks over the findings of twin that a
+// rule proves (the proof authorizes the rule and is not an evaluation
+// failure): a parse failure, a cap or an unknown tier of the twin is not
+// kept.
+func withTwinRuleProofs(findings, twin []RuleFinding) []RuleFinding {
+	proven := make([]RuleFinding, 0, len(twin))
+	for _, finding := range twin {
+		if finding.contributesToEnforcement() && finding.proof.authorizes(finding.RuleID) &&
+			finding.proof.kind != findingProofEvaluationFailure {
+			proven = append(proven, finding)
+		}
+	}
+	return withTwinProvenBlocks(findings, proven)
+}
+
 // posixReadingTwinRequest is the POSIX reading of a call the Windows hook
 // placed in a Windows dialect when the tool does not name its shell
 // (posixReadingTwin): the reading the call had before the dialect, as the
@@ -13844,5 +13897,6 @@ func posixReadingTwinRequest(request trustedActionRequest) (trustedActionRequest
 	twin := windowsReadingTwin(request)
 	twin.Input.DialectHint = ""
 	twin.windowsShellDialect, twin.windowsPowerShellReading, twin.posixReadingTwin = false, nil, false
+	twin.grammarPlacementTwin = false
 	return twin, true
 }

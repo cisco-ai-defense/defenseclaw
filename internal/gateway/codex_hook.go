@@ -327,8 +327,9 @@ func (a *APIServer) evaluateCodexHookForProfile(
 		windowsReadings := windowsHookHost() && !isSandboxHookRequest(ctx) &&
 			(cfg == nil || !cfg.SecureClientIntegration())
 		var windowsPowerShellReading *windowsHintedReading
+		grammarPlaced := false
 		if windowsReadings {
-			actionInput.DialectHint, windowsPowerShellReading = selectWindowsShellDialectReading(
+			actionInput.DialectHint, windowsPowerShellReading, grammarPlaced = selectWindowsShellDialectPlacement(
 				toolName, codexExactMapString(req.ToolInput, "command"), actionInput,
 			)
 		}
@@ -347,6 +348,7 @@ func (a *APIServer) evaluateCodexHookForProfile(
 			guestToolCWDUnresolved:        guestWorkdirUnresolved,
 			windowsDialectReadings:        windowsReadings,
 			windowsPowerShellReading:      windowsPowerShellReading,
+			grammarPlacementTwin:          grammarPlaced,
 			record:                        toolChainRecorderFromContext(ctx),
 		}, command, commandTool)
 		if decision, matched := a.codexMCPAssetDecision(ctx, req); matched {
