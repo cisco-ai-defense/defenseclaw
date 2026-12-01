@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 // A Windows path names a file in more spellings than the path rules write:
@@ -63,7 +64,7 @@ var windowsAccountWord = regexp.MustCompile(`^\w+$`)
 // such as ::$DATA) is dropped, dot segments are resolved, and an 8.3 short
 // name is expanded. Trailing dots and spaces are dropped as Win32 does, except
 // in a folder named by three or more periods (a valid name, kept), except a
-// trailing space of a folder name (kept, see actionfacts.WindowsTrimmedName), and except
+// trailing space of a folder name (kept, see winpath.TrimmedName), and except
 // in a path with the exact extended-length prefix \\?\: Win32 does not
 // normalize that one, so a name with trailing dots or spaces there is a file
 // of its own. The forward-slash spelling of that prefix, and every other
@@ -92,7 +93,7 @@ func windowsOpenedPath(spelling string, verbatim bool) (string, bool, error) {
 		}
 		trimmed := name
 		if !verbatim {
-			trimmed = actionfacts.WindowsTrimmedName(name, index == last)
+			trimmed = winpath.TrimmedName(name, index == last)
 		}
 		switch {
 		case name == "..":
@@ -252,7 +253,7 @@ func windowsPathRoot(slashed string) (root, rest string, ok bool) {
 // windowsLocalHost reports a server name that is this machine: localhost,
 // a loopback address, or the machine name.
 func windowsLocalHost(host string) bool {
-	return actionfacts.WindowsLocalHost(host, windowsLocalHostname)
+	return winpath.LocalHost(host, windowsLocalHostname)
 }
 
 // pathFactSpelling is the spelling a path fact is read by: the resolved path,

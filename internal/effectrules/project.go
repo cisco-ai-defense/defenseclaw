@@ -93,6 +93,8 @@ func Project(res effects.Result, env Env) []*semanticpb.EffectFact {
 	for i := range effs {
 		e := effs[i]
 		stepUps.promote(&e, flavor)
+		caseCanonical(&e, sets, flavor)
+		settleFolderLink(&e, sets, flavor, rsv, env.Lstat)
 		settleDestFile(&e, flavor, rsv, env.Lstat)
 		settleWindowsShortName(&e, flavor, env.ShortPath)
 		fact := &semanticpb.EffectFact{
