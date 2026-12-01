@@ -189,6 +189,9 @@ func runSubstrateDoctor(cmd *cobra.Command, out *substrateOutput, com *substrate
 		if c, ok := doctorPolicyConflicts(ctx, s, clusterFlag); ok {
 			d.checks = append(d.checks, c)
 		}
+		if c, ok := doctorKitRefused(ctx, s); ok {
+			d.checks = append(d.checks, c)
+		}
 	}
 
 	switch {
@@ -268,6 +271,35 @@ func printSubstrateDoctor(w io.Writer, rep substrateDoctorReport) {
 		}
 		fmt.Fprintf(w, "  %s: %s\n", c.ID, fix)
 	}
+}
+
+// doctorKitRefused names your agents whose DefenseClaw kit the cluster
+// does not accept (not of its release or the one before), so they have no network
+// (GAP-1177). The row is added only when one is; ok is false otherwise.
+func doctorKitRefused(ctx context.Context, s *substrateSession) (substrateCheck, bool) {
+	actors, err := s.Client.List(ctx, api.ListOptions{})
+	if err != nil {
+		return substrateCheck{}, false
+	}
+	var names []string
+	fix := ""
+	for _, a := range actors {
+		if a.Deleted || a.KitRefused == nil {
+			continue
+		}
+		names = append(names, fmt.Sprintf("%s/%s (kit %s)", a.Atespace, a.Name, substrateDash(a.KitRefused.Kit)))
+		if fix == "" {
+			fix = a.KitRefused.Fix
+		}
+	}
+	if len(names) == 0 {
+		return substrateCheck{}, false
+	}
+	if fix == "" {
+		fix = "rebuild the template with the current kit (defenseclaw substrate template build) and start a new agent from it"
+	}
+	return substrateCheck{ID: "kit_refused", Status: doctorWarn, Fix: fix,
+		Summary: fmt.Sprintf("%d agent(s) of yours run a DefenseClaw kit the cluster refuses, so they have no network: %s", len(names), strings.Join(names, "; "))}, true
 }
 
 // doctorPolicyConflicts names the agents in policy_conflict: repeated foreign

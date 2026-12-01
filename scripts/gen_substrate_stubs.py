@@ -131,6 +131,7 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 import sys
 from collections.abc import Sequence
 from typing import Any, NoReturn
@@ -178,8 +179,9 @@ class _SubstrateCommand(GatewayCommand):
         super().__init__(*args, **kwargs)
 
 
-# Tests replace this to capture the argv instead of replacing the process.
+# Tests replace these to capture the argv instead of replacing or waiting for the process.
 _execv = os.execv
+_run = subprocess.run
 
 '''
 
@@ -204,7 +206,7 @@ def _option(flag: _Flag) -> GatewayOption:
 
 
 def exec_gateway(argv: Sequence[str]) -> NoReturn:
-    """Replace this process with ``defenseclaw-gateway <argv>``."""
+    """Replace this process with ``defenseclaw-gateway <argv>`` (on Windows: run it and exit with its status)."""
     from defenseclaw.gateway import GATEWAY_NOT_FOUND_MESSAGE, resolve_gateway_binary
 
     binary = resolve_gateway_binary()
@@ -216,6 +218,11 @@ def exec_gateway(argv: Sequence[str]) -> NoReturn:
         except (OSError, ValueError):
             pass
     try:
+        if os.name == "nt":
+            # Windows has no exec: os.execv starts a new process and this one exits 0 at once, so a script
+            # lost the gateway's exit code (a usage error or a failed template scan read as success,
+            # GAP-2349) and the console got its prompt back early.
+            raise SystemExit(_run([binary, *argv], check=False).returncode)
         _execv(binary, [binary, *argv])
     except OSError as exc:
         ux.echo(f"could not start {binary}: {exc.strerror or exc}", err=True)
