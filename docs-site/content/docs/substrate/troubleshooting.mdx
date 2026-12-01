@@ -127,7 +127,7 @@ People see it too. `defenseclaw substrate doctor` fails its `egress_callout` row
 
 To fix it, register the DefenseClaw callout again: `defenseclaw substrate setup --install-file FILE`, then `ate-setup deploy` with that file. If the slot can't be read (for example a chart older than 1.0.10 without the grant, or the get is forbidden), the controller warns once, a replacement it already saw stays in force, and doctor says it cannot verify the egress callout; it never reports the DefenseClaw callout without reading it. The gateway says the same when the controller's last result is more than 15 seconds old. Administrators can still check the slot with their own kubeconfig: `defenseclaw substrate doctor --cluster --install-file FILE`.
 
-### `verify` says the Substrate version is outside the tested range
+### `verify` says the Substrate version is outside the supported range
 
 DefenseClaw supports Substrate `>=1.0.0 <1.1.0`. Other versions may work but aren't supported, so `substrate_version` warns and `verify` still exits 0; a `supported_versions` range that does not parse fails. Upgrade or downgrade Substrate with the upstream runbook, then run `setup` and `verify`.
 
@@ -203,9 +203,9 @@ The first agent on a node that has never run the template can fail once with a m
 
 An actor created and resumed outside DefenseClaw, inside one poll interval, gets its policy just after the resume. Until then it has no network (default deny). Actors started with `defenseclaw substrate run` get their policy before the first resume.
 
-### An agent made with an older kit has no network
+### An agent whose kit the cluster refuses has no network
 
-The gateway accepts the kit from its own release and the one before. After an upgrade, an agent made from a template with an older kit keeps running but gets no network: the controller logs `sandbox.kit_refused`, and `policy explain NAME` says the agent has no policy. `list`, `status` and `doctor` don't show it yet. Rebuild the template with `template build` and start a new agent from it. `defenseclaw substrate migrate` can't move an agent to a new kit in place: it answers that the cluster has no such item.
+The gateway accepts a kit whose release version (`template build --kit-version`) is from its own major.minor line or the one before, so a 1.0.x cluster takes every 1.0.x kit, and refuses any other, such as a kit built with the default `--kit-version dev`. An agent made from such a template keeps running but gets no network: the controller logs `sandbox.kit_refused`, and `policy explain NAME` says the agent has no policy. `list`, `status` and `doctor` don't show it yet. Rebuild the template with `template build` and start a new agent from it. `defenseclaw substrate migrate` can't move an agent to a new kit in place: it answers that the cluster has no such item.
 
 ### The agent stopped with "DefenseClaw's hook-folder integrity guard stopped this agent"
 
