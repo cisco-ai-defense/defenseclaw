@@ -132,6 +132,9 @@ def _ps_start(exe: str) -> float:
         except subprocess.TimeoutExpired:
             _ps_start_failures[exe] = f"{exe} did not start in {_PS_START_CAP_SECONDS:.0f} s on this runner"
             pytest.fail(_ps_start_failures[exe])
+        except subprocess.CalledProcessError as error:
+            _ps_start_failures[exe] = f"{exe} exited {error.returncode} at startup on this runner"
+            pytest.fail(_ps_start_failures[exe])
         _ps_start_seconds[exe] = time.monotonic() - started
     return _ps_start_seconds[exe]
 
