@@ -265,16 +265,23 @@ func TestPlanMirrorsControlsForDescendants(t *testing.T) {
 	}
 }
 
-// A user who points one protected name at a path rule 4 forbids (a link into
-// ~/.git) drops that one path with a note; every other path of the policy,
-// and of every other control, stays denied.
+// A user who points one protected name out of its state root (into ~/.git,
+// or into another agent's state root) drops that one path with a note; every
+// other path of the policy, and of every other control, stays denied. A name
+// linked within its own root (~/.kube/config to ~/.kube/configs/prod.yaml)
+// or out of every forbidden root (~/.aws to ~/dotfiles/aws) stays denied at
+// the file it resolves to, and the folders it is in are rename values.
 func TestDescendantsPlantedLinkDropsOnlyItsPath(t *testing.T) {
 	w := newWorld(t, baseTargets)
-	w.fs.mkdir("/home/alice/.git", "/home/alice/.docker", "/home/alice/.claude")
+	w.fs.mkdir("/home/alice/.git", "/home/alice/.docker", "/home/alice/.claude", "/home/alice/.codex",
+		"/home/alice/.kube/configs", "/home/alice/dotfiles/aws")
 	w.fs.file("/home/alice/.git/config.json", 0o600)
 	w.fs.symlink("/home/alice/.docker/config.json", "/home/alice/.git/config.json")
-	w.fs.file("/home/alice/.claude/.credentials.json", 0o600)
-	w.fs.symlink("/home/alice/.claude/settings.json", "/home/alice/.claude/.credentials.json")
+	w.fs.file("/home/alice/.codex/auth.json", 0o600)
+	w.fs.symlink("/home/alice/.claude/settings.json", "/home/alice/.codex/auth.json")
+	w.fs.file("/home/alice/.kube/configs/prod.yaml", 0o600)
+	w.fs.symlink("/home/alice/.kube/config", "/home/alice/.kube/configs/prod.yaml")
+	w.fs.symlink("/home/alice/.aws", "/home/alice/dotfiles/aws")
 	roots := w.roots(nativeProc(4001, 1, 100, 1001, aliceClaudeNew))
 	c := w.compile(Input{Roots: roots.Roots, OptIn: allOptIn(t),
 		Controls: &Scope{Mode: PolicyEnforce, UIDs: []int{1001}}, Descendants: &Scope{Mode: PolicyEnforce, UIDs: []int{1001}}})
@@ -288,12 +295,13 @@ func TestDescendantsPlantedLinkDropsOnlyItsPath(t *testing.T) {
 		}
 	}
 	text := string(p.YAML)
-	for _, gone := range []string{"/home/alice/.git", "/home/alice/.claude/.credentials.json"} {
+	for _, gone := range []string{"/home/alice/.git", "/home/alice/.codex/auth.json"} {
 		if strings.Contains(text, gone) {
 			t.Fatalf("policy names %s", gone)
 		}
 	}
-	for _, kept := range []string{"/home/alice/.aws/credentials", "/home/alice/.kube/config", "/home/alice/.claude/settings.local.json", "/home/alice/.codex/hooks.json"} {
+	for _, kept := range []string{"/home/alice/dotfiles/aws/credentials", "/home/alice/.kube/configs/prod.yaml",
+		"/home/alice/.claude/settings.local.json", "/home/alice/.codex/hooks.json"} {
 		if !strings.Contains(text, kept) {
 			t.Fatalf("policy lost %s:\n%s", kept, text)
 		}
@@ -303,12 +311,18 @@ func TestDescendantsPlantedLinkDropsOnlyItsPath(t *testing.T) {
 			t.Fatalf("no note %s: %v", want, c.Notes)
 		}
 	}
+	rename := hookValues(*p, "path_rename")
+	for _, want := range []string{"/home/alice/dotfiles", "/home/alice/dotfiles/aws", "/home/alice/.kube/configs", "/home/alice/.kube"} {
+		if !slices.Contains(rename, want) {
+			t.Fatalf("path_rename lacks %s: %v", want, rename)
+		}
+	}
 }
 
-// Rule 4 is waived only for the catalog's own files and folders: another
-// path under the same agent state root stays refused in a descendants
-// Override, behind the exemption too.
-func TestLintWaivesOnlyCatalogValues(t *testing.T) {
+// Rule 4 is waived only in the protected state root directly under an
+// enrolled home: the same fragment deeper in the home (a project's .claude
+// folder) stays refused in a descendants Override, behind the exemption too.
+func TestLintWaivesOnlyHomeRootedStateValues(t *testing.T) {
 	w := newWorld(t, baseTargets)
 	roots := w.roots(nativeProc(4001, 1, 100, 1001, aliceClaudeNew))
 	c := w.compile(Input{Roots: roots.Roots, OptIn: allOptIn(t),
@@ -317,25 +331,37 @@ func TestLintWaivesOnlyCatalogValues(t *testing.T) {
 	if p == nil {
 		t.Fatalf("no descendants policy: %v", c.Notes)
 	}
-	tp := p.tp
-	tp.Spec.LsmHooks = append([]tpLsm(nil), p.tp.Spec.LsmHooks...)
-	hook := tp.Spec.LsmHooks[0]
-	hook.Selectors = append([]tpSelector(nil), hook.Selectors...)
-	sel := hook.Selectors[1]
-	sel.MatchArgs = append([]tpMatchArg(nil), sel.MatchArgs...)
-	sel.MatchArgs[0].Values = append(append([]string(nil), sel.MatchArgs[0].Values...), "/home/alice/.claude/.credentials.json")
-	hook.Selectors[1] = sel
-	tp.Spec.LsmHooks[0] = hook
-	data, err := render(FamilyDescendants, tp, PolicyEnforce, p.digest)
-	if err != nil {
-		t.Fatal(err)
+	lintAdding := func(value string) []Violation {
+		tp := p.tp
+		tp.Spec.LsmHooks = append([]tpLsm(nil), p.tp.Spec.LsmHooks...)
+		hook := tp.Spec.LsmHooks[0]
+		hook.Selectors = append([]tpSelector(nil), hook.Selectors...)
+		sel := hook.Selectors[1]
+		sel.MatchArgs = append([]tpMatchArg(nil), sel.MatchArgs...)
+		sel.MatchArgs[0].Values = append(append([]string(nil), sel.MatchArgs[0].Values...), value)
+		hook.Selectors[1] = sel
+		tp.Spec.LsmHooks[0] = hook
+		data, err := render(FamilyDescendants, tp, PolicyEnforce, p.digest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Lint(data, LintOptions{Homes: []string{"/home/alice", "/home/bob"}, FS: w.fs})
 	}
-	refused := false
-	for _, v := range Lint(data, LintOptions{Homes: []string{"/home/alice", "/home/bob"}, FS: w.fs}) {
-		refused = refused || (v.Rule == 4 && strings.Contains(v.Message, ".credentials.json"))
+	refused := func(vs []Violation, fragment string) bool {
+		for _, v := range vs {
+			if v.Rule == 4 && strings.Contains(v.Message, fragment) {
+				return true
+			}
+		}
+		return false
 	}
-	if !refused {
-		t.Fatal("lint waived a non-catalog path under .claude/")
+	for _, value := range []string{"/home/alice/work/.claude/x.json", "/home/alice/.claude/.git/config", "/srv/.kube/config"} {
+		if vs := lintAdding(value); !refused(vs, value) {
+			t.Fatalf("lint waived %s: %v", value, vs)
+		}
+	}
+	if vs := lintAdding("/home/alice/.kube/configs/prod.yaml"); refused(vs, "prod.yaml") {
+		t.Fatalf("lint refused a home-rooted .kube path: %v", vs)
 	}
 }
 

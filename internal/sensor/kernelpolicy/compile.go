@@ -369,44 +369,69 @@ func usablePath(resolved string, override bool) bool {
 	return !override || forbiddenOverride(resolved) == ""
 }
 
-// optInValues are the paths the opt-in catalog names under homes: each file
-// and every folder between the home and it. A descendants Override may name
-// one of them where rule 4 forbids its fragment, and nothing else there.
-func optInValues(homes []string) map[string]bool {
-	out := map[string]bool{}
-	for _, control := range kernel.MustLoad().OptIn {
-		for _, rel := range control.Files {
-			for _, home := range homes {
-				home = strings.TrimSuffix(home, "/")
-				for p := path.Join(home, rel); p != home && strings.HasPrefix(p, home+"/"); p = path.Dir(p) {
-					out[p] = true
-				}
-			}
+// homeRooted reports whether value lies in the state root fragment names
+// directly under one of homes: /home/u/.kube/x for "/.kube/", never
+// /home/u/src/.kube/x.
+func homeRooted(value, fragment string, homes []string) bool {
+	lower := strings.ToLower(value)
+	if !strings.HasSuffix(lower, "/") {
+		lower += "/"
+	}
+	for _, home := range homes {
+		if strings.HasPrefix(lower, strings.ToLower(strings.TrimSuffix(home, "/"))+fragment) {
+			return true
 		}
 	}
-	return out
+	return false
 }
 
-// descendantsUsable reports whether a resolved path may become a value of a
-// descendants Override: a usable path that names no fragment rule 4 forbids,
-// or one of the catalog's own values under a home. A user who points a
-// protected name elsewhere (a link into ~/.git, say) drops that one path,
-// never the selector every other path shares.
-func descendantsUsable(resolved string, catalog map[string]bool) bool {
+// descendantsWaived reports whether rule 4 lets a descendants Override name
+// value: its forbidden fragment is one the opt-in controls protect, it names
+// no other forbidden fragment, and it lies in that state root directly under
+// an enrolled home. Compile and lint use this one test, so lint never drops a
+// selector over a path compile kept.
+func descendantsWaived(value string, homes []string) bool {
+	fragment := forbiddenOverride(value)
+	return fragment != "" && descendantsWaivable[fragment] && waivableOnly(value) && homeRooted(value, fragment, homes)
+}
+
+// descendantsUsable reports whether the path a catalog name (home/rel)
+// resolves to may become a value of a descendants Override: a usable path
+// that names no fragment rule 4 forbids, or one in the same state root as the
+// name (~/.kube/config linked to ~/.kube/configs/prod.yaml stays denied). A
+// user who points a protected name elsewhere (into ~/.git, or into another
+// agent's state root) drops that one path with a note, never the selector
+// every other path shares.
+func descendantsUsable(home, rel, resolved string) bool {
 	if !usablePath(resolved, false) {
 		return false
 	}
 	fragment := forbiddenOverride(resolved)
-	return fragment == "" || (catalog[resolved] && descendantsWaivable[fragment] && waivableOnly(resolved))
+	if fragment == "" {
+		return true
+	}
+	homes := []string{home}
+	return descendantsWaived(resolved, homes) && forbiddenOverride(path.Join(home, rel)) == fragment
 }
 
-// ancestorsOf are the folders between the home and each home-relative file,
-// nearest last: ".config/gcloud/x" gives ".config" and ".config/gcloud".
-func ancestorsOf(files []string) []string {
+// foldersOf are the folders between each resolved file and the enrolled home
+// it is in: renaming one moves the file out from under the name the open
+// selector matches. They come from the resolved path, so with ~/.aws linked
+// to ~/dotfiles/aws, ~/dotfiles is one of them. A folder rule 4 forbids is
+// kept only when descendantsWaived allows it.
+func foldersOf(files, homes []string) []string {
 	seen := map[string]bool{}
-	for _, rel := range files {
-		for dir := path.Dir(strings.TrimSuffix(rel, "/")); dir != "." && dir != "/" && dir != ""; dir = path.Dir(dir) {
-			seen[dir] = true
+	for _, file := range files {
+		for _, home := range homes {
+			home = strings.TrimSuffix(home, "/")
+			if !strings.HasPrefix(file, home+"/") {
+				continue
+			}
+			for dir := path.Dir(file); dir != home && strings.HasPrefix(dir, home+"/"); dir = path.Dir(dir) {
+				if usablePath(dir, false) && (forbiddenOverride(dir) == "" || descendantsWaived(dir, homes)) {
+					seen[dir] = true
+				}
+			}
 		}
 	}
 	return sortedKeys(seen)
@@ -414,17 +439,18 @@ func ancestorsOf(files []string) []string {
 
 // pathsFor resolves a control's exact files and directories for every home.
 func pathsFor(fsys FS, homes []string, files, dirs []string, override bool) (exact, prefixes, notes []string) {
-	return pathsWith(fsys, homes, files, dirs, func(resolved string) bool { return usablePath(resolved, override) })
+	return pathsWith(fsys, homes, files, dirs, func(_, _, resolved string) bool { return usablePath(resolved, override) })
 }
 
-// pathsWith is pathsFor with the test a resolved path must pass.
-func pathsWith(fsys FS, homes []string, files, dirs []string, usable func(string) bool) (exact, prefixes, notes []string) {
+// pathsWith is pathsFor with the test a path must pass: the home, the
+// home-relative name and what it resolves to.
+func pathsWith(fsys FS, homes []string, files, dirs []string, usable func(home, rel, resolved string) bool) (exact, prefixes, notes []string) {
 	one := func(home, rel string, dir bool) (string, bool) {
 		resolved, ok := resolveUnder(fsys, home, strings.TrimSuffix(rel, "/"), dir)
 		switch {
 		case !ok:
 			notes = append(notes, "path_outside_home:"+filepath.Join(home, rel))
-		case !usable(resolved):
+		case !usable(home, rel, resolved):
 			notes = append(notes, "path_not_usable:"+filepath.Join(home, rel))
 			ok = false
 		}
@@ -853,18 +879,15 @@ func compileDescendants(fsys FS, in Input, scope Scope, homes map[int]string, op
 	if scope.Mode == PolicyEnforce {
 		meta.UIDs = []int{a.binaryUID}
 	}
-	catalog := optInValues(a.homeDirs)
-	usable := func(resolved string) bool { return descendantsUsable(resolved, catalog) }
 	var readFiles, writeFiles, writePostfixes, folders []string
 	for _, control := range optin {
-		exact, _, n := pathsWith(fsys, a.homeDirs, control.Files, nil, usable)
-		notes = append(notes, n...)
-		// Every folder a file is in: renaming one renames the file.
-		dirs, _, n := pathsWith(fsys, a.homeDirs, ancestorsOf(control.Files), nil, usable)
+		exact, _, n := pathsWith(fsys, a.homeDirs, control.Files, nil, descendantsUsable)
 		notes = append(notes, n...)
 		for _, p := range exact {
 			meta.Paths.Exact[p] = control.ID
 		}
+		// Every folder a file is in: renaming one renames the file.
+		dirs := foldersOf(exact, a.homeDirs)
 		for _, p := range dirs {
 			if _, named := meta.Paths.Exact[p]; !named {
 				meta.Paths.Exact[p] = control.ID
@@ -938,6 +961,9 @@ func compileDescendants(fsys FS, in Input, scope Scope, homes map[int]string, op
 	// A credential file renamed or linked elsewhere is the same secret under
 	// a name no open selector matches.
 	files := dedupe(append(append([]string(nil), readFiles...), writeFiles...))
+	// A hard link made before the policy loaded is another name no selector
+	// matches: named, like the built-in controls' files.
+	notes = append(notes, extraLinkNotes(fsys, files)...)
 	linkFiles, n := dentryPaths(fsys, files)
 	renamePaths, n2 := dentryPaths(fsys, dedupe(append(append([]string(nil), files...), folders...)))
 	notes = append(notes, n...)

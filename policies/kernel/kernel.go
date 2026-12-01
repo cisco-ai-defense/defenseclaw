@@ -497,11 +497,6 @@ func ValidAck(value string) bool {
 	return value == "" || ackPattern.MatchString(value)
 }
 
-// AckMatches reports whether ack approves this build's control set.
-func AckMatches(ack string) bool {
-	return ack != "" && ack == Digest()
-}
-
 // Selection is what a host renders beyond the built-in controls: the
 // opt-in controls enterprise.kernel.controls turns on (ids, as Expand
 // returns them). The zero Selection is the built-in set alone.

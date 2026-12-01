@@ -5205,8 +5205,9 @@ def runtime_plane_c_selected(runtime: Any) -> bool:
 
 
 # enterprise.tetragon (the old name of enterprise.kernel, below): how the
-# managed Linux sensor helper uses the Tetragon the host already runs. Python has no enterprise mirror (only the lifecycle
-# acts on the block), so these read it as config.yaml writes it, for
+# managed Linux sensor helper uses the Tetragon the host already runs. Python
+# has no enterprise mirror (only the lifecycle acts on the block), so these
+# read it as config.yaml writes it, for
 # `config get --effective`. They mirror Go's
 # EnterpriseTetragonConfig.Effective and Config.TetragonMode.
 TETRAGON_DEFAULTS: dict[str, str] = {
@@ -5313,11 +5314,16 @@ def expand_kernel_controls(names: list[Any]) -> list[str]:
     return sorted(out)
 
 
-def _kernel_block_written(block: dict[str, Any]) -> bool:
-    """Whether a block sets any value, as Go's kernelEmpty reads it: a key
-    written as an empty string (or an empty ack or controls list) is not."""
+_TETRAGON_KEYS = ("mode", "burn_in", "enforce_ack", "customer_events")
+_KERNEL_KEYS = (*_TETRAGON_KEYS, "backend", "controls")
+
+
+def _kernel_block_written(block: dict[str, Any], keys: tuple[str, ...]) -> bool:
+    """Whether a block sets any of ``keys``, as Go's tetragonEmpty and
+    kernelEmpty read it: a key written as an empty string (or an empty ack or
+    controls list) is not, and neither is a key the block does not have."""
     for key, value in block.items():
-        if value is None:
+        if key not in keys or value is None:
             continue
         if key == "enforce_ack":
             if _tetragon_acks(value):
@@ -5339,9 +5345,11 @@ def kernel_block(document: Any) -> tuple[dict[str, Any], str]:
     kernel = enterprise.get("kernel") if isinstance(enterprise, dict) else None
     kernel = dict(kernel) if isinstance(kernel, dict) else {}
     old = tetragon_block(document)
-    if not _kernel_block_written(kernel) and _kernel_block_written(old):
+    kernel_written = _kernel_block_written(kernel, _KERNEL_KEYS)
+    old_written = _kernel_block_written(old, _TETRAGON_KEYS)
+    if old_written and not kernel_written:
         return old, "tetragon"
-    if _kernel_block_written(kernel) and _kernel_block_written(old):
+    if kernel_written and old_written:
         raise ValueError(
             "enterprise.kernel and enterprise.tetragon are both set; enterprise.tetragon is the old name of "
             "enterprise.kernel (accepted until 1.2.0): move its keys into enterprise.kernel and remove it"

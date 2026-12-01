@@ -19,7 +19,6 @@ from typing import Any
 
 import pytest
 import yaml
-
 from defenseclaw.config import (
     KERNEL_OPTIN_FAMILIES,
     effective_kernel,
@@ -99,6 +98,10 @@ def test_a_block_of_empty_values_is_not_written() -> None:
     document["enterprise"]["tetragon"] = {"mode": "observe"}
     assert kernel_block(document) == ({"mode": "observe"}, "tetragon")
     assert kernel_block(_doc("kernel", controls=[], enforce_ack="")) == ({"controls": [], "enforce_ack": ""}, "kernel")
+    # Only the keys Go reads count: a stray key does not write the old block.
+    stray = _doc("kernel", mode="observe")
+    stray["enterprise"]["tetragon"] = {"socket": "/x"}
+    assert kernel_block(stray) == ({"mode": "observe"}, "kernel")
 
 
 def test_effective_tetragon_shows_a_kernel_only_block(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -70,7 +70,8 @@ var overrideForbiddenFiles = []string{"/claude.md", "/agents.md", "/.mcp.json", 
 
 // descendantsWaivable are the forbidden fragments a descendants-family
 // Override may name, behind the agent-process exemption that leads its hook,
-// and then only in a value of the opt-in catalog (optInValues): the provider
+// and then only in that state root directly under an enrolled home
+// (descendantsWaived): the provider
 // credentials and agent state roots that the opt-in controls protect from
 // the agent's children. The agent's own reads and writes of them are exempt,
 // which is what rule 4 protects. The hook runtime, the repository and the
@@ -436,16 +437,6 @@ func lintPaths(h, s int, arg tpMatchArg, override, waived bool, opts LintOptions
 	if arg.Operator != "Equal" && arg.Operator != "Prefix" {
 		add(6, h, s, "path operator %q is not Equal or Prefix", arg.Operator)
 	}
-	// A descendants Override waives rule 4 only for the opt-in catalog's own
-	// files and their folders under an enrolled home, never for another path
-	// under the same fragment (an agent's credential file in its state root).
-	var values map[string]bool
-	catalog := func() map[string]bool {
-		if values == nil {
-			values = optInValues(opts.Homes)
-		}
-		return values
-	}
 	for _, value := range arg.Values {
 		trimmed := strings.TrimSuffix(value, "/")
 		switch {
@@ -477,7 +468,7 @@ func lintPaths(h, s int, arg tpMatchArg, override, waived bool, opts LintOptions
 			}
 		}
 		if override {
-			if fragment := forbiddenOverride(value); fragment != "" && (!waived || !catalog()[trimmed] || !descendantsWaivable[fragment] || !waivableOnly(value)) {
+			if fragment := forbiddenOverride(value); fragment != "" && (!waived || !descendantsWaived(value, opts.Homes)) {
 				add(4, h, s, "Override selector names %q (%s)", value, strings.Trim(fragment, "/"))
 			}
 		}
