@@ -78,6 +78,13 @@ var fx12ClaudePowerShell = fx12Route{name: "claudecode/PowerShell", conn: "claud
 // sends with every call (hookpaths.ResolveConnector).
 func fx12Hook(t *testing.T, p gap0437Pack, r fx12Route, cwd, command string) fx12Verdict {
 	t.Helper()
+	return fx12HookAt(t, p, r, cwd, command, t.TempDir())
+}
+
+// fx12HookAt is fx12Hook with the home of the managed hook peer: the home
+// the call names when the flavor home is not a folder of the test host.
+func fx12HookAt(t *testing.T, p gap0437Pack, r fx12Route, cwd, command, peerHome string) fx12Verdict {
+	t.Helper()
 	server := gap0437Server(t, p, r.conn, "action")
 	installToolCallCorpusProfileConnector(t, r.conn, p.pack)
 	raw, err := json.Marshal(r.body(cwd, command))
@@ -93,7 +100,7 @@ func fx12Hook(t *testing.T, p gap0437Pack, r fx12Route, cwd, command string) fx1
 		req.Header.Set(hookpaths.Header, evidence)
 	}
 	if p.managed {
-		req = req.WithContext(withManagedHookPeer(req.Context(), managedHookPeer{Home: t.TempDir()}))
+		req = req.WithContext(withManagedHookPeer(req.Context(), managedHookPeer{Home: peerHome}))
 	}
 	w := httptest.NewRecorder()
 	server.handleAgentHook(r.conn).ServeHTTP(w, req)

@@ -1372,6 +1372,13 @@ func dispatchTrustedActionOnceIn(
 			findings = withSimpleCommandFindings(findings, dispatchTrustedAction(parent, twin))
 		}()
 	}
+	// A PowerShell argument whose path PowerShell computes from known parts
+	// is read once more written out (powerShellPathValueTwinRequest).
+	if twin, ok := powerShellPathValueTwinRequest(request, facts); ok {
+		defer func() {
+			findings = withTwinRuleProofs(findings, dispatchTrustedAction(parent, twin))
+		}()
+	}
 	windowsTwins, windowsTwinCut := windowsReadingTwinRequests(request, facts)
 	var ownHostReadings *judgedHostReadings
 	if len(windowsTwins) != 0 && !windowsTwinsKeepHostReadings {
