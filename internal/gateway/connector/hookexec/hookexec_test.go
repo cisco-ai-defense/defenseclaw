@@ -2412,8 +2412,17 @@ func TestManagedEnterpriseMissingOrDisabledHomeFailsClosed(t *testing.T) {
 						Stderr:             &errb,
 						HTTPClient:         &http.Client{Transport: rt},
 					})
-					if rt.requests != 0 {
-						t.Fatalf("gateway called %d times, want 0", rt.requests)
+					// A Secure Client hook ignores (and records) the
+					// user-writable .disabled sentinel and checks the call;
+					// every other missing or disabled home skips the gateway.
+					// (This Codex payload names no event, so the hook answers
+					// it before any gateway contact either way.)
+					wantRequests := 0
+					if secureClient && tc.name == "disabled" && connectorName == "claudecode" {
+						wantRequests = 1
+					}
+					if rt.requests != wantRequests {
+						t.Fatalf("gateway called %d times, want %d", rt.requests, wantRequests)
 					}
 					requireManagedRecordReason(t, *records, tc.diagnostic)
 					if secureClient {

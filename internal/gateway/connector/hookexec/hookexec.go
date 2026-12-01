@@ -686,16 +686,23 @@ func runHook(ctx context.Context, opts Options) int {
 		return handleUnavailableHome(opts, sp, failMode, "DefenseClaw home is unavailable")
 	}
 	if _, err := os.Stat(filepath.Join(opts.Home, ".disabled")); err == nil {
-		if opts.ManagedEnterprise {
-			resolveManagedStandaloneFailureEvent(&opts, sp)
-			return failUnreachable(
-				opts,
-				sp,
-				"closed",
-				managedRuntimeDisableSentinelReason,
-			)
+		if secureClientFailsOpen(opts) {
+			// A user-writable sentinel cannot switch a Secure Client hook
+			// off, and Secure Client never fails closed: the sentinel is
+			// recorded and ignored, and the call is checked as usual.
+			recordManagedHookDecision(opts, sp, managedRuntimeDisableSentinelReason, "runtime", "open", false)
+		} else {
+			if opts.ManagedEnterprise {
+				resolveManagedStandaloneFailureEvent(&opts, sp)
+				return failUnreachable(
+					opts,
+					sp,
+					"closed",
+					managedRuntimeDisableSentinelReason,
+				)
+			}
+			return handleUnavailableHome(opts, sp, failMode, "DefenseClaw home is disabled")
 		}
-		return handleUnavailableHome(opts, sp, failMode, "DefenseClaw home is disabled")
 	}
 
 	payload, overflow, err := readCapped(opts.Stdin, opts.MaxBody)
