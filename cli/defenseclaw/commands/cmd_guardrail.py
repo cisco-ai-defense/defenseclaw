@@ -1609,7 +1609,8 @@ def _apply_scoped_fail_mode_transaction(
                     raise click.Abort() from rollback_exc
                 ux.err(f"Fail-mode update failed; previous config and registration restored: {exc}", indent="  ")
                 raise click.Abort() from exc
-            ux.ok(f"{label} runtime registration refreshed and verified with fail={mode}.", indent="  ")
+            shown = f"open (Secure Client; {mode} is saved)" if _secure_client_fail_mode(app) else mode
+            ux.ok(f"{label} runtime registration refreshed and verified with fail={shown}.", indent="  ")
             click.echo()
         elif not restart and _is_proxy_connector(key):
             ux.subhead(
@@ -2327,7 +2328,7 @@ def fail_mode_cmd(
             # no repair to name.
             ux.subhead(
                 "Secure Client hooks never fail closed (the OpenCode and Amp plugins still refuse a "
-                "listener they cannot verify), and the saved closed is kept only as requested policy provenance.",
+                "listener they cannot verify); a saved closed is kept only as requested policy provenance.",
                 indent="  ",
             )
         else:
