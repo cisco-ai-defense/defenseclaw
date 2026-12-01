@@ -355,8 +355,10 @@ func acpToolCallUpdateCalls(raw json.RawMessage, goos string, permission bool, c
 	newText, hasNew := acpInputTextOf(input, "new_string", "new_str", "newStr", "newString")
 	// The replace-all flag of a replacement, read as the hook route reads
 	// it (rel-1-0-10:GAP-2466): the edit view carries it, so the hook config
-	// guard applies the replacement to every match, as the agent does.
-	replaceAll, replaceAllOK := connector.EditReplaceAll(input)
+	// guard applies the replacement to every match, as the agent does. A
+	// null flag is not given, as a null text is not (acpInputText): Hermes
+	// sends null for an unset replace_all.
+	replaceAll, replaceAllOK := connector.EditReplaceAll(acpWithoutNulls(input))
 	kind := call.Kind
 	alsoWrite := false
 	if kind == "" {
@@ -400,9 +402,11 @@ func acpToolCallUpdateCalls(raw json.RawMessage, goos string, permission bool, c
 	// (connector.kiroRequiredWriteFileView; ACP review round 5, P4-1).
 	addEdits := func() {
 		if hasOld && hasNew && !replaceAllOK {
-			// Which matches the replacement rewrites is not shown.
+			// Which matches the replacement rewrites is not shown: the action
+			// is unread, and its edit is also judged as a replacement of every
+			// match, so a stronger finding on its file still decides.
 			calls = append(calls, acpToolCall{unread: true})
-			return
+			replaceAll = true
 		}
 		first := len(calls)
 		addPaths("Write", func(path string) map[string]string {
@@ -636,6 +640,18 @@ func acpInputTextOf(input map[string]json.RawMessage, keys ...string) (string, b
 		}
 	}
 	return "", false
+}
+
+// acpWithoutNulls is input without its JSON null values, which an ACP input
+// reads as not given.
+func acpWithoutNulls(input map[string]json.RawMessage) map[string]json.RawMessage {
+	out := make(map[string]json.RawMessage, len(input))
+	for key, raw := range input {
+		if strings.TrimSpace(string(raw)) != "null" {
+			out[key] = raw
+		}
+	}
+	return out
 }
 
 func acpInputText(input map[string]json.RawMessage, key string) (string, bool) {

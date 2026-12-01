@@ -36,20 +36,24 @@ func TestACPEditCarriesTheReplaceAllFlag(t *testing.T) {
 			`"replace_all":false`:                   `{"file_path":"/tmp/x","old_string":"a","new_string":"b"}`,
 			`"replace_all":true,"replaceAll":false`: "unread",
 			`"replace_all":"true"`:                  "unread",
-			`"replaceAll":null`:                     "unread",
+			`"replaceAll":null`:                     `{"file_path":"/tmp/x","old_string":"a","new_string":"b"}`,
+			`"replace_all":null,"replaceAll":true`:  `{"file_path":"/tmp/x","old_string":"a","new_string":"b","replace_all":true}`,
 			`"replace_all":1`:                       "unread",
 		} {
 			raw := json.RawMessage(`{"kind":"edit","title":"Edit","rawInput":{"path":"/tmp/x","oldStr":"a","newStr":"b",` + flag + `}}`)
 			for _, permission := range []bool{true, false} {
 				calls, _, _ := acpToolCallUpdateCalls(raw, "linux", permission, bounded.CapSet{})
+				if want == "unread" {
+					// The unread call, and the edit judged as a replacement
+					// of every match, so a finding on its file still decides.
+					if len(calls) != 2 || !calls[0].unread || calls[1].tool != "Edit" {
+						t.Fatalf("%s permission=%v: calls %+v, want unread and an Edit", flag, permission, calls)
+					}
+					assertJSONEqual(t, string(calls[1].args), `{"file_path":"/tmp/x","old_string":"a","new_string":"b","replace_all":true}`)
+					continue
+				}
 				if len(calls) != 1 {
 					t.Fatalf("%s permission=%v: calls %+v, want one", flag, permission, calls)
-				}
-				if want == "unread" {
-					if !calls[0].unread {
-						t.Errorf("%s permission=%v: call %+v, want unread", flag, permission, calls[0])
-					}
-					continue
 				}
 				if calls[0].unread || calls[0].tool != "Edit" {
 					t.Fatalf("%s permission=%v: call %+v, want an Edit", flag, permission, calls[0])
@@ -57,6 +61,17 @@ func TestACPEditCarriesTheReplaceAllFlag(t *testing.T) {
 				assertJSONEqual(t, string(calls[0].args), want)
 			}
 		}
+	})
+	// A Kiro str_replace with its operation in command and no kind is a
+	// shell call and the write of its path (alsoWrite): the flag reaches
+	// that Edit too.
+	t.Run("command form", func(t *testing.T) {
+		raw := json.RawMessage(`{"title":"str_replace","rawInput":{"command":"str_replace","path":"/tmp/x","old_str":"a","new_str":"b","replace_all":true}}`)
+		calls, _, _ := acpToolCallUpdateCalls(raw, "linux", true, bounded.CapSet{})
+		if len(calls) != 2 || calls[0].tool != "shell" || calls[1].tool != "Edit" {
+			t.Fatalf("calls %+v, want the shell call and an Edit", calls)
+		}
+		assertJSONEqual(t, string(calls[1].args), `{"file_path":"/tmp/x","old_string":"a","new_string":"b","replace_all":true}`)
 	})
 	for _, tier := range []struct {
 		name, pack string
@@ -97,6 +112,13 @@ func TestACPEditCarriesTheReplaceAllFlag(t *testing.T) {
 				if project.RawAction != "allow" || project.Action != "allow" {
 					t.Errorf("%s: replace-all edit of a project file answered %+v, want allow", flag, project)
 				}
+			}
+			// A bad flag on an edit of the keys file keeps the CRITICAL
+			// keys block: the edit is judged beside the unread call.
+			keys := permission(map[string]any{"path": filepath.Join(home, ".ssh", "authorized_keys"),
+				"oldStr": "a", "newStr": "b", "replace_all": "yes"})
+			if keys.Action != "block" || keys.Severity != "CRITICAL" {
+				t.Errorf("keys edit with a bad flag answered %+v, want the CRITICAL block", keys)
 			}
 			for name, input := range map[string]map[string]any{
 				"flag string":    {"path": calc, "oldStr": "return a - b", "newStr": "return a + b", "replace_all": "true"},
