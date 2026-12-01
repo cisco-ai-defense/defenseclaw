@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/acp"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
@@ -352,6 +353,10 @@ func acpToolCallUpdateCalls(raw json.RawMessage, goos string, permission bool, c
 	content, hasContent := acpInputTextOf(input, "content", "file_text", "fileText", "text")
 	oldText, hasOld := acpInputTextOf(input, "old_string", "old_str", "oldStr", "oldString")
 	newText, hasNew := acpInputTextOf(input, "new_string", "new_str", "newStr", "newString")
+	// The replace-all flag of a replacement, read as the hook route reads
+	// it (rel-1-0-10:GAP-2466): the edit view carries it, so the hook config
+	// guard applies the replacement to every match, as the agent does.
+	replaceAll, replaceAllOK := connector.EditReplaceAll(input)
 	kind := call.Kind
 	alsoWrite := false
 	if kind == "" {
@@ -394,6 +399,11 @@ func acpToolCallUpdateCalls(raw json.RawMessage, goos string, permission bool, c
 	// write it, and the hook judges it as the written content
 	// (connector.kiroRequiredWriteFileView; ACP review round 5, P4-1).
 	addEdits := func() {
+		if hasOld && hasNew && !replaceAllOK {
+			// Which matches the replacement rewrites is not shown.
+			calls = append(calls, acpToolCall{unread: true})
+			return
+		}
 		first := len(calls)
 		addPaths("Write", func(path string) map[string]string {
 			switch {
@@ -408,6 +418,10 @@ func acpToolCallUpdateCalls(raw json.RawMessage, goos string, permission bool, c
 		})
 		if hasOld && hasNew && len(calls) > first {
 			calls[first].tool = "Edit"
+			if replaceAll {
+				calls[first].args = acpMarshal(map[string]any{"file_path": paths[0],
+					"old_string": oldText, "new_string": newText, "replace_all": true})
+			}
 		}
 	}
 	switch kind {

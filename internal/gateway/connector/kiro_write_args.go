@@ -147,6 +147,15 @@ var kiroEditSpellings = struct {
 	replaceAll: []string{"replace_all", "replaceAll"},
 }
 
+// EditReplaceAll reads the optional replace-all flag of an edit's arguments
+// under every spelling of kiroEditSpellings (false when none is present).
+// It is the one reader of the flag for the hook route (KiroTrustedWriteArgs)
+// and the ACP edit view (gateway acpToolCallUpdateCalls). Null, another type
+// or two spellings that disagree are not ok.
+func EditReplaceAll(fields map[string]json.RawMessage) (replaceAll, ok bool) {
+	return kiroAliasedBool(fields, kiroEditSpellings.replaceAll...)
+}
+
 // kiroEditKeys is keys followed by every spelling of kiroEditSpellings.
 func kiroEditKeys(keys ...string) []string {
 	out := make([]string, 0, len(keys)+6)
@@ -186,7 +195,7 @@ func kiroAliasedEditView(fields map[string]json.RawMessage, path string) (string
 	}
 	oldText, oldOK := kiroAliasedString(fields, kiroEditSpellings.oldText...)
 	newText, newOK := kiroAliasedString(fields, kiroEditSpellings.newText...)
-	replaceAll, flagOK := kiroAliasedBool(fields, kiroEditSpellings.replaceAll...)
+	replaceAll, flagOK := EditReplaceAll(fields)
 	if !oldOK || !newOK || !flagOK {
 		return "", nil, false
 	}
