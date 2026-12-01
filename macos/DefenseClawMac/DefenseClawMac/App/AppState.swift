@@ -160,6 +160,7 @@ final class AppState {
             && scannerFixInFlight.isEmpty
             && connectorSetupInFlight.isEmpty
             && !enforcementInventoryInProgress
+            && gatewayLifecycleCommandsInFlight == 0
             && !activity.entries.contains(where: { $0.status == .running })
     }
 
@@ -449,6 +450,10 @@ final class AppState {
     private func bindSelectedInstallation(resolved requested: InstallationContext? = nil, upgradeRunID: UUID? = nil) async {
         guard runtimeUpgradeRunID == nil || runtimeUpgradeRunID == upgradeRunID else { return }
         let initialTarget = requested ?? selectedInstallationContext()
+        // A held gateway lifecycle claim keeps the runner on its installation;
+        // an in-place reload (same context) does not rebind and may proceed.
+        // The pulse retries a refused switch.
+        guard gatewayLifecycleCommandsInFlight == 0 || initialTarget == installationContext else { return }
         if installationBindInProgress {
             // Last request wins, but every caller waits until the serialized
             // sequence is fully settled before continuing with a pulse/load.
@@ -1028,12 +1033,13 @@ final class AppState {
         gatewayLifecycleClaimed: Bool = false
     ) async -> CLIResult {
         if let upgradeID = runtimeUpgradeRunID, upgradeID != runID, mutation {
-            return CLIResult(exitCode: 75, output: "A runtime upgrade is in progress. Wait for it to finish before making other changes.")
+            return CLIResult(exitCode: 75, output: "A runtime upgrade is in progress. Wait for it to finish before making other changes.", refusedBeforeStart: true)
         }
         guard !(mutation && installationBindInProgress) else {
             return CLIResult(
                 exitCode: 75,
-                output: "Operation refused by the Mac app: wait for the installation switch to finish."
+                output: "Operation refused by the Mac app: wait for the installation switch to finish.",
+                refusedBeforeStart: true
             )
         }
         let gatewayLifecycle = binary == "defenseclaw-gateway"
@@ -1041,14 +1047,15 @@ final class AppState {
         if let startupRunID = gatewayStartupRunID, startupRunID != runID, gatewayLifecycle {
             return CLIResult(
                 exitCode: 75,
-                output: "Automatic gateway startup is still running. Wait for its result or cancel it in Activity before starting, stopping, or restarting the gateway."
+                output: "Automatic gateway startup is still running. Wait for its result or cancel it in Activity before starting, stopping, or restarting the gateway.",
+                refusedBeforeStart: true
             )
         }
         // A lifecycle command that arrives without a claim (not through
         // runGatewayLifecycle) takes one here, before its first suspension.
         let claimedHere = gatewayLifecycle && !gatewayLifecycleClaimed
-        if claimedHere, !claimGatewayLifecycle() {
-            return CLIResult(exitCode: 75, output: "Operation refused by the Mac app: \(Self.gatewayLifecycleInstallerReason)")
+        if claimedHere, let refusal = claimGatewayLifecycle() {
+            return CLIResult(exitCode: 75, output: "Operation refused by the Mac app: \(refusal)", refusedBeforeStart: true)
         }
         defer { if claimedHere { releaseGatewayLifecycle() } }
         // Any user mutation during the startup probe supersedes that probe,
@@ -1895,13 +1902,14 @@ final class AppState {
         case "stop": effect = "Gateway stopped"
         default: effect = "Gateway restarted"
         }
-        // Claimed before the Task is scheduled, so an install started while
-        // the Task waits for the runner reservation sees the claim and refuses.
-        guard claimGatewayLifecycle() else { return }
+        // Claimed before the Task is scheduled, so an install or an installation
+        // switch started while the Task waits for the runner reservation sees
+        // the claim and refuses.
+        guard claimGatewayLifecycle() == nil else { return }
         selectedPanel = .activity
         Task {
             defer { releaseGatewayLifecycle() }
-            _ = await runCommand(
+            let result = await runCommand(
                 title: Self.gatewayActionTitle(action.capitalized),
                 binary: "defenseclaw-gateway",
                 arguments: [action],
@@ -1912,26 +1920,36 @@ final class AppState {
                 refreshOnSuccess: true,
                 gatewayLifecycleClaimed: true
             )
+            // A refusal before the command starts leaves no Activity row.
+            if result.refusedBeforeStart {
+                notify(title: "DefenseClaw", body: result.output, id: "gateway-lifecycle-refused-\(Date().timeIntervalSince1970)")
+            }
         }
     }
 
     static let gatewayLifecycleInstallerReason = "DefenseClaw is installing a release, which stops and restarts the gateway itself. Wait for the install to finish, then try again."
+    static let gatewayLifecycleBindReason = "DefenseClaw is switching or reloading the selected installation. Wait for it to finish, then try again."
 
-    /// The one admission rule between gateway lifecycle commands and
-    /// install.sh, which stops, swaps and restarts the gateway itself. It is
-    /// synchronous on the main actor: the installer check and the claim cannot
-    /// be split, and runReleaseInstaller refuses while a claim is held.
-    private func claimGatewayLifecycle() -> Bool {
-        guard !installerState.isBusy else {
-            notify(
-                title: "DefenseClaw",
-                body: Self.gatewayLifecycleInstallerReason,
-                id: "gateway-lifecycle-installer-\(Date().timeIntervalSince1970)"
-            )
-            return false
+    /// Why a gateway lifecycle claim is refused now, or nil.
+    private var gatewayLifecycleClaimRefusal: String? {
+        if installerState.isBusy { return Self.gatewayLifecycleInstallerReason }
+        if installationBindInProgress { return Self.gatewayLifecycleBindReason }
+        return nil
+    }
+
+    /// The one admission rule between gateway lifecycle commands and the two
+    /// operations that change what they act on: install.sh (it stops, swaps and
+    /// restarts the gateway) and an installation bind (it rebinds the runner).
+    /// Synchronous on the main actor, so the check and the claim cannot be
+    /// split; runReleaseInstaller and bindSelectedInstallation refuse while a
+    /// claim is held. Returns the refusal (after a notice), or nil once claimed.
+    private func claimGatewayLifecycle() -> String? {
+        if let refusal = gatewayLifecycleClaimRefusal {
+            notify(title: "DefenseClaw", body: refusal, id: "gateway-lifecycle-claim-\(Date().timeIntervalSince1970)")
+            return refusal
         }
         gatewayLifecycleCommandsInFlight += 1
-        return true
+        return nil
     }
 
     private func releaseGatewayLifecycle() {

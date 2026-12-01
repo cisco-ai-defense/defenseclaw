@@ -38,17 +38,33 @@ enum OperatorSurfaceGuardContractTests {
         // Gateway lifecycle never overlaps install.sh, which owns the gateway:
         // one synchronous main-actor claim, taken before the Task is scheduled,
         // that the installer reads before it takes ownership.
-        let claimBody = try body(of: "private func claimGatewayLifecycle() -> Bool {", in: state)
-        let busy = claimBody.range(of: "guard !installerState.isBusy else {")?.lowerBound
+        let refusalBody = try body(of: "private var gatewayLifecycleClaimRefusal: String? {", in: state)
+        expect(refusalBody.contains("if installerState.isBusy {") && refusalBody.contains("if installationBindInProgress {"),
+               "a lifecycle claim must be refused while install.sh runs and while an installation bind runs")
+        let claimBody = try body(of: "private func claimGatewayLifecycle() -> String? {", in: state)
+        let refuse = claimBody.range(of: "if let refusal = gatewayLifecycleClaimRefusal {")?.lowerBound
         let take = claimBody.range(of: "gatewayLifecycleCommandsInFlight += 1")?.lowerBound
-        expect(busy != nil && take != nil && busy! < take!,
-               "claimGatewayLifecycle must refuse while the installer is busy, then take the claim")
+        expect(refuse != nil && take != nil && refuse! < take!,
+               "claimGatewayLifecycle must apply the refusal rule, then take the claim")
         expect(!claimBody.contains("await") && claimBody.contains("notify("),
                "the claim is synchronous and a refusal tells the user why")
+        // The bind side of the same rule: no rebind while a claim is held.
+        let bindEntry = try between("private func bindSelectedInstallation(", "installationBindInProgress = true", in: state)
+        let bindGuard = bindEntry.range(of: "guard gatewayLifecycleCommandsInFlight == 0 || initialTarget == installationContext else { return }")?.lowerBound
+        let pendingPath = bindEntry.range(of: "if installationBindInProgress {")?.lowerBound
+        expect(bindGuard != nil && pendingPath != nil && bindGuard! < pendingPath!,
+               "bindSelectedInstallation must refuse a rebind while a lifecycle claim is held, before queuing or starting it")
+        if let bindGuard {
+            expect(!bindEntry[bindEntry.startIndex..<bindGuard].contains("await"),
+                   "the bind admission must not suspend before it reads the claim")
+        }
+        let switchAllowed = try body(of: "var installationContextSwitchAllowed: Bool {", in: state)
+        expect(switchAllowed.contains("gatewayLifecycleCommandsInFlight == 0"),
+               "an installation switch must wait for a held lifecycle claim")
         let releaseBody = try body(of: "private func releaseGatewayLifecycle() {", in: state)
         expect(releaseBody.contains("gatewayLifecycleCommandsInFlight -= 1"), "releaseGatewayLifecycle must drop the claim")
         let lifecycle = try body(of: "func runGatewayLifecycle(_ action: String) {", in: state)
-        let claimed = lifecycle.range(of: "guard claimGatewayLifecycle() else { return }")?.lowerBound
+        let claimed = lifecycle.range(of: "guard claimGatewayLifecycle() == nil else { return }")?.lowerBound
         let task = lifecycle.range(of: "Task {")
         expect(claimed != nil && task != nil && claimed! < task!.lowerBound,
                "runGatewayLifecycle must take the claim before the Task is scheduled")
@@ -60,9 +76,14 @@ enum OperatorSurfaceGuardContractTests {
                    "the Task must release the claim when the command finishes")
             expect(taskBody.contains("gatewayLifecycleClaimed: true"),
                    "the Task must tell runCommand that the claim is already held")
+            // A refusal before Activity starts must reach the user.
+            expect(!taskBody.contains("_ = await runCommand("), "runGatewayLifecycle must not discard the result")
+            let shown = taskBody.range(of: "if result.refusedBeforeStart {")
+            expect(shown != nil && taskBody[shown!.upperBound...].prefix(160).contains("notify(title: \"DefenseClaw\", body: result.output"),
+                   "runGatewayLifecycle must post a refusal that returned before Activity started")
         }
         let run = try between("func runCommand(", "func configureDetectedConnector", in: state)
-        let ownClaim = run.range(of: "if claimedHere, !claimGatewayLifecycle() {")?.lowerBound
+        let ownClaim = run.range(of: "if claimedHere, let refusal = claimGatewayLifecycle() {")?.lowerBound
         let ownRelease = run.range(of: "defer { if claimedHere { releaseGatewayLifecycle() } }")?.lowerBound
         let dispatch = run.range(of: "await activity.run(")?.lowerBound
         expect(run.contains("let claimedHere = gatewayLifecycle && !gatewayLifecycleClaimed"),
@@ -73,6 +94,16 @@ enum OperatorSurfaceGuardContractTests {
             expect(!run[run.startIndex..<ownClaim].contains("await"),
                    "runCommand must claim before its first suspension")
         }
+        // Every refusal runCommand returns before dispatch is marked as such.
+        if let dispatch {
+            let early = run[run.startIndex..<dispatch]
+            let refusals = early.components(separatedBy: "return CLIResult(").count - 1
+            let marked = early.components(separatedBy: "refusedBeforeStart: true").count - 1
+            expect(refusals > 0 && refusals == marked,
+                   "each early runCommand refusal must set refusedBeforeStart (\(marked) of \(refusals))")
+        }
+        let cliRunner = try source(root, "DefenseClawMac/DataLayer/CLIRunner.swift")
+        expect(cliRunner.contains("var refusedBeforeStart: Bool = false"), "CLIResult must carry refusedBeforeStart")
         let installer = try body(of: "func runReleaseInstaller(version: String) async {", in: state)
         let claimCheck = installer.range(of: "gatewayLifecycleCommandsInFlight == 0")?.lowerBound
         let ownership = installer.range(of: "installerState = .downloading(version: version)")?.lowerBound
