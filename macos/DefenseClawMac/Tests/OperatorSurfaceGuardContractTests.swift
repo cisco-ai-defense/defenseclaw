@@ -45,8 +45,8 @@ enum OperatorSurfaceGuardContractTests {
                "claimGatewayLifecycle must refuse while the installer is busy, then take the claim")
         expect(!claimBody.contains("await") && claimBody.contains("notify("),
                "the claim is synchronous and a refusal tells the user why")
-        expect(try body(of: "private func releaseGatewayLifecycle() {", in: state)
-                .contains("gatewayLifecycleCommandsInFlight -= 1"), "releaseGatewayLifecycle must drop the claim")
+        let releaseBody = try body(of: "private func releaseGatewayLifecycle() {", in: state)
+        expect(releaseBody.contains("gatewayLifecycleCommandsInFlight -= 1"), "releaseGatewayLifecycle must drop the claim")
         let lifecycle = try body(of: "func runGatewayLifecycle(_ action: String) {", in: state)
         let claimed = lifecycle.range(of: "guard claimGatewayLifecycle() else { return }")?.lowerBound
         let task = lifecycle.range(of: "Task {")
