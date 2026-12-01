@@ -416,40 +416,85 @@ func descendantsUsable(home, rel, resolved string) bool {
 	return descendantsWaived(resolved, homes) && forbiddenOverride(path.Join(home, rel)) == fragment
 }
 
+// linkReader is an FS that reads a symlink's own target.
+type linkReader interface {
+	Readlink(path string) (string, error)
+}
+
+// maxLinkHops bounds the links followed from one catalog name (the
+// kernel's own limit is 40).
+const maxLinkHops = 40
+
 // linkNamesOf are the symlinks on the way from each enrolled home to a
 // write control's file whose resolved path was kept: ~/.cursor/hooks.json
-// linked to ~/.cursor/hooks.d/real.json, or ~/.cursor itself linked to a
-// dotfiles folder. A value of the open selector names the file a link points
-// to, never the link, so removing or replacing the link would leave a name at
-// which a new file matches no selector. Each one is named the way Tetragon
-// names its dentry: its real folder and its own name. A link whose name rule
-// 4 forbids and does not waive is left out (the file it points to stays
-// denied).
-func linkNamesOf(fsys FS, homes []string, rels []string, kept map[string]bool) []string {
+// linked to ~/.cursor/hooks.d/real.json, ~/.cursor itself linked to a
+// dotfiles folder, and every link in a chain (~/.cursor/hooks.json to
+// ~/dotfiles/cursor/hooks.json with ~/dotfiles linked to ~/src/dotfiles).
+// A value of the open selector names the file a chain ends at, never a link,
+// so removing or replacing a link would free a name at which a new file
+// matches no selector. Each link is named the way Tetragon names its dentry:
+// its real folder and its own name. A link that cannot be named (outside
+// the home, in a root rule 4 does not waive, unreadable, or past
+// maxLinkHops) is reported with NoteSymlinkedName for its catalog name; the
+// file it points to stays denied.
+func linkNamesOf(fsys FS, homes []string, rels []string, kept map[string]bool) (names, notes []string) {
 	seen := map[string]bool{}
+	reader, canRead := fsys.(linkReader)
 	for _, home := range homes {
 		home = strings.TrimSuffix(home, "/")
 		for _, rel := range rels {
 			if resolved, ok := resolveUnder(fsys, home, rel, false); !ok || !kept[resolved] {
 				continue
 			}
-			for p := path.Join(home, rel); p != home && strings.HasPrefix(p, home+"/"); p = path.Dir(p) {
-				parent, err := fsys.EvalSymlinks(path.Dir(p))
-				if err != nil || (parent != home && !inside(home, parent)) {
-					continue
+			uncovered, hops := false, 0
+			visited := map[string]bool{}
+			queue := []string{path.Join(home, rel)}
+			for len(queue) > 0 && !uncovered {
+				p := queue[0]
+				queue = queue[1:]
+				if !inside(home, p) || p == home {
+					// The chain left the home: its links cannot be values.
+					uncovered = true
+					break
 				}
-				name := path.Join(parent, path.Base(p))
-				info, err := fsys.Lstat(name)
-				if err != nil || info.Mode()&fs.ModeSymlink == 0 {
-					continue
+				for q := p; q != home && inside(home, q); q = path.Dir(q) {
+					parent, err := fsys.EvalSymlinks(path.Dir(q))
+					if err != nil {
+						continue
+					}
+					dn := path.Join(parent, path.Base(q))
+					info, err := fsys.Lstat(dn)
+					if err != nil || info.Mode()&fs.ModeSymlink == 0 || visited[dn] {
+						continue
+					}
+					visited[dn] = true
+					if !inside(home, dn) || !usablePath(dn, false) || (forbiddenOverride(dn) != "" && !descendantsWaived(dn, homes)) {
+						uncovered = true
+						break
+					}
+					seen[dn] = true
+					target, err := "", error(nil)
+					if canRead {
+						target, err = reader.Readlink(dn)
+					}
+					if hops++; !canRead || err != nil || hops > maxLinkHops {
+						uncovered = true
+						break
+					}
+					if !path.IsAbs(target) {
+						target = path.Join(path.Dir(dn), target)
+					}
+					// The link replaces q in p: walk what the rest of p now
+					// goes through.
+					queue = append(queue, path.Clean(target+strings.TrimPrefix(p, q)))
 				}
-				if usablePath(name, false) && (forbiddenOverride(name) == "" || descendantsWaived(name, homes)) {
-					seen[name] = true
-				}
+			}
+			if uncovered {
+				notes = append(notes, NoteSymlinkedName+":"+path.Join(home, rel))
 			}
 		}
 	}
-	return sortedKeys(seen)
+	return sortedKeys(seen), notes
 }
 
 // descendantsHomes are the homes the opt-in controls name. Enforce scope
@@ -965,7 +1010,9 @@ func compileDescendants(fsys FS, in Input, scope Scope, homes map[int]string, op
 		if control.Access == kernel.AccessWrite {
 			// A link on the way to a hook file: removing or replacing it
 			// would free the name the agent reads.
-			names = linkNamesOf(fsys, homeDirs, control.Files, toSet(exact))
+			var n []string
+			names, n = linkNamesOf(fsys, homeDirs, control.Files, toSet(exact))
+			notes = append(notes, n...)
 			for _, p := range names {
 				meta.Paths.Exact[p] = control.ID
 			}
@@ -1069,7 +1116,9 @@ func compileDescendants(fsys FS, in Input, scope Scope, homes map[int]string, op
 	}{
 		{"path_link", linkFiles, dentryArgs(0, 2), []int{0, 1}, 2},
 		{"path_rename", renamePaths, dentryArgs(1, 3), []int{0, 1}, 2},
-		{"path_symlink", linkFiles, symlinkArgs(), []int{0}, 2},
+		// A symlink at a file's name or at a folder on the way to it (a
+		// folder not made yet would otherwise lead the name elsewhere).
+		{"path_symlink", renamePaths, symlinkArgs(), []int{0}, 2},
 		// Delete and truncate(2) of a hook file (an open that truncates is
 		// a write open, denied above). Only the write control's files: a
 		// credential removed is no secret read.

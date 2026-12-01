@@ -260,7 +260,13 @@ const (
 	NoteExtraLinks = "protected_file_extra_links"
 	// NoteDentryMount:<path> is a protected path whose link and rename
 	// selectors were left out because its home is not on the root mount.
-	NoteDentryMount        = "kernel_link_rename_not_covered"
+	NoteDentryMount = "kernel_link_rename_not_covered"
+	// NoteSymlinkedName:<path> is the catalog name of an opt-in hook file
+	// with a symlink on the way to it that no value can name (outside the
+	// home, in a folder the controls do not name, or too long a chain): the
+	// file it points to is protected, but that link could be removed or
+	// replaced so the name leads to a new file.
+	NoteSymlinkedName      = "kernel_protected_name_symlinked"
 	ReasonNoAnchors        = "kernel_enforce_inactive: no anchors"
 	ReasonNoReadyUsers     = "kernel_enforce_inactive: no user finished burn-in"
 	ReasonIdentityUnknown  = "tetragon_identity_unknown"

@@ -141,8 +141,8 @@ func isNoPost(sel tpSelector) bool {
 //     path_rename, path_symlink and tcp_connect (and, in a descendants
 //     policy, path_unlink and path_truncate);
 //  6. every path is absolute, clean, inside an enrolled home (or a listed
-//     system path) and free of symlinks (a dentry value may end in one: it
-//     names the link itself);
+//     system path) and free of symlinks (a dentry value of a descendants
+//     policy may end in one: it names the link itself);
 //  7. one entry per LSM hook name (Tetragon 1.7.0 keeps only the last one,
 //     cilium/tetragon#4578), at most 5 selectors per hook, 4 pids per
 //     selector, DNS-1123 names,
@@ -344,7 +344,7 @@ func lintSelectors(h int, args []tpArg, selectors []tpSelector, lsm, enforcing, 
 			}
 			if pathIndex[at] {
 				waived := descendants && rootExempt && override && exemptsAnchorOf(selectors[0], sel)
-				lintPaths(h, s, arg, args[at].Type == "dentry", override, waived, opts, add)
+				lintPaths(h, s, arg, descendants && args[at].Type == "dentry", override, waived, opts, add)
 			}
 		}
 		if lsm && len(pathIndex) == 0 {

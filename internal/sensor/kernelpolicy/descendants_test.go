@@ -145,6 +145,10 @@ func TestDescendantsPolicyExemptsTheAgentItself(t *testing.T) {
 			t.Fatalf("no %s hook: %v", want, hooks)
 		}
 	}
+	// A symlink cannot be planted at a folder a hook file would be made in.
+	if got := hookValues(*p, "path_symlink"); !slices.Contains(got, "/home/alice/.kiro/hooks") || !slices.Contains(got, "/home/alice/.claude/settings.json") {
+		t.Fatalf("path_symlink lacks a hook folder or file: %v", got)
+	}
 	// Delete and truncate(2) cover the hook files, never a credential (a
 	// credential removed is no secret read).
 	for _, hook := range []string{"path_unlink", "path_truncate"} {
@@ -418,6 +422,54 @@ func TestDescendantsSymlinkedHookFolderNamesTheLink(t *testing.T) {
 	}
 	if !refused {
 		t.Fatal("lint accepted a dentry value with a link before its last part")
+	}
+}
+
+// Every link of a chain under the home is named (~/.cursor/hooks.json to
+// ~/dotfiles/cursor/hooks.json, with ~/dotfiles linked to ~/src/dotfiles):
+// removing the middle link would free the name too. A chain that leaves the
+// home cannot be named and is reported for its catalog name.
+func TestDescendantsLinkChainNamesEveryLink(t *testing.T) {
+	w := newWorld(t, baseTargets)
+	w.fs.mkdir("/home/alice/src/dotfiles/cursor", "/home/alice/.cursor", "/home/alice/real", "/home/alice/.codex")
+	w.fs.file("/home/alice/src/dotfiles/cursor/hooks.json", 0o600)
+	w.fs.symlink("/home/alice/dotfiles", "src/dotfiles")
+	w.fs.symlink("/home/alice/.cursor/hooks.json", "../dotfiles/cursor/hooks.json")
+	w.fs.file("/home/alice/real/hooks.json", 0o600)
+	w.fs.symlink("/srv/shared/hooks.json", "/home/alice/real/hooks.json")
+	w.fs.symlink("/home/alice/.codex/hooks.json", "/srv/shared/hooks.json")
+	roots := w.roots(nativeProc(4001, 1, 100, 1001, aliceClaudeNew))
+	c := w.compile(Input{Roots: roots.Roots, OptIn: []string{kernel.ControlAgentHookConfigWrite},
+		Controls: &Scope{Mode: PolicyEnforce, UIDs: []int{1001}}, Descendants: &Scope{Mode: PolicyEnforce, UIDs: []int{1001}}})
+	p := findPolicy(c, FamilyDescendants)
+	if p == nil {
+		t.Fatalf("no descendants policy: %v", c.Notes)
+	}
+	for _, note := range c.Notes {
+		if strings.HasPrefix(note, "kernel_policy_lint:") {
+			t.Fatalf("a selector was dropped: %v", c.Notes)
+		}
+	}
+	for hook, want := range map[string][]string{
+		"file_open":   {"/home/alice/src/dotfiles/cursor/hooks.json", "/home/alice/real/hooks.json"},
+		"path_unlink": {"/home/alice/.cursor/hooks.json", "/home/alice/dotfiles", "/home/alice/src/dotfiles/cursor/hooks.json"},
+		"path_rename": {"/home/alice/.cursor/hooks.json", "/home/alice/dotfiles", "/home/alice/src/dotfiles/cursor", "/home/alice/src"},
+	} {
+		got := hookValues(*p, hook)
+		for _, value := range want {
+			if !slices.Contains(got, value) {
+				t.Fatalf("%s lacks %s: %v", hook, value, got)
+			}
+		}
+	}
+	if slices.Contains(c.Notes, NoteSymlinkedName+":/home/alice/.cursor/hooks.json") {
+		t.Fatalf("a chain under the home was reported: %v", c.Notes)
+	}
+	if !slices.Contains(c.Notes, NoteSymlinkedName+":/home/alice/.codex/hooks.json") {
+		t.Fatalf("a chain through /srv was not reported: %v", c.Notes)
+	}
+	if v := Lint(p.YAML, LintOptions{Homes: []string{"/home/alice"}, FS: w.fs}); len(v) != 0 {
+		t.Fatalf("lint: %v", v)
 	}
 }
 
