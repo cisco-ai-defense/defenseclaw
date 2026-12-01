@@ -54,28 +54,33 @@ func TestWorkScanDeadlineEndsAScanWhoseWorkUsedTheBudget(t *testing.T) {
 }
 
 // A scan that used no CPU time is not ended by the time it waited past the
-// budget, only by the hang bound.
+// budget, only by the hang bound. The test reads when the scan ended, not
+// when it saw the end: a test goroutine scheduled after the hang bound sees
+// a scan that ended on time, which is a pass (the "late" case).
 func TestWorkScanDeadlineWaitsOnAScanThatDidNoWork(t *testing.T) {
 	const budget, hang = 20 * time.Millisecond, 300 * time.Millisecond
-	clock := &fakeCPUClock{}
-	start := time.Now()
-	ctx, cancel := workScanDeadlineWithin(context.Background(), budget, hang, clock.read)
-	defer cancel()
-	select {
-	case <-ctx.Done():
-		t.Fatalf("a scan with no work was ended after %s, before the %s hang bound", time.Since(start), budget+hang)
-	case <-time.After(5 * budget):
-	}
-	select {
-	case <-ctx.Done():
-	case <-time.After(30 * time.Second):
-		t.Fatal("a scan with no work was never ended")
-	}
-	if elapsed := time.Since(start); elapsed < budget+hang {
-		t.Fatalf("ended after %s, before the %s hang bound", elapsed, budget+hang)
-	}
-	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		t.Fatalf("Err() = %v, want context.DeadlineExceeded", ctx.Err())
+	for _, tc := range []struct {
+		name string
+		late time.Duration
+	}{{"on time", 0}, {"late", budget + hang + 100*time.Millisecond}} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := &fakeCPUClock{}
+			start := time.Now()
+			ctx, cancel := workScanDeadlineWithin(context.Background(), budget, hang, clock.read)
+			defer cancel()
+			time.Sleep(tc.late)
+			select {
+			case <-ctx.Done():
+			case <-time.After(30 * time.Second):
+				t.Fatal("a scan with no work was never ended")
+			}
+			if ended := ctx.(*workDeadlineContext).endedAt().Sub(start); ended < budget+hang {
+				t.Fatalf("ended after %s, before the %s hang bound", ended, budget+hang)
+			}
+			if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				t.Fatalf("Err() = %v, want context.DeadlineExceeded", ctx.Err())
+			}
+		})
 	}
 }
 

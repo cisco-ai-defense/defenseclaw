@@ -91,6 +91,7 @@ type workDeadlineContext struct {
 	done     chan struct{}
 	mu       sync.Mutex
 	err      error
+	ended    time.Time // when end first ran, so a test that looks late still sees when the scan ended
 }
 
 func (c *workDeadlineContext) Deadline() (time.Time, bool) { return c.deadline, true }
@@ -108,8 +109,16 @@ func (c *workDeadlineContext) end(err error) {
 	defer c.mu.Unlock()
 	if c.err == nil {
 		c.err = err
+		c.ended = time.Now()
 		close(c.done)
 	}
+}
+
+// endedAt is when the context ended; zero while it has not.
+func (c *workDeadlineContext) endedAt() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ended
 }
 
 // processCPUTime is the CPU time this process has used (user plus system),
