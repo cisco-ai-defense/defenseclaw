@@ -193,6 +193,11 @@ func TestSimpleCommandsShellTailBindings(t *testing.T) {
 		{"mapfile in zsh", `zsh -c 'mapfile -t a <<< "$USER"; ` + write(`${a[0]}`) + `'`, false},
 		{"mapfile element past the end", `mapfile -t a <<< "$USER"; ` + write(`${a[1]}`), false},
 		{"array element after a scalar change", `mapfile -t a <<< "$USER"; a=other; ` + write(`${a[0]}`), false},
+		{"array element after an element write", `mapfile -t a <<< "$USER"; a[0]=other; ` + write(`${a[0]}`), false},
+		{"array element after an array write", `mapfile -t a <<< "$USER"; a=(other); ` + write(`${a[0]}`), false},
+		{"array element after another element write", `printf '%s\n' x $USER | { mapfile -t a; a[0]=y; ` + write(`${a[1]}`) + `; }`, true},
+		{"array element after an array append", `printf '%s\n' x $USER | { mapfile -t a; a+=(y); ` + write(`${a[1]}`) + `; }`, true},
+		{"appended element", `mapfile -t a <<< "x"; a+=($USER); ` + write(`${a[1]}`), true},
 		{"pipe read in bash", `bash -c 'echo $USER | read u; ` + write(`$u`) + `'`, false},
 		{"zsh unsplit in bash", `bash -c 'X="x $USER"; printf "%s\n" $X | { read a u; ` + write(`$u`) + `; }'`, false},
 	} {

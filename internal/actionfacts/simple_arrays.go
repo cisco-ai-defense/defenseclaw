@@ -5,6 +5,7 @@ package actionfacts
 
 import (
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -31,6 +32,74 @@ func simpleArrayKey(name string, index int) string { return name + "[" + strconv
 
 // simpleArrayBookkeeping reports a key of an array, which is no variable.
 func simpleArrayBookkeeping(key string) bool { return strings.HasSuffix(key, "]") }
+
+// simpleAssignArray follows an array write (a=(w...), a+=(w...),
+// a[N]=w) to an array the walk holds: static words without an index of their
+// own set, append or replace elements. Any other write drops the array
+// (simpleForgetArray). A name the walk holds no array for is left as it is.
+func simpleAssignArray(vars map[string]string, assign *syntax.Assign) {
+	name := assign.Name.Value
+	before, held := simpleArrayOf(vars, name)
+	if !held {
+		simpleForgetArray(vars, name)
+		return
+	}
+	if assign.Index != nil {
+		value := ""
+		known := assign.Value == nil
+		if !known {
+			value, known = simpleStaticWord(assign.Value, vars)
+		}
+		at, static := -1, false
+		if word, isWord := assign.Index.(*syntax.Word); isWord && word.Lit() != "" &&
+			strings.Trim(word.Lit(), "0123456789") == "" && (len(word.Lit()) == 1 || word.Lit()[0] != '0') && len(word.Lit()) <= 4 {
+			at, _ = strconv.Atoi(word.Lit())
+			static = true
+		}
+		if !known || !static || assign.Append || assign.Array != nil {
+			simpleForgetArray(vars, name)
+			return
+		}
+		elements := slices.Clone(before)
+		for len(elements) <= at {
+			elements = append(elements, simpleArrayUnknown)
+		}
+		elements[at] = value
+		simpleSetArray(vars, name, elements, 0, false)
+		return
+	}
+	var words []string
+	for _, elem := range assign.Array.Elems {
+		if elem == nil || elem.Index != nil || elem.Value == nil {
+			simpleForgetArray(vars, name)
+			return
+		}
+		value, known := simpleStaticWord(elem.Value, vars)
+		if !known {
+			simpleForgetArray(vars, name)
+			return
+		}
+		words = append(words, value)
+	}
+	if assign.Append {
+		words = append(slices.Clone(before), words...)
+	}
+	simpleSetArray(vars, name, words, 0, false)
+}
+
+// simpleForgetArray removes the bookkeeping of the array name and leaves
+// NAME as it is.
+func simpleForgetArray(vars map[string]string, name string) {
+	if _, held := vars[name+simpleArrayLength]; !held {
+		return
+	}
+	prefix := name + "["
+	for key := range vars {
+		if strings.HasPrefix(key, prefix) {
+			delete(vars, key)
+		}
+	}
+}
 
 // simpleClearArray removes the array name, also NAME itself.
 func simpleClearArray(vars map[string]string, name string) {

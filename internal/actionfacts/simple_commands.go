@@ -2437,7 +2437,13 @@ func simpleEndFunctionBody(states []simpleShellState, scope string) []simpleShel
 // them set HOME and whether the walk read the value HOME has after them.
 func updateSimpleVariables(vars map[string]string, assigns []*syntax.Assign) (homeSet, homeKnown bool) {
 	for _, assign := range assigns {
-		if assign == nil || assign.Name == nil || assign.Index != nil || assign.Array != nil {
+		if assign == nil || assign.Name == nil {
+			continue
+		}
+		if assign.Index != nil || assign.Array != nil {
+			// a[i]=x, a=(...), a+=(...) of an array the walk holds
+			// (simpleAssignArray); a scalar keeps what it had.
+			simpleAssignArray(vars, assign)
 			continue
 		}
 		name := assign.Name.Value
