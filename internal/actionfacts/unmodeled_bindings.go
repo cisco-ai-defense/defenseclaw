@@ -390,7 +390,7 @@ func unmodeledReachesWrite(file *syntax.File, names map[string]bool, after int, 
 				return true
 			}
 			switch typed.Op {
-			case syntax.RdrOut, syntax.AppOut, syntax.ClbOut, syntax.RdrAll, syntax.AppAll, syntax.RdrInOut:
+			case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll, syntax.RdrInOut:
 				reached = expands(typed.Word)
 			}
 		case *syntax.CallExpr:
