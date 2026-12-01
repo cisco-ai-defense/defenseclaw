@@ -2094,8 +2094,8 @@ def _outage_open_note(app: AppContext, calls: str) -> str:
 
 _PER_USER_OUTAGE_RULE = (
     "On a per-user install an explicit saved mode wins (except OpenClaw under the strict policy and "
-    "ZeptoClaw model requests, which stay closed); a managed computer or Secure Client uses the "
-    "administrator mode. When unset, the gateway-outage mode follows the "
+    "ZeptoClaw model requests, which stay closed); a managed standalone computer uses the "
+    "administrator mode, and Secure Client is always open. When unset, the gateway-outage mode follows the "
     "policy tier: the default (balanced) and permissive rule packs let a call run with a warning while "
     "the gateway is not running, strict blocks it. "
     "Every other failure (an error or unusable gateway answer, a missing token, an install or upgrade) blocks."
@@ -2316,14 +2316,7 @@ def fail_mode_cmd(
         click.echo()
         # One rule per view: each connector follows the value shown above
         # (GAP-1717: a global "ALLOW" line contradicted Cursor's "closed").
-        if current == "open":
-            ux.subhead(
-                "Invalid, unauthorized, incomplete, and unreachable gateway responses ALLOW the "
-                "tool/prompt for connectors that are open above and BLOCK it for those that are closed.",
-                indent="  ",
-            )
-            click.echo(f"  {ux.dim('Switch to closed:')} defenseclaw guardrail fail-mode closed")
-        elif secure_client:
+        if secure_client:
             # A saved closed does not close a Secure Client hook, so there is
             # no repair to name.
             ux.subhead(
@@ -2331,6 +2324,13 @@ def fail_mode_cmd(
                 "listener they cannot verify); a saved closed is kept only as requested policy provenance.",
                 indent="  ",
             )
+        elif current == "open":
+            ux.subhead(
+                "Invalid, unauthorized, incomplete, and unreachable gateway responses ALLOW the "
+                "tool/prompt for connectors that are open above and BLOCK it for those that are closed.",
+                indent="  ",
+            )
+            click.echo(f"  {ux.dim('Switch to closed:')} defenseclaw guardrail fail-mode closed")
         else:
             # Name only the configured upstream fail-open connectors (GAP-2116,
             # GAP-0336).
