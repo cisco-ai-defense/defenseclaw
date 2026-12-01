@@ -27,12 +27,12 @@ var KiroUnverifiedWriteArgs = json.RawMessage(`{}`)
 //     str_replace|strReplace, path, and the command's text and line fields.
 //     Create accepts content, file_text, fileText or new_str/newStr; append
 //     and insert accept content or new_str/newStr. Insert may specify
-//     insert_line/insertLine; replacement accepts old_str/oldStr and
-//     new_str/newStr, with an optional boolean replaceAll.
+//     insert_line/insertLine; replacement takes the edit fields of
+//     kiroEditSpellings.
 //   - Kiro IDE fs_write/fsWrite and fs_append/fsAppend {path, text}:
 //     text is the content written.
-//   - str_replace/strReplace {path, oldStr, newStr} or the snake_case
-//     spellings, with an optional boolean replaceAll: an edit.
+//   - str_replace/strReplace {path} and the edit fields of
+//     kiroEditSpellings: an edit.
 //
 // Every shape may carry Kiro's __tool_use_purpose note and a summary.
 // fs_write {path, content} is already a reviewed write shape and is left
@@ -105,11 +105,10 @@ func kiroWriteView(name string, fields map[string]json.RawMessage) (string, json
 			}
 			return kiroRequiredWriteFileView(fields, path, "content", "new_str", "newStr")
 		case "str_replace", "strReplace":
-			replaceAll, ok := kiroOptionalBool(fields, "replaceAll")
-			if !ok || !kiroOnlyKeys(fields, "command", "path", "old_str", "oldStr", "new_str", "newStr", "replaceAll") {
+			if !kiroOnlyKeys(fields, kiroEditKeys("command", "path")...) {
 				return "", nil, false
 			}
-			return kiroAliasedEditView(fields, path, replaceAll)
+			return kiroAliasedEditView(fields, path)
 		default:
 			return "", nil, false
 		}
@@ -127,13 +126,34 @@ func kiroWriteView(name string, fields map[string]json.RawMessage) (string, json
 			return kiroRequiredWriteFileView(fields, path, "content")
 		}
 	case "str_replace", "strReplace":
-		// Kiro CLI 3.7.1 sends replaceAll on every str_replace (GAP-2381).
-		if replaceAll, ok := kiroOptionalBool(fields, "replaceAll"); ok &&
-			kiroOnlyKeys(fields, "path", "oldStr", "newStr", "old_str", "new_str", "replaceAll") {
-			return kiroAliasedEditView(fields, path, replaceAll)
+		if kiroOnlyKeys(fields, kiroEditKeys("path")...) {
+			return kiroAliasedEditView(fields, path)
 		}
 	}
 	return "", nil, false
+}
+
+// kiroEditSpellings is the one table of the Kiro str_replace edit fields:
+// each field of the reviewed edit view and every Kiro spelling of it. The
+// spellings of one field may appear together only with equal values. The
+// replace-all flag is optional: Kiro CLI 3.7.1 sends replaceAll on every
+// str_replace (GAP-2381), 3.8.0 sends replace_all (GAP-2464), and both
+// carry the same boolean.
+var kiroEditSpellings = struct {
+	oldText, newText, replaceAll []string
+}{
+	oldText:    []string{"old_str", "oldStr"},
+	newText:    []string{"new_str", "newStr"},
+	replaceAll: []string{"replace_all", "replaceAll"},
+}
+
+// kiroEditKeys is keys followed by every spelling of kiroEditSpellings.
+func kiroEditKeys(keys ...string) []string {
+	out := make([]string, 0, len(keys)+6)
+	out = append(out, keys...)
+	out = append(out, kiroEditSpellings.oldText...)
+	out = append(out, kiroEditSpellings.newText...)
+	return append(out, kiroEditSpellings.replaceAll...)
 }
 
 func kiroRequiredWriteFileView(fields map[string]json.RawMessage, path string, keys ...string) (string, json.RawMessage, bool) {
@@ -152,9 +172,10 @@ func kiroWriteFileView(path, content string) (string, json.RawMessage, bool) {
 	return "write_file", out, true
 }
 
-// kiroAliasedEditView carries replaceAll as the edit contract's replace_all,
-// so the config guard applies the edit to every match, as Kiro does.
-func kiroAliasedEditView(fields map[string]json.RawMessage, path string, replaceAll bool) (string, json.RawMessage, bool) {
+// kiroAliasedEditView reads the edit fields of kiroEditSpellings and carries
+// the replace-all flag as the edit contract's replace_all, so the config
+// guard applies the edit to every match, as Kiro does.
+func kiroAliasedEditView(fields map[string]json.RawMessage, path string) (string, json.RawMessage, bool) {
 	_, snakeOld := fields["old_str"]
 	_, snakeNew := fields["new_str"]
 	_, camelOld := fields["oldStr"]
@@ -163,9 +184,10 @@ func kiroAliasedEditView(fields map[string]json.RawMessage, path string, replace
 		(!snakeOld || !snakeNew || !camelOld || !camelNew) {
 		return "", nil, false
 	}
-	oldText, oldOK := kiroAliasedString(fields, "old_str", "oldStr")
-	newText, newOK := kiroAliasedString(fields, "new_str", "newStr")
-	if !oldOK || !newOK {
+	oldText, oldOK := kiroAliasedString(fields, kiroEditSpellings.oldText...)
+	newText, newOK := kiroAliasedString(fields, kiroEditSpellings.newText...)
+	replaceAll, flagOK := kiroAliasedBool(fields, kiroEditSpellings.replaceAll...)
+	if !oldOK || !newOK || !flagOK {
 		return "", nil, false
 	}
 	view := map[string]any{"file_path": path, "old_string": oldText, "new_string": newText}
@@ -200,15 +222,21 @@ func kiroAliasedString(fields map[string]json.RawMessage, keys ...string) (strin
 	return text, seen
 }
 
-// kiroOptionalBool reads an optional JSON boolean (false when absent); null
-// and every other type are not ok, so the call stays unreviewed.
-func kiroOptionalBool(fields map[string]json.RawMessage, key string) (value, ok bool) {
-	raw, present := fields[key]
-	if !present {
-		return false, true
-	}
-	if hermesJSONNull(raw) || json.Unmarshal(raw, &value) != nil {
-		return false, false
+// kiroAliasedBool reads an optional JSON boolean under any of keys (false
+// when none is present). Null, every other type and two spellings with
+// different values are not ok, so the call stays unreviewed.
+func kiroAliasedBool(fields map[string]json.RawMessage, keys ...string) (value, ok bool) {
+	seen := false
+	for _, key := range keys {
+		raw, present := fields[key]
+		if !present {
+			continue
+		}
+		var flag bool
+		if hermesJSONNull(raw) || json.Unmarshal(raw, &flag) != nil || (seen && flag != value) {
+			return false, false
+		}
+		value, seen = flag, true
 	}
 	return value, true
 }
