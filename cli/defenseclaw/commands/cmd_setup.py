@@ -6616,6 +6616,21 @@ def _check_connector_version_supported_for_setup(
                 ux.err(f"{label}: connector was not detected locally; refusing action-mode hook setup.")
                 ux.subhead("Install the connector locally, or use observe mode until it is available.")
             return False
+        if connector == "opencode" and not allow_drift:
+            # The gateway refuses OpenCode while it cannot read the version
+            # (no reviewed hook contract applies), so setup that wrote its
+            # config first rolled back and exited 1 after the other agents'
+            # "not installed" warning. Say it first and change nothing
+            # (GAP-2377).
+            problem = (
+                f"{did_not_run or untrusted or f'{label}: agent is not installed'}; DefenseClaw needs the "
+                "version to choose the hook contract, so setup stops before changing anything. "
+                "Install it so it runs for this account, then run: defenseclaw setup opencode"
+            )
+            if emit:
+                ux.err(problem)
+            _refuse_in_every_mode(_refusal_scope, problem)
+            return False
         if emit:
             if untrusted:
                 ux.warn(
@@ -8575,6 +8590,12 @@ def setup_guardrail(
     for key, val in rows:
         ux.kv(key, val)
     click.echo()
+
+    if gc.judge.enabled and (
+        judge_warning := _judge_unconfigured_warning(app.cfg, app.cfg.resolve_llm("guardrail.judge"))
+    ):
+        # Doctor was the first to say the judge could not run (GAP-2363).
+        warnings = [*warnings, judge_warning]
 
     if warnings:
         ux.section("Warnings", divider_char="─")
@@ -16493,6 +16514,32 @@ def _apply_judge_runtime_defaults(gc) -> None:
     # Completion-side strategy defaults to regex_only (no judge latency).
     if not getattr(gc, "detection_strategy_completion", None):
         gc.detection_strategy_completion = "regex_only"
+
+
+def _judge_unconfigured_warning(cfg, judge_llm) -> str:
+    """A warning when the judge is on but has no model or no stored key, else "".
+
+    Setup exits 0 either way; this names what is missing and the step that
+    fixes it (GAP-2363).
+    """
+    missing = []
+    if not (judge_llm.model or "").strip():
+        missing.append("model")
+    if judge_llm.needs_api_key():
+        key = judge_llm.resolved_api_key()
+        if not key:
+            from defenseclaw import credentials
+
+            key = credentials.resolve(judge_llm.api_key_env or DEFENSECLAW_LLM_KEY_ENV, cfg.data_dir).value.strip()
+        if not key:
+            missing.append("API key")
+    if not missing:
+        return ""
+    return (
+        f"The LLM judge is on but has no {' and no '.join(missing)}, so it cannot review anything yet. "
+        "Run 'defenseclaw setup llm' to set the model, then 'defenseclaw keys set "
+        f"{judge_llm.api_key_env or DEFENSECLAW_LLM_KEY_ENV}' for the key."
+    )
 
 
 def _judge_llm_credentials(resolved) -> str:

@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// On a managed computer a user is never told another account's name, uid or
-// PID (privacy rule); root and unmanaged hosts keep the full description.
+// A user is never told another account's name, uid or PID (privacy rule,
+// GAP-2340); root keeps the full description.
 func TestPortHolderStringManagedHidesOtherAccounts(t *testing.T) {
 	prev := managedHost
 	t.Cleanup(func() { managedHost = prev })
@@ -37,8 +37,16 @@ func TestPortHolderStringManagedHidesOtherAccounts(t *testing.T) {
 		t.Errorf("root should see the full description, got %q", got)
 	}
 
+	// GAP-2340: a user of a computer that is not managed is not told another
+	// account's name, uid or PID either; root is.
 	managedHost = func() bool { return false }
-	if got := other.String(1000); !strings.Contains(got, "PID 4242") || !strings.Contains(got, "of another account (uid 1999") {
-		t.Errorf("unmanaged host should keep the full description, got %q", got)
+	if got := other.String(1000); got != "a process of another account" {
+		t.Errorf("unmanaged host user sees %q, want no account detail", got)
+	}
+	if got := (PortHolder{PID: 7, UID: -1, Command: "dc"}).String(1000); got != "PID 7 (dc)" {
+		t.Errorf("a holder without an account keeps its PID on an unmanaged host, got %q", got)
+	}
+	if got := other.String(0); !strings.Contains(got, "of another account (uid 1999") {
+		t.Errorf("root on an unmanaged host should keep the full description, got %q", got)
 	}
 }

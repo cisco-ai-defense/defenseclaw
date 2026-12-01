@@ -5865,6 +5865,7 @@ func (s *Sidecar) reconcileUnconfiguredConnectors(ctx context.Context, registry 
 	for _, name := range dropped {
 		s.auditDroppedConnectorState(name, "removed")
 	}
+	s.removeCreatedDirsOfRemoved(registry, previous, nil, failed)
 	if len(failed) == 0 {
 		connector.ClearActiveConnector(s.currentConfig().DataDir)
 		return nil
@@ -6062,6 +6063,7 @@ func (s *Sidecar) runGuardrailMulti(ctx context.Context) error {
 			s.auditDroppedConnectorState(name, "removed")
 		}
 	}
+	s.removeCreatedDirsOfRemoved(registry, previous, configured, failedRemoved)
 
 	// Disabled short-circuit: tear every configured connector down, clear
 	// persisted state, and idle until shutdown.
@@ -6949,6 +6951,7 @@ func (s *Sidecar) teardownPreviousConnectorTransaction(
 		return connectorSwitchTeardownFailure(previousName, requested.Name(), failed, why, rollbackErr)
 	}
 	transaction.removed = removed
+	s.removeCreatedDirsOfRemoved(registry, previousNames, []string{requested.Name()}, failed)
 	return nil
 }
 
@@ -8365,6 +8368,38 @@ func teardownRemovedConnectorsWhy(registry *connector.Registry, previous, curren
 		fmt.Fprintf(os.Stderr, "[guardrail] removed connector %s teardown verified clean\n", prevName)
 	}
 	return failed, dropped, why
+}
+
+// removeCreatedDirsOfRemoved removes the empty folders DefenseClaw created for
+// each connector in previous that is no longer in keep and whose teardown did
+// not fail: the skill and plugin folders the install watcher made and the
+// folders of the agent's hook config files, so `setup remove` leaves a home as
+// it was before the connector was set up (GAP-2354, GAP-2378). Only empty
+// folders go, and one a remaining connector still watches stays. Not done for a
+// managed computer, whose folders the administrator owns.
+func (s *Sidecar) removeCreatedDirsOfRemoved(registry *connector.Registry, previous, keep, failed []string) {
+	cfg := s.currentConfig()
+	if cfg == nil || strings.TrimSpace(cfg.DataDir) == "" || managed.IsManagedEnterprise(cfg.DeploymentMode) {
+		return
+	}
+	var keepDirs []string
+	for _, name := range keep {
+		keepDirs = append(keepDirs, cfg.SkillDirsForConnector(name)...)
+		keepDirs = append(keepDirs, cfg.PluginDirsForConnector(name)...)
+	}
+	for _, name := range previous {
+		if name = strings.TrimSpace(name); name == "" || containsFold(keep, name) || containsFold(failed, name) {
+			continue
+		}
+		dirs := append(cfg.SkillDirsForConnector(name), cfg.PluginDirsForConnector(name)...)
+		connector.RemoveWatcherCreatedDirsFor(cfg.DataDir, dirs, keepDirs)
+		if registry == nil {
+			continue
+		}
+		if conn, ok := registry.Get(name); ok {
+			connector.RemoveCreatedDirsOf(conn, connector.SetupOpts{DataDir: cfg.DataDir, WorkspaceDir: cfg.ConnectorWorkspaceDir()})
+		}
+	}
 }
 
 func removeTeardownHookFiles(registry *connector.Registry, removed connector.Connector, current []string, opts connector.SetupOpts) error {

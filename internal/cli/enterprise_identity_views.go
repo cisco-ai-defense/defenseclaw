@@ -48,7 +48,7 @@ var enterpriseIdentityViews = []enterpriseIdentityView{
 		flags: [][3]string{
 			{"user", "user", "account name, uid, SID or principal"},
 			{"connector", "connector", "connector name, for example codex"},
-			{"agent", "agent", "agent identity (agt- and 16 hex digits)"},
+			{"agent", "agent", "narrow the explanation to one agent identity (agt- and 16 hex digits) of --user"},
 		},
 	},
 	{
@@ -216,7 +216,7 @@ Administrator prompt (or as LocalSystem from an MDM script) on Windows.`,
 				}
 			}
 			if view.use == "profile-explain" && query.Get("user") == "" {
-				return invalidLifecycleArguments(fmt.Errorf("--user is required to explain a guardrail profile"))
+				return invalidLifecycleArguments(fmt.Errorf("--user is required to explain a guardrail profile; --agent only narrows it to one agent of that account (`agent-identities` lists the account of each agent)"))
 			}
 			if view.use == "profile-explain" {
 				// The account as root resolves it, so explain needs no root-only
