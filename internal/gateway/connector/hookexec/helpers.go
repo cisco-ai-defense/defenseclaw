@@ -282,7 +282,7 @@ func logHookFailureOf(opts Options, sp spec, reason, category, failMode string, 
 		}
 		defer close(done)
 	}
-	if opts.ManagedEnterprise {
+	if opts.ManagedEnterprise && !opts.renderOnly {
 		recordManagedHookDecision(opts, sp, reason, category, loggedFailMode(opts, sp, failMode), blocked)
 	}
 	outcome := "fail_closed"

@@ -510,7 +510,10 @@ class UndeclaredKeyWordingTests(unittest.TestCase):
                 writer.assert_not_called()
 
     def test_config_set_allows_openshell_parent_object_without_retired_field(self):
-        with patch.object(cmd_config, "_write_config_change") as writer:
+        # An account that has a data folder (GAP-2380 refuses one that has none).
+        with patch.object(cmd_config, "_write_config_change") as writer, patch.object(
+            cmd_config.config_module, "default_data_path", return_value=os.path.dirname(__file__)
+        ):
             result = CliRunner().invoke(
                 cmd_config.config_set,
                 ["openshell", '{"token_delivery":"env"}', "--json"],

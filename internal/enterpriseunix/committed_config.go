@@ -43,6 +43,11 @@ const (
 	// rejectedReasonName holds why the kept edit was rejected: status and
 	// verify said only that "the lifecycle log says why" (GAP-0689).
 	rejectedReasonName = "rejected-config.reason"
+	// rejectedSourceName records, for a refused ensure --config, the file
+	// and the time of that run: the kept file's own time is config.yaml's
+	// (the last apply), and the message said a "config.yaml edit" was
+	// rejected although nobody edited config.yaml (GAP-2345).
+	rejectedSourceName = "rejected-config.source"
 	maxRejectedReason  = 1 << 10
 	codeConfigReverted = "config_reverted"
 )
@@ -59,10 +64,26 @@ func (e *Env) rejectedReasonPath() string {
 	return filepath.Join(e.P(e.Layout.LifecycleDir), rejectedReasonName)
 }
 
-// removeRejectedConfig drops the kept rejected edit and its reason.
+func (e *Env) rejectedSourcePath() string {
+	return filepath.Join(e.P(e.Layout.LifecycleDir), rejectedSourceName)
+}
+
+// removeRejectedConfig drops the kept rejected edit, its reason and source.
 func (e *Env) removeRejectedConfig() {
 	_ = removeFile(e.rejectedConfigPath())
 	_ = removeFile(e.rejectedReasonPath())
+	_ = removeFile(e.rejectedSourcePath())
+}
+
+// rejectedSource is the --config file and the time of the refused run that
+// kept the rejected file, or empty strings for a rejected in-place edit.
+func (e *Env) rejectedSource() (file, at string) {
+	body, err := readBounded(e.rejectedSourcePath(), maxRejectedReason+64)
+	if err != nil {
+		return "", ""
+	}
+	at, file, _ = strings.Cut(strings.TrimSpace(string(body)), "\n")
+	return strings.TrimSpace(file), strings.TrimSpace(at)
 }
 
 // saveCommittedConfig records the config a committed transaction applied.
@@ -139,10 +160,10 @@ func (l *lifecycle) keepRejectedConfig(rejected []byte, cause string) {
 	if err := env.writeFileAtomic(env.rejectedConfigPath(), rejected, 0o600, rootOwner()); err != nil {
 		r.AddWarning(codeConfigReverted, "could not keep a copy of the rejected config: "+err.Error())
 	}
-	reason := strings.Join(strings.Fields(cause), " ")
-	if len(reason) > maxRejectedReason {
-		reason = strings.ToValidUTF8(reason[:maxRejectedReason], "") + "..."
-	}
+	reason := boundedRejectedText(cause)
+	// A rejected in-place edit has no --config source (keepRejectedConfigFile
+	// writes one after this).
+	_ = removeFile(env.rejectedSourcePath())
 	if reason == "" {
 		_ = removeFile(env.rejectedReasonPath())
 	} else if err := env.writeFileAtomic(env.rejectedReasonPath(), []byte(reason+"\n"), 0o600, rootOwner()); err != nil {
@@ -175,6 +196,19 @@ func (l *lifecycle) keepRejectedConfigFile(record *Deployment, planned []byte, c
 	}
 	l.keepRejectedConfig(planned, cause)
 	_ = os.Chtimes(env.rejectedConfigPath(), restored.ModTime(), restored.ModTime())
+	source := env.Now().UTC().Format(time.RFC3339) + "\n" + boundedRejectedText(l.opts.ConfigFile) + "\n"
+	if err := env.writeFileAtomic(env.rejectedSourcePath(), []byte(source), 0o600, rootOwner()); err != nil {
+		l.result.AddWarning(codeConfigReverted, "could not keep which --config was rejected: "+err.Error())
+	}
+}
+
+// boundedRejectedText is text on one line, at most maxRejectedReason bytes.
+func boundedRejectedText(text string) string {
+	text = strings.Join(strings.Fields(text), " ")
+	if len(text) > maxRejectedReason {
+		text = strings.ToValidUTF8(text[:maxRejectedReason], "") + "..."
+	}
+	return text
 }
 
 // restoreNewerConfig puts back a config.yaml written during a run whose
@@ -231,8 +265,13 @@ func (e *Env) rejectedConfigProblem() string {
 			why = reason
 		}
 	}
+	kept := filepath.Join(e.Layout.LifecycleDir, rejectedConfigName)
+	if file, at := e.rejectedSource(); file != "" {
+		return fmt.Sprintf("the ensure --config %s run at %s was refused (%s), so that config is not applied; config.yaml was not changed and the deployment keeps running the last applied config. The refused file is kept at %s. Run ensure --config with a corrected file, or with the running config, to clear this",
+			file, at, why, kept)
+	}
 	return fmt.Sprintf("the config.yaml edit rejected at %s is not applied: the run that applied it failed (%s), the last applied config is in place and the rejected file is kept at %s. Write config.yaml again, even unchanged, to retry it, or push a corrected one",
-		rejected.ModTime().UTC().Format(time.RFC3339), why, filepath.Join(e.Layout.LifecycleDir, rejectedConfigName))
+		rejected.ModTime().UTC().Format(time.RFC3339), why, kept)
 }
 
 // rejectionSuperseded reports whether config.yaml was written after the
