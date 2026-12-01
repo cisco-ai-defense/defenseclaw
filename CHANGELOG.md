@@ -8,6 +8,11 @@ for released versions and assets, and the
 [documentation website](https://cisco-ai-defense.github.io/defenseclaw/docs/)
 for current behavior.
 
+## [Unreleased] — 1.0.12
+
+### Changed
+- **MCP Scanner 4.8.8.** DefenseClaw now installs `cisco-ai-mcp-scanner` 4.8.8. Its metadata accepts the LiteLLM release DefenseClaw requires, so the installed packages need no exception to their own requirements, and it scans HTTP MCP servers built on older MCP TypeScript SDK releases on its own. Its bundled YARA rules raise fewer false positives on ordinary tool descriptions and match real private key headers. The skill scanner stays on `cisco-ai-skill-scanner` 2.3.2, the newest release.
+
 ## [Unreleased] — 1.0.11
 
 DefenseClaw 1.0.11 follows 1.0.10. It is a fix release. It updates OpenShell to 0.1.9 and adds five config keys: `enterprise.openshell.allow_downgrade` for managed installs, `ai_discovery.include_skill_content_hashes` (on by default), the opt-ins `ai_discovery.include_skill_manifests` and `guardrail.include_hook_event_content` (off by default), and `substrate.bundles.oci` for Agent Substrate (Preview). It fixes how blocked tool calls end a streamed reply, Windows managed install, upgrade and uninstall, routing budgets and cost records, sandbox setup on macOS, and a set of smaller connector and CLI issues.

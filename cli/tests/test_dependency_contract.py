@@ -77,7 +77,7 @@ SKILL_SCANNER_WHEELS = {
     "manylinux_2_17_x86_64": "0222d84c9c98419623d1e2a1b56a52af4b9ca07a6e9767cb6241dc7a16f0efa5",
     "win_amd64": "cd4d17147604b1623c5caec6e21d093741fb95ab9ee112741e12b60fe758a611",
 }
-MCP_SCANNER_VERSION = "4.8.7"
+MCP_SCANNER_VERSION = "4.8.8"
 LITELLM_PLATFORM_WHEELS = (
     "macosx_11_0_arm64",
     "macosx_10_12_x86_64",
@@ -85,7 +85,7 @@ LITELLM_PLATFORM_WHEELS = (
     "manylinux_2_28_x86_64",
     "win_amd64",
 )
-MCP_SCANNER_SHA256 = "55142609f3519b8fd80ec491c1c3bb9e17c2370fb65d6052a07022d4a8906350"
+MCP_SCANNER_SHA256 = "447fea3edcba17d88fb58a237d7cf0e2dc5e818febf03385e620268f0e6f40fb"
 TEXTUAL_LOCKED_VERSION = "8.2.8"
 MAGIKA_MINIMUM_VERSION = Version("1.0.2")
 WINDOWS_PYTHON_313_ONNXRUNTIME_MINIMUM = Version("1.21.0")
@@ -317,8 +317,8 @@ def test_scanner_metadata_intersection_is_satisfiable() -> None:
     # Authoritative Requires-Dist fields from the shipped scanner wheels:
     # skill scanner 2.3.2: rich>=14.0,<15, textual>=7.0,<9, litellm>=1.89.7,<2
     # (the litellm bound is the 2.2.1 value; 2.3.2 metadata no longer lists it);
-    # Textual 8.2.8: rich>=14.2; MCP scanner 4.8.7 declares litellm==1.93.2,
-    # which DefenseClaw overrides (GAP-0020; test_mcp_scanner_litellm_override.py);
+    # Textual 8.2.8: rich>=14.2; MCP scanner 4.8.8: rich>=13.7.0 and
+    # litellm>=1.93.2 minus 1.94.0-1.96.1 (test_python_dependency_metadata.py);
     # project policy: Textual>=8.2.8,<9, Rich>=14.2,<15, LiteLLM>=1.103.10,<1.104.
     intersections = {
         "rich": [Requirement("rich<15,>=14.0"), Requirement("rich>=14.2"), Requirement("rich>=14.2,<15")],

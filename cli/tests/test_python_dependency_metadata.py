@@ -8,11 +8,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""GAP-0020: MCP Scanner 4.8.7 pins litellm==1.93.2; DefenseClaw overrides it.
+"""The managed environment agrees with every package's own metadata.
 
-Every install path installs the hash-pinned lock with --no-deps, so the
-environment must hold the secure LiteLLM, and the dependency check must
-allow exactly that one override and nothing else.
+Every install path installs the hash-pinned lock with --no-deps, so
+scripts/check_python_dependency_metadata.py is the only check that the
+installed set satisfies each package's requirements. MCP Scanner 4.8.8
+admits the secure LiteLLM, so the check allows no exceptions.
 """
 
 from __future__ import annotations
@@ -24,12 +25,14 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CHECKER = REPO_ROOT / "scripts" / "check_python_dependency_metadata.py"
 SECURE_LITELLM = SpecifierSet(">=1.103.10,<1.104.0")
+MCP_SCANNER_VERSION = "4.8.8"
 
 
 def _checker():
@@ -40,17 +43,27 @@ def _checker():
     return module
 
 
-def test_installed_environment_runs_mcp_scanner_4_8_7_on_the_secure_litellm() -> None:
-    assert importlib_metadata.version("cisco-ai-mcp-scanner") == "4.8.7"
+def test_installed_environment_runs_the_pinned_mcp_scanner_on_the_secure_litellm() -> None:
+    assert importlib_metadata.version("cisco-ai-mcp-scanner") == MCP_SCANNER_VERSION
     assert Version(importlib_metadata.version("litellm")) in SECURE_LITELLM
     assert Version(importlib_metadata.version("mcp")) >= Version("2.2.0")
 
 
-def test_the_only_allowed_override_is_mcp_scanner_4_8_7_litellm_pin() -> None:
-    allowed = _checker().ALLOWED_OVERRIDES
-    assert list(allowed) == [("cisco-ai-mcp-scanner", "4.8.7", "litellm==1.93.2")]
-    package, specifier = allowed[("cisco-ai-mcp-scanner", "4.8.7", "litellm==1.93.2")]
-    assert (package, SpecifierSet(specifier)) == ("litellm", SECURE_LITELLM)
+def test_installed_mcp_scanner_metadata_admits_the_secure_litellm() -> None:
+    # 4.8.7 declared litellm==1.93.2 and needed an exception in the check.
+    declared = [
+        Requirement(raw)
+        for raw in importlib_metadata.requires("cisco-ai-mcp-scanner") or ()
+        if Requirement(raw).name == "litellm"
+    ]
+    assert len(declared) == 1
+    installed = importlib_metadata.version("litellm")
+    assert declared[0].specifier.contains(installed, prereleases=True)
+    assert declared[0].specifier.contains("1.103.10", prereleases=True)
+
+
+def test_checker_allows_no_exceptions() -> None:
+    assert not hasattr(_checker(), "ALLOWED_OVERRIDES")
 
 
 def test_installed_environment_passes_the_dependency_check() -> None:
@@ -65,38 +78,42 @@ class _Dist:
 
 
 @pytest.mark.parametrize(
-    ("scanner_version", "litellm_version", "expected"),
+    ("declared", "litellm_version", "expected"),
     [
-        ("4.8.7", "1.103.10", []),
-        # The allowance never covers a vulnerable LiteLLM ...
-        ("4.8.7", "1.103.9", ["cisco-ai-mcp-scanner 4.8.7: litellm 1.103.9 violates ==1.93.2"]),
-        # ... nor another scanner release.
-        ("4.8.6", "1.103.10", ["cisco-ai-mcp-scanner 4.8.6: litellm 1.103.10 violates ==1.93.2"]),
+        (">=1.93.2,!=1.94.0,!=1.94.1,!=1.94.2,!=1.95.0,!=1.96.0,!=1.96.1", "1.103.10", []),
+        # An excluded release is reported ...
+        (
+            ">=1.93.2,!=1.94.0,!=1.94.1,!=1.94.2,!=1.95.0,!=1.96.0,!=1.96.1",
+            "1.95.0",
+            ["cisco-ai-mcp-scanner 4.8.8: litellm 1.95.0 violates !=1.94.0,!=1.94.1,!=1.94.2,!=1.95.0,!=1.96.0,!=1.96.1,>=1.93.2"],
+        ),
+        # ... and so is an exact pin the environment does not hold.
+        ("==1.93.2", "1.103.10", ["cisco-ai-mcp-scanner 4.8.8: litellm 1.103.10 violates ==1.93.2"]),
     ],
 )
-def test_allowance_is_scoped_to_the_exact_release_and_the_secure_range(
-    monkeypatch: pytest.MonkeyPatch, scanner_version: str, litellm_version: str, expected: list[str]
+def test_unmet_litellm_requirements_fail(
+    monkeypatch: pytest.MonkeyPatch, declared: str, litellm_version: str, expected: list[str]
 ) -> None:
     module = _checker()
     dists = [
-        _Dist("cisco-ai-mcp-scanner", scanner_version, ["litellm==1.93.2"]),
+        _Dist("cisco-ai-mcp-scanner", "4.8.8", [f"litellm{declared}"]),
         _Dist("litellm", litellm_version, []),
     ]
     monkeypatch.setattr(module.metadata, "distributions", lambda path=None: list(dists))
     assert module.problems() == expected
 
 
-def test_other_unmet_requirements_still_fail(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_other_unmet_requirements_fail(monkeypatch: pytest.MonkeyPatch) -> None:
     module = _checker()
     dists = [
-        _Dist("cisco-ai-mcp-scanner", "4.8.7", ["litellm==1.93.2", "mcp[cli]>=2.0.0", "puremagic>=1.28"]),
+        _Dist("cisco-ai-mcp-scanner", "4.8.8", ["litellm>=1.93.2", "mcp[cli]>=2.0.0", "puremagic>=1.28"]),
         _Dist("litellm", "1.103.10", []),
         _Dist("mcp", "1.30.0", []),
     ]
     monkeypatch.setattr(module.metadata, "distributions", lambda path=None: list(dists))
     assert module.problems() == [
-        "cisco-ai-mcp-scanner 4.8.7: mcp 1.30.0 violates >=2.0.0",
-        "cisco-ai-mcp-scanner 4.8.7: missing puremagic",
+        "cisco-ai-mcp-scanner 4.8.8: mcp 1.30.0 violates >=2.0.0",
+        "cisco-ai-mcp-scanner 4.8.8: missing puremagic",
     ]
 
 
@@ -114,7 +131,7 @@ def test_release_requirements_pin_the_secure_litellm_and_the_attested_scanner() 
     assert len(litellm) == 1 and Version(litellm[0].split("==", 1)[1]) in SECURE_LITELLM
     assert "litellm==1.93.2" not in completed.stdout
     scanner = [line for line in lines if line.startswith("cisco-ai-mcp-scanner @ ")]
-    assert len(scanner) == 1 and "cisco_ai_mcp_scanner-4.8.7-py3-none-any.whl" in scanner[0]
+    assert len(scanner) == 1 and f"cisco_ai_mcp_scanner-{MCP_SCANNER_VERSION}-py3-none-any.whl" in scanner[0]
     mcp = [pin for pin in pins if pin.startswith("mcp==")]
     assert len(mcp) == 1 and Version(mcp[0].split("==", 1)[1]) >= Version("2.2.0")
     # Every pinned package carries a hash, so installers can use --require-hashes --no-deps.

@@ -73,18 +73,12 @@ dependencies = [
     # selects a supported ONNX Runtime for each Python line. Keep that floor in
     # published-wheel metadata as well as the native installer's uv lock.
     "magika>=1.0.2,<2",
-    # MCP Scanner 4.8.7 (the newest release, PyPI-attested; pin its wheel and
-    # hash). Its METADATA pins litellm==1.93.2, which carries
-    # GHSA-w4c7-34wj-hqm8, GHSA-g5ff-637f-6q2m and CVE-2026-114612. DefenseClaw
-    # overrides that pin (tool.uv override-dependencies, litellm below), so
-    # uv.lock, the hash-pinned release requirements and every installer that
-    # installs them (--require-hashes --no-deps) get the secure litellm. The
-    # one metadata conflict this leaves is allowed, and only that one, by
-    # scripts/check_python_dependency_metadata.py (GAP-0020). 4.8.x requires
-    # Python >=3.11.4 and the MCP SDK 2.x.
-    # TODO(mcp-scanner 4.8.8): cisco-ai-defense/mcp-scanner#295 relaxes the pin
-    # to litellm>=1.103.10,<2; once it ships, pin 4.8.8 and drop the allowance.
-    "cisco-ai-mcp-scanner @ https://files.pythonhosted.org/packages/6a/cd/1728f69e5d874010ee62c0a29a23c7edfec0a9b1f3642d21893944145957/cisco_ai_mcp_scanner-4.8.7-py3-none-any.whl#sha256=55142609f3519b8fd80ec491c1c3bb9e17c2370fb65d6052a07022d4a8906350 ; python_full_version>='3.11.4'",
+    # MCP Scanner 4.8.8 (the newest release, PyPI-attested; pin its wheel and
+    # hash). 4.8.8 admits the secure LiteLLM below (it declares
+    # litellm>=1.93.2 minus a few excluded releases), so the environment needs
+    # no override of its metadata. 4.8.x requires Python >=3.11.4 and the MCP
+    # SDK 2.x.
+    "cisco-ai-mcp-scanner @ https://files.pythonhosted.org/packages/42/1a/6190c23485b9069f7d7bcd725fdeb5e9a5f1e462d1ac3d0cabbeceae8741/cisco_ai_mcp_scanner-4.8.8-py3-none-any.whl#sha256=447fea3edcba17d88fb58a237d7cf0e2dc5e818febf03385e620268f0e6f40fb ; python_full_version>='3.11.4'",
     # MCP Scanner 4.8.x requires the MCP SDK 2.x (server/discover protocol
     # negotiation). 2.2.0 fixes CVE-2026-59951, CVE-2026-116684,
     # CVE-2026-116685 and CVE-2026-116686 in 2.0.0-2.1.1; the older
