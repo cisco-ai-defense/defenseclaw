@@ -2326,8 +2326,8 @@ def fail_mode_cmd(
             # A saved closed does not close a Secure Client hook, so there is
             # no repair to name.
             ux.subhead(
-                "Secure Client hooks never fail closed: every connector stays open, and the saved "
-                "closed is kept only as requested policy provenance.",
+                "Secure Client hooks never fail closed (the OpenCode and Amp plugins still refuse a "
+                "listener they cannot verify), and the saved closed is kept only as requested policy provenance.",
                 indent="  ",
             )
         else:

@@ -596,6 +596,12 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				// A conflicting event is not a valid policy boundary. Return the
 				// native block even if an administrator chose open for outages.
 				a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", "conflicting_event", int64(len(b)))
+				if a.secureClientHookChecksFailOpen(r.Context()) {
+					// Secure Client never fails closed: answer as a malformed
+					// payload, which its hook lets run and records.
+					a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "malformed hook event: conflicting_event", "reason": hookexec.MalformedHookPayloadReason})
+					return
+				}
 				resp := agentHookResponse{
 					Action: "block", Reason: "Hermes hook event fields disagree",
 					HookOutput: map[string]interface{}{"action": "block", "message": "DefenseClaw blocked this tool call because its hook event could not be verified."},

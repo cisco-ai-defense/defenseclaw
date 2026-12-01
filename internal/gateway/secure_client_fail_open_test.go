@@ -5,11 +5,14 @@ package gateway
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 
@@ -103,5 +106,39 @@ func TestSecureClientUnparsedReasonIsTrusted(t *testing.T) {
 		if trustedUnparsedToolCallReason(reason) {
 			t.Fatalf("trusted: %q", reason)
 		}
+	}
+}
+
+// A Hermes call whose event fields disagree is no valid policy boundary.
+// Outside Secure Client the gateway answers with the native block; under
+// Secure Client, which never fails closed, it answers as a malformed payload,
+// which the Secure Client hook lets run and records.
+func TestSecureClientHermesConflictingEventIsNotBlocked(t *testing.T) {
+	body := `{"hook_event_name":"post_tool_call","event":"pre_tool_call","session_id":"s","tool_name":"terminal","tool_input":{"command":"echo ok"}}`
+	for _, tc := range []struct {
+		deployment string
+		wantCode   int
+	}{
+		{"secure-client", http.StatusBadRequest},
+		{"standalone", http.StatusOK},
+	} {
+		t.Run(tc.deployment, func(t *testing.T) {
+			api := secureClientFailOpenTestAPI(t, tc.deployment)
+			api.scannerCfg.Guardrail.Connector = "hermes"
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/hermes/hook", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			api.handleAgentHook("hermes").ServeHTTP(rec, req)
+			if rec.Code != tc.wantCode {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, tc.wantCode, rec.Body.String())
+			}
+			blocked := strings.Contains(rec.Body.String(), `"action":"block"`)
+			if blocked != (tc.deployment != "secure-client") {
+				t.Fatalf("blocked = %t: %s", blocked, rec.Body.String())
+			}
+			if tc.deployment == "secure-client" && !strings.Contains(rec.Body.String(), hookexec.MalformedHookPayloadReason) {
+				t.Fatalf("answer is not the malformed-payload refusal: %s", rec.Body.String())
+			}
+		})
 	}
 }

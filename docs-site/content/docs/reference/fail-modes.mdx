@@ -118,7 +118,7 @@ Under the Secure Client integration, hooks never fail closed. Their fail mode is
 
 The hook writes each failure it handles to `hook-failures.jsonl` as `fail_open`. A call the gateway answered (an unreadable tool call, a connector that did not start, a session-start or evaluator failure) has no hook row: the gateway records it in its audit log. Failure reporting depends on the connector ([Reporting](#reporting-and-diagnosis)). Only an authenticated Secure Client deployment gets this behavior: the profile the protected config resolves and, for the native Windows hook, a host whose Secure Client installation, deployment record and gateway service check out. Managed standalone installs default closed; an unset per-user install follows its tier for classified outages only.
 
-Because nothing fails closed, a local program that stops the gateway, holds its port or damages the runtime state stops DefenseClaw from checking calls on that computer until the Guardian or the installer repairs it. The call is never sent to such a listener, and each failure is recorded.
+The OpenCode and Amp plugins are the exception: they still refuse a gateway listener they cannot verify, and the OpenCode plugin refuses a tool event or arguments it cannot read. Because the hooks do not fail closed, a local program that stops the gateway, holds its port or damages the runtime state stops DefenseClaw from checking calls on that computer until the Guardian or the installer repairs it. The call is never sent to such a listener, and each failure is recorded.
 
 ### Connectors without a fail-closed hook
 
