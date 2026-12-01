@@ -282,6 +282,9 @@ func TestDescendantsPlantedLinkDropsOnlyItsPath(t *testing.T) {
 	w.fs.file("/home/alice/.kube/configs/prod.yaml", 0o600)
 	w.fs.symlink("/home/alice/.kube/config", "/home/alice/.kube/configs/prod.yaml")
 	w.fs.symlink("/home/alice/.aws", "/home/alice/dotfiles/aws")
+	w.fs.mkdir("/home/alice/.cursor/hooks.d")
+	w.fs.file("/home/alice/.cursor/hooks.d/real.json", 0o600)
+	w.fs.symlink("/home/alice/.cursor/hooks.json", "/home/alice/.cursor/hooks.d/real.json")
 	roots := w.roots(nativeProc(4001, 1, 100, 1001, aliceClaudeNew))
 	c := w.compile(Input{Roots: roots.Roots, OptIn: allOptIn(t),
 		Controls: &Scope{Mode: PolicyEnforce, UIDs: []int{1001}}, Descendants: &Scope{Mode: PolicyEnforce, UIDs: []int{1001}}})
@@ -306,7 +309,13 @@ func TestDescendantsPlantedLinkDropsOnlyItsPath(t *testing.T) {
 			t.Fatalf("policy lost %s:\n%s", kept, text)
 		}
 	}
-	for _, want := range []string{"path_not_usable:/home/alice/.docker/config.json", "path_not_usable:/home/alice/.claude/settings.json"} {
+	// A hook file name that is a symlink: the file it points to is denied,
+	// and the name, which no value can match, is named in a note.
+	if !strings.Contains(text, "/home/alice/.cursor/hooks.d/real.json") {
+		t.Fatalf("policy lost the cursor hook file it points to:\n%s", text)
+	}
+	for _, want := range []string{"path_not_usable:/home/alice/.docker/config.json", "path_not_usable:/home/alice/.claude/settings.json",
+		NoteSymlinkedName + ":/home/alice/.cursor/hooks.json"} {
 		if !slices.Contains(c.Notes, want) {
 			t.Fatalf("no note %s: %v", want, c.Notes)
 		}

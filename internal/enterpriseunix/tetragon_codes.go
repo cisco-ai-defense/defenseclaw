@@ -419,6 +419,11 @@ var tetragonCodes = map[string]tetragonCodeText{
 		return "the protected path " + file + " is not on the root mount (the link and rename controls cannot name it;" +
 			" the open control and the protected-file watch still cover it); nothing to do, or move the home onto the root mount"
 	}},
+	kernelpolicy.NoteSymlinkedName: {Message: func(f tetragonFacts) string {
+		file := defaultStr(f.Detail, "<path>")
+		return "the hook or settings file name " + file + " is a symlink (the file it points to is protected, but a process" +
+			" an agent starts can remove the name and make a new file there); replace the link with the file itself"
+	}},
 	kernelpolicy.WarnReconcileFailed: {Message: func(tetragonFacts) string {
 		return "the sensor helper's last pass failed (policies stay in or move to monitor mode); see the ERROR column of " + gwStatus +
 			" and " + helperJournal

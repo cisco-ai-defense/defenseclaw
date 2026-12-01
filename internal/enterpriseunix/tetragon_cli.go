@@ -534,6 +534,7 @@ var perInstanceCodes = map[string]bool{
 	kernelpolicy.WarnPolicyLoadError:  true,
 	kernelpolicy.NoteExtraLinks:       true,
 	kernelpolicy.NoteDentryMount:      true,
+	kernelpolicy.NoteSymlinkedName:    true,
 	codeCustomerEventsCapped:          true,
 }
 

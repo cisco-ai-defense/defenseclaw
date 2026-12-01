@@ -12,6 +12,7 @@ package kernelpolicy
 
 import (
 	"fmt"
+	"io/fs"
 	"path"
 	"path/filepath"
 	"sort"
@@ -412,6 +413,29 @@ func descendantsUsable(home, rel, resolved string) bool {
 	}
 	homes := []string{home}
 	return descendantsWaived(resolved, homes) && forbiddenOverride(path.Join(home, rel)) == fragment
+}
+
+// symlinkedNames notes each home file name of a write control that is itself
+// a symlink and that none of the control's postfixes covers (NoteSymlinkedName).
+func symlinkedNames(fsys FS, homes []string, control kernel.Control) []string {
+	var notes []string
+	for _, home := range homes {
+		for _, rel := range control.Files {
+			name := path.Join(home, rel)
+			info, err := fsys.Lstat(name)
+			if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+				continue
+			}
+			covered := false
+			for _, postfix := range control.Postfixes {
+				covered = covered || strings.HasSuffix(name, postfix)
+			}
+			if !covered {
+				notes = append(notes, NoteSymlinkedName+":"+name)
+			}
+		}
+	}
+	return notes
 }
 
 // foldersOf are the folders between each resolved file and the enrolled home
@@ -883,6 +907,9 @@ func compileDescendants(fsys FS, in Input, scope Scope, homes map[int]string, op
 	for _, control := range optin {
 		exact, _, n := pathsWith(fsys, a.homeDirs, control.Files, nil, descendantsUsable)
 		notes = append(notes, n...)
+		if control.Access == kernel.AccessWrite {
+			notes = append(notes, symlinkedNames(fsys, a.homeDirs, control)...)
+		}
 		for _, p := range exact {
 			meta.Paths.Exact[p] = control.ID
 		}

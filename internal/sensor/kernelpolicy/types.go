@@ -260,7 +260,13 @@ const (
 	NoteExtraLinks = "protected_file_extra_links"
 	// NoteDentryMount:<path> is a protected path whose link and rename
 	// selectors were left out because its home is not on the root mount.
-	NoteDentryMount        = "kernel_link_rename_not_covered"
+	NoteDentryMount = "kernel_link_rename_not_covered"
+	// NoteSymlinkedName:<path> is the name of an opt-in write control's
+	// file that is itself a symlink and that no postfix covers: the file it
+	// points to is protected, but the name can be removed and made again as
+	// a new file, which no selector matches (a policy value never names a
+	// symlink).
+	NoteSymlinkedName = "kernel_protected_name_symlinked"
 	ReasonNoAnchors        = "kernel_enforce_inactive: no anchors"
 	ReasonNoReadyUsers     = "kernel_enforce_inactive: no user finished burn-in"
 	ReasonIdentityUnknown  = "tetragon_identity_unknown"
