@@ -2379,10 +2379,14 @@ func answeredErrorReason(opts Options) string {
 // authentication refusal, a local event binding or hook contract mismatch),
 // an invalid request or a budget the hook spent itself. Outside Secure
 // Client it is closed whatever the user or administrator chose for outages;
-// a Secure Client hook is open (secureClientFailsOpen).
+// a Secure Client hook is open (secureClientFailsOpen). Any other hook on a
+// Secure Client host keeps failMode, as before.
 func nonOutageFailMode(opts Options, failMode string) string {
 	if secureClientFailsOpen(opts) {
 		return "open"
+	}
+	if opts.SecureClient {
+		return failMode
 	}
 	return "closed"
 }

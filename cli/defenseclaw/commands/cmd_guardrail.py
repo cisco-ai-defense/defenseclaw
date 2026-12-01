@@ -2094,13 +2094,11 @@ def _outage_open_note(app: AppContext, calls: str) -> str:
 
 _PER_USER_OUTAGE_RULE = (
     "On a per-user install an explicit saved mode wins (except OpenClaw under the strict policy and "
-    "ZeptoClaw model requests, which stay closed); a managed standalone computer uses the "
-    "administrator mode, and Secure Client is always open. When unset, the gateway-outage mode follows the "
+    "ZeptoClaw model requests, which stay closed); a managed computer or Secure Client uses the "
+    "administrator mode. When unset, the gateway-outage mode follows the "
     "policy tier: the default (balanced) and permissive rule packs let a call run with a warning while "
     "the gateway is not running, strict blocks it. "
-    "Outside Secure Client, every other failure (an error or unusable gateway answer, a missing token, "
-    "an install or upgrade) blocks, except an ordinary tool call a verified gateway did not answer in "
-    "time, which follows the outage mode (docs: Fail modes)."
+    "Every other failure (an error or unusable gateway answer, a missing token, an install or upgrade) blocks."
 )
 
 
