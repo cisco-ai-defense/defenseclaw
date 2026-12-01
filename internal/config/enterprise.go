@@ -56,6 +56,10 @@ type EnterpriseConfig struct {
 	// CoworkVMSensor delivers a release-matched VM sensor from the standalone
 	// host. It is off when absent and never applies to Secure Client.
 	CoworkVMSensor EnterpriseCoworkVMSensorConfig `mapstructure:"cowork_vm_sensor" yaml:"cowork_vm_sensor,omitempty"`
+	// OwnerSelection picks the machine-level settings from the profile of
+	// the enrolled users that ranks highest (guardrail_profile_priority.go).
+	// Standalone and signed bundles only; off when absent.
+	OwnerSelection EnterpriseOwnerSelectionConfig `mapstructure:"owner_selection" yaml:"owner_selection,omitempty"`
 }
 
 // EnterpriseCoworkVMSensorConfig is the administrator's host delivery request.
@@ -1405,7 +1409,8 @@ func enterpriseBlockEmpty(e EnterpriseConfig) bool {
 		e.OpenShell == (EnterpriseOpenShellConfig{}) &&
 		len(e.Identity.TrustedConnectors) == 0 &&
 		accountJoinEmpty(e.AccountJoin) &&
-		e.CoworkVMSensor == (EnterpriseCoworkVMSensorConfig{})
+		e.CoworkVMSensor == (EnterpriseCoworkVMSensorConfig{}) &&
+		e.OwnerSelection.Empty()
 }
 
 // standaloneInlineSecrets lists the inline secret keys cfg sets.

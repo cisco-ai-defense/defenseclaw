@@ -280,6 +280,8 @@ type pendingHookPhase struct {
 // pendingHookProfile is a guardrailProfileTelemetry; a nil field is absent.
 type pendingHookProfile struct {
 	Name, Digest, Match, MatchedGroup *string `json:",omitempty"`
+	// Selection is absent under strictest (guardrail_profile_priority.go).
+	Selection *string `json:",omitempty"`
 }
 
 // pendingHookSandbox is an audit.SandboxManagedV8; a nil field is absent.
@@ -336,6 +338,7 @@ func (a *APIServer) pendingHookProvenanceFor(ctx context.Context, req agentHookR
 		prov.Profile = &pendingHookProfile{
 			Name: optionalPointer(profile.Name), Digest: optionalPointer(profile.Digest),
 			Match: optionalPointer(profile.Match), MatchedGroup: optionalPointer(profile.MatchedGroup),
+			Selection: optionalPointer(profile.Selection),
 		}
 	}
 	if sandbox := policy.sandbox; sandbox != (audit.SandboxManagedV8{}) {
@@ -380,6 +383,7 @@ func (p *pendingHookProvenance) decisionPolicyOr(ctx context.Context) hookDecisi
 		policy.profile = guardrailProfileTelemetry{
 			Name: presentPointer(p.Profile.Name), Digest: presentPointer(p.Profile.Digest),
 			Match: presentPointer(p.Profile.Match), MatchedGroup: presentPointer(p.Profile.MatchedGroup),
+			Selection: presentPointer(p.Profile.Selection),
 		}
 	}
 	if p.PolicyDigest != "" {

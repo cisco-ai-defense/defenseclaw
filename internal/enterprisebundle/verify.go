@@ -187,6 +187,11 @@ type VerifyResult struct {
 	// the bundle-relative values, which differ from the installed config in
 	// either rendering; nil before the config loads.
 	Rendered []byte
+	// Config is config.yaml as the device loads it (without an owner
+	// overlay); OwnerOverlays the overlay keys it lists, each verified
+	// (checkOwnerOverlays). Both are nil before the config loads.
+	Config        *config.Config `json:"-"`
+	OwnerOverlays []string       `json:"-"`
 }
 
 // Verify runs every bundle check in the order of spec section 4: anchor,
@@ -371,6 +376,16 @@ func Verify(ctx context.Context, in VerifyInput) (*VerifyResult, error) {
 		res.DigestLayoutUnverifiable = true
 		res.Warnings = append(res.Warnings, Warning{Code: WarnDigestLayoutUnverifiable, Platform: in.Platform,
 			Message: "this device's non-standard managed layout changes the effective digest; the signed digest equals this host's digest for the standard managed layout, files[] hashes still hold, and this host reports its own digest"})
+	}
+	// Every owner overlay: config.yaml with it must load for this device
+	// and pass the managed checks, so an owner change can never install a
+	// config the device refuses.
+	res.Config = cfg
+	res.OwnerOverlays, err = checkOwnerOverlays(b, []string{in.Platform}, func(eff *Bundle, platform string) (*config.Config, []byte, error) {
+		return LoadConfigForDeviceLayout(eff, root, platform, layout)
+	}, false, "")
+	if err != nil {
+		return res, err
 	}
 	res.Warnings = append(res.Warnings, Reachability(cfg, []string{in.Platform})...)
 	res.Warnings = append(res.Warnings, ruleWarnings...)

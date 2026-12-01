@@ -169,6 +169,10 @@ NEWER_CONFIG_KEYS = (
     ("substrate.relay_tls", (1, 0, 11)),
     ("substrate.secret_templates", (1, 0, 11)),
     ("substrate.self_service_secrets", (1, 0, 11)),
+    ("guardrail.profile_selection", (1, 0, 12)),
+    ("guardrail.profiles.*.priority", (1, 0, 12)),
+    ("guardrail.profiles.*.machine_overlay", (1, 0, 12)),
+    ("enterprise.owner_selection", (1, 0, 12)),
 )
 # More keys added after 1.0.9, in the same path language: a "*" segment is
 # one entry of a map of named entries (a connector, a profile). 1.0.9

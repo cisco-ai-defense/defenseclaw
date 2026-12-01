@@ -382,23 +382,21 @@ func (set *guardrailProfileSet) groupsState(entries []string, subject *profileSu
 func (set *guardrailProfileSet) selectProfile(subject *profileSubject, res identityResolution, source, connectorName string, scans []string, path profilePath, agent string) profileDecision {
 	scans = set.scanScopes(connectorName, scans)
 	verified := subject != nil && source != ""
-	type hit struct {
-		index         int
-		profile       string
-		reason, group string
-	}
-	var yes []hit
+	var yes []profileHit
 	var maybe []string
 	var maybeNeeds [][]string
 	for i, assignment := range set.assignments {
 		state, reason, group, needs := set.assignmentState(assignment.Match, subject, res, verified, connectorName, agent)
 		switch state {
 		case matchYes:
-			yes = append(yes, hit{index: i + 1, profile: strings.TrimSpace(assignment.Profile), reason: reason, group: group})
+			yes = append(yes, profileHit{index: i + 1, profile: strings.TrimSpace(assignment.Profile), reason: reason, group: group})
 		case matchMaybe:
 			maybe = append(maybe, strings.TrimSpace(assignment.Profile))
 			maybeNeeds = append(maybeNeeds, needs)
 		}
+	}
+	if set.priority {
+		return set.selectByPriority(subject, res, source, connectorName, scans, path, agent, verified, yes, maybe, maybeNeeds)
 	}
 	definite := func(name string) (profileDecision, bool) {
 		for _, h := range yes {
@@ -467,14 +465,7 @@ func (set *guardrailProfileSet) selectProfile(subject *profileSubject, res ident
 	// there still needs account proof. A different sandbox, rule pack or
 	// approval control also needs it. Strict and managed installs keep their
 	// proof requirement.
-	if verified && subject.holderUnproven && !subject.LookupFailed &&
-		slices.Equal(needed, []string{"account:unknown"}) &&
-		set.base != nil && !managed.IsManagedEnterprise(set.base.DeploymentMode) &&
-		!slices.ContainsFunc(scans, func(name string) bool {
-			return set.base.HookPolicyTierForConnector(name) == config.HookPolicyTierStrict
-		}) &&
-		(path != profilePathInspect || set.provenEnforcesInspection(proven, scans)) &&
-		set.unconfirmedHolderOnlyTightensHook(uncoveredMaybe, proven, scans) {
+	if set.holderFallbackApplies(subject, verified, needed, scans, path, proven, uncoveredMaybe) {
 		decision := set.decision(proven, profileMatchDefaultLookupFailed, "", source)
 		if len(yes) > 0 {
 			decision = provenDecision()
@@ -531,6 +522,23 @@ func (set *guardrailProfileSet) selectProfile(subject *profileSubject, res ident
 	decision.Candidates = candidates
 	decision.Refused = set.identityUncertaintyReason(subject, decision.Unproven, connectorName, agent)
 	return decision
+}
+
+// holderFallbackApplies is the OSS unconfirmed-holder rule of selectProfile:
+// a per-user gateway proved the account's groups but only root can confirm
+// that no second account holds its uid. When that is the sole missing fact,
+// the install is not managed, no scanned connector runs the strict tier,
+// an inspection already enforces under the proven profile, and the possible
+// profiles only tighten the hook threshold, the proven selection applies.
+func (set *guardrailProfileSet) holderFallbackApplies(subject *profileSubject, verified bool, needed, scans []string, path profilePath, proven string, uncertain []string) bool {
+	return verified && subject.holderUnproven && !subject.LookupFailed &&
+		slices.Equal(needed, []string{"account:unknown"}) &&
+		set.base != nil && !managed.IsManagedEnterprise(set.base.DeploymentMode) &&
+		!slices.ContainsFunc(scans, func(name string) bool {
+			return set.base.HookPolicyTierForConnector(name) == config.HookPolicyTierStrict
+		}) &&
+		(path != profilePathInspect || set.provenEnforcesInspection(proven, scans)) &&
+		set.unconfirmedHolderOnlyTightensHook(uncertain, proven, scans)
 }
 
 // provenEnforcesInspection reports whether the selected profile blocks on the

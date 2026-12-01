@@ -120,3 +120,34 @@ func TestChangeReportedReadsTheGatewayMarker(t *testing.T) {
 		t.Fatal("ChangeReported does not read exactly the marker of a valid id")
 	}
 }
+
+// A machine owner change event names profile and overlay keys only, with a
+// registered reason; no other kind names an owner.
+func TestMachineOwnerChangeEventValidation(t *testing.T) {
+	valid := func() ChangeEvent {
+		ev := NewChangeEvent(ChangeKindMachineOwner, ChangeActionOwnerChange, ChangeApplied, "")
+		ev.OwnerProfile, ev.PreviousOwnerProfile, ev.OwnerOverlay, ev.OwnerReason = "engineering", "contractors", "eng-strict", "owner_change"
+		ev.EventID = ev.ContentID()
+		return ev
+	}
+	if err := valid().Validate(); err != nil {
+		t.Fatalf("valid event: %v", err)
+	}
+	for name, edit := range map[string]func(*ChangeEvent){
+		"account name":       func(ev *ChangeEvent) { ev.OwnerProfile = `CORP\alice` },
+		"unknown reason":     func(ev *ChangeEvent) { ev.OwnerReason = "login" },
+		"unknown action":     func(ev *ChangeEvent) { ev.Action = ChangeActionSet },
+		"credential":         func(ev *ChangeEvent) { ev.SecretName = "x" },
+		"provisional action": func(ev *ChangeEvent) { ev.Action = ChangeActionOwnerProvisional },
+		"owner on a secret": func(ev *ChangeEvent) {
+			ev.Kind, ev.Action, ev.SecretName = ChangeKindSecret, ChangeActionSet, "splunk-hec-token"
+		},
+	} {
+		ev := valid()
+		edit(&ev)
+		ev.EventID = ev.ContentID()
+		if err := ev.Validate(); err == nil {
+			t.Errorf("%s: an invalid machine owner change event validated", name)
+		}
+	}
+}

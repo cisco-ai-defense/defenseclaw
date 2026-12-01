@@ -125,6 +125,134 @@
           "items": {
             "$ref": "https://defenseclaw.cisco.com/schemas/enterprise/management/bundle-refused-v1.json#/$defs/bundleError"
           }
+        },
+        "owner": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "profile",
+            "overlay",
+            "provisional",
+            "enrolled_count",
+            "uncertain_count",
+            "decided_at",
+            "reason",
+            "bundle_id",
+            "bundle_version",
+            "current"
+          ],
+          "properties": {
+            "profile": {
+              "type": "string",
+              "pattern": "^(|[a-z0-9][a-z0-9_-]{0,63})$",
+              "description": "The guardrail profile that owns the machine; empty for the default policy."
+            },
+            "overlay": {
+              "type": "string",
+              "pattern": "^(|[a-z0-9][a-z0-9_-]{0,63})$",
+              "description": "The enterprise.owner_selection overlay key applied; empty when the machine keeps config.yaml's machine settings."
+            },
+            "provisional": {
+              "type": "boolean",
+              "description": "Decided while the directory could not answer for every enrolled account; retried with backoff."
+            },
+            "enrolled_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "uncertain_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "decided_at": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "",
+                "bundle_apply",
+                "owner_change",
+                "reselect"
+              ]
+            },
+            "bundle_id": {
+              "type": "string"
+            },
+            "bundle_version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "current": {
+              "type": "boolean",
+              "description": "The decision names the current bundle."
+            },
+            "pending": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "profile",
+                "overlay",
+                "provisional",
+                "enrolled_count",
+                "uncertain_count",
+                "decided_at",
+                "reason",
+                "bundle_id",
+                "bundle_version",
+                "current"
+              ],
+              "properties": {
+                "profile": {
+                  "type": "string",
+                  "pattern": "^(|[a-z0-9][a-z0-9_-]{0,63})$",
+                  "description": "The guardrail profile that owns the machine; empty for the default policy."
+                },
+                "overlay": {
+                  "type": "string",
+                  "pattern": "^(|[a-z0-9][a-z0-9_-]{0,63})$",
+                  "description": "The enterprise.owner_selection overlay key applied; empty when the machine keeps config.yaml's machine settings."
+                },
+                "provisional": {
+                  "type": "boolean",
+                  "description": "Decided while the directory could not answer for every enrolled account; retried with backoff."
+                },
+                "enrolled_count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "uncertain_count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "decided_at": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "bundle_apply",
+                    "owner_change",
+                    "reselect"
+                  ]
+                },
+                "bundle_id": {
+                  "type": "string"
+                },
+                "bundle_version": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "current": {
+                  "type": "boolean",
+                  "description": "The decision names the current bundle."
+                }
+              },
+              "description": "The decision recorded for a bundle being applied, until it is confirmed."
+            }
+          },
+          "description": "The machine owner decision (owner-state.json, machine owner selection): profile and overlay keys, counts and a time, never an account. Absent when no bundle selects a machine owner. Not forwardable: the forward schema leaves it out until the heartbeat privacy review."
         }
       },
       "allOf": [

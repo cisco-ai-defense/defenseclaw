@@ -169,6 +169,9 @@ const (
 	controlPlaneV8FamilyTrustAnchorsChanged
 	controlPlaneV8FamilySecretChanged
 	controlPlaneV8FamilySecretChangeFailed
+	controlPlaneV8FamilyMachineOwnerChanged
+	controlPlaneV8FamilyMachineOwnerProvisional
+	controlPlaneV8FamilyMachineOwnerChangeFailed
 )
 
 // emitControlPlaneV8 sends one selected v7 Event through the canonical runtime.
@@ -425,7 +428,8 @@ func buildControlPlaneV8Record(
 			DefenseClawConfigGeneration:            receipt.generation,
 			MandatoryControlPlaneMutation:          true,
 		})
-	case controlPlaneV8FamilyTrustAnchorsChanged, controlPlaneV8FamilySecretChanged, controlPlaneV8FamilySecretChangeFailed:
+	case controlPlaneV8FamilyTrustAnchorsChanged, controlPlaneV8FamilySecretChanged, controlPlaneV8FamilySecretChangeFailed,
+		controlPlaneV8FamilyMachineOwnerChanged, controlPlaneV8FamilyMachineOwnerProvisional, controlPlaneV8FamilyMachineOwnerChangeFailed:
 		record, err = buildConfigChangeV8Record(builder, family, event.Action, envelope, severity, logLevel,
 			principal, principalKnown, actorRef, origin, targetRef, evidence)
 	case controlPlaneV8FamilyPolicyUpdated:
@@ -494,6 +498,12 @@ func controlPlaneV8FamilyForAction(action string) controlPlaneV8Family {
 		return controlPlaneV8FamilySecretChanged
 	case ActionConfigSecretChangeFailed:
 		return controlPlaneV8FamilySecretChangeFailed
+	case ActionConfigMachineOwnerChanged:
+		return controlPlaneV8FamilyMachineOwnerChanged
+	case ActionConfigMachineOwnerProvisional:
+		return controlPlaneV8FamilyMachineOwnerProvisional
+	case ActionConfigMachineOwnerChangeFailed:
+		return controlPlaneV8FamilyMachineOwnerChangeFailed
 	case ActionPolicyUpdate, ActionPolicyReload:
 		return controlPlaneV8FamilyPolicyUpdated
 	case ActionAPIAuthFailure:
@@ -526,6 +536,18 @@ func controlPlaneV8Classification(family controlPlaneV8Family, severity string) 
 		context.MandatoryFacts.ControlPlaneMutation = true
 	case controlPlaneV8FamilySecretChangeFailed:
 		context.EventName = observability.EventName(observability.TelemetryEventConfigSecretChangeFailed)
+		context.Bucket = observability.BucketComplianceActivity
+		context.MandatoryFacts.ControlPlaneMutation = true
+	case controlPlaneV8FamilyMachineOwnerChanged:
+		context.EventName = observability.EventName(observability.TelemetryEventConfigMachineOwnerChanged)
+		context.Bucket = observability.BucketComplianceActivity
+		context.MandatoryFacts.ControlPlaneMutation = true
+	case controlPlaneV8FamilyMachineOwnerProvisional:
+		context.EventName = observability.EventName(observability.TelemetryEventConfigMachineOwnerProvisional)
+		context.Bucket = observability.BucketComplianceActivity
+		context.MandatoryFacts.ControlPlaneMutation = true
+	case controlPlaneV8FamilyMachineOwnerChangeFailed:
+		context.EventName = observability.EventName(observability.TelemetryEventConfigMachineOwnerChangeFailed)
 		context.Bucket = observability.BucketComplianceActivity
 		context.MandatoryFacts.ControlPlaneMutation = true
 	case controlPlaneV8FamilyPolicyUpdated:
@@ -851,6 +873,40 @@ func buildConfigChangeV8Record(
 		return observability.Record{}, fmt.Errorf("audit: config change record has no change")
 	}
 	switch family {
+	case controlPlaneV8FamilyMachineOwnerChanged, controlPlaneV8FamilyMachineOwnerProvisional:
+		in := observability.LogConfigMachineOwnerChangedInput{
+			Envelope: envelope, Severity: severity, LogLevel: logLevel, Outcome: change.outcome,
+			DefenseClawAdminOperation: operation, DefenseClawAdminPrincipalRef: principal,
+			ConditionAdminPrincipalKnown: principalKnown, DefenseClawAdminActorRef: actorRef,
+			DefenseClawAdminOrigin: origin, DefenseClawAdminTargetRef: targetRef,
+			DefenseClawAdminTargetTypeDetail: evidence.targetTypeDetail,
+			DefenseClawAdminAfterSummary:     evidence.afterSummary, DefenseClawAdminAfterState: evidence.afterState,
+			DefenseClawAdminReason:    evidence.reason,
+			DefenseClawConfigChangeID: change.id, DefenseClawMachineOwnerProfile: change.ownerProfile,
+			DefenseClawMachineOwnerPreviousProfile: change.ownerPrevious, DefenseClawMachineOwnerOverlay: change.ownerOverlay,
+			DefenseClawMachineOwnerReason: change.ownerReason, DefenseClawMachineOwnerProvisional: change.ownerProvisional,
+			MandatoryControlPlaneMutation: true,
+		}
+		if family == controlPlaneV8FamilyMachineOwnerProvisional {
+			return builder.BuildLogConfigMachineOwnerProvisional(observability.LogConfigMachineOwnerProvisionalInput(in))
+		}
+		return builder.BuildLogConfigMachineOwnerChanged(in)
+	case controlPlaneV8FamilyMachineOwnerChangeFailed:
+		code, _ := change.reasonCode.Get()
+		return builder.BuildLogConfigMachineOwnerChangeFailed(observability.LogConfigMachineOwnerChangeFailedInput{
+			Envelope: envelope, Severity: severity, LogLevel: logLevel, Outcome: change.outcome,
+			DefenseClawAdminOperation: operation, DefenseClawAdminPrincipalRef: principal,
+			ConditionAdminPrincipalKnown: principalKnown, DefenseClawAdminActorRef: actorRef,
+			DefenseClawAdminOrigin: origin, DefenseClawAdminTargetRef: targetRef,
+			DefenseClawAdminTargetTypeDetail: evidence.targetTypeDetail,
+			DefenseClawAdminAfterSummary:     evidence.afterSummary, DefenseClawAdminAfterState: evidence.afterState,
+			DefenseClawAdminReason:    evidence.reason,
+			DefenseClawConfigChangeID: change.id, DefenseClawMachineOwnerProfile: change.ownerProfile,
+			DefenseClawMachineOwnerPreviousProfile: change.ownerPrevious, DefenseClawMachineOwnerOverlay: change.ownerOverlay,
+			DefenseClawMachineOwnerReason: change.ownerReason, DefenseClawMachineOwnerProvisional: change.ownerProvisional,
+			DefenseClawConfigChangeReasonCode: code,
+			MandatoryControlPlaneMutation:     true,
+		})
 	case controlPlaneV8FamilyTrustAnchorsChanged:
 		return builder.BuildLogConfigTrustAnchorsChanged(observability.LogConfigTrustAnchorsChangedInput{
 			Envelope: envelope, Severity: severity, LogLevel: logLevel, Outcome: change.outcome,

@@ -658,7 +658,8 @@ var restartKeys = []string{
 }
 
 // ManagedRestartRequired is RestartRequired for a managed standalone host. It
-// also counts the enterprise block outside enterprise.inspection: the
+// also counts the enterprise block outside enterprise.inspection and
+// enterprise.owner_selection: the
 // gateway reads enrollment and the hook-socket authorizer built from it once,
 // at start, and its reload refuses such a change. A connector enabled flip
 // also goes through the lifecycle transaction there: the enterprise hook
@@ -674,6 +675,13 @@ func ManagedRestartRequired(changed []string) []string {
 			continue
 		}
 		if path == "enterprise.inspection" || strings.HasPrefix(path, "enterprise.inspection.") {
+			continue
+		}
+		// enterprise.owner_selection is read by the lifecycle alone (the
+		// machine owner's overlay is merged into config.yaml at apply), so
+		// the gateway takes it hot; the overlay's own keys are classified
+		// one by one.
+		if path == "enterprise.owner_selection" || strings.HasPrefix(path, "enterprise.owner_selection.") {
 			continue
 		}
 		if !slices.Contains(out, path) {

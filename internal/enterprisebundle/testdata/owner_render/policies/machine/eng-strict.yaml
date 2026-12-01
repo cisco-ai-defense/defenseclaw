@@ -1,0 +1,13 @@
+# Machine-level settings of one policy, applied over config.yaml when the policy's
+# profile owns the machine (enterprise.owner_selection). Rendered by the AI Defense
+# control plane; do not edit.
+asset_policy:
+  enabled: true
+guardrail:
+  hilt:
+    enabled: true
+  mode: action
+openshell:
+  admin:
+    allow_yolo: false
+  enabled: true

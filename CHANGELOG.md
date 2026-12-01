@@ -8,6 +8,15 @@ for released versions and assets, and the
 [documentation website](https://cisco-ai-defense.github.io/defenseclaw/docs/)
 for current behavior.
 
+## [Unreleased] — 1.0.12
+
+### Added
+- **Priority profile selection (`guardrail.profile_selection: priority`).** Overlapping guardrail profiles combined strictest, so a person in two groups could not be given one chosen policy. With `priority`, the matching profile with the lowest `guardrail.profiles.<p>.priority` applies, and the default profile ranks below all; a profile that may match through a fact the OS did not confirm keeps the account's last proven profile, else refuses. `strictest` stays the default and decides exactly as before. Decision records carry `defenseclaw.guardrail.profile.selection` and `profile explain` names the rule and the priority.
+- **Machine owner selection on standalone managed devices (`enterprise.owner_selection`).** Machine-level settings came from one `config.yaml` whoever used the machine. A signed bundle can now carry one overlay per policy (`policies/machine/<key>.yaml`, machine-level keys only), and the device applies the overlay of the highest-ranked profile among its enrolled accounts through the bundle transaction, with rollback. A directory that does not answer keeps the current owner; a first decision without facts is provisional and retried. `enterprise owner status` and `enterprise bundle status --json` show the owner; `enterprise owner reselect` decides again; owner changes are audited (`config.machine_owner.*`). Windows decides the owner at bundle apply.
+
+### Changed
+- **Downgrading:** releases before 1.0.12 refuse `guardrail.profile_selection`, `guardrail.profiles.<p>.priority` and `machine_overlay`, and `enterprise.owner_selection`. A bundle that sets them must be signed with `--min-product-version 1.0.12`.
+
 ## [Unreleased] — 1.0.11
 
 DefenseClaw 1.0.11 follows 1.0.10. It is a fix release. It updates OpenShell to 0.1.9 and adds five config keys: `enterprise.openshell.allow_downgrade` for managed installs, `ai_discovery.include_skill_content_hashes` (on by default), the opt-ins `ai_discovery.include_skill_manifests` and `guardrail.include_hook_event_content` (off by default), and `substrate.bundles.oci` for Agent Substrate (Preview). It fixes how blocked tool calls end a streamed reply, Windows managed install, upgrade and uninstall, routing budgets and cost records, sandbox setup on macOS, and a set of smaller connector and CLI issues.

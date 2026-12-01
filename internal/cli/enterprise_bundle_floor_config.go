@@ -106,6 +106,11 @@ var newerConfigKeys = []struct {
 	{"substrate.relay_tls", [3]int{1, 0, 11}},
 	{"substrate.secret_templates", [3]int{1, 0, 11}},
 	{"substrate.self_service_secrets", [3]int{1, 0, 11}},
+	// Priority profile selection and machine owner selection.
+	{"guardrail.profile_selection", [3]int{1, 0, 12}},
+	{"guardrail.profiles.*.priority", [3]int{1, 0, 12}},
+	{"guardrail.profiles.*.machine_overlay", [3]int{1, 0, 12}},
+	{"enterprise.owner_selection", [3]int{1, 0, 12}},
 	{"enterprise.openshell.allow_downgrade", [3]int{1, 0, 11}},
 	{"ai_discovery.include_skill_content_hashes", [3]int{1, 0, 11}},
 	{"ai_discovery.include_skill_manifests", [3]int{1, 0, 11}},

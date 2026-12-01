@@ -73,10 +73,18 @@ const (
 const (
 	ChangeKindTrustAnchors = "trust_anchors"
 	ChangeKindSecret       = "secret"
+	// ChangeKindMachineOwner is a machine owner decision the lifecycle
+	// applied, or could not apply.
+	ChangeKindMachineOwner = "machine_owner"
 
 	ChangeActionInstall = "install"
 	ChangeActionSet     = "set"
 	ChangeActionRemove  = "remove"
+	// ChangeActionOwnerChange changed the machine owner;
+	// ChangeActionOwnerProvisional applied an owner decided while the
+	// directory could not answer for every enrolled account.
+	ChangeActionOwnerChange      = "owner_change"
+	ChangeActionOwnerProvisional = "owner_provisional"
 
 	// ChangeApplied changed the anchor file or the credential; ChangeRefused
 	// was stopped before anything was written; ChangeFailed was attempted
@@ -93,6 +101,7 @@ var (
 	changeKeyIDPattern   = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 	changeSecretPattern  = lazyregexp.New(`^[a-z0-9][a-z0-9-]{0,62}$`)
 	changeActorPattern   = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$`)
+	changeProfilePattern = lazyregexp.New(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 	// maxReportedChangeEvents is how many reported events the spool keeps:
 	// a write removes the oldest reported events beyond it.
@@ -146,6 +155,16 @@ type ChangeEvent struct {
 	// SecretName is the credential --name; a name the command refused is
 	// left out.
 	SecretName string `json:"secret_name,omitempty"`
+	// OwnerProfile and PreviousOwnerProfile are the machine owner profile
+	// keys after and before ("" is the default policy), OwnerOverlay the
+	// overlay key applied, OwnerReason why it was decided (bundle_apply,
+	// owner_change, reselect) and OwnerProvisional whether it is
+	// provisional. Profile and overlay keys only, never an account.
+	OwnerProfile         string `json:"owner_profile,omitempty"`
+	PreviousOwnerProfile string `json:"previous_owner_profile,omitempty"`
+	OwnerOverlay         string `json:"owner_overlay,omitempty"`
+	OwnerReason          string `json:"owner_reason,omitempty"`
+	OwnerProvisional     bool   `json:"owner_provisional,omitempty"`
 }
 
 // ChangeEventsDir is the change spool for the configuration directory
@@ -180,6 +199,10 @@ func (ev ChangeEvent) Validate() error {
 	if _, err := time.Parse(time.RFC3339Nano, ev.Time); err != nil {
 		return errors.New("change event time is not RFC 3339")
 	}
+	if ev.Kind != ChangeKindMachineOwner && (ev.OwnerProfile != "" || ev.PreviousOwnerProfile != "" || ev.OwnerOverlay != "" ||
+		ev.OwnerReason != "" || ev.OwnerProvisional) {
+		return errors.New("only a machine owner change event names an owner")
+	}
 	switch ev.Kind {
 	case ChangeKindTrustAnchors:
 		if ev.Action != ChangeActionInstall || ev.SecretName != "" {
@@ -199,6 +222,26 @@ func (ev ChangeEvent) Validate() error {
 					return errors.New("change event key id is not a key id")
 				}
 			}
+		}
+	case ChangeKindMachineOwner:
+		if ev.Action != ChangeActionOwnerChange && ev.Action != ChangeActionOwnerProvisional {
+			return fmt.Errorf("machine owner change event action %q is not owner_change or owner_provisional", ev.Action)
+		}
+		if ev.SHA256 != "" || ev.PreviousSHA256 != "" || len(ev.KeyIDsAdded) > 0 || len(ev.KeyIDsRemoved) > 0 || ev.SecretName != "" {
+			return errors.New("a machine owner change event carries no hash, key id or credential")
+		}
+		for _, name := range []string{ev.OwnerProfile, ev.PreviousOwnerProfile, ev.OwnerOverlay} {
+			if name != "" && !changeProfilePattern.MatchString(name) {
+				return errors.New("machine owner change event names a profile or overlay that is not a key")
+			}
+		}
+		switch ev.OwnerReason {
+		case "bundle_apply", "owner_change", "reselect":
+		default:
+			return fmt.Errorf("machine owner change event reason %q is not registered", ev.OwnerReason)
+		}
+		if ev.Action == ChangeActionOwnerProvisional && !ev.OwnerProvisional {
+			return errors.New("an owner_provisional change event is provisional")
 		}
 	case ChangeKindSecret:
 		if ev.Action != ChangeActionSet && ev.Action != ChangeActionRemove {

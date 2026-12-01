@@ -185,7 +185,7 @@ func (a *APIServer) emitHookDecisionLogV8(
 		identityInput := observability.LogCompatHookDecisionInput{
 			DefenseClawGuardrailProfileName: policy.profile.Name, DefenseClawGuardrailProfileDigest: policy.profile.Digest,
 			DefenseClawPolicyEffectiveDigest: policy.digest, DefenseClawPolicyGeneration: policy.generation,
-			DefenseClawGuardrailProfileMatch: policy.profile.Match, DefenseClawGuardrailProfileMatchedGroup: policy.profile.MatchedGroup,
+			DefenseClawGuardrailProfileMatch: policy.profile.Match, DefenseClawGuardrailProfileMatchedGroup: policy.profile.MatchedGroup, DefenseClawGuardrailProfileSelection: policy.profile.Selection,
 			DefenseClawUserEnrollment: policy.enrollment,
 			DefenseClawAgentSurface:   coworkSurfaceV8(ctx),
 			Envelope:                  envelope, Severity: observability.Present(severity.Severity),
