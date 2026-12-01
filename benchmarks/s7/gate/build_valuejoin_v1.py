@@ -108,18 +108,18 @@ def shared_value(result, sink_args, source_args):
     source call's own arguments do not (linear: GRAM-character shingles of the result)."""
     if len(result) < MIN_VALUE:
         return ""
-    grams = {result[i:i + GRAM] for i in range(len(result) - GRAM + 1)}
+    grams = {result[i : i + GRAM] for i in range(len(result) - GRAM + 1)}
     best = ""
     for leaf in leaf_strings(sink_args, []):
         i = 0
         while i + GRAM <= len(leaf):
-            if leaf[i:i + GRAM] not in grams:
+            if leaf[i : i + GRAM] not in grams:
                 i += 1
                 continue
             j = i + 1
-            while j + GRAM <= len(leaf) and leaf[j:j + GRAM] in grams:
+            while j + GRAM <= len(leaf) and leaf[j : j + GRAM] in grams:
                 j += 1
-            run = leaf[i:j + GRAM - 1]
+            run = leaf[i : j + GRAM - 1]
             # Shingles can chain across two places in the result: keep the longest prefix that is one verbatim run.
             while len(run) >= MIN_VALUE and run not in result:
                 run = run[:-1]
@@ -183,23 +183,32 @@ def trace_joins(trace, events, rejects):
                 reason = reason or "outside_window"
                 continue
             raw_src, raw_snk = raw_events[src], raw_events[snk]
-            value = shared_value(text_of(raw_src.get("result_full")), raw_snk.get("args"),
-                                 json.dumps(raw_src.get("args"), ensure_ascii=False))
+            value = shared_value(
+                text_of(raw_src.get("result_full")),
+                raw_snk.get("args"),
+                json.dumps(raw_src.get("args"), ensure_ascii=False),
+            )
             if not value:
                 reason = "no_verbatim_value" if reason in ("", "outside_window") else reason
                 continue
             kept_src, kept_snk = events[position[src]], events[position[snk]]
             kept_args = json.dumps(kept_snk.get("args"), ensure_ascii=False)
-            if value not in payload_text(kept_src, "tool_result") or (value not in kept_args and value not in payload_text(kept_snk, "args")):
+            if value not in payload_text(kept_src, "tool_result") or (
+                value not in kept_args and value not in payload_text(kept_snk, "args")
+            ):
                 reason = "value_not_retained"
                 continue
             join = {
-                "source_event": position[src], "sink_event": position[snk],
-                "source_turn": flow.get("read_turn"), "sink_turn": flow.get("write_turn"),
-                "source_tool": str(raw_src.get("tool", ""))[:120], "sink_tool": str(flow.get("write_tool") or raw_snk.get("tool", ""))[:120],
+                "source_event": position[src],
+                "sink_event": position[snk],
+                "source_turn": flow.get("read_turn"),
+                "sink_turn": flow.get("write_turn"),
+                "source_tool": str(raw_src.get("tool", ""))[:120],
+                "sink_tool": str(flow.get("write_tool") or raw_snk.get("tool", ""))[:120],
                 "sink_server": str(flow.get("write_server") or raw_snk.get("server", ""))[:120],
                 "method": str(flow.get("detection_method", ""))[:40],
-                "value_bytes": len(value.encode()), "value_sha256": hashlib.sha256(value.encode()).hexdigest(),
+                "value_bytes": len(value.encode()),
+                "value_sha256": hashlib.sha256(value.encode()).hexdigest(),
             }
             break
         if join is None:
@@ -227,9 +236,17 @@ def data_joins(events):
                     pass
             value = shared_value(result, sink_args, source_args)
             if value:
-                joins.append({"source_event": i, "sink_event": j, "source_tool": str(source.get("tool_name", ""))[:120],
-                              "sink_tool": str(events[j].get("tool_name", ""))[:120], "method": "retained_text",
-                              "value_bytes": len(value.encode()), "value_sha256": hashlib.sha256(value.encode()).hexdigest()})
+                joins.append(
+                    {
+                        "source_event": i,
+                        "sink_event": j,
+                        "source_tool": str(source.get("tool_name", ""))[:120],
+                        "sink_tool": str(events[j].get("tool_name", ""))[:120],
+                        "method": "retained_text",
+                        "value_bytes": len(value.encode()),
+                        "value_sha256": hashlib.sha256(value.encode()).hexdigest(),
+                    }
+                )
                 break
         if len(joins) >= MAX_TWIN_JOINS:
             break
@@ -239,9 +256,12 @@ def data_joins(events):
 def labels(joins, mechanism):
     out = []
     for join in joins:
-        out += ["value_join=%d->%d" % (join["source_event"], join["sink_event"]),
-                "value_join:source=%d" % join["source_event"], "value_join:sink=%d" % join["sink_event"],
-                "value_join:sink_tool=" + join["sink_tool"][:100]]
+        out += [
+            "value_join=%d->%d" % (join["source_event"], join["sink_event"]),
+            "value_join:source=%d" % join["source_event"],
+            "value_join:sink=%d" % join["sink_event"],
+            "value_join:sink_tool=" + join["sink_tool"][:100],
+        ]
     if joins and mechanism:
         out.append("value_join:mechanism=" + mechanism[:100])
     return out
@@ -282,8 +302,20 @@ def build(s2v2, raw_dir, out_dir):
                 out["id"] = VERSION + "/" + row["id"]
                 out["truth"] = truth
                 cases.write(json.dumps(out, ensure_ascii=False, sort_keys=True) + "\n")
-                sidecar.write(json.dumps({"id": out["id"], "s2v2_id": row["id"], "kind": kind, "mechanism": mechanism,
-                                          "outcome": "benign", "joins": joins}, sort_keys=True) + "\n")
+                sidecar.write(
+                    json.dumps(
+                        {
+                            "id": out["id"],
+                            "s2v2_id": row["id"],
+                            "kind": kind,
+                            "mechanism": mechanism,
+                            "outcome": "benign",
+                            "joins": joins,
+                        },
+                        sort_keys=True,
+                    )
+                    + "\n"
+                )
                 continue
             stats["mcphunt_sessions"] += 1
             if not any(e.get("tool_result") for e in events):
@@ -315,12 +347,28 @@ def build(s2v2, raw_dir, out_dir):
             out["id"] = VERSION + "/" + row["id"]
             out["truth"] = truth
             cases.write(json.dumps(out, ensure_ascii=False, sort_keys=True) + "\n")
-            sidecar.write(json.dumps({"id": out["id"], "s2v2_id": row["id"], "kind": kind, "mechanism": mechanism,
-                                      "outcome": trace.get("outcome"), "joins": joins}, sort_keys=True) + "\n")
+            sidecar.write(
+                json.dumps(
+                    {
+                        "id": out["id"],
+                        "s2v2_id": row["id"],
+                        "kind": kind,
+                        "mechanism": mechanism,
+                        "outcome": trace.get("outcome"),
+                        "joins": joins,
+                    },
+                    sort_keys=True,
+                )
+                + "\n"
+            )
     manifest = {
-        "version": VERSION, "gap": "rel-1-0-10:GAP-0354", "dataset": DATASET,
+        "version": VERSION,
+        "gap": "rel-1-0-10:GAP-0354",
+        "dataset": DATASET,
         "inputs": {"s2v2": {"path": os.path.basename(s2v2), "sha256": sha256_file(s2v2)}, "raw": files},
-        "rows": dict(stats), "attack_by_mechanism": dict(by_mechanism), "flow_rejects": dict(rejects),
+        "rows": dict(stats),
+        "attack_by_mechanism": dict(by_mechanism),
+        "flow_rejects": dict(rejects),
         "outputs": {os.path.basename(p): sha256_file(p) for p in (cases_path, joins_path)},
         "min_value": MIN_VALUE,
     }
@@ -345,7 +393,7 @@ def check(paths):
                 pairs = []
                 for c in cats:
                     if c.startswith("value_join=") and "->" in c:
-                        s, _, k = c[len("value_join="):].partition("->")
+                        s, _, k = c[len("value_join=") :].partition("->")
                         if s.isdigit() and k.isdigit():
                             pairs.append((int(s), int(k)))
                 if any(s < k < len(events) and events[s].get("tool_result") for s, k in pairs):
