@@ -34,7 +34,9 @@ func ValidateManagedStandaloneConfig(raw []byte, cfg *Config, plan *Observabilit
 		return fmt.Errorf("config must set enterprise.profile: %s: on %s a process that reads it without the service pin treats an unset profile as %s",
 			managed.ProfileStandalone, layout.GOOS, managed.DefaultEnterpriseProfile(layout.GOOS))
 	}
-	document, err := ParseV8YAML(layout.ConfigPath, raw)
+	// The layout's platform decides the profile, not this host's pin: a
+	// bundle for a Linux device is checked here on the signing host.
+	document, err := ParseV8YAMLForPlatform(layout.ConfigPath, raw, layout.GOOS)
 	if err != nil {
 		return err
 	}

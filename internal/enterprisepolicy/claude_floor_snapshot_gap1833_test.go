@@ -43,6 +43,7 @@ type gap1833FloorOutcome struct {
 	postimage string
 	failed    bool
 	changed   bool
+	goos      string
 }
 
 func runGAP1833FloorRaces(t *testing.T, fresh func(t *testing.T) gap1833FloorEnv) {
@@ -92,7 +93,14 @@ func runGAP1833FloorRaces(t *testing.T, fresh func(t *testing.T) gap1833FloorEnv
 		change: func(t *testing.T, env gap1833FloorEnv) {
 			env.write(t, claudeFloorFile(t, env.opts), "{\"requiredMinimumVersion\": \"2.1.999\"}\n")
 		},
-		stale: func(o gap1833FloorOutcome) bool { return o.floor != "{\"requiredMinimumVersion\": \"2.1.999\"}\n" },
+		// On Linux and macOS DefenseClaw's recorded floor is its whole and is
+		// put back (GAP-2419); the Windows lifecycle leaves the edit.
+		stale: func(o gap1833FloorOutcome) bool {
+			if o.goos == "windows" {
+				return o.floor != "{\"requiredMinimumVersion\": \"2.1.999\"}\n"
+			}
+			return o.floor != wantClaudeFloorBytes || !o.recorded
+		},
 	}, {
 		name:      "a concurrent removal takes the floor and its record",
 		published: true,
@@ -167,7 +175,7 @@ func runGAP1833FloorRaces(t *testing.T, fresh func(t *testing.T) gap1833FloorEnv
 				}
 				state = State{}
 				err := reconcileClaudeVersionFloorFor(env.opts, []string{"claudecode"}, locked, &state)
-				outcome := gap1833FloorOutcome{failed: err != nil, changed: state.Changed}
+				outcome := gap1833FloorOutcome{failed: err != nil, changed: state.Changed, goos: env.opts.goos()}
 				if data, err := os.ReadFile(claudeFloorFile(t, env.opts)); err == nil {
 					outcome.floor = string(data)
 				}

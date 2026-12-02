@@ -9,11 +9,16 @@
 package cli
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/enterprisebundle"
+	"github.com/defenseclaw/defenseclaw/internal/enterpriseunix"
 )
 
 // writeFloorCheckConfig writes the deployed config.yaml of the floor-check
@@ -188,5 +193,29 @@ func TestGAP2035FloorCheckRefusesAnUnreadableConfigBeforeADowngrade(t *testing.T
 	refusedWithFloorExit(t, d.floorCheck("1.0.10"), "could not be read")
 	if err := d.floorCheck("1.0.12"); err != nil {
 		t.Fatalf("floor-check 1.0.12 = %v; an upgrade must not read the config", err)
+	}
+}
+
+// GAP-2104: when the lifecycle environment cannot be built, the floor-check
+// refusal ends with a full stop like every other one, so the package
+// scripts' " Nothing was changed." does not run into it.
+func TestGAP2104FloorCheckEnvRefusalEndsWithAFullStop(t *testing.T) {
+	anchorsInstallDevice(t)
+	previous := newUnixLifecycleEnv
+	newUnixLifecycleEnv = func(string) (*enterpriseunix.Env, error) {
+		return nil, errors.New("layout: open /etc/defenseclaw/layout.json: permission denied")
+	}
+	t.Cleanup(func() { newUnixLifecycleEnv = previous })
+	cmd := newEnterpriseBundleFloorCheckCommand()
+	cmd.SetArgs([]string{"--product-version", "1.0.10"})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	msg := refusedWithFloorExit(t, cmd.Execute(), "state_invalid")
+	if !strings.HasSuffix(msg, "permission denied.") || strings.HasSuffix(msg, "..") {
+		t.Fatalf("env refusal = %q; want exactly one full stop at the end", msg)
+	}
+	var bundleErr *enterprisebundle.Error
+	if err := cmd.Execute(); !errors.As(err, &bundleErr) || bundleErr.Code != enterprisebundle.CodeStateInvalid {
+		t.Fatalf("env refusal = %v; want the typed state_invalid error kept under the full stop", err)
 	}
 }

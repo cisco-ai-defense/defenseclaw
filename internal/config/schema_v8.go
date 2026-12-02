@@ -163,6 +163,16 @@ func ValidateV8SchemaBytes(source string, raw []byte) error {
 	return validateV8Schema(source, document)
 }
 
+// ValidateV8SchemaBytesForPlatform is ValidateV8SchemaBytes for a document a
+// device on goos loads (ParseV8YAMLForPlatform).
+func ValidateV8SchemaBytesForPlatform(source string, raw []byte, goos string) error {
+	document, err := ParseV8YAMLForPlatform(source, raw, goos)
+	if err != nil {
+		return err
+	}
+	return validateV8Schema(source, document)
+}
+
 func validateV8Schema(source string, document *V8YAMLDocument) error {
 	check, err := v8SchemaCheckFunc()
 	if err == nil {
