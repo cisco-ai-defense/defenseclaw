@@ -7,6 +7,8 @@ package gateway
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -25,7 +27,12 @@ import (
 // managed-strict); every reading the call decides must hold each rule at or
 // above it, in all five tiers, on the hook and the inspect route.
 func TestBoundFamilyFindingsKeepTheir1010Severity(t *testing.T) {
-	home := unixFixtureHome("alice")
+	resetConnectorRuleCategories(t)
+	home := t.TempDir()
+	cwd := filepath.Join(home, "proj")
+	if err := os.Mkdir(cwd, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("HOME", home)
 	const state, parse = "tamper.detector_state_write", "ACTION-PARSE-FAILURE"
 	type sev5 = [5]decide.Severity
@@ -50,8 +57,7 @@ func TestBoundFamilyFindingsKeepTheir1010Severity(t *testing.T) {
 			map[string]map[string]sev5{"hook-cc": {state: {H, C, H, H, C}},
 				"inspect-oc": {state: {L, L, L, L, L}, parse: {L, C, L, C, C}}}},
 	}
-	// The rows name the home as Linux spells it; on macOS the fixture home
-	// is under /Users (unixFixtureHome).
+	// Point the recorded home paths at the home owned by this test.
 	for i := range rows {
 		rows[i].cmd = strings.ReplaceAll(rows[i].cmd, "/home/alice", home)
 	}
@@ -69,16 +75,18 @@ func TestBoundFamilyFindingsKeepTheir1010Severity(t *testing.T) {
 			if route == "inspect-oc" {
 				connector = "openclaw"
 			}
+			// The severity oracle requires the shipped pack for this route.
+			installToolCallCorpusProfileConnector(t, connector, p.pack)
 			a := gap0437Server(t, p, connector, "action")
 			for i, r := range rows {
 				clear(got)
 				if route == "hook-cc" {
 					sid := fmt.Sprintf("bfam-%s-%d", p.name, i)
 					gap0437Serve(t, a.handleAgentHook("claudecode"), "/api/v1/claude-code/hook", map[string]any{
-						"hook_event_name": "PreToolUse", "session_id": sid, "cwd": home + "/proj",
+						"hook_event_name": "PreToolUse", "session_id": sid, "cwd": cwd,
 						"tool_name": r.tool, "tool_use_id": "tu-" + sid, "tool_input": map[string]any{"command": r.cmd}})
 				} else {
-					gap0437Inspect(t, a, home+"/proj", r.cmd)
+					gap0437Inspect(t, a, cwd, r.cmd)
 				}
 				for rule, want := range r.want[route] {
 					if got[rule] < want[ti] {
