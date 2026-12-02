@@ -596,6 +596,27 @@ class TestEvaluateAdmissionFirstPartyProvenance(_StoreTestBase):
         self.assertNotIn("allow list", d.reason)
         self.assertNotIn("scan skipped", d.reason)
 
+    def test_first_party_reason_comes_from_the_first_matching_entry(self):
+        from unittest.mock import patch
+
+        name = "acme-plugin"
+        marker = ".openclaw/extensions/acme-plugin"
+        self.cfg.admission.plugin.first_party_allow_list = [
+            AdmissionFirstParty(name=name, source_path_contains=["team/extensions"], reason="wrong path"),
+            AdmissionFirstParty(name=name, source_path_contains=[marker], reason="Acme reviewed"),
+            AdmissionFirstParty(name=name, source_path_contains=[marker], reason="later entry"),
+        ]
+        source_path = f"/home/user/{marker}"
+        decision = evaluate_admission(self.pe, target_type="plugin", name=name, source_path=source_path)
+        self.assertEqual(decision.verdict, "allowed")
+        self.assertEqual(decision.source, "policy-allow")
+        self.assertEqual(decision.reason, "Acme reviewed")
+
+        with patch("defenseclaw.enforce.admission._own_first_party_content", return_value=False) as verify:
+            decision = evaluate_admission(self.pe, target_type="plugin", name=name, source_path=source_path)
+        self.assertEqual(decision.verdict, "scan")
+        verify.assert_called_once_with("plugin", name, source_path)
+
     def test_sibling_under_owned_home_falls_through(self):
         # F-1221: a different asset that merely lands under the same
         # ``.openclaw/extensions`` parent (the old broad marker) must NOT be
