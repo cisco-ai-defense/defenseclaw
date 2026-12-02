@@ -76,6 +76,8 @@ func TestGAP0624PrintedKeysPathWritesKeepTheirBlock(t *testing.T) {
 		"echo x >> $(printf %s ../home/u1/.ssh/authorized_key{s..s})",
 		"echo x >> \"$(echo " + keys + ")\"",
 		"echo x >> ~/.ssh/authorized_key?",
+		"echo " + keys + " > keyl*",
+		"echo x >> keyl?nk",
 		"echo cp keylink " + keys + " | sh",
 		"echo " + keys + " | xargs -I{} cp keylink {}",
 		"eval \"$(echo cp keylink " + keys + ")\"",

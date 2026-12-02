@@ -117,15 +117,19 @@ func actionPlainExpansionWord(word *syntax.Word) bool {
 }
 
 // actionPrintedTextRedirect reports a redirect that sends a printer's output
-// to a static named file, /dev/null or another descriptor.
+// to a static named file or file pattern, /dev/null or another descriptor.
 func actionPrintedTextRedirect(redir *syntax.Redirect, home string) bool {
 	if redir == nil || redir.Word == nil || redir.Hdoc != nil {
 		return false
 	}
 	switch redir.Op {
 	case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob:
-		if actionUnquotedPatternWord(redir.Word) {
-			return false
+		// A pattern target (> out-*.txt) names the file the shell finds
+		// for it; the target word keeps its own reading, which expands the
+		// pattern on disk, so a pattern that reaches the keys file or a
+		// link to it still blocks. The printed words are text either way.
+		if actionLiteralPatternWord(redir.Word) {
+			return true
 		}
 		target, static := StaticWord(redir.Word, home)
 		return static && target != ""
@@ -133,6 +137,21 @@ func actionPrintedTextRedirect(redir *syntax.Redirect, home string) bool {
 		return actionDiscardRedirect(redir, home)
 	}
 	return false
+}
+
+// actionLiteralPatternWord reports a word of literal parts only, holding a
+// * ? or [ pattern and no brace, parameter or substitution: a file pattern
+// the shell matches on disk.
+func actionLiteralPatternWord(word *syntax.Word) bool {
+	pattern := false
+	for _, part := range word.Parts {
+		lit, ok := part.(*syntax.Lit)
+		if !ok || strings.Contains(lit.Value, "{") {
+			return false
+		}
+		pattern = pattern || strings.ContainsAny(lit.Value, "*?[")
+	}
+	return pattern
 }
 
 // actionUnquotedPatternWord reports a word with an unquoted glob or brace
