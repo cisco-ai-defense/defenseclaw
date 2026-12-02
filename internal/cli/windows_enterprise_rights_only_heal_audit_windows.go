@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -128,13 +129,25 @@ func windowsRightsOnlyHealAuditFiles(dir string) []string {
 	return names
 }
 
+// windowsRightsOnlyHealAuditInvalid is a saved row the guardian removes:
+// it is not a trusted rights-only heal row, and reading it again cannot
+// change that.
+type windowsRightsOnlyHealAuditInvalid struct{ reason string }
+
+func (e windowsRightsOnlyHealAuditInvalid) Error() string { return e.reason }
+
 // readWindowsRightsOnlyHealAudit reads one saved row: an administrator-only
 // file, at most windowsRightsOnlyHealAuditMaxBytes, holding a rights-only
-// heal event.
+// heal event. A file that fails one of those checks is a
+// windowsRightsOnlyHealAuditInvalid error; an error opening or reading it is
+// returned as it is. The trust check opens the file for its attributes and
+// descriptor only, which another process's sharing mode or byte-range lock
+// does not refuse, so a file held by a scanner or backup tool is judged on
+// its access list and only its read fails.
 func readWindowsRightsOnlyHealAudit(path string) (audit.Event, error) {
 	var event audit.Event
 	if !windowsRightsOnlyHealAuditTrusted(path) {
-		return event, errors.New("an account other than the administrators can change it")
+		return event, windowsRightsOnlyHealAuditInvalid{"an account other than the administrators can change it"}
 	}
 	file, err := os.Open(path)
 	if err != nil {
@@ -146,13 +159,13 @@ func readWindowsRightsOnlyHealAudit(path string) (audit.Event, error) {
 		return event, err
 	}
 	if len(data) > windowsRightsOnlyHealAuditMaxBytes {
-		return event, fmt.Errorf("it is larger than %d bytes", windowsRightsOnlyHealAuditMaxBytes)
+		return event, windowsRightsOnlyHealAuditInvalid{fmt.Sprintf("it is larger than %d bytes", windowsRightsOnlyHealAuditMaxBytes)}
 	}
 	if err := json.Unmarshal(data, &event); err != nil {
-		return event, err
+		return event, windowsRightsOnlyHealAuditInvalid{"it is not an audit row: " + err.Error()}
 	}
 	if event.Action != string(audit.ActionRightsOnlyHeal) {
-		return event, fmt.Errorf("it holds a %q row", event.Action)
+		return event, windowsRightsOnlyHealAuditInvalid{fmt.Sprintf("it holds a %q row", event.Action)}
 	}
 	return event, nil
 }
@@ -161,7 +174,10 @@ func readWindowsRightsOnlyHealAudit(path string) (audit.Event, error) {
 // oldest first, and stops at the first one it cannot send; the next try
 // comes after a backoff (10 s, doubling to 5 min). A row the gateway refuses
 // for good windowsHolderAuditMaxRejects times, or one that is not a trusted
-// row, is removed with a log line. The guardian calls it after each check.
+// rights-only heal row, is removed with a log line. A row it cannot read
+// (another process holds it: a sharing or lock violation) is kept for the
+// next try after the backoff, and the rows after it are still sent. The
+// guardian calls it after each check.
 func deliverWindowsRightsOnlyHealAudit(stderr io.Writer) {
 	if !windowsRightsOnlyHealAuditMu.TryLock() {
 		return
@@ -174,13 +190,20 @@ func deliverWindowsRightsOnlyHealAudit(stderr io.Writer) {
 	if err != nil {
 		return
 	}
-	var failure error
+	var failure, unread error
 	for _, name := range windowsRightsOnlyHealAuditFiles(dir) {
 		path := filepath.Join(dir, name)
 		event, err := readWindowsRightsOnlyHealAudit(path)
-		if err != nil {
+		var invalid windowsRightsOnlyHealAuditInvalid
+		switch {
+		case errors.As(err, &invalid):
 			fmt.Fprintf(stderr, "[hook-guardian] warn: removed the rights-only heal audit row %s, which it cannot send: %v\n", path, err)
 			_ = os.Remove(path)
+			continue
+		case errors.Is(err, fs.ErrNotExist):
+			continue
+		case err != nil:
+			unread = err
 			continue
 		}
 		if failure = windowsRightsOnlyHealAuditPost(event); failure == nil {
@@ -200,6 +223,9 @@ func deliverWindowsRightsOnlyHealAudit(stderr io.Writer) {
 			}
 		}
 		break
+	}
+	if failure == nil {
+		failure = unread
 	}
 	if failure == nil {
 		windowsRightsOnlyHealAuditFails, windowsRightsOnlyHealAuditNext, windowsRightsOnlyHealAuditLastErr = 0, time.Time{}, ""

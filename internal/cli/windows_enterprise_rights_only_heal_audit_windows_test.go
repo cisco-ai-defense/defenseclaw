@@ -147,6 +147,10 @@ func TestGAP2388RightsOnlyHealAuditDelivery(t *testing.T) {
 		if err := os.WriteFile(foreign, []byte(`{"action":"connector-hook-tampered","target":"x"}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		malformed := filepath.Join(dir, windowsRightsOnlyHealAuditPrefix+"3"+windowsRightsOnlyHealAuditSuffix)
+		if err := os.WriteFile(malformed, []byte(`{"action":"rights-only-heal",`), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		temporary := filepath.Join(dir, windowsRightsOnlyHealAuditPrefix+"2"+windowsRightsOnlyHealAuditSuffix+".tmp-7")
 		if err := os.WriteFile(temporary, []byte(`{}`), 0o600); err != nil {
 			t.Fatal(err)
@@ -160,6 +164,9 @@ func TestGAP2388RightsOnlyHealAuditDelivery(t *testing.T) {
 		}
 		if _, err := os.Stat(foreign); !os.IsNotExist(err) || !strings.Contains(log.String(), "cannot send") {
 			t.Fatalf("the untrusted row was not removed (%v, log %q)", err, log.String())
+		}
+		if _, err := os.Stat(malformed); !os.IsNotExist(err) || !strings.Contains(log.String(), "not an audit row") {
+			t.Fatalf("the malformed row was not removed with its reason (%v, log %q)", err, log.String())
 		}
 		if _, err := os.Stat(temporary); err != nil {
 			t.Fatalf("a writer's temporary file is not a row: %v", err)
@@ -244,5 +251,104 @@ func TestGAP2593RightsOnlyHealAuditRefusesAUserWritableRow(t *testing.T) {
 	}
 	if left := windowsRightsOnlyHealAuditFiles(dir); len(left) != 0 {
 		t.Fatalf("rows left: %v", left)
+	}
+}
+
+// holdWindowsRightsOnlyHealAuditRow opens path the way a scanner or backup
+// tool can: with no sharing (a later open fails with a sharing violation) or
+// with a byte-range lock on the whole file (a later read fails with a lock
+// violation). release closes the handle.
+func holdWindowsRightsOnlyHealAuditRow(t *testing.T, path string, lock bool) (release func()) {
+	t.Helper()
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	share := uint32(0)
+	if lock {
+		share = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE
+	}
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ, share, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatalf("hold %s: %v", path, err)
+	}
+	if lock {
+		var overlapped windows.Overlapped
+		if err := windows.LockFileEx(handle, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, ^uint32(0), ^uint32(0), &overlapped); err != nil {
+			_ = windows.CloseHandle(handle)
+			t.Fatalf("lock %s: %v", path, err)
+		}
+	}
+	released := false
+	release = func() {
+		if !released {
+			released = true
+			_ = windows.CloseHandle(handle)
+		}
+	}
+	t.Cleanup(release)
+	return release
+}
+
+// rel-1-0-10 GAP-2594: a row another process holds (a sharing or a lock
+// violation on the read) is kept and sent at the first try after the
+// backoff once it is released; the rows after it are still sent at once.
+// With the real writer and the real trust check (elevated) the held row is
+// still judged trusted, so it is never removed for being held.
+func TestGAP2594HeldRightsOnlyHealAuditRowIsKept(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		lock bool
+		real bool
+	}{
+		{"sharing violation", false, false},
+		{"lock violation", true, false},
+		{"sharing violation real check", false, true},
+		{"lock violation real check", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.real && !windows.GetCurrentProcessToken().IsElevated() {
+				t.Skip("needs an elevated token (the real writer sets an Administrators owner)")
+			}
+			dir, posted, _ := rightsOnlyHealAuditFixture(t)
+			if tc.real {
+				windowsRightsOnlyHealAuditWrite = writeWindowsBundleAdminFile
+				windowsRightsOnlyHealAuditTrusted = managed.WindowsAdminOnlyRecord
+			}
+			now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+			windowsHeldSwapNow = func() time.Time { return now }
+			saveWindowsRightsOnlyHealAudit("hook-guardian", managed.RightsOnlyHealed{Path: "held", Label: "held"})
+			time.Sleep(2 * time.Millisecond)
+			saveWindowsRightsOnlyHealAudit("hook-guardian", managed.RightsOnlyHealed{Path: "after", Label: "after"})
+			saved := windowsRightsOnlyHealAuditFiles(dir)
+			if len(saved) != 2 {
+				t.Fatalf("saved %v, want two rows", saved)
+			}
+			held := filepath.Join(dir, saved[0])
+			release := holdWindowsRightsOnlyHealAuditRow(t, held, tc.lock)
+
+			var log strings.Builder
+			deliverWindowsRightsOnlyHealAudit(&log)
+			if len(*posted) != 1 || (*posted)[0].Target != "after" {
+				t.Fatalf("posted %+v (log %q), want only the row after the held one", *posted, log.String())
+			}
+			if left := windowsRightsOnlyHealAuditFiles(dir); len(left) != 1 || left[0] != saved[0] {
+				t.Fatalf("rows left %v (log %q), want the held row kept", left, log.String())
+			}
+			if strings.Contains(log.String(), "removed") || !strings.Contains(log.String(), "kept and retried") {
+				t.Fatalf("log %q, want the held row named as kept", log.String())
+			}
+
+			release()
+			deliverWindowsRightsOnlyHealAudit(&log)
+			if len(*posted) != 1 {
+				t.Fatal("tried again before the backoff ended")
+			}
+			now = now.Add(time.Hour)
+			deliverWindowsRightsOnlyHealAudit(&log)
+			if len(*posted) != 2 || (*posted)[1].Target != "held" || len(windowsRightsOnlyHealAuditFiles(dir)) != 0 {
+				t.Fatalf("after release and backoff: posted %+v, rows %v", *posted, windowsRightsOnlyHealAuditFiles(dir))
+			}
+		})
 	}
 }
