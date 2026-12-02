@@ -74,6 +74,8 @@ The lifecycle requires:
 - `data_dir: /opt/cisco/defenseclaw/runtime`;
 - `gateway.api_bind: 127.0.0.1` and `gateway.api_port: 18970`, if you set them.
 
+`ensure` also takes a `config_version: 8` file: it migrates it to 9, keeps `config.yaml.v8.bak` and `migration-v9.json`, and warns `config_version_8`.
+
 ```yaml title="config.yaml"
 config_version: 9
 deployment_mode: managed_enterprise

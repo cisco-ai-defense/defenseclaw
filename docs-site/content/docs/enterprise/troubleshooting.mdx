@@ -344,7 +344,7 @@ The policy commands read the managed config, which only administrators can read.
 </Accordion>
 <Accordion title='Doctor warns "config.yaml was edited outside the DefenseClaw writer"' id="doctor-warns-configyaml-was-edited-outside-the-defenseclaw-writer">
 
-Someone wrote `config.yaml` in place, so `config.generation.json` does not record its bytes. On a managed host the apply trigger runs `ensure`, which records the edit as the next generation or reverts it. In bundle mode, a plain config is refused with `bundle_required` and an edit is reverted on Linux and macOS.
+Someone wrote `config.yaml` in place, so `config.generation.json` does not record its bytes. On a managed Linux or macOS host the apply trigger runs `ensure`, which records the edit as the next generation or reverts it. In bundle mode, a plain config is refused with `bundle_required` and an edit is reverted on Linux and macOS.
 
 **Fix.** Wait for the apply run, or run `ensure`. If `status` warns `config_rejected`, fix the rejected edit. Change the config through your MDM or `ensure --config`.
 
