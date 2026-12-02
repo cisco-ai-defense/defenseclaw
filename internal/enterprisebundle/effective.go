@@ -161,7 +161,7 @@ func loadConfigAtPath(b *Bundle, root, configPath, dataDir, platform string) (*c
 	// Device validation checks the source schema before interpreting values.
 	// Do that before RenderConfig treats a value as a bundle path: an unknown
 	// setting must name the setting even when its value looks like an asset.
-	if err := config.ValidateV8SchemaBytes(ConfigName, source); err != nil {
+	if err := config.ValidateV8SchemaBytesForPlatform(ConfigName, source, platform); err != nil {
 		return nil, nil, refuse(CodeConfigInvalid, ConfigName, "%s", boundedDetail(err.Error()))
 	}
 	rendered, err := renderConfigForPlatform(b, root, platform)
@@ -172,7 +172,7 @@ func loadConfigAtPath(b *Bundle, root, configPath, dataDir, platform string) (*c
 		return nil, nil, refuse(CodeConfigInvalid, ConfigName, "%s", boundedDetail(message))
 	}
 	if _, err := config.ParseCompileObservabilityV8(configPath, rendered, config.ObservabilityV8CompileOptions{
-		DefaultDataDir: dataDir, Secrets: bundleSecretProbe{}, TolerateDeniedPaths: true,
+		DefaultDataDir: dataDir, Secrets: bundleSecretProbe{}, TolerateDeniedPaths: true, Platform: platform,
 	}); err != nil {
 		return nil, nil, refuse(CodeConfigInvalid, ConfigName, "%s", boundedDetail(err.Error()))
 	}
@@ -238,7 +238,7 @@ func validateTargetConfig(b *Bundle, cfg *config.Config, rendered []byte, platfo
 			return refuse(CodeConfigInvalid, ConfigName, "%s", boundedDetail(err.Error()))
 		}
 		compiled, err := config.ParseCompileObservabilityV8(cfg.ConfigFilePath, rendered, config.ObservabilityV8CompileOptions{
-			DefaultDataDir: layout.DataDir, Secrets: bundleSecretProbe{}, TolerateDeniedPaths: true,
+			DefaultDataDir: layout.DataDir, Secrets: bundleSecretProbe{}, TolerateDeniedPaths: true, Platform: platform,
 		})
 		if err != nil {
 			return refuse(CodeConfigInvalid, ConfigName, "%s: %s", platform, boundedDetail(err.Error()))

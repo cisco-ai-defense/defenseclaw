@@ -4608,33 +4608,19 @@ func SecureClientSource(raw []byte) bool {
 // v9DocumentDeploymentMode is the document's deployment_mode, or its pin
 // (managed.DeploymentModeEnv) when one is set.
 func v9DocumentDeploymentMode(root *yaml.Node) string {
-	mode := normalizeDeploymentMode(yamlScalarValue(v8YAMLMapValue(root, "deployment_mode")))
-	if env := strings.TrimSpace(os.Getenv(managed.DeploymentModeEnv)); env != "" {
-		mode = normalizeDeploymentMode(env)
-	}
-	return mode
+	return runningV8ProfileHost().deploymentMode(root)
 }
 
 // v9ManagedDocument reports whether the document is a managed deployment,
 // on either profile.
 func v9ManagedDocument(root *yaml.Node) bool {
-	return managed.IsManagedEnterprise(v9DocumentDeploymentMode(root))
+	return runningV8ProfileHost().managedDocument(root)
 }
 
 // v9SecureClientDocument reports whether the document is a managed
 // deployment on the Secure Client profile (pinned or configured).
 func v9SecureClientDocument(root *yaml.Node) bool {
-	if !v9ManagedDocument(root) {
-		return false
-	}
-	mode := v9DocumentDeploymentMode(root)
-	declared := yamlScalarValue(v8YAMLMapValue(v8YAMLMapValue(root, "enterprise"), "profile"))
-	profile, err := managed.ResolveEnterpriseProfile(runtime.GOOS, mode, os.Getenv(managed.EnterpriseProfileEnv), declared)
-	if err != nil {
-		// An unresolvable pin is never treated as permission to move rows.
-		return !managed.IsStandaloneProfile(managed.NormalizeEnterpriseProfile(declared))
-	}
-	return managed.IsSecureClientProfile(profile)
+	return runningV8ProfileHost().secureClientDocument(root)
 }
 
 func (m *v9Migrator) appendAssetRule(root *yaml.Node, row v9ActionRow, list string) bool {

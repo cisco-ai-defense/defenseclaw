@@ -23,8 +23,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"os"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -223,6 +221,12 @@ func ParseV8YAML(source string, data []byte) (*V8YAMLDocument, error) {
 }
 
 func parseV8YAML(source string, data []byte) (*V8YAMLDocument, error) {
+	return parseV8YAMLFor(runningV8ProfileHost(), source, data)
+}
+
+// parseV8YAMLFor is parseV8YAML with the enterprise profile resolved on
+// host (ParseV8YAMLForPlatform).
+func parseV8YAMLFor(host v8ProfileHost, source string, data []byte) (*V8YAMLDocument, error) {
 	if len(data) > V8YAMLMaxSourceBytes {
 		return nil, v8Error(source, V8YAMLErrorSourceTooLarge, "$", nil,
 			"configuration source exceeds the 4 MiB limit", "reduce the source to 4 MiB or less")
@@ -257,13 +261,13 @@ func parseV8YAML(source string, data []byte) (*V8YAMLDocument, error) {
 	if err := walker.validate(root, "$", 1); err != nil {
 		return nil, err
 	}
-	if err := validateV8YAMLVersion(source, root); err != nil {
+	if err := validateV8YAMLVersion(host, source, root); err != nil {
 		return nil, err
 	}
 	if err := validateCoworkVMSensorSource(source, root); err != nil {
 		return nil, err
 	}
-	if v9SecureClientDocument(root) {
+	if host.secureClientDocument(root) {
 		// Secure Client stays on v8 and rejects v9-only provider routing.
 		if node := v8YAMLMapValue(root, "llm_providers"); node != nil {
 			return nil, v8Error(source, V8YAMLErrorLegacyKeyForbidden, "$.llm_providers", node,
@@ -284,7 +288,7 @@ func parseV8YAML(source string, data []byte) (*V8YAMLDocument, error) {
 	if err := rejectV9RemovedKeys(source, root); err != nil {
 		return nil, err
 	}
-	if !v9SecureClientDocument(root) {
+	if !host.secureClientDocument(root) {
 		dropRetiredScannerKeys(root)
 	}
 	foldOpenShellEnumCase(root)
@@ -400,7 +404,7 @@ func (w *v8YAMLWalker) validate(node *yaml.Node, path string, depth int) error {
 	return nil
 }
 
-func validateV8YAMLVersion(source string, root *yaml.Node) (err error) {
+func validateV8YAMLVersion(host v8ProfileHost, source string, root *yaml.Node) (err error) {
 	value := v8YAMLMapValue(root, "config_version")
 	if value == nil {
 		return v8Error(source, V8YAMLErrorVersionRequired, "$.config_version", root,
@@ -424,12 +428,12 @@ func validateV8YAMLVersion(source string, root *yaml.Node) (err error) {
 	}()
 	if version >= ConfigVersionV9 && version <= MaxSupportedConfigVersion {
 		// Secure Client stays on config_version 8, with its own diagnostics.
-		if err := validateV8YAMLEnterpriseProfile(source, root); err != nil {
+		if err := validateV8YAMLEnterpriseProfile(host, source, root); err != nil {
 			return err
 		}
 	}
 	switch {
-	case version > v8YAMLConfigVersion && v9SecureClientDocument(root):
+	case version > v8YAMLConfigVersion && host.secureClientDocument(root):
 		return v8Error(source, V8YAMLErrorVersionUnsupported, "$.config_version", value,
 			fmt.Sprintf("config was written by a newer DefenseClaw (config_version %d)", version),
 			newerConfigAction)
@@ -455,14 +459,14 @@ func validateV8YAMLVersion(source string, root *yaml.Node) (err error) {
 // secure_client on Linux. The version check would otherwise read such a
 // document as a Secure Client source and blame a supported config_version
 // (GAP-0023). The runtime loader refuses the same documents.
-func validateV8YAMLEnterpriseProfile(source string, root *yaml.Node) error {
-	if !v9ManagedDocument(root) {
+func validateV8YAMLEnterpriseProfile(host v8ProfileHost, source string, root *yaml.Node) error {
+	if !host.managedDocument(root) {
 		return nil
 	}
 	enterprise := v8YAMLMapValue(root, "enterprise")
 	node := v8YAMLMapValue(enterprise, "profile")
 	allowed := "standalone or secure_client"
-	if runtime.GOOS == "linux" {
+	if host.goos == "linux" {
 		allowed = "standalone"
 	}
 	if node != nil && (node.Kind != yaml.ScalarNode || node.ShortTag() != "!!str") {
@@ -474,8 +478,8 @@ func validateV8YAMLEnterpriseProfile(source string, root *yaml.Node) error {
 		return v8Error(source, V8YAMLErrorProfileInvalid, "$.enterprise.profile", node,
 			"enterprise.profile is not a supported profile", "set it to "+allowed)
 	}
-	pinned := managed.NormalizeEnterpriseProfile(os.Getenv(managed.EnterpriseProfileEnv))
-	if _, err := managed.ResolveEnterpriseProfile(runtime.GOOS, v9DocumentDeploymentMode(root), pinned, declared); err == nil {
+	pinned := managed.NormalizeEnterpriseProfile(host.getenv(managed.EnterpriseProfileEnv))
+	if _, err := managed.ResolveEnterpriseProfile(host.goos, host.deploymentMode(root), pinned, declared); err == nil {
 		return nil
 	}
 	at := node

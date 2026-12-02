@@ -3061,7 +3061,7 @@ func LoadRuntimeV8InspectionCandidateFromBytes(configFile string, raw []byte) (*
 // platform are supplied explicitly so cross-platform signing never inherits
 // the signer's environment or operating system defaults.
 func LoadRuntimeV8InspectionCandidateForLayout(configFile string, raw []byte, dataDir, goos string) (*Config, error) {
-	document, err := ParseV8YAML(configFile, raw)
+	document, err := ParseV8YAMLForPlatform(configFile, raw, goos)
 	if err != nil {
 		return nil, err
 	}
@@ -3268,6 +3268,15 @@ func loadConfigSourceCheckedWithLayout(
 	// signer and the enforcing gateway. Per-user model env and host hardware
 	// detection are not policy inputs for this profile.
 	deterministicDefaults := inspection || managedStandaloneSource(sourceBytes)
+	// An offline bundle for another OS resolves Secure Client for that OS,
+	// with none of the signer's pinned profile (ParseV8YAMLForPlatform).
+	profileTarget := ""
+	if inspection {
+		profileTarget = targetGOOS
+	}
+	secureClient := func(cfg *Config, pinnedDeploymentMode string) bool {
+		return resolvesToSecureClientOn(v8ProfileHostFor(profileTarget), cfg, pinnedDeploymentMode)
+	}
 	pinnedDeploymentMode := ""
 	if !inspection {
 		pinnedDeploymentMode = normalizeDeploymentMode(os.Getenv(managed.DeploymentModeEnv))
@@ -3294,7 +3303,7 @@ func loadConfigSourceCheckedWithLayout(
 	if split := splitProfileSubtrees(sourceBytes); split != nil {
 		// Secure Client and a source the direct decode refuses keep the
 		// whole-source viper read.
-		if read = split.load(&cfg) && !resolvesToSecureClient(&cfg, pinnedDeploymentMode); !read {
+		if read = split.load(&cfg) && !secureClient(&cfg, pinnedDeploymentMode); !read {
 			cfg = Config{}
 			viper.Reset()
 			viper.SetConfigFile(configFile)
@@ -3319,7 +3328,7 @@ func loadConfigSourceCheckedWithLayout(
 	// Viper lowercases keys in open maps. Preserve the source spelling of
 	// server-specific request fields, which can be case sensitive.
 	if viper.InConfig("guardrail.judge.extra_body") {
-		parsed, err := ParseV8YAML(configFile, sourceBytes)
+		parsed, err := ParseV8YAMLForPlatform(configFile, sourceBytes, profileTarget)
 		if err != nil {
 			return nil, err
 		}
@@ -3337,13 +3346,13 @@ func loadConfigSourceCheckedWithLayout(
 	}
 	foldV8ScannerKeys(&cfg)
 	cleanCustomPackPaths(&cfg)
-	if err := restoreRuntimeV8GuardrailConnectors(&cfg, configFile, sourceBytes); err != nil {
+	if err := restoreRuntimeV8GuardrailConnectors(&cfg, configFile, sourceBytes, profileTarget); err != nil {
 		return nil, err
 	}
 	if err := restoreSignaturePackDigests(&cfg, sourceBytes, configFile); err != nil {
 		return nil, err
 	}
-	if !resolvesToSecureClient(&cfg, pinnedDeploymentMode) {
+	if !secureClient(&cfg, pinnedDeploymentMode) {
 		restoreEmptyGuardrailProfiles(&cfg)
 	}
 	cfg.ConfigFilePath = configFile
@@ -3354,9 +3363,9 @@ func loadConfigSourceCheckedWithLayout(
 	cfg.legacyConnectorRouteSelectors = legacyConnectorRouteSelectorPaths(viper.Get("observability.destinations"))
 	// Move retired connector IDs to their replacement before any connector
 	// key is normalized or checked for duplicates.
-	migrateConnectorSelection(&cfg, resolvesToSecureClient(&cfg, pinnedDeploymentMode))
+	migrateConnectorSelection(&cfg, secureClient(&cfg, pinnedDeploymentMode))
 
-	if err := checkRuntimeConfigVersion(cfg.ConfigVersion, resolvesToSecureClient(&cfg, pinnedDeploymentMode)); err != nil {
+	if err := checkRuntimeConfigVersion(cfg.ConfigVersion, secureClient(&cfg, pinnedDeploymentMode)); err != nil {
 		return nil, err
 	}
 	cfg.DeploymentMode = normalizeDeploymentMode(cfg.DeploymentMode)
@@ -3786,9 +3795,10 @@ func restoreEmptyGuardrailProfiles(cfg *Config) {
 //   - llm_providers: header and alias map keys keep their case.
 //
 // The strict parse of those bytes is shared (ParseV8YAML), so a large source is
-// not parsed again for them (GAP-0264).
-func restoreRuntimeV8GuardrailConnectors(cfg *Config, configFile string, raw []byte) error {
-	document, err := ParseV8YAML(configFile, raw)
+// not parsed again for them (GAP-0264). profileTarget is the bundle target
+// platform of an offline inspection (ParseV8YAMLForPlatform), else empty.
+func restoreRuntimeV8GuardrailConnectors(cfg *Config, configFile string, raw []byte, profileTarget string) error {
+	document, err := ParseV8YAMLForPlatform(configFile, raw, profileTarget)
 	if err != nil {
 		return err
 	}
