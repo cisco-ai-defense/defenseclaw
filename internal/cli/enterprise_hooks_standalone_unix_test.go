@@ -572,6 +572,9 @@ func TestEnterpriseHookWorkerAnswersWhenDiscoveryBlocks(t *testing.T) {
 // the limit and the parent reported a timeout.
 func TestEnterpriseHookWorkerShortLimitBlockedScanStillAnswers(t *testing.T) {
 	useEnterpriseHookWorkerHelper(t, "blocked-version-real-share")
+	// The race runtime sleeps for a second at exit by default, consuming
+	// the answer margin after the worker has already written its response.
+	enterpriseHookWorkerExtraEnv = append(enterpriseHookWorkerExtraEnv, "GORACE=atexit_sleep_ms=0")
 	response, err := runEnterpriseHookWorker(context.Background(), selfWorkerAccount(t), enterpriseHookWorkerRequest{
 		Operation: enterpriseHookWorkerOpDiscover, Connectors: []string{"codex", "hermes"}, TimeoutSeconds: 5,
 	})
