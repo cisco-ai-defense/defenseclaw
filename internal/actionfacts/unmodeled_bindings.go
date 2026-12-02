@@ -120,11 +120,15 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 				value, known = simpleStaticWord(typed.Value, nil)
 			}
 			assigned[typed.Name.Value] = true
-			if typed.Array != nil {
+			if typed.Array != nil || typed.Index != nil && typed.Value != nil {
 				if arrayValues[typed.Name.Value] == nil {
-					arrayValues[typed.Name.Value] = &unmodeledArrayValues{at: map[int]bool{}}
+					arrayValues[typed.Name.Value] = &unmodeledArrayValues{at: map[int]bool{}, zshAt: map[int]bool{}}
 				}
-				arrayValues[typed.Name.Value].add(typed)
+				if typed.Array != nil {
+					arrayValues[typed.Name.Value].add(typed)
+				} else {
+					arrayValues[typed.Name.Value].addElement(typed)
+				}
 			}
 			if prior, seen := literals[typed.Name.Value]; !known || seen && prior != value {
 				ambiguous[typed.Name.Value] = true
@@ -201,12 +205,13 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 					}
 				}
 			}
-			if typed.Name != nil && typed.Array != nil && arrayValues[typed.Name.Value].held() && unmodeledReachesWriteBy(file, readsUnheld, 0) {
-				// T9: the walk binds no element of an array assignment; a
-				// write target anywhere in the body (a function declared
-				// before the assignment runs after it) reads an element it
-				// gives a value the walk does not hold, or a name bound from
-				// one, in any shell (rel-1-0-10:GAP-2558).
+			if typed.Name != nil && (typed.Array != nil || typed.Index != nil) && arrayValues[typed.Name.Value].held() && unmodeledReachesWriteBy(file, readsUnheld, 0) {
+				// T9: the walk binds no element of an array or element
+				// assignment; a write target anywhere in the body (a
+				// function declared before the assignment runs after it)
+				// reads an element it gives a value the walk does not hold,
+				// or a name bound from one, in any shell
+				// (rel-1-0-10:GAP-2558).
 				mark("T9")
 			}
 		case *syntax.CallExpr:
@@ -541,8 +546,9 @@ type unmodeledArrayValues struct {
 	// position (an append, a key made at run time, after an element that
 	// may stand for any number of elements).
 	any bool
-	// at are the positions of such elements.
-	at map[int]bool
+	// at are the positions of such elements in bash, zshAt in zsh (an
+	// element assignment a[N] is position N in bash, N-1 in zsh).
+	at, zshAt map[int]bool
 	// length is the number of elements when one assignment of known
 	// positions sets them all, -1 otherwise.
 	length int
@@ -578,7 +584,7 @@ func (values *unmodeledArrayValues) add(assign *syntax.Assign) {
 			if unplaced || many {
 				values.any = true
 			} else {
-				values.at[position] = true
+				values.at[position], values.zshAt[position] = true, true
 			}
 		}
 		unplaced = unplaced || many
@@ -588,7 +594,7 @@ func (values *unmodeledArrayValues) add(assign *syntax.Assign) {
 
 // held reports an array with an element the walk holds no value for.
 func (values *unmodeledArrayValues) held() bool {
-	return values != nil && (values.any || len(values.at) != 0)
+	return values != nil && (values.any || len(values.at) != 0 || len(values.zshAt) != 0)
 }
 
 // reads reports an expansion of the array that may read such an element:
@@ -600,7 +606,7 @@ func (values *unmodeledArrayValues) reads(exp *syntax.ParamExp, flavors ShellFla
 		return true
 	}
 	if exp.Index == nil {
-		return flavors.Has(FlavorZsh) || values.at[0]
+		return flavors.Has(FlavorZsh) && len(values.zshAt) != 0 || flavors.Has(FlavorBash) && values.at[0]
 	}
 	if unary, isUnary := exp.Index.(*syntax.UnaryArithm); isUnary && unary.Op == syntax.Minus && !unary.Post {
 		// A count from the end: the same element in bash and zsh.
@@ -622,7 +628,25 @@ func (values *unmodeledArrayValues) reads(exp *syntax.ParamExp, flavors ShellFla
 	if err != nil || at < 0 {
 		return true
 	}
-	return flavors.Has(FlavorBash) && values.at[at] || flavors.Has(FlavorZsh) && at >= 1 && values.at[at-1]
+	return flavors.Has(FlavorBash) && values.at[at] || flavors.Has(FlavorZsh) && at >= 1 && values.zshAt[at-1]
+}
+
+// addElement records an element assignment NAME[N]=VALUE: the walk does not
+// bind an element from a value it does not hold (rel-1-0-10:GAP-2558).
+func (values *unmodeledArrayValues) addElement(assign *syntax.Assign) {
+	values.length = -1
+	if unheld, _ := unmodeledElementValue(assign.Value); !unheld {
+		return
+	}
+	at, err := strconv.Atoi(unmodeledIndexLit(assign.Index))
+	if err != nil || at < 0 {
+		values.any = true
+		return
+	}
+	values.at[at] = true
+	if at >= 1 {
+		values.zshAt[at-1] = true
+	}
 }
 
 // unmodeledIndexLit is the literal text of an array index, "" for none.
