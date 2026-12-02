@@ -46,5 +46,8 @@ func (s *Sidecar) prewarmClaudeCodeHomeSkillWalk() {
 	if err != nil || !filepath.IsAbs(home) {
 		return
 	}
-	claudecodepath.PrewarmHookProjectSkillDirs(home)
+	prewarmHookProjectSkillDirs(home)
 }
+
+// prewarmHookProjectSkillDirs starts the walk; tests replace it.
+var prewarmHookProjectSkillDirs = claudecodepath.PrewarmHookProjectSkillDirs
