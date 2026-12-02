@@ -30,6 +30,8 @@ type unixTetragonOptions struct {
 	readyFor    string
 	user        string
 	json        bool
+	out         string
+	observe     bool
 }
 
 // newUnixKernelCommand is `enterprise linux kernel`: the root view of the
@@ -84,8 +86,14 @@ pause expires or resume removes it. It survives helper and Tetragon restarts,
 and reboots unless --until-reboot is given. It is a runtime action, not a
 config change.
 
-These commands read the helper's state files and write only the pause file;
-they never connect to Tetragon. Run as root:
+shield-policy (Preview, Shirudo hosts) writes this host's policy for the
+DefenseClaw agent shield: dc_policy.bin, from enterprise.kernel.controls and
+the enrolled accounts' agent installs, and the rule table the sensor helper
+reads. You build and sign the shield with your own Shirudo key.
+
+These commands read the helper's state files and write only the pause file
+(shield-policy writes its two files into --out); they never connect to
+Tetragon. Run as root:
 sudo ` + managed.StandaloneGatewayPath("linux") + ` enterprise linux kernel ...
 
 Exit codes: 0 success, 1 failure, 2 invalid arguments.`,
@@ -104,6 +112,7 @@ Exit codes: 0 success, 1 failure, 2 invalid arguments.`,
 		newUnixTetragonActionCommand("status", "Show the kernel controls, the burn-in of each user, your policies, pauses, overrides and orphans (read-only)"),
 		newUnixTetragonActionCommand("pause", "Pause kernel enforcement for every user on this host until the pause expires (default 4h, at most 7d)"),
 		newUnixTetragonActionCommand("resume", "Remove the pause; the sensor helper re-applies enterprise.kernel"),
+		newUnixTetragonActionCommand("shield-policy", "Write this host's Shirudo agent-shield policy and rule table for you to build and sign (Preview)"),
 	)
 	return group
 }
@@ -130,6 +139,9 @@ func newUnixTetragonActionCommand(action, summary string) *cobra.Command {
 		flags.Var(&readyForValue{mode: &opts.readyFor}, "ready-for", "check what moving to this mode needs: consume, observe or enforce (default: the mode the config asks for)")
 	case "status":
 		flags.StringVar(&opts.user, "user", "", "show one enrolled user, by name or uid")
+	case "shield-policy":
+		flags.StringVar(&opts.out, "out", "", "the folder to write dc_policy.bin and shirudo-rules.json into: absolute, owned by root, writable only by root")
+		flags.BoolVar(&opts.observe, "observe", false, "write an observe-only policy (would-deny records, nothing refused) whatever enterprise.kernel.mode is")
 	}
 	flags.BoolVar(&opts.json, "json", false, "print the result as JSON")
 	return cmd

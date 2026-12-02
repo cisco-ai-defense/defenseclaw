@@ -799,6 +799,10 @@ type TetragonOptions struct {
 	Reason      string
 	// User narrows status to one enrolled user, by name or uid.
 	User string
+	// Out and Observe are shield-policy's: the folder it writes into, and
+	// an observe-only policy whatever the mode.
+	Out     string
+	Observe bool
 }
 
 // TetragonReport is the result of `enterprise linux kernel <action>`, and
@@ -1043,6 +1047,8 @@ func RunTetragon(ctx context.Context, env *Env, opts TetragonOptions) *TetragonR
 	}
 	dirs := env.sensorDirs()
 	switch opts.Action {
+	case TetragonActionShieldPolicy:
+		return finish(env.writeShieldPolicy(rep, opts.Out, opts.Observe))
 	case TetragonActionStatus:
 	case TetragonActionPause:
 		if opts.UntilReboot && opts.For != 0 {
