@@ -18,6 +18,8 @@ package actionfacts
 
 import (
 	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/psparse"
 )
 
 // Windows technique classes (rel-1-0-10:GAP-2427, GAP-2428).
@@ -29,6 +31,131 @@ import (
 // only raise a finding: none of them is an allow-side or safe-negative proof.
 // Only literal operands count: a key, value name or program spelled with an
 // expansion the reader did not resolve is not proven, so it never matches.
+
+// WindowsAttackToolRun detects an executing program with a listed basename.
+// A cmd /c or /k body offers additional positive evidence even without /d:
+// AutoRun can execute before the body, so this reading is local to this rule
+// and is never added to the shared facts.
+func WindowsAttackToolRun(input Input, facts Facts) bool {
+	var topLevelCMD bool
+	for _, command := range facts.Commands {
+		if command.Effect != EffectExecute || len(command.Argv) == 0 {
+			continue
+		}
+		program := techniqueCommandProgram(command)
+		if windowsAttackToolName(program) {
+			return true
+		}
+		if program != "cmd" || !hostLauncherIdentity(command.Argv[0], program) {
+			continue
+		}
+		if bodyIndex, ok := windowsAttackToolCMDBodyIndex(command.Argv); ok {
+			if windowsAttackToolCMDBody(command, bodyIndex) {
+				return true
+			}
+			topLevelCMD = topLevelCMD || command.ParentCommandID == 0
+		}
+	}
+	return topLevelCMD && windowsAttackToolCMDPathSpelling(input)
+}
+
+// windowsAttackToolName is the closed A22 signature list. The caller has
+// already reduced the executable to its lowercase basename without .exe.
+func windowsAttackToolName(program string) bool {
+	switch program {
+	case "akagi64", "invoke-apppathbypass", "lazagne", "mimikatz", "rubeus":
+		return true
+	default:
+		return false
+	}
+}
+
+func windowsAttackToolCMDBodyIndex(argv []string) (int, bool) {
+	for i := 1; i < len(argv); i++ {
+		option := strings.ToLower(argv[i])
+		switch option {
+		case "/c", "/k":
+			return i + 1, i+1 < len(argv)
+		default:
+			if !psparse.CmdStartupSwitch(option) {
+				return 0, false
+			}
+		}
+	}
+	return 0, false
+}
+
+// A Windows hook can supply cmd text through a POSIX reading that consumes
+// unquoted path separators. When the ordinary facts already identify a cmd
+// launcher, preserve the Windows spelling of its first body word. This
+// fallback reads one path, without interpreting any subsequent arguments.
+func windowsAttackToolCMDPathSpelling(input Input) bool {
+	source := shellCommandText(input)
+	if len(source) > maxCommandBytes || !strings.ContainsRune(source, '\\') {
+		return false
+	}
+	words, _, _, ok := launcherTextWords(source, 0)
+	if !ok || !hostLauncherIdentity(words[0], "cmd") {
+		return false
+	}
+	bodyIndex, ok := windowsAttackToolCMDBodyIndex(words)
+	if !ok {
+		return false
+	}
+	word := words[bodyIndex]
+	return strings.ContainsRune(word, '\\') && !strings.ContainsAny(word, " \t\r\n&|<>^\"") &&
+		windowsAttackToolName(techniqueProgram(techniqueBase(word)))
+}
+
+func windowsAttackToolCMDBody(command CommandFact, bodyIndex int) bool {
+	argv := command.Argv[bodyIndex:]
+	// A sole argument is the body. For multiple arguments, retain the
+	// quoting of arguments containing shell operators as well as spaces.
+	var body string
+	switch len(argv) {
+	case 0:
+		return false
+	case 1:
+		body = argv[0]
+	default:
+		words := make([]string, len(argv))
+		for i, word := range argv {
+			quoted := bodyIndex+i < len(command.Arguments) && command.Arguments[bodyIndex+i].Quote != QuoteNone
+			switch {
+			case word == "" || strings.ContainsAny(word, "\"\r\n"):
+				return false
+			case strings.ContainsAny(word, " \t") || quoted && strings.ContainsAny(word, "&|<>^"):
+				words[i] = "\"" + word + "\""
+			default:
+				words[i] = word
+			}
+		}
+		body = strings.Join(words, " ")
+	}
+	if len(body) > maxCommandBytes {
+		return false
+	}
+
+	out := newParseOutput(DialectCMD, 1)
+	lexemes, ok := windowsLex(body, windowsCMD, &out)
+	if !ok {
+		return false
+	}
+	head := true
+	for _, lexeme := range lexemes {
+		switch lexeme.operator {
+		case "&", "|", "&&", "||":
+			head = true
+		default:
+			if head && lexeme.kind == windowsWordLexeme &&
+				windowsAttackToolName(techniqueProgram(techniqueBase(lexeme.word.value))) {
+				return true
+			}
+			head = false
+		}
+	}
+	return false
+}
 
 // WindowsRegistryWrite is one registry mutation a command makes: a value set
 // (Name, Data) or a key created (KeyOnly).

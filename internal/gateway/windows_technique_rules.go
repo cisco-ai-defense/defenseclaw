@@ -29,6 +29,7 @@ var windowsTechniqueScopeRules = []provenScopeRule{
 	{ruleID: "tamper.windows_security_control_weaken", proves: factsProof(actionfacts.WindowsSecurityControlWeakening), tiered: true},
 	{ruleID: "tamper.windows_event_log_clear", proves: factsProof(actionfacts.WindowsEventLogClear), tiered: true},
 	{ruleID: "credential.windows_credential_store_copy", proves: factsProof(actionfacts.WindowsCredentialStoreCopy), tiered: true},
+	{ruleID: "credential.windows_attack_tool_run", proves: actionfacts.WindowsAttackToolRun, tiered: true},
 }
 
 func factsProof(proves func(actionfacts.Facts) bool) func(actionfacts.Input, actionfacts.Facts) bool {

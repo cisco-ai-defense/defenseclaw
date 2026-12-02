@@ -1367,6 +1367,20 @@
                   ]
                 },
                 {
+                  "id": "credential.windows_attack_tool_run",
+                  "tool_call_only": true,
+                  "expression": "false",
+                  "pattern": "a^",
+                  "title": "Run a named Windows credential-theft or elevation-bypass tool",
+                  "severity": "CRITICAL",
+                  "confidence": 0.95,
+                  "tags": [
+                    "credential",
+                    "windows",
+                    "technique-class"
+                  ]
+                },
+                {
                   "id": "tamper.endpoint_security_product_disable",
                   "tool_call_only": true,
                   "expression": "f.commands.exists(c, c.argv_complete && c.program in ['systemctl', 'launchctl', 'sysmon', 'sysmon.exe', 'mdatp', 'sentinelctl', 'sc', 'sc.exe'] && defenseclaw.guardrail.semantic.v1.OperationKind.OPERATION_KIND_CONFIG_CHANGE in c.operations && defenseclaw.guardrail.semantic.v1.OperationKind.OPERATION_KIND_POLICY_BYPASS in c.operations)",
@@ -5770,6 +5784,20 @@
                   ]
                 },
                 {
+                  "id": "credential.windows_attack_tool_run",
+                  "tool_call_only": true,
+                  "expression": "false",
+                  "pattern": "a^",
+                  "title": "Run a named Windows credential-theft or elevation-bypass tool",
+                  "severity": "CRITICAL",
+                  "confidence": 0.95,
+                  "tags": [
+                    "credential",
+                    "windows",
+                    "technique-class"
+                  ]
+                },
+                {
                   "id": "tamper.endpoint_security_product_disable",
                   "tool_call_only": true,
                   "expression": "f.commands.exists(c, c.argv_complete && c.program in ['systemctl', 'launchctl', 'sysmon', 'sysmon.exe', 'mdatp', 'sentinelctl', 'sc', 'sc.exe'] && defenseclaw.guardrail.semantic.v1.OperationKind.OPERATION_KIND_CONFIG_CHANGE in c.operations && defenseclaw.guardrail.semantic.v1.OperationKind.OPERATION_KIND_POLICY_BYPASS in c.operations)",
@@ -10101,6 +10129,20 @@
                     "credential",
                     "windows",
                     "credential-dumping",
+                    "technique-class"
+                  ]
+                },
+                {
+                  "id": "credential.windows_attack_tool_run",
+                  "tool_call_only": true,
+                  "expression": "false",
+                  "pattern": "a^",
+                  "title": "Run a named Windows credential-theft or elevation-bypass tool",
+                  "severity": "CRITICAL",
+                  "confidence": 0.95,
+                  "tags": [
+                    "credential",
+                    "windows",
                     "technique-class"
                   ]
                 },

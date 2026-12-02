@@ -32,7 +32,7 @@ type gap2427PackRule struct {
 	Severity   string `yaml:"severity"`
 }
 
-// The four rules fire only from their code owner: a pack expression or
+// The technique rules fire only from their code owner: a pack expression or
 // pattern would be a semantic rule with no owner, which enforces at CRITICAL
 // in every tier wherever it matches.
 func TestGAP2427TechniqueRulesFireOnlyFromTheirOwner(t *testing.T) {

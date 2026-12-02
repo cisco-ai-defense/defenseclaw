@@ -2653,6 +2653,34 @@
       ]
     },
     {
+      "id": "RECIPE-credential.windows_attack_tool_run",
+      "title": "Run a named Windows credential-theft or elevation-bypass tool",
+      "kind": "rule:command",
+      "body": {
+        "id": "credential.windows_attack_tool_run",
+        "tool_call_only": true,
+        "expression": "false",
+        "pattern": "a^",
+        "title": "Run a named Windows credential-theft or elevation-bypass tool",
+        "severity": "CRITICAL",
+        "confidence": 0.95,
+        "tags": [
+          "credential",
+          "windows",
+          "technique-class"
+        ]
+      },
+      "why": "Pattern shipped in the bundled strict rule pack (commands.yaml). Severity CRITICAL.",
+      "examples": [],
+      "counterexamples": [],
+      "source": "policies/guardrail/strict/rules/commands.yaml",
+      "tags": [
+        "credential",
+        "windows",
+        "technique-class"
+      ]
+    },
+    {
       "id": "RECIPE-tamper.endpoint_security_product_disable",
       "title": "Disable or uninstall an exact endpoint-security product",
       "kind": "rule:command",

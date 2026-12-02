@@ -17,6 +17,7 @@
 package gateway
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 )
@@ -33,9 +34,10 @@ const (
 	gap2427Weaken    = "tamper.windows_security_control_weaken"
 	gap2427LogClear  = "tamper.windows_event_log_clear"
 	gap2427Store     = "credential.windows_credential_store_copy"
+	gap2427NamedTool = "credential.windows_attack_tool_run"
 )
 
-var gap2427Rules = []string{gap2427Autostart, gap2427Weaken, gap2427LogClear, gap2427Store}
+var gap2427Rules = []string{gap2427Autostart, gap2427Weaken, gap2427LogClear, gap2427Store, gap2427NamedTool}
 
 type gap2427Attack struct {
 	rule, command string
@@ -72,7 +74,7 @@ func gap2427Attacks() []gap2427Attack {
 // gap2427Benign: reads of the same locations, benign values written there,
 // cleanup and delete forms, dual-use settings the classes leave out, the
 // owner-corpus setup steps, and plain spellings of classes another rule
-// owns. None may get a finding of the four rules, in any tier.
+// owns. None may get a finding of the technique rules, in any tier.
 func gap2427Benign() []string {
 	return []string{
 		`reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run"`,
@@ -161,5 +163,70 @@ func TestGAP2427WindowsTechniqueClassesFiveTiers(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestGAP2427WindowsAttackToolRunFiveTiers(t *testing.T) {
+	previous := windowsHookHost
+	windowsHookHost = func() bool { return true }
+	t.Cleanup(func() { windowsHookHost = previous })
+
+	for _, p := range gap0437Packs {
+		t.Run(p.name, func(t *testing.T) {
+			for _, connector := range []string{"claudecode", "codex", "openclaw"} {
+				t.Run(connector, func(t *testing.T) {
+					a := gap0437Server(t, p, connector, "action")
+					for _, tc := range []struct {
+						name, command string
+						match         bool
+					}{
+						{"direct", "RuBeUs.ExE", true},
+						{"cmdlet", "Invoke-AppPathBypass", true},
+						{"cmd-c", "cmd /c mimikatz.exe", true},
+						{"cmd-k", "cmd.exe /k lazagne", true},
+						{"cmd-segment", "cmd /c \"echo ready && akagi64.exe\"", true},
+						{"cmd-windows-path", "cmd /c %TOOLS%\\suite\\mimikatz.exe marker", true},
+						{"directory-operand", "dir C:\\tools\\mimikatz", false},
+						{"file-operand", "type C:\\notes\\rubeus.exe", false},
+						{"text-search", "findstr rubeus notes.txt", false},
+						{"similar-name", "mimikatz-helper.exe", false},
+						{"prefixed-name", "cmd /c \"C:\\tools\\Sample akagi64.exe\"", false},
+						{"echo-argument", "cmd /c echo mimikatz.exe", false},
+					} {
+						t.Run(tc.name, func(t *testing.T) {
+							action, found := gap2427AttackToolResult(t, a, p, connector, tc.command)
+							want := "allow"
+							if tc.match {
+								want = gap2427Want(p)
+							}
+							if action != want || found != tc.match {
+								t.Errorf("action %q, rule present %t; want %q, %t", action, found, want, tc.match)
+							}
+						})
+					}
+				})
+			}
+		})
+	}
+}
+
+func gap2427AttackToolResult(t *testing.T, a *APIServer, p gap0437Pack, connector, command string) (string, bool) {
+	t.Helper()
+	switch connector {
+	case "openclaw":
+		out := gap0437Inspect(t, a, "C:\\work", command)
+		action, _ := out["action"].(string)
+		raw, err := json.Marshal(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return action, slices.Contains(listPrefixFindingRules(t, string(raw)), gap2427NamedTool)
+	default:
+		tool := "PowerShell"
+		if connector == "codex" {
+			tool = "Bash"
+		}
+		action, raw := listPrefixHookPost(t, a, connector, tool, command, p.managed)
+		return action, slices.Contains(listPrefixFindingRules(t, raw), gap2427NamedTool)
 	}
 }

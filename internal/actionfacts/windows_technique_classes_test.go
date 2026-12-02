@@ -91,3 +91,40 @@ func TestWindowsTechniqueClassReadings(t *testing.T) {
 		})
 	}
 }
+
+func TestWindowsAttackToolRun(t *testing.T) {
+	for _, test := range []struct {
+		name, command string
+		dialect       Dialect
+		want          bool
+	}{
+		{"basename", "MIMIKATZ", DialectCMD, true},
+		{"quoted program path", "\"C:\\Program Files\\Tools\\RuBeUs.ExE\"", DialectCMD, true},
+		{"cmd command", "cmd /c C:\\tools\\mimikatz.exe", DialectPowerShell, true},
+		{"cmd cmdline after enable", "cmd.exe /D /C rubeus.EXE", DialectPowerShell, true},
+		{"cmd ampersand", "cmd /c 'echo ok & lazagne.exe'", DialectPowerShell, true},
+		{"cmd pipe", "cmd /k 'echo ok | akagi64.exe'", DialectPowerShell, true},
+		{"cmd and", "cmd /c 'echo ok && akagi64.exe'", DialectPowerShell, true},
+		{"cmd or", "cmd /c 'echo ok || akagi64.exe'", DialectPowerShell, true},
+		{"cmd literal quoted program", "cmd /c '\"C:\\Program Files\\Tools\\rubeus.exe\" marker'", DialectPowerShell, true},
+		{"cmd literal basename in dynamic directory", "cmd /c %TOOLS%\\mimikatz.exe", DialectPowerShell, true},
+		{"cmd Windows path spelling under POSIX", "cmd /c %TOOLS%\\suite\\mimikatz.exe marker", DialectPOSIX, true},
+		{"cmd Windows path argument under POSIX", "cmd /c echo %TOOLS%\\suite\\mimikatz.exe", DialectPOSIX, false},
+		{"directory operand", "dir C:\\tools\\mimikatz", DialectCMD, false},
+		{"file operand", "type C:\\notes\\rubeus.exe", DialectCMD, false},
+		{"suffix", "mimikatz-helper.exe", DialectCMD, false},
+		{"prefix", "\"C:\\tools\\Sample akagi64.exe\"", DialectCMD, false},
+		{"cmd echo", "cmd /c echo mimikatz.exe", DialectPowerShell, false},
+		{"cmd echo with quoted pipe", "cmd /c echo \"notes | rubeus.exe\"", DialectPowerShell, false},
+		{"cmd echo with isolated quoted pipe", "cmd /c echo \"|\" rubeus.exe", DialectPowerShell, false},
+		{"cmd echo with caret", "cmd /c 'echo notes ^& rubeus.exe'", DialectPowerShell, false},
+		{"non-cmd wrapper", "echo cmd /c rubeus.exe", DialectPowerShell, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			input := Input{Tool: "shell", Command: test.command, CWD: "C:\\repo", DialectHint: test.dialect}
+			if got := WindowsAttackToolRun(input, Analyze(input)); got != test.want {
+				t.Errorf("got %t, want %t", got, test.want)
+			}
+		})
+	}
+}
