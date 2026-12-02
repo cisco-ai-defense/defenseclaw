@@ -266,16 +266,20 @@ def test_windows_waits_for_the_gateway_and_keeps_its_exit_code(monkeypatch: pyte
     monkeypatch.setattr("defenseclaw.gateway.resolve_gateway_binary", lambda: "C:/dc/defenseclaw-gateway.exe")
     monkeypatch.setattr(cmd_substrate, "os", os_view("nt"))
     monkeypatch.setattr(cmd_substrate, "_execv", lambda *_: pytest.fail("exec on Windows"))
-    calls: list[list[str]] = []
+    calls: list[tuple[list[str], bool]] = []
 
     def fake_run(argv: list[str], check: bool) -> subprocess.CompletedProcess:
-        calls.append(argv)
+        # As subprocess.run does: with check the gateway's non-zero status
+        # raises instead of becoming the stub's exit code.
+        calls.append((argv, check))
+        if check:
+            raise subprocess.CalledProcessError(2, argv)
         return subprocess.CompletedProcess(argv, 2)
 
     monkeypatch.setattr(cmd_substrate, "_run", fake_run)
     result = CliRunner().invoke(substrate, args, obj=AppContext())
     assert result.exit_code == 2, result.output
-    assert calls == [["C:/dc/defenseclaw-gateway.exe", "substrate", *args]]
+    assert calls == [(["C:/dc/defenseclaw-gateway.exe", "substrate", *args], False)]
 
 
 def test_a_missing_gateway_binary_is_a_plain_error(monkeypatch: pytest.MonkeyPatch) -> None:
