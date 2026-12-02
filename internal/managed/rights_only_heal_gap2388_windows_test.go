@@ -177,6 +177,62 @@ func TestGAP2388RightsOnlyHealRefusals(t *testing.T) {
 	}
 }
 
+// The read under the heal refuses a leaf that is a link (a symbolic link at
+// the file's name is opened as itself, never followed) and a file with a
+// second name (a hard link elsewhere could change the same bytes later). The
+// leaf verdict is pinned to drift, so the read's own refusal is what holds.
+func TestGAP2388LinkedLeafIsNotHealed(t *testing.T) {
+	for name, c := range map[string]struct {
+		link func(t *testing.T, path string) string
+		want string
+	}{
+		"symbolic link at the leaf": {
+			link: func(t *testing.T, path string) string {
+				link := path + ".link"
+				if err := os.Symlink(path, link); err != nil {
+					t.Skipf("cannot create a symbolic link here: %v", err)
+				}
+				return link
+			},
+			want: "not a plain file",
+		},
+		"second name": {
+			link: func(t *testing.T, path string) string {
+				from, err := windows.UTF16PtrFromString(path + ".second")
+				if err != nil {
+					t.Fatal(err)
+				}
+				to, err := windows.UTF16PtrFromString(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := windows.CreateHardLink(from, to, 0); err != nil {
+					t.Fatalf("create a second name: %v", err)
+				}
+				return path
+			},
+			want: "has 2 names",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path, record, calls, publish, _ := rightsOnlyFixture(t)
+			leaf := rightsOnlyLeafDrift
+			t.Cleanup(func() { rightsOnlyLeafDrift = leaf })
+			rightsOnlyLeafDrift = func(path, _ string) *UntrustedPrincipalError {
+				return &UntrustedPrincipalError{Path: path, SID: "S-1-5-32-545"}
+			}
+			target := c.link(t, path)
+			healed, err := HealStandaloneRightsOnlyDrift(RightsOnlyHeal{Path: target, Label: "fixture", Record: record, Limit: 1 << 20, Publish: publish})
+			if healed || *calls != 0 || err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("heal = %v %v (publish calls %d), want the %q refusal", healed, err, *calls, c.want)
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != "ok" {
+				t.Fatalf("content after the refusal = %q %v", got, err)
+			}
+		})
+	}
+}
+
 // A drifted folder above the file is never healed: a new file in it is no
 // safer. Only the real standalone walk judges folders.
 func TestGAP2388FolderDriftIsNotHealed(t *testing.T) {

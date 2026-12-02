@@ -15,7 +15,9 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config/configwrite"
+	"github.com/defenseclaw/defenseclaw/internal/hookcli"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 	"golang.org/x/sys/windows"
 )
 
@@ -171,24 +173,46 @@ func TestGAP2388RightsOnlyHealScope(t *testing.T) {
 	managed.MarkStandaloneLifecycleProcess()
 	t.Cleanup(managed.UnmarkStandaloneLifecycleProcess)
 	claude, codex, config := windowsRightsOnlyHealClaude, windowsRightsOnlyHealCodex, windowsRightsOnlyHealConfig
+	standalone, roots := hookcli.WindowsManagedLayout.Standalone, hookcli.WindowsManagedLayout.Roots
 	t.Cleanup(func() {
 		windowsRightsOnlyHealClaude, windowsRightsOnlyHealCodex, windowsRightsOnlyHealConfig = claude, codex, config
+		hookcli.WindowsManagedLayout.Standalone, hookcli.WindowsManagedLayout.Roots = standalone, roots
 	})
+	state := t.TempDir()
+	configPath := filepath.Join(state, "etc", "config.yaml")
+	hookcli.WindowsManagedLayout.Roots = func(string) (winpath.EnterpriseRoots, error) {
+		return winpath.EnterpriseRoots{StateRoot: state}, nil
+	}
+	hookcli.WindowsManagedLayout.Standalone = func() (managed.StandaloneLayout, error) {
+		return managed.StandaloneLayout{ConfigPath: configPath, DataDir: filepath.Join(state, "runtime")}, nil
+	}
 	asked := map[string]int{}
 	windowsRightsOnlyHealClaude = func() (bool, error) { asked["claude"]++; return true, nil }
-	windowsRightsOnlyHealCodex = func(string) (bool, error) { asked["codex"]++; return true, nil }
-	windowsRightsOnlyHealConfig = func(string, func() managedConfigOwnership) (bool, error) { asked["config"]++; return true, nil }
+	windowsRightsOnlyHealCodex = func(record string) (bool, error) {
+		if record != filepath.Join(state, "install", "codex-requirements-ownership.json") {
+			t.Errorf("Codex heal record %q", record)
+		}
+		asked["codex"]++
+		return true, nil
+	}
+	windowsRightsOnlyHealConfig = func(path string, _ func() managedConfigOwnership) (bool, error) {
+		if path != configPath {
+			t.Errorf("config heal path %q, want %q", path, configPath)
+		}
+		asked["config"]++
+		return true, nil
+	}
 	got := healWindowsStandaloneRightsOnlyDrift(windowsRightsOnlyHealScope{})
-	if asked["claude"] != 1 || asked["config"] != 0 {
-		t.Fatalf("capture scope asked %v, want the drop-in and requirements.toml only", asked)
+	if asked["claude"] != 1 || asked["codex"] != 1 || asked["config"] != 0 || len(got) != 2 {
+		t.Fatalf("capture scope asked %v (lines %q), want the drop-in and requirements.toml only", asked, got)
 	}
 	for _, line := range got {
 		if !strings.Contains(line, "administrator-only access list") {
 			t.Fatalf("heal line %q does not say what changed", line)
 		}
 	}
-	healWindowsStandaloneRightsOnlyDrift(windowsRightsOnlyHealScope{config: true})
-	if asked["claude"] != 2 {
-		t.Fatalf("guardian scope asked %v", asked)
+	got = healWindowsStandaloneRightsOnlyDrift(windowsRightsOnlyHealScope{config: true})
+	if asked["claude"] != 2 || asked["codex"] != 2 || asked["config"] != 1 || len(got) != 3 {
+		t.Fatalf("guardian scope asked %v (lines %q), want all three once more", asked, got)
 	}
 }
