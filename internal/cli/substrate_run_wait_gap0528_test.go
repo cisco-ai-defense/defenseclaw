@@ -165,3 +165,72 @@ func TestRunRefusesOversizeBeforeCreate(t *testing.T) {
 		t.Fatalf("creates %d, error %v", creates.Load(), err)
 	}
 }
+
+// A run on a full pool tries the create again every few seconds, and every
+// try staged the copy and printed its Upload line again (ten copies on a
+// pool that stayed full). The line is printed once per run.
+func TestRunOnAFullPoolPrintsTheUploadLineOnce(t *testing.T) {
+	oldWait, oldPoll := substrateRunWorkerWait, substrateRunWorkerPoll
+	t.Cleanup(func() { substrateRunWorkerWait, substrateRunWorkerPoll = oldWait, oldPoll })
+	substrateRunWorkerWait, substrateRunWorkerPoll = time.Minute, 10*time.Millisecond
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var creates atomic.Int32
+	useFakeAdmin(t, &fakeAdmin{h: map[string]func(http.ResponseWriter, *http.Request){
+		"GET launcher": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"workspace_max_bytes":1048576}`))
+		},
+		"POST actors": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"Service Unavailable","reason":"no_free_worker"}`))
+			if creates.Add(1) == 3 {
+				cancel()
+			}
+		},
+		"GET actors": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"actors":[]}`))
+		},
+	}})
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := os.MkdirTemp(home, "dc-upload-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(project)
+	if err := os.WriteFile(filepath.Join(project, "main.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := substrateOpen(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := sandboxcli.ResolveHarness("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := substrateRunTarget{spec: spec, connName: spec.Name, profile: "eng", template: "claude"}
+	var errb strings.Builder
+	cmd := &cobra.Command{}
+	cmd.SetOut(new(strings.Builder))
+	cmd.SetErr(&errb)
+	f := &substrateRunFlags{}
+	_, err = substrateRunWaitingForWorker(ctx, cmd, func() (int, error) {
+		_, cerr := substrateCreate(t.Context(), cmd, s, target, f, api.CreateRequest{Name: "fix"}, project)
+		return 0, cerr
+	})
+	if err == nil || !strings.Contains(err.Error(), "no free worker") {
+		t.Fatalf("a pool that stays full: %v", err)
+	}
+	if creates.Load() != 3 {
+		t.Fatalf("creates %d, want 3", creates.Load())
+	}
+	if n := strings.Count(errb.String(), "Upload: "); n != 1 {
+		t.Fatalf("%d Upload lines over 3 tries, want 1; stderr %q", n, errb.String())
+	}
+}

@@ -43,7 +43,10 @@ type substrateRunFlags struct {
 	clone    string
 	// cloneHere: --clone named this checkout and the folder copy carries
 	// its upstream (set by substratePrepareCloneHere, not a flag).
-	cloneHere   bool
+	cloneHere bool
+	// uploadShown: the Upload line was printed. A run on a full pool
+	// stages the copy again at every try, and the line says the same.
+	uploadShown bool
 	ref         string
 	noUpload    bool
 	unmask      []string

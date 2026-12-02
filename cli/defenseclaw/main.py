@@ -736,6 +736,23 @@ def _whole_words_help_tree(command: click.Command, seen: set[int] | None = None)
 _whole_words_help_tree(cli)
 
 
+#: Commands whose words go to defenseclaw-gateway exactly as typed.
+VERBATIM_ARGV_COMMANDS = frozenset({"substrate"})
+
+
+def _windows_expand_args(argv: list[str]) -> bool:
+    """Whether Click may expand ``~``, environment variables and globs in *argv* on Windows.
+
+    cmd.exe and PowerShell hand a program its words unexpanded, so Click does it on Windows. The substrate
+    commands forward their words to the Go command, which reads them as a POSIX shell would have passed them: a
+    quoted ``--task "fix *.py"`` or ``--exclude 'data/**'`` must arrive as typed, not as the matching file names
+    (a task split into several words was refused with "pass agent arguments after --"). The root options are
+    all flags, so the first word that is not an option names the command.
+    """
+    command = next((arg for arg in argv if not arg.startswith("-")), "")
+    return command not in VERBATIM_ARGV_COMMANDS
+
+
 def _try_launch_tui() -> bool:
     """When invoked with no arguments on a TTY, launch the Textual TUI.
 
@@ -873,7 +890,7 @@ def main() -> None:
         if not _try_launch_tui():
             # GAP-2580: the TUI runs "python -m defenseclaw.main"; usage errors
             # must still name the command the user types.
-            cli(prog_name="defenseclaw")
+            cli(prog_name="defenseclaw", windows_expand_args=_windows_expand_args(sys.argv[1:]))
     except KeyboardInterrupt:
         # Ctrl+C outside Click's own handling (an import, the TUI handoff, the
         # upgrade's migration step) printed a Python traceback (GAP-0408).

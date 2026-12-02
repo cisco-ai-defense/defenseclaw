@@ -116,9 +116,14 @@ func substratePreflight(ctx context.Context, cmd *cobra.Command, s *substrateSes
 		}
 		return nil, fmt.Errorf("could not stage the folder: %w", err)
 	}
-	prepared.Preview(w)
-	if line := prepared.UpstreamLine(); line != "" {
-		fmt.Fprintln(w, line)
+	if !f.uploadShown {
+		prepared.Preview(w)
+		if line := prepared.UpstreamLine(); line != "" {
+			fmt.Fprintln(w, line)
+		}
+		// A batch shares f between tasks that run at once, so only a
+		// single run keeps the mark.
+		f.uploadShown = f.batch == ""
 	}
 	return prepared, nil
 }
