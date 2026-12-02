@@ -29,7 +29,7 @@ OpenCode V2 2.2.5 was checked live in per-user and managed installs on Linux, ma
 
 ## Setup
 
-Install OpenCode V2 first. V1 (`opencode-ai`) and V2 use the same `opencode` command, so remove V1 when npm installed it:
+Install OpenCode V2 first: DefenseClaw chooses OpenCode's hook contract by its installed version, so `defenseclaw setup opencode` stops without changing anything while OpenCode is not installed (the other agents write their configuration and warn that they are not ready until installed). V1 (`opencode-ai`) and V2 use the same `opencode` command, so remove V1 when npm installed it:
 
 ```bash
 npm uninstall -g opencode-ai
