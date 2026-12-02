@@ -150,7 +150,8 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 		if nestedFound {
 			return true
 		}
-		if !stateOnly && actionInterpreterBuildsKeyPath(file, cwd, home) {
+		if !stateOnly && actionInterpreterBuildsKeyPath(file, cwd, home) &&
+			(depth != 0 || actionNodeDataWriteWord(file, cwd, home) == nil) {
 			return true
 		}
 	}
@@ -256,6 +257,18 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 		var readOperands *actionReadOperands
 		if !stateOnly && !windowsHost && !spelledWindows && !actionPosixWindowsHome(home) {
 			readOperands = newActionReadOperands(command, cwd, home)
+		}
+		// The echo and printf calls of a command that only prints, and the
+		// code of one node -e call that writes inert data to a named file:
+		// their words are printed text, not write targets
+		// (actionPrintedTextCalls, actionNodeDataWriteWord, rel-1-0-6:GAP-0622,
+		// GAP-0624). A shell body is read at a deeper depth and keeps its
+		// reading: another program runs it.
+		var printed map[*syntax.CallExpr]bool
+		var nodeData *syntax.Word
+		if depth == 0 && !stateOnly && !windowsHost && !spelledWindows && !actionPosixWindowsHome(home) {
+			printed = actionPrintedTextCalls(file, home)
+			nodeData = actionNodeDataWriteWord(file, cwd, home)
 		}
 		// replacedEntries: the link entries plain mv calls replaced so far,
 		// in the order the walk reads the statements.
@@ -639,6 +652,10 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 				groupedCD := groupedReads[stmt] && actionCallChangesDirectory(call, home)
 				globRead = readOnly || pwdRead
 				for _, word := range call.Args {
+					if printed[call] && !actionUnquotedPatternWord(word) || word == nodeData {
+						judgedWords = append(judgedWords, word)
+						continue
+					}
 					if blankReads && len(removedEntries) == 0 && len(replacedEntries) == 0 {
 						judgedWords = append(judgedWords, word)
 					}

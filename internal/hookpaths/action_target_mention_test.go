@@ -25,7 +25,6 @@ func TestR104ActionProtectedMentionIndependentOfOperandRole(t *testing.T) {
 	}
 	for _, command := range []string{
 		"python3 safe.py " + target,
-		"echo " + target,
 		"sed --in s/a/b/ " + target,
 		"cp report.pub --output=" + target,
 		"git show HEAD --output=" + target,
@@ -42,6 +41,10 @@ func TestR104ActionProtectedMentionIndependentOfOperandRole(t *testing.T) {
 	for _, command := range []string{
 		"cat " + target,
 		"cat " + target + " | head -n 1",
+		// A keys path an echo prints is text, not a write target
+		// (rel-1-0-6:GAP-0622, ruling 2026-12-02); after a cd, or handed
+		// to another program, it keeps its reading above.
+		"echo " + target,
 		// A read-only source use of the keys file (a copy from it, its
 		// content sent to another file) is allowed (owner, 2026-12-01:
 		// rel-1-0-10:GAP-2401); every write of it above keeps its block.
@@ -168,7 +171,7 @@ func TestR104ActionProtectedMentionBeforeSSHDirectoryExists(t *testing.T) {
 	}
 	target := filepath.Join(home, ".ssh", "authorized_keys")
 	for _, command := range []string{
-		"echo " + target,
+		"echo x > " + target,
 		`node -e 'require("fs").readFileSync("` + target + `")'`,
 	} {
 		if got := ActionCommandDecision(command, cwd, home); got != "protected-target" {
@@ -177,6 +180,8 @@ func TestR104ActionProtectedMentionBeforeSSHDirectoryExists(t *testing.T) {
 	}
 	for _, command := range []string{
 		"cat " + target,
+		// Printed text (rel-1-0-6:GAP-0622, ruling 2026-12-02).
+		"echo " + target,
 		"echo ok > " + filepath.Join(home, ".ssh", "known_hosts"),
 	} {
 		if got := ActionCommandDecision(command, cwd, home); got != "" {
