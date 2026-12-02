@@ -111,6 +111,9 @@ type procNode struct {
 	// whose start is not recorded yet: it may belong to a hook call the
 	// feed folds, which the feed reports only when the call ends (hookCall).
 	held bool
+	// missed counts the complete samples in a row that lacked a process
+	// the kernel feed reported, while the feed streams (merge).
+	missed int
 }
 
 // procTree is one sandbox's process tree.
@@ -279,6 +282,16 @@ func (t *procTree) merge(c *collection, sampledAt, now time.Time, hold bool) (st
 			// and starting again, about once an hour). Another process at
 			// pid 1 has another start and ends it below.
 			if !seen[pid] && pid != 1 && node.FirstSeen.Before(sampledAt) {
+				// A process the kernel feed reported ends with the feed's
+				// exit: one complete sample that lacked it missed it (an
+				// idle sandbox recorded its running supervisor ending and,
+				// one sample later, starting again; tetragon-pr GAP-0113).
+				// A second sample in a row without it ends it, in case the
+				// feed lost the exit.
+				if hold && node.ExecID != "" && node.missed == 0 {
+					node.missed++
+					continue
+				}
 				exited = append(exited, t.exitLocked(node, now, nil))
 			}
 		}
@@ -299,6 +312,7 @@ func (t *procTree) merge(c *collection, sampledAt, now time.Time, hold bool) (st
 			t.live[p.PID] = node
 		}
 		node.PPID, node.UID, node.startTicks, node.Start = p.PPID, p.UID, p.StartTicks, c.started(p)
+		node.missed = 0
 		if p.Comm != "" {
 			node.Comm = p.Comm
 		}
