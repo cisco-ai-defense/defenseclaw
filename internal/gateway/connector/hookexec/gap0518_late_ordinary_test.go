@@ -8,6 +8,7 @@ package hookexec
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,20 +78,40 @@ func lateOrdinaryPayload(t *testing.T, project string, command any) string {
 	return string(body)
 }
 
-// lateOrdinaryScanBudget is ten times the slowest of five wall-clock runs of
-// both late scans over command on this box right now, and at least floor.
-// The scans are the work the answer budget must leave room for; how long
-// they take is the box's, not the product's.
-func lateOrdinaryScanBudget(t *testing.T, project string, command any, floor time.Duration) time.Duration {
+// maxLateScanWallRatio bounds how much longer both late scans take over the
+// long call than over the short one measured in the same pass. The work is
+// linear in the operands (8x here, plus fixed costs), so the ratio does not
+// move with the speed of the box, with competing load or with the race
+// detector, which slow both readings alike; a fixed millisecond limit would
+// (rel-1-0-10:GAP-2482).
+const maxLateScanWallRatio = 10
+
+// checkLateOrdinaryScanCost fails a late scan that costs more than a linear
+// share of its operands. A busy runner can stall one reading, and a stall only
+// adds time, so the first of five long-to-short pairs within the bound passes.
+func checkLateOrdinaryScanCost(t *testing.T, project, long, short string) {
 	t.Helper()
-	payload := []byte(lateOrdinaryPayload(t, project, command))
-	var slowest time.Duration
+	longPayload := []byte(lateOrdinaryPayload(t, project, long))
+	shortPayload := []byte(lateOrdinaryPayload(t, project, short))
+	lowest := math.MaxFloat64
 	for range 5 {
-		start := time.Now()
-		LateOrdinaryBothScans("", "claudecode", "PreToolUse", payload)
-		slowest = max(slowest, time.Since(start))
+		started := time.Now()
+		shortOrdinary := LateOrdinaryBothScans("", "claudecode", "PreToolUse", shortPayload)
+		shortTook := time.Since(started)
+		started = time.Now()
+		longOrdinary := LateOrdinaryBothScans("", "claudecode", "PreToolUse", longPayload)
+		longTook := time.Since(started)
+		if !shortOrdinary || !longOrdinary {
+			t.Fatalf("an ordinary call did not pass both scans: short=%v long=%v", shortOrdinary, longOrdinary)
+		}
+		ratio := float64(longTook) / float64(max(shortTook, time.Microsecond))
+		t.Logf("late scans: long %s, short %s, ratio %.1f", longTook, shortTook, ratio)
+		if ratio <= maxLateScanWallRatio {
+			return
+		}
+		lowest = min(lowest, ratio)
 	}
-	return max(floor, 10*slowest)
+	t.Fatalf("the late scans of the long call took at least %.1fx the time of the short one, want at most %dx", lowest, maxLateScanWallRatio)
 }
 
 // TestGAP0518LateOrdinaryCallFollowsTheOutageMode: a per-user call that its
@@ -125,9 +146,10 @@ func TestGAP0518LateOrdinaryCallFollowsTheOutageMode(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	productBudget := hookAnswerBudget
 	shortAnswerBudget(t, 400*time.Millisecond)
 	addr := hungGateway(t)
-	client, err := NewPerUserGatewayHTTPClient(2*time.Second, addr)
+	client, err := NewPerUserGatewayHTTPClient(productBudget+time.Second, addr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,13 +158,9 @@ func TestGAP0518LateOrdinaryCallFollowsTheOutageMode(t *testing.T) {
 		words[i] = fmt.Sprintf("lo%d.txt", i)
 	}
 	long := "touch " + strings.Join(words, " ")
-	// The late scan of a 2000-operand call runs inside the answer budget (a
-	// scan that has not finished at the deadline leaves the call closed, as
-	// it must). On a starved box the 400 ms budget of the short rows is
-	// shorter than that one scan, so the long rows get a budget of ten times
-	// the scan's own measured wall time on this box, never less than the
-	// short rows' (rel-1-0-10:GAP-2482; the product deadline is unchanged).
-	longBudget := lateOrdinaryScanBudget(t, project, long, 400*time.Millisecond)
+	t.Run("long scan cost", func(t *testing.T) {
+		checkLateOrdinaryScanCost(t, project, long, "touch "+strings.Join(words[:len(words)/8], " "))
+	})
 	for _, connector := range []string{"claudecode", "codex"} {
 		for _, tc := range []struct {
 			name    string
@@ -238,7 +256,10 @@ func TestGAP0518LateOrdinaryCallFollowsTheOutageMode(t *testing.T) {
 		} {
 			t.Run(connector+"/"+tc.name, func(t *testing.T) {
 				if command, ok := tc.command.(string); ok && strings.Contains(command, words[len(words)-1]) {
-					shortAnswerBudget(t, longBudget)
+					// Long inputs get the product's own answer window, so a
+					// scan that outlasts it fails here; the cost check above
+					// catches a smaller slowdown at any load.
+					shortAnswerBudget(t, productBudget)
 				}
 				result, _ := runAgainstGateway(t, connector, addr, func(opts *Options) {
 					opts.HTTPClient = client
