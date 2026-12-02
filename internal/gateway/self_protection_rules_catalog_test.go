@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"testing"
 )
@@ -42,11 +41,7 @@ func renderSelfProtectionRules(t *testing.T) []byte {
 
 func selfProtectionRulesPath(t *testing.T) string {
 	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller(0) failed; cannot locate policies/guardrail/self-protection-rules.json")
-	}
-	return filepath.Join(filepath.Dir(thisFile), "..", "..", "policies", "guardrail", "self-protection-rules.json")
+	return filepath.Join(repoRootFromTestFile(t), "policies", "guardrail", "self-protection-rules.json")
 }
 
 func TestSelfProtectionRulesJSONMatchesCode(t *testing.T) {
