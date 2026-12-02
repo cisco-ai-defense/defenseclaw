@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/enterprisehooks"
 	"github.com/defenseclaw/defenseclaw/internal/inventory"
 	"github.com/defenseclaw/defenseclaw/internal/unixidentity"
 )
@@ -34,11 +35,50 @@ type aiDiscoveryBurstFixture struct {
 	reads                 []aiDiscoveryBurstRead
 	burstStart, burstEnd  time.Time
 	permanentlyUnreadable bool
+	// unreadableFor, when set, decides per account and time whether the
+	// skill folder reads unreadable, in place of the two fields above.
+	unreadableFor func(user string, at time.Time) bool
+	f             *standaloneFixture
+	resolver      standaloneTestResolver
 }
 
 type aiDiscoveryBurstRead struct {
 	at     time.Duration
+	user   string
 	status string
+}
+
+// writeAIDiscoveryBurstHome gives home a Codex config and one skill folder.
+func writeAIDiscoveryBurstHome(t *testing.T, home string) {
+	t.Helper()
+	for path, body := range map[string]string{
+		filepath.Join(".codex", "config.toml"):              "model = \"x\"\n",
+		filepath.Join(".claude", "skills", "s", "SKILL.md"): "---\nname: s\n---\nbody\n",
+	} {
+		full := filepath.Join(home, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// addAccount enrolls one more account with its own home and uid. The home is
+// this test's user's, so its ownership check is answered as available.
+func (b *aiDiscoveryBurstFixture) addAccount(t *testing.T, name string) {
+	t.Helper()
+	uid := os.Getuid() + len(b.rows)
+	home := b.f.home(t, name, 0o700)
+	writeAIDiscoveryBurstHome(t, home)
+	b.resolver.accounts[name] = unixidentity.Account{Name: name, UID: uid, GID: os.Getgid(), Home: home, Shell: "/bin/bash"}
+	b.rows = append(b.rows, enterpriseHookReconcileRow{User: name, UserHome: home, Connector: "codex", OK: true, UID: uid})
+	previous := enterpriseHookCheckHome
+	enterpriseHookCheckHome = func(string, int) enterprisehooks.HomeCheck {
+		return enterprisehooks.HomeCheck{State: enterprisehooks.HomeAvailable}
+	}
+	t.Cleanup(func() { enterpriseHookCheckHome = previous })
 }
 
 func newAIDiscoveryBurstFixture(t *testing.T) *aiDiscoveryBurstFixture {
@@ -48,18 +88,7 @@ func newAIDiscoveryBurstFixture(t *testing.T) *aiDiscoveryBurstFixture {
 	f := newStandaloneFixture(t, resolver)
 	alice := f.home(t, "alice", 0o700)
 	resolver.accounts["alice"] = unixidentity.Account{Name: "alice", UID: uid, GID: gid, Home: alice, Shell: "/bin/bash"}
-	for path, body := range map[string]string{
-		filepath.Join(".codex", "config.toml"):              "model = \"x\"\n",
-		filepath.Join(".claude", "skills", "s", "SKILL.md"): "---\nname: s\n---\nbody\n",
-	} {
-		full := filepath.Join(alice, path)
-		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	writeAIDiscoveryBurstHome(t, alice)
 	cfg.AIDiscovery.Enabled = true
 	cfg.AIDiscovery.ScanIntervalMin = 1
 	b := &aiDiscoveryBurstFixture{
@@ -67,6 +96,7 @@ func newAIDiscoveryBurstFixture(t *testing.T) *aiDiscoveryBurstFixture {
 		dir:  inventory.UserScanDirForConfig(cfg),
 		rows: []enterpriseHookReconcileRow{{User: "alice", UserHome: alice, Connector: "codex", OK: true, UID: uid}},
 		t0:   time.Date(2026, 11, 23, 20, 0, 0, 0, time.UTC),
+		f:    f, resolver: resolver,
 	}
 	b.now.Store(b.t0.UnixNano())
 
@@ -77,7 +107,7 @@ func newAIDiscoveryBurstFixture(t *testing.T) *aiDiscoveryBurstFixture {
 		enterpriseHookAIDiscoveryNow, enterpriseHookAIDiscoveryWait = previousNow, previousWait
 		enterpriseHookAIDiscoveryState.Lock()
 		enterpriseHookAIDiscoveryState.running, enterpriseHookAIDiscoveryState.last = false, time.Time{}
-		enterpriseHookAIDiscoveryState.fingerprint, enterpriseHookAIDiscoveryState.retriesSpent = "", false
+		enterpriseHookAIDiscoveryState.fingerprint, enterpriseHookAIDiscoveryState.retriesSpent = "", nil
 		enterpriseHookAIDiscoveryState.Unlock()
 	})
 	enterpriseHookAIDiscoveryBreaker = newEnterpriseHookScanBreaker(3, time.Hour, 24*time.Hour)
@@ -93,6 +123,9 @@ func newAIDiscoveryBurstFixture(t *testing.T) *aiDiscoveryBurstFixture {
 		report := inventory.ScanUserHome(ctx, account.Home, account.User, account.UID, options, request.AIDiscovery.Catalog)
 		at := enterpriseHookAIDiscoveryNow()
 		unreadable := b.permanentlyUnreadable || (!at.Before(b.burstStart) && at.Before(b.burstEnd))
+		if b.unreadableFor != nil {
+			unreadable = b.unreadableFor(account.User, at)
+		}
 		status := inventory.SkillContentOK
 		if unreadable {
 			status = inventory.SkillContentUnreadable
@@ -113,7 +146,7 @@ func newAIDiscoveryBurstFixture(t *testing.T) *aiDiscoveryBurstFixture {
 			b.t.Error("the scan of the home reported no skill facts; the fixture does not cover a skill folder")
 		}
 		b.mu.Lock()
-		b.reads = append(b.reads, aiDiscoveryBurstRead{at: at.Sub(b.t0), status: status})
+		b.reads = append(b.reads, aiDiscoveryBurstRead{at: at.Sub(b.t0), user: account.User, status: status})
 		b.mu.Unlock()
 		return enterpriseHookWorkerResponse{Version: enterpriseHookWorkerProtocolVersion, AIDiscovery: &report}, nil
 	}
@@ -211,5 +244,39 @@ func TestStandaloneAIDiscoveryRetriesAnUnreadableSkillOnlyOnce(t *testing.T) {
 	b.tick(30 * time.Minute)
 	if got, want := len(b.snapshot()), 4+2*len(enterpriseHookAIDiscoveryRetryDelays); got != want {
 		t.Fatalf("passes after a clean pass and a new failure = %d, want %d (retries again)", got, want)
+	}
+}
+
+// GAP-2102: the quick retries are spent per account. A home whose skill
+// folder can never be read spends its own retries; another account whose
+// folder reads unreadable for a moment later still gets them, and its record
+// is replaced within the retry delays, not one interval later.
+func TestStandaloneAIDiscoveryOneUnreadableHomeKeepsAnothersRetries(t *testing.T) {
+	b := newAIDiscoveryBurstFixture(t)
+	b.addAccount(t, "bob")
+	burstStart, burstEnd := b.t0.Add(10*time.Minute), b.t0.Add(10*time.Minute+15*time.Second)
+	b.unreadableFor = func(user string, at time.Time) bool {
+		return user == "alice" || (!at.Before(burstStart) && at.Before(burstEnd))
+	}
+	b.tick(0) // alice's folder never reads: she spends her retries
+	b.tick(10 * time.Minute)
+	firstOK := time.Duration(-1)
+	for _, read := range b.snapshot() {
+		if read.user == "bob" && read.status == inventory.SkillContentOK && read.at >= burstEnd.Sub(b.t0) {
+			firstOK = read.at
+			break
+		}
+	}
+	if firstOK < 0 || firstOK-burstEnd.Sub(b.t0) > 40*time.Second {
+		t.Fatalf("bob's skill did not read ok within 40s of its burst while alice's home is unreadable (first ok %s, reads %+v)", firstOK, b.snapshot())
+	}
+	alice := 0
+	for _, read := range b.snapshot() {
+		if read.user == "alice" {
+			alice++
+		}
+	}
+	if want := 2 + 2*len(enterpriseHookAIDiscoveryRetryDelays); alice > want {
+		t.Fatalf("alice's home was scanned %d times, want at most %d", alice, want)
 	}
 }
