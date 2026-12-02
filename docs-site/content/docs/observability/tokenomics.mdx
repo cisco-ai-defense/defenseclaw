@@ -114,6 +114,8 @@ usd = (uncached*in + cache_read*(cr or in) + cache_creation*(cw or in)
 
 `in`, `out`, `cr`, `cw` and `rs` are the `input_per_mtok`, `output_per_mtok`, `cache_read_per_mtok`, `cache_write_per_mtok` and `reasoning_per_mtok` rates of the matching table entry, in USD per million tokens.
 
+An entry can carry one `long_context` tier: an `above_input_tokens` threshold and its own rates. A call whose prompt (input, cached tokens included) is over the threshold is priced entirely at the tier's rates, and its usage record carries the `long_context` reason. The default table gives the Claude Haiku 5.5 entries a tier at 100,000 tokens, five times the base rates. A call at or under the threshold, and an entry without a tier, use the entry's own rates.
+
 Cost has no value when:
 
 - the response had no input or output count,
@@ -147,7 +149,7 @@ The table is flat. Some billing features change the price in ways it cannot show
 | `service_tier:<tier>` | An Anthropic `priority` or `batch` tier, or an OpenAI `flex`, `priority` or `scale` tier. |
 | `cache_ttl_1h` | Anthropic cache writes with a one hour lifetime. |
 | `server_tools` | Anthropic web search or web fetch server tools. |
-| `long_context` | A Gemini Pro prompt of more than 200,000 tokens. |
+| `long_context` | A prompt over the `long_context` threshold of its price entry, or a Gemini Pro prompt of more than 200,000 tokens. |
 | `speed:fast` | Claude Code fast mode, in the agent OTLP import only. The reported cost of the call already includes it. |
 
 ## Metrics

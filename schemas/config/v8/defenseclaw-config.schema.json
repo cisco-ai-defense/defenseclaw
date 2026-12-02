@@ -4427,6 +4427,54 @@
                 "minimum": 0,
                 "maximum": 100000,
                 "description": "USD per million reasoning output tokens. Absent: priced at output_per_mtok."
+              },
+              "long_context": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "above_input_tokens",
+                  "input_per_mtok",
+                  "output_per_mtok"
+                ],
+                "description": "The row's long-context tier: a call whose prompt is over above_input_tokens is priced entirely at these rates, and its usage record carries defenseclaw.usage.partial long_context.",
+                "properties": {
+                  "above_input_tokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000000,
+                    "description": "A call whose prompt (input tokens, cached tokens included) is over this size is priced entirely at this tier."
+                  },
+                  "input_per_mtok": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100000,
+                    "description": "USD per million input tokens (uncached) of a call over the threshold."
+                  },
+                  "output_per_mtok": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100000,
+                    "description": "USD per million output tokens of a call over the threshold (reasoning included unless reasoning_per_mtok is set)."
+                  },
+                  "cache_read_per_mtok": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100000,
+                    "description": "USD per million cache-read input tokens of a call over the threshold. Absent: priced at this tier's input_per_mtok."
+                  },
+                  "cache_write_per_mtok": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100000,
+                    "description": "USD per million cache-creation input tokens of a call over the threshold. Absent: priced at this tier's input_per_mtok."
+                  },
+                  "reasoning_per_mtok": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100000,
+                    "description": "USD per million reasoning output tokens of a call over the threshold. Absent: priced at this tier's output_per_mtok."
+                  }
+                }
               }
             }
           }
