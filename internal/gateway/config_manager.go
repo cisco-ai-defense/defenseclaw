@@ -1502,6 +1502,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 		// Refused like a loaded candidate LiveReloadRefusal refuses below:
 		// the source is valid, it waits for the pod's restart.
 		m.permissionRetry = false
+		m.rejected = true
 		m.recordLoadError(ctx, refusal.reason, nil)
 		return err
 	}
@@ -1522,6 +1523,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 	m.permissionRetry = false
 	if oldCfg == nil || !config.CurrentSchemaVersion(oldCfg.ConfigVersion) ||
 		!config.CurrentSchemaVersion(next.ConfigVersion) {
+		m.rejected = true
 		m.recordLoadError(ctx, "schema_version", nil)
 		return fmt.Errorf("config reload: the configuration is from an older DefenseClaw; run 'defenseclaw migrate' first")
 	}
@@ -1531,6 +1533,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 	// profile, so switching it to managed_enterprise keeps its pre-profile
 	// behavior: deployment_mode is restart-required below.
 	if reason, err := config.ManagedReloadRefusal(oldCfg, next); err != nil {
+		m.rejected = true
 		m.recordLoadError(ctx, reason, nil)
 		return err
 	}
@@ -1539,6 +1542,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 	// so this reload must not apply part of it (GAP-0307).
 	if oldCfg != nil && oldCfg.Substrate.Enabled {
 		if reason, err := config.LiveReloadRefusal(oldCfg, next); err != nil {
+			m.rejected = true
 			m.recordLoadError(ctx, reason, nil)
 			return err
 		}
@@ -1710,6 +1714,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 			source.compiledV8,
 			sidecarObservabilityV8ManagedOptionsFromConfig(next, source.raw),
 		); err != nil {
+			m.rejected = true
 			m.recordLoadError(ctx, "managed_destination_rejected", nil)
 			if m.health != nil {
 				m.setConfigHealth(StateError, err.Error(), map[string]interface{}{
@@ -1876,6 +1881,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 		return nil
 	}
 	if m.applySnapshot == nil {
+		m.rejected = true
 		m.recordLoadError(ctx, "apply_unavailable", nil)
 		return fmt.Errorf("config reload schema v8 requires a source-aware apply callback")
 	}

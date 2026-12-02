@@ -76,6 +76,30 @@ func TestFleetCredentialTransportDeniedOnRejectedReload(t *testing.T) {
 	}
 }
 
+func TestFleetCredentialTransportSubstrateSourceRefusalDeniesException(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("config_version: 9\ndeployment_mode: managed_enterprise\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	running := &config.Config{ConfigVersion: 9, Fleet: config.FleetConfig{
+		AllowKeyOverHTTP: true, TrustProxyHeaders: true,
+	}}
+	running.Substrate.Enabled = true
+	mgr := newConfigManagerWithSnapshot(path, running, nil, nil, "", nil)
+	s := &Sidecar{}
+	s.publishConfig(running)
+	s.configMgr = mgr
+	if err := mgr.Reload(t.Context(), "substrate_config_watch"); err == nil {
+		t.Fatal("deployment mode edit was accepted")
+	}
+	if !mgr.configRejected() {
+		t.Fatal("source refusal left the Fleet TLS exception available")
+	}
+	if got := s.fleetCredentialTransportSource(t.Context(), false)(t.Context()); got.AllowKeyOverHTTP || got.TrustProxyHeaders {
+		t.Fatalf("source refusal retained Fleet TLS exception: %+v", got)
+	}
+}
+
 func TestFleetCredentialTransportDeniesStoppedAPIAndStatError(t *testing.T) {
 	s := &Sidecar{}
 	s.publishConfig(&config.Config{Fleet: config.FleetConfig{AllowKeyOverHTTP: true, TrustProxyHeaders: true}})
