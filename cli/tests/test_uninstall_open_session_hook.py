@@ -1,0 +1,170 @@
+# Copyright 2026 Cisco Systems, Inc. and its affiliates
+# SPDX-License-Identifier: Apache-2.0
+
+"""A hook of a still-open agent session must not fail the data removal.
+
+`defenseclaw uninstall --all --binaries --yes` ended with "could not remove
+data directory: Directory not empty" when a Claude Code session that stayed
+open fired a hook while the folder was being emptied: the hook logged its
+failure into logs/ of the folder after the scan. The removal then stopped, the
+binaries stayed, and the launchers pointed into the virtual environment that
+was already gone, so a second uninstall answered "command not found". The
+removal now scans and empties again, takes the virtual environment last, and
+keeps it when anything else fails.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import errno
+import io
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from defenseclaw.commands import cmd_uninstall  # noqa: E402
+
+
+def _data_dir(root: str) -> Path:
+    data_dir = Path(root) / ".defenseclaw"
+    (data_dir / ".venv" / "bin").mkdir(parents=True)
+    (data_dir / ".venv" / "bin" / "defenseclaw").write_text("cli", encoding="utf-8")
+    (data_dir / "config.yaml").write_text("config", encoding="utf-8")
+    (data_dir / "policies").mkdir()
+    (data_dir / "policies" / "default.yaml").write_text("p", encoding="utf-8")
+    (data_dir / "logs").mkdir()
+    (data_dir / "logs" / "gateway.jsonl").write_text("line", encoding="utf-8")
+    return data_dir
+
+
+def _hook_failure(data_dir: Path) -> None:
+    """What a failing hook of the open session does: log into the folder."""
+    logs = data_dir / "logs"
+    logs.mkdir(exist_ok=True)
+    (logs / "hook-failures.jsonl").write_text('{"outcome":"fail_closed"}\n', encoding="utf-8")
+
+
+class OpenSessionHookDuringRemovalTest(unittest.TestCase):
+    def setUp(self):
+        sleeper = patch.object(cmd_uninstall.time, "sleep")
+        sleeper.start()
+        self.addCleanup(sleeper.stop)
+
+    def _remove(self, data_dir: Path) -> None:
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_uninstall._remove_data_dir(str(data_dir))
+
+    def test_hook_logs_after_the_scan_and_the_folder_is_still_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            real_rmdir = os.rmdir
+            fired: list[str] = []
+
+            def hook_fires_before_the_last_rmdir(path, *args, **kwargs):
+                if os.fspath(path) == str(data_dir) and not fired:
+                    fired.append("hook")
+                    _hook_failure(data_dir)
+                return real_rmdir(path, *args, **kwargs)
+
+            with patch.object(cmd_uninstall.os, "rmdir", side_effect=hook_fires_before_the_last_rmdir):
+                self._remove(data_dir)
+
+            self.assertEqual(fired, ["hook"])
+            self.assertFalse(data_dir.exists())
+
+    def test_hook_logs_while_logs_folder_is_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            real_rmdir = os.rmdir
+            fired: list[str] = []
+
+            def hook_fires_inside_logs(path, *args, **kwargs):
+                if os.fspath(path) == str(data_dir / "logs") and not fired:
+                    fired.append("hook")
+                    (data_dir / "logs" / "hook-failures.jsonl").write_text("{}\n", encoding="utf-8")
+                return real_rmdir(path, *args, **kwargs)
+
+            with patch.object(cmd_uninstall.os, "rmdir", side_effect=hook_fires_inside_logs):
+                self._remove(data_dir)
+
+            self.assertEqual(fired, ["hook"])
+            self.assertFalse(data_dir.exists())
+
+    def test_virtual_environment_goes_after_every_other_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            order: list[str] = []
+            real_remove = cmd_uninstall._remove_tree_entry
+
+            def record(entry):
+                order.append(entry.name)
+                return real_remove(entry)
+
+            with patch.object(cmd_uninstall, "_remove_tree_entry", side_effect=record):
+                self._remove(data_dir)
+
+            self.assertEqual(order[-1], ".venv")
+            self.assertEqual(set(order), {".venv", "config.yaml", "policies", "logs"})
+            self.assertFalse(data_dir.exists())
+
+    def test_a_failure_keeps_the_virtual_environment_so_the_cli_still_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            real_unlink = os.unlink
+
+            def denied(path, *args, **kwargs):
+                if os.path.basename(os.fspath(path)) == "default.yaml":
+                    raise PermissionError(errno.EACCES, "Permission denied", os.fspath(path))
+                return real_unlink(path, *args, **kwargs)
+
+            with patch.object(cmd_uninstall.os, "unlink", side_effect=denied), self.assertRaises(OSError):
+                self._remove(data_dir)
+
+            self.assertTrue((data_dir / ".venv" / "bin" / "defenseclaw").is_file())
+
+    def test_a_writer_that_never_stops_fails_after_a_bounded_number_of_scans(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            real_rmdir = os.rmdir
+            attempts: list[int] = []
+
+            def hook_always_fires(path, *args, **kwargs):
+                if os.fspath(path) == str(data_dir):
+                    attempts.append(1)
+                    _hook_failure(data_dir)
+                return real_rmdir(path, *args, **kwargs)
+
+            with (
+                patch.object(cmd_uninstall.os, "rmdir", side_effect=hook_always_fires),
+                self.assertRaises(OSError) as raised,
+            ):
+                self._remove(data_dir)
+
+            self.assertEqual(len(attempts), cmd_uninstall._DATA_DIR_REMOVAL_ATTEMPTS)
+            self.assertIn("could not remove data directory", str(raised.exception))
+
+    def test_an_error_that_is_not_a_late_write_is_not_retried(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            real_unlink = os.unlink
+            seen: list[str] = []
+
+            def denied(path, *args, **kwargs):
+                if os.path.basename(os.fspath(path)) == "default.yaml":
+                    seen.append("denied")
+                    raise PermissionError(errno.EACCES, "Permission denied", os.fspath(path))
+                return real_unlink(path, *args, **kwargs)
+
+            with patch.object(cmd_uninstall.os, "unlink", side_effect=denied), self.assertRaises(OSError):
+                self._remove(data_dir)
+
+            self.assertEqual(seen, ["denied"])
+
+
+if __name__ == "__main__":
+    unittest.main()

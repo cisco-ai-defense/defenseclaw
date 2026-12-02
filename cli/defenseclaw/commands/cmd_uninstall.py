@@ -5478,6 +5478,33 @@ def _remove_tree_entry(entry: os.DirEntry[str]) -> None:
         return  # another remover took it first: it is gone (GAP-2355)
 
 
+# A data folder an open agent session keeps writing into (a hook that fails
+# logs under logs/) is scanned and emptied again this many times, with a short
+# growing pause, before its removal is reported as failed (GAP-2462).
+_DATA_DIR_REMOVAL_ATTEMPTS = 6
+_DATA_DIR_REMOVAL_PAUSE = 0.2
+_NOT_EMPTY_ERRNOS = (errno.ENOTEMPTY, errno.EEXIST)
+
+
+def _data_dir_removal_pass(name: str, markers: tuple[str, ...]) -> int:
+    """0: other entries, 1: markers that prove the folder, 2: the virtual environment."""
+    if name == ".venv":
+        return 2
+    return 1 if name in markers else 0
+
+
+def _remove_tree_entry_retrying(entry: os.DirEntry[str]) -> None:
+    """_remove_tree_entry, again when a writer put a file back under it (GAP-2462)."""
+    for attempt in range(_DATA_DIR_REMOVAL_ATTEMPTS):
+        try:
+            _remove_tree_entry(entry)
+            return
+        except OSError as exc:
+            if exc.errno not in _NOT_EMPTY_ERRNOS or attempt + 1 == _DATA_DIR_REMOVAL_ATTEMPTS:
+                raise
+            time.sleep(_DATA_DIR_REMOVAL_PAUSE * (attempt + 1))
+
+
 def _remove_data_dir(
     data_dir: str,
     *,
@@ -5539,44 +5566,59 @@ def _remove_data_dir(
             f"refusing to remove {data_dir}: path does not look like a DefenseClaw data directory"
         )
 
-    failures: list[str] = []
-    with os.scandir(data_dir) as entries:
-        children = list(entries)
+    # An agent session that is still open keeps firing hooks while this runs,
+    # and a hook that fails logs into logs/ of the folder being emptied: a
+    # folder or file that appears after the scan makes the removal of its
+    # parent fail with "Directory not empty" (GAP-2462). Scan again until the
+    # folder is empty, a bounded number of times.
+    for attempt in range(_DATA_DIR_REMOVAL_ATTEMPTS):
+        failures: list[str] = []
+        with os.scandir(data_dir) as entries:
+            children = list(entries)
 
-    # Delete non-markers first. If one fails, retain the known markers so a
-    # later retry can still prove this is a DefenseClaw directory instead of
-    # getting stranded after a partial deletion.
-    for marker_pass in (False, True):
+        # Delete non-markers first. If one fails, retain the known markers so
+        # a later retry can still prove this is a DefenseClaw directory
+        # instead of getting stranded after a partial deletion. The virtual
+        # environment goes after every other marker: it holds the CLI the
+        # launchers point into, so a removal that stops earlier leaves a CLI
+        # that still runs and can be run again (GAP-2462).
+        for removal_pass in (0, 1, 2):
+            if failures:
+                break
+            for entry in children:
+                if entry.name in preserved:
+                    continue
+                if _data_dir_removal_pass(entry.name, markers) != removal_pass:
+                    continue
+                try:
+                    _remove_tree_entry_retrying(entry)
+                except OSError as exc:
+                    failures.append(f"{entry.name}: {exc}")
+
         if failures:
-            break
-        for entry in children:
-            if entry.name in preserved:
-                continue
-            if (entry.name in markers) != marker_pass:
-                continue
-            try:
-                _remove_tree_entry(entry)
-            except OSError as exc:
-                failures.append(f"{entry.name}: {exc}")
+            raise OSError("; ".join(failures))
 
-    if failures:
-        raise OSError("; ".join(failures))
-
-    if preserved:
-        ux.ok(f"removed resettable state from {data_dir} (preserved {', '.join(sorted(preserved))})")
-        return
-
-    try:
-        os.rmdir(data_dir)
-    except FileNotFoundError:
-        pass  # a concurrent uninstall of this account removed it (GAP-2355)
-    except OSError as exc:
-        # A data dir on its own filesystem (GAP-1447) is a mount point: the
-        # contents are gone, and only an administrator can unmount the folder.
-        if exc.errno == errno.EBUSY or os.path.ismount(data_dir):
-            ux.ok(f"emptied {data_dir}; the empty folder stays because it is a mount point (unmount it to remove it)")
+        if preserved:
+            ux.ok(f"removed resettable state from {data_dir} (preserved {', '.join(sorted(preserved))})")
             return
-        raise OSError(f"could not remove data directory: {exc}") from exc
+
+        try:
+            os.rmdir(data_dir)
+        except FileNotFoundError:
+            pass  # a concurrent uninstall of this account removed it (GAP-2355)
+        except OSError as exc:
+            # A data dir on its own filesystem (GAP-1447) is a mount point: the
+            # contents are gone, and only an administrator can unmount the folder.
+            if exc.errno == errno.EBUSY or os.path.ismount(data_dir):
+                ux.ok(
+                    f"emptied {data_dir}; the empty folder stays because it is a mount point (unmount it to remove it)"
+                )
+                return
+            if exc.errno in _NOT_EMPTY_ERRNOS and attempt + 1 < _DATA_DIR_REMOVAL_ATTEMPTS:
+                time.sleep(_DATA_DIR_REMOVAL_PAUSE * (attempt + 1))
+                continue
+            raise OSError(f"could not remove data directory: {exc}") from exc
+        break
     ux.ok(f"removed {data_dir}")
 
 

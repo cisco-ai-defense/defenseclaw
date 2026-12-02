@@ -391,7 +391,8 @@ func refuseChangedCodexExecutable(opts SetupOpts) error {
 
 // checkAgentSettings refuses, before Setup changes anything, a per-user
 // config.toml that Setup must not rewrite: one that turns Codex hooks off
-// (the user's choice, GAP-1094) or that does not parse. The earlier hooks and
+// (the user's choice, GAP-1094), that does not parse, or whose hooks the merge
+// Setup runs cannot read (a hooks table or event of the wrong type). The earlier hooks and
 // the user's setting stay as they are, and a gateway start keeps the other
 // connectors (GAP-0578). Managed installs keep their hooks in protected
 // requirements, so their patch decides.
@@ -459,9 +460,21 @@ func (c *CodexConnector) checkAgentSettings(opts SetupOpts) error {
 	if hooks, ok := cfg["hooks"].(map[string]interface{}); ok && strings.TrimSpace(opts.DataDir) != "" {
 		hooksDir := filepath.Join(opts.DataDir, "hooks")
 		hookScript := filepath.ToSlash(filepath.Join(hooksDir, "codex-hook.sh"))
-		var repair *codexHookRepairError
-		if err := mergeOwnedCodexHooks(hooks, path, hookScript, hooksDir, opts, true); errors.As(err, &repair) {
-			return refuseForAgentConfig(err)
+		// A hook contract Setup cannot build for this Codex is the install's
+		// problem, not the file's: Setup reports it its own way, so the check
+		// leaves it alone. Past that point every merge error comes from the
+		// file as read (a hooks table or event of the wrong type, trust state
+		// that does not read), Setup would hit the same one, and the check
+		// refuses it before anything changes (GAP-2115).
+		if _, contractErr := codexHookContractForSetup(opts); contractErr != nil {
+			return nil
+		}
+		if err := mergeOwnedCodexHooks(hooks, path, hookScript, hooksDir, opts, true); err != nil {
+			var repair *codexHookRepairError
+			if errors.As(err, &repair) {
+				return refuseForAgentConfig(err)
+			}
+			return refuseForAgentConfig(fmt.Errorf("Codex config %s cannot be updated: %w; fix the file, then run: defenseclaw-gateway restart", path, err)) //nolint:staticcheck // Preserve the product or platform name in this operator diagnostic.
 		}
 	}
 	return nil
@@ -1775,8 +1788,9 @@ func (c *CodexConnector) patchCodexConfig(opts SetupOpts, hookScript string) err
 	backupPath := filepath.Join(opts.DataDir, "codex_config_backup.json")
 	backupExists := false
 	hooksDir := filepath.Join(opts.DataDir, "hooks")
-	hookGroups, err := codexHookGroupsForOptions(opts)
-	if err != nil {
+	// Fail on a hook contract Setup cannot build before any file is read.
+	var err error
+	if _, err = codexHookGroupsForOptions(opts); err != nil {
 		return err
 	}
 
@@ -1881,7 +1895,6 @@ func (c *CodexConnector) patchCodexConfig(opts SetupOpts, hookScript string) err
 		}
 		if err := mergeOwnedCodexHooks(
 			hooks, configPath, hookScript, hooksDir, opts, true,
-			hookGroups,
 		); err != nil {
 			return err
 		}
