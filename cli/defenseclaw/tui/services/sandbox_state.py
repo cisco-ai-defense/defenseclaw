@@ -64,6 +64,12 @@ SETUP_CHANGING_NOTICE = (
     "try again in a few minutes"
 )
 
+# Go sandboxapi.OrganizationOffReason and AccountNotAllowedReason: the
+# managed daemon's reason while the organization turned sandboxes off, and
+# while the account's profile does not allow them.
+ORGANIZATION_OFF_REASON = "sandboxes are turned off by your organization"
+ACCOUNT_NOT_ALLOWED_REASON = "your organization doesn't allow sandboxes for your account"
+
 
 @dataclass(frozen=True)
 class ComputeDriver:
@@ -1167,6 +1173,9 @@ class ManagedPolicy:
     openshell_version: str = ""
     pending_restart: bool = False
     unavailable: str = ""
+    # The account's profile refuses sandboxes (managed.account_denied): the
+    # account-wide verdict ``sandbox run`` refuses with.
+    account_denied: bool = False
 
 
 def decode_managed(raw: Any) -> ManagedPolicy | None:
@@ -1185,6 +1194,7 @@ def decode_managed(raw: Any) -> ManagedPolicy | None:
         openshell_version=_safe(raw.get("openshell_version")),
         pending_restart=bool(raw.get("pending_restart")),
         unavailable=_safe(raw.get("unavailable")),
+        account_denied=raw.get("account_denied") is True,
     )
 
 
@@ -2250,19 +2260,29 @@ class SandboxesPanelModel:
             return "unreachable" if self.error else "waiting"
         if not self.status.enabled:
             return "off"
-        if not self.status.available:
+        if not self.status.available or self._account_denied():
+            # A profile that refuses the account closes sandboxes whatever
+            # the daemon's OpenShell can do (Go Status.ManagedOff).
             return "unavailable"
         return "ready"
+
+    def _account_denied(self) -> bool:
+        managed = self.status.managed
+        return managed is not None and managed.account_denied
 
     def managed_off_text(self) -> str:
         """Why sandboxes are off or unavailable on a managed computer (no setup advice, no other account's details)."""
         current = self.status.managed
         if current is None:
             return ""
-        if self.status.gateway_elsewhere:
-            text = "Sandboxes aren't available for your account right now: another account is using them"
+        # The order of Go Status.ManagedOff: the organization's switch, the
+        # account's profile, the install, then another account's gateway.
+        if current.account_denied and current.unavailable.strip().rstrip(".") != ORGANIZATION_OFF_REASON:
+            text = ACCOUNT_NOT_ALLOWED_REASON[:1].upper() + ACCOUNT_NOT_ALLOWED_REASON[1:]
         elif current.unavailable:
             text = f"Sandboxes aren't available on this computer: {current.unavailable}"
+        elif self.status.gateway_elsewhere:
+            text = "Sandboxes aren't available for your account right now: another account is using them"
         else:
             text = "Sandboxes are off on this computer; your organization manages this setting"
         if current.unavailable.strip().rstrip(".") == SETUP_CHANGING_NOTICE:
@@ -2290,7 +2310,7 @@ class SandboxesPanelModel:
         if state == "unreachable":
             return f"The DefenseClaw daemon is not answering: {self.error}"
         if state in {"off", "unavailable"} and self.status.managed is not None and (
-            state == "off" or self.status.managed.unavailable or self.status.gateway_elsewhere
+            state == "off" or self.status.managed.unavailable or self.status.gateway_elsewhere or self._account_denied()
         ):
             return self.managed_off_text()
         if state == "off":
@@ -2668,7 +2688,8 @@ class SandboxesPanelModel:
         if state == "unreachable":
             return ""
         if state == "unavailable":
-            return f"Sandboxes unavailable: {self.status.reason or 'see defenseclaw sandbox doctor'}"
+            reason = ACCOUNT_NOT_ALLOWED_REASON if self._account_denied() else self.status.reason
+            return f"Sandboxes unavailable: {reason or 'see defenseclaw sandbox doctor'}"
         line = f"Sandboxes: {self.status.running} running / {self.status.sandboxes}"
         blocks = sum(row.blocked for row in self.rows)
         if blocks:
