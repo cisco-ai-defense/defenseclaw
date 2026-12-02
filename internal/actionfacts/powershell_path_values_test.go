@@ -62,3 +62,32 @@ func TestPowerShellPathLiteralDoublesEverySingleQuote(t *testing.T) {
 		}
 	}
 }
+
+// A home variable + a string is written out as its path; a value whose
+// written text would end its double-quoted string early (a typographic
+// double quote) or run the home variable into another name is not.
+func TestPowerShellPathValueTextConcatenatedHome(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{`Add-Content -Path ($HOME + '\.ssh\authorized_keys') -Value x`, `Add-Content -Path "$HOME\.ssh\authorized_keys" -Value x`},
+		{`Add-Content -Path ($env:USERPROFILE + '\.ssh\authorized_keys') -Value x`, `Add-Content -Path "$env:USERPROFILE\.ssh\authorized_keys" -Value x`},
+		{`$p = $HOME + '\.ssh\authorized_keys'; Add-Content -Path $p -Value x`, `$p = $HOME + '\.ssh\authorized_keys'; Add-Content -Path "$HOME\.ssh\authorized_keys" -Value x`},
+		{`Set-Content -Path ("$HOME" + '\.defenseclaw\config.yaml') -Value x`, `Set-Content -Path "$HOME\.defenseclaw\config.yaml" -Value x`},
+	} {
+		got, ok := PowerShellPathValueText(c.in)
+		if !ok || got != c.want {
+			t.Errorf("%q:\n got %q %v\nwant %q", c.in, got, ok, c.want)
+		}
+	}
+	for _, in := range []string{
+		"Set-Content -Path (Join-Path $HOME 'proj\\n\u201d; Remove-Item -Recurse -Force C:\\Users\\alice #.txt') -Value x",
+		"Set-Content -Path (Join-Path $HOME 'a\u201cb.txt') -Value x",
+		"Set-Content -Path (Join-Path $HOME 'a\u201eb.txt') -Value x",
+		`Set-Content -Path (Join-Path ($HOME + '_bak') 'notes.txt') -Value x`,
+		`Set-Content -Path ($HOME + 'x') -Value x`,
+		`Get-ChildItem ($n + 1)`,
+	} {
+		if got, ok := PowerShellPathValueText(in); ok {
+			t.Errorf("%q: written out as %q, want unchanged", in, got)
+		}
+	}
+}

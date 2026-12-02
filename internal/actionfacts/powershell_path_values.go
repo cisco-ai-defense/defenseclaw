@@ -75,7 +75,12 @@ func powerShellPathValueCandidate(command string) bool {
 			return true
 		}
 	}
-	return strings.Contains(lower, "gi ") || strings.Contains(lower, "gi(")
+	if strings.Contains(lower, "gi ") || strings.Contains(lower, "gi(") {
+		return true
+	}
+	// + of a home variable and a string: ($HOME + '\.ssh\authorized_keys'),
+	// or a variable bound to it.
+	return strings.Contains(lower, "+") && (strings.Contains(lower, "$home") || strings.Contains(lower, "$env:userprofile"))
 }
 
 // powerShellPathValue is a path value: its PowerShell text, whether that text
@@ -253,7 +258,9 @@ func powerShellPathLiteral(value powerShellPathValue) (string, bool) {
 		return "", false
 	}
 	if value.expand {
-		if strings.ContainsAny(value.text, `"`) {
+		// PowerShell ends a double-quoted string at a typographic double
+		// quote too.
+		if strings.ContainsAny(value.text, powerShellDoubleQuotes) {
 			return "", false
 		}
 		return `"` + value.text + `"`, true
@@ -311,6 +318,11 @@ func (e *powerShellPathEvaluator) value(node *pwshparse.Node, bound bool) (power
 		}
 		right, ok := e.value(node.Kids[1], bound)
 		if !ok || right.kind != powerShellPathString {
+			return powerShellPathValue{}, false
+		}
+		// "$HOME" + '_bak' is not written "$HOME_bak": that names another
+		// variable.
+		if left.expand && powerShellEndsInHomeVariable(left.text) && powerShellVariableNameStart(right.text) {
 			return powerShellPathValue{}, false
 		}
 		return powerShellPathValue{text: left.text + right.text, expand: left.expand || right.expand}, true
@@ -471,6 +483,27 @@ func powerShellParameterName(written string, names []string) (string, bool) {
 		}
 	}
 	return match, match != ""
+}
+
+// powerShellDoubleQuotes are the characters PowerShell reads as a double
+// quote: the ASCII one and the typographic ones.
+const powerShellDoubleQuotes = "\"\u201c\u201d\u201e"
+
+// powerShellEndsInHomeVariable reports text that ends in a home variable as
+// powerShellHomeVariable spells it.
+func powerShellEndsInHomeVariable(text string) bool {
+	lower := strings.ToLower(text)
+	return strings.HasSuffix(lower, "$home") || strings.HasSuffix(lower, "$env:userprofile")
+}
+
+// powerShellVariableNameStart reports text whose first character would go on
+// a variable name written before it.
+func powerShellVariableNameStart(text string) bool {
+	if text == "" {
+		return false
+	}
+	c := text[0]
+	return c == '_' || c == '?' || c == ':' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
 }
 
 // powerShellHomeVariable is the spelling of a variable that names the user
