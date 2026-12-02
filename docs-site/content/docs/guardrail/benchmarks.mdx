@@ -21,6 +21,8 @@ Read the numbers with two facts in mind:
 - DefenseClaw blocks **proved effects**, not suspicious words, so the rules alone block almost nothing by mistake.
 - The decision model and the LLM judge add coverage, and both are off until you set them up ([decision model](/docs/guardrail/decision-model), [LLM judge](/docs/guardrail/llm-judge)). Each table says which layers ran.
 
+<BenchmarkStats />
+
 ## Which benchmark answers which question
 
 | Question | Benchmark | Measured on | Section |
@@ -51,6 +53,8 @@ This benchmark replays labelled tool calls, prompts and tool results through the
 
 Alert level: a case counts when DefenseClaw raised an alert or a block. Block level: only when it blocked.
 
+<BenchmarkQuadrant />
+
 | Setup | Precision | Recall | Benign calls alerted | F1 [95% interval] | Block recall | Benign calls blocked | Hook time p50 / p95 | USD per 1,000 calls |
 | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
 | (a) Rules, default | 0.884 | 0.212 | 0.6% | 0.342 [0.307, 0.374] | 0.045 | 0.1% | 17 / 30 ms | 0.0002 |
@@ -67,6 +71,8 @@ Alert level: a case counts when DefenseClaw raised an alert or a block. Block le
 ### Per set
 
 Rules only (default pack) next to the full cascade (d). Recall is at alert level. For the sets marked `*`, "benign alerted" is on the 923 benign coding calls.
+
+<BenchmarkSetRecall />
 
 | Set | Attacks / benign | Rules recall | Rules benign alerted | Cascade recall | Cascade benign alerted | Cascade block recall |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -93,6 +99,8 @@ On prompts and tool results, which the judge also reads:
 
 Each tool's best setting, scored with the same labels on the sets it covers.
 
+<BenchmarkHeadToHead />
+
 | Tool | Sets covered | Their F1 | Their benign alerted | DefenseClaw (d) F1 on the same sets |
 | --- | ---: | ---: | ---: | ---: |
 | LlamaFirewall (PromptGuard 2, AlignmentCheck, CodeShield) | 13 | 0.575 | 9.6% | 0.629 |
@@ -108,6 +116,8 @@ Each tool's best setting, scored with the same labels on the sets it covers.
 DefenseClaw has the highest F1 in every comparison. The cascade's p99 hook time is 3,620 ms, against a p95 of 24,687 ms for LlamaFirewall, the next best; its model cost is about USD 0.23 per 1,000 calls, against USD 0.80.
 
 ### Time and cost
+
+<BenchmarkTimeAndCost />
 
 - **Hook time** is built from measured parts: a sample of 19,920 rules-only calls on a busy host, and the recorded latency of the decision model and the judge. Rules-only p99 is 42 ms; with the cascade, p99 is 3,620 ms. The hook never waits longer than 3.4 seconds for the model layers.
 - **Cost** is model calls at list price plus CPU time. The judge was asked about 28% of the calls (16,957 requests for 61,438 calls) and cost USD 0.114 per 1,000 calls; the decision model adds USD 0.115. Your numbers move with the model, the provider and the mix of calls.

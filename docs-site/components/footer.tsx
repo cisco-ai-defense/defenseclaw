@@ -3,8 +3,8 @@ import Link from 'next/link';
 import { site, basePath } from '@/lib/site';
 
 // Site footer for the home layout. Columns follow the same reader path
-// as the top navigation (get started, download, check support, roll
-// out to a fleet), then the community surfaces. Internal links go
+// as the top navigation (get started, download, the guardrail and its
+// numbers, check support, roll out to a fleet), then the community surfaces. Internal links go
 // through next/link so the GitHub Pages basePath is applied; external
 // links are plain anchors.
 
@@ -36,6 +36,15 @@ const columns: FooterColumn[] = [
       { text: 'Windows guide', href: '/docs/get-started/windows' },
       { text: 'Command builder', href: '/docs/command-generator' },
       { text: 'Releases', href: `${site.repo.url}/releases`, external: true },
+    ],
+  },
+  {
+    title: 'Guardrail',
+    links: [
+      { text: 'How it works', href: '/docs/guardrail/how-it-works' },
+      { text: 'Benchmarks', href: '/docs/guardrail/benchmarks' },
+      { text: 'Compare guardrails', href: '/docs/guardrail/compare' },
+      { text: 'MCP scanner', href: '/docs/scanning/mcp-scanner' },
     ],
   },
   {
@@ -94,7 +103,7 @@ export function Footer() {
             Open-source guardrails, scanning and audit evidence for AI coding agents.
           </p>
         </div>
-        <nav aria-label="Footer" className="grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-3 lg:grid-cols-5">
+        <nav aria-label="Footer" className="grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-3 lg:grid-cols-6">
           {columns.map((column) => (
             <div key={column.title}>
               <h2 className="site-footer-heading mb-3 text-xs font-semibold uppercase tracking-[0.08em] text-fd-foreground">

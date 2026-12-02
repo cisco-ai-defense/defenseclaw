@@ -15,6 +15,7 @@
     "protected-files",
     "coverage",
     "benchmarks",
+    "compare",
     "---Change what it does---",
     "rules",
     "thresholds",

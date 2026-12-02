@@ -24,6 +24,13 @@ import { ConnectorLabel } from '@/components/connector-brand';
 import type { ComponentProps } from 'react';
 import { cn } from '@/lib/utils';
 import { DocsCodeBlock } from '@/components/code-block';
+import {
+  BenchmarkHeadToHead,
+  BenchmarkQuadrant,
+  BenchmarkSetRecall,
+  BenchmarkStats,
+  BenchmarkTimeAndCost,
+} from '@/components/benchmarks';
 
 function Callout(props: ComponentProps<typeof FumadocsCallout>) {
   return <FumadocsCallout {...props} className={cn('editorial-callout', props.className)} />;
@@ -145,4 +152,9 @@ export const mdxComponents: MDXComponents = {
   DefenseClawDemo,
   ConnectorCatalog,
   ConnectorLabel,
+  BenchmarkStats,
+  BenchmarkQuadrant,
+  BenchmarkTimeAndCost,
+  BenchmarkSetRecall,
+  BenchmarkHeadToHead,
 };
