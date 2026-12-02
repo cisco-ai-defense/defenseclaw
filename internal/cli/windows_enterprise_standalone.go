@@ -999,6 +999,7 @@ func runWindowsEnterpriseStandaloneAction(
 	}
 	hookRuntimeRepaired := ""
 	claudeDropInRepaired := ""
+	var rightsOnlyHealed []string
 	if action == "repair" && windowsEnterpriseIsElevated() {
 		var hookRuntimeRefusal string
 		hookRuntimeRepaired, hookRuntimeRefusal = repairWindowsEnterpriseHookRuntimeAccessOrRefuse()
@@ -1008,6 +1009,7 @@ func runWindowsEnterpriseStandaloneAction(
 			return finishWindowsEnterpriseStandalone(cmd, opts, result, windowsEnterpriseFailureCodeFor(result))
 		}
 		claudeDropInRepaired = repairWindowsEnterpriseClaudeDropIn()
+		rightsOnlyHealed = repairWindowsEnterpriseRightsOnlyDrift()
 	}
 	var configReplaced []string
 	if action == "repair" || action == "upgrade" {
@@ -1042,6 +1044,7 @@ func runWindowsEnterpriseStandaloneAction(
 	if claudeDropInRepaired != "" {
 		result.Changes = append(result.Changes, claudeDropInRepaired)
 	}
+	result.Changes = append(result.Changes, rightsOnlyHealed...)
 	if len(configReplaced) != 0 {
 		result.Changes = append(result.Changes, configReplaced...)
 	}
@@ -5283,6 +5286,7 @@ func runWindowsEnterpriseStandaloneEnsureOnce(
 		if repaired := repairWindowsEnterpriseClaudeDropIn(); repaired != "" {
 			result.Changes = append(result.Changes, repaired)
 		}
+		result.Changes = append(result.Changes, repairWindowsEnterpriseRightsOnlyDrift()...)
 	}
 	var cleanupManifest func()
 	if plan.Action == "install" && strings.TrimSpace(actionOpts.manifestPath) == "" && strings.TrimSpace(actionOpts.mode) == "" {

@@ -158,6 +158,14 @@ func repairEnterpriseHookManagedInstallPlatform() {
 			AllowUntrustedOwnerTransfer: enterpriseHookOwnerTransferAllowed(stateLayout.StateRoot),
 		})
 	}
+	if managed.WindowsStandaloneTrustScope() {
+		// Rights-only drift on the machine policy files and config.yaml is
+		// healed first, so the self-heal below does not refuse a file whose
+		// content is DefenseClaw's (GAP-2388).
+		_ = healWindowsStandaloneRightsOnlyDrift(windowsRightsOnlyHealScope{
+			config: true, configClaim: windowsEnterpriseConfigLifecycleClaim,
+		})
+	}
 	enterpriseWindowsManagedPolicyArtifactsRepair()
 	_ = enterpriseWindowsManagedServiceSecurityRepair(managed.ManagedServiceNames(
 		os.Getenv(enterpriseHookGatewayServiceNameEnv),
