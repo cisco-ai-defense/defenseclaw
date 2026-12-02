@@ -263,13 +263,22 @@ func gap0579LLMFixture(t *testing.T, s *Sidecar) (*substrateFixture, *gap0487Ups
 	t.Cleanup(func() { passthroughAllowPrivateForTest = prevPrivate })
 	host := strings.TrimPrefix(srv.URL, "http://")
 	host = host[:strings.LastIndex(host, ":")]
+	// The registry is published under providerRegistryMu by every reload of
+	// the config watcher, which still runs when this cleanup restores it (the
+	// test stops it in an earlier-registered cleanup, so later): the test
+	// writes it under the same lock (rel-1-0-10:GAP-2673).
+	providerRegistryMu.Lock()
 	orig := providerDomains
-	t.Cleanup(func() { providerDomains = orig })
+	providerRegistryMu.Unlock()
+	t.Cleanup(func() {
+		providerRegistryMu.Lock()
+		providerDomains = orig
+		providerRegistryMu.Unlock()
+	})
 	reroute := func() {
-		providerDomains = append(providerDomains, struct {
-			domain string
-			name   string
-		}{host, "bedrock"})
+		providerRegistryMu.Lock()
+		defer providerRegistryMu.Unlock()
+		providerDomains = append(providerDomains, providerDomainEntry{domain: host, name: "bedrock"})
 	}
 	reroute()
 	key := filepath.Join(t.TempDir(), "bedrock")
