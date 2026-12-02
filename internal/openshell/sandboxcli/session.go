@@ -168,8 +168,7 @@ type session struct {
 	// ended without one of them getting through. sawHooks is set when the
 	// session saw one of its hooks reach DefenseClaw (a verdict on the feed,
 	// a read of its counters), which a daemon restart cannot take back.
-	hooksMu     sync.Mutex
-	hooksWarned bool
+	hooksWarned atomic.Bool
 	noHooks     bool
 	// stopFailed marks a session whose sandbox the end of the session could
 	// not stop; its exit status is not success.
@@ -453,8 +452,7 @@ var promptFirst = map[string]bool{
 // must not wait until the end: an ask waiting for the user, a blocked
 // destination, a large upload, a finding (an alert, hook tamper), a
 // quarantined nested repository, a DefenseClaw daemon that does not
-// answer, and hooks that do not reach DefenseClaw (the daemon's verdict,
-// or no hook by the end of the hook window).
+// answer, and hooks the daemon reports as unreachable.
 func (s *session) watchNotices(ctx context.Context) func() {
 	ctx, cancel := context.WithCancel(ctx)
 	var since uint64
@@ -468,13 +466,6 @@ func (s *session) watchNotices(ctx context.Context) func() {
 		defer wg.Done()
 		s.followActivity(ctx, since)
 	}()
-	if !s.shell && !promptFirst[s.spec.Name] {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			s.checkHooksAfter(ctx, s.app.hookWindow())
-		}()
-	}
 	if s.sb.WorkdirMode == config.OpenShellWorkdirCopy && createdDriver(*s.sb) == string(openshell.DriverVM) {
 		wg.Add(1)
 		go func() {
@@ -568,7 +559,9 @@ func (s *session) onActivity(ctx context.Context, ev sandboxapi.ActivityEvent) {
 			// The summary lists the quarantined repositories itself.
 			s.notice("", strings.TrimPrefix(ev.Message, "⚠ "), "")
 		case sandboxapi.ReasonHooksUnreachable:
-			s.warnHooksOnce(ev.Message)
+			if !s.hooksWarned.Swap(true) {
+				s.notice("", ev.Message, "")
+			}
 		case sandboxapi.ReasonHooksRestored:
 			s.sawHooks.Store(true)
 		default:

@@ -97,8 +97,6 @@ func (m *Manager) ObserveIngress(b sandboxauth.Binding, route sandboxauth.Route)
 		box.hooks.requests++
 		box.silentSince, box.silenceSent = time.Time{}, false
 		restored = box.hookReachedLocked()
-	case sandboxauth.RouteNotify:
-		box.hooks.lastNotify = now
 	case sandboxauth.RouteOTLP:
 		// No sign of work, for the reachability check or the silence one:
 		// the Codex TUI exports OTLP from its start, before the first prompt
@@ -687,7 +685,7 @@ func (m *Manager) checkHookSilence(ctx context.Context) {
 		since := b.activeSince
 		working := !ref.IsZero() && !since.Before(ref) && b.activeAt.Sub(since) >= after
 		// The reach check found the session's hooks not reaching DefenseClaw
-		// (they connect and none authenticates, or OpenShell refuses them)
+		// (a hook POST failed to authenticate, or OpenShell refused ingress)
 		// and not one hook of the session authenticated, for silence_after,
 		// while the harness kept trying its hooks after that finding: its
 		// tries are its work, and OpenShell showed DefenseClaw none of its

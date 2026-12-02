@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/openshell"
@@ -839,6 +840,20 @@ func ownHostName(host, recorded string) bool {
 	return true
 }
 
+// isHarnessHookPost uses the registered hook endpoint for this sandbox's
+// harness. The ingress also serves telemetry, notify and inspect requests.
+func isHarnessHookPost(name string, r ocsf.Record) bool {
+	if r.Class != ocsf.ClassHTTP || r.Method != "POST" || r.Path == "" {
+		return false
+	}
+	spec, ok := harness.Get(name)
+	if !ok {
+		return false
+	}
+	endpoint, ok := spec.Provider.(connector.HookEndpoint)
+	return ok && r.Path == endpoint.HookAPIPath()
+}
+
 // hostAliasEvent handles OpenShell's record of a connection to the host.
 // Relays to DefenseClaw's own listeners are reported by those listeners,
 // except what only OpenShell sees of the hooks: a connection or request to
@@ -856,17 +871,23 @@ func (m *Manager) hostAliasEvent(ctx context.Context, b *box, r ocsf.Record, at 
 			// it (notePlaceholderRefusal says what it is).
 			return
 		}
+		hookPost := isHarnessHookPost(harnessName, r)
 		outcome := hookConnAllowed
 		switch {
+		case r.Allowed():
 		case !r.Denied():
+			return
 		case policyReloadCut(r):
 			outcome = hookConnReloadCut
+		case r.Class == ocsf.ClassHTTP && !hookPost:
+			// An HTTP refusal on a different route only describes that route.
+			return
 		case mappingDenial(r):
 			outcome = hookConnMappingDenied
 		default:
 			outcome = hookConnRefused
 		}
-		m.observeHookConnection(ctx, b, outcome, at)
+		m.observeHookConnection(ctx, b, outcome, at, hookPost)
 	case m.opts.EgressPort:
 		// A connection to the egress proxy is the harness's activity when
 		// its own binary made it (the proxy cannot tell); it is no model

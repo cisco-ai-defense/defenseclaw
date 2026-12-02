@@ -2824,6 +2824,36 @@ def test_only_a_live_mount_of_the_same_or_a_nested_folder_holds_it(tmp_path: Pat
 
 
 @pytest.mark.asyncio
+async def test_idle_and_failed_hook_rows_at_80_columns(fetch) -> None:
+    idle = {
+        **RUNNING,
+        "name": "trust-dialog",
+        "uptime_seconds": 75,
+        "hooks": {"no_model_call": True, "hook_requests": 0, "tool_calls": 0},
+        "nested_repos": [],
+        "pending_approvals": 0,
+    }
+    failed = {
+        **idle,
+        "name": "hook-failed",
+        "hooks": {**idle["hooks"], "unreachable": True, "unreachable_reason": "a hook request did not authenticate"},
+    }
+    fetch.sandboxes = [idle, failed]
+    app = DefenseClawTUI(config=_config())
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.press("7")
+        await app._refresh_sandbox_snapshot(render=True)  # noqa: SLF001
+        await pilot.pause()
+        table = app.query_one("#panel-table")
+        rows = [tuple(map(str, table.get_row_at(index))) for index in range(table.row_count)]
+        idle_row = next(row for row in rows if row[0] == "trust-dialog")
+        failed_row = next(row for row in rows if row[0] == "hook-failed")
+        assert "unreachable" not in idle_row[-1]
+        assert failed_row[-1] == "unreachable"
+        assert table.region.y + 1 + len(rows) <= 20
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("size", "hidden"), [((80, 24), True), ((99, 30), True), ((120, 30), False)])
 async def test_narrow_terminals_drop_the_button_bar(fetch, size, hidden) -> None:
     """R2-61: under 100 columns the KEYS line carries the keys and the rows get the room."""
