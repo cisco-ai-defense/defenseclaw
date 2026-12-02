@@ -483,6 +483,31 @@ class DeferredHelperResultFileTests(unittest.TestCase):
         # the link.
         self._swap_test(lambda path, data_dir: path.parent == data_dir / "logs")
 
+    def test_entry_another_program_removed_after_the_scan_does_not_end_the_removal(self) -> None:
+        # A file that went between the scan and its removal (a log the open
+        # session rotated away) raised FileNotFoundError, which the retry
+        # loop reads as "the folder is gone": the cleanup said succeeded and
+        # left config.yaml, .env and the venv.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            logs = root / "data" / "logs"
+            logs.mkdir(parents=True)
+            (logs / "a.jsonl").write_text("a", encoding="utf-8")
+            (logs / "b.jsonl").write_text("b", encoding="utf-8")
+            taken: list[str] = []
+
+            def take_the_other_log(path: Path) -> None:
+                if not taken and path.parent == logs:
+                    other = next(logs.iterdir())
+                    taken.append(other.name)
+                    other.unlink()
+
+            result = self._run(root, after_remove=take_the_other_log)
+            data_left = (root / "data").exists()
+        self.assertEqual(len(taken), 1)
+        self.assertFalse(data_left)
+        self.assertEqual(result, {"status": "succeeded"})
+
     def test_failed_marker_keeps_the_venv_so_the_launchers_still_run(self) -> None:
         # .venv goes last: a marker that cannot go leaves the CLI the
         # launchers run, so the printed rerun step works.

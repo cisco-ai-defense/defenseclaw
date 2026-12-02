@@ -802,15 +802,21 @@ def _remove_tree(
             if _norm(entry.path) in skip:
                 continue
             _check_same_folder(path, identity, label)
-            if _is_reparse(entry.path):
-                if entry.is_dir(follow_symlinks=False):
-                    remove_clearing_readonly(entry.path, os.rmdir)
+            try:
+                if _is_reparse(entry.path):
+                    if entry.is_dir(follow_symlinks=False):
+                        remove_clearing_readonly(entry.path, os.rmdir)
+                    else:
+                        remove_clearing_readonly(entry.path, os.unlink)
+                elif entry.is_dir(follow_symlinks=False):
+                    _remove_tree(entry.path, skip=skip)
                 else:
                     remove_clearing_readonly(entry.path, os.unlink)
-            elif entry.is_dir(follow_symlinks=False):
-                _remove_tree(entry.path, skip=skip)
-            else:
-                remove_clearing_readonly(entry.path, os.unlink)
+            except FileNotFoundError:
+                # Another program removed this entry after the scan: it is
+                # gone, so go on. Only this folder gone (the check above or
+                # below raises) ends the walk; _retry reads that as done.
+                continue
     if any(_contains(_norm(path), kept) for kept in skip):
         return
     _check_same_folder(path, identity, label)
