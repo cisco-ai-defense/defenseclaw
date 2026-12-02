@@ -1746,11 +1746,15 @@ policy, the main settings, and any setting a limit refused.
 
 `--rendered --sandbox NAME` prints the policy the backend enforces for that
 sandbox now, in the backend's own format (for OpenShell, its policy YAML), as
-the daemon reads it from the backend: every approval, unblock and host-port
-change since the sandbox started is in it. `--json` wraps it as `backend`,
-`sandbox`, `source` (`live`) and `files` (each with `name`, `format` and
-`content`). It needs `--sandbox`, because host ports, mounts and the run-as
-user exist only per sandbox.
+the daemon reads it from the backend: every approval and host-port change the
+backend applied since the sandbox started is in it. An unblock is not: it
+lifts DefenseClaw's own egress refusal and leaves the backend's policy as it
+is. Anything the backend holds that its file format has no key for shows as a
+`# not shown` comment line before the file, by field name only. `--json`
+wraps it as `backend`, `sandbox`, `source` (`live`) and `files` (each with
+`name`, `format`, `content` and, when there is any, `unshown`). It needs
+`--sandbox`, because host ports, mounts and the run-as user exist only per
+sandbox.
 
 ```bash
 defenseclaw sandbox policy show

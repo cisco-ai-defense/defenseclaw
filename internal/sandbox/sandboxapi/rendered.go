@@ -30,8 +30,8 @@ const PathPolicyRendered = "/api/v1/sandbox/policy/rendered"
 // The sources of a RenderedPolicy.
 const (
 	// RenderedSourceLive: read from the backend now (OpenShell: the policy
-	// its gateway enforces, every approve, unblock and host-port change
-	// since create included).
+	// its gateway enforces, every approve and host-port change since create
+	// included).
 	RenderedSourceLive = "live"
 	// RenderedSourcePending: written for the backend, which applies it at
 	// the sandbox's next start (a backend without live policy reload).

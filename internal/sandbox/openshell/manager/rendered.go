@@ -31,8 +31,9 @@ const renderedPolicyFile = "policy.yaml"
 // RenderedPolicy is the policy OpenShell enforces for one of this daemon's
 // sandboxes now, read from its gateway as enforceApprovedRules reads it:
 // not re-rendered from the record, which misses the image's user, the
-// gateway port, host ports, mounts and every approve, unblock and
-// host-port change since create. A name that is not one of this daemon's
+// gateway port, host ports, mounts and every approve and host-port change
+// since create (an unblock is DefenseClaw's own egress decision and does
+// not change the OpenShell policy). A name that is not one of this daemon's
 // DefenseClaw sandboxes is not found, so no other sandbox on the gateway
 // can be read through it.
 func (m *Manager) RenderedPolicy(ctx context.Context, name string) (*sandboxapi.RenderedPolicy, error) {
