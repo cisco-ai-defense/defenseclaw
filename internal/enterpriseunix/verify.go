@@ -1222,8 +1222,11 @@ func (l *lifecycle) describe(ctx context.Context, record *Deployment, _ bool) {
 	sort.SliceStable(r.Services, func(i, j int) bool { return r.Services[i].Name < r.Services[j].Name })
 	if record != nil {
 		r.InstalledVersion = record.ProductVersion
-		if (r.Action == "status" || r.Action == "verify") && slices.Contains(record.MachinePolicyConnectors, "cursor") {
-			r.AddWarning("cursor_agent_prompt_hook_unavailable", "Cursor Agent CLI 2026.10.01 does not send beforeSubmitPrompt; prompt text is not inspected. Check hook_decision rows for actual coverage")
+		if r.Action == "status" || r.Action == "verify" {
+			if slices.Contains(record.MachinePolicyConnectors, "cursor") {
+				r.AddCursorPromptHookWarning(l.gatewayHookEvents)
+			}
+			r.AddHookEventWarnings(l.gatewayHookEvents)
 		}
 	}
 	r.Enrollment = l.enrollmentCounts()
@@ -1430,10 +1433,12 @@ func (l *lifecycle) readGatewayPosture(body []byte) {
 		Guardrail       *struct {
 			Details enterprisestatus.JudgeHealth `json:"details"`
 		} `json:"guardrail"`
+		HookEvents *enterprisestatus.HookEventHealth `json:"hook_events"`
 	}
 	if json.Unmarshal(body, &health) != nil {
 		return
 	}
+	l.gatewayHookEvents = health.HookEvents
 	l.gatewayAuditFailure = health.Telemetry.Details.EventHistoryFailure != ""
 	if l.gatewayAuditFailure {
 		failure := health.Telemetry.Details.EventHistoryFailure

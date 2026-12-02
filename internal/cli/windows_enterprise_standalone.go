@@ -1191,16 +1191,16 @@ func appendWindowsEnterpriseStatusAdvisories(ctx context.Context, result *enterp
 			}
 		}
 	}
-	if report.CursorTargetEnabled {
-		result.AddWarning("cursor_agent_prompt_hook_unavailable", "Cursor Agent CLI 2026.10.01 does not send beforeSubmitPrompt; prompt text is not inspected. Check hook_decision rows for actual coverage")
-	}
 	// Readiness, not the probe: another process on the port answers
 	// /health too (GAP-1029).
+	var health []byte
 	if result.Readiness.Gateway {
 		if body, err := enterprisestatus.SettledGatewayHealth(ctx, windowsStandaloneGatewayHealth, 500*time.Millisecond, 8); err == nil {
 			appendStandaloneGatewayWarnings(result, body, windowsStandaloneGatewayStatus())
+			health = body
 		}
 	}
+	appendHookEventAdvisories(result, report.CursorTargetEnabled, health)
 	if layout, err := windowsEnterpriseHotConfigLayout(); err == nil {
 		appendAdmissionIssueWarnings(result, layout.DataDir, layout.GuardianAuthDir)
 	}

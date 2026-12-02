@@ -1,0 +1,185 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"sort"
+	"sync"
+	"time"
+)
+
+// The hook events a managed gateway saw since it started, for status and
+// verify. An agent build whose hook events do not match the connector's hook
+// contract has every such event refused here, and the hook then answers on
+// its own: verify names the refusals so the administrator can update the
+// agent instead of reading the audit rows (connector_hook_events_refused).
+// The events the gateway answered show which hook surfaces an agent build
+// really delivers (Cursor Agent CLI builds that send no beforeSubmitPrompt).
+//
+// The record is in memory only and starts empty with the gateway. It counts
+// labels, never bodies, and is bounded: hookEventConnectorMax connectors and
+// hookEventPerConnectorMax events or refusal keys per connector; later new
+// labels are counted as dropped.
+const (
+	hookEventConnectorMax    = 32
+	hookEventPerConnectorMax = 64
+)
+
+// hookEventContractRefusals are the refusal reasons of a hook event that does
+// not match the hook contract its command binds or its connector publishes.
+var hookEventContractRefusals = map[string]bool{
+	"harness_event_mismatch":  true,
+	"bound_event_mismatch":    true,
+	"bound_contract_mismatch": true,
+	"event_outside_contract":  true,
+	"invalid_event":           true,
+	"missing_event":           true,
+	"missing_bound_event":     true,
+	"missing_bound_contract":  true,
+	"conflicting_event":       true,
+}
+
+// HookEventRefusal is one connector, event and refusal reason of the
+// /health "hook_events" object, with its count and last time.
+type HookEventRefusal struct {
+	Connector string    `json:"connector"`
+	Event     string    `json:"event"`
+	Reason    string    `json:"reason"`
+	Count     int       `json:"count"`
+	Last      time.Time `json:"last"`
+}
+
+// HookEventsSnapshot is the /health "hook_events" object of a managed
+// gateway: since when it counts, the events it answered per connector and
+// the contract refusals.
+type HookEventsSnapshot struct {
+	Since    time.Time           `json:"since"`
+	Answered map[string][]string `json:"answered"`
+	Refused  []HookEventRefusal  `json:"refused"`
+	Dropped  int                 `json:"dropped,omitempty"`
+}
+
+type hookEventRefusalKey struct{ connector, event, reason string }
+
+type hookEventRecord struct {
+	mu       sync.Mutex
+	now      func() time.Time
+	since    time.Time
+	answered map[string]map[string]bool
+	refused  map[hookEventRefusalKey]*HookEventRefusal
+	perConn  map[string]int // refusal keys per connector
+	dropped  int
+}
+
+func newHookEventRecord(now func() time.Time) *hookEventRecord {
+	if now == nil {
+		now = time.Now
+	}
+	return &hookEventRecord{
+		now: now, since: now().UTC(),
+		answered: map[string]map[string]bool{},
+		refused:  map[hookEventRefusalKey]*HookEventRefusal{},
+		perConn:  map[string]int{},
+	}
+}
+
+// hookEvents is the process record of the gateway.
+var hookEvents = newHookEventRecord(nil)
+
+// note records one hook audit outcome: an answered event ("ok") or a
+// contract refusal ("rejected" with a reason in hookEventContractRefusals).
+// Every other outcome is not recorded.
+func (h *hookEventRecord) note(connector, event, result, reason string) {
+	if h == nil || connector == "" || event == "" {
+		return
+	}
+	refusal := result == "rejected" && hookEventContractRefusals[reason]
+	if result != "ok" && !refusal {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.knownConnectorLocked(connector) {
+		h.dropped++
+		return
+	}
+	if !refusal {
+		events := h.answered[connector]
+		if events == nil {
+			events = map[string]bool{}
+			h.answered[connector] = events
+		}
+		if !events[event] && len(events) >= hookEventPerConnectorMax {
+			h.dropped++
+			return
+		}
+		events[event] = true
+		return
+	}
+	key := hookEventRefusalKey{connector, event, reason}
+	entry := h.refused[key]
+	if entry == nil {
+		if h.perConn[connector] >= hookEventPerConnectorMax {
+			h.dropped++
+			return
+		}
+		entry = &HookEventRefusal{Connector: connector, Event: event, Reason: reason}
+		h.refused[key] = entry
+		h.perConn[connector]++
+	}
+	entry.Count++
+	entry.Last = h.now().UTC()
+}
+
+// knownConnectorLocked reports whether connector has a place in the record,
+// taking one for a new connector while there is room.
+func (h *hookEventRecord) knownConnectorLocked(connector string) bool {
+	if _, ok := h.answered[connector]; ok {
+		return true
+	}
+	if _, ok := h.perConn[connector]; ok {
+		return true
+	}
+	seen := map[string]bool{}
+	for name := range h.answered {
+		seen[name] = true
+	}
+	for name := range h.perConn {
+		seen[name] = true
+	}
+	if len(seen) >= hookEventConnectorMax {
+		return false
+	}
+	h.perConn[connector] = 0
+	return true
+}
+
+// snapshot returns a sorted copy of the record.
+func (h *hookEventRecord) snapshot() HookEventsSnapshot {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	snap := HookEventsSnapshot{Since: h.since, Answered: map[string][]string{}, Refused: []HookEventRefusal{}, Dropped: h.dropped}
+	for connector, events := range h.answered {
+		names := make([]string, 0, len(events))
+		for name := range events {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		snap.Answered[connector] = names
+	}
+	for _, entry := range h.refused {
+		snap.Refused = append(snap.Refused, *entry)
+	}
+	sort.Slice(snap.Refused, func(i, j int) bool {
+		a, b := snap.Refused[i], snap.Refused[j]
+		if a.Connector != b.Connector {
+			return a.Connector < b.Connector
+		}
+		if a.Event != b.Event {
+			return a.Event < b.Event
+		}
+		return a.Reason < b.Reason
+	})
+	return snap
+}

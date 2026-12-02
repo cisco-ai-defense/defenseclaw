@@ -79,13 +79,14 @@ func (a *APIServer) recordConnectorHookRejection(ctx context.Context, connectorN
 var errHookAuditNotConfigured = errors.New("gateway: audit logger is unavailable")
 
 func (a *APIServer) logConnectorHookAuditEnvelope(ctx context.Context, env HookAuditEnvelope) error {
-	if a.logger == nil {
-		return errHookAuditNotConfigured
-	}
 	env.Connector = normalizeHookTelemetryLabel(env.Connector, "unknown")
 	env.Event = normalizeHookTelemetryLabel(env.Event, "unknown")
 	if env.Result == "" {
 		env.Result = "ok"
+	}
+	hookEvents.note(env.Connector, env.Event, env.Result, env.Reason)
+	if a.logger == nil {
+		return errHookAuditNotConfigured
 	}
 	if env.UserID == "" && env.UserName == "" {
 		caller := auditCallerIdentity(ctx)
