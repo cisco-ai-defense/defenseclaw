@@ -2941,8 +2941,8 @@ def _log_hilt(app: AppContext, details: str) -> None:
 @click.option(
     "--restart/--no-restart",
     default=True,
-    help="On Secure Client, restart the gateway so the new HILT policy takes effect (default: on); "
-    "elsewhere the running gateway applies it without a restart.",
+    help="Restart the gateway so the new HILT policy takes effect (default: on); "
+    "a running per-user gateway applies it without a restart.",
 )
 @click.option("--yes", is_flag=True, help="Skip the confirmation prompt.")
 @pass_ctx

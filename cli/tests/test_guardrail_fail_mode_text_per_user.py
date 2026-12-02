@@ -22,6 +22,13 @@ def test_per_user_fail_mode_text_does_not_name_secure_client() -> None:
     assert "a managed computer uses the administrator mode" in " ".join(result.output.split())
 
 
+def test_per_user_hilt_restart_help_does_not_name_secure_client() -> None:
+    result = CliRunner().invoke(cmd_guardrail.hilt_cmd, ["--help"])
+    assert result.exit_code == 0, result.output
+    assert "Secure Client" not in result.output
+    assert "applies it without a restart" in " ".join(result.output.split())
+
+
 def test_per_user_no_restart_note_does_not_name_secure_client() -> None:
     app = make_ctx(enabled=True, hook_fail_mode="closed")
     note = cmd_guardrail._no_restart_note(app, "teardown")
