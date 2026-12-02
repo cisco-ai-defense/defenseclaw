@@ -43,13 +43,23 @@ func joinEffectFindings(findings, effect []RuleFinding) []RuleFinding {
 // when it already enforces the same rule at least as strongly as the effects
 // proof. The added proof remains for spellings the legacy reader misses.
 func redundantFetchedScriptFinding(f RuleFinding, findings []RuleFinding) bool {
-	if f.proof.kind != findingProofEffect || !f.Proof.Advisory() ||
+	if f.proof.kind != findingProofEffect ||
 		(f.RuleID != "CMD-PIPE-CURL" && f.RuleID != "CMD-PIPE-WGET") {
+		return false
+	}
+	// An advisory proof is redundant beside an alert or a block of the rule;
+	// an enforcing one (strict) only beside a block.
+	need := 2
+	switch {
+	case f.Proof.Advisory():
+	case f.contributesToEnforcement():
+		need = 3
+	default:
 		return false
 	}
 	for _, prior := range findings {
 		if !strings.EqualFold(prior.RuleID, f.RuleID) || prior.profile != f.profile ||
-			isEffectFinding(prior) || prior.floorRaiseOnly || findingEnforcementRank(prior) < 2 {
+			isEffectFinding(prior) || prior.floorRaiseOnly || findingEnforcementRank(prior) < need {
 			continue
 		}
 		if decide.ParseSeverity(prior.Severity) >= decide.ParseSeverity(f.Severity) {

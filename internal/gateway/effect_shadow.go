@@ -1551,7 +1551,11 @@ func effectLiveFindings(request trustedActionRequest, mode effectRulesMode, tier
 		for _, scope := range effectRuleScopes(generation(), ruleID) {
 			f := RuleFinding{RuleID: ruleID, Title: "Fetched script supplied to a shell",
 				Severity: scope.severity, Confidence: 1, profile: scope.profile}
-			f.Proof = f.Proof.Advise() // the plain CMD-PIPE cell is alert-only
+			// The plain CMD-PIPE cell alerts, and blocks where the strict gate
+			// row enforces (strictBlocksProven); a live proof takes that cell.
+			if mode != effectRulesOn || !request.EnforcementCapable || !request.tierEnforces(tierGateStrict) {
+				f.Proof = f.Proof.Advise()
+			}
 			f.proof = newFindingProof(findingProofEffect, ruleID, mode == effectRulesOn)
 			findings = append(findings, f)
 		}
