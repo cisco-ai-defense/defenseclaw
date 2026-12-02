@@ -691,7 +691,8 @@ func dispatchTrustedActionOnceIn(
 	// reading are kept (grammarPlacementTwinRequest).
 	if twin, ok := grammarPlacementTwinRequest(request); ok {
 		defer func() {
-			findings = withTwinRuleProofs(findings, dispatchTrustedAction(parent, twin))
+			twinFindings := dispatchTrustedAction(parent, twin)
+			findings = withTwinAlerts(withTwinRuleProofs(findings, twinFindings), twinFindings)
 		}()
 	}
 	request.grammarPlacementTwin = false
@@ -13864,10 +13865,12 @@ func cmdReadingTwinRequest(request trustedActionRequest) (trustedActionRequest, 
 // cmd.exe, which runs a cmd /c ... & copy /Y A B line statement by statement.
 // Read only as PowerShell, such a call lost the accessibility binary
 // replacement its last statement proves in that earlier reading. The twin
-// records nothing and makes no further readings, and only what it proves by a
-// rule is kept (withTwinRuleProofs): never its parse-failure or unknown tier,
-// which is the POSIX syntax error the grammar rule set aside, so the call is
-// never weaker than the earlier reading and gains no unknown tier from it.
+// records nothing and makes no further readings. What it proves by a rule is
+// kept (withTwinRuleProofs), and so are its alerts (withTwinAlerts): a rule it
+// proves as an alert and its unread-part marker. The grammar rule places such
+// a call in PowerShell only when our PowerShell reading of it is not
+// authoritative, so that reading does not read what the earlier one could
+// not, and the call is never weaker than the earlier reading.
 func grammarPlacementTwinRequest(request trustedActionRequest) (trustedActionRequest, bool) {
 	if !request.grammarPlacementTwin || request.readingTwin || request.simpleCommandPass ||
 		request.Input.DialectHint != actionfacts.DialectPowerShell {
@@ -13893,6 +13896,50 @@ func withTwinRuleProofs(findings, twin []RuleFinding) []RuleFinding {
 		}
 	}
 	return withTwinProvenBlocks(findings, proven)
+}
+
+// withTwinAlerts adds to findings the alerts of twin, the reading a call had
+// before the grammar rule placed it in PowerShell
+// (grammarPlacementTwinRequest), which withTwinRuleProofs does not carry
+// because they never block: a rule the twin proves as an alert only (an
+// authorized proof capped at alert), and its parseFailureRuleID marker, the
+// unknown-tier alert or audit record of the part it could not read
+// (unreadPartFindings, unreadPartAlert). The PowerShell reading the grammar
+// rule chose is not authoritative, so it does not read that part either.
+// Dropping these turned the strict and managed alert of a Windows PowerShell
+// call into a silent allow, and the alert of a proven credential copy into a
+// detection-only record. A finding of the call of the same rule that is
+// stronger stays; an enforcing finding of the twin is withTwinRuleProofs' to
+// keep or drop, so a reader panic of the twin never blocks here.
+func withTwinAlerts(findings, twin []RuleFinding) []RuleFinding {
+	parseFailure := trustedActionFindingKey(parseFailureRuleID)
+	rank := func(finding RuleFinding) int {
+		switch {
+		case finding.contributesToEnforcement():
+			return 3
+		case finding.contributesToAlertOnly():
+			return 2
+		default:
+			return 1
+		}
+	}
+	for _, alert := range twin {
+		key := trustedActionFindingKey(alert.RuleID)
+		if alert.contributesToEnforcement() || key != parseFailure && (!alert.contributesToAlertOnly() ||
+			!alert.proof.authorizes(alert.RuleID) || alert.proof.kind == findingProofEvaluationFailure) {
+			continue
+		}
+		index := slices.IndexFunc(findings, func(finding RuleFinding) bool {
+			return trustedActionFindingKey(finding.RuleID) == key
+		})
+		switch {
+		case index < 0:
+			findings = append(findings, alert)
+		case rank(alert) > rank(findings[index]):
+			findings[index] = withFloorRaiseOnlyOf(alert, findings[index])
+		}
+	}
+	return findings
 }
 
 // posixReadingTwinRequest is the POSIX reading of a call the Windows hook

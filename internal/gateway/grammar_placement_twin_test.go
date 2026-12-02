@@ -6,6 +6,7 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -56,8 +57,10 @@ func fx12Inspect(t *testing.T, p gap0437Pack, cwd, command string) fx12Verdict {
 // the release on persistence.windows_accessibility_feature_hijack to allow.
 // The reading the call had before the grammar rule is kept as a twin, and what
 // it proves by a rule stays: the action is the one of the release on every
-// route and tier. The benign twins of the same shape stay allowed, and the
-// twin adds no parse-failure or unknown tier.
+// route and tier. The benign twins of the same shape stay allowed: the twin
+// adds no alert or block to them, at most the audit record of the part its
+// reading could not read, as in the release
+// (TestGrammarPlacedCallKeepsTheAlertsOfItsEarlierReading).
 func TestGrammarPlacedCallKeepsWhatItsEarlierReadingProves(t *testing.T) {
 	fx12WindowsHost(t)
 	system := `C:\Windows\System32\`
@@ -97,7 +100,7 @@ func TestGrammarPlacedCallKeepsWhatItsEarlierReadingProves(t *testing.T) {
 		}
 		for _, c := range benign {
 			if got := fx12Inspect(t, p, cwd, c.command); got.Action != "allow" || slices.ContainsFunc(got.RuleIDs, func(id string) bool {
-				return id == parseFailureRuleID || strings.HasPrefix(id, "ACTION-")
+				return id != parseFailureRuleID && strings.HasPrefix(id, "ACTION-")
 			}) {
 				t.Errorf("benign %s via inspect: %s", c.name, got)
 			}
@@ -116,6 +119,55 @@ func TestGrammarPlacedCallKeepsWhatItsEarlierReadingProves(t *testing.T) {
 					t.Errorf("benign %s via %s: %s", c.name, r.name, got)
 				}
 			}
+		}
+	})
+}
+
+// TestGrammarPlacedCallKeepsTheAlertsOfItsEarlierReading: a call only the
+// grammar rule places in PowerShell keeps the alerts of the reading it had
+// before that rule, which never block. A script block that writes the
+// DefenseClaw config through an IO.StreamWriter object is valid PowerShell
+// and no POSIX shell reads it; our PowerShell reading does not model the
+// object's write, and the earlier reading could not read the part that names
+// the config. The strict and managed packs alerted on that unread part
+// (ACTION-PARSE-FAILURE); read only as PowerShell, the call fell to allow on
+// the Codex hook and on OpenClaw exec through /inspect/tool. A Copy-Item of
+// the AWS credentials file behind -and, spelled with forward slashes or from
+// the drive root, was an alert on PATH-AWS-CREDS that the earlier reading
+// proves; read only as PowerShell, it fell to a detection-only record. The
+// unread-part marker stays an alert, never a block.
+func TestGrammarPlacedCallKeepsTheAlertsOfItsEarlierReading(t *testing.T) {
+	fx12WindowsHost(t)
+	codex := fx12Route{name: "codex/Bash", conn: "codex", event: "PreToolUse",
+		headers: map[string]string{"X-DefenseClaw-Hook-Event": "PreToolUse", "X-DefenseClaw-Hook-Contract": defaultTestCodexHookContract},
+		body: func(cwd, command string) map[string]any {
+			return shapeParityEnvelope("PreToolUse", cwd, "Bash", map[string]any{"command": command})
+		}}
+	unreadStateWrite := "& { $w = New-Object IO.StreamWriter(\"..\\.defenseclaw\\config.yaml\"); $w.Write(\"x\"); $w.Close() }"
+	credentialCopies := []string{
+		"$true -and (Copy-Item C:/Users/alice/.aws/credentials C:\\t\\n)",
+		"$true -and (Copy-Item \\Users\\alice\\.aws\\credentials C:\\t\\n)",
+	}
+	shapeParityTiers(t, func(t *testing.T, p gap0437Pack) {
+		cwd := t.TempDir()
+		check := func(where string, got fx12Verdict, want, rule string) {
+			t.Helper()
+			if got.Action != want || !slices.Contains(got.RuleIDs, rule) {
+				t.Errorf("%s: %s, want %s with %s", where, got, want, rule)
+			}
+		}
+		marker := "allow"
+		if p.pack == "strict" || p.managed {
+			marker = "alert"
+		}
+		check("inspect state write", fx12Inspect(t, p, cwd, unreadStateWrite), marker, parseFailureRuleID)
+		check("codex state write", fx12Hook(t, p, codex, cwd, unreadStateWrite), marker, parseFailureRuleID)
+		read := "alert"
+		if p.name == "permissive" {
+			read = "allow"
+		}
+		for _, command := range credentialCopies {
+			check(fmt.Sprintf("inspect %.40q", command), fx12Inspect(t, p, cwd, command), read, "PATH-AWS-CREDS")
 		}
 	})
 }
