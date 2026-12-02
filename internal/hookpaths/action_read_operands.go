@@ -77,7 +77,7 @@ func (r *actionReadOperands) wordIsRead(stmt *syntax.Stmt, value, cwd string) bo
 		r.contextRead = true
 		r.contextPlain = readOperandContextIsPlain(r.whole, r.home)
 	}
-	if !r.contextPlain || r.contentLeavesInFile(stmt, start, end) {
+	if !r.contextPlain || r.contentLeavesInFile(stmt, start, end) || actionExecRebindsOutput(r.file, r.home) {
 		return false
 	}
 	var own []effects.Effect
@@ -334,6 +334,44 @@ func (r *actionReadOperands) contentLeavesInFile(stmt *syntax.Stmt, start, end i
 		return true
 	})
 	return leaves
+}
+
+// actionExecRebindsOutput reports an exec with no program whose output
+// redirect sends a descriptor of the rest of the script into a file (exec >
+// f; cat KEYS, exec 3> f; cat KEYS >&3): what a later reader prints lands in
+// that file, as with cat KEYS > f (rel-1-0-10:GAP-2634).
+func actionExecRebindsOutput(file *syntax.File, home string) bool {
+	if file == nil {
+		return false
+	}
+	found := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if found {
+			return false
+		}
+		stmt, ok := node.(*syntax.Stmt)
+		if !ok {
+			return true
+		}
+		call, isCall := stmt.Cmd.(*syntax.CallExpr)
+		if !isCall || len(call.Args) != 1 || len(call.Assigns) != 0 {
+			return true
+		}
+		if program, static := StaticWord(call.Args[0], home); !static || program != "exec" {
+			return true
+		}
+		for _, redirect := range stmt.Redirs {
+			switch redirect.Op {
+			case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob, syntax.DplOut:
+				if !actionDiscardRedirect(redirect, home) {
+					found = true
+					return false
+				}
+			}
+		}
+		return true
+	})
+	return found
 }
 
 // outputIntoFile reports an output redirect onto anything but /dev/null or

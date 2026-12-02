@@ -46,6 +46,14 @@ func TestGAP2633KeysContentIntoAFileKeepsItsTierAnswer(t *testing.T) {
 		{"tar cf out.tar KEYS", "block"},
 		{"cmp -s KEYS x && echo same > note", "alert"},
 		{"cat KEYS; echo done > note", "alert"},
+		// exec > f sends what the later cat prints into f: no read-only
+		// use. It alerts where cat KEYS > f alerts per user and blocks in
+		// the managed default tier, as exec > f; cp KEYS /dev/stdout does
+		// (no single-statement compound marker lowers it there).
+		{"cat KEYS > f.txt", "alert"},
+		{"exec > f.txt; cat KEYS", "alert-per-user"},
+		{"exec 3> f.txt; cat KEYS >&3", "alert-per-user"},
+		{"exec 2>/dev/null; cat KEYS", "allow"},
 		{"cp KEYS report.pub", "allow"},
 		{"cat KEYS", "allow"},
 	} {
@@ -53,6 +61,12 @@ func TestGAP2633KeysContentIntoAFileKeepsItsTierAnswer(t *testing.T) {
 		for _, tier := range boundedTestTiers {
 			for _, connector := range []string{"claudecode", "codex"} {
 				want := row.want
+				if want == "alert-per-user" {
+					want = "alert"
+					if tier.managed {
+						want = "block"
+					}
+				}
 				if want == "alert" && !alertTiers[tier.name] {
 					want = "block"
 				}
