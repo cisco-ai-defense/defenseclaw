@@ -684,7 +684,8 @@ const (
 	// ownTokenRead: the call reads the file (cat, a native Read).
 	ownTokenRead
 	// ownTokenOther: the call reaches it another way: the source of a copy
-	// (cp, rsync, install), a starting point a find hands to a program.
+	// (cp, rsync, install), a starting point a find hands to a program, a
+	// file a content search (grep, rg, the Grep tool) searches.
 	ownTokenOther
 )
 
@@ -699,8 +700,17 @@ func ownDeveloperTokenAccess(facts actionfacts.Facts, p actionfacts.PathFact, pa
 	if _, own := activeHomeRelative(facts, p); !own {
 		return ownTokenNone
 	}
+	// The GAP-0888 read tier is the ruled plain read (cat, sudo cat, base64,
+	// a native Read). A content search keeps the tier rel gives it, the
+	// catalog finding, as a copy does. It reads the file too (it shows what
+	// it finds, rel-1-0-10:GAP-2408), but that fact does not move it into
+	// the ruled read tier: doing so gave back the strict and managed block
+	// of grep, rg and the Grep tool on the account's own .git-credentials,
+	// .netrc and .pgpass (R-NOLOSS, INT112 TST-21292).
 	if command, ok := integrityCommandByID(facts, p.CommandID); ok &&
-		(!hasOperation(command, actionfacts.OperationRead) || hasOperation(command, actionfacts.OperationCopy)) {
+		(!hasOperation(command, actionfacts.OperationRead) ||
+			hasOperation(command, actionfacts.OperationCopy) ||
+			hasOperation(command, actionfacts.OperationSearch)) {
 		return ownTokenOther
 	}
 	return ownTokenRead

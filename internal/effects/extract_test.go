@@ -237,10 +237,11 @@ func TestWindowsPathNormalization(t *testing.T) {
 	if !ok || got != `c:\other\x.txt` {
 		t.Errorf("dotdot normalize: got %q ok=%v", got, ok)
 	}
-	// a trailing dot/space on the final element is non-canonical (review R5-5):
-	// it maps to the base file on Windows, so it is unknown here.
-	if _, ok, reason := placePath(`C:\a\b.txt. `, o); ok || reason != ReasonNonCanonicalPath {
-		t.Errorf("trailing dot/space should be non_canonical_path; ok=%v reason=%s", ok, reason)
+	// a trailing dot or space on the final element names the base file on
+	// Windows (review R5-5), so it is placed to that file, the KNOWN key of
+	// the plain spelling (rel-1-0-10:GAP-2410), never to a key of its own.
+	if p, ok, _ := placePath(`C:\a\b.txt. `, o); !ok || p != `c:\a\b.txt` {
+		t.Errorf("trailing dot/space should place to the base file; got %q ok=%v", p, ok)
 	}
 	// C:foo (drive-relative) is relative to the current folder of drive C: the
 	// working folder when it is on C (rel-1-0-10:GAP-1078); another drive's

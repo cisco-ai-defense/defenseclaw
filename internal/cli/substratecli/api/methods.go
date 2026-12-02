@@ -69,6 +69,10 @@ type Actor struct {
 	// the DefenseClaw rule (deny-only) until an administrator resets it
 	// (GAP-0398).
 	PolicyConflict *PolicyConflict `json:"policy_conflict,omitempty"`
+	// KitRefused is set while the cluster refuses the actor's DefenseClaw
+	// kit (not of the cluster's release or the one before): the actor has
+	// no network (GAP-1177). Nil from an older gateway.
+	KitRefused *KitRefused `json:"kit_refused,omitempty"`
 	// RecoveredFrom comes with a recover: "snapshot" (the actor's own last
 	// snapshot) or "template" (it had none of its own, so the folder copied
 	// into it is gone; GAP-0410). Empty from an older gateway.
@@ -120,6 +124,15 @@ type PolicyConflict struct {
 	Fix string `json:"fix,omitempty"`
 }
 
+// KitRefused is the cluster's refusal of an actor's kit as it shows it.
+type KitRefused struct {
+	// Kit is the actor's kit version, Cluster the cluster's release.
+	Kit     string `json:"kit"`
+	Cluster string `json:"cluster"`
+	// Fix is what to do.
+	Fix string `json:"fix,omitempty"`
+}
+
 // shown returns a with every field a person reads made safe to print
 // (safetext.Line): the cluster and the agent choose them, and they end up in
 // tables, status lines, prompts and errors. The identifiers the launcher
@@ -132,6 +145,10 @@ func (a Actor) shown() Actor {
 		pc := *a.PolicyConflict
 		pc.Fix = safetext.Line(pc.Fix)
 		a.PolicyConflict = &pc
+	}
+	if a.KitRefused != nil {
+		kr := KitRefused{Kit: safetext.Line(a.KitRefused.Kit), Cluster: safetext.Line(a.KitRefused.Cluster), Fix: safetext.Line(a.KitRefused.Fix)}
+		a.KitRefused = &kr
 	}
 	if a.Warnings != nil {
 		warnings := make([]string, len(a.Warnings))
@@ -218,7 +235,10 @@ type SessionCert struct {
 
 // Ask is a pending approval.
 type Ask struct {
-	ID       string    `json:"id"`
+	ID string `json:"id"`
+	// Kind is secret_binding for a person's ask to bind their own secret
+	// to a host; empty or another kind for an agent's request.
+	Kind     string    `json:"kind,omitempty"`
 	Atespace string    `json:"atespace,omitempty"`
 	Actor    string    `json:"actor,omitempty"`
 	Tool     string    `json:"tool,omitempty"`

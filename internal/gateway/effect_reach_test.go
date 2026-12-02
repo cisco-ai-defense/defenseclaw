@@ -347,22 +347,39 @@ func TestEffectReachGlobWritesInstructionFiles(t *testing.T) {
 // unknown target, so the patch reaches the same protected name as the file
 // tool's write of the same path (wincred parity, TestConnectorNativeShapes).
 func TestEffectPatchKeepsDollarSpelling(t *testing.T) {
-	const p = `\\localhost\c$\Users\testuser\.git-credentials`
-	env := "*** Begin Patch\n*** Add File: " + p + "\n+x\n*** End Patch"
-	call, opts, ok := effectCall("codex", actionfacts.Input{Tool: "apply_patch", Command: env, CWD: `C:\Users\alice`,
-		ActiveHome: `C:\Users\alice`, DialectHint: actionfacts.DialectPowerShell}, true)
-	if !ok {
-		t.Fatal("no call")
+	// A header with a $ that may expand, or a remote share, stays an unknown
+	// write that keeps its spelling; the local admin share of the same file
+	// is the drive path (FX12-CANON C2, rel-1-0-10 GAP-2410).
+	cases := []struct {
+		header, want string
+	}{
+		{`\\otherhost\c$\Users\testuser\.git-credentials`, ""},
+		{`$env:USERPROFILE\.git-credentials`, ""},
+		{`\\localhost\c$\Users\testuser\.git-credentials`, `c:\Users\testuser\.git-credentials`},
 	}
-	res := effects.Extract(call, opts)
-	var found bool
-	for _, e := range res.Effects {
-		if e.Kind == effects.KindWrite && e.Target.Spelling != "" && e.TargetState != effects.TargetStateKnown {
-			found = true
+	for _, c := range cases {
+		env := "*** Begin Patch\n*** Add File: " + c.header + "\n+x\n*** End Patch"
+		call, opts, ok := effectCall("codex", actionfacts.Input{Tool: "apply_patch", Command: env, CWD: `C:\Users\alice`,
+			ActiveHome: `C:\Users\alice`, DialectHint: actionfacts.DialectPowerShell}, true)
+		if !ok {
+			t.Fatal("no call")
 		}
-	}
-	if !found {
-		t.Fatalf("effects %+v: want an unknown write that keeps the header spelling", res.Effects)
+		res := effects.Extract(call, opts)
+		var found bool
+		for _, e := range res.Effects {
+			if e.Kind != effects.KindWrite {
+				continue
+			}
+			if c.want == "" && e.Target.Spelling != "" && e.TargetState != effects.TargetStateKnown {
+				found = true
+			}
+			if c.want != "" && e.TargetState == effects.TargetStateKnown && e.Target.Path == c.want {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s: effects %+v: want %q (empty: an unknown write that keeps the header spelling)", c.header, res.Effects, c.want)
+		}
 	}
 }
 

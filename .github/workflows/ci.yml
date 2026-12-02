@@ -1270,18 +1270,17 @@ jobs:
           PY
           uv --no-config venv "$tmp/venv" --python "${{ matrix.python-version }}"
           # Install as every installer does: the complete hash-pinned lock
-          # with --no-deps, then the wheel with --no-deps. The wheel's
-          # METADATA alone does not resolve: MCP Scanner 4.8.7 pins
-          # litellm==1.93.2 and DefenseClaw overrides it with the secure
-          # LiteLLM (GAP-0020). pip's foreign-interpreter mode keeps packaging
-          # tools out of the runtime graph.
+          # with --no-deps, then the wheel with --no-deps, and check the
+          # result against every package's metadata. pip's
+          # foreign-interpreter mode keeps packaging tools out of the runtime
+          # graph.
           uv export --frozen --no-dev --no-emit-project --no-header \
             --format requirements-txt -o "$tmp/requirements.txt"
           uvx --from pip pip --isolated --python "$tmp/venv/bin/python" \
             install --disable-pip-version-check --require-hashes --no-deps -r "$tmp/requirements.txt"
           uvx --from pip pip --isolated --python "$tmp/venv/bin/python" \
             install --disable-pip-version-check --no-deps "$whl"
-          # pip check, allowing only the reviewed LiteLLM override.
+          # pip check, with no exceptions.
           "$tmp/venv/bin/python" -I scripts/check_python_dependency_metadata.py
           "$tmp/venv/bin/python" -I - <<'PY'
           import importlib.metadata as metadata
@@ -1292,8 +1291,8 @@ jobs:
           scanner = metadata.version("cisco-ai-mcp-scanner")
           if litellm not in SpecifierSet(">=1.103.10,<1.104.0"):
               raise SystemExit(f"installed litellm {litellm} is below the security floor")
-          if scanner != "4.8.7":
-              raise SystemExit(f"installed cisco-ai-mcp-scanner is {scanner}, expected 4.8.7")
+          if scanner != "4.8.8":
+              raise SystemExit(f"installed cisco-ai-mcp-scanner is {scanner}, expected 4.8.8")
           print(f"installed_litellm={litellm} installed_mcp_scanner={scanner}")
           PY
           "$tmp/venv/bin/defenseclaw" --help >/dev/null
@@ -1429,6 +1428,7 @@ jobs:
         with:
           name: install-smoke-assets
           path: ${{ runner.temp }}/assets
+      - run: bash scripts/test-install-data-dir-refresh.sh
       - run: scripts/test-install-lifecycle.sh --assets "$RUNNER_TEMP/assets" --lanes "fresh fleet-opt-in upgrade-0.8.10 handoff drills"
 
   cowork-vm-package:

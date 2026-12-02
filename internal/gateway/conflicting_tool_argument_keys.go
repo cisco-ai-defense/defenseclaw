@@ -91,9 +91,11 @@ type toolArgument struct {
 // toolArgumentGroup is the members of an argument object that name one
 // field: its distinct keys, its distinct values, and its distinct members.
 type toolArgumentGroup struct {
-	keys    []string
-	values  []json.RawMessage
-	members []toolArgument
+	field    string
+	reviewed bool
+	keys     []string
+	values   []json.RawMessage
+	members  []toolArgument
 }
 
 // conflictingToolArgumentKeys reports a tool call whose argument object
@@ -125,19 +127,28 @@ func conflictingToolArgumentKeys(request trustedActionRequest, facts actionfacts
 	if !ok {
 		return conflictingToolArguments{}, false
 	}
+	// A tool ActionFacts has no argument contract for (an MCP or other
+	// generic tool) is read by value as well: an envelope string is a command
+	// text and an envelope array an argv, as the reader reads them
+	// (actionfacts.ArgumentValueField, rel-1-0-10:GAP-2336).
+	generic := !actionfacts.KnownTool(input.Tool)
 	// A wrapper object names the call's own fields only where ActionFacts
 	// reads it so for this tool; a closed shell contract reads it as an
 	// unknown key.
 	foldsWrappers := slices.ContainsFunc(members, func(member toolArgument) bool {
-		return toolArgumentWrapper(member.key, member.value)
+		_, _, ok := toolArgumentWrapped(member.key, member.value, generic)
+		return ok
 	}) && toolArgumentFoldsWrappers(project)
-	choices, conflicted, repeated := toolArgumentChoices(members, 0, foldsWrappers)
+	choices, conflicted, repeated := toolArgumentChoices(members, 0, foldsWrappers, generic)
 	if !conflicted && !repeated {
+		if generic {
+			return runSourceToolArguments(members, project)
+		}
 		return conflictingToolArguments{}, false
 	}
 	// Two spellings of one argument with the same value name one action:
 	// each candidate is still judged, but the call is no conflict (GAP-0696).
-	competing := conflicted && !toolArgumentSpellingsAgree(members)
+	competing := conflicted && !toolArgumentSpellingsAgree(members, generic)
 
 	var result conflictingToolArguments
 	complete := false
@@ -168,7 +179,7 @@ func conflictingToolArgumentKeys(request trustedActionRequest, facts actionfacts
 			result.shellOrWrite = true
 		}
 	}
-	if !complete && competing && toolArgumentCommandsCompete(members) &&
+	if !complete && competing && toolArgumentCommandsCompete(members, generic) &&
 		(trustedBashExecutionTool(input.Tool) || trustedPowerShellExecutionTool(input.Tool)) &&
 		!connector.IsShellTool(request.Connector, input.Tool) {
 		// Two different commands on a shell tool, next to a key no
@@ -180,7 +191,7 @@ func conflictingToolArgumentKeys(request trustedActionRequest, facts actionfacts
 		result.shellOrWrite = true
 		return result, true
 	}
-	if !complete && competing && (foldsWrappers || toolArgumentReadValuesCompete(members, 0)) {
+	if !complete && competing && (foldsWrappers || toolArgumentReadValuesCompete(members, 0, generic)) {
 		// No candidate is a complete reading: a tool whose argument object
 		// ActionFacts does not review (an MCP tool) reads its command keys
 		// as partial. The call's own reading then reads one value of a
@@ -197,6 +208,58 @@ func conflictingToolArgumentKeys(request trustedActionRequest, facts actionfacts
 		return result, true
 	}
 	return result, complete
+}
+
+// runSourceToolArguments is the conflict of a call that names what to run
+// twice, as a command text and as an argv ({"command": TEXT, "args": [...]}
+// or "argv": [...]), on a tool whose arguments ActionFacts does not review
+// (an MCP or other generic tool). A string "args" names the command field
+// itself, so that call is an ordinary conflict of one field. ActionFacts reads the argv and never
+// the command text beside it (conflicting sources), so the text a server may
+// run had no reading at all: {"command": X} was denied and {"command": X,
+// "args": ["true"]} allowed, on the hook routes and the callout alike; only
+// the bridge's own field grouping refused it (rel-1-0-10:GAP-2336). Each
+// source is judged alone, beside the call's own reading, so each gets the
+// verdict it gets alone and the call keeps its own findings. The connector's
+// shell tools and the tools ActionFacts has a contract for keep their own
+// reading.
+func runSourceToolArguments(members []toolArgument,
+	project func(json.RawMessage) actionfacts.Input) (conflictingToolArguments, bool) {
+	keys := toolArgumentKeys(members)
+	isText, isArgv := make(map[string]bool), make(map[string]bool)
+	for _, member := range members {
+		field, _ := toolArgumentMemberField(member, keys, true)
+		value := bytes.TrimSpace(member.value)
+		switch {
+		case len(value) == 0:
+		case field == "command" && value[0] == '"':
+			isText[member.key] = true
+		case (field == "command" || field == "argv") && value[0] == '[':
+			isArgv[member.key] = true
+		}
+	}
+	if len(isText) == 0 || len(isArgv) == 0 {
+		return conflictingToolArguments{}, false
+	}
+	var result conflictingToolArguments
+	for _, drop := range []map[string]bool{isArgv, isText} {
+		kept := make(map[string]json.RawMessage, len(members))
+		for _, member := range members {
+			if !drop[member.key] {
+				kept[member.key] = member.value
+			}
+		}
+		raw, ok := encodeToolArguments(kept)
+		if !ok {
+			continue
+		}
+		result.candidates = append(result.candidates, conflictingToolArgumentCandidate{input: project(raw), raw: raw})
+	}
+	if len(result.candidates) == 0 {
+		return conflictingToolArguments{}, false
+	}
+	result.besideCall = true
+	return result, true
 }
 
 // toolArgumentFoldsWrappers reports a tool for which ActionFacts reads a
@@ -218,20 +281,20 @@ func toolArgumentFoldsWrappers(project func(json.RawMessage) actionfacts.Input) 
 // toolArgumentCommandsCompete reports an argument object whose command keys
 // (command, cmd, script, ...) hold more than one command, compared as
 // toolArgumentSpellingsAgree compares values.
-func toolArgumentCommandsCompete(members []toolArgument) bool {
-	return toolArgumentValuesCompete(members, func(field string, _ bool) bool { return field == "command" })
+func toolArgumentCommandsCompete(members []toolArgument, generic bool) bool {
+	return toolArgumentValuesCompete(members, generic, func(field string, _ bool) bool { return field == "command" })
 }
 
 // toolArgumentReadValuesCompete reports an argument object, or a wrapper
 // object in it, that names a field ActionFacts reads with more than one
 // value. An unreviewed key given in two letter cases is not read as one.
-func toolArgumentReadValuesCompete(members []toolArgument, depth int) bool {
-	if toolArgumentValuesCompete(members, func(field string, reviewed bool) bool { return reviewed && field != "nested" }) {
+func toolArgumentReadValuesCompete(members []toolArgument, depth int, generic bool) bool {
+	if toolArgumentValuesCompete(members, generic, func(field string, reviewed bool) bool { return reviewed && field != "nested" }) {
 		return true
 	}
 	for _, member := range members {
 		if depth < maxNestedToolArgumentDepth && toolArgumentWrapper(member.key, member.value) {
-			if nested, ok := topLevelToolArguments(member.value); ok && toolArgumentReadValuesCompete(nested, depth+1) {
+			if nested, ok := topLevelToolArguments(member.value); ok && toolArgumentReadValuesCompete(nested, depth+1, generic) {
 				return true
 			}
 		}
@@ -242,9 +305,9 @@ func toolArgumentReadValuesCompete(members []toolArgument, depth int) bool {
 // toolArgumentValuesCompete reports a field selected by want that the
 // members name with more than one value, compared as
 // toolArgumentSpellingsAgree compares values.
-func toolArgumentValuesCompete(members []toolArgument, want func(field string, reviewed bool) bool) bool {
-	for _, group := range groupToolArguments(members) {
-		if field, reviewed := conflictingToolArgumentField(group.keys[0]); !want(field, reviewed) || len(group.values) < 2 {
+func toolArgumentValuesCompete(members []toolArgument, generic bool, want func(field string, reviewed bool) bool) bool {
+	for _, group := range groupToolArguments(members, generic) {
+		if !want(group.field, group.reviewed) || len(group.values) < 2 {
 			continue
 		}
 		first, ok := normalizedToolArgumentValue(group.values[0])
@@ -266,13 +329,13 @@ func toolArgumentValuesCompete(members []toolArgument, want func(field string, r
 // conflict (GAP-0696). A wrapper object (input, parameters, request, an
 // args object) is never read so: its fields can cross the object's own,
 // and that stays a conflict.
-func toolArgumentSpellingsAgree(members []toolArgument) bool {
+func toolArgumentSpellingsAgree(members []toolArgument, generic bool) bool {
 	for _, member := range members {
-		if toolArgumentWrapper(member.key, member.value) {
+		if _, _, ok := toolArgumentWrapped(member.key, member.value, generic); ok {
 			return false
 		}
 	}
-	for _, group := range groupToolArguments(members) {
+	for _, group := range groupToolArguments(members, generic) {
 		if len(group.values) < 2 {
 			continue
 		}
@@ -329,7 +392,7 @@ const maxNestedToolArgumentDepth = 4
 // field named both by the object's own keys and inside a wrapper in it, or
 // in two wrappers, is a conflict too (splitWrappedFieldConflicts) when
 // foldsWrappers says ActionFacts reads wrappers as the call's own fields.
-func toolArgumentChoices(members []toolArgument, depth int, foldsWrappers bool) (choices []map[string]json.RawMessage, conflicted, repeated bool) {
+func toolArgumentChoices(members []toolArgument, depth int, foldsWrappers, generic bool) (choices []map[string]json.RawMessage, conflicted, repeated bool) {
 	expanded := make([]toolArgument, 0, len(members))
 	for _, member := range members {
 		field, _ := conflictingToolArgumentField(member.key)
@@ -342,7 +405,7 @@ func toolArgumentChoices(members []toolArgument, depth int, foldsWrappers bool) 
 			expanded = append(expanded, member)
 			continue
 		}
-		inner, innerConflicted, innerRepeated := toolArgumentChoices(nested, depth+1, foldsWrappers)
+		inner, innerConflicted, innerRepeated := toolArgumentChoices(nested, depth+1, foldsWrappers, generic)
 		if !innerConflicted && !innerRepeated {
 			expanded = append(expanded, member)
 			continue
@@ -358,7 +421,7 @@ func toolArgumentChoices(members []toolArgument, depth int, foldsWrappers bool) 
 		}
 	}
 
-	groups := groupToolArguments(expanded)
+	groups := groupToolArguments(expanded, generic)
 	shared := make(map[string]json.RawMessage, len(expanded))
 	var conflicting []*toolArgumentGroup
 	kept := 0
@@ -398,7 +461,7 @@ func toolArgumentChoices(members []toolArgument, depth int, foldsWrappers bool) 
 		if !foldsWrappers {
 			return choices, conflicted, repeated
 		}
-		choices, crossed := splitWrappedFieldConflicts(choices)
+		choices, crossed := splitWrappedFieldConflicts(choices, generic)
 		return choices, conflicted || crossed, repeated
 	}
 	// Too many fields to try every pairing: each key keeps its own value.
@@ -418,7 +481,7 @@ func toolArgumentChoices(members []toolArgument, depth int, foldsWrappers bool) 
 	if !foldsWrappers {
 		return next, conflicted, repeated
 	}
-	next, crossed := splitWrappedFieldConflicts(next)
+	next, crossed := splitWrappedFieldConflicts(next, generic)
 	return next, conflicted || crossed, repeated
 }
 
@@ -435,10 +498,10 @@ func toolArgumentWrapper(key string, value json.RawMessage) bool {
 // ({"command":a,"input":{"command":b}}) or in two wrappers, which ActionFacts
 // folds onto one field, as each of them: one choice per place, with the
 // field taken out everywhere else. crossed reports such a field.
-func splitWrappedFieldConflicts(choices []map[string]json.RawMessage) (out []map[string]json.RawMessage, crossed bool) {
+func splitWrappedFieldConflicts(choices []map[string]json.RawMessage, generic bool) (out []map[string]json.RawMessage, crossed bool) {
 	out = make([]map[string]json.RawMessage, 0, len(choices))
 	for _, choice := range choices {
-		sources := wrappedFieldSources(choice)
+		sources := wrappedFieldSources(choice, generic)
 		var fields []string
 		total := 1
 		for _, field := range slices.Sorted(maps.Keys(sources)) {
@@ -458,7 +521,7 @@ func splitWrappedFieldConflicts(choices []map[string]json.RawMessage) (out []map
 				next := make([]map[string]json.RawMessage, 0, len(variants)*len(sources[field]))
 				for _, variant := range variants {
 					for _, source := range sources[field] {
-						next = append(next, keepToolArgumentFieldSource(variant, field, source))
+						next = append(next, keepToolArgumentFieldSource(variant, field, source, generic))
 					}
 				}
 				variants = next
@@ -475,7 +538,7 @@ func splitWrappedFieldConflicts(choices []map[string]json.RawMessage) (out []map
 				variant := choice
 				for _, field := range fields {
 					places := sources[field]
-					variant = keepToolArgumentFieldSource(variant, field, places[min(index, len(places)-1)])
+					variant = keepToolArgumentFieldSource(variant, field, places[min(index, len(places)-1)], generic)
 				}
 				variants = append(variants, variant)
 			}
@@ -487,45 +550,77 @@ func splitWrappedFieldConflicts(choices []map[string]json.RawMessage) (out []map
 
 // wrappedFieldSources maps each reviewed field a choice names to the places
 // that name it: "" for its own keys, else each wrapper key whose object (or
-// a wrapper inside it) names it.
-func wrappedFieldSources(choice map[string]json.RawMessage) map[string][]string {
+// a wrapper inside it) names it. Fields are named as toolArgumentMemberField
+// names them, so for a generic tool a code body and an envelope string are
+// command sources across wrappers too (rel-1-0-10:GAP-2336).
+func wrappedFieldSources(choice map[string]json.RawMessage, generic bool) map[string][]string {
 	sources := map[string][]string{}
 	add := func(field, source string) {
 		if !slices.Contains(sources[field], source) {
 			sources[field] = append(sources[field], source)
 		}
 	}
-	for _, key := range slices.Sorted(maps.Keys(choice)) {
+	keys := slices.Sorted(maps.Keys(choice))
+	for _, key := range keys {
 		value := choice[key]
-		if toolArgumentWrapper(key, value) {
-			for _, field := range slices.Sorted(maps.Keys(wrappedToolArgumentFields(value, 0))) {
+		if object, _, ok := toolArgumentWrapped(key, value, generic); ok {
+			for _, field := range slices.Sorted(maps.Keys(wrappedToolArgumentFields(object, 0, generic))) {
 				add(field, key)
 			}
 			continue
 		}
-		if field, reviewed := conflictingToolArgumentField(key); reviewed && field != "nested" {
+		if field, reviewed := toolArgumentMemberField(toolArgument{key: key, value: value}, keys, generic); reviewed && field != "nested" {
 			add(field, "")
 		}
 	}
 	return sources
 }
 
+// toolArgumentWrapped is the object of a wrapper member (toolArgumentWrapper)
+// and whether the member holds it as a JSON-object string: for a generic
+// tool an envelope string that is a JSON object is a wrapper as well, as the
+// reader opens it (extractJSONValue).
+func toolArgumentWrapped(key string, value json.RawMessage, generic bool) (object json.RawMessage, inString, ok bool) {
+	if toolArgumentWrapper(key, value) {
+		return value, false, true
+	}
+	if !generic || len(value) == 0 || value[0] != '"' {
+		return nil, false, false
+	}
+	if field, _ := conflictingToolArgumentField(key); field != "nested" && field != "args" {
+		return nil, false, false
+	}
+	var text string
+	if json.Unmarshal(value, &text) != nil {
+		return nil, false, false
+	}
+	trimmed := strings.TrimSpace(text)
+	if !strings.HasPrefix(trimmed, "{") || actionfacts.ArgsLimitIssue(json.RawMessage(trimmed)) != "" {
+		return nil, false, false
+	}
+	if _, ok := topLevelToolArguments(json.RawMessage(trimmed)); !ok {
+		return nil, false, false
+	}
+	return json.RawMessage(trimmed), true, true
+}
+
 // wrappedToolArgumentFields is the reviewed fields a wrapper object names,
 // directly or in the wrappers inside it.
-func wrappedToolArgumentFields(value json.RawMessage, depth int) map[string]struct{} {
+func wrappedToolArgumentFields(value json.RawMessage, depth int, generic bool) map[string]struct{} {
 	fields := map[string]struct{}{}
 	members, ok := topLevelToolArguments(value)
 	if !ok {
 		return fields
 	}
+	keys := toolArgumentKeys(members)
 	for _, member := range members {
-		if toolArgumentWrapper(member.key, member.value) {
+		if object, _, ok := toolArgumentWrapped(member.key, member.value, generic); ok {
 			if depth < maxNestedToolArgumentDepth {
-				maps.Copy(fields, wrappedToolArgumentFields(member.value, depth+1))
+				maps.Copy(fields, wrappedToolArgumentFields(object, depth+1, generic))
 			}
 			continue
 		}
-		if field, reviewed := conflictingToolArgumentField(member.key); reviewed && field != "nested" {
+		if field, reviewed := toolArgumentMemberField(member, keys, generic); reviewed && field != "nested" {
 			fields[field] = struct{}{}
 		}
 	}
@@ -535,14 +630,19 @@ func wrappedToolArgumentFields(value json.RawMessage, depth int) map[string]stru
 // keepToolArgumentFieldSource is choice with field named only at source
 // (wrappedFieldSources): taken out of the choice's own keys unless source
 // is "", and out of every wrapper but source. A wrapper left empty goes.
-func keepToolArgumentFieldSource(choice map[string]json.RawMessage, field, source string) map[string]json.RawMessage {
+func keepToolArgumentFieldSource(choice map[string]json.RawMessage, field, source string, generic bool) map[string]json.RawMessage {
 	out := make(map[string]json.RawMessage, len(choice))
+	keys := slices.Sorted(maps.Keys(choice))
 	for key, value := range choice {
-		if toolArgumentWrapper(key, value) {
+		if object, inString, ok := toolArgumentWrapped(key, value, generic); ok {
 			if key != source {
-				stripped, ok := withoutWrappedToolArgumentField(value, field, 0)
+				stripped, ok := withoutWrappedToolArgumentField(object, field, 0, generic)
 				if ok && stripped == nil {
 					continue
+				}
+				if ok && inString {
+					// The wrapper stays a JSON-object string, as the call sent it.
+					stripped, ok = encodeToolArgumentString(stripped)
 				}
 				if ok {
 					value = stripped
@@ -551,7 +651,7 @@ func keepToolArgumentFieldSource(choice map[string]json.RawMessage, field, sourc
 			out[key] = value
 			continue
 		}
-		if name, reviewed := conflictingToolArgumentField(key); reviewed && name == field && source != "" {
+		if name, reviewed := toolArgumentMemberField(toolArgument{key: key, value: value}, keys, generic); reviewed && name == field && source != "" {
 			continue
 		}
 		out[key] = value
@@ -562,15 +662,19 @@ func keepToolArgumentFieldSource(choice map[string]json.RawMessage, field, sourc
 // withoutWrappedToolArgumentField is a wrapper object without the keys that
 // name field, in it and in the wrappers inside it; nil when nothing is
 // left, and false when it cannot be read.
-func withoutWrappedToolArgumentField(value json.RawMessage, field string, depth int) (json.RawMessage, bool) {
+func withoutWrappedToolArgumentField(value json.RawMessage, field string, depth int, generic bool) (json.RawMessage, bool) {
 	members, ok := topLevelToolArguments(value)
 	if !ok {
 		return nil, false
 	}
+	keys := toolArgumentKeys(members)
 	object := make(map[string]json.RawMessage, len(members))
 	for _, member := range members {
-		if toolArgumentWrapper(member.key, member.value) && depth < maxNestedToolArgumentDepth {
-			stripped, ok := withoutWrappedToolArgumentField(member.value, field, depth+1)
+		if inner, inString, isWrapper := toolArgumentWrapped(member.key, member.value, generic); isWrapper && depth < maxNestedToolArgumentDepth {
+			stripped, ok := withoutWrappedToolArgumentField(inner, field, depth+1, generic)
+			if ok && stripped != nil && inString {
+				stripped, ok = encodeToolArgumentString(stripped)
+			}
 			switch {
 			case !ok:
 				object[member.key] = member.value
@@ -579,7 +683,7 @@ func withoutWrappedToolArgumentField(value json.RawMessage, field string, depth 
 			}
 			continue
 		}
-		if name, reviewed := conflictingToolArgumentField(member.key); reviewed && name == field {
+		if name, reviewed := toolArgumentMemberField(member, keys, generic); reviewed && name == field {
 			continue
 		}
 		object[member.key] = member.value
@@ -632,24 +736,25 @@ func topLevelToolArguments(raw json.RawMessage) ([]toolArgument, bool) {
 }
 
 // groupToolArguments groups an argument object's members by the field they
-// name (conflictingToolArgumentField), in order. A repeated key the field
-// table does not review keeps only its last value; a member repeated with
-// the same value counts once.
-func groupToolArguments(members []toolArgument) []*toolArgumentGroup {
+// name (toolArgumentMemberField), in order. A repeated key the field table
+// does not review keeps only its last value; a member repeated with the same
+// value counts once.
+func groupToolArguments(members []toolArgument, generic bool) []*toolArgumentGroup {
 	last := make(map[string]int, len(members))
 	for index, member := range members {
 		last[member.key] = index
 	}
+	keys := toolArgumentKeys(members)
 	byField := make(map[string]*toolArgumentGroup, len(members))
 	var groups []*toolArgumentGroup
 	for index, member := range members {
-		field, reviewed := conflictingToolArgumentField(member.key)
+		field, reviewed := toolArgumentMemberField(member, keys, generic)
 		if !reviewed && last[member.key] != index {
 			continue
 		}
 		group := byField[field]
 		if group == nil {
-			group = &toolArgumentGroup{}
+			group = &toolArgumentGroup{field: field, reviewed: reviewed}
 			byField[field] = group
 			groups = append(groups, group)
 		}
@@ -667,6 +772,40 @@ func groupToolArguments(members []toolArgument) []*toolArgumentGroup {
 		}
 	}
 	return groups
+}
+
+// toolArgumentKeys is the keys of an argument object's members, in order.
+func toolArgumentKeys(members []toolArgument) []string {
+	keys := make([]string, len(members))
+	for index, member := range members {
+		keys[index] = member.key
+	}
+	return keys
+}
+
+// toolArgumentMemberField is the field one member of an argument object
+// (whose member keys are keys) names for the conflict check: the reader's
+// field for its key (conflictingToolArgumentField, the edit tools' text keys
+// included). For a generic tool (generic: one ActionFacts has no argument
+// contract for) it is the field the reader reads there: a code body is a
+// command unless the object names a file target
+// (actionfacts.ReadArgumentFieldIn), and an envelope value is read by its
+// type, a string as a command text and an array as an argv
+// (actionfacts.ArgumentValueField, rel-1-0-10:GAP-2336).
+func toolArgumentMemberField(member toolArgument, keys []string, generic bool) (string, bool) {
+	field, reviewed := conflictingToolArgumentField(member.key)
+	if !reviewed && generic {
+		if readField, known := actionfacts.ReadArgumentFieldIn(member.key, keys); known {
+			field, reviewed = readField, true
+		}
+	}
+	if reviewed && generic && (field == "nested" || field == "args") {
+		var value any
+		if json.Unmarshal(member.value, &value) == nil {
+			field = actionfacts.ArgumentValueField(field, value)
+		}
+	}
+	return field, reviewed
 }
 
 // hasCommandArgument reports an argument object with a key ActionFacts
@@ -719,6 +858,19 @@ func conflictingToolArgumentField(key string) (string, bool) {
 		return field, true
 	}
 	return field, false
+}
+
+// encodeToolArgumentString encodes an argument object as the JSON string a
+// call carries it in, with no HTML escaping (as encodeToolArguments), so the
+// text fallback reads the text the call sent.
+func encodeToolArgumentString(object json.RawMessage) (json.RawMessage, bool) {
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(string(object)); err != nil {
+		return nil, false
+	}
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), true
 }
 
 // encodeToolArguments encodes a candidate argument object as a tool call

@@ -78,12 +78,12 @@ func TestKiroStrReplaceReplaceAllIsJudgedAsEdit(t *testing.T) {
 			t.Fatalf("raw_action = %q, want block by %s: %.800s", raw, agentHookConfigDisableRuleID, got)
 		}
 	})
-	// A replaceAll that is not a boolean, or another spelling, is not the
-	// reviewed shape: the call keeps the conservative block.
+	// A replaceAll that is not a boolean, or an extra key, is not the
+	// reviewed shape: the call keeps the conservative block. The 3.8.0
+	// replace_all spelling is reviewed (TestKiroStrReplaceFlagSpellingsAcrossTiers).
 	for name, args := range map[string]map[string]any{
 		"replaceAll null":   {"path": "calc.py", "oldStr": "a", "newStr": "b", "replaceAll": nil},
 		"replaceAll string": {"path": "calc.py", "oldStr": "a", "newStr": "b", "replaceAll": "false"},
-		"replace_all":       {"path": "calc.py", "oldStr": "a", "newStr": "b", "replace_all": false},
 		"extra key":         {"path": "calc.py", "oldStr": "a", "newStr": "b", "replaceAll": false, "mode": "x"},
 	} {
 		t.Run("unreviewed/"+name, func(t *testing.T) {

@@ -39,7 +39,10 @@ holds the lock every release's hook writer takes after the first refresh,
 prints "Holding the hook fail modes", and refreshes again once that gateway
 has exited, before it lets go: the old gateway cannot render its open again
 while it stops. So no hook follows an open an earlier release recorded for a
-mode nobody set. An open the config sets stays open. A config this release cannot
+mode nobody set. With --hold-owner PID (the installer that started it) the hold also
+ends, with the same second refresh, shortly after that process has exited (the gateway it
+was stopping gets 30 seconds to finish), so an installer that was killed does not leave
+the lock held until the timeout (GAP-2347). An open the config sets stays open. A config this release cannot
 load yet (a 0.8.x one before 'defenseclaw migrate') is read for its explicit
 fail modes only. While an installer holds the data directory (.install.lock)
 every hook is closed, an open the config sets included: the hooks of an
@@ -64,13 +67,19 @@ const hookFailModeHoldMarker = "Holding the hook fail modes"
 
 var (
 	refreshFailModesHoldPID     int
+	refreshFailModesHoldOwner   int
 	refreshFailModesHoldTimeout time.Duration
-	refreshFailModesClosed      bool
+	// refreshFailModesOwnerGrace is how long the hold goes on for a gateway that is still running after the owner
+	// (the installer) has gone: a cancelled install leaves the gateway it stopped shutting down.
+	refreshFailModesOwnerGrace = 30 * time.Second
+	refreshFailModesClosed     bool
 )
 
 func init() {
 	connectorRefreshFailModesCmd.Flags().IntVar(&refreshFailModesHoldPID, "hold-until-exit", 0,
 		"hold the hook fail modes until the gateway with this process ID exits, then refresh them again")
+	connectorRefreshFailModesCmd.Flags().IntVar(&refreshFailModesHoldOwner, "hold-owner", 0,
+		"end the hold, with the same second refresh, 30 seconds after the process with this ID (the installer that started it) has exited")
 	connectorRefreshFailModesCmd.Flags().DurationVar(&refreshFailModesHoldTimeout, "hold-timeout", 2*time.Minute,
 		"longest wait for that gateway to exit")
 	connectorRefreshFailModesCmd.Flags().BoolVar(&refreshFailModesClosed, "closed", false,
@@ -106,8 +115,8 @@ func runConnectorRefreshFailModes(cmd *cobra.Command, _ []string) error {
 		if connectorFlagJSON {
 			return errors.New("connector refresh-fail-modes: --hold-until-exit does not take --json")
 		}
-		if refreshFailModesHoldPID < 0 || refreshFailModesHoldTimeout <= 0 {
-			return errors.New("connector refresh-fail-modes: --hold-until-exit takes a process ID and --hold-timeout a positive time")
+		if refreshFailModesHoldPID < 0 || refreshFailModesHoldOwner < 0 || refreshFailModesHoldTimeout <= 0 {
+			return errors.New("connector refresh-fail-modes: --hold-until-exit and --hold-owner take a process ID and --hold-timeout a positive time")
 		}
 		return holdConnectorFailModes(cmd, hookDir, mode, read, managedInstall)
 	}
@@ -156,9 +165,22 @@ func holdConnectorFailModes(cmd *cobra.Command, hookDir string, mode func(string
 		held(connector.HookFailModeRefresh{})
 		return nil
 	}
-	pid := refreshFailModesHoldPID
+	pid, owner := refreshFailModesHoldPID, refreshFailModesHoldOwner
+	var ownerGone time.Time
 	result, err := connector.HoldHookFailModes(hookDir, mode, held,
-		func() bool { return refreshFailModesProcessRunning(pid) }, refreshFailModesHoldTimeout)
+		func() bool {
+			if !refreshFailModesProcessRunning(pid) {
+				return false
+			}
+			if owner == 0 || refreshFailModesProcessRunning(owner) {
+				return true
+			}
+			if ownerGone.IsZero() {
+				ownerGone = time.Now()
+			}
+			return time.Since(ownerGone) < refreshFailModesOwnerGrace
+		},
+		refreshFailModesHoldTimeout)
 	if err != nil {
 		return fmt.Errorf("connector refresh-fail-modes: %w", err)
 	}
