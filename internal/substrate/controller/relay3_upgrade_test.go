@@ -130,8 +130,20 @@ func TestDoctorListsTemplatesFailingTheAllowlist(t *testing.T) {
 		t.Fatalf("templates = %+v %v", ts, err)
 	}
 	status, detail, fix := controller.AllowlistCheck(ts, nil)
-	if status != "warn" || !strings.Contains(detail, "eng-web/bad (container 0: command") || !strings.Contains(fix, "keep running and keep their network") || strings.Contains(fix, "next release") {
+	if status != "warn" || !strings.Contains(detail, "eng-web/bad (container 0: command") {
 		t.Fatalf("doctor row %s %q %q", status, detail, fix)
+	}
+	for _, want := range []string{
+		"New actors from it are refused",
+		"For templates built before 1.0.10, actors already admitted keep running and keep their network",
+		"For templates built with 1.0.10 or later, including development builds, an edit that fails the allowlist also causes running actors to be refused and lose network access",
+	} {
+		if !strings.Contains(fix, want) {
+			t.Errorf("doctor fix %q is missing %q", fix, want)
+		}
+	}
+	if strings.Contains(fix, "next release") {
+		t.Errorf("doctor fix %q promises future behavior", fix)
 	}
 	if status, _, _ := controller.AllowlistCheck(nil, nil); status != "pass" {
 		t.Fatalf("no template: %s", status)

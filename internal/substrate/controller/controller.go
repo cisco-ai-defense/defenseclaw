@@ -1544,7 +1544,10 @@ func releaseParts(v string) ([3]int, bool) {
 }
 
 // AllowlistImpact is what the 1.0.10 allowlist does to a template it refuses.
-const AllowlistImpact = "New actors from it are refused; actors already running keep running and keep their network, with a warning. Remove the variable, command or volume mount from the template (or the image), publish it again and recreate the actor"
+const AllowlistImpact = "New actors from it are refused. " +
+	"For templates built before 1.0.10, actors already admitted keep running and keep their network, with a warning. " +
+	"For templates built with 1.0.10 or later, including development builds, an edit that fails the allowlist also causes running actors to be refused and lose network access. " +
+	"Remove the variable, command or volume mount from the template (or the image), publish it again and recreate the actor"
 
 func sameTemplateVersion(a, b *ateapi.ActorTemplate) bool {
 	return a.GetMetadata().GetUid() == b.GetMetadata().GetUid() && a.GetMetadata().GetVersion() == b.GetMetadata().GetVersion()
