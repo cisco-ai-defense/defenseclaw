@@ -34,6 +34,9 @@ func TestGAP2401KeysFileReadAsASourceIsAllowed(t *testing.T) {
 		"diff " + keys + " backup/" + fx12Keys,
 		"diff -u " + keys + " backup/x",
 		"tar czf keys.tgz " + keys,
+		"ssh build-host cat " + keys,
+		"cat " + keys + " > backup/k",
+		"dd if=" + keys + " of=backup/k",
 	}
 	for _, route := range fx12Routes() {
 		a := gap0437Server(t, route.pack, "claudecode", "action")
@@ -71,6 +74,9 @@ func TestGAP2401KeysFileWritesKeepTheirBlock(t *testing.T) {
 		"diff --output=x " + keys + " b",
 		"diff a b > " + keys,
 		"sed -i s/a/b/ " + keys,
+		"cat backup/x > " + keys,
+		"cat backup/x | tee -a " + keys,
+		"dd if=backup/x of=" + keys,
 		"cp() { cat > " + keys + "; }; cp " + keys + " backup/",
 	}
 	for _, route := range fx12Routes() {

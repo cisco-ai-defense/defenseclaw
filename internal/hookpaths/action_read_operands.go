@@ -62,6 +62,9 @@ func (r *actionReadOperands) wordIsRead(stmt *syntax.Stmt, value, cwd string) bo
 	if start < 0 || end > len(r.command) || start >= end {
 		return false
 	}
+	if r.remoteReadOnly(start, end, value) {
+		return true
+	}
 	var own []effects.Effect
 	for _, effect := range r.whole.Effects {
 		span := effect.Origin.Span
@@ -119,6 +122,50 @@ func (r *actionReadOperands) wordIsRead(stmt *syntax.Stmt, value, cwd string) bo
 		read = true
 	}
 	return read
+}
+
+// remoteReadOnly reports a word of a remote command (ssh HOST cat KEYS)
+// that the program table reads on the remote host only: the call starts a
+// remote command, every effect of the statement other than the local start
+// of the client is in that foreign context, none of them writes, and the
+// word is the operand of one of the remote reads. Such a word names no file
+// of this host; a remote write (ssh HOST 'cat >> KEYS') and every local
+// option of the client (-E LOG, -o ...) keep the reading as before.
+//
+// The effects of a nested body carry spans of that body's own text, so the
+// statement must be the only one of the call with effects: then every
+// nested effect is its own.
+func (r *actionReadOperands) remoteReadOnly(start, end int, value string) bool {
+	remote, named := false, false
+	for _, effect := range r.whole.Effects {
+		span := effect.Origin.Span
+		if effect.Origin.Depth == 0 && (span[0] < start || span[1] > end) {
+			return false
+		}
+		foreign := false
+		for _, reason := range effect.Reasons {
+			if reason.Code == effects.ReasonForeignContext {
+				foreign = true
+			}
+		}
+		switch {
+		case effect.Kind == effects.KindExec && effect.Origin.Depth == 0:
+			if !foreign || effect.Target.Type != effects.TargetRemote && effect.Target.Type != effects.TargetProcess {
+				return false
+			}
+			remote = remote || effect.Target.Type == effects.TargetRemote
+		case !foreign || effect.Origin.Depth == 0:
+			return false
+		case effect.Kind == effects.KindExec:
+		case effect.Kind == effects.KindRead:
+			if effect.Target.Type == effects.TargetPath && strings.TrimPrefix(effect.Target.Spelling, "$?") == value {
+				named = true
+			}
+		default:
+			return false
+		}
+	}
+	return remote && named
 }
 
 // actionEffectsNoPathPattern reports a PowerShell call on a Windows home
