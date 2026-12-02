@@ -734,6 +734,8 @@ def _ping_openai_compatible(
     prefix, sep, bare_model = model.partition("/")
     if sep and bare_model and prefix.lower() in _GATEWAY_MODEL_PREFIXES:
         model = bare_model
+    if "\r" in api_key or "\n" in api_key:
+        return (False, f"{label} API key is not a valid HTTP header value")
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     try:
         response = requests.post(
@@ -745,6 +747,8 @@ def _ping_openai_compatible(
             timeout=timeout,
             allow_redirects=False,
         )
+    except (requests.exceptions.InvalidHeader, UnicodeEncodeError):
+        return (False, f"{label} API key is not a valid HTTP header value")
     except ValueError:
         return (False, f"{label} base_url is malformed")
     except Exception as exc:

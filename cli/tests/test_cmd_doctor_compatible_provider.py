@@ -17,6 +17,7 @@
 import json
 import logging
 import re
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
@@ -149,3 +150,34 @@ def test_ping_openai_compatible_handles_request_errors(exception, capsys, monkey
     output = capsys.readouterr()
     assert "llm ping failed" in output.out + output.err
     assert "Traceback" not in output.out + output.err
+
+
+@pytest.mark.parametrize("key", ["fixture-value\n", "fixture\u200bvalue"], ids=["newline", "outside-latin-1"])
+def test_ping_openai_compatible_distinguishes_invalid_api_key(key, capsys, monkeypatch):
+    from requests import Request
+
+    def prepare_only(url, *, headers, **_kwargs):
+        prepared = Request("POST", url, headers=headers).prepare()
+        connection = HTTPConnection("localhost")
+        connection.putrequest("POST", "/v1/chat/completions")
+        connection.putheader("Authorization", prepared.headers["Authorization"])
+        pytest.fail("invalid authorization passed header preparation")
+
+    monkeypatch.setattr("requests.post", prepare_only)
+    llm = LLMConfig(provider="openai-compatible", model="stub-judge", base_url="http://localhost:1/v1", api_key=key)
+    ok, message = ping(llm)
+
+    expected = "API key is not a valid HTTP header value"
+    assert not ok
+    assert expected in message
+    assert "base_url is malformed" not in message
+    _run_llm_ping(llm)
+    output = capsys.readouterr()
+    assert expected in output.out + output.err
+    assert "Traceback" not in output.out + output.err
+
+    cfg = Config(guardrail=GuardrailConfig(enabled=True, judge=JudgeConfig(enabled=True, llm=llm)))
+    result = _DoctorResult()
+    _check_llm_reachable(cfg, result)
+    assert expected in result.checks[0]["detail"]
+    assert "base_url is malformed" not in result.checks[0]["detail"]
