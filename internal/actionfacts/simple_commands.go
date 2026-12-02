@@ -630,6 +630,12 @@ func SimpleCommandsWith(input Input, facts Facts, operands *RelativeOperandMemo)
 			})
 		}
 	}
+	if facts.Parse.Dialect != DialectPowerShell && readerOptionWordsUnmodeled(shellCommandText(input)) {
+		// A content search whose option words are not modeled, in a call that
+		// spells a credentials-file pattern: the call is unmodeled, the
+		// unresolved-body reading (reader_option_words.go).
+		result = append(result, SimpleCommand{EvaluationFailure: EvaluationFailureUnresolvedBody})
+	}
 	return result
 }
 
