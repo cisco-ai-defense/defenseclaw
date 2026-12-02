@@ -244,11 +244,13 @@ func deliverWindowsRightsOnlyHealAudit(stderr io.Writer) {
 		var refusal windowsHolderAuditRefusal
 		if errors.As(failure, &refusal) && refusal.permanent() {
 			if windowsRightsOnlyHealAuditRejects[name]++; windowsRightsOnlyHealAuditRejects[name] >= windowsHolderAuditMaxRejects {
-				fmt.Fprintf(stderr, "[hook-guardian] warn: dropped the rights-only heal audit row for %s (%s): the gateway refused it %d times (%v)\n",
-					event.Target, event.Timestamp.Format(time.RFC3339), windowsRightsOnlyHealAuditRejects[name], failure)
+				refusals := windowsRightsOnlyHealAuditRejects[name]
+				postErr := failure
 				windowsRightsOnlyHealAuditCompleted[name] = struct{}{}
 				if removeErr := os.Remove(path); removeErr == nil || errors.Is(removeErr, fs.ErrNotExist) {
 					delete(windowsRightsOnlyHealAuditCompleted, name)
+					fmt.Fprintf(stderr, "[hook-guardian] warn: dropped the rights-only heal audit row for %s (%s): the gateway refused it %d times (%v)\n",
+						event.Target, event.Timestamp.Format(time.RFC3339), refusals, postErr)
 				} else {
 					unread = removeErr
 				}
