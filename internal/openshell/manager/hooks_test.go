@@ -1337,6 +1337,16 @@ func TestHookReachIdleIngressTraffic(t *testing.T) {
 	})
 }
 
+func TestHookReachRecognizesHookPostWithQuery(t *testing.T) {
+	r := newReachEnv(t)
+	r.line(ingressHookPost() + "?request=1")
+	r.advance(hookAttemptGrace + time.Second)
+	r.check()
+	if h := r.hooks(); !h.Unreachable || h.NoHookYet {
+		t.Fatalf("a hook POST with a query was missed: %+v", h)
+	}
+}
+
 // A POST to the hook endpoint is flagged when no hook authenticates
 // within the grace period, including a POST cut by a policy reload.
 // A mapping denial no settings reload explains is a refusal of its own.

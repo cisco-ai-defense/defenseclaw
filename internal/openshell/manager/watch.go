@@ -851,7 +851,8 @@ func isHarnessHookPost(name string, r ocsf.Record) bool {
 		return false
 	}
 	endpoint, ok := spec.Provider.(connector.HookEndpoint)
-	return ok && r.Path == endpoint.HookAPIPath()
+	requestPath, _, _ := strings.Cut(r.Path, "?")
+	return ok && requestPath == endpoint.HookAPIPath()
 }
 
 // hostAliasEvent handles OpenShell's record of a connection to the host.
