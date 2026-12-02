@@ -42,14 +42,14 @@ func pnpmLikeTree(t *testing.T, proj string, packages, links int) {
 }
 
 // rel-1-0-6:GAP-1055 latency: a link-following search of a tree of ordinary
-// links (pnpm, 1,000 packages, 6,000 links) costs at most a bounded time per
-// link, with a skill installed so the walks run. The bound is per link and
-// generous (the median of 5 runs, under 60 us per link, about twice what a
-// loaded gate box measures; before the skill roots were resolved once per call
-// it cost about 250 us per link). On Windows, where each look at a link costs
-// far more, the bound is 500 us: about twice what a Windows test host
-// measures, and under the 720 us a link cost there when the share check
-// resolved every link again.
+// links (pnpm, 1,000 packages, 6,000 links), with a skill installed so the
+// walks run, answers well inside the hook's 3.5 s answer time: the walk reads
+// the first maxLinkWalkReads links, then stops and notes the tree as not read
+// to the end. The bound is on the whole call and generous (the median of 5
+// runs; 400 ms, about 2.5 times what a loaded gate box measures; on Windows,
+// where each look at a link costs far more, 1.5 s, about 2.5 times what a
+// Windows test host measures and below the 1.7 s the whole tree cost there
+// before the link bound).
 func TestLinkHeavyTreeWalkCostPerLink(t *testing.T) {
 	if testing.Short() || raceBuild {
 		t.Skip("a timing guard: not in -short or race builds")
@@ -60,12 +60,13 @@ func TestLinkHeavyTreeWalkCostPerLink(t *testing.T) {
 	t.Cleanup(func() { ShareGate = old })
 	ShareGate = func(string) bool { return true }
 	home, _, _ := skillTree(t)
+	notes := recordWalkNotes(t)
 	proj := filepath.Join(home, "proj")
 	const packages, links = 1000, 6000
 	pnpmLikeTree(t, proj, packages, links)
-	bound := 60 * time.Microsecond
+	bound := 400 * time.Millisecond
 	if runtime.GOOS == "windows" {
-		bound = 500 * time.Microsecond
+		bound = 1500 * time.Millisecond
 	}
 	for _, command := range []string{"grep -R hello .", "zip -r o.zip .", "grep -R hello node_modules"} {
 		var runs []time.Duration
@@ -78,10 +79,17 @@ func TestLinkHeavyTreeWalkCostPerLink(t *testing.T) {
 			}
 		}
 		slices.Sort(runs)
-		perLink := runs[2] / links
+		// The walk reads maxLinkWalkReads links of the tree, then stops.
+		perLink := runs[2] / maxLinkWalkReads
 		t.Logf("GAP1055LINKTREE %q median %v per link %v", command, runs[2], perLink)
-		if perLink > bound {
-			t.Errorf("%q: %v per link in the median of 5 runs, want at most %v", command, perLink, bound)
+		if runs[2] > bound {
+			t.Errorf("%q: %v in the median of 5 runs, want at most %v", command, runs[2], bound)
 		}
+		// Past the link bound the tree is not read to the end; its links are
+		// not unproven (rel-1-0-6:GAP-1055 ruling, 1.0.12).
+		if notes.unfinished == 0 || notes.linked != 0 || notes.unproven != 0 {
+			t.Errorf("%q: notes %+v, want the tree noted as not read to the end only", command, *notes)
+		}
+		notes.reset()
 	}
 }

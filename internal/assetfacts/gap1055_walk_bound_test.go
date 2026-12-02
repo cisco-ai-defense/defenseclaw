@@ -152,3 +152,52 @@ func TestHookWalksOnlyWhenARootHoldsAnEntry(t *testing.T) {
 		t.Errorf("roots with no entry: refs %v, want the walk skipped", refs)
 	}
 }
+
+// rel-1-0-6:GAP-1055 ruling (1.0.12): the walks of one call read at most
+// maxLinkWalkReads links. A tree with more links before a link to a held
+// skill folder stops there and is noted as a tree not read to the end (the
+// strict and managed not-checked alert, never a block), not as a call whose
+// links are unproven; with fewer links before it the walk still reaches the
+// held folder.
+func TestLinkReadBoundEndsTheWalkUnfinished(t *testing.T) {
+	home, _, held := skillTree(t)
+	notes := recordWalkNotes(t)
+	plain := filepath.Join(home, "plain")
+	if err := os.MkdirAll(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name  string
+		links int
+		want  bool
+	}{
+		{"below the link bound", maxLinkWalkReads - 500, true},
+		{"past the link bound", maxLinkWalkReads + 100, false},
+	} {
+		tree := filepath.Join(home, fmt.Sprintf("t%d", c.links))
+		// The walk reads every entry of a folder before the folders below
+		// it, so the held link in tree/zz comes after every ordinary link.
+		if err := os.MkdirAll(filepath.Join(tree, "zz"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < c.links; i++ {
+			linkOrSkip(t, plain, filepath.Join(tree, fmt.Sprintf("l%05d", i)))
+		}
+		linkOrSkip(t, held, filepath.Join(tree, "zz", "lnk"))
+		notes.reset()
+		command := "grep -R x " + filepath.ToSlash(tree)
+		refs, cut := SkillFolderRefsAndCut("Bash", bashInput(command), home, home, "", -1, -1, false)
+		if cut {
+			t.Errorf("%s: cut, want not cut", c.name)
+		}
+		if got := reachesDir(t, command, refs, held); got != c.want {
+			t.Errorf("%s: reaches the held folder = %t, want %t (refs %v)", c.name, got, c.want, refs)
+		}
+		if c.want && (notes.unfinished != 0 || notes.linked != 0 || notes.unproven != 0) {
+			t.Errorf("%s: notes %+v, want none", c.name, *notes)
+		}
+		if !c.want && (notes.unfinished != 1 || notes.linked != 0 || notes.unproven != 0) {
+			t.Errorf("%s: notes %+v, want the tree noted as not read to the end only", c.name, *notes)
+		}
+	}
+}

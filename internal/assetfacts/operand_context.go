@@ -702,9 +702,13 @@ type entryScan struct {
 	// links are unproven; limitHit once a walk stopped at a size bound and
 	// linkMet once a walk met a link (finishWalks); rootsResolved the skill
 	// roots with their links resolved; realDirs the folders the walks read,
-	// spelled with their links resolved (quickLinkTarget).
+	// spelled with their links resolved (quickLinkTarget); linkReads counts
+	// the links the walks read and linkReadsHit is set once they stopped at
+	// maxLinkWalkReads.
 	realDirs      map[string]bool
 	walked        int
+	linkReads     int
+	linkReadsHit  bool
 	walkBound     capbound.Truncated
 	walkSeen      map[string]bool
 	unproven      bool

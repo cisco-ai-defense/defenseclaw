@@ -28,7 +28,11 @@ import (
 // judged once the walks of the call end (finishWalks): one that met a link
 // leaves links unread and is recorded as one whose links are unproven
 // (UnprovenLinkNote); one that met no link is only a tree not read to the end
-// (WalkLimitNote), which never blocks. A folder that is missing or cannot be
+// (WalkLimitNote), which never blocks. The links one call reads are bounded
+// too (maxLinkWalkReads), so the walk of a tree of many ordinary links (a
+// pnpm node_modules) ends well inside the hook's answer time; past that bound
+// the tree is not read to the end (WalkLimitNote without linked), as ruled
+// for 1.0.12, whatever the walk met. A folder that is missing or cannot be
 // read is not walked and proves nothing either way: the program reads nothing
 // through it.
 
@@ -37,6 +41,11 @@ const (
 	// every root, and maxLinkWalkDepth the depth below a root.
 	maxLinkWalkEntries = 50000
 	maxLinkWalkDepth   = 64
+	// maxLinkWalkReads bounds the links the walks and pattern listings of one
+	// call read: a link costs a read of the link and a look at its target
+	// (about 0.25 ms on a Windows test host), so 2,000 stay near half a second
+	// there.
+	maxLinkWalkReads = 2000
 	// maxUnmodeledRefs bounds the skill folders one call reports this way.
 	maxUnmodeledRefs = 64
 )
@@ -107,12 +116,27 @@ func (s *entryScan) walkLimitHit() {
 // to the end (WalkLimitNote), which never blocks.
 func (s *entryScan) finishWalks() {
 	switch {
-	case !s.limitHit:
-	case s.linkMet:
+	case s.limitHit && s.linkMet:
 		s.walkUnproven()
+	case !s.limitHit && !s.linkReadsHit:
 	case WalkLimitNote != nil:
 		WalkLimitNote(false)
 	}
+}
+
+// countLinkRead counts one link a walk or pattern listing is about to read
+// against maxLinkWalkReads; past it no further link of the call is read
+// (linkReadsHit), and finishWalks records the tree as not read to the end.
+func (s *entryScan) countLinkRead() bool {
+	if s.linkReadsHit {
+		return false
+	}
+	s.linkReads++
+	if s.walkBound.Within(capbound.Items, s.linkReads, maxLinkWalkReads) {
+		return true
+	}
+	s.linkReadsHit = true
+	return false
 }
 
 // WalkLimitNote tells the hook call that a link-following tree read or a
@@ -191,6 +215,9 @@ func isLinkEntry(mode fs.FileMode) bool {
 // are resolved once per call (resolvedSkillRoots), so a tree of ordinary
 // links (a pnpm node_modules) costs one resolution per link.
 func (s *entryScan) linkReach(path, dirReal string, skillRoots []string) (refs []FolderRef, follow bool, real string) {
+	if !s.countLinkRead() {
+		return nil, false, ""
+	}
 	s.linkMet = true
 	if !shareAnswers(path) {
 		return nil, false, ""
@@ -380,6 +407,9 @@ func (s *entryScan) unmodeledLinkTree(root string, skillRoots []string, have int
 			switch mode := entry.Type(); {
 			case isLinkEntry(mode):
 				found, follow, linkReal := s.linkReach(path, real, skillRoots)
+				if s.linkReadsHit {
+					return refs
+				}
 				for _, ref := range found {
 					if !s.unmodeledRoom(have + len(refs)) {
 						return refs
@@ -428,6 +458,9 @@ func (s *entryScan) unmodeledPatternRefs(line, cwd string, skillRoots []string, 
 				continue
 			}
 			found, _, _ := s.linkReach(filepath.Join(dir, entry.Name()), "", skillRoots)
+			if s.linkReadsHit {
+				return refs
+			}
 			for _, ref := range found {
 				if !s.unmodeledRoom(have + len(refs)) {
 					return refs
