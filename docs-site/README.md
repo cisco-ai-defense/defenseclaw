@@ -23,7 +23,7 @@ BASE_PATH=/defenseclaw npm run build       # static export to ./out
 npx serve out                              # smoke-test the export
 ```
 
-The build pre-renders every docs page, every dynamic OG image, the FlexSearch index, the sitemap, robots.txt, the `llms.txt` + `llms-full.txt` corpora, and a per-page `llms.md` Markdown sibling next to every `index.html` (emitted by the `postbuild` script).
+The build pre-renders every docs page, every dynamic OG image, the sitemap, robots.txt, the `llms.txt` + `llms-full.txt` corpora, and a per-page `llms.md` Markdown sibling next to every `index.html` (emitted by the `postbuild` script). `postbuild` also builds the Pagefind search bundle in `out/pagefind`.
 
 ## Quality gates
 
@@ -49,21 +49,27 @@ Authoring contract for new diagrams lives in [`components/diagram/AUTHORING.md`]
 
 `validate-home-links` also runs in `postbuild`: every link on the built landing page (`out/index.html`), including `#fragment` targets, must resolve to a page in `out/`, and links that land on a "This page moved" stub are reported.
 
-## Search memory budget
+## Search
 
-Search initializes only after opening the dialog (`search.preload: false` in
-`components/root-provider.tsx`). The static index uses forward tokenization for
-word-prefix matching and compact, build-local record IDs. Page text and heading
-anchors are retained; arbitrary matches inside a word are no longer indexed.
-Do not restore full substring tokenization or URL-based index IDs without
-measuring the decoded payload and browser memory.
+Search is a [Pagefind](https://pagefind.app) bundle built from the exported
+HTML in `postbuild` (`scripts/build-search-index.ts`) into `out/pagefind`. Only
+listed docs pages are indexed, and only their title, description, keywords
+and article body (`searchRegions` in `lib/search-index.ts`): unlisted pages,
+legacy redirects, the home page and the site chrome stay out. Nothing loads
+until the dialog opens (`search.preload: false` in
+`components/root-provider.tsx`); then the browser fetches about 220 KB (the
+entry file, the WebAssembly runtime and the word list used for spelling
+correction), and each query fetches only the index shards and result
+fragments it needs, usually under 125 KB. Title and keyword matches rank
+above body text (`SEARCH_RANKING`).
 
-`npm run build` runs `check-search-index-size` on `out/api/search` and fails if
-it is missing or exceeds **32 MiB decoded**. Gzip size is not the budget:
-JSON parsing and FlexSearch import allocate from the expanded content. If the
-gate fails, reduce or split the index before deploying. Raising the limit
-requires new mobile memory measurements. Search regression tests run in the
-Pages workflow before the static export.
+`postbuild` then runs `scripts/check-search-index.ts`, which fails the build if
+the bundle is missing or over budget, if a shard is over 512 KB, if the indexed
+pages differ from the listed pages, or if more than a tenth of the reader
+queries in `data/search-queries.json` miss their expected page in the top five.
+Add a query there when readers report a search that fails. Search tests
+(`npm run test:search`) build a small bundle from fixture pages and run before
+the static export.
 
 ## Authoring
 
@@ -123,7 +129,7 @@ The charts and headline numbers on `/docs/guardrail/benchmarks/` and the landing
 | `app/llms.txt/route.ts` | Index of the docs corpus per [llmstxt.org](https://llmstxt.org). Advertises both human URLs and per-page `llms.md` URLs. |
 | `app/llms-full.txt/route.ts` | Full processed-Markdown corpus (one-fetch ingestion). Uses Fumadocs's `getText('processed')` via `lib/get-llm-text.ts`. |
 | `scripts/build-page-markdown.ts` | Postbuild step that drops a per-page `llms.md` next to each page's `index.html`. Loader-free — walks `content/docs/` directly. |
-| `app/api/search/route.ts` | Static FlexSearch index (`fumadocs-core/search/flexsearch`). The dialog at `components/search.tsx` queries it through `flexsearchStaticClient`. |
+| `scripts/build-search-index.ts` | Postbuild step that builds the Pagefind search bundle in `out/pagefind` from the listed docs pages. The dialog at `components/search.tsx` loads it on first open. |
 | `app/icon.svg` | Cisco-blue bridge mark used for favicons + browser tab icon. |
 | `app/docs-og/[...slug]/route.tsx` | Per-page OG images, 1200x630 PNG, pre-rendered at build time. |
 | `components/structured-data.tsx` | JSON-LD: Organization, WebSite, BreadcrumbList, TechArticle, SoftwareSourceCode, SoftwareApplication, and a Dataset on the benchmarks page. Add FAQPage only to a page with a real question-and-answer section. |

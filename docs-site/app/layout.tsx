@@ -100,10 +100,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <OrganizationSchema />
         <WebSiteSchema />
         <SoftwareSourceCodeSchema />
-        {/* Custom client-side provider wires the FlexSearch-backed
-            SearchDialog into Fumadocs's RootProvider. The static
-            JSON index is emitted by app/api/search/route.ts and the
-            client picks it up via the basePath-aware URL configured
+        {/* Custom client-side provider wires the Pagefind-backed
+            SearchDialog into Fumadocs's RootProvider. The bundle is
+            built into out/pagefind by scripts/build-search-index.ts and
+            the dialog loads it via the basePath-aware URL configured
             inside components/search.tsx. */}
         {/* The "Official Cisco project · cisco-ai-defense/defenseclaw"
             rainbow banner used to live here. The same affordances —

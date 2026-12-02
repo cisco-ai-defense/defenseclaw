@@ -1,4 +1,5 @@
-import { source } from '@/lib/source';
+import { isListed, source } from '@/lib/source';
+import { searchRegions } from '@/lib/search-index';
 import { canonicalUrl, site, siteUrl, defaultKeywords } from '@/lib/site';
 import { DocsPage, DocsBody, DocsTitle, DocsDescription } from 'fumadocs-ui/page';
 import { notFound } from 'next/navigation';
@@ -66,6 +67,12 @@ export default async function Page({ params }: PageParams) {
   // frontmatter.
   const fullWidth = page.data.full ?? true;
 
+  // Pagefind indexes only these regions, and only on listed pages: an
+  // unlisted page, a legacy redirect and the site chrome (nav, sidebar,
+  // table of contents, footer) never reach the search index.
+  const section = sectionOf(slug);
+  const indexed = searchRegions(isListed(page), section, page.data.keywords);
+
   return (
     <DocsPage
       toc={page.data.toc}
@@ -85,11 +92,11 @@ export default async function Page({ params }: PageParams) {
         description={page.data.description ?? site.description}
         url={url}
         image={`${siteUrl}${ogImagePath(page.url)}`}
-        section={sectionOf(slug)}
+        section={section}
         dateModified={page.data.updatedAt}
       />
       {page.url === BENCHMARK_PAGE ? <BenchmarkDatasetSchema url={url} /> : null}
-      <DocsTitle>
+      <DocsTitle {...indexed.title}>
         {connectorId ? (
           <span className="docs-title-with-brand">
             <ConnectorBrand id={connectorId} />
@@ -98,9 +105,9 @@ export default async function Page({ params }: PageParams) {
         ) : page.data.title}
       </DocsTitle>
       {page.data.description ? (
-        <DocsDescription>{page.data.description}</DocsDescription>
+        <DocsDescription {...indexed.description}>{page.data.description}</DocsDescription>
       ) : null}
-      <DocsBody>
+      <DocsBody {...indexed.body}>
         <MDX components={mdxComponents} />
       </DocsBody>
     </DocsPage>
