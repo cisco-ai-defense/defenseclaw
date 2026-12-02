@@ -273,8 +273,8 @@ var tetragonCodes = map[string]tetragonCodeText{
 			" to pause it, load the shield's signed unload with shirudo-runtime upatch load (Shirudo measures it), and load the shield again to resume"
 	}},
 	shirudo.ReasonExportMissing: {Message: func(f tetragonFacts) string {
-		return "the DefenseClaw agent shield is loaded but its records do not reach " + shirudo.ExportPath + parenthesized(f.Detail) +
-			", so its refusals and would-deny records are not reported and their loss is unknown; set map_export.json_path to " +
+		return "the DefenseClaw agent shield is loaded but its records do not reach " + shirudo.ExportPath + prefixed(", ", f.Detail) +
+			" (its refusals and would-deny records are not reported and their loss is unknown); set map_export.json_path to " +
 			shirudo.ExportPath + " and export the shield's dc_events map in your signed Shirudo config, or, on a new host," +
 			" check again after Shirudo's first export run"
 	}},
