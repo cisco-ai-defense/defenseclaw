@@ -155,11 +155,13 @@ Deliver profile changes with `helm upgrade` or GitOps. See [Delivery and fleet m
 
 ### Publish the templates
 
+Extract the [actor kit binaries](/docs/substrate/reference#template-flags) from the Linux release archive and run `template build` from the directory containing them.
+
 The platform team builds the approved agent images once, signs them with the company attestation key, and publishes them to the registry the cluster pulls from:
 
 ```bash
 defenseclaw substrate template build --connector claudecode --from REGISTRY/harness/claudecode@sha256:... \
-  --to REGISTRY/actors/claudecode:1.0.10 --hook-binary defenseclaw-actor-hook --relay-binary defenseclaw-actor-relay \
+  --to REGISTRY/actors/claudecode:1.0.10 --hook-binary ./defenseclaw-actor-hook --relay-binary ./defenseclaw-actor-relay \
   --key attestation.key --session-key relay-session.pub
 defenseclaw substrate template verify REGISTRY/actors/claudecode@sha256:... --anchors attestation.pub
 defenseclaw substrate template publish REGISTRY/actors/claudecode@sha256:... TARGET:TAG --anchors attestation.pub \

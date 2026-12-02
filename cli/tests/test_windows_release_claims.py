@@ -252,6 +252,7 @@ def test_claude_windows_docs_use_official_config_override() -> None:
 def test_release_builds_only_the_four_supported_targets_with_flat_names() -> None:
     release = yaml.safe_load((ROOT / ".goreleaser.yaml").read_text(encoding="utf-8"))
     builds = {build["id"]: build for build in release["builds"]}
+    actor_kit = ("defenseclaw-actor-hook", "defenseclaw-actor-relay")
 
     assert set(builds) == {
         "defenseclaw",
@@ -269,6 +270,7 @@ def test_release_builds_only_the_four_supported_targets_with_flat_names() -> Non
         # The managed Linux and macOS packages' scanner launcher (GAP-1527);
         # no archive carries it (the payload archive has no scanners).
         "defenseclaw-scanners-posix",
+        *actor_kit,
     }
     assert builds["defenseclaw"]["binary"] == "defenseclaw-gateway"
     assert builds["defenseclaw-windows-amd64"]["binary"] == "defenseclaw-gateway"
@@ -288,6 +290,12 @@ def test_release_builds_only_the_four_supported_targets_with_flat_names() -> Non
     for windows in ("defenseclaw-windows-amd64", "defenseclaw-hook", "defenseclaw-hook-guard", "defenseclaw-acp-windows-amd64"):
         assert builds[windows]["goos"] == ["windows"]
         assert builds[windows]["goarch"] == ["amd64"]
+    for kit in actor_kit:
+        assert builds[kit]["main"] == f"./cmd/{kit}"
+        assert builds[kit]["binary"] == kit
+        assert builds[kit]["goos"] == ["linux"]
+        assert builds[kit]["goarch"] == ["amd64", "arm64"]
+        assert "CGO_ENABLED=0" in builds[kit]["env"]
     # The guard is a small GUI-subsystem program of its own: never a console
     # program, never the launcher it checks for.
     assert builds["defenseclaw-hook-guard"]["main"] == "./cmd/defenseclaw-hook-guard"
@@ -299,7 +307,15 @@ def test_release_builds_only_the_four_supported_targets_with_flat_names() -> Non
     archives = {archive["id"]: archive for archive in release["archives"]}
     flat_name = "{{ .ProjectName }}-{{ .Version }}-{{ .Os }}-{{ .Arch }}"
     assert set(archives) == {"default", "enterprise-posix", "windows-amd64"}
-    assert archives["default"]["ids"] == ["defenseclaw", "defenseclaw-hook-post", "defenseclaw-hook-user-posix", "defenseclaw-acp-posix", "defenseclaw-sensor-helper-posix"]
+    assert archives["default"]["ids"] == [
+        "defenseclaw",
+        "defenseclaw-hook-post",
+        "defenseclaw-hook-user-posix",
+        "defenseclaw-acp-posix",
+        "defenseclaw-sensor-helper-posix",
+        *actor_kit,
+    ]
+    assert archives["default"]["allow_different_binary_count"] is True
     # The standalone managed-enterprise payload is its own flat asset family;
     # per-user installers never fetch it.
     enterprise = archives.pop("enterprise-posix")
