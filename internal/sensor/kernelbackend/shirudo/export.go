@@ -1,0 +1,226 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package shirudo
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+)
+
+// Operation names the shield's decoder writes (decoders/events.lua).
+var opNames = map[string]Op{
+	"open_write": OpOpenWrite, "open_read": OpOpenRead, "truncate": OpTruncate, "rename": OpRename,
+	"unlink": OpUnlink, "create": OpCreate, "link": OpLink, "symlink": OpSymlink,
+}
+
+// Event is one shield record: a process, a rule and an operation, with how
+// often it matched since the last export drained the map.
+type Event struct {
+	TGID     uint32
+	PID      uint32
+	UID      uint32
+	Rule     uint16
+	Op       Op
+	Enforced bool
+	Count    uint64
+	FirstNS  uint64 // CLOCK_MONOTONIC of the first match
+	LastNS   uint64
+	Comm     string
+	Target   string // the file name, cut at 63 bytes
+}
+
+// Snapshot is one export line of the shield's dc_events map.
+type Snapshot struct {
+	TimeUnixNano uint64
+	Truncated    bool
+	Entries      int
+	Events       []Event
+}
+
+// wireSnapshot is the decoder's JSON value. 64-bit counters arrive as
+// decimal strings (Lua numbers cannot hold them exactly).
+type wireSnapshot struct {
+	Schema       int         `json:"schema"`
+	Upatch       string      `json:"upatch"`
+	Map          string      `json:"map"`
+	TimeUnixNano string      `json:"time_unix_nano"`
+	Truncated    bool        `json:"truncated"`
+	Entries      int         `json:"entries"`
+	Events       []wireEvent `json:"events"`
+}
+
+type wireEvent struct {
+	TGID     uint32 `json:"tgid"`
+	PID      uint32 `json:"pid"`
+	UID      uint32 `json:"uid"`
+	Rule     uint16 `json:"rule"`
+	Op       string `json:"op"`
+	Enforced bool   `json:"enforced"`
+	Count    string `json:"count"`
+	FirstNS  string `json:"first_ns"`
+	LastNS   string `json:"last_ns"`
+	Comm     string `json:"comm"`
+	Target   string `json:"target"`
+}
+
+// ParseExportLine reads one JSON line of the Shirudo map export. ours is
+// false, with no error, for a line of another upatch or map (the export
+// file holds every decoded map of the host).
+func ParseExportLine(line []byte) (snap Snapshot, ours bool, err error) {
+	var w wireSnapshot
+	if err := json.Unmarshal(line, &w); err != nil {
+		return Snapshot{}, false, fmt.Errorf("shirudo: export line: %w", err)
+	}
+	if w.Upatch != ShieldName || w.Map != EventsMap {
+		return Snapshot{}, false, nil
+	}
+	if w.Schema != 1 {
+		return Snapshot{}, true, fmt.Errorf("shirudo: %s/%s export schema %d; this build reads schema 1", w.Upatch, w.Map, w.Schema)
+	}
+	snap = Snapshot{Truncated: w.Truncated, Entries: w.Entries}
+	if snap.TimeUnixNano, err = decimal(w.TimeUnixNano, "time_unix_nano"); err != nil {
+		return Snapshot{}, true, err
+	}
+	for _, e := range w.Events {
+		op, ok := opNames[e.Op]
+		if !ok {
+			return Snapshot{}, true, fmt.Errorf("shirudo: export event operation %q is not one this build knows", e.Op)
+		}
+		ev := Event{TGID: e.TGID, PID: e.PID, UID: e.UID, Rule: e.Rule, Op: op, Enforced: e.Enforced, Comm: e.Comm, Target: e.Target}
+		if ev.Count, err = decimal(e.Count, "count"); err != nil {
+			return Snapshot{}, true, err
+		}
+		if ev.FirstNS, err = decimal(e.FirstNS, "first_ns"); err != nil {
+			return Snapshot{}, true, err
+		}
+		if ev.LastNS, err = decimal(e.LastNS, "last_ns"); err != nil {
+			return Snapshot{}, true, err
+		}
+		snap.Events = append(snap.Events, ev)
+	}
+	return snap, true, nil
+}
+
+func decimal(s, field string) (uint64, error) {
+	if s == "" {
+		return 0, nil
+	}
+	v, err := strconv.ParseUint(s, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("shirudo: export field %s %q is not a decimal integer", field, s)
+	}
+	return v, nil
+}
+
+// maxLine bounds one export line. The shield's map holds at most 4096
+// records of about 300 JSON bytes; Shirudo caps a decoded body at 1 MiB by
+// default.
+const maxLine = 4 << 20
+
+// ErrExportUntrusted is returned when the export file or a folder above it
+// could be changed by an account other than root.
+var ErrExportUntrusted = errors.New("shirudo: the map export file is not root-owned or is writable by others")
+
+// ExportReader follows the JSON-lines file of the Shirudo map export
+// (map_export.json_path in the signed config). Shirudo appends one line per
+// map per export run and drains the map, so every record is read once. The
+// reader keeps its offset; a file that shrank or was replaced is read from
+// the start.
+type ExportReader struct {
+	Path string
+	// Trusted checks the file before each read (root-owned, not writable
+	// by group or others, along the whole path).
+	Trusted func(path string) bool
+
+	offset int64
+	inode  uint64
+}
+
+// Read returns the shield's snapshots appended since the last call, and the
+// number of lines it could not parse (counted, never fatal: one bad line
+// must not hide the next).
+func (r *ExportReader) Read() (snaps []Snapshot, bad int, err error) {
+	if !filepath.IsAbs(r.Path) {
+		return nil, 0, fmt.Errorf("shirudo: map export path %q is not absolute", r.Path)
+	}
+	if r.Trusted == nil || !r.Trusted(r.Path) {
+		return nil, 0, ErrExportUntrusted
+	}
+	f, err := os.Open(r.Path)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, 0, err
+	}
+	if inode := fileID(info); inode != r.inode || info.Size() < r.offset {
+		r.inode, r.offset = inode, 0
+	}
+	if _, err := f.Seek(r.offset, io.SeekStart); err != nil {
+		return nil, 0, err
+	}
+	reader := bufio.NewReaderSize(f, 64<<10)
+	for {
+		line, err := readLine(reader)
+		if errors.Is(err, io.EOF) {
+			// A line without its newline is still being written: read it
+			// next time.
+			return snaps, bad, nil
+		}
+		if err != nil {
+			return snaps, bad, err
+		}
+		r.offset += int64(len(line))
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		if len(line) > maxLine {
+			bad++
+			continue
+		}
+		snap, ours, perr := ParseExportLine(line)
+		switch {
+		case perr != nil:
+			bad++
+		case ours:
+			snaps = append(snaps, snap)
+		}
+	}
+}
+
+// readLine returns one line with its newline, or io.EOF when no complete
+// line is left. A line longer than maxLine is returned whole (the caller
+// counts it bad) so the offset moves past it.
+func readLine(r *bufio.Reader) ([]byte, error) {
+	var line []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		line = append(line, chunk...)
+		switch {
+		case err == nil:
+			return line, nil
+		case errors.Is(err, bufio.ErrBufferFull):
+			continue
+		default:
+			return nil, err
+		}
+	}
+}
