@@ -890,6 +890,13 @@ def _held_reason(error: BaseException | None) -> tuple[str, str]:
     if winerror == _ERROR_DIR_NOT_EMPTY or (winerror is None and code == errno.ENOTEMPTY):
         return "is not empty: a program is still writing in it", "Close that program"
     if winerror == _ERROR_ACCESS_DENIED:
+        held = getattr(error, "filename", None)
+        if held and not _delete_denied(str(held)):
+            # Windows refuses to delete a program file a running process
+            # loaded (a native module) with access denied too, though this
+            # account may delete it: it is in use, and an elevated prompt
+            # could not remove it either.
+            return "is in use by another program", "Close that program"
         return (
             "cannot be removed by your account (Windows denied access)",
             "Remove it from an elevated prompt, or give your account full control of it",

@@ -65,9 +65,7 @@ class DeferredInterpreterRemovalCommandTests(unittest.TestCase):
             windows_uninstall_helper._remove_after_exit([uv], [])  # noqa: SLF001
 
         command = popen.call_args.args[0]
-        tombstone = ntpath.join(
-            ntpath.dirname(uv), re.search(r'"(\.uv\.dc-removed-[0-9a-f]{8})"', command).group(1)
-        )
+        tombstone = ntpath.join(ntpath.dirname(uv), re.search(r'"(\.uv\.dc-removed-[0-9a-f]{8})"', command).group(1))
         tries = windows_uninstall_helper._TREE_RD_TRIES  # noqa: SLF001
         self.assertGreater(tries, 1)
         self.assertIn(
@@ -576,6 +574,60 @@ class DeferredHelperResultFileTests(unittest.TestCase):
         detail = result["detail"]
         self.assertIn(f'remove the folder: in Command Prompt, run rd /s /q "{os.path.normcase(data_dir)}".', detail)
         self.assertNotIn("uninstall --all", detail)
+
+    @unittest.skipUnless(os.name == "nt", "a file held by a real Windows handle")
+    def test_venv_with_a_file_held_open_stays_whole_on_windows(self) -> None:
+        # Windows refuses the rename of a folder holding a file another
+        # program has open (access denied): the venv stays whole.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            site, held = self._venv_with_packages(root)
+            with open(held, "rb"):
+                result = self._run(root)
+            packages = sorted(path.name for path in site.iterdir())
+            shim_kept = (root / "bin" / "defenseclaw.cmd").exists()
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(packages, ["click", "pydantic_core", "yaml"])
+        self.assertTrue(shim_kept)
+        self.assertIn(".venv is in use by another program. Close that program, then run & ", result["detail"])
+
+    @unittest.skipUnless(os.name == "nt", "a module loaded by a real Windows process")
+    def test_venv_with_a_loaded_module_goes_whole_and_the_launchers_with_it_on_windows(self) -> None:
+        # Windows renames a folder holding a loaded module, then refuses to
+        # delete the module: the renamed venv is gone as a whole, so the
+        # launchers go and the step is to remove the folder.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _site, held = self._venv_with_packages(root)
+            held.unlink()
+            shutil.copy(os.path.join(sys.base_prefix, "DLLs", "select.pyd"), held)
+            loader = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-c",
+                    "import ctypes, sys; ctypes.WinDLL(sys.argv[1]); print(1, flush=True); sys.stdin.read()",
+                    str(held),
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                self.assertEqual(loader.stdout.readline().strip(), "1")
+                result = self._run(root)
+                left = sorted(path.name for path in (root / "data").iterdir())
+                shim_kept = (root / "bin" / "defenseclaw.cmd").exists()
+            finally:
+                loader.stdin.close()
+                loader.wait(timeout=30)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(len(left), 1)
+        self.assertTrue(left[0].startswith(".venv.dc-removed-"), left)
+        self.assertFalse(shim_kept)
+        self.assertIn(
+            "_core.pyd is in use by another program. Close that program, then remove the folder", result["detail"]
+        )
+        self.assertNotIn("uninstall --all", result["detail"])
 
     def test_failed_marker_keeps_the_venv_so_the_launchers_still_run(self) -> None:
         # .venv goes last: a marker that cannot go leaves the CLI the

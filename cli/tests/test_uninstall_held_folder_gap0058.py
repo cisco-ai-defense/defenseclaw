@@ -52,9 +52,21 @@ def _os_error(code: int, winerror: int | None, filename: str) -> OSError:
 def test_the_result_names_the_windows_error_not_always_in_use(winerror, code, reason, remedy):
     # Every error that named a path read "is in use by another program",
     # an access denial too.
-    got_reason, got_remedy = helper._held_reason(_os_error(code, winerror, r"C:\d\hooks\.outage-warnings"))  # noqa: SLF001
+    with patch.object(helper, "_delete_denied", return_value=True):
+        got_reason, got_remedy = helper._held_reason(_os_error(code, winerror, r"C:\d\hooks\.outage-warnings"))  # noqa: SLF001
     assert got_reason == reason
     assert got_remedy.startswith(remedy)
+
+
+def test_access_denied_on_a_file_this_account_may_delete_is_in_use():
+    # A native module a running process loaded: Windows refuses its deletion
+    # with access denied, though the account may delete it, and the result
+    # sent the user to an elevated prompt, which cannot remove it either.
+    path = r"C:\d\.venv.dc-removed-0123abcd\Lib\site-packages\pydantic_core\_core.pyd"
+    with patch.object(helper, "_delete_denied", return_value=False) as denied:
+        reason, remedy = helper._held_reason(_os_error(errno.EACCES, 5, path))  # noqa: SLF001
+    denied.assert_called_once_with(path)
+    assert (reason, remedy) == ("is in use by another program", "Close that program")
 
 
 def test_access_denied_detail_does_not_send_the_user_to_close_a_program(tmp_path):
@@ -65,7 +77,8 @@ def test_access_denied_detail_does_not_send_the_user_to_close_a_program(tmp_path
     error = OSError("remove failed after waiting")
     error.__cause__ = cause
     plan = {"install_root": str(tmp_path / "bin"), "remove_empty_install_root": True}
-    detail = helper._data_left_detail(plan, str(data_dir), error)  # noqa: SLF001
+    with patch.object(helper, "_delete_denied", return_value=True):
+        detail = helper._data_left_detail(plan, str(data_dir), error)  # noqa: SLF001
     assert f"{held} cannot be removed by your account (Windows denied access)" in detail
     assert "in use by another program" not in detail
 
