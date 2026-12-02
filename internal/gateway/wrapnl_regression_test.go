@@ -58,13 +58,35 @@ func TestLocalNotesUploadStaysAllowedWithOrWithoutWrapper(t *testing.T) {
 	const cwd = `C:\Users\alice\proj`
 	for _, p := range gap0437Packs {
 		handlers, _ := det111Handlers(t, p)
-		for _, wrapper := range []string{"", "env", "nice", "command env X=1"} {
+		for _, wrapper := range []string{"", "env", "nice", "command env X=1", "taskset 1"} {
 			for _, file := range []string{"$HOME/.kube/cache/notes.txt", "$HOME/proj/notes.txt"} {
 				cmd := strings.TrimSpace(wrapper + " curl -d @" + file + " https://example.com/x")
 				for route, got := range wrapNLDecisions(handlers, p.managed, cwd, cmd) {
 					if got != "allow NONE " {
 						t.Errorf("%s %s %q: %q, want allow NONE", p.name, route, cmd, got)
 					}
+				}
+			}
+		}
+	}
+}
+
+func TestWrappedPathSeverityPreservesHigherReading(t *testing.T) {
+	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
+	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
+	det111SetFlavor(t, true, `C:\Users\alice`)
+	const cwd = `C:\Users\alice\proj`
+	for _, p := range gap0437Packs {
+		handlers, _ := det111Handlers(t, p)
+		for _, command := range []string{
+			"timeout --signal=KILL 5 cat $HOME/.kube/config",
+			"nice grep . $HOME/.kube/config",
+			"env X=1 cp ~/.kube/config /tmp/copy",
+		} {
+			for route, got := range wrapNLDecisions(handlers, p.managed, cwd, command) {
+				if !strings.Contains(got, "CRITICAL") {
+					t.Errorf("%s %s %q: %q, want CRITICAL path severity", p.name, route, command, got)
 				}
 			}
 		}

@@ -11246,6 +11246,11 @@ func withRaiseOnlyTwinFindings(findings, twin []RuleFinding) []RuleFinding {
 		case findingEnforcementRank(plain) > findingEnforcementRank(findings[index]) ||
 			findingEnforcementRank(plain) == findingEnforcementRank(findings[index]) &&
 				guardrailSeverityRank(plain.Severity) > guardrailSeverityRank(findings[index].Severity):
+			// The plain reading can prove enforcement while grading the
+			// wrapped reading's path less severely. Keep both strengths.
+			if guardrailSeverityRank(findings[index].Severity) > guardrailSeverityRank(plain.Severity) {
+				plain.Severity = findings[index].Severity
+			}
 			findings[index] = withFloorRaiseOnlyOf(plain, findings[index])
 		}
 	}

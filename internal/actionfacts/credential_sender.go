@@ -299,12 +299,18 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 		if sender.Program == "scp" && remoteOperandCount(sender.Operands) >= 2 {
 			exact = true // scp -3: the file goes through the local host to a second remote
 		}
-		var curlFiles []TransmittedFileSource
+		var curlFiles []string
 		if sender.Program == "curl" {
 			// Curl's static @file options name files, never folders. The
 			// credential-folder fallback must not treat an ordinary file in
 			// .kube or .aws as a directory that might hold credentials.
-			curlFiles = StaticCurlUploadFileSources(command)
+			for _, source := range StaticCurlUploadFileSources(command) {
+				curlFiles = append(curlFiles, source.Path)
+			}
+			if program, argv, ok := ExactWrapperChild(command); ok && program == "curl" {
+				files, _ := uploadOptionFiles(CommandFact{Program: program, Argv: argv})
+				curlFiles = append(curlFiles, files...)
+			}
 		}
 		unreadDirectory := moved && scoped.CWD == ""
 		for _, operand := range operands {
@@ -314,7 +320,7 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 			}
 			fileSource := false
 			for _, source := range curlFiles {
-				if source.Path == operand {
+				if source == operand {
 					fileSource = true
 					break
 				}
