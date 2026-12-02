@@ -352,9 +352,6 @@ func (s *routeOnlyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if routedOutcome.Decision != nil {
 			attempt.usage.SelectedModel = routedOutcome.Decision.Model
 		}
-		if routedOutcome.Route != nil {
-			attempt.usage.ChargeKeys = routedOutcome.Route.ChargeKeys
-		}
 		// The retry of the original is a fallback record (DESIGN 17.3).
 		original.usage.Route.Decision = modelusage.DecisionFallback
 	}
@@ -364,6 +361,8 @@ func (s *routeOnlyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		routeOnlyErrorFor(w, family, http.StatusForbidden, "permission_error", strings.TrimPrefix(routeDenyMessage(routedOutcome), "[DefenseClaw] "))
 		return
 	}
+	fallback := routedOutcome.Result == SemanticRouteFallback &&
+		(routedOutcome.Route == nil || routedOutcome.Route.Outcome != engine.OutcomePassthrough)
 	if attempt != nil && custody && attempt.keepInbound && attempt.signer == nil && !s.holdCredential(cfg, attempt, attempt.provider) {
 		attempt = nil
 		if !originalAllowed {
@@ -380,9 +379,13 @@ func (s *routeOnlyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			routeOnlyErrorFor(w, family, http.StatusForbidden, "permission_error", strings.TrimPrefix(routeDenyMessage(routedOutcome), "[DefenseClaw] "))
 			return
 		}
+		fallback = true
 	}
 	s.recordDecision(r, connector, routedOutcome, attempt != nil)
 	if attempt == nil {
+		if fallback {
+			w.Header().Set("X-Semantic-Router", "fallback")
+		}
 		s.forward(w, r, original, body, nil)
 		return
 	}
@@ -1118,6 +1121,10 @@ func copyRouteOnlyResponse(w http.ResponseWriter, resp *http.Response, call mode
 	defer resp.Body.Close()
 	for k, vs := range resp.Header {
 		ck := http.CanonicalHeaderKey(k)
+		// Preserve the routing outcome set by the gateway.
+		if ck == "X-Semantic-Router" && w.Header().Get(ck) != "" {
+			continue
+		}
 		if slices.Contains(routeOnlyDropHeaders, ck) && ck != "Cookie" {
 			continue
 		}
