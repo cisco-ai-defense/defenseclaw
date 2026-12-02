@@ -444,8 +444,10 @@ func ownershipRecordNames(opts Options, connector string) []string {
 // publish restores it. A file an administrator also edited is checked too:
 // the publish merges into it and rewrites it with the published mode, and a
 // 0600 file hides intact hooks from every user (GAP-1485). Only the Claude
-// Code version floor drop-in is skipped once changed: it is then the
-// administrator's, and DefenseClaw no longer writes it. Only ownership: merge
+// Code version floor drop-in is skipped once changed: on Windows it is then
+// the administrator's and DefenseClaw no longer writes it; on Linux and macOS
+// its digest drift is reported and the next publish restores it
+// (claudeFloorKeptWhole). Only ownership: merge
 // publishes, so only it is checked.
 func verifyPublishedFiles(opts Options, connector string, state *State) {
 	if opts.PolicyFor(connector).Ownership != config.MachinePolicyOwnershipMerge {

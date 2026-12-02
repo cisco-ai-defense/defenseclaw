@@ -372,7 +372,9 @@ func claudeFloorKeptWhole(opts Options, record *ownershipRecord, path string) bo
 // that holds DefenseClaw's rendering of the current floor, while the record
 // holds another postimage: DefenseClaw replaced the drop-in (a release that
 // raised the floor) and was stopped before it saved the record. The drop-in
-// is DefenseClaw's. Any other change to it makes it the administrator's.
+// is DefenseClaw's. On Windows any other change to it makes it the
+// administrator's; on Linux and macOS claudeFloorKeptWhole keeps a recorded
+// drop-in DefenseClaw's whatever it holds.
 func claudeFloorAdoptable(opts Options, record *ownershipRecord, path string, current []byte, exists bool) bool {
 	if !exists || record == nil || record.Path != path || sha256Hex(current) == record.PostimageSHA256 {
 		return false
@@ -499,8 +501,9 @@ func claudeVersionFloorInPlace(opts Options, plan claudeFloorPlan, rendered []by
 }
 
 // withdrawClaudeVersionFloor removes DefenseClaw's floor drop-in when the
-// file is what DefenseClaw last wrote, and drops the record of one that
-// changed since. Without a record there is nothing of DefenseClaw's to
+// file is what DefenseClaw last wrote; on Windows it drops the record of one
+// that changed since and leaves the file, while on Linux and macOS a recorded
+// drop-in is DefenseClaw's whole and is removed whatever it holds. Without a record there is nothing of DefenseClaw's to
 // withdraw: a file under the drop-in name is the administrator's and stays.
 func withdrawClaudeVersionFloor(opts Options, plan claudeFloorPlan, state *State) error {
 	if plan.record == nil {
@@ -511,9 +514,9 @@ func withdrawClaudeVersionFloor(opts Options, plan claudeFloorPlan, state *State
 
 // removeClaudeVersionFloor removes the floor drop-in DefenseClaw recorded
 // writing (uninstall, retire), while the file is still what DefenseClaw
-// wrote. Without a record, or once the file changed, it is the
-// administrator's (for example the `version-floor` export they deployed) and
-// stays.
+// wrote, or on Linux and macOS whatever a recorded file holds. Without a
+// record (or, on Windows, once the file changed) it is the administrator's
+// (for example the `version-floor` export they deployed) and stays.
 func removeClaudeVersionFloor(opts Options, state *State) error {
 	path, err := ClaudeVersionFloorPath(opts)
 	if err != nil {
