@@ -4125,6 +4125,15 @@ func (w *walker) effectForOperand(op operand, p Program, origin Origin, cond, fo
 	// so the known path alone is not trusted (review R3-2).
 	if op.destMaybeDir {
 		e.addReason(ReasonDestMayBeDir, ScopeTarget)
+		// cp SRC DIR writes DIR/basename(SRC) when DIR is a folder: record
+		// that landing name so the resolver can place the file the call
+		// writes, not only the folder (an rsync SRC/ copies contents, under
+		// names the call does not spell, and records none).
+		if src := op.copyFrom; src != "" && !strings.HasSuffix(src, "/") && !strings.HasSuffix(src, `\`) && !looksGlob(src) {
+			if name := baseName2(src); name != "" && name != "." && name != ".." && name != "~" {
+				e.IntoName = cap4k(name)
+			}
+		}
 	}
 	return e
 }

@@ -43,6 +43,11 @@ type Effect struct {
 	// program on the way prints only a count, a test or a digest (DET111
 	// GAP-1846: an own credential read raises only when its content flows).
 	Shown bool `json:"shown,omitempty"`
+	// IntoName is the name a copy lands under when its one bare destination
+	// may be a folder (dest_may_be_dir with a single literal source): the
+	// source's base name, which the call writes as DIR/IntoName when DIR is
+	// a folder on disk. Only the resolver step reads it.
+	IntoName string `json:"into_name,omitempty"`
 }
 
 // Target is what an effect acts on.
