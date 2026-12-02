@@ -50,9 +50,9 @@ defenseclaw tui
 | `5` | Plugins | Installed plugins and their scan results for every connector with plugins (Amp, Hermes, OpenClaw and others) |
 | `T` | Tools | The tool block and allow list (`asset_policy.tool`). To add the first rule, press `:` and type `tool block <tool-name> --connector <connector>` |
 | `6` | Inventory | Sub-tabs for skills, plugins, MCPs, agents (with agent identities), tools, models, memory and [IDE plugins](#ide-plugins) |
-| `7` | Sandboxes | OpenShell sandboxes, their live activity and asks ([TUI sandbox panels](/docs/tui-sandboxes)) |
+| `7` | Sandboxes | OpenShell sandboxes, their live activity and asks ([TUI sandbox panels](/docs/tui/sandboxes)) |
 | `M` | Routing | Shown only while [routing](/docs/routing) is on or `routing.admin` is set: rules, models, budgets and usage |
-| `K` | Vault | **Preview**, Linux and macOS: your [credential vault](/docs/sandboxes/vault) for sandboxes, never values ([TUI sandbox panels](/docs/tui-sandboxes#vault-panel)) |
+| `K` | Vault | **Preview**, Linux and macOS: your [credential vault](/docs/sandboxes/vault) for sandboxes, never values ([TUI sandbox panels](/docs/tui/sandboxes#vault-panel)) |
 | `8` | Logs | Live gateway logs with filter presets. It follows new lines until you move the cursor |
 | `9` | Audit | The audit trail ([below](#audit)) |
 | `A` | Activity | Output of commands you run. `l` (Mutations) lists config and policy changes, for example `/.env/NAME: unset -> set`; `h` goes back |
@@ -228,7 +228,7 @@ Press `0` for **Setup**.
 - Secrets for **API keys & secrets** go to `defenseclaw keys set --value-stdin` on standard input, never on the command line.
 - A successful result card hides itself after 8 seconds; a failed one stays until you dismiss it.
 
-The **Sandboxes (OpenShell)** task is described in [Sandbox wizard](/docs/tui-sandboxes#sandbox-wizard).
+The **Sandboxes (OpenShell)** task is described in [Sandbox wizard](/docs/tui/sandboxes#sandbox-wizard).
 
 ### The config editor
 
@@ -247,7 +247,7 @@ Press `c` for the **config editor** (or `→` past the last group).
 - **Routing** edits **Default Alias**, **Min Confidence**, **On Classifier Error** and **Allow User Override**. The rest is read-only; use `defenseclaw routing`.
 - **Tokenomics** is read-only; use `defenseclaw setup tokenomics`.
 - **Admission Defaults** has one row, **Allow List Bypass** (`admission.defaults.allow_list_bypass_scan`, default on: a first-party allow-list entry installs without a scan).
-- **OpenShell Sandboxes** edits the `openshell:` keys; see [Sandbox settings in the config editor](/docs/tui-sandboxes#sandbox-settings-in-the-config-editor).
+- **OpenShell Sandboxes** edits the `openshell:` keys; see [Sandbox settings in the config editor](/docs/tui/sandboxes#sandbox-settings-in-the-config-editor).
 - Keys the TUI cannot save are read-only rows whose hint says where to change them.
 - Only problems in fields you changed block a save. If `config.yaml` changes on disk while you edit, the editor says `Configuration refreshed from disk.`, keeps your unsaved fields and merges them on save.
 
@@ -297,4 +297,4 @@ Change the administrator config through the [managed lifecycle](/docs/enterprise
 
 ## Sandboxes and Vault
 
-The Sandboxes (`7`) and Vault (`K`) panels, the sandbox wizard in Setup and the sandbox settings in the config editor are on [TUI sandbox panels](/docs/tui-sandboxes). The task steps are in [Watch from the TUI or app](/docs/sandboxes/apps).
+The Sandboxes (`7`) and Vault (`K`) panels, the sandbox wizard in Setup and the sandbox settings in the config editor are on [TUI sandbox panels](/docs/tui/sandboxes). The task steps are in [Watch from the TUI or app](/docs/sandboxes/apps).

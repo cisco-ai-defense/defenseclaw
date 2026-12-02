@@ -332,6 +332,11 @@ export const legacyRedirects: Record<string, string> = {
   'ai-discovery-ide-plugins': '/docs/ai-discovery/ide-plugins/',
   'ai-discovery-inventory': '/docs/ai-discovery/inventory/',
   'ai-discovery-runtime': '/docs/ai-discovery/runtime/',
+
+  // 2026-12-02: the ACP guard and TUI pages moved into acp-guard/ and tui/, so
+  // the sidebar shows one group for each (owner).
+  'acp-guard-reference': '/docs/acp-guard/reference/',
+  'tui-sandboxes': '/docs/tui/sandboxes/',
 };
 
 export function legacyRedirectFor(slug: string[] | undefined): string | undefined {

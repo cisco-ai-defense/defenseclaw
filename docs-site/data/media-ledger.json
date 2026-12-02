@@ -551,8 +551,8 @@
     "demos": [],
     "replays": 0,
     "retired": {
-      "/images/sandboxes/screens/tui-sandboxes-windows-unsupported.png": "Moved to tui-sandboxes, which covers the Sandboxes and Vault panels.",
-      "/images/sandboxes/screens/vault-tui-panel.png": "Moved to tui-sandboxes, which covers the Sandboxes and Vault panels."
+      "/images/sandboxes/screens/tui-sandboxes-windows-unsupported.png": "Moved to tui/sandboxes, which covers the Sandboxes and Vault panels.",
+      "/images/sandboxes/screens/vault-tui-panel.png": "Moved to tui/sandboxes, which covers the Sandboxes and Vault panels."
     }
   }
 }

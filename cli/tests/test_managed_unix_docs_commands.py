@@ -60,7 +60,7 @@ SHARED_PAGES: dict[str, re.Pattern[str]] = {
     "docs-site/content/docs/policies/rulepack-validation.mdx": re.compile(_BARE + r"\s+rulepack\b"),
     "docs-site/content/docs/connectors/claudecode.mdx": re.compile(_BARE + r"\s+rulepack\b"),
     "docs-site/content/docs/guardrail/user-and-group-policies.mdx": re.compile(_BARE + r"\s+config\s+validate\b"),
-    "docs-site/content/docs/tui.mdx": re.compile(_BARE + r"\s+status\b"),
+    "docs-site/content/docs/tui/index.mdx": re.compile(_BARE + r"\s+status\b"),
 }
 
 # A bare name that is right: the command refuses there, so it is named, not run.

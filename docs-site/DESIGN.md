@@ -487,14 +487,18 @@ The landing page tells one story, top to bottom:
 
 1. Hero: what DefenseClaw is in one line, the agents it covers, the commands to
    a first block, the enterprise route, and a guided decision trace.
-2. Proof: four benchmark numbers, each linking to the section that published
+2. How it works: one scene (`AgentCallFlow`, section 9) of what DefenseClaw
+   does with one agent call: the hook asks DefenseClaw, the rules decide, the
+   optional judge reviews what they leave open, the answer goes back and the
+   decision is recorded and exported. Its blocked call is the hero's.
+3. Proof: four benchmark numbers, each linking to the section that published
    it. Each stat names its setup, and its detail line gives the other setup's
    figure, so a rules-only number is never read as the cascade's.
-3. Agents: the connectors-by-OS matrix.
-4. Feature map: the capabilities in the order a tool call meets them.
-5. Benchmark band, the one inverse band: the quality-against-benign-alerts
+4. Agents: the connectors-by-OS matrix.
+5. Feature map: the capabilities in the order a tool call meets them.
+6. Benchmark band, the one inverse band: the quality-against-benign-alerts
    chart, a two-line reading, links to the method and the comparison page.
-6. Enterprise, stories, closing call to action.
+7. Enterprise, stories, closing call to action.
 
 `npm run build` checks every landing link, including `#fragment` targets.
 

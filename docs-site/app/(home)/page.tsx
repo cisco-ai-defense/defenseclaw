@@ -7,6 +7,7 @@ import { ConnectorBrand } from '@/components/connector-brand';
 import { BenchmarkQuadrant, BenchmarkStats } from '@/components/benchmarks';
 import { ConnectorLegend, ConnectorMatrix, connectorSummary } from '@/components/home/connector-matrix';
 import { EnterpriseBand } from '@/components/home/enterprise-band';
+import { AgentCallFlow } from '@/components/diagram/architecture/agent-call';
 import { FeatureMap } from '@/components/home/feature-map';
 import { AGENT_COUNT, HOME_TILES, agentSummary } from '@/components/home/home-data';
 import { BENCHMARK_PAGE, CASCADE_DATA, benchmarkHref } from '@/data/benchmarks';
@@ -58,6 +59,19 @@ export default function HomePage() {
           </div>
           <div className={styles.heroDemo}>
             <DefenseClawDemo scenario="first-block-trace" />
+          </div>
+        </div>
+      </section>
+
+      <section className={styles.section} id="how-it-works" aria-labelledby="how-heading">
+        <div className="editorial-shell">
+          <SectionIntro title="What happens to one agent call" id="how-heading">
+            Every prompt and tool call stops at DefenseClaw on your computer before it runs. Rules decide
+            first, an optional LLM judge reviews what they leave open, and every answer is recorded. Each step in
+            detail: <Link className={styles.textLink} href="/docs/guardrail">How the guardrail works</Link>.
+          </SectionIntro>
+          <div className={styles.howScene}>
+            <AgentCallFlow />
           </div>
         </div>
       </section>

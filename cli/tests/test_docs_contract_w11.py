@@ -33,7 +33,7 @@ def test_managed_acp_pages_name_every_enterprise_acp_subcommand():
     # GAP-0548: the pages listed enroll, verify and revoke, not list and setup.
     subcommands = _enterprise_acp_subcommands()
     assert {"enroll", "verify", "revoke", "list", "setup"} <= subcommands
-    for rel in ("acp-guard.mdx", "acp-guard.mdx"):
+    for rel in ("acp-guard/index.mdx",):
         section = _page(rel).split("## Managed computers", 1)[1].split("## ", 1)[0]
         for name in sorted(subcommands):
             assert f"`{name}`" in section or f"enterprise acp {name}" in section, (rel, name)

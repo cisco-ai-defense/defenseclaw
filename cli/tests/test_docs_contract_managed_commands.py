@@ -48,7 +48,7 @@ DOCS = REPO / "docs-site/content/docs"
             (),
         ),
         (
-            "tui.mdx",
+            "tui/index.mdx",
             ("Managed packages ship no TUI", "enterprise macos status"),
             ("The editor still opens",),
         ),

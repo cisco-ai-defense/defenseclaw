@@ -17,7 +17,7 @@ Zed with Kiro is Supported on macOS and **Preview** on Linux and Windows. JetBra
 ## How it works
 
 - `defenseclaw acp setup` adds a `DefenseClaw · <agent>` entry that starts `defenseclaw-acp`. An entry the editor already has for the agent keeps running without the guard until you adopt or delete it (`defenseclaw acp detect` lists them).
-- The guard checks prompts, agent output, permission requests, file and terminal calls, and vendor extensions ([what is guarded](/docs/acp-guard-reference#what-is-guarded)).
+- The guard checks prompts, agent output, permission requests, file and terminal calls, and vendor extensions ([what is guarded](/docs/acp-guard/reference#what-is-guarded)).
 - It talks only to the gateway on a loopback address. Each request is encrypted and each verdict is authenticated, so another process on the port cannot read content or fake a verdict.
 - Setup starts in observe mode: findings are recorded, not blocked. Add `--activate` for action mode, where a blocked prompt ends that turn and the editor shows the reason as an agent message.
 - Policy is set per editor and agent pair through [profiles](#configuration), so one editor can enforce on one agent and observe another.
@@ -152,7 +152,7 @@ Each pair has its own profile, so Kiro can enforce while Devin only observes. Wi
 
 Profiles under `acp.profiles` set the mode, fail mode, allowed editors and agents, and denied methods for each editor and agent pair. A pair's profile is chosen most specific first: the binding, then the agent, then the editor, then `acp.default_profile`.
 
-Keys, an example and the contract lock: [ACP guard reference](/docs/acp-guard-reference#configuration).
+Keys, an example and the contract lock: [ACP guard reference](/docs/acp-guard/reference#configuration).
 
 ## Managed computers
 
@@ -194,6 +194,6 @@ Zed is supported. JetBrains is **Preview**. A **Preview** entry point matches th
 
 ## Next
 
-- [ACP guard reference](/docs/acp-guard-reference): what is guarded, failures, telemetry, configuration, commands and routes
+- [ACP guard reference](/docs/acp-guard/reference): what is guarded, failures, telemetry, configuration, commands and routes
 - [Kiro connector](/docs/connectors/kiro), the separate hook path
 - [Change block and alert levels](/docs/guardrail/thresholds)

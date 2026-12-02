@@ -295,9 +295,9 @@ describe('Observe mode policy findings and gateway outages', () => {
     assert.match(proxy, /state\.profileFailsClosed\(\)/);
     assert.match(proxy, /!opts\.Managed/);
     assert.match(proxy, /!state\.sessionFailsOpen\(promptSessionID\(msg\)\)/);
-    const guide = page('acp-guard.mdx');
+    const guide = page('acp-guard/index.mdx');
     assert.match(guide, /observe mode: findings are recorded, not blocked/i);
-    assert.match(page('acp-guard-reference.mdx'), /standalone managed guard refuses a frame it could not check by default/i);
+    assert.match(page('acp-guard/reference.mdx'), /standalone managed guard refuses a frame it could not check by default/i);
   });
 });
 
@@ -430,7 +430,7 @@ describe('recovery and repair advice', () => {
       'legacy MicroVM upgrade summary must put saving work before deletion');
     assert.ok(!page('enterprise/sandboxes.mdx').includes('and stopped, or deleted'),
       'do not advise deleting a managed guest with a stop recovery path');
-    assert.ok(page('tui-sandboxes.mdx').includes('| `U` | Save work you want to keep first, then undo:'),
+    assert.ok(page('tui/sandboxes.mdx').includes('| `U` | Save work you want to keep first, then undo:'),
       'the Undo action must tell users to save work before it stops a running guest');
   });
 
@@ -963,7 +963,7 @@ describe('docs claim CI coverage', () => {
 
 describe('1.0.4 operator routes and limits', () => {
   it('keeps the TUI host-port ask row aligned with the UI and sandbox guide', () => {
-    const tui = source('docs-site/content/docs/tui-sandboxes.mdx');
+    const tui = source('docs-site/content/docs/tui/sandboxes.mdx');
     const asksRow = tui.split('\n').find((line) => line.includes('a port on this machine')) ?? '';
     const ui = source('cli/defenseclaw/tui/services/sandbox_state.py');
     const sandboxGuide = page('reference/sandbox-cli.mdx');
@@ -997,7 +997,7 @@ describe('1.0.4 operator routes and limits', () => {
   });
 
   it('aligns the TUI footer and status Policy line with the applied config counter', () => {
-    const tui = page('tui.mdx');
+    const tui = page('tui/index.mdx');
     const cli = page('reference/cli.mdx').split('### Policy generation and digest')[1]?.split('### ')[0] ?? '';
     assert.match(tui, /`gen 10`.*config\.generation\.json.*(?:survives|persists).*gateway restart/i);
     assert.doesNotMatch(tui, /`gen` is the gateway's policy generation|restarts at 1 when the gateway starts/i);
@@ -1399,11 +1399,11 @@ describe('managed launcher refusal on every page (GAP-1387, GAP-1569, GAP-0635)'
 describe('the TUI page on a managed computer (rel-1-0-4 GAP-0597)', () => {
   it('quotes the launcher refusal and links the managed-device steps', () => {
     const refusal = launcherRefusalText();
-    const tui = page('tui.mdx');
-    assert.ok(tui.includes(refusal.message.split(';')[0] + '; …'), 'features/tui.mdx does not quote the launcher refusal');
-    assert.ok(carriesAdministratorViews(tui, refusal), 'features/tui.mdx does not name the administrator views');
+    const tui = page('tui/index.mdx');
+    assert.ok(tui.includes(refusal.message.split(';')[0] + '; …'), 'tui/index.mdx does not quote the launcher refusal');
+    assert.ok(carriesAdministratorViews(tui, refusal), 'tui/index.mdx does not name the administrator views');
     assert.ok(tui.includes('/docs/tui#on-a-managed-device'));
-    assert.ok(page('tui.mdx').includes('#### On a managed device'));
+    assert.ok(page('tui/index.mdx').includes('#### On a managed device'));
   });
 });
 
@@ -1763,7 +1763,7 @@ const r105Rows: DocRow[] = [
   { gap: "GAP-2189", page: "enterprise/managed-policy-changes.mdx", has: ["Exit `3`: `This device is managed: the asset_policy block and allow lists are set in the admin config (MDM or management plane)`"], lacks: ["add it to asset_policy"] },
   { gap: "GAP-2189", page: "reference/source-of-truth.mdx", has: ["This device is managed: the asset_policy block and allow lists are set in the admin config (MDM or management plane)"], lacks: ["add it to asset_policy"] },
   { gap: "GAP-2189", page: "scanning/admission.mdx", has: ["This device is managed: the asset_policy block and allow lists are set in the admin config (MDM or management plane)"], lacks: ["add it to asset_policy"] },
-  { gap: "GAP-2189", page: "tui.mdx", has: ["`This device is managed: the asset_policy block and allow lists are set in the admin config (MDM or management plane)`"], lacks: ["add it to asset_policy"] },
+  { gap: "GAP-2189", page: "tui/index.mdx", has: ["`This device is managed: the asset_policy block and allow lists are set in the admin config (MDM or management plane)`"], lacks: ["add it to asset_policy"] },
   { gap: "GAP-2266", page: "enterprise/linux.mdx", has: ["{ \"code\": \"security_incomplete\"", "once per enabled connector"], lacks: ["Codex can run a tool after its PreToolUse hook is killed or times out"] },
   { gap: "GAP-2266", page: "enterprise/operations-reference.mdx", has: ["\"message\": \"claudecode: a killed PreToolUse hook or PreToolUse timeout is non-blocking; ...\""], lacks: ["Codex can run a tool after its PreToolUse hook is killed or times out"] },
   { gap: "GAP-2266", page: "enterprise/linux.mdx", has: ["\"message\": \"codex: a killed PreToolUse hook or PreToolUse timeout is non-blocking; ...\"", "{ \"code\": \"unprivileged_ptrace\"", "appears once per enabled connector"], lacks: ["Codex can run a tool after its PreToolUse hook is killed or times out"] },
@@ -1819,7 +1819,7 @@ const r105Rows: DocRow[] = [
   { gap: "GAP-1606", page: "guardrail/index.mdx", has: ["regex rules and suppressions of the bundled strict pack"] },
   { gap: "GAP-1607", page: "enterprise/enrollment.mdx", has: ["sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise hooks status # macOS"] },
   { gap: "GAP-0885", page: "enterprise/enrollment.mdx", has: ["under `unenrolled_users: inspect` (the default) an extension-only user of it gets no target row", "with `deny` the user becomes a target"] },
-  { gap: "GAP-1609", page: "tui.mdx", has: ["The **Blocks** filter chip (move between chips with `h` and `l`; `3` still opens Skills)"], lacks: ["`3` (Blocks) lists"] },
+  { gap: "GAP-1609", page: "tui/index.mdx", has: ["The **Blocks** filter chip (move between chips with `h` and `l`; `3` still opens Skills)"], lacks: ["`3` (Blocks) lists"] },
   { gap: "GAP-1610", page: "connectors/codex.mdx", has: ["An isolated OpenShell sandbox also uses native OpenTelemetry and a notify bridge, which only record. A per-user or standalone host install registers neither."], lacks: ["Setup also wires Codex's native OpenTelemetry."] },
   { gap: "GAP-1610", page: "connectors/codex.mdx", has: ["when they carry a credential this install recorded", "puts it back when it removes its own", "delete those tables by hand"], lacks: ["Host setup removes native OpenTelemetry exporters installed by earlier releases: Codex"] },
   { gap: "GAP-1618", page: "enterprise/macos-reference.mdx", has: ["`enterprise macos status --json` and `enterprise macos verify` report `tetragon_not_applicable`"] },
@@ -1841,7 +1841,7 @@ const r105Rows: DocRow[] = [
   { gap: "GAP-1517", page: "guardrail/benchmarks.mdx", has: ["title=\"Eleven YARA signatures\""], lacks: ["Ten YARA signatures"] },
   { gap: "GAP-1404", page: "reference/configuration.mdx", has: ["`%LOCALAPPDATA%\\hermes\\config.yaml` on native Windows"] },
   { gap: "GAP-1307", page: "observability/redaction.mdx", has: ["move needs at least two routes on the destination;"] },
-  { gap: "GAP-1382", page: "acp-guard.mdx", has: ["On a per-user install `defenseclaw acp catalog` prints the compiled catalog (protocol, clients and agents) as JSON. On a managed computer it is refused (exit 2)"] },
+  { gap: "GAP-1382", page: "acp-guard/index.mdx", has: ["On a per-user install `defenseclaw acp catalog` prints the compiled catalog (protocol, clients and agents) as JSON. On a managed computer it is refused (exit 2)"] },
   { gap: "GAP-1631", page: "get-started/quickstart.mdx", has: ["Claude Code claudecode enabled observe open default"], lacks: ["enabled observe closed default"] },
   { gap: "GAP-1673", page: "enterprise/error-codes.mdx", section: "Lifecycle error codes", has: ["| `hook_process_fail_open` | Linux, macOS, Windows |", "| `status_detail_unavailable` |", "| `claude_state_unreadable` |"] },
   { gap: "GAP-1696", page: "enterprise/troubleshooting.mdx", section: "`security_complete` is `false` on Windows", has: ["`claude_state_unreadable`", "ATTESTCLAUDEEFFECTIVEPOLICY=1", "`security_incomplete` lists the reasons"] },
@@ -1899,7 +1899,7 @@ const r105Rows: DocRow[] = [
   { gap: "GAP-0755", page: "enterprise/enrollment.mdx", has: ["Excluding an enrolled account also removes its guardian identity record at the next guardian pass"] },
   { gap: "GAP-1163", page: "reference/sandbox-cli.mdx", has: ["If that sync fails, DefenseClaw does not stop the VM"] },
   { gap: "GAP-1550", page: "sandboxes/troubleshooting.mdx", section: "A MicroVM stop is held because its disk could not sync", has: ["Signing out without linger, `sandbox teardown` and an administrator"] },
-  { gap: "GAP-1595", page: "tui-sandboxes.mdx", has: ["asks in this terminal whether to stop it anyway"], lacks: ["defenseclaw sandbox stop NAME --yes`)"] },
+  { gap: "GAP-1595", page: "tui/sandboxes.mdx", has: ["asks in this terminal whether to stop it anyway"], lacks: ["defenseclaw sandbox stop NAME --yes`)"] },
   { gap: "GAP-0546", page: "enterprise/sandboxes.mdx", has: ["`ensure` fails with `config_invalid` and keeps the previous config and the running gateway"] },
   { gap: "GAP-0691", page: "enterprise/sandboxes.mdx", has: ["can be written in any letter case: `VM` is `vm`"] },
   { gap: "GAP-0714", page: "enterprise/sandboxes.mdx", has: ["read and write access to `/dev/kvm` (the `kvm` group, a user ACL entry or an open mode)"] },
@@ -1921,10 +1921,10 @@ const r105Rows: DocRow[] = [
   { gap: "GAP-1600, GAP-1748", page: "observability/splunk.mdx", has: ["setup stops with exit 1 and saves nothing", "run `defenseclaw observability destination test <name>`"] },
   { gap: "GAP-1398, GAP-1750", page: "observability/splunk.mdx", has: ["In Splunk Free mode Splunk Web opens as admin with no login"] },
   { gap: "GAP-1663", page: "ai-discovery/index.mdx", has: ["The selected planes are kept for the next `enable`."] },
-  { gap: "GAP-1589", page: "acp-guard-reference.mdx", has: ["the last line then ends with `new profile NAME`", "takes out the profiles setup wrote for that pair"] },
+  { gap: "GAP-1589", page: "acp-guard/reference.mdx", has: ["the last line then ends with `new profile NAME`", "takes out the profiles setup wrote for that pair"] },
   { gap: "GAP-1677", page: "reference/cli.mdx", has: ["says there is nothing to acknowledge and exits 0"] },
   { gap: "GAP-1366", page: "reference/cli.mdx", has: ["one warning says the change was saved"] },
-  { gap: "GAP-1274", page: "tui.mdx", has: ["WATCHING means every selected plane is running"] },
+  { gap: "GAP-1274", page: "tui/index.mdx", has: ["WATCHING means every selected plane is running"] },
   { gap: "GAP-1539", page: "enterprise/windows-upgrade-remove.mdx", has: ["`user_registrations_failed`"] },
   { gap: "GAP-1703", page: "connectors/hermes.mdx", section: "Managed verification", has: ["`connector hermes cannot be verified: session-only HERMES_HOME cannot be observed by the managed service`"] },
   { gap: "GAP-1603, GAP-1627", page: "enterprise/operations.mdx", has: ["the bounded scan of this account's private agent installs was incomplete", "`audit_write_failed` stays for 16 minutes"] },
@@ -1966,11 +1966,11 @@ const r105Rows: DocRow[] = [
   { gap: "GAP-2391", page: "reference/cli.mdx", has: ["they are audit rows with action `config.change.applied` and others."], lacks: ["they are audit rows with action `config-update` and others."] },
   { gap: "GAP-2262", page: "get-started/unified-llm-key.mdx", section: "Undo", has: ["defenseclaw setup guardrail --non-interactive --detection-strategy regex_only", "Without `--non-interactive` the command starts the full setup wizard"], lacks: ["and run `defenseclaw setup guardrail --detection-strategy regex_only` to turn the judge off."] },
   { gap: "GAP-1921", page: "reference/fail-modes.mdx", has: ["`config validate`, `config set` and `guardrail fail-mode` accept only `open` or `closed`, in lower case; any other value (`OPEN`, `banana`) is refused.", "The `--fail-mode` flag of `defenseclaw init`, `quickstart` and `setup <connector>` takes either case and saves it in lower case."], lacks: ["`config validate` and the writers accept only `open` or `closed`"] },
-  { gap: "GAP-2392", page: "tui.mdx", section: "Panels", has: ["The quick-action row at the end of Overview lists both as `[G] Gateway` and `[z] AI Discovery`", "The hint line above the status line is not a key list on Overview"], lacks: ["The key row shows both actions at 80 columns."] },
+  { gap: "GAP-2392", page: "tui/index.mdx", section: "Panels", has: ["The quick-action row at the end of Overview lists both as `[G] Gateway` and `[z] AI Discovery`", "The hint line above the status line is not a key list on Overview"], lacks: ["The key row shows both actions at 80 columns."] },
   { gap: "GAP-2239", page: "guardrail/defaults.mdx", has: ["If `config.yaml` already has an entry for the connector under `guardrail.connectors` (`defenseclaw setup claude-code` or an `init` that picked several agents writes one), the command saves `mode` and `rule_pack` in that entry instead of at the top level. The setup summary and `defenseclaw guardrail status` show the values the connector runs with; `defenseclaw config show --section guardrail` shows where they are saved."] },
   { gap: "GAP-2224", page: "stories/cursor-secret-exfil.mdx", has: ["✓ cursor gateway outage=open (failClosed=true)"] },
-  { gap: "GAP-2349", page: "tui.mdx", section: "Panels", has: ["The one exception is Sandboxes: there `P`, `R` and `A` are the", "On Sandboxes, press `p` for"] },
-  { gap: "GAP-2228", page: "tui.mdx", has: ["generation and policy digest as its own segment, right after the gateway:", "The active policy and mode are a separate segment further along the line"], lacks: ["example `policy strict · action · gen 10 · 8b19ede82344`", "ends with the policy the running"] },
+  { gap: "GAP-2349", page: "tui/index.mdx", section: "Panels", has: ["The one exception is Sandboxes: there `P`, `R` and `A` are the", "On Sandboxes, press `p` for"] },
+  { gap: "GAP-2228", page: "tui/index.mdx", has: ["generation and policy digest as its own segment, right after the gateway:", "The active policy and mode are a separate segment further along the line"], lacks: ["example `policy strict · action · gen 10 · 8b19ede82344`", "ends with the policy the running"] },
   { gap: "GAP-2345", page: "reference/first-run.mdx", section: "Path A: interactive (`defenseclaw init`)", has: ["1. **Select active connector(s)**: every installed hook connector is pre-selected", "2. **Scanner mode** (`local`, `remote` or `both`, default `local`).", "3. **Select connector(s) for action enforcement**", "**Select action connector(s) for LLM judge**", "5. **Do you want to use a decision model?** (default no).", "6. **Start gateway after setup?** (default yes), then **Run targeted readiness checks?** (default yes)."], lacks: ["pre-selects every installed hook connector and configures them all in `observe` mode. It then shows one checklist"] },
   { gap: "GAP-2223", page: "connectors/codex.mdx", has: ["A per-user install writes no `.env` block", "On a managed Linux or macOS computer, setup keeps a marked block in `$CODEX_HOME/.env`"], lacks: ["On Linux and macOS, setup keeps a marked block in `$CODEX_HOME/.env`"] },
   { gap: "GAP-2361", page: "enterprise/operations.mdx", has: ["On a managed standalone computer `/health` carries the `policy`", "`curl http://127.0.0.1:18970/health`, even under `sudo`, has no `policy` key", "sudo curl -s --unix-socket /opt/cisco/defenseclaw/run/hook.sock http://localhost/health"], lacks: ["The gateway stamps it on `/health` and `/status`"] },
@@ -2686,28 +2686,28 @@ describe('fail-mode case rules match fail-modes.mdx (GAP-1921)', () => {
 
 // GAP-2392: Overview's hint line shows notices or tips, never a KEYS row; the
 // G and z keys are in the quick-action row of the Overview body.
-describe('Overview G and z keys are where tui.mdx says (GAP-2392)', () => {
+describe('Overview G and z keys are where tui/index.mdx says (GAP-2392)', () => {
   it('quick actions list G and z; the Overview hint is a notice or a tip', () => {
     const app = source('cli/defenseclaw/tui/app.py');
-    assert.ok(app.includes('("G", "Gateway"),') && app.includes('("z", "AI Discovery"),'), 'Overview quick actions changed: re-check tui.mdx Panels');
+    assert.ok(app.includes('("G", "Gateway"),') && app.includes('("z", "AI Discovery"),'), 'Overview quick actions changed: re-check tui/index.mdx Panels');
     const hint = source('cli/defenseclaw/tui/widgets/hint_bar.py');
     const ov = hint.slice(hint.indexOf('def _overview_hint'), hint.indexOf('def _alerts_hint'));
-    assert.ok(ov.length > 0 && !ov.includes('KEYS'), 'Overview hint line now has a KEYS row: re-check tui.mdx Panels');
-    assert.ok(ov.includes('"Press 2 for Alerts."') && ov.includes('return self.next_tip()'), 'Overview hint notices changed: re-check tui.mdx Panels');
+    assert.ok(ov.length > 0 && !ov.includes('KEYS'), 'Overview hint line now has a KEYS row: re-check tui/index.mdx Panels');
+    assert.ok(ov.includes('"Press 2 for Alerts."') && ov.includes('return self.next_tip()'), 'Overview hint notices changed: re-check tui/index.mdx Panels');
   });
 });
 
 // GAP-2349, GAP-2228: the Sandboxes panel keeps P, R and A for its own actions
 // (p still opens Policies), and the status strip renders gen/digest and the
 // policy posture as separate segments.
-describe('Sandboxes panel keys and status strip segments match tui.mdx (GAP-2349, GAP-2228)', () => {
+describe('Sandboxes panel keys and status strip segments match tui/index.mdx (GAP-2349, GAP-2228)', () => {
   it('Sandboxes binds P, R and A; p falls back to Policies; gen/digest is its own segment', () => {
     const sb = source('cli/defenseclaw/tui/sandbox_panel.py');
-    assert.ok(sb.includes('"sandboxes-pull": "P",') && sb.includes('"sandboxes-review": "R",') && sb.includes('"sandboxes-always": "A",'), 'Sandboxes P/R/A changed: re-check tui.mdx Panels');
+    assert.ok(sb.includes('"sandboxes-pull": "P",') && sb.includes('"sandboxes-review": "R",') && sb.includes('"sandboxes-always": "A",'), 'Sandboxes P/R/A changed: re-check tui/index.mdx Panels');
     const app = source('cli/defenseclaw/tui/app.py');
-    assert.ok(/LOWERCASE_PANEL_FALLBACK[^\n]*"sandboxes": frozenset\(\{"p"/.test(app), 'Sandboxes p no longer opens Policies: re-check tui.mdx Panels');
+    assert.ok(/LOWERCASE_PANEL_FALLBACK[^\n]*"sandboxes": frozenset\(\{"p"/.test(app), 'Sandboxes p no longer opens Policies: re-check tui/index.mdx Panels');
     const strip = source('cli/defenseclaw/tui/widgets/status_strip.py');
-    assert.ok(strip.includes('segments.append(StatusSegment(model.applied_policy, "active"))') && strip.includes('segments.append(StatusSegment(model.policy_posture, "active"))'), 'status strip segments changed: re-check tui.mdx Config generation and policy digest');
+    assert.ok(strip.includes('segments.append(StatusSegment(model.applied_policy, "active"))') && strip.includes('segments.append(StatusSegment(model.policy_posture, "active"))'), 'status strip segments changed: re-check tui/index.mdx Config generation and policy digest');
   });
 });
 

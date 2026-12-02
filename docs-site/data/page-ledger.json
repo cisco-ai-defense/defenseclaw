@@ -1,6 +1,7 @@
 [
   "",
   "acp-guard",
+  "acp-guard/reference",
   "ai-discovery",
   "ai-discovery/export",
   "ai-discovery/ide-plugins",
@@ -389,5 +390,6 @@
   "troubleshooting/sandboxes/runs-and-sessions",
   "troubleshooting/sandboxes/setup-and-gateway",
   "troubleshooting/windows",
-  "tui"
+  "tui",
+  "tui/sandboxes"
 ]

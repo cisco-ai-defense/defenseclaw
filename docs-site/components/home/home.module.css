@@ -182,6 +182,13 @@
   margin: 0;
 }
 
+/* ── How it works: one scene at its natural article width ───────────────── */
+
+.howScene {
+  max-width: 840px;
+  margin-inline: auto;
+}
+
 /* ── Agents matrix ─────────────────────────────────────────────────────── */
 
 .matrixWrap {
