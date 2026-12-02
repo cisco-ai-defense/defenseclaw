@@ -316,7 +316,7 @@ If the output shows a `DC_SECRET_...` placeholder, it was sent to a host the sec
 
 **Fix.** For a placeholder, bind the secret to the right host, or stop the tool from echoing it. For a real value, remove that host from the secret's `inject.hosts` ([Bind a secret to hosts](/docs/substrate/secrets#bind-a-secret-to-hosts)) and rotate the value. On a well-known echo host, or one in `substrate.egress.no_swap_hosts`, the cluster adds no secret at all unless the entry sets `inject.allow_echo: true`. See [Hosts that echo tokens](/docs/substrate/secrets#things-to-know).
 
-**Check.** `defenseclaw substrate doctor --cluster` names no entry with `secret_echo_host`.
+**Check.** The gateway's doctor row `substrate.secret_echo_host` names no entry. Administrators read it from the admin address at `/api/v1/substrate/doctor`; `doctor --cluster` does not show it.
 
 </Accordion>
 <Accordion title="secrets set or rm fails with secret_not_managed_by_defenseclaw">
@@ -339,7 +339,7 @@ The Kubernetes credential provider hadn't picked up its namespace policy. The ch
 </Accordion>
 <Accordion title="A template is refused with env_not_permitted or is not the attested entrypoint">
 
-DefenseClaw admits only the environment and entrypoint that were attested: the kit's own variables (with the kit's value where it fixes one) and ordinary base-image settings, and the image's own entrypoint and arguments. The refusal names the variable or the field (`env`, `command`, `args`). A template built before the allowlist keeps its running actors, with a warning row, but its new actors are refused.
+DefenseClaw admits only the environment and entrypoint that were attested: the kit's own variables (with the kit's value where it fixes one) and ordinary base-image settings, and the image's own entrypoint and arguments. The refusal names the variable or the field (`env`, `command`, `args`). A template admitted before the upgrade to 1.0.10 keeps its running actors, with a warning row, but its new actors are refused.
 
 **Fix.** Remove it from the template (or the image), publish again, and recreate the actors.
 
@@ -647,9 +647,9 @@ The gateway could not start an export destination in `config.observability.desti
 </Accordion>
 <Accordion title="An agent made with a kit the cluster no longer accepts has no network">
 
-The cluster accepts a kit whose release version is from its own major.minor line or the one before it, so a 1.0.x cluster takes every 1.0.x kit. It refuses a `dev` or unparsable kit version and kits from other lines. An agent made with a refused kit keeps running with no network, and the controller logs `sandbox.kit_refused`. `policy explain` says the agent has no policy, and `list`, `status` and `doctor` don't show the refusal. `defenseclaw substrate migrate NAME` can't move it to a new kit in place: the cluster answers that it has no such agent.
+The cluster accepts a kit whose release version (`template build --kit-version`) has the cluster's major version and a minor version no lower than one below its own (a newer minor too), so a 1.0.x cluster takes every 1.x kit. It refuses any other, such as a 0.9.x kit or one built with the default `--kit-version dev`. A new agent from such a template is refused when you start it: `run` says the cluster refused to start the agent and nothing was started. An agent that is already running when its kit stops being accepted keeps running with no network, and the controller logs `sandbox.kit_refused`. `policy explain` says the agent has no policy, and `list`, `status` and `doctor` don't show the refusal. `defenseclaw substrate migrate NAME` can't move it to a new kit in place: it answers that the cluster has no such item.
 
-**Fix.** Pull its work, rebuild the template with `template build` (with `--kit-version` set to your DefenseClaw version) and start a new agent from it.
+**Fix.** For a running agent, bring its work home first with `defenseclaw substrate pull NAME --apply` (plain `pull` only shows the changes), because a new agent starts from your local folder. Rebuild the template with `template build --kit-version` set to a release from the cluster's line (for a 1.0.x cluster, for example `1.0.11`), publish it with `template publish ... --template ATESPACE/NAME` (an administrator step; the old template stays pinned to the refused image), and start a new agent from the template that command names.
 
 **Check.** `defenseclaw substrate policy explain NAME` shows a policy for the new agent.
 
