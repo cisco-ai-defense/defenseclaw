@@ -166,13 +166,13 @@ func newProcTree() *procTree {
 
 // processTreeOn reports whether the box's policy has the process tree on.
 // Callers hold Manager.mu.
-func (b *box) processTreeOn() bool {
+func (b *liveSandbox) processTreeOn() bool {
 	return b.eff != nil && b.eff.ProcessTree
 }
 
 // tree returns the box's process tree, making it on first use. Callers hold
 // Manager.mu.
-func (b *box) tree() *procTree {
+func (b *liveSandbox) tree() *procTree {
 	if b.procs == nil {
 		b.procs = newProcTree()
 	}
@@ -181,7 +181,7 @@ func (b *box) tree() *procTree {
 
 // setSampleInterval records how often the observer samples the sandbox now,
 // for the process list.
-func (m *Manager) setSampleInterval(b *box, d time.Duration) {
+func (m *Manager) setSampleInterval(b *liveSandbox, d time.Duration) {
 	m.mu.Lock()
 	t := b.procs
 	m.mu.Unlock()
@@ -195,7 +195,7 @@ func (m *Manager) setSampleInterval(b *box, d time.Duration) {
 // sampleProcesses takes one sample of a ready sandbox whose process tree is
 // on, and records the processes that started and exited since the last
 // one. It reports how long the exec took and whether it ran.
-func (m *Manager) sampleProcesses(ctx context.Context, b *box) (time.Duration, bool) {
+func (m *Manager) sampleProcesses(ctx context.Context, b *liveSandbox) (time.Duration, bool) {
 	m.mu.Lock()
 	on := b.processTreeOn() && b.phase == audit.SandboxPhaseReady && !b.deleted && !b.retained
 	name := b.rec.Name
@@ -429,7 +429,7 @@ func (t *procTree) exitLocked(node *procNode, at time.Time, code *int) *procNode
 // observeOCSFProcess indexes an OpenShell PROC record of a sandbox whose
 // process tree is on: a launch joins the tree, a terminate ends the process
 // with its exit status.
-func (m *Manager) observeOCSFProcess(ctx context.Context, b *box, r ocsf.Record, at time.Time) {
+func (m *Manager) observeOCSFProcess(ctx context.Context, b *liveSandbox, r ocsf.Record, at time.Time) {
 	// A record from before this daemon started is OpenShell replaying its
 	// stream: the process it names may be long gone.
 	if !r.HasPID || r.PID <= 0 || at.Before(m.startedAt) {
@@ -472,7 +472,7 @@ func (m *Manager) observeOCSFProcess(ctx context.Context, b *box, r ocsf.Record,
 
 // observeKernelFrame adds an exec, or ends a process, the sandbox kernel
 // feed reported for a sandbox whose process tree is on.
-func (m *Manager) observeKernelFrame(ctx context.Context, b *box, f sandboxfeed.Frame) {
+func (m *Manager) observeKernelFrame(ctx context.Context, b *liveSandbox, f sandboxfeed.Frame) {
 	at := f.At
 	if now := m.now(); at.IsZero() || at.After(now) {
 		at = now
@@ -638,7 +638,7 @@ func (t *procTree) kernelExitLocked(f sandboxfeed.Frame, at time.Time) []*procNo
 
 // endProcessTree ends every live process of a sandbox that stopped or was
 // deleted.
-func (m *Manager) endProcessTree(b *box) {
+func (m *Manager) endProcessTree(b *liveSandbox) {
 	m.mu.Lock()
 	t := b.procs
 	id := b.identity()
@@ -668,7 +668,7 @@ func (m *Manager) endProcessTree(b *box) {
 
 // recordProcesses records the processes that started and exited, within the
 // tree's record rate; the log says once a minute how many it held back.
-func (m *Manager) recordProcesses(ctx context.Context, b *box, id audit.SandboxIdentity, t *procTree, started, exited []*procNode) {
+func (m *Manager) recordProcesses(ctx context.Context, b *liveSandbox, id audit.SandboxIdentity, t *procTree, started, exited []*procNode) {
 	emit := func(node *procNode, event string) {
 		// The record copies the process while it holds the tree: a sample,
 		// an OpenShell record or a kernel feed frame may update the process

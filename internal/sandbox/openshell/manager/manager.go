@@ -330,7 +330,7 @@ type Manager struct {
 	refreshMu sync.Mutex
 
 	mu    sync.Mutex
-	boxes map[string]*box
+	boxes map[string]*liveSandbox
 	// undone are the names of creates this daemon rolled back (a Ctrl-C, a
 	// failure), with when: the OpenShell sandbox of such a create may outlive
 	// its rollback (a MicroVM still provisioning), and is this daemon's own
@@ -451,7 +451,7 @@ func New(opts Options) (*Manager, error) {
 		approved:   approved,
 		refusals:   newRefusalMemory(),
 		toolCalls:  newHookTamperTracker(),
-		boxes:      map[string]*box{},
+		boxes:      map[string]*liveSandbox{},
 		undone:     map[string]time.Time{},
 		approvals:  map[string]*approval{},
 		startedAt:  opts.Now(),

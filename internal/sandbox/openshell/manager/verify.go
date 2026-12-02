@@ -602,7 +602,7 @@ func (m *Manager) verifyWorkload(ctx context.Context, gw *Gateway, name string, 
 // returns, so one not as prepared never keeps running. Every create records
 // what the check expects (create.go); a record without it cannot be
 // checked, and is refused the same way.
-func (m *Manager) verifyStarted(ctx context.Context, gw *Gateway, b *box, rec record) error {
+func (m *Manager) verifyStarted(ctx context.Context, gw *Gateway, b *liveSandbox, rec record) error {
 	outcome := stoppedUnverifiedOutcome(gw.Driver.StopFlushes)
 	if rec.Verify == nil {
 		m.logf("%s: sandbox %s has no workload check in its record; stopping it again", gatewaylog.ErrCodeOpenShellPolicyRejected, rec.Name)
@@ -656,7 +656,7 @@ func stoppedUnverifiedOutcome(stopFlushes bool) string {
 // (containUnsynced). It returns why the sandbox was not stopped: it then
 // still runs, and the start's refusal must say so rather than that it was
 // stopped (GAP-0014).
-func (m *Manager) stopUnverified(ctx context.Context, gw *Gateway, b *box) error {
+func (m *Manager) stopUnverified(ctx context.Context, gw *Gateway, b *liveSandbox) error {
 	ctx, cancel := detached(ctx, rollbackTimeout)
 	defer cancel()
 	m.mu.Lock()

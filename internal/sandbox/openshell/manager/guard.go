@@ -155,7 +155,7 @@ func boundBaseline(b nestguard.Baseline, limit int) nestguard.Baseline {
 // pass (it stopped while the daemon was down) gets it when the daemon sees
 // it stopped. A delete runs the final pass itself (finishGuard). Callers
 // must not hold Manager.mu.
-func (m *Manager) syncGuard(b *box, phase audit.SandboxPhase) {
+func (m *Manager) syncGuard(b *liveSandbox, phase audit.SandboxPhase) {
 	m.mu.Lock()
 	guardable := guarded(b.rec) && !b.deleted && m.opts.Guard != nil
 	want := guardable && workloadPhase(phase)
@@ -188,7 +188,7 @@ func stoppedWorkload(p audit.SandboxPhase) bool {
 	return false
 }
 
-func (m *Manager) startGuard(b *box) {
+func (m *Manager) startGuard(b *liveSandbox) {
 	runCtx := m.running()
 	if runCtx == nil {
 		return
@@ -224,7 +224,7 @@ func (m *Manager) startGuard(b *box) {
 // endGuard ends the running guard without waiting for it; with final, a
 // final pass follows (on the guard's goroutine, or on one of its own when
 // no guard runs). waitGuard waits for both.
-func (m *Manager) endGuard(b *box, final bool) {
+func (m *Manager) endGuard(b *liveSandbox, final bool) {
 	m.mu.Lock()
 	run := b.guard
 	b.guard = nil
@@ -254,7 +254,7 @@ func (m *Manager) endGuard(b *box, final bool) {
 
 // waitGuard waits until the box's last guard ended, its final pass
 // included. Callers must not hold Manager.mu.
-func (m *Manager) waitGuard(b *box) {
+func (m *Manager) waitGuard(b *liveSandbox) {
 	m.mu.Lock()
 	ending := b.guardEnding
 	m.mu.Unlock()
@@ -266,7 +266,7 @@ func (m *Manager) waitGuard(b *box) {
 // finishGuard ends the session's guard once its workload is gone (a start
 // of a stopped sandbox, before the new baseline; a delete) and runs the
 // final pass the session still lacks, waiting for both.
-func (m *Manager) finishGuard(ctx context.Context, b *box) {
+func (m *Manager) finishGuard(ctx context.Context, b *liveSandbox) {
 	m.mu.Lock()
 	run := b.guard
 	b.guard = nil
@@ -283,7 +283,7 @@ func (m *Manager) finishGuard(ctx context.Context, b *box) {
 
 // stopGuard stops the guard for good (the daemon stops, the sandbox is
 // released) and waits for it; no final pass runs.
-func (m *Manager) stopGuard(b *box) {
+func (m *Manager) stopGuard(b *liveSandbox) {
 	m.mu.Lock()
 	run := b.guard
 	b.guard = nil
@@ -302,7 +302,7 @@ func (m *Manager) stopGuard(b *box) {
 // the next session's baseline never takes in a repository the workload
 // left at the end. It is recorded as done unless it failed (a later
 // start runs it again).
-func (m *Manager) finalSweep(ctx context.Context, b *box) {
+func (m *Manager) finalSweep(ctx context.Context, b *liveSandbox) {
 	m.mu.Lock()
 	rec := b.rec
 	m.mu.Unlock()
@@ -333,7 +333,7 @@ func (m *Manager) finalSweep(ctx context.Context, b *box) {
 }
 
 // guardOptions are the guard options of rec's session.
-func (m *Manager) guardOptions(ctx context.Context, b *box, rec record) nestguard.Options {
+func (m *Manager) guardOptions(ctx context.Context, b *liveSandbox, rec record) nestguard.Options {
 	return nestguard.Options{
 		Root: rec.Project, Baseline: rec.Guard.Baseline, Now: m.now, Gitlinks: m.opts.GuardGitlinks,
 		OnDetect: func(d nestguard.Detection) { m.nestedRepo(ctx, b, d) },
@@ -344,7 +344,7 @@ func (m *Manager) guardOptions(ctx context.Context, b *box, rec record) nestguar
 	}
 }
 
-func (m *Manager) guardLoop(ctx context.Context, b *box) {
+func (m *Manager) guardLoop(ctx context.Context, b *liveSandbox) {
 	for ctx.Err() == nil {
 		m.mu.Lock()
 		rec := b.rec
@@ -379,7 +379,7 @@ func (m *Manager) guardLoop(ctx context.Context, b *box) {
 // nestedRepo records one guard detection: on the sandbox record (the
 // end-of-session review lists it), as workspace and finding telemetry, and
 // on the activity feed (the run UI and the TUI show it).
-func (m *Manager) nestedRepo(ctx context.Context, b *box, d nestguard.Detection) {
+func (m *Manager) nestedRepo(ctx context.Context, b *liveSandbox, d nestguard.Detection) {
 	m.mu.Lock()
 	if g := b.rec.Guard; g == nil || len(g.Detections) < maxGuardDetections {
 		// Record copies taken under the lock share the guard record and
@@ -457,7 +457,7 @@ const maxDetectionAlso = 8
 // was quarantined again under another name (the guard merged it into the
 // detection): the record's detection gets the name, so the review and undo
 // know it, without a second finding or feed line.
-func (m *Manager) nestedRepoMerged(b *box, d nestguard.Detection) {
+func (m *Manager) nestedRepoMerged(b *liveSandbox, d nestguard.Detection) {
 	m.mu.Lock()
 	g := b.rec.Guard
 	found := false

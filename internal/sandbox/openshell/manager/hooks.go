@@ -319,7 +319,7 @@ func (m *Manager) ObserveHookFailure(f HookFailure) {
 // unless a conversation OpenShell refuses for its credential placeholder
 // goes on: its hooks that carry none are answered while the rest still
 // fail. Callers hold Manager.mu.
-func (b *box) noteHookAnsweredLocked(now time.Time) {
+func (b *liveSandbox) noteHookAnsweredLocked(now time.Time) {
 	if !b.hooks.lastFailureAt.IsZero() && b.hooks.answeredAt.IsZero() && !b.placeholderInSessionLocked() {
 		b.hooks.answeredAt = now
 	}
@@ -429,7 +429,7 @@ type tamperAlarm struct {
 
 // noteTamperLocked counts a tamper on the box and decides the response.
 // Callers hold Manager.mu.
-func (m *Manager) noteTamperLocked(b *box, d HookDecision, hooks toolCallHooks, kind tamperKind) *tamperAlarm {
+func (m *Manager) noteTamperLocked(b *liveSandbox, d HookDecision, hooks toolCallHooks, kind tamperKind) *tamperAlarm {
 	b.hooks.tampered++
 	b.hooks.lastTamper = m.now()
 	a := &tamperAlarm{
@@ -448,7 +448,7 @@ func (m *Manager) noteTamperLocked(b *box, d HookDecision, hooks toolCallHooks, 
 // raiseTamper reports a hook tamper as a HIGH hook_tamper finding and on
 // the activity feed, and responds per the pack's hooks.on_tamper: stop
 // stops the sandbox, alert leaves it running.
-func (m *Manager) raiseTamper(b *box, a tamperAlarm) {
+func (m *Manager) raiseTamper(b *liveSandbox, a tamperAlarm) {
 	if a.onTamper == "" {
 		// A sandbox adopted after a restart has no resolved policy yet.
 		if eff, err := m.resolveBox(b); err == nil {
@@ -636,7 +636,7 @@ type silenceAlarm struct {
 
 // silenceRef is when the box's hooks were last heard from: the session's
 // last hook request, or its start when none came yet.
-func (b *box) silenceRef() time.Time {
+func (b *liveSandbox) silenceRef() time.Time {
 	if b.hooks.lastHook.After(b.started) {
 		return b.hooks.lastHook
 	}
@@ -650,7 +650,7 @@ func (b *box) silenceRef() time.Time {
 // So a harness idle for longer than silence_after that wakes for a moment
 // (a new prompt before its first hook, a background request) is no silence.
 // Callers hold Manager.mu.
-func (b *box) noteActiveLocked(at time.Time) {
+func (b *liveSandbox) noteActiveLocked(at time.Time) {
 	if !at.After(b.activeAt) {
 		return
 	}

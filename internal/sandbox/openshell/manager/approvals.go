@@ -199,7 +199,7 @@ var triageDelay = 12 * time.Second
 
 // scheduleTriage polls a sandbox's drafts once, triageDelay from now,
 // unless a poll is already pending.
-func (m *Manager) scheduleTriage(b *box) {
+func (m *Manager) scheduleTriage(b *liveSandbox) {
 	ctx := m.running()
 	if ctx == nil {
 		return
@@ -227,7 +227,7 @@ func (m *Manager) scheduleTriage(b *box) {
 // whose server drops what a lagging receiver misses, nor the Run loop's
 // reconciliation and checks, nor the other sandboxes' polls. A request
 // while a pass runs makes one more pass after it.
-func (m *Manager) triageNow(b *box) {
+func (m *Manager) triageNow(b *liveSandbox) {
 	ctx := m.running()
 	if ctx == nil {
 		return
@@ -262,7 +262,7 @@ func (m *Manager) triageNow(b *box) {
 // notifications on the stream are not guaranteed.
 func (m *Manager) triageSweep() {
 	m.mu.Lock()
-	var ready []*box
+	var ready []*liveSandbox
 	for _, b := range m.boxes {
 		if !b.creating && !b.deleted && b.phase == audit.SandboxPhaseReady {
 			ready = append(ready, b)
@@ -278,7 +278,7 @@ func (m *Manager) triageSweep() {
 // resolved policy and the same decider, principal and unblocks its proxy
 // credential carries, so a direct rule is approved only where the proxy
 // would let the sandbox through.
-func (m *Manager) triagePolicy(b *box, eff *packs.Effective) triage.Policy {
+func (m *Manager) triagePolicy(b *liveSandbox, eff *packs.Effective) triage.Policy {
 	m.mu.Lock()
 	d := b.decider
 	if b.eff != eff {
@@ -389,7 +389,7 @@ func (m *Manager) recheckApproval(ctx context.Context, it triage.Item, chunk ope
 
 // triageSandbox fetches a sandbox's pending proposals and decides the ones
 // it has not seen yet.
-func (m *Manager) triageSandbox(ctx context.Context, b *box) {
+func (m *Manager) triageSandbox(ctx context.Context, b *liveSandbox) {
 	b.triageMu.Lock()
 	defer b.triageMu.Unlock()
 	gw, err := m.gateway(ctx)
@@ -486,7 +486,7 @@ var triagePassBudget = 45 * time.Second
 
 // retriage forgets that a chunk was decided, so the next poll decides it
 // again, and schedules that poll.
-func (m *Manager) retriage(b *box, chunkID string) {
+func (m *Manager) retriage(b *liveSandbox, chunkID string) {
 	m.mu.Lock()
 	delete(b.seenChunks, chunkID)
 	m.mu.Unlock()
@@ -502,7 +502,7 @@ func recent(times []time.Time, cutoff time.Time) []time.Time {
 	return times[i:]
 }
 
-func (m *Manager) applyTriage(ctx context.Context, gw *Gateway, b *box, bindingID string, p triage.Proposal, d triage.Decision) {
+func (m *Manager) applyTriage(ctx context.Context, gw *Gateway, b *liveSandbox, bindingID string, p triage.Proposal, d triage.Decision) {
 	now := m.now()
 	m.mu.Lock()
 	eff := b.eff
@@ -734,7 +734,7 @@ func (m *Manager) recordApproval(ctx context.Context, id audit.SandboxIdentity, 
 // The gateway records approvals that reach its decisions route. A plain
 // rejection and a floor-bounded attempt never reach it, so relay those two
 // outcomes once under the sandbox's registered identity.
-func (m *Manager) recordManagedAskDecision(ctx context.Context, b *box, a *approval, reason string) {
+func (m *Manager) recordManagedAskDecision(ctx context.Context, b *liveSandbox, a *approval, reason string) {
 	if m.authority() == nil {
 		return
 	}
@@ -896,7 +896,7 @@ func (m *Manager) approvalsApplied(results []triage.Result) {
 // would keep the user's authority after the policy tightened. It reports
 // whether the record changed. Callers hold Manager.mu and save the record
 // after releasing it.
-func noteApprovedRule(b *box, rule, actor string) bool {
+func noteApprovedRule(b *liveSandbox, rule, actor string) bool {
 	if rule == "" {
 		return false
 	}
@@ -966,7 +966,7 @@ func (m *Manager) Approvals(_ context.Context, sandbox string) ([]sandboxapi.App
 func (m *Manager) DecideApproval(ctx context.Context, id string, d sandboxapi.ApprovalDecision) (*sandboxapi.ApprovalResult, error) {
 	m.mu.Lock()
 	a := m.approvals[id]
-	var b *box
+	var b *liveSandbox
 	if a != nil {
 		b = m.boxes[a.sandbox]
 	}
@@ -1256,7 +1256,7 @@ func persistError(err error) error {
 // to), yet status and approvals went on saying they waited for the user
 // (GAP-0508). Each ends as expired, in the audit and the activity feed; the
 // next session asks again if it still needs the destination.
-func (m *Manager) endStoppedAsks(ctx context.Context, b *box, sandbox, bindingID string) {
+func (m *Manager) endStoppedAsks(ctx context.Context, b *liveSandbox, sandbox, bindingID string) {
 	m.mu.Lock()
 	var ended []*approval
 	for id, a := range m.approvals {
@@ -1343,7 +1343,7 @@ type RegistrationLookup interface {
 // or the one the authority holds for its name (RegistrationLookup), which
 // is then kept on the record. "" when it has none. Callers must not hold
 // m.mu.
-func (m *Manager) registrationOf(b *box) string {
+func (m *Manager) registrationOf(b *liveSandbox) string {
 	m.mu.Lock()
 	name, registration := b.rec.Name, b.rec.RegistrationID
 	m.mu.Unlock()
@@ -1384,10 +1384,10 @@ func (m *Manager) SetRegistration(name, registration string) {
 
 // liveBoxes are the sandboxes the manager holds that are neither deleted
 // nor kept as a snapshot.
-func (m *Manager) liveBoxes() []*box {
+func (m *Manager) liveBoxes() []*liveSandbox {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]*box, 0, len(m.boxes))
+	out := make([]*liveSandbox, 0, len(m.boxes))
 	for _, b := range m.boxes {
 		if !b.deleted && !b.retained {
 			out = append(out, b)
@@ -1475,7 +1475,7 @@ func requestAccess(f config.SandboxAdminConfig) string {
 // decisionRefusal is the API error of a decision the floor refuses
 // (sandboxreg.CheckDecision or CheckApprovals) for sandbox b: the managed
 // refusal (accessRefusal) with the check's own words.
-func (m *Manager) decisionRefusal(err error, b *box, f config.SandboxAdminConfig, host string) error {
+func (m *Manager) decisionRefusal(err error, b *liveSandbox, f config.SandboxAdminConfig, host string) error {
 	var refusal *sandboxreg.DecisionRefusedError
 	if !errors.As(err, &refusal) {
 		return err
@@ -1501,7 +1501,7 @@ const (
 // kept on a managed computer, so a refusal the person saw in the activity
 // feed left no audit record (GAP-0605). Outside managed mode it does
 // nothing.
-func (m *Manager) managedAccessRefused(ctx context.Context, b *box, host string, port int, rule, reason string) {
+func (m *Manager) managedAccessRefused(ctx context.Context, b *liveSandbox, host string, port int, rule, reason string) {
 	if b == nil || m.authority() == nil {
 		return
 	}
@@ -1533,7 +1533,7 @@ type ProfileLookup interface {
 // profileOf is the guardrail profile sandbox b's registration matched, ""
 // outside managed mode, for no sandbox, or while it is not known. Callers
 // must not hold m.mu.
-func (m *Manager) profileOf(b *box) string {
+func (m *Manager) profileOf(b *liveSandbox) string {
 	lookup, ok := m.opts.Persist.(ProfileLookup)
 	if !ok || b == nil {
 		return ""
@@ -1551,7 +1551,7 @@ func (m *Manager) profileOf(b *box) string {
 // the rule. Every such refusal has this one shape, with the profile, the
 // sandbox and f's request-access contact (GAP-0508, GAP-0468, GAP-0502).
 // Callers must not hold m.mu.
-func (m *Manager) accessRefusal(b *box, f config.SandboxAdminConfig, why, rule, host string) string {
+func (m *Manager) accessRefusal(b *liveSandbox, f config.SandboxAdminConfig, why, rule, host string) string {
 	name := ""
 	if b != nil {
 		m.mu.Lock()
@@ -1599,13 +1599,13 @@ func (m *Manager) actorRef(actor string) string {
 // it, an "always" allow or unblock joins sandbox.egress.unblocked and a
 // user block sandbox.egress.block (Persist); a session decision keeps
 // nothing. A sandbox without a registration fails closed in managed mode.
-func (m *Manager) keepDecision(ctx context.Context, b *box, kind, host, scope, approvalID string) (stored bool, err error) {
+func (m *Manager) keepDecision(ctx context.Context, b *liveSandbox, kind, host, scope, approvalID string) (stored bool, err error) {
 	return m.keepDecisionAt(ctx, b, kind, host, 0, scope, approvalID)
 }
 
 // keepDecisionAt is keepDecision for a decision about port of host: the
 // managed gateway's record of it names the port (a host-port ask).
-func (m *Manager) keepDecisionAt(ctx context.Context, b *box, kind, host string, port int, scope, approvalID string) (stored bool, err error) {
+func (m *Manager) keepDecisionAt(ctx context.Context, b *liveSandbox, kind, host string, port int, scope, approvalID string) (stored bool, err error) {
 	if auth := m.authority(); auth != nil {
 		registration := ""
 		if b != nil {
@@ -1797,7 +1797,7 @@ func (st *managedState) missedRecently(registration string, now time.Time) bool 
 // not one per sandbox: the daemon's start-up refresh runs before it serves
 // (GAP-0608). A registration that got no answer is not asked again, by
 // this refresh or the next, for decisionsRetryAfter (missedRecently).
-func (m *Manager) prefetchDecisions(boxes []*box) {
+func (m *Manager) prefetchDecisions(boxes []*liveSandbox) {
 	if m.authority() == nil {
 		return
 	}

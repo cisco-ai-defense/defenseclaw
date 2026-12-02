@@ -313,7 +313,7 @@ func llmProviderName(template string) string {
 	return ""
 }
 
-func (m *Manager) destinationInfo(b *box) destinationInfo {
+func (m *Manager) destinationInfo(b *liveSandbox) destinationInfo {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	info := destinationInfo{name: b.rec.Name, harness: b.rec.Harness, bindingID: b.rec.BindingID, session: b.rec.Sessions,
@@ -655,7 +655,7 @@ func isAIKind(kind string) bool {
 
 // observeDestination folds one boundary's sighting into the sandbox's
 // destinations and reports shadow AI.
-func (m *Manager) observeDestination(ctx context.Context, b *box, s destinationSighting) {
+func (m *Manager) observeDestination(ctx context.Context, b *liveSandbox, s destinationSighting) {
 	host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(s.host)), ".")
 	if b == nil || host == "" || len(host) > 253 {
 		return
@@ -768,7 +768,7 @@ func shadowRemediation(name, host string, reached bool) string {
 
 // observeInference counts a model call OpenShell's inference route
 // reported.
-func (m *Manager) observeInference(b *box, provider, model string, failed bool, at time.Time) {
+func (m *Manager) observeInference(b *liveSandbox, provider, model string, failed bool, at time.Time) {
 	info := m.destinationInfo(b)
 	if info.gone || (provider == "" && model == "") {
 		return
@@ -808,7 +808,7 @@ func (m *Manager) observeInference(b *box, provider, model string, failed bool, 
 // destination's clean record hid it (GAP-0284). A host that never answered
 // gets its row here: the proxy reports nothing else of a request whose dial
 // failed (GAP-0340: a name that did not resolve was only in the audit).
-func (m *Manager) destinationFailed(b *box, e egress.Event) bool {
+func (m *Manager) destinationFailed(b *liveSandbox, e egress.Event) bool {
 	host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(e.Host)), ".")
 	if b == nil || host == "" || len(host) > 253 {
 		return false

@@ -39,9 +39,9 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
-// box is the manager's live state of one sandbox. rec is persisted; the
+// liveSandbox is the manager's live state of one sandbox. rec is persisted; the
 // rest is rebuilt from OpenShell and the ingress after a restart.
-type box struct {
+type liveSandbox struct {
 	// op serializes lifecycle operations (create, start, stop, delete,
 	// undo) on this sandbox. It is taken before Manager.mu, never under it.
 	op sync.Mutex
@@ -215,7 +215,7 @@ type box struct {
 // under Manager.mu and then call it; the copy is taken under the box's save
 // lock, so concurrent writers leave the newest record on disk. Callers must
 // not hold Manager.mu.
-func (m *Manager) saveRecord(b *box) error {
+func (m *Manager) saveRecord(b *liveSandbox) error {
 	b.saveMu.Lock()
 	defer b.saveMu.Unlock()
 	if b.dropped {
@@ -235,7 +235,7 @@ func (m *Manager) saveRecord(b *box) error {
 // removeRecord deletes the box's record file for good: later saves of the
 // box are dropped, so a writer that raced the removal cannot bring the
 // record of a deleted sandbox back. Callers must not hold Manager.mu.
-func (m *Manager) removeRecord(b *box) error {
+func (m *Manager) removeRecord(b *liveSandbox) error {
 	b.saveMu.Lock()
 	defer b.saveMu.Unlock()
 	b.dropped = true
@@ -355,7 +355,7 @@ func (h *hookStats) restore(c *hookCounts) {
 // noteHookCountsLocked puts the box's hook counters and its session's hook
 // verdict in its record and reports whether they moved since the record
 // last kept them. Callers hold Manager.mu.
-func (b *box) noteHookCountsLocked() bool {
+func (b *liveSandbox) noteHookCountsLocked() bool {
 	c := b.hooks.counts()
 	c.UnreachableSince, c.UnreachableReason, c.NoHookYet = b.reach.since, b.reach.reason, b.reach.noHookYet
 	c.SilentSince = b.silentSince
@@ -377,7 +377,7 @@ func (b *box) noteHookCountsLocked() bool {
 // Manager.mu.
 func (m *Manager) keepHookCounts() {
 	m.mu.Lock()
-	var moved []*box
+	var moved []*liveSandbox
 	var names []string
 	for name, b := range m.boxes {
 		if !b.deleted && !b.retained && !b.creating && b.noteHookCountsLocked() {
@@ -396,7 +396,7 @@ var imageDigestPattern = lazyregexp.New(`^sha256:[0-9a-f]{64}$`)
 
 // identity is the correlation.sandbox group for the box. Callers hold
 // Manager.mu.
-func (b *box) identity() audit.SandboxIdentity {
+func (b *liveSandbox) identity() audit.SandboxIdentity {
 	id := audit.SandboxIdentity{
 		ID: b.rec.ID, Name: b.rec.Name, Connector: b.rec.Harness, Runtime: audit.SandboxRuntimeOpenShell,
 		Profile: b.rec.Profile, Pack: b.rec.Pack, Phase: b.phase, WorkdirMode: b.rec.WorkdirMode,
@@ -449,7 +449,7 @@ func auditPhase(p openshell.SandboxPhase) audit.SandboxPhase {
 // lifecycle records a phase transition (and the matching feed event) unless
 // the box is already in phase and force is unset. Callers must not hold
 // Manager.mu.
-func (m *Manager) lifecycle(ctx context.Context, b *box, phase audit.SandboxPhase, trigger audit.SandboxLifecycleTrigger,
+func (m *Manager) lifecycle(ctx context.Context, b *liveSandbox, phase audit.SandboxPhase, trigger audit.SandboxLifecycleTrigger,
 	force bool, cond *audit.SandboxCondition, exit *int32) {
 	release := m.gatewayRelease()
 	m.mu.Lock()
@@ -876,7 +876,7 @@ func containedLive(phase audit.SandboxPhase, rec record) bool {
 // legacy session no gateway has reported since the daemon started
 // (GAP-1085), or one last seen on its way up. A box being created, or one
 // deleted or kept only for its snapshot, is none. The caller holds m.mu.
-func unprotectedKind(b *box, here *Gateway) (string, audit.SandboxPhase) {
+func unprotectedKind(b *liveSandbox, here *Gateway) (string, audit.SandboxPhase) {
 	if b.deleted || b.retained || b.creating || !mayBeUnprotected(b.rec) {
 		return "", b.phase
 	}
@@ -896,7 +896,7 @@ func unprotectedKind(b *box, here *Gateway) (string, audit.SandboxPhase) {
 // phase (unprotectedKind): legacyWayOn, after connecting to its gateway
 // when that is not here; for an unknown one, unknownWhy. The caller holds
 // m.mu.
-func unprotectedWayOn(b *box, here *Gateway, kind string, phase audit.SandboxPhase) string {
+func unprotectedWayOn(b *liveSandbox, here *Gateway, kind string, phase audit.SandboxPhase) string {
 	if kind == sandboxapi.UnprotectedUnknown {
 		return unknownWhy(b, here)
 	}
@@ -1015,7 +1015,7 @@ func oldSupervisorMessage(name, release string, phase audit.SandboxPhase, driver
 // reconcileOldSupervisor retries the withdrawal of what DefenseClaw added
 // to the network of a live legacy guest (oldSupervisorLive): the reconcile
 // interval is the backoff after a failed policy update.
-func (m *Manager) reconcileOldSupervisor(ctx context.Context, b *box) {
+func (m *Manager) reconcileOldSupervisor(ctx context.Context, b *liveSandbox) {
 	m.mu.Lock()
 	live := unprotectedLive(b.phase, b.rec)
 	m.mu.Unlock()
@@ -1172,7 +1172,7 @@ func (m *Manager) errorPhaseRefusal(name, reason, driver string, err error) erro
 // say why (the gateway connection closed under it, as a Docker restart
 // makes it): b's phase as OpenShell reported it after the failure
 // (restorePhase); nil unless that is the error phase (GAP-0337).
-func (m *Manager) errorPhaseNow(b *box) error {
+func (m *Manager) errorPhaseNow(b *liveSandbox) error {
 	m.mu.Lock()
 	name, reason, driver := b.rec.Name, b.rec.PhaseReason, b.rec.Driver
 	inError := b.sb != nil && auditPhase(b.sb.Status.Phase) == audit.SandboxPhaseError
@@ -1297,7 +1297,7 @@ func sessionDrift(rec record, eff *packs.Effective, sessionYolo, nextYolo bool) 
 }
 
 // viewOf renders the API form of a box.
-func (m *Manager) viewOf(b *box) sandboxapi.Sandbox {
+func (m *Manager) viewOf(b *liveSandbox) sandboxapi.Sandbox {
 	m.mu.Lock()
 	v := m.view(b)
 	proxy := m.proxy
@@ -1314,7 +1314,7 @@ func (m *Manager) viewOf(b *box) sandboxapi.Sandbox {
 // sharedLimitsOf is the driver of a box judged by the cpu and memory
 // every sandbox of it gets (a driver without per-sandbox limits); ""
 // for the others and for a deleted one. Callers hold Manager.mu.
-func sharedLimitsOf(b *box) openshell.ComputeDriver {
+func sharedLimitsOf(b *liveSandbox) openshell.ComputeDriver {
 	if d, _ := openshell.LookupDriver(b.rec.Driver); !d.SandboxLimits && !b.retained {
 		return d.Name
 	}
@@ -1413,7 +1413,7 @@ func (m *Manager) decorate(v *sandboxapi.Sandbox, proxy ProxyControl, bindingID 
 
 // view renders the locked part of a box's API form. Callers hold
 // Manager.mu and call decorate after releasing it.
-func (m *Manager) view(b *box) sandboxapi.Sandbox {
+func (m *Manager) view(b *liveSandbox) sandboxapi.Sandbox {
 	r := b.rec
 	v := sandboxapi.Sandbox{
 		Backend: sandboxbackend.OpenShell,

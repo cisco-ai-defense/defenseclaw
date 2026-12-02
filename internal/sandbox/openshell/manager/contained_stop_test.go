@@ -118,26 +118,26 @@ func wantReleased(t *testing.T, e *harnessEnv, name string) {
 func TestASecurityStopThatCannotSyncContainsTheVM(t *testing.T) {
 	stoppers := []struct {
 		name, why string
-		stop      func(e *harnessEnv, b *box) error
+		stop      func(e *harnessEnv, b *liveSandbox) error
 	}{
-		{name: "hook tamper", why: "hook tamper", stop: func(e *harnessEnv, b *box) error {
+		{name: "hook tamper", why: "hook tamper", stop: func(e *harnessEnv, b *liveSandbox) error {
 			e.m.stopForAlarm("vmbox", b.rec.BindingID, audit.SandboxFindingHookTamper)
 			return nil
 		}},
-		{name: "silent hooks", why: "silent hooks", stop: func(e *harnessEnv, b *box) error {
+		{name: "silent hooks", why: "silent hooks", stop: func(e *harnessEnv, b *liveSandbox) error {
 			e.m.stopForAlarm("vmbox", b.rec.BindingID, audit.SandboxFindingHookSilence)
 			return nil
 		}},
-		{name: "foreign network rules", why: "repeated network rules added outside DefenseClaw", stop: func(e *harnessEnv, b *box) error {
+		{name: "foreign network rules", why: "repeated network rules added outside DefenseClaw", stop: func(e *harnessEnv, b *liveSandbox) error {
 			e.m.scheduleForeignStop("vmbox", b.rec.BindingID)
 			e.m.tamperStops.Wait()
 			return nil
 		}},
-		{name: "a lost listener", why: "the sandbox ingress listener is not running", stop: func(e *harnessEnv, _ *box) error {
+		{name: "a lost listener", why: "the sandbox ingress listener is not running", stop: func(e *harnessEnv, _ *liveSandbox) error {
 			_, err := e.m.Stop(WithEmergencyStop(context.Background(), "the sandbox ingress listener is not running"), "vmbox")
 			return err
 		}},
-		{name: "a revoked registration", why: "its managed registration was revoked", stop: func(e *harnessEnv, _ *box) error {
+		{name: "a revoked registration", why: "its managed registration was revoked", stop: func(e *harnessEnv, _ *liveSandbox) error {
 			_, err := e.m.Stop(WithEmergencyStop(context.Background(), "its managed registration was revoked"), "vmbox")
 			return err
 		}},

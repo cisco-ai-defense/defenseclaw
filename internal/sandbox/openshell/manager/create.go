@@ -269,7 +269,7 @@ type createInput struct {
 	resources *packs.Resources
 }
 
-func (m *Manager) create(ctx context.Context, gw *Gateway, b *box, in createInput, rb *rollback) (*sandboxapi.Sandbox, error) {
+func (m *Manager) create(ctx context.Context, gw *Gateway, b *liveSandbox, in createInput, rb *rollback) (*sandboxapi.Sandbox, error) {
 	cfg := m.createConfig(ctx)
 	eff, spec, name := in.eff, in.harness, in.name
 	egressDec, err := m.egressDecider(cfg, eff)
@@ -839,7 +839,7 @@ func (m *Manager) liveGateway(ctx context.Context, gw *Gateway) *Gateway {
 // errorSummary: the end of a failed docker build's output is in err, which
 // the caller gets, and in the OPENSHELL_IMAGE_BUILD_FAILED line before
 // this, not here.
-func (m *Manager) createFailed(ctx context.Context, b *box, name string, err error) {
+func (m *Manager) createFailed(ctx context.Context, b *liveSandbox, name string, err error) {
 	summary := errorSummary(err)
 	m.logf("%s: create %s: %s", gatewaylog.ErrCodeOpenShellSandboxFailed, name, summary)
 	m.mu.Lock()
@@ -1148,7 +1148,7 @@ func (m *Manager) principal(bindingID, sandboxID, name string, d *egress.Decider
 
 // reserve claims name for a create.
 // reserve claims name for a create of project in the given workdir mode.
-func (m *Manager) reserve(name, project, mode string) (*box, error) {
+func (m *Manager) reserve(name, project, mode string) (*liveSandbox, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if old, ok := m.boxes[name]; ok {
@@ -1158,7 +1158,7 @@ func (m *Manager) reserve(name, project, mode string) (*box, error) {
 		}
 		return nil, sandboxapi.Errorf(sandboxapi.CodeConflict, "a sandbox named %s already exists", name)
 	}
-	b := &box{rec: record{Name: name, Project: project, WorkdirMode: mode}, creating: true, seenChunks: map[string]struct{}{}}
+	b := &liveSandbox{rec: record{Name: name, Project: project, WorkdirMode: mode}, creating: true, seenChunks: map[string]struct{}{}}
 	m.boxes[name] = b
 	return b, nil
 }
@@ -1167,7 +1167,7 @@ func (m *Manager) reserve(name, project, mode string) (*box, error) {
 // inside or around it, live; with running, only one whose workload may
 // still run (not stopped, and not only a kept snapshot). Callers must not
 // hold Manager.mu: the comparison reads the filesystem.
-func (m *Manager) sharingMount(b *box, project string, running bool) string {
+func (m *Manager) sharingMount(b *liveSandbox, project string, running bool) string {
 	type share struct{ name, project string }
 	var others []share
 	m.mu.Lock()
@@ -1192,7 +1192,7 @@ func (m *Manager) sharingMount(b *box, project string, running bool) string {
 
 // stoppedAuditPhase reports a box whose workload does not run. Callers hold
 // Manager.mu.
-func stoppedAuditPhase(b *box) bool {
+func stoppedAuditPhase(b *liveSandbox) bool {
 	phase := b.phase
 	if phase == "" {
 		phase = audit.SandboxPhase(b.rec.Phase)
@@ -1204,7 +1204,7 @@ func stoppedAuditPhase(b *box) bool {
 	return false
 }
 
-func (m *Manager) release(name string, b *box) {
+func (m *Manager) release(name string, b *liveSandbox) {
 	m.mu.Lock()
 	if m.boxes[name] == b {
 		m.forgetPending(name)
@@ -1566,7 +1566,7 @@ func templateResources(r packs.Resources) map[string]any {
 
 // recordMountTelemetry emits the workspace records of a new mount: the
 // masks it applied and the snapshot it took.
-func (m *Manager) recordMountTelemetry(ctx context.Context, b *box, plan *workspace.MountPlan, snapshot bool) {
+func (m *Manager) recordMountTelemetry(ctx context.Context, b *liveSandbox, plan *workspace.MountPlan, snapshot bool) {
 	if plan == nil {
 		return
 	}

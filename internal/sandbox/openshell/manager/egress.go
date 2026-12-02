@@ -166,7 +166,7 @@ func (m *Manager) refreshEgress() {
 	cfg := m.opts.Config()
 	m.mu.Lock()
 	m.cfgSeen = cfg
-	boxes := make([]*box, 0, len(m.boxes))
+	boxes := make([]*liveSandbox, 0, len(m.boxes))
 	for _, b := range m.boxes {
 		if !b.creating && !b.deleted && !b.retained {
 			boxes = append(boxes, b)
@@ -208,7 +208,7 @@ func (m *Manager) RefreshPolicies() { m.refreshEgress() }
 // the sandbox altogether instead of serving it under another policy, with a
 // 403 that says why rather than the 407 of an unknown credential, and the
 // feed says so once. Without a decider the credential is revoked.
-func (m *Manager) syncCredential(b *box, eff *packs.Effective) {
+func (m *Manager) syncCredential(b *liveSandbox, eff *packs.Effective) {
 	m.mu.Lock()
 	cred, rec, d, phase := b.cred, b.rec, b.decider, b.phase
 	if b.sb != nil {
@@ -257,7 +257,7 @@ const containedEgressOff = containedUnprotected + ": DefenseClaw had to stop it 
 // tunnels already open. Called again on policy refresh so a legacy or
 // contained guest (unprotectedLive) is never registered again while it
 // lives.
-func (m *Manager) suspendOldSupervisorEgress(b *box) {
+func (m *Manager) suspendOldSupervisorEgress(b *liveSandbox) {
 	m.mu.Lock()
 	cred, rec, phase := b.cred, b.rec, b.phase
 	m.mu.Unlock()
@@ -286,7 +286,7 @@ func (m *Manager) suspendOldSupervisorEgress(b *box) {
 // rule update is conditional on the current resource version, so a
 // concurrent new session cannot have its rules stripped. Reconcile retries
 // failed or not-yet-loaded updates.
-func (m *Manager) containOldSupervisorNetwork(ctx context.Context, b *box) {
+func (m *Manager) containOldSupervisorNetwork(ctx context.Context, b *liveSandbox) {
 	m.suspendOldSupervisorEgress(b)
 	if !b.op.TryLock() {
 		m.scheduleOldSupervisorNetwork(b)
@@ -324,7 +324,7 @@ func (m *Manager) networkWithdrawn(name string) error {
 // scheduleOldSupervisorNetwork waits for a concurrent start, stop or delete
 // to finish before withdrawing rules. In particular, a start cannot read
 // the old record before containment and then launch under a stripped policy.
-func (m *Manager) scheduleOldSupervisorNetwork(b *box) {
+func (m *Manager) scheduleOldSupervisorNetwork(b *liveSandbox) {
 	m.mu.Lock()
 	if b.oldSupervisorNetworkBusy {
 		m.mu.Unlock()
@@ -353,7 +353,7 @@ func (m *Manager) scheduleOldSupervisorNetwork(b *box) {
 // so the start cannot race between closing its old rules and recording that
 // it must restore the create-time rules on the new supervisor. It withdraws
 // the network of a live legacy or contained guest (unprotectedLive).
-func (m *Manager) containOldSupervisorNetworkLocked(ctx context.Context, b *box) {
+func (m *Manager) containOldSupervisorNetworkLocked(ctx context.Context, b *liveSandbox) {
 	m.mu.Lock()
 	rec, phase := b.rec, b.phase
 	m.mu.Unlock()
@@ -370,7 +370,7 @@ func (m *Manager) containOldSupervisorNetworkLocked(ctx context.Context, b *box)
 // b and confirms the closed policy loaded (withdrawOldSupervisorRules),
 // records it closed, and says once in the feed that a withdrawal failed.
 // It returns why it failed. The caller holds b's operation lock.
-func (m *Manager) closeNetworkLocked(ctx context.Context, b *box) error {
+func (m *Manager) closeNetworkLocked(ctx context.Context, b *liveSandbox) error {
 	m.mu.Lock()
 	rec, phase := b.rec, b.phase
 	m.mu.Unlock()
@@ -424,7 +424,7 @@ func (m *Manager) closeNetworkLocked(ctx context.Context, b *box) error {
 // that failed. It is reported unprotected, no new sandbox runs while it
 // lives (containedLive), and the feed says so. It returns what could not
 // be done or confirmed. The caller holds b's operation lock.
-func (m *Manager) containUnsynced(ctx context.Context, b *box, why string) error {
+func (m *Manager) containUnsynced(ctx context.Context, b *liveSandbox, why string) error {
 	// Exclusive: a create or start past its last run check (lockRun) runs
 	// its sandbox first, and every later one is refused.
 	m.runGate.Lock()
@@ -468,7 +468,7 @@ func (m *Manager) containUnsynced(ctx context.Context, b *box, why string) error
 // at once, and the next start delivers a new one. With token_delivery: env
 // the token is a variable of the sandbox spec, which OpenShell cannot
 // change after create, so it is kept, as a start keeps it.
-func (m *Manager) rotateContainedIngress(b *box) error {
+func (m *Manager) rotateContainedIngress(b *liveSandbox) error {
 	m.mu.Lock()
 	id, delivery := b.rec.BindingID, b.rec.TokenDelivery
 	m.mu.Unlock()
@@ -485,7 +485,7 @@ func (m *Manager) rotateContainedIngress(b *box) error {
 	return nil
 }
 
-func (m *Manager) withdrawOldSupervisorRules(ctx context.Context, b *box) error {
+func (m *Manager) withdrawOldSupervisorRules(ctx context.Context, b *liveSandbox) error {
 	m.mu.Lock()
 	rec := b.rec
 	m.mu.Unlock()
@@ -635,7 +635,7 @@ func waitNetworkPolicy(ctx context.Context, gw *Gateway, name string, version ui
 
 // restoreOldSupervisorNetwork restores only the create-time rules after a
 // new supervisor is ready. Old session approvals are not brought into it.
-func (m *Manager) restoreOldSupervisorNetwork(ctx context.Context, gw *Gateway, b *box, sb *openshell.Sandbox, eff *packs.Effective) error {
+func (m *Manager) restoreOldSupervisorNetwork(ctx context.Context, gw *Gateway, b *liveSandbox, sb *openshell.Sandbox, eff *packs.Effective) error {
 	if sb == nil || sb.Spec.Policy == nil {
 		return fmt.Errorf("OpenShell returned no create-time policy")
 	}
@@ -754,7 +754,7 @@ func effSetting(eff *packs.Effective, key string) (packs.Setting, bool) {
 // noteEgressOff records why a sandbox's web egress is off ("" while it is
 // on) and tells the feed when a policy change turns it off: a sandbox that
 // starts out that way (the strict pack) has no proxy to be refused by.
-func (m *Manager) noteEgressOff(b *box, why string) {
+func (m *Manager) noteEgressOff(b *liveSandbox, why string) {
 	m.mu.Lock()
 	first := !b.egressSynced
 	b.egressSynced = true
@@ -800,7 +800,7 @@ func (m *Manager) enforceAll(ctx context.Context) bool {
 		return false
 	}
 	m.mu.Lock()
-	var ready []*box
+	var ready []*liveSandbox
 	for _, b := range m.boxes {
 		if !b.creating && !b.deleted && b.phase == audit.SandboxPhaseReady {
 			ready = append(ready, b)
@@ -842,7 +842,7 @@ func (m *Manager) enforceAll(ctx context.Context) bool {
 // opens its endpoint around the egress proxy on a supervisor DefenseClaw
 // cannot contain, so it waits for the restart on the current supervisor
 // like every other rule (GAP-1859).
-func (m *Manager) restoreProviderEndpoints(ctx context.Context, gw *Gateway, b *box, eff *packs.Effective) {
+func (m *Manager) restoreProviderEndpoints(ctx context.Context, gw *Gateway, b *liveSandbox, eff *packs.Effective) {
 	m.mu.Lock()
 	rec, ready := b.rec, b.phase == audit.SandboxPhaseReady && !b.deleted && !b.creating
 	m.mu.Unlock()
@@ -966,7 +966,7 @@ func (m *Manager) unblock(ctx context.Context, req sandboxapi.UnblockRequest, ap
 		m.confirmPolicy(ctx, req.Sandbox)
 	}
 	var (
-		b   *box
+		b   *liveSandbox
 		eff *packs.Effective
 		err error
 	)
@@ -1179,7 +1179,7 @@ func (m *Manager) PolicyDecision(ctx context.Context, req sandboxapi.PolicyDecis
 // refusal does (accessRefusal: the rule, "You can't approve this", the
 // contact and the Quote line), not as a setting's refusal that names the
 // sandbox.admin key, which the person's profile may have set (GAP-0508).
-func (m *Manager) decisionViolation(ctx context.Context, err error, b *box, eff *packs.Effective, op audit.SandboxPolicyOperation, host string) error {
+func (m *Manager) decisionViolation(ctx context.Context, err error, b *liveSandbox, eff *packs.Effective, op audit.SandboxPolicyOperation, host string) error {
 	sandbox := ""
 	if b != nil {
 		m.mu.Lock()
@@ -1475,7 +1475,7 @@ const egressSinkBuffer = 4096
 // matching window as the destinations view to report its process. A full
 // queue still records the oldest event, without making up an actor.
 type pendingProxyAudit struct {
-	box      *box
+	box      *liveSandbox
 	event    audit.SandboxEgressEvent
 	queued   time.Time
 	tunnelID string
@@ -1485,7 +1485,7 @@ type pendingProxyAudit struct {
 const maxPendingProxyAudit = egressSinkBuffer
 
 type proxyTunnelKey struct {
-	box *box
+	box *liveSandbox
 	id  string
 }
 
@@ -1504,7 +1504,7 @@ type proxyAuditSource struct {
 // of an older tunnel unknown.
 const maxProxyTunnelActors = egressSinkBuffer
 
-func (s *egressSink) recordProxyAudit(ctx context.Context, b *box, ev audit.SandboxEgressEvent, source ...proxyAuditSource) {
+func (s *egressSink) recordProxyAudit(ctx context.Context, b *liveSandbox, ev audit.SandboxEgressEvent, source ...proxyAuditSource) {
 	pending := pendingProxyAudit{box: b, event: ev, queued: s.m.now()}
 	if len(source) != 0 {
 		pending.tunnelID, pending.kind = source[0].tunnelID, source[0].kind
@@ -1787,7 +1787,7 @@ func (m *Manager) publishEgress(ev sandboxapi.ActivityEvent) {
 
 // firstToolHostRefusal reports whether host's refusal is the first the
 // box's sandbox got since the daemon started, and marks it.
-func (m *Manager) firstToolHostRefusal(b *box, host string) bool {
+func (m *Manager) firstToolHostRefusal(b *liveSandbox, host string) bool {
 	host = triage.NormalizeHost(host)
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1948,7 +1948,7 @@ func (m *Manager) egressEvent(ctx context.Context, e egress.Event, repeats int) 
 // when the proxy cut it short), or the upstream failure the sandbox got a
 // 502 or 504 for (failed; timed out on a 504). The decision was recorded
 // when it opened.
-func (m *Manager) egressEnded(ctx context.Context, b *box, ident audit.SandboxIdentity, e egress.Event) {
+func (m *Manager) egressEnded(ctx context.Context, b *liveSandbox, ident audit.SandboxIdentity, e egress.Event) {
 	ev := audit.SandboxEgressEvent{
 		Sandbox: ident, Source: audit.SandboxEgressSourceProxy, Host: e.Host, Port: e.Port, Scheme: egressScheme(e),
 		ResolvedIP: remoteIP(e.RemoteAddr), DecisionCode: "SANDBOX_EGRESS_ALLOWED", PolicyOutcome: policyOutcome(e),
@@ -2063,7 +2063,7 @@ func (m *Manager) reportAuthFailures(ctx context.Context, now time.Time) {
 // and a ✗ in the feed that names the threshold and, when an unblock lifts
 // the block, offers it. The proxy refuses the sandbox's later tunnels to
 // the destination with the same category, each an ordinary blocked event.
-func (m *Manager) largeUploadBlocked(ctx context.Context, b *box, ident audit.SandboxIdentity, e egress.Event) {
+func (m *Manager) largeUploadBlocked(ctx context.Context, b *liveSandbox, ident audit.SandboxIdentity, e egress.Event) {
 	threshold := egress.FormatThreshold(e.Threshold)
 	remediation := "Review what the agent tried to upload. If the destination is expected, unblock it for the sandbox: " +
 		"defenseclaw sandbox unblock " + e.Host + " --sandbox " + e.SandboxName + "."

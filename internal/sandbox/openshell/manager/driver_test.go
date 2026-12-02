@@ -290,7 +290,7 @@ func TestIdentityNamesTheDriverAndTheImageThatRuns(t *testing.T) {
 		// A driver this build does not know is left out, not guessed.
 		{record{Name: "future", Driver: "podman", ImageID: base}, "", base, "", ""},
 	} {
-		b := &box{rec: tc.rec}
+		b := &liveSandbox{rec: tc.rec}
 		if id := b.identity(); id.Driver != tc.driver || id.ImageDigest != tc.digest {
 			t.Fatalf("%s: identity = %+v", tc.rec.Name, id)
 		}

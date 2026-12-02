@@ -60,7 +60,7 @@ func (m *Manager) loadRecords() error {
 			m.logf("sandbox %s was created under owner id %s, not this data dir's %s (was %s replaced?); "+
 				"DefenseClaw keeps managing it under %s", r.Name, r.Owner, m.opts.Owner, "sandboxes/images.json", r.Owner)
 		}
-		b := &box{rec: *r, seenChunks: map[string]struct{}{}, retained: r.Retained}
+		b := &liveSandbox{rec: *r, seenChunks: map[string]struct{}{}, retained: r.Retained}
 		b.hooks.restore(r.HookCounts)
 		if c := r.HookCounts; c != nil {
 			b.reach.since, b.reach.reason, b.reach.noHookYet = c.UnreachableSince, c.UnreachableReason, c.NoHookYet
@@ -155,7 +155,7 @@ func (m *Manager) reconcile(ctx context.Context, startup bool) (err error) {
 
 	// Sandboxes DefenseClaw holds state for that OpenShell no longer has.
 	m.mu.Lock()
-	var gone []*box
+	var gone []*liveSandbox
 	for name, b := range m.boxes {
 		if _, ok := live[name]; !ok && !b.creating && !b.deleted && !b.retained {
 			gone = append(gone, b)
@@ -607,7 +607,7 @@ func (m *Manager) listManaged(ctx context.Context, gw *Gateway) ([]*openshell.Sa
 
 // goneNow asks OpenShell whether b's sandbox is gone (NotFound, or a
 // different sandbox under the same name).
-func (m *Manager) goneNow(ctx context.Context, gw *Gateway, b *box) bool {
+func (m *Manager) goneNow(ctx context.Context, gw *Gateway, b *liveSandbox) bool {
 	m.mu.Lock()
 	name, id := b.rec.Name, b.rec.ID
 	m.mu.Unlock()
@@ -626,7 +626,7 @@ func (m *Manager) goneNow(ctx context.Context, gw *Gateway, b *box) bool {
 // its labels and binding when the daemon holds no record, and marking it
 // orphaned when no binding exists either. A sandbox adopted without a
 // record is taken to run on the gateway's driver: it is live there.
-func (m *Manager) adopt(sb *openshell.Sandbox, driver openshell.Driver) *box {
+func (m *Manager) adopt(sb *openshell.Sandbox, driver openshell.Driver) *liveSandbox {
 	if sb.Status.Phase != openshell.PhaseError {
 		m.forgetPending(sb.Name)
 	}
@@ -637,7 +637,7 @@ func (m *Manager) adopt(sb *openshell.Sandbox, driver openshell.Driver) *box {
 		// No readable record: the labels name the harness, profile and
 		// pack, but not the run flags or the project, so the sandbox's
 		// policy cannot be rebuilt. It fails closed (errUnrecorded).
-		b = &box{rec: record{
+		b = &liveSandbox{rec: record{
 			Name: sb.Name, ID: sb.ID, Harness: sb.Labels[LabelHarness], Owner: m.opts.Owner,
 			Profile: sb.Labels[LabelProfile], Pack: sb.Labels[LabelPack], WorkdirMode: sb.Labels[LabelWorkdirMode],
 			CreatedAt: sb.CreatedAt, Image: templateImage(sb), Driver: string(driver.Name),
@@ -706,7 +706,7 @@ func templateImage(sb *openshell.Sandbox) string {
 }
 
 // gc releases what a sandbox deleted outside DefenseClaw held.
-func (m *Manager) gc(ctx context.Context, gw *Gateway, b *box) {
+func (m *Manager) gc(ctx context.Context, gw *Gateway, b *liveSandbox) {
 	m.mu.Lock()
 	name := b.rec.Name
 	m.mu.Unlock()
@@ -762,7 +762,7 @@ func (m *Manager) reconcileOne(ctx context.Context, name string) {
 // gateway was switched (docker to vm, say), and releasing it would also
 // drop its staged copy, while its unpulled work is still in the sandbox
 // the other driver keeps.
-func (m *Manager) gatewayElsewhere(ctx context.Context, gw *Gateway, b *box) bool {
+func (m *Manager) gatewayElsewhere(ctx context.Context, gw *Gateway, b *liveSandbox) bool {
 	m.mu.Lock()
 	report := m.missingFromLocked(gw, b)
 	elsewhere := b.elsewhere != ""
@@ -781,7 +781,7 @@ func (m *Manager) gatewayElsewhere(ctx context.Context, gw *Gateway, b *box) boo
 // comes here; one that finds it comes to foundOnLocked. It returns the
 // report of a new place (gatewayElsewhere), to make once m.mu is released.
 // The caller holds m.mu.
-func (m *Manager) missingFromLocked(gw *Gateway, b *box) func(context.Context) {
+func (m *Manager) missingFromLocked(gw *Gateway, b *liveSandbox) func(context.Context) {
 	rec := b.rec
 	where := gatewayMismatch(rec, gw)
 	otherDriver := where != "" && samePlace(rec, gw)
@@ -813,7 +813,7 @@ func (m *Manager) missingFromLocked(gw *Gateway, b *box) func(context.Context) {
 // only a compute driver gw no longer runs is still reported (elsewhere,
 // otherDriver). A lookup of the place b's record names is that place's
 // newest read of it (provenPhase). The caller holds m.mu.
-func (m *Manager) foundOnLocked(b *box, gw *Gateway, sb *openshell.Sandbox) {
+func (m *Manager) foundOnLocked(b *liveSandbox, gw *Gateway, sb *openshell.Sandbox) {
 	if sb != nil && sb.Status.Phase != openshell.PhaseError {
 		m.forgetPending(b.rec.Name)
 	}
@@ -867,7 +867,7 @@ func gatewayPlace(name, endpoint, workspace string) string {
 // renamed, say): it is evidently on gw. The compute driver it was created
 // on stays: one gw does not run any more is still reported. It reports
 // whether the record changed.
-func (m *Manager) noteGateway(b *box, gw *Gateway) bool {
+func (m *Manager) noteGateway(b *liveSandbox, gw *Gateway) bool {
 	ws := gw.Client.Workspace()
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -889,7 +889,7 @@ func (m *Manager) otherIdentity(sb *openshell.Sandbox) bool {
 }
 
 // current reports whether b is still the live, settled box for its name.
-func (m *Manager) current(b *box) bool {
+func (m *Manager) current(b *liveSandbox) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return !b.creating && !b.deleted && m.boxes[b.rec.Name] == b

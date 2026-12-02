@@ -52,7 +52,7 @@ func legacyWarned(v *sandboxapi.Sandbox, way string) bool {
 // supervisor, with a direct network rule: on a MicroVM gateway when vm,
 // whose guest answers exec, else on docker. Its record is saved, so a
 // restarted daemon finds it.
-func legacyGuest(t *testing.T, name string, vm bool, exec openshelltest.ExecHandler) (*harnessEnv, *box) {
+func legacyGuest(t *testing.T, name string, vm bool, exec openshelltest.ExecHandler) (*harnessEnv, *liveSandbox) {
 	t.Helper()
 	e := newEnv(t, nil)
 	if vm {
@@ -219,7 +219,7 @@ func TestDefenseClawStopsNoLegacyGuest(t *testing.T) {
 // itself (--end-vm) goes ahead, but not while another legacy guest runs.
 func TestALegacyGuestHoldsBackEveryNewRun(t *testing.T) {
 	e, b := legacyGuest(t, "kept", true, guestAnswers("exited\nsynced\n", false))
-	sessionRelease := func(b *box, release string) {
+	sessionRelease := func(b *liveSandbox, release string) {
 		e.m.mu.Lock()
 		b.rec.SessionRelease = release
 		e.m.mu.Unlock()
@@ -411,7 +411,7 @@ func TestALegacySessionOfAnOlderRecordIsKeptUntilItsUsersStop(t *testing.T) {
 
 // legacyMicroVMWithBrokenSync is a ready 0.1.3 MicroVM named name with a
 // direct network rule, whose guest sync(1) fails.
-func legacyMicroVMWithBrokenSync(t *testing.T, name string) (*harnessEnv, *box) {
+func legacyMicroVMWithBrokenSync(t *testing.T, name string) (*harnessEnv, *liveSandbox) {
 	t.Helper()
 	return legacyGuest(t, name, true, guestAnswers("exited\n", true))
 }
@@ -507,7 +507,7 @@ func (g *lateWriterGuest) exec(_ context.Context, call openshelltest.ExecCall) o
 // legacyMicroVMWithALateWriter is a ready 0.1.3 MicroVM named name, with a
 // direct network rule, whose guest is g; edit changes the daemon's
 // configuration. Its record is saved, so a restarted daemon finds it.
-func legacyMicroVMWithALateWriter(t *testing.T, name string, g *lateWriterGuest, edit func(*config.Config)) (*harnessEnv, *box) {
+func legacyMicroVMWithALateWriter(t *testing.T, name string, g *lateWriterGuest, edit func(*config.Config)) (*harnessEnv, *liveSandbox) {
 	t.Helper()
 	e := newVMEnv(t, edit)
 	e.create(sandboxapi.CreateRequest{Name: name, Copy: true})

@@ -367,7 +367,7 @@ func (m *Manager) reportForeignContainers(ctx context.Context) {
 // otherwise. A stop drops the processes from its scan record: the stop
 // ended them. A stop or a delete ends its process tree. Callers must not
 // hold Manager.mu.
-func (m *Manager) syncObserve(b *box, phase audit.SandboxPhase) {
+func (m *Manager) syncObserve(b *liveSandbox, phase audit.SandboxPhase) {
 	m.mu.Lock()
 	want := phase == audit.SandboxPhaseReady && !b.deleted && !b.retained && !b.creating
 	running := b.observe != nil
@@ -388,7 +388,7 @@ func (m *Manager) syncObserve(b *box, phase audit.SandboxPhase) {
 	}
 }
 
-func (m *Manager) startObserve(b *box) {
+func (m *Manager) startObserve(b *liveSandbox) {
 	runCtx := m.running()
 	if runCtx == nil {
 		return
@@ -410,7 +410,7 @@ func (m *Manager) startObserve(b *box) {
 }
 
 // endObserve ends the observer without waiting for it.
-func (m *Manager) endObserve(b *box) {
+func (m *Manager) endObserve(b *liveSandbox) {
 	m.mu.Lock()
 	run := b.observe
 	b.observe = nil
@@ -421,7 +421,7 @@ func (m *Manager) endObserve(b *box) {
 }
 
 // stopObserve ends the observer for good and waits for it.
-func (m *Manager) stopObserve(b *box) {
+func (m *Manager) stopObserve(b *liveSandbox) {
 	m.mu.Lock()
 	run := b.observe
 	b.observe = nil
@@ -434,7 +434,7 @@ func (m *Manager) stopObserve(b *box) {
 
 // observeNow asks the sandbox's observer for a discovery at once: a create
 // or start made it ready and its check passed.
-func (m *Manager) observeNow(b *box) {
+func (m *Manager) observeNow(b *liveSandbox) {
 	m.mu.Lock()
 	run := b.observe
 	m.mu.Unlock()
@@ -447,7 +447,7 @@ func (m *Manager) observeNow(b *box) {
 	}
 }
 
-func (m *Manager) observeLoop(ctx context.Context, b *box, run *observeRun) {
+func (m *Manager) observeLoop(ctx context.Context, b *liveSandbox, run *observeRun) {
 	next := time.NewTimer(observeFirstDelay)
 	defer next.Stop()
 	sample := time.NewTimer(processSampleInterval)
@@ -478,7 +478,7 @@ func (m *Manager) observeLoop(ctx context.Context, b *box, run *observeRun) {
 // vm driver, where every exec crosses into a MicroVM, processSampleIntervalVM
 // from the first slow sample on (slow) for the rest of the session. The
 // process list reports the pace.
-func (m *Manager) paceSamples(b *box, took time.Duration, sampled, slow bool, driver openshell.ComputeDriver) (time.Duration, bool) {
+func (m *Manager) paceSamples(b *liveSandbox, took time.Duration, sampled, slow bool, driver openshell.ComputeDriver) (time.Duration, bool) {
 	if sampled && !slow && took > processSampleSlow && driver == openshell.DriverVM {
 		slow = true
 		m.logf("sandbox %s: a process sample took %s on the vm driver; its processes are sampled every %s instead of %s",
@@ -504,7 +504,7 @@ func (m *Manager) driverName() openshell.ComputeDriver {
 }
 
 // name is the box's sandbox name.
-func (b *box) name(m *Manager) string {
+func (b *liveSandbox) name(m *Manager) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return b.rec.Name
@@ -521,7 +521,7 @@ func (m *Manager) discoveryInterval() time.Duration {
 
 // scheduledDiscovery runs a discovery the cadence asked for; failures are
 // logged, and the last record stays.
-func (m *Manager) scheduledDiscovery(ctx context.Context, b *box) {
+func (m *Manager) scheduledDiscovery(ctx context.Context, b *liveSandbox) {
 	if !m.config().AIDiscovery.Enabled {
 		return
 	}
@@ -556,7 +556,7 @@ func (m *Manager) Discover(ctx context.Context, name string) (*sandboxapi.Discov
 // that tree, and the scan record. Discoveries of a sandbox never overlap,
 // and a release of the sandbox (cleanup) waits for the one running: none
 // writes after it.
-func (m *Manager) discover(ctx context.Context, b *box) (*sandboxapi.DiscoveryResult, error) {
+func (m *Manager) discover(ctx context.Context, b *liveSandbox) (*sandboxapi.DiscoveryResult, error) {
 	b.discoverMu.Lock()
 	defer b.discoverMu.Unlock()
 	start := m.now()

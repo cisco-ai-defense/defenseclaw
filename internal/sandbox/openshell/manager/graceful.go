@@ -157,7 +157,7 @@ func parseHarnessEnd(out []byte) harnessEnd {
 // OpenShell could not be asked about after it failed, restorePhase; a phase
 // a restarted daemon has not learned) has no harness to ask, but is flushed
 // all the same: a stop with no sync would lose that.
-func (m *Manager) endHarness(ctx context.Context, gw *Gateway, b *box) (harness.DetachedRun, error) {
+func (m *Manager) endHarness(ctx context.Context, gw *Gateway, b *liveSandbox) (harness.DetachedRun, error) {
 	none := harness.DetachedRun{State: sandboxapi.RunNone}
 	m.mu.Lock()
 	name, harnessName, driver := b.rec.Name, b.rec.Harness, b.rec.Driver

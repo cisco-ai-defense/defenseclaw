@@ -60,7 +60,7 @@ func (m *Manager) resolve(cfg *config.Config, flags packs.Flags) (*packs.Effecti
 
 // resolveBox re-resolves a sandbox's policy against the current config, so
 // an administrator change applies to running sandboxes.
-func (m *Manager) resolveBox(b *box) (*packs.Effective, error) {
+func (m *Manager) resolveBox(b *liveSandbox) (*packs.Effective, error) {
 	eff, _, err := m.resolveBoxViolations(b)
 	return eff, err
 }
@@ -69,7 +69,7 @@ func (m *Manager) resolveBox(b *box) (*packs.Effective, error) {
 // current configuration applies to the sandbox's run flags. A sandbox whose
 // policy no longer resolves fails closed (policyUnresolved) until it does
 // again (policyRestored).
-func (m *Manager) resolveBoxViolations(b *box) (*packs.Effective, []packs.Violation, error) {
+func (m *Manager) resolveBoxViolations(b *liveSandbox) (*packs.Effective, []packs.Violation, error) {
 	b.resolveMu.Lock()
 	defer b.resolveMu.Unlock()
 	m.mu.Lock()
@@ -157,7 +157,7 @@ func (m *Manager) checkPolicySources(mode, project string, eff *packs.Effective)
 // failure (and every different one) is logged with
 // OPENSHELL_PACK_INVALID, recorded as degraded health and published to the
 // feed.
-func (m *Manager) policyUnresolved(b *box, err error) {
+func (m *Manager) policyUnresolved(b *liveSandbox, err error) {
 	detail := err.Error()
 	var apiErr *sandboxapi.Error
 	if errors.As(err, &apiErr) && apiErr.Detail != "" {
@@ -211,7 +211,7 @@ const policyUnresolvedReason = "policy_unresolved"
 
 // policyRestored re-registers the egress proxy credential of a sandbox
 // whose policy resolves again, with its rebuilt decider.
-func (m *Manager) policyRestored(b *box, eff *packs.Effective) {
+func (m *Manager) policyRestored(b *liveSandbox, eff *packs.Effective) {
 	m.mu.Lock()
 	name, skip := b.rec.Name, b.creating || b.deleted
 	id := b.identity()
@@ -233,7 +233,7 @@ func (m *Manager) policyRestored(b *box, eff *packs.Effective) {
 // required pack) and DefenseClaw's own, which do not depend on the pack the
 // user chose, under the built-in default pack with the sandbox's harness,
 // project and gateway port.
-func (m *Manager) orgPolicy(b *box) (*packs.Effective, error) {
+func (m *Manager) orgPolicy(b *liveSandbox) (*packs.Effective, error) {
 	m.mu.Lock()
 	rec := b.rec
 	m.mu.Unlock()
@@ -403,7 +403,7 @@ func resourceViolation(applied *packs.Resources, max config.SandboxResourcesConf
 // did not render or attach, or one of its own whose destinations changed.
 // A nil eff means no policy binds the sandbox at all (not even the
 // organization's, see enforceAll): every such rule is removed.
-func (m *Manager) enforceApprovedRules(ctx context.Context, gw *Gateway, b *box, eff *packs.Effective) {
+func (m *Manager) enforceApprovedRules(ctx context.Context, gw *Gateway, b *liveSandbox, eff *packs.Effective) {
 	m.mu.Lock()
 	name, ready := b.rec.Name, b.phase == audit.SandboxPhaseReady && !b.deleted && !b.creating
 	m.mu.Unlock()
@@ -758,7 +758,7 @@ const foreignRuleStops = 2
 // a sandbox (managed mode), and stops the sandbox when it is not the first
 // time: its agent, or someone with the user's OpenShell credentials, keeps
 // opening destinations around DefenseClaw.
-func (m *Manager) foreignRules(ctx context.Context, b *box, rules []string) {
+func (m *Manager) foreignRules(ctx context.Context, b *liveSandbox, rules []string) {
 	m.mu.Lock()
 	name, bindingID := b.rec.Name, b.rec.BindingID
 	key := scopeID(b.rec.ID, b.rec.Name)
@@ -827,7 +827,7 @@ func (m *Manager) scheduleForeignStop(name, bindingID string) {
 // for the administrator's lists), recorded as a policy record and published
 // to the feed; one that fails is retried on the next pass, and checkStart
 // refuses the next start either way.
-func (m *Manager) enforceProviderEndpoints(ctx context.Context, gw *Gateway, b *box, eff *packs.Effective) {
+func (m *Manager) enforceProviderEndpoints(ctx context.Context, gw *Gateway, b *liveSandbox, eff *packs.Effective) {
 	m.mu.Lock()
 	rec, ready := b.rec, b.phase == audit.SandboxPhaseReady && !b.deleted && !b.creating
 	m.mu.Unlock()
@@ -877,7 +877,7 @@ func (m *Manager) enforceProviderEndpoints(ctx context.Context, gw *Gateway, b *
 
 // forgetApprovedRules drops rules from the sandbox's recorded approvers
 // (record.ApprovedRules): they were removed.
-func (m *Manager) forgetApprovedRules(b *box, rules []string) {
+func (m *Manager) forgetApprovedRules(b *liveSandbox, rules []string) {
 	m.mu.Lock()
 	var next map[string]string
 	for _, rule := range rules {
@@ -938,7 +938,7 @@ func orgRefusal(err error) bool {
 // launchYolo reports whether the harness may start in skip-permissions
 // mode: the sandbox was created with it and the current policy still
 // allows it. Callers hold Manager.mu.
-func launchYolo(b *box) bool {
+func launchYolo(b *liveSandbox) bool {
 	return b.rec.Yolo && b.eff != nil && b.eff.Yolo
 }
 
@@ -1268,7 +1268,7 @@ func (m *Manager) PolicyTest(_ context.Context, req sandboxapi.PolicyTestRequest
 // savedDecisionProvenance changes only the explanation of a verdict. The
 // actual sandbox decider above remains authoritative, including the guard,
 // organization lists, repository constraints and the current approval floor.
-func (m *Manager) savedDecisionProvenance(b *box, eff *packs.Effective, principal egress.Principal, host string, port int, chk packs.EgressCheck) packs.EgressCheck {
+func (m *Manager) savedDecisionProvenance(b *liveSandbox, eff *packs.Effective, principal egress.Principal, host string, port int, chk packs.EgressCheck) packs.EgressCheck {
 	if chk.Rule != packs.RuleBlock && chk.Rule != packs.RuleUnblock {
 		return chk
 	}

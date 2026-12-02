@@ -1037,7 +1037,7 @@ func (e *harnessEnv) get(name string) *sandboxapi.Sandbox {
 }
 
 // boxOf is the manager's box of the sandbox.
-func (e *harnessEnv) boxOf(name string) *box {
+func (e *harnessEnv) boxOf(name string) *liveSandbox {
 	e.m.mu.Lock()
 	defer e.m.mu.Unlock()
 	return e.m.boxes[name]
