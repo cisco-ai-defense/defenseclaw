@@ -74,7 +74,7 @@ from defenseclaw import (
 from defenseclaw.audit_actions import ACTION_DOCTOR
 from defenseclaw.audit_time_order import audit_time_order
 from defenseclaw.cause_text import single_line
-from defenseclaw.config import gateway_home_for_data_dir, gateway_pid_path
+from defenseclaw.config import _OPENAI_COMPATIBLE_PROVIDERS, gateway_home_for_data_dir, gateway_pid_path
 from defenseclaw.connector_contracts import (
     HOOK_CONTRACT_MANIFEST,
     HOOK_CONTRACTS,
@@ -14804,8 +14804,11 @@ def _check_llm_reachable(cfg, r: _DoctorResult) -> None:
 
         try:
             parsed = urlsplit(llm.base_url)
-            if not parsed.scheme or not parsed.hostname:
-                raise ValueError("missing URL scheme or host")
+            if not parsed.scheme or not parsed.hostname or (
+                parsed.scheme not in {"http", "https"}
+                and llm.provider_prefix() in _OPENAI_COMPATIBLE_PROVIDERS
+            ):
+                raise ValueError("invalid base URL scheme or host")
         except ValueError:
             _emit("fail", "LLM reachable", prefix + "configured llm.base_url is malformed", r=r,
                   remediation="correct llm.base_url in config.yaml, then rerun 'defenseclaw doctor'")

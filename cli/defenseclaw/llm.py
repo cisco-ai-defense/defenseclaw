@@ -694,9 +694,12 @@ def _ping_openai_compatible(
     base_url = base_url.strip().rstrip("/")
     if not base_url:
         return (False, f"{label} requires base_url")
-    base = urlsplit(base_url)
-    if base.scheme not in {"http", "https"} or not base.hostname:
-        raise ValueError("invalid OpenAI-compatible base URL")
+    try:
+        base = urlsplit(base_url)
+        if base.scheme not in {"http", "https"} or not base.hostname:
+            return (False, f"{label} base_url is not an HTTP(S) URL")
+    except ValueError:
+        return (False, f"{label} base_url is not an HTTP(S) URL")
     path = base.path.rstrip("/").removesuffix("/v1") + "/v1/chat/completions"
     url = base._replace(path=path, fragment="").geturl()
     prefix, sep, bare_model = model.partition("/")

@@ -21,7 +21,9 @@ from threading import Thread
 
 import pytest
 from defenseclaw.commands.cmd_doctor import _check_llm_reachable, _DoctorResult
+from defenseclaw.commands.cmd_setup import _run_llm_ping
 from defenseclaw.config import Config, GuardrailConfig, JudgeConfig, LLMConfig
+from defenseclaw.llm import ping
 
 
 @pytest.mark.parametrize(
@@ -84,3 +86,27 @@ def test_doctor_compatible_judge_requires_configured_endpoint(monkeypatch):
     result = _DoctorResult()
     _check_llm_reachable(cfg, result)
     assert "requires base_url" in result.checks[0]["detail"]
+
+
+@pytest.mark.parametrize("base_url", ["localhost:8000/v1", "ftp://example.invalid/v1", "http://[invalid"])
+def test_ping_openai_compatible_returns_invalid_endpoint_error(base_url, capsys, monkeypatch):
+    def unexpected_request(*_args, **_kwargs):
+        pytest.fail("ping attempted a request with an invalid endpoint")
+
+    monkeypatch.setattr("requests.post", unexpected_request)
+    llm = LLMConfig(provider="openai-compatible", model="stub-judge", base_url=base_url)
+    ok, message = ping(llm)
+
+    assert not ok
+    assert "base_url is not an HTTP(S) URL" in message
+
+    _run_llm_ping(llm)
+    output = capsys.readouterr()
+    assert "llm ping failed" in output.out + output.err
+    assert "base_url is not an HTTP(S) URL" in output.out + output.err
+
+    cfg = Config(guardrail=GuardrailConfig(enabled=True, judge=JudgeConfig(enabled=True, llm=llm)))
+    result = _DoctorResult()
+    _check_llm_reachable(cfg, result)
+    assert result.checks[0]["status"] == "fail"
+    assert "base_url is malformed" in result.checks[0]["detail"]
