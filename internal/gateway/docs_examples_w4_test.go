@@ -30,6 +30,8 @@ func TestDocsDefaultPackValidationCaptureMatchesLoader(t *testing.T) {
 		fmt.Sprintf("rules: %d/%d enabled across %d files", summary.EnabledRuleCount, summary.RuleCount, summary.RuleFileCount),
 		`"digest":"` + summary.Digest[:8] + "…\"",
 		`"files_digest":"` + summary.FilesDigest[:8] + "…\"",
+		// The doctor example on the same page shows the same pack.
+		fmt.Sprintf("%d/%d rules enabled; digest=%s…", summary.EnabledRuleCount, summary.RuleCount, summary.Digest[:8]),
 	} {
 		if !strings.Contains(string(page), capture) {
 			t.Errorf("validation guide is stale; missing current loader output %q", capture)
