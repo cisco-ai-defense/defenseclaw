@@ -32,18 +32,20 @@ import (
 // prompt and tool call waited for the start verdict (GAP-2049).
 var hookNestedWalkWait = 250 * time.Millisecond
 
-// hookNestedWalkReuse is how long the result of a walk that outlived a
-// hook's wait answers later hooks of the same launch directory. A walk that
-// finished inside the wait is not kept: the next hook walks again.
-var hookNestedWalkReuse = 30 * time.Second
-
-// hookNestedWalkEntries bounds the launch directories whose walks are kept.
+// hookNestedWalkEntries bounds the launch directories whose walks are kept,
+// and so the walks that run at once: every walk is one of them.
 const hookNestedWalkEntries = 64
 
 type nestedSkillWalk struct {
 	done chan struct{}
+	// walker and wait are read when the walk is made, so the walk needs no
+	// lock to read them.
+	walker func(start string, found func(string))
+	wait   time.Duration
 	// The fields below are guarded by hookNestedWalks.
-	roots    []string
+	roots []string
+	// slow marks a walk that outlived a hook's wait or ran longer than
+	// hookNestedWalkWait: its result is kept when it finishes.
 	slow     bool
 	finished time.Time
 	// previous is the last kept result of the launch directory, answered
@@ -58,12 +60,21 @@ var hookNestedWalks = struct {
 
 // HookProjectSkillDirs is ProjectSkillDirs for a hook answer. The launch
 // directory's ancestor roots are always listed. The nested roots come from
-// one walk per launch directory, shared by concurrent hooks: a hook waits for
-// it at most hookNestedWalkWait and then answers with the roots found so far
-// (and the last kept result) while the walk goes on. A walk that outlived a
-// hook's wait is kept for hookNestedWalkReuse, so later hooks of that
-// directory answer with its full result at once. Where the walk finishes
-// inside the wait the result is the one ProjectSkillDirs returns.
+// one walk per launch directory, shared by concurrent hooks.
+//
+// Where no result of the directory is kept, a hook waits for the walk at most
+// hookNestedWalkWait and then answers with the roots found so far while the
+// walk goes on. A walk that finishes inside the wait gives the result
+// ProjectSkillDirs returns and is not kept: the next hook walks again.
+//
+// A slow walk's result is kept. The next hook of the directory answers with
+// it at once, plus what a new walk finds, and starts that walk: a nested root
+// made after the kept walk is listed once the new walk reaches it, not after
+// a fixed reuse time (GAP-2101).
+//
+// At most hookNestedWalkEntries walks are kept or running. When every one of
+// them is still running, a hook of another directory starts no walk and
+// answers with the ancestor roots only, so walks never pile up (GAP-2100).
 func HookProjectSkillDirs(launchDir string) []string {
 	start := absoluteClean(launchDir)
 	if start == "" {
@@ -72,6 +83,28 @@ func HookProjectSkillDirs(launchDir string) []string {
 	roots := ancestorSkillRoots(start)
 	roots = append(roots, hookNestedSkillRoots(start)...)
 	return uniquePaths(roots)
+}
+
+// PrewarmHookProjectSkillDirs starts the nested walk of launchDir without
+// waiting for it. A walk that outlives a hook's wait (a home folder) then
+// has its result kept before the first hook of that directory, so the first
+// watch list of a session started there is the whole one, not what the hook's
+// wait found (GAP-2099). It does nothing when a walk of the directory is kept
+// or running, or when no walk can be kept.
+func PrewarmHookProjectSkillDirs(launchDir string) {
+	start := absoluteClean(launchDir)
+	if start == "" {
+		return
+	}
+	key := hookNestedWalkKey(start)
+	hookNestedWalks.Lock()
+	defer hookNestedWalks.Unlock()
+	if hookNestedWalks.walks[key] != nil || !keepNestedWalkLocked() {
+		return
+	}
+	walk := newNestedSkillWalk(nil)
+	hookNestedWalks.walks[key] = walk
+	go runNestedSkillWalk(key, start, walk)
 }
 
 // hookNestedWalkKey names start's walk: case-insensitive on Windows.
@@ -84,48 +117,50 @@ func hookNestedWalkKey(start string) string {
 
 func hookNestedSkillRoots(start string) []string {
 	key := hookNestedWalkKey(start)
-	now := time.Now()
 	hookNestedWalks.Lock()
 	walk := hookNestedWalks.walks[key]
-	if walk != nil && !walk.finished.IsZero() && now.Sub(walk.finished) < hookNestedWalkReuse {
-		roots := slices.Clone(walk.roots)
-		hookNestedWalks.Unlock()
-		return roots
-	}
-	if walk == nil || !walk.finished.IsZero() {
-		var previous []string
-		if walk != nil {
-			previous = walk.roots
+	switch {
+	case walk != nil && !walk.finished.IsZero():
+		// A kept result: refresh it with a new walk.
+		walk = newNestedSkillWalk(walk.roots)
+		hookNestedWalks.walks[key] = walk
+		go runNestedSkillWalk(key, start, walk)
+	case walk == nil:
+		if !keepNestedWalkLocked() {
+			hookNestedWalks.Unlock()
+			return nil
 		}
-		walk = &nestedSkillWalk{done: make(chan struct{}), previous: previous}
-		if hookNestedWalks.walks[key] != nil || keepNestedWalkLocked() {
-			hookNestedWalks.walks[key] = walk
-		}
+		walk = newNestedSkillWalk(nil)
+		hookNestedWalks.walks[key] = walk
 		go runNestedSkillWalk(key, start, walk)
 	}
+	// With a kept result to answer, the hook does not wait for its refresh.
+	wait := walk.previous == nil
 	hookNestedWalks.Unlock()
 
-	timer := time.NewTimer(hookNestedWalkWait)
-	defer timer.Stop()
-	select {
-	case <-walk.done:
-	case <-timer.C:
+	if wait {
+		timer := time.NewTimer(walk.wait)
+		select {
+		case <-walk.done:
+		case <-timer.C:
+		}
+		timer.Stop()
 	}
 	hookNestedWalks.Lock()
 	defer hookNestedWalks.Unlock()
 	roots := slices.Clone(walk.roots)
 	if walk.finished.IsZero() {
-		// The walk outlived this hook's wait: keep its result for the
-		// next hooks of the directory, and answer with what is known.
-		walk.slow = true
+		// The walk is still running: answer with what is known. One that
+		// outlived this hook's wait is slow: its result is kept for the
+		// next hooks of the directory.
+		walk.slow = walk.slow || wait
 		roots = append(roots, walk.previous...)
 	}
 	return roots
 }
 
-// keepNestedWalkLocked makes room for one more kept walk, dropping the
-// oldest finished one. It reports false when every kept walk is still
-// running: the new walk then runs without being shared.
+// keepNestedWalkLocked makes room for one more walk, dropping the oldest
+// finished one. It reports false when every kept walk is still running.
 func keepNestedWalkLocked() bool {
 	if len(hookNestedWalks.walks) < hookNestedWalkEntries {
 		return true
@@ -149,17 +184,29 @@ func keepNestedWalkLocked() bool {
 // hookNestedWalker is the walk of HookProjectSkillDirs; tests replace it.
 var hookNestedWalker = walkNestedSkillRoots
 
+func newNestedSkillWalk(previous []string) *nestedSkillWalk {
+	return &nestedSkillWalk{
+		done:     make(chan struct{}),
+		walker:   hookNestedWalker,
+		wait:     hookNestedWalkWait,
+		previous: previous,
+	}
+}
+
 func runNestedSkillWalk(key, start string, walk *nestedSkillWalk) {
 	defer close(walk.done)
-	hookNestedWalker(start, func(root string) {
+	began := time.Now()
+	walk.walker(start, func(root string) {
 		hookNestedWalks.Lock()
 		walk.roots = append(walk.roots, root)
 		hookNestedWalks.Unlock()
 	})
+	took := time.Since(began)
 	hookNestedWalks.Lock()
 	defer hookNestedWalks.Unlock()
 	walk.finished = time.Now()
 	walk.previous = nil
+	walk.slow = walk.slow || took > walk.wait
 	if !walk.slow && hookNestedWalks.walks[key] == walk {
 		delete(hookNestedWalks.walks, key)
 	}
