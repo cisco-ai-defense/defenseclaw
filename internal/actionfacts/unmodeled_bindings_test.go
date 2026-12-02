@@ -117,6 +117,10 @@ func TestSimpleUnmodeledBinding(t *testing.T) {
 		// (rel-1-0-10:GAP-2558).
 		{"T9", `a=(x y); a[0]="$USER"; ` + state(`${a[0]}`)},
 		{"", `a=(x y); a[1]="$USER"; ` + state(`${a[0]}`)},
+		// A shell that reads its script from a quoted here-document
+		// (rel-1-0-10:GAP-2558).
+		{"T9", "bash <<'EOF'\na=(\"$USER\" x)\n" + state(`${a[0]}`) + "\nEOF"},
+		{"", "bash <<'EOF'\na=(x \"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
 		// An IFS a function called after the read sets is not one it splits
 		// with (rel-1-0-10:GAP-2532).
 		{"", `g() { IFS=:; }; read -r u rest <<< "$USER:x"; ` + state(`$u`) + `; g`},

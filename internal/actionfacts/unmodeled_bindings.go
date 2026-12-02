@@ -291,6 +291,9 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 				}
 			case "bash", "sh", "zsh", "ksh", "mksh", "ksh93", "dash":
 				body, bodyOptions, ok := unmodeledShellBody(program, typed)
+				if !ok {
+					body, ok = unmodeledShellStdin(typed, stmtOf[typed])
+				}
 				if ok {
 					if detector := simpleUnmodeledIn(body, FlavorsOf(program), bodyOptions, budget); detector != "" {
 						mark(detector)
@@ -343,6 +346,55 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 		return true
 	})
 	return found
+}
+
+// unmodeledShellStdin returns the script a shell call with options only
+// reads from a here-document or here-string of static text (bash <<'EOF'):
+// the detectors read it as a -c body (rel-1-0-10:GAP-2558).
+func unmodeledShellStdin(call *syntax.CallExpr, stmt *syntax.Stmt) (string, bool) {
+	if stmt == nil {
+		return "", false
+	}
+	for _, arg := range call.Args[1:] {
+		value, static := simpleStaticWord(arg, nil)
+		if !static || !strings.HasPrefix(value, "-") && !strings.HasPrefix(value, "+") ||
+			!strings.HasPrefix(value, "--") && strings.Contains(value, "c") {
+			return "", false
+		}
+	}
+	for _, redir := range stmt.Redirs {
+		if redir.N != nil && redir.N.Value != "0" {
+			continue
+		}
+		switch redir.Op {
+		case syntax.Hdoc, syntax.DashHdoc:
+			// A quoted delimiter keeps the body as written.
+			if redir.Hdoc != nil && redir.Word != nil && unmodeledWordText(redir.Word) != redir.Word.Lit() {
+				if body, literal := unmodeledLiteralText(redir.Hdoc); literal {
+					return body, true
+				}
+			}
+		case syntax.WordHdoc:
+			if body, static := simpleStaticWord(redir.Word, nil); static && redir.Word != nil {
+				return body, true
+			}
+		}
+	}
+	return "", false
+}
+
+// unmodeledLiteralText returns the text of a word made only of literal
+// parts (the body of a here-document with a quoted delimiter).
+func unmodeledLiteralText(word *syntax.Word) (string, bool) {
+	var text strings.Builder
+	for _, part := range word.Parts {
+		lit, isLit := part.(*syntax.Lit)
+		if !isLit {
+			return "", false
+		}
+		text.WriteString(lit.Value)
+	}
+	return text.String(), true
 }
 
 // unmodeledStages returns the stages of a pipeline, first to last.

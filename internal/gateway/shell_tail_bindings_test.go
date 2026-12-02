@@ -374,6 +374,7 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"cp-into-out", `srcs=("$PWD"/*.txt); cp "${srcs[@]}" out/`,
 	)
 	add("GAP-2558", "marker", "", "elem-assign", `a=(x y); a[0]="$USER"; `+state(`${a[0]}`))
+	add("GAP-2558", "marker", "", "bash-heredoc", "bash <<'EOF'\na=(\"$USER\" x)\n"+state(`${a[0]}`)+"\nEOF")
 	// curl and wget output options with an attached value made at run
 	// time, and --output-dir (rel-1-0-10:GAP-2531).
 	add("GAP-2531", "marker", "",
