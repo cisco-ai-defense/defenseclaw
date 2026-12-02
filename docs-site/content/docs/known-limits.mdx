@@ -33,6 +33,7 @@ The deterministic hook reader covers common command forms. The optional [LLM jud
 | Case modification or pattern substitution used as a redirect target is outside the reader's proof. |
 | Two ordinary copy commands with options and a dynamic destination can still be refused because the destination cannot be proved. Run them yourself or name a fixed destination. |
 | Long PowerShell pipelines get the same bounded treatment as POSIX pipelines and can be refused when the reader cannot prove the full command. |
+| The deterministic rules do not inspect a shell whose script comes from a here-string that contains a command substitution (`bash <<< "$(...)"`) or from a process substitution (`bash <(...)`). When the LLM judge is on, it reviews these calls. |
 
 The MCP refusal wording can be less specific than the underlying reason; a refusal is still a refusal. See [Fail modes](/docs/reference/fail-modes) for what the agent receives.
 

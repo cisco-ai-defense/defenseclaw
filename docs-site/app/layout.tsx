@@ -59,8 +59,6 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: `${site.name} — ${site.tagline}`,
     description: site.description,
-    creator: '@CiscoSecure',
-    site: '@CiscoSecure',
   },
   robots: {
     index: true,
