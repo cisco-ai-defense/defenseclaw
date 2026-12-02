@@ -460,7 +460,7 @@ func managedSentence(e *sandboxapi.Error) (sentence, code string) {
 // transport failures as its client library prints them.
 var gatewayTransportErrors = []string{
 	"client connection is closing", "transport is closing", "code = unavailable", "connection error: desc",
-	"error reading from server", "grpc: ",
+	"error reading from server",
 	"h2 protocol error: error reading a body from connection", "peer closed connection without sending tls close_notify",
 }
 
