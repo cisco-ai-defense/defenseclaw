@@ -4151,6 +4151,8 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
             owner = next((name for item, name in items.items() if key.startswith(item + ".")), "")
             if isinstance(owner, dict):
                 where = f"the price row for {owner.get('provider')}/{owner.get('model')}"
+            elif owner and key.startswith("routing.admin.budgets["):
+                where = f"the routing budget {owner}"
             else:
                 where = f"the routing model named {owner}" if owner else "its block"
             setting = key.rsplit(".", 1)[-1]

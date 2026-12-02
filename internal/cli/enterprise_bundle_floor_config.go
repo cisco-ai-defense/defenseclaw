@@ -33,9 +33,8 @@ import (
 // never edited here; the OSS rollback (upgrade_shim) sets the same keys
 // aside instead.
 //
-// newerConfigKeys is upgrade_shim's NEWER_CONFIG_KEYS, NEWER_CONFIG_SUBTREES
-// and NEWER_ITEM_KEYS, with the first release that has each key: [] is
-// every item of a list and * every entry of a map.
+// newerConfigKeys mirrors the Python upgrade shim's versioned set-aside
+// and refusal lists. [] matches every list item and * matches every map entry.
 // cli/tests/test_upgrade_shim.py keeps the two lists equal.
 var newerConfigKeys = []struct {
 	path  string
@@ -63,6 +62,8 @@ var newerConfigKeys = []struct {
 	{"observability.pricing.models[].long_context", [3]int{1, 0, 12}},
 	{"observability.tokenomics", [3]int{1, 0, 10}},
 	{"routing.admin", [3]int{1, 0, 10}},
+	{"routing.admin.budgets[].warn_at_percent", [3]int{1, 0, 11}},
+	{"routing.admin.rules[].match.substrate", [3]int{1, 0, 11}},
 	{"routing.allow_user_override", [3]int{1, 0, 10}},
 	{"routing.categories", [3]int{1, 0, 10}},
 	{"routing.classifier", [3]int{1, 0, 10}},
@@ -106,6 +107,7 @@ var newerConfigKeys = []struct {
 	{"substrate.relay_cert_reissue", [3]int{1, 0, 11}},
 	{"substrate.relay_tls", [3]int{1, 0, 11}},
 	{"substrate.secret_templates", [3]int{1, 0, 11}},
+	{"substrate.secrets[].inject.allow_echo", [3]int{1, 0, 11}},
 	{"substrate.self_service_secrets", [3]int{1, 0, 11}},
 	{"enterprise.openshell.allow_downgrade", [3]int{1, 0, 11}},
 	{"ai_discovery.include_skill_content_hashes", [3]int{1, 0, 11}},

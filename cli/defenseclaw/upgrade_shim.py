@@ -117,6 +117,7 @@ NEWER_CONFIG_KEYS = (
     ("observability.pricing.models[].long_context", (1, 0, 12)),
     ("observability.tokenomics", (1, 0, 10)),
     ("routing.admin", (1, 0, 10)),
+    ("routing.admin.budgets[].warn_at_percent", (1, 0, 11)),
     ("routing.allow_user_override", (1, 0, 10)),
     ("routing.categories", (1, 0, 10)),
     ("routing.classifier", (1, 0, 10)),
@@ -217,9 +218,15 @@ IN_PROCESS_CLASSIFIERS_SINCE = (1, 0, 10)
 #   refuses config.yaml) or selects the host subjects of its other keys, which a Substrate
 #   assignment never selects.
 NEWER_ITEM_KEYS = (("guardrail.profile_assignments[].match.substrate", (1, 0, 10)),)
+# These fields cannot be removed safely. A routing match must retain its scope,
+# and an older release cannot honor the secret binding's echo control.
+NEWER_CONFIG_REFUSAL_KEYS = (
+    ("routing.admin.rules[].match.substrate", (1, 0, 11)),
+    ("substrate.secrets[].inject.allow_echo", (1, 0, 11)),
+)
 # Where a downgrade keeps the keys it set aside, in the data folder:
 # {"version": 1, "for": "<older release>", "keys": {"<dotted key>": value},
-#  "items": {"<list item key>": identity},  (name or provider/model mapping)
+#  "items": {"<list item key>": identity},  (name, budget ID or provider/model mapping)
 #  "decisions": [{"index": N, "value": {...}}],  (routing.decisions items set aside whole)
 #  "assignments": [{"index": N, "profile": "<profile>", "value": {...}}],  (NEWER_ITEM_KEYS)
 #  "switched": {"routing.enabled": true}}        (values switched off for the older release)
@@ -781,8 +788,9 @@ def list_item_identity(path: str, item: object) -> str | dict[str, str] | None:
         if isinstance(provider, str) and isinstance(model, str):
             return {"provider": provider, "model": model}
         return None
-    name = item.get("name")
-    return name if isinstance(name, str) else None
+    field = "id" if path.startswith("routing.admin.budgets[") else "name"
+    identity = item.get(field)
+    return identity if isinstance(identity, str) else None
 
 
 def _newer_key_values(raw: object, pattern: str) -> tuple[dict[str, object], dict[str, object]]:
@@ -881,9 +889,10 @@ def is_newer_config_key(key: str) -> bool:
 
 
 def _set_aside_newer_keys(version: str) -> None:
-    """Take the keys DefenseClaw ``version`` does not have out of config.yaml.
+    """Guard config.yaml before installing DefenseClaw ``version``.
 
-    Its installer would refuse the configuration ("unknown field", GAP-0137).
+    Refuse the downgrade if removing a key would change a security control.
+    The older installer would refuse other unsupported keys (GAP-0137).
     The values go to ``SET_ASIDE_FILE`` first, then one validated write
     removes the keys; ``defenseclaw migrate`` of a release that has them
     puts them back. When the keys cannot be set aside, the upgrade stops
@@ -899,6 +908,16 @@ def _set_aside_newer_keys(version: str) -> None:
             raw = yaml.safe_load(stream)
     except Exception:  # noqa: BLE001 - no config or one that does not parse: the installer's check names it
         return
+    unsupported: list[str] = []
+    for pattern, since in NEWER_CONFIG_REFUSAL_KEYS:
+        if target < since:
+            values, _ = _newer_key_values(raw, pattern)
+            unsupported.extend(values)
+    if unsupported:
+        raise ShimError(
+            f"DefenseClaw {version} cannot preserve {', '.join(unsupported)}. "
+            "Choose a release that supports these settings."
+        )
     found: dict[str, object] = {}
     items: dict[str, object] = {}
     for pattern, since in (*NEWER_CONFIG_KEYS, *NEWER_CONFIG_SUBTREES):

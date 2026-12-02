@@ -119,6 +119,34 @@ func TestGAP2035FloorCheckNewerConfigKeyShapes(t *testing.T) {
 	}
 }
 
+func TestFloorCheckListItemKeysIntroducedIn1011(t *testing.T) {
+	for _, tc := range []struct {
+		key, config string
+	}{
+		{
+			"routing.admin.budgets[0].warn_at_percent",
+			"routing:\n  admin:\n    budgets:\n      - {id: daily, warn_at_percent: 0}\n",
+		},
+		{
+			"routing.admin.rules[0].match.substrate",
+			"routing:\n  admin:\n    rules:\n      - {id: example, match: {groups: [example], substrate: {atespaces: [example]}}}\n",
+		},
+		{
+			"substrate.secrets[0].inject.allow_echo",
+			"substrate:\n  secrets:\n    - {name: example, inject: {allow_echo: false}}\n",
+		},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			d := newRouteFloorDevice(t)
+			writeFloorCheckConfig(t, tc.config)
+			refusedWithFloorExit(t, d.floorCheck("1.0.10"), tc.key)
+			if err := d.floorCheck("1.0.11"); err != nil {
+				t.Fatalf("DefenseClaw 1.0.11 supports %s: %v", tc.key, err)
+			}
+		})
+	}
+}
+
 func TestFloorCheckPricingTierDowngrade(t *testing.T) {
 	d := newRouteFloorDevice(t)
 	const base = "observability:\n  pricing:\n    models:\n      - {provider: bedrock, model: haiku, input_per_mtok: 0.1, output_per_mtok: 0.5}\n      - provider: anthropic\n        model: haiku\n        input_per_mtok: 0.1\n        output_per_mtok: 0.5\n"

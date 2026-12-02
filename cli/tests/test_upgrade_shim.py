@@ -1692,6 +1692,101 @@ def test_pricing_tier_is_set_aside_on_downgrade(
         assert not _set_aside(home).exists()
 
 
+def test_1_0_11_list_item_budget_warning_is_set_aside_and_restored(
+    home: Path, execs: list[list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import jsonschema
+    import yaml
+    from defenseclaw import migrations
+
+    target = "1.0.10"
+    monkeypatch.setattr("defenseclaw.__version__", "1.0.12")
+    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, target)))
+    budget = {
+        "id": "daily", "scope": "user", "subject": "*", "period": "day", "limit_usd": 20, "on_exceed": "deny"
+    }
+    budgets = [{**budget, "id": "other"}, {**budget, "warn_at_percent": 0}]
+    config = {"config_version": 9, "routing": {"admin": {"budgets": budgets}}}
+    path = home / "config.yaml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    assert upgrade_shim.run(["upgrade", "--version", target, "--yes"]) == 0
+    assert len(execs) == 1
+
+    downgraded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert downgraded["routing"]["admin"]["budgets"] == [budgets[0], budget]
+    schema = json.loads(_SCHEMA_1_0_10.read_text(encoding="utf-8"))
+    jsonschema.validators.validator_for(schema)(schema).validate(downgraded)
+    record = json.loads(_set_aside(home).read_text(encoding="utf-8"))
+    assert record["keys"] == {"routing.admin.budgets[1].warn_at_percent": 0}
+    assert record["items"] == {"routing.admin.budgets[1]": "daily"}
+
+    migrations._restore_set_aside_keys(str(home), str(path))
+    assert yaml.safe_load(path.read_text(encoding="utf-8"))["routing"]["admin"]["budgets"] == budgets
+    assert not _set_aside(home).exists()
+
+
+@pytest.mark.parametrize(
+    ("setting", "body"),
+    [
+        (
+            "routing.admin.rules[0].match.substrate",
+            """routing:
+  admin:
+    rules:
+      - id: example
+        match:
+          groups: [example]
+          substrate: {atespaces: [example]}
+        action: deny
+        message: Restricted route.
+""",
+        ),
+        (
+            "substrate.secrets[0].inject.allow_echo",
+            """substrate:
+  enabled: false
+  secrets:
+    - name: example
+      source: ate-secret://k8s.io/default/example/reference/value
+      inject: {hosts: [service.example.invalid], header: X-Example, allow_echo: false}
+      profiles: [example]
+""",
+        ),
+    ],
+)
+def test_1_0_11_list_item_security_controls_refuse_unsafe_downgrade(
+    home: Path,
+    execs: list[list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    setting: str,
+    body: str,
+) -> None:
+    import jsonschema
+    import yaml
+
+    monkeypatch.setattr("defenseclaw.__version__", "1.0.12")
+    path = home / "config.yaml"
+    raw = "config_version: 9\n" + body
+    path.write_text(raw, encoding="utf-8")
+    older_schema = json.loads(_SCHEMA_1_0_10.read_text(encoding="utf-8"))
+    errors = list(jsonschema.validators.validator_for(older_schema)(older_schema).iter_errors(yaml.safe_load(raw)))
+    assert any(error.validator == "additionalProperties" and setting.rsplit(".", 1)[1] in error.message for error in errors)
+
+    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, "1.0.10")))
+    assert upgrade_shim.run(["upgrade", "--version", "1.0.10", "--yes"]) == 1
+    assert setting in capsys.readouterr().err
+    assert execs == []
+    assert path.read_text(encoding="utf-8") == raw
+    assert not _set_aside(home).exists()
+
+    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, "1.0.11")))
+    assert upgrade_shim.run(["upgrade", "--version", "1.0.11", "--yes"]) == 0
+    assert len(execs) == 1
+    assert path.read_text(encoding="utf-8") == raw
+
+
 def test_a_newer_key_pattern_names_concrete_keys_only() -> None:
     assert upgrade_shim.newer_config_key("routing.models[3].bedrock") == ("routing.models[].bedrock", (1, 0, 10))
     assert upgrade_shim.newer_config_key("guardrail.profiles.dev.routing") == ("guardrail.profiles.*.routing", (1, 0, 10))
@@ -1938,11 +2033,7 @@ def _missing_from_newer_config_keys(new_paths: set[str], old_paths: set[str]) ->
     A listed list key holds the keys of its items (``url_rules`` holds ``url_rules[].hosts``): the
     whole list is set aside."""
 
-    listed = [
-        key
-        for key, since in (*upgrade_shim.NEWER_CONFIG_KEYS, *upgrade_shim.NEWER_CONFIG_SUBTREES, *upgrade_shim.NEWER_ITEM_KEYS)
-        if since > (1, 0, 9)
-    ]
+    listed = [key for key, since in _shim_keys() if since > (1, 0, 9)]
     return sorted(
         path
         for path in new_paths - old_paths
@@ -2624,11 +2715,19 @@ def _schema_key_paths_with_maps(schema: dict) -> set[str]:
     return out
 
 
+def _shim_keys() -> tuple[tuple[str, tuple[int, int, int]], ...]:
+    return (
+        *upgrade_shim.NEWER_CONFIG_KEYS,
+        *upgrade_shim.NEWER_CONFIG_SUBTREES,
+        *upgrade_shim.NEWER_ITEM_KEYS,
+        *upgrade_shim.NEWER_CONFIG_REFUSAL_KEYS,
+    )
+
+
 def _covered_by_newer_keys(path: str, older: tuple[int, int, int] = (1, 0, 9)) -> bool:
     """A registered entry newer than ``older`` is the path or a block above it."""
     parts = path.replace("[]", ".[]").split(".")
-    entries = (*upgrade_shim.NEWER_CONFIG_KEYS, *upgrade_shim.NEWER_CONFIG_SUBTREES, *upgrade_shim.NEWER_ITEM_KEYS)
-    for dotted, since in entries:
+    for dotted, since in _shim_keys():
         if since <= older:
             continue
         pattern = dotted.replace("[]", ".[]").split(".")
@@ -2652,7 +2751,7 @@ def test_every_scoped_key_new_since_1_0_9_is_set_aside_on_a_downgrade() -> None:
     assert missing == [], f"add these to upgrade_shim.NEWER_CONFIG_KEYS or NEWER_CONFIG_SUBTREES: {missing}"
 
 
-def test_every_key_new_since_1_0_10_is_set_aside_on_a_downgrade_to_1_0_10() -> None:
+def test_every_key_new_since_1_0_10_is_guarded_on_a_downgrade_to_1_0_10() -> None:
     # GAP-2035: the 1.0.9 guards pass a key this release adds under a block
     # 1.0.10 already has (substrate.bundles.oci under substrate, 1.0.10), but
     # a downgrade to 1.0.10 kept it and 1.0.10 refuses config.yaml. Every key
@@ -2664,21 +2763,11 @@ def test_every_key_new_since_1_0_10_is_set_aside_on_a_downgrade_to_1_0_10() -> N
     )
     assert "substrate.enabled" in old and "ai_discovery.include_skill_manifests" not in old
     assert "observability.pricing.models[].input_per_mtok" in old
-    # These exact paths already shipped in 1.0.11 without a downgrade handler.
-    # Keep them visible here without exempting any future children or siblings.
-    shipped_1_0_11 = {
-        "routing.admin.budgets[].warn_at_percent",
-        "routing.admin.rules[].match.substrate",
-        "routing.admin.rules[].match.substrate.atespaces",
-        "routing.admin.rules[].match.substrate.templates",
-        "routing.admin.rules[].match.substrate.workloads",
-        "substrate.secrets[].inject.allow_echo",
-    }
-    missing = sorted(p for p in new - old - shipped_1_0_11 if not _covered_by_newer_keys(p, (1, 0, 10)))
+    missing = sorted(p for p in new - old if not _covered_by_newer_keys(p, (1, 0, 10)))
     assert missing == [], f"register these as newer than 1.0.10 in upgrade_shim: {missing}"
 
 
-def test_the_managed_floor_check_lists_the_keys_the_shim_sets_aside() -> None:
+def test_the_managed_floor_check_lists_the_keys_the_shim_guards() -> None:
     # GAP-2035: a managed package downgrade cannot set keys aside (the config
     # is the administrator's); floor-check refuses it before any file is
     # replaced, from its own copy of these lists (internal/cli).
@@ -2687,7 +2776,7 @@ def test_the_managed_floor_check_lists_the_keys_the_shim_sets_aside() -> None:
         (key, (int(a), int(b), int(c)))
         for key, a, b, c in re.findall(r'\{"([^"]+)", \[3\]int\{(\d+), (\d+), (\d+)\}\}', src)
     )
-    shim = sorted((*upgrade_shim.NEWER_CONFIG_KEYS, *upgrade_shim.NEWER_CONFIG_SUBTREES, *upgrade_shim.NEWER_ITEM_KEYS))
+    shim = sorted(_shim_keys())
     assert len(go) > 60 and go == shim
 
 
