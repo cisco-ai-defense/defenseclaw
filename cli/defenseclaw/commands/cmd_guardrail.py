@@ -477,11 +477,7 @@ def _toggle_connector_guardrail(
             indent="  ",
         )
     else:
-        ux.subhead(
-            f"--no-restart specified: a running gateway runs the connector {action} from "
-            "config.yaml without a restart (Secure Client: at the next restart).",
-            indent="  ",
-        )
+        ux.subhead(_no_restart_note(app, action), indent="  ")
     click.echo()
 
     if not yes and not _confirm_proceed():
@@ -2099,7 +2095,7 @@ def _outage_open_note(app: AppContext, calls: str) -> str:
 
 _PER_USER_OUTAGE_RULE = (
     "On a per-user install an explicit saved mode wins (except OpenClaw under the strict policy and "
-    "ZeptoClaw model requests, which stay closed); a managed computer or Secure Client uses the "
+    "ZeptoClaw model requests, which stay closed); a managed computer uses the "
     "administrator mode. When unset, the gateway-outage mode follows the "
     "policy tier: the default (balanced) and permissive rule packs let a call run with a warning while "
     "the gateway is not running, strict blocks it. "
@@ -5490,6 +5486,16 @@ def _stale_rule_changes(cfg, pack_dir: str, connector_key: str | None) -> tuple[
                 )
             )
     return changes, dropped
+
+
+def _no_restart_note(app: AppContext, action: str) -> str:
+    """What --no-restart leaves, in the words of the install running the command.
+
+    A per-user install never reads about Secure Client; only a Secure Client
+    gateway waits for its next restart.
+    """
+    note = f"--no-restart specified: a running gateway runs the connector {action} from config.yaml without a restart"
+    return note + (" (Secure Client: at the next restart)." if _secure_client_fail_mode(app) else ".")
 
 
 def _refuse_gateway_owned_rule(rule_id: str, what: str, fail) -> None:
