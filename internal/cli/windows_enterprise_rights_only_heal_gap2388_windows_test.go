@@ -29,7 +29,7 @@ func configRightsOnlyFixture(t *testing.T) (string, *[]managed.RightsOnlyHeal) {
 		t.Skip("the config heal is the guardian's or an elevated administrator's")
 	}
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if _, err := configwrite.ReplaceDocument(context.Background(), path, []byte("gateway:\n  api_port: 18970\n"),
+	if _, err := configwrite.ReplaceDocument(context.Background(), path, []byte("config_version: 9\ngateway:\n  api_port: 18970\n"),
 		configwrite.Options{Actor: configwrite.ActorLifecycle}); err != nil {
 		t.Fatalf("write config.yaml: %v", err)
 	}
