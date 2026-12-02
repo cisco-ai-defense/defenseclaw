@@ -132,10 +132,17 @@ func appendArtifactUnreadFindings(ctx context.Context, findings []RuleFinding, e
 	has := func(ruleID string) bool {
 		return slices.ContainsFunc(findings, func(f RuleFinding) bool { return f.RuleID == ruleID })
 	}
-	if has("ACTION-COMPOUND-LIMIT") {
-		return findings
-	}
 	if shareBodyStrictFrom(ctx) {
+		// The readers of a script read in time add an evaluation-limit
+		// finding of their own for a script past their command or node cap,
+		// but it cannot block when the script's facts are incomplete. The
+		// strict tier blocks such a script as it blocks one left unread, so
+		// the answer does not follow the read time (rel-1-0-10:GAP-2553).
+		if slices.ContainsFunc(findings, func(f RuleFinding) bool {
+			return f.RuleID == "ACTION-COMPOUND-LIMIT" && f.contributesToEnforcement()
+		}) {
+			return findings
+		}
 		limit := trustedActionLimitFindings(enforcementCapable)
 		for index := range limit {
 			limit[index].Evidence = reason
@@ -143,7 +150,7 @@ func appendArtifactUnreadFindings(ctx context.Context, findings []RuleFinding, e
 		}
 		return append(findings, limit...)
 	}
-	if has(artifactUnreadRuleID) {
+	if has("ACTION-COMPOUND-LIMIT") || has(artifactUnreadRuleID) {
 		return findings
 	}
 	title := "Script the command runs was not read in time: the hook call could not read and check it, so it is reported unchecked"
