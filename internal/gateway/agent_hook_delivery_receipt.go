@@ -274,8 +274,16 @@ func (a *APIServer) clientLeftHookDecision(ctx context.Context, connectorName st
 // pending occurrence could not be made durable. The gateway answers 503
 // without offering the evaluated answer, and a managed standalone hook takes
 // an error answer closed even under the administrator's open outage mode. A
-// policy block keeps its own reason; it is the same result.
-func pendingFailureHookDecision(resp agentHookResponse) agentHookResponse {
+// policy block keeps its own reason; it is the same result. A Secure Client
+// hook never fails closed: it runs the call on the 503, so the record is that
+// open answer, with would_block when the evaluated answer was a block.
+func pendingFailureHookDecision(resp agentHookResponse, secureClient bool) agentHookResponse {
+	if secureClient {
+		blocked := resp.Action == "block" || resp.WouldBlock
+		open := failedOpenHookDelivery(resp, hookexec.ManagedGatewayNoAnswerReason)
+		open.WouldBlock = blocked
+		return open
+	}
 	if resp.Action == "block" {
 		return resp
 	}

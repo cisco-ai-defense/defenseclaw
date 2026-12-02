@@ -237,7 +237,7 @@ def test_secure_client_openclaw_names_secure_client_as_the_source_of_its_outage_
         assert "open (proxy-backed, no hooks:" in out
         assert "from the policy tier (strict tier)" not in out
         assert "closed by the strict policy" not in out
-    assert "set by Secure Client (open unless the administrator chose otherwise)" in scoped
+    assert "set by Secure Client (open: its hooks never fail closed)" in scoped
 
 
 # ---- GAP-1175: the source line of a hook connector agrees with its value ----

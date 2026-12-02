@@ -103,7 +103,7 @@ There is no native ask. A confirm verdict runs the call and adds a DefenseClaw n
 On a per-user install, when the gateway is not running, the default and permissive policies let the call run with one warning per session and a `hook-failures.jsonl` record, and the strict policy blocks it ([gateway outage table](/docs/connectors/capability-matrix#gateway-outage)). The warning appears under the first unchecked tool call of the session.
 
 - A listener the plugin cannot verify, an error or unusable answer and an install in progress block the call in every tier. An unverified listener never receives the bearer or payload.
-- On a managed standalone host the route decides what an outage does, the machine-policy plugin (the default route) or the per-user plugin (used when machine policy is off or does not apply): both rows and the foreign-hook guard rule are in the [gateway outage table](/docs/connectors/capability-matrix#gateway-outage).
+- Under Secure Client the plugin's fail mode is always `open`, but it still refuses a listener it cannot verify and a tool event or arguments it cannot read ([Fail modes](/docs/reference/fail-modes#secure-client)). On a managed standalone host the route decides what an outage does, the machine-policy plugin (the default route) or the per-user plugin (used when machine policy is off or does not apply): both rows and the foreign-hook guard rule are in the [gateway outage table](/docs/connectors/capability-matrix#gateway-outage).
 
 Settings and edge cases are in [Fail modes](/docs/reference/fail-modes).
 

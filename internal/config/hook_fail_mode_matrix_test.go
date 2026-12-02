@@ -7,7 +7,8 @@ import "testing"
 
 // TestEveryConnectorHookFailModeMatrix pins the owner decisions of
 // 2026-10-23 (per-user always closed; managed administrators may choose an
-// outage open; Secure Client defaults open) for
+// outage open) and the Secure Client contract (its hooks never fail closed)
+// for
 // every connector, per-user, managed standalone and Secure Client, in
 // observe and action mode, with the fail mode unset, explicit open or
 // explicit closed, set globally, per connector or through the automatic
@@ -15,19 +16,21 @@ import "testing"
 //
 //   - per-user: closed regardless of an explicit old open;
 //   - managed standalone: unset closed, administrator open open;
-//   - Secure Client: unset open (#1163), open open, closed closed;
+//   - Secure Client: open whatever is set, an explicit closed included;
 //
-// Anything but "open" (any case) is closed, a typo included.
+// Outside Secure Client anything but "open" (any case) is closed, a typo
+// included.
 func TestEveryConnectorHookFailModeMatrix(t *testing.T) {
 	names := []string{"amp", "antigravity", "claudecode", "codex", "copilot", "cursor", "devin", "hermes", "kiro", "opencode"}
 	deployments := []struct {
 		name, mode, profile string
 		unset               string
+		alwaysOpen          bool
 	}{
-		{"per-user", "", "", "closed"},
-		{"unmanaged", "unmanaged_byod", "", "closed"},
-		{"managed standalone", "managed_enterprise", "standalone", "closed"},
-		{"Secure Client", "managed_enterprise", "secure_client", "open"},
+		{"per-user", "", "", "closed", false},
+		{"unmanaged", "unmanaged_byod", "", "closed", false},
+		{"managed standalone", "managed_enterprise", "standalone", "closed", false},
+		{"Secure Client", "managed_enterprise", "secure_client", "open", true},
 	}
 	type setting struct {
 		name                     string
@@ -73,6 +76,9 @@ func TestEveryConnectorHookFailModeMatrix(t *testing.T) {
 					}
 					if d.mode != "managed_enterprise" {
 						want = "closed"
+					}
+					if d.alwaysOpen {
+						want = "open"
 					}
 					action := want
 					what := name + " " + d.name + " " + mode + " " + s.name

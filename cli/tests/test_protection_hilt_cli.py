@@ -139,7 +139,8 @@ def test_bare_fail_mode_saves_the_global_value_when_every_override_already_match
     assert "nothing to do" not in result.output
     app.cfg.save.assert_called_once()
     assert gc.hook_fail_mode == mode
-    assert gc.effective_hook_fail_mode("codex") == gc.effective_hook_fail_mode(key) == mode
+    # Saved as asked; Secure Client hooks never fail closed.
+    assert gc.effective_hook_fail_mode("codex") == gc.effective_hook_fail_mode(key) == "open"
     shown = runner.invoke(cmd_guardrail.fail_mode_cmd, [], obj=app)
     assert f"guardrail.hook_fail_mode: {mode}" in shown.output, shown.output
     again = runner.invoke(cmd_guardrail.fail_mode_cmd, [mode, "--no-restart", "--yes"], obj=app)
