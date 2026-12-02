@@ -136,6 +136,41 @@ func TestFleetCredentialTransportManagedAdmissionRefusalDeniesException(t *testi
 	}
 }
 
+func TestFleetCredentialTransportManagedMissingGenerationDeniesException(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	raw := []byte("config_version: 9\ndeployment_mode: managed_enterprise\nfleet:\n  enabled: true\n  allow_key_over_http: true\n  trust_proxy_headers: true\n")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	recordStandaloneStartupGeneration(t, path)
+	state, err := configwrite.ReadGenerationState(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	running := &config.Config{ConfigVersion: 9, DeploymentMode: "managed_enterprise", Fleet: config.FleetConfig{
+		Enabled: true, AllowKeyOverHTTP: true, TrustProxyHeaders: true,
+	}}
+	mgr := newConfigManagerWithSnapshot(path, running, nil, nil, "", nil)
+	mgr.appliedRaw = raw
+	mgr.appliedGeneration = state.Generation
+	mgr.appliedGenerationKnown = true
+	s := &Sidecar{}
+	s.publishConfig(running)
+	s.configMgr = mgr
+	if err := os.Remove(configwrite.GenerationPath(path)); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.ReloadRecordedGeneration(t.Context(), "api:policy_reload"); err == nil {
+		t.Fatal("missing generation record was accepted")
+	}
+	if !mgr.configRejected() {
+		t.Fatal("missing generation record did not mark config rejected")
+	}
+	if got := s.fleetCredentialTransportSource(t.Context(), false)(t.Context()); got.AllowKeyOverHTTP || got.TrustProxyHeaders {
+		t.Fatalf("missing generation record retained Fleet TLS exception: %+v", got)
+	}
+}
+
 func TestFleetCredentialTransportDeniesStoppedAPIAndStatError(t *testing.T) {
 	s := &Sidecar{}
 	s.publishConfig(&config.Config{Fleet: config.FleetConfig{AllowKeyOverHTTP: true, TrustProxyHeaders: true}})
