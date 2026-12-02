@@ -245,6 +245,10 @@ type endpointHealthReport struct {
 	InspectionCMIDToken         string `json:"defenseclaw.health.inspection.cmid_token"`
 	InspectionCMIDLastSuccessAt string `json:"defenseclaw.health.inspection.cmid_last_success_at,omitempty"`
 	InspectionFailOpenSinceLast uint64 `json:"defenseclaw.health.inspection.fail_open_since_last"`
+	// InspectionAttemptedSinceLast is how many managed inspections were
+	// attempted since the previous report, so AI Defense can tell isolated
+	// fail-opens from most prompts going uninspected.
+	InspectionAttemptedSinceLast uint64 `json:"defenseclaw.health.inspection.attempted_since_last"`
 
 	CloudDeliveryState               string `json:"defenseclaw.health.cloud_delivery.state"`
 	CloudDeliveryCircuit             string `json:"defenseclaw.health.cloud_delivery.circuit,omitempty"`
@@ -347,6 +351,9 @@ type endpointHealthSources struct {
 	// InspectionDetail is the raw unavailability text; mapped to a code.
 	InspectionDetail  string
 	FailOpenSinceLast uint64
+	// AttemptedSinceLast is the managed inspections attempted since the
+	// previous report.
+	AttemptedSinceLast uint64
 
 	CMIDTokenOK     bool
 	CMIDLastSuccess time.Time
@@ -355,9 +362,6 @@ type endpointHealthSources struct {
 	CMIDProbeSkipped bool
 
 	Guardian endpointHealthGuardianSource
-	// HooksPendingSince is when the reporter first saw pending guardian
-	// targets without a break; zero when none are pending.
-	HooksPendingSince time.Time
 
 	ProductVersion      string
 	PolicyApplied       bool
@@ -518,6 +522,7 @@ func buildEndpointHealthReport(src endpointHealthSources, meta endpointHealthRep
 		add(endpointHealthReasonCMIDUnavailable, endpointHealthComponentCMID, endpointHealthStatusUnhealthy, "")
 	}
 	report.InspectionFailOpenSinceLast = src.FailOpenSinceLast
+	report.InspectionAttemptedSinceLast = src.AttemptedSinceLast
 	if src.FailOpenSinceLast > 0 && report.InspectionAIDefense != endpointHealthInspectionUnavailable {
 		add(endpointHealthReasonFailOpenOccurred, endpointHealthComponentInspection, endpointHealthStatusDegraded, "")
 	}
@@ -690,16 +695,16 @@ func applyEndpointHealthGuardian(
 			report.HooksFailingTargets = append(report.HooksFailingTargets, failing)
 		}
 		// No working target and at least one broken. A pending target only
-		// waits for its account to sign in, so a host where every account is
-		// signed out (a Mac at the login window) is not unhealthy; an overdue
-		// pending target raises HOOKS_PARTIAL below.
+		// waits for its account to sign in (a setup or administrator account,
+		// a profile nobody uses, a Mac at the login window): its hooks are
+		// written at that sign-in, and the account cannot run an agent before
+		// it. It stays in hooks.pending and failing_targets but never makes
+		// the host degraded or unhealthy.
 		if report.HooksFailed > 0 && report.HooksOK == 0 {
 			add(endpointHealthReasonHooksNone, endpointHealthComponentHooks, endpointHealthStatusUnhealthy, "")
 		}
-		pendingOverdue := !src.HooksPendingSince.IsZero() &&
-			now.Sub(src.HooksPendingSince) > endpointHealthGuardianPassInterval
 		for _, entry := range connectors {
-			if entry.Failed > 0 || (entry.Pending > 0 && pendingOverdue) {
+			if entry.Failed > 0 {
 				add(endpointHealthReasonHooksPartial, endpointHealthComponentHooks, endpointHealthStatusDegraded, entry.Connector)
 			}
 		}
@@ -1144,14 +1149,14 @@ func readEndpointHealthGuardianState(dataDir string, now time.Time) (endpointHea
 type endpointHealthCursor struct {
 	previousReportAt time.Time
 
-	failOpenTotal uint64
-	failOpenRead  bool
+	failOpenTotal  uint64
+	failOpenRead   bool
+	attemptedTotal uint64
+	attemptedRead  bool
 
 	droppedGeneration uint64
 	droppedTotal      uint64
 	droppedRead       bool
-
-	hooksPendingSince time.Time
 }
 
 // endpointHealthSinceLast is current minus previous for a running total; a
@@ -1211,6 +1216,9 @@ func (s *Sidecar) collectEndpointHealthSources(ctx context.Context, cursor *endp
 	failOpen := managedAIDFailOpenAvailabilityDecisionCount()
 	src.FailOpenSinceLast = endpointHealthSinceLast(failOpen, cursor.failOpenTotal, cursor.failOpenRead)
 	cursor.failOpenTotal, cursor.failOpenRead = failOpen, true
+	attempted := managedAIDInspectionAttemptCount()
+	src.AttemptedSinceLast = endpointHealthSinceLast(attempted, cursor.attemptedTotal, cursor.attemptedRead)
+	cursor.attemptedTotal, cursor.attemptedRead = attempted, true
 
 	// CMID: a bounded token probe on the cached provider, and when any
 	// consumer last got a token.
@@ -1230,17 +1238,6 @@ func (s *Sidecar) collectEndpointHealthSources(ctx context.Context, cursor *endp
 	} else {
 		src.SourceErrors = append(src.SourceErrors, endpointHealthSourceGuardianState)
 	}
-	pending := false
-	for _, target := range src.Guardian.Targets {
-		pending = pending || target.Pending
-	}
-	switch {
-	case !pending:
-		cursor.hooksPendingSince = time.Time{}
-	case cursor.hooksPendingSince.IsZero():
-		cursor.hooksPendingSince = now
-	}
-	src.HooksPendingSince = cursor.hooksPendingSince
 
 	// Versions. The installed product version falls back to the running
 	// binary's, which the managed installer placed.
