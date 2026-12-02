@@ -21,11 +21,11 @@ func warningCodes(r *Result) []string {
 func TestHookEventWarningsNameRefusedEvents(t *testing.T) {
 	var r Result
 	r.AddHookEventWarnings(nil)
-	r.AddHookEventWarnings(&HookEventHealth{Since: "2026-12-02T16:40:00Z"})
+	r.AddHookEventWarnings(&HookEventHealth{})
 	if len(r.Warnings) != 0 {
 		t.Fatalf("no refusals: %+v", r.Warnings)
 	}
-	r.AddHookEventWarnings(&HookEventHealth{Since: "2026-12-02T16:40:00Z", Refused: []HookEventRefusal{
+	r.AddHookEventWarnings(&HookEventHealth{Refused: []HookEventRefusal{
 		{Connector: "copilot", Event: "PreToolUse", Reason: "harness_event_mismatch", Count: 2, Last: "2026-12-02T16:48:57Z"},
 		{Connector: "copilot", Event: "UserPromptSubmit", Reason: "harness_event_mismatch", Count: 1, Last: "2026-12-02T16:48:55Z"},
 		{Connector: "codex", Event: "PreToolUse", Reason: "bound_event_mismatch", Count: 1, Last: "2026-12-02T16:50:00Z"},
@@ -36,7 +36,8 @@ func TestHookEventWarningsNameRefusedEvents(t *testing.T) {
 	copilot := r.Warnings[1].Message
 	for _, want := range []string{"refused 3 copilot hook event(s)", "PreToolUse: harness_event_mismatch x2",
 		"UserPromptSubmit: harness_event_mismatch x1", "last at 2026-12-02T16:48:57Z", "blocked instead of checked",
-		"Update the agent to a supported version"} {
+		"Update the agent to a supported version", "clears once the gateway answers the same hook event",
+		"24 hours after it was last seen"} {
 		if !strings.Contains(copilot, want) {
 			t.Errorf("copilot warning %q lacks %q", copilot, want)
 		}

@@ -45,6 +45,10 @@ var localEventOfCLI = map[string]string{
 	"agentStop":           "Stop",
 }
 
+// LocalEventOfCLI returns the Local harness event a Copilot CLI event maps
+// to, or "" for a CLI event without one.
+func LocalEventOfCLI(cliEvent string) string { return localEventOfCLI[cliEvent] }
+
 // CLIHookLocalEvent matches a Local harness event delivered through the
 // per-user CLI hook document to the event bound by that document's command.
 // It does not infer an event from tool fields or accept a different event.

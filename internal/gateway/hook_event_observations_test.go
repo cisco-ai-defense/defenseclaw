@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/enterprisestatus"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
@@ -31,10 +32,10 @@ func freshHookEvents(t *testing.T, now func() time.Time) *hookEventRecord {
 func TestHookEventRecordCountsAnswersAndContractRefusals(t *testing.T) {
 	at := time.Date(2026, 12, 2, 16, 48, 57, 0, time.UTC)
 	h := newHookEventRecord(func() time.Time { return at })
+	h.note("copilot", "PreToolUse", "ok", "") // before the refusals: does not clear them
 	h.note("copilot", "PreToolUse", "rejected", "harness_event_mismatch")
 	h.note("copilot", "PreToolUse", "rejected", "harness_event_mismatch")
 	h.note("copilot", "UserPromptSubmit", "rejected", "harness_event_mismatch")
-	h.note("copilot", "PreToolUse", "ok", "")
 	h.note("cursor", "beforeSubmitPrompt", "ok", "")
 	h.note("copilot", "unknown", "rejected", "invalid_json")   // not a contract refusal
 	h.note("copilot", "unknown", "rejected", "body_too_large") // not a contract refusal
@@ -55,6 +56,77 @@ func TestHookEventRecordCountsAnswersAndContractRefusals(t *testing.T) {
 	if len(snap.Answered["kiro"]) != hookEventPerConnectorMax || len(snap.Answered) > hookEventConnectorMax || snap.Dropped == 0 {
 		t.Fatalf("bounds: kiro=%d connectors=%d dropped=%d", len(snap.Answered["kiro"]), len(snap.Answered), snap.Dropped)
 	}
+}
+
+// A refusal names the agent build that sent it, so it stays only until that
+// build is gone: once the gateway answers the same connector event (the
+// updated agent, in a new session), verify run again no longer reports it,
+// without a gateway restart. A Copilot Local event and the CLI event it maps
+// to are one event. An answer to another event or connector clears nothing,
+// and a refusal not seen again for 24 hours is no longer reported.
+func TestRefusedHookEventClearsOnceTheEventIsAnswered(t *testing.T) {
+	at := time.Date(2026, 12, 2, 16, 48, 57, 0, time.UTC)
+	h := newHookEventRecord(func() time.Time { return at })
+	h.note("copilot", "PreToolUse", "rejected", "harness_event_mismatch")
+	h.note("copilot", "PreToolUse", "rejected", "bound_event_mismatch")
+	h.note("copilot", "UserPromptSubmit", "rejected", "harness_event_mismatch")
+	h.note("codex", "PreToolUse", "rejected", "bound_event_mismatch")
+	h.note("copilot", "SessionStart", "ok", "")  // another event
+	h.note("claudecode", "PreToolUse", "ok", "") // another connector
+	if snap := h.snapshot(); len(snap.Refused) != 4 {
+		t.Fatalf("an answer to another event or connector cleared a refusal: %+v", snap.Refused)
+	}
+	h.note("copilot", "PreToolUse", "ok", "")
+	snap := h.snapshot()
+	if len(snap.Refused) != 2 || snap.Refused[0].Connector != "codex" || snap.Refused[1].Event != "UserPromptSubmit" {
+		t.Fatalf("after the answered PreToolUse: %+v", snap.Refused)
+	}
+	h.note("copilot", "userPromptSubmitted", "ok", "") // the CLI event of the Local UserPromptSubmit
+	if snap := h.snapshot(); len(snap.Refused) != 1 || snap.Refused[0].Connector != "codex" {
+		t.Fatalf("after the CLI's userPromptSubmitted: %+v", snap.Refused)
+	}
+	var r enterprisestatus.Result
+	r.AddHookEventWarnings(hookEventHealthOf(t, h.snapshot()))
+	if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0].Message, "codex") {
+		t.Fatalf("verify after the copilot update: %+v", r.Warnings)
+	}
+	// A refusal seen again after its answer is reported again.
+	h.note("copilot", "PreToolUse", "rejected", "harness_event_mismatch")
+	if snap := h.snapshot(); len(snap.Refused) != 2 {
+		t.Fatalf("a new refusal after the answer: %+v", snap.Refused)
+	}
+	at = at.Add(24*time.Hour - time.Second)
+	if snap := h.snapshot(); len(snap.Refused) != 2 {
+		t.Fatalf("inside the window: %+v", snap.Refused)
+	}
+	at = at.Add(time.Second)
+	if snap := h.snapshot(); len(snap.Refused) != 0 {
+		t.Fatalf("24 hours after the last refusal: %+v", snap.Refused)
+	}
+	// Room freed by cleared refusals is reused.
+	for i := 0; i < hookEventPerConnectorMax; i++ {
+		h.note("kiro", fmt.Sprintf("e%d", i), "rejected", "invalid_event")
+		h.note("kiro", fmt.Sprintf("e%d", i), "ok", "")
+	}
+	h.note("kiro", "PreToolUse", "rejected", "harness_event_mismatch")
+	if snap := h.snapshot(); len(snap.Refused) != 1 || snap.Dropped != 0 {
+		t.Fatalf("cleared refusals still take room: %+v dropped=%d", snap.Refused, snap.Dropped)
+	}
+}
+
+// hookEventHealthOf is the snapshot as status and verify decode it from
+// /health.
+func hookEventHealthOf(t *testing.T, snap HookEventsSnapshot) *enterprisestatus.HookEventHealth {
+	t.Helper()
+	data, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var h enterprisestatus.HookEventHealth
+	if err := json.Unmarshal(data, &h); err != nil {
+		t.Fatal(err)
+	}
+	return &h
 }
 
 // A Copilot CLI 1.0.20 body refused on the Local hook file reaches the

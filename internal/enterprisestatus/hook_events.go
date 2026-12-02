@@ -20,10 +20,10 @@ const (
 )
 
 // HookEventHealth is the managed gateway's /health "hook_events" object: the
-// hook events it answered per connector and the ones it refused because they
-// did not match the hook contract, since it started.
+// hook events it answered per connector since it started, and the ones it
+// refused because they did not match the hook contract (until the same event
+// is answered, for at most 24 hours).
 type HookEventHealth struct {
-	Since    string              `json:"since"`
 	Answered map[string][]string `json:"answered"`
 	Refused  []HookEventRefusal  `json:"refused"`
 }
@@ -38,7 +38,9 @@ type HookEventRefusal struct {
 }
 
 // AddHookEventWarnings adds one connector_hook_events_refused warning per
-// connector with refused hook events. A managed hook answers a refused event
+// connector with refused hook events. The gateway reports a refusal until
+// it answers the same connector event or for 24 hours after it was last
+// seen. A managed hook answers a refused event
 // on its own, closed, so those prompts and tool calls were blocked instead
 // of checked. A nil h (no gateway answer) adds nothing.
 func (r *Result) AddHookEventWarnings(h *HookEventHealth) {
@@ -67,10 +69,11 @@ func (r *Result) AddHookEventWarnings(h *HookEventHealth) {
 			parts = append(parts, fmt.Sprintf("%s: %s x%d", refusal.Event, refusal.Reason, refusal.Count))
 		}
 		r.AddWarning(CodeConnectorHookEventsRefused, fmt.Sprintf(
-			"the gateway refused %d %s hook event(s) since %s because they do not match the hook contract DefenseClaw supports (%s; last at %s), "+
+			"the gateway refused %d %s hook event(s) because they do not match the hook contract DefenseClaw supports (%s; last at %s), "+
 				"so those prompts or tool calls were blocked instead of checked: the agent build on this computer sends hook events DefenseClaw does not support. "+
-				"Update the agent to a supported version, start a new agent session, then run verify again",
-			total, name, h.Since, strings.Join(parts, ", "), last))
+				"Update the agent to a supported version, start a new agent session and use it, then run verify again: "+
+				"a refusal clears once the gateway answers the same hook event, and is no longer reported 24 hours after it was last seen",
+			total, name, strings.Join(parts, ", "), last))
 	}
 }
 

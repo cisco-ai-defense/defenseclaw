@@ -5,8 +5,11 @@ package gateway
 
 import (
 	"sort"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/defenseclaw/defenseclaw/internal/copilotargs"
 )
 
 // The hook events a managed gateway saw since it started, for status and
@@ -21,9 +24,15 @@ import (
 // labels, never bodies, and is bounded: hookEventConnectorMax connectors and
 // hookEventPerConnectorMax events or refusal keys per connector; later new
 // labels are counted as dropped.
+//
+// A refusal describes the agent build that sent it, so it stays only until
+// that build is gone: an answer to the same connector and event after the
+// refusal drops it (the updated agent delivers the event), and a refusal
+// whose last time is hookEventRefusalWindow old is no longer reported.
 const (
 	hookEventConnectorMax    = 32
 	hookEventPerConnectorMax = 64
+	hookEventRefusalWindow   = 24 * time.Hour
 )
 
 // hookEventContractRefusals are the refusal reasons of a hook event that does
@@ -89,7 +98,8 @@ var hookEvents = newHookEventRecord(nil)
 
 // note records one hook audit outcome: an answered event ("ok") or a
 // contract refusal ("rejected" with a reason in hookEventContractRefusals).
-// Every other outcome is not recorded.
+// Every other outcome is not recorded. An answered event drops the earlier
+// refusals of the same connector and event, whatever their reason.
 func (h *hookEventRecord) note(connector, event, result, reason string) {
 	if h == nil || connector == "" || event == "" {
 		return
@@ -105,6 +115,7 @@ func (h *hookEventRecord) note(connector, event, result, reason string) {
 		return
 	}
 	if !refusal {
+		h.clearRefusalsLocked(connector, event)
 		events := h.answered[connector]
 		if events == nil {
 			events = map[string]bool{}
@@ -132,6 +143,34 @@ func (h *hookEventRecord) note(connector, event, result, reason string) {
 	entry.Last = h.now().UTC()
 }
 
+// hookEventSameDelivery is the key under which an answer and a refusal are
+// the same connector event. A Copilot CLI event and the Local harness event
+// it maps to are one event (a refused Local PreToolUse is answered as the
+// CLI's preToolUse once the CLI runs the machine policy hooks), and event
+// names are matched without case.
+func hookEventSameDelivery(connector, event string) string {
+	if connector == "copilot" {
+		if local := copilotargs.LocalEventOfCLI(event); local != "" {
+			event = local
+		}
+	}
+	return strings.ToLower(event)
+}
+
+// clearRefusalsLocked drops the refusals of connector's event.
+func (h *hookEventRecord) clearRefusalsLocked(connector, event string) {
+	if h.perConn[connector] == 0 {
+		return
+	}
+	key := hookEventSameDelivery(connector, event)
+	for k := range h.refused {
+		if k.connector == connector && hookEventSameDelivery(connector, k.event) == key {
+			delete(h.refused, k)
+			h.perConn[connector]--
+		}
+	}
+}
+
 // knownConnectorLocked reports whether connector has a place in the record,
 // taking one for a new connector while there is room.
 func (h *hookEventRecord) knownConnectorLocked(connector string) bool {
@@ -155,10 +194,18 @@ func (h *hookEventRecord) knownConnectorLocked(connector string) bool {
 	return true
 }
 
-// snapshot returns a sorted copy of the record.
+// snapshot returns a sorted copy of the record. It first drops the refusals
+// last seen hookEventRefusalWindow or longer ago.
 func (h *hookEventRecord) snapshot() HookEventsSnapshot {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	cutoff := h.now().UTC().Add(-hookEventRefusalWindow)
+	for k, entry := range h.refused {
+		if !entry.Last.After(cutoff) {
+			delete(h.refused, k)
+			h.perConn[k.connector]--
+		}
+	}
 	snap := HookEventsSnapshot{Since: h.since, Answered: map[string][]string{}, Refused: []HookEventRefusal{}, Dropped: h.dropped}
 	for connector, events := range h.answered {
 		names := make([]string, 0, len(events))
