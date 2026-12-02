@@ -492,10 +492,17 @@ func TestPendingConnectorHookFollowsOutageMode(t *testing.T) {
 	}
 	f.cfg.Guardrail.HookFailMode = ""
 	f.cfg.DeploymentMode = string(config.DeploymentModeManagedEnterprise)
+	f.cfg.Enterprise.Profile = "standalone"
 	if got := benign(); got.Action != "block" {
 		t.Fatalf("managed answer = %+v, want block", got)
 	}
-	f.cfg.DeploymentMode = ""
+	// Secure Client never fails closed: the call takes the policy path
+	// with the setup warning.
+	f.cfg.Enterprise.Profile = "secure_client"
+	if got := benign(); got.Action != "allow" || !strings.Contains(got.Reason, "setup did not finish") {
+		t.Fatalf("secure client answer = %+v, want allowed with the setup warning", got)
+	}
+	f.cfg.DeploymentMode, f.cfg.Enterprise.Profile = "", ""
 	health.finishConnectorSetup([]string{"claudecode", "codex"}, nil)
 	if got := benign(); got.Action != "allow" || strings.Contains(got.Reason, "setup") {
 		t.Fatalf("completed setup answer = %+v, want ordinary allow", got)

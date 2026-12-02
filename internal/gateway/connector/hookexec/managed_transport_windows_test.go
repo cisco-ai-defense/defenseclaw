@@ -369,9 +369,15 @@ func TestRunningManagedGatewayServiceNeedsAnIPv4Listener(t *testing.T) {
 	if errors.Is(err, errManagedGatewayNotRunning) {
 		t.Fatalf("a running service without an IPv4 listener was reported as stopped: %v", err)
 	}
+	// The call is never sent; Secure Client hooks never fail closed, so the
+	// peer failure lets it run, and a standalone hook blocks it.
 	open := Options{ManagedEnterprise: true, SecureClient: true, FailMode: "open"}
-	if got := managedPeerFailMode(open, "open", err); got != "closed" {
-		t.Fatalf("Secure Client open fail mode decided %q for a running service without an IPv4 listener, want closed: %v", got, err)
+	if got := managedPeerFailMode(open, "closed", err); got != "open" {
+		t.Fatalf("Secure Client fail mode decided %q for a running service without an IPv4 listener, want open: %v", got, err)
+	}
+	standalone := Options{ManagedEnterprise: true, ManagedStandalone: true, FailMode: "open"}
+	if got := managedPeerFailMode(standalone, "open", err); got != "closed" {
+		t.Fatalf("standalone open fail mode decided %q for a running service without an IPv4 listener, want closed: %v", got, err)
 	}
 	_ = listener.Close()
 	if got := <-bytesRead; len(got) != 0 {
@@ -458,8 +464,10 @@ func TestStoppedManagedGatewayServiceWithAPortListenerIsNotAnOutage(t *testing.T
 				if got := errors.Is(err, errManagedGatewayPeerUnconfirmed); got != !tc.known {
 					t.Fatalf("unconfirmed = %v, want %v (err %v)", got, !tc.known, err)
 				}
+				// Secure Client hooks never fail closed; the call is
+				// still never sent to the foreign listener.
 				want := "closed"
-				if profile.outage || (!tc.known && profile.secureClient) {
+				if profile.outage || profile.secureClient {
 					want = "open"
 				}
 				if got := managedPeerFailMode(profile.opts, "open", err); got != want {
@@ -578,7 +586,7 @@ func TestManagedEnterpriseClientAwaitingStartWaitsForTheListener(t *testing.T) {
 }
 
 // A service security descriptor that denies the user a status query is
-// permission drift: the hook follows its fail mode instead of failing closed,
+// permission drift: a Secure Client hook lets the call run instead of failing closed,
 // reports its own reason, and never dials the port.
 func TestManagedEnterpriseTransportUnreadableServiceFollowsFailMode(t *testing.T) {
 	managedTransportTestMu.Lock()
@@ -599,8 +607,8 @@ func TestManagedEnterpriseTransportUnreadableServiceFollowsFailMode(t *testing.T
 	if got := managedPeerFailureReason(secureClient, err); got != managedGatewayServiceUnreadableReason {
 		t.Fatalf("reason = %q", got)
 	}
-	if managedPeerFailMode(secureClient, "open", err) != "open" || managedPeerFailMode(secureClient, "closed", err) != "closed" {
-		t.Fatal("unreadable service did not follow the Secure Client hook's fail mode")
+	if managedPeerFailMode(secureClient, "open", err) != "open" || managedPeerFailMode(secureClient, "closed", err) != "open" {
+		t.Fatal("an unreadable service failed a Secure Client hook closed")
 	}
 	// A standalone hook's outage is only a proven stopped service.
 	standalone := Options{ManagedEnterprise: true, ManagedStandalone: true}

@@ -949,20 +949,23 @@ func TestExperimentalArtifactPromotionPanicUsesFailMode(t *testing.T) {
 	}
 	original := agentHookResponse{Action: "allow", RawAction: "allow", Severity: "NONE", Mode: "action"}
 	for _, tc := range []struct {
-		name, failMode, wantAction string
-		wantWouldBlock             bool
-		perUser                    bool
+		name, failMode, profile, wantAction string
+		wantWouldBlock                      bool
 	}{
-		{name: "closed", failMode: "closed", wantAction: "block"},
+		// A panic is no eligible outage on a managed standalone host.
+		{name: "standalone closed", failMode: "closed", profile: "standalone", wantAction: "block"},
+		{name: "standalone explicit open", failMode: "open", profile: "standalone", wantAction: "block"},
 		// A per-user install is always closed (sa-port-peer).
-		{name: "per-user explicit open", failMode: "open", perUser: true, wantAction: "block"},
-		{name: "explicit open", failMode: "open", wantAction: "allow", wantWouldBlock: true},
+		{name: "per-user explicit open", failMode: "open", wantAction: "block"},
+		// Secure Client never fails closed, whatever is saved.
+		{name: "secure client closed", failMode: "closed", profile: "secure_client", wantAction: "allow", wantWouldBlock: true},
+		{name: "secure client open", failMode: "open", profile: "secure_client", wantAction: "allow", wantWouldBlock: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &config.Config{}
-			if !tc.perUser {
-				// An administrator's explicit open covers a panic on a managed host.
+			if tc.profile != "" {
 				cfg.DeploymentMode = "managed_enterprise"
+				cfg.Enterprise.Profile = tc.profile
 			}
 			cfg.Guardrail.Mode = "action"
 			cfg.Guardrail.Connector = "claudecode"

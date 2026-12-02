@@ -416,21 +416,22 @@ func (c *Config) EffectiveActionHookFailModeForConnector(connector string) strin
 }
 
 // effectiveHookFailModeForConnector is the hook fail-mode resolver for every
-// failure that is not a gateway outage. A managed host may use an
-// administrator's explicit open during an outage; Secure Client also
-// defaults to open. A per-user install is closed here, including values
-// retained from an older config: its outage mode follows its policy tier
+// failure that is not a gateway outage. A standalone managed host may use an
+// administrator's explicit open during an outage. Secure Client is always
+// open: its hooks never fail closed, so an explicit closed is not honored
+// there. A per-user install is closed here, including values retained from
+// an older config: its outage mode follows its policy tier
 // (EffectiveHookOutageFailModeForConnector, HookOutageFailMode).
 func (c *Config) effectiveHookFailModeForConnector(connector string, _ bool) string {
 	if c == nil {
 		return "closed"
 	}
 	if managed.IsManagedEnterprise(c.DeploymentMode) {
-		if mode := c.configuredHookFailModeForConnector(connector); mode != "" {
-			return mode
-		}
 		if c.secureClientHookFailModes() {
 			return "open"
+		}
+		if mode := c.configuredHookFailModeForConnector(connector); mode != "" {
+			return mode
 		}
 		return "closed"
 	}
@@ -438,7 +439,7 @@ func (c *Config) effectiveHookFailModeForConnector(connector string, _ bool) str
 }
 
 // secureClientHookFailModes reports whether the Secure Client hook fail-mode
-// contract (#1163: unset is open) applies: the config resolved the Secure
+// contract (always open, never closed) applies: the config resolved the Secure
 // Client profile (SecureClientIntegration, from the protected config and its
 // pins, never from a process flag alone). A managed Config whose profile the
 // loader never resolved (a struct literal) reports Secure Client elsewhere

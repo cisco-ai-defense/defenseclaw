@@ -142,9 +142,10 @@ func TestManagedEnterpriseTransportUnconfirmedOwnerFollowsFailMode(t *testing.T)
 			if got := managedPeerFailureReason(secureClient, err); got != managedGatewayPeerUnconfirmedReason {
 				t.Fatalf("reason = %q", got)
 			}
+			// Secure Client hooks never fail closed.
 			for _, failMode := range []string{"open", "closed"} {
-				if got := managedPeerFailMode(secureClient, failMode, err); got != failMode {
-					t.Fatalf("fail mode %q became %q", failMode, got)
+				if got := managedPeerFailMode(secureClient, failMode, err); got != "open" {
+					t.Fatalf("fail mode %q became %q, want open", failMode, got)
 				}
 			}
 			standalone := Options{ManagedEnterprise: true, ExplainUnenrolledAccount: true}
@@ -164,7 +165,9 @@ func TestManagedEnterpriseTransportUnconfirmedOwnerFollowsFailMode(t *testing.T)
 	}
 }
 
-// A positively identified foreign owner is not retried away: it stays closed.
+// A positively identified foreign owner is not retried away. The call is never
+// sent to it: a standalone hook stays closed, and a Secure Client hook, which
+// never fails closed, lets the call run.
 func TestManagedEnterpriseTransportForeignOwnerIsNotRetried(t *testing.T) {
 	managedTransportTestMu.Lock()
 	defer managedTransportTestMu.Unlock()
@@ -185,7 +188,9 @@ func TestManagedEnterpriseTransportForeignOwnerIsNotRetried(t *testing.T) {
 	}
 	_, err = client.Post("http://"+listener.Addr().String()+"/api/v1/hook", "application/json", strings.NewReader(`{}`))
 	secureClient := Options{ManagedEnterprise: true, SecureClient: true}
-	if !errors.Is(err, errManagedGatewayPortHeld) || managedPeerFailMode(secureClient, "open", err) != "closed" {
+	standalone := Options{ManagedEnterprise: true, ManagedStandalone: true}
+	if !errors.Is(err, errManagedGatewayPortHeld) || managedPeerFailMode(secureClient, "closed", err) != "open" ||
+		managedPeerFailMode(standalone, "open", err) != "closed" {
 		t.Fatalf("foreign owner error = %v", err)
 	}
 	if lookups != 1 {
@@ -194,8 +199,8 @@ func TestManagedEnterpriseTransportForeignOwnerIsNotRetried(t *testing.T) {
 }
 
 // A transport the authenticated runtime's endpoint cannot build sends nothing
-// and follows a Secure Client hook's fail mode, with a durable record. The
-// standalone profile keeps its closed peer refusal.
+// and lets a Secure Client hook's call run in every fail mode, with a durable
+// record. The standalone profile keeps its closed peer refusal.
 func TestManagedEnterpriseRunEndpointBuildFailureFollowsFailMode(t *testing.T) {
 	for _, tc := range []struct {
 		failMode     string
@@ -204,7 +209,7 @@ func TestManagedEnterpriseRunEndpointBuildFailureFollowsFailMode(t *testing.T) {
 		wantReason   string
 	}{
 		{failMode: "open", secureClient: true, wantReason: managedGatewayEndpointInvalidReason},
-		{failMode: "closed", secureClient: true, wantBlock: true, wantReason: managedGatewayEndpointInvalidReason},
+		{failMode: "closed", secureClient: true, wantReason: managedGatewayEndpointInvalidReason},
 		{failMode: "open", wantBlock: true, wantReason: managedGatewayPeerUnverifiedReason},
 	} {
 		t.Run(fmt.Sprintf("%s/secure_client=%t", tc.failMode, tc.secureClient), func(t *testing.T) {

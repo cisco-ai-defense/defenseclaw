@@ -529,6 +529,12 @@ func registrationRepairStep(err error) string {
 // It cannot judge a start payload it never received.
 func (a *APIServer) sessionStartCheck(connectorName string) func(context.Context) (bool, string) {
 	return func(ctx context.Context) (bool, string) {
+		if a.secureClientHookChecksFailOpen(ctx) {
+			// The Guardian owns Secure Client registrations, and Secure
+			// Client never fails closed: a failed registration check never
+			// blocks the session.
+			return false, ""
+		}
 		if refusal := a.codexStartRegistrationRefusal(ctx, connectorName); refusal != "" {
 			return true, refusal
 		}
@@ -597,6 +603,22 @@ func sessionStartVerdictBlocks(resp agentHookResponse) bool {
 	return strings.EqualFold(resp.RawAction, guardrailActionBlock) && resp.Mode == "action"
 }
 
+// sessionStartCheckIncomplete reports a gate refusal that is no start policy
+// verdict: the start's verdict did not arrive in the call's window, or its
+// check did not finish.
+func sessionStartCheckIncomplete(reason string) bool {
+	return reason == sessionStartPendingReason || reason == sessionStartBlockedReason(sessionStartUnfinishedReason)
+}
+
+const (
+	// sessionStartPendingFinding marks a call refused, or under Secure Client
+	// recorded, while its session start had no verdict.
+	sessionStartPendingFinding = "SESSION-START-PENDING"
+	// secureClientSessionStartIncompleteNote is the note on a Secure Client
+	// call that ran without a session-start verdict.
+	secureClientSessionStartIncompleteNote = "DefenseClaw had no verdict for this agent session's start; the call was checked on its own and recorded for review."
+)
+
 // sessionStartGateRefusal answers a call the gate refuses, in the
 // connector's verdict shape and mode.
 func (a *APIServer) sessionStartGateRefusal(
@@ -609,7 +631,7 @@ func (a *APIServer) sessionStartGateRefusal(
 ) agentHookResponse {
 	finding := "SESSION-START-BLOCKED"
 	if reason == sessionStartPendingReason {
-		finding = "SESSION-START-PENDING"
+		finding = sessionStartPendingFinding
 	}
 	mode := sandboxHookMode(ctx, connectorName, a.agentHookMode(ctx, connectorName))
 	action, wouldBlock := mapHookActionForProfile("block", mode, req.HookEventName, profile.Capabilities, profile, payload)

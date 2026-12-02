@@ -318,25 +318,17 @@ closed.
 </Accordion>
 <Accordion title="Hook fail mode">
 
-With `guardrail.hook_fail_mode` unset, every Secure Client hook resolves to `open`,
-for every connector and in every guardrail mode. An explicit value, global or per
-connector, is kept: `open` is open and any other value is closed. The protected
-config sets it; the environment cannot. Only an authenticated Secure Client
-deployment gets this behavior: the profile the protected config resolves and, for
-the native Windows hook, a host whose Secure Client install marker, deployment record
-and gateway service check out.
-
-| Failure | Under `open` |
-| --- | --- |
-| Gateway service not running, restarting or giving no answer in time | Allow |
-| Gateway 5xx, also when the body after it is cut off | Allow |
-| Gateway 401 or 403 (a refused credential) | Allow, logged as `fail_open`. Under `closed` it blocks |
-| Other gateway 4xx (a 429 is not resent), malformed response JSON or no action | Allow where the connector supports fail-open |
-| Gateway refuses a call from an unverified hook surface | Block, in every fail mode |
-| Connector credential missing | Allow where the connector supports fail-open; Amp and OpenCode block an actionable call |
-| Hook input or gateway answer over its size cap | Allow, and the uninspected event is logged |
-| A recovered gateway panic or a failed audit write | Allow with `would_block`, a warning, an audit row with result `panic` and telemetry. An explicit `closed` blocks |
-| Valid gateway verdict | Honor the connector and event mapping |
+Secure Client hooks never fail closed. Every Secure Client hook is `open`, for
+every connector and in every guardrail mode, and an explicit `closed` in
+`guardrail.hook_fail_mode` (global or per connector) or a strict-availability
+setting is not honored. Only a policy verdict from the gateway blocks a call; a
+check DefenseClaw cannot complete lets the call run and is recorded as `fail_open`.
+The OpenCode and Amp plugins still refuse a listener they cannot verify. The
+protected config sets the profile; the environment cannot. Only an authenticated
+Secure Client deployment gets this behavior: the profile the protected config
+resolves and, for the native Windows hook, a host whose Secure Client install
+marker, deployment record and gateway service check out. Each failure and how it
+is recorded is in [Fail modes](/docs/reference/fail-modes#secure-client).
 
 Secure Client hooks do not apply the per-user and standalone hook answer time
 budget. `defenseclaw status --json` prints no `fail_mode.on_failure` for Secure Client
@@ -600,7 +592,7 @@ attention. The gateway sends nothing until the Cisco AI Defense endpoint is conf
 | `DEFENSECLAW_ENTERPRISE_PROFILE` | Pins the profile in every service; must agree with `enterprise.profile` |
 | `cisco_ai_defense.endpoint` | The AI Defense origin the gateway inspects with and exports to |
 | `gateway.config_reload.mode` | `restart` in the sample config: after a config change the gateway checks the new file, then exits so its service manager starts it with the full config |
-| `guardrail.hook_fail_mode` | Unset means `open` ([Hook fail mode](#what-differs-from-standalone)) |
+| `guardrail.hook_fail_mode` | Always `open`; an explicit `closed` is not honored ([Hook fail mode](#what-differs-from-standalone)) |
 | `ai_discovery.include_skill_manifests` | `true` in the configs the installers render |
 
 </Accordion>

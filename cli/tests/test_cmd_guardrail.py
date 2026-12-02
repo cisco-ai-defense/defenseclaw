@@ -1466,8 +1466,8 @@ class PerConnectorFailModeTests(unittest.TestCase):
         self.assertNotIn("will remain fail-open", result.output)
 
     def test_bare_closed_names_every_upstream_fail_open_connector(self):
-        # The unscoped setter named only Hermes; under Secure Client Copilot
-        # and Antigravity stay fail-open too.
+        # Under Secure Client every hook stays fail-open: the setter says
+        # closed is provenance and promises no block.
         runner = CliRunner()
         app = make_multi_ctx({"codex": None, "copilot": None, "antigravity": None})
         app.cfg.deployment_mode = "managed_enterprise"
@@ -1478,8 +1478,9 @@ class PerConnectorFailModeTests(unittest.TestCase):
         ):
             result = runner.invoke(cmd_guardrail.fail_mode_cmd, ["closed", "--yes"], obj=app)
         self.assertEqual(result.exit_code, 0, msg=result.output)
-        self.assertIn("BLOCK supported connectors", result.output)
-        self.assertIn("Antigravity, GitHub Copilot CLI remain fail-open.", result.output)
+        self.assertNotIn("BLOCK", result.output)
+        self.assertIn("Secure Client hooks never fail closed", result.output)
+        self.assertIn("closed is saved only as requested policy provenance", result.output)
 
     def test_bare_closed_per_user_names_no_upstream_fail_open_connector(self):
         # Per user, Copilot and Antigravity follow the closed mode

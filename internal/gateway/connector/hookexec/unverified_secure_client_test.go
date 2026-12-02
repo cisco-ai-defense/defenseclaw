@@ -37,8 +37,9 @@ func TestUnverifiedSecureClientHostManagedHookIsStandalone(t *testing.T) {
 	if got := managedPeerFailMode(opts, "open", errManagedGatewayNotRunning); got != "open" {
 		t.Fatalf("authenticated Secure Client, stopped gateway: fail mode = %q, want open", got)
 	}
-	if got := managedPeerFailMode(opts, "open", errManagedGatewayPeerUnverified); got != "closed" {
-		t.Fatalf("authenticated Secure Client, unverified peer: fail mode = %q, want closed", got)
+	// A Secure Client hook never fails closed, an unverified peer included.
+	if got := managedPeerFailMode(opts, "closed", errManagedGatewayPeerUnverified); got != "open" {
+		t.Fatalf("authenticated Secure Client, unverified peer: fail mode = %q, want open", got)
 	}
 
 	sp := specs["copilot"]

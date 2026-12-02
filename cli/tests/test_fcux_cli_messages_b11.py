@@ -100,7 +100,9 @@ def test_fail_mode_closed_lists_the_observe_connector_it_closes(monkeypatch: pyt
     assert "Codex (codex): open → closed" in result.output
     assert "Cursor (cursor): " in result.output
     assert "global default + 3 connector overrides = closed)" in result.output
-    assert cfg.guardrail.effective_hook_fail_mode("codex") == "closed"
+    # The value is saved, but Secure Client hooks never fail closed.
+    assert "Secure Client hooks never fail closed" in result.output
+    assert cfg.guardrail.effective_hook_fail_mode("codex") == "open"
 
 
 def test_fail_mode_change_list_shows_a_disabled_connector_as_disabled(

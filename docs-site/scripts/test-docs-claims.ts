@@ -151,7 +151,7 @@ describe('Cursor observe outage mode', () => {
     assert.match(perUser, /`on-failure=\(gateway down: allow with a warning; no answer: tool calls allow with a warning unless the call may reach a protected file, prompts and tool results allow with a warning when the gateway is frozen and block when a running gateway answers too late; hook or answer error: block; stop and session-end events: never blocked\)`/);
     const managedRegistration = source('internal/gateway/connector/cursor_enterprise_hooks.go');
     assert.match(managedRegistration, /"failClosed": normalizeHookFailMode\(failMode\) == "closed",/);
-    assert.match(page('connectors/cursor.mdx'), /sets `failClosed: true`, so a hook process that never answers blocks the call\. The administrator's resolved fail mode decides/i);
+    assert.match(page('connectors/cursor.mdx'), /sets `failClosed: true`, so a hook process that never answers blocks the call\. Under Secure Client hooks never fail closed, so the flag is off: Cursor runs the call when the hook process never answers\. The administrator's resolved fail mode decides/i);
     assert.ok(!/per-user Cursor in observe mode fails open/i.test(failModes));
 
     const overview = page('connectors/cursor.mdx').split('## What it can block or ask')[1]?.split('## Files it changes')[0] ?? '';
@@ -175,7 +175,8 @@ describe('Cursor observe outage mode', () => {
     if (selected) {
       const managed = source('internal/enterprisehooks/managed_cursor_windows.go');
       const mode = managed.split('func cursorMachineHookFlagMode(')[1]?.split('\n}')[0] ?? '';
-      assert.match(mode, /if secureClientHookDelivery\(\) \{\s*return failMode\s*\}\s*return "closed"/);
+      // Secure Client hooks never fail closed: its flag is always open.
+      assert.match(mode, /if secureClientHookDelivery\(\) \{\s*return "open"\s*\}\s*return "closed"/);
       assert.match(managed, /SpliceWindowsCursorEnterpriseHooksInPlace\(base, adapterPath, cursorMachineHookFlagMode\(failMode\)\)/);
     }
   });
@@ -563,6 +564,7 @@ describe('fail mode of Copilot CLI and Antigravity hooks', () => {
     assert.ok(page('get-started/upgrade.mdx').includes('Per-user hooks honor an explicitly saved outage mode'));
     assert.ok(source('cli/defenseclaw/migrations.py').includes('defenseclaw config unset {path}'));
     assert.ok(page('get-started/upgrade.mdx').includes('An answered or local failure blocks'));
+    assert.ok(page('reference/fail-modes.mdx').includes('Under the Secure Client integration none of these values apply: every connector is `open`'));
     assert.ok(page('reference/fail-modes.mdx').includes('A per-user hook reads `config.yaml` next to its own hooks on each call'));
     assert.ok(page('reference/fail-modes.mdx').includes('A per-user (OSS) install honors a saved connector or global'));
   });
@@ -1731,10 +1733,10 @@ const r105Rows: DocRow[] = [
   { gap: "GAP-2192", page: "enterprise/identity/okta.mdx", has: ['<Callout type="warn" title="Preview">', "Active Directory is the supported identity stack. Okta on Linux is Preview"], lacks: ["1.0.4 certification", "certified identity stack in 1.0.4"] },
   { gap: "GAP-2192", page: "enterprise/troubleshooting.mdx", has: ["Active Directory is the supported identity stack. The Entra ID and Okta entries below are **Preview**."], lacks: ["certified in 1.0.4"] },
   { gap: "GAP-2158", page: "get-started/unified-llm-key.mdx", has: ["## The `keys` subcommands"], lacks: ["All four `keys` subcommands"] },
-  { gap: "GAP-2309", page: "connectors/opencode.mdx", has: ["On a managed standalone host the route decides what an outage does, the machine-policy plugin (the default route) or the per-user plugin (used when machine policy is off or does not apply): both rows and the foreign-hook guard rule are in the [gateway outage table](/docs/connectors/capability-matrix#gateway-outage)."], lacks: ["follows the administrator's fail mode, with the foreign-hook guard rule", "stays closed and blocks the outage even when the administrator selects open", "blocks the outage under either mode", "a managed standalone OpenCode plugin stays closed", "On managed hosts, an administrator may select open for a classified outage only", "A managed administrator can choose outage-only open."] },
+  { gap: "GAP-2309", page: "connectors/opencode.mdx", has: ["Under Secure Client the plugin's fail mode is always `open`, but it still refuses a listener it cannot verify and a tool event or arguments it cannot read ([Fail modes](/docs/reference/fail-modes#secure-client)). On a managed standalone host the route decides what an outage does, the machine-policy plugin (the default route) or the per-user plugin (used when machine policy is off or does not apply): both rows and the foreign-hook guard rule are in the [gateway outage table](/docs/connectors/capability-matrix#gateway-outage)."], lacks: ["follows the administrator's fail mode, with the foreign-hook guard rule", "stays closed and blocks the outage even when the administrator selects open", "blocks the outage under either mode", "a managed standalone OpenCode plugin stays closed", "On managed hosts, an administrator may select open for a classified outage only", "A managed administrator can choose outage-only open."] },
   { gap: "GAP-2314", page: "connectors/devin.mdx", has: ["in a project `.devin/hooks.v1.json` setup and teardown edit only DefenseClaw's entries, so your comments, formatting and a UTF-8 BOM stay.", "If setup cannot edit the project file in place, for example when it has a duplicate top-level key, it writes it back as JSON too, so its comments, formatting and BOM are removed."], lacks: ["Modified hook files are written as JSON, so comments and formatting are removed", "but writes a changed file back as JSON, so comments and formatting are removed"] },
-  { gap: "GAP-0826", page: "reference/fail-modes.mdx", section: "Refusals that ignore the fail mode", has: ["so they block in every fail mode on a managed standalone computer:"], lacks: ["so they block in every fail mode on a managed computer:"] },
-  { gap: "GAP-0826", page: "connectors/capability-matrix.mdx", has: ["Refusals that are not an outage block in every fail mode: an unapproved hook the [foreign-hook guard](/docs/enterprise/foreign-hook-guard) finds, an invalid managed runtime, a refused credential"] },
+  { gap: "GAP-0826", page: "reference/fail-modes.mdx", section: "Refusals that ignore the fail mode", has: ["so they block in every fail mode on a managed standalone computer:", "Secure Client hooks never fail closed, so none of these refusals blocks there"], lacks: ["so they block in every fail mode on a managed computer:"] },
+  { gap: "GAP-0826", page: "connectors/capability-matrix.mdx", has: ["Outside Secure Client, refusals that are not an outage block in every fail mode: an unapproved hook the [foreign-hook guard](/docs/enterprise/foreign-hook-guard) finds, an invalid managed runtime, a refused credential", "Under Secure Client they let the call run and are recorded"] },
   { gap: "GAP-2315", page: "ai-discovery/index.mdx", section: "On a managed computer", has: ["On a managed (standalone enterprise) Linux or macOS computer every command in the tour refuses, for enrolled users and for root alike", "sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux discovery", "& 'C:\\Program Files\\Cisco\\DefenseClaw\\bin\\defenseclaw.exe' enterprise windows discovery"] },
   { gap: "GAP-2215", page: "ai-discovery/inventory.mdx", section: "AIBOM (AI Bill of Materials)", has: ["With `--json` one connector prints one JSON object; several print a JSON array with one object per connector, each naming its `connector`.", "with several connectors each array element has this shape"], lacks: ["and merges them into a single document"] },
   { gap: "GAP-2317", page: "known-limits.mdx", section: "Known issues", lacks: ["**A saved fail mode is not used in 1.0.4:**", "on a per-user install the outage behavior follows the policy tier, as [Fail modes](/docs/reference/fail-modes) says"] },

@@ -3475,8 +3475,9 @@ class GuardrailConfig:
           automatic-protection posture (for connectors outside manual setup)
           > explicit connector posture > global, independent of the guardrail
           mode; an explicit value always wins (the administrator's config
-          sets it), and an unset one is open under Secure Client (#1163) and
-          closed on the standalone profile;
+          sets it), and an unset one is closed on the standalone profile;
+        - a Secure Client config is always ``open``: its hooks never fail
+          closed, so a saved ``closed`` is not honored there;
         - a per-user host reports its gateway-outage mode: an explicitly saved
           ``hook_fail_mode`` wins; otherwise the connector's policy tier
           (Go ``config.HookOutageFailMode``, owner decision 2026-10-23) is
@@ -3484,14 +3485,19 @@ class GuardrailConfig:
           not an outage (an answer the gateway gave, a malformed or partial
           one, a missing token, the install window) blocks in every tier.
 
-        The source is ``config:<key>`` for a saved value, ``managed-default``
-        or ``secure-client-default`` for an unset one on those profiles, and
-        ``pack-default:<tier>`` for an unset per-user one.
+        The source is ``secure-client`` on a Secure Client config,
+        ``config:<key>`` for a saved value, ``managed-default`` for an unset
+        one on the standalone profile, and ``pack-default:<tier>`` for an
+        unset per-user one.
         """
         owner = getattr(self, "_owner", None)
         cfg = owner() if callable(owner) else None
         owned = cfg is not None and getattr(cfg, "guardrail", None) is self
         standalone = owned and cfg.managed_outside_secure_client()
+        if not standalone and self.secure_client_hook_fail_modes():
+            # Secure Client hooks never fail closed (Go
+            # effectiveHookFailModeForConnector).
+            return "open", "secure-client"
         name = connector_paths.normalize(connector)
         # The global key (no connector) is no automatic-protection connector:
         # only a named connector outside the active set takes that overlay.
@@ -3517,8 +3523,6 @@ class GuardrailConfig:
             return _normalize_hook_fail_mode(self.hook_fail_mode), "config:guardrail.hook_fail_mode"
         if standalone:
             return "closed", "managed-default"
-        if self.secure_client_hook_fail_modes():
-            return "open", "secure-client-default"
         tier = self.hook_policy_tier(connector)
         return ("closed" if tier == "strict" else "open"), f"pack-default:{tier}"
 
@@ -3596,7 +3600,7 @@ class GuardrailConfig:
     def secure_client_hook_fail_modes(self) -> bool:
         """Whether this guardrail belongs to a Secure Client config.
 
-        Only there is an unset hook fail mode open (#1163). :func:`load` sets
+        Its hooks never fail closed: every connector is open. :func:`load` sets
         it (:func:`_apply_secure_client_hook_fail_default`); a config built in
         code is not Secure Client.
         """
