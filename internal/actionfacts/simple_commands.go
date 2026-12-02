@@ -1680,7 +1680,7 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 				// original hook directory as an authoritative base.
 				if call, ok := stmt.Cmd.(*syntax.CallExpr); ok && len(call.Args) != 0 {
 					program, known := simpleStaticProgramWord(call.Args[0], effective)
-					if !known || program != "trap" &&
+					if !known || program != "trap" && !simpleWrappedBindingBuiltin(call, effective) &&
 						ChangesShellDirectory(CommandFact{Dialect: DialectPOSIX, Program: program}) {
 						nextCWD, changedDirectory = "", true
 					}
@@ -1708,9 +1708,9 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 			}
 			if part.read != nil {
 				// The read or mapfile sets its names as each shell flavor reads
-				// the input; the readings it may leave unset stay too
-				// (simpleReadWord.apply).
-				after := part.read.apply(state, flavors)
+				// the input, printf -v the name it formats; the readings it may
+				// leave unset stay too (simpleReadWord.apply).
+				after := part.read.apply(state, flavors, interpreter)
 				for _, other := range after[1:] {
 					nextVariants = append(nextVariants, simpleHomeReadings(other)...)
 				}
@@ -2647,6 +2647,26 @@ func callBindsNames(call *syntax.CallExpr, match func(string) bool, every []stri
 		}
 	}
 	return names
+}
+
+// simpleWrappedBindingBuiltin reports builtin or command before read,
+// mapfile, readarray or printf: the call runs that builtin, which binds names
+// and leaves the folder of the shell as it is. Read as a builtin that may
+// move the shell, it left every later relative operand unplaced, so the walk
+// gave the call up and a binding the call makes was never read
+// (rel-1-0-10:GAP-2472).
+func simpleWrappedBindingBuiltin(call *syntax.CallExpr, vars map[string]string) bool {
+	if len(call.Args) < 2 {
+		return false
+	}
+	if wrapper, known := simpleStaticProgramWord(call.Args[0], vars); !known || wrapper != "builtin" && wrapper != "command" {
+		return false
+	}
+	switch program, known := simpleStaticProgramWord(call.Args[1], vars); program {
+	case "read", "mapfile", "readarray", "printf":
+		return known
+	}
+	return false
 }
 
 // simpleCallReadsHome reports a read, mapfile, readarray or printf -v call

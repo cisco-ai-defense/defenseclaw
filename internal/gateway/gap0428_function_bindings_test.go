@@ -116,9 +116,9 @@ func TestGAP0428FunctionBindingEffectsFourCell(t *testing.T) {
 		{"printf_function_protected", `f=keylink; printf() { :; :; }; printf -vf %s out.txt; echo m >> "$f"`, "block"},
 		{"printf_function_ordinary", `f=out.txt; printf() { :; :; }; printf -vf %s keylink; echo m >> "$f"`, "allow"},
 		{"builtin_binding_protected", `f=out.txt; builtin printf -vf %s keylink; echo m >> "$f"`, "block"},
-		{"builtin_binding_ordinary", `f=out.txt; builtin printf -vf %s out2.txt; echo m >> "$f"`, "alert"}, // the unmodeled-binding alert (T6/T7), never a block
+		{"builtin_binding_ordinary", `f=out.txt; builtin printf -vf %s out2.txt; echo m >> "$f"`, "allow"}, // the walk reads the wrapped builtin (rel-1-0-10:GAP-2472)
 		{"command_binding_protected", `f=out.txt; command printf -vf %s keylink; echo m >> "$f"`, "block"},
-		{"command_binding_ordinary", `f=out.txt; command printf -vf %s out2.txt; echo m >> "$f"`, "alert"}, // the unmodeled-binding alert (T6/T7), never a block
+		{"command_binding_ordinary", `f=out.txt; command printf -vf %s out2.txt; echo m >> "$f"`, "allow"}, // the walk reads the wrapped builtin (rel-1-0-10:GAP-2472)
 		{"end_options_protected", `f=keylink; printf -- %s x; echo m >> "$f"`, "block"},
 		{"end_options_ordinary", `f=out.txt; printf -- %s x; echo m >> "$f"`, "allow"},
 		{"function_redirect_protected", `f=keylink; swap() { f=out.txt; }; swap >> "$f"`, "block"},

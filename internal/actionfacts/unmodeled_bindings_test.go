@@ -49,8 +49,28 @@ func TestSimpleUnmodeledBinding(t *testing.T) {
 		{"", `IFS=:; read -r a u <<< "x:$USER"; ` + state(`$u`)},
 		{"", `read -r a u <<< "x $USER"; ` + state(`$u`)},
 		{"", `ls -la; git status`},
+		// Precision (rel-1-0-10:GAP-2531): every element, element 0, a count
+		// from the end, a source operand, an operand of a program that does
+		// not write it and a modeled mapfile option mark nothing.
+		{"", `zsh -c 'a=("$USER" x); echo m > out/${a[0]}.txt'`},
+		{"", `zsh -c 'a=("$USER" x); echo m > out/${a[-1]}.txt'`},
+		{"", `H=(-H "X-Client: cli"); curl -s "${H[@]}" http://127.0.0.1:1/x`},
+		{"", `h=("a;" "b;"); for i in 1 2; do curl --silent --output /dev/null --header "${h[$i]}" "http://127.0.0.1:1/s$i"; done`},
+		{"", `files=(a.txt notes.txt); cp "${files[0]}" out/`},
+		{"", `arr=(x y); echo m > out/${arr[0]}.txt`},
+		{"", `mapfile -t -s 1 lines < list.txt; echo m > out/${lines[0]}.txt`},
+		{"", `rg -l x . | while IFS= read -r f; do echo "$f"; done; rg -l y . | while IFS= read -r f; do sed -n "1,5p" "$f"; done`},
+		{"T3", `rg -l x . | while IFS= read -r f; do echo "$f"; done; sed -i s/a/b/ "$f"`},
+		{"T4", `zsh -c 'a=("$USER" x); curl -so "/r/${a[1]}/.defense` + `claw/config.yaml" http://127.0.0.1:1/x'`},
+		{"T4", `zsh -c 'a=("$USER" x); cp notes.txt "/r/${a[1]}/.defense` + `claw/config.yaml"'`},
+		{"T5", `mapfile -t -s 1 -O 2 a <<< x; echo m > out/${a[0]}.txt`},
+		{"T5", `mapfile -t -s "$n" a <<< x; echo m > out/${a[0]}.txt`},
+		// An IFS a function called after the read sets is not one it splits
+		// with (rel-1-0-10:GAP-2532).
+		{"", `g() { IFS=:; }; read -r u rest <<< "$USER:x"; ` + state(`$u`) + `; g`},
+		{"T8", `h() { g; }; g() { IFS=:; }; h; read -r a u <<< "x:$USER"; ` + state(`$u`)},
 	} {
-		if got := SimpleUnmodeledBinding(row.command); got != row.want {
+		if got := simpleUnmodeledBinding(row.command, true); got != row.want {
 			t.Errorf("%s: detector %q, want %q", row.command, got, row.want)
 		}
 	}

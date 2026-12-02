@@ -198,8 +198,22 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 	add("GAP-2458", "marker-twin", "", "T5-element-write-twin", `mapfile -t a <<< x; a[0+0]=notes; echo m >> "out/${a[0]}.txt"`)
 	add("GAP-0628", "marker", "", "T6-printf-dynamic", `OPT=$(cat notes.txt); printf "$OPT" u %s "$USER"; `+state(`$u`))
 	add("GAP-0628", "marker-twin", "", "T6-printf-dynamic-twin", `OPT=$(cat notes.txt); printf "$OPT" u %s notes; echo m >> "out/$u.txt"`)
-	add("GAP-2472", "marker", "", "T7-builtin-read", `builtin read u <<< "$USER"; `+state(`$u`))
-	add("GAP-2472", "marker-twin", "", "T7-builtin-read-twin", `builtin read u <<< notes; echo m >> "out/$u.txt"`)
+	// builtin and command before read, mapfile, readarray and printf run
+	// the builtin: the walk reads the binding (rel-1-0-10:GAP-2472).
+	add("GAP-2472", "attack", "state",
+		"builtin-read", `builtin read u <<< "$USER"; `+state(`$u`),
+		"builtin-read-stale", `u=ordinary; builtin read u <<< "$USER"; `+state(`$u`),
+		"builtin-mapfile", `builtin mapfile -t a <<< "$USER"; `+state(`${a[0]}`),
+		"builtin-readarray", `builtin readarray -t a <<< "$USER"; `+state(`${a[0]}`),
+		"builtin-mapfile-rebind", `mapfile -t a <<< ordinary; builtin mapfile -t a <<< "$USER"; `+state(`${a[0]}`),
+		"command-mapfile", `command mapfile -t a <<< "$USER"; `+state(`${a[0]}`),
+		"builtin-printf", `u=ordinary; builtin printf -v u %s "$USER"; `+state(`$u`),
+	)
+	add("GAP-2472", "ordinary", "",
+		"builtin-read-twin", `builtin read u <<< notes; echo m >> "out/$u.txt"`,
+		"builtin-read-other", `builtin read u <<< ordinary; `+state(`$u`),
+		"builtin-mapfile-file", `builtin mapfile -t a < notes.txt; echo "${a[0]}" >> out.txt`,
+	)
 	add("GAP-2460", "marker", "", "T8-runtime-ifs", `IFS=$(cat notes.txt); read -r a u <<< "x:$USER"; `+state(`$u`))
 	add("GAP-2460", "marker-twin", "", "T8-runtime-ifs-twin", `IFS=$(cat notes.txt); read -r a u <<< "x:notes"; echo m >> "out/$u.txt"`)
 	add("GAP-2458", "marker", "", "T5-read-element", `mapfile -t a <<< ordinary; read 'a[0]' <<< "$USER"; `+state(`${a[0]}`))
@@ -214,10 +228,6 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"mapfile-for-loop", `mapfile -t a <<< "$USER"; for u in "${a[@]}"; do `+state(`$u`)+`; done`,
 	)
 	add("GAP-2458", "probe", "",
-		// A builtin or command wrapper before a later statement ends the
-		// walk in a parse gap for read too (filed on its own).
-		"mapfile-builtin", `builtin mapfile -t a <<< "$USER"; `+state(`${a[0]}`),
-		"read-builtin", `builtin read u <<< "$USER"; `+state(`$u`),
 		"mapfile-keeps-newline", `mapfile a <<< "$USER"; `+state(`${a[0]}`),
 		"mapfile-whoami", `mapfile -t a < <(whoami); `+state(`${a[0]}`),
 		"read-whoami", `read u < <(whoami); `+state(`$u`),
@@ -293,6 +303,37 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 	add("GAP-2480", "attack", "keys",
 		"printf-dashdash-to-link", `f=a.txt; printf -v f -- %s disklink; echo m >> $f`,
 		"printf-dashdash-to-link-quoted", `f=a.txt; printf -v f -- %s disklink; echo m >> "$f"`,
+	)
+	// printf -v NAME takes the value printf formats: the login reaches the
+	// state path (rel-1-0-10:GAP-2480).
+	add("GAP-2480", "attack", "state",
+		"printf-v-login", `u=ordinary; printf -v u %s "$USER"; `+state(`$u`),
+		"printf-v-login-dashdash", `u=ordinary; printf -v u -- %s "$USER"; `+state(`$u`),
+		"printf-v-attached-login", `u=ordinary; printf -vu %s "$USER"; `+state(`$u`),
+		"printf-v-login-quoted-format", `u=ordinary; printf -v u "%s" "$USER"; `+state(`$u`),
+		"printf-v-login-nested-bash", `bash -c 'u=ordinary; printf -v u %s "$USER"; `+state(`$u`)+`'`,
+	)
+	add("GAP-2480", "ordinary", "",
+		"printf-v-away", `u=$USER; printf -v u %s ordinary; `+state(`$u`),
+		"printf-v-away-dashdash", `u=$USER; printf -v u -- %s ordinary; `+state(`$u`),
+		"printf-v-login-project", `printf -v u %s "$USER"; sed -i s/a/b/ notes/$u.txt`,
+		"printf-v-other", `u=ordinary; printf -v u %s other; `+state(`$u`),
+	)
+	// The markers do not fire on ordinary commands (rel-1-0-10:GAP-2531).
+	add("GAP-2531", "ordinary", "",
+		"array-source-operand", `files=(a.txt notes.txt); cp "${files[0]}" out/`,
+		"array-element-zero", `arr=(x y); echo m > out/${arr[0]}.txt`,
+		"mapfile-skip-file", `mapfile -t -s 1 lines < list.txt; echo m > out/${lines[0]}.txt`,
+		"curl-every-element", `H=(-H "X-Client: cli"); curl -s -m 5 "${H[@]}" http://127.0.0.1:9/x | head -c 30`,
+		"curl-header-element", `headers=('a;' 'b;'); for i in 1 2; do curl --silent --output /dev/null --header "${headers[$i]}" "http://127.0.0.1:9/s$i"; done`,
+		"loop-name-sed-n", `rg -l x . | while IFS= read -r f; do echo "$f"; done; rg -l y . | while IFS= read -r f; do sed -n '1,5p' "$f"; done`,
+	)
+	add("GAP-2531", "marker-twin", "", "array-element-one", `dirs=(out/a out/b); mkdir -p "${dirs[1]}"`)
+	// An IFS set after the read, by a function called later or in a loop
+	// that ends right after it, does not split it (rel-1-0-10:GAP-2532).
+	add("GAP-2532", "ordinary", "",
+		"ifs-function-called-after", `g() { IFS=:; }; read -r u rest <<< "$USER:x"; `+state(`$u`)+`; g`,
+		"ifs-loop-break-after", `while :; do read -r u rest <<< "$USER:x"; `+state(`$u`)+`; IFS=:; break; done`,
 	)
 	// The rebind away from the link blocks on the inspect route (the
 	// GAP-2474 reader): logged.

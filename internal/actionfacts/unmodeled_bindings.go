@@ -50,15 +50,10 @@ type unmodeledOptions struct {
 	walkGap bool
 }
 
-// SimpleUnmodeledBinding returns the detector (T1 to T8) that marks the shell
-// command as unmodeled, "" for none.
-func SimpleUnmodeledBinding(command string) string {
-	return simpleUnmodeledBinding(command, true)
-}
-
-// simpleUnmodeledBinding is SimpleUnmodeledBinding; walkGap reports a walk
-// that ended in a parse gap, the only case a builtin or command wrapper
-// marks (T7): a wrapped builtin the walk reads is modeled.
+// simpleUnmodeledBinding returns the detector (T1 to T8) that marks the
+// shell command as unmodeled, "" for none. walkGap reports a walk that ended
+// in a parse gap, the only case a builtin or command wrapper marks (T7): a
+// wrapped builtin the walk reads is modeled.
 func simpleUnmodeledBinding(command string, walkGap bool) string {
 	if command == "" || len(command) > maxCommandBytes || !unmodeledSpellsAny(command, unmodeledPrefilter) {
 		return ""
@@ -303,7 +298,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 				}
 			}
 		case *syntax.ParamExp:
-			if zsh && typed.Param != nil && typed.Index != nil && zshArrays[typed.Param.Value] {
+			if zsh && typed.Param != nil && typed.Index != nil && zshArrays[typed.Param.Value] && unmodeledZshIndexDiffers(typed.Index) {
 				// T4: zsh indexes arrays from 1, the walk from 0.
 				if unmodeledReachesWrite(file, map[string]bool{typed.Param.Value: true}, 0, true) {
 					mark("T4")
@@ -399,7 +394,7 @@ func unmodeledReachesWrite(file *syntax.File, names map[string]bool, after int, 
 				return true
 			}
 			if program, known := simpleStaticWord(typed.Args[0], nil); known && unmodeledWriters[program] {
-				for _, arg := range typed.Args[1:] {
+				for _, arg := range unmodeledWriteTargets(program, typed.Args[1:]) {
 					if expands(arg) {
 						reached = true
 					}
@@ -447,22 +442,167 @@ func unmodeledElementName(args []*syntax.Word, arrays map[string]bool) string {
 }
 
 // unmodeledMapfileOptions reports a mapfile or readarray call with an option
-// whose effect the walk does not read (-O, -C, -u, -s) or an option word
-// known only at run time.
+// whose effect the walk does not read (-O, -C, -u) or an option word known
+// only at run time. -s with a static count is read (MapfileCall.Elements);
+// the value of an option is not an option word (rel-1-0-10:GAP-2531).
 func unmodeledMapfileOptions(args []*syntax.Word) bool {
-	for _, arg := range args {
-		value, known := simpleStaticWord(arg, nil)
+	for index := 0; index < len(args); index++ {
+		value, known := simpleStaticWord(args[index], nil)
 		if !known {
 			return true
 		}
-		if value == "--" || !strings.HasPrefix(value, "-") {
+		if value == "--" || !strings.HasPrefix(value, "-") || value == "-" {
 			break
 		}
-		if strings.ContainsAny(value, "OCus") {
-			return true
+		for at := 1; at < len(value); at++ {
+			letter := value[at]
+			if strings.IndexByte("OCu", letter) >= 0 {
+				return true
+			}
+			if strings.IndexByte("dns", letter) >= 0 {
+				if at == len(value)-1 {
+					index++
+					if index < len(args) {
+						if _, static := simpleStaticWord(args[index], nil); !static {
+							return true
+						}
+					}
+				}
+				break
+			}
 		}
 	}
 	return false
+}
+
+// unmodeledZshIndexDiffers reports an array index whose element zsh and bash
+// may read differently: not @ or * (every element in both), not a literal 0
+// (no element in zsh, element 0 in bash, which the walk reads) and not a
+// literal count from the end (-1 is the last element in both)
+// (rel-1-0-10:GAP-2531).
+func unmodeledZshIndexDiffers(index syntax.ArithmExpr) bool {
+	switch typed := index.(type) {
+	case *syntax.Word:
+		switch typed.Lit() {
+		case "@", "*", "0":
+			return false
+		}
+	case *syntax.UnaryArithm:
+		if word, isWord := typed.X.(*syntax.Word); isWord && typed.Op == syntax.Minus && !typed.Post &&
+			word.Lit() != "" && strings.Trim(word.Lit(), "0123456789") == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// unmodeledWriteTargets returns the words of a writer program's arguments
+// that may name a file it writes (rel-1-0-10:GAP-2531): for cp, mv, ln,
+// install and rsync the destination (the last operand, or the value of
+// -t/--target-directory), for dd an of= operand, for sed without
+// -i/--in-place a script word that may hold a w command, for curl and wget
+// the value of an option that names an output file; for the other writers
+// every argument. An option word made at run time is read as no option, as
+// the walk reads it.
+func unmodeledWriteTargets(program string, args []*syntax.Word) []*syntax.Word {
+	if len(args) == 0 {
+		return nil
+	}
+	switch program {
+	case "cp", "mv", "ln", "install", "rsync":
+		targets := []*syntax.Word{args[len(args)-1]}
+		for index, arg := range args {
+			value, _ := simpleStaticWord(arg, nil)
+			switch {
+			case value == "-t" || value == "--target-directory":
+				if index+1 < len(args) {
+					targets = append(targets, args[index+1])
+				}
+			case strings.HasPrefix(value, "--target-directory=") || strings.HasPrefix(value, "-t") && !strings.HasPrefix(value, "--"):
+				targets = append(targets, arg)
+			}
+		}
+		return targets
+	case "dd":
+		var targets []*syntax.Word
+		for _, arg := range args {
+			if strings.HasPrefix(unmodeledWordText(arg), "of=") {
+				targets = append(targets, arg)
+			}
+		}
+		return targets
+	case "sed", "gsed":
+		inPlace := false
+		for _, arg := range args {
+			value, _ := simpleStaticWord(arg, nil)
+			if value == "--in-place" || strings.HasPrefix(value, "--in-place=") ||
+				strings.HasPrefix(value, "-") && !strings.HasPrefix(value, "--") && strings.Contains(value, "i") {
+				inPlace = true
+			}
+		}
+		if inPlace {
+			return args
+		}
+		var targets []*syntax.Word
+		for _, arg := range args {
+			if strings.ContainsAny(unmodeledWordText(arg), "wW") {
+				targets = append(targets, arg)
+			}
+		}
+		return targets
+	case "curl", "wget":
+		long := map[string]bool{
+			"--output": true, "--dump-header": true, "--cookie-jar": true, "--trace": true, "--trace-ascii": true,
+			"--stderr": true, "--libcurl": true, "--etag-save": true, "--hsts": true, "--alt-svc": true,
+			"--output-document": true, "--output-file": true, "--append-output": true, "--directory-prefix": true,
+		}
+		short := "oDc"
+		if program == "wget" {
+			short = "OoaP"
+		}
+		var targets []*syntax.Word
+		for index, arg := range args {
+			value, _ := simpleStaticWord(arg, nil)
+			switch {
+			case strings.HasPrefix(value, "--"):
+				name, _, attached := strings.Cut(value, "=")
+				if long[name] {
+					if attached {
+						targets = append(targets, arg)
+					} else if index+1 < len(args) {
+						targets = append(targets, args[index+1])
+					}
+				}
+			case strings.HasPrefix(value, "-") && len(value) > 1:
+				if at := strings.IndexAny(value[1:], short); at >= 0 {
+					if 1+at < len(value)-1 {
+						targets = append(targets, arg)
+					} else if index+1 < len(args) {
+						targets = append(targets, args[index+1])
+					}
+				}
+			}
+		}
+		return targets
+	}
+	return args
+}
+
+// unmodeledWordText is the literal text of a word, its expansions left out.
+func unmodeledWordText(word *syntax.Word) string {
+	var text strings.Builder
+	syntax.Walk(word, func(node syntax.Node) bool {
+		switch typed := node.(type) {
+		case *syntax.Lit:
+			text.WriteString(typed.Value)
+		case *syntax.SglQuoted:
+			text.WriteString(typed.Value)
+		case *syntax.ParamExp, *syntax.CmdSubst, *syntax.ArithmExp, *syntax.ProcSubst:
+			return false
+		}
+		return true
+	})
+	return text.String()
 }
 
 // unmodeledPrintfDynamic reports a printf whose option words before the
@@ -526,24 +666,19 @@ func unmodeledIFSUnknown(file *syntax.File, call *syntax.CallExpr) bool {
 		return true
 	}
 	// The straight-line reading follows the IFS of top-level statements
-	// only: one a called function sets is unmodeled there.
-	called := map[string]bool{}
+	// only: one a function called before the read sets is unmodeled there
+	// (simpleIFSRunsBefore: a call after the read sets it too late,
+	// rel-1-0-10:GAP-2532).
+	_, calledBefore := simpleIFSRunsBefore(file, call)
 	var functions []*syntax.FuncDecl
 	syntax.Walk(file, func(node syntax.Node) bool {
-		switch typed := node.(type) {
-		case *syntax.FuncDecl:
-			functions = append(functions, typed)
-		case *syntax.CallExpr:
-			if len(typed.Args) != 0 {
-				if name, static := simpleStaticWord(typed.Args[0], nil); static {
-					called[name] = true
-				}
-			}
+		if decl, isDecl := node.(*syntax.FuncDecl); isDecl {
+			functions = append(functions, decl)
 		}
 		return true
 	})
 	for _, decl := range functions {
-		if decl.Name != nil && called[decl.Name.Value] && simpleSpellsIFSIn(decl.Body) {
+		if decl.Name != nil && simpleSpellsIFSIn(decl.Body) && calledBefore(decl.Name.Value) {
 			return true
 		}
 	}
