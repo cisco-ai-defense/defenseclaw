@@ -1663,7 +1663,6 @@ def test_pricing_tier_is_set_aside_on_downgrade(
     config = {"config_version": 9, "observability": {"pricing": {"version": "test-1", "models": full}}}
     path = home / "config.yaml"
     path.write_text(yaml.safe_dump(config), encoding="utf-8")
-    assert upgrade_shim.newer_config_values(config, (1, 0, 12)) == {}
 
     assert upgrade_shim.run(["upgrade", "--version", version, "--yes"]) == 0
     assert len(execs) == 1
@@ -1816,6 +1815,11 @@ def test_a_newer_key_pattern_names_concrete_keys_only() -> None:
     assert upgrade_shim.newer_config_key("routing.models[].bedrock") is None
     assert upgrade_shim.newer_config_key("routing.models[0].name") is None
     assert upgrade_shim.newer_config_key("guardrail.secret_flow") == ("guardrail.secret_flow", (1, 0, 10))
+
+    assert upgrade_shim.newer_config_key("guardrail.profiles.p.connectors.codex.cascade") is not None
+    assert upgrade_shim.newer_config_key("guardrail.connectors.codex.cascade") is not None
+    assert upgrade_shim.newer_config_key("guardrail.connectors.codex.block_at") is None
+    assert upgrade_shim.newer_config_key("guardrail.profiles.p.connectors.codex") is None
 
 
 # guardrail.chains (1.0.6, root-scope chains, issue #1391): 1.0.5 and 1.0.4
@@ -2694,16 +2698,18 @@ def test_downgrade_to_1_0_9_sets_aside_every_scoped_cascade(
     }
 
 
-def test_upgrade_to_1_0_10_keeps_the_scoped_cascades(
+def test_downgrade_to_1_0_10_keeps_the_scoped_cascades(
     home: Path, execs: list[list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("defenseclaw.__version__", "1.0.10")
-    (home / "config.yaml").write_text(_SCOPED_CASCADE, encoding="utf-8")
-    assert upgrade_shim.newer_config_values({"guardrail": {"connectors": {"codex": {"cascade": {"unknown": "block"}}}}}, (1, 0, 10)) == {}
-    assert upgrade_shim.is_newer_config_key("guardrail.profiles.p.connectors.codex.cascade")
-    assert upgrade_shim.is_newer_config_key("guardrail.connectors.codex.cascade")
-    assert not upgrade_shim.is_newer_config_key("guardrail.connectors.codex.block_at")
-    assert not upgrade_shim.is_newer_config_key("guardrail.profiles.p.connectors.codex")
+    monkeypatch.setattr("defenseclaw.__version__", "1.0.11")
+    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, "1.0.10")))
+    path = home / "config.yaml"
+    path.write_text(_SCOPED_CASCADE, encoding="utf-8")
+
+    assert upgrade_shim.run(["upgrade", "--version", "1.0.10", "--yes"]) == 0
+    assert len(execs) == 1
+    assert path.read_text(encoding="utf-8") == _SCOPED_CASCADE
+    assert not _set_aside(home).exists()
 
 
 def _schema_key_paths_with_maps(schema: dict) -> set[str]:
