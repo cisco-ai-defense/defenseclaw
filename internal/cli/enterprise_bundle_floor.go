@@ -86,7 +86,7 @@ func newEnterpriseBundleFloorCheckCommand() *cobra.Command {
 			}
 			env, err := newUnixLifecycleEnv(runtime.GOOS)
 			if err != nil {
-				return cliusage.WithExitCode(&enterprisebundle.Error{Code: enterprisebundle.CodeStateInvalid, Detail: err.Error()}, bundleFloorRefusedExit)
+				return cliusage.WithExitCode(endedSentence(&enterprisebundle.Error{Code: enterprisebundle.CodeStateInvalid, Detail: err.Error()}), bundleFloorRefusedExit)
 			}
 			if err := env.BundleProductFloorRefusal(strings.TrimSpace(version)); err != nil {
 				return cliusage.WithExitCode(endedSentence(err), bundleFloorRefusedExit)
