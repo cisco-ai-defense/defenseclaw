@@ -5493,8 +5493,14 @@ def _data_dir_removal_pass(name: str, markers: tuple[str, ...]) -> int:
     return 1 if name in markers else 0
 
 
-def _remove_tree_entry_retrying(entry: os.DirEntry[str]) -> None:
-    """_remove_tree_entry, again when a writer put a file back under it (GAP-2462)."""
+def _remove_tree_entry_retrying(entry: os.DirEntry[str], same_folder: Callable[[], bool] | None = None) -> None:
+    """_remove_tree_entry, again when a writer put a file back under it (GAP-2462).
+
+    *same_folder* runs before every retry: the entry is a path inside the data
+    folder, so a folder swapped for a link during the pause must stop the
+    retry. It returns True when the folder is gone (nothing left to remove)
+    and raises when the folder is no longer the one the guards approved.
+    """
     for attempt in range(_DATA_DIR_REMOVAL_ATTEMPTS):
         try:
             _remove_tree_entry(entry)
@@ -5503,6 +5509,8 @@ def _remove_tree_entry_retrying(entry: os.DirEntry[str]) -> None:
             if exc.errno not in _NOT_EMPTY_ERRNOS or attempt + 1 == _DATA_DIR_REMOVAL_ATTEMPTS:
                 raise
             time.sleep(_DATA_DIR_REMOVAL_PAUSE * (attempt + 1))
+            if same_folder is not None and same_folder():
+                return
 
 
 def _remove_data_dir(
@@ -5566,12 +5574,37 @@ def _remove_data_dir(
             f"refusing to remove {data_dir}: path does not look like a DefenseClaw data directory"
         )
 
+    # The guards above ran once. Every retry runs them again, because a retry
+    # comes seconds later and anyone can swap the folder for a link in that
+    # time: the removal then follows the link and empties its target.
+    first_stat = os.lstat(data_dir)
+    first_identity = (first_stat.st_dev, first_stat.st_ino)
+
+    def same_folder() -> bool:
+        """True when the folder is gone; raises when it is not the folder the guards approved."""
+        try:
+            now = os.lstat(data_dir)
+        except FileNotFoundError:
+            return True
+        if platform_name == "win32":
+            _validate_windows_ancestor_chain(data_dir, "data path")
+        if _is_reparse_path(data_dir):
+            raise click.ClickException(f"refusing to remove symlink or reparse-point data path {data_dir}")
+        again = os.path.realpath(data_dir)
+        if os.path.normcase(again) in protected or os.path.normcase(again) != os.path.normcase(resolved):
+            raise click.ClickException(f"the data folder {data_dir} now resolves to {again}, not {resolved}: stopped")
+        if (now.st_dev, now.st_ino) != first_identity:
+            raise click.ClickException(f"the data folder {data_dir} was replaced while it was being removed: stopped")
+        return False
+
     # An agent session that is still open keeps firing hooks while this runs,
     # and a hook that fails logs into logs/ of the folder being emptied: a
     # folder or file that appears after the scan makes the removal of its
     # parent fail with "Directory not empty" (GAP-2462). Scan again until the
     # folder is empty, a bounded number of times.
     for attempt in range(_DATA_DIR_REMOVAL_ATTEMPTS):
+        if attempt and same_folder():
+            break
         failures: list[str] = []
         with os.scandir(data_dir) as entries:
             children = list(entries)
@@ -5591,7 +5624,7 @@ def _remove_data_dir(
                 if _data_dir_removal_pass(entry.name, markers) != removal_pass:
                     continue
                 try:
-                    _remove_tree_entry_retrying(entry)
+                    _remove_tree_entry_retrying(entry, same_folder)
                 except OSError as exc:
                     failures.append(f"{entry.name}: {exc}")
 

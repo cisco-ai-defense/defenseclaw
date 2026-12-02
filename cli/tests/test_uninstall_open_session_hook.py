@@ -19,11 +19,14 @@ import contextlib
 import errno
 import io
 import os
+import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+import click
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
@@ -164,6 +167,122 @@ class OpenSessionHookDuringRemovalTest(unittest.TestCase):
                 self._remove(data_dir)
 
             self.assertEqual(seen, ["denied"])
+
+
+def _victim(root: str) -> Path:
+    """A folder that is not the data folder, shaped so that a scan of it would remove its files."""
+    victim = Path(root) / "victim"
+    (victim / "logs").mkdir(parents=True)
+    (victim / "logs" / "keep-log.txt").write_text("keep", encoding="utf-8")
+    (victim / "config.yaml").write_text("keep", encoding="utf-8")
+    (victim / "keep.txt").write_text("keep", encoding="utf-8")
+    return victim
+
+
+def _swap_for_link(data_dir: Path, victim: Path) -> None:
+    """Move the data folder away and put a link to *victim* at its path."""
+    os.rename(data_dir, data_dir.with_name(".defenseclaw-moved"))
+    os.symlink(victim, data_dir)
+
+
+def _swap_for_other_folder(data_dir: Path, victim: Path) -> None:
+    """Move the data folder away and put a different real folder at its path."""
+    os.rename(data_dir, data_dir.with_name(".defenseclaw-moved"))
+    os.rename(victim, data_dir)
+
+
+class DataFolderSwappedDuringRetryTest(unittest.TestCase):
+    """The guards run again at every retry: a swapped folder is never emptied."""
+
+    def setUp(self):
+        sleeper = patch.object(cmd_uninstall.time, "sleep")
+        self.sleep = sleeper.start()
+        self.addCleanup(sleeper.stop)
+
+    def _remove(self, data_dir: Path) -> None:
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_uninstall._remove_data_dir(str(data_dir))
+
+    def _swap_during_the_pause_after_the_last_rmdir(self, data_dir: Path, swap) -> None:
+        """A writer fails the final rmdir once; the folder is swapped during the pause that follows."""
+        real_rmdir = os.rmdir
+        fired: list[str] = []
+
+        def hook_fires_before_the_last_rmdir(path, *args, **kwargs):
+            if os.fspath(path) == str(data_dir) and not fired:
+                fired.append("hook")
+                _hook_failure(data_dir)
+            return real_rmdir(path, *args, **kwargs)
+
+        self.sleep.side_effect = lambda *_: swap()
+        with patch.object(cmd_uninstall.os, "rmdir", side_effect=hook_fires_before_the_last_rmdir):
+            self._remove(data_dir)
+
+    @unittest.skipIf(sys.platform == "win32", "needs a symlink")
+    def test_folder_swapped_for_a_link_before_the_next_scan_is_not_emptied(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            victim = _victim(tmp)
+            with self.assertRaises(click.ClickException) as raised:
+                self._swap_during_the_pause_after_the_last_rmdir(data_dir, lambda: _swap_for_link(data_dir, victim))
+
+            self.assertIn("symlink or reparse-point", str(raised.exception.message))
+            self.assertEqual(
+                sorted(p.name for p in victim.iterdir()), ["config.yaml", "keep.txt", "logs"], "the link target stays"
+            )
+            self.assertTrue((victim / "logs" / "keep-log.txt").is_file())
+
+    def test_folder_swapped_for_another_folder_before_the_next_scan_is_not_emptied(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            victim = _victim(tmp)
+            with self.assertRaises(click.ClickException) as raised:
+                self._swap_during_the_pause_after_the_last_rmdir(
+                    data_dir, lambda: _swap_for_other_folder(data_dir, victim)
+                )
+
+            self.assertIn("replaced while it was being removed", str(raised.exception.message))
+            self.assertTrue((data_dir / "keep.txt").is_file())
+            self.assertTrue((data_dir / "logs" / "keep-log.txt").is_file())
+
+    @unittest.skipIf(sys.platform == "win32", "needs a symlink")
+    def test_folder_swapped_for_a_link_during_an_entry_retry_is_not_emptied(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            victim = _victim(tmp)
+            real_remove = cmd_uninstall._remove_tree_entry
+            fired: list[str] = []
+
+            def late_write_into_logs(entry):
+                if entry.name == "logs" and not fired:
+                    fired.append("hook")
+                    raise OSError(errno.ENOTEMPTY, "Directory not empty", entry.path)
+                return real_remove(entry)
+
+            self.sleep.side_effect = lambda *_: _swap_for_link(data_dir, victim)
+            with (
+                patch.object(cmd_uninstall, "_remove_tree_entry", side_effect=late_write_into_logs),
+                self.assertRaises(click.ClickException),
+            ):
+                self._remove(data_dir)
+
+            self.assertEqual(fired, ["hook"])
+            self.assertTrue((victim / "logs" / "keep-log.txt").is_file())
+            self.assertTrue((victim / "config.yaml").is_file())
+
+    def test_folder_removed_by_another_uninstall_during_the_pause_is_done(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            self._swap_during_the_pause_after_the_last_rmdir(data_dir, lambda: shutil.rmtree(data_dir))
+
+            self.assertFalse(data_dir.exists())
+
+    def test_unswapped_folder_still_retries_and_is_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            self._swap_during_the_pause_after_the_last_rmdir(data_dir, lambda: None)
+
+            self.assertFalse(data_dir.exists())
 
 
 if __name__ == "__main__":
