@@ -11,18 +11,9 @@
 """Check that every installed distribution's requirements are met.
 
 This is ``pip check`` / ``uv pip check`` for DefenseClaw's managed Python
-environments, with one allowance (GAP-0020): MCP Scanner 4.8.7 pins
-``litellm==1.93.2``, which carries GHSA-w4c7-34wj-hqm8, GHSA-g5ff-637f-6q2m
-and CVE-2026-114612. DefenseClaw overrides that pin (``[tool.uv]
-override-dependencies`` in pyproject.toml), and every installer installs the
-complete hash-pinned lock with ``--no-deps``, so the environment holds the
-secure LiteLLM instead. The allowance covers only that distribution
-version, that requirement, and an installed LiteLLM inside DefenseClaw's
-secure range; any other unmet requirement still fails.
-
-TODO(mcp-scanner 4.8.8): cisco-ai-defense/mcp-scanner#295 relaxes the pin.
-Once DefenseClaw pins a release that admits the secure LiteLLM, empty
-ALLOWED_OVERRIDES and this is a plain dependency check again.
+environments: every installer installs the complete hash-pinned lock with
+``--no-deps``, so nothing else checks that the installed set agrees with
+each package's own metadata. It allows no exceptions.
 
 Usage: python -I check_python_dependency_metadata.py [--path SITE_PACKAGES ...]
 Exit 0 when consistent, 1 with one line per problem otherwise.
@@ -39,12 +30,6 @@ from packaging.requirements import InvalidRequirement, Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 
-# (distribution, its exact version, the requirement it declares) ->
-# the range the installed package must be in for the override to stand.
-ALLOWED_OVERRIDES: dict[tuple[str, str, str], tuple[str, str]] = {
-    ("cisco-ai-mcp-scanner", "4.8.7", "litellm==1.93.2"): ("litellm", ">=1.103.10,<1.104.0"),
-}
-
 
 def _environment(extra: str = "") -> dict[str, str]:
     return {"extra": extra}
@@ -59,10 +44,20 @@ def problems(paths: list[str] | None = None) -> list[str]:
             installed.setdefault(canonicalize_name(name), dist.version)
     found: list[str] = []
     python_version = platform.python_version()
+    checked: dict[str, str] = {}
     for dist in dists:
         name = dist.metadata.get("Name")
         if not name:
             continue
+        key = canonicalize_name(name)
+        if key in checked:
+            # A venv whose lib64 links to lib (RHEL) lists every distribution
+            # twice: the same version is the same files. Two versions are two
+            # installed copies, and both are checked.
+            if checked[key] == dist.version:
+                continue
+            found.append(f"{name}: installed twice, {checked[key]} and {dist.version}")
+        checked.setdefault(key, dist.version)
         requires_python = dist.metadata.get("Requires-Python")
         if requires_python and not SpecifierSet(requires_python).contains(python_version, prereleases=True):
             found.append(f"{name} {dist.version}: Python {python_version} violates Requires-Python {requires_python}")
@@ -80,10 +75,6 @@ def problems(paths: list[str] | None = None) -> list[str]:
                 found.append(f"{name} {dist.version}: missing {requirement.name}")
                 continue
             if not requirement.specifier or requirement.specifier.contains(version, prereleases=True):
-                continue
-            declared = f"{key}{requirement.specifier}"
-            allowed = ALLOWED_OVERRIDES.get((canonicalize_name(name), dist.version, declared))
-            if allowed and allowed[0] == key and SpecifierSet(allowed[1]).contains(version, prereleases=True):
                 continue
             found.append(f"{name} {dist.version}: {requirement.name} {version} violates {requirement.specifier}")
     return found

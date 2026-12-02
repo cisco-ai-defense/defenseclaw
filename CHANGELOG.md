@@ -12,6 +12,7 @@ for current behavior.
 
 ### Changed
 - **egrep and fgrep searches of a credential file are judged like grep.** A content search (grep, egrep, fgrep, rg) of your own `.git-credentials`, `.netrc` or `.pgpass` alerts in the default and permissive packs and is blocked in the strict pack and in managed installs, as a grep search already was.
+- **MCP Scanner 4.8.8.** DefenseClaw now installs `cisco-ai-mcp-scanner` 4.8.8. It accepts the LiteLLM release DefenseClaw requires and scans HTTP MCP servers built on older MCP TypeScript SDK releases. Its bundled YARA rules change what MCP scans report: fewer false positives on ordinary tool descriptions, real private key headers now match, and the prompt injection rule now also catches phrasings such as "ignore all previous instructions", so a server that scanned clean before can now report a finding. The skill scanner stays on `cisco-ai-skill-scanner` 2.3.2, the newest release.
 
 ## [Unreleased] — 1.0.11
 
