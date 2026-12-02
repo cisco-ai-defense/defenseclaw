@@ -154,7 +154,9 @@ var semanticOwners = buildSemanticOwners(map[string]semanticOwner{
 	"CMD-PIPE-WGET": {
 		prerequisite:     wgetDownloadExecPrerequisite,
 		suppressFallback: authoritativeSemanticSafeNegative,
-		alertOnly:        true,
+		// As CMD-PIPE-CURL: alert in default and permissive, block in strict.
+		alertOnly:          true,
+		strictBlocksProven: true,
 	},
 	"CMD-PYTHON-SOCKET-CONNECT": {
 		prerequisite: func(facts actionfacts.Facts) bool {
