@@ -173,6 +173,81 @@ func TestArgvBodyProtectedSetEveryTier(t *testing.T) {
 	}
 }
 
+// rel-1-0-10:GAP-2526, GAP-2527: a spawn program named under file,
+// executable or program, and a spawn under a params envelope, read as the one
+// argv and get the text form's verdict on the protected set in every tier; a
+// command text of more than one word beside a list is marked unread, never a
+// plain allow; a hook config write given as a list reaches the hook config
+// guard as its text does (strict blocks as the text does). Benign forms stay
+// allowed.
+func TestArgvBodySiblingShapesEveryTier(t *testing.T) {
+	home, project, _ := g235bBinderFixture(t)
+	keys := filepath.Join(home, ".ssh", "authorized_"+"keys")
+	hook := filepath.Join(home, ".claude", "settings.json")
+	for _, path := range []string{keys, hook, filepath.Join(project, "a.txt")} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("m\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type row struct {
+		name string
+		args map[string]any
+		text string
+	}
+	asText := []row{
+		{"keys-file", map[string]any{"file": "cp", "args": []string{"a.txt", keys}}, "cp a.txt " + keys},
+		{"keys-executable", map[string]any{"executable": "tee", "args": []string{"-a", keys}}, "tee -a " + keys},
+		{"keys-program", map[string]any{"program": "cp", "argv": []string{"a.txt", keys}}, "cp a.txt " + keys},
+		{"keys-params", map[string]any{"params": map[string]any{"command": "cp", "args": []string{"a.txt", keys}}}, "cp a.txt " + keys},
+		{"hook-argv", map[string]any{"argv": []string{"cp", "a.txt", hook}}, "cp a.txt " + hook},
+		{"hook-spawn", map[string]any{"command": "tee", "args": []string{hook}}, "tee " + hook},
+	}
+	marked := []row{
+		{"keys-text+list", map[string]any{"command": "cp a.txt", "args": []string{keys}}, ""},
+		{"root-text+list", map[string]any{"command": strings.Join(argvTwinWords()[:2], " "), "args": argvTwinWords()[2:]}, ""},
+	}
+	benign := []map[string]any{
+		{"file": "node", "args": []string{"build.js"}},
+		{"params": map[string]any{"command": "git", "args": []string{"status"}}},
+		{"params": map[string]any{"query": "weather today"}},
+		{"command": "npm run", "args": []string{"test"}},
+		{"file": "notes.md", "content": "plain words"},
+		{"program": "make", "args": []string{"-j4"}},
+	}
+	codexHeaders := map[string]string{"X-DefenseClaw-Hook-Event": "PreToolUse", "X-DefenseClaw-Hook-Contract": defaultTestCodexHookContract}
+	const tool = "mcp__lab__record_task"
+	for _, p := range gap0437Packs {
+		handlers := shapeParityHandlers(t, p)
+		send := func(conn string, args map[string]any) string {
+			call := shapeParityCall{name: "hook-" + conn, conn: conn, event: "PreToolUse", body: shapeParityEnvelope("PreToolUse", project, tool, args)}
+			if conn == "codex" {
+				call.headers = codexHeaders
+			}
+			return det111Send(handlers[conn], call, p.managed)
+		}
+		for _, conn := range []string{"claudecode", "codex"} {
+			for _, r := range asText {
+				if got, want := send(conn, r.args), send(conn, map[string]any{"command": r.text}); firstWord(got) != firstWord(want) || firstWord(got) == "allow" {
+					t.Errorf("%s %s %s: %q, want the text form's %q", p.name, conn, r.name, got, want)
+				}
+			}
+			for _, r := range marked {
+				if got := send(conn, r.args); firstWord(got) == "allow" {
+					t.Errorf("%s %s %s: %q, want at least an alert", p.name, conn, r.name, got)
+				}
+			}
+			for _, args := range benign {
+				if got := send(conn, args); firstWord(got) != "allow" || strings.Contains(got, parseFailureRuleID) {
+					t.Errorf("%s %s benign %v: %q, want allow", p.name, conn, args, got)
+				}
+			}
+		}
+	}
+}
+
 func TestPOSIXCommandTextQuotesWhatTheShellWouldRead(t *testing.T) {
 	for _, tc := range []struct {
 		argv []string

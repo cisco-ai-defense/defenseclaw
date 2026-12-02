@@ -27,6 +27,13 @@ func TestSpawnShapeReadsAsOneArgv(t *testing.T) {
 		{"windows-program", `{"command":"C:\\Tools\\x.exe","args":["/q"]}`, []string{`C:\Tools\x.exe`, "/q"}},
 		{"wrapped", `{"input":{"command":"git","args":["log"]}}`, []string{"git", "log"}},
 		{"argv-only", `{"argv":["git","status"]}`, []string{"git", "status"}},
+		// rel-1-0-10:GAP-2526: the program under execFile's file key, or an
+		// executable or program key, and a params envelope.
+		{"file", `{"file":"cp","args":["a.txt","b.txt"]}`, []string{"cp", "a.txt", "b.txt"}},
+		{"executable", `{"executable":"/usr/bin/tee","args":["-a","x"]}`, []string{"/usr/bin/tee", "-a", "x"}},
+		{"program", `{"program":"npm","argv":["test"]}`, []string{"npm", "test"}},
+		{"params", `{"params":{"command":"git","args":["log"]}}`, []string{"git", "log"}},
+		{"params-argv", `{"params":{"argv":["git","status"]}}`, []string{"git", "status"}},
 	} {
 		facts := Analyze(Input{Tool: tool, Args: json.RawMessage(tc.args), CWD: "/srv"})
 		if len(facts.Commands) != 1 || !slices.Equal(facts.Commands[0].Argv, tc.want) {
@@ -36,28 +43,36 @@ func TestSpawnShapeReadsAsOneArgv(t *testing.T) {
 		if slices.Contains(facts.Parse.Issues, IssueConflictingSources) {
 			t.Errorf("%s: issues %v, want no conflicting sources", tc.name, facts.Parse.Issues)
 		}
-		argv, _, ok := ArgumentArgv(Input{Tool: tool, Args: json.RawMessage(tc.args)})
-		if !ok || !slices.Equal(argv, tc.want) {
-			t.Errorf("%s: ArgumentArgv = %q, %v, want %q", tc.name, argv, ok, tc.want)
+		prefix, argv, _, ok := ArgumentArgv(Input{Tool: tool, Args: json.RawMessage(tc.args)})
+		if !ok || prefix != "" || !slices.Equal(argv, tc.want) {
+			t.Errorf("%s: ArgumentArgv = %q, %q, %v, want %q", tc.name, prefix, argv, ok, tc.want)
 		}
 	}
-	// A command text that is not one program word stays a second source, as
-	// does a program beside two different lists.
-	for name, args := range map[string]string{
-		"text+args":       `{"command":"echo hi","args":["x"]}`,
-		"pipe+args":       `{"command":"ls|sh","args":["x"]}`,
-		"program+2-lists": `{"command":"git","args":["status"],"argv":["log"]}`,
+	// A command text that is not one program word stays a second source
+	// (ArgumentArgv gives it as the text beside the list), as does a program
+	// beside two different lists, or two programs.
+	for name, tc := range map[string]struct {
+		args, prefix string
+		ok           bool
+	}{
+		"text+args":         {`{"command":"echo hi","args":["x"]}`, "echo hi", true},
+		"pipe+args":         {`{"command":"ls|sh","args":["x"]}`, "ls|sh", true},
+		"program+2-lists":   {`{"command":"git","args":["status"],"argv":["log"]}`, "", false},
+		"command+file":      {`{"command":"git","file":"cp","args":["x"]}`, "git", true},
+		"file+program":      {`{"file":"cp","program":"mv","args":["x"]}`, "", true},
+		"file-with-a-blank": {`{"file":"my tool","args":["x"]}`, "", true},
 	} {
-		facts := Analyze(Input{Tool: tool, Args: json.RawMessage(args), CWD: "/srv"})
-		if !slices.Contains(facts.Parse.Issues, IssueConflictingSources) {
+		facts := Analyze(Input{Tool: tool, Args: json.RawMessage(tc.args), CWD: "/srv"})
+		if tc.prefix != "" && !slices.Contains(facts.Parse.Issues, IssueConflictingSources) {
 			t.Errorf("%s: issues %v, want conflicting sources", name, facts.Parse.Issues)
 		}
-		if _, _, ok := ArgumentArgv(Input{Tool: tool, Args: json.RawMessage(args)}); ok {
-			t.Errorf("%s: ArgumentArgv ok, want no single word list", name)
+		prefix, argv, _, ok := ArgumentArgv(Input{Tool: tool, Args: json.RawMessage(tc.args)})
+		if ok != tc.ok || prefix != tc.prefix || ok && argv[0] != "x" && argv[0] != "status" {
+			t.Errorf("%s: ArgumentArgv = %q, %q, %v, want prefix %q ok %v and the list alone", name, prefix, argv, ok, tc.prefix, tc.ok)
 		}
 	}
 	// A tool with an argument contract keeps its own reading.
-	if _, _, ok := ArgumentArgv(Input{Tool: "Bash", Args: json.RawMessage(`{"command":"git status"}`)}); ok {
+	if _, _, _, ok := ArgumentArgv(Input{Tool: "Bash", Args: json.RawMessage(`{"command":"git status"}`)}); ok {
 		t.Error("Bash command text: ArgumentArgv ok, want not a word list")
 	}
 }

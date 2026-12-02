@@ -2299,6 +2299,20 @@ func agentHookConfigRawShellCommand(input actionfacts.Input) string {
 	if input.Command != "" {
 		return input.Command
 	}
+	if !actionfacts.KnownTool(input.Tool) {
+		// A generic tool's command given as a word list (or a spawn
+		// program and its list) is read as its text, as the text form is,
+		// so the hook config and control guards judge it in every tier;
+		// its command key, if any, names only the program
+		// (rel-1-0-10:GAP-2527). The answer depends on the bytes only on
+		// such a tool.
+		if text := memoArgsBytes(argsArgvCommandText, input.Args, func() string {
+			text, _, _ := argumentArgvText(input, false)
+			return text
+		}); text != "" {
+			return text
+		}
+	}
 	return memoArgsBytes(argsRawShellCommand, input.Args, func() string {
 		return decodeAgentHookConfigRawShellCommand(input.Args)
 	})
