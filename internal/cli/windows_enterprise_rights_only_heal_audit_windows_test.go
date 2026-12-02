@@ -33,9 +33,11 @@ func rightsOnlyHealAuditFixture(t *testing.T) (string, *[]audit.Event, *error) {
 		windowsHeldSwapNow = prevNow
 		windowsRightsOnlyHealAuditFails, windowsRightsOnlyHealAuditNext, windowsRightsOnlyHealAuditLastErr = 0, time.Time{}, ""
 		windowsRightsOnlyHealAuditRejects = map[string]int{}
+		windowsRightsOnlyHealAuditCompleted = map[string]struct{}{}
 	})
 	windowsRightsOnlyHealAuditFails, windowsRightsOnlyHealAuditNext, windowsRightsOnlyHealAuditLastErr = 0, time.Time{}, ""
 	windowsRightsOnlyHealAuditRejects = map[string]int{}
+	windowsRightsOnlyHealAuditCompleted = map[string]struct{}{}
 	windowsRightsOnlyHealAuditDir = func() (string, error) { return dir, nil }
 	windowsRightsOnlyHealAuditWrite = func(path string, data []byte) error { return os.WriteFile(path, data, 0o600) }
 	windowsRightsOnlyHealAuditTrusted = func(string) bool { return true }

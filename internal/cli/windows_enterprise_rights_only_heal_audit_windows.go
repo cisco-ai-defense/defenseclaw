@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
@@ -51,15 +52,17 @@ var (
 	windowsRightsOnlyHealAuditWrite   = writeWindowsBundleAdminFile
 	windowsRightsOnlyHealAuditTrusted = managed.WindowsAdminOnlyRecord
 	windowsRightsOnlyHealAuditPost    = postWindowsManagedAuditEvent
+	windowsRightsOnlyHealAuditSeq     atomic.Uint64
 )
 
 // The guardian's delivery state.
 var (
-	windowsRightsOnlyHealAuditMu      sync.Mutex
-	windowsRightsOnlyHealAuditFails   int
-	windowsRightsOnlyHealAuditNext    time.Time
-	windowsRightsOnlyHealAuditLastErr string
-	windowsRightsOnlyHealAuditRejects = map[string]int{}
+	windowsRightsOnlyHealAuditMu        sync.Mutex
+	windowsRightsOnlyHealAuditFails     int
+	windowsRightsOnlyHealAuditNext      time.Time
+	windowsRightsOnlyHealAuditLastErr   string
+	windowsRightsOnlyHealAuditRejects   = map[string]int{}
+	windowsRightsOnlyHealAuditCompleted = map[string]struct{}{}
 )
 
 // windowsRightsOnlyHealAuditEvent is the audit row of one heal by actor.
@@ -97,7 +100,7 @@ func saveWindowsRightsOnlyHealAudit(actor string, h managed.RightsOnlyHealed) {
 				"reason": fmt.Sprintf("%d rights-only heal audit rows were waiting for the gateway; dropped the oldest", len(names)),
 			})
 		}
-		name := fmt.Sprintf("%s%020d-%d%s", windowsRightsOnlyHealAuditPrefix, at.UnixNano(), os.Getpid(), windowsRightsOnlyHealAuditSuffix)
+		name := fmt.Sprintf("%s%020d-%d-%020d%s", windowsRightsOnlyHealAuditPrefix, at.UnixNano(), os.Getpid(), windowsRightsOnlyHealAuditSeq.Add(1), windowsRightsOnlyHealAuditSuffix)
 		err = windowsRightsOnlyHealAuditWrite(filepath.Join(dir, name), data)
 	}
 	if err != nil {
@@ -146,7 +149,13 @@ func (e windowsRightsOnlyHealAuditInvalid) Error() string { return e.reason }
 // its access list and only its read fails.
 func readWindowsRightsOnlyHealAudit(path string) (audit.Event, error) {
 	var event audit.Event
+	if _, err := os.Lstat(path); err != nil {
+		return event, err
+	}
 	if !windowsRightsOnlyHealAuditTrusted(path) {
+		if _, err := os.Lstat(path); err != nil {
+			return event, err
+		}
 		return event, windowsRightsOnlyHealAuditInvalid{"an account other than the administrators can change it"}
 	}
 	file, err := os.Open(path)
@@ -190,15 +199,31 @@ func deliverWindowsRightsOnlyHealAudit(stderr io.Writer) {
 	if err != nil {
 		return
 	}
+	for name := range windowsRightsOnlyHealAuditCompleted {
+		if _, err := os.Lstat(filepath.Join(dir, name)); errors.Is(err, fs.ErrNotExist) {
+			delete(windowsRightsOnlyHealAuditCompleted, name)
+		}
+	}
 	var failure, unread error
 	for _, name := range windowsRightsOnlyHealAuditFiles(dir) {
 		path := filepath.Join(dir, name)
+		if _, completed := windowsRightsOnlyHealAuditCompleted[name]; completed {
+			if err := os.Remove(path); err == nil || errors.Is(err, fs.ErrNotExist) {
+				delete(windowsRightsOnlyHealAuditCompleted, name)
+			} else {
+				unread = err
+			}
+			continue
+		}
 		event, err := readWindowsRightsOnlyHealAudit(path)
 		var invalid windowsRightsOnlyHealAuditInvalid
 		switch {
 		case errors.As(err, &invalid):
-			fmt.Fprintf(stderr, "[hook-guardian] warn: removed the rights-only heal audit row %s, which it cannot send: %v\n", path, err)
-			_ = os.Remove(path)
+			if removeErr := os.Remove(path); removeErr == nil || errors.Is(removeErr, fs.ErrNotExist) {
+				fmt.Fprintf(stderr, "[hook-guardian] warn: removed the rights-only heal audit row %s, which it cannot send: %v\n", path, err)
+			} else {
+				unread = removeErr
+			}
 			continue
 		case errors.Is(err, fs.ErrNotExist):
 			continue
@@ -207,7 +232,12 @@ func deliverWindowsRightsOnlyHealAudit(stderr io.Writer) {
 			continue
 		}
 		if failure = windowsRightsOnlyHealAuditPost(event); failure == nil {
-			_ = os.Remove(path)
+			windowsRightsOnlyHealAuditCompleted[name] = struct{}{}
+			if removeErr := os.Remove(path); removeErr == nil || errors.Is(removeErr, fs.ErrNotExist) {
+				delete(windowsRightsOnlyHealAuditCompleted, name)
+			} else {
+				unread = removeErr
+			}
 			delete(windowsRightsOnlyHealAuditRejects, name)
 			continue
 		}
@@ -216,7 +246,12 @@ func deliverWindowsRightsOnlyHealAudit(stderr io.Writer) {
 			if windowsRightsOnlyHealAuditRejects[name]++; windowsRightsOnlyHealAuditRejects[name] >= windowsHolderAuditMaxRejects {
 				fmt.Fprintf(stderr, "[hook-guardian] warn: dropped the rights-only heal audit row for %s (%s): the gateway refused it %d times (%v)\n",
 					event.Target, event.Timestamp.Format(time.RFC3339), windowsRightsOnlyHealAuditRejects[name], failure)
-				_ = os.Remove(path)
+				windowsRightsOnlyHealAuditCompleted[name] = struct{}{}
+				if removeErr := os.Remove(path); removeErr == nil || errors.Is(removeErr, fs.ErrNotExist) {
+					delete(windowsRightsOnlyHealAuditCompleted, name)
+				} else {
+					unread = removeErr
+				}
 				delete(windowsRightsOnlyHealAuditRejects, name)
 				failure = nil
 				continue
