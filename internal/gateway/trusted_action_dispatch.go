@@ -696,9 +696,11 @@ func dispatchTrustedActionOnceIn(
 		}()
 	}
 	request.grammarPlacementTwin = false
-	// A shell fed its program on standard input on a Windows host is marked
-	// unmodeled (windowsStdinProgramMarked): an alert, never a block.
-	if windowsStdinProgramMarked(request) {
+	// A shell fed its program on standard input, or Windows PowerShell given
+	// its command as a plain argument, on a Windows host is marked unmodeled
+	// (windowsStdinProgramMarked, windowsPositionalCommandMarked): an alert,
+	// never a block.
+	if windowsStdinProgramMarked(request) || windowsPositionalCommandMarked(request) {
 		defer func() {
 			findings = withTwinAlerts(findings, trustedActionUnresolvedBodyFindings(request.EnforcementCapable))
 		}()
@@ -13928,6 +13930,23 @@ func windowsStdinProgramMarked(request trustedActionRequest) bool {
 	}
 	command, ok := trustedBashCommandInput(request.Input)
 	return ok && hookpaths.WindowsShellReadsPipedProgram(command)
+}
+
+// windowsPositionalCommandMarked reports a call on a Windows hook host that
+// runs Windows PowerShell with its command text as a plain argument
+// (powershell "...", cmd /c powershell.exe "..."), which Windows PowerShell
+// takes as -Command (hookpaths.WindowsPowerShellReadsPositionalCommand). The
+// readers take a nested body only after -Command or -EncodedCommand, so a
+// download-and-run in that body was allowed with no finding in every tier.
+// Such a call takes the unresolved-body marker as
+// windowsStdinProgramMarked does: an alert in every pack, never a block, and
+// a stronger finding of the call stays.
+func windowsPositionalCommandMarked(request trustedActionRequest) bool {
+	if !windowsHookHost() || request.readingTwin || request.simpleCommandPass {
+		return false
+	}
+	command, ok := trustedBashCommandInput(request.Input)
+	return ok && hookpaths.WindowsPowerShellReadsPositionalCommand(command)
 }
 
 // withTwinAlerts adds to findings the alerts of twin, the reading a call had
