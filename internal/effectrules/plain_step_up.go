@@ -59,8 +59,7 @@ func soleNoncanonicalTargetReason(reasons []effects.Reason) bool {
 }
 
 func (p *plainStepUpProof) place(raw string) (string, bool) {
-	if !strings.HasPrefix(raw, "/") || strings.Contains(raw, "//") ||
-		strings.Contains(raw, "/./") || strings.HasSuffix(raw, "/.") {
+	if !strings.HasPrefix(raw, "/") {
 		return "", false
 	}
 	if p.checked == nil {
@@ -72,7 +71,7 @@ func (p *plainStepUpProof) place(raw string) (string, bool) {
 	for _, segment := range segments {
 		switch segment {
 		case "", ".":
-			return "", false
+			continue // a repeated slash or a . names the same folder whatever the links are
 		case "..":
 			if len(stack) == 0 {
 				return "", false

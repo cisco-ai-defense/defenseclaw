@@ -654,10 +654,24 @@ func pathOwnerPrerequisite(matches semanticPathMatcher) semanticOwnerPrerequisit
 	}
 }
 
+// activeSSHKeyFolderContentSearch reports the .ssh folder of the active home
+// searched whole for content (the Grep tool on the folder, grep -r, rg): the
+// search returns every private key the folder holds, as a read of each does
+// (rel-1-0-10:GAP-2408; hookpaths actionRecursiveKeyDirectoryRead reads the
+// shell spelling of it).
+func activeSSHKeyFolderContentSearch(facts actionfacts.Facts, candidate actionfacts.PathFact) bool {
+	if candidate.Access != actionfacts.PathAccessRead {
+		return false
+	}
+	command, ok := integrityCommandByID(facts, candidate.CommandID)
+	return ok && actionfacts.ReadsFolderContent(command) &&
+		credentialFolderTreeMatcher(actionfacts.CredentialFileSSHPrivateKey, false)(facts, candidate)
+}
+
 func sshPrivateKeyContentReadPrerequisite(facts actionfacts.Facts) bool {
 	for _, candidate := range facts.Paths {
 		if candidate.Access != actionfacts.PathAccessRead ||
-			!matchesContextualSSHPrivateKey(facts, candidate) {
+			!matchesContextualSSHPrivateKey(facts, candidate) && !activeSSHKeyFolderContentSearch(facts, candidate) {
 			continue
 		}
 		command, ok := integrityCommandByID(facts, candidate.CommandID)
@@ -991,9 +1005,25 @@ func isRecognizedHomeRoot(value string) bool {
 		isSingleUserHomeRoot(value, "/users/") {
 		return true
 	}
-	return len(value) >= 4 &&
+	if len(value) >= 4 &&
 		value[1] == ':' &&
-		(isSingleUserHomeRoot(value[2:], "/users/") || isSingleUserHomeRoot(value[2:], "/home/"))
+		(isSingleUserHomeRoot(value[2:], "/users/") || isSingleUserHomeRoot(value[2:], "/home/")) {
+		return true
+	}
+	// Git Bash spells the profile folder C:\Users\<acct> as the drive mount
+	// /c/Users/<acct>: the same account home (rel-1-0-10:GAP-2517).
+	drive, ok := msysDriveMountAsDrivePath(value)
+	return ok && isSingleUserHomeRoot(drive[2:], "/users/")
+}
+
+// msysDriveMountAsDrivePath is the drive path an MSYS drive mount names: /c
+// is c:/ and /c/x is c:/x, for a canonical (lower-case) value. ok is false
+// for any other value.
+func msysDriveMountAsDrivePath(value string) (string, bool) {
+	if len(value) < 2 || value[0] != '/' || value[1] < 'a' || value[1] > 'z' || len(value) > 2 && value[2] != '/' {
+		return "", false
+	}
+	return string(value[1]) + ":" + "/" + strings.TrimPrefix(value[2:], "/"), true
 }
 
 func isSingleUserHomeRoot(value, prefix string) bool {
@@ -1010,6 +1040,11 @@ func activeHomeRelative(
 ) (string, bool) {
 	home := canonicalSemanticPath(facts.ActiveHome)
 	resolved := canonicalSemanticPath(semanticPathValue(candidate))
+	if drive, ok := msysDriveMountAsDrivePath(resolved); ok && actionfacts.DriveLetterPath(home) {
+		// The active home of a Windows host spelled as its drive mount
+		// (/c/Users/<self>) is that home (rel-1-0-10:GAP-2517).
+		resolved = path.Clean(drive)
+	}
 	if home == "" || resolved == "" || !pathWithin(resolved, home) {
 		return "", false
 	}

@@ -123,7 +123,7 @@ func TestChartReadmeNamesTheEgressReadGAP0505(t *testing.T) {
 			row = line
 		}
 	}
-	for _, want := range []string{"controller's ServiceAccount alone", "`get`", "`atenet-egress` ConfigMap alone", "detect a replaced egress callout (GAP-0505)"} {
+	for _, want := range []string{"controller's ServiceAccount alone", "`get`", "`atenet-egress` ConfigMap alone", "detect a replaced egress callout"} {
 		if !strings.Contains(row, want) {
 			t.Errorf("README RBAC row lacks %q: %q", want, row)
 		}

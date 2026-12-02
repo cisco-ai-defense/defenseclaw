@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -295,11 +294,12 @@ func readHostRootCapped(limit int) {
 }
 
 // processCPUTime is the CPU time this process has used (user plus system),
-// the work of the answers measured, not the time a loaded box made them wait.
+// or zero when it cannot be read.
 func processCPUTime() time.Duration {
-	var usage syscall.Rusage
-	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &usage); err != nil {
+	cpu, err := processCPUTimeErr()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "process CPU time: %v\n", err)
 		return 0
 	}
-	return time.Duration(usage.Utime.Nano() + usage.Stime.Nano())
+	return cpu
 }

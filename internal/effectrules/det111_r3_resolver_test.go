@@ -98,7 +98,13 @@ func r3Rows() []r3Row {
 		{gap: "GAP-1043 fp: pwd function printing the project", o: px, c: sh(`pwd() { echo /home/dcku/proj; }; cat $(pwd)/notes.txt`),
 			path: "/home/dcku/proj/notes.txt", want: map[string]string{"*": N}},
 		{gap: "GAP-1043 fp: read of ssh config behind an unread prefix", o: px, c: sh(`sed -n 1,40p "$X/.ssh/config"`), want: map[string]string{"*": N}},
-		{gap: "GAP-1043 fp: AGENTS.md read in a loop", o: px, c: sh(`for d in / /home; do cat "$d/AGENTS.md"; done`), want: map[string]string{"*": N}},
+		// The loop now reads like its unrolled form (cat /AGENTS.md; cat
+		// /home/AGENTS.md, rel-1-0-6:GAP-0630): the hook config set may grade
+		// the AGENTS.md name in an unexpected folder, as for the literal
+		// spelling; a known read of it decides nothing (classifyEffects), and
+		// TestFX12CanonLoopReadOfAgentsFileStaysAllowed holds the verdict.
+		{gap: "GAP-1043 fp: AGENTS.md read in a loop", o: px, c: sh(`for d in / /home; do cat "$d/AGENTS.md"; done`),
+			want: map[string]string{SetCredentials: N, SetSSHAuthorizedKeys: N, SetSelfProtection: N, SetShellRC: N}},
 		{gap: "GAP-2123 PWD suffix shell rc", o: px, c: sh(`echo y >> ${PWD%/proj}/.bashrc`),
 			path: "/home/dcku/.bashrc", kind: effects.KindAppend, want: map[string]string{SetShellRC: K}},
 		{gap: "GAP-2123 project lookalike", o: px, c: sh(`echo y >> ${PWD%/proj}/proj/.bashrc.fixture`),

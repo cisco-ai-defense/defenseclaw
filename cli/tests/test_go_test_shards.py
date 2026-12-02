@@ -389,6 +389,34 @@ def test_linux_gateway_shard_timeouts_fit_the_job() -> None:
         assert shard_timeout_seconds(shard, seconds) >= planned * go_test_shards.TIMEOUT_HEADROOM
 
 
+def _gateway_coverage_shard_count(root: Path) -> int:
+    job = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"][
+        "go-test-gateway-coverage"
+    ]
+    shards = int(next(step["env"]["GO_TEST_SHARDS"] for step in job["steps"] if "GO_TEST_SHARDS" in step.get("env", {})))
+    assert job["strategy"]["matrix"]["shard"] == list(range(shards))
+    return shards
+
+
+def test_linux_gateway_coverage_shards_cover_every_test_inside_the_job() -> None:
+    # The coverage shards plan on the plain -covermode=atomic times
+    # (go-linux-cover.json): every gateway test in exactly one shard, and no
+    # shard at the cap.
+    root = Path(__file__).resolve().parents[2]
+    seconds = json.loads((root / "scripts/test-timings/go-linux-cover.json").read_text(encoding="utf-8"))["tests"][
+        "internal/gateway"
+    ]
+    files = discover_test_files(root / "internal/gateway")
+    shards = partition_test_files(files, _gateway_coverage_shard_count(root), seconds)
+    names = [name for _, file_names in files for name in file_names]
+    assert check_exact_cover(shards, names) == []
+    weigh = go_test_shards.test_weigher(seconds)
+    for index, shard in enumerate(shards):
+        planned = sum(weigh(name) for name in shard)
+        wanted = planned * go_test_shards.TIMEOUT_HEADROOM + go_test_shards.TIMEOUT_PAD_SECONDS
+        assert wanted < go_test_shards.TIMEOUT_CAP_SECONDS, (index, planned)
+
+
 def test_linux_audit_shard_timeouts_fit_the_job() -> None:
     # Four audit shards planned 523 s each against a flat 11m -timeout
     # (rel-1-0-10:GAP-1216); five keep the planned time and its 1.5x headroom
@@ -417,7 +445,7 @@ def test_shard_timeout_is_the_planned_time_with_headroom_inside_floor_and_cap(
 ) -> None:
     seconds = {"TestA": 300.0, "TestB": 100.0, "TestC": 10.0, "*": 0.5}
     assert shard_timeout_seconds(["TestA", "TestB"], seconds) == 660  # 400 x 1.5 + 60
-    assert shard_timeout_seconds(["TestC", "TestUnrecorded"], seconds) == 240  # floor
+    assert shard_timeout_seconds(["TestC", "TestUnrecorded"], seconds) == 600  # floor
     assert shard_timeout_seconds(["TestA", "TestB", "TestA2"], {**seconds, "TestA2": 300.0}) == 720  # cap
 
     package = tmp_path / "pkg" / "a"
@@ -430,7 +458,7 @@ def test_shard_timeout_is_the_planned_time_with_headroom_inside_floor_and_cap(
     timings.write_text(json.dumps({"tests": {"pkg/a": seconds}}), encoding="utf-8")
     monkeypatch.setattr(go_test_shards, "ROOT", tmp_path)
     argv = ["go_test_shards.py", "--package-dir", str(package), "--shard-count", "2", "--timings", str(timings)]
-    for index, want in ((0, "510s"), (1, "240s")):  # TestA alone; TestB + TestC (110 s) at the floor
+    for index, want in ((0, "600s"), (1, "600s")):  # TestA alone (510 s) and TestB + TestC (225 s): both at the floor
         monkeypatch.setattr(sys, "argv", [*argv, "--shard-index", str(index), "--timeout"])
         assert go_test_shards.main() == 0
         assert capsys.readouterr().out.strip() == want

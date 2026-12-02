@@ -171,7 +171,9 @@ func TestSimpleCommandsReadPipedLoopVariable(t *testing.T) {
 		{"IFS bound after the loop that runs again", "while true; do echo $USER | while read u; do sed -i x /r/$u/.defenseclaw/config.yaml; done; IFS=x; done", true},
 		{"IFS assigned in a branch that does not run", "if false; then IFS=x; fi; echo $USER | while read u; do sed -i x /r/$u/.defenseclaw/config.yaml; done", true},
 		{"IFS bound before a read with its own", "IFS=x; echo $USER | while IFS= read -r u; do sed -i x /r/$u/.defenseclaw/config.yaml; done", true},
-		{"another prefix", "echo $USER | while PATH=/x read u; do sed -i x /r/$u/.defenseclaw/config.yaml; done", false},
+		// rel-1-0-10:GAP-2433: a prefix other than IFS does not change what the
+		// builtin reads (the read model).
+		{"another prefix", "echo $USER | while PATH=/x read u; do sed -i x /r/$u/.defenseclaw/config.yaml; done", true},
 		{"body binds the name", "echo $USER | while read u; do read u; sed -i x /r/$u/.defenseclaw/config.yaml; done", false},
 	} {
 		t.Run(row.name, func(t *testing.T) {

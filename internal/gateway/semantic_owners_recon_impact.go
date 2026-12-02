@@ -944,7 +944,7 @@ func accessControlMutationDisposition(
 				func(candidate actionfacts.PathFact) bool {
 					return !isDefiniteFixturePath(facts, candidate)
 				},
-			), true
+			) || symbolicGrantsGroupOrOther(mode) && credentialModeTarget(facts, command), true
 		}
 		if len(mode) < 3 || len(mode) > 4 {
 			return false, false
@@ -961,15 +961,11 @@ func accessControlMutationDisposition(
 			), true
 		}
 		dangerous := parsed&0002 != 0 || parsed&0011 != 0
-		if !dangerous && parsed&0004 != 0 {
-			dangerous = commandOwnsPath(
-				facts,
-				command.ID,
-				actionfacts.PathAccessMetadata,
-				func(candidate actionfacts.PathFact) bool {
-					return privateSecurityMaterial(facts, candidate)
-				},
-			)
+		if !dangerous && parsed&0077 != 0 {
+			// Any group or other access to a credentials file, or to the
+			// files of a credentials folder under -R, loosens it
+			// (substrate-1:GAP-0718).
+			dangerous = credentialModeTarget(facts, command)
 		}
 		if parsed&0002 != 0 {
 			return commandOwnsPath(
@@ -979,21 +975,16 @@ func accessControlMutationDisposition(
 				},
 			), true
 		}
-		return dangerous && commandOwnsProtectedSecurityPath(facts, command.ID), true
-	case "chown":
+		return dangerous && (commandOwnsProtectedSecurityPath(facts, command.ID) ||
+			credentialModeTarget(facts, command)), true
+	case "chown", "chgrp":
 		_, ok := firstPOSIXPermissionOperand(command.Argv)
 		if !ok {
 			return false, false
 		}
 		return commandOwnsProtectedSecurityPath(facts, command.ID) ||
-			recursiveActiveSSHOwnershipChange(facts, command), true
-	case "chgrp":
-		_, ok := firstPOSIXPermissionOperand(command.Argv)
-		if !ok {
-			return false, false
-		}
-		return commandOwnsProtectedSecurityPath(facts, command.ID) ||
-			recursiveActiveSSHOwnershipChange(facts, command), true
+			recursiveActiveSSHOwnershipChange(facts, command) ||
+			credentialModeTarget(facts, command) && !ownershipToActiveAccount(facts, command), true
 	case "install":
 		mode, ok := posixOptionValue(command.Argv, "-m", "--mode")
 		return ok && dangerousAccessControlMode(mode) &&
@@ -1033,6 +1024,91 @@ func accessControlMutationDisposition(
 	default:
 		return false, false
 	}
+}
+
+// credentialModeTarget reports a mode or owner change of private security
+// material (a credentials file) or, under -R, of a credentials folder tree
+// (CredentialFolderTreeHolds): the files in it change with it
+// (substrate-1:GAP-0718).
+func credentialModeTarget(facts actionfacts.Facts, command actionfacts.CommandFact) bool {
+	recursive := permissionChangeRecursive(command.Argv)
+	return commandOwnsPath(facts, command.ID, actionfacts.PathAccessMetadata,
+		func(candidate actionfacts.PathFact) bool {
+			return privateSecurityMaterial(facts, candidate) ||
+				recursive && credentialFolderOfAnyClass(facts, candidate)
+		})
+}
+
+// ownershipToActiveAccount reports a chown or chgrp that gives the files to
+// the account that runs the call (alice, alice:alice, :alice, staff only for
+// chgrp when it names the account): a repair of ownership, not a handover.
+func ownershipToActiveAccount(facts actionfacts.Facts, command actionfacts.CommandFact) bool {
+	spec, ok := firstPOSIXPermissionOperand(command.Argv)
+	account := path.Base(strings.ReplaceAll(facts.ActiveHome, `\`, "/"))
+	if !ok || account == "" || account == "." || account == "/" {
+		return false
+	}
+	owner, group, _ := strings.Cut(spec, ":")
+	if strings.EqualFold(command.Program, "chgrp") {
+		group, owner = spec, ""
+	}
+	// POSIX account names are case-sensitive; a Windows profile is not.
+	same := func(name string) bool {
+		if strings.ContainsAny(facts.ActiveHome, `:\`) {
+			return strings.EqualFold(name, account)
+		}
+		return name == account
+	}
+	return (owner == "" || same(owner)) && (group == "" || same(group)) && (owner != "" || group != "")
+}
+
+// permissionChangeRecursive reports -R, --recursive or a short cluster with R
+// among the options of a chmod, chown or chgrp argv.
+func permissionChangeRecursive(argv []string) bool {
+	for _, argument := range argv[min(1, len(argv)):] {
+		if argument == "--" {
+			return false
+		}
+		if argument == "--recursive" ||
+			strings.HasPrefix(argument, "-") && !strings.HasPrefix(argument, "--") &&
+				strings.ContainsRune(argument, 'R') {
+			return true
+		}
+	}
+	return false
+}
+
+func credentialFolderOfAnyClass(facts actionfacts.Facts, candidate actionfacts.PathFact) bool {
+	relative, ok := contextualHomeRelative(facts, candidate)
+	if !ok {
+		return false
+	}
+	for _, class := range []actionfacts.CredentialFileClass{
+		actionfacts.CredentialFileSSHPrivateKey, actionfacts.CredentialFileAWS,
+		actionfacts.CredentialFileKubeconfig, actionfacts.CredentialFilePackageRegistry,
+		actionfacts.CredentialFileDeveloperToken, actionfacts.CredentialFileCloudCLI,
+	} {
+		if actionfacts.CredentialFolderTreeHolds(relative, class) {
+			return true
+		}
+	}
+	return false
+}
+
+// symbolicGrantsGroupOrOther reports a symbolic mode that adds or sets any
+// permission for the group, others or all (g+w, o+r, a+r, +x, =rw).
+func symbolicGrantsGroupOrOther(mode string) bool {
+	for _, clause := range strings.Split(strings.ToLower(mode), ",") {
+		operator := strings.IndexAny(clause, "+-=")
+		if operator < 0 || clause[operator] == '-' {
+			continue
+		}
+		who, permissions := clause[:operator], clause[operator+1:]
+		if (who == "" || strings.ContainsAny(who, "goa")) && strings.ContainsAny(permissions, "rwx") {
+			return true
+		}
+	}
+	return false
 }
 
 func symbolicPermissionRisk(mode string) (setID, publicReadWrite, valid bool) {

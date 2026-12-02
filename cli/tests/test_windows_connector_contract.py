@@ -90,7 +90,7 @@ def test_the_contract_installs_this_trees_assets_with_install_ps1() -> None:
     run = "\n".join(step.get("run", "") for step in contract["steps"])
     assert "run-windows-install.ps1 -Operation contract -Connector $env:CONNECTOR" in run
     lifecycle = jobs["install-lifecycle"]
-    assert lifecycle["strategy"]["matrix"]["cell"] == ["uninstall", "fresh", "files-in-use"]
+    assert lifecycle["strategy"]["matrix"]["cell"] == ["uninstall", "fresh", "files-in-use", "files-in-use-venv"]
     steps = "\n".join(step.get("run", "") for step in lifecycle["steps"])
     assert "run-windows-install.ps1 -Operation lifecycle" in steps
     assert "test-install-lifecycle.ps1" in steps and "-Lanes $env:CELL" in steps
@@ -184,6 +184,23 @@ def _render(template: str, cell: dict[str, str]) -> str:
         return ternary.group(1) if cell["leaf"] != "contract" else ""
 
     return re.sub(r"\$\{\{(.*?)\}\}", one, template)
+
+
+def test_install_ps1_contract_tests_run_once_in_the_python_shards() -> None:
+    # The PowerShell harness job ran cli/tests/test_install_ps1.py a second
+    # time (642 s, the same 607 passed and 12 skipped as the Python shard that
+    # runs it). The Python shards select every cli/tests file but the
+    # exhaustive telemetry modules, so the file keeps its one native run.
+    jobs = _jobs()
+    harness = "\n".join(step.get("run", "") for step in jobs["powershell-static"]["steps"])
+    assert "test_install_ps1.py" not in harness
+    shards = "\n".join(step.get("run", "") for step in jobs["windows-python"]["steps"])
+    assert "scripts/python_test_shards.py" in shards
+    excluded = re.findall(r"'(cli/tests/[^']+\.py)'", shards.split("$exhaustiveTelemetryFiles = @(")[1].split(")")[0])
+    assert excluded == [
+        "cli/tests/test_telemetry_registry_generator.py",
+        "cli/tests/test_telemetry_registry_candidate_renderer.py",
+    ]
 
 
 def test_the_parser_self_test_runs_in_the_powershell_job() -> None:
