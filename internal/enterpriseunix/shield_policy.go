@@ -48,6 +48,14 @@ var shieldLookup kernelpolicy.UserLookup = func(name string) (int, string, error
 	return uid, account.HomeDir, nil
 }
 
+// shieldInstalls resolves the enrolled accounts' native agent installs and
+// shieldWrite publishes the two files; tests replace both (the real writer
+// needs root).
+var (
+	shieldInstalls = kernelpolicy.ResolveInstalls
+	shieldWrite    = shirudo.WritePlan
+)
+
 // shieldPlanInput is the policy builder's input for this host: the
 // controls enterprise.kernel.controls turns on, the enrolled accounts of the
 // guardian manifest (plus machine-policy accounts, as the helper enrolls
@@ -81,7 +89,7 @@ func (e *Env) shieldPlanInput(observe bool) (shirudo.PlanInput, error) {
 	}
 	return shirudo.PlanInput{
 		Catalog:  kernel.MustLoad(),
-		Installs: kernelpolicy.ResolveInstalls(fsys, enrollment, kernelpolicy.ResolveOptions{ExtraPrefixes: validated.AgentPrefixes}),
+		Installs: shieldInstalls(fsys, enrollment, kernelpolicy.ResolveOptions{ExtraPrefixes: validated.AgentPrefixes}),
 		Homes:    homes, FS: fsys, Controls: intent.Controls,
 		Enforce: intent.Mode == config.TetragonModeEnforce && !observe,
 	}, nil
@@ -108,7 +116,7 @@ func (e *Env) writeShieldPolicy(rep *TetragonReport, out string, observe bool) i
 		rep.addError(codeChange, "build the shield policy: "+err.Error())
 		return enterprisestatus.UnixExitFailure
 	}
-	if err := shirudo.WritePlan(out, policy); err != nil {
+	if err := shieldWrite(out, policy); err != nil {
 		rep.addError(codeChange, "write the shield policy: "+err.Error())
 		return enterprisestatus.UnixExitFailure
 	}
