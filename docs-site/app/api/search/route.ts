@@ -13,7 +13,7 @@ export const revalidate = false;
 // URL but is not offered by search. The loader view keeps the page tree for
 // breadcrumbs and narrows only the page list.
 const pages = listedPages();
-const searchSource = { ...source, getPages: () => pages };
+const searchSource: typeof source = { ...source, getPages: () => pages };
 
 export const { staticGET: GET } = flexsearchFromSource(
   searchSource,
