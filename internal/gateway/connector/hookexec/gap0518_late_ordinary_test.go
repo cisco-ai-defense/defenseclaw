@@ -77,6 +77,22 @@ func lateOrdinaryPayload(t *testing.T, project string, command any) string {
 	return string(body)
 }
 
+// lateOrdinaryScanBudget is ten times the slowest of five wall-clock runs of
+// both late scans over command on this box right now, and at least floor.
+// The scans are the work the answer budget must leave room for; how long
+// they take is the box's, not the product's.
+func lateOrdinaryScanBudget(t *testing.T, project string, command any, floor time.Duration) time.Duration {
+	t.Helper()
+	payload := []byte(lateOrdinaryPayload(t, project, command))
+	var slowest time.Duration
+	for range 5 {
+		start := time.Now()
+		LateOrdinaryBothScans("", "claudecode", "PreToolUse", payload)
+		slowest = max(slowest, time.Since(start))
+	}
+	return max(floor, 10*slowest)
+}
+
 // TestGAP0518LateOrdinaryCallFollowsTheOutageMode: a per-user call that its
 // verified gateway took and did not answer by the deadline is no longer
 // denied when it plainly names nothing protected, in the tier whose outage
@@ -120,6 +136,13 @@ func TestGAP0518LateOrdinaryCallFollowsTheOutageMode(t *testing.T) {
 		words[i] = fmt.Sprintf("lo%d.txt", i)
 	}
 	long := "touch " + strings.Join(words, " ")
+	// The late scan of a 2000-operand call runs inside the answer budget (a
+	// scan that has not finished at the deadline leaves the call closed, as
+	// it must). On a starved box the 400 ms budget of the short rows is
+	// shorter than that one scan, so the long rows get a budget of ten times
+	// the scan's own measured wall time on this box, never less than the
+	// short rows' (rel-1-0-10:GAP-2482; the product deadline is unchanged).
+	longBudget := lateOrdinaryScanBudget(t, project, long, 400*time.Millisecond)
 	for _, connector := range []string{"claudecode", "codex"} {
 		for _, tc := range []struct {
 			name    string
@@ -214,6 +237,9 @@ func TestGAP0518LateOrdinaryCallFollowsTheOutageMode(t *testing.T) {
 			{"cd, make, cd back, then the link, open tier", "cd sub && make && cd .. && cat keylink", "open", true},
 		} {
 			t.Run(connector+"/"+tc.name, func(t *testing.T) {
+				if command, ok := tc.command.(string); ok && strings.Contains(command, words[len(words)-1]) {
+					shortAnswerBudget(t, longBudget)
+				}
 				result, _ := runAgainstGateway(t, connector, addr, func(opts *Options) {
 					opts.HTTPClient = client
 					opts.FailMode = "open"
