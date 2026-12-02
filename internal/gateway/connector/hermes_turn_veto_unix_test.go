@@ -161,7 +161,7 @@ func TestPerUserHermesHookPrintsAGatewayBlockOnlyForToolCalls(t *testing.T) {
 }
 
 // The turn-veto scoping changes no tool-call outcome. With the gateway down,
-// a per-user hook in either outage tier and a standalone managed hook in
+// a per-user hook rendered closed or open and a standalone managed hook in
 // either administrator mode answer a tool call and an invocation whose event
 // cannot be read as before (each row passes on the earlier script too),
 // while a pre_llm_call never prints a block directive.
@@ -191,7 +191,10 @@ func TestHermesHookToolCallOutageOutcomeIsUnchangedInEveryFailMode(t *testing.T)
 		toolBlocks     bool
 	}{
 		{"per-user closed", "closed", true},
-		{"per-user outage open tier", "open", false},
+		// A per-user hook bakes closed for every failure; only an outage its
+		// current config opens lets the call run (GAP-0315), and this render
+		// has no such config, so it blocks like the closed one.
+		{"per-user rendered open", "open", true},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			dir := t.TempDir()
