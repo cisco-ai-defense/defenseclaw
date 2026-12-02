@@ -167,8 +167,8 @@ Keys, an example and the contract lock: [ACP guard reference](/docs/acp-guard-re
 | `list` | Every enrollment with its user, editor, agent, profile and whether the user ran setup (`--json` for rows) |
 
 - The administrator commands never write an editor profile.
-- `revoke` removes the credential and the user's copy of it (`token_file`), but not the editor entry or contract lock. The editor's next start of that agent fails.
-- On a standalone managed computer, `defenseclaw acp remove` is refused ([Managed command availability](/docs/enterprise/managed-commands)). The user removes two things by hand: the `DefenseClaw · <Agent>` entry from the editor's file (Zed: `~/.config/zed/settings.json`, or `$XDG_CONFIG_HOME/zed/settings.json`, `%APPDATA%\Zed\settings.json` on Windows; JetBrains: `~/.jetbrains/acp.json`), and `~/.defenseclaw/acp/<client>-<agent>.contract-lock.json`.
+- `revoke` removes the credential and the user's copy of it (`token_file`), but not the editor entry or the contract lock. The editor's next start of that agent fails.
+- `defenseclaw acp remove` is a per-user command and is refused on a managed computer ([Managed command availability](/docs/enterprise/managed-commands)). The user removes two things by hand: the `DefenseClaw · <Agent>` entry from the editor's file (Zed: `~/.config/zed/settings.json`, or `$XDG_CONFIG_HOME/zed/settings.json`, `%APPDATA%\Zed\settings.json` on Windows; JetBrains: `~/.jetbrains/acp.json`), and `~/.defenseclaw/acp/<client>-<agent>.contract-lock.json`, for example `zed-kiro.contract-lock.json`.
 
 ## Supported agents
 

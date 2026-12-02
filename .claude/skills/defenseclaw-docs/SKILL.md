@@ -34,9 +34,13 @@ the skill.
    and 1440 px, keyboard and reduced motion.
 7. **Run the gates** from `docs-site/`: `npm run test:docs-style`,
    `npm run validate-links`, `npm run validate-snippets`,
-   `npm run test:docs-claims`, `npm run test:docs-py`, `npm run build`. A docs
-   test that pins a phrase you changed on purpose gets updated in the same
-   change, with the reason.
+   `npm run test:docs-claims`, `npm run test:docs-py`, `npm run build`. Pages
+   are also read by tests outside docs-site: run the cli tests that read docs
+   (`grep -l docs-site cli/tests/test_*.py`) and every Go package whose tests
+   read pages (`grep -rlE 'docs-site|\.mdx' --include='*_test.go' internal cmd`),
+   on Linux and, for Windows-only tests, Windows. A docs test that pins a
+   phrase you changed on purpose gets updated in the same change, with the
+   reason.
 8. **Paste the review checklist** from STYLE.md section 8 into the PR and tick
    it.
 
@@ -62,6 +66,7 @@ the skill.
 | Walls of text on enterprise and reference pages | Paragraphs of 4 sentences or fewer; tables, steps, accordions. |
 | Diagrams that repeat the paragraph, or show boxes the code doesn't have | Each visual answers a reader question and is true to the code, or it comes out. |
 | The same fact on three pages, each slightly different | Say it once and link. |
+| A docs rewrite passed the docs-site gates but broke Go and cli tests that read the pages | Run the cli and Go docs-reading tests too (workflow step 7). |
 
 ## Keeping the rules alive
 

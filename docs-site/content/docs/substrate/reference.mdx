@@ -248,21 +248,21 @@ The launcher starts the command when the agent opens the server and ends it when
 
 These refusals come from the cluster or from the launcher:
 
-| Code | Meaning and fix |
-|---|---|
-| `mcp_bridge_off` | Laptop MCP servers are turned off: an administrator set `substrate.interactive.mcp_bridge.enabled: off`, or the cluster is managed and has not turned it on |
-| `not_your_agent` | Only the person who started the agent can bridge MCP servers to it |
-| `relay_too_old` | The agent's image is older than this DefenseClaw. Rebuild the template (`template build`) and start a new agent |
-| `relay_tls_required` | The agent's relay accepts TLS only and its image predates that. Rebuild the template and start a new agent |
-| `websocket_required` | Your network allows only the long-poll fallback. Use a network that allows WebSocket |
-| `too_many_streams` | The agent already has `mcp_bridge.max_servers` bridged servers. Bridge fewer, or ask your administrator to raise it |
-| `not_found` | NAME is not a valid MCP server name |
-| `mcp_server_blocked` | NAME is on the cluster's MCP block list. Ask your administrator, or use another server |
-| `relay_unreachable` | The cluster could not reach the agent, which may still be starting. Try again, or check `defenseclaw substrate status` |
-| `mcp_busy` | Another launcher already bridges NAME to this agent |
-| `mcp_spec_invalid` | `--mcp` needs `NAME=COMMAND`. Exit code 2 |
-| `mcp_name_duplicate` | `--mcp NAME` is given twice. Exit code 2 |
-| `mcp_command_missing` | The command was not found on this computer. Exit code 2 |
+| Message | Code | What to do |
+|---|---|---|
+| Laptop MCP servers are turned off on this cluster. | `mcp_bridge_off` | An administrator set `substrate.interactive.mcp_bridge.enabled: off`, or the cluster is managed and has not turned it on. Ask your administrator |
+| Only the person who started this agent can bridge MCP servers to it. | `not_your_agent` | Bridge servers only to your own agents |
+| This agent's image is older than this DefenseClaw. Rebuild its template (`template build`) to use MCP bridges. | `relay_too_old` | Rebuild the template and start a new agent |
+| MCP bridges need WebSocket. Your network allows only the long-poll fallback. | `websocket_required` | Use a network that allows WebSocket |
+| This agent already has the most bridged MCP servers allowed (mcp_bridge.max_servers). | `too_many_streams` | Bridge fewer servers, or ask your administrator to raise `max_servers` |
+| NAME is not a valid MCP server name (a-z, 0-9, _ and -, up to 32). | `not_found` | Use a valid name |
+| NAME is on this cluster's MCP block list, so it cannot be bridged. Ask your administrator. | `mcp_server_blocked` | An administrator blocked this MCP server name. Ask your administrator to remove it from the block list, or use another server |
+| The cluster could not reach the agent; it may still be starting. Try again in a moment, or check it with: defenseclaw substrate status | `relay_unreachable` | Wait for the agent to start, then try again |
+| This agent's relay accepts TLS only and its image predates that. Rebuild its template (`template build`) and start a new agent. | `relay_tls_required` | Rebuild the template and start a new agent |
+| Another launcher already bridges NAME to this agent. | `mcp_busy` | Stop the other launcher, or use another name |
+| --mcp needs NAME=COMMAND, for example --mcp files="npx -y @modelcontextprotocol/server-filesystem ." (NAME: a-z, 0-9, _ and -, up to 32; COMMAND: a command line, no shell). | `mcp_spec_invalid` | Fix the value. Exit code 2 |
+| --mcp NAME is given twice. Give each MCP server its own name. | `mcp_name_duplicate` | Give each server its own name. Exit code 2 |
+| The command for --mcp NAME was not found on this computer. | `mcp_command_missing` | Install the program or give its full path. Exit code 2 |
 
 ### Template flags
 

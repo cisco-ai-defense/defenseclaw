@@ -172,7 +172,7 @@ On a managed computer the administrator sets this agent up in the managed config
 </Accordion>
 </Accordions>
 
-On a managed host the administrator's `guardrail.hook_fail_mode` decides an outage, and the default is `closed`. Standalone status and verify warn `hook_process_fail_open` and set `security_complete: false` while Kiro is enabled, because Kiro runs a tool whose hook timed out.
+On a managed host the administrator's `guardrail.hook_fail_mode` decides what an outage does; see the [gateway outage table](/docs/connectors/capability-matrix#gateway-outage). Standalone status and verify warn `hook_process_fail_open` and set `security_complete: false` while Kiro is enabled, because Kiro runs a tool whose hook timed out.
 
 ## In an OpenShell sandbox
 
@@ -211,5 +211,5 @@ This removes DefenseClaw's hook registrations from Kiro's hook and agent files a
 ## Next
 
 - [Add a second agent](/docs/guardrail/multi-connector).
-- [Fail modes](/docs/reference/fail-modes): what happens to a tool call when the gateway is down.
+- [Fail modes](/docs/reference/fail-modes): the fail-mode settings and how to set a closed posture.
 - [Support matrix](/docs/support-matrix): what runs where.

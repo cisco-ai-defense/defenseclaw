@@ -156,7 +156,9 @@ Hermes is protected per user: the guardian writes the hooks and exact approvals 
 - Hermes runs every hook registered for an event, in order, and cannot lock or order them. On Linux and macOS the hook runs the [foreign-hook guard](/docs/enterprise/foreign-hook-guard) first: while `config.yaml`, or the managed-scope file in the folder `HERMES_MANAGED_DIR` names, has an unapproved hook entry, tool calls are blocked with a message naming the file and the digest to approve, and the guardian removes the entry (with a backup). A Hermes process that started with the entry stays blocked until it restarts. The `output_spill` and `outbound` settings under `hooks` are not hooks.
 - To reduce this, let users start Hermes only from an administrator-owned launcher that resets `HERMES_HOME` and `HERMES_MANAGED_DIR` and refuses `--safe-mode` and `--ignore-user-config`, and use EDR process protection so users cannot kill the hook. See R1, R5 and R18 in the [threat model](/docs/enterprise/threat-model).
 
-**Outages on a managed host.** The hook blocks a `pre_tool_call` whose answer it cannot use or that is too large to inspect, in every fail mode. A gateway that is not running blocks the call under the administrator's `closed` fail mode (the default). On Linux and macOS it also blocks the call through the [foreign-hook guard](/docs/enterprise/foreign-hook-guard) while `foreign_hooks` is `remove` (the default), unless the fail mode is `open` and the agent process has a current clean-session note. On Windows, where Hermes has no guard, an administrator's `open` lets the call run during an outage: the user's `hook-failures.jsonl` gets a line with `fail_mode` `open` and `outcome` `fail_open`. A fail-mode block is a `fail_mode: closed` line in that file.
+### Outages on a managed host
+
+The hook blocks a `pre_tool_call` whose answer it cannot use or that is too large to inspect, in every fail mode. A gateway that is not running blocks the call under the administrator's `closed` fail mode (the default). On Linux and macOS it also blocks the call through the [foreign-hook guard](/docs/enterprise/foreign-hook-guard) while `foreign_hooks` is `remove` (the default), unless the fail mode is `open` and the agent process has a current clean-session note. On Windows, where Hermes has no guard, an administrator's `open` lets the call run during an outage: the user's `hook-failures.jsonl` gets a line with `fail_mode` `open` and `outcome` `fail_open`. A fail-mode block is a `fail_mode: closed` line in that file.
 
 ### Managed verification
 
@@ -228,5 +230,5 @@ This removes DefenseClaw's hooks and approvals from Hermes's `config.yaml` and a
 ## Next
 
 - [Add a second agent](/docs/guardrail/multi-connector).
-- [Fail modes](/docs/reference/fail-modes): what happens to a tool call when the gateway is down.
+- [Fail modes](/docs/reference/fail-modes): the fail-mode settings and how to set a closed posture.
 - [Support matrix](/docs/support-matrix): what runs where.

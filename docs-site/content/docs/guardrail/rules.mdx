@@ -75,8 +75,8 @@ defenseclaw guardrail validate-pack ~/.defenseclaw/policies/guardrail/acme-rules
 Rule pack valid: "/home/alice/.defenseclaw/policies/guardrail/acme-rules"
   rules: 283/287 enabled across 7 files
   components: judges=4 judge_categories=23 local_patterns=11 suppressions=9 sensitive_tools=6
-  digest: 3c6157f8…
-  files digest: 8e97ebd6… (the guardrail.custom_packs pin)
+  digest: 3c6157f8ce099f79ebfa475c3631f8e9334ce929a310630ed2ce66a0fbaa3759
+  files digest: 8e97ebd6c9627892aa238c7fabc1e7b31f2ae7ab7ceaace892d051efc4fb7bf7 (the guardrail.custom_packs pin)
 ```
 
 Add `--json` for CI. See [Validate a pack](#validate-a-pack).
@@ -127,6 +127,12 @@ On a managed host the Python CLI is not installed. Validate with `/opt/defensecl
 ```bash
 defenseclaw guardrail validate-pack PATH          # or a pack name
 defenseclaw guardrail validate-pack PATH --json
+```
+
+`--json` prints one line:
+
+```json
+{"kind":"validation","summary":{"alert_only_rule_count":0,"digest":"3c6157f8…","enabled_rule_count":283,"files_digest":"8e97ebd6…","judge_category_count":23,"judge_count":4,"local_pattern_count":11,"rule_count":287,"rule_file_count":7,"sensitive_tool_count":6,"stale_rule_count":0,"suppression_count":9},"valid":true,"wire_version":1}
 ```
 
 | Exit | Meaning |

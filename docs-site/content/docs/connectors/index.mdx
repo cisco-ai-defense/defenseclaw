@@ -65,7 +65,7 @@ Each connector page covers only what is specific to its agent. These facts apply
 | What a gateway outage does, and which fail mode wins | [Gateway outage](/docs/connectors/capability-matrix#gateway-outage) and [Fail modes](/docs/reference/fail-modes) |
 | Turn one agent off and on, or remove it | [Turn a connector off](/docs/connectors/switching-connectors#turn-a-connector-off) |
 | What changes on a computer your organization manages | [On a managed computer](/docs/connectors/switching-connectors#on-a-managed-computer) |
-| Which agents run in an OpenShell sandbox | [OpenShell sandbox](/docs/connectors/capability-matrix#openshell-sandbox) |
+| Which agents run in an OpenShell sandbox | [OpenShell sandbox](#openshell-sandbox) |
 | Supported agent versions | [Hook contracts](/docs/connectors/compatibility) |
 
 ### Hook and proxy connectors
@@ -97,6 +97,15 @@ Two optional interfaces cover the rest. `HookEndpoint` lets a connector declare 
 
 </Accordion>
 </Accordions>
+
+## OpenShell sandbox
+
+`defenseclaw sandbox run <harness>` runs an agent in an NVIDIA OpenShell sandbox. The [OpenShell sandboxes](/docs/sandboxes) page has each agent's status and every command, and the [capability matrix](/docs/connectors/capability-matrix#openshell-sandbox) has the same column.
+
+- **Run today:** [Claude Code](/docs/connectors/claudecode#in-an-openshell-sandbox), [Codex](/docs/connectors/codex#in-an-openshell-sandbox), [GitHub Copilot CLI](/docs/connectors/copilot#in-an-openshell-sandbox) and [Kiro](/docs/connectors/kiro#in-an-openshell-sandbox), and as Preview [Hermes](/docs/connectors/hermes#in-an-openshell-sandbox) and [Antigravity](/docs/connectors/antigravity#in-an-openshell-sandbox).
+- **Cannot run yet:** [OpenCode](/docs/connectors/opencode#in-an-openshell-sandbox), [Amp](/docs/connectors/amp#in-an-openshell-sandbox), [Cursor](/docs/connectors/cursor#in-an-openshell-sandbox) and [Devin](/docs/connectors/devin#in-an-openshell-sandbox) are Unsupported in a sandbox. The [OpenShell sandboxes](/docs/sandboxes) page says why.
+
+OpenClaw and ZeptoClaw do not run in a sandbox.
 
 ## Next
 

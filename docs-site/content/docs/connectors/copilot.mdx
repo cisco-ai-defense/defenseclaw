@@ -72,7 +72,7 @@ The agent appears under **Agents** with its mode. `defenseclaw doctor` reports n
 
 ### Native ask
 
-Copilot CLI can accept `ask` on `preToolUse`, but [GitHub's hook reference](https://docs.github.com/en/copilot/reference/hooks-reference) says autopilot denies it without a prompt, and a `copilot -p` run cannot show one. The hook input does not prove that the user can answer, so DefenseClaw denies action-mode confirmations at `preToolUse` with the reason. The VS Code Local harness keeps its native `ask` ([GitHub Copilot in VS Code](#github-copilot-in-vs-code)).
+Copilot CLI can accept `ask` on `preToolUse`, but [GitHub's hook reference](https://docs.github.com/en/copilot/reference/hooks-reference) says autopilot denies it without a prompt, and a `copilot -p` run cannot show one. The hook input does not prove that the user can answer, so `preToolUse` blocks an action-mode call that needs confirmation and gives the reason. DefenseClaw records the delivered denial as a block (`action=block`, `raw_action=confirm`). The VS Code Local harness keeps its native `ask` ([GitHub Copilot in VS Code](#github-copilot-in-vs-code)).
 
 ### Fail mode
 
@@ -224,5 +224,5 @@ This removes DefenseClaw's hooks from Copilot's global or pinned workspace file 
 ## Next
 
 - [Add a second agent](/docs/guardrail/multi-connector).
-- [Fail modes](/docs/reference/fail-modes): what happens to a tool call when the gateway is down.
+- [Fail modes](/docs/reference/fail-modes): the fail-mode settings and how to set a closed posture.
 - [Support matrix](/docs/support-matrix): what runs where.

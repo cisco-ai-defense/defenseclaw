@@ -56,7 +56,7 @@ The write proof checks command text before a tool runs. It does not see what chi
 
 - **Attribution is by time.** A change you make by hand while an agent tool call runs is reported as the agent's. A program an agent left running in the background is reported as yours.
 - **Symlinks.** A symlink at a watched name is checked as a link, not the file it points to.
-- **SSH private keys** (`id_rsa`, `id_ed25519` and the rest) are not watched. The hook rules alert on an agent command that writes, moves or links onto one, and block it only in the `strict` pack (on a managed host that uses it too), because `ssh-keygen` writes these files in normal use.
+- **SSH private-key files** in `.ssh` (`id_rsa`, `id_ecdsa`, `id_ed25519`, `id_dsa` and their `.pub` files) are not watched. The hook rules give an agent command or a file-write tool call that writes, moves or links onto one a HIGH alert, and block it only in the strict packs (`strict` and managed strict), because `ssh-keygen` writes these files in normal use.
 <Accordions>
 <Accordion title="A find command with -regex or -path is blocked">
 A `find` that picks names with `-regex` or `-path` and uses an escape DefenseClaw cannot read exactly (such as the GNU word anchors `\<` and `\>`) is treated as if it could reach the protected files.

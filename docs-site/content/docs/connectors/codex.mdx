@@ -215,10 +215,15 @@ On a managed computer the administrator sets this agent up in the managed config
 - On standalone Linux and macOS, the guardian also removes that conflicting user preference when it reconciles an enrolled account ([Enrollment](/docs/enterprise/enrollment)); for an account that is not enrolled the preference stays. While it remains, Codex can reject an unrelated project trust write.
 - On managed Windows, the enumerator enrolls Codex installed with npm, the official `install.ps1` at its default location, or WinGet. A relocated `CODEX_HOME`, or another folder discovery cannot enroll, is reported as `agent_unprotected`. The per-user `managed_config.toml` is read only to clean up older registrations.
 
-`enterprise policy verify` prints the hook program and the requirements file. On Windows:
+`enterprise policy verify` prints both. On Windows its first line names the hook program:
 
 ```text
 Standalone machine agent policy (hook binary C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw-hook.exe)
+```
+
+and the `codex` row names the requirements file:
+
+```text
 codex        machine_policy  covered      lock=enforce  foreign_hooks=remove  owned=10 foreign=0
     file:      C:\ProgramData\OpenAI\Codex\requirements.toml
 ```
@@ -328,5 +333,5 @@ This removes DefenseClaw's hooks from Codex's config and preserves your other Co
 ## Next
 
 - [Add a second agent](/docs/guardrail/multi-connector).
-- [Fail modes](/docs/reference/fail-modes): what happens to a tool call when the gateway is down.
+- [Fail modes](/docs/reference/fail-modes): the fail-mode settings and how to set a closed posture.
 - [Support matrix](/docs/support-matrix): what runs where.
