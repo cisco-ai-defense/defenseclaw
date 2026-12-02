@@ -15,13 +15,19 @@ import (
 // generic tool's command text as POSIX, where a backslash is an escape:
 // {"command": "cp a.txt C:\\Users\\me\\.ssh\\authorized_keys"} named no
 // keys file and was allowed, where the Bash and PowerShell tools block the
-// same text (rel-1-0-10:GAP-2533). The call is also judged as its text in
-// the Windows dialect that runs it (CMD for one whole cmd /c call,
-// PowerShell otherwise), and that reading only adds findings, as the other
-// Windows readings of a call do. The call's own reading stays as it was.
+// same text (rel-1-0-10:GAP-2533). The call is also judged as the same text
+// sent to the PowerShell tool, with every Windows reading that tool's call
+// gets (a cmd /c body is read in CMD there), and that reading only adds
+// findings, as the other Windows readings of a call do. The call's own
+// reading stays as it was.
 
-// genericTextWindowsTwinRequest is that Windows reading of a generic tool's
-// call whose arguments give a command text, on a Windows hook host.
+// genericTextWindowsTool is the shell tool the twin is sent to.
+const genericTextWindowsTool = "PowerShell"
+
+// genericTextWindowsTwinRequest is that PowerShell-tool reading of a generic
+// tool's call whose arguments give a command text or a word list, on a
+// Windows hook host.
+// Its tool has an argument contract, so it is not twinned again.
 func genericTextWindowsTwinRequest(request trustedActionRequest) (trustedActionRequest, bool) {
 	input := request.Input
 	if !request.windowsDialectReadings || request.readingTwin || request.argvTextTwin ||
@@ -30,7 +36,11 @@ func genericTextWindowsTwinRequest(request trustedActionRequest) (trustedActionR
 	}
 	text, ok := paramsCommandText(input)
 	if !ok {
-		if text, ok = actionfacts.ArgumentCommand(input); !ok {
+		text, ok = actionfacts.ArgumentCommand(input)
+	}
+	if !ok {
+		// A word list is sent as its text, each word quoted as it was.
+		if text, _, ok = argumentArgvText(input, false); !ok {
 			return trustedActionRequest{}, false
 		}
 	}
@@ -38,13 +48,13 @@ func genericTextWindowsTwinRequest(request trustedActionRequest) (trustedActionR
 	if err != nil {
 		return trustedActionRequest{}, false
 	}
-	twin := windowsReadingTwin(request)
-	twin.Input.Args = raw
+	twin := request
+	twin.Input.Tool = genericTextWindowsTool
+	twin.Input.Args, twin.Input.Argv, twin.Input.Command = raw, nil, ""
 	twin.Input.DialectHint = actionfacts.DialectPowerShell
-	if soleCMDInvocation(text) {
-		twin.Input.DialectHint = actionfacts.DialectCMD
-	}
+	twin.windowsPowerShellReading = nil
 	twin.LegacyText = string(raw)
 	twin.conflictSource = nil
+	twin.record, twin.recordTelemetry = nil, nil
 	return twin, true
 }
