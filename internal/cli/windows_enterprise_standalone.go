@@ -684,7 +684,7 @@ const (
 
 func windowsEnterprisePhaseLines(stderr []byte) []string {
 	const prefix = "DC_LIFECYCLE_PHASE: "
-	var phases, notices []string
+	var phases, notices, steps []string
 	for _, line := range strings.Split(string(stderr), "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		if !strings.HasPrefix(line, prefix) {
@@ -696,6 +696,12 @@ func windowsEnterprisePhaseLines(stderr []byte) []string {
 			}
 			continue
 		}
+		if windowsEnterpriseStepPhaseLine(strings.TrimPrefix(line, prefix)) {
+			if len(line) <= 160 && len(steps) < windowsEnterpriseStepPhaseLimit {
+				steps = append(steps, line)
+			}
+			continue
+		}
 		if len(line) <= 160 {
 			phases = append(phases, line)
 		}
@@ -703,7 +709,24 @@ func windowsEnterprisePhaseLines(stderr []byte) []string {
 	if len(phases) > 12 {
 		phases = phases[len(phases)-12:]
 	}
-	return append(notices, phases...)
+	return append(append(notices, steps...), phases...)
+}
+
+// windowsEnterpriseStepPhase starts the stage of a phase line that marks a
+// step of the lifecycle ("step: deployment check: services"). The last 12
+// ordinary lines of a compliant ensure were all native process lines, so
+// minutes spent in PowerShell between them could not be placed (GAP-2416).
+// Up to windowsEnterpriseStepPhaseLimit step lines are kept wherever they
+// fall, after the notices.
+const (
+	windowsEnterpriseStepPhase      = "step: "
+	windowsEnterpriseStepPhaseLimit = 24
+)
+
+// windowsEnterpriseStepPhaseLine reports a phase "<timestamp> step: ...".
+func windowsEnterpriseStepPhaseLine(phase string) bool {
+	_, stage, found := strings.Cut(phase, " ")
+	return found && strings.HasPrefix(stage, windowsEnterpriseStepPhase)
 }
 
 // windowsEnterpriseNoticePhaseLine reports a phase "<timestamp> notice: ...".
