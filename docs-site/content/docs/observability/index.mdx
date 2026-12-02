@@ -19,8 +19,8 @@ DefenseClaw collects each event once and builds one record from it. Log records 
 <Cards>
   <Card title="Run Grafana locally" href="/docs/observability/local-observability" description="Start the bundled Grafana, Prometheus, Loki and Tempo stack." />
   <Card title="Send to an OTLP collector" href="/docs/observability/destinations#send-to-an-otlp-collector" description="Add a destination, narrow it, check delivery." />
-  <Card title="Send to Splunk" href="/docs/observability/splunk" description="Local Splunk, Splunk Enterprise HEC, or Splunk Observability Cloud." />
-  <Card title="Send to Galileo" href="/docs/observability/galileo" description="Send traces to Galileo Cloud or a self-hosted deployment." />
+  <Card title="Send to Splunk" href="/docs/observability/splunk" description="HEC to your Splunk. Local Docker and Observability Cloud are Preview." />
+  <Card title="Send to Galileo" href="/docs/observability/galileo" description="Preview. Send traces to Galileo Cloud or a self-hosted deployment." />
   <Card title="Set up webhook alerts" href="/docs/observability/webhooks" description="Slack, PagerDuty, Webex or a signed generic webhook." />
   <Card title="Redact before export" href="/docs/observability/redaction#redact-before-export" description="Pick a redaction profile for each destination." />
 </Cards>
@@ -33,7 +33,7 @@ DefenseClaw collects each event once and builds one record from it. Log records 
 - **Independent delivery.** Each destination has its own bounded queue, retry and health. A slow or failing destination does not block agents or other destinations.
 - **Redaction.** DefenseClaw redacts a record once per destination, before it is sent. Four built-in profiles run from `none` (the default) to `strict`. See [Redaction](/docs/observability/redaction).
 
-## Full-fidelity defaults
+## What an empty observability block does
 
 The smallest valid config is:
 

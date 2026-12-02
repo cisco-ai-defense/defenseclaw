@@ -16,7 +16,7 @@ DefenseClaw supports **OpenCode V2 only** (the `@opencode/cli` package). It inst
 
 <ConnectorSupport id="opencode" />
 
-| Platform | Status | Notes |
+| Platform | Open source | Notes |
 | --- | --- | --- |
 | macOS and Linux | **Supported** | Contract `>=2.0.0,<2.3.0`. |
 | Native Windows x64 | **Supported** | The official `@opencode/cli` npm package or the current user's `SST.opencode` WinGet executable, run natively. WSL, Desktop sidecars, other packages and ARM64 are outside the contract. |
@@ -65,7 +65,7 @@ The connector appears under **Agents** with its mode. Until OpenCode starts, `st
 | OpenCode V1, or another major than 2 | Refuses in every mode, also with `DEFENSECLAW_ALLOW_HOOK_CONTRACT_DRIFT=1`. Install V2 and run setup again. |
 | A git or source build without a release version | Refuses: its digits do not tell the major version. Install a versioned V2 release. |
 | `>=2.0.0,<2.3.0` | Uses `opencode-hooks-v2`, plugin generation `v7`. |
-| A newer V2 minor | Uses the same contract with an "untested newer version" warning. |
+| A newer V2 minor | Newer than the contract: uses the same contract, with a warning. **Preview** at that version. |
 | Version not readable | Observe warns; action refuses without an explicit exploratory override. |
 
 DefenseClaw 1.0.5 and earlier cannot load their plugin into V2, so a rollback or downgrade to 1.0.5 or earlier is refused while OpenCode V2 is set up. Run `defenseclaw setup remove opencode` first, or stay on this release. [Upgrade](/docs/get-started/upgrade) covers moving an older install to V2.
@@ -179,7 +179,7 @@ The guardian's protected record, `opencode-service-ports.json` in its authorizat
 
 ## In an OpenShell sandbox
 
-Not available yet ([capability matrix](/docs/connectors/capability-matrix#openshell-sandbox)). The image pins OpenCode 2.1.4 from the official `@opencode/cli` package, with package integrity and the native binary digest checked; sessions use `--standalone` and the launcher refuses `--server`. `sandbox run` does not select it yet.
+**Unsupported** ([capability matrix](/docs/connectors/capability-matrix#openshell-sandbox)). The image pins OpenCode 2.1.4 from the official `@opencode/cli` package, with package integrity and the native binary digest checked; sessions use `--standalone` and the launcher refuses `--server`. `sandbox run` does not select it yet.
 
 ## Limits
 
@@ -197,3 +197,9 @@ defenseclaw guardrail disable --connector opencode --yes
 ```
 
 This removes DefenseClaw's plugin and preserves your other OpenCode settings. Restart OpenCode's background server afterwards (`opencode service restart`). If you modified the plugin, the command refuses; run `defenseclaw setup opencode --yes --restart` to restore it, then retry. `defenseclaw guardrail enable --connector opencode` restores DefenseClaw's plugin. [Turn a connector off](/docs/connectors/switching-connectors#turn-a-connector-off) covers `--no-restart`, the whole-guardrail switch and `setup remove`.
+
+## Next
+
+- [Add a second agent](/docs/guardrail/multi-connector).
+- [Fail modes](/docs/reference/fail-modes): what happens to a tool call when the gateway is down.
+- [Support matrix](/docs/support-matrix): what runs where.

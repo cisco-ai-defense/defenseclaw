@@ -41,7 +41,7 @@ The proxy is in the data path in both modes. Observe records policy findings wit
 | Human approval | off | `--human-approval`, `--hilt-min-severity`; a confirm still takes the fallback in [Native ask](#native-ask) |
 | Redaction | The observability redaction settings | Edit `observability.destinations[].routes[].selector.buckets` and `observability.redaction_profiles` ([Redaction](/docs/observability/redaction)) |
 
-Every other knob (scanner, rule pack, judge) works as on the [setup aliases](/docs/connectors/aliases) page and uses the shipped [Defaults](/docs/policies/defaults).
+Every other knob (scanner, rule pack, judge) works as on the [setup aliases](/docs/connectors/aliases) page and uses the shipped [Defaults](/docs/guardrail/defaults).
 
 ### Check it
 
@@ -113,3 +113,8 @@ defenseclaw setup remove zeptoclaw --yes --force
 ```
 
 Turn it back on by running setup again, for example `defenseclaw setup zeptoclaw --restart`; leaving out `--mode` keeps the saved mode. `defenseclaw guardrail enable` turns ZeptoClaw back on only when `guardrail.model` is set (`defenseclaw setup guardrail`); otherwise it stops with `Cannot enable: guardrail.model is not set.` [Turn a connector off](/docs/connectors/switching-connectors#turn-a-connector-off) covers `--no-restart` and the whole-guardrail switch.
+
+## Next
+
+- [Add a second agent](/docs/guardrail/multi-connector).
+- [Fail modes](/docs/reference/fail-modes): what happens to a tool call when the gateway is down.

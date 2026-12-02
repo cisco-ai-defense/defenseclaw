@@ -13,7 +13,7 @@ keywords:
 
 **Preview.** The Edge Connector is a C engine for Linux edge devices. It checks an agent's tool calls on the device with local rules and content inspection. When local rules cannot decide, it asks a DefenseClaw Fleet gateway over MQTT. It works with no network at all for the local checks.
 
-## Why a separate engine?
+## When to use it instead of a desktop connector
 
 Use a [connector](/docs/connectors) for desktop coding agents such as Claude Code, Codex and Cursor. Those assume a reliable network, plenty of memory and a person at the keyboard. Use the Edge Connector when the agent runs on a small device, the network comes and goes, or a bad tool call causes a physical action.
 
@@ -22,8 +22,8 @@ Use a [connector](/docs/connectors) for desktop coding agents such as Claude Cod
 - Detects secrets, PII, credentials, exfiltration, prompt injection and dangerous commands in tool arguments and LLM responses.
 - Blocks requests to private ranges and cloud metadata addresses, and allows network destinations only from a public-IP allowlist.
 - Tracks multi-step capability patterns, for example fetch from the network then run a shell command.
-- Applies fixed rate limits: 60 tool calls, 30 network requests and 10 physical actuations per minute.
-- Keeps an HMAC-chained audit ring so changes to retained history are detectable.
+- Applies fixed rate limits: 60 tool calls, 30 network requests and 10 physical actions (a motor, a relay) per minute.
+- Keeps an audit ring in which each record carries a keyed hash (HMAC) of the record before it, so a changed or deleted record is visible.
 - Takes signed policy updates over MQTT, with a rollback canary on each device ([OTA policy updates](/docs/edge-connector/architecture#ota-policy-updates)).
 
 ## Evaluation path
@@ -58,7 +58,7 @@ Pick a profile when you build: `MINIMAL` (no MQTT, no content scan, for a device
 ## Next steps
 
 <Cards>
-  <Card title="Install the Edge Connector" href="/docs/edge-connector/install" description="Build it, run the local smoke test, then connect a device to Fleet." />
+  <Card title="Install the Edge Connector" href="/docs/edge-connector/install" description="Build it, run the local check, then connect a device to Fleet." />
   <Card title="Integrate with an agent" href="/docs/edge-connector/integrate" description="Python adapter, MCP proxy, LangChain, HTTP middleware, PicoClaw, FFI and the Unix socket." />
   <Card title="Fleet operations" href="/docs/edge-connector/fleet-operations" description="Policy compiler, MQTT broker, device keys, upgrades, build profiles, environment variables and the Grafana dashboard." />
   <Card title="Architecture" href="/docs/edge-connector/architecture" description="The system, each check and the audit ring." />

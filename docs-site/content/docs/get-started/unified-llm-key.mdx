@@ -348,7 +348,7 @@ You pick a model, not a Bifrost key: `gpt-4o-mini` resolves to `openai`, a `clau
 <Cards>
   <Card
     title="LLM judge"
-    href="/docs/policies/suppression-cookbook"
+    href="/docs/guardrail/rules"
     description="The gateway's optional second-opinion model. Reads guardrail.judge.llm and falls back to DEFENSECLAW_LLM_KEY."
   />
   <Card
@@ -685,4 +685,4 @@ defenseclaw setup guardrail --non-interactive --detection-strategy regex_only
 - `internal/configs/embed.go`: the `Provider` schema behind `llm_providers.custom`.
 - [Keys and credentials](/docs/reference/keys): the full credential table.
 - [Route models](/docs/routing/semantic-routing)
-- [Tune the LLM judge](/docs/policies/suppression-cookbook)
+- [Tune the LLM judge](/docs/guardrail/rules)

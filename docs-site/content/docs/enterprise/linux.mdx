@@ -213,8 +213,8 @@ and readiness check, and exits `1` when anything fails.
 }
 ```
 
-- `hook_process_fail_open` appears once per enabled connector, with the connector
-  name first.
+- `hook_process_fail_open` appears once per enabled connector whose hook process
+  can fail open, with the connector name first.
 - With no agent enabled, `status` warns `no_connectors_enabled` and `verify` fails.
 - Which accounts are enrolled is in [Users who are enrolled](/docs/enterprise/linux-reference#users-who-are-enrolled).
   A new user appears after the next enumerator cycle (up to five minutes). To
@@ -250,7 +250,7 @@ Run these as root.
 | Goal | Command |
 | --- | --- |
 | Remove the deployment, its config, secrets, logs, most data and state, and the `defenseclaw` account | `/opt/defenseclaw/bin/defenseclaw-gateway enterprise linux uninstall --json` |
-| Also remove each enrolled user's `~/.defenseclaw` and per-user binaries | `/opt/defenseclaw/bin/defenseclaw-gateway enterprise linux uninstall --purge --json` |
+| Also remove each enrolled user's `~/.defenseclaw` and per-user binaries (a user's own install from before enrollment is kept) | `/opt/defenseclaw/bin/defenseclaw-gateway enterprise linux uninstall --purge --json` |
 | Keep the config, secrets, data, logs and account for a reinstall | `/opt/defenseclaw/bin/defenseclaw-gateway enterprise linux uninstall --keep-state --json` |
 | Keep only the `defenseclaw` account | Add `--keep-service-account` |
 

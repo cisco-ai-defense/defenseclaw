@@ -3,7 +3,7 @@ import {
   CASCADE_BUILD,
   CASCADE_DATA,
   benchmarkHref,
-  headToHeadWins,
+  fullCoverageWins,
   setupById,
 } from '@/data/benchmarks';
 import styles from './benchmarks.module.css';
@@ -60,7 +60,7 @@ function docsStats(): Stat[] {
 function homeStats(): Stat[] {
   const rules = setupById('a');
   const cascade = setupById('d');
-  const { wins, total } = headToHeadWins();
+  const { wins, total } = fullCoverageWins();
   // Each stat names its setup, and the detail line gives the other setup's
   // figure, so the rules-only speed is never read as the cascade's.
   return [
@@ -85,8 +85,8 @@ function homeStats(): Stat[] {
     },
     {
       value: `${wins} of ${total}`,
-      label: 'other tools with a lower F1',
-      detail: 'than the full cascade, each on the sets it covers',
+      label: `tools scored on all ${CASCADE_DATA.sets} sets with a lower F1`,
+      detail: 'than the full cascade; tools scored on fewer sets are on the benchmarks page',
       href: benchmarkHref('otherTools'),
     },
   ];

@@ -1,5 +1,5 @@
 // Client-only d3 behaviour for every graph-shaped visual (Flow, Sequence,
-// architecture blueprints, engine visuals). Import it lazily from a client
+// architecture scenes, engine visuals). Import it lazily from a client
 // component (`await import('@/components/visual/interactions')`) so pages
 // without a visual never load d3. The server renders the final drawing;
 // this only adds behaviour, so there is no layout shift.
@@ -244,7 +244,8 @@ export function drawIn(svg: SVGSVGElement): void {
     const rank = Math.min(Number(edge.getAttribute('data-rank') ?? 0), MOTION.maxSteps);
     const delay = rank * step;
     const stroke = edge.querySelector<SVGPathElement>('path');
-    const rest = Array.from(edge.children).filter((c) => c !== stroke && !c.classList.contains('fd-live-flow'));
+    // Packets keep their own (animated) opacity.
+    const rest = Array.from(edge.children).filter((c) => c !== stroke && !c.classList.contains('fd-live-flow') && !c.classList.contains('fd-packet'));
     if (!stroke) return;
     const dashed = Boolean(stroke.style.strokeDasharray) && stroke.style.strokeDasharray !== 'none';
     if (dashed) {

@@ -711,7 +711,7 @@ class EnableCommandTests(unittest.TestCase):
             # The page turns it back on with what works (GAP-0667).
             page = " ".join((docs / f"{connector}.mdx").read_text(encoding="utf-8").split())
             self.assertNotIn("Turn it back on with `defenseclaw guardrail enable`", page)
-            self.assertIn(f"Turn it back on by running the Set up command again, for example `defenseclaw setup {connector} ", page)
+            self.assertIn(f"Turn it back on by running setup again, for example `defenseclaw setup {connector} ", page)
             self.assertIn("`Cannot enable: guardrail.model is not set.`", page)
 
     def test_enable_hook_connector_without_model(self):
@@ -2075,7 +2075,7 @@ class HILTCommandTests(unittest.TestCase):
         from defenseclaw import config as dcconfig
         from defenseclaw.commands import cmd_setup
 
-        page = Path(__file__).resolve().parents[2] / "docs-site/content/docs/policies/defaults.mdx"
+        page = Path(__file__).resolve().parents[2] / "docs-site/content/docs/guardrail/defaults.mdx"
         block = re.search(r"go back to the defaults:\n\n```bash\n(.*?)```", page.read_text(), re.S)
         self.assertIsNotNone(block)
         app = make_multi_ctx({"claudecode": None})

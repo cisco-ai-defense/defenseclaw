@@ -16,7 +16,7 @@ keywords:
 
 Scan a skill before you trust it, and bring back one the scanner quarantined.
 
-Scanner settings live in `config.yaml` under `scanners.skill_scanner`. What a severity does is set under `admission:` ([Admission](/docs/policies/admission)). The judge, a local judge, versions and repair are shared with the MCP scanner on [Scanner settings](/docs/scanning/scanner-settings).
+Scanner settings live in `config.yaml` under `scanners.skill_scanner`. What a severity does is set under `admission:` ([Admission](/docs/scanning/admission)). The judge, a local judge, versions and repair are shared with the MCP scanner on [Scanner settings](/docs/scanning/scanner-settings).
 
 ## What it scans
 
@@ -122,7 +122,7 @@ The standard user's `defenseclaw` launcher refuses `skill` on managed Linux and 
 sudo /opt/defenseclaw/bin/defenseclaw-gateway scan skill /path/to/skill
 ```
 
-The folder must also be outside temporary folders ([Known limits](/docs/support-matrix#managed-linux-and-macos-scans)).
+The folder must also be outside temporary folders ([Known limits](/docs/known-limits#managed-linux-and-macos-scans)).
 
 </Tab>
 <Tab value="macOS">
@@ -376,7 +376,7 @@ The watcher's verdict is the default. Manual commands:
 
 All commands are `defenseclaw skill ...`. Without `--connector`, a command applies to every matching connector copy; pass `--connector` when the same skill exists under several connectors.
 
-`block`, `allow` and `unblock` write `config.yaml` and the gateway applies them at once ([Admission](/docs/policies/admission)). `quarantine`, `restore`, `disable` and `enable` are runtime state in the audit database. On a managed device these commands are refused; the entry goes in the administrator's config. Every action is audited.
+`block`, `allow` and `unblock` write `config.yaml` and the gateway applies them at once ([Admission](/docs/scanning/admission)). `quarantine`, `restore`, `disable` and `enable` are runtime state in the audit database. On a managed device these commands are refused; the entry goes in the administrator's config. Every action is audited.
 
 `skill list`, `skill info`, `skill scan` and the AIBOM show the same policy verdict: `blocked`, `quarantined` or `allowed` from an explicit action, otherwise `rejected`, `warning` or `clean` from the latest scan. The Status column only says whether the skill is loaded (`ready`), removed or missing. A copy already on disk stays loaded until you block, disable, quarantine or allow it.
 
@@ -404,6 +404,6 @@ defenseclaw skill info docx
 
 - [Scanner settings](/docs/scanning/scanner-settings): the judge, a local judge, how settings reach a scan, versions and repair.
 - [MCP scanner](/docs/scanning/mcp-scanner): the sibling scanner for MCP servers.
-- [Admission](/docs/policies/admission): the `admission:` block and `asset_policy`.
-- [Defaults](/docs/policies/defaults): the admission actions of each shipped policy.
+- [Admission](/docs/scanning/admission): the `admission:` block and `asset_policy`.
+- [Defaults](/docs/guardrail/defaults): the admission actions of each shipped policy.
 - [CLI reference](/docs/reference/cli): every `defenseclaw skill` subcommand.

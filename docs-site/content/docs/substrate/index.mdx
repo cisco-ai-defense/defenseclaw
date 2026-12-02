@@ -62,7 +62,7 @@ The hop from Substrate's egress gateway to the actor Service is plain HTTP on po
 
 ## A model call
 
-The agent's model address (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL` and the like) points at the DefenseClaw guardrail proxy through the same Service, on a path per provider. The provider's own address is never in the agent's allow list, so there's no way around the proxy.
+The agent's model address (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL` and the like) points at the DefenseClaw guardrail proxy through the same Service, on a path per provider. For a gateway-backed agent the provider's own address is never in its allow list, so there's no way around the proxy. Cursor, Kiro, Antigravity, Devin and Amp use their vendor's own route instead ([vendor sign-in](/docs/substrate/agents#vendor-sign-in)).
 
 The proxy works out who is calling from the signed token, applies routing and the guardrails, adds the real key, which lives only in the cluster, forwards the request and checks the reply. It records usage and cost against the verified actor and person.
 
@@ -71,7 +71,7 @@ The proxy works out who is calling from the signed token, applies routing and th
 | Step | What happens |
 |---|---|
 | **No allow list, no network** | Substrate refuses DNS and connections for an agent without an `EgressPolicy`. An agent DefenseClaw hasn't approved, from an unattested template for example, can't reach anything. Nothing is left open while DefenseClaw catches up |
-| **DefenseClaw writes the list** | It is built from the policy pack and the profile. It always includes DefenseClaw itself and never the model providers. Allowed sites use Substrate's inspected HTTPS rule, so the callout sees each request. Sites an admin marks as pass-through are not inspected, never carry a secret, and their events say so |
+| **DefenseClaw writes the list** | It is built from the policy pack and the profile. It always includes DefenseClaw itself and never the model providers of gateway-backed agents. Allowed sites use Substrate's inspected HTTPS rule, so the callout sees each request. Sites an admin marks as pass-through are not inspected, never carry a secret, and their events say so |
 | **The callout checks each request** | Block-list feeds, secrets in URLs or headers, and hosts that need an ask. For POSTs to MCP servers and other listed hosts it can also read the body (see below) |
 | **Allowed** | The request goes on with the header `x-defenseclaw-decision: allow` (or `alert`). The destination's own response comes back with no DefenseClaw header |
 | **Refused** | The request never leaves. The agent gets a `403` (`503` when the callout could not decide) with `x-defenseclaw-decision: block` and a JSON body that names the category and the rule. Credential headers are redacted in the callout's logs |

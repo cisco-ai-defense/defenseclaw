@@ -3,12 +3,10 @@ import { GLYPHS, type GlyphName } from './glyphs';
 import {
   CYLINDER_RY,
   EDGE_STYLE,
-  NODE_RADIUS,
   OUTCOME_CHIP_H,
   OUTCOME_STYLE,
   ROLE_STYLE,
   STACK_OFFSET,
-  STRIPE_WIDTH,
   lozengePoint,
   type EdgePaint,
   type EdgeStyle,
@@ -115,7 +113,6 @@ export interface NodeColors {
   fill: string;
   stroke: string;
   strokeWidth: number;
-  rail?: string;
   dash?: string;
 }
 
@@ -126,7 +123,6 @@ export function nodeColors(kind: VisualRole, emphasis?: boolean): NodeColors {
       fill: 'var(--diagram-node-emphasis-bg)',
       stroke: 'var(--diagram-accent-blue)',
       strokeWidth: 1.5,
-      rail: 'var(--diagram-accent-blue)',
     };
   }
   if (kind === 'external') {
@@ -137,20 +133,18 @@ export function nodeColors(kind: VisualRole, emphasis?: boolean): NodeColors {
       dash: '2 3',
     };
   }
+  // A quiet raised card: the glyph tile in the label carries the role, so
+  // the card itself is surface and hairline, with a soft shadow (global.css,
+  // .fd-node-box).
   return {
-    fill: `color-mix(in oklab, ${style.accent} var(--diagram-tint), var(--diagram-node-bg))`,
-    stroke: `color-mix(in oklab, ${style.accent} 32%, var(--diagram-node-border))`,
+    fill: 'var(--surface-raised, var(--diagram-node-bg))',
+    stroke: `color-mix(in oklab, ${style.accent} 26%, var(--diagram-node-border))`,
     strokeWidth: 1,
-    rail: style.accent,
   };
 }
 
-// The rail hugging a card's rounded left edge.
-function railPath(x: number, y: number, h: number): string {
-  const r = NODE_RADIUS;
-  const w = STRIPE_WIDTH;
-  return `M ${x + w} ${y} H ${x + r} A ${r} ${r} 0 0 0 ${x} ${y + r} V ${y + h - r} A ${r} ${r} 0 0 0 ${x + r} ${y + h} H ${x + w} Z`;
-}
+// Card corners: softer than chips, so a node reads as an object.
+const CARD_RADIUS = 10;
 
 // Draws one node's silhouette in the box (x, y, width, height). The first
 // element is always a <rect> with exactly the card's bounds: the zone
@@ -172,7 +166,6 @@ export function NodeShape({
 }) {
   const shape = ROLE_STYLE[kind].shape;
   const c = nodeColors(kind, emphasis);
-  const r = NODE_RADIUS;
   const base = { fill: c.fill, stroke: c.stroke, strokeWidth: c.strokeWidth, strokeDasharray: c.dash };
 
   if (shape === 'lozenge') {
@@ -183,12 +176,6 @@ export function NodeShape({
       <>
         <rect className="fd-node-box" x={x} y={y} width={width} height={height} style={{ fill: 'none', stroke: 'none' }} />
         <path d={outline} style={{ ...base, strokeLinejoin: 'round' }} />
-        {c.rail && (
-          <path
-            d={`M ${x + p + 1.5} ${y + 1} L ${x + 1.4} ${midY} L ${x + p + 1.5} ${y + height - 1}`}
-            style={{ fill: 'none', stroke: c.rail, strokeWidth: 2.6, strokeLinecap: 'round', strokeLinejoin: 'round' }}
-          />
-        )}
       </>
     );
   }
@@ -202,26 +189,41 @@ export function NodeShape({
       <>
         <rect className="fd-node-box" x={x} y={y} width={width} height={height} style={{ fill: 'none', stroke: 'none' }} />
         <path d={body} style={base} />
-        <path d={lid} style={{ fill: 'none', stroke: c.rail ?? c.stroke, strokeWidth: 1.6 }} />
+        <path d={lid} style={{ fill: 'none', stroke: `color-mix(in oklab, ${ROLE_STYLE[kind].accent} 70%, var(--diagram-node-border))`, strokeWidth: 1.5 }} />
       </>
     );
   }
 
   const card = (
-    <rect className="fd-node-box" x={x} y={y} width={width} height={height} rx={r} ry={r} style={base} />
+    <rect className="fd-node-box" x={x} y={y} width={width} height={height} rx={CARD_RADIUS} ry={CARD_RADIUS} style={base} />
   );
+  const halo =
+    emphasis || kind === 'gateway' ? (
+      <rect
+        className="fd-node-halo"
+        x={x - 4}
+        y={y - 4}
+        width={width + 8}
+        height={height + 8}
+        rx={CARD_RADIUS + 4}
+        style={{ fill: 'none', stroke: 'color-mix(in oklab, var(--diagram-accent-blue) 22%, transparent)', strokeWidth: 1 }}
+      />
+    ) : null;
 
   if (shape === 'stack') {
-    const o = STACK_OFFSET;
-    // Only the part of the second sheet that shows past the front card.
-    const sheet = `M ${x + width} ${y + o} H ${x + width + o} V ${y + height + o} H ${x + o} V ${y + height} H ${x + width} Z`;
-    const edge = `M ${x + width} ${y + o} H ${x + width + o} V ${y + height + o} H ${x + o} V ${y + height}`;
+    const o = STACK_OFFSET + 1;
+    // A second sheet behind the card, for one layer of a cascade.
     return (
       <>
+        <rect
+          x={x + o}
+          y={y + o}
+          width={width}
+          height={height}
+          rx={CARD_RADIUS}
+          style={{ fill: `color-mix(in oklab, ${ROLE_STYLE[kind].accent} var(--diagram-tint-strong), var(--diagram-node-bg))`, stroke: c.stroke, strokeWidth: 1 }}
+        />
         {card}
-        <path d={sheet} style={{ fill: `color-mix(in oklab, ${ROLE_STYLE[kind].accent} var(--diagram-tint-strong), var(--diagram-node-bg))`, stroke: 'none' }} />
-        <path d={edge} style={{ fill: 'none', stroke: c.stroke, strokeWidth: 1, strokeLinejoin: 'round' }} />
-        {c.rail && <path d={railPath(x, y, height)} style={{ fill: c.rail }} />}
       </>
     );
   }
@@ -229,7 +231,7 @@ export function NodeShape({
   return (
     <>
       {card}
-      {c.rail && shape === 'card' && <path d={railPath(x, y, height)} style={{ fill: c.rail }} />}
+      {halo}
     </>
   );
 }
@@ -298,6 +300,37 @@ export interface EdgeLineProps {
   // Extra attributes on the edge group, e.g. the data-edge / data-from /
   // data-to contract the d3 enhancer reads.
   attrs?: Record<string, string | number | undefined>;
+  // A dot that travels the edge in its direction, once per loop: it sets
+  // off `begin` seconds into a loop of `loop` seconds and takes `dur`.
+  // SVG animation, hidden under reduced motion (global.css .fd-packet).
+  packet?: { begin: number; dur: number; loop: number; color: string };
+}
+
+const fix = (v: number) => Number(Math.max(0, Math.min(1, v)).toFixed(4));
+
+export function EdgePacket({ d, packet }: { d: string; packet: NonNullable<EdgeLineProps['packet']> }) {
+  const { begin, dur, loop, color } = packet;
+  const a = begin / loop;
+  const b = (begin + dur) / loop;
+  const fade = 0.16 / loop;
+  const times = [0, a, a + fade, b - fade, b, 1].map(fix);
+  for (let i = 1; i < times.length; i++) times[i] = Math.max(times[i], times[i - 1]);
+  return (
+    <g className="fd-packet" aria-hidden="true" opacity={0}>
+      <animateMotion
+        path={d}
+        dur={`${loop}s`}
+        repeatCount="indefinite"
+        calcMode="spline"
+        keyPoints="0;0;1;1"
+        keyTimes={`0;${fix(a)};${fix(b)};1`}
+        keySplines="0 0 1 1;0.45 0 0.25 1;0 0 1 1"
+      />
+      <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes={times.join(';')} dur={`${loop}s`} repeatCount="indefinite" />
+      <circle r={7} style={{ fill: color, opacity: 0.18 }} />
+      <circle r={3.4} style={{ fill: color }} />
+    </g>
+  );
 }
 
 export function EdgeLine({
@@ -309,8 +342,9 @@ export function EdgeLine({
   flow,
   className = 'fd-flow-edge',
   animationDelay,
-  radius,
+  radius = 12,
   attrs,
+  packet,
 }: EdgeLineProps) {
   if (points.length < 2) return null;
   const paint = edgePaint(style);
@@ -340,6 +374,7 @@ export function EdgeLine({
         }}
       />
       {flow && <path className="fd-live-flow" d={d} />}
+      {packet && <EdgePacket d={d} packet={packet} />}
       {arrowEnd && !isBlock && <path d={arrowHead(tip, endDir)} style={{ fill: paint.stroke, stroke: paint.stroke, strokeWidth: 0.8, strokeLinejoin: 'round' }} />}
       {arrowEnd && isBlock && (
         <g aria-hidden="true">

@@ -10,7 +10,7 @@ keywords:
   - alert or block
 ---
 
-The rules are the first layer, and the only one that is always on. They run on this machine, call no model and cost nothing. Every other layer can add to what the rules find; none can remove it.
+The rules are the first layer, and the only one that is always on. They run on this machine and call no model. Every other layer can add to what the rules find; none can remove it.
 
 The rules come in a rule pack (`default`, `strict` or `permissive`). Picking a pack is on [Set up and modes](/docs/guardrail/setup#rule-packs).
 
@@ -40,7 +40,7 @@ A rule that read only the words of a command would block `echo rm -rf /` and mis
 2. **List the effects.** The syntax tree becomes a bounded list of effects: read, write, delete, link, run, network send or fetch, change of permissions. Each target is known, or unknown with a reason.
 3. **Build the facts.** The effects and arguments become typed facts: which program, which operation, which path, which host, how sensitive.
 4. **Match.** The rule's regex or CEL expression picks a candidate from the facts.
-5. **Prove.** For a block, a check written in code must accept the same rule on the same effect. A regex hit alone is not proof.
+5. **Prove.** For a block, a check written in code must accept the same rule on the same effect; a custom CEL rule can also block ([Limits](#limits)). A regex hit alone is not proof.
 
 What the parser cannot resolve, it does not guess. Input it cannot read in full gets at least the unknown tier: alert in `default` and `permissive`, block in `strict`. It is never a silent allow ([Cascade and Rego](/docs/guardrail/configure-cascade) has the `cascade.unknown` setting).
 

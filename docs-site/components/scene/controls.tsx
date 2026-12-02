@@ -23,7 +23,7 @@ function visibleSvg(svgs: SVGSVGElement[]): SVGSVGElement | undefined {
   return svgs.find((svg) => svg.getBoundingClientRect().width > 0) ?? svgs[0];
 }
 
-export function SceneControls({ id, loop, steps }: { id: string; loop: number; steps: SceneStep[] }) {
+export function SceneControls({ id, loop, steps, stacked = false }: { id: string; loop: number; steps: SceneStep[]; stacked?: boolean }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [motion, setMotion] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -124,7 +124,7 @@ export function SceneControls({ id, loop, steps }: { id: string; loop: number; s
   const span = (i: number) => (i + 1 < steps.length ? steps[i + 1].at : loop) - steps[i].at;
 
   return (
-    <div ref={ref} className={s.bar} data-motion={motion ? 'on' : 'off'} data-running={running ? 'true' : 'false'}>
+    <div ref={ref} className={s.bar} data-motion={motion ? 'on' : 'off'} data-running={running ? 'true' : 'false'} data-stacked={stacked ? 'true' : undefined}>
       {motion && (
         <button
           type="button"

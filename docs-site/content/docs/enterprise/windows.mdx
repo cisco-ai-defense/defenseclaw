@@ -258,7 +258,7 @@ and hook, and exits nonzero when anything fails. Healthy values:
 | `installed_version` | The version you deployed |
 | `readiness` | `gateway`, `guardian`, `enumerator` and `sensor_helper` all `true` |
 | `coverage_complete` | `true` |
-| `security_complete` | `false` with Codex or Claude Code enabled: `hook_process_fail_open` says a stopped, killed or timed-out pre-tool hook can let a tool run. `true` with only Cursor enabled. With Claude Code it also needs an [attestation](#claude-code-attestation) |
+| `security_complete` | `false` with Codex, Claude Code or another connector whose hook process can fail open: `hook_process_fail_open` says a stopped, killed or timed-out pre-tool hook can let a tool run. Other warnings can also set it `false`. With Claude Code it also needs an [attestation](#claude-code-attestation) |
 | `enrollment.targets` | One entry per user and connector. `0` means nobody is protected yet |
 | `policy` | `applied` is `true`; `effective_digest` identifies the config ([Operate](/docs/enterprise/operations)) |
 

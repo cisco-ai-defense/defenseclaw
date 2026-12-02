@@ -50,7 +50,7 @@ Per operating system, the guardrail differs in four places:
 
 - **Shell and PowerShell.** On Linux and macOS a command goes through the shell parser. On Windows, PowerShell and `cmd` commands go through the PowerShell parser, and the rules include Windows proofs: an LSASS or registry-hive dump, a deleted shadow copy, a disabled Defender, AMSI or audit policy, a UAC hijack. See [Deterministic rules](/docs/guardrail/deterministic-rules).
 - **Protected files.** The watch covers `authorized_keys` on every OS. Shell startup files and autostart entries are watched on Linux and macOS. A managed gateway has no watch, except through the kernel control on managed Linux ([Protected files](/docs/guardrail/protected-files)).
-- **Speed.** How many calls a second one host can check depends on the OS and the install ([Hook sizing](/docs/support-matrix#hook-sizing)).
+- **Speed.** How many calls a second one host can check depends on the OS and the install ([Hook sizing](/docs/known-limits#hook-sizing)).
 - **Fail mode.** A per-user install on any OS follows its pack when the gateway is down. A managed host is `closed` by default ([Fail modes](/docs/reference/fail-modes)).
 
 ## Your attack class

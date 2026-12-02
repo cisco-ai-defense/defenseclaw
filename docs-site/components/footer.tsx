@@ -34,7 +34,7 @@ const columns: FooterColumn[] = [
     links: [
       { text: 'Install commands', href: '/docs/get-started/quickstart#install' },
       { text: 'Windows guide', href: '/docs/get-started/windows' },
-      { text: 'Command builder', href: '/docs/command-generator' },
+      { text: 'Command generator', href: '/docs/command-generator' },
       { text: 'Releases', href: `${site.repo.url}/releases`, external: true },
     ],
   },

@@ -72,10 +72,10 @@ const STAGES: Stage[] = [
     items: [
       {
         title: 'Observability and audit',
-        body: 'Send every decision over OTLP to Grafana or Galileo, or to a webhook, and keep a local audit log.',
+        body: 'Send every decision over OTLP to Grafana, to Splunk HEC or to a webhook, and keep a local audit log. Galileo export is Preview.',
         href: '/docs/observability',
         icon: Activity,
-        tags: ['OTLP', 'Grafana', 'Galileo', 'Webhooks', 'Audit log'],
+        tags: ['OTLP', 'Grafana', 'Splunk', 'Webhooks', 'Audit log'],
       },
     ],
   },
@@ -85,10 +85,10 @@ const STAGES: Stage[] = [
     items: [
       {
         title: 'Enterprise managed mode',
-        body: 'Admin-owned services and policy, hooks at machine level, rolled out with Intune, Jamf or another MDM.',
+        body: 'Admin-owned services and policy, hooks at machine level, rolled out with Intune. The Jamf, Iru (formerly Kandji), Workspace ONE, ConfigMgr and Linux recipes are Preview.',
         href: '/docs/enterprise',
         icon: Building2,
-        tags: ['Intune', 'Jamf', 'Workspace ONE', 'ConfigMgr', 'Linux config management'],
+        tags: ['Intune', 'Machine policy', 'Other MDMs: Preview'],
       },
     ],
   },

@@ -40,6 +40,11 @@
   letter-spacing: -0.005em;
 }
 
+.regionTone {
+  font-size: 11px;
+  font-weight: 700;
+}
+
 .regionSub {
   fill: var(--diagram-muted);
   font-size: 11.5px;
@@ -136,6 +141,15 @@
 
 .pulse {
   fill: none;
+}
+
+.outcome {
+  stroke-width: 1;
+}
+
+.outcomeText {
+  font-size: 11px;
+  font-weight: 650;
 }
 
 .focusRing {
@@ -469,5 +483,30 @@
 
   .nowTitle {
     display: inline;
+  }
+
+  /* A scene whose phone view is the stacked list has nothing moving on a
+   * phone: the steps become a plain list to read. */
+  .bar[data-stacked='true'] .play,
+  .bar[data-stacked='true'] .stepMeter,
+  .bar[data-stacked='true'] .nowTitle {
+    display: none;
+  }
+
+  .bar[data-stacked='true'] .steps {
+    flex-direction: column;
+  }
+
+  .bar[data-stacked='true'] .stepTitle {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip: auto;
+    white-space: normal;
+  }
+
+  .bar[data-stacked='true'] .step {
+    padding-top: 0.2rem;
   }
 }

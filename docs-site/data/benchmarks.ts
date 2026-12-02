@@ -273,3 +273,15 @@ export function headToHeadWins(): { wins: number; total: number } {
   const wins = OTHER_TOOLS.filter((tool) => value(tool.defenseClawF1) > value(tool.f1)).length;
   return { wins, total: OTHER_TOOLS.length };
 }
+
+/**
+ * The landing page's count: only the tools scored on all thirteen sets (the
+ * tools on the scatter plot). LLM Guard and CodeShield, a LlamaFirewall
+ * component, covered fewer sets, so the count leaves them out rather than
+ * count CodeShield twice or mix in partial comparisons.
+ */
+export function fullCoverageWins(): { wins: number; total: number } {
+  const tools = OTHER_TOOLS.filter((tool) => tool.setsCovered === FULL_COVERAGE_SETS);
+  const wins = tools.filter((tool) => value(tool.defenseClawF1) > value(tool.f1)).length;
+  return { wins, total: tools.length };
+}

@@ -1,5 +1,5 @@
 ---
-title: Recipes
+title: Guardrail rule recipes
 description: Search and copy the regex rules and suppressions in DefenseClaw's rule packs, plus RE2 patterns from the strict pack and what makes each one precise.
 keywords:
   - DefenseClaw recipes
@@ -102,7 +102,7 @@ Tool-call rules pair a CEL `expression` with a regex fallback for calls that can
 
 ### Personal data
 
-Numeric patterns false-positive most easily, so the shipped rules encode the structure of the number. `ENT-BULK-SSN` rejects area numbers that are never issued (`000`, `666`, `9xx`) and all-zero groups; the card rules check the scheme prefix and grouping. Suppressions cannot quiet these rules (they filter only judge findings): narrow the pattern or disable the rule in your pack.
+Numeric patterns false-positive more often than other patterns, so the shipped rules encode the structure of the number. `ENT-BULK-SSN` rejects area numbers that are never issued (`000`, `666`, `9xx`) and all-zero groups; the card rules check the scheme prefix and grouping. Suppressions cannot quiet these rules (they filter only judge findings): narrow the pattern or disable the rule in your pack.
 
 ### Patterns to avoid
 

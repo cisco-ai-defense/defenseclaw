@@ -18,7 +18,7 @@ class ManagedScanGuideTest(unittest.TestCase):
         self.assertIn("sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway scan skill /path/to/skill", before_steps)
         self.assertIn("from a folder outside home folders", before_steps)
         self.assertIn("The folder must also be outside temporary folders", before_steps)
-        self.assertIn("support-matrix#managed-linux-and-macos-scans", before_steps)
+        self.assertIn("known-limits#managed-linux-and-macos-scans", before_steps)
 
     def test_mcp_guide_gives_managed_route_before_per_user_steps(self):
         page = (GUIDES / "mcp-scanner.mdx").read_text()
@@ -28,10 +28,10 @@ class ManagedScanGuideTest(unittest.TestCase):
         self.assertIn("sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway scan mcp URL", before_steps)
         self.assertNotIn("install watcher scans it", before_steps)
         self.assertIn("Users add servers through the connector", before_steps)
-        self.assertIn("support-matrix#managed-linux-and-macos-scans", before_steps)
+        self.assertIn("known-limits#managed-linux-and-macos-scans", before_steps)
 
     def test_known_limits_names_the_managed_unix_scanner_limit(self):
-        limits = (GUIDES.parent / "support-matrix.mdx").read_text()
+        limits = (GUIDES.parent / "known-limits.mdx").read_text()
         section = limits.split("## Managed Linux and macOS scans", 1)[1].split("\n## ", 1)[0]
         self.assertIn("install the skill, MCP and plugin scanners", section)
         self.assertIn("cannot read home folders (on Linux `/home` and `/root`; on macOS `/Users` and `/var/root`)", section)

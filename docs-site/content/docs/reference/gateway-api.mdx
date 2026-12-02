@@ -342,9 +342,9 @@ The `/api/v1/inspect/*` family scores a single tool call, prompt or completion f
 | `POST` | `/api/v1/inspect/response` | Shared hook script | Inspect a model response. |
 | `POST` | `/api/v1/inspect/tool-response` | Shared hook script | Inspect a tool's output before it returns to the agent. |
 
-`/api/v1/inspect/tool` is the trusted tool-call entry point; there is no client-supplied `is_tool_call` switch. A request with `tool: "message"` stays in the message lane and is not eligible for [structured tool-call CEL rules](/docs/policies/cel/engine).
+`/api/v1/inspect/tool` is the trusted tool-call entry point; there is no client-supplied `is_tool_call` switch. A request with `tool: "message"` stays in the message lane and is not eligible for [structured tool-call CEL rules](/docs/guardrail/cel-engine).
 
-Single-call semantic findings are available on this route and on native pre-tool hooks. Ordered tool chains use durable SQLite state only on authenticated `/api/v1/{connector}/hook` events with canonical connector and session correlation; inspect, proxy, router and OTLP traffic never advance a chain. Only a matching authoritative successful result promotes a pending proposal to a successful predecessor. A chain can deny only its final step on an enforcement-safe synchronous pre-tool event; post-tool and tool-result events never make the final blocking decision ([tool-call state](/docs/policies/cel/tool-call-state)). Chain matches are `HIGH` severity and keep the connector's effective action matrix: default and permissive profiles alert, strict blocks, and eligible human-approval (HITL) configurations confirm. A durable deny receipt is created only when the effective action is `block`.
+Single-call semantic findings are available on this route and on native pre-tool hooks. Ordered tool chains use durable SQLite state only on authenticated `/api/v1/{connector}/hook` events with canonical connector and session correlation; inspect, proxy, router and OTLP traffic never advance a chain. Only a matching authoritative successful result promotes a pending proposal to a successful predecessor. A chain can deny only its final step on an enforcement-safe synchronous pre-tool event; post-tool and tool-result events never make the final blocking decision ([tool-call state](/docs/guardrail/tool-call-state)). Chain matches are `HIGH` severity and keep the connector's effective action matrix: default and permissive profiles alert, strict blocks, and eligible human-approval (HITL) configurations confirm. A durable deny receipt is created only when the effective action is `block`.
 
 | Ordered chain | Wall-clock window | Event horizon |
 | --- | ---: | ---: |
@@ -417,7 +417,7 @@ deployment; elsewhere they return `404`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `POST` | `/policy/evaluate` | Dry-run the admission policy with `{domain?: "admission", input: {target_type, target_name, path?, connector?, scan_result?}}`, where `target_type` is `skill`, `mcp` or `plugin` and `scan_result` is `{scanner_name, max_severity, total_findings, exit_code?, scan_error?}`. DefenseClaw adds the `admission:` block for the type and the `asset_policy` block and allow rules from the live generation, and returns `{ok: true, data: <AdmissionOutput>}` with `verdict`, `reason`, `file_action`, `install_action` and `runtime_action`. Rules scoped to a connector match only when the request names it in `input.connector` (the OpenClaw plugin sends `openclaw`). Arbitrary OPA domains and input are rejected. See [Admission](/docs/policies/admission). |
+| `POST` | `/policy/evaluate` | Dry-run the admission policy with `{domain?: "admission", input: {target_type, target_name, path?, connector?, scan_result?}}`, where `target_type` is `skill`, `mcp` or `plugin` and `scan_result` is `{scanner_name, max_severity, total_findings, exit_code?, scan_error?}`. DefenseClaw adds the `admission:` block for the type and the `asset_policy` block and allow rules from the live generation, and returns `{ok: true, data: <AdmissionOutput>}` with `verdict`, `reason`, `file_action`, `install_action` and `runtime_action`. Rules scoped to a connector match only when the request names it in `input.connector` (the OpenClaw plugin sends `openclaw`). Arbitrary OPA domains and input are rejected. See [Admission](/docs/scanning/admission). |
 | `POST` | `/policy/reload` | Rebuild the policy generation now and return `{"status":"reloaded","policy_dir":"...","generation":N,"digest":"sha256:..."}` (the generation and digest that are enforcing now); it also clears the judge cache. The gateway already watches `config.yaml`, the policy assets it names and the rule packs, and applies a valid change on its own, so this only forces a rebuild (for example from a script). A change that fails to build leaves the running generation in place; see [the `policy` object](#the-policy-object). On a managed standalone host it loads only a generation the enterprise lifecycle recorded for the installed `config.yaml` and the gateway has not applied yet (a signed policy bundle once bundle trust anchors are installed), and answers `reloaded` once that generation is applied. A repeat request for the applied generation rebuilds it and answers `reloaded` only when `config.yaml` and every policy asset it names still match the running generation. Any other request, such as one after a hand edit of `config.yaml` or of a policy asset, returns `403` and names the cause: apply a signed policy bundle through the enterprise lifecycle instead. |
 
 ### Guardrail control plane
@@ -432,7 +432,7 @@ deployment; elsewhere they return `404`.
 
 These endpoints read and change the block and allow lists, which are the
 `asset_policy.<type>.denied` and `allowed` rules (and `asset_policy.tool`) in
-`config.yaml`. See [Admission](/docs/policies/admission).
+`config.yaml`. See [Admission](/docs/scanning/admission).
 
 | Method | Path | Purpose |
 | --- | --- | --- |

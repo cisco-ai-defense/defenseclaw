@@ -1,6 +1,6 @@
-// Hand-placed architecture diagrams (components/diagram/blueprint.tsx),
-// one module per subject. Each is drawn from the code it describes; the
-// module header names the sources.
+// Architecture scenes (components/scene), one module per subject, each
+// composed by hand for its page. Each is drawn from the code it describes;
+// the module header names the sources.
 export { OpenShellDeepDive, OpenShellSandbox } from './openshell';
 export { SubstrateMap } from './substrate';
 export { SystemMap } from './system-map';

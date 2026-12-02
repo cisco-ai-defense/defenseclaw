@@ -1022,10 +1022,28 @@
 .stats[data-variant='home'] {
   margin: 0;
   background: var(--surface-raised);
+  container-type: inline-size;
 }
 
+/* Four numbers: two by two, or one row of four when the strip is wide enough.
+   Never three and one. The 1px gaps over the border colour draw the rules, so
+   no cell is double-ruled or keeps a stray rule at any width. */
 .stats[data-variant='home'] .statList {
-  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--color-fd-border);
+}
+
+.stats[data-variant='home'] .statList > li,
+.stats[data-variant='home'] .statList > li:nth-child(2n) {
+  border: 0;
+  background: var(--surface-raised);
+}
+
+@container (min-width: 40rem) {
+  .stats[data-variant='home'] .statList {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 .stats[data-variant='home'] .statValue {

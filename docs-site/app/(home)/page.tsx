@@ -9,7 +9,7 @@ import { ConnectorLegend, ConnectorMatrix, connectorSummary } from '@/components
 import { EnterpriseBand } from '@/components/home/enterprise-band';
 import { FeatureMap } from '@/components/home/feature-map';
 import { AGENT_COUNT, HOME_TILES, agentSummary } from '@/components/home/home-data';
-import { BENCHMARK_PAGE, benchmarkHref } from '@/data/benchmarks';
+import { BENCHMARK_PAGE, CASCADE_DATA, benchmarkHref } from '@/data/benchmarks';
 import styles from '@/components/home/home.module.css';
 
 const STORIES = [
@@ -32,7 +32,7 @@ export default function HomePage() {
               <Building2 aria-hidden />
               <span>
                 <strong>Enterprise?</strong>{' '}
-                <span className={styles.enterpriseHookText}>Roll out to every endpoint with Intune or any MDM</span>
+                <span className={styles.enterpriseHookText}>Roll out with Intune. Recipes for other MDMs are Preview</span>
               </span>
             </Link>
             <h1 id="hero-heading" className={styles.heroTitle}>Guardrails for every AI coding agent.</h1>
@@ -57,7 +57,7 @@ export default function HomePage() {
             </p>
           </div>
           <div className={styles.heroDemo}>
-            <DefenseClawDemo scenario="policy-decision-trace" />
+            <DefenseClawDemo scenario="first-block-trace" />
           </div>
         </div>
       </section>
@@ -81,7 +81,8 @@ export default function HomePage() {
       <section className={styles.section} id="agents" aria-labelledby="agents-heading">
         <div className="editorial-shell">
           <SectionIntro title={`${AGENT_COUNT} agents, one policy`} id="agents-heading">
-            Each connector uses the strongest control its agent exposes: native hooks or a plugin.{' '}
+            Each agent gets the strongest control it exposes: native hooks or a plugin. OpenClaw and ZeptoClaw
+            send model calls through the guardrail proxy; see <Link className={styles.textLink} href="/docs/connectors">Connectors</Link>.{' '}
             {everywhere} of the {total} are supported on all three operating systems.
           </SectionIntro>
           <ConnectorMatrix />
@@ -109,8 +110,8 @@ export default function HomePage() {
           <div className={styles.bandCopy}>
             <h2 id="compare-heading">How the cascade compares</h2>
             <p>
-              F1 against the share of benign calls that raised an alert, on the same real data
-              for every tool. Up and to the left is better.
+              F1 against the share of benign calls that raised an alert, pooled over the same{' '}
+              {CASCADE_DATA.sets} public tool-call sets for every tool shown. Up and to the left is better.
             </p>
             <p>
               The rules alone are the most precise layer. The decision model and the LLM judge add the coverage that
@@ -152,14 +153,14 @@ export default function HomePage() {
       <section className={styles.closing} aria-labelledby="closing-heading">
         <div className={`editorial-shell ${styles.closingGrid}`}>
           <div>
-            <h2 id="closing-heading">Put a guardrail around your first agent in five minutes.</h2>
+            <h2 id="closing-heading">Put a guardrail around your first agent.</h2>
             <p>No LLM key is required for deterministic runtime rules or static scanner checks.</p>
           </div>
           <div className="editorial-actions">
             <Link className="editorial-button editorial-button-primary" href="/docs/get-started/quickstart">
-              Start the 5-minute quickstart
+              Open the Quickstart
             </Link>
-            <Link className="editorial-button" href="/docs/get-started/quickstart#install">Install commands</Link>
+            <Link className="editorial-button" href="/docs">Read the docs</Link>
           </div>
         </div>
       </section>

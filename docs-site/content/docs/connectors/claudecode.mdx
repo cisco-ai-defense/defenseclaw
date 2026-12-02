@@ -16,7 +16,7 @@ DefenseClaw adds hooks to Claude Code's settings, using [Anthropic's documented 
 
 <ConnectorSupport id="claudecode" />
 
-| Platform | Status | Connector path |
+| Platform | Open source | Connector path |
 | --- | --- | --- |
 | macOS and Linux | **Supported** | Portable command hooks; native OpenTelemetry only in isolated OpenShell. |
 | Native Windows x64 | **Supported** | Per-user and managed hooks use a small native guard and the system `cmd.exe`. |
@@ -259,7 +259,7 @@ See [Claude Code version floor](/docs/enterprise/machine-policy).
 ## Limits
 
 - `disableAllHooks: true` in any Claude Code settings file, a project's `.claude/settings.json` or a `claude --settings` file turns the hooks off for those sessions ([Settings that turn the hooks off](#settings-that-turn-the-hooks-off)). DefenseClaw cannot see a `--settings` file.
-- Claude Code does not run its hook for a command you type with `!` in shell mode, as input from you. DefenseClaw cannot inspect or block that command; host filesystem permissions still apply. See [Known limits](/docs/support-matrix#claude-code-shell).
+- Claude Code does not run its hook for a command you type with `!` in shell mode, as input from you. DefenseClaw cannot inspect or block that command; host filesystem permissions still apply. See [Known limits](/docs/known-limits#claude-code-shell).
 - No result event can undo a finished tool or take its result back from the model.
 - In action mode, the first prompt or tool call of each new session can take about one second while the gateway waits for that session's `SessionStart`, so a blocked start still blocks the session. Later calls of the session do not wait.
 - Some PowerShell command shapes are not fully read on Windows; the LLM judge is the second layer.
@@ -274,3 +274,9 @@ defenseclaw guardrail disable --connector claudecode --yes
 With the default restart, disabling removes DefenseClaw hooks and OpenTelemetry settings from Claude Code's settings file. It preserves your other Claude Code settings. `defenseclaw guardrail enable --connector claudecode` restores DefenseClaw hooks and telemetry settings. It asks `Proceed? [Y/n]`; add `--yes` in scripts or when stdin is not a terminal.
 
 For a whole-guardrail disable with `--no-restart`, removal takes effect when you restart the gateway. With `--connector claudecode` and `--no-restart`, a running gateway removes the connector's entries at once. [Turn a connector off](/docs/connectors/switching-connectors#turn-a-connector-off) covers the rest, and `defenseclaw setup remove claudecode --yes` removes the connector from DefenseClaw (add `--force` if it is the last one).
+
+## Next
+
+- [Add a second agent](/docs/guardrail/multi-connector).
+- [Fail modes](/docs/reference/fail-modes): what happens to a tool call when the gateway is down.
+- [Support matrix](/docs/support-matrix): what runs where.

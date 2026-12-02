@@ -17,7 +17,7 @@ DefenseClaw adds shell hooks to the `config.yaml` of Hermes's default profile an
 
 <ConnectorSupport id="hermes" />
 
-| Platform | Status | Notes |
+| Platform | Open source | Notes |
 | --- | --- | --- |
 | macOS and Linux | **Supported** | Default-profile `config.yaml` and the portable Hermes command hook. |
 | Native Windows x64 | **Supported** | Hermes starts the protected `defenseclaw-hook.exe` directly, with no shell bridge. Hermes's own terminal tool uses its bundled Git Bash, which DefenseClaw neither needs nor manages. |
@@ -104,7 +104,7 @@ In these releases (`2026.7.20` up to `2026.9.7`), the TUI (`hermes --tui`) and d
 | Every other registered event | No | No | Attributed audit only. |
 
 - Hermes has no hook that stops a prompt. A matching prompt reaches the model; tool-call rules still block.
-- The Hermes TUI does not show the hook message and may show only the model's summary ([agent messages that are not from DefenseClaw](/docs/support-matrix#agent-messages-that-are-not-from-defenseclaw)).
+- The Hermes TUI does not show the hook message and may show only the model's summary ([agent messages that are not from DefenseClaw](/docs/known-limits#agent-messages-that-are-not-from-defenseclaw)).
 
 ### Native ask
 
@@ -215,7 +215,7 @@ DefenseClaw builds a Hermes overlay image; nothing on your host changes. `defens
 - With the action profile, vendor skills synchronized by a Hermes store, Nix, or Homebrew install can be treated as user-installed skills and quarantined. Allow a trusted skill by name, or use observe mode for Hermes.
 - Hermes can refuse a foreground command it classifies as a long-running server or watcher, such as `npm start`, before DefenseClaw sees it. No DefenseClaw rule is involved.
 - On macOS, Hermes 0.23 needs the account's launchd GUI session. An account reached only over SSH while logged out at the screen gets `Error: Gateway inaccessible: service_manager_unavailable` from Hermes. Log in at the Mac's screen once, or run `hermes gateway run` in a second terminal first. DefenseClaw is not involved.
-- Hermes MCP startup can fail before any hook when `pm-runtime` cannot read the shared `install-stamp.json` or the tools installer cannot create `$HERMES_HOME/tools/.install.lock`. Inspect the resolved path, owner, and permissions for the affected account. No DefenseClaw verdict was recorded for these failures ([Agent messages that are not from DefenseClaw](/docs/support-matrix#agent-messages-that-are-not-from-defenseclaw)).
+- Hermes MCP startup can fail before any hook when `pm-runtime` cannot read the shared `install-stamp.json` or the tools installer cannot create `$HERMES_HOME/tools/.install.lock`. Inspect the resolved path, owner, and permissions for the affected account. No DefenseClaw verdict was recorded for these failures ([Agent messages that are not from DefenseClaw](/docs/known-limits#agent-messages-that-are-not-from-defenseclaw)).
 
 ## Disable
 
@@ -224,3 +224,9 @@ defenseclaw guardrail disable --connector hermes --yes
 ```
 
 This removes DefenseClaw's hooks and approvals from Hermes's `config.yaml` and allowlist and preserves your other Hermes settings. Reload every Hermes host afterwards. `defenseclaw guardrail enable --connector hermes` restores DefenseClaw's hooks. [Turn a connector off](/docs/connectors/switching-connectors#turn-a-connector-off) covers `--no-restart`, the whole-guardrail switch and `setup remove`.
+
+## Next
+
+- [Add a second agent](/docs/guardrail/multi-connector).
+- [Fail modes](/docs/reference/fail-modes): what happens to a tool call when the gateway is down.
+- [Support matrix](/docs/support-matrix): what runs where.

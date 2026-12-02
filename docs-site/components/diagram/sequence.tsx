@@ -107,6 +107,9 @@ const CHIP_PAD_X = 20;
 // Same chip-width estimator used inside the renderer (see
 // SequenceLabelChip below). Hoisted so the layout stage can reserve
 // the right amount of space per column without rendering yet.
+const SEQ_STEP = 0.85;
+const SEQ_DUR = 0.75;
+
 function estimateChipWidth(label: string): number {
   return Math.ceil(
     Math.min(CHIP_MAX_WIDTH, Math.max(CHIP_MIN_WIDTH, estimateTextWidth(label, CHIP_FONT) + CHIP_PAD_X)),
@@ -273,6 +276,7 @@ export function Sequence({
       ? { width: totalWidth, height: totalHeight }
       : ({} as { width?: number; height?: number });
 
+  const seqLoop = Math.max(4, 0.4 + messages.length * SEQ_STEP + 1.4);
   const svg = (
     <svg
       viewBox={`0 0 ${totalWidth} ${totalHeight}`}
@@ -355,7 +359,8 @@ export function Sequence({
         );
       })}
 
-      {/* Messages */}
+      {/* Messages. A dot rides each message in turn, so the loop reads
+          as the order of the calls. */}
       {messages.map((m, i) => {
         const y = lifelineTop + 28 + i * MESSAGE_GAP;
         // Messages animate after every lifeline has finished drawing
@@ -382,6 +387,12 @@ export function Sequence({
         return (
           <SequenceArrow
             key={`m-${i}`}
+            packet={{
+              begin: 0.4 + i * SEQ_STEP,
+              dur: SEQ_DUR,
+              loop: seqLoop,
+              color: messageStyle(m) === 'dashed' ? 'var(--diagram-edge-strong)' : messageStyle(m) === 'live' ? 'var(--diagram-accent-blue)' : 'var(--diagram-role-runtime)',
+            }}
             attrs={{ 'data-edge': '', 'data-from': m.from, 'data-to': m.to, 'data-rank': i, 'data-label': m.label }}
             y={y}
             from={resolved[m.fromIdx]}
@@ -596,8 +607,10 @@ function SequenceArrow({
   animationDelay,
   labelAnimationDelay,
   attrs,
+  packet,
 }: {
   attrs?: Record<string, string | number | undefined>;
+  packet?: { begin: number; dur: number; loop: number; color: string };
   y: number;
   from: ResolvedParticipant;
   to: ResolvedParticipant;
@@ -629,6 +642,7 @@ function SequenceArrow({
           style={edgeStyle}
           flow={edgeStyle === 'live'}
           radius={10}
+          packet={packet}
         />
         {label && (
           <SequenceLabelChip
@@ -659,6 +673,7 @@ function SequenceArrow({
         ]}
         style={edgeStyle}
         flow={edgeStyle === 'live'}
+        packet={packet}
       />
       {label && (
         <SequenceLabelChip

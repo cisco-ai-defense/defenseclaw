@@ -18,7 +18,7 @@ Hook setup aliases (`setup codex`, `setup claude-code` and the rest) add or reco
 
 | Command | Use it for |
 | --- | --- |
-| `defenseclaw setup guardrail` | The central setup command. See [setup guardrail](/docs/connectors/aliases). |
+| `defenseclaw setup guardrail` | The central setup command. See [setup guardrail](/docs/reference/setup-guardrail). |
 
 ## Connector setup aliases
 
@@ -181,9 +181,9 @@ These commands edit one thing in `config.yaml`, check the result before they wri
 | To change | Run |
 | --- | --- |
 | Any key | [`defenseclaw config set KEY VALUE`](/docs/reference/cli#config-set-and-config-unset); `config unset KEY` returns it to the default. |
-| What blocks and what alerts | `defenseclaw guardrail block-at LEVEL` and `alert-at LEVEL`, with `--connector X` for one connector ([Thresholds](/docs/policies/thresholds)). |
-| The rule pack, one rule, a suppression | `defenseclaw guardrail use-pack`, `guardrail rule enable\|disable\|severity` and `guardrail suppress add\|remove` ([Rules](/docs/policies/rules)). |
-| A skill, MCP server, plugin or tool block or allow list | `defenseclaw skill\|mcp\|plugin\|tool block\|allow\|unblock NAME` ([Admission](/docs/policies/admission)). |
+| What blocks and what alerts | `defenseclaw guardrail block-at LEVEL` and `alert-at LEVEL`, with `--connector X` for one connector ([Thresholds](/docs/guardrail/thresholds)). |
+| The rule pack, one rule, a suppression | `defenseclaw guardrail use-pack`, `guardrail rule enable\|disable\|severity` and `guardrail suppress add\|remove` ([Rules](/docs/guardrail/rules)). |
+| A skill, MCP server, plugin or tool block or allow list | `defenseclaw skill\|mcp\|plugin\|tool block\|allow\|unblock NAME` ([Admission](/docs/scanning/admission)). |
 | A custom LLM endpoint | `defenseclaw setup provider add`, which writes `llm_providers`. `custom-providers.json` is derived from it. |
 | The LLM that judges and scans | `defenseclaw setup llm`. |
 | Scanner analyzers and policy | `defenseclaw setup skill-scanner` and `setup mcp-scanner`. |

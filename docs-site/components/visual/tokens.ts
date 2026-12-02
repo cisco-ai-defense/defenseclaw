@@ -171,8 +171,6 @@ export function parseOutcomes(text: string): Outcome[] | null {
 
 
 // Shape constants shared by every node renderer.
-export const STRIPE_WIDTH = 3;
-export const NODE_RADIUS = 3;
 // The second sheet of a stack sits this far right and down.
 export const STACK_OFFSET = 3;
 // Lid height of a cylinder (the ellipse's vertical radius).

@@ -1,23 +1,29 @@
 import Link from 'next/link';
-import { CircleCheck, CircleDashed, CircleSlash } from 'lucide-react';
+import { CircleCheck, CircleDashed, CircleSlash, Minus } from 'lucide-react';
 import { OS_IDS, connectorById, supportMatrix, STATUS_LABEL, type OsId, type Route, type Status } from '@/data/support-matrix';
 import styles from './support-matrix.module.css';
 
-const ICONS = { supported: CircleCheck, preview: CircleDashed, unsupported: CircleSlash } as const;
+const ICONS = {
+  supported: CircleCheck,
+  preview: CircleDashed,
+  unsupported: CircleSlash,
+  'not-offered': Minus,
+} as const;
 
+// Supported shows the OS name alone; every other status is spelled out with
+// its own icon, so Not offered never reads as Unsupported.
 function OsChip({ os, status }: { os: OsId; status: Status }) {
-  const shown = status === 'not-offered' ? 'unsupported' : status;
-  const Icon = ICONS[shown];
+  const Icon = ICONS[status];
   const label = supportMatrix.platforms[os].label;
-  const suffix = shown === 'supported' ? '' : shown === 'preview' ? ' (preview)' : ': not supported';
+  const suffix = status === 'supported' ? '' : `: ${STATUS_LABEL[status]}`;
   return (
-    <span className={styles.chip} data-status={shown} title={`${label}: ${STATUS_LABEL[status]}`}>
+    <span className={styles.chip} data-status={status} title={`${label}: ${STATUS_LABEL[status]}`}>
       <Icon aria-hidden className={styles.badgeIcon} strokeWidth={2.25} />
       <span>
         {label}
         {suffix}
       </span>
-      {shown === 'supported' ? <span className={styles.srOnly}>: supported</span> : null}
+      {status === 'supported' ? <span className={styles.srOnly}>: Supported</span> : null}
     </span>
   );
 }
@@ -37,7 +43,7 @@ function enterpriseSummary(id: string) {
     if (route === 'unsupported') continue;
     byRoute.set(route, [...(byRoute.get(route) ?? []), os]);
   }
-  if (byRoute.size === 0) return 'not supported';
+  if (byRoute.size === 0) return STATUS_LABEL.unsupported;
   const parts = [...byRoute.entries()].map(([route, list]) =>
     list.length === OS_IDS.length ? route : `${route} on ${joinOs(list)}`,
   );
@@ -45,8 +51,8 @@ function enterpriseSummary(id: string) {
   const preview = routed.filter((os) => row.enterprise[os].status === 'preview');
   if (preview.length === 0) return parts.join('; ');
   // Every routed OS is a preview: say so once instead of repeating the OS list.
-  if (preview.length === routed.length) return `${parts.join('; ')}, preview`;
-  return `${parts.join('; ')} (preview on ${joinOs(preview)})`;
+  if (preview.length === routed.length) return `${parts.join('; ')}, Preview`;
+  return `${parts.join('; ')} (Preview on ${joinOs(preview)})`;
 }
 
 // One-line support strip for the top of a connector page's "Platform

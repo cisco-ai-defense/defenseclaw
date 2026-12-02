@@ -17,6 +17,7 @@ import {
   OTHER_TOOLS,
   PER_SET,
   TIME_AND_COST,
+  fullCoverageWins,
   headToHeadWins,
   value,
 } from '../data/benchmarks';
@@ -148,6 +149,11 @@ describe('data/benchmarks.ts matches the benchmarks page', () => {
     const { wins, total } = headToHeadWins();
     assert.equal(wins, total, 'the page says DefenseClaw has the highest F1 in every comparison');
     sentenceHas('highest F1 in every comparison', /DefenseClaw/);
+    const full = fullCoverageWins();
+    const fullTools = OTHER_TOOLS.filter((tool) => tool.setsCovered === CASCADE_DATA.sets);
+    assert.equal(full.total, fullTools.length, 'the landing count covers only the tools scored on every set');
+    assert.ok(!fullTools.some((tool) => tool.id === 'codeshield'), 'CodeShield is part of LlamaFirewall and is not counted twice');
+    assert.equal(full.wins, full.total, 'the landing page says every tool scored on all sets has a lower F1');
   });
 
   it('time, cost and data figures quoted in the prose', () => {

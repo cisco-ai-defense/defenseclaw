@@ -26,14 +26,14 @@ The command downloads the latest release's installer (`install.sh` on macOS and 
 1. Downloads the release and checks every file. With `cosign` 2.0 or later installed, it also verifies the Sigstore signature and stops if that fails.
 2. Builds the new version next to the running one and checks that it starts and that your configuration can be migrated.
 3. Stops the gateway, keeps the current install in `~/.defenseclaw/previous`, swaps in the new version and runs `defenseclaw migrate`.
-4. Starts the gateway and waits for it to report healthy.
+4. Restarts the gateway if it was running and waits for it to report healthy. A stopped gateway stays stopped.
 
 ### What an upgrade changes in your hooks
 
 An upgrade refreshes the installed hooks. Restart running agents afterwards so they drop old hook and native telemetry settings already loaded in memory.
 
 - Per-user hooks honor an explicitly saved outage mode. When it is unset, the default and permissive policies let a gateway outage run with a warning, and strict blocks it.
-- A verified gateway that gives no final decision blocks. An answered or local failure blocks.
+- A verified gateway that gives no final decision blocks, except an ordinary per-user Claude Code or Codex tool call in `open` mode ([Fail modes](/docs/reference/fail-modes#per-user-installs)). An answered or local failure blocks.
 - Managed standalone hooks default closed and honor an administrator's explicit outage-only `open`.
 
 ### Agent calls during the upgrade
@@ -69,7 +69,7 @@ allow tool calls if the gateway is stopped, even after the installer replaces
 the plugin on disk. Keep those agents closed until the gateway is healthy.
 Managed installs keep the fail mode the administrator set.
 
-If a step fails, the installer puts the previous version back, restarts it and keeps the failed attempt's data in `~/.defenseclaw/.failed-<time>` (on Linux and macOS without its Python environment, which the release rebuilds). Every run writes a log to `~/.defenseclaw/logs/`. On Windows the installer continues in a new PowerShell window so the running command can release its files.
+If a step fails, the installer puts the previous version back, restarts its gateway if it was running and keeps the failed attempt's data in `~/.defenseclaw/.failed-<time>` (on Linux and macOS without its Python environment, which the release rebuilds). Every run writes a log to `~/.defenseclaw/logs/`. On Windows the installer continues in a new PowerShell window so the running command can release its files.
 
 | Command | What it does |
 | --- | --- |
@@ -93,9 +93,18 @@ If the `defenseclaw` command does not start, run the install command again. It r
 A running OpenShell sandbox keeps running, but its hooks fail closed while the gateway is stopped (usually under a minute). Upgrade between sessions, or let the agent retry afterwards.
 </Callout>
 
-An upgrade from 1.0.3 or earlier refuses, and changes nothing, while that release's gateway runs a sandbox. Save the work, then end each one with `defenseclaw sandbox stop NAME`, or `defenseclaw sandbox delete NAME`. When the gateway is not running the installer cannot ask it, so end your sandboxes before you upgrade.
+Save the work in your sandboxes before you upgrade.
 
-For a legacy MicroVM guest, save accessible work before upgrading. If it is ready afterward, keep the guest: run `defenseclaw sandbox stop NAME` and `defenseclaw sandbox start NAME`. See [Known limits](/docs/support-matrix#upgrade-and-policy-limits) for completed or failed guests and data-loss risks.
+For a legacy MicroVM guest, save accessible work before upgrading. If it is ready afterward, keep the guest: run `defenseclaw sandbox stop NAME` and `defenseclaw sandbox start NAME`. See [Known limits](/docs/known-limits#upgrade-and-policy-limits) for completed or failed guests and data-loss risks.
+
+### Check the upgrade
+
+```bash
+defenseclaw version
+defenseclaw doctor
+```
+
+`version` prints the release you now run, and `doctor` reports anything that needs a fix.
 
 ## Update notices
 
@@ -172,7 +181,7 @@ Agent hook entries live in each agent's own settings, so the swap does not resto
 | Exit code | Meaning |
 | --- | --- |
 | `0` | Done, or nothing to do |
-| `1` | A step failed; the installer restores the previous install |
+| `1` | A step failed. During an upgrade the installer then restores the previous install |
 | `2` | The configuration was written by a newer DefenseClaw than this one |
 
 Block and allow entries keep applying across an upgrade, but `config.yaml` records no time for them: `tool list` shows UPDATED as `-` for every entry there, before and after an upgrade.
@@ -187,7 +196,7 @@ Every upgrade brings the Rego modules in `~/.defenseclaw/policies/rego` (`admiss
 
 Fixes for installer messages and failed upgrades on macOS, Linux and Windows.
 
-- [Known limits](/docs/support-matrix): Claude Code's typed shell, Codex, Copilot CLI, Antigravity, the local Splunk bridge, managed Linux and macOS scans, scanners on macOS, Linux sign-out, identity, upgrade and policy limits, agent messages that are not from DefenseClaw, and sandboxes.
+- [Known limits](/docs/known-limits): Claude Code's typed shell, Codex, Copilot CLI, Antigravity, the local Splunk bridge, managed Linux and macOS scans, scanners on macOS, Linux sign-out, identity, upgrade and policy limits, agent messages that are not from DefenseClaw, and sandboxes.
 
 ### `defenseclaw: command not found`
 
@@ -207,7 +216,7 @@ Fixes for installer messages and failed upgrades on macOS, Linux and Windows.
 
 ### Installer exit code 3
 
-**Cause.** DefenseClaw is installed, but a connector refused to start, usually because the agent updated. The installer says `A connector needs attention before it is guarded again (see the gateway output above)`.
+**Cause.** DefenseClaw is installed, but a connector refused to start, usually because the agent updated. The installer says `A connector needs attention before it is guarded again (see the gateway output above)`. It also exits 3 when you asked for OpenClaw and it is not installed: install OpenClaw, then run `defenseclaw setup openclaw`.
 
 **Fix.** `defenseclaw doctor`, then the next step on the failing row.
 
@@ -391,3 +400,8 @@ DefenseClaw no longer guards either agent and never blocks it.
 </Accordion>
 
 </Accordions>
+
+## Next
+
+- [Connectors](/docs/connectors): add or change an agent.
+- [Support matrix](/docs/support-matrix): what runs where in this release.

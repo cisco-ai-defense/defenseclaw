@@ -1,5 +1,5 @@
 ---
-title: Set up and modes
+title: Guardrail setup and modes
 description: Turn on the guardrail with defenseclaw setup guardrail, pick a rule pack and a mode (observe or action), and set what a hook does if the gateway is down.
 keywords:
   - defenseclaw setup guardrail
@@ -71,7 +71,7 @@ To undo setup, see [Turn it off](/docs/guardrail/disabling).
 
 A finding has a severity: CRITICAL, HIGH, MEDIUM or LOW. The rule pack holds the rules and sets the default lowest severity that blocks (`block_at`) and the lowest that alerts (`alert_at`).
 
-| Pack | Blocks | Alerts | Gateway not running (per-user install) | Pick it when |
+| Pack | Blocks | Alerts | Gateway not running (per-user, no saved fail mode) | Pick it when |
 | --- | --- | --- | --- | --- |
 | `default` | CRITICAL | MEDIUM and up | The call runs, with a warning and a record | You want the shipped baseline |
 | `strict` | MEDIUM and up | LOW and up | The call is blocked | A missed attack costs more than a stopped call |
@@ -92,7 +92,7 @@ The new pack applies on the gateway's next reload, with no restart. To pick a pa
 
 | Mode | What happens to a finding |
 | --- | --- |
-| `observe` | Recorded as an alert. Nothing is blocked and nothing asks you. This is the default. |
+| `observe` | Recorded as an alert. Nothing asks you, and nothing is blocked except by the self-protection rule below. This is the default. |
 | `action` | The levels apply: a finding at the block level is blocked, one at the alert level raises an alert. [Human approval](/docs/guardrail/human-approval) can ask you first for a finding below the block level. |
 
 With the `default` pack in action mode:

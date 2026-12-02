@@ -512,8 +512,19 @@ export default function QuadrantPlot({ metric, titleId, summary, play }: Quadran
                       setActive(p.key);
                     }}
                     onBlur={() => setActive((current) => (current === p.key ? null : current))}
-                    onPointerEnter={() => setActive(p.key)}
-                    onPointerLeave={() => setActive((current) => (current === p.key ? null : current))}
+                    onPointerEnter={(event) => {
+                      if (event.pointerType === 'mouse') setActive(p.key);
+                    }}
+                    onPointerLeave={(event) => {
+                      if (event.pointerType === 'mouse') setActive((current) => (current === p.key ? null : current));
+                    }}
+                    onClick={() => {
+                      // A tap or click focuses the point, which shows its values;
+                      // tapping elsewhere blurs it and hides them.
+                      setFocusKey(p.key);
+                      setActive(p.key);
+                      pointRefs.current.get(p.key)?.focus();
+                    }}
                     onKeyDown={(event) => onKey(event, p.key)}
                   >
                     <circle className={styles.hit} r={14} />

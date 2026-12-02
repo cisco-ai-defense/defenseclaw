@@ -54,7 +54,7 @@ Each step adds to the one before it. You can stop at any step.
 | 3 | `observe` (Preview) | DefenseClaw's own read-only policies, and the kernel controls in monitor mode, counting what they would have denied | Loads three `defenseclaw-*` policies |
 | 4 | `enforce` (Preview) | The controls return `Operation not permitted` after a burn-in and your approval, for one user per computer whose agent is a native binary | The same policies; the controls move to enforce mode |
 
-`observe` and `enforce` are **Preview**: they are available but may change. `consume` is not Preview.
+`observe` and `enforce` are **Preview**: they are available but may change. `consume` is Supported on RHEL 9 x86_64 and Preview on Ubuntu and arm64.
 
 The three controls block opening SSH private keys, writing shell profiles and user autostart entries, and writing `authorized_keys`. Full detail: [The kernel controls](/docs/enterprise/tetragon-reference#the-kernel-controls). How this fits with hooks, sandboxes and the egress proxy: [Agent segmentation, visibility and enforcement](/docs/segmentation).
 
@@ -66,7 +66,7 @@ Ready-made Ansible plays, a shell script and Puppet, Chef and Salt templates for
 | --- | --- |
 | DefenseClaw | The standalone enterprise package, installed with the [Linux configuration management recipes](/docs/enterprise/mdm/linux-config-management) or the [Linux](/docs/enterprise/linux) lifecycle. Users and agents enrolled. The config reads `config_version: 9` |
 | Tetragon | 1.7.x supports `consume`, `observe` and `enforce`. 1.6.x supports `consume` only. Other versions fall back to `cn_proc` and `fanotify` (`tetragon_unsupported_version`) |
-| Operating system | RHEL 9 x86_64 for all three modes. Ubuntu 22.04 and 24.04, and arm64: `consume` only (Preview). RHEL 8 is not supported |
+| Operating system | RHEL 9 x86_64 for all three modes. Ubuntu 22.04 and 24.04, and arm64: `consume` only (Preview). RHEL 8 is Unsupported for Tetragon (Plane C uses `cn_proc` and `fanotify` there); the DefenseClaw package on RHEL 8 is Preview |
 | Kernel | `enforce` needs BPF LSM: `bpf` in the kernel's `lsm=` list |
 
 Run this read-only check on one computer first, as root:

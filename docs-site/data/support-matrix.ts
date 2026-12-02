@@ -122,6 +122,22 @@ const unlistedPreview: Record<string, Partial<Record<Edition, true>>> = {
   acp: { enterprise: true },
 };
 
+// Owner rulings on the published 1.0.11 live checks that the ledger above does
+// not carry yet: Galileo is Preview; Splunk HEC and webhooks are Supported; the
+// Splunk local Docker and Observability Cloud routes are Preview per user and Not offered on managed computers (owner 2026-12-02). They win over
+// the generated block and sit outside it so a regeneration keeps them. Remove an
+// entry once the ledger agrees.
+const rulingStatus: Record<string, { oss: string; enterprise: string }> = {
+  galileo: { oss: 'PPP', enterprise: 'PPP' },
+  splunk: { oss: 'SSS', enterprise: 'SSS' },
+  'splunk-preview': { oss: 'PPP', enterprise: 'NNN' },
+  webhooks: { oss: 'SSS', enterprise: 'SSS' },
+};
+
+export function featureCodes(id: string): { oss: string; enterprise: string } | undefined {
+  return rulingStatus[id] ?? generated.features[id];
+}
+
 export function withUnlistedPreview(statuses: Record<OsId, Status>, unlisted: boolean | undefined): Record<OsId, Status> {
   if (!unlisted) return statuses;
   const out = { ...statuses };
@@ -158,28 +174,28 @@ function perOs(codes: string, where: string): Record<OsId, Status> {
 export interface Platform {
   label: string;
   arch: string;
-  certifiedOn: string;
-  enterpriseCertifiedOn: string;
+  ossRunsOn: string;
+  enterprisePackage: string;
 }
 
 export const platforms: Record<OsId, Platform> = {
   linux: {
     label: 'Linux',
     arch: 'x86_64, arm64',
-    certifiedOn: 'RHEL',
-    enterpriseCertifiedOn: 'RHEL (.rpm). The .deb is built but not certified in this release',
+    ossRunsOn: 'RHEL',
+    enterprisePackage: 'RHEL (.rpm). The .deb is Preview',
   },
   macos: {
     label: 'macOS',
     arch: 'Apple silicon',
-    certifiedOn: 'macOS on Apple silicon',
-    enterpriseCertifiedOn: 'macOS on Apple silicon (.pkg)',
+    ossRunsOn: 'macOS on Apple silicon',
+    enterprisePackage: 'macOS on Apple silicon (.pkg)',
   },
   windows: {
     label: 'Windows',
     arch: 'x64',
-    certifiedOn: 'Windows x64',
-    enterpriseCertifiedOn: 'Windows x64 (Setup.exe)',
+    ossRunsOn: 'Windows x64',
+    enterprisePackage: 'Windows x64 (Setup.exe)',
   },
 };
 
@@ -245,7 +261,7 @@ const connectorSources: ConnectorSource[] = [
     id: 'devin',
     integration: 'Native hooks',
     minVersion: '3000.4.25',
-    versionNote: 'Reviewed Devin CLI 3000.4.25 on every OS and 3000.11.3 on Linux; newer builds run as untested newer versions.',
+    versionNote: 'The contract covers Devin CLI 3000.4.25 on every OS and 3000.11.3 on Linux. A newer build is newer than the contract: it uses the newest contract and is Preview.',
     notes: { windows: "Devin's own hook runner starts the protected hook executable directly; no PowerShell bridge." },
     route: PER_USER,
   },
@@ -262,13 +278,13 @@ const connectorSources: ConnectorSource[] = [
     minVersion: 'kiro-cli 2.27.1; Kiro IDE 1.0.182',
     versionNote: 'Below 2.27.1, kiro-cli has non-interactive --v3 runs that load no hooks, and an IDE before 1.0.182 cannot read global hooks. Per-user and managed setup refuse an older kiro-cli or an older IDE, in every guardrail mode, when no supported Kiro form is installed beside it. A Kiro form whose version could not be read is unknown and not protected: action setup refuses it unless a supported form is installed, and doctor and managed status report it. Managed status reports a below-floor product as uncovered and verify fails. Earlier managed CLI enrollments keep their interactive hooks across upgrade until updated. A supported Kiro IDE can be enrolled beside an older CLI.',
     route: PER_USER,
-    routeNote: 'Editors that start Kiro over ACP are enrolled with `defenseclaw-gateway enterprise acp enroll` (preview).',
+    routeNote: 'Editors that start Kiro over ACP are enrolled with `defenseclaw-gateway enterprise acp enroll` (Preview).',
   },
   {
     id: 'opencode',
     integration: 'Plugin',
     minVersion: '2.0.0',
-    versionNote: 'V2-only contract covers 2.0.0 up to 2.3.0. Newer V2 minors run as untested newer versions; V1 and unversioned git builds are refused.',
+    versionNote: 'V2-only contract covers 2.0.0 up to 2.3.0. A newer V2 minor is newer than the contract: it uses the V2 contract and is Preview. V1 and unversioned git builds are refused.',
     route: MACHINE,
     routeNote: 'Machine policy through the managed OpenCode plugin that the standalone package installs; per-user when that plugin is missing.',
   },
@@ -378,7 +394,7 @@ const featureSources: FeatureSource[] = [
     label: 'CodeGuard',
     href: '/docs/reference/cli/#scanning',
     group: 'Protect',
-    note: 'Enterprise: part of the local policy engine in the standalone profile.',
+    note: 'Preview on a managed computer, where it is part of the local policy engine of the standalone profile.',
   },
   { id: 'skill-scanner', label: 'Skill scanner', href: '/docs/scanning/skill-scanner', group: 'Protect' },
   { id: 'mcp-scanner', label: 'MCP scanner', href: '/docs/scanning/mcp-scanner', group: 'Protect' },
@@ -388,7 +404,13 @@ const featureSources: FeatureSource[] = [
     href: '/docs/reference/cli/#guardrail',
     group: 'Protect',
   },
-  { id: 'redaction', label: 'Redaction profiles', href: '/docs/observability/redaction', group: 'Protect' },
+  {
+    id: 'redaction',
+    label: 'Redaction profiles',
+    href: '/docs/observability/redaction',
+    group: 'Protect',
+    note: 'Enterprise: the per-user `setup redaction` command is not in the enterprise packages. A managed destination keeps the redaction profile the administrator config sets.',
+  },
   {
     id: 'sandboxes',
     label: 'OpenShell sandboxes',
@@ -414,13 +436,13 @@ const featureSources: FeatureSource[] = [
   {
     id: 'runtime-discovery',
     label: 'Runtime discovery',
-    href: '/docs/ai-discovery#operator-cli',
+    href: '/docs/ai-discovery-runtime',
     group: 'Discover',
   },
   { id: 'tools', label: 'Tool inventory', href: '/docs/reference/cli/#asset-policy-commands', group: 'Discover' },
   { id: 'plugins', label: 'Plugin inventory and scan', href: '/docs/reference/cli/#scanning', group: 'Discover' },
   { id: 'registries', label: 'Registries', href: '/docs/scanning/registries', group: 'Discover' },
-  { id: 'aibom', label: 'AIBOM', href: '/docs/ai-discovery#aibom-ai-bill-of-materials', group: 'Discover' },
+  { id: 'aibom', label: 'AIBOM', href: '/docs/ai-discovery-inventory#aibom-ai-bill-of-materials', group: 'Discover' },
   {
     id: 'otlp',
     label: 'OpenTelemetry export (Grafana)',
@@ -430,10 +452,17 @@ const featureSources: FeatureSource[] = [
   { id: 'galileo', label: 'Galileo', href: '/docs/observability/galileo', group: 'Observe' },
   {
     id: 'splunk',
-    label: 'Splunk',
+    label: 'Splunk HEC',
     href: '/docs/observability/splunk',
     group: 'Observe',
-    note: 'Needs a Splunk Observability Cloud organization, and Terraform for the dashboards.',
+    note: 'Your Splunk deployment through the HTTP Event Collector (`--enterprise`).',
+  },
+  {
+    id: 'splunk-preview',
+    label: 'Splunk local and Observability Cloud',
+    href: '/docs/observability/splunk',
+    group: 'Observe',
+    note: 'Local Docker (`--logs`) and Splunk Observability Cloud (`--o11y`). Observability Cloud needs an organization, and Terraform for the dashboards.',
   },
   {
     id: 'local-stack',
@@ -506,12 +535,12 @@ const featureSources: FeatureSource[] = [
     href: '/docs/enterprise/mdm',
     group: 'Enterprise controls',
     note:
-      'Intune, Jamf, Iru (formerly Kandji), Workspace ONE, ConfigMgr and Linux configuration management. Preview: check the recipes by simulating the MDM run context.',
+      'Intune: Supported (the kit install and verify scripts run as SYSTEM or root; delivery through your Intune tenant is your MDM setup). Jamf, Iru (formerly Kandji), Workspace ONE, ConfigMgr and Linux configuration management: Preview.',
   },
 ];
 
 function buildFeature(source: FeatureSource): FeatureRow {
-  const codes = generated.features[source.id];
+  const codes = featureCodes(source.id);
   if (!codes) throw new Error(`support-matrix: missing feature status for ${source.id}`);
   return {
     ...source,
@@ -540,6 +569,6 @@ export function connectorById(id: string): ConnectorRow | undefined {
 export const STATUS_LABEL: Record<Status, string> = {
   supported: 'Supported',
   preview: 'Preview',
-  unsupported: 'Not supported',
+  unsupported: 'Unsupported',
   'not-offered': 'Not offered',
 };

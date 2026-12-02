@@ -2,9 +2,9 @@ import { ImageResponse } from 'next/og';
 import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { source } from '@/lib/source';
+import { listedPages, source } from '@/lib/source';
 import { site } from '@/lib/site';
-import { BENCHMARK_PAGE, CASCADE_BUILD, CASCADE_DATA, setupById, headToHeadWins } from '@/data/benchmarks';
+import { BENCHMARK_PAGE, CASCADE_BUILD, CASCADE_DATA, setupById, fullCoverageWins } from '@/data/benchmarks';
 
 // Cisco-branded OpenGraph card, 1200x630, one PNG for the home page and one
 // for every docs page (`generateStaticParams`), prerendered for the static
@@ -63,17 +63,18 @@ function statsFor(url: string | null): Stat[] | null {
   if (url !== null && url !== BENCHMARK_PAGE) return null;
   const cascade = setupById('d');
   const rules = setupById('a');
-  const { wins, total } = headToHeadWins();
+  const { wins, total } = fullCoverageWins();
   return [
     { value: cascade.f1, label: 'F1, full cascade' },
     { value: cascade.benignAlerted, label: 'benign alerted, cascade' },
     { value: `${rules.p50Ms} ms`, label: 'p50, rules alone' },
-    { value: `${wins} of ${total}`, label: 'tools with a lower F1' },
+    { value: `${wins} of ${total}`, label: `tools on all ${CASCADE_DATA.sets} sets, lower F1` },
   ];
 }
 
 export async function generateStaticParams() {
-  const pages = source.getPages();
+  // Unlisted pages (frontmatter `unlisted: true`) get no card of their own.
+  const pages = listedPages();
   // The route is app/docs-og/[...slug]/route.tsx; the `.png` suffix is part
   // of the last slug segment (`/docs-og/docs/foo/bar.png`).
   return [

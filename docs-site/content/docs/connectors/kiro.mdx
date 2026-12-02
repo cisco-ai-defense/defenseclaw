@@ -17,7 +17,7 @@ DefenseClaw installs hooks for Kiro IDE and Kiro CLI under one Kiro connector, u
 
 <ConnectorSupport id="kiro" />
 
-| Platform | Status | Setup and enforcement boundary |
+| Platform | Open source | Setup and enforcement boundary |
 | --- | --- | --- |
 | macOS and Linux | **Supported** | Native hooks through `defenseclaw setup kiro`: `.kiro/hooks/defenseclaw.json` for Kiro IDE and `kiro-cli --v3`, and a CLI 2.x `defenseclaw` agent for bare `kiro-cli`. Optional ACP guard through `defenseclaw acp setup`. |
 | Native Windows x64 | **Supported** | The same hooks, run by DefenseClaw's native hook binary, plus the optional `defenseclaw-acp.exe`. |
@@ -194,7 +194,7 @@ On a managed host the administrator's `guardrail.hook_fail_mode` decides an outa
 - Kiro IDE before 1.0.182 reads only workspace hooks and is not counted as protected. When a supported kiro-cli is installed beside it, `defenseclaw setup kiro --workspace <project-root> --mode action --yes` also writes the project's workspace copy.
 - A hook that does not answer within Kiro's timeout is ignored and the tool runs.
 - An agent you pick with `--agent` or `/agent swap` runs without DefenseClaw's hooks.
-- **Known issue:** on Linux, macOS and Windows, Kiro CLI 3.3 and later (3.8.0 included) can send file edits that this release does not read, so action mode blocks those edits. Use observe mode for Kiro until the fix, planned for the next release ([Known issues](/docs/support-matrix#known-issues)).
+- **Known issue:** on Linux, macOS and Windows, Kiro CLI 3.3 and later (3.8.0 included) can send file edits that this release does not read, so action mode blocks those edits. Use observe mode for Kiro until the fix, planned for the next release ([Known issues](/docs/known-limits#known-issues)).
 - Some PowerShell command shapes are not fully read on Windows; the LLM judge is the second layer.
 
 ## Disable
@@ -207,3 +207,9 @@ This removes DefenseClaw's hook registrations from Kiro's hook and agent files a
 
 - Enable runs setup again, so with a kiro-cli below 2.27.1 it is refused and Kiro stays unprotected until you update Kiro CLI; `guardrail disable` warns about this first.
 - On Linux and macOS, `~/.defenseclaw/hooks/kiro-hook.sh` stays as an inert stub that exits successfully while a running Kiro may call the cached path. Idle cleanup can remove it after Kiro exits.
+
+## Next
+
+- [Add a second agent](/docs/guardrail/multi-connector).
+- [Fail modes](/docs/reference/fail-modes): what happens to a tool call when the gateway is down.
+- [Support matrix](/docs/support-matrix): what runs where.

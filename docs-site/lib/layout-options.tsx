@@ -93,7 +93,7 @@ export const baseOptions: BaseLayoutProps = {
       icon: <Wrench />,
       items: [
         {
-          text: 'Command builder',
+          text: 'Command generator',
           description: 'Build a non-interactive setup command.',
           icon: <SquareTerminal />,
           url: '/docs/command-generator',

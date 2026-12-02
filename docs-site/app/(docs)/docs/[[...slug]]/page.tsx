@@ -128,8 +128,11 @@ export async function generateMetadata({ params }: PageParams): Promise<Metadata
   if (!page) return {};
 
   const canonical = canonicalUrl(page.url);
-  const ogPath = ogImagePath(page.url);
+  // An unlisted page has no card of its own (app/docs-og skips it).
+  const ogPath = page.data.unlisted ? '/docs-og/index.png' : ogImagePath(page.url);
   const title = metaTitle(page.data.title, slug);
+  // The <title> template adds the product name; social cards need it too.
+  const socialTitle = `${title} · ${site.name}`;
 
   // Per-page canonical URL keeps the indexed surface stable across
   // basePath swaps (project pages → custom domain). The OG image
@@ -146,7 +149,7 @@ export async function generateMetadata({ params }: PageParams): Promise<Metadata
     authors: page.data.authors ?? [{ name: 'Cisco', url: site.organization.url }],
     openGraph: {
       type: 'article',
-      title,
+      title: socialTitle,
       description: page.data.description ?? site.description,
       url: canonical,
       siteName: `Cisco · ${site.name}`,
@@ -162,7 +165,7 @@ export async function generateMetadata({ params }: PageParams): Promise<Metadata
     },
     twitter: {
       card: 'summary_large_image',
-      title,
+      title: socialTitle,
       description: page.data.description ?? site.description,
       images: [ogPath],
     },

@@ -11,7 +11,7 @@ keywords:
   - asset_policy registry_required
 ---
 
-A registry source is a catalog of skills or MCP servers that DefenseClaw fetches. Each entry goes through the skill or MCP scanner, and clean ones are promoted into `asset_policy.{skill,mcp}.registry`. A registry is the approved catalog. It does not replace the `denied` and `allowed` lists in [Admission](/docs/policies/admission), which always apply.
+A registry source is a catalog of skills or MCP servers that DefenseClaw fetches. Each entry goes through the skill or MCP scanner, and clean ones are promoted into `asset_policy.{skill,mcp}.registry`. A registry is the approved catalog. It does not replace the `denied` and `allowed` lists in [Admission](/docs/scanning/admission), which always apply.
 
 <DefenseClawDemo scenario="registry-promote-require" variant="clean" />
 
@@ -237,4 +237,4 @@ The skill scanner is always installed. The MCP scanner is a runtime dependency t
 
 - [CLI reference](/docs/reference/cli): every `registry` subcommand and flag.
 - [Skill scanner](/docs/scanning/skill-scanner) and [MCP scanner](/docs/scanning/mcp-scanner): what the scanners check when verdicts are computed.
-- [Admission](/docs/policies/admission): the `denied` and `allowed` lists and the admission actions beside a registry.
+- [Admission](/docs/scanning/admission): the `denied` and `allowed` lists and the admission actions beside a registry.

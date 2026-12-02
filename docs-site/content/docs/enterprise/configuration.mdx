@@ -130,10 +130,10 @@ The config also holds the policy the gateway enforces. On a managed host these a
 
 | What | Keys | Details |
 | --- | --- | --- |
-| Severity thresholds | `guardrail.block_at` and `alert_at`, and the same keys under `guardrail.connectors.<name>`, `guardrail.profiles.<name>` and `guardrail.profiles.<name>.connectors.<name>` | The only threshold source. [Thresholds](/docs/policies/thresholds) |
-| Rules and rule packs | `guardrail.rules`, `guardrail.rule_pack`, `guardrail.custom_packs` | [Rules](/docs/policies/rules) and [Custom rule packs](#custom-rule-packs) |
-| Block and allow lists | `asset_policy.skill`, `.mcp`, `.plugin` and `.tool`, with `denied` and `allowed` rules | The only block and allow list. [Admission](/docs/policies/admission) |
-| Admission of skills, MCP servers and plugins | `admission.skill`, `.mcp`, `.plugin` and `.defaults` | Scan on install and the action per severity. [Admission](/docs/policies/admission) |
+| Severity thresholds | `guardrail.block_at` and `alert_at`, and the same keys under `guardrail.connectors.<name>`, `guardrail.profiles.<name>` and `guardrail.profiles.<name>.connectors.<name>` | The only threshold source. [Thresholds](/docs/guardrail/thresholds) |
+| Rules and rule packs | `guardrail.rules`, `guardrail.rule_pack`, `guardrail.custom_packs` | [Rules](/docs/guardrail/rules) and [Custom rule packs](#custom-rule-packs) |
+| Block and allow lists | `asset_policy.skill`, `.mcp`, `.plugin` and `.tool`, with `denied` and `allowed` rules | The only block and allow list. [Admission](/docs/scanning/admission) |
+| Admission of skills, MCP servers and plugins | `admission.skill`, `.mcp`, `.plugin` and `.defaults` | Scan on install and the action per severity. [Admission](/docs/scanning/admission) |
 | Policy per user or group | `guardrail.profiles`, `guardrail.profile_assignments` and `guardrail.default_profile` | [Guardrail profiles at scale](/docs/guardrail/user-and-group-policies) |
 | Release source | `update.source` (an `https://` URL), `update.check`, `update.channel` | Changes where bytes are fetched, never who must have signed them. [Install from a mirror](/docs/get-started/upgrade#install-from-a-mirror) |
 
@@ -317,7 +317,7 @@ Setting the key to `false` does not bring back update notices or `defenseclaw up
 The gateway ships three rule packs, `default`, `strict` and `permissive`, under `/opt/defenseclaw/share/policies/guardrail` on Linux and `/opt/cisco/defenseclaw/share/policies/guardrail` on macOS. To use your own rules on Linux and macOS, follow these steps. Windows is at the end of this section.
 
 <Callout type="info" title="Blocking a tool call needs an expression">
-Pattern-only custom rules alert on tool-call matches but can block matching prompts and content. To block a tool call, add a CEL expression over complete action facts, for example `tool_call_only: true` with `expression: f.commands.exists(c, c.argv_complete && c.program == 'pg_dump')`. `tool_call_only` alone does not make a regex match enforceable. See [CEL rule authoring](/docs/policies/cel/authoring).
+Pattern-only custom rules alert on tool-call matches but can block matching prompts and content. To block a tool call, add a CEL expression over complete action facts, for example `tool_call_only: true` with `expression: f.commands.exists(c, c.argv_complete && c.program == 'pg_dump')`. `tool_call_only` alone does not make a regex match enforceable. See [CEL rule authoring](/docs/guardrail/cel).
 </Callout>
 
 <Steps>
@@ -350,7 +350,7 @@ The pack's posture (its manifest's posture, else its folder name) sets the defau
 | `permissive` | CRITICAL only | HIGH |
 | Any other name | CRITICAL | MEDIUM and above |
 
-`guardrail.block_at` and `alert_at` (or a connector's own) override them; see [Thresholds](/docs/policies/thresholds). The manifest is part of the pack's pin, so validate the pack again after you change it.
+`guardrail.block_at` and `alert_at` (or a connector's own) override them; see [Thresholds](/docs/guardrail/thresholds). The manifest is part of the pack's pin, so validate the pack again after you change it.
 
 </Step>
 <Step>
@@ -363,7 +363,7 @@ Use the gateway's own loader. On macOS the binary is `/opt/cisco/defenseclaw/bin
 sudo /opt/defenseclaw/bin/defenseclaw-gateway rulepack validate --dir /etc/defenseclaw/policies/guardrail/my-pack
 ```
 
-`--json` prints a versioned result. The text output names each enabled `tool_call_only` rule you added that has no expression. The managed `defenseclaw` command runs only the commands in [Managed command availability](/docs/enterprise/managed-commands), so `defenseclaw guardrail validate-pack` and `defenseclaw setup guardrail` from the [per-user workflow](/docs/policies/rulepack-validation) are not available.
+`--json` prints a versioned result. The text output names each enabled `tool_call_only` rule you added that has no expression. The managed `defenseclaw` command runs only the commands in [Managed command availability](/docs/enterprise/managed-commands), so `defenseclaw guardrail validate-pack` and `defenseclaw setup guardrail` from the [per-user workflow](/docs/guardrail/rules) are not available.
 
 </Step>
 <Step>

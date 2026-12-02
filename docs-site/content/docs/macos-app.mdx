@@ -9,7 +9,7 @@ keywords:
   - unblock sandbox destination
 ---
 
-DefenseClaw for macOS is a menu-bar app for Apple-silicon Macs running macOS 14 or newer. It shows gateway health, alerts, inventory and sandboxes, and installs and updates the DefenseClaw runtime.
+**Preview.** DefenseClaw for macOS is a menu-bar app for Apple-silicon Macs running macOS 14 or newer. It is not offered on Linux, on Windows or on a managed computer. It shows gateway health, alerts, inventory and sandboxes, and installs and updates the DefenseClaw runtime.
 
 - It works only with the DefenseClaw installation on this Mac: the gateway API on `127.0.0.1` and the data under `~/.defenseclaw`.
 - Actions that change something run the `defenseclaw` CLI, and their output appears in **Activity**.
@@ -22,6 +22,14 @@ DefenseClaw for macOS is a menu-bar app for Apple-silicon Macs running macOS 14 
 4. Pick the agents to guard (detected agents are pre-selected), then choose observe or action mode.
 
 **Update** in the app installs the latest release and keeps your configuration, tokens and audit database. Running `install.sh` again also updates the app (see [Upgrade](/docs/get-started/upgrade)).
+
+### Check it
+
+Open the app from the menu bar: **Overview** shows the gateway's health. For details, run `defenseclaw doctor` in a terminal.
+
+### Remove the app
+
+Quit the app and drag **DefenseClawMac** from **Applications** to the Trash. That removes the app only; the runtime stays. To remove the runtime too, see [Uninstall](/docs/get-started/uninstall).
 
 ## Panels
 
@@ -152,3 +160,8 @@ On OpenShell 0.1.1 to 0.1.5, which run no new sandbox, the same command upgrades
 ### Config editor
 
 **Setup → Config Editor** has an **OpenShell Sandboxes** section for the `openshell:` keys, with the same read-only rules as the [TUI config editor](/docs/tui-sandboxes#sandbox-settings-in-the-config-editor). In a `managed_enterprise` install the whole section is read-only.
+
+## Next
+
+- [Terminal UI](/docs/tui): the same views in a terminal.
+- [Sandboxes](/docs/sandboxes): run an agent in an OpenShell sandbox.

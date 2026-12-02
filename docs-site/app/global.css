@@ -573,42 +573,7 @@
   }
 }
 
-/* Architecture diagrams (components/diagram/blueprint.tsx). A packet is
- * a dash on a copy of the live route; a pulse lights a node as the packet
- * passes it. Both share one loop per drawing (--bp-loop), run only while
- * the figure is in view, and never under reduced motion. */
-.bp-packet,
-.bp-pulse {
-  opacity: 0;
-  pointer-events: none;
-}
-
-.bp-pulse {
-  fill: none;
-  stroke: var(--diagram-accent-blue);
-  stroke-width: 2;
-}
-
-@keyframes bp-pulse {
-  0%   { opacity: 0; }
-  3%   { opacity: 0.95; }
-  14%  { opacity: 0; }
-  100% { opacity: 0; }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  [data-motion='on'][data-inview='true'] .bp-pulse {
-    animation-name: bp-pulse;
-    animation-duration: var(--bp-loop, 8s);
-    animation-timing-function: ease-out;
-    animation-iteration-count: infinite;
-  }
-}
-
-[data-animate='entered'] .bp-enter {
-  animation: flow-node-in 420ms cubic-bezier(0.2, 0.6, 0.2, 1) both;
-}
-
+/* Monochrome connector marks in a scene (components/scene), dark mode. */
 .dark .bp-brand[data-monochrome='true'] {
   filter: invert(0.94) sepia(0.05) saturate(0.2) hue-rotate(155deg) brightness(1.04);
 }
@@ -619,156 +584,7 @@
   height: auto;
 }
 
-/* Blueprint step-through (components/diagram/blueprint-steps.tsx): pick a
- * request, then step along its path. The step's nodes and edges stay lit
- * and the rest dims; a lit edge carries a moving dash only when motion is
- * allowed. Packets pause while a walk is on. */
-.bp-steps {
-  margin: 0.65rem 0 0;
-  font-size: 0.8rem;
-}
-
-.bp-steps-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem;
-}
-
-.bp-steps-label {
-  margin-right: 0.15rem;
-  color: var(--diagram-muted);
-  font-size: 0.72rem;
-  font-weight: 650;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.bp-steps-walk,
-.bp-steps-reset,
-.bp-steps-nav {
-  min-height: 1.85rem;
-  padding: 0 0.65rem;
-  border: 1px solid var(--color-fd-border);
-  background: var(--color-fd-card);
-  color: var(--color-fd-foreground);
-  font-size: 0.8rem;
-  font-weight: 560;
-  line-height: 1;
-}
-
-.bp-steps-walk[aria-pressed='true'] {
-  border-color: var(--diagram-accent-blue);
-  background: color-mix(in oklab, var(--diagram-accent-blue) 10%, var(--color-fd-card));
-  color: var(--diagram-accent-blue-text);
-  font-weight: 650;
-}
-
-.bp-steps-reset {
-  border-style: dashed;
-  color: var(--color-fd-muted-foreground);
-}
-
-.bp-steps-walk:hover,
-.bp-steps-reset:hover,
-.bp-steps-nav:not(:disabled):hover,
-.bp-steps-walk:focus-visible,
-.bp-steps-reset:focus-visible,
-.bp-steps-nav:focus-visible {
-  border-color: var(--brand-cisco);
-  outline: none;
-}
-
-.bp-steps-panel {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: center;
-  gap: 0.75rem;
-  margin: 0.55rem 0 0;
-  padding: 0.6rem 0.7rem;
-  border: 1px solid var(--diagram-border);
-  border-left: 3px solid var(--diagram-accent-blue);
-  background: var(--surface-raised, var(--diagram-canvas));
-}
-
-.bp-steps-nav {
-  min-width: 2.1rem;
-  font-size: 1.1rem;
-}
-
-.bp-steps-nav:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.bp-steps-body > p {
-  margin: 0;
-}
-
-.bp-steps-count {
-  color: var(--diagram-muted);
-  font-size: 0.7rem;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.bp-steps-title {
-  margin-top: 0.1rem !important;
-  color: var(--diagram-text);
-  font-weight: 650;
-}
-
-.bp-steps-text {
-  margin-top: 0.15rem !important;
-  color: var(--diagram-text);
-  line-height: 1.45;
-}
-
-svg[data-tour='on'] [data-node-id]:not(.tour-hot):not(.is-hot),
-svg[data-tour='on'] [data-edge]:not(.tour-hot):not(.is-hot),
-svg[data-tour='on'] [data-edge-label]:not(.tour-hot):not(.is-hot),
-.diagram-stack[data-tour='on'] [data-list-node]:not(.tour-hot) {
-  opacity: 0.22;
-}
-
-.diagram-stack [data-list-node] {
-  transition: opacity var(--motion-base, 200ms) cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-svg[data-tour='on'] .bp-packet,
-svg[data-tour='on'] .bp-pulse,
-svg[data-tour='on'] .fd-live-flow {
-  visibility: hidden;
-}
-
-svg[data-tour='on'] [data-edge].tour-hot > path:first-child {
-  stroke: var(--diagram-accent-blue) !important;
-  stroke-width: 2.25px !important;
-}
-
-svg[data-tour='on'] [data-edge].tour-hot > path:not(:first-child):not(.fd-live-flow) {
-  fill: var(--diagram-accent-blue) !important;
-  stroke: var(--diagram-accent-blue) !important;
-}
-
-svg[data-tour='on'] [data-node-id].tour-hot .fd-node-box {
-  stroke: var(--diagram-accent-blue) !important;
-  stroke-width: 2px !important;
-}
-
-@keyframes bp-tour-dash {
-  to { stroke-dashoffset: -12; }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  [data-motion='on'] svg[data-tour='on'] [data-edge].tour-hot > path:first-child {
-    stroke-dasharray: 7 5 !important;
-    animation: bp-tour-dash 0.9s linear infinite;
-  }
-}
-
-/* Blueprint views (BlueprintViews): one idea per tab. The tabs are radio
+/* Tabbed views (SceneViews, components/scene): one idea per tab. The tabs are radio
  * buttons, so they work before scripts load and with the arrow keys. */
 .bp-views {
   margin: 2rem 0;
@@ -1078,9 +894,9 @@ svg[data-tour='on'] [data-node-id].tour-hot .fd-node-box {
 }
 
 .diagram-stack-group[data-zone-tone] {
-  padding: 0.6rem 0.6rem 0.2rem;
+  padding: 0.7rem 0.75rem 0.1rem;
   border: 1.25px solid color-mix(in oklab, var(--zone-accent) 62%, var(--diagram-border));
-  border-radius: 4px;
+  border-radius: 14px;
   background: var(--zone-fill);
 }
 
@@ -1117,35 +933,31 @@ svg[data-tour='on'] [data-node-id].tour-hot .fd-node-box {
 }
 
 .diagram-stack-node {
+  position: relative;
   display: flex;
   flex-direction: column;
-  margin: 0 0 0.5rem;
-  padding: 0.55rem 0.7rem 0.6rem 0.8rem;
-  border: 1px solid color-mix(in oklab, var(--node-accent, var(--diagram-node-border)) 32%, var(--diagram-node-border));
-  border-left: 3px solid var(--node-accent, var(--diagram-node-border));
-  border-radius: 3px;
-  background: color-mix(in oklab, var(--node-accent, var(--diagram-node-bg)) var(--diagram-tint), var(--diagram-node-bg));
+  margin: 0;
+  padding: 0.35rem 0.2rem 0.95rem 2.75rem;
 }
 
-.diagram-stack-node[data-kind='external'] {
-  border-style: dotted;
-  border-left-width: 1px;
-  background: transparent;
+/* The spine: a line from each node's tile down to the next one. */
+.diagram-stack-node::before {
+  content: '';
+  position: absolute;
+  top: 2.35rem;
+  bottom: 0.15rem;
+  left: 0.95rem;
+  width: 1.5px;
+  border-radius: 1px;
+  background: color-mix(in oklab, var(--node-accent, var(--diagram-edge)) 35%, var(--diagram-border));
 }
 
-.diagram-stack-node[data-kind='decision'] {
-  border-left-style: double;
-  border-left-width: 4px;
+.diagram-stack-node:last-child::before {
+  display: none;
 }
 
-.diagram-stack-node[data-kind='policy'] {
-  box-shadow: 3px 3px 0 -1px color-mix(in oklab, var(--node-accent) var(--diagram-tint-strong), var(--diagram-node-bg)),
-    3px 3px 0 0 color-mix(in oklab, var(--node-accent) 32%, var(--diagram-node-border));
-}
-
-.diagram-stack-node[data-emphasis='true'] {
-  border-color: var(--diagram-accent-blue);
-  background: var(--diagram-node-emphasis-bg);
+.diagram-stack-node[data-emphasis='true']::before {
+  background: color-mix(in oklab, var(--diagram-accent-blue) 55%, var(--diagram-border));
 }
 
 .diagram-stack-tag {
@@ -1166,13 +978,41 @@ svg[data-tour='on'] [data-node-id].tour-hot .fd-node-box {
 }
 
 .diagram-stack-glyph {
+  position: absolute;
+  top: 0.3rem;
+  left: 0;
   display: inline-flex;
-  flex: 0 0 auto;
-  align-self: center;
+  align-items: center;
+  justify-content: center;
+  width: 1.95rem;
+  height: 1.95rem;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in oklab, var(--node-accent, var(--diagram-muted)) 45%, var(--diagram-border));
+  border-radius: 0.6rem;
+  background: color-mix(in oklab, var(--node-accent, var(--diagram-muted)) 12%, var(--surface-raised, var(--diagram-canvas)));
   color: var(--node-accent, var(--diagram-muted));
 }
 
+.diagram-stack-node[data-kind='external'] .diagram-stack-glyph {
+  border-style: dotted;
+  border-radius: 50%;
+  background: var(--surface-raised, var(--diagram-canvas));
+}
+
+.diagram-stack-node[data-kind='decision'] .diagram-stack-glyph {
+  border-radius: 0.35rem;
+  transform: rotate(45deg) scale(0.86);
+}
+
+.diagram-stack-node[data-kind='decision'] .diagram-stack-glyph > svg {
+  transform: rotate(-45deg);
+}
+
 .diagram-stack-node[data-emphasis='true'] .diagram-stack-glyph {
+  border: 1.5px solid var(--diagram-accent-blue);
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--diagram-accent-blue) 13%, var(--surface-raised, var(--diagram-canvas)));
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--diagram-accent-blue) 12%, transparent);
   color: var(--diagram-accent-blue);
 }
 
@@ -1197,9 +1037,8 @@ svg[data-tour='on'] [data-node-id].tour-hot .fd-node-box {
 }
 
 .diagram-stack-edges {
-  margin: 0.4rem 0 0;
-  padding: 0.35rem 0 0;
-  border-top: 1px solid var(--diagram-row-rule);
+  margin: 0.3rem 0 0;
+  padding: 0;
   list-style: none;
 }
 
@@ -1322,13 +1161,11 @@ svg[data-tour='on'] [data-node-id].tour-hot .fd-node-box {
   [data-animate='entered'] .fd-seq-lifeline,
   [data-animate='entered'] .fd-seq-message,
   [data-animate='entered'] .fd-seq-message-label,
-  [data-animate='entered'] .fd-row,
-  [data-animate='entered'] .bp-enter {
+  [data-animate='entered'] .fd-row {
     animation: none !important;
   }
 
-  .fd-live-flow,
-  .bp-packet {
+  .fd-live-flow {
     display: none !important;
   }
 }
@@ -3252,8 +3089,23 @@ article#nd-page .scenario-frame code {
     border-bottom: 1px solid var(--scenario-rule);
   }
 
+  /* Short code fits without scrolling; a long line still scrolls inside the
+     panel, and the pre grows with it so line highlights span the line. */
   .scenario-code-scroll pre {
-    min-width: 31rem;
+    width: max-content;
+    min-width: 100%;
+  }
+
+  /* 44 px touch targets and readable labels on phones. */
+  .scenario-controls button {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .scenario-outcome-kicker,
+  .scenario-step-count,
+  .scenario-evidence-label {
+    font-size: 0.75rem;
   }
 
   .scenario-connectors {
@@ -3419,5 +3271,34 @@ article#nd-page :not(pre) > code[data-inline='long'] {
 @media print {
   [data-animate] * {
     animation: none !important;
+  }
+}
+
+/* Scenes language in the generic renderer (DESIGN.md section 9): raised
+ * node cards with a soft shadow, and the dots that travel the edges in
+ * data direction. Dots never show under reduced motion or in print. */
+.fd-node-box {
+  filter: drop-shadow(0 1px 1.5px color-mix(in oklab, var(--diagram-text) 12%, transparent));
+}
+
+.fd-flow-node:focus-visible .fd-node-box {
+  filter: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fd-packet {
+    display: none;
+  }
+}
+
+@media print {
+  .fd-packet {
+    display: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .fd-node-box {
+    filter: none;
   }
 }

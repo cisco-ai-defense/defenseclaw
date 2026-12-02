@@ -36,7 +36,7 @@ export const NODE_PAD_X = 14;
 export const NODE_PAD_Y = 11;
 // Horizontal room for the 16px role glyph in front of the title, plus an
 // 8px gap. The glyph is the non-color role cue.
-export const NODE_ICON_SPACE = 24;
+export const NODE_ICON_SPACE = 30;
 export const NODE_MIN_W = 168;
 export const NODE_MAX_W = 288;
 // Compact mode trims the upper bound only — narrow nodes still fit.
@@ -354,19 +354,26 @@ export function NodeLabel({
           chipRow(content.outcomes, { center: true })
         ) : (
           <>
-            <span style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', minWidth: 0 }}>
+            <span style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', minWidth: 0, paddingTop: '1px' }}>
               <span
                 aria-hidden
+                className="diagram-node-glyph"
                 style={{
                   display: 'inline-flex',
                   flex: '0 0 auto',
-                  width: '16px',
-                  height: '17px',
+                  width: '22px',
+                  height: '22px',
+                  marginTop: '-2px',
                   alignItems: 'center',
+                  justifyContent: 'center',
+                  boxSizing: 'border-box',
+                  borderRadius: '7px',
+                  border: `1px solid color-mix(in oklab, ${glyphColor} 42%, var(--diagram-border))`,
+                  background: `color-mix(in oklab, ${glyphColor} 12%, var(--surface-raised, var(--diagram-node-bg)))`,
                   color: glyphColor,
                 }}
               >
-                <Glyph name={glyphName} size={16} strokeWidth={1.9} />
+                <Glyph name={glyphName} size={13} strokeWidth={2} />
               </span>
               <span
                 style={{

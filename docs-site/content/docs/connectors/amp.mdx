@@ -17,7 +17,7 @@ DefenseClaw installs a dependency-free TypeScript policy plugin in Amp's user pl
 
 <ConnectorSupport id="amp" />
 
-| Platform | Status | Notes |
+| Platform | Open source | Notes |
 | --- | --- | --- |
 | Linux | **Supported** | The plugin is in Amp's user plugin folder, `~/.config/amp/plugins`. Amp's docs call these system plugins, but they are per user. |
 | macOS | **Preview** | The same plugin folder as on Linux. |
@@ -94,7 +94,7 @@ Settings and edge cases are in [Fail modes](/docs/reference/fail-modes).
 - The plugin holds a connector-scoped token and is owner-only (private permissions, or the Windows user-only ACL).
 - Setup keeps an existing file and teardown restores it. A file you modified is never silently removed: `guardrail disable` and `setup remove amp` refuse before saving and `doctor` reports the change. Keep your edits elsewhere, run `defenseclaw setup amp --yes --restart`, then retry.
 - Plugin lists, scans and the AIBOM treat the file as connector configuration. `defenseclaw plugin remove`, `disable`, `block` and `quarantine` refuse it, because Amp would run unguarded; use `defenseclaw setup remove amp`.
-- The built-in `admission.plugin.first_party_allow_list` entry for `defenseclaw` matches only `.config/amp/plugins/defenseclaw.ts`, not sibling files ([first-party assets](/docs/policies/admission)).
+- The built-in `admission.plugin.first_party_allow_list` entry for `defenseclaw` matches only `.config/amp/plugins/defenseclaw.ts`, not sibling files ([first-party assets](/docs/scanning/admission)).
 
 <Callout type="warn" title="Other Amp plugins run beside DefenseClaw's">
 Amp runs project and user plugin TypeScript, including top-level code, when each plugin loads, and does not define the order of handlers across plugins. DefenseClaw does not sandbox that code and cannot guarantee it sees another plugin's final input. In action mode `doctor` warns when it finds other project or user `.ts` plugins; DefenseClaw never runs or removes them.
@@ -131,7 +131,7 @@ Amp has no machine-wide plugin location, so coverage is advisory against a user 
 
 ## In an OpenShell sandbox
 
-Not available yet ([capability matrix](/docs/connectors/capability-matrix#openshell-sandbox)). Amp needs an account API key (`AMP_API_KEY`) for every run and has no local or bring-your-own model endpoint, so the hook check cannot run. `defenseclaw sandbox run amp` builds the image, then refuses it. `defenseclaw sandbox image list` shows it with HOOKS VERIFIED `no`, and `sandbox image prune` keeps it because it is the newest Amp image.
+**Unsupported** ([capability matrix](/docs/connectors/capability-matrix#openshell-sandbox)). Amp needs an account API key (`AMP_API_KEY`) for every run and has no local or bring-your-own model endpoint, so the hook check cannot run. `defenseclaw sandbox run amp` builds the image, then refuses it. `defenseclaw sandbox image list` shows it with HOOKS VERIFIED `no`, and `sandbox image prune` keeps it because it is the newest Amp image.
 
 | Item | Detail |
 | --- | --- |
@@ -153,3 +153,9 @@ defenseclaw guardrail disable --connector amp --yes
 ```
 
 This removes DefenseClaw's plugin file and preserves your other Amp settings. Relaunch Amp so every new thread starts without it. If you modified the plugin, the command refuses (see [Files](#files-defenseclaw-will-modify)); an edited plugin is kept. `defenseclaw guardrail enable --connector amp` restores DefenseClaw's plugin. [Turn a connector off](/docs/connectors/switching-connectors#turn-a-connector-off) covers `--no-restart`, the whole-guardrail switch and `setup remove`.
+
+## Next
+
+- [Add a second agent](/docs/guardrail/multi-connector).
+- [Fail modes](/docs/reference/fail-modes): what happens to a tool call when the gateway is down.
+- [Support matrix](/docs/support-matrix): what runs where.

@@ -21,7 +21,7 @@ To turn it on, go to [Set up and modes](/docs/guardrail/setup). This page explai
 
 1. **The connector's hook sends the call** to the gateway before the tool runs. Prompts and tool results go the same way. If no gateway answers, the [hook fail mode](/docs/guardrail/setup#hook-fail-mode) decides.
 2. **Detection layers report findings**, each with a severity. The rules always run. The decision model, the LLM judge and the other detectors run when you turn them on ([table below](#detection-layers)).
-3. **Levels turn findings into an action.** A finding at `block_at` or above blocks, one at `alert_at` or above alerts. With [human approval](/docs/guardrail/human-approval) on, a finding below the block level can ask you instead.
+3. **Levels turn findings into an action.** A proven finding at `block_at` or above blocks; any finding at `alert_at` or above alerts. With [human approval](/docs/guardrail/human-approval) on, a finding below the block level can ask you instead.
 4. **The cascade applies limits, then the mode.** Input that could not be read in full gets at least the unknown tier, an optional Rego policy can move the action within limits, and a proven CRITICAL finding never ends below the CRITICAL floor. Observe mode then records the result; action mode enforces it. Details: [Cascade and Rego](/docs/guardrail/configure-cascade).
 5. **The connector answers the agent** in its own terms: allow, ask, or deny.
 
@@ -42,13 +42,13 @@ Several things in DefenseClaw are called a policy. This table separates them.
 | **Rule pack** | The guardrail's rules, judge prompts and suppressions, plus default block and alert levels. Ships as `default`, `strict` and `permissive`. The `default` pack enables 283 local rules. Regexes compile during [rule-pack validation](/docs/guardrail/rules#validate-a-pack); an invalid expression rejects the complete candidate. | `defenseclaw guardrail use-pack` ([Packs and rules](/docs/guardrail/rules)) |
 | **Admission preset** | What happens to a skill, MCP server or plugin at install time, by scan severity. Also named `default`, `strict` and `permissive`, but separate from the rule pack. | `defenseclaw policy activate` ([Admission](/docs/scanning/admission)) |
 | **Levels** | `block_at` and `alert_at`: the lowest severity that blocks and the lowest that alerts. | `defenseclaw guardrail block-at`, `alert-at` ([Block and alert levels](/docs/guardrail/thresholds)) |
-| **Mode** | `observe` records findings and enforces none. `action` enforces them. | `defenseclaw guardrail mode` ([Set up and modes](/docs/guardrail/setup#modes)) |
+| **Mode** | `observe` records findings and enforces none, except the `strict` pack's [self-protection rule](/docs/guardrail/setup#modes). `action` enforces them. | `defenseclaw guardrail mode` ([Set up and modes](/docs/guardrail/setup#modes)) |
 | **Profile** | A named set of guardrail settings given to users, groups, connectors or agents. | `guardrail.profiles` in `config.yaml` ([User and group profiles](/docs/guardrail/user-and-group-policies)) |
 | **Cascade** | The fixed order in which layer answers combine, with its limits and floors. | `guardrail.cascade` ([Cascade and Rego](/docs/guardrail/configure-cascade)) |
 | **Rego policy** | An optional module you write that sets the final action within limits you choose. | `guardrail.cascade.policy` ([Cascade and Rego](/docs/guardrail/configure-cascade)) |
 | **Built-in Rego** | The Rego modules DefenseClaw ships for admission and the firewall. You do not edit them. | `defenseclaw policy validate` checks them |
 | **Policy creator** | A tool in the browser that builds a rule pack change. | [Policy creator](/docs/guardrail/creator) |
-| **Hook fail mode** | What a hook does when no gateway answers: `open` lets the call run with a warning, `closed` blocks it. | `defenseclaw guardrail fail-mode` ([Fail modes](/docs/reference/fail-modes)) |
+| **Hook fail mode** | What a hook does when no gateway takes the call: `open` lets the call run with a warning, `closed` blocks it. | `defenseclaw guardrail fail-mode` ([Fail modes](/docs/reference/fail-modes)) |
 
 `defenseclaw policy activate strict` changes admission and the levels, but not the rule pack. `defenseclaw guardrail use-pack strict` changes the rule pack, but not admission. For strict everywhere, run both ([Presets and packs](/docs/guardrail/defaults)).
 
@@ -63,7 +63,7 @@ Several things in DefenseClaw are called a policy. This table separates them.
 | [Tool results](/docs/guardrail/tool-results) | Text in a tool's output written to steer the agent, and secrets in it. | Tool results | On, alerts in `default` |
 | [Secret flow tracking](/docs/guardrail/secret-flow-tracking) | A secret the agent read that later reaches a network send. **Preview.** | Tool calls and results, per session | Records only |
 | [Protected files](/docs/guardrail/protected-files) | Changes to SSH keys, shell startup files and autostart entries while an agent runs. **Preview.** | The file system | On, alerts |
-| [Human approval](/docs/guardrail/human-approval) | Asks you before a risky call, in agents that can ask. | Tool calls | Off |
+| [Human approval](/docs/guardrail/human-approval) | Asks you before a risky call, in agents that can ask. The command and key are `hilt`; dashboards say HITL. | Tool calls | Off |
 
 What each layer covers, per connector and OS: [Coverage](/docs/guardrail/coverage). How well each layer does, and what it costs in time: [Benchmarks](/docs/guardrail/benchmarks).
 

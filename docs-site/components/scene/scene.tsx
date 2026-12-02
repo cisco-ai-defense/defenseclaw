@@ -2,7 +2,7 @@ import * as React from 'react';
 import { curveBumpX, curveBumpY, curveLinear, curveNatural, line } from 'd3-shape';
 import { connectorIconDefinitions } from '@/data/connector-icons';
 import { DiagramLightbox } from '../diagram/lightbox';
-import { FlowOutline, type OutlineZone, type ResolvedEdge, type ResolvedNode } from '../diagram/flow';
+import { FlowOutline, FlowStack, type OutlineZone, type ResolvedEdge, type ResolvedNode } from '../diagram/flow';
 import { DiagramLegend, type LegendItem } from '../visual/legend';
 import { Glyph } from '../visual/primitives';
 import { OUTCOME_STYLE, ROLE_STYLE, ZONE_TONE_STYLE, zoneStroke, type EdgeVariant } from '../visual/tokens';
@@ -41,7 +41,8 @@ export function toneColor(tone: PacketTone): string {
   return ROLE_STYLE[tone].accent;
 }
 
-const roleColor = (node: SceneNode) => (node.role === 'gateway' ? 'var(--diagram-accent-blue)' : ROLE_STYLE[node.role].accent);
+const roleColor = (node: SceneNode) =>
+  node.tone ? OUTCOME_STYLE[node.tone].color : node.role === 'gateway' ? 'var(--diagram-accent-blue)' : ROLE_STYLE[node.role].accent;
 const mix = (color: string, pct: number, base = 'var(--diagram-canvas)') => `color-mix(in oklab, ${color} ${pct}%, ${base})`;
 
 // ---------- geometry ----------
@@ -94,8 +95,10 @@ function inside(region: SceneRegion, p: ScenePoint): boolean {
 
 // The fill a label sits on, so its halo matches the ground under it.
 function groundAt(layout: SceneLayout, p: ScenePoint): string {
-  const places = (layout.regions ?? []).filter((r) => (r.kind ?? 'place') === 'place' && inside(r, p));
-  return places.length > 0 ? 'var(--sc-place)' : 'var(--diagram-canvas)';
+  const places = (layout.regions ?? []).filter((r) => (r.kind ?? 'place') === 'place' && inside(r, p)).sort((a, b) => a.w * a.h - b.w * b.h);
+  const place = places[0];
+  if (!place) return 'var(--diagram-canvas)';
+  return place.tone && place.tone !== 'accent' ? ZONE_TONE_STYLE[place.tone].fill : 'var(--sc-place)';
 }
 
 // ---------- marks ----------
@@ -113,6 +116,10 @@ function markBox(node: SceneNode): MarkBox {
   }
   if (form === 'store') return { hw: 21, hh: 24 };
   if (form === 'file') return { hw: 17, hh: 21 };
+  if (form === 'gate') {
+    const size = node.size ?? 40;
+    return { hw: size / 2 + 2, hh: size / 2 + 2 };
+  }
   const size = node.size ?? (form === 'endpoint' ? 30 : 38);
   return { hw: size / 2, hh: size / 2 };
 }
@@ -170,6 +177,17 @@ function Mark({ node }: { node: SceneNode }) {
       </g>
     );
   }
+  if (form === 'gate') {
+    const size = node.size ?? 40;
+    const h = size / 2 + 2;
+    const gs = Math.round(size * 0.42);
+    return (
+      <g className={s.mark} style={{ ['--sc-role' as string]: color }}>
+        <path className={s.tile} strokeLinejoin="round" d={`M ${x} ${y - h} L ${x + h} ${y} L ${x} ${y + h} L ${x - h} ${y} Z`} />
+        <Glyph name={glyph} size={gs} strokeWidth={2} x={x - gs / 2} y={y - gs / 2} style={{ color }} />
+      </g>
+    );
+  }
   const size = node.size ?? (form === 'endpoint' ? 30 : 38);
   const round = form === 'person' || form === 'endpoint';
   const g = Math.round(size * (form === 'endpoint' ? 0.5 : 0.47));
@@ -187,7 +205,7 @@ function Mark({ node }: { node: SceneNode }) {
 
 function FocusRing({ node }: { node: SceneNode }) {
   const { hw, hh } = markBox(node);
-  const round = node.form === 'hub' || node.form === 'person' || node.form === 'endpoint';
+  const round = node.form === 'hub' || node.form === 'person' || node.form === 'endpoint' || node.form === 'gate';
   return round ? (
     <circle className={s.focusRing} cx={node.x} cy={node.y} r={hw + 5} />
   ) : (
@@ -219,6 +237,11 @@ function NodeLabel({ node }: { node: SceneNode }) {
   }
   const brands = node.brands ?? [];
   const brandY = y0 + (n - 1) * LINE + 9;
+  const outcomes = node.outcomes ?? [];
+  const chipW = (word: string) => Math.ceil(estimateTextWidth(word, 11) + 30);
+  const chipsW = outcomes.reduce((sum, o) => sum + chipW(o.word) + 5, -5);
+  let chipX = anchor === 'start' ? x : anchor === 'end' ? x - chipsW : x - chipsW / 2;
+  const chipY = y0 + (n - 1) * LINE + 9;
   const brandStep = 22;
   const brandX0 = anchor === 'start' ? x : anchor === 'end' ? x - brands.length * brandStep + 4 : x - (brands.length * brandStep - 4) / 2;
   return (
@@ -231,6 +254,24 @@ function NodeLabel({ node }: { node: SceneNode }) {
           {d}
         </text>
       ))}
+      {outcomes.map((o, i) => {
+        const style = OUTCOME_STYLE[o.tone];
+        const w = chipW(o.word);
+        const per = node.outcomesPerRow ?? outcomes.length;
+        if (i > 0 && i % per === 0) chipX = anchor === 'start' ? x : chipX;
+        const cx = chipX;
+        const cy = chipY + Math.floor(i / per) * 25;
+        chipX += w + 5;
+        return (
+          <g key={o.word}>
+            <rect x={cx} y={cy} width={w} height={20} rx={10} style={{ fill: mix(style.color, 10, 'var(--surface-raised, var(--diagram-canvas))'), stroke: mix(style.color, 55, 'var(--diagram-border)') }} className={s.outcome} />
+            <Glyph name={style.glyph} size={11} strokeWidth={2.4} x={cx + 8} y={cy + 4.5} style={{ color: style.color }} />
+            <text x={cx + 23} y={cy + 14} className={s.outcomeText} style={{ fill: style.color, fontFamily: SANS }}>
+              {o.word}
+            </text>
+          </g>
+        );
+      })}
       {brands.map((id, i) => {
         const def = connectorIconDefinitions[id];
         if (!def) return null;
@@ -255,7 +296,7 @@ function NodeLabel({ node }: { node: SceneNode }) {
 
 function NodeView({ node, index, pulses, loop }: { node: SceneNode; index: number; pulses: { at: number; tone?: PacketTone }[]; loop: number }) {
   const { hw, hh } = markBox(node);
-  const round = node.form === 'hub' || node.form === 'person' || node.form === 'endpoint';
+  const round = node.form === 'hub' || node.form === 'person' || node.form === 'endpoint' || node.form === 'gate';
   return (
     <g
       className={s.node}
@@ -275,8 +316,8 @@ function NodeView({ node, index, pulses, loop }: { node: SceneNode; index: numbe
         const common = { className: s.pulse, style: { stroke: color }, opacity: 0 };
         const anims = (
           <>
-            <animate attributeName="opacity" values="0;0;0.9;0;0" keyTimes={`0;${a};${b};${c};1`} dur={`${loop}s`} repeatCount="indefinite" />
-            <animate attributeName="stroke-width" values="1.5;1.5;5;1;1" keyTimes={`0;${a};${b};${c};1`} dur={`${loop}s`} repeatCount="indefinite" />
+            <animate attributeName="opacity" values="0;0;0.75;0;0" keyTimes={`0;${a};${b};${c};1`} dur={`${loop}s`} repeatCount="indefinite" />
+            <animate attributeName="stroke-width" values="1.5;1.5;3.5;1;1" keyTimes={`0;${a};${b};${c};1`} dur={`${loop}s`} repeatCount="indefinite" />
           </>
         );
         return round ? (
@@ -290,7 +331,7 @@ function NodeView({ node, index, pulses, loop }: { node: SceneNode; index: numbe
         );
       })}
       <Mark node={node} />
-      <NodeLabel node={node} />
+      {!node.hideLabel && <NodeLabel node={node} />}
       <FocusRing node={node} />
     </g>
   );
@@ -330,7 +371,11 @@ function RegionView({ region, layout }: { region: SceneRegion; layout: SceneLayo
         height={region.h}
         rx={r}
         className={kind === 'place' ? s.place : kind === 'boundary' ? s.boundary : s.beyond}
-        style={{ stroke }}
+        style={{
+          stroke,
+          fill: kind === 'place' && tone && tone !== 'accent' ? ZONE_TONE_STYLE[tone].fill : undefined,
+          strokeDasharray: kind === 'place' && tone && tone !== 'accent' ? ZONE_TONE_STYLE[tone].dash : undefined,
+        }}
       />
       {region.label && ground && <rect x={lx - 8} y={ly - 13} width={total + 16} height={18} rx={9} style={{ fill: ground }} />}
       {glyph && <Glyph name={glyph} size={14} strokeWidth={2} x={lx} y={ly - 11} style={{ color: accent }} />}
@@ -338,6 +383,14 @@ function RegionView({ region, layout }: { region: SceneRegion; layout: SceneLayo
       <text x={lx + (glyph ? 20 : 0)} y={ly} className={s.regionLabel} style={{ fontFamily: SANS, fill: tone === 'accent' ? 'var(--diagram-accent-blue-text)' : undefined }}>
         {region.label}
       </text>
+      )}
+      {region.tone && region.tone !== 'accent' && kind === 'place' && (
+        <text
+          x={region.x + region.w - 16}
+          y={at === 'corner' && labelW + subW + estimateTextWidth(ZONE_TONE_STYLE[region.tone].label, 11) + 44 > region.w ? ly + 16 : ly}
+          textAnchor="end" className={s.regionTone} style={{ fontFamily: SANS, fill: ZONE_TONE_STYLE[region.tone].accent }}>
+          {ZONE_TONE_STYLE[region.tone].label}
+        </text>
       )}
       {region.sublabel && (
         <text x={lx + labelW + 8} y={ly} className={s.regionSub} style={{ fontFamily: SANS }}>
@@ -473,6 +526,16 @@ function PacketView({ packet, layout, loop, index }: { packet: ScenePacket; layo
   const fadeIn = (path ? 0.18 : 0.3) / loop;
   const fadeOut = 0.3 / loop;
   const motionTimes = `0;${fmt(a)};${fmt(b)};1`;
+  // A chip starts clear of the node it leaves and stops clear of the
+  // arrowhead it rides toward.
+  const kind = packet.kind ?? 'chip';
+  const len = path ? polyLength(points) : 1;
+  const horizontal = path ? Math.abs(points[points.length - 1][0] - points[0][0]) >= Math.abs(points[points.length - 1][1] - points[0][1]) : true;
+  const half = kind === 'chip' || kind === 'verdict' ? (horizontal ? chipWidth(packet) / 2 + 8 : 20) : kind === 'token' ? 14 : 4;
+  const k0 = path ? Math.min(0.4, half / len) : 0;
+  const k1 = path ? Math.max(0.6, 1 - (half + 4) / len) : 1;
+  const [p0, p1] = packet.span ?? [k0, k1];
+  const keyPoints = `${fmt(p0)};${fmt(p0)};${fmt(p1)};${fmt(p1)}`;
   const opacityTimes = [0, a, a + fadeIn, b + hold / loop, b + hold / loop + fadeOut, 1].map(fmt);
   // keyTimes must not decrease.
   for (let i = 1; i < opacityTimes.length; i++) opacityTimes[i] = Math.max(opacityTimes[i], opacityTimes[i - 1]);
@@ -491,7 +554,7 @@ function PacketView({ packet, layout, loop, index }: { packet: ScenePacket; layo
             dur={`${loop}s`}
             repeatCount="indefinite"
             calcMode="spline"
-            keyPoints="0;0;1;1"
+            keyPoints={keyPoints}
             keyTimes={motionTimes}
             keySplines="0 0 1 1;0.45 0 0.25 1;0 0 1 1"
           />
@@ -599,8 +662,10 @@ export interface SceneProps {
   title: string;
   caption?: string;
   wide: SceneLayout;
-  // The portrait composition for phones (below 640 px).
-  narrow: SceneLayout;
+  // The portrait composition for phones (below 640 px). Without one,
+  // phones get the stacked list of the same nodes and paths, grouped by
+  // place (for maps with many trust zones).
+  narrow?: SceneLayout;
   // Seconds in one loop of the story; both compositions share it.
   loop: number;
   steps: SceneStep[];
@@ -635,11 +700,15 @@ export function Scene({ id, title, caption, wide, narrow, loop, steps, legend, t
       mobile="stack"
       className={`diagram-scene ${s.figure}`}
       mobileFallback={
-        <div className="diagram-portrait">
-          <SceneSvg layout={narrow} loop={loop} title={title} />
-        </div>
+        narrow ? (
+          <div className="diagram-portrait">
+            <SceneSvg layout={narrow} loop={loop} title={title} />
+          </div>
+        ) : (
+          <FlowStack nodes={outline.nodes} edges={outline.edges} zones={outline.zones} direction="TB" numbered={false} ordered={Boolean(wide.order)} ariaLabel={title} />
+        )
       }
-      controls={<SceneControls id={id} loop={loop} steps={steps} />}
+      controls={<SceneControls id={id} loop={loop} steps={steps} stacked={!narrow} />}
       legend={legend && legend.length > 0 ? <DiagramLegend items={legend} /> : undefined}
       textAlternative={
         <FlowOutline nodes={outline.nodes} edges={outline.edges} zones={outline.zones} direction="TB" numbered={false} ordered={Boolean(wide.order)}>
@@ -650,5 +719,40 @@ export function Scene({ id, title, caption, wide, narrow, loop, steps, legend, t
     >
       <SceneSvg layout={wide} loop={loop} title={title} />
     </DiagramLightbox>
+  );
+}
+
+// Several scenes of one subject, one idea each, behind tabs. The tabs are
+// radio buttons (the blueprint views' markup and styles), so they work
+// before any script loads and with the arrow keys; every view is in the
+// page, so search and print see all of them. A hidden view is out of
+// view, so its scene does not run.
+export interface SceneView extends Omit<SceneProps, 'id'> {
+  label: string;
+}
+
+export function SceneViews({ id, views, label = 'View' }: { id: string; views: SceneView[]; label?: string }) {
+  const name = `scv-${id}`;
+  return (
+    <div className="bp-views" data-count={views.length}>
+      {views.map((v, i) => (
+        <input key={v.label} type="radio" name={name} id={`${name}-${i}`} defaultChecked={i === 0} className="bp-views-radio" />
+      ))}
+      <div className="bp-views-tabs" role="presentation">
+        <span className="bp-views-label">{label}</span>
+        {views.map((v, i) => (
+          <label key={v.label} htmlFor={`${name}-${i}`} className="bp-views-tab">
+            {v.label}
+          </label>
+        ))}
+      </div>
+      <div className="bp-views-panels">
+        {views.map((v, i) => (
+          <div key={v.label} className="bp-view">
+            <Scene id={`${id}${i}`} {...v} />
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }

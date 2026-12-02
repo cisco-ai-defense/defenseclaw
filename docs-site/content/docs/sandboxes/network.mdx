@@ -50,6 +50,8 @@ Every sandbox runs one policy pack. The three built-in packs are named after the
 | `balanced` | A curated developer allowlist: package registries, source hosting, toolchains, documentation | Triaged, the unclear ones asked | `network: allowlist (balanced)` |
 | `strict` | None: only the harness's model provider | Every one asked | `network: provider hosts only (strict)` |
 
+These are sandbox network profiles: the sandbox `balanced` pack is not the guardrail `default` rule pack.
+
 `--pack` applies the whole pack. `--profile` changes only web access, the banner and connection requests, and keeps the rest of the pack the run uses. `openshell.pack` and `openshell.profile` set them for every run.
 
 `sandbox status NAME` shows both on its Policy row, for example `pack open (sha256:…), network allowlist (balanced), approvals triage`: the pack and its digest, the network mode with the profile in brackets, and how asks are handled.

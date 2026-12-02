@@ -8,13 +8,13 @@ keywords:
   - AI agent observability
 ---
 
-DefenseClaw sits between your coding agent and what it can do. It answers three questions: what is the agent allowed to install, what is it doing right now, and what did it do. Skills, MCP servers and plugins are scanned before they run. Prompts and tool calls are checked as they happen, for the events each connector sends; coverage differs by agent (see the [capability matrix](/docs/connectors/capability-matrix)). Every decision goes to a local audit database and to the destinations you configure.
+DefenseClaw sits between your coding agent and what it can do. It answers three questions: what is the agent allowed to install, what is it doing right now, and what did it do. Skills, MCP servers and plugins are scanned when they are installed or registered, on the paths each connector supports ([Scanning](/docs/scanning)). Prompts and tool calls are checked as they happen, for the events each connector sends; coverage differs by agent (see the [capability matrix](/docs/connectors/capability-matrix)). Every decision goes to a local audit database and to the destinations you configure.
 
-## Three modes, one command
+## Two modes and human approval
 
-- **Observe** records policy findings without enforcing them. Hook fail mode and proxy availability still apply. Start here.
+- **Observe** records policy findings without enforcing them. Hook fail mode, proxy availability and the `strict` pack's [self-protection rule](/docs/guardrail/setup#modes) still apply. Start here.
 - **Action** blocks findings at or above the block level. The shipped default blocks CRITICAL and alerts on MEDIUM and above. Change it with `defenseclaw guardrail block-at`.
-- **Action with human approval (HITL)** pauses a risky call and asks you, on agents with a native approval prompt. Other agents take the connector's fallback right away.
+- **Human approval (HITL)**, an option of action mode, pauses a risky call and asks you, on agents with a native approval prompt. Other agents take the connector's fallback right away.
 
 ## Where DefenseClaw sits
 
@@ -42,9 +42,9 @@ Each feature page says what the feature does, when to use it and where the step-
   <Card title="Guardrail" href="/docs/guardrail" description="How DefenseClaw checks an agent's prompts and tool calls and decides to allow, alert, ask you or block: rule packs, the optional LLM judge, suppressions and admission." />
   <Card title="Scanning and admission" href="/docs/scanning" description="DefenseClaw scans skills, MCP servers and plugins when they appear, then allows, warns about or blocks them by severity." />
   <Card title="AI Discovery" href="/docs/ai-discovery" description="Find the AI agents, models, MCP servers, skills and IDE plugins on a machine, and see which of them actually ran." />
-  <Card title="Sandboxes" href="/docs/sandboxes" description="Run Claude Code, Codex and other coding agents in skip-permissions mode inside NVIDIA OpenShell sandboxes, with DefenseClaw judging every tool call and every site." />
+  <Card title="Sandboxes" href="/docs/sandboxes" description="Run Claude Code, Codex and other coding agents inside NVIDIA OpenShell sandboxes, with DefenseClaw checking their tool calls and the sites they reach." />
   <Card title="ACP guard" href="/docs/acp-guard" description="Put DefenseClaw between an ACP editor and its coding agent so every prompt, output, permission, file and terminal message is checked." />
-  <Card title="Observability" href="/docs/observability" description="DefenseClaw records every event once, keeps local history, and sends redacted copies to the destinations you choose." />
+  <Card title="Observability" href="/docs/observability" description="DefenseClaw keeps local history and sends copies to the destinations you choose, with a redaction profile per destination." />
   <Card title="Terminal UI" href="/docs/tui" description="The DefenseClaw terminal UI is a keyboard-driven dashboard for gateway status, alerts, inventory, policies, sandboxes and setup." />
   <Card title="macOS app" href="/docs/macos-app" description="The DefenseClaw menu-bar app for Apple-silicon Macs: install, panels, notifications and the sandboxes view." />
   <Card title="Edge Connector" href="/docs/edge-connector" description="Preview. A C enforcement engine for Linux edge devices that checks tool calls locally and can ask a DefenseClaw Fleet gateway over MQTT when it cannot decide." />

@@ -73,12 +73,13 @@ def test_turn_off_page_says_what_a_scoped_enable_does_after_a_global_disable():
     # --disable` changed nothing; the page said it brought the agent back.
     text = _page("guardrail/disabling.mdx")
     assert "Add `--connector codex` to bring back one agent" not in text
-    assert "After `setup guardrail --disable`, `defenseclaw guardrail enable --connector codex` changes nothing" in text
-    assert "exits `1`" in text
+    # The page gives the order as a troubleshooting entry (the command refuses
+    # with exit 1 and "The guardrail is off for every agent": cmd_guardrail.py).
+    assert "enable --connector says the guardrail is off for every agent" in text
     assert (
-        "it names both steps: `defenseclaw guardrail enable`, then `defenseclaw guardrail enable --connector codex`"
-        in text
-    )
+        "After `setup guardrail --disable`, run `defenseclaw guardrail enable` first, "
+        "then `defenseclaw guardrail enable --connector <name>`"
+    ) in text
 
 
 def test_no_contract_pages_describe_the_gateway_start_gates_as_the_code_does():
@@ -166,7 +167,7 @@ def test_rule_recipes_page_names_the_suppressions_the_catalog_holds():
         for layer in layers.values():
             if data.get(layer):
                 shipped.add((f"policies/guardrail/{pack.name}/suppressions.yaml", layer))
-    text = _page("policies/recipes.mdx")
+    text = _page("guardrail/recipes.mdx")
     if in_catalog != shipped:
         assert "plus the suppressions the packs ship" not in text
     for source, _layer in sorted(in_catalog):
@@ -195,7 +196,7 @@ def test_hook_refusal_codes_section_says_where_the_codes_are():
     hookexec = (REPO / "internal/gateway/connector/hookexec/hookexec.go").read_text(encoding="utf-8")
     explanation = hookexec.split("const unixUnenrolledAccountExplanation = ", 1)[1].split("\n\n", 1)[0]
     assert "enterprise_managed_uid_unregistered" not in explanation
-    text = _page("enterprise/troubleshooting.mdx")
+    text = _page("enterprise/error-codes.mdx")
     section = text.split("## Hook refusal codes", 1)[1]
     assert "An agent reports these codes in its hook output" not in section
     assert "an unenrolled account's does not" in section

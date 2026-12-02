@@ -18,7 +18,7 @@ const OS_COLUMNS = [
 const STATUS_TEXT: Record<OsStatus, string> = {
   supported: 'Supported',
   preview: 'Preview',
-  unsupported: 'Not supported',
+  unsupported: 'Unsupported',
 };
 
 function StatusIcon({ status }: { status: OsStatus }) {
@@ -98,7 +98,7 @@ export function ConnectorLegend() {
     <p className={styles.legend}>
       <span data-status="supported"><Check aria-hidden /> Supported</span>
       <span data-status="preview"><CircleDashed aria-hidden /> Preview</span>
-      <span data-status="unsupported"><Minus aria-hidden /> Not supported</span>
+      <span data-status="unsupported"><Minus aria-hidden /> Unsupported</span>
     </p>
   );
 }

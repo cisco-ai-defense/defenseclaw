@@ -189,7 +189,7 @@ defenseclaw doctor
 
 <Accordion title="audit.db grows fast or hook answers are slow during a tool-call flood">
 
-**Fix.** An agent loop or script that makes several tool calls a second grows `audit.db` with every call, and on a slow disk hook answers can be late. Slow the loop down or batch its work and keep enough free disk. A call the gateway does not answer in time is blocked (`this account's gateway did not answer in time`); run it again. See [Hook floods on Windows](/docs/support-matrix#hook-floods-on-windows).
+**Fix.** An agent loop or script that makes several tool calls a second grows `audit.db` with every call, and on a slow disk hook answers can be late. Slow the loop down or batch its work and keep enough free disk. A call the gateway does not answer in time is blocked (`this account's gateway did not answer in time`); run it again. See [Hook floods on Windows](/docs/known-limits#hook-floods-on-windows).
 
 **Check.** After the flood ends, `defenseclaw-gateway status` is healthy and an ordinary tool call is answered again. Retention (`observability.local.retention_days`, default 7) frees the space of older events.
 
@@ -293,7 +293,7 @@ Disabling stops only what the agent loads by that exact name (Codex `$skill` sel
 
 <Accordion title="Codex refuses every command in its first session">
 
-**Fix.** The first Codex session after Codex sets up its sandbox (`Sandbox ready`) can refuse every shell command with `approval required by policy, but AskForApproval::Granular.sandbox_approval is false`. This is Codex, with or without DefenseClaw. Quit Codex and start it again once. See [Known limits](/docs/support-matrix#codex).
+**Fix.** The first Codex session after Codex sets up its sandbox (`Sandbox ready`) can refuse every shell command with `approval required by policy, but AskForApproval::Granular.sandbox_approval is false`. This is Codex, with or without DefenseClaw. Quit Codex and start it again once. See [Known limits](/docs/known-limits#codex).
 
 **Check.** Commands run in the new session.
 

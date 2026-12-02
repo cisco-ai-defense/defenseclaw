@@ -5,6 +5,7 @@
     "skill-scanner",
     "mcp-scanner",
     "registries",
-    "admission"
+    "admission",
+    "scanner-settings"
   ]
 }

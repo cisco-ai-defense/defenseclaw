@@ -130,8 +130,9 @@ export function BenchmarkQuadrant({ variant = 'full', id }: { variant?: 'full' |
         variant === 'teaser' ? (
           <>
             The full cascade (d) has the highest F1, {cascade.f1}, with {cascade.benignAlerted} of benign calls alerted;
-            the rules alone (a) alert on {rules.benignAlerted}. The DefenseClaw project ran these benchmarks on its own
-            product. <Link href={benchmarkHref('pooled')}>See the method and every number</Link>
+            the rules alone (a) alert on {rules.benignAlerted}. {LEFT_OFF.map((t) => t.short).join(' and ')} were scored
+            on fewer sets, so they are on the benchmarks page, not here. The DefenseClaw project ran these benchmarks on
+            its own product. <Link href={benchmarkHref('pooled')}>See the method and every number</Link>
           </>
         ) : (
         <>

@@ -15,7 +15,7 @@ keywords:
 
 Scan an MCP server before an agent calls it.
 
-Scanner settings live in `config.yaml` under `scanners.mcp_scanner`. What a severity does is set under `admission:` ([Admission](/docs/policies/admission)). The judge, a local judge, versions and repair are shared with the skill scanner on [Scanner settings](/docs/scanning/scanner-settings).
+Scanner settings live in `config.yaml` under `scanners.mcp_scanner`. What a severity does is set under `admission:` ([Admission](/docs/scanning/admission)). The judge, a local judge, versions and repair are shared with the skill scanner on [Scanner settings](/docs/scanning/scanner-settings).
 
 <DefenseClawDemo scenario="mcp-shadow-capability" />
 
@@ -134,7 +134,7 @@ A server on the block list prints nothing and exits 2.
 
 ### Managed computers
 
-On managed Linux and macOS the standard user's `defenseclaw` launcher refuses `mcp` ([Managed command availability](/docs/enterprise/managed-commands)). Users add servers through the connector, for example `claude mcp add`. An administrator scans a remote server with the managed gateway ([Known limits](/docs/support-matrix#managed-linux-and-macos-scans)):
+On managed Linux and macOS the standard user's `defenseclaw` launcher refuses `mcp` ([Managed command availability](/docs/enterprise/managed-commands)). Users add servers through the connector, for example `claude mcp add`. An administrator scans a remote server with the managed gateway ([Known limits](/docs/known-limits#managed-linux-and-macos-scans)):
 
 <Tabs items={['Linux', 'macOS', 'Windows']}>
 <Tab value="Linux">
@@ -366,5 +366,5 @@ Limit: on macOS and Linux, a stdio server started for `defenseclaw mcp scan` can
 
 - [Scanner settings](/docs/scanning/scanner-settings): the judge, a local judge, how settings reach a scan, versions and repair.
 - [Skill scanner](/docs/scanning/skill-scanner): the sibling scanner for skills.
-- [Admission](/docs/policies/admission): the `asset_policy` lists and the actions per severity.
+- [Admission](/docs/scanning/admission): the `asset_policy` lists and the actions per severity.
 - [CLI reference](/docs/reference/cli): every `defenseclaw mcp` subcommand.

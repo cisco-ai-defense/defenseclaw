@@ -810,6 +810,14 @@
     font-size: clamp(2.25rem, 10.5vw, 3.052rem);
   }
 
+  /* 44 px touch targets for the agent icons. */
+  .heroAgents a {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    align-items: center;
+    justify-content: center;
+  }
+
   .matrix th,
   .matrix td {
     padding-right: 0.5rem;

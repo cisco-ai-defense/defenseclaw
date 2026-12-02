@@ -35,7 +35,8 @@ export interface SceneRegion {
 // page with a folded corner (a config file). person: a round tile.
 // endpoint: a small round tile with a dotted ring, for a destination
 // outside the drawing's place.
-export type NodeForm = 'badge' | 'hub' | 'store' | 'file' | 'person' | 'endpoint';
+// gate: a diamond, for a check that decides.
+export type NodeForm = 'badge' | 'hub' | 'store' | 'file' | 'person' | 'endpoint' | 'gate';
 
 export interface SceneNode {
   id: string;
@@ -55,8 +56,17 @@ export interface SceneNode {
   size?: number;
   // A one-line role note for the tooltip and the text version.
   note?: string;
+  // Draw the mark only; the title stays for the tooltip and the text
+  // version (a node labelled by a SceneText nearby).
+  hideLabel?: boolean;
   // Connector marks (data/connector-icons.ts ids) in a row under the label.
   brands?: string[];
+  // Outcome chips in a row under the label (an icon and the word).
+  outcomes?: { word: string; tone: 'allow' | 'alert' | 'ask' | 'block' }[];
+  // Wrap the chips after this many (a narrow composition).
+  outcomesPerRow?: number;
+  // Paint the mark in an outcome color instead of the role's.
+  tone?: 'allow' | 'alert' | 'ask' | 'block';
 }
 
 // call: a request or a write. reply: a verdict, an event, an export.
@@ -101,6 +111,9 @@ export interface ScenePacket {
   tone?: PacketTone;
   text?: string;
   mono?: boolean;
+  // The part of the path it travels, as fractions (default: clear of both
+  // ends). Two packets with spans that meet show a swap on the way.
+  span?: [number, number];
   // Where the packet is drawn when nothing moves (reduced motion, print).
   // Leave it out for packets the still drawing does not need.
   rest?: ScenePoint;

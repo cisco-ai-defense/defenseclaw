@@ -58,7 +58,7 @@ Pick by where your risk is, not only by score.
 A guard model that returns a label does not stop anything by itself: the application
 or the guardrail that calls it acts on the label. DefenseClaw can block only through a
 connector with a synchronous pre-tool hook; event-stream connectors get the same
-verdict as an observation ([how the guardrail works](/docs/guardrail/how-it-works)).
+verdict as an observation ([how the guardrail works](/docs/guardrail)).
 
 ## Benchmark results on the same sets
 
@@ -90,7 +90,7 @@ DefenseClaw fits when the agents are third-party coding agents (Claude Code, Cod
 Cursor and the rest) and you want one policy, one audit log and the option to block
 before a call runs, per user or across a managed fleet.
 
-[^defenseclaw]: [Connectors](/docs/connectors), [scanning](/docs/scanning), [how the guardrail works](/docs/guardrail/how-it-works), [license](https://github.com/cisco-ai-defense/defenseclaw/blob/main/LICENSE).
+[^defenseclaw]: [Connectors](/docs/connectors), [scanning](/docs/scanning), [how the guardrail works](/docs/guardrail), [license](https://github.com/cisco-ai-defense/defenseclaw/blob/main/LICENSE).
 
 [^llamafirewall]: [LlamaFirewall in PurpleLlama](https://github.com/meta-llama/PurpleLlama/tree/main/LlamaFirewall), [license](https://github.com/meta-llama/PurpleLlama/blob/main/LlamaFirewall/LICENSE), [data types and decisions](https://github.com/meta-llama/PurpleLlama/blob/main/LlamaFirewall/src/llamafirewall/llamafirewall_data_types.py), [paper](https://arxiv.org/abs/2505.03574), [PyPI](https://pypi.org/project/llamafirewall/).
 

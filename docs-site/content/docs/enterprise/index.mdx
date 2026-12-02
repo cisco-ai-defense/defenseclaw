@@ -10,9 +10,9 @@ keywords:
   - tamper resistance
 ---
 
-Enterprise deployment installs DefenseClaw as operating-system services that
-administrators own. Users, and the agents they run, cannot stop the services or change
-the policy.
+Enterprise deployment is the standalone profile: DefenseClaw runs as operating-system
+services that administrators own. Users, and the agents they run, cannot stop the services or
+change the policy.
 
 <VideoEmbed
   src="https://app.vidcast.io/share/embed/f31f4c75-10bf-4069-bf8f-68a792754e43"
@@ -29,7 +29,7 @@ root, and agents that run as standard users. In the config it is
 `deployment_mode: managed_enterprise` ([definition](/docs/enterprise/concepts#managed_enterprise)).
 Ready? [Deploy to a fleet](/docs/enterprise/get-started) has six steps.
 
-## Profile
+## The standalone profile
 
 One profile per computer, fixed at install: `standalone`. Set `enterprise.profile: standalone`
 on every OS. `enterprise.profile` and `DEFENSECLAW_ENTERPRISE_PROFILE` must agree. With
@@ -95,7 +95,7 @@ weaken the host. The refusals and what stays allowed are in
 | macOS | 13 or later, Apple silicon ([requirements](/docs/enterprise/macos#requirements)) |
 
 The agents and their routes are in [Deploy to a fleet](/docs/enterprise/get-started#2-pick-the-agents).
-OpenClaw and ZeptoClaw are not supported. See the
+OpenClaw and ZeptoClaw are Unsupported. See the
 [support matrix](/docs/support-matrix#enterprise).
 
 ## A minimal config

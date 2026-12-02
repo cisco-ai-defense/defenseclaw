@@ -35,7 +35,7 @@ interface DiagramLightboxProps {
   legend?: ReactNode;
   // A text version of the drawing (a <details> outline), after the caption.
   textAlternative?: ReactNode;
-  // Controls that act on the inline drawing (a blueprint's step-through),
+  // Controls that act on the inline drawing (a scene's step bar),
   // rendered right under it.
   controls?: ReactNode;
   className?: string;
@@ -165,6 +165,32 @@ export function DiagramLightbox({
     let drew = false;
 
     const graphs = () => Array.from(canvas.querySelectorAll<SVGSVGElement>('svg[data-viz-graph]'));
+    // Packets on a Flow or Sequence are SVG animations: they run only in
+    // view and stop while the pointer or focus is on the drawing. A scene
+    // (components/scene) runs its own controls.
+    let visible = false;
+    let held = false;
+    const sync = () =>
+      graphs()
+        .filter((svg) => !svg.hasAttribute('data-scene'))
+        .forEach((svg) => (visible && !held ? svg.unpauseAnimations() : svg.pauseAnimations()));
+    const setFlowing = (on: boolean) => {
+      visible = on;
+      sync();
+    };
+    const hold = () => {
+      held = true;
+      sync();
+    };
+    const release = () => {
+      held = false;
+      sync();
+    };
+    canvas.addEventListener('pointerenter', hold);
+    canvas.addEventListener('pointerleave', release);
+    canvas.addEventListener('focusin', hold);
+    canvas.addEventListener('focusout', release);
+    sync();
 
     const enhance = (lib: Interactions) => {
       cleanups = graphs().map((svg) =>
@@ -205,8 +231,10 @@ export function DiagramLightbox({
               }
             }
             el.dataset.inview = 'true';
+            setFlowing(true);
           } else {
             el.dataset.inview = 'false';
+            setFlowing(false);
           }
         }
       },
@@ -217,6 +245,10 @@ export function DiagramLightbox({
       cancelled = true;
       near.disconnect();
       io.disconnect();
+      canvas.removeEventListener('pointerenter', hold);
+      canvas.removeEventListener('pointerleave', release);
+      canvas.removeEventListener('focusin', hold);
+      canvas.removeEventListener('focusout', release);
       cleanups.forEach((fn) => fn());
     };
   }, []);

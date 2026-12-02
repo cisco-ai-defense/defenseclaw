@@ -15,7 +15,7 @@ keywords:
 An actor is a Linux container with no screen. Ten command-line agents are built to run in one, and DefenseClaw reuses the harness images it builds for OpenShell. The kit in the image sends hooks to the cluster gateway instead of a local one.
 
 - **The checks are the same.** The same hooks, rules, guardrails, scans and asks apply.
-- **The surroundings are not.** There is no live folder and nothing on your machine is reachable. You get suspend and resume, any laptop OS, model traffic that always passes the guardrail proxy, and unattended runs. [OpenShell or Agent Substrate](/docs/substrate#openshell-or-agent-substrate) compares the two side by side.
+- **The surroundings are not.** There is no live folder and nothing on your machine is reachable. You get suspend and resume, any laptop OS, model traffic through the guardrail proxy for gateway-backed agents, and unattended runs. [OpenShell or Agent Substrate](/docs/substrate#openshell-or-agent-substrate) compares the two side by side.
 - **Desktop and IDE apps can't run in an actor.** The Claude desktop app, Cowork, Copilot in VS Code and the Cursor, Kiro and Antigravity editors keep their host connectors. Their command-line versions can run in an actor.
 
 ## Agents
@@ -35,7 +35,7 @@ An actor is a Linux container with no screen. Ten command-line agents are built 
 
 OpenClaw and ZeptoClaw are not available in an actor.
 
-`defenseclaw substrate run` starts all ten. Cursor, Kiro, Antigravity, Devin and Amp follow the [sign-in rules](#vendor-sign-in) below. `run` prints a note for Amp about the WebSocket limit.
+`defenseclaw substrate run` takes any of the ten; the table says which reach a model. Cursor, Kiro, Antigravity, Devin and Amp follow the [sign-in rules](#vendor-sign-in) below. `run` prints a note for Amp about the WebSocket limit.
 
 ### Headless commands
 
@@ -74,7 +74,7 @@ Substrate's egress gateway can add an API key or token to an agent's requests, s
 
 **The yes.** In open source the warning comes before anything is created or uploaded. The gateway answers the first create with `428` and the reason `signin_ack_required`; `run` shows the warning and asks `Start Amp anyway? [y/N]`. No ends the run with nothing created. Yes, or `--yes` (which a script or `--batch` needs), sends the create again with your acknowledgement, and the gateway writes a `signin_acknowledged` audit event with who you are, the agent and the actor.
 
-**A managed refusal** comes back before any actor exists, as `403` with the reason `subscription_signin_refused` (or `agent_hook_tamper_refused` for Amp). Binding a key is an admin task: add the secret to `substrate.secrets` with the key's environment variable as its `placeholder` (see [Secrets](/docs/substrate/secrets)).
+**A managed refusal** comes back before any actor exists, as `403` with the reason `subscription_signin_refused` (`agent_hook_tamper_refused` for Amp with a bound key). Binding a key is an admin task: add the secret to `substrate.secrets` with the key's environment variable as its `placeholder` (see [Secrets](/docs/substrate/secrets)).
 
 | Where the warning shows | What you see |
 |---|---|

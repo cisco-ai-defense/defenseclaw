@@ -17,9 +17,9 @@ Every decision an administrator makes lives in `~/.defenseclaw/config.yaml`, plu
 | I want to | Change | Command |
 | --- | --- | --- |
 | Block at a different severity | `guardrail.block_at` | `defenseclaw guardrail block-at HIGH`, or `defenseclaw config set guardrail.block_at HIGH` |
-| Turn a rule off or change its severity | `guardrail.rules` | [Rules](/docs/policies/rules) |
+| Turn a rule off or change its severity | `guardrail.rules` | [Rules](/docs/guardrail/rules) |
 | Block or allow a skill, MCP server, plugin or tool | `asset_policy` | `defenseclaw skill block NAME`, `defenseclaw mcp block NAME`, ... |
-| Quarantine what a scan finds | `admission` | [Admission](/docs/policies/admission) |
+| Quarantine what a scan finds | `admission` | [Admission](/docs/scanning/admission) |
 | Point at a custom LLM endpoint | `llm_providers.custom` | `defenseclaw setup provider add` |
 | See what the gateway enforces now | none | `defenseclaw config get KEY --effective`, `defenseclaw doctor` |
 
@@ -102,7 +102,7 @@ HIGH
 (source: config:guardrail.block_at)
 ```
 
-With no threshold set, the command prints the rule pack's default and names the pack as the source. [Admission](/docs/policies/admission) actions likewise derive from the scanner gate until you set them.
+With no threshold set, the command prints the rule pack's default and names the pack as the source. [Admission](/docs/scanning/admission) actions likewise derive from the scanner gate until you set them.
 
 A custom rule pack, scanner policy or extra YARA rules file is *pinned*: the config entry carries its `sha256` digest, so a changed file never takes effect silently:
 
@@ -115,7 +115,7 @@ guardrail:
       digest: sha256:<64 hex digits from the files digest line of validate-pack>
 ```
 
-`defenseclaw guardrail validate-pack PATH` prints the `files digest:` line to paste after `sha256:`. A digest mismatch does not build into a generation; the previous policy keeps running ([Rules](/docs/policies/rules)).
+`defenseclaw guardrail validate-pack PATH` prints the `files digest:` line to paste after `sha256:`. A digest mismatch does not build into a generation; the previous policy keeps running ([Rules](/docs/guardrail/rules)).
 
 On a per-user install you may edit `config.yaml` by hand. The running gateway validates and applies it, and records the edit in `config.generation.json` with the actor `hand-edit:<os-user>`. A hand edit that fails validation is not applied. On a managed host it is reverted ([Managed hosts](#managed-hosts)).
 

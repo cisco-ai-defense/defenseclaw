@@ -35,7 +35,7 @@ def test_shared_stack_docs_keep_the_dashboard_destination_name() -> None:
     # GAP-0679: the board reads the exported IDE gauge labels, so a plain
     # `otlp` destination fills it too.
     assert "The board queries the exported label names directly, including for a plain `otlp` destination" in _flat(
-        DOCS / "ai-discovery.mdx"
+        DOCS / "ai-discovery-export.mdx"
     )
 
 

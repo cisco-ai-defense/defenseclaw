@@ -97,6 +97,8 @@ export const legacyRedirects: Record<string, string> = {
   'for-agents/write-a-rule': '/docs/guardrail/recipes/',
   // 2026-12-01: Download, Install and First guardrail merged into Quickstart; the
   // init and quickstart reference moved to Reference (owner).
+  // 2026-12-01: get-started/ has no index page; the folder URL opens the Quickstart.
+  'get-started': '/docs/get-started/quickstart/',
   'get-started/download': '/docs/get-started/quickstart/',
   'get-started/first-guardrail': '/docs/get-started/quickstart/',
   'get-started/first-run': '/docs/reference/first-run/',
@@ -281,7 +283,7 @@ export const legacyRedirects: Record<string, string> = {
   'troubleshooting/gateway-and-keys': '/docs/reference/keys/',
   'troubleshooting/hooks-and-blocking': '/docs/guardrail/',
   'troubleshooting/install-and-upgrade': '/docs/get-started/upgrade/',
-  'troubleshooting/known-limits': '/docs/support-matrix/',
+  'troubleshooting/known-limits': '/docs/known-limits/',
   'troubleshooting/sandboxes': '/docs/sandboxes/guide/',
   'troubleshooting/sandboxes/disk-and-telemetry': '/docs/sandboxes/guide/',
   'troubleshooting/sandboxes/linux': '/docs/sandboxes/linux/',

@@ -78,7 +78,7 @@ const ZONE_PAD_BOTTOM = 16;
 const ZONE_TB_NODESEP = 30;
 const ZONE_TB_EDGESEP = 16;
 const ZONE_TB_RANKSEP = 64;
-const ZONE_RADIUS = 4;
+const ZONE_RADIUS = 14;
 // The zone header is a tab on the top border: the trust level's glyph and
 // name in the tone color, then the zone label. Half of it sits above the
 // border, so ZONE_PAD_TOP (24) still clears it by 13px.
@@ -185,7 +185,7 @@ export interface ResolvedZone {
 }
 
 // A group in the phone list or the text version: a trust zone, or a plain
-// group with no tone (an architecture blueprint's frame).
+// group with no tone (a scene's untoned place).
 export type OutlineZone = Omit<ResolvedZone, 'tone' | 'badgeWidth'> & { tone?: ZoneTone };
 
 interface Rect {
@@ -306,6 +306,29 @@ function explicitOutcomes(value: string | string[] | undefined): Outcome[] | und
 }
 
 // How an Edge draws: the live path wins over its variant.
+// Data moving along the edges (DESIGN.md 9.2): one dot per edge, in
+// reading order, on the live path when the diagram has one, else on every
+// call. Dots set off one after another, so a loop reads as the story of
+// one request. Reply, set-up and block edges carry none.
+type PacketPlan = { begin: number; dur: number; loop: number; color: string };
+
+function packetPlan(edges: ResolvedEdge[], styles: EdgeStyle[], rankById: Map<string, number>): Map<number, PacketPlan> {
+  const live = styles.some((s) => s === 'live');
+  const picked = edges
+    .map((e, i) => ({ e, i, style: styles[i] }))
+    .filter(({ style }) => (live ? style === 'live' : style === 'solid'))
+    .sort((a, b) => (rankById.get(a.e.from) ?? 0) - (rankById.get(b.e.from) ?? 0) || a.i - b.i)
+    .slice(0, 12);
+  const out = new Map<number, PacketPlan>();
+  if (picked.length === 0) return out;
+  const DUR = 1.1;
+  const STEP = 0.75;
+  const loop = Math.max(4, (picked.length - 1) * STEP + DUR + 1.6);
+  const color = live ? 'var(--diagram-accent-blue)' : 'var(--diagram-role-runtime)';
+  picked.forEach(({ i }, n) => out.set(i, { begin: n * STEP + 0.3, dur: DUR, loop, color }));
+  return out;
+}
+
 function edgeStyleOf(edge: { variant: EdgeVariant; emphasis: boolean }): EdgeStyle {
   if (edge.emphasis) return 'live';
   if (edge.variant === 'bidirectional') return 'solid';
@@ -703,6 +726,7 @@ export function Flow({
 
   const edgeStyles = resolvedEdges.map(edgeStyleOf);
   const hasLive = edgeStyles.includes('live');
+  const packets = animate ? packetPlan(resolvedEdges, edgeStyles, rankById) : new Map<number, PacketPlan>();
   const legendItems = legend === false ? [] : autoLegend(resolved.map((n) => n.kind), edgeStyles);
 
   const svg = (
@@ -738,6 +762,7 @@ export function Flow({
           animate={animate}
           fromRank={rankById.get(edge.from) ?? 0}
           labelBackground={labelBackground(edge, placedZones)}
+          packet={packets.get(i)}
         />
       ))}
 
@@ -819,7 +844,7 @@ function zoneShortName(label: string): string {
 
 // The groups the phone list and the text version walk. By default: the
 // zones in declaration order, then the nodes outside every zone, each in
-// reading order. With `ordered` (a blueprint's `order`), the nodes stay in
+// reading order. With `ordered` (a scene's `order`), the nodes stay in
 // the order given, and a new group starts wherever the zone changes.
 function outlineGroups(
   nodes: ResolvedNode[],
@@ -866,7 +891,7 @@ function StackChips({ items }: { items: Outcome[] }) {
 // Phone render of a Flow: the same nodes and edges as a vertical list,
 // grouped by zone in declaration order. Each card names its outgoing
 // arrows, so the relationships survive without the drawing.
-// The phone list of a drawing (also used by architecture blueprints).
+// The phone list of a drawing (also used by scenes without a portrait).
 export function FlowStack({
   nodes,
   edges,
@@ -1001,7 +1026,7 @@ export function FlowOutline({
   numbered: boolean;
   // Keep the nodes in the given order (see outlineGroups).
   ordered?: boolean;
-  // More text after the outline (a blueprint's step-throughs).
+  // More text after the outline (a scene's steps).
   children?: React.ReactNode;
 }) {
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -1568,7 +1593,7 @@ function FlowZoneBadge({ zone }: { zone: PlacedZone }) {
           padding: `0 ${ZONE_BADGE_PAD_X - 1}px`,
           boxSizing: 'border-box',
           border: `1.25px solid ${zoneStroke(zone.tone)}`,
-          borderRadius: '2px',
+          borderRadius: '999px',
           background: 'var(--diagram-canvas)',
           whiteSpace: 'nowrap',
           overflow: 'hidden',
@@ -1614,6 +1639,7 @@ function FlowEdge({
   animate,
   fromRank,
   labelBackground,
+  packet,
 }: {
   edge: ResolvedEdge;
   // The kind of the node the edge leaves: a connector marks its hook
@@ -1625,6 +1651,7 @@ function FlowEdge({
   // Source-node rank. The edge fades in a half-step after its source
   // node so the line reads as leaving an already-visible node.
   fromRank: number;
+  packet?: PacketPlan;
 }) {
   if (edge.points.length < 2) return null;
   const style = edgeStyleOf(edge);
@@ -1646,6 +1673,7 @@ function FlowEdge({
         arrowStart={edge.variant === 'bidirectional'}
         startDot={portDot}
         flow={style === 'live' && animate}
+        packet={packet}
         animationDelay={`${edgeDelayMs}ms`}
         attrs={{ 'data-edge': '', 'data-from': edge.from, 'data-to': edge.to, 'data-rank': fromRank, 'data-label': edge.label }}
       />

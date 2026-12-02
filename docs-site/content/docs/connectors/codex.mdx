@@ -18,10 +18,10 @@ Per-user and standalone enterprise installs on the host do not register a notify
 
 <ConnectorSupport id="codex" />
 
-| Platform | Status | Connector path |
+| Platform | Open source | Connector path |
 | --- | --- | --- |
 | macOS and Linux | **Supported** | Portable command hooks; native OTel only in isolated OpenShell. |
-| Native Windows x64 | **Supported** | The system `cmd.exe` starts the protected `defenseclaw-hook.exe` for each registered event; host native OTel is disabled. |
+| Native Windows x64 | **Supported** | The system `cmd.exe` starts the protected `defenseclaw-hook.exe`, through a small guard on the events Codex can block on a one-line install; host native OTel is disabled. |
 
 Codex 0.124.0 is the lowest version the hooks cover ([Hook contracts](/docs/connectors/compatibility)). Per-user setup also needs Codex 0.136.0 or later for its app-server command.
 
@@ -74,7 +74,7 @@ In action mode each event answers with Codex's own response.
 | `PreCompact`, `PostCompact` (0.133 and later) | Yes | No | `continue: false` stops before compaction, or after it has completed. |
 | `SessionEnd` (0.145 and later) | No | No | Observation only, with a three-second host maximum. |
 
-Codex loads a skill without a hook of its own. DefenseClaw refuses a skill on `asset_policy.skill.denied` when you select it as `$name` and when a tool call reads its folder ([where a denied skill is refused](/docs/policies/admission)).
+Codex loads a skill without a hook of its own. DefenseClaw refuses a skill on `asset_policy.skill.denied` when you select it as `$name` and when a tool call reads its folder ([where a denied skill is refused](/docs/scanning/admission)).
 
 ### Native ask
 
@@ -246,7 +246,7 @@ codex        machine_policy  covered      lock=enforce  foreign_hooks=remove  ow
 - A `PostToolUse` block cannot undo the finished tool, and `SessionEnd` is observation only.
 - When a hook fails closed because DefenseClaw cannot decide, `Stop`, `SubagentStop` and `SessionEnd` are not blocked; the next prompt or tool call is ([Stop and session-end events](/docs/reference/fail-modes)).
 - Codex applies its own command policy after a DefenseClaw allow, so an allow does not guarantee Codex runs the command.
-- Codex's own command check can refuse `rm -f` and `rm -rf` cleanups, Codex runs a tool when its pre-tool hook is stopped or times out, and on Windows the first session after Codex sets up its sandbox can refuse every shell command. All are Codex limits. See [Known limits](/docs/support-matrix#codex).
+- Codex's own command check can refuse `rm -f` and `rm -rf` cleanups, Codex runs a tool when its pre-tool hook is stopped or times out, and on Windows the first session after Codex sets up its sandbox can refuse every shell command. All are Codex limits. See [Known limits](/docs/known-limits#codex).
 - On Windows each gateway start runs Codex's app-server once to read its requirements, which contacts OpenAI.
 - Some PowerShell command shapes are not fully read on Windows; the LLM judge is the second layer.
 
@@ -324,3 +324,9 @@ defenseclaw guardrail disable --connector codex --yes
 This removes DefenseClaw's hooks from Codex's config and preserves your other Codex settings. `defenseclaw guardrail enable --connector codex --yes` restores DefenseClaw's hooks. It asks `Proceed? [Y/n]`; add `--yes` in scripts or when stdin is not a terminal. With its output piped (for example `2>&1 | tail`) and no `--yes`, it changes nothing and stops with `This change needs your confirmation, but the output is piped`.
 
 [Turn a connector off](/docs/connectors/switching-connectors#turn-a-connector-off) covers `--no-restart`, the whole-guardrail switch and `setup remove`.
+
+## Next
+
+- [Add a second agent](/docs/guardrail/multi-connector).
+- [Fail modes](/docs/reference/fail-modes): what happens to a tool call when the gateway is down.
+- [Support matrix](/docs/support-matrix): what runs where.

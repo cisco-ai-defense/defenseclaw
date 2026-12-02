@@ -12,7 +12,7 @@ keywords:
   - Landlock
 ---
 
-`defenseclaw sandbox run` runs a coding agent in its skip-permissions mode inside an [NVIDIA OpenShell](https://github.com/NVIDIA/OpenShell) sandbox. The agent sees only your project folder. DefenseClaw still checks every tool call and every site its web traffic reaches. At the end you review what changed and keep it, undo it or pull it back.
+`defenseclaw sandbox run` runs a coding agent inside an [NVIDIA OpenShell](https://github.com/NVIDIA/OpenShell) sandbox, by default in its skip-permissions mode (`--safe` keeps its prompts, and a sandbox policy can require them). The agent sees only your project folder. DefenseClaw still checks its tool calls and every site its web traffic reaches. At the end you review what changed and keep it, undo it or pull it back.
 
 ```bash
 cd ~/code/myapp
@@ -23,7 +23,7 @@ Use it when you want an agent to work without stopping to ask. Claude Code's ski
 
 Start with [Set up on Linux](/docs/sandboxes/linux) or [Set up on macOS](/docs/sandboxes/macos), then [run an agent](/docs/sandboxes/first-session).
 
-## The mental model
+## What the sandbox contains
 
 The sandbox is a locked room that holds only your project folder. Two layers build it.
 
@@ -39,7 +39,7 @@ Model calls bypass the egress proxy: OpenShell sends them straight to the provid
 | Use your model credential through a placeholder. | Read the real key: OpenShell adds it only on requests to the model provider. |
 | Reach a port on your machine you name with `--host-port`, once you approve it. | Reach DefenseClaw's own API or the OpenShell gateway, ever. Reach your local network unless you approve it. |
 
-The sandbox reaches your machine only at `host.openshell.internal`, through a hook ingress port and the egress proxy port. The main API is never reachable. With the default API port 18970, the hook ingress is 18971 and the egress proxy 18972. [Agent segmentation](/docs/segmentation) shows which layer enforces what.
+The sandbox reaches your machine only at `host.openshell.internal`, through a hook ingress port, the egress proxy port and any `--host-port` you approve. The main API is never reachable. With the default API port 18970, the hook ingress is 18971 and the egress proxy 18972. [Agent segmentation](/docs/segmentation) shows which layer enforces what.
 
 <OpenShellDeepDive />
 
@@ -61,10 +61,10 @@ The [credential vault (Preview)](/docs/sandboxes/vault) has its own videos.
 
 ## Requirements
 
-- Linux (amd64 or arm64) with rootful Docker Engine 28 or newer and a kernel with Landlock ABI 3 or newer.
+- Linux (amd64 or arm64) with rootful Docker Engine 28 or newer and, for the Docker driver, a kernel with Landlock ABI 3 or newer.
 - Or an Apple-silicon Mac with Docker Desktop 29.8 or newer and Homebrew.
 - DefenseClaw installed and its daemon running, as your own user (not root).
-- Free disk for the images: 5 GiB on Linux (10 GiB recommended), or 13 GiB on a Mac (24 GiB recommended).
+- Free disk: 5 GiB for the Docker driver's images (10 GiB recommended), or 13 GiB for the MicroVM driver (24 GiB recommended).
 
 Sandboxes do not run on Windows, WSL2, Intel Macs or as root. Setup installs OpenShell 0.1.9 with NVIDIA's installer and is the only place that installs it. DefenseClaw runs sandboxes on OpenShell 0.1.6 or later 0.1 releases, not 0.2. The full lists are on [Set up on Linux](/docs/sandboxes/linux#before-you-start) and [Set up on macOS](/docs/sandboxes/macos#before-you-start).
 
@@ -74,15 +74,15 @@ The OpenShell driver decides how a sandbox behaves, not the operating system. Do
 
 | Topic | Docker driver (the default) | MicroVM driver (Preview) |
 | --- | --- | --- |
-| Where | Linux with Docker Engine, or a Mac with Docker Desktop | A Mac with OpenShell 0.1.9, or a Linux host with KVM. Setup asks; the default answer is no. |
-| What a sandbox is | One container. | One virtual machine with its own Linux kernel. OpenShell calls this driver experimental. |
+| Where | Linux with Docker Engine, or a Mac with Docker Desktop | A Mac with OpenShell 0.1.9, or a Linux host with KVM. Setup asks; the default answer is no, or yes on a Linux KVM host without usable Landlock. |
+| What a sandbox is | One container. | One virtual machine with its own Linux kernel. |
 | Isolation | Linux namespaces, Landlock (ABI 3 or newer), seccomp, your uid. On a Mac, Docker Desktop's Linux VM supplies the kernel. | The same, inside the MicroVM's own kernel. |
 | Your project folder | Mounted live at `/work/<folder>`. `--copy` works on a copy. | Always a copy, at `/sandbox/work/<folder>`. A MicroVM mounts no host folders. |
 | Secret files | Appear empty inside | Held back from the copy |
 | Git internals | `.git/hooks` and `.git/config` are read-only | The agent's work comes back as git objects |
 | End of session | Keep the changes, or undo them | Bring the changes back (apply, branch or patch), or leave them in the sandbox |
 | Undo | `sandbox undo` restores the pre-session snapshot | `sandbox undo` reverts the last `sandbox pull --apply` |
-| First start of an image | A few seconds | About a minute, to prepare a MicroVM disk of about 5 GB. It needs about 12 GiB of free space while it prepares. |
+| First start of an image | A few seconds | Longer: OpenShell first prepares a MicroVM disk, and needs about 12 GiB of free space while it does. |
 
 The OpenShell gateway runs as the `openshell-gateway` systemd user service on Linux, and as Homebrew's `nvidia/openshell/openshell` service on a Mac. One gateway runs one driver. Harness images are always built in Docker.
 
@@ -95,17 +95,17 @@ DefenseClaw uses a harness image only after it proves that its hooks fire and bl
 | Claude Code | `claude` | managed | Supported |
 | Codex | `codex` | managed | Supported |
 | GitHub Copilot CLI | `copilot` | managed | Supported through bring-your-own-provider mode |
-| OpenCode | `opencode` | user | Supported |
+| OpenCode | `opencode` | user | Unsupported |
 | Kiro CLI | `kiro` | user | Supported in scripted mode |
 | Hermes Agent | `hermes` | user | Preview |
 | Antigravity | `antigravity` (or `agy`) | user | Preview |
-| Cursor Agent | `cursor-agent` | managed | Not available yet |
-| Amp | `amp` | user | Not available yet |
-| Devin CLI | `devin` | user | Not available yet |
+| Cursor Agent | `cursor-agent` | managed | Unsupported |
+| Amp | `amp` | user | Unsupported |
+| Devin CLI | `devin` | user | Unsupported |
 
-Cursor Agent, Amp and Devin CLI need a vendor account in the image before the hook check can run, so they cannot run yet.
+Cursor Agent, Amp and Devin CLI need a vendor account in the image before the hook check can run, so `sandbox run` refuses them ([capability matrix](/docs/connectors/capability-matrix#openshell-sandbox)).
 
-Known issues, as on the host: Copilot CLI 1.0.109 and later can refuse some file creates in action mode. Kiro CLI 3.3 and later can send file edits that this release does not read, so action mode blocks those edits; use observe mode for Kiro. See the [support matrix](/docs/support-matrix#agents-and-hooks).
+Known issues, as on the host: Copilot CLI 1.0.109 and later can refuse some file creates in action mode. Kiro CLI 3.3 and later can send file edits that this release does not read, so action mode blocks those edits; use observe mode for Kiro. See the [support matrix](/docs/known-limits#agents-and-hooks).
 
 The hook tier says whether the agent could switch DefenseClaw's hooks off:
 
@@ -118,7 +118,7 @@ The [capability matrix](/docs/connectors/capability-matrix) lists each harness's
 
 1. **Setup** checks the machine, installs OpenShell when you agree and builds the harness images.
 2. **Run** creates a sandbox for the folder you are in, or resumes the one that holds it.
-3. **During the session** every tool call, and every site reached through the egress proxy, is checked. Blocks and asks appear in the activity feed.
+3. **During the session** the agent's tool calls, and every site reached through the egress proxy, are checked. Blocks and asks appear in the activity feed.
 4. **At the end** you review the changed files that could run code on your machine. On a live folder you keep or undo the changes. On a copy (a MicroVM, or `--copy`) you apply them, put them on a branch, write a patch, or leave them in the sandbox.
 5. **Stop or delete.** The sandbox is kept: `defenseclaw sandbox connect NAME` resumes it, `defenseclaw sandbox delete NAME` removes it.
 

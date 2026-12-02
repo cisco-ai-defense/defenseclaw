@@ -1592,7 +1592,10 @@ def test_macos_pkg_preinstall_records_a_refused_downgrade(tmp_path: Path, versio
 def _documented_lifecycle_codes() -> set[str]:
     # The codes the enterprise troubleshooting table and lifecycle page name.
     docs = ROOT / "docs-site" / "content" / "docs" / "enterprise"
-    text = "".join((docs / name).read_text(encoding="utf-8") for name in ("troubleshooting.mdx", "lifecycle.mdx"))
+    text = "".join(
+        (docs / name).read_text(encoding="utf-8")
+        for name in ("troubleshooting.mdx", "lifecycle.mdx", "lifecycle-reference.mdx", "error-codes.mdx")
+    )
     return set(re.findall(r"`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`", text))
 
 

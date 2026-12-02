@@ -134,14 +134,14 @@ A release that finds itself below the floor reports `product_below_floor` in `st
 is repaired or reinstalled. `bundle status` shows the floor as `current.min_product_version`;
 check it before deploying an older release.
 
-Example refusals for a confirmed floor of 1.0.8 (the ellipsis omits the installer's rollback
-instruction):
+Example refusals when the confirmed floor is `FLOOR` and the package is an older release `OLD` (the
+ellipsis omits the installer's rollback instruction):
 
 | Installer | Refusal excerpt and result |
 | --- | --- |
-| RPM `%prein` (also Debian `preinst` and the apt hook) | `defenseclaw-enterprise: product_floor_refused: refusing to install 1.0.5: the signed policy bundle needs DefenseClaw 1.0.8 or later, and this is 1.0.5; … Nothing was changed.` RPM exits `1`. The preinstall does not update `/var/lib/defenseclaw-enterprise/last-package-result.json`. |
-| macOS pkg `preinstall` | `installer` reports an error running package scripts. `/var/log/install.log` contains `product_floor_refused: Refusing to install DefenseClaw 1.0.5: the signed policy bundle needs DefenseClaw 1.0.8 or later, and this is 1.0.5; … Nothing was changed.` The pkg records `product_floor_refused` in `errors[].code` at `/opt/cisco/defenseclaw/lifecycle/last-package-result.json`. |
-| Windows Setup 1.0.7 | Setup returns `1603`; with `JSON=1`, `errors[].code` is `product_floor_refused` and `errors[].message` begins `product_floor_refused: the signed policy bundle needs DefenseClaw 1.0.8 or later, and this is 1.0.7; …; nothing was changed`. Windows Setup reports this in its result, not in a `last-package-result.json` file. |
+| RPM `%prein` (also Debian `preinst` and the apt hook) | `defenseclaw-enterprise: product_floor_refused: refusing to install OLD: the signed policy bundle needs DefenseClaw FLOOR or later, and this is OLD; … Nothing was changed.` RPM exits `1`. The preinstall does not update `/var/lib/defenseclaw-enterprise/last-package-result.json`. |
+| macOS pkg `preinstall` | `installer` reports an error running package scripts. `/var/log/install.log` contains `product_floor_refused: Refusing to install DefenseClaw OLD: the signed policy bundle needs DefenseClaw FLOOR or later, and this is OLD; … Nothing was changed.` The pkg records `product_floor_refused` in `errors[].code` at `/opt/cisco/defenseclaw/lifecycle/last-package-result.json`. |
+| Windows Setup | Setup returns `1603`; with `JSON=1`, `errors[].code` is `product_floor_refused` and `errors[].message` begins `product_floor_refused: the signed policy bundle needs DefenseClaw FLOOR or later, and this is OLD; …; nothing was changed`. Windows Setup reports this in its result, not in a `last-package-result.json` file. |
 
 ## How a config change is applied
 
@@ -263,7 +263,7 @@ and the users and agents whose hooks the guardian rewrote. On a healthy deployme
 Lifecycle runs run at a lower CPU priority than the hooks on every OS, so a repair does not
 take the CPU the hooks need to answer in time.
 
-**Capacity.** A gateway too busy to answer blocks a tool call only when this budget runs out, never before it, so a burst makes calls wait longer before it blocks any. For many agents on one Linux host, see [Many agents on one Linux host](/docs/support-matrix#many-agents-on-one-linux-host).
+**Capacity.** A gateway too busy to answer blocks a tool call only when this budget runs out, never before it, so a burst makes calls wait longer before it blocks any. For many agents on one Linux host, see [Many agents on one Linux host](/docs/known-limits#many-agents-on-one-linux-host).
 
 **Fail mode during an outage.** The administrator's `hook_fail_mode: open` allows a call only
 while the hook proves the gateway service is stopped (no gateway took the call). A restart

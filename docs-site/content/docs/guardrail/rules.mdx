@@ -116,7 +116,7 @@ defenseclaw doctor
 </Step>
 </Steps>
 
-To undo, `defenseclaw guardrail use-pack default`; it also removes the pin.
+To undo, `defenseclaw guardrail use-pack default`; it also removes the pin when no other scope still selects the pack.
 
 A pattern-only rule can block matching prompts and content, but a regex match on a tool call is detection only and never blocks, whatever `block_at` is. For a tool-call block, write a CEL `expression`.
 

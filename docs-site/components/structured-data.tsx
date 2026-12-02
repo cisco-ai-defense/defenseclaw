@@ -172,7 +172,8 @@ export function SoftwareApplicationSchema() {
 
 /** schema.org Dataset for the published guardrail benchmark results (the benchmarks page). */
 export function BenchmarkDatasetSchema({ url }: { url: string }) {
-  const results = `${site.repo.url}/blob/main/benchmarks/results`;
+  // Raw file URLs, so the JSON encodingFormat is what the URL serves.
+  const results = `https://raw.githubusercontent.com/${site.repo.owner}/${site.repo.name}/main/benchmarks/results`;
   return (
     <JsonLd
       data={{

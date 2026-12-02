@@ -1,5 +1,5 @@
 ---
-title: Troubleshooting
+title: Enterprise troubleshooting
 description: Fix a standalone DefenseClaw enterprise deployment by symptom, on Windows, Linux, and macOS, from install and upgrade to hooks, enrollment, identity and ports.
 keywords:
   - DefenseClaw enterprise troubleshooting
@@ -95,7 +95,7 @@ Setup waits up to 10 minutes for the guardian's first reconcile while it makes p
 </Accordion>
 <Accordion title="A Windows ensure with nothing to change takes more than a minute" id="a-windows-ensure-with-nothing-to-change-takes-more-than-a-minute">
 
-A Setup `/ensure` returns `noop: true` but can take several minutes, and longer on a computer with many user profiles or right after an upgrade. Each `ensure` checks the SHA-256 of every scanner runtime file. See [No-op ensure time on managed Windows](/docs/support-matrix#no-op-ensure-time-on-managed-windows).
+A Setup `/ensure` returns `noop: true` but can take several minutes, and longer on a computer with many user profiles or right after an upgrade. Each `ensure` checks the SHA-256 of every scanner runtime file. See [No-op ensure time on managed Windows](/docs/known-limits#no-op-ensure-time-on-managed-windows).
 
 **Fix.** None needed. Give the MDM script a generous time limit, and run `ensure` while agents are idle when you can.
 
@@ -272,7 +272,7 @@ Common causes: the Claude Code attestation is not recorded, no Codex, Claude Cod
 </Accordion>
 <Accordion title="security_complete is false on Linux or macOS" id="security_complete-is-false-on-linux-or-macos">
 
-Common causes: the sensor helper is not running, the run had errors, an agent is `agent_unprotected` or `hook_contract_unverified`, a user target is `guardian_target_failed`, no agent is enabled, an enabled agent has `hook_process_fail_open`, or on Linux the kernel allows unprivileged user namespaces or tracing (`unprivileged_user_namespaces`, `unprivileged_ptrace`; see [Known limits](/docs/support-matrix#upgrade-and-policy-limits)).
+Common causes: the sensor helper is not running, the run had errors, an agent is `agent_unprotected` or `hook_contract_unverified`, a user target is `guardian_target_failed`, no agent is enabled, an enabled agent has `hook_process_fail_open`, or on Linux the kernel allows unprivileged user namespaces or tracing (`unprivileged_user_namespaces`, `unprivileged_ptrace`; see [Known limits](/docs/known-limits#upgrade-and-policy-limits)).
 
 **Fix.** Run `verify` and read the errors and warnings; look each code up in [Error codes](/docs/enterprise/error-codes#warnings).
 

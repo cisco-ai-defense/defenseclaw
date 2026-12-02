@@ -3,9 +3,9 @@
   "pages": [
     "what-is-defenseclaw",
     "quickstart",
-    "unified-llm-key",
+    "windows",
     "upgrade",
     "uninstall",
-    "windows"
+    "unified-llm-key"
   ]
 }

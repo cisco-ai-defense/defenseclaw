@@ -158,9 +158,24 @@ function checkRedirects(pages: MdxFile[]): string[] {
   return errors;
 }
 
+// A link to a legacy slug works (the "moved" page forwards it), but that page
+// is noindex and an extra hop: link to the page that owns the topic.
+function checkLegacyLinks(pages: MdxFile[]): string[] {
+  const keys = Object.keys(legacyRedirects).sort((a, b) => b.length - a.length);
+  const escaped = keys.map((key) => key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const pattern = new RegExp(`(?<![\\w/.-])/docs/(${escaped.join('|')})/?(?=[#)"'\`\\s<>\\]?,]|$)`, 'gm');
+  const errors: string[] = [];
+  for (const page of pages) {
+    for (const match of page.content.matchAll(pattern)) {
+      errors.push(`${page.url}: links to the moved page /docs/${match[1]}; link to ${legacyRedirects[match[1]]} instead`);
+    }
+  }
+  return errors;
+}
+
 async function checkLinks() {
   const pages = await buildPages();
-  const redirectErrors = checkRedirects(pages);
+  const redirectErrors = [...checkRedirects(pages), ...checkLegacyLinks(pages)];
   if (redirectErrors.length > 0) {
     for (const message of redirectErrors) console.error(`[validate-links] ${message}`);
     process.exit(1);

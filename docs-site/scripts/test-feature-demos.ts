@@ -312,8 +312,8 @@ describe('feature demo catalog', () => {
     assert.match(cursorStory, /\.invalid/);
     assert.doesNotMatch(cursorStory, /verified live|certified|validated evidence/i);
     assert.match(cursorStory, /permission: \"deny\"/);
-    assert.match(cursorStory, /conflict-detection\s+API/);
-    assert.match(cursorStory, /does not enable native ask\/HITL/);
+    assert.match(cursorStory, /cannot safely detect an actual higher-priority conflict/);
+    assert.match(cursorStory, /Cursor has no native ask/);
     assert.doesNotMatch(cursorStory, /Keep the user hook advisory|would-block|allow \+ advisory evidence/);
   });
 

@@ -36,7 +36,7 @@ DOCS = ROOT / "docs-site/content/docs"
             ("The Copilot status row lists both settings", "status says why"),
         ),
         (
-            "ai-discovery.mdx",
+            "ai-discovery-inventory.mdx",
             (
                 "defenseclaw agent components show ai",
                 "defenseclaw agent components history ai",
@@ -96,5 +96,4 @@ def test_hermes_luna_limit_names_the_observed_provider_route() -> None:
     row = next(line for line in rows if line.startswith("| Model limit |"))
     for fact in ("Bedrock-Mantle", "gpt-5.6-luna", "validation_error", "model not supported on this route"):
         assert fact in row
-    assert "Direct controls with `max_tokens` and `max_completion_tokens`" in row
     assert "unsupported_parameter" not in row and "request shape" not in row

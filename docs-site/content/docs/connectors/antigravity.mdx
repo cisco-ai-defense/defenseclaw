@@ -16,7 +16,7 @@ DefenseClaw registers five hook handlers in Antigravity's global `hooks.json`, u
 
 <ConnectorSupport id="antigravity" />
 
-| Platform | Status | Notes |
+| Platform | Open source | Notes |
 | --- | --- | --- |
 | macOS and Linux | **Supported** | DefenseClaw installs the portable `antigravity-hook.sh` runtime and writes the five documented handlers to `~/.gemini/config/hooks.json`. |
 | Native Windows x64 | **Supported** | The native x64 `agy.exe` client. A system Windows PowerShell launcher starts the protected `defenseclaw-hook.exe` for each registered event. Google's minimum is Windows 10 64-bit. Windows ARM64 is not supported. |
@@ -137,7 +137,7 @@ On a managed computer the administrator sets this agent up in the managed config
 ## Limits
 
 - Only the synchronous `PreToolUse` decision is a hard block. Prompts reach the model: Antigravity has no prompt hook that can block.
-- Antigravity can run a tool when its pre-tool hook times out or cannot start, even in fail mode `closed`. This is an Antigravity limit. See [Known limits](/docs/support-matrix#antigravity).
+- Antigravity can run a tool when its pre-tool hook times out or cannot start, even in fail mode `closed`. This is an Antigravity limit. See [Known limits](/docs/known-limits#antigravity).
 - DefenseClaw cannot override Antigravity's own permission bypass flags.
 - `agy` updates itself, and Google documents no setting that turns this off, so a pinned version does not stay pinned. The update keeps the hooks. `defenseclaw doctor` reports the version that runs now and the one recorded before; run `defenseclaw setup antigravity` to record the new one.
 - Windows ARM64 is not supported.
@@ -152,3 +152,9 @@ defenseclaw guardrail disable --connector antigravity --yes
 This removes DefenseClaw's hook registrations from Antigravity's global file and preserves your other Antigravity settings. `defenseclaw guardrail enable --connector antigravity` restores DefenseClaw's hooks. [Turn a connector off](/docs/connectors/switching-connectors#turn-a-connector-off) covers `--no-restart`, the whole-guardrail switch and `setup remove`.
 
 `guardrail disable` and `setup remove antigravity` also remove `~/.defenseclaw/hooks/antigravity-hook.sh`. A running Antigravity that still calls that path cannot start the hook, gets no decision and runs the call; restart Antigravity to stop those calls.
+
+## Next
+
+- [Add a second agent](/docs/guardrail/multi-connector).
+- [Fail modes](/docs/reference/fail-modes): what happens to a tool call when the gateway is down.
+- [Support matrix](/docs/support-matrix): what runs where.

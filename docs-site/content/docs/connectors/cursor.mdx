@@ -16,12 +16,12 @@ DefenseClaw adds entries to Cursor's user-scoped [hooks.json](https://cursor.com
 
 <ConnectorSupport id="cursor" />
 
-| Platform | Status | Connector path |
+| Platform | Open source | Connector path |
 | --- | --- | --- |
 | macOS and Linux | **Supported** | User-scoped command hooks invoke the portable DefenseClaw hook. |
 | Native Windows x64 | **Supported** | User-scoped command hooks invoke the managed `cursor-hook.ps1` pipeline adapter and the protected `defenseclaw-hook.exe`. |
 
-The hook contract covers Cursor Desktop `>=2.4.0, <4.0.0` and Cursor Agent CLI build `2026.07.23-e383d2b`. The hook payload's `cursor_version` is the Desktop version. A later Agent CLI build gets the "untested newer version" line from setup and doctor ([version policy](/docs/connectors/compatibility#version-policy)).
+The hook contract covers Cursor Desktop `>=2.4.0, <4.0.0` and Cursor Agent CLI build `2026.07.23-e383d2b`. The hook payload's `cursor_version` is the Desktop version. A later Agent CLI build is newer than the contract: setup and doctor print an informational line, and that build is **Preview** ([version policy](/docs/connectors/compatibility#version-policy)).
 
 ## Setup
 
@@ -165,3 +165,9 @@ defenseclaw guardrail disable --connector cursor --yes
 ```
 
 This removes DefenseClaw's hooks from Cursor's `hooks.json` and its hook adapter files, and preserves your other Cursor settings. `defenseclaw guardrail enable --connector cursor` restores DefenseClaw's hooks. [Turn a connector off](/docs/connectors/switching-connectors#turn-a-connector-off) covers `--no-restart`, the whole-guardrail switch and `setup remove`.
+
+## Next
+
+- [Add a second agent](/docs/guardrail/multi-connector).
+- [Fail modes](/docs/reference/fail-modes): what happens to a tool call when the gateway is down.
+- [Support matrix](/docs/support-matrix): what runs where.

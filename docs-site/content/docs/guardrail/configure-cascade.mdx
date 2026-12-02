@@ -21,7 +21,7 @@ The cascade is the fixed order in which the guardrail's layers combine into one 
 3. **LLM judge** (if on). It runs on calls the rules could not settle (`regex_judge`) or on every call (`judge_first`). `guardrail.cascade.judge` sets its role.
 4. **Rego policy** (if set). It sees the findings and every layer's answer, and may set the final action between `policy.lowest` and `policy.highest`.
 5. **Floors.** Input that was not read in full goes back up to the unknown tier, a block proven in the part that was read stays a block, and a proven CRITICAL finding never ends below the CRITICAL floor.
-6. **Mode and the agent.** In `observe` mode nothing is blocked or asked. A confirm becomes the agent's own question where it can ask, and its usual fallback where it cannot.
+6. **Mode and the agent.** In `observe` mode nothing is blocked or asked, except by the `strict` pack's [self-protection rule](/docs/guardrail/setup#modes). A confirm becomes the agent's own question where it can ask, and its usual fallback where it cannot.
 
 System One and the judge only ever **raise** the rules' verdict. The Rego policy is the only step that can lower it, and only within your limits.
 
@@ -40,7 +40,7 @@ System One and the judge only ever **raise** the rules' verdict. The Rego policy
 
 | What failed | What the call gets |
 | --- | --- |
-| The LLM judge: timeout, error, late answer, busy or off | The verdict of the rules and System One without it. A System One ask or alert stays. |
+| The LLM judge: timeout, error, late answer or busy | The verdict of the rules and System One without it; with `cascade.judge.no_verdict: unknown`, at least the unknown tier. A System One ask or alert stays. |
 | The decision model is down or slow | The rule verdict stands. After three failures in a row it is skipped for 30 seconds. |
 | The Rego policy errors or runs out of time | The unknown tier. |
 | The gateway does not answer at all | The hook fail mode ([Set up and modes](/docs/guardrail/setup#hook-fail-mode)). |
@@ -55,7 +55,7 @@ A missing judge verdict refuses instead in two cases: an unattended Agent Substr
 | Alignment check | Up to 3 seconds, never past the hook's answer window |
 | Rego policy | `cascade.policy.timeout_ms`, 5 by default, 50 at most |
 
-A late model answer is ignored; the verdict that stood stays. How many calls a host can check each second: [Hook sizing](/docs/support-matrix#hook-sizing).
+A late model answer is ignored; the verdict that stood stays. How many calls a host can check each second: [Hook sizing](/docs/known-limits#hook-sizing).
 
 ## Settings
 
@@ -116,7 +116,7 @@ defenseclaw guardrail cascade explain --connector codex --profile contractors --
 
 It prints what each layer does for that connector and profile, the unknown tier, the lanes, the Rego policy and its limits, the locks, and the key that set each value.
 
-To see which layer set the action of one decision, replay it. The gateway records each decision a policy set, failed on, or a floor raised, with its policy input (no content), in `cascade-decisions.jsonl` in the data directory (owner-only, at most 1 MB, then rotated to `.1`).
+To see which layer set the action of one decision, replay it. The gateway records each decision a policy set, failed on, or a floor raised, with its policy input (no content), in `cascade-decisions.jsonl` in the data directory (owner-only, at most 1 MB, then rotated to `.1`). A record that finds the write queue full is dropped and counted.
 
 ```bash
 defenseclaw guardrail cascade explain --last 1                         # the latest recorded decision

@@ -17,7 +17,7 @@ import { InstallCommand } from '@/components/install/install-command';
 
 Install DefenseClaw, guard one agent and watch a test command get blocked. This uses Claude Code. For another agent, replace `claudecode` with its connector name (`codex`, `copilot`, `cursor`, `devin`, `antigravity`, `kiro`, `opencode`, `amp` or `hermes`). The [support matrix](/docs/support-matrix) shows which agents can block on your OS.
 
-The block comes from a one-rule test pack that matches only `echo defenseclaw-demo-marker`, a harmless command, so you can see a block without running a destructive one.
+The block comes from one test rule, added to a copy of the default pack, that matches only the harmless marker `defenseclaw-demo-marker`, so you can see a block without running a destructive command.
 
 ## Before you start
 
@@ -94,9 +94,9 @@ On a first install the installer asks which agent to guard (a number or a name):
 defenseclaw init --connector claudecode
 ```
 
-If you used the install-and-setup command, setup already ran; skip to the next step. In a terminal, plain `defenseclaw init` lists every agent it finds, pre-selected; clear the ones you do not want. Without a terminal it guards one agent in observe mode, and `--observe-all` guards every agent it finds. On an install that already guards other agents, `init --connector claudecode` keeps only Claude Code. To add an agent there, use `defenseclaw setup <agent>` instead.
+If you used the install-and-setup command, setup already ran; skip to the next step. In a terminal, plain `defenseclaw init` lists every agent it finds, pre-selected; clear the ones you do not want. Without a terminal it guards one agent in observe mode, and `--observe-all` guards every hook agent it finds; add `--yes` or `--start-gateway` to start a stopped gateway. On an install that already guards other agents, `init --connector claudecode` keeps only Claude Code. To add an agent there, use `defenseclaw setup <agent>` instead.
 
-Press Enter through the prompts. Claude Code starts in **observe** mode: DefenseClaw records policy findings without enforcing them. In the default policy its hook lets a call run with one warning while the gateway is not running; a running hook blocks every other failure it detects. At **Select connector(s) for action enforcement**, leave the box unchecked. `init` starts the gateway and prints a first-run report. This sample comes from `defenseclaw quickstart --skip-gateway`, which prints the same report, so its Sidecar row says not started where yours says started:
+Press Enter through the prompts. Claude Code starts in **observe** mode: DefenseClaw records policy findings without enforcing them. In the default policy its hook lets a call run with one warning while the gateway is not running; most other failures block ([Fail modes](/docs/reference/fail-modes#per-user-installs)). At **Select connector(s) for action enforcement**, leave the box unchecked. `init` starts the gateway and prints a first-run report. This sample comes from `defenseclaw quickstart --skip-gateway`, which prints the same report, so its Sidecar row says not started where yours says started:
 
 <include>../../snippets/first-run-report.mdx</include>
 
@@ -282,7 +282,7 @@ In another terminal, list the latest alerts:
 defenseclaw alerts --limit 5
 ```
 
-The block is the newest row. `defenseclaw alerts --show 1` prints the whole record:
+The block is the newest row unless another alert came in since. `defenseclaw alerts --show 1` prints the whole record; use the `DEMO-MARKER-BLOCK` row's number if it is not first:
 
 ```text
 Alert #1
@@ -306,11 +306,11 @@ The same alert is in the **Alerts** panel of `defenseclaw tui` (press `2`).
 ### Undo the demo
 
 ```bash
-defenseclaw guardrail use-pack --clear --connector claudecode   # back to the default pack
-defenseclaw guardrail mode --clear --connector claudecode       # back to observe
+defenseclaw guardrail use-pack --clear --connector claudecode   # follow the global pack again
+defenseclaw guardrail mode --clear --connector claudecode       # follow the global mode again
 ```
 
-Delete the `first-guardrail` folder under `~/.defenseclaw/policies/guardrail/`. Skip the second command to keep enforcing the default rules. `defenseclaw guardrail mode observe --connector claudecode` also stops blocking, but keeps a mode for Claude Code instead of following the global mode.
+Delete the `first-guardrail` folder under `~/.defenseclaw/policies/guardrail/`. Skip the second command to keep Claude Code in action mode. `defenseclaw guardrail mode observe --connector claudecode` also stops blocking, but keeps a mode for Claude Code instead of following the global mode.
 
 To remove DefenseClaw, see [Uninstall](/docs/get-started/uninstall).
 
@@ -440,7 +440,7 @@ If it did not block:
 ## Next
 
 <Cards>
-  <Card title="Ask before risky calls" href="/docs/hitl" description="Pause risky calls for your approval (HITL)." />
+  <Card title="Ask before risky calls" href="/docs/guardrail/human-approval" description="Pause risky calls for your approval (HITL)." />
   <Card title="Allow a blocked call" href="/docs/guardrail" description="The safe ways to allow something a rule blocks." />
   <Card title="Add more agents" href="/docs/connectors" description="Set up another agent with defenseclaw setup <connector>." />
   <Card title="Send events to your tools" href="/docs/observability" description="Grafana, Splunk, Galileo and any OTLP collector." />

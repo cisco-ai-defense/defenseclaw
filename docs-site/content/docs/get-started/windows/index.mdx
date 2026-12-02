@@ -12,7 +12,7 @@ keywords:
 
 DefenseClaw runs natively on Windows x64 for the signed-in user: a local gateway, a hook runner, the CLI, the TUI, the scanners and a managed Python runtime. The agent keeps talking to its own model service. DefenseClaw adds a hook or plugin and does not proxy model traffic on Windows.
 
-<Callout type="warn" title="WSL is not supported">
+<Callout type="warn" title="WSL is Unsupported">
 Run DefenseClaw and the agent in the same native Windows user session. Do not install DefenseClaw in WSL, point a native agent at a WSL installation, or mix native and WSL connector homes. Coming from WSL, do a fresh native install; do not copy WSL data, hooks, tokens or connector configuration.
 </Callout>
 
@@ -98,3 +98,8 @@ Run these before changing anything, then see [Paths and troubleshooting](/docs/g
 defenseclaw status
 defenseclaw doctor
 ```
+
+## Next
+
+- [Paths and troubleshooting](/docs/get-started/windows/paths-troubleshooting): where each file lives and what to do when a command fails.
+- [Windows security model](/docs/get-started/windows/telemetry-security): who can read the files and what leaves the computer.

@@ -41,7 +41,7 @@ The proxy is in the data path in both modes. Observe records policy findings wit
 
 OpenClaw is proxy-backed and cannot run next to hook connectors. While any hook connector is configured, setup refuses and changes nothing; `defenseclaw setup openclaw --replace` removes the hook connectors and sets up OpenClaw in their place ([Replace instead of add](/docs/connectors/switching-connectors#replace-instead-of-add)).
 
-Options the alias sets, and where the rest of the knobs live ([setup aliases](/docs/connectors/aliases), [Defaults](/docs/policies/defaults)):
+Options the alias sets, and where the rest of the knobs live ([setup aliases](/docs/connectors/aliases), [Defaults](/docs/guardrail/defaults)):
 
 | Option | Value when omitted | Change it with |
 | --- | --- | --- |
@@ -293,3 +293,8 @@ defenseclaw setup remove openclaw --yes --force
 ```
 
 Turn it back on by running setup again, for example `defenseclaw setup openclaw --restart`; leaving out `--mode` keeps the saved mode. `defenseclaw guardrail enable` turns OpenClaw back on only when `guardrail.model` is set (`defenseclaw setup guardrail`); otherwise it stops with `Cannot enable: guardrail.model is not set.` [Turn a connector off](/docs/connectors/switching-connectors#turn-a-connector-off) covers `--no-restart` and the whole-guardrail switch.
+
+## Next
+
+- [Add a second agent](/docs/guardrail/multi-connector).
+- [Fail modes](/docs/reference/fail-modes): what happens to a tool call when the gateway is down.
