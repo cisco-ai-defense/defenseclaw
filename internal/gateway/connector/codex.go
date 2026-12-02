@@ -1745,10 +1745,6 @@ func codexHookGroupsForSetup(opts SetupOpts) ([]codexHookGroup, error) {
 	return groups, nil
 }
 
-func codexHookGroupsForOptions(opts SetupOpts) ([]codexHookGroup, error) {
-	return codexHookGroupsForSetup(opts)
-}
-
 // isDefenseClawCodexProxyRedirect reports whether v is the loopback
 // LLM-proxy URL DefenseClaw itself wrote into ~/.codex/config.toml
 // during the LLM-proxy era (before codex became hook-only). Matching
@@ -1790,7 +1786,7 @@ func (c *CodexConnector) patchCodexConfig(opts SetupOpts, hookScript string) err
 	hooksDir := filepath.Join(opts.DataDir, "hooks")
 	// Fail on a hook contract Setup cannot build before any file is read.
 	var err error
-	if _, err = codexHookGroupsForOptions(opts); err != nil {
+	if _, err = codexHookGroupsForSetup(opts); err != nil {
 		return err
 	}
 

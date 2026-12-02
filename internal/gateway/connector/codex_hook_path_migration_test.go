@@ -137,7 +137,7 @@ func TestPatchCodexConfigReplacesTrustedMatrixAfterDataDirChange(t *testing.T) {
 	if !ok {
 		t.Fatalf("hooks table has type %T", document["hooks"])
 	}
-	expectedGroups, err := codexHookGroupsForOptions(second)
+	expectedGroups, err := codexHookGroupsForSetup(second)
 	if err != nil {
 		t.Fatalf("resolve expected Codex hook contract: %v", err)
 	}
@@ -260,7 +260,7 @@ func TestPatchCodexConfigReplacesEditedHookPath(t *testing.T) {
 	if err := verifyTrustedCodexHookMatrix(hooks, configPath, filepath.Join(opts.DataDir, "hooks"), opts); err != nil {
 		t.Fatalf("repaired matrix is not trusted: %v", err)
 	}
-	groups, err := codexHookGroupsForOptions(opts)
+	groups, err := codexHookGroupsForSetup(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
