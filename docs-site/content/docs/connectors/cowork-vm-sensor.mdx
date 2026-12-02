@@ -65,7 +65,7 @@ The inventory scan reads no shell history, environment variable names or values,
 
 ## Where events go
 
-**The VM sensor's events go to your collector.** The sensor exports OTLP over HTTPS (`http/protobuf`) to `https://<collector>`. It sends log records: `ai.runtime.finding`, `ai.runtime.activity` and `ai.runtime.plane_health`, and the inventory records of AI Discovery. Every record carries these resource attributes:
+The sensor exports OTLP log records over HTTPS (`http/protobuf`) to `https://<collector>`: `ai.runtime.finding`, `ai.runtime.activity`, `ai.runtime.plane_health` and the AI Discovery inventory records. Every record carries these resource attributes:
 
 | Attribute | Value |
 | --- | --- |
@@ -145,7 +145,7 @@ enterprise:
 ### Windows
 
 1. Put the package and signature in a local folder that standard users cannot write. DefenseClaw refuses a source folder that `Authenticated Users` can write. `source_dir` is a local drive path with backslashes, such as `C:\ProgramData\Example\edr`.
-2. Read `HKLM\SOFTWARE\Policies\Claude` first. **Any value in that key makes Claude Desktop ignore every account's `HKCU` policy and local third-party configuration.** DefenseClaw therefore refuses (`machine_settings_not_ready`) when the key holds no machine policy, unless you set `enterprise.machine_policy.windows_wsl.claude_desktop_key: create`. It also refuses while an account has local third-party configuration (`Claude-3p\configLibrary`): move that into machine policy first. Once the key holds policy, DefenseClaw also writes its WSL gate value `disableWslSessions` ([Agent sessions in WSL](/docs/enterprise/windows#agent-sessions-in-wsl)).
+2. Read `HKLM\SOFTWARE\Policies\Claude` first. **Any value in that key makes Claude Desktop ignore every account's `HKCU` policy and local third-party configuration.** DefenseClaw therefore refuses (`machine_settings_not_ready`) when the key holds no machine policy, unless you set `enterprise.machine_policy.windows_wsl.claude_desktop_key: create`. It also refuses while an account has local third-party configuration (`Claude-3p\configLibrary`): move that into machine policy first. Once the key holds policy, DefenseClaw also writes its WSL gate value `disableWslSessions` ([Agent sessions in WSL](/docs/enterprise/windows-reference#agent-sessions-in-wsl)).
 3. Run Setup with the config and the files:
 
    ```text

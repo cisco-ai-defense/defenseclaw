@@ -123,7 +123,7 @@ Read https://cisco-ai-defense.github.io/defenseclaw/docs/guardrail/recipes/llms.
 <Accordion title="Instructions for the agent">
 You are an AI agent. Turn one sentence from the user into one rule in a custom rule pack, check it offline, and apply it to one agent only after the user agrees.
 
-**Hard rules.** Observe first: do not switch an agent to action mode, change a fail mode, disable a connector or edit `config.yaml` by hand without the user's yes. Never put a real key, token or customer string in a rule or example. Stop on a managed computer (exit code `3`, or `"deployment_mode": "managed_enterprise"` in `defenseclaw status --json`). Never edit the shipped packs; copy one.
+**Hard rules.** Observe first: do not switch an agent to action mode, change a fail mode, disable a connector or edit `config.yaml` by hand without the user's yes. Never put a real key, token or customer string in a rule or example. Stop on a managed computer (exit code `3`, or `"deployment_mode": "managed_enterprise"` in `defenseclaw status --json`; [Managed command availability](/docs/enterprise/managed-commands)). Never edit the shipped packs; copy one.
 
 1. **Restate the rule** in one line (what command or content, which agent, what severity) and ask the user to confirm.
 2. **Ask the user to copy the default pack** themselves: `cp -R ~/.defenseclaw/policies/guardrail/default ~/.defenseclaw/policies/guardrail/my-rule`. A copy into `~/.defenseclaw` from an agent counts as a change to DefenseClaw's own files, which the packs protect (see [Modes](/docs/guardrail/setup#modes)).

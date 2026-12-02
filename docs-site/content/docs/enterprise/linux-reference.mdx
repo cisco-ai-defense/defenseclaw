@@ -74,22 +74,23 @@ with `userdel defenseclaw` or give it `/usr/sbin/nologin`, then run `ensure` aga
 
 <Flow
   direction="TB"
+  compact
   caption="Linux. The enumerator lists the users to protect in /etc/defenseclaw/hook-guardian/targets.yaml. Every minute the guardian, which runs as root, starts a short-lived worker as each listed user, and the worker puts back DefenseClaw's hooks in that user's agent config. Root never writes a user's files with its own rights."
 >
   <Zone id="l1" label="Z1 · Services (root)" tone="privileged">
     <Node id="enum" kind="generic">{`Enumerator\nlists the users`}</Node>
     <Node id="grd" kind="generic">{`Guardian\nchecks every minute`}</Node>
+    <Node id="wrk" kind="generic" tag="runs as the user" note="A short-lived process the guardian starts with the user's own uid and gid. It does every read and write inside the user's home, so root never touches those files itself.">{`Per-user worker\nshort-lived`}</Node>
   </Zone>
   <Zone id="l3" label="Z3 · Admin-owned files" tone="protected">
     <Node id="tgt" kind="policy">{`Target manifest\ntargets.yaml`}</Node>
   </Zone>
-  <Zone id="l4b" label="Z4 · User session (the user)" tone="untrusted">
-    <Node id="wrk" kind="generic">{`Per-user worker\nruns as the user`}</Node>
+  <Zone id="l4b" label="Z4 · User session" tone="untrusted">
     <Node id="ucfg" kind="agent">{`Agent config\nin the user's home`}</Node>
   </Zone>
   <Edge from="enum" to="tgt" label="writes" />
   <Edge from="grd" to="tgt" label="reads" />
-  <Edge from="grd" to="wrk" label="starts, as the user" />
+  <Edge from="grd" to="wrk" label="starts" />
   <Edge from="wrk" to="ucfg" label="repairs hooks" />
 </Flow>
 

@@ -85,7 +85,7 @@ An older Claude Code has no hook contract, so per-user setup refuses the connect
 
 - In action mode, a `PreToolUse` ask appears inside Claude Code in Manual mode, its default. In any other permission mode the call is blocked with a note to switch to Manual mode and ask again.
 - Result events carry returned bytes, not a typed action. Command, path, cognitive-file and C2 rules do not block on literals in them, and every result finding is HIGH at most: the default and permissive packs alert, strict blocks. A standalone `PostToolUse` with verified local source provenance can lower source-code trust findings to telemetry; batch, failure, denial and mixed outputs stay untrusted.
-- Observe mode records policy findings without blocking on those findings. On a per-user install, when the gateway is not running, the default and permissive policies let the call run with one warning; strict and managed installs block it ([gateway outage table](/docs/connectors/capability-matrix#gateway-outage)). A running hook blocks every other failure it detects; a killed or timed-out hook lets the call run ([Vendor limits](/docs/enterprise/machine-policy#vendor-limits)).
+- Observe mode records policy findings without blocking on those findings. On a per-user install, when the gateway is not running, the default and permissive policies let the call run with one warning; strict and managed installs block it ([gateway outage table](/docs/connectors/capability-matrix#gateway-outage)). A running hook blocks every other failure it detects; a killed or timed-out hook lets the call run ([Vendor limits](/docs/enterprise/machine-policy-connectors#known-vendor-limits)).
 
 ### Native ask
 
@@ -141,7 +141,7 @@ A tool's result reaches Claude Code before `PostToolUse` runs, so DefenseClaw ca
 - The default and permissive packs answer with an alert; strict answers `decision: "block"`. Neither takes the result back.
 - It names the rule to the model, never the value, and shows you the same line as a `systemMessage`. Claude usually then declines to repeat the secret; that is the model's choice, not a DefenseClaw control.
 
-To stop a secret file from being read, block the read at `PreToolUse` with a path rule in a [custom pack](/docs/policies/rules#add-your-own-pack). In action mode the read is denied before the file is opened; in observe mode it is recorded as `would_block` and runs. The same holds in Claude Cowork, which runs this engine and hook route.
+To stop a secret file from being read, block the read at `PreToolUse` with a path rule in a [custom pack](/docs/guardrail/rules#add-your-own-pack). In action mode the read is denied before the file is opened; in observe mode it is recorded as `would_block` and runs. The same holds in Claude Cowork, which runs this engine and hook route.
 
 <Accordions>
 <Accordion title="Example rule: block a read of any .env file">
@@ -167,7 +167,7 @@ rules:
     tags: [credential, file-sensitive]
 ```
 
-Validate and pin the pack as in [Start with a complete rule](/docs/policies/cel#start-with-a-complete-rule):
+Validate and pin the pack as in [Start with a complete rule](/docs/guardrail/cel#add-a-rule):
 
 - Per-user install: `defenseclaw guardrail validate-pack` and `defenseclaw guardrail use-pack` (the managed launcher [refuses them](/docs/enterprise/managed-commands)).
 - Managed computer: `/opt/defenseclaw/bin/defenseclaw-gateway rulepack validate` (`/opt/cisco/defenseclaw/bin/defenseclaw-gateway` on macOS), and `rule_pack` with `custom_packs` in the admin config ([custom rule packs](/docs/enterprise/configuration)).

@@ -103,7 +103,7 @@ export const baseOptions: BaseLayoutProps = {
           text: 'Policy creator',
           description: 'Author and evaluate a policy in the browser.',
           icon: <WandSparkles />,
-          url: '/docs/policies/creator',
+          url: '/docs/guardrail/creator',
           active: 'url',
         },
         {

@@ -29,15 +29,15 @@ The balanced/default enabled rule catalog contains 283 local rules across seven 
 
 <Flow
   direction="TB"
-  caption="How a tool call earns a block. CEL and regex only pick candidates. A block needs a proof in code for the same rule ID (for chain rules, also the earlier steps in the same session), a complete parse, and a connector that can block before the tool runs. Otherwise the finding is recorded and does not change the action."
+  caption="How a tool call earns the right to be blocked. CEL and regex only pick candidates. A block needs a code-owned proof for the same rule ID (and, for chain rules, the earlier steps of a fixed chain in the same session), complete parsing, and a connector that can block before the tool runs. Without that, the finding is still recorded, but it stays detection-only (never changes the action) or alert-only (at most an alert). For proven findings, the block and alert levels map severity to the action."
 >
   <Node id="facts" kind="policy">{`Parse the tool call\ninto ActionFacts`}</Node>
   <Node id="select" kind="policy">{`Rules flag candidates\nCEL and RE2 regex`}</Node>
-  <Node id="semantic" kind="policy">{`Code checks the effect\nfor the same rule`}</Node>
-  <Node id="chain" kind="policy">{`Check earlier steps\nfixed chains, same session`}</Node>
+  <Node id="semantic" kind="policy" note="Only DefenseClaw's own code can supply this proof. A rule pack cannot grant it to itself.">{`Code checks the effect\nproof for the same rule ID`}</Node>
+  <Node id="chain" kind="policy" note="Only earlier steps that finished successfully count.">{`Fixed chains check\nearlier steps in the session`}</Node>
   <Node id="gate" kind="decision">{`Proven, and can block?\nconnector blocks before run`}</Node>
-  <Node id="record" kind="generic">{`Recorded, not blocked`}</Node>
-  <Node id="profile" kind="policy">{`Levels pick the action\nallow · alert · confirm · block`}</Node>
+  <Node id="record" kind="generic">{`Recorded, not blocked\ndetection-only or alert-only`}</Node>
+  <Node id="profile" kind="policy" outcomes="allow · alert · confirm · block">{`Levels pick the action\nby severity`}</Node>
   <Edge from="facts" to="select" label="facts" />
   <Edge from="select" to="semantic" label="candidate" />
   <Edge from="semantic" to="gate" label="single call" />

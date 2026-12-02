@@ -9,14 +9,14 @@ import { ConnectorLegend, ConnectorMatrix, connectorSummary } from '@/components
 import { EnterpriseBand } from '@/components/home/enterprise-band';
 import { FeatureMap } from '@/components/home/feature-map';
 import { AGENT_COUNT, HOME_TILES, agentSummary } from '@/components/home/home-data';
-import { BENCHMARK_PAGE, CASCADE_DATA, benchmarkHref } from '@/data/benchmarks';
+import { BENCHMARK_PAGE, benchmarkHref } from '@/data/benchmarks';
 import styles from '@/components/home/home.module.css';
 
 const STORIES = [
   { href: '/docs/stories/observe-claude-code', title: 'Stop Claude Code from running a destructive command', body: 'Prove the action never reaches the disk.' },
   { href: '/docs/stories/prompt-injection-codex', title: 'Catch a prompt injection on Codex', body: 'Combine deterministic rules with an optional judge.' },
-  { href: '/docs/stories/hitl-approvals', title: 'Approve risky tool calls before they fire', body: 'Pause HIGH findings and return the operator’s decision.' },
-  { href: '/docs/stories/local-observability', title: 'Pin local observability in under 60 seconds', body: 'Follow one event through metrics, logs, traces, and audit.' },
+  { href: '/docs/guardrail/human-approval', title: 'Approve risky tool calls before they fire', body: 'Pause HIGH findings and return the operator’s decision.' },
+  { href: '/docs/observability/local-observability', title: 'Run observability on your own computer', body: 'Follow one event through metrics, logs, traces, and audit.' },
 ];
 
 export default function HomePage() {
@@ -65,7 +65,7 @@ export default function HomePage() {
       <section className={styles.proof} aria-labelledby="proof-heading">
         <div className={`editorial-shell ${styles.proofGrid}`}>
           <div className={styles.proofIntro}>
-            <h2 id="proof-heading">Measured on {CASCADE_DATA.sets} tool-call sets</h2>
+            <h2 id="proof-heading">Measured on real data</h2>
             <p>
               Rules first, then an optional decision model and LLM judge. Each number links to the section that
               published it, with the method and the commands to rerun it.
@@ -109,7 +109,7 @@ export default function HomePage() {
           <div className={styles.bandCopy}>
             <h2 id="compare-heading">How the cascade compares</h2>
             <p>
-              F1 against the share of benign calls that raised an alert, on the same {CASCADE_DATA.sets} tool-call sets
+              F1 against the share of benign calls that raised an alert, on the same real data
               for every tool. Up and to the left is better.
             </p>
             <p>

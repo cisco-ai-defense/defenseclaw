@@ -64,7 +64,7 @@ The card does not show the DefenseClaw name, the rule id or the reason. It is sh
 
 To see why Cowork asked:
 
-- **Per-user install:** `defenseclaw alerts --connector claudecode` lists a `claudecode:PreToolUse` row with `decision=confirm`. Open that row by number for its rule and reason, as in [Check it worked](/docs/hitl#check-it-worked). The TUI Alerts panel and the audit log have the same row.
+- **Per-user install:** `defenseclaw alerts --connector claudecode` lists a `claudecode:PreToolUse` row with `decision=confirm`. Open that row by number for its rule and reason, as in [Check it worked](/docs/guardrail/human-approval#check-it-worked). The TUI Alerts panel and the audit log have the same row.
 - **Managed computer:** an administrator runs `sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway audit export --since 2h --connector claudecode` (macOS; see [Review activity from the CLI](/docs/enterprise/operations#review-activity-from-the-cli-linux-and-macos)). It shows a `PreToolUse` row with `confirm` for the tool, then a `PermissionRequest` row with `alert`.
 
 DefenseClaw records the verdict, not who answered the card. A `PostToolUse` row follows either answer, so it does not show whether the command ran.
@@ -255,7 +255,7 @@ enterprise:
 
 ### The engine build
 
-Claude Desktop keeps the engine in the user's own data folder, under `claude-code/<version>/`, which the user can write to. Each deployment (signed in to Claude, or third-party inference) has its own data folder; [Machine policy](/docs/enterprise/machine-policy#claude-cowork) lists them per OS. DefenseClaw trusts a build by its code signature, not by its folder, and in each data folder takes the newest build that verifies.
+Claude Desktop keeps the engine in the user's own data folder, under `claude-code/<version>/`, which the user can write to. Each deployment (signed in to Claude, or third-party inference) has its own data folder; [Machine policy](/docs/enterprise/machine-policy-connectors#claude-cowork) lists them per OS. DefenseClaw trusts a build by its code signature, not by its folder, and in each data folder takes the newest build that verifies.
 
 | OS | What DefenseClaw checks |
 | --- | --- |

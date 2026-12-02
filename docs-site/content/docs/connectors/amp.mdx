@@ -130,7 +130,7 @@ Amp has no machine-wide plugin location, so coverage is advisory against a user 
 
 ## In an OpenShell sandbox
 
-Not available yet ([capability matrix](/docs/connectors/capability-matrix#i-want-to-run-the-agent-in-an-openshell-sandbox)). Amp needs an account API key (`AMP_API_KEY`) for every run and has no local or bring-your-own model endpoint, so the hook check cannot run. `defenseclaw sandbox run amp` builds the image, then refuses it. `defenseclaw sandbox image list` shows it with HOOKS VERIFIED `no`, and `sandbox image prune` keeps it because it is the newest Amp image.
+Not available yet ([capability matrix](/docs/connectors/capability-matrix#openshell-sandbox)). Amp needs an account API key (`AMP_API_KEY`) for every run and has no local or bring-your-own model endpoint, so the hook check cannot run. `defenseclaw sandbox run amp` builds the image, then refuses it. `defenseclaw sandbox image list` shows it with HOOKS VERIFIED `no`, and `sandbox image prune` keeps it because it is the newest Amp image.
 
 | Item | Detail |
 | --- | --- |

@@ -93,9 +93,7 @@ Every connector implements one Go interface, defined in [`internal/gateway/conne
 | `Route` | On each proxied LLM request | Read the request signals the proxy needs. |
 | `SetCredentials` | At gateway boot | Give the connector the gateway token. |
 
-Two optional interfaces cover the rest. `HookEndpoint` lets a connector declare its hook route, for example `/api/v1/codex/hook`, which the gateway's API server registers when it starts. `NotifyEndpoint` does the same for an auxiliary notify bridge. Cursor and the other hook-only connectors share `hook_only.go`. Other connectors have a file of their own, such as `claudecode.go`, `codex.go` and `devin.go`.
-
-### Hook and proxy paths
+Two optional interfaces cover the rest. `HookEndpoint` lets a connector declare its hook route, for example `/api/v1/codex/hook`, which the gateway's API server registers when it starts. `NotifyEndpoint` does the same for an auxiliary notify bridge. Cursor and the other hook-only connectors share `hook_only.go`; others have a file of their own, such as `claudecode.go`, `codex.go` and `devin.go`.
 
 </Accordion>
 </Accordions>

@@ -96,7 +96,7 @@ const STAGES: Stage[] = [
 
 const ALSO = [
   { text: 'Human approval', href: '/docs/guardrail/human-approval' },
-  { text: 'Policy creator', href: '/docs/policies/creator' },
+  { text: 'Policy creator', href: '/docs/guardrail/creator' },
   { text: 'Terminal UI', href: '/docs/tui' },
   { text: 'macOS menu-bar app', href: '/docs/macos-app', preview: true },
 ];

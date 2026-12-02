@@ -284,7 +284,7 @@ medium: warn
 ```
 
 <Callout type="warn" title="An explicit action map replaces the gate">
-`admission.skill.actions` wins over `fail_on_severity` and `review_queue_min`. `defenseclaw policy activate <name>` writes an explicit map for every asset type, so after you activate a named policy the gate keys no longer change what happens to a skill. To return to the gate, run `defenseclaw config unset admission.skill.actions`. The full action map is in [Admission](/docs/policies/admission#actions).
+`admission.skill.actions` wins over `fail_on_severity` and `review_queue_min`. `defenseclaw policy activate <name>` writes an explicit map for every asset type, so after you activate a named policy the gate keys no longer change what happens to a skill. To return to the gate, run `defenseclaw config unset admission.skill.actions`. The full action map is in [Admission](/docs/scanning/admission#actions).
 </Callout>
 
 The review queue is the `warn` verdict, with no store of its own. A skill there stays installed and runs; its findings raise alerts for an operator. Find it here:
@@ -301,7 +301,7 @@ The review queue is the `warn` verdict, with no store of its own. A skill there 
 
 ## Continuous protection: the install watcher
 
-The install watcher runs inside the gateway and is on by default. It watches the skill folders it can read for configured connectors and active projects ([project skill folders](/docs/policies/admission#where-a-denied-skill-is-refused)).
+The install watcher runs inside the gateway and is on by default. It watches the skill folders it can read for configured connectors and active projects ([project skill folders](/docs/scanning/admission#where-a-denied-skill-is-refused)).
 
 1. **Check the lists.** A block-list match is quarantined at once.
 2. **Scan in place.** The skill is not hidden while it is scanned, so an open agent session can see it; `skill list` and the TUI show `pending` or `scanning`. A scan is cut off after `timeouts.scan_s`.
@@ -319,7 +319,7 @@ To record verdicts without acting on them, run `defenseclaw config set gateway.w
 
 Managed computers watch fewer folders:
 
-- **Managed Windows.** The LocalSystem gateway skips enrolled users' profile roots, so skills there receive no watcher scan. Administrators can [scan a copy outside profiles](/docs/enterprise/windows#scan-skills-mcp-servers-and-plugins) and keep shared skills outside profiles.
+- **Managed Windows.** The LocalSystem gateway skips enrolled users' profile roots, so skills there receive no watcher scan. Administrators can [scan a copy outside profiles](/docs/enterprise/managed-scanning#scan-a-copy-as-an-administrator) and keep shared skills outside profiles.
 - **Managed Linux and macOS.** Connector skill folders are not watched. Eligible project folders and explicit watcher folders can still be watched.
 
 <Accordions>

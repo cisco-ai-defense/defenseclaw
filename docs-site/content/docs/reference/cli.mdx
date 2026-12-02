@@ -407,7 +407,7 @@ this setting comes from now: `override` (its own), `global`, or `pack`.
 The packs in `policies/guardrail-use-cases/` (shipped with the package) add
 deterministic rules that only make sense where the operator declares a
 protected environment, for example that a connector's database really is
-production. See [Detection](/docs/policies/deterministic-detection#protection-packs-and-policy-provided-context)
+production. See [Detection](/docs/guardrail/deterministic-detection#protection-packs-and-policy-provided-context)
 for what each one covers. Enabling one tells DefenseClaw that the scope's
 environment is protected: it blocks what the pack proves there and never
 infers that from resource names.
@@ -1173,7 +1173,7 @@ These commands inspect DefenseClaw's entries in vendor machine policy. They neve
 | Command | Use it for |
 | --- | --- |
 | `defenseclaw-gateway enterprise policy show` | Show each connector's route, lock, and coverage. `--connector X` limits it to one connector, `--user NAME` also checks that user's agent config, and `--project DIR` (with `--user`) also scans a project directory for foreign hooks |
-| `defenseclaw-gateway enterprise policy export --connector X` | Print DefenseClaw's entries for your own policy tool. `--format`: `codex` takes `toml` or `plist`; `claudecode` takes `json`, `claude-hklm-json`, `reg`, `plist`, `intune-settings-catalog`, or `version-floor` (the [version floor](/docs/enterprise/machine-policy#claude-code-version-floor) drop-in); `cursor`, `copilot`, and `opencode` take `json`. The default is the connector's native file |
+| `defenseclaw-gateway enterprise policy export --connector X` | Print DefenseClaw's entries for your own policy tool. `--format`: `codex` takes `toml` or `plist`; `claudecode` takes `json`, `claude-hklm-json`, `reg`, `plist`, `intune-settings-catalog`, or `version-floor` (the [version floor](/docs/enterprise/machine-policy-connectors#claude-code-version-floor) drop-in); `cursor`, `copilot`, and `opencode` take `json`. The default is the connector's native file |
 | `defenseclaw-gateway enterprise policy verify` | Verify coverage. Exits `1` when it is incomplete. Takes the same `--connector` and `--user` flags. `--live` also runs the real client as the user; it needs `--user`, one `--connector` (`codex` or `claudecode`), and `--agent-binary` with an absolute path. `--audit-db` (the gateway audit database searched for the Claude Code check's tool call; default: the configured `audit_db`) and `--timeout` (default `90s`) tune the live check |
 
 `show` and `verify` take `--json`. `export` prints the selected vendor format; it has no `--json` flag. On a standalone managed host, run the installed binary as root or from an elevated Windows prompt. The commands read the installed managed config and runtime automatically.

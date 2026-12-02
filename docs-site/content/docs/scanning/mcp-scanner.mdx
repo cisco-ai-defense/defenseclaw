@@ -109,7 +109,7 @@ The Verdict column reads `clean`, `warning`, `rejected` or `scan failed`.
 
 - A scanned server without a block or allow entry shows what admission does with its severity: `warning` where the policy only warns (the default warns on HIGH), `rejected` where it refuses it.
 - A server whose last scan failed shows `scan failed`, a Severity of `-`, and a next step under the table. `mcp list --json` keeps the older result as `last_good_severity`, next to `last_scan_error`.
-- A block the gateway left after a failed admission scan is named as such, with its cause. Allow the server with `defenseclaw mcp allow <name>`, or `asset_policy.mcp.allowed` on a managed device. A new scan does not release it.
+- A block the gateway left after a failed admission scan is named as such, with its cause. Allow the server with `defenseclaw mcp allow <name>`, or `asset_policy.mcp.allowed` on a managed device ([Managed command availability](/docs/enterprise/managed-commands)). A new scan does not release it.
 
 ### Use it in CI
 
@@ -287,7 +287,7 @@ For a daily job, run `defenseclaw mcp scan --all`. Its findings go to local hist
 
 Managed computers scan fewer servers:
 
-- **Managed Windows.** The Claude Code and Kiro MCP servers of enrolled users, including project servers inside their profiles, receive the install-watcher scan: the scanner runs in the gateway service and the hook enumerator starts each server as its user, from the definition it published, in a folder it checked as that user. A user who is not signed in has their servers blocked until they sign in. See [MCP servers in user profiles](/docs/enterprise/windows#mcp-servers-in-user-profiles).
+- **Managed Windows.** The Claude Code and Kiro MCP servers of enrolled users, including project servers inside their profiles, receive the install-watcher scan: the scanner runs in the gateway service and the hook enumerator starts each server as its user, from the definition it published, in a folder it checked as that user. A user who is not signed in has their servers blocked until they sign in. See [MCP servers in user profiles](/docs/enterprise/managed-scanning#mcp-servers-in-user-profiles).
 - **Managed Linux and macOS.** The gateway service cannot read home folders. The Claude Code and Codex hooks send the server definition with the tool call, and the gateway scans a URL server at its first tool call: that call is refused as still scanning, and later calls follow the verdict. A local (stdio) server gets no install scan; `asset_policy.mcp` lists still apply to its calls.
 
 ## Configure the action mapping
@@ -305,7 +305,7 @@ admission:
       low: warn
 ```
 
-An action is `block`, `quarantine`, `warn` or `allow`, or the exact `{install, file, runtime}` triple ([Admission](/docs/policies/admission#actions)). Change one severity with `config set`, and read the map in force with `config get`:
+An action is `block`, `quarantine`, `warn` or `allow`, or the exact `{install, file, runtime}` triple ([Admission](/docs/scanning/admission#actions)). Change one severity with `config set`, and read the map in force with `config get`:
 
 ```bash
 defenseclaw config set admission.mcp.actions.high quarantine
@@ -332,7 +332,7 @@ error: scan failed: refusing to scan MCP URL 'https://10.20.30.40:8080/mcp': hos
 
 From your shell, add `--allow-private` to scan such a server. The scan the gateway runs when a server is added has no such option, so admission blocks the server as not scanned. Two ways to admit a server you trust:
 
-- Allow it with `defenseclaw mcp allow <name>`, or `asset_policy.mcp.allowed` in the admin config on a managed device. An allowed server is not scanned.
+- Allow it with `defenseclaw mcp allow <name>`, or `asset_policy.mcp.allowed` in the admin config on a managed device ([Managed command availability](/docs/enterprise/managed-commands)). An allowed server is not scanned.
 - Set `admission.mcp.scan_on_install` to `false`, which admits new MCP servers without a scan.
 
 Local (stdio) servers are scanned on your computer and are not affected.

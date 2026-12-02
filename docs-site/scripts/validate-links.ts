@@ -90,6 +90,9 @@ function extractHeadings(body: string): string[] {
       continue;
     }
     if (fence !== null) continue;
+    // An <Accordion id="..."> is a link target too (Fumadocs sets the id on
+    // the item and opens it when the page loads with that hash).
+    for (const a of line.matchAll(/<Accordion\b[^>]*?\sid="([^"]+)"/g)) slugs.push(a[1]);
     const m = /^(#{1,6})\s+(.+?)\s*$/.exec(line);
     if (!m) continue;
     const custom = /\s*\[#([^\]]+?)\]\s*$/.exec(m[2]);

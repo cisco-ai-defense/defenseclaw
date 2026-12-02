@@ -78,29 +78,6 @@ defenseclaw-gateway audit export --connector codex --since 30m \
 
 ## How the two layers combine
 
-## Prompt alerts versus tool-call enforcement
-
-- Prompt findings follow the configured block threshold in action mode. HIGH prompt findings can block when `block_at` is HIGH. A finding below the threshold alerts; CRITICAL findings block. See [Thresholds](/docs/policies/thresholds).
-- Codex cannot ask, so a confirm verdict becomes an alert ([which agents can ask](/docs/guardrail/human-approval#which-agents-can-ask)).
-
-## Variations
-
-<Accordions>
-
-<Accordion title="What if the injection is inside a file or URL?">
-
-- Injected text inside a file or web page arrives as tool output, which `PostToolUse` observes. The block point is `PreToolUse`, when the model turns that text into a command.
-
-</Accordion>
-
-<Accordion title="What about a tool result that contains a secret?">
-
-- A secret in tool output is detected after the tool runs. Codex has no pre-delivery hook for it, so treat the finding as context for the next step.
-
-</Accordion>
-
-</Accordions>
-
 ## Undo
 
 ```bash

@@ -41,7 +41,7 @@ const columns: FooterColumn[] = [
   {
     title: 'Guardrail',
     links: [
-      { text: 'How it works', href: '/docs/guardrail/how-it-works' },
+      { text: 'How it works', href: '/docs/guardrail' },
       { text: 'Benchmarks', href: '/docs/guardrail/benchmarks' },
       { text: 'Compare guardrails', href: '/docs/guardrail/compare' },
       { text: 'MCP scanner', href: '/docs/scanning/mcp-scanner' },

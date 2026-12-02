@@ -1,7 +1,7 @@
 // Support matrix: what works on which OS, in the open-source (per-user) and
 // enterprise (managed, standalone profile) editions.
 //
-// One source for /docs/get-started/support-matrix, the "Platform support" table on
+// One source for /docs/support-matrix, the "Platform support" table on
 // /docs/connectors and the <ConnectorSupport> strip on each connector page.
 //
 // Where each fact comes from:
@@ -372,7 +372,7 @@ interface FeatureSource {
 // per-user commands (internal/cli/managed_host_guard.go).
 const featureSources: FeatureSource[] = [
   { id: 'guardrails', label: 'Guardrails: observe, action, block', href: '/docs/guardrail', group: 'Protect' },
-  { id: 'policy', label: 'Policy and rule packs', href: '/docs/policies', group: 'Protect' },
+  { id: 'policy', label: 'Policy and rule packs', href: '/docs/guardrail/rules', group: 'Protect' },
   {
     id: 'codeguard',
     label: 'CodeGuard',

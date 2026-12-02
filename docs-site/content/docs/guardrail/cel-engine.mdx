@@ -16,13 +16,13 @@ Each rule is checked on its own. CEL runs only on calls the parser understood in
 
 <Flow
   direction="TB"
-  caption="How one rule is checked. The execute-only view drops previews such as --help or --dry-run. A match also stays detection-only when the connector cannot block."
+  caption="How one rule is checked. The execute-only view drops previews such as --help or --dry-run. A match also stays detection-only when the connector cannot block or the rule is detection-only. A regex match stays detection-only unless a bounded exact proof backs it."
 >
-  <Node id="parse" kind="gateway">{`Gateway parses the call\ninto ActionFacts`}</Node>
-  <Node id="complete" kind="decision">{`Fully understood?`}</Node>
-  <Node id="full" kind="decision">{`CEL matches all facts?`}</Node>
-  <Node id="regex" kind="policy">{`Regex pattern\nruns instead of CEL`}</Node>
-  <Node id="none" kind="generic">{`No finding`}</Node>
+  <Node id="parse" kind="gateway">{`Parses the arguments\ninto ActionFacts`}</Node>
+  <Node id="complete" kind="decision">{`Fully understood?\nnothing unsupported\nor ambiguous`}</Node>
+  <Node id="full" kind="decision">{`CEL matches?\non the full facts`}</Node>
+  <Node id="regex" kind="policy">{`Regex pattern runs\ninstead of CEL`}</Node>
+  <Node id="none" kind="generic">{`No finding\nthe regex pattern is skipped`}</Node>
   <Node id="exec" kind="decision">{`Matches what really runs?\nexecute-only view`}</Node>
   <Node id="detect" kind="generic">{`Detection only\nrecorded, action unchanged`}</Node>
   <Node id="candidate" kind="generic">{`Enforcement candidate\nto the final proof check`}</Node>

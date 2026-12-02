@@ -105,7 +105,7 @@ The token is resolved from one of, in priority order:
 2. `DEFENSECLAW_GATEWAY_TOKEN` (canonical)
 3. `gateway.token` directly in `~/.defenseclaw/config.yaml`
 
-`OPENCLAW_GATEWAY_TOKEN` is never this token. It is the credential the gateway uses to connect to OpenClaw. A `gateway.token_env` that names it is skipped, and so is any value equal to it. A request that presents the OpenClaw gateway token gets 401. See [OpenClaw gateway token](/docs/connectors/openclaw#openclaw-gateway-token).
+`OPENCLAW_GATEWAY_TOKEN` is never this token. It is the credential the gateway uses to connect to OpenClaw. A `gateway.token_env` that names it is skipped, and so is any value equal to it. A request that presents the OpenClaw gateway token gets 401. See [OpenClaw gateway token](/docs/connectors/openclaw-advanced-setup#openclaw-gateway-token).
 
 There is no `~/.defenseclaw/gateway-token` file. On first boot the sidecar creates `DEFENSECLAW_GATEWAY_TOKEN` in `~/.defenseclaw/.env` when no environment or dotenv source supplies one. Rotate a local token with `defenseclaw setup rotate-token --yes`, which restarts the gateway and refreshes active connector credentials; an external `gateway.token_env` is rotated by its owner ([Keys](/docs/reference/keys)).
 
@@ -301,7 +301,7 @@ linux status` compares its `kernel_policy` with `components.kernel_policy`
 | `paused_until` | When an active pause ends |
 | `overrides` | Policy families an operator moved to monitor mode or deleted with `tetra` |
 | `orphaned` | DefenseClaw policy names still loaded with nothing reconciling them |
-| `warnings` | The reason codes in force, for example `kernel_enforce_ack_stale`; see [Kernel sensor warnings](/docs/enterprise/troubleshooting#kernel-sensor-warnings) |
+| `warnings` | The reason codes in force, for example `kernel_enforce_ack_stale`; see [Kernel sensor warnings](/docs/enterprise/error-codes#kernel-sensor-warnings) |
 
 ### Connector hooks
 

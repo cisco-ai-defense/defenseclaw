@@ -17,7 +17,7 @@ const READ_FIRST = [
   '/docs',
   '/docs/get-started/what-is-defenseclaw',
   '/docs/get-started/quickstart',
-  '/docs/guardrail/how-it-works',
+  '/docs/guardrail',
   '/docs/connectors',
   '/docs/support-matrix',
   '/docs/guardrail/benchmarks',

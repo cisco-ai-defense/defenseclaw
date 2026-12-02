@@ -23,13 +23,13 @@ OpenClaw is the only connector that ships a first-party plugin in this repositor
 
 <Flow
   direction="TB"
-  caption="The plugin's two checkpoints. Both listeners belong to defenseclaw-gateway. The ports shown are the defaults."
+  caption="The plugin's two checkpoints on Linux and macOS. Both listeners belong to defenseclaw-gateway. The ports shown are the defaults. Native Windows has no guardrail proxy: the plugin's hooks use the inspect API alone."
 >
   <Node id="oc" kind="agent">OpenClaw</Node>
   <Node id="p" kind="connector">{`DefenseClaw plugin\nloads inside OpenClaw`}</Node>
   <Node id="proxy" kind="gateway">{`Guardrail proxy :4000\nchecks request and response`}</Node>
-  <Node id="api" kind="gateway">{`Inspect API :18970\nchecks the tool call`}</Node>
-  <Node id="llm" kind="generic">Model provider</Node>
+  <Node id="api" kind="gateway" note="Checks each tool call, and each prompt when the prompt gate is on. In native hook mode it also scans tool results and finished replies, which it cannot block.">{`Inspect API :18970\nchecks the tool call`}</Node>
+  <Node id="llm" kind="external">Model provider</Node>
   <Edge from="oc" to="p" label="runs" />
   <Edge from="p" to="proxy" label="redirects LLM calls" />
   <Edge from="p" to="api" label="asks before tools" />

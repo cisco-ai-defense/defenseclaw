@@ -86,7 +86,7 @@ test('Claude Cowork support matrix labels every route on every OS', () => {
   assert.match(section, /^\| Route \| Linux \| macOS \| Windows \|$/m);
   assert.match(section, /^\| Per user \(open source\)[^|]*\| Preview \| Supported \| Supported \|$/m);
   assert.match(section, /^\| Managed computer \(enterprise standalone\)[^|]*\| Preview \| Supported \| Supported \|$/m);
-  assert.match(section, /Cowork on Linux is not certified/);
+  assert.match(section, /Cowork on Linux is \*\*Preview\*\*/);
 });
 
 test('Landing connector grid has a Claude Cowork tile with the support matrix labels', () => {

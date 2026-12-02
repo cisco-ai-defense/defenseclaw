@@ -49,7 +49,7 @@ A running gateway applies changes to `retention_days`, `max_store_mb` and the re
 - The cap wins over the age of the history: under a flood it deletes inside the newest hour too.
 - With a cap, the gateway checks the size every 30 seconds (it reads page counts only) and runs a pass when it is near the cap.
 
-`defenseclaw status` shows it with the retention (`7 days, size cap 64 MiB`). On a managed computer `defenseclaw-gateway status` shows it on the Telemetry `retention:` line, and `enterprise linux status` or `enterprise macos status` on the `audit store retention:` line (`audit_store` in `--json`, with the size on disk).
+`defenseclaw status` shows it with the retention (`7 days, size cap 64 MiB`). On a managed computer `defenseclaw-gateway status` shows it on the Telemetry `retention:` line, and `enterprise linux status` or `enterprise macos status` on the `audit store retention:` line (`audit_store` in `--json`, with the size on disk). [Managed command availability](/docs/enterprise/managed-commands) lists the commands a managed computer offers.
 
 If a completed pass still leaves the used pages above the cap, gateway health reports `retention_state: warning`, `retention_cap_used_bytes`, `retention_cap_bytes` and a bounded `retention_cap_reason`. `defenseclaw status`, `defenseclaw doctor` and `defenseclaw-gateway status` show the size, cap, reason and one suggested step. Active correlation state can cause it: end unused sessions, or raise `max_store_mb`. The warning does not block tool calls, and a later pass that meets the cap clears it.
 

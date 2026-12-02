@@ -123,7 +123,7 @@ defenseclaw routing rules list      # rules and notes on rules that do less than
 
 What a standard user sees:
 
-- On a managed device a standard user runs `status`, `budgets list` and `explain` and sees only their own decisions and budgets. The gateway answers on its hook socket (Linux, macOS) or its service pipe (Windows) for the account that asks.
+- On a managed device a standard user runs `status`, `budgets list` and `explain` and sees only their own decisions and budgets. The gateway answers on its hook socket (Linux, macOS) or its service pipe (Windows) for the account that asks. [Managed command availability](/docs/enterprise/managed-commands) lists the commands.
 - `routing.admin.visibility.users_see: none` turns that off.
 - `defenseclaw status` on a managed Linux or macOS device has a **Routing** row. `on (claudecode, codex routed)` names the route-only connectors that route this account.
 
