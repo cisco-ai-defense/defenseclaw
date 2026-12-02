@@ -519,7 +519,18 @@ func testGAP0523ThirteenAccountWatchRepairsDuringSlowPass(t *testing.T, interval
 			}
 		}
 	}
+	// The pass's marks of the accounts a worker is running for. The test
+	// overwrites the token only once account12's worker is no longer marked:
+	// a change made while its worker runs is held for the replay after the
+	// pass (GAP-2176), and this pass never ends by itself, so an overwrite that
+	// lands in the few instructions between the worker's last send and its
+	// return (stretched on a loaded -race box) was never inspected
+	// (rel-1-0-10:GAP-2492).
+	var workers atomic.Pointer[enterpriseHookWatchActiveWorkers]
 	enterpriseHookWorkerRunner = func(ctx context.Context, account enterpriseHookWorkerAccount, request enterpriseHookWorkerRequest) (enterpriseHookWorkerResponse, error) {
+		if active, _ := ctx.Value(enterpriseHookWatchActiveWorkersKey{}).(*enterpriseHookWatchActiveWorkers); active != nil {
+			workers.Store(active)
+		}
 		if phase.Load() == 2 && account.User == "account00" {
 			select {
 			case blocking <- struct{}{}:
@@ -583,6 +594,15 @@ func testGAP0523ThirteenAccountWatchRepairsDuringSlowPass(t *testing.T, interval
 			t.Fatalf("guardian stopped before retry: %v", watchErr)
 		case <-time.After(gap0523HangBound):
 			t.Fatal("retry did not inspect the expected accounts")
+		}
+	}
+	if active := workers.Load(); active != nil {
+		hang := time.Now().Add(gap0523HangBound)
+		for working, _ := active.state(token); working; working, _ = active.state(token) {
+			if time.Now().After(hang) {
+				t.Fatal("the healthy account's worker did not finish")
+			}
+			time.Sleep(time.Millisecond)
 		}
 	}
 	if err := os.WriteFile(token, []byte("overwritten\n"), 0o600); err != nil {
