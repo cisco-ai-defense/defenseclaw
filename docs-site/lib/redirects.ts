@@ -321,6 +321,8 @@ export const legacyRedirects: Record<string, string> = {
   'stories/local-observability': '/docs/observability/local-observability/',
   'stories/switch-connectors': '/docs/connectors/switching-connectors/',
 
+  'substrate/features': '/docs/substrate/agents/',
+  'substrate/how-it-works': '/docs/substrate/',
 };
 
 export function legacyRedirectFor(slug: string[] | undefined): string | undefined {

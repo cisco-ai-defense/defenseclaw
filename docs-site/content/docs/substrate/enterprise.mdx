@@ -14,14 +14,14 @@ In a company, three people meet this feature:
 - **The developer** runs agents from a laptop.
 - **The security team** watches what the agents do.
 
-Policy comes from the same [identity-based profiles](/docs/enterprise) DefenseClaw uses on managed laptops. Your group picks your profile, and a profile can only tighten the company floor. Names, addresses and users in the output blocks on this page are examples.
+Policy comes from the same [identity-based profiles](/docs/enterprise) DefenseClaw uses on managed laptops. Your group picks your profile, and a profile can only tighten the company floor. Names, addresses and users in the output blocks are examples.
 
 ## See it run
 
 <Video
   src="substrate-enterprise"
   aspect="16/9"
-  caption="Managed enterprise, recorded live on Amazon EKS: the administrator's Helm values and upgrade, verify, a managed user signing in through the identity provider, Claude Code and Codex on Amazon Bedrock in cluster sandboxes, a managed egress hold, then status --cluster and the audit record. Names, addresses and accounts are replaced with examples, and waits are shortened."
+  caption="Managed enterprise on Amazon EKS: the administrator's Helm values and upgrade, verify, a managed user signing in through the identity provider, Claude Code and Codex on Amazon Bedrock in cluster sandboxes, a managed egress hold, then status --cluster and the audit record."
 />
 
 ## The platform admin
@@ -32,22 +32,22 @@ Policy comes from the same [identity-based profiles](/docs/enterprise) DefenseCl
 
 ### Install
 
-Install the signed chart in its own namespace. Substrate admits only namespaces labelled `ate.dev/api-access=true`.
+Install the signed chart in its own namespace. Substrate admits only namespaces labelled `ate.dev/api-access=true`. The model key, the owner token and the relay session key work as in the [open-source setup](/docs/substrate/open-source#set-up-once).
 
 ```bash
 kubectl create namespace defenseclaw-system
 kubectl label namespace defenseclaw-system ate.dev/api-access=true
 helm install defenseclaw oci://ghcr.io/cisco-ai-defense/charts/defenseclaw-substrate \
-  --version 1.0.10 -n defenseclaw-system -f defenseclaw-values.yaml
+  --version 1.0.11 -n defenseclaw-system -f defenseclaw-values.yaml
 defenseclaw substrate setup --install-file install.yaml --namespace defenseclaw-system --yes
 defenseclaw substrate verify --install-file install.yaml
 ```
 
-The chart installs the gateway (an HPA with at least two replicas, a PDB and two Services), the gateway leader, the controller and the egress callout. `setup` adds the callout and the router client to the `SubstrateInstall` file you give Substrate's `ate-setup`; apply the file with `ate-setup deploy`. DefenseClaw gets the Substrate roles it needs and no more: read actors and templates, write egress policies, and create, fork, proxy and suspend actors in the launcher atespaces.
+The chart installs the gateway (a Deployment with an autoscaler of at least two replicas, a disruption budget and two Services), the gateway leader, the controller and the egress callout. `setup` adds the callout and the router client to the `SubstrateInstall` file you give Substrate's `ate-setup`; apply the file with `ate-setup deploy`.
 
-A one-time Substrate global-owner token (`bootstrap.ownerTokenSecret`) lets the chart's bootstrap Job write those roles. Without it, `setup --print-access-policies --plan plan.json` prints them for you to apply. Only a global owner can create atespaces, and DefenseClaw never does.
+DefenseClaw gets the Substrate roles it needs and no more: read actors and templates, write egress policies, and create, fork, proxy and suspend actors in the launcher atespaces. A one-time global-owner token (`bootstrap.ownerTokenSecret`) lets the chart's bootstrap Job write those roles. Without it, `setup --print-access-policies --plan plan.json` prints them for you to apply. Only a global owner can create atespaces, and DefenseClaw never does.
 
-Set `deploymentMode: managed_enterprise` in the values. The chart then mounts `config.yaml` as one read-only file and gives each pod a private data volume owned by the gateway account (mode 0700), as the managed trust checks require. The gateway keeps its managed trust checks.
+Set `deploymentMode: managed_enterprise` in the values. The chart then mounts `config.yaml` as one read-only file and gives each pod a private data volume owned by the gateway account (mode 0700), as the managed trust checks require.
 
 </Step>
 
@@ -55,7 +55,7 @@ Set `deploymentMode: managed_enterprise` in the values. The chart then mounts `c
 
 ### Connect the identity provider
 
-Developers sign in with the company identity provider (Okta, Entra ID, or anything that speaks OIDC). Managed installs require OIDC; the Kubernetes-identity sign-in is for open-source clusters. The groups in the sign-in token pick the profile. CI jobs sign in with a workload identity instead (GitHub Actions OIDC or a Kubernetes service-account token).
+Developers sign in with the company identity provider, any provider that speaks OIDC. The groups in the sign-in token pick the profile. CI jobs sign in with a workload identity instead (GitHub Actions OIDC or a Kubernetes service-account token). Managed installs require OIDC; the Kubernetes-identity sign-in is for open-source clusters.
 
 ```yaml
 # defenseclaw-values.yaml
@@ -87,7 +87,7 @@ config:
 
 ### Write the profiles
 
-These are the same profiles as on managed laptops, plus a `substrate` match. The `sandbox` section applies to OpenShell and Agent Substrate alike, and a profile can only tighten the company floor (`substrate.admin` in the cluster). A few keys are for Agent Substrate only: `runtimes`, `sandbox_class`, `idle_suspend_after`, `unattended_asks`, `ask_timeout`, `actor_secrets`, `ask_hosts` and `url_rules`.
+These are the same profiles as on managed laptops, plus a `substrate` match. The `sandbox` section applies to OpenShell and Agent Substrate alike, and a profile can only tighten the company floor (`substrate.admin` in the cluster).
 
 ```yaml
 guardrail:
@@ -127,27 +127,27 @@ guardrail:
   default_profile: contractors
 ```
 
-An atespace pattern matches only atespaces DefenseClaw created or that you list, so a foreign `eng-evil` atespace never inherits a profile.
+An atespace pattern matches only atespaces DefenseClaw created or that you list, so a foreign `eng-evil` atespace never inherits a profile. Deliver profile changes with `helm upgrade` or GitOps: see [Delivery and fleet management](/docs/substrate/delivery).
 
-What the Substrate keys do:
+`runtimes` lists where the profile's agents may run: `openshell` (a sandbox on the laptop) and `substrate`. Left out, both are allowed, and a profile without `substrate` gets no actors in the cluster. These keys are for Agent Substrate only:
 
-- **`runtimes`** lists where the profile's agents may run: `openshell` (a sandbox on the laptop) and `substrate`. Left out, both are allowed. A profile without `substrate` gets no actors in the cluster.
-- **`sandbox_class`** is the weakest isolation an agent may run in. With `microvm`, an actor whose template runs on gVisor gets no network. Templates choose their class with `template publish --class`.
-- **`idle_suspend_after`** replaces the cluster's `substrate.idle_suspend_after` for the profile.
-- **`idle_suspend_tasks: true`** lets idle suspend apply to the profile's running `--task` and `--batch` runs, which are exempt by default. The chart runs the controller without a CPU feed (`--usage-listen`): there an attached actor is never idle, and a detached one the activity feed has heard of is idle after `idle_suspend_after` with no hook, model or terminal traffic (`substrate.idle_suspend_without_cpu` makes an attached one idle too).
-- **`unattended_asks`** is what happens when an unattended run (`run --task`, `--batch`) hits an ask: `deny` (the default) refuses it at once; `queue` holds it, notifies your webhooks, and lets the owner answer with `defenseclaw substrate approvals` and `approve <id>`. If nobody answers within `ask_timeout`, the ask is denied.
-- **`actor_secrets`** names values a program inside the agent may read, such as a read-only package token. They are short-lived, marked as exposed, and DefenseClaw refuses any model call or outbound request that carries one. Everything else stays outside the agent (see [Secrets](/docs/substrate/secrets)).
-- **`ask_hosts`** and **`url_rules`** make the egress callout ask a person, or refuse, for requests to hosts the allow list already opens. An `ask_hosts` approval covers the host. A `url_rules` approval covers the rule and method it was asked for: the ask shows `METHOD host /prefix*`. Every matching `url_rules` rule counts, whatever its order or whether `substrate.admin` or a profile wrote it, and the strictest wins: deny, then ask. An approval never lifts a deny. A rule with `action: allow` is refused when the configuration loads.
-- **`git_push`** (Preview) decides whether `pull --push-branch` pushes an agent's work to the repository it cloned: `allow`, `ask` or `deny`. The cluster's `substrate.git.push_branch: deny` turns off the `pull --push-branch` command for everyone, whatever a profile says. It does not stop an agent's own `git push`: the egress rules (`url_rules`, `ask_hosts`) and asks govern that. A push goes out with the credential bound to the git host, and a person's "always" answer covers that person, profile and host only.
-- **Git servers** (Preview). Agents reach git over https only. `substrate.git.https_rewrite` turns the ssh addresses of your own servers into https, `substrate.git.submodules` and `substrate.git.lfs` turn off submodules and LFS for `run --clone`. See [Secrets](/docs/substrate/secrets) for examples.
+| Key | What it does |
+|---|---|
+| `sandbox_class` | The weakest isolation an agent may run in. With `microvm`, an actor whose template runs on gVisor gets no network. Templates choose their class with `template publish --class` |
+| `idle_suspend_after` | Replaces the cluster's `substrate.idle_suspend_after` for the profile |
+| `idle_suspend_tasks: true` | Lets idle suspend apply to the profile's running `--task` and `--batch` runs, which are exempt by default. See [Idle suspend](/docs/substrate/unattended#idle-suspend) |
+| `unattended_asks` | What happens when an unattended run (`run --task`, `--batch`) hits an ask: `deny` (the default) refuses it at once. `queue` holds it, notifies your webhooks, and lets the owner answer with `defenseclaw substrate approvals` and `approve <id>`. With no answer within `ask_timeout`, the ask is denied |
+| `actor_secrets` | Values a program inside the agent may read, such as a read-only package token. They are short-lived and marked as exposed, and DefenseClaw refuses any model call or outbound request that carries one. Everything else stays outside the agent: see [Secrets](/docs/substrate/secrets) |
+| `ask_hosts`, `url_rules` | Make the egress callout ask a person, or refuse, for requests to hosts the allow list already opens. An `ask_hosts` approval covers the host. A `url_rules` approval covers the rule and method it was asked for (the ask shows `METHOD host /prefix*`). Every matching rule counts, whoever wrote it, and the strictest wins: deny, then ask. An approval never lifts a deny. A rule with `action: allow` is refused when the configuration loads |
+| `git_push` (Preview) | Whether `pull --push-branch` pushes an agent's work to the repository it cloned: `allow`, `ask` or `deny`. The cluster's `substrate.git.push_branch: deny` turns the command off for everyone. It doesn't stop an agent's own `git push`: `url_rules`, `ask_hosts` and asks govern that. A push goes out with the credential bound to the git host |
 
-Two rules keep the scopes apart: `openshell.admin` on a laptop refuses the Substrate keys, and `substrate.admin` refuses the laptop-only keys (`allow_mount`, `allow_host_ports`, `process_tree`, `driver_fallback`, `require_copy_for` and locked `workdir.*`). A profile shared by laptops and the cluster may carry both; each side reads only its own.
+Git servers (Preview): agents reach git over https only. `substrate.git.https_rewrite` turns the ssh addresses of your own servers into https, and `substrate.git.submodules` and `substrate.git.lfs` turn off submodules and LFS for `run --clone`. See [Secrets](/docs/substrate/secrets).
 
-Actors always enforce. Their hooks run in `action` mode whatever `guardrail.mode`, a profile's `mode` or its `connectors.<agent>.mode` says, so observe mode is not available in the cluster: an agent there runs with its own permission prompts off, and the hooks are the only gate on each tool call. The profile's thresholds (`block_at`, `alert_at`) and rule pack apply to actors as on laptops. A signed policy bundle that sets `mode: observe` (or any mode other than `action`) is refused with `not_substrate_policy`; `mode: action` applies, as it is what actors do anyway.
+Two rules keep the scopes apart. `openshell.admin` on a laptop refuses the Substrate-only keys above, and `substrate.admin` refuses the laptop-only keys (`allow_mount`, `allow_host_ports`, `process_tree`, `driver_fallback`, `require_copy_for` and locked `workdir.*`). A profile shared by laptops and the cluster may carry both, and each side reads only its own.
 
-Model providers are never in an actor's allow list: agents reach them only through the DefenseClaw guardrail proxy. A provider host (for example `api.anthropic.com`, a Bedrock endpoint or a configured custom provider) in `egress_allow_only` or `ask_hosts` is dropped from the actor's egress policy, and a signed policy bundle that lists one is refused with `config_invalid`, naming the host.
+**Actors always enforce.** Their hooks run in `action` mode whatever `guardrail.mode`, a profile's `mode` or its `connectors.<agent>.mode` says, so observe mode is not available in the cluster. An agent there runs with its own permission prompts off, and the hooks are the only gate on each tool call. The profile's thresholds (`block_at`, `alert_at`) and rule pack apply as on laptops. A signed policy bundle that sets any mode other than `action` is refused with `not_substrate_policy`.
 
-Deliver profile changes with `helm upgrade` or GitOps. See [Delivery and fleet management](/docs/substrate/delivery).
+**Model providers are never in an actor's allow list.** Agents reach them only through the DefenseClaw guardrail proxy. A provider host (for example `api.anthropic.com`, a Bedrock endpoint or a configured custom provider) in `egress_allow_only` or `ask_hosts` is dropped from the actor's egress policy, and a signed policy bundle that lists one is refused with `config_invalid`, naming the host.
 
 </Step>
 
@@ -155,18 +155,25 @@ Deliver profile changes with `helm upgrade` or GitOps. See [Delivery and fleet m
 
 ### Publish the templates
 
-The platform team builds the approved agent images once, signs them with the company attestation key, and publishes them to the registry the cluster pulls from:
+Build the approved agent images once, sign them with the company attestation key, and publish them to the registry the cluster pulls from:
 
 ```bash
 defenseclaw substrate template build --connector claudecode --from REGISTRY/harness/claudecode@sha256:... \
-  --to REGISTRY/actors/claudecode:1.0.10 --hook-binary defenseclaw-actor-hook --relay-binary defenseclaw-actor-relay \
+  --to REGISTRY/actors/claudecode:1.0.11 --kit-version 1.0.11 \
+  --hook-binary defenseclaw-actor-hook --relay-binary defenseclaw-actor-relay \
   --key attestation.key --session-key relay-session.pub
 defenseclaw substrate template verify REGISTRY/actors/claudecode@sha256:... --anchors attestation.pub
 defenseclaw substrate template publish REGISTRY/actors/claudecode@sha256:... TARGET:TAG --anchors attestation.pub \
   --template eng-payments/claude --class microvm
 ```
 
-`relay-session.pub` is the public half of the gateway's relay session key (Secret `defenseclaw-relay-session`, which the chart creates; [the open-source setup](/docs/substrate/open-source) shows how to read it). The relay checks each session token with that key, then asks the gateway (`--verify-url`, by default the actor listener's `/api/v1/substrate/relay/verify`), which refuses a token that doesn't name the agent's own person, or whose sign-in was ended (`logout`, `admin revoke`; Preview). Every image asks the gateway; a kit with session keys and no `verify_url` is refused at build and the relay won't start with one. Each build is scanned and attested, and the controller admits only an image whose attestation verifies against the anchors. A finding at HIGH or above stops the build; a known false positive can be accepted with `--accept-finding RULE-ID --reason "..."`, and both are recorded in the attestation. A template made any other way, for example with plain `kubectl ate create actor-template`, still starts, but its agents get no network. The admin sees why in `doctor --cluster` and in the fleet view.
+`--kit-version` is the DefenseClaw release the kit comes from. Always give it: the default, `dev`, is not a release, and a released cluster refuses its agents (`sandbox.kit_refused`).
+
+`relay-session.pub` is the public half of the gateway's relay session key (Secret `defenseclaw-relay-session`, which the chart creates). Each build is scanned and attested, and the controller admits only an image whose attestation verifies against the anchors. A finding at HIGH or above stops the build. A known false positive can be accepted with `--accept-finding RULE-ID --reason "..."`, and both are recorded in the attestation.
+
+A template made any other way, for example with plain `kubectl ate create actor-template`, still starts, but its agents get no network. The admin sees why in `doctor --cluster` and in the fleet view.
+
+The relay checks each session token with the key, then asks the gateway (`--verify-url`, by default the actor listener's `/api/v1/substrate/relay/verify`). The gateway refuses a token that doesn't name the agent's own person, or whose sign-in was ended (`logout`, `admin revoke`; Preview). Every image asks the gateway: a kit with session keys and no `verify_url` is refused at build, and the relay won't start with one.
 
 </Step>
 
@@ -186,34 +193,17 @@ UserPromptSubmit operation blocked by hook:
 
 ![Claude Code on a Linux computer, blocked at its first prompt: UserPromptSubmit operation blocked by hook, Blocked by your organization's DefenseClaw policy because Claude Code can't run on this computer (profile contractors) and your organization runs it on Agent Substrate, the command to start it there from the project folder, the IT help desk line and the original prompt](/images/substrate/enterprise/managed-claude-refused.png)
 
-`defenseclaw sandbox run claude` is refused the same way, once OpenShell is on, and `defenseclaw sandbox policy explain` says where the agent runs:
+`defenseclaw sandbox run claude` is refused the same way, once OpenShell is on, and `defenseclaw sandbox policy explain` shows the `Required` line for it:
 
 ```text
 Blocked by your organization's DefenseClaw policy: Claude Code runs on Agent Substrate under your profile (profile contractors), not in a sandbox on this computer. Start it there: defenseclaw substrate run claude
-```
-
-```text
-Required  claude run only on Agent Substrate, not on this computer: start one with defenseclaw substrate run claude
 ```
 
 ![defenseclaw sandbox run claude on the same computer: the copy-mode notices, then a red Blocked by your organization's DefenseClaw policy that Claude Code runs on Agent Substrate under the profile contractors and not in a sandbox on this computer, with defenseclaw substrate run claude to start it there; below it defenseclaw sandbox policy explain shows the organization profile contractors and the Required line](/images/substrate/enterprise/managed-sandbox-refused.png)
 
 With OpenShell off, `sandbox run` says that sandboxes are turned off by your organization, without the pointer. The launcher itself is exempt: it starts no agent on the laptop. Engineering, whose profile doesn't require it, can still run locally or in an OpenShell sandbox.
 
-A standard user's `defenseclaw` on a managed laptop is the managed launcher. It offers `status`, the `sandbox` commands and the user commands of `substrate` (not `setup`, `bundle` or `template`; see [Managed command availability](/docs/enterprise/managed-commands)). `defenseclaw --help` lists the pointer:
-
-```text
-  defenseclaw substrate run claude   run Claude Code in your organization's Agent Substrate cluster
-```
-
-Any other command, including `doctor`, `alerts` and `tui`, gets the launcher's refusal. It names the commands the user can run, not Substrate (this is the Linux text):
-
-```text
-This computer is managed; use `defenseclaw status` for your protection state, `defenseclaw sandbox status` for your sandboxes and `defenseclaw sandbox policy explain` for your policy. For administrator views, run `sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux status`, `sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux verify`, or `sudo /opt/defenseclaw/bin/defenseclaw-gateway audit export --since 2h`. The managed launcher does not offer doctor, alerts, or tui.
-```
-
-The TUI, with its policy panel, is an administrator tool; a standard user does not get it. Where an agent runs is told by the hook refusal, `sandbox run` and `sandbox policy explain`, as above. See [Managed command availability](/docs/enterprise/managed-commands).
-
+A standard user's `defenseclaw` on a managed laptop is the managed launcher. It offers `status`, the `sandbox` commands and the user commands of `substrate` (not `setup`, `bundle` or `template`), and `defenseclaw --help` lists the pointer. Any other command, including `doctor`, `alerts` and `tui`, gets the launcher's refusal. See [Managed command availability](/docs/enterprise/managed-commands) for the commands and the refusal text.
 
 </Step>
 
@@ -223,7 +213,7 @@ The TUI, with its policy panel, is an administrator tool; a standard user does n
 
 `substrate list` and `substrate status` show what each agent is doing, from times the gateway records. `substrate watch` prints a line when an agent raises an ask or finishes a `--task` run. A developer can also have it show a desktop notification, once per ask, by turning on `notifications.enabled` and `notifications.substrate` on the laptop. The notification names the kind and the host or tool, never the arguments.
 
-To keep notifications off for everyone, set `substrate.activity.notifications: off` in the gateway config. `substrate watch` then prints lines only, whatever a developer's own settings say. `substrate.activity.status_window: 0s` also turns off the `thinking` state.
+To keep notifications off for everyone, set `substrate.activity.notifications: off` in the gateway config. `substrate watch` then prints lines only. `substrate.activity.status_window: 0s` also turns off the `thinking` state.
 
 ## The developer
 
@@ -237,7 +227,7 @@ To keep notifications off for everyone, set `substrate.activity.notifications: o
 defenseclaw substrate login --admin-url https://defenseclaw-admin.example.test
 ```
 
-The first time, add the cluster address your admin gives you (`--admin-url https://HOST:PORT`, or `DEFENSECLAW_SUBSTRATE_ADMIN_URL`). The cluster tells the launcher which sign-in server to use. A browser opens on the company sign-in page. After that, the launcher knows who you are, and `login` alone renews the sign-in:
+The first time, add the cluster address your admin gives you (`--admin-url https://HOST:PORT`, or `DEFENSECLAW_SUBSTRATE_ADMIN_URL`). The cluster tells the launcher which sign-in server to use, and a browser opens on the company sign-in page. After that, `login` alone renews the sign-in:
 
 ```text
 Signed in as alice@example.test on default.
@@ -269,7 +259,7 @@ Asks appear on the bottom line; press Ctrl-\ to answer one.
 Ctrl-] detaches; the agent keeps running.
 ```
 
-The rest of the session is the same as the [open-source walkthrough](/docs/substrate/open-source): asks, detach, `connect`, `pull`.
+The rest of the session is the same as the [open-source walkthrough](/docs/substrate/open-source#a-session): asks, detach, `connect`, `pull`.
 
 ![defenseclaw substrate run claude --clone in PowerShell on a Windows laptop: Claude Code's own screen inside the agent where a curl to the instance metadata address is not run (permission denied, PreToolUse:Bash hook error, DefenseClaw rule C2-METADATA-AWS), Claude lists the empty /work folder and explains the block, then Detached with the command to come back with defenseclaw substrate connect](/images/substrate/enterprise/windows-laptop-claude.png)
 
@@ -292,7 +282,9 @@ Blocked by your organization's DefenseClaw policy: api.stripe.com is not on your
 Request access: it-security@example.test. Quote: profile contractors, rule egress_allow_only, host api.stripe.com, sandbox claude-41d2b7e0.
 ```
 
-Nothing you change on your laptop loosens this, because the policy lives in the cluster. `defenseclaw substrate policy explain NAME` shows an agent's effective policy and where each value comes from. `secrets list --mine` shows the names of your own secrets. You never see anyone else's agents, policy or secrets: another person's agent name gives the same answer as a name that doesn't exist.
+Nothing you change on your laptop loosens this, because the policy lives in the cluster. `defenseclaw substrate policy explain NAME` shows an agent's effective policy and where each value comes from, and `secrets list --mine` shows the names of your own secrets.
+
+You never see anyone else's agents, policy or secrets: another person's agent name gives the same answer as a name that doesn't exist.
 
 </Step>
 
@@ -300,17 +292,16 @@ Nothing you change on your laptop loosens this, because the policy lives in the 
 
 ## The security team
 
-- **Every agent, by person.** Each event names the agent, the person who started it, their profile and team, the model and the route, and the cluster. It carries Substrate's own actor UID (`ate.actor.uid`). A suspended agent that resumes on another machine stays the same agent.
-- **The fleet view.** Agents by team, checks and blocks, asks and refusals, templates that failed attestation, actors DefenseClaw didn't create, and policy drift and conflicts. It comes from the Grafana [Substrate agents board](/docs/observability/grafana-dashboards). `defenseclaw substrate status --cluster --install-file install.yaml --json` is the cluster's health (gateway, leader, controller and callout replicas) and the setup checks, read with `kubectl`; it does not list agents. Spend per person is in `defenseclaw substrate usage --all --by person` (Preview); see [Feature coverage](/docs/substrate/features#routing-budgets-and-cost).
-- **Export.** The same OpenTelemetry events as on laptops, with the `substrate` rows described in [Sandbox telemetry](/docs/observability/sandbox-telemetry), so the existing Splunk or Grafana setup works unchanged.
-- **What changes when you tighten a profile.** The controller rewrites the allow list of every affected agent within about 5 seconds, without a restart. New connections follow the new rule, and a suspended agent gets it before it resumes. See [When a config change takes effect](/docs/substrate/reference#when-a-config-change-takes-effect).
-- **TLS to the agent (Preview).** Templates built with DefenseClaw 1.0.11 or later serve the terminal and file traffic over TLS between the cluster router and the agent, with a certificate the gateway signs for that agent only. Set `substrate.relay_tls: required` to refuse attaching to agents on older templates; until then each such attach writes an audit row and `doctor` warns. A managed install refuses a second certificate for an agent asked for without proof of the relay's key (`substrate.relay_cert_reissue: auto`, which is `refuse` here); if an agent's relay restarted and attach fails with `reissue_refused`, see Troubleshooting.
+- **Every agent, by person.** Each event names the agent, the person who started it, their profile and team, the model and the route, and the cluster. It carries Substrate's own actor UID (`ate.actor.uid`), so a suspended agent that resumes on another machine stays the same agent. The events are the same OpenTelemetry events as on laptops, with the `substrate` rows in [Sandbox telemetry](/docs/observability/sandbox-telemetry), so an existing Splunk or Grafana setup works unchanged.
+- **The fleet view.** Agents by team, checks and blocks, asks and refusals, templates that failed attestation, actors DefenseClaw didn't create, and policy drift and conflicts. It comes from the Grafana [Substrate agents board](/docs/observability/grafana-dashboards). `defenseclaw substrate status --cluster --install-file install.yaml --json` is the cluster's health and setup checks, read with `kubectl`; it does not list agents. Spend per person is in `defenseclaw substrate usage --all --by person` (Preview): see [Routing, budgets and cost](/docs/substrate/agents#routing-budgets-and-cost).
+- **Tightening a profile.** The controller rewrites the allow list of every affected agent within seconds, without a restart. New connections follow the new rule, and a suspended agent gets it before it resumes. See [When a config change takes effect](/docs/substrate/reference#when-a-config-change-takes-effect).
+- **TLS to the agent (Preview).** Templates built with DefenseClaw 1.0.11 or later serve the terminal and file traffic over TLS between the cluster router and the agent, with a certificate the gateway signs for that agent only. Set `substrate.relay_tls: required` to refuse attaching to agents on older templates. Until then each such attach writes an audit row and `doctor` warns. A managed install refuses a second certificate for an agent asked for without proof of the relay's key (`substrate.relay_cert_reissue: auto`, which is `refuse` here). If attach fails with `reissue_refused`, see [Troubleshooting](/docs/substrate/troubleshooting).
 
 ## How this differs from managed laptops
 
 |  | Managed laptop (with or without OpenShell) | Managed Agent Substrate |
 |---|---|---|
-| Who you are | The signed-in OS user, through AD or the IdP | The OIDC sign-in, checked by the cluster; each agent's identity is signed by Substrate |
+| Who you are | The signed-in OS user, through AD or the IdP | The OIDC sign-in, checked by the cluster. Each agent's identity is signed by Substrate |
 | Where policy is enforced | On each laptop, protected from the user | In the cluster. The laptop holds nothing to tamper with |
 | Model keys | The user's own, or the company's on the laptop | The company's, in the cluster only |
 | A gateway outage | Hooks fail closed (managed rule) | Same. Unattended runs fail closed too |
