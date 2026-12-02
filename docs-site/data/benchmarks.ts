@@ -25,7 +25,7 @@ export const BENCHMARK_ANCHORS = {
   perSet: 'per-set',
   otherTools: 'next-to-other-tools',
   timeAndCost: 'time-and-cost',
-  reproduce: 'reproduce-it',
+  reproduce: 'reproduce',
 } as const;
 
 export function benchmarkHref(anchor: keyof typeof BENCHMARK_ANCHORS): string {

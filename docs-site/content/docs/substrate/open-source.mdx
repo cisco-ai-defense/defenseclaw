@@ -270,8 +270,6 @@ Ctrl-] detaches; the agent keeps running.
 
 Claude Code starts below the banner, in `/work/myapp`. The first start takes a little while, because the actor is created, your folder is copied and the actor is resumed from its template snapshot. The agent is the sandbox, so the folder is already trusted there: Claude Code opens on its own prompt, without asking whether you trust the folder.
 
-![defenseclaw substrate run claude in Terminal on a Mac: Started dc-eng/claude-955e765b (Claude Code, profile eng), Copying this folder into the agent, Held back from the copy: .env (1 file) with the --unmask hint, the DefenseClaw agent banner with the profile eng, the notes that asks appear on the bottom line (Ctrl-\ answers) and Ctrl-] detaches, then Claude Code's own first screen in /work/myapp asking whether you trust the folder](/images/substrate/oss/run-banner-macos.png)
-
 To start from git instead of an upload, `defenseclaw substrate run claude --clone https://git.example.test/me/myapp.git --ref agent/fix-tests` clones inside the agent. See [Start from git](#start-from-git).
 
 </Step>

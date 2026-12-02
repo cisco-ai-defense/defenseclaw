@@ -1,6 +1,6 @@
 ---
 title: Delivery and fleet management
-description: How DefenseClaw, its config, its policy and the agent kit reach an Agent Substrate cluster without MDM, how updates roll out, how drift is caught, and how a fleet of clusters and agents is managed.
+description: Learn how DefenseClaw, its config, policy and agent kit reach an Agent Substrate cluster without MDM, how updates roll out and how drift is caught.
 keywords:
   - Agent Substrate Helm
   - DefenseClaw GitOps
@@ -93,7 +93,7 @@ Policy lives in the chart values (`config:`) and in the profiles. Change them th
 
 ## Keeping it in place
 
-On laptops, tamper protection keeps users from removing DefenseClaw. In a cluster, Kubernetes access control does that job: only platform admins can write `defenseclaw-system`, and changes made outside the chart show as drift in the fleet view. The [threat model](/docs/substrate/threat-model#attackers-and-what-stops-them) covers the other cases: someone loosening an agent's allow list (the controller puts it back, and after three reverts in ten minutes marks the actor `policy_conflict`), agents started without DefenseClaw, templates built without the kit, and an agent editing its own hooks.
+On laptops, tamper protection keeps users from removing DefenseClaw. In a cluster, Kubernetes access control does that job: only platform admins can write `defenseclaw-system`, and changes made outside the chart show as drift in the fleet view. The [threat model](/docs/substrate/threat-model#attackers) covers the other cases: someone loosening an agent's allow list (the controller puts it back, and after three reverts in ten minutes marks the actor `policy_conflict`), agents started without DefenseClaw, templates built without the kit, and an agent editing its own hooks.
 
 A template's container spec is checked against what was attested, not only the image signature. Two allowlists apply, in `template build` and again at admission.
 

@@ -29,7 +29,7 @@ import unittest
 from pathlib import Path
 
 SITE = Path(__file__).resolve().parents[1]
-PAGE = SITE / "content/docs/connectors/openclaw.mdx"
+PAGE = SITE / "content/docs/connectors/openclaw-advanced-setup.mdx"
 
 
 class OpenClawGatewayUnitDocsTest(unittest.TestCase):
@@ -78,7 +78,7 @@ class OpenClawGatewayUnitDocsTest(unittest.TestCase):
             "`status=203/EXEC`",
             "`bin_t`",
             "sudo install -m 0755",
-            "a `mv` from `~/.local/bin` keeps the home label",
+            "A `mv` from `~/.local/bin` keeps the home label",
             "restorecon -v /usr/local/bin/defenseclaw-gateway",
             "semanage fcontext -a -t bin_t",
             "policycoreutils-python-utils",

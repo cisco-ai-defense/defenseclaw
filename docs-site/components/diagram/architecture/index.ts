@@ -7,3 +7,4 @@ export { SystemMap } from './system-map';
 export { EnterpriseDeployment } from './enterprise';
 export { AdmissionFlow } from './admission';
 export { ObservabilityFlow } from './observability';
+export { AcpGuardFlow } from './acp-guard';

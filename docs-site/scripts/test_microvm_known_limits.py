@@ -38,8 +38,8 @@ class MicroVMKnownLimitsTest(unittest.TestCase):
                 "docs-site/content/docs/sandboxes/linux.mdx",
                 "## Run sandboxes in MicroVMs with KVM", "## One OpenShell gateway per machine"),
             "OpenShell sandbox guide": section(
-                "docs-site/content/docs/sandboxes/guide.mdx",
-                "#### MicroVM create is refused on Linux with KVM", "#### OpenShell issues"),
+                "docs-site/content/docs/sandboxes/troubleshooting.mdx",
+                '<Accordion title="MicroVM create is refused on Linux with KVM"', '<Accordion title="OpenShell issues'),
             "managed sandbox guide": section(
                 "docs-site/content/docs/enterprise/sandboxes.mdx",
                 "### The docker fallback", "### The MicroVM driver"),
@@ -60,7 +60,7 @@ class MicroVMKnownLimitsTest(unittest.TestCase):
     def test_gap0615_landlock_guidance_and_cli_reference(self):
         linux = "docs-site/content/docs/sandboxes/linux.mdx"
         cli = "docs-site/content/docs/reference/sandbox-cli.mdx"
-        landlock_fix = section(linux, "### The Landlock check fails", "### Docker is rootless or too old")
+        landlock_fix = section(linux, '<Accordion title="The Landlock check fails"', '<Accordion title="Docker is rootless or too old"')
         setup = section(cli, "### `sandbox setup`", "## Requirements and platform facts")
         requirements = section(cli, "### MicroVMs with KVM on Linux", "### One OpenShell gateway per machine (Linux)")
 

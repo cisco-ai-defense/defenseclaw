@@ -1,6 +1,6 @@
 ---
 title: Windows reference
-description: Reference for the standalone DefenseClaw deployment on Windows - paths, services, Setup actions and properties, rule packs, payload trust, how the guardian ends a hold on the hook, running Setup as LocalSystem, recovering a pending transaction, audit, AI Discovery and WSL.
+description: "Look up standalone DefenseClaw on Windows: paths, services, Setup actions and properties, rule packs, payload trust, LocalSystem Setup, recovery and WSL."
 keywords:
   - DefenseClaw Windows reference
   - Setup properties
@@ -132,7 +132,7 @@ Other rules:
 
 - `TIMEOUTSECONDS` counts from when Setup starts. It also bounds the `ensure` run
   Setup starts: that run gets what is left, less a tenth, taking off at most 2 minutes.
-- A direct `defenseclaw.exe enterprise windows ensure` keeps a 12-minute limit.
+- A direct `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise windows ensure` keeps a 12-minute limit.
 - A run that stops at the limit (`lifecycle_timeout`) prints the retry command with
   `TIMEOUTSECONDS=7200`. Setup then runs its own recovery for up to 10 more
   minutes, so allow `TIMEOUTSECONDS` plus 10 minutes.
@@ -185,7 +185,7 @@ guardrail:
 To get the digest before the first install, put a placeholder (`sha256:` and 64
 zeros) in the config and run Setup. It refuses with `1639` and prints the pack's
 digest. Review the pack, put the digest in the config and run Setup again. Once
-installed, `defenseclaw-gateway.exe rulepack validate --dir <folder>` prints it as
+installed, `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw-gateway.exe' rulepack validate --dir <folder>` prints it as
 `custom_packs pin:`.
 
 | Check | Result |

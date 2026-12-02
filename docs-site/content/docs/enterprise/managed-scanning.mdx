@@ -1,6 +1,6 @@
 ---
 title: Scanning on managed hosts
-description: How skill, MCP server and plugin scanning works on a managed Windows, Linux or macOS host, where the gateway service cannot read user folders, and how an administrator scans and releases assets.
+description: Scan skills, MCP servers and plugins on a managed Windows, Linux or macOS host, learn where the gateway cannot read user folders, and release assets.
 keywords:
   - DefenseClaw managed scanning
   - skill scanner enterprise
@@ -20,7 +20,7 @@ the scanners themselves are in [Skill scanner](/docs/scanning/skill-scanner) and
 | Folders the gateway cannot read | Enrolled users' profile roots | Home folders, `/root`, `/tmp`, `/var/tmp`, `/run/user` | `/Users`, `/var/root` (a folder in `/tmp` is scanned) |
 | Assets in user folders | Judged at the hook ([below](#assets-in-windows-profiles)) | Connector skill folders are not watched; eligible project folders and explicit watcher folders can be | Same as Linux |
 | MCP servers in user folders | Scanned and admitted ([below](#mcp-servers-in-user-profiles)) | See [MCP scanner](/docs/scanning/mcp-scanner) | See [MCP scanner](/docs/scanning/mcp-scanner) |
-| Administrator scan | `defenseclaw.exe scan ...` from an elevated prompt | `sudo defenseclaw-gateway scan ...` | `sudo defenseclaw-gateway scan ...` |
+| Administrator scan | `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' scan ...` from an elevated prompt | `sudo /opt/defenseclaw/bin/defenseclaw-gateway scan ...` | `sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway scan ...` |
 
 ## Scan a copy as an administrator
 
@@ -147,7 +147,7 @@ Limits:
 Install admission applies to skill, plugin and MCP server roots outside profiles
 that the gateway watches. When every skill and plugin folder is in a profile, the
 watcher starts with none: its audit row reads `watcher ready: dirs=0` and
-`defenseclaw-gateway status --json` reports it degraded with
+`& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw-gateway.exe' status --json` reports it degraded with
 `profile_roots_skipped: true`. That is expected.
 
 To admit a shared folder, set `gateway.watcher.enabled: true` and

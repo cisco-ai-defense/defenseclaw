@@ -1,6 +1,6 @@
 ---
 title: Guardrail benchmarks
-description: What DefenseClaw measured for its guardrail - the full rules, decision model and judge cascade, rule detection, the LLM judge, the alignment check, the decision model, model routing and hook speed.
+description: "See what DefenseClaw measured for its guardrail: rule detection, the LLM judge, the alignment check, the decision model, model routing and hook speed."
 keywords:
   - DefenseClaw benchmarks
   - guardrail benchmark
@@ -27,7 +27,7 @@ Read the numbers with two facts in mind:
 
 | Question | Benchmark | Measured on | Section |
 | --- | --- | --- | --- |
-| How much does the whole cascade catch, and what does it cost in noise, time and money? | End-to-end | 1.0.10 | [Whole cascade](#the-whole-cascade-end-to-end) |
+| How much does the whole cascade catch, and what does it cost in noise, time and money? | End-to-end | 1.0.10 release candidate | [Whole cascade](#the-whole-cascade-end-to-end) |
 | How precise are the rules on public command, PII and agent-trace data? | Deterministic detection | September 2026 rule packs | [Rule detection](#rule-detection-on-public-data) |
 | How well does the LLM judge read one session in context? | Contextual judge | Gemma 4 26B A4B | [LLM judge](#llm-judge) |
 | Does the alignment check help? | Alignment check | 1.0.10 | [Alignment check](#alignment-check) |

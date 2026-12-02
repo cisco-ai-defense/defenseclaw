@@ -31,7 +31,8 @@ class ReferencePolicyDocsTest(unittest.TestCase):
         for label in ("Gateway 5xx", "Connector authentication missing",
                       "Gateway returns 4xx", "Hook input over"):
             row = next(line for line in rows if line.startswith("| " + label))
-            self.assertIn("Block", row.split("|")[3])
+            # The columns are: failure, managed standalone `open`, per-user, strict.
+            self.assertIn("Block", row.split("|")[2])
         # A cut-off error answer and a 429 the gateway cannot answer in time
         # are error statuses, not outages (W6 review loop 1).
         for label in ("Gateway 5xx", "Gateway returns 4xx"):
@@ -83,7 +84,7 @@ class ReferencePolicyDocsTest(unittest.TestCase):
         self.assertIn("A gateway that accepted the call and gives no answer in time blocks in `open` too", paragraph)
         behavior = text.split("## Effective behavior", 1)[1]
         row = next(line for line in behavior.splitlines() if line.startswith("| Gateway service not running"))
-        managed = row.split("|")[3]
+        managed = row.split("|")[2]
         self.assertIn("A gateway that took the call and gave no answer in time", managed)
         self.assertIn("blocks", managed)
         coverage = (DOCS.parent / "segmentation.mdx").read_text()
@@ -139,13 +140,18 @@ class ReferencePolicyDocsTest(unittest.TestCase):
                       if line.startswith("| `defenseclaw status` |"))
         digest = next(line for line in text.splitlines()
                       if line.startswith("| `defenseclaw-gateway policy digest"))
-        self.assertIn("Secure Client", status)
-        self.assertIn("neither the Policy line", status)
-        self.assertIn("nor the `policy` object", status)
-        self.assertIn("Secure Client", digest)
-        self.assertIn("unknown-command error", digest)
-        section = text.split("### Policy generation and digest", 1)[1].split("## ", 1)[0]
-        self.assertIn("Not available on Secure Client", section)
+        # Cisco Secure Client facts live on one page. The reference says what
+        # status and digest show; the Secure Client page says what a Secure
+        # Client host lacks (the gateway does not build a policy snapshot).
+        self.assertIn("Policy line", status)
+        self.assertIn("`policy` object", status)
+        self.assertIn("policy.effective_digest", digest)
+        secure_client = (DOCS.parent / "enterprise/secure-client.mdx").read_text()
+        absent = secure_client.split("Commands and routes a Secure Client host does not have", 1)[1].split("</Accordion>", 1)[0]
+        self.assertIn("unknown-command error", absent)
+        self.assertIn("`policy digest`", absent)
+        self.assertIn("No `policy` object in `/health`, `/status` or the lifecycle result", absent)
+        self.assertIn("no Policy line in `defenseclaw status`", absent)
 
 
     def test_remote_skill_scan_uses_gateway_timeout(self):

@@ -101,7 +101,10 @@ Templates:
   task page for how-to.
 
 Every page has a `title` and a one-sentence `description` in its frontmatter,
-and a `meta.json` entry. Keep heading text stable: other pages link to its
+and a `meta.json` entry. The description is also the search snippet, the meta
+description and the `llms.txt` summary, so write a one-sentence `description`
+of 160 characters or fewer that leads with what the reader can do. Keep heading
+text stable: other pages link to its
 anchor. If you rename a heading, fix the inbound links or add a redirect in
 `lib/redirects.ts`.
 

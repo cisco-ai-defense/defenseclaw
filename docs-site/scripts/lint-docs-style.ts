@@ -187,6 +187,20 @@ export function proseOnly(src: string): string {
     .replace(/`[^`\n]*`/g, blank);
 }
 
+/** Longest frontmatter description that search results show without cutting it off. */
+const DESCRIPTION_MAX = 160;
+
+/** The text of a frontmatter `description:` value, without its YAML quotes. */
+function descriptionValue(raw: string): string {
+  const v = raw.trim();
+  const q = v[0];
+  if (v.length >= 2 && (q === '"' || q === "'") && v[v.length - 1] === q) {
+    const inner = v.slice(1, -1);
+    return q === '"' ? inner.replace(/\\(["\\])/g, '$1') : inner.replace(/''/g, "'");
+  }
+  return v;
+}
+
 function lineOf(src: string, index: number): number {
   let n = 1;
   for (let i = 0; i < index; i++) if (src.charCodeAt(i) === 10) n++;
@@ -224,6 +238,19 @@ export function lintSource(rel: string, src: string, rules: Rule[] = RULES): Fin
       text: '',
       message: 'Every page needs a title and a one-sentence description in its frontmatter.',
     });
+  }
+  const desc = fm ? /^description:[ \t]*(.*?)\r?$/m.exec(fm[1]) : null;
+  if (fm && desc) {
+    const value = descriptionValue(desc[1]);
+    if (value.length > DESCRIPTION_MAX) {
+      findings.push({
+        file: rel,
+        line: lineOf(src, 4 + desc.index),
+        rule: 'description-length',
+        text: `${value.length} characters`,
+        message: `A description is one sentence of ${DESCRIPTION_MAX} characters or fewer, so search results do not cut it off.`,
+      });
+    }
   }
   return findings;
 }

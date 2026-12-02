@@ -1887,10 +1887,10 @@ const r105Rows: DocRow[] = [
   { gap: "GAP-0388", page: "observability/local-observability.mdx", has: ["21 DefenseClaw dashboards (22 with the Fleet assets)"], lacks: ["20 DefenseClaw dashboards"] },
   { gap: "GAP-0388", page: "observability/grafana-dashboards.mdx", has: ["DefenseClaw provisions 21 Grafana dashboards", "it is not in the installed package and is added with the separate Fleet assets"] },
   { gap: "GAP-0388", page: "observability/local-observability.mdx", has: ["21 DefenseClaw dashboards (22 with the Fleet assets)"], lacks: ["20 DefenseClaw dashboards"] },
-  { gap: "GAP-0211", page: "substrate/how-it-works.mdx", has: ["refused by default in every mode", "`alert` is an opt-in the operator chooses"] },
+  { gap: "GAP-0211", page: "substrate/index.mdx", has: ["refused by default in every mode", "`alert` is an opt-in the operator chooses"] },
   { gap: "GAP-0200", page: "substrate/reference.mdx", has: ["There is no `--api`", "### What `verify` needs"], lacks: ["`--api` reads it from the gateway", "or from the gateway with `--api`"] },
-  { gap: "GAP-0461", page: "substrate/how-it-works.mdx", section: "Suspend, resume, undo, fork", has: ["atelet uploads it to the bucket about 5 minutes later (atelet's `--snapshot-upload-delay`)", "a resume or a delete in those minutes skips the upload", "`kubectl ate suspend actor NAME -a ATESPACE --mode sync`"] },
-  { gap: "GAP-0200", page: "substrate/troubleshooting.mdx", has: ["### `verify` cannot read the snapshot bucket", "### `verify` cannot read the access policies or the actor routes"], lacks: ["does not read the bucket yet"] },
+  { gap: "GAP-0461", page: "substrate/index.mdx", section: "Suspend, resume, undo, fork", has: ["atelet uploads it to the bucket about 5 minutes later (atelet's `--snapshot-upload-delay`)", "a resume or a delete in those minutes skips the upload", "`kubectl ate suspend actor NAME -a ATESPACE --mode sync`"] },
+  { gap: "GAP-0200", page: "substrate/troubleshooting.mdx", has: ["<Accordion title=\"verify cannot read the snapshot bucket\"", "<Accordion title=\"verify cannot read the access policies or the actor routes\""], lacks: ["does not read the bucket yet"] },
   { gap: "GAP-1716", page: "get-started/windows/index.mdx", section: "Upgrade", has: ["exit code 0 means the installer started, not that it finished", "-Rollback -Yes`, which waits and sets the exit code"] },
   { gap: "GAP-1716", page: "support-matrix.mdx", section: "Upgrade and policy limits", has: ["**Windows upgrade and rollback return before the installer finishes:**"] },
   { gap: "GAP-0922, GAP-0923", page: "support-matrix.mdx", section: "Upgrade and policy limits", has: ["macOS has no setting that stops a user's sandbox profile", "DefenseClaw does not see or audit its tool calls"], lacks: ["unshare -Urm"] },
@@ -2027,7 +2027,7 @@ const r105Rows: DocRow[] = [
   // Documented limit the lead ruled (substrate-1 GAP-0636): npx MCP server programs
   { gap: "substrate-1 GAP-0636", page: "substrate/threat-model.mdx", section: "Known limits", has: ["An npx MCP server's own programs are attested from the actor's npx cache; tools the server starts through PATH and a package's first, uncached run are not."] },
   // Documented limit the lead ruled (substrate-1 GAP-0710): commands DefenseClaw cannot fully read
-  { gap: "substrate-1 GAP-0710", page: "substrate/threat-model.mdx", section: "Known limits", has: ["A command that DefenseClaw cannot fully read and that touches hundreds of files takes up to about twice the time of its plainly written form."] },
+  { gap: "substrate-1 GAP-0710", page: "substrate/threat-model.mdx", section: "Known limits", has: ["A command that DefenseClaw cannot fully read and that touches hundreds of files takes longer to check than its plainly written form."] },
   // Documented limit the lead ruled (substrate-1 GAP-0886): very long commands
   { gap: "substrate-1 GAP-0886", page: "substrate/threat-model.mdx", section: "Known limits", has: ["On very long commands the laptop may alert at its evaluation limit where a Substrate actor blocks a private-key read."] },
   // Documented limit the lead ruled (substrate-1 GAP-0555): Claude settings edits in a sandbox without the kit

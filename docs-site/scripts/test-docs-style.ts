@@ -74,6 +74,16 @@ describe('docs style lint rules', () => {
       ['frontmatter'],
     );
   });
+
+  it('flags a description over 160 characters and accepts one at the limit', () => {
+    const page = (description: string) => `---\ntitle: T\ndescription: ${description}\n---\nBody.\n`;
+    const ok = 'a'.repeat(160);
+    assert.deepEqual(lintSource('a.mdx', page(ok)).map((f) => f.rule), []);
+    assert.deepEqual(lintSource('a.mdx', page(`"${ok}"`)).map((f) => f.rule), []);
+    assert.deepEqual(lintSource('a.mdx', page(ok + 'a')).map((f) => f.rule), ['description-length']);
+    assert.deepEqual(lintSource('a.mdx', page(`"${ok}a"`)).map((f) => f.rule), ['description-length']);
+    assert.equal(lintSource('a.mdx', page(ok + 'a'))[0].line, 3);
+  });
 });
 
 describe('docs site pages', () => {

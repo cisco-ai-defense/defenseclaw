@@ -1,6 +1,6 @@
 ---
 title: Configure a standalone deployment
-description: Where the standalone enterprise config lives on Windows, Linux and macOS, the keys every config needs, how to choose the AI agents to protect, every enterprise setting with its default, and how the network proxy works.
+description: Find where the standalone enterprise config lives on Windows, Linux and macOS, the required keys, how to choose agents, each setting and the proxy.
 keywords:
   - DefenseClaw enterprise config
   - config.yaml managed_enterprise
@@ -41,6 +41,7 @@ The config is the only file you write. The lifecycle keeps these records next to
 | File | What it holds |
 | --- | --- |
 | `config.generation.json` | The config generation: `generation`, `config_sha256`, `previous_config_sha256` (the digest of the config the record replaced, empty when there was no readable record), `actor` (`lifecycle`, `migration`, or a user), `reason` and `written_at`. Some writes add `local_actor` (the local account behind the actor) and `generation_reset` (`true` when there was no readable earlier record, as at a first install; on Windows an `ensure` that repairs a missing record keeps the proven count and says `(recovered config generation)` in `reason` instead). Bundle installs add `bundle_id`, `bundle_version`, `signer_key_id` and `bundle_dir` (the bundle store folder for that version), and a rollback generation adds the `transaction_*` fields. |
+| `migration-v9.json` | Written when `ensure` migrates a `config_version: 8` file: what moved, what conflicted and what was left out. `/opt/defenseclaw/bin/defenseclaw-gateway config migrate --config /etc/defenseclaw/config.yaml --ack` marks it read on Linux; on macOS run `/opt/cisco/defenseclaw/bin/defenseclaw-gateway config migrate --config /opt/cisco/defenseclaw/etc/config.yaml --ack`. |
 | `config.yaml.lock` | The lock every config writer takes. |
 
 On Linux and macOS the lifecycle directory (`/var/lib/defenseclaw-enterprise` on Linux, root-only; `/opt/cisco/defenseclaw/lifecycle` on macOS) is separate from the config folder. It holds:

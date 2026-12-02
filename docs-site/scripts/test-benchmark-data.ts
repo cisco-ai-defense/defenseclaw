@@ -79,13 +79,13 @@ function sentenceHas(figure: string, keyword: RegExp) {
 
 describe('data/benchmarks.ts matches the benchmarks page', () => {
   it('the build the cascade charts are labelled with', () => {
-    const [index] = findTable(all, /^question$/i, /^build and date$/i);
+    const [index] = findTable(all, /^question$/i, /^(build and date|measured on)$/i);
     assert.ok(index, 'the "which benchmark answers which question" table');
-    const build = column(index, /^build and date$/i);
+    const build = column(index, /^(build and date|measured on)$/i);
     const section = column(index, /^section$/i);
     const row = index.rows.find((r) => r[section].includes(`#${BENCHMARK_ANCHORS.cascade}`));
     assert.ok(row, 'a row for the whole cascade');
-    assert.ok(row[build].startsWith(`${CASCADE_BUILD},`), `cascade build "${row[build]}" starts with "${CASCADE_BUILD},"`);
+    assert.ok(row[build].startsWith(CASCADE_BUILD), `cascade build "${row[build]}" starts with "${CASCADE_BUILD}"`);
   });
 
   it('pooled result: every setup and every column', () => {
@@ -154,7 +154,7 @@ describe('data/benchmarks.ts matches the benchmarks page', () => {
     sentenceHas(`${CASCADE_DATA.attackCases} attack cases`, new RegExp(`${CASCADE_DATA.benignCases} benign cases`));
     assert.ok(prose.includes('Thirteen third-party tool-call sets') && CASCADE_DATA.sets === '13', 'thirteen sets');
     sentenceHas(`${TIME_AND_COST.modelWaitSeconds} seconds`, /waits at most/i);
-    sentenceHas(`p99 ${TIME_AND_COST.rulesP99Ms} ms`, /rules-only/i);
+    sentenceHas(`p99 is ${TIME_AND_COST.rulesP99Ms} ms`, /rules-only/i);
     sentenceHas(`${TIME_AND_COST.cascadeP99Ms} ms`, /p99/i);
     sentenceHas(TIME_AND_COST.rulesSampleCalls, /rules-only calls/i);
     sentenceHas(`${TIME_AND_COST.judgeShareOfCalls} of the calls`, new RegExp(`${TIME_AND_COST.judgeRequests} requests for ${TIME_AND_COST.judgeCalls} calls`));

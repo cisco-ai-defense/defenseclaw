@@ -1,6 +1,6 @@
 ---
 title: Configuration
-description: ~/.defenseclaw/config.yaml schema for config_version 9, on-disk layout, which files are policy, derived or evidence, reload and restart rules, and per-connector files. The place to look up "where does this setting live?"
+description: Look up the ~/.defenseclaw/config.yaml schema for config_version 9, the on-disk layout, reload and restart rules, and which files are policy or evidence.
 keywords:
   - DefenseClaw configuration
   - DefenseClaw config.yaml
@@ -11,7 +11,7 @@ keywords:
 
 `~/.defenseclaw/config.yaml` is the source of truth for every decision an administrator makes. Setup commands, `defenseclaw config set` and the policy commands change it through one writer that validates before it writes; on a per-user install you can also edit it by hand. The running gateway validates the whole file on change and swaps in a new policy generation, so most changes need no restart; a change that does not validate leaves the previous generation running. The model behind this is on [Source of truth](/docs/reference/source-of-truth); the keys that need a restart are under [Reload without restart](#reload-without-restart).
 
-The current schema is `config_version: 9`. `defenseclaw config reference --format json-schema` prints the schema of every section with allowed values, and `defenseclaw config validate` checks a file.
+The current schema is `config_version: 9`. `defenseclaw config reference --format json-schema` prints the schema of every section with allowed values, and `defenseclaw config validate` checks a file. A `config_version: 8` file is migrated in memory when the gateway loads it.
 
 A refusal of an enumerated key lists only the values you can type: `guardrail.hook_fail_mode` lists `open` and `closed`, not an empty entry. `guardrail.connector` and `claw.mode` take the spellings `claude-code` and `claude_code`, in any letter case, and are read as `claudecode`. Words in the OpenShell settings (for example `enterprise.openshell.install`) mean the same in any letter case. On a managed standalone Linux or macOS host, `defenseclaw-gateway config validate` refuses a required sandbox pack that `ensure` refuses.
 

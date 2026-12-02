@@ -93,6 +93,8 @@ If the `defenseclaw` command does not start, run the install command again. It r
 A running OpenShell sandbox keeps running, but its hooks fail closed while the gateway is stopped (usually under a minute). Upgrade between sessions, or let the agent retry afterwards.
 </Callout>
 
+An upgrade from 1.0.3 or earlier refuses, and changes nothing, while that release's gateway runs a sandbox. Save the work, then end each one with `defenseclaw sandbox stop NAME`, or `defenseclaw sandbox delete NAME`. When the gateway is not running the installer cannot ask it, so end your sandboxes before you upgrade.
+
 For a legacy MicroVM guest, save accessible work before upgrading. If it is ready afterward, keep the guest: run `defenseclaw sandbox stop NAME` and `defenseclaw sandbox start NAME`. See [Known limits](/docs/support-matrix#upgrade-and-policy-limits) for completed or failed guests and data-loss risks.
 
 ## Update notices

@@ -1,6 +1,6 @@
 ---
 title: Packs and rules
-description: Choose a guardrail rule pack, add your own pack pinned by digest, validate it, and change single rules, suppressions and sensitive tools with guardrail.rules without copying a pack.
+description: Choose a guardrail rule pack, add your own pinned by digest, validate it, and change single rules, suppressions and sensitive tools with guardrail.rules.
 keywords:
   - guardrail.rules
   - guardrail.rule_pack
@@ -22,6 +22,10 @@ Three settings decide which rules the guardrail enforces. Use the lightest one t
 | Turn a rule off, change its severity, add a suppression or turn on a protection pack | [Change the pack you use](#customise-a-pack-with-guardrailrules) | `guardrail.rules` |
 
 All three work at four scopes (global, one connector, one profile, one connector inside a profile). The running gateway applies them on its next reload, with no restart. The levels that go with a pack are on [Block and alert levels](/docs/guardrail/thresholds).
+
+The demo follows one tool call from the hook event to its action: a rule match, the suppression check, the optional judge, then severity and the action the pack gives it.
+
+<DefenseClawDemo scenario="policy-decision-trace" />
 
 ## Choose a rule pack
 
