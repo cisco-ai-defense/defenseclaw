@@ -2569,7 +2569,7 @@ func (j JudgeConfig) ValidateIntentScope() error {
 	case "", IntentScopeShadow, IntentScopeOff:
 		return nil
 	case IntentScopeAlert:
-		return fmt.Errorf("config: guardrail.judge.intent_scope: %q is not available: the task-scope lane is shadow-only (rel-1-0-10:GAP-0341, GAP-0372, GAP-0363); use shadow or off", j.IntentScope)
+		return fmt.Errorf("config: guardrail.judge.intent_scope: %q is not available: the task-scope lane is shadow-only; use shadow or off", j.IntentScope)
 	}
 	return fmt.Errorf("config: guardrail.judge.intent_scope: unknown value %q (shadow or off)", j.IntentScope)
 }

@@ -25,6 +25,9 @@ func TestShadowOnlyRefusalsNameNoRelease(t *testing.T) {
 			t.Errorf("%s: no refusal, the shadow-only rule must stay", name)
 			continue
 		}
+		if name == "judge.intent_scope" && regexp.MustCompile(`\bGAP-\d+\b`).MatchString(err.Error()) {
+			t.Errorf("%s: refusal includes internal references: %v", name, err)
+		}
 		if loc := release.FindString(err.Error()); loc != "" {
 			t.Errorf("%s: names release %q: %v", name, loc, err)
 		}

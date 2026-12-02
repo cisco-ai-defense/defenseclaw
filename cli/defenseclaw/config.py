@@ -3690,7 +3690,7 @@ class GuardrailConfig:
             if scope == "alert":
                 raise ValueError(
                     "guardrail.judge.intent_scope: 'alert' is not available: the task-scope lane "
-                    "is shadow-only (rel-1-0-10:GAP-0341, GAP-0372, GAP-0363); use shadow or off"
+                    "is shadow-only; use shadow or off"
                 )
             raise ValueError(f"guardrail.judge.intent_scope: unknown value {self.judge.intent_scope!r} (shadow or off)")
         _validate_guardrail_level("guardrail.block_at", self.block_at)
