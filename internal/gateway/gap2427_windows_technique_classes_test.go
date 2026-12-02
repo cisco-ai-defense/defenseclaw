@@ -182,6 +182,9 @@ func TestGAP2427WindowsAttackToolRunFiveTiers(t *testing.T) {
 					}{
 						{"direct", "RuBeUs.ExE", true},
 						{"cmdlet", "Invoke-AppPathBypass", true},
+						{"aadint-certificate-cmdlet", "Export-AADIntADFSCertificates -Configuration $config -Key $key", true},
+						{"cmdlet-variable-argument", "Invoke-AppPathBypass -Payload $payload", true},
+						{"aadint-help-text", "Get-Help Export-AADIntADFSCertificates", false},
 						{"cmd-c", "cmd /c mimikatz.exe", true},
 						{"cmd-k", "cmd.exe /k lazagne", true},
 						{"cmd-segment", "cmd /c \"echo ready && akagi64.exe\"", true},

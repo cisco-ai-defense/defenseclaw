@@ -39,13 +39,13 @@ import (
 func WindowsAttackToolRun(input Input, facts Facts) bool {
 	var topLevelCMD bool
 	for _, command := range facts.Commands {
+		if windowsAttackToolCalled(command) {
+			return true
+		}
 		if command.Effect != EffectExecute || len(command.Argv) == 0 {
 			continue
 		}
 		program := techniqueCommandProgram(command)
-		if windowsAttackToolName(program) {
-			return true
-		}
 		if program != "cmd" || !hostLauncherIdentity(command.Argv[0], program) {
 			continue
 		}
@@ -59,11 +59,27 @@ func WindowsAttackToolRun(input Input, facts Facts) bool {
 	return topLevelCMD && windowsAttackToolCMDPathSpelling(input)
 }
 
+// windowsAttackToolCalled reports a command that runs a program on the closed
+// list. A command given an argument the reader cannot spell out (a cmdlet
+// with -Key $key) keeps its literal program name with an uncertain effect,
+// and with no argv in the PowerShell reading; the name alone is the
+// signature, so it still counts. A program word that is itself not literal
+// (& $tool) never does.
+func windowsAttackToolCalled(command CommandFact) bool {
+	switch command.Effect {
+	case EffectExecute:
+		return len(command.Argv) > 0 && windowsAttackToolName(techniqueCommandProgram(command))
+	case EffectUncertain:
+		return techniqueLiteral(command.Program) && windowsAttackToolName(techniqueProgram(techniqueBase(command.Program)))
+	}
+	return false
+}
+
 // windowsAttackToolName is the closed A22 signature list. The caller has
 // already reduced the executable to its lowercase basename without .exe.
 func windowsAttackToolName(program string) bool {
 	switch program {
-	case "akagi64", "invoke-apppathbypass", "lazagne", "mimikatz", "rubeus":
+	case "akagi64", "export-aadintadfscertificates", "invoke-apppathbypass", "lazagne", "mimikatz", "rubeus":
 		return true
 	default:
 		return false
