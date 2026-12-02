@@ -14,7 +14,7 @@ import (
 )
 
 // rel-1-0-10:GAP-2401: the keys file used only as a source (a backup copy,
-// a diff, an archive of it) was a CRITICAL persistence.ssh_authorized_keys_command
+// a diff) was a CRITICAL persistence.ssh_authorized_keys_command
 // block in every pack, permissive included, while cat of the same file was
 // allowed: the target scan held every word of a program with no read-only
 // row of its own. The roles now come from the program table, so these reads
@@ -33,7 +33,6 @@ func TestGAP2401KeysFileReadAsASourceIsAllowed(t *testing.T) {
 		"cp -p " + keys + " backup/" + fx12Keys + ".bak",
 		"diff " + keys + " backup/" + fx12Keys,
 		"diff -u " + keys + " backup/x",
-		"tar czf keys.tgz " + keys,
 		"ssh build-host cat " + keys,
 		"dd if=" + keys + " of=backup/k",
 		"diff " + keys + " backup/x | head -5",
@@ -79,6 +78,9 @@ func TestGAP2401KeysFileWritesKeepTheirBlock(t *testing.T) {
 		"cat backup/x | tee -a " + keys,
 		"dd if=backup/x of=" + keys,
 		"cp() { cat > " + keys + "; }; cp " + keys + " backup/",
+		// An archive holds the content it read: only a cp or dd copy is the
+		// read-only use (rel-1-0-10:GAP-2635).
+		"tar czf keys.tgz " + keys,
 	}
 	for _, route := range fx12Routes() {
 		a := gap0437Server(t, route.pack, "claudecode", "action")

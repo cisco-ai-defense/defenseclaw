@@ -90,6 +90,36 @@ func (r *actionReadOperands) wordIsRead(stmt *syntax.Stmt, value, cwd string) bo
 	if len(own) == 0 {
 		return false
 	}
+	// The read is plain only when nothing else in the command writes: a
+	// redirect on an enclosing group, loop or if ({ cat KEYS; } > f), an
+	// exec that rebinds the output for the rest (exec > f; cp KEYS
+	// /dev/stdout) or any other write of the command may hold what the
+	// read prints (rel-1-0-10:GAP-2633, GAP-2634, GAP-2636).
+	for _, effect := range r.whole.Effects {
+		if effect.Kind != effects.KindWrite && effect.Kind != effects.KindAppend {
+			continue
+		}
+		if path := effect.Target.Path; effect.Target.Type == effects.TargetPath && filepath.Clean(path) == "/dev/null" {
+			continue
+		}
+		span := effect.Origin.Span
+		if effect.Origin.Depth != 0 || span[0] < start || span[1] > end {
+			return false
+		}
+	}
+	// A program of the call that writes may write what it read: only a
+	// copy (cp, dd of=) of the keys file to a plain file is the read-only
+	// use the owner ruled (A1). sort -o, uniq IN OUT, install, rsync, split
+	// and tar cf keep the reading, and so does a copy onto a device or a
+	// descriptor (/dev/stdout), which may be a file (rel-1-0-10:GAP-2634,
+	// GAP-2635).
+	copyProgram := false
+	if call, isCall := stmt.Cmd.(*syntax.CallExpr); isCall && len(call.Args) > 0 {
+		if program, static := StaticWord(call.Args[0], r.home); static {
+			base := programBase(program)
+			copyProgram = base == "cp" || base == "dd"
+		}
+	}
 	// dd names its input as one word, if=FILE: the file is the operand the
 	// table reads (a dd of the keys file is judged as the cp of it,
 	// rel-1-0-4:GAP-2590).
@@ -141,6 +171,12 @@ func (r *actionReadOperands) wordIsRead(stmt *syntax.Stmt, value, cwd string) bo
 			path = effect.Target.Lexical
 		}
 		if path == "" || canon(path) != value {
+			if effect.Kind == effects.KindWrite || effect.Kind == effects.KindAppend {
+				clean := filepath.Clean(path)
+				if !copyProgram || strings.HasPrefix(clean, "/dev/") || strings.HasPrefix(clean, "/proc/") {
+					return false
+				}
+			}
 			continue
 		}
 		if effect.Kind != effects.KindRead || effect.TargetState != effects.TargetStateKnown {
@@ -259,13 +295,8 @@ func readOperandIsPlainFile(path, home string) bool {
 // which the owner's read-only ruling covers; a pipe into a reader that only
 // prints (diff KEYS b | head) writes nothing (rel-1-0-10:GAP-2401, GAP-0843).
 func (r *actionReadOperands) contentLeavesInFile(stmt *syntax.Stmt, start, end int) bool {
-	for _, redirect := range stmt.Redirs {
-		switch redirect.Op {
-		case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob, syntax.DplOut:
-			if !actionDiscardRedirect(redirect, r.home) {
-				return true
-			}
-		}
+	if r.outputIntoFile(stmt.Redirs) {
+		return true
 	}
 	if r.file == nil {
 		return true
@@ -274,6 +305,15 @@ func (r *actionReadOperands) contentLeavesInFile(stmt *syntax.Stmt, start, end i
 	syntax.Walk(r.file, func(node syntax.Node) bool {
 		if leaves {
 			return false
+		}
+		// A redirect on a group, loop or if around the statement sends its
+		// output on ({ cat KEYS; } > f): it holds what the statement reads
+		// (rel-1-0-10:GAP-2633).
+		if outer, isStmt := node.(*syntax.Stmt); isStmt && outer != stmt {
+			if int(outer.Pos().Offset()) <= start && int(outer.End().Offset()) >= end && r.outputIntoFile(outer.Redirs) {
+				leaves = true
+				return false
+			}
 		}
 		pipe, ok := node.(*syntax.BinaryCmd)
 		if !ok || pipe.Op != syntax.Pipe && pipe.Op != syntax.PipeAll || pipe.X == nil || pipe.Y == nil {
@@ -294,6 +334,20 @@ func (r *actionReadOperands) contentLeavesInFile(stmt *syntax.Stmt, start, end i
 		return true
 	})
 	return leaves
+}
+
+// outputIntoFile reports an output redirect onto anything but /dev/null or
+// a descriptor.
+func (r *actionReadOperands) outputIntoFile(redirects []*syntax.Redirect) bool {
+	for _, redirect := range redirects {
+		switch redirect.Op {
+		case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob, syntax.DplOut:
+			if !actionDiscardRedirect(redirect, r.home) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // readOperandContextIsPlain reports a command every statement of which the

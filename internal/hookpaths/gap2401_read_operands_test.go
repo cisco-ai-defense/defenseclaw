@@ -39,7 +39,9 @@ func TestGAP2401ProgramTableReadOperandsAreNoWriteTargets(t *testing.T) {
 		{"cp " + keys + " backup/", ""},
 		{"cp -p " + keys + " backup/x.bak", ""},
 		{"diff " + keys + " backup/" + keysName, ""},
-		{"tar czf keys.tgz " + keys, ""},
+		// tar writes the content it read into the archive: no read-only use
+		// (only a cp or dd copy is, owner A1; rel-1-0-10:GAP-2635).
+		{"tar czf keys.tgz " + keys, "protected-target"},
 		{"cd backup && cp " + keys + " .", ""},
 		{"cp backup/" + keysName + " ~/.ssh/", "protected-target"},
 		{"cp backup/x " + keys, "protected-target"},
