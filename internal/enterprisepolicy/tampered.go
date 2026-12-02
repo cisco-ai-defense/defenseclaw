@@ -20,7 +20,8 @@ import (
 // TamperedDropIns lists the machine-policy drop-ins DefenseClaw owns whole
 // and published (an ownership record names them) whose bytes are no longer
 // the ones it wrote, or that are gone: the Claude Code managed-settings
-// drop-in and the GitHub Copilot CLI policy.d drop-in. The standalone Unix
+// drop-in, its version floor drop-in and the GitHub Copilot CLI policy.d
+// drop-in. The standalone Unix
 // hook guardian checks them between lifecycle runs, because an edited or
 // deleted drop-in left the hooks off for every user until an administrator
 // ran repair (GAP-1178, GAP-1348). DefenseClaw's part of the shared Codex
@@ -43,6 +44,20 @@ func TamperedDropIns(opts Options) []string {
 		current, exists, err := readPolicyFile(opts, record.Path)
 		if err != nil || !exists || sha256Hex(current) != record.PostimageSHA256 {
 			tampered = append(tampered, record.Path)
+		}
+	}
+	// The Claude Code version floor drop-in is DefenseClaw's whole on Linux
+	// and macOS once a record names it (claudeFloorKeptWhole): an edited or
+	// deleted floor left Claude Code without its minimum version, with
+	// verify green after repair (GAP-2419).
+	if opts.goos() != "windows" {
+		if path, err := ClaudeVersionFloorPath(opts); err == nil {
+			if record, err := loadRecord(opts, claudeVersionFloorRecord); err == nil && publishedByRecord(record, path) {
+				current, exists, err := readPolicyFile(opts, path)
+				if err != nil || !exists || sha256Hex(current) != record.PostimageSHA256 {
+					tampered = append(tampered, path)
+				}
+			}
 		}
 	}
 	return tampered

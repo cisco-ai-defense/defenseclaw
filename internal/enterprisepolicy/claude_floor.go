@@ -321,7 +321,8 @@ func planClaudeVersionFloorFrom(opts Options, sources []claudeSource, higher []h
 	plan := claudeFloorPlan{mode: opts.claudeVersionFloorMode(), floor: claudeVersionFloorFor(opts), path: path, current: current, exists: exists, record: record}
 	plan.owned = plan.exists && plan.record != nil && plan.record.Path == path &&
 		sha256Hex(plan.current) == plan.record.PostimageSHA256 ||
-		claudeFloorAdoptable(opts, plan.record, path, plan.current, plan.exists)
+		claudeFloorAdoptable(opts, plan.record, path, plan.current, plan.exists) ||
+		plan.exists && claudeFloorKeptWhole(opts, plan.record, path)
 	for _, source := range sources {
 		if plan.owned && source.name == path {
 			continue
@@ -351,6 +352,20 @@ func planClaudeVersionFloorFrom(opts Options, sources []claudeSource, higher []h
 		plan.adminOutranks = plan.admin.higher || plan.admin.source == path || claudeDropInSortsAfterFloor(opts, plan.admin.source)
 	}
 	return plan
+}
+
+// claudeFloorKeptWhole reports, on Linux and macOS, a drop-in DefenseClaw's
+// record names: it is DefenseClaw's whole, like the hook drop-in, whatever it
+// holds now. An edit, an emptied file, a delete or a mode or owner change is
+// tampering that the guardian lists (TamperedDropIns) and the next publish
+// puts back, never an administrator floor: taken as one, `{}` removed the
+// floor and repair pinned that view as trusted (GAP-2419). An administrator
+// sets their own value in managed-settings.json, another drop-in or the
+// managed preferences, which withdraws DefenseClaw's, or sets version_floor
+// to report or off. A file under the name with no record of DefenseClaw's
+// stays the administrator's. The Windows lifecycle keeps its own rule.
+func claudeFloorKeptWhole(opts Options, record *ownershipRecord, path string) bool {
+	return opts.goos() != "windows" && publishedByRecord(record, path)
 }
 
 // claudeFloorAdoptable reports a drop-in that DefenseClaw's record names and

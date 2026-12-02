@@ -172,7 +172,7 @@ func deleteRecord(opts Options, connector string) error {
 // another drop-in, which DefenseClaw never touches. Copilot can share its
 // drop-in with independent handlers, which its surgical strip preserves.
 func reservedDropIn(connector string) bool {
-	return connector == ConnectorClaudeCode
+	return connector == ConnectorClaudeCode || connector == claudeVersionFloorRecord
 }
 
 // keepsRecordedPreimage reports whether a publish over a file changed since
