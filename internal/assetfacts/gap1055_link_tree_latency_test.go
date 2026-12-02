@@ -33,7 +33,7 @@ func pnpmLikeTree(t *testing.T, proj string, packages, links int) {
 		target := filepath.Join("..", "..", fmt.Sprintf("p%04d@1", dep), "node_modules", fmt.Sprintf("p%04d", dep))
 		name := filepath.Join(dir, fmt.Sprintf("d%05d", l))
 		if l < packages {
-			dir, name = filepath.Join(proj, "node_modules"), filepath.Join(proj, "node_modules", fmt.Sprintf("p%04d", l))
+			name = filepath.Join(proj, "node_modules", fmt.Sprintf("p%04d", l))
 			target = filepath.Join(".pnpm", fmt.Sprintf("p%04d@1", l), "node_modules", fmt.Sprintf("p%04d", l))
 		}
 		linkOrSkip(t, target, name)
