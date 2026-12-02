@@ -3491,15 +3491,22 @@ func loadWindowsEnterpriseStandaloneConfig(path string) (*config.Config, error) 
 	if _, err := os.Stat(path); err != nil {
 		return nil, err
 	}
-	restore := setTemporaryEnvironment(map[string]string{
-		managed.ConfigPathEnv:            path,
+	restore := setTemporaryEnvironment(windowsStandaloneServiceEnvironment(layout, path))
+	defer restore()
+	return config.LoadManagedFileForLifecycleRecovery(path)
+}
+
+// windowsStandaloneServiceEnvironment is the environment the gateway service
+// and the guardian run with for the installed layout, with configPath as its
+// config.yaml: an administrator's own prompt carries none of it.
+func windowsStandaloneServiceEnvironment(layout managed.StandaloneLayout, configPath string) map[string]string {
+	return map[string]string{
+		managed.ConfigPathEnv:            configPath,
 		"DEFENSECLAW_HOME":               layout.DataDir,
 		managed.DeploymentModeEnv:        managed.DeploymentModeManagedEnterprise,
 		managed.EnterpriseProfileEnv:     managed.ProfileStandalone,
 		managed.WindowsServiceAccountEnv: layout.ServiceUser,
-	})
-	defer restore()
-	return config.LoadManagedFileForLifecycleRecovery(path)
+	}
 }
 
 // windowsEnterpriseConfigAPIPort returns the gateway.api_port of path (the

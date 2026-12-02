@@ -93,7 +93,9 @@ func healWindowsStandaloneRightsOnlyDrift(scope windowsRightsOnlyHealScope) []st
 // so no writer runs in between, and records no generation (the bytes do not
 // change); claim takes the lifecycle's ownership of config.yaml, and a run
 // that owns it is left alone. It needs the gateway service account the
-// canonical config descriptor names, which the guardian's environment holds.
+// canonical config descriptor names, which the guardian's environment holds
+// (repairWindowsEnterpriseRightsOnlyDrift pins it from the installed
+// layout); a process without it logs a named skip.
 func healWindowsManagedConfigRightsOnlyDrift(path string, claim func() managedConfigOwnership) (bool, error) {
 	const label = "managed config"
 	path = strings.TrimSpace(path)
@@ -102,6 +104,12 @@ func healWindowsManagedConfigRightsOnlyDrift(path string, claim func() managedCo
 	}
 	account, ok := windowsConfigRightsOnlyAccount(path)
 	if !ok {
+		managed.EmitResilienceEventOnce(path, managed.MarkerSkip, map[string]string{
+			"action": managed.RightsOnlyHealAction,
+			"path":   path,
+			"reason": "the access list of config.yaml drifted, but this process does not know the gateway service account " +
+				"its administrator-only access list grants, so it was not healed",
+		})
 		return false, nil
 	}
 	if claim != nil {
@@ -183,9 +191,18 @@ func publishWindowsManagedConfigFresh(path string, data []byte, account string) 
 // repairWindowsEnterpriseRightsOnlyDrift is the heal for an elevated
 // `enterprise windows repair`, before anything reads the files. The heal
 // refuses under the standalone scope only, which Setup's own process lacks
-// (GAP-1048), so it is pinned for the call.
+// (GAP-1048), so it is pinned for the call. An administrator's own prompt
+// also lacks the gateway service's pins, from which the config.yaml heal
+// names the gateway account its access list grants, so a process without
+// them takes them from the installed layout for the call, as the installed
+// config is loaded.
 func repairWindowsEnterpriseRightsOnlyDrift() []string {
 	defer pinWindowsStandaloneTrustScope()()
+	if strings.TrimSpace(os.Getenv(managed.WindowsServiceAccountEnv)) == "" {
+		if layout, err := hookcli.WindowsManagedLayout.Standalone(); err == nil && strings.TrimSpace(layout.ServiceUser) != "" {
+			defer setTemporaryEnvironment(windowsStandaloneServiceEnvironment(layout, layout.ConfigPath))()
+		}
+	}
 	return healWindowsStandaloneRightsOnlyDrift(windowsRightsOnlyHealScope{
 		config: true, configClaim: windowsEnterpriseConfigLifecycleClaim,
 	})

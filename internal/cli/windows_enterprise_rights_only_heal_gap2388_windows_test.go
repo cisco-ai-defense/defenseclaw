@@ -167,6 +167,58 @@ func TestGAP2388ConfigRightsOnlyHealRefusals(t *testing.T) {
 	})
 }
 
+// An elevated `enterprise windows repair` from an administrator's own prompt
+// (no gateway service pins in its environment) heals config.yaml: it takes
+// the gateway service account from the installed layout for the call and
+// puts the environment back after it. Without a layout it logs a named skip.
+func TestGAP2388RepairHealsConfigFromAnAdministratorPrompt(t *testing.T) {
+	path, calls := configRightsOnlyFixture(t)
+	windowsConfigRightsOnlyAccount = managed.StandaloneManagedTreeAccount
+	t.Cleanup(setTemporaryEnvironment(map[string]string{
+		managed.ConfigPathEnv: "", "DEFENSECLAW_HOME": "", managed.DeploymentModeEnv: "", managed.WindowsServiceAccountEnv: "",
+	}))
+	claude, codex, claim := windowsRightsOnlyHealClaude, windowsRightsOnlyHealCodex, windowsEnterpriseConfigLifecycleClaim
+	standalone, sink := hookcli.WindowsManagedLayout.Standalone, managed.ReportResilienceEvent
+	t.Cleanup(func() {
+		windowsRightsOnlyHealClaude, windowsRightsOnlyHealCodex, windowsEnterpriseConfigLifecycleClaim = claude, codex, claim
+		hookcli.WindowsManagedLayout.Standalone, managed.ReportResilienceEvent = standalone, sink
+	})
+	windowsRightsOnlyHealClaude = func() (bool, error) { return false, nil }
+	windowsRightsOnlyHealCodex = func(string) (bool, error) { return false, nil }
+	released := 0
+	windowsEnterpriseConfigLifecycleClaim = ownedConfigClaim(&released)
+	var skips []map[string]string
+	managed.ReportResilienceEvent = func(marker string, fields map[string]string) {
+		if marker == managed.MarkerSkip && fields["action"] == managed.RightsOnlyHealAction {
+			skips = append(skips, fields)
+		}
+	}
+	if account, ok := windowsConfigRightsOnlyAccount(path); ok {
+		t.Fatalf("the test environment already names the gateway account %q", account)
+	}
+
+	hookcli.WindowsManagedLayout.Standalone = func() (managed.StandaloneLayout, error) {
+		return managed.StandaloneLayout{}, os.ErrNotExist
+	}
+	if got := repairWindowsEnterpriseRightsOnlyDrift(); len(got) != 0 || len(*calls) != 0 {
+		t.Fatalf("repair without a layout healed %q (calls %d)", got, len(*calls))
+	}
+	if len(skips) != 1 || skips[0]["path"] != path || !strings.Contains(skips[0]["reason"], "gateway service account") {
+		t.Fatalf("skip lines %v, want one naming %s", skips, path)
+	}
+
+	hookcli.WindowsManagedLayout.Standalone = func() (managed.StandaloneLayout, error) {
+		return managed.StandaloneLayout{ConfigPath: path, DataDir: filepath.Dir(path), ServiceUser: `NT AUTHORITY\LOCAL SERVICE`}, nil
+	}
+	got := repairWindowsEnterpriseRightsOnlyDrift()
+	if len(got) != 1 || !strings.Contains(got[0], "config.yaml") || len(*calls) != 1 || released != 1 {
+		t.Fatalf("repair healed %q (calls %d, released %d), want config.yaml once inside the claim", got, len(*calls), released)
+	}
+	if account := os.Getenv(managed.WindowsServiceAccountEnv); account != "" {
+		t.Fatalf("the repair left the gateway account %q in the environment", account)
+	}
+}
+
 // The guardian heals all three files; Setup's capture leaves config.yaml to
 // the run that owns it. Every heal line names the file.
 func TestGAP2388RightsOnlyHealScope(t *testing.T) {
