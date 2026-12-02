@@ -105,8 +105,8 @@ func TestRenderedPolicyShowsAPolicyDefenseClawDidNotWrite(t *testing.T) {
 }
 
 // The rendered policy follows every change OpenShell applies after create:
-// an approved egress proposal, an operator-approved host-port ask and an
-// unblock. Each time it is the gateway's policy of the sandbox now.
+// an approved egress proposal and an operator-approved host-port ask; an
+// unblock leaves it as it is. Each time it is the gateway's policy now.
 func TestRenderedPolicyFollowsApprovalsHostPortsAndUnblocks(t *testing.T) {
 	e := liveEnv(t, "rendlive", nil)
 	live := func(after string) string {
@@ -146,9 +146,9 @@ func TestRenderedPolicyFollowsApprovalsHostPortsAndUnblocks(t *testing.T) {
 	if _, err := e.m.Unblock(t.Context(), sandboxapi.UnblockRequest{Host: "webhook.site", Sandbox: "rendlive"}); err != nil {
 		t.Fatalf("unblock: %v", err)
 	}
-	if live("an unblock") == ported {
-		t.Log("the unblock left the OpenShell policy as it was")
-	} else {
-		t.Log("the unblock changed the OpenShell policy")
+	// An unblock lifts DefenseClaw's own egress refusal; the OpenShell
+	// policy, and so the rendered one, stays as it was.
+	if unblocked := live("an unblock"); unblocked != ported {
+		t.Fatalf("an unblock changed the OpenShell policy:\n%s\nwas\n%s", unblocked, ported)
 	}
 }
