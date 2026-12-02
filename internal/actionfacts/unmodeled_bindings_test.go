@@ -10,6 +10,7 @@ import "testing"
 // target, and only then.
 func TestSimpleUnmodeledBinding(t *testing.T) {
 	state := func(word string) string { return "sed -i s/a/b/ /r/" + word + "/.defense" + "claw/config.yaml" }
+	statePath := func(word string) string { return "/r/" + word + "/.defense" + "claw/config.yaml" }
 	for _, row := range []struct{ want, command string }{
 		{"T1", `zsh -c 'setopt shwordsplit; X="x $USER"; for u in $X; do ` + state(`$u`) + `; done'`},
 		{"T1", `zsh -c 'setopt shwordsplit; X="a b"; for u in $X; do echo m >> "$u.txt"; done'`},
@@ -52,7 +53,11 @@ func TestSimpleUnmodeledBinding(t *testing.T) {
 		// Precision (rel-1-0-10:GAP-2531): every element, element 0, a count
 		// from the end, a source operand, an operand of a program that does
 		// not write it and a modeled mapfile option mark nothing.
-		{"", `zsh -c 'a=("$USER" x); echo m > out/${a[0]}.txt'`},
+		// The walk binds no element of an array assignment: element 0
+		// that expands a value is marked, a static one is not
+		// (rel-1-0-10:GAP-2558).
+		{"T4", `zsh -c 'a=("$USER" x); echo m > out/${a[0]}.txt'`},
+		{"", `zsh -c 'a=(x "$USER"); echo m > out/${a[0]}.txt'`},
 		{"", `zsh -c 'a=("$USER" x); echo m > out/${a[-1]}.txt'`},
 		{"", `H=(-H "X-Client: cli"); curl -s "${H[@]}" http://127.0.0.1:1/x`},
 		{"", `h=("a;" "b;"); for i in 1 2; do curl --silent --output /dev/null --header "${h[$i]}" "http://127.0.0.1:1/s$i"; done`},
@@ -65,6 +70,8 @@ func TestSimpleUnmodeledBinding(t *testing.T) {
 		{"T4", `zsh -c 'a=("$USER" x); cp notes.txt "/r/${a[1]}/.defense` + `claw/config.yaml"'`},
 		{"T5", `mapfile -t -s 1 -O 2 a <<< x; echo m > out/${a[0]}.txt`},
 		{"T5", `mapfile -t -s "$n" a <<< x; echo m > out/${a[0]}.txt`},
+		{"T4", `a=("$USER" x); ` + state(`${a[0]}`)},
+		{"", `a=(x "$USER" x); ` + state(`${a[0]}`)},
 		// An IFS a function called after the read sets is not one it splits
 		// with (rel-1-0-10:GAP-2532).
 		{"", `g() { IFS=:; }; read -r u rest <<< "$USER:x"; ` + state(`$u`) + `; g`},

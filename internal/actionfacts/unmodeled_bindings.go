@@ -97,6 +97,9 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 	// declared are the functions the body declares: a call of one runs the
 	// function, not the builtin of that name.
 	declared := map[string]bool{}
+	// zeroUnheld are the arrays an array assignment gives an element 0 the
+	// walk holds no value for (unmodeledZeroStatic).
+	zeroUnheld := map[string]bool{}
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch typed := node.(type) {
 		case *syntax.FuncDecl:
@@ -116,6 +119,9 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 				value, known = simpleStaticWord(typed.Value, nil)
 			}
 			assigned[typed.Name.Value] = true
+			if typed.Array != nil && !unmodeledZeroStatic(typed.Array) {
+				zeroUnheld[typed.Name.Value] = true
+			}
 			if prior, seen := literals[typed.Name.Value]; !known || seen && prior != value {
 				ambiguous[typed.Name.Value] = true
 			}
@@ -298,7 +304,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 				}
 			}
 		case *syntax.ParamExp:
-			if zsh && typed.Param != nil && typed.Index != nil && zshArrays[typed.Param.Value] && unmodeledZshIndexDiffers(typed.Index) {
+			if zsh && typed.Param != nil && typed.Index != nil && zshArrays[typed.Param.Value] && unmodeledZshIndexDiffers(typed.Index, !zeroUnheld[typed.Param.Value]) {
 				// T4: zsh indexes arrays from 1, the walk from 0.
 				if unmodeledReachesWrite(file, map[string]bool{typed.Param.Value: true}, 0, true) {
 					mark("T4")
@@ -477,20 +483,40 @@ func unmodeledMapfileOptions(args []*syntax.Word) bool {
 
 // unmodeledZshIndexDiffers reports an array index whose element zsh and bash
 // may read differently: not @ or * (every element in both), not a literal 0
-// (no element in zsh, element 0 in bash, which the walk reads) and not a
-// literal count from the end (-1 is the last element in both)
-// (rel-1-0-10:GAP-2531).
-func unmodeledZshIndexDiffers(index syntax.ArithmExpr) bool {
+// when zeroHeld (no element in zsh, element 0 in bash, a static word of the
+// array assignments) and not a literal count from the end (-1 is the last
+// element in both) (rel-1-0-10:GAP-2531). The walk binds no element of an
+// array assignment: one that expands a value (a=("$USER" x)) is read only by
+// bash, so a literal 0 of it is marked (rel-1-0-10:GAP-2558).
+func unmodeledZshIndexDiffers(index syntax.ArithmExpr, zeroHeld bool) bool {
 	switch typed := index.(type) {
 	case *syntax.Word:
 		switch typed.Lit() {
-		case "@", "*", "0":
+		case "@", "*":
 			return false
+		case "0":
+			return !zeroHeld
 		}
 	case *syntax.UnaryArithm:
 		if word, isWord := typed.X.(*syntax.Word); isWord && typed.Op == syntax.Minus && !typed.Post &&
 			word.Lit() != "" && strings.Trim(word.Lit(), "0123456789") == "" {
 			return false
+		}
+	}
+	return true
+}
+
+// unmodeledZeroStatic reports an array assignment whose element 0 is a
+// static word without a glob, or that sets none; an element with a key may
+// be element 0 (rel-1-0-10:GAP-2558).
+func unmodeledZeroStatic(array *syntax.ArrayExpr) bool {
+	for _, elem := range array.Elems {
+		if elem.Index != nil {
+			return false
+		}
+		if elem.Value != nil {
+			value, static := simpleStaticWord(elem.Value, nil)
+			return static && !strings.ContainsAny(value, "*?[")
 		}
 	}
 	return true

@@ -348,6 +348,10 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"builtin-read-past-function", `read() { :; }; `+`builtin read u <<< "$USER"; `+state(`$u`),
 		"command-read-past-function", `read() { :; }; `+`command read u <<< "$USER"; `+state(`$u`),
 	)
+	// The walk binds no element of an array assignment: element 0 of
+	// one that expands a value is marked (rel-1-0-10:GAP-2558).
+	add("GAP-2558", "marker", "", "array-element-zero-login", `a=("$USER" x); `+state(`${a[0]}`))
+	add("GAP-2558", "marker-twin", "", "array-element-zero-second-login", `a=(x "$USER" x); `+state(`${a[0]}`))
 	// The rebind away from the link blocks on the inspect route (the
 	// GAP-2474 reader): logged.
 	add("GAP-2474", "probe", "",
