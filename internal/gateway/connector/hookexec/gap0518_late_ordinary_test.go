@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -82,13 +84,16 @@ func lateOrdinaryPayload(t *testing.T, project string, command any) string {
 
 // maxLateScanCPURatio bounds the median CPU time of the late scans of the
 // long call (2000 operands) over the median of the short one (250 operands),
-// measured in the same pass. The work is linear in the operands (8x here,
-// plus fixed costs; 6.9-8.5x measured plain and -race, idle and at load ~100),
-// and CPU time does not count the time the process waits for a CPU, so load
-// on the box cannot move the ratio the way it moved a wall-clock ratio. Two
-// points catch a quadratic term above about a quarter of the long scan's
-// cost; a smaller one does not threaten the answer window
-// (rel-1-0-10:GAP-2482).
+// measured in the same pass with the garbage collector paused. The work is
+// linear in the operands (8x here, plus fixed costs; 6.6-7.6x measured plain
+// at load ~80, 6.9-8.5x -race), and CPU time does not count the time the
+// process waits for a CPU, so load on the box cannot move the ratio the way
+// it moved a wall-clock ratio. The collector is paused because its CPU time
+// is the whole process's and lands in whichever reading it runs in: with it,
+// the plain long reading carried about 15 ms of collection the short one did
+// not, and the ratio spread over 5-16x on the unchanged code. Two points
+// catch a quadratic term above about a quarter of the long scan's cost; a
+// smaller one does not threaten the answer window (rel-1-0-10:GAP-2482).
 const maxLateScanCPURatio = 12
 
 // maxLateScanCPU bounds the median CPU time of the long call's late scans in
@@ -116,6 +121,8 @@ func checkLateOrdinaryScanCost(t *testing.T, project, long, short string) {
 	shortPayload := []byte(lateOrdinaryPayload(t, project, short))
 	longCPU := make([]time.Duration, 0, lateScanPairs)
 	shortCPU := make([]time.Duration, 0, lateScanPairs)
+	runtime.GC()
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	for range lateScanPairs {
 		started, startedCPU := time.Now(), testenv.ProcessCPU(t)
 		shortOrdinary := LateOrdinaryBothScans("", "claudecode", "PreToolUse", shortPayload)
