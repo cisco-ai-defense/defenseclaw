@@ -94,13 +94,17 @@ func TestJudgeUnavailableHookOutputWithAnotherVerdictReason(t *testing.T) {
 
 func TestJudgeUnavailableHookOutputKeepsMatchedRule(t *testing.T) {
 	const privateTitle = "private draft from the request"
-	for _, tc := range []struct{ event, localAction, ruleID string }{
-		{"PreToolUse", guardrailActionBlock, "PATH-SSH-KEY"},
-		{"UserPromptSubmit", guardrailActionAlert, "FIXTURE-RULE"},
+	for _, tc := range []struct{ name, event, localAction, ruleID, heading string }{
+		{"PreToolUse", "PreToolUse", guardrailActionBlock, "PATH-SSH-KEY", ""},
+		{"UserPromptSubmit", "UserPromptSubmit", guardrailActionAlert, "FIXTURE-RULE", ""},
+		{"detection-only", "PreToolUse", guardrailActionAlert, "FIXTURE-INDICATOR", "detection-only: tool-call patterns alone cannot block; "},
 	} {
-		t.Run(tc.event, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			v := judgeNoVerdictFailClosedVerdict(judgeNoVerdictStrict, judgeFallbackError)
-			local := &ToolInspectVerdict{Action: tc.localAction, Reason: "matched: " + tc.ruleID + ":" + privateTitle}
+			local := &ToolInspectVerdict{
+				Action: tc.localAction,
+				Reason: tc.heading + "matched: " + tc.ruleID + ":" + privateTitle,
+			}
 			verdict := mergeWithJudgeVerdict(local, v)
 			if verdict.Action != guardrailActionBlock {
 				t.Fatalf("merged action = %q, want block", verdict.Action)
@@ -128,15 +132,18 @@ func TestJudgeUnavailableHookOutputKeepsMatchedRule(t *testing.T) {
 }
 
 func TestJudgeUnavailableHookOutputIgnoresLabelsInsideOtherReasons(t *testing.T) {
-	const unrelatedID = "UNRELATED-REFERENCE"
+	unrelatedID := "s" + "k-" + strings.Repeat("fixture", 5)
 	v := judgeNoVerdictFailClosedVerdict(judgeNoVerdictStrict, judgeFallbackError)
 	local := &ToolInspectVerdict{Reason: "other verdict; matched: " + unrelatedID + ": local note"}
 	verdict := mergeWithJudgeVerdict(local, v)
 	resp := codexResponseFor("PreToolUse", verdict.Action, verdict.Action, verdict.Severity,
 		verdict.Reason, verdict.Findings, "action", false)
 	message := hookDenyReason(t, resp.Action, resp.CodexOutput)
-	if !strings.Contains(message, "JUDGE-UNAVAILABLE") || strings.Contains(message, unrelatedID) {
-		t.Errorf("deny reason = %q, want the fixed outage alone", message)
+	if strings.Contains(message, unrelatedID) {
+		t.Fatal("deny reason included a label from an unrelated reason")
+	}
+	if !strings.Contains(message, "JUDGE-UNAVAILABLE") {
+		t.Errorf("deny reason = %q, want the fixed outage", message)
 	}
 }
 
