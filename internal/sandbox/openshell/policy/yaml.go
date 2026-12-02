@@ -205,12 +205,14 @@ func unshownFields(where string, v any, shown []string) []string {
 }
 
 // snakeCase spells a Go field name as a YAML key: CredentialBinding is
-// credential_binding, JSONRPCMaxBodyBytes is jsonrpc_max_body_bytes.
+// credential_binding, JSONRPCMaxBodyBytes is jsonrpc_max_body_bytes,
+// AllowedIPs is allowed_ips (a plural acronym stays one word).
 func snakeCase(name string) string {
 	r := []rune(name)
 	var b strings.Builder
 	for i, c := range r {
-		if i > 0 && unicode.IsUpper(c) && (unicode.IsLower(r[i-1]) || (i+1 < len(r) && unicode.IsLower(r[i+1]))) {
+		nextLower := i+1 < len(r) && unicode.IsLower(r[i+1]) && !(r[i+1] == 's' && i+2 == len(r))
+		if i > 0 && unicode.IsUpper(c) && (unicode.IsLower(r[i-1]) || nextLower) {
 			b.WriteByte('_')
 		}
 		b.WriteRune(unicode.ToLower(c))
