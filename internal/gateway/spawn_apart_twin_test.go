@@ -8,6 +8,7 @@ package gateway
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -26,6 +27,10 @@ func TestSpawnShapeCredentialReadKeepsTheAlertOfTheReadingApart(t *testing.T) {
 		filepath.Join(home, ".aws", "creden"+"tials"),
 		filepath.Join(home, ".config", "gcloud", "application_default_"+"credentials.json"),
 	}
+	// A netrc file read keeps both rules of its owner (the joined reading
+	// already alerts it), each named once.
+	netrc := filepath.Join(home, ".net"+"rc")
+	targets = append(targets, netrc)
 	for _, path := range append(append([]string(nil), targets...), filepath.Join(project, "README.md"), filepath.Join(project, "src", "main.go")) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
@@ -76,13 +81,23 @@ func TestSpawnShapeCredentialReadKeepsTheAlertOfTheReadingApart(t *testing.T) {
 			for _, reader := range readers {
 				w := append(append([]string(nil), reader...), target)
 				for name, args := range shapes(w) {
-					if got := hook(args); firstWord(got) == "allow" {
-						t.Errorf("%s hook %s %s %s: %q, want at least the alert of the reading apart", p.name, strings.Join(reader, " "), filepath.Base(target), name, got)
-					}
-					if p.name == "default" {
-						if got := inspect(args); firstWord(got) == "allow" {
-							t.Errorf("inspect %s %s %s: %q, want at least the alert of the reading apart", strings.Join(reader, " "), filepath.Base(target), name, got)
+					check := func(route, got string) {
+						if firstWord(got) == "allow" {
+							t.Errorf("%s %s %s %s %s: %q, want at least the alert of the reading apart", p.name, route, strings.Join(reader, " "), filepath.Base(target), name, got)
 						}
+						if fields := strings.Fields(got); len(fields) == 3 {
+							rules := strings.Split(fields[2], ",")
+							if len(slices.Compact(slices.Sorted(slices.Values(rules)))) != len(rules) {
+								t.Errorf("%s %s %s %s %s: %q names a rule twice", p.name, route, strings.Join(reader, " "), filepath.Base(target), name, got)
+							}
+						}
+						if target == netrc && !strings.Contains(got, "PATH-NETRC") {
+							t.Errorf("%s %s %s netrc %s: %q, want PATH-NETRC kept", p.name, route, strings.Join(reader, " "), name, got)
+						}
+					}
+					check("hook", hook(args))
+					if p.name == "default" {
+						check("inspect", inspect(args))
 					}
 				}
 			}

@@ -37,7 +37,9 @@ func spawnApartTwinRequest(request trustedActionRequest) (trustedActionRequest, 
 
 // withSpawnApartFindings returns findings with what the reading apart, apart,
 // holds stronger: a finding it raises (withOverLimitTwinFindings), and an
-// alert of a rule findings hold only as a record.
+// alert of a rule findings hold only as records. The alert takes the place of
+// the record of its own rule, or joins the records of the other rules of its
+// owner; a rule findings already hold past a record keeps its finding.
 func withSpawnApartFindings(findings, apart []RuleFinding) []RuleFinding {
 	findings = withOverLimitTwinFindings(findings, apart)
 	for _, alert := range apart {
@@ -45,11 +47,27 @@ func withSpawnApartFindings(findings, apart []RuleFinding) []RuleFinding {
 			continue
 		}
 		key := trustedActionFindingKey(alert.RuleID)
-		index := slices.IndexFunc(findings, func(finding RuleFinding) bool {
+		held, record := false, -1
+		for index, finding := range findings {
+			if trustedActionFindingKey(finding.RuleID) != key {
+				continue
+			}
+			if !finding.Proof.Recorded() {
+				held = true
+				break
+			}
+			if record < 0 && finding.RuleID == alert.RuleID {
+				record = index
+			}
+		}
+		switch {
+		case held:
+		case record >= 0:
+			findings[record] = withFloorRaiseOnlyOf(alert, findings[record])
+		case slices.ContainsFunc(findings, func(finding RuleFinding) bool {
 			return trustedActionFindingKey(finding.RuleID) == key
-		})
-		if index >= 0 && findings[index].Proof.Recorded() {
-			findings[index] = withFloorRaiseOnlyOf(alert, findings[index])
+		}):
+			findings = append(findings, alert)
 		}
 	}
 	return findings
