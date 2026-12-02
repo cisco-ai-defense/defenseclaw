@@ -1446,6 +1446,32 @@ def _skill_is_quarantined(app: AppContext, name: str, connector: str | None = No
         return False
 
 
+def _vendor_bundled_skill_on_any_connector(app: AppContext, name: str) -> tuple[str, dict[str, Any]] | None:
+    """The (connector, skill) of a vendor-bundled skill called ``name`` on any configured connector."""
+    for connector in _active_skill_connectors(app):
+        try:
+            info = _get_openclaw_skill_info(name, app, connector=connector)
+        except Exception:
+            continue
+        if info and bool(info.get("bundled")):
+            return connector, info
+    return None
+
+
+def _report_bundled_skill_skipped(
+    name: str, target: str, scan_dir: str, connector: str, as_json: bool
+) -> None:
+    """Say a vendor-bundled skill is discovery-only: it is neither scanned nor blocked."""
+    if as_json:
+        _emit_skill_json_payload(
+            _skill_scan_skipped_json_payload(name, scan_dir, reason="vendor-bundled", connector=connector)
+        )
+    else:
+        ux.echo(
+            f"SKIPPED: {target} — vendor-bundled skills are discovery-only and are not scanned or blocked"
+        )
+
+
 def _lost_quarantine_names(app: AppContext) -> set[str]:
     """Skills whose quarantine records all lost their held copy (deleted by hand)."""
     if app.store is None:
@@ -2206,19 +2232,9 @@ def scan(
         if info and _skill_info_path(info):
             scan_dir = _skill_info_path(info) or ""
             if bool(info.get("bundled")):
-                payload = _skill_scan_skipped_json_payload(
-                    str(info.get("name") or target),
-                    scan_dir,
-                    reason="vendor-bundled",
-                    connector=connector_flag,
+                _report_bundled_skill_skipped(
+                    str(info.get("name") or target), target, scan_dir, connector_flag, as_json
                 )
-                if as_json:
-                    _emit_skill_json_payload(payload)
-                else:
-                    ux.echo(
-                        f"SKIPPED: {target} — vendor-bundled skills are "
-                        "discovery-only and are not scanned or blocked"
-                    )
                 return
             if connector_flag:
                 from defenseclaw.commands import resolve_list_connector as _resolve_scan_connector
@@ -2306,6 +2322,18 @@ def scan(
                 err=True,
             )
             raise SystemExit(1)
+        bundled = _vendor_bundled_skill_on_any_connector(app, target)
+        if bundled:
+            # The skill list shows it, and --connector <name> says it is
+            # discovery-only: a bare name must not say it was not found.
+            _report_bundled_skill_skipped(
+                str(bundled[1].get("name") or target),
+                target,
+                _skill_info_path(bundled[1]) or "",
+                bundled[0],
+                as_json,
+            )
+            return
         click.echo(
             f"error: no skill named {target!r} was found in the configured skill folders. "
             "Run 'defenseclaw skill list' to see them, or pass the skill's folder path.",
