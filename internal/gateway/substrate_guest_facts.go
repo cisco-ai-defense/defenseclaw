@@ -92,6 +92,13 @@ type substrateGuestClaims struct {
 	// homePlaces are the places of the command's path words that the kit
 	// found private in the actor's home (kit.PathFact.PrivateHome).
 	homePlaces map[string]bool
+	// searchReadCommand is the shell command (kit.ShellCommandOf) whose
+	// credentials-file reads in the actor's file system the kit sent
+	// (kit.Facts.SearchReads), and searchReads those reads: the gateway
+	// cannot walk an actor folder a recursive search names
+	// (rel-1-0-10:GAP-2600).
+	searchReadCommand string
+	searchReads       []string
 	// protectedWord is set when the kit found, past the statement budget, a
 	// path word of the command with no other place that may reach a
 	// protected file (kit.PathFact.Protected; substrate-1 GAP-1156).
@@ -138,7 +145,7 @@ func substrateGuestClaimsFrom(ctx context.Context) *substrateGuestClaims {
 // tool), a link the payload's own argument.
 func substrateGuestClaimsOf(env substrateEnvelope) *substrateGuestClaims {
 	facts := env.Facts
-	if facts == nil || (len(facts.Proofs) == 0 && len(facts.Paths) == 0) ||
+	if facts == nil || (len(facts.Proofs) == 0 && len(facts.Paths) == 0 && len(facts.SearchReads) == 0) ||
 		len(facts.Paths) > maxSubstrateGuestPathFacts || len(facts.Proofs) > maxSubstrateGuestProofs {
 		return nil
 	}
@@ -151,6 +158,9 @@ func substrateGuestClaimsOf(env substrateEnvelope) *substrateGuestClaims {
 		}
 		if slices.Contains(facts.Proofs, kit.ProofProtectedWrite) {
 			claims.protectedWriteCommand = command
+		}
+		if reads := substrateGuestSearchReads(facts.SearchReads); len(reads) > 0 {
+			claims.searchReadCommand, claims.searchReads = command, reads
 		}
 		for _, fact := range facts.Paths {
 			if fact.Field != kit.CommandWordField || fact.Path == "" || !strings.Contains(command, fact.Path) {
@@ -242,11 +252,34 @@ func substrateGuestClaimsOf(env substrateEnvelope) *substrateGuestClaims {
 			claims.links = append(claims.links, substrateGuestLinkClaim{key: key, value: fact.Path, resolved: path.Clean(fact.Resolved), patch: true})
 		}
 	}
-	if claims.keyReadCommand == "" && claims.protectedWriteCommand == "" && len(claims.links) == 0 &&
+	if claims.keyReadCommand == "" && claims.protectedWriteCommand == "" && claims.searchReadCommand == "" && len(claims.links) == 0 &&
 		len(claims.placedWords) == 0 && len(claims.homePlaces) == 0 && !claims.protectedWord && !claims.cut {
 		return nil
 	}
 	return claims
+}
+
+// substrateGuestSearchReads are the kit's search reads the gateway takes:
+// each an absolute, clean actor path or the file-unknown "". A path that is
+// not one, or a read past kit.MaxSearchReads, is the file-unknown read: a
+// claim only adds a read, so a list the kit does not make is read as the
+// read it cannot name, never as none.
+func substrateGuestSearchReads(sent []string) []string {
+	var reads []string
+	unknown := false
+	for index, file := range sent {
+		if index >= kit.MaxSearchReads || file == "" || !path.IsAbs(file) || strings.ContainsAny(file, "\x00\r\n") {
+			unknown = true
+			continue
+		}
+		if file = path.Clean(file); !slices.Contains(reads, file) {
+			reads = append(reads, file)
+		}
+	}
+	if unknown {
+		reads = append(reads, "")
+	}
+	return reads
 }
 
 // substratePatchWriteHeaders are the apply_patch headers whose file the

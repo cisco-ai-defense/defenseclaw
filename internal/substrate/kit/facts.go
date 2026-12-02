@@ -191,7 +191,8 @@ func CollectFacts(connector, event string, payload []byte, attachCap int64) *Fac
 	if f.claimsCut {
 		f.Proofs = append(f.Proofs, ProofClaimsCut)
 	}
-	if len(f.Paths) == 0 && len(f.Files) == 0 && len(f.ProjectHooks) == 0 && len(f.Proofs) == 0 && !f.Truncated && !f.readsSkill {
+	if len(f.Paths) == 0 && len(f.Files) == 0 && len(f.ProjectHooks) == 0 && len(f.Proofs) == 0 && len(f.SearchReads) == 0 &&
+		!f.Truncated && !f.readsSkill {
 		return nil
 	}
 	return f
@@ -361,6 +362,9 @@ func addShellCommandFacts(f *Facts, connectorName, event string, payload []byte,
 		hookpaths.ActionMakePrivateKeyRead(command, cwd, home) {
 		f.Proofs = append(f.Proofs, ProofPrivateKeyRead)
 	}
+	if !unresolvedToolWorkdir {
+		f.SearchReads = searchReadsOf(command, cwd, home)
+	}
 	var words []hookpaths.CommandPathWord
 	// Every placed word is walked from the same working folders: one memo
 	// for this call walks each folder once, not once per word and pass. An
@@ -395,6 +399,39 @@ func addShellCommandFacts(f *Facts, connectorName, event string, payload []byte,
 		words = hookpaths.PlacedCommandPathWords(command, cwd, home)
 	}
 	addPlacedCommandWordFacts(f, words, cwd, home, len(f.Proofs) > 0, false, overBudget, memo)
+}
+
+// searchReadsOf is Facts.SearchReads of a shell command run in cwd: the
+// credentials files the laptop's resolve records for it here, in the
+// actor's file system, where its recursive searches' walks see the actor's
+// folders (rg's hidden rule, ignore files and globs, grep's --include and
+// the walk's skips are the laptop's). Only a call with a recursive search
+// uses them at the gateway. A read the resolve cannot place, or past
+// MaxSearchReads, is the one file-unknown "".
+func searchReadsOf(command, cwd, home string) []string {
+	facts := actionfacts.Analyze(actionfacts.Input{Tool: "Bash", Command: command, CWD: cwd, ActiveHome: home, DialectHint: actionfacts.DialectPOSIX})
+	var reads []string
+	unknown := false
+	for _, read := range facts.CredentialPathReads() {
+		file := read.Resolved
+		if file == "" {
+			file = read.Value
+		}
+		if file == "" || !filepath.IsAbs(file) {
+			unknown = true
+			continue
+		}
+		if file = filepath.Clean(file); !slices.Contains(reads, file) {
+			reads = append(reads, file)
+		}
+	}
+	if len(reads) > MaxSearchReads || unknown && len(reads) == MaxSearchReads {
+		reads, unknown = reads[:MaxSearchReads-1], true
+	}
+	if unknown {
+		reads = append(reads, "")
+	}
+	return reads
 }
 
 // addPlacedCommandWordFacts uses the p47b word and directory bound.

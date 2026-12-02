@@ -667,6 +667,12 @@ type credentialPathResolver struct {
 	rgIgnores *rgIgnoreReader
 	seen      map[PathFact]bool
 	reads     []PathFact
+	// client is the caller's own reads of the call's recursive searches,
+	// made in a file system this process cannot see
+	// (Input.ClientSearchCredentialReads); clientAdded is set once the
+	// first search took them.
+	client      []string
+	clientAdded bool
 }
 
 // credentialPathResult is the private record of one parse, made by the
@@ -687,6 +693,9 @@ type credentialPathResult struct {
 	// has its own, within the context it is read with). A channel: no
 	// reflection over Facts reaches its state (substrate-1:GAP-1110).
 	budget CredentialWalkBudget
+	// client is the caller's own reads of its recursive searches
+	// (Input.ClientSearchCredentialReads), dropped once resolved.
+	client []string
 	// The resolve's input, a copy of the parse's, dropped once resolved.
 	words    []credentialPathWord
 	cwd      string
@@ -723,9 +732,9 @@ func (l *credentialPathResult) getWithin(ctx context.Context) *credentialPathRec
 			if wait == nil {
 				wait = NewCredentialWalkBudget(ctx)
 			}
-			l.record = resolveCredentialPathReads(wait, l.words, l.cwd, l.home, l.commands, l.paths)
+			l.record = resolveCredentialPathReadsFor(wait, defaultCredentialPathLimits, l.client, l.words, l.cwd, l.home, l.commands, l.paths)
 		}
-		l.pending, l.words, l.commands, l.paths = false, nil, nil, nil
+		l.pending, l.words, l.commands, l.paths, l.client = false, nil, nil, nil, nil
 	})
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -755,10 +764,25 @@ func resolveCredentialPathReadsWithin(
 	commands []CommandFact,
 	paths []PathFact,
 ) *credentialPathRecord {
+	return resolveCredentialPathReadsFor(wait, limits, nil, words, cwd, home, commands, paths)
+}
+
+// resolveCredentialPathReadsFor is resolveCredentialPathReadsWithin with the
+// caller's own reads of its recursive searches (client, from
+// Input.ClientSearchCredentialReads).
+func resolveCredentialPathReadsFor(
+	wait CredentialWalkBudget,
+	limits credentialPathLimits,
+	client []string,
+	words []credentialPathWord,
+	cwd, home string,
+	commands []CommandFact,
+	paths []PathFact,
+) *credentialPathRecord {
 	if !credentialPathResolveNeeded(words, commands) {
 		return nil
 	}
-	r := &credentialPathResolver{cwd: cwd, home: home, commands: commands, wait: wait}
+	r := &credentialPathResolver{cwd: cwd, home: home, commands: commands, wait: wait, client: client}
 	counted := make(map[int64]bool)
 	for _, command := range commands {
 		if command.Effect == EffectExecute && slices.ContainsFunc(command.Operations, func(op OperationKind) bool {
@@ -2083,6 +2107,7 @@ func (r *credentialPathResolver) searchFolderWord(argument ArgumentFact) string 
 // so the search itself is judged as it was before the walk (T6 ruling
 // 2026-11-18).
 func (r *credentialPathResolver) searchFolder(id int64, folder, base string, placed bool, filter credentialWalkFilter) {
+	r.addClientSearchReads(id)
 	folder = r.gitBashDrive(folder)
 	dir := folder
 	if strings.HasPrefix(dir, "~/") && r.home != "" {
@@ -2149,6 +2174,33 @@ func (r *credentialPathResolver) searchFolder(id int64, folder, base string, pla
 	if walk.cut {
 		r.probeUnder(id, dir, shown, filter)
 		r.add(id, "", true)
+	}
+}
+
+// addClientSearchReads adds, once per resolve, the reads the caller's own
+// resolve of the call recorded in its file system
+// (Input.ClientSearchCredentialReads) as reads of the search id: a Substrate
+// actor's folders are not this gateway's, so the walk below finds nothing in
+// them, and rg --hidden, rg -uu or grep -r of an actor folder holding .env
+// started no chain (rel-1-0-10:GAP-2600). The caller ran the same resolve
+// (rg's hidden rule, ignore files, globs and the walk's skips), so it names
+// what the search reads. Each one is still a candidate: the credentials
+// table decides, and the chain's own filters (fixtures, vendor folders)
+// apply as to any read. "" is the file-unknown read.
+func (r *credentialPathResolver) addClientSearchReads(id int64) {
+	if r.clientAdded || len(r.client) == 0 {
+		return
+	}
+	r.clientAdded = true
+	for _, file := range r.client {
+		if r.stopped() {
+			return
+		}
+		if file == "" {
+			r.add(id, "", true)
+			continue
+		}
+		r.candidate(id, file, false, false)
 	}
 }
 
