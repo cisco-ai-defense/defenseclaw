@@ -28,6 +28,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/envvars"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/acquire"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend"
+	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend/shirudo"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelpolicy"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/plane"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/tetragon"
@@ -61,9 +62,11 @@ func policyDialer(scope tetragon.Scope) kernelpolicy.DialFunc {
 // it in the state file and kernel_status reads it as it is now.
 func startKernelPolicy(ctx context.Context, logger *slog.Logger, homes []string, manifest string) *acquire.TetragonConfig {
 	asked := kernelPolicyIntent(envvars.Lookup, logger)
-	// This build carries one runnable backend, Tetragon: auto selects it
-	// and no prober runs; mode off selects nothing at all.
-	backend := kernelbackend.Select(ctx, asked.Mode == kernelpolicy.ModeOff, asked.Backend, nil)
+	// Auto takes Shirudo on a Shirudo-enforcing host, else Tetragon; mode
+	// off selects nothing and probes nothing.
+	run := shirudo.RuntimeRunner(kernelpolicy.RootTrusted)
+	backend := kernelbackend.Select(ctx, asked.Mode == kernelpolicy.ModeOff, asked.Backend, kernelProbes(run))
+	shirudoStatus := &shirudo.StatusCache{Run: run}
 	intent := tetragonIntent(asked, backend, logger)
 	scope := tetragon.ScopeCleanup
 	if intent.Mode.LoadsPolicies() {
@@ -77,9 +80,12 @@ func startKernelPolicy(ctx context.Context, logger *slog.Logger, homes []string,
 	config := &acquire.TetragonConfig{
 		Mode:             string(intent.Mode),
 		OwnObservePolicy: func(name string) bool { return controller.OwnsPolicy(name, kernelpolicy.FamilyObserve) },
-		KernelStatus: func(context.Context) (acquire.KernelStatus, error) {
+		KernelStatus: func(request context.Context) (acquire.KernelStatus, error) {
 			status := kernelStatusOf(controller.Status(), intent)
 			withBackend(&status, backend, asked)
+			if shirudoRuns(backend) {
+				withShirudo(request, &status, shirudoStatus)
+			}
 			withCustomer(&status, ledger, time.Now(), tetragonInstalled())
 			status.CountersEpoch = countersEpoch
 			return status, nil
@@ -90,6 +96,9 @@ func startKernelPolicy(ctx context.Context, logger *slog.Logger, homes []string,
 				Connected: state.Connected, Version: state.Version, PID: state.PID, Reason: state.Reason,
 			})
 		}),
+	}
+	if shirudoRuns(backend) {
+		config.WrapNative = shirudoWrap(string(asked.Mode), logger)
 	}
 	if intent.Mode != kernelpolicy.ModeOff {
 		config.Dial = tetragon.NewDialer(tetragon.DialerConfig{
@@ -128,6 +137,9 @@ func withBackend(status *acquire.KernelStatus, backend kernelbackend.Selected, a
 	status.IntentMode = string(asked.Mode)
 	status.Tetragon = nil
 	reason := backend.Reason
+	if reason == "" && backend.Kind == kernelbackend.KindShirudo {
+		reason = kernelbackend.ReasonBackendShirudo + ": the DefenseClaw agent shield enforces in the kernel; no Tetragon policy is loaded"
+	}
 	if reason == "" {
 		reason = kernelbackend.ReasonBackendNative + ": cn_proc and fanotify only, no kernel controls"
 	}

@@ -1219,6 +1219,7 @@ func (e *Env) tetragonInputs(ctx context.Context) (tetragonInputs, error) {
 	l := &lifecycle{env: e, opts: Options{Action: ActionStatus}, result: enterprisestatus.New(ActionStatus, "standalone", e.GOOS, e.ProductVersion)}
 	in := tetragonInputs{GOOS: e.GOOS, Intent: intent, HaveIntent: haveIntent, State: state, Running: l.helperRunning(ctx),
 		Host: e.tetragonHost()}
+	in.Shirudo = e.shirudoTarget(ctx, intent)
 	if intent.PlaneC {
 		in.Gateway = l.gatewayPlaneC(ctx)
 	}

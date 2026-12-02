@@ -32,6 +32,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisestatus"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend"
+	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend/shirudo"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelpolicy"
 	kernel "github.com/defenseclaw/defenseclaw/policies/kernel"
 )
@@ -566,11 +567,10 @@ func tetragonFindings(in tetragonInputs) []tetragonFinding {
 	}
 	digest := intent.digest()
 	if haveIntent {
-		// This build runs DefenseClaw's kernel controls on Tetragon only: a
-		// named backend other than Tetragon loads none (never a fallback).
+		// A named backend other than Tetragon never falls back to it.
 		switch intent.Backend {
 		case config.KernelBackendShirudo:
-			add(true, kernelbackend.ReasonBackendUnavailable, tetragonFacts{Detail: intent.Backend})
+			shirudoFindings(in.Shirudo, add)
 		case config.KernelBackendNative:
 			add(false, kernelbackend.ReasonBackendNative, tetragonFacts{})
 		}
@@ -755,6 +755,7 @@ func (l *lifecycle) describeTetragon(ctx context.Context) []string {
 	}
 	var problems []string
 	in := tetragonInputs{GOOS: env.GOOS, Intent: intent, HaveIntent: haveIntent, State: state, Running: running, Host: env.tetragonHost()}
+	in.Shirudo = env.shirudoTarget(ctx, intent)
 	for _, finding := range tetragonFindings(in) {
 		switch {
 		case finding.Problem:
@@ -1091,6 +1092,7 @@ func RunTetragon(ctx context.Context, env *Env, opts TetragonOptions) *TetragonR
 	rep.fill(env, intent, haveIntent, state, running, host)
 	rep.fillCustomer(state)
 	in := tetragonInputs{GOOS: env.GOOS, Intent: intent, HaveIntent: haveIntent, State: state, Running: running, Host: host}
+	in.Shirudo = env.shirudoTarget(ctx, intent)
 	if !haveIntent {
 		in.Intent = tetragonIntentOf(nil, env.GOOS, nil)
 	}
@@ -1276,6 +1278,31 @@ type tetragonInputs struct {
 	// Gateway is Plane C as the gateway's /health reports it; nil where it
 	// is not read (status's footer, the readiness unit tests).
 	Gateway *gatewayPlaneC
+	// Shirudo is the Shirudo target as `shirudo status` reports it, read
+	// only when enterprise.kernel.backend is shirudo; nil otherwise.
+	Shirudo *shirudoTarget
+}
+
+// shirudoTarget is a Shirudo status read, or why it failed.
+type shirudoTarget struct {
+	Status shirudo.Status
+	Err    error
+}
+
+// shirudoTarget reads the Shirudo target for a shirudo backend, and nothing
+// for any other: the Shirudo binary costs nothing unless it is named.
+func (e *Env) shirudoTarget(ctx context.Context, intent tetragonIntent) *shirudoTarget {
+	if intent.Backend != config.KernelBackendShirudo || e.GOOS != "linux" {
+		return nil
+	}
+	read := e.ShirudoStatus
+	if read == nil {
+		read = func(ctx context.Context) (shirudo.Status, error) {
+			return shirudo.ReadStatus(ctx, shirudo.RuntimeRunner(kernelpolicy.RootTrusted))
+		}
+	}
+	status, err := read(ctx)
+	return &shirudoTarget{Status: status, Err: err}
 }
 
 // maxCustomerPolicies bounds the customer policies the CLI shows.
@@ -1945,4 +1972,28 @@ func prefixed(prefix, value string) string {
 		return ""
 	}
 	return prefix + value
+}
+
+// shirudoFindings are the findings of a shirudo backend: unavailable (no
+// Shirudo-enforcing target), running (Preview), the agent shield not
+// loaded, and a verdict other than ok.
+func shirudoFindings(target *shirudoTarget, add func(bool, string, tetragonFacts)) {
+	switch {
+	case target == nil:
+		add(true, kernelbackend.ReasonBackendUnavailable, tetragonFacts{Detail: config.KernelBackendShirudo})
+		return
+	case target.Err != nil:
+		add(true, kernelbackend.ReasonBackendUnavailable, tetragonFacts{Detail: config.KernelBackendShirudo + " (" + target.Err.Error() + ")"})
+		return
+	case !target.Status.Enforcing():
+		add(true, kernelbackend.ReasonBackendUnavailable, tetragonFacts{Detail: config.KernelBackendShirudo + " (not a Shirudo-enforcing target)"})
+		return
+	}
+	add(false, kernelbackend.ReasonBackendShirudo, tetragonFacts{})
+	if _, loaded := target.Status.Shield(); !loaded {
+		add(true, shirudo.ReasonShieldNotLoaded, tetragonFacts{})
+	}
+	if target.Status.Verdict != shirudo.VerdictOK {
+		add(true, codeShirudoVerdict, tetragonFacts{Detail: target.Status.Why()})
+	}
 }

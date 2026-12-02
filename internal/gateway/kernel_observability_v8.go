@@ -84,11 +84,11 @@ var (
 		"kernel.credential_file_read.aws_credentials", "kernel.credential_file_read.aws_config", "kernel.credential_file_read.gcloud",
 		"kernel.credential_file_read.azure", "kernel.credential_file_read.kube", "kernel.credential_file_read.docker",
 		"kernel.agent_hook_config_write"}
-	runtimeEventSources   = []string{"tetragon", "cn_proc", "fanotify", "endpoint_security", "etw", "poll"}
+	runtimeEventSources   = []string{"tetragon", "cn_proc", "fanotify", "shirudo", "endpoint_security", "etw", "poll"}
 	runtimeKernelOutcomes = []string{
 		string(plane.OutcomeObserved), string(plane.OutcomeWouldBlock), string(plane.OutcomeBlocked),
 	}
-	runtimePlaneBackends = []string{plane.BackendTetragon, plane.BackendNative}
+	runtimePlaneBackends = []string{plane.BackendTetragon, plane.BackendNative, plane.BackendShirudo}
 	runtimeHookJoins     = []string{sensor.HookJoinExact, sensor.HookJoinTemporal}
 	// kernelAttentionEvents are state changes an operator should notice; the
 	// rest are routine.

@@ -1,0 +1,107 @@
+---
+title: Shirudo on a Linux host (Preview)
+description: Use DefenseClaw's kernel controls on a Shirudo-enforcing Linux host - build and sign the DefenseClaw agent shield with your own key, point the Shirudo map export at DefenseClaw, pick the Shirudo backend, and check it.
+keywords:
+  - DefenseClaw Shirudo
+  - Shirudo shield
+  - agent shield
+  - kernel controls
+  - signed BPF
+---
+
+<Callout title="Preview" type="warn">
+The Shirudo backend is a Preview in this release. Its behavior, file names and status fields may change in a later release.
+</Callout>
+
+<Callout title="Where this applies">
+Linux, standalone enterprise profile, hosts that already run [Shirudo](https://github.com/shirudo-dev/shirudo) in enforcing mode. DefenseClaw does not install Shirudo, its kernel, its TPM setup or its keys. macOS, Windows and the Secure Client profile are not affected.
+</Callout>
+
+Shirudo lets a Linux host load only BPF programs signed by a key it trusts, and measures every load and unload in the TPM. On such a host Tetragon cannot load its programs, so DefenseClaw's kernel controls run as a Shirudo upatch instead: the **DefenseClaw agent shield**. You build it from DefenseClaw's source and sign it with your own Shirudo key. DefenseClaw ships no signed shield and holds no Shirudo key.
+
+## What the shield refuses
+
+For the processes an AI agent starts, and their children, the shield refuses in the kernel:
+
+- writes to an agent's hook and settings files (the files of `kernel.agent_hook_config_write`), and
+- reads of the cloud and cluster credential files of `kernel.credential_file_read`.
+
+It matches the file itself, so every spelling of its path (a symbolic link, `..`, `/proc/self/root`, a relative path) is the same file. It covers opening, truncating, renaming onto or away from, deleting, and linking to the file. The agent process itself is never covered: it edits its own settings and its provider SDK reads credentials in process, and those stay hook decisions.
+
+Each control either refuses (enforce) or records what it would have refused (observe). DefenseClaw reports both.
+
+## Limits
+
+- **The policy is part of the signed build.** Shirudo takes no policy at run time. A change of the agents installed on the host, or of the controls you turn on, needs a new build or a rodata update (`shirudo bpm config update`) that you sign again.
+- **Enforcement is host-wide.** Per-user burn-in, and gating by each connector's guardrail mode, are Tetragon features. On Shirudo, every agent on the host gets the same policy.
+- **Pause is an unload.** Pausing the shield is a signed unload of it, which Shirudo measures. A verifier sees the unload.
+- **Root can unload the shield** with any unload directive you have published. Loads and unloads are measured, so the shield's presence is tamper-evident, not tamper-proof.
+- **Not covered:** a hard link made before the shield loaded, a file descriptor opened before the agent started, and a request an agent's process sends to a process already running outside the agent (a `tmux` server, `systemd-run --user`, `ssh localhost`).
+- **Script-hosted agents** (an agent run by a shared `node` or Python) cannot be recognized by their executable, as on Tetragon.
+- **Container sandboxes** are not supported on a Shirudo-enforcing host: Shirudo refuses the BPF device programs container runtimes load.
+- **Records join by process and time.** Shirudo has no process exec ids, so a refusal joins an agent session by pid and time window, not exactly as on Tetragon.
+
+## Set it up
+
+<Steps>
+<Step>
+### Build and sign the shield
+
+On your Shirudo operator host, with your signing key, build the package from `shields/defenseclaw-agent-shield` in the DefenseClaw source of this release:
+
+```bash
+shirudo bpm build shields/defenseclaw-agent-shield --version 1.0.0 --keys-dir /path/to/your/keys
+```
+
+The package needs the host's policy in `dc_policy.bin` (the agents installed on the host and the controls you turn on), and DefenseClaw needs the build's rule table to name each record. Both are written for a host by DefenseClaw.
+</Step>
+<Step>
+### Install it on the host
+
+```bash
+sudo shirudo bpm install <your-repository>/defenseclaw-agent-shield@1.0.0
+```
+
+Copy the build's rule table to `/etc/defenseclaw/kernel/shirudo-rules.json`, owned by root and not writable by group or others.
+</Step>
+<Step>
+### Point the map export at DefenseClaw
+
+In your signed Shirudo config, set `map_export.json_path` to `/var/lib/defenseclaw/kernel/shirudo-export.jsonl`. Shirudo drains a map when it exports it, so each record reaches one destination. To send the same records to your own collector, keep that collector on OTLP.
+</Step>
+<Step>
+### Pick the Shirudo backend
+
+```yaml
+enterprise:
+  kernel:
+    backend: shirudo
+    mode: enforce
+    controls:
+      - kernel.agent_hook_config_write
+      - kernel.credential_file_read
+```
+
+With `backend: auto`, the helper also picks Shirudo on a Shirudo-enforcing host. A host without Shirudo costs nothing: the helper checks for the Shirudo runtime binary and runs nothing when it is absent. A named `shirudo` backend on a host that is not a Shirudo-enforcing target is never replaced by Tetragon: no kernel control is loaded and status says why.
+</Step>
+<Step>
+### Check it
+
+```bash
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel verify
+```
+
+`kernel_backend_shirudo` means the shield runs. `shirudo_shield_not_loaded` and `shirudo_verdict` name what to fix. Every code is on the [troubleshooting](/docs/enterprise/troubleshooting) page.
+</Step>
+</Steps>
+
+## Reference
+
+| Item | Value |
+|---|---|
+| Shield source | `shields/defenseclaw-agent-shield` (BPF C, `GPL-2.0 OR BSD-2-Clause`) |
+| Runtime binary DefenseClaw runs | `/run/shirudo/runtime/usr/bin/shirudo` (`status --json` only), when it is root-owned and not writable by others |
+| Export file DefenseClaw reads | `/var/lib/defenseclaw/kernel/shirudo-export.jsonl` |
+| Rule table | `/etc/defenseclaw/kernel/shirudo-rules.json` |
+| Status fields | `kernel_status.shirudo`: verdict, reason, whether the shield is loaded, its payload digest and load time |
+| Event source and backend | `shirudo` on Plane C coverage and kernel events |

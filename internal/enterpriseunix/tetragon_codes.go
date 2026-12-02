@@ -21,6 +21,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend"
+	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend/shirudo"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelpolicy"
 )
 
@@ -104,6 +105,8 @@ const (
 	// codeTetragonTCPAPI is the helper's reason for never dialling a Tetragon
 	// that serves its API on TCP.
 	codeTetragonTCPAPI = "tetragon_tcp_api"
+	// codeShirudoVerdict: shirudo status reports degraded or tampered.
+	codeShirudoVerdict = "shirudo_verdict"
 	// codeTetragonUntrusted is the helper's reason for refusing an endpoint
 	// that is not root-owned or is writable by others.
 	codeTetragonUntrusted = "tetragon_untrusted_endpoint"
@@ -253,6 +256,18 @@ var tetragonCodes = map[string]tetragonCodeText{
 		return "enterprise.kernel.backend is " + defaultStr(f.Detail, "a backend") + ", which this host or this build does not have" +
 			" (the sensor helper loads no kernel control and does not fall back to Tetragon); set " +
 			literal("enterprise.kernel.backend: auto") + " in the admin config and apply it, or run the backend this host is meant to use"
+	}},
+	kernelbackend.ReasonBackendShirudo: {Message: func(tetragonFacts) string {
+		return "enterprise.kernel.backend is shirudo and this host is a Shirudo-enforcing target (Preview: the DefenseClaw agent shield" +
+			" enforces in the kernel and the sensor helper loads no Tetragon policy); nothing to do"
+	}},
+	shirudo.ReasonShieldNotLoaded: {Message: func(tetragonFacts) string {
+		return "the DefenseClaw agent shield is not loaded on this Shirudo target (no kernel control is enforced); build it from" +
+			" shields/defenseclaw-agent-shield with your own Shirudo key and install it with shirudo bpm install"
+	}},
+	codeShirudoVerdict: {Message: func(f tetragonFacts) string {
+		return "shirudo status reports " + defaultStr(f.Detail, "a verdict other than ok") +
+			" (the target's measured state is not what it loaded); run shirudo status --show-full on this host and follow the condition it marks"
 	}},
 	kernelbackend.ReasonBackendNative: {Message: func(tetragonFacts) string {
 		return "enterprise.kernel.backend is native (" + nativePlaneC + " and only observe: no kernel control is loaded and Tetragon is not used);" +

@@ -1,0 +1,217 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package shirudo
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/defenseclaw/defenseclaw/internal/sensor/plane"
+)
+
+// The live lane's rule table: rule 0 the hook-config control, rule 1 the
+// AWS credentials control (observe only).
+func liveRules(index uint16) (string, bool) {
+	switch index {
+	case 0:
+		return "kernel.agent_hook_config_write", true
+	case 1:
+		return "kernel.credential_file_read.aws_credentials", true
+	}
+	return "", false
+}
+
+func TestPlaneEventsFromRecordedExport(t *testing.T) {
+	snap, _, err := ParseExportLine(bytes.TrimSpace(fixture(t, "export.jsonl")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1_800_000_000, 0)
+	events, unknown := PlaneEvents(snap, liveRules, MonotonicClock(now, 300*time.Second))
+	if unknown != 0 || len(events) != 12 {
+		t.Fatalf("%d events, %d unknown", len(events), unknown)
+	}
+	blocked, wouldBlock := 0, 0
+	for _, e := range events {
+		if e.Source != plane.SourceShirudo || e.Policy != PolicyName || e.PolicyOwner != plane.PolicyOwnerDefenseClaw ||
+			e.UID == nil || e.PID == 0 || e.Detail == "" || e.ExecID != "" {
+			t.Fatalf("event %+v", e)
+		}
+		if e.At.After(now) || now.Sub(e.At) > 300*time.Second {
+			t.Fatalf("time %v not in the last 300 s before %v", e.At, now)
+		}
+		switch e.Outcome {
+		case plane.OutcomeBlocked:
+			blocked++
+			if e.Control != "kernel.agent_hook_config_write" || e.Kind != plane.KindFileWrite || e.Path != "settings.json" {
+				t.Fatalf("blocked event %+v", e)
+			}
+		case plane.OutcomeWouldBlock:
+			wouldBlock++
+			if e.Control != "kernel.credential_file_read.aws_credentials" || e.Kind != plane.KindFileRead {
+				t.Fatalf("would-block event %+v", e)
+			}
+		default:
+			t.Fatalf("outcome %q", e.Outcome)
+		}
+	}
+	if blocked != 11 || wouldBlock != 1 {
+		t.Fatalf("blocked %d would_block %d", blocked, wouldBlock)
+	}
+	// A build that does not name rule 1 drops its record and counts it.
+	only0 := func(i uint16) (string, bool) { return liveRules(i * 2) }
+	if _, unknown := PlaneEvents(snap, only0, MonotonicClock(now, time.Second)); unknown != 1 {
+		t.Fatalf("unknown = %d", unknown)
+	}
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoadRules(t *testing.T) {
+	dir := t.TempDir()
+	trusted := func(string) bool { return true }
+	good := filepath.Join(dir, "rules.json")
+	writeFile(t, good, `{"version":1,"rules":[{"index":0,"control":"kernel.agent_hook_config_write"},{"index":3,"control":"kernel.credential_file_read.kube"}]}`)
+	rules, err := LoadRules(good, trusted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := rules(3); !ok || c != "kernel.credential_file_read.kube" {
+		t.Fatal(c, ok)
+	}
+	if _, ok := rules(1); ok {
+		t.Fatal("rule 1 is not in the table")
+	}
+	for name, body := range map[string]string{
+		"version":  `{"version":2,"rules":[]}`,
+		"repeated": `{"version":1,"rules":[{"index":0,"control":"a"},{"index":0,"control":"b"}]}`,
+		"empty":    `{"version":1,"rules":[{"index":0,"control":""}]}`,
+		"range":    `{"version":1,"rules":[{"index":64,"control":"a"}]}`,
+		"not json": `{`,
+	} {
+		path := filepath.Join(dir, name+".json")
+		writeFile(t, path, body)
+		if _, err := LoadRules(path, trusted); err == nil || !strings.HasPrefix(err.Error(), ReasonRulesUnreadable) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := LoadRules(good, func(string) bool { return false }); err == nil {
+		t.Fatal("untrusted rules file accepted")
+	}
+	if _, err := LoadRules(good, nil); err == nil {
+		t.Fatal("rules file without a trust check accepted")
+	}
+}
+
+// fakeNative is a native source with a fixed coverage.
+type fakeNative struct {
+	events chan plane.Event
+	closed bool
+}
+
+func (f *fakeNative) Start(context.Context) error { return nil }
+func (f *fakeNative) Events() <-chan plane.Event  { return f.events }
+func (f *fakeNative) Coverage() plane.Coverage    { return plane.Coverage{BufferDropped: 2} }
+func (f *fakeNative) Close() error                { f.closed = true; close(f.events); return nil }
+
+func collect(t *testing.T, ch <-chan plane.Event, n int) []plane.Event {
+	t.Helper()
+	var out []plane.Event
+	deadline := time.After(5 * time.Second)
+	for len(out) < n {
+		select {
+		case e := <-ch:
+			out = append(out, e)
+		case <-deadline:
+			t.Fatalf("got %d of %d events", len(out), n)
+		}
+	}
+	return out
+}
+
+func TestSourceMergesNativeAndShieldEvents(t *testing.T) {
+	dir := t.TempDir()
+	export := filepath.Join(dir, "export.jsonl")
+	writeFile(t, export, string(fixture(t, "export.jsonl"))+"{bad\n")
+	native := &fakeNative{events: make(chan plane.Event, 4)}
+	var tapped []plane.KernelBatch
+	src := NewSource(SourceOptions{
+		Native: native, Mode: "enforce", Rules: liveRules, Interval: 20 * time.Millisecond,
+		Export: &ExportReader{Path: export, Trusted: func(string) bool { return true }},
+		Tap:    func(b plane.KernelBatch) { tapped = append(tapped, b) },
+	})
+	if err := src.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	native.events <- plane.Event{Kind: plane.KindExec, PID: 42, Source: plane.SourceCNProc}
+	got := collect(t, src.Events(), 13)
+	shield, other := 0, 0
+	for _, e := range got {
+		if e.Source == plane.SourceShirudo {
+			shield++
+		} else {
+			other++
+		}
+	}
+	if shield != 12 || other != 1 {
+		t.Fatalf("shield %d other %d", shield, other)
+	}
+	cov := src.Coverage()
+	if cov.Backend == nil || cov.Backend.Kind != plane.BackendShirudo || cov.Backend.Mode != "enforce" ||
+		cov.Backend.EventsLost != 1 || cov.Backend.FallbackReason != "" || cov.BufferDropped != 2 {
+		t.Fatalf("coverage %+v %+v", cov, cov.Backend)
+	}
+	if err := src.Close(); err != nil || !native.closed {
+		t.Fatal(err, native.closed)
+	}
+	if len(tapped) == 0 || len(tapped[0].Events) != 12 || tapped[0].Dropped != 1 {
+		t.Fatalf("tap %+v", tapped)
+	}
+}
+
+func TestSourceSaysWhyItReadsNothing(t *testing.T) {
+	native := &fakeNative{events: make(chan plane.Event)}
+	src := NewSource(SourceOptions{Native: native, Mode: "consume", RulesErr: os.ErrNotExist,
+		Export: &ExportReader{Path: "/nonexistent", Trusted: func(string) bool { return true }}})
+	if err := src.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if r := src.Coverage().Backend.FallbackReason; !strings.Contains(r, "not exist") {
+		t.Fatalf("reason %q", r)
+	}
+	_ = src.Close()
+
+	dir := t.TempDir()
+	native = &fakeNative{events: make(chan plane.Event)}
+	src = NewSource(SourceOptions{Native: native, Rules: liveRules, Interval: time.Hour,
+		Export: &ExportReader{Path: filepath.Join(dir, "export.jsonl"), Trusted: func(string) bool { return false }}})
+	if err := src.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.HasPrefix(src.Coverage().Backend.FallbackReason, ReasonExportUnreadable) {
+		if time.Now().After(deadline) {
+			t.Fatalf("reason %q", src.Coverage().Backend.FallbackReason)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	_ = src.Close()
+}

@@ -1251,8 +1251,8 @@ attributes:
   normalization:
     id: enum-v1
     overrides:
-      enum: [tetragon, native]
-    notes: Plane C only. tetragon is the host's own Tetragon read by the root sensor helper; native is the cn_proc and fanotify sources, including after a fallback from Tetragon (the reason is in plane_reason or plane_mechanism)
+      enum: [tetragon, native, shirudo]
+    notes: Plane C only. tetragon is the host's own Tetragon read by the root sensor helper; native is the cn_proc and fanotify sources, including after a fallback from Tetragon (the reason is in plane_reason or plane_mechanism); shirudo is a Shirudo-enforcing host (Preview), the native sources plus the DefenseClaw agent shield records
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.ai.runtime.events_lost
   type: int64
@@ -1323,7 +1323,7 @@ attributes:
   normalization:
     id: enum-v1
     overrides:
-      enum: [tetragon, cn_proc, fanotify, endpoint_security, etw, poll]
+      enum: [tetragon, cn_proc, fanotify, shirudo, endpoint_security, etw, poll]
     notes: The backend of the latest observation behind the record. Absent when the backend does not say
   introduced_in: telemetry-registry-v2
 - id: defenseclaw.ai.runtime.hook_seen

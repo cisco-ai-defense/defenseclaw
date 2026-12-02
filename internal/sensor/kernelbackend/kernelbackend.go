@@ -134,6 +134,10 @@ const (
 	// ReasonBackendNative: the administrator named the native backend, which
 	// observes only: no kernel control is loaded and Tetragon is not used.
 	ReasonBackendNative = "kernel_backend_native"
+	// ReasonBackendShirudo: the administrator named the Shirudo backend and
+	// the host is a Shirudo-enforcing target: the DefenseClaw agent shield
+	// enforces, and DefenseClaw loads no Tetragon policy (Preview).
+	ReasonBackendShirudo = "kernel_backend_shirudo"
 )
 
 // Presence is one probe's answer.
