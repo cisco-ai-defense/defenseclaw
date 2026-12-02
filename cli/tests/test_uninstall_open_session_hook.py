@@ -475,7 +475,8 @@ class WriterThatNeverStopsTest(unittest.TestCase):
             self.assertEqual(binary_calls, ["run"])
             left = cmd_uninstall._phases_left(result)
             self.assertEqual([phase.name for phase in left], [cmd_uninstall._DATA_FOLDER_LEFT_PHASE])
-            self.assertIn("Directory not empty", left[0].detail)
+            # Linux: "Directory not empty"; Windows: "[WinError 145] The directory is not empty".
+            self.assertRegex(left[0].detail, r"(?i)directory( is)? not empty")
             self.assertIn(str(data_dir), left[0].next_steps[0])
             self.assertFalse((data_dir / ".venv").exists())
 
