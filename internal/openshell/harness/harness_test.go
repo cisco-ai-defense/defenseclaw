@@ -193,7 +193,7 @@ func TestInstallStepsPinContract(t *testing.T) {
 		{"devin-newer", Devin, "3000.12.0", nil, ErrUnknownContract},
 		{"hermes-pin", Hermes, "", []string{"hermes-agent[anthropic]==0.19.0", "uv python install '3.12.13'", "--exclude-newer '2026-09-27T00:00:00Z'", "UV_NO_CONFIG=1", "is not the pinned"}, nil},
 		{"hermes-below-contract", Hermes, "0.18.2", nil, ErrUnknownContract},
-		{"hermes-above-contracts", Hermes, "0.22.0", nil, ErrUnknownContract},
+		{"hermes-above-contracts", Hermes, "0.24.0", nil, ErrUnknownContract},
 		{"hermes-not-exact", Hermes, "latest", nil, nil},
 		{"antigravity-pin", Antigravity, "", []string{"sha512sum -c", "1.2.12-5784551402897408", "aarch64)", "x86_64)", "is not the pinned"}, nil},
 		{"antigravity-below-contract", Antigravity, "1.1.7", nil, ErrUnknownContract},
