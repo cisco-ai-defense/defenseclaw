@@ -420,8 +420,11 @@ func removeUnreadableCopilotUserFile(home, path string, want []byte, account *wi
 		return false, fmt.Errorf("copilot vscode: read the access list of %s: %w", path, err)
 	}
 	owner, _, err := sd.Owner()
-	if err != nil || owner == nil || !(owner.Equals(account) || owner.IsWellKnown(windows.WinLocalSystemSid) ||
-		owner.IsWellKnown(windows.WinBuiltinAdministratorsSid)) {
+	if err != nil || owner == nil {
+		return false, nil
+	}
+	if !owner.Equals(account) && !owner.IsWellKnown(windows.WinLocalSystemSid) &&
+		!owner.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
 		return false, nil // not the account's or DefenseClaw's file
 	}
 	// Only a read Windows itself refuses is healed: an unknown answer is
