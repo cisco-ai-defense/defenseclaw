@@ -1411,7 +1411,7 @@ var errNoRecordedGeneration = errors.New("no lifecycle-recorded generation is wa
 // asset still match the live generation (proveUnchanged), so a policy asset
 // edited without a record, whose watcher event was missed, is refused
 // instead of answered as reloaded. Anything else, such as a hand edit or an
-// unsigned record, is refused before any state changes. Every refusal wraps
+// unsigned record, is refused without publishing it. Every refusal wraps
 // errNoRecordedGeneration and names its cause.
 func (m *ConfigManager) ReloadRecordedGeneration(ctx context.Context, reason string) error {
 	if m == nil {
@@ -1438,23 +1438,28 @@ func (m *ConfigManager) recordedGenerationAdmission() (load, repeat bool, err er
 		return false, false, fmt.Errorf("%w: "+format, append([]any{errNoRecordedGeneration}, args...)...)
 	}
 	if m.readSnapshot == nil {
+		m.rejected = true
 		return refuse("config.yaml cannot be read by this gateway")
 	}
 	snapshot, err := m.readSnapshot(m.path)
 	if err != nil {
+		m.rejected = true
 		return refuse("config.yaml could not be read: %v", err)
 	}
+	sourceChanged := m.appliedRaw == nil || !bytes.Equal(m.appliedRaw, snapshot.raw)
 	load, activation := m.managedGenerationAdmission(snapshot.raw)
 	if load {
 		return true, false, nil
 	}
-	if activation != nil && (m.appliedRaw == nil || !bytes.Equal(m.appliedRaw, snapshot.raw)) {
+	if activation != nil && sourceChanged {
 		// A record that names a bundle the store does not hold signed, or
 		// bytes no signed bundle renders (private #7).
+		m.rejected = true
 		m.alertActivation(context.Background(), "config", snapshot.raw, activation, nil)
 		return refuse("%v", activation)
 	}
-	if m.appliedRaw == nil || !bytes.Equal(m.appliedRaw, snapshot.raw) {
+	if sourceChanged {
+		m.rejected = true
 		return refuse("config.yaml differs from the applied generation and no lifecycle-recorded generation binds it")
 	}
 	state, err := configwrite.ReadGenerationState(m.path)

@@ -100,6 +100,42 @@ func TestFleetCredentialTransportSubstrateSourceRefusalDeniesException(t *testin
 	}
 }
 
+func TestFleetCredentialTransportManagedAdmissionRefusalDeniesException(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	oldRaw := []byte("config_version: 9\ndeployment_mode: managed_enterprise\nfleet:\n  enabled: true\n  allow_key_over_http: true\n  trust_proxy_headers: true\n")
+	newRaw := []byte("config_version: 9\ndeployment_mode: managed_enterprise\nfleet:\n  enabled: true\n  allow_key_over_http: false\n  trust_proxy_headers: false\n")
+	if err := os.WriteFile(path, oldRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	recordStandaloneStartupGeneration(t, path)
+	state, err := configwrite.ReadGenerationState(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	running := &config.Config{ConfigVersion: 9, DeploymentMode: "managed_enterprise", Fleet: config.FleetConfig{
+		Enabled: true, AllowKeyOverHTTP: true, TrustProxyHeaders: true,
+	}}
+	mgr := newConfigManagerWithSnapshot(path, running, nil, nil, "", nil)
+	mgr.appliedRaw = oldRaw
+	mgr.appliedGeneration = state.Generation
+	mgr.appliedGenerationKnown = true
+	s := &Sidecar{}
+	s.publishConfig(running)
+	s.configMgr = mgr
+	if err := os.WriteFile(path, newRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.ReloadRecordedGeneration(t.Context(), "api:policy_reload"); err == nil {
+		t.Fatal("unrecorded managed edit was accepted")
+	}
+	if !mgr.configRejected() {
+		t.Fatal("unrecorded managed edit did not mark config rejected")
+	}
+	if got := s.fleetCredentialTransportSource(t.Context(), false)(t.Context()); got.AllowKeyOverHTTP || got.TrustProxyHeaders {
+		t.Fatalf("unrecorded managed edit retained Fleet TLS exception: %+v", got)
+	}
+}
+
 func TestFleetCredentialTransportDeniesStoppedAPIAndStatError(t *testing.T) {
 	s := &Sidecar{}
 	s.publishConfig(&config.Config{Fleet: config.FleetConfig{AllowKeyOverHTTP: true, TrustProxyHeaders: true}})
