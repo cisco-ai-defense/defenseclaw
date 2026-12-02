@@ -14,7 +14,7 @@ import struct
 import sys
 from pathlib import Path
 
-SIZE = 17168  # sizeof(struct dc_shield_policy)
+SIZE = 22608  # sizeof(struct dc_shield_policy)
 VERSION = 1  # DC_POLICY_VERSION
 AGENT_MAX, TARGET_MAX = 16, 64
 

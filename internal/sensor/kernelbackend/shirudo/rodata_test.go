@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	kernel "github.com/defenseclaw/defenseclaw/policies/kernel"
 )
 
 // The Go encoder and the shield's policy.h must agree on every limit and
@@ -42,8 +44,8 @@ func TestLayoutMatchesPolicyHeader(t *testing.T) {
 		}
 	}
 	for comment, want := range map[string]int{
-		"68 bytes": globSize, "204 bytes": patternSize, "208 bytes": agentSize, "216 bytes": targetSize,
-		"17168 bytes": PolicySize,
+		"68 bytes": globSize, "272 bytes": patternSize, "276 bytes": agentSize, "284 bytes": targetSize,
+		"22608 bytes": PolicySize,
 	} {
 		if !strings.Contains(string(src), comment) || strconv.Itoa(want)+" bytes" != comment {
 			t.Errorf("policy.h size note %q does not match Go %d", comment, want)
@@ -144,7 +146,7 @@ func TestPatternMatchesAsTheShieldDoes(t *testing.T) {
 }
 
 func TestParseRefusals(t *testing.T) {
-	for _, s := range []string{"", "/abs/name", "a/b/c/d", "a//b", "a/../b", "x*y*z", "dir/", strings.Repeat("n", GlobMax+1)} {
+	for _, s := range []string{"", "/abs/name", "a/b/c/d/e", "a//b", "a/../b", "x*y*z", "dir/", strings.Repeat("n", GlobMax+1)} {
 		if _, err := ParsePattern(s); err == nil {
 			t.Errorf("ParsePattern(%q) accepted", s)
 		}
@@ -193,5 +195,35 @@ func TestGeneratorMatchesLayout(t *testing.T) {
 	if m := regexp.MustCompile(`(?m)^AGENT_MAX, TARGET_MAX = (\d+), (\d+)`).FindStringSubmatch(string(src)); m == nil ||
 		m[1] != strconv.Itoa(AgentMax) || m[2] != strconv.Itoa(TargetMax) {
 		t.Errorf("gen_rodata.py limits %v, Go %d/%d", m, AgentMax, TargetMax)
+	}
+}
+
+// The shield matches the last Depth names of a path, so Depth is the
+// deepest name in the kernel control catalog: a catalog name with more
+// components would not fit the rodata and this test fails first.
+func TestDepthCoversTheCatalog(t *testing.T) {
+	set := kernel.MustLoad()
+	deepest, name := 0, ""
+	note := func(raw string) {
+		clean := strings.Trim(raw, "/")
+		if clean == "" {
+			return
+		}
+		if n := len(strings.Split(clean, "/")); n > deepest {
+			deepest, name = n, raw
+		}
+	}
+	for _, control := range append(append([]kernel.Control(nil), set.Controls...), set.OptIn...) {
+		for _, list := range [][]string{control.Files, control.Dirs, control.Postfixes, control.RenameDirs} {
+			for _, entry := range list {
+				note(entry)
+			}
+		}
+	}
+	if deepest != Depth {
+		t.Fatalf("the deepest catalog name %q has %d components; Depth (policy.h DC_DEPTH) is %d", name, deepest, Depth)
+	}
+	if _, err := ParsePattern(strings.Trim(name, "/")); err != nil {
+		t.Fatalf("the deepest catalog name does not parse: %v", err)
 	}
 }

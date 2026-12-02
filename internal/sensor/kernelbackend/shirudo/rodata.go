@@ -30,7 +30,7 @@ import (
 // Limits of the rodata, as policy.h defines them.
 const (
 	GlobMax       = 32 // bytes of a prefix or of a suffix
-	Depth         = 3  // file name, folder, folder above
+	Depth         = 4  // file name and three folders: the deepest catalog name (TestDepthCoversTheCatalog)
 	AgentMax      = 16
 	TargetMax     = 64
 	PolicyVersion = 1
@@ -91,12 +91,12 @@ func ParseGlob(s string) (Glob, error) {
 }
 
 // Pattern matches the last Depth components of a path: Part[0] the file
-// name, Part[1] its folder, Part[2] the folder above.
+// name, Part[1] its folder, Part[2] and Part[3] the folders above.
 type Pattern struct {
 	Part [Depth]Glob
 }
 
-// ParsePattern reads "folder-above/folder/name" (fewer parts are fine).
+// ParsePattern reads "a/b/folder/name" (fewer parts are fine).
 // Each part is a ParseGlob pattern; a leading slash or more than Depth
 // parts is refused, since the shield sees only the last Depth names.
 func ParsePattern(s string) (Pattern, error) {

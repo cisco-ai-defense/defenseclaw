@@ -16,7 +16,7 @@ own Shirudo key. DefenseClaw ships no signed shield and holds no Shirudo key.
   descendant; an agent binary run by a descendant is a root again (its own
   hooks apply).
 - **Targets.** For descendants only, the shield matches the file name and up
-  to two folders above it on open, truncate, rename (onto or away), unlink,
+  to three folders above it on open, truncate, rename (onto or away), unlink,
   create, link and symlink. The kernel sees the file itself, so every spelling
   of its path (a symbolic link, `..`, `/proc/self/root`, a relative path) is
   the same file. The agent process is never covered: it edits its own

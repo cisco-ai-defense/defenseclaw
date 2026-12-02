@@ -8,8 +8,8 @@
  * pins every size and offset below: change both together.
  *
  * Integers are little-endian. A pattern matches the last path components of
- * a dentry: part 0 is the file name, part 1 its folder, part 2 the folder
- * above. A part is a glob with at most one star: prefix, then any bytes, then
+ * a dentry: part 0 is the file name, part 1 its folder, parts 2 and 3 the
+ * folders above. A part is a glob with at most one star: prefix, then any bytes, then
  * suffix; a question mark in either matches any one byte. An unused part
  * matches anything.
  */
@@ -17,7 +17,7 @@
 #define DC_SHIELD_POLICY_H
 
 #define DC_GLOB_MAX	32	/* bytes of a prefix or of a suffix */
-#define DC_DEPTH	3	/* name, folder, folder above */
+#define DC_DEPTH	4	/* name and three folders: the deepest catalog name */
 #define DC_AGENT_MAX	16
 #define DC_TARGET_MAX	64
 
@@ -51,12 +51,12 @@ struct dc_glob {
 
 struct dc_pattern {
 	struct dc_glob	part[DC_DEPTH];
-};				/* 204 bytes */
+};				/* 272 bytes */
 
 struct dc_agent {
 	struct dc_pattern	exe;
 	__u32			connector;	/* one bit per connector */
-};				/* 208 bytes */
+};				/* 276 bytes */
 
 struct dc_target {
 	struct dc_pattern	file;
@@ -65,7 +65,7 @@ struct dc_target {
 	__u16			ops;		/* DC_OP_* */
 	__u8			enforce;	/* 1: refuse; 0: record a would-deny only */
 	__u8			pad[3];
-};				/* 216 bytes */
+};				/* 284 bytes */
 
 struct dc_shield_policy {
 	__u32			version;	/* DC_POLICY_VERSION */
@@ -74,7 +74,7 @@ struct dc_shield_policy {
 	__u32			pad;
 	struct dc_agent		agents[DC_AGENT_MAX];
 	struct dc_target	targets[DC_TARGET_MAX];
-};				/* 16 + 16*208 + 64*216 = 17168 bytes */
+};				/* 16 + 16*276 + 64*284 = 22608 bytes */
 
 #define DC_POLICY_VERSION	1
 
