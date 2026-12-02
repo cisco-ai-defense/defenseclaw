@@ -428,7 +428,7 @@ func TestMarshalYAMLWritesALivePolicyAsItIs(t *testing.T) {
 		}},
 		Binaries: []v1.PolicyNetworkBinary{{Path: "/**"}},
 	}
-	p.NetworkMiddlewares = map[string]v1.NetworkMiddlewareConfig{"m": {}}
+	p.NetworkMiddlewares = map[string]types.NetworkMiddlewareConfig{"m": {}}
 	out, unshown, err := MarshalYAML(p)
 	if err != nil {
 		t.Fatal(err)
