@@ -481,11 +481,13 @@ def uninstall_cmd(
 _LEGACY_SETUP_PHASE = "DefenseClaw Setup 0.8.x removal"
 _SETUP_LEFTOVERS_PHASE = "Setup leftovers removal"
 _EARLIER_FOLDER_RECORDS_PHASE = "Earlier data folder records removal"
+_DATA_FOLDER_LEFT_PHASE = "Data folder removal"
 # Phases that end "failed" without stopping the uninstall: what stayed, and the step for each reason.
 _PHASE_LEFT_HEADINGS = {
     _LEGACY_SETUP_PHASE: "DefenseClaw Setup 0.8.x was not removed completely",
     _SETUP_LEFTOVERS_PHASE: "The folders DefenseClaw Setup left were not removed completely",
     _EARLIER_FOLDER_RECORDS_PHASE: "Records Setup wrote in an earlier data folder were not removed",
+    _DATA_FOLDER_LEFT_PHASE: "The data folder was not removed completely",
 }
 
 
@@ -3681,14 +3683,32 @@ def _execute_plan(plan: UninstallPlan) -> ExecutionResult:
             )
         phases[-1] = ExecutionPhaseResult("deferred cleanup", "scheduled", detail)
     elif plan.remove_data_dir:
-        run_phase(
-            "data removal",
-            lambda: _remove_data_dir(
-                plan.data_dir,
-                preserve_entries=plan.preserve_data_entries,
-                platform_name=plan.platform_name,
-            ),
-        )
+        late_writer: list[str] = []
+
+        def remove_data() -> None:
+            try:
+                _remove_data_dir(
+                    plan.data_dir,
+                    preserve_entries=plan.preserve_data_entries,
+                    platform_name=plan.platform_name,
+                )
+            except _DataDirLateWriteError as exc:
+                late_writer.append(str(exc))
+
+        run_phase("data removal", remove_data)
+        if late_writer:
+            # The virtual environment is already gone: stopping here would leave
+            # the launchers pointing into it. Say what stayed and why, finish
+            # the binary removal, and exit 1 (GAP-2462).
+            phases[-1] = ExecutionPhaseResult(
+                _DATA_FOLDER_LEFT_PHASE,
+                "failed",
+                f"{late_writer[0]}; everything DefenseClaw wrote there is removed",
+                (
+                    f"close the agent session that is still writing into {plan.data_dir} (a hook of an open "
+                    f"session does), then remove the folder: {plan.data_dir}",
+                ),
+            )
         if plan.data_bound_launchers and not plan.remove_binaries:
             run_phase("launcher removal", lambda: _remove_data_bound_launchers(plan))
     if plan.remove_data_dir and not plan.preserve_data_entries:
@@ -5513,6 +5533,10 @@ def _remove_tree_entry_retrying(entry: os.DirEntry[str], same_folder: Callable[[
                 return
 
 
+class _DataDirLateWriteError(OSError):
+    """The data folder holds nothing DefenseClaw owns any more, but a running program keeps writing into it."""
+
+
 def _remove_data_dir(
     data_dir: str,
     *,
@@ -5650,7 +5674,11 @@ def _remove_data_dir(
             if exc.errno in _NOT_EMPTY_ERRNOS and attempt + 1 < _DATA_DIR_REMOVAL_ATTEMPTS:
                 time.sleep(_DATA_DIR_REMOVAL_PAUSE * (attempt + 1))
                 continue
-            raise OSError(f"could not remove data directory: {exc}") from exc
+            message = f"could not remove data directory: {exc}"
+            if exc.errno in _NOT_EMPTY_ERRNOS:
+                # Every entry of ours is gone, the virtual environment too.
+                raise _DataDirLateWriteError(message) from exc
+            raise OSError(message) from exc
         break
     ux.ok(f"removed {data_dir}")
 

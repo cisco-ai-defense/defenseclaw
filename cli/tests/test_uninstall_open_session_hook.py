@@ -285,5 +285,92 @@ class DataFolderSwappedDuringRetryTest(unittest.TestCase):
             self.assertFalse(data_dir.exists())
 
 
+class WriterThatNeverStopsTest(unittest.TestCase):
+    """Every retry fails: the CLI must not be left pointing into a removed virtual environment."""
+
+    def setUp(self):
+        sleeper = patch.object(cmd_uninstall.time, "sleep")
+        sleeper.start()
+        self.addCleanup(sleeper.stop)
+
+    def _always_writing(self, data_dir: Path):
+        real_rmdir = os.rmdir
+
+        def hook_always_fires(path, *args, **kwargs):
+            if os.fspath(path) == str(data_dir):
+                _hook_failure(data_dir)
+            return real_rmdir(path, *args, **kwargs)
+
+        return patch.object(cmd_uninstall.os, "rmdir", side_effect=hook_always_fires)
+
+    def test_the_late_write_is_its_own_error_and_other_failures_are_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            with self._always_writing(data_dir), contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(cmd_uninstall._DataDirLateWriteError):
+                    cmd_uninstall._remove_data_dir(str(data_dir))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            real_unlink = os.unlink
+
+            def denied(path, *args, **kwargs):
+                if os.path.basename(os.fspath(path)) == "default.yaml":
+                    raise PermissionError(errno.EACCES, "Permission denied", os.fspath(path))
+                return real_unlink(path, *args, **kwargs)
+
+            with patch.object(cmd_uninstall.os, "unlink", side_effect=denied), self.assertRaises(OSError) as raised:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    cmd_uninstall._remove_data_dir(str(data_dir))
+            self.assertNotIsInstance(raised.exception, cmd_uninstall._DataDirLateWriteError)
+
+    def _execute(self, plan, binary_calls: list[str]):
+        with (
+            patch.object(cmd_uninstall, "_validate_plan"),
+            patch.object(cmd_uninstall, "_render_execution_result"),
+            patch.object(cmd_uninstall, "_remove_binaries", side_effect=lambda _plan=None: binary_calls.append("run")),
+            patch.object(cmd_uninstall, "_remove_install_bookkeeping"),
+            patch.object(cmd_uninstall, "_remove_empty_plugin_cache"),
+        ):
+            return cmd_uninstall._execute_plan(plan)
+
+    def test_binary_removal_still_runs_and_the_folder_is_reported_as_left(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            plan = cmd_uninstall.UninstallPlan(
+                data_dir=str(data_dir), store_dir=str(data_dir), remove_data_dir=True, remove_binaries=True
+            )
+            binary_calls: list[str] = []
+            with self._always_writing(data_dir):
+                result = self._execute(plan, binary_calls)
+
+            self.assertEqual(binary_calls, ["run"])
+            left = cmd_uninstall._phases_left(result)
+            self.assertEqual([phase.name for phase in left], [cmd_uninstall._DATA_FOLDER_LEFT_PHASE])
+            self.assertIn("Directory not empty", left[0].detail)
+            self.assertIn(str(data_dir), left[0].next_steps[0])
+            self.assertFalse((data_dir / ".venv").exists())
+
+    def test_a_failure_that_is_not_a_late_write_still_stops_before_binary_removal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            plan = cmd_uninstall.UninstallPlan(
+                data_dir=str(data_dir), store_dir=str(data_dir), remove_data_dir=True, remove_binaries=True
+            )
+            binary_calls: list[str] = []
+            real_unlink = os.unlink
+
+            def denied(path, *args, **kwargs):
+                if os.path.basename(os.fspath(path)) == "default.yaml":
+                    raise PermissionError(errno.EACCES, "Permission denied", os.fspath(path))
+                return real_unlink(path, *args, **kwargs)
+
+            with patch.object(cmd_uninstall.os, "unlink", side_effect=denied), self.assertRaises(click.ClickException):
+                self._execute(plan, binary_calls)
+
+            self.assertEqual(binary_calls, [])
+            self.assertTrue((data_dir / ".venv" / "bin" / "defenseclaw").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()
