@@ -367,7 +367,7 @@ Every other bug that 1.0.4 listed here is fixed in 1.0.5; the release notes list
 ### Agents and hooks
 
 - **Busy hosts:** when many agent sessions start at once or the CPU is saturated, a few ordinary calls can be denied with "gateway is running but did not answer", "hook client disconnected before the gateway decision was delivered", or on managed Windows after an upgrade `runtime_state_invalid` once a minute. Retry the call, and don't start many sessions at once on a small host.
-- **First call of a session:** in action mode, for an agent whose hook sends a session start event, the first prompt or tool call of a session whose start never reached the gateway waits up to 1 second for that start, so a start that is blocked still blocks the session. A session whose start reached the gateway does not wait, and later calls of a session never wait. A script or replay tool that sends tool calls under new session ids without a start event pays the 1 second for each new session id: send the start event first.
+- **First call of a session:** in action mode, for an agent whose hook sends a session start event, the first prompt or tool call of a session whose start never reached the gateway waits up to 1 second for that start to arrive, then for the start check DefenseClaw runs in its place, so a start that is blocked still blocks the session. Calls of a session whose start is still being checked wait for that check, inside the hook's answer window. Once a session's start is checked, its calls do not wait. A script or replay tool that sends tool calls under new session ids without a start event pays this wait for each new session id: send the start event first.
 
 ### Action mode
 
