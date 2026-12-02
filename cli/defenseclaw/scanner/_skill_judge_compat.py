@@ -209,4 +209,17 @@ def main() -> Any:
         print("defenseclaw: the skill-scanner command is not installed", file=sys.stderr)
         return 1
     sys.argv = ["skill-scanner", *sys.argv[1:]]
-    return matches[0].load()()
+    run = matches[0].load()
+    if "--use-aidefense" not in sys.argv[1:]:
+        return run()
+
+    from skill_scanner.cli import cli as sdk_cli
+
+    from defenseclaw.scanner._skill_aidefense import build_checked_analyzers
+
+    factory = sdk_cli.build_analyzers
+    sdk_cli.build_analyzers = functools.partial(build_checked_analyzers, factory)
+    try:
+        return run()
+    finally:
+        sdk_cli.build_analyzers = factory

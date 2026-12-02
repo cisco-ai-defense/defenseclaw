@@ -16025,9 +16025,12 @@ def _check_cisco_ai_defense(cfg, r: _DoctorResult) -> None:
         _emit("skip", "Cisco AI Defense", "not configured for remote scanning", r=r)
         return
 
+    from defenseclaw.config import cisco_ai_defense_api_base
+
     endpoint = cfg.cisco_ai_defense.endpoint
+    api_base = cisco_ai_defense_api_base(endpoint)
     key_env = cfg.cisco_ai_defense.api_key_env
-    if not endpoint:
+    if not api_base:
         _emit("fail", "Cisco AI Defense", "endpoint not configured", r=r)
         return
 
@@ -16078,7 +16081,7 @@ def _check_cisco_ai_defense(cfg, r: _DoctorResult) -> None:
     #    load-bearing on every deployment because the runtime uses
     #    it, so probing it here exercises the same code path an
     #    operator's real traffic will hit.
-    probe_url = endpoint.rstrip("/") + "/api/v1/inspect/chat"
+    probe_url = api_base + "/inspect/chat"
     probe_body = b'{"messages":[{"role":"user","content":"defenseclaw-doctor-probe"}],"metadata":{},"config":{}}'
     code, body = _http_probe(
         probe_url,

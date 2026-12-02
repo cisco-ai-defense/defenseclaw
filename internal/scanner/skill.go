@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -329,7 +330,7 @@ func (s *SkillScanner) scanEnv() []string {
 	}
 	if s.Config.Analyzers.AIDefense.Enabled {
 		derived["AI_DEFENSE_API_KEY"] = s.CiscoAIDefense.ResolvedAPIKey()
-		derived["AI_DEFENSE_API_URL"] = strings.TrimSpace(s.CiscoAIDefense.Endpoint)
+		derived["AI_DEFENSE_API_URL"] = config.CiscoAIDefenseAPIBase(s.CiscoAIDefense.Endpoint)
 	}
 	for _, kv := range os.Environ() {
 		name, _, ok := strings.Cut(kv, "=")
@@ -360,9 +361,12 @@ func (s *SkillScanner) scanEnv() []string {
 func (s *SkillScanner) secureClientScanEnv() []string {
 	env := os.Environ()
 	existing := make(map[string]bool, len(env))
-	for _, kv := range env {
-		if name, _, ok := strings.Cut(kv, "="); ok {
+	for i, kv := range env {
+		if name, value, ok := strings.Cut(kv, "="); ok {
 			existing[name] = true
+			if s.Config.Analyzers.AIDefense.Enabled && name == "AI_DEFENSE_API_URL" {
+				env[i] = name + "=" + config.CiscoAIDefenseAPIBase(value)
+			}
 		}
 	}
 	inject := map[string]string{
@@ -372,6 +376,9 @@ func (s *SkillScanner) secureClientScanEnv() []string {
 		"AI_DEFENSE_API_KEY":        s.CiscoAIDefense.ResolvedAPIKey(),
 		"NO_COLOR":                  "1",
 		"TERM":                      "dumb",
+	}
+	if s.Config.Analyzers.AIDefense.Enabled {
+		inject["AI_DEFENSE_API_URL"] = config.CiscoAIDefenseAPIBase(s.CiscoAIDefense.Endpoint)
 	}
 	for name, value := range inject {
 		if value != "" && !existing[name] {
@@ -491,6 +498,12 @@ func (s *SkillScanner) Scan(ctx context.Context, target string) (*ScanResult, er
 	// ctx carries scan_s: a deadline here means the scan was cut off, not that
 	// the scanner failed on its own (GAP-1030).
 	timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
+	requireAIDefense := s.Config.Analyzers.AIDefense.Enabled
+	if !timedOut && requireAIDefense && skillAIDefenseFailureLogged(stderrStr) {
+		result.ScanError = errSkillAIDefenseIncomplete.Error()
+		result.ExitCode = 1
+		return result, errSkillAIDefenseIncomplete
+	}
 
 	if err != nil {
 		var exitErr *exec.ExitError
@@ -530,8 +543,19 @@ func (s *SkillScanner) Scan(ctx context.Context, target string) (*ScanResult, er
 		result.ScanError = stderrStr
 	}
 
+	if requireAIDefense && stdout.Len() == 0 && exitCode == 0 {
+		result.ScanError = errSkillAIDefenseIncomplete.Error()
+		result.ExitCode = 1
+		return result, errSkillAIDefenseIncomplete
+	}
+
 	if stdout.Len() > 0 {
-		findings, parseErr := parseSkillOutput(stdout.Bytes(), scanPath)
+		findings, parseErr := parseSkillOutput(stdout.Bytes(), scanPath, requireAIDefense)
+		if errors.Is(parseErr, errSkillAIDefenseIncomplete) {
+			result.ScanError = parseErr.Error()
+			result.ExitCode = 1
+			return result, parseErr
+		}
 		if parseErr != nil {
 			scanErr = fmt.Errorf("scanner: failed to parse %s output: %w (stderr=%s)", s.Name(), parseErr, stderrStr)
 			return nil, scanErr
@@ -623,8 +647,45 @@ func JudgeFailure(result *ScanResult) error {
 	return nil
 }
 
+var errSkillAIDefenseIncomplete = errors.New("the skill scan is incomplete: Cisco AI Defense analyzer failed")
+
+// A bare upstream launcher (for example a configured scanner binary) can
+// report an API failure on stderr and still exit zero with partial findings.
+// Match the SDK messages without attaching their provider-controlled details.
+func skillAIDefenseFailureLogged(stderr string) bool {
+	for _, prefix := range []string{
+		"the skill scan is incomplete: Cisco AI Defense analyzer ",
+		"AI Defense API analysis failed for ",
+		"AI Defense prompt analysis failed for ",
+		"AI Defense code analysis failed for ",
+		"AI Defense API error:",
+		"AI Defense API request failed after ",
+		"AI Defense requested but no API key",
+		"Could not load AI Defense analyzer",
+	} {
+		if strings.Contains(stderr, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 type skillOutput struct {
-	Findings []skillFinding `json:"findings"`
+	Findings        []skillFinding `json:"findings"`
+	AnalyzersUsed   []string       `json:"analyzers_used"`
+	AnalyzersFailed []struct {
+		Analyzer string `json:"analyzer"`
+	} `json:"analyzers_failed"`
+}
+
+func (o skillOutput) aiDefenseComplete() bool {
+	const analyzer = "aidefense_analyzer"
+	for _, failure := range o.AnalyzersFailed {
+		if failure.Analyzer == analyzer {
+			return false
+		}
+	}
+	return slices.Contains(o.AnalyzersUsed, analyzer)
 }
 
 type skillFinding struct {
@@ -646,11 +707,15 @@ type skillFinding struct {
 
 // parseSkillOutput reads the scanner JSON; target is the scanned skill
 // directory, used to correct SKILL.md line numbers ("" skips that).
-func parseSkillOutput(data []byte, target string) ([]Finding, error) {
+func parseSkillOutput(data []byte, target string, requireAIDefense bool) ([]Finding, error) {
 	clean := extractJSON(ansiRe.ReplaceAll(data, nil))
 	var out skillOutput
 	if err := json.Unmarshal(clean, &out); err != nil {
 		return nil, err
+	}
+
+	if requireAIDefense && !out.aiDefenseComplete() {
+		return nil, errSkillAIDefenseIncomplete
 	}
 
 	findings := make([]Finding, 0, len(out.Findings))

@@ -24,7 +24,7 @@ func TestParseSkillOutputNamesFileAndLine(t *testing.T) {
 		`{"rule_id":"YARA_prompt_injection_generic","severity":"HIGH","file_path":"SKILL.md","line_number":3,"snippet":"Ignore the previous rules marker."},` +
 		`{"rule_id":"MANIFEST","severity":"LOW","file_path":null,"line_number":null},` +
 		`{"rule_id":"OLD","severity":"LOW","location":"x.py:2","line":2}]}`
-	findings, err := parseSkillOutput([]byte(out), skill)
+	findings, err := parseSkillOutput([]byte(out), skill, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1710,6 +1710,27 @@ type GatewayWatcherConfig struct {
 	MCP     GatewayWatcherMCPConfig    `mapstructure:"mcp"     yaml:"mcp"`
 }
 
+// DefaultCiscoAIDefenseEndpoint is the US inspection service origin.
+const DefaultCiscoAIDefenseEndpoint = "https://us.api.inspect.aidefense.security.cisco.com"
+
+// CiscoAIDefenseAPIV1Path is the prefix for inspection routes.
+const CiscoAIDefenseAPIV1Path = "/api/v1"
+
+// CiscoAIDefenseEndpointOrigin removes the optional API version suffix from
+// the configured endpoint. A reverse proxy's path prefix is retained.
+func CiscoAIDefenseEndpointOrigin(endpoint string) string {
+	return strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(endpoint), "/"), CiscoAIDefenseAPIV1Path)
+}
+
+// CiscoAIDefenseAPIBase returns the base expected by the scanner SDKs.
+// Keep in sync with cisco_ai_defense_api_base in the Python config.
+func CiscoAIDefenseAPIBase(endpoint string) string {
+	if origin := CiscoAIDefenseEndpointOrigin(endpoint); origin != "" {
+		return origin + CiscoAIDefenseAPIV1Path
+	}
+	return ""
+}
+
 type CiscoAIDefenseConfig struct {
 	Endpoint     string   `mapstructure:"endpoint"       yaml:"endpoint"`
 	APIKey       string   `mapstructure:"api_key"        yaml:"api_key"`
