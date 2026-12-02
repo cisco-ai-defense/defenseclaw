@@ -618,10 +618,14 @@ func newSubstrateMigrateCmd() *cobra.Command {
 	var com substrateCommon
 	cmd := &cobra.Command{
 		Use:   "migrate <name>",
-		Short: "Move an agent made by an older DefenseClaw kit to the current kit",
-		Long: `An agent that was suspended for weeks may carry an older DefenseClaw kit. The cluster keeps
-running the current kit and the one before it; "migrate" moves an agent that is older than
-that onto the current kit without losing its work.`,
+		Short: "Ask the cluster to move an agent made by an older DefenseClaw kit to the current kit",
+		Long: `An agent that was suspended for weeks may carry an older DefenseClaw kit. The cluster runs
+agents of the current kit and the one before it; an older agent is refused and has no network.
+
+"migrate" asks the cluster to move the agent onto the current kit in place. A cluster that
+cannot (the DefenseClaw gateway of this release does not) says so and exits 3. Then rebuild
+the agent's template with the current kit (defenseclaw substrate template build) and start a
+new agent from it (defenseclaw substrate run --template TEMPLATE).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			s, err := substrateOpen(cmd, &com)
