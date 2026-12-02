@@ -283,7 +283,7 @@ func (s *entryScan) linkReach(path, dirReal string, skillRoots []string) (refs [
 		return refs, false, real
 	}
 	info, err := fsStat(path)
-	isDir := err == nil && info.IsDir()
+	isDir = err == nil && info.IsDir()
 	if isDir {
 		// A fully resolved ordinary directory can be the target of many
 		// different links in a package tree. The next link can use the same
