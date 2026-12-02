@@ -28,6 +28,19 @@ func fx12Cred4Call(handlers map[string]http.HandlerFunc, managed bool, cwd, tool
 	return out
 }
 
+// verdictTablePack is the pack of gap0437Packs named tier (the tables split
+// by tier build on POSIX hosts only).
+func verdictTablePack(t *testing.T, tier string) gap0437Pack {
+	t.Helper()
+	for _, p := range gap0437Packs {
+		if p.name == tier {
+			return p
+		}
+	}
+	t.Fatalf("no tier %q in gap0437Packs", tier)
+	return gap0437Pack{}
+}
+
 // TestFX12Cred4OwnTokenContentSearchKeepsRelTier (R-NOLOSS, INT112
 // TST-21292): a content search of the account's own .git-credentials or
 // .netrc (grep, rg, the Grep tool) keeps the tier rel and 1.0.11 give it,

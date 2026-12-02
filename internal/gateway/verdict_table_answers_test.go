@@ -98,18 +98,6 @@ func verdictTableHandlers(t *testing.T, p gap0437Pack) map[string]http.HandlerFu
 // a test for each, so one test is a small part of a CI shard.
 var verdictTableTiers = []string{"default", "strict", "permissive", "managed", "managed-strict"}
 
-// verdictTablePack is the pack of gap0437Packs named tier.
-func verdictTablePack(t *testing.T, tier string) gap0437Pack {
-	t.Helper()
-	for _, p := range gap0437Packs {
-		if p.name == tier {
-			return p
-		}
-	}
-	t.Fatalf("no tier %q in gap0437Packs", tier)
-	return gap0437Pack{}
-}
-
 // A tier added to gap0437Packs needs its test in every table split by tier,
 // and verdictTableConnectors keep the order and the last connector of
 // shapeParityConnectors.
