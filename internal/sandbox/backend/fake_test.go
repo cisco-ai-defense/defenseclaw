@@ -19,7 +19,6 @@ package backend
 import (
 	"context"
 	"sync"
-	"testing"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
