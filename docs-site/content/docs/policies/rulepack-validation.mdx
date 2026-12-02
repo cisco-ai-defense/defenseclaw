@@ -22,10 +22,10 @@ On a managed computer, `defenseclaw` runs only the commands in [Managed command 
 
    ```text
    Rule pack valid: "/home/alice/.defenseclaw/policies/guardrail/default"
-     rules: 287/291 enabled across 7 files
+     rules: 288/292 enabled across 7 files
      components: judges=4 judge_categories=23 local_patterns=11 suppressions=9 sensitive_tools=6
-     digest: c9a4983ae769c2f72f92c043a5c2f5757e51dadb7cb04f9126e0bbd29403a07e
-     files digest: 1288390ad28c50b516566b6da41a496e44ff2d7d533fb896663151b0e1895de9 (the guardrail.custom_packs pin)
+     digest: 1c97d93e7ae0717a5785bee2a9e067f2047e77f46c9abd35af470a6e6f8e951a
+     files digest: 3c4c4537888068f3b3c9873550a0ad82623a78376f8410519790628fc302f90c (the guardrail.custom_packs pin)
    ```
 
    `judges=4` counts the compiled-in exfil judge and the three judge files. The full digest includes compiled defaults and can change between builds even when the files digest stays the same. Use your own run's `files digest` to pin a custom pack. You can pass a pack name instead of a path.
@@ -37,7 +37,7 @@ On a managed computer, `defenseclaw` runs only the commands in [Managed command 
    ```
 
    ```json
-   {"kind":"validation","summary":{"alert_only_rule_count":0,"digest":"c9a4983a…","enabled_rule_count":287,"files_digest":"1288390a…","judge_category_count":23,"judge_count":4,"local_pattern_count":11,"rule_count":291,"rule_file_count":7,"sensitive_tool_count":6,"stale_rule_count":0,"suppression_count":9},"valid":true,"wire_version":1}
+   {"kind":"validation","summary":{"alert_only_rule_count":0,"digest":"1c97d93e…","enabled_rule_count":288,"files_digest":"3c4c4537…","judge_category_count":23,"judge_count":4,"local_pattern_count":11,"rule_count":292,"rule_file_count":7,"sensitive_tool_count":6,"stale_rule_count":0,"suppression_count":9},"valid":true,"wire_version":1}
    ```
 
 3. Read a failure. A file the loader does not recognize fails the whole pack and exits `1`. The reason names the file, or the folder when a whole copy of another pack sits inside this one (for example `default/judge/injection.yaml` names `default`), and says to move it out or remove it:
