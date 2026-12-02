@@ -376,6 +376,14 @@ class _SupersededError(Exception):
     """A new install started in the data dir; the cleanup must not touch it."""
 
 
+class _DataFolderReplacedError(Exception):
+    """The data folder at the planned path is not the one the first check approved.
+
+    Not an OSError or ValueError, so _retry does not wait it out: the cleanup
+    stops at once and removes nothing more.
+    """
+
+
 def _superseded_detail(data_dir: str) -> str:
     return (
         f"a new DefenseClaw install started in {data_dir} before this cleanup finished, so the cleanup "
@@ -732,11 +740,20 @@ def remove_clearing_readonly(path: str, remove) -> None:
             raise
 
 
+def _removal_pass(name: str, marker_names: set[str]) -> int:
+    """0: other entries, 1: ownership markers, 2: the virtual environment the launchers run."""
+    if name not in marker_names:
+        return 0
+    return 2 if name == ".venv" else 1
+
+
 def _remove_tree(path: str, *, marker_names: set[str] | None = None, skip: set[str] | None = None) -> None:
     """Remove a tree without traversing a reparse-point entry.
 
     The paths in skip (normalized) stay, and so does each folder above them.
-    A ReadOnly entry loses the attribute first (GAP-1609).
+    A ReadOnly entry loses the attribute first (GAP-1609). With marker_names,
+    the other entries go first, then the markers, then .venv: a removal that
+    stops earlier leaves the CLI the launchers run (GAP-2574).
     """
     if _is_reparse(path):
         raise ValueError(f"refusing reparse-point data root: {path}")
@@ -746,9 +763,9 @@ def _remove_tree(path: str, *, marker_names: set[str] | None = None, skip: set[s
     skip = skip or set()
     if _norm(path) in skip:
         return
-    for marker_pass in (False, True):
+    for removal_pass in (0, 1, 2):
         for entry in children:
-            if (entry.name in marker_names) != marker_pass:
+            if _removal_pass(entry.name, marker_names) != removal_pass:
                 continue
             if _norm(entry.path) in skip:
                 continue
@@ -949,24 +966,42 @@ def _delete_denied(path: str) -> bool:
     return not _readonly_delete_by_handle_expected() and _link_count(path) > 1
 
 
-def _data_left_detail(plan: dict[str, object], data_dir: str, error: OSError) -> str:
-    """Say what is left of a data folder that could not go and what to do (GAP-2055)."""
+def _cli_still_runs(plan: dict[str, object]) -> bool:
+    """The launchers run .venv\\Scripts\\defenseclaw.exe: without it, running them again fails."""
+    return os.path.isfile(os.path.join(str(plan["managed_venv"]), "Scripts", "defenseclaw.exe"))
+
+
+def _data_left_detail(
+    plan: dict[str, object], data_dir: str, error: OSError, *, launchers_removed: bool = False
+) -> str:
+    """Say what is left of a data folder that could not go and what to do (GAP-2055).
+
+    With launchers_removed the virtual environment was already gone, so the
+    launchers went too and the step is a removal by hand (GAP-2574).
+    """
     cause = error.__cause__
     held = getattr(cause, "filename", "") or ""
     shim = os.path.join(str(plan["install_root"]), "defenseclaw.cmd")
     flags = " --binaries" if plan.get("remove_empty_install_root") else ""
-    # PowerShell (the Windows Terminal default) needs the & call operator
-    # before a quoted command path; Command Prompt rejects it (GAP-2082).
-    rerun = (
-        f'run & "{shim}" uninstall --all{flags} --yes again in PowerShell (in Command Prompt, leave out the &)'
-        if os.path.isfile(shim)
-        else "remove it by hand"
-    )
+    if launchers_removed:
+        quoted = data_dir.replace("'", "''")
+        rerun = (
+            f"remove the folder: Remove-Item -LiteralPath '{quoted}' -Recurse -Force in PowerShell "
+            f'(in Command Prompt: rd /s /q "{data_dir}")'
+        )
+    elif os.path.isfile(shim):
+        # PowerShell (the Windows Terminal default) needs the & call operator
+        # before a quoted command path; Command Prompt rejects it (GAP-2082).
+        rerun = f'run & "{shim}" uninstall --all{flags} --yes again in PowerShell (in Command Prompt, leave out the &)'
+    else:
+        rerun = "remove it by hand"
     if held:
         reason, remedy = _held_reason(cause)
         detail = f"could not remove {data_dir}: {held} {reason}. {remedy}, then {rerun}."
     else:
         detail = f"could not remove {data_dir}: {cause or error}. To finish, {rerun}."
+    if launchers_removed:
+        detail += " The rest of DefenseClaw is removed, its launchers included."
     try:
         left = sorted(os.listdir(data_dir))
     except OSError:
@@ -1060,10 +1095,25 @@ def main() -> int:
         time.sleep(_LAUNCHER_UNWIND_GRACE_SECONDS)
 
         install_root, data_dir, targets = _validate_plan(plan)
+        data_left: OSError | None = None
         if bool(plan.get("remove_data_dir")) and os.path.lexists(data_dir):
+            first = os.lstat(data_dir)
+            identity = (first.st_dev, first.st_ino)
+            tries: list[None] = []
 
             def remove_data() -> None:
-                _validate_plan(plan)
+                # A try whose last rmdir lost to a late write (an open agent
+                # session's hook logging into logs/) already took the ownership
+                # markers. Later tries prove the folder by identity instead:
+                # the same folder (volume serial and file id) the first check
+                # approved, still reached through no link (GAP-2574).
+                now = os.lstat(data_dir)
+                if (now.st_dev, now.st_ino) != identity:
+                    raise _DataFolderReplacedError(
+                        f"the data folder {data_dir} was replaced while it was being removed: stopped"
+                    )
+                _validate_plan({**plan, "remove_data_dir": False} if tries else plan)
+                tries.append(None)
                 _check_not_superseded(data_dir, started_at)
                 _remove_tree(data_dir, marker_names=_OWNERSHIP_MARKERS, skip=set(interpreter_dirs))
 
@@ -1072,7 +1122,13 @@ def main() -> int:
             try:
                 _retry(remove_data, f"remove {data_dir}", _DATA_RETRY_DELAYS)
             except OSError as exc:
-                raise OSError(_data_left_detail(plan, data_dir, exc)) from exc
+                if _cli_still_runs(plan):
+                    raise OSError(_data_left_detail(plan, data_dir, exc)) from exc
+                # The virtual environment goes last, so it is gone only when
+                # everything else of ours went first. Launchers left behind
+                # would run a removed CLI and "run it again" would fail: they
+                # go as well, and the result says what is left (GAP-2574).
+                data_left = exc
         # The data dir is gone (or only the helper's .uv is left in it), so
         # the ownership-marker check no longer applies.
         targets_plan = {**plan, "remove_data_dir": False}
@@ -1096,7 +1152,12 @@ def main() -> int:
             os.path.dirname(path) for path in interpreter_dirs if os.path.basename(path) == "python"
         )
         gone = [data_dir] if bool(plan.get("remove_data_dir")) else []
-        if after_exit:
+        if data_left is not None:
+            # Python writes this result: the after-exit cmd.exe step would
+            # only say "remove it by hand".
+            detail = _data_left_detail(plan, data_dir, data_left, launchers_removed=True)
+            _write_json(status_path, {"status": "failed", "detail": detail})
+        elif after_exit:
             # The folders that hold this Python go after it exits; cmd.exe
             # rewrites this file once that ran (GAP-1960).
             _write_json(

@@ -211,7 +211,21 @@ class DeferredInterpreterRemovalCommandTests(unittest.TestCase):
 class DeferredHelperResultFileTests(unittest.TestCase):
     """The deferred helper's result file, run through main() with the Win32 calls stubbed."""
 
-    def _run(self, tmp: Path, *, held: Path | None = None, on_wait=None) -> dict:
+    def _run(
+        self,
+        tmp: Path,
+        *,
+        held: Path | None = None,
+        on_wait=None,
+        before_rmdir=None,
+        on_sleep=None,
+        venv_first: bool = False,
+    ) -> dict:
+        """Run main(). before_rmdir(path) runs before every rmdir, on_sleep() at every pause.
+
+        venv_first lists .venv first in every folder scan, so the removal
+        order is the helper's own, not the file system's.
+        """
         from unittest.mock import MagicMock, patch
 
         from defenseclaw.commands import windows_uninstall_helper as helper
@@ -220,6 +234,7 @@ class DeferredHelperResultFileTests(unittest.TestCase):
         data_dir = tmp / "data"
         managed_venv = data_dir / ".venv"
         (managed_venv / "Scripts").mkdir(parents=True)
+        (managed_venv / "Scripts" / "defenseclaw.exe").write_bytes(b"MZ")
         install_root.mkdir()
         shim = install_root / "defenseclaw.cmd"
         # newline="": the exact CRLF bytes install.ps1 writes. Text mode on
@@ -263,6 +278,30 @@ class DeferredHelperResultFileTests(unittest.TestCase):
                 raise PermissionError(13, "The process cannot access the file", str(path))
             return real_unlink(path, *args, **kwargs)
 
+        real_rmdir = os.rmdir
+
+        def rmdir(path, *args, **kwargs):
+            if before_rmdir is not None:
+                before_rmdir(Path(path))
+            return real_rmdir(path, *args, **kwargs)
+
+        real_scandir = os.scandir
+
+        class _Listed:
+            def __init__(self, entries):
+                self.entries = entries
+
+            def __enter__(self):
+                return self.entries
+
+            def __exit__(self, *_exc):
+                return False
+
+        def scandir(path):
+            with real_scandir(path) as entries:
+                listed = list(entries)
+            return _Listed(sorted(listed, key=lambda entry: entry.name != ".venv") if venv_first else listed)
+
         kernel32 = MagicMock()
         kernel32.WaitForSingleObject.side_effect = lambda *_args: (on_wait(status_path) if on_wait else None) or 0
         with (
@@ -272,11 +311,99 @@ class DeferredHelperResultFileTests(unittest.TestCase):
             patch.object(helper, "_open_parent", return_value=0),
             patch.object(helper, "_open_launchers", return_value=[]),
             patch.object(helper, "_kernel32", return_value=kernel32),
-            patch.object(helper.time, "sleep"),
+            patch.object(helper.time, "sleep", side_effect=lambda *_: on_sleep() if on_sleep else None),
             patch.object(helper.os, "unlink", side_effect=unlink),
+            patch.object(helper.os, "rmdir", side_effect=rmdir),
+            patch.object(helper.os, "scandir", side_effect=scandir),
         ):
             helper.main()
         return json.loads(status_path.read_text(encoding="utf-8"))
+
+    @staticmethod
+    def _late_writer(data_dir: Path, writes: int | None = None):
+        """An open agent session's failing hook: it logs into the data folder just before its rmdir."""
+        count: list[None] = []
+
+        def before_rmdir(path: Path) -> None:
+            if path == data_dir and (writes is None or len(count) < writes):
+                count.append(None)
+                (data_dir / "logs").mkdir(exist_ok=True)
+                (data_dir / "logs" / "hook-failures.jsonl").write_text("{}\n", encoding="utf-8")
+
+        return before_rmdir, count
+
+    def test_late_write_after_the_venv_went_removes_the_launchers_and_names_the_step(self) -> None:
+        # GAP-2574: the retries ran out after .venv was gone; the launchers
+        # stayed, pointing into the removed venv, and the result said to run
+        # that same launcher again.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / "data"
+            before_rmdir, writes = self._late_writer(data_dir)
+            result = self._run(root, before_rmdir=before_rmdir)
+            shim_kept = (root / "bin" / "defenseclaw.cmd").exists()
+            left = sorted(path.name for path in data_dir.iterdir())
+        self.assertEqual(result["status"], "failed")
+        detail = result["detail"]
+        self.assertIn("is not empty: a program is still writing in it. Close that program, then remove", detail)
+        self.assertIn(f"Remove-Item -LiteralPath '{os.path.normcase(data_dir)}' -Recurse -Force", detail)
+        self.assertIn("The rest of DefenseClaw is removed, its launchers included.", detail)
+        self.assertNotIn("uninstall --all", detail)
+        self.assertIn("Still there: logs.", detail)
+        self.assertFalse(shim_kept)
+        self.assertEqual(left, ["logs"])
+        self.assertGreater(len(writes), 1, "the late write is retried")
+
+    def test_late_write_that_stops_is_retried_and_the_folder_goes(self) -> None:
+        # The first try took the ownership markers with it; later tries must
+        # still remove the folder once the session stops writing.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / "data"
+            before_rmdir, writes = self._late_writer(data_dir, writes=3)
+            result = self._run(root, before_rmdir=before_rmdir)
+            gone = [not data_dir.exists(), not (root / "bin" / "defenseclaw.cmd").exists()]
+        self.assertEqual(result, {"status": "succeeded"})
+        self.assertEqual(gone, [True, True])
+        self.assertEqual(len(writes), 3)
+
+    def test_folder_replaced_between_tries_stops_and_removes_nothing_more(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / "data"
+            before_rmdir, writes = self._late_writer(data_dir, writes=1)
+            swapped: list[None] = []
+
+            def swap_after_the_first_try() -> None:
+                if writes and not swapped:
+                    swapped.append(None)
+                    os.rename(data_dir, root / "data-moved")
+                    data_dir.mkdir()
+                    (data_dir / "config.yaml").write_text("other", encoding="utf-8")
+                    (data_dir / "keep.txt").write_text("keep", encoding="utf-8")
+
+            result = self._run(root, before_rmdir=before_rmdir, on_sleep=swap_after_the_first_try)
+            kept = sorted(path.name for path in data_dir.iterdir())
+            shim_kept = (root / "bin" / "defenseclaw.cmd").exists()
+        self.assertEqual(swapped, [None])
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("was replaced while it was being removed: stopped", result["detail"])
+        self.assertEqual(kept, ["config.yaml", "keep.txt"])
+        self.assertTrue(shim_kept)
+
+    def test_failed_marker_keeps_the_venv_so_the_launchers_still_run(self) -> None:
+        # .venv goes last: a marker that cannot go leaves the CLI the
+        # launchers run, so the printed rerun step works.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            held = root / "data" / "config.yaml"
+            result = self._run(root, held=held, venv_first=True)
+            venv_cli = (root / "data" / ".venv" / "Scripts" / "defenseclaw.exe").exists()
+            shim_kept = (root / "bin" / "defenseclaw.cmd").exists()
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("uninstall --all --binaries --yes again in PowerShell", result["detail"])
+        self.assertTrue(venv_cli)
+        self.assertTrue(shim_kept)
 
     def test_result_file_exists_before_the_cli_prints_it(self) -> None:
         # GAP-2054: the file the CLI names appeared only 25-35 s after it
