@@ -191,10 +191,13 @@ func tarOwnedOptions(argv []string) ownedPOSIXOptionParse {
 			"-z", "--gzip", "-j", "--bzip2", "-J", "--xz", "-a", "--auto-compress",
 			"-v", "--verbose", "-p", "--preserve-permissions",
 			"-P", "--absolute-names", "--exclude-vcs",
-			// -h and --dereference store what a link leads to: the same
-			// members are read, so the call keeps its read facts
-			// (rel-1-0-6:GAP-1055; the traditional cluster below accepts h).
-			"-h", "--dereference",
+			// -h, --dereference and -L (bsdtar, the tar of macOS and
+			// Windows) store what a link leads to: the same members are
+			// read, so the call keeps its read facts (rel-1-0-6:GAP-1055;
+			// the traditional cluster below accepts h). GNU tar reads -L as
+			// a tape length that takes a value, so -cLf fails there before
+			// it reads anything: read as bsdtar, the call reads no less.
+			"-h", "--dereference", "-L",
 		),
 		exactOptionSet("--help", "--version"),
 	)

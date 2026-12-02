@@ -73,6 +73,22 @@ func grepLongOption(name string) (option string, abbreviated, ok bool) {
 	return found, found != "", found != ""
 }
 
+// readerOptionWordsUnmodeledIn is readerOptionWordsUnmodeled for the command
+// text of a call and for the text of each reading of it (a bash -c, sh -c or
+// eval body the walk read), so a search wrapped in a shell body is marked as
+// the bare search is.
+func readerOptionWordsUnmodeledIn(command string, readings []SimpleCommand) bool {
+	if readerOptionWordsUnmodeled(command) {
+		return true
+	}
+	for _, reading := range readings {
+		if reading.Text != "" && reading.Text != command && readerOptionWordsUnmodeled(reading.Text) {
+			return true
+		}
+	}
+	return false
+}
+
 // readerOptionWordsUnmodeled reports a grep or rg call of the command text
 // whose option words the reader does not model, in a call that spells a
 // credentials-file pattern. Every such word is a long option (--) or holds an
@@ -185,11 +201,14 @@ func readerCallOptionWordsUnmodeled(args []*syntax.Word) bool {
 				continue
 			}
 			skipNext = !hasValue && rgLongOptionTakesValue(name)
+		case strings.HasPrefix(prefix, "-") && expanded:
+			// -$X, -r$X: option letters from a variable.
+			fromVariable = true
+			if strings.ContainsAny(prefix[1:], "rR") || !grep && strings.ContainsAny(prefix[1:], "gt") {
+				selects = true
+			}
 		case strings.HasPrefix(prefix, "-") && len(prefix) > 1:
 			letters := prefix[1:]
-			if expanded {
-				continue
-			}
 			if grep {
 				if at := strings.IndexAny(letters, "efmABCdD"); at >= 0 {
 					// The rest of the word, or the next word, is the value.
