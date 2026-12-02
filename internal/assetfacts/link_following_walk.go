@@ -6,6 +6,7 @@ package assetfacts
 import (
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,10 +23,14 @@ import (
 // (FolderRef.Unmodeled), which the gateway judges with the existing
 // links-unproven decision when that skill is denied or held (refused in a
 // managed deployment and the strict tier, allowed with an alert in the
-// others), never as a named read. A walk stopped by its counted bound is
-// recorded as one whose links are unproven (UnprovenLinkNote). A folder that is
-// missing or cannot be read is not walked and proves nothing either way: the
-// program reads nothing through it.
+// others), never as a named read. A walk or pattern listing stopped by a
+// size bound (the entries of the call, the entries of a folder, the depth) is
+// judged once the walks of the call end (finishWalks): one that met a link
+// leaves links unread and is recorded as one whose links are unproven
+// (UnprovenLinkNote); one that met no link is only a tree not read to the end
+// (WalkLimitNote), which never blocks. A folder that is missing or cannot be
+// read is not walked and proves nothing either way: the program reads nothing
+// through it.
 
 const (
 	// maxLinkWalkEntries bounds the entries the walks of one call read, over
@@ -64,7 +69,7 @@ func linkFollowingRoots(fields []inputField, tool, home, cwd string) []string {
 		}
 		if found, ok := actionfacts.TreeWalkRoots(actionfacts.Analyze(input), cwd, home); ok {
 			for _, root := range found {
-				if !containsPath(roots, root) {
+				if !slices.Contains(roots, root) {
 					roots = append(roots, root)
 				}
 			}
@@ -73,35 +78,72 @@ func linkFollowingRoots(fields []inputField, tool, home, cwd string) []string {
 	return roots
 }
 
-func containsPath(list []string, path string) bool {
-	for _, have := range list {
-		if have == path {
-			return true
-		}
-	}
-	return false
-}
-
-// walkUnproven records the call as one whose links are not all shown.
+// walkUnproven records the call as one whose links are not all shown because
+// a walk that met a link stopped at a bound (WalkLimitNote with linked set).
 func (s *entryScan) walkUnproven() {
 	if s.unproven {
 		return
 	}
 	s.unproven = true
-	if UnprovenLinkNote != nil {
+	switch {
+	case WalkLimitNote != nil:
+		WalkLimitNote(true)
+	case UnprovenLinkNote != nil:
 		UnprovenLinkNote()
 	}
 }
 
+// walkLimitHit records that a walk or a pattern listing stopped at a size
+// bound. What that means for the call is decided when its walks end
+// (finishWalks), by whether a walk met a link.
+func (s *entryScan) walkLimitHit() {
+	s.limitHit = true
+}
+
+// finishWalks judges the size bounds the walks of the call stopped at
+// (rel-1-0-6:GAP-1055 ruling): a walk that met a link and then stopped at a
+// bound may have left a link to a skill folder unread, so the call's links
+// are unproven (UnprovenLinkNote); a walk that met no link is a tree not read
+// to the end (WalkLimitNote), which never blocks.
+func (s *entryScan) finishWalks() {
+	switch {
+	case !s.limitHit:
+	case s.linkMet:
+		s.walkUnproven()
+	case WalkLimitNote != nil:
+		WalkLimitNote(false)
+	}
+}
+
+// WalkLimitNote tells the hook call that a link-following tree read or a
+// glob word of the request stopped at a size bound of the walk. linked says
+// the walk met a link first, so the call's links are unproven
+// (SkillLinksUnproven); without it the tree was only not read to the end,
+// which the gateway judges by its tier, never with a block. The hookpaths
+// package, which keeps the call, sets it at start.
+var WalkLimitNote func(linked bool)
+
 // countEntry counts one entry read by a walk or a pattern word against the
-// call's bound; past it the call's links are unproven.
+// call's bound; past it the walks stop (walkLimitHit).
 func (s *entryScan) countEntry() bool {
 	s.walked++
 	if s.walkBound.Within(capbound.Items, s.walked, maxLinkWalkEntries) {
 		return true
 	}
-	s.walkUnproven()
+	s.walkLimitHit()
 	return false
+}
+
+// resolvedSkillRoots is skillRoots with their links resolved, once per call:
+// every link of a walk is compared with them.
+func (s *entryScan) resolvedSkillRoots(skillRoots []string) []string {
+	if s.rootsResolved == nil {
+		s.rootsResolved = make([]string, 0, len(skillRoots))
+		for _, root := range skillRoots {
+			s.rootsResolved = append(s.rootsResolved, ResolveLinks(root))
+		}
+	}
+	return s.rootsResolved
 }
 
 // unmodeledRoom says another reference fits; past the bound the call's links
@@ -143,20 +185,35 @@ func isLinkEntry(mode fs.FileMode) bool {
 // skill folder of a skill root the link ends in or above (a link to
 // ~/.claude/skills or to ~/.claude). follow says the link ends in a folder
 // that is neither, which a walk reads in turn.
-func (s *entryScan) linkReach(path string, skillRoots []string) (refs []FolderRef, follow bool) {
-	for _, ref := range s.reached(path) {
-		if ref.Linked {
-			ref.BareOperand = false
-			ref.Unmodeled = true
-			refs = append(refs, ref)
+//
+// A link is resolved once. Only a link whose folder is spelled with a skill
+// folder in it is read for skills/<name> pairs (reached), and the skill roots
+// are resolved once per call (resolvedSkillRoots), so a tree of ordinary
+// links (a pnpm node_modules) costs one resolution per link.
+func (s *entryScan) linkReach(path, dirReal string, skillRoots []string) (refs []FolderRef, follow bool, real string) {
+	s.linkMet = true
+	if !readableTarget(path) {
+		return nil, false, ""
+	}
+	real, quick := s.quickLinkTarget(path, dirReal, skillRoots)
+	if quick {
+		info, err := fsStat(path)
+		return nil, err == nil && info.IsDir(), real
+	}
+	real = ResolveLinks(path)
+	if strings.Contains(strings.ToLower(real), "skill") {
+		for _, ref := range s.reached(path) {
+			if ref.Linked {
+				ref.BareOperand = false
+				ref.Unmodeled = true
+				refs = append(refs, ref)
+			}
+		}
+		if len(refs) > 0 {
+			return refs, false, real
 		}
 	}
-	if len(refs) > 0 || !readableTarget(path) {
-		return refs, false
-	}
-	real := ResolveLinks(path)
-	for _, root := range skillRoots {
-		resolvedRoot := ResolveLinks(root)
+	for _, resolvedRoot := range s.resolvedSkillRoots(skillRoots) {
 		if !pathWithin(resolvedRoot, real) {
 			continue
 		}
@@ -169,10 +226,82 @@ func (s *entryScan) linkReach(path string, skillRoots []string) (refs []FolderRe
 		}
 	}
 	if len(refs) > 0 {
-		return refs, false
+		return refs, false, real
 	}
 	info, err := fsStat(path)
-	return nil, err == nil && info.IsDir()
+	return nil, err == nil && info.IsDir(), real
+}
+
+// maxQuickLinkParts bounds the parts of a link target quickLinkTarget reads
+// below the folder it starts from.
+const maxQuickLinkParts = 8
+
+// quickLinkTarget resolves the link at path, in a folder whose links are
+// resolved (dirReal, "" when not known), without resolving every part of the
+// path again: its target is read once and placed below the closest folder the
+// walks of this call already resolved (s.realDirs), and only the parts after
+// that folder are examined, none of which may be a link. ok is false, and
+// the caller resolves the link in full, for any other link: a target with a
+// ".." after its first name, one that names a skill (its spelling holds
+// "skill"), one whose closest resolved folder holds a skill root or is in
+// one, or one with a part that is a link or cannot be examined. A link of a
+// tree of ordinary links (pnpm) then costs one read of the link and a few
+// examinations of its parts.
+func (s *entryScan) quickLinkTarget(path, dirReal string, skillRoots []string) (string, bool) {
+	if dirReal == "" {
+		return "", false
+	}
+	target, err := fsReadlink(path)
+	if err != nil || target == "" {
+		return "", false
+	}
+	if !filepath.IsAbs(target) {
+		parts := strings.Split(filepath.ToSlash(target), "/")
+		for len(parts) > 0 && parts[0] == ".." {
+			parts = parts[1:]
+		}
+		if slices.Contains(parts, "..") {
+			return "", false
+		}
+		target = filepath.Join(dirReal, target)
+	} else if strings.Contains(filepath.ToSlash(target), "/../") || strings.HasSuffix(filepath.ToSlash(target), "/..") {
+		return "", false
+	}
+	target = filepath.Clean(target)
+	if strings.Contains(strings.ToLower(target), "skill") {
+		return "", false
+	}
+	known := target
+	var rest []string
+	for !s.realDirs[known] {
+		parent := filepath.Dir(known)
+		if parent == known || len(rest) == maxQuickLinkParts {
+			return "", false
+		}
+		rest = append(rest, filepath.Base(known))
+		known = parent
+	}
+	for _, root := range s.resolvedSkillRoots(skillRoots) {
+		if pathWithin(root, known) || pathWithin(known, root) {
+			return "", false
+		}
+	}
+	at := known
+	for i := len(rest) - 1; i >= 0; i-- {
+		at = filepath.Join(at, rest[i])
+		if !shareAnswers(at) {
+			return "", false
+		}
+		info, err := fsLstat(at)
+		if err != nil || isLinkEntry(info.Mode()) {
+			return "", false
+		}
+		if info.IsDir() {
+			// A folder with no link on its way is resolved as spelled.
+			s.realDirs[at] = true
+		}
+	}
+	return target, true
 }
 
 // pathWithin reports that path is dir or a folder below it.
@@ -190,15 +319,15 @@ func pathWithin(path, dir string) bool {
 // is walked once per call, so a loop of links ends.
 func (s *entryScan) unmodeledLinkTree(root string, skillRoots []string, have int) []FolderRef {
 	type step struct {
-		dir   string
-		depth int
+		dir, real string
+		depth     int
 	}
 	var refs []FolderRef
 	queue := []step{{dir: root}}
 	// A root that is itself a link (grep -R x lnk, a link to a skill root)
 	// is read as the folder it leads to.
 	if info, err := fsLstat(root); err == nil && isLinkEntry(info.Mode()) {
-		found, follow := s.linkReach(root, skillRoots)
+		found, follow, _ := s.linkReach(root, "", skillRoots)
 		for _, ref := range found {
 			if !s.unmodeledRoom(have + len(refs)) {
 				return refs
@@ -212,13 +341,17 @@ func (s *entryScan) unmodeledLinkTree(root string, skillRoots []string, have int
 	for len(queue) > 0 {
 		current := queue[0]
 		queue = queue[1:]
-		real := ResolveLinks(current.dir)
+		real := current.real
+		if real == "" {
+			real = ResolveLinks(current.dir)
+		}
 		if s.walkSeen[real] {
 			continue
 		}
 		s.walkSeen[real] = true
+		s.realDirs[real] = true
 		if !s.walkBound.Within(capbound.Depth, current.depth, maxLinkWalkDepth) {
-			s.walkUnproven()
+			s.walkLimitHit()
 			continue
 		}
 		entries, complete, ok := s.readEntries(current.dir)
@@ -227,7 +360,7 @@ func (s *entryScan) unmodeledLinkTree(root string, skillRoots []string, have int
 		}
 		if !complete {
 			s.walkBound.Hit(capbound.Items)
-			s.walkUnproven()
+			s.walkLimitHit()
 		}
 		for _, entry := range entries {
 			if !s.countEntry() {
@@ -236,7 +369,7 @@ func (s *entryScan) unmodeledLinkTree(root string, skillRoots []string, have int
 			path := filepath.Join(current.dir, entry.Name())
 			switch mode := entry.Type(); {
 			case isLinkEntry(mode):
-				found, follow := s.linkReach(path, skillRoots)
+				found, follow, linkReal := s.linkReach(path, real, skillRoots)
 				for _, ref := range found {
 					if !s.unmodeledRoom(have + len(refs)) {
 						return refs
@@ -244,10 +377,12 @@ func (s *entryScan) unmodeledLinkTree(root string, skillRoots []string, have int
 					refs = append(refs, ref)
 				}
 				if follow {
-					queue = append(queue, step{path, current.depth + 1})
+					queue = append(queue, step{path, linkReal, current.depth + 1})
 				}
 			case mode.IsDir():
-				queue = append(queue, step{path, current.depth + 1})
+				// A folder that is no link is the folder it is in, resolved,
+				// and its name.
+				queue = append(queue, step{path, filepath.Join(real, entry.Name()), current.depth + 1})
 			}
 		}
 	}
@@ -273,7 +408,7 @@ func (s *entryScan) unmodeledPatternRefs(line, cwd string, skillRoots []string, 
 			continue
 		}
 		if !complete {
-			s.walkUnproven()
+			s.walkLimitHit()
 		}
 		for _, entry := range entries {
 			if !s.countEntry() {
@@ -282,7 +417,7 @@ func (s *entryScan) unmodeledPatternRefs(line, cwd string, skillRoots []string, 
 			if !isLinkEntry(entry.Type()) || !patternMayMatch(part, entry.Name()) {
 				continue
 			}
-			found, _ := s.linkReach(filepath.Join(dir, entry.Name()), skillRoots)
+			found, _, _ := s.linkReach(filepath.Join(dir, entry.Name()), "", skillRoots)
 			for _, ref := range found {
 				if !s.unmodeledRoom(have + len(refs)) {
 					return refs
@@ -292,6 +427,12 @@ func (s *entryScan) unmodeledPatternRefs(line, cwd string, skillRoots []string, 
 		}
 	}
 	return refs
+}
+
+// patternWordsIn reports a word of line with a glob or brace pattern, so a
+// line with none asks nothing before its pattern refs are read.
+func patternWordsIn(line string) bool {
+	return strings.ContainsAny(line, "*?[{") && len(patternWords(line)) > 0
 }
 
 // patternWords lists the words of a command line whose glob or brace pattern
@@ -405,9 +546,14 @@ const maxBraceWords = 256
 // expandBraces expands the brace groups of a path part as bash does: a group
 // with a comma at its own level is its comma-separated words, a group a..b of
 // two numbers or two letters is that sequence, and any other group is text.
-// ok is false past limit words.
+// ok is false past limit words, and for a sequence this does not expand
+// exactly (a step, a zero-padded number, a range past maxBraceWords): a doubt
+// counts as a match.
 func expandBraces(part string, limit int) (words []string, ok bool) {
-	open, end, alternatives := firstBraceGroup(part)
+	open, end, alternatives, doubt := firstBraceGroup(part)
+	if doubt {
+		return nil, false
+	}
 	if open < 0 {
 		return []string{part}, true
 	}
@@ -434,11 +580,12 @@ func expandBraces(part string, limit int) (words []string, ok bool) {
 }
 
 // firstBraceGroup finds the first brace group of part: the index of its { and
-// of the } that closes it, and its words (nil when it is not a group).
-func firstBraceGroup(part string) (open, end int, alternatives []string) {
+// of the } that closes it, and its words (nil when it is not a group). doubt
+// is set for a sequence group braceSequence cannot expand exactly.
+func firstBraceGroup(part string) (open, end int, alternatives []string, doubt bool) {
 	open = strings.IndexByte(part, '{')
 	if open < 0 {
-		return -1, -1, nil
+		return -1, -1, nil, false
 	}
 	depth, last := 0, open+1
 	var words []string
@@ -451,9 +598,10 @@ func firstBraceGroup(part string) (open, end int, alternatives []string) {
 			if depth == 0 {
 				words = append(words, part[last:i])
 				if len(words) > 1 {
-					return open, i, words
+					return open, i, words, false
 				}
-				return open, i, braceSequence(part[open+1 : i])
+				sequence, exact := braceSequence(part[open+1 : i])
+				return open, i, sequence, !exact
 			}
 		case ',':
 			if depth == 1 {
@@ -463,39 +611,49 @@ func firstBraceGroup(part string) (open, end int, alternatives []string) {
 		}
 	}
 	// An unclosed brace is text.
-	return -1, -1, nil
+	return -1, -1, nil, false
 }
 
 // braceSequence expands a..b of two numbers or two single letters; nil for
-// any other text.
-func braceSequence(body string) []string {
+// any other text. exact is false for a body bash may expand as a sequence that
+// this does not: a step (a..b..c), a zero-padded number (01..10), a range of
+// more than maxBraceWords words, or two ends that are not both numbers or
+// both letters.
+func braceSequence(body string) (words []string, exact bool) {
 	from, to, found := strings.Cut(body, "..")
-	if !found || strings.Contains(to, "..") {
-		return nil
+	if !found {
+		return nil, true
+	}
+	if strings.Contains(to, "..") || from == "" || to == "" {
+		return nil, false
 	}
 	if a, errA := strconv.Atoi(from); errA == nil {
 		b, errB := strconv.Atoi(to)
-		if errB != nil || absInt(b-a) >= maxBraceWords {
-			return nil
+		if errB != nil || absInt(b-a) >= maxBraceWords || zeroPadded(from) || zeroPadded(to) {
+			return nil, false
 		}
-		var words []string
 		for i, step := a, signInt(b-a); ; i += step {
 			words = append(words, strconv.Itoa(i))
 			if i == b {
-				return words
+				return words, true
 			}
 		}
 	}
 	if len(from) != 1 || len(to) != 1 {
-		return nil
+		return nil, false
 	}
-	var words []string
 	for c, step := int(from[0]), signInt(int(to[0])-int(from[0])); ; c += step {
 		words = append(words, string(rune(c)))
 		if c == int(to[0]) {
-			return words
+			return words, true
 		}
 	}
+}
+
+// zeroPadded reports a number bash pads its sequence to (01, -01).
+func zeroPadded(number string) bool {
+	number = strings.TrimPrefix(number, "-")
+	return len(number) > 1 && number[0] == '0'
 }
 
 func absInt(n int) int {

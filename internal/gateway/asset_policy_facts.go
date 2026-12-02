@@ -359,21 +359,44 @@ func (a *APIServer) skillFolderAccessDecision(
 // unmodeled says the call reaches a held or denied skill folder only through
 // a construct that is not modeled, a tree read that follows links or a glob
 // or brace word (assetfacts.FolderRef.Unmodeled, rel-1-0-6:GAP-1055): its
-// links are as unproven, and it is judged the same way.
+// links are as unproven, and it is judged the same way. So is a call whose
+// walk of such a construct met a link and then stopped at its size bound
+// (assetfacts.WalkLimitNote). A walk that stopped at its bound before it met
+// any link is no unproven link: it is never refused, the default and
+// permissive tiers add nothing, and the strict tier and a managed deployment
+// get the alert of a command not checked to the end (skillWalkUnfinished,
+// FIXLEAD112B and FIXLEAD112C rulings 2026-12-02).
 func (a *APIServer) skillLinksUnprovenDecision(
 	ctx context.Context, cfg *config.Config, connector, hookEvent, toolName string, unmodeled bool,
 ) (config.AssetPolicyDecision, bool) {
-	if !unmodeled && !claimedAssetFactsFromContext(ctx).SkillLinksUnproven && !hookpaths.SkillLinksUnproven() {
+	claim := claimedAssetFactsFromContext(ctx)
+	byWalk := claim.SkillLinksWalkBound || hookpaths.SkillLinksWalkBound()
+	byShare := claim.SkillLinksUnproven && !claim.SkillLinksWalkBound || hookpaths.SkillLinksUnprovenByShare()
+	unfinished := claim.SkillWalkUnfinished || hookpaths.SkillWalkUnfinished()
+	if !unmodeled && !byWalk && !byShare && !unfinished {
 		return config.AssetPolicyDecision{}, false
 	}
 	if !a.skillFoldersAreGuarded(ctx, cfg) {
 		return config.AssetPolicyDecision{}, false
 	}
-	const reason = "a path of the call could not be placed (a network share did not answer in time, or a drive-relative path names a drive other than the one of the working folder), so a skill folder a link there leads to cannot be shown not to be held or denied"
+	strict := managed.IsManagedEnterprise(cfg.DeploymentMode) || a.shareBodyStrictTier(ctx, connector)
+	if !unmodeled && !byWalk && !byShare {
+		if !strict {
+			return config.AssetPolicyDecision{}, false
+		}
+		return skillWalkUnfinishedDecision(connector), true
+	}
+	reason := skillLinksUnprovenShareReason
+	switch {
+	case unmodeled:
+		reason = skillLinksUnprovenUnmodeledReason
+	case byWalk:
+		reason = skillLinksUnprovenWalkReason
+	}
 	decision := runtimeAssetDisableBlockDecision("skill", "skill-links", connector, "skill_folder", reason, "skill-links-unproven")
 	decision.RegistryStatus = "unknown"
 	probe := skillRuntimeProbe{TargetType: "skill", SkillName: "skill-links", ToolName: toolName, Surface: "skill_folder", Matched: true}
-	if managed.IsManagedEnterprise(cfg.DeploymentMode) || a.shareBodyStrictTier(ctx, connector) {
+	if strict {
 		a.emitRuntimeSkillAssetPolicyDecision(ctx, decision, connector, hookEvent, probe)
 		return decision, true
 	}
@@ -382,6 +405,62 @@ func (a *APIServer) skillLinksUnprovenDecision(
 		connector, hookEvent, probe))
 	fmt.Fprintf(os.Stderr, "[gateway] warning: %s (connector=%s; the strict policy tier and a managed deployment block the call)\n", reason, connector)
 	return config.AssetPolicyDecision{}, false
+}
+
+// The reasons of the links-unproven answer, by its cause.
+const (
+	skillLinksUnprovenShareReason     = "a path of the call could not be placed (a network share did not answer in time, or a drive-relative path names a drive other than the one of the working folder), so a skill folder a link there leads to cannot be shown not to be held or denied"
+	skillLinksUnprovenUnmodeledReason = "the call reaches a held or denied skill folder only through a link that a folder tree read or a file name pattern follows, which is not modeled, so the links of the call are unproven"
+	skillLinksUnprovenWalkReason      = "the call reads a folder tree or a file name pattern through links, and the tree is larger than one hook call reads, so a skill folder a link past that point leads to cannot be shown not to be held or denied"
+)
+
+// skillWalkUnfinishedSource is the Source of the alert-only asset answer of a
+// call whose link-following walk stopped at its size bound before it met any
+// link. The hook routes fold it into the tool verdict (foldSkillWalkAlerts):
+// it is never a block.
+const skillWalkUnfinishedSource = "skill-walk-unfinished"
+
+// skillWalkUnfinishedTitle is the title of that alert: the unread-part alert
+// (ACTION-PARSE-FAILURE) of a command not checked to the end.
+const skillWalkUnfinishedTitle = "This command reads a folder tree larger than one hook call reads, so the part past that limit was not checked"
+
+// skillWalkUnfinishedDecision is the alert-only asset answer of such a call.
+func skillWalkUnfinishedDecision(connector string) config.AssetPolicyDecision {
+	return config.AssetPolicyDecision{
+		Enabled: true, Action: "alert", RawAction: "alert", Reason: skillWalkUnfinishedTitle,
+		Source: skillWalkUnfinishedSource, RegistryStatus: "unknown",
+		TargetType: "skill", TargetName: "skill-links", Connector: connector, RuntimeSurface: "skill_folder",
+	}
+}
+
+// foldSkillWalkAlerts takes the alert-only answers of skillWalkUnfinishedDecision
+// out of decisions and adds their alert to verdict: the unread-part record of
+// ACTION-PARSE-FAILURE raised to an alert, at the MEDIUM of a bound-only
+// finding (DESIGN D4, GAP-0851/0962; FIXLEAD112C ruling 2026-12-02). On an
+// event that cannot block there is nothing to alert before, and the answer is
+// dropped.
+func foldSkillWalkAlerts(verdict *ToolInspectVerdict, decisions []runtimeAssetDecision, event string) (*ToolInspectVerdict, []runtimeAssetDecision) {
+	if !slices.ContainsFunc(decisions, isSkillWalkUnfinishedAnswer) {
+		return verdict, decisions
+	}
+	decisions = slices.DeleteFunc(slices.Clone(decisions), isSkillWalkUnfinishedAnswer)
+	if !runtimeAssetCanEnforce(event) {
+		return verdict, decisions
+	}
+	findings := unreadPartAlert(unreadPartFindings(skillWalkUnfinishedTitle, true), true)
+	for index := range findings {
+		findings[index].Severity = "MEDIUM"
+	}
+	alert := &ToolInspectVerdict{
+		Action: "alert", Severity: "MEDIUM", Confidence: 1,
+		Reason:   "matched: " + findings[0].RuleID + ":" + findings[0].Title,
+		Findings: FindingStrings(findings), DetailedFindings: findings,
+	}
+	return mergeToolInspectVerdicts(verdict, alert), decisions
+}
+
+func isSkillWalkUnfinishedAnswer(decision runtimeAssetDecision) bool {
+	return decision.decision.Source == skillWalkUnfinishedSource && decision.decision.RawAction == "alert"
 }
 
 // skillFolderRefsDecision is skillFolderAccessDecision for the skill folders

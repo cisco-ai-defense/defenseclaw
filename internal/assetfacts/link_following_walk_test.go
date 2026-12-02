@@ -67,38 +67,6 @@ func TestLinkFollowingSearchReachesSkillFoldersBehindLinks(t *testing.T) {
 	}
 }
 
-// A walk past its entry bound stops and tells the hook call its links are
-// unproven; a walk inside it does not.
-func TestLinkFollowingWalkPastItsBoundIsUnproven(t *testing.T) {
-	home, _, _ := skillTree(t)
-	big := filepath.Join(home, "big")
-	if err := os.MkdirAll(big, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < maxLinkWalkEntries/1000+2; i++ {
-		dir := filepath.Join(big, fmt.Sprintf("d%03d", i))
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		for j := 0; j < 1000; j++ {
-			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%04d", j)), nil, 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	prior, unproven := UnprovenLinkNote, 0
-	t.Cleanup(func() { UnprovenLinkNote = prior })
-	UnprovenLinkNote = func() { unproven++ }
-	SkillFolderRefs("Bash", bashInput("grep -R x ."), home, filepath.Join(home, ".claude"))
-	if unproven != 0 {
-		t.Errorf("a small tree was recorded as unproven")
-	}
-	SkillFolderRefs("Bash", bashInput("grep -R x ."), home, big)
-	if unproven != 1 {
-		t.Errorf("a tree past the bound: unproven noted %d times, want once", unproven)
-	}
-}
-
 // A glob or brace word reaches the entries it expands to, as the literal name
 // of each does.
 func TestGlobAndBraceWordsReachSkillFolderLinks(t *testing.T) {

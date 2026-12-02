@@ -698,12 +698,19 @@ type entryScan struct {
 	cut bool
 	// The walks of unmodeled constructs (link_following_walk.go): walked
 	// counts the entries they read under walkBound, the one counted bound of
-	// the call; walkSeen the folders walked; unproven is set once a walk
-	// stopped at a bound.
-	walked    int
-	walkBound capbound.Truncated
-	walkSeen  map[string]bool
-	unproven  bool
+	// the call; walkSeen the folders walked; unproven is set once the call's
+	// links are unproven; limitHit once a walk stopped at a size bound and
+	// linkMet once a walk met a link (finishWalks); rootsResolved the skill
+	// roots with their links resolved; realDirs the folders the walks read,
+	// spelled with their links resolved (quickLinkTarget).
+	realDirs      map[string]bool
+	walked        int
+	walkBound     capbound.Truncated
+	walkSeen      map[string]bool
+	unproven      bool
+	limitHit      bool
+	linkMet       bool
+	rootsResolved []string
 }
 
 type listing struct {
@@ -712,7 +719,7 @@ type listing struct {
 }
 
 func newEntryScan(home, account string) *entryScan {
-	return &entryScan{home: home, account: account, listed: map[string]listing{}, resolved: map[string][]FolderRef{}, walkSeen: map[string]bool{}}
+	return &entryScan{home: home, account: account, listed: map[string]listing{}, resolved: map[string][]FolderRef{}, walkSeen: map[string]bool{}, realDirs: map[string]bool{}}
 }
 
 func (s *entryScan) entries(dir string) listing {

@@ -77,11 +77,16 @@ func hookAssetFacts(connector string, payload []byte) string {
 			}
 		}
 	}
-	refs, cut := assetfacts.SkillFolderRefsAndCut(event.ToolName, event.ToolInput, home, event.CWD, "", os.Geteuid(), os.Getegid(), false)
+	// The hook reports only folders directly in a skill root
+	// (hookLinkedSkillFolders): the walks of a link-following tree read run
+	// only when one of those roots holds an entry. The roots are read once,
+	// and only when a call needs them.
+	skillRoots := hookReportedSkillRoots(connector, home, event.CWD)
+	refs, cut := assetfacts.SkillFolderRefsAndCutIn(event.ToolName, event.ToolInput, home, event.CWD, "", os.Geteuid(), os.Getegid(), false, skillRoots)
 	// A call that names more paths into skill folders than are read is said to
 	// be cut: the gateway refuses it when a skill is held or denied.
 	facts.SkillLinksTruncated = cut
-	inSkillRoot := hookLinkedSkillFolders(connector, home, event.CWD)
+	inSkillRoot := hookLinkedSkillFolders(skillRoots)
 	for _, ref := range refs {
 		addSkill(ref.Name, ref.Dir)
 		if ref.Unmodeled {
@@ -104,6 +109,8 @@ func hookAssetFacts(connector string, payload []byte) string {
 		}
 	}
 	facts.SkillLinksUnproven = hookpaths.SkillLinksUnproven()
+	facts.SkillLinksWalkBound = hookpaths.SkillLinksWalkBound()
+	facts.SkillWalkUnfinished = hookpaths.SkillWalkUnfinished()
 	if !selects {
 		return assetfacts.Encode(facts)
 	}
@@ -157,6 +164,25 @@ func hookPathMissing(path string) bool {
 	return errors.Is(err, os.ErrNotExist)
 }
 
+// hookReportedSkillRoots gives the skill roots of the connector and the known
+// ones, read once on first use.
+func hookReportedSkillRoots(connector, home, cwd string) func() []string {
+	var roots []string
+	loaded := false
+	return func() []string {
+		if !loaded {
+			loaded = true
+			roots = hookSkillRoots(connector, home, cwd)
+			for _, root := range assetfacts.KnownSkillRoots(home, cwd) {
+				if !slices.Contains(roots, root) {
+					roots = append(roots, root)
+				}
+			}
+		}
+		return roots
+	}
+}
+
 // hookLinkedSkillFolders gives the test of whether dir, where a link of the
 // call ends, is a folder directly in a skill root of the connector or of any
 // connector that loads skills from folders, spelled as the root or as the root
@@ -164,19 +190,13 @@ func hookPathMissing(path string) bool {
 // carries nothing else. The folder a link ends in is protected whichever
 // connector's call follows the link. The roots are looked up once, at the
 // first test, not once per link: a call may name a thousand.
-func hookLinkedSkillFolders(connector, home, cwd string) func(dir string) bool {
+func hookLinkedSkillFolders(skillRoots func() []string) func(dir string) bool {
 	var spelled, resolved []string
 	loaded := false
 	return func(dir string) bool {
 		if !loaded {
 			loaded = true
-			roots := hookSkillRoots(connector, home, cwd)
-			for _, root := range assetfacts.KnownSkillRoots(home, cwd) {
-				if !slices.Contains(roots, root) {
-					roots = append(roots, root)
-				}
-			}
-			for _, root := range roots {
+			for _, root := range skillRoots() {
 				spelled = append(spelled, filepath.Clean(root))
 				resolved = append(resolved, assetfacts.ResolveLinks(root))
 			}
