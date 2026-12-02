@@ -752,14 +752,21 @@ func dispatchTrustedActionOnceIn(
 				// of the call fill (made below, after this copy), not the disk
 				// again for every set (effectShadowFacts, rel-1-0-10:GAP-2302).
 				effectRequest.targetMemo = request.targetMemo
-				effects := effectLiveFindings(effectRequest, mode, effectsRulesTierFor(), generation)
+				effects, capDroppedWrite := effectLiveFindings(effectRequest, mode, effectsRulesTierFor(), generation)
 				// A PowerShell path computed from known parts is read written
 				// out by the lane too (powerShellPathValueEffectRequest).
 				if twin, ok := powerShellPathValueEffectRequest(effectRequest); ok {
-					effects = withPowerShellPathValueEffects(effects,
-						effectLiveFindings(twin, mode, effectsRulesTierFor(), generation))
+					twinEffects, twinCapDroppedWrite := effectLiveFindings(twin, mode, effectsRulesTierFor(), generation)
+					effects = withPowerShellPathValueEffects(effects, twinEffects)
+					capDroppedWrite = capDroppedWrite || twinCapDroppedWrite
 				}
 				findings = joinEffectFindings(withFloorRaiseOnlyMark(effectRequest, findings, 0), effects)
+				// A write the lane left unread at its effect cap that may
+				// change a protected file marks the call unmodeled: an alert,
+				// never a block (effectCapDroppedWriteFindings).
+				if capDroppedWrite {
+					findings = withTwinAlerts(findings, effectCapDroppedWriteFindings(effectRequest.EnforcementCapable))
+				}
 			}()
 		case effectRulesShadow:
 			// Shadow: compute and record beside today's rules, off the hook's

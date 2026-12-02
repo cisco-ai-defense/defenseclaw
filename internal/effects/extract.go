@@ -204,6 +204,7 @@ func unionPOSIXReading(res *Result, guessed Dialect, runsNothing bool, call Call
 		if len(p.at) == 0 {
 			if len(res.Effects) >= o.maxEffects() {
 				capped = true
+				res.dropAtCap(e)
 				continue
 			}
 			res.Effects = append(res.Effects, e)
@@ -1025,12 +1026,13 @@ func (w *walker) leaveStmt() {
 }
 
 func (w *walker) emit(e Effect) int {
-	if len(w.res.Effects) >= w.o.maxEffects() {
-		w.res.addUnknown(ReasonLimit)
-		return 0
-	}
 	if w.remote > 0 {
 		remoteTarget(&e)
+	}
+	if len(w.res.Effects) >= w.o.maxEffects() {
+		w.res.addUnknown(ReasonLimit)
+		w.res.dropAtCap(e)
+		return 0
 	}
 	if (w.execState || w.debugTrap || w.dead > 0) && mutatesTarget(e.Kind) {
 		// The shell may never run it: not a fully known mutation (GAP-0218). A

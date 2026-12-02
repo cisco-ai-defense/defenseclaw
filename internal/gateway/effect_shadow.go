@@ -112,6 +112,10 @@ type EffectShadowResult struct {
 	// Reason is why the run has no (or a partial) verdict: parse_budget_exceeded,
 	// extract_cap_exceeded or shadow_panic. Empty for a fully computed run.
 	Reason string `json:"reason,omitempty"`
+	// CapDroppedWrite marks a cut run (effectShadowReasonCut) whose extractor
+	// dropped, at its effect cap, a write whose target is unknown or that the
+	// lane grades as touching a protected set (effectCapDroppedWrite).
+	CapDroppedWrite bool `json:"-"`
 	// Reach are the reach reasons of an unknown-tier verdict (DET111 PLAN
 	// 5.3); RoleHeld marks an R-ROLE unknown that was counted, not raised.
 	Reach    []string `json:"reach,omitempty"`
@@ -1542,9 +1546,13 @@ func effectFetchedScriptRule(result effects.Result) string {
 // verdict's findings join today's (raise only); a Maybe verdict adds none and
 // is handed to the shadow recorder off the hook's path instead, so the audit
 // log still shows what the lane reached.
-func effectLiveFindings(request trustedActionRequest, mode effectRulesMode, tier effectTierMode, generation func() *compiledRulePackCategories) []RuleFinding {
+//
+// capDroppedWrite reports a run cut at the effect cap after a write that may
+// change a protected file (EffectShadowResult.CapDroppedWrite): the caller
+// marks the call unmodeled (effectCapDroppedWriteFindings).
+func effectLiveFindings(request trustedActionRequest, mode effectRulesMode, tier effectTierMode, generation func() *compiledRulePackCategories) (findings []RuleFinding, capDroppedWrite bool) {
 	res := computeEffectShadow(request, mode, tier)
-	findings := withEffectClassWriteSeverity(effectShadowFindings(res, mode), generation)
+	findings = withEffectClassWriteSeverity(effectShadowFindings(res, mode), generation)
 	if ruleID := res.FetchedScriptRule; ruleID != "" {
 		// One finding per profile whose own pack has the rule live
 		// (effectRuleScopes, GAP-2206).
@@ -1559,7 +1567,45 @@ func effectLiveFindings(request trustedActionRequest, mode effectRulesMode, tier
 	if len(findings) == 0 && res.Tier != string(effectTierClean) {
 		recordEffectShadowAsync(res, request.recordEffectShadow)
 	}
-	return findings
+	return findings, res.CapDroppedWrite
+}
+
+// capDroppedWriteTitle is the reason of a call the effects lane read only up
+// to its effect cap, past which a write may change a protected file.
+const capDroppedWriteTitle = "Part of this command is past the limit of what DefenseClaw reads, and a write there was not checked"
+
+// effectCapDroppedWriteFindings is the unmodeled marker of a call whose
+// effects reading stopped at the effect cap with a write left unread that
+// may change a protected file (EffectShadowResult.CapDroppedWrite): the
+// unknown tier as an alert in every pack, never a block, as for a shell body
+// the walk cannot read (trustedActionUnresolvedBodyFindings). A cut that
+// dropped only reads or writes to known ordinary files adds nothing.
+func effectCapDroppedWriteFindings(enforcementCapable bool) []RuleFinding {
+	return unreadPartAlert(unreadPartFindings(capDroppedWriteTitle, enforcementCapable), enforcementCapable)
+}
+
+// effectCapDroppedWrite reports a mutation result dropped at the effect cap
+// (effects.Result.CapDropped) whose target is unknown, or that the lane
+// grades in tier as touching or restricting a protected set when read alone,
+// or more mutations dropped than the result keeps. Their data sources index
+// the whole reading, so they are graded without them.
+func effectCapDroppedWrite(request trustedActionRequest, result effects.Result, opts effects.Options, tier effectTierMode, env effectReachEnv) bool {
+	if result.CapDroppedMore {
+		return true
+	}
+	if len(result.CapDropped) == 0 {
+		return false
+	}
+	dropped := effects.Result{Surface: result.Surface, Dialect: result.Dialect, Flavor: result.Flavor}
+	for _, e := range result.CapDropped {
+		if e.TargetState != effects.TargetStateKnown {
+			return true
+		}
+		e.Data = nil
+		dropped.Effects = append(dropped.Effects, e)
+	}
+	c := classifyEffects(dropped, effectShadowFacts(request, dropped, opts), opts.Flavor, tier, env)
+	return c.touches || c.restricted
 }
 
 // withEffectClassWriteSeverity gives a credential write finding (a write
