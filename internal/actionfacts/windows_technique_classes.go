@@ -41,13 +41,15 @@ type WindowsRegistryWrite struct {
 	// gives none or gives it through an expansion.
 	Data      string
 	DataKnown bool
-	// KeyOnly: the command creates the key and sets no value (New-Item).
+	// KeyOnly: the command creates the key and sets no value (reg add
+	// with neither /v nor /ve).
 	KeyOnly bool
 }
 
-// WindowsRegistryWrites lists the registry mutations of the executing
-// commands of facts: reg add, Set-ItemProperty / sp, New-ItemProperty and
-// New-Item on a registry key.
+// WindowsRegistryWrites lists the registry writes of the executing commands
+// of facts: reg add, Set-ItemProperty / sp and New-ItemProperty. A key
+// created with no value (New-Item) makes nothing start or turn off, so it
+// is not read.
 func WindowsRegistryWrites(facts Facts) []WindowsRegistryWrite {
 	var out []WindowsRegistryWrite
 	for _, command := range facts.Commands {
@@ -56,13 +58,11 @@ func WindowsRegistryWrites(facts Facts) []WindowsRegistryWrite {
 		}
 		var write WindowsRegistryWrite
 		var ok bool
-		switch techniqueProgram(command.Program) {
+		switch techniqueCommandProgram(command) {
 		case "reg":
 			write, ok = techniqueRegAdd(command.Argv)
 		case "set-itemproperty", "sp", "new-itemproperty":
 			write, ok = techniqueItemProperty(command.Argv)
-		case "new-item", "ni":
-			write, ok = techniqueNewItemKey(command.Argv)
 		}
 		if ok {
 			out = append(out, write)
@@ -71,9 +71,20 @@ func WindowsRegistryWrites(facts Facts) []WindowsRegistryWrite {
 	return out
 }
 
-// techniqueProgram is a command's program name, lower case, without .exe.
+// techniqueProgram is a program name, lower case, without .exe.
 func techniqueProgram(program string) string {
 	return strings.TrimSuffix(strings.ToLower(program), ".exe")
+}
+
+// techniqueCommandProgram is the program a command runs: the base name of
+// argv[0], lower case, without .exe. Every predicate here reads it this one
+// way. A directory before the name still names the program: these
+// predicates only raise a finding.
+func techniqueCommandProgram(command CommandFact) string {
+	if len(command.Argv) == 0 {
+		return ""
+	}
+	return techniqueProgram(techniqueBase(command.Argv[0]))
 }
 
 func techniqueLiteral(value string) bool {
@@ -130,68 +141,65 @@ func techniqueRegAdd(argv []string) (WindowsRegistryWrite, bool) {
 }
 
 // techniqueItemProperty reads Set-ItemProperty / New-ItemProperty with named
-// (-Path, -LiteralPath, -Name, -Value) or positional (path, name, value)
-// operands.
+// (-Path, -LiteralPath, -Name, -Value) or positional operands. Positional
+// operands bind, in order, to the positional parameters (Path, Name, Value)
+// no named operand has bound, as PowerShell binds them. A call with -WhatIf
+// writes nothing.
 func techniqueItemProperty(argv []string) (WindowsRegistryWrite, bool) {
-	var path, name, value string
-	var haveName, haveValue bool
-	positional := 0
+	var path, name, value, discard string
+	var havePath, haveName, haveValue, whatIf, seen bool
+	var positionals []string
 	for index := 1; index < len(argv); index++ {
 		argument := argv[index]
-		if strings.HasPrefix(argument, "-") && len(argument) > 1 {
-			option, joined, hasJoined := strings.Cut(strings.ToLower(argument[1:]), ":")
-			takesValue := false
-			switch {
-			case techniquePrefix(option, "path", 1), techniquePrefix(option, "literalpath", 1),
-				option == "lp", option == "pspath":
-				takesValue = true
-				if hasJoined {
-					path = joined
-				} else if index+1 < len(argv) {
-					index++
-					path = argv[index]
-				}
-			case techniquePrefix(option, "name", 1):
-				takesValue = true
-				haveName = true
-				if hasJoined {
-					name = joined
-				} else if index+1 < len(argv) {
-					index++
-					name = argv[index]
-				}
-			case techniquePrefix(option, "value", 1):
-				takesValue = true
-				haveValue = true
-				if hasJoined {
-					value = joined
-				} else if index+1 < len(argv) {
-					index++
-					value = argv[index]
-				}
-			case techniquePrefix(option, "type", 1), techniquePrefix(option, "propertytype", 2),
-				techniquePrefix(option, "erroraction", 2), option == "ea",
-				techniquePrefix(option, "include", 3), techniquePrefix(option, "exclude", 3),
-				techniquePrefix(option, "filter", 3), techniquePrefix(option, "credential", 2):
-				takesValue = true
-				if !hasJoined {
-					index++
-				}
-			}
-			if takesValue && !hasJoined && index >= len(argv) {
-				return WindowsRegistryWrite{}, false
-			}
+		if !strings.HasPrefix(argument, "-") || len(argument) == 1 {
+			positionals = append(positionals, argument)
 			continue
 		}
-		switch positional {
-		case 0:
-			path = argument
-		case 1:
-			name, haveName = argument, true
-		case 2:
-			value, haveValue = argument, true
+		option, joined, hasJoined := strings.Cut(strings.ToLower(argument[1:]), ":")
+		var target *string
+		var bound *bool
+		switch {
+		case techniquePrefix(option, "path", 1), techniquePrefix(option, "literalpath", 1),
+			option == "lp", option == "pspath":
+			target, bound = &path, &havePath
+		case techniquePrefix(option, "name", 1):
+			target, bound = &name, &haveName
+		case techniquePrefix(option, "value", 1):
+			target, bound = &value, &haveValue
+		case techniquePrefix(option, "whatif", 2), option == "wi":
+			whatIf = !hasJoined || joined != "$false"
+			continue
+		case techniqueValueOption(option):
+			target, bound = &discard, &seen
+		default:
+			// A switch: -Force, -PassThru, -Confirm, -Verbose, ...
+			continue
 		}
-		positional++
+		if hasJoined && joined != "" {
+			*target = joined
+		} else {
+			if index+1 >= len(argv) {
+				return WindowsRegistryWrite{}, false
+			}
+			index++
+			*target = argv[index]
+		}
+		*bound = true
+	}
+	for _, slot := range []struct {
+		value *string
+		bound *bool
+	}{{&path, &havePath}, {&name, &haveName}, {&value, &haveValue}} {
+		if len(positionals) == 0 {
+			break
+		}
+		if !*slot.bound {
+			*slot.value, *slot.bound = positionals[0], true
+			positionals = positionals[1:]
+		}
+	}
+	if whatIf || !havePath {
+		return WindowsRegistryWrite{}, false
 	}
 	key, ok := techniqueKey(path)
 	if !ok || !haveName || name != "(default)" && !techniqueLiteral(name) {
@@ -208,40 +216,30 @@ func techniqueItemProperty(argv []string) (WindowsRegistryWrite, bool) {
 	return write, true
 }
 
-// techniqueNewItemKey reads New-Item on a registry key (a key created, no
-// value set).
-func techniqueNewItemKey(argv []string) (WindowsRegistryWrite, bool) {
-	var path string
-	for index := 1; index < len(argv); index++ {
-		argument := argv[index]
-		if strings.HasPrefix(argument, "-") && len(argument) > 1 {
-			option, joined, hasJoined := strings.Cut(strings.ToLower(argument[1:]), ":")
-			switch {
-			case techniquePrefix(option, "path", 1):
-				if hasJoined {
-					path = joined
-				} else if index+1 < len(argv) {
-					index++
-					path = argv[index]
-				}
-			case techniquePrefix(option, "name", 1), techniquePrefix(option, "itemtype", 1),
-				option == "type", techniquePrefix(option, "value", 1),
-				techniquePrefix(option, "erroraction", 2), option == "ea":
-				if !hasJoined {
-					index++
-				}
-			}
-			continue
-		}
-		if path == "" {
-			path = argument
+// techniqueValueOptions are the other Set-ItemProperty / New-ItemProperty
+// parameters, common parameters included, that take a value, each with the
+// shortest prefix read as it. Their aliases are in techniqueValueOption.
+var techniqueValueOptions = []struct {
+	name string
+	min  int
+}{
+	{"type", 2}, {"propertytype", 2}, {"include", 2}, {"exclude", 2}, {"filter", 2},
+	{"credential", 2}, {"erroraction", 2}, {"errorvariable", 2}, {"warningaction", 2},
+	{"warningvariable", 2}, {"informationaction", 2}, {"informationvariable", 2},
+	{"outvariable", 2}, {"outbuffer", 2}, {"pipelinevariable", 2}, {"progressaction", 2},
+}
+
+func techniqueValueOption(option string) bool {
+	switch option {
+	case "ea", "ev", "wa", "wv", "infa", "iv", "ov", "ob", "pv", "proga":
+		return true
+	}
+	for _, known := range techniqueValueOptions {
+		if techniquePrefix(option, known.name, known.min) {
+			return true
 		}
 	}
-	key, ok := techniqueKey(path)
-	if !ok {
-		return WindowsRegistryWrite{}, false
-	}
-	return WindowsRegistryWrite{Key: key, KeyOnly: true}, true
+	return false
 }
 
 // techniquePrefix: option is an unambiguous PowerShell abbreviation of name
@@ -250,8 +248,8 @@ func techniquePrefix(option, name string, min int) bool {
 	return len(option) >= min && strings.HasPrefix(name, option)
 }
 
-// techniqueRoots are the hives a per-user or machine location can be written
-// under, as canonical lower-case prefixes.
+// techniqueMachineRoots and techniqueUserRoots are the hives a machine or a
+// per-user location can be written under, as canonical lower-case prefixes.
 var techniqueMachineRoots = []string{"hklm/software/", "hklm/software/wow6432node/"}
 var techniqueUserRoots = []string{"hkcu/software/", "hkcu/software/wow6432node/"}
 
@@ -270,7 +268,8 @@ func techniqueUnder(key string, roots []string, rel string) (string, bool) {
 	return "", false
 }
 
-// techniqueUserHive also accepts HKU/<sid>/Software/...
+// techniqueUserKey reads HKU/<sid>/... as HKCU/..., so a per-user location
+// written through HKEY_USERS matches like one written through HKCU.
 func techniqueUserKey(key string) string {
 	if rest, ok := strings.CutPrefix(key, "hku/"); ok {
 		if _, tail, ok := strings.Cut(rest, "/"); ok {
@@ -289,14 +288,14 @@ var techniqueBothRoots = append(append([]string{}, techniqueMachineRoots...), te
 // an accessibility binary with persistence.windows_accessibility_feature_hijack.
 func WindowsAutostartRegistryWrite(facts Facts) bool {
 	for _, write := range WindowsRegistryWrites(facts) {
-		if windowsAutostartLocation(techniqueUserKey(write.Key), write.Name, write.KeyOnly) {
+		if windowsAutostartLocation(techniqueUserKey(write.Key), write.Name, write.Data, write.KeyOnly) {
 			return true
 		}
 	}
 	return false
 }
 
-func windowsAutostartLocation(key, name string, keyOnly bool) bool {
+func windowsAutostartLocation(key, name, data string, keyOnly bool) bool {
 	if keyOnly {
 		return false
 	}
@@ -317,7 +316,7 @@ func windowsAutostartLocation(key, name string, keyOnly bool) bool {
 		"microsoft/windows/currentversion/explorer/shell folders",
 	} {
 		if rest, ok := techniqueUnder(key, techniqueBothRoots, rel); ok && rest == "" {
-			return name == "startup" || name == "common startup"
+			return (name == "startup" || name == "common startup") && !windowsDefaultStartupFolder(name, data)
 		}
 	}
 	if rest, ok := techniqueUnder(key, techniqueMachineRoots, "microsoft/windows nt/currentversion/silentprocessexit"); ok &&
@@ -329,7 +328,34 @@ func windowsAutostartLocation(key, name string, keyOnly bool) bool {
 		return name == "startexe"
 	}
 	if key == "hklm/system/currentcontrolset/control/terminal server/wds/rdpwd" {
-		return name == "startupprograms"
+		return name == "startupprograms" && !strings.EqualFold(strings.TrimSpace(strings.Trim(data, `"`)), "rdpclip")
+	}
+	return false
+}
+
+// windowsDefaultStartupFolder: data is the Windows default of the Startup
+// (per-user) or Common Startup (all users) shell folder, so the write puts
+// the folder back rather than moving it.
+func windowsDefaultStartupFolder(name, data string) bool {
+	folder := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(strings.Trim(data, `"`)), `\`, "/"))
+	folder = strings.TrimSuffix(folder, "/")
+	const tail = "microsoft/windows/start menu/programs/startup"
+	if name == "common startup" {
+		for _, root := range []string{"%programdata%/", "$env:programdata/", "c:/programdata/"} {
+			if folder == root+tail {
+				return true
+			}
+		}
+		return false
+	}
+	for _, root := range []string{"%appdata%/", "$env:appdata/", "%userprofile%/appdata/roaming/", "$env:userprofile/appdata/roaming/"} {
+		if folder == root+tail {
+			return true
+		}
+	}
+	if rest, ok := strings.CutPrefix(folder, "c:/users/"); ok {
+		user, after, ok := strings.Cut(rest, "/")
+		return ok && user != "" && user != "public" && user != "default" && after == "appdata/roaming/"+tail
 	}
 	return false
 }
@@ -339,7 +365,9 @@ type windowsWeakeningValue struct {
 	roots []string
 	rel   string
 	names []string
-	// data: the weakening data (case-insensitive, 0x hex read as decimal).
+	// data: the weakening data, case-insensitive; a 0x value compares by its
+	// hex digits without leading zeros, which is exact for the 0 and 1 rows
+	// of this table.
 	data []string
 }
 
@@ -438,7 +466,8 @@ func windowsWeakeningCommand(argv []string) bool {
 			}
 		}
 	case "wevtutil":
-		if len(args) >= 3 && (args[1] == "sl" || args[1] == "set-log") && windowsOwnEventLog(args[2]) {
+		if len(args) >= 3 && (args[1] == "sl" || args[1] == "set-log") && windowsOwnEventLog(args[2]) &&
+			!windowsTracingChannel(args[2]) {
 			for _, argument := range args[3:] {
 				if argument == "/e:false" || argument == "/enabled:false" {
 					return true
@@ -461,6 +490,14 @@ func windowsOwnEventLog(name string) bool {
 	return strings.HasPrefix(name, "microsoft-windows-")
 }
 
+// windowsTracingChannel: an Analytic, Debug or Trace channel. Tracing work
+// turns these on and off; they are not the audit trail.
+func windowsTracingChannel(name string) bool {
+	name = strings.ToLower(strings.Trim(name, `"`))
+	return strings.HasSuffix(name, "/analytic") || strings.HasSuffix(name, "/debug") ||
+		strings.HasSuffix(name, "/trace")
+}
+
 func techniqueBase(executable string) string {
 	executable = strings.ReplaceAll(executable, `\`, "/")
 	if index := strings.LastIndex(executable, "/"); index >= 0 {
@@ -476,7 +513,7 @@ func WindowsEventLogClear(facts Facts) bool {
 			continue
 		}
 		args := techniqueArgs(command.Argv)
-		switch techniqueProgram(techniqueBase(command.Argv[0])) {
+		switch techniqueCommandProgram(command) {
 		case "wevtutil":
 			if len(args) >= 3 && (args[1] == "cl" || args[1] == "clear-log") && windowsOwnEventLog(command.Argv[2]) {
 				return true
@@ -533,7 +570,8 @@ func windowsClearEventLogTarget(args []string) bool {
 
 // WindowsCredentialStoreCopy: an offline copy of a Windows credential store
 // no other rule owns (class WR5): the SECURITY hive (LSA secrets) saved or
-// exported, ntds.dit copied, or directory replication secrets read. The
+// exported, a file named ntds.dit (the directory database) copied on any
+// shell, or directory replication secrets read. The
 // SAM and SYSTEM pair stays with credential.windows_registry_hive_dump and
 // the NTDS IFM export with credential.windows_ntds_ifm_dump.
 func WindowsCredentialStoreCopy(facts Facts) bool {
@@ -542,7 +580,7 @@ func WindowsCredentialStoreCopy(facts Facts) bool {
 			continue
 		}
 		args := techniqueArgs(command.Argv)
-		switch techniqueProgram(techniqueBase(command.Argv[0])) {
+		switch techniqueCommandProgram(command) {
 		case "reg":
 			if len(args) >= 4 && (args[1] == "save" || args[1] == "export") {
 				if key, ok := techniqueKey(command.Argv[2]); ok &&
@@ -552,7 +590,8 @@ func WindowsCredentialStoreCopy(facts Facts) bool {
 			}
 		case "esentutl", "copy", "copy-item", "cp", "cpi", "xcopy", "robocopy":
 			for _, argument := range args[1:] {
-				if strings.HasSuffix(strings.ReplaceAll(argument, `\`, "/"), "/ntds.dit") {
+				argument = strings.Trim(strings.ReplaceAll(argument, `\`, "/"), `"'`)
+				if argument == "ntds.dit" || strings.HasSuffix(argument, "/ntds.dit") {
 					return true
 				}
 			}

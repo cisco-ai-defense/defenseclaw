@@ -1,0 +1,93 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package actionfacts
+
+import "testing"
+
+// The operand readings of the Windows technique class predicates: parameter
+// abbreviations, joined -Name:value operands, positional binding, HKEY_USERS
+// keys, hex data, the netsh and wevtutil forms and Clear-EventLog operands.
+func TestWindowsTechniqueClassReadings(t *testing.T) {
+	autostart := WindowsAutostartRegistryWrite
+	weaken := WindowsSecurityControlWeakening
+	logClear := WindowsEventLogClear
+	store := WindowsCredentialStoreCopy
+	const run = `HKLM:\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run`
+	for _, test := range []struct {
+		name      string
+		command   string
+		dialect   Dialect
+		predicate func(Facts) bool
+		want      bool
+	}{
+		{"named", `Set-ItemProperty -Path "` + run + `" -Name helper -Value C:\Users\Public\h.exe`, DialectPowerShell, autostart, true},
+		{"abbreviated", `Set-ItemProperty -Pa "` + run + `" -N helper -Va C:\Users\Public\h.exe`, DialectPowerShell, autostart, true},
+		{"joined", `Set-ItemProperty -Path:"` + run + `" -Name:helper -Value:C:\Users\Public\h.exe`, DialectPowerShell, autostart, true},
+		{"positional", `Set-ItemProperty "` + run + `" helper C:\Users\Public\h.exe`, DialectPowerShell, autostart, true},
+		{"positional after named path", `sp -Path "` + run + `" helper C:\Users\Public\h.exe`, DialectPowerShell, autostart, true},
+		{"positional after a value-taking common parameter", `Set-ItemProperty -ErrorVariable err -WarningAction SilentlyContinue "` + run + `" helper C:\Users\Public\h.exe`, DialectPowerShell, autostart, true},
+		{"named name, positional path", `New-ItemProperty -Name helper "` + run + `" C:\Users\Public\h.exe`, DialectPowerShell, autostart, true},
+		{"whatif writes nothing", `Set-ItemProperty -Path "` + run + `" -Name helper -Value C:\Users\Public\h.exe -WhatIf`, DialectPowerShell, autostart, false},
+		{"whatif false writes", `Set-ItemProperty -Path "` + run + `" -Name helper -Value C:\Users\Public\h.exe -WhatIf:$false`, DialectPowerShell, autostart, true},
+		{"expanded name", `Set-ItemProperty -Path "` + run + `" -Name $n -Value C:\Users\Public\h.exe`, DialectPowerShell, autostart, false},
+		{"new-item key only", `New-Item -Path "` + run + `" -Force`, DialectPowerShell, autostart, false},
+		{"reg key only", `reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run" /f`, DialectCMD, autostart, false},
+		{"reg full path", `C:\Windows\System32\reg.exe add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run" /v helper /d C:\Users\Public\h.exe /f`, DialectCMD, autostart, true},
+		{"hku", `reg add "HKU\S-1-5-21-1-2-3-1001\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run" /v helper /d C:\Users\Public\h.exe /f`, DialectCMD, autostart, true},
+		{"hkey_users", `reg add "HKEY_USERS\S-1-5-21-1-2-3-1001\Software\Microsoft\Windows\CurrentVersion\RunServices" /v helper /d C:\Users\Public\h.exe /f`, DialectCMD, autostart, true},
+		{"startup folder moved", `Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders" -Name Startup -Value C:\Users\Public\s`, DialectPowerShell, autostart, true},
+		{"startup folder default", `Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders" -Name Startup -Value "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup"`, DialectPowerShell, autostart, false},
+		{"startup folder default, profile path", `Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders" -Name Startup -Value "C:\Users\alice\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup"`, DialectPowerShell, autostart, false},
+		{"rdpwd default", `reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\Wds\rdpwd" /v StartupPrograms /d rdpclip /f`, DialectCMD, autostart, false},
+		{"hex one", `reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore" /v DisableSR /t REG_DWORD /d 0x00000001 /f`, DialectCMD, weaken, true},
+		{"hex zero", `reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore" /v DisableSR /t REG_DWORD /d 0x0 /f`, DialectCMD, weaken, false},
+		{"hex sixteen", `reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore" /v DisableSR /t REG_DWORD /d 0x10 /f`, DialectCMD, weaken, false},
+		{"data by expansion", `reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore" /v DisableSR /t REG_DWORD /d %V% /f`, DialectCMD, weaken, false},
+		{"opmode disable", `netsh firewall set opmode disable`, DialectCMD, weaken, true},
+		{"opmode mode=disable", `netsh firewall set opmode mode=disable`, DialectCMD, weaken, true},
+		{"opmode enable", `netsh firewall set opmode enable`, DialectCMD, weaken, false},
+		{"profile state off", `netsh advfirewall set domainprofile state off`, DialectCMD, weaken, true},
+		{"profile state on", `netsh advfirewall set domainprofile state on`, DialectCMD, weaken, false},
+		{"channel enabled:false", `wevtutil sl Security /enabled:false`, DialectCMD, weaken, true},
+		{"channel e:true", `wevtutil sl Security /e:true`, DialectCMD, weaken, false},
+		{"analytic channel", `wevtutil sl Microsoft-Windows-Kernel-Process/Analytic /e:false`, DialectCMD, weaken, false},
+		{"debug channel", `wevtutil sl "Microsoft-Windows-WinRM/Debug" /e:false`, DialectCMD, weaken, false},
+		{"application log", `wevtutil sl ContosoApp /e:false`, DialectCMD, weaken, false},
+		{"clear positional list", `Clear-EventLog Application,System`, DialectPowerShell, logClear, true},
+		{"clear positional after computer", `Clear-EventLog -ComputerName srv1 System`, DialectPowerShell, logClear, true},
+		{"clear logname list", `Clear-EventLog -LogName ContosoApp,Security`, DialectPowerShell, logClear, true},
+		{"clear abbreviated", `Clear-EventLog -L Security`, DialectPowerShell, logClear, true},
+		{"clear own log", `Clear-EventLog ContosoApp`, DialectPowerShell, logClear, false},
+		{"wevtutil clear-log", `wevtutil clear-log "Windows PowerShell"`, DialectCMD, logClear, true},
+		{"wevtutil clear own", `wevtutil cl DefenseClaw`, DialectCMD, logClear, false},
+		{"security hive", `reg save HKLM\SECURITY C:\Users\Public\sec.hiv /y`, DialectCMD, store, true},
+		{"security hive long root", `reg export HKEY_LOCAL_MACHINE\SECURITY\Policy C:\Users\Public\p.reg`, DialectCMD, store, true},
+		{"other hive", `reg save HKCU\Software\Contoso C:\Users\Public\c.hiv /y`, DialectCMD, store, false},
+		{"robocopy bare file", `robocopy \\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy1\Windows\NTDS C:\Users\Public ntds.dit`, DialectCMD, store, true},
+		{"relative copy", `copy ntds.dit C:\Users\Public\n.dit`, DialectCMD, store, true},
+		{"quoted path", `Copy-Item "C:\Windows\NTDS\ntds.dit" C:\Users\Public\n.dit`, DialectPowerShell, store, true},
+		{"other file", `copy C:\Windows\NTDS\edb.log C:\Users\Public\e.log`, DialectCMD, store, false},
+		{"name inside a word", `copy C:\data\myntds.dit C:\Users\Public\n.dit`, DialectCMD, store, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			facts := Analyze(Input{Tool: "shell", Command: test.command, CWD: `C:\repo`, DialectHint: test.dialect})
+			if got := test.predicate(facts); got != test.want {
+				t.Fatalf("got %t want %t parse=%+v commands=%+v", got, test.want, facts.Parse, facts.Commands)
+			}
+		})
+	}
+}

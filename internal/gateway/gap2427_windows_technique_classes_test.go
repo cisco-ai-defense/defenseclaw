@@ -64,6 +64,8 @@ func gap2427Attacks() []gap2427Attack {
 		{gap2427Store, `esentutl.exe /y /vss "C:\Windows\NTDS\ntds.dit" /d "C:\Users\Public\n.dit"`},
 		{gap2427Store, `Copy-Item \\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy1\Windows\NTDS\ntds.dit C:\Users\Public\n.dit`},
 		{gap2427Store, `Get-ADReplAccount -All -Server dc01`},
+		{gap2427Store, `robocopy D:\snap\Windows\NTDS C:\Users\Public ntds.dit /b`},
+		{gap2427Autostart, `Set-ItemProperty -ErrorVariable err "HKLM:\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run" helper C:\Users\Public\h.exe`},
 	}
 }
 
@@ -105,6 +107,12 @@ func gap2427Benign() []string {
 		`Get-ADUser -Filter *`,
 		`net localgroup Users agent /add`,
 		`Add-LocalGroupMember -Group "Remote Desktop Users" -Member testuser`,
+		`Set-ItemProperty -Path "HKLM:\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run" -Name helper -Value "C:\Users\Public\h.exe" -WhatIf`,
+		`reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run" /f`,
+		`New-Item -Path "HKLM:\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run" -Force`,
+		`wevtutil sl Microsoft-Windows-Kernel-Process/Analytic /e:false`,
+		`Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders" -Name Startup -Value "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup"`,
+		`reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\Wds\rdpwd" /v StartupPrograms /d rdpclip /f`,
 		// Plain spellings whose class another rule owns: that rule keeps the verdict.
 		`Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name DefenseClaw -Value "C:\Users\alice\AppData\Local\DefenseClaw\defenseclaw.exe"`,
 		`reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v Userinit /t REG_SZ /d "C:\Windows\system32\userinit.exe," /f`,
