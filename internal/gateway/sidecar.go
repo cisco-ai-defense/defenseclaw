@@ -9617,8 +9617,8 @@ func (s *Sidecar) runAPI(ctx context.Context) error {
 	}
 	api.SetConnectorRegistry(reg)
 	// Wire the Edge Connector fleet management API only when explicitly enabled.
-	fleetEnabled := s.currentConfig().Fleet.Enabled
-	if fleetEnabled {
+	fleetStartup := s.currentConfig()
+	if fleetStartup.Fleet.Enabled {
 		fleetMgr := fleetmanager.New(func(alert fleetmanager.Alert) {
 			// Stderr line for immediate local visibility (unchanged).
 			fmt.Fprintf(os.Stderr, "[fleet-alert] type=%s device=%d severity=%s: %s\n",
@@ -9789,15 +9789,32 @@ func (s *Sidecar) runAPI(ctx context.Context) error {
 			fmt.Fprintf(os.Stderr, "[sidecar] fleet MQTT bridge started (broker=%s)\n", s.currentConfig().Fleet.EffectiveMQTTBrokerURL())
 		}
 
-		fleetSettings := fleet.FleetSettings{
-			APIToken:          s.currentConfig().Fleet.ResolvedAPIToken(),
-			TenantTokens:      s.currentConfig().Fleet.ResolvedTenantTokens(),
-			AllowKeyOverHTTP:  s.currentConfig().Fleet.AllowKeyOverHTTP,
-			TrustProxyHeaders: s.currentConfig().Fleet.TrustProxyHeaders,
-		}
+		perUser := !managed.IsManagedEnterprise(fleetStartup.DeploymentMode) && !fleetStartup.Substrate.Enabled
 		fleetOpts := []fleet.APIOption{
 			fleet.WithPolicyService(policySvc),
-			fleet.WithFleetSettings(fleetSettings),
+			fleet.WithFleetSettings(fleet.FleetSettings{
+				APIToken:     fleetStartup.Fleet.ResolvedAPIToken(),
+				TenantTokens: fleetStartup.Fleet.ResolvedTenantTokens(),
+			}),
+			fleet.WithCredentialTransport(func(requestCtx context.Context) fleet.CredentialTransportSettings {
+				// An atomic config write can land before the watcher wakes up.
+				// Apply it before honoring a transport exception on this request.
+				if mgr := s.configMgr; perUser && mgr != nil {
+					if err := mgr.reloadIfConfigFileChanged(requestCtx, "api:fleet_credential_transport"); err != nil {
+						return fleet.CredentialTransportSettings{}
+					}
+				}
+				// A reload can request a process restart without publishing
+				// the candidate. Refuse the exception while the API stops.
+				if ctx.Err() != nil {
+					return fleet.CredentialTransportSettings{}
+				}
+				cfg := s.currentConfig().Fleet
+				return fleet.CredentialTransportSettings{
+					AllowKeyOverHTTP:  cfg.AllowKeyOverHTTP,
+					TrustProxyHeaders: cfg.TrustProxyHeaders,
+				}
+			}),
 		}
 		if fleetBridge != nil {
 			fleetOpts = append(fleetOpts, fleet.WithMQTTBridge(fleetBridge))
@@ -9810,7 +9827,7 @@ func (s *Sidecar) runAPI(ctx context.Context) error {
 			fleetOpts = append(fleetOpts, fleet.WithDecommissionStore(deviceStore))
 		}
 		api.SetFleetAPI(fleet.NewAPI(ctx, fleetMgr, fleetCache, fleetOpts...))
-	} // end fleetEnabled
+	}
 	// Load scoped tokens that connector setup or the enterprise hook guardian
 	// previously minted. Failures are non-fatal: tokenAuth still accepts the
 	// master gateway bearer for legacy/manual installs, while scoped-token
