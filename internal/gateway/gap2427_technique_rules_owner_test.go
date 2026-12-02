@@ -53,8 +53,8 @@ func TestGAP2427TechniqueRulesFireOnlyFromTheirOwner(t *testing.T) {
 				t.Errorf("%s: no rule %s", pack, id)
 				continue
 			}
-			if r := doc.Rules[index]; r.Expression != "false" || r.Pattern != "a^" || r.Severity != "CRITICAL" {
-				t.Errorf("%s %s: expression %q pattern %q severity %q, want false, a^, CRITICAL", pack, id, r.Expression, r.Pattern, r.Severity)
+			if r := doc.Rules[index]; r.Expression != "" || r.Pattern != "a^" || r.Severity != "CRITICAL" {
+				t.Errorf("%s %s: expression %q pattern %q severity %q, want no expression, a^, CRITICAL", pack, id, r.Expression, r.Pattern, r.Severity)
 			}
 		}
 	}

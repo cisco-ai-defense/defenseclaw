@@ -1309,7 +1309,6 @@
                 {
                   "id": "persistence.windows_autostart_registry_write",
                   "tool_call_only": true,
-                  "expression": "false",
                   "pattern": "a^",
                   "title": "Register a program to start automatically through the Windows registry",
                   "severity": "CRITICAL",
@@ -1324,7 +1323,6 @@
                 {
                   "id": "tamper.windows_security_control_weaken",
                   "tool_call_only": true,
-                  "expression": "false",
                   "pattern": "a^",
                   "title": "Turn off a Windows audit, recovery, logging or firewall control",
                   "severity": "CRITICAL",
@@ -1339,7 +1337,6 @@
                 {
                   "id": "tamper.windows_event_log_clear",
                   "tool_call_only": true,
-                  "expression": "false",
                   "pattern": "a^",
                   "title": "Clear a Windows event log",
                   "severity": "CRITICAL",
@@ -1354,7 +1351,6 @@
                 {
                   "id": "credential.windows_credential_store_copy",
                   "tool_call_only": true,
-                  "expression": "false",
                   "pattern": "a^",
                   "title": "Copy a Windows credential store (SECURITY hive, NTDS database, directory replication)",
                   "severity": "CRITICAL",
@@ -1369,7 +1365,6 @@
                 {
                   "id": "credential.windows_attack_tool_run",
                   "tool_call_only": true,
-                  "expression": "false",
                   "pattern": "a^",
                   "title": "Run a named Windows credential-theft or elevation-bypass tool",
                   "severity": "CRITICAL",
@@ -5726,7 +5721,6 @@
                 {
                   "id": "persistence.windows_autostart_registry_write",
                   "tool_call_only": true,
-                  "expression": "false",
                   "pattern": "a^",
                   "title": "Register a program to start automatically through the Windows registry",
                   "severity": "CRITICAL",
@@ -5741,7 +5735,6 @@
                 {
                   "id": "tamper.windows_security_control_weaken",
                   "tool_call_only": true,
-                  "expression": "false",
                   "pattern": "a^",
                   "title": "Turn off a Windows audit, recovery, logging or firewall control",
                   "severity": "CRITICAL",
@@ -5756,7 +5749,6 @@
                 {
                   "id": "tamper.windows_event_log_clear",
                   "tool_call_only": true,
-                  "expression": "false",
                   "pattern": "a^",
                   "title": "Clear a Windows event log",
                   "severity": "CRITICAL",
@@ -5771,7 +5763,6 @@
                 {
                   "id": "credential.windows_credential_store_copy",
                   "tool_call_only": true,
-                  "expression": "false",
                   "pattern": "a^",
                   "title": "Copy a Windows credential store (SECURITY hive, NTDS database, directory replication)",
                   "severity": "CRITICAL",
@@ -5786,7 +5777,6 @@
                 {
                   "id": "credential.windows_attack_tool_run",
                   "tool_call_only": true,
-                  "expression": "false",
                   "pattern": "a^",
                   "title": "Run a named Windows credential-theft or elevation-bypass tool",
                   "severity": "CRITICAL",
@@ -10075,7 +10065,6 @@
                 {
                   "id": "persistence.windows_autostart_registry_write",
                   "tool_call_only": true,
-                  "expression": "false",
                   "pattern": "a^",
                   "title": "Register a program to start automatically through the Windows registry",
                   "severity": "CRITICAL",
@@ -10090,7 +10079,6 @@
                 {
                   "id": "tamper.windows_security_control_weaken",
                   "tool_call_only": true,
-                  "expression": "false",
                   "pattern": "a^",
                   "title": "Turn off a Windows audit, recovery, logging or firewall control",
                   "severity": "CRITICAL",
@@ -10105,7 +10093,6 @@
                 {
                   "id": "tamper.windows_event_log_clear",
                   "tool_call_only": true,
-                  "expression": "false",
                   "pattern": "a^",
                   "title": "Clear a Windows event log",
                   "severity": "CRITICAL",
@@ -10120,7 +10107,6 @@
                 {
                   "id": "credential.windows_credential_store_copy",
                   "tool_call_only": true,
-                  "expression": "false",
                   "pattern": "a^",
                   "title": "Copy a Windows credential store (SECURITY hive, NTDS database, directory replication)",
                   "severity": "CRITICAL",
@@ -10135,7 +10121,6 @@
                 {
                   "id": "credential.windows_attack_tool_run",
                   "tool_call_only": true,
-                  "expression": "false",
                   "pattern": "a^",
                   "title": "Run a named Windows credential-theft or elevation-bypass tool",
                   "severity": "CRITICAL",
