@@ -291,7 +291,7 @@ func (m PriceEntryConfig) validate(path string, requireBase bool) error {
 	if lc.AboveInputTokens < 1 || lc.AboveInputTokens > TokenomicsMaxLongContextTokens {
 		return fmt.Errorf("%s.long_context.above_input_tokens: %d is outside 1..%d", path, lc.AboveInputTokens, TokenomicsMaxLongContextTokens)
 	}
-	return lc.PriceRatesConfig.validate(path+".long_context", true)
+	return lc.validate(path+".long_context", true)
 }
 
 // Validate checks observability.pricing. Every refusal names the key.
