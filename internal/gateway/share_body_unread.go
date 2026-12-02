@@ -111,8 +111,9 @@ func shareBodyUnreadFindings(ctx context.Context, findings []RuleFinding, enforc
 // artifactUnreadRuleID is the alert the default and permissive tiers raise
 // for a script a tool call runs that the artifact check left unread or
 // unjudged within the hook call: no reader came free, the read did not
-// finish within promotedArtifactReadLimit, or the hook budget ended
-// (readPromotedArtifactBounded, promotedArtifactFindings). The script is
+// finish within promotedArtifactReadLimit, the hook budget ended
+// (readPromotedArtifactBounded, promotedArtifactFindings), or the analysis
+// of the script stopped at a bound of its own (rel-1-0-10:GAP-2457). The script is
 // unknown, as an unread share body is, and is judged the same way: the
 // strict tier (and managed strict) keeps the evaluation-limit block, the
 // default and permissive tiers allow the call with this visible alert, so a
@@ -124,7 +125,10 @@ const artifactUnreadRuleID = "ACTION-ARTIFACT-UNREAD"
 // findings, unless they already carry it. enforcementCapable reports
 // whether an unread script was a candidate that may block at this boundary;
 // it bounds the strict tier's evaluation-limit block as for a read script.
-func appendArtifactUnreadFindings(ctx context.Context, findings []RuleFinding, enforcementCapable bool) []RuleFinding {
+// reason is why the script is unjudged: artifactUnreadReason (not read or
+// not judged within the hook call) or artifactOverBoundReason (read, but
+// past a bound of the analysis).
+func appendArtifactUnreadFindings(ctx context.Context, findings []RuleFinding, enforcementCapable bool, reason string) []RuleFinding {
 	has := func(ruleID string) bool {
 		return slices.ContainsFunc(findings, func(f RuleFinding) bool { return f.RuleID == ruleID })
 	}
@@ -134,7 +138,7 @@ func appendArtifactUnreadFindings(ctx context.Context, findings []RuleFinding, e
 	if shareBodyStrictFrom(ctx) {
 		limit := trustedActionLimitFindings(enforcementCapable)
 		for index := range limit {
-			limit[index].Evidence = artifactUnreadReason
+			limit[index].Evidence = reason
 			limit[index].Tags = appendUniqueStrings(limit[index].Tags, "artifact-promotion", "experimental")
 		}
 		return append(findings, limit...)
@@ -142,10 +146,14 @@ func appendArtifactUnreadFindings(ctx context.Context, findings []RuleFinding, e
 	if has(artifactUnreadRuleID) {
 		return findings
 	}
+	title := "Script the command runs was not read in time: the hook call could not read and check it, so it is reported unchecked"
+	if reason == artifactOverBoundReason {
+		title = "Script the command runs is longer than the hook call checks: it was read but not checked to the end, so it is reported unchecked"
+	}
 	return append(findings, RuleFinding{
 		RuleID: artifactUnreadRuleID, Severity: "MEDIUM", Confidence: 1,
-		Title:    "Script the command runs was not read in time: the hook call could not read and check it, so it is reported unchecked",
-		Evidence: artifactUnreadReason,
+		Title:    title,
+		Evidence: reason,
 		Tags:     []string{"artifact-promotion", "experimental"},
 		Proof:    advisoryProof,
 	})
@@ -153,3 +161,7 @@ func appendArtifactUnreadFindings(ctx context.Context, findings []RuleFinding, e
 
 // artifactUnreadReason is the evidence of the answer for an unread script.
 const artifactUnreadReason = "artifact_unread_in_time"
+
+// artifactOverBoundReason is the evidence of the answer for a script that was
+// read but whose analysis stopped at a bound of its own.
+const artifactOverBoundReason = "artifact_over_bound"
