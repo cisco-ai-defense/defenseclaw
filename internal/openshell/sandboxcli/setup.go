@@ -232,12 +232,20 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 		if unmanaged {
 			restarts = "; you restart the gateway yourself to apply it"
 		}
-		question, def := `Run sandboxes in OpenShell MicroVMs? On a Mac, MicroVMs do not start until OpenShell fixes its MicroVM driver; Docker Desktop 29.8 or newer runs sandboxes on the docker driver (the run-time Landlock check decides). (sets compute_driver = "vm" in `+
+		const questionStart = "Run sandboxes in OpenShell MicroVMs? "
+		macVMStatus := "On a Mac, MicroVMs do not start until OpenShell fixes its MicroVM driver"
+		currentVMStatus := "This gateway runs the MicroVM driver, but on a Mac MicroVMs do not start until OpenShell fixes it"
+		if macOS && !vmStarts && rep.OpenShellUpgradeAvailable() && openshell.MicroVMStartsOnMac(openshell.InstallerVersion) {
+			macVMStatus = "MicroVMs start once OpenShell " + openshell.InstallerVersion + " is installed"
+			currentVMStatus = "This gateway runs the MicroVM driver. " + macVMStatus
+		}
+		question, def := questionStart+macVMStatus+
+			`; Docker Desktop 29.8 or newer runs sandboxes on the docker driver (the run-time Landlock check decides). (sets compute_driver = "vm" in `+
 			where+restarts+"; OpenShell calls this driver experimental)", false
 		if onVM {
 			// The gateway is on vm already: the default, no, is the switch.
-			question = `Run sandboxes in OpenShell MicroVMs? This gateway runs the MicroVM driver, but on a Mac MicroVMs do not start until OpenShell fixes it; ` +
-				`no switches it to the docker driver, which runs sandboxes on Docker Desktop 29.8 or newer (the run-time Landlock check decides) (sets compute_driver = "docker" in ` +
+			question = questionStart + currentVMStatus +
+				`; no switches it to the docker driver, which runs sandboxes on Docker Desktop 29.8 or newer (the run-time Landlock check decides) (sets compute_driver = "docker" in ` +
 				where + restarts + `; sandboxes made on the MicroVM driver cannot start after the switch)`
 		}
 		if macOS && vmStarts {
@@ -260,11 +268,6 @@ func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 			question = "Run sandboxes in OpenShell MicroVMs? " + why + ` (sets compute_driver = "vm" in ` + where + restarts +
 				"; OpenShell calls this driver experimental, and sandboxes made on the docker driver cannot start after the switch)"
 			def = noLandlock
-		}
-		if macOS && !vmStarts && rep.OpenShellUpgradeAvailable() && openshell.MicroVMStartsOnMac(openshell.InstallerVersion) {
-			// The question is this OpenShell's; the upgrade step 3 offers
-			// installs one that starts them (rel-1-0-10:GAP-1786).
-			a.note("OpenShell " + openshell.InstallerVersion + " starts MicroVM sandboxes on a Mac: setup offers the upgrade from " + rep.CLIVersion + " after this question")
 		}
 		yes, err := a.ask(question, def, assume)
 		if err != nil {
