@@ -291,7 +291,8 @@ func TreeWalkRoots(facts Facts, cwd, home string) (roots []string, found bool) {
 		}
 	}
 	for _, command := range facts.Commands {
-		if !FollowsLinks(command) && !(piped && strings.EqualFold(command.Program, "find") && findFollowsLinks(command.Argv)) {
+		pipedFind := piped && strings.EqualFold(command.Program, "find") && findFollowsLinks(command.Argv)
+		if !FollowsLinks(command) && !pipedFind {
 			continue
 		}
 		found = true
