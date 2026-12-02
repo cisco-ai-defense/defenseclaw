@@ -984,11 +984,10 @@ def _data_left_detail(
     shim = os.path.join(str(plan["install_root"]), "defenseclaw.cmd")
     flags = " --binaries" if plan.get("remove_empty_install_root") else ""
     if launchers_removed:
-        quoted = data_dir.replace("'", "''")
-        rerun = (
-            f"remove the folder: Remove-Item -LiteralPath '{quoted}' -Recurse -Force in PowerShell "
-            f'(in Command Prompt: rd /s /q "{data_dir}")'
-        )
+        # Command Prompt only: a Windows path holds no double quote, so this
+        # needs no quoting rule; a PowerShell line would need winquote, which
+        # this standard-library-only helper cannot import.
+        rerun = f'remove the folder: in Command Prompt, run rd /s /q "{data_dir}"'
     elif os.path.isfile(shim):
         # PowerShell (the Windows Terminal default) needs the & call operator
         # before a quoted command path; Command Prompt rejects it (GAP-2082).

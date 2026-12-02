@@ -346,7 +346,7 @@ class DeferredHelperResultFileTests(unittest.TestCase):
         self.assertEqual(result["status"], "failed")
         detail = result["detail"]
         self.assertIn("is not empty: a program is still writing in it. Close that program, then remove", detail)
-        self.assertIn(f"Remove-Item -LiteralPath '{os.path.normcase(data_dir)}' -Recurse -Force", detail)
+        self.assertIn(f'remove the folder: in Command Prompt, run rd /s /q "{os.path.normcase(data_dir)}".', detail)
         self.assertIn("The rest of DefenseClaw is removed, its launchers included.", detail)
         self.assertNotIn("uninstall --all", detail)
         self.assertIn("Still there: logs.", detail)
