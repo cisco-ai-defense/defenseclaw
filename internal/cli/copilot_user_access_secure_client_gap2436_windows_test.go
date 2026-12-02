@@ -112,7 +112,7 @@ func TestGAP2436SecureClientCopilotUserAccessUnchanged(t *testing.T) {
 		t.Fatalf("Secure Client row touched the file: %v", err)
 	}
 
-	// Control: the standalone profile reports the same file and heals it.
+	// Control: the standalone profile reports the same file and acts on it.
 	standalone := enterprisepolicy.Options{GOOS: "windows", HookBinary: gap2436SecureClientHookBinary}
 	enterpriseHookWindowsGuardianOptions = func() (enterprisepolicy.Options, []string, bool, error) {
 		return standalone, []string{"copilot"}, true, nil
@@ -120,8 +120,12 @@ func TestGAP2436SecureClientCopilotUserAccessUnchanged(t *testing.T) {
 	if err := windowsCopilotVSCodeUserFilesAccepting(standalone, home, true, false, false, ""); err == nil {
 		t.Fatal("control: standalone verify passed a file the account cannot read")
 	}
+	// The heal acts on the file: it removes it (the guardian's LocalSystem
+	// token) or, for a token that is itself denied the read, fails to open
+	// it. The heal is pinned in enterprisepolicy's tests with an account
+	// other than the test's.
 	removed, err = windowsCopilotVSCodeUserAccessHeal(home, account)
-	if err != nil || !slices.Equal(removed, []string{path}) {
-		t.Fatalf("control: standalone heal removed %v err %v, want %s", removed, err, path)
+	if err == nil && !slices.Equal(removed, []string{path}) {
+		t.Fatalf("control: standalone heal removed %v err %v, want it to act on %s", removed, err, path)
 	}
 }

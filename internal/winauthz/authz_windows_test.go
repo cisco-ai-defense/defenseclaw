@@ -38,7 +38,8 @@ func descriptor(t *testing.T, sddl string) *windows.SECURITY_DESCRIPTOR {
 // of deny entries missed: a deny of only FILE_READ_EA or SYNCHRONIZE takes a
 // FILE_GENERIC_READ open away, and an access list with no entry for the
 // account (inheritance removed, SYSTEM only) gives no read at all. An extra
-// allow, a deny for another account and a deny of write only keep the read.
+// allow, a deny for another account and a deny of the write-data rights keep
+// the read; a deny of FILE_GENERIC_WRITE does not (it holds SYNCHRONIZE).
 func TestGAP2436CheckReadsPartialDeniesAndMissingGrants(t *testing.T) {
 	user := currentUserSID(t).String()
 	owner := "O:" + user + "G:" + user
@@ -50,7 +51,10 @@ func TestGAP2436CheckReadsPartialDeniesAndMissingGrants(t *testing.T) {
 		{"read allowed", "D:(A;;FR;;;" + user + ")(A;;FA;;;SY)", true},
 		{"extra allow for another account", "D:(A;;FR;;;" + user + ")(A;;FR;;;BG)(A;;FA;;;SY)", true},
 		{"deny for another account", "D:(D;;FR;;;BG)(A;;FR;;;" + user + ")", true},
-		{"deny write only", "D:(D;;FW;;;" + user + ")(A;;FA;;;" + user + ")", true},
+		{"deny write data only", "D:(D;;0x116;;;" + user + ")(A;;FA;;;" + user + ")", true},
+		// FILE_GENERIC_WRITE holds SYNCHRONIZE and READ_CONTROL, which
+		// FILE_GENERIC_READ needs too: its deny takes the read away.
+		{"deny FILE_GENERIC_WRITE", "D:(D;;FW;;;" + user + ")(A;;FA;;;" + user + ")", false},
 		{"deny read EA only", "D:(D;;0x8;;;" + user + ")(A;;FA;;;" + user + ")", false},
 		{"deny SYNCHRONIZE only", "D:(D;;0x100000;;;" + user + ")(A;;FA;;;" + user + ")", false},
 		{"SYSTEM only, no deny", "D:P(A;;FA;;;SY)", false},

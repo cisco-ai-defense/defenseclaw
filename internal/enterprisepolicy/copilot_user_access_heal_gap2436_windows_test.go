@@ -78,22 +78,40 @@ func TestGAP2436SystemHealLeavesWhatItMustNotRemove(t *testing.T) {
 	})
 }
 
-// A link anywhere above the file (here the hooks folder is a junction to
-// another folder) stops the removal: SYSTEM never deletes through it.
+// A link anywhere above the file stops the removal: SYSTEM never deletes
+// through it. The hooks folder itself as a junction is refused as a reparse
+// point; a junction higher up (.copilot) is caught by the final path.
 func TestGAP2436SystemHealRefusesALinkAboveTheFile(t *testing.T) {
-	home, path, account := gap2436Place(t)
-	elsewhere := gap2436LongPath(t, t.TempDir())
-	target := filepath.Join(elsewhere, "hooks")
-	if err := os.Rename(filepath.Dir(path), target); err != nil {
-		t.Fatal(err)
+	for name, tc := range map[string]struct {
+		up      int
+		wantErr string
+	}{
+		"hooks folder is a junction":      {1, "is a reparse point"},
+		"a folder above it is a junction": {2, "through a link"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, path, account := gap2436Place(t)
+			linked := path
+			for i := 0; i < tc.up; i++ {
+				linked = filepath.Dir(linked)
+			}
+			target := filepath.Join(gap2436LongPath(t, t.TempDir()), filepath.Base(linked))
+			if err := os.Rename(linked, target); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := exec.Command("cmd", "/c", "mklink", "/J", linked, target).CombinedOutput(); err != nil {
+				t.Fatalf("mklink /J: %v %s", err, out)
+			}
+			t.Cleanup(func() { _ = os.Remove(linked) })
+			rel, err := filepath.Rel(linked, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			moved := filepath.Join(target, rel)
+			gap2436Entry(t, moved, account, windows.DENY_ACCESS, windows.GENERIC_READ, windows.NO_INHERITANCE)
+			gap2436RequireNotRemoved(t, home, moved, account, tc.wantErr)
+		})
 	}
-	if out, err := exec.Command("cmd", "/c", "mklink", "/J", filepath.Dir(path), target).CombinedOutput(); err != nil {
-		t.Fatalf("mklink /J: %v %s", err, out)
-	}
-	t.Cleanup(func() { _ = os.Remove(filepath.Dir(path)) })
-	moved := filepath.Join(target, filepath.Base(path))
-	gap2436Entry(t, moved, account, windows.DENY_ACCESS, windows.GENERIC_READ, windows.NO_INHERITANCE)
-	gap2436RequireNotRemoved(t, home, moved, account, "through a link")
 }
 
 func gap2436RequireNotRemoved(t *testing.T, home, path string, account *windows.SID, wantErr string) {
