@@ -1620,6 +1620,9 @@ function FlowZoneBadge({ zone }: { zone: PlacedZone }) {
             minWidth: 0,
             overflow: 'hidden',
             textOverflow: 'ellipsis',
+            // The zone row sets lineHeight 1; with overflow hidden that
+            // cuts descenders, so the label gets a full line box.
+            lineHeight: 1.3,
             color: 'var(--diagram-text)',
             fontSize: '11.5px',
             fontWeight: 600,
