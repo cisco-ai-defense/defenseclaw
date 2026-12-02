@@ -103,6 +103,62 @@ func TamperedCodexRequirements(opts Options) (string, bool) {
 	return "", false
 }
 
+// TamperedOpenCodeConfig reports the managed OpenCode config DefenseClaw
+// published (an ownership record names it) when it no longer carries
+// DefenseClaw's plugin entry as DefenseClaw writes it: the file is gone, it
+// cannot be read as a trusted policy file (a link, or a mode or owner that
+// lets other accounts change it), or it holds no DefenseClaw plugin entry,
+// more than one, or one that names another spec.
+// OpenCode then runs without DefenseClaw for every account until a
+// lifecycle run, so the standalone Unix hook guardian checks it between runs
+// and starts the restore, as for the drop-ins (GAP-2409). An edit of the
+// administrator's own entries or keys alone is not listed: verify reports
+// it, and ensure and repair keep them.
+func TamperedOpenCodeConfig(opts Options) (string, bool) {
+	if opts.PolicyFor(opencodeConnector).Ownership != config.MachinePolicyOwnershipMerge || !opts.openCodeMachineRoute() {
+		return "", false
+	}
+	path, err := OpenCodeManagedConfigPath(opts)
+	if err != nil {
+		return "", false
+	}
+	record, err := loadRecord(opts, opencodeConnector)
+	if err != nil || !publishedByRecord(record, path) {
+		return "", false
+	}
+	current, exists, err := readPolicyFile(opts, path)
+	if err != nil || !exists {
+		return path, true
+	}
+	if record.PostimageSHA256 != "" && sha256Hex(current) == record.PostimageSHA256 {
+		return "", false
+	}
+	// A file that does not parse is the administrator's to fix: ensure and
+	// repair never rewrite it (they report a conflict), so the guardian
+	// would only retry; verify reports it.
+	doc, err := decodeOrderedObject(current)
+	if err != nil {
+		return "", false
+	}
+	owned := 0
+	for _, key := range []string{"plugin", "plugins"} {
+		value, _ := doc.get(key)
+		list, _ := value.([]any)
+		for _, item := range list {
+			if opencodeEntryIsOwned(opts, item) {
+				owned++
+				if item != openCodePluginSpec(opts) {
+					return path, true
+				}
+			}
+		}
+	}
+	if owned != 1 {
+		return path, true
+	}
+	return "", false
+}
+
 // CodexRequirementsDrifted reports whether DefenseClaw published the Codex
 // requirements file and its bytes are no longer the ones it wrote, or it is
 // gone. It reads only the ownership record and the file, so the guardian
