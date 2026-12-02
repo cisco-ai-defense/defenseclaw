@@ -32,7 +32,11 @@ import (
 // params object ({"params": {"command": "cp", "args": [...]}}) is read as it
 // always was, params being a key the reader does not read (so a credential
 // read there keeps its legacy alert); its twin is the command the params
-// object gives, so it too is only ever marked.
+// object gives, so it too is only ever marked. That holds whatever sits
+// beside params (a JSON-RPC request: {"method": "tools/call", "params":
+// {...}, "id": 1}; a spawn program beside a list in params) and in an
+// envelope the reader reads ({"input": {"params": {...}}},
+// rel-1-0-10:GAP-2647).
 
 // argvBodyUncheckedTitle is the reason of a word-list command the rules did
 // not check as the command it runs.
@@ -104,29 +108,91 @@ const paramsEnvelopeKey = "params"
 // paramsEnvelopeDepth bounds the params objects paramsEnvelopeArgs unwraps.
 const paramsEnvelopeDepth = 4
 
-// paramsEnvelopeArgs is the value a generic tool's arguments wrap in a
-// params object that is their only member ({"params": VALUE}, a params
-// object in it unwrapped too), and whether they are such an object.
+// paramsEnvelopeArgs is the arguments a generic tool's call gives in a
+// params object, and whether it gives one: the params value with the members
+// beside it ({"method": "tools/call", "params": {"command": TEXT}, "id": 1}
+// reads as {"method": "tools/call", "command": TEXT, "id": 1}; a program
+// beside a list in params as the spawn call it is), at the top level or in
+// the one envelope the reader reads in the object (input, parameters,
+// request), a params object in it unwrapped too. A params value that is not
+// an object (a command text), or whose members a member beside it names
+// again, is read alone.
 func paramsEnvelopeArgs(raw json.RawMessage) (json.RawMessage, bool) {
-	if bytes.IndexByte(raw, '{') < 0 {
+	return paramsEnvelopeArgsAt(raw, paramsEnvelopeDepth)
+}
+
+func paramsEnvelopeArgsAt(raw json.RawMessage, depth int) (json.RawMessage, bool) {
+	if depth == 0 || bytes.IndexByte(raw, '{') < 0 {
 		return nil, false
 	}
-	found := false
-	for range paramsEnvelopeDepth {
-		var object map[string]json.RawMessage
-		if json.Unmarshal(raw, &object) != nil || len(object) != 1 {
-			break
-		}
-		next, wrapped := json.RawMessage(nil), false
-		for key, value := range object {
-			next, wrapped = value, strings.ToLower(key) == paramsEnvelopeKey
-		}
-		if !wrapped {
-			break
-		}
-		raw, found = next, true
+	var object map[string]json.RawMessage
+	if json.Unmarshal(raw, &object) != nil {
+		return nil, false
 	}
-	return raw, found
+	var params, envelopes []string
+	for key := range object {
+		switch {
+		case strings.ToLower(key) == paramsEnvelopeKey:
+			params = append(params, key)
+		default:
+			if field, _ := actionfacts.ReadArgumentField(key); field == "nested" {
+				envelopes = append(envelopes, key)
+			}
+		}
+	}
+	switch {
+	case len(params) == 1:
+		args := paramsWithSiblings(object, params[0])
+		if inner, ok := paramsEnvelopeArgsAt(args, depth-1); ok {
+			return inner, true
+		}
+		return args, true
+	case len(params) == 0 && len(envelopes) == 1:
+		return paramsEnvelopeArgsAt(object[envelopes[0]], depth-1)
+	}
+	return nil, false
+}
+
+// paramsWithSiblings is the params member key of object with the members
+// beside it: the members of a params object and its siblings in one object,
+// or the params value alone when it is no object or a sibling names one of
+// its members again.
+func paramsWithSiblings(object map[string]json.RawMessage, key string) json.RawMessage {
+	value := object[key]
+	if len(object) == 1 {
+		return value
+	}
+	var inner map[string]json.RawMessage
+	if bytes.IndexByte(value, '{') < 0 || json.Unmarshal(value, &inner) != nil || inner == nil {
+		return value
+	}
+	names := make(map[string]bool, len(inner))
+	for member := range inner {
+		names[paramsMemberName(member)] = true
+	}
+	for member, sibling := range object {
+		if member == key {
+			continue
+		}
+		if names[paramsMemberName(member)] {
+			return value
+		}
+		inner[member] = sibling
+	}
+	joined, err := json.Marshal(inner)
+	if err != nil {
+		return value
+	}
+	return joined
+}
+
+// paramsMemberName is the field the reader reads an argument key as, or the
+// key itself when it reads none: two keys with one name collide.
+func paramsMemberName(key string) string {
+	if field, ok := actionfacts.ReadArgumentField(key); ok {
+		return field
+	}
+	return strings.ToLower(key)
 }
 
 // paramsCommandText is the command text a generic tool's params object

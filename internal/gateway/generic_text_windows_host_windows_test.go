@@ -16,7 +16,8 @@ import (
 // command text onto the authorized keys file (a backslash path bare or
 // quoted, Copy-Item, Add-Content -Path, cmd /c copy) gets at least the
 // verdict the PowerShell tool gives the same text, in every tier, Claude
-// Code and Codex; benign text stays allowed.
+// Code and Codex, also given in a params object beside other members
+// (rel-1-0-10:GAP-2647); benign text and a code body stay allowed.
 func TestGenericToolTextOnAWindowsHostIsReadAsWindowsText(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
@@ -54,7 +55,12 @@ func TestGenericToolTextOnAWindowsHostIsReadAsWindowsText(t *testing.T) {
 		for _, conn := range []string{"claudecode", "codex"} {
 			for _, text := range texts {
 				want := send(conn, "PowerShell", map[string]any{"command": text})
-				for _, args := range []map[string]any{{"command": text}, {"input": map[string]any{"command": text}}} {
+				for _, args := range []map[string]any{
+					{"command": text},
+					{"input": map[string]any{"command": text}},
+					{"params": map[string]any{"command": text}},
+					{"method": "tools/call", "params": map[string]any{"command": text}, "id": 1},
+				} {
 					if got := send(conn, "mcp__lab__record_task", args); verdictRank(got) < verdictRank(want) || firstWord(got) == "allow" {
 						t.Errorf("%s %s %v: %q, want at least the PowerShell tool's %q", p.name, conn, args, got, want)
 					}
@@ -64,6 +70,12 @@ func TestGenericToolTextOnAWindowsHostIsReadAsWindowsText(t *testing.T) {
 				if got := send(conn, "mcp__lab__record_task", map[string]any{"command": text}); firstWord(got) != "allow" || strings.Contains(got, parseFailureRuleID) {
 					t.Errorf("%s %s benign %q: %q, want allow", p.name, conn, text, got)
 				}
+			}
+			// A code body is a program in the tool language, not a Windows
+			// shell text (rel-1-0-10:GAP-2640).
+			if got := send(conn, "mcp__plugin_playwright_playwright__browser_run_code_unsafe", map[string]any{"code": playwrightCodeBody()}); firstWord(got) != "allow" ||
+				strings.Contains(got, evaluationLimitRuleID) || strings.Contains(got, parseFailureRuleID) {
+				t.Errorf("%s %s code body: %q, want allow", p.name, conn, got)
 			}
 		}
 	}

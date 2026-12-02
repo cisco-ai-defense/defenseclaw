@@ -999,7 +999,7 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 			// The POSIX reader rejects a construct only Bash has (select, a
 			// here-string), so it kept no source; the shell parse below reads
 			// it, and each command of it is judged as any other is.
-			if command := extractArgsForTool(input.Args, input.Tool).command; utf8.ValidString(command) && !strings.ContainsRune(command, 0) {
+			if command := extractInputArgs(input).command; utf8.ValidString(command) && !strings.ContainsRune(command, 0) {
 				source = command
 			}
 		}
@@ -1754,7 +1754,7 @@ func simpleCommands(input Input, facts Facts, depth int, interpreter string, inh
 func windowsSimpleCommands(input Input, facts Facts) []SimpleCommand {
 	source := input.Command
 	if source == "" && argsExecutionTool(input.Tool) {
-		source = extractArgsForTool(input.Args, input.Tool).command
+		source = extractInputArgs(input).command
 	}
 	if source == "" {
 		return nil

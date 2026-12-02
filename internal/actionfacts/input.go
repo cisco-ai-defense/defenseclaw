@@ -52,6 +52,12 @@ type extractedInput struct {
 	// spawnPrograms are the program words a generic tool's object names
 	// under a spawn program key (SpawnProgramKey) beside its list.
 	spawnPrograms []string
+	// spawnJoined says joinSpawnProgram read a program and its list as one
+	// argv (SpawnProgramJoined).
+	spawnJoined bool
+	// codeBody says the command text was given only under a code argument
+	// (codeBodyKey, ArgumentCodeBody).
+	codeBody bool
 }
 
 type extractedScalar struct {
@@ -120,21 +126,41 @@ func extractArgs(raw json.RawMessage) extractedInput {
 // is the body the tool runs (codeBodyKey, rel-1-0-10:GAP-2336), and a
 // program word beside an argument list runs as one argv (joinSpawnProgram,
 // rel-1-0-10:GAP-2440, GAP-2526); a closed shell or file contract keeps
-// reading those keys as unknown ones.
+// reading those keys as unknown ones. spawnApart reads a program and its
+// list as two sources of the command, as before the join (Input.SpawnApart).
 type patchSchema struct {
-	on      bool
-	cwd     string
-	generic bool
+	on         bool
+	cwd        string
+	generic    bool
+	spawnApart bool
 }
 
 func extractArgsForTool(raw json.RawMessage, tool string) extractedInput {
 	return extractArgsForToolAt(raw, tool, "")
 }
 
+// extractInputArgs is extractArgsForTool of the call's arguments, read apart
+// when the caller asks for it (Input.SpawnApart).
+func extractInputArgs(input Input) extractedInput {
+	return extractInputArgsAt(input, "")
+}
+
+// extractInputArgsAt is extractInputArgs with the call's working folder
+// (extractArgsForToolAt).
+func extractInputArgsAt(input Input, cwd string) extractedInput {
+	return extractArgsForToolApart(input.Args, input.Tool, cwd, input.SpawnApart)
+}
+
 // extractArgsForToolAt is extractArgsForTool with the call's working folder,
 // against which an apply_patch header spelled C:name is placed when the
 // folder is on that drive (patchCallCWD, rel-1-0-10:GAP-1078).
 func extractArgsForToolAt(raw json.RawMessage, tool, cwd string) extractedInput {
+	return extractArgsForToolApart(raw, tool, cwd, false)
+}
+
+// extractArgsForToolApart is extractArgsForToolAt, with a generic tool's
+// spawn program and its list read apart when apart is set (Input.SpawnApart).
+func extractArgsForToolApart(raw json.RawMessage, tool, cwd string, apart bool) extractedInput {
 	switch {
 	case strings.EqualFold(tool, "search_files"):
 		return extractExactSearchFilesArgs(raw)
@@ -315,7 +341,7 @@ func extractArgsForToolAt(raw json.RawMessage, tool, cwd string) extractedInput 
 		// provider command through generic command-field extraction.
 		return extractExactAWSCLIArgs(raw)
 	}
-	return extractArgsAtSchema(raw, 0, patchSchema{on: isApplyPatchTool(tool), cwd: cwd, generic: !KnownTool(tool)})
+	return extractArgsAtSchema(raw, 0, patchSchema{on: isApplyPatchTool(tool), cwd: cwd, generic: !KnownTool(tool), spawnApart: apart})
 }
 
 // exactTerminalKeystrokesTool identifies the one reviewed terminal-control
@@ -942,6 +968,7 @@ func extractJSONObject(
 			continue
 		}
 		field, known := argumentFieldIn(key, codeIsBody)
+		_, namedCommand := canonicalInputFieldName(key)
 		if !known {
 			if patch.generic && SpawnProgramKey(key) {
 				// The program of a spawn call named as execFile and
@@ -974,6 +1001,7 @@ func extractJSONObject(
 					out.unreadCommands = append(out.unreadCommands, value)
 					continue
 				}
+				out.codeBody = !namedCommand && (out.command == "" || out.codeBody)
 				out.command = value
 				out.markApplicable()
 			case []any:
@@ -1126,7 +1154,7 @@ func extractJSONObject(
 			mergeNestedExtractedValue(&out, value, projectionDepth, patch)
 		}
 	}
-	if patch.generic {
+	if patch.generic && !patch.spawnApart {
 		joinSpawnProgram(&out)
 	}
 	return out
@@ -1162,7 +1190,33 @@ func joinSpawnProgram(out *extractedInput) {
 	if out.argv[0] != program {
 		out.argv = append([]string{program}, out.argv...)
 	}
-	out.command = ""
+	out.command, out.codeBody = "", false
+	out.spawnJoined = true
+}
+
+// SpawnProgramJoined reports a generic tool's call whose arguments give a
+// spawn program beside its list, which the reader reads as the one argv
+// PROGRAM ARGS (joinSpawnProgram). Read apart (Input.SpawnApart), as before
+// the join, the call may have had a finding the joined reading does not give
+// (a credential read under an unread second source kept its legacy alert):
+// the gateway judges it that way too and keeps the stronger answer
+// (rel-1-0-10:GAP-2646).
+func SpawnProgramJoined(input Input) bool {
+	if KnownTool(input.Tool) || input.SpawnApart || input.Command != "" || len(input.Argv) != 0 {
+		return false
+	}
+	return extractArgsForToolAt(input.Args, input.Tool, patchCallCWD(input)).spawnJoined
+}
+
+// ArgumentCodeBody reports a generic tool's call whose command text the
+// reader reads only from a code argument (codeBodyKey): a program body the
+// tool runs in its own language (a Playwright or Jupyter code runner), not a
+// text a shell of the host reads.
+func ArgumentCodeBody(input Input) bool {
+	if KnownTool(input.Tool) || input.Command != "" || len(input.Argv) != 0 {
+		return false
+	}
+	return extractArgsForToolAt(input.Args, input.Tool, patchCallCWD(input)).codeBody
 }
 
 // SpawnProgramKey reports an argument key that names the program a spawn
@@ -1595,11 +1649,13 @@ func (out *extractedInput) mergeProblem(status ParseStatus, issue IssueCode) {
 func (out *extractedInput) merge(other extractedInput) {
 	out.unreadCommands = append(out.unreadCommands, other.unreadCommands...)
 	out.unreadArgvs = append(out.unreadArgvs, other.unreadArgvs...)
+	out.spawnJoined = out.spawnJoined || other.spawnJoined
 	if other.command != "" {
 		if out.command != "" && out.command != other.command {
 			out.mergeProblem(StatusAmbiguous, IssueConflictingSources)
 			out.unreadCommands = append(out.unreadCommands, other.command)
 		} else {
+			out.codeBody = other.codeBody && (out.command == "" || out.codeBody)
 			out.command = other.command
 		}
 	}

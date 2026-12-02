@@ -1275,7 +1275,7 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 		// A generic tool's command text on a Windows hook host is judged as
 		// the PowerShell tool's call with every reading it gets, and that
 		// reading only adds findings (rel-1-0-10:GAP-2533).
-		findings = withOverLimitTwinFindings(findings, trustedToolCallFindings(ctx, twin, mcpServer, secureClient))
+		findings = withOverLimitTwinFindings(findings, genericTextWindowsTwinProven(trustedToolCallFindings(ctx, twin, mcpServer, secureClient)))
 	}
 	if twin, ok := argvTextTwinRequest(action); ok {
 		// A generic tool's command given as a word list ({"argv": [...]},
@@ -1283,6 +1283,12 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 		// text too; a finding only the text gets marks the call unread, for
 		// review, and never takes the text's verdict (rel-1-0-10:GAP-2440).
 		findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), action.EnforcementCapable)
+	}
+	if twin, ok := spawnApartTwinRequest(action); ok {
+		// A generic tool's spawn program and its list, read as one argv, are
+		// also read apart as they were before the join, and that reading only
+		// raises the call (rel-1-0-10:GAP-2646).
+		findings = withSpawnApartFindings(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient))
 	}
 	if claims != nil && (claims.cut || twinsCut) {
 		// Its kit claims were cut: a word or argument past the cut may

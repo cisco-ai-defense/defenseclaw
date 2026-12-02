@@ -4,6 +4,7 @@
 package gateway
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -81,4 +82,18 @@ func verdictRank(verdict string) int {
 func firstWord(text string) string {
 	word, _, _ := strings.Cut(strings.TrimSpace(text), " ")
 	return word
+}
+
+// playwrightCodeBody is a browser_run_code_unsafe body of the size agents
+// send (about 5K characters of JavaScript: page visits, waits, reads and a
+// list of test accounts).
+func playwrightCodeBody() string {
+	var body strings.Builder
+	body.WriteString("async (page) => {\n  const B = \"http://[::1]:3001\";\n  const log = [];\n  let errs = [];\n")
+	body.WriteString("  page.on(\"console\", (m) => { if (m.type() === \"error\" && !/favicon/.test(m.text())) errs.push(m.text()); });\n")
+	for index := range 30 {
+		fmt.Fprintf(&body, "  await page.goto(`${B}/policy/people?test=persona:user%d@example.com`); await page.waitForTimeout(300); log.push(await page.locator(\"#row-%d\").textContent());\n", index, index)
+	}
+	body.WriteString("  return JSON.stringify({ log, errs });\n}")
+	return body.String()
 }

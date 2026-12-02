@@ -107,7 +107,7 @@ func analyzeReading(input Input, twinCommand string, capture *redirectTargetCapt
 		return facts
 	}
 
-	extracted := extractArgsForToolAt(input.Args, input.Tool, patchCallCWD(input))
+	extracted := extractInputArgsAt(input, patchCallCWD(input))
 	for _, issue := range extracted.issues {
 		base.addIssue(issue)
 	}

@@ -5,6 +5,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 )
@@ -20,6 +21,15 @@ import (
 // gets (a cmd /c body is read in CMD there), and that reading only adds
 // findings, as the other Windows readings of a call do. The call's own
 // reading stays as it was.
+//
+// A code body ({"code": TEXT} on a code runner: Playwright, Jupyter) is a
+// program in the tool's own language, which no shell of the host reads, so it
+// has no such twin: JavaScript read as PowerShell statements passed the
+// compound limit and blocked in strict (rel-1-0-10:GAP-2640). For the same
+// reason the twin adds only what it proves: the limits of reading a text as
+// PowerShell (its own ACTION-PARSE-FAILURE and ACTION-COMPOUND-LIMIT) are not
+// the call's, unless they are the floor of a DefenseClaw state write the
+// reading proves (partialStateWriteFloor), as for the argv text twin.
 
 // genericTextWindowsTool is the shell tool the twin is sent to.
 const genericTextWindowsTool = "PowerShell"
@@ -32,6 +42,13 @@ func genericTextWindowsTwinRequest(request trustedActionRequest) (trustedActionR
 	input := request.Input
 	if !request.windowsDialectReadings || request.readingTwin || request.argvTextTwin ||
 		input.DialectHint != "" || actionfacts.KnownTool(input.Tool) {
+		return trustedActionRequest{}, false
+	}
+	source := input
+	if inner, ok := paramsEnvelopeArgs(input.Args); ok {
+		source.Args = inner
+	}
+	if actionfacts.ArgumentCodeBody(source) {
 		return trustedActionRequest{}, false
 	}
 	text, ok := paramsCommandText(input)
@@ -57,4 +74,19 @@ func genericTextWindowsTwinRequest(request trustedActionRequest) (trustedActionR
 	twin.conflictSource = nil
 	twin.record, twin.recordTelemetry = nil, nil
 	return twin, true
+}
+
+// genericTextWindowsTwinProven is the findings of that PowerShell reading the
+// call takes: its own unknown tier is left out, but for the floor of a
+// DefenseClaw state write the reading proves.
+func genericTextWindowsTwinProven(findings []RuleFinding) []RuleFinding {
+	return slices.DeleteFunc(findings, func(finding RuleFinding) bool {
+		switch trustedActionFindingKey(finding.RuleID) {
+		case trustedActionFindingKey(evaluationLimitRuleID):
+			return !partialStateWriteFloor(finding)
+		case trustedActionFindingKey(parseFailureRuleID):
+			return true
+		}
+		return false
+	})
 }

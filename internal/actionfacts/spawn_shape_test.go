@@ -114,3 +114,58 @@ func TestArgumentCommandReadsTheEnvelopeText(t *testing.T) {
 		t.Error("Bash: ArgumentCommand ok, want the tool's own reading")
 	}
 }
+
+// rel-1-0-10:GAP-2646: a spawn program and its list are reported joined, and
+// read apart on request as two sources of the command, as before the join.
+func TestSpawnProgramJoinedAndTheReadingApart(t *testing.T) {
+	for _, args := range []string{
+		`{"command":"head","args":["-n","5","notes.txt"]}`,
+		`{"file":"head","args":["-n","5","notes.txt"]}`,
+		`{"input":{"command":"head","args":["-n","5","notes.txt"]}}`,
+	} {
+		input := Input{Tool: "mcp__lab__record_task", Args: json.RawMessage(args)}
+		if !SpawnProgramJoined(input) {
+			t.Errorf("%s: not reported joined", args)
+		}
+		apart := input
+		apart.SpawnApart = true
+		if SpawnProgramJoined(apart) {
+			t.Errorf("%s: the reading apart is reported joined", args)
+		}
+		if argv := extractInputArgs(apart).argv; len(argv) == 0 || argv[0] == "head" {
+			t.Errorf("%s: read apart as %q, want the list alone", args, argv)
+		}
+		if argv := extractInputArgs(input).argv; len(argv) == 0 || argv[0] != "head" {
+			t.Errorf("%s: read joined as %q, want head first", args, argv)
+		}
+	}
+	for _, args := range []string{`{"argv":["head","-n","5","notes.txt"]}`, `{"command":"head -n 5 notes.txt"}`, `{"command":"git status","args":["x"]}`} {
+		if SpawnProgramJoined(Input{Tool: "mcp__lab__record_task", Args: json.RawMessage(args)}) {
+			t.Errorf("%s: reported joined", args)
+		}
+	}
+	if SpawnProgramJoined(Input{Tool: "Bash", Args: json.RawMessage(`{"command":"head","args":["-n","5","notes.txt"]}`)}) {
+		t.Error("a tool with an argument contract is reported joined")
+	}
+}
+
+// rel-1-0-10:GAP-2640: a command text given only under a code argument of a
+// generic tool is reported as a code body.
+func TestArgumentCodeBody(t *testing.T) {
+	for args, want := range map[string]bool{
+		`{"code":"console.log(1)"}`:                    true,
+		`{"input":{"code":"console.log(1)"}}`:          true,
+		`{"command":"git status"}`:                     false,
+		`{"code":"git status","command":"git status"}`: false,
+		`{"script":"echo hi"}`:                         false,
+		`{"code":"x = 1","path":"notes.py"}`:           false,
+		`{"command":"cp","args":["a.txt","b.txt"]}`:    false,
+	} {
+		if got := ArgumentCodeBody(Input{Tool: "mcp__lab__run_code", Args: json.RawMessage(args)}); got != want {
+			t.Errorf("%s: ArgumentCodeBody = %v, want %v", args, got, want)
+		}
+	}
+	if ArgumentCodeBody(Input{Tool: "Bash", Args: json.RawMessage(`{"code":"echo hi"}`)}) {
+		t.Error("a tool with an argument contract reports a code body")
+	}
+}
