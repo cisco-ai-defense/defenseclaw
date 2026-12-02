@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	capbound "github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
@@ -369,16 +368,16 @@ func (s *entryScan) quickLinkTarget(path, dirReal string, skillRoots []string) (
 }
 
 // mayNameSkillFolder reports a spelling in which skillFolderRefsIn may find
-// a skills/<name> pair: one with "skill" in it, and any with a letter outside
-// ASCII, since strings.EqualFold matches "skills" with spellings such as
-// U+017F for s, which lower-casing leaves as they are.
+// a skills/<name> pair, or which ends at a skill root. Use its EqualFold rule
+// for path components: a parent whose unrelated name contains "skill" does
+// not make every ordinary link below it take the slow resolution path.
 func mayNameSkillFolder(path string) bool {
-	for i := 0; i < len(path); i++ {
-		if path[i] >= utf8.RuneSelf {
+	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
+		if strings.EqualFold(part, "skills") {
 			return true
 		}
 	}
-	return strings.Contains(strings.ToLower(path), "skill")
+	return false
 }
 
 // pathWithin reports that path is dir or a folder below it.

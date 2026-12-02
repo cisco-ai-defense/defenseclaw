@@ -9,6 +9,24 @@ import (
 	"testing"
 )
 
+// A parent with an incidental "skill" substring is not a skill root. The
+// quick link path must keep the same component rule as skillFolderRefsIn.
+func TestQuickSkillNameCheckMatchesFolderPathParts(t *testing.T) {
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{path: filepath.FromSlash("/tmp/TestSkillHook/docs"), want: false},
+		{path: filepath.FromSlash("/tmp/skillbox/docs"), want: false},
+		{path: filepath.FromSlash("/tmp/skills"), want: true},
+		{path: filepath.FromSlash("/tmp/ſkillſ/held"), want: true},
+	} {
+		if got := mayNameSkillFolder(tc.path); got != tc.want {
+			t.Errorf("mayNameSkillFolder(%q)=%t, want %t", tc.path, got, tc.want)
+		}
+	}
+}
+
 func TestQuickLinkTargetChecksTheResolvedShareAndEveryRestPart(t *testing.T) {
 	home, root, _ := skillTree(t)
 	proj := filepath.Join(home, "proj")
