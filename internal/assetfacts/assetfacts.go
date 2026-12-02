@@ -131,6 +131,10 @@ type Facts struct {
 	// profile cannot follow the link itself and so would judge only the
 	// spelling of the path.
 	SkillLinks []string `json:"skill_links,omitempty"`
+	// SkillLinksUnmodeled lists the skill folders the request reaches only
+	// through an unmodeled construct (FolderRef.Unmodeled), resolved as the
+	// user. The gateway judges one that is denied or held as unproven.
+	SkillLinksUnmodeled []string `json:"skill_links_unmodeled,omitempty"`
 	// SkillLinksTruncated says a linked folder the hook found is not in
 	// SkillLinks (past the bounds, or a path the claim cannot carry): the
 	// gateway cannot rule out that it is held or denied, so it refuses the
@@ -265,7 +269,7 @@ func TailDigestAt(tail []byte, i int) []byte {
 func Encode(facts Facts) string {
 	facts.MCP = withLocalRefusal(facts.MCP)
 	facts = bounded(facts)
-	if len(facts.Skills) == 0 && facts.MCP == nil && facts.MCPUnproven == "" && len(facts.SkillDirs) == 0 && len(facts.SkillLinks) == 0 && !facts.SkillLinksTruncated && !facts.SkillLinksUnproven && !facts.SkillsTruncated && len(facts.Contents) == 0 {
+	if len(facts.Skills) == 0 && facts.MCP == nil && facts.MCPUnproven == "" && len(facts.SkillDirs) == 0 && len(facts.SkillLinks) == 0 && len(facts.SkillLinksUnmodeled) == 0 && !facts.SkillLinksTruncated && !facts.SkillLinksUnproven && !facts.SkillsTruncated && len(facts.Contents) == 0 {
 		return ""
 	}
 	var raw bytes.Buffer
@@ -358,7 +362,7 @@ func Decode(value string) (Facts, bool) {
 		return Facts{}, false
 	}
 	facts = bounded(facts)
-	return facts, len(facts.Skills) > 0 || facts.MCP != nil || facts.MCPUnproven != "" || len(facts.SkillDirs) > 0 || len(facts.SkillLinks) > 0 || facts.SkillLinksTruncated || facts.SkillLinksUnproven || facts.SkillsTruncated || len(facts.Contents) > 0
+	return facts, len(facts.Skills) > 0 || facts.MCP != nil || facts.MCPUnproven != "" || len(facts.SkillDirs) > 0 || len(facts.SkillLinks) > 0 || len(facts.SkillLinksUnmodeled) > 0 || facts.SkillLinksTruncated || facts.SkillLinksUnproven || facts.SkillsTruncated || len(facts.Contents) > 0
 }
 
 // DeclaredFor returns the names the facts say folder declares.
@@ -423,6 +427,18 @@ func bounded(facts Facts) Facts {
 		links = append(links, filepath.Clean(dir))
 	}
 	facts.SkillLinks = links
+	// An unmodeled folder that is not carried leaves the call unproven, the
+	// verdict the carried ones get too.
+	var unmodeled []string
+	for _, dir := range facts.SkillLinksUnmodeled {
+		dir = cleanFileName(dir, maxSkillLinkPathBytes)
+		if !filepath.IsAbs(dir) || len(unmodeled) == maxUnmodeledRefs {
+			facts.SkillLinksUnproven = true
+			continue
+		}
+		unmodeled = append(unmodeled, filepath.Clean(dir))
+	}
+	facts.SkillLinksUnmodeled = unmodeled
 	facts.Contents = boundedContents(facts.Contents)
 	if server := facts.MCP; server != nil {
 		out := MCPServer{
@@ -932,6 +948,12 @@ type FolderRef struct {
 	// SKILL.md from inside the folder): a gateway that cannot look into that
 	// folder cannot tell the word from any other, so the hook reports it.
 	BareOperand bool
+	// Unmodeled is set when the call reaches the folder only through a
+	// construct that is not modeled: a tree read that follows links, or a
+	// glob or brace word (link_following_walk.go). The gateway judges such a
+	// folder, when it is denied or held, as one whose links are unproven,
+	// never as a folder the call names.
+	Unmodeled bool
 }
 
 // maxSkillFolderHits bounds the paths of one call that are read for the skill
@@ -978,10 +1000,34 @@ func skillFolderRefsAndCut(tool string, input any, home, cwd, account string, ui
 				refs[index].Manifest = refs[index].Manifest || ref.Manifest
 				refs[index].BareOperand = refs[index].BareOperand || ref.BareOperand
 				refs[index].ExplicitDirectory = refs[index].ExplicitDirectory && explicit
+				refs[index].Unmodeled = refs[index].Unmodeled && ref.Unmodeled
 				continue
 			}
 			seen[ref.Dir] = len(refs)
 			refs = append(refs, ref)
+		}
+	}
+	// A folder reached only through an unmodeled construct is not counted
+	// against maxSkillFolderHits: its walk has its own counted bound, past
+	// which the call is unproven, not cut.
+	unmodeled := 0
+	var knownRoots []string
+	skillRootsOnce := func() []string {
+		if knownRoots == nil {
+			knownRoots = append([]string{}, KnownSkillRoots(home, cwd)...)
+		}
+		return knownRoots
+	}
+	addUnmodeled := func(found []FolderRef) {
+		for _, ref := range found {
+			ref.Unmodeled = true
+			if index, ok := seen[ref.Dir]; ok {
+				refs[index].Unmodeled = refs[index].Unmodeled && ref.Unmodeled
+				continue
+			}
+			seen[ref.Dir] = len(refs)
+			refs = append(refs, ref)
+			unmodeled++
 		}
 	}
 	addToken := func(token, dir string, explicit bool) {
@@ -1061,6 +1107,12 @@ func skillFolderRefsAndCut(tool string, input any, home, cwd, account string, ui
 			}
 			if strict || kind == kindOther || reading.reads {
 				addRefs(scan.folders(reading.names, dir, maxSkillFolderHits-hits), explicit)
+				if f.argv == nil {
+					// A glob or brace word of a shell line names the entries
+					// the shell expands it to (rel-1-0-6:GAP-1055); an
+					// argument vector is not expanded.
+					addUnmodeled(scan.unmodeledPatternRefs(reading.names, dir, skillRootsOnce(), unmodeled))
+				}
 			}
 			if runsFolderReader(line, f.argv, kind == kindCommand) {
 				addToken(dir, dir, explicit)
@@ -1115,6 +1167,11 @@ func skillFolderRefsAndCut(tool string, input any, home, cwd, account string, ui
 		for _, current := range positions {
 			add(field, current.value, current.dir, current.explicit)
 		}
+	}
+	// A tree read that follows links reads the folder behind every link of
+	// the folders it walks, whatever names the line holds (rel-1-0-6:GAP-1055).
+	for _, root := range linkFollowingRoots(fields, tool, home, cwd) {
+		addUnmodeled(scan.unmodeledLinkTree(root, skillRootsOnce(), unmodeled))
 	}
 	return refs, cut || scan.cut
 }

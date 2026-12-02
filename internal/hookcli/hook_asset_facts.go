@@ -84,6 +84,14 @@ func hookAssetFacts(connector string, payload []byte) string {
 	inSkillRoot := hookLinkedSkillFolders(connector, home, event.CWD)
 	for _, ref := range refs {
 		addSkill(ref.Name, ref.Dir)
+		if ref.Unmodeled {
+			// Reached only through an unmodeled construct: the gateway
+			// judges it as unproven when it is denied or held.
+			if inSkillRoot(ref.Dir) && !slices.Contains(facts.SkillLinksUnmodeled, ref.Dir) {
+				facts.SkillLinksUnmodeled = append(facts.SkillLinksUnmodeled, ref.Dir)
+			}
+			continue
+		}
 		if (ref.Linked || ref.BareOperand) && inSkillRoot(ref.Dir) && !slices.Contains(facts.SkillLinks, ref.Dir) {
 			// The gateway may not follow the link in this home, nor tell a
 			// bare word from a name there; say which folder the call reaches.

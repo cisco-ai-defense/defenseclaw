@@ -11,6 +11,8 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
+
+	capbound "github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
 )
 
 // A tool input is read as paths by three plain rules.
@@ -694,6 +696,14 @@ type entryScan struct {
 	resolved      map[string][]FolderRef
 	// cut is set when folders stopped at its room.
 	cut bool
+	// The walks of unmodeled constructs (link_following_walk.go): walked
+	// counts the entries they read under walkBound, the one counted bound of
+	// the call; walkSeen the folders walked; unproven is set once a walk
+	// stopped at a bound.
+	walked    int
+	walkBound capbound.Truncated
+	walkSeen  map[string]bool
+	unproven  bool
 }
 
 type listing struct {
@@ -702,7 +712,7 @@ type listing struct {
 }
 
 func newEntryScan(home, account string) *entryScan {
-	return &entryScan{home: home, account: account, listed: map[string]listing{}, resolved: map[string][]FolderRef{}}
+	return &entryScan{home: home, account: account, listed: map[string]listing{}, resolved: map[string][]FolderRef{}, walkSeen: map[string]bool{}}
 }
 
 func (s *entryScan) entries(dir string) listing {

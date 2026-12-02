@@ -338,10 +338,11 @@ func (a *APIServer) skillFolderAccessDecision(
 	if view, sandboxed := sandboxHookView(ctx); sandboxed && !view.HostAccess() {
 		return config.AssetPolicyDecision{}, false
 	}
-	if decision, matched := a.skillFolderRefsDecision(ctx, cfg, connector, hookEvent, cwd, toolName, toolInput); matched {
+	decision, matched, unmodeled := a.skillFolderRefsDecision(ctx, cfg, connector, hookEvent, cwd, toolName, toolInput)
+	if matched {
 		return decision, true
 	}
-	return a.skillLinksUnprovenDecision(ctx, cfg, connector, hookEvent, toolName)
+	return a.skillLinksUnprovenDecision(ctx, cfg, connector, hookEvent, toolName, unmodeled)
 }
 
 // skillLinksUnprovenDecision judges a call whose links could not all be
@@ -354,10 +355,15 @@ func (a *APIServer) skillFolderAccessDecision(
 // named or known protected folder. A held or denied folder the call names, directly or
 // through a link the walk followed, is refused in every tier by the check
 // before this one.
+//
+// unmodeled says the call reaches a held or denied skill folder only through
+// a construct that is not modeled, a tree read that follows links or a glob
+// or brace word (assetfacts.FolderRef.Unmodeled, rel-1-0-6:GAP-1055): its
+// links are as unproven, and it is judged the same way.
 func (a *APIServer) skillLinksUnprovenDecision(
-	ctx context.Context, cfg *config.Config, connector, hookEvent, toolName string,
+	ctx context.Context, cfg *config.Config, connector, hookEvent, toolName string, unmodeled bool,
 ) (config.AssetPolicyDecision, bool) {
-	if !claimedAssetFactsFromContext(ctx).SkillLinksUnproven && !hookpaths.SkillLinksUnproven() {
+	if !unmodeled && !claimedAssetFactsFromContext(ctx).SkillLinksUnproven && !hookpaths.SkillLinksUnproven() {
 		return config.AssetPolicyDecision{}, false
 	}
 	if !a.skillFoldersAreGuarded(ctx, cfg) {
@@ -379,11 +385,14 @@ func (a *APIServer) skillLinksUnprovenDecision(
 }
 
 // skillFolderRefsDecision is skillFolderAccessDecision for the skill folders
-// the call names or reaches through a link.
+// the call names or reaches through a link. unmodeled says a held or denied
+// skill folder is reached only through an unmodeled construct
+// (assetfacts.FolderRef.Unmodeled): the caller judges the call as unproven.
 func (a *APIServer) skillFolderRefsDecision(
 	ctx context.Context, cfg *config.Config, connector, hookEvent, cwd, toolName string, toolInput map[string]interface{},
-) (config.AssetPolicyDecision, bool) {
+) (config.AssetPolicyDecision, bool, bool) {
 	facts := claimedAssetFactsFromContext(ctx)
+	unmodeled := false
 	home := hookActiveHome(ctx)
 	// A hook that cut the links it reports says so before any link is read:
 	// the call that names that many is refused (when a skill is held or
@@ -394,10 +403,10 @@ func (a *APIServer) skillFolderRefsDecision(
 	// is not read for skill folders at all: reading an 889 KB patch for them
 	// was most of the gateway's CPU for a benign call.
 	if !a.skillFoldersAreGuarded(ctx, cfg) {
-		return config.AssetPolicyDecision{}, false
+		return config.AssetPolicyDecision{}, false, unmodeled
 	}
 	if facts.SkillLinksTruncated {
-		return a.skillLinksCutDecision(ctx, connector, hookEvent, toolName, facts.SkillLinks), true
+		return a.skillLinksCutDecision(ctx, connector, hookEvent, toolName, facts.SkillLinks), true, false
 	}
 	caller := ""
 	// The strict tier reads a command line that holds the name of an entry
@@ -411,13 +420,13 @@ func (a *APIServer) skillFolderRefsDecision(
 	}
 	refs, cut := assetfacts.SkillFolderRefsAndCut(toolName, toolInput, home, cwd, caller, uid, gid, strict)
 	if cut {
-		return a.skillLinksCutDecision(ctx, connector, hookEvent, toolName, facts.SkillLinks), true
+		return a.skillLinksCutDecision(ctx, connector, hookEvent, toolName, facts.SkillLinks), true, false
 	}
 	roots := assetfacts.SkillRoots(connector, home, cwd)
 	// A folder a link leads to is spelled as the link resolves, which a root
 	// reached through a link itself (a home on another mount) is not.
 	skillRoots := slices.Clone(roots)
-	followsLinks := len(facts.SkillLinks) > 0 || slices.ContainsFunc(refs, func(ref assetfacts.FolderRef) bool { return ref.Linked })
+	followsLinks := len(facts.SkillLinks) > 0 || len(facts.SkillLinksUnmodeled) > 0 || slices.ContainsFunc(refs, func(ref assetfacts.FolderRef) bool { return ref.Linked })
 	if followsLinks {
 		for _, root := range roots {
 			if real := assetfacts.ResolveLinks(root); real != filepath.Clean(root) {
@@ -438,8 +447,14 @@ func (a *APIServer) skillFolderRefsDecision(
 		}
 	}
 	refs = appendReportedSkillLinks(refs, facts.SkillLinks, linkRoots)
+	for _, ref := range appendReportedSkillLinks(nil, facts.SkillLinksUnmodeled, linkRoots) {
+		if !slices.ContainsFunc(refs, func(have assetfacts.FolderRef) bool { return sameCleanPath(have.Dir, ref.Dir) }) {
+			ref.Unmodeled = true
+			refs = append(refs, ref)
+		}
+	}
 	if len(refs) == 0 {
-		return config.AssetPolicyDecision{}, false
+		return config.AssetPolicyDecision{}, false, unmodeled
 	}
 	for _, ref := range refs {
 		rootsOfRef := skillRoots
@@ -447,6 +462,10 @@ func (a *APIServer) skillFolderRefsDecision(
 			rootsOfRef = linkRoots
 		}
 		if !skillFolderRefIsSkill(ref, rootsOfRef, len(facts.DeclaredFor(ref.Name)) > 0) {
+			continue
+		}
+		if ref.Unmodeled {
+			unmodeled = unmodeled || a.unmodeledSkillRefGuarded(ctx, cfg, connector, ref, facts)
 			continue
 		}
 		// A skill admission blocked and disabled (one whose quarantine
@@ -457,7 +476,7 @@ func (a *APIServer) skillFolderRefsDecision(
 				TargetType: "skill", SkillName: ref.Name, ToolName: toolName,
 				SourcePath: ref.Dir, Surface: "skill_folder", Matched: true,
 			})
-			return decision, true
+			return decision, true, false
 		}
 		if len(cfg.AssetPolicy.Skill.Denied) == 0 {
 			continue
@@ -491,7 +510,7 @@ func (a *APIServer) skillFolderRefsDecision(
 					SourcePath: dir, Surface: "skill_folder", Matched: true,
 				}
 				a.emitRuntimeSkillAssetPolicyDecision(ctx, decision, connector, hookEvent, probe)
-				return decision, true
+				return decision, true, false
 			}
 		}
 		// The hook sends at most maxSkills name claims. A folder past
@@ -507,10 +526,39 @@ func (a *APIServer) skillFolderRefsDecision(
 				TargetType: "skill", SkillName: ref.Name, ToolName: toolName,
 				SourcePath: ref.Dir, Surface: "skill_folder", Matched: true,
 			})
-			return decision, true
+			return decision, true, false
 		}
 	}
-	return config.AssetPolicyDecision{}, false
+	return config.AssetPolicyDecision{}, false, unmodeled
+}
+
+// unmodeledSkillRefGuarded reports that a skill folder a call reaches only
+// through an unmodeled construct is held or denied, by the checks
+// skillFolderRefsDecision makes of a folder the call names, without refusing
+// the call: a held skill, a denied name (the folder's or the one its SKILL.md
+// declares), or a folder past the hook's name claims this gateway cannot read.
+func (a *APIServer) unmodeledSkillRefGuarded(ctx context.Context, cfg *config.Config, connector string, ref assetfacts.FolderRef, facts assetfacts.Facts) bool {
+	if _, disabled := a.runtimeAssetDisableDecision(ctx, cfg, "skill", ref.Name, connector, "skill_folder", []string{ref.Dir}); disabled {
+		return true
+	}
+	if len(cfg.AssetPolicy.Skill.Denied) == 0 {
+		return false
+	}
+	claimed := facts.DeclaredFor(ref.Name)
+	declared := append([]string(nil), claimed...)
+	if gatewaySkillPathCheck(ref.Dir) == nil {
+		if name := assetfacts.DeclaredSkillName(ref.Dir); name != "" {
+			declared = append(declared, name)
+		}
+	}
+	input := config.AssetPolicyInput{
+		TargetType: "skill", Name: ref.Name, DeclaredNames: declared,
+		Connector: connector, SourcePath: ref.Dir, RuntimeSurface: "skill_folder",
+	}
+	if verdict, _ := cfg.AssetListDecision(input); verdict == config.AssetListDeny {
+		return true
+	}
+	return facts.SkillsTruncated && len(claimed) == 0 && skillManifestUnreadable(ref.Dir)
 }
 
 // skillLinksCutDecision refuses a call that reaches more skill folders through
