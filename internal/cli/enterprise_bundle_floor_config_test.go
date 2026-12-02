@@ -121,25 +121,46 @@ func TestGAP2035FloorCheckNewerConfigKeyShapes(t *testing.T) {
 
 func TestFloorCheckListItemKeysIntroducedIn1011(t *testing.T) {
 	for _, tc := range []struct {
-		key, config string
+		name, key, config string
+		routingRule       bool
 	}{
 		{
-			"routing.admin.budgets[0].warn_at_percent",
-			"routing:\n  admin:\n    budgets:\n      - {id: daily, warn_at_percent: 0}\n",
+			name:   "budget warning",
+			key:    "routing.admin.budgets[0].warn_at_percent",
+			config: "routing:\n  admin:\n    budgets:\n      - {id: daily, warn_at_percent: 0}\n",
 		},
 		{
-			"routing.admin.rules[0].match.substrate",
-			"routing:\n  admin:\n    rules:\n      - {id: example, match: {groups: [example], substrate: {atespaces: [example]}}}\n",
+			name:        "substrate-only rule",
+			key:         "routing.admin.rules[0].match.substrate",
+			config:      "routing:\n  admin:\n    rules:\n      - {id: example, match: {substrate: {atespaces: [example]}}}\n",
+			routingRule: true,
 		},
 		{
-			"substrate.secrets[0].inject.allow_echo",
-			"substrate:\n  secrets:\n    - {name: example, inject: {allow_echo: false}}\n",
+			name:        "substrate and groups rule",
+			key:         "routing.admin.rules[0].match.substrate",
+			config:      "routing:\n  admin:\n    rules:\n      - {id: example, match: {groups: [example], substrate: {atespaces: [example]}}}\n",
+			routingRule: true,
+		},
+		{
+			name:   "secret echo",
+			key:    "substrate.secrets[0].inject.allow_echo",
+			config: "substrate:\n  secrets:\n    - {name: example, inject: {allow_echo: false}}\n",
 		},
 	} {
-		t.Run(tc.key, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			d := newRouteFloorDevice(t)
 			writeFloorCheckConfig(t, tc.config)
-			refusedWithFloorExit(t, d.floorCheck("1.0.10"), tc.key)
+			msg := refusedWithFloorExit(t, d.floorCheck("1.0.10"), tc.key)
+			if tc.routingRule {
+				if strings.Contains(msg, "Remove "+tc.key) || strings.Contains(msg, "config unset") ||
+					!strings.Contains(msg, "1.0.11 or later") ||
+					!strings.Contains(msg, "administrator to edit or remove the listed routing rules") ||
+					!strings.Contains(msg, "ensure --config") {
+					t.Fatalf("refusal = %q; want compatible version and managed routing rule guidance", msg)
+				}
+			} else if !strings.Contains(msg, "Remove "+tc.key+" from the managed config") {
+				t.Fatalf("refusal = %q; want managed config removal guidance", msg)
+			}
 			if err := d.floorCheck("1.0.11"); err != nil {
 				t.Fatalf("DefenseClaw 1.0.11 supports %s: %v", tc.key, err)
 			}

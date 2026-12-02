@@ -33,7 +33,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 from defenseclaw import entry, update_notice, upgrade_shim
-from defenseclaw.commands import cmd_upgrade
+from defenseclaw.commands import cmd_config, cmd_upgrade
 
 from tests.os_view import os_view
 
@@ -1728,31 +1728,38 @@ def test_1_0_11_list_item_budget_warning_is_set_aside_and_restored(
 @pytest.mark.parametrize(
     ("parent", "setting", "body"),
     [
-        (
-            "routing.admin",
-            "routing.admin.rules[0].match.substrate",
-            """routing:
+        *(
+            pytest.param(
+                "routing.admin",
+                "routing.admin.rules[0].match.substrate",
+                f"""routing:
   admin:
     rules:
       - id: example
         match:
-          groups: [example]
-          substrate: {atespaces: [example]}
+{groups}          substrate: {{atespaces: [example]}}
         action: deny
         message: Restricted route.
 """,
+                id=case,
+            )
+            for case, groups in (("substrate-only", ""), ("substrate-and-groups", "          groups: [example]\n"))
         ),
-        (
-            "substrate",
-            "substrate.secrets[0].inject.allow_echo",
-            """substrate:
+        *(
+            pytest.param(
+                "substrate",
+                "substrate.secrets[0].inject.allow_echo",
+                f"""substrate:
   enabled: false
   secrets:
     - name: example
       source: ate-secret://k8s.io/default/example/reference/value
-      inject: {hosts: [service.example.invalid], header: X-Example, allow_echo: false}
+      inject: {{hosts: [service.example.invalid], header: X-Example, allow_echo: {value}}}
       profiles: [example]
 """,
+                id=f"allow-echo-{value}",
+            )
+            for value in ("false", "true")
         ),
     ],
 )
@@ -1779,14 +1786,29 @@ def test_downgrade_keeps_list_item_security_controls_or_refuses(
     rc = upgrade_shim.run(["upgrade", "--version", target, "--yes"])
     if target == "1.0.10":
         older_schema = json.loads(_SCHEMA_1_0_10.read_text(encoding="utf-8"))
-        errors = jsonschema.validators.validator_for(older_schema)(older_schema).iter_errors(yaml.safe_load(raw))
+        validator = jsonschema.validators.validator_for(older_schema)(older_schema)
         field = setting.rsplit(".", 1)[1]
-        assert any(error.validator == "additionalProperties" and field in error.message for error in errors)
+        assert any(
+            error.validator == "additionalProperties" and field in error.message
+            for error in validator.iter_errors(yaml.safe_load(raw))
+        )
         assert rc == 1
-        assert f'defenseclaw config unset "{setting}"' in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert setting in err
         assert execs == []
         assert path.read_text(encoding="utf-8") == raw
         assert not _set_aside(home).exists()
+        if parent == "routing.admin":
+            assert "config unset" not in err
+            assert "1.0.11 or later" in err
+            assert "administrator to edit or remove the listed routing rules" in err
+        else:
+            assert f'defenseclaw config unset "{setting}"' in err
+            result = CliRunner().invoke(cmd_config.config_cmd, ["unset", setting])
+            assert result.exit_code == 0, result.output
+            validator.validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+            assert upgrade_shim.run(["upgrade", "--version", target, "--yes"]) == 0
+            assert len(execs) == 1
         return
 
     assert rc == 0, capsys.readouterr().err

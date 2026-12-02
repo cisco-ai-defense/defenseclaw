@@ -172,9 +172,19 @@ func newerConfigDowngradeRefusal(env *enterpriseunix.Env, version string) error 
 		return nil
 	}
 	list := strings.Join(set, ", ")
+	advice := fmt.Sprintf("Remove %s from the managed config (or the signed bundle) and apply it", list)
+	if slices.ContainsFunc(set, func(key string) bool {
+		return strings.HasPrefix(key, "routing.admin.rules[") && strings.HasSuffix(key, "].match.substrate")
+	}) {
+		advice = "Choose a release that supports the listed settings (the Substrate routing match requires 1.0.11 or later). " +
+			"To install the older release, ask the administrator to edit or remove the listed routing rules and resolve " +
+			"any other unsupported settings in the managed config (or the signed bundle). " +
+			"Removing the Substrate match alone broadens the rule to all callers selected by its other criteria " +
+			"or leaves an invalid empty match. Apply the updated config"
+	}
 	return fmt.Errorf("config_newer_than_release: the managed config sets %s, which DefenseClaw %s does not have: its package would refuse that config only after its files replaced this release's, "+
-		"and leave this device between the two releases. Remove %s from the managed config (or the signed bundle) and apply it (%s ensure --config <file>, or enterprise bundle apply), "+
-		"then install the older package again", list, version, list, gateway)
+		"and leave this device between the two releases. %s (%s ensure --config <file>, or enterprise bundle apply), "+
+		"then install the older package again", list, version, advice, gateway)
 }
 
 // setConfigKeys lists the concrete keys of doc (a decoded config.yaml) that

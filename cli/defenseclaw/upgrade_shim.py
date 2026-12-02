@@ -218,8 +218,9 @@ IN_PROCESS_CLASSIFIERS_SINCE = (1, 0, 10)
 #   refuses config.yaml) or selects the host subjects of its other keys, which a Substrate
 #   assignment never selects.
 NEWER_ITEM_KEYS = (("guardrail.profile_assignments[].match.substrate", (1, 0, 10)),)
-# These fields cannot be removed safely. A routing match must retain its scope,
-# and an older release cannot honor the secret binding's echo control.
+# The shim cannot set these fields aside without changing a security control.
+# A routing match must retain its scope, and an older release cannot honor the
+# secret binding's explicit echo setting.
 NEWER_CONFIG_REFUSAL_KEYS = (
     ("routing.admin.rules[].match.substrate", (1, 0, 11)),
     ("substrate.secrets[].inject.allow_echo", (1, 0, 11)),
@@ -880,7 +881,7 @@ def _set_aside_newer_keys(version: str) -> None:
     The values go to ``SET_ASIDE_FILE`` first, then one validated write
     removes the keys; ``defenseclaw migrate`` of a release that has them
     puts them back. When the keys cannot be set aside, the upgrade stops
-    with the command that removes them, and nothing is changed.
+    with guidance for those settings and leaves config.yaml unchanged.
     """
 
     target = _key(version)
@@ -909,17 +910,26 @@ def _set_aside_newer_keys(version: str) -> None:
         items.update(names)
 
     unsupported: list[str] = []
+    advice = ["Choose a release that supports the listed settings (1.0.11 or later)."]
     for pattern, since in NEWER_CONFIG_REFUSAL_KEYS:
-        if target < since:
-            values, _ = _newer_key_values(raw, pattern)
-            unsupported.extend(key for key in values if not parent_is_held(key))
+        if target >= since:
+            continue
+        values, _ = _newer_key_values(raw, pattern)
+        keys = [key for key in values if not parent_is_held(key)]
+        if not keys:
+            continue
+        unsupported.extend(keys)
+        if pattern == "routing.admin.rules[].match.substrate":
+            advice.append(
+                "To install the older release, ask the administrator to edit or remove the listed routing rules. "
+                "Removing the Substrate match alone broadens the rule to all callers selected by its other "
+                "criteria or leaves an invalid empty match."
+            )
+        elif pattern == "substrate.secrets[].inject.allow_echo":
+            unset_keys = " ".join(f'"{key}"' for key in keys)
+            advice.append(f"For the echo settings, run defenseclaw config unset {unset_keys} before retrying.")
     if unsupported:
-        unset_keys = " ".join(f'"{key}"' for key in unsupported)
-        raise ShimError(
-            f"DefenseClaw {version} cannot preserve {', '.join(unsupported)}. "
-            "Choose a release that supports these settings, or remove them with "
-            f"defenseclaw config unset {unset_keys} and run the upgrade again."
-        )
+        raise ShimError(f"DefenseClaw {version} cannot preserve {', '.join(unsupported)}. " + " ".join(advice))
     decisions = _newer_decisions(raw, target)
     assignments = _newer_assignments(raw, target)
     switched = _switched_off(raw, target)
