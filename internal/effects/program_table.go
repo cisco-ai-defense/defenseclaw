@@ -1163,6 +1163,46 @@ func buildWindowsTable() {
 			"-filepath": {Value: true, Role: RoleWrite}, "-value": {Value: true, Role: RoleIgnore}}})
 	add(Program{Names: []string{"tee-object"}, Pos: PosFirstWrite, PipeRole: RoleWrite, AppendFlag: "-append",
 		Flags: map[string]Flag{"-path": {Value: true, Role: RoleWrite}, "-filepath": {Value: true, Role: RoleWrite}, "-inputobject": {Value: true, Role: RoleIgnore}, "-append": {}}})
+	// The display, selection and job cmdlets take property names, patterns
+	// and names as their positional operands (Format-List *, Select-Object
+	// -Property *, Stop-Job -Name *), never a path, and none of them has a
+	// path parameter: they read and write no file (rel-1-0-10:GAP-2368).
+	// The sort alias is left out: in cmd, sort is sort.exe, whose /o writes.
+	psInert := func(flags ...string) map[string]Flag {
+		m := map[string]Flag{}
+		for _, f := range flags {
+			m[f] = Flag{Value: true, Role: RoleIgnore}
+		}
+		return m
+	}
+	psSwitches := func(m map[string]Flag, switches ...string) map[string]Flag {
+		for _, f := range switches {
+			m[f] = Flag{}
+		}
+		return m
+	}
+	add(Program{Names: []string{"format-list", "fl", "format-table", "ft", "format-wide", "fw"}, Pos: PosNone, InertOperands: true,
+		Flags: psSwitches(psInert("-property", "-groupby", "-view", "-expand", "-inputobject", "-column"),
+			"-autosize", "-wrap", "-hidetableheaders", "-force", "-showerror", "-displayerror", "-repeatheader")})
+	add(Program{Names: []string{"select-object", "select", "sort-object", "group-object", "group", "measure-object", "measure"}, Pos: PosNone, InertOperands: true,
+		Flags: psSwitches(psInert("-property", "-excludeproperty", "-expandproperty", "-first", "-last", "-skip", "-skiplast", "-index", "-inputobject", "-top", "-bottom", "-culture"),
+			"-unique", "-wait", "-descending", "-stable", "-casesensitive", "-noelement", "-ashashtable", "-asstring", "-sum", "-average", "-maximum", "-minimum", "-line", "-word", "-character", "-ignorewhitespace", "-allstats", "-standarddeviation")})
+	// Get-ChildItem lists names: it reads its operands' metadata only, like
+	// stat or ls, so a pattern operand selects names it does not open.
+	// -Filter, -Include and -Exclude are left out on purpose: they are name
+	// patterns of the files it lists, path patterns the row does not model.
+	// Read as ignored values, a call that named one passed as free of path
+	// patterns (actionEffectsNoPathPattern); as unknown flags the call keeps
+	// its reading as before the row existed (rel-1-0-10:GAP-2368).
+	add(Program{Names: []string{"get-childitem", "gci"}, Pos: PosAllRead, MetadataOnly: true,
+		Flags: psSwitches(map[string]Flag{"-path": {Value: true, Role: RoleRead}, "-literalpath": {Value: true, Role: RoleRead},
+			"-depth": {Value: true, Role: RoleIgnore}, "-attributes": {Value: true, Role: RoleIgnore}},
+			"-recurse", "-force", "-name", "-directory", "-file", "-hidden", "-readonly", "-system", "-followsymlink")})
+	add(Program{Names: []string{"out-string", "oss"}, Pos: PosNone, InertOperands: true,
+		Flags: psSwitches(psInert("-width", "-inputobject"), "-stream", "-nonewline")})
+	add(Program{Names: []string{"get-process", "gps", "get-date", "get-job", "stop-job", "spjb", "remove-job", "rjb", "wait-job", "wjb", "receive-job", "rcjb"}, Pos: PosNone, InertOperands: true,
+		Flags: psSwitches(psInert("-name", "-id", "-instanceid", "-state", "-filter", "-format", "-uformat", "-date", "-displayhint", "-timeout", "-job", "-location", "-command", "-childjobstate", "-hasmoredata", "-before", "-after", "-newest", "-year", "-month", "-day", "-hour", "-minute", "-second", "-millisecond", "-unixtimeseconds"),
+			"-force", "-any", "-keep", "-nowait", "-includechildjob", "-includeusername", "-fileversioninfo", "-module", "-asutc", "-wait", "-norecurse", "-autoremovejob", "-writeevents", "-writejobinresults", "-passthru")})
 	add(Program{Names: []string{"get-content", "gc", "cat"}, Pos: PosAllRead, PipeRole: RoleRead,
 		Flags: map[string]Flag{"-path": {Value: true, Role: RoleRead}, "-literalpath": {Value: true, Role: RoleRead}}})
 	add(Program{Names: []string{"copy-item", "cpi"}, Pos: PosSourcesDest,
@@ -1183,7 +1223,9 @@ func buildWindowsTable() {
 	add(Program{Names: []string{"powershell", "pwsh"}, Pos: PosNone, PSLaunch: true,
 		Flags: map[string]Flag{"-command": {Value: true, Role: RoleExecCode}, "-c": {Value: true, Role: RoleExecCode}, "-encodedcommand": {Value: true, Role: RoleExecCode}, "-enc": {Value: true, Role: RoleExecCode}, "-ec": {Value: true, Role: RoleExecCode}, "-e": {Value: true, Role: RoleExecCode}, "-file": {Value: true, Role: RoleExecCode}}})
 	add(Program{Names: []string{"curl"}, Pos: PosURLArgs,
-		Flags: map[string]Flag{"-o": {Value: true, Role: RoleOutput}, "--output": {Value: true, Role: RoleOutput},
+		// --noproxy takes a host list (* = every host), not a path (GAP-2368).
+		Flags: map[string]Flag{"--noproxy": {Value: true, Role: RoleIgnore},
+			"-o": {Value: true, Role: RoleOutput}, "--output": {Value: true, Role: RoleOutput},
 			"-T": {Value: true, Role: RoleUploadFile}, "--upload-file": {Value: true, Role: RoleUploadFile},
 			"-F": {Value: true, Role: RoleSendData}, "--form": {Value: true, Role: RoleSendData},
 			"-d": {Value: true, Role: RoleSendData}, "--data": {Value: true, Role: RoleSendData},
