@@ -114,6 +114,7 @@ NEWER_CONFIG_KEYS = (
     ("observability.local.keep_rejected_records", (1, 0, 10)),
     ("observability.local.rejected_records_max_rows", (1, 0, 10)),
     ("observability.pricing", (1, 0, 10)),
+    ("observability.pricing.models[].long_context", (1, 0, 12)),
     ("observability.tokenomics", (1, 0, 10)),
     ("routing.admin", (1, 0, 10)),
     ("routing.allow_user_override", (1, 0, 10)),
@@ -218,7 +219,7 @@ IN_PROCESS_CLASSIFIERS_SINCE = (1, 0, 10)
 NEWER_ITEM_KEYS = (("guardrail.profile_assignments[].match.substrate", (1, 0, 10)),)
 # Where a downgrade keeps the keys it set aside, in the data folder:
 # {"version": 1, "for": "<older release>", "keys": {"<dotted key>": value},
-#  "items": {"<list item key>": "<its name>"},  (keys inside a list item)
+#  "items": {"<list item key>": identity},  (name or provider/model mapping)
 #  "decisions": [{"index": N, "value": {...}}],  (routing.decisions items set aside whole)
 #  "assignments": [{"index": N, "profile": "<profile>", "value": {...}}],  (NEWER_ITEM_KEYS)
 #  "switched": {"routing.enabled": true}}        (values switched off for the older release)
@@ -770,14 +771,28 @@ def newer_config_key(path: str) -> tuple[str, tuple[int, int, int]] | None:
     return None
 
 
-def _newer_key_values(raw: object, pattern: str) -> tuple[dict[str, object], dict[str, str]]:
-    """The concrete keys of ``raw`` a NEWER_CONFIG_KEYS entry names, set to a value, and the name of
+def list_item_identity(path: str, item: object) -> str | dict[str, str] | None:
+    """The identity a list item must still have when a held key is put back."""
+
+    if not isinstance(item, dict):
+        return None
+    if path.startswith("observability.pricing.models["):
+        provider, model = item.get("provider"), item.get("model")
+        if isinstance(provider, str) and isinstance(model, str):
+            return {"provider": provider, "model": model}
+        return None
+    name = item.get("name")
+    return name if isinstance(name, str) else None
+
+
+def _newer_key_values(raw: object, pattern: str) -> tuple[dict[str, object], dict[str, object]]:
+    """The concrete keys of ``raw`` a NEWER_CONFIG_KEYS entry names, set to a value, and the identity of
     every list item on the way to one (so it can be put back on the same item)."""
 
     found: dict[str, object] = {}
-    items: dict[str, str] = {}
+    items: dict[str, object] = {}
 
-    def walk(node: object, segments: list[str | int | None], path: str, names: dict[str, str]) -> None:
+    def walk(node: object, segments: list[str | int | None], path: str, names: dict[str, object]) -> None:
         if not segments:
             if node not in (None, ""):
                 found[path] = node
@@ -787,8 +802,8 @@ def _newer_key_values(raw: object, pattern: str) -> tuple[dict[str, object], dic
         if head is _EVERY_ITEM:
             for index, item in enumerate(node if isinstance(node, list) else []):
                 key = f"{path}[{index}]"
-                name = item.get("name") if isinstance(item, dict) else None
-                walk(item, rest, key, {**names, key: name} if isinstance(name, str) else names)
+                identity = list_item_identity(key, item)
+                walk(item, rest, key, {**names, key: identity} if identity is not None else names)
         elif head == "*":
             for name in sorted(k for k in node if isinstance(k, str)) if isinstance(node, dict) else ():
                 # Connector and profile names have no dots (the schema), so the
@@ -885,9 +900,12 @@ def _set_aside_newer_keys(version: str) -> None:
     except Exception:  # noqa: BLE001 - no config or one that does not parse: the installer's check names it
         return
     found: dict[str, object] = {}
-    items: dict[str, str] = {}
+    items: dict[str, object] = {}
     for pattern, since in (*NEWER_CONFIG_KEYS, *NEWER_CONFIG_SUBTREES):
         if target >= since:
+            continue
+        # A registered parent held whole already carries its nested settings.
+        if "[]" in pattern and any(pattern.startswith((key + ".", key + "[")) for key in found):
             continue
         values, names = _newer_key_values(raw, pattern)
         found.update(values)

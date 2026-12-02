@@ -119,11 +119,25 @@ func TestGAP2035FloorCheckNewerConfigKeyShapes(t *testing.T) {
 	}
 }
 
+func TestFloorCheckPricingTierDowngrade(t *testing.T) {
+	d := newRouteFloorDevice(t)
+	const base = "observability:\n  pricing:\n    models:\n      - {provider: bedrock, model: haiku, input_per_mtok: 0.1, output_per_mtok: 0.5}\n      - provider: anthropic\n        model: haiku\n        input_per_mtok: 0.1\n        output_per_mtok: 0.5\n"
+	writeFloorCheckConfig(t, base)
+	if err := d.floorCheck("1.0.11"); err != nil {
+		t.Fatalf("config with base rates: %v", err)
+	}
+	writeFloorCheckConfig(t, base+"        long_context: {above_input_tokens: 100000, input_per_mtok: 0.5, output_per_mtok: 2.5}\n")
+	refusedWithFloorExit(t, d.floorCheck("1.0.11"), "observability.pricing.models[1].long_context")
+	if err := d.floorCheck("1.0.12"); err != nil {
+		t.Fatalf("config with long-context rates: %v", err)
+	}
+}
+
 func TestGAP2035FloorCheckRefusesAnUnreadableConfigBeforeADowngrade(t *testing.T) {
 	d := newRouteFloorDevice(t)
 	writeFloorCheckConfig(t, "ai_discovery: [unclosed\n")
 	refusedWithFloorExit(t, d.floorCheck("1.0.10"), "could not be read")
-	if err := d.floorCheck("1.0.11"); err != nil {
-		t.Fatalf("floor-check 1.0.11 = %v; an upgrade must not read the config", err)
+	if err := d.floorCheck("1.0.12"); err != nil {
+		t.Fatalf("floor-check 1.0.12 = %v; an upgrade must not read the config", err)
 	}
 }

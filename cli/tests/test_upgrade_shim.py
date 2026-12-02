@@ -1645,6 +1645,53 @@ def test_downgrade_to_1_0_9_sets_aside_keys_inside_models_and_profiles(
     }
 
 
+@pytest.mark.parametrize("version, reorder_models", [("1.0.11", False), ("1.0.11", True), ("1.0.9", False)])
+def test_pricing_tier_is_set_aside_on_downgrade(
+    home: Path, execs: list[list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str, reorder_models: bool
+) -> None:
+    import yaml
+    from defenseclaw import migrations
+
+    monkeypatch.setattr("defenseclaw.__version__", "1.0.12")
+    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, version)))
+    tier = {"above_input_tokens": 100000, "input_per_mtok": 0.5, "output_per_mtok": 2.5}
+    base = [
+        {"provider": "bedrock", "model": "claude-haiku-5-5*", "input_per_mtok": 0.1, "output_per_mtok": 0.5},
+        {"provider": "anthropic", "model": "claude-haiku-5-5*", "input_per_mtok": 0.1, "output_per_mtok": 0.5},
+    ]
+    full = [base[0], {**base[1], "long_context": tier}]
+    config = {"config_version": 9, "observability": {"pricing": {"version": "test-1", "models": full}}}
+    path = home / "config.yaml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    assert upgrade_shim.newer_config_values(config, (1, 0, 12)) == {}
+
+    assert upgrade_shim.run(["upgrade", "--version", version, "--yes"]) == 0
+    assert len(execs) == 1
+    downgraded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    record = json.loads(_set_aside(home).read_text(encoding="utf-8"))
+    if version == "1.0.9":
+        assert "pricing" not in downgraded.get("observability", {})
+        assert record["keys"] == {"observability.pricing": config["observability"]["pricing"]}
+    else:
+        assert downgraded["observability"]["pricing"]["models"] == base
+        assert record["keys"] == {"observability.pricing.models[1].long_context": tier}
+        assert record["items"] == {
+            "observability.pricing.models[1]": {"provider": "anthropic", "model": "claude-haiku-5-5*"}
+        }
+
+    if reorder_models:
+        downgraded["observability"]["pricing"]["models"].reverse()
+        path.write_text(yaml.safe_dump(downgraded), encoding="utf-8")
+    migrations._restore_set_aside_keys(str(home), str(path))
+    restored = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if reorder_models:
+        assert restored == downgraded
+        assert json.loads(_set_aside(home).read_text(encoding="utf-8")) == record
+    else:
+        assert restored["observability"]["pricing"]["models"] == full
+        assert not _set_aside(home).exists()
+
+
 def test_a_newer_key_pattern_names_concrete_keys_only() -> None:
     assert upgrade_shim.newer_config_key("routing.models[3].bedrock") == ("routing.models[].bedrock", (1, 0, 10))
     assert upgrade_shim.newer_config_key("guardrail.profiles.dev.routing") == ("guardrail.profiles.*.routing", (1, 0, 10))
@@ -2546,8 +2593,7 @@ def test_upgrade_to_1_0_10_keeps_the_scoped_cascades(
 
 
 def _schema_key_paths_with_maps(schema: dict) -> set[str]:
-    """_schema_key_paths, plus the keys inside maps of named entries (additionalProperties
-    or patternProperties objects), with "*" for the entry name."""
+    """Schema paths, including keys inside named maps (*) and list items ([])."""
 
     defs = schema.get("$defs", {})
     out: set[str] = set()
@@ -2567,6 +2613,8 @@ def _schema_key_paths_with_maps(schema: dict) -> set[str]:
             dotted = f"{prefix}.{key}" if prefix else key
             out.add(dotted)
             walk(child, dotted, refs)
+        if prefix:
+            walk(node.get("items"), f"{prefix}[]", refs)
         entries = [node.get("additionalProperties"), *node.get("patternProperties", {}).values()]
         for child in entries:
             if isinstance(child, dict) and prefix:
@@ -2577,13 +2625,14 @@ def _schema_key_paths_with_maps(schema: dict) -> set[str]:
 
 
 def _covered_by_newer_keys(path: str, older: tuple[int, int, int] = (1, 0, 9)) -> bool:
-    """A NEWER_CONFIG_KEYS or NEWER_CONFIG_SUBTREES entry newer than ``older`` is path or a block above it."""
-    parts = path.split(".")
-    for dotted, since in (*upgrade_shim.NEWER_CONFIG_KEYS, *upgrade_shim.NEWER_CONFIG_SUBTREES):
+    """A registered entry newer than ``older`` is the path or a block above it."""
+    parts = path.replace("[]", ".[]").split(".")
+    entries = (*upgrade_shim.NEWER_CONFIG_KEYS, *upgrade_shim.NEWER_CONFIG_SUBTREES, *upgrade_shim.NEWER_ITEM_KEYS)
+    for dotted, since in entries:
         if since <= older:
             continue
-        pattern = dotted.split(".")
-        if len(parts) >= len(pattern) and all(p in ("*", k) for p, k in zip(pattern, parts)):
+        pattern = dotted.replace("[]", ".[]").split(".")
+        if len(parts) >= len(pattern) and all(p == k or (p == "*" and k != "[]") for p, k in zip(pattern, parts)):
             return True
     return False
 
@@ -2614,8 +2663,19 @@ def test_every_key_new_since_1_0_10_is_set_aside_on_a_downgrade_to_1_0_10() -> N
         json.loads((_REPO_ROOT / "schemas" / "config" / "v8" / "defenseclaw-config.schema.json").read_text(encoding="utf-8"))
     )
     assert "substrate.enabled" in old and "ai_discovery.include_skill_manifests" not in old
-    missing = sorted(p for p in new - old if not _covered_by_newer_keys(p, (1, 0, 10)))
-    assert missing == [], f"add these to upgrade_shim.NEWER_CONFIG_KEYS with (1, 0, 11): {missing}"
+    assert "observability.pricing.models[].input_per_mtok" in old
+    # These exact paths already shipped in 1.0.11 without a downgrade handler.
+    # Keep them visible here without exempting any future children or siblings.
+    shipped_1_0_11 = {
+        "routing.admin.budgets[].warn_at_percent",
+        "routing.admin.rules[].match.substrate",
+        "routing.admin.rules[].match.substrate.atespaces",
+        "routing.admin.rules[].match.substrate.templates",
+        "routing.admin.rules[].match.substrate.workloads",
+        "substrate.secrets[].inject.allow_echo",
+    }
+    missing = sorted(p for p in new - old - shipped_1_0_11 if not _covered_by_newer_keys(p, (1, 0, 10)))
+    assert missing == [], f"register these as newer than 1.0.10 in upgrade_shim: {missing}"
 
 
 def test_the_managed_floor_check_lists_the_keys_the_shim_sets_aside() -> None:

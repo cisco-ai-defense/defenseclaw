@@ -60,6 +60,7 @@ var newerConfigKeys = []struct {
 	{"observability.local.keep_rejected_records", [3]int{1, 0, 10}},
 	{"observability.local.rejected_records_max_rows", [3]int{1, 0, 10}},
 	{"observability.pricing", [3]int{1, 0, 10}},
+	{"observability.pricing.models[].long_context", [3]int{1, 0, 12}},
 	{"observability.tokenomics", [3]int{1, 0, 10}},
 	{"routing.admin", [3]int{1, 0, 10}},
 	{"routing.allow_user_override", [3]int{1, 0, 10}},

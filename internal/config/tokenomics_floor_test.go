@@ -27,14 +27,31 @@ func TestTokenomicsMinVersionKeysInRaw(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := TokenomicsMinVersionKeysInRaw([]byte(tc.raw)); !slices.Equal(got, tc.want) {
+			got, floor := TokenomicsMinVersionKeysInRaw([]byte(tc.raw))
+			if !slices.Equal(got, tc.want) {
 				t.Fatalf("keys = %v, want %v", got, tc.want)
+			}
+			wantFloor := ""
+			if len(tc.want) > 0 {
+				wantFloor = "1.0.10"
+			}
+			if floor != wantFloor {
+				t.Fatalf("floor = %q, want %q", floor, wantFloor)
 			}
 		})
 	}
 }
 
-// The floor of the tokenomics keys is the release that adds them, and it is
+func TestTokenomicsFloorCountsExplicitLongContextKey(t *testing.T) {
+	raw := []byte("observability:\n  pricing:\n    models:\n      - {}\n      - long_context: null\n")
+	got, floor := TokenomicsMinVersionKeysInRaw(raw)
+	want := []string{"observability.pricing", "observability.pricing.models[1].long_context"}
+	if !slices.Equal(got, want) || floor != "1.0.12" {
+		t.Fatalf("keys = %v, floor = %q; want %v at 1.0.12", got, floor, want)
+	}
+}
+
+// The floor of the base tokenomics keys is the release that adds them, and it is
 // not below the routing floor: a bundle with both blocks signs with one floor.
 func TestTokenomicsFloorIsTheRoutingFloor(t *testing.T) {
 	if TokenomicsMinProductVersion != RoutingMinProductVersion {
