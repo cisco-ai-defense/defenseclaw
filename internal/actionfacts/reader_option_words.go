@@ -75,34 +75,41 @@ func grepLongOption(name string) (option string, abbreviated, ok bool) {
 
 // readerOptionWordsUnmodeled reports a grep or rg call of the command text
 // whose option words the reader does not model, in a call that spells a
-// credentials-file pattern.
+// credentials-file pattern. Every such word is a long option (--) or holds an
+// expansion ($, a backquote), so a text with none is not parsed; the words are
+// read for a credentials-file name only once a call has such a word.
 func readerOptionWordsUnmodeled(command string) bool {
 	if command == "" || len(command) > maxCommandBytes || !strings.Contains(command, "grep") && !strings.Contains(command, "rg") {
+		return false
+	}
+	if !strings.Contains(command, "--") && !strings.ContainsAny(command, "$`") {
 		return false
 	}
 	file, ok := shellparse.Parse(command)
 	if !ok {
 		return false
 	}
-	credential, unmodeled := false, false
+	unmodeled := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if call, ok := node.(*syntax.CallExpr); ok && !unmodeled && readerCallOptionWordsUnmodeled(call.Args) {
+			unmodeled = true
+		}
+		return !unmodeled
+	})
+	if !unmodeled {
+		return false
+	}
+	credential := false
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch n := node.(type) {
 		case *syntax.Word:
-			if !credential && credentialPatternText(wordLiteralText(n)) {
-				credential = true
-			}
+			credential = credential || credentialPatternText(wordLiteralText(n))
 		case *syntax.Assign:
-			if n.Value != nil && !credential && credentialPatternText(wordLiteralText(n.Value)) {
-				credential = true
-			}
-		case *syntax.CallExpr:
-			if !unmodeled && readerCallOptionWordsUnmodeled(n.Args) {
-				unmodeled = true
-			}
+			credential = credential || n.Value != nil && credentialPatternText(wordLiteralText(n.Value))
 		}
-		return true
+		return !credential
 	})
-	return credential && unmodeled
+	return credential
 }
 
 // readerCallOptionWordsUnmodeled reads the words of one simple command.
