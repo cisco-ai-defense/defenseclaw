@@ -18,11 +18,24 @@ import (
 const gap2436SecureClientHookBinary = `C:\Program Files\Cisco\DefenseClaw\bin\hooks\0123456789abcdef\defenseclaw-hook.exe`
 
 // gap2436CopilotHome is a new home (its long path) with DefenseClaw's Copilot
-// Local hook file placed in it; grant, when set, first gives that account
-// read and write on the home, passed down to what is created in it.
-func gap2436CopilotHome(t *testing.T, grant *windows.SID) (string, string) {
+// Local hook file placed in it. With owner set, as in enterprisepolicy's
+// GAP-2436 tests, the home is a new folder outside every user profile, the
+// account gets read and write on it, passed down to what is created in it,
+// and owns the placed file (the account's own file in production).
+func gap2436CopilotHome(t *testing.T, owner *windows.SID) (string, string) {
 	t.Helper()
 	dir := t.TempDir()
+	if owner != nil {
+		root := os.Getenv("SystemDrive")
+		if root == "" {
+			root = "C:"
+		}
+		var err error
+		if dir, err = os.MkdirTemp(root+`\`, "dc-gap2436-"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	}
 	name, err := windows.UTF16PtrFromString(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -33,8 +46,8 @@ func gap2436CopilotHome(t *testing.T, grant *windows.SID) (string, string) {
 		t.Fatalf("long path of %s: %v", dir, err)
 	}
 	home := windows.UTF16ToString(buffer[:n])
-	if grant != nil {
-		gap2436MergeEntry(t, home, grant, windows.GRANT_ACCESS, windows.GENERIC_READ|windows.GENERIC_WRITE|windows.GENERIC_EXECUTE,
+	if owner != nil {
+		gap2436MergeEntry(t, home, owner, windows.GRANT_ACCESS, windows.GENERIC_READ|windows.GENERIC_WRITE|windows.GENERIC_EXECUTE,
 			windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT)
 	}
 	result, err := enterprisepolicy.EnsureCopilotVSCodeUser(enterprisepolicy.CopilotVSCodeUserRequest{
@@ -43,7 +56,11 @@ func gap2436CopilotHome(t *testing.T, grant *windows.SID) (string, string) {
 	if err != nil || !result.HookFileOK {
 		t.Fatalf("placement: %+v %v", result, err)
 	}
-	return home, enterprisepolicy.CopilotVSCodeLocalHookFilePath(home)
+	path := enterprisepolicy.CopilotVSCodeLocalHookFilePath(home)
+	if owner != nil {
+		setWindowsShippedRulePacksTestOwner(t, path, owner)
+	}
+	return home, path
 }
 
 // gap2436UnreadableCopilotHome places DefenseClaw's Copilot Local hook file

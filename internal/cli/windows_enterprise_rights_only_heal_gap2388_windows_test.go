@@ -196,26 +196,27 @@ func TestGAP2388RepairHealsConfigFromAnAdministratorPrompt(t *testing.T) {
 	if account, ok := windowsConfigRightsOnlyAccount(path); ok {
 		t.Fatalf("the test environment already names the gateway account %q", account)
 	}
-
-	hookcli.WindowsManagedLayout.Standalone = func() (managed.StandaloneLayout, error) {
-		return managed.StandaloneLayout{}, os.ErrNotExist
-	}
-	if got := repairWindowsEnterpriseRightsOnlyDrift(); len(got) != 0 || len(*calls) != 0 {
-		t.Fatalf("repair without a layout healed %q (calls %d)", got, len(*calls))
-	}
-	if len(skips) != 1 || skips[0]["path"] != path || !strings.Contains(skips[0]["reason"], "gateway service account") {
-		t.Fatalf("skip lines %v, want one naming %s", skips, path)
-	}
-
-	hookcli.WindowsManagedLayout.Standalone = func() (managed.StandaloneLayout, error) {
-		return managed.StandaloneLayout{ConfigPath: path, DataDir: filepath.Dir(path), ServiceUser: `NT AUTHORITY\LOCAL SERVICE`}, nil
-	}
+	layout := managed.StandaloneLayout{ConfigPath: path, DataDir: filepath.Dir(path), ServiceUser: `NT AUTHORITY\LOCAL SERVICE`}
+	hookcli.WindowsManagedLayout.Standalone = func() (managed.StandaloneLayout, error) { return layout, nil }
 	got := repairWindowsEnterpriseRightsOnlyDrift()
 	if len(got) != 1 || !strings.Contains(got[0], "config.yaml") || len(*calls) != 1 || released != 1 {
 		t.Fatalf("repair healed %q (calls %d, released %d), want config.yaml once inside the claim", got, len(*calls), released)
 	}
 	if account := os.Getenv(managed.WindowsServiceAccountEnv); account != "" {
 		t.Fatalf("the repair left the gateway account %q in the environment", account)
+	}
+	if len(skips) != 0 {
+		t.Fatalf("skip lines %v after a heal", skips)
+	}
+
+	// A layout that names no service account: nothing to pin, so the heal
+	// cannot name the account and says so.
+	layout.ServiceUser = ""
+	if got := repairWindowsEnterpriseRightsOnlyDrift(); len(got) != 0 || len(*calls) != 1 {
+		t.Fatalf("repair without the account healed %q (calls %d)", got, len(*calls))
+	}
+	if len(skips) != 1 || skips[0]["path"] != path || !strings.Contains(skips[0]["reason"], "gateway service account") {
+		t.Fatalf("skip lines %v, want one naming %s", skips, path)
 	}
 }
 
