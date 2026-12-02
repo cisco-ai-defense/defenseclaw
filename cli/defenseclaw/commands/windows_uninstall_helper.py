@@ -756,6 +756,28 @@ def _stat_is_reparse(info: os.stat_result) -> bool:
     )
 
 
+def _set_venv_aside(path: str) -> str:
+    """Rename the virtual environment to a tombstone beside it; return the tombstone (GAP-2624).
+
+    Windows refuses to rename a folder while a program holds a file in it
+    open, so a held file leaves the venv whole and the launchers still run
+    it. Removed file by file, a held file in .venv\\Lib stopped the walk after
+    the packages listed before it, and the launchers ran a broken CLI.
+    """
+    tombstone = os.path.join(os.path.dirname(path), f".venv.dc-removed-{os.urandom(4).hex()}")
+    try:
+        os.rename(path, tombstone)
+    except PermissionError as error:
+        if getattr(error, "winerror", None) != _ERROR_ACCESS_DENIED or _delete_denied(path):
+            raise
+        # A held file inside makes the rename fail with access denied too; this
+        # account may delete the folder, so the venv is in use, not denied.
+        raise PermissionError(
+            error.errno, "a file in it is in use by another program", path, _ERROR_SHARING_VIOLATION
+        ) from error
+    return tombstone
+
+
 def _check_same_folder(path: str, identity: tuple[int, int], label: str) -> None:
     """Stop unless path is still the folder identity names, reached as no link or junction (GAP-2621).
 
@@ -781,8 +803,9 @@ def _remove_tree(
 
     The paths in skip (normalized) stay, and so does each folder above them.
     A ReadOnly entry loses the attribute first (GAP-1609). With marker_names,
-    the other entries go first, then the markers, then .venv: a removal that
-    stops earlier leaves the CLI the launchers run (GAP-2574). Before every
+    the other entries go first, then the markers, then .venv, renamed aside
+    whole first (_set_venv_aside): a removal that stops earlier leaves the
+    CLI the launchers run (GAP-2574). Before every
     entry, and before the folder itself, the folder must still be the one
     with identity (the one it is now, without it): _check_same_folder.
     """
@@ -811,6 +834,8 @@ def _remove_tree(
                         remove_clearing_readonly(entry.path, os.rmdir)
                     else:
                         remove_clearing_readonly(entry.path, os.unlink)
+                elif removal_pass == 2 and entry.is_dir(follow_symlinks=False):
+                    _remove_tree(_set_venv_aside(entry.path), skip=skip)
                 elif entry.is_dir(follow_symlinks=False):
                     _remove_tree(entry.path, skip=skip)
                 else:
@@ -1010,7 +1035,11 @@ def _delete_denied(path: str) -> bool:
 
 
 def _cli_still_runs(plan: dict[str, object]) -> bool:
-    """The launchers run .venv\\Scripts\\defenseclaw.exe: without it, running them again fails."""
+    """The launchers run .venv\\Scripts\\defenseclaw.exe: without it, running them again fails.
+
+    The venv goes whole or not at all (_set_venv_aside), so one that is still
+    there is the one the launchers ran.
+    """
     return os.path.isfile(os.path.join(str(plan["managed_venv"]), "Scripts", "defenseclaw.exe"))
 
 
@@ -1180,8 +1209,9 @@ def main() -> int:
                     label="the data folder",
                 )
 
-            # Data first: if it cannot go, the launchers stay, so the
-            # uninstall can run again (GAP-2055).
+            # Data before the launchers, the venv last and whole: while it is
+            # there the launchers stay, so the uninstall can run again
+            # (GAP-2055); once it went they go too (GAP-2574).
             try:
                 _retry(remove_data, f"remove {data_dir}", _DATA_RETRY_DELAYS)
             except OSError as exc:

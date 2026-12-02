@@ -221,12 +221,17 @@ class DeferredHelperResultFileTests(unittest.TestCase):
         on_sleep=None,
         venv_first: bool = False,
         after_remove=None,
+        rename_held_refused: bool = True,
+        name_order: bool = False,
     ) -> dict:
         """Run main(). before_rmdir(path) runs before every rmdir, on_sleep() at every pause,
         after_remove(path) after every file or folder the helper removed.
 
         venv_first lists .venv first in every folder scan, so the removal
-        order is the helper's own, not the file system's.
+        order is the helper's own, not the file system's; name_order lists
+        every folder in name order, as NTFS does. held is a file another
+        program holds open: its removal fails, and so does (as on Windows,
+        with rename_held_refused) the rename of a folder that holds it.
         """
         from unittest.mock import MagicMock, patch
 
@@ -274,13 +279,25 @@ class DeferredHelperResultFileTests(unittest.TestCase):
             encoding="utf-8",
         )
         real_unlink = os.unlink
+        # Where the held file is now: a rename of a folder that holds it moves it.
+        held_at = [held]
 
         def unlink(path, *args, **kwargs):
-            if held is not None and Path(path) == held:
+            if held_at[0] is not None and Path(path) == held_at[0]:
                 raise PermissionError(13, "The process cannot access the file", str(path))
             real_unlink(path, *args, **kwargs)
             if after_remove is not None:
                 after_remove(Path(path))
+
+        real_rename = os.rename
+
+        def rename(src, dst, *args, **kwargs):
+            inside = held_at[0] is not None and held_at[0].is_relative_to(Path(src))
+            if inside and rename_held_refused:
+                raise PermissionError(13, "Access is denied", str(src))
+            real_rename(src, dst, *args, **kwargs)
+            if inside:
+                held_at[0] = Path(dst) / held_at[0].relative_to(Path(src))
 
         real_rmdir = os.rmdir
 
@@ -306,6 +323,8 @@ class DeferredHelperResultFileTests(unittest.TestCase):
         def scandir(path):
             with real_scandir(path) as entries:
                 listed = list(entries)
+            if name_order:
+                listed.sort(key=lambda entry: entry.name.upper())
             return _Listed(sorted(listed, key=lambda entry: entry.name != ".venv") if venv_first else listed)
 
         kernel32 = MagicMock()
@@ -320,6 +339,7 @@ class DeferredHelperResultFileTests(unittest.TestCase):
             patch.object(helper.time, "sleep", side_effect=lambda *_: on_sleep() if on_sleep else None),
             patch.object(helper.os, "unlink", side_effect=unlink),
             patch.object(helper.os, "rmdir", side_effect=rmdir),
+            patch.object(helper.os, "rename", side_effect=rename),
             patch.object(helper.os, "scandir", side_effect=scandir),
         ):
             helper.main()
@@ -507,6 +527,55 @@ class DeferredHelperResultFileTests(unittest.TestCase):
         self.assertEqual(len(taken), 1)
         self.assertFalse(data_left)
         self.assertEqual(result, {"status": "succeeded"})
+
+    @staticmethod
+    def _venv_with_packages(root: Path) -> tuple[Path, Path]:
+        """Packages in .venv\\Lib before and after a held native module, in name order."""
+        site = root / "data" / ".venv" / "Lib" / "site-packages"
+        for package in ("click", "pydantic_core", "yaml"):
+            (site / package).mkdir(parents=True)
+            (site / package / "__init__.py").write_text("x", encoding="utf-8")
+        held = site / "pydantic_core" / "_core.pyd"
+        held.write_bytes(b"MZ")
+        return site, held
+
+    def test_held_file_in_the_venv_keeps_it_whole_and_the_rerun_step_true(self) -> None:
+        # GAP-2624: the walk removed click and stopped at the held module; the
+        # launchers stayed and the result said to run the uninstall again
+        # through a venv with packages missing.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            site, held = self._venv_with_packages(root)
+            result = self._run(root, held=held, name_order=True)
+            packages = sorted(path.name for path in site.iterdir())
+            venv_cli = (root / "data" / ".venv" / "Scripts" / "defenseclaw.exe").exists()
+            shim_kept = (root / "bin" / "defenseclaw.cmd").exists()
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(packages, ["click", "pydantic_core", "yaml"])
+        self.assertTrue(venv_cli)
+        self.assertTrue(shim_kept)
+        detail = result["detail"]
+        self.assertIn(".venv is in use by another program. Close that program, then run & ", detail)
+        self.assertIn("uninstall --all --binaries --yes again in PowerShell", detail)
+
+    def test_held_file_in_the_venv_after_its_rename_removes_the_launchers(self) -> None:
+        # Where the rename goes through and the held file stops the removal of
+        # the renamed venv, the venv is gone as a whole: the launchers go and
+        # the step is to remove the folder.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _site, held = self._venv_with_packages(root)
+            data_dir = root / "data"
+            result = self._run(root, held=held, name_order=True, rename_held_refused=False)
+            left = sorted(path.name for path in data_dir.iterdir())
+            shim_kept = (root / "bin" / "defenseclaw.cmd").exists()
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(len(left), 1)
+        self.assertTrue(left[0].startswith(".venv.dc-removed-"), left)
+        self.assertFalse(shim_kept)
+        detail = result["detail"]
+        self.assertIn(f'remove the folder: in Command Prompt, run rd /s /q "{os.path.normcase(data_dir)}".', detail)
+        self.assertNotIn("uninstall --all", detail)
 
     def test_failed_marker_keeps_the_venv_so_the_launchers_still_run(self) -> None:
         # .venv goes last: a marker that cannot go leaves the CLI the
