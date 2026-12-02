@@ -18,9 +18,15 @@
 
 from __future__ import annotations
 
+import json
+import re
+from pathlib import Path
 from typing import Any
 
+import pytest
+
 from defenseclaw.tui.panels.sandboxes import SandboxesPanelModel
+from defenseclaw.tui.services import sandbox_state
 
 STATUS = {
     "enabled": True,
@@ -82,3 +88,25 @@ def test_an_allowed_account_and_another_accounts_gateway_read_as_before() -> Non
     )
     model.set_snapshot({**_managed_status(unavailable=_INSTALL_TEXT), "available": False}, [], [])
     assert model.headline().startswith(f"Sandboxes aren't available on this computer: {_INSTALL_TEXT}")
+
+
+def test_managed_off_reason_copies_match_go() -> None:
+    # The status payload carries prose. The TUI compares the organization
+    # reason to that prose and supplies the account reason for older daemons.
+    source = Path(__file__).resolve().parents[3] / "internal/openshell/sandboxapi/errors.go"
+    if not source.is_file():
+        pytest.skip("Go sources not in this checkout")
+    go = source.read_text(encoding="utf-8")
+
+    organization = re.search(r'^\s*const OrganizationOffReason = ("[^"\n]*")$', go, re.MULTILINE)
+    account_tail = re.search(r'^\s*const accountNotAllowedTail = ("[^"\n]*")$', go, re.MULTILINE)
+    account_prefix = re.search(
+        r'^\s*AccountNotAllowedReason\s*=\s*("[^"\n]*")\s*\+\s*accountNotAllowedTail$',
+        go,
+        re.MULTILINE,
+    )
+    assert organization is not None and account_tail is not None and account_prefix is not None, (
+        "Managed-off Go declarations changed; update how this test reads the reasons"
+    )
+    assert sandbox_state.ORGANIZATION_OFF_REASON == json.loads(organization[1])
+    assert sandbox_state.ACCOUNT_NOT_ALLOWED_REASON == json.loads(account_prefix[1]) + json.loads(account_tail[1])
