@@ -1006,9 +1006,18 @@ struct SetupDefinitionsParityTests {
         expect(TUIWizards.sandboxCommands(["action": "doctor"], false) == [["sandbox", "doctor"]], "doctor action")
         expect(TUIWizards.sandboxValidation(["harness-claudecode": "no", "harness-codex": "no"]) != nil,
                "a harness is required")
-        let config: YAMLNode = .mapping(["openshell": .mapping(["harnesses": .sequence([.scalar("codex")])])])
+        let config: YAMLNode = .mapping([
+            "config_version": .scalar("10"),
+            "sandbox": .mapping(["harnesses": .sequence([.scalar("codex")])]),
+        ])
         expect(TUIWizards.sandboxLiveDefaults(config) == ["harness-claudecode": "no", "harness-codex": "yes"],
                "configured harnesses seed the toggles")
+        let v9Config: YAMLNode = .mapping([
+            "config_version": .scalar("9"),
+            "openshell": .mapping(["harnesses": .sequence([.scalar("claudecode")])]),
+        ])
+        expect(TUIWizards.sandboxLiveDefaults(v9Config) == ["harness-claudecode": "yes", "harness-codex": "no"],
+               "a config_version 9 file seeds the toggles from openshell.harnesses")
 
         // Every flag the TUI builder can emit is one the app emits too, except
         // the sudo installer and the mounts question the TUI offers only off
