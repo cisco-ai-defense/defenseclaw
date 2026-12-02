@@ -18,10 +18,12 @@ package policy
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
-	"io"
 	"reflect"
+	"slices"
+	"sort"
+	"strings"
+	"unicode"
 
 	v1 "github.com/ai-openshell/sdk-go/openshell/v1"
 	"gopkg.in/yaml.v3"
@@ -29,8 +31,8 @@ import (
 
 // The YAML form is the OpenShell policy file format accepted by
 // `openshell sandbox create --policy` and `openshell policy set`. Only the
-// fields DefenseClaw renders are modelled; ParseYAML rejects every other key,
-// so a document that round-trips is free of unknown fields.
+// fields DefenseClaw renders are modelled; MarshalYAML names every other
+// field a policy holds instead of writing it.
 
 type yamlPolicy struct {
 	Version         uint32              `yaml:"version"`
@@ -94,143 +96,124 @@ var (
 	}
 )
 
-// representableEndpoint is the subset of PolicyNetworkEndpoint the YAML form
-// carries. Any other populated field would be silently dropped, so
-// MarshalYAML refuses it instead.
-func representableEndpoint(ep v1.PolicyNetworkEndpoint) v1.PolicyNetworkEndpoint {
-	return v1.PolicyNetworkEndpoint{
-		Host:        ep.Host,
-		Port:        ep.Port,
-		Ports:       ep.Ports,
-		Protocol:    ep.Protocol,
-		TLS:         ep.TLS,
-		Enforcement: ep.Enforcement,
-		Access:      ep.Access,
-		AllowedIPs:  ep.AllowedIPs,
-		Path:        ep.Path,
-	}
-}
+// The fields of each policy type the YAML form carries; MarshalYAML names
+// every other set field (unshownFields).
+var (
+	shownPolicy     = []string{"Version", "Filesystem", "Landlock", "Process", "NetworkPolicies"}
+	shownFilesystem = []string{"IncludeWorkdir", "ReadOnly", "ReadWrite"}
+	shownLandlock   = []string{"Compatibility"}
+	shownProcess    = []string{"RunAsUser", "RunAsGroup"}
+	shownRule       = []string{"Name", "Endpoints", "Binaries"}
+	shownEndpoint   = []string{"Host", "Port", "Ports", "Protocol", "TLS", "Enforcement", "Access", "AllowedIPs", "Path"}
+	shownBinary     = []string{"Path"}
+)
 
-// MarshalYAML renders a validated policy in the OpenShell policy file format.
-func MarshalYAML(p *v1.SandboxPolicy) ([]byte, error) {
-	if err := Validate(p); err != nil {
-		return nil, err
+// MarshalYAML writes a policy in the OpenShell policy file format as it is,
+// with no create-time Validate: the live policy of a sandbox can hold what
+// DefenseClaw never renders (landlock best_effort, no process identity, a
+// policy set outside DefenseClaw), and it still shows. A set field the
+// file format has no key for (L7 rules, credential settings, middlewares)
+// and an enum value it has no name for are never dropped silently: unshown
+// names each one, by field name only, never by its value, which can hold
+// credential settings.
+func MarshalYAML(p *v1.SandboxPolicy) (doc []byte, unshown []string, err error) {
+	if p == nil {
+		return nil, nil, fmt.Errorf("openshell policy: no policy to write")
 	}
-	doc := yamlPolicy{Version: p.Version, NetworkPolicies: map[string]yamlRule{}}
-	doc.Filesystem = &yamlFilesystem{
-		IncludeWorkdir: p.Filesystem.IncludeWorkdir,
-		ReadOnly:       p.Filesystem.ReadOnly,
-		ReadWrite:      p.Filesystem.ReadWrite,
+	out := yamlPolicy{Version: p.Version, NetworkPolicies: map[string]yamlRule{}}
+	unshown = unshownFields("", *p, shownPolicy)
+	if f := p.Filesystem; f != nil {
+		out.Filesystem = &yamlFilesystem{IncludeWorkdir: f.IncludeWorkdir, ReadOnly: f.ReadOnly, ReadWrite: f.ReadWrite}
+		unshown = append(unshown, unshownFields("filesystem_policy", *f, shownFilesystem)...)
 	}
-	doc.Landlock = &yamlLandlock{Compatibility: p.Landlock.Compatibility}
-	doc.Process = &yamlProcess{RunAsUser: p.Process.RunAsUser, RunAsGroup: p.Process.RunAsGroup}
-	for name, rule := range p.NetworkPolicies {
-		out := yamlRule{}
+	if l := p.Landlock; l != nil {
+		out.Landlock = &yamlLandlock{Compatibility: l.Compatibility}
+		unshown = append(unshown, unshownFields("landlock", *l, shownLandlock)...)
+	}
+	if pr := p.Process; pr != nil {
+		out.Process = &yamlProcess{RunAsUser: pr.RunAsUser, RunAsGroup: pr.RunAsGroup}
+		unshown = append(unshown, unshownFields("process", *pr, shownProcess)...)
+	}
+	names := make([]string, 0, len(p.NetworkPolicies))
+	for name := range p.NetworkPolicies {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		rule := p.NetworkPolicies[name]
+		where := fmt.Sprintf("rule %q", name)
+		unshown = append(unshown, unshownFields(where, rule, shownRule)...)
+		r := yamlRule{}
 		for _, ep := range rule.Endpoints {
-			if !reflect.DeepEqual(ep, representableEndpoint(ep)) {
-				return nil, fmt.Errorf("openshell policy: rule %q endpoint %s uses fields the policy file format does not carry", name, ep.Host)
+			at := where + " endpoint " + ep.Host
+			y := yamlEndpoint{Host: ep.Host, Port: ep.Port, Ports: ep.Ports, Protocol: ep.Protocol, AllowedIPs: ep.AllowedIPs, Path: ep.Path}
+			var odd []string
+			var ok bool
+			if y.TLS, ok = tlsNames[ep.TLS]; !ok {
+				odd = append(odd, "tls")
 			}
-			tls, okTLS := tlsNames[ep.TLS]
-			enforcement, okEnforcement := enforcementNames[ep.Enforcement]
-			access, okAccess := accessNames[ep.Access]
-			if !okTLS || !okEnforcement || !okAccess {
-				return nil, fmt.Errorf("openshell policy: rule %q endpoint %s has an unknown enum value", name, ep.Host)
+			if y.Enforcement, ok = enforcementNames[ep.Enforcement]; !ok {
+				odd = append(odd, "enforcement")
 			}
-			out.Endpoints = append(out.Endpoints, yamlEndpoint{
-				Host:        ep.Host,
-				Port:        ep.Port,
-				Ports:       ep.Ports,
-				Protocol:    ep.Protocol,
-				TLS:         tls,
-				Enforcement: enforcement,
-				Access:      access,
-				AllowedIPs:  ep.AllowedIPs,
-				Path:        ep.Path,
-			})
+			if y.Access, ok = accessNames[ep.Access]; !ok {
+				odd = append(odd, "access")
+			}
+			if len(odd) > 0 {
+				unshown = append(unshown, at+": "+strings.Join(odd, ", ")+" (a value the file format has no name for)")
+			}
+			unshown = append(unshown, unshownFields(at, ep, shownEndpoint)...)
+			r.Endpoints = append(r.Endpoints, y)
 		}
 		for _, b := range rule.Binaries {
-			out.Binaries = append(out.Binaries, yamlBinary{Path: b.Path})
+			r.Binaries = append(r.Binaries, yamlBinary{Path: b.Path})
+			unshown = append(unshown, unshownFields(where+" binary "+b.Path, b, shownBinary)...)
 		}
-		doc.NetworkPolicies[name] = out
+		out.NetworkPolicies[name] = r
 	}
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
-	if err := enc.Encode(doc); err != nil {
-		return nil, fmt.Errorf("openshell policy: encode yaml: %w", err)
+	if err := enc.Encode(out); err != nil {
+		return nil, nil, fmt.Errorf("openshell policy: encode yaml: %w", err)
 	}
 	if err := enc.Close(); err != nil {
-		return nil, fmt.Errorf("openshell policy: encode yaml: %w", err)
+		return nil, nil, fmt.Errorf("openshell policy: encode yaml: %w", err)
 	}
-	return buf.Bytes(), nil
+	return buf.Bytes(), unshown, nil
 }
 
-// ParseYAML decodes one OpenShell policy document strictly: unknown keys,
-// trailing documents and unknown enum values are errors, and the result must
-// pass Validate.
-func ParseYAML(data []byte) (*v1.SandboxPolicy, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	var doc yamlPolicy
-	if err := dec.Decode(&doc); err != nil {
-		return nil, fmt.Errorf("openshell policy: decode yaml: %w", err)
-	}
-	var trailing interface{}
-	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("openshell policy: yaml holds more than one document")
-	}
-	p := &v1.SandboxPolicy{Version: doc.Version, NetworkPolicies: map[string]v1.NetworkPolicyRule{}}
-	if doc.Filesystem != nil {
-		p.Filesystem = &v1.FilesystemPolicy{
-			IncludeWorkdir: doc.Filesystem.IncludeWorkdir,
-			ReadOnly:       doc.Filesystem.ReadOnly,
-			ReadWrite:      doc.Filesystem.ReadWrite,
+// unshownFields is one line naming the set fields of struct v outside
+// shown, as YAML-style keys after where ("" for the policy itself), or
+// nothing. A field the SDK adds later is named too, never dropped.
+func unshownFields(where string, v any, shown []string) []string {
+	rv := reflect.ValueOf(v)
+	var set []string
+	for i := 0; i < rv.NumField(); i++ {
+		f := rv.Type().Field(i)
+		if !f.IsExported() || rv.Field(i).IsZero() || slices.Contains(shown, f.Name) {
+			continue
 		}
+		set = append(set, snakeCase(f.Name))
 	}
-	if doc.Landlock != nil {
-		p.Landlock = &v1.LandlockPolicy{Compatibility: doc.Landlock.Compatibility}
+	if len(set) == 0 {
+		return nil
 	}
-	if doc.Process != nil {
-		p.Process = &v1.ProcessPolicy{RunAsUser: doc.Process.RunAsUser, RunAsGroup: doc.Process.RunAsGroup}
+	if where == "" {
+		return []string{strings.Join(set, ", ")}
 	}
-	for name, rule := range doc.NetworkPolicies {
-		out := v1.NetworkPolicyRule{Name: name}
-		for _, ep := range rule.Endpoints {
-			tls, okTLS := reverseLookup(tlsNames, ep.TLS)
-			enforcement, okEnforcement := reverseLookup(enforcementNames, ep.Enforcement)
-			access, okAccess := reverseLookup(accessNames, ep.Access)
-			if !okTLS || !okEnforcement || !okAccess {
-				return nil, fmt.Errorf("openshell policy: rule %q endpoint %s has an unknown tls, enforcement or access value", name, ep.Host)
-			}
-			out.Endpoints = append(out.Endpoints, v1.PolicyNetworkEndpoint{
-				Host:        ep.Host,
-				Port:        ep.Port,
-				Ports:       ep.Ports,
-				Protocol:    ep.Protocol,
-				TLS:         tls,
-				Enforcement: enforcement,
-				Access:      access,
-				AllowedIPs:  ep.AllowedIPs,
-				Path:        ep.Path,
-			})
-		}
-		for _, b := range rule.Binaries {
-			out.Binaries = append(out.Binaries, v1.PolicyNetworkBinary{Path: b.Path})
-		}
-		p.NetworkPolicies[name] = out
-	}
-	if err := Validate(p); err != nil {
-		return nil, err
-	}
-	return p, nil
+	return []string{where + ": " + strings.Join(set, ", ")}
 }
 
-func reverseLookup[K comparable](m map[K]string, name string) (K, bool) {
-	for k, v := range m {
-		if v == name {
-			return k, true
+// snakeCase spells a Go field name as a YAML key: CredentialBinding is
+// credential_binding, JSONRPCMaxBodyBytes is jsonrpc_max_body_bytes.
+func snakeCase(name string) string {
+	r := []rune(name)
+	var b strings.Builder
+	for i, c := range r {
+		if i > 0 && unicode.IsUpper(c) && (unicode.IsLower(r[i-1]) || (i+1 < len(r) && unicode.IsLower(r[i+1]))) {
+			b.WriteByte('_')
 		}
+		b.WriteRune(unicode.ToLower(c))
 	}
-	var zero K
-	return zero, false
+	return b.String()
 }

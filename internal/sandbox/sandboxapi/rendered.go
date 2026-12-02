@@ -55,6 +55,11 @@ type RenderedFile struct {
 	Name    string `json:"name"`
 	Format  string `json:"format"`
 	Content string `json:"content"`
+	// Unshown names what the backend holds for this file that its format
+	// cannot carry (a field or a value with no key in the file format), by
+	// field name only, never by value: Content is not the whole live policy
+	// when it is set.
+	Unshown []string `json:"unshown,omitempty"`
 }
 
 // RenderedPolicy asks the daemon for the live policy of sandbox name.

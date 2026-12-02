@@ -19,7 +19,8 @@
         "properties": {
           "name": {"type": "string", "minLength": 1},
           "format": {"type": "string", "minLength": 1},
-          "content": {"type": "string"}
+          "content": {"type": "string"},
+          "unshown": {"type": "array", "items": {"type": "string", "minLength": 1}}
         }
       }
     }

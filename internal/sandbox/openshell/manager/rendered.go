@@ -50,12 +50,16 @@ func (m *Manager) RenderedPolicy(ctx context.Context, name string) (*sandboxapi.
 	if cfg == nil || cfg.Policy == nil {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeUpstream, "OpenShell holds no policy for sandbox %s", name)
 	}
-	doc, err := policy.MarshalYAML(cfg.Policy)
+	// Written as OpenShell holds it, not validated as a policy DefenseClaw
+	// would create: a policy changed outside DefenseClaw is the drift this
+	// read exists to show. What the file format cannot carry is named in
+	// Unshown, by field, never by value.
+	doc, unshown, err := policy.MarshalYAML(cfg.Policy)
 	if err != nil {
 		return nil, sandboxapi.Errorf(sandboxapi.CodeInternal, "write the policy of sandbox %s as YAML: %v", name, err)
 	}
 	return &sandboxapi.RenderedPolicy{
 		Backend: sandboxbackend.OpenShell, Sandbox: name, Source: sandboxapi.RenderedSourceLive,
-		Files: []sandboxapi.RenderedFile{{Name: renderedPolicyFile, Format: sandboxapi.FormatOpenShellPolicyYAML, Content: string(doc)}},
+		Files: []sandboxapi.RenderedFile{{Name: renderedPolicyFile, Format: sandboxapi.FormatOpenShellPolicyYAML, Content: string(doc), Unshown: unshown}},
 	}, nil
 }

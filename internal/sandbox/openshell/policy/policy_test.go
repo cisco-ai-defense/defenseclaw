@@ -99,7 +99,7 @@ func TestRenderGolden(t *testing.T) {
 	for name, in := range goldenCases() {
 		t.Run(name, func(t *testing.T) {
 			p := mustRender(t, in)
-			out, err := MarshalYAML(p)
+			out, _, err := MarshalYAML(p)
 			if err != nil {
 				t.Fatalf("MarshalYAML: %v", err)
 			}
@@ -191,7 +191,7 @@ func TestRenderIngressRule(t *testing.T) {
 			ep.Access != v1.NetworkAccessPresetFull || ep.Enforcement != v1.NetworkEnforcementModeEnforce || ep.TLS != v1.NetworkTLSModeUnspecified {
 			t.Fatalf("%s: ingress endpoint = %#v", profile, ep)
 		}
-		out, err := MarshalYAML(p)
+		out, _, err := MarshalYAML(p)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -403,20 +403,67 @@ func anyRule(host string, port uint32) v1.NetworkPolicyRule {
 	}
 }
 
-func TestMarshalYAMLRefusesUnrepresentableFields(t *testing.T) {
-	p := mustRender(t, baseInput(ProfileStrict, "codex"))
-	p.NetworkPolicies["x"] = v1.NetworkPolicyRule{
-		Name:      "x",
-		Endpoints: []v1.PolicyNetworkEndpoint{{Host: "example.org", Port: 443, Protocol: "rest", AllowEncodedSlash: true}},
-		Binaries:  []v1.PolicyNetworkBinary{{Path: "/**"}},
+// A rendered policy shows in full: nothing is left unshown.
+func TestMarshalYAMLShowsARenderedPolicyInFull(t *testing.T) {
+	for _, profile := range []Profile{ProfileOpen, ProfileBalanced, ProfileStrict} {
+		if _, unshown, err := MarshalYAML(mustRender(t, baseInput(profile, "codex"))); err != nil || len(unshown) != 0 {
+			t.Fatalf("%s: unshown %q, %v", profile, unshown, err)
+		}
 	}
-	if _, err := MarshalYAML(p); err == nil || !strings.Contains(err.Error(), "does not carry") {
-		t.Fatalf("MarshalYAML error = %v", err)
+}
+
+// A live policy DefenseClaw did not write still shows as it is (landlock
+// best_effort, no process identity: no create-time validation), and the
+// fields and values the file format cannot carry are named, by field name
+// only, never dropped and never by their value.
+func TestMarshalYAMLWritesALivePolicyAsItIs(t *testing.T) {
+	p := mustRender(t, baseInput(ProfileStrict, "codex"))
+	p.Landlock.Compatibility = "best_effort"
+	p.Process = nil
+	p.NetworkPolicies["x"] = v1.NetworkPolicyRule{
+		Name: "x",
+		Endpoints: []v1.PolicyNetworkEndpoint{{
+			Host: "example.org", Port: 443, Protocol: "rest", AllowEncodedSlash: true, TLS: v1.NetworkTLSMode(99),
+			CredentialBinding: &v1.NetworkCredentialBinding{}, SigningRegion: "secret-looking-value",
+		}},
+		Binaries: []v1.PolicyNetworkBinary{{Path: "/**"}},
+	}
+	p.NetworkMiddlewares = map[string]v1.NetworkMiddlewareConfig{"m": {}}
+	out, unshown, err := MarshalYAML(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(out)
+	if !strings.Contains(doc, "compatibility: best_effort") || strings.Contains(doc, "process:") || !strings.Contains(doc, "host: example.org") {
+		t.Fatalf("live policy written as\n%s", doc)
+	}
+	want := []string{
+		"network_middlewares",
+		`rule "x" endpoint example.org: tls (a value the file format has no name for)`,
+		`rule "x" endpoint example.org: allow_encoded_slash, signing_region, credential_binding`,
+	}
+	if !reflect.DeepEqual(unshown, want) {
+		t.Fatalf("unshown = %q\nwant %q", unshown, want)
+	}
+	if strings.Contains(strings.Join(unshown, "\n")+doc, "secret-looking-value") {
+		t.Fatal("an unshown field's value was written")
+	}
+	if _, _, err := MarshalYAML(nil); err == nil {
+		t.Fatal("no policy wrote a document")
+	}
+}
+
+func TestSnakeCase(t *testing.T) {
+	for in, want := range map[string]string{"CredentialBinding": "credential_binding", "JSONRPCMaxBodyBytes": "jsonrpc_max_body_bytes",
+		"Mcp": "mcp", "TLS": "tls", "AllowedIPs": "allowed_ips", "NetworkMiddlewares": "network_middlewares"} {
+		if got := snakeCase(in); got != want {
+			t.Errorf("snakeCase(%s) = %s, want %s", in, got, want)
+		}
 	}
 }
 
 func TestParseYAMLIsStrict(t *testing.T) {
-	good, err := MarshalYAML(mustRender(t, baseInput(ProfileOpen, "codex")))
+	good, _, err := MarshalYAML(mustRender(t, baseInput(ProfileOpen, "codex")))
 	if err != nil {
 		t.Fatal(err)
 	}
