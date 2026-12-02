@@ -141,7 +141,7 @@ A call counts whatever its exit code. A call that printed a credentials file and
 
 ### How a search is read
 
-A search counts what it would reach. Each check of a tool call reads at most 4,096 folders and 65,536 entries for its searches in all. Past those bounds, the search is decided as any other search, and for the chain it counts as a read of a credentials file it cannot name. A request that leaves the cluster later in the window is then refused as after any such read.
+These rules apply when DefenseClaw can see the files a search reaches. On Substrate it can't see the actor's folders yet (see [what is not covered yet](#what-is-not-covered-yet)). A search counts what it would reach. Each check of a tool call reads at most 4,096 folders and 65,536 entries for its searches in all. Past those bounds, the search is decided as any other search, and for the chain it counts as a read of a credentials file it cannot name. A request that leaves the cluster later in the window is then refused as after any such read.
 
 `rg` counts what ripgrep 14.1 searches:
 
@@ -152,6 +152,7 @@ A search counts what it would reach. Each check of a tool call reads at most 4,0
 
 ### What is not covered yet
 
+- A search of a folder (`rg --hidden`, `rg -uu`, `grep -r`). The gateway runs in its own pod and can't see the actor's files, so it records no read for the credentials files such a search reaches, and the chain doesn't start. A command that names the credentials file itself (`grep KEY /work/proj/.env`) does start it.
 - A read that only the program's own logic can place: a script (`sed` or `awk` programs, `python3 -c`, `node -e`, `perl`), a glob, a path kept in a variable, a link to the file or a `while read` loop.
 - A file read through a path built when the command runs (`$(pwd)/.env`). The action parser records no file read for it today.
 - A tool call that DefenseClaw can't record in the actor's chain window is reported (`SUBSTRATE-CHAIN-UNRECORDED`), never skipped. For the chain's window the callout refuses that actor's egress where it refuses unchecked egress, and alerts elsewhere.
