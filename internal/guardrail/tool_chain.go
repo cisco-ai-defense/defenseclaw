@@ -1362,11 +1362,6 @@ func toolChainDigest(parts ...string) string {
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
-// ToolChainProjectionStep is projection reduced to one step of one chain:
-// that step's detection and enforcement bits and the chain's join
-// identities, nothing of any other chain. ok is false when projection does
-// not hold the step. The secret-read chain start uses it to keep a read's
-// step 1 alone (substrate-1 GAP-0337, GAP-0338).
 // toolChainUnprovenOutcomeChains lists the alert-only chains whose earlier
 // steps may come from a call whose result does not prove that it ran: a
 // Codex shell call, whose PostToolUse fires for a command that failed as
@@ -1413,6 +1408,11 @@ func ToolChainUnprovenOutcomeSteps(projection ToolChainProjection) (ToolChainPro
 	return out, out.DetectionStepMask != 0
 }
 
+// ToolChainProjectionStep is projection reduced to one step of one chain:
+// that step's detection and enforcement bits and the chain's join
+// identities, nothing of any other chain. ok is false when projection does
+// not hold the step. The secret-read chain start uses it to keep a read's
+// step 1 alone (substrate-1 GAP-0337, GAP-0338).
 func ToolChainProjectionStep(projection ToolChainProjection, chainID string, step int) (ToolChainProjection, bool) {
 	bit, bitOK := ToolChainStepMask(chainID, step)
 	index, indexOK := ToolChainIndexByID(chainID)
