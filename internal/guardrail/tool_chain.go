@@ -1367,6 +1367,52 @@ func toolChainDigest(parts ...string) string {
 // identities, nothing of any other chain. ok is false when projection does
 // not hold the step. The secret-read chain start uses it to keep a read's
 // step 1 alone (substrate-1 GAP-0337, GAP-0338).
+// toolChainUnprovenOutcomeChains lists the alert-only chains whose earlier
+// steps may come from a call whose result does not prove that it ran: a
+// Codex shell call, whose PostToolUse fires for a command that failed as
+// for one that ran and carries no status (owner ruling 2026-12-01,
+// rel-1-0-6:GAP-0581). Only a detection-only chain is eligible: a chain that
+// can block in any posture still needs a proven outcome for every earlier
+// step, and ToolChainUnprovenOutcomeSteps skips any other entry.
+var toolChainUnprovenOutcomeChains = [...]string{
+	ToolChainDownloadThenExecuteSameArtifact,
+}
+
+// ToolChainUnprovenOutcomeSteps is the part of a pending proposal that a
+// result which does not prove its call ran may still record: the earlier
+// steps of the chains toolChainUnprovenOutcomeChains lists, with their join
+// identities and never an enforcement step. It reports false when the
+// proposal has none of those steps.
+func ToolChainUnprovenOutcomeSteps(projection ToolChainProjection) (ToolChainProjection, bool) {
+	out := ToolChainProjection{ParseStatus: projection.ParseStatus}
+	for _, id := range toolChainUnprovenOutcomeChains {
+		index, ok := ToolChainIndexByID(id)
+		if !ok {
+			continue
+		}
+		definition := toolChainDefinitions[index]
+		if !definition.DetectionOnly || definition.RequiresTerminalSuccess {
+			continue
+		}
+		earlier := definition.Step1Bit
+		if definition.Step3Bit != 0 {
+			earlier |= definition.Step2Bit
+		}
+		if definition.Step4Bit != 0 {
+			earlier |= definition.Step3Bit
+		}
+		steps := projection.DetectionStepMask & earlier
+		if steps == 0 {
+			continue
+		}
+		out.DetectionStepMask |= steps
+		out.EnforcementJoinDigests[index] = projection.EnforcementJoinDigests[index]
+		out.EnforcementOutputJoinDigests[index] = projection.EnforcementOutputJoinDigests[index]
+		out.ValueJoinDigests[index] = projection.ValueJoinDigests[index]
+	}
+	return out, out.DetectionStepMask != 0
+}
+
 func ToolChainProjectionStep(projection ToolChainProjection, chainID string, step int) (ToolChainProjection, bool) {
 	bit, bitOK := ToolChainStepMask(chainID, step)
 	index, indexOK := ToolChainIndexByID(chainID)
