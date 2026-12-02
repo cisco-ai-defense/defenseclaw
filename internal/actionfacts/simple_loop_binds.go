@@ -933,13 +933,16 @@ func simpleIFSRunsBefore(file *syntax.File, node syntax.Node) (statement func(sy
 	}
 	var loops []syntax.Node
 	var calls []namedCall
-	inFunction := false
+	// breakDeclared: a function named break runs instead of the builtin
+	// (bash outside POSIX mode), so a later break may not end the loop.
+	inFunction, breakDeclared := false, false
 	var walk func(root syntax.Node, in *syntax.FuncDecl)
 	walk = func(root syntax.Node, in *syntax.FuncDecl) {
 		syntax.Walk(root, func(walked syntax.Node) bool {
 			switch typed := walked.(type) {
 			case *syntax.FuncDecl:
 				inFunction = inFunction || simpleWithin(typed, node)
+				breakDeclared = breakDeclared || typed.Name != nil && typed.Name.Value == "break"
 				if typed.Body != nil {
 					walk(typed.Body, typed)
 				}
@@ -964,7 +967,7 @@ func simpleIFSRunsBefore(file *syntax.File, node syntax.Node) (statement func(sy
 			return true
 		}
 		for _, loop := range loops {
-			if simpleWithin(loop, stmt) && !simpleLoopEndsAfter(loop, stmt) {
+			if simpleWithin(loop, stmt) && (breakDeclared || !simpleLoopEndsAfter(loop, stmt)) {
 				return true
 			}
 		}

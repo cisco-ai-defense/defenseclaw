@@ -237,6 +237,9 @@ func TestSimpleCommandsShellTailBindings(t *testing.T) {
 		{"builtin printf -v past a printf function", `printf() { :; }; ` + `u=ordinary; builtin printf -v u %s "$USER"; ` + write(`$u`), true},
 		{"builtin read past a read function", `read() { :; }; ` + `builtin read u <<< "$USER"; ` + write(`$u`), true},
 		{"command read past a read function", `read() { :; }; ` + `command read u <<< "$USER"; ` + write(`$u`), true},
+		// A declared function named break runs instead of the builtin: the
+		// loop may run again (rel-1-0-10:GAP-2532).
+		{"shell IFS set in a loop whose break is a function", `break() { :; }; ` + `while :; do read -r a u <<< "x:$USER"; ` + write(`$u`) + `; IFS=:; break; done`, true},
 		// Benign twins.
 		{"read function runs for a plain read", `read() { :; }; ` + `read u <<< "$USER"; ` + write(`$u`), false},
 		{"command function runs for command read", `command() { :; }; ` + `command read u <<< "$USER"; ` + write(`$u`), false},
