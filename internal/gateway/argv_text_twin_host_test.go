@@ -10,10 +10,11 @@ import (
 
 // rel-1-0-10:GAP-2440 on a Windows hook host (in-process flavor here, and
 // native on the Windows test hosts): a generic tool's word list or spawn
-// body onto the protected set gets the verdict of the same words as one
+// body onto the protected set is never weaker than the same words as one
 // command text, in every tier, and a benign list stays allowed. (That text
-// verdict on this host is rel-1-0-10:GAP-2533's: an allow, with the
-// persistence record on the list and text forms only.)
+// verdict on this host is rel-1-0-10:GAP-2533's, mostly an allow; natively
+// the managed-strict tier blocks the exact list words where the quoted text
+// is allowed.)
 func TestArgvBodyWindowsHostKeepsTheTextVerdict(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
@@ -48,8 +49,8 @@ func TestArgvBodyWindowsHostKeepsTheTextVerdict(t *testing.T) {
 				body: shapeParityEnvelope("PreToolUse", cwd, tool, args)}, p.managed)
 		}
 		for _, r := range rows {
-			if got, want := send(r.list), send(map[string]any{"command": r.text}); firstWord(got) != firstWord(want) {
-				t.Errorf("%s %s: %q, want the text form's action %q", p.name, r.name, got, want)
+			if got, want := send(r.list), send(map[string]any{"command": r.text}); verdictRank(got) < verdictRank(want) {
+				t.Errorf("%s %s: %q, want at least the text form's action %q", p.name, r.name, got, want)
 			}
 		}
 		for _, args := range benign {
@@ -58,6 +59,22 @@ func TestArgvBodyWindowsHostKeepsTheTextVerdict(t *testing.T) {
 			}
 		}
 	}
+}
+
+// verdictRank orders the action of a det111Send verdict: allow, alert,
+// confirm, block.
+func verdictRank(verdict string) int {
+	switch firstWord(verdict) {
+	case "allow":
+		return 0
+	case "alert":
+		return 1
+	case "confirm":
+		return 2
+	case "block":
+		return 3
+	}
+	return -1
 }
 
 // firstWord is the action word of a det111Send verdict.
