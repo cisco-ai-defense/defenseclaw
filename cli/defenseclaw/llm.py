@@ -745,7 +745,9 @@ def _ping_openai_compatible(
             timeout=timeout,
             allow_redirects=False,
         )
-    except requests.RequestException as exc:
+    except ValueError:
+        return (False, f"{label} base_url is malformed")
+    except Exception as exc:
         kind = _classify_llm_exception(exc)
         what = _PING_FAILURE_WORDS.get(kind, "rejected the request")
         if kind == "timeout":

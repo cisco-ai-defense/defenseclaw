@@ -131,3 +131,21 @@ def test_ping_openai_compatible_returns_invalid_endpoint_error(base_url, capsys,
     _check_llm_reachable(cfg, result)
     assert result.checks[0]["status"] == "fail"
     assert "base_url is malformed" in result.checks[0]["detail"]
+
+
+@pytest.mark.parametrize("exception", [ValueError("bad label"), RuntimeError("adapter failed")])
+def test_ping_openai_compatible_handles_request_errors(exception, capsys, monkeypatch):
+    def fail_request(*_args, **_kwargs):
+        raise exception
+
+    monkeypatch.setattr("requests.post", fail_request)
+    llm = LLMConfig(provider="openai-compatible", model="stub-judge", base_url="http://a..b/v1")
+    ok, message = ping(llm)
+
+    assert not ok
+    assert message.startswith("OpenAI-compatible endpoint ")
+    assert str(exception) not in message
+    _run_llm_ping(llm)
+    output = capsys.readouterr()
+    assert "llm ping failed" in output.out + output.err
+    assert "Traceback" not in output.out + output.err
