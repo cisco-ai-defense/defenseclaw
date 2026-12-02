@@ -25,8 +25,12 @@ type Result struct {
 	CapDroppedMore bool     `json:"-"`
 }
 
-// maxCapDropped bounds Result.CapDropped.
-const maxCapDropped = 64
+// maxCapDropped bounds Result.CapDropped. A list of a few hundred plain
+// writes to project files (touch or cp of every generated file) is an
+// ordinary call: a bound below it made every such cut look unread
+// (CapDroppedMore). The walker work budget (walkWorkBudget) bounds what a
+// call can drop, and only a cut run keeps any.
+const maxCapDropped = 1024
 
 // dropAtCap records e, an effect with no room under the effect cap, when it
 // changes its target.

@@ -113,8 +113,8 @@ type EffectShadowResult struct {
 	// extract_cap_exceeded or shadow_panic. Empty for a fully computed run.
 	Reason string `json:"reason,omitempty"`
 	// CapDroppedWrite marks a cut run (effectShadowReasonCut) whose extractor
-	// dropped, at its effect cap, a write whose target is unknown or that the
-	// lane grades as touching a protected set (effectCapDroppedWrite).
+	// dropped, at its effect cap, a write the lane grades as touching a
+	// protected set (effectCapDroppedWrite).
 	CapDroppedWrite bool `json:"-"`
 	// Reach are the reach reasons of an unknown-tier verdict (DET111 PLAN
 	// 5.3); RoleHeld marks an R-ROLE unknown that was counted, not raised.
@@ -1584,11 +1584,16 @@ func effectCapDroppedWriteFindings(enforcementCapable bool) []RuleFinding {
 	return unreadPartAlert(unreadPartFindings(capDroppedWriteTitle, enforcementCapable), enforcementCapable)
 }
 
-// effectCapDroppedWrite reports a mutation result dropped at the effect cap
-// (effects.Result.CapDropped) whose target is unknown, or that the lane
-// grades in tier as touching or restricting a protected set when read alone,
-// or more mutations dropped than the result keeps. Their data sources index
-// the whole reading, so they are graded without them.
+// effectCapDroppedWrite reports a mutation dropped at the effect cap
+// (effects.Result.CapDropped) that the lane grades in tier as touching or
+// restricting a protected set when read alone, by the rules it grades a call
+// it read in full with (classifyEffects: a known protected target, or an
+// unknown one its reach rules place in reach of a protected set), or more
+// mutations dropped than the result keeps. A write to an unknown target its
+// reach rules leave out (a relative file of a folder the hook could not
+// place) is graded as in a short call, so a long list of plain writes adds
+// nothing. Their data sources index the whole reading, so they are graded
+// without them.
 func effectCapDroppedWrite(request trustedActionRequest, result effects.Result, opts effects.Options, tier effectTierMode, env effectReachEnv) bool {
 	if result.CapDroppedMore {
 		return true
@@ -1598,9 +1603,6 @@ func effectCapDroppedWrite(request trustedActionRequest, result effects.Result, 
 	}
 	dropped := effects.Result{Surface: result.Surface, Dialect: result.Dialect, Flavor: result.Flavor}
 	for _, e := range result.CapDropped {
-		if e.TargetState != effects.TargetStateKnown {
-			return true
-		}
 		e.Data = nil
 		dropped.Effects = append(dropped.Effects, e)
 	}
