@@ -9,9 +9,12 @@
  *
  * Integers are little-endian. A pattern matches the last path components of
  * a dentry: part 0 is the file name, part 1 its folder, parts 2 and 3 the
- * folders above. A part is a glob with at most one star: prefix, then any bytes, then
- * suffix; a question mark in either matches any one byte. An unused part
- * matches anything.
+ * folders above. A part is a glob with at most one star: prefix, then any
+ * bytes, then suffix; a question mark in either matches any one byte. An
+ * exact part (no star) is the name's first prefix_len bytes then its last
+ * suffix_len bytes, nothing between: a name longer than DC_GLOB_MAX keeps
+ * DC_GLOB_MAX bytes in prefix and the rest in suffix, so exact names of up
+ * to 2 * DC_GLOB_MAX bytes match exactly. An unused part matches anything.
  */
 #ifndef DC_SHIELD_POLICY_H
 #define DC_SHIELD_POLICY_H
@@ -45,7 +48,7 @@ struct dc_glob {
 	__u8	suffix[DC_GLOB_MAX];
 	__u8	prefix_len;
 	__u8	suffix_len;
-	__u8	wildcard;	/* 1: prefix*suffix; 0: exactly prefix */
+	__u8	wildcard;	/* 1: prefix*suffix; 0: exactly prefix then suffix */
 	__u8	used;		/* 0: the part matches anything */
 };				/* 68 bytes */
 

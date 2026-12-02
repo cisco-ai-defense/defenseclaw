@@ -71,8 +71,13 @@ type Glob struct {
 	Used     bool
 }
 
+// ExactMax is the longest name an exact part matches exactly: its first
+// GlobMax bytes in Prefix and the rest in Suffix.
+const ExactMax = 2 * GlobMax
+
 // ParseGlob reads one component pattern. "" is unused (anything). A
-// pattern has at most one '*'; without one it must be the whole name.
+// pattern has at most one '*'; without one it is the whole name, at most
+// ExactMax bytes (a longer one is refused, never widened).
 func ParseGlob(s string) (Glob, error) {
 	if s == "" {
 		return Glob{}, nil
@@ -81,6 +86,16 @@ func ParseGlob(s string) (Glob, error) {
 		return Glob{}, fmt.Errorf("shirudo: pattern part %q holds a slash", s)
 	}
 	prefix, suffix, wildcard := strings.Cut(s, "*")
+	if !wildcard {
+		if len(s) > ExactMax {
+			return Glob{}, fmt.Errorf("shirudo: pattern part %q is longer than the %d bytes an exact name may have", s, ExactMax)
+		}
+		prefix, suffix = s, ""
+		if len(s) > GlobMax {
+			prefix, suffix = s[:GlobMax], s[GlobMax:]
+		}
+		return Glob{Prefix: prefix, Suffix: suffix, Used: true}, nil
+	}
 	if strings.Contains(suffix, "*") {
 		return Glob{}, fmt.Errorf("shirudo: pattern part %q has more than one '*'", s)
 	}
@@ -136,7 +151,7 @@ func (p Pattern) String() string {
 		if g.Wildcard {
 			parts = append(parts, g.Prefix+"*"+g.Suffix)
 		} else {
-			parts = append(parts, g.Prefix)
+			parts = append(parts, g.Prefix+g.Suffix)
 		}
 	}
 	return strings.Join(parts, "/")
@@ -174,7 +189,7 @@ func globMatch(g Glob, name string) bool {
 		if len(name) < len(g.Prefix)+len(g.Suffix) {
 			return false
 		}
-	} else if len(name) != len(g.Prefix) {
+	} else if len(name) != len(g.Prefix)+len(g.Suffix) {
 		return false
 	}
 	head := name

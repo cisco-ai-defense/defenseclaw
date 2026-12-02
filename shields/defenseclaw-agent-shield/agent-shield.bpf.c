@@ -156,7 +156,13 @@ static __noinline bool glob_matches(const volatile struct dc_glob *glob,
 	tail_len = names->tail_len[i];
 	if (prefix_len > DC_GLOB_MAX || suffix_len > DC_GLOB_MAX)
 		return false;
-	if (glob->wildcard ? len < prefix_len + suffix_len : len != prefix_len)
+	/*
+	 * prefix*suffix: at least both. Exact: exactly both, the name's first
+	 * prefix_len bytes then its last suffix_len bytes (a name longer than
+	 * DC_GLOB_MAX keeps its first DC_GLOB_MAX bytes in prefix and the rest
+	 * in suffix, so names up to 2 * DC_GLOB_MAX match exactly).
+	 */
+	if (glob->wildcard ? len < prefix_len + suffix_len : len != prefix_len + suffix_len)
 		return false;
 	for (__u32 j = 0; j < DC_GLOB_MAX; j++) {
 		if (j >= prefix_len)

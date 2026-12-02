@@ -146,7 +146,7 @@ func TestPatternMatchesAsTheShieldDoes(t *testing.T) {
 }
 
 func TestParseRefusals(t *testing.T) {
-	for _, s := range []string{"", "/abs/name", "a/b/c/d/e", "a//b", "a/../b", "x*y*z", "dir/", strings.Repeat("n", GlobMax+1)} {
+	for _, s := range []string{"", "/abs/name", "a/b/c/d/e", "a//b", "a/../b", "x*y*z", "dir/", strings.Repeat("n", ExactMax+1), strings.Repeat("n", GlobMax+1) + "*"} {
 		if _, err := ParsePattern(s); err == nil {
 			t.Errorf("ParsePattern(%q) accepted", s)
 		}
@@ -225,5 +225,57 @@ func TestDepthCoversTheCatalog(t *testing.T) {
 	}
 	if _, err := ParsePattern(strings.Trim(name, "/")); err != nil {
 		t.Fatalf("the deepest catalog name does not parse: %v", err)
+	}
+}
+
+// Exact names longer than GlobMax match exactly (no widening), up to
+// ExactMax; every catalog component fits.
+func TestExactLongNames(t *testing.T) {
+	long := "application_default_credentials.json" // 36 bytes
+	p, err := ParsePattern("gcloud/" + long)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := p.Part[0]; g.Wildcard || len(g.Prefix) != GlobMax || g.Suffix != long[GlobMax:] || p.String() != "gcloud/"+long {
+		t.Fatalf("part %+v string %q", g, p.String())
+	}
+	for file, want := range map[string]bool{
+		"/h/.config/gcloud/" + long:                                        true,
+		"/h/.config/gcloud/application_default_credentialsXjson":           false,
+		"/h/.config/gcloud/application_default_credentials.json.bak":       false,
+		"/h/.config/gcloud/application_default_credentials.x.json":         false,
+		"/h/.config/gcloud/" + long[:GlobMax] + "-other-" + long[GlobMax:]: false,
+		"/h/.config/gcloud/" + long[:GlobMax]:                              false,
+	} {
+		if got := p.Match(file); got != want {
+			t.Errorf("%s = %v, want %v", file, got, want)
+		}
+	}
+	out, err := Policy{Targets: []Target{{File: p, Connectors: 1, Ops: OpOpenRead}}}.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	glob := out[headerSize+AgentMax*agentSize:]
+	if string(glob[:GlobMax]) != long[:GlobMax] || string(glob[GlobMax:GlobMax+4]) != long[GlobMax:] ||
+		glob[2*GlobMax] != GlobMax || glob[2*GlobMax+1] != 4 || glob[2*GlobMax+2] != 0 {
+		t.Fatalf("encoded part %q", glob[:globSize])
+	}
+	if _, err := ParseGlob(strings.Repeat("x", ExactMax)); err != nil {
+		t.Fatalf("an exact name of ExactMax bytes: %v", err)
+	}
+	if _, err := ParseGlob(strings.Repeat("x", ExactMax+1)); err == nil {
+		t.Fatal("an exact name over ExactMax was accepted")
+	}
+	set := kernel.MustLoad()
+	for _, control := range append(append([]kernel.Control(nil), set.Controls...), set.OptIn...) {
+		for _, list := range [][]string{control.Files, control.Dirs, control.Postfixes, control.RenameDirs} {
+			for _, entry := range list {
+				for _, part := range strings.Split(strings.Trim(entry, "/"), "/") {
+					if len(part) > ExactMax {
+						t.Errorf("catalog %s component %q is longer than ExactMax %d", control.ID, part, ExactMax)
+					}
+				}
+			}
+		}
 	}
 }
