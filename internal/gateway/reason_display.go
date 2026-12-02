@@ -284,6 +284,9 @@ func agentVerdictReasonOf(action, sourceReason, displayReason string, policy red
 		if sentence := agentProjectSkillPendingSentence(sourceReason); sentence != "" {
 			return sentence
 		}
+		if subject := agentJudgeUnavailableSubject(sourceReason); subject != "" {
+			return agentBlockSentence(subject)
+		}
 	}
 	subject := agentReasonSubject(sourceReason)
 	if action == "block" && subject != "" {
@@ -397,6 +400,44 @@ func agentObservedReason(action, sourceReason, displayReason string, policy reda
 // itself called; any other text fails the match and stays redacted.
 var agentBlockListReasonPattern = lazyregexp.New(
 	`^(tool|mcp server) "([A-Za-z0-9][A-Za-z0-9._:@/-]{0,127})" (?:is on the static block list|is blocked)$`)
+
+// agentJudgeUnavailableSubject only projects a complete, product-authored
+// strict refusal. A verdict may combine several reasons. Only this fixed
+// portion is displayed, so adjacent reasons cannot expose tool input.
+func agentJudgeUnavailableSubject(reason string) string {
+	if !strings.Contains(reason, judgeNoVerdictReasonPrefix) {
+		return ""
+	}
+	for part := range strings.SplitSeq(reason, "; ") {
+		body, ok := strings.CutPrefix(part, judgeNoVerdictReasonPrefix)
+		if !ok {
+			continue
+		}
+		how, _, _ := strings.Cut(body, "): ")
+		if part != judgeNoVerdictReason(judgeNoVerdictStrict, how) {
+			continue
+		}
+		var explanation string
+		switch how {
+		case judgeFallbackError:
+			explanation = "the LLM judge returned an error"
+		case judgeFallbackTimeout:
+			explanation = "the LLM judge timed out"
+		case judgeFallbackLate:
+			explanation = "the LLM judge answered too late"
+		case judgeFallbackBusy:
+			explanation = "the LLM judge was busy"
+		case judgeFallbackBudget:
+			explanation = "the hook ran out of time to consult the LLM judge"
+		case "no verdict":
+			explanation = "the LLM judge gave no verdict"
+		default:
+			continue
+		}
+		return judgeUnavailableFinding + ": " + explanation + " and strict policy requires a verdict"
+	}
+	return ""
+}
 
 // agentJudgeKinds words the LLM judge reasons (llm_judge.go) for the agent.
 // The judge's own text can quote the prompt, so only its kind is named.
