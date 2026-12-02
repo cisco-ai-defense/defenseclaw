@@ -5,6 +5,7 @@ package assetfacts
 
 import (
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -290,6 +291,7 @@ func (s *entryScan) linkReach(path, dirReal string, skillRoots []string) (refs [
 		// checked directory as its quick-path anchor instead of resolving
 		// every component again. Root and skill-folder checks above ran first.
 		s.realDirs[real] = true
+		s.checkedRealDirs[real] = info
 	}
 	return nil, isDir, real
 }
@@ -350,6 +352,15 @@ func (s *entryScan) quickLinkTarget(path, dirReal string, skillRoots []string) (
 		}
 		rest = append(rest, filepath.Base(known))
 		known = parent
+	}
+	if saved, ok := s.checkedRealDirs[known]; ok {
+		current, err := fsStat(known)
+		if err != nil || !os.SameFile(saved, current) {
+			// An agent may replace the target directory or any ancestor
+			// between two links in one call. A spelling alone is not proof
+			// that the ordinary directory we checked still occupies it.
+			return "", false, false
+		}
 	}
 	for _, root := range s.resolvedSkillRoots(skillRoots) {
 		if pathWithin(root, known) || pathWithin(known, root) {

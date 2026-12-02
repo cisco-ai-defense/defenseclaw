@@ -51,6 +51,33 @@ func TestQuickLinkTargetReusesCheckedOrdinaryDirectory(t *testing.T) {
 	}
 }
 
+func TestQuickLinkTargetRechecksRetargetedDirectoryIdentity(t *testing.T) {
+	home, root, held := skillTree(t)
+	proj := filepath.Join(home, "proj")
+	ordinary := filepath.Join(home, "ordinary")
+	for _, dir := range []string{proj, ordinary} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, second := filepath.Join(proj, "first"), filepath.Join(proj, "second")
+	linkOrSkip(t, ordinary, first)
+	linkOrSkip(t, filepath.Join(ordinary, "held"), second)
+	s := newEntryScan(home, "")
+	s.realDirs[proj] = true
+	if refs, follow, real := s.linkReach(first, proj, []string{root}); len(refs) != 0 || !follow || real != ordinary {
+		t.Fatalf("first link did not establish ordinary target: refs=%v follow=%t real=%q", refs, follow, real)
+	}
+	if err := os.Rename(ordinary, ordinary+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	linkOrSkip(t, root, ordinary)
+	refs, _, _ := s.linkReach(second, proj, []string{root})
+	if !reachesDir(t, "cat second/SKILL.md", refs, held) {
+		t.Errorf("retargeted ordinary directory hid the held skill: %v", refs)
+	}
+}
+
 func TestQuickLinkTargetChecksTheResolvedShareAndEveryRestPart(t *testing.T) {
 	home, root, _ := skillTree(t)
 	proj := filepath.Join(home, "proj")

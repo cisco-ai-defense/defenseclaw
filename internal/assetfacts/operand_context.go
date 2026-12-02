@@ -4,6 +4,7 @@
 package assetfacts
 
 import (
+	"io/fs"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -704,21 +705,24 @@ type entryScan struct {
 	// that met a link stopped at a bound and boundPlain once one that met
 	// none did (endWalk, finishWalks); rootsResolved the skill
 	// roots with their links resolved; realDirs the folders the walks read,
-	// spelled with their links resolved (quickLinkTarget); linkReads counts
+	// spelled with their links resolved (quickLinkTarget); checkedRealDirs
+	// holds the file identity of ordinary link targets added as quick-path
+	// anchors, which must be checked again before reuse; linkReads counts
 	// the links the walks read and linkReadsHit is set once they stopped at
 	// maxLinkWalkReads.
-	realDirs      map[string]bool
-	walked        int
-	linkReads     int
-	linkReadsHit  bool
-	walkBound     capbound.Truncated
-	walkSeen      map[string]bool
-	unproven      bool
-	walkHit       bool
-	walkLinkMet   bool
-	boundLinked   bool
-	boundPlain    bool
-	rootsResolved []string
+	realDirs        map[string]bool
+	checkedRealDirs map[string]fs.FileInfo
+	walked          int
+	linkReads       int
+	linkReadsHit    bool
+	walkBound       capbound.Truncated
+	walkSeen        map[string]bool
+	unproven        bool
+	walkHit         bool
+	walkLinkMet     bool
+	boundLinked     bool
+	boundPlain      bool
+	rootsResolved   []string
 }
 
 type listing struct {
@@ -727,7 +731,7 @@ type listing struct {
 }
 
 func newEntryScan(home, account string) *entryScan {
-	return &entryScan{home: home, account: account, listed: map[string]listing{}, resolved: map[string][]FolderRef{}, walkSeen: map[string]bool{}, realDirs: map[string]bool{}}
+	return &entryScan{home: home, account: account, listed: map[string]listing{}, resolved: map[string][]FolderRef{}, walkSeen: map[string]bool{}, realDirs: map[string]bool{}, checkedRealDirs: map[string]fs.FileInfo{}}
 }
 
 func (s *entryScan) entries(dir string) listing {
