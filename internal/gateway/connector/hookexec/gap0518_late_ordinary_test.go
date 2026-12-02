@@ -8,12 +8,14 @@ package hookexec
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 // lateOrdinaryProject is a project in a user's home with a link, a hard link
@@ -78,40 +80,64 @@ func lateOrdinaryPayload(t *testing.T, project string, command any) string {
 	return string(body)
 }
 
-// maxLateScanWallRatio bounds how much longer both late scans take over the
-// long call than over the short one measured in the same pass. The work is
-// linear in the operands (8x here, plus fixed costs), so the ratio does not
-// move with the speed of the box, with competing load or with the race
-// detector, which slow both readings alike; a fixed millisecond limit would
+// maxLateScanCPURatio bounds the median CPU time of the late scans of the
+// long call (2000 operands) over the median of the short one (250 operands),
+// measured in the same pass. The work is linear in the operands (8x here,
+// plus fixed costs; 6.9-8.5x measured plain and -race, idle and at load ~100),
+// and CPU time does not count the time the process waits for a CPU, so load
+// on the box cannot move the ratio the way it moved a wall-clock ratio. Two
+// points catch a quadratic term above about a quarter of the long scan's
+// cost; a smaller one does not threaten the answer window
 // (rel-1-0-10:GAP-2482).
-const maxLateScanWallRatio = 10
+const maxLateScanCPURatio = 12
+
+// maxLateScanCPU bounds the median CPU time of the long call's late scans in
+// a build without the race detector (about 40 ms measured), so a scan that is
+// slower in every call, which the ratio does not see, fails here too. Time
+// spent off the CPU (a sleep, slow I/O) is not counted; the long rows below
+// catch that once it passes the product answer window.
+const maxLateScanCPU = time.Second
+
+// lateScanPairs is the number of short and long readings; the medians keep
+// one disturbed reading out of the ratio.
+const lateScanPairs = 5
+
+func medianDuration(values []time.Duration) time.Duration {
+	sorted := slices.Clone(values)
+	slices.Sort(sorted)
+	return sorted[len(sorted)/2]
+}
 
 // checkLateOrdinaryScanCost fails a late scan that costs more than a linear
-// share of its operands. A busy runner can stall one reading, and a stall only
-// adds time, so the first of five long-to-short pairs within the bound passes.
+// share of its operands, by CPU time.
 func checkLateOrdinaryScanCost(t *testing.T, project, long, short string) {
 	t.Helper()
 	longPayload := []byte(lateOrdinaryPayload(t, project, long))
 	shortPayload := []byte(lateOrdinaryPayload(t, project, short))
-	lowest := math.MaxFloat64
-	for range 5 {
-		started := time.Now()
+	longCPU := make([]time.Duration, 0, lateScanPairs)
+	shortCPU := make([]time.Duration, 0, lateScanPairs)
+	for range lateScanPairs {
+		started, startedCPU := time.Now(), testenv.ProcessCPU(t)
 		shortOrdinary := LateOrdinaryBothScans("", "claudecode", "PreToolUse", shortPayload)
-		shortTook := time.Since(started)
-		started = time.Now()
+		shortWall, shortUsed := time.Since(started), testenv.ProcessCPU(t)-startedCPU
+		started, startedCPU = time.Now(), testenv.ProcessCPU(t)
 		longOrdinary := LateOrdinaryBothScans("", "claudecode", "PreToolUse", longPayload)
-		longTook := time.Since(started)
+		longWall, longUsed := time.Since(started), testenv.ProcessCPU(t)-startedCPU
 		if !shortOrdinary || !longOrdinary {
 			t.Fatalf("an ordinary call did not pass both scans: short=%v long=%v", shortOrdinary, longOrdinary)
 		}
-		ratio := float64(longTook) / float64(max(shortTook, time.Microsecond))
-		t.Logf("late scans: long %s, short %s, ratio %.1f", longTook, shortTook, ratio)
-		if ratio <= maxLateScanWallRatio {
-			return
-		}
-		lowest = min(lowest, ratio)
+		t.Logf("late scans: long cpu %s wall %s, short cpu %s wall %s", longUsed, longWall, shortUsed, shortWall)
+		longCPU, shortCPU = append(longCPU, longUsed), append(shortCPU, shortUsed)
 	}
-	t.Fatalf("the late scans of the long call took at least %.1fx the time of the short one, want at most %dx", lowest, maxLateScanWallRatio)
+	longMedian, shortMedian := medianDuration(longCPU), medianDuration(shortCPU)
+	ratio := float64(longMedian) / float64(max(shortMedian, time.Microsecond))
+	t.Logf("late scans: median cpu long %s, short %s, ratio %.1f", longMedian, shortMedian, ratio)
+	if ratio > maxLateScanCPURatio {
+		t.Fatalf("the late scans of the long call took a median %.1fx the CPU time of the short one, want at most %dx", ratio, maxLateScanCPURatio)
+	}
+	if !raceBuild && longMedian > maxLateScanCPU {
+		t.Fatalf("the late scans of the long call took a median %s of CPU time, want at most %s", longMedian, maxLateScanCPU)
+	}
 }
 
 // TestGAP0518LateOrdinaryCallFollowsTheOutageMode: a per-user call that its
