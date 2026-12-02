@@ -235,19 +235,20 @@ func TestSourceLossKnown(t *testing.T) {
 	if b := src.Coverage().Backend; b.LossKnown || b.EventsLost != 0 || b.FallbackReason != "" {
 		t.Fatalf("an empty export file: %+v", b)
 	}
-	writeFile(t, export, `{"schema":1,"upatch":"other","map":"dc_events","time_unix_nano":"1","entries":0,"events":[]}`+"\n")
+	other := `{"schema":1,"upatch":"other","map":"dc_events","time_unix_nano":"1","entries":0,"events":[]}` + "\n"
+	writeFile(t, export, other)
 	src.readOnce()
 	if b := src.Coverage().Backend; b.LossKnown || b.EventsLost != 0 {
 		t.Fatalf("an export file of other maps only: %+v", b)
 	}
 	head := `{"schema":1,"upatch":"agent-shield","map":"dc_events","time_unix_nano":"1",`
-	writeFile(t, export, head+`"entries":1,"dropped":"5","events":[]}`+"\n")
+	writeFile(t, export, other+head+`"entries":1,"dropped":"5","events":[]}`+"\n")
 	src.readOnce()
 	if b := src.Coverage().Backend; !b.LossKnown || b.EventsLost != 5 {
 		t.Fatalf("a drop record of 5: %+v", b)
 	}
 	// The recorded export of a build without the drop record.
-	writeFile(t, export, head+`"entries":1,"dropped":"5","events":[]}`+"\n"+string(fixture(t, "export.jsonl")))
+	writeFile(t, export, other+head+`"entries":1,"dropped":"5","events":[]}`+"\n"+string(fixture(t, "export.jsonl")))
 	src.readOnce()
 	if b := src.Coverage().Backend; b.LossKnown || b.EventsLost != 5 {
 		t.Fatalf("a snapshot without a drop record: %+v", b)
