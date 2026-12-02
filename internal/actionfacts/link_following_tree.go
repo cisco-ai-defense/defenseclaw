@@ -4,6 +4,7 @@
 package actionfacts
 
 import (
+	"runtime"
 	"strings"
 )
 
@@ -50,7 +51,7 @@ func FollowsLinks(command CommandFact) bool {
 	case "rg", "ripgrep", "rg.exe":
 		return rgFollowsLinks(command.Argv)
 	case "tar", "gtar", "bsdtar", "tar.exe":
-		return tarDereferences(command.Argv)
+		return tarDereferences(program, command.Argv)
 	case "cp":
 		return cpDereferences(command.Argv)
 	case "rsync":
@@ -138,8 +139,11 @@ func rgFollowsLinks(argv []string) bool {
 // tarDereferences reads the options of a tar: -h, --dereference and -L
 // (bsdtar) store what a link leads to. The first word without a dash is the
 // old-style option bundle (tar chf x .), whose letters are options too. A
-// letter that takes a value (f C T X I K V H b F g N) ends its bundle.
-func tarDereferences(argv []string) bool {
+// letter that takes a value (f C T X I K V H b F g N) ends its bundle; so does
+// -L for GNU tar (gtar, and the tar of a host whose tar is GNU tar), where it
+// is the tape length.
+func tarDereferences(program string, argv []string) bool {
+	bsd := program == "bsdtar" || program != "gtar" && (runtime.GOOS == "darwin" || runtime.GOOS == "windows")
 	for i := 1; i < len(argv); i++ {
 		arg := argv[i]
 		switch {
@@ -152,10 +156,10 @@ func tarDereferences(argv []string) bool {
 		case strings.HasPrefix(arg, "-") || i == 1:
 			letters := strings.TrimPrefix(arg, "-")
 			for _, letter := range letters {
-				if letter == 'h' || letter == 'L' {
+				if letter == 'h' || letter == 'L' && bsd {
 					return true
 				}
-				if strings.ContainsRune("fCTXIKVHbFgN", letter) {
+				if strings.ContainsRune("fCTXIKVHbFgNL", letter) {
 					break
 				}
 			}

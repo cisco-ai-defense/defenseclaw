@@ -68,6 +68,64 @@ func TestLinkFollowingSearchReachesSkillFoldersBehindLinks(t *testing.T) {
 	}
 }
 
+func TestLinkFollowingSearchReachesUnicodeFoldedSkillFolder(t *testing.T) {
+	home, err := os.MkdirTemp("", "fxc9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	home, err = filepath.EvalSymlinks(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := filepath.Join(home, ".claude", "ſkills", "held")
+	proj := filepath.Join(home, "proj")
+	for _, dir := range []string{held, proj} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linkOrSkip(t, held, filepath.Join(proj, "link"))
+	refs := SkillFolderRefs("Bash", bashInput("grep -R hello ."), home, proj)
+	if !reachesDir(t, "grep -R hello .", refs, held) {
+		t.Errorf("Unicode-folded skill folder not reached: %v", refs)
+	}
+}
+
+func TestHookWalkResultAvoidsASecondTreeWalk(t *testing.T) {
+	home, root, held := skillTree(t)
+	proj := filepath.Join(home, "proj")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(proj, "q")
+	linkOrSkip(t, held, link)
+	old := ShareGate
+	t.Cleanup(func() { ShareGate = old })
+	linkReads := 0
+	ShareGate = func(path string) bool {
+		if path == link {
+			linkReads++
+		}
+		return true
+	}
+	input := bashInput("grep -R hello .")
+	refs, cut, walked := SkillFolderRefsAndCutInWithWalkState("Bash", input, home, proj, "", -1, -1, false,
+		func() []string { return []string{root} })
+	if !walked || cut || !reachesDir(t, "grep -R hello .", refs, held) || linkReads == 0 {
+		t.Fatalf("hook walk: walked=%t cut=%t refs=%v link reads=%d", walked, cut, refs, linkReads)
+	}
+	first := linkReads
+	_, cut = SkillFolderRefsAndCutAfterHookWalks("Bash", input, home, proj, "", -1, -1, true)
+	if cut || linkReads != first {
+		t.Errorf("gateway replay read the same link: cut=%t reads=%d, first=%d", cut, linkReads, first)
+	}
+	SkillFolderRefsAndCut("Bash", input, home, proj, "", -1, -1, true)
+	if linkReads <= first {
+		t.Error("full gateway scan did not read the link; the reuse assertion is not meaningful")
+	}
+}
+
 // A glob or brace word reaches the entries it expands to, as the literal name
 // of each does.
 func TestGlobAndBraceWordsReachSkillFolderLinks(t *testing.T) {

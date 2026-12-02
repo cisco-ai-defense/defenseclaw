@@ -699,8 +699,10 @@ type entryScan struct {
 	// The walks of unmodeled constructs (link_following_walk.go): walked
 	// counts the entries they read under walkBound, the one counted bound of
 	// the call; walkSeen the folders walked; unproven is set once the call's
-	// links are unproven; limitHit once a walk stopped at a size bound and
-	// linkMet once a walk met a link (finishWalks); rootsResolved the skill
+	// links are unproven; walkHit once the walk running now stopped at a
+	// size bound and walkLinkMet once it met a link, boundLinked once a walk
+	// that met a link stopped at a bound and boundPlain once one that met
+	// none did (endWalk, finishWalks); rootsResolved the skill
 	// roots with their links resolved; realDirs the folders the walks read,
 	// spelled with their links resolved (quickLinkTarget); linkReads counts
 	// the links the walks read and linkReadsHit is set once they stopped at
@@ -712,8 +714,10 @@ type entryScan struct {
 	walkBound     capbound.Truncated
 	walkSeen      map[string]bool
 	unproven      bool
-	limitHit      bool
-	linkMet       bool
+	walkHit       bool
+	walkLinkMet   bool
+	boundLinked   bool
+	boundPlain    bool
 	rootsResolved []string
 }
 

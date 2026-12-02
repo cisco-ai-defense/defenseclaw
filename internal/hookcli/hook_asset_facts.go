@@ -82,7 +82,13 @@ func hookAssetFacts(connector string, payload []byte) string {
 	// only when one of those roots holds an entry. The roots are read once,
 	// and only when a call needs them.
 	skillRoots := hookReportedSkillRoots(connector, home, event.CWD)
-	refs, cut := assetfacts.SkillFolderRefsAndCutIn(event.ToolName, event.ToolInput, home, event.CWD, "", os.Geteuid(), os.Getegid(), false, skillRoots)
+	refs, cut, walked := assetfacts.SkillFolderRefsAndCutInWithWalkState(event.ToolName, event.ToolInput, home, event.CWD, "", os.Geteuid(), os.Getegid(), false, skillRoots)
+	if walked && filepath.IsAbs(home) {
+		// The walks ran here: the gateway takes what they found and does
+		// not walk the same tree again inside the same answer time.
+		facts.SkillWalksHome = home
+		facts.SkillWalksDigest = assetfacts.SkillWalkCallDigest(event.ToolName, event.ToolInput, home, event.CWD)
+	}
 	// A call that names more paths into skill folders than are read is said to
 	// be cut: the gateway refuses it when a skill is held or denied.
 	facts.SkillLinksTruncated = cut
@@ -91,8 +97,10 @@ func hookAssetFacts(connector string, payload []byte) string {
 		addSkill(ref.Name, ref.Dir)
 		if ref.Unmodeled {
 			// Reached only through an unmodeled construct: the gateway
-			// judges it as unproven when it is denied or held.
-			if inSkillRoot(ref.Dir) && !slices.Contains(facts.SkillLinksUnmodeled, ref.Dir) {
+			// judges it as unproven when it is denied or held. Every such
+			// folder is reported, as the gateway's own walk would find it
+			// (a gateway that walks again takes only those in a skill root).
+			if !slices.Contains(facts.SkillLinksUnmodeled, ref.Dir) {
 				facts.SkillLinksUnmodeled = append(facts.SkillLinksUnmodeled, ref.Dir)
 			}
 			continue

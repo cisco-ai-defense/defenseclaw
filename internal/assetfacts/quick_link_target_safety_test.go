@@ -1,0 +1,66 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package assetfacts
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestQuickLinkTargetChecksTheResolvedShareAndEveryRestPart(t *testing.T) {
+	home, root, _ := skillTree(t)
+	proj := filepath.Join(home, "proj")
+	sub := filepath.Join(proj, "sub")
+	plain := filepath.Join(proj, "plain")
+	deep := filepath.Join(proj, "deep", "child")
+	for _, dir := range []string{sub, plain, deep} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linkOrSkip(t, "../plain", filepath.Join(sub, "plain-link"))
+	linkOrSkip(t, "../deep/child", filepath.Join(sub, "deep-link"))
+
+	newScan := func() *entryScan {
+		s := newEntryScan(home, "")
+		s.realDirs[proj] = true
+		s.realDirs[sub] = true
+		return s
+	}
+	old := ShareGate
+	t.Cleanup(func() { ShareGate = old })
+	ShareGate = nil
+	if _, _, ok := newScan().quickLinkTarget(filepath.Join(sub, "plain-link"), sub, []string{root}); !ok {
+		t.Fatal("baseline plain link did not take the quick path")
+	}
+	ShareGate = func(path string) bool { return path != plain }
+	if _, follow, _ := newScan().linkReach(filepath.Join(sub, "plain-link"), sub, []string{root}); follow {
+		t.Error("a resolved target on an unanswered share was followed")
+	}
+	ShareGate = func(path string) bool { return path != filepath.Join(proj, "deep") }
+	if _, _, ok := newScan().quickLinkTarget(filepath.Join(sub, "deep-link"), sub, []string{root}); ok {
+		t.Error("a rest part on an unanswered share took the quick path")
+	}
+}
+
+func TestQuickLinkTargetRejectsADeepRestPartLink(t *testing.T) {
+	home, root, _ := skillTree(t)
+	proj := filepath.Join(home, "proj")
+	sub := filepath.Join(proj, "sub")
+	outside := filepath.Join(home, "outside")
+	for _, dir := range []string{sub, outside} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linkOrSkip(t, outside, filepath.Join(proj, "alias"))
+	linkOrSkip(t, "../alias", filepath.Join(sub, "through"))
+	s := newEntryScan(home, "")
+	s.realDirs[proj] = true
+	s.realDirs[sub] = true
+	if _, _, ok := s.quickLinkTarget(filepath.Join(sub, "through"), sub, []string{root}); ok {
+		t.Error("a deep rest-part link took the quick path")
+	}
+}

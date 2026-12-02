@@ -3,19 +3,24 @@
 
 package actionfacts
 
-import "testing"
+import (
+	"runtime"
+	"testing"
+)
 
 // rel-1-0-6:GAP-1055: tar -L (bsdtar, the tar of macOS and Windows) and the
 // gtar and bsdtar programs follow the links of the tree they archive as
 // tar -h does; tar -c alone keeps them.
 func TestTarProgramsThatFollowLinks(t *testing.T) {
 	const cwd, home = "/home/u/proj", "/home/u"
+	bsdHost := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 	for _, c := range []struct {
 		command string
 		want    bool
 	}{
-		{"tar -cLf /tmp/o.tar .", true},
-		{"tar -c -L -f /tmp/o.tar .", true},
+		{"tar -cLf /tmp/o.tar .", bsdHost},
+		{"tar -c -L 1024 -f /tmp/o.tar .", bsdHost},
+		{"gtar -c -L 1024 -f /tmp/o.tar .", false},
 		{"bsdtar -chf /tmp/o.tar .", true},
 		{"bsdtar -cLf /tmp/o.tar .", true},
 		{"gtar -chf /tmp/o.tar .", true},

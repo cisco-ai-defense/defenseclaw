@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	capbound "github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
@@ -104,23 +105,40 @@ func (s *entryScan) walkUnproven() {
 	}
 }
 
-// walkLimitHit records that a walk or a pattern listing stopped at a size
-// bound. What that means for the call is decided when its walks end
-// (finishWalks), by whether a walk met a link.
+// walkLimitHit records that the walk or pattern listing running now stopped
+// at a size bound. What that means for the call is decided when the walk
+// ends (endWalk), by whether that walk met a link.
 func (s *entryScan) walkLimitHit() {
-	s.limitHit = true
+	s.walkHit = true
 }
 
-// finishWalks judges the size bounds the walks of the call stopped at
-// (rel-1-0-6:GAP-1055 ruling): a walk that met a link and then stopped at a
-// bound may have left a link to a skill folder unread, so the call's links
-// are unproven (UnprovenLinkNote); a walk that met no link is a tree not read
-// to the end (WalkLimitNote), which never blocks.
-func (s *entryScan) finishWalks() {
+// endWalk judges the walk or pattern listing that ran last, on its own
+// (rel-1-0-6:GAP-1055 ruling): one that met a link and then stopped at a
+// bound may have left a link to a skill folder unread (boundLinked); one
+// that met no link is a tree not read to the end (boundPlain), whatever
+// another walk of the same call met. It is called before each walk starts
+// and once the walks end, so a call of several walks judges each.
+func (s *entryScan) endWalk() {
 	switch {
-	case s.limitHit && s.linkMet:
+	case s.walkHit && s.walkLinkMet:
+		s.boundLinked = true
+	case s.walkHit:
+		s.boundPlain = true
+	}
+	s.walkHit, s.walkLinkMet = false, false
+}
+
+// finishWalks judges the size bounds the walks of the call stopped at: a
+// walk that met a link and then stopped at a bound leaves the call's links
+// unproven (UnprovenLinkNote); a walk that met no link, and the links of the
+// call past maxLinkWalkReads, are a tree not read to the end (WalkLimitNote),
+// which never blocks.
+func (s *entryScan) finishWalks() {
+	s.endWalk()
+	switch {
+	case s.boundLinked:
 		s.walkUnproven()
-	case !s.limitHit && !s.linkReadsHit:
+	case !s.boundPlain && !s.linkReadsHit:
 	case WalkLimitNote != nil:
 		WalkLimitNote(false)
 	}
@@ -220,7 +238,7 @@ func (s *entryScan) linkReach(path, dirReal string, skillRoots []string) (refs [
 	if !s.countLinkRead() {
 		return nil, false, ""
 	}
-	s.linkMet = true
+	s.walkLinkMet = true
 	if !shareAnswers(path) {
 		return nil, false, ""
 	}
@@ -238,7 +256,7 @@ func (s *entryScan) linkReach(path, dirReal string, skillRoots []string) (refs [
 		return nil, false, ""
 	}
 	real = ResolveLinks(path)
-	if strings.Contains(strings.ToLower(real), "skill") {
+	if mayNameSkillFolder(real) {
 		for _, ref := range s.reached(path) {
 			if ref.Linked {
 				ref.BareOperand = false
@@ -293,6 +311,13 @@ func (s *entryScan) quickLinkTarget(path, dirReal string, skillRoots []string) (
 	if err != nil || target == "" {
 		return "", false, false
 	}
+	if !filepath.IsAbs(target) && (filepath.VolumeName(target) != "" || strings.HasPrefix(filepath.ToSlash(target), "/")) {
+		// On Windows a target rooted with no drive (\x) is on the volume of
+		// the link, and one with a drive and no root (C:x) is in the working
+		// folder of that drive: neither is below the folder of the link. The
+		// full resolution places it.
+		return "", false, false
+	}
 	if !filepath.IsAbs(target) {
 		parts := strings.Split(filepath.ToSlash(target), "/")
 		for len(parts) > 0 && parts[0] == ".." {
@@ -306,7 +331,7 @@ func (s *entryScan) quickLinkTarget(path, dirReal string, skillRoots []string) (
 		return "", false, false
 	}
 	target = filepath.Clean(target)
-	if strings.Contains(strings.ToLower(target), "skill") {
+	if mayNameSkillFolder(target) {
 		return "", false, false
 	}
 	known := target
@@ -343,6 +368,19 @@ func (s *entryScan) quickLinkTarget(path, dirReal string, skillRoots []string) (
 	return target, isDir, true
 }
 
+// mayNameSkillFolder reports a spelling in which skillFolderRefsIn may find
+// a skills/<name> pair: one with "skill" in it, and any with a letter outside
+// ASCII, since strings.EqualFold matches "skills" with spellings such as
+// U+017F for s, which lower-casing leaves as they are.
+func mayNameSkillFolder(path string) bool {
+	for i := 0; i < len(path); i++ {
+		if path[i] >= utf8.RuneSelf {
+			return true
+		}
+	}
+	return strings.Contains(strings.ToLower(path), "skill")
+}
+
 // pathWithin reports that path is dir or a folder below it.
 func pathWithin(path, dir string) bool {
 	path, dir = filepath.Clean(path), filepath.Clean(dir)
@@ -361,6 +399,8 @@ func (s *entryScan) unmodeledLinkTree(root string, skillRoots []string, have int
 		dir, real string
 		depth     int
 	}
+	s.endWalk()
+	defer s.endWalk()
 	var refs []FolderRef
 	queue := []step{{dir: root}}
 	// A root that is itself a link (grep -R x lnk, a link to a skill root)
@@ -436,15 +476,23 @@ func (s *entryScan) unmodeledLinkTree(root string, skillRoots []string, have int
 // links of the folder its first pattern part is in whose names that part may
 // match (lnk-h*, lnk-[!x]eld, lnk-{held,ok}, */SKILL.md). A word with an
 // expansion in front of the pattern ($PWD/lnk-*) names no folder this reads.
-func (s *entryScan) unmodeledPatternRefs(line, cwd string, skillRoots []string, have int) []FolderRef {
+// The words in listed were listed already (by the standalone hook) and are
+// not listed again.
+func (s *entryScan) unmodeledPatternRefs(line, cwd string, skillRoots []string, have int, listed map[string]bool) []FolderRef {
 	var refs []FolderRef
 	seen := map[string]bool{}
+	defer s.endWalk()
 	for _, word := range patternWords(line) {
+		if listed[word] {
+			continue
+		}
 		dir, part, ok := s.patternFolder(word, cwd)
 		if !ok || seen[dir+"\x00"+part] {
 			continue
 		}
 		seen[dir+"\x00"+part] = true
+		// Each listing is a walk of its own.
+		s.endWalk()
 		entries, complete, listed := s.readEntries(dir)
 		if !listed {
 			continue

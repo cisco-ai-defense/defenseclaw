@@ -202,11 +202,27 @@ func readerCallOptionWordsUnmodeled(args []*syntax.Word) bool {
 			}
 			skipNext = !hasValue && rgLongOptionTakesValue(name)
 		case strings.HasPrefix(prefix, "-") && expanded:
-			// -$X, -r$X: option letters from a variable.
-			fromVariable = true
-			if strings.ContainsAny(prefix[1:], "rR") || !grep && strings.ContainsAny(prefix[1:], "gt") {
-				selects = true
+			// -$X, -r$X: option letters from a variable. After a letter
+			// that takes a value the variable is that value (-e$X, -A$N,
+			// -m$N, -f$F): a pattern or a count from a variable selects no
+			// file; a glob or type of rg (-g$X, -t$X) does.
+			letters := prefix[1:]
+			if grep {
+				if at := strings.IndexAny(letters, "efmABCdD"); at >= 0 {
+					selects = selects || strings.ContainsAny(letters[:at], "rR")
+					continue
+				}
+				fromVariable = true
+				selects = selects || strings.ContainsAny(letters, "rR")
+				continue
 			}
+			if at := strings.IndexAny(letters, "gtefmABCEjMrT"); at >= 0 {
+				if strings.IndexByte("gt", letters[at]) >= 0 {
+					selects, fromVariable = true, true
+				}
+				continue
+			}
+			fromVariable = true
 		case strings.HasPrefix(prefix, "-") && len(prefix) > 1:
 			letters := prefix[1:]
 			if grep {

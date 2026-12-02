@@ -76,6 +76,7 @@ func TestWalkBoundWithNoLinkIsNotUnproven(t *testing.T) {
 	}{
 		{"ls of a 9,000-file glob", home, "ls " + filepath.Base(filepath.Dir(wide)) + "/d000/*.txt", false},
 		{"rm of a 9,000-file glob", wide, "rm -f *.txt", false},
+		{"grep -R of a 9,000-file folder", wide, "grep -R hello .", false},
 		{"grep -R of a 60,000-file tree", big, "grep -R hello .", false},
 		{"zip -r of a 60,000-file tree", big, "zip -r ../o.zip .", false},
 		{"grep -R that met a link before the bound", twin, "grep -R hello .", true},
@@ -99,6 +100,31 @@ func TestWalkBoundWithNoLinkIsNotUnproven(t *testing.T) {
 	SkillFolderRefsAndCut("Bash", bashInput("grep -R hello ."), home, filepath.Join(home, "docs"), "", -1, -1, true)
 	if *notes != (walkNotes{}) {
 		t.Errorf("a small tree: notes %+v, want none", *notes)
+	}
+}
+
+// A bound belongs to the listing or tree walk that hit it. An unrelated
+// completed walk that saw ordinary links cannot turn a wide plain listing
+// into a links-unproven result for the compound call.
+func TestWalkBoundIsJudgedPerWalkInCompoundCall(t *testing.T) {
+	home, _, _ := skillTree(t)
+	notes := recordWalkNotes(t)
+	nm := filepath.Join(home, "nm")
+	plain := filepath.Join(home, "plain")
+	big := filepath.Join(home, "big")
+	for _, dir := range []string{nm, plain, big} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 3; i++ {
+		linkOrSkip(t, plain, filepath.Join(nm, fmt.Sprintf("l%d", i)))
+	}
+	plainTree(t, big, 1, 9000)
+	command := "grep -R hello nm && ls big/d000/*.txt"
+	refs, cut := SkillFolderRefsAndCut("Bash", bashInput(command), home, home, "", -1, -1, true)
+	if cut || len(refs) != 0 || notes.linked != 0 || notes.unfinished != 1 {
+		t.Errorf("compound plain bound: cut=%t refs=%v notes=%+v, want unfinished only", cut, refs, *notes)
 	}
 }
 
@@ -127,6 +153,15 @@ func TestBraceSequenceInDoubtMatches(t *testing.T) {
 		if got := reachesDir(t, c.command, refs, held); got != c.want {
 			t.Errorf("%q: reaches the held folder = %t, want %t", c.command, got, c.want)
 		}
+	}
+	padded := filepath.Join(home, "padded")
+	if err := os.MkdirAll(padded, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkOrSkip(t, held, filepath.Join(padded, "lnk-05"))
+	refs := SkillFolderRefs("Bash", bashInput("cat lnk-{01..09}/SKILL.md"), home, padded)
+	if !reachesDir(t, "cat lnk-{01..09}/SKILL.md", refs, held) {
+		t.Error("the zero-padded brace word did not reach the padded link")
 	}
 }
 

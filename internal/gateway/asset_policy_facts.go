@@ -497,7 +497,16 @@ func (a *APIServer) skillFolderRefsDecision(
 	if peer, ok := managedHookPeerFromContext(ctx); ok {
 		caller, uid, gid = peer.Name, peer.UID, peer.GID
 	}
-	refs, cut := assetfacts.SkillFolderRefsAndCut(toolName, toolInput, home, cwd, caller, uid, gid, strict)
+	// A standalone hook that walked the call's link-following tree reads and
+	// pattern words with this home reports what they reached: the tree is
+	// walked once per call, not again inside the same answer time.
+	hookWalked := facts.SkillWalksHome != "" && home != "" && sameCleanPath(facts.SkillWalksHome, home) &&
+		facts.SkillWalksDigest != "" && facts.SkillWalksDigest == assetfacts.SkillWalkCallDigest(toolName, toolInput, home, cwd)
+	refsAndCut := assetfacts.SkillFolderRefsAndCut
+	if hookWalked {
+		refsAndCut = assetfacts.SkillFolderRefsAndCutAfterHookWalks
+	}
+	refs, cut := refsAndCut(toolName, toolInput, home, cwd, caller, uid, gid, strict)
 	if cut {
 		return a.skillLinksCutDecision(ctx, connector, hookEvent, toolName, facts.SkillLinks), true, false
 	}
@@ -526,7 +535,13 @@ func (a *APIServer) skillFolderRefsDecision(
 		}
 	}
 	refs = appendReportedSkillLinks(refs, facts.SkillLinks, linkRoots)
-	for _, ref := range appendReportedSkillLinks(nil, facts.SkillLinksUnmodeled, linkRoots) {
+	unmodeledClaims := appendReportedSkillLinks(nil, facts.SkillLinksUnmodeled, linkRoots)
+	if hookWalked {
+		// In place of this gateway's walk: every folder the hook's walks
+		// reached, judged as the walk's own (skillFolderRefIsSkill below).
+		unmodeledClaims = reportedUnmodeledFolders(facts.SkillLinksUnmodeled)
+	}
+	for _, ref := range unmodeledClaims {
 		if !slices.ContainsFunc(refs, func(have assetfacts.FolderRef) bool { return sameCleanPath(have.Dir, ref.Dir) }) {
 			ref.Unmodeled = true
 			refs = append(refs, ref)
@@ -694,6 +709,19 @@ func (a *APIServer) skillFoldersAreGuarded(ctx context.Context, cfg *config.Conf
 // follow in a profile it may not read. Only a folder directly in a skill root
 // of the connector counts: the claim names where a link ends, not a new place
 // to look.
+// reportedUnmodeledFolders is the folders a standalone hook's walks reached
+// (Facts.SkillLinksUnmodeled), wherever they are, as the refs this gateway's
+// own walk would give.
+func reportedUnmodeledFolders(dirs []string) []assetfacts.FolderRef {
+	var refs []assetfacts.FolderRef
+	for _, dir := range dirs {
+		if !slices.ContainsFunc(refs, func(ref assetfacts.FolderRef) bool { return sameCleanPath(ref.Dir, dir) }) {
+			refs = append(refs, assetfacts.FolderRef{Dir: dir, Name: filepath.Base(dir), Linked: true, Unmodeled: true})
+		}
+	}
+	return refs
+}
+
 func appendReportedSkillLinks(refs []assetfacts.FolderRef, links, roots []string) []assetfacts.FolderRef {
 	for _, dir := range links {
 		parent := filepath.Dir(dir)

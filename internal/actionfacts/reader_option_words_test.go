@@ -26,6 +26,14 @@ func TestReaderOptionWordsUnmodeled(t *testing.T) {
 		{`grep -r --incl="*.go" TODO .`, false},          // no credentials file
 		{`grep -r "$X" src/`, false},
 		{`grep -r --exclude="` + env + `" TODO src/`, false},
+		{`grep -r -e$X KEY ` + env + ` .`, false},
+		{`grep -r -A$N KEY ` + env + ` .`, false},
+		{`grep -r -m$N KEY ` + env + ` .`, false},
+		{`grep -r -f$F KEY ` + env + ` .`, false},
+		{`grep -r -re$X KEY ` + env + ` .`, false},
+		{`grep -r -r$X KEY ` + env + ` .`, true},
+		{`rg -g$X KEY ` + env + ` .`, true},
+		{`rg -e$X KEY ` + env + ` .`, false},
 		{`grep --in=x KEY .` + env, false},                  // --in is ambiguous: grep refuses it
 		{`grep -e "$X" --exclude="` + env + `" KEY`, false}, // not recursive, no file selection by variable
 		{`echo --incl="$X" ` + env, false},

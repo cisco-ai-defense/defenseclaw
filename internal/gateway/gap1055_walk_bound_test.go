@@ -118,6 +118,98 @@ func TestGAP1055WalkBoundWithNoLinkNeverBlocks(t *testing.T) {
 	}
 }
 
+func TestCompoundPlainWalkBoundDoesNotBecomeALinkBlock(t *testing.T) {
+	g := newGAP1055Tree(t)
+	g.inStrictTier(t)
+	nm := filepath.Join(g.home, "nm")
+	big := filepath.Join(g.home, "big-compound")
+	for _, dir := range []string{nm, big} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 3; i++ {
+		if err := os.Symlink(g.docs, filepath.Join(nm, fmt.Sprintf("l%d", i))); err != nil {
+			t.Skipf("link unavailable: %v", err)
+		}
+	}
+	gap1055PlainTree(t, big, 1, 9000)
+	resp := g.gap1055WalkVerdict(t, g.home, "grep -R hello nm && ls big-compound/d000/*.txt")
+	if resp.Action == "block" || resp.RawAction == "block" || !walkUnfinishedAlert(resp) {
+		t.Errorf("compound plain bound: %s/%s %v, want alert only", resp.Action, resp.RawAction, resp.Findings)
+	}
+}
+
+func TestDefaultTierLeavesUnfinishedSkillClaimWithoutAnAssetAnswer(t *testing.T) {
+	g := newGAP1055Tree(t)
+	ctx := context.WithValue(g.ctx, claimedAssetFactsContextKey{}, assetfacts.Facts{SkillWalkUnfinished: true})
+	d, matched := g.api.skillLinksUnprovenDecision(ctx, g.api.scannerCfg, "claudecode", "PreToolUse", "Bash", false)
+	if matched || d.Action != "" {
+		t.Errorf("default unfinished claim: matched=%t decision=%+v, want no asset answer", matched, d)
+	}
+}
+
+func TestUnfinishedSkillClaimFoldsOnAgentAndCodexRoutes(t *testing.T) {
+	g := newGAP1055Tree(t)
+	g.inStrictTier(t)
+	ctx := context.WithValue(g.ctx, claimedAssetFactsContextKey{}, assetfacts.Facts{SkillWalkUnfinished: true})
+	command := "cat notes.txt"
+	g.api.scannerCfg.Guardrail.Connector = "codex"
+	codex := g.api.evaluateCodexHook(ctx, codexHookRequest{
+		HookEventName: "PreToolUse", ToolName: "Bash", ToolInput: bash(command), CWD: g.proj,
+	})
+	if codex.RawAction == "block" || codex.Severity != "MEDIUM" ||
+		!slices.ContainsFunc(codex.Findings, func(s string) bool { return strings.HasPrefix(s, parseFailureRuleID+":") }) {
+		t.Errorf("Codex unfinished claim: %s/%s %v, want MEDIUM parse alert", codex.Action, codex.RawAction, codex.Findings)
+	}
+	g.api.scannerCfg.Guardrail.Connector = "copilot"
+	agent := g.api.evaluateAgentHook(ctx, agentHookRequest{
+		ConnectorName: "copilot", HookEventName: "preToolUse", ToolName: "bash", CWD: g.proj,
+		ToolArgs: []byte(`{"command":"cat notes.txt"}`),
+	})
+	if agent.RawAction == "block" || agent.Severity != "MEDIUM" ||
+		!slices.ContainsFunc(agent.Findings, func(s string) bool { return strings.HasPrefix(s, parseFailureRuleID+":") }) {
+		t.Errorf("agent unfinished claim: %s/%s %v, want MEDIUM parse alert", agent.Action, agent.RawAction, agent.Findings)
+	}
+}
+
+func TestGatewayReusesManagedHookTreeWalk(t *testing.T) {
+	g := newGAP1055Tree(t)
+	g.inStrictTier(t)
+	link := filepath.Join(g.proj, "lnk-held")
+	old := assetfacts.ShareGate
+	t.Cleanup(func() { assetfacts.ShareGate = old })
+	reads := 0
+	assetfacts.ShareGate = func(path string) bool {
+		if path == link {
+			reads++
+		}
+		return true
+	}
+	ctx := context.WithValue(g.ctx, claimedAssetFactsContextKey{}, assetfacts.Facts{
+		SkillWalksHome: g.home, SkillWalksDigest: assetfacts.SkillWalkCallDigest("Bash", bash("grep -R hello ."), g.home, g.proj),
+		SkillLinksUnmodeled: []string{g.held},
+	})
+	decision, matched, unmodeled := g.api.skillFolderRefsDecision(ctx, g.api.scannerCfg,
+		"claudecode", "PreToolUse", g.proj, "Bash", bash("grep -R hello ."))
+	if matched || !unmodeled || reads != 0 {
+		t.Errorf("reused hook walk: matched=%t unmodeled=%t action=%s link reads=%d", matched, unmodeled, decision.Action, reads)
+	}
+	if blocked, matched := g.api.skillLinksUnprovenDecision(ctx, g.api.scannerCfg, "claudecode", "PreToolUse", "Bash", unmodeled); !matched || blocked.Action != "block" {
+		t.Errorf("reused hook walk unresolved claim: matched=%t action=%s", matched, blocked.Action)
+	}
+	reads = 0
+	mismatched := context.WithValue(g.ctx, claimedAssetFactsContextKey{}, assetfacts.Facts{
+		SkillWalksHome: g.home, SkillWalksDigest: assetfacts.SkillWalkCallDigest("Bash", bash("cat notes.txt"), g.home, g.proj),
+	})
+	g.api.skillFolderRefsDecision(mismatched, g.api.scannerCfg,
+		"claudecode", "PreToolUse", g.proj, "Bash", bash("grep -R hello ."))
+	if reads == 0 {
+		t.Error("a mismatched hook walk marker skipped the gateway walk")
+	}
+	assetfacts.ShareGate = old
+}
+
 // The standalone hook's claims are judged the same way, in a managed
 // deployment too: a walk bound with no link is the alert-only answer, one
 // that met a link is the links-unproven block with the local-limit reason,
