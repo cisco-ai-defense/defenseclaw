@@ -38,7 +38,7 @@ Install the signed chart in its own namespace. Substrate admits only namespaces 
 kubectl create namespace defenseclaw-system
 kubectl label namespace defenseclaw-system ate.dev/api-access=true
 helm install defenseclaw oci://ghcr.io/cisco-ai-defense/charts/defenseclaw-substrate \
-  --version 1.0.11 -n defenseclaw-system -f defenseclaw-values.yaml
+  --version 1.0.12 -n defenseclaw-system -f defenseclaw-values.yaml
 defenseclaw substrate setup --install-file install.yaml --namespace defenseclaw-system --yes
 defenseclaw substrate verify --install-file install.yaml
 ```
@@ -159,8 +159,8 @@ The platform team builds the approved agent images once, signs them with the com
 
 ```bash
 defenseclaw substrate template build --connector claudecode --from REGISTRY/harness/claudecode@sha256:... \
-  --to REGISTRY/actors/claudecode:1.0.11 --hook-binary defenseclaw-actor-hook --relay-binary defenseclaw-actor-relay \
-  --key attestation.key --session-key relay-session.pub --kit-version 1.0.11
+  --to REGISTRY/actors/claudecode:1.0.12 --hook-binary defenseclaw-actor-hook --relay-binary defenseclaw-actor-relay \
+  --key attestation.key --session-key relay-session.pub --kit-version 1.0.12
 defenseclaw substrate template verify REGISTRY/actors/claudecode@sha256:... --anchors attestation.pub
 defenseclaw substrate template publish REGISTRY/actors/claudecode@sha256:... TARGET:TAG --anchors attestation.pub \
   --template eng-payments/claude --class microvm
