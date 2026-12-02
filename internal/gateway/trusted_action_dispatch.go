@@ -8283,8 +8283,8 @@ func filterExactFallbackFindings(
 			)
 		}
 		proven = proven || boundedSubgraphProven
-		if contract.alertOnly && enforcementCapable && matched &&
-			!(contract.strictBlocksProven && proven && strictEnforces) {
+		strictBlocks := contract.strictBlocksProven && proven && strictEnforces
+		if contract.alertOnly && enforcementCapable && matched && !strictBlocks {
 			finding.Proof = finding.Proof.Advise()
 		} else if contract.detectionOnly || !enforcementCapable || !proven {
 			finding.Proof = finding.Proof.Record()
