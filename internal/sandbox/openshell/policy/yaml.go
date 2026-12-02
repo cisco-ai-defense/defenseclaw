@@ -211,7 +211,7 @@ func snakeCase(name string) string {
 	r := []rune(name)
 	var b strings.Builder
 	for i, c := range r {
-		nextLower := i+1 < len(r) && unicode.IsLower(r[i+1]) && !(r[i+1] == 's' && i+2 == len(r))
+		nextLower := i+1 < len(r) && unicode.IsLower(r[i+1]) && (r[i+1] != 's' || i+2 != len(r))
 		if i > 0 && unicode.IsUpper(c) && (unicode.IsLower(r[i-1]) || nextLower) {
 			b.WriteByte('_')
 		}
