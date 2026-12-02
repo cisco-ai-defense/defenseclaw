@@ -13,6 +13,7 @@
 package shirudo
 
 import (
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,6 +21,8 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelpolicy"
 )
+
+var errFakeFiles = errors.New("fake files unreadable")
 
 // The plan anchors each native agent file on its identity, once per agent
 // and file, and records the files and homes in the rule table.

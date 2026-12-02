@@ -11,7 +11,6 @@
 package shirudo
 
 import (
-	"errors"
 	"hash/fnv"
 	"testing"
 )
@@ -71,8 +70,6 @@ func TestKernelDev(t *testing.T) {
 		t.Error("a major over 12 bits was accepted")
 	}
 }
-
-var errFakeFiles = errors.New("fake files unreadable")
 
 func btoi(b bool) int {
 	if b {
