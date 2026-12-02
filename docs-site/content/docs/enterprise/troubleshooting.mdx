@@ -106,7 +106,7 @@ A Setup `/ensure` returns `noop: true` but can take several minutes, and longer 
 
 The error says `the hook image of this release could not be staged` and `Nothing switched` (exit `1603`). Setup's test start of the new `defenseclaw-hook.exe` or `defenseclaw-hook-guard.exe` under `bin\hooks` failed, and the run rolled back. The usual cause is application control or an antivirus that allows only the folders it already knew.
 
-**Fix.** Allow `C:\Program Files\Cisco\DefenseClaw` and everything under it by path in WDAC or AppLocker (the release is not code-signed, so a publisher rule cannot match it), or exclude `C:\Program Files\Cisco\DefenseClaw\bin\hooks\*\` in the antivirus, then run Setup again. `hook_image_digest_mismatch` means something wrote the hook while Setup ran; `hook_image_stage_failed` names the step that failed.
+**Fix.** Allow `C:\Program Files\Cisco\DefenseClaw` and `C:\ProgramData\Cisco\DefenseClaw-ScannerRuntime`, and everything under them, by path in WDAC or AppLocker (the release is not code-signed, so a publisher rule cannot match it; for AppLocker hash rules see [Payload trust](/docs/enterprise/windows-reference#payload-trust)), or exclude `C:\Program Files\Cisco\DefenseClaw\bin\hooks\*\` in the antivirus, then run Setup again. `hook_image_digest_mismatch` means something wrote the hook while Setup ran; `hook_image_stage_failed` names the step that failed.
 
 **Check.** Setup exits `0` and `enterprise windows verify` reports no `hook_image_not_staged`.
 

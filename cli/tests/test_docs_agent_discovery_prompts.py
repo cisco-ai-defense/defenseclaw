@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "cli/defenseclaw/commands/cmd_agent.py"
-PAGE = ROOT / "docs-site/content/docs/ai-discovery.mdx"
+PAGE = ROOT / "docs-site/content/docs/ai-discovery/index.mdx"
 
 
 def test_discovery_howto_names_both_confirmation_prompts_and_unattended_flags() -> None:

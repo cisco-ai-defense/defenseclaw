@@ -25,7 +25,7 @@ DefenseClaw limits a coding agent with several layers. Each layer answers one qu
 | **OpenShell sandbox** | A container on Linux and on a Mac (Docker driver, in Docker Desktop on a Mac), or a MicroVM (Preview): optional on Linux with KVM, chosen at setup on a per-user Mac, and the default driver of a managed Mac | Network and HTTP events, and process starts the OpenShell supervisor launches | The sandbox boundary: Landlock filesystem rules, seccomp, no network of its own, your uid without capabilities |
 | **Workspace protections** | The host side of a sandbox | New `.git` entries, hidden files, changed files at the end | Read-only `.git/hooks` and `.git/config`, empty stand-ins for secret files, quarantine of nested repositories |
 | **The egress proxy** | The DefenseClaw gateway, reached from the sandbox | Every site a sandboxed agent contacts | Allow list, block feeds, admin lists and large-upload blocks, per sandbox |
-| **The runtime planes** (A, B and C) | The computer | A: process compute. B: connections per process. C: process starts, file opens, identity changes | Nothing: they detect and score ([runtime planes](/docs/ai-discovery-runtime)) |
+| **The runtime planes** (A, B and C) | The computer | A: process compute. B: connections per process. C: process starts, file opens, identity changes | Nothing: they detect and score ([runtime planes](/docs/ai-discovery/runtime)) |
 | **Tetragon** (customer-owned, Linux only) | The Linux kernel | Process starts with arguments, file opens of credential and persistence paths, connects, and events of your own policies that hit an AI agent | On managed Linux only, `EPERM` for two fixed DefenseClaw controls once an administrator approves them ([below](#what-tetragon-adds-on-managed-linux)) |
 | **The sandbox manager** | The per-user gateway, or the user's sandbox daemon on a managed computer | Hook traffic, destinations, the process tree and the agent's activity in each sandbox | Stops the sandbox on tampering or hook silence, turns its egress off in deny mode, raises alerts |
 
@@ -36,7 +36,7 @@ DefenseClaw limits a coding agent with several layers. Each layer answers one qu
 
 | Computer | Hooks | Sandbox layers | Runtime planes | Tetragon |
 | --- | --- | --- | --- | --- |
-| **Linux, per-user** | Yes | Yes, Docker driver (rootful Docker and the `docker` group) | A and B. C needs capabilities a per-user install does not have ([what to grant](/docs/ai-discovery-runtime#what-to-grant-per-os)) | Detected and explained; the per-user gateway never connects to it |
+| **Linux, per-user** | Yes | Yes, Docker driver (rootful Docker and the `docker` group) | A and B. C needs capabilities a per-user install does not have ([what to grant](/docs/ai-discovery/runtime#what-to-grant-per-os)) | Detected and explained; the per-user gateway never connects to it |
 | **Linux, managed (standalone enterprise)** | Yes; the native hook is a root-owned binary | Yes, Docker or an optional MicroVM driver with KVM; copy mode only, under the [sandbox policy](/docs/enterprise/sandboxes) | A, B and C, through the root sensor helper | Consume, observe or enforce, through the root sensor helper |
 | **Linux sandbox** (Docker driver) | Yes | Yes | None inside the sandbox | Read only, with the opt-in [sandbox kernel feed](/docs/sandboxes/linux): every process start and exit joins the sandbox's process tree. No policy and no enforcement |
 | **macOS, per-user** | Yes | Yes, Docker driver in Docker Desktop 29.8 or newer by default; MicroVM driver on Apple silicon if chosen at setup | A and B | Not available: Tetragon has no macOS agent |
@@ -194,7 +194,7 @@ The layers divide the work so that two of them never make the same decision:
 5. **One record per call.** When a hook allowed a call and the kernel then denied part of it, the two records carry the same session and tool invocation where they can be joined.
 6. **Your Tetragon policies are a second enforcer you own.** DefenseClaw reports and attributes their events, but never coordinates with, changes or deletes them. A block by your policy and a block by a DefenseClaw control are two records, each labelled with its owner.
 
-One exception to the observe rule: an agent that changes DefenseClaw's own files, such as a copy into `~/.defenseclaw` (rule `tamper.detector_state_write`), is blocked in every mode by the `strict` pack. The default and permissive packs, a managed install's default pack included, raise a HIGH alert instead.
+One exception to the observe rule: an agent that changes DefenseClaw's own files, such as a write to its config, policies or hooks in `~/.defenseclaw` (rule `tamper.detector_state_write`, see [Modes](/docs/guardrail/setup#modes)), is blocked in every mode by the `strict` pack. The default and permissive packs, a managed install's default pack included, raise a HIGH alert instead.
 
 ## Fail-open and fail-closed, per layer
 
@@ -246,7 +246,7 @@ Supported platforms are in the [support matrix](/docs/support-matrix#kernel-sens
 
 ## See also
 
-- [Runtime planes](/docs/ai-discovery-runtime): what each platform delivers
+- [Runtime planes](/docs/ai-discovery/runtime): what each platform delivers
 - [Sandboxes](/docs/sandboxes): containment, the egress proxy and the sandbox manager
 - [Fail modes](/docs/reference/fail-modes): the hook fail mode
 - [Tetragon reference](/docs/enterprise/tetragon-reference): modes, controls, burn-in and failure behavior

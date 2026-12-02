@@ -72,7 +72,7 @@ The starter scripts in [`packaging/identity/okta`](https://github.com/cisco-ai-d
 Options and rules for `assign-posix`:
 
 - `--home-template '/srv/home/{name}' --shell /bin/bash` sets other homes and shells. For homes outside `/home` and `/var/home`, add the parent to `enterprise.enrollment.home_roots` before enrollment.
-- Hook enrollment skips accounts with `/sbin/nologin`, `/usr/sbin/nologin` or `/bin/false` shells.
+- Hook enrollment skips accounts with a `nologin` or `false` shell (for example `/sbin/nologin`, `/usr/sbin/nologin` or `/bin/false`).
 - Run it from one admin at a time. Okta does not enforce a unique numeric UID; `check` finds duplicates. Fix one by clearing the UID on one user's profile and running `assign-posix --user LOGIN`.
 - The host step limits SSSD to IDs 1710000 to 1729999. For another range, pass the same `--id-min` and `--id-max` to `assign-posix` and `install-sssd-okta.sh`.
 
@@ -131,8 +131,8 @@ Choose an Okta group name absent from the host's `/etc/group`. The installer rej
 | `0` | Success. A dry run: nothing would change |
 | `4` | A dry run: the host would change |
 | `1` | Failure. A wrong bind password, or a sign-on policy that refuses the bind user, stops here and leaves `sssd.conf` as it was |
-| `2` | Failure |
-| `3` | Failure before any change: the host is not RHEL family, a package is missing (`--install-packages` installs it), or SSSD has no `ldap_use_ppolicy` |
+| `2` | Bad arguments |
+| `3` | Failure before any change: the host is not RHEL family, a package is missing (`--install-packages` installs it), `python3` is missing, SSSD has no `ldap_use_ppolicy`, `/etc/group` cannot be read or the allowed group is a local group, `sssd.conf` was not written by this script or also configures another SSSD domain, or authselect uses a custom or winbind profile. `--force` replaces `sssd.conf` or the authselect profile anyway, and `--no-pam` skips the authselect step |
 
 Without the bind password, a dry run skips the bind test and the config plan. The installer:
 
@@ -164,9 +164,13 @@ PASS  the allowed group linux-users resolves
 PASS  SSSD domain okta is Online
 PASS  /etc/sssd/sssd.conf is root:root 0600
 User alice
-PASS  getent passwd: uid 1710001, gid 1720000, home /home/alice
+PASS  SSSD passwd: uid 1710001, gid 1720000, home /home/alice
       groups: linux-users ml-research
 PASS  id -Gn lists ml-research
+      DefenseClaw: profile okta-observe, match group (ml-research), 2 group(s) seen
+PASS  DefenseClaw resolved alice to profile okta-observe (match group)
+
+Result: 8 passed, 0 failed, 0 skipped
 ```
 
 By hand: `getent passwd alice`, `id alice`, `sudo sssctl domain-status okta -o` and an SSH sign-in with the Okta password.

@@ -42,9 +42,9 @@ class IdentityGuideExamplesTest(unittest.TestCase):
         )
 
     def test_discovery_pages_distinguish_inventory_from_destination_audits(self):
-        # The statement lives on ai-discovery-inventory.mdx; the OS pages link
+        # The statement lives on ai-discovery/inventory.mdx; the OS pages link
         # to AI Discovery, and the Windows reference keeps its own no-names line.
-        text = (DOC_ROOT / "ai-discovery-inventory.mdx").read_text()
+        text = (DOC_ROOT / "ai-discovery/inventory.mdx").read_text()
         self.assertTrue(re.search(r"does not emit per-entry `ai_component\.observed`", text))
         self.assertTrue(re.search(r"hook decision and asset-policy", text))
         for page in ("windows-reference", "macos-reference", "linux"):

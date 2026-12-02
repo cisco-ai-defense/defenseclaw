@@ -446,13 +446,13 @@ const featureSources: FeatureSource[] = [
   {
     id: 'runtime-discovery',
     label: 'Runtime discovery',
-    href: '/docs/ai-discovery-runtime',
+    href: '/docs/ai-discovery/runtime',
     group: 'Discover',
   },
   { id: 'tools', label: 'Tool inventory', href: '/docs/reference/cli/#asset-policy-commands', group: 'Discover' },
   { id: 'plugins', label: 'Plugin inventory and scan', href: '/docs/reference/cli/#scanning', group: 'Discover' },
   { id: 'registries', label: 'Registries', href: '/docs/scanning/registries', group: 'Discover' },
-  { id: 'aibom', label: 'AIBOM', href: '/docs/ai-discovery-inventory#aibom-ai-bill-of-materials', group: 'Discover' },
+  { id: 'aibom', label: 'AIBOM', href: '/docs/ai-discovery/inventory#aibom-ai-bill-of-materials', group: 'Discover' },
   {
     id: 'otlp',
     label: 'OpenTelemetry export (Grafana)',

@@ -158,9 +158,9 @@ The local observability stack ships the **AI Agent Usage & Detection** board (`d
 
 - The board queries the exported label names directly, including for a plain `otlp` destination.
 - **IDE plugins** section: plugin count by IDE, AI against other, disabled plugins and a per-user table. The `$user` box narrows the Loki panels by `user.id`, account name or principal.
-- **Sandbox signals** section: what discovery found [inside OpenShell sandboxes](/docs/ai-discovery-inventory#inside-openshell-sandboxes), one row per sandbox and component. The `$sandbox` box narrows that table and the per-signal log. Metric panels count host and sandbox signals together (sandbox names are never metric labels) and say **(all names)** in their title.
+- **Sandbox signals** section: what discovery found [inside OpenShell sandboxes](/docs/ai-discovery/inventory#inside-openshell-sandboxes), one row per sandbox and component. The `$sandbox` box narrows that table and the per-signal log. Metric panels count host and sandbox signals together (sandbox names are never metric labels) and say **(all names)** in their title.
 - It cross-links from the overview, runtime and agent-identity dashboards, so you can go from "block rate spiked" to "which agent" to "when was it first discovered".
 
 ![Grafana AI Agent Usage & Detection board, Sandbox signals section: a row for each AI component found inside the sandbox, with its vendor, product, component category and whether the record says it was discovered or removed](/images/grafana/ai-discovery-sandbox.png)
 
-Runtime plane records and dashboards: [Runtime planes, where the data lands](/docs/ai-discovery-runtime#where-the-data-lands).
+Runtime plane records and dashboards: [Runtime planes, where the data lands](/docs/ai-discovery/runtime#where-the-data-lands).

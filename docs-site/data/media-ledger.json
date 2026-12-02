@@ -22,12 +22,31 @@
     ],
     "replays": 0,
     "retired": {
-      "/images/grafana/ai-discovery-sandbox.png": "Moved to ai-discovery-export, which covers the Grafana and Splunk views.",
-      "/images/splunk/ai-discovery-inventory.png": "Moved to ai-discovery-export, which covers the Grafana and Splunk views.",
-      "/images/sandboxes/screens/terminal-agent-usage-sandbox.png": "Moved to ai-discovery-inventory, which covers the sandbox inventory.",
-      "/images/sandboxes/screens/terminal-sandbox-discover.png": "Moved to ai-discovery-inventory, which covers the sandbox inventory.",
-      "/images/sandboxes/screens/tui-ai-discovery-sandbox.png": "Moved to ai-discovery-inventory, which covers the sandbox inventory."
+      "/images/grafana/ai-discovery-sandbox.png": "Moved to ai-discovery/export, which covers the Grafana and Splunk views.",
+      "/images/splunk/ai-discovery-inventory.png": "Moved to ai-discovery/export, which covers the Grafana and Splunk views.",
+      "/images/sandboxes/screens/terminal-agent-usage-sandbox.png": "Moved to ai-discovery/inventory, which covers the sandbox inventory.",
+      "/images/sandboxes/screens/terminal-sandbox-discover.png": "Moved to ai-discovery/inventory, which covers the sandbox inventory.",
+      "/images/sandboxes/screens/tui-ai-discovery-sandbox.png": "Moved to ai-discovery/inventory, which covers the sandbox inventory."
     }
+  },
+  "ai-discovery/export": {
+    "videos": [],
+    "images": [
+      "/images/grafana/ai-discovery-sandbox.png",
+      "/images/splunk/ai-discovery-inventory.png"
+    ],
+    "demos": [],
+    "replays": 0
+  },
+  "ai-discovery/inventory": {
+    "videos": [],
+    "images": [
+      "/images/sandboxes/screens/terminal-agent-usage-sandbox.png",
+      "/images/sandboxes/screens/terminal-sandbox-discover.png",
+      "/images/sandboxes/screens/tui-ai-discovery-sandbox.png"
+    ],
+    "demos": [],
+    "replays": 0
   },
   "connectors/cowork": {
     "videos": [
@@ -44,12 +63,7 @@
       "/images/posters/cowork-claude-desktop.jpg"
     ],
     "demos": [],
-    "replays": 0,
-    "retired": {
-      "/images/cowork/block-in-cowork-windows.png": "Test captures: they show a test rule id, a test host user and a 1.0.10 build. The page shows the setup, status and managed-check screens instead.",
-      "/images/cowork/cowork-desktop-deny-block.png": "Test captures: they show a test rule id, a test host user and a 1.0.10 build. The page shows the setup, status and managed-check screens instead.",
-      "/images/cowork/cowork-desktop-grafana-hook-decisions.png": "Test captures: they show a test rule id, a test host user and a 1.0.10 build. The page shows the setup, status and managed-check screens instead."
-    }
+    "replays": 0
   },
   "connectors/cowork-vm-sensor": {
     "videos": [
@@ -64,16 +78,7 @@
       "/images/posters/cowork-claude-desktop.jpg"
     ],
     "demos": [],
-    "replays": 0,
-    "retired": {
-      "cowork-claude-desktop": "Stand-in VM demo removed: the video and captures show a test VM, test users, a 1.0.10 build and a Claude Desktop warning, not the product screens. The Cowork page keeps the video.",
-      "/images/posters/cowork-claude-desktop.jpg": "Stand-in VM demo removed: the video and captures show a test VM, test users, a 1.0.10 build and a Claude Desktop warning, not the product screens. The Cowork page keeps the video.",
-      "/images/cowork/cowork-desktop-sensor-status.png": "Stand-in VM demo removed: the video and captures show a test VM, test users, a 1.0.10 build and a Claude Desktop warning, not the product screens. The Cowork page keeps the video.",
-      "/images/cowork/cowork-desktop-vendor-refusal.png": "Stand-in VM demo removed: the video and captures show a test VM, test users, a 1.0.10 build and a Claude Desktop warning, not the product screens. The Cowork page keeps the video.",
-      "/images/cowork/cowork-standin-grafana-findings.png": "Stand-in VM demo removed: the video and captures show a test VM, test users, a 1.0.10 build and a Claude Desktop warning, not the product screens. The Cowork page keeps the video.",
-      "/images/cowork/cowork-standin-grafana-tactics.png": "Stand-in VM demo removed: the video and captures show a test VM, test users, a 1.0.10 build and a Claude Desktop warning, not the product screens. The Cowork page keeps the video.",
-      "/images/cowork/cowork-standin-install.png": "Stand-in VM demo removed: the video and captures show a test VM, test users, a 1.0.10 build and a Claude Desktop warning, not the product screens. The Cowork page keeps the video."
-    }
+    "replays": 0
   },
   "connectors/openclaw": {
     "videos": [
@@ -141,8 +146,6 @@
     "replays": 3,
     "retired": {
       "/images/tetragon/terminal-fleet-readiness.png": "Moved to enterprise/tetragon-automation, which documents the fleet readiness script.",
-      "/images/tetragon/terminal-tetragon-verify-consume.png": "Duplicates of the consume and enforce terminal replays on the page. The enforce capture also pins a kernel controls digest and test dates.",
-      "/images/tetragon/terminal-tetragon-verify-enforce.png": "Duplicates of the consume and enforce terminal replays on the page. The enforce capture also pins a kernel controls digest and test dates.",
       "replays": "The pause replay was removed: the text block next to it shows the same output."
     }
   },
@@ -241,10 +244,7 @@
       "/images/splunk/sandbox-actions.png"
     ],
     "demos": [],
-    "replays": 0,
-    "retired": {
-      "/images/splunk/sandbox-actions.png": "A test-run capture: it shows a test sandbox name, counts and dates. The page lists the action names as text."
-    }
+    "replays": 0
   },
   "observability/tokenomics": {
     "videos": [
@@ -343,7 +343,6 @@
     "demos": [],
     "replays": 3,
     "retired": {
-      "/images/sandboxes/screens/terminal-sandbox-ps-tree-linux.png": "CLI output from a test sandbox; sandbox ps --tree is described in the Sandbox CLI reference.",
       "replays": "The three CLI replays carried capture notes (a test sandbox name, RHEL 9, Bedrock); the same commands are shown as text."
     }
   },
@@ -517,10 +516,7 @@
       "/images/substrate/oss/whoami-doctor.png"
     ],
     "demos": [],
-    "replays": 0,
-    "retired": {
-      "/images/substrate/oss/run-banner-macos.png": "Stale: it shows a folder-trust prompt that 1.0.11 no longer shows. The run banner is shown as text on the page."
-    }
+    "replays": 0
   },
   "substrate/troubleshooting": {
     "videos": [],

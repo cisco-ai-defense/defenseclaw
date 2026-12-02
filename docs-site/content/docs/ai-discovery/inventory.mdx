@@ -9,7 +9,7 @@ keywords:
   - signature packs
 ---
 
-This is the reference for the inventory half of [AI Discovery](/docs/ai-discovery): what the scan finds, how to tune it, and the commands that read it. The IDE plugin list has [its own page](/docs/ai-discovery-ide-plugins).
+This is the reference for the inventory half of [AI Discovery](/docs/ai-discovery): what the scan finds, how to tune it, and the commands that read it. The IDE plugin list has [its own page](/docs/ai-discovery/ide-plugins).
 
 ## What gets discovered
 
@@ -20,7 +20,7 @@ The continuous scanner in the gateway puts every signal in one of these categori
 | `supported_connector` | OpenClaw, ZeptoClaw, Claude Code, Codex, Cursor, Devin, GitHub Copilot CLI, Antigravity, Hermes, OpenCode, Amp, Kiro |
 | `ai_cli` | Standalone AI CLIs and helpers (`gh copilot`, `aider`, `chatblade`, …) |
 | `active_process` | Running processes whose name matches a catalog entry: agent CLIs, local model servers such as Ollama or vLLM, AI desktop apps |
-| `editor_extension` | AI extensions in VS Code and its forks, JetBrains IDEs, Visual Studio, Zed and Vim/Neovim. Every plugin, AI or not, is in the [IDE plugin inventory](/docs/ai-discovery-ide-plugins) |
+| `editor_extension` | AI extensions in VS Code and its forks, JetBrains IDEs, Visual Studio, Zed and Vim/Neovim. Every plugin, AI or not, is in the [IDE plugin inventory](/docs/ai-discovery/ide-plugins) |
 | `mcp_server` | MCP servers configured for any connector (`mcpServers` blocks) |
 | `skill` | Claude, Cursor and OpenClaw skill bundles in the home folder and the project (`~/.claude/skills`, `.claude/skills`) |
 | `rule` | Rule packs and ruleset files referenced by config |
@@ -311,9 +311,9 @@ Asks `Proceed? [Y/n]` (`--yes` skips it), sets `ai_discovery.enabled: false`, an
 | `--max-files-per-scan` | 1000 | Most model artifacts one scan emits |
 | `--max-file-bytes` | 524288 (512 KiB) | Most bytes read from one file |
 | `--store-raw-local-paths` / `--no-store-raw-local-paths` | off | Keep raw local paths in the discovery state file. For diagnostics on a trusted machine only (see [what is stored and sent](#what-is-stored-and-sent)) |
-| `--ide-inventory all\|ai_only\|off` | `all` | [IDE inventory scope](/docs/ai-discovery-ide-plugins#privacy-and-scope) |
+| `--ide-inventory all\|ai_only\|off` | `all` | [IDE inventory scope](/docs/ai-discovery/ide-plugins#privacy-and-scope) |
 | `--lookup-model-provenance-online` | off | [Hugging Face lookup](#optional-hugging-face-lookup) |
-| `--enable-host-plane` | off | Add [runtime Plane C](/docs/ai-discovery-runtime) |
+| `--enable-host-plane` | off | Add [runtime Plane C](/docs/ai-discovery/runtime) |
 
 These settings have no flag. Set them with `defenseclaw config set` or in `config.yaml`:
 
@@ -321,7 +321,7 @@ These settings have no flag. Set them with `defenseclaw config set` or in `confi
 | --- | --- | --- |
 | `ai_discovery.require_trusted_binary_paths` | off | Run only binaries below trusted folders ([trusted paths](#trusted-binary-paths)) |
 | `ai_discovery.include_skill_content_hashes` | on | Read skill folders to hash their contents |
-| `ai_discovery.include_skill_manifests` | off | Send SKILL.md text ([export](/docs/ai-discovery-export#skillmd-text)) |
+| `ai_discovery.include_skill_manifests` | off | Send SKILL.md text ([export](/docs/ai-discovery/export#skillmd-text)) |
 
 Signature packs are managed with `defenseclaw agent signatures` ([below](#signature-packs)); `discovery enable` has no `--signature-pack` flag.
 
@@ -344,7 +344,7 @@ In the standalone enterprise profile the gateway runs as a service account that 
 
 **On Windows** the gateway service scans every enrolled profile itself. Read it with `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise windows discovery` from an elevated PowerShell prompt.
 
-- The hook enumerator grants the service read access to each user's agent folders (`.claude`, `.codex`, `.cursor`, `.kiro`, `%LOCALAPPDATA%\hermes\skills` and the others) and to the IDE folders the [IDE plugin inventory](/docs/ai-discovery-ide-plugins#folders-granted-on-managed-windows) reads, and nothing else.
+- The hook enumerator grants the service read access to each user's agent folders (`.claude`, `.codex`, `.cursor`, `.kiro`, `%LOCALAPPDATA%\hermes\skills` and the others) and to the IDE folders the [IDE plugin inventory](/docs/ai-discovery/ide-plugins#folders-granted-on-managed-windows) reads, and nothing else.
 - Each signal found in a profile, and each agent process started from one, carries that account: `user.id` is the SID, `defenseclaw.user.id_kind` is `windows_sid`, `defenseclaw.user.name` the account name.
 - Folders outside the granted ones (such as the profile root that `scan_roots: ["~"]` names) are skipped without failing the scan.
 - Only enrolled profiles are read. A profile named in `enterprise.enrollment.exclude_users` is not read, its processes are left out, and its earlier components are reported `removed` once at the next scan; the enumerator also removes the read access it granted.
@@ -604,7 +604,7 @@ Discovery touches sensitive parts of the filesystem, so it collects as little as
 | No raw values by default | Environment variable *names* only, never values. Paths are hashed (`config_path_hash`, `binary_path_hash`); only basenames stay in the default redacted output |
 | Metadata-only model discovery | No tensor payloads, only bounded headers and small metadata files. Model servers: no inference or control routes, at most 1 MiB per response, 256 models and 24 endpoints, with per-request and per-pass time limits |
 | Lemonade API key | Only the least-privileged `LEMONADE_API_KEY` (never `LEMONADE_ADMIN_API_KEY`), sent only to an origin from explicit `LEMONADE_HOST`/`LEMONADE_PORT` or Lemonade's config after its `/live` check passes. Never stored in a signal, log or event |
-| IDE inventory is bounded and scoped | Small metadata files only, every path hashed, rows kept per user. See [IDE privacy and scope](/docs/ai-discovery-ide-plugins#privacy-and-scope) |
+| IDE inventory is bounded and scoped | Small metadata files only, every path hashed, rows kept per user. See [IDE privacy and scope](/docs/ai-discovery/ide-plugins#privacy-and-scope) |
 | Signed events | Continuous-discovery events carry a per-installation HMAC on the gateway envelope, so tampering after the gateway is detectable |
 | Sanitized on-demand reports | `agent discover --emit-otel` sends a sanitized report; the full report stays on your machine |
 | Scoped collection | Provider-domain and loopback checks follow `include_network_domains`; shell history and environment names have their own settings. Process discovery matches executable names, not arguments (on macOS the full command line is read only to recover a long name, then discarded) |

@@ -276,6 +276,10 @@ Claude Desktop keeps the engine in the user's own data folder, under `claude-cod
 | AI Discovery | Claude Desktop, whether Cowork is set up on the machine, the engine version, the VM bundle and its size, and the Cowork plugin names. See [AI Discovery](/docs/ai-discovery) |
 | Cowork's own window | No DefenseClaw hook warning or notice. A block shows in the model's reply, and an ask shows Cowork's own card ([Approval prompts](#approval-prompts)). Check `defenseclaw status`, `defenseclaw doctor` or the TUI instead |
 
+In the example below, an administrator deny rule blocked a shell command in a Cowork task on a managed Windows computer. Cowork's window shows no notice from DefenseClaw. The block shows in the model's reply, which names the rule.
+
+![Claude Desktop in Cowork mode: the task asked for a shell command, the tool call failed, and Claude's reply says the command was blocked by an organization policy and names the DefenseClaw rule](/images/cowork/block-in-cowork-windows.png)
+
 The user's identity comes from the operating system, never from Cowork's environment. On a per-user install the TUI Overview shows the Cowork state in its Configuration panel.
 
 ![The Overview tab of defenseclaw tui on macOS: the Configuration panel lists the agent claudecode and a Cowork row that says protected, with the time of the last event](/images/cowork/tui-overview-cowork-macos.png)
@@ -285,6 +289,14 @@ The user's identity comes from the operating system, never from Cowork's environ
   aspect="16/9"
   caption="Claude Desktop runs Cowork on a managed Mac. DefenseClaw allows a harmless command and blocks a command that matches an administrator deny rule, and each decision appears in Grafana."
 />
+
+A managed Mac runs Claude Desktop. A harmless shell command runs. A shell command that matches an administrator deny rule is blocked before it runs, and Claude tells the user which rule blocked it.
+
+![Claude Desktop in Cowork. The user asked to run a shell command that an administrator deny rule matches. Claude answers that the organization's DefenseClaw policy blocked it and names the rule.](/images/cowork/cowork-desktop-deny-block.png)
+
+Every hook decision reaches your observability stack. In Grafana Explore on Loki, `hook_decision` events for surface `cowork` list the allowed and the blocked command, with the rule that matched.
+
+![Grafana Explore on Loki lists hook_decision events for surface cowork and the user: action allow, or action block with the rule that matched.](/images/cowork/cowork-desktop-grafana-hook-decisions.png)
 
 ## VM sensor
 

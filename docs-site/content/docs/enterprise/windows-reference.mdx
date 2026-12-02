@@ -254,6 +254,23 @@ if ($sig.SignerCertificate) {
 you checked against `checksums.txt`. Hash-pinned files do not satisfy WDAC or
 AppLocker rules that require a publisher signature.
 
+To allow them, use path rules for `C:\Program Files\Cisco\DefenseClaw` and
+`C:\ProgramData\Cisco\DefenseClaw-ScannerRuntime`, where Setup starts
+`defenseclaw-scanners.exe`. An AppLocker hash rule uses AppLocker's own file
+hash, not the SHA-256 in `checksums.txt` or the payload manifest. To use hash
+rules, build them after Setup installed the files and merge them into your
+policy:
+
+```powershell
+$policy = 'C:\Program Files\Cisco\DefenseClaw', 'C:\ProgramData\Cisco\DefenseClaw-ScannerRuntime' |
+  ForEach-Object { Get-AppLockerFileInformation -Directory $_ -Recurse -FileType Exe } |
+  New-AppLockerPolicy -RuleType Hash -User Everyone -Xml
+$policy | Out-File -Encoding utf8 "$env:TEMP\defenseclaw-applocker.xml"
+Set-AppLockerPolicy -XmlPolicy "$env:TEMP\defenseclaw-applocker.xml" -Merge
+```
+
+The hashes change with every release, so build the rules again after each upgrade.
+
 `enterprise.trust` in the config can only narrow what the entry point accepts:
 `mode: authenticode` refuses a hash-pinned run (`1639`), also over a deployment
 installed hash-pinned ([Configuration](/docs/enterprise/configuration)).

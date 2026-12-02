@@ -39,6 +39,8 @@ defenseclaw tui
 
 ## Panels
 
+![DefenseClaw TUI Overview panel: the tab bar, hook call, block, finding and guardrail cards, the connector scope, services and enforcement summaries, and the Restart Gateway, Run Doctor and Scan AI Agents buttons](/images/tui/overview.png)
+
 | Key | Panel | What it shows |
 | --- | --- | --- |
 | `1` | Overview | Gateway status, the connectors you set up, the active policy and posture, the [config generation and policy digest](#config-generation-and-policy-digest), health |
@@ -55,7 +57,7 @@ defenseclaw tui
 | `9` | Audit | The audit trail ([below](#audit)) |
 | `A` | Activity | Output of commands you run. `l` (Mutations) lists config and policy changes, for example `/.env/NAME: unset -> set`; `h` goes back |
 | `V` | AI Discovery | Discovered AI agents, components and local models ([below](#ai-discovery-and-runtime)) |
-| `N` | Runtime | What actually ran: the [runtime planes](/docs/ai-discovery-runtime) and their findings |
+| `N` | Runtime | What actually ran: the [runtime planes](/docs/ai-discovery/runtime) and their findings |
 | `R` | Registries | Configured registries |
 | `P` | Policies | Posture per connector, opt-in packs, chains, rule families, policies, rule packs and sandbox packs ([below](#policies-panel-protection-center)) |
 | `0` | Setup | Setup tasks grouped by goal, and the config editor ([below](#setup-panel)) |
@@ -89,7 +91,7 @@ defenseclaw tui
 
 - **AI Discovery** (`V`) lists agents, components and local models, with model status and format. Detail adds recipe, modality, device, size and pinned state when the source reports them.
 - The Overview **AI Agents** metric leaves out `local_model` rows, so a large model cache cannot hide agents.
-- What discovery finds [inside an OpenShell sandbox](/docs/ai-discovery-inventory#inside-openshell-sandboxes) shows as separate rows tagged `Product (sandbox NAME)`.
+- What discovery finds [inside an OpenShell sandbox](/docs/ai-discovery/inventory#inside-openshell-sandboxes) shows as separate rows tagged `Product (sandbox NAME)`.
 - **Runtime** (`N`) reads the same gateway as `agent discovery runtime status`. WATCHING means every selected plane is running, with a coverage note. DEGRADED means a selected plane is unavailable.
 - Runtime has no Tetragon lines: only a managed Linux gateway reports Tetragon, and managed packages ship no TUI. See [Tetragon on a Linux fleet](/docs/enterprise/tetragon).
 
@@ -97,7 +99,7 @@ defenseclaw tui
 
 ### IDE plugins
 
-On Inventory (`6`), move to the **IDE plugins** sub-tab with `l` or Right (`h` or Left goes back). It lists what `defenseclaw agent ide-plugins` lists ([IDE plugin inventory](/docs/ai-discovery-ide-plugins)).
+On Inventory (`6`), move to the **IDE plugins** sub-tab with `l` or Right (`h` or Left goes back). It lists what `defenseclaw agent ide-plugins` lists ([IDE plugin inventory](/docs/ai-discovery/ide-plugins)).
 
 | Column | Values |
 | --- | --- |

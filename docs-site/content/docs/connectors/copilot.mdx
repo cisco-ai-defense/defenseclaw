@@ -138,6 +138,8 @@ VS Code runs Copilot agent sessions on one of two harnesses ([hooks](https://cod
 
 On a managed computer the administrator sets this agent up in the managed config; see [On a managed computer](/docs/connectors/switching-connectors#on-a-managed-computer). Setup, Check it and Disable on this page are per-user commands: on native Windows `defenseclaw.exe` refuses `setup copilot`. The administrator manages Copilot CLI under `guardrail.connectors.copilot` and applies it as in [Change the config](/docs/enterprise/lifecycle#change-the-config).
 
+On managed computers, use Copilot CLI 1.0.21 or later: managed hooks from 1.0.18 to 1.0.20 are not applied, and their tool calls run with no decision.
+
 The lifecycle's `machine_policy.copilot` summary reports `ownership`, `owned_entries` and `foreign_entries`. It does not include harness settings, VS Code versions or Local hook and plugin coverage; for those, run the administrator's `enterprise policy show --connector copilot` command.
 
 ### VS Code policies

@@ -27,7 +27,7 @@ Every [OpenShell sandbox](/docs/sandboxes) writes records into the standard [obs
 | A process OpenShell launched or ended, an SSH session, a model call | `log.sandbox.process`, `log.sandbox.ssh`, `log.sandbox.inference` | `tool.activity`, `compliance.activity`, `model.io` | From OpenShell's own reports. Process and SSH records are paced per sandbox. An inference record names the provider, model, status and latency, never the content. |
 | A process joined or left the [process tree](/docs/sandboxes/first-session) | `log.sandbox.process_tree` | `agent.lifecycle` | Only for a sandbox whose tree is on (`observe.process_tree`, or `sandbox run --process-tree`). Carries the parent and the ancestry. |
 | The integration's health | `log.subsystem.lifecycle`, `.ready`, `.degraded`, `.restored` | `platform.health` | Subsystem `openshell`. A transition is always written to local SQLite. |
-| An AI component found inside a sandbox | `ai_component.*` | `ai.discovery` | Carries `defenseclaw.sandbox.id` and `defenseclaw.sandbox.name`. See [AI discovery](/docs/ai-discovery-inventory#inside-openshell-sandboxes). |
+| An AI component found inside a sandbox | `ai_component.*` | `ai.discovery` | Carries `defenseclaw.sandbox.id` and `defenseclaw.sandbox.name`. See [AI discovery](/docs/ai-discovery/inventory#inside-openshell-sandboxes). |
 | A hook decision | `log.compat.hook_decision` | | Carries the sandbox id and name of the binding that authenticated the hook, so a verdict joins to its sandbox. |
 
 The audit actions behind them are `sandbox-lifecycle`, `sandbox-workspace`,
@@ -178,7 +178,9 @@ To work out what an agent did in a sandbox, from the records alone:
    {service_name="defenseclaw"} | defenseclaw_sandbox_name="myapp-claude" | defenseclaw_event_name="egress.blocked"
    ```
 
-   Another destination (Splunk, a file) holds the same records: filter on `defenseclaw.sandbox.name` there. In Splunk, the audit action names the kind of record.
+   Another destination (Splunk, a file) holds the same records: filter on `defenseclaw.sandbox.name` there. In Splunk, the audit action names the kind of record. This search counts a two-hour session's records by action (the search term is that sandbox's name):
+
+   ![Splunk search over index=defenseclaw_local for one sandbox's name, then spath and stats count by action, over the last two hours: sandbox-egress, connector-hook, hook_decision, sandbox-process, ai_discovery, sandbox-activity and sandbox-lifecycle, each with its count](/images/splunk/sandbox-actions.png)
 
 4. Treat a program's name and arguments as the agent's own words. The tree samples every 5 seconds, so a process shorter than that is missing from it. A connection's program is what OpenShell reports, and its parents appear only for a process the tree saw. The model provider's traffic does not go through the egress proxy, so it has no byte counts, only OpenShell's `log.sandbox.inference` records.
 

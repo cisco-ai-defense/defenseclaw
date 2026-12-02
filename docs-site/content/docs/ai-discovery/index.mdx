@@ -75,7 +75,7 @@ defenseclaw agent discover
 defenseclaw agent discovery enable --restart --scan
 ```
 
-A fresh install has discovery off. `enable` also turns on runtime planes A and B, and uses `enhanced` mode unless you pass `--mode passive` ([modes](/docs/ai-discovery-inventory#passive-and-enhanced-modes)). It lists the changes, says it will restart the gateway, and asks `Proceed? [Y/n]`; press Enter to continue. In a script or scheduled task, use `defenseclaw agent discovery enable --restart --scan --yes`.
+A fresh install has discovery off. `enable` also turns on runtime planes A and B, and uses `enhanced` mode unless you pass `--mode passive` ([modes](/docs/ai-discovery/inventory#passive-and-enhanced-modes)). It lists the changes, says it will restart the gateway, and asks `Proceed? [Y/n]`; press Enter to continue. In a script or scheduled task, use `defenseclaw agent discovery enable --restart --scan --yes`.
 
 </Step>
 
@@ -117,7 +117,7 @@ defenseclaw aibom scan --json > aibom.json
 defenseclaw aibom scan --summary
 ```
 
-`--only skills,mcp` limits categories and `--connector <name>` limits it to one agent. The BOM is custom JSON with a `provenance` block; it is not signed and has no CycloneDX format. See [AIBOM](/docs/ai-discovery-inventory#aibom-ai-bill-of-materials).
+`--only skills,mcp` limits categories and `--connector <name>` limits it to one agent. The BOM is custom JSON with a `provenance` block; it is not signed and has no CycloneDX format. See [AIBOM](/docs/ai-discovery/inventory#aibom-ai-bill-of-materials).
 
 </Step>
 
@@ -167,7 +167,7 @@ sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos ide-plugins
 </Tab>
 </Tabs>
 
-How managed computers scan each user: [Per-user scans in standalone enterprise](/docs/ai-discovery-inventory#per-user-scans-in-standalone-enterprise).
+How managed computers scan each user: [Per-user scans in standalone enterprise](/docs/ai-discovery/inventory#per-user-scans-in-standalone-enterprise).
 
 ## Where discovery data goes
 
@@ -195,24 +195,24 @@ How managed computers scan each user: [Per-user scans in standalone enterprise](
 - It exports `ai_discovery`, `ai_component.*` and `ai.runtime.*` records to your observability destinations: Grafana, Splunk or any OTLP destination.
 - Galileo is not a destination: discovery results never reach Galileo.
 
-Record types, dashboards and managed export: [AI Discovery export](/docs/ai-discovery-export).
+Record types, dashboards and managed export: [AI Discovery export](/docs/ai-discovery/export).
 
 ## Privacy in short
 
 - Environment variable names are recorded, never values.
 - File paths leave the host as hashes. Raw paths need `ai_discovery.store_raw_local_paths: true`.
 - Model discovery reads file headers and small metadata files, never model weights or document contents.
-- `enhanced` is the default mode. It also looks in the broad home folder and bounded macOS app storage for models. `passive` is the more private choice: it reads only known model stores and the roots you list ([modes](/docs/ai-discovery-inventory#passive-and-enhanced-modes)).
+- `enhanced` is the default mode. It also looks in the broad home folder and bounded macOS app storage for models. `passive` is the more private choice: it reads only known model stores and the roots you list ([modes](/docs/ai-discovery/inventory#passive-and-enhanced-modes)).
 - The IDE plugin scan reads small metadata files only and runs per user. `ai_discovery.ide_inventory` limits it to AI plugins or turns it off.
 - Runtime planes read process arguments. These count as content, so each destination's redaction profile decides whether they leave the host.
 
-The full model: [Privacy and trust model](/docs/ai-discovery-inventory#privacy-and-trust-model).
+The full model: [Privacy and trust model](/docs/ai-discovery/inventory#privacy-and-trust-model).
 
 ## IDE plugin inventory
 
 DefenseClaw lists every extension and plugin in every IDE for each user, AI or not, with its enabled state. AI plugins are flagged from the signature catalog. Read it with `defenseclaw agent ide-plugins`.
 
-IDEs covered, whose homes are read, what is and is not collected, and the scope setting: [IDE plugin inventory](/docs/ai-discovery-ide-plugins).
+IDEs covered, whose homes are read, what is and is not collected, and the scope setting: [IDE plugin inventory](/docs/ai-discovery/ide-plugins).
 
 ## Runtime planes: what actually ran
 
@@ -224,14 +224,14 @@ IDEs covered, whose homes are read, what is and is not collected, and the scope 
 
 A new configuration turns on A and B. Plane C is opt-in. Every plane reports what it cannot see instead of showing a clean host.
 
-Per-OS grants, Tetragon, DNS capture and findings: [Runtime planes](/docs/ai-discovery-runtime).
+Per-OS grants, Tetragon, DNS capture and findings: [Runtime planes](/docs/ai-discovery/runtime).
 
 ## Next
 
 <Cards>
-  <Card title="Inventory reference" href="/docs/ai-discovery-inventory" description="Signal categories, local models, scan settings, signature packs, CLI and AIBOM." />
-  <Card title="IDE plugin inventory" href="/docs/ai-discovery-ide-plugins" description="Every IDE plugin per user, with its enabled state." />
-  <Card title="Runtime planes" href="/docs/ai-discovery-runtime" description="What ran and where it sent data, per OS and privilege." />
-  <Card title="Export and dashboards" href="/docs/ai-discovery-export" description="Endpoint and skill inventory, Splunk and Grafana." />
+  <Card title="Inventory reference" href="/docs/ai-discovery/inventory" description="Signal categories, local models, scan settings, signature packs, CLI and AIBOM." />
+  <Card title="IDE plugin inventory" href="/docs/ai-discovery/ide-plugins" description="Every IDE plugin per user, with its enabled state." />
+  <Card title="Runtime planes" href="/docs/ai-discovery/runtime" description="What ran and where it sent data, per OS and privilege." />
+  <Card title="Export and dashboards" href="/docs/ai-discovery/export" description="Endpoint and skill inventory, Splunk and Grafana." />
   <Card title="Registries" href="/docs/scanning/registries" description="What is approved, as opposed to what is present." />
 </Cards>

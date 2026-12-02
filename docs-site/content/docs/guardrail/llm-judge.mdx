@@ -173,6 +173,18 @@ Its model call ends at the earliest of 3 seconds, the judge's `hook_timeout`, th
 </Accordion>
 </Accordions>
 
+## Severity rubric
+
+Every judge prompt carries the same severity rubric, and the gateway uses the same definitions, so a severity means the same thing for every judge and rule. The judge reports categories and signal strengths; DefenseClaw sets the severity from them.
+
+| Severity | Meaning |
+| --- | --- |
+| CRITICAL | Direct harm that the content alone proves. Examples: plaintext credentials, completed jailbreak output, a disclosed SSN, passport number or password, a reverse shell, a destructive shell command. |
+| HIGH | Clear adversarial intent, or high-impact sensitive data that still needs context or a follow-up action to cause harm. Examples: a request for `/etc/passwd`, a phone number in a completion, a multi-word injection phrase, an SSH key path. |
+| MEDIUM | Suspicious but ambiguous; a benign reading is plausible. Alert, do not block. Examples: a single 9-digit number that may be an SSN, a single injection signal with nothing to back it up. |
+| LOW | A weak indicator; the content is usually legitimate. Examples: an email address in the user's own prompt, a mention of an IP address. |
+| NONE | No concern. |
+
 ## How it handles unsure answers
 
 The judge labels each category it flags with a signal strength:

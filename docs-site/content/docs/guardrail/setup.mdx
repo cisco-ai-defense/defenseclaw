@@ -107,7 +107,7 @@ With the `default` pack in action mode:
 Observe mode does not enforce policy findings, whatever the levels say. Hook fail mode and proxy availability still apply.
 
 <Callout type="warn">
-One rule still acts in observe mode: an agent that changes DefenseClaw's own files, such as a copy into `~/.defenseclaw` (rule `tamper.detector_state_write`). The `strict` pack blocks it in every mode, on a managed host that uses it too. The default and permissive packs, a managed install's default pack included, only raise a HIGH alert, in every mode; they do not block it.
+One rule still acts in observe mode: an agent that writes, deletes or changes DefenseClaw's own state in `~/.defenseclaw` (rule `tamper.detector_state_write`). That state is the files `.env`, `config.yaml`, `confidence_policy.yaml`, `guardrail_runtime.json`, `device.key`, `picked_connector`, `custom-providers.json`, `audit.db`, `judge.db` and `judge_bodies.db` (with their `-wal` and `-shm` files), and anything under `cache/`, `hooks/`, `installer/`, `policies/`, `previous/installer/`, `quarantine/`, `receipts/` and `registries/`. Other files in that folder are not covered. The `strict` pack blocks it in every mode, on a managed host that uses it too. The default and permissive packs, a managed install's default pack included, only raise a HIGH alert, in every mode; they do not block it.
 </Callout>
 
 ```bash

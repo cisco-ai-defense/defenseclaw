@@ -230,7 +230,7 @@ So a domain group applies only after the user signs in at the desktop. Until the
 | Account name and groups | Open Directory. Every install reports directory `local` and source `macos_opendirectory` | Verified |
 | Kerberos principal and AD mobile account | `dscl /Search` `AuthenticationAuthority` (enterprise only) | Verified |
 | AD domain | `dsconfigad -show` (enterprise only) | Verified |
-| Device SSO provider (Entra or Okta) | `app-sso platform -s`: Microsoft Company Portal for Entra ID, an Okta Verify bundle for Okta (enterprise only) | Verified |
+| Device SSO provider (Entra or Okta) | `app-sso platform -s`: Microsoft Company Portal for Entra ID, an Okta Verify bundle for Okta (Preview; enterprise only) | Verified |
 | The user's Platform SSO login | `AltSecurityIdentities` of the account record (`PlatformSSO:<upn>`), which only privileged code can write. It becomes the account's UPN and principal; accounts that never registered stay `local` (enterprise only) | Verified |
 | Entra or Okta groups through Platform SSO | None reach the macOS group database | None |
 | Kerberos principal of the session | The default `API:` cache from `/usr/bin/klist --json` at most once per 5 minutes, or a `FILE:` cache named by `KRB5CCNAME` or `krb5.conf` | Claimed |

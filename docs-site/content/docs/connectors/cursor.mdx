@@ -138,7 +138,7 @@ DefenseClaw builds the image, but `defenseclaw sandbox run cursor` refuses it, b
 ## Limits
 
 - Cursor runs Enterprise, Team, Project and User hooks and merges them in that priority. DefenseClaw owns only the user hook on a per-user install, and cannot prove that a higher-priority source is absent or detect a conflict; it reports the limitation instead.
-- Some Cursor Agent CLI builds do not send `beforeSubmitPrompt` although `hooks.json` registers it. Prompts then reach the model, also with the gateway stopped; tool hooks still block. `defenseclaw status` and `enterprise verify` warn about this. Look for `beforeSubmitPrompt` rows with `hook_decision` in the audit log before you count on prompt coverage.
+- Cursor Agent CLI 2026.10.01 does not send `beforeSubmitPrompt` although `hooks.json` registers it; later builds do. Prompts then reach the model, also with the gateway stopped; tool hooks still block. `defenseclaw status` and `enterprise verify` warn about this. Look for `beforeSubmitPrompt` rows with `hook_decision` in the audit log before you count on prompt coverage.
 - In action mode, Cursor Agent CLI drops a refused prompt without showing why, whether the gateway is running or stopped. See [A refused prompt disappears](#troubleshooting).
 - Cursor Agent cannot run in an OpenShell sandbox yet.
 - Some PowerShell command shapes are not fully read on Windows; the LLM judge is the second layer.

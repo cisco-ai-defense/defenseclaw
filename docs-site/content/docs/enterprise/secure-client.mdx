@@ -467,7 +467,7 @@ Every complete inventory collection is stored in local SQLite, with one
 `ai_component.observed` record per item. Incomplete or over-limit collections stay
 local as diagnostics. Per-user and standalone installs send the same collections
 under the operator names (`connector_inventory` and so on) to their own destinations
-([Endpoint inventory](/docs/ai-discovery-export#endpoint-inventory)). A Secure Client
+([Endpoint inventory](/docs/ai-discovery/export#endpoint-inventory)). A Secure Client
 host has no IDE plugin inventory.
 
 </Accordion>
@@ -475,7 +475,7 @@ host has no IDE plugin inventory.
 
 The gateway sends Cisco AI Defense every skill the enrolled agents load, with its
 content hash, state, scope, home-relative location, the agents that read it and its
-publisher ([Skill inventory](/docs/ai-discovery-export#skill-inventory)). Nothing
+publisher ([Skill inventory](/docs/ai-discovery/export#skill-inventory)). Nothing
 needs to be turned on.
 
 The Secure Client installers also send the text of each skill's SKILL.md: the config

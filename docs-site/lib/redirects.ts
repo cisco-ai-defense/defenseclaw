@@ -325,6 +325,13 @@ export const legacyRedirects: Record<string, string> = {
 
   'substrate/features': '/docs/substrate/agents/',
   'substrate/how-it-works': '/docs/substrate/',
+
+  // 2026-12-02: the AI Discovery pages moved into one ai-discovery/ folder, so the
+  // sidebar shows one AI Discovery group (owner).
+  'ai-discovery-export': '/docs/ai-discovery/export/',
+  'ai-discovery-ide-plugins': '/docs/ai-discovery/ide-plugins/',
+  'ai-discovery-inventory': '/docs/ai-discovery/inventory/',
+  'ai-discovery-runtime': '/docs/ai-discovery/runtime/',
 };
 
 export function legacyRedirectFor(slug: string[] | undefined): string | undefined {

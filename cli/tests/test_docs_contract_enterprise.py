@@ -373,7 +373,7 @@ FACTS = [
     ('macos_protected_folder_skip_is_partial', [
         (('enterprise/macos.mdx',),
          'protected folders were not scanned'),
-        (('enterprise/macos.mdx', 'ai-discovery.mdx'),
+        (('enterprise/macos.mdx', 'ai-discovery/index.mdx'),
          '`detector_errors.macos_privacy`'),
     ]),
     ('fg04a_windows_plugin_refusal_is_structured', [
@@ -473,7 +473,7 @@ FACTS = [
          'A verified UID, SID or agent'),
     ]),
     ('gap_0349_ide_inventory_counts_four_ai_plugins', [
-        (('ai-discovery-ide-plugins.mdx',),
+        (('ai-discovery/ide-plugins.mdx',),
          '7 plugin(s) shown; 7 in total, 4 AI'),
     ]),
     ('gap_0350_current_kernel_feed_line_has_text_fallback', [

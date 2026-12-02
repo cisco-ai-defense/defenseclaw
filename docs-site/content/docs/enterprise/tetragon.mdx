@@ -203,6 +203,8 @@ Each line is a pass (`✓`), a warning (`!`), a failure (`✗`) or information (
   ]}
 />
 
+![tetragon verify --ready-for consume on a RHEL 9 computer that passes: Tetragon installed and running, its API a root-owned unix socket, version 1.7.1 supported, the sensor helper reading events, loopback metrics and health listeners, Plane C on and recorded by the gateway, no policy left without a helper, four of your policies loaded and read only, and the closing line Ready: this host runs consume as its config asks](/images/tetragon/terminal-tetragon-verify-consume.png)
+
 </Step>
 <Step>
 
@@ -332,6 +334,8 @@ defenseclaw_guardrail_mode: action   # the kernel controls deny only for connect
     { type: "out", text: "their burn-in completes." },
   ]}
 />
+
+![tetragon verify --ready-for enforce on a computer that runs observe: the checks, the burn-in table with two users reset by a hit (each hit with its control, path and binary) and one still measuring, and the enterprise.tetragon block to approve with mode enforce and the enforce_ack digest](/images/tetragon/terminal-tetragon-verify-enforce.png)
 
 Once a ring enforces, `status` shows each user as enforcing, in monitor mode because another user's native agent holds the one deny anchor, or with no agent installed. A ring with `burn_in: 0` warns `kernel_burn_in_skipped`; keep a burn-in in production.
 

@@ -36,7 +36,7 @@ DOCS = ROOT / "docs-site/content/docs"
             ("The Copilot status row lists both settings", "status says why"),
         ),
         (
-            "ai-discovery-inventory.mdx",
+            "ai-discovery/inventory.mdx",
             (
                 "defenseclaw agent components show ai",
                 "defenseclaw agent components history ai",
