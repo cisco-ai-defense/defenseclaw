@@ -14,9 +14,9 @@ import struct
 import sys
 from pathlib import Path
 
-SIZE = 22608  # sizeof(struct dc_shield_policy)
-VERSION = 1  # DC_POLICY_VERSION
-AGENT_MAX, TARGET_MAX = 16, 64
+SIZE = 24656  # sizeof(struct dc_shield_policy)
+VERSION = 2  # DC_POLICY_VERSION
+AGENT_MAX, TARGET_MAX, ANCHOR_MAX = 16, 64, 128
 
 
 def main():
@@ -30,13 +30,14 @@ def main():
     data = args.input.read_bytes()
     if len(data) != SIZE:
         sys.exit(f"gen_rodata.py: {args.input} has {len(data)} bytes; the shield's policy has {SIZE}")
-    version, agents, targets = struct.unpack_from("<III", data)
+    version, agents, targets, anchors = struct.unpack_from("<IIII", data)
     if version != VERSION:
         sys.exit(f"gen_rodata.py: policy version {version}; this shield reads version {VERSION}")
-    if agents > AGENT_MAX or targets > TARGET_MAX:
-        sys.exit(f"gen_rodata.py: {agents} agents / {targets} targets exceed {AGENT_MAX} / {TARGET_MAX}")
-    if agents == 0 or targets == 0:
-        sys.exit("gen_rodata.py: the policy names no agent or no target; it would protect nothing")
+    if agents > AGENT_MAX or targets > TARGET_MAX or anchors > ANCHOR_MAX:
+        sys.exit(f"gen_rodata.py: {agents} agents / {targets} targets / {anchors} agent files exceed"
+                 f" {AGENT_MAX} / {TARGET_MAX} / {ANCHOR_MAX}")
+    if agents == 0 or targets == 0 or anchors == 0:
+        sys.exit("gen_rodata.py: the policy names no agent, no agent file or no target; it would protect nothing")
     args.output.write_bytes(data)
 
 

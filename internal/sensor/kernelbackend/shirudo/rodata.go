@@ -33,16 +33,22 @@ const (
 	Depth         = 4  // file name and three folders: the deepest catalog name (TestDepthCoversTheCatalog)
 	AgentMax      = 16
 	TargetMax     = 64
-	PolicyVersion = 1
+	AnchorMax     = 128 // planned agent files (device, inode)
+	PolicyVersion = 2
 
 	globSize    = 2*GlobMax + 4
 	patternSize = Depth * globSize
 	agentSize   = patternSize + 4
 	targetSize  = patternSize + 4 + 2 + 2 + 1 + 3
+	anchorSize  = 8 + 4 + 4
 	headerSize  = 16
 
+	agentsAt  = headerSize
+	targetsAt = agentsAt + AgentMax*agentSize
+	anchorsAt = targetsAt + TargetMax*targetSize
+
 	// PolicySize is sizeof(struct dc_shield_policy).
-	PolicySize = headerSize + AgentMax*agentSize + TargetMax*targetSize
+	PolicySize = anchorsAt + AnchorMax*anchorSize
 )
 
 // Op is a set of operations a target covers (DC_OP_* in policy.h).
@@ -157,12 +163,17 @@ func (p Pattern) String() string {
 	return strings.Join(parts, "/")
 }
 
-// Match reports whether the shield would match a cleaned absolute path,
-// with the shield's own rules (it compares only the first and the last
-// GlobMax bytes of each name). Tests and verify use it to show what a
-// policy covers.
+// Match reports whether the shield would match a cleaned absolute path on
+// one filesystem, with the shield's own rules: it compares only the first
+// and the last GlobMax bytes of each name, and the filesystem's root folder
+// is a name of its own, "/", as the kernel names that dentry. A folder that
+// is the root of another mount is also "/" to the kernel, which is why the
+// plan refuses homes and agent folders that are mount roots.
 func (p Pattern) Match(file string) bool {
 	names := lastNames(file)
+	if len(names) < Depth && path.IsAbs(file) {
+		names = append(names, "/")
+	}
 	for i, g := range p.Part {
 		if !g.Used {
 			continue
@@ -222,6 +233,23 @@ type Agent struct {
 	Connector uint32
 }
 
+// FileID is a file as the shield's exec check sees it: the inode number and
+// the device in the kernel's own encoding (major << 20 | minor, as
+// inode->i_sb->s_dev), which is not stat's st_dev encoding (KernelDev).
+type FileID struct {
+	Dev uint32
+	Ino uint64
+}
+
+// Anchor is one agent file the plan resolved: an exec is the agent only when
+// the executed file is this one (same device and inode) and its names match
+// Agents[Agent].Exe. Path is where the plan found it; it is not encoded.
+type Anchor struct {
+	Agent int
+	File  FileID
+	Path  string
+}
+
 // Target is one protected file pattern.
 type Target struct {
 	File Pattern
@@ -239,8 +267,26 @@ type Target struct {
 type Policy struct {
 	Agents  []Agent
 	Targets []Target
-	// rules carries the builder's control IDs and is not serialized into rodata.
+	Anchors []Anchor
+	// rules carries the builder's control IDs and homes the folders whose
+	// names the targets use; the rule table records both, the rodata neither.
 	rules []RuleEntry
+	homes []string
+}
+
+// Anchored reports what the shield's exec check decides for an exec of
+// file, whose identity is id: the connector bit of the agent it is, or false
+// when it is no agent (dc_shield_exec in agent-shield.bpf.c).
+func (p Policy) Anchored(file string, id FileID) (uint32, bool) {
+	for _, anchor := range p.Anchors {
+		if anchor.File != id || anchor.Agent < 0 || anchor.Agent >= len(p.Agents) {
+			continue
+		}
+		if agent := p.Agents[anchor.Agent]; agent.Exe.Match(file) {
+			return agent.Connector, true
+		}
+	}
+	return 0, false
 }
 
 // ErrLimit is returned when a policy does not fit the rodata.
@@ -253,6 +299,21 @@ func (p Policy) Validate() error {
 	}
 	if len(p.Targets) > TargetMax {
 		return fmt.Errorf("%w: %d targets, at most %d", ErrLimit, len(p.Targets), TargetMax)
+	}
+	if len(p.Anchors) > AnchorMax {
+		return fmt.Errorf("%w: %d agent files, at most %d", ErrLimit, len(p.Anchors), AnchorMax)
+	}
+	anchored := make([]bool, len(p.Agents))
+	for i, a := range p.Anchors {
+		if a.Agent < 0 || a.Agent >= len(p.Agents) || a.File.Ino == 0 {
+			return fmt.Errorf("shirudo: agent file %d (%s) names agent %d of %d, inode %d", i, a.Path, a.Agent, len(p.Agents), a.File.Ino)
+		}
+		anchored[a.Agent] = true
+	}
+	for i, ok := range anchored {
+		if !ok {
+			return fmt.Errorf("shirudo: agent pattern %d (%s) has no agent file, so no exec would anchor it", i, p.Agents[i].Exe)
+		}
 	}
 	for i, a := range p.Agents {
 		if a.Connector == 0 {
@@ -301,13 +362,20 @@ func (p Policy) MarshalBinary() ([]byte, error) {
 	le.PutUint32(out[0:], PolicyVersion)
 	le.PutUint32(out[4:], uint32(len(p.Agents)))
 	le.PutUint32(out[8:], uint32(len(p.Targets)))
+	le.PutUint32(out[12:], uint32(len(p.Anchors)))
 	for i, a := range p.Agents {
-		at := headerSize + i*agentSize
+		at := agentsAt + i*agentSize
 		putPattern(out[at:], a.Exe)
 		le.PutUint32(out[at+patternSize:], a.Connector)
 	}
+	for i, a := range p.Anchors {
+		at := anchorsAt + i*anchorSize
+		le.PutUint64(out[at:], a.File.Ino)
+		le.PutUint32(out[at+8:], a.File.Dev)
+		le.PutUint32(out[at+12:], uint32(a.Agent))
+	}
 	for i, t := range p.Targets {
-		at := headerSize + AgentMax*agentSize + i*targetSize
+		at := targetsAt + i*targetSize
 		putPattern(out[at:], t.File)
 		le.PutUint32(out[at+patternSize:], t.Connectors)
 		le.PutUint16(out[at+patternSize+4:], t.Rule)

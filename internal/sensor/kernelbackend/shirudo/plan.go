@@ -48,6 +48,9 @@ type PlanInput struct {
 	Connectors map[string]bool
 	// Enforce is false for a signed observe policy.
 	Enforce bool
+	// Files reads the agent files' identities and the mount roots; nil
+	// reads this host (HostFiles).
+	Files PlanFiles
 }
 
 // BuildPlan translates the selected controls and resolved native CLI installs
@@ -87,17 +90,21 @@ func BuildPlan(in PlanInput) (Policy, error) {
 		needHomes = needHomes || len(control.Files) != 0
 		controls = append(controls, control)
 	}
-	agents, homes, mask, err := planAgents(in, needHomes)
+	files := in.Files
+	if files == nil {
+		files = hostPlanFiles()
+	}
+	agents, anchors, homes, mask, err := planAgents(in, files, needHomes)
 	if err != nil {
 		return Policy{}, err
 	}
-	policy := Policy{Agents: agents}
+	policy := Policy{Agents: agents, Anchors: anchors, homes: homes}
 	for _, control := range controls {
 		rule, ok := ruleIndexes[control.ID]
 		if !ok {
 			return Policy{}, fmt.Errorf("shirudo: no rule index for %s", control.ID)
 		}
-		targets, err := planTargets(in.FS, homes, control)
+		targets, err := planTargets(in.FS, files, homes, control)
 		if err != nil {
 			return Policy{}, fmt.Errorf("shirudo: %s: %w", control.ID, err)
 		}
@@ -144,7 +151,7 @@ type planTarget struct {
 	ops     Op
 }
 
-func planTargets(fsys kernelpolicy.FS, homes []string, control kernel.Control) (map[string]planTarget, error) {
+func planTargets(fsys kernelpolicy.FS, host PlanFiles, homes []string, control kernel.Control) (map[string]planTarget, error) {
 	targets := make(map[string]planTarget)
 	fileOps, linkOps := credentialFileOps, dirOps
 	if control.Access == kernel.AccessWrite {
@@ -179,7 +186,7 @@ func planTargets(fsys kernelpolicy.FS, homes []string, control kernel.Control) (
 			{folders, dirOps},
 		} {
 			for _, file := range group.names {
-				if err := addHomeTarget(targets, home, file, group.ops); err != nil {
+				if err := addHomeTarget(targets, host, home, file, group.ops); err != nil {
 					return nil, err
 				}
 			}
@@ -188,7 +195,7 @@ func planTargets(fsys kernelpolicy.FS, homes []string, control kernel.Control) (
 	return targets, nil
 }
 
-func addHomeTarget(targets map[string]planTarget, home, file string, ops Op) error {
+func addHomeTarget(targets map[string]planTarget, files PlanFiles, home, file string, ops Op) error {
 	relative, ok := strings.CutPrefix(file, home+"/")
 	if !ok {
 		return fmt.Errorf("resolved path leaves its home")
@@ -196,6 +203,18 @@ func addHomeTarget(targets map[string]planTarget, home, file string, ops Op) err
 	pattern, err := literalPattern(relative)
 	if err != nil {
 		return fmt.Errorf("resolved path: %w", err)
+	}
+	// The kernel names a mount's root "/": a mount inside the home hides
+	// the names the pattern needs.
+	for name := file; name != home; name = path.Dir(name) {
+		root, err := files.MountRoot(name)
+		if err != nil {
+			return fmt.Errorf("read the mounts of %s: %w", name, err)
+		}
+		if root {
+			return fmt.Errorf("%s is the root of its own mount inside home %s: the shield matches names within one filesystem"+
+				" and cannot see that folder's name", name, home)
+		}
 	}
 	if targets[relative].ops&ops == ops {
 		return nil
@@ -219,10 +238,19 @@ func addTarget(targets map[string]planTarget, pattern Pattern, ops Op) error {
 	return nil
 }
 
-func planAgents(in PlanInput, needHomes bool) ([]Agent, []string, uint32, error) {
+// planFile is one resolved agent file: the pattern its exec must match and
+// the identity it must have.
+type planFile struct {
+	pattern Pattern
+	id      FileID
+	path    string
+}
+
+func planAgents(in PlanInput, files PlanFiles, needHomes bool) ([]Agent, []Anchor, []string, uint32, error) {
 	patterns := make(map[Pattern]string)
 	homes := make(map[int]string)
 	connectors := make(map[string]uint32)
+	var planned []planFile
 	for _, install := range in.Installs {
 		connector := install.Connector
 		if len(install.Native) == 0 || !kernelpolicy.IsCLIConnector(connector) ||
@@ -234,15 +262,24 @@ func planAgents(in PlanInput, needHomes bool) ([]Agent, []string, uint32, error)
 			home = in.Homes[install.UID]
 			if needHomes {
 				if in.FS == nil || !cleanAbsolute(home) {
-					return nil, nil, 0, fmt.Errorf("shirudo: native %s install requires a host filesystem and absolute home", connector)
+					return nil, nil, nil, 0, fmt.Errorf("shirudo: native %s install requires a host filesystem and absolute home", connector)
 				}
 				real, err := in.FS.EvalSymlinks(home)
 				if err != nil || !cleanAbsolute(real) {
-					return nil, nil, 0, fmt.Errorf("shirudo: cannot resolve home of native %s install", connector)
+					return nil, nil, nil, 0, fmt.Errorf("shirudo: cannot resolve home of native %s install", connector)
 				}
 				info, err := in.FS.Stat(real)
 				if err != nil || !info.IsDir() {
-					return nil, nil, 0, fmt.Errorf("shirudo: home of native %s install is not a directory", connector)
+					return nil, nil, nil, 0, fmt.Errorf("shirudo: home of native %s install is not a directory", connector)
+				}
+				root, err := files.MountRoot(real)
+				if err != nil {
+					return nil, nil, nil, 0, fmt.Errorf("shirudo: read the mounts of home %s: %w", real, err)
+				}
+				if root {
+					return nil, nil, nil, 0, fmt.Errorf("shirudo: home %s is the root of its own mount (a network, automounted or"+
+						" bind-mounted home): the shield matches names within one filesystem and cannot see that home's name,"+
+						" so it does not plan for it", real)
 				}
 				home = real
 			}
@@ -250,24 +287,29 @@ func planAgents(in PlanInput, needHomes bool) ([]Agent, []string, uint32, error)
 		}
 		for _, exe := range install.Native {
 			versioned := home != "" && kernelpolicy.IsVersionedInstallPath(connector, home, exe)
-			pattern, err := hostPattern(exe, versioned)
+			pattern, err := hostPattern(exe, versioned, files.MountRoot)
 			if err != nil {
-				return nil, nil, 0, fmt.Errorf("shirudo: native %s install: %w", connector, err)
+				return nil, nil, nil, 0, fmt.Errorf("shirudo: native %s install: %w", connector, err)
 			}
+			id, err := files.Identity(exe)
+			if err != nil {
+				return nil, nil, nil, 0, fmt.Errorf("shirudo: native %s install: %w", connector, err)
+			}
+			planned = append(planned, planFile{pattern: pattern, id: id, path: exe})
 			for prior, owner := range patterns {
 				if owner != connector && anchorsOverlap(prior, pattern) {
-					return nil, nil, 0, fmt.Errorf("shirudo: %s and %s native install patterns overlap", owner, connector)
+					return nil, nil, nil, 0, fmt.Errorf("shirudo: %s and %s native install patterns overlap", owner, connector)
 				}
 			}
 			patterns[pattern] = connector
 			if len(patterns) > AgentMax {
-				return nil, nil, 0, fmt.Errorf("%w: more than %d native agent patterns", ErrLimit, AgentMax)
+				return nil, nil, nil, 0, fmt.Errorf("%w: more than %d native agent patterns", ErrLimit, AgentMax)
 			}
 		}
 		connectors[connector] = 0
 	}
 	if len(patterns) == 0 {
-		return nil, nil, 0, fmt.Errorf("shirudo: no selected native CLI install to anchor")
+		return nil, nil, nil, 0, fmt.Errorf("shirudo: no selected native CLI install to anchor")
 	}
 
 	var mask uint32
@@ -282,22 +324,59 @@ func planAgents(in PlanInput, needHomes bool) ([]Agent, []string, uint32, error)
 	}
 	slices.SortFunc(agents, func(a, b Agent) int { return strings.Compare(a.Exe.String(), b.Exe.String()) })
 
+	// One anchor per agent and file: the same file planned for two
+	// accounts is one anchor.
+	index := make(map[Pattern]int, len(agents))
+	for i, agent := range agents {
+		index[agent.Exe] = i
+	}
+	var anchors []Anchor
+	for _, file := range planned {
+		anchor := Anchor{Agent: index[file.pattern], File: file.id, Path: file.path}
+		if !slices.ContainsFunc(anchors, func(a Anchor) bool { return a.Agent == anchor.Agent && a.File == anchor.File }) {
+			anchors = append(anchors, anchor)
+		}
+	}
+	slices.SortFunc(anchors, func(a, b Anchor) int {
+		if a.Agent != b.Agent {
+			return a.Agent - b.Agent
+		}
+		return strings.Compare(a.Path, b.Path)
+	})
+	if len(anchors) > AnchorMax {
+		return nil, nil, nil, 0, fmt.Errorf("%w: more than %d native agent files", ErrLimit, AnchorMax)
+	}
+
 	var targetHomes []string
 	if needHomes {
 		targetHomes = slices.Sorted(maps.Values(homes))
 		targetHomes = slices.Compact(targetHomes)
 	}
-	return agents, targetHomes, mask, nil
+	return agents, anchors, targetHomes, mask, nil
 }
 
-// hostPattern uses as many trailing dentry names as the shield can see.
+// hostPattern uses as many trailing dentry names as the shield can see: up
+// to Depth, and none at or above a mount root (the kernel names it "/").
 // Version directories known to the install resolver also match later native
-// versions in that same directory.
-func hostPattern(file string, versioned bool) (Pattern, error) {
+// versions in that same directory; the planned inode still pins the file.
+func hostPattern(file string, versioned bool, mountRoot func(string) (bool, error)) (Pattern, error) {
 	if !cleanAbsolute(file) {
 		return Pattern{}, fmt.Errorf("expected a clean absolute Linux path with literal components")
 	}
-	names := lastNames(file)
+	var names []string
+	for name := file; len(names) < Depth && name != "/"; name = path.Dir(name) {
+		root, err := mountRoot(name)
+		if err != nil {
+			return Pattern{}, fmt.Errorf("read the mounts of %s: %w", name, err)
+		}
+		if root {
+			if len(names) < 2 {
+				return Pattern{}, fmt.Errorf("%s is the root of its own mount: the shield sees too few of %s's names", name, file)
+			}
+			break
+		}
+		names = append(names, path.Base(name))
+	}
 	if len(names) < 2 {
 		return Pattern{}, fmt.Errorf("a path must name a parent directory")
 	}

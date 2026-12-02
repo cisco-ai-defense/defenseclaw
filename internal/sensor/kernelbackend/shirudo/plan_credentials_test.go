@@ -276,7 +276,8 @@ func TestPlanRuleTableGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(rules, golden) {
+	// The home is a temporary folder; the golden file names it $HOME.
+	if !bytes.Equal(bytes.ReplaceAll(rules, []byte(in.Homes[1001]), []byte("$HOME")), golden) {
 		t.Errorf("rule table: got %s, want %s", rules, golden)
 	}
 	slices.Reverse(in.Controls)

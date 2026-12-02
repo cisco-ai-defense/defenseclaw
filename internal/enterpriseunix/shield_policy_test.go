@@ -15,7 +15,9 @@ package enterpriseunix
 import (
 	"context"
 	"errors"
+	"hash/fnv"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -38,7 +40,26 @@ type shieldTestHost struct {
 	trusted    []string
 	wroteDir   string
 	wrote      *shirudo.Policy
+	files      shieldTestFiles
 }
+
+// shieldTestFiles models the host's agent files: each path its own file on
+// device 8:1 unless ids names it; mounts are the mount roots.
+type shieldTestFiles struct {
+	ids    map[string]shirudo.FileID
+	mounts map[string]bool
+}
+
+func (f *shieldTestFiles) Identity(file string) (shirudo.FileID, error) {
+	if id, ok := f.ids[file]; ok {
+		return id, nil
+	}
+	h := fnv.New64a()
+	h.Write([]byte(file))
+	return shirudo.FileID{Dev: 8<<20 | 1, Ino: h.Sum64() | 1}, nil
+}
+
+func (f *shieldTestFiles) MountRoot(file string) (bool, error) { return f.mounts[file], nil }
 
 func newShieldTestHost(t *testing.T, block string) *shieldTestHost {
 	t.Helper()
@@ -47,9 +68,13 @@ func newShieldTestHost(t *testing.T, block string) *shieldTestHost {
 	writeHostFile(t, h.testHost, h.env.Layout.ManifestPath, "targets:\n  - user: dcr-std1\n    connector: claudecode\n")
 	h.installs = []kernelpolicy.Install{{UID: 1001, Connector: "claudecode", Native: []string{filepath.Join(h.home, ".local/bin/claude")}}}
 	oldTrust, oldLookup, oldInstalls, oldWrite := shieldTrust, shieldLookup, shieldInstalls, shieldWrite
+	oldFiles, oldRulesTrusted := shieldFiles, shieldRulesTrusted
 	t.Cleanup(func() {
 		shieldTrust, shieldLookup, shieldInstalls, shieldWrite = oldTrust, oldLookup, oldInstalls, oldWrite
+		shieldFiles, shieldRulesTrusted = oldFiles, oldRulesTrusted
 	})
+	shieldFiles = func() shirudo.PlanFiles { return &h.files }
+	shieldRulesTrusted = func(string) bool { return true }
 	shieldTrust = func(path string) error {
 		h.trusted = append(h.trusted, path)
 		return h.trustErr
@@ -189,4 +214,98 @@ func TestShieldPolicyRefusals(t *testing.T) {
 			t.Fatalf("exit %d errors %+v changes %v", rep.ExitCode, rep.Errors, rep.Changes)
 		}
 	})
+}
+
+// A home that is the root of its own mount is refused with its name, and
+// nothing is written.
+func TestShieldPolicyRefusesAMountRootHome(t *testing.T) {
+	h := newShieldTestHost(t, "    mode: enforce\n"+shieldBothControls)
+	h.files.mounts = map[string]bool{h.home: true}
+	rep := h.shieldPolicy("/srv/defenseclaw-shield", false)
+	if rep.OK || h.wrote != nil || len(rep.Errors) != 1 ||
+		!strings.Contains(rep.Errors[0].Message, "home "+h.home+" is the root of its own mount") {
+		t.Fatalf("ok %v wrote %v errors %+v", rep.OK, h.wrote != nil, rep.Errors)
+	}
+	// Benign twin: the folder of homes as its own mount plans as before.
+	h.files.mounts = map[string]bool{filepath.Dir(h.home): true}
+	if rep := h.shieldPolicy("/srv/defenseclaw-shield", false); !rep.OK || h.wrote == nil {
+		t.Fatalf("a separate home partition: %+v", rep.Errors)
+	}
+}
+
+// kernel status and verify compare the installed rule table to the host:
+// a current build is quiet; an agent update (a new file the resolver finds),
+// a replaced planned file and a home that became a mount root are one
+// shirudo_plan_stale problem with the fix.
+func TestShirudoPlanStale(t *testing.T) {
+	h := newShieldTestHost(t, "    mode: enforce\n"+shieldBothControls)
+	var rules []byte
+	shieldWrite = func(_ string, policy shirudo.Policy) error {
+		var err error
+		rules, err = shirudo.EncodeRuleTable(policy)
+		return err
+	}
+	if rep := h.shieldPolicy("/srv/defenseclaw-shield", false); !rep.OK || rules == nil {
+		t.Fatalf("shield-policy: %+v", rep.Errors)
+	}
+	writeHostFile(t, h.testHost, shirudo.RulesPath, string(rules))
+	if got := h.env.shirudoPlanStale(); len(got) != 0 {
+		t.Fatalf("a current build is stale: %v", got)
+	}
+	claude := h.installs[0].Native[0]
+	updated := filepath.Join(h.home, ".local/share/claude/versions/2.1.4")
+	h.installs = append(h.installs, kernelpolicy.Install{UID: 1001, Connector: "claudecode", Native: []string{updated}})
+	h.files.ids = map[string]shirudo.FileID{claude: {Dev: 8<<20 | 1, Ino: 7}}
+	h.files.mounts = map[string]bool{h.home: true}
+	got := strings.Join(h.env.shirudoPlanStale(), "\n")
+	for _, want := range []string{"agent file " + claude + " was replaced", "agent file " + updated + " is not in the shield's policy",
+		"home " + h.home + " is now the root of its own mount"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("stale reasons lack %q:\n%s", want, got)
+		}
+	}
+
+	status := shirudoStatusFixture(t, "status-shield.json")
+	h.env.ShirudoStatus = func(context.Context) (shirudo.Status, error) { return status, nil }
+	target := h.env.shirudoTarget(context.Background(), tetragonIntent{Backend: "shirudo", Mode: "enforce"})
+	if target == nil || len(target.Stale) == 0 {
+		t.Fatalf("a loaded shield read no stale reasons: %+v", target)
+	}
+	var codes []string
+	for _, f := range tetragonFindings(tetragonInputs{GOOS: "linux", HaveIntent: true, Shirudo: target,
+		Intent: tetragonIntent{Key: "enterprise.kernel", Backend: "shirudo", Mode: "enforce", Configured: "enforce"}}) {
+		if f.Problem {
+			codes = append(codes, f.Code)
+		}
+	}
+	if !slices.Contains(codes, shirudo.ReasonPlanStale) {
+		t.Fatalf("problems %v lack %s", codes, shirudo.ReasonPlanStale)
+	}
+	if message := tetragonMessage(shirudo.ReasonPlanStale, tetragonFacts{Detail: target.Stale[0]}); !strings.Contains(message, "shield-policy") {
+		t.Fatalf("the finding does not say how to fix it: %s", message)
+	}
+
+	// A loaded shield whose export file DefenseClaw reads does not exist.
+	exportMissing := func(target *shirudoTarget) bool {
+		for _, f := range tetragonFindings(tetragonInputs{GOOS: "linux", HaveIntent: true, Shirudo: target,
+			Intent: tetragonIntent{Key: "enterprise.kernel", Backend: "shirudo", Mode: "enforce", Configured: "enforce"}}) {
+			if f.Code == shirudo.ReasonExportMissing && f.Problem {
+				return true
+			}
+		}
+		return false
+	}
+	if !target.ExportMissing || !exportMissing(target) {
+		t.Fatalf("no export file: %+v", target)
+	}
+	writeHostFile(t, h.testHost, shirudo.ExportPath, "")
+	if target := h.env.shirudoTarget(context.Background(), tetragonIntent{Backend: "shirudo", Mode: "enforce"}); target.ExportMissing || exportMissing(target) {
+		t.Fatalf("an export file exists: %+v", target)
+	}
+
+	// No shield loaded: no stale read.
+	h.env.ShirudoStatus = func(context.Context) (shirudo.Status, error) { return shirudoStatusFixture(t, "status-ok.json"), nil }
+	if target := h.env.shirudoTarget(context.Background(), tetragonIntent{Backend: "shirudo", Mode: "enforce"}); target == nil || target.Stale != nil {
+		t.Fatalf("no shield: %+v", target)
+	}
 }

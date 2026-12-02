@@ -23,6 +23,7 @@
 #define DC_DEPTH	4	/* name and three folders: the deepest catalog name */
 #define DC_AGENT_MAX	16
 #define DC_TARGET_MAX	64
+#define DC_ANCHOR_MAX	128	/* agent files: one per planned (device, inode) */
 
 /* Operations a target covers. */
 #define DC_OP_OPEN_WRITE	(1u << 0)	/* open for writing */
@@ -70,18 +71,36 @@ struct dc_target {
 	__u8			pad[3];
 };				/* 284 bytes */
 
+/*
+ * An agent file the plan resolved: an exec is an agent root only when the
+ * executed file is one of these (same device and inode) and its names match
+ * the agent's pattern. A copy, or a new file at a matching path, is a
+ * different inode; a hard link of the planned file is the same file.
+ */
+struct dc_anchor {
+	__u64	ino;		/* inode->i_ino */
+	__u32	dev;		/* inode->i_sb->s_dev: major << 20 | minor */
+	__u32	agent;		/* index into agents */
+};				/* 16 bytes */
+
 struct dc_shield_policy {
 	__u32			version;	/* DC_POLICY_VERSION */
 	__u32			nr_agents;
 	__u32			nr_targets;
-	__u32			pad;
+	__u32			nr_anchors;
 	struct dc_agent		agents[DC_AGENT_MAX];
 	struct dc_target	targets[DC_TARGET_MAX];
-};				/* 16 + 16*276 + 64*284 = 22608 bytes */
+	struct dc_anchor	anchors[DC_ANCHOR_MAX];
+};				/* 16 + 16*276 + 64*284 + 128*16 = 24656 bytes */
 
-#define DC_POLICY_VERSION	1
+#define DC_POLICY_VERSION	2
 
-/* One record per process, rule and operation. */
+/*
+ * One record per process, rule and operation. The key {0, DC_RULE_DROPPED,
+ * 0} is the drop record: its count is the matches that found no room.
+ */
+#define DC_RULE_DROPPED	65535
+
 struct dc_event_key {
 	__u32	tgid;
 	__u16	rule;
@@ -99,5 +118,41 @@ struct dc_event {
 	char	comm[16];
 	char	target[2 * DC_GLOB_MAX];	/* the file name, cut at 63 bytes */
 };				/* 120 bytes */
+
+/*
+ * Every offset and size the DefenseClaw encoder writes. The build fails here
+ * when a field moves; TestLayoutAssertsMatchTheEncoder reads these lines and
+ * the field declarations above, so a reordered field also fails in Go.
+ */
+_Static_assert(__builtin_offsetof(struct dc_glob, prefix) == 0, "dc_glob.prefix");
+_Static_assert(__builtin_offsetof(struct dc_glob, suffix) == 32, "dc_glob.suffix");
+_Static_assert(__builtin_offsetof(struct dc_glob, prefix_len) == 64, "dc_glob.prefix_len");
+_Static_assert(__builtin_offsetof(struct dc_glob, suffix_len) == 65, "dc_glob.suffix_len");
+_Static_assert(__builtin_offsetof(struct dc_glob, wildcard) == 66, "dc_glob.wildcard");
+_Static_assert(__builtin_offsetof(struct dc_glob, used) == 67, "dc_glob.used");
+_Static_assert(sizeof(struct dc_glob) == 68, "dc_glob");
+_Static_assert(__builtin_offsetof(struct dc_pattern, part) == 0, "dc_pattern.part");
+_Static_assert(sizeof(struct dc_pattern) == 272, "dc_pattern");
+_Static_assert(__builtin_offsetof(struct dc_agent, exe) == 0, "dc_agent.exe");
+_Static_assert(__builtin_offsetof(struct dc_agent, connector) == 272, "dc_agent.connector");
+_Static_assert(sizeof(struct dc_agent) == 276, "dc_agent");
+_Static_assert(__builtin_offsetof(struct dc_target, file) == 0, "dc_target.file");
+_Static_assert(__builtin_offsetof(struct dc_target, connectors) == 272, "dc_target.connectors");
+_Static_assert(__builtin_offsetof(struct dc_target, rule) == 276, "dc_target.rule");
+_Static_assert(__builtin_offsetof(struct dc_target, ops) == 278, "dc_target.ops");
+_Static_assert(__builtin_offsetof(struct dc_target, enforce) == 280, "dc_target.enforce");
+_Static_assert(sizeof(struct dc_target) == 284, "dc_target");
+_Static_assert(__builtin_offsetof(struct dc_anchor, ino) == 0, "dc_anchor.ino");
+_Static_assert(__builtin_offsetof(struct dc_anchor, dev) == 8, "dc_anchor.dev");
+_Static_assert(__builtin_offsetof(struct dc_anchor, agent) == 12, "dc_anchor.agent");
+_Static_assert(sizeof(struct dc_anchor) == 16, "dc_anchor");
+_Static_assert(__builtin_offsetof(struct dc_shield_policy, version) == 0, "dc_shield_policy.version");
+_Static_assert(__builtin_offsetof(struct dc_shield_policy, nr_agents) == 4, "dc_shield_policy.nr_agents");
+_Static_assert(__builtin_offsetof(struct dc_shield_policy, nr_targets) == 8, "dc_shield_policy.nr_targets");
+_Static_assert(__builtin_offsetof(struct dc_shield_policy, nr_anchors) == 12, "dc_shield_policy.nr_anchors");
+_Static_assert(__builtin_offsetof(struct dc_shield_policy, agents) == 16, "dc_shield_policy.agents");
+_Static_assert(__builtin_offsetof(struct dc_shield_policy, targets) == 4432, "dc_shield_policy.targets");
+_Static_assert(__builtin_offsetof(struct dc_shield_policy, anchors) == 22608, "dc_shield_policy.anchors");
+_Static_assert(sizeof(struct dc_shield_policy) == 24656, "dc_shield_policy");
 
 #endif

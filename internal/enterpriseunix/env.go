@@ -220,6 +220,10 @@ type Env struct {
 	// Nil runs it (only when enterprise.kernel.backend is shirudo); tests
 	// replace it.
 	ShirudoStatus func(ctx context.Context) (shirudo.Status, error)
+	// ShirudoPlanStale says why the installed shield build no longer
+	// describes this host (shirudo.PlanStale). Nil compares the installed
+	// rule table to the host; tests replace it.
+	ShirudoPlanStale func() []string
 
 	Now     func() time.Time
 	Geteuid func() int

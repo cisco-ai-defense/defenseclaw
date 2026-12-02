@@ -272,6 +272,17 @@ var tetragonCodes = map[string]tetragonCodeText{
 		return "kernel pause was refused and nothing was written (the DefenseClaw agent shield takes no run-time input, so a pause cannot reach it);" +
 			" to pause it, load the shield's signed unload with shirudo-runtime upatch load (Shirudo measures it), and load the shield again to resume"
 	}},
+	shirudo.ReasonExportMissing: {Message: func(tetragonFacts) string {
+		return "the DefenseClaw agent shield is loaded but " + shirudo.ExportPath + " does not exist (its refusals and would-deny" +
+			" records reach no file DefenseClaw reads, so none are reported); set map_export.json_path to " + shirudo.ExportPath +
+			" in your signed Shirudo config, or, on a new host, check again after Shirudo's first export run"
+	}},
+	shirudo.ReasonPlanStale: {Message: func(f tetragonFacts) string {
+		return "the loaded DefenseClaw agent shield was built for agent files or homes this host no longer has" + parenthesized(f.Detail) +
+			" (an agent the shield does not anchor, such as one an update replaced, runs with no kernel control); run " +
+			adminCommand("enterprise", "linux", "kernel", "shield-policy", "--out", "<dir>") +
+			" again, then build, sign and install the shield and its rule table"
+	}},
 	shirudo.ReasonShieldNotLoaded: {Message: func(tetragonFacts) string {
 		return "the DefenseClaw agent shield is not loaded on this Shirudo target (no kernel control is enforced); build it from" +
 			" shields/defenseclaw-agent-shield with your own Shirudo key and install it with shirudo bpm install"

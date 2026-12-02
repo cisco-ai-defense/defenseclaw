@@ -37,7 +37,7 @@ func TestLayoutMatchesPolicyHeader(t *testing.T) {
 	}
 	for name, want := range map[string]int{
 		"DC_GLOB_MAX": GlobMax, "DC_DEPTH": Depth, "DC_AGENT_MAX": AgentMax, "DC_TARGET_MAX": TargetMax,
-		"DC_POLICY_VERSION": PolicyVersion, "DC_LABEL_ROOT": 1, "DC_LABEL_DESC": 2,
+		"DC_ANCHOR_MAX": AnchorMax, "DC_POLICY_VERSION": PolicyVersion, "DC_LABEL_ROOT": 1, "DC_LABEL_DESC": 2,
 	} {
 		if got, ok := defines[name]; !ok || got != want {
 			t.Errorf("policy.h %s = %d (found %v), Go = %d", name, got, ok, want)
@@ -45,7 +45,7 @@ func TestLayoutMatchesPolicyHeader(t *testing.T) {
 	}
 	for comment, want := range map[string]int{
 		"68 bytes": globSize, "272 bytes": patternSize, "276 bytes": agentSize, "284 bytes": targetSize,
-		"22608 bytes": PolicySize,
+		"16 bytes": anchorSize, "24656 bytes": PolicySize,
 	} {
 		if !strings.Contains(string(src), comment) || strconv.Itoa(want)+" bytes" != comment {
 			t.Errorf("policy.h size note %q does not match Go %d", comment, want)
@@ -74,14 +74,19 @@ func TestMarshalBinaryLayout(t *testing.T) {
 	p := Policy{
 		Agents:  []Agent{{Exe: exe, Connector: 1 << 2}},
 		Targets: []Target{{File: file, Connectors: 0x7, Rule: 3, Ops: OpOpenWrite | OpUnlink, Enforce: true}},
+		Anchors: []Anchor{{Agent: 0, File: FileID{Dev: 259<<20 | 3, Ino: 1 << 40}}},
 	}
 	out, err := p.MarshalBinary()
 	if err != nil {
 		t.Fatal(err)
 	}
 	le := binary.LittleEndian
-	if len(out) != PolicySize || le.Uint32(out) != PolicyVersion || le.Uint32(out[4:]) != 1 || le.Uint32(out[8:]) != 1 {
+	if len(out) != PolicySize || le.Uint32(out) != PolicyVersion || le.Uint32(out[4:]) != 1 || le.Uint32(out[8:]) != 1 ||
+		le.Uint32(out[12:]) != 1 {
 		t.Fatalf("header: len %d %x", len(out), out[:16])
+	}
+	if anchor := out[anchorsAt:]; le.Uint64(anchor) != 1<<40 || le.Uint32(anchor[8:]) != 259<<20|3 || le.Uint32(anchor[12:]) != 0 {
+		t.Fatalf("anchor %x", anchor[:anchorSize])
 	}
 	agent := out[headerSize:]
 	// part 0 "*": wildcard, used, no prefix or suffix.
@@ -95,7 +100,7 @@ func TestMarshalBinaryLayout(t *testing.T) {
 	if string(agent[2*globSize:2*globSize+6]) != "claude" || le.Uint32(agent[patternSize:]) != 1<<2 {
 		t.Fatal("agent part 2 or connector")
 	}
-	target := out[headerSize+AgentMax*agentSize:]
+	target := out[targetsAt:]
 	if string(target[:13]) != "settings.json" || string(target[globSize:globSize+7]) != ".claude" || target[2*globSize+2*GlobMax+3] != 0 {
 		t.Fatal("target parts")
 	}
@@ -104,7 +109,7 @@ func TestMarshalBinaryLayout(t *testing.T) {
 		t.Fatalf("target fields %x", target[patternSize:targetSize])
 	}
 	// Unused slots stay zero.
-	for i, b := range out[headerSize+agentSize : headerSize+AgentMax*agentSize] {
+	for i, b := range out[agentsAt+agentSize : targetsAt] {
 		if b != 0 {
 			t.Fatalf("unused agent slot byte %d = %d", i, b)
 		}
@@ -166,12 +171,22 @@ func TestValidateLimits(t *testing.T) {
 	if _, err := many.MarshalBinary(); !errors.Is(err, ErrLimit) {
 		t.Fatalf("over the target limit: %v", err)
 	}
+	files := Policy{Agents: []Agent{{Exe: file, Connector: 1}}, Anchors: make([]Anchor, AnchorMax+1)}
+	for i := range files.Anchors {
+		files.Anchors[i] = Anchor{File: FileID{Dev: 1, Ino: uint64(i + 1)}}
+	}
+	if _, err := files.MarshalBinary(); !errors.Is(err, ErrLimit) {
+		t.Fatalf("over the agent file limit: %v", err)
+	}
 	for name, p := range map[string]Policy{
-		"no ops":       {Targets: []Target{{File: file, Connectors: 1}}},
-		"unknown op":   {Targets: []Target{{File: file, Connectors: 1, Ops: 1 << 9}}},
-		"no connector": {Targets: []Target{{File: file, Ops: OpOpenRead}}},
-		"no file name": {Targets: []Target{{Connectors: 1, Ops: OpOpenRead}}},
-		"agent no bit": {Agents: []Agent{{Exe: file}}},
+		"no ops":        {Targets: []Target{{File: file, Connectors: 1}}},
+		"unknown op":    {Targets: []Target{{File: file, Connectors: 1, Ops: 1 << 9}}},
+		"no connector":  {Targets: []Target{{File: file, Ops: OpOpenRead}}},
+		"no file name":  {Targets: []Target{{Connectors: 1, Ops: OpOpenRead}}},
+		"agent no bit":  {Agents: []Agent{{Exe: file}}},
+		"agent no file": {Agents: []Agent{{Exe: file, Connector: 1}}},
+		"file no agent": {Agents: []Agent{{Exe: file, Connector: 1}}, Anchors: []Anchor{{Agent: 1, File: FileID{Dev: 1, Ino: 2}}}},
+		"inode zero":    {Agents: []Agent{{Exe: file, Connector: 1}}, Anchors: []Anchor{{File: FileID{Dev: 1}}}},
 	} {
 		if err := p.Validate(); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -192,9 +207,9 @@ func TestGeneratorMatchesLayout(t *testing.T) {
 			t.Errorf("gen_rodata.py %s = %v, Go = %d", name, m, value)
 		}
 	}
-	if m := regexp.MustCompile(`(?m)^AGENT_MAX, TARGET_MAX = (\d+), (\d+)`).FindStringSubmatch(string(src)); m == nil ||
-		m[1] != strconv.Itoa(AgentMax) || m[2] != strconv.Itoa(TargetMax) {
-		t.Errorf("gen_rodata.py limits %v, Go %d/%d", m, AgentMax, TargetMax)
+	if m := regexp.MustCompile(`(?m)^AGENT_MAX, TARGET_MAX, ANCHOR_MAX = (\d+), (\d+), (\d+)`).FindStringSubmatch(string(src)); m == nil ||
+		m[1] != strconv.Itoa(AgentMax) || m[2] != strconv.Itoa(TargetMax) || m[3] != strconv.Itoa(AnchorMax) {
+		t.Errorf("gen_rodata.py limits %v, Go %d/%d/%d", m, AgentMax, TargetMax, AnchorMax)
 	}
 }
 
@@ -255,7 +270,7 @@ func TestExactLongNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	glob := out[headerSize+AgentMax*agentSize:]
+	glob := out[targetsAt:]
 	if string(glob[:GlobMax]) != long[:GlobMax] || string(glob[GlobMax:GlobMax+4]) != long[GlobMax:] ||
 		glob[2*GlobMax] != GlobMax || glob[2*GlobMax+1] != 4 || glob[2*GlobMax+2] != 0 {
 		t.Fatalf("encoded part %q", glob[:globSize])

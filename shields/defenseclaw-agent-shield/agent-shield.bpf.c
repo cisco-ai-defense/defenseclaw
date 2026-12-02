@@ -7,7 +7,10 @@
  * AI agent starts.
  *
  *   - Anchor. At exec the shield labels a task that runs an agent binary
- *     (patterns in the rodata) as the root of an agent lineage. The label
+ *     as the root of an agent lineage: the executed file must be one the
+ *     plan resolved (its device and inode are in the rodata) and its names
+ *     must match that agent's pattern. A copy or a new file at a matching
+ *     path is not an agent; a hard link of the planned file is. The label
  *     lives in the shield's own task storage: Shirudo copies only its own
  *     policy bits to children, so lsm/task_alloc copies this label. A new
  *     thread keeps its creator's label; a forked child is a descendant.
@@ -18,7 +21,8 @@
  *     spelling of the path (symlink, .., /proc/self/root, relative) is the
  *     same file. The agent root is never covered.
  *   - Records. One record per process, rule and operation in dc_events,
- *     which the Shirudo map export drains; dc_counters counts everything.
+ *     which the Shirudo map export drains, and a drop record that counts
+ *     the matches that found no room; dc_counters counts everything.
  *
  * Names are read with plain kernel reads, which every hook allows. A
  * trusted d_parent (needed only to pass a folder to an xattr kfunc) exists
@@ -34,18 +38,14 @@ char _license[] SEC("license") = "Dual BSD/GPL";
 
 #define ENOMEM		12
 #define EACCES		13
+#define EEXIST		17
 #define FMODE_READ	0x1
 #define FMODE_WRITE	0x2
 #define CLONE_THREAD	0x00010000
 #define ATTR_SIZE	(1 << 3)
 #define NAME_MAX	255
 
-#ifdef DC_SHIELD_TEST_POLICY
-/* Live-lane builds only: a fixed policy instead of a generated one. */
-#include "test-policy.h"
-#else
 const volatile struct dc_shield_policy dc_policy = {};
-#endif
 
 struct dc_label {
 	__u32	kind;		/* DC_LABEL_* */
@@ -195,20 +195,39 @@ static __always_inline bool pattern_matches(const volatile struct dc_pattern *pa
 	return true;
 }
 
+/* An exec of the planned file (device and inode) under its agent's names. */
+static __always_inline bool anchor_matches(const volatile struct dc_anchor *anchor,
+					   const struct dc_names *names, __u64 ino,
+					   __u32 dev, __u32 *connector)
+{
+	__u32 agent = anchor->agent;
+
+	if (anchor->ino != ino || anchor->dev != dev ||
+	    agent >= DC_AGENT_MAX || agent >= dc_policy.nr_agents)
+		return false;
+	if (!pattern_matches(&dc_policy.agents[agent].exe, names))
+		return false;
+	*connector = dc_policy.agents[agent].connector;
+	return true;
+}
+/* End of the matcher (shield_c_test.go compiles everything above). */
+
 struct agent_scan {
 	const struct dc_names	*names;
+	__u64			ino;
+	__u32			dev;
 	__u32			connector;
 	bool			hit;
 };
 
-static long scan_agent(__u64 index, void *data)
+static long scan_anchor(__u64 index, void *data)
 {
 	struct agent_scan *scan = data;
 
-	if (index >= DC_AGENT_MAX)
+	if (index >= DC_ANCHOR_MAX)
 		return 1;
-	if (pattern_matches(&dc_policy.agents[index].exe, scan->names)) {
-		scan->connector = dc_policy.agents[index].connector;
+	if (anchor_matches(&dc_policy.anchors[index], scan->names, scan->ino,
+			   scan->dev, &scan->connector)) {
 		scan->hit = true;
 		return 1;
 	}
@@ -246,15 +265,21 @@ int BPF_PROG(dc_shield_exec, struct linux_binprm *bprm, int ret)
 	struct dc_names names = {};
 	struct dc_counters *c;
 	struct dc_label *label;
-	__u32 nr = dc_policy.nr_agents;
+	struct inode *inode;
+	__u32 nr = dc_policy.nr_anchors;
 
 	if (ret || !bprm->file)
 		return ret;
-	read_names(bprm->file->f_path.dentry, &names);
-	scan.names = &names;
-	if (nr > DC_AGENT_MAX)
-		nr = DC_AGENT_MAX;
-	bpf_loop(nr, scan_agent, &scan, 0);
+	inode = bprm->file->f_inode;
+	if (inode && inode->i_sb) {
+		read_names(bprm->file->f_path.dentry, &names);
+		scan.names = &names;
+		scan.ino = inode->i_ino;
+		scan.dev = inode->i_sb->s_dev;
+		if (nr > DC_ANCHOR_MAX)
+			nr = DC_ANCHOR_MAX;
+		bpf_loop(nr, scan_anchor, &scan, 0);
+	}
 	if (!scan.hit) {
 		/* An agent root that execs another program is no longer the agent. */
 		label = bpf_task_storage_get(&dc_label, bpf_get_current_task_btf(), NULL, 0);
@@ -308,18 +333,35 @@ static __noinline void record(struct dentry *d, __u16 rule, __u16 op, bool enfor
 	struct dc_event_key key = {
 		.tgid = bpf_get_current_pid_tgid() >> 32, .rule = rule, .op = op,
 	};
+	struct dc_event_key lost_key = { .rule = DC_RULE_DROPPED };
 	struct dc_counters *c = counters();
 	__u64 now = bpf_ktime_get_ns();
-	struct dc_event *event;
+	struct dc_event *event, *lost;
 
 	if (c)
 		__sync_fetch_and_add(enforced ? &c->denied : &c->would_deny, 1);
 	event = bpf_map_lookup_elem(&dc_events, &key);
 	if (!event) {
 		struct dc_event fresh = { .first_ns = now };
+		long err;
 
-		if (bpf_map_update_elem(&dc_events, &key, &fresh, BPF_NOEXIST) && c)
-			__sync_fetch_and_add(&c->dropped, 1);
+		/*
+		 * The drop record goes in before any other, so a full map still
+		 * has it and the export says how many matches found no room.
+		 */
+		if (!bpf_map_lookup_elem(&dc_events, &lost_key))
+			bpf_map_update_elem(&dc_events, &lost_key, &fresh, BPF_NOEXIST);
+		err = bpf_map_update_elem(&dc_events, &key, &fresh, BPF_NOEXIST);
+		if (err && err != -EEXIST) {
+			if (c)
+				__sync_fetch_and_add(&c->dropped, 1);
+			lost = bpf_map_lookup_elem(&dc_events, &lost_key);
+			if (lost) {
+				__sync_fetch_and_add(&lost->count, 1);
+				lost->last_ns = now;
+			}
+			return;
+		}
 		event = bpf_map_lookup_elem(&dc_events, &key);
 		if (!event)
 			return;

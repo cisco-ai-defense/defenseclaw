@@ -10,7 +10,10 @@ own Shirudo key. DefenseClaw ships no signed shield and holds no Shirudo key.
 ## How it decides
 
 - **Anchor.** At exec, a task that runs an agent binary is labeled the root
-  of an agent lineage. The label lives in the shield's own task storage and
+  of an agent lineage. The executed file must be one the plan resolved (its
+  device and inode are in the rodata) and its names must match that agent's
+  pattern: a copy, or a new file at a matching path, is not an agent; a hard
+  link of the planned file is. The label lives in the shield's own task storage and
   `lsm/task_alloc` copies it: a new thread keeps its creator's label, a forked
   child is a descendant. An agent root that execs another program becomes a
   descendant; an agent binary run by a descendant is a root again (its own
@@ -38,13 +41,21 @@ own Shirudo key. DefenseClaw ships no signed shield and holds no Shirudo key.
 | `decoders/events.lua` | the signed decoder of `dc_events` |
 | `Beefile` | the Shirudo package |
 | `gen_rodata.py` | the rodata generator: checks the policy DefenseClaw encoded for the host (`dc_policy.bin`) and copies it |
-| `test-policy.h` | a fixed policy for live-lane builds only (`-DDC_SHIELD_TEST_POLICY`) |
 
 ## Limits
 
 - The policy is compiled into the signed upatch, one build per host. A change
   of agent installs or of the control set is a new build or a `bpm config
   update` of the rodata.
+- Agents are anchored on the device and inode of the files the plan
+  resolved. An agent update or reinstall writes a new file, which is not an
+  agent until the policy is planned, built, signed and installed again
+  (DefenseClaw's `kernel verify` reports `shirudo_plan_stale`). Agent files
+  must be on ext4, xfs or tmpfs, whose stat reports the kernel's device.
+- The kernel names the root of every mount `/`: a home that is its own
+  mount, or a mount inside a home, hides the names the targets use, so the
+  plan refuses it. Files are matched by their name and up to three folders
+  above it, so a copy elsewhere with the same last names is refused too.
 - A hard link made before the shield loaded, a descriptor opened before the
   agent started, and a request to an already-running process outside the
   lineage (a `tmux` server, `systemd-run --user`, `ssh localhost`) are not

@@ -32,7 +32,7 @@ func TestParseRecordedExport(t *testing.T) {
 	ops := map[Op]int{}
 	for _, e := range snap.Events {
 		ops[e.Op]++
-		if e.Count == 0 || e.FirstNS == 0 || e.LastNS < e.FirstNS || e.TGID == 0 || e.Comm == "" {
+		if e.FirstNS == 0 || e.LastNS < e.FirstNS || e.TGID == 0 || e.Comm == "" {
 			t.Fatalf("event %+v", e)
 		}
 		switch {
@@ -58,7 +58,7 @@ func TestParseExportLineOthersAndErrors(t *testing.T) {
 	for name, line := range map[string]string{
 		"schema":   `{"schema":2,"upatch":"agent-shield","map":"dc_events"}`,
 		"op":       `{"schema":1,"upatch":"agent-shield","map":"dc_events","events":[{"op":"chmod","count":"1"}]}`,
-		"count":    `{"schema":1,"upatch":"agent-shield","map":"dc_events","events":[{"op":"unlink","count":"-1"}]}`,
+		"first_ns": `{"schema":1,"upatch":"agent-shield","map":"dc_events","events":[{"op":"unlink","first_ns":"-1"}]}`,
 		"not json": `{"schema":1,`,
 	} {
 		if _, _, err := ParseExportLine([]byte(line)); err == nil {
@@ -128,5 +128,38 @@ func TestExportReaderRefusesUntrustedOrRelative(t *testing.T) {
 	}
 	if _, _, err := (&ExportReader{Path: "export.jsonl", Trusted: func(string) bool { return true }}).Read(); err == nil {
 		t.Fatal("relative path accepted")
+	}
+}
+
+// The drop record counts matches that found no room; a truncated body
+// counts every entry it left out, the drop record aside. A snapshot without
+// a drop record (a shield build that has none) cannot say what it lost.
+func TestSnapshotLoss(t *testing.T) {
+	head := `{"schema":1,"upatch":"agent-shield","map":"dc_events","time_unix_nano":"1",`
+	event := `{"tgid":7,"rule":0,"op":"open_write","first_ns":"1","last_ns":"2"}`
+	for _, c := range []struct {
+		name  string
+		line  string
+		lost  int64
+		known bool
+	}{
+		{"full map", head + `"entries":2,"dropped":"40","events":[` + event + `]}`, 40, true},
+		{"nothing lost", head + `"entries":2,"dropped":"0","events":[` + event + `]}`, 0, true},
+		{"empty map", head + `"entries":0,"events":[]}`, 0, true},
+		{"truncated with the drop record", head + `"truncated":true,"entries":10,"dropped":"3","events":[` + event + `]}`, 3 + 8, true},
+		{"truncated before the drop record", head + `"truncated":true,"entries":10,"events":[` + event + `]}`, 9, false},
+		{"truncated, nothing missing", head + `"truncated":true,"entries":1,"events":[` + event + `]}`, 1, false},
+		{"older build", head + `"entries":1,"events":[` + event + `]}`, 0, false},
+	} {
+		snap, ours, err := ParseExportLine([]byte(c.line))
+		if err != nil || !ours {
+			t.Fatalf("%s: %v %v", c.name, ours, err)
+		}
+		if snap.Lost() != c.lost || snap.LossKnown() != c.known {
+			t.Errorf("%s: lost %d known %v, want %d %v", c.name, snap.Lost(), snap.LossKnown(), c.lost, c.known)
+		}
+	}
+	if _, _, err := ParseExportLine([]byte(head + `"entries":1,"dropped":"x","events":[]}`)); err == nil {
+		t.Error("a dropped count that is not a decimal was accepted")
 	}
 }

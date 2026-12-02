@@ -89,7 +89,7 @@ func TestLoadRules(t *testing.T) {
 	dir := t.TempDir()
 	trusted := func(string) bool { return true }
 	good := filepath.Join(dir, "rules.json")
-	writeFile(t, good, `{"version":1,"rules":[{"index":0,"control":"kernel.agent_hook_config_write"},{"index":3,"control":"kernel.credential_file_read.kube"}]}`)
+	writeFile(t, good, `{"version":2,"rules":[{"index":0,"control":"kernel.agent_hook_config_write"},{"index":3,"control":"kernel.credential_file_read.kube"}]}`)
 	rules, err := LoadRules(good, trusted)
 	if err != nil {
 		t.Fatal(err)
@@ -101,10 +101,10 @@ func TestLoadRules(t *testing.T) {
 		t.Fatal("rule 1 is not in the table")
 	}
 	for name, body := range map[string]string{
-		"version":  `{"version":2,"rules":[]}`,
-		"repeated": `{"version":1,"rules":[{"index":0,"control":"a"},{"index":0,"control":"b"}]}`,
-		"empty":    `{"version":1,"rules":[{"index":0,"control":""}]}`,
-		"range":    `{"version":1,"rules":[{"index":64,"control":"a"}]}`,
+		"version":  `{"version":1,"rules":[]}`,
+		"repeated": `{"version":2,"rules":[{"index":0,"control":"a"},{"index":0,"control":"b"}]}`,
+		"empty":    `{"version":2,"rules":[{"index":0,"control":""}]}`,
+		"range":    `{"version":2,"rules":[{"index":64,"control":"a"}]}`,
 		"not json": `{`,
 	} {
 		path := filepath.Join(dir, name+".json")
@@ -212,6 +212,33 @@ func TestSourceSaysWhyItReadsNothing(t *testing.T) {
 			t.Fatalf("reason %q", src.Coverage().Backend.FallbackReason)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	_ = src.Close()
+}
+
+// Loss is known only once the export file was read and every snapshot said
+// what it lost; map-full drops and a truncated body count as lost.
+func TestSourceLossKnown(t *testing.T) {
+	dir := t.TempDir()
+	export := filepath.Join(dir, "export.jsonl")
+	native := &fakeNative{events: make(chan plane.Event, 4)}
+	src := NewSource(SourceOptions{Native: native, Rules: liveRules, Interval: time.Hour,
+		Export: &ExportReader{Path: export, Trusted: func(string) bool { return true }}})
+	src.readOnce()
+	if b := src.Coverage().Backend; b.LossKnown || b.EventsLost != 0 {
+		t.Fatalf("no export file yet: %+v", b)
+	}
+	head := `{"schema":1,"upatch":"agent-shield","map":"dc_events","time_unix_nano":"1",`
+	writeFile(t, export, head+`"entries":1,"dropped":"5","events":[]}`+"\n")
+	src.readOnce()
+	if b := src.Coverage().Backend; !b.LossKnown || b.EventsLost != 5 {
+		t.Fatalf("a drop record of 5: %+v", b)
+	}
+	// The recorded export of a build without the drop record.
+	writeFile(t, export, head+`"entries":1,"dropped":"5","events":[]}`+"\n"+string(fixture(t, "export.jsonl")))
+	src.readOnce()
+	if b := src.Coverage().Backend; b.LossKnown || b.EventsLost != 5 {
+		t.Fatalf("a snapshot without a drop record: %+v", b)
 	}
 	_ = src.Close()
 }

@@ -1,1 +1,1 @@
-{"version":1,"rules":[{"index":0,"control":"kernel.agent_hook_config_write"},{"index":2,"control":"kernel.credential_file_read.aws_credentials"},{"index":6,"control":"kernel.credential_file_read.kube"}]}
+{"version":2,"rules":[{"index":0,"control":"kernel.agent_hook_config_write"},{"index":2,"control":"kernel.credential_file_read.aws_credentials"},{"index":6,"control":"kernel.credential_file_read.kube"}],"anchors":[{"path":"/usr/bin/codex","dev":8388609,"ino":1575594802373224123}],"homes":["$HOME"]}

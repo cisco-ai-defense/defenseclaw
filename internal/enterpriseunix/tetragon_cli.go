@@ -1306,6 +1306,11 @@ type shirudoTarget struct {
 	Err    error
 	// Auto: enterprise.kernel.backend is auto and selected Shirudo.
 	Auto bool
+	// Stale says why the loaded shield's build no longer describes this
+	// host, and ExportMissing that the map export file DefenseClaw reads
+	// does not exist; both are read only when the shield is loaded.
+	Stale         []string
+	ExportMissing bool
 }
 
 // shirudoTarget reads the Shirudo target for a shirudo backend, and for
@@ -1328,7 +1333,17 @@ func (e *Env) shirudoTarget(ctx context.Context, intent tetragonIntent) *shirudo
 	if auto && (err != nil || !status.Enforcing()) {
 		return nil
 	}
-	return &shirudoTarget{Status: status, Err: err, Auto: auto}
+	target := &shirudoTarget{Status: status, Err: err, Auto: auto}
+	if _, loaded := status.Shield(); err == nil && status.Enforcing() && loaded {
+		stale := e.ShirudoPlanStale
+		if stale == nil {
+			stale = e.shirudoPlanStale
+		}
+		target.Stale = stale()
+		_, statErr := os.Stat(e.P(shirudo.ExportPath))
+		target.ExportMissing = errors.Is(statErr, os.ErrNotExist)
+	}
+	return target
 }
 
 // maxCustomerPolicies bounds the customer policies the CLI shows.
@@ -2002,7 +2017,8 @@ func prefixed(prefix, value string) string {
 
 // shirudoFindings are the findings of a shirudo backend: unavailable (no
 // Shirudo-enforcing target), running (Preview), the agent shield not
-// loaded, and a verdict other than ok.
+// loaded, a loaded shield whose build no longer describes the host, and a
+// verdict other than ok.
 func shirudoFindings(target *shirudoTarget, add func(bool, string, tetragonFacts)) {
 	switch {
 	case target == nil:
@@ -2022,6 +2038,12 @@ func shirudoFindings(target *shirudoTarget, add func(bool, string, tetragonFacts
 	add(false, running, tetragonFacts{})
 	if _, loaded := target.Status.Shield(); !loaded {
 		add(true, shirudo.ReasonShieldNotLoaded, tetragonFacts{})
+	}
+	if len(target.Stale) > 0 {
+		add(true, shirudo.ReasonPlanStale, tetragonFacts{Detail: strings.Join(target.Stale, "; ")})
+	}
+	if target.ExportMissing {
+		add(true, shirudo.ReasonExportMissing, tetragonFacts{})
 	}
 	if target.Status.Verdict != shirudo.VerdictOK {
 		add(true, codeShirudoVerdict, tetragonFacts{Detail: target.Status.Why()})

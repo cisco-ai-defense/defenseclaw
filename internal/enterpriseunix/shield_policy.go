@@ -56,6 +56,13 @@ var (
 	shieldWrite    = shirudo.WritePlan
 )
 
+// shieldFiles reads the agent files' identities and the mount roots, and
+// shieldRulesTrusted checks the installed rule table; tests replace both.
+var (
+	shieldFiles        = shirudo.HostFiles
+	shieldRulesTrusted = kernelpolicy.RootTrusted
+)
+
 // shieldPlanInput is the policy builder's input for this host: the
 // controls enterprise.kernel.controls turns on, the enrolled accounts of the
 // guardian manifest (plus machine-policy accounts, as the helper enrolls
@@ -92,7 +99,23 @@ func (e *Env) shieldPlanInput(observe bool) (shirudo.PlanInput, error) {
 		Installs: shieldInstalls(fsys, enrollment, kernelpolicy.ResolveOptions{ExtraPrefixes: validated.AgentPrefixes}),
 		Homes:    homes, FS: fsys, Controls: intent.Controls,
 		Enforce: intent.Mode == config.TetragonModeEnforce && !observe,
+		Files:   shieldFiles(),
 	}, nil
+}
+
+// shirudoPlanStale compares the installed rule table, which the loaded
+// shield's build wrote, to this host: its agent files, the native installs
+// the resolver finds now, and its homes.
+func (e *Env) shirudoPlanStale() []string {
+	table, err := shirudo.ReadRuleTable(e.P(shirudo.RulesPath), shieldRulesTrusted)
+	if err != nil {
+		return []string{"read the installed rule table: " + err.Error()}
+	}
+	in, err := e.shieldPlanInput(false)
+	if err != nil {
+		return append(shirudo.PlanStale(table, shieldFiles(), nil), "resolve this host's agents: "+err.Error())
+	}
+	return shirudo.PlanStale(table, in.Files, in.Installs)
 }
 
 // writeShieldPolicy builds the policy and writes both files into out.

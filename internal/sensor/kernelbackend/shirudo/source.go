@@ -38,12 +38,27 @@ const (
 	ReasonExportUnreadable = "shirudo_export_unreadable"
 	ReasonShieldNotLoaded  = "shirudo_shield_not_loaded"
 	ReasonRulesUnreadable  = "shirudo_rules_unreadable"
+	ReasonPlanStale        = "shirudo_plan_stale"
+	ReasonExportMissing    = "shirudo_export_missing"
 )
 
-// RuleTable is the rules file: the build's rule index to control id.
+// RuleTable is the rules file: the build's rule index to control id, and
+// what the build assumed about the host, which kernel status and verify
+// compare to the host (PlanStale).
 type RuleTable struct {
 	Version int         `json:"version"`
 	Rules   []RuleEntry `json:"rules"`
+	// Anchors are the agent files the build anchors agents on.
+	Anchors []AnchorEntry `json:"anchors"`
+	// Homes are the folders whose names the build's targets use.
+	Homes []string `json:"homes,omitempty"`
+}
+
+// AnchorEntry is one planned agent file and its identity (FileID).
+type AnchorEntry struct {
+	Path string `json:"path"`
+	Dev  uint32 `json:"dev"`
+	Ino  uint64 `json:"ino"`
 }
 
 // RuleEntry associates one rodata rule index with a kernel control.
@@ -55,16 +70,9 @@ type RuleEntry struct {
 // LoadRules reads the rules file after trusted says it is root-owned and
 // not writable by others.
 func LoadRules(path string, trusted func(string) bool) (RuleLookup, error) {
-	if trusted == nil || !trusted(path) {
-		return nil, fmt.Errorf("%s: %s is not root-owned or is writable by others", ReasonRulesUnreadable, path)
-	}
-	raw, err := os.ReadFile(path)
+	table, err := ReadRuleTable(path, trusted)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", ReasonRulesUnreadable, err)
-	}
-	var table RuleTable
-	if err := json.Unmarshal(raw, &table); err != nil {
-		return nil, fmt.Errorf("%s: decode %s: %w", ReasonRulesUnreadable, path, err)
+		return nil, err
 	}
 	byIndex, err := table.byIndex()
 	if err != nil {
@@ -74,6 +82,26 @@ func LoadRules(path string, trusted func(string) bool) (RuleLookup, error) {
 		control, ok := byIndex[index]
 		return control, ok
 	}, nil
+}
+
+// ReadRuleTable reads and checks the rules file after trusted says it is
+// root-owned and not writable by others.
+func ReadRuleTable(path string, trusted func(string) bool) (RuleTable, error) {
+	if trusted == nil || !trusted(path) {
+		return RuleTable{}, fmt.Errorf("%s: %s is not root-owned or is writable by others", ReasonRulesUnreadable, path)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return RuleTable{}, fmt.Errorf("%s: %w", ReasonRulesUnreadable, err)
+	}
+	var table RuleTable
+	if err := json.Unmarshal(raw, &table); err != nil {
+		return RuleTable{}, fmt.Errorf("%s: decode %s: %w", ReasonRulesUnreadable, path, err)
+	}
+	if _, err := table.byIndex(); err != nil {
+		return RuleTable{}, fmt.Errorf("%s: %s: %w", ReasonRulesUnreadable, path, err)
+	}
+	return table, nil
 }
 
 // SourceOptions configure NewSource.
@@ -110,6 +138,11 @@ type Source struct {
 	mu      sync.Mutex
 	reason  string
 	started bool
+	// read: the export file was read at least once; unknown: a snapshot
+	// could not say how many records it lost. Loss is known only with read
+	// and without unknown.
+	read    bool
+	unknown bool
 }
 
 // NewSource builds the Shirudo source.
@@ -176,8 +209,10 @@ func (s *Source) readOnce() {
 	switch {
 	case err == nil:
 		s.reason = ""
+		s.read = true
 	case errors.Is(err, os.ErrNotExist):
-		// No export run yet: the shield may have nothing to report.
+		// No export run yet, or map_export.json_path names another file:
+		// loss stays unknown, and kernel verify says which.
 		s.reason = ""
 	default:
 		s.reason = ReasonExportUnreadable + ": " + err.Error()
@@ -188,9 +223,11 @@ func (s *Source) readOnce() {
 	lost := int64(bad)
 	for _, snap := range snaps {
 		events, unknown := PlaneEvents(snap, s.options.Rules, clock)
-		lost += int64(unknown)
-		if snap.Truncated {
-			lost++
+		lost += int64(unknown) + snap.Lost()
+		if !snap.LossKnown() {
+			s.mu.Lock()
+			s.unknown = true
+			s.mu.Unlock()
 		}
 		batch.Events = append(batch.Events, events...)
 	}
@@ -218,10 +255,10 @@ func (s *Source) Events() <-chan plane.Event { return s.buffer.Events() }
 func (s *Source) Coverage() plane.Coverage {
 	coverage := s.options.Native.Coverage()
 	s.mu.Lock()
-	reason := s.reason
+	reason, known := s.reason, s.read && !s.unknown
 	s.mu.Unlock()
 	coverage.Backend = &plane.Backend{
-		Kind: plane.BackendShirudo, Mode: s.options.Mode, EventsLost: s.lost.Load(), LossKnown: true,
+		Kind: plane.BackendShirudo, Mode: s.options.Mode, EventsLost: s.lost.Load(), LossKnown: known,
 		FallbackReason: reason,
 	}
 	coverage.BufferDropped += s.buffer.Dropped()

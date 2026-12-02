@@ -37,7 +37,6 @@ type Event struct {
 	Rule     uint16
 	Op       Op
 	Enforced bool
-	Count    uint64
 	FirstNS  uint64 // CLOCK_MONOTONIC of the first match
 	LastNS   uint64
 	Comm     string
@@ -47,10 +46,36 @@ type Event struct {
 // Snapshot is one export line of the shield's dc_events map.
 type Snapshot struct {
 	TimeUnixNano uint64
-	Truncated    bool
-	Entries      int
-	Events       []Event
+	// Truncated: Shirudo cut the decoded body, so Events holds fewer than
+	// the Entries the map had.
+	Truncated bool
+	Entries   int
+	// Dropped counts the matches that found no room in the map, from its
+	// drop record; DropRecord says the snapshot had one (a shield build
+	// without it, or a truncated snapshot, may not).
+	Dropped    uint64
+	DropRecord bool
+	Events     []Event
 }
+
+// Lost is how many records this snapshot cannot report: the matches that
+// found no room, and the entries a truncated body left out (the drop
+// record, when it was left out, is one of them).
+func (s Snapshot) Lost() int64 {
+	lost := int64(s.Dropped)
+	if s.Truncated {
+		missing := int64(s.Entries - len(s.Events))
+		if s.DropRecord {
+			missing--
+		}
+		lost += max(missing, 1)
+	}
+	return lost
+}
+
+// LossKnown reports whether Lost is exact: the snapshot carried its drop
+// record, or the map was empty.
+func (s Snapshot) LossKnown() bool { return s.DropRecord || s.Entries == 0 }
 
 // wireSnapshot is the decoder's JSON value. 64-bit counters arrive as
 // decimal strings (Lua numbers cannot hold them exactly).
@@ -61,6 +86,7 @@ type wireSnapshot struct {
 	TimeUnixNano string      `json:"time_unix_nano"`
 	Truncated    bool        `json:"truncated"`
 	Entries      int         `json:"entries"`
+	Dropped      *string     `json:"dropped"`
 	Events       []wireEvent `json:"events"`
 }
 
@@ -71,7 +97,6 @@ type wireEvent struct {
 	Rule     uint16 `json:"rule"`
 	Op       string `json:"op"`
 	Enforced bool   `json:"enforced"`
-	Count    string `json:"count"`
 	FirstNS  string `json:"first_ns"`
 	LastNS   string `json:"last_ns"`
 	Comm     string `json:"comm"`
@@ -96,15 +121,18 @@ func ParseExportLine(line []byte) (snap Snapshot, ours bool, err error) {
 	if snap.TimeUnixNano, err = decimal(w.TimeUnixNano, "time_unix_nano"); err != nil {
 		return Snapshot{}, true, err
 	}
+	if w.Dropped != nil {
+		snap.DropRecord = true
+		if snap.Dropped, err = decimal(*w.Dropped, "dropped"); err != nil {
+			return Snapshot{}, true, err
+		}
+	}
 	for _, e := range w.Events {
 		op, ok := opNames[e.Op]
 		if !ok {
 			return Snapshot{}, true, fmt.Errorf("shirudo: export event operation %q is not one this build knows", e.Op)
 		}
 		ev := Event{TGID: e.TGID, PID: e.PID, UID: e.UID, Rule: e.Rule, Op: op, Enforced: e.Enforced, Comm: e.Comm, Target: e.Target}
-		if ev.Count, err = decimal(e.Count, "count"); err != nil {
-			return Snapshot{}, true, err
-		}
 		if ev.FirstNS, err = decimal(e.FirstNS, "first_ns"); err != nil {
 			return Snapshot{}, true, err
 		}

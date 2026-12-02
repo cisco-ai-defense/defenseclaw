@@ -33,6 +33,9 @@ Each control either refuses (enforce) or records what it would have refused (obs
 ## Limits
 
 - **The policy is part of the signed build.** Shirudo takes no policy at run time. A change of the agents installed on the host, or of the controls you turn on, needs a new build or a rodata update (`shirudo bpm config update`) that you sign again.
+- **Agents are anchored on their installed file.** The shield treats a process as an agent only when it runs the very file `shield-policy` found (the same device and inode) under that agent's names. A copy of the agent, or a new file at a matching path, is not the agent; a hard link of the installed file is the agent. When an agent updates itself or is reinstalled, its new file is not anchored, and its children are not covered, until you run `shield-policy` again and build, sign and install the shield again. `kernel verify` reports `shirudo_plan_stale` until then. Agent files must be on ext4, xfs or tmpfs; `shield-policy` refuses others.
+- **A home on its own mount is refused.** The kernel names the root of every mount `/`, so the shield cannot see the name of a home that is its own mount (an NFS, automounted, systemd-homed or bind-mounted home), or of a folder inside a home that is one. `shield-policy` refuses such a host and names the home. A separate `/home` partition is fine.
+- **Files are matched by their last names.** The shield compares a file's name and up to three folders above it, so a copy of a protected file elsewhere with the same last names (for example a project's own `.claude/settings.json`) is refused too.
 - **Enforcement is host-wide.** Per-user burn-in, and gating by each connector's guardrail mode, are Tetragon features. On Shirudo, every agent on the host gets the same policy.
 - **Pause is an unload.** Pausing the shield is a signed unload of it, which Shirudo measures. A verifier sees the unload.
 - **Root can unload the shield** with any unload directive you have published. Loads and unloads are measured, so the shield's presence is tamper-evident, not tamper-proof.
@@ -54,7 +57,7 @@ sudo install -d -m 0700 /root/defenseclaw-shield
 sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel shield-policy --out /root/defenseclaw-shield
 ```
 
-It writes two files. `dc_policy.bin` is the shield's policy: the native agent installs of the enrolled users and the controls `enterprise.kernel.controls` turns on. `shirudo-rules.json` is the rule table DefenseClaw names each record with. With `mode: enforce` the policy refuses; in any other mode, or with `--observe`, it only records would-deny. It refuses when no control is on or no enrolled user has a native agent install DefenseClaw trusts. Run it again, then build and sign again, when the controls or the installed agents change.
+It writes two files. `dc_policy.bin` is the shield's policy: the native agent installs of the enrolled users and the controls `enterprise.kernel.controls` turns on. `shirudo-rules.json` is the rule table DefenseClaw names each record with. With `mode: enforce` the policy refuses; in any other mode, or with `--observe`, it only records would-deny. It refuses when no control is on, when no enrolled user has a native agent install DefenseClaw trusts, and for the homes and files the shield cannot see (see Limits). Run it again, then build and sign again, when the controls or the installed agents change, an agent update included.
 </Step>
 <Step>
 ### Build and sign the shield
@@ -101,7 +104,7 @@ With `backend: auto`, the helper also picks Shirudo on a Shirudo-enforcing host.
 sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel verify
 ```
 
-`kernel_backend_shirudo` means the shield runs. `shirudo_shield_not_loaded` and `shirudo_verdict` name what to fix. Every code is on the [troubleshooting](/docs/enterprise/troubleshooting) page.
+`kernel_backend_shirudo` means the shield runs. `shirudo_shield_not_loaded`, `shirudo_plan_stale` and `shirudo_verdict` name what to fix. Every code is on the [troubleshooting](/docs/enterprise/troubleshooting) page.
 </Step>
 </Steps>
 

@@ -15,7 +15,7 @@ import (
 	"fmt"
 )
 
-const ruleTableVersion = 1
+const ruleTableVersion = 2
 
 // PolicyFilename is the file supplied to the shield's build.
 const PolicyFilename = "dc_policy.bin"
@@ -23,10 +23,19 @@ const PolicyFilename = "dc_policy.bin"
 // RulesFilename is the rule table published beside the policy.
 const RulesFilename = "shirudo-rules.json"
 
+// EncodeRuleTable is the rule table WritePlan publishes beside p's policy.
+func EncodeRuleTable(p Policy) ([]byte, error) {
+	_, rules, err := planArtifacts(p)
+	return rules, err
+}
+
 // planArtifacts encodes both files from the same policy. A writer must not
 // publish a policy whose recorded indexes have no unambiguous control IDs.
 func planArtifacts(p Policy) (policy, rules []byte, err error) {
-	table := RuleTable{Version: ruleTableVersion, Rules: append([]RuleEntry{}, p.rules...)}
+	table := RuleTable{Version: ruleTableVersion, Rules: append([]RuleEntry{}, p.rules...), Homes: p.homes}
+	for _, anchor := range p.Anchors {
+		table.Anchors = append(table.Anchors, AnchorEntry{Path: anchor.Path, Dev: anchor.File.Dev, Ino: anchor.File.Ino})
+	}
 	byIndex, err := table.byIndex()
 	if err != nil {
 		return nil, nil, fmt.Errorf("shirudo: invalid plan rule table: %w", err)

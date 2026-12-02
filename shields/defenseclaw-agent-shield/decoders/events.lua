@@ -3,11 +3,13 @@
 --
 -- Decoder of the DefenseClaw agent shield's dc_events map (policy.h,
 -- struct dc_event_key and struct dc_event). One log record per snapshot:
--- every entry with its process, rule, operation and counts. The DefenseClaw
+-- every entry with its process, rule, operation and counts, and the drop
+-- record's count as dropped (absent when the map holds none). The DefenseClaw
 -- sensor helper reads these records from the Shirudo map export.
 
 local KEY_SIZE = 8
 local VALUE_SIZE = 120
+local RULE_DROPPED = 65535 -- policy.h DC_RULE_DROPPED
 
 local OPS = {
 	[1] = "open_write", [2] = "open_read", [4] = "truncate", [8] = "rename",
@@ -40,10 +42,13 @@ end
 
 function decode(input)
 	local records = {}
+	local dropped = nil
 	local data = input.data or {}
 	for _, entry in ipairs(data.entries or {}) do
 		local key, value = entry.key_hex or "", entry.value_hex or ""
-		if #key >= KEY_SIZE * 2 and #value >= VALUE_SIZE * 2 then
+		if #key >= KEY_SIZE * 2 and #value >= VALUE_SIZE * 2 and u16(key, 4) == RULE_DROPPED then
+			dropped = shirudo.hex_u64(value, 0)
+		elseif #key >= KEY_SIZE * 2 and #value >= VALUE_SIZE * 2 then
 			local op = u16(key, 6)
 			records[#records + 1] = {
 				tgid = u32(key, 0),
@@ -67,6 +72,7 @@ function decode(input)
 		time_unix_nano = input.timeUnixNano,
 		truncated = data.truncated == true,
 		entries = data.n_entries,
+		dropped = dropped,
 		events = records,
 	}
 end
