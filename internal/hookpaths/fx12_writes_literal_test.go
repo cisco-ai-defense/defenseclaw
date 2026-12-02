@@ -4,6 +4,7 @@
 package hookpaths
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -23,10 +24,23 @@ func TestGAP2334LiteralWriterReadsLanguageLiterals(t *testing.T) {
 		{"python3 -c \"import shutil; shutil.copy(^x^, r^/w/e.txt^)\"", "/w/e.txt"},
 		{"python3 -c \"open(rb^/w/f.txt^, ^wb^).write(b^x^)\"", "/w/f.txt"},
 	} {
+		// cwd /w is rooted but has no volume on Windows: the operand is the
+		// same rooted path there, in the OS spelling (\w\d.txt).
+		want := filepath.FromSlash(c.want)
 		got := LiteralWriteOperands(sh(c.command), "/w", "/home/u")
-		if !slices.Contains(got, c.want) {
-			t.Errorf("%s: operands %q, want %s", sh(c.command), got, c.want)
+		if !slices.Contains(got, want) {
+			t.Errorf("%s: operands %q, want %s", sh(c.command), got, want)
 		}
+	}
+	// With no known folder a rooted name is still that one file, on every
+	// OS (on Windows: the current volume); a relative name places nowhere.
+	plain := sh("node -e ^require(\"fs\").writeFileSync(\"/w/g.txt\", \"x\")^")
+	if got := LiteralWriteOperands(plain, "", "/home/u"); !slices.Contains(got, filepath.FromSlash("/w/g.txt")) {
+		t.Errorf("%s with no cwd: operands %q, want %s", plain, got, filepath.FromSlash("/w/g.txt"))
+	}
+	relative := sh("node -e ^require(\"fs\").writeFileSync(\"g.txt\", \"x\")^")
+	if got := LiteralWriteOperands(relative, "", "/home/u"); len(got) > 0 {
+		t.Errorf("%s with no cwd: operands %q, want none", relative, got)
 	}
 	// A read, a print and an interpolating f-string name no fixed write.
 	for _, command := range []string{
