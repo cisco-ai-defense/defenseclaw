@@ -10,7 +10,7 @@ keywords:
 
 **Preview.** This feature can change in a later release. It does not change policy defaults, and it does not turn an observe-only connector into one that blocks.
 
-Some attacks take several calls: read a secret, then send it; download a file, then run it. DefenseClaw remembers the tool calls of a session that really succeeded, so the 26 ordered chains ([list](/docs/guardrail/deterministic-detection#bounded-tool-call-chains)) can be checked across calls and turns. A single-call rule, including every [custom CEL rule](/docs/guardrail/cel), does not need this.
+Some attacks take several calls: read a secret, then send it; download a file, then run it. DefenseClaw remembers the tool calls of a session that really succeeded, so the 26 ordered chains ([list](/docs/guardrail/deterministic-rules/reference#bounded-tool-call-chains)) can be checked across calls and turns. A single-call rule, including every [custom CEL rule](/docs/guardrail/cel), does not need this.
 
 ## How a chain step is recorded
 

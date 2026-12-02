@@ -75,7 +75,7 @@ What is not found, and what to do:
 - An agent installed anywhere else in a home (a custom `NVM_DIR`, `XDG_DATA_HOME` or `PNPM_HOME`, or a binary copied into an arbitrary directory) is generally not found.
 - On Linux and macOS, install shared agents under an `agent_prefixes` path. An agent CLI in an `/opt/<name>/bin` directory outside those paths is reported: `status` and `verify` warn `agent_unprotected` for each user it is not enrolled for and name the prefix to add.
 - Use application control where users must not run agents from arbitrary locations.
-- For machine-policy agents, a missed install is usually still inspected, because the vendor policy applies to every copy on the computer. Exceptions are Claude Code releases that do not read `managed-settings.d` (for example 1.0.128, 2.0.0 and 2.0.77) and a Copilot CLI below its floor. A detected copy is reported as `hook_contract_unverified` with its version and path, and `coverage_complete` and `security_complete` become false. See [Known vendor limits](/docs/enterprise/machine-policy-connectors#known-vendor-limits).
+- For machine-policy agents, a missed install is usually still inspected, because the vendor policy applies to every copy on the computer. Exceptions are Claude Code releases that do not read `managed-settings.d` (for example 1.0.128, 2.0.0 and 2.0.77) and a Copilot CLI below its floor. A detected copy is reported as `hook_contract_unverified` with its version and path, and `coverage_complete` and `security_complete` become false. See [Known vendor limits](/docs/enterprise/machine-policy/connectors#known-vendor-limits).
 - A Claude Code `cli.js` or `bin/claude.exe` found without readable version metadata is reported as unverified.
 
 <Accordions>
@@ -275,7 +275,7 @@ The gateway checks the kernel-reported uid of every hook call on the Unix hook s
 | uid 0, `root: inspect` or `exempt` (default `inspect`) | Allowed and inspected | Allowed and inspected |
 | uid 0, `root: deny` | Refused: `enterprise_managed_root_denied` | Refused |
 
-With `unenrolled_users: deny`, the enumerator also creates enrollment rows for machine-policy agents, so enrolled users keep working. OpenCode counts as a machine-policy agent here only while its managed plugin is in force; see [Managed OpenCode plugin](/docs/enterprise/machine-policy-connectors#managed-opencode-plugin).
+With `unenrolled_users: deny`, the enumerator also creates enrollment rows for machine-policy agents, so enrolled users keep working. OpenCode counts as a machine-policy agent here only while its managed plugin is in force; see [Managed OpenCode plugin](/docs/enterprise/machine-policy/connectors#managed-opencode-plugin).
 
 **Exempt accounts.** An exemption is from enrollment, not from inspection. The account's guardrail profile (its assignment, or `default_profile`) still applies its `block_at` and rule packs to every call, and a sandbox `required_for` does not refuse its host runs.
 
@@ -318,7 +318,7 @@ targets:
 
 Membership comes from two sources:
 
-- **The signed-in user's session token.** It lists their local and Active Directory groups, and only the Entra ID (Preview) groups that a built-in local group lists ([Entra groups on Windows](/docs/enterprise/identity-sources#entra-groups-on-windows)). An entry naming any other Entra group matches no one. The enumerator caches the token, so a signed-out user is decided from the membership seen at their last sign-in.
+- **The signed-in user's session token.** It lists their local and Active Directory groups, and only the Entra ID (Preview) groups that a built-in local group lists ([Entra groups on Windows](/docs/enterprise/identity/sources#entra-groups-on-windows)). An entry naming any other Entra group matches no one. The enumerator caches the token, so a signed-out user is decided from the membership seen at their last sign-in.
 - **The local account database**, for local groups. It lists direct members at any time, so local accounts are always decided.
 
 A user whose membership cannot be decided is **pending**: their existing rows are kept, no new rows are added, and nothing is revoked. When an agent of a signed-in pending user has no hooks, it is reported as `agent_unprotected`.

@@ -14,8 +14,8 @@ DOCS = ROOT / "docs-site" / "content" / "docs"
     ("gap", "pages", "markers"),
     [
         ("0430", ("../../../CHANGELOG.md",), ("LOW and INFO skill findings", "review queue")),
-        ("0553", ("enterprise/lifecycle.mdx",), ("mismatched pack", "restart alone")),
-        ("0559", ("enterprise/machine-policy.mdx",), ("claudecode.enabled: false", "machine policy")),
+        ("0553", ("enterprise/lifecycle/index.mdx",), ("mismatched pack", "restart alone")),
+        ("0559", ("enterprise/machine-policy/index.mdx",), ("claudecode.enabled: false", "machine policy")),
         ("0564", ("enterprise/ai-defense-key.mdx",), ("/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise secret status",)),
         ("0564", ("enterprise/ai-defense-key.mdx",), ("/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise secret remove",)),
         ("0565", ("enterprise/mdm/jamf.mdx", "enterprise/mdm/kandji.mdx", "enterprise/mdm/intune-macos.mdx", "enterprise/mdm/workspace-one.mdx"), ("uninstall removes this log",)),

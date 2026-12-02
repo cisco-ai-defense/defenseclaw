@@ -170,7 +170,7 @@ A previous install that never ran `defenseclaw init` has no configuration, and w
 On a managed Linux or macOS computer with bundle trust anchors, a rollback must
 also meet the confirmed bundle's `min_product_version`. See [Roll
 back](/docs/enterprise/lifecycle#roll-back) and the [release floor
-limits](/docs/enterprise/lifecycle-reference#release-floor-limits).
+limits](/docs/enterprise/lifecycle/reference#release-floor-limits).
 
 Agent hook entries live in each agent's own settings, so the swap does not restore them. Before it restores the older install, the rollback has the current gateway rewrite every hook entry the older release would not recognise, so that release's `defenseclaw uninstall` still removes it. The settings file from before the change is kept in `~/.defenseclaw/previous/data/backups/claudecode-settings.before-rollback.json`. If the rewrite fails, the rollback still completes and warns; remove those entries from the agent's settings by hand.
 

@@ -76,7 +76,7 @@ def test_connector_set_up_starts_with_init_on_a_new_install(monkeypatch):
     monkeypatch.setattr(config_writer, "machine_managed_standalone", lambda: False)
     refusal = str(not_initialized_error())
     choices = next(p for p in init_cmd.params if p.name == "connector").type.choices
-    pages = sorted((DOCS / "connectors").glob("*.mdx"))
+    pages = sorted((DOCS / "connectors").rglob("*.mdx"))
     checked = 0
     for page in pages:
         text = page.read_text(encoding="utf-8")

@@ -171,8 +171,10 @@ How managed computers scan each user: [Per-user scans in standalone enterprise](
 
 ## Where discovery data goes
 
+{/* The edges are listed bottom-up: in this LR layout that keeps the two CLI commands at the top and the audit log above the telemetry. */}
+
 <Flow
-  direction="TB"
+  direction="LR"
   compact
   caption="The two CLI commands run when you call them and send their results to the gateway. The continuous scan (every 5 minutes by default) and the runtime planes run inside the gateway. The gateway records everything in the local audit log and exports it to your telemetry. A registry is not a discovery source: it decides what is allowed."
 >
@@ -183,12 +185,12 @@ How managed computers scan each user: [Per-user scans in standalone enterprise](
   <Node id="gateway" kind="gateway">{`Gateway\nrecords and exports`}</Node>
   <Node id="audit" kind="datastore">{`Audit log\nlocal SQLite`}</Node>
   <Node id="sinks" kind="datastore">{`Your telemetry\nOTLP, Splunk`}</Node>
-  <Edge from="disc" to="gateway" label="sends results" />
-  <Edge from="bom" to="gateway" label="sends results" />
-  <Edge from="cont" to="gateway" label="reports" />
   <Edge from="rt" to="gateway" label="reports" />
-  <Edge from="gateway" to="audit" label="records" />
+  <Edge from="cont" to="gateway" label="reports" />
+  <Edge from="bom" to="gateway" label="sends" />
+  <Edge from="disc" to="gateway" label="sends" />
   <Edge from="gateway" to="sinks" label="exports" variant="dotted" />
+  <Edge from="gateway" to="audit" label="records" />
 </Flow>
 
 - The gateway keeps every scan in the local audit database. This is always on.

@@ -71,7 +71,7 @@ ACP editors are covered through enrollment, which is **Preview**. An administrat
 | Shell and fetch mapping | Yes | Yes | Mapped to the `Bash` verdicts. The `save_skill` input is read. The `suggest_plugin_install` input shape is not confirmed, and the browser tools are not offered in third-party mode |
 | `allowManagedHooksOnly` | Not applicable | On by default, set with `managed_hooks_only` | Under `enforce` an organization plugin's hooks do not run, under `preserve` they do, and DefenseClaw's hooks run under both. Preview on Windows |
 | AI Discovery of Claude Desktop and Cowork | Yes | Yes | The macOS folders and the Windows MSIX folders are read. Some Windows and Linux folders are not read yet, see [AI Discovery](/docs/ai-discovery) |
-| VM sensor inside the Cowork VM ([Cowork VM sensor](/docs/connectors/cowork-vm-sensor)) | Not available | macOS and Windows, standalone only | Preview. The release packages are unsigned, and Claude Desktop installs only signed packages from a vendor that Anthropic lists |
+| VM sensor inside the Cowork VM ([Cowork VM sensor](/docs/connectors/cowork/vm-sensor)) | Not available | macOS and Windows, standalone only | Preview. The release packages are unsigned, and Claude Desktop installs only signed packages from a vendor that Anthropic lists |
 
 Cowork's web fetch runs on Anthropic's side, and the VM shell goes through Anthropic's proxy, so host egress controls see neither. The Cowork surface is caller-reported. See [Cowork limits](/docs/connectors/cowork#limits).
 

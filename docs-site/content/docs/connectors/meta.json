@@ -8,7 +8,6 @@
     "---Agents---",
     "claudecode",
     "cowork",
-    "cowork-vm-sensor",
     "codex",
     "copilot",
     "cursor",
@@ -20,8 +19,6 @@
     "hermes",
     "---Gateways and proxies---",
     "openclaw",
-    "openclaw-advanced-setup",
-    "openclaw-integration",
     "zeptoclaw",
     "agent-gateway"
   ]

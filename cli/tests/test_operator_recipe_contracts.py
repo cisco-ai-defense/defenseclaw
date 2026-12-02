@@ -9,8 +9,8 @@ import pytest
 @pytest.mark.parametrize(
     ("page", "required"),
     [
-        ("connectors/openclaw.mdx", "setup remove openclaw --yes --force"),
-        ("guardrail/cel.mdx", "redacted.secret.id-"),
+        ("connectors/openclaw/index.mdx", "setup remove openclaw --yes --force"),
+        ("guardrail/cel/index.mdx", "redacted.secret.id-"),
     ],
 )
 def test_operator_recipe_accounts_for_removal_guards_and_redaction(page, required):

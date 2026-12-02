@@ -215,13 +215,15 @@ On a managed computer the administrator sets this agent up in the managed config
 | --- | --- | --- |
 | Linux | `/etc/codex/requirements.toml` | `/opt/defenseclaw/bin/defenseclaw-hook` |
 | macOS | `/etc/codex/requirements.toml` | `/opt/cisco/defenseclaw/bin/defenseclaw-hook` |
-| Windows | `C:\ProgramData\OpenAI\Codex\requirements.toml` | `C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw-hook.exe` |
+| Windows | `C:\ProgramData\OpenAI\Codex\requirements.toml` | `C:\Program Files\Cisco\DefenseClaw\bin\hooks\<digest>\defenseclaw-hook.exe` |
+
+On Windows, `<digest>` is the first 16 hex digits of the hook's SHA-256. Setup puts each release's hook in its own folder and the requirements file names that copy, so an upgrade never replaces the program a running Codex session starts ([The hook during an upgrade](/docs/enterprise/windows/upgrade-remove#the-hook-during-an-upgrade)). `bin\defenseclaw-hook.exe` is the copy Setup replaces in place. The requirements file names it only before Setup has staged a hook folder, or after `enterprise windows hook-image retire` before a [roll back](/docs/enterprise/lifecycle#roll-back).
 
 - Protected requirements pin `[features] hooks = true`, so `codex features disable hooks` writes the user's config but hooks stay on.
 - On standalone Linux and macOS, the guardian also removes that conflicting user preference when it reconciles an enrolled account ([Enrollment](/docs/enterprise/enrollment)); for an account that is not enrolled the preference stays. While it remains, Codex can reject an unrelated project trust write.
 - On managed Windows, the enumerator enrolls Codex installed with npm, the official `install.ps1` at its default location, or WinGet. A relocated `CODEX_HOME`, or another folder discovery cannot enroll, is reported as `agent_unprotected`. The per-user `managed_config.toml` is read only to clean up older registrations.
 
-`enterprise policy verify` prints both. On Windows its first line names the hook program, the copy in a launch folder named `<digest>`, the first 16 hex digits of the hook's SHA-256:
+`enterprise policy verify` prints both. On Windows its first line names the same hook program:
 
 ```text
 Standalone machine agent policy (hook binary C:\Program Files\Cisco\DefenseClaw\bin\hooks\<digest>\defenseclaw-hook.exe)

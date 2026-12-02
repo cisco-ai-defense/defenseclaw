@@ -49,22 +49,22 @@ def test_admin_docs_use_the_packaged_gateway_path() -> None:
 
 def test_managed_sandbox_page_states_the_verified_residuals_and_limits() -> None:
     # The residuals and flag limits moved to the sandbox reference page.
-    page = _read("enterprise/sandboxes.mdx")
+    page = _read("enterprise/sandboxes/index.mdx")
     assert "hidepid" in page  # GAP-0302
     assert "openshell.admin.when_unavailable" in page  # GAP-0408
     assert "user_approvals: null" not in page  # GAP-0394
-    assert "--pack, --profile and --harness" in _read("enterprise/sandbox-what-users-see.mdx")  # GAP-0068 policy test
+    assert "--pack, --profile and --harness" in _read("enterprise/sandboxes/what-users-see.mdx")  # GAP-0068 policy test
     assert "no flag that asks for a live mount" in page  # GAP-0319
 
 
 def test_windows_rule_pack_folder_is_not_left_readable_by_users() -> None:
-    windows = _read("enterprise/windows-reference.mdx")
+    windows = _read("enterprise/windows/reference.mdx")
     assert "leave the inherited `Users`" not in " ".join(windows.split())  # GAP-0386
     assert "sc.exe showsid DefenseClawGateway" in windows
 
 
 def test_lifecycle_explains_a_hand_edit_is_applied_not_drift() -> None:
-    lifecycle = _read("enterprise/lifecycle.mdx")
+    lifecycle = _read("enterprise/lifecycle/index.mdx")
     assert "A hand edit of the config is applied, not reported as drift" in lifecycle  # GAP-0398
 
 

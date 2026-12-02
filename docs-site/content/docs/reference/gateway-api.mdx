@@ -105,7 +105,7 @@ The token is resolved from one of, in priority order:
 2. `DEFENSECLAW_GATEWAY_TOKEN` (canonical)
 3. `gateway.token` directly in `~/.defenseclaw/config.yaml`
 
-`OPENCLAW_GATEWAY_TOKEN` is never this token. It is the credential the gateway uses to connect to OpenClaw. A `gateway.token_env` that names it is skipped, and so is any value equal to it. A request that presents the OpenClaw gateway token gets 401. See [OpenClaw gateway token](/docs/connectors/openclaw-advanced-setup#openclaw-gateway-token).
+`OPENCLAW_GATEWAY_TOKEN` is never this token. It is the credential the gateway uses to connect to OpenClaw. A `gateway.token_env` that names it is skipped, and so is any value equal to it. A request that presents the OpenClaw gateway token gets 401. See [OpenClaw gateway token](/docs/connectors/openclaw/advanced-setup#openclaw-gateway-token).
 
 There is no `~/.defenseclaw/gateway-token` file. On first boot the sidecar creates `DEFENSECLAW_GATEWAY_TOKEN` in `~/.defenseclaw/.env` when no environment or dotenv source supplies one. Rotate a local token with `defenseclaw setup rotate-token --yes`, which restarts the gateway and refreshes active connector credentials; an external `gateway.token_env` is rotated by its owner ([Keys](/docs/reference/keys)).
 
@@ -342,7 +342,7 @@ The `/api/v1/inspect/*` family scores a single tool call, prompt or completion f
 | `POST` | `/api/v1/inspect/response` | Shared hook script | Inspect a model response. |
 | `POST` | `/api/v1/inspect/tool-response` | Shared hook script | Inspect a tool's output before it returns to the agent. |
 
-`/api/v1/inspect/tool` is the trusted tool-call entry point; there is no client-supplied `is_tool_call` switch. A request with `tool: "message"` stays in the message lane and is not eligible for [structured tool-call CEL rules](/docs/guardrail/cel-engine).
+`/api/v1/inspect/tool` is the trusted tool-call entry point; there is no client-supplied `is_tool_call` switch. A request with `tool: "message"` stays in the message lane and is not eligible for [structured tool-call CEL rules](/docs/guardrail/cel/engine).
 
 Single-call semantic findings are available on this route and on native pre-tool hooks. Ordered tool chains use durable SQLite state only on authenticated `/api/v1/{connector}/hook` events with canonical connector and session correlation; inspect, proxy, router and OTLP traffic never advance a chain. Only a matching authoritative successful result promotes a pending proposal to a successful predecessor. A chain can deny only its final step on an enforcement-safe synchronous pre-tool event; post-tool and tool-result events never make the final blocking decision ([tool-call state](/docs/guardrail/tool-call-state)). Chain matches are `HIGH` severity and keep the connector's effective action matrix: default and permissive profiles alert, strict blocks, and eligible human-approval (HITL) configurations confirm. A durable deny receipt is created only when the effective action is `block`.
 
@@ -870,7 +870,7 @@ the session instance (`ais-`), or the sub-agent's instance when the hook names
 a sub-agent. They are the same values as `defenseclaw.agent.identity.id` and
 `defenseclaw.agent.instance_id` on the hook's audit rows and telemetry, so a
 caller can join its own records to DefenseClaw's without deriving them
-([Identity and authentication](/docs/enterprise/identity-and-authentication)).
+([Identity and authentication](/docs/enterprise/identity)).
 Each field is omitted when the hook has no such id: a hook with no session has
 no `ais-`.
 

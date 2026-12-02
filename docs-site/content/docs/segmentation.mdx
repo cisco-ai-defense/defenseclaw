@@ -207,7 +207,7 @@ One exception to the observe rule: an agent that changes DefenseClaw's own files
 | The judge is unavailable | Falls back to the local verdict |
 | The egress proxy, credential revoked or deny mode | Closed: 403 or 407, and open tunnels are closed |
 | A runtime plane loses a source | Plane C reports which half it has (partial coverage) and keeps running |
-| Tetragon stops, restarts, events lost, or the sensor helper stops | See [Tetragon failure behavior](/docs/enterprise/tetragon-reference#failure-behavior) |
+| Tetragon stops, restarts, events lost, or the sensor helper stops | See [Tetragon failure behavior](/docs/enterprise/tetragon/reference#failure-behavior) |
 
 Hook settings and per-event limits: [Fail modes](/docs/reference/fail-modes).
 
@@ -233,10 +233,10 @@ What it adds that the other layers cannot:
 | `kernel.ssh_private_key_read` | Opening `~/.ssh/id_rsa`, `id_ed25519`, `id_ecdsa` and `id_dsa` | Public keys and certificates. `ssh`, `ssh-keygen` and `ssh-add` are exempt |
 | `kernel.persistence_write` | Opening for write `~/.bashrc`, `~/.bash_profile`, `~/.profile`, `~/.zshrc`, and files under `~/.config/systemd/user/` and `~/.config/autostart/` | Reads, and replacing or removing a file by rename or unlink |
 
-- The controls apply only to processes that descend from an enrolled user's native agent CLI and run as that user, for one user per computer ([limits](/docs/enterprise/tetragon-reference#enforcement-limits)).
+- The controls apply only to processes that descend from an enrolled user's native agent CLI and run as that user, for one user per computer ([limits](/docs/enterprise/tetragon/reference#enforcement-limits)).
 - They leave agent configuration files, repository files (`AGENTS.md`, `CLAUDE.md`, `.mcp.json`), program execution, destinations and sandboxes to the other layers. A path linked to the key beforehand is outside the control.
 - When a condition for `enforce` is not met, the controls stay in monitor mode and status names the reason.
-- Your own Tetragon policies keep doing what you wrote. DefenseClaw reads their events that hit an AI agent, explains a block by them to the developer, and never changes them ([your Tetragon policies](/docs/enterprise/tetragon-reference#your-tetragon-policies)).
+- Your own Tetragon policies keep doing what you wrote. DefenseClaw reads their events that hit an AI agent, explains a block by them to the developer, and never changes them ([your Tetragon policies](/docs/enterprise/tetragon/reference#your-tetragon-policies)).
 
 When one of your enforcing policies blocks a tool call, the note in the tool result names your policy and the model passes the instruction on:
 
@@ -249,4 +249,4 @@ Supported platforms are in the [support matrix](/docs/support-matrix#kernel-sens
 - [Runtime planes](/docs/ai-discovery/runtime): what each platform delivers
 - [Sandboxes](/docs/sandboxes): containment, the egress proxy and the sandbox manager
 - [Fail modes](/docs/reference/fail-modes): the hook fail mode
-- [Tetragon reference](/docs/enterprise/tetragon-reference): modes, controls, burn-in and failure behavior
+- [Tetragon reference](/docs/enterprise/tetragon/reference): modes, controls, burn-in and failure behavior

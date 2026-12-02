@@ -41,7 +41,7 @@ class MicroVMKnownLimitsTest(unittest.TestCase):
                 "docs-site/content/docs/sandboxes/troubleshooting.mdx",
                 '<Accordion title="MicroVM create is refused on Linux with KVM"', '<Accordion title="OpenShell issues'),
             "managed sandbox guide": section(
-                "docs-site/content/docs/enterprise/sandboxes.mdx",
+                "docs-site/content/docs/enterprise/sandboxes/index.mdx",
                 "### The docker fallback", "### The MicroVM driver"),
         }
         for name, body in pages.items():
@@ -82,7 +82,7 @@ class MicroVMKnownLimitsTest(unittest.TestCase):
         self.assertIn("The compute driver is `docker` unless you choose MicroVMs.",
                       read("docs-site/content/docs/sandboxes/linux.mdx"))
         self.assertIn("The default is `vm` on macOS and `docker` on Linux.",
-                      read("docs-site/content/docs/enterprise/sandboxes.mdx"))
+                      read("docs-site/content/docs/enterprise/sandboxes/index.mdx"))
         self.assertIn("macOS may be affected the same way.", release_limit("1.0.8"))
 
 

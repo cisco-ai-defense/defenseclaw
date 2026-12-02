@@ -227,7 +227,7 @@ export const BLOCK_CARDS: BlockCard[] = [
       'Session combines untrusted ingress + sensitive data access + external egress, the three ingredients of indirect-prompt-injection exfil. The two bundled correlator patterns are compiled into the gateway and always run, so this choice adds nothing to the export: they record a CRITICAL CORR-* finding when a session completes the sequence.',
     ruleIds: [],
     correlatorPatternIds: ['LETHAL-TRIFECTA', 'TRIFECTA-WITH-FINGERPRINT-MATCH'],
-    cookbookHref: '/docs/guardrail/deterministic-detection#session-correlator',
+    cookbookHref: '/docs/guardrail/deterministic-rules/reference#session-correlator',
   },
 ];
 

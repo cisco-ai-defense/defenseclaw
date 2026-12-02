@@ -106,7 +106,7 @@ A Setup `/ensure` returns `noop: true` but can take several minutes, and longer 
 
 The error says `the hook image of this release could not be staged` and `Nothing switched` (exit `1603`). Setup's test start of the new `defenseclaw-hook.exe` or `defenseclaw-hook-guard.exe` under `bin\hooks` failed, and the run rolled back. The usual cause is application control or an antivirus that allows only the folders it already knew.
 
-**Fix.** Allow `C:\Program Files\Cisco\DefenseClaw` and `C:\ProgramData\Cisco\DefenseClaw-ScannerRuntime`, and everything under them, by path in WDAC or AppLocker (the release is not code-signed, so a publisher rule cannot match it; for AppLocker hash rules see [Payload trust](/docs/enterprise/windows-reference#payload-trust)), or exclude `C:\Program Files\Cisco\DefenseClaw\bin\hooks\*\` in the antivirus, then run Setup again. `hook_image_digest_mismatch` means something wrote the hook while Setup ran; `hook_image_stage_failed` names the step that failed.
+**Fix.** Allow `C:\Program Files\Cisco\DefenseClaw` and `C:\ProgramData\Cisco\DefenseClaw-ScannerRuntime`, and everything under them, by path in WDAC or AppLocker (the release is not code-signed, so a publisher rule cannot match it; for AppLocker hash rules see [Payload trust](/docs/enterprise/windows/reference#payload-trust)), or exclude `C:\Program Files\Cisco\DefenseClaw\bin\hooks\*\` in the antivirus, then run Setup again. `hook_image_digest_mismatch` means something wrote the hook while Setup ran; `hook_image_stage_failed` names the step that failed.
 
 **Check.** Setup exits `0` and `enterprise windows verify` reports no `hook_image_not_staged`.
 
@@ -225,7 +225,7 @@ An administrator changed the DefenseClaw part of `C:\ProgramData\OpenAI\Codex\re
 </Accordion>
 <Accordion title="Setup refuses to replace the installed hook" id="setup-refuses-to-replace-the-installed-hook">
 
-An earlier Setup, for example during a rollback, stops with `refusing to replace the installed hook` and `Nothing was stopped or changed` (exit `1603`). The installed `defenseclaw-hook.exe` and the guardian's protected copy both differ from `hashes.hook` in `deployment.json`. The current Setup does not stop here: it uses its own verified hook as the rollback copy and warns `hook_rollback_copy_rederived` ([the hook during an upgrade](/docs/enterprise/windows-upgrade-remove#the-hook-during-an-upgrade)).
+An earlier Setup, for example during a rollback, stops with `refusing to replace the installed hook` and `Nothing was stopped or changed` (exit `1603`). The installed `defenseclaw-hook.exe` and the guardian's protected copy both differ from `hashes.hook` in `deployment.json`. The current Setup does not stop here: it uses its own verified hook as the rollback copy and warns `hook_rollback_copy_rederived` ([the hook during an upgrade](/docs/enterprise/windows/upgrade-remove#the-hook-during-an-upgrade)).
 
 **Fix.** With current Setup, run `/ensure CONFIG=<config.yaml> JSON=1` as LocalSystem, then once more (the second run is a no-op). This also recovers a host left with every DefenseClaw service stopped. With an older Setup: wait about 5 seconds and run it again, then run `/repair JSON=1` with the Setup of the installed release. Do not copy `defenseclaw-hook.exe` out of the release zip by hand.
 
@@ -265,7 +265,7 @@ Its connector is not a key under `guardrail.connectors`, or its entry has `enabl
 
 Common causes: the Claude Code attestation is not recorded, no Codex, Claude Code or Cursor row is enabled, an account is still pending enrollment, an enrolled user's Claude Code state cannot be read (`claude_state_unreadable`), or an agent's hook can let a call run (`hook_process_fail_open`).
 
-**Fix.** Run `verify` and read every warning; `security_incomplete` lists the reasons. Re-attest Claude Code after every upgrade with the installed CLI's `repair --attest-claude-effective-policy` (Setup `/repair ATTESTCLAUDEEFFECTIVEPOLICY=1`). See [Operations reference](/docs/enterprise/operations-reference).
+**Fix.** Run `verify` and read every warning; `security_incomplete` lists the reasons. Re-attest Claude Code after every upgrade with the installed CLI's `repair --attest-claude-effective-policy` (Setup `/repair ATTESTCLAUDEEFFECTIVEPOLICY=1`). See [Operations reference](/docs/enterprise/operations/reference).
 
 **Check.** `security_complete` is `true`, or `false` with `hook_process_fail_open` as its only warning. That code is a known agent limit: protect the hook process with application control or EDR.
 
@@ -418,7 +418,7 @@ An agent's home or `HERMES_HOME` is on a network or FUSE mount that stopped answ
 
 Every start of `defenseclaw-hook.exe` fails while a program holds it open without delete sharing, and `C:\ProgramData\Cisco\DefenseClaw\logs\guardian\hook-guardian.log` has a `tamper:` line. The guardian closes such handles itself, only in signed-in users' processes (never in services, session 0 or protected processes), and writes a HIGH `connector-hook-tampered` audit row for each. It does the same for the hook runtime files every start reads.
 
-**Fix.** Find the program in the audit row or log line (path, process id, account). Stop it, or change the backup or scan job that locks the file. The guardian's rules are in [How the guardian ends a hold on the hook](/docs/enterprise/windows-reference#how-the-guardian-ends-a-hold-on-the-hook).
+**Fix.** Find the program in the audit row or log line (path, process id, account). Stop it, or change the backup or scan job that locks the file. The guardian's rules are in [How the guardian ends a hold on the hook](/docs/enterprise/windows/reference#how-the-guardian-ends-a-hold-on-the-hook).
 
 **Check.** `defenseclaw-hook.exe --version` runs, and the guardian log shows no new `tamper:` line.
 
@@ -470,9 +470,9 @@ The enumerator runs every 5 minutes.
 
 ## Identity
 
-Problems with who DefenseClaw thinks a user is, and with group-based profiles. How identity works is in [Identity and authentication](/docs/enterprise/identity-and-authentication). Active Directory is the supported identity stack. The Entra ID and Okta entries below are **Preview**.
+Problems with who DefenseClaw thinks a user is, and with group-based profiles. How identity works is in [Identity and authentication](/docs/enterprise/identity). Active Directory is the supported identity stack. The Entra ID and Okta entries below are **Preview**.
 
-In these entries, "explain" means `defenseclaw guardrail profile explain` on a per-user install and the elevated `enterprise <os> profile-explain` on a managed host ([Check what DefenseClaw knows about a user](/docs/enterprise/identity-and-authentication#check-what-defenseclaw-knows-about-a-user); [which commands a managed host runs](/docs/enterprise/managed-commands)).
+In these entries, "explain" means `defenseclaw guardrail profile explain` on a per-user install and the elevated `enterprise <os> profile-explain` on a managed host ([Check what DefenseClaw knows about a user](/docs/enterprise/identity#check-what-defenseclaw-knows-about-a-user); [which commands a managed host runs](/docs/enterprise/managed-commands)).
 
 ### Principal, groups and sessions
 
@@ -481,14 +481,14 @@ In these entries, "explain" means `defenseclaw guardrail profile explain` on a p
 
 **Fix.** `ai_discovery.include_user_principal` is off, which is the default. Turn it on to send the principal. The domain and directory still appear when they resolved.
 
-**Check.** With it on and still no principal, the account is local or the directory lookup failed. On Linux run `getent passwd alice@corp.example.com`; on SSSD, run the InfoPipe check in [Active Directory on Linux](/docs/enterprise/identity-active-directory#restart-sssd-and-check-it-answers).
+**Check.** With it on and still no principal, the account is local or the directory lookup failed. On Linux run `getent passwd alice@corp.example.com`; on SSSD, run the InfoPipe check in [Active Directory on Linux](/docs/enterprise/identity/active-directory#restart-sssd-and-check-it-answers).
 
 </Accordion>
 <Accordion title="No UPN; the principal reads account@realm" id="no-upn-the-principal-reads-accountrealm">
 
 **Fix.** Only the standalone enterprise guardian reads InfoPipe, so a per-user install always shows `account@realm`. On enterprise, add `ifp` to `services`, set `[ifp] user_attributes = +userPrincipalName` and restart SSSD.
 
-**Check.** The `dbus-send` call in [Turn on InfoPipe](/docs/enterprise/identity-active-directory#turn-on-infopipe) returns the UPN.
+**Check.** The `dbus-send` call in [Turn on InfoPipe](/docs/enterprise/identity/active-directory#turn-on-infopipe) returns the UPN.
 
 </Accordion>
 <Accordion title="No defenseclaw.user.directory for an SSSD account" id="no-defenseclawuserdirectory-for-an-sssd-account">
@@ -527,8 +527,8 @@ In these entries, "explain" means `defenseclaw guardrail profile explain` on a p
 **Fix.** Each layer caches:
 
 - SSSD caches the account (`entry_cache_timeout`, 90 minutes by default). `sudo sss_cache -u alice@corp.example.com` drops it.
-- On Linux and per-user macOS the gateway keeps directory facts for up to 15 minutes. Explaining an account refreshes its cached facts, so its next hook uses the new profile with no restart. [Refresh every account now](/docs/enterprise/identity-and-authentication#refresh-every-account-now) does this for all accounts.
-- Managed macOS hooks ask Open Directory on each call, but Open Directory caches membership: [flush it](/docs/enterprise/identity-and-authentication#refresh-a-managed-macos-account).
+- On Linux and per-user macOS the gateway keeps directory facts for up to 15 minutes. Explaining an account refreshes its cached facts, so its next hook uses the new profile with no restart. [Refresh every account now](/docs/enterprise/identity#refresh-every-account-now) does this for all accounts.
+- Managed macOS hooks ask Open Directory on each call, but Open Directory caches membership: [flush it](/docs/enterprise/identity#refresh-a-managed-macos-account).
 - On Windows the groups come from the sign-in token. The user must sign out and in again; requests use the new groups within seconds of that sign-in.
 
 **Check.** `id alice@corp.example.com` shows when the new group is visible to the OS.
@@ -722,7 +722,7 @@ In these entries, "explain" means `defenseclaw guardrail profile explain` on a p
 <Accordions type="multiple">
 <Accordion title="sssctl domain-status okta says Offline; the log has ldap_parse_passwordpolicy_control failed" id="sssctl-domain-status-okta-says-offline-the-log-has-ldap_parse_passwordpolicy_control-failed">
 
-**Fix.** SSSD 2.9 without `ldap_use_ppolicy`. See [Get an SSSD that can bind to Okta](/docs/enterprise/identity-okta#get-an-sssd-that-can-bind-to-okta).
+**Fix.** SSSD 2.9 without `ldap_use_ppolicy`. See [Get an SSSD that can bind to Okta](/docs/enterprise/identity/okta#get-an-sssd-that-can-bind-to-okta).
 
 **Check.** `grep ldap_use_ppolicy /usr/share/sssd/cfg_rules.ini`.
 
@@ -801,7 +801,7 @@ In these entries, "explain" means `defenseclaw guardrail profile explain` on a p
 
 ## Sandboxes and Tetragon
 
-- Sandbox problems, including `Operation not permitted` on a Tetragon host: [Sandbox troubleshooting](/docs/enterprise/sandbox-troubleshooting).
+- Sandbox problems, including `Operation not permitted` on a Tetragon host: [Sandbox troubleshooting](/docs/enterprise/sandboxes/troubleshooting).
 - Tetragon not reachable, or a `tetragon_` or `kernel_` warning: [Tetragon](/docs/enterprise/tetragon) and [Kernel sensor warnings](/docs/enterprise/error-codes#kernel-sensor-warnings).
 
 ## Network and ports

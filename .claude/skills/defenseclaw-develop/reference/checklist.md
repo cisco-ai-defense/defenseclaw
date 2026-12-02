@@ -81,7 +81,7 @@ Each item: rule, why (the failure it prevents), then the check and the evidence 
 - [ ] **M-ID-6** Sandbox and OpenShell profile settings may only tighten the admin floor. Why: a profile that loosens it is a gap. An outage refuses requests whose assignments need an unconfirmed fact, naming it; the default profile applies only when no assignment needs that fact, so keep it strict for those accounts too.
   Check: `go test ./internal/config -run 'Tighten|Sandbox'`. Evidence: `internal/config/openshell_tighten.go`.
 - [ ] **M-ID-7** A new identity source reads OS facts only (never an IdP API or identity credentials), marks each fact verified or claimed, and states per-OS limits. Why: the product promise is no IdP calls.
-  Check: `go test ./internal/useridentity ./internal/unixidentity`. Evidence: `docs-site/content/docs/enterprise/identity-and-authentication.mdx`.
+  Check: `go test ./internal/useridentity ./internal/unixidentity`. Evidence: `docs-site/content/docs/enterprise/identity/index.mdx`.
 - [ ] **M-ID-8** Agent identity IDs stay deterministic; changing a namespace or input needs a migration (stop and ask). Why: assignments and audit trails key on them.
   Check: `go test ./internal/agentidentity`. Evidence: `internal/agentidentity/agentidentity.go`.
 - [ ] **M-ID-9** Profiles and identity routes stay unreachable under the Secure Client profile. Why: it must stay byte-identical.
@@ -108,7 +108,7 @@ Each item: rule, why (the failure it prevents), then the check and the evidence 
 - [ ] **M-DEP-9** Managed listeners stay on loopback; any new listener needs a managed-mode validator. Why: a machine-wide service must not expose every user's policy surface.
   Check: `go test ./internal/config -run 'Listener|Loopback'`. Evidence: `internal/config/config.go`.
 - [ ] **M-DEP-10** State per mode (OSS, standalone, Secure Client) where a feature exists. A requested but unavailable feature reports a reason code, never silently does nothing. Why: an admin who writes a no-op key believes they are protected.
-  Check: `go test ./internal/config -run 'Tetragon|ManagedIPC'`. Evidence: `docs-site/content/docs/enterprise/machine-policy.mdx`.
+  Check: `go test ./internal/config -run 'Tetragon|ManagedIPC'`. Evidence: `docs-site/content/docs/enterprise/machine-policy/index.mdx`.
 - [ ] **M-DEP-11** A hot config apply is allowed only when nothing else differs and no changed key is restart-required; a rejected reload keeps enforcing the previous policy. Why: running policy would differ from committed config.
   Check: `go test ./internal/enterpriseunix -run 'Hot|AppliedPolicy|PolicyOmitted'` and `go test ./internal/config/configwrite -run ManagedRestartRequired`. Evidence: `internal/enterpriseunix/hotapply.go`.
 - [ ] **M-DEP-12** A per-user surface (installer, updater, auto-start, daemon) refuses beside a managed install. Why: a per-user gateway is a second, unmanaged enforcement point.

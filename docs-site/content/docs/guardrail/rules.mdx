@@ -143,7 +143,7 @@ defenseclaw guardrail validate-pack PATH --json
 
 - **All or nothing.** If a recognized file is present, the whole file must parse: a malformed rule, an invalid Go regular expression or an unsupported schema version fails the pack. DefenseClaw does not silently discard the bad file or keep only the entries that parsed.
 - **Unknown files fail.** A file the loader does not recognize fails the pack; the reason names it (or the folder, for a copy of another pack inside this one) and says to move it out.
-- **CEL.** Every `expression` is compiled, disabled rules included ([CEL engine](/docs/guardrail/cel-engine)).
+- **CEL.** Every `expression` is compiled, disabled rules included ([CEL engine](/docs/guardrail/cel/engine)).
 - **Partial packs.** A pack folder is an overlay on the built-in baseline. A missing `suppressions.yaml`, `sensitive-tools.yaml`, judge file or `rules/local-patterns.yaml` keeps the baseline. Any other `rules/*.yaml` adds or replaces one category.
 - **`judges=4`** counts the built-in exfiltration judge and the three judge files.
 
@@ -226,7 +226,7 @@ defenseclaw guardrail rule severity CMD-REVSHELL-BASH high --connector codex
 defenseclaw guardrail protection enable kubernetes-production-protection --profile contractors --connector codex
 ```
 
-The writers and the gateway refuse a layer that names a rule ID the pack does not have, lists a rule under both `enable` and `disable`, repeats a suppression ID, or names an unknown protection pack. `protection enable` also refuses a combination the gateway could not load, such as one over the CEL cost limit. The protection packs are listed on [Deterministic detection](/docs/guardrail/deterministic-detection#protection-packs-and-policy-provided-context).
+The writers and the gateway refuse a layer that names a rule ID the pack does not have, lists a rule under both `enable` and `disable`, repeats a suppression ID, or names an unknown protection pack. `protection enable` also refuses a combination the gateway could not load, such as one over the CEL cost limit. The protection packs are listed on [Deterministic detection](/docs/guardrail/deterministic-rules/reference#protection-packs-and-policy-provided-context).
 
 ### Scopes and layering
 
@@ -343,5 +343,5 @@ The loader refuses the whole pack, naming the row, when a column changes a row's
 
 - [Block and alert levels](/docs/guardrail/thresholds): `block_at`, `alert_at` and the pack's posture.
 - [Presets and packs](/docs/guardrail/defaults): what each shipped pack and admission preset contains; `defenseclaw policy activate default` puts admission back to the default preset.
-- [Deterministic detection](/docs/guardrail/deterministic-detection): the shipped rules and protection packs.
+- [Deterministic detection](/docs/guardrail/deterministic-rules/reference): the shipped rules and protection packs.
 - [Configuration reference](/docs/reference/configuration): every key.

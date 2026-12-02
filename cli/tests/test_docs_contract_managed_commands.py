@@ -16,7 +16,7 @@ DOCS = REPO / "docs-site/content/docs"
     ("page", "facts", "obsolete"),
     [
         (
-            "enterprise/tetragon.mdx",
+            "enterprise/tetragon/index.mdx",
             ("With Plane C off, `ensure` writes an `off` drop-in",),
             ("produce the same policy digest and no drop-in",),
         ),
@@ -185,7 +185,7 @@ def test_setup_time_budget_names_the_recovery_after_timeoutseconds():
     mdm = (DOCS / "enterprise/mdm/reference.mdx").read_text(encoding="utf-8")
     time_bullet = " ".join(mdm[mdm.index("### Time limits on Windows"):mdm.index("### Leftovers of an unmanaged install")].split())
     assert f"`TIMEOUTSECONDS` plus {minutes} minutes" in time_bullet, time_bullet
-    windows = (DOCS / "enterprise/windows-reference.mdx").read_text(encoding="utf-8")
+    windows = (DOCS / "enterprise/windows/reference.mdx").read_text(encoding="utf-8")
     row = next(line for line in windows.splitlines() if line.startswith("| `TIMEOUTSECONDS=<n>`"))
     timeouts = " ".join(windows[windows.index("### Timeouts"):].split("\n##", 1)[0].split())
     assert f"`TIMEOUTSECONDS` plus {minutes} minutes" in row, row

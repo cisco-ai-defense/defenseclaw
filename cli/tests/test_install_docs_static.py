@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_enrollment_docs_use_windows_status_for_managed_accounts() -> None:
     enrollment = (ROOT / "docs-site/content/docs/enterprise/enrollment.mdx").read_text()
-    operations = (ROOT / "docs-site/content/docs/enterprise/operations.mdx").read_text()
+    operations = (ROOT / "docs-site/content/docs/enterprise/operations/index.mdx").read_text()
     sections = (enrollment.split("## Check it worked", 1)[1],
                 operations.split("## Review activity from the CLI", 1)[1])
     for section in sections:
@@ -64,7 +64,7 @@ OBSERVABILITY_V8_CURRENT_AUTHORITY_FILES = (
     "docs-site/components/command-generator.tsx",
     "docs-site/content/docs/command-generator.mdx",
     "docs-site/content/docs/connectors/aliases.mdx",
-    "docs-site/content/docs/connectors/openclaw.mdx",
+    "docs-site/content/docs/connectors/openclaw/index.mdx",
     "docs-site/content/docs/connectors/zeptoclaw.mdx",
     "docs-site/content/docs/connectors/claudecode.mdx",
     "docs-site/content/docs/connectors/codex.mdx",
@@ -83,7 +83,7 @@ OBSERVABILITY_V8_WORKFLOW_GUIDES = (
 )
 
 OBSERVABILITY_V8_CONNECTOR_GUIDES = (
-    "docs-site/content/docs/connectors/openclaw.mdx",
+    "docs-site/content/docs/connectors/openclaw/index.mdx",
     "docs-site/content/docs/connectors/zeptoclaw.mdx",
     "docs-site/content/docs/connectors/claudecode.mdx",
     "docs-site/content/docs/connectors/codex.mdx",
@@ -968,7 +968,7 @@ def test_policy_overview_matches_atomic_invalid_regex_rejection() -> None:
 def test_enterprise_docs_say_how_to_turn_on_ai_discovery() -> None:
     # GAP-1191: ai_discovery.enabled defaults to false, so the managed
     # install pages and every sample config must turn it on explicitly.
-    for page in ("linux.mdx", "macos.mdx"):
+    for page in ("linux/index.mdx", "macos/index.mdx"):
         text = (ROOT / "docs-site/content/docs/enterprise" / page).read_text(encoding="utf-8")
         assert "ai_discovery:\n  enabled: true" in text, page
         assert "`ai_discovery.enabled: true`" in text, page

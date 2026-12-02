@@ -66,7 +66,7 @@ SHARED_PAGES: dict[str, re.Pattern[str]] = {
 # A bare name that is right: the command refuses there, so it is named, not run.
 # Each entry is a path relative to the repository root and the start of the unit.
 NAMED_NOT_RUN: dict[str, str] = {
-    "docs-site/content/docs/enterprise/lifecycle.mdx": "defenseclaw-gateway start",
+    "docs-site/content/docs/enterprise/lifecycle/index.mdx": "defenseclaw-gateway start",
 }
 
 
@@ -117,7 +117,7 @@ def _bare_gateway(rel: str, unit: str, line: str, in_cli_enterprise_section: boo
             return None
         return "bare defenseclaw-gateway enterprise"
     in_enterprise_page = rel.startswith("docs-site/content/docs/enterprise/")
-    if in_enterprise_page and not rel.endswith("/windows.mdx") and _ADMIN_COMMAND.search(unit):
+    if in_enterprise_page and not rel.endswith("/enterprise/windows/index.mdx") and _ADMIN_COMMAND.search(unit):
         if unit.startswith(NAMED_NOT_RUN.get(rel, "\0")):
             return None
         return "bare defenseclaw-gateway administrator command"
@@ -160,24 +160,24 @@ def test_concepts_page_states_the_gateway_is_on_no_path() -> None:
 @pytest.mark.parametrize(
     "rel, unit, bare",
     [
-        ("docs-site/content/docs/enterprise/linux.mdx", "defenseclaw-gateway enterprise linux status", True),
-        ("docs-site/content/docs/enterprise/linux.mdx", "sudo defenseclaw-gateway enterprise linux status", True),
+        ("docs-site/content/docs/enterprise/linux/index.mdx", "defenseclaw-gateway enterprise linux status", True),
+        ("docs-site/content/docs/enterprise/linux/index.mdx", "sudo defenseclaw-gateway enterprise linux status", True),
         ("docs-site/content/docs/get-started/quickstart.mdx", "defenseclaw-gateway enterprise macos ensure --json", True),
-        ("docs-site/content/docs/enterprise/operations.mdx", "defenseclaw-gateway config validate ./config.yaml", True),
-        ("docs-site/content/docs/enterprise/sandboxes.mdx", "defenseclaw-gateway config validate FILE", True),
+        ("docs-site/content/docs/enterprise/operations/index.mdx", "defenseclaw-gateway config validate ./config.yaml", True),
+        ("docs-site/content/docs/enterprise/sandboxes/index.mdx", "defenseclaw-gateway config validate FILE", True),
         ("docs-site/content/docs/policies/rules.mdx", "defenseclaw-gateway rulepack validate --dir PACK", True),
         (
-            "docs-site/content/docs/enterprise/linux.mdx",
+            "docs-site/content/docs/enterprise/linux/index.mdx",
             "/opt/defenseclaw/bin/defenseclaw-gateway enterprise linux status",
             False,
         ),
         (
-            "docs-site/content/docs/enterprise/macos.mdx",
+            "docs-site/content/docs/enterprise/macos/index.mdx",
             "sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos status",
             False,
         ),
         (
-            "docs-site/content/docs/enterprise/lifecycle.mdx",
+            "docs-site/content/docs/enterprise/lifecycle/index.mdx",
             'sudo "$PAYLOAD/defenseclaw-gateway" enterprise linux ensure',
             False,
         ),
@@ -186,13 +186,13 @@ def test_concepts_page_states_the_gateway_is_on_no_path() -> None:
             "<dir>/defenseclaw-gateway enterprise linux install",
             False,
         ),
-        ("docs-site/content/docs/enterprise/linux.mdx", "defenseclaw-gateway", False),
-        ("docs-site/content/docs/enterprise/sandboxes.mdx", "defenseclaw-gateway sandbox-daemon", False),
+        ("docs-site/content/docs/enterprise/linux/index.mdx", "defenseclaw-gateway", False),
+        ("docs-site/content/docs/enterprise/sandboxes/index.mdx", "defenseclaw-gateway sandbox-daemon", False),
         # The per-user install types it bare.
         ("docs-site/content/docs/get-started/quickstart.mdx", "defenseclaw-gateway status", False),
         ("docs-site/content/docs/policies/rules.mdx", "defenseclaw-gateway restart", False),
         # Windows pages are the Windows test's.
-        ("docs-site/content/docs/enterprise/windows.mdx", "defenseclaw-gateway status --json", False),
+        ("docs-site/content/docs/enterprise/windows/index.mdx", "defenseclaw-gateway status --json", False),
     ],
 )
 def test_matcher(rel: str, unit: str, bare: bool) -> None:

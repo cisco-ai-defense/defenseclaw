@@ -31,7 +31,7 @@ def test_cli_uninstall_row_keeps_sandboxes() -> None:
 
 
 def test_dnf_row_explains_kept_sandbox_state() -> None:
-    text = page("enterprise/linux-reference.mdx")
+    text = page("enterprise/linux/reference.mdx")
     start = text.index("| `dnf remove defenseclaw-enterprise` |")
     dnf = text[start : start + 600]
     assert "sandbox store and key that an account's kept sandboxes leave behind" in dnf
@@ -83,6 +83,6 @@ def test_configmgr_config_change_checks_the_config_hash() -> None:
 
 
 def test_group_names_match_without_regard_to_case() -> None:
-    text = page("enterprise/identity-entra-id.mdx")
+    text = page("enterprise/identity/entra-id.mdx")
     assert "without regard to case" in text
     assert "exactly, including case" not in text
