@@ -3561,7 +3561,17 @@ func (s *Sidecar) ensureCMIDProvider(ctx context.Context) (cloudreg.Provider, er
 		return s.cmidProviderInst, nil
 	}
 	prov, buildErr := s.buildCMIDProvider(ctx)
-	s.setInspectionAvailability(buildErr)
+	if prov != nil && buildErr != nil {
+		// The provider exists but its first token refresh failed, typically
+		// because Secure Client's CMID is not ready while the machine boots.
+		// That says nothing yet about inspection: leave it unknown, not
+		// unavailable, so a device that inspects nothing after boot does not
+		// report inspection unavailable until its next prompt. The first
+		// inspection, or a token failure, records the real state.
+		s.setInspectionAvailability(nil)
+	} else {
+		s.setInspectionAvailability(buildErr)
+	}
 	// buildCMIDProvider returns (nil, err) only on hard failures
 	// (unregistered factory, untrusted path). A transient Refresh
 	// error returns (prov, err) — cache the provider so subsequent
