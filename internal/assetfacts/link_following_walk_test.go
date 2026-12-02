@@ -126,6 +126,40 @@ func TestHookWalkResultAvoidsASecondTreeWalk(t *testing.T) {
 	}
 }
 
+func TestHookPatternListingIsNotRepeatedByStrictGateway(t *testing.T) {
+	home, root, held := skillTree(t)
+	proj := filepath.Join(home, "proj")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(proj, "lnk-held")
+	linkOrSkip(t, held, link)
+	old := ShareGate
+	t.Cleanup(func() { ShareGate = old })
+	linkReads := 0
+	ShareGate = func(path string) bool {
+		if path == link {
+			linkReads++
+		}
+		return true
+	}
+	input := bashInput("cat lnk-*")
+	refs, cut, walked := SkillFolderRefsAndCutInWithWalkState("Bash", input, home, proj, "", -1, -1, false,
+		func() []string { return []string{root} })
+	if !walked || cut || !reachesDir(t, "cat lnk-*", refs, held) || linkReads == 0 {
+		t.Fatalf("hook listing: walked=%t cut=%t refs=%v link reads=%d", walked, cut, refs, linkReads)
+	}
+	first := linkReads
+	_, cut = SkillFolderRefsAndCutAfterHookWalks("Bash", input, home, proj, "", -1, -1, true)
+	if cut || linkReads != first {
+		t.Errorf("strict gateway repeated hook pattern listing: cut=%t reads=%d, first=%d", cut, linkReads, first)
+	}
+	SkillFolderRefsAndCut("Bash", input, home, proj, "", -1, -1, true)
+	if linkReads <= first {
+		t.Error("full gateway scan did not list the pattern link; the reuse assertion is not meaningful")
+	}
+}
+
 // A glob or brace word reaches the entries it expands to, as the literal name
 // of each does.
 func TestGlobAndBraceWordsReachSkillFolderLinks(t *testing.T) {
