@@ -747,16 +747,48 @@ def _removal_pass(name: str, marker_names: set[str]) -> int:
     return 2 if name == ".venv" else 1
 
 
-def _remove_tree(path: str, *, marker_names: set[str] | None = None, skip: set[str] | None = None) -> None:
+def _stat_is_reparse(info: os.stat_result) -> bool:
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    )
+
+
+def _check_same_folder(path: str, identity: tuple[int, int], label: str) -> None:
+    """Stop unless path is still the folder identity names, reached as no link or junction (GAP-2621).
+
+    identity is (volume serial, file id). Every entry is removed by its path
+    inside the folder, so a folder swapped for a link, a junction or another
+    folder between two entries would send every later removal there. Raises
+    FileNotFoundError when the folder is gone.
+    """
+    now = os.lstat(path)
+    if (now.st_dev, now.st_ino) != identity or _stat_is_reparse(now):
+        raise _DataFolderReplacedError(f"{label} {path} was replaced while it was being removed: stopped")
+
+
+def _remove_tree(
+    path: str,
+    *,
+    marker_names: set[str] | None = None,
+    skip: set[str] | None = None,
+    identity: tuple[int, int] | None = None,
+    label: str = "the folder",
+) -> None:
     """Remove a tree without traversing a reparse-point entry.
 
     The paths in skip (normalized) stay, and so does each folder above them.
     A ReadOnly entry loses the attribute first (GAP-1609). With marker_names,
     the other entries go first, then the markers, then .venv: a removal that
-    stops earlier leaves the CLI the launchers run (GAP-2574).
+    stops earlier leaves the CLI the launchers run (GAP-2574). Before every
+    entry, and before the folder itself, the folder must still be the one
+    with identity (the one it is now, without it): _check_same_folder.
     """
-    if _is_reparse(path):
+    info = os.lstat(path)
+    if _stat_is_reparse(info):
         raise ValueError(f"refusing reparse-point data root: {path}")
+    if identity is None:
+        identity = (info.st_dev, info.st_ino)
+    _check_same_folder(path, identity, label)
     with os.scandir(path) as entries:
         children = list(entries)
     marker_names = marker_names or set()
@@ -769,6 +801,7 @@ def _remove_tree(path: str, *, marker_names: set[str] | None = None, skip: set[s
                 continue
             if _norm(entry.path) in skip:
                 continue
+            _check_same_folder(path, identity, label)
             if _is_reparse(entry.path):
                 if entry.is_dir(follow_symlinks=False):
                     remove_clearing_readonly(entry.path, os.rmdir)
@@ -780,6 +813,7 @@ def _remove_tree(path: str, *, marker_names: set[str] | None = None, skip: set[s
                 remove_clearing_readonly(entry.path, os.unlink)
     if any(_contains(_norm(path), kept) for kept in skip):
         return
+    _check_same_folder(path, identity, label)
     remove_clearing_readonly(path, os.rmdir)
 
 
@@ -1110,14 +1144,16 @@ def main() -> int:
                 # markers. Later tries prove the folder by identity instead:
                 # the same folder (volume serial and file id) the first check
                 # approved, still reached through no link (GAP-2574).
-                now = os.lstat(data_dir)
-                if (now.st_dev, now.st_ino) != identity:
-                    raise _DataFolderReplacedError(
-                        f"the data folder {data_dir} was replaced while it was being removed: stopped"
-                    )
+                _check_same_folder(data_dir, identity, "the data folder")
                 _validate_plan({**plan, "remove_data_dir": False} if tries else plan)
                 tries.append(None)
-                _remove_tree(data_dir, marker_names=_OWNERSHIP_MARKERS, skip=set(interpreter_dirs))
+                _remove_tree(
+                    data_dir,
+                    marker_names=_OWNERSHIP_MARKERS,
+                    skip=set(interpreter_dirs),
+                    identity=identity,
+                    label="the data folder",
+                )
 
             # Data first: if it cannot go, the launchers stay, so the
             # uninstall can run again (GAP-2055).

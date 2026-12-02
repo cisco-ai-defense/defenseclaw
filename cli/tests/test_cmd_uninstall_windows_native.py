@@ -220,8 +220,10 @@ class DeferredHelperResultFileTests(unittest.TestCase):
         before_rmdir=None,
         on_sleep=None,
         venv_first: bool = False,
+        after_remove=None,
     ) -> dict:
-        """Run main(). before_rmdir(path) runs before every rmdir, on_sleep() at every pause.
+        """Run main(). before_rmdir(path) runs before every rmdir, on_sleep() at every pause,
+        after_remove(path) after every file or folder the helper removed.
 
         venv_first lists .venv first in every folder scan, so the removal
         order is the helper's own, not the file system's.
@@ -276,14 +278,18 @@ class DeferredHelperResultFileTests(unittest.TestCase):
         def unlink(path, *args, **kwargs):
             if held is not None and Path(path) == held:
                 raise PermissionError(13, "The process cannot access the file", str(path))
-            return real_unlink(path, *args, **kwargs)
+            real_unlink(path, *args, **kwargs)
+            if after_remove is not None:
+                after_remove(Path(path))
 
         real_rmdir = os.rmdir
 
         def rmdir(path, *args, **kwargs):
             if before_rmdir is not None:
                 before_rmdir(Path(path))
-            return real_rmdir(path, *args, **kwargs)
+            real_rmdir(path, *args, **kwargs)
+            if after_remove is not None:
+                after_remove(Path(path))
 
         real_scandir = os.scandir
 
@@ -416,6 +422,66 @@ class DeferredHelperResultFileTests(unittest.TestCase):
         self.assertIn("nothing needs to be removed by hand", result["detail"])
         self.assertEqual(kept, [".install.lock", ".venv"])
         self.assertTrue(shim_kept)
+
+    @staticmethod
+    def _link_folder(target: Path, link: Path) -> None:
+        """A link at link to the folder target: a junction on Windows (no privilege needed), else a symlink.
+
+        os.name, not sys.platform: _run patches sys.platform to win32.
+        """
+        if os.name == "nt":
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            os.symlink(target, link, target_is_directory=True)
+
+    def _swap_test(self, swap_after) -> None:
+        """The data folder is moved away and a link to another folder put at its path.
+
+        That happens right after the helper removed the first path for which
+        swap_after(path, data_dir) is true.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / "data"
+            victim = root / "victim"
+            for folder in (data_dir, victim):
+                (folder / "logs").mkdir(parents=True)
+                (folder / "logs" / "a.jsonl").write_text("a", encoding="utf-8")
+                (folder / "logs" / "b.jsonl").write_text("b", encoding="utf-8")
+            (victim / "config.yaml").write_text("victim", encoding="utf-8")
+            (victim / "policies").mkdir()
+            (victim / "policies" / "default.yaml").write_text("victim", encoding="utf-8")
+            swapped: list[None] = []
+
+            def after_remove(path: Path) -> None:
+                if not swapped and swap_after(path, data_dir):
+                    swapped.append(None)
+                    os.rename(data_dir, root / "data-moved")
+                    self._link_folder(victim, data_dir)
+
+            result = self._run(root, after_remove=after_remove)
+            victim_left = sorted(path.relative_to(victim).as_posix() for path in victim.rglob("*"))
+            shim_kept = (root / "bin" / "defenseclaw.cmd").exists()
+        self.assertEqual(swapped, [None])
+        self.assertEqual(
+            victim_left, ["config.yaml", "logs", "logs/a.jsonl", "logs/b.jsonl", "policies", "policies/default.yaml"]
+        )
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("was replaced while it was being removed: stopped", result["detail"])
+        self.assertTrue(shim_kept)
+
+    def test_folder_swapped_for_a_link_between_two_entries_removes_nothing_through_it(self) -> None:
+        # GAP-2621: one identity check per try, then every entry removed by
+        # its path: the link's target lost config.yaml, policies and more.
+        self._swap_test(lambda path, data_dir: path == data_dir / "logs")
+
+    def test_folder_swapped_for_a_link_inside_an_entry_removes_nothing_through_it(self) -> None:
+        # The check runs before every entry of every folder of the walk: after
+        # the first file of logs went, the other one is not removed through
+        # the link.
+        self._swap_test(lambda path, data_dir: path.parent == data_dir / "logs")
 
     def test_failed_marker_keeps_the_venv_so_the_launchers_still_run(self) -> None:
         # .venv goes last: a marker that cannot go leaves the CLI the
