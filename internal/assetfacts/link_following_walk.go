@@ -192,13 +192,21 @@ func isLinkEntry(mode fs.FileMode) bool {
 // links (a pnpm node_modules) costs one resolution per link.
 func (s *entryScan) linkReach(path, dirReal string, skillRoots []string) (refs []FolderRef, follow bool, real string) {
 	s.linkMet = true
-	if !readableTarget(path) {
+	if !shareAnswers(path) {
 		return nil, false, ""
 	}
-	real, quick := s.quickLinkTarget(path, dirReal, skillRoots)
+	// The target quickLinkTarget gives is the link resolved, so asking its
+	// share is the check readableTarget makes, without resolving every part
+	// of the path again.
+	real, isDir, quick := s.quickLinkTarget(path, dirReal, skillRoots)
 	if quick {
-		info, err := fsStat(path)
-		return nil, err == nil && info.IsDir(), real
+		if !shareAnswers(real) {
+			return nil, false, ""
+		}
+		return nil, isDir, real
+	}
+	if !readableTarget(path) {
+		return nil, false, ""
 	}
 	real = ResolveLinks(path)
 	if strings.Contains(strings.ToLower(real), "skill") {
@@ -246,14 +254,15 @@ const maxQuickLinkParts = 8
 // "skill"), one whose closest resolved folder holds a skill root or is in
 // one, or one with a part that is a link or cannot be examined. A link of a
 // tree of ordinary links (pnpm) then costs one read of the link and a few
-// examinations of its parts.
-func (s *entryScan) quickLinkTarget(path, dirReal string, skillRoots []string) (string, bool) {
+// examinations of its parts. isDir says the target is a folder: a resolved
+// folder, or what the examination of its last part showed.
+func (s *entryScan) quickLinkTarget(path, dirReal string, skillRoots []string) (target string, isDir, ok bool) {
 	if dirReal == "" {
-		return "", false
+		return "", false, false
 	}
 	target, err := fsReadlink(path)
 	if err != nil || target == "" {
-		return "", false
+		return "", false, false
 	}
 	if !filepath.IsAbs(target) {
 		parts := strings.Split(filepath.ToSlash(target), "/")
@@ -261,47 +270,48 @@ func (s *entryScan) quickLinkTarget(path, dirReal string, skillRoots []string) (
 			parts = parts[1:]
 		}
 		if slices.Contains(parts, "..") {
-			return "", false
+			return "", false, false
 		}
 		target = filepath.Join(dirReal, target)
 	} else if strings.Contains(filepath.ToSlash(target), "/../") || strings.HasSuffix(filepath.ToSlash(target), "/..") {
-		return "", false
+		return "", false, false
 	}
 	target = filepath.Clean(target)
 	if strings.Contains(strings.ToLower(target), "skill") {
-		return "", false
+		return "", false, false
 	}
 	known := target
 	var rest []string
 	for !s.realDirs[known] {
 		parent := filepath.Dir(known)
 		if parent == known || len(rest) == maxQuickLinkParts {
-			return "", false
+			return "", false, false
 		}
 		rest = append(rest, filepath.Base(known))
 		known = parent
 	}
 	for _, root := range s.resolvedSkillRoots(skillRoots) {
 		if pathWithin(root, known) || pathWithin(known, root) {
-			return "", false
+			return "", false, false
 		}
 	}
-	at := known
+	at, isDir := known, true
 	for i := len(rest) - 1; i >= 0; i-- {
 		at = filepath.Join(at, rest[i])
 		if !shareAnswers(at) {
-			return "", false
+			return "", false, false
 		}
 		info, err := fsLstat(at)
 		if err != nil || isLinkEntry(info.Mode()) {
-			return "", false
+			return "", false, false
 		}
-		if info.IsDir() {
+		isDir = info.IsDir()
+		if isDir {
 			// A folder with no link on its way is resolved as spelled.
 			s.realDirs[at] = true
 		}
 	}
-	return target, true
+	return target, isDir, true
 }
 
 // pathWithin reports that path is dir or a folder below it.

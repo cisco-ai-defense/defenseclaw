@@ -49,6 +49,11 @@ func TestLinkHeavyTreeWalkCostPerLink(t *testing.T) {
 	if testing.Short() || raceBuild {
 		t.Skip("a timing guard: not in -short or race builds")
 	}
+	// The hook sets ShareGate (hookpaths), so every link of a walk is asked
+	// about as there; a local path answers.
+	old := ShareGate
+	t.Cleanup(func() { ShareGate = old })
+	ShareGate = func(string) bool { return true }
 	home, _, _ := skillTree(t)
 	proj := filepath.Join(home, "proj")
 	const packages, links = 1000, 6000
