@@ -22,6 +22,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/pathidentity"
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
+	"github.com/defenseclaw/defenseclaw/internal/workcount"
 )
 
 // A Windows UNC path (\\server\share\..., //server/share/...) names a file
@@ -379,6 +380,7 @@ func beginHookCall() (*hookCall, func()) {
 	tail := networkShareAnswerWait / 2
 	call := &hookCall{key: id, waitLeft: networkShareCallShares*networkShareAnswerWait + tail, tail: tail}
 	hookCalls.calls[id] = call
+	workcount.Add(workcount.HookCall)
 	return call, func() {
 		hookCalls.mu.Lock()
 		delete(hookCalls.calls, call.key)

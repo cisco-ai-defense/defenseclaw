@@ -41,6 +41,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/redaction"
 	"github.com/defenseclaw/defenseclaw/internal/scanner"
 )
@@ -999,6 +1000,17 @@ func inspectToolTrustedShellCWD(dir string) string {
 // short-circuits there exactly as the message lane does; native hook
 // callers reach this through inspectToolPolicy with context.Background().
 func (a *APIServer) inspectToolPolicyCtx(ctx context.Context, req *ToolInspectRequest) *ToolInspectVerdict {
+	// One tool decision is one hook call, on the generic route as on the
+	// native hook routes (handleAgentHook): the readings after the rule
+	// dispatch (the hook config guard, the shell and tool effects, the nested
+	// and twin readings of the call) keep the file system answers of the
+	// decision in that call instead of reading every path again for each.
+	// On Windows each read opens a handle: a benign PowerShell call on
+	// /api/v1/inspect/tool spent most of its 200 ms scan budget reading the
+	// same registration files and folders once per reading, and a host
+	// slower than ours answered 504, which the OpenClaw plugin blocks. A
+	// native hook caller is already in its call; this begins nothing more.
+	defer hookpaths.HookCall()()
 	ctx = withCallTargetMemo(ctx)
 	actionTool := req.Tool
 	if strings.EqualFold(strings.TrimSpace(req.Connector), "opencode") {
