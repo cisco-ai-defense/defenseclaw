@@ -94,11 +94,11 @@ def test_contract_range_messages_name_the_connector_span():
     from defenseclaw.commands.cmd_setup import _connector_contract_upgrade_guidance
     from defenseclaw.doctor_health import _supported_ranges, supported_range_text
 
-    assert supported_range_text(_supported_ranges("hermes")) == ">=0.19.0 and <0.24.0"
+    assert supported_range_text(_supported_ranges("hermes")) == ">=0.19.0 and <0.23.6"
     old = _connector_contract_upgrade_guidance("hermes", "Hermes", "0.17.0")
-    assert "DefenseClaw supports Hermes >=0.19.0 and <0.24.0; hermes-hooks-v1 covers >=0.19.0 and <0.21.0." in old
-    new = _connector_contract_upgrade_guidance("hermes", "Hermes", "0.24.0")
-    assert "newer than DefenseClaw's validated range (>=0.19.0 and <0.24.0)" in new
+    assert "DefenseClaw supports Hermes >=0.19.0 and <0.23.6; hermes-hooks-v1 covers >=0.19.0 and <0.21.0." in old
+    new = _connector_contract_upgrade_guidance("hermes", "Hermes", "0.23.6")
+    assert "newer than DefenseClaw's validated range (>=0.19.0 and <0.23.6)" in new
     for version in ("2.1.219", "2.1.300"):
         text = _connector_contract_upgrade_guidance("claudecode", "Claude Code", version)
         assert "newer than" not in text and "<2.1.219" not in text, text

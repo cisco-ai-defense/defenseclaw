@@ -565,7 +565,7 @@ class TestConnectorContractManifest(unittest.TestCase):
         self.assertEqual((reviewed.status, reviewed.untested), (STATUS_KNOWN, False))
         self.assertEqual(reviewed.contract.contract_id, "hermes-hooks-v2")
 
-        unreviewed = resolve_connector_contract("hermes", "Hermes Agent v0.24.0")
+        unreviewed = resolve_connector_contract("hermes", "Hermes Agent v0.23.6")
         self.assertEqual((unreviewed.status, unreviewed.untested), (STATUS_KNOWN, True))
         self.assertEqual(unreviewed.contract.contract_id, "hermes-hooks-v2")
 
