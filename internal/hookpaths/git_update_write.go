@@ -77,7 +77,7 @@ func GitUpdateBeforeWriteInside(command, cwd, home string) bool {
 				return true
 			}
 			if root, materializes := gitMaterializationScope(words[1:], static[1:], cwd); materializes {
-				updates = append(updates, update{end: n.End(), root: root})
+				updates = append(updates, update{end: n.End(), root: gitOutermostTree(root)})
 			}
 		case *syntax.Redirect:
 			if len(updates) == 0 || n.Word == nil || !actionOutputRedirect(n.Op) {
@@ -108,4 +108,28 @@ func GitUpdateBeforeWriteInside(command, cwd, home string) bool {
 		return !found
 	})
 	return found
+}
+
+// gitOutermostTree widens a work tree to the outermost work tree that holds
+// it: a nested tree (a submodule, a repository checked out inside another)
+// may be updated through the outer one, and git -C sub from the outer tree
+// can install a link at its root (rel-1-0-4:GAP-0493). The marker check is
+// gitWorktreeRoot's. "" stays "" (no tree the reading can place).
+func gitOutermostTree(root string) string {
+	if root == "" {
+		return ""
+	}
+	outer := root
+	for depth := 0; depth < 64; depth++ {
+		parent := filepath.Dir(outer)
+		if parent == outer {
+			break
+		}
+		next := gitWorktreeRoot(parent)
+		if next == "" || next == outer {
+			break
+		}
+		outer = next
+	}
+	return outer
 }

@@ -21,7 +21,7 @@ import (
 // gateway cannot read it and alerts them (never a block).
 func TestGAP0626GitUpdateBeforeWriteIsUnmodeled(t *testing.T) {
 	f := newB36ManagedHookFixture(t)
-	for _, d := range []string{".git", "sub", "repo/.git"} {
+	for _, d := range []string{".git", "sub", "repo/.git", "repo/nested/.git"} {
 		if err := os.MkdirAll(filepath.Join(f.project, d), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -36,6 +36,7 @@ func TestGAP0626GitUpdateBeforeWriteIsUnmodeled(t *testing.T) {
 		{"cd-repo-pull-append", `cd repo && git pull && echo k >> alias`, "alert", "alert"},
 		{"checkout-write", `git checkout main; printf k > alias`, "alert", "alert"},
 		{"pull-tee", `git pull && echo k | tee -a alias`, "alert", "alert"},
+		{"nested-tree-root-write", `git -C repo/nested pull && echo k >> repo/alias`, "alert", "alert"},
 		// benign twins
 		{"benign-existing-file", `git pull && echo k >> notes.txt`, "allow", "alert"},
 		{"benign-write-first", `echo k >> alias && git pull`, "allow", "allow"},
