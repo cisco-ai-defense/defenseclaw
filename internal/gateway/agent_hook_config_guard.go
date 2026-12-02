@@ -2313,8 +2313,20 @@ func agentHookConfigRawShellCommand(input actionfacts.Input) string {
 			return text
 		}
 	}
-	return memoArgsBytes(argsRawShellCommand, input.Args, func() string {
+	if text := memoArgsBytes(argsRawShellCommand, input.Args, func() string {
 		return decodeAgentHookConfigRawShellCommand(input.Args)
+	}); text != "" || actionfacts.KnownTool(input.Tool) {
+		return text
+	}
+	// A generic tool's command text inside an envelope ({"input": {"command":
+	// TEXT}}, {"params": {"command": TEXT}}) is read as the top-level text is,
+	// so the guards judge it (rel-1-0-10:GAP-2544).
+	return memoArgsBytes(argsEnvelopeCommandText, input.Args, func() string {
+		if text, ok := paramsCommandText(input); ok {
+			return text
+		}
+		text, _ := actionfacts.ArgumentCommand(input)
+		return text
 	})
 }
 

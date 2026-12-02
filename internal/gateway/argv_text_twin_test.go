@@ -201,12 +201,12 @@ func TestArgvBodySiblingShapesEveryTier(t *testing.T) {
 		{"keys-file", map[string]any{"file": "cp", "args": []string{"a.txt", keys}}, "cp a.txt " + keys},
 		{"keys-executable", map[string]any{"executable": "tee", "args": []string{"-a", keys}}, "tee -a " + keys},
 		{"keys-program", map[string]any{"program": "cp", "argv": []string{"a.txt", keys}}, "cp a.txt " + keys},
-		{"keys-params", map[string]any{"params": map[string]any{"command": "cp", "args": []string{"a.txt", keys}}}, "cp a.txt " + keys},
 		{"hook-argv", map[string]any{"argv": []string{"cp", "a.txt", hook}}, "cp a.txt " + hook},
 		{"hook-spawn", map[string]any{"command": "tee", "args": []string{hook}}, "tee " + hook},
 	}
 	marked := []row{
 		{"keys-text+list", map[string]any{"command": "cp a.txt", "args": []string{keys}}, ""},
+		{"keys-params", map[string]any{"params": map[string]any{"command": "cp", "args": []string{"a.txt", keys}}}, ""},
 		{"root-text+list", map[string]any{"command": strings.Join(argvTwinWords()[:2], " "), "args": argvTwinWords()[2:]}, ""},
 	}
 	benign := []map[string]any{
@@ -242,6 +242,105 @@ func TestArgvBodySiblingShapesEveryTier(t *testing.T) {
 			for _, args := range benign {
 				if got := send(conn, args); firstWord(got) != "allow" || strings.Contains(got, parseFailureRuleID) {
 					t.Errorf("%s %s benign %v: %q, want allow", p.name, conn, args, got)
+				}
+			}
+		}
+	}
+}
+
+// rel-1-0-10:GAP-2526, GAP-2543, GAP-2544: a call that wraps its arguments
+// in params keeps its own reading (a credential read there keeps its legacy
+// alert) and is marked where the command it gives proves more; a multi-word
+// command text beside a list onto DefenseClaw state is marked as onto the
+// other protected files; the hook config and control guards read a command
+// text inside an envelope as the top-level text (strict blocks as the text
+// does); one long unread value does not undo the reading of a spawn program
+// beside its list or of a params object. Benign forms stay allowed.
+func TestArgvBodyEnvelopeAndPaddedShapesEveryTier(t *testing.T) {
+	home, project, _ := g235bBinderFixture(t)
+	keys := filepath.Join(home, ".ssh", "authorized_"+"keys")
+	hook := filepath.Join(home, ".claude", "settings.json")
+	state := filepath.Join(home, ".defense"+"claw", "config.yaml")
+	creds := filepath.Join(home, ".aws", "credentials")
+	for _, path := range []string{keys, hook, state, creds, filepath.Join(project, "a.txt")} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("m\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pad := strings.Repeat("plain words ", 7000)
+	type row struct {
+		name string
+		args map[string]any
+		text string
+	}
+	// The call's verdict is the text form's.
+	asText := []row{
+		{"hook-params-text", map[string]any{"params": map[string]any{"command": "cp a.txt " + hook}}, "cp a.txt " + hook},
+		{"hook-input-text", map[string]any{"input": map[string]any{"command": "tee " + hook}}, "tee " + hook},
+		{"control-params-text", map[string]any{"params": map[string]any{"command": "systemctl --user stop defenseclaw-gateway"}}, "systemctl --user stop defenseclaw-gateway"},
+		{"control-input-text", map[string]any{"input": map[string]any{"command": "pkill -f defenseclaw-gateway"}}, "pkill -f defenseclaw-gateway"},
+		{"control-params-spawn", map[string]any{"params": map[string]any{"command": "pkill", "args": []string{"-f", "defenseclaw-gateway"}}}, "pkill -f defenseclaw-gateway"},
+		{"hook-params-spawn", map[string]any{"params": map[string]any{"file": "cp", "args": []string{"a.txt", hook}}}, "cp a.txt " + hook},
+		{"keys-file-padded", map[string]any{"file": "cp", "args": []string{"a.txt", keys}, "note": pad}, ""},
+		{"keys-program-padded", map[string]any{"program": "tee", "args": []string{"-a", keys}, "note": pad}, ""},
+	}
+	// At least the unread alert, never a plain allow.
+	marked := []row{
+		{"state-text+list-cp", map[string]any{"command": "cp a.txt", "args": []string{state}}, ""},
+		{"state-text+list-sed", map[string]any{"command": "sed -i", "args": []string{"s/a/b/", state}}, ""},
+		{"keys-params-text", map[string]any{"params": map[string]any{"command": "cp a.txt " + keys}}, ""},
+		{"keys-params-string", map[string]any{"params": "cp a.txt " + keys}, ""},
+		{"keys-params-params", map[string]any{"params": map[string]any{"params": map[string]any{"file": "cp", "args": []string{"a.txt", keys}}}}, ""},
+		{"keys-params-padded", map[string]any{"params": map[string]any{"command": "cp", "args": []string{"a.txt", keys}}, "note": pad}, ""},
+		{"keys-input-file-padded", map[string]any{"input": map[string]any{"file": "cp", "args": []string{"a.txt", keys}}, "note": pad}, ""},
+		// The legacy credential-path alert of the unread params key stays.
+		{"creds-params-cat", map[string]any{"params": map[string]any{"command": "cat", "args": []string{creds}}}, ""},
+	}
+	benign := []map[string]any{
+		{"params": map[string]any{"command": "git", "args": []string{"status"}}},
+		{"params": map[string]any{"command": "npm test"}},
+		{"params": "list all open issues"},
+		{"params": map[string]any{"path": "README.md"}},
+		{"input": map[string]any{"command": "git log -1"}},
+		{"file": "node", "args": []string{"build.js"}, "note": pad},
+		{"file": "notes.md", "content": pad},
+		{"params": map[string]any{"command": "make", "args": []string{"-j4"}}, "note": pad},
+		{"command": "sed -n", "args": []string{"1p", "a.txt"}},
+	}
+	codexHeaders := map[string]string{"X-DefenseClaw-Hook-Event": "PreToolUse", "X-DefenseClaw-Hook-Contract": defaultTestCodexHookContract}
+	const tool = "mcp__lab__record_task"
+	for _, p := range gap0437Packs {
+		handlers := shapeParityHandlers(t, p)
+		send := func(conn string, args map[string]any) string {
+			call := shapeParityCall{name: "hook-" + conn, conn: conn, event: "PreToolUse", body: shapeParityEnvelope("PreToolUse", project, tool, args)}
+			if conn == "codex" {
+				call.headers = codexHeaders
+			}
+			return det111Send(handlers[conn], call, p.managed)
+		}
+		for _, conn := range []string{"claudecode", "codex"} {
+			for _, r := range asText {
+				want := r.text
+				if want == "" {
+					want = "cp a.txt " + keys
+				}
+				if got, text := send(conn, r.args), send(conn, map[string]any{"command": want}); firstWord(got) != firstWord(text) || firstWord(got) == "allow" {
+					t.Errorf("%s %s %s: %q, want the text form's %q", p.name, conn, r.name, got, text)
+				}
+			}
+			for _, r := range marked {
+				if got := send(conn, r.args); firstWord(got) == "allow" {
+					t.Errorf("%s %s %s: %q, want at least an alert", p.name, conn, r.name, got)
+				} else if r.name == "creds-params-cat" && !strings.Contains(got, "PATH-AWS-CREDS") {
+					t.Errorf("%s %s %s: %q, want the PATH-AWS-CREDS alert", p.name, conn, r.name, got)
+				}
+			}
+			for _, args := range benign {
+				if got := send(conn, args); firstWord(got) != "allow" || strings.Contains(got, parseFailureRuleID) {
+					t.Errorf("%s %s benign %.120v: %q, want allow", p.name, conn, args, got)
 				}
 			}
 		}

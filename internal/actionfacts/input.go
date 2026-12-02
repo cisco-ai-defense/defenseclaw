@@ -50,7 +50,7 @@ type extractedInput struct {
 	issues       []IssueCode
 
 	// spawnPrograms are the program words a generic tool's object names
-	// under a spawn program key (spawnProgramKey) beside its list.
+	// under a spawn program key (SpawnProgramKey) beside its list.
 	spawnPrograms []string
 }
 
@@ -117,11 +117,10 @@ func extractArgs(raw json.RawMessage) extractedInput {
 // working folder its drive-relative header names are placed against (cwd,
 // patchView). generic says the tool is one ActionFacts has no argument
 // contract for (an MCP or other generic tool, !KnownTool): its code argument
-// is the body the tool runs (codeBodyKey, rel-1-0-10:GAP-2336), a params
-// object is an envelope of its arguments, and a program word beside an
-// argument list runs as one argv (joinSpawnProgram, rel-1-0-10:GAP-2440,
-// GAP-2526); a closed shell or file contract keeps reading those keys as
-// unknown ones.
+// is the body the tool runs (codeBodyKey, rel-1-0-10:GAP-2336), and a
+// program word beside an argument list runs as one argv (joinSpawnProgram,
+// rel-1-0-10:GAP-2440, GAP-2526); a closed shell or file contract keeps
+// reading those keys as unknown ones.
 type patchSchema struct {
 	on      bool
 	cwd     string
@@ -942,9 +941,9 @@ func extractJSONObject(
 			appendExtractedPatch(&out, text, patch.cwd)
 			continue
 		}
-		field, known := argumentFieldIn(key, patch.generic, codeIsBody)
+		field, known := argumentFieldIn(key, codeIsBody)
 		if !known {
-			if patch.generic && spawnProgramKey(key) {
+			if patch.generic && SpawnProgramKey(key) {
 				// The program of a spawn call named as execFile and
 				// process APIs name it: read with the argument list
 				// beside it (joinSpawnProgram).
@@ -1140,7 +1139,7 @@ func extractJSONObject(
 // PROGRAM ARGS. Read as two sources of one command, the program was dropped
 // and the list was read as the command (rel-1-0-10:GAP-2440). The program
 // may be named under file, executable or program instead, as execFile and
-// process APIs name it, when no command key names one (spawnProgramKey,
+// process APIs name it, when no command key names one (SpawnProgramKey,
 // rel-1-0-10:GAP-2526). A list that already starts with the program (an
 // execve argv) is that argv. A command text that is more than one program
 // word, or two programs, stays a second source.
@@ -1166,9 +1165,11 @@ func joinSpawnProgram(out *extractedInput) {
 	out.command = ""
 }
 
-// spawnProgramKey reports an argument key that names the program a spawn
-// call runs beside its argument list on a generic tool (execFile's file).
-func spawnProgramKey(key string) bool {
+// SpawnProgramKey reports an argument key that names the program a spawn
+// call runs beside its argument list on a generic tool (execFile's file,
+// joinSpawnProgram). The bounded projections of a padded call keep it beside
+// the list (rel-1-0-10:GAP-2543).
+func SpawnProgramKey(key string) bool {
 	switch strings.ToLower(key) {
 	case "file", "executable", "program":
 		return true
@@ -1202,6 +1203,23 @@ func ArgumentArgv(input Input) (prefix string, argv []string, cwd string, ok boo
 	return extracted.command, cloneSlice(extracted.argv), extracted.cwd, true
 }
 
+// ArgumentCommand is the command text a generic tool's arguments give, as
+// the reader reads it: at the top level or in an envelope it reads (input,
+// parameters, request). ok is false when the call gives its command as a
+// word list, more than once, or not at all, and on a tool with an argument
+// contract (KnownTool), whose own reading names its command.
+func ArgumentCommand(input Input) (string, bool) {
+	if KnownTool(input.Tool) || input.Command != "" || len(input.Argv) != 0 {
+		return "", false
+	}
+	extracted := extractArgsForToolAt(input.Args, input.Tool, patchCallCWD(input))
+	if extracted.command == "" || len(extracted.argv) != 0 ||
+		len(extracted.unreadCommands) != 0 || len(extracted.unreadArgvs) != 0 {
+		return "", false
+	}
+	return extracted.command, true
+}
+
 // codeBodyKey is the argument key that carries a program body a code tool
 // runs (an MCP code runner, execute_code: {"code": TEXT}). On a tool
 // ActionFacts has no argument contract for it is a command body of the
@@ -1212,26 +1230,15 @@ const codeBodyKey = "code"
 
 // argumentFieldIn is the field the reader reads key as; codeIsBody says the
 // object's code argument is a command body (codeBodyKey).
-func argumentFieldIn(key string, generic, codeIsBody bool) (string, bool) {
+func argumentFieldIn(key string, codeIsBody bool) (string, bool) {
 	if field, known := canonicalInputFieldName(key); known {
 		return field, true
 	}
-	if key == "" || strings.TrimSpace(key) != key {
-		return "", false
-	}
-	if codeIsBody && strings.ToLower(key) == codeBodyKey {
+	if codeIsBody && key != "" && strings.TrimSpace(key) == key && strings.ToLower(key) == codeBodyKey {
 		return "command", true
-	}
-	if generic && strings.ToLower(key) == paramsEnvelopeKey {
-		return "nested", true
 	}
 	return "", false
 }
-
-// paramsEnvelopeKey is the argument key a generic tool's caller may wrap its
-// arguments in ({"params": {"command": ..., "args": [...]}}), read as the
-// other envelopes are (input, parameters, request; rel-1-0-10:GAP-2526).
-const paramsEnvelopeKey = "params"
 
 // argumentsNamePlace reports an argument object with a member that names a
 // file or network target: one the reader reads as a path, source,

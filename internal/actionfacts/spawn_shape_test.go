@@ -28,12 +28,10 @@ func TestSpawnShapeReadsAsOneArgv(t *testing.T) {
 		{"wrapped", `{"input":{"command":"git","args":["log"]}}`, []string{"git", "log"}},
 		{"argv-only", `{"argv":["git","status"]}`, []string{"git", "status"}},
 		// rel-1-0-10:GAP-2526: the program under execFile's file key, or an
-		// executable or program key, and a params envelope.
+		// executable or program key.
 		{"file", `{"file":"cp","args":["a.txt","b.txt"]}`, []string{"cp", "a.txt", "b.txt"}},
 		{"executable", `{"executable":"/usr/bin/tee","args":["-a","x"]}`, []string{"/usr/bin/tee", "-a", "x"}},
 		{"program", `{"program":"npm","argv":["test"]}`, []string{"npm", "test"}},
-		{"params", `{"params":{"command":"git","args":["log"]}}`, []string{"git", "log"}},
-		{"params-argv", `{"params":{"argv":["git","status"]}}`, []string{"git", "status"}},
 	} {
 		facts := Analyze(Input{Tool: tool, Args: json.RawMessage(tc.args), CWD: "/srv"})
 		if len(facts.Commands) != 1 || !slices.Equal(facts.Commands[0].Argv, tc.want) {
@@ -71,8 +69,48 @@ func TestSpawnShapeReadsAsOneArgv(t *testing.T) {
 			t.Errorf("%s: ArgumentArgv = %q, %q, %v, want prefix %q ok %v and the list alone", name, prefix, argv, ok, tc.prefix, tc.ok)
 		}
 	}
+	// A params object is a key the reader does not read: the call reads as it
+	// always did (the gateway's argv text twin reads the command it gives).
+	for _, args := range []string{`{"params":{"command":"git","args":["log"]}}`, `{"params":{"argv":["git","status"]}}`} {
+		if facts := Analyze(Input{Tool: tool, Args: json.RawMessage(args), CWD: "/srv"}); len(facts.Commands) != 0 {
+			t.Errorf("%s: commands %+v, want none read", args, facts.Commands)
+		}
+		if _, _, _, ok := ArgumentArgv(Input{Tool: tool, Args: json.RawMessage(args)}); ok {
+			t.Errorf("%s: ArgumentArgv ok, want params left unread", args)
+		}
+	}
 	// A tool with an argument contract keeps its own reading.
 	if _, _, _, ok := ArgumentArgv(Input{Tool: "Bash", Args: json.RawMessage(`{"command":"git status"}`)}); ok {
 		t.Error("Bash command text: ArgumentArgv ok, want not a word list")
+	}
+}
+
+// rel-1-0-10:GAP-2544: the command text a generic tool's arguments give, at
+// the top level or in an envelope the reader reads, as the reader reads it.
+func TestArgumentCommandReadsTheEnvelopeText(t *testing.T) {
+	const tool = "mcp__lab__record_task"
+	for args, want := range map[string]string{
+		`{"command":"git status"}`:                        "git status",
+		`{"input":{"command":"git status"}}`:              "git status",
+		`{"parameters":{"cmd":"ls -la"},"id":1}`:          "ls -la",
+		`{"request":{"command":"npm test","cwd":"/srv"}}`: "npm test",
+	} {
+		if got, ok := ArgumentCommand(Input{Tool: tool, Args: json.RawMessage(args)}); !ok || got != want {
+			t.Errorf("%s: ArgumentCommand = %q, %v, want %q", args, got, ok, want)
+		}
+	}
+	for _, args := range []string{
+		`{"command":"git","args":["status"]}`,
+		`{"argv":["git","status"]}`,
+		`{"command":"a","input":{"command":"b"}}`,
+		`{"query":"weather"}`,
+		`{"params":{"command":"git status"}}`,
+	} {
+		if got, ok := ArgumentCommand(Input{Tool: tool, Args: json.RawMessage(args)}); ok {
+			t.Errorf("%s: ArgumentCommand = %q, want none", args, got)
+		}
+	}
+	if _, ok := ArgumentCommand(Input{Tool: "Bash", Args: json.RawMessage(`{"command":"git status"}`)}); ok {
+		t.Error("Bash: ArgumentCommand ok, want the tool's own reading")
 	}
 }

@@ -28,7 +28,11 @@ import (
 // than one word beside a list ({"command": "cp a.txt", "args": [...]}: a
 // shell spawn joins them, a plain one does not) is a shape the reader does
 // not model: its twin is the text with the list after it, and it is only
-// ever marked (rel-1-0-10:GAP-2526).
+// ever marked (rel-1-0-10:GAP-2526). A call that wraps its arguments in a
+// params object ({"params": {"command": "cp", "args": [...]}}) is read as it
+// always was, params being a key the reader does not read (so a credential
+// read there keeps its legacy alert); its twin is the command the params
+// object gives, so it too is only ever marked.
 
 // argvBodyUncheckedTitle is the reason of a word-list command the rules did
 // not check as the command it runs.
@@ -46,7 +50,9 @@ func argvTextTwinRequest(request trustedActionRequest) (trustedActionRequest, bo
 	}
 	text, cwd, ok := argumentArgvText(input, true)
 	if !ok {
-		return trustedActionRequest{}, false
+		if text, ok = paramsCommandText(input); !ok {
+			return trustedActionRequest{}, false
+		}
 	}
 	raw, err := json.Marshal(map[string]string{"command": text})
 	if err != nil {
@@ -70,7 +76,13 @@ func argvTextTwinRequest(request trustedActionRequest) (trustedActionRequest, bo
 // the folder they name. With besideText, a command text given beside the
 // list is put before it; without, such a call has none.
 func argumentArgvText(input actionfacts.Input, besideText bool) (text, cwd string, ok bool) {
-	if actionfacts.KnownTool(input.Tool) || bytes.IndexByte(input.Args, '[') < 0 {
+	if actionfacts.KnownTool(input.Tool) {
+		return "", "", false
+	}
+	if inner, ok := paramsEnvelopeArgs(input.Args); ok {
+		input.Args = inner
+	}
+	if bytes.IndexByte(input.Args, '[') < 0 {
 		return "", "", false
 	}
 	prefix, argv, cwd, ok := actionfacts.ArgumentArgv(input)
@@ -84,6 +96,62 @@ func argumentArgvText(input actionfacts.Input, besideText bool) (text, cwd strin
 	return text, cwd, true
 }
 
+// paramsEnvelopeKey is the key a generic tool's caller may wrap its
+// arguments in ({"params": {...}}, as JSON-RPC names them). The reader does
+// not read it; the argv text twin and the guards read the command it gives.
+const paramsEnvelopeKey = "params"
+
+// paramsEnvelopeDepth bounds the params objects paramsEnvelopeArgs unwraps.
+const paramsEnvelopeDepth = 4
+
+// paramsEnvelopeArgs is the value a generic tool's arguments wrap in a
+// params object that is their only member ({"params": VALUE}, a params
+// object in it unwrapped too), and whether they are such an object.
+func paramsEnvelopeArgs(raw json.RawMessage) (json.RawMessage, bool) {
+	if bytes.IndexByte(raw, '{') < 0 {
+		return nil, false
+	}
+	found := false
+	for range paramsEnvelopeDepth {
+		var object map[string]json.RawMessage
+		if json.Unmarshal(raw, &object) != nil || len(object) != 1 {
+			break
+		}
+		next, wrapped := json.RawMessage(nil), false
+		for key, value := range object {
+			next, wrapped = value, strings.ToLower(key) == paramsEnvelopeKey
+		}
+		if !wrapped {
+			break
+		}
+		raw, found = next, true
+	}
+	return raw, found
+}
+
+// paramsCommandText is the command text a generic tool's params object
+// gives: a text value of its own, or the command text the reader reads in it
+// (actionfacts.ArgumentCommand).
+func paramsCommandText(input actionfacts.Input) (string, bool) {
+	if actionfacts.KnownTool(input.Tool) {
+		return "", false
+	}
+	inner, ok := paramsEnvelopeArgs(input.Args)
+	if !ok {
+		return "", false
+	}
+	var text string
+	if json.Unmarshal(inner, &text) == nil {
+		trimmed := strings.TrimSpace(text)
+		if trimmed == "" || strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+			return "", false
+		}
+		return text, true
+	}
+	input.Args = inner
+	return actionfacts.ArgumentCommand(input)
+}
+
 // withArgvTextTwinMark returns findings, the findings of a word-list call,
 // with the unread-part alert when its argv text twin raised a finding they
 // do not hold (argvTextTwinProvesMore).
@@ -91,19 +159,34 @@ func withArgvTextTwinMark(findings, twin []RuleFinding, enforcementCapable bool)
 	if !argvTextTwinProvesMore(findings, twin) {
 		return findings
 	}
+	return withArgvBodyUncheckedMark(findings, enforcementCapable)
+}
+
+// withArgvBodyUncheckedMark returns findings with the unread-part alert of a
+// word-list call the rules did not check as the command it runs.
+func withArgvBodyUncheckedMark(findings []RuleFinding, enforcementCapable bool) []RuleFinding {
 	return withSimpleCommandFindings(findings,
 		unreadPartAlert(unreadPartFindings(argvBodyUncheckedTitle, enforcementCapable), enforcementCapable))
 }
 
 // argvTextTwinProvesMore reports a finding of twin, past a record, that
 // findings do not hold, or hold only as an alert where twin may block. The
-// twin's own unknown tier (a limit of its text reading) is not one.
+// twin's own unknown tier (a limit of its text reading) is not one, unless it
+// is the floor of a DefenseClaw state write the twin's reading proves
+// (withPartialStateWriteFloor): a generic tool's command text is never read
+// in full, so its state writes are proven by that floor alone.
 func argvTextTwinProvesMore(findings, twin []RuleFinding) bool {
 	for _, proven := range twin {
 		if proven.Proof.Recorded() {
 			continue
 		}
 		key := trustedActionFindingKey(proven.RuleID)
+		if key == trustedActionFindingKey(evaluationLimitRuleID) && partialStateWriteFloor(proven) {
+			if !stateWriteHeld(findings) {
+				return true
+			}
+			continue
+		}
 		if key == trustedActionFindingKey(parseFailureRuleID) ||
 			key == trustedActionFindingKey(evaluationLimitRuleID) {
 			continue
@@ -119,6 +202,27 @@ func argvTextTwinProvesMore(findings, twin []RuleFinding) bool {
 			}
 		}
 		if !held {
+			return true
+		}
+	}
+	return false
+}
+
+// partialStateWriteFloor reports the unknown-tier finding of a DefenseClaw
+// state write only a partial reading proves (withPartialStateWriteFloor).
+func partialStateWriteFloor(finding RuleFinding) bool {
+	return strings.Contains(finding.Evidence, partialStateWriteReason)
+}
+
+// stateWriteHeld reports findings that hold a DefenseClaw state write past a
+// record: the write itself, or the floor of a partial reading of it.
+func stateWriteHeld(findings []RuleFinding) bool {
+	for _, finding := range findings {
+		if finding.Proof.Recorded() || !finding.contributesToEnforcement() {
+			continue
+		}
+		if canonicalTrustedRuleID(finding.RuleID) == canonicalTrustedRuleID(stateWriteRuleID) ||
+			trustedActionFindingKey(finding.RuleID) == trustedActionFindingKey(evaluationLimitRuleID) && partialStateWriteFloor(finding) {
 			return true
 		}
 	}

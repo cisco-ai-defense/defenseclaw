@@ -112,9 +112,9 @@ func ReadArgumentField(key string) (string, bool) {
 // object (member keys keys) of a tool ActionFacts has no argument contract
 // for (!KnownTool): it is also the field of a key the reader reads by its
 // object there (code is a command body unless the object names a file
-// target, codeBodyKey; params is an envelope, paramsEnvelopeKey).
+// target, codeBodyKey).
 func ReadArgumentFieldIn(key string, keys []string) (string, bool) {
-	return argumentFieldIn(key, true, !argumentsNamePlace(keys))
+	return argumentFieldIn(key, !argumentsNamePlace(keys))
 }
 
 // ArgumentValueField is the field the reader reads a value of field as. An

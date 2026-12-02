@@ -44,6 +44,7 @@ const (
 	argsRawShellCommand                        // decodeAgentHookConfigRawShellCommand
 	argsWindowsCommand                         // decodeWindowsArgsCommand
 	argsArgvCommandText                        // argumentArgvText of a generic tool (agentHookConfigRawShellCommand)
+	argsEnvelopeCommandText                    // an envelope's command text of a generic tool (agentHookConfigRawShellCommand)
 	argsReaders
 )
 
