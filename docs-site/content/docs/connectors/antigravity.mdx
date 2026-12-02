@@ -83,6 +83,8 @@ Every handler is synchronous with a 30-second timeout. Antigravity's stdin does 
 - This synchronous `PreToolUse` decision is the only hard-blocking claim for the connector.
 - Observe mode records policy findings without blocking on those findings. With no saved mode, when the gateway is not running, the default and permissive policies let the call run with one warning and strict denies `PreToolUse`; every other hook failure denies it ([gateway outage table](/docs/connectors/capability-matrix#gateway-outage)).
 
+When the gateway is not running, a per-user install in the default or permissive policy lets `PreToolUse` run with one warning, and the strict policy and a managed install in the default fail mode `closed` deny it.
+
 ### Native ask
 
 DefenseClaw sends `force_ask`, which always prompts, even after you chose "Always Allow". It never sends `ask`, because `ask` honors a cached "Always Allow" grant and the call could run without a prompt. A headless `agy -p` run cannot prompt and denies the call; the audit log still records `confirm`.
