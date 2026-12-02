@@ -92,6 +92,34 @@ func TestJudgeUnavailableHookOutputWithAnotherVerdictReason(t *testing.T) {
 	}
 }
 
+func TestJudgeUnavailableHookOutputKeepsMatchedRule(t *testing.T) {
+	const privateTitle = "private draft from the request"
+	v := judgeNoVerdictFailClosedVerdict(judgeNoVerdictStrict, judgeFallbackError)
+	local := &ToolInspectVerdict{Reason: "matched: FIXTURE-RULE:" + privateTitle}
+	reason := mergeWithJudgeVerdict(local, v).Reason
+	for _, event := range []string{"PreToolUse", "UserPromptSubmit"} {
+		t.Run(event, func(t *testing.T) {
+			claude := claudeCodeResponseFor(claudeCodeHookRequest{HookEventName: event},
+				v.Action, v.Action, v.Severity, reason, v.Findings, "action", false)
+			codex := codexResponseFor(event, v.Action, v.Action, v.Severity, reason, v.Findings, "action", false)
+			for name, output := range map[string]map[string]interface{}{
+				"Claude Code": claude.ClaudeCodeOutput, "Codex": codex.CodexOutput,
+			} {
+				message, _ := output["reason"].(string)
+				if event == "PreToolUse" {
+					message = hookDenyReason(t, v.Action, output)
+				} else if output["decision"] != "block" {
+					t.Errorf("%s hook output = %v, want native block", name, output)
+				}
+				if !strings.Contains(message, "FIXTURE-RULE") ||
+					!strings.Contains(message, "JUDGE-UNAVAILABLE") || strings.Contains(message, privateTitle) {
+					t.Errorf("%s deny reason = %q, want both rules without the untrusted title", name, message)
+				}
+			}
+		})
+	}
+}
+
 func hookDenyReason(t *testing.T, action string, output map[string]interface{}) string {
 	t.Helper()
 	hook, ok := output["hookSpecificOutput"].(map[string]interface{})

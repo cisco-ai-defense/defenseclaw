@@ -402,13 +402,18 @@ var agentBlockListReasonPattern = lazyregexp.New(
 	`^(tool|mcp server) "([A-Za-z0-9][A-Za-z0-9._:@/-]{0,127})" (?:is on the static block list|is blocked)$`)
 
 // agentJudgeUnavailableSubject only projects a complete, product-authored
-// strict refusal. A verdict may combine several reasons. Only this fixed
-// portion is displayed, so adjacent reasons cannot expose tool input.
+// strict refusal. A verdict may combine several reasons. Keep the usual
+// projection of matched rule IDs and never copy an adjacent raw reason.
 func agentJudgeUnavailableSubject(reason string) string {
 	if !strings.Contains(reason, judgeNoVerdictReasonPrefix) {
 		return ""
 	}
+	var matchedRules string
 	for part := range strings.SplitSeq(reason, "; ") {
+		if matchedRules == "" && strings.HasPrefix(part, builtInMatchReasonPrefix) {
+			matchedRules = agentMatchedRuleSubject(part, false)
+			continue
+		}
 		body, ok := strings.CutPrefix(part, judgeNoVerdictReasonPrefix)
 		if !ok {
 			continue
@@ -434,7 +439,11 @@ func agentJudgeUnavailableSubject(reason string) string {
 		default:
 			continue
 		}
-		return judgeUnavailableFinding + ": " + explanation + " and strict policy requires a verdict"
+		subject := judgeUnavailableFinding + ": " + explanation + " and strict policy requires a verdict"
+		if matchedRules != "" {
+			return matchedRules + ". " + subject
+		}
+		return subject
 	}
 	return ""
 }
@@ -825,6 +834,10 @@ func activeRulePackLabel(id, title string) bool {
 // (an AI Defense or judge reason merged after the local match): naming only
 // the local rule would drop the reason that decided.
 func agentMatchedRules(reason string) string {
+	return agentMatchedRuleSubject(reason, true)
+}
+
+func agentMatchedRuleSubject(reason string, includeTitles bool) string {
 	for _, note := range []string{approvalUnsupportedNote, approvalNativeOpenClawNote} {
 		reason = strings.ReplaceAll(reason, "; "+note, "")
 	}
@@ -846,7 +859,7 @@ func agentMatchedRules(reason string) string {
 					continue
 				}
 				item := id
-				if trustedBuiltInFindingLabel(label) || activeRulePackLabel(id, title) {
+				if includeTitles && (trustedBuiltInFindingLabel(label) || activeRulePackLabel(id, title)) {
 					item = id + ": " + title
 				}
 				add(id, item)
