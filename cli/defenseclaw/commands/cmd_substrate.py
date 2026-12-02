@@ -354,6 +354,9 @@ SUBSTRATE_COMMANDS: tuple[_Cmd, ...] = (
             "they are read with\n"
             "kubectl and your own cloud credentials, the same as defenseclaw substrate verify. --cluster without "
             "it says what is missing.\n"
+            "With --cluster an administrator also gets every row of the gateway's own doctor (the secret echo "
+            "host, the secret binding\n"
+            "form and the rest of what the gateway checks from where it runs), under the gateway's names.\n"
             "\n"
             'The last line is "ready for agents" when no check failed and the cluster components (gateway, '
             "leader, controller,\n"
@@ -535,11 +538,15 @@ SUBSTRATE_COMMANDS: tuple[_Cmd, ...] = (
     ),
     _Cmd(
         ("migrate",),
-        "Move an agent made by an older DefenseClaw kit to the current kit",
+        "Ask the cluster to move an agent made by an older DefenseClaw kit to the current kit",
         long=(
-            "An agent that was suspended for weeks may carry an older DefenseClaw kit. The cluster keeps\n"
-            'running the current kit and the one before it; "migrate" moves an agent that is older than\n'
-            "that onto the current kit without losing its work."
+            "An agent that was suspended for weeks may carry an older DefenseClaw kit. The cluster runs\n"
+            "agents of the current kit and the one before it; an older agent is refused and has no network.\n"
+            "\n"
+            '"migrate" asks the cluster to move the agent onto the current kit in place. A cluster that\n'
+            "cannot (the DefenseClaw gateway of this release does not) says so and exits 3. Then rebuild\n"
+            "the agent's template with the current kit (defenseclaw substrate template build) and start a\n"
+            "new agent from it (defenseclaw substrate run --template TEMPLATE)."
         ),
         args=(_Arg("name"),),
         flags=(_Flag("context", "string", "cluster to use (default: the one you signed in to last)", metavar="NAME"),),
@@ -1174,7 +1181,15 @@ SUBSTRATE_COMMANDS: tuple[_Cmd, ...] = (
             ),
             _Flag("kube-context", "string", "kubectl context for the --issuer check"),
             _Flag("kubeconfig", "string", "kubectl configuration file for the --issuer check (default: kubectl's own)"),
-            _Flag("namespace", "string", "the namespace DefenseClaw is installed in", default="defenseclaw"),
+            _Flag(
+                "namespace",
+                "string",
+                (
+                    "the namespace DefenseClaw is installed in; when not given, a DefenseClaw callout the install "
+                    "file already names keeps its namespace"
+                ),
+                default="defenseclaw-system",
+            ),
             _Flag("no-chart", "bool", "same as --overlay-only", hidden=True),
             _Flag("output", "string", "output format: text or json", short="o", default="text", metavar="FORMAT"),
             _Flag(
@@ -1316,7 +1331,9 @@ SUBSTRATE_COMMANDS: tuple[_Cmd, ...] = (
             "  --from IMAGE                    base image (the OpenShell harness image for the connector, with "
             "tmux)\n"
             "  --to REPO:TAG                   target repository and tag\n"
-            "  --kit-version VERSION           kit version (default dev)\n"
+            "  --kit-version VERSION           kit version (default this DefenseClaw's version; a controller "
+            "refuses a kit\n"
+            "                                  older than its own release line and the one before it)\n"
             "  --hook-binary FILE              defenseclaw-actor-hook (linux static)\n"
             "  --relay-binary FILE             defenseclaw-actor-relay (linux static)\n"
             "  --key FILE                      attestation private key (PEM, mode 0600); not needed with "

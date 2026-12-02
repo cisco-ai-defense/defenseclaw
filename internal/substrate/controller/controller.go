@@ -1293,15 +1293,15 @@ func (c *Controller) admit(ctx context.Context, a *ateapi.Actor, st *actorState,
 			c.refuseOnce(st, base, EventTemplateUnverified, "template "+key+" is not attested: "+reason, SignalUnattestedTemplate, att.Digest)
 			return "template_unverified", nil
 		}
-		// Owner decision for 1.0.10: an actor admitted before the
-		// allowlist keeps running and keeps its network; only a warning
-		// row. Refusing it too comes in the next release.
+		// Owner decision (1.0.10, unchanged since): an actor admitted
+		// before the allowlist keeps running and keeps its network; only
+		// a warning row. New actors from the template are refused.
 		if st.allowlistWarned != reason {
 			st.allowlistWarned = reason
 			ev := base
 			ev.Type, ev.Severity = EventWarning, SeverityWarn
-			ev.Message = "the actor keeps running on template " + key + ", which fails the actor allowlist of DefenseClaw 1.0.10 (" + reason +
-				"): new actors from it are refused, and DefenseClaw refuses running ones too from the next release; fix the template and recreate the actor"
+			ev.Message = "the actor keeps running on template " + key + ", which fails the actor allowlist (" + reason +
+				"): it keeps its network, and new actors from the template are refused; fix the template and recreate the actor"
 			ev.Detail = map[string]any{"template": key, "allowlist": reason}
 			c.emit(ev)
 		}
@@ -1544,7 +1544,10 @@ func releaseParts(v string) ([3]int, bool) {
 }
 
 // AllowlistImpact is what the 1.0.10 allowlist does to a template it refuses.
-const AllowlistImpact = "New actors from it are refused; actors already running keep running and keep their network with a warning in 1.0.10, and are refused from the next release. Remove the variable, command or volume mount from the template (or the image) and publish it again"
+const AllowlistImpact = "New actors from it are refused. " +
+	"For templates built before 1.0.10, actors already admitted keep running and keep their network, with a warning. " +
+	"For templates built with 1.0.10 or later, including development builds, an edit that fails the allowlist also causes running actors to be refused and lose network access. " +
+	"Remove the variable, command or volume mount from the template (or the image), publish it again and recreate the actor"
 
 func sameTemplateVersion(a, b *ateapi.ActorTemplate) bool {
 	return a.GetMetadata().GetUid() == b.GetMetadata().GetUid() && a.GetMetadata().GetVersion() == b.GetMetadata().GetVersion()

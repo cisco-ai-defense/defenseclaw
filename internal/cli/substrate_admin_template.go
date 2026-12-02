@@ -55,7 +55,8 @@ Usage: defenseclaw substrate template build --from IMAGE --to REPO:TAG --hook-bi
 Flags:
 ` + templateConnectorHelp("connector to build: ", " (default claudecode)") + `  --from IMAGE                    base image (the OpenShell harness image for the connector, with tmux)
   --to REPO:TAG                   target repository and tag
-  --kit-version VERSION           kit version (default dev)
+  --kit-version VERSION           kit version (default this DefenseClaw's version; a controller refuses a kit
+                                  older than its own release line and the one before it)
   --hook-binary FILE              defenseclaw-actor-hook (linux static)
   --relay-binary FILE             defenseclaw-actor-relay (linux static)
   --key FILE                      attestation private key (PEM, mode 0600); not needed with --dry-run

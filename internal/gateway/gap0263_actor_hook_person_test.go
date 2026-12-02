@@ -75,7 +75,7 @@ func TestGAP0263ActorHookRowsNameTheVerifiedPerson(t *testing.T) {
 	if user.Name != "alice" {
 		t.Fatalf("hook user name %q, want the bare name alice", user.Name)
 	}
-	if d := user.Identity.Directory; d.Assurance != useridentity.AssuranceVerified || d.Source != substrateIdentitySourceOIDC || d.Principal != "alice@example.com" {
+	if d := user.Identity.Directory; d.Assurance != useridentity.AssuranceVerified || d.Source != useridentity.SourceOIDC || d.Principal != "alice@example.com" {
 		t.Fatalf("directory facts %+v: want principal alice@example.com, assurance verified, source oidc", d)
 	}
 	bobReg := aliceReg
