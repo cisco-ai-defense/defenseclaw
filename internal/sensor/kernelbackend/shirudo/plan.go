@@ -27,19 +27,22 @@ import (
 const HookConfigWriteRule uint16 = 0
 
 const (
-	hookFileOps = OpOpenWrite | OpTruncate | OpRename | OpUnlink | OpCreate | OpLink | OpSymlink
-	hookLinkOps = OpRename | OpUnlink | OpSymlink
-	hookDirOps  = OpRename | OpSymlink
+	hookFileOps       = OpOpenWrite | OpTruncate | OpRename | OpUnlink | OpCreate | OpLink | OpSymlink
+	hookLinkOps       = OpRename | OpUnlink | OpSymlink
+	dirOps            = OpRename | OpSymlink
+	credentialFileOps = OpOpenRead | OpOpenWrite | OpRename | OpLink | OpSymlink
 )
 
-// PlanInput describes a host for which the operator selected the hook-config
-// write control. Installs come from the kernel install resolver. FS is the
-// same read-only view of the target host used to discover the installs.
+// PlanInput describes a host on which the operator wants a signed policy.
+// Installs come from the kernel install resolver. FS is the same read-only
+// view of the target host used to discover the installs.
 type PlanInput struct {
 	Catalog  kernel.Set
 	Installs []kernelpolicy.Install
 	Homes    map[int]string
 	FS       kernelpolicy.FS
+	// Controls is enterprise.kernel.controls. Empty leaves all opt-ins off.
+	Controls []string
 	// Connectors limits the signed policy to the named connectors. Nil
 	// includes all detected native CLI connectors.
 	Connectors map[string]bool
@@ -47,96 +50,69 @@ type PlanInput struct {
 	Enforce bool
 }
 
-// BuildPlan translates the hook-config control and resolved native CLI
-// installs into a host-wide policy for MarshalBinary. The policy names
-// dentry suffixes, the match form the shield supports. An input that
-// exceeds those limits returns an error and no partial policy.
+// BuildPlan translates the selected controls and resolved native CLI installs
+// into a host-wide policy. The policy names dentry suffixes, the match form the
+// shield supports. Unrepresentable input returns an error and no partial policy.
 func BuildPlan(in PlanInput) (Policy, error) {
-	control, ok := in.Catalog.OptInControl(kernel.ControlAgentHookConfigWrite)
-	if !ok {
-		return Policy{}, fmt.Errorf("shirudo: catalog lacks %s", kernel.ControlAgentHookConfigWrite)
-	}
-	if control.Access != kernel.AccessWrite || control.Subject != kernel.SubjectDescendants || control.RuleID == "" || !control.Links ||
-		len(control.Dirs)+len(control.RenameDirs)+len(control.ExemptBinaries) != 0 ||
-		len(control.Files)+len(control.Postfixes) == 0 {
-		return Policy{}, fmt.Errorf("shirudo: unsupported catalog definition for %s", control.ID)
-	}
-
-	// Check complete catalog paths before using any host dentry suffixes. A
-	// suffix must never drop a component of the original protected name.
-	for _, file := range control.Files {
-		if _, err := literalPattern(file); err != nil {
-			return Policy{}, fmt.Errorf("shirudo: catalog file %q: %w", file, err)
-		}
-	}
-	targets := make(map[string]Target)
-	for _, postfix := range control.Postfixes {
-		name, ok := strings.CutPrefix(postfix, "/")
-		if !ok || !strings.Contains(name, "/") {
-			return Policy{}, fmt.Errorf("shirudo: invalid catalog postfix %q", postfix)
-		}
-		pattern, err := literalPattern(name)
-		if err != nil {
-			return Policy{}, fmt.Errorf("shirudo: catalog postfix %q: %w", postfix, err)
-		}
-		if err := addTarget(targets, pattern, hookFileOps); err != nil {
-			return Policy{}, err
-		}
-	}
-
-	agents, homes, mask, err := planAgents(in, len(control.Files) != 0)
+	ids, err := kernel.Expand(in.Controls)
 	if err != nil {
 		return Policy{}, err
 	}
-	for _, home := range homes {
-		files, links, folders, notes := kernelpolicy.DescendantPaths(in.FS, []string{home}, control)
-		if len(notes) > 0 {
-			reason, _, _ := strings.Cut(notes[0], ":")
-			return Policy{}, fmt.Errorf("shirudo: cannot resolve every catalog hook-config path: %s", reason)
+	if len(ids) == 0 {
+		return Policy{}, nil
+	}
+	// Index the full family so changing the selected subset cannot relabel a rule.
+	credentialIDs, err := kernel.Expand([]string{kernel.FamilyCredentialFileRead})
+	if err != nil {
+		return Policy{}, err
+	}
+	ruleIndexes := map[string]uint16{kernel.ControlAgentHookConfigWrite: HookConfigWriteRule}
+	for i, id := range credentialIDs {
+		if i+1 >= TargetMax {
+			return Policy{}, fmt.Errorf("%w: more than %d control rule indexes", ErrLimit, TargetMax)
 		}
-		for _, group := range []struct {
-			names []string
-			ops   Op
-		}{
-			{files, hookFileOps},
-			{links, hookLinkOps},
-			{folders, hookDirOps},
-		} {
-			for _, file := range group.names {
-				relative := strings.TrimPrefix(file, home+"/")
-				if relative == file {
-					return Policy{}, fmt.Errorf("shirudo: resolved hook-config path leaves its home")
-				}
-				relativePattern, err := literalPattern(relative)
-				if err != nil {
-					return Policy{}, fmt.Errorf("shirudo: resolved hook-config path: %w", err)
-				}
-				if target := targets[relative]; target.Ops&group.ops == group.ops {
-					continue
-				}
-				// Include the home name when it fits to keep the match
-				// local to that name. Files already covered by a catalog
-				// postfix need no separate entry.
-				pattern := relativePattern
-				if !relativePattern.Part[Depth-1].Used {
-					pattern, err = literalPattern(path.Base(home) + "/" + relative)
-					if err != nil {
-						return Policy{}, fmt.Errorf("shirudo: resolved hook-config path: %w", err)
-					}
-				}
-				if err := addTarget(targets, pattern, group.ops); err != nil {
-					return Policy{}, err
-				}
-			}
-		}
+		ruleIndexes[id] = uint16(i + 1)
 	}
 
+	controls := make([]kernel.Control, 0, len(ids))
+	needHomes := false
+	for _, id := range ids {
+		control, ok := in.Catalog.OptInControl(id)
+		if !ok {
+			return Policy{}, fmt.Errorf("shirudo: catalog lacks %s", id)
+		}
+		if err := validatePlanControl(control); err != nil {
+			return Policy{}, err
+		}
+		needHomes = needHomes || len(control.Files) != 0
+		controls = append(controls, control)
+	}
+	agents, homes, mask, err := planAgents(in, needHomes)
+	if err != nil {
+		return Policy{}, err
+	}
 	policy := Policy{Agents: agents}
-	for _, name := range slices.Sorted(maps.Keys(targets)) {
-		target := targets[name]
-		target.Connectors = mask
-		target.Enforce = in.Enforce
-		policy.Targets = append(policy.Targets, target)
+	for _, control := range controls {
+		rule, ok := ruleIndexes[control.ID]
+		if !ok {
+			return Policy{}, fmt.Errorf("shirudo: no rule index for %s", control.ID)
+		}
+		targets, err := planTargets(in.FS, homes, control)
+		if err != nil {
+			return Policy{}, fmt.Errorf("shirudo: %s: %w", control.ID, err)
+		}
+		if len(policy.Targets)+len(targets) > TargetMax {
+			return Policy{}, fmt.Errorf("%w: more than %d target patterns", ErrLimit, TargetMax)
+		}
+		if len(targets) != 0 {
+			policy.rules = append(policy.rules, RuleEntry{Index: rule, Control: control.ID})
+		}
+		for _, name := range slices.Sorted(maps.Keys(targets)) {
+			policy.Targets = append(policy.Targets, Target{
+				File: targets[name].pattern, Rule: rule, Ops: targets[name].ops,
+				Connectors: mask, Enforce: in.Enforce,
+			})
+		}
 	}
 	if err := policy.Validate(); err != nil {
 		return Policy{}, err
@@ -144,15 +120,101 @@ func BuildPlan(in PlanInput) (Policy, error) {
 	return policy, nil
 }
 
-func addTarget(targets map[string]Target, pattern Pattern, ops Op) error {
+func validatePlanControl(control kernel.Control) error {
+	access := kernel.AccessOpen
+	if control.ID == kernel.ControlAgentHookConfigWrite {
+		access = kernel.AccessWrite
+	}
+	if control.Access != access || control.Subject != kernel.SubjectDescendants || control.RuleID == "" || !control.Links ||
+		len(control.Dirs)+len(control.RenameDirs)+len(control.ExemptBinaries) != 0 ||
+		len(control.Files)+len(control.Postfixes) == 0 || (access == kernel.AccessOpen && len(control.Postfixes) != 0) {
+		return fmt.Errorf("shirudo: unsupported catalog definition for %s", control.ID)
+	}
+	// A suffix must never drop a component of the original protected name.
+	for _, file := range control.Files {
+		if _, err := literalPattern(file); err != nil {
+			return fmt.Errorf("shirudo: %s catalog file %q: %w", control.ID, file, err)
+		}
+	}
+	return nil
+}
+
+type planTarget struct {
+	pattern Pattern
+	ops     Op
+}
+
+func planTargets(fsys kernelpolicy.FS, homes []string, control kernel.Control) (map[string]planTarget, error) {
+	targets := make(map[string]planTarget)
+	fileOps, linkOps := credentialFileOps, dirOps
+	if control.Access == kernel.AccessWrite {
+		fileOps, linkOps = hookFileOps, hookLinkOps
+	}
+	for _, postfix := range control.Postfixes {
+		name, ok := strings.CutPrefix(postfix, "/")
+		if !ok || !strings.Contains(name, "/") {
+			return nil, fmt.Errorf("invalid catalog postfix %q", postfix)
+		}
+		pattern, err := literalPattern(name)
+		if err != nil {
+			return nil, fmt.Errorf("catalog postfix %q: %w", postfix, err)
+		}
+		if err := addTarget(targets, pattern, fileOps); err != nil {
+			return nil, err
+		}
+	}
+
+	for _, home := range homes {
+		files, links, folders, notes := kernelpolicy.DescendantPaths(fsys, []string{home}, control)
+		if len(notes) > 0 {
+			reason, _, _ := strings.Cut(notes[0], ":")
+			return nil, fmt.Errorf("cannot resolve every catalog path: %s", reason)
+		}
+		for _, group := range []struct {
+			names []string
+			ops   Op
+		}{
+			{files, fileOps},
+			{links, linkOps},
+			{folders, dirOps},
+		} {
+			for _, file := range group.names {
+				if err := addHomeTarget(targets, home, file, group.ops); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	return targets, nil
+}
+
+func addHomeTarget(targets map[string]planTarget, home, file string, ops Op) error {
+	relative, ok := strings.CutPrefix(file, home+"/")
+	if !ok {
+		return fmt.Errorf("resolved path leaves its home")
+	}
+	pattern, err := literalPattern(relative)
+	if err != nil {
+		return fmt.Errorf("resolved path: %w", err)
+	}
+	if targets[relative].ops&ops == ops {
+		return nil
+	}
+	// Include the home name when it fits to keep the match local to that name.
+	if !pattern.Part[Depth-1].Used {
+		pattern, err = literalPattern(path.Base(home) + "/" + relative)
+		if err != nil {
+			return fmt.Errorf("resolved path: %w", err)
+		}
+	}
+	return addTarget(targets, pattern, ops)
+}
+
+func addTarget(targets map[string]planTarget, pattern Pattern, ops Op) error {
 	name := pattern.String()
-	target := targets[name]
-	target.File = pattern
-	target.Rule = HookConfigWriteRule
-	target.Ops |= ops
-	targets[name] = target
+	targets[name] = planTarget{pattern: pattern, ops: targets[name].ops | ops}
 	if len(targets) > TargetMax {
-		return fmt.Errorf("%w: more than %d hook-config target patterns", ErrLimit, TargetMax)
+		return fmt.Errorf("%w: more than %d target patterns", ErrLimit, TargetMax)
 	}
 	return nil
 }

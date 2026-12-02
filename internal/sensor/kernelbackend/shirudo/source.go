@@ -31,7 +31,7 @@ const ExportPath = "/var/lib/defenseclaw/kernel/shirudo-export.jsonl"
 
 // RulesPath is the rule table of the shield build loaded on this host,
 // written beside the build's policy by DefenseClaw's build step.
-const RulesPath = "/etc/defenseclaw/kernel/shirudo-rules.json"
+const RulesPath = "/etc/defenseclaw/kernel/" + RulesFilename
 
 // Reason codes of the Shirudo backend.
 const (
@@ -42,11 +42,14 @@ const (
 
 // RuleTable is the rules file: the build's rule index to control id.
 type RuleTable struct {
-	Version int `json:"version"`
-	Rules   []struct {
-		Index   uint16 `json:"index"`
-		Control string `json:"control"`
-	} `json:"rules"`
+	Version int         `json:"version"`
+	Rules   []RuleEntry `json:"rules"`
+}
+
+// RuleEntry associates one rodata rule index with a kernel control.
+type RuleEntry struct {
+	Index   uint16 `json:"index"`
+	Control string `json:"control"`
 }
 
 // LoadRules reads the rules file after trusted says it is root-owned and
@@ -60,15 +63,12 @@ func LoadRules(path string, trusted func(string) bool) (RuleLookup, error) {
 		return nil, fmt.Errorf("%s: %w", ReasonRulesUnreadable, err)
 	}
 	var table RuleTable
-	if err := json.Unmarshal(raw, &table); err != nil || table.Version != 1 {
-		return nil, fmt.Errorf("%s: %s is not a version 1 rule table", ReasonRulesUnreadable, path)
+	if err := json.Unmarshal(raw, &table); err != nil {
+		return nil, fmt.Errorf("%s: decode %s: %w", ReasonRulesUnreadable, path, err)
 	}
-	byIndex := map[uint16]string{}
-	for _, rule := range table.Rules {
-		if rule.Control == "" || byIndex[rule.Index] != "" || rule.Index >= TargetMax {
-			return nil, fmt.Errorf("%s: %s has an empty, repeated or out-of-range rule %d", ReasonRulesUnreadable, path, rule.Index)
-		}
-		byIndex[rule.Index] = rule.Control
+	byIndex, err := table.byIndex()
+	if err != nil {
+		return nil, fmt.Errorf("%s: %s: %w", ReasonRulesUnreadable, path, err)
 	}
 	return func(index uint16) (string, bool) {
 		control, ok := byIndex[index]

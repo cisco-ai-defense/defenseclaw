@@ -224,6 +224,8 @@ type Target struct {
 type Policy struct {
 	Agents  []Agent
 	Targets []Target
+	// rules carries the builder's control IDs and is not serialized into rodata.
+	rules []RuleEntry
 }
 
 // ErrLimit is returned when a policy does not fit the rodata.
