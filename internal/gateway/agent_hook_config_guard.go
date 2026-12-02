@@ -387,6 +387,16 @@ func (g *agentHookConfigGuard) resolvePlaces(raw string) []string {
 		}
 		target = filepath.Join(g.home, target[1:])
 	}
+	// A share or device spelling of a drive path (\\localhost\c$\x, \\?\C:\x)
+	// is read as the drive path by text, as the shell route reads it
+	// (windowsOpenedPath); a share is never opened from the hook
+	// (rel-1-0-10:GAP-1074, GAP-2410: the admin share of the settings file
+	// was no place of it). Another machine's share keeps its spelling.
+	if windowsPathHost && strings.HasPrefix(strings.ReplaceAll(target, "/", `\`), `\\`) {
+		if opened, ok, _ := windowsOpenedPath(target, windowsVerbatimOperand(target)); ok && actionfacts.DriveLetterPath(opened) {
+			target = filepath.FromSlash(opened)
+		}
+	}
 	if !filepath.IsAbs(target) {
 		if g.cwd == "" || !filepath.IsAbs(g.cwd) {
 			return nil

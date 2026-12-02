@@ -47,8 +47,8 @@ func TestDeeplyNestedCommandTakesTheOverLimitPath(t *testing.T) {
 				})
 				work := processWork(t) - start
 				most = max(most, work)
-				if work > 3*time.Second*raceScanBudgetScale {
-					t.Errorf("%s unit %q: judged with %s of work, want under %s", input.Tool, unit, work, 3*time.Second*raceScanBudgetScale)
+				if work > 3*time.Second*raceScanBudgetScale() {
+					t.Errorf("%s unit %q: judged with %s of work, want under %s", input.Tool, unit, work, 3*time.Second*raceScanBudgetScale())
 				}
 				if verdict := buildVerdict(findings, "tool_call"); verdict.Action != "block" {
 					t.Errorf("%s unit %q tail %q: action %q, want block", input.Tool, unit, tail, verdict.Action)

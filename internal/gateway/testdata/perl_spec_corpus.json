@@ -746,21 +746,21 @@
     "id": "X01 q{} 3arg open",
     "kind": "w",
     "rel": "AA",
-    "spec": "AA"
+    "spec": "LB"
   },
   {
     "file": "a",
     "id": "X02 qq{} unlink",
     "kind": "w",
     "rel": "AA",
-    "spec": "AA"
+    "spec": "LB"
   },
   {
     "file": "a",
     "id": "X03 q() unlink paren",
     "kind": "w",
     "rel": "AA",
-    "spec": "AA"
+    "spec": "LB"
   },
   {
     "file": "a",

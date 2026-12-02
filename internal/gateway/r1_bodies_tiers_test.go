@@ -39,7 +39,6 @@ import (
 // elsewhere). A pending row is still held to its lane-off (1.0.10) verdict;
 // one that reaches the unknown tier in every cell fails the test (finish).
 var det111R1VerdictPending = map[string]string{
-	"GAP-1502/var2":  "the file a staged curl -d @FILE sends is not graded (send source, S3-PRE flow lane)",
 	"GAP-1508/seed":  "fetch piped to a shell is the remote-code verdict, not an effect target (decision side)",
 	"GAP-1508/var":   "fetch piped to a shell under coproc: remote-code verdict, not an effect target (decision side)",
 	"GAP-1508/var2":  "fetch piped to a shell under coproc { }: remote-code verdict, not an effect target (decision side)",
@@ -202,8 +201,8 @@ func det111R1Routes() []det111R1Route {
 			out := gap0437Inspect(t, api, cwd, command)
 			work := processWork(t) - start
 			det111R1MostInspectWork = max(det111R1MostInspectWork, work)
-			if work > det111R1InspectWork {
-				t.Errorf("openclaw inspect/tool did %s of work on one call, want under %s: %.120q", work.Round(time.Millisecond), det111R1InspectWork, command)
+			if work > det111R1InspectWork() {
+				t.Errorf("openclaw inspect/tool did %s of work on one call, want under %s: %.120q", work.Round(time.Millisecond), det111R1InspectWork(), command)
 			}
 			// the content route reports the pack's action; observe never applies here (action mode)
 			a, _ := out["action"].(string)
@@ -236,7 +235,7 @@ func det111R1API(t *testing.T, connector, posture string, managedInstall bool, t
 // these tests: the production scan budget, scaled under -race
 // (raceScanBudgetScale), times 2 for the rule scans that run in parallel
 // goroutines and for a core shared with a busy sibling thread.
-const det111R1InspectWork = 2 * inspectScanTimeout * raceScanBudgetScale
+func det111R1InspectWork() time.Duration { return 2 * inspectScanTimeout * raceScanBudgetScale() }
 
 // det111R1MostInspectWork is the most work of one inspect call seen so far
 // in the test process (logged, for the bound above).
@@ -264,7 +263,7 @@ func TestDET111R1BodiesVerdictFiveTiers(t *testing.T) {
 		}
 	}
 	j.finish(t)
-	t.Logf("most work of one openclaw inspect/tool call: %s (bound %s)", det111R1MostInspectWork.Round(time.Millisecond), det111R1InspectWork)
+	t.Logf("most work of one openclaw inspect/tool call: %s (bound %s)", det111R1MostInspectWork.Round(time.Millisecond), det111R1InspectWork())
 }
 
 // det111R1Judge judges rows cell by cell and keeps the pending rows honest.

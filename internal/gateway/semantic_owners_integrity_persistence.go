@@ -1728,6 +1728,13 @@ func appendTrustedHomeResolvedSSHKeyWriteFinding(
 				// gateway could not resolve: it still fails closed, named as
 				// what it is, not as a key write (rel-1-0-2:GAP-0690).
 				title = unresolvedWriteTargetTitle
+			} else if symlinkWrite && named.ID == rule.ID && !plainProof() && !guestProof() &&
+				trustedUnreadPatchCall(input, facts) {
+				// A write tool call whose arguments this gateway cannot read
+				// (a Kiro edit in an argument shape it has not reviewed is
+				// judged as a patch with no text): it keeps the block, named
+				// as what it is, not as a key write (rel-1-0-10:GAP-2464).
+				title = unreadWriteToolCallTitle
 			}
 			finding := adjustConfidence(input.Tool, RuleFinding{
 				RuleID: named.ID, Title: title, Severity: rule.Severity,
@@ -2218,6 +2225,28 @@ const sandboxRuntimeWriteTargetTitle = "DefenseClaw cannot see the files of this
 // write whose target neither the managed hook client nor the gateway could
 // resolve (rel-1-0-2:GAP-0690).
 const unresolvedWriteTargetTitle = "A write target could not be resolved (unreadable folder or link loop) and may be a protected file"
+
+// unreadWriteToolCallTitle is the title of the authorized-keys block of a
+// patch tool call whose arguments name no write target this gateway can
+// read (trustedUnreadPatchCall).
+// It holds no "; ", which splits a matched reason (agentMatchedRules).
+const unreadWriteToolCallTitle = "Write tool call in an argument shape DefenseClaw cannot read. " +
+	"It cannot verify which file the call writes and the file may be protected. Update DefenseClaw if this repeats"
+
+// trustedUnreadPatchCall reports the patch with no arguments a connector
+// projects a write call onto when it cannot read the call's arguments
+// (connector.KiroUnverifiedWriteArgs, connector.HermesUnverifiedPatchArgs):
+// no patch text, so no target the
+// gateway could name. A patch whose text does not parse keeps the keys
+// title: its text can still name the keys file.
+func trustedUnreadPatchCall(input actionfacts.Input, facts actionfacts.Facts) bool {
+	if !actionfacts.ApplyPatchTool(input.Tool) || input.Command != "" ||
+		strings.TrimSpace(string(input.Args)) != "{}" {
+		return false
+	}
+	_, known := hookpaths.ApplyPatchWriteTargets(input.Tool, input.Args, "", facts.CWD, facts.ActiveHome)
+	return !known
+}
 
 // archiveBeforeWriteTitle is the title of an authorized-keys block whose
 // write follows an archive extraction. It is ship-authored, so it reaches

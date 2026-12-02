@@ -40,7 +40,7 @@ func TestSelfAuditKnownPathsAreCanonical(t *testing.T) {
 			if spell == "" {
 				spell = e.Target.Path
 			}
-			if canonicalIssue(spell, e.Target.Flavor) != "" {
+			if canonicalIssue(spell, c.o) != "" {
 				t.Errorf("KNOWN non-canonical path effect %d for %q: spelling=%q path=%q", i, c.cmd, e.Target.Spelling, e.Target.Path)
 			}
 		}

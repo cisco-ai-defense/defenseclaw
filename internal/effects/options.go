@@ -58,6 +58,10 @@ type Options struct {
 	// CaseInsensitive folds path case for Key() and placement (Windows always,
 	// macOS defaults). Derived by the caller, never from GOOS here.
 	CaseInsensitive bool
+	// HostName is this machine's name on a Windows host, so its admin share
+	// (\\NAME\c$\x) is placed as the drive path, as \\localhost\c$ is. The
+	// caller sets it; empty: only localhost and loopback names are local.
+	HostName string
 	// BSDUserland: the host runs the BSD (macOS) tools. A program named by its
 	// system path (/bin/cp, /usr/bin/tee, ...) is then read with the BSD row of
 	// the programs whose flags differ from GNU coreutils (cp, mv, ln, rm, unlink,
@@ -106,3 +110,6 @@ const (
 	maxMCPDepth      = 6
 	maxMCPNodes      = 256
 )
+
+// hostName answers winpath.LocalHost's machine-name question from HostName.
+func (o Options) hostName() (string, error) { return o.HostName, nil }

@@ -264,27 +264,23 @@ def _rpc_error(code: int, message: str, data: object = None) -> Exception:
 
 def test_legacy_http_version_rejection_falls_back_to_initialize() -> None:
     # mcp.deepwiki.com (MCP TypeScript SDK before 2026-07-28) answers
-    # server/discover this way and still accepts initialize() (GAP-0020).
+    # server/discover this way and still accepts initialize(). MCP Scanner
+    # 4.8.8 retries initialize() for it; 4.8.7 did not, and DefenseClaw
+    # patched the scanner class until the pinned release did.
     pytest.importorskip("mcpscanner")
     from mcpscanner import Scanner
 
-    class Probe(Scanner):
-        pass
-
-    mcp._accept_legacy_http_version_rejection(Probe)
-    mcp._accept_legacy_http_version_rejection(Probe)  # idempotent
+    assert not hasattr(mcp, "_accept_legacy_http_version_rejection")
+    should_fallback = Scanner._should_fallback_to_initialize
     rejection = _rpc_error(
         -32600,
         "Bad Request: Unsupported protocol version: 2026-07-28. "
         "Supported versions: 2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25",
     )
-    assert Probe._should_fallback_to_initialize(rejection, legacy_http=True)
-    assert not Probe._should_fallback_to_initialize(rejection)
-    assert not Probe._should_fallback_to_initialize(
-        _rpc_error(-32600, "Bad Request: Unsupported Content-Type"), legacy_http=True
-    )
-    assert not Probe._should_fallback_to_initialize(
+    assert should_fallback(rejection, legacy_http=True)
+    assert not should_fallback(rejection)
+    assert not should_fallback(_rpc_error(-32600, "Bad Request: Unsupported Content-Type"), legacy_http=True)
+    assert not should_fallback(
         _rpc_error(-32600, "Bad Request: Unsupported protocol version: x", data={"why": 1}), legacy_http=True
     )
-    # The upstream shapes keep working.
-    assert Probe._should_fallback_to_initialize(_rpc_error(-32600, "Bad Request: Missing session ID"), legacy_http=True)
+    assert should_fallback(_rpc_error(-32600, "Bad Request: Missing session ID"), legacy_http=True)

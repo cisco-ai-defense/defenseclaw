@@ -20,10 +20,10 @@ SPDX-License-Identifier: Apache-2.0
 
 The macOS app was imported from [`keitheobrien/defenseclaw_mac`](https://github.com/keitheobrien/defenseclaw_mac) at:
 
-- Stable release: `v1.1.36`
-- Commit: `31df78fb1b9ec92187c9bc35730f4bd9584c0e5e`
-- Commit title: `Merge pull request #41 from keitheobrien/kobrien/fix/runtime-upgrade-ownership-1.1.35`
-- Imported: 2026-11-13
+- Stable release: `v1.1.38`
+- Commit: `135335713d049f5daacc02bd4c9df84670ced897`
+- Commit title: `Mac-native UX redesign (#44)`
+- Imported: 2026-12-01
 
 The import includes the Xcode project, Swift sources, the gateway administrator helper and its build script, applicable tests, developer build/test scripts, icon-generation tool, asset catalog, and README images. It intentionally excludes the upstream repository's Git metadata, `.codex` configuration, personal signing identities, duplicate license file, standalone release wrapper, and two tests for the bundled runtime that Cisco does not ship. The upstream `scripts/build_unified_dmg.sh` behavior is adapted into the monorepo's `scripts/build-macos-app-release.sh`, which builds the DMG and zip from the same unpublished commit as the backend release; the runtime is installed by that release's `install.sh` rather than embedded in the app.
 

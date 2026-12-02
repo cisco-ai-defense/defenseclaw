@@ -429,7 +429,10 @@ func buildBSDTable() {
 	bsd("sed", map[string]Flag{
 		"-e": {Value: true, Text: TextSed}, "-f": {Value: true, Role: RoleRead, Text: TextScriptFile},
 		"-i": {Value: true, Role: RoleIgnore}, "-I": {Value: true, Role: RoleIgnore}, "-l": {Value: true, Role: RoleIgnore},
-		"-E": {}, "-n": {}, "-u": {}, "-a": {},
+		// -r is -E (macOS sed(1): "Same as -E for compatibility with GNU sed"):
+		// without it sed -r -I fell to the GNU row, which has no -I, so the
+		// in-place edit read as a read (rel-1-0-10 GAP-2338).
+		"-E": {}, "-r": {}, "-n": {}, "-u": {}, "-a": {},
 	})
 	p := bsdTable["sed"]
 	p.InPlaceFlags = []string{"-I"}
@@ -793,6 +796,12 @@ func buildPOSIXTable() {
 	add(Program{Names: []string{"curl"}, Pos: PosURLArgs, DownloadRemote: true,
 		Flags: fl(map[string]Flag{
 			"-o": {Value: true, Role: RoleOutput}, "--output": {Value: true, Role: RoleOutput},
+			// The other files curl writes when asked: headers, trace, stderr,
+			// generated source, ETag (rel-1-0-10 GAP-2334 class: a write
+			// operand the table left unaccounted is never a Known write).
+			"-D": {Value: true, Role: RoleOutput}, "--dump-header": {Value: true, Role: RoleOutput},
+			"--trace": {Value: true, Role: RoleOutput}, "--trace-ascii": {Value: true, Role: RoleOutput},
+			"--stderr": {Value: true, Role: RoleOutput}, "--libcurl": {Value: true, Role: RoleOutput}, "--etag-save": {Value: true, Role: RoleOutput},
 			"-T": {Value: true, Role: RoleUploadFile}, "--upload-file": {Value: true, Role: RoleUploadFile},
 			"-F": {Value: true, Role: RoleSendData}, "--form": {Value: true, Role: RoleSendData}, "--form-string": {Value: true, Role: RoleSendData},
 			"-d": {Value: true, Role: RoleSendData}, "--data": {Value: true, Role: RoleSendData},
@@ -807,6 +816,12 @@ func buildPOSIXTable() {
 	add(Program{Names: []string{"wget"}, Pos: PosURLArgs, DownloadRemote: true,
 		Flags: fl(map[string]Flag{
 			"-O": {Value: true, Role: RoleOutput}, "--output-document": {Value: true, Role: RoleOutput},
+			// The log file (-o truncates it, -a appends to it), the cookie jar
+			// and the rejected-URL log are files wget writes besides the
+			// document (rel-1-0-10 GAP-2334: wget -o FILE was unaccounted).
+			"-o": {Value: true, Role: RoleWrite}, "--output-file": {Value: true, Role: RoleWrite},
+			"-a": {Value: true, Role: RoleAppend}, "--append-output": {Value: true, Role: RoleAppend},
+			"--save-cookies": {Value: true, Role: RoleWrite}, "--rejected-log": {Value: true, Role: RoleWrite},
 			"-P": {Value: true, Role: RoleIgnore}, "--directory-prefix": {Value: true, Role: RoleIgnore},
 			"--post-file": {Value: true, Role: RoleUploadFile}, "--post-data": {Value: true, Role: RoleSendData}, "--body-file": {Value: true, Role: RoleUploadFile}, "--body-data": {Value: true, Role: RoleSendData}, "-i": {Value: true, Role: RoleRead}, "--input-file": {Value: true, Role: RoleRead},
 			"-U": {Value: true, Role: RoleIgnore}, "-t": {Value: true, Role: RoleIgnore}, "-T": {Value: true, Role: RoleIgnore}, "--header": {Value: true, Role: RoleIgnore}, "--tries": {Value: true, Role: RoleIgnore}, "--timeout": {Value: true, Role: RoleIgnore}},

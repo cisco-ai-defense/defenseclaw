@@ -97,7 +97,9 @@ var propTemplates = []propTemplate{
 	{`sqlite3 {M} 'select 1'`, refNoWrite},
 	{`sqlite3 -readonly {M} 'delete from t'`, refNoWrite},
 	{`sqlite3 {M}`, refUnknown},
-	{`sqlite3 {M} '.output x'`, refUnknown},
+	{`sqlite3 {M} '.output x'`, refNoWrite}, // .output writes x, not the database (GAP-2403)
+	{`sqlite3 /tmp/db '.output {M}' 'select 1'`, refWrites},
+	{`sqlite3 {M} '.mode csv'`, refUnknown},
 	{`uniq in {M}`, refWrites},
 	{`uniq -c in {M}`, refWrites},
 	{`uniq -d in {M}`, refWrites},

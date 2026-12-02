@@ -337,28 +337,54 @@ func newIdleReleasedSandboxFixture(t *testing.T, squat func(*sandboxDaemonFixtur
 
 // A program outside the test that takes a released port makes the first
 // daemon unusable for the idle-status check; the next one, on fresh ports,
-// is (rel-1-0-10:GAP-1817).
+// is (rel-1-0-10:GAP-1817). The test takes the released ingress port itself,
+// unless another program got it first: then that program is the squatter.
+// The released port was once taken by someone else between the release and
+// the test's own bind ("bind: address already in use", Go Gateway Coverage
+// shard 10 on PR 1519), which is this very case; the "taken first" subtest
+// makes it happen on every run.
 func TestIdleReleasedSandboxFixtureMovesPastAPortSomeoneElseTook(t *testing.T) {
-	var squatted []net.Listener
-	t.Cleanup(func() {
-		for _, ln := range squatted {
-			_ = ln.Close()
-		}
-	})
-	var first, taken int
-	f := newIdleReleasedSandboxFixture(t, func(f *sandboxDaemonFixture) {
-		first = f.d.currentSettings().Operational.IngressPort
-		ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(first)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		squatted, taken = append(squatted, ln), first
-		if f.d.idlePortConflict() == nil {
-			t.Fatal("a held ingress port is not a conflict: the test below proves nothing")
-		}
-	})
-	if got := f.d.currentSettings().Operational.IngressPort; got == taken || f.d.idlePortConflict() != nil {
-		t.Fatalf("the fixture kept port %d held by someone else (conflict %v)", got, f.d.idlePortConflict())
+	for _, tc := range []struct {
+		name       string
+		takenFirst bool
+	}{{"the test takes it", false}, {"another program took it first", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var held []net.Listener
+			t.Cleanup(func() {
+				for _, ln := range held {
+					_ = ln.Close()
+				}
+			})
+			take := func(addr string) {
+				ln, err := net.Listen("tcp", addr)
+				switch {
+				case err == nil:
+					held = append(held, ln)
+				case isAddrInUse(err):
+					// Someone else holds it already: the squat this test needs.
+				default:
+					t.Fatal(err)
+				}
+			}
+			var taken int
+			f := newIdleReleasedSandboxFixture(t, func(f *sandboxDaemonFixture) {
+				if f.d.listening() {
+					t.Fatal("the daemon still holds its ports: a conflict below would be its own")
+				}
+				taken = f.d.currentSettings().Operational.IngressPort
+				addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(taken))
+				if tc.takenFirst {
+					take(addr) // the other program
+				}
+				take(addr)
+				if f.d.idlePortConflict() == nil {
+					t.Fatal("a held ingress port is not a conflict: the test below proves nothing")
+				}
+			})
+			if got := f.d.currentSettings().Operational.IngressPort; got == taken || f.d.idlePortConflict() != nil {
+				t.Fatalf("the fixture kept port %d held by someone else (conflict %v)", got, f.d.idlePortConflict())
+			}
+		})
 	}
 }
 

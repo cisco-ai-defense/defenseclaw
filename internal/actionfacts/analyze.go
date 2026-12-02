@@ -1650,6 +1650,11 @@ type toolArgumentSemantics struct {
 	acceptsHTTPPayload bool
 	acceptsContent     bool
 	flow               toolFlow
+	// readsContent is set on a tool that returns the content of the files it
+	// searches (Grep, search_code): a content search is a read of every file
+	// it names, as Read is (rel-1-0-10:GAP-2408). A tool that only lists the
+	// names it matches (Glob, search_files) leaves it unset.
+	readsContent bool
 }
 
 // PathTool reports whether tool is a reviewed file-path tool: one whose typed
@@ -1713,10 +1718,13 @@ func lookupToolArgumentSemantics(tool string) (toolArgumentSemantics, bool) {
 		return pathToolSemantics(PathAccessList, OperationList), true
 	case "get_file_info":
 		return pathToolSemantics(PathAccessMetadata, OperationList), true
+	case "grep", "search_code":
+		semantics := pathToolSemantics(PathAccessRead, OperationSearch)
+		semantics.readsContent = true
+		return semantics, true
 	case "search",
 		"searchfiles", "search_files", "search-files",
 		"filesearch", "file_search", "file-search",
-		"grep", "search_code",
 		"glob", "globfiles", "glob_files", "glob-files":
 		return pathToolSemantics(PathAccessRead, OperationSearch), true
 	case "copyfile", "copy_file", "copy-file":
@@ -1972,6 +1980,9 @@ func addToolOperations(
 		}
 	} else if len(paths) > 0 {
 		addOperation(command, semantics.pathOperation)
+		if semantics.readsContent {
+			addOperation(command, OperationRead)
+		}
 	}
 	if hasURLs {
 		addOperation(command, semantics.networkOperation)

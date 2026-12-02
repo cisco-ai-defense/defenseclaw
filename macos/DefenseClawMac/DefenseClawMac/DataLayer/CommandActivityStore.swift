@@ -96,7 +96,8 @@ final class CommandActivityStore {
         guard await runner.reserve(runID: id) else {
             return CLIResult(
                 exitCode: 125,
-                output: "A command with this run identifier is already active.\n"
+                output: "A command with this run identifier is already active.\n",
+                refusedBeforeStart: true
             )
         }
         let gatewayLifecycle = binary == "defenseclaw-gateway" && arguments.count == 1

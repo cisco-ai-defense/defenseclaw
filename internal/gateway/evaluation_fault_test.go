@@ -102,8 +102,11 @@ func gap0437Server(t *testing.T, p gap0437Pack, connector, mode string) *APIServ
 		cfg.Enterprise.Profile = managed.ProfileStandalone
 	}
 	a := NewAPIServer("127.0.0.1:0", NewSidecarHealth(), nil, store, logger, cfg)
-	// The production deadline, scaled under -race only (raceScanBudgetScale).
-	a.inspectToolScanTimeout = inspectScanTimeout * raceScanBudgetScale
+	// The production deadline, scaled under -race only (raceScanBudgetScale),
+	// ended by the scan's work, not by the time a starved runner kept it
+	// waiting (workScanDeadline, rel-1-0-10:GAP-2365).
+	a.inspectToolScanTimeout = inspectScanTimeout * raceScanBudgetScale()
+	a.inspectScanDeadline = workScanDeadline
 	prev := liveGeneration.Load()
 	liveGeneration.Store(&Generation{Config: cfg})
 	t.Cleanup(func() { liveGeneration.Store(prev) })
