@@ -27,6 +27,30 @@ func TestQuickSkillNameCheckMatchesFolderPathParts(t *testing.T) {
 	}
 }
 
+func TestQuickLinkTargetReusesCheckedOrdinaryDirectory(t *testing.T) {
+	home, root, _ := skillTree(t)
+	proj := filepath.Join(home, "proj")
+	docs := filepath.Join(home, "docs")
+	for _, dir := range []string{proj, docs} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, second := filepath.Join(proj, "first"), filepath.Join(proj, "second")
+	linkOrSkip(t, docs, first)
+	linkOrSkip(t, docs, second)
+	s := newEntryScan(home, "")
+	s.realDirs[proj] = true
+	refs, follow, real := s.linkReach(first, proj, []string{root})
+	if len(refs) != 0 || !follow || real != docs || !s.realDirs[docs] {
+		t.Fatalf("first ordinary link: refs=%v follow=%t real=%q anchor=%t", refs, follow, real, s.realDirs[docs])
+	}
+	target, isDir, quick := s.quickLinkTarget(second, proj, []string{root})
+	if !quick || !isDir || target != docs {
+		t.Errorf("second ordinary link did not use checked directory: target=%q isDir=%t quick=%t", target, isDir, quick)
+	}
+}
+
 func TestQuickLinkTargetChecksTheResolvedShareAndEveryRestPart(t *testing.T) {
 	home, root, _ := skillTree(t)
 	proj := filepath.Join(home, "proj")

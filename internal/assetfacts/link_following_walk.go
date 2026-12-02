@@ -283,7 +283,15 @@ func (s *entryScan) linkReach(path, dirReal string, skillRoots []string) (refs [
 		return refs, false, real
 	}
 	info, err := fsStat(path)
-	return nil, err == nil && info.IsDir(), real
+	isDir := err == nil && info.IsDir()
+	if isDir {
+		// A fully resolved ordinary directory can be the target of many
+		// different links in a package tree. The next link can use the same
+		// checked directory as its quick-path anchor instead of resolving
+		// every component again. Root and skill-folder checks above ran first.
+		s.realDirs[real] = true
+	}
+	return nil, isDir, real
 }
 
 // maxQuickLinkParts bounds the parts of a link target quickLinkTarget reads
