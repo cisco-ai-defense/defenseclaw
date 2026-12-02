@@ -56,22 +56,8 @@ def test_table_matches_go() -> None:
         preview = bool(re.search(r"Preview:\s+true", entry))
         caps = {constants[c]: v == "true" for c, v in re.findall(r"\b(\w+):\s+(true|false)\b", entry) if c in constants}
         go_rows.append((name, display, preview, caps))
-    py_rows = [(b.name, b.display_name, b.preview, b.capabilities) for b in sandbox_backends.backends()]
+    py_rows = [(b.name, b.display_name, b.preview, b.capabilities) for b in map(sandbox_backends.lookup, sandbox_backends.names())]
     assert py_rows == go_rows
-
-
-@pytest.mark.parametrize(
-    ("flag", "configured", "want"),
-    [(None, None, "openshell"), ("", "openshell", "openshell"), (" openshell ", "", "openshell")],
-)
-def test_resolve(flag: str | None, configured: str | None, want: str) -> None:
-    assert sandbox_backends.resolve(flag, configured) == want
-
-
-def test_resolve_refuses_an_unknown_backend_as_go_does() -> None:
-    with pytest.raises(sandbox_backends.UnknownBackendError) as raised:
-        sandbox_backends.resolve(None, "box")
-    assert str(raised.value) == 'unknown sandbox backend "box"; this build has: openshell'
 
 
 @pytest.mark.parametrize(

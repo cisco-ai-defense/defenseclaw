@@ -22,7 +22,6 @@ set is closed: a new backend sets values, it adds no names.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 
 OPENSHELL = "openshell"
@@ -60,9 +59,6 @@ class BackendInfo:
         """The display name, with "(preview)" for a preview backend."""
         return f"{self.display_name} (preview)" if self.preview else self.display_name
 
-    def can(self, capability: str) -> bool:
-        return bool(self.capabilities.get(capability))
-
 
 _TABLE: tuple[BackendInfo, ...] = (
     BackendInfo(
@@ -71,18 +67,6 @@ _TABLE: tuple[BackendInfo, ...] = (
         capabilities={name: name not in ("url_rules", "ask_hosts") for name in CAPABILITIES},
     ),
 )
-
-
-class UnknownBackendError(ValueError):
-    """A backend name this build does not have."""
-
-    def __init__(self, name: str) -> None:
-        self.name = name
-        super().__init__(f"unknown sandbox backend {json.dumps(name)}; this build has: {', '.join(names())}")
-
-
-def backends() -> list[BackendInfo]:
-    return [BackendInfo(b.name, b.display_name, b.preview, dict(b.capabilities)) for b in _TABLE]
 
 
 def names() -> list[str]:
@@ -95,12 +79,3 @@ def lookup(name: str) -> BackendInfo | None:
             return BackendInfo(b.name, b.display_name, b.preview, dict(b.capabilities))
     return None
 
-
-def resolve(flag: str | None, configured: str | None) -> str:
-    """--backend when given, else sandbox.backend, else the default (Go Resolve)."""
-    name = (flag or "").strip() or (configured or "").strip()
-    if not name:
-        return DEFAULT
-    if lookup(name) is None:
-        raise UnknownBackendError(name)
-    return name
