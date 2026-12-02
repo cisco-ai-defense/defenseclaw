@@ -74,6 +74,10 @@ func appendStandaloneGatewayWarnings(result *enterprisestatus.Result, body, stat
 				// An exclude_users entry that matches no account (GAP-1111).
 				code = "enrollment_exclude_unmatched"
 			}
+			if strings.HasPrefix(warning, gateway.EnrollmentIncludeWarningPrefix) {
+				// An include_users entry that enrolls nobody (GAP-2421).
+				code = "enrollment_include_unmatched"
+			}
 			result.AddWarning(code, warning)
 		}
 	}
