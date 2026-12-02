@@ -46,8 +46,8 @@ def test_tetragon_detection_names_the_mode_argument():
 
 @pytest.mark.parametrize("path", [
     "observability/webhooks.mdx",
-    "guardrail/cel-engine.mdx",
-    "guardrail/cel.mdx",
+    "guardrail/cel/engine.mdx",
+    "guardrail/cel/index.mdx",
     "guardrail/creator.mdx",
 ])
 def test_bash_examples_disclose_the_shell_before_commands(path):
@@ -62,11 +62,11 @@ def test_bash_examples_disclose_the_shell_before_commands(path):
     ("connectors/hermes.mdx", "whitespace can change", "keeping every byte outside"),
     ("connectors/devin.mdx", "comments and formatting are removed", "Foreign hook groups and JSONC content are kept"),
     # The repository-check instructions for contributors left the detection reference on purpose.
-    ("guardrail/deterministic-detection.mdx", "Deterministic detection reference", "go test -timeout 30m ./internal/actionfacts ./internal/guardrail ./internal/gateway"),
+    ("guardrail/deterministic-rules/reference.mdx", "Deterministic detection reference", "go test -timeout 30m ./internal/actionfacts ./internal/guardrail ./internal/gateway"),
     ("guardrail/user-and-group-policies.mdx", "`invalid_arguments`", "forbidden key fails with `config_invalid`"),
     ("connectors/kiro.mdx", "setup kiro --workspace", "set `claw.workspace_dir` to the project root before setup"),
     ("stories/cursor-secret-exfil.mdx", "tilde", "recorded as CRITICAL but not blocked"),
-    ("enterprise/identity-sources.mdx", "TCP", "It never contacts an identity provider, a domain controller"),
+    ("enterprise/identity/sources.mdx", "TCP", "It never contacts an identity provider, a domain controller"),
     ("enterprise/troubleshooting.mdx", "`doctor` is unavailable", "Where the `defenseclaw` CLI is present, doctor shows"),
     ("enterprise/configuration.mdx", "outage", "does not override fail-closed gateway peer verification when the gateway is down"),
     ("enterprise/configuration.mdx", "enterprise macos verify", "`enterprise verify`"),

@@ -135,7 +135,7 @@ The Go gateway (Bifrost) and the Python scanners (LiteLLM) derive the provider k
 | Token | What it is |
 | --- | --- |
 | `DEFENSECLAW_GATEWAY_TOKEN` | Authenticates the sidecar management API. With no token from the environment or `.env`, the sidecar generates a 32-byte random token at first boot and stores its hex value in `~/.defenseclaw/.env` with private permissions. Rotate with `defenseclaw setup rotate-token --yes` so the gateway and active connectors change together. |
-| `OPENCLAW_GATEWAY_TOKEN` | The upstream OpenClaw gateway credential. The gateway uses it only on its OpenClaw WebSocket connection. It is never the DefenseClaw API token: the API refuses it with 401, and a `gateway.token_env` that names it is skipped. `setup rotate-token` does not change it ([OpenClaw gateway token](/docs/connectors/openclaw-advanced-setup#openclaw-gateway-token)). |
+| `OPENCLAW_GATEWAY_TOKEN` | The upstream OpenClaw gateway credential. The gateway uses it only on its OpenClaw WebSocket connection. It is never the DefenseClaw API token: the API refuses it with 401, and a `gateway.token_env` that names it is skipped. `setup rotate-token` does not change it ([OpenClaw gateway token](/docs/connectors/openclaw/advanced-setup#openclaw-gateway-token)). |
 | `~/.defenseclaw/hooks/.hook-<connector>.token` | Least-privilege connector hook token. A managed runtime file, not a `keys set` input; accepted only on its hook or inspection scope. |
 | `~/.defenseclaw/hooks/.otlp-<source>.token` | Scoped OTLP token. Managed runtime file; accepted only on its OTLP scope. |
 

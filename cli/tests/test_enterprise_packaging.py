@@ -1594,7 +1594,7 @@ def _documented_lifecycle_codes() -> set[str]:
     docs = ROOT / "docs-site" / "content" / "docs" / "enterprise"
     text = "".join(
         (docs / name).read_text(encoding="utf-8")
-        for name in ("troubleshooting.mdx", "lifecycle.mdx", "lifecycle-reference.mdx", "error-codes.mdx")
+        for name in ("troubleshooting.mdx", "lifecycle/index.mdx", "lifecycle/reference.mdx", "error-codes.mdx")
     )
     return set(re.findall(r"`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`", text))
 

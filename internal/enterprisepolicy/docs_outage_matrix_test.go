@@ -293,7 +293,7 @@ func pinnedOutageSentence(rel, sentence string) bool {
 		return strings.HasPrefix(sentence, "With the default fail mode `closed`, when the gateway is unreachable the running hook denies `PreToolUse`") ||
 			strings.HasPrefix(sentence, "When the gateway is not running, a per-user install in the default or permissive policy lets `PreToolUse` run with one warning") ||
 			strings.HasPrefix(sentence, "On a managed host the administrator's fail mode decides an outage: `closed`, the default, denies it")
-	case "connectors/openclaw.mdx":
+	case "connectors/openclaw/index.mdx":
 		// The per-tier gateway-start sentence of the OpenClaw unit section (GAP-1160,
 		// t-uxfb 840de28dbb) is pinned by docs-site/scripts/test_openclaw_gateway_unit_docs.py.
 		return strings.HasPrefix(sentence, "Until the gateway answers, hook calls follow the outage mode of the policy tier")
@@ -364,7 +364,7 @@ func TestOutageBehaviourIsStatedOnlyInTheCapabilityMatrix(t *testing.T) {
 	// The pages that describe fail modes and outages point at the table.
 	for _, page := range []string{
 		"reference/fail-modes.mdx", "enterprise/threat-model.mdx",
-		"enterprise/machine-policy.mdx", "enterprise/foreign-hook-guard.mdx",
+		"enterprise/machine-policy/index.mdx", "enterprise/foreign-hook-guard.mdx",
 		"connectors/amp.mdx", "connectors/copilot.mdx", "connectors/hermes.mdx", "connectors/opencode.mdx",
 	} {
 		if !linked[page] {

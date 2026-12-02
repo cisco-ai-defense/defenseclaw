@@ -42,7 +42,7 @@ Python 3 and PyYAML must be on the host. A later `repair` or `ensure` without `-
 
 Setup neither carries nor passes a compiler. It keeps a compiler that a Fleet-enabled install already recorded on the host. With none, it refuses: `turn Fleet off in the config, then run the same command again with that config`.
 
-To install one, run the lifecycle from a [payload folder](/docs/enterprise/windows-reference#run-the-lifecycle-from-a-payload-folder) with `ensure --profile standalone --config <path> --policy-compiler <file> --json`, using `policy_compiler.py` from the same release. A file that differs from that release's compiler is refused. The installed `defenseclaw.exe` carries no payload, so it refuses `--policy-compiler` with `invalid_arguments` (exit `1639`) and changes nothing.
+To install one, run the lifecycle from a [payload folder](/docs/enterprise/windows/reference#run-the-lifecycle-from-a-payload-folder) with `ensure --profile standalone --config <path> --policy-compiler <file> --json`, using `policy_compiler.py` from the same release. A file that differs from that release's compiler is refused. The installed `defenseclaw.exe` carries no payload, so it refuses `--policy-compiler` with `invalid_arguments` (exit `1639`) and changes nothing.
 
 </Accordion>
 </Accordions>

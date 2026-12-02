@@ -23,7 +23,7 @@ MARKERS = (
 
 @pytest.mark.parametrize(
     "page",
-    ["guardrail/user-and-group-policies.mdx", "enterprise/identity-active-directory.mdx"],
+    ["guardrail/user-and-group-policies.mdx", "enterprise/identity/active-directory.mdx"],
 )
 def test_ad_group_example_names_macos_selector(page: str) -> None:
     text = (DOCS / page).read_text(encoding="utf-8")

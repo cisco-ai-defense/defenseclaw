@@ -26,16 +26,16 @@ DOC_ROOT = DOCS.parent
 
 class IdentityGuideExamplesTest(unittest.TestCase):
     def test_okta_examples_do_not_assign_secrets_in_shell_history(self):
-        text = (DOCS / "identity-okta.mdx").read_text()
+        text = (DOCS / "identity/okta.mdx").read_text()
         self.assertIsNone(re.search(r"(?m)^\s*export OKTA_(?:API_TOKEN|BIND_PASSWORD)\s*=", text))
 
     def test_macos_klist_subprocess_is_described_consistently(self):
-        text = (DOCS / "identity-sources.mdx").read_text()
+        text = (DOCS / "identity/sources.mdx").read_text()
         self.assertIn("/usr/bin/klist --json", text)
         self.assertNotIn("`klist` is never run", text)
 
     def test_managed_macos_profile_command_uses_installed_binary(self):
-        text = (DOCS / "identity-entra-id.mdx").read_text()
+        text = (DOCS / "identity/entra-id.mdx").read_text()
         self.assertIn(
             "sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos profile-explain",
             text,
@@ -47,10 +47,10 @@ class IdentityGuideExamplesTest(unittest.TestCase):
         text = (DOC_ROOT / "ai-discovery/inventory.mdx").read_text()
         self.assertTrue(re.search(r"does not emit per-entry `ai_component\.observed`", text))
         self.assertTrue(re.search(r"hook decision and asset-policy", text))
-        for page in ("windows-reference", "macos-reference", "linux"):
+        for page in ("windows/reference", "macos/reference", "linux/index"):
             with self.subTest(page=f"{page}.mdx"):
                 self.assertIn("(/docs/ai-discovery", (DOCS / f"{page}.mdx").read_text())
-        self.assertTrue(re.search(r"`removed` records with\s+the user but without the skill or MCP name", (DOCS / "windows-reference.mdx").read_text()))
+        self.assertTrue(re.search(r"`removed` records with\s+the user but without the skill or MCP name", (DOCS / "windows/reference.mdx").read_text()))
 
     def test_group_cache_guide_states_expiry_is_an_upper_bound(self):
         text = (DOC_ROOT / "guardrail/user-and-group-policies.mdx").read_text()

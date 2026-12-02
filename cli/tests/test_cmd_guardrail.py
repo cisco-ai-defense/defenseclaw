@@ -709,7 +709,10 @@ class EnableCommandTests(unittest.TestCase):
             self.assertFalse(app.cfg.guardrail.enabled)
             app.cfg.save.assert_not_called()
             # The page turns it back on with what works (GAP-0667).
-            page = " ".join((docs / f"{connector}.mdx").read_text(encoding="utf-8").split())
+            path = docs / connector / "index.mdx"
+            if not path.is_file():
+                path = docs / f"{connector}.mdx"
+            page = " ".join(path.read_text(encoding="utf-8").split())
             self.assertNotIn("Turn it back on with `defenseclaw guardrail enable`", page)
             self.assertIn(f"Turn it back on by running setup again, for example `defenseclaw setup {connector} ", page)
             self.assertIn("`Cannot enable: guardrail.model is not set.`", page)

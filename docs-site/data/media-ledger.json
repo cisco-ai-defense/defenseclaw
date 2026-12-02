@@ -65,7 +65,7 @@
     "demos": [],
     "replays": 0
   },
-  "connectors/cowork-vm-sensor": {
+  "connectors/cowork/vm-sensor": {
     "videos": [
       "cowork-claude-desktop"
     ],
@@ -118,16 +118,16 @@
     "demos": [],
     "replays": 0,
     "retired": {
-      "/images/sandboxes/managed/access-refused.png": "Moved to enterprise/sandbox-what-users-see, where the user view is described.",
-      "/images/sandboxes/managed/account-busy.png": "Moved to enterprise/sandbox-what-users-see, where the user view is described.",
-      "/images/sandboxes/managed/ask-waiting.png": "Moved to enterprise/sandbox-what-users-see, where the user view is described.",
-      "/images/sandboxes/managed/policy-explain.png": "Moved to enterprise/sandbox-what-users-see, where the user view is described.",
-      "/images/sandboxes/managed/privacy-own-policy-only.png": "Moved to enterprise/sandbox-what-users-see, where the user view is described.",
-      "/images/sandboxes/managed/run-banner.png": "Moved to enterprise/sandbox-what-users-see, where the user view is described.",
-      "/images/sandboxes/managed/session-end.png": "Moved to enterprise/sandbox-what-users-see, where the user view is described.",
-      "/images/sandboxes/managed/always-refused.png": "Moved to enterprise/sandbox-policy, where the refusal and removal cases are described.",
-      "/images/sandboxes/managed/foreign-sandbox-removed.png": "Moved to enterprise/sandbox-policy, where the refusal and removal cases are described.",
-      "/images/sandboxes/managed/sandbox-stopped.png": "Moved to enterprise/sandbox-policy, where the refusal and removal cases are described."
+      "/images/sandboxes/managed/access-refused.png": "Moved to enterprise/sandboxes/what-users-see, where the user view is described.",
+      "/images/sandboxes/managed/account-busy.png": "Moved to enterprise/sandboxes/what-users-see, where the user view is described.",
+      "/images/sandboxes/managed/ask-waiting.png": "Moved to enterprise/sandboxes/what-users-see, where the user view is described.",
+      "/images/sandboxes/managed/policy-explain.png": "Moved to enterprise/sandboxes/what-users-see, where the user view is described.",
+      "/images/sandboxes/managed/privacy-own-policy-only.png": "Moved to enterprise/sandboxes/what-users-see, where the user view is described.",
+      "/images/sandboxes/managed/run-banner.png": "Moved to enterprise/sandboxes/what-users-see, where the user view is described.",
+      "/images/sandboxes/managed/session-end.png": "Moved to enterprise/sandboxes/what-users-see, where the user view is described.",
+      "/images/sandboxes/managed/always-refused.png": "Moved to enterprise/sandboxes/policy, where the refusal and removal cases are described.",
+      "/images/sandboxes/managed/foreign-sandbox-removed.png": "Moved to enterprise/sandboxes/policy, where the refusal and removal cases are described.",
+      "/images/sandboxes/managed/sandbox-stopped.png": "Moved to enterprise/sandboxes/policy, where the refusal and removal cases are described."
     }
   },
   "enterprise/tetragon": {
@@ -145,7 +145,7 @@
     "demos": [],
     "replays": 3,
     "retired": {
-      "/images/tetragon/terminal-fleet-readiness.png": "Moved to enterprise/tetragon-automation, which documents the fleet readiness script.",
+      "/images/tetragon/terminal-fleet-readiness.png": "Moved to enterprise/tetragon/automation, which documents the fleet readiness script.",
       "replays": "The pause replay was removed: the text block next to it shows the same output."
     }
   },

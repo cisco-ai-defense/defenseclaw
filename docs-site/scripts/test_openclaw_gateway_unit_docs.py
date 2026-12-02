@@ -29,7 +29,7 @@ import unittest
 from pathlib import Path
 
 SITE = Path(__file__).resolve().parents[1]
-PAGE = SITE / "content/docs/connectors/openclaw-advanced-setup.mdx"
+PAGE = SITE / "content/docs/connectors/openclaw/advanced-setup.mdx"
 
 
 class OpenClawGatewayUnitDocsTest(unittest.TestCase):

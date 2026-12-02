@@ -123,7 +123,7 @@ defenseclaw agent discovery runtime permissions --grant
 
 The three grants that most often get missed:
 
-- **macOS Full Disk Access applies to the responsible process**: the terminal or daemon that launched the gateway, not the gateway binary. On a managed Mac that is the root sensor helper, `defenseclaw-sensor-helper`; the [macOS enterprise guide](/docs/enterprise/macos-reference#ai-discovery-plane-c-endpoint-security) has the PPPC payload. Without it, Endpoint Security refuses the client even as root, and Plane C reports itself stopped with Apple's message.
+- **macOS Full Disk Access applies to the responsible process**: the terminal or daemon that launched the gateway, not the gateway binary. On a managed Mac that is the root sensor helper, `defenseclaw-sensor-helper`; the [macOS enterprise guide](/docs/enterprise/macos/reference#ai-discovery-plane-c-endpoint-security) has the PPPC payload. Without it, Endpoint Security refuses the client even as root, and Plane C reports itself stopped with Apple's message.
 - **Windows argv is a second policy.** Without `ProcessCreationIncludeCmdLine_Enabled`, lineage works and nearly every tactic does not.
 - **Linux Plane C has two halves.** `cn_proc` needs `CAP_NET_ADMIN` and `fanotify` needs `CAP_SYS_ADMIN`. `permissions --grant` applies both.
 

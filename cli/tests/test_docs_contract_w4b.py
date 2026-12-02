@@ -87,7 +87,7 @@ def test_delivery_check_uses_an_event_the_example_filter_sends(page: Path) -> No
 
 @pytest.mark.parametrize(
     "page",
-    ["enterprise/threat-model.mdx", "enterprise/machine-policy.mdx"],
+    ["enterprise/threat-model.mdx", "enterprise/machine-policy/index.mdx"],
 )
 def test_gap_0379_managed_guarantee_distinguishes_admin_outage_policy_from_peer_trust(page: str) -> None:
     text = _flat(page)

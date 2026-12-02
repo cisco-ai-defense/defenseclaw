@@ -27,8 +27,8 @@ from pathlib import Path
 
 SITE = Path(__file__).resolve().parents[1]
 REPO = SITE.parent
-PAGE = SITE / "content/docs/guardrail/deterministic-detection.mdx"
-RULES_PAGE = SITE / "content/docs/guardrail/deterministic-rules.mdx"
+PAGE = SITE / "content/docs/guardrail/deterministic-rules/reference.mdx"
+RULES_PAGE = SITE / "content/docs/guardrail/deterministic-rules/index.mdx"
 PACKS = REPO / "policies/guardrail"
 USE_CASES = REPO / "policies/guardrail-use-cases"
 

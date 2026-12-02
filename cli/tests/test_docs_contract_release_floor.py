@@ -17,8 +17,8 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 DOCS = REPO / "docs-site/content/docs"
-REFERENCE = "enterprise/lifecycle-reference.mdx"  # Release floor limits is on the lifecycle reference page
-LIFECYCLE = "enterprise/lifecycle.mdx"
+REFERENCE = "enterprise/lifecycle/reference.mdx"  # Release floor limits is on the lifecycle reference page
+LIFECYCLE = "enterprise/lifecycle/index.mdx"
 TROUBLESHOOTING = "enterprise/error-codes.mdx"  # the lifecycle error and warning codes live in the error-code reference
 AI_DEFENSE_KEY = "enterprise/ai-defense-key.mdx"
 OPERATOR_CONTRACT = "packaging/mdm/contract/management-agent.md"
@@ -54,7 +54,7 @@ def test_gap_0350_release_floor_and_recovery_are_documented(page: str) -> None:
     text = _flat(page)
     assert "product_floor_refused" in text
     assert "min_product_version" in text
-    assert "/docs/enterprise/lifecycle-reference#release-floor-limits" in text
+    assert "/docs/enterprise/lifecycle/reference#release-floor-limits" in text
     # Owner hold: the recovery is the administrator's, not a public procedure.
     assert CONTACT in text
 

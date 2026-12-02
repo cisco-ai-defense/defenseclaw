@@ -28,7 +28,7 @@ RETIRED_CONNECTORS = {"openhands", "omnigent"}
 
 # The 1.0.3 docs layout (back since 2026-10-26, owner) keeps these reference pages in the
 # Connectors section next to the connector pages.
-_CONNECTOR_SECTION_REFERENCE_PAGES = {"capability-matrix", "compatibility", "openclaw-integration", "openclaw-advanced-setup", "aliases", "switching-connectors", "cowork-vm-sensor"}
+_CONNECTOR_SECTION_REFERENCE_PAGES = {"capability-matrix", "compatibility", "aliases", "switching-connectors"}
 
 # Hook routes a gateway calls (1.0.6 agent-gateway, #1394). They sit with the
 # connector pages but install nothing and have no setup connector, so they
@@ -46,7 +46,26 @@ _CONNECTOR_SECTION_SURFACE_PAGES = {"cowork": "claudecode"}
 # a connector: the Cowork VM sensor (a detection-only package Claude Desktop
 # installs in the Cowork VM). It has no setup connector and no platform status
 # row; its own page says where it works.
-_CONNECTOR_SECTION_COMPANION_PAGES = {"cowork-vm-sensor"}
+_CONNECTOR_SECTION_COMPANION_PAGES = {"cowork/vm-sensor"}
+
+
+def _connector_page(connectors_dir: Path, slug: str) -> Path:
+    """The page of a Connectors slug: <slug>.mdx, or <slug>/index.mdx for a sidebar group
+    such as cowork/ or openclaw/, whose other pages sit beside its index."""
+    group = connectors_dir / slug / "index.mdx"
+    return group if group.is_file() else connectors_dir / f"{slug}.mdx"
+
+
+def _connector_navigation(connectors_dir: Path) -> list[str]:
+    """The Connectors sidebar entries, with each group folder's pages as <group>/<page>."""
+    pages: list[str] = []
+    for item in json.loads((connectors_dir / "meta.json").read_text(encoding="utf-8"))["pages"]:
+        pages.append(item)
+        meta = connectors_dir / item / "meta.json"
+        if meta.is_file():
+            group = json.loads(meta.read_text(encoding="utf-8"))["pages"]
+            pages.extend(f"{item}/{page}" for page in group if page != "index")
+    return pages
 
 
 def _active_connector_docs() -> dict[str, Path]:
@@ -56,11 +75,7 @@ def _active_connector_docs() -> dict[str, Path]:
     navigation = json.loads((connectors_dir / "meta.json").read_text(encoding="utf-8"))
     connector_ids: list[str] = []
     for item in navigation["pages"]:
-        if item.startswith("("):
-            # A sidebar group folder: its meta.json lists the pages as "../<id>".
-            group = json.loads((connectors_dir / item / "meta.json").read_text(encoding="utf-8"))
-            connector_ids.extend(page.removeprefix("../") for page in group["pages"])
-        elif (
+        if (
             item != "index"
             and not item.startswith("---")
             and item not in _CONNECTOR_SECTION_REFERENCE_PAGES
@@ -69,13 +84,13 @@ def _active_connector_docs() -> dict[str, Path]:
             and item not in _CONNECTOR_SECTION_COMPANION_PAGES
         ):
             connector_ids.append(item)
-    return {connector_id: reference_dir / f"{connector_id}.mdx" for connector_id in connector_ids}
+    return {connector_id: _connector_page(reference_dir, connector_id) for connector_id in connector_ids}
 
 
 def _connector_text(connector_id: str) -> str:
     """A connector's user page and its reference page, whitespace-normalized."""
     docs = ROOT / "docs-site/content/docs"
-    pages = (docs / "connectors" / f"{connector_id}.mdx",)
+    pages = (_connector_page(docs / "connectors", connector_id),)
     return " ".join(" ".join(page.read_text(encoding="utf-8") for page in pages).split())
 
 
@@ -117,7 +132,7 @@ def test_windows_guide_has_unambiguous_platform_claims_and_powershell_examples()
 
 def test_connector_surface_pages_point_at_their_connector() -> None:
     connectors_dir = ROOT / "docs-site/content/docs/connectors"
-    navigation = json.loads((connectors_dir / "meta.json").read_text(encoding="utf-8"))["pages"]
+    navigation = _connector_navigation(connectors_dir)
     connector_docs = _active_connector_docs()
     for surface, connector in sorted(_CONNECTOR_SECTION_SURFACE_PAGES.items()):
         assert surface in navigation, surface
@@ -125,7 +140,7 @@ def test_connector_surface_pages_point_at_their_connector() -> None:
         # per-OS status rows, kept in parity by the canonical source test.
         assert surface not in WINDOWS_CONNECTOR_SUPPORT, surface
         assert connector in connector_docs, (surface, connector)
-        text = " ".join((connectors_dir / f"{surface}.mdx").read_text(encoding="utf-8").split())
+        text = " ".join(_connector_page(connectors_dir, surface).read_text(encoding="utf-8").split())
         # The surface page may say where the connector runs, but it has no
         # per-OS status table of its own: those rows are on the connector page.
         assert "| Native Windows x64 |" not in text, surface
@@ -135,11 +150,11 @@ def test_connector_surface_pages_point_at_their_connector() -> None:
 
 def test_connector_companion_pages_are_listed_and_are_not_connectors() -> None:
     connectors_dir = ROOT / "docs-site/content/docs/connectors"
-    navigation = json.loads((connectors_dir / "meta.json").read_text(encoding="utf-8"))["pages"]
+    navigation = _connector_navigation(connectors_dir)
     for page in sorted(_CONNECTOR_SECTION_COMPANION_PAGES):
         assert page in navigation, page
         assert page not in WINDOWS_CONNECTOR_SUPPORT, page
-        text = (connectors_dir / f"{page}.mdx").read_text(encoding="utf-8")
+        text = _connector_page(connectors_dir, page).read_text(encoding="utf-8")
         assert "## Platform support" not in text, page
 
 

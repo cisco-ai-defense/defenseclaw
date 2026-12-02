@@ -21,7 +21,7 @@ The hook reads a tool call's text. A program that runs other programs (a script,
 
 The watch runs in the per-user gateway on Linux, macOS and Windows, and checks each file every two seconds. A write through another hard link, a rename over the file and a replaced `.ssh` folder all show as a change.
 
-A managed gateway runs as a service account that cannot read users' homes, so it has no watch. On managed Linux the [kernel controls](/docs/enterprise/tetragon-reference#the-kernel-controls) cover these files. On managed macOS and Windows the hook rules still check an agent command that names these files.
+A managed gateway runs as a service account that cannot read users' homes, so it has no watch. On managed Linux the [kernel controls](/docs/enterprise/tetragon/reference#the-kernel-controls) cover these files. On managed macOS and Windows the hook rules still check an agent command that names these files.
 
 ## What happens on a change
 

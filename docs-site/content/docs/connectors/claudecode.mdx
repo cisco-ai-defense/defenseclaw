@@ -85,7 +85,7 @@ An older Claude Code has no hook contract, so per-user setup refuses the connect
 
 - In action mode, a `PreToolUse` ask appears inside Claude Code in Manual mode, its default. In any other permission mode the call is blocked with a note to switch to Manual mode and ask again.
 - Result events carry returned bytes, not a typed action. Command, path, cognitive-file and C2 rules do not block on literals in them, and every result finding is HIGH at most: the default and permissive packs alert, strict blocks. A standalone `PostToolUse` with verified local source provenance can lower source-code trust findings to telemetry; batch, failure, denial and mixed outputs stay untrusted.
-- Observe mode records policy findings without blocking on those findings. On a per-user install, when the gateway is not running, the default and permissive policies let the call run with one warning; strict and managed installs block it ([gateway outage table](/docs/connectors/capability-matrix#gateway-outage)). A running hook blocks every other failure it detects; a killed or timed-out hook lets the call run ([Vendor limits](/docs/enterprise/machine-policy-connectors#known-vendor-limits)).
+- Observe mode records policy findings without blocking on those findings. On a per-user install, when the gateway is not running, the default and permissive policies let the call run with one warning; strict and managed installs block it ([gateway outage table](/docs/connectors/capability-matrix#gateway-outage)). A running hook blocks every other failure it detects; a killed or timed-out hook lets the call run ([Vendor limits](/docs/enterprise/machine-policy/connectors#known-vendor-limits)).
 
 ### Native ask
 

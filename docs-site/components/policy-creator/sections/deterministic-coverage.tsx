@@ -14,7 +14,7 @@ import {
   YARA_RULES,
 } from '../deterministic-coverage-catalog';
 
-const REFERENCE_HREF = '/docs/guardrail/deterministic-detection/';
+const REFERENCE_HREF = '/docs/guardrail/deterministic-rules/reference/';
 const USE_CASE_PACKS = (useCasePacksData as unknown as UseCasePacksFile).packs;
 const PACK_DETAILS = new Map<string, (typeof HIGH_ASSURANCE_PACKS)[number]>(
   HIGH_ASSURANCE_PACKS.map((pack) => [pack.id, pack]),

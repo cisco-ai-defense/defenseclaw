@@ -336,12 +336,17 @@ export function NodeLabel({
           <span
             style={{
               display: 'block',
-              marginBottom: '3px',
+              marginBottom: '2px',
               paddingLeft: chipsOnly ? 0 : `${NODE_ICON_SPACE}px`,
               color: 'var(--diagram-muted)',
               fontSize: '11px',
               fontWeight: 600,
-              lineHeight: '13px',
+              // The tag keeps its full NODE_TAG_H (14 + 2). Overflow is
+              // hidden for the ellipsis, which lets a flex item shrink
+              // below its content; in a full node the column shrank the
+              // tag and cut the descenders of g, p and y.
+              lineHeight: '14px',
+              flexShrink: 0,
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',

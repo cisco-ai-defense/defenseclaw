@@ -37,7 +37,7 @@ def test_ancestor_strictness_has_no_windows_only_qualifier():
     assert 'strict ancestor checks on Linux, macOS and Windows' in text
 
 
-@pytest.mark.parametrize('name', ['enterprise/identity-and-authentication.mdx', 'enterprise/identity-and-authentication.mdx'])
+@pytest.mark.parametrize('name', ['enterprise/identity/index.mdx', 'enterprise/identity/index.mdx'])
 def test_managed_windows_validation_names_the_machine_config(name):
     text = flat(name)
     assert 'config validate --config' in text
@@ -62,7 +62,7 @@ def test_windows_enrollment_wait_starts_after_agent_first_start():
 def test_windows_setup_result_lists_changes_only_when_it_wrote_something():
     # GAP-0536: a hot config apply, a migration and other writes add a
     # Windows `changes` list; a run that wrote nothing has none.
-    text = flat("enterprise/lifecycle.mdx")
+    text = flat("enterprise/lifecycle/index.mdx")
     assert "On Linux and macOS the result's `changes` list" in text
     assert "a `changes` list when the run wrote something" in text
     assert "A run that wrote nothing has no `changes` key" in text
@@ -134,14 +134,14 @@ def test_config_change_recipes_are_found():
     found = set(_config_change_pages())
     for name in ('enterprise/mdm/intune-windows.mdx', 'enterprise/mdm/intune-linux.mdx',
                  'enterprise/mdm/intune-macos.mdx', 'enterprise/mdm/index.mdx',
-                 'enterprise/lifecycle.mdx', 'enterprise/mdm/configmgr.mdx',
+                 'enterprise/lifecycle/index.mdx', 'enterprise/mdm/configmgr.mdx',
                  'enterprise/mdm/jamf.mdx', 'enterprise/mdm/kandji.mdx'):
         assert name in found
 
 
 @pytest.mark.parametrize('name', sorted(set(_config_change_pages()) | {
     'enterprise/configuration.mdx',
-    'enterprise/lifecycle.mdx',
+    'enterprise/lifecycle/index.mdx',
 }))
 def test_config_change_recipes_are_qualified_for_bundle_mode(name):
     # Bundle mode refuses a plain config (`bundle_required`) or reverts an edit
@@ -231,7 +231,7 @@ def _bundle_edit_blocks():
 
 def test_bundle_mode_edit_reversion_is_found():
     found = {rel for rel, _ in _bundle_edit_blocks()}
-    for name in ('enterprise/lifecycle.mdx', 'enterprise/lifecycle.mdx',
+    for name in ('enterprise/lifecycle/index.mdx', 'enterprise/lifecycle/index.mdx',
                  'enterprise/configuration.mdx', 'enterprise/mdm/index.mdx'):
         assert name in found, name
 
@@ -262,7 +262,7 @@ def test_windows_bundle_mode_edit_is_restored_by_a_later_ensure_or_repair():
     assert '(action == "ensure" || action == "repair")' in body
     assert 'strings.TrimSpace(opts.configPath) == ""' in body
     assert 'opts.installedBeforeRun' in body
-    blocks = [b for rel, b in _bundle_edit_blocks() if rel == 'enterprise/lifecycle.mdx']
+    blocks = [b for rel, b in _bundle_edit_blocks() if rel == 'enterprise/lifecycle/index.mdx']
     assert any(WINDOWS_NOT_WATCHED.search(b) and 'Setup `/ensure` or `/repair` without `CONFIG=`' in b
                for b in blocks), blocks
 
