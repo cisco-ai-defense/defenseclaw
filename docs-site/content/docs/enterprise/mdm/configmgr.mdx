@@ -10,7 +10,7 @@ keywords:
   - configuration item remediation
 ---
 
-<Callout title="Template">Checked by simulating the MDM execution context; not run in a live Configuration Manager site. Pilot it on a small collection first.</Callout>
+<Callout type="info" title="Preview">This recipe is Preview. Pilot it on a small collection first.</Callout>
 
 This recipe deploys the standalone profile to Windows devices with Microsoft
 Configuration Manager (formerly SCCM and MECM). An application installs and upgrades
@@ -19,8 +19,7 @@ DefenseClaw, and an optional configuration item keeps it healthy. The contract i
 
 ## Prerequisites
 
-- Native x64 Windows that meets the [Windows requirements](/docs/enterprise/windows#requirements),
-  with no Cisco Secure Client DefenseClaw deployment.
+- Native x64 Windows that meets the [Windows requirements](/docs/enterprise/windows#requirements).
 - PowerShell 7 from Microsoft's x64 MSI, deployed as its own application. The kit
   recommends 7.4 or later.
 - Your administrator `config.yaml` ([choose the agents](/docs/enterprise/configuration)).
@@ -29,9 +28,7 @@ DefenseClaw, and an optional configuration item keeps it healthy. The contract i
   cosign-signed `checksums.txt` ([What you deliver](/docs/enterprise/mdm#what-you-deliver)).
 
 A **Script Installer** deployment type with **Install for system** installs once, for
-all users. Script Installer's default return codes apply (`0` Success, `1641` Hard
-Reboot, `3010` Soft Reboot, `1618` Fast Retry; other codes fail). A detection script
-that exits non-zero leaves the state **Unknown**.
+all users.
 
 ## How Configuration Manager runs the application
 
@@ -63,13 +60,13 @@ name, the content does not depend on Intune:
   -ProductVersion X.Y.Z
 ```
 
-`content` holds the Setup, your `config_version: 9` config (the packager refuses
-version 8, because migration changes the pinned detection hash), the
-`Install-DefenseClawIntune.ps1` launcher and `intune-package.json` with the SHA-256
+`content` holds the Setup, your config (the packager requires `config_version: 9`),
+the `Install-DefenseClawIntune.ps1` launcher and `intune-package.json` with the SHA-256
 pins. The launcher re-checks the pins and starts `/ensure JSON=1` with an absolute
 `CONFIG=` path, because Setup refuses relative paths. Setup also refuses a config
-file that a non-administrator can change, or that sits in a folder one can replace; if
+file that a non-administrator can change, or that sits in a folder one can replace. If
 the client cache does not meet that, Setup stops with exit `1639` and names the file.
+All packager parameters: [Intune Win32 packager](/docs/enterprise/mdm/reference#intune-win32-packager).
 
 ## Create the application
 
@@ -90,16 +87,19 @@ add a **Script Installer** deployment type:
 
 Deploy it to a device collection as **Required**. `1603` and `1639` report as
 failures: read the error code before you retry, because `1639` always needs a fix.
-`1618` means another lifecycle run holds the lock; **Fast Retry** handles it.
+A malformed, non-UTF-8 or invalid candidate config returns `invalid_arguments` and
+`1639`; the installed config stays in force.
+`1618` means another lifecycle run holds the lock; **Fast Retry** handles it
+([Exit codes](/docs/enterprise/mdm#exit-codes)).
 
 ### Why registry detection
 
-The lifecycle writes `ProductVersion` in the 64-bit view
-only after a successful install, upgrade, repair or ensure, and removes the key after
-a successful uninstall; only SYSTEM and administrators can write it. Do not use
-`packaging/mdm/windows/detect.ps1` here: it exits `1` when DefenseClaw is not
-installed, which Configuration Manager reports as **Unknown**, not **Not installed**.
-The first install needs the config in the content: `/ensure` without one exits `1639`.
+- The lifecycle writes `ProductVersion` in the 64-bit view only after a successful
+  install, upgrade, repair or ensure, and removes the key after a successful
+  uninstall. Only SYSTEM and administrators can write it.
+- Do not use `packaging/mdm/windows/detect.ps1` here. It exits `1` when DefenseClaw
+  is not installed, which Configuration Manager reports as **Unknown**, not **Not
+  installed**.
 
 ## Keep it healthy
 
@@ -138,40 +138,31 @@ raise **Script Execution Timeout (seconds)**, up to 600; if a repair times out, 
 the application's `/ensure` again on that device. Health means what `verify` reports
 ([Health fields](/docs/enterprise/operations)).
 
-## Deliver the AI Defense key
-
-The key is optional. Do not put it in the content, config, a command line or a script.
-Store it after the first install, from an elevated session or your secrets tooling:
-
-```powershell
-Get-Content -Raw C:\secure\ai-defense-key.txt | & 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise secret set --name ai-defense-api-key --from-stdin --json
-```
-
-It runs only elevated with a standalone deployment installed, stores the key and
-restarts the gateway. Then set `enterprise.inspection.ai_defense.enabled: true` and
-`credential: ai-defense-api-key` ([AI Defense key](/docs/enterprise/ai-defense-key)).
-
 ## Upgrade, roll back and change the config
 
-| Task | What to do |
+The general rules are in
+[Upgrades, rollback and config changes](/docs/enterprise/mdm#upgrades-rollback-and-config-changes).
+
+| Task | In Configuration Manager |
 | --- | --- |
 | Upgrade | Build content for the new release and create a new application. On its **Supersedence** tab add the old application and leave **Uninstall** cleared. Raise the detection rule to the new version |
-| Roll back | `ensure` refuses to downgrade on Windows ([Roll back](/docs/enterprise/lifecycle)) |
+| Roll back | `ensure` refuses to downgrade on Windows ([Roll back](/docs/enterprise/lifecycle#roll-back)) |
 | Change the config | See [Change the config](#change-the-config). The registry rule checks the version only, so it does not run the application again for a config-only change |
 
 ### Change the config
 
 On a device in bundle mode (bundle trust anchors installed), deliver a new signed
-bundle instead: Setup refuses a config change with `bundle_required`.
-Otherwise:
+bundle instead: Setup refuses a config change with `bundle_required`. Otherwise:
 
-Build new content with the new `config_version: 9` `config.yaml` and create it as a
-new application with the same Setup. Replace the registry rule with a **Script**
-detection method that also checks the installed config. Take the minimum version and
-the `config_sha256` value from the new content's `intune-package.json`. A script that
-exits `0` with output means **Installed**; no output means **Not installed**, so
-devices with the old config run the new application and `/ensure` validates and
-applies it.
+1. Build new content with the new `config.yaml` and create it as a new application
+   with the same Setup.
+2. Replace the registry rule with a **Script** detection method that also checks the
+   installed config. Take the minimum version and the `config_sha256` value from the
+   new content's `intune-package.json`.
+
+A script that exits `0` with output means **Installed**; no output means **Not
+installed**. Devices with the old config therefore run the new application, and
+`/ensure` validates and applies it.
 
 ```powershell
 $minimum = [version]'X.Y.Z'
@@ -195,15 +186,14 @@ exit 0
 
 Do not edit the installed file by hand: changes made outside Setup are not validated.
 
-## Uninstall
+## Other tasks
 
-Remove the baseline deployment first, so remediation does not run against a removed
-deployment. Then deploy the application with the **Uninstall** action. The uninstall
-program removes the machine deployment; add `PURGE=1` to also remove each enrolled
-account's `%USERPROFILE%\.defenseclaw` and per-user binaries
-([what it removes](/docs/enterprise/mdm#uninstall)).
+| Task | In Configuration Manager |
+| --- | --- |
+| [Deliver the AI Defense key](/docs/enterprise/mdm#deliver-the-ai-defense-key) | Never put it in the content, config, a command line or a script. Store it after the first install from an elevated session or your secrets tooling. |
+| Uninstall | Remove the baseline deployment first, so remediation does not run against a removed deployment. Then deploy the application with the **Uninstall** action. Add `PURGE=1` to the uninstall program to also remove enrolled accounts' data ([what it removes](/docs/enterprise/mdm#uninstall)). |
 
-## Check it worked and logs
+## Check it worked
 
 ```powershell
 & 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise windows status --profile standalone --json
@@ -213,14 +203,4 @@ account's `%USERPROFILE%\.defenseclaw` and per-user binaries
 | --- | --- |
 | `%WINDIR%\CCM\Logs\AppEnforce.log`, `AppDiscovery.log` | Application install and detection |
 | `%WINDIR%\CCM\Logs\DcmWmiProvider.log` | Configuration item scripts |
-| `%WINDIR%\Logs\DefenseClaw\enterprise-lifecycle.log` | Every lifecycle result, one JSON line per run |
-
-## Exit codes in Configuration Manager
-
-Exit codes: `0` success, `1603` failed and rolled back (read `errors[].code`;
-[lifecycle error codes](/docs/enterprise/troubleshooting)),
-`1618` Fast Retry, `1639` invalid arguments (fix the content), `3010` reserved
-([Exit codes](/docs/enterprise/mdm#exit-codes)).
-
-A malformed, non-UTF-8 or invalid candidate config returns `invalid_arguments`
-and exit `1639`. Fix the content before retrying; the installed config stays in force.
+| `%WINDIR%\Logs\DefenseClaw\enterprise-lifecycle.log` | Every lifecycle result, one JSON line per run ([Logs](/docs/enterprise/mdm#logs)) |

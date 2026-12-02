@@ -1,46 +1,43 @@
 ---
-title: Changing connectors
-description: Use defenseclaw setup <connector> to add or reconfigure connector wiring, and setup remove <connector> to retire a connector without deleting audit history.
+title: Set up and change connectors
+description: What every connector's setup shares - init first, re-runs, the questions setup asks, adding, replacing, turning off and removing a connector, and what changes on a managed computer.
 keywords:
   - DefenseClaw connector setup
   - DefenseClaw multi connector
   - DefenseClaw replace connector
+  - DefenseClaw disable connector
   - DefenseClaw audit history preserved
 ---
 
-Guard a second agent next to the first, replace one with another, or remove one. Adding, replacing or removing an agent never deletes audit history: each audit row keeps the connector that produced it.
-
-DefenseClaw connector setup is centered on the connector alias:
-
-```bash
-defenseclaw setup codex
-defenseclaw setup hermes --mode action
-defenseclaw setup antigravity --mode observe
-```
+Every connector page starts with `defenseclaw setup <agent>`. This page holds what those commands share: the first run, re-runs, the questions setup asks, and how to add, replace, turn off or remove an agent. The [setup aliases](/docs/connectors/aliases) page lists every alias and flag.
 
 <Callout type="info">
-The audit DB is connector-agnostic. Adding, reconfiguring, removing, or replacing connector wiring does not delete history; each audit row keeps its own connector attribution.
+Adding, replacing, turning off or removing an agent never deletes audit history. Each audit row keeps the connector that produced it.
 </Callout>
 
 ## Before you start
 
-- DefenseClaw is set up for one agent.
-- The new agent is a hook agent. OpenClaw and ZeptoClaw run through a proxy and cannot sit next to hook agents (see [Replace instead of add](#replace-instead-of-add)).
+- On a new install, run `defenseclaw init --connector <agent>` first. Until DefenseClaw is initialized, setup stops with `DefenseClaw is not initialized — run 'defenseclaw init' first.`
+- To guard a second agent next to the first, the new agent must be a hook agent. OpenClaw and ZeptoClaw run through a proxy and cannot sit next to hook agents (see [Replace instead of add](#replace-instead-of-add)).
+- On a computer your organization manages, these commands are refused; see [On a managed computer](#on-a-managed-computer).
 
 ## Add or reconfigure
 
-Run the setup alias for the connector you want:
+Run the setup alias for the agent:
 
 ```bash
-defenseclaw setup codex
+defenseclaw setup codex                # first setup: observe, record only
+defenseclaw setup codex --mode action  # block on policy hits
 ```
 
-If another agent is already guarded, setup asks how to combine them. Add is the default, also with `--yes`. The new agent starts in observe mode. Add `--mode action` to block from the start. To guard two agents at once, see [Multi-connector](/docs/guardrail/multi-connector).
+- **First setup** starts in observe mode. Add `--mode action` to block from the start.
+- **A re-run** without `--mode` keeps the current mode, also with `--yes`. Pass `--mode observe` or `--mode action` to change it.
+- **Another agent already guarded:** setup asks how to combine them. Add is the default, also with `--yes`. See [Multi-connector](/docs/guardrail/multi-connector).
+- `--yes` skips every question and takes its default.
 
 ### The questions setup asks
 
-`defenseclaw setup <agent>` asks these questions in this order. The first one is the enforcement mode,
-answered with a number:
+On a terminal, `defenseclaw setup <agent>` asks these questions in this order. The first one is the enforcement mode, answered with a number:
 
 ```text
   Enforcement mode for Codex
@@ -50,15 +47,17 @@ answered with a number:
   Select mode (1, 2) [1]:
 ```
 
-Type `1` (observe) or `2` (action), or press Enter for the default in brackets: the agent's current mode when it is already set up, observe for a new one. Letters are
-rejected here. Passing `--mode observe` or `--mode action` answers this question,
-so setup does not ask it. The picker's "never block" covers policy findings. With the `strict` and `managed-strict` packs, observe still blocks an agent that changes DefenseClaw's own files, such as a copy into `~/.defenseclaw` (rule `tamper.detector_state_write`); the default and permissive packs raise a HIGH alert and do not block it. See [Write a rule with an agent](/docs/policies/recipes#write-a-rule-with-an-agent).
+Type `1` (observe) or `2` (action), or press Enter for the default in brackets: the agent's current mode when it is already set up, observe for a new one. Letters are rejected here. Passing `--mode observe` or `--mode action` answers this question, so setup does not ask it.
 
-Setup then prints what it will change and asks one more question. Which one depends on what is already set up:
+The picker's "never block" covers policy findings. With the `strict` pack, observe still blocks an agent that changes DefenseClaw's own files, such as a copy into `~/.defenseclaw` (rule `tamper.detector_state_write`); the default and permissive packs raise a HIGH alert and do not block it. See [Write a rule with an agent](/docs/policies/recipes#write-a-rule-with-an-agent).
 
-- **The agent is already guarded (a re-run):** `Codex is already configured; re-apply its hooks (mode=action)? [Y/n]:`. Enter or `y` rewrites its hooks in the mode you chose; `n` prints `Aborted — no changes made.` A re-run never asks Add, Replace or Cancel.
-- **No other agent is guarded:** `Configure DefenseClaw for Codex enforcement now? [Y/n]:` (`observability` in observe mode). `n` makes no changes.
-- **Another agent is guarded (here, `claudecode`):** setup asks how to combine them:
+Setup then prints what it will change and asks one more question:
+
+| Situation | Question | Answers |
+| --- | --- | --- |
+| The agent is already guarded (a re-run) | `Codex is already configured; re-apply its hooks (mode=action)? [Y/n]:` | Enter or `y` rewrites its hooks in the chosen mode. `n` prints `Aborted — no changes made.` A re-run never asks Add, Replace or Cancel. |
+| No other agent is guarded | `Configure DefenseClaw for Codex enforcement now? [Y/n]:` (`observability` in observe mode) | `n` makes no changes. |
+| Another agent is guarded | Add, Replace or Cancel (below) | `a` keeps both, `r` tears down the other agent's files first, `c` makes no changes. |
 
 ```text
   DefenseClaw is already configured for: claudecode
@@ -69,23 +68,15 @@ Setup then prints what it will change and asks one more question. Which one depe
   Choose (a, r, c) [a]:
 ```
 
-Type `a` to keep both active. Type `r` only when you want DefenseClaw to tear
-down the previous connector's agent-side files before wiring the new one. `c`
-makes no changes.
-
-`--yes` answers these questions with their defaults. If you chose action mode, setup then offers the LLM judge:
+In action mode setup then offers the LLM judge. Observe mode skips this question.
 
 ```text
   Add LLM judge on top of rule scanning? [y/N]:
 ```
 
-Press Enter or type `n` to keep rule scanning only, or `y` to add the judge
-(configure its model with `defenseclaw setup llm`). Observe mode skips this
-question. `--enable-judge` or `--no-enable-judge` answers it.
+Press Enter or type `n` to keep rule scanning only, or `y` to add the judge (configure its model with `defenseclaw setup llm`). `--enable-judge` or `--no-enable-judge` answers it.
 
-To replace instead of add, pass `--replace`. Setup then asks a yes/no question
-in place of the Add/Replace/Cancel choice, followed by the judge question in
-action mode:
+With `--replace`, setup asks a yes/no question in place of Add, Replace or Cancel, then the judge question in action mode:
 
 ```bash
 defenseclaw setup claude-code --replace --mode action
@@ -96,9 +87,33 @@ defenseclaw setup claude-code --replace --mode action
   Add LLM judge on top of rule scanning? [y/N]: n
 ```
 
+## Replace instead of add
+
+`--replace` tears down the old agent's files and leaves only the new one. Setup names the agents it removes and asks first; `--yes` skips the question.
+
+```bash
+defenseclaw setup claude-code --replace --mode action
+```
+
+The same flag switches between a hook agent and a proxy agent (`defenseclaw setup openclaw --replace`) on Linux and macOS. Native Windows has no guardrail proxy: switching to or from ZeptoClaw is unsupported there, and OpenClaw runs there in native hooks mode. Without `--replace`, setup refuses that switch and changes nothing.
+
+## Turn a connector off
+
+```bash
+defenseclaw guardrail disable --connector codex --yes
+defenseclaw guardrail enable --connector codex --yes
+```
+
+- `disable --connector` removes DefenseClaw's hooks, plugin or settings from that one agent and keeps your other agent settings. Other agents stay guarded. The connector's policy is kept, so `enable --connector` restores it without asking again.
+- On a single-connector install, the same command turns off the whole guardrail.
+- Both commands ask `Proceed? [Y/n]`. Add `--yes` in scripts or when stdin is not a terminal.
+- With `--no-restart`, a running gateway removes one connector's entries at once; a whole-guardrail disable takes effect when you restart the gateway.
+
+[Turn it off](/docs/guardrail/disabling) covers the whole-guardrail switch and its troubleshooting.
+
 ## Remove a connector
 
-When you no longer want a connector wired, remove it explicitly:
+Turning off keeps the connector in DefenseClaw's config. To take it out:
 
 ```bash
 defenseclaw setup remove codex
@@ -113,37 +128,36 @@ defenseclaw setup remove codex
 
 `--yes` skips the question and `--no-restart` restarts later. Removing the last agent needs `--force`. DefenseClaw stays installed; `defenseclaw uninstall` removes it.
 
-```bash
-defenseclaw setup remove codex --force
-```
+## On a managed computer
 
-## Replace instead of add
+On a computer with a standalone enterprise install, the per-user `setup`, `setup remove` and `guardrail` commands on the connector pages do not run.
 
-Choose **Replace** in the connector setup prompt when you want setup to tear down the previous connector's agent-side files before wiring the new one. Replace tears down the old agent's files and leaves only the new one.
+- **Linux and macOS:** `defenseclaw` is a launcher that runs only the commands in [Managed command availability](/docs/enterprise/managed-commands) and answers every other command with a refusal that names `defenseclaw status` and the administrator views, then exits non-zero.
+- **Windows:** the administrator command is `defenseclaw.exe`, run by its full path because Setup puts nothing on `PATH`. It refuses `setup <agent>` and `setup remove`, and refuses `guardrail` commands with exit `3`.
 
-```bash
-defenseclaw setup claude-code --replace --mode action
-```
+The administrator manages each agent in the managed `config.yaml`:
 
-Setup names the agents it removes and asks first (`--yes` skips the question). The same flag switches between a hook agent and a proxy agent (`defenseclaw setup openclaw --replace`) on Linux and macOS. Native Windows has no guardrail proxy, so OpenClaw and ZeptoClaw replacement is unsupported there. Without `--replace`, setup refuses and changes nothing.
+| Change | Key |
+| --- | --- |
+| Add an agent | `guardrail.connectors.<agent>: {}` |
+| Tune it | `guardrail.connectors.<agent>.mode` and `.hook_fail_mode` |
+| Remove it | `guardrail.connectors.<agent>.enabled: false` |
+
+Apply the change as in [Change the config](/docs/enterprise/lifecycle), then check it with `enterprise policy verify` ([Machine policy](/docs/enterprise/machine-policy)). Each connector page lists the files the managed install writes for that agent.
 
 ## Verify
-
-Check it worked:
 
 ```bash
 defenseclaw guardrail status
 defenseclaw doctor
 ```
 
-`defenseclaw guardrail status` lists only the agents you kept, and `defenseclaw doctor` reports no leftover hooks.
+`guardrail status` lists only the agents you kept, with mode, fail mode and enabled state. `doctor` reports no leftover hooks.
 
 ## See also
 
-- [Multi-connector](/docs/guardrail/multi-connector) - one gateway enforcing several hook connectors
-- [Quick aliases](/docs/connectors/aliases) - connector setup alias reference
-- [Disabling](/docs/guardrail/disabling) - roll back agent-side hook entries
-- [HITL](/docs/hitl) - per-connector approval behavior
+- [Setup aliases](/docs/connectors/aliases): every alias and its flags
+- [Multi-connector](/docs/guardrail/multi-connector): one gateway enforcing several hook connectors
+- [Human approval](/docs/hitl): per-connector approval behavior
 - [Generate a setup command](/docs/command-generator)
 - [Turn on blocking](/docs/get-started/quickstart#turn-on-blocking-for-claude-code)
-- [Setup aliases](/docs/connectors/aliases)

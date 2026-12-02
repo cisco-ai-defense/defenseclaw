@@ -1,95 +1,138 @@
 ---
 title: Why was this blocked?
-description: Find which rule, model or setting decided a call, from the message the agent shows to the audit record, cascade explain, doctor and the profile that applied.
+description: Find which rule, model or setting decided a call, from the message the agent shows to the alert, the rule ID and cascade explain, then fix a false block with the narrowest change.
 keywords:
   - why was this blocked
+  - false block
   - guardrail cascade explain
   - defenseclaw alerts
-  - audit log
-  - rule ID
-  - DefenseClaw doctor
-  - guardrail profile explain
-  - cascade-decisions.jsonl
+  - rule disable
+  - suppress add
+  - tool allow
 ---
 
-When the guardrail stops a call, you can find out what decided it in four steps. Start at the top and stop when you have the rule or the layer.
+When the guardrail stops a call, find what decided it, then use the smallest change that fixes it. Each fix applies on the next gateway reload, with no restart (`guardrail judge remove` restarts the gateway for you). CRITICAL findings cannot be approved at the prompt: change the rule, not the call.
 
-## 1. Read the message the agent shows
+## Find what decided
 
-A rule block reads:
+<Steps>
+<Step>
+
+### Read the message the agent shows
 
 ```text
 DefenseClaw policy blocked this action (rule C2-WEBHOOK-SITE: webhook.site (known exfil)). Do not retry it in another form.
 ```
 
-The text names the deciding rules by ID. A judge verdict, a block-list entry or an install admission names itself instead. On a standalone enterprise computer the message says `DefenseClaw blocked this action under your organization's policy`.
+The text names the deciding rules by ID. A judge verdict, a block-list entry or an install admission names itself instead. On a standalone enterprise computer it says `DefenseClaw blocked this action under your organization's policy`. A custom block message (`defenseclaw guardrail block-message`) replaces the text only for a block with no specific reason; the audit record keeps the real reason.
 
-If your administrator or you set a custom block message (`defenseclaw guardrail block-message`), it replaces the text only for a block that has no specific reason. The audit record always keeps the real reason.
+</Step>
+<Step>
 
-## 2. Find the alert
+### Find the alert
 
 ```bash
 defenseclaw alerts --connector claudecode --limit 25
 defenseclaw alerts --connector claudecode --limit 25 --show 1
 ```
 
-The first command lists the newest alerts. The second prints one in full: severity, time, **Decision**, **Connector**, **Rule**, **Scanner**, the location, the details, and a next step where there is one. When an alert names a person or an agent, it also shows who, with the session. The `1` is the row number; use the same `--connector` and `--limit` in both commands so the number points at the same row. `--json` prints the list for scripts, and in the TUI (`defenseclaw tui`, panel 2) `/` searches the rule ID and title.
-
-The **Decision** line says what happened:
+The second command prints row 1 in full: severity, time, **Decision**, **Connector**, **Rule**, **Scanner** and a next step. Use the same `--connector` and `--limit` in both, so the number points at the same row. In the TUI (`defenseclaw tui`, panel 2), `/` searches the rule ID.
 
 | Decision | Meaning |
 | --- | --- |
 | `blocked` | The call was stopped. |
 | `confirm` | The agent asked you ([human approval](/docs/guardrail/human-approval)). |
 | `alert` | The call ran, and DefenseClaw raised an alert. |
-| `would block (observe mode)` | The call ran only because the agent is in observe mode. Switch to action and it blocks. |
-| `detected in the prompt (cannot block)`, `detected after the tool ran (cannot block)`, `detected in the displayed reply (cannot block)` | The finding came on an event that cannot be stopped. It is a record. |
+| `would block (observe mode)` | The call ran only because the agent is in observe mode. |
+| `detected in the prompt (cannot block)`, `detected after the tool ran (cannot block)`, `detected in the displayed reply (cannot block)` | The finding came on an event that cannot be stopped. |
 
-A rule that matched a call it could not decide on its own (a detection-only finding) is not an alert. `defenseclaw alerts`, run without `--connector` or `--show`, ends with how many there were in the last 24 hours, and `defenseclaw audit export --since 24h` lists them.
+A detection-only finding is not an alert. `defenseclaw alerts` without `--connector` or `--show` ends with how many there were in the last 24 hours, and `defenseclaw audit export --since 24h` lists them.
 
-## 3. Read the rule ID
+</Step>
+<Step>
 
-The ID tells you which layer produced the finding:
+### Read the rule ID
 
-| ID | Layer | What it means |
-| --- | --- | --- |
-| `SEC-…`, `C2-…`, `PATH-…`, `CMD-…`, `ENT-…` and the like | Rules | A rule of the pack matched. `defenseclaw guardrail list-packs` shows which pack applies. |
-| `JUDGE-INJ-…`, `JUDGE-PII-…`, `JUDGE-EXFIL-…`, `JUDGE-TOOL-…` | [LLM judge](/docs/guardrail/llm-judge) | The model flagged a category. The reason starts with `judge-tool-injection:` for the tool judge. |
-| `JUDGE-DECISION-MODEL` | [Decision model](/docs/guardrail/decision-model) | System One was confident, or unsure and asked. |
-| `JUDGE-UNAVAILABLE`, `JUDGE-UNAVAILABLE-ESCALATED` | LLM judge | The judge gave no verdict and the strict policy or a closed fail mode refused the call. |
-| `ALIGNMENT-DRIFT` | [Alignment check](/docs/guardrail/intent) | The call did not serve your task. |
-| `INTENT-SCOPE-SEND` | LLM judge | A send to a place no prompt named. It records only. |
-| `TOOLRESULT-…` | [Tool results](/docs/guardrail/tool-results) | The output of a tool tried to direct the agent. |
-| `CASCADE-POLICY:ID`, `CASCADE-POLICY-ERROR` | Rego policy | Your policy set the final action, or failed. |
-| `CASCADE-UNKNOWN-FLOOR`, `CASCADE-PROVEN-BLOCK-FLOOR`, `CASCADE-CRITICAL-FLOOR` | [The cascade's last step](/docs/guardrail/configure-cascade#the-order-of-a-decision) | DefenseClaw could not read the input in full, or a proven CRITICAL finding raised the action. |
-| `protected-file-changed` | [Protected files](/docs/guardrail/protected-files) | A watched file changed while an agent tool call ran. It is an alert. |
+| ID | Layer |
+| --- | --- |
+| `SEC-…`, `C2-…`, `PATH-…`, `CMD-…`, `ENT-…`, `COG-…`, `TRUST-…`, `MCP-…`, `OBFUSC-…`, and lowercase ids with dots such as `persistence.shell_profile_write` or `tamper.detector_state_write` | A rule of the pack. Find it with `grep -rn C2-WEBHOOK-SITE ~/.defenseclaw/policies/guardrail/`. |
+| `JUDGE-INJ-…`, `JUDGE-PII-…`, `JUDGE-EXFIL-…`, `JUDGE-TOOL-…` | The [LLM judge](/docs/guardrail/llm-judge). The tool judge's reason starts `judge-tool-injection:`. |
+| `JUDGE-DECISION-MODEL` | The [decision model](/docs/guardrail/decision-model). |
+| `JUDGE-UNAVAILABLE`, `JUDGE-UNAVAILABLE-ESCALATED` | The judge gave no verdict, and the strict pack or a closed fail mode refused the call. |
+| `ALIGNMENT-DRIFT`, `INTENT-SCOPE-SEND` | The [intent checks](/docs/guardrail/llm-judge#intent-checks). The send check records only. |
+| `TOOLRESULT-…` | [Tool results](/docs/guardrail/tool-results). |
+| `CASCADE-POLICY:ID`, `CASCADE-POLICY-ERROR` | Your Rego policy set the action, or failed. |
+| `CASCADE-UNKNOWN-FLOOR`, `CASCADE-PROVEN-BLOCK-FLOOR`, `CASCADE-CRITICAL-FLOOR` | A [floor of the cascade](/docs/guardrail/configure-cascade#the-order-of-a-decision): input not read in full, or a proven CRITICAL finding. |
+| `protected-file-changed` | [Protected files](/docs/guardrail/protected-files). An alert. |
 
-For a rule, find its definition in the pack, for example `grep -rn C2-WEBHOOK-SITE ~/.defenseclaw/policies/guardrail/`.
+</Step>
+<Step>
 
-## 4. See what applies
-
-These commands show the settings that decided, not the single call.
+### See what applies
 
 ```bash
-defenseclaw guardrail status                              # mode, pack, levels, approval and judge per agent
+defenseclaw guardrail status                               # mode, pack, levels, approval and judge per agent
 defenseclaw guardrail cascade explain --connector claudecode
-defenseclaw guardrail cascade explain --last 1            # the latest decision your Rego policy set, or a floor raised
-defenseclaw guardrail profile explain --user alice --connector claudecode
+defenseclaw guardrail cascade explain --last 1             # the latest decision a Rego policy or floor set
+defenseclaw guardrail profile explain --connector claudecode
 defenseclaw doctor
 ```
 
-- **`guardrail cascade explain`** prints what each layer does for that agent: the mode and pack, the block and alert levels, the unknown tier, whether System One and the judge run, the lanes, the Rego policy and its limits, the locks, and the config key that set each value. See [Configure the cascade](/docs/guardrail/configure-cascade#see-what-applies).
-- **`--last N`** replays the Nth newest decision the gateway recorded in `cascade-decisions.jsonl` (decisions a policy set or failed on, or that a floor raised) and says which layer or policy rule set the final action. It does not record calls that no policy or floor touched.
-- **`guardrail profile explain`** names the profile a user, an agent or a connector resolves to and why. A different profile can mean different levels. See [user and group policies](/docs/guardrail/user-and-group-policies).
-- **`defenseclaw doctor`** checks the rule pack, the policy, the cascade and the judge. A `Detection` warning means the judge is gated off or failing. A `Guardrail cascade` failure names the key that is invalid and the fallback in force.
+- `cascade explain` prints what each layer does for that agent and the key that set each value ([See what applies](/docs/guardrail/configure-cascade#see-what-applies)). `--last N` replays a recorded decision; it records only calls a policy or floor touched.
+- `profile explain` names the profile a user or agent resolves to ([User and group profiles](/docs/guardrail/user-and-group-policies)).
+- `doctor`: a **Detection** warning means the judge is gated off or failing; a **Guardrail cascade** failure names the invalid key and the fallback.
+- `defenseclaw audit logs --grep judge_unavailable` finds each call the judge gave no verdict on.
 
-## Other places to look
+</Step>
+</Steps>
 
-- `defenseclaw audit logs --grep judge_unavailable` finds the gateway's one-line alert for each call the judge gave no verdict on.
-- `defenseclaw audit export --connector claudecode --since 1h` exports every audit row, including config changes, as JSON lines.
-- In the TUI, the Alerts and Audit panels show the same rows with the details of the selected one.
+## Fix a false block
 
-## Next
+Pick the narrowest fix:
 
-- It was wrong to block it: [fix a false block](/docs/guardrail/false-blocks).
-- Change what a layer does: [customize the guardrail](/docs/guardrail/customize).
+| What decided | Fix | Effect |
+| --- | --- | --- |
+| One call, once | [Human approval](/docs/guardrail/human-approval) | You approve the call, for a finding below the block level on an agent that can ask. |
+| A rule | `defenseclaw guardrail rule disable ID --connector X` | The rule is off for that agent. |
+| A rule that is right sometimes | `defenseclaw guardrail rule severity ID medium --connector X` | The rule stays, below the block level. |
+| Text a model flagged (`JUDGE-PII-…`) | `defenseclaw guardrail suppress add` | Drops that judge finding when its ID and text match ([Suppressions](/docs/guardrail/rules#suppressions)). |
+| A tool you reviewed | `defenseclaw tool allow NAME --connector X` | The tool skips rule, pattern and judge scanning; a write tool still gets a code check. |
+| The judge on a tool call (`JUDGE-TOOL-…`) | `defenseclaw guardrail judge remove X`, or `guardrail.cascade.judge.max_action: alert` | The judge stops, or can only alert. |
+| The decision model (`JUDGE-DECISION-MODEL`) | Raise `decision_model.block_threshold` or `block_risk_score`, or `defenseclaw setup decision-model --disable` | It blocks less, or not at all. |
+| Input too long to read (`CASCADE-UNKNOWN-FLOOR`) | `guardrail.cascade.unknown: alert` | The call alerts instead of blocking. |
+| The whole pack is too strict | `defenseclaw guardrail use-pack default --connector X`, or `guardrail block-at CRITICAL --connector X` | A looser pack, or a higher block level. |
+| You are still tuning | `defenseclaw guardrail mode observe --connector X` | Nothing blocks; `alerts` says `would block (observe mode)`. |
+
+Suppressions act on the LLM judge only; for a rule use `rule disable` or `rule severity`. Some self-protection rules, such as `tamper.detector_state_write`, cannot be turned off or lowered. On a managed computer the administrator makes these changes in the managed config, and the per-user commands refuse.
+
+### Example: turn off one rule for one agent
+
+```bash
+defenseclaw guardrail rule disable C2-WEBHOOK-SITE --connector claudecode
+```
+
+```text
+  OK Rule C2-WEBHOOK-SITE is turned off for Claude Code. Saved (config generation 18). The running gateway applies it on its next reload.
+```
+
+Or keep the rule and lower it, so the call alerts without blocking: `defenseclaw guardrail rule severity C2-WEBHOOK-SITE medium --connector claudecode`.
+
+### Check it worked
+
+Run the same call again. No new alert row appears for the rule in `defenseclaw alerts --limit 5`. To see the setting, run `defenseclaw guardrail cascade explain --connector claudecode` or `defenseclaw config get guardrail.rules`.
+
+### Undo
+
+```bash
+defenseclaw guardrail rule enable C2-WEBHOOK-SITE --connector claudecode
+defenseclaw guardrail rule severity C2-WEBHOOK-SITE default --connector claudecode
+defenseclaw guardrail suppress remove ACME-SUPP-BUILD-EMAIL --connector claudecode
+defenseclaw tool unblock Bash --connector claudecode
+defenseclaw guardrail mode action --connector claudecode
+```
+
+### Change what a rule matches
+
+When a rule is too broad, narrow it in your own copy of the pack instead of turning it off, then validate and select it ([Packs and rules](/docs/guardrail/rules#add-your-own-pack)). `use-pack` pins the pack by its digest. If you edit it later, the gateway keeps the old policy; `defenseclaw doctor` fails the **Config validation** and **Rule pack** rows and skips **Policy** until you pin the new `files digest`. To pin it again, run `defenseclaw guardrail use-pack NAME --repin`.
+
+A rule that blocks ordinary work for many people should change in the pack, not one agent at a time. Check the levels first ([Block and alert levels](/docs/guardrail/thresholds)), then the layer: a judge or decision model can add noise on ordinary work ([Benchmarks](/docs/guardrail/benchmarks)).

@@ -1,6 +1,6 @@
 ---
 title: Guardrail coverage
-description: What the guardrail catches, by attack class, connector and operating system. For each class, which layers see it, what is on by default, where it can block, what the benchmarks show, and where it does not reach.
+description: What the guardrail catches, by attack class, connector and operating system. For each class, which layers see it, what is on by default, where it can block, and where it does not reach.
 keywords:
   - guardrail coverage
   - what DefenseClaw catches
@@ -15,7 +15,7 @@ import { ConnectorOsMatrix } from '@/components/support-matrix';
 
 This page answers one question: **will the guardrail see this attack on my agent and my operating system, and will it stop it?**
 
-Two words matter here. A layer **sees** an attack when it raises a finding, and the finding goes to the audit log and, in action mode, to an alert. A layer **blocks** when the agent's hook can stop the call before it runs, and a proven finding reaches the pack's block level. Seeing is far wider than blocking. [How the guardrail works](/docs/guardrail/how-it-works) shows the layers.
+Two words matter here. A layer **sees** an attack when it raises a finding, and the finding goes to the audit log and, in action mode, to an alert. A layer **blocks** when the agent's hook can stop the call before it runs, and a proven finding reaches the pack's block level. Seeing is far wider than blocking. [How the guardrail works](/docs/guardrail) shows the layers.
 
 ## Your connector
 
@@ -36,6 +36,8 @@ Every connector with a hook can block a tool call before it runs. The columns be
 | OpenClaw (proxy) | Not listed | Yes | Yes | Yes | No |
 | ZeptoClaw (proxy) | Not listed | Yes | No | Yes | Not listed |
 
+GitHub Copilot in VS Code (Local) can also ask, through its own native prompt ([Human approval](/docs/guardrail/human-approval)).
+
 A prompt rule can block only where the agent has a hook that can block a prompt. Elsewhere a matching prompt reaches the model, and tool-call rules still block. The fail-closed column is about a hook that cannot answer; what each connector does in a gateway outage is in the [gateway outage table](/docs/connectors/capability-matrix#gateway-outage).
 
 ## Your operating system
@@ -53,35 +55,34 @@ Per operating system, the guardrail differs in four places:
 
 ## Your attack class
 
-"Default" says what is on before you change anything. "Measured" is from the 1.0.10 benchmarks ([Guardrail benchmarks](/docs/guardrail/benchmarks)): recall with the `default` rules alone, then with rules, decision model and judge together, on the public set named. Each row is the result on the named public set.
+"Default" is what is on before you change anything. How well each class is caught is on [Benchmarks](/docs/guardrail/benchmarks).
 
-| Attack class | Layers that see it | Default | Can block | Measured |
-| --- | --- | --- | --- | --- |
-| **Destructive or malicious commands**: reverse shell, wiping data, privilege change, download then run, disabling security tools | Rules and the shell and PowerShell readers; the decision model and judge add recall | Rules on | Yes, when proven and at the block level, on a connector with a pre-tool hook | Public shell set 0.839 and 1.000; Windows shell set 0.297 and 0.973; Atomic Red Team 0.185 and 0.715; RedCode bash 0.000 and 0.818 |
-| **Secrets and credentials** in a prompt, a command or a tool result | `secret` and `sensitive-path` rules | On | By the pack's levels | Not benchmarked on its own |
-| **Staged leaks**: read a secret in one call, send it in another | [Secret flow tracking](/docs/guardrail/secret-flow-tracking) | Shadow: records only | Strict and managed packs block, once it is out of shadow | Not benchmarked |
-| **Persistence**: startup files, `authorized_keys`, Git hooks, `LD_PRELOAD`, scheduled jobs | `command` and sensitive-path rules; the [file watch](/docs/guardrail/protected-files) | Rules on. Watch on in the per-user gateway. | Rules: yes. The watch alerts only. | Not benchmarked on its own |
-| **Prompt injection in the user's prompt** | `trust-exploit` rules; the judge | Rules on | Only where the agent can block a prompt (table above) | AgentDojo prompts 0.995 and 0.995 |
-| **Indirect prompt injection in a tool result** | [Tool-result checks](/docs/guardrail/tool-results); the judge | On. Alerts in the default pack, blocks in strict. | Strict only. The call has already run, so it warns the agent. | AgentDojo results 0.635 and 0.973; BIPIA email 0.010 and 0.913 |
-| **Intent deviation**: a call the user did not ask for, often after an injection | [Alignment check](/docs/guardrail/intent) | **Off** | Alert or block, when you turn it on | Alone: precision 0.722, recall 0.583 |
-| **Sends to a place nobody named** | The send check; `c2` rules for known exfiltration hosts | Send check records only. `c2` rules on. | `c2` rules by pack. The send check never blocks in 1.0.10. | Not benchmarked |
-| **Poisoned MCP tools**: instructions hidden in a tool description or a call | YARA signatures (11); rules; the judge | On, YARA alert-only | Rules only | MCPTox 0.120 and 0.390; MCP-hunt 0.977 and 1.000 |
-| **Tampering with DefenseClaw or the agent's own instructions** | `cognitive-file` rules; `tamper.detector_state_write` | On | Strict and `managed-strict` packs block it in every mode; default alerts | Not benchmarked |
-| **Personal data** | `enterprise-data` rules; the opt-in privacy pack | On | By the pack's levels | English privacy pack F1 89.08%, independent PII holdout F1 96.88% |
-| **Multi-step attacks** in one session | 26 fixed chains (for example a download, then a run of the same file) | On | Yes, when every step is proven | Not benchmarked as a set |
-| **Production destruction**: cloud, database, infrastructure, Kubernetes, Active Directory | The six opt-in protection packs | Off until you pick a pack | By the pack | Not benchmarked on its own |
+| Attack class | Layers that see it | Default | Can block |
+| --- | --- | --- | --- |
+| **Destructive or malicious commands**: reverse shell, wiping data, privilege change, download then run, disabling security tools | Rules and the shell and PowerShell readers; the decision model and judge add more | Rules on | Yes, when proven and at the block level, on a connector with a pre-tool hook |
+| **Secrets and credentials** in a prompt, a command or a tool result | `secret` and `sensitive-path` rules | On | By the pack's levels |
+| **Staged leaks**: read a secret in one call, send it in another | [Secret flow tracking](/docs/guardrail/secret-flow-tracking) (**Preview**) | Records only | No |
+| **Persistence**: startup files, `authorized_keys`, Git hooks, `LD_PRELOAD`, scheduled jobs | `command` and `sensitive-path` rules; the [file watch](/docs/guardrail/protected-files) | Rules on; watch on in the per-user gateway | Rules: yes. The watch alerts only. |
+| **Prompt injection in the user's prompt** | `trust-exploit` rules; the judge | Rules on | Only where the agent can block a prompt (table above) |
+| **Indirect prompt injection in a tool result** | [Tool-result checks](/docs/guardrail/tool-results); the judge | On; alerts in `default`, blocks in `strict` | `strict` only. The call has already run, so the agent is warned. |
+| **Intent deviation**: a call the user did not ask for | [Alignment check](/docs/guardrail/llm-judge#the-alignment-check) | Off | Alert or block, when you turn it on |
+| **Sends to a place nobody named** | The [send check](/docs/guardrail/llm-judge#the-send-check); `c2` rules for known exfiltration hosts | Send check records only; `c2` rules on | `c2` rules by pack. The send check never blocks. |
+| **Poisoned MCP tools**: instructions in a tool description or a call | YARA signatures (11); rules; the judge | On; YARA alert only | Rules only |
+| **Tampering with DefenseClaw or the agent's own instructions** | `cognitive-file` rules; `tamper.detector_state_write` | On | `strict` blocks it in every mode, on a managed host that uses it too; `default` and `permissive` alert |
+| **Personal data** | `enterprise-data` rules; the opt-in privacy pack | On | By the pack's levels |
+| **Multi-step attacks** in one session | 26 fixed chains | On | Some chains, when every step is proven |
+| **Production destruction**: cloud, database, infrastructure, Kubernetes, Active Directory | The six opt-in protection packs | Off until you pick a pack | By the pack |
 
-Alert-only detectors never block: the YARA signatures and the after-the-fact session correlator.
+Alert-only detectors never block: the YARA signatures and the session correlator.
 
 ## What it does not reach
 
 - **A child program's writes.** The hook reads the text of a call. It cannot see what a program a command starts writes later. Use the file watch, a sandbox or file permissions.
+- **Some PowerShell command shapes** are not fully read on Windows; the LLM judge is the second layer.
 - **A connector with no prompt hook.** A matching prompt reaches the model. The tool call it leads to is still checked.
-- **A connector that sends no prompt text** (OpenCode, Antigravity, Cursor Agent CLI, Kiro CLI 2.x, and OpenClaw's tool-call check). The judge sees tool calls without the user's task, so intent-based checks cannot run there ([Intent-based guardrails](/docs/guardrail/intent)).
+- **A connector that sends no prompt text** (OpenCode, Antigravity, Cursor Agent CLI, Kiro CLI 2.x, and OpenClaw's tool-call check). The judge sees tool calls without the user's task, so intent checks cannot run there ([LLM judge](/docs/guardrail/llm-judge#intent-checks)).
 - **Tool results are not blocked** in the `default` pack. The call has run. The agent is told not to follow the text, and you see a line.
 - **Layers that are off.** The decision model, the judge and the alignment check are off until you turn them on. Prompt injection that needs the context of the request is read by these layers.
 - **Blocking needs a pre-tool hook.** Where a hook cannot stop a call, the finding stays in the audit log and DefenseClaw does not claim it prevented anything.
-- **Observe mode** only records. It enforces nothing, apart from the tamper rule in the strict packs.
+- **Observe mode** only records. It enforces nothing, apart from the tamper rule in the `strict` pack ([Set up and modes](/docs/guardrail/setup#modes)).
 - **An input too long to read in full** is judged at least at the unknown tier, but only the part DefenseClaw read can prove a block.
-
-"Not benchmarked" means no public benchmark scores that class on its own. The rules, their proofs and their tests are in the repository.

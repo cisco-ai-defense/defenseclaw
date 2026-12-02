@@ -1,44 +1,94 @@
 ---
 title: Native Windows
-description: The support boundary for native Windows x64 installs, connectors, enforcement, telemetry, and operations.
+description: Run DefenseClaw natively on Windows x64 for the signed-in user. Requirements, what is different from macOS and Linux, install, upgrade and the support boundary.
 keywords:
   - DefenseClaw native Windows
   - DefenseClaw Windows support
   - DefenseClaw Windows x64
-  - DefenseClaw Windows connectors
+  - DefenseClaw install.ps1
+  - DefenseClaw Windows upgrade
   - DefenseClaw WSL
 ---
 
-DefenseClaw runs natively on Windows x64 for the signed-in user: a local gateway, a hook runner, the CLI, the TUI, the scanners and a managed Python runtime. The agent keeps talking to its own model service; DefenseClaw adds a hook or plugin and does not proxy model traffic on Windows.
+DefenseClaw runs natively on Windows x64 for the signed-in user: a local gateway, a hook runner, the CLI, the TUI, the scanners and a managed Python runtime. The agent keeps talking to its own model service. DefenseClaw adds a hook or plugin and does not proxy model traffic on Windows.
 
-<Callout type="warning" title="WSL is not supported">
-Run DefenseClaw and the agent in the same native Windows user session. Do not install DefenseClaw in WSL, point a native agent at a WSL installation, or mix native and WSL connector homes.
+<Callout type="warn" title="WSL is not supported">
+Run DefenseClaw and the agent in the same native Windows user session. Do not install DefenseClaw in WSL, point a native agent at a WSL installation, or mix native and WSL connector homes. Coming from WSL, do a fresh native install; do not copy WSL data, hooks, tokens or connector configuration.
 </Callout>
+
+## Requirements
+
+| Requirement | Detail |
+| --- | --- |
+| Windows | Windows 10 or newer, including Windows Server 2019 and later. |
+| Architecture | Windows x64 (`amd64`) only. Windows ARM64 is unsupported, even with x64 emulation, and the installer stops. x86 is unsupported. |
+| Shell | Windows PowerShell 5.1 (built in) or PowerShell 7. |
+| Scope | Current user only. Running elevated works but is not needed. |
+| Agent | A [supported agent](/docs/support-matrix) installed natively for the same Windows user. |
+| Network | The installer downloads from GitHub. At runtime DefenseClaw listens on authenticated loopback, normally `127.0.0.1:18970`. |
+| Docker | Not needed for DefenseClaw itself. |
+
+The optional local observability and Local Splunk bundles need Windows x64 Pro, Enterprise or Education with Hyper-V and machine-installed Docker Desktop (Linux containers, Hyper-V backend, Compose v2). Windows Home, per-user Docker Desktop, WSL2 engines and Windows containers are not supported for these bundles.
+
+## What is different on Windows
+
+| Area | On native Windows |
+| --- | --- |
+| Connectors | `claudecode`, `codex`, `amp`, `cursor`, `devin`, `hermes`, `opencode`, `copilot`, `antigravity` and `kiro`. |
+| Proxy connectors | OpenClaw and ZeptoClaw are unsupported: native Windows has no guardrail proxy. |
+| Sandboxes | OpenShell sandboxes are unsupported. `defenseclaw sandbox` commands stop with "OpenShell sandboxes run on Linux and macOS only". Use [sandboxes](/docs/sandboxes) on Linux or an Apple-silicon Mac. |
+| Gateway | A background process of your account, started by `defenseclaw quickstart`, `defenseclaw setup` or `defenseclaw-gateway start`, and by a hook if it is stopped. There is no Windows service, Scheduled Task or sign-in entry. |
+| Remote agents | Unsupported. Only an agent on the same computer, as the same user, over loopback can send hooks to the gateway. |
+| Machine-wide install | A machine-wide install, MSI or Windows service is [Enterprise](/docs/enterprise/windows). On a computer with a standalone enterprise deployment, the per-user installer, `upgrade`, `rollback` and gateway refuse. |
+| Upgrade and rollback | They continue in a new PowerShell window and return at once. See [Upgrade](#upgrade). |
+
+A hook sends each event to the gateway on loopback, and in action mode the answer can block the step. Every decision is written to `%USERPROFILE%\.defenseclaw\audit.db`. The [Windows security model](/docs/get-started/windows/telemetry-security) has the details.
 
 ## Install
 
-Install with `install.ps1` in PowerShell, as the user who runs your agents. The commands, requirements, upgrade, repair and uninstall are on [Install and maintain](/docs/get-started/windows/install-lifecycle).
+In PowerShell, as the user who runs your agents, run the Windows install command from the [Quickstart](/docs/get-started/quickstart#install). The installer adds `%USERPROFILE%\.local\bin` to your user `PATH`. Open a new terminal, then check:
 
-## How it fits together
+```powershell
+defenseclaw --version
+defenseclaw-gateway --version
+```
 
-- The gateway is a background process of your account, started by `defenseclaw quickstart`, `defenseclaw setup` or `defenseclaw-gateway start`, and by a hook if it is stopped. There is no Windows service, Scheduled Task or sign-in entry.
-- A hook sends each event to the gateway on loopback. In action mode the answer can block the step.
-- Every decision is written to `%USERPROFILE%\.defenseclaw\audit.db`.
+Then set up your agents:
 
-Details are in the [Windows security model](/docs/get-started/windows/telemetry-security) and [Paths](/docs/get-started/windows/paths-troubleshooting).
+```powershell
+defenseclaw init
+```
 
-## What is outside the support boundary
+`init` asks which agents to guard. To add one later, run `defenseclaw setup codex --mode observe`; `defenseclaw setup --add-detected --yes` adds newly installed agents without touching the others. Restart OpenCode after setup, and fully exit and relaunch Amp. Parameters and exit codes are in the [installer reference](/docs/reference/setup-commands). Home-folder overrides are in [Paths](/docs/get-started/windows/paths-troubleshooting#supported-path-overrides).
 
-- WSL, or a mix of native and WSL connectors.
-- Windows ARM64 and x86.
-- A machine-wide install, MSI or Windows service. Use [Enterprise](/docs/enterprise/windows); on a computer with a standalone enterprise deployment the per-user installer, `upgrade`, `rollback` and gateway refuse.
-- The proxy connectors (OpenClaw, ZeptoClaw): native Windows has no guardrail proxy.
-- OpenShell sandboxes. `defenseclaw sandbox` commands stop with "OpenShell sandboxes run on Linux and macOS only". Use [sandboxes](/docs/sandboxes) on Linux or an Apple-silicon Mac.
-- An agent on another computer sending hooks to this gateway: only the same computer, same user, over loopback is supported.
+To repair an install, run the install command again.
 
-## If you are migrating
+## Upgrade
 
-Coming from WSL, do a fresh native install; do not copy WSL data, hooks, tokens or connector configuration.
+```powershell
+defenseclaw upgrade
+defenseclaw rollback
+```
+
+Close the TUI and other DefenseClaw commands first. On Windows the upgrade works differently:
+
+- Both commands hand over to the installer in a new PowerShell window and return at once: exit code 0 means the installer started, not that it finished. The installer must replace the Python environment the CLI runs from.
+- The result is shown in that window and saved in `%USERPROFILE%\.defenseclaw\logs\install-<time>.log`.
+- A script that needs the result runs the installer itself, for example `powershell -NoProfile -ExecutionPolicy Bypass -File <install.ps1> -Rollback -Yes`, which waits and sets the exit code.
+- In an SSH session there is no desktop for that window, so both commands change nothing, exit 1 and print the `powershell -File ... install.ps1` command to run in your terminal.
+- While the installer runs, agent calls that get no answer from the gateway are refused with a message that DefenseClaw is being installed or upgraded. The upgrade waits up to 30 seconds for agent calls that started with the old hook to end, and stops with the previous install restored if one does not.
+- After a Codex update, a rollback is refused before it changes anything.
+- To go back, run `defenseclaw rollback`: it puts back the previous install. Running an older release's `install.ps1` over a newer install is not a supported downgrade: it adds a second DefenseClaw Claude Code hook.
+
+More on upgrades for every OS is in [Upgrade](/docs/get-started/upgrade).
+
+## Uninstall
+
+```powershell
+defenseclaw uninstall --all --binaries --yes
+```
+
+Without `--all` and `--binaries`, uninstall keeps your data and programs. Close agent sessions first. See [Uninstall](/docs/get-started/uninstall), which also covers removing the Claude Cowork plugin.
 
 ## If something fails
 

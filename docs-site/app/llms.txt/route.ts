@@ -1,4 +1,4 @@
-import { source } from '@/lib/source';
+import { listedPages } from '@/lib/source';
 import { canonicalUrl, site, siteUrl } from '@/lib/site';
 
 // Static-export friendly llms.txt route: returns the page index in
@@ -13,7 +13,8 @@ export const dynamic = 'force-static';
 export const revalidate = false;
 
 export function GET() {
-  const pages = source.getPages();
+  // Unlisted pages (frontmatter `unlisted: true`) are not advertised here.
+  const pages = listedPages();
   const lines: string[] = [];
   lines.push(`# Cisco · ${site.name}`);
   lines.push('');

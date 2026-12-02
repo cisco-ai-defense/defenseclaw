@@ -1,4 +1,4 @@
-import { source } from '@/lib/source';
+import { listedPages, source } from '@/lib/source';
 import { createSearchIndexOptions } from '@/lib/search-index';
 import { flexsearchFromSource } from 'fumadocs-core/search/flexsearch';
 
@@ -9,7 +9,13 @@ import { flexsearchFromSource } from 'fumadocs-core/search/flexsearch';
 export const dynamic = 'force-static';
 export const revalidate = false;
 
+// Index only listed pages: a page with `unlisted: true` stays reachable by
+// URL but is not offered by search. The loader view keeps the page tree for
+// breadcrumbs and narrows only the page list.
+const pages = listedPages();
+const searchSource = { ...source, getPages: () => pages };
+
 export const { staticGET: GET } = flexsearchFromSource(
-  source,
-  createSearchIndexOptions(source.getPages()),
+  searchSource,
+  createSearchIndexOptions(pages),
 );

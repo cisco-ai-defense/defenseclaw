@@ -9,8 +9,6 @@ keywords:
   - Apple silicon
 ---
 
-<Callout title="Status">Script delivery supports install, an offline period and repeated uninstall. A cached install can still reinstall after removal; see [Remove DefenseClaw](#remove-defenseclaw). The PKG app route is Preview.</Callout>
-
 You upload one root shell script: your copy of
 `packaging/mdm/macos/defenseclaw-enterprise.sh` with its settings block and config
 filled in. Every day it downloads `defenseclaw-enterprise-<version>-darwin-arm64.pkg`
@@ -19,8 +17,8 @@ custom attribute from `detect.sh` reports the installed version, `not-installed`
 `outdated`, `unhealthy`, or `busy` while a lifecycle run holds its lock. Removal is a
 root shell script with `packaging/mdm/macos/uninstall.sh`.
 
-This recipe follows the [MDM contract](/docs/enterprise/mdm); read it first for exit
-codes, detection and logs.
+This recipe follows the [MDM contract](/docs/enterprise/mdm) for exit codes, detection
+and logs.
 
 ## Before you start
 
@@ -122,6 +120,8 @@ runs it about every 8 hours, and it must run as root: without root it reports
 
 ## Route B: macOS app (PKG)
 
+<Callout type="info" title="Preview">Route B is Preview.</Callout>
+
 Add the pkg in **Apps** > **All Apps** > **Create** > **macOS app (PKG)**. Its
 post-install step runs `enterprise macos ensure --from-package` and uses the config
 already at `/opt/cisco/defenseclaw/etc/config.yaml`, or the built-in default, which
@@ -129,49 +129,31 @@ protects no agents. So set **Ignore app version** to **No**, deliver the config 
 the Route A script (with `DC_SOURCE_URL` empty), and track the result with the Route A
 custom attribute, not the app's install status.
 
-## Deliver the Cisco AI Defense key
-
-Intune scripts and custom attributes are not secret storage. After DefenseClaw is
-installed, deliver the key once through an administrator channel that runs as root,
-after the config turns the feature on ([Cisco AI Defense key](/docs/enterprise/ai-defense-key)):
-
-```bash
-sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise secret set \
-  --name ai-defense-api-key --from-file /var/root/ai-defense.key
-sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise secret status
-```
-
-Delete the source file afterwards. Storing the key re-runs `ensure`, which applies it.
-
-When you deliver a credential with a bundle, the script first writes what it replaces to a root-only journal (`/var/lib/defenseclaw-mdm/rotation` on Linux, `/var/db/defenseclaw-mdm/rotation` on macOS). If the bundle does not apply, it puts the earlier value back, or removes a credential it added. If the run is stopped before it finishes, the next ensure does that before it changes anything. The new value stays only when the gateway reports that a bundle confirmed since uses it. If the gateway refuses the put-back for another reason, the journal entry stays, the wrapper log says why, and the script rotates no other credential until it is resolved.
-
 ## Change the config, upgrade and roll back
 
 - **Change the config:** edit it in your script and save. Intune runs the new version
   and `ensure` validates and applies it. An invalid config fails the run with
-  `config_invalid` and leaves the installed config unchanged.
-  In bundle mode (bundle trust anchors installed), a changed config is refused with
-  `bundle_required` and the installed one stays; deliver a new signed bundle instead.
+  `config_invalid` and leaves the installed config unchanged. In bundle mode (bundle
+  trust anchors installed), a changed config is refused with `bundle_required` and the
+  installed one stays; deliver a new signed bundle instead.
 - **Upgrade:** host the new pkg, then update `DC_SOURCE_URL`, `DC_SOURCE_SHA256` and
   `DC_PRODUCT_VERSION`.
-- **Roll back:** [Roll back](/docs/enterprise/lifecycle).
+- **Roll back:** [Upgrades, rollback and config changes](/docs/enterprise/mdm#upgrades-rollback-and-config-changes).
 
-## Deliver a custom macOS rule pack
+## Other tasks
 
-Before the first pkg install, add a root **stage-pack** script that copies the pack
-into `/opt/cisco/defenseclaw/etc/policies/guardrail/<name>` with `root:wheel`
-ownership. Use the [stage-pack script and pin example](/docs/enterprise/mdm#stage-a-custom-macos-rule-pack),
-run it before the config and pkg steps, and set `guardrail.custom_packs.<name>` to
-that absolute path and its `sha256:<digest>` pin. Stage the pack again before
-reinstalling after a purge.
+| Task | In Intune |
+| --- | --- |
+| [Deliver the AI Defense key](/docs/enterprise/mdm#deliver-the-ai-defense-key) | Intune scripts and custom attributes are not secret storage. Store the key once after the install, through an administrator channel that runs as root. |
+| [Custom macOS rule pack](/docs/enterprise/mdm#stage-a-custom-macos-rule-pack) | Run the stage-pack script as a root shell script before the config and pkg steps, and pin the pack with its `sha256:<digest>`. |
 
 ## Remove DefenseClaw
 
 First remove the Macs from the install script's assignment. The Intune agent for
 macOS keeps running a cached recurring install script after its assignment is
-removed: Graph can confirm the script has no assignments, yet the
-Mac runs it again, for example 4 seconds and 16 minutes later. A cached install run after the
-uninstall reinstalls the pkg. Before you assign uninstall:
+removed: Graph can confirm the script has no assignments, yet the Mac runs it again.
+A cached install run after the uninstall reinstalls the pkg. Before you assign
+uninstall:
 
 1. Check the Intune agent log on each Mac (`/Library/Logs/Microsoft/Intune`) and wait
    until each Mac has checked in and the install script's policy ID has stopped

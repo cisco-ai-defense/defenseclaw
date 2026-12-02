@@ -117,6 +117,8 @@ export async function generateMetadata({ params }: PageParams): Promise<Metadata
     description: page.data.description ?? site.description,
     keywords: page.data.keywords ?? defaultKeywords,
     alternates: { canonical },
+    // An unlisted page is reachable by URL only: keep crawlers from listing it.
+    ...(page.data.unlisted ? { robots: { index: false, follow: true } } : {}),
     authors: page.data.authors ?? [{ name: 'Cisco', url: site.organization.url }],
     openGraph: {
       type: 'article',

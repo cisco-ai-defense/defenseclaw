@@ -9,7 +9,7 @@ keywords:
   - DefenseClaw configuration
 ---
 
-Every environment variable DefenseClaw reads, with defaults, accepted values and the file that reads it. The catalog is generated from `internal/envvars/registry.json`; CI checks every `DEFENSECLAW_*` reference and every direct Fleet and Edge `DCLAW_*` reader against it.
+Every environment variable DefenseClaw reads, with defaults, accepted values and the file that reads it. The catalog is generated from `internal/envvars/registry.json`.
 
 <Callout title="Observability policy lives in config.yaml">
 Ambient `DEFENSECLAW_OTEL_*`, standard `OTEL_EXPORTER_OTLP_*` and `DEFENSECLAW_DISABLE_REDACTION` values are not live collection, routing or redaction policy. Destinations name credential variables explicitly through fields such as `token_env`, `bearer_env` or `{env: NAME}`. Rows described as legacy observability inputs are read only by the automatic upgrade converter and are retired after their value is materialized.
@@ -19,7 +19,7 @@ On per-user installs, `defenseclaw doctor` reports active security override flag
 
 ## Managed hosts and the environment
 
-Per-user installs and the Secure Client profile read the raw environment for the variables they support. Secure Client profile selection requires its trusted install marker, and its 1.0.4 hooks ignore `DEFENSECLAW_FAIL_MODE`. A **managed standalone** host (`deployment_mode: managed_enterprise`, `enterprise.profile: standalone`) is different: the administrator owns `config.yaml`, and every row below has a **Managed host** policy that stops user-controlled opt-outs from weakening it.
+Per-user installs read the raw environment for the variables they support. A **managed standalone** host (`deployment_mode: managed_enterprise`, `enterprise.profile: standalone`) is different: the administrator owns `config.yaml`, and every row below has a **Managed host** policy that stops user-controlled opt-outs from weakening it.
 
 Fleet and Edge `DCLAW_*` variables marked `allow` are read by the Go or C service process, and some (TLS verification overrides) can weaken security. Administrators control the service environment; `defenseclaw doctor` cannot inspect a separate systemd service's environment.
 
@@ -59,7 +59,7 @@ Fleet and Edge `DCLAW_*` variables marked `allow` are read by the Go or C servic
   command starts. The writers keep writing as usual, and `defenseclaw doctor`
   lists the variable under `Ignored environment overrides`.
   It does not enrol the device or apply an administrator's policy.
-- **Settings have a config key where one exists.** `DEFENSECLAW_REPO` is the deprecated alias of `update.source`, `DEFENSECLAW_NO_UPDATE_CHECK` has `update.check: false`, and `guardrail.judge.trace` replaces `DEFENSECLAW_JUDGE_TRACE` (which is read only on the Secure Client integration). `DEFENSECLAW_CUSTOM_PROVIDERS_PATH` names the derived `custom-providers.json`, not an input. See [Source of truth](/docs/reference/source-of-truth#environment-variables-and-env).
+- **Settings have a config key where one exists.** `DEFENSECLAW_REPO` is the deprecated alias of `update.source`, `DEFENSECLAW_NO_UPDATE_CHECK` has `update.check: false`, and `guardrail.judge.trace` replaces `DEFENSECLAW_JUDGE_TRACE`. `DEFENSECLAW_CUSTOM_PROVIDERS_PATH` names the derived `custom-providers.json`, not an input. See [Source of truth](/docs/reference/source-of-truth#environment-variables-and-env).
 
 {/* AUTOGEN-BEGIN: env-vars */}
 {/* The block below is auto-generated from `internal/envvars/registry.json` via `scripts/gen_envvars_docs.py`. Edit the JSON, not this file. */}
@@ -571,7 +571,7 @@ in the services by hand.
 | Variable | Role on a managed host |
 | --- | --- |
 | `DEFENSECLAW_DEPLOYMENT_MODE` | Set to `managed_enterprise` by the managed service definitions, so a replaced config cannot turn managed mode off |
-| `DEFENSECLAW_ENTERPRISE_PROFILE` | Pins the profile (`secure_client` or `standalone`). The standalone service definitions set it to `standalone`. It must agree with `enterprise.profile` in the config. Unset, the profile comes from the config, then the per-OS default: `secure_client` on Windows and macOS, `standalone` on Linux |
+| `DEFENSECLAW_ENTERPRISE_PROFILE` | Pins the profile. The standalone service definitions set it to `standalone`. It must agree with `enterprise.profile` in the config |
 | `DEFENSECLAW_CONFIG` | Points the services at the administrator-owned config, for example `/etc/defenseclaw/config.yaml` on Linux |
 | `DEFENSECLAW_HOOK_GUARDIAN_AUTH_DIR` | The guardian's authorization ledger directory: `/var/lib/defenseclaw-hook-guardian` on Linux, `/opt/cisco/defenseclaw/hook-guardian-state` on macOS |
 | `DEFENSECLAW_UNIX_SERVICE_ACCOUNT` | The macOS service definitions, and the gateway commands the macOS lifecycle runs, set it to `_defenseclaw`. Linux uses the default, `defenseclaw`. Set it yourself only for custom packaging that runs the gateway under another account; a wrong value makes the runtime trust check reject the real service account |

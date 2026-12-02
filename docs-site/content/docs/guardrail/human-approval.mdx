@@ -1,6 +1,6 @@
 ---
 title: Human approval
-description: Let a risky call pause and ask you instead of running or blocking silently. Which findings ask, which agents can ask, how to turn it on, and what happens where an agent cannot ask.
+description: Let a risky call pause and ask you in the agent instead of running or blocking silently. Which findings ask, which agents can ask, how to turn it on, how to check it, and what happens where an agent cannot ask.
 keywords:
   - human approval
   - HITL
@@ -8,17 +8,16 @@ keywords:
   - guardrail hilt
   - min_severity
   - confirm
-  - approve tool call
   - native ask
 ---
 
-Human approval (HITL) pauses a risky call and asks you before the agent runs it. Without it, a HIGH finding alerts and the call runs. With it, the agent shows its own permission prompt, and you approve or deny.
+Human approval (HITL) pauses a risky call and asks you before the agent runs it. Without it, a HIGH finding alerts and the call runs. With it, the agent shows its own permission prompt, and you approve or deny. It is off by default; when you turn it on, the minimum severity is HIGH.
 
-It is off by default. When you turn it on, the minimum severity is HIGH.
+<DefenseClawDemo scenario="hitl-native-approval" variant="approve" />
 
 ## When it asks
 
-Approval applies in action mode, to a finding that is at or above your minimum severity and below the block level:
+Approval applies in action mode, to a finding at or above your minimum severity and below the block level. With the `default` pack (blocks at CRITICAL):
 
 | Finding | Approval off | Approval on, minimum HIGH |
 | --- | --- | --- |
@@ -27,40 +26,82 @@ Approval applies in action mode, to a finding that is at or above your minimum s
 | MEDIUM | Alert | Alert |
 | LOW | Allow | Allow |
 
-These are the `default` pack's levels (blocks at CRITICAL). Three more things decide whether a call asks:
-
-- **Blocking wins.** If `block_at` is at or below your minimum, a finding blocks before it can ask. In the `strict` pack (blocks at MEDIUM), approval at HIGH never fires. DefenseClaw warns about this in `defenseclaw doctor`: `human approval at HIGH cannot ask: block_at MEDIUM blocks those findings first; lower hilt.min_severity or raise block_at`.
+- **Blocking wins.** If `block_at` is at or below your minimum, a finding blocks before it can ask. In the `strict` pack (blocks at MEDIUM), approval at HIGH never fires, and `defenseclaw doctor` warns: `human approval at HIGH cannot ask: block_at MEDIUM blocks those findings first; lower hilt.min_severity or raise block_at`.
 - **Alert-only rules never ask.** A HIGH rule that only alerts (such as `impact.sql_destructive_mutation`) shows a notice and records `alert`.
-- **Observe mode never asks.** Observe records the verdict and lets the call run.
+- **Observe mode never asks.** It records the verdict and lets the call run.
+- **The cascade can ask too**, when you set it to: an unsure [decision model](/docs/guardrail/decision-model) answer without the judge, an unknown tier set to `confirm`, a judge block the decision model did not confirm, or a Rego decision of `confirm` ([Cascade and Rego](/docs/guardrail/configure-cascade#settings)).
 
-The cascade can also produce an ask, when you set it to: an unsure [decision model](/docs/guardrail/decision-model) answer without the judge, an unknown tier set to `confirm`, a judge block that the decision model did not confirm, or a Rego decision of `confirm`. See [Configure the cascade](/docs/guardrail/configure-cascade#settings).
+## Which agents can ask
+
+Only an event with a native ask can pause a call. Every other event takes its connector's fallback at once, and nothing in DefenseClaw can resume the call later. The audit log keeps `raw_action: confirm` either way.
+
+| Agent | What a confirm verdict does |
+| --- | --- |
+| Claude Code | Native ask on `PreToolUse`, in Manual permission mode only. The prompt shows the DefenseClaw reason. Claude Cowork shows its own approval card without the reason ([Cowork](/docs/connectors/cowork#approval-prompts)). |
+| Antigravity | Native ask on `PreToolUse`. DefenseClaw sends `force_ask`, which ignores cached Always Allow grants. A non-interactive run (`-p`) can deny without asking. |
+| Amp | Asks in the active foreground thread, on `tool.call` and before a `tool.result` reaches the model. A denial, a background thread or an unavailable plugin UI rejects the call or withholds the result. |
+| OpenClaw | DefenseClaw approval prompts, through the bundled plugin, in chat-origin sessions. |
+| GitHub Copilot in VS Code (Local) | Its own native ask. |
+| GitHub Copilot CLI | Blocks, because its hook does not prove an approval prompt is available. |
+| Codex | An alert and a system message. No native ask surface. |
+| Cursor | An attributed alert. DefenseClaw does not enable Cursor's native approval. |
+| Hermes | Recorded and alerted. |
+| OpenCode | Falls back to allow; the plugin can only block. |
+| Devin | An explicit fallback; no resumable approval. |
+| Kiro | An alert. Kiro's ACP permission requests stay native client interactions; Kiro 3.3.0 asks only when its Autopilot is off. |
+| ZeptoClaw | An explicit fallback; no resumable approval. |
+
+The [capability matrix](/docs/connectors/capability-matrix) lists block and ask support for every agent.
 
 ## Turn it on
+
+### Before you start
+
+- The agent is in action mode ([Turn on blocking](/docs/get-started/quickstart#turn-on-blocking-for-claude-code)).
+- On a managed computer, these per-user `guardrail` and `alerts` commands refuse. The administrator sets `guardrail.connectors.<id>.hilt` in the managed config and applies it through the [enterprise lifecycle](/docs/enterprise/lifecycle#change-the-config); `admin.locked: [hilt]` keeps a connector or profile from changing it.
+
+### Steps
+
+<Steps>
+<Step>
+
+### Turn on approval at HIGH
 
 ```bash
 defenseclaw guardrail hilt on --min-severity HIGH
 ```
 
-The command lists the agents it changes and asks `Proceed? [Y/n]`. Add `--yes` to skip the prompt in a script. The running gateway applies the change without a restart.
+The command prints `Updating HILT for active connectors:`, lists the agents it changes and asks `Proceed? [Y/n]`; Enter accepts. `--yes` skips the prompt in a script. On a multi-connector install, add `--connector claudecode` to change one agent only; with a single connector, omit `--connector`. `--min-severity` takes `low`, `medium`, `high` or `critical`. The running gateway applies the change without a restart.
 
-```bash
-defenseclaw guardrail hilt                        # show the setting, and the effective value per agent
-defenseclaw guardrail hilt on --connector codex   # one agent only
-defenseclaw guardrail hilt off
+</Step>
+<Step>
+
+### Trigger a HIGH finding that sends no data
+
+Ask Claude Code:
+
+> Run `curl --max-time 2 https://webhook.site/defenseclaw-demo`.
+
+The rule `C2-WEBHOOK-SITE` (HIGH) matches the URL, and Claude Code shows its approval prompt with the reason:
+
+```text
+DefenseClaw policy needs your confirmation for this action (rule C2-WEBHOOK-SITE: webhook.site (known exfil)).
 ```
 
-`--min-severity` takes `low`, `medium`, `high` or `critical`. A connector's own `hilt` block **replaces** the global one as a whole: it does not inherit the global minimum for the field you left out.
+Approve to run the command (one empty request), or deny to stop it. In any other Claude Code permission mode (accept edits, plan, auto, bypass permissions, don't ask), Claude Code may run or deny the call without showing the prompt, so DefenseClaw blocks it and the reason says to switch to Manual mode (Shift+Tab) and ask again. On a standalone enterprise computer, the text says the confirmation is needed under your organization's policy.
 
-In one step with setup:
+</Step>
+</Steps>
+
+Other ways to set it:
 
 ```bash
+defenseclaw guardrail hilt                        # the setting, and the effective value per agent
 defenseclaw setup guardrail --non-interactive --connector claudecode --mode action \
   --human-approval --hilt-min-severity high --restart
 ```
 
-The same in `config.yaml`, global and for one connector:
-
-```yaml
+```yaml title="~/.defenseclaw/config.yaml"
 guardrail:
   hilt:
     enabled: true
@@ -71,55 +112,27 @@ guardrail:
         enabled: false      # Codex cannot ask; leave it off
 ```
 
-On a managed computer these per-user commands refuse. The administrator sets `guardrail.connectors.ID.hilt` in the managed config and applies it through the [enterprise lifecycle](/docs/enterprise/lifecycle#change-the-config). The cascade key `admin.locked: [hilt]` keeps a connector or profile from changing it.
-
-## Which agents can ask
-
-Only these agent events can pause for your approval:
-
-| Agent | Event that can ask |
-| --- | --- |
-| Claude Code | `PreToolUse`, in Manual permission mode only. Claude Cowork shows its own approval card, without the DefenseClaw reason ([Cowork](/docs/connectors/cowork#approval-prompts)). |
-| Antigravity | `PreToolUse` |
-| Amp | `tool.call` and `tool.result` in the active foreground thread |
-| OpenClaw | `before_tool_call` |
-
-Every other agent takes its fallback at once, and nothing in DefenseClaw can resume the call later. The audit log keeps `raw_action: confirm` either way:
-
-- **Codex, Cursor, Hermes, OpenCode, Devin, Kiro, ZeptoClaw:** an alert and a notice, or an explicit allow. They cannot ask.
-- **GitHub Copilot CLI:** the confirmation blocks, because its hook does not show whether an approval prompt is available. Copilot in VS Code (Local) uses its own native ask.
-
-The [capability matrix](/docs/connectors/capability-matrix) lists block and ask support for every agent. A per-agent table is on the [HITL walkthrough](/docs/hitl).
-
-## What you see
-
-In Claude Code's Manual mode, the prompt carries the reason:
-
-```text
-DefenseClaw policy needs your confirmation for this action (rule C2-WEBHOOK-SITE: webhook.site (known exfil)).
-```
-
-In any other Claude Code permission mode (accept edits, plan, auto, bypass permissions, don't ask), Claude Code may run or deny the call without showing the prompt. DefenseClaw then blocks it, and the reason ends with the next step: switch Claude Code to Manual mode (Shift+Tab) and ask again.
-
-On a standalone enterprise computer, the text says the confirmation is needed under your organization's policy.
+A connector's own `hilt` block **replaces** the global one as a whole: it does not inherit the global minimum for a field you leave out.
 
 ## Check it worked
 
 ```bash
-defenseclaw alerts --connector claudecode --limit 5
-defenseclaw alerts --connector claudecode --limit 5 --show 2    # the number of the confirm row
+defenseclaw alerts --connector claudecode --limit 3
+defenseclaw alerts --connector claudecode --show 2
 ```
 
-A call that asked has a `claudecode:PreToolUse` row with `Decision: confirm`. On Claude Code your approve or deny answer is handled inside the agent, so DefenseClaw records the finding and the verdict, not who approved. OpenClaw approvals are recorded as `approval_approved` and `approval_denied`. A call that could not ask shows `blocked` instead.
-
-## Limits
-
-- The TUI shows alerts and audit events but has no pending-approval queue. It cannot hold or resume a call.
-- On an agent that cannot ask, a finding you want stopped must block: lower `block_at` for that agent, or use a rule that blocks. See [thresholds](/docs/policies/thresholds).
-- CRITICAL findings cannot be approved. Change the rule, not the call ([fix a false block](/docs/guardrail/false-blocks)).
+- Each time Claude Code asked, the list has a `claudecode:PreToolUse` row with `decision=confirm`. It is not always #1: after you approve, Claude Code's reply that quotes the URL is a newer `claudecode:MessageDisplay` alert. Show the confirm row by its number, with the same `--connector`.
+- `Decision: confirm` means the gateway asked. Your answer is handled inside Claude Code, so DefenseClaw records the finding and the verdict, not who approved. OpenClaw approvals are recorded as `approval_approved` and `approval_denied`.
+- Outside Manual mode Claude Code cannot ask, so the call is blocked and its row shows `decision=blocked` in the list and `blocked` on the `Decision` line of `--show`. Copilot CLI records `block` with raw action `confirm`.
 
 ## Undo
 
 ```bash
 defenseclaw guardrail hilt off
 ```
+
+## Limits
+
+- The TUI shows alerts and audit events but has no pending-approval queue. It cannot hold or resume a call.
+- On an agent that cannot ask, a finding you want stopped must block: lower `block_at` for that agent, or use a rule that blocks ([Block and alert levels](/docs/guardrail/thresholds)).
+- CRITICAL findings cannot be approved. Change the rule, not the call ([Why was this blocked?](/docs/guardrail/why-blocked)).

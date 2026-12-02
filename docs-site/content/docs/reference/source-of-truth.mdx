@@ -12,6 +12,17 @@ keywords:
 
 Every decision an administrator makes lives in `~/.defenseclaw/config.yaml`, plus the few policy assets that file names by digest (a custom rule pack, a scanner policy file, extra YARA rules, an AI-discovery signature pack). The gateway, hooks, TUI, CLI and enterprise lifecycle read that one file, and every change goes through one writer. Key tables are in [Configuration](/docs/reference/configuration).
 
+## Where do I change it?
+
+| I want to | Change | Command |
+| --- | --- | --- |
+| Block at a different severity | `guardrail.block_at` | `defenseclaw guardrail block-at HIGH`, or `defenseclaw config set guardrail.block_at HIGH` |
+| Turn a rule off or change its severity | `guardrail.rules` | [Rules](/docs/policies/rules) |
+| Block or allow a skill, MCP server, plugin or tool | `asset_policy` | `defenseclaw skill block NAME`, `defenseclaw mcp block NAME`, ... |
+| Quarantine what a scan finds | `admission` | [Admission](/docs/policies/admission) |
+| Point at a custom LLM endpoint | `llm_providers.custom` | `defenseclaw setup provider add` |
+| See what the gateway enforces now | none | `defenseclaw config get KEY --effective`, `defenseclaw doctor` |
+
 ## Four kinds of state
 
 Every file DefenseClaw keeps is one of four kinds.
@@ -74,7 +85,7 @@ Most keys apply with no restart. Keys that name a file or listener the gateway o
 
 The storage paths and `deployment_mode` cannot be kept that way: the gateway refuses that reload, and every later one, until you restart it, and `/health` shows `last_reload_error`.
 
-Adding, removing, enabling or disabling a connector (`guardrail.connectors.<c>.enabled`) applies in place: the gateway sets up or removes its hooks and restarts its install watcher. On Secure Client, connector changes still need a restart.
+Adding, removing, enabling or disabling a connector (`guardrail.connectors.<c>.enabled`) applies in place: the gateway sets up or removes its hooks and restarts its install watcher.
 
 When your change touches a restart-required key, `config set` says so:
 
@@ -140,7 +151,7 @@ Derived files are rendered from `config.yaml` and never read back as configurati
 | Tetragon policies the sensor helper loads, `defenseclaw-<family>-<hash>` (Linux, managed), with copies in `/run/defenseclaw-sensor-tetragon/tetragon/` | The built-in control set, the enrolled users and connectors in `targets.yaml`, the running agent processes, and the drop-in. The helper renders them itself; the gateway never sends policy | `enterprise linux tetragon status` and `verify`; `verify` fails on a recorded policy in load-error or error state, and warns when one is missing | The helper's next pass (about a minute), or restart the helper |
 | Composed rule packs, compiled `admission:`, the threshold table | `guardrail.rules`, `rule_pack`, `admission`, `block_at`, `alert_at` | Not on disk. They live in the generation and are rebuilt on every reload | Nothing to do |
 
-A hand-written provider overlay with `request_overrides` is a live input, not a derived file ([Custom providers](/docs/reference/migrate-v9#custom-providers)). A leftover `policies/rego/data.json` is ignored and doctor reports it as **Retired policy data** ([Migrate to version 9](/docs/reference/migrate-v9)).
+A hand-written provider overlay with `request_overrides` is a live input, not a derived file. A leftover `policies/rego/data.json` is ignored.
 
 ## What is evidence
 
@@ -150,7 +161,6 @@ Evidence records what was applied. It is not policy; editing it makes a verifica
 | --- | --- | --- |
 | `config.generation.json`, next to `config.yaml` | The config generation counter, the sha256 of the file the writer last wrote, the actor, the reason and the time | Doctor warns when the file on disk is not the one recorded (a hand edit) |
 | `hook_contract_lock.json` | The hook contract each connector's setup rendered | Doctor and setup |
-| `migration-v9.json`, `config.yaml.v8.bak`, `data.json.migrated-v9` | Every value the v9 migration moved, every conflict, and the pre-migration files | Doctor shows **Config migration** until you run `defenseclaw config migrate --ack` |
 | `committed-config.yaml`, `rejected-config.yaml`, `deployment.json`, `policy-state.json` and the guardian ledgers (managed hosts) | The config the lifecycle last applied, a rejected in-place edit, the deployment, the policy digest the lifecycle last applied, and the protected targets | `status` and `verify` (see [Lifecycle](/docs/enterprise/lifecycle)) |
 | The audit log | A `config.change.applied` event for every write, a `config.reload.rejected` event when a generation fails to build, and every decision, each stamped with the policy generation and digest | The [observability](/docs/observability) sinks |
 
@@ -194,7 +204,7 @@ The *config generation* counts writes of the file. The *generation* counts appli
 
 ## Managed hosts
 
-A managed host is a device on the standalone enterprise profile (`deployment_mode: managed_enterprise`) that an administrator controls through an MDM or a package. Nothing here changes the Secure Client profile. On a managed host the administrator config is the only intent and `ensure` is the only writer.
+A managed host is a device on the standalone enterprise profile (`deployment_mode: managed_enterprise`) that an administrator controls through an MDM or a package. On a managed host the administrator config is the only intent and `ensure` is the only writer.
 
 <Flow
   direction="TB"
@@ -237,30 +247,8 @@ A hand edit of `config.yaml` does not survive. On Linux and macOS the lifecycle 
 
 ### Environment variables and `.env`
 
-Every variable DefenseClaw reads has a managed-host policy in the [environment variable reference](/docs/reference/env-vars):
-
-| Policy | On a managed host | Examples |
-| --- | --- | --- |
-| `allow` | The value is used | Runtime paths, credentials, values the hook scripts set for themselves |
-| `ignore` | The value is ignored, in the process environment and in `.env` | Security opt-outs, debug switches, test fixtures, `DEFENSECLAW_REPO`, and `DEFENSECLAW_DEPLOYMENT_MODE` and `DEFENSECLAW_ENTERPRISE_PROFILE` |
-| `tighten_only` | The value is used only if it makes things stricter | `DEFENSECLAW_STRICT_AVAILABILITY`, `DEFENSECLAW_MANAGED_TRUST_STRICT_ANCESTORS` (`DEFENSECLAW_HOOK_MAX_BODY` is `ignore`; managed hooks keep 1 MiB) |
-
-Hook fail mode comes only from installed policy. `DEFENSECLAW_FAIL_MODE` in the agent environment has no effect.
-
-A forged `DEFENSECLAW_DEPLOYMENT_MODE` or `DEFENSECLAW_ENTERPRISE_PROFILE` cannot turn a managed host into an unmanaged one. Doctor lists every ignored value it finds, by name only.
+Every variable has a managed-host policy (`allow`, `ignore` or `tighten_only`) in the [environment variable reference](/docs/reference/env-vars#managed-hosts-and-the-environment); `.env` follows the same rule. Hook fail mode comes only from installed policy, so `DEFENSECLAW_FAIL_MODE` in the agent environment has no effect. A forged `DEFENSECLAW_DEPLOYMENT_MODE` or `DEFENSECLAW_ENTERPRISE_PROFILE` cannot turn a managed host into an unmanaged one.
 
 ### Updates
 
 Managed hosts do not self-update: `defenseclaw upgrade` and `defenseclaw rollback` refuse there ([Managed command availability](/docs/enterprise/managed-commands)) and the lifecycle applies updates ([Lifecycle](/docs/enterprise/lifecycle)). `update.source` changes only where release files come from; the signature check always uses the release identity compiled into DefenseClaw.
-
-## Where do I change it?
-
-| I want to | Change | Command |
-| --- | --- | --- |
-| Block at a different severity | `guardrail.block_at` | `defenseclaw guardrail block-at HIGH`, or `defenseclaw config set guardrail.block_at HIGH` |
-| Turn a rule off or change its severity | `guardrail.rules` | [Rules](/docs/policies/rules) |
-| Block or allow a skill, MCP server, plugin or tool | `asset_policy` | `defenseclaw skill block NAME`, `defenseclaw mcp block NAME`, ... |
-| Quarantine what a scan finds | `admission` | [Admission](/docs/policies/admission) |
-| Point at a custom LLM endpoint | `llm_providers.custom` | `defenseclaw setup provider add` |
-| See what the gateway enforces now | none | `defenseclaw config get KEY --effective`, `defenseclaw doctor` |
-| Move a v8 config to v9 | all of the above | `defenseclaw config migrate --dry-run` ([Migrate to version 9](/docs/reference/migrate-v9)) |

@@ -10,7 +10,7 @@ keywords:
   - macOS MDM
 ---
 
-<Callout title="Template">Checked by simulating the MDM execution context; not run in a live Iru tenant. Pilot it on a small group first.</Callout>
+<Callout type="info" title="Preview">This recipe is Preview. Pilot it on a small group first.</Callout>
 
 Kandji is now Iru ([Iru and Kandji](https://www.iru.com/kandji-mdm/)). This recipe
 deploys the standalone profile to Macs with Iru Library Items and the MDM kit
@@ -23,26 +23,17 @@ deploys the standalone profile to Macs with Iru Library Items and the MDM kit
 
 ## Prerequisites
 
-- Macs with Apple silicon on macOS 13 or later, and no Cisco Secure Client DefenseClaw
-  deployment.
+- Macs with Apple silicon on macOS 13 or later.
 - For the script-only route, an HTTPS server that serves the package file directly.
   The wrapper does not follow HTTP redirects, and GitHub release links redirect.
 - Your administrator config ([choose the agents](/docs/enterprise/configuration)).
   The default config protects no agent.
 
-## Get and verify the release
+## Get the release
 
-```bash
-VERSION=X.Y.Z   # the release you deploy
-BASE=https://github.com/cisco-ai-defense/defenseclaw/releases/download/$VERSION
-PKG=defenseclaw-enterprise-$VERSION-darwin-arm64.pkg
-curl -fsSL -O "$BASE/checksums.txt" -O "$BASE/checksums.txt.bundle" -O "$BASE/$PKG"
-cosign verify-blob --bundle checksums.txt.bundle \
-  --certificate-identity "https://github.com/cisco-ai-defense/defenseclaw/.github/workflows/release.yaml@refs/heads/main" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
-grep "  $PKG\$" checksums.txt | shasum -a 256 -c -
-grep "  $PKG\$" checksums.txt   # the first field is the pin
-```
+Download `defenseclaw-enterprise-<version>-darwin-arm64.pkg`, verify it against the
+release's `checksums.txt` and read its pin
+([What you deliver](/docs/enterprise/mdm#what-you-deliver)).
 
 ## How Iru runs Library Items
 
@@ -163,63 +154,42 @@ Add a Mac Custom Script `DefenseClaw health`, **Run daily**, with `detect.sh` as
 the Mac is installed, current and passes `verify`; otherwise it exits `1` and explains
 on standard error (Iru: **Error**). See [Detection](/docs/enterprise/mdm#detection).
 
-## Deliver the AI Defense key
-
-The key is optional. Iru's script variables carry device and user details, not
-secrets, so do not paste the key into a Library Item. Store it after the first
-install, on standard input:
-
-```bash
-read -rs KEY && printf '%s' "$KEY" | sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise secret set --name ai-defense-api-key --from-stdin --json; unset KEY
-```
-
-Then set `enterprise.inspection.ai_defense.enabled: true` and
-`credential: ai-defense-api-key` in the config
-([AI Defense key](/docs/enterprise/ai-defense-key)).
-
 ## Upgrade, roll back and change the config
+
+The general rules are in
+[Upgrades, rollback and config changes](/docs/enterprise/mdm#upgrades-rollback-and-config-changes).
 
 | Task | Iru-hosted package route | Script-only route |
 | --- | --- | --- |
 | Upgrade | Upload the new package to the Custom App and raise `DC_MIN_VERSION` in its audit script | Change the URL, the pin and `DC_PRODUCT_VERSION` |
-| Roll back | [Roll back](/docs/enterprise/lifecycle) | [Roll back](/docs/enterprise/lifecycle) |
 | Change the config | Edit the inline config in the ensure script | Edit the inline config in the ensure script |
 
-In bundle mode, deliver a new signed bundle instead; a plain config is refused with `bundle_required`.
+In bundle mode, deliver a new signed bundle instead; a plain config is refused with
+`bundle_required`.
 
-## Deliver a custom macOS rule pack
+## Other tasks
 
-Before the first pkg install, add a root **stage-pack** script that copies the pack
-into `/opt/cisco/defenseclaw/etc/policies/guardrail/<name>` with `root:wheel`
-ownership. Use the [stage-pack script and pin example](/docs/enterprise/mdm#stage-a-custom-macos-rule-pack),
-run it before the config and pkg steps, and set `guardrail.custom_packs.<name>` to
-that absolute path and its `sha256:<digest>` pin. Stage the pack again before
-reinstalling after a purge.
+| Task | In Iru |
+| --- | --- |
+| [Deliver the AI Defense key](/docs/enterprise/mdm#deliver-the-ai-defense-key) | Iru's script variables carry device and user details, not secrets, so never paste the key into a Library Item. Store it after the first install. |
+| [Custom macOS rule pack](/docs/enterprise/mdm#stage-a-custom-macos-rule-pack) | Run the stage-pack script as a root Custom Script before the config and pkg steps, and pin the pack with its `sha256:<digest>`. |
+| [Exit codes](/docs/enterprise/mdm#exit-codes) | `0` is **Pass**; every other code is **Error** and raises an alert. `75` is retried on the next run. |
 
 ## Uninstall
 
-Remove the DefenseClaw Library Items from the Blueprints first. Then run
-`uninstall.sh` once as a Mac Custom Script (**Install once per device**, or on demand
-from Self Service). Set `DC_PURGE=1` in its settings block for a purge
-([what it removes](/docs/enterprise/mdm#uninstall)). On a Mac without the
-deployment it prints a no-op result and exits `0`.
+1. Remove the DefenseClaw Library Items from the Blueprints.
+2. Run `uninstall.sh` once as a Mac Custom Script (**Install once per device**, or on
+   demand from Self Service). Set `DC_PURGE=1` in its settings block for a purge
+   ([what it removes](/docs/enterprise/mdm#uninstall)).
 
-## Check it worked and logs
+## Check it worked
 
 ```bash
 sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos status --json
 ```
 
-| Where | What |
-| --- | --- |
-| The Library Item status in Iru | Audit and remediation output. **Pass** when the Mac matches your settings |
-| `/Library/Logs/Cisco/DefenseClaw/mdm-wrapper.log` | Install and ensure runs (root, `0600`). Uninstall removes this log with the machine state, so use the audit log for the uninstall result |
-| `/opt/cisco/defenseclaw/lifecycle/last-package-result.json` | The package's own `ensure` result |
-
-## Exit codes in Iru
-
-Exit codes: `0` **Pass**; `1` failed and rolled back or an input was refused (read
-`errors[].code`; [wrapper error codes](/docs/enterprise/troubleshooting));
-`2` invalid settings (`mdm_invalid_arguments`; a config that does not validate exits
-`1`, `config_invalid`); `75` another run or the installer holds a lock, retried on
-the next run ([Exit codes](/docs/enterprise/mdm#exit-codes)).
+The Library Item status in Iru shows audit and remediation output; it is **Pass**
+when the Mac matches your settings. On the Mac,
+`/Library/Logs/Cisco/DefenseClaw/mdm-wrapper.log` holds the install and ensure runs.
+Uninstall removes this log, so read the uninstall result in the audit log. All log
+locations: [Logs](/docs/enterprise/mdm#logs).

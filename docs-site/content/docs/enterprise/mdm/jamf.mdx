@@ -10,7 +10,7 @@ keywords:
   - DefenseClaw MDM wrapper
 ---
 
-<Callout title="Template">Checked by simulating the MDM execution context; not run in a live Jamf Pro tenant. Pilot it on a small group first.</Callout>
+<Callout type="info" title="Preview">This recipe is Preview. Pilot it on a small group first.</Callout>
 
 Jamf Pro installs the DefenseClaw package from your distribution point, and two
 scripts from the MDM kit (`packaging/mdm/macos`) keep the deployment configured and
@@ -19,30 +19,21 @@ detection and how config and keys are delivered.
 
 ## Prerequisites
 
-- Macs with Apple silicon on macOS 13 or later, and no Cisco Secure Client DefenseClaw
-  deployment.
+- Macs with Apple silicon on macOS 13 or later.
 - A cloud distribution point, if you upload the package through the web interface.
 - Your administrator config ([choose the agents](/docs/enterprise/configuration)).
   The default config protects no agent.
 - `cosign` on the workstation where you verify the release.
 
-## Get and verify the release
+## Get the release and the kit scripts
 
-```bash
-VERSION=X.Y.Z   # the release you deploy
-BASE=https://github.com/cisco-ai-defense/defenseclaw/releases/download/$VERSION
-PKG=defenseclaw-enterprise-$VERSION-darwin-arm64.pkg
-curl -fsSL -O "$BASE/checksums.txt" -O "$BASE/checksums.txt.bundle" -O "$BASE/$PKG"
-cosign verify-blob --bundle checksums.txt.bundle \
-  --certificate-identity "https://github.com/cisco-ai-defense/defenseclaw/.github/workflows/release.yaml@refs/heads/main" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
-grep "  $PKG\$" checksums.txt | shasum -a 256 -c -
-```
-
-You also need three scripts from `packaging/mdm/macos` (also in the
-`defenseclaw-enterprise-<version>-darwin-arm64.tar.gz` archive):
-`defenseclaw-enterprise.sh` (policy script that runs `ensure`), `detect.sh`
-(extension attribute) and `uninstall.sh` (removal).
+1. Download `defenseclaw-enterprise-<version>-darwin-arm64.pkg`, verify it against
+   the release's `checksums.txt` and read its pin
+   ([What you deliver](/docs/enterprise/mdm#what-you-deliver)).
+2. Take three scripts from `packaging/mdm/macos` (also in the
+   `defenseclaw-enterprise-<version>-darwin-arm64.tar.gz` archive):
+   `defenseclaw-enterprise.sh` (policy script that runs `ensure`), `detect.sh`
+   (extension attribute) and `uninstall.sh` (removal).
 
 ## How Jamf Pro runs scripts and packages
 
@@ -160,20 +151,6 @@ every day**, scripts `DefenseClaw stage config` (**Before**) then `DefenseClaw e
 (**After**), scope the Smart Group `DefenseClaw installed`. To run it at once on a
 test Mac, give it a custom trigger and run `sudo jamf policy -event <trigger> -verbose`.
 
-## Deliver the AI Defense key
-
-The key is optional. Jamf Pro parameters reach the script as command-line arguments,
-so do not put the key in a script, parameter, package or profile. Store it after the
-first install, on standard input:
-
-```bash
-read -rs KEY && printf '%s' "$KEY" | sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise secret set --name ai-defense-api-key --from-stdin --json; unset KEY
-```
-
-Then set `enterprise.inspection.ai_defense.enabled: true` and
-`credential: ai-defense-api-key` in the config
-([AI Defense key](/docs/enterprise/ai-defense-key)).
-
 ## Detect and report
 
 Create a computer extension attribute (**Settings** > **Computer management** >
@@ -197,46 +174,48 @@ submits inventory ([Detection](/docs/enterprise/mdm#detection)).
 
 ## Upgrade, roll back and change the config
 
-| Task | What to do |
+The general rules are in
+[Upgrades, rollback and config changes](/docs/enterprise/mdm#upgrades-rollback-and-config-changes).
+In Jamf Pro:
+
+- **Upgrade.** Upload the new package and set `DC_MIN_VERSION` in the extension
+  attribute to the new version. Create a new install policy with the new package, or
+  flush the old policy's logs: a **Once per computer** policy does not run again on a
+  computer with a log entry.
+- **Roll back.** Run a script that creates the root-owned marker
+  (`touch /opt/cisco/defenseclaw/lifecycle/allow-downgrade`), then deploy the earlier
+  package.
+- **Change the config.** Edit the YAML in `DefenseClaw stage config`. The ensure
+  policy validates and applies it at its next run. In bundle mode, deliver a new
+  signed bundle instead; a plain config is refused with `bundle_required`.
+
+## Other tasks
+
+| Task | In Jamf Pro |
 | --- | --- |
-| Upgrade | Upload the new package and set `DC_MIN_VERSION` in the extension attribute to the new version. Create a new install policy with the new package, or flush the old policy's logs: a **Once per computer** policy does not run again on a computer with a log entry |
-| Roll back | Run a script that creates the root-owned marker (`touch /opt/cisco/defenseclaw/lifecycle/allow-downgrade`), then deploy the earlier package ([Roll back](/docs/enterprise/lifecycle)) |
-| Change the config | Edit the YAML in `DefenseClaw stage config`. The ensure policy applies it at its next run, validated first. In bundle mode, deliver a new signed bundle instead; a plain config is refused with `bundle_required` |
-
-## Deliver a custom macOS rule pack
-
-Before the first pkg install, add a root **stage-pack** script that copies the pack
-into `/opt/cisco/defenseclaw/etc/policies/guardrail/<name>` with `root:wheel`
-ownership. Use the [stage-pack script and pin example](/docs/enterprise/mdm#stage-a-custom-macos-rule-pack),
-run it before the config and pkg steps, and set `guardrail.custom_packs.<name>` to
-that absolute path and its `sha256:<digest>` pin. Stage the pack again before
-reinstalling after a purge.
+| [Deliver the AI Defense key](/docs/enterprise/mdm#deliver-the-ai-defense-key) | Jamf Pro parameters reach the script as command-line arguments, so never put the key in a script, parameter, package or profile. Store it after the first install. |
+| [Custom macOS rule pack](/docs/enterprise/mdm#stage-a-custom-macos-rule-pack) | Run the stage-pack script as a root policy script before the config and pkg steps, and pin the pack with its `sha256:<digest>`. |
+| [Exit codes](/docs/enterprise/mdm#exit-codes) | `2` usually means a kit script lacks the `set --` line. `75` is retried by the next scheduled run. |
 
 ## Uninstall
 
 Jamf Pro's own package uninstall works only for packages indexed with Jamf Admin,
-which Jamf Pro 11.7 removed. Remove the Mac from the install and ensure policies, then
-run a policy that runs `DefenseClaw uninstall`. For a clean image set `DC_PURGE=1` in
-the first removal: on a Mac without the deployment the script prints a no-op result
-and exits `0`, so a later purge leaves state behind. Remove
-`/Library/Management/DefenseClaw` when you no longer need the staged config.
+which Jamf Pro 11.7 removed. Instead:
 
-## Check it worked and logs
+1. Remove the Mac from the install and ensure policies.
+2. Run a policy that runs `DefenseClaw uninstall`. For a clean image set `DC_PURGE=1`
+   in the first removal ([what it removes](/docs/enterprise/mdm#uninstall)).
+3. Remove `/Library/Management/DefenseClaw` when you no longer need the staged
+   config.
+
+## Check it worked
 
 ```bash
 sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos status --json
 ```
 
-| Where | What |
-| --- | --- |
-| **Computers** > **Policies** > the policy > **Logs** | Status and script output per computer, truncated after 25 KB |
-| `/Library/Logs/Cisco/DefenseClaw/mdm-wrapper.log` | Install and ensure runs (root, `0600`). Uninstall removes this log with the machine state, so use the policy log for the uninstall result |
-| `/opt/cisco/defenseclaw/lifecycle/last-package-result.json` | The package's own `ensure` result |
-
-## Exit codes in Jamf Pro
-
-Exit codes follow the Linux and macOS column of [Exit codes](/docs/enterprise/mdm#exit-codes):
-`0` success, `1` failed and rolled back (read `errors[].code` in the policy log;
-[wrapper error codes](/docs/enterprise/troubleshooting)), `2`
-invalid settings such as a missing `set --` line, `75` another run holds a lock (the
-next scheduled run retries).
+Jamf Pro shows status and script output per computer in **Computers** >
+**Policies** > the policy > **Logs**, truncated after 25 KB. On the Mac,
+`/Library/Logs/Cisco/DefenseClaw/mdm-wrapper.log` holds the install and ensure runs.
+Uninstall removes this log, so read the uninstall result in the policy log. All log
+locations: [Logs](/docs/enterprise/mdm#logs).

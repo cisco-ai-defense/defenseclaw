@@ -1,28 +1,92 @@
 ---
 title: OpenClaw integration
-description: "How the DefenseClaw plugin works inside OpenClaw: components, end-to-end sequences for a model call and a tool call, correlation headers, approvals and the protocol range."
+description: "How the DefenseClaw plugin works inside OpenClaw: components, transport coverage, the plugin credential, end-to-end sequences, verdict waits, large messages, correlation headers and approvals."
 keywords:
   - OpenClaw integration
+  - OpenClaw transport coverage
+  - OpenClaw plugin credential
   - OpenClaw correlation headers
   - OpenClaw approvals
-  - OpenClaw protocol range
 ---
 
-This page is the reference for the [OpenClaw connector](/docs/connectors/openclaw). It is the only connector that ships a first-party plugin in this repository (`extensions/defenseclaw/`). The plugin owns the OpenClaw-side wiring. The gateway and CLI own everything else.
+This page is the reference for the [OpenClaw connector](/docs/connectors/openclaw): how the plugin is built and what it sends. Setup, files and limits are on the connector page.
 
 ## Components
 
 | Component | Role |
 | --- | --- |
-| Plugin (`extensions/defenseclaw/`, TypeScript) | Hooks OpenClaw's fetch interceptor and the `before_tool_call` lifecycle. On OpenClaw 2026.8.35 and later it also uses the native hooks `before_agent_run`, `after_tool_call` and `llm_output` ([Hook modes](/docs/connectors/openclaw#hook-modes)). |
+| Plugin (`extensions/defenseclaw/`, TypeScript) | Loads inside OpenClaw. Hooks OpenClaw's fetch interceptor and the `before_tool_call` lifecycle. On OpenClaw 2026.8.35 and later it also uses the native hooks `before_agent_run`, `after_tool_call` and `llm_output` ([Hook modes](/docs/connectors/openclaw#hook-modes)). |
 | `defenseclaw-gateway` (Go) | Receives plugin requests, evaluates policy, returns verdicts and writes the audit row. |
 | `defenseclaw` CLI (Python) | Runs setup and exposes the TUI for audit, alerts, logs and inventory. |
 
-The plugin authenticates with a connector-scoped token that reaches only the routes it calls, not the management API ([Plugin credential](/docs/connectors/openclaw#plugin-credential)). The plugin's two checkpoints, the guardrail proxy and the inspect API, are drawn in the [connector page](/docs/connectors/openclaw#what-the-plugin-does).
+OpenClaw is the only connector that ships a first-party plugin in this repository. The plugin owns the OpenClaw-side wiring; the gateway and CLI own everything else.
+
+<Flow
+  direction="TB"
+  caption="The plugin's two checkpoints. Both listeners belong to defenseclaw-gateway. The ports shown are the defaults."
+>
+  <Node id="oc" kind="agent">OpenClaw</Node>
+  <Node id="p" kind="connector">{`DefenseClaw plugin\nloads inside OpenClaw`}</Node>
+  <Node id="proxy" kind="gateway">{`Guardrail proxy :4000\nchecks request and response`}</Node>
+  <Node id="api" kind="gateway">{`Inspect API :18970\nchecks the tool call`}</Node>
+  <Node id="llm" kind="generic">Model provider</Node>
+  <Edge from="oc" to="p" label="runs" />
+  <Edge from="p" to="proxy" label="redirects LLM calls" />
+  <Edge from="p" to="api" label="asks before tools" />
+  <Edge from="proxy" to="llm" label="forwards if allowed" />
+</Flow>
+
+## Transport coverage
+
+The plugin patches `globalThis.fetch`, Node `https.request`, `http.request` and `http.get`, the global Undici dispatcher, and the Undici copy OpenClaw ships. Only recognized model traffic is redirected through the guardrail proxy. Other requests pass through unchecked.
+
+| Transport | Redirected through the proxy when | Unclassified request |
+| --- | --- | --- |
+| `globalThis.fetch` | The destination is a known provider, or the method, path and readable body form a recognized LLM request shape. | Passes through and emits egress passthrough telemetry. |
+| `https.request` | The destination is a known provider or its path has a recognized LLM suffix. | Passes through and emits egress passthrough telemetry. |
+| `http.request` and `http.get` | Its non-safe destination has a recognized LLM path, including supported known or local-provider paths. | Passes through without guaranteed passthrough telemetry. |
+| Undici global dispatcher | Its non-safe destination is a known provider or has a recognized LLM path. | Passes through without guaranteed passthrough telemetry. |
+| Undici copy that OpenClaw ships | Same rule as the global dispatcher. OpenClaw sends model requests through an SSRF-guarded fetch that gives Undici a dispatcher of its own, which skips every layer above. | Passes through without guaranteed passthrough telemetry. |
+
+- Raw sockets, custom transports and libraries that bypass every patched entry point are outside the boundary. An egress event proves the plugin observed a transport branch, not that the request was proxied and inspected.
+- The plugin patches the main thread of the OpenClaw process. A model call made from a Node worker thread is not redirected and not inspected.
+
+`defenseclaw doctor` checks interception in its **OpenClaw interception** row:
+
+- It fails when the plugin's sentinel self-test, which never leaves the host, cannot prove a rewrite onto the guardrail proxy, even if `/health` returns 200. OpenClaw `>=2026.6.8` needs the Undici dispatcher layers for this.
+- The gateway pairs each model call OpenClaw completes with a proxy hop of its own. Doctor fails the row when the latest call took no hop, and warns when an earlier one did not but the calls after it did. Counts restart when `defenseclaw-gateway` restarts.
+- If turns succeed while doctor says traffic is not intercepted, restart OpenClaw so the plugin reloads, then rerun doctor.
+
+## Plugin credential
+
+The plugin uses one credential: the connector-scoped token in `~/.defenseclaw/hooks/.hook-openclaw.token`, which setup creates. In the [separate-user layout](/docs/connectors/openclaw-advanced-setup#separate-users-linux-and-macos) it reads the copy at `plugin_token_file`. It does not read the gateway token from `config.yaml`, `.env` or `OPENCLAW_GATEWAY_TOKEN`.
+
+The credential works on loopback only, for the routes in this table and for the listener proofs. Every other route needs the DefenseClaw gateway token.
+
+| Route | Method | Used for |
+| --- | --- | --- |
+| `/api/v1/inspect/*` with `X-DefenseClaw-Connector: openclaw` | POST | Tool, prompt, request, response and tool-result checks |
+| `/status` | GET | Health |
+| `/enforce/blocked`, `/enforce/allowed` | GET | Read the block and allow lists |
+| `/audit/event` | POST | Write an audit row |
+| `/policy/evaluate` | POST | Ask for a policy decision |
+| `/scan/result` | POST | Record a scan result |
+| `/v1/plugin/scan`, `/api/v1/scan/code` | POST | The `/scan` command |
+| `/api/v1/openclaw/runtime` | GET | Mode, human approval, approval timeout, verdict wait, prompt gate |
+
+A leaked plugin credential can read the lists, write audit and scan rows and ask for scans and decisions. It cannot block, allow or unblock anything, switch connectors, change config or stop the gateway.
+
+So the `/block` and `/allow` commands in OpenClaw chat do not change a list. They print the command to run in a terminal, because anyone who can message the agent can send a chat command, while a terminal command needs the account that owns DefenseClaw:
+
+```bash
+defenseclaw skill block NAME
+defenseclaw mcp allow NAME
+defenseclaw plugin unblock NAME
+```
 
 ## Protocol compatibility
 
-The gateway client speaks the OpenClaw WebSocket handshake across protocol v3 to v4. On connect it sends `minProtocol: 3` and `maxProtocol: 4`. OpenClaw returns the negotiated `hello-ok` protocol plus its supported methods and events. Protocol v4 installs work, and the v3 challenge-response device flow is kept for older endpoints.
+The gateway client speaks the OpenClaw WebSocket handshake across protocol v3 to v4. On connect it sends `minProtocol: 3` and `maxProtocol: 4`. OpenClaw returns the negotiated `hello-ok` protocol plus its supported methods and events. The v3 challenge-response device flow is kept for older endpoints.
 
 ## End-to-end flow
 
@@ -65,21 +129,38 @@ The gateway client speaks the OpenClaw WebSocket handshake across protocol v3 to
   <Message from="oc" to="p"  label="reports the answer (logged)" />
 </Sequence>
 
+## Verdict wait
+
+The plugin waits for a verdict as long as the gateway says:
+
+| Case | Wait |
+| --- | --- |
+| No human approval | The hook judge budget (`guardrail.judge.hook_timeout`) plus 2 seconds |
+| Human approval on | The approval timeout plus 5 seconds |
+| Budget OpenClaw gives the hook | The approval timeout plus 15 seconds, at least 30 and at most 600 seconds. The plugin stops waiting 3 seconds before it ends. |
+
+## Large message calls
+
+The plugin sends a `message` tool call to the gateway whole, up to the gateway's 1 MiB request limit. Over the limit, it never cuts the message text:
+
+- Each attachment (a long base64 `buffer` or `media` value, or a base64 data URL whose `;base64,` ends within its first 256 bytes) is replaced by a descriptor: its size, media type, SHA-256 hash and the text the gateway would read in its bytes. A key in a file sent as an attachment still reaches the rules.
+- Attachments past 32 MiB of base64 in one call are not read. Each gets a descriptor that says so.
+- A call with descriptors is judged at least at the unknown tier of its policy: an alert in the default and permissive policies, a block in the strict policy. A finding in the text still blocks.
+- A call whose text alone is over the limit is blocked in every policy, before any check is sent. So is a call with an unread attachment and a `content` or `body` field.
+
+The gateway reads an attachment only for the text of its decoded bytes. Text in a raw base64-alphabet `buffer` value, in the parameters of a plain ASCII data URL header, or in an attachment nested more than 8 levels deep is not read. The nested case is judged at the unknown tier.
+
 ## Correlation headers
 
-There is no `X-DefenseClaw-Correlation-Id` header. Depending on available context, plugin requests use `X-DefenseClaw-Run-Id`, `X-DefenseClaw-Session-Id`, `X-DefenseClaw-Trace-Id`, `X-DefenseClaw-Agent-Id`, `X-DefenseClaw-Agent-Name`, `X-DefenseClaw-Policy-Id`, `X-DefenseClaw-Agent-Instance-Id` and `X-DefenseClaw-Sidecar-Instance-Id`. The HTTP client identifies itself with `X-DefenseClaw-Client`. Optional fields are omitted when OpenClaw supplies no context. The fetch interceptor mints a fresh trace ID for each intercepted LLM call and reuses the most recent tool context for run and session attribution. The sidecar can echo sticky agent and sidecar instance IDs so later requests converge on the same identities.
+There is no `X-DefenseClaw-Correlation-Id` header. Depending on available context, plugin requests use these headers; optional ones are omitted when OpenClaw supplies no context:
 
-## HITL: the only connector with plugin-mediated approval
+- `X-DefenseClaw-Run-Id`, `X-DefenseClaw-Session-Id`, `X-DefenseClaw-Trace-Id`
+- `X-DefenseClaw-Agent-Id`, `X-DefenseClaw-Agent-Name`, `X-DefenseClaw-Policy-Id`
+- `X-DefenseClaw-Agent-Instance-Id`, `X-DefenseClaw-Sidecar-Instance-Id`
+- `X-DefenseClaw-Client`, which identifies the HTTP client
 
-For a `confirm` verdict in action mode the plugin returns OpenClaw's `requireApproval` object with `timeoutBehavior: "deny"`. OpenClaw applies the decision. The plugin's `onResolution` callback only logs it. It sends no separate "resolve approval" request to the gateway. OpenClaw is the only connector with plugin-mediated approval in its chat origin. Other native-ask connectors use their own host UI. See [Human approval](/docs/guardrail) for the per-connector matrix.
+The fetch interceptor mints a fresh trace ID for each intercepted LLM call and reuses the most recent tool context for run and session attribution. The sidecar can echo sticky agent and sidecar instance IDs so later requests converge on the same identities.
 
-## Files DefenseClaw owns inside the OpenClaw tree
+## Approvals
 
-| What | Path |
-| --- | --- |
-| Allow and load entries | `openclaw.json` in the OpenClaw home (`~/.openclaw/openclaw.json`; `claw.home_dir` and `claw.config_file` move it) |
-| Plugin, managed install | `extensions/defenseclaw/` in the OpenClaw home (`openclaw.plugin.json`, `package.json`, `dist/index.js`) |
-| Plugin, administrator-installed | `connectors.openclaw.plugin_dir`, never written or deleted by DefenseClaw ([Administrator-installed plugin](/docs/connectors/openclaw#administrator-installed-plugin)) |
-| Hook scripts | `~/.defenseclaw/hooks` |
-
-DefenseClaw limits its OpenClaw-tree changes to `extensions/defenseclaw/` and its managed entries in `openclaw.json`. Backups are byte for byte and hash-checked. Teardown restores the file, or removes only DefenseClaw's entries when the file drifted.
+For a `confirm` verdict in action mode the plugin returns OpenClaw's `requireApproval` object with `timeoutBehavior: "deny"`. OpenClaw applies the decision; the plugin's `onResolution` callback only logs it and sends no separate "resolve approval" request to the gateway. Other native-ask connectors use their own host UI. See [Human approval](/docs/guardrail) for the per-connector matrix.

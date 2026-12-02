@@ -1,6 +1,6 @@
 ---
 title: macOS app
-description: DefenseClaw for macOS, the native menu-bar companion app. Its panels, and how the menu bar, notifications, the Overview card, the Sandboxes panel and the Sandbox wizard work with NVIDIA OpenShell sandboxes.
+description: DefenseClaw for macOS, the native menu-bar app. How to install it, its panels, and how the menu bar, notifications and the Sandboxes panel work with NVIDIA OpenShell sandboxes.
 keywords:
   - DefenseClaw macOS app
   - DefenseClaw menu bar
@@ -9,27 +9,19 @@ keywords:
   - unblock sandbox destination
 ---
 
-DefenseClaw for macOS is a menu-bar app for Apple-silicon Macs running macOS 14 or newer. It shows gateway health, alerts, inventory and sandboxes, and installs and updates the DefenseClaw runtime. It works only with the DefenseClaw installation on this Mac: the gateway API on `127.0.0.1` and the data under `~/.defenseclaw`. Actions that change something run the `defenseclaw` CLI, and their output appears in **Activity**.
+DefenseClaw for macOS is a menu-bar app for Apple-silicon Macs running macOS 14 or newer. It shows gateway health, alerts, inventory and sandboxes, and installs and updates the DefenseClaw runtime.
+
+- It works only with the DefenseClaw installation on this Mac: the gateway API on `127.0.0.1` and the data under `~/.defenseclaw`.
+- Actions that change something run the `defenseclaw` CLI, and their output appears in **Activity**.
 
 ## Install
 
 1. Download `DefenseClawMac-<version>-macos-arm64.dmg` from the [release](https://github.com/cisco-ai-defense/defenseclaw/releases/latest) assets.
-2. Open the DMG, drag **DefenseClawMac** to **Applications**, and launch it.
-3. If DefenseClaw is not installed yet, the **Set Up DefenseClaw** window offers **Install DefenseClaw Runtime**. It downloads the matching `install.sh`, checks it against the release's `checksums.txt`, and installs the CLI and gateway into `~/.defenseclaw` and `~/.local/bin`. Progress shows in **Activity**. An existing `install.sh` installation is used as it is.
-4. Pick the agents to guard. Detected agents are pre-selected. Choose observe or action mode.
+2. Open the DMG, drag **DefenseClawMac** to **Applications**, and launch it. macOS may ask you to confirm the first launch.
+3. If DefenseClaw is not installed yet, the **Set Up DefenseClaw** window offers **Install DefenseClaw Runtime**. It downloads the matching `install.sh`, checks it against the release's `checksums.txt`, and installs the CLI and gateway into `~/.defenseclaw` and `~/.local/bin`. An existing `install.sh` installation is used as it is.
+4. Pick the agents to guard (detected agents are pre-selected), then choose observe or action mode.
 
-A release is notarized only when its Apple signing secrets were set at release time. Otherwise the app is ad-hoc signed, and macOS asks you to confirm the first launch. **Update** in the app installs the latest release and keeps your configuration, tokens and audit database. Running `install.sh` again also updates the app (see [Upgrade](/docs/get-started/upgrade)).
-
-## Repair after an older app started the gateway as root
-
-App versions up to 1.0.8 could start your gateway as an administrator. If that happened on your Mac, files in `~/.defenseclaw` and some agent config files in your home are still owned by root. When the app sees them, it asks for administrator approval once and hands them back to your account. It never starts a gateway as root any more.
-
-To hand a file back, the repair first moves it into a folder only root can open, `/private/var/db/com.cisco.defenseclaw.macos.GatewayAdmin`, changes its owner there, and moves it back under its own name. This is what you may see afterward:
-
-- **A file that could not go back.** It stays in the holding folder with a note of where it came from, and the repair summary names the folder and the file. The next repair of the same folder returns it.
-- **A name that is already taken.** If something else already uses the file's name, the file goes back beside it with `.defenseclaw-kept` added to its name, for example `config.yaml.defenseclaw-kept`.
-- **A home on another volume.** The holding folder is on the startup disk, and a file cannot be moved from another volume into it. The repair does not hand that file over and lists it as refused. Change its owner yourself with `sudo chown`, or move the home to the startup disk.
-- **The holding folder itself.** A repair that ends with nothing held removes the folder. Run the repair once more before you remove DefenseClaw for Mac: it returns every held file or lists the ones it could not. If the folder is still there afterward, move each file named in the summary back by hand as root, then remove the folder with `sudo rmdir`.
+**Update** in the app installs the latest release and keeps your configuration, tokens and audit database. Running `install.sh` again also updates the app (see [Upgrade](/docs/get-started/upgrade)).
 
 ## Panels
 
@@ -40,22 +32,47 @@ To hand a file back, the repair first moves it into a folder only root can open,
 | Discover | **Inventory**, **AI Discovery**, **Runtime**, **Registries** |
 | Configure | **Setup** (setup forms, Sandbox wizard, config editor) |
 
-Most panels match the [TUI](/docs/tui). **Settings** has General, Monitoring, Notifications and Connection tabs. The menu-bar popover shows the gateway state, each connector's mode with its call and block counts, and recent events, with **Open DefenseClaw**, **Ack All**, **Pause** and **Quit**. Closing the main window keeps DefenseClaw running in the menu bar.
+- Most panels match the [TUI](/docs/tui).
+- **Settings** has General, Monitoring, Notifications and Connection tabs.
+- The menu-bar popover shows the gateway state, each connector's mode with its call and block counts, and recent events, with **Open DefenseClaw**, **Ack All**, **Pause** and **Quit**.
+- Closing the main window keeps DefenseClaw running in the menu bar.
+
+## Root-owned files
+
+The app never starts the gateway as root. If it finds files in `~/.defenseclaw`, or agent config files in your home, owned by root, it asks for administrator approval once and hands them back to your account.
+
+<Accordions>
+<Accordion title="What the repair can leave behind">
+
+The repair moves each file into a folder only root can open, `/private/var/db/com.cisco.defenseclaw.macos.GatewayAdmin`, changes its owner there, and moves it back under its own name.
+
+- **A file that could not go back** stays in the holding folder with a note of where it came from. The repair summary names it, and the next repair of the same folder returns it.
+- **A name that is already taken.** The file goes back beside it with `.defenseclaw-kept` added, for example `config.yaml.defenseclaw-kept`.
+- **A home on another volume.** A file cannot be moved from another volume into the holding folder, so it is listed as refused. Change its owner with `sudo chown`, or move the home to the startup disk.
+- **The holding folder.** A repair that ends with nothing held removes it. Before you remove DefenseClaw for Mac, run the repair once more. If the folder is still there afterward, move each file named in the summary back as root, then remove the folder with `sudo rmdir`.
+
+</Accordion>
+</Accordions>
 
 ## OpenShell sandboxes
 
-On a Mac, sandboxes are OpenShell MicroVMs that work on a copy of your project; `defenseclaw sandbox pull <name> --apply` brings the changes back (see [sandboxes](/docs/sandboxes)). With sandboxes on, the app shows them in four places:
+**Preview.** The app's sandbox views are a Preview.
 
-- The menu bar lists active sandboxes, blocked destinations with **Unblock**, and waiting asks with **Approve** and **Reject**.
-- Notifications report a blocked destination you can unblock, an ask, a planted git repository, and hooks that cannot reach DefenseClaw. **Unblock for this sandbox** needs an unlocked Mac.
-- The **Overview** card shows counts of active sandboxes, blocked sites, asks and alerts.
-- The **Sandboxes** panel (`⌘⇧B`) lists sandboxes, their asks and the live activity feed, with stop, review, pull and undo actions.
+On a Mac, a sandbox runs on the Docker driver by default and mounts your project. With the MicroVM driver (Preview) it works on a copy of your project, and `defenseclaw sandbox pull <name> --apply` brings the changes back (see [sandboxes](/docs/sandboxes)). The task steps are in [Watch from the TUI or app](/docs/sandboxes/apps).
 
-The app never starts a harness session. It copies the `defenseclaw sandbox run` or `connect` command for you to paste into Terminal. It never installs OpenShell either; run `defenseclaw sandbox setup --install-openshell` in Terminal first.
+With sandboxes on, the app shows them in four places:
 
-The app shows the same sandboxes as the [Sandboxes panel in the TUI](/docs/tui#sandboxes-panel). It reads the daemon's `/api/v1/sandbox` API on every refresh (every 5 seconds by default). When a refresh fails it keeps the last good snapshot and says so. The status line names the gateway's driver: `(MicroVM)` or `(docker)`.
+| Where | What it shows |
+| --- | --- |
+| Menu bar | Active sandboxes, blocked destinations with **Unblock**, waiting asks with **Approve** and **Reject** |
+| Notifications | A blocked destination you can unblock, an ask, a planted git repository, hooks that cannot reach DefenseClaw |
+| **Overview** card | Counts of active sandboxes, blocked sites, asks and alerts, with **Open Sandboxes** |
+| **Sandboxes** panel (`⌘⇧B`) | Sandboxes, their asks and the live activity feed, with stop, review, pull and undo |
 
-Every button, notification and wizard field is listed below. The task steps are in [Watch from the TUI or app](/docs/sandboxes/apps).
+- The app shows the same sandboxes as the [TUI Sandboxes panel](/docs/tui-sandboxes#sandboxes-panel). It reads the daemon's `/api/v1/sandbox` API on every refresh (every 5 seconds by default) and keeps the last good snapshot when a refresh fails.
+- The status line names the gateway's driver: `(MicroVM)` or `(docker)`.
+- The app never starts a harness session. It copies the `defenseclaw sandbox run` or `connect` command for you to paste into Terminal.
+- The app never installs OpenShell. Run `defenseclaw sandbox setup --install-openshell` in Terminal first ([Sandbox wizard](#sandbox-wizard)).
 
 ### Menu bar
 
@@ -68,7 +85,7 @@ With sandboxes on, the popover has a **Sandboxes** section:
 
 ### Notifications
 
-With **Notify on sandbox blocked destinations and asks (with Unblock)** on (Settings, Notifications; on by default), the app posts:
+With **Notify on sandbox blocked destinations and asks (with Unblock)** on (Settings → Notifications; on by default), the app posts:
 
 | Event | Notification | Buttons |
 | --- | --- | --- |
@@ -77,49 +94,61 @@ With **Notify on sandbox blocked destinations and asks (with Unblock)** on (Sett
 | A new git repository in a mounted project | "`<sandbox>`: planted git repository" | **Review** |
 | Hooks that cannot reach DefenseClaw | "`<sandbox>`: hooks are not reaching DefenseClaw" | **Review** |
 
-**Unblock for this sandbox** needs an unlocked Mac and lifts the block for that one sandbox. Unblocking a host in every sandbox is a confirmed choice in the Sandboxes panel only. **Review**, or a click on the notification, opens the panel. Notifications name the destination and the sandbox, never request content. A destination blocked again within a minute does not notify again, and events from before the app started do not notify.
-
-### Overview card
-
-The Overview panel shows a **Sandboxes** card: the status line and counts of active sandboxes, blocked sites, waiting asks and alerts, with **Open Sandboxes**.
+- **Unblock for this sandbox** needs an unlocked Mac and lifts the block for that sandbox only. Unblocking a host in every sandbox is a confirmed choice in the Sandboxes panel only.
+- **Review**, or a click on the notification, opens the panel.
+- Notifications name the destination and the sandbox, never request content.
+- A destination blocked again within a minute does not notify again, and events from before the app started do not notify.
 
 ### Sandboxes panel
 
-Open **Sandboxes** in the sidebar (Govern) or press `⌘⇧B`. The sidebar item shows waiting asks. The header has the daemon's status line, your organization's policy when `openshell.admin` is set, **Copy run command** (`cd <project> && defenseclaw sandbox run claude`) and **Refresh**. When sandboxes are off the panel offers **Open Setup**; when unavailable, **Run sandbox doctor**.
+Open **Sandboxes** in the sidebar (Govern) or press `⌘⇧B`. The sidebar item shows waiting asks.
+
+- The header has the daemon's status line, your organization's policy when `openshell.admin` is set, **Copy run command** (`cd <project> && defenseclaw sandbox run claude`) and **Refresh**.
+- When sandboxes are off the panel offers **Open Setup**; when unavailable, **Run sandbox doctor**.
 
 | Part | What it has |
 | --- | --- |
-| Sandboxes | Name, Phase, Harness, Pack/Profile, Mode, Up, Sites (contacted and blocked), Alerts. |
-| Selected sandbox | Harness, project, skip-permissions mode, tool calls, hook events, last tool block, undo, run image, alerts. |
-| Asks | Each waiting ask with **Approve**, **Always…** (asks first) and **Reject**. |
-| Vault (Preview) | Your [vault](/docs/sandboxes/vault) secrets: name, host, status, source, last use and uses, never a value. **Confirm…** (for a secret captured from a sandbox, still **unconfirmed**), **Add…**, **Replace value…**, **Set host…**, **Rename…** and **Remove…** run `defenseclaw sandbox vault ...`; a value is typed hidden and sent on standard input. |
-| Activity | The 60 newest feed events. A blocked destination you can lift has an **Unblock** menu: **Only in** the sandbox, or **In every sandbox (always)…**, which asks first and adds the host to `openshell.egress.unblocked`. Private networks stay closed. |
+| Sandboxes | Name, Phase, Harness, Pack/Profile, Mode, Up, Sites (contacted and blocked), Alerts |
+| Selected sandbox | Harness, project, skip-permissions mode, tool calls, hook events, last tool block, undo, run image, alerts |
+| Asks | Each waiting ask with **Approve**, **Always…** (asks first) and **Reject** |
+| Vault (**Preview**) | Your [vault](/docs/sandboxes/vault) secrets: name, host, status, source, last use and uses, never a value. **Confirm…** (for a captured secret still **unconfirmed**), **Add…**, **Replace value…**, **Set host…**, **Rename…** and **Remove…** run `defenseclaw sandbox vault ...`; a value is typed hidden and sent on standard input |
+| Activity | The 60 newest feed events. A blocked destination you can lift has an **Unblock** menu: **Only in** the sandbox, or **In every sandbox (always)…**, which asks first and adds the host to `openshell.egress.unblocked`. Private networks stay closed |
 
 Actions for the selected sandbox:
 
 | Button | Runs |
 | --- | --- |
-| **Stop…** | Save or sync accessible work first, then `defenseclaw sandbox stop <name> --yes` after asking. `defenseclaw sandbox connect <name>` resumes it. A full-disk MicroVM with work not yet pulled keeps running and the stop exits `5`, even with `--yes`. |
-| **Review changes** | `defenseclaw sandbox review <name>` (sandboxes that mount their folder). |
-| **Undo…** | `defenseclaw sandbox undo <name> --yes` after asking. On a mounting sandbox it restores the pre-session snapshot. On a copy-mode sandbox it reverts the last `pull --apply`; later edits stay, and if one touched the same files nothing is reverted and Activity says why. |
-| **Copy connect command** | Copies the resume command. |
-| **Copy pull command** | Copies `defenseclaw sandbox pull <name>` for a review only. Add `--apply` to bring the work into your project, or `--branch` or `--patch-out FILE` to save it elsewhere. |
-| **Pull to branch** | `defenseclaw sandbox pull <name> --branch`: the work lands on branch `dc/<name>`. A change that can run code on your Mac is not brought back this way; run `defenseclaw sandbox pull <name> --apply` in Terminal, where it asks. |
+| **Stop…** | Save or sync accessible work first, then `defenseclaw sandbox stop <name> --yes` after asking. `defenseclaw sandbox connect <name>` resumes it. A full-disk MicroVM with work not yet pulled keeps running and the stop exits `5`, even with `--yes` |
+| **Review changes** | `defenseclaw sandbox review <name>` (sandboxes that mount their folder) |
+| **Undo…** | `defenseclaw sandbox undo <name> --yes` after asking. On a mounting sandbox it restores the pre-session snapshot. On a copy it reverts the last `pull --apply`; later edits stay, and if one touched the same files nothing is reverted and Activity says why |
+| **Copy connect command** | Copies the resume command |
+| **Copy pull command** | Copies `defenseclaw sandbox pull <name>` for a review only. Add `--apply` to bring the work into your project, or `--branch` or `--patch-out FILE` to save it elsewhere |
+| **Pull to branch** | `defenseclaw sandbox pull <name> --branch`: the work lands on branch `dc/<name>`. A change that can run code on your Mac is not brought back this way; run `defenseclaw sandbox pull <name> --apply` in Terminal, where it asks |
 
-The alerts are the same as in the TUI (see [Alerts and notifications](/docs/tui#alerts-and-notifications)). The actions are unavailable while the installation is read-only. The app never starts a harness session; it copies the command for Terminal.
+The alerts are the same as in the TUI ([Alerts and notifications](/docs/tui-sandboxes#alerts-and-notifications)). The actions are unavailable while the installation is read-only.
 
 ### Sandbox wizard
 
-**Setup → Sandbox** runs `defenseclaw sandbox setup --non-interactive` plus the flags your answers choose, like the [TUI wizard](/docs/tui#sandbox-wizard). Fields: the action (`setup`, or `doctor` to only check), **Claude Code** and **Codex** (at least one; defaults follow `openshell.harnesses`), **OpenShell telemetry off**, **Shell wrappers** and **Build images now**. Telemetry off is the default and writes to `~/.config/openshell/gateway.env`; off passes `--upstream-telemetry`. There is no mounts question: setup sets `compute_driver = "vm"` in the gateway's `gateway.toml`, restarts the gateway once, and every run works on a copy. The first run of each image prepares its MicroVM disk, which takes about a minute and 5 GB.
+**Setup → Sandbox** (Preview) runs `defenseclaw sandbox setup --non-interactive` with the flags your answers choose, like the [TUI wizard](/docs/tui-sandboxes#sandbox-wizard).
 
-The app never installs OpenShell. When OpenShell or e2fsprogs is missing, run this in Terminal first. It installs NVIDIA's `nvidia/openshell` Homebrew formula and e2fsprogs and starts the gateway with `brew services`:
+| Field | Notes |
+| --- | --- |
+| Action | `setup`, or `doctor` to only check |
+| **Claude Code**, **Codex** | At least one; defaults follow `openshell.harnesses` |
+| **OpenShell telemetry off** | On by default; writes to `~/.config/openshell/gateway.env`. Turn it off to pass `--upstream-telemetry`, which keeps OpenShell's telemetry on |
+| **Shell wrappers** | Run `claude` and `codex` sandboxed when you type them |
+| **Build images now** | Build the images during setup |
+
+The wizard answers no to the MicroVM question, so the gateway uses the Docker driver. To use MicroVMs (Preview), run `defenseclaw sandbox setup` in Terminal and answer yes to the MicroVM question. On the MicroVM driver every run works on a copy, and the first run of each image prepares a MicroVM disk of about 5 GB, which takes about a minute.
+
+When OpenShell is missing, run this in Terminal first. It installs NVIDIA's `nvidia/openshell` Homebrew formula and starts the gateway with `brew services`. For MicroVMs it also installs e2fsprogs:
 
 ```bash
 defenseclaw sandbox setup --install-openshell
 ```
 
-On OpenShell 0.1.1 to 0.1.5, which run no new sandbox, the same command upgrades OpenShell to 0.1.9 in place, which restarts the gateway. Setup keeps the release you have while a MicroVM sandbox runs, so save or sync each guest’s work first, then stop it with `defenseclaw sandbox stop NAME`; a failed disk sync can lose later changes.
+On OpenShell 0.1.1 to 0.1.5, which run no new sandbox, the same command upgrades OpenShell to 0.1.9 in place and restarts the gateway. Setup keeps the release you have while a MicroVM sandbox runs, so save or sync each guest’s work first, then stop it with `defenseclaw sandbox stop NAME`. A failed disk sync can lose later changes.
 
 ### Config editor
 
-**Setup → Config Editor** has an **OpenShell Sandboxes** section for the `openshell:` keys, with the same read-only rules as the [TUI config editor](/docs/tui#sandbox-settings-in-the-config-editor). In a `managed_enterprise` install the whole section is read-only.
+**Setup → Config Editor** has an **OpenShell Sandboxes** section for the `openshell:` keys, with the same read-only rules as the [TUI config editor](/docs/tui-sandboxes#sandbox-settings-in-the-config-editor). In a `managed_enterprise` install the whole section is read-only.

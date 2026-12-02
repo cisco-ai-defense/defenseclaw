@@ -11,7 +11,7 @@ keywords:
 
 `~/.defenseclaw/config.yaml` is the source of truth for every decision an administrator makes. Setup commands, `defenseclaw config set` and the policy commands change it through one writer that validates before it writes; on a per-user install you can also edit it by hand. The running gateway validates the whole file on change and swaps in a new policy generation, so most changes need no restart; a change that does not validate leaves the previous generation running. The model behind this is on [Source of truth](/docs/reference/source-of-truth); the keys that need a restart are under [Reload without restart](#reload-without-restart).
 
-The current schema is `config_version: 9`. `defenseclaw config reference --format json-schema` prints the schema of every section with allowed values, and `defenseclaw config validate` checks a file. A version 8 file (written by 0.8.5 to 0.8.10) is migrated in memory when the gateway loads it; see [Migrate to config version 9](/docs/reference/migrate-v9).
+The current schema is `config_version: 9`. `defenseclaw config reference --format json-schema` prints the schema of every section with allowed values, and `defenseclaw config validate` checks a file.
 
 A refusal of an enumerated key lists only the values you can type: `guardrail.hook_fail_mode` lists `open` and `closed`, not an empty entry. `guardrail.connector` and `claw.mode` take the spellings `claude-code` and `claude_code`, in any letter case, and are read as `claudecode`. Words in the OpenShell settings (for example `enterprise.openshell.install`) mean the same in any letter case. On a managed standalone Linux or macOS host, `defenseclaw-gateway config validate` refuses a required sandbox pack that `ensure` refuses.
 
@@ -30,7 +30,7 @@ Where each file lives on macOS and Linux is under [What the install creates](#wh
 | Kind | Files | What to do |
 | --- | --- | --- |
 | Derived (rendered from `config.yaml`) | `custom-providers.json`, `hooks/<connector>-hook.sh`, the composed rule packs and compiled admission (the last two live in memory) | Never edit. Doctor reports drift. Regenerate with `defenseclaw doctor --fix` (providers) or `defenseclaw-gateway restart` (hook scripts). |
-| Evidence (what was applied) | `config.generation.json`, `hook_contract_lock.json`, `migration-v9.json`, `config.yaml.v8.bak`, `data.json.migrated-v9` | Keep; they explain how the file got here. |
+| Evidence (what was applied) | `config.generation.json`, `hook_contract_lock.json` | Keep; they explain how the file got here. |
 | Runtime state (what was seen or done) | `audit.db`, `doctor_cache.json`, `judge_bodies.db`, quarantine records, the AI-discovery inventory | Reported, never policy. |
 
 `config.generation.json` records the generation counter, the SHA-256 of the file the writer last wrote, the actor and the reason. `config.yaml.lock` is the lock the Go and Python writers share. `hooks/`, `hook_contract_lock.json` and `connector_backups/` appear once a connector is set up; `backups/` holds the timestamped copies that commands such as `setup redaction` write before changing `config.yaml`. A `policies/rego/data.json` left over from an upgrade is ignored. `gateway.jsonl` exists only when an optional `kind: jsonl` destination explicitly uses that path.
@@ -87,7 +87,6 @@ In `~/.defenseclaw`, `%USERPROFILE%\.defenseclaw` on Windows, or `DEFENSECLAW_HO
 | `config.yaml` | Your configuration. | Use `defenseclaw config set` or the setup commands. The gateway applies a valid edit and keeps the previous policy if an edit is invalid; run `defenseclaw config validate` first when you edit by hand. |
 | `config.generation.json` | Generation, SHA-256, actor and time of each write to `config.yaml`. | No. |
 | `custom-providers.json` | Custom LLM providers, derived from `llm_providers`. | No. `defenseclaw doctor --fix` regenerates it. |
-| `config.yaml.v8.bak`, `migration-v9.json` | Kept by the `config_version` 9 migration. | Read them. `defenseclaw config migrate --ack` marks the record read. |
 | `.env` | Protected tokens and API keys. | No. Never print it. Use `defenseclaw keys`. |
 | `audit.db` | The local audit database (SQLite). | No. Do not open it with a second writer or attach it to a ticket. |
 | `gateway.log` | The gateway's output. | Read it locally; check excerpts before sharing. |
@@ -150,7 +149,7 @@ Splunk destinations below require them. Omit those destinations if you do not us
 them. Validation is read-only and refuses an unresolved credential reference.
 
 ```yaml
-config_version: 9             # current schema; `defenseclaw migrate` rewrites a v8 file (the old file stays as config.yaml.v8.bak)
+config_version: 9             # current schema
 
 claw:
   mode: claudecode             # the primary connector; setup aliases select this with --connector.
@@ -446,7 +445,7 @@ llm_providers:
 
 update:
   check: true                  # the once-a-day "new release available" notice
-  channel: stable              # the only channel
+  channel: stable              # the only channel; empty means stable
   source: ""                   # "" = the official GitHub releases, else an https mirror
 
 # Notifier webhooks remain separate from telemetry routing.
@@ -470,13 +469,13 @@ Defaults from the loader. Omitted keys take these values.
 | Key | Default | What it does |
 | --- | --- | --- |
 | `data_dir` | `~/.defenseclaw` | The data directory. `DEFENSECLAW_HOME` relocates it. Restart required. `defenseclaw config set data_dir` seeds the rule packs and Rego policies under the new directory (packs already there are kept), and the CLI resolves the omitted paths below under it as the gateway does. |
-| `observability.local.path`, `observability.local.judge_bodies_path` | `<data_dir>/audit.db`, `<data_dir>/judge_bodies.db` | The audit store and the retained judge bodies. The 0.8.x top-level `audit_db` and `judge_bodies_db` keys are refused; `defenseclaw migrate` moves them here. |
+| `observability.local.path`, `observability.local.judge_bodies_path` | `<data_dir>/audit.db`, `<data_dir>/judge_bodies.db` | The audit store and the retained judge bodies. Top-level `audit_db` and `judge_bodies_db` keys are refused. |
 | `quarantine_dir`, `plugin_dir`, `policy_dir` | `<data_dir>/quarantine`, `plugins`, `policies` | Quarantined files, connector plugins, policy assets. |
 | `environment` | detected (`macos`, `windows`, `linux`, ...) | Stamped on every record. Restart required. |
 | `tenant_id`, `workspace_id`, `discovery_source` | empty | Identity stamped on every record. Restart required. |
 | `deployment_mode` | empty | `managed_enterprise` on a managed device. Restart required. |
 | `claw.mode` | `openclaw` | The primary connector. With several active it names the first; the OTel attribute `defenseclaw.claw.mode` is set only while a single connector is active. |
-| `claw.home_dir`, `claw.config_file` | `~/.openclaw`, `~/.openclaw/openclaw.json` | Where the OpenClaw install is looked up, and the home and `openclaw.json` that the OpenClaw connector patches (honoured since 1.0.10). A `config_file` left at its default follows a moved `home_dir`. |
+| `claw.home_dir`, `claw.config_file` | `~/.openclaw`, `~/.openclaw/openclaw.json` | Where the OpenClaw install is looked up, and the home and `openclaw.json` that the OpenClaw connector patches. A `config_file` left at its default follows a moved `home_dir`. |
 | `claw.workspace_dir` | empty | Set by `setup <connector> --workspace` or `config set`; scopes hooks to one folder, and setup without `--workspace` keeps it ([Per-connector files](#per-connector-files)). |
 | `gateway.host`, `gateway.port` | `127.0.0.1`, `18789` | The upstream agent gateway (OpenClaw and ZeptoClaw fleet link). |
 | `gateway.fleet_mode` | `auto` | `auto`, `enabled` or `disabled`: when to dial `host:port` ([OpenClaw fleet link](#openclaw-fleet-link)). |
@@ -516,12 +515,12 @@ Defaults from the loader. Omitted keys take these values.
 | `guardrail.judge.max_parallel` | Automatic | Most judge calls sent to the judge model at once. Unset uses `1` for loopback/private endpoints and no limit for public endpoints; explicit `0` means no limit. With a limit, tool-call judging goes first. See [A judge on a local model](/docs/guardrail/llm-judge#run-a-local-model). |
 | `guardrail.judge.extra_body` | empty | Additional JSON fields for a judge using an OpenAI-compatible endpoint. Judge-owned request fields and authentication keys are refused when the config loads. See [Lemonade and Gemma 4](/docs/guardrail/llm-judge#run-a-local-model). |
 | `guardrail.judge.injection`, `.pii`, `.pii_prompt`, `.pii_completion`, `.tool_injection`, `.exfil` | `true` | Which judge categories run when the judge is enabled. |
-| `guardrail.judge.intent_scope` | `shadow` | The check for a tool call that sends data to a place your task does not name ([`INTENT-SCOPE-SEND`](/docs/guardrail/llm-judge#what-the-tool-judge-sees)): `shadow` records the finding in a judge event and a log line and leaves the verdict alone, `off` does not look. Releases before 1.0.10 refuse this key. |
+| `guardrail.judge.intent_scope` | `shadow` | The check for a tool call that sends data to a place your task does not name ([`INTENT-SCOPE-SEND`](/docs/guardrail/llm-judge#what-the-tool-judge-sees)): `shadow` records the finding in a judge event and a log line and leaves the verdict alone, `off` does not look. |
 | `guardrail.judge_sweep` | `true` | Run the full judge on content the regex triage found no signal in. |
-| `guardrail.include_hook_event_content` | `false` | Add the connector event text a hook sent to Cisco AI Defense (Claude Code compact summaries, loaded instructions, config changes, elicitations, notifications, stop errors, subagent text) to `hook_decision` records as `gen_ai.input.messages`, at most 32 KiB, through the destination's redaction profile. It goes to the local audit log and every destination that collects `guardrail.evaluation`. Off by default: it is session content. The content is inspected either way, with the same verdict. In managed mode the administrator's `config.yaml` sets it. Releases before 1.0.11 refuse this key. |
+| `guardrail.include_hook_event_content` | `false` | Add the connector event text a hook sent to Cisco AI Defense (Claude Code compact summaries, loaded instructions, config changes, elicitations, notifications, stop errors, subagent text) to `hook_decision` records as `gen_ai.input.messages`, at most 32 KiB, through the destination's redaction profile. It goes to the local audit log and every destination that collects `guardrail.evaluation`. Off by default: it is session content. The content is inspected either way, with the same verdict. In managed mode the administrator's `config.yaml` sets it. |
 | `guardrail.retain_judge_bodies`, `.judge_persist_queue_depth` | `true`, `1024` | Keep raw judge bodies in `judge_bodies.db`, and the async write queue depth. Restart required. |
 | `guardrail.hook_self_heal`, `.hook_self_heal_debounce_ms` | `true`, `500` | Re-install a deleted DefenseClaw hook block while the gateway runs. Restart required. |
-| `guardrail.chains.root_scope` | `false` | Managed devices: also evaluate tool-call chains across the sessions of one `root_session_id` a [trusted connector](/docs/enterprise/trusted-connectors#follow-one-piece-of-work-across-sessions) sends. No effect on a per-user install. 1.0.6 and later. |
+| `guardrail.chains.root_scope` | `false` | Managed devices: also evaluate tool-call chains across the sessions of one `root_session_id` a [trusted connector](/docs/enterprise/trusted-connectors#follow-one-piece-of-work-across-sessions) sends. No effect on a per-user install. |
 | `guardrail.protected_files.on_change`, `.paths` | `alert`, built-in list | The [protected-file watch](/docs/guardrail/protected-files): alert on an agent's change to SSH authorized keys, shell startup files and autostart entries; `restore` (opt-in) puts the content back; `off` turns it off. Restart required. |
 
 When `gateway.api_bind` is empty the sidecar uses `127.0.0.1` ([bind address](/docs/reference/gateway-api#bind-address)). The `openshell:` block is under [OpenShell sandbox settings](#openshell-sandbox-settings).
@@ -538,9 +537,9 @@ For an API-key inspection sent to `/api/v1/inspect/chat`, an unset, null or empt
 | `guardrail.profile_assignments` | `[]` | Ordered list of `{profile, match}`. `match` takes `groups`, `users`, `connectors` and `agents`; at least one is required. Keys combine with AND, values of one key with OR. When several assignments match, the profile that covers the others, or their strictest combination, applies. `agents` entries are `agt-` followed by 16 hex digits. At most 4,096 assignments fit the schema; the whole config also has a 65,536 YAML node limit. |
 | `guardrail.default_profile` | `""` | The profile for subjects no assignment matches. Empty keeps the `guardrail.*` settings. |
 | `ai_discovery.ide_inventory` | `all` | IDE extension and plugin inventory scope: `all`, `ai_only` or `off`. See [IDE plugin inventory](/docs/ai-discovery#ide-plugin-inventory). |
-| `ai_discovery.include_skill_content_hashes` | `true` | Read skill-folder contents to compute content fingerprints and skill facts. Set `false` to keep skill discovery without those content reads or attached facts. Per-user and standalone installs apply changes on reload. Secure Client requires a restart. |
+| `ai_discovery.include_skill_content_hashes` | `true` | Read skill-folder contents to compute content fingerprints and skill facts. Set `false` to keep skill discovery without those content reads or attached facts. Per-user and standalone installs apply changes on reload. |
 | `ai_discovery.include_user_principal` | `false` | Send the user's directory principal and Kerberos principal on every record that carries identity (hook decisions, tool activity, agent, model and tool spans, `identity.observed`). Off, records keep the domain, directory, assurance, session kind and client address but no principal. |
-| `ai_discovery.signature_packs` | `[]` | Signature pack files to load. Since `config_version: 9` only listed packs load; the migration lists and pins the packs it finds in `<data_dir>/signature-packs/`. |
+| `ai_discovery.signature_packs` | `[]` | Signature pack files to load. Only listed packs load. |
 | `ai_discovery.signature_pack_digests` | `{}` | The sha256 of each pack file, keyed by its path. A pack with a digest loads only when it matches; on a managed standalone device a pack without one does not load, and an apply (`ensure`) refuses a config whose pack file does not match its digest or has none. |
 | `ai_discovery.trusted_ad_child_domains` | `[]` | Child domains of the joined Active Directory realm whose SSSD accounts are verified on Linux (`emea.corp.example.com`). An account of a child domain that is not listed gets no domain, realm, directory or principal, so no `users` assignment matches it. Empty trusts the joined domain only. See [Child domains of the joined realm](/docs/enterprise/identity-sources#child-domains-of-the-joined-realm). |
 
@@ -551,7 +550,7 @@ then the global `guardrail.*` value. For `block_at` and `alert_at` the chain end
 with the rule pack's default, and they take `CRITICAL`, `HIGH`, `MEDIUM`
 or `LOW`. A profile `mode` is `observe` or `action`. Profile names are lower
 case letters, digits, `-` and `_`. Only verified users and groups select a
-profile, and the Secure Client profile rejects all three guardrail keys.
+profile.
 `defenseclaw config validate` reports an unknown profile name, an empty
 `match`, a malformed agent identity and a forbidden key. See
 [User- and group-based policies](/docs/guardrail/user-and-group-policies) for
@@ -628,7 +627,7 @@ for skills the scanner gate (`scanners.skill_scanner.fail_on_severity` and
 `review_queue_min`), `admission.defaults`, and the built-in policy. The
 built-in policy quarantines `critical` and `high`, warns on `medium`, `low` and
 `info`, except that balanced MCP servers warn on `high`, `medium` and `low` as
-well. Secure Client keeps its separate admission actions. The built-in first-party lists name the `codeguard` skill and the
+well. The built-in first-party lists name the `codeguard` skill and the
 `defenseclaw` plugin. A severity nothing covers fails closed.
 
 ### Block and allow lists
@@ -674,7 +673,7 @@ The skill scanner and MCP scanner settings live under `scanners` ([Scanners](/do
 | `scanners.mcp_scanner.analyzers` | `[]` | A list of `api`, `yara`, `llm`, `behavioral` and `readiness`. `[]` is automatic: YARA, plus the LLM analyzer when its model and key are ready. |
 | `scanners.mcp_scanner.scan_prompts`, `scan_resources`, `scan_instructions` | `false` | Also scan prompts, resources or server instructions. |
 | `scanners.mcp_scanner.judge_source`, `llm` | `inherit` | As for the skill scanner. |
-| `scanners.mcp_scanner.unverified_server` | `warn` | What `defenseclaw mcp set` and the gateway's install admission do with a server they could not verify: its scan did not finish (a timeout, an unresolved hostname, a launcher that exited, an unreachable URL), or an OpenCode command is outside the trusted install prefixes. `warn` adds or keeps it with a warning and an audit record, and the gateway scans it again later. `block` refuses it, and the gateway blocks and disables it (the strict setting). Unset is `warn` on managed standalone and per-user hosts. Secure Client uses its separate closed admission. Completed HIGH scanner findings follow `admission.mcp.actions.high`: balanced warns and audits; `quarantine` refuses under an explicit strict setting. CRITICAL still refuses by default. |
+| `scanners.mcp_scanner.unverified_server` | `warn` | What `defenseclaw mcp set` and the gateway's install admission do with a server they could not verify: its scan did not finish (a timeout, an unresolved hostname, a launcher that exited, an unreachable URL), or an OpenCode command is outside the trusted install prefixes. `warn` adds or keeps it with a warning and an audit record, and the gateway scans it again later. `block` refuses it, and the gateway blocks and disables it (the strict setting). Unset is `warn` on managed standalone and per-user hosts. Completed HIGH scanner findings follow `admission.mcp.actions.high`: balanced warns and audits; `quarantine` refuses under an explicit strict setting. CRITICAL still refuses by default. |
 | `scanners.mcp_scanner.yara` | bundled rules | `include_bundled` (default `true`) and `extra_rules`, a list of `{path, digest}` files pinned by digest. A scan loads a file only when it matches its digest; a config whose pin does not match is refused when it is applied, and the gateway rejects a reload while a file does not match. |
 
 
@@ -685,14 +684,14 @@ The skill scanner and MCP scanner settings live under `scanners` ([Scanners](/do
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `update.check` | `true` | The once-a-day "new release available" notice in the CLI and TUI. Never shown in scripts, JSON output or CI. `DEFENSECLAW_NO_UPDATE_CHECK=1` also turns it off. |
-| `update.channel` | `stable` | The only channel. |
-| `update.source` | empty | Where release files are downloaded from: empty for the official GitHub releases, otherwise an `https://` base URL that serves the same release layout. It changes only where bytes come from. The signature check always uses the release identity compiled into DefenseClaw, so a mirror must serve the same signed `checksums.txt` and bundle. `DEFENSECLAW_REPO` is a deprecated alias. |
+| `update.channel` | `stable` | The only channel. `config.yaml` stores no value until you set one; an empty value means `stable`. |
+| `update.source` | empty | Where release files are downloaded from: empty for the official GitHub releases (`config get` shows their URL), otherwise an `https://` base URL that serves the same release layout. It changes only where bytes come from. The signature check always uses the release identity compiled into DefenseClaw, so a mirror must serve the same signed `checksums.txt` and bundle. `DEFENSECLAW_REPO` is a deprecated alias. |
 
 A managed device does not self-update. Mirror setup is on [Upgrade](/docs/get-started/upgrade#update-notices).
 
-### Removed in version 9
+### Retired keys
 
-A `config_version: 9` file that holds a key the schema retired fails validation. The retired keys and their replacements are listed in [Migrate to config version 9](/docs/reference/migrate-v9#keys-that-no-longer-exist).
+A file that holds a key the schema retired fails validation; `defenseclaw config validate` names the key.
 
 ### OpenClaw fleet link
 
@@ -708,14 +707,14 @@ When `guardrail.connectors` lists agents, the active connector comes from that r
 
 ### OpenClaw connector (`connectors.openclaw`)
 
-Optional keys that DefenseClaw 1.0.10 reads. With none set, the plugin is managed, OpenClaw and DefenseClaw run as one account and the hook mode is `auto`. A signed bundle that sets any of them must require `min_product_version` 1.0.10. The block is refused with the Secure Client integration. Setup, the plugin and the checks are on the [OpenClaw connector](/docs/connectors/openclaw) page.
+Optional keys. With none set, the plugin is managed, OpenClaw and DefenseClaw run as one account and the hook mode is `auto`. A signed bundle that sets any of them must require `min_product_version` 1.0.10. Setup, the plugin and the checks are on the [OpenClaw connector](/docs/connectors/openclaw) page.
 
 | Key | Default | What it does |
 | --- | --- | --- |
 | `connectors.openclaw.plugin_install` | `managed` | `managed`: setup writes the plugin into `extensions/defenseclaw` in the OpenClaw home. `external`: an administrator installed it at `plugin_dir`; DefenseClaw checks that its files equal this build and never writes or deletes them ([Administrator-installed plugin](/docs/connectors/openclaw#administrator-installed-plugin)). |
 | `connectors.openclaw.plugin_dir` | empty | Clean absolute path of the administrator-installed plugin, ending in a folder named `defenseclaw`. Used only with `plugin_install: external` and required there. Set it before `plugin_install`. |
 | `connectors.openclaw.operator_admin` | `true` | Ask OpenClaw for the `operator.admin` scope, used only to turn off a blocked skill, plugin or MCP server through OpenClaw. `false` keeps read, write and approvals; blocks are still enforced by DefenseClaw admission and inspection. |
-| `connectors.openclaw.hooks.mode` | `auto` | `auto` or `proxy`. `auto` uses the native plugin hooks on OpenClaw 2026.8.35 and later (with the guardrail proxy on Linux and macOS, alone on Windows) and the guardrail proxy below that. `proxy` keeps the 1.0.9 behaviour; refused on Windows ([Hook modes](/docs/connectors/openclaw#hook-modes)). |
+| `connectors.openclaw.hooks.mode` | `auto` | `auto` or `proxy`. `auto` uses the native plugin hooks on OpenClaw 2026.8.35 and later (with the guardrail proxy on Linux and macOS, alone on Windows) and the guardrail proxy below that. `proxy` uses the guardrail proxy only; refused on Windows ([Hook modes](/docs/connectors/openclaw#hook-modes)). |
 | `connectors.openclaw.hooks.prompt_gate` | `false` | Check every user prompt in `before_agent_run` before the model reads it; blocks it in action mode. Always on in native mode (Windows), where it is the only request check ([Prompt gate](/docs/connectors/openclaw#prompt-gate)). |
 | `connectors.openclaw.plugin_account` | empty | OS account of the OpenClaw gateway when it is not the account of the DefenseClaw gateway (the [separate-user layout](/docs/connectors/openclaw#separate-users-linux-and-macos)). Linux and macOS only. Needs `plugin_install: external` and `plugin_token_file`. |
 | `connectors.openclaw.plugin_token_file` | empty | Clean absolute path where DefenseClaw publishes the plugin credential for `plugin_account`. Its folder must be owned by the DefenseClaw account and not writable by group or others. Needs `plugin_account`. |
@@ -726,9 +725,9 @@ Optional keys that DefenseClaw 1.0.10 reads. With none set, the plugin is manage
 
 ### Routing and observability behavior
 
-The `routing` block applies to OpenClaw and ZeptoClaw on the proxy's OpenAI-compatible Chat Completions path and, from 1.0.10, to Claude Code and Codex model calls that go through the gateway with `routing.route_only` (Linux, macOS and Windows). `defenseclaw keys list` discovers each non-empty `api_key_env`; the classifier never receives the key value. See [Semantic routing](/docs/routing/semantic-routing).
+The `routing` block applies to OpenClaw and ZeptoClaw on the proxy's OpenAI-compatible Chat Completions path and to Claude Code and Codex model calls that go through the gateway with `routing.route_only` (Linux, macOS and Windows). `defenseclaw keys list` discovers each non-empty `api_key_env`; the classifier never receives the key value. See [Semantic routing](/docs/routing/semantic-routing).
 
-Routing keys added in 1.0.10. Each one is optional; leaving it out keeps the 1.0.9 behavior. On a managed host they come from the admin `config.yaml` in the signed policy bundle, and a bundle that sets any of them needs `--min-product-version 1.0.10`.
+Each of these routing keys is optional. On a managed host they come from the admin `config.yaml` in the signed policy bundle, and a bundle that sets any of them needs `--min-product-version 1.0.10`.
 
 | Key | Values | Left out |
 | --- | --- | --- |
@@ -746,7 +745,7 @@ Routing keys added in 1.0.10. Each one is optional; leaving it out keeps the 1.0
 | `routing.sensitive.definition` | Your organization's definition of sensitive data, added to the question (at most 1024 bytes). | none |
 | `routing.systemone` | `use_decision_model` (reuse `decision_model`), `base_url`, `model`, `api_key_env`, `credential`, `timeout_ms` (default 300, at most 1000) | none. With Gemini Decision 1 every routed prompt goes to Google and `timeout_ms` should be `1000` ([privacy and latency](/docs/guardrail/decision-model#gemini-decision-1)). |
 | `routing.models[].apis` | `chat`, `messages`, `responses`, `converse`, `invoke`: API families the backend serves without translation | the provider default |
-| `routing.models[].credential` | protected credential name on a managed host; the gateway reads only it when it is set. A managed model with only `api_key_env` (1.0.9 configs) still reads the gateway service environment, and doctor warns to move the key to a credential | none |
+| `routing.models[].credential` | protected credential name on a managed host; the gateway reads only it when it is set. A managed model with only `api_key_env` still reads the gateway service environment, and doctor warns to move the key to a credential | none |
 | `routing.models[].bedrock` | `region`, `auth` (`passthrough`, `profile`, `instance_role`, `iam_credentials`) and the key names for gateway signing | none |
 | `routing.decisions[].conditions[].type` | `keyword`, plus `connector`, `api_family` and `request` (`has_tools`, `tool_turn`, `has_images`, `long_context`, and `tool_loop` with `routing.context.include_tool_names`) with the `rules` or `systemone` classifier | `keyword` only |
 | `routing.route_only.connectors` | `claudecode`, `codex`: hook connectors whose model calls go through the gateway for routing and usage only. On managed macOS and Windows the agent credential is not forwarded, so the bundle must give the gateway its own credential for each routed upstream (a `routing.models[].credential` of the same provider and base URL, or gateway Bedrock signing); validation refuses a bundle without one, because every model call would answer 503. `defenseclaw doctor` and `defenseclaw status` show one route-only row per connector (gateway readiness, agent config, Bedrock signing checks). On Linux and Windows, when another account holds the gateway API port, the gateway logs and audits it (`gateway-degraded`) and replaces the route credential once it owns the port again; on a Mac with more than one account doctor warns instead | none |
@@ -762,7 +761,7 @@ Routing keys added in 1.0.10. Each one is optional; leaving it out keeps the 1.0
 
 Rule and budget denies take effect only on a standalone managed device; on other installs they are reported in `defenseclaw routing status`, `doctor` and the audit log, and routing goes on. On a managed device a rule that names users, groups or agents treats a caller whose identity cannot be confirmed as matching a constraining rule and refuses on a deny rule; while the classifier is down every category rule applies, so their `allow` lists must share an alias. Budgets count the cost of agent calls: the computed cost (tokens times `observability.pricing`), else the cost the provider reported; a call with no known cost makes the spend unknown, and a deny budget then refuses on a managed device. Each managed host counts its own spend; with `routing.admin.budget_store` the store adds up the spend of every device and a host falls back to its own count while the store cannot be reached. Calls already running when a limit is reached still finish. Rules, budgets and visibility need DefenseClaw 1.0.10 or later (sign the bundle with `--min-product-version 1.0.10`). Which routing commands a standard user runs on a managed computer: [Managed commands](/docs/enterprise/managed-commands).
 
-A profile overlay intersects `allowed_aliases`, adds to `denied_providers`, and can only turn `allow_user_override` off: it is on only when `routing.allow_user_override` is `true` and no layer sets it to `false`. A profile that names an alias the floor does not allow fails validation. `routing.admin` and `routing.route_only` are refused with the Secure Client integration.
+A profile overlay intersects `allowed_aliases`, adds to `denied_providers`, and can only turn `allow_user_override` off: it is on only when `routing.allow_user_override` is `true` and no layer sets it to `false`. A profile that names an alias the floor does not allow fails validation.
 
 Omissions compile to an explicit effective policy; inspect it with `defenseclaw config show --effective --section observability` and `defenseclaw observability plan`. Destination kinds, buckets, routes and redaction are on [Observability](/docs/observability).
 
@@ -774,7 +773,7 @@ Omissions compile to an explicit effective policy; inspect it with `defenseclaw 
 
 ### Tokenomics and pricing
 
-`observability.tokenomics` records what every model call used and cost. `observability.pricing` is the price table it reads. Both are off or absent by default, and an absent block behaves exactly as before 1.0.10. See [Tokenomics](/docs/observability/tokenomics) for what a usage record holds and how cost is computed. On a managed host both blocks come from the admin `config.yaml` in the signed policy bundle, and a bundle that sets either one needs `--min-product-version 1.0.10`, even when the value is `enabled: false`.
+`observability.tokenomics` records what every model call used and cost. `observability.pricing` is the price table it reads. Both are off or absent by default. See [Tokenomics](/docs/observability/tokenomics) for what a usage record holds and how cost is computed. On a managed host both blocks come from the admin `config.yaml` in the signed policy bundle, and a bundle that sets either one needs `--min-product-version 1.0.10`, even when the value is `enabled: false`.
 
 Prices are never compiled into DefenseClaw. The gateway prices a call only from `observability.pricing` in `config.yaml`. A model with no entry has no cost, not a zero cost. On a managed host both blocks come from the admin `config.yaml` in the signed bundle.
 
@@ -833,7 +832,7 @@ The LLM block, regional Bedrock, Vertex and Azure backends and how doctor valida
 The `openshell:` block configures NVIDIA OpenShell 0.1 sandboxes, the [`defenseclaw sandbox`](/docs/reference/sandbox-cli) commands. You rarely edit it by hand: `sandbox setup` writes `enabled`, `harnesses` and `upstream_telemetry`, `sandbox enable` and `disable` keep `wrappers` in step with your shell rc files, `sandbox policy allow` and `block` edit the egress lists, and "always" answers are saved to `egress.unblocked` or `egress.block`. Pack contents, layering and admin limits are on [Sandbox policy](/docs/sandboxes/policy-packs).
 
 <Callout title="Where sandboxes run">
-Sandboxes run on Linux and on Apple-silicon Macs, with the DefenseClaw and OpenShell gateways running as your own user. On a Mac they are OpenShell MicroVMs that mount no host folders, so `openshell.workdir.mode` is always `copy` there. A standalone `managed_enterprise` install runs them for each signed-in person under the policy in `openshell.admin` and each guardrail profile ([Sandboxes on managed computers](/docs/enterprise/sandboxes)). On Windows, an Intel Mac and a Secure Client profile `/health` reports the `sandbox` subsystem as `disabled`.
+Sandboxes run on Linux and on Apple-silicon Macs, with the DefenseClaw and OpenShell gateways running as your own user. A Mac uses the Docker driver by default. The opt-in MicroVM driver (**Preview**) mounts no host folders, so `openshell.workdir.mode` is always `copy` on it. A standalone `managed_enterprise` install runs them for each signed-in person under the policy in `openshell.admin` and each guardrail profile ([Sandboxes on managed computers](/docs/enterprise/sandboxes)). On Windows and an Intel Mac `/health` reports the `sandbox` subsystem as `disabled`.
 </Callout>
 
 The selected sandbox policy pack supplies every default, the keys below override it, `sandbox run` options override those, and `openshell.admin` clamps the result. Keys the pack governs have no loader default, so an unset key follows the pack: `profile`, `yolo`, `workdir.mode`, `workdir.max_upload_mb`, `egress.ports`, `egress.large_upload_mb`, `egress.block_large_uploads`, `egress.feed` and `mcp.import`. The mask, unmask, block and allow lists add to the pack's lists. Some settings exist only in a pack: the approvals mode, the review list, `mcp.blocked_tools`, `mcp.project_servers`, `hooks.on_tamper`, and `hooks.on_silence` with `hooks.silence_after`.
@@ -941,7 +940,7 @@ openshell:
 | `upstream_telemetry` | `false` | Whether OpenShell's own anonymous usage telemetry stays on. `sandbox setup` turns it off in the OpenShell gateway's environment (`OPENSHELL_TELEMETRY_ENABLED=false`) unless you keep it (`--upstream-telemetry`), and records your choice here, on Linux and on a Mac whose gateway the Homebrew service runs. `sandbox doctor` reports a mismatch, and `--fix` repairs it. |
 | `token_delivery` | `provider` | How a sandbox receives its hook ingress credential. `provider`: as an OpenShell provider credential, so the agent only sees a placeholder, rotated on every start. `env`: as a plain `DEFENSECLAW_SANDBOX_TOKEN` variable the agent can read, kept for the sandbox's life. Both are revoked when the sandbox is deleted. See [Hook ingress](/docs/reference/gateway-api#hook-ingress). |
 
-For upgrades from 1.0.2–1.0.7, an existing `openshell.middleware.enabled` entry still loads in 1.0.8 but has no effect. Remove it from `config.yaml`; `config set` no longer accepts it. This compatibility allowance ends in 1.1.0.
+`openshell.middleware.enabled` is retired: an existing entry loads but has no effect, and `config set` refuses it. Remove it from `config.yaml`.
 
 **Host patterns** in `egress.block`, `egress.allow`, `egress.unblocked`, `admin.egress_block`, `admin.egress_allow_only` and a pack's egress lists are a host name, `*.<host>` (every subdomain, not the host), an IP address, or a CIDR prefix such as `198.51.100.0/24`. Addresses compare by value, so `2001:db8::1`, its uncompressed spelling and an IPv4-mapped spelling match one entry. A bare `*`, schemes, ports, paths, wildcards inside a name, and host names whose last label does not start with a letter (`127.1`, `0x7f000001`) are refused. Matching ignores case and a trailing dot. Only `admin.egress_block` widens a host name (`example.net` blocks its subdomains too); every other list matches exactly. Lists hold at most 4096 entries.
 
@@ -1049,16 +1048,15 @@ administrator-owned config: `/etc/defenseclaw/config.yaml` on Linux,
 `/opt/cisco/defenseclaw/etc/config.yaml` on macOS, and
 `C:\ProgramData\Cisco\DefenseClaw\etc\config.yaml` on Windows. The
 `enterprise` block tunes it. The config is rejected if the block appears in a
-config whose `deployment_mode` is not `managed_enterprise`. In the
-`secure_client` profile, `profile` is the only key allowed. For explanations
+config whose `deployment_mode` is not `managed_enterprise`. For explanations
 and examples, see the [enterprise settings reference](/docs/enterprise/configuration).
 
 | Key | Values (default) | OS | Notes |
 | --- | --- | --- | --- |
-| `enterprise.profile` | `secure_client` \| `standalone` (Windows and macOS: `secure_client`; Linux: `standalone`) | all | Linux accepts only `standalone` |
+| `enterprise.profile` | `standalone` | all | Set it on every OS. Linux accepts only `standalone` |
 | `enterprise.inspection.ai_defense.enabled` | bool (`false`) | all | Adds Cisco AI Defense to the local engine |
 | `enterprise.inspection.ai_defense.credential` | credential name | all | Lowercase letters, digits, and dashes; must be valid when AI Defense is enabled. Store the value with `enterprise secret set`. An inline `cisco_ai_defense.api_key` is rejected |
-| `enterprise.inspection.llm.credential` | credential name | standalone | Names the stored API key of the `llm:` block for the judge and the scanners. Store the value with `enterprise secret set`; `llm.api_key_env` and `.env` are not read when it is set. Refused under the Secure Client profile |
+| `enterprise.inspection.llm.credential` | credential name | standalone | Names the stored API key of the `llm:` block for the judge and the scanners. Store the value with `enterprise secret set`; `llm.api_key_env` and `.env` are not read when it is set. |
 | `enterprise.enrollment.mode` | `auto` \| `manifest` (`auto`) | all | With `manifest` you publish `targets.yaml` and the enumerator does nothing. On Windows the first install then needs `--manifest` (Setup: `MANIFEST=`) |
 | `enterprise.enrollment.include_users` | list | all | Linux and macOS: also enrolls these accounts, bypassing the uid range and the login-shell check; an account still gets a row only for an agent installed in it. Windows: accepted, but every profile is already a candidate, so it changes nothing |
 | `enterprise.enrollment.exclude_users` | list | all | Never enrolled; wins over every include. Linux and macOS also match a numeric uid |
@@ -1075,7 +1073,7 @@ and examples, see the [enterprise settings reference](/docs/enterprise/configura
 | `enterprise.coexistence.per_user_install` | `migrate` \| `block` \| `ignore` | — | Reserved: accepted and validated, no effect in this release |
 | `enterprise.coexistence.disable_self_update` | bool (`true`) | Windows | Sets `HKLM\SOFTWARE\Policies\Cisco\DefenseClaw\DisableSelfUpdate` only when the value is absent, which also stops the per-user `install.ps1`. On every managed host the update notice stays off and the per-user installer, upgrade and rollback refuse, whatever this key says |
 | `enterprise.network.https_proxy`, `enterprise.network.no_proxy` | proxy URL; host list | all | The gateway's outbound proxy: AI Defense, LLM providers (which need an `http://` proxy URL), the passthrough, webhooks, the remote model router and telemetry exporters go through it. Linux and macOS also set `HTTPS_PROXY` and `NO_PROXY` (both cases) in the gateway's service environment; the Windows gateway sets them in its own process. A change needs a gateway restart |
-| `enterprise.tetragon.mode` | `off` \| `consume` \| `observe` \| `enforce` (`consume`) | Linux | Use the Tetragon the computer runs as Plane C's process source (`consume`), also load DefenseClaw's policies in monitor mode (`observe`), or let two fixed kernel controls deny (`enforce`). Capped at `off` when Plane C is off. Windows and macOS accept and ignore it; the Secure Client profile refuses it. See [Tetragon (Linux)](/docs/enterprise/configuration) |
+| `enterprise.tetragon.mode` | `off` \| `consume` \| `observe` \| `enforce` (`consume`) | Linux | Use the Tetragon the computer runs as Plane C's process source (`consume`), also load DefenseClaw's policies in monitor mode (`observe`, **Preview**), or let two fixed kernel controls deny (`enforce`, **Preview**). Capped at `off` when Plane C is off. Windows and macOS accept and ignore it. See [Tetragon (Linux)](/docs/enterprise/configuration) |
 | `enterprise.tetragon.burn_in` | `0` or `24h` to `2160h` in whole hours (`168h`) | Linux | Covered agent time per enrolled user, with no would-block hit, before that user is enforced. `0` skips it and status warns. It counts hours of agent use, not calendar time |
 | `enterprise.tetragon.enforce_ack` | `sha256:` and 12 hex digits, a list of up to 4, or empty (empty) | Linux | The control-set digest you approved. A list approves several builds during a ring upgrade. Without a match the controls stay in monitor mode |
 | `enterprise.tetragon.customer_events` | `agent` \| `off` (`agent`) | Linux | Report the events of your own Tetragon policies when they hit an AI agent. `off` forwards nothing and keeps the counts. DefenseClaw never changes your policies |
@@ -1092,7 +1090,7 @@ and examples, see the [enterprise settings reference](/docs/enterprise/configura
 How each OS applies these keys to each connector is on
 [Machine policy](/docs/enterprise/machine-policy).
 
-The standalone lifecycle on Linux and macOS also requires `config_version: 9` (a `config_version: 8` file is migrated when it is applied),
+The standalone lifecycle on Linux and macOS also requires `config_version: 9`,
 `enterprise.profile: standalone` if you set it, and `data_dir` set to exactly
 `/var/lib/defenseclaw` (Linux) or `/opt/cisco/defenseclaw/runtime` (macOS). If
 you set `gateway.api_bind` or `gateway.api_port`, they must be `127.0.0.1` and
@@ -1134,7 +1132,7 @@ An entry carries only the sub-block (`bedrock`, `vertex` or `azure`) matching it
 
 The `domains` array drives the gateway's URL → instance lookup: when an inbound request URL (set on `X-DC-Target-URL` by fetch-interceptor agents, or recorded in the connector snapshot for native binaries) matches one of the listed hosts, the resolver applies this entry's TLS, `base_url` and sub-block posture. An entry that declares `base_url` should also list the matching host in `domains`.
 
-A `custom-providers.json` marked `_derived_from` is rendered from this section on config writes. Do not edit it: the gateway does not read its edits back, `defenseclaw doctor` reports drift in the **Custom-provider overlay** row, and `defenseclaw doctor --fix` regenerates it. An unmarked overlay with `request_overrides` is a **live input** the gateway still merges ([Custom providers](/docs/reference/migrate-v9#custom-providers)).
+A `custom-providers.json` marked `_derived_from` is rendered from this section on config writes. Do not edit it: the gateway does not read its edits back, `defenseclaw doctor` reports drift in the **Custom-provider overlay** row, and `defenseclaw doctor --fix` regenerates it. An unmarked overlay with `request_overrides` is a **live input** the gateway still merges.
 
 ## Agent Substrate settings (`substrate.*`)
 
@@ -1147,7 +1145,7 @@ A `custom-providers.json` marked `_derived_from` is rendered from this section o
 | `substrate.api.auth`, `.token_file`, `.credential_bundle` | `serviceaccount`, `/var/run/ate/token`, `/var/run/ate/credential-bundle.pem` | `serviceaccount` sends a projected token, `mtls` presents a pod certificate. Both are reread from disk. |
 | `substrate.supported_versions` | `>=1.0.0 <1.1.0` | Substrate versions DefenseClaw supports. |
 | `substrate.identity.issuer`, `.audience`, `.token_lifetime_seconds` | none, `defenseclaw`, `300` | The cluster's actor token issuer (unique per cluster), the audience DefenseClaw accepts and the token lifetime (300 s only: egress caches the token by actor name). |
-| `substrate.identity.actor_cert_oid` | none | Retired. Nothing reads it and no value is checked. A config that still sets it loads with a warning; remove it. It stops loading in 1.0.14. |
+| `substrate.identity.actor_cert_oid` | none | Retired. Nothing reads it and no value is checked. A config that still sets it loads with a warning; remove it. |
 | `substrate.identity.keys_url`, `.keys_ca_file` | the `idp` Service key set, the servicedns trust bundle | Where the gateway reads the actor-token keys, and the CA of that address. A unique issuer need not resolve. |
 | `substrate.identity.oidc`, `.workload_oidc` | none | Sign-in for people (`issuer`, `client_id`, `groups_claim`) and trusted CI identity providers (`issuer`, `audience`, and `subject` or `claims` naming the trusted workloads, for example `claims: {repository: acme/web}`; an entry without them is refused). A `subject` is exact or ends in `:*` or `/*` (for example `repo:acme/web:*`); a raw prefix such as `repo:acme/web*` or a bare `*` is refused. |
 | `substrate.services.actor`, `.admin` | `defenseclaw-actor.defenseclaw-system.svc.cluster.local`, `defenseclaw-admin.defenseclaw-system.svc.cluster.local` | The two gateway Services, fully qualified: actors resolve only names their egress policy lists, so the kit uses this exact name. Actors can reach only the actor Service. |
@@ -1204,11 +1202,10 @@ A `custom-providers.json` marked `_derived_from` is rendered from this section o
 
 ## Environment variables
 
-Every variable DefenseClaw reads, with defaults, is on [Environment variables](/docs/reference/env-vars). `DEFENSECLAW_HOME` relocates the data directory and `DEFENSECLAW_LLM_KEY` is the unified LLM key. On a managed standalone device some variables are ignored or may only tighten a setting ([Managed hosts](/docs/reference/env-vars#managed-hosts-and-the-environment)).
+Every variable DefenseClaw reads, with defaults and its managed-host policy, is on [Environment variables](/docs/reference/env-vars). Two settings people look for there live in `config.yaml` instead:
 
-There is no `DEFENSECLAW_GATEWAY_BIND`, `DEFENSECLAW_DATA_DIR` or `DEFENSECLAW_LOG_LEVEL`. Configure the sidecar API with `gateway.api_bind` and `gateway.api_port`, the guardrail proxy with `guardrail.host` and `guardrail.port` (`gateway.host` and `gateway.port` are the upstream agent gateway). For extra diagnostics set a variable from [Debug / verbose logging](/docs/reference/env-vars#debug--verbose-logging), such as `DEFENSECLAW_SIDECAR_DIAG=1`, in the gateway's environment and restart it.
-
-**Proxy variables.** The telemetry exporters (OTLP, Galileo, Splunk HEC, HTTP JSONL) follow `HTTPS_PROXY` and `NO_PROXY` from the gateway's environment; `enterprise.network.https_proxy` takes precedence, and loopback destinations connect directly. The proxy URL must be `http(s)://host[:port]`; with a user name or password the gateway logs a warning and the exporters connect directly. Restart the gateway from a shell that has the variables set. Whenever a proxy variable is set, the CLI and gateway add the instance-metadata endpoints (`169.254.169.254`, `169.254.170.2`, `fd00:ec2::254`) to `NO_PROXY`.
+- **Listeners and logging.** There is no `DEFENSECLAW_GATEWAY_BIND`, `DEFENSECLAW_DATA_DIR` or `DEFENSECLAW_LOG_LEVEL`. Configure the sidecar API with `gateway.api_bind` and `gateway.api_port`, and the guardrail proxy with `guardrail.host` and `guardrail.port` (`gateway.host` and `gateway.port` are the upstream agent gateway). For extra diagnostics set a variable from [Debug / verbose logging](/docs/reference/env-vars#debug--verbose-logging), such as `DEFENSECLAW_SIDECAR_DIAG=1`, in the gateway's environment and restart it.
+- **Proxy variables.** The telemetry exporters (OTLP, Galileo, Splunk HEC, HTTP JSONL) follow `HTTPS_PROXY` and `NO_PROXY` from the gateway's environment; `enterprise.network.https_proxy` takes precedence, and loopback destinations connect directly. The proxy URL must be `http(s)://host[:port]`; with a user name or password the gateway logs a warning and the exporters connect directly. Restart the gateway from a shell that has the variables set. Whenever a proxy variable is set, the CLI and gateway add the instance-metadata endpoints (`169.254.169.254`, `169.254.170.2`, `fd00:ec2::254`) to `NO_PROXY`.
 
 ## Per-connector files
 

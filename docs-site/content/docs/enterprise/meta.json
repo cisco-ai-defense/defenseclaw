@@ -12,8 +12,6 @@
     "macos",
     "mdm",
     "configuration",
-    "---Secure Client profile---",
-    "secure-client",
     "---Configure---",
     "enrollment",
     "machine-policy",

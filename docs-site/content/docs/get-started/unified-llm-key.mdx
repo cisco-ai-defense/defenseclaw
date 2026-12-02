@@ -113,7 +113,7 @@ defenseclaw keys check
   cwd="~/project"
   height={480}
   ariaLabel="Animated terminal replay of defenseclaw keys list, keys set and keys check: the judge key is missing, is saved with a hidden prompt, and the check passes."
-  caption="Recorded on DefenseClaw 1.0.4 on a host where the LLM judge is on for Claude Code. keys list shows what the current config needs, keys set writes to ~/.defenseclaw/.env (the value is never echoed), and keys check is the CI gate (exit 0). The running gateway keeps the key it loaded at start, so restart it after keys set."
+  caption="With the LLM judge on for Claude Code: keys list shows what the current config needs, keys set writes to ~/.defenseclaw/.env (the value is never echoed), and keys check is the CI gate (exit 0). The running gateway keeps the key it loaded at start, so restart it after keys set."
   frames={[
     { type: "cmd", text: "defenseclaw keys list", pauseMs: 700 },
     { type: "spacer" },
@@ -427,17 +427,6 @@ unreachable. A file marked `_derived_from` is derived from
 it. If that derived file drifts, `defenseclaw doctor` fails the
 **Custom-provider overlay** row and `defenseclaw doctor --fix` rewrites it.
 
-During the v9 migration, DefenseClaw imports an ordinary hand-written
-`custom-providers.json` from 0.8.x into `llm_providers`, then retires the old
-overlay. If any provider uses `request_overrides`, which `llm_providers`
-cannot represent, migration reports it and leaves the legacy file as a
-**live input**. The gateway continues to merge that overlay with
-`llm_providers` after config changes. `defenseclaw setup provider add` and
-`remove` copy its providers into `llm_providers` (without the overrides) and
-leave the file in place. Preserve and review the file until those request
-overrides are no longer needed; changing `llm_providers` alone does not remove
-them. See [v9 migration](/docs/get-started/upgrade).
-
 ```bash
 defenseclaw setup provider add \
   --name acme-internal-bedrock \
@@ -620,7 +609,7 @@ defenseclaw setup llm \
   --non-interactive
 ```
 
-When you write a Bedrock model into a config file yourself (`llm.model`, `guardrail.judge.llm.model` or a scanner's `llm.model`), the `bedrock/` prefix is optional: `bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0` and `us.anthropic.claude-haiku-4-5-20251001-v1:0` both use Bedrock. In 1.0.5 an id without the prefix made the administrator's `scan skill` report `Authentication failed` and `scan mcp` report an analyzer DNS error.
+When you write a Bedrock model into a config file yourself (`llm.model`, `guardrail.judge.llm.model` or a scanner's `llm.model`), the `bedrock/` prefix is optional: `bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0` and `us.anthropic.claude-haiku-4-5-20251001-v1:0` both use Bedrock.
 
 Auth modes:
 
@@ -661,18 +650,11 @@ defenseclaw setup llm \
   --non-interactive
 ```
 
-`defenseclaw doctor` calls
-[`_check_regional_provider_config`](https://github.com/cisco-ai-defense/defenseclaw/blob/main/cli/defenseclaw/commands/cmd_doctor.py)
-which fails fast when a regional sub-block is missing a required
-field, and runs
-[`_check_llm_reachable`](https://github.com/cisco-ai-defense/defenseclaw/blob/main/cli/defenseclaw/commands/cmd_doctor.py)
-to send a one-shot `max_tokens=1` ping through the resolved route.
+`defenseclaw doctor` fails fast when a regional sub-block is missing a required field. It also sends a one-shot, one-token request through the resolved route to check that the model is reachable.
 
 ## Reachability ping
 
-Pair any `setup llm` invocation with `--ping` to issue an immediate
-`llm.ping` after save. It returns `(ok, message)` and never raises,
-so the wizard stays usable when the network is flaky:
+Add `--ping` to any `setup llm` command to send a reachability probe right after the save. A failed probe prints a warning and does not undo the save, so setup stays usable when the network is flaky:
 
 ```bash
 defenseclaw setup llm \

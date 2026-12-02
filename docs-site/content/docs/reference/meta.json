@@ -9,10 +9,10 @@
     "sandbox-cli",
     "source-of-truth",
     "configuration",
-    "migrate-v9",
     "env-vars",
     "keys",
     "fail-modes",
-    "gateway-api"
+    "gateway-api",
+    "for-agents"
   ]
 }

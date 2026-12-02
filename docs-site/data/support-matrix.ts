@@ -48,7 +48,7 @@ interface GeneratedStatus {
 // Codes: S supported (verified live), P preview, U unsupported (refused by code), N not offered.
 // Order of each string: Linux, macOS, Windows. OSS connector cells: <status><observability>.
 export const generated: GeneratedStatus = {
-  asOf: '2026-10-03',
+  asOf: '2026-12-01',
   oss: {
     claudecode: 'SS SS SS',
     codex: 'SS SS SS',
@@ -58,7 +58,7 @@ export const generated: GeneratedStatus = {
     antigravity: 'SS SS SS',
     kiro: 'SS SS SS',
     opencode: 'SS SS SS',
-    amp: 'SS SS SS',
+    amp: 'SS PS SS',
     hermes: 'SS SS SS',
   },
   enterprise: {

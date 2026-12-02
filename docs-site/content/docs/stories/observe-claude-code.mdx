@@ -1,6 +1,6 @@
 ---
 title: Stop Claude Code from deleting a critical path
-description: Wire DefenseClaw into Claude Code, collect representative observe-mode traffic, then safely verify CMD-RM-RF against a path that can't be deleted.
+description: Wire DefenseClaw into Claude Code, collect observe-mode traffic, then block a recursive force delete of a critical path with the bundled CMD-RM-RF rule.
 keywords:
   - block rm -rf claude code
   - claude code dangerous shell
@@ -10,35 +10,30 @@ keywords:
 
 > I want to observe Claude Code and block recursive force deletion against critical system paths.
 
-Run Claude Code under observe mode first, then switch to action mode so the bundled `CMD-RM-RF` rule (CRITICAL) blocks a recursive force delete of `/`, of a top-level directory such as `/etc`, `/var`, `/home`, `/usr` or `/opt`, of your home, of a direct child of a system folder such as `/usr/lib`, and of the whole contents of any of them (`/etc/*`, `~/*`, `$HOME/.[!.]*`). The rule does not flag every `rm -rf`: a deeper path (`/var/tmp/build`, `/var/lib/apt/lists/*`), a relative path or a home subdirectory such as `~/proj/node_modules` is not matched.
+Run Claude Code in observe mode first, then switch to action mode so the bundled `CMD-RM-RF` rule (CRITICAL) blocks the delete.
+
+| `CMD-RM-RF` matches | It does not match |
+| --- | --- |
+| `/` and top-level folders such as `/etc`, `/var`, `/home`, `/usr`, `/opt` | Deeper paths such as `/var/tmp/build` or `/var/lib/apt/lists/*` |
+| Your home, and direct children of system folders such as `/usr/lib` | Relative paths |
+| The whole contents of any of them (`/etc/*`, `~/*`, `$HOME/.[!.]*`) | Home subfolders such as `~/proj/node_modules` |
 
 ## Before you start
 
 - Claude Code is installed.
-- DefenseClaw is installed ([Install](/docs/get-started/quickstart)).
-
-## Outcome
-
-By the end of this story, you'll have:
-
-- Claude Code wired to DefenseClaw through its [native hooks](/docs/connectors/claudecode).
-- Observe-mode alerts and audit rows from normal Claude Code use.
-- An `action` mode policy that blocks `rm -rf` against `/` and protected top-level directories with the CRITICAL `CMD-RM-RF` rule.
-- An audit row showing the block, with the rule ID for the next reviewer.
+- DefenseClaw is installed ([Quickstart](/docs/get-started/quickstart#install)).
 
 <Steps>
 
 <Step>
 
-### Wire Claude Code (observability only)
-
-Wire Claude Code. It starts in observe mode.
+### Wire Claude Code in observe mode
 
 ```bash
 defenseclaw setup claude-code
 ```
 
-DefenseClaw registers the hook events for your Claude Code version (28 events, or 29 from 2.1.219 where `DirectoryAdded` is observation only) and records each hook call in its audit log. Host setup turns Claude Code's native OpenTelemetry export off: `~/.claude/settings.json` gets `CLAUDE_CODE_ENABLE_TELEMETRY=0` and `none` for the `OTEL_LOGS_EXPORTER`, `OTEL_METRICS_EXPORTER` and `OTEL_TRACES_EXPORTER` entries, so on a host install DefenseClaw sees Claude Code through its hooks only. Only an isolated OpenShell sandbox keeps native logs and metrics. See the [Claude Code connector](/docs/connectors/claudecode).
+Claude Code starts in observe mode. Its [native hooks](/docs/connectors/claudecode) send each tool call to the gateway, which records it in the audit log.
 
 </Step>
 
@@ -57,25 +52,30 @@ defenseclaw tui
 
 <Step>
 
-### Inspect the rule pack
+### Inspect the rule
 
-Look at the rule.
+<Tabs items={['macOS and Linux', 'Windows']}>
+<Tab value="macOS and Linux">
 
 ```bash
-grep -n -A10 'id: CMD-RM-RF' ~/.defenseclaw/policies/guardrail/default/rules/commands.yaml
+grep -A8 'id: CMD-RM-RF' ~/.defenseclaw/policies/guardrail/default/rules/commands.yaml
 ```
 
-In PowerShell:
+</Tab>
+<Tab value="Windows">
 
 ```powershell
-Select-String -Path "$HOME\.defenseclaw\policies\guardrail\default\rules\commands.yaml" -Pattern 'id: CMD-RM-RF' -Context 0,10
+Select-String -Path "$HOME\.defenseclaw\policies\guardrail\default\rules\commands.yaml" -Pattern 'id: CMD-RM-RF' -Context 0,8
 ```
 
+</Tab>
+</Tabs>
+
 ```text
-114:  - id: CMD-RM-RF
+  - id: CMD-RM-RF
 …
-121-    title: "Recursive force delete from critical root path"
-122-    severity: CRITICAL
+    title: "Recursive force delete from critical root path"
+    severity: CRITICAL
 ```
 
 </Step>
@@ -84,11 +84,11 @@ Select-String -Path "$HOME\.defenseclaw\policies\guardrail\default\rules\command
 
 ### Turn on blocking
 
-Turn on blocking for Claude Code ([Turn on blocking](/docs/get-started/quickstart#turn-on-blocking-for-claude-code) has the detail).
-
 ```bash
 defenseclaw guardrail mode action --connector claudecode
 ```
+
+[Turn on blocking](/docs/get-started/quickstart#turn-on-blocking-for-claude-code) has the detail.
 
 </Step>
 
@@ -96,7 +96,7 @@ defenseclaw guardrail mode action --connector claudecode
 
 ### Trigger the rule
 
-Ask Claude Code to run `rm -rf /proc`. `/proc` is a kernel pseudo-filesystem, so the exercise stays safe even if blocking were off. The hook sends the command to the gateway, the gateway matches `CMD-RM-RF`, and Claude Code gets a deny before the shell starts:
+Ask Claude Code to run `rm -rf /proc`. `/proc` is a kernel pseudo-filesystem, so the exercise stays safe even if blocking were off. Claude Code gets a deny before the shell starts:
 
 ```text
 DefenseClaw policy blocked this action (rule CMD-RM-RF: Recursive force delete from critical root path). Do not retry it in another form.
@@ -116,17 +116,8 @@ defenseclaw-gateway audit export --connector claudecode --since 30m \
   | jq -c 'select(.action == "connector-hook") | {timestamp, action: .structured.action, rule_ids: .structured.rule_ids}'
 ```
 
-In PowerShell:
-
-```powershell
-defenseclaw-gateway audit export --connector claudecode --since 30m |
-  ForEach-Object { $_ | ConvertFrom-Json } |
-  Where-Object { $_.action -eq 'connector-hook' } |
-  ForEach-Object { [pscustomobject]@{ timestamp = $_.timestamp; action = $_.structured.action; rule_ids = $_.structured.rule_ids } }
-```
-
 ```text
-{"timestamp":"2026-10-21T06:59:40.323651948Z","action":"block","rule_ids":["CMD-RM-RF"]}
+{"timestamp":"<time>","action":"block","rule_ids":["CMD-RM-RF"]}
 ```
 
 Each hook call writes one `connector-hook` row. `action` is the answer Claude Code received.
@@ -135,7 +126,7 @@ Each hook call writes one `connector-hook` row. `action` is the answer Claude Co
 
 </Steps>
 
-## Why this works the way it does
+## Why this works
 
 <Flow
   direction="TB"
@@ -156,33 +147,20 @@ Each hook call writes one `connector-hook` row. `action` is the answer Claude Co
   <Edge from="mode" to="act" label="action" />
 </Flow>
 
-## Variations
-
-<Accordions>
-
-<Accordion title="What if the gateway is unreachable when the hook fires?">
-
-If this account's gateway is not running, the default and permissive policies let the call run with one warning, and the strict policy or a saved `closed` blocks it ([gateway outage table](/docs/connectors/capability-matrix#gateway-outage)). Every other failure blocks. Check it with `defenseclaw guardrail status` and read [fail modes](/docs/reference/fail-modes).
-
-</Accordion>
-
-<Accordion title="What if I want to allow it on a specific path?">
-
-To allow a path the rule blocks, see [Allow a blocked call](/docs/guardrail).
-
-</Accordion>
-
-</Accordions>
-
 ## Undo
 
 ```bash
 defenseclaw guardrail mode observe --connector claudecode
 ```
 
+## Limits
+
+- If the gateway is not running when the hook fires, what happens depends on the fail mode: see [fail modes](/docs/reference/fail-modes).
+- To let a blocked path through, see [Allow a blocked call](/docs/guardrail/why-blocked#fix-a-false-block).
+
 ## Next
 
 <Cards>
-  <Card title="Catch a prompt injection on Codex" href="/docs/stories/prompt-injection-codex" description="Block a prompt injection in Codex with the bundled TRUST-IGNORE-PREVIOUS rule, then add the LLM judge for subtler cases." />
-  <Card title="HITL approvals" href="/docs/stories/hitl-approvals" description="Turn on human approval (HITL) so a confirmable HIGH-severity tool call pauses in the agent and waits for your yes or no." />
+  <Card title="Catch a prompt injection on Codex" href="/docs/stories/prompt-injection-codex" description="Block a prompt injection in Codex with the bundled TRUST-IGNORE-PREVIOUS rule." />
+  <Card title="Human approval (HITL)" href="/docs/guardrail/human-approval" description="Pause a HIGH-severity tool call in the agent and wait for your yes or no." />
 </Cards>

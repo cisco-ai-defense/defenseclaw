@@ -28,6 +28,7 @@ The build pre-renders every docs page, every dynamic OG image, the FlexSearch in
 ## Quality gates
 
 ```bash
+npm run test:docs-style          # STYLE.md rules (lint-docs-style.ts) and their unit tests
 npm run validate-links          # internal MDX links and anchors
 npm run validate-snippets       # bash syntax in docs/ and site shell fences
 npm run test:policy-creator      # policy-creator unit tests
@@ -62,6 +63,11 @@ requires new mobile memory measurements. Search regression tests run in the
 Pages workflow before the static export.
 
 ## Authoring
+
+Read [`STYLE.md`](STYLE.md) before you write or review a page. It is the
+contract for voice, page shapes, status labels, what never goes on a public
+page, and when a diagram or chart earns its place. `npm run lint:style` prints
+every finding with its file and line.
 
 - All MDX lives under `content/docs/`. Add a page by dropping an MDX file and listing it in the local `meta.json`.
 - Frontmatter contract is defined in `source.config.ts` — extends Fumadocs' built-in schema with optional `keywords`, `updatedAt`, and `authors` arrays.

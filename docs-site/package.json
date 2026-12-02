@@ -10,6 +10,8 @@
     "postbuild": "tsx ./scripts/check-search-index-size.ts && tsx ./scripts/build-page-markdown.ts && tsx ./scripts/check-diagram-widths.ts && npm run validate-seo && npm run test:support-matrix",
     "start": "next start",
     "lint": "eslint .",
+    "lint:style": "tsx ./scripts/lint-docs-style.ts",
+    "test:docs-style": "tsx --test ./scripts/test-docs-style.ts",
     "validate-links": "tsx ./scripts/validate-links.ts",
     "validate-media": "tsx ./scripts/validate-media.ts",
     "validate-seo": "tsx ./scripts/validate-seo-output.ts",

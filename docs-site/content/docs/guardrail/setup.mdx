@@ -1,0 +1,142 @@
+---
+title: Set up and modes
+description: Turn on the DefenseClaw guardrail with defenseclaw setup guardrail, pick a rule pack (default, strict or permissive) and a mode (observe or action), and choose what a hook does when the gateway does not answer.
+keywords:
+  - defenseclaw setup guardrail
+  - DefenseClaw rule pack
+  - default strict permissive
+  - observe mode
+  - action mode
+  - defenseclaw guardrail mode
+  - defenseclaw guardrail use-pack
+  - hook fail mode
+---
+
+`defenseclaw setup guardrail` sets the connector, mode, scanner, judge, human approval and rule pack, then restarts the gateway. Three choices decide how hard the guardrail acts: the **rule pack**, the **mode** and the **hook fail mode**. Start with the `default` pack in `observe` mode, and move an agent to `action` when its alerts look right.
+
+## Before you start
+
+- DefenseClaw is installed and `defenseclaw doctor` passes ([Quickstart](/docs/get-started/quickstart)).
+- The agent you want to guard is installed. Each [connector page](/docs/connectors) lists what it needs.
+
+## Set it up
+
+<Steps>
+<Step>
+
+### Run setup
+
+```bash
+defenseclaw setup guardrail
+```
+
+Defaults are in brackets; Enter accepts them. On first setup, and when you change the mode, it also asks for the [hook fail mode](#hook-fail-mode). The picker's "never block" covers policy findings. With the `strict` pack, observe still blocks an agent that changes DefenseClaw's own files; the default and permissive packs raise a HIGH alert and do not block it ([Modes](#modes)). To build the command in the browser, use the [command generator](/docs/command-generator).
+
+</Step>
+<Step>
+
+### Or run it with no prompts
+
+```bash
+defenseclaw setup guardrail \
+  --non-interactive \
+  --connector claudecode \
+  --mode observe \
+  --rule-pack default \
+  --scanner-mode local \
+  --restart
+```
+
+`--non-interactive` (also `--accept-defaults` or `--yes`) skips every prompt; a missing flag takes the wizard default. The LLM judge stays off until you pass `--judge-model`. The saved detection strategy defaults to `regex_judge`, but with the judge off only the regex lane runs, so the setup summary and `guardrail status` show the strategy that runs: `regex_only`. The summary line reads `guardrail.detection_strategy: regex_only`. Every flag is on [Setup guardrail](/docs/reference/setup-guardrail).
+
+</Step>
+<Step>
+
+### Check it worked
+
+```bash
+defenseclaw doctor
+defenseclaw guardrail status
+defenseclaw alerts --limit 25
+```
+
+`guardrail status` shows the pack, mode and fail mode each connector resolves to. Setup writes the agent's hook entries (for Claude Code, into `~/.claude/settings.json`) and the hook scripts under `~/.defenseclaw/hooks`; on Windows the registered command runs `defenseclaw-hook.exe` through a small guarded launcher ([Claude Code paths](/docs/connectors/claudecode#files-defenseclaw-will-modify)). If the guardrail does not load or check calls, see [Fix setup problems](/docs/guardrail/setup-problems).
+
+</Step>
+</Steps>
+
+To undo setup, see [Turn it off](/docs/guardrail/disabling).
+
+## Rule packs
+
+A finding has a severity: CRITICAL, HIGH, MEDIUM or LOW. The rule pack holds the rules and sets the default lowest severity that blocks (`block_at`) and the lowest that alerts (`alert_at`).
+
+| Pack | Blocks | Alerts | Gateway not running (per-user install) | Pick it when |
+| --- | --- | --- | --- | --- |
+| `default` | CRITICAL | MEDIUM and up | The call runs, with a warning and a record | You want the shipped baseline |
+| `strict` | MEDIUM and up | LOW and up | The call is blocked | A missed attack costs more than a stopped call |
+| `permissive` | CRITICAL | HIGH and up | The call runs, with a warning and a record | Agents must stay available and you read alerts |
+
+A level you set yourself (globally, for a connector or in a profile) wins over the pack's level ([Block and alert levels](/docs/guardrail/thresholds)).
+
+```bash
+defenseclaw guardrail list-packs                          # packs, and which one each agent uses
+defenseclaw guardrail use-pack strict                     # every agent
+defenseclaw guardrail use-pack strict --connector codex   # one agent
+defenseclaw guardrail use-pack --clear --connector codex  # back to the global pack
+```
+
+The new pack applies on the gateway's next reload, with no restart. To pick a pack you wrote, run `defenseclaw guardrail use-pack PATH`. After you edit a pinned pack, run `defenseclaw guardrail use-pack NAME --repin` to pin the new digest. Validation and pinning in full: [Packs and rules](/docs/guardrail/rules).
+
+## Modes
+
+| Mode | What happens to a finding |
+| --- | --- |
+| `observe` | Recorded as an alert. Nothing is blocked and nothing asks you. This is the default. |
+| `action` | The levels apply: a finding at the block level is blocked, one at the alert level raises an alert. [Human approval](/docs/guardrail/human-approval) can ask you first for a finding below the block level. |
+
+With the `default` pack in action mode:
+
+| Finding | Human approval off | Human approval on (minimum HIGH) |
+| --- | --- | --- |
+| CRITICAL | Block | Block |
+| HIGH | Alert | Ask, or alert where the agent cannot ask |
+| MEDIUM | Alert | Alert |
+| LOW | Allow | Allow |
+
+Observe mode does not enforce policy findings, whatever the levels say. Hook fail mode and proxy availability still apply.
+
+<Callout type="warn">
+One rule still acts in observe mode: an agent that changes DefenseClaw's own files, such as a copy into `~/.defenseclaw` (rule `tamper.detector_state_write`). The `strict` pack blocks it in every mode, on a managed host that uses it too. The default and permissive packs, a managed install's default pack included, only raise a HIGH alert, in every mode; they do not block it.
+</Callout>
+
+```bash
+defenseclaw guardrail mode action                          # every agent
+defenseclaw guardrail mode action --connector claudecode   # one agent
+defenseclaw guardrail mode --clear --connector claudecode  # follow the global mode again
+```
+
+Switching an agent out of action mode runs the version check setup runs. If setup would refuse that agent's version in every mode, the command changes nothing and names the reason.
+
+## Hook fail mode
+
+The hook fail mode decides what a hook does when no gateway took the call: `open` lets the call run with a warning and a record, `closed` blocks it.
+
+| Install | With no saved fail mode | You can change it |
+| --- | --- | --- |
+| Per-user | The rule pack decides: `default` and `permissive` are `open`, `strict` is `closed` | `defenseclaw guardrail fail-mode closed` (add `--connector X` for one agent) |
+| Managed | `closed` | The administrator can choose `open`, which then applies only to a proven outage |
+
+The fail mode covers a gateway that is not running. These cases block in every fail mode:
+
+- The gateway answers with an error, or with an answer DefenseClaw cannot use.
+- The gateway took the call and gave no decision in time. One exception: on a per-user install in `open` mode, an ordinary Claude Code or Codex tool call that names nothing a protected file could be reached through runs with a warning.
+
+Every case, per install and per connector, is on [Fail modes](/docs/reference/fail-modes) and in the [gateway outage table](/docs/connectors/capability-matrix#gateway-outage).
+
+## Next
+
+- [How the guardrail works](/docs/guardrail): the path of one call and what each setting changes.
+- [Turn on blocking](/docs/get-started/quickstart#turn-on-blocking-for-claude-code): move one agent from observe to action.
+- [Several agents](/docs/guardrail/multi-connector): guard more than one agent with one gateway.
+- [Why was this blocked?](/docs/guardrail/why-blocked): read a block and fix a false one.

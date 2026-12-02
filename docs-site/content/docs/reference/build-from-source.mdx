@@ -41,7 +41,7 @@ defenseclaw init
 
 `make all` installs the editable Python CLI, builds and installs the Go gateway, updates your PATH and normally runs quickstart. `CONNECTOR=none` skips that first-run setup. The OpenClaw plugin is installed when `CONNECTOR=openclaw`.
 
-A source build reports the checked-in source version; do not present it as a published artifact. Running `make all` again in the same checkout reinstalls over your earlier build. It refuses to replace an install from a different checkout, a newer source build or a release install. `make install` and `scripts/install-dev.sh` install only into a fresh or separate development home.
+A source build reports the checked-in source version. Running `make all` again in the same checkout reinstalls over your earlier build. It refuses to replace an install from a different checkout, a newer source build or a release install. `make install` and `scripts/install-dev.sh` install only into a fresh or separate development home.
 
 ### Build from source on Windows
 

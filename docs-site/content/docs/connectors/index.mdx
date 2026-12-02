@@ -21,7 +21,7 @@ import { ConnectorOsMatrix } from '@/components/support-matrix';
 
 A connector is how DefenseClaw guards one coding agent. **Hook** connectors register with the agent's own hooks or plugin, and the agent keeps talking to its model provider directly. **Proxy** connectors send the agent's model traffic through the DefenseClaw guardrail proxy.
 
-Connectors are the adapter layer between agent frameworks and DefenseClaw. They share one Go interface, but each connector advertises only the capabilities its agent actually exposes. Proxy routing, lifecycle hooks, subprocess wrapping, telemetry and approval support therefore vary by connector.
+Each connector exposes only what its agent offers, so blocking, asking and telemetry differ per agent.
 
 ## Pick yours
 
@@ -29,7 +29,7 @@ Connectors are the adapter layer between agent frameworks and DefenseClaw. They 
 | --- | --- | --- | --- | --- |
 | [Claude Code](/docs/connectors/claudecode) | Hook | Prompts and tool calls | `PreToolUse` | Linux, macOS, Windows |
 | [Codex](/docs/connectors/codex) | Hook | Prompts and tool calls | No | Linux, macOS, Windows |
-| [GitHub Copilot CLI](/docs/connectors/copilot) | Hook | Tool calls | No: a confirmation blocks | Linux, macOS, Windows |
+| [GitHub Copilot CLI](/docs/connectors/copilot) | Hook | Tool calls; prompts from Copilot CLI 1.0.76 (replaced by a notice) | No: a confirmation blocks | Linux, macOS, Windows |
 | [Cursor](/docs/connectors/cursor) | Hook | Prompts and tool calls | No | Linux, macOS, Windows |
 | [Devin](/docs/connectors/devin) | Hook | Prompts and tool calls | No | Linux, macOS, Windows |
 | [Antigravity](/docs/connectors/antigravity) | Hook | `PreToolUse` | `PreToolUse` | Linux, macOS, Windows |
@@ -54,18 +54,33 @@ What each OS supports. Switch to **Enterprise** for the managed edition. The [su
 
 ZeptoClaw needs the guardrail proxy, which native Windows does not host. OpenClaw runs there in native hooks mode ([Hook modes](/docs/connectors/openclaw#hook-modes)).
 
-## OpenShell sandbox
+## What every connector shares
 
-`defenseclaw sandbox run <harness>` runs a coding agent in an NVIDIA OpenShell sandbox. The [sandbox guide](/docs/sandboxes/first-session) has setup and every command.
+Each connector page covers only what is specific to its agent. These facts apply to all of them and are said once:
 
-- **Run today:** [Claude Code](/docs/connectors/claudecode#in-an-openshell-sandbox), [Codex](/docs/connectors/codex#in-an-openshell-sandbox), [GitHub Copilot CLI](/docs/connectors/copilot#in-an-openshell-sandbox), [Kiro](/docs/connectors/kiro#in-an-openshell-sandbox), [Hermes](/docs/connectors/hermes#openshell-sandbox) and [Antigravity](/docs/connectors/antigravity#openshell-sandbox).
-- **Cannot run yet:** [OpenCode](/docs/connectors/opencode#in-an-openshell-sandbox), [Amp](/docs/connectors/amp#in-an-openshell-sandbox), [Cursor](/docs/connectors/cursor#in-an-openshell-sandbox) and [Devin](/docs/connectors/devin#in-an-openshell-sandbox) have not passed the required live sandbox hook check. OpenCode needs a fresh V2 run; the other three need a vendor account before an agent turn.
+| Topic | Where |
+| --- | --- |
+| Run `init` first, re-runs, the questions setup asks, add or replace an agent | [Set up and change connectors](/docs/connectors/switching-connectors) |
+| Every setup alias and its flags | [Setup aliases](/docs/connectors/aliases) |
+| What a gateway outage does, and which fail mode wins | [Gateway outage](/docs/connectors/capability-matrix#gateway-outage) and [Fail modes](/docs/reference/fail-modes) |
+| Turn one agent off and on, or remove it | [Turn a connector off](/docs/connectors/switching-connectors#turn-a-connector-off) |
+| What changes on a computer your organization manages | [On a managed computer](/docs/connectors/switching-connectors#on-a-managed-computer) |
+| Which agents run in an OpenShell sandbox | [OpenShell sandbox](/docs/connectors/capability-matrix#openshell-sandbox) |
+| Supported agent versions | [Hook contracts](/docs/connectors/compatibility) |
 
-OpenClaw and ZeptoClaw do not run in a sandbox.
+### Hook and proxy connectors
 
-## How a connector is structured
+| | Hook connector | Proxy connector |
+| --- | --- | --- |
+| Data path | The agent talks to its upstream directly. | The agent's model calls go through the guardrail proxy (port 4000 by default). |
+| Enforcement | Only the events the selected hook contract declares as blocking. | Request and response policy in the proxy, plus tool-call checks. |
+| Several at once | Yes, each with its own posture under `guardrail.connectors.<name>`. | No. A proxy connector owns the traffic plane. |
+| OS | Linux, macOS, Windows | Linux, macOS |
 
-Every connector implements one Go interface, defined in [`internal/gateway/connector/connector.go`](https://github.com/cisco-ai-defense/defenseclaw/blob/main/internal/gateway/connector/connector.go). Each connector reports only the capabilities its agent offers, so proxy routing, hooks, subprocess wrapping, telemetry and approval support differ per agent. Use the [capability matrix](/docs/connectors/capability-matrix) to compare them and the [hook contracts](/docs/connectors/compatibility) page for supported agent versions.
+<Accordions>
+<Accordion title="For contributors: how a connector is structured">
+
+Every connector implements one Go interface, defined in [`internal/gateway/connector/connector.go`](https://github.com/cisco-ai-defense/defenseclaw/blob/main/internal/gateway/connector/connector.go).
 
 | Method | Runs | Purpose |
 | --- | --- | --- |
@@ -78,40 +93,12 @@ Every connector implements one Go interface, defined in [`internal/gateway/conne
 | `Route` | On each proxied LLM request | Read the request signals the proxy needs. |
 | `SetCredentials` | At gateway boot | Give the connector the gateway token. |
 
-Two optional interfaces cover the rest. `HookEndpoint` lets a connector declare its hook route, for example `/api/v1/codex/hook`, which the gateway's API server registers when it starts. `NotifyEndpoint` does the same for an auxiliary notify bridge. Cursor and the other hook-only connectors share `hook_only.go`. Other connectors have a file of their own, such as `claudecode.go`, `codex.go` and `devin.go`.
+Two optional interfaces cover the rest. `HookEndpoint` lets a connector declare its hook route, for example `/api/v1/codex/hook`, which the gateway's API server registers when it starts. `NotifyEndpoint` does the same for an auxiliary notify bridge. Cursor and the other hook-only connectors share `hook_only.go`; others have a file of their own, such as `claudecode.go`, `codex.go` and `devin.go`.
 
-<Flow
-  direction="TB"
-  caption="When a connector is installed or removed. The gateway and the enterprise installer call Setup. The connector commands, switching connectors and uninstalling call Teardown, and VerifyClean then checks for leftovers."
->
-  <Node id="setup" kind="connector">{`Wire the agent in\nSetup backs up the config\nand adds the hooks`}</Node>
-  <Node id="teardown" kind="connector">{`Take it out\nTeardown restores the config`}</Node>
-  <Node id="verify" kind="connector">{`Check it is clean\nVerifyClean finds no leftovers`}</Node>
-  <Edge from="setup" to="teardown" label="on removal" variant="dashed" />
-  <Edge from="teardown" to="verify" label="then" />
-</Flow>
-
-<Flow
-  direction="TB"
-  caption="On every LLM request through the guardrail proxy. Authenticate accepts the gateway token (X-DC-Auth) or a loopback caller when no gateway token is set. Route reads the upstream, model, API key, stream flag and headers."
->
-  <Node id="agent" kind="agent">{`Agent\nLLM request`}</Node>
-  <Node id="auth" kind="connector">{`Check the caller\nAuthenticate`}</Node>
-  <Node id="route" kind="connector">{`Read the request\nRoute`}</Node>
-  <Edge from="agent" to="auth" label="proxied" />
-  <Edge from="auth" to="route" label="accepted" />
-</Flow>
-
-### Hook and proxy paths
-
-| | Hook connector | Proxy connector |
-| --- | --- | --- |
-| Data path | The agent talks to its upstream directly. | The agent's model calls go through the guardrail proxy (port 4000 by default). |
-| Enforcement | Only the events the selected hook contract declares as blocking. | Request and response policy in the proxy, plus tool-call checks. |
-| Several at once | Yes, each with its own posture under `guardrail.connectors.<name>`. | No. A proxy connector owns the traffic plane. |
-| OS | Linux, macOS, Windows | Linux, macOS |
+</Accordion>
+</Accordions>
 
 ## Next
 
-- [Hook contracts](/docs/connectors/compatibility): supported agent versions per connector.
+- [Capability matrix](/docs/connectors/capability-matrix): every connector's capabilities side by side.
 - [Upgrade](/docs/get-started/upgrade): connectors that were renamed or removed.

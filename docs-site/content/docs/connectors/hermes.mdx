@@ -1,6 +1,6 @@
 ---
 title: Hermes
-description: Guard the Hermes agent with DefenseClaw shell hooks that can block a tool call before it runs. Hook contracts, reload boundary, fail behavior, inventory, enterprise handling and the OpenShell sandbox image.
+description: Guard the Hermes agent with DefenseClaw shell hooks that can block a tool call before it runs.
 keywords:
   - DefenseClaw Hermes connector
   - Hermes hooks
@@ -11,92 +11,119 @@ keywords:
 
 import { ConnectorSupport } from '@/components/support-matrix';
 
-DefenseClaw adds hooks to the default profile's `config.yaml` and approves exactly those hook commands. DefenseClaw wires into the Hermes agent runtime through the effective default-profile `HERMES_HOME/config.yaml` (`%LOCALAPPDATA%\hermes\config.yaml` on native Windows when `HERMES_HOME` is unset) and exact approvals in `shell-hooks-allowlist.json`. This is a hook connector: Hermes talks to its model provider directly and no proxy is involved.
+DefenseClaw adds shell hooks to the `config.yaml` of Hermes's default profile and approves exactly those hook commands in `shell-hooks-allowlist.json`. This is a hook connector: Hermes talks to its model provider directly and no proxy is involved.
 
-On a per-user install, an explicitly saved `guardrail.hook_fail_mode` takes precedence over the selected tier. See the [gateway outage table](/docs/connectors/capability-matrix#gateway-outage) and [Fail modes](/docs/reference/fail-modes).
 ## Platform support
 
 <ConnectorSupport id="hermes" />
 
-| Platform | Status | Connector path |
+| Platform | Status | Notes |
 | --- | --- | --- |
-| macOS and Linux | **Supported** | Default-profile configuration and the portable Hermes command hook. Reload every affected Hermes host after lifecycle changes. |
-| Native Windows x64 | **Supported** | Hermes starts the protected `defenseclaw-hook.exe` directly (`shell=False`), with no DefenseClaw shell bridge. Hermes' own terminal tool uses its bundled Git Bash, which DefenseClaw neither needs nor manages. Reload every affected Hermes host after lifecycle changes. |
+| macOS and Linux | **Supported** | Default-profile `config.yaml` and the portable Hermes command hook. |
+| Native Windows x64 | **Supported** | Hermes starts the protected `defenseclaw-hook.exe` directly, with no shell bridge. Hermes's own terminal tool uses its bundled Git Bash, which DefenseClaw neither needs nor manages. |
 
-### macOS: Hermes 0.23 needs a launchd GUI session
-
-Hermes 0.23 starts or finds its gateway through the account's launchd domain. On macOS an account with no login session (`launchctl print gui/$(id -u)` fails with exit 125), such as one reached only over SSH while its desktop is logged out, gets `Error: Gateway inaccessible: service_manager_unavailable` from `hermes`, `hermes chat` and `hermes --cli`, and `hermes --tui` keeps retrying. This is Hermes behavior, not a DefenseClaw block; DefenseClaw hooks are not involved. To start Hermes there, either log in to the account at the Mac's screen once, or run the gateway in the foreground in a second terminal (`hermes gateway run`) and start Hermes in the first.
-
-Hermes can refuse a foreground terminal command that it classifies as a long-running server or watcher, including an ordinary `npm start`, before DefenseClaw receives a shell-hook event. This is a Hermes terminal decision; no DefenseClaw verdict or rule ID is available for that refusal.
-
-### 1.0.7 skill inventory limit
-
-In a per-user Hermes install using the action profile, vendor skills synchronized by a Hermes store, Nix, or Homebrew install can be treated as user-installed skills and quarantined. Allow a trusted skill by name, or use the observe profile for Hermes. The inventory does not yet have a trusted vendor-hash source for these installs.
-
-At startup, Hermes can ask for approval separately for each shell-hook event registered in its profile. A retained registration pointing at a disabled DefenseClaw hook can therefore produce repeated native approval prompts even though DefenseClaw is not evaluating calls. Check the profile's registered hook commands and the connector's setup/teardown status before approving a stale command; the prompts themselves are issued by Hermes.
+Supported Hermes versions are in [Hook contracts](/docs/connectors/compatibility). Setup prints the installed version and the contract it needs, and refuses Hermes in observe and action mode, without changing anything, when no contract covers it. A Hermes git install that prints only its release date, for example `Hermes Agent vunknown (2026.9.24)`, is accepted when that date is a supported release.
 
 ## Setup
 
-On a new install, run `defenseclaw init --connector hermes` first. Until DefenseClaw is initialized, `defenseclaw setup hermes` stops with `DefenseClaw is not initialized — run 'defenseclaw init' first.`
+On a new install run `defenseclaw init --connector hermes` first; until then setup stops with `DefenseClaw is not initialized — run 'defenseclaw init' first.` A re-run without `--mode` keeps the current mode; on a terminal it still asks, and `--yes` skips the questions ([Set up and change connectors](/docs/connectors/switching-connectors#add-or-reconfigure)).
 
 ```bash
-defenseclaw setup hermes                # first setup defaults to observe
+defenseclaw setup hermes                # first setup: observe, record only
 defenseclaw setup hermes --mode action  # block on policy hits
 ```
 
-A re-run without `--mode` keeps the current mode. On a terminal setup still asks for the mode, with the current one as the default (Enter keeps it), and whether to re-apply the hooks; in action mode it also asks whether to add the LLM judge. `--yes` skips the questions ([the questions setup asks](/docs/connectors/switching-connectors#the-questions-setup-asks)). On Windows, run the same commands in PowerShell. Interactive setup asks for the mode, whether to add to or replace an existing connector roster, and whether to add an LLM judge. For scripts, pass `--yes --mode observe` (or `--mode action`).
+On Windows, run the same commands in PowerShell. Then:
 
-<Callout type="warning" title="Reload Hermes before treating setup or disable as live">
-On macOS and Linux, setup registers the portable `hermes-hook.sh` in Hermes's `config.yaml`; macOS and Linux do not write `hermes-direct-native-state.json`. On Windows, setup registers `defenseclaw-hook.exe` directly and writes `hooks/hermes-direct-native-state.json` under the DefenseClaw data directory with `"status": "pending_reload"`. That file records a staged registration, not proof that a running Hermes host loaded it.
-
-Then reload or restart every Hermes host. Hermes registers hooks in each running process, so restarting the DefenseClaw gateway does not reload them. If a Hermes host is running when setup checks the hooks, setup ends that line with `! (restart any open Hermes session so it loads the DefenseClaw hooks)`. Doctor cannot tell when a host has reloaded; see [Check it](#check-it).
-</Callout>
+1. **Reload every Hermes host.** Hermes registers hooks in each running process, so restarting the DefenseClaw gateway does not reload them. If a Hermes host is running when setup checks the hooks, setup ends that line with `! (restart any open Hermes session so it loads the DefenseClaw hooks)`.
+2. **Know what the registration file proves.** On macOS and Linux, setup registers the portable `hermes-hook.sh` in Hermes's `config.yaml`; macOS and Linux do not write `hermes-direct-native-state.json`. On Windows, setup registers `defenseclaw-hook.exe` directly and writes `hooks/hermes-direct-native-state.json` under the DefenseClaw data directory with `"status": "pending_reload"`. That file records a staged registration, not proof that a running Hermes host loaded it.
 
 ### Check it
 
 ```bash
 defenseclaw status
+defenseclaw doctor
 ```
 
-The agent appears under **Agents** with its mode.
+The agent appears under **Agents** with its mode. `doctor` cannot see which hooks a running Hermes loaded:
 
-`defenseclaw doctor` cannot see which hooks a running Hermes loaded. On macOS and Linux it checks the portable hook registration in `config.yaml` and whether a Hermes host is running. With a current registration and a running host, the **Hermes hooks** row warns and names the host PID. For a Linux account with home `/home/alice`, the row is:
+- **macOS and Linux:** doctor checks the portable hook registration in `config.yaml` and whether a Hermes host is running.
+- **Windows:** doctor also checks the exact approvals, the hook executable and `hooks/hermes-direct-native-state.json`. A valid registration is `pending-reload`. macOS and Linux have no direct-native state file to check.
+
+With a current registration and a running host, the **Hermes hooks** row warns and names the host PID. For a Linux account with home `/home/alice`:
 
 ```text
 [WARN] Hermes hooks [hermes]  —  on-disk registration is present at /home/alice/.hermes/config.yaml; Hermes PID(s) 4242; loaded hooks cannot be verified; a new Hermes session loads the current hooks; live=false
 ```
 
-On Windows, doctor checks the native registration in `config.yaml`, its exact approvals, the hook executable and `hooks/hermes-direct-native-state.json`. A valid registration is `pending-reload`; while a Hermes host runs, **Hermes hooks** and **Hook contract** warn with `live=false` and name the PID. macOS and Linux have no direct-native state file to check. Missing or invalid registration still fails doctor.
-
-Close every Hermes host and run `defenseclaw doctor` again. The warning includes a stop command for the listed PID. With a valid registration and no Hermes running, the row passes on every OS. For that Linux account its detail is `registered at /home/alice/.hermes/config.yaml; no Hermes host is running, so the next one starts with the DefenseClaw hooks`. On macOS the same check prints the resolved absolute config path; on Windows the pass detail includes the native registration checks. Doctor does not clear the Windows state file. Then start Hermes.
+Close every Hermes host and run `defenseclaw doctor` again; the warning includes a stop command for the listed PID. On Windows, while a host runs, **Hermes hooks** and **Hook contract** both warn with `live=false`. With no Hermes running, the row passes on every OS. For that account its detail is `registered at /home/alice/.hermes/config.yaml; no Hermes host is running, so the next one starts with the DefenseClaw hooks`. Doctor does not clear the Windows state file. A missing or invalid registration fails doctor. Then start Hermes.
 
 ### What setup hermes actually does
 
-`setup hermes` is shorthand for `setup guardrail --connector hermes`. It stages hooks in the resolved default-profile `config.yaml`, adds only the exact 23 DefenseClaw `(event, command)` approval entries, and inventories the bounded default-profile sources. It preserves your `hooks_auto_accept` value and third-party approvals. The connector rejects named-profile homes, a non-default `active_profile` and multiplex gateways. Project plugins and other launch-directory sources are reported unverified.
+- It stages hooks in the resolved default-profile `config.yaml` and adds only the exact 23 DefenseClaw `(event, command)` approval entries. It keeps your `hooks_auto_accept` value and third-party approvals.
+- It rejects named-profile homes, a non-default `active_profile` and multiplex gateways.
+- **macOS and Linux:** it registers `hermes-hook.sh` and writes no direct-native reload state file.
+- **Windows:** the command is one quoted absolute `defenseclaw-hook.exe` argv, which Hermes parses with `shlex.split` and starts with `shell=False`. Setup writes `hooks/hermes-direct-native-state.json`; disable first writes a disabled tombstone to it, so stale cached callbacks do nothing while removal is pending.
+- `setup` and `doctor` run a bounded local probe of the registered command. A missing executable bit, a broken hook helper or a disabled Windows launcher fails the check. The probe sends no event to the gateway.
 
-On Windows the command is one directly quoted absolute `defenseclaw-hook.exe` argv. Hermes parses it with `shlex.split` and launches it with `subprocess.run(..., shell=False)`, so it must contain no PowerShell, `&`, `.ps1`, Bash or WSL. DefenseClaw does not install, locate, invoke or test Hermes's PortableGit.
+<Accordions>
+<Accordion title="doctor says execution proof unavailable (Linux)">
+On Linux the probe runs in a PID namespace of its own, inside a user namespace unless the checking process has `CAP_SYS_ADMIN`. Where the host cannot create that user namespace (`user.max_user_namespaces=0`, or a container seccomp profile that refuses it), the probe cannot run.
 
-| Flag | Default | What it does |
-| --- | --- | --- |
-| `--yes / -y` | off | Skip the confirmation prompt. |
-| `--restart / --no-restart` | `--restart` | Bounce `defenseclaw-gateway`. This does not reload Hermes. |
-| `--with-local-stack / --no-local-stack` | `--no-local-stack` | Also run `setup local-observability up`. Run its printed gateway-restart step before expecting exports. |
+**Fix.** Nothing, if you did not edit the hook script: a registration whose script still has the digest setup sealed stays current, and setup reports ready. An edited hook script is not current; run `defenseclaw setup hermes --yes`.
 
-The alias also accepts `--mode`, `--rule-pack`, `--fail-mode`, approval, block-message, add/replace and workspace options ([quick-alias reference](/docs/connectors/aliases)). To tune Hermes later, use [`defenseclaw setup guardrail --connector hermes`](/docs/guardrail). On a host with several connectors, `defenseclaw setup guardrail --connector hermes --mode action` switches only Hermes.
+**Check.** `defenseclaw doctor` warns `execution proof unavailable` instead of failing. A probe that ran and failed is a plain failure.
+</Accordion>
+</Accordions>
 
-Hermes registers shell callbacks in each running process, and DefenseClaw has no vendor-proven command that reloads every Hermes CLI, gateway, desktop and service host. On macOS and Linux, setup registers the portable `hermes-hook.sh` and writes no direct-native reload state file. On native Windows, setup writes `hooks/hermes-direct-native-state.json` under the data directory; disable first writes a direct-native disabled tombstone to that file so stale cached callbacks no-op while revocation is pending. This file does not prove what a running host loaded. While a Hermes host runs on any OS, setup ends its check line with `! (restart any open Hermes session so it loads the DefenseClaw hooks)` and doctor warns on the **Hermes hooks** row with `live=false` when the registration is current ([Check it](#check-it)). Reload every host after setup and after disable. Restarting `defenseclaw-gateway` does not reload Hermes.
+## Hook capabilities
 
-`verify` and `doctor` check the exact command in Hermes's active registration and run a bounded local execution probe. A missing executable bit, a broken hook helper, or a disabled Windows launcher fails the check. The probe sends no tool event to the gateway; a real Hermes call after restarting its host is still the live confirmation that the callback is loaded.
+<HookEventsList connector="hermes" />
 
-On Linux the probe runs in a PID namespace of its own, inside a user namespace unless the checking process has `CAP_SYS_ADMIN`, so nothing the hook starts outlives the probe. Where the host cannot create that user namespace (user namespaces disabled with `user.max_user_namespaces=0`, or a container seccomp profile that refuses them), the probe cannot run. A registration whose hook script still has the digest setup sealed stays current. Setup reports ready, and `doctor` warns `execution proof unavailable`: the sealed registration was read back without running it. An edited hook script is not current. A probe that ran and failed is a plain failure. A fail-mode change (`--fail-mode`) and the fail-mode status do not run the probe: they check the registration, its approvals and the sealed hook.
+| Contract | Agent versions | Events | Can block | Can ask |
+| --- | --- | --- | --- | --- |
+| `hermes-hooks-v1` | `>=0.19.0, <0.21.0`; exact pins `2026.7.20`, `2026.7.30`, `2026.8.3`, `2026.8.13`, `2026.8.16`, `2026.8.16.2`, `2026.8.18`, `2026.8.19`, `2026.8.27` | 23 | 1 | 0 |
+| `hermes-hooks-v2` | `>=0.21.0, <0.22.0`; exact pins `2026.8.31`, `2026.9.7`, `2026.9.11`, `2026.9.14`, `2026.9.21`, `2026.9.24` | 23 | 1 | 0 |
 
-Per-user setup accepts a Hermes git install that prints only its release date, for example `Hermes Agent vunknown (2026.9.24)`, when that date is a supported release.
+<Accordions>
+<Accordion title="The 23 registered events">
+`pre_tool_call`, `post_tool_call`, `transform_terminal_output`, `transform_tool_result`, `transform_llm_output`, `pre_llm_call`, `post_llm_call`, `pre_verify`, `pre_api_request`, `post_api_request`, `api_request_error`, `on_session_start`, `on_session_end`, `on_session_finalize`, `on_session_reset`, `subagent_start`, `subagent_stop`, `pre_gateway_dispatch`, `pre_approval_request`, `post_approval_response`, `kanban_task_claimed`, `kanban_task_completed`, `kanban_task_blocked`. Both contracts register the same set.
+</Accordion>
+</Accordions>
+
+<Callout type="warn" title="Hermes 0.19.0 to 0.21.0: the TUI runs without hooks">
+In these releases (`2026.7.20` up to `2026.9.7`), the TUI (`hermes --tui`) and dashboard chat start their agent without the `config.yaml` shell hooks, so a terminal call there is neither blocked nor recorded. The classic interface (`hermes`, `hermes chat`), cron, ACP and the messaging gateway run the hooks. Setup, `doctor` and the gateway warn. Update Hermes to 0.21.1 or later with `hermes update` ([upstream fix](https://github.com/NousResearch/hermes-agent/commit/3094cde5138bd2bc28134d060345081ab5099d25)); the newest Hermes on PyPI is 0.19.0, so a PyPI install has to move to the official installer.
+</Callout>
+
+### What it can block or ask
+
+| Event | Can block | Can ask | What DefenseClaw does |
+| --- | --- | --- | --- |
+| `pre_tool_call` | Yes | No | A valid block answer blocks the call; from Hermes 0.21 exit code 2 blocks too. The model gets `DefenseClaw blocked this call: <rule>: <reason>` as the tool error. |
+| `pre_llm_call`, `pre_verify` | No | No | `pre_llm_call` can add context; `pre_verify` can continue its bounded verification loop. |
+| Every other registered event | No | No | Attributed audit only. |
+
+- Hermes has no hook that stops a prompt. A matching prompt reaches the model; tool-call rules still block.
+- The Hermes TUI does not show the hook message and may show only the model's summary ([agent messages that are not from DefenseClaw](/docs/support-matrix#agent-messages-that-are-not-from-defenseclaw)).
+
+### Native ask
+
+Hermes has no native ask. A confirm verdict is recorded and alerted, the hook returns nothing, and the TUI can review but not resume it. On a managed computer a confirmed `pre_tool_call` is blocked instead, with a message that the organization's rule needs a confirmation Hermes cannot ask for.
+
+### Fail mode
+
+On a per-user install, when the gateway is not running, the default and permissive policies let the call run with one warning, and the strict policy blocks it ([gateway outage table](/docs/connectors/capability-matrix#gateway-outage)). A running hook blocks `pre_tool_call` on an auth failure or an unusable answer on every OS and names the next step, such as `defenseclaw-gateway start`.
+
+- **Hook process failures.** For the 0.21 contract, setup sets Hermes's `fail_closed: true` on `pre_tool_call`, so a timeout or spawn error blocks once the host reloads. A killed hook can still let a call run, and Hermes 0.19/0.20 run the call on a timeout or a hook that cannot start (see [Limits](#limits)).
+- **Unchecked calls.** A call that runs during an outage is recorded in the user's `hook-failures.jsonl`; on a per-user install it is reported as a `guardrail-degraded` alert when the gateway starts again. A managed gateway raises no such alert. The outage warning goes to stderr, and Hermes shows no notice for it.
+
+Settings and edge cases are in [Fail modes](/docs/reference/fail-modes).
 
 ## Files DefenseClaw will modify
 
 | What | Where |
 | --- | --- |
-| Hooks | `$HERMES_HOME/config.yaml`, `hooks` block (Windows default `%LOCALAPPDATA%\hermes\config.yaml`) |
+| Hooks | `$HERMES_HOME/config.yaml`, `hooks` block (default `~/.hermes/config.yaml`; Windows `%LOCALAPPDATA%\hermes\config.yaml`) |
 | Approvals | `shell-hooks-allowlist.json` in the same folder |
 | Hook program, macOS and Linux | `~/.defenseclaw/hooks/hermes-hook.sh` |
 | Reload state, Windows only | `hooks/hermes-direct-native-state.json` under the DefenseClaw data directory |
@@ -107,149 +134,93 @@ Disable removes only DefenseClaw's entries and approvals. Settings and comments 
 
 ### Inventory
 
-Read-only and bounded to the resolved default profile: configured MCP, local skills and `skills.external_dirs`, `SOUL.md`, `memories/MEMORY.md` and `memories/USER.md`, `memory.provider` provenance, and bundled, Nix, user and pip `hermes_agent.plugins` with activation provenance. Hermes keeps installer-synced and operator-authored skills in one tree. A skill is vendor-bundled only while its complete tree matches a vendor digest shipped with DefenseClaw. Those are listed but never scanned, blocked, disabled or quarantined. Modified, unlisted, linked or unverifiable copies are ordinary scannable skills. The plugins Hermes ships in `hermes-agent/plugins` follow the same rule: one is vendor content, not scanned, only while its whole tree matches that plugin in a Hermes release DefenseClaw ships digests for (every stable release a hook contract covers; 0.19.0 to 0.23.2 in 1.0.10). A plugin with any file in its Python bytecode cache (`__pycache__`) is never vendor content, because Python can run that bytecode instead of the verified source; Hermes writes these caches for the plugins it imports, so those are scanned once after its first run. After an update to a newer Hermes, `defenseclaw doctor` (row `Hermes shipped plugins`) and `defenseclaw status` say so, and the gateway scans each shipped plugin as an unknown plugin, refusing one with a HIGH finding, until a DefenseClaw update covers that release.
+DefenseClaw reads, without changing them, the default profile's MCP servers, skills, `SOUL.md`, memories and plugins ([AI Discovery](/docs/ai-discovery)).
 
-## Hook capabilities
+<Accordions>
+<Accordion title="Which Hermes skills and plugins count as vendor content">
+- Inventory covers configured MCP, local skills and `skills.external_dirs`, `SOUL.md`, `memories/MEMORY.md` and `memories/USER.md`, `memory.provider` provenance, and bundled, Nix, user and pip `hermes_agent.plugins`. Project plugins and other launch-directory sources are reported unverified.
+- A skill is vendor-bundled only while its complete tree matches a vendor digest shipped with DefenseClaw. Those are listed but never scanned, blocked or quarantined. Modified, unlisted, linked or unverifiable copies are ordinary scannable skills.
+- A plugin in `hermes-agent/plugins` is vendor content only while its whole tree matches that plugin in a Hermes release DefenseClaw ships digests for (0.19.0 to 0.23.2). A plugin with any file in `__pycache__` is never vendor content, so plugins Hermes imports are scanned once after its first run.
+- After an update to a newer Hermes, `doctor` (row `Hermes shipped plugins`) and `status` say so, and the gateway scans each shipped plugin as an unknown plugin until a DefenseClaw update covers that release.
 
-<HookEventsList connector="hermes" />
+</Accordion>
+</Accordions>
 
-| Contract | Agent versions | Hook script | Events | Can block | Can ask |
-| --- | --- | --- | --- | --- | --- |
-| `hermes-hooks-v1` | `>=0.19.0, <0.21.0`; exact pins `2026.7.20`, `2026.7.30`, `2026.8.3`, `2026.8.13`, `2026.8.16`, `2026.8.16.2`, `2026.8.18`, `2026.8.19`, `2026.8.27` | `v6` | 23 | 1 | 0 |
-| `hermes-hooks-v2` | `>=0.21.0, <0.22.0`; exact pins `2026.8.31`, `2026.9.7`, `2026.9.11`, `2026.9.14`, `2026.9.21`, `2026.9.24` | `v6` | 23 | 1 | 0 |
+## On a managed computer
 
-| Contract | Events registered | Block events | Ask events |
-| --- | --- | --- | --- |
-| `hermes-hooks-v1` | `pre_tool_call`, `post_tool_call`, `transform_terminal_output`, `transform_tool_result`, `transform_llm_output`, `pre_llm_call`, `post_llm_call`, `pre_verify`, `pre_api_request`, `post_api_request`, `api_request_error`, `on_session_start`, `on_session_end`, `on_session_finalize`, `on_session_reset`, `subagent_start`, `subagent_stop`, `pre_gateway_dispatch`, `pre_approval_request`, `post_approval_response`, `kanban_task_claimed`, `kanban_task_completed`, `kanban_task_blocked` | `pre_tool_call` | none |
-| `hermes-hooks-v2` | As the previous contract | `pre_tool_call` | none |
+On a managed computer the administrator sets this agent up in the managed config; see [On a managed computer](/docs/connectors/switching-connectors#on-a-managed-computer). `guardrail.connectors.hermes: {}` adds Hermes for the accounts that [enrollment](/docs/enterprise/enrollment) selects. To turn it off, the administrator sets `guardrail.connectors.hermes.enabled: false` in the managed `config.yaml` and runs `ensure`.
 
-| Fact | Value |
-| --- | --- |
-| Hook script | `hermes-hook.sh` |
-| Hook config paths | `$HERMES_HOME/config.yaml`, `%LOCALAPPDATA%/hermes/config.yaml`, `~/.hermes/config.yaml` |
-| Response field | `hook_output` |
-| Native OTLP | no |
-| W3C traceparent | yes |
-| Fail closed | No across all process failures. Hermes 0.21 closes timeout and spawn error after Setup and restart; a killed hook can still fail open. Hermes 0.19/0.20 also fail open on timeout. |
+Hermes is protected per user: the guardian writes the hooks and exact approvals into each enrolled account's default `config.yaml` and repairs them. There is no machine-wide Hermes configuration, so coverage is advisory against a user who sets out to avoid it:
 
-On the host, Hermes 0.19.0 to 0.21.0 (release dates `2026.7.20` up to `2026.9.7`, and a git build that prints one of those dates) have a known gap. Their TUI (`hermes --tui`) and dashboard chat start their agent without registering the `config.yaml` shell hooks, so a terminal call there runs with no `pre_tool_call` and is neither blocked nor recorded. Their classic interface (`hermes`, `hermes chat`), cron, ACP and messaging gateway run the hooks. DefenseClaw does not own the `hermes` command on the host and cannot refuse the TUI there, so setup registers the hooks in observe and action mode and warns, `defenseclaw doctor` shows a warning on the Hermes compatibility row, and the gateway logs the warning at every start. Hermes 0.21.1 is the first release that registers the hooks there too ([upstream fix](https://github.com/NousResearch/hermes-agent/commit/3094cde5138bd2bc28134d060345081ab5099d25)). Use the classic interface, or update Hermes (`hermes update`) to 0.21.1 or later. The newest Hermes on PyPI is 0.19.0, so a PyPI install has to move to the official installer to update.
+- `hermes --safe-mode`, or a `HERMES_HOME` pointing at a copy without the `hooks` block, runs with no hook, and the guardian cannot repair that session. Managed ensure, status and verify mark session-home coverage unproven and report a running bypass as incomplete ([Managed verification](#managed-verification)). `--ignore-user-config` alone keeps the hooks.
+- Hermes runs every hook registered for an event, in order, and cannot lock or order them. On Linux and macOS the hook runs the [foreign-hook guard](/docs/enterprise/foreign-hook-guard) first: while `config.yaml`, or the managed-scope file in the folder `HERMES_MANAGED_DIR` names, has an unapproved hook entry, tool calls are blocked with a message naming the file and the digest to approve, and the guardian removes the entry (with a backup). A Hermes process that started with the entry stays blocked until it restarts. The `output_spill` and `outbound` settings under `hooks` are not hooks.
+- To reduce this, let users start Hermes only from an administrator-owned launcher that resets `HERMES_HOME` and `HERMES_MANAGED_DIR` and refuses `--safe-mode` and `--ignore-user-config`, and use EDR process protection so users cannot kill the hook. See R1, R5 and R18 in the [threat model](/docs/enterprise/threat-model).
 
-Discovery keeps installation and contract compatibility distinct. A healthy older client such as v0.17.0 is reported as `detected-but-unsupported-version`, never as absent. Setup prints the installed version and the `hermes-hooks-v1 >=0.19.0,<0.21.0` or `hermes-hooks-v2 >=0.21.0,<0.22.0` requirement and refuses Hermes in observe and action mode, without changing anything ([Hook contracts](/docs/connectors/compatibility)). The latest official release rechecked on 2026-09-14 is v0.21.3 (`v2026.9.14`). Its source keeps the same 23 claimed shell-hook events, but that source review is not packaged or real-client certification (`live: false` in `validated_versions.json`).
-
-### What it can block or ask
-
-What a gateway outage does to a Hermes call, per install and fail mode, is in the [gateway outage table](/docs/connectors/capability-matrix#gateway-outage).
-
-- Only `pre_tool_call` can block, and only when the hook returns valid block JSON.
-- Hermes has no hook that stops a prompt. A matching prompt reaches the model. Tool-call rules still block.
-- Hermes has no native ask. A confirm verdict is recorded and alerted, and the hook returns nothing. The standalone enterprise profile blocks it instead.
-- The other registered events are audit only.
-
-### Verdict mapping
-
-| Topic | Behavior |
-| --- | --- |
-| Blocking | Only `pre_tool_call` blocks, through a valid synchronous block answer, and from Hermes 0.21 on exit code 2. `pre_llm_call` can inject context and `pre_verify` can continue its bounded verification loop. |
-| Registered events | All 23 Hermes v0.19 shell-hook-valid events. Transform, API, gateway, approval, Kanban and ordinary lifecycle events stay attributed audit unless Hermes documents a compatible effect. |
-| Other exits | Hermes 0.19/0.20 can run the call on a killed or timed-out hook. For the reviewed 0.21 contract, DefenseClaw sets `fail_closed: true` only on `pre_tool_call`, so a spawn error, timeout or unparseable nonempty stdout blocks. A killed hook can still fail open with a non-2 exit and empty stdout. Other events remain non-blocking. |
-| Confirm | Hermes has no native ask or message response. A confirm is recorded and alerted, the hook returns nothing, and the TUI can review but not resume. The standalone enterprise profile blocks a confirmed `pre_tool_call` instead, with a message that the organization's rule needs a confirmation Hermes cannot ask for. |
-| Hook fail mode | On Linux, macOS and Windows an auth failure or unusable answer blocks the call with Hermes' block answer and names the next step, such as `defenseclaw-gateway start`. A gateway that is not running follows the policy tier on a per-user install and the administrator's fail mode on a managed host ([gateway outage table](/docs/connectors/capability-matrix#gateway-outage)). In 0.21 the vendor `fail_closed` setting also blocks when the hook process fails or times out, even though that failure never reaches the gateway; Hermes 0.19/0.20 still run the call when the hook times out or cannot start. A call that runs unchecked during an outage is recorded in `~/.defenseclaw/logs/hook-failures.jsonl`; on a per-user install it is reported as a `guardrail-degraded` alert when the gateway starts again. A managed gateway raises no such alert: on a managed host whose administrator selected `open`, the call keeps only that account's `hook-failures.jsonl` line (`outcome` `fail_open`). |
-| Managed standalone | The hook blocks a `pre_tool_call` whose answer it cannot use or that is too large to inspect, in every fail mode. A gateway that is not running blocks the call under the administrator's `closed` fail mode (the default). On Linux and macOS it also blocks the call through the [foreign-hook guard](/docs/enterprise/foreign-hook-guard) while `foreign_hooks` is `remove` (the default), unless the fail mode is `open` and the agent process has a current clean-session note. On Windows, where Hermes has no guard, an administrator's `open` lets the call run during an outage: the user's `hook-failures.jsonl` gets a line with `fail_mode` `open` and `outcome` `fail_open`. Hermes shows no hook text itself; the text goes to the model as the tool's error. A fail-mode block is a `fail_mode: closed` line in the user's `hook-failures.jsonl`. |
-
-Hermes 0.21/0.22 sends a blocked `pre_tool_call` message to the model as a tool error. DefenseClaw starts that message with `DefenseClaw blocked this call: <rule>: <reason>`. The Hermes TUI does not display the hook message directly and may show only the model's summary. This is the same display limit described in [agent messages that are not from DefenseClaw](/docs/support-matrix#agent-messages-that-are-not-from-defenseclaw). During an outage, the hook writes a warning to stderr when policy allows the call; Hermes does not provide a TUI notice for that warning.
-
-### Native ask
-
-Hermes has no native ask surface. A confirm verdict is recorded and alerted, the hook returns nothing, and the TUI can review but not resume. The standalone enterprise profile blocks a confirmed `pre_tool_call` instead.
-
-### Fail mode
-
-Fail closed on timeout and spawn error for a reviewed Hermes 0.21 `pre_tool_call` registration after Setup or guardian reconciliation and agent restart; Setup sets the vendor `fail_closed` field. A killed hook can still fail open because Hermes treats a non-2 exit with empty stdout as no decision. Hermes 0.19/0.20 cannot block a timed-out or killed hook process. A running DefenseClaw hook blocks `pre_tool_call` on an auth failure or an unusable answer on all three OSes. A gateway that is not running follows the policy tier on a per-user install: the default and permissive policies let the call run with one warning, and the strict policy blocks it ([gateway outage table](/docs/connectors/capability-matrix#gateway-outage)). Settings and edge cases are in [Fail modes](/docs/reference/fail-modes).
-
-## OpenShell sandbox
-
-DefenseClaw builds a Hermes overlay image. Nothing on your host changes. `defenseclaw sandbox run hermes` runs it ([guide](/docs/sandboxes/first-session)).
-
-| Item | Detail |
-| --- | --- |
-| Tier | User, on a managed layer. Hermes 0.19 reads `/etc/hermes/config.yaml` and merges it over `~/.hermes/config.yaml` key by key, managed value winning. The image registers the hook for all 23 events there and pins `hooks_auto_accept: true`, `plugins.enabled: []`, `terminal.backend: local`, `agent.disabled_toolsets: [code_execution]`, `security.tirith_enabled: false`, `security.allow_lazy_installs: false`, `model_catalog.enabled: false` and `display.interface: cli`. A user setting can add hooks for other events but cannot drop or replace DefenseClaw's. Hermes still reads `~/.hermes/.env` (where `HERMES_SAFE_MODE` switches hooks off and `HERMES_MANAGED_DIR` moves the managed layer) and imports model-provider plugins from `~/.hermes/plugins/model-providers`, so the hooks depend on the launcher's checks and the tier is user. |
-| Launcher checks | The root-owned launcher refuses to start while an argument is `--safe-mode` or an accepted prefix (`--sa` and longer; DefenseClaw's own `--safe` goes before the harness name), a `.env` or `.op.env` in the Hermes home or a profile names a variable that switches hooks off, moves the managed layer or home, or loads other code (`HERMES_SAFE_MODE`, `HERMES_MANAGED_DIR`, `HERMES_HOME`, `HERMES_ENABLE_PROJECT_PLUGINS`, `HERMES_PYTHON*`, `PYTHON*`, `LD_*` and more), the home or a profile holds Python under `plugins/`, or a user `config.yaml` has a `secrets` section. It pins `HOME`, `HERMES_HOME` and `HERMES_MANAGED_DIR=/etc/hermes`, so Hermes always reads the managed layer, and drops `PYTHON*` variables. `/etc/hermes/.env` pins safe mode and project plugins off and `HERMES_TUI=0`. The refusal names the file. |
-| Fail closed | Hermes 0.19 ignores a hook's exit status and treats a timeout as no opinion, so the sandbox hook prints a Hermes block directive on every failure, well inside the 30-second timeout. |
-| Blocks on screen | Hermes 0.19 shows nothing for a blocked call except `preparing terminal…`. A root-owned module prints the reason under it (for example `┊ ✗ terminal blocked: DefenseClaw policy blocked this action (rule <ID>: <title>). …`), only to a terminal. The model gets the same reason. |
-| Known gaps | The pinned Hermes 0.19.0 runs tools in its TUI (`hermes --tui`), dashboard chat and `hermes serve` without the hooks, so the sandbox keeps Hermes on its classic interface, which runs the hooks: a start that Hermes runs as its TUI is refused where Hermes starts the TUI, while every start it runs as the classic interface goes ahead (`hermes --cli --tui`, `hermes --tui --version`), the managed layer pins `display.interface: cli` and `HERMES_TUI=0` over your settings, and the agent those modes build refuses to start. An agent can start a second Hermes from a tool call, skipping the launcher checks. DefenseClaw judges that call first and hook-silence detection is the backstop. Command rules judge the terminal tool and the text the process tool sends to a background process. The image turns off `execute_code`. A script the agent writes and runs is judged by the command that starts it. |
-| Install pin | Hermes Agent 0.19.0 from PyPI as a root-owned `uv tool` on private CPython 3.12.13, with dependency resolution cut off at the review date. The build refuses a version outside `>=0.19.0,<0.22.0`. |
-| Model access | `defenseclaw-openai` or the regional `defenseclaw-bedrock-mantle-openai-<region>` through the managed `defenseclaw` provider (`--provider defenseclaw -m <model>`), or `defenseclaw-anthropic` through the built-in `anthropic` provider. Keys are OpenShell placeholders valid only at the endpoint and for the harness's interpreter. `sandbox run hermes` picks the first set of `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and `AWS_BEARER_TOKEN_BEDROCK` (`--llm` picks one). |
-| Model limit | On the reviewed Bedrock-Mantle `defenseclaw-openai` route, sandboxed Hermes 0.19.0 cannot complete a call to `openai.gpt-5.6-luna`: the provider returns HTTP 400 `validation_error` (`model not supported on this route`), even though authenticated `GET /v1/models` lists it. Direct controls with `max_tokens` and `max_completion_tokens` returned the same route error, so this result does not identify a parameter-shape cause. Hermes 0.21 on a host configured for the Responses/Bedrock route succeeded. This is a provider-route limit, not a DefenseClaw block; use a supported sandbox model or the separately configured host route. |
-| Launch flags | Skip-permissions adds `--yolo`. `--safe` drops it and every prefix Hermes accepts. A headless run is `hermes chat -q <prompt> -Q`; pass `-- chat -q "TEXT"` to `sandbox run`. |
-| Ctrl-Z and Ctrl-C | The sandbox refuses Hermes's process-group signal, so the image answers with `defenseclaw: Ctrl-Z cannot suspend a harness in an OpenShell sandbox …` and Hermes keeps running (Hermes prints its own "has been suspended" line first). One Ctrl-C at an empty prompt ends Hermes (`Shutting down… (finalizing session)`) and DefenseClaw goes on to the end of the session. The sandbox is kept, and `defenseclaw sandbox connect <name>` restarts Hermes. |
-| Other traffic | Apart from the model, Hermes reaches `models.dev` at start and hourly (model metadata, no off switch). `sandbox destinations` lists it as Hermes' own, and a pack that refuses it does so quietly. The image marks the install `docker` so Hermes does not check `pypi.org` or print the pip notice. `model_catalog.enabled: false` stops the curated model-list fetch, and the Tirith download and runtime installs are off. The rest goes through the egress proxy. |
-| Status | Hooks reach the ingress with OpenShell substituting the key, a rule-blocked command is refused with the rule's reason, and egress goes through the proxy, including a blocklisted host that a sandbox-scoped unblock lets through. The hook-fire check covers a hostile user `config.yaml`, a planted `sitecustomize`, and a launcher refusal for a planted `.env`, provider plugin or `secrets` section. The curated provider profiles with a hosted model are Preview. |
-
-## Enterprise deployments
-
-### Enterprise standalone profile
-
-The guardian writes the hooks into each enrolled user's default `config.yaml` and repairs them. The profile writes no machine-wide Hermes configuration, so coverage is advisory against a user who sets out to avoid it.
-
-- `hermes --safe-mode` skips the user's `config.yaml`, and a `HERMES_HOME` pointing at a copy without the `hooks` block does the same. No hook runs and the guardian cannot repair that session. Managed ensure, status and verify mark session-home coverage unproven; status and verify also report a running bypass as incomplete and audit the observation. `--ignore-user-config` alone keeps the hooks.
-- `hermes-hook.sh` runs as the user. Hermes 0.19/0.20 can run a call after the user kills or stalls the hook, with no pre-tool decision; a later `post_tool_call` may still record it. In the reviewed 0.21 contract, Setup now writes `fail_closed: true` on `pre_tool_call`, so a timed-out hook or spawn error blocks once the agent loads the new registration. A killed hook can still fail open with a non-2 exit and empty stdout. A Hermes session already running at upgrade must restart.
-- Hermes runs every hook registered for an event, in order, and a `pre_tool_call` hook can rewrite tool input. Hermes cannot lock or order hooks. On Linux and macOS the hook runs the [foreign-hook guard](/docs/enterprise/foreign-hook-guard) before each call. While `config.yaml`, or the managed-scope file in the folder `HERMES_MANAGED_DIR` names, has an unapproved foreign hook entry, tool calls are blocked with a message naming the file and the digest to approve, and the guardian removes the entry (with a backup). A Hermes process that started with the entry keeps running it, so it stays blocked until restart. The `output_spill` and `outbound` settings under `hooks` are not hooks.
-
-To reduce this, prefer agents governed through machine policy, use application control so users start Hermes only from an administrator-owned launcher that resets `HERMES_HOME` and `HERMES_MANAGED_DIR` and refuses `--safe-mode` and `--ignore-user-config`, and use EDR process protection so users cannot kill the hook. See R1, R5 and R18 in the [threat model](/docs/enterprise/threat-model).
-
-### On a managed computer
-
-The per-user commands on this page do not run on a computer with a standalone enterprise install. On Linux and macOS, `defenseclaw` there runs only the commands in [Managed command availability](/docs/enterprise/managed-commands): anything else prints "This computer is managed; use `defenseclaw status` for your protection state, `defenseclaw sandbox status` for your sandboxes and `defenseclaw sandbox policy explain` for your policy." followed, on Linux and macOS, by the administrator views of that computer (the installed gateway's `enterprise linux status` or `enterprise macos status`, `verify` and `audit export --since 2h`) and exits 2. On native Windows, the administrator's command is `defenseclaw.exe`, run by its full path because Setup puts nothing on `PATH`: it refuses `setup hermes` and `setup remove`, and refuses `guardrail` commands (exit `3`). Hermes is protected per user: the guardian writes the hooks and exact approvals into each enrolled account's Hermes config.
-
-The administrator manages Hermes in the managed `config.yaml`. `guardrail.connectors.hermes: {}` adds it for the accounts that [enrollment](/docs/enterprise/enrollment) selects, the connector's `mode` and `hook_fail_mode` tune it, and `guardrail.connectors.hermes.enabled: false` removes it. Apply the change as in [Change the config](/docs/enterprise/lifecycle), then check it with `enterprise <os> verify --json` (on Windows add `--profile standalone`; see [Operations](/docs/enterprise/operations)). On Windows, machine ensure and upgrade can complete while an enrolled Hermes account reports `NOT COVERED`: a session-only `HERMES_HOME` may select a home the guardian cannot see or hook. Ensure, status, verify and the managed `doctor` answer name this limit; the lifecycle records a managed coverage alert. Managed verification reports session-home coverage as unknown because a shell can select an unhooked `HERMES_HOME` after the guardian checks. On Linux and macOS, `enterprise hooks verify --json` as root also checks the current hook files and reports this limit. `enterprise policy verify` checks machine-policy connectors only. See [Managed verification](#managed-verification).
+**Outages on a managed host.** The hook blocks a `pre_tool_call` whose answer it cannot use or that is too large to inspect, in every fail mode. A gateway that is not running blocks the call under the administrator's `closed` fail mode (the default). On Linux and macOS it also blocks the call through the [foreign-hook guard](/docs/enterprise/foreign-hook-guard) while `foreign_hooks` is `remove` (the default), unless the fail mode is `open` and the agent process has a current clean-session note. On Windows, where Hermes has no guard, an administrator's `open` lets the call run during an outage: the user's `hook-failures.jsonl` gets a line with `fail_mode` `open` and `outcome` `fail_open`. A fail-mode block is a `fail_mode: closed` line in that file.
 
 ### Managed verification
 
-`enterprise <os> status --json` and `verify --json` report `connectors.hermes.hooks_installed` and `targets`. On Linux and macOS the target rows come from the guardian's last reconcile and do not prove what a running Hermes host has loaded. Managed Hermes hook coverage is reported as unknown when Hermes is present or discovery is unknown.
+| Command | What it reports for Hermes |
+| --- | --- |
+| `enterprise <os> status --json`, `verify --json` | `connectors.hermes.hooks_installed` and `targets`. On Linux and macOS the target rows come from the guardian's last reconcile and do not prove what a running Hermes host has loaded. Managed Hermes hook coverage is reported as unknown when Hermes is present or discovery is unknown. |
+| `enterprise linux verify`, `enterprise macos verify` | The session-only limit as a NOT COVERED warning; exit 0. |
+| `enterprise hooks verify --json` (as root) | Checks the current hook files; missing or changed owned commands fail. Always exits 1 for Hermes rows, each with `connector hermes cannot be verified: session-only HERMES_HOME cannot be observed by the managed service`. That is the session-only limit, not tampering. |
+| `enterprise policy verify` | Machine-policy connectors only. It can succeed while Hermes hooks are missing. |
 
-On a managed host, `enterprise hooks verify` always exits 1 for Hermes rows: each row says `connector hermes cannot be verified: session-only HERMES_HOME cannot be observed by the managed service`. That is the session-only limit, not tampering. `enterprise linux verify` and `enterprise macos verify` report the same limit as a NOT COVERED warning and exit 0.
+On Linux run `sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise hooks verify --json`; on macOS `sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise hooks verify --json`. File integrity alone does not prove launch coverage: managed Hermes cannot certify a session-only `HERMES_HOME`, because a user can set it in an already-running shell. On Windows, machine ensure and upgrade complete when the installed registrations pass, and the account's enrollment reason says `Hermes NOT COVERED`. Reload every Hermes host after repair.
 
-To check the current hook files on Linux, run `sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise hooks verify --json`. On macOS use `sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise hooks verify --json`. Missing or changed owned commands fail this check. Managed Hermes also reports that it cannot certify a session-only `HERMES_HOME`; file integrity alone does not prove launch coverage. Reload every Hermes host after repair.
+<Accordions>
+<Accordion title="Which Hermes home the guardian sets up">
+- **Windows:** the `HERMES_HOME` of the account's persistent environment (its own variable, else the machine's), else `hermes` under the account's Local AppData, read from its loaded registry hive. While the account is signed out its hooks are not set up or checked; the check never falls back to the default folder.
+- **Linux and macOS:** `~/.hermes`. The persistent-home check fails with `HERMES_HOME unproven` when any of these sets `HERMES_HOME` to another home or to a value a service cannot resolve: a `HERMES_HOME` the hooks recorded in `~/.defenseclaw/foreign-hook-env.json`; `environment.d`, `/etc/environment`, `~/.pam_environment` or `/etc/security/pam_env.conf`; any uncommented line naming `HERMES_HOME` in a shell startup file; on macOS, `launchctl setenv HERMES_HOME`; the environment of any running process of the account (macOS withholds that of Apple's own programs, such as `/bin/zsh`).
+- A `HERMES_HOME` exported from a file a startup file sources, or from a terminal or IDE profile, shows only in the processes started with it, so the check misses it while those are stopped.
+- On every platform, a named profile Hermes would run from (`active_profile` naming another profile, or a folder under `profiles/`) fails the check, because the hooks are in the default profile.
 
-`enterprise policy verify` checks machine-policy connectors; Hermes uses per-user hooks, so that command can succeed while its hooks are missing.
+</Accordion>
+<Accordion title="verify keeps failing with HERMES_HOME unproven">
+**Fix.** Remove the setting that names the other home. A `HERMES_HOME` the hooks recorded keeps failing until a Setup of Hermes for the account (`enterprise hooks install`, or the guardian's repair) runs a day or more after the last agent ran with it. When the configured home changes, setup first removes DefenseClaw's hooks and approvals from the earlier home; teardown and `connector prune-orphans` also clean the profile default home.
 
-The guardian sets up and checks the Hermes home each account configured, not the profile default. On Windows that is the `HERMES_HOME` of the account's persistent environment (its own variable, else the machine's), else `hermes` under the Local AppData of its sign-in, read from the account's loaded registry hive. While the account is signed out the hive is not loaded, so its hooks are not set up or checked until it signs in; the check never falls back to the default folder. On Linux and macOS the guardian uses `~/.hermes`, and its persistent-home check fails when it finds another home. That check reports `HERMES_HOME unproven` when any of these sets `HERMES_HOME` to another home, or to a value a service cannot resolve:
+**Check.** `enterprise <os> verify --json` no longer names the mismatch. Clearing it does not establish coverage of session-only homes.
+</Accordion>
+</Accordions>
 
-- a `HERMES_HOME` that DefenseClaw hooks recorded in the account's `~/.defenseclaw/foreign-hook-env.json`, on every platform;
-- `~/.config/environment.d/*.conf`, `/etc/environment.d/*.conf`, `/etc/environment`, `~/.pam_environment` or `/etc/security/pam_env.conf`, where `$HOME`, `${HOME}`, `@{HOME}` and a leading `~` are resolved;
-- any uncommented line naming `HERMES_HOME` in a shell startup file (`~/.profile`, `~/.bashrc`, `~/.zshrc`, `~/.zshenv`, the fish config, `/etc/profile`, `/etc/profile.d/*` and the system bash and zsh files), because only the shell can evaluate it;
-- on macOS, the account's launchd environment (`launchctl setenv HERMES_HOME`);
-- the environment of any running process of the account, which shows a `HERMES_HOME` set by a file a startup file sources, a terminal profile or an IDE. Linux reads `/proc`; macOS reads `kern.procargs2`, and withholds the environment of Apple's own programs, such as `/bin/zsh`, even from root.
+## In an OpenShell sandbox
 
-On standalone managed Linux, macOS and Windows, setup still installs hooks in the persistent home, but verify cannot certify every Hermes launch. A user can set `HERMES_HOME` only in an already-running shell, selecting an unhooked home without writing a persistent setting or running an existing hook. The service cannot discover every such home. On Windows, machine ensure and upgrade complete when the installed registrations pass their checks; the account's enrollment reason says `Hermes NOT COVERED` for the session-only home. Ensure, status and verify name the same limit, and ensure records a managed coverage alert. Status reports `hooks_installed: unknown`, with security and coverage incomplete, when Hermes is present or discovery is unknown; verify refuses certification and names the session-only limit. The managed Windows `doctor` answer points users to the administrator's status and verify. Secure Client keeps its separate behavior.
+DefenseClaw builds a Hermes overlay image; nothing on your host changes. `defenseclaw sandbox run hermes` runs it ([guide](/docs/sandboxes/first-session)).
 
-Some settings are not caught by the persistent-home check: a `HERMES_HOME` exported from a file that a startup file sources (an oh-my-zsh custom file, `~/.zsh/env.zsh`), or from a terminal or IDE profile, shows only in the processes started with it. On macOS, Apple's shells hide even that. While Hermes and every other non-Apple program started with that setting are stopped, the check finds nothing at the alternate home. To establish launch coverage, let users start Hermes only from an administrator-owned launcher that pins `HERMES_HOME`.
-
-To clear a persistent-home mismatch, remove the setting that names the other home. A `HERMES_HOME` the hooks recorded keeps failing the check until a Setup of Hermes supersedes it. That happens when Hermes is set up for the account again (`enterprise hooks install`, or the guardian's repair) a day or more after the last agent ran with that `HERMES_HOME`. The hooks refresh a recorded entry they see again after a day. So an entry that old when Setup ran has not been used since, and the check skips it. An entry seen since that Setup, or less than a day before it, still fails the check. On every platform a named profile Hermes would run from (`active_profile` naming another profile, or a folder under `profiles/`) fails the check, because the hooks are in the default profile. Clearing that mismatch does not establish universal session coverage.
-
-When the configured home changes, for example after an upgrade from 1.0.3 on Windows, where the guardian set up `%LOCALAPPDATA%\hermes` even when the account set `HERMES_HOME`, setup first removes DefenseClaw's hooks and approvals from the earlier home and then sets up the configured one. Teardown and `connector prune-orphans` also clean DefenseClaw's entries out of the profile default home, and teardown verification fails while any remain.
+| Item | Detail |
+| --- | --- |
+| Tier | User, on a managed layer. Hermes reads `/etc/hermes/config.yaml` and merges it over `~/.hermes/config.yaml`, managed value winning. The image registers the hook for all 23 events there and pins `hooks_auto_accept: true`, `plugins.enabled: []`, `terminal.backend: local`, `agent.disabled_toolsets: [code_execution]`, `security.tirith_enabled: false`, `security.allow_lazy_installs: false`, `model_catalog.enabled: false` and `display.interface: cli`. A user setting can add hooks but cannot drop or replace DefenseClaw's. Hermes still reads `~/.hermes/.env` and model-provider plugins from `~/.hermes/plugins/model-providers`, so the hooks depend on the launcher's checks. |
+| Launcher checks | The root-owned launcher refuses to start on `--safe-mode` or a prefix Hermes accepts (`--sa` and longer; DefenseClaw's own `--safe` goes before the harness name); on a `.env` or `.op.env` in the Hermes home or a profile that names a variable which switches hooks off, moves the managed layer or home, or loads other code (`HERMES_SAFE_MODE`, `HERMES_MANAGED_DIR`, `HERMES_HOME`, `HERMES_ENABLE_PROJECT_PLUGINS`, `HERMES_PYTHON*`, `PYTHON*`, `LD_*` and more); on Python under `plugins/`; or on a `secrets` section in a user `config.yaml`. It pins `HOME`, `HERMES_HOME` and `HERMES_MANAGED_DIR=/etc/hermes`. `/etc/hermes/.env` pins safe mode and project plugins off and `HERMES_TUI=0`. The refusal names the file. |
+| Fail closed | The sandbox hook prints a Hermes block directive on every failure, well inside the 30-second timeout. |
+| Blocks on screen | A root-owned module prints the reason under `preparing terminal…`, for example `┊ ✗ terminal blocked: DefenseClaw policy blocked this action (rule <ID>: <title>). …`, only to a terminal. The model gets the same reason. |
+| Interface | Hermes 0.19.0 runs tools in its TUI, dashboard chat and `hermes serve` without the hooks, so the sandbox keeps Hermes on its classic interface: a start Hermes would run as its TUI is refused, and the managed layer pins `display.interface: cli` and `HERMES_TUI=0`. An agent can start a second Hermes from a tool call, skipping the launcher checks; DefenseClaw judges that call first and hook-silence detection is the backstop. `execute_code` is off; a script the agent writes and runs is judged by the command that starts it. |
+| Install pin | Hermes Agent 0.19.0 from PyPI as a root-owned `uv tool` on a private CPython 3.12.13. The build refuses a version outside `>=0.19.0,<0.22.0`. |
+| Model access | `defenseclaw-openai` or the regional `defenseclaw-bedrock-mantle-openai-<region>` through the managed `defenseclaw` provider (`--provider defenseclaw -m <model>`), or `defenseclaw-anthropic` through the built-in `anthropic` provider. Keys are OpenShell placeholders valid only at the endpoint. `sandbox run hermes` picks the first set of `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and `AWS_BEARER_TOKEN_BEDROCK` (`--llm` picks one). The curated provider profiles with a hosted model are **Preview**. |
+| Model limit | On the Bedrock-Mantle `defenseclaw-openai` route, sandboxed Hermes 0.19.0 cannot call `openai.gpt-5.6-luna`: the provider answers HTTP 400 `validation_error` (`model not supported on this route`), although `GET /v1/models` lists it. This is a provider limit, not a DefenseClaw block; use another sandbox model or a host route. |
+| Launch flags | Skip-permissions adds `--yolo`; `--safe` drops it and every prefix Hermes accepts. A headless run is `-- chat -q "TEXT"` after `sandbox run hermes`. |
+| Ctrl-Z and Ctrl-C | Ctrl-Z cannot suspend a harness in a sandbox; Hermes keeps running. One Ctrl-C at an empty prompt ends Hermes and the session. The sandbox is kept, and `defenseclaw sandbox connect <name>` restarts Hermes. |
+| Other traffic | Hermes reaches `models.dev` at start and hourly for model metadata, with no off switch; `sandbox destinations` lists it as Hermes's own. The curated model-list fetch, the Tirith download, runtime installs and the `pypi.org` check are off. The rest goes through the egress proxy. |
 
 ## Limits
 
 - The connector covers the default profile only. Named-profile homes and multiplex gateways are rejected.
-- Only `pre_tool_call` blocks. The other events are attributed audit unless Hermes documents a compatible effect.
-- Hermes shows no block line for a call a hook blocks. DefenseClaw sends the rule and reason to the model as the tool error (`DefenseClaw blocked this call: <rule>: <reason>`), and the model relays it in its own words, so the Hermes screen, also with `/verbose`, may show only that paraphrase. The block itself holds. The rule and reason are always recorded: read them with `defenseclaw alerts` or in the Alerts panel of the DefenseClaw TUI.
-- Hermes 0.19/0.20 can run a call when a hook times out or cannot start. In the reviewed 0.21 contract, Setup or guardian reconciliation writes `fail_closed: true` for `pre_tool_call`, so a timeout or spawn error blocks after the Hermes host loads that registration. Restart every running Hermes host after the change. A killed hook can still let a call run on a non-2 exit with empty stdout. A valid block answer blocks in all supported versions; 0.21 also blocks on exit code 2.
-- Hermes runs every hook registered for an event, in order. A hook added after DefenseClaw's can change a command DefenseClaw already checked. Hermes cannot lock or order hooks, so a foreign `pre_tool_call` hook can rewrite tool input.
-- `hermes --safe-mode`, or a `HERMES_HOME` without the `hooks` block, runs with no DefenseClaw hook. Managed ensure, status and verify mark session-home coverage unknown; status and verify also report a running bypass as incomplete.
+- Only `pre_tool_call` blocks. The other events are attributed audit.
+- Hermes shows no block line for a blocked call; the model relays the reason in its own words, also with `/verbose`. The block holds, and `defenseclaw alerts` or the TUI Alerts panel shows the rule and reason.
+- Hermes 0.19/0.20 can run a call when a hook times out or cannot start. In the reviewed 0.21 contract, Setup or guardian reconciliation writes `fail_closed: true` for `pre_tool_call`, so a timeout or spawn error blocks after the Hermes host loads that registration. Restart every running Hermes host after the change. A killed hook can still let a call run on a non-2 exit with empty stdout.
+- A hook added after DefenseClaw's can change a command DefenseClaw already checked: a foreign `pre_tool_call` hook can rewrite tool input.
+- `hermes --safe-mode`, or a `HERMES_HOME` without the `hooks` block, runs with no DefenseClaw hook.
 - Hermes registers shell callbacks per process. A host that is not reloaded keeps its old state, also after you turn the connector off.
+- At startup Hermes can ask for approval separately for each registered shell-hook event. A leftover registration pointing at a disabled DefenseClaw hook can therefore bring repeated Hermes approval prompts; check `defenseclaw status` before approving a stale command.
+- With the action profile, vendor skills synchronized by a Hermes store, Nix, or Homebrew install can be treated as user-installed skills and quarantined. Allow a trusted skill by name, or use observe mode for Hermes.
+- Hermes can refuse a foreground command it classifies as a long-running server or watcher, such as `npm start`, before DefenseClaw sees it. No DefenseClaw rule is involved.
+- On macOS, Hermes 0.23 needs the account's launchd GUI session. An account reached only over SSH while logged out at the screen gets `Error: Gateway inaccessible: service_manager_unavailable` from Hermes. Log in at the Mac's screen once, or run `hermes gateway run` in a second terminal first. DefenseClaw is not involved.
 - Hermes MCP startup can fail before any hook when `pm-runtime` cannot read the shared `install-stamp.json` or the tools installer cannot create `$HERMES_HOME/tools/.install.lock`. Inspect the resolved path, owner, and permissions for the affected account. No DefenseClaw verdict was recorded for these failures ([Agent messages that are not from DefenseClaw](/docs/support-matrix#agent-messages-that-are-not-from-defenseclaw)).
 
 ## Disable
 
-On a managed computer, the administrator sets `guardrail.connectors.hermes.enabled: false` in the managed `config.yaml` and runs `ensure` ([On a managed computer](#on-a-managed-computer)); the commands below are refused there.
-
-For a per-user, single-connector install:
-
 ```bash
-defenseclaw guardrail disable --yes
+defenseclaw guardrail disable --connector hermes --yes
 ```
 
-With the default gateway restart, disabling removes DefenseClaw's hooks and their approvals from Hermes's config and allowlist. It preserves your other Hermes settings. `defenseclaw guardrail enable` restores DefenseClaw's hooks and approvals. To remove the connector, run `defenseclaw setup remove hermes --yes` (add `--force` if it is the last one). Then reload every Hermes host.
-
-On a multi-connector install, add `--connector hermes` to `guardrail disable` and `guardrail enable` to change only this agent.
+This removes DefenseClaw's hooks and approvals from Hermes's `config.yaml` and allowlist and preserves your other Hermes settings. Reload every Hermes host afterwards. `defenseclaw guardrail enable --connector hermes` restores DefenseClaw's hooks. [Turn a connector off](/docs/connectors/switching-connectors#turn-a-connector-off) covers `--no-restart`, the whole-guardrail switch and `setup remove`.

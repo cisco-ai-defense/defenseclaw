@@ -1,4 +1,4 @@
 {
   "title": "Edge Connector",
-  "pages": ["index", "install", "architecture", "policies", "api-reference"]
+  "pages": ["index", "install", "integrate", "fleet-operations", "architecture", "policies", "api-reference"]
 }

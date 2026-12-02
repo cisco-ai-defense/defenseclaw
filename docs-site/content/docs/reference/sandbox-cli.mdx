@@ -58,7 +58,7 @@ Platform and software requirements are at the end of the page ([Requirements and
   status 3. `setup`, `run`, `image build` and `enable` also stop with status 3
   under WSL2 and as root. On an Intel Mac every command except `teardown` stops
   with status 3. A MicroVM mounts no host folders, so every run on a MicroVM
-  (every Mac) works on a copy.
+  works on a copy.
 - **The daemon does the work.** Commands that create, change or read sandboxes
   call the daemon's [sandbox API](/docs/reference/gateway-api#sandbox-api) on
   the main API port with the gateway token, while `openshell.enabled` is
@@ -180,18 +180,21 @@ installer when you agree (`sudo`, sha256-verified). On Linux it enables
 project-folder bind mounts on your local OpenShell gateway, backing up the
 gateway config so that `teardown` can restore it, and turns OpenShell's
 anonymous usage telemetry off unless you keep it. On a Mac it installs
-OpenShell's Homebrew formula (and `e2fsprogs`, with the same consent) and
-asks instead whether to run sandboxes in OpenShell MicroVMs: yes switches the
-gateway to the MicroVM driver and sets its sandbox identity to your uid and
-gid, in one backed-up change with one restart. It then records the harnesses
+OpenShell's Homebrew formula, checks that Docker Desktop shares your home
+folder, and enables project-folder bind mounts on the Docker driver, the
+default there. It then asks whether to run sandboxes in OpenShell MicroVMs
+instead (**Preview**, default no, and it installs `e2fsprogs` with the same
+consent): yes switches the gateway to the MicroVM driver and sets its sandbox
+identity to your uid and gid, in one backed-up change with one restart. It then records the harnesses
 in `openshell.harnesses`, sets `openshell.enabled: true`, offers the shell
 wrappers and builds the harness images (the first build downloads about
 3 GB). On a Linux host where `/dev/kvm` exists it asks the same MicroVM
 question, with a default of yes only when the kernel lacks Landlock; if the
 host cannot start a MicroVM yet (KVM access, `e2fsprogs`, the driver binary),
-it stops with the way on and installs none of those itself. With OpenShell
-0.1.6, Linux KVM MicroVM sandboxes do not start on per-user or managed
-computers even when setup offers them; see [MicroVMs with KVM on Linux](#microvms-with-kvm-on-linux).
+it stops with the way on and installs none of those itself. MicroVMs on
+Linux are **Preview**. With OpenShell 0.1.6, Linux KVM MicroVM sandboxes do
+not start on per-user or managed computers even when setup offers them; see
+[MicroVMs with KVM on Linux](#microvms-with-kvm-on-linux).
 
 ```bash
 defenseclaw sandbox setup
@@ -310,7 +313,7 @@ Lists the recorded harness images, newest first. An image removed from Docker
 (with `docker rmi`, say) is not in the table: a note names it, the next run of
 its harness builds the image again, and `sandbox image prune` forgets its
 record. The FOR column says which compute driver an image is for: `MicroVM`
-for the vm driver (a Mac's gateway, or a Linux host with KVM that chose it), `docker` for the docker driver. Images
+for the vm driver (a gateway that chose it), `docker` for the docker driver. Images
 recorded before DefenseClaw built MicroVM images are `docker`. A gateway boots
 only the images for its driver, and when the list can tell which driver that
 is, a note names the images the gateway does not use. The doctor does not
@@ -372,7 +375,7 @@ Removes the images this data directory recorded for the named harnesses,
 current ones included, and forgets their records: the harness image and, on a
 MicroVM (vm) gateway, the run images and aliases made from it. For an image
 already removed from Docker (with `docker rmi`, say) only the record goes. On
-a MicroVM gateway (a Mac, or Linux on the vm driver) it also removes the
+a MicroVM gateway (the vm driver) it also removes the
 MicroVM disks OpenShell prepared from these images
 (about 5 GB each), by the rules of `sandbox image prune`: only
 `sandbox-prepared-rootfs-*` directories of image IDs Docker no longer has, and
@@ -634,8 +637,8 @@ the folder is mounted live by default, secret files are masked, `.git/hooks`
 and `.git/config` are read-only, and a snapshot is taken first for `undo`.
 `--copy` works on a copy with secrets held back, and you bring its work back
 with `defenseclaw sandbox pull NAME --apply` (or save it with `--branch`
-or `--patch-out FILE`). On a Mac, or wherever the gateway runs the MicroVM
-driver, every
+or `--patch-out FILE`). Wherever the gateway runs the MicroVM driver
+(an opt-in on a Mac), every
 run works on a copy. Skip-permissions mode is on by default and `--safe` keeps
 the harness's own prompts. The harness gets your terminal. Arguments after `--`
 go to the harness. The step-by-step version is
@@ -651,7 +654,7 @@ go to the harness. The step-by-step version is
 
 #### The run banner
 
-Before the harness takes over the terminal, `run` prints what the sandbox can see and use. The example is from Linux with a live mount; on a Mac the `Project` line says `(copy)` and the `Hidden` and `Protected` lines are absent.
+Before the harness takes over the terminal, `run` prints what the sandbox can see and use. The example is from Linux with a live mount; on a copy the `Project` line says `(copy)` and the `Hidden` and `Protected` lines are absent.
 
 ```text
 Sandbox myapp-7f3a · Claude Code · skip-permissions ON · network: open + blocklist
@@ -892,9 +895,9 @@ A few rules the flags follow:
   directory outside it) runs on a copy, with one line saying why.
 - A copy larger than `openshell.workdir.max_upload_mb` (500 MB by default)
   is refused before a sandbox exists, and the refusal names the setting; on
-  a Mac it also says that a copy is the only way the project runs there.
+  the MicroVM driver it also says that a copy is the only way the project runs there.
 - On a gateway whose compute driver mounts no host folders (the MicroVM
-  driver, which every Mac runs), `--context` is refused before anything is copied, `--no-snapshot`
+  driver, an opt-in on a Mac), `--context` is refused before anything is copied, `--no-snapshot`
   is said not to apply, and `--cpu` and `--memory` are said to have no
   effect: every MicroVM gets the gateway's `vcpus` and `mem_mib`, so an
   organization's limit on the flags is not applied to them. The first start
@@ -1158,7 +1161,7 @@ defenseclaw sandbox stop myapp-7f3a
 
 ### `sandbox start`
 
-Starts a stopped sandbox as a new session. OpenShell 0.1.5 refuses `--end-vm` for a MicroVM whose workload completed or failed while its VM still runs: the start fails with Conflict ([A sandbox is in OpenShell's error state](/docs/sandboxes/guide#a-sandbox-is-in-openshells-error-state)). A mounted project gets a fresh
+Starts a stopped sandbox as a new session. An older OpenShell refuses `--end-vm` for a MicroVM whose workload completed or failed while its VM still runs: the start fails with Conflict ([A sandbox is in OpenShell's error state](/docs/sandboxes/guide#a-sandbox-is-in-openshells-error-state)). A mounted project gets a fresh
 snapshot only when nothing would be lost: there is no snapshot yet, the last
 one was undone, or the folder hasn't changed since it. If an earlier
 session's changes are still in the folder, the old snapshot is kept, so
@@ -1455,7 +1458,7 @@ The pack's `workspace.review` list adds paths of its own; `sandbox pack show bal
 
 #### Copy-mode review
 
-For a copy-mode sandbox (every sandbox on a Mac) `review` previews what
+For a copy-mode sandbox (every sandbox on the MicroVM driver) `review` previews what
 `sandbox pull` would bring back, the same review and the changed files, and
 applies nothing; a stopped sandbox is started to read its work and stopped
 again. The review's flags and findings show, and `--diff` prints the diff
@@ -1574,7 +1577,7 @@ changed since its last pull read it (the pull, the session's end or the
 `stop` that stopped it saw its copy in that state, and it has not run since)
 is not started. That pull is made again, with its changes and review
 measured anew (`fix-tests's copy has not changed since its last pull at
-14:03; using that pull instead of starting it`). On a Mac this saves booting
+14:03; using that pull instead of starting it`). On the MicroVM driver this saves booting
 the MicroVM. If a session started the sandbox while that pull ran, the pull ends with
 `<name> keeps running: another command started it during this pull` and the
 command that stops it.
@@ -2134,7 +2137,7 @@ defenseclaw sandbox vault remove STRIPE_API_KEY --yes
 
 ## Requirements and platform facts
 
-What a machine needs before `defenseclaw sandbox setup` can finish, and the facts that differ between the Docker driver on Linux and the MicroVM driver on a Mac. `sandbox doctor` checks all of it.
+What a machine needs before `defenseclaw sandbox setup` can finish, and the facts that differ between the Docker driver (the default on Linux and on a Mac) and the opt-in MicroVM driver. `sandbox doctor` checks all of it.
 
 ### Linux
 
@@ -2155,9 +2158,9 @@ sudo loginctl enable-linger $USER
 
 ### MicroVMs with KVM on Linux
 
-On a Linux host with KVM, OpenShell's MicroVM driver (`vm`) is intended to run each sandbox as a small virtual machine with a Linux kernel of its own, as it does on a Mac. The Docker driver stays the default. A MicroVM can supply Landlock when the host kernel lacks it. `sandbox setup` offers the switch on a host where `/dev/kvm` exists, and the answer defaults to yes only when Landlock is missing.
+On a Linux host with KVM, OpenShell's MicroVM driver (`vm`) runs each sandbox as a small virtual machine with a Linux kernel of its own, as it does on a Mac. It is **Preview** on Linux. The Docker driver stays the default. A MicroVM can supply Landlock when the host kernel lacks it. `sandbox setup` offers the switch on a host where `/dev/kvm` exists, and the answer defaults to yes only when Landlock is missing.
 
-With OpenShell 0.1.6, Linux KVM MicroVM sandboxes do not start on per-user or managed computers, even if setup selects the driver. Until a fixed OpenShell release is supported, use Docker on a host with Landlock ABI 3 or newer. On a per-user computer, run `defenseclaw sandbox setup` and answer no to MicroVMs. On a managed computer, ask your administrator to set `enterprise.openshell.driver: docker` and run `ensure`; `driver_fallback: docker` does not cover this refusal. See [the Linux sandbox guide](/docs/sandboxes/linux#run-sandboxes-in-microvms-with-kvm).
+With OpenShell 0.1.6, Linux KVM MicroVM sandboxes do not start on per-user or managed computers, even if setup selects the driver. Upgrade OpenShell with `defenseclaw sandbox setup --install-openshell` (setup installs 0.1.9), or use the Docker driver, which needs a host with Landlock ABI 3 or newer. On a per-user computer, run `defenseclaw sandbox setup` and answer no to MicroVMs. On a managed computer, ask your administrator to set `enterprise.openshell.driver: docker` and run `ensure`; `driver_fallback: docker` does not cover this refusal. See [the Linux sandbox guide](/docs/sandboxes/linux#run-sandboxes-in-microvms-with-kvm).
 
 | Needs | Details |
 | --- | --- |
@@ -2168,7 +2171,7 @@ With OpenShell 0.1.6, Linux KVM MicroVM sandboxes do not start on per-user or ma
 
 Setup installs none of this. KVM access and `e2fsprogs` need an administrator and the driver is a download you verify, so setup stops with the way on and asks you to run it again.
 
-With the MicroVM driver, every run works on a copy, `--context` is refused, `--cpu` and `--memory` have no effect, and the first start of an image prepares a disk of about 5 GB, which takes about a minute. [Sandboxes](/docs/sandboxes) compares the drivers. On a managed computer the organization chooses the driver, and a sandbox that starts where KVM does not work falls back to Docker under the same policy unless the organization requires MicroVMs: [the docker fallback](/docs/enterprise/sandboxes#the-docker-fallback).
+With the MicroVM driver, every run works on a copy, `--context` is refused, `--cpu` and `--memory` have no effect, and the first start of an image prepares a disk of about 5 GB, which takes a while. [Sandboxes](/docs/sandboxes) compares the drivers. On a managed computer the organization chooses the driver, and a sandbox that starts where KVM does not work falls back to Docker under the same policy unless the organization requires MicroVMs: [the docker fallback](/docs/enterprise/sandboxes#the-docker-fallback).
 
 ### One OpenShell gateway per machine (Linux)
 
@@ -2190,13 +2193,13 @@ Membership in the `docker` group is root-equivalent on the machine. Every accoun
 
 | You need | Details |
 | --- | --- |
-| A Mac with Apple silicon | The MicroVM driver runs on Apple silicon only. On an Intel Mac sandboxes are refused. If you run the Intel build of DefenseClaw under Rosetta, install the arm64 build. |
+| A Mac with Apple silicon | Sandboxes run on Apple silicon only. On an Intel Mac they are refused. If you run the Intel build of DefenseClaw under Rosetta, install the arm64 build. |
 | DefenseClaw | Installed and initialized ([quickstart](/docs/get-started/quickstart)), with the daemon running. The [macOS app](/docs/macos-app) starts it for you. Run everything as your own user. |
 | [Homebrew](https://brew.sh) | OpenShell installs from NVIDIA's `nvidia/openshell` formula and its gateway runs as a Homebrew service. NVIDIA's installer runs Homebrew as you, without `sudo`, so your account must be able to write to Homebrew's folders ([another account's Homebrew](#a-homebrew-that-belongs-to-another-account)). |
 | Xcode or the Command Line Tools | Current for your macOS release. Homebrew may build the formula from source and checks them first ([developer tools](#developer-tools)). |
-| `e2fsprogs` | The MicroVM driver formats each MicroVM's disks with its `mke2fs` and `debugfs`. Setup offers to install it with Homebrew. The driver looks only in the Homebrew kegs under `/opt/homebrew` and `/usr/local`. |
-| Docker Desktop, running | DefenseClaw builds the harness images in Docker, and the MicroVM driver reads them from it. Start it once on your own account first ([first start](#docker-desktops-first-start)). |
-| Disk | At least 5 GiB free for Docker, 10 GiB recommended. The first image build downloads about 3 GB. A MicroVM image's first start uses about 12 GiB of free host space while it prepares its disk (the VM volume needs at least 13 GiB free, 24 GiB recommended). The driver then keeps a disk of about 5 GB per image it has started. |
+| Docker Desktop 29.8 or newer, running | The Docker driver, the default, runs sandboxes on it. Turn on host networking and file sharing of your home folder; setup checks both. DefenseClaw also builds the harness images in Docker, and the MicroVM driver reads them from it. Start it once on your own account first ([first start](#docker-desktops-first-start)). |
+| `e2fsprogs` (MicroVM driver only, **Preview**) | The MicroVM driver formats each MicroVM's disks with its `mke2fs` and `debugfs`. Setup offers to install it with Homebrew. The driver looks only in the Homebrew kegs under `/opt/homebrew` and `/usr/local`. |
+| Disk | At least 5 GiB free for Docker, 10 GiB recommended. The first image build downloads about 3 GB. On the MicroVM driver, an image's first start uses about 12 GiB of free host space while it prepares its disk (the VM volume needs at least 13 GiB free, 24 GiB recommended). The driver then keeps a disk of about 5 GB per image it has started. |
 
 On a Mac your organization manages with a standalone enterprise install, an administrator provides OpenShell and `e2fsprogs`, and the managed setup mode needs no Homebrew on your account: [Sandboxes on managed computers](/docs/enterprise/sandboxes).
 
@@ -2223,18 +2226,20 @@ Setup checks `Library/Taps` and `Cellar` under the Homebrew prefix before it run
 
 Either have the owner give you write access, or install a Homebrew of your own in your home directory, put it first on `PATH` with `eval "$(~/homebrew/bin/brew shellenv)"`, and run setup again. A Homebrew of your own works with three differences. The install plan passes `OPENSHELL_LOCAL_TLS_DIR=<prefix>/var/openshell/tls` to NVIDIA's installer. Homebrew has no prebuilt packages for such a prefix, so it may build for many minutes. And the driver never finds an `e2fsprogs` installed there, so setup stops and asks an administrator to run `brew install e2fsprogs` with a Homebrew under `/opt/homebrew` or `/usr/local`. When the OpenShell CLI is outside `/usr/bin`, `/usr/local/bin` and `/opt/homebrew/bin`, setup records its path as `openshell.binary` in `~/.defenseclaw/config.yaml`.
 
-### MicroVM facts on a Mac
+### MicroVM driver on a Mac (Preview)
+
+The Docker driver is the default on a Mac. These facts apply only after you answer yes to the MicroVM question in `sandbox setup`.
 
 | Topic | What to know |
 | --- | --- |
 | Resources | Every MicroVM on the gateway gets the same vCPUs, memory and disk, set under `[openshell.drivers.vm]` in the gateway's `gateway.toml` (`/opt/homebrew/var/openshell/gateway.toml` for the Homebrew service, unless `~/.config/openshell/gateway.toml` exists). `--cpu` and `--memory` have no effect. The doctor warns when the disk for changes is under 8 GiB. |
-| The sandbox user | DefenseClaw prepares the image and policy for your uid and gid. OpenShell can refuse creation when its resolved VM workload identity differs (observed with OpenShell 0.1.5 resolving `1000:1000` for a Mac user with uid 509). The create error names both identities; `openshell sandbox get NAME` shows `WorkloadIdentity` if the sandbox remains. A ready doctor does not prove that a MicroVM can be created. Changing only the policy's uid is not a safe repair for an image prepared for your uid. |
+| The sandbox user | DefenseClaw prepares the image and policy for your uid and gid. OpenShell can refuse creation when its resolved VM workload identity differs. The create error names both identities; `openshell sandbox get NAME` shows `WorkloadIdentity` if the sandbox remains. A ready doctor does not prove that a MicroVM can be created. Changing only the policy's uid is not a safe repair for an image prepared for your uid. |
 | Disk use | About 5 GB per image the driver has started, in `~/.local/state/openshell/vm-driver`. `defenseclaw sandbox image prune` and `image rm` remove unused images and their disks. |
 | Per-run settings | Claude Code and Codex settings are baked, root-owned and read-only, into a small run image for each sandbox. A run with other `--env`, credentials or model provider prepares another disk. |
 | Stopping | Save or sync accessible work first, then `defenseclaw sandbox stop NAME` on a running MicroVM; it requests a disk sync before the stop; a failed sync may lose changes since the last successful one. A gateway restart stops every MicroVM on it, so setup asks before it restarts a gateway with sandboxes running. |
 | Disk full | The live session checks overlay use every two minutes and warns once if a check finds at least 90% use. A rapidly filling disk can reach full before that check; the warning cannot prevent a write from failing. Run `defenseclaw sandbox status NAME` for a current check or `defenseclaw sandbox exec NAME -- df -h /` to inspect space in the guest. If it fills, free space in the guest, then run `defenseclaw sandbox pull NAME --apply` (or `--branch` or `--patch-out FILE`) and confirm the project, branch or patch file contains the work before stopping it. |
 
-Limits on a Mac: there is no live mount and no pre-session snapshot, `sandbox undo` reverts the last `pull --apply`, `--context` is refused, the copy has no Git LFS, and OpenShell calls the driver experimental. A harness runs only after its image proves its hooks fire in a MicroVM ([which agents run](/docs/sandboxes)).
+Limits of the MicroVM driver: there is no live mount and no pre-session snapshot, `sandbox undo` reverts the last `pull --apply`, `--context` is refused, the copy has no Git LFS, and OpenShell calls the driver experimental. A harness runs only after its image proves its hooks fire in a MicroVM ([which agents run](/docs/sandboxes)).
 
 ### One OpenShell gateway per Mac
 

@@ -11,11 +11,21 @@ keywords:
 
 DefenseClaw redacts each record once, at the boundary between the record and a destination, using the profile chosen for that destination. One event can stay whole in local history, go whole to a forensic backend, and go with only sensitive substrings removed to a SOC backend. For the steps, see [Redact before export](/docs/observability/redaction#redact-before-export).
 
-A new install uses profile `none` everywhere, local SQLite included. Grafana and the bundled dashboards are consumers of the exported record, not another redaction boundary: they show every field that arrives.
+A new install uses profile `none` everywhere, local SQLite included. Dashboards add no redaction of their own: Grafana and the bundled dashboards show every field that arrives at their destination.
 
 <Callout type="warn" title="Review the plan before you enable export">
-An enabled destination with no `send` or `routes` receives every signal it supports, from every bucket, with profile `none`. Run `defenseclaw observability plan` and `defenseclaw doctor` to find unredacted legs. On a managed install, an administrator runs `sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux status` on Linux, `sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos status` on macOS, or `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise windows status` from an elevated PowerShell prompt on Windows; it lists each destination with its kind, signals and effective profile (`destinations[]` in `--json`). A standard user's commands are listed in [Managed command availability](/docs/enterprise/managed-commands).
+An enabled destination with no `send` or `routes` receives every signal it supports, from every bucket, with profile `none`. Run `defenseclaw observability plan` and `defenseclaw doctor` to find unredacted legs.
 </Callout>
+
+On a managed install, an administrator's status command lists each destination with its kind, signals and effective profile (`destinations[]` in `--json`):
+
+| OS | Command |
+| --- | --- |
+| Linux | `sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux status` |
+| macOS | `sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos status` |
+| Windows (elevated PowerShell) | `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise windows status` |
+
+A standard user's commands are listed in [Managed command availability](/docs/enterprise/managed-commands).
 
 ## Redact before export
 
@@ -25,7 +35,7 @@ The four profiles are `none`, `sensitive`, `content` and `strict`. [Built-in pro
 
 ### Before you start
 
-- A destination is configured ([Send to an OTLP collector](/docs/observability#send-to-an-otlp-collector)).
+- A destination is configured ([Send to an OTLP collector](/docs/observability/destinations#send-to-an-otlp-collector)).
 - You know which buckets the destination needs. A global or bucket profile also redacts local history; a destination profile does not.
 
 ### Steps
@@ -188,7 +198,7 @@ Mutation commands accept `--dry-run`, `--json` and `--restart/--no-restart`. By 
 | `content` | Replaces whole prompt, response, tool, document and evidence bodies. Keeps safe metadata and join identifiers. | Shared production observability. |
 | `strict` | Removes or transforms content, credentials, paths, reasons, evidence and error detail. Also removes the user principal, Kerberos principal, client address, tenant ID and email. | Least-data external export. |
 
-Upgrading a redacting v7 install writes an ordinary custom profile named `v7-compatible` with the v7 field-class modes. One class differs: identifiers are preserved in every v8 profile, because they join records. A custom profile that tries to redact them is rejected at load.
+Identifiers are preserved in every profile, because they join records. A custom profile that tries to redact them is rejected at load.
 
 <Callout type="warn" title="Only strict removes personal identifiers">
 `user.id`, `defenseclaw.user.id_kind` and `defenseclaw.user.name` stay in every profile so records still join. The five identifiers that name a person (`defenseclaw.user.principal`, `defenseclaw.session.kerberos_principal`, `client.address`, `defenseclaw.user.tenant_id`, `defenseclaw.user.email`) are removed by `strict`, and by a custom profile that extends it. `none`, `sensitive` and `content` keep them as plaintext. `ai_discovery.include_user_principal` and `ai_discovery.include_user_email` decide whether the gateway attaches them at all. See [Telemetry identity](/docs/observability/end-user-identity).
@@ -324,10 +334,6 @@ canonical security.finding log
 | Profile `none` | Keeps values but still enforces schema, type, size and serialization limits. |
 
 No error path falls back from a redacting profile to raw output. The failure report never includes the rejected value, a secret, an endpoint, a path or exception text.
-
-## Importing an old install (upgrades only)
-
-Only an install older than 0.8.5 has v7 redaction settings. The 1.x installer converts their effective behavior into the `none` built-in or a `v7-compatible` custom profile and retires the old inputs. A gateway rejects legacy observability and redaction blocks with an upgrade message. A `privacy` section left in `config.yaml` is dropped and recorded in `migration-v9.json`, which notes when it had turned redaction off. `DEFENSECLAW_REVEAL_PII` remains an operator display setting where supported; it does not change destination projections. This section stays while the installer imports 0.x installs older than 0.8.5. See [Upgrade DefenseClaw](/docs/get-started/upgrade).
 
 ## Write and activation safety
 
