@@ -260,8 +260,18 @@ class ProxyServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = False
 
 
+def name_process():
+    """Name the process (harness.LocalProxyComm) before it starts threads."""
+    try:
+        with open("/proc/self/comm", "w", encoding="ascii") as comm:
+            comm.write("dc-local-proxy")
+    except OSError:
+        pass
+
+
 def serve():
     upstream()
+    name_process()
     with ProxyServer(("127.0.0.1", 0), ProxyHandler) as server:
         print("http://127.0.0.1:" + str(server.server_address[1]), flush=True)
         server.serve_forever(poll_interval=0.5)

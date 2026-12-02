@@ -335,7 +335,9 @@ type ManagedStatus struct {
 	// gateway and stop its sandboxes (GAP-0610).
 	OtherGateways []string `json:"other_gateways,omitempty"`
 	// Unavailable is why sandboxes can't run for the caller ("" = they
-	// can).
+	// can). The daemon leaves another account's gateway to
+	// Status.GatewayElsewhere; `sandbox status --output json` names it here
+	// too (AccountBusyReason).
 	Unavailable string `json:"unavailable,omitempty"`
 	// Recovery, when set, is what the caller can do about Unavailable
 	// themselves (the gateway database a newer OpenShell migrated,

@@ -879,7 +879,11 @@ func (m *Manager) hostAliasEvent(ctx context.Context, b *box, r ocsf.Record, at 
 			m.mu.Unlock()
 			lineage := m.actorLineage(name, r.Binary, pid, at)
 			m.mu.Lock()
-			b.proxyOpens = append(b.proxyOpens, proxyOpen{binary: r.Binary, pid: pid, at: m.now(), lineage: lineage})
+			open := proxyOpen{binary: r.Binary, pid: pid, at: m.now(), lineage: lineage}
+			if relayedOpen(r.Binary, lineage) {
+				open = proxyOpen{binary: relayedActor, at: open.at}
+			}
+			b.proxyOpens = append(b.proxyOpens, open)
 			if n := len(b.proxyOpens); n > maxProxyOpens {
 				b.proxyOpens = slices.Delete(b.proxyOpens, 0, n-maxProxyOpens)
 			}

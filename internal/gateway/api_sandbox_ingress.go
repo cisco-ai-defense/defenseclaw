@@ -151,6 +151,10 @@ type SandboxIngressConfig struct {
 	// OnHookDecision observes every hook verdict reached for a sandbox
 	// binding. It must not block.
 	OnHookDecision func(SandboxHookDecision)
+	// OnModelAPIError is told of a model API that rejected a sandbox's key
+	// (HTTP 401), as the harness's own telemetry reports it
+	// (sandboxModelAPIErrorTap). It must not block.
+	OnModelAPIError func(SandboxHookDecision)
 	// OnListening is told once RunSandboxIngress holds its socket: until
 	// then another program may be the one listening on the ingress port.
 	OnListening func()
@@ -273,8 +277,10 @@ type sandboxIngressState struct {
 	// observers.
 	onRequest      func(sandboxauth.Binding, sandboxauth.Route)
 	onHookDecision func(SandboxHookDecision)
-	onListening    func()
-	onHookFailure  func(SandboxHookFailure)
+	// onModelAPIError is SandboxIngressConfig.OnModelAPIError.
+	onModelAPIError func(SandboxHookDecision)
+	onListening     func()
+	onHookFailure   func(SandboxHookFailure)
 	// egressUnblock is the manager's unblock lookup
 	// (SandboxIngressConfig.EgressUnblock).
 	egressUnblock func(sandboxauth.Binding, string) (string, bool)
@@ -329,20 +335,21 @@ func (a *APIServer) SetSandboxIngress(cfg SandboxIngressConfig) error {
 		return fmt.Errorf("sandbox ingress: OTLP body cap must be between 1 and %d bytes", otlpRequestBodyMaxBytes)
 	}
 	st := &sandboxIngressState{
-		addr:           cfg.Addr,
-		bindings:       cfg.Bindings,
-		limiter:        cfg.Limiter,
-		inFlight:       cfg.InFlight,
-		fs:             cfg.FS,
-		otlpMaxBytes:   otlpMaxBytes,
-		authFailures:   rate.NewLimiter(10, 20),
-		onRequest:      cfg.OnRequest,
-		onHookDecision: cfg.OnHookDecision,
-		onListening:    cfg.OnListening,
-		onHookFailure:  cfg.OnHookFailure,
-		egressUnblock:  cfg.EgressUnblock,
-		egressRefusals: cfg.EgressRefusals,
-		relay:          cfg.Relay,
+		addr:            cfg.Addr,
+		bindings:        cfg.Bindings,
+		limiter:         cfg.Limiter,
+		inFlight:        cfg.InFlight,
+		fs:              cfg.FS,
+		otlpMaxBytes:    otlpMaxBytes,
+		authFailures:    rate.NewLimiter(10, 20),
+		onRequest:       cfg.OnRequest,
+		onHookDecision:  cfg.OnHookDecision,
+		onModelAPIError: cfg.OnModelAPIError,
+		onListening:     cfg.OnListening,
+		onHookFailure:   cfg.OnHookFailure,
+		egressUnblock:   cfg.EgressUnblock,
+		egressRefusals:  cfg.EgressRefusals,
+		relay:           cfg.Relay,
 
 		egressRefusalsTold: cfg.EgressRefusalsTold,
 		registration:       cfg.Registration,
@@ -616,6 +623,7 @@ func (a *APIServer) newSandboxIngressHandler(st *sandboxIngressState) http.Handl
 	// A harness's telemetry and notify bodies can carry the prompt: mask
 	// capturable credentials before anything relays or stores them.
 	h = a.sandboxVaultMaskMiddleware(st, h)
+	h = sandboxModelAPIErrorTap(st, h)
 	h = st.idem.middleware(h)
 	h = apiBodyLimitMiddleware(h, apiRequestBodyMaxBytes, st.otlpMaxBytes)
 	h = a.apiCSRFProtect(h)

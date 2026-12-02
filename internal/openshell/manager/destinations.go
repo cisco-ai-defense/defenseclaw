@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -522,6 +523,25 @@ const (
 	maxProxyRequests = 16
 )
 
+// relayedActor stands, in a sandbox's proxy opens, for one the in-sandbox
+// local proxy may have made for another program (relayedOpen): the program
+// behind it is unknown.
+const relayedActor = "\x00relayed"
+
+// relayedOpen reports an open of the egress proxy by the system python that
+// DefenseClaw's local proxy (harness.SandboxLocalProxyPath) runs on. A
+// harness session's HTTPS_PROXY is that proxy, so OpenShell names its
+// interpreter (/usr/bin/python3.12) for every request it relays, curl's
+// included (rel-1-0-10:GAP-2352). The process tree, when it knew the
+// process, tells the proxy (harness.LocalProxyComm) from a python program;
+// without it the program is unknown either way, so it is not named.
+func relayedOpen(binary string, lineage []sandboxapi.DestinationProcess) bool {
+	if path.Dir(binary) != "/usr/bin" || !pythonInterpreterAlias("/usr/bin/python3", binary) && path.Base(binary) != "python3" {
+		return false
+	}
+	return len(lineage) == 0 || lineage[0].Comm == harness.LocalProxyComm
+}
+
 // proxyActor is the program that opened the proxy connection a request
 // that came at `at` rode on: the one program OpenShell's records of proxy
 // connections around then name. Records of two programs then leave it
@@ -542,6 +562,10 @@ func proxyActor(opens []proxyOpen, at time.Time) (binary string, pid int, lineag
 		case !slices.Equal(lineage, o.lineage):
 			lineage = nil
 		}
+	}
+	if binary == relayedActor {
+		// The local proxy relayed it: a program it does not name.
+		return "", 0, nil, false
 	}
 	return binary, pid, lineage, binary != ""
 }

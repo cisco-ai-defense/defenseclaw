@@ -62,6 +62,11 @@ const (
 	// SandboxLocalProxyPath routes requests to local services within the
 	// sandbox namespace before other requests reach the host egress proxy.
 	SandboxLocalProxyPath = LauncherDir + "/local_proxy.py"
+	// LocalProxyComm is the process name the local proxy gives itself, so
+	// the sandbox's process tree tells it from a python program. Every
+	// request it relays reaches the egress proxy on its connection, which
+	// OpenShell names with its interpreter (rel-1-0-10:GAP-2352).
+	LocalProxyComm = "dc-local-proxy"
 	// ShimDir holds the root-owned shim that starts the harness command
 	// through its launcher.
 	ShimDir = connector.SandboxLibDir + "/shims"
