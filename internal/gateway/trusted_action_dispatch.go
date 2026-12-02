@@ -1603,6 +1603,19 @@ func dispatchTrustedActionWith(
 				// read, so it is judged unknown, with a rule id.
 				simples = append([]actionfacts.SimpleCommand{{EvaluationFailure: actionfacts.EvaluationFailureInternal}}, simples...)
 			}
+			gitUpdateCWD := request.Input.CWD
+			if cwd := request.ResolvedWriteTargets[hookpaths.CWDKey]; !filepath.IsAbs(gitUpdateCWD) && filepath.IsAbs(cwd) {
+				// A gateway that cannot validate the event cwd places the
+				// call where the client keyed its evidence.
+				gitUpdateCWD = filepath.Clean(cwd)
+			}
+			if wholeCommandKnown && facts.Parse.Dialect == actionfacts.DialectPOSIX &&
+				hookpaths.GitUpdateBeforeWriteInside(wholeCommand, gitUpdateCWD, facts.ActiveHome) {
+				// A Git work tree update and then a write to a name it may
+				// make a link: where the write lands is not known before
+				// the call runs (rel-1-0-6:GAP-0626).
+				findings = withSimpleCommandFindings(findings, trustedActionGitUpdateWriteFindings(request.EnforcementCapable))
+			}
 			evidenceCWDs := trustedSimpleCommandEvidenceCWDs(request, simples)
 			for index, simple := range simples {
 				if simple.UnprovenHome {
@@ -12000,6 +12013,17 @@ const unresolvedBodyTitle = "This command runs a shell body that could not be re
 // rel-1-0-10:GAP-0535).
 func trustedActionUnresolvedBodyFindings(enforcementCapable bool) []RuleFinding {
 	return unreadPartAlert(unreadPartFindings(unresolvedBodyTitle, enforcementCapable), enforcementCapable)
+}
+
+// gitUpdateWriteTitle is the reason of a command that updates a Git work
+// tree and then writes a name inside it that is not on disk before the call.
+const gitUpdateWriteTitle = "This command updates a Git work tree and then writes a file the update may turn into a link, so where that write lands was not checked"
+
+// trustedActionGitUpdateWriteFindings is the finding of such a command
+// (hookpaths.GitUpdateBeforeWriteInside): the unread-part alert in every
+// pack, never a block, as for a shell body the walk cannot read.
+func trustedActionGitUpdateWriteFindings(enforcementCapable bool) []RuleFinding {
+	return unreadPartAlert(unreadPartFindings(gitUpdateWriteTitle, enforcementCapable), enforcementCapable)
 }
 
 // runtimeHomeTitle and runtimeHomeReason are the unknown-tier finding of a
