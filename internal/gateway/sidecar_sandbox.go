@@ -376,6 +376,10 @@ func buildSandboxRuntime(api *APIServer, deps sandboxRuntimeDeps, opts RuntimeOp
 				ModelError: d.ModelError, ModelStatus: d.ModelStatus, CallRef: d.CallRef, AlertsLow: d.AlertsLow,
 			})
 		},
+		OnModelAPIError: func(d SandboxHookDecision) {
+			mgr.ObserveModelAPIError(manager.HookDecision{BindingID: d.BindingID, SandboxName: d.SandboxName, Connector: d.Connector,
+				Event: d.Event, ModelStatus: d.ModelStatus})
+		},
 		OnHookFailure: func(f SandboxHookFailure) {
 			mgr.ObserveHookFailure(manager.HookFailure{BindingID: f.BindingID, SandboxName: f.SandboxName, Status: f.Status})
 		},
