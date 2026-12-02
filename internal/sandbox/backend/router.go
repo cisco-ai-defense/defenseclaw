@@ -103,18 +103,26 @@ func unavailable(b Backend) error {
 // owner is the backend that holds name. None holds it: the configured
 // backend, so its own not_found answers. A backend that cannot read its
 // records may hold it, so the call is refused as unavailable, never sent
-// to another backend.
+// to another backend. Two backends that both hold it get a conflict and
+// neither is called: the router cannot tell which sandbox the caller means.
 func (r *Router) owner(name string) (Backend, error) {
-	var blind Backend
+	var holder, blind Backend
 	for _, b := range r.backends {
 		switch b.Holds(name) {
 		case Held:
-			return b, nil
+			if holder != nil {
+				return nil, sandboxapi.Errorf(sandboxapi.CodeConflict,
+					"%s and %s both have a sandbox named %s, so DefenseClaw acts on neither; remove one of them first", label(holder), label(b), name)
+			}
+			holder = b
 		case Unavailable:
 			if blind == nil {
 				blind = b
 			}
 		}
+	}
+	if holder != nil {
+		return holder, nil
 	}
 	if blind != nil {
 		return nil, unavailable(blind)

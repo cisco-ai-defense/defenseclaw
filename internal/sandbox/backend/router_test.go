@@ -20,6 +20,7 @@ import (
 	"context"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -101,6 +102,38 @@ func TestByNameVerbsGoToTheHolder(t *testing.T) {
 				t.Errorf("%s %s: %s got %v, %s got %v", verb, tc.name, tc.want.name, got, other.name, other.callsOf())
 			}
 		}
+	}
+}
+
+// A name two backends both hold is refused as a conflict naming both, and
+// no backend is called: the router never guesses which sandbox is meant.
+func TestANameTwoBackendsHoldIsRefused(t *testing.T) {
+	ctx := context.Background()
+	osb, bx := newFake("openshell", "", "x"), newFake("box", "box-", "x")
+	r, _ := router(t, "openshell", osb, bx)
+	errOf := func(_ any, err error) error { return err }
+	for verb, err := range map[string]error{
+		"Get":            errOf(r.Get(ctx, "x")),
+		"Delete":         errOf(r.Delete(ctx, "x", sandboxapi.DeleteRequest{})),
+		"Stop":           errOf(r.Stop(ctx, "x")),
+		"Start":          errOf(r.Start(ctx, "x", sandboxapi.StartRequest{})),
+		"Undo":           errOf(r.Undo(ctx, "x", sandboxapi.UndoRequest{})),
+		"ReportDisk":     r.ReportDisk(ctx, "x", sandboxapi.DiskReport{}),
+		"Approvals":      errOf(r.Approvals(ctx, "x")),
+		"Unblock":        errOf(r.Unblock(ctx, sandboxapi.UnblockRequest{Sandbox: "x", Host: "h"})),
+		"Explain":        errOf(r.Explain(ctx, sandboxapi.ExplainRequest{Sandbox: "x"})),
+		"Create (box)":   errOf(r.Create(ctx, sandboxapi.CreateRequest{Name: "x", Backend: "box"})),
+		"Create (plain)": errOf(r.Create(ctx, sandboxapi.CreateRequest{Name: "x"})),
+	} {
+		if !sandboxapi.IsCode(err, sandboxapi.CodeConflict) {
+			t.Errorf("%s of a name both backends hold = %v, want conflict", verb, err)
+		}
+	}
+	if err := errOf(r.Get(ctx, "x")); err == nil || !strings.Contains(err.Error(), "OpenShell") || !strings.Contains(err.Error(), " box ") {
+		t.Errorf("the conflict does not name both backends: %v", err)
+	}
+	if len(osb.callsOf()) != 0 || len(bx.callsOf()) != 0 {
+		t.Fatalf("calls reached a backend: %v %v", osb.callsOf(), bx.callsOf())
 	}
 }
 
