@@ -121,11 +121,21 @@ func emptyYAMLValue(n *yaml.Node) bool {
 	return false
 }
 
-// kernelV10Moves lists, before migrateKernelV10 runs, the key it moves.
+// kernelV10Moves lists, before migrateKernelV10 runs, the key it moves. It
+// decides as migrateKernelV10 does: an empty enterprise.kernel beside a
+// non-empty enterprise.tetragon is no block, so the old block still moves; an
+// empty enterprise.tetragon is dropped, not moved; two non-empty blocks are
+// refused, so nothing moves.
 func kernelV10Moves(root *yaml.Node) []MigrationMove {
 	enterprise := v8YAMLMapValue(root, "enterprise")
-	if enterprise == nil || enterprise.Kind != yaml.MappingNode || mapKeyIndex(enterprise, "tetragon") < 0 ||
-		mapKeyIndex(enterprise, "kernel") >= 0 {
+	if enterprise == nil || enterprise.Kind != yaml.MappingNode {
+		return nil
+	}
+	old, current := mapKeyIndex(enterprise, "tetragon"), mapKeyIndex(enterprise, "kernel")
+	if old < 0 {
+		return nil
+	}
+	if current >= 0 && (emptyYAMLValue(enterprise.Content[old+1]) || !emptyYAMLValue(enterprise.Content[current+1])) {
 		return nil
 	}
 	return []MigrationMove{{Source: "config", From: "enterprise.tetragon", To: "enterprise.kernel"}}

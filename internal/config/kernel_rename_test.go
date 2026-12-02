@@ -73,15 +73,24 @@ func TestMigrateKernelEmptyBlockIsNoBlock(t *testing.T) {
 	for name, c := range map[string]struct {
 		src, want string
 		from, to  int
+		// moved: the record lists enterprise.tetragon -> enterprise.kernel.
+		moved bool
 	}{
-		"empty old name up":   {"config_version: 9\nenterprise:\n  tetragon: {}\n  kernel:\n    mode: enforce\n", "config_version: 10\nenterprise:\n  kernel:\n    mode: enforce\n", 9, 10},
-		"empty new name up":   {"config_version: 9\nenterprise:\n  tetragon:\n    mode: enforce\n  kernel:\n", "config_version: 10\nenterprise:\n  kernel:\n    mode: enforce\n", 9, 10},
-		"empty new name down": {"config_version: 10\nenterprise:\n  tetragon:\n    mode: enforce\n  kernel: {}\n", "config_version: 9\nenterprise:\n  tetragon:\n    mode: enforce\n", 10, 9},
+		"empty old name up":   {"config_version: 9\nenterprise:\n  tetragon: {}\n  kernel:\n    mode: enforce\n", "config_version: 10\nenterprise:\n  kernel:\n    mode: enforce\n", 9, 10, false},
+		"empty new name up":   {"config_version: 9\nenterprise:\n  tetragon:\n    mode: enforce\n  kernel:\n", "config_version: 10\nenterprise:\n  kernel:\n    mode: enforce\n", 9, 10, true},
+		"empty new name down": {"config_version: 10\nenterprise:\n  tetragon:\n    mode: enforce\n  kernel: {}\n", "config_version: 9\nenterprise:\n  tetragon:\n    mode: enforce\n", 10, 9, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			out, _, _, err := migrateV10Document("config.yaml", []byte(c.src), c.from, c.to)
+			out, _, moves, err := migrateV10Document("config.yaml", []byte(c.src), c.from, c.to)
 			if err != nil || string(out) != c.want {
 				t.Fatalf("got %q, %v\nwant %q", out, err, c.want)
+			}
+			moved := false
+			for _, m := range moves {
+				moved = moved || (m.From == "enterprise.tetragon" && m.To == "enterprise.kernel")
+			}
+			if moved != c.moved {
+				t.Fatalf("moved = %v, want %v (moves %+v)", moved, c.moved, moves)
 			}
 		})
 	}
