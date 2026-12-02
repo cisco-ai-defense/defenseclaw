@@ -191,7 +191,7 @@ Leave `analyzers` unset: a scan then runs YARA, and the LLM judge as well once `
 | --- | --- | --- |
 | `yara` | Signature rules over each tool's name, schema and description: the scanner's rules and DefenseClaw's bundled MCP rules. | Nothing. |
 | `llm` | The judge compares each tool's description with its parameter schema and the side effects they imply. | A model and key (the shared `llm:` block). |
-| `api` (Preview) | Cisco AI Defense cloud classification of tool content. | `cisco_ai_defense.api_key_env` set to a key you stored. |
+| `api` (Preview) | Cisco AI Defense cloud classification of tool content. With the default endpoint it does not reach Cisco AI Defense, and a scan that uses it is reported incomplete ([Known limits](/docs/known-limits#cisco-ai-defense-scanner-analyzers)). | `cisco_ai_defense.api_key_env` set to a key you stored. |
 | `behavioral` | Checks that a tool's description matches how it behaves (dataflow). Off in the recommended setup. | Nothing extra. |
 | `readiness` | Production-readiness heuristics. Off in the recommended setup. | Nothing. |
 

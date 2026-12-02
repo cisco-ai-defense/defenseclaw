@@ -73,7 +73,7 @@ See [GitHub Copilot CLI](/docs/connectors/copilot#limits).
 
 ## Antigravity
 
-Antigravity can run a tool when its `PreToolUse` hook times out or cannot start, even when DefenseClaw's fail mode is `closed`. Antigravity documents no setting to deny a call in that case. This applies to every install on every OS that the connector supports. If the hook never reached the gateway, DefenseClaw makes no decision and writes no pre-tool audit row. If it reached the gateway first, the gateway can still record the call, but Antigravity runs the tool anyway. On a managed computer, `status` and `verify` report `hook_process_fail_open` and `security_complete: false` while Antigravity is enabled.
+Antigravity documents no deny when its `PreToolUse` hook times out or cannot start, so DefenseClaw cannot guarantee the call is stopped, even when DefenseClaw's fail mode is `closed`. This applies to every install on every OS that the connector supports. If the hook never reached the gateway, DefenseClaw makes no decision and writes no pre-tool audit row. If it reached the gateway first, the gateway can still record the call, but its decision never reaches Antigravity. On a managed computer, `status` and `verify` report `hook_process_fail_open` and `security_complete: false` while Antigravity is enabled.
 
 Some Antigravity builds block the call when the hook is stopped, but that is not a vendor promise. See [Antigravity](/docs/connectors/antigravity#limits).
 
@@ -108,6 +108,10 @@ On macOS 15.8 the managed scan also skips these folders because macOS holds them
 On macOS, the skill, MCP and plugin scanners DefenseClaw starts run as you, with a timeout, and DefenseClaw ends the processes they start when the scan ends. A scanner process that detaches itself completely from the scan between DefenseClaw's process checks can escape that tracking and keep running after the scan and after `defenseclaw-gateway stop`. macOS gives an unprivileged program no race-free way to follow every process its children start. This is a macOS limit.
 
 Use scanners you trust, and end a leftover scanner process yourself (Activity Monitor or `ps -U $USER` shows it).
+
+## Cisco AI Defense scanner analyzers
+
+With the default `cisco_ai_defense.endpoint`, the Cisco AI Defense analyzer of the MCP scanner and of the skill scanner does not reach Cisco AI Defense. An MCP scan that uses it reports the scan as incomplete. A skill scan finishes without that analyzer's result. The other analyzers still run, and the Cisco AI Defense guardrail is not affected.
 
 ## Hook floods on Windows
 

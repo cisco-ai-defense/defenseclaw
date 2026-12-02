@@ -222,7 +222,7 @@ Three extra analyzers are off by default. Each sends data to a service outside t
 | Analyzer | Turn it on | Notes |
 | --- | --- | --- |
 | VirusTotal | `defenseclaw keys set VIRUSTOTAL_API_KEY`, then `config set scanners.skill_scanner.analyzers.virustotal.enabled true` | Hash lookups for bundled binaries. `upload_files: true` also uploads unknown files. `doctor` warns when it is on without its key. |
-| Cisco AI Defense (Preview) | `defenseclaw keys set CISCO_AI_DEFENSE_API_KEY`, then `config set scanners.skill_scanner.analyzers.aidefense.enabled true` | Endpoint and key come from `cisco_ai_defense`. |
+| Cisco AI Defense (Preview) | `defenseclaw keys set CISCO_AI_DEFENSE_API_KEY`, then `config set scanners.skill_scanner.analyzers.aidefense.enabled true` | Endpoint and key come from `cisco_ai_defense`. With the default endpoint it does not reach Cisco AI Defense, and the scan finishes without its result ([Known limits](/docs/known-limits#cisco-ai-defense-scanner-analyzers)). |
 | OSV.dev | `config set scanners.skill_scanner.analyzers.osv.enabled true` | Dependency vulnerability lookups. No key; needs network. |
 
 Keys stay in `.env`, never in `config.yaml`. The key's variable name is `analyzers.virustotal.api_key_env`.

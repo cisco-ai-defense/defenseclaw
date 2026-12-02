@@ -32,7 +32,7 @@ Every connector with a hook can block a tool call before it runs. The columns be
 | GitHub Copilot CLI | No | Yes | No | Not always: a hook that cannot start or times out can let a call run | Yes |
 | Hermes | No | Yes | No | Partly: a killed hook can fail open | Yes, without a destination |
 | OpenCode | No | Yes | No | Yes | No |
-| Antigravity | No | Before the tool only | Yes (before a tool runs) | Not always: a hook that cannot start or times out can let a call run | No |
+| Antigravity | No | Before the tool only | Yes (before a tool runs) | Not guaranteed: Antigravity documents no deny when a hook cannot start or times out | No |
 | OpenClaw (proxy) | Not listed | Yes | Yes | Yes | No |
 | ZeptoClaw (proxy) | Not listed | Yes | No | Yes | Not listed |
 

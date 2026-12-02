@@ -81,7 +81,7 @@ What the three commands do:
 
 - **Setup** saves the Fleet API token, the signing keys and the HTTPS registration endpoint, then enables Fleet.
 - **`fleet.trust_proxy_headers true`** lets the same-host proxy attest to HTTPS ([Fleet credential delivery](#fleet-credential-delivery)).
-- **The restart** applies the Fleet setup before the device registers.
+- **The restart** applies the Fleet setup and `fleet.trust_proxy_headers` before the device registers. The gateway reads both Fleet settings below only when it starts.
 
 On a terminal, when no Fleet API token is saved yet, setup first asks `Generate a new fleet API bearer token? [Y/n]`. Enter generates one; `n` asks you to paste your own. `--token TOKEN` or `--non-interactive` skips the question.
 
@@ -126,17 +126,22 @@ defenseclaw edge-connector policy push policy.yaml --tenant-id 1 --fleet-id 2
 
 ### Fleet credential delivery
 
-Fleet refuses to return device keys over plain HTTP. Two settings control this; both default to `false` and both apply without a restart.
+Fleet refuses to return device keys over plain HTTP. Two settings control this, and both default to `false`. The gateway reads them only when it starts, so a change takes effect after `defenseclaw-gateway restart`.
 
 | Setting | Set it to `true` when | Production |
 | --- | --- | --- |
 | `fleet.trust_proxy_headers` | The gateway sits behind a TLS proxy on the same host. The gateway then accepts the forwarded HTTPS claim, but only from a loopback peer. | Yes, with the same-host proxy above |
-| `fleet.allow_key_over_http` | You run a dedicated loopback-only test gateway and want a test key over HTTP. | Never. Set it back to `false` when the test ends. |
+| `fleet.allow_key_over_http` | You run a dedicated loopback-only test gateway and want a test key over HTTP. | Never. When the test ends, set it back to `false` and restart the gateway. Until that restart, keys still go over plain HTTP. |
 
 ```bash
 defenseclaw config set fleet.trust_proxy_headers true
+defenseclaw-gateway restart
 # test gateway only:
 defenseclaw config set fleet.allow_key_over_http true
+defenseclaw-gateway restart
+# when the test ends:
+defenseclaw config set fleet.allow_key_over_http false
+defenseclaw-gateway restart
 ```
 
 A remote proxy, or a missing `X-Forwarded-Proto` header, still gets `key_delivery_requires_tls`.

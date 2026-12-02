@@ -21,7 +21,7 @@ Per-user and standalone enterprise installs on the host do not register a notify
 | Platform | Open source | Connector path |
 | --- | --- | --- |
 | macOS and Linux | **Supported** | Portable command hooks; native OTel only in isolated OpenShell. |
-| Native Windows x64 | **Supported** | The system `cmd.exe` starts the protected `defenseclaw-hook.exe`, through a small guard on the events Codex can block on a one-line install; host native OTel is disabled. |
+| Native Windows x64 | **Supported** | The system `cmd.exe` starts the protected `defenseclaw-hook.exe`. On a one-line install it starts `defenseclaw-hook-guard.exe` first on the events Codex can block. Host native OTel is disabled. |
 
 Codex 0.124.0 is the lowest version the hooks cover ([Hook contracts](/docs/connectors/compatibility)). Per-user setup also needs Codex 0.136.0 or later for its app-server command.
 
@@ -106,9 +106,15 @@ DefenseClaw also reads, without changing them, the files Codex uses for skills, 
 
 DefenseClaw writes each event and contract into `%CODEX_HOME%\config.toml` and marks the hooks trusted there, because Codex on Windows does not read hooks from `managed_config.toml`.
 
-- The registered command runs the system `cmd.exe`, which starts `defenseclaw-hook.exe` with inherited handles and the bound `--event` and `--hook-contract`.
+- On a one-line install, each event Codex can block runs the system `cmd.exe`, which starts `defenseclaw-hook-guard.exe` in `launcher-guard-sibling` mode with the bound event and contract:
+
+  ```text
+  C:\Windows\system32\cmd.exe /d /v:off /c "<bin>\defenseclaw-hook-guard.exe" launcher-guard-sibling hook --connector codex --event <Event> --hook-contract codex-hooks-v4
+  ```
+
+  `<bin>` is `%USERPROFILE%\.local\bin`. The guard starts the `defenseclaw-hook.exe` in the same folder and passes its standard input, output, error and exit code through. When that program is missing or cannot start, the guard answers Codex's block for the event.
+- The other events, and an install without the guard program, run `cmd.exe`, which starts `defenseclaw-hook.exe` directly with the agent's standard handles and the bound `--event` and `--hook-contract`.
 - A launcher path that `cmd.exe` cannot carry uses system Windows PowerShell with `-EncodedCommand` instead.
-- On a one-line install, the events Codex can block start `defenseclaw-hook-guard.exe`, which starts the `defenseclaw-hook.exe` beside it.
 
 No POSIX shell or WSL is involved.
 
@@ -215,10 +221,10 @@ On a managed computer the administrator sets this agent up in the managed config
 - On standalone Linux and macOS, the guardian also removes that conflicting user preference when it reconciles an enrolled account ([Enrollment](/docs/enterprise/enrollment)); for an account that is not enrolled the preference stays. While it remains, Codex can reject an unrelated project trust write.
 - On managed Windows, the enumerator enrolls Codex installed with npm, the official `install.ps1` at its default location, or WinGet. A relocated `CODEX_HOME`, or another folder discovery cannot enroll, is reported as `agent_unprotected`. The per-user `managed_config.toml` is read only to clean up older registrations.
 
-`enterprise policy verify` prints both. On Windows its first line names the hook program:
+`enterprise policy verify` prints both. On Windows its first line names the hook program, the copy in a launch folder named `<digest>`, the first 16 hex digits of the hook's SHA-256:
 
 ```text
-Standalone machine agent policy (hook binary C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw-hook.exe)
+Standalone machine agent policy (hook binary C:\Program Files\Cisco\DefenseClaw\bin\hooks\<digest>\defenseclaw-hook.exe)
 ```
 
 and the `codex` row names the requirements file:

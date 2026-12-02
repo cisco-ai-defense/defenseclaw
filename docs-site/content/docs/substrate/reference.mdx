@@ -273,8 +273,20 @@ These refusals come from the cluster or from the launcher:
 | `template build` | Flags in the table below |
 | `template verify` | `IMAGE`, `--anchors FILE`, `--min-policy-generation N`, `--max-age D`, `--revoke KEYID`, `--allow-tag`, `--allow-unverified-base`. Exit 0 admitted, 1 not admitted |
 | `template scan` | `IMAGE`, `--connector`, `--block-at`, `--mcp-analyzers`, `--mcp-host`, `--no-mcp-static`. Exit 0 clean, 1 blocked |
-| `template publish` | `SOURCE@DIGEST TARGET:TAG --anchors FILE`. `--template ATESPACE/NAME` creates the ActorTemplate, with `--class gvisor\|microvm`, `--cpu`, `--memory`, `--env K=V`, `--worker-label K=V`, `--dry-run` and `--api-*` flags for the Substrate API. Exit 75 means the Substrate API can't be reached: run it again |
+| `template publish` | `SOURCE@DIGEST TARGET:TAG --anchors FILE`, and `--min-policy-generation N` to refuse an attestation scanned under an older policy generation. `--template ATESPACE/NAME` creates the ActorTemplate, with the flags in the table below. Exit 75 means the Substrate API can't be reached: run it again |
 | `template keygen` | `--out DIR` makes `attestation.key` (mode 0600) and `attestation.pub` |
+
+`template publish --template` flags (each one is refused without `--template`):
+
+| Flag | Meaning |
+|---|---|
+| `--class gvisor\|microvm` | The sandbox class (default `gvisor`) |
+| `--cpu`, `--memory` | The actor's limits (default `1500m` and `1536Mi`) |
+| `--workdir` | The working directory. The image decides it, so only `/work`, the kit images' folder, is accepted |
+| `--env K=V` | A non-secret environment variable (repeatable). Only names on the actor environment allowlist are accepted: the kit's own variables, with the kit's value where it fixes one, and ordinary base-image settings such as `LANG`, `TZ`, `TERM`, `LC_*` and `*_VERSION`. Any other name is refused with exit 2. A name that looks like a credential needs a `placeholder-...` value |
+| `--worker-label K=V` | A label a worker pool must carry (repeatable). It replaces the `--class` label |
+| `--dry-run` | Check the image and print what would happen, without copying or creating anything |
+| `--api-address`, `--api-server-name`, `--api-ca-file`, `--api-token-file`, `--api-auth` | How to reach the Substrate API (defaults from `substrate.api`) |
 
 `template build` flags:
 
@@ -382,7 +394,7 @@ The `substrate` section of the DefenseClaw configuration. On a cluster it comes 
 
 | Key | Default | Meaning |
 |---|---|---|
-| `substrate.egress.allow`, `.ecosystem_packs`, `.registries` | `[]`, every pack, `[]` | The base egress every actor gets before its profile tightens it |
+| `substrate.egress.allow`, `.ecosystem_packs`, `.registries` | `[]`, every pack, `[]` | The base egress every actor gets before its profile tightens it. An actor reaches these hosts over HTTPS on port 443 only: a plain `http://` request is denied with `403` |
 | `substrate.egress.no_swap_hosts` | `[]` | Preview. Hosts that return the requests they get, added to the built-in echo list. No secret is added on them (`secret_echo_host`), for administrator and personal secrets alike |
 | `substrate.allow_passthrough_for` | `[]` | Hosts that are not inspected. Never given a secret |
 | `substrate.chain_egress_action` | `block` | `block` or `alert`. On Agent Substrate a completed secret-read chain refuses the egress by default, in every mode, because actors are unattended. `alert` is an opt-in under which every chain only alerts. Set it with the chart value `config.substrate.chain_egress_action`, which the gateway and the leader both read. Which reads start the chain, and its window: [the secret-read chain](/docs/substrate#the-secret-read-chain) |

@@ -530,7 +530,7 @@ describe('fail mode of Copilot CLI and Antigravity hooks', () => {
   it('says the hooks follow a closed fail mode', () => {
     const failModes = page('reference/fail-modes.mdx');
     assert.ok(!failModes.includes('The generated hooks stay open even when the effective mode is `closed`'));
-    assert.ok(failModes.includes('Copilot and Antigravity still run a call when the hook times out or cannot start'));
+    assert.ok(failModes.includes('Copilot still runs a call when the hook times out or cannot start, and Antigravity documents no deny in that case'));
     for (const name of ['connectors/copilot.mdx']) {
       const text = page(name);
       assert.ok(!/no fail-closed hook transport/i.test(text), name);
@@ -1472,7 +1472,7 @@ const knownLimitEntries = [
   {
     gaps: 'the approved Antigravity hook-timeout limit',
     section: 'Antigravity',
-    phrases: ["Antigravity can run a tool when its `PreToolUse` hook times out or cannot start, even when DefenseClaw's fail mode is `closed`.", 'every install on every OS', 'If it reached the gateway first, the gateway can still record the call', '`hook_process_fail_open`'],
+    phrases: ["Antigravity documents no deny when its `PreToolUse` hook times out or cannot start, so DefenseClaw cannot guarantee the call is stopped, even when DefenseClaw's fail mode is `closed`.", 'every install on every OS', 'If it reached the gateway first, the gateway can still record the call', '`hook_process_fail_open`'],
     from: ['connectors/antigravity.mdx'],
   },
   {

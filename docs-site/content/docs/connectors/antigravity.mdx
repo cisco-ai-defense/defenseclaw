@@ -93,7 +93,7 @@ DefenseClaw sends `force_ask`, which always prompts, even after you chose "Alway
 
 On a per-user install, when the gateway is not running, the default and permissive policies let the call run with one warning, and the strict policy blocks it ([gateway outage table](/docs/connectors/capability-matrix#gateway-outage)). Every other failure, an authentication or decoding failure or an unusable answer, denies `PreToolUse` with `decision: "deny"`.
 
-- Antigravity does not document non-zero hook exit status as enforcement, so DefenseClaw does not advertise connector-wide fail-closed support. Antigravity itself may run a call when the hook times out or cannot start.
+- Antigravity does not document non-zero hook exit status as enforcement, so DefenseClaw does not advertise connector-wide fail-closed support. Antigravity documents no deny when its `PreToolUse` hook times out or cannot start, so DefenseClaw cannot guarantee the call is stopped.
 - On Windows, a per-user `PreToolUse` hook whose `defenseclaw-hook.exe` is missing or cannot start denies the call in every fail mode, with `DefenseClaw blocked this: its Antigravity hook launcher cannot start. Run the DefenseClaw installer again to repair it.`
 
 Settings and edge cases are in [Fail modes](/docs/reference/fail-modes).
@@ -116,7 +116,7 @@ On a managed computer the administrator sets this agent up in the managed config
 
 On a managed host the administrator's fail mode decides an outage: `closed`, the default, denies it, and `open` gives the event's no-op answer. Every install's rows are in the [gateway outage table](/docs/connectors/capability-matrix#gateway-outage).
 
-- Standalone status and verify warn `hook_process_fail_open` and set `security_complete: false` while Antigravity is enabled, because Antigravity can run a call when the hook times out or cannot start.
+- Standalone status and verify warn `hook_process_fail_open` and set `security_complete: false` while Antigravity is enabled, because Antigravity documents no deny when its `PreToolUse` hook times out or cannot start, so DefenseClaw cannot guarantee the call is stopped.
 - A managed Windows host keeps its installed hook, and the guardian puts a missing launcher back.
 - Antigravity's own enterprise, Team, ProgramData, cloud-dashboard, MDM and organization policy settings are outside this connector.
 
@@ -139,7 +139,7 @@ On a managed host the administrator's fail mode decides an outage: `closed`, the
 ## Limits
 
 - Only the synchronous `PreToolUse` decision is a hard block. Prompts reach the model: Antigravity has no prompt hook that can block.
-- Antigravity can run a tool when its pre-tool hook times out or cannot start, even in fail mode `closed`. This is an Antigravity limit. See [Known limits](/docs/known-limits#antigravity).
+- Antigravity documents no deny when its `PreToolUse` hook times out or cannot start, so DefenseClaw cannot guarantee the call is stopped, even in fail mode `closed`. This is an Antigravity limit. See [Known limits](/docs/known-limits#antigravity).
 - DefenseClaw cannot override Antigravity's own permission bypass flags.
 - `agy` updates itself, and Google documents no setting that turns this off, so a pinned version does not stay pinned. The update keeps the hooks. `defenseclaw doctor` reports the version that runs now and the one recorded before; run `defenseclaw setup antigravity` to record the new one.
 - Windows ARM64 is not supported.
@@ -153,7 +153,7 @@ defenseclaw guardrail disable --connector antigravity --yes
 
 This removes DefenseClaw's hook registrations from Antigravity's global file and preserves your other Antigravity settings. `defenseclaw guardrail enable --connector antigravity` restores DefenseClaw's hooks. [Turn a connector off](/docs/connectors/switching-connectors#turn-a-connector-off) covers `--no-restart`, the whole-guardrail switch and `setup remove`.
 
-`guardrail disable` and `setup remove antigravity` also remove `~/.defenseclaw/hooks/antigravity-hook.sh`. A running Antigravity that still calls that path cannot start the hook, gets no decision and runs the call; restart Antigravity to stop those calls.
+`guardrail disable` and `setup remove antigravity` also remove `~/.defenseclaw/hooks/antigravity-hook.sh`. A running Antigravity that still calls that path cannot start the hook and gets no decision from DefenseClaw; restart Antigravity to stop those calls.
 
 ## Next
 
