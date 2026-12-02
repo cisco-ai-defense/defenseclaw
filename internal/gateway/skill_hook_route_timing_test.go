@@ -199,6 +199,9 @@ func TestSkillHookRouteTimingSixThousandLinks(t *testing.T) {
 				t.Errorf("gateway repeated %d reads of the hook's link tree", reads)
 			}
 			t.Logf("FX12_ROUTE links=6000 load=%t elapsed_ms=%d action=block gateway_link_reads=%d", loaded, elapsed.Milliseconds(), gatewayLinkReads.Load())
+			if elapsed >= 3500*time.Millisecond {
+				t.Errorf("whole hook route took %s, above the 3.5 second decision budget", elapsed)
+			}
 		})
 	}
 }
