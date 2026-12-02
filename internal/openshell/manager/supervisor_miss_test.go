@@ -86,6 +86,35 @@ func TestProcessTreeKeepsAFeedProcessOneSampleMissed(t *testing.T) {
 	}
 }
 
+// tetragon-pr GAP-0130: the one-sample grace is for a process a complete
+// sample has seen. A process only the feed reported (never sampled) whose
+// exit frame was lost must not be kept: its pid can be reused by another
+// process the feed does not report, which would then take over the node.
+func TestProcessTreeFeedOnlyProcessGetsNoMissedGrace(t *testing.T) {
+	tree := newProcTree()
+	t0 := time.Now()
+	tree.merge(sampleOf("1 0 10 openshell-sandbox"), t0, t0, true)
+	tree.mu.Lock()
+	tree.kernelExecLocked(sandboxfeed.Frame{Kind: sandboxfeed.FrameExec, ExecID: "exec-500", HostPID: 4500, PID: 500,
+		Binary: "/usr/bin/sleep"}, t0)
+	tree.mu.Unlock()
+	t1 := t0.Add(5 * time.Second)
+	_, exited := tree.merge(sampleOf("1 0 10 openshell-sandbox"), t1, t1, true)
+	if len(exited) != 1 || exited[0].PID != 500 || exited[0].ExecID != "exec-500" {
+		t.Fatalf("a feed-only process the first complete sample lacks: exited %+v, want the sleep", exited)
+	}
+	t2 := t1.Add(5 * time.Second)
+	started, exited := tree.merge(sampleOf("1 0 10 openshell-sandbox", "500 1 99 python3"), t2, t2, true)
+	if len(exited) != 0 {
+		t.Fatalf("the reused pid: exited %+v", exited)
+	}
+	t3 := t2.Add(5 * time.Second)
+	started2, _ := tree.merge(sampleOf("1 0 10 openshell-sandbox", "500 1 99 python3"), t3, t3, true)
+	if !hasPID(started, 500) && !hasPID(started2, 500) {
+		t.Fatalf("the process that reused the pid is never recorded as started")
+	}
+}
+
 func hasPID(nodes []*procNode, pid int) bool {
 	for _, n := range nodes {
 		if n.PID == pid {

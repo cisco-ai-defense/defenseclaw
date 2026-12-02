@@ -288,7 +288,7 @@ func (t *procTree) merge(c *collection, sampledAt, now time.Time, hold bool) (st
 				// one sample later, starting again; tetragon-pr GAP-0113).
 				// A second sample in a row without it ends it, in case the
 				// feed lost the exit.
-				if hold && node.ExecID != "" && node.missed == 0 {
+				if hold && node.ExecID != "" && node.startTicks != 0 && node.missed == 0 {
 					node.missed++
 					continue
 				}
