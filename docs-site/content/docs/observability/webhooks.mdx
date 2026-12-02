@@ -207,7 +207,7 @@ defenseclaw setup webhook remove slack-alerts --yes
 ## Common gotchas
 
 - **`does not look like an environment variable name`.** `--secret-env` takes a name made of capital letters, digits and underscores. Store the value with `defenseclaw keys set`.
-- **`private or reserved address`.** The URL fails the address check. For a receiver on your own machine during development, set `DEFENSECLAW_WEBHOOK_ALLOW_LOCALHOST=1` where the gateway starts. It allows loopback only.
+- **`private or reserved address`.** The URL fails the address check. For a receiver on your own machine during development, set `DEFENSECLAW_WEBHOOK_ALLOW_LOCALHOST=1` where the gateway starts and in every shell that runs `defenseclaw`, because the CLI checks the saved webhooks each time it runs. It allows loopback only.
 - **PagerDuty key is unset.** Set the environment variable named by `secret_env` before testing, including with `--dry-run`; the routing key is needed to format the payload.
 
 ## See also
