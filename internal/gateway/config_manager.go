@@ -1380,6 +1380,17 @@ func (m *ConfigManager) reloadIfConfigFileChanged(ctx context.Context, reason st
 	})
 }
 
+// configRejected reports a standing reload rejection without exposing
+// ConfigManager's mutex-protected state to request handlers.
+func (m *ConfigManager) configRejected() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.rejected
+}
+
 // ReloadAssets is Reload that rebuilds the generation even when config.yaml
 // is unchanged, because a referenced asset may have changed
 // (/policy/reload).
@@ -2428,8 +2439,10 @@ func diffConfigs(oldCfg, newCfg *config.Config) ConfigDiff {
 	secureClient := oldCfg.SecureClientIntegration() || newCfg.SecureClientIntegration()
 	standalone := oldCfg.StandaloneEnterprise() || newCfg.StandaloneEnterprise()
 	if !secureClient {
+		add("fleet.auto_register", oldCfg.Fleet.AutoRegister, newCfg.Fleet.AutoRegister)
 		add("fleet.allow_key_over_http", oldCfg.Fleet.AllowKeyOverHTTP, newCfg.Fleet.AllowKeyOverHTTP)
 		add("fleet.trust_proxy_headers", oldCfg.Fleet.TrustProxyHeaders, newCfg.Fleet.TrustProxyHeaders)
+		add("fleet.verdict_cache_size", oldCfg.Fleet.VerdictCacheSize, newCfg.Fleet.VerdictCacheSize)
 		// The directory keys, which main did not compare (Secure Client keeps
 		// that). policy_dir is generation input (the Rego modules and their
 		// watch) and quarantine_dir restarts the install watcher in-process,
@@ -2667,6 +2680,10 @@ func holdRestartRequired(running, next *config.Config, restart []string) *config
 			held.Connectors = running.Connectors
 		case "llm_providers":
 			held.LLMProviders = running.LLMProviders
+		case "fleet.auto_register":
+			held.Fleet.AutoRegister = running.Fleet.AutoRegister
+		case "fleet.verdict_cache_size":
+			held.Fleet.VerdictCacheSize = running.Fleet.VerdictCacheSize
 		default:
 			return nil
 		}

@@ -1,0 +1,115 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/config/configwrite"
+)
+
+func TestFleetCredentialTransportRequestCancellationDoesNotRejectConfig(t *testing.T) {
+	fixture := newSidecarV8BootstrapFixture(t, 9, "")
+	raw := []byte(fmt.Sprintf("config_version: 9\ndata_dir: %q\ngateway:\n  api_port: %d\nfleet:\n  enabled: true\n  allow_key_over_http: true\n", fixture.dataDir, freePort(t)))
+	if err := os.WriteFile(fixture.configPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadRuntimeV8File(fixture.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := fixture.sidecar
+	s.publishConfig(cfg)
+	if bound, err := s.BootstrapObservabilityRuntime(t.Context(), fixture.configPath, raw); err != nil || !bound {
+		t.Fatalf("bootstrap = %t, %v", bound, err)
+	}
+	mgr := newConfigManagerWithSnapshot(fixture.configPath, cfg, fixture.logger, s.health,
+		s.observabilityV8ActivePlanDigest(), s.applyConfigReloadSnapshot)
+	mgr.bindInitialObservabilityV8Plan(s.observabilityV8ActivePlan())
+	s.configMgr = mgr
+	if err := mgr.Reload(t.Context(), "test_startup"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := configwrite.Apply(t.Context(), fixture.configPath,
+		[]configwrite.Change{{Path: "fleet.allow_key_over_http", Value: false}},
+		configwrite.Options{Actor: "cli:test"}); err != nil {
+		t.Fatal(err)
+	}
+	requestCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	settings := s.fleetCredentialTransportSource(t.Context(), true)(requestCtx)
+	if settings.AllowKeyOverHTTP || mgr.configRejected() || s.currentConfig().Fleet.AllowKeyOverHTTP {
+		t.Fatalf("canceled request left config unapplied or rejected: settings=%+v live=%+v rejected=%t",
+			settings, s.currentConfig().Fleet, mgr.configRejected())
+	}
+	if got := s.health.Snapshot().Config.State; got == StateError {
+		t.Fatal("canceled request marked configuration unhealthy")
+	}
+}
+
+func TestFleetCredentialTransportDeniedOnRejectedReload(t *testing.T) {
+	s := &Sidecar{}
+	s.publishConfig(&config.Config{Fleet: config.FleetConfig{AllowKeyOverHTTP: true, TrustProxyHeaders: true}})
+	mgr := &ConfigManager{}
+	s.configMgr = mgr
+	for _, mode := range []string{"managed", "substrate"} {
+		t.Run(mode, func(t *testing.T) {
+			mgr.mu.Lock()
+			mgr.rejected = true
+			mgr.mu.Unlock()
+			if got := s.fleetCredentialTransportSource(t.Context(), false)(t.Context()); got.AllowKeyOverHTTP || got.TrustProxyHeaders {
+				t.Fatalf("rejected reload retained TLS exception: %+v", got)
+			}
+			mgr.mu.Lock()
+			mgr.rejected = false
+			mgr.mu.Unlock()
+			if got := s.fleetCredentialTransportSource(t.Context(), false)(t.Context()); !got.AllowKeyOverHTTP || !got.TrustProxyHeaders {
+				t.Fatalf("accepted reload did not restore TLS exception: %+v", got)
+			}
+		})
+	}
+}
+
+func TestFleetCredentialTransportDeniesStoppedAPIAndStatError(t *testing.T) {
+	s := &Sidecar{}
+	s.publishConfig(&config.Config{Fleet: config.FleetConfig{AllowKeyOverHTTP: true, TrustProxyHeaders: true}})
+	stopped, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got := s.fleetCredentialTransportSource(stopped, false)(t.Context()); got.AllowKeyOverHTTP || got.TrustProxyHeaders {
+		t.Fatalf("stopped API retained TLS exception: %+v", got)
+	}
+	s.configMgr = &ConfigManager{path: filepath.Join(t.TempDir(), "missing.yaml")}
+	if got := s.fleetCredentialTransportSource(t.Context(), true)(t.Context()); got.AllowKeyOverHTTP || got.TrustProxyHeaders {
+		t.Fatalf("stat error retained TLS exception: %+v", got)
+	}
+}
+
+func TestFleetStartupSettingsAreRestartRequiredInGateway(t *testing.T) {
+	for _, tc := range []struct {
+		path   string
+		change func(*config.Config)
+	}{
+		{"fleet.auto_register", func(c *config.Config) { c.Fleet.AutoRegister = true }},
+		{"fleet.verdict_cache_size", func(c *config.Config) { c.Fleet.VerdictCacheSize = 256 }},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			running := &config.Config{}
+			next := &config.Config{}
+			tc.change(next)
+			diff := diffConfigs(running, next)
+			if len(diff.RestartRequired) != 1 || diff.RestartRequired[0] != tc.path {
+				t.Fatalf("restart paths = %v", diff.RestartRequired)
+			}
+			held := holdRestartRequired(running, next, diff.RestartRequired)
+			if held == nil || len(diffConfigs(running, held).Changed) != 0 {
+				t.Fatalf("restart setting was not held at running value: %+v", held)
+			}
+		})
+	}
+}
