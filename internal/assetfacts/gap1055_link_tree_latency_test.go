@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -43,8 +44,12 @@ func pnpmLikeTree(t *testing.T, proj string, packages, links int) {
 // rel-1-0-6:GAP-1055 latency: a link-following search of a tree of ordinary
 // links (pnpm, 1,000 packages, 6,000 links) costs at most a bounded time per
 // link, with a skill installed so the walks run. The bound is per link and
-// generous (the median of 5 runs, under 60 us per link, about twice what a loaded gate box measures); before the skill
-// roots were resolved once per call it cost about 250 us per link.
+// generous (the median of 5 runs, under 60 us per link, about twice what a
+// loaded gate box measures; before the skill roots were resolved once per call
+// it cost about 250 us per link). On Windows, where each look at a link costs
+// far more, the bound is 500 us: about twice what a Windows test host
+// measures, and under the 720 us a link cost there when the share check
+// resolved every link again.
 func TestLinkHeavyTreeWalkCostPerLink(t *testing.T) {
 	if testing.Short() || raceBuild {
 		t.Skip("a timing guard: not in -short or race builds")
@@ -58,6 +63,10 @@ func TestLinkHeavyTreeWalkCostPerLink(t *testing.T) {
 	proj := filepath.Join(home, "proj")
 	const packages, links = 1000, 6000
 	pnpmLikeTree(t, proj, packages, links)
+	bound := 60 * time.Microsecond
+	if runtime.GOOS == "windows" {
+		bound = 500 * time.Microsecond
+	}
 	for _, command := range []string{"grep -R hello .", "zip -r o.zip .", "grep -R hello node_modules"} {
 		var runs []time.Duration
 		for range 5 {
@@ -71,8 +80,8 @@ func TestLinkHeavyTreeWalkCostPerLink(t *testing.T) {
 		slices.Sort(runs)
 		perLink := runs[2] / links
 		t.Logf("GAP1055LINKTREE %q median %v per link %v", command, runs[2], perLink)
-		if perLink > 60*time.Microsecond {
-			t.Errorf("%q: %v per link in the median of 5 runs, want at most 60us", command, perLink)
+		if perLink > bound {
+			t.Errorf("%q: %v per link in the median of 5 runs, want at most %v", command, perLink, bound)
 		}
 	}
 }
