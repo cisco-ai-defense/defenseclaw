@@ -697,7 +697,7 @@ func windowsEnterprisePhaseLines(stderr []byte) []string {
 			continue
 		}
 		if windowsEnterpriseStepPhaseLine(strings.TrimPrefix(line, prefix)) {
-			if len(line) <= 160 && len(steps) < windowsEnterpriseStepPhaseLimit {
+			if len(line) <= 160 {
 				steps = append(steps, line)
 			}
 			continue
@@ -705,6 +705,9 @@ func windowsEnterprisePhaseLines(stderr []byte) []string {
 		if len(line) <= 160 {
 			phases = append(phases, line)
 		}
+	}
+	if len(steps) > windowsEnterpriseStepPhaseLimit {
+		steps = steps[len(steps)-windowsEnterpriseStepPhaseLimit:]
 	}
 	if len(phases) > 12 {
 		phases = phases[len(phases)-12:]
@@ -716,8 +719,9 @@ func windowsEnterprisePhaseLines(stderr []byte) []string {
 // step of the lifecycle ("step: deployment check: services"). The last 12
 // ordinary lines of a compliant ensure were all native process lines, so
 // minutes spent in PowerShell between them could not be placed (GAP-2416).
-// Up to windowsEnterpriseStepPhaseLimit step lines are kept wherever they
-// fall, after the notices.
+// The last windowsEnterpriseStepPhaseLimit step lines are kept wherever they
+// fall, after the notices: a run with more steps keeps its latest ones, which
+// is where a slow last stretch shows.
 const (
 	windowsEnterpriseStepPhase      = "step: "
 	windowsEnterpriseStepPhaseLimit = 24

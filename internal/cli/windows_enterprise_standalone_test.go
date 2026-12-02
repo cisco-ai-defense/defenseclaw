@@ -4611,8 +4611,10 @@ func TestWindowsEnterpriseUninstallNamesAKeptLinkOnceWithItsFix(t *testing.T) {
 }
 
 // rel-1-0-10 GAP-2416: step lines are kept wherever they fall, so the
-// minutes a compliant ensure spends between native calls can be placed; the
-// ordinary window still keeps its last 12 lines.
+// minutes a compliant ensure spends between native calls can be placed. A
+// run with more steps than the limit keeps its last ones (a slow last
+// stretch is where the time went); the ordinary window still keeps its last
+// 12 lines.
 func TestWindowsEnterprisePhaseLinesKeepSteps(t *testing.T) {
 	var stderr strings.Builder
 	for i := 0; i < 30; i++ {
@@ -4623,7 +4625,8 @@ func TestWindowsEnterprisePhaseLinesKeepSteps(t *testing.T) {
 	if len(lines) != windowsEnterpriseStepPhaseLimit+12 {
 		t.Fatalf("got %d lines, want %d steps and 12 ordinary lines: %q", len(lines), windowsEnterpriseStepPhaseLimit, lines)
 	}
-	if lines[0] != "DC_LIFECYCLE_PHASE: 2026-11-01T00:00:00Z step: deployment check: s0" ||
+	if lines[0] != "DC_LIFECYCLE_PHASE: 2026-11-01T00:00:06Z step: deployment check: s6" ||
+		lines[windowsEnterpriseStepPhaseLimit-1] != "DC_LIFECYCLE_PHASE: 2026-11-01T00:00:29Z step: deployment check: s29" ||
 		lines[windowsEnterpriseStepPhaseLimit] != "DC_LIFECYCLE_PHASE: 2026-11-01T00:00:18Z native process wait 18" {
 		t.Fatalf("steps or the ordinary window changed: %q", lines)
 	}
