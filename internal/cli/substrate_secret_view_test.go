@@ -39,8 +39,8 @@ func TestSubstrateSecretViewS6a(t *testing.T) {
 			t.Errorf("until %v = %q, want %q", c.exp, got, c.want)
 		}
 	}
-	if d, ok := substrateExpiresSoon(api.Secret{Expires: at(50 * time.Hour)}, now); !ok || d != 3 {
-		t.Errorf("soon: %d %v", d, ok)
+	if d, ok := substrateExpiresSoon(api.Secret{Expires: at(50 * time.Hour)}, now); !ok || d != "3 days" {
+		t.Errorf("soon: %q %v", d, ok)
 	}
 	for _, s := range []api.Secret{{Expires: at(8 * 24 * time.Hour)}, {Expires: at(-time.Hour)}, {Expires: at(time.Hour), Reason: "secret_expired"}, {}} {
 		if _, ok := substrateExpiresSoon(s, now); ok {

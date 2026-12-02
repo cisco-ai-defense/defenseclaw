@@ -150,7 +150,7 @@ func TestB1BindingAdd(t *testing.T) {
 		{"template of another profile", `{"name":"x2","template":"ops-only","host":"ops.example.com","value":"v"}`, 400, "secret_template_unknown"},
 		{"any host", `{"name":"x3","template":"gitlab","host":"*","value":"v"}`, 400, "invalid_pattern"},
 		{"empty value", `{"name":"x4","template":"gitlab","host":"gitlab.com","value":""}`, 400, "value_required"},
-		{"user on a bearer template", `{"name":"x6","template":"generic-bearer","host":"api.example.com","value":"v","user":"me"}`, 400, "secret_invalid"},
+		{"user on a bearer template", `{"name":"x6","template":"generic-bearer","host":"api.example.com","value":"v","user":"me"}`, 400, "secret_user_invalid"},
 		{"expiry past 400 days", `{"name":"x5","template":"gitlab","host":"gitlab.com","value":"v","expires":"2099-01-01T00:00:00Z"}`, 400, "secret_invalid"},
 	} {
 		if code, out := bf.add(t, "p-alice", c.body); code != c.code || out["reason"] != c.reason {
@@ -358,11 +358,108 @@ func TestB1BindingBasicStoredForm(t *testing.T) {
 		{"user with a colon", `{"name":"g2","template":"generic-basic","host":"a.corp.example","value":"v","user":"a:b"}`},
 		{"user with a space", `{"name":"g3","template":"generic-basic","host":"a.corp.example","value":"v","user":"a b"}`},
 	} {
-		if code, out := bf.add(t, "p-alice", c.body); code != http.StatusBadRequest || out["reason"] != "secret_invalid" {
+		if code, out := bf.add(t, "p-alice", c.body); code != http.StatusBadRequest || out["reason"] != "secret_user_invalid" {
 			t.Errorf("%s: %d %v", c.name, code, out)
 		}
 	}
 	if len(bf.values.m) != 3 {
 		t.Fatalf("a refused add left a value behind: %v", bf.values.m)
+	}
+}
+
+// TestGAP1178SecondOwnSecretOnAHostRefused: a second own secret for a
+// host one of yours already covers with the same header is refused
+// (secret_host_taken, naming the first) instead of stored and never
+// used; another host, another person, and the host after rm still work.
+func TestGAP1178SecondOwnSecretOnAHostRefused(t *testing.T) {
+	bf := newBindingFixture(t, nil)
+	if code, out := bf.add(t, "p-alice", `{"name":"gl-a","template":"gitlab","host":"gitlab.com","value":"v1"}`); code != http.StatusCreated {
+		t.Fatalf("first: %d %v", code, out)
+	}
+	code, out := bf.add(t, "p-alice", `{"name":"gl-k","template":"gitlab","host":"GitLab.com","value":"v2"}`)
+	if code != http.StatusConflict || out["reason"] != "secret_host_taken" || out["detail"] != "gl-a" {
+		t.Fatalf("second on the same host: %d %v", code, out)
+	}
+	// A waiting binding (outside the templates) also covers its host.
+	if code, out := bf.add(t, "p-alice", `{"name":"lab-1","template":"generic-bearer","host":"git.lab.example","value":"v"}`); code != http.StatusAccepted {
+		t.Fatalf("waiting: %d %v", code, out)
+	}
+	if code, out := bf.add(t, "p-alice", `{"name":"lab-2","template":"generic-bearer","host":"git.lab.example","value":"v"}`); code != http.StatusConflict || out["detail"] != "lab-1" {
+		t.Fatalf("second on a waiting host: %d %v", code, out)
+	}
+	if code, out := bf.add(t, "p-alice", `{"name":"gl-c","template":"gitlab","host":"git.corp.example","value":"v3"}`); code != http.StatusCreated {
+		t.Fatalf("another host: %d %v", code, out)
+	}
+	if code, out := bf.add(t, "p-bob", `{"name":"gl-b","template":"gitlab","host":"gitlab.com","value":"b"}`); code != http.StatusCreated {
+		t.Fatalf("another person: %d %v", code, out)
+	}
+	if len(bf.values.m) != 4 {
+		t.Fatalf("a refused add left a value behind: %v", bf.values.m)
+	}
+	if rec := bf.do(t, bf.admin, http.MethodDelete, "/api/v1/substrate/secrets/gl-a", "p-alice", ""); rec.Code != http.StatusOK {
+		t.Fatalf("rm: %d %s", rec.Code, rec.Body)
+	}
+	if code, out := bf.add(t, "p-alice", `{"name":"gl-k","template":"gitlab","host":"gitlab.com","value":"v2"}`); code != http.StatusCreated {
+		t.Fatalf("after rm: %d %v", code, out)
+	}
+}
+
+// TestGAP1181BindingAskNamesThePerson: the administrator's ask for a
+// binding outside the templates names the person by principal (not the
+// bare subject id) and says it is their own secret.
+func TestGAP1181BindingAskNamesThePerson(t *testing.T) {
+	bf := newBindingFixture(t, nil)
+	if code, out := bf.add(t, "p-alice", `{"name":"gl-lab","template":"gitlab","host":"git.lab.example","value":"v"}`); code != http.StatusAccepted {
+		t.Fatalf("add outside template: %d %v", code, out)
+	}
+	list, _ := bf.asks.List(t.Context(), asks.ListRequest{All: true})
+	if len(list) != 1 {
+		t.Fatalf("asks: %+v", list)
+	}
+	want := "alice@example.com asks to bind their own secret gl-lab (template gitlab) to git.lab.example"
+	if a := list[0]; a.Summary != want || a.Kind != asks.KindSecretBinding {
+		t.Fatalf("ask summary %q kind %q, want %q", a.Summary, a.Kind, want)
+	}
+}
+
+// TestGAP1187SecretValueOneHeaderLine: a value goes into a request header,
+// so add and set refuse a CR, LF or other control character
+// (value_required), a basic value too large in its header form says
+// value_required (not secret_invalid), and generic-basic without --user
+// says secret_user_invalid. A tab and non-ASCII text stay accepted.
+func TestGAP1187SecretValueOneHeaderLine(t *testing.T) {
+	bf := newBindingFixture(t, func(c *SubstrateConfig) {
+		c.SecretTemplates = append(c.SecretTemplates, config.SubstrateSecretTemplate{Name: "generic-basic"})
+	})
+	big := strings.Repeat("a", 50000) // 66,668 bytes as base64(user:token): over 56 KiB
+	for _, c := range []struct {
+		name, body, reason string
+	}{
+		{"LF", `{"name":"v1","template":"generic-bearer","host":"api.corp.example","value":"line1\nline2"}`, "value_required"},
+		{"CRLF header", `{"name":"v2","template":"generic-bearer","host":"api.corp.example","value":"bogus\r\nX-Injected: yes"}`, "value_required"},
+		{"NUL", `{"name":"v3","template":"generic-bearer","host":"api.corp.example","value":"a\u0000b"}`, "value_required"},
+		{"DEL", `{"name":"v4","template":"generic-bearer","host":"api.corp.example","value":"a\u007fb"}`, "value_required"},
+		{"basic too large", `{"name":"v5","template":"gitlab","host":"gitlab.com","value":"` + big + `"}`, "value_required"},
+		{"generic-basic without user", `{"name":"v6","template":"generic-basic","host":"a.corp.example","value":"v"}`, "secret_user_invalid"},
+	} {
+		if code, out := bf.add(t, "p-alice", c.body); code != http.StatusBadRequest || out["reason"] != c.reason {
+			t.Errorf("add %s: %d %v, want 400 %s", c.name, code, out, c.reason)
+		}
+	}
+	if len(bf.values.m) != 0 {
+		t.Fatalf("a refused add stored a value: %v", bf.values.m)
+	}
+	// generic-bearer covers no host: the binding waits on an administrator.
+	if code, out := bf.add(t, "p-alice", `{"name":"ok","template":"generic-bearer","host":"api.corp.example","value":"tab\there-é"}`); code != http.StatusAccepted {
+		t.Fatalf("tab and UTF-8 text: %d %v", code, out)
+	}
+	for _, v := range []string{`two\nlines`, `cr\rhere`} {
+		rec := bf.do(t, bf.admin, http.MethodPut, "/api/v1/substrate/secrets/ok", "p-alice", `{"value":"`+v+`"}`)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "value_required") {
+			t.Errorf("set %q: %d %s", v, rec.Code, rec.Body)
+		}
+	}
+	if rec := bf.do(t, bf.admin, http.MethodPut, "/api/v1/substrate/secrets/ok", "p-alice", `{"value":"one-line"}`); rec.Code != http.StatusOK {
+		t.Fatalf("set one line: %d %s", rec.Code, rec.Body)
 	}
 }

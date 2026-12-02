@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"github.com/defenseclaw/defenseclaw/internal/cliusage"
 	"io"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,6 +36,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/auth"
 	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/safetext"
 	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxcli"
+	"github.com/defenseclaw/defenseclaw/internal/substrate/asks"
 )
 
 // actorRef is how a person names an actor: "name" or "atespace/name".
@@ -125,10 +127,14 @@ func substrateAge(t time.Time, now time.Time) string {
 	return fmt.Sprintf("%dd", int(d.Hours()/24))
 }
 
-// substrateAskRun is the RUN column of approvals: "unattended" for an ask
-// an unattended run queued (with the time left before it is denied), else
-// "attached".
+// substrateAskRun is the RUN column of approvals: "secret binding" for a
+// person's ask to bind their own secret (no agent run, GAP-1181),
+// "unattended" for an ask an unattended run queued (with the time left
+// before it is denied), else "attached".
 func substrateAskRun(a api.Ask, now time.Time) string {
+	if a.Kind == asks.KindSecretBinding {
+		return "secret binding"
+	}
 	if !a.Unattended {
 		return "attached"
 	}
@@ -142,13 +148,36 @@ func substrateAskRun(a api.Ask, now time.Time) string {
 // policy_conflict while the controller keeps it on the DefenseClaw rule only
 // (GAP-0398).
 func substrateActorState(a api.Actor) string {
-	if a.PolicyConflict == nil {
+	var marks []string
+	if a.PolicyConflict != nil {
+		marks = append(marks, "policy_conflict")
+	}
+	if a.KitRefused != nil {
+		// GAP-1177: the cluster refuses its kit, so it has no network.
+		marks = append(marks, "kit_refused")
+	}
+	if len(marks) == 0 {
 		return substrateDash(a.State)
 	}
 	if st := safetext.Line(a.State); st != "" {
-		return st + ", policy_conflict"
+		marks = append([]string{st}, marks...)
 	}
-	return "policy_conflict"
+	return strings.Join(marks, ", ")
+}
+
+// substrateKitRefusedLine says that the cluster refuses the agent's kit and
+// what to do, "" when it does not (GAP-1177).
+func substrateKitRefusedLine(a api.Actor) string {
+	kr := a.KitRefused
+	if kr == nil {
+		return ""
+	}
+	fix := kr.Fix
+	if fix == "" {
+		fix = "rebuild the template with the current kit (defenseclaw substrate template build) and start a new agent from it"
+	}
+	return fmt.Sprintf("kit_refused: the cluster (%s) does not accept this agent's DefenseClaw kit %s (it takes the kit of its own release and the one before), so the agent has no network. Fix: %s",
+		substrateDash(kr.Cluster), substrateDash(kr.Kit), fix)
 }
 
 // substratePolicyConflictLine says what policy_conflict means for the agent
@@ -346,6 +375,9 @@ Exit 75 means the cluster could not be reached; there is no document.`,
 				}
 				if line := substratePolicyConflictLine(a); line != "" {
 					fmt.Fprintln(w, "Policy:    "+line)
+				}
+				if line := substrateKitRefusedLine(a); line != "" {
+					fmt.Fprintln(w, "Kit:       "+line)
 				}
 				if e := substrateEgressInfo(ctx, s); e.Replaced() {
 					// GAP-0497: say which protections are off.
@@ -603,6 +635,13 @@ that onto the current kit without losing its work.`,
 				return substrateFail(err)
 			}
 			res, err := s.Client.Migrate(ctx, a.Atespace, a.Name)
+			if e, ok := api.AsError(err); ok && (e.Status == http.StatusNotFound || e.NotImplemented()) {
+				// GAP-1177: the agent was found above, so a 404 here is a
+				// cluster that does not move agents to a new kit; "no such
+				// item" said nothing about what to do.
+				return cliusage.WithExitCode(fmt.Errorf("this cluster can't move %s/%s to a new kit in place. Rebuild its template with the current kit "+
+					"(defenseclaw substrate template build) and start a new agent from it (defenseclaw substrate run --template TEMPLATE)", a.Atespace, a.Name), substrateExitRefused)
+			}
 			if err != nil {
 				return substrateFail(err)
 			}
@@ -978,8 +1017,14 @@ func printSubstrateUsage(w io.Writer, u api.UsageAnswer, words [2]string, since 
 }
 
 func substrateUSD(v *float64) string {
-	if v == nil {
+	switch {
+	case v == nil:
 		return "-"
+	case *v > 0 && *v < 0.0001:
+		return "<$0.0001"
+	case *v > 0 && *v < 0.01:
+		// A cent rounds a real cost of a small model to $0.00 (GAP-1175).
+		return fmt.Sprintf("$%.4f", *v)
 	}
 	return fmt.Sprintf("$%.2f", *v)
 }
@@ -1054,9 +1099,9 @@ func newSubstrateSecretsListCmd() *cobra.Command {
 			}
 			substrateTable(w, []string{"NAME", "HOST", "KIND", "STATUS", "LAST USED", "EXPIRES", "AGENTS"}, rows)
 			for _, sec := range list {
-				if days, soon := substrateExpiresSoon(sec, now); soon {
-					fmt.Fprintf(w, "warning: %s expires in %d days. Renew it: remove it with defenseclaw substrate secrets rm %s and add it again with --expires.\n",
-						sec.Name, days, sec.Name)
+				if left, soon := substrateExpiresSoon(sec, now); soon {
+					fmt.Fprintf(w, "warning: %s expires in %s. Renew it: remove it with defenseclaw substrate secrets rm %s and add it again with --expires.\n",
+						sec.Name, left, sec.Name)
 				}
 			}
 			return nil

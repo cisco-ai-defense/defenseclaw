@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/defenseclaw/defenseclaw/internal/cliusage"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,6 +34,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/api"
+	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/safetext"
 )
 
 func newSubstrateBundleCmd() *cobra.Command {
@@ -194,6 +196,18 @@ func substrateBundleFail(err error) error {
 	}
 	if errors.Is(err, api.ErrBundleTooLarge) {
 		return cliusage.WithExitCode(err, 2)
+	}
+	if e, ok := api.AsError(err); ok && e.Status == http.StatusUnprocessableEntity && e.Reason != "" {
+		// A refused bundle: the 422 answer carries why (GAP-1182); before,
+		// only "the cluster answered 422 (key_unknown)" was printed and the
+		// reason was in bundle status alone.
+		reason := safetext.Line(e.Reason)
+		detail := strings.TrimPrefix(safetext.Line(e.Detail), "bundle "+reason+": ")
+		msg := "the cluster refused the bundle (" + reason + ")"
+		if detail != "" {
+			msg += ": " + detail
+		}
+		return cliusage.WithExitCode(errors.New(msg+". defenseclaw substrate bundle status lists the receipt"), substrateAPIExit(e))
 	}
 	return substrateFail(err)
 }
