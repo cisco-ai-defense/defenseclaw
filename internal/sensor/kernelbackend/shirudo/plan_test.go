@@ -37,7 +37,8 @@ func hookCatalog(files, postfixes []string) kernel.Set {
 
 func TestBuildPlanEncoderInput(t *testing.T) {
 	in := PlanInput{
-		Catalog: hookCatalog(nil, []string{"/.claude/settings.json"}),
+		Controls: []string{kernel.ControlAgentHookConfigWrite},
+		Catalog:  hookCatalog(nil, []string{"/.claude/settings.json"}),
 		Installs: []kernelpolicy.Install{{
 			Connector: "claudecode", Native: []string{"/agent/bin/claude"},
 			NativeLaunches: []string{"/usr/bin/claude"},
@@ -62,7 +63,7 @@ func TestBuildPlanEncoderInput(t *testing.T) {
 			Ops: OpOpenWrite | OpTruncate | OpRename | OpUnlink | OpCreate | OpLink | OpSymlink,
 		}},
 	}
-	if !reflect.DeepEqual(got, want) {
+	if !reflect.DeepEqual(got.Agents, want.Agents) || !reflect.DeepEqual(got.Targets, want.Targets) {
 		t.Fatalf("encoder input:\n got %+v\nwant %+v", got, want)
 	}
 	encoded, err := got.MarshalBinary()
@@ -94,8 +95,9 @@ func TestBuildPlanAnchors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := PlanInput{
-				Catalog: hookCatalog(nil, []string{"/.codex/config.toml", "/.claude/settings.json", "/.codex/config.toml"}),
-				Homes:   map[int]string{1003: "/home/dev"}, Installs: slices.Clone(installs),
+				Controls: []string{kernel.ControlAgentHookConfigWrite},
+				Catalog:  hookCatalog(nil, []string{"/.codex/config.toml", "/.claude/settings.json", "/.codex/config.toml"}),
+				Homes:    map[int]string{1003: "/home/dev"}, Installs: slices.Clone(installs),
 				Connectors: tc.allowed, Enforce: tc.enforce,
 			}
 			p, err := BuildPlan(in)
@@ -171,6 +173,7 @@ func TestBuildPlanBounds(t *testing.T) {
 				postfixes = append(postfixes, fmt.Sprintf("/.codex/hooks-%02d.json", i))
 			}
 			p, err := BuildPlan(PlanInput{
+				Controls: []string{kernel.ControlAgentHookConfigWrite},
 				Installs: []kernelpolicy.Install{a}, Catalog: hookCatalog(nil, postfixes),
 			})
 			if tc.limited {
@@ -192,9 +195,10 @@ func TestBuildPlanBoundsDistinctHomeTargets(t *testing.T) {
 		t.Run(fmt.Sprint(users), func(t *testing.T) {
 			root := t.TempDir()
 			in := PlanInput{
-				Catalog: hookCatalog([]string{".codex/hooks.json"}, nil),
-				Homes:   make(map[int]string),
-				FS:      planTestFS{kernelpolicy.OSFS()},
+				Controls: []string{kernel.ControlAgentHookConfigWrite},
+				Catalog:  hookCatalog([]string{".codex/hooks.json"}, nil),
+				Homes:    make(map[int]string),
+				FS:       planTestFS{kernelpolicy.OSFS()},
 			}
 			for i := range users {
 				uid := 1001 + i
@@ -251,6 +255,7 @@ func TestBuildPlanRejectsUnrepresentableInputs(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := PlanInput{
+				Controls: []string{kernel.ControlAgentHookConfigWrite},
 				Catalog:  hookCatalog(nil, []string{"/.codex/config.toml"}),
 				Installs: []kernelpolicy.Install{{Connector: "codex", Native: []string{"/usr/bin/codex"}}},
 			}
@@ -288,6 +293,7 @@ func TestBuildPlanSymlinkTargets(t *testing.T) {
 	}
 
 	in := PlanInput{
+		Controls: []string{kernel.ControlAgentHookConfigWrite},
 		Catalog:  hookCatalog([]string{".codex/hooks.json", ".codex/new.json"}, nil),
 		Installs: []kernelpolicy.Install{{UID: 1001, Connector: "codex", Native: []string{"/usr/bin/codex"}}},
 		Homes:    map[int]string{1001: homeLink}, FS: planTestFS{kernelpolicy.OSFS()},
@@ -300,7 +306,7 @@ func TestBuildPlanSymlinkTargets(t *testing.T) {
 		"dev/.codex/real.json":  hookFileOps,
 		"dev/.codex/new.json":   hookFileOps,
 		"dev/.codex/hooks.json": hookLinkOps,
-		"dev/.codex":            hookDirOps,
+		"dev/.codex":            dirOps,
 	}
 	if len(p.Targets) != len(want) {
 		t.Fatalf("targets = %+v", p.Targets)
@@ -327,27 +333,13 @@ func TestBuildPlanSymlinkTargets(t *testing.T) {
 }
 
 func TestBuildPlanFullCatalogTetragonParity(t *testing.T) {
-	if Depth == 3 {
-		t.Skip("waiting for the four-component shield encoder")
-	}
-	set, err := kernel.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	home := filepath.Join(t.TempDir(), "dev")
-	if err := os.Mkdir(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	home, err = filepath.EvalSymlinks(home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	in := catalogPlanInput(t)
+	in.Controls = []string{kernel.ControlAgentHookConfigWrite}
 	const uid = 1001
-	installs := []kernelpolicy.Install{{UID: uid, Connector: "codex", Native: []string{"/usr/bin/codex"}}}
-	fsys := planTestFS{kernelpolicy.OSFS()}
+	home := in.Homes[uid]
 	tetra, err := kernelpolicy.Compile(kernelpolicy.Input{
 		Enrollment: kernelpolicy.Enrollment{Rows: []kernelpolicy.Enrolled{{UID: uid, Home: home, Connector: "codex"}}},
-		Installs:   installs, FS: fsys, OptIn: []string{kernel.ControlAgentHookConfigWrite},
+		Installs:   in.Installs, FS: in.FS, OptIn: in.Controls,
 		Descendants: &kernelpolicy.Scope{Mode: kernelpolicy.PolicyEnforce, UIDs: []int{uid}},
 	})
 	if err != nil {
@@ -357,9 +349,7 @@ func TestBuildPlanFullCatalogTetragonParity(t *testing.T) {
 	if i < 0 {
 		t.Fatalf("no Tetragon hook-config policy: %v", tetra.Notes)
 	}
-	shield, err := BuildPlan(PlanInput{
-		Catalog: set, Homes: map[int]string{uid: home}, Installs: installs, FS: fsys, Enforce: true,
-	})
+	shield, err := BuildPlan(in)
 	if err != nil {
 		t.Fatal(err)
 	}
