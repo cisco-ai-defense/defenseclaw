@@ -191,10 +191,6 @@ func tarOwnedOptions(argv []string) ownedPOSIXOptionParse {
 			"-z", "--gzip", "-j", "--bzip2", "-J", "--xz", "-a", "--auto-compress",
 			"-v", "--verbose", "-p", "--preserve-permissions",
 			"-P", "--absolute-names", "--exclude-vcs",
-			// -h and --dereference store what a link leads to: the same
-			// members are read, so the call keeps its read facts
-			// (rel-1-0-6:GAP-1055; the traditional cluster below accepts h).
-			"-h", "--dereference",
 		),
 		exactOptionSet("--help", "--version"),
 	)

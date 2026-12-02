@@ -694,10 +694,6 @@ type entryScan struct {
 	resolved      map[string][]FolderRef
 	// cut is set when folders stopped at its room.
 	cut bool
-	// walked counts the entries linkTree has read; unproven is set once a walk
-	// stopped at a bound (link_following_walk.go).
-	walked   int
-	unproven bool
 }
 
 type listing struct {

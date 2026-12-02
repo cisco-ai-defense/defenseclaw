@@ -1061,9 +1061,6 @@ func skillFolderRefsAndCut(tool string, input any, home, cwd, account string, ui
 			}
 			if strict || kind == kindOther || reading.reads {
 				addRefs(scan.folders(reading.names, dir, maxSkillFolderHits-hits), explicit)
-				// A glob or brace word names the entries it expands to
-				// (rel-1-0-6:GAP-1055).
-				addRefs(scan.globFolders(reading.names, dir, maxSkillFolderHits-hits), explicit)
 			}
 			if runsFolderReader(line, f.argv, kind == kindCommand) {
 				addToken(dir, dir, explicit)
@@ -1118,11 +1115,6 @@ func skillFolderRefsAndCut(tool string, input any, home, cwd, account string, ui
 		for _, current := range positions {
 			add(field, current.value, current.dir, current.explicit)
 		}
-	}
-	// A search that follows links reads the folder behind every link of the
-	// folders it walks, whatever names the line holds (rel-1-0-6:GAP-1055).
-	for _, root := range linkFollowingRoots(fields, tool, home, cwd) {
-		addRefs(scan.linkTree(root, maxSkillFolderHits-hits), false)
 	}
 	return refs, cut || scan.cut
 }
