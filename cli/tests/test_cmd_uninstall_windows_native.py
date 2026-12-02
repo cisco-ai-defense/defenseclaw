@@ -391,6 +391,32 @@ class DeferredHelperResultFileTests(unittest.TestCase):
         self.assertEqual(kept, ["config.yaml", "keep.txt"])
         self.assertTrue(shim_kept)
 
+    def test_new_install_that_recreates_the_folder_between_tries_is_superseded(self) -> None:
+        # A new install moved the old folder away and made its own between two
+        # tries: that folder (another file id) is the new install's, and the
+        # result says so instead of "replaced ... stopped".
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / "data"
+            before_rmdir, writes = self._late_writer(data_dir, writes=1)
+            reinstalled: list[None] = []
+
+            def reinstall_after_the_first_try() -> None:
+                if writes and not reinstalled:
+                    reinstalled.append(None)
+                    os.rename(data_dir, root / "data-old")
+                    (data_dir / ".venv").mkdir(parents=True)
+                    (data_dir / ".install.lock").write_text("lock", encoding="utf-8")
+
+            result = self._run(root, before_rmdir=before_rmdir, on_sleep=reinstall_after_the_first_try)
+            kept = sorted(path.name for path in data_dir.iterdir())
+            shim_kept = (root / "bin" / "defenseclaw.cmd").exists()
+        self.assertEqual(reinstalled, [None])
+        self.assertEqual(result["status"], "superseded")
+        self.assertIn("nothing needs to be removed by hand", result["detail"])
+        self.assertEqual(kept, [".install.lock", ".venv"])
+        self.assertTrue(shim_kept)
+
     def test_failed_marker_keeps_the_venv_so_the_launchers_still_run(self) -> None:
         # .venv goes last: a marker that cannot go leaves the CLI the
         # launchers run, so the printed rerun step works.

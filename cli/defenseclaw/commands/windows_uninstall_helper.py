@@ -1101,6 +1101,10 @@ def main() -> int:
             tries: list[None] = []
 
             def remove_data() -> None:
+                # A new install that took the folder over between two tries
+                # (its own folder, with its lock) is not a swap: the result
+                # says superseded, as for a lock in the same folder (GAP-2149).
+                _check_not_superseded(data_dir, started_at)
                 # A try whose last rmdir lost to a late write (an open agent
                 # session's hook logging into logs/) already took the ownership
                 # markers. Later tries prove the folder by identity instead:
@@ -1113,7 +1117,6 @@ def main() -> int:
                     )
                 _validate_plan({**plan, "remove_data_dir": False} if tries else plan)
                 tries.append(None)
-                _check_not_superseded(data_dir, started_at)
                 _remove_tree(data_dir, marker_names=_OWNERSHIP_MARKERS, skip=set(interpreter_dirs))
 
             # Data first: if it cannot go, the launchers stay, so the
