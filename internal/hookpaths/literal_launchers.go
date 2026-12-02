@@ -5,6 +5,7 @@ package hookpaths
 
 import (
 	"maps"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -1115,26 +1116,19 @@ func xargsPerlChild(words []string) bool {
 // than one source, a trailing slash) or when it is a folder on disk; -T, a
 // link-making copy (-l, -s) and --parents name no such file. The landings
 // are listed beside the destination itself, so the reading only gains
-// targets; a landing that does not exist or is an ordinary file adds no
-// finding.
+// targets. Only a landing this process sees as a link is listed: a missing
+// entry or an ordinary file is written in place and adds no finding, and
+// listing it asked a managed hook client to describe a write it never has to
+// (every landing of a 1024-source copy). A gateway that cannot read the
+// folder lists none, as before this reading. A copy of more than
+// maxCopyFolderLandings sources keeps the folder reading alone.
 func cpFolderLandings(args []string, dest string) []string {
 	return cpFolderLandingsParsed(cpOperands(args, makeStatic(len(args))), dest)
 }
 
-// CopyFolderLandings is cpFolderLandings for a cp call's argv (argv[0] the
-// program, a multicall applet included) whose destination the caller has
-// placed as dest: the files the call writes inside that folder. A source
-// that is not a fixed word names no landing.
-func CopyFolderLandings(argv []string, dest string) []string {
-	args, ok := copyProgramArgs(argv)
-	if !ok || len(args) == 0 || dest == "" || !filepath.IsAbs(dest) {
-		return nil
-	}
-	return cpFolderLandingsParsed(cpOperands(args, makeStatic(len(args))), dest)
-}
-
 func cpFolderLandingsParsed(parsed cpOperandsResult, dest string) []string {
-	if !parsed.ok || parsed.noTargetDir || parsed.hard || parsed.symbolic || parsed.parents || len(parsed.sources) == 0 {
+	if !parsed.ok || parsed.noTargetDir || parsed.hard || parsed.symbolic || parsed.parents ||
+		len(parsed.sources) == 0 || len(parsed.sources) > maxCopyFolderLandings {
 		return nil
 	}
 	folder := parsed.targetDir || len(parsed.sources) > 1 || strings.HasSuffix(parsed.destination, "/")
@@ -1154,10 +1148,18 @@ func cpFolderLandingsParsed(parsed cpOperandsResult, dest string) []string {
 		if name == "" || name == "." || name == ".." || name == string(filepath.Separator) {
 			continue
 		}
-		names = append(names, filepath.Join(dest, name))
+		landing := filepath.Join(dest, name)
+		if info, err := pathLstat(landing); err != nil || info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		names = append(names, landing)
 	}
 	return names
 }
+
+// maxCopyFolderLandings bounds the sources whose landing files one copy
+// lists (cpFolderLandings).
+const maxCopyFolderLandings = 64
 
 // moveWrites lists the files a static mv, install or rsync call writes (words[0]
 // is the program), each placed with its dot-dot kept (OperandPath): the

@@ -2296,17 +2296,6 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 		if writeTarget(target, false, ownCopy, false) {
 			return true
 		}
-		// A copy into a folder writes the file each source lands on in it,
-		// and through a link there (rel-1-0-10:GAP-2447): the path fact names
-		// only the folder, here after the loop or directory change the
-		// facts follow.
-		if hookpaths.IsCopyProgram(command.Argv) && filepath.IsAbs(target) {
-			for _, landing := range hookpaths.CopyFolderLandings(command.Argv, target) {
-				if writeTarget(landing, false, true, false) {
-					return true
-				}
-			}
-		}
 	}
 	// An apply_patch edit (its own tool or a shell wrapper) names its files
 	// in the envelope. Its targets get the same decision as a redirect
