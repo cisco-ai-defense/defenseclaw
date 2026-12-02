@@ -191,11 +191,11 @@ func (f *fake) SubscribeActivity(uint64, string) ([]sandboxapi.ActivityEvent, <-
 // feed is the shared activity feed of the router tests.
 type feed struct{ since []uint64 }
 
-func (f *feed) ActivitySince(since uint64, _ string) []sandboxapi.ActivityEvent {
+func (f *feed) Since(since uint64, _ string) []sandboxapi.ActivityEvent {
 	f.since = append(f.since, since)
 	return []sandboxapi.ActivityEvent{{Seq: since + 1}}
 }
-func (f *feed) SubscribeActivity(since uint64, _ string) ([]sandboxapi.ActivityEvent, <-chan sandboxapi.ActivityEvent, func(), bool) {
+func (f *feed) Subscribe(since uint64, _ string) ([]sandboxapi.ActivityEvent, <-chan sandboxapi.ActivityEvent, func(), bool) {
 	f.since = append(f.since, since)
 	return nil, nil, func() {}, true
 }

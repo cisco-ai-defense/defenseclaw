@@ -46,6 +46,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/feed"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/triage"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
@@ -265,7 +266,7 @@ type Manager struct {
 	logf      func(string, ...any)
 	host      HostUser
 
-	feed *Feed
+	feed *feed.Feed
 	// egressFeed paces each sandbox's egress events onto the shared feed
 	// (publishEgress).
 	egressFeed *rateGate
@@ -444,7 +445,7 @@ func New(opts Options) (*Manager, error) {
 		now:        opts.Now,
 		logf:       opts.Logf,
 		host:       host,
-		feed:       NewFeed(DefaultFeedSize, opts.Now),
+		feed:       feed.New(feed.DefaultSize, opts.Now),
 		egressFeed: newRateGate(feedBurst, feedRate),
 		creds:      egress.NewCredentialStore(),
 		unblocks:   unblocks,
@@ -511,7 +512,7 @@ func resolveHostUser(h *HostUser) (HostUser, error) {
 }
 
 // Feed returns the activity feed.
-func (m *Manager) Feed() *Feed { return m.feed }
+func (m *Manager) Feed() *feed.Feed { return m.feed }
 
 // EgressAuthenticator is the proxy credential store the egress proxy
 // authenticates sandboxes with.
@@ -558,7 +559,7 @@ func (m *Manager) Run(ctx context.Context) error {
 	defer func() {
 		m.stopWatchers()
 		m.closeGateway()
-		m.feed.closeSubscribers()
+		m.feed.Close()
 		m.runMu.Lock()
 		m.runCtx = nil
 		m.runMu.Unlock()

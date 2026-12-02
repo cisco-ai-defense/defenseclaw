@@ -106,8 +106,8 @@ type Backend interface {
 }
 
 // Feed is the one activity feed every backend publishes into, so one
-// cursor (one sequence) covers them all.
+// cursor (one sequence) covers them all (internal/sandbox/feed).
 type Feed interface {
-	ActivitySince(since uint64, sandbox string) []sandboxapi.ActivityEvent
-	SubscribeActivity(since uint64, sandbox string) (backlog []sandboxapi.ActivityEvent, events <-chan sandboxapi.ActivityEvent, cancel func(), ok bool)
+	Since(seq uint64, sandbox string) []sandboxapi.ActivityEvent
+	Subscribe(since uint64, sandbox string) (backlog []sandboxapi.ActivityEvent, events <-chan sandboxapi.ActivityEvent, cancel func(), ok bool)
 }

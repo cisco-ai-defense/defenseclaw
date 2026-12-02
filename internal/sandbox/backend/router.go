@@ -408,9 +408,9 @@ func (r *Router) Explain(ctx context.Context, req sandboxapi.ExplainRequest) (*s
 }
 
 func (r *Router) ActivitySince(since uint64, sandbox string) []sandboxapi.ActivityEvent {
-	return r.feed.ActivitySince(since, sandbox)
+	return r.feed.Since(since, sandbox)
 }
 
 func (r *Router) SubscribeActivity(since uint64, sandbox string) ([]sandboxapi.ActivityEvent, <-chan sandboxapi.ActivityEvent, func(), bool) {
-	return r.feed.SubscribeActivity(since, sandbox)
+	return r.feed.Subscribe(since, sandbox)
 }
