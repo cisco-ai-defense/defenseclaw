@@ -11261,6 +11261,12 @@ function Stop-DefenseClawService {
     $budget = [TimeSpan]::FromSeconds($script:ServiceStopTimeoutSeconds)
     Write-DefenseClawLifecyclePhase -Stage "stop $Name request"
     $processId = Get-DefenseClawServiceProcessId -Name $Name
+    # A Go service reports SERVICE_STOPPED before its process has exited, and
+    # until it exits it still holds its folders open: an uninstall with purge
+    # right after a gateway restart failed 1603 on a runtime folder "held open
+    # by another program" that was free a moment later (GAP-2332). The stop
+    # waits for the process it stopped to exit (GAP-1451).
+    $processIdentity = Get-DefenseClawServiceProcessIdentity -Name $Name
     $request = Start-DefenseClawServiceStopRequest -Name $Name
     try {
         Write-DefenseClawLifecyclePhase -Stage "stop $Name wait"
@@ -11272,6 +11278,7 @@ function Stop-DefenseClawService {
             if ($processId -ne 0 -and -not $request.WaitForExit(3000)) {
                 $script:DefenseClawTerminatedServiceProcesses += "$Name (pid $processId)"
             }
+            Wait-DefenseClawServiceProcessExit -Name $Name -Identity $processIdentity
             return
         }
         $running = @($service.DependentServices | Microsoft.PowerShell.Core\Where-Object {
@@ -11285,6 +11292,7 @@ function Stop-DefenseClawService {
         if (-not (Wait-DefenseClawServiceStopped -Service $service -Timeout $budget)) {
             throw "service $Name failed during stop: it stayed running for $($script:ServiceStopTimeoutSeconds) seconds after its process was ended; inspect the Windows service events, then run $(Format-DefenseClawSetupAction -Action '/ensure') again"
         }
+        Wait-DefenseClawServiceProcessExit -Name $Name -Identity $processIdentity
         Write-DefenseClawLifecyclePhase -Stage "stop $Name complete after termination"
     }
     finally {
