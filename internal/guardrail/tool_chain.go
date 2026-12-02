@@ -1366,18 +1366,24 @@ func toolChainDigest(parts ...string) string {
 // steps may come from a call whose result does not prove that it ran: a
 // Codex shell call, whose PostToolUse fires for a command that failed as
 // for one that ran and carries no status (owner ruling 2026-12-01,
-// rel-1-0-6:GAP-0581). Only a detection-only chain is eligible: a chain that
-// can block in any posture still needs a proven outcome for every earlier
-// step, and ToolChainUnprovenOutcomeSteps skips any other entry.
+// rel-1-0-6:GAP-0581): the download-then-run chains, the direct run and the
+// run of a decoded copy. Only a detection-only chain is eligible: a chain
+// that can block in any posture still needs a proven outcome for every
+// earlier step, and ToolChainUnprovenOutcomeSteps skips any other entry.
 var toolChainUnprovenOutcomeChains = [...]string{
 	ToolChainDownloadThenExecuteSameArtifact,
+	ToolChainDownloadDecodeExecuteSameArtifact,
 }
 
 // ToolChainUnprovenOutcomeSteps is the part of a pending proposal that a
 // result which does not prove its call ran may still record: the earlier
 // steps of the chains toolChainUnprovenOutcomeChains lists, with their join
-// identities and never an enforcement step. It reports false when the
-// proposal has none of those steps.
+// identities and never an enforcement step. A call taken as run for those
+// steps is taken as run for the files it may change too: its
+// ToolChainArtifactMutationBarrier stays, as a proven result keeps it, so
+// the proposal of a later step (a decode that has no result yet) cannot
+// join a run of another file. It reports false when the proposal has none
+// of those steps.
 func ToolChainUnprovenOutcomeSteps(projection ToolChainProjection) (ToolChainProjection, bool) {
 	out := ToolChainProjection{ParseStatus: projection.ParseStatus}
 	for _, id := range toolChainUnprovenOutcomeChains {
@@ -1405,7 +1411,11 @@ func ToolChainUnprovenOutcomeSteps(projection ToolChainProjection) (ToolChainPro
 		out.EnforcementOutputJoinDigests[index] = projection.EnforcementOutputJoinDigests[index]
 		out.ValueJoinDigests[index] = projection.ValueJoinDigests[index]
 	}
-	return out, out.DetectionStepMask != 0
+	if out.DetectionStepMask == 0 {
+		return ToolChainProjection{}, false
+	}
+	out.DetectionStepMask |= projection.DetectionStepMask & ToolChainArtifactMutationBarrier
+	return out, true
 }
 
 // ToolChainProjectionStep is projection reduced to one step of one chain:

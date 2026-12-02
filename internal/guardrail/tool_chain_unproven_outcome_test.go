@@ -68,3 +68,55 @@ func TestToolChainUnprovenOutcomeStepsKeepOnlyAlertOnlyEarlierSteps(t *testing.T
 		t.Fatal("a proposal without an alert-only earlier step kept something")
 	}
 }
+
+// The download-decode-run chain is alert-only too: an unproven outcome keeps
+// its download and its decode step, each with the join identities it holds
+// (the downloaded file, and for the decode the decoded file as well) and the
+// artifact mutation barrier of the call, and never its run step or an
+// enforcement step. A barrier alone is not kept.
+func TestToolChainUnprovenOutcomeStepsKeepTheDecodeChainEarlierSteps(t *testing.T) {
+	const archive = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const derived = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	definition, ok := ToolChainDefinitionByID(ToolChainDownloadDecodeExecuteSameArtifact)
+	if !ok || definition.Step3Bit == 0 {
+		t.Fatal("three-step remote artifact definition is missing")
+	}
+	index, _ := ToolChainIndexByID(definition.ID)
+	for _, row := range []struct {
+		name          string
+		step, want    uint64
+		input, output string
+	}{
+		{"download", definition.Step1Bit, definition.Step1Bit, archive, ""},
+		{"decode", definition.Step2Bit, definition.Step2Bit, archive, derived},
+		{"run", definition.Step3Bit, 0, "", derived},
+	} {
+		in := ToolChainProjection{
+			ParseStatus:         actionfacts.StatusComplete,
+			DetectionStepMask:   row.step | ToolChainArtifactMutationBarrier,
+			EnforcementStepMask: row.step,
+		}
+		in.EnforcementJoinDigests[index] = row.input
+		in.EnforcementOutputJoinDigests[index] = row.output
+		out, ok := ToolChainUnprovenOutcomeSteps(in)
+		want := row.want
+		if want != 0 {
+			want |= ToolChainArtifactMutationBarrier
+		}
+		if ok != (row.want != 0) || out.DetectionStepMask != want || out.EnforcementStepMask != 0 {
+			t.Errorf("%s: kept=%t detection=%#x enforcement=%#x, want detection=%#x enforcement=0",
+				row.name, ok, out.DetectionStepMask, out.EnforcementStepMask, want)
+			continue
+		}
+		if row.want == 0 {
+			continue
+		}
+		if out.EnforcementJoinDigests[index] != row.input || out.EnforcementOutputJoinDigests[index] != row.output {
+			t.Errorf("%s: join identities input=%q output=%q", row.name,
+				out.EnforcementJoinDigests[index], out.EnforcementOutputJoinDigests[index])
+		}
+		if err := ValidateToolChainProjection(out); err != nil {
+			t.Errorf("%s: invalid projection: %v", row.name, err)
+		}
+	}
+}
