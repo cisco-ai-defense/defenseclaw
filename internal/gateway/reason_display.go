@@ -31,7 +31,10 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/scanner"
 )
 
-const builtInMatchReasonPrefix = "matched: "
+const (
+	builtInMatchReasonPrefix          = "matched: "
+	detectionOnlyToolCallReasonPrefix = "detection-only: tool-call patterns alone cannot block; "
+)
 
 // A period keeps this fixed title inside one finding label. Semicolons split
 // independent verdicts in agentMatchedRules.
@@ -402,18 +405,13 @@ var agentBlockListReasonPattern = lazyregexp.New(
 	`^(tool|mcp server) "([A-Za-z0-9][A-Za-z0-9._:@/-]{0,127})" (?:is on the static block list|is blocked)$`)
 
 // agentJudgeUnavailableSubject only projects a complete, product-authored
-// strict refusal. A verdict may combine several reasons. Keep the usual
-// projection of matched rule IDs and never copy an adjacent raw reason.
+// strict refusal. Preserve rule IDs from the leading local match only.
+// Other lanes may add arbitrary reasons after it.
 func agentJudgeUnavailableSubject(reason string) string {
 	if !strings.Contains(reason, judgeNoVerdictReasonPrefix) {
 		return ""
 	}
-	var matchedRules string
 	for part := range strings.SplitSeq(reason, "; ") {
-		if matchedRules == "" && strings.HasPrefix(part, builtInMatchReasonPrefix) {
-			matchedRules = agentMatchedRuleSubject(part, false)
-			continue
-		}
 		body, ok := strings.CutPrefix(part, judgeNoVerdictReasonPrefix)
 		if !ok {
 			continue
@@ -440,8 +438,11 @@ func agentJudgeUnavailableSubject(reason string) string {
 			continue
 		}
 		subject := judgeUnavailableFinding + ": " + explanation + " and strict policy requires a verdict"
-		if matchedRules != "" {
-			return matchedRules + ". " + subject
+		local, _, _ := strings.Cut(strings.TrimPrefix(reason, detectionOnlyToolCallReasonPrefix), "; ")
+		if strings.HasPrefix(local, builtInMatchReasonPrefix) {
+			if rules := agentMatchedRuleSubject(local, false); rules != "" {
+				return rules + ". " + subject
+			}
 		}
 		return subject
 	}

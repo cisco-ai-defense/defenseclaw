@@ -1530,7 +1530,7 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 		}
 		if detectionOnly {
 			if cfg := a.decisionConfig(ctx); cfg == nil || !cfg.SecureClientIntegration() {
-				verdict.Reason = "detection-only: tool-call patterns alone cannot block; " + verdict.Reason
+				verdict.Reason = detectionOnlyToolCallReasonPrefix + verdict.Reason
 			}
 		}
 

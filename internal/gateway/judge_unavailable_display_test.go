@@ -127,6 +127,19 @@ func TestJudgeUnavailableHookOutputKeepsMatchedRule(t *testing.T) {
 	}
 }
 
+func TestJudgeUnavailableHookOutputIgnoresLabelsInsideOtherReasons(t *testing.T) {
+	const unrelatedID = "UNRELATED-REFERENCE"
+	v := judgeNoVerdictFailClosedVerdict(judgeNoVerdictStrict, judgeFallbackError)
+	local := &ToolInspectVerdict{Reason: "other verdict; matched: " + unrelatedID + ": local note"}
+	verdict := mergeWithJudgeVerdict(local, v)
+	resp := codexResponseFor("PreToolUse", verdict.Action, verdict.Action, verdict.Severity,
+		verdict.Reason, verdict.Findings, "action", false)
+	message := hookDenyReason(t, resp.Action, resp.CodexOutput)
+	if !strings.Contains(message, "JUDGE-UNAVAILABLE") || strings.Contains(message, unrelatedID) {
+		t.Errorf("deny reason = %q, want the fixed outage alone", message)
+	}
+}
+
 func hookDenyReason(t *testing.T, action string, output map[string]interface{}) string {
 	t.Helper()
 	hook, ok := output["hookSpecificOutput"].(map[string]interface{})
