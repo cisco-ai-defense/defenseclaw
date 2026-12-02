@@ -845,6 +845,21 @@ a later file that sets it to `false` turns the lock off; `policy verify` and
 available on Windows. To see the hooks run, make a tool call from the user's
 session and read it with `audit export`.
 
+**A loosened access list (Preview).** When only the access list of DefenseClaw's
+Claude Code drop-in `90-defenseclaw.json`, of the Codex
+`C:\ProgramData\OpenAI\Codex\requirements.toml` or of `config.yaml` changed so
+that another account can write it (for example `icacls <file> /grant Users:(M)`),
+and the file still holds the content DefenseClaw last wrote, the hook guardian, the
+Setup lifecycle and `enterprise windows repair` write that content again as a new
+file with the administrator-only access list. Each heal logs a `defenseclaw_repair`
+line with `action="rights_only_heal"` and writes a HIGH `rights-only-heal` audit row
+that names the file, the account the change let in and the component that healed
+it; the hook guardian sends the rows the Setup lifecycle and `enterprise windows
+repair` save once the gateway runs. A file whose content changed, a file below a
+folder whose access list changed, a link, and a file another program holds open for
+writing are not healed: they stay refused, and the refusal names the file and the
+fix.
+
 On managed Windows, a standard user can create a private DOS
 device map, but it does not change a fresh read of the installed
 Codex policy. This does not establish how every agent behaves under every

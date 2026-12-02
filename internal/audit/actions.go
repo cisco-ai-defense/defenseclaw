@@ -148,6 +148,15 @@ const (
 	// whether the file was restored (guardrail.protected_files.on_change).
 	ActionProtectedFileChanged Action = "protected-file-changed"
 
+	// ActionRightsOnlyHeal records that a standalone Windows managed file
+	// (the Claude Code managed policy drop-in, the Codex requirements.toml
+	// or config.yaml) whose access list let an account other than the
+	// administrators change it, while its content still matched
+	// DefenseClaw's record, was written again as a new administrator-only
+	// file. HIGH, with the file, the principal the drift let in and the
+	// component that healed it. Content drift is refused, never healed.
+	ActionRightsOnlyHeal Action = "rights-only-heal"
+
 	// ActionEnterpriseExemptUser records that a standalone enterprise hook
 	// call came from an account enterprise.enrollment.exempt_users lists: it
 	// is allowed and inspected but not enrolled. At most one row per account
@@ -473,6 +482,7 @@ func AllActions() []Action {
 		ActionConnectorHookRepaired,
 		ActionConnectorHookAccountRemoved,
 		ActionProtectedFileChanged,
+		ActionRightsOnlyHeal,
 		ActionEnterpriseExemptUser,
 		ActionIdentityRefreshCompleted,
 		ActionCodexNotify,

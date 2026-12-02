@@ -707,7 +707,7 @@ func ensureOwnedUserFile(result *CopilotVSCodeUserResult, path string, want []by
 			return true, nil
 		}
 		if !rewriteHeals {
-			// A deny the folder passes down comes back on a new file:
+			// What the folder passes down comes back on a new file:
 			// verify and the guardian report it, and the file is not
 			// written again on every pass (GAP-2391).
 			return false, userFileUnreadableError(path)
@@ -733,10 +733,11 @@ func ensureOwnedUserFile(result *CopilotVSCodeUserResult, path string, want []by
 }
 
 // userFileUnreadableError names a DefenseClaw file in a user's home that
-// the account cannot read because of the access list of a folder above it,
-// which writing the file again would not change (GAP-2391).
+// the account cannot read because of what the folder above passes down,
+// which writing the file again would not change: a deny entry, or no read
+// for the account at all (inheritance removed) (GAP-2391, GAP-2436).
 func userFileUnreadableError(path string) error {
-	return fmt.Errorf("%s: a deny entry that the folder above passes down takes reading it away from the account, so its agent does not load DefenseClaw's hooks; DefenseClaw does not change that folder: remove the entry (icacls %q) and the guardian checks the file again", path, filepath.Dir(path))
+	return fmt.Errorf("%s: what the folder above passes down takes reading it away from the account (a deny entry, or no read entry for it), so its agent does not load DefenseClaw's hooks; DefenseClaw does not change that folder: give the account its read on the folder again (icacls %q shows its entries) and the guardian checks the file again", path, filepath.Dir(path))
 }
 
 // readUserFile reads a file a user controls without following a final

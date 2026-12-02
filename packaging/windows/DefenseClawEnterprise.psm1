@@ -11261,6 +11261,12 @@ function Stop-DefenseClawService {
     $budget = [TimeSpan]::FromSeconds($script:ServiceStopTimeoutSeconds)
     Write-DefenseClawLifecyclePhase -Stage "stop $Name request"
     $processId = Get-DefenseClawServiceProcessId -Name $Name
+    # A Go service reports SERVICE_STOPPED before its process has exited, and
+    # until it exits it still holds its folders open: an uninstall with purge
+    # right after a gateway restart failed 1603 on a runtime folder "held open
+    # by another program" that was free a moment later (GAP-2332). The stop
+    # waits for the process it stopped to exit (GAP-1451).
+    $processIdentity = Get-DefenseClawServiceProcessIdentity -Name $Name
     $request = Start-DefenseClawServiceStopRequest -Name $Name
     try {
         Write-DefenseClawLifecyclePhase -Stage "stop $Name wait"
@@ -11272,6 +11278,7 @@ function Stop-DefenseClawService {
             if ($processId -ne 0 -and -not $request.WaitForExit(3000)) {
                 $script:DefenseClawTerminatedServiceProcesses += "$Name (pid $processId)"
             }
+            Wait-DefenseClawServiceProcessExit -Name $Name -Identity $processIdentity
             return
         }
         $running = @($service.DependentServices | Microsoft.PowerShell.Core\Where-Object {
@@ -11285,6 +11292,7 @@ function Stop-DefenseClawService {
         if (-not (Wait-DefenseClawServiceStopped -Service $service -Timeout $budget)) {
             throw "service $Name failed during stop: it stayed running for $($script:ServiceStopTimeoutSeconds) seconds after its process was ended; inspect the Windows service events, then run $(Format-DefenseClawSetupAction -Action '/ensure') again"
         }
+        Wait-DefenseClawServiceProcessExit -Name $Name -Identity $processIdentity
         Write-DefenseClawLifecyclePhase -Stage "stop $Name complete after termination"
     }
     finally {
@@ -40374,6 +40382,9 @@ function Assert-DefenseClawEnterpriseDeployment {
     else {
         2
     }
+    # A compliant ensure spent minutes between two gateway calls with no
+    # phase line to say where (GAP-2416); each step of the check is marked.
+    Write-DefenseClawLifecyclePhase -Stage 'step: deployment check: metadata'
     $metadata = Get-DefenseClawDeploymentMetadata -Layout $Layout -Required
     if (-not (Test-DefenseClawMetadataInstalled -Metadata $metadata)) {
         throw 'DefenseClaw enterprise deployment is recorded as uninstalled'
@@ -40422,6 +40433,7 @@ function Assert-DefenseClawEnterpriseDeployment {
         Assert-DefenseClawManifestNotUntrustedBeforeBinding -Layout $Layout
         # Standalone: accept a manifest the enumerator republished after the
         # last transaction once the guardian has activated it exactly.
+        Write-DefenseClawLifecyclePhase -Stage 'step: deployment check: manifest adoption'
         $adoption = Get-DefenseClawStandaloneManifestAdoption `
             -Layout $Layout `
             -GatewayServiceName $GatewayServiceName `
@@ -40723,6 +40735,7 @@ function Assert-DefenseClawEnterpriseDeployment {
         }
     }
     }
+    Write-DefenseClawLifecyclePhase -Stage 'step: deployment check: access lists'
     $gatewaySID = Get-DefenseClawServiceSID -ServiceName $GatewayServiceName
     $adminWriters = @($script:SystemSID, $script:AdministratorsSID, $script:TrustedInstallerSID)
     $runtimeWriters = @($script:SystemSID, $script:AdministratorsSID, $script:TrustedInstallerSID, $gatewaySID)
@@ -41159,6 +41172,7 @@ function Assert-DefenseClawEnterpriseDeployment {
         $null -eq $metadata.hashes.PSObject.Properties['cli']) {
         throw 'deployment metadata is missing the installed CLI artifact hash'
     }
+    Write-DefenseClawLifecyclePhase -Stage 'step: deployment check: installed artifacts'
     Assert-DefenseClawInstalledArtifacts `
         -Layout $Layout `
         -Metadata $metadata `
@@ -41231,6 +41245,7 @@ function Assert-DefenseClawEnterpriseDeployment {
                 'DEFENSECLAW_WINDOWS_CLAUDE_EFFECTIVE_POLICY_VERIFIED=1'
         )
     }
+    Write-DefenseClawLifecyclePhase -Stage 'step: deployment check: services'
     $sensorHelperServiceName = Get-DefenseClawSensorHelperServiceName `
         -GatewayServiceName $GatewayServiceName
     $sensorHelperEnvironment = [string[]]@(
@@ -41355,6 +41370,7 @@ function Assert-DefenseClawEnterpriseDeployment {
             -ExpectedEnvironment $enumeratorEnvironment `
             -ExpectedStartMode $expectedServiceStartMode
     }
+    Write-DefenseClawLifecyclePhase -Stage 'step: deployment check: installed config'
     Assert-DefenseClawInstalledConfig -Layout $Layout -GatewayServiceName $GatewayServiceName
     if ($codexFolderLink -eq '') {
     if ($RepairRecoveredCodexRequirements -and $ServicingTransaction -and
@@ -41429,6 +41445,7 @@ function Assert-DefenseClawEnterpriseDeployment {
             $guardianService.Status -ne [ServiceProcess.ServiceControllerStatus]::Running) {
             throw 'guardian SCM process is not running'
         }
+        Write-DefenseClawLifecyclePhase -Stage 'step: deployment check: guardian readiness'
         $guardianReadiness = Get-DefenseClawGuardianReadinessProbe `
             -Layout $Layout `
             -GatewayServiceName $GatewayServiceName `
@@ -57818,10 +57835,12 @@ function Invoke-DefenseClawEnterpriseLifecycle {
             -RequireReadiness `
             -AcceptDegradedTargets:$AcceptDegradedTargets
         if ($CollectRuntimeGenerations) {
+            Write-DefenseClawLifecyclePhase -Stage 'step: verify: runtime generation collect'
             Invoke-DefenseClawStandaloneRuntimeGenerationCollect `
                 -Layout $layout `
                 -GatewayServiceName $GatewayServiceName
         }
+        Write-DefenseClawLifecyclePhase -Stage 'step: verify: lifecycle status'
         return Get-DefenseClawLifecycleStatus `
             -Action $Action `
             -Layout $layout `

@@ -40,6 +40,7 @@ func init() {
 	})
 	enterprisehooks.SetWindowsClaudeManagedHooksOnlyPolicy(windowsClaudeManagedHooksOnlyEnforced)
 	enterprisehooks.SetWindowsCopilotVSCodeUser(windowsCopilotVSCodeUser)
+	enterprisehooks.SetWindowsCopilotVSCodeUserAccessHeal(windowsCopilotVSCodeUserAccessHeal)
 	enterpriseHookVerifyRunScope = func() func() {
 		enterpriseHookVerifyProfiles.Store(&enterpriseHookProfileList{})
 		return func() { enterpriseHookVerifyProfiles.Store(nil) }
@@ -74,6 +75,20 @@ func (l *enterpriseHookProfileList) get(list func() ([]enterprisehooks.TargetCre
 // one the files were rendered for.
 func windowsCopilotVSCodeUser(home string, verify, remove bool) error {
 	return windowsCopilotVSCodeUserAccepting(home, verify, remove, false, "")
+}
+
+// windowsCopilotVSCodeUserAccessHeal is the LocalSystem removal of the
+// Copilot files in home that the account cannot read (GAP-2436), for the
+// files the loaded config keeps.
+func windowsCopilotVSCodeUserAccessHeal(home string, account *windows.SID) ([]string, error) {
+	opts, ok, err := windowsCopilotVSCodeUserOptions(false)
+	if err != nil || !ok {
+		return nil, err
+	}
+	hookFile, plugin := enterprisepolicy.CopilotVSCodeUserWant(opts)
+	return enterprisepolicy.HealCopilotVSCodeUserFileAccess(enterprisepolicy.CopilotVSCodeUserRequest{
+		Home: home, GOOS: "windows", HookBinary: opts.HookBinary, HookFile: hookFile, Plugin: plugin,
+	}, account)
 }
 
 // windowsCopilotVSCodeUserAccepting is windowsCopilotVSCodeUser; acceptPrior and

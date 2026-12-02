@@ -207,6 +207,7 @@
             "rescan",
             "rescan-start",
             "restore",
+            "rights-only-heal",
             "routing.listener_refused",
             "routing.admin_denied",
             "routing.sensitive_refused",

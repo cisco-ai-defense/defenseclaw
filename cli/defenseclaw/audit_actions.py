@@ -114,6 +114,10 @@ ACTION_CONNECTOR_HOOK_TAMPERED: Final[str]     = "connector-hook-tampered"
 ACTION_CONNECTOR_HOOK_REPAIRED: Final[str]     = "connector-hook-repaired"
 ACTION_CONNECTOR_HOOK_ACCOUNT_REMOVED: Final[str] = "connector-hook-account-removed"
 ACTION_PROTECTED_FILE_CHANGED: Final[str]      = "protected-file-changed"
+# A standalone Windows managed file whose access list drifted while its
+# content did not was written again administrator-only. Mirrors
+# internal/audit/actions.go::ActionRightsOnlyHeal.
+ACTION_RIGHTS_ONLY_HEAL: Final[str]            = "rights-only-heal"
 
 # A standalone enterprise hook call from an exempt_users account. Mirrors
 # internal/audit/actions.go::ActionEnterpriseExemptUser.
@@ -398,6 +402,7 @@ ALL_ACTIONS: Final[tuple[str, ...]] = (
     ACTION_CONNECTOR_HOOK_TAMPERED,
     ACTION_CONNECTOR_HOOK_REPAIRED,
     ACTION_PROTECTED_FILE_CHANGED,
+    ACTION_RIGHTS_ONLY_HEAL,
     ACTION_ENTERPRISE_EXEMPT_USER,
     ACTION_IDENTITY_REFRESH_COMPLETED,
     ACTION_CODEX_NOTIFY,
