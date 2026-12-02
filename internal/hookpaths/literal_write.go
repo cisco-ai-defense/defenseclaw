@@ -5,6 +5,7 @@ package hookpaths
 
 import (
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -42,6 +43,17 @@ var (
 // call this same extractor before resolving each operand through links.
 func LiteralWriteOperands(command, cwd, home string) (operands []string) {
 	return literalWriteOperandsDepth(command, cwd, home, 0)
+}
+
+// rootedOperand reports a placed operand that names one file wherever the
+// call runs: an absolute path, or on Windows a path rooted on the current
+// volume (\w\x), as a slash-rooted name with a cwd that has no volume, or
+// with no known cwd, places there. A name relative to an unknown folder
+// places nowhere. Every inline writer reader (Perl, Ruby, Node, Python,
+// awk, sed) adds its names through this one test, so a rooted name in the
+// command is the same operand on every OS.
+func rootedOperand(path string) bool {
+	return filepath.IsAbs(path) || path != "" && os.IsPathSeparator(path[0])
 }
 
 // KnownWriteOperands reads concrete writer targets with the values supplied
@@ -104,10 +116,11 @@ func literalWriteOperandsWithParsedKnown(command, cwd, home string, depth int, f
 		if name == "" || strings.ContainsAny(name, "\x00\r\n") {
 			return false
 		}
-		if !filepath.IsAbs(name) && !filepath.IsAbs(cwd) {
+		path := OperandPath(name, cwd)
+		if !rootedOperand(path) {
 			return false
 		}
-		operands = append(operands, OperandPath(name, cwd))
+		operands = append(operands, path)
 		return true
 	}
 	boundName, boundValue := boundedProgramAssignment(file, home)
