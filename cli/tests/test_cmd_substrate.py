@@ -264,7 +264,9 @@ def test_the_no_op_mine_flag_is_accepted_but_hidden(sub: str) -> None:
         ["list", "--json"],
     ],
 )
-def test_windows_waits_for_the_gateway_and_keeps_its_exit_code(monkeypatch: pytest.MonkeyPatch, args: list[str]) -> None:
+def test_windows_waits_for_the_gateway_and_keeps_its_exit_code(
+    monkeypatch: pytest.MonkeyPatch, args: list[str]
+) -> None:
     """GAP-2349: on Windows os.execv returns 0 at once, so the stub must run the gateway and exit with its status."""
     from tests.os_view import os_view
 
