@@ -72,6 +72,15 @@ func TestSimpleUnmodeledBinding(t *testing.T) {
 		{"T5", `mapfile -t -s "$n" a <<< x; echo m > out/${a[0]}.txt`},
 		{"T4", `a=("$USER" x); ` + state(`${a[0]}`)},
 		{"", `a=(x "$USER" x); ` + state(`${a[0]}`)},
+		// curl and wget output options with an attached value made at
+		// run time, and --output-dir (rel-1-0-10:GAP-2531).
+		{"T4", `zsh -c 'a=(x "$USER"); curl -s --output=` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
+		{"T4", `zsh -c 'a=(x "$USER"); curl -so` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
+		{"T4", `zsh -c 'a=(x "$USER"); wget -qO` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
+		{"T4", `zsh -c 'a=(x "$USER"); curl -s -O --output-dir ` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
+		{"", `zsh -c 'a=(x "$USER"); curl -s --header=` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
+		{"", `zsh -c 'a=(x "$USER"); curl -sH` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
+		{"", `zsh -c 'a=(x "$USER"); curl -s -O --create-dirs -H ` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
 		// An IFS a function called after the read sets is not one it splits
 		// with (rel-1-0-10:GAP-2532).
 		{"", `g() { IFS=:; }; read -r u rest <<< "$USER:x"; ` + state(`$u`) + `; g`},

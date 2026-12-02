@@ -126,6 +126,7 @@ func shellTailSameTier(got, control string) bool {
 func shellTailRows(parent, home string) (rows []shellTailRow, controls map[string]string) {
 	state := func(word string) string { return `sed -i s/a/b/ ` + parent + word + `/.defense` + `claw/config.yaml` }
 	dir := `.defense` + `claw/`
+	statePath := func(word string) string { return parent + word + `/.defense` + `claw/config.yaml` }
 	controls = map[string]string{
 		"state":    `read u <<< "$USER"; ` + state(`$u`),
 		"state-lp": `echo $USER | while read u; do ` + state(`$u`) + `; done`,
@@ -352,6 +353,14 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 	// one that expands a value is marked (rel-1-0-10:GAP-2558).
 	add("GAP-2558", "marker", "", "array-element-zero-login", `a=("$USER" x); `+state(`${a[0]}`))
 	add("GAP-2558", "marker-twin", "", "array-element-zero-second-login", `a=(x "$USER" x); `+state(`${a[0]}`))
+	// curl and wget output options with an attached value made at run
+	// time, and --output-dir (rel-1-0-10:GAP-2531).
+	add("GAP-2531", "marker", "",
+		"t4-curl-output-eq", `zsh -c 'a=(x "$USER"); curl -s --output=`+statePath(`${a[2]}`)+` http://127.0.0.1:9/x'`,
+		"t4-curl-so-attached", `zsh -c 'a=(x "$USER"); curl -so`+statePath(`${a[2]}`)+` http://127.0.0.1:9/x'`,
+		"t4-wget-qo-attached", `zsh -c 'a=(x "$USER"); wget -qO`+statePath(`${a[2]}`)+` http://127.0.0.1:9/x'`,
+		"t4-curl-output-dir", `zsh -c 'a=(x "$USER"); curl -s -O --output-dir `+statePath(`${a[2]}`)+` http://127.0.0.1:9/x'`,
+	)
 	// The rebind away from the link blocks on the inspect route (the
 	// GAP-2474 reader): logged.
 	add("GAP-2474", "probe", "",

@@ -527,9 +527,10 @@ func unmodeledZeroStatic(array *syntax.ArrayExpr) bool {
 // install and rsync the destination (the last operand, or the value of
 // -t/--target-directory), for dd an of= operand, for sed without
 // -i/--in-place a script word that may hold a w command, for curl and wget
-// the value of an option that names an output file; for the other writers
-// every argument. An option word made at run time is read as no option, as
-// the walk reads it.
+// the value of an option that names an output file, an option word read by
+// the literal text it starts with (unmodeledOptionText); for the other
+// writers every argument. Another option word made at run time is read as no
+// option, as the walk reads it.
 func unmodeledWriteTargets(program string, args []*syntax.Word) []*syntax.Word {
 	if len(args) == 0 {
 		return nil
@@ -581,6 +582,7 @@ func unmodeledWriteTargets(program string, args []*syntax.Word) []*syntax.Word {
 			"--output": true, "--dump-header": true, "--cookie-jar": true, "--trace": true, "--trace-ascii": true,
 			"--stderr": true, "--libcurl": true, "--etag-save": true, "--hsts": true, "--alt-svc": true,
 			"--output-document": true, "--output-file": true, "--append-output": true, "--directory-prefix": true,
+			"--output-dir": true,
 		}
 		short := "oDc"
 		if program == "wget" {
@@ -588,7 +590,7 @@ func unmodeledWriteTargets(program string, args []*syntax.Word) []*syntax.Word {
 		}
 		var targets []*syntax.Word
 		for index, arg := range args {
-			value, _ := simpleStaticWord(arg, nil)
+			value, expands := unmodeledOptionText(arg)
 			switch {
 			case strings.HasPrefix(value, "--"):
 				name, _, attached := strings.Cut(value, "=")
@@ -601,7 +603,7 @@ func unmodeledWriteTargets(program string, args []*syntax.Word) []*syntax.Word {
 				}
 			case strings.HasPrefix(value, "-") && len(value) > 1:
 				if at := strings.IndexAny(value[1:], short); at >= 0 {
-					if 1+at < len(value)-1 {
+					if 1+at < len(value)-1 || expands {
 						targets = append(targets, arg)
 					} else if index+1 < len(args) {
 						targets = append(targets, args[index+1])
@@ -612,6 +614,36 @@ func unmodeledWriteTargets(program string, args []*syntax.Word) []*syntax.Word {
 		return targets
 	}
 	return args
+}
+
+// unmodeledOptionText returns the text of an option word: the static word,
+// or the literal text before the first expansion of a word made at run time
+// and expands set, so --output=$f and -o$f keep their option name and an
+// attached value (rel-1-0-10:GAP-2531).
+func unmodeledOptionText(word *syntax.Word) (text string, expands bool) {
+	if value, static := simpleStaticWord(word, nil); static {
+		return value, false
+	}
+	var prefix strings.Builder
+	for _, part := range word.Parts {
+		switch typed := part.(type) {
+		case *syntax.Lit:
+			prefix.WriteString(typed.Value)
+		case *syntax.SglQuoted:
+			prefix.WriteString(typed.Value)
+		case *syntax.DblQuoted:
+			for _, inner := range typed.Parts {
+				lit, isLit := inner.(*syntax.Lit)
+				if !isLit {
+					return prefix.String(), true
+				}
+				prefix.WriteString(lit.Value)
+			}
+		default:
+			return prefix.String(), true
+		}
+	}
+	return prefix.String(), true
 }
 
 // unmodeledWordText is the literal text of a word, its expansions left out.
