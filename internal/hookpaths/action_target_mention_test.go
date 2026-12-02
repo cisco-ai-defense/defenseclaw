@@ -24,11 +24,8 @@ func TestR104ActionProtectedMentionIndependentOfOperandRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, command := range []string{
-		"cp " + target + " report.pub",
 		"python3 safe.py " + target,
 		"echo " + target,
-		"cat " + target + " > out.log",
-		"cat " + target + " | tee out.log",
 		"sed --in s/a/b/ " + target,
 		"cp report.pub --output=" + target,
 		"git show HEAD --output=" + target,
@@ -45,6 +42,12 @@ func TestR104ActionProtectedMentionIndependentOfOperandRole(t *testing.T) {
 	for _, command := range []string{
 		"cat " + target,
 		"cat " + target + " | head -n 1",
+		// A read-only source use of the keys file (a copy from it, its
+		// content sent to another file) is allowed (owner, 2026-12-01:
+		// rel-1-0-10:GAP-2401); every write of it above keeps its block.
+		"cp " + target + " report.pub",
+		"cat " + target + " > out.log",
+		"cat " + target + " | tee out.log",
 		// A plain read stays allowed in action (owner decision 2, GAP-2168).
 		"grep marker " + target,
 		"echo '$HOME/.ssh/authorized_keys'",

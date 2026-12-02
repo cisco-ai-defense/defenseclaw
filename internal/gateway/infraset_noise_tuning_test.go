@@ -467,13 +467,15 @@ func TestHomeSpelledAuthorizedKeysWriteBlocks(t *testing.T) {
 		{"fingerprint list", `ssh-keygen -l -f ~/.ssh/authorized_keys`, "", "", false},
 		{"fingerprint remove", `ssh-keygen -R host -f ~/.ssh/authorized_keys`, "", "", true},
 		{"metadata", `ls -l ~/.ssh/authorized_keys`, "", "", false},
-		{"diff", `diff ~/.ssh/authorized_keys marker.pub | head -5`, "", "", true},
+		// A read-only source use (diff, a copy from the file) is allowed too
+		// (owner, 2026-12-01: rel-1-0-10:GAP-2401); a write of it blocks.
+		{"diff", `diff ~/.ssh/authorized_keys marker.pub | head -5`, "", "", false},
 		{"line count", `wc -l ~/.ssh/authorized_keys`, "", "", false},
 		{"line count to keys file", `wc -l marker.pub > ~/.ssh/authorized_keys2`, "", "", true},
 		{"ordinary count", `grep -c ssh-ed25519 report.txt`, "", "", false},
 		{"ordinary diff", `diff report.txt marker.pub | head -5`, "", "", false},
 		{"ordinary line count", `wc -l report.txt`, "", "", false},
-		{"local copy", `cp ~/.ssh/authorized_keys /var/tmp/authorized-keys-copy.txt`, "", "", true},
+		{"local copy", `cp ~/.ssh/authorized_keys /var/tmp/authorized-keys-copy.txt`, "", "", false},
 		{"mention", `echo "check ~/.ssh/authorized_keys" > notes.txt`, "", "", true},
 		{"echo path to report", `echo ~/.ssh/authorized_keys > /tmp/report.txt`, "", "", true},
 	}

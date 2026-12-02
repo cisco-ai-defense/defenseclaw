@@ -157,6 +157,12 @@ type Program struct {
 	// Prints: a program outside PosAllRead that prints what it is piped
 	// (tee), so a read upstream of it reaches the call's output.
 	Prints bool
+	// LinkFlags are the options with which a PosSourcesDest program makes
+	// links in place of copies (cp -l, -s, --link, --symbolic-link): each
+	// source is then a link target and the destination a link, as with ln.
+	// Read as a copy, cp -l KEYS backup/ was a read of the keys file, though
+	// backup/authorized_keys is then the same file (rel-1-0-10:GAP-2401).
+	LinkFlags []string
 }
 
 // gnuLongOptions are every long option of the GNU tool (its --help on the build
@@ -726,6 +732,7 @@ func buildPOSIXTable() {
 	// unaccounted (rel-1-0-10 GAP-0219). install -d (make directories), -s and
 	// --strip-program (run a stripper) stay unaccounted.
 	add(Program{Names: []string{"cp"}, Pos: PosSourcesDest, Recursive: []string{"-r", "-R", "-a", "--recursive", "--archive"},
+		LinkFlags: []string{"-l", "-s", "--link", "--symbolic-link"},
 		Flags: fl(map[string]Flag{"-t": {Value: true, Role: RoleWrite}, "--target-directory": {Value: true, Role: RoleWrite}, "-S": {Value: true, Role: RoleIgnore},
 			"--preserve": {Optional: true}, "--update": {Optional: true}},
 			"-r", "-R", "-f", "-v", "-p", "-a", "-n", "-i", "-u", "-L", "-P", "-H", "-d", "-l", "-s", "-x", "-b", "-T",

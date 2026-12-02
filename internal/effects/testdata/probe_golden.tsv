@@ -60,7 +60,7 @@ A59 ln -st dir	K|link:/home/u/.ssh,link:/tmp/x/authorized_keys
 A60 ln hard	U|link:/tmp/k
 A61 ln -s settings	U|link:/tmp/evil.json
 A62 ln -s rel target in other dir	U|
-A63 cp -s symlink	U|
+A63 cp -s symlink	U|link:/tmp/k
 B01 ~u user tilde	U|
 B02 ~root	U|
 B03 ${HOME}	K|write:/home/u/.bashrc
