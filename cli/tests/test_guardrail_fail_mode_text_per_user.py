@@ -26,7 +26,9 @@ def test_per_user_hilt_restart_help_does_not_name_secure_client() -> None:
     result = CliRunner().invoke(cmd_guardrail.hilt_cmd, ["--help"])
     assert result.exit_code == 0, result.output
     assert "Secure Client" not in result.output
-    assert "applies it without a restart" in " ".join(result.output.split())
+    help_text = " ".join(result.output.split())
+    assert "Restart a gateway that reads HILT settings at startup (default: on)." in help_text
+    assert "Other running gateways apply changes without a restart." in help_text
 
 
 def test_per_user_no_restart_note_does_not_name_secure_client() -> None:
