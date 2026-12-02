@@ -680,6 +680,37 @@ def _provider_label(provider: str) -> str:
     return _PROVIDER_LABELS.get(name.lower(), name[:1].upper() + name[1:])
 
 
+# Keep this set in lockstep with knownProviders in internal/gateway/provider.go.
+# The gateway strips only those prefixes. Other slash-qualified IDs belong
+# to the model server and must reach it intact.
+_GATEWAY_MODEL_PREFIXES = frozenset(
+    {
+        "amazon-bedrock",
+        "anthropic",
+        "azure",
+        "bedrock",
+        "cerebras",
+        "cohere",
+        "custom-openai",
+        "fireworks",
+        "gemini",
+        "gemini-openai",
+        "groq",
+        "huggingface",
+        "mistral",
+        "ollama",
+        "openai",
+        "openai-compatible",
+        "openrouter",
+        "perplexity",
+        "replicate",
+        "vertex",
+        "vllm",
+        "xai",
+    }
+)
+
+
 def _ping_openai_compatible(
     provider: str, model: str, base_url: str, api_key: str, llm_config: Any, timeout: int
 ) -> tuple[bool, str]:
@@ -687,8 +718,6 @@ def _ping_openai_compatible(
     from urllib.parse import urlsplit  # noqa: PLC0415
 
     import requests  # noqa: PLC0415
-
-    from defenseclaw.config import _OPENAI_COMPATIBLE_PROVIDERS  # noqa: PLC0415
 
     label = _provider_label(provider)
     base_url = base_url.strip().rstrip("/")
@@ -703,7 +732,7 @@ def _ping_openai_compatible(
     path = base.path.rstrip("/").removesuffix("/v1") + "/v1/chat/completions"
     url = base._replace(path=path, fragment="").geturl()
     prefix, sep, bare_model = model.partition("/")
-    if sep and prefix.lower() in _OPENAI_COMPATIBLE_PROVIDERS | {"openai"} and bare_model:
+    if sep and bare_model and prefix.lower() in _GATEWAY_MODEL_PREFIXES:
         model = bare_model
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     try:

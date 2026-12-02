@@ -16,26 +16,48 @@
 
 import json
 import logging
+import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from threading import Thread
 
 import pytest
 from defenseclaw.commands.cmd_doctor import _check_llm_reachable, _DoctorResult
 from defenseclaw.commands.cmd_setup import _run_llm_ping
 from defenseclaw.config import Config, GuardrailConfig, JudgeConfig, LLMConfig
-from defenseclaw.llm import ping
+from defenseclaw.llm import _GATEWAY_MODEL_PREFIXES, ping
+
+
+def test_compatible_probe_model_prefixes_match_gateway():
+    source = (Path(__file__).resolve().parents[2] / "internal/gateway/provider.go").read_text(encoding="utf-8")
+    _, sep, providers = source.partition("var knownProviders = map[string]bool{")
+    assert sep
+    table, sep, _ = providers.partition("\n}")
+    assert sep
+    assert _GATEWAY_MODEL_PREFIXES == set(re.findall(r'(?m)^\s*"([^"]+)":\s*true,', table))
 
 
 @pytest.mark.parametrize(
-    "provider,model,base_path,expected_path,key",
+    "provider,model,expected_model,base_path,expected_path,key",
     [
-        ("openai-compatible", "stub-judge", "", "/v1/chat/completions", ""),
-        ("openai-compatible", "organization/stub-judge", "/custom/v1", "/custom/v1/chat/completions", ""),
-        ("", "openai-compatible/stub-judge", "/v1", "/v1/chat/completions", ""),
-        ("custom-openai", "custom-openai/stub-judge", "/v1/", "/v1/chat/completions", "fixture-value"),
+        ("openai-compatible", "stub-judge", "stub-judge", "", "/v1/chat/completions", ""),
+        (
+            "openai-compatible",
+            "organization/stub-judge",
+            "organization/stub-judge",
+            "/custom/v1",
+            "/custom/v1/chat/completions",
+            "",
+        ),
+        ("openai-compatible", "anthropic/stub-judge", "stub-judge", "/v1", "/v1/chat/completions", ""),
+        ("openai-compatible", "groq/stub-judge", "stub-judge", "/v1", "/v1/chat/completions", ""),
+        ("", "openai-compatible/stub-judge", "stub-judge", "/v1", "/v1/chat/completions", ""),
+        ("custom-openai", "custom-openai/stub-judge", "stub-judge", "/v1/", "/v1/chat/completions", "fixture-value"),
     ],
 )
-def test_doctor_probes_openai_compatible_judge(provider, model, base_path, expected_path, key, caplog, monkeypatch):
+def test_doctor_probes_openai_compatible_judge(
+    provider, model, expected_model, base_path, expected_path, key, caplog, monkeypatch
+):
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -71,7 +93,6 @@ def test_doctor_probes_openai_compatible_judge(provider, model, base_path, expec
 
     assert result.checks[0]["status"] == "pass", result.checks[0]
     assert "unknown LLM provider prefix" not in caplog.text
-    expected_model = model.removeprefix("openai-compatible/").removeprefix("custom-openai/")
     assert requests == [(expected_path, expected_model, f"Bearer {key}" if key else None)]
 
 
