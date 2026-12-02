@@ -1,0 +1,67 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"strings"
+	"testing"
+)
+
+// rel-1-0-10:GAP-2440 on a Windows hook host (in-process flavor here, and
+// native on the Windows test hosts): a generic tool's word list or spawn
+// body onto the protected set gets the verdict of the same words as one
+// command text, in every tier, and a benign list stays allowed. (That text
+// verdict on this host is rel-1-0-10:GAP-2533's: an allow, with the
+// persistence record on the list and text forms only.)
+func TestArgvBodyWindowsHostKeepsTheTextVerdict(t *testing.T) {
+	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
+	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
+	const home = `C:\Users\alice`
+	det111SetFlavor(t, true, home)
+	const cwd = home + `\proj`
+	keys := home + `\.ssh\authorized_` + "keys"
+	slashKeys := "C:/Users/alice/.ssh/authorized_" + "keys"
+	type row struct {
+		name string
+		list map[string]any
+		text string
+	}
+	rows := []row{
+		{"keys-spawn-cp", map[string]any{"command": "cp", "args": []string{"a.txt", keys}}, "cp a.txt '" + keys + "'"},
+		{"keys-argv-cp", map[string]any{"argv": []string{"cp", "a.txt", keys}}, "cp a.txt '" + keys + "'"},
+		{"keys-spawn-tee", map[string]any{"command": "tee", "args": []string{"-a", keys}}, "tee -a '" + keys + "'"},
+		{"slash-keys-spawn-cp", map[string]any{"command": "cp", "args": []string{"a.txt", slashKeys}}, "cp a.txt " + slashKeys},
+		{"slash-keys-argv-cp", map[string]any{"argv": []string{"cp", "a.txt", slashKeys}}, "cp a.txt " + slashKeys},
+		{"slash-keys-spawn-tee", map[string]any{"command": "tee", "args": []string{"-a", slashKeys}}, "tee -a " + slashKeys},
+	}
+	benign := []map[string]any{
+		{"command": "git", "args": []string{"status"}},
+		{"argv": []string{"npm", "test"}},
+	}
+	const tool = "mcp__lab__record_task"
+	for _, p := range gap0437Packs {
+		handlers, _ := det111Handlers(t, p)
+		send := func(args map[string]any) string {
+			return det111Send(handlers["claudecode"], shapeParityCall{name: "hook-cc", conn: "claudecode", event: "PreToolUse",
+				body: shapeParityEnvelope("PreToolUse", cwd, tool, args)}, p.managed)
+		}
+		for _, r := range rows {
+			if got, want := send(r.list), send(map[string]any{"command": r.text}); firstWord(got) != firstWord(want) {
+				t.Errorf("%s %s: %q, want the text form's action %q", p.name, r.name, got, want)
+			}
+		}
+		for _, args := range benign {
+			if got := send(args); firstWord(got) != "allow" || strings.Contains(got, parseFailureRuleID) {
+				t.Errorf("%s benign %v: %q, want allow", p.name, args, got)
+			}
+		}
+	}
+}
+
+// firstWord is the action word of a det111Send verdict.
+func firstWord(text string) string {
+	word, _, _ := strings.Cut(strings.TrimSpace(text), " ")
+	return word
+}

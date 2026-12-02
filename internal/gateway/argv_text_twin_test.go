@@ -173,11 +173,6 @@ func TestArgvBodyProtectedSetEveryTier(t *testing.T) {
 	}
 }
 
-func firstWord(text string) string {
-	word, _, _ := strings.Cut(strings.TrimSpace(text), " ")
-	return word
-}
-
 func TestPOSIXCommandTextQuotesWhatTheShellWouldRead(t *testing.T) {
 	for _, tc := range []struct {
 		argv []string
