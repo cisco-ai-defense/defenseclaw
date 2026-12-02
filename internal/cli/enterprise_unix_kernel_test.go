@@ -40,7 +40,7 @@ func TestUnixKernelCommandAndTetragonAlias(t *testing.T) {
 	if kernel.Long != alias.Long || kernel.Short != alias.Short {
 		t.Fatal("the alias does not describe the same command")
 	}
-	for _, action := range []string{"verify", "status", "pause", "resume"} {
+	for _, action := range []string{"verify", "status", "pause", "resume", "shield-policy"} {
 		k, _, err1 := rootCmd.Find([]string{"enterprise", "linux", "kernel", action})
 		a, _, err2 := rootCmd.Find([]string{"enterprise", "linux", "tetragon", action})
 		if err1 != nil || err2 != nil || k.Name() != action || a.Name() != action {

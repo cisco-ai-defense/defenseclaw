@@ -45,15 +45,25 @@ Each control either refuses (enforce) or records what it would have refused (obs
 
 <Steps>
 <Step>
+### Write the host's policy
+
+On the host, as root, write its policy into a folder owned by root that only root can write:
+
+```bash
+sudo install -d -m 0700 /root/defenseclaw-shield
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel shield-policy --out /root/defenseclaw-shield
+```
+
+It writes two files. `dc_policy.bin` is the shield's policy: the native agent installs of the enrolled users and the controls `enterprise.kernel.controls` turns on. `shirudo-rules.json` is the rule table DefenseClaw names each record with. With `mode: enforce` the policy refuses; in any other mode, or with `--observe`, it only records would-deny. It refuses when no control is on or no enrolled user has a native agent install DefenseClaw trusts. Run it again, then build and sign again, when the controls or the installed agents change.
+</Step>
+<Step>
 ### Build and sign the shield
 
-On your Shirudo operator host, with your signing key, build the package from `shields/defenseclaw-agent-shield` in the DefenseClaw source of this release:
+Copy `dc_policy.bin` into `shields/defenseclaw-agent-shield` in the DefenseClaw source of this release. On your Shirudo operator host, with your signing key, build the package:
 
 ```bash
 shirudo bpm build shields/defenseclaw-agent-shield --version 1.0.0 --keys-dir /path/to/your/keys
 ```
-
-The package needs the host's policy in `dc_policy.bin` (the agents installed on the host and the controls you turn on), and DefenseClaw needs the build's rule table to name each record. Both are written for a host by DefenseClaw.
 </Step>
 <Step>
 ### Install it on the host
@@ -62,7 +72,7 @@ The package needs the host's policy in `dc_policy.bin` (the agents installed on 
 sudo shirudo bpm install <your-repository>/defenseclaw-agent-shield@1.0.0
 ```
 
-Copy the build's rule table to `/etc/defenseclaw/kernel/shirudo-rules.json`, owned by root and not writable by group or others.
+Copy `shirudo-rules.json` from the same `shield-policy` run to `/etc/defenseclaw/kernel/shirudo-rules.json`, owned by root and not writable by group or others.
 </Step>
 <Step>
 ### Point the map export at DefenseClaw
