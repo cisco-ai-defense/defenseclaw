@@ -26,7 +26,7 @@ const (
 type Cost struct {
 	USD          *float64
 	Basis        string
-	Partial      string // billing feature the flat table cannot price (see Usage.Partial)
+	Partial      string // billing feature affecting the call (see Usage.Partial)
 	PriceEntry   string // matched table key, "" if none
 	TableVersion string
 	TableDigest  string
