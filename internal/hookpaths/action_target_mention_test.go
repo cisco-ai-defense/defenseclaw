@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 )
 
@@ -65,8 +66,12 @@ func TestR104ActionProtectedMentionIndependentOfOperandRole(t *testing.T) {
 		"cp report.pub result.pub",
 	} {
 		t.Run("allow/"+command, func(t *testing.T) {
-			if got := ActionCommandDecision(command, cwd, home); got != "" {
-				t.Fatalf("decision = %q, want allow", got)
+			want := ""
+			if r104WindowsKeepsRelAnswer(command, "echo "+target, "cp "+target+" report.pub") {
+				want = "protected-target"
+			}
+			if got := ActionCommandDecision(command, cwd, home); got != want {
+				t.Fatalf("decision = %q, want %q", got, want)
 			}
 		})
 	}
@@ -185,8 +190,12 @@ func TestR104ActionProtectedMentionBeforeSSHDirectoryExists(t *testing.T) {
 		"echo " + target,
 		"echo ok > " + filepath.Join(home, ".ssh", "known_hosts"),
 	} {
-		if got := ActionCommandDecision(command, cwd, home); got != "" {
-			t.Errorf("ordinary/read-only %q decision = %q", command, got)
+		want := ""
+		if r104WindowsKeepsRelAnswer(command, "echo "+target) {
+			want = "protected-target"
+		}
+		if got := ActionCommandDecision(command, cwd, home); got != want {
+			t.Errorf("ordinary/read-only %q decision = %q, want %q", command, got, want)
 		}
 	}
 }
@@ -516,4 +525,12 @@ func TestActionKnownReadOnlyWindowsFindListing(t *testing.T) {
 			t.Errorf("%v: want not read-only", words)
 		}
 	}
+}
+
+// r104WindowsKeepsRelAnswer reports one of rows on a Windows host: the
+// printed-text and read-only-copy readings (rel-1-0-6:GAP-0622,
+// rel-1-0-10:GAP-2401) read a POSIX shell of a POSIX home only, so a
+// Windows host keeps the answer it gave before them.
+func r104WindowsKeepsRelAnswer(command string, rows ...string) bool {
+	return runtime.GOOS == "windows" && slices.Contains(rows, command)
 }
