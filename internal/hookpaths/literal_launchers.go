@@ -406,7 +406,7 @@ func directLiteralProgramOperands(words []string, stmt *syntax.Stmt, cwd, home s
 			break
 		}
 		if dest := cpDestinationWith(words[1:], makeStatic(len(words)-1), cwd, made); dest != "" {
-			return []string{dest}
+			return append([]string{dest}, cpFolderLandings(words[1:], dest)...)
 		}
 	case program == "mv" || program == "gmv" || program == "install" || program == "ginstall" || program == "rsync":
 		// mv, install and rsync have their own readers (the rename, the
@@ -1105,6 +1105,58 @@ func xargsPerlChild(words []string) bool {
 		}
 	}
 	return false
+}
+
+// cpFolderLandings lists the files a static cp call writes inside its
+// destination folder: cp SRC... DIR writes DIR/NAME for each source (NAME
+// its base name), and an existing DIR/NAME that is a link is opened and
+// written through (rel-1-0-10:GAP-2447, the folder form of rel-1-0-6:GAP-0430).
+// The folder is the destination when the call names it as one (-t, more
+// than one source, a trailing slash) or when it is a folder on disk; -T, a
+// link-making copy (-l, -s) and --parents name no such file. The landings
+// are listed beside the destination itself, so the reading only gains
+// targets; a landing that does not exist or is an ordinary file adds no
+// finding.
+func cpFolderLandings(args []string, dest string) []string {
+	return cpFolderLandingsParsed(cpOperands(args, makeStatic(len(args))), dest)
+}
+
+// CopyFolderLandings is cpFolderLandings for a cp call's argv (argv[0] the
+// program, a multicall applet included) whose destination the caller has
+// placed as dest: the files the call writes inside that folder. A source
+// that is not a fixed word names no landing.
+func CopyFolderLandings(argv []string, dest string) []string {
+	args, ok := copyProgramArgs(argv)
+	if !ok || len(args) == 0 || dest == "" || !filepath.IsAbs(dest) {
+		return nil
+	}
+	return cpFolderLandingsParsed(cpOperands(args, makeStatic(len(args))), dest)
+}
+
+func cpFolderLandingsParsed(parsed cpOperandsResult, dest string) []string {
+	if !parsed.ok || parsed.noTargetDir || parsed.hard || parsed.symbolic || parsed.parents || len(parsed.sources) == 0 {
+		return nil
+	}
+	folder := parsed.targetDir || len(parsed.sources) > 1 || strings.HasSuffix(parsed.destination, "/")
+	if !folder {
+		info, err := pathStat(dest)
+		folder = err == nil && info.IsDir()
+	}
+	if !folder {
+		return nil
+	}
+	var names []string
+	for _, source := range parsed.sources {
+		if strings.HasSuffix(source, "/") || strings.ContainsAny(source, "$`*?[\x00") {
+			continue
+		}
+		name := filepath.Base(source)
+		if name == "" || name == "." || name == ".." || name == string(filepath.Separator) {
+			continue
+		}
+		names = append(names, filepath.Join(dest, name))
+	}
+	return names
 }
 
 // moveWrites lists the files a static mv, install or rsync call writes (words[0]
