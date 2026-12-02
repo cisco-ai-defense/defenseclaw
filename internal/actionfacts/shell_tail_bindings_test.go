@@ -227,9 +227,12 @@ func TestSimpleCommandsShellTailBindings(t *testing.T) {
 		{"shell IFS in a function called before the read", `g() { IFS=:; }; g; read -r a u <<< "x:$USER"; ` + write(`$u`), true},
 		{"shell IFS in a function a called function calls", `h() { g; }; g() { IFS=:; }; h; read -r a u <<< "x:$USER"; ` + write(`$u`), true},
 		{"shell IFS set again in a loop", `for i in 1 2; do read -r a u <<< "x:$USER"; ` + write(`$u`) + `; IFS=:; done`, true},
+		// The shell of the call itself may have no printf -v (dash): the
+		// value before it stays a reading at the top level, as for mapfile.
+		{"printf -v away keeps the reading before at the top level", `u=$USER; printf -v u %s ordinary; ` + write(`$u`), true},
 		// Benign twins.
-		{"printf -v away from the login", `u=$USER; printf -v u %s ordinary; ` + write(`$u`), false},
-		{"printf -v -- away from the login", `u=$USER; printf -v u -- %s ordinary; ` + write(`$u`), false},
+		{"printf -v -- away in bash", `bash -c 'u=$USER; printf -v u -- %s ordinary; ` + write(`$u`) + `'`, false},
+		{"printf -v away in zsh", `zsh -c 'u=$USER; printf -v u %s ordinary; ` + write(`$u`) + `'`, false},
 		{"printf -v away in bash", `bash -c 'u=$USER; printf -v u %s ordinary; ` + write(`$u`) + `'`, false},
 		{"printf -v of another word", `u=ordinary; printf -v u %s other; ` + write(`$u`), false},
 		{"shell IFS in a function called after the read", `g() { IFS=:; }; read -r u rest <<< "$USER:x"; ` + write(`$u`) + `; g`, false},

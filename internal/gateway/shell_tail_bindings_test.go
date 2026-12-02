@@ -313,9 +313,14 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"printf-v-login-quoted-format", `u=ordinary; printf -v u "%s" "$USER"; `+state(`$u`),
 		"printf-v-login-nested-bash", `bash -c 'u=ordinary; printf -v u %s "$USER"; `+state(`$u`)+`'`,
 	)
-	add("GAP-2480", "ordinary", "",
+	// The shell of the call may have no printf -v (dash): at the top level
+	// the value before the call stays a reading, as for mapfile (logged).
+	add("GAP-2480", "probe", "",
 		"printf-v-away", `u=$USER; printf -v u %s ordinary; `+state(`$u`),
 		"printf-v-away-dashdash", `u=$USER; printf -v u -- %s ordinary; `+state(`$u`),
+	)
+	add("GAP-2480", "ordinary", "",
+		"printf-v-away-nested-bash", `bash -c 'u=$USER; printf -v u %s ordinary; `+state(`$u`)+`'`,
 		"printf-v-login-project", `printf -v u %s "$USER"; sed -i s/a/b/ notes/$u.txt`,
 		"printf-v-other", `u=ordinary; printf -v u %s other; `+state(`$u`),
 	)

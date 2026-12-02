@@ -151,9 +151,11 @@ func (binding simplePrintfBinding) value(vars map[string]string) (string, bool) 
 // walk can use as a word: whitespace or a glob character), with an array of
 // that name no longer held. The state before the call stays a reading too
 // where the call may set nothing: a name the script may make read-only,
-// zsh with -vNAME, and a shell other than
-// bash or zsh (sh is dash on many systems, and dash, ksh and mksh have no
-// printf -v). A value the walk cannot compute leaves the state as it was.
+// zsh with -vNAME, and any shell but a named bash or zsh. dash, busybox sh,
+// ksh and mksh have no printf -v, and sh is dash on many systems; the hook
+// does not know the shell of the call itself, so at the top level, as for
+// mapfile, the value before the call stays a reading. A value the walk
+// cannot compute leaves the state as it was.
 func (binding simplePrintfBinding) apply(state simpleShellState, flavors ShellFlavors, interpreter string) []simpleShellState {
 	value, known := binding.value(state.vars)
 	if !known {
@@ -166,7 +168,7 @@ func (binding simplePrintfBinding) apply(state simpleShellState, flavors ShellFl
 	}
 	out := []simpleShellState{next}
 	switch path.Base(interpreter) {
-	case "", ".", "bash", "zsh":
+	case "bash", "zsh":
 		if binding.readonly || binding.attached && flavors.Has(FlavorZsh) {
 			out = append(out, state)
 		}
