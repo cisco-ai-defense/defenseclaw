@@ -1271,6 +1271,12 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 			return !wrappedProgramRule(f.RuleID)
 		}))
 	}
+	if twin, ok := genericTextWindowsTwinRequest(action); ok {
+		// A generic tool's command text on a Windows hook host is judged in
+		// the Windows dialect that runs it too, and that reading only adds
+		// findings (rel-1-0-10:GAP-2533).
+		findings = withOverLimitTwinFindings(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient))
+	}
 	if twin, ok := argvTextTwinRequest(action); ok {
 		// A generic tool's command given as a word list ({"argv": [...]},
 		// a spawn program and its list) is judged by every reading as its
