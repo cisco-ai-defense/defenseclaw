@@ -214,6 +214,7 @@ defenseclaw = [
     "_data/policies/guardrail/permissive/judge/*.yaml",
     "_data/policies/guardrail/permissive/rules/*.yaml",
     "_data/policies/guardrail/tool-chains.json",
+    "_data/policies/guardrail/self-protection-rules.json",
     "_data/policies/guardrail-use-cases/*/README.md",
     "_data/policies/guardrail-use-cases/*/*.yaml",
     "_data/policies/guardrail-use-cases/*/rules/*.yaml",

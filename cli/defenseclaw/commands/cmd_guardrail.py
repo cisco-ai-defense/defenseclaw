@@ -5492,6 +5492,31 @@ def _stale_rule_changes(cfg, pack_dir: str, connector_key: str | None) -> tuple[
     return changes, dropped
 
 
+def _refuse_gateway_owned_rule(rule_id: str, what: str, fail) -> None:
+    """Refuse to change a protection the gateway reports itself (GAP-2502).
+
+    The gateway raises these findings from its own code, so a ``rules.disable``
+    or ``severity_overrides`` entry never changes them: the CLI used to say
+    "turned off" while the protection kept firing. The id list is the
+    gateway's own (``policy_catalog.gateway_owned_rule_ids``).
+    """
+    from defenseclaw import policy_catalog
+
+    owned = policy_catalog.gateway_owned_rule_ids()
+    if owned is None:
+        fail(
+            1,
+            f"Cannot check whether {rule_id} is a protection that cannot be turned off "
+            "(the DefenseClaw install is missing its protection list). Nothing was changed.",
+        )
+    if rule_id.strip().upper() in owned:
+        fail(
+            1,
+            f"{rule_id} protects DefenseClaw itself: this protection cannot be turned off{what}. "
+            "Nothing was changed.",
+        )
+
+
 def _change_rule_lists(
     app: AppContext, rule_id: str, connector: str | None, profile: str | None, *, enable: bool, json_out: bool
 ) -> None:
@@ -5508,6 +5533,8 @@ def _change_rule_lists(
     rule_id = rule_id.strip()
     if not _RULE_ID.fullmatch(rule_id):
         _fail(1, f"{rule_id!r} isn't a rule ID (letters, digits, ., _ and -). Nothing was changed.")
+    if not enable:
+        _refuse_gateway_owned_rule(rule_id, "", _fail)
     profile_name = _resolve_profile(app, profile, _fail)
     connector_key = None
     if connector:
@@ -5605,6 +5632,7 @@ def rule_severity_cmd(
     rule_id = rule_id.strip()
     if not _RULE_ID.fullmatch(rule_id):
         _fail(1, f"{rule_id!r} isn't a rule ID (letters, digits, ., _ and -). Nothing was changed.")
+    _refuse_gateway_owned_rule(rule_id, " and its severity cannot be changed", _fail)
     profile_name = _resolve_profile(app, profile, _fail)
     connector_key = normalize_connector(connector) if connector else None
     if connector and not profile_name:

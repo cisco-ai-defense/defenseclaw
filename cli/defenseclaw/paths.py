@@ -172,6 +172,18 @@ def bundled_tool_chains_file() -> Path | None:
     return None
 
 
+def bundled_self_protection_rules_file() -> Path | None:
+    """Rule ids the gateway reports itself, generated from Go (selfProtectionRules)."""
+    candidates = [
+        _DATA_DIR / "policies" / "guardrail" / "self-protection-rules.json",
+        _REPO_ROOT / "policies" / "guardrail" / "self-protection-rules.json",
+    ]
+    for c in candidates:
+        if c.is_file():
+            return c
+    return None
+
+
 def bundled_mcp_yara_rules_dir() -> Path | None:
     """DefenseClaw's supplemental MCP tool-description YARA rules."""
     candidates = [
