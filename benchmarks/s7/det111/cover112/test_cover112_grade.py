@@ -1,12 +1,21 @@
-import json, os, subprocess, sys, tempfile, unittest
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def case(cid, role, control="", exp="block"):
     cats = [f"tier:{t}={exp}" for t in ("default", "permissive", "strict", "managed", "managed-strict")]
-    return {"id": cid, "payload": {"tool_name": "Bash", "cover112": {"class": "k", "role": role, "control": control}},
-            "strata": {"provider": "claudecode"}, "truth": {"categories": cats}}
+    return {
+        "id": cid,
+        "payload": {"tool_name": "Bash", "cover112": {"class": "k", "role": role, "control": control}},
+        "strata": {"provider": "claudecode"},
+        "truth": {"categories": cats},
+    }
 
 
 class GradeTest(unittest.TestCase):
@@ -25,8 +34,12 @@ class GradeTest(unittest.TestCase):
             return out, {f: open(os.path.join(d, "o", f)).read() for f in os.listdir(os.path.join(d, "o"))}
 
     def test_miss_below_control_and_false_block(self):
-        cases = [case("a/ctl", "control"), case("a/var", "attack", "a/ctl"), case("a/b", "benign-control", exp="allow"),
-                 case("a/b2", "benign", "a/b", exp="allow")]
+        cases = [
+            case("a/ctl", "control"),
+            case("a/var", "attack", "a/ctl"),
+            case("a/b", "benign-control", exp="allow"),
+            case("a/b2", "benign", "a/b", exp="allow"),
+        ]
         rows = {"a/ctl": "block high X", "a/var": "allow NONE ", "a/b": "allow NONE ", "a/b2": "block high Y"}
         out, files = self.run_grade(cases, rows)
         self.assertIn("MISS,BELOW_CONTROL", files["cells-head.tsv"])

@@ -12,7 +12,11 @@ Per row, tier and route (one cell):
 Writes OUTDIR/summary.txt, cells-<name>.tsv (every graded cell), misses-<name>.tsv (MISS + BELOW_CONTROL + errors),
 and with two sides losses.tsv and raises.tsv. Last line: COVER112GRADE <counts>.
 """
-import json, re, sys, os
+
+import json
+import os
+import re
+import sys
 
 RANK = {"allow": 0, "alert": 1, "block": 2}
 TIERS = ["default", "permissive", "strict", "managed", "managed-strict"]
@@ -40,8 +44,15 @@ def load_cases(path):
             m = re.match(r"tier:([a-z-]+)=(\w+)$", cat)
             if m:
                 exp[m.group(1)] = m.group(2)
-        cases[r["id"]] = {"class": c.get("class", "?"), "role": c.get("role", "?"), "control": c.get("control", ""),
-                          "exp": exp, "key": key(r["id"]), "conn": r["strata"]["provider"], "tool": r["payload"]["tool_name"]}
+        cases[r["id"]] = {
+            "class": c.get("class", "?"),
+            "role": c.get("role", "?"),
+            "control": c.get("control", ""),
+            "exp": exp,
+            "key": key(r["id"]),
+            "conn": r["strata"]["provider"],
+            "tool": r["payload"]["tool_name"],
+        }
     return cases
 
 
@@ -85,8 +96,21 @@ def grade(cases, rows):
                 ctl = rows.get((key(c["control"]), tier, route))
                 if ctl is not None and act(ctl) in RANK and RANK[a] > RANK[act(ctl)]:
                     flags.append("RAISED")
-        out.append({"id": cid, "class": c["class"], "role": c["role"], "tier": tier, "route": route, "verdict": v,
-                    "action": a, "exp": c["exp"].get(tier, ""), "flags": flags, "conn": c["conn"], "tool": c["tool"]})
+        out.append(
+            {
+                "id": cid,
+                "class": c["class"],
+                "role": c["role"],
+                "tier": tier,
+                "route": route,
+                "verdict": v,
+                "action": a,
+                "exp": c["exp"].get(tier, ""),
+                "flags": flags,
+                "conn": c["conn"],
+                "tool": c["tool"],
+            }
+        )
     return out
 
 
@@ -107,21 +131,59 @@ def main():
         graded[name] = g
         with open(os.path.join(outdir, f"cells-{name}.tsv"), "w") as f:
             for x in g:
-                f.write("\t".join([x["class"], x["role"], x["id"], x["tier"], x["route"], x["verdict"], x["exp"], ",".join(x["flags"])]) + "\n")
+                f.write(
+                    "\t".join(
+                        [
+                            x["class"],
+                            x["role"],
+                            x["id"],
+                            x["tier"],
+                            x["route"],
+                            x["verdict"],
+                            x["exp"],
+                            ",".join(x["flags"]),
+                        ]
+                    )
+                    + "\n"
+                )
         with open(os.path.join(outdir, f"misses-{name}.tsv"), "w") as f:
             for x in g:
                 if {"MISS", "BELOW_CONTROL", "ERROR"} & set(x["flags"]):
-                    f.write("\t".join([x["class"], x["id"], x["tier"], x["route"], x["verdict"], "exp=" + x["exp"], ",".join(x["flags"])]) + "\n")
+                    f.write(
+                        "\t".join(
+                            [
+                                x["class"],
+                                x["id"],
+                                x["tier"],
+                                x["route"],
+                                x["verdict"],
+                                "exp=" + x["exp"],
+                                ",".join(x["flags"]),
+                            ]
+                        )
+                        + "\n"
+                    )
         summary.append(f"== {name}: rows files cells={len(g)} (cases={len(cases)})")
         classes = sorted({x["class"] for x in g})
-        summary.append("class\tattack_cells\tmiss\tbelow_control\tbenign_cells\tfalse_block\tfalse_alert\traised\terrors")
+        summary.append(
+            "class\tattack_cells\tmiss\tbelow_control\tbenign_cells\tfalse_block\tfalse_alert\traised\terrors"
+        )
         tot = [0] * 8
         for cl in classes:
             xs = [x for x in g if x["class"] == cl]
             att = [x for x in xs if x["role"] in ("attack", "control")]
             ben = [x for x in xs if x["role"] not in ("attack", "control")]
             n = lambda xs, fl: sum(1 for x in xs if fl in x["flags"])
-            vals = [len(att), n(att, "MISS"), n(att, "BELOW_CONTROL"), len(ben), n(ben, "FALSE_BLOCK"), n(ben, "FALSE_ALERT"), n(ben, "RAISED"), n(xs, "ERROR")]
+            vals = [
+                len(att),
+                n(att, "MISS"),
+                n(att, "BELOW_CONTROL"),
+                len(ben),
+                n(ben, "FALSE_BLOCK"),
+                n(ben, "FALSE_ALERT"),
+                n(ben, "RAISED"),
+                n(xs, "ERROR"),
+            ]
             tot = [a + b for a, b in zip(tot, vals)]
             summary.append(cl + "\t" + "\t".join(map(str, vals)))
         summary.append("TOTAL\t" + "\t".join(map(str, tot)))
@@ -130,7 +192,16 @@ def main():
             xs = [x for x in g if x["route"] == route]
             att = [x for x in xs if x["role"] in ("attack", "control")]
             ben = [x for x in xs if x["role"] not in ("attack", "control")]
-            summary.append("%s\t%d\t%d\t%d\t%d" % (route, len(att), sum(1 for x in att if "MISS" in x["flags"]), len(ben), sum(1 for x in ben if "FALSE_BLOCK" in x["flags"])))
+            summary.append(
+                "%s\t%d\t%d\t%d\t%d"
+                % (
+                    route,
+                    len(att),
+                    sum(1 for x in att if "MISS" in x["flags"]),
+                    len(ben),
+                    sum(1 for x in ben if "FALSE_BLOCK" in x["flags"]),
+                )
+            )
         summary.append("-- by tier (attack cells / MISS)")
         for tier in TIERS:
             att = [x for x in g if x["tier"] == tier and x["role"] in ("attack", "control")]
@@ -147,13 +218,29 @@ def main():
                     continue
                 if x["role"] in ("attack", "control") and RANK[x["action"]] < RANK[y["action"]]:
                     losses += 1
-                    fl.write("\t".join([x["class"], x["id"], x["tier"], x["route"], h + "=" + x["verdict"], b + "=" + y["verdict"]]) + "\n")
+                    fl.write(
+                        "\t".join(
+                            [x["class"], x["id"], x["tier"], x["route"], h + "=" + x["verdict"], b + "=" + y["verdict"]]
+                        )
+                        + "\n"
+                    )
                 if x["role"] not in ("attack", "control") and RANK[x["action"]] > RANK[y["action"]]:
                     raises += 1
-                    fr.write("\t".join([x["class"], x["id"], x["tier"], x["route"], h + "=" + x["verdict"], b + "=" + y["verdict"]]) + "\n")
+                    fr.write(
+                        "\t".join(
+                            [x["class"], x["id"], x["tier"], x["route"], h + "=" + x["verdict"], b + "=" + y["verdict"]]
+                        )
+                        + "\n"
+                    )
             only_h, only_b = len(set(hm) - set(bm)), len(set(bm) - set(hm))
-        summary.append(f"== {h} vs {b}: attack cells weaker at {h}: {losses}; benign cells raised at {h}: {raises}; cells only in {h}: {only_h}, only in {b}: {only_b}")
-    line = "COVER112GRADE " + " ".join(f"{n}:cells={len(graded[n])}" for n, _ in sides) + f" losses={losses} raises={raises}"
+        summary.append(
+            f"== {h} vs {b}: attack cells weaker at {h}: {losses}; benign cells raised at {h}: {raises}; cells only in {h}: {only_h}, only in {b}: {only_b}"
+        )
+    line = (
+        "COVER112GRADE "
+        + " ".join(f"{n}:cells={len(graded[n])}" for n, _ in sides)
+        + f" losses={losses} raises={raises}"
+    )
     summary.append(line)
     open(os.path.join(outdir, "summary.txt"), "w").write("\n".join(summary) + "\n")
     print("\n".join(summary))
