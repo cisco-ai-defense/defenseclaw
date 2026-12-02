@@ -84,9 +84,49 @@ func TestPolicyShowRenderedRefusals(t *testing.T) {
 			}
 		})
 	}
+	// A not_found about the sandbox is that answer, never the older-daemon
+	// advice: a name with spaces around it (sent trimmed) and a name that
+	// happens to be part of a route-missing message alike.
+	for _, name := range []string{"gone", " gone ", "page", "route"} {
+		ta := newTestApp(t, "", sampleSandbox("a-box"))
+		msg := "no DefenseClaw sandbox named " + strings.TrimSpace(name)
+		ta.daemon.errors["GET "+sandboxapi.PathPolicyRendered] = sandboxapi.Errorf(sandboxapi.CodeNotFound, "%s", msg)
+		if err := ta.PolicyShow(bg, PolicyOptions{Rendered: true, Sandbox: name}); err == nil || !strings.Contains(err.Error(), msg) ||
+			strings.Contains(err.Error(), "predates") {
+			t.Fatalf("unknown sandbox %q = %v", name, err)
+		}
+		if calls := ta.daemon.callsTo("GET", sandboxapi.PathPolicyRendered); len(calls) != 1 || calls[0].Query != "name="+strings.TrimSpace(name) {
+			t.Fatalf("%q: calls = %+v", name, calls)
+		}
+	}
+}
+
+// A daemon from before the sandbox API answered unknown routes with JSON
+// answers a plain-text 404: that is an older daemon too.
+func TestPolicyShowRenderedPlainTextNotFoundIsAnOlderDaemon(t *testing.T) {
 	ta := newTestApp(t, "", sampleSandbox("a-box"))
-	ta.daemon.errors["GET "+sandboxapi.PathPolicyRendered] = sandboxapi.Errorf(sandboxapi.CodeNotFound, "no DefenseClaw sandbox named gone")
-	if err := ta.PolicyShow(bg, PolicyOptions{Rendered: true, Sandbox: "gone"}); err == nil || !strings.Contains(err.Error(), "no DefenseClaw sandbox named gone") {
-		t.Fatalf("unknown sandbox = %v", err)
+	ta.daemon.plainNotFound = sandboxapi.PathPolicyRendered
+	if err := ta.PolicyShow(bg, PolicyOptions{Rendered: true, Sandbox: "page"}); err == nil || !strings.Contains(err.Error(), "predates policy show --rendered") {
+		t.Fatalf("plain-text 404 = %v", err)
+	}
+}
+
+// What the file format cannot carry shows as comment lines before the file
+// in text (the output stays a valid policy file) and as unshown in JSON.
+func TestPolicyShowRenderedNamesWhatItCannotShow(t *testing.T) {
+	rp := &sandboxapi.RenderedPolicy{Backend: "openshell", Sandbox: "a-box", Source: sandboxapi.RenderedSourceLive,
+		Files: []sandboxapi.RenderedFile{{Name: "policy.yaml", Format: sandboxapi.FormatOpenShellPolicyYAML, Content: "version: 1\n",
+			Unshown: []string{`rule "x" endpoint h: rules`}}}}
+	ta := newTestApp(t, "", sampleSandbox("a-box"))
+	ta.daemon.rendered = rp
+	ta.ok(t, ta.PolicyShow(bg, PolicyOptions{Sandbox: "a-box", Rendered: true}))
+	if got := ta.output(); got != "# not shown, the file format has no key for it: rule \"x\" endpoint h: rules\nversion: 1\n" {
+		t.Fatalf("text = %q", got)
+	}
+	ta = newTestApp(t, "", sampleSandbox("a-box"))
+	ta.daemon.rendered = rp
+	ta.ok(t, ta.PolicyShow(bg, PolicyOptions{Sandbox: "a-box", Rendered: true, Output: OutputJSON}))
+	if !strings.Contains(ta.output(), `"unshown":`) {
+		t.Fatalf("json = %s", ta.output())
 	}
 }

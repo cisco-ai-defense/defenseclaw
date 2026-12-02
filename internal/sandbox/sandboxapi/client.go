@@ -364,7 +364,7 @@ func decodeError(resp *http.Response) error {
 		if msg == "" {
 			msg = http.StatusText(resp.StatusCode)
 		}
-		e = &Error{Code: codeForStatus(resp.StatusCode), Message: msg}
+		e = &Error{Code: codeForStatus(resp.StatusCode), Message: msg, untyped: true}
 	}
 	if e.Code == "" {
 		e.Code = codeForStatus(resp.StatusCode)

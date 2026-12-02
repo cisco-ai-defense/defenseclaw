@@ -231,6 +231,8 @@ type Error struct {
 	Violation *Violation `json:"violation,omitempty"`
 	// Status is the HTTP status; it is not serialized.
 	Status int `json:"-"`
+	// untyped: the body was not a DefenseClaw error (decodeError fallback).
+	untyped bool
 }
 
 func (e *Error) Error() string {
@@ -291,4 +293,21 @@ func AsError(err error) *Error {
 func IsCode(err error, code string) bool {
 	var e *Error
 	return errors.As(err, &e) && e.Code == code
+}
+
+// RouteMissingPrefix starts the not_found message of a daemon that has no
+// such sandbox API route (a daemon of an older release).
+const RouteMissingPrefix = "no sandbox API route "
+
+// IsRouteMissing reports whether err is a daemon's answer that it has no
+// such route: its own not_found for an unknown route, or the plain-text 404
+// of a daemon from before the sandbox API answered every route with JSON.
+// It never matches a not_found about a named thing (a sandbox, an
+// approval), whatever the name.
+func IsRouteMissing(err error) bool {
+	var e *Error
+	if !errors.As(err, &e) || e.Code != CodeNotFound {
+		return false
+	}
+	return e.untyped || strings.HasPrefix(e.Message, RouteMissingPrefix)
 }

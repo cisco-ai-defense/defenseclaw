@@ -95,6 +95,9 @@ type fakeDaemon struct {
 	// rendered answers policy show --rendered; nil answers as a daemon of
 	// a release before it (no route).
 	rendered *sandboxapi.RenderedPolicy
+	// plainNotFound is a path answered with the plain-text 404 of a daemon
+	// from before the sandbox API answered every route with JSON.
+	plainNotFound string
 	// onExplain, when set, edits the explain answer to a request.
 	onExplain func(req sandboxapi.ExplainRequest, ex *sandboxapi.Explain)
 	// createMCP and createWarnings are what create reports.
@@ -235,6 +238,11 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	d.mu.Lock()
 	d.calls = append(d.calls, call{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Body: body})
+	if d.plainNotFound == r.URL.Path {
+		d.mu.Unlock()
+		http.NotFound(w, r)
+		return
+	}
 	if e, ok := d.errors[r.Method+" "+r.URL.Path]; ok {
 		d.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -581,7 +589,7 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 			fail(sandboxapi.CodeNotFound, "unknown verb")
 		}
 	default:
-		fail(sandboxapi.CodeNotFound, "no route "+path)
+		fail(sandboxapi.CodeNotFound, sandboxapi.RouteMissingPrefix+r.Method+" "+path)
 	}
 }
 

@@ -34,10 +34,12 @@ type renderedPolicyReader interface {
 // policyShowRendered prints `policy show --rendered --sandbox NAME`: the
 // backend-native policy the sandbox runs with now, as the daemon reads it
 // from the backend. Text prints each file as is (with a "# name" line
-// before each when there are several); JSON prints the files with their
-// formats and source.
+// before each when there are several, and a "# not shown" comment line for
+// each thing the file format cannot carry); JSON prints the files with
+// their formats, source and unshown lists.
 func (a *App) policyShowRendered(ctx context.Context, o PolicyOptions) error {
-	if strings.TrimSpace(o.Sandbox) == "" {
+	name := strings.TrimSpace(o.Sandbox)
+	if name == "" {
 		return &ExitError{Code: 2, Err: errors.New("policy show --rendered needs --sandbox NAME: host ports, mounts and the run-as user exist only per sandbox")}
 	}
 	if o.Harness != "" || o.Pack != "" || o.Profile != "" || o.Copy || o.Safe || len(o.Unmask) > 0 {
@@ -51,10 +53,9 @@ func (a *App) policyShowRendered(ctx context.Context, o PolicyOptions) error {
 	if !ok {
 		return errors.New("this sandbox service cannot show a rendered policy")
 	}
-	rp, err := reader.RenderedPolicy(ctx, o.Sandbox)
+	rp, err := reader.RenderedPolicy(ctx, name)
 	if err != nil {
-		var e *sandboxapi.Error
-		if errors.As(err, &e) && e.Code == sandboxapi.CodeNotFound && !strings.Contains(e.Message, o.Sandbox) {
+		if sandboxapi.IsRouteMissing(err) {
 			// A daemon of a release before --rendered has no such route.
 			return errors.New("the DefenseClaw daemon predates policy show --rendered; restart it so it runs this release (`defenseclaw-gateway restart`)")
 		}
@@ -69,6 +70,9 @@ func (a *App) policyShowRendered(ctx context.Context, o PolicyOptions) error {
 				fmt.Fprintln(a.IO.Out)
 			}
 			fmt.Fprintln(a.IO.Out, "# "+sandboxapi.DisplayText(f.Name))
+		}
+		for _, u := range f.Unshown {
+			fmt.Fprintln(a.IO.Out, "# not shown, the file format has no key for it: "+sandboxapi.DisplayText(u))
 		}
 		fmt.Fprint(a.IO.Out, f.Content)
 		if !strings.HasSuffix(f.Content, "\n") {

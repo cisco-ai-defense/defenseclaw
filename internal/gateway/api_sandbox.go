@@ -292,7 +292,7 @@ func (a *APIServer) sandboxAPIHandler() http.Handler {
 	mux.HandleFunc("POST "+sandboxapi.PathReady, a.handleSandboxReady)
 	mux.HandleFunc("GET "+sandboxapi.PathActivity, a.handleSandboxActivity)
 	mux.HandleFunc(sandboxapi.PathPrefix, func(w http.ResponseWriter, r *http.Request) {
-		writeSandboxError(w, sandboxapi.Errorf(sandboxapi.CodeNotFound, "no sandbox API route %s %s", r.Method, r.URL.Path))
+		writeSandboxError(w, sandboxapi.Errorf(sandboxapi.CodeNotFound, sandboxapi.RouteMissingPrefix+"%s %s", r.Method, r.URL.Path))
 	})
 	return mux
 }
