@@ -583,6 +583,19 @@ class TestEvaluateAdmissionFirstPartyProvenance(_StoreTestBase):
         self.assertEqual(d.verdict, "allowed")
         self.assertEqual(d.source, "policy-allow")
 
+    def test_first_party_allow_reason_names_first_party_trust(self):
+        # The verdict is allowed because of first-party trust, not a
+        # first-party skill being on the operator's allow list, and an
+        # explicit scan has run: the reason must not say "scan skipped".
+        d = evaluate_admission(
+            self.pe, target_type="plugin", name="acme-plugin",
+            source_path="/home/user/.openclaw/extensions/acme-plugin",
+        )
+        self.assertEqual(d.source, "policy-allow")
+        self.assertIn("first-party", d.reason)
+        self.assertNotIn("allow list", d.reason)
+        self.assertNotIn("scan skipped", d.reason)
+
     def test_sibling_under_owned_home_falls_through(self):
         # F-1221: a different asset that merely lands under the same
         # ``.openclaw/extensions`` parent (the old broad marker) must NOT be

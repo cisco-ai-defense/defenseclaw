@@ -652,7 +652,8 @@ def evaluate_admission(
         )
         if path_matches and (legacy or _own_first_party_content(target_type, name, content_path or source_path)):
             return _done(AdmissionDecision(
-                "allowed", f"{target_type} '{name}' is on the allow list — scan skipped", source="policy-allow",
+                "allowed", f"{target_type} '{name}' is trusted first-party content (first_party_allow_list)",
+                source="policy-allow",
             ))
 
     if scan_result is None:
