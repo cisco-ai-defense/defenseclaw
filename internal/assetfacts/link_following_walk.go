@@ -354,6 +354,9 @@ func (s *entryScan) quickLinkTarget(path, dirReal string, skillRoots []string) (
 		known = parent
 	}
 	if saved, ok := s.checkedRealDirs[known]; ok {
+		if !shareAnswers(known) {
+			return "", false, false
+		}
 		current, err := fsStat(known)
 		if err != nil || !os.SameFile(saved, current) {
 			// An agent may replace the target directory or any ancestor

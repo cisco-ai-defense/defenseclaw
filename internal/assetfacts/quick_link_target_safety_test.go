@@ -49,6 +49,12 @@ func TestQuickLinkTargetReusesCheckedOrdinaryDirectory(t *testing.T) {
 	if !quick || !isDir || target != docs {
 		t.Errorf("second ordinary link did not use checked directory: target=%q isDir=%t quick=%t", target, isDir, quick)
 	}
+	old := ShareGate
+	t.Cleanup(func() { ShareGate = old })
+	ShareGate = func(path string) bool { return path != docs }
+	if _, _, quick := s.quickLinkTarget(second, proj, []string{root}); quick {
+		t.Error("quick path reused a cached directory after its share stopped answering")
+	}
 }
 
 func TestQuickLinkTargetRechecksRetargetedDirectoryIdentity(t *testing.T) {
