@@ -3145,9 +3145,11 @@ func (s *Sidecar) bindHookRuntimePolicyResolver(guard *HookConfigGuard) {
 		}
 		tier := cfg.HookPolicyTierForConnector(connectorName)
 		return hookRuntimePolicy{
-			hookFailMode:  cfg.EffectiveHookOutageFailModeForConnectorAtTier(connectorName, tier),
-			policyTier:    tier,
-			guardrailMode: cfg.EffectiveGuardrailModeForConnector(connectorName),
+			hookFailMode: cfg.EffectiveHookOutageFailModeForConnectorAtTier(connectorName, tier),
+			policyTier:   tier,
+			// The mode Setup renders with (for Hermes, the strictest named-profile
+			// mode), so a guard check compares like with like.
+			guardrailMode: cfg.SetupGuardrailModeForConnector(connectorName),
 			hiltEnabled:   cfg.EffectiveHILTForConnector(connectorName).Enabled,
 			// As connectorSetupOptsChecked renders it (rel-1-0-10:GAP-1664).
 			routeOnly: func(apiAddr string) *connector.RouteOnlySetup {
