@@ -112,7 +112,7 @@ func TestSimpleUnmodeledBinding(t *testing.T) {
 		{"", `for f in *.txt; do cp "$f" out/; done`},
 		{"", `a=("$USER"); echo "${a[0]}" > out/name.txt`},
 		{"", `srcs=("$PWD"/*.txt); cp "${srcs[@]}" out/`},
-		{"", `a=("$USER" x); u=${a[1]}; ` + state(`$u`)},
+		{"", `a=("$USER" x y); u=${a[2]}; ` + state(`$u`)},
 		// An element assignment of a value the walk does not hold
 		// (rel-1-0-10:GAP-2558).
 		{"T9", `a=(x y); a[0]="$USER"; ` + state(`${a[0]}`)},
