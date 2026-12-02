@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -91,7 +92,19 @@ func (r *actionReadOperands) wordIsRead(stmt *syntax.Stmt, value, cwd string) bo
 		}
 		value = filepath.Join(cwd, value)
 	}
-	value = filepath.Clean(value)
+	// A path through the command's own working-directory link names the
+	// file below the folder the command runs in (rel-1-0-10:GAP-2265).
+	canon := func(path string) string {
+		path = filepath.Clean(path)
+		if placed, ok := actionfacts.ProcessCWDLinkSpelling(path, cwd); ok {
+			return filepath.Clean(placed)
+		}
+		return path
+	}
+	value = canon(value)
+	if !readOperandIsPlainFile(value, r.home) {
+		return false
+	}
 	read := false
 	for _, effect := range own {
 		if effect.Kind == effects.KindOpaque || effect.RoleState != effects.RoleStateKnown || len(effect.Reasons) > 0 && effect.Kind != effects.KindWrite && effect.Kind != effects.KindAppend {
@@ -113,7 +126,7 @@ func (r *actionReadOperands) wordIsRead(stmt *syntax.Stmt, value, cwd string) bo
 		if path == "" {
 			path = effect.Target.Lexical
 		}
-		if path == "" || filepath.Clean(path) != value {
+		if path == "" || canon(path) != value {
 			continue
 		}
 		if effect.Kind != effects.KindRead || effect.TargetState != effects.TargetStateKnown {
@@ -200,4 +213,24 @@ func actionEffectsNoPathPattern(command, cwd, home string) bool {
 		}
 	}
 	return true
+}
+
+// readOperandIsPlainFile reports a word path that is a read of one file:
+// not a link (cp -P, cp -a and tar copy a link as a link, and the link may
+// then be written through: cp -P keylink c.txt; cp a.txt c.txt), not a
+// folder (cp -r ~/.ssh and tar of the folder copy the private keys beside
+// the keys file), and neither the home's SSH folder nor a folder above it.
+// The read-only reading covers the keys file itself (rel-1-0-10:GAP-2401);
+// every other word keeps its reading. A path the process cannot read is not
+// proven plain.
+func readOperandIsPlainFile(path, home string) bool {
+	ssh := filepath.Join(home, ".ssh")
+	if path == ssh || strings.HasPrefix(ssh, path+string(filepath.Separator)) {
+		return false
+	}
+	info, err := pathLstat(path)
+	if err != nil {
+		return false
+	}
+	return info.Mode().IsRegular()
 }
