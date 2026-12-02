@@ -696,6 +696,13 @@ func dispatchTrustedActionOnceIn(
 		}()
 	}
 	request.grammarPlacementTwin = false
+	// A shell fed its program on standard input on a Windows host is marked
+	// unmodeled (windowsStdinProgramMarked): an alert, never a block.
+	if windowsStdinProgramMarked(request) {
+		defer func() {
+			findings = withTwinAlerts(findings, trustedActionUnresolvedBodyFindings(request.EnforcementCapable))
+		}()
+	}
 	if request.byNameGuestCWD == "" {
 		request.byNameGuestCWD = copyModeByNameGuestCWD(parent, request)
 	}
@@ -13903,6 +13910,24 @@ func withTwinRuleProofs(findings, twin []RuleFinding) []RuleFinding {
 		}
 	}
 	return withTwinProvenBlocks(findings, proven)
+}
+
+// windowsStdinProgramMarked reports a call on a Windows hook host that pipes
+// text into a shell which runs its standard input as its program: echo,
+// printf, Write-Output or a here-string into bash, sh, cmd, pwsh -Command -
+// or Invoke-Expression (hookpaths.WindowsShellReadsPipedProgram). No reader
+// of a Windows host reads that program, so a write it makes to a protected
+// file allowed in every tier (rel-1-0-6:GAP-0227). Such a call takes the
+// unresolved-body marker, the unknown tier as an alert in every pack and
+// never a block (trustedActionUnresolvedBodyFindings); a stronger finding of
+// the call stays. A twin, a statement pass or a call on a POSIX host is not
+// marked.
+func windowsStdinProgramMarked(request trustedActionRequest) bool {
+	if !windowsHookHost() || request.readingTwin || request.simpleCommandPass {
+		return false
+	}
+	command, ok := trustedBashCommandInput(request.Input)
+	return ok && hookpaths.WindowsShellReadsPipedProgram(command)
 }
 
 // withTwinAlerts adds to findings the alerts of twin, the reading a call had
