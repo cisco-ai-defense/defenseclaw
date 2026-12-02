@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
+	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/pwshparse"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 )
@@ -245,7 +246,8 @@ func (e *powerShellPathEvaluator) writeOut(argument *pwshparse.Node, bound bool)
 
 // powerShellPathLiteral spells value as a PowerShell string the reader reads
 // as one word: double quotes when it names a home variable, else single
-// quotes. A value that cannot be spelled so is not written out.
+// quotes (managed.PowerShellLiteral, which doubles the typographic single
+// quotes too). A value that cannot be spelled so is not written out.
 func powerShellPathLiteral(value powerShellPathValue) (string, bool) {
 	if value.text == "" || strings.ContainsAny(value.text, "`\r\n\x00") {
 		return "", false
@@ -259,7 +261,7 @@ func powerShellPathLiteral(value powerShellPathValue) (string, bool) {
 	if strings.ContainsRune(value.text, '$') {
 		return "", false
 	}
-	return "'" + strings.ReplaceAll(value.text, "'", "''") + "'", true
+	return managed.PowerShellLiteral(value.text), true
 }
 
 func (e *powerShellPathEvaluator) value(node *pwshparse.Node, bound bool) (powerShellPathValue, bool) {

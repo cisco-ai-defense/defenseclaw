@@ -46,3 +46,19 @@ func TestPowerShellPathValueText(t *testing.T) {
 		t.Errorf("binding read inside a script block: %q", got)
 	}
 }
+
+// A computed path with a typographic single quote is written out with that
+// quote doubled: PowerShell ends a single-quoted string at it, so doubling
+// only the apostrophe would hand the reader a different word.
+func TestPowerShellPathLiteralDoublesEverySingleQuote(t *testing.T) {
+	for _, tc := range []struct{ text, want string }{
+		{`C:\Users\a\o'neil.txt`, `'C:\Users\a\o''neil.txt'`},
+		{"C:\\Users\\a\\o\u2019neil.txt", "'C:\\Users\\a\\o\u2019\u2019neil.txt'"},
+		{"C:\\Users\\a\\\u2018x\u201b.txt", "'C:\\Users\\a\\\u2018\u2018x\u201b\u201b.txt'"},
+	} {
+		got, ok := powerShellPathLiteral(powerShellPathValue{text: tc.text})
+		if !ok || got != tc.want {
+			t.Errorf("powerShellPathLiteral(%q) = %q, %v; want %q", tc.text, got, ok, tc.want)
+		}
+	}
+}
