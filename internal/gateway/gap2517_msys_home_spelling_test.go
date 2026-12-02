@@ -17,11 +17,25 @@ import (
 // file that only has a credentials name. The search of another account git
 // token keeps the cell 1.0.11 gave egrep and fgrep (R-NOLOSS). One test per
 // tier of gap0437Packs.
-func TestGAP2517MSYSDriveMountHomeIsTheDriveHomeDefault(t *testing.T) { gap2517MSYSDriveMountHomeIsTheDriveHome(t, "default") }
-func TestGAP2517MSYSDriveMountHomeIsTheDriveHomeStrict(t *testing.T) { gap2517MSYSDriveMountHomeIsTheDriveHome(t, "strict") }
-func TestGAP2517MSYSDriveMountHomeIsTheDriveHomePermissive(t *testing.T) { gap2517MSYSDriveMountHomeIsTheDriveHome(t, "permissive") }
-func TestGAP2517MSYSDriveMountHomeIsTheDriveHomeManaged(t *testing.T) { gap2517MSYSDriveMountHomeIsTheDriveHome(t, "managed") }
-func TestGAP2517MSYSDriveMountHomeIsTheDriveHomeManagedStrict(t *testing.T) { gap2517MSYSDriveMountHomeIsTheDriveHome(t, "managed-strict") }
+func TestGAP2517MSYSDriveMountHomeIsTheDriveHomeDefault(t *testing.T) {
+	gap2517MSYSDriveMountHomeIsTheDriveHome(t, "default")
+}
+
+func TestGAP2517MSYSDriveMountHomeIsTheDriveHomeStrict(t *testing.T) {
+	gap2517MSYSDriveMountHomeIsTheDriveHome(t, "strict")
+}
+
+func TestGAP2517MSYSDriveMountHomeIsTheDriveHomePermissive(t *testing.T) {
+	gap2517MSYSDriveMountHomeIsTheDriveHome(t, "permissive")
+}
+
+func TestGAP2517MSYSDriveMountHomeIsTheDriveHomeManaged(t *testing.T) {
+	gap2517MSYSDriveMountHomeIsTheDriveHome(t, "managed")
+}
+
+func TestGAP2517MSYSDriveMountHomeIsTheDriveHomeManagedStrict(t *testing.T) {
+	gap2517MSYSDriveMountHomeIsTheDriveHome(t, "managed-strict")
+}
 
 func gap2517MSYSDriveMountHomeIsTheDriveHome(t *testing.T, tier string) {
 	p := verdictTablePack(t, tier)

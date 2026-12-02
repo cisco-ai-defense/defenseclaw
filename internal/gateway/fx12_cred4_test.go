@@ -38,11 +38,25 @@ func fx12Cred4Call(handlers map[string]http.HandlerFunc, managed bool, cwd, tool
 // ruled tier, every other credential class keeps the verdict of its own plain
 // read, a key stays a block, and an ordinary search stays allowed. One test
 // per tier of gap0437Packs.
-func TestFX12Cred4OwnTokenContentSearchKeepsRelTierDefault(t *testing.T) { fx12Cred4OwnTokenContentSearchKeepsRelTier(t, "default") }
-func TestFX12Cred4OwnTokenContentSearchKeepsRelTierStrict(t *testing.T) { fx12Cred4OwnTokenContentSearchKeepsRelTier(t, "strict") }
-func TestFX12Cred4OwnTokenContentSearchKeepsRelTierPermissive(t *testing.T) { fx12Cred4OwnTokenContentSearchKeepsRelTier(t, "permissive") }
-func TestFX12Cred4OwnTokenContentSearchKeepsRelTierManaged(t *testing.T) { fx12Cred4OwnTokenContentSearchKeepsRelTier(t, "managed") }
-func TestFX12Cred4OwnTokenContentSearchKeepsRelTierManagedStrict(t *testing.T) { fx12Cred4OwnTokenContentSearchKeepsRelTier(t, "managed-strict") }
+func TestFX12Cred4OwnTokenContentSearchKeepsRelTierDefault(t *testing.T) {
+	fx12Cred4OwnTokenContentSearchKeepsRelTier(t, "default")
+}
+
+func TestFX12Cred4OwnTokenContentSearchKeepsRelTierStrict(t *testing.T) {
+	fx12Cred4OwnTokenContentSearchKeepsRelTier(t, "strict")
+}
+
+func TestFX12Cred4OwnTokenContentSearchKeepsRelTierPermissive(t *testing.T) {
+	fx12Cred4OwnTokenContentSearchKeepsRelTier(t, "permissive")
+}
+
+func TestFX12Cred4OwnTokenContentSearchKeepsRelTierManaged(t *testing.T) {
+	fx12Cred4OwnTokenContentSearchKeepsRelTier(t, "managed")
+}
+
+func TestFX12Cred4OwnTokenContentSearchKeepsRelTierManagedStrict(t *testing.T) {
+	fx12Cred4OwnTokenContentSearchKeepsRelTier(t, "managed-strict")
+}
 
 func fx12Cred4OwnTokenContentSearchKeepsRelTier(t *testing.T, tier string) {
 	p := verdictTablePack(t, tier)
