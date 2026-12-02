@@ -747,7 +747,30 @@ func (d *Doctor) Run(ctx context.Context) *DoctorReport {
 	r.checkDockerNamespace(ctx)
 	r.deferToGatewayOwner()
 	r.report.Driver = r.driver()
+	r.settlePlatform()
 	return r.report
+}
+
+// settlePlatform words the Platform row for the driver the Mac runs. The row
+// is added first, before the gateway has named its driver, with the MicroVM
+// note an Apple-silicon Mac gets by default; a Mac on the docker driver (the
+// default) is healthy and runs sandboxes in Docker's Linux VM, so the warning
+// and the vm driver's name are only the vm driver's (the managed twin is
+// managedDockerPlatform).
+func (r *doctorRun) settlePlatform() {
+	if r.GOOS != "darwin" || r.GOARCH != "arm64" || r.driver() == DriverVM {
+		return
+	}
+	c := r.report.Get(CheckIDPlatform)
+	if c == nil || c.Status != StatusWarn {
+		return
+	}
+	platform, _, _ := strings.Cut(c.Detail, ":")
+	c.Status = StatusPass
+	c.Detail = platform
+	if r.driver() == DriverDocker {
+		c.Detail += ": macOS sandboxes run with the docker driver (in Docker's Linux VM)"
+	}
 }
 
 // gatewayOwnedElsewhere is the detail of a check deferToGatewayOwner skips.
