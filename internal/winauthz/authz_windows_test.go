@@ -149,3 +149,35 @@ func TestGAP2436CheckInteractiveCountsInteractiveAndLocal(t *testing.T) {
 		})
 	}
 }
+
+// TestGAP2436GrantedKeepsTheInventoryContext pins that Granted, the check
+// inventory has always made, still judges with the account's own context
+// only: entries for INTERACTIVE or LOCAL do not count for it, so moving it
+// into this package changed no inventory (Secure Client) result.
+func TestGAP2436GrantedKeepsTheInventoryContext(t *testing.T) {
+	user := currentUserSID(t).String()
+	owner := "O:" + user + "G:" + user
+	cases := []struct {
+		name string
+		dacl string
+		want bool
+	}{
+		{"allow for the account", "D:P(A;;FR;;;" + user + ")", true},
+		{"allow for INTERACTIVE only", "D:P(A;;FR;;;IU)", false},
+		{"allow for LOCAL only", "D:P(A;;FR;;;S-1-2-0)", false},
+		{"deny for INTERACTIVE", "D:(D;;FR;;;IU)(A;;FA;;;" + user + ")", true},
+		{"no entry", "D:P", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sd := descriptor(t, owner+tc.dacl)
+			if got := Granted(sd, currentUserSID(t), windows.FILE_READ_DATA); got != tc.want {
+				t.Fatalf("Granted = %v, want %v (%s)", got, tc.want, tc.dacl)
+			}
+			want, err := Check(sd, currentUserSID(t), windows.FILE_READ_DATA)
+			if err != nil || want != tc.want {
+				t.Fatalf("Check = %v %v, want %v", want, err, tc.want)
+			}
+		})
+	}
+}
