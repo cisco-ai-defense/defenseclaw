@@ -120,7 +120,7 @@
           "run_url": ""
         }
       },
-      "notes": "contract-only (Layer A); hermes-hooks-v1 covers official Hermes tags v2026.7.20 (0.19.0), v2026.7.30 (0.19.1), and v2026.8.3 (0.20.0). hermes-hooks-v2 rechecked the same 23 claimed events at v0.21.3 (v2026.9.14), bounded to <0.22.0. Packaged and real-client Windows validation remains pending."
+      "notes": "contract-only (Layer A); hermes-hooks-v1 covers official Hermes tags v2026.7.20 (0.19.0), v2026.7.30 (0.19.1), and v2026.8.3 (0.20.0). hermes-hooks-v2 rechecked the same 23 claimed events at v0.21.3 (v2026.9.14) and v0.23.5, bounded to <0.24.0. Packaged and real-client Windows validation remains pending."
     },
     "devin": {
       "version_probe": "devin --version",

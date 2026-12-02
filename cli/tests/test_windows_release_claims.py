@@ -600,7 +600,7 @@ def test_hermes_latest_source_recheck_matches_the_pinned_contract() -> None:
     assert contracts[1]["agent_version"] == {
         "exact": ["2026.8.31", "2026.9.7", "2026.9.11", "2026.9.14", "2026.9.21", "2026.9.24"],
         "min_inclusive": "0.21.0",
-        "max_exclusive": "0.22.0",
+        "max_exclusive": "0.24.0",
     }
     assert validated["live"] is False
     assert validated["os"]["windows"] == {
