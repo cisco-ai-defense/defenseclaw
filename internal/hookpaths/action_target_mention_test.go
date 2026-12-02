@@ -31,6 +31,8 @@ func TestR104ActionProtectedMentionIndependentOfOperandRole(t *testing.T) {
 		"rg --pre='sh -c \"echo marker > " + target + "\"' marker .",
 		"cd " + filepath.Join(home, ".ssh") + " && echo " + target,
 		"grep marker report.pub >> " + target,
+		"cat " + target + " > out.log",
+		"cat " + target + " | tee out.log",
 	} {
 		t.Run(command, func(t *testing.T) {
 			if got := ActionCommandDecision(command, cwd, home); got != "protected-target" {
@@ -45,12 +47,11 @@ func TestR104ActionProtectedMentionIndependentOfOperandRole(t *testing.T) {
 		// (rel-1-0-6:GAP-0622, ruling 2026-12-02); after a cd, or handed
 		// to another program, it keeps its reading above.
 		"echo " + target,
-		// A read-only source use of the keys file (a copy from it, its
-		// content sent to another file) is allowed (owner, 2026-12-01:
-		// rel-1-0-10:GAP-2401); every write of it above keeps its block.
+		// A read-only source use of the keys file (a copy from it) is
+		// allowed (owner, 2026-12-01: rel-1-0-10:GAP-2401); every write of
+		// it above keeps its block, and so does its content sent into a new
+		// file by a reader's output (above).
 		"cp " + target + " report.pub",
-		"cat " + target + " > out.log",
-		"cat " + target + " | tee out.log",
 		// A plain read stays allowed in action (owner decision 2, GAP-2168).
 		"grep marker " + target,
 		"echo '$HOME/.ssh/authorized_keys'",

@@ -724,9 +724,12 @@ func buildPOSIXTable() {
 		Flags: fl(nil, "-n", "-e", "-E", "-l", "-a", "-h", "-c", "-v", "-f", "-r", "-s", "-t", "-u", "-p", "-i", "-w", "-x", "-z", "-d", "-k", "-m", "-b", "-o", "-g", "-L", "-P", "-H", "-9", "-1")})
 	add(Program{Names: []string{"cat", "tac", "less", "more", "bat", "nl"}, Pos: PosAllRead,
 		Flags: fl(nil, "-n", "-b", "-E", "-s", "-v", "-A", "-T", "-e", "-t", "-u", "-r", "--number", "--show-ends")})
+	// head -5 and tail -20 are the obsolete count form of -n: each digit
+	// reads as one flag of the cluster, as the echo row does.
 	add(Program{Names: []string{"head", "tail"}, Pos: PosAllRead,
 		Flags: fl(map[string]Flag{"-n": {Value: true}, "-c": {Value: true}, "--lines": {Value: true}, "--bytes": {Value: true}},
-			"-q", "-v", "-z", "-f", "-F", "-s", "--quiet", "--verbose", "--silent", "--follow")})
+			"-q", "-v", "-z", "-f", "-F", "-s", "--quiet", "--verbose", "--silent", "--follow",
+			"-0", "-1", "-2", "-3", "-4", "-5", "-6", "-7", "-8", "-9")})
 	// cp and install, and rm, unlink and shred, are separate rows: each lists
 	// only the flags its own GNU program accepts, so a flag of the sibling is
 	// unaccounted (rel-1-0-10 GAP-0219). install -d (make directories), -s and

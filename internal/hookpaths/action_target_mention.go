@@ -258,7 +258,7 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 		// A call that rebinds a reader name runs another program under it
 		// (rel-1-0-10:GAP-0790): no word of it is a proven read.
 		if !stateOnly && !windowsHost && !spelledWindows && !actionPosixWindowsHome(home) && !actionRebindsReaderNames(file, home) {
-			readOperands = newActionReadOperands(command, cwd, home)
+			readOperands = newActionReadOperands(file, command, cwd, home)
 		}
 		// The echo and printf calls of a command that only prints, and the
 		// code of one node -e call that writes inert data to a named file:

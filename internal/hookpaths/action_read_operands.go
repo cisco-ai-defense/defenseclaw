@@ -27,16 +27,23 @@ import (
 // path (cp -l and cp -s link the source; mv deletes it; sed -i writes it).
 // Every other word of the call (the destination, a redirect, -t DIR) is
 // judged as before, so a write into ~/.ssh or through a link to it keeps
-// its block.
+// its block. The rest of the command must keep the read plain too
+// (readOperandContextIsPlain): a read beside a program the table cannot
+// read, or beside a write into the SSH folder, keeps its reading
+// (rel-1-0-10:GAP-0843).
 type actionReadOperands struct {
 	command, cwd, home string
+	file               *syntax.File
 	read               bool
 	whole              effects.Result
 	wholeKnown         bool
+	// contextPlain: every other statement of the command keeps the read a
+	// plain read (readOperandContextIsPlain).
+	contextRead, contextPlain bool
 }
 
-func newActionReadOperands(command, cwd, home string) *actionReadOperands {
-	return &actionReadOperands{command: command, cwd: cwd, home: home}
+func newActionReadOperands(file *syntax.File, command, cwd, home string) *actionReadOperands {
+	return &actionReadOperands{command: command, cwd: cwd, home: home, file: file}
 }
 
 func (r *actionReadOperands) extract(command string) effects.Result {
@@ -65,6 +72,13 @@ func (r *actionReadOperands) wordIsRead(stmt *syntax.Stmt, value, cwd string) bo
 	}
 	if r.remoteReadOnly(start, end, value) {
 		return true
+	}
+	if !r.contextRead {
+		r.contextRead = true
+		r.contextPlain = readOperandContextIsPlain(r.whole, r.home)
+	}
+	if !r.contextPlain || r.contentLeavesInFile(stmt, start, end) {
+		return false
 	}
 	var own []effects.Effect
 	for _, effect := range r.whole.Effects {
@@ -233,4 +247,106 @@ func readOperandIsPlainFile(path, home string) bool {
 		return false
 	}
 	return info.Mode().IsRegular()
+}
+
+// contentLeavesInFile reports a statement whose output, which holds what it
+// read, goes into a file: an output redirect of the statement onto anything
+// but /dev/null or a descriptor (cat KEYS > /tmp/keys.bak, sha256sum KEYS >
+// keys.sum), or a pipe into a later statement of the same pipeline that
+// writes or appends (cat KEYS | tee x). The key content then lands in a new
+// file, which is no read-only use: the word keeps its reading. A copy
+// program names its destination as an operand (cp KEYS b, dd if=KEYS of=b),
+// which the owner's read-only ruling covers; a pipe into a reader that only
+// prints (diff KEYS b | head) writes nothing (rel-1-0-10:GAP-2401, GAP-0843).
+func (r *actionReadOperands) contentLeavesInFile(stmt *syntax.Stmt, start, end int) bool {
+	for _, redirect := range stmt.Redirs {
+		switch redirect.Op {
+		case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob, syntax.DplOut:
+			if !actionDiscardRedirect(redirect, r.home) {
+				return true
+			}
+		}
+	}
+	if r.file == nil {
+		return true
+	}
+	leaves := false
+	syntax.Walk(r.file, func(node syntax.Node) bool {
+		if leaves {
+			return false
+		}
+		pipe, ok := node.(*syntax.BinaryCmd)
+		if !ok || pipe.Op != syntax.Pipe && pipe.Op != syntax.PipeAll || pipe.X == nil || pipe.Y == nil {
+			return true
+		}
+		if int(pipe.X.Pos().Offset()) > start || int(pipe.X.End().Offset()) < end {
+			return true
+		}
+		from, to := int(pipe.Y.Pos().Offset()), int(pipe.Y.End().Offset())
+		for _, effect := range r.whole.Effects {
+			span := effect.Origin.Span
+			if effect.Origin.Depth == 0 && span[0] >= from && span[1] <= to &&
+				(effect.Kind == effects.KindWrite || effect.Kind == effects.KindAppend) {
+				leaves = true
+				return false
+			}
+		}
+		return true
+	})
+	return leaves
+}
+
+// readOperandContextIsPlain reports a command every statement of which the
+// program table reads completely, so that a read of the keys file in one
+// statement stays a plain read: no effect is opaque or of an unknown role,
+// nothing goes over the network, every program run is a known process with
+// no reason attached, no read is a pattern or a dynamic name, a write or
+// append is placed (a copy destination that may be a folder is), nothing
+// makes a link, and no effect other than a read changes the home's SSH
+// folder, a name inside it or a folder above it. The read excuse is only
+// for such a command: cat KEYS | python3 -c "$CODE" > OUT runs code no
+// reader saw beside the read, and cat KEYS > ~/.ssh/NEW writes the copy
+// back into the SSH folder (rel-1-0-10:GAP-0843, GAP-2401).
+func readOperandContextIsPlain(result effects.Result, home string) bool {
+	ssh := filepath.Join(home, ".ssh")
+	touchesSSH := func(path string) bool {
+		path = filepath.Clean(path)
+		return path == ssh || strings.HasPrefix(path, ssh+string(filepath.Separator)) ||
+			strings.HasPrefix(ssh, path+string(filepath.Separator))
+	}
+	for _, effect := range result.Effects {
+		if effect.Kind == effects.KindOpaque || effect.RoleState != effects.RoleStateKnown {
+			return false
+		}
+		switch effect.Kind {
+		case effects.KindNetworkSend, effects.KindNetworkFetch, effects.KindLink:
+			return false
+		case effects.KindExec:
+			if effect.Target.Type != effects.TargetProcess || len(effect.Reasons) > 0 {
+				return false
+			}
+			continue
+		case effects.KindRead:
+			if len(effect.Reasons) > 0 {
+				return false
+			}
+			continue
+		}
+		for _, reason := range effect.Reasons {
+			if reason.Code != effects.ReasonDestMayBeDir || effect.Kind != effects.KindWrite && effect.Kind != effects.KindAppend {
+				return false
+			}
+		}
+		if effect.Target.Type != effects.TargetPath {
+			return false
+		}
+		path := effect.Target.Path
+		if path == "" {
+			path = effect.Target.Lexical
+		}
+		if path == "" || !filepath.IsAbs(path) || touchesSSH(path) {
+			return false
+		}
+	}
+	return true
 }
