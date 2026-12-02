@@ -573,6 +573,10 @@ func tetragonFindings(in tetragonInputs) []tetragonFinding {
 			shirudoFindings(in.Shirudo, add)
 		case config.KernelBackendNative:
 			add(false, kernelbackend.ReasonBackendNative, tetragonFacts{})
+		default:
+			if in.Shirudo != nil {
+				shirudoFindings(in.Shirudo, add)
+			}
 		}
 		if intent.Reason == config.TetragonReasonPlaneCOff {
 			add(false, config.TetragonReasonPlaneCOff, tetragonFacts{Mode: intent.Configured})
@@ -1055,6 +1059,12 @@ func RunTetragon(ctx context.Context, env *Env, opts TetragonOptions) *TetragonR
 			rep.addError(codeInvalidArguments, "--for and --until-reboot cannot be combined")
 			return finish(enterprisestatus.UnixExitInvalidArgs)
 		}
+		if intent, ok := env.installedTetragonIntent(); ok {
+			if target := env.shirudoTarget(ctx, intent); target != nil && target.Err == nil && target.Status.Enforcing() {
+				rep.addError(codeShirudoPause, tetragonMessage(codeShirudoPause, tetragonFacts{}))
+				return finish(enterprisestatus.UnixExitFailure)
+			}
+		}
 		pause, err := kernelpolicy.NewPause(env.Now(), opts.For, opts.UntilReboot, tetragonLoginUID(), opts.Reason)
 		if err != nil {
 			rep.addError(codeInvalidArguments, err.Error())
@@ -1284,8 +1294,9 @@ type tetragonInputs struct {
 	// Gateway is Plane C as the gateway's /health reports it; nil where it
 	// is not read (status's footer, the readiness unit tests).
 	Gateway *gatewayPlaneC
-	// Shirudo is the Shirudo target as `shirudo status` reports it, read
-	// only when enterprise.kernel.backend is shirudo; nil otherwise.
+	// Shirudo is the Shirudo target as `shirudo status` reports it: read
+	// for a shirudo backend, and for auto when the host is a
+	// Shirudo-enforcing target (the helper then runs Shirudo); nil otherwise.
 	Shirudo *shirudoTarget
 }
 
@@ -1293,12 +1304,18 @@ type tetragonInputs struct {
 type shirudoTarget struct {
 	Status shirudo.Status
 	Err    error
+	// Auto: enterprise.kernel.backend is auto and selected Shirudo.
+	Auto bool
 }
 
-// shirudoTarget reads the Shirudo target for a shirudo backend, and nothing
-// for any other: the Shirudo binary costs nothing unless it is named.
+// shirudoTarget reads the Shirudo target for a shirudo backend, and for
+// auto as the helper's selection does (shirudo.Probe, never in mode off):
+// a host without the runtime binary costs one lstat, and auto on a host
+// that is not a Shirudo-enforcing target runs Tetragon, so it is nil.
 func (e *Env) shirudoTarget(ctx context.Context, intent tetragonIntent) *shirudoTarget {
-	if intent.Backend != config.KernelBackendShirudo || e.GOOS != "linux" {
+	auto := intent.Backend == "" || intent.Backend == config.KernelBackendAuto
+	if e.GOOS != "linux" || (intent.Backend != config.KernelBackendShirudo && !auto) ||
+		(auto && intent.Mode == config.TetragonModeOff) {
 		return nil
 	}
 	read := e.ShirudoStatus
@@ -1308,7 +1325,10 @@ func (e *Env) shirudoTarget(ctx context.Context, intent tetragonIntent) *shirudo
 		}
 	}
 	status, err := read(ctx)
-	return &shirudoTarget{Status: status, Err: err}
+	if auto && (err != nil || !status.Enforcing()) {
+		return nil
+	}
+	return &shirudoTarget{Status: status, Err: err, Auto: auto}
 }
 
 // maxCustomerPolicies bounds the customer policies the CLI shows.
@@ -1995,7 +2015,11 @@ func shirudoFindings(target *shirudoTarget, add func(bool, string, tetragonFacts
 		add(true, kernelbackend.ReasonBackendUnavailable, tetragonFacts{Detail: config.KernelBackendShirudo + " (not a Shirudo-enforcing target)"})
 		return
 	}
-	add(false, kernelbackend.ReasonBackendShirudo, tetragonFacts{})
+	running := kernelbackend.ReasonBackendShirudo
+	if target.Auto {
+		running = kernelbackend.ReasonShirudoEnforcing
+	}
+	add(false, running, tetragonFacts{})
 	if _, loaded := target.Status.Shield(); !loaded {
 		add(true, shirudo.ReasonShieldNotLoaded, tetragonFacts{})
 	}

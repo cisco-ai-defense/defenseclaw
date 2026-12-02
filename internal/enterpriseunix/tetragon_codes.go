@@ -107,6 +107,9 @@ const (
 	codeTetragonTCPAPI = "tetragon_tcp_api"
 	// codeShirudoVerdict: shirudo status reports degraded or tampered.
 	codeShirudoVerdict = "shirudo_verdict"
+	// codeShirudoPause: kernel pause refused on a Shirudo backend, whose
+	// shield takes no run-time input.
+	codeShirudoPause = "shirudo_pause_is_an_unload"
 	// codeTetragonUntrusted is the helper's reason for refusing an endpoint
 	// that is not root-owned or is writable by others.
 	codeTetragonUntrusted = "tetragon_untrusted_endpoint"
@@ -260,6 +263,14 @@ var tetragonCodes = map[string]tetragonCodeText{
 	kernelbackend.ReasonBackendShirudo: {Message: func(tetragonFacts) string {
 		return "enterprise.kernel.backend is shirudo and this host is a Shirudo-enforcing target (Preview: the DefenseClaw agent shield" +
 			" enforces in the kernel and the sensor helper loads no Tetragon policy); nothing to do"
+	}},
+	kernelbackend.ReasonShirudoEnforcing: {Message: func(tetragonFacts) string {
+		return "enterprise.kernel.backend is auto and this host is a Shirudo-enforcing target, where Tetragon cannot load its programs:" +
+			" the sensor helper runs the Shirudo backend (Preview: the DefenseClaw agent shield enforces in the kernel); nothing to do"
+	}},
+	codeShirudoPause: {Message: func(tetragonFacts) string {
+		return "kernel pause does not pause the DefenseClaw agent shield: it takes no run-time input, so nothing was written;" +
+			" to pause it, load the shield's signed unload with shirudo-runtime upatch load (Shirudo measures it), and load the shield again to resume"
 	}},
 	shirudo.ReasonShieldNotLoaded: {Message: func(tetragonFacts) string {
 		return "the DefenseClaw agent shield is not loaded on this Shirudo target (no kernel control is enforced); build it from" +
