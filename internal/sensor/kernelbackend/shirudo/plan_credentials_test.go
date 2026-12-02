@@ -127,9 +127,7 @@ func TestBuildPlanCredentialTetragonParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, control := range in.Catalog.OptIn {
-		if control.ID != gcloudID {
-			in.Controls = append(in.Controls, control.ID)
-		}
+		in.Controls = append(in.Controls, control.ID)
 	}
 	tetra, err := kernelpolicy.Compile(kernelpolicy.Input{
 		Enrollment: kernelpolicy.Enrollment{Rows: []kernelpolicy.Enrolled{{UID: 1001, Home: home, Connector: "codex"}}},
@@ -147,8 +145,8 @@ func TestBuildPlanCredentialTetragonParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(shield.rules) != 6 {
-		t.Fatalf("got %d rules, want the hook rule and five credential rules", len(shield.rules))
+	if len(shield.rules) != 7 {
+		t.Fatalf("got %d rules, want the hook rule and six credential rules", len(shield.rules))
 	}
 	paths := tetra.Policies[i].Paths
 	controlByIndex := make(map[uint16]string, len(shield.rules))
@@ -181,13 +179,36 @@ func TestBuildPlanCredentialTetragonParity(t *testing.T) {
 	}
 }
 
-func TestBuildPlanGcloudFailsClosedAtBaseEncoder(t *testing.T) {
+// The gcloud application default credentials file (36 bytes) is an exact
+// long name: it is planned and matches exactly, never as a wildcard.
+func TestBuildPlanGcloudExactLongName(t *testing.T) {
 	in := catalogPlanInput(t)
 	in.Controls = []string{gcloudID}
 	p, err := BuildPlan(in)
-	if !errors.Is(err, ErrLimit) || !strings.Contains(err.Error(), gcloudID) ||
-		len(p.Agents)+len(p.Targets)+len(p.rules) != 0 {
-		t.Fatalf("got %+v, %v, want the exact-name limit and no policy", p, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := in.Homes[1001]
+	want := filepath.Join(home, ".config", "gcloud", "application_default_credentials.json")
+	matched := false
+	for _, target := range p.Targets {
+		if target.File.Match(want) {
+			matched = true
+		}
+		for _, near := range []string{want + ".bak", filepath.Join(home, ".config", "gcloud", "application_default_credentials.jsonx"),
+			filepath.Join(home, ".config", "gcloud", "application_default_credentials_json")} {
+			if target.File.Match(near) {
+				t.Errorf("target %s also matches %s", target.File, near)
+			}
+		}
+		for _, part := range target.File.Part {
+			if part.Used && part.Wildcard {
+				t.Errorf("target %s has a wildcard part", target.File)
+			}
+		}
+	}
+	if !matched {
+		t.Fatalf("no target matches %s: %+v", want, p.Targets)
 	}
 }
 

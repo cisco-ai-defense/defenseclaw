@@ -326,8 +326,8 @@ func literalPattern(file string) (Pattern, error) {
 		return Pattern{}, fmt.Errorf("%w: path needs more than %d components", ErrLimit, Depth)
 	}
 	for part := range strings.SplitSeq(file, "/") {
-		if len(part) > GlobMax {
-			return Pattern{}, fmt.Errorf("%w: path component exceeds %d bytes", ErrLimit, GlobMax)
+		if len(part) > ExactMax {
+			return Pattern{}, fmt.Errorf("%w: path component exceeds %d bytes", ErrLimit, ExactMax)
 		}
 	}
 	return ParsePattern(file)

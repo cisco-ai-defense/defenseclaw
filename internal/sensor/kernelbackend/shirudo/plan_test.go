@@ -249,7 +249,7 @@ func TestBuildPlanRejectsUnrepresentableInputs(t *testing.T) {
 			in.Catalog.OptIn[0].Files = []string{strings.Repeat("a/", Depth) + "settings.json"}
 		}, "components"},
 		{"long component", func(in *PlanInput) {
-			in.Catalog.OptIn[0].Files = []string{".codex/" + strings.Repeat("a", GlobMax+1)}
+			in.Catalog.OptIn[0].Files = []string{".codex/" + strings.Repeat("a", ExactMax+1)}
 		}, "bytes"},
 		{"missing home", func(in *PlanInput) { in.Catalog.OptIn[0].Files = []string{".codex/hooks.json"} }, "absolute home"},
 	} {
