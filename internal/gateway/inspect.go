@@ -1271,6 +1271,13 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 			return !wrappedProgramRule(f.RuleID)
 		}))
 	}
+	if twin, ok := argvTextTwinRequest(action); ok {
+		// A generic tool's command given as a word list ({"argv": [...]},
+		// a spawn program and its list) is judged by every reading as its
+		// text too; a finding only the text gets marks the call unread, for
+		// review, and never takes the text's verdict (rel-1-0-10:GAP-2440).
+		findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), action.EnforcementCapable)
+	}
 	if claims != nil && (claims.cut || twinsCut) {
 		// Its kit claims were cut: a word or argument past the cut may
 		// write through a link the laptop follows and blocks, so the call

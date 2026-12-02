@@ -119,6 +119,9 @@ type patchSchema struct {
 	on       bool
 	cwd      string
 	codeBody bool
+	// spawnShape reads a program word beside an argument list as one argv
+	// (joinSpawnProgram): set on a tool with no argument contract.
+	spawnShape bool
 }
 
 func extractArgsForTool(raw json.RawMessage, tool string) extractedInput {
@@ -309,7 +312,7 @@ func extractArgsForToolAt(raw json.RawMessage, tool, cwd string) extractedInput 
 		// provider command through generic command-field extraction.
 		return extractExactAWSCLIArgs(raw)
 	}
-	return extractArgsAtSchema(raw, 0, patchSchema{on: isApplyPatchTool(tool), cwd: cwd, codeBody: !KnownTool(tool)})
+	return extractArgsAtSchema(raw, 0, patchSchema{on: isApplyPatchTool(tool), cwd: cwd, codeBody: !KnownTool(tool), spawnShape: !KnownTool(tool)})
 }
 
 // exactTerminalKeystrokesTool identifies the one reviewed terminal-control
@@ -1112,7 +1115,53 @@ func extractJSONObject(
 			mergeNestedExtractedValue(&out, value, projectionDepth, patch)
 		}
 	}
+	if patch.spawnShape {
+		joinSpawnProgram(&out)
+	}
 	return out
+}
+
+// joinSpawnProgram reads the spawn shape of a tool ActionFacts has no
+// argument contract for (an MCP or other generic tool): a program named
+// under a command key beside an argument list ({"command": "cp", "args":
+// [...]}, as child_process.spawn and execFile take them) runs as the one argv
+// PROGRAM ARGS. Read as two sources of one command, the program was dropped
+// and the list was read as the command (rel-1-0-10:GAP-2440). A list that
+// already starts with the program (an execve argv) is that argv. A command
+// text that is more than one program word stays a second source.
+func joinSpawnProgram(out *extractedInput) {
+	if out.command == "" || len(out.argv) == 0 ||
+		len(out.unreadCommands) != 0 || len(out.unreadArgvs) != 0 ||
+		!SpawnProgramWord(out.command) {
+		return
+	}
+	if out.argv[0] != out.command {
+		out.argv = append([]string{out.command}, out.argv...)
+	}
+	out.command = ""
+}
+
+// SpawnProgramWord reports a command value that names one program, as the
+// command of a spawn call does: one word, with no blank and no shell syntax.
+func SpawnProgramWord(text string) bool {
+	return text != "" && strings.IndexFunc(text, unicode.IsSpace) < 0 &&
+		!strings.ContainsAny(text, ";&|<>()`$\"'*?[]{}#!=")
+}
+
+// ArgumentArgv is the argv a tool call's arguments give its command as, a
+// word list ({"argv": [...]}, {"args": [...]}, a spawn program and its
+// list), as the reader reads it, with the folder the arguments name; ok is
+// false when the call's command is given any other way, or more than once.
+func ArgumentArgv(input Input) (argv []string, cwd string, ok bool) {
+	if input.Command != "" || len(input.Argv) != 0 {
+		return nil, "", false
+	}
+	extracted := extractArgsForToolAt(input.Args, input.Tool, patchCallCWD(input))
+	if extracted.command != "" || len(extracted.argv) == 0 ||
+		len(extracted.unreadCommands) != 0 || len(extracted.unreadArgvs) != 0 {
+		return nil, "", false
+	}
+	return cloneSlice(extracted.argv), extracted.cwd, true
 }
 
 // codeBodyKey is the argument key that carries a program body a code tool
