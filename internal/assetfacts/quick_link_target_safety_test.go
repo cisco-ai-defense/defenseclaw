@@ -27,6 +27,7 @@ func TestQuickLinkTargetChecksTheResolvedShareAndEveryRestPart(t *testing.T) {
 		s := newEntryScan(home, "")
 		s.realDirs[proj] = true
 		s.realDirs[sub] = true
+		s.realDirs[plain] = true
 		return s
 	}
 	old := ShareGate

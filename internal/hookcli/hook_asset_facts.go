@@ -35,6 +35,12 @@ import (
 // since the gateway judges the folder a link ends in whatever connector's call
 // followed it; only Claude Code, Codex and Copilot also report skills selected
 // by name, MCP servers and skill text.
+// AssetFactsForManagedHook reads the facts sent by a standalone managed hook.
+// The gateway's subprocess route test uses this same reader with hookexec.
+func AssetFactsForManagedHook(connector string, payload []byte) string {
+	return hookAssetFacts(connector, payload)
+}
+
 func hookAssetFacts(connector string, payload []byte) string {
 	connector = strings.ToLower(strings.TrimSpace(connector))
 	selects := connector == "claudecode" || connector == "codex" || connector == "copilot"

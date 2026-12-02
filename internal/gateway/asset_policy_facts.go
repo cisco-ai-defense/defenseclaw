@@ -500,7 +500,27 @@ func (a *APIServer) skillFolderRefsDecision(
 	// A standalone hook that walked the call's link-following tree reads and
 	// pattern words with this home reports what they reached: the tree is
 	// walked once per call, not again inside the same answer time.
-	hookWalked := facts.SkillWalksHome != "" && home != "" && sameCleanPath(facts.SkillWalksHome, home) &&
+	// The header is a claim by a same-account process, not an admission proof.
+	// Reuse its walk only when a reported folder is independently guarded and
+	// the resulting decision blocks. An omitted or forged list cannot make a
+	// call that the gateway would refuse into an allow.
+	blockingTier := managed.IsManagedEnterprise(cfg.DeploymentMode) || strict
+	claimedGuarded := false
+	if blockingTier {
+		knownRoots := assetfacts.KnownSkillRoots(home, cwd)
+		for _, dir := range facts.SkillLinksUnmodeled {
+			parent := filepath.Dir(dir)
+			if !slices.ContainsFunc(knownRoots, func(root string) bool { return sameCleanPath(parent, root) }) {
+				continue
+			}
+			ref := assetfacts.FolderRef{Dir: dir, Name: filepath.Base(dir), Linked: true, Unmodeled: true}
+			if a.unmodeledSkillRefGuarded(ctx, cfg, connector, ref, facts) {
+				claimedGuarded = true
+				break
+			}
+		}
+	}
+	hookWalked := claimedGuarded && facts.SkillWalksHome != "" && home != "" && sameCleanPath(facts.SkillWalksHome, home) &&
 		facts.SkillWalksDigest != "" && facts.SkillWalksDigest == assetfacts.SkillWalkCallDigest(toolName, toolInput, home, cwd)
 	refsAndCut := assetfacts.SkillFolderRefsAndCut
 	if hookWalked {
