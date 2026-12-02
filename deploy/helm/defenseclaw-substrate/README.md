@@ -138,9 +138,44 @@ token service it does not name:
 ## Signed policy bundles
 
 A bundle is signed with `defenseclaw-gateway enterprise bundle sign --platform linux --device-group <cluster group>` from a
-directory whose `config.yaml` holds only `guardrail.profiles` (description and `sandbox`) and `guardrail.profile_assignments`
-with `match.substrate`. It is applied to a stage: named atespaces, or `all` for every other atespace. The controller layers a
-stage's active bundle over `config.yaml` for its atespaces; `substrate.admin` still tightens every profile.
+directory whose `config.yaml` holds `config_version: 9`, `deployment_mode: managed_enterprise` and, for the cluster, only
+`guardrail.profiles` (description and `sandbox`) and `guardrail.profile_assignments` with `match.substrate`. Sign it for
+`--platform linux` only: the other platforms refuse guardrail profiles. The other `sign` flags are the usual ones (`--in DIR`,
+`--out FILE`, `--tenant`, `--version`, `--created-by`, and `--key` with `--key-id`). On a Windows or macOS workstation, run
+`sign` with `DEFENSECLAW_ENTERPRISE_PROFILE=standalone` set: without it, `sign` reads the file as a Secure Client config there
+and refuses `config_version: 9`. For example:
+
+```yaml
+config_version: 9
+deployment_mode: managed_enterprise
+guardrail:
+  profiles:
+    eng:
+      description: Engineering agents
+      sandbox:
+        egress_allow_only: [github.com, pypi.org]
+  profile_assignments:
+    - profile: eng
+      match:
+        substrate:
+          atespaces: [team-a]
+```
+
+`sign` warns that the `sandbox`, `observability`, `asset_policy` and `machine_policy` sections are absent; the cluster does
+not read them from a bundle. `bundle apply` refuses an assignment with any other `match` key (`groups`, `users`, ...) with
+`not_substrate_policy`.
+
+The bundle is applied to a stage: named atespaces, or `all` for every other atespace. The controller layers a stage's active
+bundle over `config.yaml` for its atespaces: a bundle profile replaces the `sandbox` section of the profile of the same name
+(or adds the profile), and the bundle's assignments replace the `match.substrate` assignments of `config.yaml`.
+`substrate.admin` still tightens every profile.
+
+**Launcher atespaces.** An agent started with `defenseclaw substrate run` in a launcher atespace
+(`substrate.launcher_atespaces`) gets the person's profile: the `config.yaml` assignment that selects the person (by group or
+user), or the launcher atespace's own profile. `match.substrate` assignments, of `config.yaml` or of a bundle, select only
+agents the launcher did not start, so a bundle assignment that names a launcher atespace changes nothing there, even when the
+stage is enforced. To change what launcher agents get with a bundle, redefine their profile by name (for example `eng`): the
+bundle's `sandbox` section then applies to every launcher agent with that profile in the stage's atespaces.
 
 1. Create the anchors Secret (key `bundle-anchors.json`, the enterprise anchors format) and give only administrators access to
    it: `kubectl -n <ns> create secret generic defenseclaw-bundle-anchors --from-file=bundle-anchors.json`.
@@ -211,7 +246,12 @@ bundles:
   rollback as a revision in status pending-rollback (it writes the revision before it runs the hook), and every later
   `helm upgrade` fails with another operation in progress. Clear it with `helm -n NAMESPACE rollback RELEASE N`, where N is the
   revision `helm -n NAMESPACE history RELEASE` shows as deployed: that release passes the check and nothing changes. Every failed
-  pre-rollback hook says this too. If the store-state ConfigMap itself cannot be parsed, every rollback fails the same
+  1.0.11 or later pre-rollback hook that refuses, or cannot read the store state, says this too; a 1.0.10 hook prints
+  only the error, and the steps are the same. The hook that runs is the one of the release you roll back to, before helm
+  applies that release's objects, so it runs as that release's own hook account (`defenseclaw-store-check`, created for
+  the hook and deleted once it succeeds) and never relies on the RBAC of the release you roll back from. A modified chart
+  whose pre-rollback hook runs as `defenseclaw-hooks` fails with a 403 on the store-state ConfigMap under a 1.0.11 Role;
+  recover as above. If the store-state ConfigMap itself cannot be parsed, every rollback fails the same
   way, so repair it first (`kubectl -n NAMESPACE edit configmap defenseclaw-store-state`: set `schema_version` to the
   schema the store is at, or delete the ConfigMap and the leader writes a new one), then clear the revision. helm prints only that the hook failed; the refusal, with these steps, is in
   `kubectl -n NAMESPACE logs job/defenseclaw-pre-rollback`.

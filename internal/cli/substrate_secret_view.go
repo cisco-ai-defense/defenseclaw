@@ -76,16 +76,25 @@ func substrateSince(t *time.Time, now time.Time) string {
 }
 
 // substrateExpiresSoon reports a usable binding that expires within the
-// warning window, with the days left (rounded up).
-func substrateExpiresSoon(sec api.Secret, now time.Time) (int, bool) {
+// warning window, with the time left in words, rounded up: hours under a
+// day ("1 hour", "5 hours"), else days ("1 day", "3 days"), so a 1-hour
+// expiry no longer reads "1 days" (GAP-1180).
+func substrateExpiresSoon(sec api.Secret, now time.Time) (string, bool) {
 	if sec.Expires == nil || sec.Expires.IsZero() || sec.Reason != "" {
-		return 0, false
+		return "", false
 	}
 	d := sec.Expires.Sub(now)
 	if d <= 0 || d > substrateExpiryWarning {
-		return 0, false
+		return "", false
 	}
-	return int(math.Ceil(d.Hours() / 24)), true
+	n, unit := int(math.Ceil(d.Hours()/24)), "day"
+	if d < 24*time.Hour {
+		n, unit = int(math.Ceil(d.Hours())), "hour"
+	}
+	if n == 1 {
+		return "1 " + unit, true
+	}
+	return fmt.Sprintf("%d %ss", n, unit), true
 }
 
 // substrateReasonText is the reason table message for code with the

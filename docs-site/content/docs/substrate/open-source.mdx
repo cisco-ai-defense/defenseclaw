@@ -218,6 +218,17 @@ defenseclaw substrate run claude
 
 The launcher creates an actor, copies your project up (secret files such as `.env` and keys are held back, as in OpenShell copy mode), waits for it to start, and connects your terminal. Every agent gets a name nobody had before: the agent's command plus a random suffix. `--name` sets a readable start.
 
+**Files held back by name.** These never go up, at any depth in the folder:
+
+- Environment files: `.env`, `.env.*`, `*.env`, `.envrc` (templates such as `.env.example` go up).
+- Tool credentials: `.netrc`, `_netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, `.pgpass`, `.my.cnf`, `.htpasswd`, `.vault-token`, `.dockercfg`, `.dockerconfigjson`, `.boto`, `.s3cfg`, `.config/gh/hosts.yml`, `.m2/settings.xml`, `.m2/settings-security.xml`, `credentials.tfrc.json`, `wp-config.php`, `.secret_key_base`, and Ansible vault password files (`.ansible-vault-pass*`, `.vault_pass*`, `.vault-pass*`).
+- Credential and secret files: `credentials`, `credentials.json`, `.yml`, `.yaml`, `.toml` and `.db`, `application_default_credentials.json`, `client_secret*.json`, `auth.json`, `secrets.json`, `.yml`, `.yaml` and `.toml`, `.secrets`, service account keys (`service-account*.json`, `serviceaccount*.json`, `*-service-account.json`, `*serviceAccountKey*.json`), `kubeconfig`, Terraform variables and state (`*.tfvars`, `*.tfvars.json`, `*.tfstate`, `*.tfstate.backup`).
+- Keys and stores: `id_rsa*`, `id_dsa*`, `id_ecdsa*`, `id_ed25519*` (not `*.pub`), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.p8`, `*.jks`, `*.keystore`, `*.kdbx`, `*.ppk`, `*.ovpn`.
+- Folders: `.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker`, `.azure`, `.oci`, `.password-store`, and `.git`.
+- A backup copy of any of these (`.bak`, `.backup`, `.old`, `.orig`, `.save` or a trailing `~`), and a name with trailing spaces or dots.
+
+Other files go up as they are, apart from the credentials the content scan below replaces. Hold back more with `--exclude`; share a held-back file on purpose with `--unmask PATH`.
+
 ```text
 Started dc-eng/claude-b66c97d1 (Claude Code, profile eng).
 Copying this folder into the agent...

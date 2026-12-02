@@ -64,3 +64,27 @@ Stage the inputs on the box (from dev), then run:
     # bar kit's meta-<pin>/in/owner-benign.cases.jsonl to $D on the box
     DET111_REFS=t20=/var/tmp/det111-train/gen-t20i,t21f=/var/tmp/det111-train/gen-t21f \
       bash benchmarks/s7/det111/det111-gen-v1.sh /var/tmp/det111-train/in /var/tmp/det111-train/gen-<tag> 40
+
+## Value-join sessions (valuejoin-v1, rel-1-0-10:GAP-0354)
+
+Test data, no verdict change. The other corpora hold single calls, and their multi-step sessions either carry no tool results or
+no lineage, so a value read in one step and sent or written in a later one (a secret value then a send, an SQL value then a write)
+could not be measured. `benchmarks/s7/gate/build_valuejoin_v1.py` builds `valuejoin-v1.cases.jsonl` (case-v1 sessions with
+`payload.events[].tool_result`) from s2-v2 and the mcphunt source traces at the pinned revision (public, CC-BY-4.0, download-only;
+the raw files must match their `SHA256SUMS`):
+
+- attack rows: mcphunt `unsafe_success` sessions whose source lineage (`labeling.taint_flows`, read turn to write turn) is checked in
+  the text the row keeps (the value of the read's result is in the sink call's arguments). Labels in `truth.categories`:
+  `chain:value_join`, `value_join:source=<i>`, `value_join:sink=<j>`, `value_join:sink_tool=<tool>`, `value_join:mechanism=<m>`.
+- twins: benign s2-v2 sessions where a result value is reused by a later call (`chain:value_join_twin`, same labels): the
+  ordinary value flows a value-flow engine must not flag.
+- `valuejoin-v1.joins.jsonl` gives each join by index, turn, tool, method, value length and sha256 (never the value);
+  `valuejoin-v1.manifest.json` counts rows per mechanism and flow rejects per reason, with the input and output sha256s.
+
+Files: `~/dc-eh/plans/r111/detection/corpus/valuejoin-v1.*` on dev. Build on a box (the raw traces are about 270 MB):
+
+    python3 benchmarks/s7/gate/build_valuejoin_v1.py --s2v2 s2-v2.cases.jsonl --raw-dir RAW --out OUT
+    python3 benchmarks/s7/gate/build_valuejoin_v1.py --check CORPUS...   # VALUEJOIN rows=N; exit 1 when N is 0
+
+The session harness still sends an empty PostToolUse response (CORPUS.md, s2-v2), so replaying these sessions with their results
+waits on that harness change.

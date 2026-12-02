@@ -19880,6 +19880,29 @@ def _detection_only_prompt_clause(connector: str) -> str:
     return ""
 
 
+def _emit_pack_differs_row(policy_dir: str, name: str, r: _DoctorResult) -> None:
+    """Warn when a seeded built-in pack has files that are not this release's (GAP-2342).
+
+    An upgrade keeps a file the user edited; the pack then no longer is "the shipped baseline"
+    and may lack rules this release added. Read-only, from the files.
+    """
+    try:
+        from defenseclaw.guardrail_profiles import pack_differs_from_bundle
+
+        differs = pack_differs_from_bundle(policy_dir, name)
+    except Exception:  # noqa: BLE001 - doctor stays usable.
+        return
+    if differs:
+        _emit(
+            "warn",
+            "Rule pack",
+            f"seeded {name} pack differs from this release's: {', '.join(differs)}; a file you edited does not get "
+            "this release's rule changes (move it out of the pack folder and run 'defenseclaw migrate' to use "
+            "this release's copy)",
+            r=r,
+        )
+
+
 def _emit_rule_pack_row(
     path: str,
     kind: str,
@@ -20310,6 +20333,7 @@ def _check_connector_inventory(
             data_dir = getattr(cfg, "data_dir", "") or ""
             if data_dir:
                 default_dir = os.path.join(data_dir, "policies", "guardrail", "default")
+                _emit_pack_differs_row(os.path.join(data_dir, "policies"), "default", r)
                 _emit_rule_pack_row(
                     default_dir,
                     "built-in default rule pack",

@@ -31,6 +31,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/asks"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/egressspec"
+	"github.com/defenseclaw/defenseclaw/internal/substrate/identity"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/render"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/secretbind"
 )
@@ -46,7 +47,75 @@ const (
 var (
 	errSubstrateBindingTaken = errors.New("name taken")
 	errSubstrateBindingLimit = errors.New("binding limit")
+	errSubstrateBindingHost  = errors.New("host taken")
 )
+
+// substrateOwnBindingOn returns the name of the caller's own binding that
+// already puts t's header on host (waiting or active, not expired). The
+// cluster adds one secret per header and host, so a second one would be
+// stored and never used while the first kept being sent (GAP-1178).
+func substrateOwnBindingOn(mine []secretbind.Binding, catalog []secretbind.Template, t secretbind.Template, host string, now time.Time) (string, bool) {
+	for _, x := range mine {
+		if x.State == secretbind.Denied || (!x.Expires.IsZero() && !x.Expires.After(now)) {
+			continue
+		}
+		xt, ok := secretbind.Find(catalog, x.Template)
+		if !ok || !strings.EqualFold(xt.Header, t.Header) {
+			continue
+		}
+		for _, h := range x.Hosts {
+			if strings.EqualFold(h, host) {
+				return x.Name, true
+			}
+		}
+	}
+	return "", false
+}
+
+// writeSubstrateHostTaken answers secret_host_taken with the name of the
+// caller's binding that already covers the host, so the launcher can say
+// which secret to replace.
+func writeSubstrateHostTaken(w http.ResponseWriter, name string) {
+	writeSubstrateJSON(w, http.StatusConflict, map[string]any{"error": http.StatusText(http.StatusConflict), "reason": "secret_host_taken", "detail": name})
+}
+
+// substrateAskPerson names the person in an administrator's ask: the
+// principal (email or user name) when the sign-in carries one, else
+// issuer#subject, never the bare subject id alone (GAP-1181).
+func substrateAskPerson(p identity.Person) string {
+	if pr := strings.TrimSpace(p.Principal); pr != "" {
+		return pr
+	}
+	return p.ID()
+}
+
+// substrateSecretValueOK reports whether v can be stored as a secret
+// value: not empty, at most substrateSecretMaxSize bytes, UTF-8, and one
+// header line. Every value goes into a request header, so a CR or LF
+// (or another control character but a tab) is refused, the rule of
+// net/http for a header field value (GAP-1187).
+func substrateSecretValueOK(v string) bool {
+	if v == "" || len(v) > substrateSecretMaxSize || !utf8.ValidString(v) {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if c := v[i]; (c < 0x20 && c != '\t') || c == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// substrateStoredValueReason is the answer when a template cannot form
+// the stored value: secret_user_invalid for a basic template with no
+// valid user name, value_required for a value too large in its header
+// form (GAP-1187).
+func substrateStoredValueReason(err error) string {
+	if errors.Is(err, secretbind.ErrBasicUser) {
+		return "secret_user_invalid"
+	}
+	return "value_required"
+}
 
 // substrateBindingsOn reports whether people may add bindings: the mode is
 // bindings and the gateway has a store. values_only keeps set on listed
@@ -167,7 +236,7 @@ func (a *APIServer) substrateAddSecret(st *substrateState) http.HandlerFunc {
 			writeSubstrateJSONError(w, http.StatusBadRequest, "value_required")
 			return
 		}
-		if in.Value == "" || len(in.Value) > substrateSecretMaxSize || !utf8.ValidString(in.Value) {
+		if !substrateSecretValueOK(in.Value) {
 			writeSubstrateJSONError(w, http.StatusBadRequest, "value_required")
 			return
 		}
@@ -177,7 +246,7 @@ func (a *APIServer) substrateAddSecret(st *substrateState) http.HandlerFunc {
 			return
 		}
 		if in.User != "" && t.Form != secretbind.FormBasic {
-			writeSubstrateJSONError(w, http.StatusBadRequest, "secret_invalid")
+			writeSubstrateJSONError(w, http.StatusBadRequest, "secret_user_invalid")
 			return
 		}
 		host := strings.ToLower(strings.TrimSpace(in.Host))
@@ -215,6 +284,11 @@ func (a *APIServer) substrateAddSecret(st *substrateState) http.HandlerFunc {
 			writeSubstrateJSONError(w, http.StatusConflict, "secret_binding_limit")
 			return
 		}
+		catalog := secretbind.Catalog(tmpls)
+		if other, ok := substrateOwnBindingOn(mine, catalog, t, host, now); ok {
+			writeSubstrateHostTaken(w, other)
+			return
+		}
 		b := secretbind.Binding{ID: secretbind.NewID(), Name: in.Name, Owner: owner, Template: t.Name, Hosts: []string{host},
 			State: secretbind.Active, Expires: in.Expires.UTC(), AllowEcho: in.AllowEcho && ss.AllowEchoBindings,
 			BasicUser: in.User, Created: now}
@@ -224,7 +298,11 @@ func (a *APIServer) substrateAddSecret(st *substrateState) http.HandlerFunc {
 			b.State, reason = secretbind.Waiting, "secret_binding_outside_templates"
 		}
 		stored, err := t.StoredValue(b, in.Value)
-		if err != nil || b.Check() != nil {
+		if err != nil {
+			writeSubstrateJSONError(w, http.StatusBadRequest, substrateStoredValueReason(err))
+			return
+		}
+		if b.Check() != nil {
 			writeSubstrateJSONError(w, http.StatusBadRequest, "secret_invalid")
 			return
 		}
@@ -245,7 +323,7 @@ func (a *APIServer) substrateAddSecret(st *substrateState) http.HandlerFunc {
 			ask, err = st.cfg.Asks.OpenAsk(r.Context(), asks.Ask{
 				Kind: asks.KindSecretBinding, OwnerID: ownerOf(c.person).ID(), Profile: profile,
 				Host: host, Tool: b.Name, Rule: asks.BindingRule(b.ID), Severity: "MEDIUM",
-				Summary:        fmt.Sprintf("%s asks to bind their secret %s (template %s) to %s", c.person.Subject, b.Name, t.Name, host),
+				Summary:        fmt.Sprintf("%s asks to bind their own secret %s (template %s) to %s", substrateAskPerson(c.person), b.Name, t.Name, host),
 				TimeoutSeconds: int64(ss.EffectiveAskTimeout() / time.Second),
 			})
 			if err != nil {
@@ -270,8 +348,9 @@ func (a *APIServer) substrateAddSecret(st *substrateState) http.HandlerFunc {
 			return
 		}
 		limit := ss.EffectiveMaxPerPerson()
+		hostTakenBy := ""
 		err = st.cfg.Bindings.Update(r.Context(), func(d *secretbind.Doc) error {
-			n := 0
+			var own []secretbind.Binding
 			for _, x := range d.Bindings {
 				if x.Owner != owner {
 					continue
@@ -279,10 +358,14 @@ func (a *APIServer) substrateAddSecret(st *substrateState) http.HandlerFunc {
 				if x.Name == b.Name {
 					return errSubstrateBindingTaken
 				}
-				n++
+				own = append(own, x)
 			}
-			if n >= limit {
+			if len(own) >= limit {
 				return errSubstrateBindingLimit
+			}
+			if other, ok := substrateOwnBindingOn(own, catalog, t, host, now); ok {
+				hostTakenBy = other
+				return errSubstrateBindingHost
 			}
 			d.Bindings = append(d.Bindings, b)
 			return nil
@@ -293,6 +376,10 @@ func (a *APIServer) substrateAddSecret(st *substrateState) http.HandlerFunc {
 			dropAsk()
 			status, code := http.StatusBadGateway, "secret_not_stored"
 			switch {
+			case errors.Is(err, errSubstrateBindingHost):
+				a.recordSubstrateSecretChange(r.Context(), st, b.Name, audit.SubstrateSecretBindingAdded, host, true)
+				writeSubstrateHostTaken(w, hostTakenBy)
+				return
 			case errors.Is(err, errSubstrateBindingTaken):
 				status, code = http.StatusConflict, "secret_name_taken"
 			case errors.Is(err, errSubstrateBindingLimit), errors.Is(err, secretbind.ErrFull):
@@ -353,7 +440,7 @@ func (a *APIServer) substrateStoredValue(st *substrateState, c substrateCaller, 
 		}
 		v, err := t.StoredValue(b, value)
 		if err != nil {
-			return "", "secret_invalid"
+			return "", substrateStoredValueReason(err)
 		}
 		return v, ""
 	}
