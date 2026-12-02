@@ -516,6 +516,22 @@ func linkTargetExists(fsys FS, target string) bool {
 	return err == nil
 }
 
+// DescendantPaths resolves a catalog control's per-home file names and
+// the directory entries used by name-changing operations. Homes must already
+// be resolved. Both kernel backends use this to apply the same home boundary
+// and symlink rules before translating paths into their own match format.
+func DescendantPaths(fsys FS, homes []string, control kernel.Control) (files, links, folders, notes []string) {
+	files, _, notes = pathsWith(fsys, homes, control.Files, nil, descendantsUsable)
+	if control.Access == kernel.AccessWrite {
+		// Removing or replacing a link frees the name the agent reads.
+		var linkNotes []string
+		links, linkNotes = linkNamesOf(fsys, homes, control.Files, toSet(files))
+		notes = append(notes, linkNotes...)
+	}
+	folders = foldersOf(append(append([]string(nil), files...), links...), homes)
+	return
+}
+
 // descendantsHomes are the homes the opt-in controls name. Enforce scope
 // already names one home (the binary user's). A monitor scope names only the
 // homes of the users its anchor follows: the owners of its live root pids, or
@@ -1020,26 +1036,15 @@ func compileDescendants(fsys FS, in Input, scope Scope, homes map[int]string, op
 	homeDirs := descendantsHomes(in, a, homes)
 	var readFiles, writeFiles, writePostfixes, folders, linkNames []string
 	for _, control := range optin {
-		exact, _, n := pathsWith(fsys, homeDirs, control.Files, nil, descendantsUsable)
+		exact, names, dirs, n := DescendantPaths(fsys, homeDirs, control)
 		notes = append(notes, n...)
 		for _, p := range exact {
 			meta.Paths.Exact[p] = control.ID
 		}
-		var names []string
-		if control.Access == kernel.AccessWrite {
-			// A link on the way to a hook file: removing or replacing it
-			// would free the name the agent reads.
-			var n []string
-			names, n = linkNamesOf(fsys, homeDirs, control.Files, toSet(exact))
-			notes = append(notes, n...)
-			for _, p := range names {
-				meta.Paths.Exact[p] = control.ID
-			}
-			linkNames = append(linkNames, names...)
+		for _, p := range names {
+			meta.Paths.Exact[p] = control.ID
 		}
-		// Every folder a file (or a link to it) is in: renaming one renames
-		// the file.
-		dirs := foldersOf(append(append([]string(nil), exact...), names...), homeDirs)
+		linkNames = append(linkNames, names...)
 		for _, p := range dirs {
 			if _, named := meta.Paths.Exact[p]; !named {
 				meta.Paths.Exact[p] = control.ID

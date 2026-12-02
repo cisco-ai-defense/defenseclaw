@@ -123,6 +123,17 @@ func resolveInstall(fsys FS, row Enrolled, probe cliProbe, opts ResolveOptions) 
 	return install
 }
 
+// IsVersionedInstallPath reports whether a resolved native executable is
+// directly under a version directory the connector's install probe knows.
+func IsVersionedInstallPath(connector, home, exe string) bool {
+	for _, rel := range cliConnectors[connector].versionDirs {
+		if filepath.Dir(exe) == filepath.Join(home, filepath.FromSlash(rel)) {
+			return true
+		}
+	}
+	return false
+}
+
 // trustedExecutable resolves candidate and admits it only when it is a
 // regular executable file that no other account can change.
 //
