@@ -40,6 +40,8 @@ func TestGAP2600KitSendsTheSearchReadsOfTheActorFolder(t *testing.T) {
 		{"cd " + proj + " && rg --hidden -c M", []string{env}},
 		{"rg -uu -c M " + proj, []string{env}},
 		{"grep -r -c M " + proj, []string{env}},
+		{`g"r"ep -r -c M ` + proj, []string{env}},
+		{"/usr/bin/rg --hidden -c M " + proj, []string{env}},
 		{"rg -c M " + proj, nil},
 		{"grep -r -c M " + filepath.Join(proj, "clean"), nil},
 		{"echo hello", nil},
@@ -72,5 +74,19 @@ func TestGAP2600KitSearchReadsAreBounded(t *testing.T) {
 	got := searchReadsOf("grep -r M "+filepath.Join(root, "p"), root, filepath.Join(root, "home"))
 	if len(got) != MaxSearchReads || got[len(got)-1] != "" {
 		t.Fatalf("search reads %q: want %d with the file-unknown read last", got, MaxSearchReads)
+	}
+}
+
+// Only a call that may run a recursive search pays for the second parse.
+func TestGAP2600SearchReadsNeeded(t *testing.T) {
+	for command, want := range map[string]bool{
+		"rg --hidden K .": true, "grep -r K .": true, "egrep -r K .": true, "/usr/bin/rg K": true,
+		`g"r"ep -r K .`: true, `r\g K`: true, "gr\\\nep -r K .": true, "x=rg; $x K .": true, "$'\\x72g' K .": true,
+		"echo hello": false, "cat README.md": false, "git merge main": false, "go test ./...": false,
+		"for i in 1; do $C;f1(){ :;}; done": false,
+	} {
+		if got := searchReadsNeeded(command); got != want {
+			t.Errorf("%q: %v, want %v", command, got, want)
+		}
 	}
 }

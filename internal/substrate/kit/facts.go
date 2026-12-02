@@ -362,7 +362,7 @@ func addShellCommandFacts(f *Facts, connectorName, event string, payload []byte,
 		hookpaths.ActionMakePrivateKeyRead(command, cwd, home) {
 		f.Proofs = append(f.Proofs, ProofPrivateKeyRead)
 	}
-	if !unresolvedToolWorkdir {
+	if !unresolvedToolWorkdir && searchReadsNeeded(command) {
 		f.SearchReads = searchReadsOf(command, cwd, home)
 	}
 	var words []hookpaths.CommandPathWord
@@ -399,6 +399,28 @@ func addShellCommandFacts(f *Facts, connectorName, event string, payload []byte,
 		words = hookpaths.PlacedCommandPathWords(command, cwd, home)
 	}
 	addPlacedCommandWordFacts(f, words, cwd, home, len(f.Proofs) > 0, false, overBudget, memo)
+}
+
+// searchReadsNeeded reports a shell command that may run one of the
+// resolver's recursive searches (grep, egrep, fgrep, rg, ripgrep): only such
+// a call has reads the gateway cannot make, so only it pays for a second
+// parse in the actor (the hook facts budget, substrate-1 GAP-1153). It reads
+// the words as the shell joins them, quote bytes and line continuations
+// dropped (g"r"ep, r\g, gr\<newline>ep), the base name of a path
+// (/usr/bin/rg) and a word after = (x=rg; $x); a $'...' or $"..." word may
+// spell any name, so it counts too.
+func searchReadsNeeded(command string) bool {
+	if strings.Contains(command, "$'") || strings.Contains(command, "$\"") {
+		return true
+	}
+	joined := strings.NewReplacer("\\\r\n", "", "\\\n", "", "'", "", "\"", "", "\\", "").Replace(command)
+	for _, word := range strings.FieldsFunc(joined, func(r rune) bool { return strings.ContainsRune(" \t\r\n;&|()<>`{}=", r) }) {
+		switch filepath.Base(word) {
+		case "grep", "egrep", "fgrep", "rg", "ripgrep":
+			return true
+		}
+	}
+	return false
 }
 
 // searchReadsOf is Facts.SearchReads of a shell command run in cwd: the
