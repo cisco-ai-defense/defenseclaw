@@ -11225,8 +11225,8 @@ var wrappedProgramRules = map[string]bool{
 
 // withRaiseOnlyTwinFindings is findings with the findings of the plain
 // reading of a wrapped call (wrapperExactTwinRequest) that raise it: a rule
-// the call lacks is added, and an enforcing finding takes the place of the
-// calls finding of the same rule that may not enforce. The calls own
+// the call lacks is added, and a finding stronger by proof or severity takes
+// the place of the call's finding of the same rule. The call's own
 // findings are never folded away or replaced by a weaker one: the wrapped
 // form keeps a cell above its plain spelling (taskset 1 cp
 // ~/.git-credentials /tmp/x keeps its effects-lane block, where the plain
@@ -11243,7 +11243,9 @@ func withRaiseOnlyTwinFindings(findings, twin []RuleFinding) []RuleFinding {
 			if !foldsAStrongerEffectFinding(findings, plain) {
 				findings = append(findings, plain)
 			}
-		case plain.contributesToEnforcement() && !findings[index].contributesToEnforcement():
+		case findingEnforcementRank(plain) > findingEnforcementRank(findings[index]) ||
+			findingEnforcementRank(plain) == findingEnforcementRank(findings[index]) &&
+				guardrailSeverityRank(plain.Severity) > guardrailSeverityRank(findings[index].Severity):
 			findings[index] = withFloorRaiseOnlyOf(plain, findings[index])
 		}
 	}

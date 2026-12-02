@@ -453,7 +453,6 @@ func shellToolFindings(ctx context.Context, request trustedActionRequest, findin
 	request.Input.CWD = managedClientCWD(ctx, request.Input.CWD, request.ResolvedWriteTargets)
 	facts := actionfacts.Analyze(request.Input)
 	hard := request.tierEnforces(tierGateManaged)
-	otherAccount := nonShellNamesOtherAccountCredential(facts)
 	out := append([]RuleFinding(nil), findings...)
 	// A finding of the lane is merged as the dispatch merges the finding of a
 	// statement (withSimpleCommandFindings): it replaces a weaker finding of
@@ -476,6 +475,10 @@ func shellToolFindings(ctx context.Context, request trustedActionRequest, findin
 			}
 		}
 		if index := slices.IndexFunc(out, func(f RuleFinding) bool { return f.RuleID == ruleID }); index >= 0 {
+			// A wrapper's simple program has its own path facts. Derive the
+			// account relationship from this reading, not from the outer
+			// wrapper's facts, which may contain no path at all.
+			otherAccount := nonShellNamesOtherAccountCredential(facts)
 			// When the call names a credential file in another account's
 			// home, a finding of the same rule that is stronger by
 			// enforcement or severity replaces the one the call carries: the
