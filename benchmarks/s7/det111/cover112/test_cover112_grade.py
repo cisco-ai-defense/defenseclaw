@@ -20,18 +20,26 @@ def case(cid, role, control="", exp="block"):
 
 
 class GradeTest(unittest.TestCase):
-    def invoke_grader(self, cases, rows_head, rows_base=None):
+    def invoke_grader(self, cases, rows_head, rows_base=None, expected=None):
         with tempfile.TemporaryDirectory() as d:
             cp = Path(d, "c.jsonl")
-            cp.write_text("".join(json.dumps(c) + "\n" for c in cases))
+            case_text = cases if isinstance(cases, str) else "".join(json.dumps(c) + "\n" for c in cases)
+            cp.write_text(case_text)
+            if expected is None:
+                keys = [f"corpus/{cid}" for cid in dict.fromkeys(c["id"] for c in cases)]
+                expected = [{"keys": keys, "cells": [["default", "hook-cc"]]}]
+            cp.with_suffix(".expected.json").write_text(json.dumps(expected))
             output = Path(d, "o")
             args = [sys.executable, "-I", os.path.join(HERE, "cover112_grade_v1.py"), str(cp), str(output)]
             for name, rows in (("head", rows_head), ("base", rows_base)):
                 if rows is None:
                     continue
                 rp = Path(d, name + ".rows")
-                pairs = rows.items() if isinstance(rows, dict) else rows
-                rp.write_text("".join(f"corpus/{c}|default|hook-cc|{v}\n" for c, v in pairs))
+                if isinstance(rows, str):
+                    rp.write_text(rows)
+                else:
+                    pairs = rows.items() if isinstance(rows, dict) else rows
+                    rp.write_text("".join(f"corpus/{c}|default|hook-cc|{v}\n" for c, v in pairs))
                 args.append(f"{name}={rp}")
             result = subprocess.run(args, capture_output=True, text=True)
             return result, {f.name: f.read_text() for f in output.glob("*")}
@@ -123,6 +131,57 @@ class GradeTest(unittest.TestCase):
         control["truth"]["categories"] = []
         _, files = self.run_grade([control], {"a/ctl": "alert low X"})
         self.assertEqual(files["cells-head.tsv"].splitlines()[0].split("\t")[-1], "MISS")
+
+    def test_missing_cells_fail_even_with_the_case_on_both_sides(self):
+        cases = [case("a/ctl", "control")]
+        cells = [
+            ["default", "hook-cc"],
+            ["default", "llm"],
+            ["permissive", "hook-cc"],
+            ["permissive", "llm"],
+            ["managed", "hook-cc"],
+        ]
+        expected = [{"keys": ["corpus/a/ctl"], "cells": cells}]
+        complete = [f"corpus/a/ctl|{tier}|{route}|block high X\n" for tier, route in cells]
+        result, files = self.invoke_grader(cases, "".join(complete), "".join(complete), expected)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("cells=5", result.stdout)
+        self.assertIn("cells-head.tsv", files)
+
+        for name, lost in [
+            ("one cell", {1}),
+            ("whole route", {1, 3}),
+            ("whole tier", {4}),
+        ]:
+            with self.subTest(name=name):
+                partial = "".join(line for i, line in enumerate(complete) if i not in lost)
+                result, files = self.invoke_grader(cases, partial, partial, expected)
+                self.assertNotEqual(result.returncode, 0)
+                for i in sorted(lost):
+                    self.assertIn(complete[i].rsplit("|", 1)[0], result.stderr)
+                self.assertIn("head.rows: missing result cells:", result.stderr)
+                self.assertEqual(files, {})
+
+    def test_missing_base_cells_fail_before_writing_head(self):
+        cases = [case("a/ctl", "control")]
+        expected = [{"keys": ["corpus/a/ctl"], "cells": [["default", "hook-cc"], ["managed", "hook-cc"]]}]
+        head = "corpus/a/ctl|default|hook-cc|block high X\ncorpus/a/ctl|managed|hook-cc|block high X\n"
+        result, files = self.invoke_grader(cases, head, head.splitlines()[0] + "\n", expected)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("base.rows: missing result cells: corpus/a/ctl|managed|hook-cc", result.stderr)
+        self.assertEqual(files, {})
+
+    def test_malformed_result_diagnostic_names_file_and_line(self):
+        cases = [case("a/ctl", "control")]
+        rows = "corpus/a/ctl|default|hook-cc|block high X\n\nbroken\n"
+        self.assert_invalid_results(cases, rows, "head.rows:3: expected case|tier|route|verdict")
+
+    def test_malformed_case_diagnostic_names_file_and_line(self):
+        cases = json.dumps(case("a/ctl", "control")) + '\n\n{"id":}\n'
+        result, files = self.invoke_grader(cases, {"a/ctl": "block high X"}, expected=[])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("c.jsonl:3: invalid case:", result.stderr)
+        self.assertEqual(files, {})
 
 
 if __name__ == "__main__":

@@ -11,13 +11,18 @@ Per row, tier and route (one cell):
                         RAISED = above the benign plain control in the same cell
 Writes OUTDIR/summary.txt, cells-<name>.tsv (every graded cell), misses-<name>.tsv (MISS + BELOW_CONTROL + errors),
 and with two sides losses.tsv and raises.tsv. Last line: COVER112GRADE <counts>.
-Every input case must appear in each results file. A duplicate case key or result cell is an input error.
+Each results file must contain the cells listed in CASES.expected.json (replace the CASES suffix).
+A duplicate case key or result cell is an input error.
+
+Record a matrix from a reviewed, complete reference file:
+  cover112_grade_v1.py --record-expected REFERENCE_ROWS OUTPUT.json
 """
 
 import json
 import os
 import re
 import sys
+from collections import defaultdict
 
 RANK = {"allow": 0, "alert": 1, "block": 2}
 TIERS = ["default", "permissive", "strict", "managed", "managed-strict"]
@@ -39,48 +44,118 @@ def load_cases(path):
         for lineno, line in enumerate(f, start=1):
             if not line.strip():
                 continue
-            r = json.loads(line)
-            case_key = key(r["id"])
+            try:
+                row = json.loads(line)
+                cid = row["id"]
+                case_key = key(cid)
+                case = row["payload"].get("cover112", {})
+                exp = {}
+                for category in row["truth"]["categories"]:
+                    match = re.match(r"tier:([a-z-]+)=(\w+)$", category)
+                    if match:
+                        exp[match.group(1)] = match.group(2)
+                entry = {
+                    "class": case.get("class", "?"),
+                    "role": case.get("role", "?"),
+                    "control": case.get("control", ""),
+                    "exp": exp,
+                    "key": case_key,
+                    "conn": row["strata"]["provider"],
+                    "tool": row["payload"]["tool_name"],
+                }
+            except (AttributeError, KeyError, TypeError, json.JSONDecodeError) as exc:
+                raise ValueError(f"{path}:{lineno}: invalid case: {exc}") from exc
             if case_key in keys:
                 raise ValueError(f"{path}:{lineno}: duplicate case key: {case_key}")
             keys.add(case_key)
-            c = r["payload"].get("cover112", {})
-            exp = {}
-            for cat in r["truth"]["categories"]:
-                m = re.match(r"tier:([a-z-]+)=(\w+)$", cat)
-                if m:
-                    exp[m.group(1)] = m.group(2)
-            cases[r["id"]] = {
-                "class": c.get("class", "?"),
-                "role": c.get("role", "?"),
-                "control": c.get("control", ""),
-                "exp": exp,
-                "key": case_key,
-                "conn": r["strata"]["provider"],
-                "tool": r["payload"]["tool_name"],
-            }
+            cases[cid] = entry
     return cases
 
 
-def load_rows(path, cases):
-    cells, keys = {}, set()
+def load_rows(path):
+    cells = {}
     with open(path, encoding="utf-8") as f:
         for lineno, line in enumerate(f, start=1):
             line = line.rstrip("\n")
             if not line:
                 continue
-            k, tier, route, v = line.split("|", 3)
+            fields = line.split("|", 3)
+            if len(fields) != 4 or not all(fields):
+                raise ValueError(f"{path}:{lineno}: expected case|tier|route|verdict")
+            k, tier, route, v = fields
+            action = act(v)
+            if tier not in TIERS or (action not in RANK and action != "error"):
+                raise ValueError(f"{path}:{lineno}: invalid tier or verdict action")
             cell = (k, tier, route)
             if cell in cells:
                 raise ValueError(f"{path}:{lineno}: duplicate result cell: {k}|{tier}|{route}")
             cells[cell] = v
-            keys.add(k)
-    missing = sorted(cid for cid, case in cases.items() if case["key"] not in keys)
-    if missing:
-        sample = ", ".join(missing[:10])
-        remaining = f" (+{len(missing) - 10} more)" if len(missing) > 10 else ""
-        raise ValueError(f"{path}: missing cases: {sample}{remaining}")
     return cells
+
+
+def record_expected(rows_path, output_path):
+    by_key = defaultdict(list)
+    for case_key, tier, route in load_rows(rows_path):
+        by_key[case_key].append((tier, route))
+    if not by_key:
+        raise ValueError(f"{rows_path}: no result cells to record")
+    groups = defaultdict(list)
+    for case_key, cells in sorted(by_key.items()):
+        tiers = {tier for tier, _ in cells}
+        if tiers != set(TIERS):
+            raise ValueError(f"{rows_path}: case {case_key} lacks tiers: {', '.join(sorted(set(TIERS) - tiers))}")
+        groups[tuple(sorted(cells))].append(case_key)
+    with open(output_path, "w", encoding="utf-8") as f:
+        json.dump([{"keys": keys, "cells": cells} for cells, keys in groups.items()], f, indent=2)
+        f.write("\n")
+
+
+def missing_sample(missing):
+    sample = ", ".join(missing[:10])
+    remaining = f" (+{len(missing) - 10} more)" if len(missing) > 10 else ""
+    return sample + remaining
+
+
+def load_expected(path, cases):
+    expected = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            groups = json.load(f)
+        for group in groups:
+            cells = tuple((tier, route) for tier, route in group["cells"])
+            if (
+                not cells
+                or len(set(cells)) != len(cells)
+                or any(tier not in TIERS or not route for tier, route in cells)
+            ):
+                raise ValueError("a group must have unique, valid tier and route pairs")
+            for case_key in group["keys"]:
+                if case_key in expected:
+                    raise ValueError(f"duplicate expected case key: {case_key}")
+                expected[case_key] = cells
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path}:{exc.lineno}: invalid expected matrix: {exc.msg}") from exc
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(f"{path}: invalid expected matrix: {exc}") from exc
+    absent = sorted(case["key"] for case in cases.values() if case["key"] not in expected)
+    if absent:
+        raise ValueError(f"{path}: expected matrix has no entry for {missing_sample(absent)}")
+    return expected
+
+
+def validate_coverage(path, cases, rows, expected):
+    keys = {k for k, _, _ in rows}
+    missing_cases = sorted(cid for cid, case in cases.items() if case["key"] not in keys)
+    if missing_cases:
+        raise ValueError(f"{path}: missing cases: {missing_sample(missing_cases)}")
+    missing_cells = []
+    for case in cases.values():
+        case_key = case["key"]
+        for tier, route in expected[case_key]:
+            if (case_key, tier, route) not in rows:
+                missing_cells.append(f"{case_key}|{tier}|{route}")
+    if missing_cells:
+        raise ValueError(f"{path}: missing result cells: {missing_sample(sorted(missing_cells))}")
 
 
 def grade(cases, rows):
@@ -133,15 +208,22 @@ def grade(cases, rows):
 
 
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "--record-expected":
+        record_expected(sys.argv[2], sys.argv[3])
+        return
     if len(sys.argv) < 4:
         print(__doc__)
         sys.exit(2)
-    cases = load_cases(sys.argv[1])
+    cases_path = sys.argv[1]
+    cases = load_cases(cases_path)
+    expected = load_expected(os.path.splitext(cases_path)[0] + ".expected.json", cases)
     outdir = sys.argv[2]
     sides = []
     for a in sys.argv[3:]:
         name, path = a.split("=", 1)
-        sides.append((name, load_rows(path, cases)))
+        rows = load_rows(path)
+        validate_coverage(path, cases, rows, expected)
+        sides.append((name, rows))
     os.makedirs(outdir, exist_ok=True)
     summary, graded = [], {}
     for name, rows in sides:
@@ -266,5 +348,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         sys.exit(str(exc))
