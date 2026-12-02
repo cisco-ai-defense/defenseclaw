@@ -143,12 +143,17 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 		}
 		return unmodeledReachesWrite(file, names, int(end.Offset()), indexed)
 	}
-	reachesBy := func(match func(*syntax.ParamExp) bool, after syntax.Node) bool {
-		end := after.End()
-		if command, isCommand := after.(syntax.Command); isCommand && stmtOf[command] != nil {
-			end = stmtOf[command].End()
-		}
-		return unmodeledReachesWriteBy(file, match, int(end.Offset()))
+	// readsUnheld matches an expansion that reads an array element the
+	// walk holds no value for (unmodeledArrayValues.reads), or a name a
+	// plain assignment, printf -v or read here-string binds from one
+	// (derived): the walk binds that name from a value it does not have.
+	derived := map[string]bool{}
+	readsUnheld := func(exp *syntax.ParamExp) bool {
+		values := arrayValues[exp.Param.Value]
+		return derived[exp.Param.Value] || values.held() && values.reads(exp, flavors)
+	}
+	if len(arrayValues) != 0 {
+		unmodeledDeriveNames(file, stmtOf, readsUnheld, derived)
 	}
 	zshOptionsSet := zsh && options.zshOptions
 	lastStage := options.lastStage
@@ -186,13 +191,6 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 			if typed.Name != nil && typed.Array != nil {
 				arrays[typed.Name.Value] = true
 				zshArrays[typed.Name.Value] = true
-				name, values := typed.Name.Value, arrayValues[typed.Name.Value]
-				if values.held() && reachesBy(func(exp *syntax.ParamExp) bool { return exp.Param.Value == name && values.reads(exp, flavors) }, typed) {
-					// T9: the walk binds no element of an array assignment; a
-					// write target reads an element it gives a value the walk
-					// does not hold, in any shell (rel-1-0-10:GAP-2558).
-					mark("T9")
-				}
 			}
 			if typed.Name != nil && typed.Index != nil && arrays[typed.Name.Value] {
 				// T5: an element write the walk follows only for a literal
@@ -202,6 +200,14 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 						mark("T5")
 					}
 				}
+			}
+			if typed.Name != nil && typed.Array != nil && arrayValues[typed.Name.Value].held() && unmodeledReachesWriteBy(file, readsUnheld, 0) {
+				// T9: the walk binds no element of an array assignment; a
+				// write target anywhere in the body (a function declared
+				// before the assignment runs after it) reads an element it
+				// gives a value the walk does not hold, or a name bound from
+				// one, in any shell (rel-1-0-10:GAP-2558).
+				mark("T9")
 			}
 		case *syntax.CallExpr:
 			if len(typed.Args) == 0 {
@@ -619,6 +625,63 @@ func (values *unmodeledArrayValues) reads(exp *syntax.ParamExp, flavors ShellFla
 	return flavors.Has(FlavorBash) && values.at[at] || flavors.Has(FlavorZsh) && at >= 1 && values.at[at-1]
 }
 
+// unmodeledIndexLit is the literal text of an array index, "" for none.
+func unmodeledIndexLit(index syntax.ArithmExpr) string {
+	if word, isWord := index.(*syntax.Word); isWord {
+		return word.Lit()
+	}
+	return ""
+}
+
+// unmodeledDeriveNames adds to derived the names a plain assignment, a
+// printf -v or a read of a here-string binds from a word with an expansion
+// reads accepts, until no name is added (bounded): the walk gives such a
+// name a value it does not hold (rel-1-0-10:GAP-2558).
+func unmodeledDeriveNames(file *syntax.File, stmtOf map[syntax.Command]*syntax.Stmt, reads func(*syntax.ParamExp) bool, derived map[string]bool) {
+	readsWord := func(word *syntax.Word) bool {
+		hit := false
+		syntax.Walk(word, func(node syntax.Node) bool {
+			if exp, isExp := node.(*syntax.ParamExp); isExp && exp.Param != nil && reads(exp) {
+				hit = true
+			}
+			return !hit
+		})
+		return hit
+	}
+	for range 4 {
+		before := len(derived)
+		syntax.Walk(file, func(node syntax.Node) bool {
+			switch typed := node.(type) {
+			case *syntax.Assign:
+				if typed.Name != nil && typed.Array == nil && typed.Index == nil && typed.Value != nil && readsWord(typed.Value) {
+					derived[typed.Name.Value] = true
+				}
+			case *syntax.CallExpr:
+				if binding, isPrintf := parseSimplePrintfBinding(typed); isPrintf {
+					for _, arg := range typed.Args {
+						if readsWord(arg) {
+							derived[binding.name] = true
+						}
+					}
+				}
+				if read, parsed := ParseReadCall(typed); parsed && stmtOf[typed] != nil {
+					for _, redir := range stmtOf[typed].Redirs {
+						if redir.Op == syntax.WordHdoc && redir.Word != nil && readsWord(redir.Word) {
+							for _, name := range read.Names {
+								derived[name] = true
+							}
+						}
+					}
+				}
+			}
+			return true
+		})
+		if len(derived) == before {
+			return
+		}
+	}
+}
+
 // unmodeledElementValue reports an array element word the walk holds no
 // value for (one that expands, or an unquoted glob or brace), and whether it
 // may stand for another number of elements than one (an unquoted expansion,
@@ -634,6 +697,12 @@ func unmodeledElementValue(word *syntax.Word) (unheld, many bool) {
 		case *syntax.DblQuoted:
 			if _, static := simpleStaticWord(&syntax.Word{Parts: []syntax.WordPart{typed}}, nil); !static {
 				unheld = true
+			}
+			for _, inner := range typed.Parts {
+				// "$@" and "${p[@]}" stand for one word per element.
+				if exp, isExp := inner.(*syntax.ParamExp); isExp && exp.Param != nil && (exp.Param.Value == "@" || unmodeledIndexLit(exp.Index) == "@") {
+					many = true
+				}
 			}
 		default:
 			unheld, many = true, true

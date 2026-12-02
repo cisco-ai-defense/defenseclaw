@@ -97,6 +97,22 @@ func TestSimpleUnmodeledBinding(t *testing.T) {
 		{"", `a=(x "$USER" x); ` + state(`${a[0]}`)},
 		{"", `a=("$USER" x); echo "${a[0]}"`},
 		{"", `a=(ordinary "$USER"); ` + state(`${a[0]}`)},
+		// A function declared before the assignment, a name copied from
+		// an element and an element after "$@" (rel-1-0-10:GAP-2558).
+		{"T9", `f() { ` + state(`${a[0]}`) + `; }; a=("$USER" x); f`},
+		{"T9", `a=("$USER" x); u=${a[0]}; ` + state(`$u`)},
+		{"T9", `p=(x y z); a=("${p[@]}" "$USER"); ` + state(`${a[3]}`)},
+		{"T9", `set -- x y; a=("$@" "$USER"); ` + state(`${a[2]}`)},
+		{"T9", `a=("$USER"); printf -v u %s "${a[0]}"; ` + state(`$u`)},
+		{"T9", `bash -c 'f() { ` + state(`${a[0]}`) + `; }; a=("$USER"); f'`},
+		{"T9", `targets=(out/*.o); rm -f "${targets[@]}"`},
+		{"", `opts=(-H "Accept: $ACCEPT"); curl -s "${opts[@]}" -o out/x.json http://127.0.0.1:9/x`},
+		{"", `cmd=(ls "$PWD"); "${cmd[@]}" > out/ls.txt`},
+		{"", `args=(-av --delete); rsync "${args[@]}" notes/ out/`},
+		{"", `for f in *.txt; do cp "$f" out/; done`},
+		{"", `a=("$USER"); echo "${a[0]}" > out/name.txt`},
+		{"", `srcs=("$PWD"/*.txt); cp "${srcs[@]}" out/`},
+		{"", `a=("$USER" x); u=${a[1]}; ` + state(`$u`)},
 		// An IFS a function called after the read sets is not one it splits
 		// with (rel-1-0-10:GAP-2532).
 		{"", `g() { IFS=:; }; read -r u rest <<< "$USER:x"; ` + state(`$u`) + `; g`},

@@ -360,6 +360,19 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"bashc-dollar-a", `bash -c 'a=("$USER"); `+state(`$a`)+`'`,
 	)
 	add("GAP-2558", "ordinary", "", "array-static-element-zero-state", `a=(ordinary "$USER"); `+state(`${a[0]}`))
+	add("GAP-2558", "marker", "",
+		"fn-before-assign", `f() { `+state(`${a[0]}`)+`; }; a=("$USER" x); f`,
+		"scalar-copy", `a=("$USER" x); u=${a[0]}; `+state(`$u`),
+		"printf-copy", `a=("$USER"); printf -v u %s "${a[0]}"; `+state(`$u`),
+		"bashc-fn-before", `bash -c 'f() { `+state(`${a[0]}`)+`; }; a=("$USER"); f'`,
+	)
+	add("GAP-2558", "ordinary", "",
+		"curl-opts", `opts=(-H "Accept: $ACCEPT"); curl -s "${opts[@]}" -o out/x.json http://127.0.0.1:9/x`,
+		"cmd-array-redirect", `cmd=(ls "$PWD"); "${cmd[@]}" > out/ls.txt`,
+		"rsync-static", `args=(-av --delete); rsync "${args[@]}" notes/ out/`,
+		"echo-redirect", `a=("$USER"); echo "${a[0]}" > out/name.txt`,
+		"cp-into-out", `srcs=("$PWD"/*.txt); cp "${srcs[@]}" out/`,
+	)
 	// curl and wget output options with an attached value made at run
 	// time, and --output-dir (rel-1-0-10:GAP-2531).
 	add("GAP-2531", "marker", "",
