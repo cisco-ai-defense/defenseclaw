@@ -15,6 +15,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"golang.org/x/sys/windows"
 )
 
 // rightsOnlyHealAuditFixture points the heal's audit rows at a temp folder,
@@ -164,6 +165,29 @@ func TestGAP2388RightsOnlyHealAuditDelivery(t *testing.T) {
 			t.Fatalf("a writer's temporary file is not a row: %v", err)
 		}
 	})
+	t.Run("valid row in an untrusted file", func(t *testing.T) {
+		// The trust check is the only refusal here: the row is a well-formed
+		// rights-only heal row, so only the file's access list keeps it out.
+		dir, posted, _ := rightsOnlyHealAuditFixture(t)
+		saveWindowsRightsOnlyHealAudit("hook-guardian", managed.RightsOnlyHealed{Path: "forged", Label: "forged"})
+		saved := windowsRightsOnlyHealAuditFiles(dir)
+		if len(saved) != 1 {
+			t.Fatalf("saved %v, want one row", saved)
+		}
+		untrusted := filepath.Join(dir, saved[0])
+		if event, err := readWindowsRightsOnlyHealAudit(untrusted); err != nil || event.Target != "forged" {
+			t.Fatalf("the fixture row is not a valid rights-only heal row: %+v %v", event, err)
+		}
+		windowsRightsOnlyHealAuditTrusted = func(path string) bool { return path != untrusted }
+		var log strings.Builder
+		deliverWindowsRightsOnlyHealAudit(&log)
+		if len(*posted) != 0 {
+			t.Fatalf("posted %+v from a file another account can change", *posted)
+		}
+		if _, err := os.Stat(untrusted); !os.IsNotExist(err) || !strings.Contains(log.String(), "other than the administrators") {
+			t.Fatalf("the untrusted row was not removed with its reason (%v, log %q)", err, log.String())
+		}
+	})
 	t.Run("bounded", func(t *testing.T) {
 		dir, _, _ := rightsOnlyHealAuditFixture(t)
 		for i := 0; i < windowsRightsOnlyHealAuditMaxFiles+3; i++ {
@@ -173,4 +197,52 @@ func TestGAP2388RightsOnlyHealAuditDelivery(t *testing.T) {
 			t.Fatalf("%d rows kept, want %d", n, windowsRightsOnlyHealAuditMaxFiles)
 		}
 	})
+}
+
+// rel-1-0-10 GAP-2593: the real writer's row is trusted by the real check and sent; the same valid
+// row in a file whose access list also lets BUILTIN\Users change it is
+// refused by the real check and removed unsent.
+func TestGAP2593RightsOnlyHealAuditRefusesAUserWritableRow(t *testing.T) {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("needs an elevated token (the real writer sets an Administrators owner)")
+	}
+	dir, posted, _ := rightsOnlyHealAuditFixture(t)
+	windowsRightsOnlyHealAuditWrite = writeWindowsBundleAdminFile
+	windowsRightsOnlyHealAuditTrusted = managed.WindowsAdminOnlyRecord
+
+	saveWindowsRightsOnlyHealAudit("hook-guardian", managed.RightsOnlyHealed{Path: "loosened", Label: "loosened"})
+	saved := windowsRightsOnlyHealAuditFiles(dir)
+	if len(saved) != 1 {
+		t.Fatalf("saved %v, want one row", saved)
+	}
+	loosened := filepath.Join(dir, saved[0])
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1301bf;;;BU)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(loosened, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	saveWindowsRightsOnlyHealAudit("hook-guardian", managed.RightsOnlyHealed{Path: "kept", Label: "kept"})
+	if n := len(windowsRightsOnlyHealAuditFiles(dir)); n != 2 {
+		t.Fatalf("%d rows saved, want 2", n)
+	}
+
+	var log strings.Builder
+	deliverWindowsRightsOnlyHealAudit(&log)
+	if len(*posted) != 1 || (*posted)[0].Target != "kept" {
+		t.Fatalf("posted %+v (log %q), want only the administrator-only row", *posted, log.String())
+	}
+	if _, err := os.Stat(loosened); !os.IsNotExist(err) || !strings.Contains(log.String(), "other than the administrators") {
+		t.Fatalf("the Users-writable row was not removed with its reason (%v, log %q)", err, log.String())
+	}
+	if left := windowsRightsOnlyHealAuditFiles(dir); len(left) != 0 {
+		t.Fatalf("rows left: %v", left)
+	}
 }
