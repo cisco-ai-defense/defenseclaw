@@ -2289,6 +2289,26 @@ func TestSessionSummary(t *testing.T) {
 			ta.term.hooks, ta.term.code = nil, 1
 		}, want: []string{"✗ Claude Code exited with status 1 before any of its hooks reached DefenseClaw: the harness itself failed (its output is above)"},
 			not: []string{"hooks are not reaching", "continue this conversation"}},
+		// rel-1-0-10:GAP-2461: "No, exit" at Claude Code's trust question
+		// exits 1 before any model call: no failure verdict. A crash (a
+		// signal) or a headless run that made no model call stays a failure.
+		{name: "the user left the trust question", opts: claude, exit: 1, setup: func(ta *testApp) {
+			noChanges(ta)
+			ta.term.hooks, ta.term.code = nil, 1
+			ta.term.during = func() { ta.daemon.edit(sbName, func(sb *sandboxapi.Sandbox) { sb.Hooks.NoModelCall = true }) }
+		}, want: []string{"no hook of this session reached DefenseClaw: Claude Code exited with status 1 before it made a model call, as it does when you leave its trust question"},
+			not: []string{"✗", "the harness itself failed", "hooks are not reaching"}},
+		{name: "a harness killed before its first model call", opts: claude, exit: 139, setup: func(ta *testApp) {
+			noChanges(ta)
+			ta.term.hooks, ta.term.code = nil, 139
+			ta.term.during = func() { ta.daemon.edit(sbName, func(sb *sandboxapi.Sandbox) { sb.Hooks.NoModelCall = true }) }
+		}, want: []string{"✗ Claude Code exited with status 139 before any of its hooks reached DefenseClaw: the harness itself failed"},
+			not: []string{"trust question"}},
+		{name: "a headless harness that failed before its first model call", opts: RunOptions{Harness: "claude", Prompt: "fix it"}, exit: 1,
+			setup: func(ta *testApp) {
+				failsAtStart("Error: invalid API key", "resolves")(ta)
+				ta.stream.hooks = func([]string) { ta.daemon.edit(sbName, func(sb *sandboxapi.Sandbox) { sb.Hooks.NoModelCall = true }) }
+			}, want: []string{"before any of its hooks reached DefenseClaw: the harness itself failed (its output is above)"}, not: []string{"trust question"}},
 		{name: "the OpenCode launcher refused the run", opts: RunOptions{Harness: "opencode"}, exit: harness.LauncherRefusedExitCode,
 			setup: func(ta *testApp) { noChanges(ta); ta.term.hooks, ta.term.code = nil, harness.LauncherRefusedExitCode },
 			want:  []string{"DefenseClaw refused to start OpenCode; see the launcher message above"},
