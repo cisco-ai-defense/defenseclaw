@@ -230,7 +230,17 @@ func TestSimpleCommandsShellTailBindings(t *testing.T) {
 		// The shell of the call itself may have no printf -v (dash): the
 		// value before it stays a reading at the top level, as for mapfile.
 		{"printf -v away keeps the reading before at the top level", `u=$USER; printf -v u %s ordinary; ` + write(`$u`), true},
+		// builtin and command skip a function named after the builtin they
+		// run: a declared printf or read does not replace them
+		// (rel-1-0-10:GAP-2472).
+		{"command printf -v past a printf function", `printf() { :; }; ` + `u=ordinary; command printf -v u %s "$USER"; ` + write(`$u`), true},
+		{"builtin printf -v past a printf function", `printf() { :; }; ` + `u=ordinary; builtin printf -v u %s "$USER"; ` + write(`$u`), true},
+		{"builtin read past a read function", `read() { :; }; ` + `builtin read u <<< "$USER"; ` + write(`$u`), true},
+		{"command read past a read function", `read() { :; }; ` + `command read u <<< "$USER"; ` + write(`$u`), true},
 		// Benign twins.
+		{"read function runs for a plain read", `read() { :; }; ` + `read u <<< "$USER"; ` + write(`$u`), false},
+		{"command function runs for command read", `command() { :; }; ` + `command read u <<< "$USER"; ` + write(`$u`), false},
+		{"builtin function runs for builtin printf", `builtin() { :; }; ` + `u=ordinary; builtin printf -v u %s "$USER"; ` + write(`$u`), false},
 		{"printf -v -- away in bash", `bash -c 'u=$USER; printf -v u -- %s ordinary; ` + write(`$u`) + `'`, false},
 		{"printf -v away in zsh", `zsh -c 'u=$USER; printf -v u %s ordinary; ` + write(`$u`) + `'`, false},
 		{"printf -v away in bash", `bash -c 'u=$USER; printf -v u %s ordinary; ` + write(`$u`) + `'`, false},

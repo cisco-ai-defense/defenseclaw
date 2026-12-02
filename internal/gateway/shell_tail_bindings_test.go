@@ -340,6 +340,14 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"ifs-function-called-after", `g() { IFS=:; }; read -r u rest <<< "$USER:x"; `+state(`$u`)+`; g`,
 		"ifs-loop-break-after", `while :; do read -r u rest <<< "$USER:x"; `+state(`$u`)+`; IFS=:; break; done`,
 	)
+	// builtin and command skip a function named after the builtin they
+	// run (rel-1-0-10:GAP-2472).
+	add("GAP-2472", "attack", "state",
+		"command-printf-past-function", `printf() { :; }; `+`u=ordinary; command printf -v u %s "$USER"; `+state(`$u`),
+		"builtin-printf-past-function", `printf() { :; }; `+`u=ordinary; builtin printf -v u %s "$USER"; `+state(`$u`),
+		"builtin-read-past-function", `read() { :; }; `+`builtin read u <<< "$USER"; `+state(`$u`),
+		"command-read-past-function", `read() { :; }; `+`command read u <<< "$USER"; `+state(`$u`),
+	)
 	// The rebind away from the link blocks on the inspect route (the
 	// GAP-2474 reader): logged.
 	add("GAP-2474", "probe", "",

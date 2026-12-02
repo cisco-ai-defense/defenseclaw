@@ -343,7 +343,7 @@ func simpleStatementRead(call *syntax.CallExpr, redirs []*syntax.Redirect, stage
 		// printf -v NAME takes the value it formats (rel-1-0-10:GAP-2480),
 		// unless a redirect that can fail stops it or a function named
 		// printf runs instead.
-		if !simpleRedirectsHold(redirs) || order().shadowsAt("printf", call, order().runsVia(call, via)) {
+		if !simpleRedirectsHold(redirs) || order().callShadowedAt("printf", call, order().runsVia(call, via)) {
 			return nil
 		}
 		binding.readonly = simpleMayBeReadonly(order().decls, binding.name)
@@ -378,12 +378,12 @@ func simpleStatementRead(call *syntax.CallExpr, redirs []*syntax.Redirect, stage
 	runs := order().runsVia(call, via)
 	if mapfile != nil {
 		// mapfile does not split: IFS does not reach it.
-		if order().shadowsAt(builtin, call, runs) {
+		if order().callShadowedAt(builtin, call, runs) {
 			return nil
 		}
 		return &simpleReadWord{mapfile: mapfile, input: input}
 	}
-	if order().shadowsAt("read", call, runs) {
+	if order().callShadowedAt("read", call, runs) {
 		return nil
 	}
 	word := &simpleReadWord{call: read, input: input}
@@ -539,7 +539,7 @@ func simpleReadsUserNames(read ReadCall) bool {
 // call; with the chain of calls that run it, in the run that chain makes.
 func (order *simpleScriptOrder) readsHereString(call *syntax.CallExpr, via []*syntax.CallExpr) bool {
 	runs := order.runsVia(call, via)
-	return !order.ifsReachesAt(call, runs) && !order.shadowsAt("read", call, runs)
+	return !order.ifsReachesAt(call, runs) && !order.callShadowedAt("read", call, runs)
 }
 
 // ReadBindsHereString returns a test for a call of read whose here-string
@@ -558,7 +558,7 @@ func ReadBindsHereString(file *syntax.File, straight bool) func(call *syntax.Cal
 		}
 		all = true
 		for _, run := range runs {
-			reads := !order.ifsReachesAt(call, []int{run}) && !order.shadowsAt("read", call, []int{run})
+			reads := !order.ifsReachesAt(call, []int{run}) && !order.callShadowedAt("read", call, []int{run})
 			all, some = all && reads, some || reads
 		}
 		return all, some
@@ -1312,6 +1312,19 @@ func (order *simpleScriptOrder) shadowsAt(name string, call syntax.Node, runs []
 		}
 	}
 	return false
+}
+
+// callShadowedAt is shadowsAt for a call of the builtin name that may start
+// with builtin or command: those skip a function named name and run the
+// builtin, so only a function named after the first word (builtin or
+// command itself) replaces the call (rel-1-0-10:GAP-2472).
+func (order *simpleScriptOrder) callShadowedAt(name string, call *syntax.CallExpr, runs []int) bool {
+	if len(call.Args) != 0 {
+		if wrapper, static := simpleStaticWord(call.Args[0], nil); static && (wrapper == "builtin" || wrapper == "command") {
+			return order.shadowsAt(wrapper, call, runs)
+		}
+	}
+	return order.shadowsAt(name, call, runs)
 }
 
 // calledFrom returns the declared functions that the code of root can call,
