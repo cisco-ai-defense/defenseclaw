@@ -58,7 +58,8 @@ func TestLinkFollowingSearchReachesSkillFoldersBehindLinks(t *testing.T) {
 		{"grep -r keeps links", "grep -r x .", proj, false},
 		{"rg keeps links", "rg x .", proj, false},
 		{"grep -R of a clean tree", "grep -R x clean", home, false},
-		{"grep -R of the ordinary folder", "grep -R x " + filepath.Join(home, "clean"), proj, false},
+		// Spelled with forward slashes, as Git Bash takes a Windows path.
+		{"grep -R of the ordinary folder", "grep -R x " + filepath.ToSlash(filepath.Join(home, "clean")), proj, false},
 	} {
 		refs := SkillFolderRefs("Bash", bashInput(c.command), home, c.cwd)
 		if got := reachesDir(t, c.command, refs, held); got != c.want {
