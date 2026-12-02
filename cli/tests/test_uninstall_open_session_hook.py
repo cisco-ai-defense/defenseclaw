@@ -401,6 +401,37 @@ class DataFolderSwappedBetweenEntriesTest(unittest.TestCase):
             self.assertFalse(data_dir.is_symlink())
             self._assert_victim_kept(victim)
 
+    def test_folder_moved_away_during_the_retry_of_the_last_entry_is_reported_gone(self):
+        # The retry of the virtual environment (the last entry) saw the folder
+        # gone: the moved folder still holds the venv, so the result says the
+        # folder is gone, not that it was removed.
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = _data_dir(tmp)
+            moved = data_dir.with_name(".defenseclaw-moved")
+            real_remove = cmd_uninstall._remove_tree_entry
+            calls: list[str] = []
+
+            def late_write_into_the_venv(entry):
+                calls.append(entry.name)
+                if entry.name == ".venv":
+                    raise OSError(errno.ENOTEMPTY, "Directory not empty", entry.path)
+                return real_remove(entry)
+
+            self.sleep.side_effect = lambda *_: os.rename(data_dir, moved)
+            out = io.StringIO()
+            with (
+                patch.object(cmd_uninstall, "_remove_tree_entry", side_effect=late_write_into_the_venv),
+                contextlib.redirect_stdout(out),
+            ):
+                cmd_uninstall._remove_data_dir(str(data_dir))
+            venv_kept = (moved / ".venv" / "bin" / "defenseclaw").is_file()
+
+        self.assertEqual(calls[-1], ".venv")
+        self.assertEqual(calls.count(".venv"), 1, "the retry saw the folder gone and did not try again")
+        self.assertIn(f"{data_dir} is gone: another program removed or moved it", out.getvalue())
+        self.assertNotIn(f"removed {data_dir}", out.getvalue())
+        self.assertTrue(venv_kept)
+
     def test_unswapped_folder_loses_every_entry_and_the_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = _data_dir(tmp)
