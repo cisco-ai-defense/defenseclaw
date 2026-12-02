@@ -908,27 +908,34 @@ def _set_aside_newer_keys(version: str) -> None:
             raw = yaml.safe_load(stream)
     except Exception:  # noqa: BLE001 - no config or one that does not parse: the installer's check names it
         return
-    unsupported: list[str] = []
-    for pattern, since in NEWER_CONFIG_REFUSAL_KEYS:
-        if target < since:
-            values, _ = _newer_key_values(raw, pattern)
-            unsupported.extend(values)
-    if unsupported:
-        raise ShimError(
-            f"DefenseClaw {version} cannot preserve {', '.join(unsupported)}. "
-            "Choose a release that supports these settings."
-        )
     found: dict[str, object] = {}
     items: dict[str, object] = {}
+
+    def parent_is_held(path: str) -> bool:
+        return any(path.startswith((key + ".", key + "[")) for key in found)
+
     for pattern, since in (*NEWER_CONFIG_KEYS, *NEWER_CONFIG_SUBTREES):
         if target >= since:
             continue
         # A registered parent held whole already carries its nested settings.
-        if "[]" in pattern and any(pattern.startswith((key + ".", key + "[")) for key in found):
+        if "[]" in pattern and parent_is_held(pattern):
             continue
         values, names = _newer_key_values(raw, pattern)
         found.update(values)
         items.update(names)
+
+    unsupported: list[str] = []
+    for pattern, since in NEWER_CONFIG_REFUSAL_KEYS:
+        if target < since:
+            values, _ = _newer_key_values(raw, pattern)
+            unsupported.extend(key for key in values if not parent_is_held(key))
+    if unsupported:
+        unset_keys = " ".join(f'"{key}"' for key in unsupported)
+        raise ShimError(
+            f"DefenseClaw {version} cannot preserve {', '.join(unsupported)}. "
+            "Choose a release that supports these settings, or remove them with "
+            f"defenseclaw config unset {unset_keys} and run the upgrade again."
+        )
     decisions = _newer_decisions(raw, target)
     assignments = _newer_assignments(raw, target)
     switched = _switched_off(raw, target)

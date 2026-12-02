@@ -1725,10 +1725,12 @@ def test_1_0_11_list_item_budget_warning_is_set_aside_and_restored(
     assert not _set_aside(home).exists()
 
 
+@pytest.mark.parametrize("target", ["1.0.9", "1.0.10", "1.0.11"])
 @pytest.mark.parametrize(
-    ("setting", "body"),
+    ("parent", "setting", "body"),
     [
         (
+            "routing.admin",
             "routing.admin.rules[0].match.substrate",
             """routing:
   admin:
@@ -1742,6 +1744,7 @@ def test_1_0_11_list_item_budget_warning_is_set_aside_and_restored(
 """,
         ),
         (
+            "substrate",
             "substrate.secrets[0].inject.allow_echo",
             """substrate:
   enabled: false
@@ -1754,12 +1757,14 @@ def test_1_0_11_list_item_budget_warning_is_set_aside_and_restored(
         ),
     ],
 )
-def test_1_0_11_list_item_security_controls_refuse_unsafe_downgrade(
+def test_downgrade_keeps_list_item_security_controls_or_refuses(
     home: Path,
     execs: list[list[str]],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    target: str,
+    parent: str,
     setting: str,
     body: str,
 ) -> None:
@@ -1770,21 +1775,39 @@ def test_1_0_11_list_item_security_controls_refuse_unsafe_downgrade(
     path = home / "config.yaml"
     raw = "config_version: 9\n" + body
     path.write_text(raw, encoding="utf-8")
-    older_schema = json.loads(_SCHEMA_1_0_10.read_text(encoding="utf-8"))
-    errors = list(jsonschema.validators.validator_for(older_schema)(older_schema).iter_errors(yaml.safe_load(raw)))
-    assert any(error.validator == "additionalProperties" and setting.rsplit(".", 1)[1] in error.message for error in errors)
+    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, target)))
 
-    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, "1.0.10")))
-    assert upgrade_shim.run(["upgrade", "--version", "1.0.10", "--yes"]) == 1
-    assert setting in capsys.readouterr().err
-    assert execs == []
-    assert path.read_text(encoding="utf-8") == raw
-    assert not _set_aside(home).exists()
+    rc = upgrade_shim.run(["upgrade", "--version", target, "--yes"])
+    if target == "1.0.10":
+        older_schema = json.loads(_SCHEMA_1_0_10.read_text(encoding="utf-8"))
+        errors = jsonschema.validators.validator_for(older_schema)(older_schema).iter_errors(yaml.safe_load(raw))
+        field = setting.rsplit(".", 1)[1]
+        assert any(error.validator == "additionalProperties" and field in error.message for error in errors)
+        assert rc == 1
+        assert f'defenseclaw config unset "{setting}"' in capsys.readouterr().err
+        assert execs == []
+        assert path.read_text(encoding="utf-8") == raw
+        assert not _set_aside(home).exists()
+        return
 
-    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, "1.0.11")))
-    assert upgrade_shim.run(["upgrade", "--version", "1.0.11", "--yes"]) == 0
+    assert rc == 0, capsys.readouterr().err
     assert len(execs) == 1
-    assert path.read_text(encoding="utf-8") == raw
+    if target == "1.0.9":
+        original = yaml.safe_load(raw)
+        downgraded = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if parent == "routing.admin":
+            held = original["routing"]["admin"]
+            assert "admin" not in (downgraded.get("routing") or {})
+        else:
+            held = original["substrate"]
+            assert "substrate" not in downgraded
+        older_schema = json.loads(_SCHEMA_1_0_9.read_text(encoding="utf-8"))
+        jsonschema.validators.validator_for(older_schema)(older_schema).validate(downgraded)
+        record = json.loads(_set_aside(home).read_text(encoding="utf-8"))
+        assert record == {"version": 1, "for": target, "keys": {parent: held}}
+    else:
+        assert path.read_text(encoding="utf-8") == raw
+        assert not _set_aside(home).exists()
 
 
 def test_a_newer_key_pattern_names_concrete_keys_only() -> None:
