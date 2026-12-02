@@ -540,9 +540,16 @@ func det111RunSurface(r det111Row, p gap0437Pack, handlers map[string]http.Handl
 // store until a guard pass cuts it; without det111TrimWAL a shard wrote gigabytes.
 func det111Handlers(t *testing.T, p gap0437Pack) (map[string]http.HandlerFunc, []*audit.Store) {
 	t.Helper()
+	return det111HandlersOf(t, p, shapeParityConnectors)
+}
+
+// det111HandlersOf is det111Handlers for the connectors conns only, built in
+// that order.
+func det111HandlersOf(t *testing.T, p gap0437Pack, conns []string) (map[string]http.HandlerFunc, []*audit.Store) {
+	t.Helper()
 	handlers := map[string]http.HandlerFunc{}
 	var stores []*audit.Store
-	for _, conn := range shapeParityConnectors {
+	for _, conn := range conns {
 		srv := gap0437Server(t, p, conn, "action")
 		installToolCallCorpusProfileConnector(t, conn, p.pack)
 		stores = append(stores, srv.store)
