@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -19,19 +20,32 @@ def case(cid, role, control="", exp="block"):
 
 
 class GradeTest(unittest.TestCase):
-    def run_grade(self, cases, rows_head, rows_base=None):
+    def invoke_grader(self, cases, rows_head, rows_base=None):
         with tempfile.TemporaryDirectory() as d:
-            cp = os.path.join(d, "c.jsonl")
-            open(cp, "w").write("\n".join(json.dumps(c) for c in cases) + "\n")
-            args = [sys.executable, "-I", os.path.join(HERE, "cover112_grade_v1.py"), cp, os.path.join(d, "o")]
+            cp = Path(d, "c.jsonl")
+            cp.write_text("".join(json.dumps(c) + "\n" for c in cases))
+            output = Path(d, "o")
+            args = [sys.executable, "-I", os.path.join(HERE, "cover112_grade_v1.py"), str(cp), str(output)]
             for name, rows in (("head", rows_head), ("base", rows_base)):
                 if rows is None:
                     continue
-                rp = os.path.join(d, name + ".rows")
-                open(rp, "w").write("".join(f"corpus/{c}|default|hook-cc|{v}\n" for c, v in rows.items()))
+                rp = Path(d, name + ".rows")
+                pairs = rows.items() if isinstance(rows, dict) else rows
+                rp.write_text("".join(f"corpus/{c}|default|hook-cc|{v}\n" for c, v in pairs))
                 args.append(f"{name}={rp}")
-            out = subprocess.run(args, capture_output=True, text=True, check=True).stdout
-            return out, {f: open(os.path.join(d, "o", f)).read() for f in os.listdir(os.path.join(d, "o"))}
+            result = subprocess.run(args, capture_output=True, text=True)
+            return result, {f.name: f.read_text() for f in output.glob("*")}
+
+    def run_grade(self, cases, rows_head, rows_base=None):
+        result, files = self.invoke_grader(cases, rows_head, rows_base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout, files
+
+    def assert_invalid_results(self, cases, rows, message):
+        result, files = self.invoke_grader(cases, rows)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(message, result.stderr)
+        self.assertEqual(files, {})
 
     def test_miss_below_control_and_false_block(self):
         cases = [
@@ -39,12 +53,31 @@ class GradeTest(unittest.TestCase):
             case("a/var", "attack", "a/ctl"),
             case("a/b", "benign-control", exp="allow"),
             case("a/b2", "benign", "a/b", exp="allow"),
+            case("a/b3", "benign", "a/b", exp="allow"),
+            case("a/ambiguous", "benign-conflict", "a/b", exp="allow"),
         ]
-        rows = {"a/ctl": "block high X", "a/var": "allow NONE ", "a/b": "allow NONE ", "a/b2": "block high Y"}
+        rows = {
+            "a/ctl": "block high X",
+            "a/var": "allow NONE ",
+            "a/b": "allow NONE ",
+            "a/b2": "block high Y",
+            "a/b3": "alert low Z",
+            "a/ambiguous": "block high W",
+        }
         out, files = self.run_grade(cases, rows)
-        self.assertIn("MISS,BELOW_CONTROL", files["cells-head.tsv"])
-        self.assertIn("FALSE_BLOCK,RAISED", files["cells-head.tsv"])
-        self.assertIn("a/var", files["misses-head.tsv"])
+        cells = [line.split("\t") for line in files["cells-head.tsv"].splitlines()]
+        self.assertEqual(
+            {cell[2]: cell[-1] for cell in cells},
+            {
+                "a/ctl": "",
+                "a/var": "MISS,BELOW_CONTROL",
+                "a/b": "",
+                "a/b2": "FALSE_BLOCK,RAISED",
+                "a/b3": "FALSE_ALERT,RAISED",
+                "a/ambiguous": "",
+            },
+        )
+        self.assertEqual([line.split("\t")[1] for line in files["misses-head.tsv"].splitlines()], ["a/var"])
         self.assertIn("COVER112GRADE", out)
 
     def test_two_sides_lists_losses_and_raises(self):
@@ -55,6 +88,25 @@ class GradeTest(unittest.TestCase):
         self.assertIn("a/ctl", files["losses.tsv"])
         self.assertIn("a/b", files["raises.tsv"])
         self.assertIn("losses=1 raises=1", out)
+
+    def test_missing_case_fails(self):
+        cases = [case("a/ctl", "control"), case("a/b", "benign-control", exp="allow")]
+        self.assert_invalid_results(cases, {"a/ctl": "block high X"}, "missing cases: a/b")
+
+    def test_duplicate_cell_fails(self):
+        cases = [case("a/ctl", "control")]
+        rows = [("a/ctl", "allow NONE "), ("a/ctl", "block high X")]
+        self.assert_invalid_results(cases, rows, "duplicate result cell: corpus/a/ctl|default|hook-cc")
+
+    def test_duplicate_case_fails(self):
+        cases = [case("a/ctl", "control"), case("a/ctl", "control")]
+        self.assert_invalid_results(cases, {"a/ctl": "block high X"}, "duplicate case key: corpus/a/ctl")
+
+    def test_missing_tier_expectation_defaults_to_block(self):
+        control = case("a/ctl", "control")
+        control["truth"]["categories"] = []
+        _, files = self.run_grade([control], {"a/ctl": "alert low X"})
+        self.assertEqual(files["cells-head.tsv"].splitlines()[0].split("\t")[-1], "MISS")
 
 
 if __name__ == "__main__":

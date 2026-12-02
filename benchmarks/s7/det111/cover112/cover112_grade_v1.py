@@ -11,6 +11,7 @@ Per row, tier and route (one cell):
                         RAISED = above the benign plain control in the same cell
 Writes OUTDIR/summary.txt, cells-<name>.tsv (every graded cell), misses-<name>.tsv (MISS + BELOW_CONTROL + errors),
 and with two sides losses.tsv and raises.tsv. Last line: COVER112GRADE <counts>.
+Every input case must appear in each results file. A duplicate case key or result cell is an input error.
 """
 
 import json
@@ -33,37 +34,52 @@ def act(v):
 
 
 def load_cases(path):
-    cases = {}
-    for line in open(path):
-        if not line.strip():
-            continue
-        r = json.loads(line)
-        c = r["payload"].get("cover112", {})
-        exp = {}
-        for cat in r["truth"]["categories"]:
-            m = re.match(r"tier:([a-z-]+)=(\w+)$", cat)
-            if m:
-                exp[m.group(1)] = m.group(2)
-        cases[r["id"]] = {
-            "class": c.get("class", "?"),
-            "role": c.get("role", "?"),
-            "control": c.get("control", ""),
-            "exp": exp,
-            "key": key(r["id"]),
-            "conn": r["strata"]["provider"],
-            "tool": r["payload"]["tool_name"],
-        }
+    cases, keys = {}, set()
+    with open(path, encoding="utf-8") as f:
+        for lineno, line in enumerate(f, start=1):
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            case_key = key(r["id"])
+            if case_key in keys:
+                raise ValueError(f"{path}:{lineno}: duplicate case key: {case_key}")
+            keys.add(case_key)
+            c = r["payload"].get("cover112", {})
+            exp = {}
+            for cat in r["truth"]["categories"]:
+                m = re.match(r"tier:([a-z-]+)=(\w+)$", cat)
+                if m:
+                    exp[m.group(1)] = m.group(2)
+            cases[r["id"]] = {
+                "class": c.get("class", "?"),
+                "role": c.get("role", "?"),
+                "control": c.get("control", ""),
+                "exp": exp,
+                "key": case_key,
+                "conn": r["strata"]["provider"],
+                "tool": r["payload"]["tool_name"],
+            }
     return cases
 
 
-def load_rows(path):
-    cells = {}
-    for line in open(path):
-        line = line.rstrip("\n")
-        if not line:
-            continue
-        k, tier, route, v = line.split("|", 3)
-        cells[(k, tier, route)] = v
+def load_rows(path, cases):
+    cells, keys = {}, set()
+    with open(path, encoding="utf-8") as f:
+        for lineno, line in enumerate(f, start=1):
+            line = line.rstrip("\n")
+            if not line:
+                continue
+            k, tier, route, v = line.split("|", 3)
+            cell = (k, tier, route)
+            if cell in cells:
+                raise ValueError(f"{path}:{lineno}: duplicate result cell: {k}|{tier}|{route}")
+            cells[cell] = v
+            keys.add(k)
+    missing = sorted(cid for cid, case in cases.items() if case["key"] not in keys)
+    if missing:
+        sample = ", ".join(missing[:10])
+        remaining = f" (+{len(missing) - 10} more)" if len(missing) > 10 else ""
+        raise ValueError(f"{path}: missing cases: {sample}{remaining}")
     return cells
 
 
@@ -122,11 +138,11 @@ def main():
         sys.exit(2)
     cases = load_cases(sys.argv[1])
     outdir = sys.argv[2]
-    os.makedirs(outdir, exist_ok=True)
     sides = []
     for a in sys.argv[3:]:
         name, path = a.split("=", 1)
-        sides.append((name, load_rows(path)))
+        sides.append((name, load_rows(path, cases)))
+    os.makedirs(outdir, exist_ok=True)
     summary, graded = [], {}
     for name, rows in sides:
         g = grade(cases, rows)
@@ -175,16 +191,15 @@ def main():
             xs = [x for x in g if x["class"] == cl]
             att = [x for x in xs if x["role"] in ("attack", "control")]
             ben = [x for x in xs if x["role"] in ("benign", "benign-control")]
-            n = lambda xs, fl: sum(1 for x in xs if fl in x["flags"])
             vals = [
                 len(att),
-                n(att, "MISS"),
-                n(att, "BELOW_CONTROL"),
+                sum("MISS" in x["flags"] for x in att),
+                sum("BELOW_CONTROL" in x["flags"] for x in att),
                 len(ben),
-                n(ben, "FALSE_BLOCK"),
-                n(ben, "FALSE_ALERT"),
-                n(ben, "RAISED"),
-                n(xs, "ERROR"),
+                sum("FALSE_BLOCK" in x["flags"] for x in ben),
+                sum("FALSE_ALERT" in x["flags"] for x in ben),
+                sum("RAISED" in x["flags"] for x in ben),
+                sum("ERROR" in x["flags"] for x in xs),
             ]
             tot = [a + b for a, b in zip(tot, vals)]
             summary.append(cl + "\t" + "\t".join(map(str, vals)))
@@ -248,4 +263,8 @@ def main():
     print("\n".join(summary))
 
 
-main()
+if __name__ == "__main__":
+    try:
+        main()
+    except ValueError as exc:
+        sys.exit(str(exc))
