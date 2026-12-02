@@ -81,19 +81,67 @@ func hasAny(got map[string]bool, codes ...string) bool {
 }
 
 // The Shirudo binary runs only for a shirudo backend on Linux.
-func TestShirudoTargetReadsOnlyForShirudo(t *testing.T) {
+// The Shirudo target is read for a shirudo backend and for auto, as the
+// helper's selection does; auto on a host that is not a Shirudo-enforcing
+// target, auto in mode off, and the other backends read nothing or report
+// nothing (rel-1-0-10:GAP-2571).
+func TestShirudoTargetFollowsTheHelpersSelection(t *testing.T) {
 	calls := 0
-	env := &Env{GOOS: "linux", ShirudoStatus: func(context.Context) (shirudo.Status, error) { calls++; return shirudo.Status{}, nil }}
-	for _, backend := range []string{"", "auto", "tetragon", "native"} {
-		if env.shirudoTarget(context.Background(), tetragonIntent{Backend: backend}) != nil {
+	status := shirudoStatusFixture(t, "status-shield.json")
+	env := &Env{GOOS: "linux", ShirudoStatus: func(context.Context) (shirudo.Status, error) { calls++; return status, nil }}
+	for _, backend := range []string{"tetragon", "native"} {
+		if env.shirudoTarget(context.Background(), tetragonIntent{Backend: backend, Mode: "enforce"}) != nil {
 			t.Fatalf("backend %q read Shirudo", backend)
 		}
 	}
-	if env.shirudoTarget(context.Background(), tetragonIntent{Backend: "shirudo"}) == nil || calls != 1 {
-		t.Fatalf("calls %d", calls)
+	if calls != 0 {
+		t.Fatalf("tetragon/native read Shirudo %d times", calls)
+	}
+	if env.shirudoTarget(context.Background(), tetragonIntent{Backend: "auto", Mode: "off"}) != nil || calls != 0 {
+		t.Fatalf("auto in mode off read Shirudo (%d calls)", calls)
+	}
+	for _, backend := range []string{"", "auto"} {
+		target := env.shirudoTarget(context.Background(), tetragonIntent{Backend: backend, Mode: "observe"})
+		if target == nil || !target.Auto {
+			t.Fatalf("backend %q on a Shirudo-enforcing target: %+v", backend, target)
+		}
+	}
+	if target := env.shirudoTarget(context.Background(), tetragonIntent{Backend: "shirudo", Mode: "observe"}); target == nil || target.Auto {
+		t.Fatalf("named shirudo: %+v", target)
+	}
+	status.IsTarget = false
+	if env.shirudoTarget(context.Background(), tetragonIntent{Backend: "auto", Mode: "observe"}) != nil {
+		t.Fatal("auto on a host that is not a Shirudo-enforcing target reports Shirudo")
+	}
+	env.ShirudoStatus = func(context.Context) (shirudo.Status, error) { return shirudo.Status{}, errors.New("not on this host") }
+	if env.shirudoTarget(context.Background(), tetragonIntent{Backend: "auto", Mode: "observe"}) != nil {
+		t.Fatal("auto without the runtime binary reports Shirudo")
 	}
 	env.GOOS = "darwin"
 	if env.shirudoTarget(context.Background(), tetragonIntent{Backend: "shirudo"}) != nil {
 		t.Fatal("darwin read Shirudo")
+	}
+}
+
+// Under auto on a Shirudo-enforcing target, verify names the backend the
+// helper runs and still reports an unloaded shield (rel-1-0-10:GAP-2571).
+func TestShirudoFindingsUnderAuto(t *testing.T) {
+	codes := func(target *shirudoTarget) map[string]bool {
+		got := map[string]bool{}
+		for _, f := range tetragonFindings(tetragonInputs{GOOS: "linux", HaveIntent: true, Shirudo: target,
+			Intent: tetragonIntent{Key: "enterprise.kernel", Backend: "auto", Mode: "enforce", Configured: "enforce"}}) {
+			got[f.Code] = f.Problem
+		}
+		return got
+	}
+	if got := codes(&shirudoTarget{Status: shirudoStatusFixture(t, "status-shield.json"), Auto: true}); !hasCode(got, "tetragon_unavailable_shirudo_enforcing", false) ||
+		hasAny(got, "kernel_backend_shirudo", "kernel_backend_unavailable", "shirudo_shield_not_loaded") {
+		t.Fatalf("auto, shield loaded: %v", got)
+	}
+	if got := codes(&shirudoTarget{Status: shirudoStatusFixture(t, "status-ok.json"), Auto: true}); !hasCode(got, "shirudo_shield_not_loaded", true) {
+		t.Fatalf("auto, no shield: %v", got)
+	}
+	if got := codes(nil); hasAny(got, "tetragon_unavailable_shirudo_enforcing", "kernel_backend_unavailable", "shirudo_shield_not_loaded") {
+		t.Fatalf("auto on a Tetragon host: %v", got)
 	}
 }

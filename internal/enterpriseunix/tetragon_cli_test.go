@@ -31,6 +31,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisestatus"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend/shirudo"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelpolicy"
 	systemdunits "github.com/defenseclaw/defenseclaw/packaging/systemd"
 )
@@ -795,6 +796,35 @@ func TestTetragonPauseSucceedsWhateverTheHostReports(t *testing.T) {
 		if len(lines) != 2 || !strings.HasPrefix(lines[0], "✓ ") || !strings.Contains(lines[1], "kernel status") {
 			t.Fatalf("%s printed:\n%s", action, out.String())
 		}
+	}
+}
+
+// On a Shirudo backend kernel pause is refused with the way to pause the
+// shield (its signed unload): writing the pause file would say enforcement
+// moved to monitor while the shield keeps refusing (rel-1-0-10:GAP-2572).
+func TestTetragonPauseRefusedOnShirudo(t *testing.T) {
+	h := tetragonCLIHost(t)
+	ctx := context.Background()
+	raw, err := os.ReadFile(filepath.Join("..", "sensor", "kernelbackend", "shirudo", "testdata", "status-shield.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := shirudo.ParseStatus(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.env.ShirudoStatus = func(context.Context) (shirudo.Status, error) { return status, nil }
+	rep := RunTetragon(ctx, h.env, TetragonOptions{Action: TetragonActionPause, For: time.Hour, Reason: "dccert"})
+	if rep.OK || rep.ExitCode != enterprisestatus.UnixExitFailure || len(rep.Errors) != 1 || rep.Errors[0].Code != codeShirudoPause ||
+		!strings.Contains(rep.Errors[0].Message, "signed unload") {
+		t.Fatalf("pause on Shirudo: ok %v exit %d errors %+v", rep.OK, rep.ExitCode, rep.Errors)
+	}
+	if exists(h.env.P(filepath.Join(kernelpolicy.DefaultStateDir, "tetragon-pause"))) || len(rep.Changes) != 0 {
+		t.Fatalf("a refused pause wrote the pause file or reported a change: %v", rep.Changes)
+	}
+	status.IsTarget = false
+	if rep := RunTetragon(ctx, h.env, TetragonOptions{Action: TetragonActionPause, For: time.Hour}); !rep.OK {
+		t.Fatalf("pause on a host that is not a Shirudo target: %+v", rep.Errors)
 	}
 }
 
