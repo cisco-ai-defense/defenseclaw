@@ -263,6 +263,7 @@ func TestTrustedExactFallbackUsesExecutingProjectionWithPreviewSibling(t *testin
 		input,
 		facts,
 		true,
+		false,
 	)
 	findings = applyTrustedActionProofBoundary(findings, true)
 	if len(findings) != 1 || !findings[0].contributesToEnforcement() {

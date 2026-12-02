@@ -42,6 +42,10 @@ type semanticOwner struct {
 	// blocks in strict (managed strict included) and alerts in default and
 	// permissive (managed default included).
 	strictEnforced bool
+	// strictBlocksProven keeps an alertOnly owner advisory except where the
+	// strict gate row enforces (strict and managed strict): there a proven
+	// finding blocks, and an unproven one still alerts.
+	strictBlocksProven bool
 }
 
 func (o semanticOwner) eligible(facts actionfacts.Facts) bool {
@@ -142,7 +146,10 @@ var semanticOwners = buildSemanticOwners(map[string]semanticOwner{
 	"CMD-PIPE-CURL": {
 		prerequisite:     curlDownloadExecPrerequisite,
 		suppressFallback: authoritativeSemanticSafeNegative,
-		alertOnly:        true,
+		// A fetched script piped to a shell can be a vendor installer, so
+		// default and permissive alert; strict blocks the proven pipeline.
+		alertOnly:          true,
+		strictBlocksProven: true,
 	},
 	"CMD-PIPE-WGET": {
 		prerequisite:     wgetDownloadExecPrerequisite,
