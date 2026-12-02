@@ -169,20 +169,6 @@ Files git ignores, such as `node_modules/`, are not in the snapshot. Undo names 
 
 ### Pull a copy back
 
-On a copy, nothing reaches your folder until you choose it.
-
-<Flow direction="TB" compact caption="How your project gets into a sandbox copy and back. Skip leaves the work in the sandbox for a later pull.">
-  <Node id="in" kind="operator">{`Copy in\nsecrets held back`}</Node>
-  <Node id="edit" kind="agent">{`Agent edits the copy`}</Node>
-  <Node id="out" kind="generic">{`Pull the work out`}</Node>
-  <Node id="review" kind="decision">{`Review\nsecrets and unsafe code`}</Node>
-  <Node id="back" kind="operator">{`Apply, branch,\npatch file or skip`}</Node>
-  <Edge from="in" to="edit" />
-  <Edge from="edit" to="out" />
-  <Edge from="out" to="review" />
-  <Edge from="review" to="back" />
-</Flow>
-
 At the end of the session DefenseClaw pulls the work, scans the changed files and asks:
 
 ```text

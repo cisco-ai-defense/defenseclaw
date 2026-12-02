@@ -35,6 +35,9 @@ interface DiagramLightboxProps {
   legend?: ReactNode;
   // A text version of the drawing (a <details> outline), after the caption.
   textAlternative?: ReactNode;
+  // Controls that act on the inline drawing (a blueprint's step-through),
+  // rendered right under it.
+  controls?: ReactNode;
   className?: string;
 }
 
@@ -58,6 +61,22 @@ function tipState(where: TipState['where'], info: GraphNodeInfo | null, containe
 }
 
 type Interactions = typeof import('../visual/interactions');
+
+// A caption is plain text, so a browser may break a flag such as
+// --no-promote at its hyphens. Keep each flag on one line.
+function keepFlagsWhole(caption: string): ReactNode {
+  const parts = caption.split(/(--[a-z0-9][a-z0-9-]*)/g);
+  if (parts.length === 1) return caption;
+  return parts.map((part, i) =>
+    i % 2 === 1 ? (
+      <span key={i} className="diagram-nowrap">
+        {part}
+      </span>
+    ) : (
+      part
+    ),
+  );
+}
 
 // Client wrapper around every diagram. The server renders the finished
 // drawing; this adds behaviour only, so nothing shifts and a reader
@@ -83,6 +102,7 @@ export function DiagramLightbox({
   mobileFallback,
   legend,
   textAlternative,
+  controls,
   className,
 }: DiagramLightboxProps) {
   const mobileMode = mobile === 'stack' && !mobileFallback ? 'scale' : mobile;
@@ -317,6 +337,8 @@ export function DiagramLightbox({
         {mobileMode === 'stack' && mobileFallback}
       </div>
 
+      {controls}
+
       {hydrated && (
         <button
           ref={triggerRef}
@@ -340,7 +362,7 @@ export function DiagramLightbox({
 
       {caption && (
         <figcaption id={captionId} className="diagram-caption">
-          {caption}
+          {keepFlagsWhole(caption)}
         </figcaption>
       )}
 
@@ -394,7 +416,7 @@ export function DiagramLightbox({
               <p className="diagram-zoom-hint">Scroll or pinch to zoom, drag to pan, double-click to fit.</p>
             </div>
             {caption && (
-              <p className="border-t border-fd-border px-4 py-3 text-center text-xs text-fd-muted-foreground">{caption}</p>
+              <p className="border-t border-fd-border px-4 py-3 text-center text-xs text-fd-muted-foreground">{keepFlagsWhole(caption)}</p>
             )}
           </div>
         </div>

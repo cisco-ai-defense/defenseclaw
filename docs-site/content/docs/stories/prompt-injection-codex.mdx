@@ -78,21 +78,28 @@ defenseclaw-gateway audit export --connector codex --since 30m \
 
 ## How the two layers combine
 
-<Flow
-  direction="TB"
-  caption="What happens to a Codex prompt, tool call or tool output with regex_judge. The judge runs only when codex is listed in guardrail.judge.hook_connectors. If the local result already blocks, or has a CRITICAL finding the rules can enforce, as TRUST-IGNORE-PREVIOUS is, the judge is skipped. Otherwise the judge reviews the content and the stricter of the two verdicts wins. If the judge fails or times out, the local verdict stands."
->
-  <Node id="prompt" kind="agent">{`Codex hook event\nprompt · tool call · output`}</Node>
-  <Node id="rules" kind="policy">{`Local rules check it\nplus Cisco AI Defense, if set`}</Node>
-  <Node id="level" kind="decision">{`Blocked or CRITICAL?`}</Node>
-  <Node id="judge" kind="policy">{`LLM judge reviews it\nstricter verdict wins`}</Node>
-  <Node id="verdict" kind="generic">{`Hook answers Codex\nblock, or continue with a warning`}</Node>
-  <Edge from="prompt" to="rules" label="sends" />
-  <Edge from="rules" to="level" />
-  <Edge from="level" to="judge" label="no" />
-  <Edge from="level" to="verdict" label="yes, skip judge" />
-  <Edge from="judge" to="verdict" label="returns" />
-</Flow>
+## Prompt alerts versus tool-call enforcement
+
+- Prompt findings follow the configured block threshold in action mode. HIGH prompt findings can block when `block_at` is HIGH. A finding below the threshold alerts; CRITICAL findings block. See [Thresholds](/docs/policies/thresholds).
+- Codex cannot ask, so a confirm verdict becomes an alert ([which agents can ask](/docs/guardrail/human-approval#which-agents-can-ask)).
+
+## Variations
+
+<Accordions>
+
+<Accordion title="What if the injection is inside a file or URL?">
+
+- Injected text inside a file or web page arrives as tool output, which `PostToolUse` observes. The block point is `PreToolUse`, when the model turns that text into a command.
+
+</Accordion>
+
+<Accordion title="What about a tool result that contains a secret?">
+
+- A secret in tool output is detected after the tool runs. Codex has no pre-delivery hook for it, so treat the finding as context for the next step.
+
+</Accordion>
+
+</Accordions>
 
 ## Undo
 

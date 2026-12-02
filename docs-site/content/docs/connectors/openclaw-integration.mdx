@@ -92,22 +92,7 @@ The gateway client speaks the OpenClaw WebSocket handshake across protocol v3 to
 
 ### A model call
 
-<Sequence
-  caption="The plugin's fetch interceptor sends each recognized LLM request to the guardrail proxy (port 4000 by default), keeping the original address in the X-DC-Target-URL header. The proxy checks the request before it forwards it and the response before it returns it."
-  participants={[
-    { id: 'oc', label: 'OpenClaw', kind: 'agent' },
-    { id: 'p',  label: 'Plugin',   kind: 'connector' },
-    { id: 'g',  label: 'Gateway',  kind: 'gateway' },
-    { id: 'm',  label: 'Model',    kind: 'generic' },
-  ]}
->
-  <Message from="oc" to="p"  label="calls the model" />
-  <Message from="p"  to="g"  label="redirects to the proxy" />
-  <Message from="g"  to="m"  label="forwards if allowed" />
-  <Message from="m"  to="g"  kind="return" label="model response" />
-  <Message from="g"  to="p"  kind="return" label="checked response, or a block" />
-  <Message from="p"  to="oc" kind="return" label="response" />
-</Sequence>
+The plugin's fetch interceptor sends each recognized LLM request to the guardrail proxy (port 4000 by default) and keeps the original address in the `X-DC-Target-URL` header. The proxy checks the request before it forwards it and the response before it returns it.
 
 ### A tool call
 

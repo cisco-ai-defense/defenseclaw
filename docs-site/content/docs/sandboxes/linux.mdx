@@ -15,21 +15,7 @@ Install and configure OpenShell sandboxes on Linux with `defenseclaw sandbox set
 
 ## How it fits together
 
-<Flow direction="TB" caption="A Linux sandbox. The agent's tool calls and web traffic go through DefenseClaw; model calls go straight to the provider, opened by OpenShell for the harness's own program.">
-  <Node id="agent" kind="agent">{`Claude Code or Codex\nskip-permissions on`}</Node>
-  <Node id="sup" kind="generic">{`OpenShell supervisor\nthe only way out`}</Node>
-  <Node id="dc" kind="operator">{`DefenseClaw daemon\nchecks hooks, proxies the web`}</Node>
-  <Node id="gw" kind="generic">{`OpenShell gateway\nsystemd user service`}</Node>
-  <Node id="proj" kind="generic">{`Your project folder\nlive at /work/myapp`}</Node>
-  <Node id="net" kind="generic">{`Internet\nallowed sites`}</Node>
-  <Node id="model" kind="generic">{`Model provider`}</Node>
-  <Edge from="agent" to="sup" />
-  <Edge from="sup" to="dc" label="hooks, web" />
-  <Edge from="dc" to="net" />
-  <Edge from="sup" to="model" label="model calls" />
-  <Edge from="gw" to="sup" label="starts" />
-  <Edge from="proj" to="agent" label="mounted" />
-</Flow>
+<OpenShellSandbox platform="linux" />
 
 ## Before you start
 

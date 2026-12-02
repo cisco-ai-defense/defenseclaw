@@ -18,12 +18,21 @@ Coding agents leak credentials because they hold them: a key in the agent's envi
 
 Each secret is bound to the one host it may be sent to. A sandbox started with `--vault NAME` gives the agent only a placeholder in `$NAME`. OpenShell puts the real value in on the way out, to that host only.
 
-```text
- your vault (your account only)        sandbox (the agent)              the API
- STRIPE_API_KEY → api.stripe.com  ──►  $STRIPE_API_KEY = placeholder  ──►  OpenShell swaps the
-                                       curl -H "Authorization: Bearer      placeholder for the
-                                       $STRIPE_API_KEY" api.stripe.com      value, for api.stripe.com only
-```
+<Sequence
+  caption="A vault secret in a sandbox, here STRIPE_API_KEY bound to api.stripe.com. The agent holds only a placeholder. OpenShell holds the real value and adds it to requests for the one host the secret is bound to."
+  participants={[
+    { id: 'v', label: 'Your vault', kind: 'datastore', note: 'Keeps each secret with the one host it may be sent to. Readable by your account only, and never mounted into a sandbox.' },
+    { id: 'a', label: 'Agent', kind: 'agent', note: 'The coding agent in the sandbox. It sees a placeholder in $STRIPE_API_KEY and never the value.' },
+    { id: 'o', label: 'OpenShell', kind: 'generic', emphasis: true, note: "Holds the real value outside the agent's reach and puts it into requests for the bound host." },
+    { id: 'h', label: 'api.stripe.com', kind: 'external', note: 'The host the secret is bound to, and the only place its value is sent.' },
+  ]}
+>
+  <Message from="v" to="o" kind="async" label="run --vault: value and host" />
+  <Message from="o" to="a" kind="async" label="placeholder in $STRIPE_API_KEY" />
+  <Message from="a" to="o" emphasis label="request with the placeholder" />
+  <Message from="o" to="o" note label="swaps in the real value, bound host only" />
+  <Message from="o" to="h" emphasis label="request with the real value" />
+</Sequence>
 
 <Video
   src="sandbox-vault"

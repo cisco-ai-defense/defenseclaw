@@ -191,16 +191,16 @@ Protection for active `AGENTS.md` and `MEMORY.md` files is bound to context. Def
 
 <Flow
   direction="TB"
-  caption="Claude Code reaches the gateway through hooks. Only isolated OpenShell uses native OpenTelemetry for logs and metrics."
+  caption="Claude Code reaches the gateway through hooks on every install. Only an isolated OpenShell sandbox also sends native OpenTelemetry logs and metrics; host setup turns that exporter off."
 >
   <Node id="cc" kind="agent">Claude Code</Node>
-  <Node id="hooks" kind="connector">{`DefenseClaw hook\nruns on each hook event`}</Node>
-  <Node id="otel" kind="connector">{`Built-in telemetry\nOpenTelemetry exporter`}</Node>
+  <Node id="hooks" kind="connector" tag="every install">{`DefenseClaw hook\nruns on each hook event`}</Node>
+  <Node id="otel" kind="generic" tag="OpenShell sandbox only">{`Native OpenTelemetry\nlogs and metrics`}</Node>
   <Node id="gateway" kind="gateway">{`DefenseClaw gateway\nAPI port, 18970 by default`}</Node>
-  <Edge from="cc" to="hooks" label="runs" />
-  <Edge from="hooks" to="gateway" label="asks for a verdict" />
-  <Edge from="cc" to="otel" label="exports" />
-  <Edge from="otel" to="gateway" label="logs + metrics" />
+  <Edge from="cc" to="hooks" label="runs" emphasis />
+  <Edge from="hooks" to="gateway" label="asks for a verdict" emphasis />
+  <Edge from="cc" to="otel" label="exports" variant="dotted" />
+  <Edge from="otel" to="gateway" label="OTLP over HTTP" variant="dotted" />
 </Flow>
 
 Host hooks verify the gateway's listener before sending an event. Native exporters cannot make that check, so host setup on Linux, macOS and Windows removes the native exporter settings it can prove DefenseClaw wrote and revokes the scoped token. With no other exporter left, it turns Claude Code telemetry and the OTLP exporters off.

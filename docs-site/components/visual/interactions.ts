@@ -4,7 +4,7 @@
 // without a visual never load d3. The server renders the final drawing;
 // this only adds behaviour, so there is no layout shift.
 //
-// Markup contract (see audit/VISUAL-PRIMITIVES.md):
+// Markup contract (components/diagram/AUTHORING.md, "Markup contract"):
 //   <svg data-viz-graph>
 //     <g data-node-id data-title data-kind data-kind-label data-rank data-note? data-detail?>
 //     <g data-edge data-from data-to data-rank>           (an edge; its first <path> is the stroke)

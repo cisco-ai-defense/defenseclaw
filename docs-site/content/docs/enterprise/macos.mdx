@@ -35,13 +35,90 @@ Paths, LaunchDaemons, privacy details and edge cases are in the
 
 ### Gatekeeper
 
-Only the pkg can be Developer ID-signed and notarized, and releases currently ship
-it unsigned. The tarball's binaries are never Developer ID-signed.
+Only the pkg can be Developer ID-signed and notarized, and it is signed only when the release pipeline has Apple signing credentials. Releases currently ship it unsigned, pinned by `checksums.txt`. The tarball's binaries are never Developer ID-signed. On Macs that require notarized software, check the pkg first with `spctl --assess --type install --verbose=2 <pkg>`. Releases currently ship the pkg unsigned, so `pkgutil --check-signature` reports "no signature"; its SHA-256 in `checksums.txt`, whose cosign signature you check, protects it.
 
-- `pkgutil --check-signature` reports "no signature" on the unsigned pkg.
-- Its SHA-256 in `checksums.txt`, whose cosign signature you check, protects it.
-- On Macs that require notarized software, check the pkg first with
-  `spctl --assess --type install --verbose=2 <pkg>`.
+## Layout
+
+Paths are under `/opt/cisco/defenseclaw` unless shown in full.
+
+| Item | Path | Owner and mode |
+| --- | --- | --- |
+| Binaries | `bin`: `defenseclaw-gateway`, `defenseclaw-hook`, `defenseclaw-sensor-helper`, and `defenseclaw-acp` when present | `root`, `0755` |
+| Managed OpenCode plugin | `share/opencode/index.js` | `root`, `0644` |
+| Config | `etc/config.yaml` | `root:_defenseclaw`, `0640` |
+| Policies | `etc/policies` | `root:_defenseclaw`, `0750` |
+| Secrets | `etc/secrets` | Directory `root:_defenseclaw 0750`, files `0640` |
+| Target manifest | `etc/hook-guardian/targets.yaml` (the enumerator writes it) | Directory `root:_defenseclaw`, `0750` |
+| Runtime descriptor | `etc/managed-runtime.json` | `root`, `0644` |
+| Machine-policy summary | `etc/machine-policy.json` | Readable by users |
+| Lifecycle state | `lifecycle`: `last-package-result.json`, `last-activation-failure.log`, the last applied and a rejected config | `root`, `0700` |
+| Gateway data | `runtime` | `_defenseclaw`, `0700` |
+| Authorization ledger | `hook-guardian-state`, with each user's latest AI Discovery scan in `ai-discovery/` | `root:_defenseclaw`, `0750` |
+| Hook socket | `run/hook.sock` | Directory `_defenseclaw`, `0755` |
+| Logs | `/Library/Logs/Cisco/DefenseClaw`, gateway logs in `gateway/` | `root`, `0755`; `gateway/` is `_defenseclaw`, `0750` |
+| LaunchDaemons | `/Library/LaunchDaemons/com.cisco.defenseclaw.*.plist` | `root`, `0644` |
+| Sandbox launcher | `/usr/local/bin/defenseclaw`, a link to `defenseclaw-gateway` that offers users only the commands in [Managed command availability](/docs/enterprise/managed-commands) | `root`, `0755` |
+| Sandbox LaunchAgents | `/Library/LaunchAgents/com.cisco.defenseclaw.sandbox.<tag>.plist` and `com.cisco.defenseclaw.openshell-gateway.<tag>.plist`, run as each signed-in user. `<tag>` is the first 12 digits of the gateway binary's SHA-256, so each upgrade installs both agents under new labels and removes the plists of the earlier labels; releases before 1.0.4 used the labels without a tag ([Sandboxes](/docs/enterprise/sandboxes)) | `root`, `0644` |
+| Sandbox state | `runtime/sandbox/`, and `etc/openshell/gateway.toml` when `enterprise.openshell` is set | `_defenseclaw`, `0600` files; `root` |
+
+The gateway runs as `_defenseclaw`, a hidden account and group the lifecycle
+creates with `dscl` (the highest free id from 300 to 499, shell `/usr/bin/false`,
+home `/var/empty`). Everything else runs as root.
+
+| Label | Runs as | What it does |
+| --- | --- | --- |
+| `com.cisco.defenseclaw.gateway` | `_defenseclaw` | Policy engine and hook API. Serves `127.0.0.1:18970`, which launchd holds for it, and binds `run/hook.sock` |
+| `com.cisco.defenseclaw.hook-guardian` | root | Always running. Reconciles each user's hooks every minute through a worker that runs as that user, which also runs the user's AI Discovery scan. Every 5 seconds it checks the hook binary, Claude Code's `90-defenseclaw.json` drop-in and DefenseClaw's part of Codex `requirements.toml`; if one is gone or changed it logs `tamper:` and starts `com.cisco.defenseclaw.apply`, whose `ensure` puts it back |
+| `com.cisco.defenseclaw.hook-enumerator` | root | Rewrites the target manifest every five minutes (in `auto` enrollment mode) |
+| `com.cisco.defenseclaw.sensor-helper` | root | Answers the gateway's fixed AI Discovery requests |
+| `com.cisco.defenseclaw.apply` | root | Runs `ensure --reason path` when `etc/config.yaml`, `etc/secrets` or `etc/policies` changes |
+| `com.cisco.defenseclaw.verify` | root | Runs `verify` daily at 03:17 local time |
+
+<Flow
+  direction="TB"
+  caption="macOS. launchd opens 127.0.0.1:18970 when it loads the gateway and keeps it open while the gateway restarts, so a client or agent exporter that connects mid-restart waits for the real gateway. launchd starts the gateway as _defenseclaw, and the gateway opens run/hook.sock itself. Only root and _defenseclaw can write the run directory, inside the root-owned install tree, so a user cannot create a look-alike socket. The hook sends nothing until it has checked that root or _defenseclaw owns the socket, and the gateway learns the caller's uid from the kernel."
+>
+  <Zone id="m0" label="Z0 · Admin and OS (root)" tone="trusted">
+    <Node id="ld" kind="generic">{`launchd\nholds the API port`}</Node>
+  </Zone>
+  <Zone id="m4" label="Z4 · User session (the user)" tone="untrusted">
+    <Node id="agent" kind="agent">{`AI agent\nruns as the user`}</Node>
+    <Node id="hook" kind="connector">{`defenseclaw-hook\nchecks the socket owner`}</Node>
+  </Zone>
+  <Zone id="m2" label="Z2 · Gateway (_defenseclaw)" tone="restricted">
+    <Node id="gw" kind="gateway" note="Binds run/hook.sock itself, in a folder only root and _defenseclaw can write. launchd holds only the API port 127.0.0.1:18970.">{`Gateway\nallows or blocks`}</Node>
+  </Zone>
+  <Edge from="ld" to="gw" label="starts as _defenseclaw" />
+  <Edge from="agent" to="hook" label="runs per tool call" />
+  <Edge from="hook" to="gw" label="asks over hook.sock" />
+</Flow>
+
+Unlike systemd on Linux, launchd does not hold the sockets for the gateway:
+launchd hands sockets over only through `launch_activate_socket(3)`, which needs
+cgo, and release builds are built without cgo. The protected socket directory and
+the hook's owner check do the same job.
+
+<Flow
+  direction="TB"
+  compact
+  caption="macOS. The enumerator lists the users to protect in etc/hook-guardian/targets.yaml. Every minute the guardian, which runs as root, starts a short-lived worker as each listed user, and the worker puts back DefenseClaw's hooks in that user's agent config. Root never writes a user's files with its own rights."
+>
+  <Zone id="m1" label="Z1 · Services (root)" tone="privileged">
+    <Node id="enum" kind="generic">{`Enumerator\nlists the users`}</Node>
+    <Node id="grd" kind="generic">{`Guardian\nchecks every minute`}</Node>
+    <Node id="wrk" kind="generic" tag="runs as the user" note="A short-lived process the guardian starts with the user's own uid and gid. It does every read and write inside the user's home, so root never touches those files itself.">{`Per-user worker\nshort-lived`}</Node>
+  </Zone>
+  <Zone id="m3" label="Z3 · Admin-owned files" tone="protected">
+    <Node id="tgt" kind="policy">{`Target manifest\ntargets.yaml`}</Node>
+  </Zone>
+  <Zone id="m4b" label="Z4 · User session" tone="untrusted">
+    <Node id="ucfg" kind="agent">{`Agent config\nin the user's home`}</Node>
+  </Zone>
+  <Edge from="enum" to="tgt" label="writes" />
+  <Edge from="grd" to="tgt" label="reads" />
+  <Edge from="grd" to="wrk" label="starts" />
+  <Edge from="wrk" to="ucfg" label="repairs hooks" />
+</Flow>
 
 ## Install
 

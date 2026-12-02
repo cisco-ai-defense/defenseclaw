@@ -9,6 +9,7 @@ import { TypeTable as FumadocsTypeTable } from 'fumadocs-ui/components/type-tabl
 import Link from 'fumadocs-core/link';
 import type { MDXComponents } from 'mdx/types';
 import { Flow, Node, Edge, Zone, Sequence, Message } from '@/components/diagram';
+import * as Architecture from '@/components/diagram/architecture';
 import { CapabilityMatrix, HookEventsList, OutageMatrix, SandboxHarnessTable } from '@/components/capability-matrix';
 import { CommandGenerator } from '@/components/command-generator';
 import PolicyCreator from '@/components/policy-creator';
@@ -140,6 +141,7 @@ export const mdxComponents: MDXComponents = {
   Zone,
   Sequence,
   Message,
+  ...Architecture,
   CapabilityMatrix,
   HookEventsList,
   SandboxHarnessTable,

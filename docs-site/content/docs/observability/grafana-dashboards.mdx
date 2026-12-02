@@ -166,14 +166,31 @@ The metric panels have no actor, atespace or person label, because those are nev
 
 ## How the drill-down works
 
-The main paths, each a link on the board it starts from:
-
-- **Overview** links to Hook Connectors, Agent identity, Blocked Events and AI Agent Usage & Detection. Every board links back to Overview.
-- **Hook Connectors** → pick a connector → **Connector Detail**.
-- **Agent identity** → pick an agent → **Agent360**.
-- **Blocked Events** → **Agent360** or **Policy decisions**.
-- **AI Agent Usage & Detection** → **Runtime Planes** (what actually ran).
-- **Agent360** → pick a trace → its Tempo waterfall.
+<Flow
+  direction="TB"
+  caption="The main investigation paths, each one a link on the board it starts from. Most boards also link back to Overview; Agent360, Blocked Events and the optional Fleet board do not. Agent360 opens a selected trace in its Tempo waterfall."
+>
+  <Node id="o" kind="generic" emphasis>{`Overview\nhealth and KPIs`}</Node>
+  <Node id="c" kind="generic">Hook Connectors</Node>
+  <Node id="i" kind="generic">Agent identity</Node>
+  <Node id="b" kind="generic">Blocked Events</Node>
+  <Node id="d" kind="generic">{`AI Agent Usage & Detection`}</Node>
+  <Node id="cd" kind="generic">Connector Detail</Node>
+  <Node id="a" kind="generic">Agent360</Node>
+  <Node id="p" kind="generic">Policy decisions</Node>
+  <Node id="r" kind="generic">{`Runtime Planes\nwhat actually ran`}</Node>
+  <Node id="t" kind="datastore" note="A panel on Agent360, not a board of its own. Picking a Trace ID fills it.">{`Tempo waterfall\none selected trace`}</Node>
+  <Edge from="o" to="c" />
+  <Edge from="o" to="i" />
+  <Edge from="o" to="b" />
+  <Edge from="o" to="d" />
+  <Edge from="c" to="cd" label="pick a connector" />
+  <Edge from="i" to="a" label="pick an agent" />
+  <Edge from="b" to="a" />
+  <Edge from="b" to="p" />
+  <Edge from="d" to="r" />
+  <Edge from="a" to="t" label="pick a trace" />
+</Flow>
 
 Agent and trace IDs are links. An **Agent ID** opens Agent360 with the time range kept. A **Trace ID** sets the `trace` variable on the same board and fills the Tempo waterfall without losing the connector, agent, lifecycle or execution filters.
 

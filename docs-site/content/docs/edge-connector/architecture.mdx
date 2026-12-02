@@ -16,17 +16,19 @@ keywords:
 
 <Flow
   direction="TB"
-  caption="A tool call goes from the agent through an integration layer to the engine. The engine decides locally, or asks the Fleet gateway through the MQTT broker."
+  caption="A tool call goes from the agent through an integration layer to the engine. The engine decides locally and records every decision in the audit ring. When it cannot decide, it asks the Fleet gateway through the MQTT broker."
 >
-  <Node id="agent" kind="agent">{`AI agent\nPicoClaw, LangChain, MCP client`}</Node>
-  <Node id="integ" kind="connector">{`Integration layer\nhook, middleware or FFI`}</Node>
-  <Node id="engine" kind="policy" emphasis>{`Edge Connector engine\nlibdclaw_core.so, 5 local checks, cache and Fleet`}</Node>
-  <Node id="broker" kind="generic">{`MQTT broker\nTLS, per-device ACLs`}</Node>
+  <Node id="agent" kind="agent">{`AI agent\nPicoClaw, LangChain, …`}</Node>
+  <Node id="integ" kind="connector">{`Integration layer\nadapter, hook or MCP proxy`}</Node>
+  <Node id="engine" kind="policy" emphasis>{`Edge Connector engine\nlibdclaw_core.so\n5 local checks + cache`}</Node>
+  <Node id="audit" kind="datastore">{`Audit ring\nHMAC-chained, on flash`}</Node>
+  <Node id="broker" kind="generic" note="Used only when local policy cannot decide, and to deliver policy updates.">{`MQTT broker\nTLS, per-device ACLs`}</Node>
   <Node id="fleet" kind="gateway">{`Fleet gateway\nverdict cache, policy push`}</Node>
   <Edge from="agent" to="integ" label="tool call + content" />
-  <Edge from="integ" to="engine" label="dclaw_evaluate()" />
-  <Edge from="engine" to="broker" label="escalation request" variant="dashed" />
-  <Edge from="broker" to="fleet" variant="bidirectional" />
+  <Edge from="integ" to="engine" label="asks (socket, FFI)" />
+  <Edge from="engine" to="audit" label="records each decision" />
+  <Edge from="engine" to="broker" label="MQTT over TLS" variant="bidirectional" />
+  <Edge from="broker" to="fleet" label="verdicts, updates" variant="bidirectional" />
 </Flow>
 
 The integration layer maps `tool_name` to a capability, extracts the destination and content, sets the direction (request or response) and calls the engine over the Unix socket or the shared library. The engine returns `ALLOW`, `BLOCK`, `WARN` or `PENDING`.

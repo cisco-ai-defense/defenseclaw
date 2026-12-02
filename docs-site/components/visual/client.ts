@@ -1,5 +1,5 @@
 // Client-only entry point of the shared visual module (see
-// audit/VISUAL-PRIMITIVES.md). The tooltip is a client component; the d3
+// components/diagram/AUTHORING.md). The tooltip is a client component; the d3
 // behaviours are loaded on demand so a page pays for d3 only when a visual
 // comes near the viewport:
 //

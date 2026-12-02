@@ -98,27 +98,6 @@ The first line holds the `status` (`ready`, `partial` or `needs_attention`), the
 
 In CI, check the `status` field of `--json-summary`, because `partial` also exits `0`.
 
-## What both paths do
-
-<Flow
-  direction="TB"
-  caption="init asks its questions first; quickstart takes safe defaults. Both then run the same steps. --skip-gateway (quickstart) or --no-start-gateway (init) skips step 4."
->
-  <Node id="quick" kind="operator">{`defenseclaw quickstart\nuses safe defaults`}</Node>
-  <Node id="init" kind="operator">{`defenseclaw init\nasks you questions`}</Node>
-  <Node id="config" kind="generic">{`1. Saves config.yaml\nyour choices or defaults`}</Node>
-  <Node id="env" kind="generic">{`2. Prepares the data dir\naudit DB, policies, scanners`}</Node>
-  <Node id="guard" kind="connector">{`3. Connects your agent\nhooks, plugin or proxy`}</Node>
-  <Node id="gw" kind="gateway">{`4. Starts the gateway\ndefenseclaw-gateway`}</Node>
-  <Node id="report" kind="generic">{`5. Checks readiness\nprints the report`}</Node>
-  <Edge from="quick" to="config" label="defaults" />
-  <Edge from="init" to="config" label="your answers" />
-  <Edge from="config" to="env" />
-  <Edge from="env" to="guard" />
-  <Edge from="guard" to="gw" />
-  <Edge from="gw" to="report" />
-</Flow>
-
 ## All `quickstart` flags
 
 <TypeTable

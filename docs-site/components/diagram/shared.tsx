@@ -211,8 +211,9 @@ export function measureLabel(
   const width = Math.min(Math.max(lowerBound, naturalWidth), upperBound);
   const innerWidth = width - chrome;
   const textInner = innerWidth - NODE_ICON_SPACE;
+  // A line that fits stays one line (the width above was sized for it).
   // Word wrapping wastes up to a word per line; budget 8% for it.
-  const wrap = (w: number) => Math.max(1, Math.ceil((w * 1.08) / Math.max(40, textInner)));
+  const wrap = (w: number) => (w * 1.02 <= textInner ? 1 : Math.max(1, Math.ceil((w * 1.08) / Math.max(40, textInner))));
   let textLines = 0;
   let chipHeight = 0;
   if (!chipsOnly) textLines += wrap(titleWidth(content.title));

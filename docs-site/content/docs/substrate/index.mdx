@@ -46,15 +46,15 @@ You get Claude Code in your terminal, with a short DefenseClaw banner first. Wha
 
 <Flow direction="TB" caption="One Agent Substrate session. The agent runs in the cluster; your terminal is a window onto it. Leaving doesn't stop the agent.">
   <Node id="run" kind="operator">{`Start the agent\ndefenseclaw substrate run claude`}</Node>
-  <Node id="up" kind="generic">{`Project copied up\nsecret files held back`}</Node>
+  <Node id="up" kind="generic">{`Your project is copied up\nsecret files held back`}</Node>
   <Node id="work" kind="agent">{`The agent works in the cluster\ntool calls, model and sites checked`}</Node>
-  <Node id="leave" kind="decision">{`Stay or leave?\nCtrl-] detaches`}</Node>
-  <Node id="sleep" kind="generic">{`Agent suspends when idle\nstate saved, machine freed`}</Node>
-  <Node id="back" kind="operator">{`Come back from any machine\nsubstrate connect; pull where you ran it`}</Node>
+  <Node id="leave" kind="operator">{`You leave with Ctrl-]\nthe agent keeps running`}</Node>
+  <Node id="sleep" kind="generic">{`The agent suspends when idle\nstate saved, machine freed`}</Node>
+  <Node id="back" kind="operator">{`Come back from any machine\nsubstrate connect resumes it\nsubstrate pull brings the work home`}</Node>
   <Edge from="run" to="up" />
   <Edge from="up" to="work" />
   <Edge from="work" to="leave" />
-  <Edge from="leave" to="sleep" label="detach" />
+  <Edge from="leave" to="sleep" />
   <Edge from="sleep" to="back" />
 </Flow>
 

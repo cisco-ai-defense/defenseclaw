@@ -14,18 +14,17 @@ Zed with Kiro is supported. JetBrains, the other agents in [Supported agents](#s
 
 <Flow
   direction="TB"
-  caption="The editor starts defenseclaw-acp instead of the agent. The guard asks the local gateway for a verdict on each message before it forwards it. An agent entry that the editor launches directly does not pass through the guard."
+  caption="The editor starts defenseclaw-acp instead of the agent, and the guard starts the agent. The guard asks the local gateway for a verdict on each message before it forwards it. An agent entry that the editor launches directly does not pass through the guard."
 >
-  <Node id="editor" kind="operator">{`Editor\nZed, JetBrains`}</Node>
-  <Node id="guard" kind="connector" emphasis>{`ACP guard\ndefenseclaw-acp`}</Node>
-  <Node id="bypass" kind="generic">{`Direct agent entry\nnot guarded`}</Node>
+  <Node id="editor" kind="operator">{`Editor\nZed or JetBrains`}</Node>
+  <Node id="guard" kind="connector" emphasis note="Runs in place of the agent entry. It starts the agent itself and checks each message in both directions.">{`ACP guard\ndefenseclaw-acp`}</Node>
   <Node id="agent" kind="agent">{`ACP agent\nKiro, Cursor, …`}</Node>
   <Node id="gateway" kind="gateway">{`Gateway on loopback\nchecks each message`}</Node>
   <Node id="policy" kind="policy">{`Policy\nrules, scanners, judge`}</Node>
-  <Node id="audit" kind="datastore">{`Audit and telemetry\nlocal SQLite, OTLP`}</Node>
-  <Edge from="editor" to="guard" label="starts, stdio" variant="bidirectional" />
-  <Edge from="editor" to="bypass" label="if set up separately" variant="dashed" />
+  <Node id="audit" kind="datastore">{`Audit and telemetry\nSQLite, OTLP if enabled`}</Node>
+  <Edge from="editor" to="guard" label="ACP over stdio" variant="bidirectional" />
   <Edge from="guard" to="agent" label="checked messages" variant="bidirectional" />
+  <Edge from="editor" to="agent" label="direct entry, unguarded" variant="dotted" />
   <Edge from="guard" to="gateway" label="asks, encrypted" />
   <Edge from="gateway" to="policy" label="evaluates" />
   <Edge from="gateway" to="audit" label="records" />

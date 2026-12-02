@@ -47,36 +47,7 @@ and the [sensor helper](/docs/enterprise/concepts#sensor-helper) answers discove
 questions. The [hook](/docs/enterprise/concepts#hook) is an administrator-owned program
 the agent runs as the user.
 
-<Flow
-  direction="TB"
-  caption="Standalone profile, every OS. An arrow that crosses a zone border is a trust boundary. On Windows the guardian, not the lifecycle, writes the machine policy for every agent except Codex."
->
-  <Zone id="z0" label="Z0 · Admin (root · SYSTEM)" tone="trusted">
-    <Node id="lc" kind="operator">{`MDM or admin\nruns the lifecycle`}</Node>
-  </Zone>
-  <Zone id="z1" label="Z1 · Services" tone="privileged">
-    <Node id="grd" kind="generic">{`Guardian\nkeeps hooks in place`}</Node>
-  </Zone>
-  <Zone id="z3" label="Z3 · Admin-owned files" tone="protected">
-    <Node id="cfg" kind="policy">{`Config and policy\nsecrets`}</Node>
-    <Node id="vp" kind="policy">{`Agent machine policy\nCodex · Claude Code`}</Node>
-  </Zone>
-  <Zone id="z4" label="Z4 · User session (the user)" tone="untrusted">
-    <Node id="agent" kind="agent">{`AI agent\nruns as the user`}</Node>
-    <Node id="hook" kind="connector">{`defenseclaw-hook\nruns on each hooked tool call`}</Node>
-  </Zone>
-  <Zone id="z2" label="Z2 · Gateway (service account)" tone="restricted">
-    <Node id="gw" kind="gateway">{`Gateway\nallows or blocks`}</Node>
-  </Zone>
-  <Edge from="lc" to="grd" label="installs" />
-  <Edge from="lc" to="cfg" label="writes" />
-  <Edge from="lc" to="vp" label="writes" />
-  <Edge from="grd" to="agent" label="adds hooks, as the user" />
-  <Edge from="vp" to="agent" label="registers hooks" />
-  <Edge from="agent" to="hook" label="runs" />
-  <Edge from="hook" to="gw" label="asks · caller checked" />
-  <Edge from="cfg" to="gw" label="read by" />
-</Flow>
+<EnterpriseDeployment caption="Standalone profile, every OS. An arrow that crosses a zone border is a trust boundary. On Windows the guardian, not the lifecycle, writes the machine policy for every agent except Codex." />
 
 How far the hook reaches depends on the connector:
 

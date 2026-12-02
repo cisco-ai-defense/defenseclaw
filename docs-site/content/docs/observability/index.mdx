@@ -12,21 +12,7 @@ keywords:
 
 DefenseClaw collects each event once and builds one record from it. Log records are stored in local history. Every record (logs, traces and metrics) goes to the destinations you add: an OpenTelemetry (OTLP) collector, Splunk, Galileo, a file, or a webhook. Each destination picks the buckets it wants and applies its own redaction.
 
-<Flow
-  direction="TB"
-  compact
-  caption="Each event becomes one record. Local SQLite keeps every collected log; traces and metrics go only to destinations. Each destination selects and redacts its own copy, limited to the signals its kind supports."
->
-  <Node id="src" kind="agent">{`Event sources\nagent · guardrail · scan\npolicy · platform`}</Node>
-  <Node id="collect" kind="gateway">{`Bucket collection\nlogs · traces · metrics`}</Node>
-  <Node id="rec" kind="generic">Record</Node>
-  <Node id="sqlite" kind="datastore">{`Local SQLite\nevery log`}</Node>
-  <Node id="dest" kind="generic">{`Your destinations\nOTLP · Splunk HEC · Galileo\nfile · webhook`}</Node>
-  <Edge from="src" to="collect" />
-  <Edge from="collect" to="rec" label="collected buckets" />
-  <Edge from="rec" to="sqlite" label="logs only" />
-  <Edge from="rec" to="dest" label="redacted copy" />
-</Flow>
+<ObservabilityFlow caption="Each event becomes one record. Local history keeps every collected log, and a content-free floor even when collection is off; traces and metrics go only to destinations. Each destination gets its own copy, with its own buckets, redaction, queue and retries. With no destination, nothing leaves the computer." />
 
 ## Choose an operator view
 

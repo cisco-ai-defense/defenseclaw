@@ -53,14 +53,14 @@ Options, requirements and Setup properties are in the
 
 <Flow
   direction="TB"
-  caption="One wrapper run. It checks a private copy of the file before anything is installed, and a run that fails after that rolls back. On Windows, Setup /ensure installs and applies in one step. Without a file, the wrapper skips the check and the install and re-applies the installed deployment."
+  caption="One wrapper run. It checks the file in a place only administrators can change before anything is installed, and a run that fails after that rolls back. On Windows, Setup /ensure installs and applies in one step. Without a file, the wrapper skips the check and the install and re-applies the installed deployment."
 >
   <Node id="mdm" kind="operator">{`MDM runs the wrapper\nas SYSTEM or root`}</Node>
   <Node id="wrap" kind="decision">{`Checks the file\nhash pin or signature`}</Node>
   <Node id="pkg" kind="generic">{`Installs or upgrades\nSetup, deb, rpm or pkg`}</Node>
   <Node id="life" kind="generic">{`Applies your config\nno-op if unchanged`}</Node>
   <Node id="res" kind="datastore">{`Reports one result\nJSON and exit code`}</Node>
-  <Edge from="mdm" to="wrap" label="makes a private copy" />
+  <Edge from="mdm" to="wrap" label="passes the file" />
   <Edge from="wrap" to="pkg" label="if it matches" />
   <Edge from="pkg" to="life" label="then runs ensure" />
   <Edge from="life" to="res" label="prints" />

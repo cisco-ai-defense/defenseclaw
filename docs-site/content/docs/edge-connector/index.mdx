@@ -34,13 +34,13 @@ The engine runs seven checks in order and stops at the first local block. A cach
   direction="TB"
   caption="The seven checks of one tool call, in order. Checks 1 to 5 are local and any of them can block. A Fleet verdict from check 6 or 7 decides what the local checks leave open."
 >
-  <Node id="s1" kind="generic">{`1. Validate input\nname, hash, session`}</Node>
-  <Node id="s2" kind="generic">{`2. Rate limit\n3 token buckets`}</Node>
-  <Node id="s3" kind="generic">{`3. Scan content\nsecrets, PII, injection`}</Node>
-  <Node id="s4" kind="generic">{`4. Check destination\nSSRF and allowlist`}</Node>
-  <Node id="s5" kind="generic">{`5. Match sequences\nrisky multi-step patterns`}</Node>
-  <Node id="s6" kind="datastore">{`6. Verdict cache\nby tool hash`}</Node>
-  <Node id="s7" kind="gateway">{`7. Ask Fleet\nMQTT 3.1.1`}</Node>
+  <Node id="s1" kind="generic">{`Validate input\nname, hash, session`}</Node>
+  <Node id="s2" kind="generic">{`Rate limit\n3 token buckets`}</Node>
+  <Node id="s3" kind="generic" note="Runs when the call carries content. Not in the MINIMAL build.">{`Scan content\nsecrets, PII, injection`}</Node>
+  <Node id="s4" kind="generic" note="Runs for network capabilities only.">{`Check destination\nSSRF and allowlist`}</Node>
+  <Node id="s5" kind="generic">{`Match sequences\nrisky multi-step patterns`}</Node>
+  <Node id="s6" kind="datastore">{`Verdict cache\nby tool hash`}</Node>
+  <Node id="s7" kind="gateway" note="Not in the MINIMAL build.">{`Ask Fleet\nMQTT 3.1.1`}</Node>
   <Edge from="s1" to="s2" />
   <Edge from="s2" to="s3" />
   <Edge from="s3" to="s4" />

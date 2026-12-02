@@ -1,5 +1,5 @@
 // Shared visual primitives for diagrams, charts and engine visuals.
-// Server-safe entry point; see audit/VISUAL-PRIMITIVES.md for the API and
+// Server-safe entry point; see components/diagram/AUTHORING.md for the API and
 // components/visual/client.ts for the client-only part (tooltip, d3
 // interactions).
 export * from './tokens';

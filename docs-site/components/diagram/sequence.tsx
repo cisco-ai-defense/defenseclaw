@@ -95,6 +95,8 @@ const PILL_MARGIN_BOTTOM = 24;
 const MESSAGE_GAP = 54;
 const BOTTOM_MARGIN = 30;
 const SIDE_MARGIN = 24;
+// The step numbers' column at the left edge; notes start right of it.
+const STEP_COLUMN = 22;
 const CHIP_MIN_WIDTH = 40;
 const CHIP_MAX_WIDTH = 300;
 // Message labels are 12px semibold; participant labels 12.5px.
@@ -370,6 +372,7 @@ export function Sequence({
               y={y}
               x1={Math.min(resolved[m.fromIdx].x, resolved[m.toIdx].x)}
               x2={Math.max(resolved[m.fromIdx].x, resolved[m.toIdx].x)}
+              diagramWidth={totalWidth}
               label={m.label ?? ''}
               animationDelay={messageDelay}
               labelAnimationDelay={labelDelay}
@@ -733,6 +736,7 @@ function SequenceNote({
   y,
   x1,
   x2,
+  diagramWidth,
   label,
   animationDelay,
   labelAnimationDelay,
@@ -742,6 +746,7 @@ function SequenceNote({
   y: number;
   x1: number;
   x2: number;
+  diagramWidth: number;
   label: string;
   animationDelay?: string;
   labelAnimationDelay?: string;
@@ -752,8 +757,11 @@ function SequenceNote({
   // it to zero.
   const minWidth = Math.max(120, Math.min(280, label.length * 6.6 + padding * 2));
   const naturalWidth = x2 - x1 + padding * 2;
-  const width = Math.max(naturalWidth, minWidth);
-  const left = (x1 + x2) / 2 - width / 2;
+  // Stay inside the canvas and clear of the step numbers on the left.
+  const minLeft = STEP_COLUMN;
+  const maxRight = diagramWidth - 6;
+  const width = Math.min(Math.max(naturalWidth, minWidth), maxRight - minLeft);
+  const left = Math.max(minLeft, Math.min((x1 + x2) / 2 - width / 2, maxRight - width));
   const height = 32;
   return (
     <g className="fd-seq-message" {...attrs} style={animationDelay ? { animationDelay } : undefined}>

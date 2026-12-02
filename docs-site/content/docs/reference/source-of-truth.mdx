@@ -38,25 +38,6 @@ If a value changes what DefenseClaw decides, it is in `config.yaml`.
 
 ## How a change becomes enforcement
 
-<Flow
-  direction="TB"
-  caption="A change is validated and recorded by the config writer, written to config.yaml, and picked up by the running gateway as a new policy generation. Derived files are rendered from config.yaml; they are never read back."
->
-  <Node id="admin" kind="operator">{`Change intent\nCLI · TUI · admin push`}</Node>
-  <Node id="writer" kind="generic">{`Config writer\nlock · validate · record`}</Node>
-  <Node id="cfg" kind="policy" emphasis>{`config.yaml\nthe one source of truth`}</Node>
-  <Node id="gen" kind="gateway">{`New policy generation\ncompose · compile · digest`}</Node>
-  <Node id="enf" kind="decision">{`Hooks, proxy, watcher\nread one generation`}</Node>
-  <Node id="derived" kind="datastore">{`Derived files\nhook scripts · providers`}</Node>
-  <Node id="evidence" kind="datastore">{`Evidence\ngeneration record`}</Node>
-  <Edge from="admin" to="writer" label="asks" />
-  <Edge from="writer" to="cfg" label="writes" />
-  <Edge from="writer" to="evidence" label="records" />
-  <Edge from="cfg" to="gen" label="reloads" />
-  <Edge from="cfg" to="derived" label="renders" />
-  <Edge from="gen" to="enf" label="serves" />
-</Flow>
-
 1. **One writer.** `defenseclaw config set`, every `defenseclaw setup` command, the TUI, the `block` commands and the gateway's API change `config.yaml` through the same writer. It takes the lock `config.yaml.lock` (shared by the Go gateway and the Python CLI), compares the file's SHA-256 when `--expect-sha256` is given, validates the new file against the schema, replaces the file atomically, and writes `config.generation.json`. A change that fails validation leaves `config.yaml` untouched.
 2. **One generation.** The gateway watches `config.yaml` and the assets it names. On a change it builds a complete *policy generation* off the hot path (composes the rule packs, compiles `admission:`, resolves thresholds for every connector and profile) and swaps it in atomically. Every hook, proxy and install-watcher decision reads one generation.
 3. **A bad change is not applied.** If the new generation does not build (a custom rule pack whose digest changed, for example), the gateway keeps the previous generation and reports `last_reload_error`. Doctor fails the **Policy** check.
@@ -205,27 +186,6 @@ The *config generation* counts writes of the file. The *generation* counts appli
 ## Managed hosts
 
 A managed host is a device on the standalone enterprise profile (`deployment_mode: managed_enterprise`) that an administrator controls through an MDM or a package. On a managed host the administrator config is the only intent and `ensure` is the only writer.
-
-<Flow
-  direction="TB"
-  caption="On a managed standalone host only the lifecycle (ensure) writes config.yaml. A local writer is refused with exit code 3, so it cannot change policy."
->
-  <Zone id="z0" label="Z0 · Admin and MDM (admin)" tone="trusted">
-    <Node id="push" kind="operator">{`Admin config\nMDM or package`}</Node>
-  </Zone>
-  <Zone id="z1" label="Z1 · Lifecycle (root)" tone="privileged">
-    <Node id="ensure" kind="generic">{`ensure\napplies the config`}</Node>
-  </Zone>
-  <Zone id="z3" label="Z3 · Admin-owned files" tone="protected">
-    <Node id="cfg" kind="policy">{`config.yaml\nowned by an admin`}</Node>
-  </Zone>
-  <Zone id="z4" label="Z4 · User session (the user)" tone="untrusted">
-    <Node id="local" kind="agent">{`Local writers\nconfig set · setup · block`}</Node>
-  </Zone>
-  <Edge from="push" to="ensure" label="pushes" />
-  <Edge from="ensure" to="cfg" label="writes" />
-  <Edge from="local" to="cfg" label="refused, exit 3" variant="dashed" />
-</Flow>
 
 ### Local writers refuse
 

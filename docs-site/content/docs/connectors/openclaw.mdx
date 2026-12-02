@@ -162,6 +162,78 @@ DefenseClaw blocked this message: <reason>
 - In hybrid mode, model responses produced in Node worker threads are not scanned, as in proxy mode.
 - The prompt gate checks the prompt only. Tool calls, tool results and model responses keep their own checks.
 
+## Plugin credential
+
+The plugin uses one credential: the connector-scoped token in `hooks/.hook-openclaw.token` in the DefenseClaw data folder (`~/.defenseclaw/hooks/.hook-openclaw.token`), which setup creates. In the [separate-user layout](#separate-users-linux-and-macos) it reads the copy at `plugin_token_file`. The plugin no longer reads the gateway token from `config.yaml`, `.env` or `OPENCLAW_GATEWAY_TOKEN`.
+
+The credential works on loopback only, for the routes in this table and for the listener proofs. Every other route needs the DefenseClaw gateway token.
+
+| Route | Method | Used for |
+| --- | --- | --- |
+| `/api/v1/inspect/*` with `X-DefenseClaw-Connector: openclaw` | POST | Tool, prompt, request, response and tool-result checks |
+| `/status` | GET | Health |
+| `/enforce/blocked`, `/enforce/allowed` | GET | Read the block and allow lists |
+| `/audit/event` | POST | Write an audit row |
+| `/policy/evaluate` | POST | Ask for a policy decision |
+| `/scan/result` | POST | Record a scan result |
+| `/v1/plugin/scan`, `/api/v1/scan/code` | POST | The `/scan` command |
+| `/api/v1/openclaw/runtime` | GET | Mode, human approval, approval timeout, verdict wait, prompt gate |
+
+A leaked plugin credential can read the lists, write audit and scan rows and ask for scans and decisions. It cannot block, allow or unblock anything, switch connectors, change config or stop the gateway.
+
+Because of that, the `/block` and `/allow` commands in OpenClaw chat no longer change a list. They print the command to run in a terminal:
+
+```bash
+defenseclaw skill block NAME
+defenseclaw mcp allow NAME
+defenseclaw plugin unblock NAME
+```
+
+Anyone who can message the agent can send a chat command. A terminal command needs the account that owns DefenseClaw.
+
+## What the plugin does
+
+<Flow
+  direction="TB"
+  caption="The plugin's two checkpoints on Linux and macOS. Both listeners belong to defenseclaw-gateway. The ports shown are the defaults. Native Windows has no guardrail proxy: the plugin's hooks use the inspect API alone."
+>
+  <Node id="oc" kind="agent">OpenClaw</Node>
+  <Node id="p" kind="connector">{`DefenseClaw plugin\nloads inside OpenClaw`}</Node>
+  <Node id="proxy" kind="gateway">{`Guardrail proxy :4000\nchecks request and response`}</Node>
+  <Node id="api" kind="gateway" note="Checks each tool call, and each prompt when the prompt gate is on. In native hook mode it also scans tool results and finished replies, which it cannot block.">{`Inspect API :18970\nchecks the tool call`}</Node>
+  <Node id="llm" kind="external">Model provider</Node>
+  <Edge from="oc" to="p" label="runs" />
+  <Edge from="p" to="proxy" label="redirects LLM calls" />
+  <Edge from="p" to="api" label="asks before tools" />
+  <Edge from="proxy" to="llm" label="forwards if allowed" />
+</Flow>
+
+The plugin hooks OpenClaw's fetch interceptor and the `before_tool_call` lifecycle. See [Components](/docs/connectors/openclaw-integration#components).
+
+## Hook capabilities
+
+<HookEventsList connector="openclaw" />
+
+Proxy connector: not gated by a hook contract version.
+
+### What it can block or ask
+
+- The proxy can block a checked request, a checked response and a tool call.
+- OpenClaw is the connector with plugin-mediated approval. In action mode a confirm verdict on `before_tool_call` becomes OpenClaw's own approval request, which denies on timeout. Answer it in the OpenClaw Control UI (`openclaw dashboard`), with `/approve` on a chat channel that forwards approvals, or in `openclaw tui` from OpenClaw 2026.10.9, where **Allow once** works too. Where OpenClaw shows no request, the call is denied when it times out, and the OpenClaw gateway log says where to answer.
+- Only recognized model traffic is redirected. Other requests pass through unchecked.
+
+### Verdict mapping
+
+The gateway answers allow, alert, confirm or block. In action mode a block stops the tool and a confirm becomes OpenClaw's `requireApproval`. Allow and alert let the tool run. For model calls, the guardrail proxy checks the request before it forwards it and the response before it returns it.
+
+### Fail mode
+
+OpenClaw model requests use the proxy while the gateway is running. On a classified proxy outage (nothing listens on the gateway port, or the connection times out), the per-user default and permissive policies continue the original request to its configured provider with an agent warning; strict and managed policies block. The plugin's tool-inspection call follows the same saved mode: a default or permissive outage lets an ordinary tool run with a warning in its result, while strict and managed block. Direct protected targets remain blocked. A listener that answers without proving it is the account's gateway is not an outage: the plugin sends it nothing and blocks model requests and tool checks in every policy. `DEFENSECLAW_TOOL_INSPECT_FAIL_OPEN` is ignored by the 1.0.9 plugin. The prompt gate follows the same rule ([Outage rule](#outage-rule)). See [Fail modes](/docs/reference/fail-modes).
+
+When the gateway cannot write the audit record of a tool check or a prompt, for example on a full disk, the strict policy blocks the call. The default and permissive policies allow it and say that DefenseClaw audit is degraded. Tool results and model responses keep their verdict.
+
+On OpenClaw 2026.4.24 and later, Setup grants the DefenseClaw prompt hook access so the model outage warning reaches the agent, unless the operator already set `plugins.entries.defenseclaw.hooks.allowConversationAccess`. If an operator disables prompt injection hooks, the warning still appears in the OpenClaw log.
+
 ## Install admission
 
 OpenClaw 2026.8.35 and later can ask a local command before they install or update a skill or plugin (`security.installPolicy`). DefenseClaw can be that command. OpenClaw then installs a skill or plugin only when DefenseClaw admission allows it: the same scan, block list and allow list as for any other skill or plugin.

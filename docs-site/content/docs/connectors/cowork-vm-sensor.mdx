@@ -65,21 +65,7 @@ The inventory scan reads no shell history, environment variable names or values,
 
 ## Where events go
 
-<Flow
-  direction="TB"
-  compact
-  caption="DefenseClaw puts the package and the settings on the computer. Claude Desktop installs the package in the VM. The sensor sends its records to the collector you name. The computer's own gateway is not in this path."
->
-  <Node id="admin" kind="operator" tag="administrator">{`Package, signature,\nsettings`}</Node>
-  <Node id="desk" kind="generic" tag="managed computer">{`Claude Desktop\nreads the settings`}</Node>
-  <Node id="vm" kind="generic" tag="Cowork VM">{`DefenseClaw sensor\nobserves only`}</Node>
-  <Node id="col" kind="datastore" tag="yours">{`Your OTLP\ncollector`}</Node>
-  <Edge from="admin" to="desk" label="delivers" />
-  <Edge from="desk" to="vm" label="installs at VM start" />
-  <Edge from="vm" to="col" label="exports over HTTPS" />
-</Flow>
-
-The sensor exports OTLP log records over HTTPS (`http/protobuf`) to `https://<collector>`: `ai.runtime.finding`, `ai.runtime.activity`, `ai.runtime.plane_health` and the AI Discovery inventory records. Every record carries these resource attributes:
+**The VM sensor's events go to your collector.** The sensor exports OTLP over HTTPS (`http/protobuf`) to `https://<collector>`. It sends log records: `ai.runtime.finding`, `ai.runtime.activity` and `ai.runtime.plane_health`, and the inventory records of AI Discovery. Every record carries these resource attributes:
 
 | Attribute | Value |
 | --- | --- |

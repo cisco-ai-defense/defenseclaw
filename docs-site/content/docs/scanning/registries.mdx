@@ -111,16 +111,14 @@ Fetches in `test` and `sync` refuse loopback, link-local, cloud-metadata and pri
 
 <Flow
   direction="TB"
-  caption="How a registry entry reaches asset policy. Sync fetches the manifest and scans every entry; only a clean entry is promoted on its own. Syncing with --no-promote scans without touching policy. Approve and reject override the scanner either way, and a rejected entry is never promoted."
+  caption="How a registry entry reaches asset policy. Sync fetches the manifest and scans every entry; only a clean entry is promoted on its own. Syncing with --no-promote scans without touching policy. Approve and reject override the scanner for any entry, and a rejected entry is never promoted."
 >
-  <Node id="add" kind="operator">{`Add a source\nregistry add\nsaved in config.yaml`}</Node>
-  <Node id="sync" kind="generic">{`Sync the source\nregistry sync\nfetch the manifest`}</Node>
-  <Node id="scan" kind="policy">{`Scan each entry\nskill scanner or MCP scanner`}</Node>
-  <Node id="verdict" kind="decision">Scan result?</Node>
+  <Node id="sync" kind="operator">{`Sync the source\nregistry sync\nfetches the manifest`}</Node>
+  <Node id="scan" kind="generic">{`Scan each entry\nskill scanner or MCP scanner`}</Node>
+  <Node id="verdict" kind="decision" note="Clean means no finding above LOW; warning means the worst is MEDIUM; blocked means HIGH or CRITICAL. Error means the scan failed, and pending means the entry was not scanned.">Scan result?</Node>
   <Node id="hold" kind="operator">{`Held for review\nwarning or blocked\nerror or pending`}</Node>
   <Node id="promote" kind="policy">{`Added to asset policy\nrule tagged registry:<id>`}</Node>
   <Node id="never" kind="generic">{`Never promoted\nstatus rejected`}</Node>
-  <Edge from="add" to="sync" />
   <Edge from="sync" to="scan" />
   <Edge from="scan" to="verdict" />
   <Edge from="verdict" to="promote" label="clean" />

@@ -26,24 +26,7 @@ DefenseClaw has three parts:
 
 Every decision you make lives in one file, `~/.defenseclaw/config.yaml`. The running gateway applies policy changes without a restart. A few startup settings, such as listener and storage, wait for a restart ([which ones](/docs/reference/source-of-truth)).
 
-<Flow
-  direction="TB"
-  caption="You run the CLI, which writes config.yaml and starts the gateway. The agent reaches the gateway through its connector. The gateway answers allow or block, writes the audit log and exports to your destinations."
->
-  <Node id="op" kind="operator">You</Node>
-  <Node id="agent" kind="agent">{`Your AI agent\nsuch as Claude Code`}</Node>
-  <Node id="cli" kind="operator">{`defenseclaw CLI + TUI\nsets up and reviews`}</Node>
-  <Node id="conn" kind="connector">{`Connector\nhooks, plugin or proxy`}</Node>
-  <Node id="gateway" kind="gateway">{`defenseclaw-gateway\ndecides and records`}</Node>
-  <Node id="sinks" kind="datastore">{`Your telemetry\nOTLP, Splunk, webhooks`}</Node>
-  <Node id="audit" kind="datastore">{`Audit log\nlocal SQLite database`}</Node>
-  <Edge from="op" to="cli" label="runs" />
-  <Edge from="agent" to="conn" label="prompts, tool calls" />
-  <Edge from="cli" to="gateway" label="configures, starts" />
-  <Edge from="conn" to="gateway" label="asks: allow or block?" emphasis />
-  <Edge from="gateway" to="sinks" label="exports" />
-  <Edge from="gateway" to="audit" label="records" />
-</Flow>
+<SystemMap caption="You run the CLI, which writes config.yaml and starts the gateway. The agent reaches the gateway through its connector. The gateway answers allow or block, writes the audit log and exports to your destinations." />
 
 ## Isolation
 

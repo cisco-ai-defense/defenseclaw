@@ -47,37 +47,9 @@ Every component is in one of six zones. The zone decides what it may touch.
 | Z4 · User session | The AI agent, the hook as it runs for the user, and the user's own files | Untrusted |
 | Z5 · Cloud | Cisco AI Defense, used only when an administrator stores an API key | External |
 
-Who puts DefenseClaw in place is the diagram on
-[Enterprise deployment](/docs/enterprise#what-runs-where). This diagram shows
-how a tool call is checked. An arrow that crosses a zone border is a trust
+The diagram on [Enterprise deployment](/docs/enterprise#what-runs-where) places
+these components in their zones. An arrow that crosses a zone border is a trust
 boundary.
-
-<Flow
-  direction="TB"
-  caption="How a tool call is checked. The hook verifies the gateway before it sends anything, and the gateway verifies the caller. The gateway can read its config and policy but not change them."
->
-  <Zone id="r4" label="Z4 · User session" tone="untrusted">
-    <Node id="r-agent" kind="agent">{`AI agent\nruns as the user`}</Node>
-    <Node id="r-hook" kind="connector">{`defenseclaw-hook\nverifies the gateway`}</Node>
-  </Zone>
-  <Zone id="r2" label="Z2 · Gateway" tone="restricted">
-    <Node id="r-gw" kind="gateway">{`Gateway\nallows or blocks`}</Node>
-  </Zone>
-  <Zone id="r3" label="Z3 · Admin-owned files" tone="protected">
-    <Node id="r-cfg" kind="policy">{`Config and policy\nauthorization ledger`}</Node>
-  </Zone>
-  <Zone id="r1" label="Z1 · Services" tone="privileged">
-    <Node id="r-snsr" kind="generic">{`Sensor helper\nfixed requests only`}</Node>
-  </Zone>
-  <Zone id="r5" label="Z5 · Cloud" tone="external">
-    <Node id="r-aid" kind="generic">{`Cisco AI Defense\noptional, needs a key`}</Node>
-  </Zone>
-  <Edge from="r-agent" to="r-hook" label="runs per tool call" />
-  <Edge from="r-hook" to="r-gw" label="asks · caller checked" />
-  <Edge from="r-gw" to="r-cfg" label="reads" />
-  <Edge from="r-gw" to="r-snsr" label="asks" />
-  <Edge from="r-gw" to="r-aid" label="HTTPS" />
-</Flow>
 
 ### Channels on each OS
 

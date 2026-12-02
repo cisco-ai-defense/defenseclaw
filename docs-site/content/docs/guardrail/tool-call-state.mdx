@@ -28,6 +28,8 @@ Some attacks take several calls: read a secret, then send it; download a file, t
   <Message from="gateway" to="ledger" label="check earlier successful steps" />
   <Message from="gateway" to="ledger" label="if not blocked: save a pending step" />
   <Message from="gateway" to="hook" kind="return" label="allow · alert · confirm · block" />
+  <Message from="hook" to="agent" kind="return" label="the agent's allow, ask or deny" />
+  <Message from="agent" to="agent" note label="the tool runs if allowed" />
   <Message from="agent" to="hook" label="tool finished" />
   <Message from="hook" to="gateway" label="post-tool result, same call ID" />
   <Message from="gateway" to="ledger" label="success: keep the step; else discard" />

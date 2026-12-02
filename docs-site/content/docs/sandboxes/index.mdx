@@ -41,6 +41,8 @@ Model calls bypass the egress proxy: OpenShell sends them straight to the provid
 
 The sandbox reaches your machine only at `host.openshell.internal`, through a hook ingress port and the egress proxy port. The main API is never reachable. With the default API port 18970, the hook ingress is 18971 and the egress proxy 18972. [Agent segmentation](/docs/segmentation) shows which layer enforces what.
 
+<OpenShellDeepDive />
+
 ## See it in action
 
 <Video
@@ -113,20 +115,6 @@ The hook tier says whether the agent could switch DefenseClaw's hooks off:
 The [capability matrix](/docs/connectors/capability-matrix) lists each harness's hook file and version.
 
 ## The session lifecycle
-
-<Flow direction="TB" caption="A sandbox's life, one stage per list item below, with review and keep shared in step 4. Setup is once per machine. Every run after it repeats steps 2 to 5.">
-  <Node id="setup" kind="operator">{`Set up the machine\nonce: defenseclaw sandbox setup`}</Node>
-  <Node id="run" kind="operator">{`Start or resume a sandbox\nsandbox run · sandbox connect`}</Node>
-  <Node id="session" kind="agent">{`The agent works\ntool calls and web traffic checked`}</Node>
-  <Node id="review" kind="decision">{`Review what changed\nfiles that can run code flagged`}</Node>
-  <Node id="keep" kind="operator">{`Decide what to keep\nlive folder: keep or undo · copy: bring back`}</Node>
-  <Node id="stop" kind="generic">{`Sandbox stopped and kept\nresume it later, or delete it`}</Node>
-  <Edge from="setup" to="run" />
-  <Edge from="run" to="session" />
-  <Edge from="session" to="review" />
-  <Edge from="review" to="keep" />
-  <Edge from="keep" to="stop" />
-</Flow>
 
 1. **Setup** checks the machine, installs OpenShell when you agree and builds the harness images.
 2. **Run** creates a sandbox for the folder you are in, or resumes the one that holds it.

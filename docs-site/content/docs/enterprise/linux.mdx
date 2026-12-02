@@ -37,6 +37,120 @@ Paths, units, the gateway sandbox and edge cases are in the
 | Privileges | root. Every `enterprise linux` action, status included, needs root |
 | Tetragon | Optional ([Tetragon on a Linux fleet](/docs/enterprise/tetragon)) |
 
+### SELinux, FIPS and secrets
+
+| Topic | Detail |
+| --- | --- |
+| SELinux | Supported, for unconfined and confined users. Where SELinux is enabled the lifecycle loads a small `defenseclaw` policy module (`semodule -l`) that labels the hook socket `defenseclaw_hook_sock_t` and the gateway binary `defenseclaw_gateway_exec_t`, so the gateway runs in its own domain, `defenseclaw_gateway_t`. Every user domain may connect to that domain and to no other service; the gateway still authorizes each caller by uid. Uninstall removes the module. `status` and `verify` warn `selinux_module_missing` while confined users cannot reach the socket, and the lifecycle warns `selinux_relabel` or `selinux_module` if relabeling or loading fails |
+| FIPS mode | RHEL 9 in FIPS mode is supported with the rpm |
+| Application control | With fapolicyd, package-database trust covers the deb and rpm. For a tarball, trust the staged payload, run `ensure --no-start`, add `/opt/defenseclaw/` trust on a fresh install or update its existing entry on an upgrade or rerun, then run `ensure` to start and verify ([Application control](/docs/enterprise/threat-model)) |
+
+If a payload install reports that the staged gateway could not run, check
+fapolicyd trust, SELinux policy, execute permission and `noexec` mount options.
+
+The systemd version decides how the gateway reads secrets, and how much of the
+units' sandboxing applies (systemd ignores directives it does not know; RHEL 8 runs
+without `ProtectHostname`, `ProtectKernelLogs`, `ProtectClock`, `ProtectProc` and
+`ProcSubset`; the [Linux threat model](https://github.com/cisco-ai-defense/defenseclaw/blob/main/docs/LINUX-ENTERPRISE-THREAT-MODEL.md#review-scope)
+lists each):
+
+| systemd | Secrets |
+| --- | --- |
+| 247 or later | `/etc/defenseclaw/secrets` is `root:root 0700`, each file `0600`. The gateway receives them through `LoadCredential=` |
+| 239 to 246 | `/etc/defenseclaw/secrets` is `root:defenseclaw 0750`, each file `0640` |
+
+## Layout
+
+| Item | Path | Owner and mode |
+| --- | --- | --- |
+| Binaries | `/opt/defenseclaw/bin`: `defenseclaw-gateway`, `defenseclaw-hook`, `defenseclaw-sensor-helper`, and `defenseclaw-acp` when present | `root`, `0755` |
+| Managed OpenCode plugin | `/opt/defenseclaw/share/opencode/index.js` | `root`, `0644` |
+| Config | `/etc/defenseclaw/config.yaml` | `root:defenseclaw`, `0640` |
+| Policies | `/etc/defenseclaw/policies` | `root:defenseclaw`, `0750` |
+| Secrets | `/etc/defenseclaw/secrets` | See above |
+| Target manifest | `/etc/defenseclaw/hook-guardian/targets.yaml` (the enumerator writes it) | Directory `root:defenseclaw`, `0750` |
+| Runtime descriptor | `/etc/defenseclaw/managed-runtime.json` | `root`, `0644` |
+| Machine-policy summary | `/etc/defenseclaw/machine-policy.json` | Readable by users |
+| Lifecycle state | `/var/lib/defenseclaw-enterprise`: lock, snapshots, deployment record, `last-package-result.json`, `last-activation-failure.log`, the last applied and a rejected config | `root`, `0700` |
+| Sensor helper state | `/var/lib/defenseclaw-sensor`: the policy names loaded into Tetragon, their state and a pause record | `root`, `0700` |
+| Gateway data | `/var/lib/defenseclaw` | `defenseclaw`, `0700` |
+| Authorization ledger | `/var/lib/defenseclaw-hook-guardian`, with each user's latest AI Discovery scan in `ai-discovery/` | `root:defenseclaw`, `0750` |
+| Logs | `/var/log/defenseclaw`: empty unless a `jsonl` destination writes there. Services log to the journal ([Logs and events](/docs/enterprise/operations)) | `defenseclaw`, `0750` |
+| Hook socket | `/run/defenseclaw-hook/hook.sock` | Directory `defenseclaw`, `0755`. Socket `0666`: every user may connect, and the gateway authorizes each caller by uid |
+| Sandbox launcher | `/usr/bin/defenseclaw`, a link to `defenseclaw-gateway` that offers users only the commands in [Managed command availability](/docs/enterprise/managed-commands) | `root`, `0755` |
+| Sandbox state | `/var/lib/defenseclaw/sandbox/`, and `/etc/defenseclaw/openshell/gateway.toml` when `enterprise.openshell` is set | `defenseclaw`, `0600` files; `root` |
+
+The gateway runs as the `defenseclaw` system account, created with
+`systemd-sysusers` or `useradd`. An existing `defenseclaw` account with a login
+shell is refused and reported, because whoever signs in as it could stop the
+gateway. Remove it with `userdel defenseclaw` or give it `/usr/sbin/nologin`, then
+run `ensure` again.
+
+| Unit | Runs as | What it does |
+| --- | --- | --- |
+| `defenseclaw-gateway.service` | `defenseclaw`, no capabilities | Policy engine and hook API. `Type=notify`, 60 s watchdog, `Restart=always`. Config, binaries and ledger are read-only to it |
+| `defenseclaw-gateway-api.socket` | PID 1 | Listens on `127.0.0.1:18970` |
+| `defenseclaw-gateway-hook.socket` | PID 1 | Listens on `/run/defenseclaw-hook/hook.sock` |
+| `defenseclaw-hook-guardian.service` | root, bounded capabilities | Always running. Reconciles each user's hooks every minute through a worker that runs as that user, which also runs the user's AI Discovery scan. Every 5 seconds it checks the hook binary, Claude Code's `90-defenseclaw.json` drop-in and DefenseClaw's part of Codex `requirements.toml`; if one is gone or changed it logs `tamper:` and starts `defenseclaw-enterprise-apply.service`, whose `ensure` puts it back |
+| `defenseclaw-hook-guardian-reconcile.service` | root | One immediate reconcile, on demand |
+| `defenseclaw-hook-enumerator.service` | root, homes read-only | Rewrites the target manifest every five minutes (in `auto` enrollment mode) |
+| `defenseclaw-sensor-helper.service` | root | Answers the gateway's fixed AI Discovery requests. Starts after `tetragon.service` and reads a running Tetragon |
+| `defenseclaw-enterprise-apply.path` | PID 1 | Runs `ensure --reason path` when the config, secrets or policies change |
+| `defenseclaw-enterprise-verify.timer` | PID 1 | Runs `verify` daily, with up to one hour of random delay |
+| `defenseclaw-sandbox.socket`, `.service`, `defenseclaw-openshell-gateway.service` | Each user (systemd user units) | The user's sandbox daemon and, in `setup` mode, OpenShell gateway ([Sandboxes](/docs/enterprise/sandboxes)) |
+
+The package installs units in `/usr/lib/systemd/system`; a tarball install writes
+them to `/etc/systemd/system`. Put host-specific drop-ins in
+`/etc/systemd/system/<unit>.d/`. The lifecycle writes its own drop-ins
+(`30-defenseclaw-tetragon.conf`, `40-defenseclaw-agent-prefixes.conf`,
+`50-defenseclaw-paths.conf`, `60-defenseclaw-credentials.conf`,
+`70-defenseclaw-network.conf`) and `verify` does not report them as overrides.
+Those five file names are DefenseClaw's; do not edit them. Every other name is
+yours and the lifecycle never touches it. Use `00-` to `29-` or `80-` to `99-`
+(for example `80-site-proxy.conf`), and leave `defenseclaw` out of the name, so
+a reader can tell your drop-ins from DefenseClaw's.
+
+<Flow
+  direction="TB"
+  caption="Linux. systemd opens 127.0.0.1:18970 and /run/defenseclaw-hook/hook.sock at boot and keeps them open while the gateway restarts, so a hook that connects mid-restart waits for the real gateway. The hook sends nothing until it has checked that root or defenseclaw owns the socket, and the gateway learns the caller's uid from the kernel."
+>
+  <Zone id="l0" label="Z0 · Admin and OS (root)" tone="trusted">
+    <Node id="sd" kind="generic">{`systemd\nholds both sockets`}</Node>
+  </Zone>
+  <Zone id="l4" label="Z4 · User session (the user)" tone="untrusted">
+    <Node id="agent" kind="agent">{`AI agent\nruns as the user`}</Node>
+    <Node id="hook" kind="connector">{`defenseclaw-hook\nchecks the socket owner`}</Node>
+  </Zone>
+  <Zone id="l2" label="Z2 · Gateway (defenseclaw)" tone="restricted">
+    <Node id="gw" kind="gateway">{`Gateway\nallows or blocks`}</Node>
+  </Zone>
+  <Edge from="sd" to="gw" label="hands over sockets" />
+  <Edge from="agent" to="hook" label="runs per tool call" />
+  <Edge from="hook" to="gw" label="asks over hook.sock" />
+</Flow>
+
+<Flow
+  direction="TB"
+  compact
+  caption="Linux. The enumerator lists the users to protect in /etc/defenseclaw/hook-guardian/targets.yaml. Every minute the guardian, which runs as root, starts a short-lived worker as each listed user, and the worker puts back DefenseClaw's hooks in that user's agent config. Root never writes a user's files with its own rights."
+>
+  <Zone id="l1" label="Z1 · Services (root)" tone="privileged">
+    <Node id="enum" kind="generic">{`Enumerator\nlists the users`}</Node>
+    <Node id="grd" kind="generic">{`Guardian\nchecks every minute`}</Node>
+    <Node id="wrk" kind="generic" tag="runs as the user" note="A short-lived process the guardian starts with the user's own uid and gid. It does every read and write inside the user's home, so root never touches those files itself.">{`Per-user worker\nshort-lived`}</Node>
+  </Zone>
+  <Zone id="l3" label="Z3 · Admin-owned files" tone="protected">
+    <Node id="tgt" kind="policy">{`Target manifest\ntargets.yaml`}</Node>
+  </Zone>
+  <Zone id="l4b" label="Z4 · User session" tone="untrusted">
+    <Node id="ucfg" kind="agent">{`Agent config\nin the user's home`}</Node>
+  </Zone>
+  <Edge from="enum" to="tgt" label="writes" />
+  <Edge from="grd" to="tgt" label="reads" />
+  <Edge from="grd" to="wrk" label="starts" />
+  <Edge from="wrk" to="ucfg" label="repairs hooks" />
+</Flow>
+
 ## Install
 
 Stage the config first, then install the package or the tarball.

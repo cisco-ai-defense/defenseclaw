@@ -147,16 +147,19 @@ Codex activates project `.codex/` layers only for trusted projects. Inventory re
 
 <Flow
   direction="TB"
-  caption="Codex reaches the gateway through hooks. Isolated OpenShell also uses native OpenTelemetry. Only the hooks can block."
+  caption="Codex reaches the gateway through hooks on every install, and only the hooks can block. An isolated OpenShell sandbox also uses native OpenTelemetry and a notify bridge, which only record. A per-user or standalone host install registers neither."
 >
   <Node id="codex" kind="agent">Codex</Node>
-  <Node id="hooks" kind="connector">{`DefenseClaw hooks\nup to eleven events`}</Node>
-  <Node id="otel" kind="connector">{`Built-in telemetry\nOpenTelemetry exporter`}</Node>
+  <Node id="hooks" kind="connector" tag="every install">{`DefenseClaw hooks\nup to eleven events`}</Node>
+  <Node id="otel" kind="generic" tag="OpenShell sandbox only">{`Native OpenTelemetry\nlogs, traces, metrics`}</Node>
+  <Node id="notify" kind="connector" tag="OpenShell sandbox only">{`Notify bridge\nruns after each turn`}</Node>
   <Node id="gateway" kind="gateway">{`DefenseClaw gateway\nAPI port, 18970 by default`}</Node>
-  <Edge from="codex" to="hooks" label="runs" />
-  <Edge from="hooks" to="gateway" label="asks for a verdict" />
-  <Edge from="codex" to="otel" label="exports" />
-  <Edge from="otel" to="gateway" label="logs, traces, metrics" />
+  <Edge from="codex" to="hooks" label="runs" emphasis />
+  <Edge from="hooks" to="gateway" label="asks for a verdict" emphasis />
+  <Edge from="codex" to="otel" label="exports" variant="dotted" />
+  <Edge from="otel" to="gateway" label="OTLP over HTTP" variant="dotted" />
+  <Edge from="codex" to="notify" label="runs" variant="dotted" />
+  <Edge from="notify" to="gateway" label="posts each turn" variant="dotted" />
 </Flow>
 
 The OpenShell sandbox also uses a notify bridge. On a host, hooks reach the gateway on 127.0.0.1 and ignore proxy variables.

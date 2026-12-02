@@ -68,21 +68,6 @@ What differs between installs and platforms:
 
 Each agent gets an identity of its own, not only the person's. The identities are digests of facts the gateway already holds, so they need no credential and stay the same across sessions and gateway restarts.
 
-<Flow
-  direction="TB"
-  caption="One person can run many agents, each agent many sessions, and each session sub-agents. A sub-agent shares its parent's agent ID and links to its parent and root. The agent ID is a hash of facts the gateway already holds."
->
-  <Node id="h" kind="operator">{`Person\nuser.id, principal`}</Node>
-  <Node id="in" kind="generic">{`Machine ID, connector\nconfig root`}</Node>
-  <Node id="a" kind="agent" emphasis>{`Agent (agt-)\nper install and user`}</Node>
-  <Node id="s" kind="agent">{`Session (ais-)\none chat`}</Node>
-  <Node id="c" kind="agent">{`Sub-agent (ais-)\nparent, root, depth`}</Node>
-  <Edge from="h" to="a" label="runs" />
-  <Edge from="in" to="a" label="hashed with" />
-  <Edge from="a" to="s" label="starts" />
-  <Edge from="s" to="c" label="spawns" />
-</Flow>
-
 | Level | Attribute | How the ID is made |
 | --- | --- | --- |
 | Person | `user.id`, `defenseclaw.user.principal` | From the OS |

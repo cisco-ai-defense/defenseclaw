@@ -1,7 +1,7 @@
 // Shared visual tokens for every diagram, chart and engine visual on the
-// docs site (audit/DESIGN-SYSTEM.md, sections 2, 7 and 9). Pure data and
-// small helpers: safe on the server and the client. Colors are CSS
-// variables from app/global.css, so everything follows the theme.
+// docs site. Pure data and small helpers: safe on the server and the
+// client. Colors are CSS variables from app/global.css, so everything
+// follows the theme.
 import { GLYPHS, type GlyphName } from './glyphs';
 
 export type { GlyphName } from './glyphs';

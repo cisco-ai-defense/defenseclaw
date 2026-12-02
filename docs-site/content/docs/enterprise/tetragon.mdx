@@ -26,7 +26,7 @@ What DefenseClaw never does to your Tetragon:
 <Flow
   direction="TB"
   compact
-  caption="Your config management pushes config.yaml and runs ensure, which restarts the sensor helper. The helper reads Tetragon over its unix socket and, in observe and enforce, loads only its own defenseclaw-* policies. The gateway records what the helper reports and exports it."
+  caption="Linux. Your config management pushes config.yaml; the apply trigger runs ensure, which restarts the sensor helper with a drop-in. The helper reads your Tetragon over its root-owned unix socket and, in observe and enforce (Preview), loads only its own defenseclaw-* policies. The gateway asks the helper what it saw, records the answers and sends them to Grafana, Splunk and your other destinations."
 >
   <Node id="mgmt" kind="operator">{`Config management\nAnsible, Puppet, Chef`}</Node>
   <Node id="cfg" kind="policy">{`config.yaml\nenterprise.tetragon`}</Node>
@@ -39,8 +39,8 @@ What DefenseClaw never does to your Tetragon:
   <Edge from="cfg" to="ensure" label="triggers" />
   <Edge from="ensure" to="helper" label="restarts" />
   <Edge from="helper" to="tg" label="reads, unix socket" />
-  <Edge from="helper" to="gw" label="reports" />
-  <Edge from="gw" to="obs" label="exports" />
+  <Edge from="helper" to="gw" label="answers" variant="dashed" />
+  <Edge from="gw" to="obs" label="exports" variant="dashed" />
 </Flow>
 
 ## What you get

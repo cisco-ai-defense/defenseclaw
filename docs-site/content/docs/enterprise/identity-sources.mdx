@@ -45,22 +45,22 @@ Every fact has an assurance level, recorded as `defenseclaw.user.principal.assur
   direction="TB"
   caption="Two paths into one audit record. The way the gateway authenticated the caller and the account database vouch for the verified path. The hook runs as the user, so what it reports is claimed and never reaches the profile matcher."
 >
-  <Zone id="os" label="Z1 · Operating system (root)" tone="trusted">
-    <Node id="k" kind="datastore">{`Caller authentication and account database\nvouch for the uid or SID`}</Node>
+  <Zone id="os" label="Z0 · Operating system (root)" tone="trusted">
+    <Node id="k" kind="datastore">{`Caller proof, account data\nvouch for the uid or SID`}</Node>
   </Zone>
-  <Zone id="gw" label="Z2 · Gateway (service or user)" tone="privileged">
+  <Zone id="gw" label="Z2 · Gateway (service or user)" tone="restricted">
     <Node id="g" kind="gateway">{`Gateway\nresolves the facts itself`}</Node>
     <Node id="m" kind="policy">{`Profile matcher\nverified facts only`}</Node>
   </Zone>
-  <Zone id="ss" label="Z3 · User session (user)" tone="untrusted">
+  <Zone id="ss" label="Z4 · User session (the user)" tone="untrusted">
     <Node id="h" kind="connector">{`Hook\nreports session facts`}</Node>
   </Zone>
   <Node id="r" kind="datastore">{`Audit record\nassurance: verified or claimed`}</Node>
-  <Edge from="k" to="g" label="proves uid, answers lookups" />
+  <Edge from="k" to="g" label="vouches" />
   <Edge from="h" to="g" label="claims" variant="dashed" />
   <Edge from="g" to="m" label="verified only" />
   <Edge from="g" to="r" label="records both" />
-  <Edge from="m" to="r" label="profile, reason" />
+  <Edge from="m" to="r" label="adds profile, reason" />
 </Flow>
 
 A record carries `verified` facts whenever the gateway resolved some, and claimed facts fill in only what nothing verified. When the gateway resolved no directory facts at all, the record carries the principal the hook reported, with assurance `claimed` and source `hook_reported`. Profiles ignore such a record.

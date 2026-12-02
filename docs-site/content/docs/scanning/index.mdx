@@ -15,28 +15,7 @@ DefenseClaw scans skills, MCP servers and plugins as they appear. A scan gives a
 
 ## How a decision is made
 
-<Flow
-  direction="TB"
-  caption="The admission check for one asset, from policies/rego/admission.rego. Your block and allow lists (asset_policy) are checked first and a denied rule beats an allowed one. The first-party list skips the scan only while allow_list_bypass_scan is true. With no scan result yet, scan_on_install decides between a scan and an immediate allow. A scanner that fails counts as rejected."
->
-  <Node id="asset" kind="agent">{`A skill, MCP server\nor plugin appears`}</Node>
-  <Node id="lists" kind="decision">{`On a list?\nasset_policy rules`}</Node>
-  <Node id="blocked" kind="generic">{`Blocked\nno scan`}</Node>
-  <Node id="allowed" kind="generic">{`Allowed\nno scan`}</Node>
-  <Node id="first" kind="decision">{`First party?\nadmission list`}</Node>
-  <Node id="soi" kind="decision">{`Scan on install?\nadmission setting`}</Node>
-  <Node id="scan" kind="policy">{`Scan, then apply\nthe severity action`}</Node>
-  <Node id="out" kind="generic">{`Clean, warning,\nallowed or rejected`}</Node>
-  <Edge from="asset" to="lists" label="checks" />
-  <Edge from="lists" to="blocked" label="denied" />
-  <Edge from="lists" to="allowed" label="allowed" />
-  <Edge from="lists" to="first" label="no rule" />
-  <Edge from="first" to="allowed" label="matches" />
-  <Edge from="first" to="soi" label="no match" />
-  <Edge from="soi" to="allowed" label="off" />
-  <Edge from="soi" to="scan" label="on" />
-  <Edge from="scan" to="out" label="decides" />
-</Flow>
+<AdmissionFlow caption="The admission check for one asset, from policies/rego/admission.rego. The checks run in order and the first one that decides wins, so a block rule beats an allow rule. A scanner that fails counts as rejected." />
 
 - **When it runs.** The gateway's install watcher checks a skill, plugin or MCP server when it appears in a watched folder or when an agent adds it. A rescan runs every 60 minutes and whenever the asset or the scanner settings change. The CLI runs the same check on demand.
 - **What a verdict does.** The defaults quarantine CRITICAL and HIGH skills, warn on MEDIUM and queue it for review, and allow LOW and INFO.

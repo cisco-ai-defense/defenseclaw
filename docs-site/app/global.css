@@ -480,6 +480,11 @@
   padding-top: 0.45rem;
 }
 
+/* A command-line flag in a caption stays on one line. */
+.diagram-nowrap {
+  white-space: nowrap;
+}
+
 /* Text version of an architecture diagram. */
 .diagram-text {
   margin: 0;
@@ -612,6 +617,240 @@
   display: block;
   width: 100%;
   height: auto;
+}
+
+/* Blueprint step-through (components/diagram/blueprint-steps.tsx): pick a
+ * request, then step along its path. The step's nodes and edges stay lit
+ * and the rest dims; a lit edge carries a moving dash only when motion is
+ * allowed. Packets pause while a walk is on. */
+.bp-steps {
+  margin: 0.65rem 0 0;
+  font-size: 0.8rem;
+}
+
+.bp-steps-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.bp-steps-label {
+  margin-right: 0.15rem;
+  color: var(--diagram-muted);
+  font-size: 0.72rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.bp-steps-walk,
+.bp-steps-reset,
+.bp-steps-nav {
+  min-height: 1.85rem;
+  padding: 0 0.65rem;
+  border: 1px solid var(--color-fd-border);
+  background: var(--color-fd-card);
+  color: var(--color-fd-foreground);
+  font-size: 0.8rem;
+  font-weight: 560;
+  line-height: 1;
+}
+
+.bp-steps-walk[aria-pressed='true'] {
+  border-color: var(--diagram-accent-blue);
+  background: color-mix(in oklab, var(--diagram-accent-blue) 10%, var(--color-fd-card));
+  color: var(--diagram-accent-blue-text);
+  font-weight: 650;
+}
+
+.bp-steps-reset {
+  border-style: dashed;
+  color: var(--color-fd-muted-foreground);
+}
+
+.bp-steps-walk:hover,
+.bp-steps-reset:hover,
+.bp-steps-nav:not(:disabled):hover,
+.bp-steps-walk:focus-visible,
+.bp-steps-reset:focus-visible,
+.bp-steps-nav:focus-visible {
+  border-color: var(--brand-cisco);
+  outline: none;
+}
+
+.bp-steps-panel {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0.55rem 0 0;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--diagram-border);
+  border-left: 3px solid var(--diagram-accent-blue);
+  background: var(--surface-raised, var(--diagram-canvas));
+}
+
+.bp-steps-nav {
+  min-width: 2.1rem;
+  font-size: 1.1rem;
+}
+
+.bp-steps-nav:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.bp-steps-body > p {
+  margin: 0;
+}
+
+.bp-steps-count {
+  color: var(--diagram-muted);
+  font-size: 0.7rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.bp-steps-title {
+  margin-top: 0.1rem !important;
+  color: var(--diagram-text);
+  font-weight: 650;
+}
+
+.bp-steps-text {
+  margin-top: 0.15rem !important;
+  color: var(--diagram-text);
+  line-height: 1.45;
+}
+
+svg[data-tour='on'] [data-node-id]:not(.tour-hot):not(.is-hot),
+svg[data-tour='on'] [data-edge]:not(.tour-hot):not(.is-hot),
+svg[data-tour='on'] [data-edge-label]:not(.tour-hot):not(.is-hot),
+.diagram-stack[data-tour='on'] [data-list-node]:not(.tour-hot) {
+  opacity: 0.22;
+}
+
+.diagram-stack [data-list-node] {
+  transition: opacity var(--motion-base, 200ms) cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+svg[data-tour='on'] .bp-packet,
+svg[data-tour='on'] .bp-pulse,
+svg[data-tour='on'] .fd-live-flow {
+  visibility: hidden;
+}
+
+svg[data-tour='on'] [data-edge].tour-hot > path:first-child {
+  stroke: var(--diagram-accent-blue) !important;
+  stroke-width: 2.25px !important;
+}
+
+svg[data-tour='on'] [data-edge].tour-hot > path:not(:first-child):not(.fd-live-flow) {
+  fill: var(--diagram-accent-blue) !important;
+  stroke: var(--diagram-accent-blue) !important;
+}
+
+svg[data-tour='on'] [data-node-id].tour-hot .fd-node-box {
+  stroke: var(--diagram-accent-blue) !important;
+  stroke-width: 2px !important;
+}
+
+@keyframes bp-tour-dash {
+  to { stroke-dashoffset: -12; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion='on'] svg[data-tour='on'] [data-edge].tour-hot > path:first-child {
+    stroke-dasharray: 7 5 !important;
+    animation: bp-tour-dash 0.9s linear infinite;
+  }
+}
+
+/* Blueprint views (BlueprintViews): one idea per tab. The tabs are radio
+ * buttons, so they work before scripts load and with the arrow keys. */
+.bp-views {
+  margin: 2rem 0;
+}
+
+.bp-views-radio {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.bp-views-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.15rem 0.35rem;
+  border-bottom: 1px solid var(--color-fd-border);
+}
+
+.bp-views-label {
+  margin: 0 0.4rem 0.45rem 0;
+  color: var(--diagram-muted);
+  font-size: 0.72rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.bp-views-tab {
+  margin-bottom: -1px;
+  padding: 0.4rem 0.7rem 0.45rem;
+  border-bottom: 2px solid transparent;
+  color: var(--color-fd-muted-foreground);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bp-views-tab:hover {
+  color: var(--color-fd-foreground);
+}
+
+.bp-view {
+  display: none;
+}
+
+.bp-view > .diagram-figure {
+  margin-top: 0.75rem;
+}
+
+.bp-views-radio:nth-of-type(1):checked ~ .bp-views-panels > .bp-view:nth-child(1),
+.bp-views-radio:nth-of-type(2):checked ~ .bp-views-panels > .bp-view:nth-child(2),
+.bp-views-radio:nth-of-type(3):checked ~ .bp-views-panels > .bp-view:nth-child(3),
+.bp-views-radio:nth-of-type(4):checked ~ .bp-views-panels > .bp-view:nth-child(4),
+.bp-views-radio:nth-of-type(5):checked ~ .bp-views-panels > .bp-view:nth-child(5) {
+  display: block;
+}
+
+.bp-views-radio:nth-of-type(1):checked ~ .bp-views-tabs > .bp-views-tab:nth-of-type(1),
+.bp-views-radio:nth-of-type(2):checked ~ .bp-views-tabs > .bp-views-tab:nth-of-type(2),
+.bp-views-radio:nth-of-type(3):checked ~ .bp-views-tabs > .bp-views-tab:nth-of-type(3),
+.bp-views-radio:nth-of-type(4):checked ~ .bp-views-tabs > .bp-views-tab:nth-of-type(4),
+.bp-views-radio:nth-of-type(5):checked ~ .bp-views-tabs > .bp-views-tab:nth-of-type(5) {
+  border-bottom-color: var(--diagram-accent-blue);
+  color: var(--color-fd-foreground);
+}
+
+.bp-views-radio:nth-of-type(1):focus-visible ~ .bp-views-tabs > .bp-views-tab:nth-of-type(1),
+.bp-views-radio:nth-of-type(2):focus-visible ~ .bp-views-tabs > .bp-views-tab:nth-of-type(2),
+.bp-views-radio:nth-of-type(3):focus-visible ~ .bp-views-tabs > .bp-views-tab:nth-of-type(3),
+.bp-views-radio:nth-of-type(4):focus-visible ~ .bp-views-tabs > .bp-views-tab:nth-of-type(4),
+.bp-views-radio:nth-of-type(5):focus-visible ~ .bp-views-tabs > .bp-views-tab:nth-of-type(5) {
+  outline: 2px solid var(--brand-cisco);
+  outline-offset: 2px;
+}
+
+@media print {
+  .bp-view {
+    display: block;
+  }
 }
 
 /* Shared visual primitives: interaction states set by the d3 enhancer
@@ -948,6 +1187,13 @@
   font-size: 0.8rem;
   line-height: 1.4;
   overflow-wrap: anywhere;
+}
+
+.diagram-stack-outcomes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0.2rem 0 0.1rem;
 }
 
 .diagram-stack-edges {

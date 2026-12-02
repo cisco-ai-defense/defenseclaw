@@ -85,8 +85,7 @@ export function GET() {
   flush();
 
   // Pages the sidebar does not list still belong in the index.
-  const rest = source
-    .getPages()
+  const rest = listedPages()
     .filter((p) => !seen.has(p.url))
     .map((p) => line(p.url))
     .filter((entry): entry is string => entry !== null);

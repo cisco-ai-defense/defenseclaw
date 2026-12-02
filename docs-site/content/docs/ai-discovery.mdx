@@ -53,6 +53,116 @@ The inventory proves presence, not activity: a detected component may be dormant
 ```bash
 defenseclaw agent discover
 ```
+`disable` asks `Proceed? [Y/n]` before saving the change and restarting the gateway. In a script or scheduled task, use `defenseclaw agent discovery disable --yes` to skip the prompt. A stopped gateway is not started; discovery stays off when it next starts.
+
+
+## Where discovery data goes
+
+<Flow
+  direction="TB"
+  compact
+  caption="The two CLI commands run when you call them and send their results to the gateway. The continuous scan (every 5 minutes by default) and the runtime planes run inside the gateway. The gateway records everything in the local audit log and exports it to your telemetry. A registry is not a discovery source: it decides what is allowed."
+>
+  <Node id="disc" kind="operator" tag="CLI, on demand" note="Sends a sanitized report to the gateway unless you pass --no-emit-otel.">{`Installed agents\nagent discover`}</Node>
+  <Node id="bom" kind="operator" tag="CLI, on demand" note="The scan itself needs no gateway. The gateway records its result.">{`Agent assets\naibom scan`}</Node>
+  <Node id="cont" kind="generic" tag="in the gateway">{`AI on the host\ncontinuous scan`}</Node>
+  <Node id="rt" kind="generic" tag="in the gateway">{`What ran\nruntime planes`}</Node>
+  <Node id="gateway" kind="gateway">{`Gateway\nrecords and exports`}</Node>
+  <Node id="audit" kind="datastore">{`Audit log\nlocal SQLite`}</Node>
+  <Node id="sinks" kind="datastore">{`Your telemetry\nOTLP, Splunk`}</Node>
+  <Edge from="disc" to="gateway" label="sends results" />
+  <Edge from="bom" to="gateway" label="sends results" />
+  <Edge from="cont" to="gateway" label="reports" />
+  <Edge from="rt" to="gateway" label="reports" />
+  <Edge from="gateway" to="audit" label="records" />
+  <Edge from="gateway" to="sinks" label="exports" variant="dotted" />
+</Flow>
+
+- The gateway keeps every scan in the local audit database. This is always on.
+- It exports `ai_discovery`, `ai_component.*` and `ai.runtime.*` records to your observability destinations: Grafana, Splunk or any OTLP destination.
+- It never sends discovery results to Galileo.
+- On managed enterprise devices it also reaches the AI Defense destination, if configured.
+
+## At a glance
+
+What AI Discovery finds, where it looks, and what it sends.
+
+| Section | What it covers | Commands and keys |
+| --- | --- | --- |
+| [What gets discovered](#what-gets-discovered) | The 16 signal categories, the local model inventory and its modes | `agent usage`, `agent usage --category local_model` |
+| [Continuous discovery](#continuous-discovery-gateway) | The gateway scan, per-user scans, sandboxes, tunable knobs, signature packs | `agent discovery` (enable, status, scan), `agent signatures`, `ai_discovery.scan_interval_min` |
+| [IDE plugin inventory](#ide-plugin-inventory) | Which IDEs, whose plugins, what is and is not collected, privacy | `agent ide-plugins` |
+| [Operator CLI](#operator-cli) | The `agent` commands that read the inventory | `agent discover`, `usage`, `processes`, `components`, `confidence` |
+| [AIBOM](#aibom-ai-bill-of-materials) | The bill of materials output | `aibom scan` |
+| [Where the data lands](#where-the-data-lands) | SQLite, destinations, Splunk, Grafana | Observability destinations |
+| [Privacy and trust model](#privacy-and-trust-model) | What is never collected, and how far to trust each signal | |
+| [Runtime planes](#runtime-planes-what-actually-ran) | The three planes that watch what AI runtimes ran, per OS, and the privileges each needs | `agent discovery runtime` (enable, selftest, findings) |
+
+## What gets discovered
+
+The continuous scanner in the gateway classifies every signal into one of the wire categories below. `agent discover` is a separate, connector-focused local inventory; the gateway-backed `agent usage` command renders these continuous-discovery signals.
+
+| Category | What it surfaces |
+| --- | --- |
+| `supported_connector` | OpenClaw, ZeptoClaw, Claude Code, Codex, Cursor, Devin, GitHub Copilot CLI, Antigravity, Hermes, OpenCode, Amp, Kiro |
+| `ai_cli` | Standalone AI CLIs and helpers (`gh copilot`, `aider`, `chatblade`, …) |
+| `active_process` | Running processes whose name matches a catalog entry — agent CLIs, local model servers such as Ollama or vLLM, and AI desktop apps |
+| `editor_extension` | AI extensions and plugins in VS Code and its forks, JetBrains IDEs, Visual Studio, Zed and Vim/Neovim. The full list of every plugin, AI or not, is the [IDE plugin inventory](#ide-plugin-inventory) |
+| `mcp_server` | MCP servers configured for any connector (`mcpServers` blocks) |
+| `skill` | Claude / Cursor / OpenClaw skill bundles installed on disk, in the home folder and in the project (`~/.claude/skills`, `.claude/skills`) |
+| `rule` | Rule packs and ruleset files referenced by config |
+| `plugin` | Connector plugins (TypeScript, Python, native) |
+| `package_dependency` | `requirements.txt` / `package.json` / `pyproject.toml` AI deps |
+| `env_var_name` | AI provider env var *names* (never values) |
+| `shell_history_match` | Shell-history references to AI binaries (last-touched timestamps) |
+| `provider_domain` | DNS resolutions to known provider endpoints |
+| `workspace_artifact` | `.openclaw/`, `.claude/`, `.cursor/` directories in active workspaces |
+| `desktop_app` | Claude Desktop, Cursor, and Devin macOS / Windows app installs. Claude Desktop also gets a [Cowork block](#claude-desktop-and-cowork) |
+| `local_ai_endpoint` | Vetted Ollama, Lemonade, LM Studio, LocalAI, and vLLM loopback metadata endpoints |
+| `local_model` | Models installed on disk or reported as loaded by a vetted loopback model server |
+
+The local snapshot uses `state ∈ {new, seen, changed, gone}` with `last_seen` /
+`first_seen` timestamps. `seen` is the steady state for an unchanged signal. In
+unmanaged deployments, outbound `ai_discovery` events remain delta-focused and
+emit only `new`, `changed`, or `gone` transitions. In `managed_enterprise`, each
+full scan publishes a complete endpoint snapshot, including unchanged `seen`
+records. Full scans default to a five-minute cadence. The process-only tick
+refreshes local process state between full scans, but it does not republish the
+`ai_discovery` snapshot or the companion managed connector/MCP inventory to AI
+Defense.
+
+On macOS and Linux, a managed scan reports each install of an agent binary as its own signal: it looks in every scanned user's bin folders and the machine prefixes the hook enumerator searches. `defenseclaw.ai.component.location` says where: `~/.local/bin/claude` under a home, so no account name is sent, or the absolute path of a system location such as `/opt/homebrew/bin/codex`. A copy in the folder that holds the homes but outside the scanned ones, such as another account's, is reported without a location, and a per-user scan sends none.
+
+### Claude Desktop and Cowork
+
+Cowork is the agent mode of Claude Desktop. For each user who has run Claude Desktop, a full scan adds one `desktop_app` signal with detector `claude_desktop` and a `claude_desktop` block. A machine with the app but no data folder (never started) only shows the plain application signal.
+
+```json
+"claude_desktop": {
+  "installed": true,
+  "installed_source": "app_bundle",
+  "version": "4.4212.0",
+  "cowork_enabled": true,
+  "cowork_enabled_source": "cowork_sessions",
+  "engine_version": "2.1.309",
+  "vm_bundle_present": true,
+  "vm_bundle_bytes": 12161047888,
+  "cowork_plugins": ["finance", "sales-tools"],
+  "deployment": "1p"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `installed`, `installed_source` | The app was found: `app_bundle` (macOS `Claude.app`), `install_folder` or `msix_package` (Windows). On Linux nothing is probed, so the data folder counts (`data_folder`). A data folder without the app is `installed: false`. |
+| `version` | The app version: `Info.plist` on macOS, the `app-<version>` install folder on Windows. Empty for an MSIX install and on Linux, which have no version tied to the account. |
+| `cowork_enabled`, `cowork_enabled_source` | `true` when this machine shows Cowork set up: a session on disk (`cowork_sessions`) or the VM bundle (`vm_bundle`). `false` only when Claude Desktop recorded that the machine cannot run the VM (`vm_support_probe`). `null` is unknown and is never guessed. This is local evidence; it does not read your organization's setting for Cowork. |
+| `engine_version` | The newest Claude Code build that Claude Desktop bundles (the engine behind Cowork). |
+| `vm_bundle_present`, `vm_bundle_bytes` | The Cowork VM bundle and the combined size of its files. The bundle is several gigabytes; the size comes from the file sizes, never from reading the images. |
+| `cowork_plugins` | Names of the plugins enabled in Cowork, sorted, at most 64. Names only. |
+| `deployment` | Which Claude Desktop deployment the data folder belongs to: `1p` (signed in to Claude) or `3p` (third-party inference: Amazon Bedrock, Google Vertex AI, Microsoft Foundry). The value comes from the folder (the table below), not from the `deploymentMode` in its `claude_desktop_config.json`. Each deployment has its own data folder, so a user who runs both gets two signals. |
+
+The data folders the scan reads:
 
 ```text
                      Agent discovery (cached)

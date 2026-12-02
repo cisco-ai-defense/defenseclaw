@@ -24,8 +24,8 @@ Each rule is checked on its own. CEL runs only on calls the parser understood in
   <Node id="regex" kind="policy">{`Regex pattern\nruns instead of CEL`}</Node>
   <Node id="none" kind="generic">{`No finding`}</Node>
   <Node id="exec" kind="decision">{`Matches what really runs?\nexecute-only view`}</Node>
-  <Node id="detect" kind="decision">{`Detection only`}</Node>
-  <Node id="candidate" kind="decision">{`Enforcement candidate\nto the final proof check`}</Node>
+  <Node id="detect" kind="generic">{`Detection only\nrecorded, action unchanged`}</Node>
+  <Node id="candidate" kind="generic">{`Enforcement candidate\nto the final proof check`}</Node>
   <Edge from="parse" to="complete" label="checks" />
   <Edge from="complete" to="full" label="yes" />
   <Edge from="complete" to="regex" label="no" variant="dashed" />
@@ -34,6 +34,7 @@ Each rule is checked on its own. CEL runs only on calls the parser understood in
   <Edge from="full" to="exec" label="true" />
   <Edge from="exec" to="candidate" label="yes" />
   <Edge from="exec" to="detect" label="no" />
+  <Edge from="regex" to="detect" label="raw match" variant="dashed" />
 </Flow>
 
 Every finding, from CEL or a fallback, then passes one final check: it can change the action only with a complete proof pinned to the same rule ID, on a connector that can block. The check never removes a finding. A built-in rule marked alert-only can raise at most `alert`.

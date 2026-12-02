@@ -137,8 +137,8 @@ Each hook call writes one `connector-hook` row. `action` is the answer Claude Co
   <Node id="gw" kind="gateway">{`Gateway\nmatches CMD-RM-RF (CRITICAL)`}</Node>
   <Node id="audit" kind="datastore">{`Audit log\n~/.defenseclaw/audit.db`}</Node>
   <Node id="mode" kind="decision">Guardrail mode?</Node>
-  <Node id="obs" kind="generic">{`Observe: allowed\nlogged as would-block`}</Node>
-  <Node id="act" kind="generic">{`Action: denied\nthe shell never starts`}</Node>
+  <Node id="obs" kind="generic" outcomes="allow">{`Observe mode\nthe call runs\nrecorded as would block`}</Node>
+  <Node id="act" kind="generic" outcomes="block">{`Action mode\nClaude Code gets a deny\nthe shell never starts`}</Node>
   <Edge from="cc" to="hook" label="calls" />
   <Edge from="hook" to="gw" label="asks" />
   <Edge from="gw" to="audit" label="records" />

@@ -12,34 +12,7 @@ keywords:
 
 ## The whole picture
 
-```text
-  Laptop or CI
-  defenseclaw substrate  login | run | connect | pull | approvals
-        |   HTTPS, signed in with OIDC (Keycloak, Active Directory, ...)
-        |   or your Kubernetes identity
-        v
- +- defenseclaw-system namespace ---------------------------------------------+
- |  GATEWAY  admin listener   create agents, attach the terminal, approvals   |
- |  GATEWAY  actor listener   tool-call hooks, model proxy (/llm), asks       |
- |  CALLOUT                   checks every other web request                  |
- |  CONTROLLER                allow lists, template admission, idle, drift    |
- |  LEADER                    tool chains, intent, asks, registrations        |
- +------^---------------^---------------^------------------------+-----------+
-        | terminal      | hooks and     | "may this request      | network allow list
-        | (via router)  | model calls   |  go out?"              | (EgressPolicy), templates
- +- Agent Substrate (ate-system) ----------------------------------v-----------+
- |  router  -------->  ACTOR  sandbox (gVisor or microVM)                     |
- |                     coding agent + DefenseClaw kit (hook, terminal relay)  |
- |                     no keys, no secrets, no network of its own             |
- |                          |  every request                                  |
- |                          v                                                 |
- |  egress gateway   default deny; adds the actor's signed identity;          |
- |                   swaps secret placeholders, on bound hosts only           |
- +--------------------------+-------------------------------------------------+
-                            v
-   allowed hosts: git, packages, APIs       model providers: only through the gateway
-   events to OTLP, Splunk, Grafana, each tagged with the agent, actor UID and person
-```
+<SubstrateMap />
 
 Read it from the top: you start an agent from your laptop, the gateway creates it in Substrate, and from then on everything the agent does leaves its sandbox through Substrate's egress gateway. Hooks and model calls go to the DefenseClaw gateway, and every other request is checked by the callout first. The controller decides, before the agent first runs, which hosts it may reach at all. The sections below follow each path.
 
@@ -47,43 +20,7 @@ Read it from the top: you start an agent from your laptop, the gateway creates i
 
 DefenseClaw doesn't run inside the agent's sandbox. It runs next to Substrate in the cluster, in its own namespace. The agent reaches it the only way an actor can reach anything: through Substrate's egress gateway. This mirrors OpenShell, where DefenseClaw stays on the host and the sandbox calls out to it.
 
-<Flow
-  direction="TB"
-  caption="An Agent Substrate cluster with DefenseClaw. The agent's sandbox has no network of its own: everything leaves through Substrate's egress gateway, which adds a signed agent identity to calls to DefenseClaw and asks the DefenseClaw callout about every other request."
->
-  <Zone id="actor" label="Actor sandbox (gVisor or microVM)" tone="untrusted">
-    <Node id="agent" kind="agent">{`Coding agent\nClaude Code, Codex, ...`}</Node>
-    <Node id="kit" kind="connector">{`DefenseClaw kit\nhook binary and terminal relay`}</Node>
-  </Zone>
-  <Zone id="ate" label="Agent Substrate (ate-system)" tone="privileged">
-    <Node id="egress" kind="gateway">{`Egress gateway\ndefault deny, adds identity and secrets`}</Node>
-  </Zone>
-  <Zone id="dc" label="DefenseClaw (defenseclaw-system)" tone="restricted">
-    <Node id="gw" kind="gateway">{`Gateway, actor listener\nhooks and guardrail proxy`}</Node>
-    <Node id="cb" kind="policy">{`Egress callout\nchecks each request`}</Node>
-    <Node id="ld" kind="datastore">{`Gateway leader\nchains, intent, asks`}</Node>
-  </Zone>
-  <Node id="net" kind="generic">{`Model providers and the web`}</Node>
-  <Edge from="agent" to="kit" label="runs hooks" />
-  <Edge from="kit" to="egress" label="all traffic" />
-  <Edge from="egress" to="gw" label="hooks, model calls" />
-  <Edge from="egress" to="cb" label="asks about the rest" />
-  <Edge from="gw" to="ld" label="stateful steps" />
-  <Edge from="gw" to="net" label="checked model calls" />
-  <Edge from="egress" to="net" label="if allowed" />
-</Flow>
-
 Separately, the controller decides what each agent may reach at all:
-
-<Flow direction="TB" caption="The controller turns each agent's DefenseClaw profile into Substrate's own network allow list. Substrate enforces it; an agent without one has no network.">
-  <Node id="prof" kind="policy">{`DefenseClaw profile\npack, team, template`}</Node>
-  <Node id="ctl" kind="operator">{`Controller\nrenders the allow list`}</Node>
-  <Node id="api" kind="datastore">{`Substrate control plane\nEgressPolicy per agent`}</Node>
-  <Node id="eg" kind="gateway">{`Egress gateway\nenforces it`}</Node>
-  <Edge from="prof" to="ctl" />
-  <Edge from="ctl" to="api" label="writes" />
-  <Edge from="api" to="eg" label="applies" />
-</Flow>
 
 | Part | What it does |
 |---|---|
@@ -99,16 +36,16 @@ Separately, the controller decides what each agent may reach at all:
 <Sequence
   caption="Claude Code asks DefenseClaw before running a command. The hook sends a placeholder header; Substrate's egress gateway replaces it with a short-lived token that names the agent, so the agent can't pretend to be another one and holds nothing worth stealing."
   participants={[
-    { id: 'a', label: 'Agent and hook', kind: 'agent' },
-    { id: 'e', label: 'Egress gateway', kind: 'gateway' },
-    { id: 'g', label: 'DefenseClaw', kind: 'gateway' },
+    { id: 'a', label: 'Agent and hook', kind: 'agent', note: "The coding agent and DefenseClaw's hook, inside the actor's sandbox. The hook holds no keys." },
+    { id: 'e', label: 'Egress gateway', kind: 'generic', note: "Agent Substrate's own egress gateway. Every request from the actor goes through it, and it adds the actor's signed token to calls to DefenseClaw." },
+    { id: 'g', label: 'DefenseClaw', kind: 'gateway', note: "The DefenseClaw gateway's actor listener. It believes only the token Substrate adds, checks that the actor is live, and applies the same checks as a hook on a laptop." },
   ]}
 >
-  <Message from="a" to="e" label="hook call, placeholder identity" />
-  <Message from="e" to="g" label="same call, signed agent identity" />
-  <Message from="g" to="g" label="verify identity and live actor, find profile, check" note />
+  <Message from="a" to="e" label="hook call with a placeholder" />
+  <Message from="e" to="g" label="same call with a signed token" />
+  <Message from="g" to="g" note label="verify token, find profile, check call" />
   <Message from="g" to="e" kind="return" label="allow, block or ask" />
-  <Message from="e" to="a" kind="return" label="verdict" />
+  <Message from="e" to="a" kind="return" label="the verdict" />
 </Sequence>
 
 The hop from Substrate's egress gateway to the actor Service is plain HTTP on port 80 inside the cluster, because Substrate 1.0.0 verifies an `https` upstream only against public certificate authorities. The Service's NetworkPolicy admits only the egress gateway; see the [threat model](/docs/substrate/threat-model#known-limits).
