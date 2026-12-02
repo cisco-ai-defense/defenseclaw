@@ -44,7 +44,7 @@ import (
 // build, whose gateway handler runs several times slower than the shipped one
 // (as in TestHookAnswersStayInsideTheBudgetUnderCPULoad), and a host that
 // already keeps a spinning thread of the process off its two CPUs for
-// testenv.StarvedShare of the time before or after the burst, so the CPUs
+// testenv.StarvedShare of every reading before or after the burst, so the CPUs
 // are not the two the burst is shaped for. Both still fail a deny, a hook
 // that exits with an error, a failure line that is not a transport outage and
 // an unanswered recovery call.
@@ -216,16 +216,20 @@ func TestInstalledClaudeBurstAnswersAndRecovers(t *testing.T) {
 	case hookAnswerRaceBuild:
 		t.Logf("answer window not judged under the race detector: %d of 128 calls unanswered", len(unanswered))
 	case max(deniedBefore, deniedAfter) >= testenv.StarvedShare:
-		t.Skipf("host kept a spinning thread off the two CPUs for %.0f%% of the time (before %.0f%%, after %.0f%%): %d of 128 calls unanswered. The answer window was not judged",
+		t.Skipf("host kept a spinning thread off the two CPUs for at least %.0f%% of every reading (before %.0f%%, after %.0f%%): %d of 128 calls unanswered. The answer window was not judged",
 			max(deniedBefore, deniedAfter)*100, deniedBefore*100, deniedAfter*100, len(unanswered))
 	default:
 		t.Errorf("healthy installed hooks must receive gateway answers: %d of 128 calls unanswered on two free CPUs (worst %s)", len(unanswered), worst)
 	}
 }
 
-// burstCPUsDenied spins one thread per processor of the burst (two) three
-// times for 50 ms and returns the largest share of its spin a thread was kept
-// off the CPU (testenv.Measure).
+// burstCPUsDenied spins one thread per processor of the burst (two) for five
+// readings of 30 ms each and returns, for the thread the host kept off the CPU
+// the most, the smallest share of a reading it was kept off (testenv.Measure).
+// The smallest reading of each thread, not the sum: the kernel can put both
+// spinners on one CPU for a moment before it spreads them, and that moment
+// says nothing of the host. A host whose other work takes the two CPUs keeps
+// every reading high.
 func burstCPUsDenied() float64 {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -234,17 +238,17 @@ func burstCPUsDenied() float64 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			var denied, wall time.Duration
-			for range 3 {
+			least := 1.0
+			for range 5 {
 				started := time.Now()
 				reading := testenv.Measure(func() {
-					for time.Since(started) < 50*time.Millisecond {
+					for time.Since(started) < 30*time.Millisecond {
 					}
 				})
-				denied, wall = denied+reading.Denied(), wall+time.Since(started)
+				least = min(least, float64(reading.Denied())/float64(time.Since(started)))
 			}
 			mu.Lock()
-			worst = max(worst, float64(denied)/float64(wall))
+			worst = max(worst, least)
 			mu.Unlock()
 		}()
 	}
