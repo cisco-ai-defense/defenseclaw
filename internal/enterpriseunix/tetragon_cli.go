@@ -1308,9 +1308,11 @@ type shirudoTarget struct {
 	Auto bool
 	// Stale says why the loaded shield's build no longer describes this
 	// host, and ExportMissing that the map export file DefenseClaw reads
-	// does not exist; both are read only when the shield is loaded.
+	// does not exist or holds no snapshot of the shield's map (ExportWhy);
+	// both are read only when the shield is loaded.
 	Stale         []string
 	ExportMissing bool
+	ExportWhy     string
 }
 
 // shirudoTarget reads the Shirudo target for a shirudo backend, and for
@@ -1340,10 +1342,26 @@ func (e *Env) shirudoTarget(ctx context.Context, intent tetragonIntent) *shirudo
 			stale = e.shirudoPlanStale
 		}
 		target.Stale = stale()
-		_, statErr := os.Stat(e.P(shirudo.ExportPath))
-		target.ExportMissing = errors.Is(statErr, os.ErrNotExist)
+		target.ExportMissing, target.ExportWhy = shirudoExportMissing(e.P(shirudo.ExportPath))
 	}
 	return target
+}
+
+// shirudoExportMissing says whether the map export file at path fails to
+// carry the shield's records, and why: it does not exist, or it holds no
+// snapshot of the shield's map. A file that cannot be read is not reported
+// here (the helper's coverage names it).
+func shirudoExportMissing(path string) (bool, string) {
+	has, err := shirudo.ExportHasShield(path, shieldRulesTrusted)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return true, "the file does not exist"
+	case err != nil:
+		return false, ""
+	case !has:
+		return true, "the file holds no snapshot of the shield's map"
+	}
+	return false, ""
 }
 
 // maxCustomerPolicies bounds the customer policies the CLI shows.
@@ -2043,7 +2061,7 @@ func shirudoFindings(target *shirudoTarget, add func(bool, string, tetragonFacts
 		add(true, shirudo.ReasonPlanStale, tetragonFacts{Detail: strings.Join(target.Stale, "; ")})
 	}
 	if target.ExportMissing {
-		add(true, shirudo.ReasonExportMissing, tetragonFacts{})
+		add(true, shirudo.ReasonExportMissing, tetragonFacts{Detail: target.ExportWhy})
 	}
 	if target.Status.Verdict != shirudo.VerdictOK {
 		add(true, codeShirudoVerdict, tetragonFacts{Detail: target.Status.Why()})

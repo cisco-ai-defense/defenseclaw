@@ -57,7 +57,8 @@ var (
 )
 
 // shieldFiles reads the agent files' identities and the mount roots, and
-// shieldRulesTrusted checks the installed rule table; tests replace both.
+// shieldRulesTrusted checks the installed rule table and the map export
+// file; tests replace both.
 var (
 	shieldFiles        = shirudo.HostFiles
 	shieldRulesTrusted = kernelpolicy.RootTrusted

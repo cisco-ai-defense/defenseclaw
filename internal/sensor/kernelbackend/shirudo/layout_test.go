@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -36,8 +37,12 @@ type cStruct struct {
 	size, align int
 }
 
-// encodedStructs are the structs the Go encoder writes.
-var encodedStructs = []string{"dc_glob", "dc_pattern", "dc_agent", "dc_target", "dc_anchor", "dc_shield_policy"}
+// encodedStructs are the structs the Go encoder writes; decodedStructs the
+// event key and value the Lua decoder reads from the shield's map.
+var (
+	encodedStructs = []string{"dc_glob", "dc_pattern", "dc_agent", "dc_target", "dc_anchor", "dc_shield_policy"}
+	decodedStructs = []string{"dc_event_key", "dc_event"}
+)
 
 var (
 	cStructRe = regexp.MustCompile(`(?ms)^struct (\w+) \{\n(.*?)^\};`)
@@ -122,7 +127,7 @@ func checkPolicyHeader(src string) []error {
 	for _, m := range cSizeRe.FindAllStringSubmatch(src, -1) {
 		asserted["sizeof "+m[1]], _ = strconv.Atoi(m[2])
 	}
-	for _, name := range encodedStructs {
+	for _, name := range append(slices.Clone(encodedStructs), decodedStructs...) {
 		s, ok := structs[name]
 		if !ok {
 			errs = append(errs, fmt.Errorf("policy.h has no struct %s", name))
@@ -248,13 +253,134 @@ func cOffset(structs map[string]cStruct, root, field string) (int, string, error
 	return at, "", nil
 }
 
+var (
+	luaSizeRe    = regexp.MustCompile(`(?m)^local (KEY_SIZE|VALUE_SIZE) = (\d+)$`)
+	luaDroppedRe = regexp.MustCompile(`(?m)^local RULE_DROPPED = (\d+)\b`)
+	luaDropKeyRe = regexp.MustCompile(`u16\(key, (\d+)\) == RULE_DROPPED`)
+	luaReadRe    = regexp.MustCompile(`(\w+) = (?:shirudo\.)?(u16|u32|byte_at|hex_u64|cstring)\((key|value), (\d+)(?:, (\d+))?\)`)
+)
+
+// luaFields are the decoder's record fields and the C field each reads.
+var luaFields = map[string]string{
+	"tgid": "dc_event_key.tgid", "rule": "dc_event_key.rule", "op": "dc_event_key.op",
+	"count": "dc_event.count", "dropped": "dc_event.count", "first_ns": "dc_event.first_ns", "last_ns": "dc_event.last_ns",
+	"pid": "dc_event.pid", "uid": "dc_event.uid", "enforced": "dc_event.enforced", "comm": "dc_event.comm", "target": "dc_event.target",
+}
+
+// checkDecoderAgainst returns every disagreement between the Lua decoder's
+// reads (offset and width in the key or value bytes) and the C layout, and
+// every C field of the key and value the decoder does not read.
+func checkDecoderAgainst(src, lua string) []error {
+	structs, err := cLayout(src)
+	if err != nil {
+		return []error{err}
+	}
+	var errs []error
+	sizes := map[string]int{}
+	for _, m := range luaSizeRe.FindAllStringSubmatch(lua, -1) {
+		sizes[m[1]], _ = strconv.Atoi(m[2])
+	}
+	if sizes["KEY_SIZE"] != structs["dc_event_key"].size || sizes["VALUE_SIZE"] != structs["dc_event"].size {
+		errs = append(errs, fmt.Errorf("decoder sizes %v; C key %d value %d", sizes, structs["dc_event_key"].size, structs["dc_event"].size))
+	}
+	defines := map[string]string{}
+	for _, m := range cDefineRe.FindAllStringSubmatch(src, -1) {
+		defines[m[1]] = m[2]
+	}
+	if m := luaDroppedRe.FindStringSubmatch(lua); m == nil || m[1] != defines["DC_RULE_DROPPED"] {
+		errs = append(errs, fmt.Errorf("decoder RULE_DROPPED %v; policy.h DC_RULE_DROPPED %s", m, defines["DC_RULE_DROPPED"]))
+	}
+	field := func(leaf string) (cField, bool) {
+		name, member, _ := strings.Cut(leaf, ".")
+		for _, f := range structs[name].fields {
+			if f.name == member {
+				return f, true
+			}
+		}
+		return cField{}, false
+	}
+	rule, _ := field("dc_event_key.rule")
+	if m := luaDropKeyRe.FindStringSubmatch(lua); m == nil || m[1] != strconv.Itoa(rule.offset) {
+		errs = append(errs, fmt.Errorf("decoder finds the drop record at key offset %v; dc_event_key.rule is at %d", m, rule.offset))
+	}
+	width := map[string]int{"u16": 2, "u32": 4, "byte_at": 1, "hex_u64": 8}
+	read := map[string]bool{}
+	for _, m := range luaReadRe.FindAllStringSubmatch(lua, -1) {
+		leaf, ok := luaFields[m[1]]
+		if !ok {
+			errs = append(errs, fmt.Errorf("decoder field %s reads no known C field", m[1]))
+			continue
+		}
+		f, _ := field(leaf)
+		buffer := map[string]string{"key": "dc_event_key", "value": "dc_event"}[m[3]]
+		at, _ := strconv.Atoi(m[4])
+		n := width[m[2]]
+		if m[2] == "cstring" {
+			n, _ = strconv.Atoi(m[5])
+		}
+		if !strings.HasPrefix(leaf, buffer+".") || at != f.offset || n != f.size*f.count {
+			errs = append(errs, fmt.Errorf("decoder %s reads %d bytes at %s offset %d; C %s is %d bytes at %d",
+				m[1], n, m[3], at, leaf, f.size*f.count, f.offset))
+		}
+		read[leaf] = true
+	}
+	for _, name := range decodedStructs {
+		for _, f := range structs[name].fields {
+			if f.name != "pad" && !read[name+"."+f.name] {
+				errs = append(errs, fmt.Errorf("the decoder does not read %s.%s", name, f.name))
+			}
+		}
+	}
+	return errs
+}
+
 func readPolicyHeader(t *testing.T) string {
 	t.Helper()
-	src, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "shields", "defenseclaw-agent-shield", "policy.h"))
+	return readShieldFile(t, "policy.h")
+}
+
+func readShieldFile(t *testing.T, name string) string {
+	t.Helper()
+	src, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "shields", "defenseclaw-agent-shield", name))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return string(src)
+}
+
+// The decoder reads every field of the shield's event key and value at the
+// offset and width policy.h asserts; a field that moves fails in C (the
+// asserts) or here (the decoder), and a reordered same-size field in both.
+func TestLayoutAssertsMatchTheDecoder(t *testing.T) {
+	src, lua := readPolicyHeader(t), readShieldFile(t, "decoders/events.lua")
+	for _, err := range checkPolicyHeader(src) {
+		t.Error(err)
+	}
+	for _, err := range checkDecoderAgainst(src, lua) {
+		t.Error(err)
+	}
+	pid := "\t__u32\tpid;\n"
+	uid := "\t__u32\tuid;\n"
+	if !strings.Contains(src, pid+uid) {
+		t.Fatal("policy.h lost the dc_event pid and uid lines")
+	}
+	swapped := strings.Replace(src, pid+uid, uid+pid, 1)
+	if errs := checkPolicyHeader(swapped); len(errs) == 0 {
+		t.Error("a pid/uid swap passed the asserts")
+	}
+	followed := strings.NewReplacer("dc_event, pid) == 24", "dc_event, pid) == 28", "dc_event, uid) == 28", "dc_event, uid) == 24").Replace(swapped)
+	if errs := checkPolicyHeader(followed); len(errs) != 0 {
+		t.Fatalf("followed asserts: %v", errs)
+	}
+	if errs := checkDecoderAgainst(followed, lua); len(errs) == 0 {
+		t.Error("a pid/uid swap with its asserts edited passed the decoder check")
+	}
+	if errs := checkDecoderAgainst(src, strings.Replace(lua, "target = cstring(value, 56, 64)", "target = cstring(value, 56, 63)", 1)); len(errs) == 0 {
+		t.Error("a decoder that reads a shorter target passed")
+	}
+	if errs := checkDecoderAgainst(src, strings.Replace(lua, "\t\t\t\tcomm = cstring(value, 40, 16),\n", "", 1)); len(errs) == 0 {
+		t.Error("a decoder that skips comm passed")
+	}
 }
 
 // policy.h asserts every offset the encoder writes; the asserts, the field

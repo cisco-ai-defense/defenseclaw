@@ -228,6 +228,18 @@ func TestSourceLossKnown(t *testing.T) {
 	if b := src.Coverage().Backend; b.LossKnown || b.EventsLost != 0 {
 		t.Fatalf("no export file yet: %+v", b)
 	}
+	// An export file with no snapshot of the shield's map says nothing
+	// about its loss: an empty file, then other maps only.
+	writeFile(t, export, "")
+	src.readOnce()
+	if b := src.Coverage().Backend; b.LossKnown || b.EventsLost != 0 || b.FallbackReason != "" {
+		t.Fatalf("an empty export file: %+v", b)
+	}
+	writeFile(t, export, `{"schema":1,"upatch":"other","map":"dc_events","time_unix_nano":"1","entries":0,"events":[]}`+"\n")
+	src.readOnce()
+	if b := src.Coverage().Backend; b.LossKnown || b.EventsLost != 0 {
+		t.Fatalf("an export file of other maps only: %+v", b)
+	}
 	head := `{"schema":1,"upatch":"agent-shield","map":"dc_events","time_unix_nano":"1",`
 	writeFile(t, export, head+`"entries":1,"dropped":"5","events":[]}`+"\n")
 	src.readOnce()
@@ -241,4 +253,20 @@ func TestSourceLossKnown(t *testing.T) {
 		t.Fatalf("a snapshot without a drop record: %+v", b)
 	}
 	_ = src.Close()
+}
+
+// A record that matched more than once says how often; one match is the
+// operation alone.
+func TestPlaneEventsCarryTheMatchCount(t *testing.T) {
+	snap := Snapshot{Entries: 2, DropRecord: true, Events: []Event{
+		{Count: 1, TGID: 10, PID: 10, Rule: 1, Op: OpOpenRead, Target: "credentials"},
+		{Count: 7, TGID: 11, PID: 11, Rule: 1, Op: OpOpenRead, Target: "credentials"},
+	}}
+	events, unknown := PlaneEvents(snap, liveRules, MonotonicClock(time.Unix(1_800_000_000, 0), time.Second))
+	if unknown != 0 || len(events) != 2 {
+		t.Fatalf("%d events, %d unknown", len(events), unknown)
+	}
+	if events[0].Detail != "open_read" || events[1].Detail != "open_read (7 times since the last export)" {
+		t.Fatalf("details %q, %q", events[0].Detail, events[1].Detail)
+	}
 }

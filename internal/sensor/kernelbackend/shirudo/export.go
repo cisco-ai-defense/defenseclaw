@@ -29,8 +29,9 @@ var opNames = map[string]Op{
 }
 
 // Event is one shield record: a process, a rule and an operation, with how
-// often it matched since the last export drained the map.
+// often it matched since the last export drained the map (Count).
 type Event struct {
+	Count    uint64
 	TGID     uint32
 	PID      uint32
 	UID      uint32
@@ -91,6 +92,7 @@ type wireSnapshot struct {
 }
 
 type wireEvent struct {
+	Count    string `json:"count"`
 	TGID     uint32 `json:"tgid"`
 	PID      uint32 `json:"pid"`
 	UID      uint32 `json:"uid"`
@@ -133,6 +135,9 @@ func ParseExportLine(line []byte) (snap Snapshot, ours bool, err error) {
 			return Snapshot{}, true, fmt.Errorf("shirudo: export event operation %q is not one this build knows", e.Op)
 		}
 		ev := Event{TGID: e.TGID, PID: e.PID, UID: e.UID, Rule: e.Rule, Op: op, Enforced: e.Enforced, Comm: e.Comm, Target: e.Target}
+		if ev.Count, err = decimal(e.Count, "count"); err != nil {
+			return Snapshot{}, true, err
+		}
 		if ev.FirstNS, err = decimal(e.FirstNS, "first_ns"); err != nil {
 			return Snapshot{}, true, err
 		}
@@ -153,6 +158,51 @@ func decimal(s, field string) (uint64, error) {
 		return 0, fmt.Errorf("shirudo: export field %s %q is not a decimal integer", field, s)
 	}
 	return v, nil
+}
+
+// exportTail bounds how much of the export file ExportHasShield reads: a
+// few export runs of every map on the host.
+const exportTail = 8 << 20
+
+// ExportHasShield reports whether the end of the map export file at path
+// holds a snapshot of the shield's map. A file of other maps only, or an
+// empty one, does not: the shield's records reach no file DefenseClaw reads
+// (its map is not exported there), or Shirudo has not exported it yet.
+func ExportHasShield(path string, trusted func(string) bool) (bool, error) {
+	if trusted == nil || !trusted(path) {
+		return false, ErrExportUntrusted
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return false, err
+	}
+	start := max(info.Size()-exportTail, 0)
+	reader := bufio.NewReaderSize(io.NewSectionReader(f, start, info.Size()-start), 64<<10)
+	if start > 0 {
+		if _, err := readLine(reader); err != nil {
+			return false, nil
+		}
+	}
+	for {
+		line, err := readLine(reader)
+		if errors.Is(err, io.EOF) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if line = bytes.TrimSpace(line); len(line) == 0 || len(line) > maxLine {
+			continue
+		}
+		if _, ours, perr := ParseExportLine(line); ours && perr == nil {
+			return true, nil
+		}
+	}
 }
 
 // maxLine bounds one export line. The shield's map holds at most 4096

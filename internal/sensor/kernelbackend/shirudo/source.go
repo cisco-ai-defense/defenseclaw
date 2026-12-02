@@ -52,13 +52,27 @@ type RuleTable struct {
 	Anchors []AnchorEntry `json:"anchors"`
 	// Homes are the folders whose names the build's targets use.
 	Homes []string `json:"homes,omitempty"`
+	// Protected are the resolved files under Homes the targets name; a
+	// folder between one of them and its home that becomes a mount root
+	// hides the names the target matches.
+	Protected []ProtectedEntry `json:"protected,omitempty"`
 }
 
-// AnchorEntry is one planned agent file and its identity (FileID).
+// AnchorEntry is one planned agent file, its identity (FileID), the agent
+// pattern its exec must match (Pattern.String) and its connector.
 type AnchorEntry struct {
+	Path      string `json:"path"`
+	Dev       uint32 `json:"dev"`
+	Ino       uint64 `json:"ino"`
+	Agent     string `json:"agent"`
+	Connector string `json:"connector"`
+}
+
+// ProtectedEntry is one resolved protected file and the home whose names
+// its target uses.
+type ProtectedEntry struct {
+	Home string `json:"home"`
 	Path string `json:"path"`
-	Dev  uint32 `json:"dev"`
-	Ino  uint64 `json:"ino"`
 }
 
 // RuleEntry associates one rodata rule index with a kernel control.
@@ -138,9 +152,10 @@ type Source struct {
 	mu      sync.Mutex
 	reason  string
 	started bool
-	// read: the export file was read at least once; unknown: a snapshot
-	// could not say how many records it lost. Loss is known only with read
-	// and without unknown.
+	// read: a snapshot of the shield's map was read at least once (an
+	// export file with none, or only other maps, says nothing); unknown: a
+	// snapshot could not say how many records it lost. Loss is known only
+	// with read and without unknown.
 	read    bool
 	unknown bool
 }
@@ -209,7 +224,7 @@ func (s *Source) readOnce() {
 	switch {
 	case err == nil:
 		s.reason = ""
-		s.read = true
+		s.read = s.read || len(snaps) > 0
 	case errors.Is(err, os.ErrNotExist):
 		// No export run yet, or map_export.json_path names another file:
 		// loss stays unknown, and kernel verify says which.

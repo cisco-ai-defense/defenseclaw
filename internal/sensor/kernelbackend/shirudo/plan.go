@@ -104,10 +104,11 @@ func BuildPlan(in PlanInput) (Policy, error) {
 		if !ok {
 			return Policy{}, fmt.Errorf("shirudo: no rule index for %s", control.ID)
 		}
-		targets, err := planTargets(in.FS, files, homes, control)
+		targets, protected, err := planTargets(in.FS, files, homes, control)
 		if err != nil {
 			return Policy{}, fmt.Errorf("shirudo: %s: %w", control.ID, err)
 		}
+		policy.protected = append(policy.protected, protected...)
 		if len(policy.Targets)+len(targets) > TargetMax {
 			return Policy{}, fmt.Errorf("%w: more than %d target patterns", ErrLimit, TargetMax)
 		}
@@ -124,6 +125,10 @@ func BuildPlan(in PlanInput) (Policy, error) {
 	if err := policy.Validate(); err != nil {
 		return Policy{}, err
 	}
+	slices.SortFunc(policy.protected, func(a, b ProtectedEntry) int {
+		return strings.Compare(a.Home+"\x00"+a.Path, b.Home+"\x00"+b.Path)
+	})
+	policy.protected = slices.Compact(policy.protected)
 	return policy, nil
 }
 
@@ -151,8 +156,11 @@ type planTarget struct {
 	ops     Op
 }
 
-func planTargets(fsys kernelpolicy.FS, host PlanFiles, homes []string, control kernel.Control) (map[string]planTarget, error) {
+// planTargets also returns the resolved files under the homes, whose
+// folders the plan checked are no mount roots (PlanStale checks them again).
+func planTargets(fsys kernelpolicy.FS, host PlanFiles, homes []string, control kernel.Control) (map[string]planTarget, []ProtectedEntry, error) {
 	targets := make(map[string]planTarget)
+	var protected []ProtectedEntry
 	fileOps, linkOps := credentialFileOps, dirOps
 	if control.Access == kernel.AccessWrite {
 		fileOps, linkOps = hookFileOps, hookLinkOps
@@ -160,14 +168,14 @@ func planTargets(fsys kernelpolicy.FS, host PlanFiles, homes []string, control k
 	for _, postfix := range control.Postfixes {
 		name, ok := strings.CutPrefix(postfix, "/")
 		if !ok || !strings.Contains(name, "/") {
-			return nil, fmt.Errorf("invalid catalog postfix %q", postfix)
+			return nil, nil, fmt.Errorf("invalid catalog postfix %q", postfix)
 		}
 		pattern, err := literalPattern(name)
 		if err != nil {
-			return nil, fmt.Errorf("catalog postfix %q: %w", postfix, err)
+			return nil, nil, fmt.Errorf("catalog postfix %q: %w", postfix, err)
 		}
 		if err := addTarget(targets, pattern, fileOps); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
@@ -175,7 +183,7 @@ func planTargets(fsys kernelpolicy.FS, host PlanFiles, homes []string, control k
 		files, links, folders, notes := kernelpolicy.DescendantPaths(fsys, []string{home}, control)
 		if len(notes) > 0 {
 			reason, _, _ := strings.Cut(notes[0], ":")
-			return nil, fmt.Errorf("cannot resolve every catalog path: %s", reason)
+			return nil, nil, fmt.Errorf("cannot resolve every catalog path: %s", reason)
 		}
 		for _, group := range []struct {
 			names []string
@@ -187,12 +195,13 @@ func planTargets(fsys kernelpolicy.FS, host PlanFiles, homes []string, control k
 		} {
 			for _, file := range group.names {
 				if err := addHomeTarget(targets, host, home, file, group.ops); err != nil {
-					return nil, err
+					return nil, nil, err
 				}
+				protected = append(protected, ProtectedEntry{Home: home, Path: file})
 			}
 		}
 	}
-	return targets, nil
+	return targets, protected, nil
 }
 
 func addHomeTarget(targets map[string]planTarget, files PlanFiles, home, file string, ops Op) error {
@@ -241,9 +250,10 @@ func addTarget(targets map[string]planTarget, pattern Pattern, ops Op) error {
 // planFile is one resolved agent file: the pattern its exec must match and
 // the identity it must have.
 type planFile struct {
-	pattern Pattern
-	id      FileID
-	path    string
+	pattern   Pattern
+	id        FileID
+	path      string
+	connector string
 }
 
 func planAgents(in PlanInput, files PlanFiles, needHomes bool) ([]Agent, []Anchor, []string, uint32, error) {
@@ -295,7 +305,7 @@ func planAgents(in PlanInput, files PlanFiles, needHomes bool) ([]Agent, []Ancho
 			if err != nil {
 				return nil, nil, nil, 0, fmt.Errorf("shirudo: native %s install: %w", connector, err)
 			}
-			planned = append(planned, planFile{pattern: pattern, id: id, path: exe})
+			planned = append(planned, planFile{pattern: pattern, id: id, path: exe, connector: connector})
 			for prior, owner := range patterns {
 				if owner != connector && anchorsOverlap(prior, pattern) {
 					return nil, nil, nil, 0, fmt.Errorf("shirudo: %s and %s native install patterns overlap", owner, connector)
@@ -332,7 +342,7 @@ func planAgents(in PlanInput, files PlanFiles, needHomes bool) ([]Agent, []Ancho
 	}
 	var anchors []Anchor
 	for _, file := range planned {
-		anchor := Anchor{Agent: index[file.pattern], File: file.id, Path: file.path}
+		anchor := Anchor{Agent: index[file.pattern], File: file.id, Path: file.path, Connector: file.connector}
 		if !slices.ContainsFunc(anchors, func(a Anchor) bool { return a.Agent == anchor.Agent && a.File == anchor.File }) {
 			anchors = append(anchors, anchor)
 		}

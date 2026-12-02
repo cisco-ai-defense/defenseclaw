@@ -120,9 +120,11 @@ struct dc_event {
 };				/* 120 bytes */
 
 /*
- * Every offset and size the DefenseClaw encoder writes. The build fails here
- * when a field moves; TestLayoutAssertsMatchTheEncoder reads these lines and
- * the field declarations above, so a reordered field also fails in Go.
+ * Every offset and size the DefenseClaw encoder writes and the event decoder
+ * (decoders/events.lua) reads. The build fails here when a field moves;
+ * TestLayoutAssertsMatchTheEncoder and TestLayoutAssertsMatchTheDecoder read
+ * these lines and the field declarations, so a reordered field also fails in
+ * Go.
  */
 _Static_assert(__builtin_offsetof(struct dc_glob, prefix) == 0, "dc_glob.prefix");
 _Static_assert(__builtin_offsetof(struct dc_glob, suffix) == 32, "dc_glob.suffix");
@@ -154,5 +156,18 @@ _Static_assert(__builtin_offsetof(struct dc_shield_policy, agents) == 16, "dc_sh
 _Static_assert(__builtin_offsetof(struct dc_shield_policy, targets) == 4432, "dc_shield_policy.targets");
 _Static_assert(__builtin_offsetof(struct dc_shield_policy, anchors) == 22608, "dc_shield_policy.anchors");
 _Static_assert(sizeof(struct dc_shield_policy) == 24656, "dc_shield_policy");
+_Static_assert(__builtin_offsetof(struct dc_event_key, tgid) == 0, "dc_event_key.tgid");
+_Static_assert(__builtin_offsetof(struct dc_event_key, rule) == 4, "dc_event_key.rule");
+_Static_assert(__builtin_offsetof(struct dc_event_key, op) == 6, "dc_event_key.op");
+_Static_assert(sizeof(struct dc_event_key) == 8, "dc_event_key");
+_Static_assert(__builtin_offsetof(struct dc_event, count) == 0, "dc_event.count");
+_Static_assert(__builtin_offsetof(struct dc_event, first_ns) == 8, "dc_event.first_ns");
+_Static_assert(__builtin_offsetof(struct dc_event, last_ns) == 16, "dc_event.last_ns");
+_Static_assert(__builtin_offsetof(struct dc_event, pid) == 24, "dc_event.pid");
+_Static_assert(__builtin_offsetof(struct dc_event, uid) == 28, "dc_event.uid");
+_Static_assert(__builtin_offsetof(struct dc_event, enforced) == 32, "dc_event.enforced");
+_Static_assert(__builtin_offsetof(struct dc_event, comm) == 40, "dc_event.comm");
+_Static_assert(__builtin_offsetof(struct dc_event, target) == 56, "dc_event.target");
+_Static_assert(sizeof(struct dc_event) == 120, "dc_event");
 
 #endif

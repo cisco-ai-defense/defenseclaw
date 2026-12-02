@@ -32,9 +32,15 @@ func EncodeRuleTable(p Policy) ([]byte, error) {
 // planArtifacts encodes both files from the same policy. A writer must not
 // publish a policy whose recorded indexes have no unambiguous control IDs.
 func planArtifacts(p Policy) (policy, rules []byte, err error) {
-	table := RuleTable{Version: ruleTableVersion, Rules: append([]RuleEntry{}, p.rules...), Homes: p.homes}
+	table := RuleTable{Version: ruleTableVersion, Rules: append([]RuleEntry{}, p.rules...), Homes: p.homes, Protected: p.protected}
 	for _, anchor := range p.Anchors {
-		table.Anchors = append(table.Anchors, AnchorEntry{Path: anchor.Path, Dev: anchor.File.Dev, Ino: anchor.File.Ino})
+		if anchor.Agent < 0 || anchor.Agent >= len(p.Agents) {
+			return nil, nil, fmt.Errorf("shirudo: anchor %s names agent %d of %d", anchor.Path, anchor.Agent, len(p.Agents))
+		}
+		table.Anchors = append(table.Anchors, AnchorEntry{
+			Path: anchor.Path, Dev: anchor.File.Dev, Ino: anchor.File.Ino,
+			Agent: p.Agents[anchor.Agent].Exe.String(), Connector: anchor.Connector,
+		})
 	}
 	byIndex, err := table.byIndex()
 	if err != nil {

@@ -174,6 +174,33 @@ func (p Pattern) Match(file string) bool {
 	if len(names) < Depth && path.IsAbs(file) {
 		names = append(names, "/")
 	}
+	return p.matchNames(names)
+}
+
+// hostMatch is Match with the names the kernel sees on this host: a folder
+// that is the root of a mount is "/" to the kernel, which hides every name
+// above it.
+func (p Pattern) hostMatch(file string, mountRoot func(string) (bool, error)) (bool, error) {
+	var names []string
+	for name := path.Clean(file); len(names) < Depth; name = path.Dir(name) {
+		root := name == "/"
+		if !root {
+			var err error
+			if root, err = mountRoot(name); err != nil {
+				return false, fmt.Errorf("read the mounts of %s: %w", name, err)
+			}
+		}
+		if root {
+			names = append(names, "/")
+			break
+		}
+		names = append(names, path.Base(name))
+	}
+	return p.matchNames(names), nil
+}
+
+// matchNames matches names, the file name first, as the shield does.
+func (p Pattern) matchNames(names []string) bool {
 	for i, g := range p.Part {
 		if !g.Used {
 			continue
@@ -243,11 +270,14 @@ type FileID struct {
 
 // Anchor is one agent file the plan resolved: an exec is the agent only when
 // the executed file is this one (same device and inode) and its names match
-// Agents[Agent].Exe. Path is where the plan found it; it is not encoded.
+// Agents[Agent].Exe. Path is where the plan found it and Connector the
+// connector it was resolved for; neither is encoded, the rule table records
+// both.
 type Anchor struct {
-	Agent int
-	File  FileID
-	Path  string
+	Agent     int
+	File      FileID
+	Path      string
+	Connector string
 }
 
 // Target is one protected file pattern.
@@ -268,10 +298,12 @@ type Policy struct {
 	Agents  []Agent
 	Targets []Target
 	Anchors []Anchor
-	// rules carries the builder's control IDs and homes the folders whose
-	// names the targets use; the rule table records both, the rodata neither.
-	rules []RuleEntry
-	homes []string
+	// rules carries the builder's control IDs, homes the folders whose
+	// names the targets use and protected the resolved files under them; the
+	// rule table records all three, the rodata none.
+	rules     []RuleEntry
+	homes     []string
+	protected []ProtectedEntry
 }
 
 // Anchored reports what the shield's exec check decides for an exec of

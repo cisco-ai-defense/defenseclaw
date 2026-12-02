@@ -295,12 +295,20 @@ func TestShirudoPlanStale(t *testing.T) {
 		}
 		return false
 	}
-	if !target.ExportMissing || !exportMissing(target) {
+	if !target.ExportMissing || !exportMissing(target) || target.ExportWhy != "the file does not exist" {
 		t.Fatalf("no export file: %+v", target)
 	}
-	writeHostFile(t, h.testHost, shirudo.ExportPath, "")
-	if target := h.env.shirudoTarget(context.Background(), tetragonIntent{Backend: "shirudo", Mode: "enforce"}); target.ExportMissing || exportMissing(target) {
-		t.Fatalf("an export file exists: %+v", target)
+	// An export file without a snapshot of the shield's map (empty, or
+	// other maps only) carries none of its records either.
+	other := `{"schema":1,"upatch":"other-upatch","map":"dc_events","time_unix_nano":"1","entries":0,"events":[]}` + "\n"
+	ours := `{"schema":1,"upatch":"agent-shield","map":"dc_events","time_unix_nano":"2","entries":0,"events":[]}` + "\n"
+	for content, missing := range map[string]bool{"": true, other: true, other + ours: false, ours + other: false} {
+		writeHostFile(t, h.testHost, shirudo.ExportPath, content)
+		target := h.env.shirudoTarget(context.Background(), tetragonIntent{Backend: "shirudo", Mode: "enforce"})
+		if target.ExportMissing != missing || exportMissing(target) != missing ||
+			(missing && target.ExportWhy != "the file holds no snapshot of the shield's map") {
+			t.Fatalf("export %q: %+v, want missing %v", content, target, missing)
+		}
 	}
 
 	// No shield loaded: no stale read.

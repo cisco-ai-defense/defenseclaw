@@ -11,6 +11,7 @@
 package shirudo
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/sensor/plane"
@@ -34,8 +35,10 @@ type Clock func(monotonicNS uint64) time.Time
 // process, its uid, the file name and what the shield did. The shield knows
 // the file's name, not its full path, and keeps no exec id, so these events
 // join a hook session by pid and time (lineage task_bits), never exactly.
-// Records whose rule the build does not have are counted in unknown and
-// dropped: a control DefenseClaw cannot name is not reported as one.
+// A record that matched more than once since the last export says how
+// often in Detail. Records whose rule the build does not have are counted
+// in unknown and dropped: a control DefenseClaw cannot name is not reported
+// as one.
 func PlaneEvents(snap Snapshot, rules RuleLookup, clock Clock) (events []plane.Event, unknown int) {
 	for _, record := range snap.Events {
 		control, ok := rules(record.Rule)
@@ -57,7 +60,7 @@ func PlaneEvents(snap Snapshot, rules RuleLookup, clock Clock) (events []plane.E
 			PID:         int(record.TGID),
 			Name:        record.Comm,
 			Path:        record.Target,
-			Detail:      opName(record.Op),
+			Detail:      eventDetail(record),
 			UID:         &uid,
 			At:          clock(record.LastNS),
 			Source:      plane.SourceShirudo,
@@ -68,6 +71,15 @@ func PlaneEvents(snap Snapshot, rules RuleLookup, clock Clock) (events []plane.E
 		})
 	}
 	return events, unknown
+}
+
+// eventDetail is the operation, and how often the record matched when more
+// than once (the shield keeps one record per process, rule and operation).
+func eventDetail(record Event) string {
+	if record.Count > 1 {
+		return fmt.Sprintf("%s (%d times since the last export)", opName(record.Op), record.Count)
+	}
+	return opName(record.Op)
 }
 
 func opName(op Op) string {

@@ -13,6 +13,7 @@
 package shirudo
 
 import (
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -53,7 +54,8 @@ func TestBuildPlanAnchorsOnFileIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"version":2`, `"path":"/usr/bin/codex"`, `"homes":["` + home + `"]`} {
+	for _, want := range []string{`"version":2`, `"path":"/usr/bin/codex"`, `"agent":"usr/bin/codex","connector":"codex"`,
+		`"homes":["` + home + `"]`, `"protected":[`, `{"home":"` + home + `","path":"` + home + `/.aws/credentials"}`} {
 		if !strings.Contains(string(rules), want) {
 			t.Errorf("rule table lacks %s: %s", want, rules)
 		}
@@ -196,26 +198,37 @@ func TestShieldLineageForgeHardLinkNested(t *testing.T) {
 
 // Status and verify say the build is stale when a planned agent file was
 // replaced or is gone, when the resolver finds an agent file the build does
-// not anchor (an update), and when a home became a mount root.
+// not anchor (an update, or a hard link under names the agent's pattern does
+// not match, or one resolved for another connector), when a home became a
+// mount root, and when a folder that a target's or an agent's names cross
+// became one after the build.
 func TestPlanStale(t *testing.T) {
 	p, home := shieldPlan(t)
 	claude := home + "/.local/share/claude/versions/2.1.3"
-	table := RuleTable{Version: ruleTableVersion, Homes: p.homes}
-	for _, anchor := range p.Anchors {
-		table.Anchors = append(table.Anchors, AnchorEntry{Path: anchor.Path, Dev: anchor.File.Dev, Ino: anchor.File.Ino})
+	table := planRuleTable(t, p)
+	if len(table.Protected) == 0 || len(table.Anchors) != 3 || table.Anchors[0].Agent == "" || table.Anchors[0].Connector == "" {
+		t.Fatalf("rule table: %+v", table)
 	}
 	installs := []kernelpolicy.Install{
 		{UID: 1001, Connector: "codex", Native: []string{"/usr/bin/codex"}},
 		{UID: 1001, Connector: "claudecode", Native: []string{claude}},
 		{UID: 1001, Connector: "copilot", Entries: []string{"/apps/copilot.js"}},
 	}
-	if got := PlanStale(table, fakeFiles{}, installs); len(got) != 0 {
-		t.Fatalf("a current build is stale: %v", got)
-	}
-	// A hard link of a planned file found by the resolver is planned.
-	linked := append(slices.Clone(installs), kernelpolicy.Install{UID: 1001, Connector: "codex", Native: []string{"/opt/codex"}})
-	if got := PlanStale(table, fakeFiles{ids: map[string]FileID{"/opt/codex": pathID("/usr/bin/codex")}}, linked); len(got) != 0 {
-		t.Fatalf("a hard link is stale: %v", got)
+	codexID := map[string]FileID{"/srv/usr/bin/codex": pathID("/usr/bin/codex"), "/opt/codex": pathID("/usr/bin/codex")}
+	for name, c := range map[string]struct {
+		files    fakeFiles
+		installs []kernelpolicy.Install
+	}{
+		"current": {fakeFiles{}, installs},
+		// A hard link under the agent's names is the agent.
+		"hard link, same names": {fakeFiles{ids: codexID},
+			append(slices.Clone(installs), kernelpolicy.Install{UID: 1001, Connector: "codex", Native: []string{"/srv/usr/bin/codex"}})},
+		"mount above the home":    {fakeFiles{mounts: map[string]bool{filepath.Dir(home): true}}, installs},
+		"mount beside the target": {fakeFiles{mounts: map[string]bool{home + "/projects": true}}, installs},
+	} {
+		if got := PlanStale(table, c.files, c.installs); len(got) != 0 {
+			t.Errorf("benign %s: stale %v", name, got)
+		}
 	}
 
 	updated := home + "/.local/share/claude/versions/2.1.4"
@@ -228,8 +241,20 @@ func TestPlanStale(t *testing.T) {
 			"agent file /usr/bin/codex was replaced"},
 		"update": {fakeFiles{}, append(slices.Clone(installs), kernelpolicy.Install{UID: 1001, Connector: "claudecode", Native: []string{updated}}),
 			"agent file " + updated + " is not in the shield's policy"},
-		"gone":       {fakeFiles{err: errFakeFiles}, nil, "agent file /usr/bin/codex: " + errFakeFiles.Error()},
-		"mount root": {fakeFiles{mounts: map[string]bool{home: true}}, installs, "home " + home + " is now the root of its own mount"},
+		"gone": {fakeFiles{err: errFakeFiles}, nil, "agent file /usr/bin/codex: " + errFakeFiles.Error()},
+		// The shield checks the names too: a hard link elsewhere is not
+		// the agent, and neither is one resolved for another connector.
+		"hard link, other names": {fakeFiles{ids: codexID},
+			append(slices.Clone(installs), kernelpolicy.Install{UID: 1001, Connector: "codex", Native: []string{"/opt/codex"}}),
+			"agent file /opt/codex is not in the shield's policy"},
+		"hard link, other connector": {fakeFiles{ids: map[string]FileID{home + "/.opencode/bin/opencode": pathID("/usr/bin/codex")}},
+			append(slices.Clone(installs), kernelpolicy.Install{UID: 1001, Connector: "opencode", Native: []string{home + "/.opencode/bin/opencode"}}),
+			"agent file " + home + "/.opencode/bin/opencode is not in the shield's policy"},
+		"home mount root": {fakeFiles{mounts: map[string]bool{home: true}}, installs, "home " + home + " is now the root of its own mount"},
+		"mount inside the home": {fakeFiles{mounts: map[string]bool{home + "/.aws": true}}, installs,
+			home + "/.aws inside home " + home + " is now the root of its own mount"},
+		"agent folder mount": {fakeFiles{mounts: map[string]bool{"/usr/bin": true}}, installs,
+			"agent file /usr/bin/codex does not have the names the shield anchors its agent on"},
 	} {
 		got := PlanStale(table, c.files, c.installs)
 		if !slices.ContainsFunc(got, func(reason string) bool { return strings.HasPrefix(reason, c.want) }) {
@@ -239,4 +264,22 @@ func TestPlanStale(t *testing.T) {
 	if got := PlanStale(RuleTable{Version: ruleTableVersion}, fakeFiles{}, nil); len(got) != 1 || !strings.Contains(got[0], "names no agent file") {
 		t.Errorf("an empty table: %v", got)
 	}
+	old := RuleTable{Version: ruleTableVersion, Anchors: []AnchorEntry{{Path: "/usr/bin/codex", Dev: testDev, Ino: pathID("/usr/bin/codex").Ino}}}
+	if got := PlanStale(old, fakeFiles{}, installs[:1]); !slices.ContainsFunc(got, func(r string) bool { return strings.Contains(r, "names no agent pattern") }) {
+		t.Errorf("a table without the agent of its files: %v", got)
+	}
+}
+
+// planRuleTable is the rule table WritePlan publishes for p, as status reads it.
+func planRuleTable(t *testing.T, p Policy) RuleTable {
+	t.Helper()
+	_, raw, err := planArtifacts(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table RuleTable
+	if err := json.Unmarshal(raw, &table); err != nil {
+		t.Fatal(err)
+	}
+	return table
 }

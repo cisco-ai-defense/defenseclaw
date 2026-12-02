@@ -32,7 +32,7 @@ func TestParseRecordedExport(t *testing.T) {
 	ops := map[Op]int{}
 	for _, e := range snap.Events {
 		ops[e.Op]++
-		if e.FirstNS == 0 || e.LastNS < e.FirstNS || e.TGID == 0 || e.Comm == "" {
+		if e.Count != 1 || e.FirstNS == 0 || e.LastNS < e.FirstNS || e.TGID == 0 || e.Comm == "" {
 			t.Fatalf("event %+v", e)
 		}
 		switch {
@@ -161,5 +161,27 @@ func TestSnapshotLoss(t *testing.T) {
 	}
 	if _, _, err := ParseExportLine([]byte(head + `"entries":1,"dropped":"x","events":[]}`)); err == nil {
 		t.Error("a dropped count that is not a decimal was accepted")
+	}
+}
+
+// ExportHasShield finds a snapshot of the shield's map at the end of the
+// export file; an empty file or other maps only have none.
+func TestExportHasShield(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "export.jsonl")
+	trusted := func(string) bool { return true }
+	if _, err := ExportHasShield(file, trusted); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("no file: %v", err)
+	}
+	other := `{"schema":1,"upatch":"other","map":"dc_events","time_unix_nano":"1","entries":0,"events":[]}` + "\n"
+	for content, want := range map[string]bool{
+		"": false, other: false, other + string(fixture(t, "export.jsonl")): true, "not json\n" + other: false,
+	} {
+		writeFile(t, file, content)
+		if got, err := ExportHasShield(file, trusted); err != nil || got != want {
+			t.Errorf("%.40q: %v, %v; want %v", content, got, err, want)
+		}
+	}
+	if _, err := ExportHasShield(file, func(string) bool { return false }); !errors.Is(err, ErrExportUntrusted) {
+		t.Fatalf("untrusted: %v", err)
 	}
 }
