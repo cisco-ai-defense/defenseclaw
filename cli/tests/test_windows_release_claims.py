@@ -101,7 +101,7 @@ def test_windows_guide_has_unambiguous_platform_claims_and_powershell_examples()
         for page in ("index.mdx", "paths-troubleshooting.mdx", "telemetry-security.mdx")
     )
     text = " ".join(raw_text.split())
-    assert "WSL is not supported" in text
+    assert "WSL is Unsupported" in text
     assert "Windows x64" in text and "`amd64`" in text
     assert "Windows ARM64 is unsupported" in text
     assert "local observability" in text

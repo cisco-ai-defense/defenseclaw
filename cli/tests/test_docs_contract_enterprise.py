@@ -84,13 +84,15 @@ def test_managed_hook_docs_name_the_answer_budget_and_capacity() -> None:
         .split("## Gateway restarts and hook timing", 1)[1].split("\n## ", 1)[0]
     )
     assert "never before it" in timing
-    assert "[Many agents on one Linux host](/docs/support-matrix#many-agents-on-one-linux-host)" in timing
+    assert "[Many agents on one Linux host](/docs/known-limits#many-agents-on-one-linux-host)" in timing
     assert "`enterprise_managed_gateway_no_answer`" in timing
     assert "default closed fail mode" in timing
     assert "vCPU" not in timing
-    linux = _flat("support-matrix.mdx").split("## Many agents on one Linux host", 1)[1].split("## ", 1)[0]
-    assert "3 interactive agents per vCPU" in linux
-    hold = _flat("support-matrix.mdx").split("## Hook capacity on managed hosts", 1)[1].split("## ", 1)[0]
+    # The limits moved to known-limits.mdx; the measured agents-per-vCPU figure
+    # was dropped (owner rule: no measured numbers on public pages).
+    linux = _flat("known-limits.mdx").split("## Many agents on one Linux host", 1)[1].split("## ", 1)[0]
+    assert "on each vCPU" in linux and "#hook-capacity-on-managed-hosts" in linux
+    hold = _flat("known-limits.mdx").split("## Hook capacity on managed hosts", 1)[1].split("## ", 1)[0]
     assert "the hook blocks only after that full wait" in hold
 
 

@@ -811,7 +811,7 @@ def test_amp_open_preview_and_help_scope_failure_rows_to_per_user_outages() -> N
         "| `default` (balanced",
         "| Gateway service not running",
     ):
-        line = next(line for line in page_text.splitlines() if line.startswith(prefix))
+        line = next(line for line in page_text.splitlines() if line.lstrip("- ").startswith(prefix))
         assert "hook-failures.jsonl" in line, line
         assert "except for Amp" not in line and "Amp has no such writer" not in line, line
     stop_events = page_text.split("### Stop and session-end events", 1)[1].split("### ", 1)[0]

@@ -274,6 +274,9 @@ ticks; a stat strip becomes two columns. Nothing scrolls sideways at 390 px.
 | `--ease-out` | cubic-bezier(0.2, 0.6, 0.2, 1) | anything entering or moving |
 | `--ease-in-out` | cubic-bezier(0.4, 0, 0.2, 1) | toggles |
 | flow dash | 1.4 s linear | the one live path in a diagram, only while in view |
+| edge packets | 1.1 s per edge, 0.75 s apart | a Flow's dots, one per edge in reading order; a Sequence's, one per message |
+| scene loop | 8 to 14 s, set per scene | a scene's packets and pulses, one story per loop |
+| pulse | 1.1 s, opacity 0.75 to 0 | a node's ring when a packet reaches it |
 
 The shared module mirrors these values as `MOTION` in
 `components/visual/tokens.ts`.
@@ -285,7 +288,9 @@ The shared module mirrors these values as `MOTION` in
   figure is below the fold; `entered` runs the keyframes. A figure already on
   screen stays static.
 - Never animate prose, headings, tables, numbers (no count-ups), layout or
-  scroll position. No parallax, no carousels, no looping decoration.
+  scroll position. No parallax, no carousels, no looping decoration. The
+  one loop allowed is data moving through a diagram (section 9.4): it runs
+  only in view, stops on hover, focus or Pause, and has a still state.
 - `prefers-reduced-motion: reduce` turns every transition and animation off,
   and the final state renders at once.
 
@@ -302,50 +307,120 @@ Feature icons: Guardrail `ShieldCheck`, Scanning `ScanSearch`, AI discovery
 Human approval `Hand`, Policy creator `WandSparkles`, Terminal UI
 `SquareTerminal`.
 
-## 9. Diagram roles
+## 9. Diagrams: the scene language
 
 `components/diagram/AUTHORING.md` holds the authoring rules (top to bottom by
 default, one idea per diagram, labels are verbs, at most 840 px wide). Every
-diagram uses this vocabulary, through the shared visual module.
+diagram speaks one language: **places, glyph-led nodes, curved paths, and the
+data that moves along them.** A diagram is not a grid of boxes. Its layout
+carries meaning: your computer is a soft region with the loopback boundary
+drawn inside it, the gateway is the hub, storage has its own forms, and
+destinations sit beyond an edge.
 
-### 9.1 Shapes and colors per role
+Three renderers share it:
 
-| Role | Shape | Accent token | Glyph (lucide) |
-| --- | --- | --- | --- |
-| Agent (Claude Code, Codex, ...) | card with a 3 px left rail | `--diagram-role-runtime` | `Bot` |
-| Connector or hook | card with a 3 px left rail | `--diagram-role-connector` | `Plug` |
-| Gateway | emphasized card: blue border on `--diagram-node-emphasis-bg` | `--diagram-role-control` | `ShieldCheck` |
-| Detection layer (rules, decision model, judge) | card with a second sheet behind it; the layers of one cascade in one column, in evaluation order | `--diagram-role-policy` | `Layers` (rules `ListChecks`, decision model `Cpu`, judge `Scale`) |
-| Decision | pointed lozenge whose detail line lists the outcomes as chips: allow (`Check`), alert (`TriangleAlert`), block (`OctagonX`) | `--diagram-role-decision` | `GitBranch` |
-| External service | dotted outline, no fill, in an `external` zone | `--diagram-zone-external` | `Cloud` |
-| Data store (audit log, config) | cylinder | `--diagram-role-evidence` | `Database` |
-| Operator, admin, user | card | `--diagram-role-operator` | `User` |
-| Any other component | card | `--diagram-role-system` | a neutral panel glyph (not from lucide) |
-
-Role color is never the only cue: the glyph is always there, and the caption
-names the roles.
-
-### 9.2 Edges
-
-| Edge | Style | Meaning |
+| Renderer | Where | What it draws |
 | --- | --- | --- |
-| Call | solid 1.5 px, 6 px arrowhead | a synchronous call or a write |
-| Reply or event | dashed, one step lighter | a response, an event stream, an async report |
+| `<Scene>`, `SceneViews` | `components/scene/`, through the modules in `components/diagram/architecture/` | hand-composed scenes for a page's main picture, with a story told in steps |
+| `<Flow>` | `components/diagram/flow.tsx` | dagre-laid graphs: raised cards with a glyph tile, rounded paths, dots in reading order |
+| `<Sequence>` | `components/diagram/sequence.tsx` | who calls whom: the same cards as headers, a dot riding each message in turn |
+
+### 9.1 Nodes per role
+
+A node is a glyph tile and a label. The tile carries the role: a rounded
+square with the role color at 11 to 12 % over `--surface-raised`, a 1.5 px
+border at about half strength, and the glyph in the role color. In a scene
+the label sits beside the tile on the side no path uses; in a Flow the tile
+leads the title inside a quiet raised card (surface, hairline, 10 px corners,
+no shadow: an SVG filter repaints on every animation frame).
+
+| Role | Scene form | Accent token | Glyph (lucide) |
+| --- | --- | --- | --- |
+| Agent (Claude Code, Codex, ...) | tile | `--diagram-role-runtime` | `Bot` |
+| Connector or hook | tile | `--diagram-role-connector` | `Plug` |
+| Gateway | hub: a round core with a blue 1.75 px ring and a soft halo; in a Flow, the emphasized card with a halo | `--diagram-role-control` | `ShieldCheck` |
+| Detection layer (rules, decision model, judge) | tile; in a Flow, a card with a second sheet behind it | `--diagram-role-policy` | `Layers` (rules `ListChecks`, decision model `Cpu`, judge `Scale`) |
+| Decision | gate: a diamond, its outcomes as chips: allow (`Check`), alert (`TriangleAlert`), block (`OctagonX`) | `--diagram-role-decision` | `GitBranch` |
+| External service, destination | endpoint: a dotted ring, beyond the place's edge | `--diagram-zone-external` | `Cloud` |
+| Data store (audit log, history) | store: a drum | `--diagram-role-evidence` | (the drum is the mark) |
+| Config file | file: a page with a folded corner | `--diagram-role-policy` | (the page is the mark) |
+| Operator, admin, user | person: a round tile | `--diagram-role-operator` | `User` |
+| Any other component | tile | `--diagram-role-system` | a neutral panel glyph (not from lucide) |
+
+Role color is never the only cue: the glyph or form is always there, and the
+caption names the roles.
+
+### 9.2 Paths
+
+Paths are curves: d3 `curveBumpX` and `curveBumpY` (leave and arrive level)
+or `curveNatural` in a scene, right angles with 12 px rounded corners in a
+Flow. Strokes are 1.5 px; arrowheads are 7 px and the stroke stops at their
+base.
+
+| Path | Style | Meaning |
+| --- | --- | --- |
+| Call | solid 1.5 px `--diagram-edge` | a synchronous call or a write |
+| Reply or event | dashed 4 4, same color | a verdict, an event stream, an export |
 | Set-up or optional | dotted | set up once, or only when a feature is on |
-| Live path | solid blue 2 px with a moving dash while in view | the one path the diagram is about |
-| Block | red 2 px ending in a stop mark | the call is refused here |
+| Live | `--diagram-accent-blue` 1.75 px over a 7 px track at 13 % | the path the diagram is about |
+| Block | `--diagram-outcome-block` 1.75 px | the call is refused here |
 
-The static render shows the live path solid blue, so the meaning never
-depends on motion.
+The still drawing shows the live path blue, so the meaning never depends on
+motion. Path labels are verbs in 11.5 px with a 4 px halo the color of the
+ground under them.
 
-### 9.3 Labels, zones, captions
+### 9.3 Places
 
-- Node titles: one idea, about 22 characters a line at most, sentence case.
+| Place | Looks like | Use |
+| --- | --- | --- |
+| `place` | a 22 px rounded area at 3 % blue over `--diagram-lane-bg`, hairline border, its glyph and name in the top left corner | where things run: your computer, a cluster, a lane |
+| trust zone | a place in its zone tone (`--diagram-zone-*`), the tone word in the top right; untrusted dashed, external dotted | the threat model's zones (at most six) |
+| `boundary` | a dashed accent ring around what it protects, its name on the ring | loopback, the sandbox supervisor's wall |
+| `beyond` | a dotted outline, no fill | the network, the cloud, your destinations |
+
+Paths cross a place's border only where data really does, and never pass
+through a place they do not start or end in.
+
+### 9.4 Data in motion
+
+A scene tells one story per loop, in the order the code runs it, and the
+step bar under it tells the same story in words.
+
+| Packet | Looks like | Use |
+| --- | --- | --- |
+| chip | a raised pill: a role-colored dot and real text, the code face for commands and methods (`Bash  cat ~/.ssh/id_rsa`, `session/prompt`) | the payload, on a long path or as a callout |
+| verdict | a pill in the outcome color with its icon and word | the answer |
+| token | the outcome icon in a 22 px circle | the answer on a short path |
+| dot | a 4.5 px dot with a soft 9 px halo | a request, a record, an event |
+| pulse | the node's ring brightens and fades | a packet arriving |
+
+- Packets move with SVG animation (SMIL `animateMotion`), so they need no
+  script; one clock per drawing keeps them in step. Chips start clear of
+  their source and stop clear of the arrowhead.
+- The step bar: Play or Pause, the numbered steps with a meter on the
+  current one, and the current step's sentence. Selecting a step stops the
+  scene on it. On a phone the steps are numbers and the sentence leads with
+  the step's title.
+- A scene runs only while 20 % of it is in view, and stops while the pointer
+  or keyboard focus is on it. A Flow's and a Sequence's dots follow the same
+  rules (the lightbox pauses them).
+- Under `prefers-reduced-motion: reduce` and in print nothing moves: the
+  story's key packets are drawn at their rest points, and the steps are a
+  plain list.
+- Text on a packet is a real field, command, method or rule name from the
+  code. Leave a packet unlabelled rather than invent one.
+
+### 9.5 Labels, phones, captions
+
+- Node titles: one idea, about 22 characters a line at most, sentence case,
+  13.5 px semibold; details 12 px in `--diagram-muted`.
 - Edge labels: one to three words, verbs.
-- Zones as in `AUTHORING.md`, at most six.
-- Caption: one or two sentences with the takeaway. A diagram without a caption
-  is not done.
-- Numbers in a diagram come from a docs page and match it.
+- Phones get a portrait composition drawn for 350 px, never a squashed
+  desktop one. A map with many trust zones uses the phone list instead: the
+  same glyph tiles on a spine, grouped by zone.
+- Caption: one or two sentences with the takeaway. A diagram without a
+  caption is not done. Numbers in a diagram come from a docs page and match
+  it.
 
 ## 10. Shared implementation contract
 
@@ -371,7 +446,8 @@ a visual is on the page.
 
 | Import | Runs | Holds |
 | --- | --- | --- |
-| `@/components/visual` | server or client, no hooks, no `window` | role, zone and outcome tokens, `MOTION`, glyphs, `NodeShape`, `EdgeLine`, `OutcomeChip`, `Legend`, geometry helpers |
+| `@/components/visual` | server or client, no hooks, no `window` | role, zone and outcome tokens, `MOTION`, glyphs, `NodeShape`, `EdgeLine` (with its edge packet), `OutcomeChip`, `Legend`, geometry helpers |
+| `@/components/scene/scene` | server, with the step bar as a client island | `Scene`, `SceneViews` and the scene layout types |
 | `@/components/visual/client` | client only | `VizTooltip` (`.viz-tooltip`), and `loadInteractions()`, which loads `enhanceGraph`, `drawIn` and `attachZoom` on demand |
 | `@/components/benchmarks` | server, with client islands | `BenchmarkStats`, `BenchmarkQuadrant`, `BenchmarkSetRecall`, `BenchmarkHeadToHead`, `BenchmarkTimeAndCost` |
 
