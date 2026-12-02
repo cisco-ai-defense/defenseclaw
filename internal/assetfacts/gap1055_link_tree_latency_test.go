@@ -46,8 +46,8 @@ func pnpmLikeTree(t *testing.T, proj string, packages, links int) {
 // generous (the median of 5 runs, under 60 us per link, about twice what a loaded gate box measures); before the skill
 // roots were resolved once per call it cost about 250 us per link.
 func TestLinkHeavyTreeWalkCostPerLink(t *testing.T) {
-	if testing.Short() {
-		t.Skip("a timing guard")
+	if testing.Short() || raceBuild {
+		t.Skip("a timing guard: not in -short or race builds")
 	}
 	home, _, _ := skillTree(t)
 	proj := filepath.Join(home, "proj")
