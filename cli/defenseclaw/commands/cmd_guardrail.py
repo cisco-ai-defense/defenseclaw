@@ -1609,7 +1609,8 @@ def _apply_scoped_fail_mode_transaction(
                     raise click.Abort() from rollback_exc
                 ux.err(f"Fail-mode update failed; previous config and registration restored: {exc}", indent="  ")
                 raise click.Abort() from exc
-            ux.ok(f"{label} runtime registration refreshed and verified with fail={mode}.", indent="  ")
+            shown = f"open (Secure Client; {mode} is saved)" if _secure_client_fail_mode(app) else mode
+            ux.ok(f"{label} runtime registration refreshed and verified with fail={shown}.", indent="  ")
             click.echo()
         elif not restart and _is_proxy_connector(key):
             ux.subhead(
@@ -1741,6 +1742,7 @@ def _set_connector_fail_mode(app: AppContext, requested: str, mode: str | None, 
 
     if (
         mode == "closed" and not restart and gc.enabled and _tracks_runtime_fail_mode(app.cfg, key)
+        and not _secure_client_fail_mode(app)
         and (runtime_state.desired != "closed" or not runtime_state.current)
     ):
         ux.err(f"{label} still has a hook that is not verified closed.", indent="  ")
@@ -1785,17 +1787,10 @@ def _set_connector_fail_mode(app: AppContext, requested: str, mode: str | None, 
             indent="  ",
         )
         ux.subhead(_upstream_fail_open_note(key), indent="    ")
-    elif normalize_connector(key) == "hermes" and mode == "closed":
-        ux.warn(f"Invalid or unavailable gateway responses will now BLOCK {label} tool calls.", indent="  ")
-        ux.subhead(_HERMES_UPSTREAM_TIMEOUT_NOTE, indent="    ")
     elif mode == "closed":
-        ux.warn(f"Invalid or unavailable gateway responses will now BLOCK {label}.", indent="  ")
-        ux.subhead(
-            "A 4xx, malformed or incomplete response, timeout, or connection failure "
-            + _CLOSED_FAILURE_SIGNALS.get(normalize_connector(key), "will exit 2 from this connector's hooks.")
-            + " Make sure your gateway is healthy first.",
-            indent="    ",
-        )
+        # Only Secure Client reaches here (outage_only is false): its hooks
+        # never fail closed, so closed is saved provenance only.
+        ux.subhead(f"{label} keeps failing open; closed is saved only as requested policy provenance.", indent="  ")
     else:
         if normalize_connector(key) == "amp":
             ux.subhead(_AMP_OUTAGE_RECORD_NOTE, indent="  ")
@@ -2160,17 +2155,17 @@ def _hook_fail_mode_source_text(gc: object, key: str, has_override: bool, global
 
     saved_text = str(getattr(gc, "hook_fail_mode", "") or "").strip()
     global_saved = bool(getattr(gc, "_hook_fail_mode_saved", True)) and bool(saved_text)
-    if has_override:
-        return f"per-connector override (global default: {global_fm if global_saved else 'not set'})."
     resolver = getattr(gc, "hook_fail_mode_resolution", None)
     mode, source = resolver(key) if callable(resolver) else (global_fm, "config:guardrail.hook_fail_mode")
+    if source == "secure-client":
+        return f"{mode} under Secure Client, whose hooks never fail closed."
+    if has_override:
+        return f"per-connector override (global default: {global_fm if global_saved else 'not set'})."
     if source.startswith("pack-default:"):
         tier = source.split(":", 1)[1] or "default"
         return f"{mode} by default in the {tier} policy tier (guardrail.hook_fail_mode is not set)."
     if source == "managed-default":
         return f"{mode} by default on a managed install (guardrail.hook_fail_mode is not set)."
-    if source == "secure-client-default":
-        return f"{mode} by default under Secure Client (guardrail.hook_fail_mode is not set)."
     if source.startswith("config:") and source != "config:guardrail.hook_fail_mode":
         return f"{mode} from {source.split(':', 1)[1]}."
     return f"inherited from global default ({global_fm})."
@@ -2218,8 +2213,10 @@ def fail_mode_cmd(
     the strict policy) and allows a call only while the hook proves the
     gateway service is not running (an accepted call the gateway does not
     answer in time still blocks). Secure
-    Client keeps its own default. ``DEFENSECLAW_STRICT_AVAILABILITY=1``
-    forces transport and missing-token failures closed.
+    Client hooks never fail closed: a saved ``closed`` is kept as
+    provenance only. Outside Secure Client,
+    ``DEFENSECLAW_STRICT_AVAILABILITY=1`` forces transport and
+    missing-token failures closed.
 
     Without an argument this prints the current value. With
     ``open`` or ``closed`` it persists the choice to ~/.defenseclaw/
@@ -2237,6 +2234,8 @@ def fail_mode_cmd(
     """
     managed_host = str(getattr(app.cfg, "deployment_mode", "") or "").strip().lower() == "managed_enterprise"
     secure_client = _secure_client_fail_mode(app)
+    if secure_client and mode == "closed":
+        ux.warn("Secure Client hooks never fail closed: a saved 'closed' is kept in config.yaml but does not apply.")
     single_explicit = False
     if connector_flag:
         if not _single_connector_uses_global_scope(app, connector_flag):
@@ -2317,7 +2316,15 @@ def fail_mode_cmd(
         click.echo()
         # One rule per view: each connector follows the value shown above
         # (GAP-1717: a global "ALLOW" line contradicted Cursor's "closed").
-        if current == "open":
+        if secure_client:
+            # A saved closed does not close a Secure Client hook, so there is
+            # no repair to name.
+            ux.subhead(
+                "Secure Client hooks never fail closed (the OpenCode and Amp plugins still refuse a "
+                "listener they cannot verify); a saved closed is kept only as requested policy provenance.",
+                indent="  ",
+            )
+        elif current == "open":
             ux.subhead(
                 "Invalid, unauthorized, incomplete, and unreachable gateway responses ALLOW the "
                 "tool/prompt for connectors that are open above and BLOCK it for those that are closed.",
@@ -2382,7 +2389,7 @@ def fail_mode_cmd(
         if not fail_mode_targets and _tracks_runtime_fail_mode(app.cfg, single_connector)
         else None
     )
-    if mode == "closed" and not restart and gc.enabled:
+    if mode == "closed" and not restart and gc.enabled and not secure_client:
         unclosed = [
             name for name in fail_mode_targets
             if _tracks_runtime_fail_mode(app.cfg, name)
@@ -2468,11 +2475,6 @@ def fail_mode_cmd(
     # upstream whatever is saved (GAP-0336): closed is provenance for them.
     upstream_open = [name for name in active_names if upstream_fail_open(app.cfg, name)]
     upstream_labels = ", ".join(_connector_label(name) for name in upstream_open)
-    upstream_note = (
-        f" {upstream_labels} {'remains' if len(upstream_open) == 1 else 'remain'} fail-open."
-        if upstream_open
-        else ""
-    )
     outage_only = not secure_client
     if outage_only and all(_is_proxy_connector(name) for name in active_names):
         if single_explicit:
@@ -2499,21 +2501,13 @@ def fail_mode_cmd(
         )
         for name in upstream_open:
             ux.subhead(_upstream_fail_open_note(name), indent="    ")
-    elif mode == "closed" and guardrail_off:
-        ux.subhead(
-            "Once the guardrail is enabled, invalid or unavailable gateway responses will BLOCK "
-            "supported connectors." + upstream_note,
-            indent="  ",
-        )
     elif mode == "closed":
-        ux.warn(
-            "Invalid or unavailable gateway responses will now BLOCK supported connectors.",
-            indent="  ",
-        )
+        # Only Secure Client reaches here (outage_only is false): its hooks
+        # never fail closed, so closed is saved provenance only.
         ux.subhead(
-            "A 4xx, malformed/incomplete response, timeout, or connection failure blocks connectors "
-            "with a native fail-closed surface." + upstream_note,
-            indent="    ",
+            ("Once the guardrail is enabled, hooks" if guardrail_off else "Hooks")
+            + " keep failing open; closed is saved only as requested policy provenance.",
+            indent="  ",
         )
     elif all(_is_proxy_connector(name) for name in active_names):
         # GAP-2448: OpenClaw/ZeptoClaw have no hooks; the plugin blocks while

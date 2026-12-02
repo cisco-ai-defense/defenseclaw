@@ -362,8 +362,10 @@ var HookFailureIO = func() (io.Reader, io.Writer, io.Writer) { return os.Stdin, 
 // open). Cobra reports these as 1, which Claude Code, Codex, Kiro, Hermes,
 // Copilot and Antigravity all run the call on: hookexec answers with the
 // connector's own block for the event the raw arguments name (GAP-0862,
-// GAP-0982). A Secure Client hook keeps its upstream statuses, Kiro's
-// blocking 2 included; an open hook and an unknown connector keep 1.
+// GAP-0982). A Secure Client hook never fails closed, so it keeps Cobra's 1,
+// which every connector runs the call on; a standalone hook on a Secure
+// Client host (preRunStandaloneManagedHook) keeps Kiro's blocking 2. An open
+// hook and an unknown connector keep 1.
 func answerHookFailureClosed(failure HookFailureContext, err error) (int, bool) {
 	name := strings.ToLower(strings.TrimSpace(failure.Connector))
 	if !HookPreRunFailsClosed(failure) || !slices.Contains(hookexec.SupportedConnectors(), name) {
@@ -371,7 +373,7 @@ func answerHookFailureClosed(failure HookFailureContext, err error) (int, bool) 
 	}
 	managed := failure.managed || implicitEnterpriseManagedHook()
 	if managed && SecureClientHost() {
-		if name == "kiro" {
+		if name == "kiro" && preRunStandaloneManagedHook() {
 			return 2, true
 		}
 		return 0, false
@@ -557,14 +559,12 @@ func buildHookOptionsForCall(connector, event, apiAddr, _ string, enterpriseMana
 			SecureClient:          secureClient,
 			ManagedRuntimeFailure: enterpriseManagedHookRuntimeFailureReason(),
 		}
-		if failMode, strict, ok := secureClientRuntimeFailureDelivery(opts.SecureClient, opts.ManagedRuntimeFailure); ok {
-			opts.FailMode, opts.StrictAvailability = failMode, strict
-		}
 		opts.ManagedEnrolledPending = enterpriseManagedHookRuntimeEnrolledPending(opts.ManagedRuntimeFailure)
 		opts.FailureLogHome = managedHookFailureLogHome
 		// Marks a failed Unix standalone runtime as the standalone profile's
 		// (no transport is selected); a no-op elsewhere.
 		applyStandaloneManagedHookTransport(&opts, connector)
+		applySecureClientHookFailOpen(&opts)
 		return opts
 	}
 	home, trustedNativeState := trustedNativeHookHome()
@@ -697,20 +697,17 @@ func buildHookOptionsForCall(connector, event, apiAddr, _ string, enterpriseMana
 		}
 		opts.ManagedRuntimeFailure = managedRuntimeFailure
 		opts.ManagedEnrolledPending = enterpriseManagedHookRuntimeEnrolledPending(managedRuntimeFailure)
-		// A managed hook takes its fail mode from administrator-owned runtime
-		// state, never from the command line: the authenticated Windows
-		// runtime generation, or the root-owned Unix runtime descriptor. Each
-		// records the mode the administrator's config resolved (owner
-		// decision 2026-10-20: explicit open or closed wins, unset is closed,
-		// and open under Secure Client, #1163). A runtime failure, and
-		// anything but open, keeps the fail-closed, strict-availability
-		// contract, except a Secure Client account that is not enrolled yet
-		// or whose runtime state drifted (secureClientRuntimeFailureDelivery).
-		// The agent's environment never opens it.
+		// A standalone managed hook takes its fail mode from
+		// administrator-owned runtime state, never from the command line: the
+		// authenticated Windows runtime generation, or the root-owned Unix
+		// runtime descriptor. Each records the mode the administrator's config
+		// resolved (owner decision 2026-10-20: explicit open or closed wins,
+		// unset is closed). A runtime failure, and anything but open, keeps
+		// the fail-closed, strict-availability contract; the agent's
+		// environment never opens it. A Secure Client hook never fails closed
+		// (applySecureClientHookFailOpen, below).
 		opts.FailMode = enterpriseManagedHookRuntimeFailMode()
-		if failMode, strict, ok := secureClientRuntimeFailureDelivery(opts.SecureClient, managedRuntimeFailure); ok {
-			opts.FailMode, opts.StrictAvailability = failMode, strict
-		} else if managedRuntimeFailure != "" || opts.FailMode != "open" {
+		if managedRuntimeFailure != "" || opts.FailMode != "open" {
 			opts.FailMode = "closed"
 			opts.StrictAvailability = true
 		}
@@ -732,6 +729,7 @@ func buildHookOptionsForCall(connector, event, apiAddr, _ string, enterpriseMana
 		// Unix standalone profile: bind the transport to the root-owned
 		// runtime descriptor (no-op elsewhere).
 		applyStandaloneManagedHookTransport(&opts, connector)
+		applySecureClientHookFailOpen(&opts)
 	}
 
 	return opts
@@ -850,29 +848,18 @@ func HookIsLoopbackAddr(addr string) bool {
 	return false
 }
 
-// secureClientRuntimeFailureDelivery is the delivery of a Secure Client
-// hook's managed runtime failure that is not an integrity boundary. An
-// account that is not enrolled yet (hookexec.ManagedEnrollmentGap: absent
-// from the protected target set, or registered with no published runtime)
-// has no authenticated generation that names a mode, so it takes the
-// profile's open default (#1163). Drifted runtime state
-// (hookexec.ManagedRuntimeDriftReason) takes the configured mode the
-// resolver recovered from authenticated state, closed when none could be
-// established (enterpriseManagedHookRuntimeDriftFailMode). In both,
-// DEFENSECLAW_STRICT_AVAILABILITY can only close it, and hookexec records
-// every decision. ok is false for the standalone hook, for every other
-// runtime failure and off a Secure Client host: they keep the fail-closed,
-// strict-availability contract.
-func secureClientRuntimeFailureDelivery(secureClient bool, reason string) (failMode string, strict, ok bool) {
-	gap := hookexec.ManagedEnrollmentGap(reason)
-	if !secureClient || (!gap && reason != hookexec.ManagedRuntimeDriftReason) || implicitEnterpriseManagedHook() {
-		return "", false, false
+// applySecureClientHookFailOpen opens a Secure Client hook: one on a Secure
+// Client host (opts.SecureClient) that is neither the Windows standalone
+// binary nor a Unix standalone hook (opts.ManagedStandalone, which
+// applyStandaloneManagedHookTransport sets, so it runs after that). It never
+// fails closed: every runtime failure (an account not enrolled yet, drifted,
+// missing or invalid runtime state), the configured mode and
+// DEFENSECLAW_STRICT_AVAILABILITY leave it open, and hookexec allows every
+// failed check and records it (secureClientFailsOpen there).
+func applySecureClientHookFailOpen(opts *hookexec.Options) {
+	if opts.SecureClient && !opts.ManagedStandalone && !implicitEnterpriseManagedHook() {
+		opts.FailMode, opts.StrictAvailability = "open", false
 	}
-	strict = hookEnvTrue(os.Getenv("DEFENSECLAW_STRICT_AVAILABILITY"))
-	if gap {
-		return "open", strict, true
-	}
-	return enterpriseManagedHookRuntimeDriftFailMode(), strict, true
 }
 
 // hookEnvTrue mirrors defenseclaw_should_fail_closed_on_unreachable's truthy

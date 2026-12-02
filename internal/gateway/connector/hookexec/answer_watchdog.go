@@ -275,7 +275,11 @@ func ArmAnswerWatchdog(opts Options, payload []byte) *AnswerWatchdog {
 		return nil
 	}
 	failMode := "closed"
-	if opts.ManagedEnterprise {
+	if secureClientFailsOpen(opts) {
+		// Its early answer is open as well (secureClientFailsOpen).
+		failMode = secureClientOpen(&opts, failMode)
+		opts.Home = ""
+	} else if opts.ManagedEnterprise {
 		opts.FailMode = "closed"
 		// Not an enforcement home: a managed row goes only to the invoking
 		// user's diagnostic directory (FailureLogHome). An armed watchdog
@@ -1416,14 +1420,17 @@ func (w *answerWatchdog) watch(deadline time.Time) {
 // gatewayAnsweredError makes the watchdog's answer closed after a gateway
 // status has arrived. A 2xx answer whose body is still incomplete at the
 // deadline is a response failure; an error status is no outage either.
-// Safe on a nil watchdog.
+// A Secure Client hook's answer stays open (secureClientFailsOpen). Safe on
+// a nil watchdog.
 func (w *answerWatchdog) gatewayAnsweredError(opts Options, sp spec, status int) {
 	if w == nil {
 		return
 	}
 	closedOpts := opts
-	closedOpts.FailMode = "closed"
-	answer := renderNoAnswer(closedOpts, sp, "closed")
+	mode := secureClientOpen(&closedOpts, "closed")
+	closedOpts.FailMode = mode
+	closed := mode == "closed"
+	answer := renderNoAnswer(closedOpts, sp, mode)
 	if status >= 200 && status < 300 {
 		// The watchdog may fire while the body read is still waiting. Use
 		// the same response-layer reason the ordinary body-read path uses.
@@ -1431,14 +1438,14 @@ func (w *answerWatchdog) gatewayAnsweredError(opts Options, sp spec, status int)
 		rendered := closedOpts
 		rendered.Stdout, rendered.Stderr = &stdout, &stderr
 		rendered.Home, rendered.FailureLogHome, rendered.answerWatch = "", nil, nil
-		answer.code = failResponse(rendered, sp, "closed", "incomplete gateway response")
+		answer.code = failResponse(rendered, sp, mode, "incomplete gateway response")
 		answer.out, answer.err = stdout.Bytes(), stderr.Bytes()
 		logged := closedOpts
 		logged.answerWatch = nil
 		logged.Stderr = io.Discard
-		answer.logFailure = func() { logHookFailure(logged, sp, "incomplete gateway response", "response", "closed", true) }
+		answer.logFailure = func() { logHookFailure(logged, sp, "incomplete gateway response", "response", mode, closed) }
 		answer.reason, answer.category = "incomplete gateway response", "response"
-		answer.frame = localFailureFallbackFrame(closedOpts, sp, answer.reason, answer.category, "closed", true)
+		answer.frame = localFailureFallbackFrame(closedOpts, sp, answer.reason, answer.category, mode, closed)
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -1446,7 +1453,7 @@ func (w *answerWatchdog) gatewayAnsweredError(opts Options, sp spec, status int)
 	if w.fired || w.failureClosed || w.claimedAnswer || (w.closedKnown && (status < 200 || status >= 300)) {
 		return
 	}
-	w.closedKnown = true
+	w.closedKnown = closed
 	w.fallback = answer
 	w.visibleOutage = nil
 	if w.failureLog.markerEnabled {
