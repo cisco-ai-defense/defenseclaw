@@ -26,6 +26,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
+	"github.com/defenseclaw/defenseclaw/internal/substrate/registry"
 )
 
 // Actor identity on hook records (GAP-0121, PLAN 11): a Substrate hook's
@@ -48,6 +49,13 @@ func hookV8Substrate(ctx context.Context) hookV8SubstrateFields {
 	if !ok {
 		return f
 	}
+	return hookV8SubstrateOf(reg)
+}
+
+// hookV8SubstrateOf is the correlation.sandbox Substrate attributes of a
+// registration the gateway verified.
+func hookV8SubstrateOf(reg registry.Registration) hookV8SubstrateFields {
+	var f hookV8SubstrateFields
 	f.Runtime = observability.Present("substrate")
 	f.Driver = substrateDriver(reg.SandboxClass)
 	f.Atespace = hookV8OptionalIdentifier(reg.Atespace)

@@ -79,7 +79,7 @@ PERSON removes an end early; it is audited.`,
 			if list {
 				revs, err := sess.Client.SigninEnds(ctx)
 				if err != nil {
-					return substrateRevokeFail(err, "")
+					return substrateRevokeFail(err, "", "list the people whose sign-ins are ended")
 				}
 				if asJSON {
 					return json.NewEncoder(w).Encode(map[string]any{"revocations": revs})
@@ -101,19 +101,26 @@ PERSON removes an end early; it is audited.`,
 				return nil
 			}
 			var rev api.Revocation
+			verb := "end another person's sign-ins"
 			if lift {
+				verb = "lift the end of a person's sign-ins"
 				rev, err = sess.Client.LiftSigninEnd(ctx, user)
 			} else {
 				rev, err = sess.Client.EndSigninsOf(ctx, user, reason)
 			}
 			if err != nil {
-				return substrateRevokeFail(err, user)
+				return substrateRevokeFail(err, user, verb)
 			}
 			if asJSON {
 				return json.NewEncoder(w).Encode(rev)
 			}
 			if lift {
-				fmt.Fprintf(w, "Lifted the end of the sign-ins of %s: tokens issued before it work again until they expire. Tokens ended one at a time stay ended.\n", safetext.Line(user))
+				// Every gateway replica pulls the list (every 5 s by
+				// default): until then one may still refuse the person's
+				// token with signin_ended (GAP-1185).
+				fmt.Fprintf(w, "Lifted the end of the sign-ins of %s: tokens issued before it work again until they expire, on every gateway of the cluster "+
+					"within a few seconds (substrate.identity.revocation.sync_interval, 5 s by default). A command refused in that time works again "+
+					"without a new sign-in. Tokens ended one at a time stay ended.\n", safetext.Line(user))
 				return nil
 			}
 			terminals := "open terminals"
@@ -135,8 +142,9 @@ PERSON removes an end early; it is audited.`,
 	return cmd
 }
 
-// substrateRevokeFail words the answers only admin revoke gets.
-func substrateRevokeFail(err error, user string) error {
+// substrateRevokeFail words the answers only admin revoke gets; verb is
+// what the person tried (the admin_only answer names it, GAP-1185).
+func substrateRevokeFail(err error, user, verb string) error {
 	e, ok := api.AsError(err)
 	switch {
 	case ok && e.Reason == "person_unknown":
@@ -144,7 +152,7 @@ func substrateRevokeFail(err error, user string) error {
 	case ok && e.Status == http.StatusNotFound:
 		return cliusage.WithExitCode(errors.New("this cluster's gateway can't end sign-ins (it is older than DefenseClaw 1.0.11, or ending sign-ins is off there)"), substrateExitRefused)
 	case ok && e.Reason == "admin_only":
-		return cliusage.WithExitCode(errors.New("only an administrator can end another person's sign-ins"), substrateExitRefused)
+		return cliusage.WithExitCode(errors.New("only an administrator can "+verb), substrateExitRefused)
 	}
 	return substrateFail(err)
 }

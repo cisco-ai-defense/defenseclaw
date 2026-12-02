@@ -29,7 +29,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -284,7 +283,7 @@ func (a *APIServer) substrateSetSecret(st *substrateState) http.HandlerFunc {
 		}
 		dec := json.NewDecoder(r.Body)
 		dec.DisallowUnknownFields()
-		if err := dec.Decode(&in); err != nil || in.Value == "" || len(in.Value) > substrateSecretMaxSize || !utf8.ValidString(in.Value) {
+		if err := dec.Decode(&in); err != nil || !substrateSecretValueOK(in.Value) {
 			writeSubstrateJSONError(w, http.StatusBadRequest, "value_required")
 			return
 		}
