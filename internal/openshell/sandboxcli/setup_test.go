@@ -1314,7 +1314,8 @@ func TestSetupOnMacOSPlansMicroVMsNotBindMounts(t *testing.T) {
 			p[0].VMResources == nil || *p[0].VMResources != (openshell.VMResources{VCPUs: 4, OverlayDiskMiB: 16384}) || ta.gateway.applied != 1 {
 			t.Fatalf("upstream %t: gateway plans = %+v, applied %d", upstream, p, ta.gateway.applied)
 		}
-		has(t, ta.output(), `Run sandboxes in OpenShell MicroVMs? On a Mac, MicroVMs do not start until OpenShell fixes its MicroVM driver; Docker Desktop 29.8 or newer runs sandboxes on the docker driver (the run-time Landlock check decides). `+
+		has(t, ta.output(), "Run sandboxes in OpenShell MicroVMs? MicroVMs need OpenShell "+openshell.MicroVMStartsOnMacMin+
+			" or later; Docker Desktop 29.8 or newer runs sandboxes on the docker driver (the run-time Landlock check decides). "+
 			`(sets compute_driver = "vm" in ~/.config/openshell/gateway.toml and restarts the gateway; OpenShell calls this driver experimental) [y/N]`,
 			"sandbox_uid and sandbox_gid are gateway-wide: every MicroVM sandbox on this gateway, including ones made outside DefenseClaw "+
 				"with `openshell sandbox create`, then runs as 501:20",

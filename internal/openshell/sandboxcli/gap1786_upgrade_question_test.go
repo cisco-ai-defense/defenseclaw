@@ -29,7 +29,7 @@ import (
 // rel-1-0-10:GAP-1786: a Mac on OpenShell 0.1.6 to 0.1.8 that setup
 // upgrades in the same run was asked the MicroVM question with only the
 // claim that MicroVMs do not start, though the upgrade setup offers next
-// installs a release that starts them. Setup says so before it asks.
+// installs a release that starts them. Setup says so in the question.
 func TestGAP1786MacMicroVMQuestionNamesTheUpgradeThatStartsThem(t *testing.T) {
 	const questionStart = "Run sandboxes in OpenShell MicroVMs? "
 	const afterUpgrade = "MicroVMs start once OpenShell " + openshell.InstallerVersion + " is installed"
@@ -37,12 +37,11 @@ func TestGAP1786MacMicroVMQuestionNamesTheUpgradeThatStartsThem(t *testing.T) {
 	for _, tc := range []struct {
 		name, version, want, avoid string
 		driver                     openshell.ComputeDriver
-		upgrade                    bool
 	}{
-		{"docker_with_upgrade", "0.1.8", afterUpgrade, unsupported, openshell.DriverDocker, true},
-		{"vm_with_upgrade", "0.1.8", afterUpgrade, unsupported, openshell.DriverVM, true},
-		{"no_upgrade", "0.1.8", unsupported + " until OpenShell fixes its MicroVM driver", "MicroVMs start once", openshell.DriverDocker, false},
-		{"already_upgraded", openshell.MicroVMStartsOnMacMin, "Each sandbox gets its own kernel and disk", unsupported, openshell.DriverDocker, false},
+		{"docker_with_upgrade", "0.1.8", afterUpgrade, unsupported, openshell.DriverDocker},
+		{"vm_with_upgrade", "0.1.8", afterUpgrade, unsupported, openshell.DriverVM},
+		{"unmanaged_no_upgrade", "0.1.8", "MicroVMs need OpenShell " + openshell.MicroVMStartsOnMacMin + " or later", "until OpenShell fixes", openshell.DriverDocker},
+		{"already_upgraded", openshell.MicroVMStartsOnMacMin, "Each sandbox gets its own kernel and disk", unsupported, openshell.DriverDocker},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ta := setupApp(t, "\nn\n", "", false)
@@ -51,8 +50,11 @@ func TestGAP1786MacMicroVMQuestionNamesTheUpgradeThatStartsThem(t *testing.T) {
 			ta.gateway.state.TOMLPath = filepath.Join(ta.home, ".config", "openshell", "gateway.toml")
 			ta.HostDoctor = macReport(tc.driver, func(r *openshell.DoctorReport) {
 				r.CLIVersion = tc.version
-				if tc.upgrade {
+				if tc.version == "0.1.8" {
 					r.Get(openshell.CheckIDCLI).Status = openshell.StatusWarn
+				}
+				if tc.name == "unmanaged_no_upgrade" {
+					r.Service = &openshell.ServiceState{Manager: "brew", Unit: openshell.GatewayFormula}
 				}
 			})
 			ta.gateway.applyRes = &openshell.GatewayApplyResult{}
