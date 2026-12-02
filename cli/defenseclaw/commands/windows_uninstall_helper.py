@@ -60,6 +60,9 @@ _MAX_LAUNCHER_DEPTH = 4
 _SHIM_MAX_BYTES = 16_384
 # cmd.exe would interpret these in a path (paths cannot hold a quote anyway).
 _CMD_METACHARACTERS = set('"%!^&|<>()')
+# PowerShell expands these inside a double-quoted string, and reads the curly
+# double quotes as quotes.
+_POWERSHELL_DOUBLE_QUOTED_SPECIAL = set('$`"\u201c\u201d\u201e')
 
 
 class _ProcessEntry(ctypes.Structure):
@@ -1021,17 +1024,33 @@ def _data_left_detail(
     """
     cause = error.__cause__
     held = getattr(cause, "filename", "") or ""
-    shim = os.path.join(str(plan["install_root"]), "defenseclaw.cmd")
+    install_root = str(plan["install_root"])
+    shim = os.path.join(install_root, "defenseclaw.cmd")
     flags = " --binaries" if plan.get("remove_empty_install_root") else ""
+    # A printed command holds a path only when the shell it is for reads that
+    # path as typed: Command Prompt expands %NAME% even inside quotes, so rd
+    # /s /q on a path with a literal %USERNAME% removes another folder
+    # (GAP-2623). Otherwise the step names the folder and gives no command
+    # with its path. A PowerShell line in single quotes would need winquote,
+    # which this standard-library-only helper cannot import.
     if launchers_removed:
-        # Command Prompt only: a Windows path holds no double quote, so this
-        # needs no quoting rule; a PowerShell line would need winquote, which
-        # this standard-library-only helper cannot import.
-        rerun = f'remove the folder: in Command Prompt, run rd /s /q "{data_dir}"'
+        if _CMD_METACHARACTERS & set(data_dir):
+            rerun = f"remove the folder {data_dir} in File Explorer"
+        else:
+            rerun = f'remove the folder: in Command Prompt, run rd /s /q "{data_dir}"'
     elif os.path.isfile(shim):
-        # PowerShell (the Windows Terminal default) needs the & call operator
-        # before a quoted command path; Command Prompt rejects it (GAP-2082).
-        rerun = f'run & "{shim}" uninstall --all{flags} --yes again in PowerShell (in Command Prompt, leave out the &)'
+        if (_CMD_METACHARACTERS | _POWERSHELL_DOUBLE_QUOTED_SPECIAL) & set(shim):
+            rerun = (
+                f"open a terminal in the folder {install_root} (in File Explorer: right-click it, Open in Terminal) "
+                f"and run .\\defenseclaw.cmd uninstall --all{flags} --yes again"
+            )
+        else:
+            # PowerShell (the Windows Terminal default) needs the & call
+            # operator before a quoted command path; Command Prompt rejects it
+            # (GAP-2082).
+            rerun = (
+                f'run & "{shim}" uninstall --all{flags} --yes again in PowerShell (in Command Prompt, leave out the &)'
+            )
     else:
         rerun = "remove it by hand"
     if held:

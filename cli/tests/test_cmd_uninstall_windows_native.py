@@ -585,6 +585,96 @@ class DeferredHelperResultFileTests(unittest.TestCase):
         self.assertEqual(result, {"status": "succeeded"})
 
 
+def _left_detail(install_root: str, data_dir: str, *, launchers_removed: bool) -> str:
+    from defenseclaw.commands import windows_uninstall_helper as helper
+
+    error = OSError("could not remove")
+    error.__cause__ = OSError(145, "The directory is not empty")
+    plan = {
+        "install_root": install_root,
+        "managed_venv": os.path.join(data_dir, ".venv"),
+        "remove_empty_install_root": True,
+    }
+    return helper._data_left_detail(plan, data_dir, error, launchers_removed=launchers_removed)
+
+
+class PrintedStepTests(unittest.TestCase):
+    """The step a failed cleanup prints holds a path only where the shell reads it as typed (GAP-2623)."""
+
+    def test_folder_with_a_percent_sign_gets_no_command(self) -> None:
+        # Command Prompt expands %USERNAME% inside the quotes too: rd /s /q
+        # would remove the folder named after the user instead.
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = os.path.join(tmp, "%USERNAME%")
+            os.mkdir(data_dir)
+            detail = _left_detail(os.path.join(tmp, "bin"), data_dir, launchers_removed=True)
+        self.assertNotIn("rd /s /q", detail)
+        self.assertIn(f"remove the folder {data_dir} in File Explorer.", detail)
+
+    def test_plain_folder_keeps_the_command_prompt_step(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = os.path.join(tmp, "data dir")
+            os.mkdir(data_dir)
+            detail = _left_detail(os.path.join(tmp, "bin"), data_dir, launchers_removed=True)
+        self.assertIn(f'remove the folder: in Command Prompt, run rd /s /q "{data_dir}".', detail)
+
+    def test_launcher_folder_the_shells_would_expand_gets_no_command_with_its_path(self) -> None:
+        for name in ("%USERNAME%", "a$HOME", "tick`n"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                install_root = os.path.join(tmp, name)
+                os.mkdir(install_root)
+                Path(install_root, "defenseclaw.cmd").write_text("@echo off\r\n", encoding="utf-8")
+                detail = _left_detail(install_root, os.path.join(tmp, "data"), launchers_removed=False)
+                self.assertNotIn("run &", detail)
+                self.assertIn(
+                    f"open a terminal in the folder {install_root} (in File Explorer: right-click it, "
+                    "Open in Terminal) and run .\\defenseclaw.cmd uninstall --all --binaries --yes again.",
+                    detail,
+                )
+
+
+@unittest.skipUnless(os.name == "nt", "runs the printed step in Command Prompt")
+class PrintedStepCommandPromptNativeTests(unittest.TestCase):
+    """The printed removal step, run as printed by cmd.exe, removes only the folder it names (GAP-2623)."""
+
+    @staticmethod
+    def _run_printed_step(detail: str) -> bool:
+        match = re.search(r'run (rd /s /q "[^"]+")', detail)
+        if match is None:
+            return False
+        cmd = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "cmd.exe")
+        # The string form: cmd.exe gets the step exactly as printed.
+        subprocess.run(f'"{cmd}" /d /c {match.group(1)}', check=False, capture_output=True, timeout=60)
+        return True
+
+    def test_step_for_a_folder_named_with_a_variable_removes_no_other_folder(self) -> None:
+        user = os.environ["USERNAME"]
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = os.path.join(tmp, "%USERNAME%")
+            other = os.path.join(tmp, user)
+            for folder in (data_dir, other):
+                os.mkdir(folder)
+                Path(folder, "keep.txt").write_text("keep", encoding="utf-8")
+            detail = _left_detail(os.path.join(tmp, "bin"), data_dir, launchers_removed=True)
+            ran = self._run_printed_step(detail)
+            other_kept = os.path.exists(os.path.join(other, "keep.txt"))
+        self.assertTrue(other_kept, f"the printed step removed {other}: {detail}")
+        self.assertFalse(ran)
+
+    def test_step_for_a_plain_folder_removes_that_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = os.path.join(tmp, "data dir")
+            beside = os.path.join(tmp, "beside")
+            for folder in (data_dir, beside):
+                os.makedirs(os.path.join(folder, "logs"))
+                Path(folder, "logs", "a.jsonl").write_text("a", encoding="utf-8")
+            detail = _left_detail(os.path.join(tmp, "bin"), data_dir, launchers_removed=True)
+            ran = self._run_printed_step(detail)
+            state = [os.path.exists(data_dir), os.path.exists(os.path.join(beside, "logs", "a.jsonl"))]
+        self.assertTrue(ran)
+        self.assertEqual(state, [False, True])
+
+
 class DeferredLauncherAncestryTests(unittest.TestCase):
     def test_direct_cmd_uninstall_waits_for_shell_after_native_launcher(self) -> None:
         from unittest.mock import patch
