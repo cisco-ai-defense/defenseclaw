@@ -2615,6 +2615,16 @@ func actionExpandGlobWalk(pattern, literal string, hidden, userView bool, dots f
 	}
 	paths := []string{start}
 	reads := 0
+	// probes counts the matches that turned out to be no folder: they give
+	// their folder read back (rel-1-0-10:GAP-2360), but each is still an open
+	// or a stat, so they have a bound of their own (the name bound). Past it
+	// the walk is capped, as every such walk was before.
+	probes := 0
+	fileProbe := func() bool {
+		reads--
+		probes++
+		return probes > actionGlobMaxNames
+	}
 	// entries counts the names read from every folder of this expansion.
 	entries := 0
 	complete = true
@@ -2656,19 +2666,33 @@ func actionExpandGlobWalk(pattern, literal string, hidden, userView bool, dots f
 		}
 		var next []string
 		for _, dir := range paths {
+			// reads counts the folders this step read; a match that is a
+			// file gives its count back below (rel-1-0-10:GAP-2360).
 			if reads++; reads > actionGlobMaxReads || len(next) >= actionGlobMaxNames {
 				complete, capped = false, true
 				break
 			}
 			directory, err := actionGlobOpenDir(dir)
 			if err != nil {
-				if errors.Is(err, fs.ErrNotExist) && !hidden || errors.Is(err, syscall.ENOTDIR) || actionGlobInvalidName(err) {
+				if errors.Is(err, syscall.ENOTDIR) {
+					// A file is no folder read (rel-1-0-10:GAP-2360).
+					if fileProbe() {
+						complete, capped = false, true
+						break
+					}
+					continue
+				}
+				if errors.Is(err, fs.ErrNotExist) && !hidden || actionGlobInvalidName(err) {
 					continue
 				}
 				// A file the previous component matched that cannot be
 				// opened (NTUSER.DAT, which Windows holds open in a profile)
 				// has no entries either (rel-1-0-6:GAP-0211).
 				if !hidden && actionGlobNotDirectory(dir, err) {
+					if fileProbe() {
+						complete, capped = false, true
+						break
+					}
 					continue
 				}
 				// A process that runs as the user cannot list what the
@@ -2717,7 +2741,15 @@ func actionExpandGlobWalk(pattern, literal string, hidden, userView bool, dots f
 			_ = directory.Close()
 			if err != nil && err != io.EOF && actionGlobNotDirectory(dir, err) {
 				// A file the previous component matched has no entries;
-				// the shell skips it (*/* in a project with files).
+				// the shell skips it (*/* in a project with files). It is
+				// no folder read either: the read bound counts folders, and
+				// counting the files made git add */* in a project of 64
+				// files a capped walk, a protected write
+				// (rel-1-0-10:GAP-2360).
+				if fileProbe() {
+					complete, capped = false, true
+					break
+				}
 				continue
 			}
 			if err != nil && err != io.EOF {

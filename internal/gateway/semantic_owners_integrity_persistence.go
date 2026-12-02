@@ -1728,6 +1728,19 @@ func appendTrustedHomeResolvedSSHKeyWriteFinding(
 				// gateway could not resolve: it still fails closed, named as
 				// what it is, not as a key write (rel-1-0-2:GAP-0690).
 				title = unresolvedWriteTargetTitle
+			} else if symlinkWrite && named.ID == rule.ID && title == named.Title &&
+				!plainProof() && !guestProof() && !trustedAuthorizedKeysSymlinkWrite(input) &&
+				!resolvedTarget && !strings.Contains(commandText, "authorized_k") &&
+				!strings.Contains(commandText, "administrators_authorized") {
+				// The hold of a write that nothing proves reaches an
+				// authorized_keys file: the call names none, no link to one
+				// was found, and the hook client could not describe every
+				// write target (a command that does not parse, incomplete
+				// evidence). It still fails closed with the same rule id and
+				// tier (LEAD ruling 2026-11-30, GAP-0690 precedent), named as
+				// the write the client could not read, not as a key mutation
+				// (rel-1-0-10:GAP-2386).
+				title = unreadWriteTargetTitle
 			}
 			finding := adjustConfidence(input.Tool, RuleFinding{
 				RuleID: named.ID, Title: title, Severity: rule.Severity,
@@ -2218,6 +2231,13 @@ const sandboxRuntimeWriteTargetTitle = "DefenseClaw cannot see the files of this
 // write whose target neither the managed hook client nor the gateway could
 // resolve (rel-1-0-2:GAP-0690).
 const unresolvedWriteTargetTitle = "A write target could not be resolved (unreadable folder or link loop) and may be a protected file"
+
+// unreadWriteTargetTitle is the title of the authorized-keys block of a
+// write the hook client could not describe and that nothing proves reaches an
+// authorized_keys file (rel-1-0-10:GAP-2386). Like the other ship-authored
+// titles it holds no "; " or ", ", so it reaches the agent as written.
+const unreadWriteTargetTitle = "The hook could not read where this command writes " +
+	"(it does not parse or its write targets could not be described) and a target may be a protected file"
 
 // archiveBeforeWriteTitle is the title of an authorized-keys block whose
 // write follows an archive extraction. It is ship-authored, so it reaches
