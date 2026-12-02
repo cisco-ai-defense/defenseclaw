@@ -1,0 +1,152 @@
+/* The scopes of block_at and alert_at: five rows, most specific first, a
+ * column per level, and the fall-through to the scope that sets each. */
+
+.stack {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+
+.stack text {
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+}
+
+.colHead {
+  fill: var(--diagram-muted);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+.rowBg {
+  fill: var(--diagram-lane-bg, transparent);
+  stroke: var(--diagram-row-rule);
+  stroke-width: 1;
+  transition: opacity var(--eng-base) ease;
+}
+
+.row[data-off='true'] .rowBg {
+  opacity: 0.45;
+}
+
+.rank {
+  fill: var(--diagram-muted);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.scopeName {
+  fill: var(--diagram-text);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.row[data-off='true'] .scopeName {
+  fill: var(--diagram-muted);
+}
+
+.offNote {
+  fill: var(--diagram-muted);
+  font-size: 11px;
+  font-weight: 500;
+  font-style: italic;
+}
+
+.scopeKey {
+  fill: var(--eng-ink-2);
+  font-family: var(--font-mono), ui-monospace, monospace !important;
+  font-size: 10.5px;
+}
+
+.row[data-off='true'] .scopeKey {
+  fill: var(--diagram-muted);
+}
+
+/* The fall-through: the shared dotted edge (EDGE_STYLE.dotted). */
+.fall {
+  fill: none;
+  stroke: var(--diagram-edge);
+  stroke-width: 1.6;
+  stroke-dasharray: 0.1 4;
+  stroke-linecap: round;
+}
+
+.pill {
+  fill: var(--diagram-canvas);
+  stroke: var(--diagram-border);
+  stroke-width: 1;
+  transition: fill var(--eng-base) ease, stroke var(--eng-base) ease;
+}
+
+.value {
+  fill: var(--diagram-text);
+  font-family: var(--font-mono), ui-monospace, monospace !important;
+  font-size: 11.5px;
+  font-weight: 650;
+  dominant-baseline: central;
+}
+
+.cell[data-state='win'] .pill {
+  fill: color-mix(in oklab, var(--diagram-accent-blue) 14%, var(--diagram-canvas));
+  stroke: var(--diagram-accent-blue);
+  stroke-width: 1.5;
+}
+
+.cell[data-state='win'] .value {
+  fill: var(--eng-accent-text);
+  font-weight: 750;
+}
+
+.winBadge {
+  color: var(--eng-on-accent);
+}
+
+.winBadge circle {
+  fill: var(--diagram-accent-blue);
+  stroke: var(--diagram-canvas);
+  stroke-width: 1.5;
+}
+
+.cell[data-state='outranked'] .value {
+  fill: var(--diagram-muted);
+  font-weight: 500;
+}
+
+.cell[data-state='unset'] .pill {
+  stroke-dasharray: 3 3;
+}
+
+.cell[data-state='unset'] .value {
+  fill: var(--diagram-muted);
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif !important;
+  font-size: 10.5px;
+  font-weight: 500;
+  font-style: italic;
+}
+
+.resultRule {
+  stroke: var(--diagram-border-strong);
+  stroke-width: 1;
+}
+
+.resultLabel {
+  fill: var(--diagram-text);
+  font-size: 12.5px;
+  font-weight: 700;
+  dominant-baseline: central;
+}
+
+.resultPill {
+  fill: color-mix(in oklab, var(--diagram-accent-blue) 14%, var(--diagram-canvas));
+  stroke: var(--diagram-accent-blue);
+  stroke-width: 1.5;
+}
+
+.resultValue {
+  fill: var(--eng-accent-text);
+  font-family: var(--font-mono), ui-monospace, monospace !important;
+  font-size: 12px;
+  font-weight: 750;
+  dominant-baseline: central;
+}

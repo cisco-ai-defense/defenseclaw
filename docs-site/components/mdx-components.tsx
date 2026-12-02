@@ -31,6 +31,7 @@ import {
   BenchmarkStats,
   BenchmarkTimeAndCost,
 } from '@/components/benchmarks';
+import { CascadePath, CommandFacts, LevelScopes, OneCallTrace, SecretFlowTimeline, SeverityLadder } from '@/components/engine';
 
 function Callout(props: ComponentProps<typeof FumadocsCallout>) {
   return <FumadocsCallout {...props} className={cn('editorial-callout', props.className)} />;
@@ -157,4 +158,10 @@ export const mdxComponents: MDXComponents = {
   BenchmarkTimeAndCost,
   BenchmarkSetRecall,
   BenchmarkHeadToHead,
+  OneCallTrace,
+  CommandFacts,
+  SecretFlowTimeline,
+  CascadePath,
+  SeverityLadder,
+  LevelScopes,
 };
