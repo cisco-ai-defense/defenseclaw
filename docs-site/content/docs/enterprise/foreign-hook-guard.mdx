@@ -55,7 +55,7 @@ A hook script counts as DefenseClaw's own only when the registration runs the ad
 | Claude Code (when covered) | `~/.claude/settings.json` (or under `CLAUDE_CONFIG_DIR`), and the hooks of plugins it enables | `.claude/settings.json`, `.claude/settings.local.json`, and the hooks of plugins they enable |
 | Codex (when covered) | `~/.codex/config.toml`, `~/.codex/hooks.json` (or under `CODEX_HOME`) | `.codex/config.toml`, `.codex/hooks.json` |
 
-In a hook folder such as `~/.copilot/hooks/` or `.github/hooks/`, the guard checks each file directly in the folder whose name ends in `.json` in any letter case (`hooks.json`, `HOOKS.JSON`). It blocks a symbolic link there, which it cannot verify. It skips a file whose name starts with a dot (`.hidden.json`) and anything in a subfolder (`hooks/sub/x.json`).
+In a GitHub Copilot CLI hook folder (`~/.copilot/hooks/` or `.github/hooks/`), the guard checks every file whose name ends in `.json` in any letter case, in the folder and in its subfolders at any depth, because Copilot CLI loads them all (`hooks.json`, `HOOKS.JSON`, `team/hooks.json`). It skips files and folders whose names start with a dot (`.hidden.json`, `.old/hooks.json`), which Copilot CLI does not load. It blocks a symbolic link to a file or a folder there, which it cannot verify, and a folder nested more than 16 levels deep.
 
 `defenseclaw-hook` reads the redirected locations from the agent's environment. The guardian has no user environment: it cleans the default locations and the redirected ones a DefenseClaw hook has recorded. `enterprise policy show --user` uses the default locations.
 
