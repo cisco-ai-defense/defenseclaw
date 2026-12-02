@@ -321,9 +321,10 @@ func TestClassifiedDefaultEventNamesMatchReviewedSnapshot(t *testing.T) {
 	// joined as the default identities of the inspect-*-timeout audit actions
 	// (GAP-0919); legacy.audit.routing.admin_denied and
 	// legacy.audit.routing.sensitive_refused joined as the default identities
-	// of the routing denial audit actions (GAP-1126); no other default name
-	// changed.
-	const wantSHA256 = "94044154801918f9289e91cdae31cb2a4b968b05bf65562601e92b6a16095537"
+	// of the routing denial audit actions (GAP-1126); legacy.audit.rights.only.heal
+	// joined as the default identity of the rights-only-heal audit action
+	// (GAP-2388); no other default name changed.
+	const wantSHA256 = "4c200aa19a4e1a04d71103513491cd98e9953abf9f0b71a47dacd3a4f6d0e1d6"
 	sum := sha256.Sum256([]byte(strings.Join(eventNamesToStrings(names), "\n")))
 	if got := hex.EncodeToString(sum[:]); got != wantSHA256 {
 		t.Fatalf("classified default event-name snapshot changed: sha256=%s names=%v", got, names)

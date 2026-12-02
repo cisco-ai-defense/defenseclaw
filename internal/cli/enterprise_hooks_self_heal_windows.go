@@ -163,7 +163,7 @@ func repairEnterpriseHookManagedInstallPlatform() {
 		// healed first, so the self-heal below does not refuse a file whose
 		// content is DefenseClaw's (GAP-2388).
 		_ = healWindowsStandaloneRightsOnlyDrift(windowsRightsOnlyHealScope{
-			config: true, configClaim: windowsEnterpriseConfigLifecycleClaim,
+			actor: windowsRightsOnlyHealByGuardian, config: true, configClaim: windowsEnterpriseConfigLifecycleClaim,
 		})
 	}
 	enterpriseWindowsManagedPolicyArtifactsRepair()

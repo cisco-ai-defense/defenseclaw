@@ -34,11 +34,20 @@ import (
 
 // windowsRightsOnlyHealScope says which files a caller heals: the guardian
 // all three, Setup's capture only the machine policy files (the lifecycle run
-// owns config.yaml and rewrites it itself).
+// owns config.yaml and rewrites it itself). actor names the caller in the
+// audit row of each heal.
 type windowsRightsOnlyHealScope struct {
+	actor       string
 	config      bool
 	configClaim func() managedConfigOwnership
 }
+
+// The actors of the heal's audit rows.
+const (
+	windowsRightsOnlyHealByGuardian  = "hook-guardian"
+	windowsRightsOnlyHealBySetup     = "setup"
+	windowsRightsOnlyHealByLifecycle = "enterprise-windows-lifecycle"
+)
 
 // Seams for tests.
 var (
@@ -56,6 +65,7 @@ func healWindowsStandaloneRightsOnlyDrift(scope windowsRightsOnlyHealScope) []st
 	if !managed.StandaloneRefusesContentDrift() {
 		return nil
 	}
+	defer managed.RecordRightsOnlyHeals(func(h managed.RightsOnlyHealed) { saveWindowsRightsOnlyHealAudit(scope.actor, h) })()
 	var healed []string
 	note := func(what string, ok bool, err error) {
 		if err != nil {
@@ -204,6 +214,6 @@ func repairWindowsEnterpriseRightsOnlyDrift() []string {
 		}
 	}
 	return healWindowsStandaloneRightsOnlyDrift(windowsRightsOnlyHealScope{
-		config: true, configClaim: windowsEnterpriseConfigLifecycleClaim,
+		actor: windowsRightsOnlyHealByLifecycle, config: true, configClaim: windowsEnterpriseConfigLifecycleClaim,
 	})
 }

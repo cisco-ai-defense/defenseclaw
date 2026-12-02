@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 
 	"golang.org/x/sys/windows"
 )
@@ -44,6 +45,43 @@ var ErrRightsOnlyContentDrift = errors.New("its content differs from DefenseClaw
 
 // RightsOnlyHealAction names the heal in the repair event.
 const RightsOnlyHealAction = "rights_only_heal"
+
+// RightsOnlyHealed is one heal HealStandaloneRightsOnlyDrift made: the file,
+// its label and the principal (or access list) the drift had let change it.
+type RightsOnlyHealed struct {
+	Path, Label, Removed string
+}
+
+var (
+	rightsOnlyHealRecorderMu sync.Mutex
+	rightsOnlyHealRecorder   func(RightsOnlyHealed)
+)
+
+// RecordRightsOnlyHeals sends every heal made until the returned function
+// is called to record, after its repair line, so the caller can write it to
+// its audit trail. A process runs one heal pass at a time.
+func RecordRightsOnlyHeals(record func(RightsOnlyHealed)) (restore func()) {
+	rightsOnlyHealRecorderMu.Lock()
+	previous := rightsOnlyHealRecorder
+	rightsOnlyHealRecorder = record
+	rightsOnlyHealRecorderMu.Unlock()
+	return func() {
+		rightsOnlyHealRecorderMu.Lock()
+		rightsOnlyHealRecorder = previous
+		rightsOnlyHealRecorderMu.Unlock()
+	}
+}
+
+// NoteRightsOnlyHeal sends h to the recorder RecordRightsOnlyHeals set, if
+// any. HealStandaloneRightsOnlyDrift calls it for each heal.
+func NoteRightsOnlyHeal(h RightsOnlyHealed) {
+	rightsOnlyHealRecorderMu.Lock()
+	record := rightsOnlyHealRecorder
+	rightsOnlyHealRecorderMu.Unlock()
+	if record != nil {
+		record(h)
+	}
+}
 
 // HealStandaloneRightsOnlyDrift heals h.Path when every one of these holds,
 // and otherwise reports false and leaves the file as it is:
@@ -104,6 +142,7 @@ func HealStandaloneRightsOnlyDrift(h RightsOnlyHeal) (bool, error) {
 			"still matched DefenseClaw's record; a new file with the same bytes and the administrator-only access list " +
 			"took its name",
 	})
+	NoteRightsOnlyHeal(RightsOnlyHealed{Path: h.Path, Label: label, Removed: removed})
 	return true, nil
 }
 

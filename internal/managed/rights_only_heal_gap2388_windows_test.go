@@ -113,10 +113,15 @@ func TestGAP2388RightsOnlyDriftIsHealedWithANewObject(t *testing.T) {
 	path, record, calls, publish, realChain := rightsOnlyFixture(t)
 	t.Logf("standalone walk trusts the temp folders: %v", realChain)
 	before := fileIDForTest(t, path)
+	var recorded []RightsOnlyHealed
+	t.Cleanup(RecordRightsOnlyHeals(func(h RightsOnlyHealed) { recorded = append(recorded, h) }))
 	heal := RightsOnlyHeal{Path: path, Label: "fixture", Record: record, Limit: 1 << 20, Publish: publish}
 	healed, err := HealStandaloneRightsOnlyDrift(heal)
 	if err != nil || !healed || *calls != 1 {
 		t.Fatalf("heal = %v %v (publish calls %d), want healed", healed, err, *calls)
+	}
+	if len(recorded) != 1 || recorded[0].Path != path || recorded[0].Label != "fixture" || recorded[0].Removed == "" {
+		t.Fatalf("recorded heals %+v, want this one for the audit trail", recorded)
 	}
 	if err := rightsOnlyStrictCheck(path, "fixture"); err != nil {
 		t.Fatalf("strict check after the heal: %v", err)
@@ -127,8 +132,8 @@ func TestGAP2388RightsOnlyDriftIsHealedWithANewObject(t *testing.T) {
 	if got, err := os.ReadFile(path); err != nil || string(got) != "ok" {
 		t.Fatalf("content after the heal = %q %v", got, err)
 	}
-	if healed, err := HealStandaloneRightsOnlyDrift(heal); healed || err != nil || *calls != 1 {
-		t.Fatalf("second heal = %v %v (publish calls %d), want nothing", healed, err, *calls)
+	if healed, err := HealStandaloneRightsOnlyDrift(heal); healed || err != nil || *calls != 1 || len(recorded) != 1 {
+		t.Fatalf("second heal = %v %v (publish calls %d, recorded %d), want nothing", healed, err, *calls, len(recorded))
 	}
 }
 
@@ -137,8 +142,10 @@ func TestGAP2388RightsOnlyDriftIsHealedWithANewObject(t *testing.T) {
 func TestGAP2388ContentDriftIsNotHealed(t *testing.T) {
 	path, _, calls, publish, _ := rightsOnlyFixture(t)
 	other := sha256.Sum256([]byte("ok!"))
+	recorded := 0
+	t.Cleanup(RecordRightsOnlyHeals(func(RightsOnlyHealed) { recorded++ }))
 	healed, err := HealStandaloneRightsOnlyDrift(RightsOnlyHeal{Path: path, Label: "fixture", Record: hex.EncodeToString(other[:]), Limit: 1 << 20, Publish: publish})
-	if healed || !errors.Is(err, ErrRightsOnlyContentDrift) || *calls != 0 {
+	if healed || !errors.Is(err, ErrRightsOnlyContentDrift) || *calls != 0 || recorded != 0 {
 		t.Fatalf("heal = %v %v (publish calls %d), want the content drift refusal", healed, err, *calls)
 	}
 	if rightsOnlyStrictCheck(path, "fixture") == nil {

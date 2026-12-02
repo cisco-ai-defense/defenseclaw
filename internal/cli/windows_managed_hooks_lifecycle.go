@@ -361,7 +361,7 @@ func runWindowsManagedHooksLifecycleWithStagedRetire(
 			// requirements.toml whose access list alone drifted is healed
 			// first, so the snapshot does not refuse DefenseClaw's own bytes
 			// (GAP-2388); this run owns config.yaml and rewrites it itself.
-			_ = healWindowsStandaloneRightsOnlyDrift(windowsRightsOnlyHealScope{})
+			_ = healWindowsStandaloneRightsOnlyDrift(windowsRightsOnlyHealScope{actor: windowsRightsOnlyHealBySetup})
 			_, _ = enterprisehooks.RestoreWindowsClaudeManagedPolicyDrift()
 		}
 		current, active, err := enterprisehooks.ReadWindowsClaudeManagedPolicyTargets()

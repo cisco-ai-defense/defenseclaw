@@ -851,8 +851,11 @@ Claude Code drop-in `90-defenseclaw.json`, of the Codex
 that another account can write it (for example `icacls <file> /grant Users:(M)`),
 and the file still holds the content DefenseClaw last wrote, the hook guardian, the
 Setup lifecycle and `enterprise windows repair` write that content again as a new
-file with the administrator-only access list, and log a `defenseclaw_repair` line
-with `action="rights_only_heal"`. A file whose content changed, a file below a
+file with the administrator-only access list. Each heal logs a `defenseclaw_repair`
+line with `action="rights_only_heal"` and writes a HIGH `rights-only-heal` audit row
+that names the file, the account the change let in and the component that healed
+it; the hook guardian sends the rows the Setup lifecycle and `enterprise windows
+repair` save once the gateway runs. A file whose content changed, a file below a
 folder whose access list changed, a link, and a file another program holds open for
 writing are not healed: they stay refused, and the refusal names the file and the
 fix.
