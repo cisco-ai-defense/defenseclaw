@@ -681,7 +681,7 @@ func (c *Controller) finish(ctx context.Context, g guardedClient, agent Agent, c
 		c.warn(WarnEnforceInactive)
 	}
 	c.st.Effective = string(plan.Effective)
-	c.st.InSync = !failed && !(c.cfg.Intent.Mode.LoadsPolicies() && plan.Effective == ModeConsume)
+	c.st.InSync = !failed && (!c.cfg.Intent.Mode.LoadsPolicies() || plan.Effective != ModeConsume)
 	for _, p := range compiled.Policies {
 		lp, ok := byName[p.Name]
 		if !ok || lp.State != StateEnabled || (p.Mode == PolicyEnforce && !plan.Paused && !lp.Mode.Enforcing()) {
