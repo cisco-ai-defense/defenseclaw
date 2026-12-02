@@ -33,6 +33,8 @@ With `block_at: HIGH` and `alert_at: MEDIUM`:
 - **Human approval sits below the block level.** With [human approval](/docs/guardrail/human-approval) on, a finding at or above `guardrail.hilt.min_severity` but below `block_at` asks, where the agent can ask.
 - **Only eligible findings block.** A regex match on a tool call is detection only, and an alert-only rule (such as `impact.sql_destructive_mutation`, `attack.http_command_injection`, `attack.http_sql_injection` or `exec.postgresql_copy_program`) stays an alert at every `block_at`.
 
+<SeverityLadder />
+
 ## Scopes and precedence
 
 A level can be set at four scopes. The most specific scope that sets a value wins; an unset scope falls through to the next.
@@ -62,6 +64,8 @@ guardrail:
         codex:
           block_at: HIGH    # profile connector: except on Codex
 ```
+
+<LevelScopes />
 
 ## Rule-pack default (posture)
 

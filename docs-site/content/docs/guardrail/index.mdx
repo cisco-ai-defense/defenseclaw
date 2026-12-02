@@ -17,37 +17,7 @@ To turn it on, go to [Set up and modes](/docs/guardrail/setup). This page explai
 
 ## The path of one call
 
-<Flow
-  direction="TB"
-  caption="Left: what runs on every prompt, tool call and tool result. Right: the settings each step reads. Admission is a separate gate that runs when a skill, MCP server or plugin is installed, not on the tool-call path."
->
-  <Zone id="run" label="On every call" tone="trusted">
-    <Node id="hook" kind="connector">{`1. Connector hook\nsends the call`}</Node>
-    <Node id="layers" kind="policy">{`2. Detection layers\nrules, models, detectors`}</Node>
-    <Node id="levels" kind="decision">{`3. Levels and approval\nfindings to an action`}</Node>
-    <Node id="cascade" kind="policy">{`4. Cascade and mode\nlimits, then observe or action`}</Node>
-    <Node id="verdict" kind="agent">{`5. Agent gets\nallow, ask or deny`}</Node>
-  </Zone>
-  <Zone id="cfg" label="What you change" tone="protected">
-    <Node id="failmode" kind="datastore">{`Hook fail mode`}</Node>
-    <Node id="pack" kind="datastore">{`Rule pack\nand guardrail.rules`}</Node>
-    <Node id="lvl" kind="datastore">{`block_at, alert_at\nhuman approval`}</Node>
-    <Node id="rego" kind="datastore">{`Cascade, Rego policy\nmode, profiles`}</Node>
-  </Zone>
-  <Zone id="adm" label="At install time" tone="external">
-    <Node id="asset" kind="generic">{`Skill, MCP server\nor plugin install`}</Node>
-    <Node id="preset" kind="datastore">{`Admission preset`}</Node>
-  </Zone>
-  <Edge from="hook" to="layers" label="asks the gateway" />
-  <Edge from="layers" to="levels" label="findings" />
-  <Edge from="levels" to="cascade" label="action" />
-  <Edge from="cascade" to="verdict" label="verdict" />
-  <Edge from="hook" to="failmode" label="no answer" variant="dashed" />
-  <Edge from="layers" to="pack" label="reads" variant="dashed" />
-  <Edge from="levels" to="lvl" label="reads" variant="dashed" />
-  <Edge from="cascade" to="rego" label="reads" variant="dashed" />
-  <Edge from="asset" to="preset" label="checked against" />
-</Flow>
+<OneCallTrace />
 
 1. **The connector's hook sends the call** to the gateway before the tool runs. Prompts and tool results go the same way. If no gateway answers, the [hook fail mode](/docs/guardrail/setup#hook-fail-mode) decides.
 2. **Detection layers report findings**, each with a severity. The rules always run. The decision model, the LLM judge and the other detectors run when you turn them on ([table below](#detection-layers)).

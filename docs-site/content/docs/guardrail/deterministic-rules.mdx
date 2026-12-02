@@ -44,6 +44,8 @@ A rule that read only the words of a command would block `echo rm -rf /` and mis
 
 What the parser cannot resolve, it does not guess. Input it cannot read in full gets at least the unknown tier: alert in `default` and `permissive`, block in `strict`. It is never a silent allow ([Cascade and Rego](/docs/guardrail/configure-cascade) has the `cascade.unknown` setting).
 
+<CommandFacts />
+
 ## What alerts and what blocks
 
 A block needs three things:

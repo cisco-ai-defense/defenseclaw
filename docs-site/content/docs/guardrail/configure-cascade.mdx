@@ -25,6 +25,8 @@ The cascade is the fixed order in which the guardrail's layers combine into one 
 
 System One and the judge only ever **raise** the rules' verdict. The Rego policy is the only step that can lower it, and only within your limits.
 
+<CascadePath />
+
 ## Rules that always hold
 
 - The unknown tier is never below alert: input DefenseClaw could not read in full is never a silent allow, and the Rego policy cannot lower it.
