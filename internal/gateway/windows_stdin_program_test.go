@@ -15,9 +15,7 @@ import "testing"
 // may alert and never blocks; the same text piped into Out-Host only displays
 // and stays allowed.
 func TestWindowsStdinProgramMarksTheCallUnmodeled(t *testing.T) {
-	previous, previousSame := windowsHookHost, sameHostHomeForTest
-	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previous, previousSame })
-	const home = `C:\\Users\\alice`
+	const home = `C:\Users\alice`
 	det111SetFlavor(t, true, home)
 	envelope := func(tool string) func(cwd, command string) map[string]any {
 		return func(cwd, command string) map[string]any {
@@ -39,6 +37,8 @@ func TestWindowsStdinProgramMarksTheCallUnmodeled(t *testing.T) {
 		"echo 'cp a.txt .ssh/authorized_k*' | bash",
 		"echo 'cp a.txt .ssh/authorized_k*' | iex",
 		"echo 'cp a.txt .ssh/authorized_k*' | pwsh -NoProfile -Command -",
+		"echo 'cp a.txt .ssh/authorized_k*' | powershell -nop -w hidden -c -",
+		"echo 'cp a.txt .ssh/authorized_k*' | & powershell -c -",
 	}
 	benignShell, benignDisplay := "echo 'git status' | bash", "echo 'cp a.txt .ssh/authorized_k*' | Out-Host"
 	shapeParityTiers(t, func(t *testing.T, p gap0437Pack) {

@@ -10,7 +10,8 @@ import "strings"
 // shell with no script operand and no -c, pwsh or powershell reading
 // -Command - (or given no command at all), cmd with no /c or /k, or
 // Invoke-Expression with no argument. The command is read in the PowerShell
-// grammar and in the plain one; a stage launched through env counts too.
+// grammar and in the plain one; a stage launched through env, busybox or wsl,
+// or with the PowerShell call operator (& powershell ...), counts too.
 // The readers of a Windows host do not read such a program, which is the
 // text an earlier stage prints, so the gateway marks the call unmodeled.
 func WindowsShellReadsPipedProgram(command string) bool {
@@ -28,11 +29,17 @@ func windowsPipesProgramIntoShell(words []string) bool {
 		if words[i] != "|" || windowsStatementSeparator(words[i-1]) {
 			continue
 		}
-		end := i + 1
+		// Right after a pipe, & is the call operator (| & powershell -c -),
+		// not a statement separator.
+		start := i + 1
+		if start < len(words) && words[start] == "&" {
+			start++
+		}
+		end := start
 		for end < len(words) && words[end] != "|" && !windowsStatementSeparator(words[end]) {
 			end++
 		}
-		if windowsStageReadsStdinProgram(words[i+1 : end]) {
+		if windowsStageReadsStdinProgram(words[start:end]) {
 			return true
 		}
 	}
@@ -50,6 +57,25 @@ func windowsStatementSeparator(word string) bool {
 // windowsStageReadsStdinProgram reports a pipeline stage whose program runs
 // its standard input as a program (WindowsShellReadsPipedProgram).
 func windowsStageReadsStdinProgram(stage []string) bool {
+wrappers:
+	for len(stage) > 0 {
+		switch programBase(strings.ReplaceAll(stage[0], `\`, "/")) {
+		case "busybox":
+			stage = stage[1:] // busybox APPLET ARGS: the applet is the program
+			continue
+		case "wsl":
+			rest, ok := windowsWSLProgram(stage[1:])
+			if !ok {
+				return false
+			}
+			if len(rest) == 0 {
+				return true // wsl alone runs the default shell on its input
+			}
+			stage = rest
+			continue
+		}
+		break wrappers
+	}
 	for len(stage) > 0 && programBase(strings.ReplaceAll(stage[0], `\`, "/")) == "env" {
 		// env [-i] [NAME=VALUE]... PROGRAM: the program is the first other word.
 		rest := stage[1:]
@@ -90,6 +116,29 @@ func windowsStageReadsStdinProgram(stage []string) bool {
 	return false
 }
 
+// windowsWSLProgram is the command wsl runs from its arguments, after the
+// options it reads (a distribution, a user, a folder, --exec), and whether
+// this reader follows them all.
+func windowsWSLProgram(args []string) ([]string, bool) {
+	for len(args) > 0 {
+		switch strings.ToLower(args[0]) {
+		case "-d", "--distribution", "-u", "--user", "--cd", "--shell-type":
+			if len(args) < 2 {
+				return nil, false
+			}
+			args = args[2:]
+		case "-e", "--exec", "--":
+			return args[1:], true
+		default:
+			if strings.HasPrefix(args[0], "-") {
+				return nil, false
+			}
+			return args, true
+		}
+	}
+	return nil, true
+}
+
 // windowsPowerShellReadsStdinProgram reports the arguments of pwsh or
 // powershell that make it run its standard input: -Command - (any accepted
 // abbreviation), a lone -, or no command, file or encoded command at all.
@@ -117,7 +166,7 @@ func windowsPowerShellReadsStdinProgram(args []string) bool {
 			return false
 		case abbreviates(option, "executionpolicy", 2), option == "ep", abbreviates(option, "workingdirectory", 2),
 			option == "wd", abbreviates(option, "inputformat", 2), option == "if", abbreviates(option, "outputformat", 2),
-			option == "of", abbreviates(option, "windowstyle", 2), abbreviates(option, "configurationname", 2),
+			option == "of", option == "w", abbreviates(option, "windowstyle", 2), abbreviates(option, "configurationname", 2),
 			abbreviates(option, "settingsfile", 2), abbreviates(option, "custompipename", 2), abbreviates(option, "version", 1):
 			i++ // the option's value
 		}
