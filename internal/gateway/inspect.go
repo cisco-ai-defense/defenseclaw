@@ -408,6 +408,9 @@ func (a *APIServer) inspectManagedAIDOnlyCall(
 		!cfg.CiscoAIDefense.HookSurfaceEnabled() {
 		failOpenReason = aidFailOpenUnwired
 	}
+	if failOpenReason != aidFailOpenNoContent {
+		managedAIDInspectionAttempts.Add(1)
+	}
 	var aid *ScanVerdict
 	var submitted bool
 	if call != nil {
