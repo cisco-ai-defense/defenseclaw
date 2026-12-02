@@ -660,6 +660,9 @@ func skillAIDefenseFailureLogged(stderr string) bool {
 		"AI Defense code analysis failed for ",
 		"AI Defense API error:",
 		"AI Defense API request failed after ",
+		// The pinned SDK logs this before its third and final 429
+		// backoff, then returns no result without logging an error.
+		"AI Defense API rate limited, retrying in 4s...",
 		"AI Defense requested but no API key",
 		"Could not load AI Defense analyzer",
 	} {

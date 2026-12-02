@@ -24,6 +24,10 @@ func TestSkillAIDefenseSubprocessCompleteness(t *testing.T) {
 		{name: "omitted", stdout: `{"findings":[],"analyzers_used":["static"]}`, incomplete: true},
 		{name: "request failed", stdout: `{"findings":[],"analyzers_used":["aidefense_analyzer"]}`,
 			stderr: "AI Defense prompt analysis failed for SKILL.md: rejected", incomplete: true},
+		{name: "recovered rate limit", stdout: `{"findings":[],"analyzers_used":["aidefense_analyzer"]}`,
+			stderr: "AI Defense API rate limited, retrying in 1s..."},
+		{name: "exhausted rate limit", stdout: `{"findings":[],"analyzers_used":["aidefense_analyzer"]}`,
+			stderr: "AI Defense API rate limited, retrying in 4s...", incomplete: true},
 		{name: "reported failure", stdout: `{"findings":[],"analyzers_used":["aidefense_analyzer"],
 			"analyzers_failed":[{"analyzer":"aidefense_analyzer","error":"rejected"}]}`, incomplete: true},
 	} {
