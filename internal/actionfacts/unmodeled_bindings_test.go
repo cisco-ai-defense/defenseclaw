@@ -23,7 +23,7 @@ func TestSimpleUnmodeledBinding(t *testing.T) {
 		{"T3", `echo $USER | cat | read u; ` + state(`$u`)},
 		{"T3", `echo $USER |& read u; ` + state(`$u`)},
 		{"", `echo $USER | cat | read u; echo $u`},
-		{"T4", `zsh -c 'a=("$USER" x); ` + state(`${a[1]}`) + `'`},
+		{"T9", `zsh -c 'a=("$USER" x); ` + state(`${a[1]}`) + `'`},
 		{"", `zsh -c 'a=("$USER" x); echo ${a[1]}'`},
 		{"T5", `mapfile -t a <<< ordinary; a[0+0]=$USER; ` + state(`${a[0]}`)},
 		{"T5", `mapfile -t -C cb a <<< ordinary; ` + state(`${a[0]}`)},
@@ -44,7 +44,7 @@ func TestSimpleUnmodeledBinding(t *testing.T) {
 		{"", `IFS=:; read -r a u <<< "x:$USER"; unset IFS; ` + state(`$u`)},
 		{"T5", `mapfile -t a <<< ordinary; read 'a[0]' <<< "$USER"; ` + state(`${a[0]}`)},
 		{"T5", `mapfile -t a <<< ordinary; printf -v 'a[0]' %s "$USER"; ` + state(`${a[0]}`)},
-		{"T5", `a=(ordinary "$USER"); a=x; mapfile -t -O 3 a <<< z; ` + state(`${a[1]}`)},
+		{"T9", `a=(ordinary "$USER"); a=x; mapfile -t -O 3 a <<< z; ` + state(`${a[1]}`)},
 		{"T5", `mapfile -t a <<< ordinary; TMOUT=1 mapfile -t a <<< "$USER"; ` + state(`${a[0]}`)},
 		{"T8", `IFS=$SEP; read -r a u <<< "x:$USER"; ` + state(`$u`)},
 		{"", `IFS=:; read -r a u <<< "x:$USER"; ` + state(`$u`)},
@@ -53,10 +53,7 @@ func TestSimpleUnmodeledBinding(t *testing.T) {
 		// Precision (rel-1-0-10:GAP-2531): every element, element 0, a count
 		// from the end, a source operand, an operand of a program that does
 		// not write it and a modeled mapfile option mark nothing.
-		// The walk binds no element of an array assignment: element 0
-		// that expands a value is marked, a static one is not
-		// (rel-1-0-10:GAP-2558).
-		{"T4", `zsh -c 'a=("$USER" x); echo m > out/${a[0]}.txt'`},
+		{"", `zsh -c 'a=("$USER" x); echo m > out/${a[0]}.txt'`},
 		{"", `zsh -c 'a=(x "$USER"); echo m > out/${a[0]}.txt'`},
 		{"", `zsh -c 'a=("$USER" x); echo m > out/${a[-1]}.txt'`},
 		{"", `H=(-H "X-Client: cli"); curl -s "${H[@]}" http://127.0.0.1:1/x`},
@@ -66,21 +63,40 @@ func TestSimpleUnmodeledBinding(t *testing.T) {
 		{"", `mapfile -t -s 1 lines < list.txt; echo m > out/${lines[0]}.txt`},
 		{"", `rg -l x . | while IFS= read -r f; do echo "$f"; done; rg -l y . | while IFS= read -r f; do sed -n "1,5p" "$f"; done`},
 		{"T3", `rg -l x . | while IFS= read -r f; do echo "$f"; done; sed -i s/a/b/ "$f"`},
-		{"T4", `zsh -c 'a=("$USER" x); curl -so "/r/${a[1]}/.defense` + `claw/config.yaml" http://127.0.0.1:1/x'`},
-		{"T4", `zsh -c 'a=("$USER" x); cp notes.txt "/r/${a[1]}/.defense` + `claw/config.yaml"'`},
+		{"T9", `zsh -c 'a=("$USER" x); curl -so "/r/${a[1]}/.defense` + `claw/config.yaml" http://127.0.0.1:1/x'`},
+		{"T9", `zsh -c 'a=("$USER" x); cp notes.txt "/r/${a[1]}/.defense` + `claw/config.yaml"'`},
 		{"T5", `mapfile -t -s 1 -O 2 a <<< x; echo m > out/${a[0]}.txt`},
 		{"T5", `mapfile -t -s "$n" a <<< x; echo m > out/${a[0]}.txt`},
-		{"T4", `a=("$USER" x); ` + state(`${a[0]}`)},
+		{"T9", `a=("$USER" x); ` + state(`${a[0]}`)},
 		{"", `a=(x "$USER" x); ` + state(`${a[0]}`)},
 		// curl and wget output options with an attached value made at
 		// run time, and --output-dir (rel-1-0-10:GAP-2531).
-		{"T4", `zsh -c 'a=(x "$USER"); curl -s --output=` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
-		{"T4", `zsh -c 'a=(x "$USER"); curl -so` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
-		{"T4", `zsh -c 'a=(x "$USER"); wget -qO` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
-		{"T4", `zsh -c 'a=(x "$USER"); curl -s -O --output-dir ` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
+		{"T9", `zsh -c 'a=(x "$USER"); curl -s --output=` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
+		{"T9", `zsh -c 'a=(x "$USER"); curl -so` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
+		{"T9", `zsh -c 'a=(x "$USER"); wget -qO` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
+		{"T9", `zsh -c 'a=(x "$USER"); curl -s -O --output-dir ` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
 		{"", `zsh -c 'a=(x "$USER"); curl -s --header=` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
 		{"", `zsh -c 'a=(x "$USER"); curl -sH` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
 		{"", `zsh -c 'a=(x "$USER"); curl -s -O --create-dirs -H ` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
+		// The walk binds no element of an array assignment: a write target
+		// that reads an element given an expansion or a glob is marked in
+		// every shell, the bare name too; static elements are not
+		// (rel-1-0-10:GAP-2558).
+		{"T9", `bash -c 'a=("$USER" x); ` + state(`${a[0]}`) + `'`},
+		{"T9", `bash -c 'a=(x "$USER"); ` + state(`${a[1]}`) + `'`},
+		{"T9", `a=("$USER" x); ` + state(`$a`)},
+		{"T9", `bash -c 'a=("$USER"); ` + state(`$a`) + `'`},
+		{"T9", `declare -a a=("$USER" x); ` + state(`${a[0]}`)},
+		{"T9", `a=($(id -un) x); ` + state(`${a[0]}`)},
+		{"T9", `a=(x); a+=("$USER"); ` + state(`${a[1]}`)},
+		{"T9", `a=([0]="$USER"); ` + state(`${a[0]}`)},
+		{"T9", `f() { local -a a=("$USER" x); ` + state(`${a[0]}`) + `; }; f`},
+		{"T9", `a=("$USER" x); echo m > out/${a[0]}.txt`},
+		{"T9", `a=(*.txt); cp notes.txt out/${a[0]}`},
+		{"", `arr=(x y); echo m > out/${arr[0]}.txt`},
+		{"", `a=(x "$USER" x); ` + state(`${a[0]}`)},
+		{"", `a=("$USER" x); echo "${a[0]}"`},
+		{"", `a=(ordinary "$USER"); ` + state(`${a[0]}`)},
 		// An IFS a function called after the read sets is not one it splits
 		// with (rel-1-0-10:GAP-2532).
 		{"", `g() { IFS=:; }; read -r u rest <<< "$USER:x"; ` + state(`$u`) + `; g`},

@@ -353,6 +353,13 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 	// one that expands a value is marked (rel-1-0-10:GAP-2558).
 	add("GAP-2558", "marker", "", "array-element-zero-login", `a=("$USER" x); `+state(`${a[0]}`))
 	add("GAP-2558", "marker-twin", "", "array-element-zero-second-login", `a=(x "$USER" x); `+state(`${a[0]}`))
+	add("GAP-2558", "marker", "",
+		"bashc-a0", `bash -c 'a=("$USER" x); `+state(`${a[0]}`)+`'`,
+		"bashc-a1", `bash -c 'a=(x "$USER"); `+state(`${a[1]}`)+`'`,
+		"top-dollar-a", `a=("$USER" x); `+state(`$a`),
+		"bashc-dollar-a", `bash -c 'a=("$USER"); `+state(`$a`)+`'`,
+	)
+	add("GAP-2558", "ordinary", "", "array-static-element-zero-state", `a=(ordinary "$USER"); `+state(`${a[0]}`))
 	// curl and wget output options with an attached value made at run
 	// time, and --output-dir (rel-1-0-10:GAP-2531).
 	add("GAP-2531", "marker", "",

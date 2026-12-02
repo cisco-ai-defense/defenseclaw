@@ -4,6 +4,7 @@
 package actionfacts
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
@@ -97,9 +98,9 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 	// declared are the functions the body declares: a call of one runs the
 	// function, not the builtin of that name.
 	declared := map[string]bool{}
-	// zeroUnheld are the arrays an array assignment gives an element 0 the
-	// walk holds no value for (unmodeledZeroStatic).
-	zeroUnheld := map[string]bool{}
+	// arrayValues are the elements the body's array assignments give a
+	// value the walk does not hold (T9).
+	arrayValues := map[string]*unmodeledArrayValues{}
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch typed := node.(type) {
 		case *syntax.FuncDecl:
@@ -119,8 +120,11 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 				value, known = simpleStaticWord(typed.Value, nil)
 			}
 			assigned[typed.Name.Value] = true
-			if typed.Array != nil && !unmodeledZeroStatic(typed.Array) {
-				zeroUnheld[typed.Name.Value] = true
+			if typed.Array != nil {
+				if arrayValues[typed.Name.Value] == nil {
+					arrayValues[typed.Name.Value] = &unmodeledArrayValues{at: map[int]bool{}}
+				}
+				arrayValues[typed.Name.Value].add(typed)
 			}
 			if prior, seen := literals[typed.Name.Value]; !known || seen && prior != value {
 				ambiguous[typed.Name.Value] = true
@@ -138,6 +142,13 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 			end = stmtOf[command].End()
 		}
 		return unmodeledReachesWrite(file, names, int(end.Offset()), indexed)
+	}
+	reachesBy := func(match func(*syntax.ParamExp) bool, after syntax.Node) bool {
+		end := after.End()
+		if command, isCommand := after.(syntax.Command); isCommand && stmtOf[command] != nil {
+			end = stmtOf[command].End()
+		}
+		return unmodeledReachesWriteBy(file, match, int(end.Offset()))
 	}
 	zshOptionsSet := zsh && options.zshOptions
 	lastStage := options.lastStage
@@ -175,6 +186,13 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 			if typed.Name != nil && typed.Array != nil {
 				arrays[typed.Name.Value] = true
 				zshArrays[typed.Name.Value] = true
+				name, values := typed.Name.Value, arrayValues[typed.Name.Value]
+				if values.held() && reachesBy(func(exp *syntax.ParamExp) bool { return exp.Param.Value == name && values.reads(exp, flavors) }, typed) {
+					// T9: the walk binds no element of an array assignment; a
+					// write target reads an element it gives a value the walk
+					// does not hold, in any shell (rel-1-0-10:GAP-2558).
+					mark("T9")
+				}
 			}
 			if typed.Name != nil && typed.Index != nil && arrays[typed.Name.Value] {
 				// T5: an element write the walk follows only for a literal
@@ -304,7 +322,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 				}
 			}
 		case *syntax.ParamExp:
-			if zsh && typed.Param != nil && typed.Index != nil && zshArrays[typed.Param.Value] && unmodeledZshIndexDiffers(typed.Index, !zeroUnheld[typed.Param.Value]) {
+			if zsh && typed.Param != nil && typed.Index != nil && zshArrays[typed.Param.Value] && unmodeledZshIndexDiffers(typed.Index) {
 				// T4: zsh indexes arrays from 1, the walk from 0.
 				if unmodeledReachesWrite(file, map[string]bool{typed.Param.Value: true}, 0, true) {
 					mark("T4")
@@ -370,11 +388,18 @@ func unmodeledBinders(stmt *syntax.Stmt) map[string]bool {
 // expands one of names (any name when names is nil; only an indexed one
 // when indexed): an output redirect, or an operand of a writer program.
 func unmodeledReachesWrite(file *syntax.File, names map[string]bool, after int, indexed bool) bool {
+	return unmodeledReachesWriteBy(file, func(exp *syntax.ParamExp) bool {
+		return (names == nil || names[exp.Param.Value]) && (!indexed || exp.Index != nil)
+	}, after)
+}
+
+// unmodeledReachesWriteBy reports a write target after offset after with an
+// expansion match accepts.
+func unmodeledReachesWriteBy(file *syntax.File, match func(*syntax.ParamExp) bool, after int) bool {
 	expands := func(word *syntax.Word) bool {
 		hit := false
 		syntax.Walk(word, func(node syntax.Node) bool {
-			if exp, isExp := node.(*syntax.ParamExp); isExp && exp.Param != nil &&
-				(names == nil || names[exp.Param.Value]) && (!indexed || exp.Index != nil) {
+			if exp, isExp := node.(*syntax.ParamExp); isExp && exp.Param != nil && match(exp) {
 				hit = true
 			}
 			return !hit
@@ -483,19 +508,15 @@ func unmodeledMapfileOptions(args []*syntax.Word) bool {
 
 // unmodeledZshIndexDiffers reports an array index whose element zsh and bash
 // may read differently: not @ or * (every element in both), not a literal 0
-// when zeroHeld (no element in zsh, element 0 in bash, a static word of the
-// array assignments) and not a literal count from the end (-1 is the last
-// element in both) (rel-1-0-10:GAP-2531). The walk binds no element of an
-// array assignment: one that expands a value (a=("$USER" x)) is read only by
-// bash, so a literal 0 of it is marked (rel-1-0-10:GAP-2558).
-func unmodeledZshIndexDiffers(index syntax.ArithmExpr, zeroHeld bool) bool {
+// (no element in zsh, element 0 in bash; an element 0 the walk holds no value
+// for is T9) and not a literal count from the end (-1 is the last element in
+// both) (rel-1-0-10:GAP-2531).
+func unmodeledZshIndexDiffers(index syntax.ArithmExpr) bool {
 	switch typed := index.(type) {
 	case *syntax.Word:
 		switch typed.Lit() {
-		case "@", "*":
+		case "@", "*", "0":
 			return false
-		case "0":
-			return !zeroHeld
 		}
 	case *syntax.UnaryArithm:
 		if word, isWord := typed.X.(*syntax.Word); isWord && typed.Op == syntax.Minus && !typed.Post &&
@@ -506,20 +527,124 @@ func unmodeledZshIndexDiffers(index syntax.ArithmExpr, zeroHeld bool) bool {
 	return true
 }
 
-// unmodeledZeroStatic reports an array assignment whose element 0 is a
-// static word without a glob, or that sets none; an element with a key may
-// be element 0 (rel-1-0-10:GAP-2558).
-func unmodeledZeroStatic(array *syntax.ArrayExpr) bool {
-	for _, elem := range array.Elems {
-		if elem.Index != nil {
-			return false
+// unmodeledArrayValues are the elements of one array that its array
+// assignments give a value the walk does not hold: an expansion or a glob
+// (rel-1-0-10:GAP-2558). The walk binds no element of an array assignment.
+type unmodeledArrayValues struct {
+	// any: such an element sits where the reading does not know its
+	// position (an append, a key made at run time, after an element that
+	// may stand for any number of elements).
+	any bool
+	// at are the positions of such elements.
+	at map[int]bool
+	// length is the number of elements when one assignment of known
+	// positions sets them all, -1 otherwise.
+	length int
+}
+
+// add records the elements of an array assignment.
+func (values *unmodeledArrayValues) add(assign *syntax.Assign) {
+	position, unplaced := 0, assign.Append
+	defer func() {
+		if values.length != 0 || unplaced {
+			values.length = -1
+			return
 		}
-		if elem.Value != nil {
-			value, static := simpleStaticWord(elem.Value, nil)
-			return static && !strings.ContainsAny(value, "*?[")
+		values.length = position
+	}()
+	for _, elem := range assign.Array.Elems {
+		if elem.Index != nil {
+			key, isWord := elem.Index.(*syntax.Word)
+			at, err := 0, error(nil)
+			if isWord {
+				at, err = strconv.Atoi(key.Lit())
+			}
+			if !isWord || err != nil || at < 0 {
+				unplaced = true
+			}
+			position = at
+		}
+		if elem.Value == nil {
+			continue
+		}
+		unheld, many := unmodeledElementValue(elem.Value)
+		if unheld {
+			if unplaced || many {
+				values.any = true
+			} else {
+				values.at[position] = true
+			}
+		}
+		unplaced = unplaced || many
+		position++
+	}
+}
+
+// held reports an array with an element the walk holds no value for.
+func (values *unmodeledArrayValues) held() bool {
+	return values != nil && (values.any || len(values.at) != 0)
+}
+
+// reads reports an expansion of the array that may read such an element:
+// the bare name is element 0 in bash and every element in zsh, @ and * every
+// element, a literal index N element N in bash and N-1 in zsh, any other
+// index any element.
+func (values *unmodeledArrayValues) reads(exp *syntax.ParamExp, flavors ShellFlavors) bool {
+	if values.any {
+		return true
+	}
+	if exp.Index == nil {
+		return flavors.Has(FlavorZsh) || values.at[0]
+	}
+	if unary, isUnary := exp.Index.(*syntax.UnaryArithm); isUnary && unary.Op == syntax.Minus && !unary.Post {
+		// A count from the end: the same element in bash and zsh.
+		word, isWord := unary.X.(*syntax.Word)
+		back, err := 0, error(nil)
+		if isWord {
+			back, err = strconv.Atoi(word.Lit())
+		}
+		if !isWord || err != nil || values.length <= 0 {
+			return true
+		}
+		return values.length-back >= 0 && values.at[values.length-back]
+	}
+	word, isWord := exp.Index.(*syntax.Word)
+	if !isWord {
+		return true
+	}
+	at, err := strconv.Atoi(word.Lit())
+	if err != nil || at < 0 {
+		return true
+	}
+	return flavors.Has(FlavorBash) && values.at[at] || flavors.Has(FlavorZsh) && at >= 1 && values.at[at-1]
+}
+
+// unmodeledElementValue reports an array element word the walk holds no
+// value for (one that expands, or an unquoted glob or brace), and whether it
+// may stand for another number of elements than one (an unquoted expansion,
+// a glob or a brace).
+func unmodeledElementValue(word *syntax.Word) (unheld, many bool) {
+	for _, part := range word.Parts {
+		switch typed := part.(type) {
+		case *syntax.Lit:
+			if strings.ContainsAny(typed.Value, "*?[{") {
+				unheld, many = true, true
+			}
+		case *syntax.SglQuoted:
+		case *syntax.DblQuoted:
+			if _, static := simpleStaticWord(&syntax.Word{Parts: []syntax.WordPart{typed}}, nil); !static {
+				unheld = true
+			}
+		default:
+			unheld, many = true, true
 		}
 	}
-	return true
+	if !unheld {
+		if _, static := simpleStaticWord(word, nil); !static {
+			unheld = true
+		}
+	}
+	return unheld, many
 }
 
 // unmodeledWriteTargets returns the words of a writer program's arguments
