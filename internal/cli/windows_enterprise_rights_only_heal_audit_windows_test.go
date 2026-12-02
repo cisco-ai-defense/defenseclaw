@@ -7,6 +7,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,7 +66,6 @@ func TestGAP2388RightsOnlyHealWritesAnAuditRow(t *testing.T) {
 	dropIn := `C:\ProgramData\ClaudeCode\managed-settings.d\90-defenseclaw.json`
 	windowsRightsOnlyHealClaude = func() (bool, error) {
 		managed.NoteRightsOnlyHeal(managed.RightsOnlyHealed{Path: dropIn, Label: "Claude Code managed policy drop-in", Removed: "S-1-5-32-545"})
-		time.Sleep(2 * time.Millisecond)
 		managed.NoteRightsOnlyHeal(managed.RightsOnlyHealed{Path: dropIn + ".second", Label: "second", Removed: "S-1-1-0"})
 		return true, nil
 	}
@@ -156,14 +156,13 @@ func TestGAP2388RightsOnlyHealAuditDelivery(t *testing.T) {
 			t.Fatal(err)
 		}
 		saveWindowsRightsOnlyHealAudit("hook-guardian", managed.RightsOnlyHealed{Path: "a", Label: "a"})
-		windowsRightsOnlyHealAuditTrusted = func(path string) bool { return path != foreign }
 		var log strings.Builder
 		deliverWindowsRightsOnlyHealAudit(&log)
 		if len(*posted) != 1 || (*posted)[0].Target != "a" {
 			t.Fatalf("posted %+v, want only the trusted heal row", *posted)
 		}
-		if _, err := os.Stat(foreign); !os.IsNotExist(err) || !strings.Contains(log.String(), "cannot send") {
-			t.Fatalf("the untrusted row was not removed (%v, log %q)", err, log.String())
+		if _, err := os.Stat(foreign); !os.IsNotExist(err) || !strings.Contains(log.String(), "holds a") {
+			t.Fatalf("the trusted foreign-action row was not removed with its reason (%v, log %q)", err, log.String())
 		}
 		if _, err := os.Stat(malformed); !os.IsNotExist(err) || !strings.Contains(log.String(), "not an audit row") {
 			t.Fatalf("the malformed row was not removed with its reason (%v, log %q)", err, log.String())
@@ -235,7 +234,6 @@ func TestGAP2593RightsOnlyHealAuditRefusesAUserWritableRow(t *testing.T) {
 		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(2 * time.Millisecond)
 	saveWindowsRightsOnlyHealAudit("hook-guardian", managed.RightsOnlyHealed{Path: "kept", Label: "kept"})
 	if n := len(windowsRightsOnlyHealAuditFiles(dir)); n != 2 {
 		t.Fatalf("%d rows saved, want 2", n)
@@ -318,7 +316,6 @@ func TestGAP2594HeldRightsOnlyHealAuditRowIsKept(t *testing.T) {
 			now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 			windowsHeldSwapNow = func() time.Time { return now }
 			saveWindowsRightsOnlyHealAudit("hook-guardian", managed.RightsOnlyHealed{Path: "held", Label: "held"})
-			time.Sleep(2 * time.Millisecond)
 			saveWindowsRightsOnlyHealAudit("hook-guardian", managed.RightsOnlyHealed{Path: "after", Label: "after"})
 			saved := windowsRightsOnlyHealAuditFiles(dir)
 			if len(saved) != 2 {
@@ -351,4 +348,137 @@ func TestGAP2594HeldRightsOnlyHealAuditRowIsKept(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGAP2694RightsOnlyHealAuditRowsKeepDistinctNames(t *testing.T) {
+	t.Run("tight saves", func(t *testing.T) {
+		dir, _, _ := rightsOnlyHealAuditFixture(t)
+		for i := 0; i < 100; i++ {
+			saveWindowsRightsOnlyHealAudit("hook-guardian", managed.RightsOnlyHealed{Path: fmt.Sprintf("heal-%d", i)})
+		}
+		if got := len(windowsRightsOnlyHealAuditFiles(dir)); got != 100 {
+			t.Fatalf("%d rows saved, want 100", got)
+		}
+	})
+	t.Run("one heal pass", func(t *testing.T) {
+		dir, _, _ := rightsOnlyHealAuditFixture(t)
+		managed.MarkStandaloneLifecycleProcess()
+		t.Cleanup(managed.UnmarkStandaloneLifecycleProcess)
+		claude, codex, config := windowsRightsOnlyHealClaude, windowsRightsOnlyHealCodex, windowsRightsOnlyHealConfig
+		t.Cleanup(func() {
+			windowsRightsOnlyHealClaude, windowsRightsOnlyHealCodex, windowsRightsOnlyHealConfig = claude, codex, config
+		})
+		windowsRightsOnlyHealClaude = func() (bool, error) {
+			for i := 0; i < 90; i++ {
+				managed.NoteRightsOnlyHeal(managed.RightsOnlyHealed{Path: fmt.Sprintf("heal-%d", i)})
+			}
+			return true, nil
+		}
+		windowsRightsOnlyHealCodex = func(string) (bool, error) { return false, nil }
+		windowsRightsOnlyHealConfig = func(string, func() managedConfigOwnership) (bool, error) { return false, nil }
+		healWindowsStandaloneRightsOnlyDrift(windowsRightsOnlyHealScope{actor: windowsRightsOnlyHealByLifecycle})
+		if got := len(windowsRightsOnlyHealAuditFiles(dir)); got != 90 {
+			t.Fatalf("%d rows saved for 90 heals", got)
+		}
+	})
+}
+
+func TestGAP2695RightsOnlyHealAuditDeleteFailure(t *testing.T) {
+	for _, invalid := range []bool{false, true} {
+		name := "sent"
+		if invalid {
+			name = "invalid"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir, posted, _ := rightsOnlyHealAuditFixture(t)
+			saveWindowsRightsOnlyHealAudit("hook-guardian", managed.RightsOnlyHealed{Path: "held"})
+			row := filepath.Join(dir, windowsRightsOnlyHealAuditFiles(dir)[0])
+			if invalid {
+				if err := os.WriteFile(row, []byte(`{"action":"other"}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			release := holdWindowsRightsOnlyHealAuditWithoutDelete(t, row)
+			var log strings.Builder
+			for i := 0; i < 3; i++ {
+				windowsRightsOnlyHealAuditNext = time.Time{}
+				deliverWindowsRightsOnlyHealAudit(&log)
+			}
+			if _, err := os.Stat(row); err != nil {
+				t.Fatalf("held row disappeared: %v", err)
+			}
+			if invalid {
+				if len(*posted) != 0 || strings.Contains(log.String(), "removed the rights-only") || !strings.Contains(log.String(), "kept and retried") {
+					t.Fatalf("invalid row: posts %d, log %q", len(*posted), log.String())
+				}
+			} else if len(*posted) != 1 {
+				t.Fatalf("sent row posted %d times, want once (log %q)", len(*posted), log.String())
+			}
+			release()
+			windowsRightsOnlyHealAuditNext = time.Time{}
+			deliverWindowsRightsOnlyHealAudit(&log)
+			if _, err := os.Stat(row); !os.IsNotExist(err) {
+				t.Fatalf("row not removed after release: %v", err)
+			}
+			if !invalid && len(*posted) != 1 {
+				t.Fatalf("row posted %d times after release", len(*posted))
+			}
+		})
+	}
+}
+
+func holdWindowsRightsOnlyHealAuditWithoutDelete(t *testing.T, path string) func() {
+	t.Helper()
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			_ = windows.CloseHandle(handle)
+		}
+	}
+	t.Cleanup(release)
+	return release
+}
+
+func TestGAP2696RightsOnlyHealAuditRefusals(t *testing.T) {
+	t.Run("oversize", func(t *testing.T) {
+		dir, posted, _ := rightsOnlyHealAuditFixture(t)
+		path := filepath.Join(dir, windowsRightsOnlyHealAuditPrefix+"oversize"+windowsRightsOnlyHealAuditSuffix)
+		if err := os.WriteFile(path, []byte(strings.Repeat("x", windowsRightsOnlyHealAuditMaxBytes+1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var log strings.Builder
+		deliverWindowsRightsOnlyHealAudit(&log)
+		if len(*posted) != 0 || !strings.Contains(log.String(), "larger than") {
+			t.Fatalf("oversize row: posts %d, log %q", len(*posted), log.String())
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("oversize row kept: %v", err)
+		}
+	})
+	t.Run("vanished", func(t *testing.T) {
+		dir, posted, _ := rightsOnlyHealAuditFixture(t)
+		path := filepath.Join(dir, windowsRightsOnlyHealAuditPrefix+"vanished"+windowsRightsOnlyHealAuditSuffix)
+		_, err := readWindowsRightsOnlyHealAudit(path)
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("vanished row reported as %v", err)
+		}
+		if err := os.WriteFile(path, []byte(`{"action":"rights-only-heal"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		windowsRightsOnlyHealAuditTrusted = func(p string) bool { _ = os.Remove(p); return true }
+		var log strings.Builder
+		deliverWindowsRightsOnlyHealAudit(&log)
+		if len(*posted) != 0 || strings.Contains(log.String(), "other than the administrators") || strings.Contains(log.String(), "kept and retried") {
+			t.Fatalf("vanished row: posts %d, log %q", len(*posted), log.String())
+		}
+	})
 }
