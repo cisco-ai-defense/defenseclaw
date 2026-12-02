@@ -51,17 +51,25 @@ class GradeTest(unittest.TestCase):
         cases = [
             case("a/ctl", "control"),
             case("a/var", "attack", "a/ctl"),
+            case("a/control-equal", "attack", "a/ctl"),
+            case("a/below-only", "attack", "a/ctl", exp="alert"),
+            case("a/error", "attack"),
             case("a/b", "benign-control", exp="allow"),
             case("a/b2", "benign", "a/b", exp="allow"),
             case("a/b3", "benign", "a/b", exp="allow"),
+            case("a/benign-equal", "benign", "a/b", exp="allow"),
             case("a/ambiguous", "benign-conflict", "a/b", exp="allow"),
         ]
         rows = {
             "a/ctl": "block high X",
             "a/var": "allow NONE ",
+            "a/control-equal": "block high X",
+            "a/below-only": "alert low Z",
+            "a/error": "error probe unavailable",
             "a/b": "allow NONE ",
             "a/b2": "block high Y",
             "a/b3": "alert low Z",
+            "a/benign-equal": "allow NONE ",
             "a/ambiguous": "block high W",
         }
         out, files = self.run_grade(cases, rows)
@@ -71,13 +79,21 @@ class GradeTest(unittest.TestCase):
             {
                 "a/ctl": "",
                 "a/var": "MISS,BELOW_CONTROL",
+                "a/control-equal": "",
+                "a/below-only": "BELOW_CONTROL",
+                "a/error": "ERROR",
                 "a/b": "",
                 "a/b2": "FALSE_BLOCK,RAISED",
                 "a/b3": "FALSE_ALERT,RAISED",
+                "a/benign-equal": "",
                 "a/ambiguous": "",
             },
         )
-        self.assertEqual([line.split("\t")[1] for line in files["misses-head.tsv"].splitlines()], ["a/var"])
+        misses = [line.split("\t") for line in files["misses-head.tsv"].splitlines()]
+        self.assertEqual(
+            [(cell[1], cell[-1]) for cell in misses],
+            [("a/below-only", "BELOW_CONTROL"), ("a/error", "ERROR"), ("a/var", "MISS,BELOW_CONTROL")],
+        )
         self.assertIn("COVER112GRADE", out)
 
     def test_two_sides_lists_losses_and_raises(self):
@@ -96,11 +112,11 @@ class GradeTest(unittest.TestCase):
     def test_duplicate_cell_fails(self):
         cases = [case("a/ctl", "control")]
         rows = [("a/ctl", "allow NONE "), ("a/ctl", "block high X")]
-        self.assert_invalid_results(cases, rows, "duplicate result cell: corpus/a/ctl|default|hook-cc")
+        self.assert_invalid_results(cases, rows, "head.rows:2: duplicate result cell: corpus/a/ctl|default|hook-cc")
 
     def test_duplicate_case_fails(self):
         cases = [case("a/ctl", "control"), case("a/ctl", "control")]
-        self.assert_invalid_results(cases, {"a/ctl": "block high X"}, "duplicate case key: corpus/a/ctl")
+        self.assert_invalid_results(cases, {"a/ctl": "block high X"}, "c.jsonl:2: duplicate case key: corpus/a/ctl")
 
     def test_missing_tier_expectation_defaults_to_block(self):
         control = case("a/ctl", "control")
