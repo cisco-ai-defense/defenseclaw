@@ -768,7 +768,11 @@ func (r *doctorRun) settlePlatform() {
 	platform, _, _ := strings.Cut(c.Detail, ":")
 	c.Status = StatusPass
 	c.Detail = platform
-	if r.driver() == DriverDocker {
+	// The docker driver is named only when it is known: the gateway named it,
+	// or this account read its configuration. A gateway of another account
+	// that this account may not read leaves the driver unknown, and the row
+	// then names no driver at all.
+	if r.driver() == DriverDocker && (r.running.Name != "" || r.config != nil) {
 		c.Detail += ": macOS sandboxes run with the docker driver (in Docker's Linux VM)"
 	}
 }
