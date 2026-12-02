@@ -13,6 +13,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -53,11 +54,20 @@ func TestGAP2463LinuxBundleSignIgnoresTheSignersPinnedProfile(t *testing.T) {
 }
 
 // The device side is unchanged: a host pinned to secure_client still reads
-// a config_version 9 source as Secure Client and refuses it.
+// a config_version 9 source as Secure Client and refuses it. A Linux host
+// refuses it at enterprise.profile; a Windows host, where Secure Client
+// stays on config_version 8, refuses its config_version.
 func TestGAP2463HostConfigCheckKeepsThePinnedProfile(t *testing.T) {
 	t.Setenv(managed.EnterpriseProfileEnv, managed.ProfileSecureClient)
 	err := config.ValidateV8SchemaBytes("config.yaml", []byte(gap2463SubstrateConfig))
-	if err == nil || !strings.Contains(err.Error(), "enterprise.profile") {
-		t.Fatalf("a Linux host pinned to secure_client must still refuse the source at enterprise.profile: %v", err)
+	want := ""
+	switch runtime.GOOS {
+	case "linux":
+		want = "enterprise.profile"
+	case "windows":
+		want = "config_version_unsupported"
+	}
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("a host pinned to secure_client must still refuse the source (%s): %v", want, err)
 	}
 }
