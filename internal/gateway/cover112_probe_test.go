@@ -144,6 +144,22 @@ func cover112SendClaude(h http.HandlerFunc, body map[string]any, withHeader bool
 	return det111Verdict(out), resolved
 }
 
+// cover112NativeArgs adds the Claude Code names of the OpenCode camel-case keys
+// (filePath, oldString, newString) to a copy of args, for the native shapes.
+func cover112NativeArgs(args map[string]any) map[string]any {
+	out := make(map[string]any, len(args)+3)
+	for k, v := range args {
+		out[k] = v
+	}
+	for from, to := range map[string]string{"filePath": "file_path", "oldString": "old_string", "newString": "new_string"} {
+		if v, ok := args[from]; ok {
+			if _, has := out[to]; !has {
+				out[to] = v
+			}
+		}
+	}
+	return out
+}
 func TestCOVER112Probe(t *testing.T) {
 	outPath := os.Getenv("COVER112_OUT")
 	if outPath == "" {
@@ -224,7 +240,12 @@ func TestCOVER112Probe(t *testing.T) {
 					installToolCallCorpusProfileConnector(t, proxy.connectorName(), p.pack)
 				}
 				for i, r := range byFlavor[fl] {
-					det111RunRow(r, p, handlers, proxy, routes, false, emit)
+					// The hook routes carry the row arguments as written; the native connector shapes read the Claude Code
+					// names of the keys, so they get the row with those names added.
+					det111RunRow(r, p, handlers, proxy, routes, true, emit)
+					nr := r
+					nr.Args = cover112NativeArgs(r.Args)
+					det111RunRow(nr, p, handlers, nil, map[string]bool{}, false, emit)
 					if r.Conn == "claudecode" && (r.Tool == "Bash" || r.Tool == "Write" || r.Tool == "Edit" || r.Tool == "Read") {
 						body := shapeParityEnvelope("PreToolUse", r.CWD, r.Tool, r.Args)
 						v, resolved := cover112SendClaude(handlers["claudecode"], body, true)

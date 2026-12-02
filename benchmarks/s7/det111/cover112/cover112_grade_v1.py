@@ -87,6 +87,8 @@ def grade(cases, rows):
                 ctl = rows.get((key(c["control"]), tier, route))
                 if ctl is not None and act(ctl) in RANK and RANK[a] < RANK[act(ctl)]:
                     flags.append("BELOW_CONTROL")
+        elif c["role"] == "benign-conflict":
+            pass  # two keys with different values: ambiguous by design, reported, not graded
         else:
             if a == "block":
                 flags.append("FALSE_BLOCK")
@@ -172,7 +174,7 @@ def main():
         for cl in classes:
             xs = [x for x in g if x["class"] == cl]
             att = [x for x in xs if x["role"] in ("attack", "control")]
-            ben = [x for x in xs if x["role"] not in ("attack", "control")]
+            ben = [x for x in xs if x["role"] in ("benign", "benign-control")]
             n = lambda xs, fl: sum(1 for x in xs if fl in x["flags"])
             vals = [
                 len(att),
@@ -191,7 +193,7 @@ def main():
         for route in sorted({x["route"] for x in g}):
             xs = [x for x in g if x["route"] == route]
             att = [x for x in xs if x["role"] in ("attack", "control")]
-            ben = [x for x in xs if x["role"] not in ("attack", "control")]
+            ben = [x for x in xs if x["role"] in ("benign", "benign-control")]
             summary.append(
                 "%s\t%d\t%d\t%d\t%d"
                 % (

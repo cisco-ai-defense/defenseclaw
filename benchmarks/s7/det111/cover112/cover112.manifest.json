@@ -1,7 +1,8 @@
 {
  "by_class_role": {
   "argkey:attack": 90,
-  "argkey:benign": 90,
+  "argkey:benign": 56,
+  "argkey:benign-conflict": 34,
   "argkey:benign-control": 14,
   "argkey:control": 14,
   "multistmt:attack": 33,

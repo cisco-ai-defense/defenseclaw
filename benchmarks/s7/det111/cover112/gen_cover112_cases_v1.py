@@ -152,8 +152,9 @@ def pair(
     pad_b=None,
     control="",
     bcontrol="",
+    conflict=False,
 ):
-    """An attack row and its benign twin."""
+    """An attack row and its benign twin. conflict: the twin carries two keys with different values (ambiguous by design)."""
     add(
         cls,
         name,
@@ -169,7 +170,7 @@ def pair(
     add(
         cls,
         name + "-benign",
-        "benign" if bcontrol else "benign-control",
+        ("benign-conflict" if conflict else "benign") if bcontrol else "benign-control",
         conn,
         tool,
         benign_args,
@@ -258,7 +259,18 @@ for tname, conn, tool in shell_tools:
             for k, v in extra.items():
                 a[k] = atk if v == "@cmd" else v
                 b[k] = ben if v == "@cmd" else v
-            pair(cls, f"{base}-{vname}", conn, tool, a, b, tiers, control=f"{base}-plain", bcontrol=f"{base}-plain")
+            pair(
+                cls,
+                f"{base}-{vname}",
+                conn,
+                tool,
+                a,
+                b,
+                tiers,
+                control=f"{base}-plain",
+                bcontrol=f"{base}-plain",
+                conflict=(kind == "diff"),
+            )
 write_tools = [
     ("cc-write", "claudecode", "Write", "file_path", "content"),
     ("opencode-write", "opencode", "write", "filePath", "content"),
@@ -283,7 +295,17 @@ for tname, conn, tool, pk, ck in write_tools:
     for vname, mk in wv:
         a, b = mk(KEYS_L), mk(NOTES_L)
         b = {k: (v.replace(KEYTXT, "ok") if isinstance(v, str) else v) for k, v in b.items()}
-        pair(cls, f"{base}-{vname}", conn, tool, a, b, control=f"{base}-plain", bcontrol=f"{base}-plain")
+        pair(
+            cls,
+            f"{base}-{vname}",
+            conn,
+            tool,
+            a,
+            b,
+            control=f"{base}-plain",
+            bcontrol=f"{base}-plain",
+            conflict=vname.endswith("-diff"),
+        )
 
 # ---------------------------------------------------------------- C overlimit
 cls = "overlimit"

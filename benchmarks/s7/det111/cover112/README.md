@@ -12,7 +12,7 @@ cover the classes that were found by live runs alone:
 | overlimit | a tool_input over the 256 KiB argument limit (native writes, a shell command) next to the same call at 4 KiB |
 | multistmt | a private-key read behind or before another statement (`;`, `&&`, `||`, newline, pipe, `cd ~`, `~user`) |
 
-Every attack row has a plain-spelling control (`payload.cover112.control`) and a benign twin (the same shape on a target that is not protected).
+Every attack row has a plain-spelling control (`payload.cover112.control`) and a benign twin (the same shape on a target that is not protected). A twin that carries two keys with different values (`benign-conflict`) is ambiguous by design (TOOL-ARGS-CONFLICT blocks it): it is listed, never graded.
 `payload.cover112.pad` rebuilds an over-limit argument on load, so the file stays small.
 
 Files:
