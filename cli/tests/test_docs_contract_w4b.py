@@ -32,13 +32,13 @@ def test_gap_0355_outage_examples_include_the_managed_service_refusal() -> None:
 
 
 def test_gap_0373_otlp_guide_does_not_promise_an_unsupported_write() -> None:
-    text = _flat("observability/index.mdx")
+    text = _flat("observability/destinations.mdx")
     assert "`--write-probe` is not supported for OTLP" in text
     assert "does not prove delivery" in text
-    assert "collector" in text and "event ID" in text
-    assert "Add `--write-probe` to send" not in text
+    runbooks = _flat("observability/runbooks.mdx")
+    assert "event ID" in runbooks
+    assert "Add `--write-probe` to send" not in runbooks
     assert "OTLP supports the handshake only" in _flat("reference/cli.mdx")
-    runbooks = _flat("observability/index.mdx")
     assert runbooks.count("OTLP supports the handshake only") == 2
 
 

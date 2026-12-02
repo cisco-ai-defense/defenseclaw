@@ -1,0 +1,10 @@
+{
+  "title": "AI Discovery",
+  "pages": [
+    "index",
+    "inventory",
+    "runtime",
+    "ide-plugins",
+    "export"
+  ]
+}

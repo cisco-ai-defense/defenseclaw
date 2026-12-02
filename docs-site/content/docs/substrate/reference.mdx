@@ -1,60 +1,207 @@
 ---
 title: defenseclaw substrate reference
-description: Every defenseclaw substrate command, its exit codes and environment variables, the substrate configuration section, the chart values that matter, and the files the launcher keeps.
+description: Look up every defenseclaw substrate command and flag, exit codes, environment variables, configuration keys, chart values that matter and launcher files.
 keywords:
   - defenseclaw substrate
   - substrate configuration
   - substrate CLI reference
 ---
 
-`defenseclaw substrate` runs on your laptop or in CI. It needs no `config.yaml` on the laptop: every command except the admin ones reads a small context file. `defenseclaw substrate` hands each command to `defenseclaw-gateway substrate`, so the same commands also run under that name.
+`defenseclaw substrate` runs on your laptop or in CI and needs no `config.yaml`: every command except the admin ones reads a small context file. It hands each command to `defenseclaw-gateway substrate`, so the same commands also run under that name. For how-to, see [Open source](/docs/substrate/open-source), [Managed enterprise](/docs/substrate/enterprise) and [Unattended runs](/docs/substrate/unattended).
+
+Every read command has `--output text|json` (`-o`) and `--json`. Every command except `login`, `setup` and `template` takes `--context` to pick a saved cluster (default: the one you signed in to last). `--yes` answers questions.
 
 ## Commands
 
+### Sign in
+
 | Command | What it does |
 |---|---|
-| `login`, `logout`, `whoami` | Sign in with your organization's OIDC provider (device flow; `--no-browser` prints the code), in CI with `--workload` and `--workload-token-file`, or with `--kube` on an open-source cluster that has no OIDC provider (your current kubeconfig; the gateway verifies it with a TokenReview). `login` saves a context: `--admin-url`, `--issuer`, `--client-id`, `--scope`, the CA files (`--admin-ca-file`, `--issuer-ca-file`), `--default-profile`, `--default-template`, `--name`. `--kube-context` and `--kubeconfig` choose the Kubernetes identity for `--kube`; `--kube-namespace NAME` is the namespace DefenseClaw runs in, required on the first `--kube` sign-in (without it, login prints the namespace whose endpoint record names `--admin-url`, with the command to run, and exits with code 2); `--kube-service-account NAMESPACE/NAME` signs you in as that ServiceAccount with a short-lived token the launcher gets for it (a client-certificate kubeconfig uses `defenseclaw-launcher` when none is named, and you need `create` on `serviceaccounts/token`); `--workload-audience` names the audience of a CI token. Tokens go in the operating system keychain. `logout` also ends the sign-in on the cluster, so a copy of its token stops working there; `logout --all` ends every token of yours issued before now, on every device, and closes their open terminals (Preview). An end covers tokens already issued: a refresh token held elsewhere can still get new ones, so also end your sessions at the sign-in server |
-| `run <agent> [-- args]` | Start an agent in an actor and attach. `--task "..."` runs headless, `--detach` doesn't attach (with `--task` or `--batch`), `--timeout` stops waiting for a task, `--batch FILE --parallel N` runs one actor per task, `--clone URL --ref REF` starts from a repository instead of a copy of the folder (`--clone .` starts from this checkout with its history, Preview), `--unmask` and `--exclude` change what is uploaded, `--no-upload`, `--max-upload-mb` (lowers the cluster cap for that run), `--secret NAME`, `--mcp NAME=COMMAND` (**Preview**, repeatable: [Bridge a laptop MCP server](#bridge-a-laptop-mcp-server)), `--profile` (left out: the profile the cluster gives you, the one `policy show` reports; a `login --default-profile` that is not yours is dropped with a note, while a `--profile` you name is refused), `--template`, `--name` (a readable start; a random suffix is always added), `--keep`, `--no-asks`, `--transport auto\|websocket\|longpoll`, `--workload-token-file`, `--yes` |
-| `connect <name>` | Attach to an actor, resuming it first if it is suspended. It reconnects by itself if the connection drops. Keys typed while the connection is down never reach a screen you cannot see. After the reconnect, `--key-replay` decides what happens to them (Preview): `ask` (the default) shows them and Enter sends them, Esc drops them; `on` sends them; `off` drops them and says how many. Nothing is replayed after more than 4 KiB or 60 seconds, or after `Ctrl-\`; then it says how many to type again. Keys typed just before the actor suspended are never replayed; it says how many may not have reached it. The flag can only tighten `substrate.launcher.key_replay`. `--no-asks` leaves asks for `approvals`; `--transport` picks the relay transport; `--mcp NAME=COMMAND` (**Preview**, repeatable) is the same as for `run`. Only the agent's own person can connect: an administrator gets `not_your_agent` for another person's agent |
-| `list` | Your actors with `NAME`, `AGENT`, `PROFILE`, `STATE`, `ACTIVITY`, `AGE` and `BATCH`. `ACTIVITY` (Preview) says what the agent is doing: `thinking (4s ago)`, `waiting on 1 ask`, `idle since 09:12Z`, `suspended since ...`, `task ended (...)`, or `-` when the cluster cannot say. `--all` (admins) adds `OWNER`: the person, or `not launcher (atespace only)` for an agent made outside DefenseClaw; `--json` has `attribution` (`person`, `workload` or `atespace`) and `foreign`. `--batch` |
-| `status [name]` | Without a name, the cluster and account in use and how many agents you have. With a name, that agent, with `Activity`, `Last` and `Answer` lines (Preview): what it is doing, when it last called a model, ran a tool or was attached, and, when an ask is waiting, which host or tool and how to answer. `--batch` shows a batch. `status --cluster` is the cluster and fleet document for admins (`--json`; it reads the cluster with `kubectl`, so give `--install-file`) |
-| `watch [name]` | Preview. Follows your agents and prints a line when one raises an ask or a `--task` run ends. It shows a desktop notification only when you turned notifications on (see below). `--every` sets how often it looks, `--once` looks once. A notification names the kind and the host or tool of an ask, never its arguments |
-| `verify` | Admins: checks the cluster side. Reads the cluster with `kubectl` (`--install-file`) and the snapshot bucket with your `aws` or `gcloud` CLI ([what `verify` needs](#what-verify-needs)); `--json` follows the management contract. `--managed-atespaces A,B` names the chart's `managedAtespaces`, so `verify` also checks DefenseClaw's editor grant there (`doctor` and `status --cluster` take it too). The `issuer_unique` check compares the actor-token issuer with the other DefenseClaw clusters of your kubeconfig (`--fleet-contexts A,B` to name them, `none` for this cluster only). The `policy_conflict` check fails while an agent is in `policy_conflict`, naming it and the `policy reset`, and `--json` (also `status --cluster --json`) carries `policy_conflicts`: the count and, per launcher and managed atespace (and any other with a conflict), `conflicts`. The count is read with your DefenseClaw sign-in (`--context`) and needs an administrator's: without one it is unknown (`read` false, `agents` null, a `reason`), never 0, and the check warns. With `substrate.bundles` on, the `bundle_state` check re-verifies every stage's signed policy bundle against the trust anchors Secret, as the controller does, and `--json` (also `status --cluster --json`) carries a `bundles` list (Preview): per stage the bundle id, version, signing key id, manifest SHA-256, `receipt_id`, when and from where it was applied, and `state` (`verified`, `unverified` with the `problem` code, or `unchecked` when `verify` may not read the anchors Secret). The `actor_keys` check: the keys URL answers, Substrate signs actor tokens with `substrate.identity.issuer`, and the install file's `actorJWT.issuer` is the same value. If it fails, every actor token is refused. The `sign_in_server` check is the gateway's own check of the OIDC sign-in server (`substrate.identity.oidc.issuer`), from the gateway's network: the discovery address answers, TLS verifies against the gateway's trust bundle and the certificate names the issuer host, the discovery `issuer` is the configured one exactly, and the key set loads. It fails only when a failure repeats within one check (a retry 2 s later; the gateway's doctor runs the same retry, so it shows an outage within about 12 s and hides a one-off failure), with the cause (`issuer_unreachable`, `issuer_tls_name`, `issuer_tls_untrusted`, `issuer_unavailable`, `issuer_http`, `issuer_mismatch`, `issuer_keys`); the detail is in the gateway log and the gateway's `substrate.oidc_issuer` doctor row |
-| `admin revoke` | Admins (Preview): `--user PERSON` ends every token of that person issued before now, on every device, and closes their open terminals. A refresh token the person holds can still get new tokens: to lock someone out, also end their sessions at the sign-in server. PERSON is a principal such as `bob@example.com`, or `issuer#subject` for someone who has not signed in yet. `--reason TEXT` is kept with the end. `--list` shows the people whose sign-ins are ended; `--lift --user PERSON` removes an end early. An end lasts a little over 24 hours, longer than any sign-in token. An end is audited as `substrate.signin.revoked` (`MEDIUM`, also for a person's own `logout`), a lift as `substrate.signin.revoke_lifted` (`HIGH`), and a reset of the list at the leader as `substrate.signin.list_reset` (`HIGH`) |
-| `logs <name> [-f]` | What the headless task printed, and its exit code; `--task` picks a task |
-| `pull <name>` | See the changed files, flagged for risk, then `--diff` prints the diff, `--apply` writes the changes into the folder, `--branch NAME` puts them on a new branch, `--patch-out FILE` writes a patch. Flagged files reach the folder only on a yes to the question or with `--allow-flagged`; `--yes` takes the safe answer (no). In a file uploaded with credentials replaced, a changed line that holds one keeps your line; `--restore-secret-lines` takes the agent's line with your value put back. A moved line or a moved file keeps the agent's change out. Only `--apply` brings the agent's changes to such a file back; `--patch-out` and `--branch` leave them out (Preview). `--timeout`, `--yes`, `--allow-flagged`, `--restore-secret-lines`. `--push-branch NAME` pushes the agent's work from inside the agent as a new branch to the origin this computer recorded at `run` (the `--clone` address or your folder's origin, never the agent's git config), after a review and a question, and never forces (Preview). It needs the record this computer kept at `run`: on another computer `--push-branch` exits 3 (use `connect` and `git push` from inside the agent there). On the computer you ran `run` on it compares the changes with the folder you sent. On another computer, run it in a git checkout of that folder: it compares the agent's work with the checkout's last commit, so files you sent that were not committed show as added. That computer cannot know what `run --exclude` left out: repeat it with `--exclude GLOB` (once for each; held back on both sides) or say there was none with `--no-exclude`. Until then `--apply` and `--branch` exit 3, and `--patch-out` still works. Outside a checkout it exits 3 and says what works |
-| `push <name> [path...]` | Send the changes you made in the folder since the last send into the agent (Preview). A path limits it. The rules of `run` apply (`--unmask`, `--exclude`, the upload limit). It checks for conflicts first, then saves a restore point, then sends, so a push that sends nothing saves no restore point. When the agent also changed one of your files, nothing is sent and the files are listed (exit 3); `--mine` sends yours, `--theirs` keeps the agent's and sends the rest, `--patch-out FILE` also writes your change to FILE. When sending yours would remove an agent file or folder in its way (a file where you made a folder, or a folder where you made a file), `--mine` names it and sends nothing; add `--replace` to send yours anyway. `--dry-run` sends nothing. What you send is not shown as the agent's work in a later `pull`, and `undo` to a restore point before a push takes the push back too. Not available yet for an agent started from Windows. |
-| `sync <name> --watch` | Keep sending your changes into the agent while you work, one way, until Ctrl-C, `--for D` or the agent is deleted (Preview). It sends 1 second after the last change and at most 5 seconds after the first. Each batch follows the rules of `push`; a file the agent also changed keeps the agent's version and is named once (send yours with `push <name> --mine FILE`). It saves a restore point at the start, then one in each 10 minutes in which something was sent. A suspended agent is not woken: changes wait until it is back. Each batch reads the whole folder again, so a very large folder syncs more slowly. Not available yet for an agent started from Windows. |
-| `checkpoint <name> [--every D]` | Save a restore point of the agent's folder, inside the agent. With `--every` it saves on that schedule for as long as the command runs |
-| `undo <name> [--to ID]` | Put the agent's folder back to its last restore point, or to a given one, and discard what the agent changed since. It asks first. After a crash it first brings the agent back; a `--task` agent this computer started whose task was lost starts the task again from the beginning (Preview) |
-| `port <name> <port[:local]>...` | **Preview.** Open the agent's dev server in your browser: forwards `127.0.0.1:PORT` in the agent to `127.0.0.1:LOCAL` on this computer (LOCAL is PORT, or the next free port). It listens on `127.0.0.1` only, only you can open it, and it stays in the foreground until Ctrl-C. `--json` prints `{"local":"127.0.0.1:3000","remote":3000}` per port. See [Forward a port](#forward-a-port) |
-| `delete <name>... \| --batch ID` | Delete actors, their allow lists and their snapshots. Pull first |
-| `migrate <name>` | Meant to move an actor with an old kit to the current kit. The cluster can't do that in place yet: it answers that the cluster has no such item. To move an agent off a kit the cluster no longer accepts, pull its work, rebuild the template with `template build --kit-version` set to a release the cluster accepts (for a 1.0.x cluster, for example `1.0.11`), publish it with `template publish ... --template ATESPACE/NAME` (an administrator step; it creates the ActorTemplate for the new image, since the old template stays pinned to the refused image), and start a new agent from that template |
-| `recover <name>` | Preview. Clears the cluster's record of the agent's relay certificate, so the relay's next request gets a new one. Use it when `connect` fails because the relay restarted inside the agent, or after a relay CA rotation, while `substrate.relay_cert_reissue` is `refuse` (the managed default). A crashed agent is also brought back to its last snapshot, as `undo` does, and what it did after that snapshot is lost, so it asks first (`--yes` answers). Only the agent's owner or an administrator can run it |
-| `bundle` | Administrators (Preview): signed policy bundles for the cluster. The cluster checks each signature; the chart README describes them. |
-| `approvals`, `approve <id> [--always] [--reason]`, `reject <id> [--reason]` | Answer asks, including for detached and unattended runs. `approve` lets one request through, and the next one asks again; `--always` covers every later request of the agent that asks the same thing. `approvals` lists `ID`, `AGENT`, `WHAT`, `SEVERITY`, `AGE` and `RUN`; an ask an unattended run queued shows `unattended` and the time left in `RUN`. `approvals --standing` lists the `--always` approvals in force (`AGENT`, `HOST`, `COVERS`, `APPROVED BY`, `AGE`; `--all` for an administrator adds `OWNER`) |
-| `revoke <name> <host>` | Takes back the `--always` approvals of a host for one agent: its next request there asks again, and the cluster drops the host from the agent's network rules within about a minute. An administrator names another person's agent as `ATESPACE/NAME`, recorded under their own name. It also takes back an `--always` approval of that host you gave on an earlier agent of the same profile, which answers this agent too. Exit code 3 when nothing of that host is in force |
-| `usage [--by actor\|model\|batch\|atespace\|day\|connector\|provider\|person] [--since 7d] [--batch ID] [--all]` | Your usage and cost as a table. Preview. `person` and `--all` are for administrators. See [Feature coverage](/docs/substrate/features#routing-budgets-and-cost) |
-| `secrets templates`, `secrets add NAME --template T --host H [--expires 90d] [--user U] [source]` | Preview. Bind a token of your own to one host. See [Secrets](/docs/substrate/secrets#add-your-own-for-a-host-preview) |
-| `secrets list [--mine]`, `set NAME [--from-gh \| --from-op REF \| --from-keychain SERVICE \| --from-file PATH \| --stdin \| --from-env VAR]`, `rm NAME`, `test NAME` | Names of your secrets and their bindings. Values are never shown. See [Secrets](/docs/substrate/secrets) |
-| `policy explain [NAME]`, `show`, `test NAME --host H [--method M] \| --tool T` | Your own effective policy and where each value comes from. With no `NAME`, `explain` and `show` tell you the profile you get for a new agent, which assignment gave it (or that none selected you and `default_profile` applies), `default_profile`, and the assignments checked first that did not select you (by place and the selector that failed, never another person's group or account; an administrator also sees the profile of each of those assignments); `test` asks whether a host, method or tool would be allowed for an agent |
-| `policy reset ATESPACE/NAME [--reason TEXT] [--yes]` | Administrators: clear a `policy_conflict` once the other writer is stopped. The controller writes the full policy again and the count of three reverts starts over. Audited under your own name |
-| `doctor` | Checks this computer and your sign-in. For an administrator, `signin_revocation` shows whether the cluster ends sign-ins (Preview). Administrators add `--install-file FILE` (the SubstrateInstall file given to `ate-setup`) for the cluster's own checks, the same ones `verify` runs, read with `kubectl` (`--kube-context`, `--kubeconfig`, `--namespace`, `--substrate-namespace`, `--managed-atespaces`); `--cluster` without it says what is missing. With `--install-file` the `cluster.components` row fails, naming it, when the gateway, leader, controller or callout has no ready pod (not ready, scaled to 0 or not deployed). Ends with `ready for agents` only when the components were checked (`--install-file`); without it, when nothing failed, with `... the cluster components were not checked`; otherwise `not ready` and exit 1 |
-| `setup` | Administrators: adds the callout and the router client to the `SubstrateInstall` file (`--install-file`, `--namespace`). The result is written as `FILE.new`; `--yes` replaces the file and keeps `FILE.bak`; `--dry-run` shows the changes; `--remove` takes them out; `--overlay-only` (alias `--no-chart`, Preview) is the GitOps mode: the same overlay and checks, no Helm step, and the chart values the overlay assumes are printed (`chart_values` in `--json`); `--print-access-policies --plan FILE` prints the access policies; `--capability body-mode\|route-timeouts` says what your Substrate build has; `--issuer` sets this cluster's actor-token issuer; `--callout-port` is the port of the callout Service (default 9443). With `--issuer` it also checks, through `kubectl`, that the keys URL answers (`--keys-url`, `--kube-context`, `--kubeconfig`) and warns when it doesn't |
-| `template build\|verify\|scan\|publish\|keygen` | Administrators: build an agent image with the kit and a signed attestation, check or scan it, publish it to the cluster's registry, make the signing key. They run on this computer and need no sign-in. On a managed laptop's launcher they are not offered |
+| `login` | Sign in with your organization's OIDC provider (device flow), in CI with `--workload`, or with `--kube` on an open-source cluster that has no OIDC provider (the gateway checks your kubeconfig identity with a TokenReview). Saves a context. Tokens go in the operating system keychain |
+| `logout [--all]` | Ends the sign-in on the cluster, so a copy of its token stops working there. `--all` (Preview) ends every token of yours issued before now, on every device, and closes their open terminals. An end does not reach a refresh token held elsewhere: see [Known limits](/docs/substrate/threat-model#known-limits) |
+| `whoami` | The account and cluster in use |
+| `admin revoke` | Administrators (Preview). `--user PERSON` ends every token of that person issued before now and closes their open terminals. PERSON is a principal such as `bob@example.com`, or `issuer#subject` for someone who has not signed in yet. `--reason TEXT` is kept with the end. `--list` shows the people whose sign-ins are ended. `--lift --user PERSON` removes an end early. An end lasts a little over 24 hours |
 
-Every read command has `--output text|json` and `--json`, and every command takes `--context` to pick a saved cluster (the default is the one you signed in to last). Errors say what failed and how to fix it. `--yes` answers questions.
+An end is audited as `substrate.signin.revoked` (`MEDIUM`, also for a person's own `logout`), a lift as `substrate.signin.revoke_lifted` (`HIGH`), and a reset of the list at the leader as `substrate.signin.list_reset` (`HIGH`).
+
+`login` flags:
+
+| Flag | Meaning |
+|---|---|
+| `--admin-url`, `--issuer`, `--client-id`, `--scope` | The cluster's admin address and the OIDC issuer, client ID and scopes, saved in the context |
+| `--admin-ca-file`, `--issuer-ca-file` | CA files for a private CA |
+| `--default-profile`, `--default-template`, `--name` | Defaults saved with the context, and the context's name. A `--default-profile` that is not yours is dropped with a note. A `--profile` you name at `run` that is not yours is refused |
+| `--no-browser` | Print the device code and address instead of opening a browser |
+| `--workload`, `--workload-token-file`, `--workload-audience` | Sign in as a CI workload with a token file, and the audience of that token |
+| `--kube`, `--kube-context`, `--kubeconfig` | Sign in with a Kubernetes identity, and which one |
+| `--kube-namespace NAME` | The namespace DefenseClaw runs in. Required on the first `--kube` sign-in. Without it, `login` prints the namespace whose endpoint record names `--admin-url`, with the command to run, and exits 2 |
+| `--kube-service-account NAMESPACE/NAME` | Sign in as that ServiceAccount with a short-lived token (you need `create` on `serviceaccounts/token`). A client-certificate kubeconfig uses `defenseclaw-launcher` when none is named |
+
+### Run and attach
+
+| Command | What it does |
+|---|---|
+| `run <agent> [-- args]` | Start an agent in an actor and attach. `<agent>` is `claude`, `codex`, `copilot`, `opencode`, `hermes`, `kiro`, `antigravity`, `cursor-agent`, `amp` or `devin` |
+| `connect <name>` | Attach to an actor, resuming it first if it is suspended. It reconnects by itself if the connection drops. Only the agent's own person can connect: an administrator gets `not_your_agent` for another person's agent |
+| `list` | Your actors: `NAME`, `AGENT`, `PROFILE`, `STATE`, `ACTIVITY` (Preview), `AGE` and `BATCH`. `--all` (administrators) adds `OWNER`, which is `not launcher (atespace only)` for an agent made outside DefenseClaw. `--batch ID` shows one batch. `--json` has `attribution` (`person`, `workload` or `atespace`) and `foreign` |
+| `status [name]` | Without a name, the cluster and account in use and how many agents you have. With a name, that agent, with `Activity`, `Last` and `Answer` lines (Preview). `--batch ID` shows a batch. `--cluster` is the cluster and fleet document for administrators: it reads the cluster with `kubectl`, so give `--install-file` |
+| `watch [name]` | Preview. Follows your agents and prints a line when one raises an ask or a `--task` run ends. `--every D` sets how often it looks (default `10s`), `--once` looks once. A desktop notification appears only when you turned notifications on, and it names the kind and the host or tool of an ask, never its arguments |
+| `logs <name> [-f]` | What the headless task printed, and its exit code. `--task` picks a task |
+| `checkpoint <name> [--every D]` | Save a restore point of the agent's folder. With `--every` it saves on that schedule while the command runs |
+| `undo <name> [--to ID]` | Put the agent's folder back to its last restore point, or to `--to`, and discard what the agent changed since. It asks first. After a crash it first brings the agent back. A `--task` agent this computer started whose task was lost starts the task again from the beginning (Preview) |
+| `recover <name>` | **Preview.** Owner or administrator. Clears the cluster's record of the agent's relay certificate, so the relay's next request gets a first certificate. It also brings a crashed agent back to its last snapshot, and asks first (`--yes` skips). See [Troubleshooting](/docs/substrate/troubleshooting#attach-fails-after-a-relay-restart-reissue_refused-preview) |
+| `port <name> <port[:local]>...` | **Preview.** Forward an agent port to this computer. See [Forward a port](#forward-a-port) |
+| `delete <name>... \| --batch ID` | Delete actors, their allow lists and their snapshots. Pull first |
+| `migrate <name>` | Meant to move an actor with an old kit to the current kit. The cluster cannot do that in place yet: it answers that the cluster has no such item. To move an agent off a kit the cluster no longer accepts, pull its work (`pull NAME --apply`), rebuild the template with `template build --kit-version` set to a release the cluster accepts (for a 1.0.x cluster, for example `1.0.11`), publish it with `template publish ... --template ATESPACE/NAME` (an administrator step; the old template stays pinned to the refused image), and start a new agent from that template |
+
+`run` flags:
+
+| Flag | Meaning |
+|---|---|
+| `--task "..."` | Run headless with this task and no terminal |
+| `--detach`, `-d` | With `--task` or `--batch`, start it and return. Follow it with `logs -f` |
+| `--timeout D` | With `--task`, stop waiting after this long (default: wait) |
+| `--batch FILE`, `--parallel N` | One actor per task in a YAML file, `N` at a time (default 4) |
+| `--clone URL`, `--ref REF` | Start from a repository instead of a copy of the folder. `--clone .` starts from this checkout with its history (Preview) |
+| `--unmask`, `--exclude GLOB` | Change what is uploaded: send a held-back file anyway, or leave a path out (both repeatable) |
+| `--no-upload` | Start with an empty folder |
+| `--max-upload-mb N` | Lowers the cluster's upload cap for this run |
+| `--remote-dir PATH` | Where in the agent to put the copy (default: the image's working folder) |
+| `--secret NAME` | A secret the agent may use, as listed by `secrets list` (repeatable) |
+| `--mcp NAME=COMMAND` | **Preview.** Offer an MCP server on this computer to the agent (repeatable). See [Bridge a laptop MCP server](#bridge-a-laptop-mcp-server) |
+| `--profile NAME` | Guard profile (default: the one the cluster gives you, the one `policy show` reports) |
+| `--template NAME`, `--name TEXT` | The template, and a readable start for the agent's name (a random suffix is always added) |
+| `--keep` | Keep the agent after a finished `--task` (it stays until you delete it) |
+| `--no-asks` | Do not show guard questions on this terminal. Answer them with `approvals` |
+| `--key-replay ask\|on\|off` | What happens to keys typed while the connection is down (Preview). The flag can only tighten `substrate.launcher.key_replay` |
+| `--transport auto\|websocket\|longpoll` | How the terminal travels |
+| `--workload-token-file FILE` | CI: the workload identity token |
+| `--yes`, `-y` | Say yes to the vendor sign-in warning for `kiro`, `antigravity`, `cursor-agent`, `amp` and `devin`. A managed cluster refuses those agents. See [Agents and features](/docs/substrate/agents#vendor-sign-in) |
+
+`connect` takes `--key-replay`, `--mcp` (Preview), `--no-asks` and `--transport` with the same meaning. `--key-replay` values: `ask` (the default) shows the keys and Enter sends them, Esc drops them; `on` sends them; `off` drops them and says how many. Nothing is replayed after more than 4 KiB or 60 seconds, or after `Ctrl-\`.
+
+### Bring work home
+
+| Command | What it does |
+|---|---|
+| `pull <name>` | Shows the changed files, flagged for risk. Nothing touches your folder until you choose: `--diff` prints the diff, `--apply` writes the changes into the folder, `--branch NAME` puts them on a new git branch, `--patch-out FILE` writes a patch |
+| `push <name> [path...]` | **Preview.** Send the changes you made in the folder since the last send into the agent. Unsupported for an agent started from Windows |
+| `sync <name> --watch` | **Preview.** Keep sending your changes into the agent until Ctrl-C, `--for D` or the agent is deleted. Unsupported for an agent started from Windows |
+
+`pull` flags:
+
+| Flag | Meaning |
+|---|---|
+| `--allow-flagged` | Also take the flagged files. Without it, a flagged file reaches the folder only on a yes to the question. `--yes` takes the safe answer (no) |
+| `--restore-secret-lines` | In a file uploaded with credentials replaced, take the agent's changed line with your value put back (default: keep your line) |
+| `--timeout D` | Stop reading the agent's work after this long (default `10m`) |
+| `--exclude GLOB`, `--no-exclude` | On another computer: repeat what `run --exclude` left out (once for each, held back on both sides), or say there was none. Until then `--apply` and `--branch` exit 3, and `--patch-out` still works |
+| `--push-branch NAME` | **Preview.** Push the agent's work from inside the agent, as a new branch, to the origin this computer recorded at `run` (the `--clone` address or your folder's origin). It asks first, and never forces. On a computer that did not run `run`, it exits 3 |
+
+On the computer you ran `run` on, `pull` compares with the folder you sent. On another computer, run it in a git checkout of that folder: it compares with the checkout's last commit, so files you sent that were not committed show as added. In a file uploaded with credentials replaced, a moved line or a moved file keeps the agent's change out. Only `--apply` brings the agent's changes to such a file back (Preview).
+
+`push` and `sync` flags:
+
+| Flag | Meaning |
+|---|---|
+| `--mine`, `--theirs` | On a conflict (the agent also changed a file of yours; exit 3), send yours, or keep the agent's and send the rest |
+| `--replace` | With `--mine`, send yours even when it removes an agent file or folder in its way |
+| `--patch-out FILE` | Also write your change to FILE |
+| `--dry-run` | `push` only. Send nothing |
+| `--unmask`, `--exclude` | The rules of `run` apply |
+| `--for D` | `sync` only. Stop after this long |
+
+`push` checks for conflicts first, then saves a restore point, then sends. What you send is not shown as the agent's work in a later `pull`, and `undo` to a restore point before a push takes the push back too. `sync` sends 1 second after the last change and at most 5 seconds after the first, saves a restore point at the start and then one in each 10 minutes in which something was sent, and does not wake a suspended agent.
+
+### Approvals, secrets, policy and usage
+
+| Command | What it does |
+|---|---|
+| `approvals` | Lists `ID`, `AGENT`, `WHAT`, `SEVERITY`, `AGE` and `RUN`. An ask an unattended run queued shows `unattended` and the time left in `RUN`. `--standing` lists the `--always` approvals in force (`AGENT`, `HOST`, `COVERS`, `APPROVED BY`, `AGE`). `--all` (administrators) adds `OWNER` |
+| `approve <id> [--always] [--reason]` | `approve` lets one request through, and the next one asks again. `--always` covers every later request of the agent that asks the same thing |
+| `reject <id> [--reason]` | Deny the ask |
+| `revoke <name> <host>` | Takes back the `--always` approvals of a host for one agent. Its next request there asks again, and the cluster drops the host from the agent's network rules within about a minute. An administrator names another person's agent as `ATESPACE/NAME`. Exit code 3 when nothing of that host is in force |
+| `usage [--by actor\|model\|batch\|atespace\|day\|connector\|provider\|person] [--since 7d] [--batch ID] [--all]` | Your usage and cost as a table (Preview). `person` and `--all` are for administrators. See [Feature coverage](/docs/substrate/agents#routing-budgets-and-cost) |
+| `secrets templates`, `secrets add NAME --template T --host H [--expires 90d] [--user U] [source]` | Preview. Bind a token of your own to one host. See [Secrets](/docs/substrate/secrets#add-your-own-for-a-host-preview) |
+| `secrets list [--mine]`, `set NAME [source]`, `rm NAME`, `test NAME [--agent A]` | Names of your secrets and their bindings. Values are never shown. See [Secrets](/docs/substrate/secrets) |
+| `policy explain [NAME]`, `policy show` | Your own effective policy and where each value comes from. With no `NAME`: the profile you get for a new agent, the assignment that gave it (or that none selected you and `default_profile` applies), and the assignments checked first that did not select you, by place and selector, never another person's group or account |
+| `policy test NAME --host H [--method M] \| --tool T` | Ask whether a host, method or tool would be allowed for an agent |
+| `policy reset ATESPACE/NAME [--reason TEXT] [--yes]` | Administrators. Clear a `policy_conflict` once the other writer is stopped. The controller writes the full policy again and the count of three reverts starts over. Audited under your own name |
+
+Value sources for `secrets add` and `secrets set` (exactly one; none reads the terminal without echo): `--from-gh` (with `--gh-host`), `--from-keychain SERVICE` (with `--account`), `--from-op REF`, `--from-file PATH`, `--stdin`, `--from-env VAR`. `secrets add` also takes `--allow-echo`.
+
+### Administration
+
+| Command | What it does |
+|---|---|
+| `doctor` | Checks this computer and your sign-in. For an administrator, `signin_revocation` shows whether the cluster ends sign-ins (Preview). It ends with `ready for agents` only when the cluster components were checked (`--install-file`). Without it, when nothing failed, it ends with `... the cluster components were not checked`. Otherwise `not ready` and exit 1 |
+| `verify` | Administrators. Checks the cluster side, the same checks as `status --cluster` and `doctor --install-file`. See [Verify checks](#verify-checks) |
+| `setup` | Administrators. Adds the callout and the router client to the `SubstrateInstall` file |
+| `bundle` with `apply FILE`, `rollback` or `status` | **Preview.** Administrators. Send a signed policy bundle, put a stage's previous bundle back, or list what is in force |
+| `template build\|verify\|scan\|publish\|keygen` | Administrators. They run on this computer and need no sign-in. On a managed laptop's launcher they are not offered. See [Template flags](#template-flags) |
+
+`doctor`, `verify` and `status --cluster` share these flags:
+
+| Flag | Meaning |
+|---|---|
+| `--install-file FILE` | The `SubstrateInstall` file given to `ate-setup`. It turns on the cluster's own checks, read with `kubectl`. `doctor --cluster` without it says what is missing |
+| `--kube-context`, `--kubeconfig` | Which kubeconfig identity |
+| `--namespace NAME`, `--substrate-namespace NAME` | The DefenseClaw namespace (default `defenseclaw-system`) and the Substrate namespace (default `ate-system`) |
+| `--managed-atespaces A,B` | The chart's `managedAtespaces`, so the checks also cover DefenseClaw's editor grant there |
+| `--fleet-contexts A,B\|none` | Which other clusters `issuer_unique` compares with (default: every other context in your kubeconfig; `none` for this cluster only) |
+| `--timeout D` | Default `30s` |
+| `--config FILE` | A DefenseClaw `config.yaml` |
+
+`setup` flags:
+
+| Flag | Meaning |
+|---|---|
+| `--install-file FILE` | The `SubstrateInstall` file. The result is written as `FILE.new`; `--yes` replaces the file and keeps `FILE.bak` |
+| `--namespace NAME` | The DefenseClaw namespace (default `defenseclaw`) |
+| `--dry-run`, `--remove` | Show the changes, or take them out |
+| `--overlay-only` (alias `--no-chart`) | Preview. GitOps mode: the same overlay and checks, no Helm step. The chart values the overlay assumes are printed (`chart_values` in `--json`) |
+| `--print-access-policies --plan FILE` | Print the access policies |
+| `--capability body-mode\|route-timeouts` | Says what your Substrate build has |
+| `--issuer URL` | This cluster's actor-token issuer. It also checks, through `kubectl`, that the keys URL answers (`--keys-url`, `--kube-context`, `--kubeconfig`) and warns when it does not |
+| `--callout-port N` | The port of the callout Service (default 9443) |
+
+The `apply` verb takes `FILE` (up to 48 KiB), `--atespaces A,B` (default: the whole cluster), `--stage NAME` and `--dry-run` (only checks that the file can be read). `rollback --stage NAME` checks the signature again first, so a bundle signed with a key revoked since is refused. Running it again puts the newer bundle back.
+
+### Verify checks
+
+`verify --json` is the management contract: `schema_version` 1, with fourteen checks. The two warnings `cluster.atespace_globs` and `group_forms` are in the text output of `verify` and `status --cluster` and in `doctor`, not in `verify --json`.
+
+| Check | What it checks |
+|---|---|
+| `substrate_version` | The Substrate version is in `substrate.supported_versions`. Outside it warns and `verify` still exits 0. A range that does not parse fails |
+| `issuer_unique` | The actor-token issuer differs from the other DefenseClaw clusters of your kubeconfig. It fails on a shared issuer, or on the default issuer when another DefenseClaw cluster exists. A cluster that does not answer within 8 seconds is counted in the warning |
+| `actor_keys` | The keys URL answers, Substrate signs actor tokens with `substrate.identity.issuer`, and the install file's `actorJWT.issuer` is the same value. If it fails, every actor token is refused |
+| `sign_in_server` | The gateway's own check of the OIDC sign-in server (`substrate.identity.oidc.issuer`) from its network. It fails only when a failure repeats on a retry 2 seconds later. Causes are in [Troubleshooting](/docs/substrate/troubleshooting#nobody-can-sign-in-and-verify-says-sign_in_server-fails) |
+| `snapshot_bucket` | The snapshot bucket is encrypted, blocks public access, expires old snapshots and is in the cluster's region. Skipped when the install file names no `storage.snapshotLocation` |
+| `openfga_grants` | DefenseClaw is the only editor, and no one owns, a launcher atespace, and is an editor in each `--managed-atespaces` atespace and a global viewer |
+| `bundle_state` | With `substrate.bundles` on, every stage's signed policy bundle still verifies against the trust anchors Secret. `--json` also carries a `bundles` list (Preview) with, per stage, the bundle id, version, signing key id, manifest SHA-256, `receipt_id`, when and from where it was applied, and `state` (`verified`, `unverified` with the `problem` code, or `unchecked`) |
+| `callout_registered` | DefenseClaw's callout holds Substrate's one egress callout slot |
+| `ingress_clients` | Warns when other router clients can reach every actor |
+| `actor_service_routes` | The actor Service answers only hook, notify, inspect, model, OTLP and relay check routes |
+| `api_access_label` | The release namespace may reach `ate-api-server` (the namespace needs the label the check names) |
+| `policy_conflict` | Fails while an agent is in `policy_conflict`, naming it and the `policy reset`. `--json` (also `status --cluster --json`) carries `policy_conflicts`: the count and, per launcher and managed atespace, the `conflicts`. The count needs an administrator's DefenseClaw sign-in; without one it is unknown (`read` false, `agents` null, a `reason`), never 0, and the check warns |
+| `worker_drain` | Warns while a draining worker still runs agents |
+| `relay_tls` | How the gateway reaches the agents' relays. See `substrate.relay_tls` below |
 
 ### What `verify` needs
 
-`verify` (and `status --cluster` and `doctor --install-file`, which run the same checks) changes nothing, but a check that cannot read what it needs warns and says why. It uses your own tools and identity:
+`verify` changes nothing, but a check that cannot read what it needs warns and says why. It uses your own tools and identity. There is no `--api`: the cluster checks come from `kubectl` with `--install-file`, and the bucket check is skipped when the file names no `storage.snapshotLocation`.
 
-- **`kubectl`:** create a token for the `defenseclaw-gateway` ServiceAccount (`serviceaccounts/token` in the DefenseClaw namespace), `pods/portforward` in the DefenseClaw and Substrate namespaces, and read `clustertrustbundles`. `verify` reads the access policies as the gateway's own ServiceAccount with a 10-minute token, and probes the actor Service through a port-forward without a token. It reads the gateway's sign-in server check from the admin Service's `/api/v1/substrate/info` through the API server's Service proxy (`services/proxy` in the DefenseClaw namespace), so it works while nobody can sign in. With `substrate.bundles` on it reads the `defenseclaw-bundles` ConfigMap and the bundle trust anchors Secret (chart `bundles.anchorsSecret`) in the DefenseClaw namespace; without `get` on that Secret, `bundle_state` warns. It also reads the `defenseclaw-config` ConfigMap of the other clusters in your kubeconfig for `issuer_unique`. For `policy_conflict` it lists every person's agents through the admin address with your DefenseClaw sign-in (`defenseclaw substrate login` as an administrator).
-- **The snapshot bucket on S3:** the `aws` CLI with `s3:GetBucketLocation`, `s3:GetEncryptionConfiguration`, `s3:GetBucketPublicAccessBlock` and `s3:GetLifecycleConfiguration`, and for an account-level public access block `s3:GetAccountPublicAccessBlock` with `sts:GetCallerIdentity`. **On Cloud Storage:** the `gcloud` CLI with `storage.buckets.get`.
+| Tool | Access it needs |
+|---|---|
+| `kubectl` | `create` on `serviceaccounts/token` for the `defenseclaw-gateway` ServiceAccount (a 10-minute token, used to read the access policies as the gateway), `pods/portforward` in the DefenseClaw and Substrate namespaces (to probe the actor Service without a token), `services/proxy` in the DefenseClaw namespace (to read the gateway's sign-in server check from `/api/v1/substrate/info`, so it works while nobody can sign in), and read on `clustertrustbundles` |
+| `kubectl`, with `substrate.bundles` on | Read the `defenseclaw-bundles` ConfigMap and the bundle trust anchors Secret (chart `bundles.anchorsSecret`). Without `get` on that Secret, `bundle_state` warns |
+| `kubectl`, for `issuer_unique` | Read the `defenseclaw-config` ConfigMap of the other clusters in your kubeconfig |
+| DefenseClaw sign-in, for `policy_conflict` | An administrator's `defenseclaw substrate login`. It lists every person's agents through the admin address |
+| `aws` CLI, snapshot bucket on S3 | `s3:GetBucketLocation`, `s3:GetEncryptionConfiguration`, `s3:GetBucketPublicAccessBlock`, `s3:GetLifecycleConfiguration`, and for an account-level public access block `s3:GetAccountPublicAccessBlock` with `sts:GetCallerIdentity` |
+| `gcloud` CLI, snapshot bucket on Cloud Storage | `storage.buckets.get` |
 
-There is no `--api`: the cluster checks come from `kubectl` with `--install-file`, and the bucket check is skipped when the file names no `storage.snapshotLocation`. [Troubleshooting](/docs/substrate/troubleshooting#verify-cannot-read-the-snapshot-bucket) lists each warning.
-
-Two warnings are in the text output of `verify` and `status --cluster`, and in `doctor` and `doctor --json` (rows `cluster.atespace_globs` and `group_forms`), but not in `verify --json`: an atespace that holds actors, that DefenseClaw did not create and that a `match.substrate` glob meets (the profile does not apply there; list the atespace by name), and a profile assignment whose groups are in another form than the sign-in server sends. The `verify --json` management contract is `schema_version` 1, with fourteen checks: `substrate_version`, `issuer_unique`, `actor_keys`, `sign_in_server`, `snapshot_bucket`, `openfga_grants`, `bundle_state`, `callout_registered`, `ingress_clients`, `actor_service_routes`, `api_access_label`, `policy_conflict`, `worker_drain` (warns while a draining worker still runs agents) and `relay_tls` (how the gateway reaches the agents' relays). The two warnings are not among them. `doctor --json` is not a management contract.
+[Troubleshooting](/docs/substrate/troubleshooting#verify-cannot-read-the-snapshot-bucket) lists each warning.
 
 ### Forward a port
 
@@ -64,38 +211,42 @@ Two warnings are in the text output of `verify` and `status --cluster`, and in `
 Forwarding http://127.0.0.1:3000 -> web-3f2a port 3000 (only you, only this computer). Ctrl-C to stop.
 ```
 
-Each browser connection opens its own stream through the cluster gateway to `127.0.0.1:3000` inside the agent, and the gateway writes an audit row for each one. Ports 1024-65535 can be forwarded, except the relay's own port. Templates built before this release don't serve forwards: rebuild the template and start a new agent.
+It forwards `127.0.0.1:PORT` in the agent to `127.0.0.1:LOCAL` on this computer (LOCAL is PORT, or the next free port), listens on `127.0.0.1` only, and stays in the foreground until Ctrl-C. `--json` prints `{"local":"127.0.0.1:3000","remote":3000}` per port. Each browser connection opens its own stream through the cluster gateway, and the gateway writes an audit row for each one.
 
 | Message | Why | What to do |
 |---|---|---|
 | Port forwarding is turned off on this cluster | An administrator set `substrate.interactive.port_forward.enabled: off` | Ask your administrator |
 | Port N can't be forwarded | The port is below 1024, is the relay's own port, or is outside `substrate.interactive.port_forward.ports` | Forward another port |
-| This agent's image is too old for port forwarding | The template was built before forwards existed | Rebuild the template (`template build`) and start a new agent |
+| This agent's image is too old for port forwarding | The template's kit does not serve forwards | Rebuild the template (`template build`) and start a new agent |
 | Nothing in the agent listens on port N yet | The dev server isn't up. Shown per connection; the forward stays open | Start the dev server, then reload the page |
-| Port forwarding needs WebSocket | The network between you and the cluster allows only the long-poll fallback | Use a network that allows WebSocket |
 | This agent has too many open forwards | More than `substrate.interactive.port_forward.max_streams` streams are open to the agent | Close tabs or other forwards |
+| Port forwarding needs WebSocket | Your network allows only the long-poll fallback | Use a network that allows WebSocket |
 
-The forwarded app runs as `localhost` in your browser, so it shares cookies with other local dev servers. Open only apps you trust there. It can't change anything on your own DefenseClaw gateway: that gateway refuses requests from other local pages.
+The forwarded app runs as `localhost` in your browser, so it shares cookies with other local dev servers: open only apps you trust. It can't change anything on your own DefenseClaw gateway, which refuses requests from other local pages.
 
 ### Bridge a laptop MCP server
 
-**Preview.** `--mcp NAME=COMMAND` lets an agent in the cluster use an MCP server that runs on your computer:
+**Preview.** `--mcp NAME=COMMAND` on `run` or `connect` lets an agent in the cluster use an MCP server that runs on your computer:
 
 ```text
 defenseclaw substrate run claude --mcp "files=npx -y @modelcontextprotocol/server-filesystem ."
 ```
 
-The agent sees an MCP server called `files`. When the agent opens it, the launcher starts the command on your computer; when the agent closes it, the launcher ends the command. Each open starts a new process. Messages travel through the cluster gateway, one JSON-RPC message at a time, and every `tools/call` is checked by the guard like any other tool call. Reading a resource, subscribing to one, getting a prompt and asking for a completion are checked the same way; the handshake, `ping` and the list methods pass, and any other method is refused. A call the guard refuses never reaches your computer; the agent gets the JSON-RPC error `mcp_call_denied`. A call that needs an approval waits for it; the approval shows the call's arguments (secret values hidden) and covers that one call only. The gateway records every checked call (allowed, approved or denied, with its method and tool) and every stream open and close, with bytes and duration, in the audit log.
+The launcher starts the command when the agent opens the server and ends it when the agent closes it. Messages travel through the cluster gateway, one JSON-RPC message at a time, and every `tools/call` is checked by the guard like any other tool call. Reading a resource, subscribing to one, getting a prompt and asking for a completion are checked the same way. The handshake, `ping` and the list methods pass, and any other method is refused. A call the guard refuses never reaches your computer: the agent gets the JSON-RPC error `mcp_call_denied`. An approval shows the call's arguments (secret values hidden) and covers that one call only.
 
-- `NAME` is a-z, 0-9, `_` and `-`, up to 32 characters. Repeat `--mcp` for more servers; the cluster allows `substrate.interactive.mcp_bridge.max_servers` of them (4 by default). Use each name once.
-- `COMMAND` is split like a shell would split it, with quotes and backslashes only, and runs without a shell: `$HOME`, `*`, `~`, pipes and redirects are not expanded or run. On Windows a backslash escapes only a double quote, so `C:\tools\server.exe` works as typed. The program must be on your `PATH` or be an existing file; this is checked before anything connects.
-- The bridge lasts while the launcher is attached. Detaching (Ctrl-]) or leaving closes every stream and ends every command. `--mcp` does not go with `--detach` or `--batch`, and it is not a setting: no configuration key or environment variable gives it a value.
-- `connect NAME --mcp ...` bridges servers to an agent that already runs. An agent reads its MCP servers when it starts a session, so start a new session in it to see them.
-- What the command prints on stderr appears in your terminal with the prefix `[mcp NAME]`, a few lines a second at most; while the agent has the screen it appears on the last row. It is not recorded by the cluster.
-- If you start a run with `--task` and no requested server can be bridged, the task still runs and the command exits 1. In every other case a server that is refused is reported and the run goes on without it.
-- A stream with no traffic for `substrate.interactive.idle_close` is closed; run the command again.
+| Rule | Detail |
+|---|---|
+| `NAME` | a-z, 0-9, `_` and `-`, up to 32 characters. Use each name once |
+| Servers per agent | `substrate.interactive.mcp_bridge.max_servers` (4 by default, up to 32) |
+| `COMMAND` | Split like a shell would, with quotes and backslashes only, and run without a shell: `$HOME`, `*`, `~`, pipes and redirects are not expanded or run. On Windows a backslash escapes only a double quote. The program must be on your `PATH` or be an existing file, checked before anything connects |
+| Lifetime | While the launcher is attached. Detaching (Ctrl-]) or leaving closes every stream and ends every command. A stream with no traffic for `substrate.interactive.idle_close` is closed |
+| Not allowed with | `--detach` and `--batch`. It is not a setting: no configuration key or environment variable gives it a value |
+| `connect NAME --mcp ...` | Bridges servers to an agent that already runs. The agent reads its MCP servers when a session starts, so start a new session in it |
+| Command output | What the command prints on stderr appears in your terminal with the prefix `[mcp NAME]`, a few lines a second at most. The cluster does not record it |
+| Audit | The gateway records every checked call (allowed, approved or denied, with method and tool) and every stream open and close, with bytes and duration |
+| `--task` with no usable server | The task still runs and the command exits 1. Otherwise a refused server is reported and the run goes on without it |
 
-These messages come from the cluster or from the launcher:
+These refusals come from the cluster or from the launcher:
 
 | Message | Code | What to do |
 |---|---|---|
@@ -113,19 +264,55 @@ These messages come from the cluster or from the launcher:
 | --mcp NAME is given twice. Give each MCP server its own name. | `mcp_name_duplicate` | Give each server its own name. Exit code 2 |
 | The command for --mcp NAME was not found on this computer. | `mcp_command_missing` | Install the program or give its full path. Exit code 2 |
 
-Templates built before this release don't serve MCP bridges: rebuild the template and start a new agent.
-
 ### Template flags
+
+`template` commands run on this computer and need no sign-in.
 
 | Command | Flags that matter |
 |---|---|
-| `template build` | `--connector` (`claudecode`, `codex`, `opencode`, `copilot`, `hermes`, `kiro`, `antigravity`, `cursor`, `amp` or `devin`; default `claudecode`), `--from`, `--to`, `--hook-binary`, `--relay-binary`, `--key`, `--session-key` (repeatable; the gateway's relay session public key), `--session-issuer`, `--session-audience`, `--verify-url` (where the relay asks the gateway to check each session token, so ending a sign-in also refuses the session tokens already handed out; default the actor listener's `/api/v1/substrate/relay/verify`, required with session keys), `--block-at critical\|high\|medium\|low\|none` (default `high`), `--accept-finding RULE-ID` with `--reason`, `--trusted-base sha256:...`, `--allow-unverified-base`, `--mcp-host`, `--task-stall` (how long a `--task` run may make no progress before the relay ends it with exit code 124; 1m to 24h, default `10m`), `--provider` (the model route: Claude Code `bedrock` or `anthropic`; Codex `bedrock`, which is GPT-5.6 Luna, `us.openai.gpt-5.6-luna`, on Bedrock's OpenAI-compatible API, or `openai`; the other agents have `bedrock` only. Without it: `bedrock`, unless `substrate.llm.providers` lists the vendor's API and not Bedrock), `--model`, `--kit-version` (default `dev`), `--policy-generation N` (recorded in the attestation, default 1), `--builder-id ID`, `--mcp-analyzers LIST` (mcp-scanner analyzers, default `yara`), `--no-mcp-static` (do not run mcp-scanner over tool descriptions), `--gateway-url URL` (the actor listener; default the `substrate.services.actor` name of `--config`), `--anchors FILE` (lets an attested base count as trusted), `--agent-binary FILE` (the connector's pinned agent build; by default it is downloaded and checked against the kit's checksum), `--fail-mode open\|closed` (what an interactive agent does when the gateway can't be reached), `--keep-entrypoint` (for tests: a real actor image starts the relay), `--dry-run`, `--json` |
-| `template verify` | `IMAGE --anchors FILE`, `--min-policy-generation`, `--max-age`, `--revoke KEYID`, `--allow-tag`, `--allow-unverified-base`. Exit 0 admitted, 1 not admitted |
-| `template scan` | `IMAGE`, `--connector`, `--block-at`, `--mcp-analyzers`, `--no-mcp-static`, `--mcp-host`. Exit 0 clean, 1 blocked |
-| `template publish` | `SOURCE@DIGEST TARGET:TAG --anchors FILE`, `--template ATESPACE/NAME` creates the ActorTemplate, with `--class gvisor\|microvm`, `--cpu`, `--memory`, `--env K=V`, `--worker-label K=V`, `--dry-run`, and `--api-*` flags for the Substrate API. Exit 75 means the Substrate API can't be reached; run it again |
-| `template keygen` | `--out DIR` makes `attestation.key` (0600) and `attestation.pub` |
+| `template build` | Flags in the table below |
+| `template verify` | `IMAGE`, `--anchors FILE`, `--min-policy-generation N`, `--max-age D`, `--revoke KEYID`, `--allow-tag`, `--allow-unverified-base`. Exit 0 admitted, 1 not admitted |
+| `template scan` | `IMAGE`, `--connector`, `--block-at`, `--mcp-analyzers`, `--mcp-host`, `--no-mcp-static`. Exit 0 clean, 1 blocked |
+| `template publish` | `SOURCE@DIGEST TARGET:TAG --anchors FILE`, and `--min-policy-generation N` to refuse an attestation scanned under an older policy generation. `--template ATESPACE/NAME` creates the ActorTemplate, with the flags in the table below. Exit 75 means the Substrate API can't be reached: run it again |
+| `template keygen` | `--out DIR` makes `attestation.key` (mode 0600) and `attestation.pub` |
 
-All four registry commands take `--registry-user`, `--registry-password-file`, `--registry-auth-host`, `--insecure-registry`, `--config` and `--platform`. The login goes only to the host named by `--registry-auth-host`; for a `--to` on Docker Hub that host is `auth.docker.io`.
+`template publish --template` flags (each one is refused without `--template`):
+
+| Flag | Meaning |
+|---|---|
+| `--class gvisor\|microvm` | The sandbox class (default `gvisor`) |
+| `--cpu`, `--memory` | The actor's limits (default `1500m` and `1536Mi`) |
+| `--workdir` | The working directory. The image decides it, so only `/work`, the kit images' folder, is accepted |
+| `--env K=V` | A non-secret environment variable (repeatable). Only names on the actor environment allowlist are accepted: the kit's own variables, with the kit's value where it fixes one, and ordinary base-image settings such as `LANG`, `TZ`, `TERM`, `LC_*` and `*_VERSION`. Any other name is refused with exit 2. A name that looks like a credential needs a `placeholder-...` value |
+| `--worker-label K=V` | A label a worker pool must carry (repeatable). It replaces the `--class` label |
+| `--dry-run` | Check the image and print what would happen, without copying or creating anything |
+| `--api-address`, `--api-server-name`, `--api-ca-file`, `--api-token-file`, `--api-auth` | How to reach the Substrate API (defaults from `substrate.api`) |
+
+`template build` flags:
+
+| Flag | Meaning |
+|---|---|
+| `--connector` | `claudecode` (default), `codex`, `opencode`, `copilot`, `hermes`, `kiro`, `antigravity`, `cursor`, `amp` or `devin` |
+| `--from`, `--to` | The base image and the target repository and tag |
+| `--hook-binary`, `--relay-binary`, `--agent-binary` | The Linux static `defenseclaw-actor-hook` and `defenseclaw-actor-relay`, and the connector's pinned agent build (default: download it, checked against the kit's pinned checksum) |
+| `--key FILE`, `--anchors FILE`, `--trusted-base sha256:...` | The attestation private key (PEM, mode 0600), trust anchors, and base image digests the admin trusts (repeatable) |
+| `--allow-unverified-base` | Build on a base that is not trusted. The cluster refuses it by default |
+| `--session-key` | The gateway's relay session public key, `PEM FILE` or `KID=FILE` (repeatable) |
+| `--session-issuer`, `--session-audience` | `iss` and `aud` of the relay session tokens (default the admin Service's address, and `dcrelay`) |
+| `--verify-url` | Where the relay asks the gateway to check each session token, so ending a sign-in also refuses session tokens already handed out. Default the actor listener's `/api/v1/substrate/relay/verify`. Required with session keys |
+| `--gateway-url URL` | The actor listener (default the `substrate.services.actor` name of `--config`) |
+| `--block-at critical\|high\|medium\|low\|none` | The lowest finding severity that blocks the build (default `high`) |
+| `--accept-finding RULE-ID`, `--reason TEXT` | Accept a known false positive (repeatable). `--reason` is required and both are recorded in the attestation |
+| `--mcp-host`, `--mcp-analyzers LIST`, `--no-mcp-static` | Allowed remote MCP hosts (repeatable), the mcp-scanner analyzers (default `yara`), and skip mcp-scanner over tool descriptions |
+| `--task-stall D` | How long a `--task` run may make no progress before the relay ends it with exit code 124 (1m to 24h, default `10m`) |
+| `--provider` | The model route. Claude Code: `bedrock` or `anthropic`. Codex: `bedrock` (GPT-5.6 Luna, `us.openai.gpt-5.6-luna`, on Bedrock's OpenAI-compatible API) or `openai`. The other agents: `bedrock` only. Without it: `bedrock`, unless `substrate.llm.providers` lists the vendor's API and not Bedrock |
+| `--model` | The default model ID |
+| `--fail-mode open\|closed` | The interactive outage mode |
+| `--kit-version`, `--policy-generation N`, `--builder-id ID` | Recorded in the attestation. `--kit-version` defaults to `dev`, which a released cluster refuses: pass your DefenseClaw version. `--policy-generation` defaults to 1 |
+| `--keep-entrypoint` | Keep the base image's entrypoint (for tests: a real actor image starts the relay) |
+| `--dry-run`, `--json` | Scan the composed image and stop before pushing, and print JSON |
+
+All five registry commands take `--registry-user`, `--registry-password-file`, `--registry-auth-host`, `--insecure-registry`, `--config` and `--platform` (default `linux/amd64`). The login goes only to the host named by `--registry-auth-host`; for a `--to` on Docker Hub that host is `auth.docker.io`.
 
 ### Exit codes
 
@@ -135,7 +322,7 @@ All four registry commands take `--registry-user`, `--registry-password-file`, `
 | 1 | The command failed |
 | 2 | Usage error |
 | 3 | Unsupported or refused (a profile or setting forbids it) |
-| 4 | Not signed in; run `defenseclaw substrate login` |
+| 4 | Not signed in. Run `defenseclaw substrate login` |
 | 75 | The cluster is unreachable (`verify`, `status --cluster`, `template publish`) |
 
 On Windows, `defenseclaw substrate` gives the prompt back before the command ends and always exits 0. A script that needs the exit code runs `defenseclaw-gateway substrate` with the same arguments.
@@ -147,142 +334,183 @@ On Windows, `defenseclaw substrate` gives the prompt back before the command end
 | `DEFENSECLAW_SUBSTRATE_CONTEXT` | Which saved cluster to use |
 | `DEFENSECLAW_SUBSTRATE_ADMIN_URL`, `DEFENSECLAW_SUBSTRATE_ISSUER`, `DEFENSECLAW_SUBSTRATE_CLIENT_ID`, `DEFENSECLAW_SUBSTRATE_PROFILE`, `DEFENSECLAW_SUBSTRATE_TEMPLATE` | Override the saved context, for CI |
 | `DEFENSECLAW_SUBSTRATE_KUBE`, `DEFENSECLAW_SUBSTRATE_WORKLOAD_TOKEN_FILE`, `DEFENSECLAW_SUBSTRATE_WORKLOAD_AUDIENCE` | Sign in with the Kubernetes identity, or as a CI workload, without flags |
-| `DEFENSECLAW_SUBSTRATE_TOKEN_STORE=file` | Keep tokens in a 0600 file instead of the keychain (headless Linux and CI). The launcher never falls back to this on its own; it says so and names the variable |
+| `DEFENSECLAW_SUBSTRATE_TOKEN_STORE=file` | Keep tokens in a 0600 file instead of the keychain (headless Linux and CI). The launcher never falls back to this on its own: it says so and names the variable |
 
 ### Files
 
-`run` copies your folder and `pull` brings the agent's work back with git on your computer (Git for Windows on Windows): git's ignore rules decide what is copied, secret files stay behind, and the bytes are copied as they are, line endings included. `--clone URL` instead clones the repository inside the agent, through the cluster's network rules, which add the credential for the hosts your profile allows; nothing of your computer's credentials is sent. Put no user name or token in the address. To bring a clone's changes home, run `pull` in a checkout of the same repository: it reviews what the agent changed since the clone, and `--apply` writes it into that folder.
+| Item | Where and what |
+|---|---|
+| Contexts | `substrate/contexts.json` under the DefenseClaw state directory (mode 0600): addresses, issuer, client ID and the CA files. No secrets |
+| Tokens | The keychain: macOS Keychain, Windows Credential Manager, Linux Secret Service. On macOS the key that seals them is an item only the DefenseClaw program may read without asking, and macOS asks once after you install a new DefenseClaw build |
+| Folder copy | `run` copies your folder and `pull` brings the agent's work back with git on your computer (Git for Windows on Windows). Git's ignore rules decide what is copied and secret files stay behind. `--clone URL` clones inside the cluster, through the network rules. Put no user name or token in the address |
 
-`substrate/contexts.json` under the DefenseClaw state directory holds your contexts: addresses, issuer, client ID and the CA files. It has no secrets and mode 0600. Tokens live in the keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service). On macOS the key that seals them is an item only the DefenseClaw program may read without asking; macOS asks once after you install a new DefenseClaw build. Over SSH the keychain can't show that question, so the launcher stops with: "the macOS keychain is locked and this session cannot ask you to unlock it (for example over SSH); unlock it with: security unlock-keychain". Unlock it, or set `DEFENSECLAW_SUBSTRATE_TOKEN_STORE=file`.
+Over SSH the macOS keychain can't show its question, so the launcher stops with `the macOS keychain is locked and this session cannot ask you to unlock it (for example over SSH); unlock it with: security unlock-keychain`. Unlock it, or set `DEFENSECLAW_SUBSTRATE_TOKEN_STORE=file`.
 
 ## Configuration
 
 The `substrate` section of the DefenseClaw configuration. On a cluster it comes from the chart's `config:` values.
 
+### Connection and identity
+
 | Key | Default | Meaning |
 |---|---|---|
 | `substrate.enabled` | `false` (the chart sets `true`) | Turns the Substrate components on |
-| `substrate.api.address`, `.server_name`, `.ca_file`, `.auth` | `api.ate-system.svc:443`, none, in-cluster CA, `serviceaccount` | How DefenseClaw reaches the Substrate control API (`.auth` is `serviceaccount` or `mtls`) |
-| `substrate.interactive.port_forward.enabled` | `auto` (on, also on managed installs) | **Preview.** `on`, `off` or `auto`. `off` turns `substrate port` off for the cluster |
-| `substrate.interactive.port_forward.ports`, `.max_streams` | `1024-65535`, `32` | **Preview.** The agent ports a forward may reach (ports and `lo-hi` ranges, comma-separated; below 1024 and the relay's own port are always refused) and the most open streams per agent |
-| `substrate.interactive.idle_close` | `30m` | **Preview.** A forward or MCP bridge stream with no traffic for this long is closed |
-| `substrate.interactive.mcp_bridge.enabled` | `auto` (on in open source, off on managed installs) | **Preview.** `on`, `off` or `auto`. `off` turns `--mcp` off for the cluster |
-| `substrate.interactive.mcp_bridge.max_servers`, `.message_max_bytes` | `4`, `1048576` | **Preview.** The most laptop MCP servers bridged to one agent (up to 32) and the biggest JSON-RPC message the gateway carries (up to 16 MiB; a bigger one is refused, never cut). The launcher itself carries lines up to 1 MiB |
+| `substrate.api.address`, `.server_name`, `.ca_file`, `.auth` | `api.ate-system.svc:443`, none, in-cluster CA, `serviceaccount` | How DefenseClaw reaches the Substrate control API. `.auth` is `serviceaccount` or `mtls` |
 | `substrate.supported_versions` | `>=1.0.0 <1.1.0` | The Substrate versions `verify` accepts |
-| `substrate.identity.issuer` | `https://idp.ate-system.svc` | Issuer of the actor tokens. Make it unique per cluster. The gateway compares `iss` with it as a string; it need not resolve |
-| `substrate.identity.keys_url` | `https://idp.<substrate namespace>.svc/openid/v1/jwks` | Where the gateway reads the keys that sign actor tokens. The namespace comes from `substrate.api.address`. The token's `iss` is still compared with `substrate.identity.issuer` exactly |
-| `substrate.identity.keys_ca_file` | `/run/servicedns.podcert.ate.dev/trust-bundle.pem` | CA bundle (PEM) for the keys URL's certificate. The default is the servicedns trust bundle the chart mounts, which signs the `idp` Service certificate. The gateway flag `--issuer-ca` is deprecated; use this key |
-| `substrate.identity.audience` | `defenseclaw` | Audience of actor tokens |
-| `substrate.identity.token_lifetime_seconds` | `300` | Lifetime of the token the egress gateway adds. 300 s is the upstream minimum, and egress caches the token by actor name, so a recreated actor with the same name is refused until the old token expires. `run` never reuses a name for that reason |
-| `substrate.identity.oidc.issuer`, `.client_id`, `.groups_claim` | none, none, `groups` | The OIDC provider people sign in with. Unset on an open-source cluster to accept Kubernetes identities (`login --kube`) instead. Managed installs require it |
-| `substrate.identity.kube_sign_in` | `true` | With no OIDC issuer on an open-source cluster, people sign in with their Kubernetes credentials (`login --kube`). `false` turns it off, as the gateway's `--no-kube-sign-in` does. Then `kubernetes` is not a trusted issuer for `users:` entries and named user budgets. Set `false` rather than passing the flag: the `defenseclaw` doctor and routing notes read only this key, so with only the flag they still list `kubernetes`. The gateway reads it at start, so restart it after a change |
-| `substrate.identity.admin_groups` | `[]` | Groups (the OIDC groups claim, or Kubernetes groups with the Kubernetes sign-in) whose members are Substrate administrators. The gateway's `--admin-groups` flag (chart `gateway.adminGroups`) adds to it |
-| `substrate.identity.workload_oidc` | `[]` | Issuers accepted for CI workloads: `issuer`, `audience`, `subject`, `claims` |
-| `substrate.identity.revocation.enabled` | `true` | Preview. Keep a list of ended sign-ins (`logout`, `logout --all`, `admin revoke`) that every gateway replica refuses. `false` turns it off: a copy of a token then works until it expires. Managed installs refuse `false` |
-| `substrate.identity.revocation.sync_interval` | `5s` | Preview. How often each gateway replica reads the list of ended sign-ins from the leader (1s to 60s) |
-| `substrate.identity.revocation.max_stale` | `60s` | Preview. How old a replica's copy of the list may get before it refuses every sign-in with `revocation_unavailable` (at least 2 x `sync_interval`, at most 1h; unset, it is 60s or 2 x `sync_interval`, whichever is longer) |
-| `substrate.identity.revocation.max_tokens_per_person` | `64` | Preview. How many single-sign-in ends are kept per person before they become one end of all that person's sign-ins (1 to 4096) |
 | `substrate.services.actor`, `.admin` | `defenseclaw-actor.defenseclaw-system.svc.cluster.local`, `defenseclaw-admin.defenseclaw-system.svc.cluster.local` | Service names. Use the full name: an actor resolves only the names in its allow list |
+| `substrate.identity.issuer` | `https://idp.ate-system.svc` | Issuer of the actor tokens. Make it unique per cluster. The gateway compares `iss` with it as a string; it need not resolve |
+| `substrate.identity.keys_url` | `https://idp.<substrate namespace>.svc/openid/v1/jwks` | Where the gateway reads the keys that sign actor tokens. The namespace comes from `substrate.api.address` |
+| `substrate.identity.keys_ca_file` | `/run/servicedns.podcert.ate.dev/trust-bundle.pem` | CA bundle (PEM) for the keys URL's certificate: the servicedns trust bundle the chart mounts. The gateway flag `--issuer-ca` is deprecated; use this key |
+| `substrate.identity.audience` | `defenseclaw` | Audience of actor tokens |
+| `substrate.identity.token_lifetime_seconds` | `300` | Lifetime of the token the egress gateway adds. 300 s is the upstream minimum, and egress caches the token by actor name, so a recreated actor with the same name is refused until the old token expires. `run` never reuses a name |
+| `substrate.identity.oidc.issuer`, `.client_id`, `.groups_claim` | none, none, `groups` | The OIDC provider people sign in with. Unset on an open-source cluster to accept Kubernetes identities (`login --kube`) instead. Managed installs require it |
+| `substrate.identity.kube_sign_in` | `true` | With no OIDC issuer on an open-source cluster, people sign in with Kubernetes credentials. `false` turns it off, as the gateway's `--no-kube-sign-in` does; set the key rather than the flag, so doctor and routing notes agree. Read at start: restart the gateway after a change |
+| `substrate.identity.admin_groups` | `[]` | Groups whose members are Substrate administrators. The gateway's `--admin-groups` flag (chart `gateway.adminGroups`) adds to it |
+| `substrate.identity.workload_oidc` | `[]` | Issuers accepted for CI workloads: `issuer`, `audience`, `subject`, `claims` |
+| `substrate.identity.revocation.enabled` | `true` | Preview. Keep a list of ended sign-ins that every gateway replica refuses. `false` turns it off, and a copy of a token then works until it expires. Managed installs refuse `false` |
+| `substrate.identity.revocation.sync_interval` | `5s` | Preview. How often each replica reads the list from the leader (1s to 60s) |
+| `substrate.identity.revocation.max_stale` | `60s` | Preview. How old a replica's copy may get before it refuses every sign-in with `revocation_unavailable` (at least 2 x `sync_interval`, at most 1h; unset, it is 60s or 2 x `sync_interval`, whichever is longer) |
+| `substrate.identity.revocation.max_tokens_per_person` | `64` | Preview. How many single-sign-in ends are kept per person before they become one end of all that person's sign-ins (1 to 4096) |
 | `substrate.launcher_atespaces` | `{}` | Profile name to the atespaces the launcher may create actors in. Only DefenseClaw edits these |
+| `substrate.relay_tls` | `auto` | **Preview.** How the gateway reaches an actor's relay: `auto` uses TLS when the template's kit serves it, and plain HTTP with an audit row and a doctor warning otherwise. `required` refuses templates that don't serve TLS. `off` drops the row and the warning. See [Known limits](/docs/substrate/threat-model#known-limits) |
+| `substrate.relay_cert_reissue` | `auto` | **Preview.** What the gateway does with a second relay certificate asked for without proof of the live key: `refuse` (the `auto` value on managed installs), or `flag` (the `auto` value in open source) issues it with a HIGH audit row. Recover with `substrate recover` |
+
+### Templates and images
+
+| Key | Default | Meaning |
+|---|---|---|
 | `substrate.require_attested_templates` | `true` | Actors from unattested templates get no network |
 | `substrate.templates.trust_anchors` | the chart's anchors Secret mount | Public keys that sign attestations. Re-read when the Secret changes, so a revoked key applies at the next poll |
-| `substrate.templates.registry_auth.docker_config` | none | A Docker `config.json` (the chart's `controller.templateRegistrySecret` mount). Each `auths` entry is sent only to its own registry host, after that host asks. Re-read when it changes; a missing file is anonymous, a broken one refuses |
+| `substrate.templates.registry_auth.docker_config` | none | A Docker `config.json` (the chart's `controller.templateRegistrySecret` mount). Each `auths` entry is sent only to its own registry host. A missing file is anonymous, a broken one refuses |
 | `substrate.templates.registry_auth.ecr_hosts` | `[]` | Amazon ECR registry hosts (`<account>.dkr.ecr.<region>.amazonaws.com`) logged in to with `ecr:GetAuthorizationToken` through the AWS SDK default chain (IRSA or EKS Pod Identity). Other hosts are refused when the configuration loads |
-| `substrate.templates.allowed_images`, `.profile_images`, `.volume_images` | `[]` | Repository globs (`registry/team/*`, no tag) an attested image must match, narrowed per profile; and images a template may mount read-only without an attestation |
-| `substrate.templates.min_policy_generation`, `.max_age`, `.revoked_digests`, `.allow_unverified_base`, `.plain_http_registries` | `0`, none, `[]`, `false`, `[]` | Refuse older scans, old builds, listed digests, untrusted bases; registries reached over plain HTTP (a dev registry only) |
+| `substrate.templates.allowed_images`, `.profile_images`, `.volume_images` | `[]` | Repository globs (`registry/team/*`, no tag) an attested image must match, narrowed per profile, and images a template may mount read-only without an attestation |
+| `substrate.templates.min_policy_generation`, `.max_age`, `.revoked_digests`, `.allow_unverified_base`, `.plain_http_registries` | `0`, none, `[]`, `false`, `[]` | Refuse older scans, old builds, listed digests and untrusted bases. Registries reached over plain HTTP (a dev registry only) |
 | `substrate.default_sandbox_class` | `gvisor` | `gvisor` or `microvm` |
-| `substrate.chain_egress_action` | `block` | On Agent Substrate a completed chain refuses the egress by default, in every mode (open source, strict and managed), because actors are unattended: the actor's tool call that uploads is refused by its hook, and its request that leaves the cluster is refused by the egress callout (category `chain_egress`). That includes a chain whose every completing read names no one file (a read of several files, a read in a call that also makes a write with its own commands or redirects, a relative path in a call that is not proven to keep its directory): the agent chooses how it reads, so that form refuses the same way. The callout sees no file: after a credentials read it refuses every request of that actor that leaves the cluster, benign or not, until the chain's window ends (8 steps and 30 minutes of the actor's running time: wall time while the actor runs, whether or not it makes requests; a suspend, however long, doesn't count, nor does a time the leader can't see it running, such as a controller outage) or the opt-in is set; an upload of a different, known file is allowed only at the hook. The one setting is the config key `substrate.chain_egress_action`: `block` (the default) or `alert` (an opt-in under which every chain only alerts), set with the chart value `config.substrate.chain_egress_action`, which the gateway and the leader both read. A request counts as a Substrate actor's only with a verified actor token (the actor listener or the callout route). Hooks on a person's own computer or in an OpenShell sandbox keep the rule pack's disposition: an alert in the default pack, also for a chain whose read names no one file. The leader logs the action it uses at startup. Which reads start the chain: [the secret-read chain](/docs/substrate/how-it-works#the-secret-read-chain) |
-| `substrate.idle_suspend_after` | `30m` | Idle time before DefenseClaw suspends an actor; `0s` turns it off. A running `--task` run is exempt unless its profile sets `idle_suspend_tasks: true`; a finished one is suspended about a minute after its task ends, which frees its worker |
-| `substrate.idle_suspend_without_cpu` | `false` | Without a CPU feed (the controller's `--usage-listen`), an actor with a terminal attached is never idle. `true` makes 30 minutes with no hook, model or terminal traffic idle for it too |
-| `substrate.launcher.key_replay` | `ask` | Keys typed while a launcher's terminal link is down (Preview): `ask` shows them after the reconnect and sends them on Enter, `on` sends them, `off` drops them with a count. Launchers can only tighten it with `--key-replay`. Applies to the next attach. |
-| `substrate.launcher.upload_scan.secret_action` | `replace` | A file whose text holds a credential (Preview): `replace` uploads it with each value replaced by a placeholder, when every credential in it can be, and `pull --apply` puts the value back; `hold_back` keeps the whole file on the computer (the switch for administrators who want no part of such a file in an agent). Linux and macOS launchers; the Windows host copy always holds it back. |
-| `substrate.launcher.upload_scan.placeholder_form` | `token` | The placeholder replacement writes (Preview): `token` (`DC_SECRET_1`) or `env` (`${DC_SECRET_1}`). |
-| `substrate.launcher.upload_scan.max_file_bytes` | 8 MiB | Largest file the upload's secret scan reads (Preview). A bigger one is uploaded unscanned and named in the run's report, as are files that look binary or could not be read. |
-| `substrate.launcher.upload_scan.time_budget` | `120s` | How long the upload's secret scan may take (Preview). The files it did not reach are uploaded unscanned and named. |
-| `substrate.workspace_max_bytes` | 1 GiB | Workspace upload cap shared by the launcher, gateway and relay. The launcher shows the size and limit before it creates an actor. |
-| `substrate.files.push`, `substrate.files.sync` | `true`, `true` | Admin switches (Preview): `substrate.files.push: false` refuses `push` and `sync`, `substrate.files.sync: false` refuses `sync` only; the gateway refuses those uploads and the first copy of a run still works. Read live. The switch is a policy for the DefenseClaw client, not a security boundary: it does not stop someone who can already write files in their own agent. |
-| `substrate.git.https_rewrite` | none | Address rewrites for git in an agent (Preview): a list of `{from, to}` pairs, at most 64. Git reads an address that starts with `from` as `to` followed by the rest. Every agent already rewrites `ssh://git@`, `git+ssh://git@` and the `git@github.com:`, `git@gitlab.com:` and `git@bitbucket.org:` forms to https; a list adds to those and cannot point them elsewhere (use a longer `from`, such as `git@github.com:corp/`). `from` ends in `:` or `/` and names its host in lower case; `to` is an `https://` address with no user name that ends in `/` |
-| `substrate.git.submodules`, `substrate.git.lfs` | `true`, `true` | `run --clone` also clones submodules and fetches Git LFS files when the image has git-lfs (Preview). `false` skips them; LFS files then stay pointer files. Plain http is allowed only for a submodule whose own address is on loopback. LFS files from an endpoint that is not https (except loopback) are not fetched and stay pointers with a warning. An object address the endpoint names that is not https never gets the credential; git-lfs may still download a public object from it, and any LFS file left a pointer after the fetch is named in a warning. The clone's credential helper never answers a non-https request outside loopback. |
-| `substrate.git.push_branch` | `ask` | `pull --push-branch` (Preview): `allow` pushes after the review, `ask` asks first, `deny` refuses. `deny` is the admin switch for that command and wins over every profile; an agent's own `git push` follows the egress rules |
-| `substrate.activity.status_window` | `20s` | Preview. How recent a model or tool call must be for `list` to show `thinking`. `0s` turns the state off and adds nothing to the model path |
-| `substrate.activity.notifications` | `auto` | Preview. `off` is the administrator's switch: `substrate watch` prints lines but never shows a desktop notification, whatever a person's own settings say |
-| `notifications.substrate.asks`, `.task_end` | `true`, `true` | Preview. On a laptop, with `notifications.enabled: true`: whether `substrate watch` shows a desktop notification for each new ask and for each finished `--task` run. The tool it needs is `notify-send` on Linux, `osascript` on macOS (`substrate doctor` has a `notifier` row) |
-| `substrate.unattended.asks` | `deny` | What an unattended run does with an ask: `deny` or `queue` |
-| `substrate.unattended.ask_timeout` | `30m` | How long a queued ask waits for a person |
-| `substrate.unattended.telemetry_sampling` | `1.0` | Fraction of routine events kept for `--task` runs. Blocks and lifecycle records are never sampled |
-| `substrate.skills.scan.enabled` | `true` | Preview. The gateway checks each skill folder an agent adds while it runs with skill-scanner in the scanner sidecar. `false` turns the check off: every new skill follows the fail mode (managed installs and the strict tier refuse it; open source allows it with an alert). The chart sets `false` when `gateway.skillScanner.enabled` is `false`, its default |
-| `substrate.skills.scan.timeout` | `20s` | Preview. Longest check of one skill folder, at most `10m`. Past it the fail mode decides |
-| `substrate.skills.pending_wait` | `8s` | Preview. How long one hook waits for the checks of the skills it brings, all of them together, at most `8s`. Past it the skill is still being checked and the check goes on: open source asks in Claude Code and allows it with an alert in other agents and in unattended runs; managed installs and the strict tier refuse every tool call until the check has a verdict. The next hook gets the verdict |
-| `substrate.rate_limits.per_actor_rps`, `.per_atespace_rps` | `20`, `500` | Fair-share limits of each actor and each atespace on the actor Service, whatever the number of gateway replicas: every second the replicas count their requests through the leader, and each holds an actor to its share of the budget, in proportion to the requests it gets. Over budget answers `429` with `Retry-After`. In the first second of a flood, and on a replica that has not reached the leader for 3 seconds, each replica applies the whole budget. One actor also has at most 16 requests open at a time on each replica. Requests to hosts in an actor's allow list are counted by the egress callout instead (`substrate.extproc.rate_limits`) |
-| `substrate.extproc.enabled` | `true` | The egress callout |
-| `substrate.extproc.failure_mode` | `closed` | What the egress gateway does when the callout fails, and what the controller does when another callout holds Substrate's egress slot: `closed` gives every managed agent only the DefenseClaw rule, `open` keeps their policies with an alert (unattended runs stay closed). Managed installs are always `closed` |
-| `substrate.extproc.body_inspection` | `auto` | Read bodies of POSTs to MCP and listed hosts when Substrate supports it. `on` says it does; `off` checks headers only. In managed enterprise, `auto` refuses requests to listed MCP servers until the callout has received a body |
-| `substrate.extproc.body_max_bytes` | `1048576` | Largest body the callout reads |
-| `substrate.extproc.rate_limits.per_actor_rps` | `200` | Requests a second one actor can send through the egress callout (burst twice that), whatever the number of callout replicas: the replicas count their requests through the leader every second. Over the rate answers `429` with `Retry-After: 1` and category `rate_limited`. In the first second of a flood, and on a replica that has not reached the leader for 3 seconds, each replica applies the whole rate. Requests to the DefenseClaw actor Service are not counted here (`substrate.rate_limits` covers them) |
-| `substrate.extproc.mcp_hosts`, `.body_hosts` | `[]` | Hosts whose bodies are read as MCP calls (`host` or `host=name`), and other hosts whose bodies get the secret scans |
-| `substrate.extproc.request_access` | none | The contact a refusal names |
-| `substrate.extproc.chain.check_budget`, `.send_budget`, `.failure_mode` | `20ms` (at most `500ms`), `250ms` (at most `500ms`, never shorter than `check_budget`), `auto` | How long the tool-chain check may take per request, and per request whose miss would refuse it (one that can carry data out, such as a git push or fetch; any request of an unattended actor or on a managed or `closed` install; one that reuses a cached registration), and what a request does when it can't be checked: `auto` refuses for unattended actors and on a managed install and alerts for the rest, `closed` always refuses, `open` always alerts. The alert covers GET and HEAD only: a request with a body or any other method is refused in every mode while its check is missing |
-| `substrate.extproc.ask.hold` | `1.5s` | How long a request waits for an ask. Keep it under the egress filter's 2 s message timeout. The ask comes after the tool-chain check, within the callout's 1.8 s: with a slow leader, `ask.hold` plus `chain.send_budget` over 1.8 s shortens the hold |
-| `substrate.extproc.dlp.credential_headers` | `alert` | `alert` or `deny` for a secret-shaped credential header on a host no secret is bound to |
-| `substrate.extproc.actor_secrets_dir` | set by the chart from `callout.actorSecrets.secretName` | Where the callout reads the values of profiles' `actor_secrets` |
-| `substrate.llm.providers` | all the gateway proxy serves | Providers actors may reach, only through the proxy: `anthropic`, `openai`, `bedrock`, `gemini` |
-| `substrate.llm.bedrock_models` | `[]` | Bedrock model IDs actors may call. A call that names another model goes to the first entry instead, through the same guardrails. That holds for `/model/<id>` and for the model named in the body of the OpenAI-compatible calls (`/llm/bedrock/openai/v1/responses` and `/chat/completions`). A body that can't be read as a JSON object with a model, or that is compressed or too large, is refused |
-| `substrate.llm.credential.provider_uri` | none | Where the model key comes from (`ate-secret://...`) |
-| `substrate.egress.allow`, `.ecosystem_packs`, `.registries` | `[]`, every pack, `[]` | The base egress every actor gets before its profile tightens it |
+| `substrate.bundles.enabled` | `false` | **Preview.** Turn on signed policy bundles in the controller (chart `bundles.enabled`) |
+| `substrate.bundles.anchors_file`, `.inbox`, `.refresh_interval` | `/etc/defenseclaw-substrate/bundle-anchors/bundle-anchors.json`, `defenseclaw-bundle-inbox`, `10s` | **Preview.** The trust anchors file (an absolute path), the ConfigMap a GitOps tool writes signed bundles to, and how often the controller re-reads state (1s to 10m) |
+| `substrate.bundles.oci.*` | off | **Preview.** Pull a stage's bundle by digest from an OCI registry: `enabled`, `stages` (`stage`, `ref`, `atespaces`), `credentials_file`, `ca_file`, `auth_hosts`, `timeout` (default `30s`). `ref` is `host/repository@sha256:...`; a tag is refused |
+
+### Egress, secrets and the callout
+
+| Key | Default | Meaning |
+|---|---|---|
+| `substrate.egress.allow`, `.ecosystem_packs`, `.registries` | `[]`, every pack, `[]` | The base egress every actor gets before its profile tightens it. An actor reaches these hosts over HTTPS on port 443 only: a plain `http://` request is denied with `403` |
 | `substrate.egress.no_swap_hosts` | `[]` | Preview. Hosts that return the requests they get, added to the built-in echo list. No secret is added on them (`secret_echo_host`), for administrator and personal secrets alike |
+| `substrate.allow_passthrough_for` | `[]` | Hosts that are not inspected. Never given a secret |
+| `substrate.chain_egress_action` | `block` | `block` or `alert`. On Agent Substrate a completed secret-read chain refuses the egress by default, in every mode, because actors are unattended. `alert` is an opt-in under which every chain only alerts. Set it with the chart value `config.substrate.chain_egress_action`, which the gateway and the leader both read. Which reads start the chain, and its window: [the secret-read chain](/docs/substrate#the-secret-read-chain) |
 | `substrate.secrets` | `[]` | See [Secrets](/docs/substrate/secrets) |
 | `substrate.secrets[].inject.allow_echo` | `false` | Preview. Adds this one secret on an echo host anyway. The gateway warns at start for each such entry |
-| `substrate.self_service_secrets.mode` | `bindings` | Preview. `bindings`: people add their own secrets under a template. `values_only`: they only store values for the secrets in `substrate.secrets`. `off`: neither. `values_only` and `off` also stop the secrets people added from being used. Changes apply without a restart, except from `off`, which needs a restart of the gateway and the controller |
+| `substrate.self_service_secrets.mode` | `bindings` | Preview. `bindings`: people add their own secrets under a template. `values_only`: they only store values for the secrets in `substrate.secrets`. `off`: neither. `values_only` and `off` also stop the secrets people added from being used. A change applies without a restart, except from `off`, which needs a restart of the gateway and the controller |
 | `substrate.self_service_secrets.namespace` | `defenseclaw-user-secrets` | Preview. Where people's own values live. Not the release or the Substrate namespace |
-| `substrate.self_service_secrets.outside_templates` | `ask` | Preview. A host no template covers: `ask` opens an ask only an administrator answers; `refuse` refuses it |
+| `substrate.self_service_secrets.outside_templates` | `ask` | Preview. A host no template covers: `ask` opens an ask only an administrator answers, `refuse` refuses it |
 | `substrate.self_service_secrets.ask_timeout` | `72h` | Preview. How long such an ask waits for an administrator (at most `168h`) |
 | `substrate.self_service_secrets.max_per_person` | `20` | Preview. Secrets one person may add (1 to 200) |
 | `substrate.self_service_secrets.allow_echo_bindings` | `false` | Preview. Lets a person bind their own secret to an echo host with `--allow-echo` |
 | `substrate.secret_templates` | `[]` | Preview. The templates people may use. Each entry has `name`, and optionally `hosts`, `header`, `form` (`bearer`, `basic` or `raw`), `basic_user` and `profiles`. A built-in name keeps its built-in values for any field left out |
-| `substrate.allow_passthrough_for` | `[]` | Hosts that are not inspected. Never given a secret |
+| `substrate.extproc.enabled` | `true` | The egress callout |
+| `substrate.extproc.failure_mode` | `closed` | What the egress gateway does when the callout fails, and what the controller does when another callout holds Substrate's egress slot. `closed` gives every managed agent only the DefenseClaw rule. `open` keeps their policies with an alert (unattended runs stay closed). Managed installs are always `closed` |
+| `substrate.extproc.body_inspection` | `auto` | Read bodies of POSTs to MCP and listed hosts when Substrate supports it. `on` says it does, `off` checks headers only. In managed enterprise, `auto` refuses requests to listed MCP servers until the callout has received a body |
+| `substrate.extproc.body_max_bytes` | `1048576` | Largest body the callout reads |
+| `substrate.extproc.mcp_hosts`, `.body_hosts` | `[]` | Hosts whose bodies are read as MCP calls (`host` or `host=name`), and other hosts whose bodies get the secret scans |
+| `substrate.extproc.request_access` | none | The contact a refusal names |
+| `substrate.extproc.rate_limits.per_actor_rps` | `200` | Requests a second one actor can send through the egress callout (burst twice that), counted across callout replicas through the leader. Over the rate answers `429` with `Retry-After: 1` and category `rate_limited` |
+| `substrate.extproc.chain.check_budget`, `.send_budget`, `.failure_mode` | `20ms` (at most `500ms`), `250ms` (at most `500ms`, never shorter than `check_budget`), `auto` | How long the tool-chain check may take per request, and per request whose miss would refuse it (one that can carry data out, any request of an unattended actor or on a managed or `closed` install, one that reuses a cached registration). `failure_mode` is what a request does when it can't be checked: `auto` refuses for unattended actors and on a managed install and alerts for the rest, `closed` always refuses, `open` always alerts. A request with a body or any method but GET and HEAD is refused in every mode while its check is missing |
+| `substrate.extproc.ask.hold` | `1.5s` | How long a request waits for an ask. Keep it under the egress filter's 2 s message timeout. With a slow leader, `ask.hold` plus `chain.send_budget` over the callout's 1.8 s shortens the hold |
+| `substrate.extproc.dlp.credential_headers` | `alert` | `alert` or `deny` for a secret-shaped credential header on a host no secret is bound to |
+| `substrate.extproc.actor_secrets_dir` | set by the chart from `callout.actorSecrets.secretName` | Where the callout reads the values of profiles' `actor_secrets` |
+| `substrate.llm.providers` | all the gateway proxy serves | Providers actors may reach, only through the proxy: `anthropic`, `openai`, `bedrock`, `gemini` |
+| `substrate.llm.bedrock_models` | `[]` | Bedrock model IDs actors may call. A call that names another model goes to the first entry instead, through the same guardrails, for `/model/<id>` and for the model named in the body of the OpenAI-compatible calls. A body that can't be read as a JSON object with a model, or that is compressed or too large, is refused |
+| `substrate.llm.credential.provider_uri` | none | Where the model key comes from (`ate-secret://...`) |
+
+### Launcher, files, git and activity
+
+| Key | Default | Meaning |
+|---|---|---|
+| `substrate.workspace_max_bytes` | 1 GiB | Workspace upload cap shared by the launcher, gateway and relay. The launcher shows the size and limit before it creates an actor |
+| `substrate.launcher.key_replay` | `ask` | Preview. Keys typed while a launcher's terminal link is down: `ask` shows them after the reconnect and sends them on Enter, `on` sends them, `off` drops them with a count. Launchers can only tighten it with `--key-replay` |
+| `substrate.launcher.upload_scan.secret_action` | `replace` | Preview. A file whose text holds a credential: `replace` uploads it with each value replaced by a placeholder, when every credential in it can be, and `pull --apply` puts the value back. `hold_back` keeps the whole file on the computer. Linux and macOS launchers; the Windows host copy always holds it back |
+| `substrate.launcher.upload_scan.placeholder_form` | `token` | Preview. The placeholder: `token` (`DC_SECRET_1`) or `env` (`${DC_SECRET_1}`) |
+| `substrate.launcher.upload_scan.max_file_bytes` | 8 MiB | Preview. Largest file the upload's secret scan reads. A bigger file is uploaded unscanned and named in the run's report, as are files that look binary or could not be read |
+| `substrate.launcher.upload_scan.time_budget` | `120s` | Preview. How long the scan may take. Files it did not reach are uploaded unscanned and named |
+| `substrate.files.push`, `substrate.files.sync` | `true`, `true` | Preview. Admin switches: `substrate.files.push: false` refuses `push` and `sync`, `substrate.files.sync: false` refuses `sync` only. Read live. They are a policy for the DefenseClaw client, not a security boundary |
+| `substrate.git.https_rewrite` | none | Preview. Address rewrites for git in an agent: a list of `{from, to}` pairs, at most 64. Every agent already rewrites `ssh://git@`, `git+ssh://git@` and the `git@github.com:`, `git@gitlab.com:` and `git@bitbucket.org:` forms to https; a list adds to those and cannot point them elsewhere. `from` ends in `:` or `/` and names its host in lower case; `to` is an `https://` address with no user name that ends in `/` |
+| `substrate.git.submodules`, `substrate.git.lfs` | `true`, `true` | Preview. `run --clone` also clones submodules and fetches Git LFS files when the image has git-lfs. `false` skips them; LFS files then stay pointer files. A non-https endpoint (except loopback) is not fetched and stays a pointer with a warning |
+| `substrate.git.push_branch` | `ask` | Preview. `pull --push-branch`: `allow` pushes after the review, `ask` asks first, `deny` refuses. `deny` wins over every profile; an agent's own `git push` follows the egress rules |
+| `substrate.activity.status_window` | `20s` | Preview. How recent a model or tool call must be for `list` to show `thinking`. `0s` turns the state off |
+| `substrate.activity.notifications` | `auto` | Preview. `off` is the administrator's switch: `substrate watch` prints lines but never shows a desktop notification |
+| `notifications.substrate.asks`, `.task_end` | `true`, `true` | Preview. On a laptop with `notifications.enabled: true`: whether `substrate watch` shows a desktop notification for each new ask and for each finished `--task` run. It needs `notify-send` on Linux or `osascript` on macOS (`substrate doctor` has a `notifier` row) |
+| `substrate.interactive.port_forward.enabled` | `auto` (on, also on managed installs) | **Preview.** `on`, `off` or `auto`. `off` turns `substrate port` off |
+| `substrate.interactive.port_forward.ports`, `.max_streams` | `1024-65535`, `32` | **Preview.** The agent ports a forward may reach (ports and `lo-hi` ranges, comma-separated; below 1024 and the relay's own port are always refused) and the most open streams per agent |
+| `substrate.interactive.idle_close` | `30m` | **Preview.** A forward or MCP bridge stream with no traffic for this long is closed |
+| `substrate.interactive.mcp_bridge.enabled` | `auto` (on in open source, off on managed installs) | **Preview.** `on`, `off` or `auto`. `off` turns `--mcp` off |
+| `substrate.interactive.mcp_bridge.max_servers`, `.message_max_bytes` | `4`, `1048576` | **Preview.** The most laptop MCP servers bridged to one agent (up to 32) and the biggest JSON-RPC message the gateway carries (up to 16 MiB; a bigger one is refused, never cut). The launcher itself carries lines up to 1 MiB |
+
+### Runtime behavior
+
+| Key | Default | Meaning |
+|---|---|---|
+| `substrate.idle_suspend_after` | `30m` | Idle time before DefenseClaw suspends an actor; `0s` turns it off. A running `--task` run is exempt unless its profile sets `idle_suspend_tasks: true`. A finished one is suspended shortly after its task ends, which frees its worker |
+| `substrate.idle_suspend_without_cpu` | `false` | Without a CPU feed (the controller's `--usage-listen`), an actor with a terminal attached is never idle. `true` makes 30 minutes with no hook, model or terminal traffic idle for it too |
+| `substrate.unattended.asks` | `deny` | What an unattended run does with an ask: `deny` or `queue` |
+| `substrate.unattended.ask_timeout` | `30m` | How long a queued ask waits for a person |
+| `substrate.unattended.telemetry_sampling` | `1.0` | Fraction of routine events kept for `--task` runs. Blocks and lifecycle records are never sampled |
+| `substrate.rate_limits.per_actor_rps`, `.per_atespace_rps` | `20`, `500` | Fair-share limits of each actor and each atespace on the actor Service, whatever the number of gateway replicas. Over budget answers `429` with `Retry-After`. One actor also has at most 16 requests open at a time on each replica. Requests to hosts in an actor's allow list are counted by the egress callout instead (`substrate.extproc.rate_limits`) |
+| `substrate.usage.enabled`, `.sync_interval` | `true`, `5s` | Preview. Count model spend and usage per person and per actor through the leader. `sync_interval` is how often a replica sends them (1s to 30s). Off, the usage API answers `501 usage_disabled` |
+| `substrate.skills.scan.enabled` | `true` | Preview. The gateway checks each skill folder an agent adds while it runs with skill-scanner in the scanner sidecar. `false` turns it off: every new skill follows the fail mode (managed installs and the strict tier refuse it; open source allows it with an alert). The chart sets `false` when `gateway.skillScanner.enabled` is `false`, its default |
+| `substrate.skills.scan.timeout` | `20s` | Preview. Longest check of one skill folder, at most `10m`. Past it the fail mode decides |
+| `substrate.skills.pending_wait` | `8s` | Preview. How long one hook waits for the checks of the skills it brings, at most `8s`. Past it the skill is still being checked: open source asks in Claude Code and allows it with an alert elsewhere; managed installs and the strict tier refuse every tool call until the check has a verdict |
 | `substrate.admin` | none | The cluster floor, the same keys as `openshell.admin` plus the Substrate keys below. Profiles tighten it |
 
-Profile keys for Substrate: `profile_assignments[].match.substrate` (`atespaces`, `templates`, `workloads`). To assign a profile to a Kubernetes ServiceAccount (open source, `login --kube`), use `match.users: [system:serviceaccount:NAMESPACE:NAME]` for one ServiceAccount, or `match.groups: [system:serviceaccounts:NAMESPACE]` for all of a namespace's. The `sandbox` section of a profile is the same as for OpenShell (`required_for`, `allowed_harnesses`, `egress_allow_only`, `allow_unblock`, `user_approvals` and the rest). See [Managed enterprise](/docs/substrate/enterprise).
+Profile keys for Substrate: `profile_assignments[].match.substrate` (`atespaces`, `templates`, `workloads`). To assign a profile to a Kubernetes ServiceAccount (open source, `login --kube`), use `match.users: [system:serviceaccount:NAMESPACE:NAME]` for one ServiceAccount, or `match.groups: [system:serviceaccounts:NAMESPACE]` for all of a namespace's. The `sandbox` section of a profile is the same as for OpenShell. See [Managed enterprise](/docs/substrate/enterprise).
 
-Keys of the `sandbox` section (and of `substrate.admin`) for the runtime:
+### Profile `sandbox` keys
+
+Keys of the `sandbox` section, and of `substrate.admin`, for the runtime:
 
 | Key | Values | Meaning | How a profile tightens `substrate.admin` |
 |---|---|---|---|
 | `runtimes` | `[openshell, substrate]` | Where the profile's agents may run. Left out: both. Without `substrate`, its actors get no policy | Intersection |
 | `sandbox_class` | `gvisor`, `microvm` | The weakest isolation an actor may run in. Unset: `substrate.default_sandbox_class` | `microvm` wins |
 | `idle_suspend_after` | Go duration, 1m or more | Replaces `substrate.idle_suspend_after` | The minimum |
-| `idle_suspend_tasks` | `true` or `false` | A running `--task` or `--batch` run of the profile may be idle-suspended (by default it is exempt). Without the controller's CPU feed (`--usage-listen`), idle follows `substrate.idle_suspend_without_cpu` | `true` wins |
+| `idle_suspend_tasks` | `true` or `false` | A running `--task` or `--batch` run may be idle-suspended (by default it is exempt) | `true` wins |
 | `unattended_asks` | `deny`, `queue` | What an unattended run's ask does. Unset: `substrate.unattended.asks` | `deny` wins |
 | `ask_timeout` | Go duration, 1m to 24h | How long a queued ask waits before it is denied. Unset: `substrate.unattended.ask_timeout` | The minimum |
-| `ask_hosts` | host names or `*.<host>` | Allowed hosts an agent reaches only after a person approves (the egress callout asks; `substrate approvals` answers). They never open a host the agent's allow list doesn't have | Added together |
-| `url_rules` | `{name, hosts, methods, path_prefix, action}` | Requests to a host the callout refuses (`deny`) or asks about (`ask`), by method and path prefix. `action` is `deny` or `ask`; a rule with `action: allow` is refused when the configuration loads. Every matching rule counts, whatever its order or which side (`substrate.admin` or a profile) wrote it, and the strictest wins: deny, then ask. An approval never lifts a deny. An approval covers the rule and the methods it was asked for (the ask shows `METHOD host /prefix*`); an `ask_hosts` approval covers the host. Rule names must be unique (an approval is keyed by the name; a duplicate is refused when the configuration loads). See the next row for methods and paths | Added together |
-| `url_rules` methods and paths | how a request is matched | A request counts as every method a server framework could run it as: its own, each value of `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`, `_method` or `_HttpMethod` in the query, `_method` in the body of a POST read as a form (no Content-Type, urlencoded or multipart, gzip and declared charsets decoded), and the top-level `_method` or `_HttpMethod` of a JSON POST body (Laravel, Express method-override) where a deny or ask rule on that host and path names a method other than POST. Each rule is checked for every one of those methods, and an ask names them all; its approval covers only those. The path is matched after decoding, with `.` segments and repeated slashes removed, without case for deny and ask. A `..` segment or an encoded `/`, `\`, `;` or `%` is refused where a path rule applies. When such a POST's body can't be read (multipart, over `body_max_bytes`, body inspection off, or `auto` before Substrate has sent a body), `failure_mode` decides: `closed` refuses, `open` allows with an alert. On a headers-only cluster in closed mode, JSON POSTs to such paths are refused; use `body_inspection: on`. Other JSON and typed POSTs are not held | - |
+| `ask_hosts` | host names or `*.<host>` | Allowed hosts an agent reaches only after a person approves (`substrate approvals` answers). They never open a host the agent's allow list doesn't have | Added together |
+| `url_rules` | `{name, hosts, methods, path_prefix, action}` | Requests to a host the callout refuses (`deny`) or asks about (`ask`), by method and path prefix. A rule with `action: allow` is refused when the configuration loads. Rule names must be unique. Every matching rule counts, whatever its order or side, and the strictest wins: deny, then ask. An approval never lifts a deny | Added together |
 | `actor_secrets` | key names | Values a program inside the actor may read, keys of the Secret in `callout.actorSecrets.secretName`. Matched by exact value on prompts and egress | Intersection |
 | `git_push` | `allow`, `ask`, `deny` | Whether `pull --push-branch` pushes an agent's work to its origin (Preview). Unset: `substrate.git.push_branch` | `deny` wins, then `ask` |
+
+`url_rules` matching:
+
+| Part | How a request is matched |
+|---|---|
+| Method | A request counts as every method a server framework could run it as: its own, each value of `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override`, `_method` or `_HttpMethod` in the query, `_method` in the body of a form POST, and the top-level `_method` or `_HttpMethod` of a JSON POST body. This applies where a deny or ask rule on that host and path names a method other than POST. Each rule is checked for every one of those methods, and an ask names them all. An approval covers the rule and those methods; an `ask_hosts` approval covers the host |
+| Path | Matched after decoding, with `.` segments and repeated slashes removed, without case for deny and ask. A `..` segment or an encoded `/`, `\`, `;` or `%` is refused where a path rule applies |
+| Unreadable body | When such a POST's body can't be read (multipart, over `body_max_bytes`, body inspection off, or `auto` before Substrate has sent a body), `failure_mode` decides: `closed` refuses, `open` allows with an alert. On a headers-only cluster in closed mode, JSON POSTs to such paths are refused: use `body_inspection: on` |
 
 `openshell.admin` refuses `sandbox_class`, `idle_suspend_after`, `idle_suspend_tasks`, `unattended_asks`, `ask_timeout`, `actor_secrets`, `ask_hosts`, `url_rules` and `git_push`. `substrate.admin` refuses `allow_mount`, `allow_host_ports`, `process_tree`, `driver_fallback`, `require_copy_for` and locked `workdir.*` keys.
 
 ### When a config change takes effect
 
-Change the config with `helm upgrade` or GitOps. `helm upgrade` also restarts every DefenseClaw pod (each pod carries a checksum of the config), so every setting below applies within one rollout.
+Change the config with `helm upgrade` or GitOps. `helm upgrade` restarts every DefenseClaw pod (each pod carries a checksum of the config), so every setting applies within one rollout.
 
-A direct edit of the `defenseclaw-config` ConfigMap, for example with `kubectl edit`, needs no restart for most settings. The controller, the gateway and the leader read the ConfigMap through the Kubernetes API every 2 seconds. An edit that does not load is refused with an alert (`sandbox.config.refused`), and the config in force stays. That includes a key the config schema does not declare, such as a misspelled `egres:`, which a pod start would refuse too. So does a failed read of the ConfigMap: once the API has answered, a component never falls back to its mounted file, which on a managed install keeps the config it started with.
+A direct edit of the `defenseclaw-config` ConfigMap, for example with `kubectl edit`, needs no restart for most settings. The controller, the gateway and the leader read the ConfigMap through the Kubernetes API every 2 seconds. An edit that does not load, including a key the schema does not declare such as a misspelled `egres:`, is refused with a `sandbox.config.refused` alert, and the config in force stays. A failed read never falls back to the mounted file.
 
 | Setting | When running and new agents get it |
 |---|---|
-| `substrate.egress` (allow list, registries, ecosystem packs), `substrate.allow_passthrough_for` | Within about 5 seconds. The controller renders each agent's egress policy again on its next pass |
-| `substrate.admin` and `guardrail.profiles.<name>.sandbox` (egress block and allow-only lists, `allowed`, `runtimes`, sandbox class, idle suspend) | Within about 5 seconds |
+| `substrate.egress`, `substrate.allow_passthrough_for` | Within about 5 seconds. The controller renders each agent's egress policy again on its next pass |
+| `substrate.admin` and `guardrail.profiles.<name>.sandbox` | Within about 5 seconds |
 | `guardrail.profile_assignments`, `substrate.launcher_atespaces` | Within about 5 seconds. An agent that is no longer managed loses DefenseClaw's policy. New agents get the profile from the new list |
 | `substrate.secrets` | The egress bindings within about 5 seconds. The gateway's injection list at its next restart |
 | `substrate.templates`, `substrate.require_attested_templates` | Templates are attested again on the next pass |
 | `substrate.chain_egress_action` | Within about 2 seconds, on the gateway's hook answers and the leader's callout verdicts |
 | `substrate.unattended.asks` (and the profile `unattended_asks`) | On the gateway's next ask. The callout's copy only through `helm upgrade` |
-| `guardrail` mode and rules (hooks and model calls) | When the gateway reloads its mounted config file. The kubelet updates the file about a minute after the edit. Managed installs mount the file in a way the kubelet never updates, so they apply it at the next gateway restart |
-| `substrate.identity`, `substrate.services`, `substrate.api`, `substrate.bundles`, `substrate.rate_limits`, `substrate.llm`, `llm_providers`, `substrate.workspace_max_bytes`, `substrate.unattended.ask_timeout` | At the next restart of the pods. The controller keeps the identity, services, API and `llm_providers` hosts it started with too, so it stays in step with the gateway. Each component logs the keys that wait for a restart |
-| `deployment_mode` and the enterprise profile | Never live. An edit that changes them, for example one that drops `managed_enterprise`, is refused whole with a `sandbox.config.refused` alert that names `deployment_mode_change` (or `managed_downgrade`); none of the edit applies, the guardrail part included. It applies only when the pods restart with it, through `helm upgrade` |
-| `substrate.extproc`, and the callout's copy of `url_rules`, `ask_hosts`, `actor_secrets` and unattended asks | Only through `helm upgrade`, which renders the callout's own ConfigMap. The controller keeps the `mcp_hosts` it started with, so an edit opens no egress the callout does not inspect yet |
+| `guardrail` mode and rules | When the gateway reloads its mounted config file, which the kubelet updates about a minute after the edit. Managed installs mount the file in a way the kubelet never updates, so they apply it at the next gateway restart |
+| `substrate.identity`, `substrate.services`, `substrate.api`, `substrate.bundles`, `substrate.rate_limits`, `substrate.llm`, `llm_providers`, `substrate.workspace_max_bytes`, `substrate.unattended.ask_timeout` | At the next restart of the pods. The controller keeps the identity, services, API and `llm_providers` hosts it started with too. Each component logs the keys that wait for a restart |
+| `deployment_mode` and the enterprise profile | Never live. An edit that changes them, for example one that drops `managed_enterprise`, is refused whole with a `sandbox.config.refused` alert that names `deployment_mode_change` (or `managed_downgrade`); none of the edit applies. It applies only when the pods restart with it, through `helm upgrade` |
+| `substrate.extproc`, and the callout's copy of `url_rules`, `ask_hosts`, `actor_secrets` and unattended asks | Only through `helm upgrade`, which renders the callout's own ConfigMap |
 
-After a direct edit of a setting that waits for a restart, run `kubectl -n defenseclaw-system rollout restart deploy/defenseclaw-gateway` (or `deploy/defenseclaw-gateway-leader`, and `deploy/defenseclaw-controller` for the settings the controller keeps: identity, services, API, `llm_providers` and the bundle layering). With `substrate.bundles` on, the stage bundles are layered over the profiles that config.yaml had when the controller started, so a profile change in config.yaml applies when the controller restarts.
+After a direct edit of a setting that waits for a restart, run `kubectl -n defenseclaw-system rollout restart deploy/defenseclaw-gateway` (or `deploy/defenseclaw-gateway-leader`, and `deploy/defenseclaw-controller` for the settings the controller keeps). With `substrate.bundles` on, the stage bundles are layered over the profiles that `config.yaml` had when the controller started, so a profile change applies when the controller restarts.
 
 ## Chart values
 
@@ -295,42 +523,39 @@ The signed chart is `oci://ghcr.io/cisco-ai-defense/charts/defenseclaw-substrate
 | `bootstrap.ownerTokenSecret` | A Substrate global owner's token for the one-time access-policy bootstrap |
 | `managedAtespaces` | Other atespaces DefenseClaw writes policy in |
 | `substrate.namespace`, `substrate.apiAddress` | Where Substrate runs |
-| `gateway.hpa.*`, `gateway.pdb.*` | Scaling and disruption budget of the gateway. The gateway and callout autoscalers scale on CPU, so they need the Kubernetes metrics API (for example metrics-server): without it `kubectl get hpa` shows `cpu: <unknown>` and they stay at their minimum replicas, and a busy atespace slows every actor's hooks instead of adding replicas |
-| `gateway.skillScanner.enabled`, `.image.repository`, `.image.tag`, `.image.digest`, `.resources` | Preview. The skill scanner sidecar of the gateway pod. The defaults are `false`, `ghcr.io/cisco-ai-defense/defenseclaw-scanner`, the chart version, no digest, and 100m CPU and 256Mi requested with a 1Gi limit. `true` needs `.image` to name a scanner image the cluster can pull. It has no port, no Secret mounts and no service-account token, and talks to the gateway over a unix socket in a shared in-memory folder. `false` renders no sidecar and sets `substrate.skills.scan.enabled: false` |
-| `gateway.relaySessionSecret` | The Secret holding the relay session key pair (`private.pem` signs attach tokens, `public.pem` goes into agent images). The relay-session hook creates it when absent, never replaces it, and uninstall keeps it. Default `defenseclaw-relay-session` |
+| `substrate.actorKeys.url`, `.caConfigMap` | Set `substrate.identity.keys_url`, and a ConfigMap (key `ca.crt`) with the CA of the keys URL, mounted on the gateway as `keys_ca_file`. Empty is the `idp` Service and the servicedns trust bundle |
+| `gateway.replicas`, `gateway.hpa.*`, `gateway.pdb.*` | Scaling and disruption budget of the gateway (two replicas by default). The gateway and callout autoscalers scale on CPU, so they need the Kubernetes metrics API (for example metrics-server): without it `kubectl get hpa` shows `cpu: <unknown>` and they stay at their minimum replicas |
+| `gateway.skillScanner.enabled`, `.image.repository`, `.image.tag`, `.image.digest`, `.resources` | **Preview.** The skill scanner sidecar of the gateway pod. Defaults: `false`, `ghcr.io/cisco-ai-defense/defenseclaw-scanner`, the chart version, no digest, 100m CPU and 256Mi requested with a 1Gi limit. `true` needs `.image` to name a scanner image the cluster can pull. It has no port, no Secret mounts and no service-account token, and talks to the gateway over a unix socket. `false` renders no sidecar and sets `substrate.skills.scan.enabled: false` |
+| `gateway.relaySessionSecret`, `gateway.relayCASecret` | The Secret holding the relay session key pair (`private.pem` signs attach tokens, `public.pem` goes into agent images), default `defenseclaw-relay-session`, and the relay CA Secret, default `defenseclaw-relay-ca`. The relay-session hook creates the first when absent, never replaces it, and uninstall keeps it |
 | `gateway.llmCredentialsSecret` | The Secret with one model key per provider (`anthropic`, `openai`, `bedrock`, `gemini`). Default `defenseclaw-llm` |
 | `gateway.authDelegatorBinding` | Name of the ClusterRoleBinding of the gateway to `system:auth-delegator`, rendered only for the Kubernetes sign-in (no OIDC issuer). Default `defenseclaw-auth-delegator-<namespace>-<release>` |
 | `gateway.adminGroups` | Groups whose members are DefenseClaw administrators (`--admin-groups`). Adds to `config.substrate.identity.admin_groups` |
 | `gateway.oidcCA.configMap` or `.secret`, `gateway.oidcCA.key` | The trust bundle of a private OIDC issuer, from a ConfigMap or a Secret (the Secret wins; key default `ca.crt`). Mounted read-only at `/etc/defenseclaw/oidc-ca/`, and `--oidc-ca-file` is set |
-| `gateway.extraArgs` | Flags added to the gateway's serve flags, for example `--chain-retention=48h`. The chain egress action is not a flag: set `config.substrate.chain_egress_action` |
-| `gateway.extraEnv`, `gateway.extraVolumes`, `gateway.extraVolumeMounts` | Added to the gateway container and pod |
-| `gateway.args` | Replaces the whole argument list (`serve --substrate ...` included). Experts only; use `gateway.extraArgs` to add a flag |
-| `controller.templateRegistrySecret` | A `kubernetes.io/dockerconfigjson` Secret with logins for private template registries, mounted in the controller and the gateway. Empty reads registries anonymously |
-| `bundles.oci.enabled`, `bundles.oci.stages`, `bundles.oci.timeout`, `bundles.oci.authHosts` | **Preview.** Off by default. The controller pulls a stage's signed policy bundle by digest from an OCI registry; the chart writes `substrate.bundles.oci` for you unless `config` sets it. Needs `bundles.enabled` and at least one stage (`stage`, `ref`, `atespaces`) |
-| `bundles.oci.credentialsSecret`, `bundles.oci.ca.configMap` or `bundles.oci.ca.secret`, `bundles.oci.ca.key` | **Preview.** A `kubernetes.io/dockerconfigjson` Secret with the registry login, and a PEM CA file for a private registry (a ConfigMap or a Secret, not both; key `ca.crt` by default). Both are mounted read-only in the controller only, and set `credentials_file` and `ca_file`. Without them the pull is anonymous and trusts the system roots |
+| `gateway.extraArgs`, `gateway.extraEnv`, `gateway.extraVolumes`, `gateway.extraVolumeMounts` | Flags added to the gateway's serve flags (for example `--chain-retention=48h`), and extra environment, volumes and mounts. The chain egress action is not a flag: set `config.substrate.chain_egress_action` |
+| `gateway.args` | Replaces the whole argument list (`serve --substrate ...` included). Experts only |
+| `controller.templateRegistrySecret`, `controller.templateAnchorsSecret` | A `kubernetes.io/dockerconfigjson` Secret with logins for private template registries (empty reads anonymously), and the admin-only Secret with the template trust anchors (default `defenseclaw-template-anchors`) |
+| `bundles.enabled`, `bundles.anchorsSecret`, `bundles.inbox` | **Preview.** Turn on signed policy bundles, the trust anchors Secret (default `defenseclaw-bundle-anchors`) and the inbox ConfigMap (default `defenseclaw-bundle-inbox`) |
+| `bundles.oci.enabled`, `.stages`, `.timeout`, `.authHosts` | **Preview.** Off by default. The controller pulls a stage's signed policy bundle by digest from an OCI registry; the chart writes `substrate.bundles.oci` unless `config` sets it. Needs `bundles.enabled` and at least one stage (`stage`, `ref`, `atespaces`) |
+| `bundles.oci.credentialsSecret`, `bundles.oci.ca.configMap` or `.secret`, `bundles.oci.ca.key` | **Preview.** A `kubernetes.io/dockerconfigjson` Secret with the registry login, and a PEM CA file for a private registry (a ConfigMap or a Secret, not both; key `ca.crt`). Both are mounted read-only in the controller only. Without them the pull is anonymous and trusts the system roots |
 | `serviceAccounts.annotations`, `serviceAccounts.componentAnnotations.<gateway\|controller\|callout>` | Annotations on every ServiceAccount, and on one component's (merged over the first), for example an IRSA role on `gateway` and `controller` only |
 | `leader.store.size`, `leader.store.keepOnUninstall` | The leader's volume |
-| `controller.templateAnchorsSecret` | The admin-only Secret with the template trust anchors. Default `defenseclaw-template-anchors` |
 | `callout.judge.tokenSecret` | The callout's token for the MCP tool-rules route. Default `defenseclaw-callout-judge`, which the chart creates. `""` turns the route off: MCP tool calls then raise an alert, and a managed install refuses them |
 | `callout.actorSecrets.secretName` | A Secret whose keys are the values profiles' `actor_secrets` expose. Mounted in the callout and the gateway only |
 | `admin.expose.type`, `admin.expose.ingress.*`, `admin.url`, `admin.tlsSecretName` | How laptops reach the admin Service, and the https address published for `login --kube` |
 | `substrate.credentialProvider.createUserSecretsNamespace` | Preview. Creates the namespace of `substrate.self_service_secrets.namespace` when self-service secrets are on. Default `true`; `false` when the namespace already exists |
-| `substrate.credentialProvider.secretsNamespace` | The namespace that holds the per-actor secret copies. Default `defenseclaw-actor-secrets`. Two releases in one cluster, for example a managed one next to an open-source one, each need their own. Only one of them can register the egress callout, because Substrate has one callout slot |
-| `substrate.actorKeys.url` | Sets `substrate.identity.keys_url`. Empty is the `idp` Service |
-| `substrate.actorKeys.caConfigMap` | A ConfigMap (key `ca.crt`) with the CA of the keys URL, mounted on the gateway as `keys_ca_file`. Empty is the servicedns trust bundle |
-| `networkPolicy.egress.extra` | Extra NetworkPolicy egress rules for every pod with an egress limit (gateway, leader, callout, controller). The default allows DNS, the Kubernetes and Substrate APIs, the release's own Services, OTLP and model providers on 443 only. Use it for a private OIDC issuer, a private registry or EKS Pod Identity. See [the EKS page](/docs/substrate/eks#attested-templates-in-a-private-registry) |
-| `networkPolicy.adminFrom` | Who can reach the admin Service |
-| `clusterName` | The cluster name on the gateway's telemetry (the `k8s.cluster.name` resource attribute; `k8s.namespace.name` comes from the pod). Empty leaves it out |
-| `metrics.prometheusRule.enabled` | Install the alert rules |
-| `metrics.prometheusRule.namespaceLabel` | The Prometheus label that carries the `k8s.namespace.name` resource attribute. Empty (the default): the alerts on the `defenseclaw.substrate.*` metrics read every release's series, which works with any OTLP receiver. Set it to `k8s_namespace_name` so they select this release's namespace and releases that share a Prometheus don't alert on each other, after you promote the attribute where your metrics enter Prometheus (`otlp.promote_resource_attributes`, or the collector's `resource_to_telemetry_conversion`). Without the promotion the label is absent and those alerts never fire |
-| `homeSizeLimit` | The disk volume each pod keeps its local audit database in (`4Gi`; `managed.dataSizeLimit` in managed mode; `homeMedium: Memory` makes it a memory volume). It must hold `config.observability.local.max_store_mb` twice over plus 256 MiB. When the store outgrows a disk volume, the kubelet evicts the pod and the store is lost; only a memory volume or a full node disk gives `ALERT audit_store_full` in the gateway log, with hooks that need an audit record failing closed. It is lost when the pod is replaced. See [Turn on OTLP export](#turn-on-otlp-export) |
+| `substrate.credentialProvider.secretsNamespace` | The namespace that holds the per-actor secret copies. Default `defenseclaw-actor-secrets`. Two releases in one cluster each need their own, and only one can register the egress callout, because Substrate has one callout slot |
+| `networkPolicy.egress.extra` | Extra NetworkPolicy egress rules for every pod with an egress limit. The default allows DNS, the Kubernetes and Substrate APIs, the release's own Services and OTLP, and, for every pod but the callout, any address on ports 443 and 6443. Use it for a private OIDC issuer, a private registry or EKS Pod Identity. See [the EKS page](/docs/substrate/eks#a-private-oidc-issuer) |
+| `networkPolicy.egress.otlpPorts`, `networkPolicy.adminFrom` | The OTLP ports the egress policy allows (4317 and 4318), and who can reach the admin Service |
+| `clusterName` | The cluster name on the gateway's telemetry (the `k8s.cluster.name` resource attribute). Empty leaves it out |
+| `metrics.prometheusRule.enabled`, `.namespaceLabel` | Install the alert rules. `namespaceLabel` is the Prometheus label that carries `k8s.namespace.name`. Empty (the default): the alerts read every release's series. Set it to `k8s_namespace_name`, after you promote the attribute where your metrics enter Prometheus, so releases that share a Prometheus don't alert on each other. Without the promotion the label is absent and those alerts never fire |
+| `homeSizeLimit`, `homeMedium` | The volume each pod keeps its local audit database in (`4Gi`; `managed.dataSizeLimit` in managed mode; `homeMedium: Memory` makes it a memory volume). It must hold `config.observability.local.max_store_mb` twice over plus 256 MiB. When the store outgrows a disk volume, the kubelet evicts the pod and the store is lost. See [Turn on OTLP export](#turn-on-otlp-export) |
 | `observability.local.enabled` | A local collector for trying the chart, and a destination `chart-collector` that exports to it. See [Turn on OTLP export](#turn-on-otlp-export) |
 
 ## Turn on OTLP export
 
-On Agent Substrate, export is the audit record. Each gateway pod keeps a local audit database in a pod volume (an `emptyDir` on disk, or in memory with `homeMedium: Memory`). It is lost when the pod is replaced, for example by a rollout, an eviction or a node move, and each replica holds only the requests it handled. The chart has no persistent volume for it: a volume per replica would still split the history across replicas. Send the records to a collector or a SIEM that keeps them. A gateway started without an export destination logs `no export destination` once.
+On Agent Substrate, export is the audit record. Each gateway pod keeps a local audit database in a pod volume, lost when the pod is replaced, and each replica holds only the requests it handled. The chart has no persistent volume for it. Send the records to a collector or a SIEM that keeps them. A gateway started without an export destination logs `no export destination` once.
 
-Export destinations go under `config.observability.destinations` in the chart values. The chart renders `config` into the `defenseclaw-config` ConfigMap, and the gateway reads it from there. There is no `config.otel` key.
+Destinations go under `config.observability.destinations` in the chart values (there is no `config.otel` key). Kinds and fields are on [Destinations](/docs/observability/destinations).
 
 ```yaml
 config:
@@ -346,22 +571,15 @@ config:
           allow_private_networks: true
 ```
 
-- **TLS.** An `http://` endpoint needs `tls.insecure: true`. An `https://` endpoint must not set it. `config validate` refuses a mismatch.
-- **Private addresses.** A Kubernetes Service name resolves to a cluster address, and on most clusters that address is private. The gateway sends to a loopback or private address only when the destination sets `network_safety.allow_private_networks: true`. For an address in 100.64.0.0/10, set `network_safety.allow_cgnat: true`. Without the option, the gateway still starts. It runs without that destination and logs one line that names the destination and the option.
-- **Protocol.** `protocol` defaults to `grpc`, the collector's port 4317. For port 4318, set `protocol: http/protobuf`.
-- **Network policy.** The chart's egress policy allows OTLP on ports 4317 and 4318 (`networkPolicy.egress.otlpPorts`). Add other ports there.
+| Setting | What to know |
+|---|---|
+| TLS | An `http://` endpoint needs `tls.insecure: true`. An `https://` endpoint must not set it. `config validate` refuses a mismatch |
+| Private addresses | A Kubernetes Service name usually resolves to a private address. The gateway sends there only when the destination sets `network_safety.allow_private_networks: true` (`allow_cgnat: true` for 100.64.0.0/10). Without it the gateway still starts, runs without that destination and logs one line that names the destination and the option |
+| Protocol | `grpc` (the default) is for the collector's port 4317. For port 4318, set `protocol: http/protobuf` |
+| Network policy | The chart's egress policy allows OTLP on ports 4317 and 4318 (`networkPolicy.egress.otlpPorts`). Add other ports there |
 
-`defenseclaw-gateway config validate` warns about the last two mistakes. `private_service_endpoint` is a Service name without `allow_private_networks`. `otlp_protocol_port` is `grpc` on port 4318.
-
-To try it out, set `observability.local.enabled: true`. The chart then installs a collector that prints what it receives, and adds a destination `chart-collector` that points at it with the settings above. If you name your own destination `chart-collector`, the chart keeps yours.
-
-Check that it works:
-
-1. `defenseclaw substrate status --cluster --install-file install.yaml` shows every gateway replica ready.
-2. If a gateway pod restarts instead, `kubectl -n <namespace> logs deploy/defenseclaw-gateway --previous` names the destination and the cause, for example `observability v8 bootstrap failed: runtime_unavailable: destination "my-collector": ...`.
-3. A line `observability destination "my-collector": endpoint host ...` in the gateway log means the destination is not sending. The line says why: the option to set, or a host that does not resolve.
-4. With the local collector, `kubectl -n <namespace> logs deploy/defenseclaw-otel-collector` shows the records arriving.
+`defenseclaw-gateway config validate` warns about the last two mistakes (`private_service_endpoint`, `otlp_protocol_port`). To try it out, set `observability.local.enabled: true`: the chart installs a collector that prints what it receives and adds a destination `chart-collector` that points at it (a destination you name `chart-collector` wins). A destination that cannot start is in [Troubleshooting](/docs/substrate/troubleshooting#the-gateway-pods-restart-with-observability-v8-bootstrap-failed).
 
 ## Telemetry
 
-The new attributes, families and metrics are in [Sandbox telemetry](/docs/observability/sandbox-telemetry#agent-substrate). Metrics carry no actor, atespace or person labels.
+The attributes, families and metrics are in [Sandbox telemetry](/docs/observability/sandbox-telemetry#agent-substrate). Metrics carry no actor, atespace or person labels.

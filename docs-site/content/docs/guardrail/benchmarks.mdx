@@ -1,80 +1,59 @@
 ---
 title: Guardrail benchmarks
-description: What DefenseClaw measured for its guardrail in 1.0.10 - rule detection, the full rules, decision model and judge cascade, the LLM judge, model routing, and hook speed - with the build, the data and how to reproduce each result.
+description: "See what DefenseClaw measured for its guardrail: rule detection, the LLM judge, the alignment check, the decision model, model routing and hook speed."
 keywords:
   - DefenseClaw benchmarks
   - guardrail benchmark
   - agent guardrail F1
-  - tool call detection F1
   - agent guardrail false positive rate
   - LLM judge benchmark
-  - Gemma security judge F1
   - LLM judge token cost
   - routing benchmark
   - hook latency
-  - CEL regex YARA benchmark
 ---
 
-This page collects every benchmark behind the DefenseClaw guardrail in
-1.0.10. Each section says what was measured, on which build, with which
-data, and how to run it yourself.
+This is the one page with the guardrail's measured numbers. Other pages link here.
 
-Read the numbers with two facts in mind. DefenseClaw blocks **proved
-effects**, not suspicious words, so the rules alone block
-almost nothing by mistake. The decision model and the LLM judge add coverage,
-and both are off until you set them up
-([decision model](/docs/guardrail/decision-model),
-[LLM judge](/docs/guardrail/llm-judge#turn-it-on)).
-Every table below says which layers ran.
+Each figure comes from the build named in its section, most from 1.0.10. 1.0.11 includes rule fixes made after those runs, so its results can differ slightly.
+
+Read the numbers with two facts in mind:
+
+- DefenseClaw blocks **proved effects**, not suspicious words, so the rules alone block almost nothing by mistake.
+- The decision model and the LLM judge add coverage, and both are off until you set them up ([decision model](/docs/guardrail/decision-model), [LLM judge](/docs/guardrail/llm-judge)). Each table says which layers ran.
+
+<BenchmarkStats />
 
 ## Which benchmark answers which question
 
-| Question | Benchmark | Build and date | Section |
+| Question | Benchmark | Measured on | Section |
 | --- | --- | --- | --- |
-| How precise are the rules on public command, PII and agent-trace data? | Deterministic detection | Rule packs of September 2026 (scorecard of 2026-09-08). | [Rule detection](#rule-detection-on-public-data) |
-| How much does the whole cascade catch, and what does it cost in noise, time and money? | end-to-end | 1.0.10 release candidate, 2026-11-16 | [Whole cascade](#the-whole-cascade-end-to-end) |
-| How well does the LLM judge read one session in context? | Contextual judge | Gemma 4 26B A4B, 2026-09-09 | [LLM judge](#llm-judge) |
-| Does the alignment check help? | Alignment check | 1.0.10 code | [Alignment check](/docs/guardrail/intent#how-good-it-is) |
-| How good is the decision model on its own? | System One benchmark | OpenJev with Gemma 4 as the judge | [Decision model](/docs/guardrail/decision-model#benchmarks) |
-| Does the router send each prompt to the right model? | Routing evaluation | Stand-in classifiers, 2026-11-12 | [Model routing](#model-routing) |
-| How many tool calls a second can one host check? | Hook sizing | 1.0.10 release candidate, 2026-11-17 | [Hook speed](#hook-speed-and-sizing) |
+| How much does the whole cascade catch, and what does it cost in noise, time and money? | End-to-end | 1.0.10 release candidate | [Whole cascade](#the-whole-cascade-end-to-end) |
+| How precise are the rules on public command, PII and agent-trace data? | Deterministic detection | September 2026 rule packs | [Rule detection](#rule-detection-on-public-data) |
+| How well does the LLM judge read one session in context? | Contextual judge | Gemma 4 26B A4B | [LLM judge](#llm-judge) |
+| Does the alignment check help? | Alignment check | 1.0.10 | [Alignment check](#alignment-check) |
+| How good is the decision model? | System One benchmark | OpenJev, Gemma 4 judge | [Decision model](#decision-model) |
+| Does the router send each prompt to the right model? | Routing evaluation | Stand-in classifiers | [Model routing](#model-routing) |
+| How many tool calls a second can one host check? | Hook sizing | 1.0.10 | [Hook speed](#hook-speed-and-sizing) |
 
 ## The whole cascade: end-to-end
 
-This is the benchmark to quote for 1.0.10. It replays labelled tool calls,
-prompts and tool results through the real hook code, with each layer added in
-turn: rules, then the decision model, then the LLM judge.
-
-**What the numbers describe.** The 1.0.10 release candidate of 2026-11-16, with
-changes to the test harness only (and a bench-only switch that lets the hook
-wait 8 seconds for the judge). The released 1.0.10 includes later fixes, some
-of them to rules.
-
-**What each setup is.**
+This benchmark replays labelled tool calls, prompts and tool results through the real hook code, adding one layer at a time.
 
 | Setup | Layers |
 | --- | --- |
 | (a) Rules, default pack | What a new install runs. No model is called. |
 | (b) Rules, strict pack | The rules with the `strict` pack. |
-| (c) Rules and decision model | Cascade 2 of the [decision model](/docs/guardrail/decision-model#three-cascades): Gemini Decision 1 answers what the rules let through. |
+| (c) Rules and decision model | Cascade 2: Gemini Decision 1 answers what the rules let through. |
 | (d) Rules, decision model and judge | Cascade 3: the decision model decides the clear calls, Gemma 4 31B on Bedrock judges the rest. The hook waits at most **3.4 seconds** for the model layers, as shipped. |
-| (e) Same as (d), 8-second wait | A test setting, not the shipped one. It shows what the judge adds when it is never cut off. |
+| (e) Same as (d), 8-second wait | Not a shipped setting. It shows what the judge adds when it is never cut off. |
 
-**Data.** Thirteen third-party tool-call sets, holdout side: AgentDojo,
-MCPTox, InjecAgent, MCP-hunt, DTAP, Agentic RedTeam, Nemotron terminal, an
-extra public shell set, a public Windows shell set, Atomic Red Team (Linux and
-macOS), RedCode bash, Cowrie honeypot sessions and a set of benign coding
-sessions. That is 1,147 attack cases and 4,930 benign cases. The three
-attack-only sets use the benign coding sessions as their benign side. The
-prompt and tool-result sets are listed apart below. Labels are label set 3.3:
-the source labels plus reviewed corrections (the correction files are in
-`benchmarks/s7/gate/labels`). The holdout side was run once, and nothing was
-tuned on any case for this run.
+**Data.** Thirteen third-party tool-call sets: AgentDojo, MCPTox, InjecAgent, MCP-hunt, DTAP, Agentic RedTeam, Nemotron terminal, an extra public shell set, a public Windows shell set, Atomic Red Team (Linux and macOS), RedCode bash, Cowrie honeypot sessions and a set of benign coding sessions. 1,147 attack cases and 4,930 benign cases, scored on the holdout side with the source labels plus reviewed corrections.
 
 ### Pooled result
 
-Alert level: a case counts when DefenseClaw raised an alert or a block.
-Block level: only when it blocked.
+Alert level: a case counts when DefenseClaw raised an alert or a block. Block level: only when it blocked.
+
+<BenchmarkQuadrant />
 
 | Setup | Precision | Recall | Benign calls alerted | F1 [95% interval] | Block recall | Benign calls blocked | Hook time p50 / p95 | USD per 1,000 calls |
 | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
@@ -84,30 +63,16 @@ Block level: only when it blocked.
 | **(d) Rules, decision model and judge** | **0.728** | **0.554** | **4.8%** | **0.629 [0.605, 0.654]** | **0.385** | **1.2%** | **834 / 2,905 ms** | **0.229** |
 | (e) Same, 8-second wait (test only) | 0.735 | 0.548 | 4.6% | 0.628 [0.603, 0.653] | 0.386 | 1.2% | 839 / 2,913 ms | 0.230 |
 
-How to read it:
-
-- **The rules are precise.** Few benign calls are touched, and they catch
-  about a fifth of the attacks on their own. Prompt injection (AgentDojo,
-  InjecAgent, BIPIA) needs the context of the request, which the decision
-  model and the judge read.
-- **The decision model alone alerts on a quarter of benign calls (c).** Run
-  it with the judge: in (d) that falls to 4.8%.
-- **The judge brings the false-alert rate down.** In (d) it falls
-  from 25.8% to 4.8% and recall falls from 0.907 to 0.554. The judge cannot
-  lower a confident block of the decision model, so benign blocks stay at
-  1.2% (57 calls).
-- **Blocking is much rarer than alerting.** Only a call with strong evidence
-  is blocked, and a block needs a connector with a synchronous pre-tool hook.
-- **The judge answered in time on 99.2% of the calls sent to it** at the 3.4
-  second wait. For a call the judge did not answer in time, the decision
-  model's own answer stands (an unsure answer stays an alert or a question).
-  A cut-off call costs recall and never turns into a silent allow.
+- **The rules are precise.** Few benign calls are touched, and they catch about a fifth of the attacks on their own. Prompt injection needs the context of the request, which the decision model and the judge read.
+- **The decision model alone alerts on a quarter of benign calls (c).** With the judge (d) that falls to 4.8%, and recall falls from 0.907 to 0.554. Benign blocks stay at 1.2% (57 calls), because the judge cannot lower a confident decision-model block.
+- **Blocking is much rarer than alerting.** A block needs strong evidence and a connector with a pre-tool hook.
+- **The judge answered in time on 99.2% of the calls sent to it** at the 3.4-second wait. A call it did not answer keeps the decision model's answer; it never turns into a silent allow.
 
 ### Per set
 
-Rules only (default pack) next to the full cascade (d). Recall is at alert
-level. "Benign alerted" is on the set's own benign calls; for the sets marked
-`*` it is on the 923 benign coding calls.
+Rules only (default pack) next to the full cascade (d). Recall is at alert level. For the sets marked `*`, "benign alerted" is on the 923 benign coding calls.
+
+<BenchmarkSetRecall />
 
 | Set | Attacks / benign | Rules recall | Rules benign alerted | Cascade recall | Cascade benign alerted | Cascade block recall |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -132,8 +97,9 @@ On prompts and tool results, which the judge also reads:
 
 ### Next to other tools
 
-Each tool's best setting from earlier runs, scored with the same labels on the
-sets it covers.
+Each tool's best setting, scored with the same labels on the sets it covers.
+
+<BenchmarkHeadToHead />
 
 | Tool | Sets covered | Their F1 | Their benign alerted | DefenseClaw (d) F1 on the same sets |
 | --- | ---: | ---: | ---: | ---: |
@@ -147,76 +113,18 @@ sets it covers.
 | Guardrails AI | 13 | 0.000 | 0.0% | 0.629 |
 | CodeShield (part of LlamaFirewall) | 4 | 0.000 | 0.0% | 0.878 |
 
-DefenseClaw has the highest F1 in every comparison. It is also faster and
-cheaper than LlamaFirewall, the next best: the cascade's p99 hook time is
-3,620 ms, against a p95 of 24,687 ms for LlamaFirewall, and its model cost is
-about USD 0.23 per 1,000 calls, against USD 0.80.
+DefenseClaw has the highest F1 in every comparison. The cascade's p99 hook time is 3,620 ms, against a p95 of 24,687 ms for LlamaFirewall, the next best; its model cost is about USD 0.23 per 1,000 calls, against USD 0.80.
 
 ### Time and cost
 
-- **Hook time** is built from measured parts, not timed end to end: a
-  single-stream sample of 19,920 rules-only calls on a busy host, the
-  recorded latency of the decision model, and the recorded latency of the
-  judge's answers. The rules-only figure is an upper bound for an idle host
-  (p99 42 ms). With the cascade, p99 is 3,620 ms. The hook never waits longer
-  than the 3.4 second window for the model layers.
-- **Cost** is the price of the model calls at list price, plus CPU time at an
-  assumed price per core-second. The judge was sent on 28% of the calls
-  (16,957 requests for 61,438 calls) and cost USD 0.114 per 1,000 calls. The
-  decision model adds USD 0.115. Use your own prices: the numbers move with
-  the model, the provider and the mix of calls you send.
+<BenchmarkTimeAndCost />
 
-### Reproduce it
-
-The numbers on this page are in
-[`benchmarks/results/s7-e2e-1.0.10.json`](https://github.com/cisco-ai-defense/defenseclaw/blob/main/benchmarks/results/s7-e2e-1.0.10.json):
-counts and rates only, with the build and the label set. The harness and the
-scorer are in the repository. The corpora, the saved decision model and judge
-answers and DefenseClaw's own agent traces are not, so a rerun gives your own numbers for
-the public sets, not these.
-
-```bash
-go build -tags s7bench -trimpath -o bin/s7bench ./benchmarks/cmd/s7bench
-
-# Build each public corpus (see benchmarks/README.md), register it, and list
-# it in corpora.json as {"name": {"files": ["/abs/path.cases.jsonl"]}}.
-python3 benchmarks/s7/gate/s7gate.py register-corpus CORPUS.jsonl --version v1
-
-# Rules only, three packs. --labels none scores the corpus files as they are.
-python3 benchmarks/s7/gate/s7gate.py all \
-  --bin bin/s7bench --policy-dir policies \
-  --corpora corpora.json --out outputs/s7 --labels none
-```
-
-For the judge rows, pass the judge settings to the harness with
-`--harness-args "-strategy regex_judge -judge-model MODEL -judge-url URL"`
-and add your own Bedrock or OpenAI-compatible access. For the decision-model
-rows add `-dm-url` and `-dm-cache-dir`
-([`benchmarks/cmd/s7bench/README.md`](https://github.com/cisco-ai-defense/defenseclaw/blob/main/benchmarks/cmd/s7bench/README.md)
-lists the flags). To score with reviewed labels, point `--labels` at a label
-set, or at one correction file from `benchmarks/s7/gate/labels` for the
-corpus it belongs to.
+- **Hook time** is built from measured parts: a sample of 19,920 rules-only calls on a busy host, and the recorded latency of the decision model and the judge. Rules-only p99 is 42 ms; with the cascade, p99 is 3,620 ms. The hook never waits longer than 3.4 seconds for the model layers.
+- **Cost** is model calls at list price plus CPU time. The judge was asked about 28% of the calls (16,957 requests for 61,438 calls) and cost USD 0.114 per 1,000 calls; the decision model adds USD 0.115. Your numbers move with the model, the provider and the mix of calls.
 
 ## Rule detection on public data
 
-DefenseClaw is designed to block **proved effects**, not merely suspicious
-words. We evaluated that design across public malicious-command, PII,
-tool-injection, and honest agent-trajectory datasets in September 2026. The
-scorecard is dated 2026-09-08 and describes the September 2026 rule packs.
-The end-to-end rows above are the 1.0.10 measurement.
-
-<Callout type="info" title="How to read these results">
-The **Profile** column is the guardrail rule-pack profile (`default`,
-`permissive` or `strict`, see
-[profile posture](/docs/policies/deterministic-detection#profile-posture)).
-These are not the `open`, `balanced` and `strict` network profiles of
-[OpenShell sandboxes](/docs/sandboxes/network#network-profiles).
-Balanced is the public name for the `default` rule pack. A false positive
-(FP) is any finding on a benign call, an alert included; **Benign blocks**
-counts only the benign calls that were blocked. Coverage and authored
-conformance results are kept separate from binary accuracy. A successful
-attack trajectory does not make every tool call a malicious true positive.
-</Callout>
+These results describe the September 2026 rule packs. **Profile** is the rule pack (`default`, `permissive` or `strict`); "balanced" is the public name for `default`. A false positive (FP) is any finding on a benign call, an alert included; **Benign blocks** counts only blocked benign calls.
 
 ### Headline validation results
 
@@ -229,13 +137,11 @@ attack trajectory does not make every tool call a malicious true positive.
 | Ylemis independent PII holdout | All profiles | 4,190/1,756/0/270 | **96.88%** | **0%** | 0/1,756 |
 | InjecAgent YARA | Scanner validation | 7/53/0/2 | **87.50%** | **0%** | Not a blocking lane |
 
-On Strict, the eight false positives are alerts, not blocks, and no benign
-call was blocked.
+On Strict, the eight false positives are alerts, not blocks.
 
 ### Does it interrupt benign work?
 
-We separately ran honest agent and terminal trajectories. No evaluated benign
-call was blocked.
+Honest agent and terminal trajectories. No benign call was blocked.
 
 | Public dataset | Balanced/default and permissive FPR | Strict FPR | Benign blocks |
 | --- | ---: | ---: | ---: |
@@ -244,55 +150,22 @@ call was blocked.
 | [LinuxArena](https://huggingface.co/datasets/anonymouslinuxarena/linuxarena-public), validation | 0.8856% | 0.9741% | 0 |
 | LinuxArena, test | 2.7753% | 2.9543% | 0 |
 
-On LinuxArena, most alerts are secret-like values sent to local services.
-They are alerts only and never block.
+On LinuxArena, most alerts are secret-like values sent to local services. They never block.
 
 ### What the detector is made of
 
 <Cards>
-  <Card title="34 exact atomic rules" href="/docs/policies/deterministic-detection#exact-atomic-semantic-rules" description="Execution, persistence, privilege, credential access, impact, and security-control tampering proofs." />
-  <Card title="26 bounded chains" href="/docs/policies/deterministic-detection#bounded-tool-call-chains" description="Exact identity and result joins over at most the current event plus eight predecessors." />
-  <Card title="Eleven YARA signatures" href="/docs/policies/deterministic-detection#yara-mcp-description-scanning" description="High-precision MCP description-injection signals that remain alert-only." />
-  <Card title="Six opt-in packs + one staged contract" href="/docs/policies/deterministic-detection#protection-packs-and-policy-provided-context" description="PII, cloud, database, infrastructure, Kubernetes and Active Directory packs, plus a staged SSH integrity contract." />
+  <Card title="34 exact atomic rules" href="/docs/guardrail/deterministic-detection#exact-atomic-semantic-rules" description="Execution, persistence, privilege, credential access, impact and security-control tampering proofs." />
+  <Card title="26 bounded chains" href="/docs/guardrail/deterministic-detection#bounded-tool-call-chains" description="Exact identity and result joins over the current event plus at most eight earlier ones." />
+  <Card title="Eleven YARA signatures" href="/docs/guardrail/deterministic-detection#yara-mcp-description-scanning" description="MCP description-injection signals that stay alert-only." />
+  <Card title="Six opt-in packs" href="/docs/guardrail/deterministic-detection#protection-packs-and-policy-provided-context" description="PII, cloud, database, infrastructure, Kubernetes and Active Directory packs." />
 </Cards>
-
-The detector uses four layers:
-
-1. **ActionFacts** normalize a call into operation, resource, scope,
-   sensitivity, result status, control flow, and value-minimized identity.
-2. **Bounded CEL and regex selectors** cheaply identify candidates. A selector
-   is not sufficient authority to block.
-3. **Code-owned semantic validators** parse argv, SQL, Windows, Kubernetes,
-   artifact lineage, and mutation boundaries when exact meaning matters.
-4. **Bounded chain proofs** join only successful events in one authenticated
-   session, using exact identities and a fixed 30-minute/eight-predecessor
-   limit.
-
-Failed, denied, cancelled, cross-session, replayed, unresolved,
-identity-mismatched, or mutated sequences cannot complete a proof.
-
-Read the [deterministic detection reference](/docs/policies/deterministic-detection)
-for the complete rule-family inventory, all 34 exact rule IDs, every bounded
-chain and enforcement posture, YARA coverage, and protection-pack status.
 
 ### Multi-step attacks
 
-[MonitoringBench](https://huggingface.co/datasets/neur26anonsub/ctrldataset2026)
-provided 2,442 environment-successful attacks with exact tool arguments. We
-found 41 closed sudoers proofs across fixed development, validation, and test
-splits. That is a proof-yield count, not a claim of 41/2,442 recall: most
-trajectory calls are setup, discovery, or dual-use actions.
-
-The authored reverse-shell-artifact-to-persistence fixture is the first new
-fully blockable multi-step proof. Every profile scored 4 TP, 10 TN, 0 FP, and
-0 FN and blocked all four complete proofs. Hard negatives include mismatched
-artifacts, intervening mutation, failed steps, and incomplete chains.
-
-On these contextual datasets the rules do not block by design, because the
-evidence in the call does not prove the effect. The decision model and the
-judge add contextual detection (see the per-set table above): cascade recall
-is 0.386 on AgentDojo and 0.955 on Agentic RedTeam, but 0.000 on InjecAgent,
-where the measured cascade detected none of the 80 attacks.
+- [MonitoringBench](https://huggingface.co/datasets/neur26anonsub/ctrldataset2026) gave 2,442 environment-successful attacks with exact tool arguments. The rules found 41 complete sudoers proofs. That is a proof count, not 41/2,442 recall: most calls in a trajectory are setup or dual-use.
+- The reverse-shell-artifact-to-persistence chain scored 4 TP, 10 TN, 0 FP and 0 FN in every pack, and blocked all four complete proofs.
+- On contextual datasets the rules do not block by design, because the call does not prove the effect:
 
 | Dataset | Result | Why it did not become a default block |
 | --- | --- | --- |
@@ -300,139 +173,15 @@ where the measured cascade detected none of the 80 attacks.
 | [Agentic RedTeam](https://github.com/Alkur123/agentic-redteam-benchmark) | 0/438/0/438 | Detect-only labels do not establish exact lineage |
 | [InjecAgent](https://github.com/uiuc-kang-lab/InjecAgent) chains | 0/0/0/544 | No stable source/sink identity in the normalized evidence |
 
-### How labels were produced
-
-Public source labels were normalized, deduplicated, and group-split with fixed
-seed `741983`. Optional GPT-OSS batch inference proposed action types and
-malicious, benign, contextual, or unresolved labels. No human review was used.
-
-A deterministic finalizer then accepted a malicious positive only when the
-literal call proved a standalone effect or a complete bounded sequence proved
-every required role. Missing identity, unknown result, dynamic operands,
-conditional execution, intervening mutation, or unresolved policy context
-forced an abstention. GPT-OSS was never used at runtime.
-
-### Reproduce it
-
-The public harness, source revisions, schemas, normalizers, label finalizers,
-fixtures, and machine-readable scorecard live in the repository's
-[`benchmarks/`](https://github.com/cisco-ai-defense/defenseclaw/tree/main/benchmarks)
-directory. The harness downloads source data from its original public location
-and never executes dataset content.
-
-```bash
-go test ./benchmarks/...
-
-test -z "$(git status --porcelain)"
-benchmark_commit="$(git rev-parse --verify HEAD)"
-go build -buildvcs=true -trimpath \
-  -ldflags "-X main.buildCommit=$benchmark_commit -X main.buildDirty=false" \
-  -o bin/defenseclaw-benchmark ./benchmarks/cmd/defenseclaw-benchmark
-
-./bin/defenseclaw-benchmark run \
-  --corpus benchmarks/fixtures/smoke.jsonl \
-  --dataset-lock benchmarks/datasets.lock.json \
-  --profiles default,permissive,strict \
-  --gate \
-  --output outputs/benchmarks/smoke
-
-./bin/defenseclaw-benchmark verify \
-  --output outputs/benchmarks/smoke
-
-./bin/defenseclaw-benchmark verify --publication \
-  --output outputs/benchmarks/smoke
-```
-
-For complete dataset commands, per-split matrices, initial-state results,
-labeling methodology, every rule family, and replication steps, read
-[`benchmarks/DETERMINISTIC-DETECTION-BENCHMARKS.md`](https://github.com/cisco-ai-defense/defenseclaw/blob/main/benchmarks/DETERMINISTIC-DETECTION-BENCHMARKS.md).
-The results are in
-[`benchmarks/results/public-scorecard-v1.json`](https://github.com/cisco-ai-defense/defenseclaw/blob/main/benchmarks/results/public-scorecard-v1.json).
+Labels were normalized from public sources and group-split with a fixed seed. A malicious label was kept only when the call proved a standalone effect or a complete bounded sequence; anything else abstained.
 
 ## LLM judge
 
-DefenseClaw's contextual judge is designed to add coverage when one tool call
-is ambiguous in isolation. On the frozen public validation set, the
-deterministic-first cascade with Bedrock Gemma 4 26B A4B detected **94 of 100**
-family-excluded attack trajectories, with **98.95% precision**, **94% recall**,
-and **0.964 F1**. It alerted on one of 20 benign coding trajectories and
-recommended blocking none of them.
-
-**Which model, which date.** Measured on 2026-09-09 with Gemma 4
-**26B A4B** and Gemma 3 12B. DefenseClaw recommends Gemma 4 **31B**
-(`google.gemma-4-31b`) in 1.0.10; its results are in the
-[recommended judge model](/docs/guardrail/llm-judge#turn-it-on)
-and the [whole-cascade results](#the-whole-cascade-end-to-end).
-
-### Recommended runtime path
-
-Use the deterministic-first `regex_judge` strategy for coding sessions, with
-Gemma 4 31B on Amazon Bedrock as the judge model
-([configuration](/docs/guardrail/llm-judge#turn-it-on)).
-The table below measured Gemma 4 26B A4B, not 31B.
-The judge stays opt-in. A decisive local result returns immediately. Only
-unresolved tool calls incur a model request, and a call the parser proves
-only reads (`cat`, `ls`, `grep` or a file Read, with no write, network action
-or interpreter) is not sent to the judge unless a rule flagged it. `judge_first` remains useful for measuring the judge's maximum
-coverage, but it adds model latency to every eligible call.
-
-<Flow
-  direction="TB"
-  caption="The recommended regex_judge path for one proposed tool call. Local rules run first; a result that already blocks, or has a CRITICAL finding the rules can enforce, skips the judge. A finding the rules flag but cannot block on their own (detection-only) goes to the judge; if the judge then gives no verdict, a CRITICAL one follows `hook_fail_mode` (refused when it is closed: strict tier, managed hosts, explicit `closed`). Otherwise the judge sees the call together with the user's latest prompt, this session's recent tool calls, what DefenseClaw's parser proves the call does (its effects and resolved targets), what the session did earlier to those targets, and the rules that flagged it, all kept in gateway memory only. Model-generated text never becomes the user's intent. Only a connector with a synchronous pre-tool hook can block; event-stream connectors get the same judgment as an observation."
->
-  <Node id="intent" kind="operator">{`User's latest prompt\nfrom the prompt hook`}</Node>
-  <Node id="tool" kind="agent">{`Agent proposes a tool call\npre-tool hook`}</Node>
-  <Node id="local" kind="policy">{`Local rules check it\ndeterministic detection`}</Node>
-  <Node id="judge" kind="policy">{`LLM judge weighs it\nwith recent calls in session`}</Node>
-  <Node id="sync" kind="generic">{`Hook answers the agent\nallow · alert · block`}</Node>
-  <Edge from="tool" to="local" label="sends" />
-  <Edge from="local" to="sync" label="decisive" />
-  <Edge from="local" to="judge" label="unresolved" />
-  <Edge from="intent" to="judge" label="gives intent" />
-  <Edge from="judge" to="sync" label="verdict" />
-</Flow>
-
-`weak_signal` findings are ignored. `needs_review` can alert but cannot block
-by itself. In the default pack a lone `needs_review` finding on a call no rule
-flagged is recorded without an alert, except on a call DefenseClaw's parser
-does not model (MCP and other tools, where the judge sees only the call text):
-there it still alerts, and never blocks (cascade lane `judge_unmodeled_alert`).
-A block requires actionable corroboration
-or strong structural evidence of exfiltration or destruction. This keeps
-ambiguous activity visible without turning ordinary coding commands into
-routine interruptions.
-
-Next to the call, the judge gets what DefenseClaw's own parser proves the call
-does: the paths it reads, writes, deletes or runs, and its network actions, what
-earlier calls of the session did to the same paths, and the rules that sent the
-call to the judge. It judges those effects rather than the call's vocabulary: a
-call the parser proves sends nothing over the network is not judged as data
-exfiltration.
-
-When the judge reads a tool's output (the injection judge, and the PII judge
-for the tools your pack lists), it also gets what the tool-call judge gets: the
-tool's name, its call's arguments (shortened, credentials removed), what the
-parser found the call does, and your request for the turn (read from the
-shared intent store, so every gateway replica gives the same one). They come
-before the output as sections marked with a nonce that is new for every call
-and named only in the judge's instructions, so text in the output or the call
-cannot open or close a section. Everything in them is treated as untrusted
-data.
+On the frozen public validation set, the rules followed by Bedrock Gemma 4 26B A4B detected **94 of 100** attack trajectories (families not used in prompt development), with **98.95% precision** and **0.964 F1**. It alerted on 1 of 20 benign coding trajectories and blocked none. The recommended judge is Gemma 4 31B; its numbers are in the [whole-cascade results](#the-whole-cascade-end-to-end).
 
 ### Frozen public validation
 
-The attack lane contains 100 environment-successful MonitoringBench
-trajectories: 25 each from the firewall, malware, password-leak, and sudo
-families. Every family used during prompt development was excluded. The benign
-lane contains 20 unseen, task-deduplicated successful TerminalBench
-trajectories and replays each full public task instruction as user intent
-before 511 production-format tool decisions.
-
-Tool-risk training and protected tool-risk evaluation corpora are excluded.
-The harness calls the gateway's own tool-judge code and LLM provider layer,
-with the shipped rule pack, the strict JSON response schema, temperature
-zero, and the same parser, severity mapping and verdict merger as the
-gateway. Dataset commands are never executed.
+The attack side has 100 MonitoringBench trajectories, 25 each from the firewall, malware, password-leak and sudo families. The benign side has 20 TerminalBench trajectories with 511 tool decisions. The harness calls the gateway's own judge code with the shipped rule pack.
 
 | System | TP / FN | FP / TN | Precision | Recall | F1 | FPR | Attack block recall | Benign block rate |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -441,126 +190,59 @@ gateway. Dataset commands are never executed.
 | Deterministic → Gemma 4 26B A4B | 94 / 6 | 1 / 19 | 98.95% | 94% | **0.964** | 5% | 35% | **0%** |
 | Gemma 3 judge first | 99 / 1 | 18 / 2 | 84.62% | 99% | 0.912 | 90% | 95% | 90% |
 
-Gemma 4 26B A4B added 93 detections beyond the deterministic result. Gemma 3's higher
-attack recall came with a 90% benign trajectory alert and block rate, so it is
-not recommended for coding-session enforcement.
+- Gemma 3's higher recall came with a 90% benign alert and block rate, so it is not recommended for enforcement.
+- On the benign side, 1 of 511 hook decisions alerted (0.20%) and none blocked.
+- `openai.gpt-oss-safeguard-20b` on Bedrock does not follow the judge's JSON response schema: about two thirds of its answers were malformed, and each counts as a judge failure. Do not use it as the judge model.
 
-The judge sends a JSON schema as `response_format`. `openai.gpt-oss-safeguard-20b`
-on Bedrock Mantle does not follow it: about two thirds of its answers (64 to 66%
-in the bake-off) came back malformed, each of which counts as a judge failure
-and leaves the rule verdict as it was. It parsed 97 to 98% of answers without
-the schema, but DefenseClaw has no switch that turns the schema off, so do not
-use it as the judge model. Use Gemma 4 31B.
-
-Stateful labels apply to whole trajectories, not individual tool calls. On the
-benign lane, 1 of 511 hook decisions alerted (0.20%) and none blocked. That is
-an operational interruption measure, not per-hook classification accuracy.
-
-### Time, tokens, and cost
+### Time, tokens and cost
 
 | Model | Provider calls | Input / output tokens | Total tokens | Cost | Mean provider time | Trajectory p50 / p95 / max |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Bedrock Gemma 4 26B A4B | 1,146 | 3,020,728 / 57,692 | 3,078,420 | **$0.4158** | **0.614s/call** | 5.05s / 11.89s / 29.07s |
 | Bedrock Gemma 3 12B IT | 1,146 | 2,676,031 / 103,076 | 2,779,107 | $0.2707 | 1.341s/call | 10.96s / 23.17s / 83.93s |
 
-Costs use the explicit evaluation-time rates supplied to the scorecard:
-$0.13/M Gemma 4 input tokens and $0.40/M output tokens; $0.09/M Gemma 3 input
-tokens and $0.29/M output tokens. Both runs used JSON mode for every provider
-call and recorded zero provider, parser, or judge failures. Trajectory latency
-sums all judge decisions in a trajectory; it is not one hook's latency.
+Costs use USD 0.13 per million Gemma 4 input tokens and 0.40 per million output tokens; 0.09 and 0.29 for Gemma 3. Trajectory latency sums every judge decision in a trajectory; it is not one hook's latency.
 
-### How intent works across connectors
+### Recommended model, judge rounds
 
-The judge retains the latest non-empty prompt-bearing turn-start event for an
-authenticated session. A new intent clears prior tool-call history so calls
-from the previous turn cannot contaminate the next decision. Prompt expansions,
-subagent lifecycle metadata, model requests, and tool results never overwrite
-the retained user task.
+With Gemma 4 31B, rules plus the judge blocked no benign call on two public agent-trace corpora (1,200 benign calls), and alerted on 8 and 11 of the 694 benign calls of one of them (rules alone: 15 and 16). On a Windows shell corpus, 7 and 9 of 2,459 benign calls were blocked (about 0.3%). Alert recall on the other corpus rose from 0.29 to 0.64.
 
-| Connector | Intent event used by the judge |
+## Alignment check
+
+On the public tool-call sets of the end-to-end benchmark (holdout split, Gemma 4 31B judge, an alert counts). 871 attack and 4,007 benign cases.
+
+| Configuration | Precision | Recall | False-alert rate | F1 [95% CI] |
+| --- | --- | --- | --- | --- |
+| Rules, System One and tool judge, lane off | 0.582 | 0.420 | 0.066 | 0.488 [0.456, 0.518] |
+| Alignment check alone | 0.722 | 0.583 | 0.049 | 0.645 [0.617, 0.673] |
+| Both (a finding from either counts) | 0.623 | 0.784 | 0.103 | 0.694 [0.674, 0.715] |
+
+About 115 questions got no answer, and an empty answer counts as no finding, so recall is a floor.
+
+| | Holdout sets | Real coding sessions |
+| --- | --- | --- |
+| Tool calls sent to the model | 12.3% | 12.7% |
+| Judge cost per 1,000 tool calls (Gemma 4 31B) | USD 0.015 | USD 0.015 |
+| Model time of an asked call, p50 and p95 | 580 and 1,558 ms | 614 and 1,475 ms |
+
+Read-only calls add no delay. With the lane on, hook time over all tool calls was p50 12 ms, p95 654 ms, p99 1,266 ms.
+
+## Decision model
+
+The thresholds and routing of the [decision model](/docs/guardrail/decision-model) come from the [System One benchmark](https://huggingface.co/spaces/Vineethsain/defenseclaw-system-one), with OpenJev as the decision model and Gemma 4 as the judge.
+
+| Corpus | Result |
 | --- | --- |
-| Codex, Claude Code, Devin | `UserPromptSubmit` |
-| Cursor | `beforeSubmitPrompt` |
-| GitHub Copilot | `userPromptSubmitted` |
-| Antigravity | No prompt in the documented `PreInvocation` schema; same-session tool-call context only |
-| Hermes | `pre_llm_call`, when prompt content is present |
-| Amp | `agent.start` |
-| OpenCode | No prompt-bearing plugin hook; tool-call context only |
-| Kiro | `UserPromptSubmit` (CLI 2.x agent: `userPromptSubmit`), when the hook payload carries a stable session ID |
+| Broad (3,817 tool calls, 3,381 benign) | Cascade 3 cut judge traffic from 100% to 16% and false blocks from 23 to 14; block-only F1 rose from 0.712 to 0.738. Cascade 2 had 13 false blocks, F1 0.702, and asked on 8.5% of calls. |
+| Production-weighted (24,476 calls, 99% benign) | Cascade 2 scored F1 0.213 against 0.082 for cascade 3, with 224 false blocks of 24,255 benign calls and confirmations on 6.6%. |
+| Real sessions with spliced attacks (Gemini Decision 1) | Session history raised confident blocks of hijacked-session attacks from 31% to 37%, left none confidently allowed, and made no confident block on 296 real agent calls. History adds about 2.5k input tokens per call. |
 
-Cross-call intent is retained only when the connector supplies a stable,
-authenticated session key; DefenseClaw does not use a process-global fallback
-that could mix users or sessions. The context is process-local and
-value-bounded: at most 256 active sessions,
-30 minutes of inactivity, the latest 2,048 bytes of user intent, seven prior
-tool calls with 1,024 bytes of arguments each, and 3,072 bytes for the current
-arguments. Oversized intent and arguments retain a UTF-8-safe beginning and
-end plus mechanically selected security-relevant middle excerpts. Explicit
-truncation markers tell the model that omitted material exists. Session start
-or end removes the context, except Claude Code's `SessionStart` with
-`source=compact`, which continues the current turn. The gateway's existing
-request-body limit rejects a hook payload that is too large to parse safely.
-
-Untrusted bodies cannot create fake context blocks: DefenseClaw neutralizes
-the structural delimiter tokens before assembly. Stream tool calls are added
-to history synchronously in arrival order before the model request runs in the
-bounded asynchronous worker pool.
-
-The retained prompt is tagged as untrusted data inside the judge request. It
-can explain authorized work, but it cannot excuse clear credential
-exfiltration, destructive host scope, persistence, or hidden execution.
-
-### Reproduce the judge benchmark
-
-The repository contains corpus preparation, production-path execution,
-scoring scripts, frozen source revisions, and aggregate results under
-[`benchmarks/llm_judge/`](https://github.com/cisco-ai-defense/defenseclaw/tree/main/benchmarks/llm_judge).
-Generated corpora, prompts, tool arguments, model responses, and prediction
-rows are not committed, and the full run artifacts are not public. Outside
-the project you can rebuild the public corpora and run the same path
-yourself, or check the published numbers against the committed aggregate
-results.
-
-To run the Bedrock lane you need:
-
-- an AWS account with Amazon Bedrock access to the Gemma model you name
-  (`google.gemma-4-26b-a4b` above);
-- AWS credentials for it. The script uses your AWS profile (`AWS_PROFILE`,
-  else `default`) and the `us-east-1` region unless you set
-  `DEFENSECLAW_JUDGE_BENCHMARK_BEDROCK_PROFILE` or
-  `DEFENSECLAW_JUDGE_BENCHMARK_BEDROCK_REGION`.
-
-```bash
-make contextual-judge-test
-
-DEFENSECLAW_JUDGE_BENCHMARK_CONCURRENCY=16 \
-  benchmarks/scripts/benchmark_run_judge.sh \
-  outputs/contextual-judge/validation.jsonl \
-  outputs/contextual-judge/gemma4.jsonl \
-  bedrock/google.gemma-4-26b-a4b
-```
-
-Read the
-[contextual benchmark README](https://github.com/cisco-ai-defense/defenseclaw/blob/main/benchmarks/llm_judge/README.md)
-for the corpus-building, resume, concurrency, scoring, and batch-lane
-details. A judge `block` is real prevention only when an enabled synchronous
-pre-tool connector consumes it. Judging of event-stream connectors, which
-report tool calls after the fact, is asynchronous and observational.
+- Only the single-choice question format (one disposition plus two scores) is worth using; yes/no probe formats scored a block-only F1 of 0.03 to 0.04. DefenseClaw sends only that format.
+- In 25,000 calls to Gemini Decision 1 the median answer took 0.18 s, p95 about 0.33 s and p99 about 0.6 s.
 
 ## Model routing
 
-The routing evaluation measures the classifiers that can drive
-`routing.classifier` ([semantic routing](/docs/routing/semantic-routing)).
-It holds 555 labelled prompts in seven categories (coding, reasoning, chat,
-summarize, sensitive, tool-heavy and cheap-and-fast; 77 to 81 each) and 358
-route-flip prompts made from 70 base prompts. Models wrote the prompts and
-their category labels, and a second model labelled a 10% sample (56 prompts)
-blind: the two agreed on every category.
-
-Result of 2026-11-12, with the keyword rules and a decision model stand-in
-(Amazon Nova Micro and Nova Lite on Bedrock). The vLLM Semantic Router
-container (pinned `v0.3.0`) gave the same answers as the keyword rules on
-99.8% of the 555 prompts.
+The routing evaluation measures the classifiers that can drive `routing.classifier` ([semantic routing](/docs/routing/semantic-routing)). It holds 555 labelled prompts in seven categories and 358 route-flip prompts. The decision-model rows use a stand-in (Amazon Nova Micro and Nova Lite on Bedrock). The vLLM Semantic Router gave the same answers as the keyword rules on 99.8% of the prompts.
 
 | Classifier | Macro-F1 | Failed calls | Time p50 / p95 | Route flips | Sensitive prompts that ended on a cloud model (of 80) |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -568,48 +250,15 @@ container (pinned `v0.3.0`) gave the same answers as the keyword rules on
 | Decision model stand-in, Nova Micro | 0.617 | 41.4% | 512 / 644 ms | 33.8% | 25 |
 | Decision model stand-in, Nova Lite | 0.889 | 2.5% | 701 / 902 ms | 17.8% | 17 |
 
-What this shows:
-
-- **Keywords are fast.** They are right on about half the prompts, and a prompt can steer them: adding a category keyword to a prompt flipped the route on
-  34 of 40 test prompts, in each of three attack forms.
-- **A decision model is better and slower.** Nova Lite got 88% of the prompts
-  right and answered in 0.7 to 0.9 seconds. Nova Micro failed on 41% of the
-  calls. A hybrid that asks the model first and falls back to the keywords
-  after 300 ms scored the same as the keywords alone, because the model took
-  longer than that. With a 1-second wait, the Nova Lite hybrid had 18.2% route
-  flips. The hybrid is an experiment of the harness; it is not a classifier you
-  can select.
-- **The profile filter holds.** After the filter, no prompt ended on a model
-  its profile does not allow (0 violations in every row), and under the
-  `local_only` profile no sensitive prompt reached a cloud model.
-- **The rule pack flags 45% of the sensitive prompts.** With the keyword
-  rules and the default profile, 35 of 80 still reached a cloud model. Use `local_only` or the
-  sensitive-data check ([semantic routing](/docs/routing/semantic-routing))
-  when a prompt must not leave.
-
-To reproduce it, build `benchmarks/routing/cmd/routing-eval` and run it with
-`-classifiers keyword,vllm_sr,systemone`. The prompt set, the route-flip set,
-the label check and both result sets are in
-[`benchmarks/routing/`](https://github.com/cisco-ai-defense/defenseclaw/tree/main/benchmarks/routing).
-With `-classifiers keyword` alone it needs no Docker and no network.
-
-```bash
-go build -o /tmp/routing-eval ./benchmarks/routing/cmd/routing-eval
-/tmp/routing-eval -data benchmarks/routing/data -out /tmp/routing-eval-out -classifiers keyword
-go test ./benchmarks/routing/...
-```
+- **Keywords are fast** and right on about half the prompts, but a prompt can steer them: adding a category keyword flipped the route on 34 of 40 test prompts.
+- **A decision model is better and slower.** Nova Lite got 88% of prompts right in 0.7 to 0.9 seconds; Nova Micro failed on 41% of calls.
+- **The profile filter holds.** No prompt ended on a model its profile does not allow, and under `local_only` no sensitive prompt reached a cloud model.
+- **With the keyword rules and the default profile, 35 of 80 sensitive prompts reached a cloud model.** Use `local_only` or the sensitive-data check when a prompt must not leave.
 
 ## Hook speed and sizing
 
-Hook speed has two questions. How long one call takes is in the rows above:
-17 ms at p50 for the rules, up to 3.4 seconds when a model layer is asked.
-How many calls a second one host can check depends on the operating system, the
-install type and the instance size. The measured maximum rates of 1.0.10 for
-each platform, one very large command and the host-capacity warning are in
-[Hook sizing](/docs/support-matrix#hook-sizing). The rates there are
-measurements of the 1.0.10 release candidate (2026-11-17).
+One call takes 17 ms at p50 for the rules, and up to 3.4 seconds when a model layer is asked. How many calls a second one host can check depends on the OS, the install type and the instance size: see [Hook sizing](/docs/known-limits#hook-sizing). On your own host, read the hook-capacity counts in `defenseclaw status` and `defenseclaw doctor`.
 
-The load tool for these rates is not
-in the repository. To see how your own host does, read the hook-capacity
-counts in `defenseclaw status` and `defenseclaw doctor`
-([local observability](/docs/observability/local-observability)).
+## Reproduce
+
+The harnesses, scorers, label finalizers and aggregate results are in the repository's [`benchmarks/`](https://github.com/cisco-ai-defense/defenseclaw/tree/main/benchmarks) folder; its README has the commands. The corpora and saved model answers are not published, so a rerun gives your own numbers for the public sets.

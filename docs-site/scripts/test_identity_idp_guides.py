@@ -42,25 +42,25 @@ class IdentityGuideExamplesTest(unittest.TestCase):
         )
 
     def test_discovery_pages_distinguish_inventory_from_destination_audits(self):
-        # The 1.0.4 docs rewrite keeps the statement on ai-discovery.mdx; the
-        # OS pages link to it, and Windows keeps its own no-names line.
-        text = (DOC_ROOT / "ai-discovery.mdx").read_text()
-        self.assertTrue(re.search(r"does not emit\s+per-entry `ai_component\.observed`", text))
-        self.assertTrue(re.search(r"hook\s+decision and asset-policy", text))
-        for system in ("windows", "macos", "linux"):
-            with self.subTest(page=f"{system}.mdx"):
-                self.assertIn("(/docs/ai-discovery", (DOCS / f"{system}.mdx").read_text())
-        self.assertTrue(re.search(r"`removed` records with the user but\s+without the skill or MCP name", (DOCS / "windows.mdx").read_text()))
+        # The statement lives on ai-discovery/inventory.mdx; the OS pages link
+        # to AI Discovery, and the Windows reference keeps its own no-names line.
+        text = (DOC_ROOT / "ai-discovery/inventory.mdx").read_text()
+        self.assertTrue(re.search(r"does not emit per-entry `ai_component\.observed`", text))
+        self.assertTrue(re.search(r"hook decision and asset-policy", text))
+        for page in ("windows-reference", "macos-reference", "linux"):
+            with self.subTest(page=f"{page}.mdx"):
+                self.assertIn("(/docs/ai-discovery", (DOCS / f"{page}.mdx").read_text())
+        self.assertTrue(re.search(r"`removed` records with\s+the user but without the skill or MCP name", (DOCS / "windows-reference.mdx").read_text()))
 
     def test_group_cache_guide_states_expiry_is_an_upper_bound(self):
         text = (DOC_ROOT / "guardrail/user-and-group-policies.mdx").read_text()
-        self.assertIn("up to\n  15 minutes from the last successful lookup", text)
-        self.assertNotIn("the first\n  request after that still uses the old facts", text)
+        self.assertIn("the gateway caches each lookup for up to 15 minutes, then refreshes in the background", text)
+        self.assertNotIn("the first request after that still uses the old facts", text)
 
     def test_hilt_setup_guide_names_prompts_and_connector_scope(self):
         # hitl.mdx turns approval on with `guardrail hilt on` (cmd_guardrail.py
         # hilt_cmd: "Updating HILT for active connectors:" then Proceed?).
-        text = (DOC_ROOT / "hitl.mdx").read_text()
+        text = (DOC_ROOT / "guardrail/human-approval.mdx").read_text()
         for prompt in (
             "defenseclaw guardrail hilt on --min-severity HIGH",
             "Updating HILT for active connectors:",

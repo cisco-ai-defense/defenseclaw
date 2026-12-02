@@ -1,6 +1,8 @@
 {
   "title": "Observability",
   "pages": [
+    "destinations",
+    "local-history",
     "end-user-identity",
     "local-observability",
     "grafana-dashboards",
@@ -11,6 +13,7 @@
     "galileo",
     "splunk",
     "webhooks",
-    "redaction"
+    "redaction",
+    "runbooks"
   ]
 }

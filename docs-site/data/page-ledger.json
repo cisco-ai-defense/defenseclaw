@@ -1,7 +1,12 @@
 [
   "",
   "acp-guard",
+  "acp-guard/reference",
   "ai-discovery",
+  "ai-discovery/export",
+  "ai-discovery/ide-plugins",
+  "ai-discovery/inventory",
+  "ai-discovery/runtime",
   "appendix",
   "appendix/benchmarks",
   "appendix/build-from-source",
@@ -228,6 +233,7 @@
   "observability/galileo",
   "observability/grafana-dashboards",
   "observability/local-observability",
+  "observability/metrics-reference",
   "observability/redaction",
   "observability/sandbox-telemetry",
   "observability/splunk",
@@ -248,6 +254,7 @@
   "policies/rules",
   "policies/suppression-cookbook",
   "policies/thresholds",
+  "policies/tiers",
   "policies/verify-locally",
   "reference",
   "reference/apis",
@@ -255,6 +262,7 @@
   "reference/apis/capability-matrix",
   "reference/apis/gateway-api",
   "reference/apis/hook-contracts",
+  "reference/build-from-source",
   "reference/cli",
   "reference/commands",
   "reference/commands/cli",
@@ -289,6 +297,7 @@
   "reference/edge-connector/policies",
   "reference/env-vars",
   "reference/fail-modes",
+  "reference/first-run",
   "reference/gateway-api",
   "reference/keys",
   "reference/migrate-v9",
@@ -381,5 +390,6 @@
   "troubleshooting/sandboxes/runs-and-sessions",
   "troubleshooting/sandboxes/setup-and-gateway",
   "troubleshooting/windows",
-  "tui"
+  "tui",
+  "tui/sandboxes"
 ]

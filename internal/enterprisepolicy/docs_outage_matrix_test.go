@@ -299,6 +299,12 @@ func pinnedOutageSentence(rel, sentence string) bool {
 		return strings.HasPrefix(sentence, "Until the gateway answers, hook calls follow the outage mode of the policy tier")
 	case "connectors/cursor.mdx":
 		return strings.HasPrefix(sentence, "The administrator's resolved fail mode decides what the running hook does on a gateway outage")
+	case "reference/cli.mdx":
+		// The doctor sample output, inside a text fence, prints the Mode row
+		// that cli/defenseclaw/fail_mode.py writes ("the default per-user
+		// policy tier keeps gateway outages fail-open"). It is the command's
+		// output, not page prose about an outage.
+		return strings.Contains(sentence, "[PASS] Mode [claudecode] - observe; fail-mode=open (the default per-user policy tier keeps gateway outages fail-open;")
 	case "connectors/hermes.mdx":
 		// The managed-standalone Windows row of the Hermes outage table
 		// (docs e9847430bd, GAP-0515, verified on dc-fc-r104-sa-ewin1) is

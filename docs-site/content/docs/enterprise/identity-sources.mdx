@@ -1,6 +1,6 @@
 ---
 title: How DefenseClaw knows who a user is
-description: DefenseClaw learns who ran an agent from the operating system alone, with no Active Directory, Okta or Entra integration. What it reads on Linux, Windows and macOS, what is verified and what is only claimed, how Okta and Entra users appear, and the limits.
+description: See how DefenseClaw learns who ran an agent from the operating system alone on Linux, Windows and macOS, what is verified or claimed, and the limits.
 keywords:
   - DefenseClaw identity sources
   - no identity provider integration
@@ -11,100 +11,76 @@ keywords:
   - macOS Open Directory
 ---
 
-DefenseClaw ties each agent action to a person without integrating with your
-identity provider. It makes **no directory API calls to Active Directory, Okta or Entra**,
-and it needs **no credentials, tokens, service accounts or app
-registrations**. It reads what the operating system already knows about the
-account that is running the agent, and it says how far each fact can be
-trusted.
+DefenseClaw ties each agent action to a person without integrating with your identity provider. It makes **no directory API calls to Active Directory, Okta or Entra**, and it needs **no credentials, tokens, service accounts or app registrations**. It reads what the operating system already knows about the account running the agent, and says how far each fact can be trusted.
 
-This page is the reference for what is read, where, and how much to trust it. Active Directory is the certified identity stack; the Okta and Entra parts are Preview.
-For the supported identity types and the checks, see
-[Identity and authentication](/docs/enterprise/identity-and-authentication).
+This page is the reference for what is read, where, and how much to trust it. For the overview and the checks, see [Identity and authentication](/docs/enterprise/identity-and-authentication).
+
+| Identity setup | Status |
+| --- | --- |
+| Local accounts on Linux, Windows and macOS | Supported |
+| Active Directory over Kerberos with SSSD on RHEL 9 and Ubuntu 24.04, per-user and managed | Supported |
+| Domain-joined Windows: the AD account and UPN on a per-user install; group-based profiles with local groups on a managed computer | Supported |
+| Domain-joined Windows on a managed computer: AD domain groups for profile assignment | Supported. A group applies only while the user has a desktop session ([Windows groups](#windows)) |
+| AD-bound Mac | Supported |
+| Okta: the Okta LDAP Interface on Linux, Platform SSO or Okta Device Access on macOS | **Preview** |
+| Microsoft Entra ID, every setup | **Preview** |
 
 ## What it never does
 
-- It makes no identity-provider or directory API calls. A lookup is a call to the host's own account database
-  (`getent`, SSSD, the Windows token and registry, Open Directory).
-- On a domain-bound Mac, the root guardian makes a TCP port 389 reachability
-  probe to a domain controller to detect directory recovery. It sends no LDAP
-  query or credentials. See [Limits](#limits-stated-plainly).
-- It holds no identity credentials: no passwords, tokens, tickets or keys. It
-  records the Kerberos principal name, not the ticket contents. On macOS, it may
-  run `/usr/bin/klist --json` to read the default API cache.
+- It makes no identity-provider or directory API calls. A lookup is a call to the host's own account database (`getent`, SSSD, the Windows token and registry, Open Directory).
+- On a domain-bound Mac, the root guardian probes TCP port 389 on a domain controller to detect directory recovery. It sends no LDAP query and no credentials.
+- It holds no identity credentials: no passwords, tokens, tickets or keys. It records the Kerberos principal name, not the ticket contents. On macOS it may run `/usr/bin/klist --json` to read the default API cache.
 - It adds no sign-in step and changes no identity setting on the host.
 
 ## Verified and claimed
 
-Every fact has an assurance level, recorded as
-`defenseclaw.user.principal.assurance`.
+Every fact has an assurance level, recorded as `defenseclaw.user.principal.assurance`.
 
 | Assurance | Who vouches for it | Used for |
 | --- | --- | --- |
-| `verified` | The gateway took the uid or SID from how it authenticated the caller, never from anything the caller sent ([see how](#how-the-gateway-learns-who-called)), and the gateway or the root enumerator read the facts from the OS account database for that uid or SID. | Attribution, and **selecting a guardrail profile**. |
-| `claimed` | The hook, which runs as the user and can be changed by the user: the Kerberos principal in the ticket cache, the SSH variables, the Windows logon session. | Attribution only. Never selects a profile. |
+| `verified` | The gateway took the uid or SID from how it authenticated the caller, never from anything the caller sent ([see how](#how-the-gateway-learns-who-called)). The gateway or the root enumerator then read the facts from the OS account database. | Attribution, and **selecting a guardrail profile** |
+| `claimed` | The hook, which runs as the user and can be changed by the user: the Kerberos principal in the ticket cache, the SSH variables, the Windows logon session. | Attribution only. Never selects a profile |
 
 <Flow
   direction="TB"
   caption="Two paths into one audit record. The way the gateway authenticated the caller and the account database vouch for the verified path. The hook runs as the user, so what it reports is claimed and never reaches the profile matcher."
 >
-  <Zone id="os" label="Z1 · Operating system (root)" tone="trusted">
-    <Node id="k" kind="datastore">{`Caller authentication and account database\nvouch for the uid or SID`}</Node>
+  <Zone id="os" label="Z0 · Operating system (root)" tone="trusted">
+    <Node id="k" kind="datastore">{`Caller proof, account data\nvouch for the uid or SID`}</Node>
   </Zone>
-  <Zone id="gw" label="Z2 · Gateway (service or user)" tone="privileged">
+  <Zone id="gw" label="Z2 · Gateway (service or user)" tone="restricted">
     <Node id="g" kind="gateway">{`Gateway\nresolves the facts itself`}</Node>
     <Node id="m" kind="policy">{`Profile matcher\nverified facts only`}</Node>
   </Zone>
-  <Zone id="ss" label="Z3 · User session (user)" tone="untrusted">
+  <Zone id="ss" label="Z4 · User session (the user)" tone="untrusted">
     <Node id="h" kind="connector">{`Hook\nreports session facts`}</Node>
   </Zone>
   <Node id="r" kind="datastore">{`Audit record\nassurance: verified or claimed`}</Node>
-  <Edge from="k" to="g" label="proves uid, answers lookups" />
+  <Edge from="k" to="g" label="vouches" />
   <Edge from="h" to="g" label="claims" variant="dashed" />
   <Edge from="g" to="m" label="verified only" />
   <Edge from="g" to="r" label="records both" />
-  <Edge from="m" to="r" label="profile, reason" />
+  <Edge from="m" to="r" label="adds profile, reason" />
 </Flow>
 
-A record carries `verified` facts whenever the gateway resolved some. Claimed
-facts fill in only what nothing verified. When the gateway resolved no
-directory facts at all, the record falls back to the principal the hook
-reported, with `defenseclaw.user.principal.assurance` `claimed` and
-`defenseclaw.user.identity.source` `hook_reported`. Profiles ignore such a
-record.
+A record carries `verified` facts whenever the gateway resolved some, and claimed facts fill in only what nothing verified. When the gateway resolved no directory facts at all, the record carries the principal the hook reported, with assurance `claimed` and source `hook_reported`. Profiles ignore such a record.
 
 ## How the gateway learns who called
 
-The gateway never takes the user from a request. It takes the uid or SID from
-how it authenticated the request, and the install decides which way that is.
+The gateway never takes the user from a request. It takes the uid or SID from how it authenticated the request, and the install decides how.
 
 | Install | How the caller is authenticated | The user the gateway takes |
 | --- | --- | --- |
-| Per-user, any OS | The gateway, hook or ACP token the request presents. The tokens are in the user's own files, and the gateway runs as that account | The account the gateway runs as |
-| Standalone enterprise, Linux and macOS | The kernel's peer credentials on the hook socket. On loopback TCP, a per-user credential accepted only from a process of the uid it is bound to (the kernel names the owner of the TCP socket) | The peer's uid, or the uid the credential is bound to |
+| Per-user, any OS | The gateway, hook or ACP token in the user's own files. The gateway runs as that account | The account the gateway runs as |
+| Standalone enterprise, Linux and macOS | The kernel's peer credentials on the hook socket. On loopback TCP, a per-user credential accepted only from a process of the uid it is bound to | The peer's uid, or the uid the credential is bound to |
 | Standalone enterprise, Windows | A per-user credential on loopback TCP (`127.0.0.1:18970`). Windows gives the gateway no kernel check of a TCP caller | The SID the credential is bound to |
 | Sandbox of a per-user install | The sandbox binding's credential, which only that sandbox holds | The host user recorded on the binding |
 
-A **per-user credential** is an HMAC-SHA256 of the connector and the uid or
-SID, under a per-machine key that no user holds. The hook guardian writes each
-enrolled user's credentials into that user's own hook files, and the gateway
-derives the same values for every user in its authorization ledger. The
-gateway reads the identity the presented credential is bound to, and refuses
-with `403` a request whose identity headers name anyone else.
+A **per-user credential** is an HMAC-SHA256 of the connector and the uid or SID, under a per-machine key that no user holds. The hook guardian writes each enrolled user's credentials into that user's own hook files. The gateway reads the identity the presented credential is bound to, and refuses with `403` a request whose identity headers name anyone else.
 
-On Windows that makes the SID **bound to a credential, not verified by the
-kernel**. Another standard user cannot present the credential, because it is
-in the first user's files. A process that runs as the same user, or an
-Administrator or SYSTEM that can read those files, can present it, as it can
-act as that user in other ways, and the gateway cannot tell those callers from
-the user's own hook.
+On Windows the SID is therefore **bound to a credential, not verified by the kernel**. Another standard user cannot present it, because it is in the first user's files. A process of the same user, or an Administrator or SYSTEM that can read those files, can present it; the gateway cannot tell those callers from the user's own hook.
 
-A **per-user install** has one account to tell apart: the gateway runs as the
-user and only that account can read the tokens, so the gateway takes its own
-account as the user of every request that authenticated. A request that proves
-nothing, such as a provider key alone on the LLM proxy, has no verified user. A
-gateway that runs as a service account, which every standalone enterprise
-install does, never falls back to its own account.
+A per-user gateway takes its own account as the user of every request that authenticated. A request that proves nothing, such as a provider key alone on the LLM proxy, has no verified user. A gateway that runs as a service account, as every standalone enterprise install does, never falls back to its own account.
 
 ## What each OS tells us and where we read it
 
@@ -112,219 +88,93 @@ install does, never falls back to its own account.
 
 | What the OS knows | Where DefenseClaw reads it | Assurance |
 | --- | --- | --- |
-| Which user made the request | Standalone enterprise: the kernel's peer credentials on the hook socket, or the uid of a per-user credential on loopback TCP. Per-user install: the account the gateway runs as | Verified |
-| Account name and the backend that owns it | NSS through `getent passwd`; each service on the `passwd` line of `nsswitch.conf` is asked for the uid in turn (`sss`, `winbind`, `ldap`, `himmelblau`, `aad`). An account no directory service knows is `local`, and so is an account `/etc/passwd` holds under its name and uid, which the SSSD files provider (the implicit files domain on RHEL 8) also answers for | Verified |
-| Domain | For SSSD, the joined domain that holds the account by its SID ([When Linux attributes a principal](#when-linux-attributes-a-principal)). For winbind, the domain its name reports (`CORP\alice`), in lower case: a NetBIOS domain is reported by the DNS name of its realm (realmd gives the NetBIOS name in the login format `CORP\%U`), as Windows reports it; the NetBIOS domain of a trusted domain is reported as is. An `nss_ldap` (nslcd) account has none: nslcd names an account by its uid attribute, which may be an e-mail address (the Okta login) or `DOMAIN\name`. The NetBIOS domain a `DOMAIN\user` profile entry matches is the one winbind reports, or confirms for a bare name (`use default domain = yes`), or the one SSSD holds the account SID under | Verified |
-| Groups | `initgroups` plus a group lookup through NSS. An SSSD account keeps only the groups inside the domain of its SID, its local groups and its primary group ([When Linux attributes a principal](#when-linux-attributes-a-principal)) | Verified |
-| Directory type and realm | realmd on the system bus: only root may own its name, and the gateway checks that the owner is uid 0. The realm is the one whose DNS domain is the account's domain or a parent of it, the winbind realm whose NetBIOS name the domain is, the only winbind realm for an unqualified winbind name. An SSSD account gets the joined realm whose domain holds a user of its name with the SID of its uid ([When Linux attributes a principal](#when-linux-attributes-a-principal)). A winbind realm never takes another NetBIOS domain, which is a trusted domain. `active_directory` for an Active Directory realm, `ldap` for an IPA realm. Any account may read it, so per-user installs get it too | Verified |
-| UPN, and the directory type of a domain no realm covers | SSSD InfoPipe, read by the root hook guardian and handed to the gateway through a root-owned spool: `Users.FindByID` for the SSSD domain that holds the uid and the `userPrincipalName` of that user, and, when realmd names no realm for the account, the id provider of that domain (`ldap` or `ipa` gives `ldap`, `ad` gives `active_directory`). Standalone enterprise only. Without it the principal is `account@realm`: the account name and the Kerberos realm in lower case (`alice@corp.example.com` for realm `CORP.EXAMPLE.COM`, which `defenseclaw.user.realm` reports in upper case), compared without regard to case. A winbind host has no InfoPipe, so its accounts have no UPN: a users entry by a UPN in another suffix never matches there; name the account by its name, `DOMAIN\user` or `account@realm`. An Entra ID account the `aad` module names, or Himmelblau with `cn_name_mapping = false`, is named by its UPN, which is reported as its UPN and principal on every install. Himmelblau's default (`cn_name_mapping = true`) names it by the short name, which carries no UPN or domain | Verified |
-| SSH or local session | The hook claims its logind session (`XDG_SESSION_ID`) and terminal; the gateway asks systemd-logind `GetSession` and accepts it only when the session's user is the verified uid, or confirms the terminal in `/run/utmp`. The gateway cannot read `/proc/<pid>` under its sandbox, so it uses logind or utmp | Verified when confirmed, otherwise claimed from `SSH_CONNECTION` |
-| Kerberos principal | The default principal of the credential cache, read directly from a `FILE:` or `DIR:` cache header or over the KCM socket. `KEYRING:` caches are reported by type only | Claimed |
+| Which user made the request | Enterprise: kernel peer credentials, or the uid of a per-user credential. Per-user: the account the gateway runs as | Verified |
+| Account name and backend | NSS (`getent passwd`). Each service on the `passwd` line of `nsswitch.conf` is asked for the uid in turn (`sss`, `winbind`, `ldap`, `himmelblau`, `aad`). An account no directory service knows, or one `/etc/passwd` holds under its name and uid, is `local` | Verified |
+| Domain | SSSD: the joined domain that holds the account by its SID ([When Linux attributes a principal](#when-linux-attributes-a-principal)). winbind: the domain its name reports, in lower case, with a NetBIOS domain reported by its realm's DNS name. `nss_ldap` (nslcd): none | Verified |
+| Groups | `initgroups` plus a group lookup through NSS. An SSSD account keeps only the groups of its SID's domain, its local groups and its primary group | Verified |
+| Directory type and realm | realmd on the system bus (owner checked to be uid 0). `active_directory` for an AD realm, `ldap` for an IPA realm. Any account may read it, so per-user installs get it too | Verified |
+| UPN | SSSD InfoPipe, read by the root hook guardian (enterprise only). Without it the principal is `account@realm`. A winbind host has no InfoPipe and no UPN. An Entra account named by its UPN (`aad`, or Himmelblau with `cn_name_mapping = false`) reports that UPN on every install | Verified |
+| Directory type of a domain no realm covers | InfoPipe's id provider for the domain: `ldap` or `ipa` gives `ldap`, `ad` gives `active_directory` (enterprise only) | Verified |
+| SSH or local session | The hook claims its logind session and terminal. The gateway confirms it with systemd-logind `GetSession` or `/run/utmp` | Verified when confirmed, otherwise claimed |
+| Kerberos principal | The default principal of a `FILE:`, `DIR:` or KCM credential cache. `KEYRING:` caches are reported by type only | Claimed |
 
-Himmelblau answers a group only by gid or Entra object ID, not by name
-(`getent group ml-team` finds nothing while `id` names it), so on a host whose
-`group` line lists `himmelblau` DefenseClaw does not warn that an assignment's
-group is unknown. With SSSD's qualified names, the warning for a short name
-names the qualified group the host knows. An answer with a group that is only a
-number (a directory that did not answer for it) is kept 2 minutes instead of
-15, and the next request after that waits for a fresh lookup.
+Things to know on Linux:
 
-On a qualified-name SSSD Active Directory host with one joined domain, a bare `users` entry keeps matching that domain's account after an upgrade from 1.0.3. With more than one joined Active Directory domain or a configured trusted child, the same entry selects the account of that name in each of those domains. In the default and permissive policy tiers it still matches, and profile explain, status, verify and doctor warn and name every account it selects. The strict policy tier refuses a request when that ambiguity could change its profile. To select one account, write the qualified principal the warning shows, or the uid. Managed macOS hooks ask Open Directory for current group membership on every
-call; a failed lookup cannot reuse an earlier secondary group to select a
-more relaxed profile.
-
-On a host whose `passwd` line lists `sss` after `files`, a local account's uid
-may also be an SSSD account's, and only root can show that SSSD's "no such
-account" for it is final (`sssctl` answers root only). On standalone enterprise
-the root guardian makes that check for each enrolled account, and the gateway
-takes it from the guardian's current identity record. A per-user gateway takes
-its own account's groups from its kernel credentials (the groups its process
-holds, named through NSS), so group assignments decide as usual; which account
-holds the uid stays unconfirmed, and a users entry that names an account
-refuses the request with `the account holder is unconfirmed`. A users entry by
-uid (`"1020"`) still matches.
-
-The NSS, SSSD SID and realmd lookups run on every Linux install, without
-privilege. The root guardian adds the InfoPipe facts on
-the standalone enterprise profile only. SSSD serves AD, IPA and plain LDAP
-domains alike, so the directory type comes from realmd. A plain LDAP domain
-that SSSD serves without realmd, such as the Okta LDAP Interface, gets the
-type `ldap` from InfoPipe on standalone enterprise. On a per-user install it
-has no directory type, because InfoPipe answers root only.
+- **Himmelblau groups.** Himmelblau answers a group only by gid or Entra object ID, not by name, so DefenseClaw does not warn that a group is unknown on a host whose `group` line lists `himmelblau`.
+- **Unnamed groups.** An answer with a group that is only a number (a directory that did not answer for it) is kept 2 minutes instead of 15.
+- **Bare `users` entries with several domains.** With more than one joined AD domain or a listed child domain, the same entry selects the account of that name in each of those domains. The default and permissive policy tiers still match and warn, naming every account it selects. The strict policy tier refuses a request when that ambiguity could change its profile. Write the qualified principal, or the uid, to select one account.
+- **A local uid that SSSD also holds.** When `passwd` lists `sss` after `files`, only root can confirm that SSSD's "no such account" is final. On enterprise the root guardian checks each enrolled account. A per-user gateway takes its own groups from its kernel credentials (source `process_credentials`), and a `users` entry that names the account refuses with `the account holder is unconfirmed`. A `users` entry by uid (`"1020"`) still matches.
+- **What needs privilege.** The NSS, SSSD SID and realmd lookups run on every install without privilege. Only the InfoPipe facts need the enterprise root guardian.
 
 #### When Linux attributes a principal
 
-SSSD serves Active Directory, IPA and plain LDAP domains side by side, and the
-name it gives an account does not say which domain holds it. So DefenseClaw
-decides the domain of an SSSD account from its uid, not from its name:
+SSSD serves Active Directory, IPA and plain LDAP domains side by side, and an account's name does not say which domain holds it. So DefenseClaw decides an SSSD account's domain from its uid. The gateway asks SSSD which SID it holds for the uid (`sss_nss_getsidbyuid`), which any account may do.
 
-- **The SID of the uid.** The gateway asks the SSSD NSS responder which SID it
-  holds for the uid, the call `libsss_nss_idmap` makes
-  (`sss_nss_getsidbyuid`). Any account may make it, so a per-user install gets
-  the same answer as the root guardian. An Active Directory account has a SID,
-  and so has an IPA account of a domain with an AD trust. An account of a plain
-  LDAP domain has none.
-- **The joined domain confirms it.** The account gets the realm of a joined
-  domain (realmd, client `sssd`), the directory type of that realm and the
-  principal `account@realm` only when that domain holds a user of the
-  account's name with the same SID, and SSSD maps the SID back to the same uid.
-  The name is asked in the `domain\account` form, which SSSD looks up in that
-  domain only. With fully qualified names (`alice@corp.example.com`, what
-  `realm join` writes) the domain is the one the name gives: the joined domain,
-  or a child domain below it that you list in
-  `ai_discovery.trusted_ad_child_domains`
-  ([Child domains of the joined realm](#child-domains-of-the-joined-realm)).
-  With short names (`use_fully_qualified_names = False`) each joined domain
-  and each listed child domain is asked. The SSSD
-  domain must carry the name of the joined domain, as `realm join` names it
-  (`[domain/corp.example.com]`), and keep the default AD or IPA name
-  expression, which reads `domain\account`.
-- **No SID, no realm.** An account of a plain LDAP domain gets no realm,
-  principal or directory type from the joined domain, whatever its name: a
-  short `bob` that shares its name with an AD account, a `frank` whose e-mail
-  address is in the AD domain, or a `bob@corp.example.com` that an LDAP domain
-  names by its e-mail address (`ldap_user_name = mail`). A lookup by name
-  cannot tell these apart, because SSSD looks a `name@domain` that the domain
-  lacks up as a UPN or e-mail address in every domain. Nor does an account of
-  another domain with its own SIDs get the realm of an AD account it shares a
-  name with.
-- **Names that only look qualified.** An SSSD or `nss_ldap` name with a domain
-  that the facts do not confirm, such as the LDAP `bob@corp.example.com` or
-  `CORP\bob`, gets no domain, and no `users` entry selects it by name: its
-  short part is the name of the AD `bob` and the whole name is his principal or
-  his Windows name. Select such an account by its uid.
-- **Groups inside the account's domain.** `initgroups` looks an account up by
-  name, and two SSSD domains may hold the same short name. The gateway keeps
-  the groups SSSD holds a SID for in the domain of the account's SID; for an
-  account without a SID, the groups without one; and, for every account, the
-  groups of the host's `/etc/group` and its primary group. A confirmed
-  account's groups are listed by its `domain\account` name, plus the
-  `/etc/group` groups that list its account name, as the OS gives them at
-  login, but only when `nsswitch.conf` lists `files` or `compat` on its
-  `initgroups` line, or on `group` when there is no `initgroups` line. Groups of another
-  domain of the forest do not count. Two plain LDAP domains that hold the same
-  short name are not told apart; give them fully qualified names.
-- **When SSSD does not answer.** Each call gets 2 seconds. When SSSD is stopped
-  or restarting (its memory cache may still answer for the account) or does
-  not answer in time, the lookup fails as a whole. The gateway keeps the
-  account's last facts for up to an hour and retries every 15 seconds, instead
-  of keeping facts without the realm, principal or groups. With no earlier
-  facts, requests whose assignments need the missing account or group fact
-  are refused, with that fact named (`default_lookup_failed`). A verified
-  uid, SID or agent assignment applies when no assignment depends on those
-  missing facts (see
-  [Only verified facts select a profile](/docs/guardrail/user-and-group-policies#only-verified-facts-select-a-profile)).
-  Meanwhile `enterprise <os> profile-explain --user` (by name or uid) shows the profile the
-  hooks apply from those kept facts, with a warning that names their age.
-  After a domain controller outage, SSSD goes back online on its own
-  schedule: it retries the domain after `offline_timeout` (60 seconds by
-  default), doubling up to `offline_timeout_max` (one hour), so after a long
-  outage it can stay offline for some minutes once the domain controller is
-  back. The gateway follows as soon as SSSD answers again. `sssctl
-  domain-status` shows the state; `sudo systemctl kill -s SIGUSR2 sssd` makes
-  SSSD go online at once.
-- **While SSSD is offline (standalone enterprise).** SSSD then answers from
-  its cache. An account whose memberships it never looked up (a first sign-in
-  during the outage, or a cleared cache) is listed in its primary group only,
-  which looks like an account in no other group. The root guardian therefore
-  asks SSSD over InfoPipe whether it is online for the SSSD domain of each
-  enrolled account (what `sssctl domain-status` reports), about once a minute
-  and every 15 seconds while it is offline. While it is offline, the lookup of
-  an account of that domain that SSSD lists in its primary group only (or only
-  in Domain Users, beside a private group) fails: a group-dependent request
-  is refused with `default_lookup_failed` and names the missing group fact, and
-  `status` and `verify` warn `directory_lookups_failing`. An account whose
-  memberships SSSD cached keeps them. When SSSD is online again, the guardian
-  runs `sss_cache -E` once (its memory cache included; the guardian unit may
-  write only `/var/lib/sss/db` and `/var/lib/sss/mc` of SSSD's files for it),
-  and the account's
-  groups apply at its next lookup, within about 30 seconds. An account SSSD
-  lists in its primary group only is also looked up again every 2 minutes. A
-  host where InfoPipe does not answer is not put in an outage by this check.
-- **Standalone enterprise.** The root guardian asks InfoPipe which SSSD domain
-  holds the uid (`Users.FindByID`, by uid, never by name) and reads the UPN of
-  that user (`userPrincipalName`, listed in the `[ifp]` `user_attributes`).
-  When that domain is not the one the account's SID was confirmed in, as for a
-  domain that copies another domain's SIDs, the guardian's record and the
-  gateway drop that domain, realm and principal. An account without a SID
-  that InfoPipe holds in an AD or IPA domain (`id_provider = ad` or `ipa`) of
-  a joined realm, such as one of an IPA domain without an AD trust, gets that
-  realm and `account@realm` on standalone enterprise only. Two SSSD domains
-  that hold the same SID confuse SSSD itself: a per-user install then takes the
-  account the first domain SSSD searches answers with, while standalone
-  enterprise drops a realm that InfoPipe places in another domain. Without InfoPipe (`sssd_ifp` not running, or `ifp` missing from
-  `services` in `sssd.conf`) the principal of a confirmed account is
-  `account@realm`. If InfoPipe stops reporting `userPrincipalName`, a UPN it
-  reported earlier is kept for at most 24 hours (`upn_source: infopipe_kept`),
-  and only for the same account. An account deleted and recreated under the
-  same uid and name has another SID, so it does not keep it. When a SID is
-  missing (a record written before 1.0.4, or an account without one), the
-  guardian asks SSSD which user holds the UPN: the UPN stays when that user
-  is this account, and goes when it is another account (or, for an Active
-  Directory account, no account). When SSSD does not answer, the UPN stays
-  and the guardian asks again at its next pass. After that, the
-  principal is the derived `account@realm` until InfoPipe reports the UPN
-  again. Standalone enterprise keeps the facts of an SSSD account
-  that has no UPN for 2 minutes, then asks again. The gateway trusts a
-  guardian record for an hour by the wall clock; the guardian rewrites the
-  records every 15 minutes, and within about a minute after the clock is
-  stepped (an NTP correction, a resume from suspend). It removes the record of
-  an account the enrollment leaves out (excluded, or out of the manifest) at
-  its next pass, once the gateway no longer accepts the account's hook calls.
-  While the guardian still protects a hook of the account (the manifest that
-  leaves it out was not published, or could not be applied), the record
-  stays, so those calls keep the profile assigned to the account's UPN. The
-  record of an `exempt_users` account stays too, and so does every account's
-  while a machine-policy connector is deployed and `unenrolled_users` is not
-  `deny`: the gateway still accepts and inspects those hook calls under the
-  account's own profile. An `exclude_users` name withdraws a record only
-  while the uid still names the excluded account, by the directory's answer
-  or, when the directory does not answer, by the record itself (and its SID,
-  where SSSD holds one). An account that reused the uid keeps its record and
-  its scans, also while a directory cache still answers the excluded name
-  with that uid. The record of a
-  deleted local account goes at the guardian's next pass in which every
-  enrolled account resolves. A directory account that a
-  pass does not list (a partial listing, an account that is not signed in)
-  keeps its record for at most an hour. The record goes sooner when the
-  account's uid now names another account, the same name in another domain
-  or with another SID, or a local account, or when its uid does not resolve
-  at two passes in a row that do not list it; a pass that finds the uid
-  still naming the account starts that count again. The gateway ignores a
-  record whose SID is not the one SSSD holds for the uid now: the
-  account's lookup fails until the guardian writes its record, so a users
-  entry written as a UPN refuses the request with the missing fact named (`default_lookup_failed`). While the directory does not answer, the record
-  stays until the hour is up. While the oldest record of an account it
-  still publishes looks older than 30 minutes, or any record is dated in the
-  future, `status` and `verify` warn `identity_records_stale` and name that
-  account's uid: the directory lookup for it keeps failing (the guardian's log
-  says why), the guardian is not running, or the clock was stepped.
+| Case | Result |
+| --- | --- |
+| A joined domain (realmd, client `sssd`) holds a user of the account's name with the same SID, and SSSD maps the SID back to the same uid | The realm, its directory type and the principal `account@realm` |
+| Fully qualified names (`alice@corp.example.com`, what `realm join` writes) | Only the domain the name gives is asked: the joined domain, or a listed [child domain](#child-domains-of-the-joined-realm) |
+| Short names (`use_fully_qualified_names = False`) | Each joined domain and each listed child domain is asked |
+| An account of a plain LDAP domain (no SID) | No realm, principal or directory type from the joined domain, whatever its name |
+| A name that only looks qualified, such as an LDAP `bob@corp.example.com` or `CORP\bob` | No domain, and no `users` entry selects it by name. Select it by uid |
+| An account of another domain with its own SIDs | Never the realm of an AD account it shares a name with |
+
+The SSSD domain must carry the joined domain's name, as `realm join` writes it (`[domain/corp.example.com]`), and keep the default AD or IPA name expression.
+
+**Groups.** Two SSSD domains may hold the same short name. The gateway keeps the groups SSSD holds a SID for in the account's own domain (or the groups without a SID, for an account without one), plus the host's `/etc/group` groups and the primary group. `/etc/group` groups count only when `nsswitch.conf` lists `files` or `compat` on its `initgroups` line, or on `group` when there is no `initgroups` line. Two plain LDAP domains with the same short name are not told apart; give them fully qualified names.
+
+<Accordions>
+<Accordion title="When SSSD does not answer">
+- Each call gets 2 seconds. When SSSD is stopped, restarting or slow, the lookup fails as a whole.
+- The gateway keeps the account's last facts for up to an hour and retries every 15 seconds.
+- With no earlier facts, requests whose assignments need the missing fact are refused with that fact named (`default_lookup_failed`). A verified uid, SID or agent assignment still applies when it needs none of those facts ([Only verified facts select a profile](/docs/guardrail/user-and-group-policies#only-verified-facts-select-a-profile)).
+- `enterprise <os> profile-explain --user` shows the profile the hooks apply from the kept facts, with a warning naming their age.
+- After a domain controller outage, SSSD goes back online on its own schedule: `offline_timeout` (60 seconds by default), doubling up to `offline_timeout_max` (one hour). `sssctl domain-status` shows the state; `sudo systemctl kill -s SIGUSR2 sssd` brings it online at once. The gateway follows as soon as SSSD answers.
+
+</Accordion>
+<Accordion title="While SSSD is offline (standalone enterprise)">
+SSSD then answers from its cache. An account whose memberships it never looked up is listed in its primary group only, which looks like an account in no other group.
+
+- The root guardian asks InfoPipe whether SSSD is online for each enrolled account's domain, about once a minute and every 15 seconds while offline.
+- While offline, the lookup of an account that SSSD lists in its primary group only (or only in Domain Users beside a private group) fails. A group-dependent request is refused with `default_lookup_failed`, and `status` and `verify` warn `directory_lookups_failing`.
+- An account whose memberships SSSD cached keeps them.
+- When SSSD is back online, the guardian runs `sss_cache -E` once. The account's groups apply at its next lookup, within about 30 seconds.
+- A host where InfoPipe does not answer is not put in an outage by this check.
+
+</Accordion>
+<Accordion title="InfoPipe and the guardian's identity records (standalone enterprise)">
+How the guardian reads the UPN:
+
+- It asks InfoPipe which SSSD domain holds the uid (`Users.FindByID`, by uid, never by name) and reads that user's `userPrincipalName`.
+- When that domain is not the one the account's SID was confirmed in, the guardian and the gateway drop the domain, realm and principal.
+- An account without a SID that InfoPipe holds in an AD or IPA domain of a joined realm gets that realm and `account@realm`, on enterprise only.
+- Without InfoPipe (`sssd_ifp` not running, or `ifp` missing from `services`), the principal of a confirmed account is `account@realm`.
+- If InfoPipe stops reporting the UPN, the last one is kept for at most 24 hours (`upn_source: infopipe_kept`), and only for the same account. For an account with no SID, the guardian first asks SSSD which user holds that UPN and keeps it only when it is this account.
+- An SSSD account that has no UPN yet is asked again after 2 minutes.
+
+How long a record lasts:
+
+- The gateway trusts a guardian record for an hour by the wall clock. The guardian rewrites the records every 15 minutes, and within about a minute after the clock is stepped.
+- The gateway ignores a record whose SID is not the one SSSD holds for the uid now, so the account's lookup fails until the guardian rewrites it.
+- An account the enrollment leaves out loses its record at the next pass, once the gateway no longer accepts its hook calls. The record stays while the guardian still protects a hook of the account, for `exempt_users`, and for every account while a machine-policy connector is deployed and `unenrolled_users` is not `deny`.
+- An `exclude_users` name withdraws a record only while the uid still names the excluded account.
+- A deleted local account's record goes at the next pass in which every enrolled account resolves. A directory account a pass does not list keeps its record for at most an hour, or less when its uid now names another account or fails to resolve at two passes in a row.
+- `status` and `verify` warn `identity_records_stale`, naming the uid, while an account's oldest record is older than 30 minutes or any record is dated in the future. The cause is a failing directory lookup (the guardian's log says why), a stopped guardian, or a stepped clock.
+
+</Accordion>
+</Accordions>
 
 #### Child domains of the joined realm
 
-An account of a child domain of the joined realm, such as
-`gail@emea.corp.example.com` on a host joined to `corp.example.com`, is
-verified only when you list its domain in
-`ai_discovery.trusted_ad_child_domains`. Nothing a per-user gateway can ask
-proves that a domain below the joined one is a trusted child: a plain LDAP
-domain configured next to the AD domain can carry a name below it and SIDs of
-its own, and DNS and `adcli` answers are not authenticated. So DefenseClaw
-fails closed:
+An account of a child domain of the joined realm, such as `gail@emea.corp.example.com` on a host joined to `corp.example.com`, is verified only when you list its domain in `ai_discovery.trusted_ad_child_domains`. Nothing a per-user gateway can ask proves that a domain below the joined one is a trusted child, so DefenseClaw fails closed.
 
-- **Not listed.** The account keeps its uid and account name but gets no
-  domain, realm, directory type or principal. No `users` entry that names its
-  principal or its qualified name selects it, and it gets the profile of a
-  `groups`, `connectors` or `agents` assignment it matches, or the default
-  profile.
-- **Listed.** When SSSD holds a user of the account's name with the account's
-  SID in the listed domain (asked as `emea.corp.example.com\gail`), the account
-  gets that domain, the realm `EMEA.CORP.EXAMPLE.COM`, the directory type of
-  the joined Active Directory realm and the principal
-  `gail@emea.corp.example.com`, so `users` assignments and profiles match it as
-  they match an account of the joined domain. A listed domain that is not below
-  a joined Active Directory realm trusts nothing.
-- **Empty list** (the default). Only accounts of the joined domain itself are
-  verified.
+| List | Result for a child-domain account |
+| --- | --- |
+| Empty (the default) | Only accounts of the joined domain are verified |
+| Domain not listed | The account keeps its uid and name but gets no domain, realm, directory type or principal. Only `groups`, `connectors` or `agents` assignments, or the default profile, can select it |
+| Domain listed | When SSSD holds a user of that name with the account's SID in the listed domain, the account gets the domain, its realm (`EMEA.CORP.EXAMPLE.COM`), the joined realm's directory type and the principal `gail@emea.corp.example.com` |
+
+A listed domain that is not below a joined Active Directory realm trusts nothing.
 
 ```yaml title="config.yaml (the admin config on a managed host, ~/.defenseclaw/config.yaml per user)"
 ai_discovery:
@@ -333,15 +183,12 @@ ai_discovery:
     - apac.corp.example.com
 ```
 
-Each entry is a DNS domain of at least two labels, compared without regard to
-case and a trailing dot. On a managed Linux host, the administrator runs
-`sudo /opt/defenseclaw/bin/defenseclaw-gateway config validate ./config.yaml`; per-user installs use `defenseclaw config validate` ([Managed command availability](/docs/enterprise/managed-commands)). Validation refuses a wildcard
-(`*.corp.example.com`), a NetBIOS name (`EMEA`), an account (`alice@...` or
-`EMEA\alice`) and an entry listed twice. The gateway applies a changed list
-at reload and looks every account up again; the guardian uses it at its next
-pass. List only domains of your forest that the domain controllers of the
-joined domain trust: a listed domain is trusted for every account SSSD holds
-in it.
+- Each entry is a DNS domain of at least two labels, compared without regard to case or a trailing dot.
+- Validation refuses a wildcard (`*.corp.example.com`), a NetBIOS name (`EMEA`), an account (`alice@...` or `EMEA\alice`) and a duplicate.
+- The gateway applies a changed list at reload; the guardian at its next pass.
+- List only domains your joined domain's controllers trust: a listed domain is trusted for every account SSSD holds in it.
+
+On a managed Linux host, the administrator runs `sudo /opt/defenseclaw/bin/defenseclaw-gateway config validate ./config.yaml`; per-user installs use `defenseclaw config validate` ([which commands a managed host runs](/docs/enterprise/managed-commands)).
 
 On a managed Linux host, check an account as root:
 
@@ -349,75 +196,47 @@ On a managed Linux host, check an account as root:
 sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux profile-explain --user gail@emea.corp.example.com --json
 ```
 
-The per-user `defenseclaw guardrail profile explain` and `defenseclaw config get` commands refuse there. The configured `ai_discovery.trusted_ad_child_domains` list is in the administrator's `/etc/defenseclaw/config.yaml`.
-
-For an account of a child domain that is not listed, `subject.directory`
-and `subject.principal` are empty, and the text output shows the account name
-with no realm. The `subject` object has no domain field: `subject.principal`
-carries the realm of an account a listed or joined domain confirms.
-
-A users assignment that names only a principal (`alice@CORP.EXAMPLE.COM`)
-matches an account only while it has that principal. Check it with the managed
-`enterprise linux profile-explain --user alice --json`: `subject.principal`
-is the principal the gateway attributed, and is empty when no joined domain
-confirms the account's SID. Add the uid to the assignment when the account must
-match while SSSD does not answer; a short account name also matches a local or
-LDAP account of that name.
-
-`profile-explain` also names a sandbox refusal that a hook call does not make: `refused_paths`
-lists `sandbox`, with `sandbox_refused_reason` and a warning. The profile decision itself does not change.
-On a managed host, a refusal with no verified ID (for example `--user` of a name no account holds)
-points to the administrator's `enterprise <os> profile-explain --user <user>`, run by the gateway's full path (`/opt/defenseclaw/bin/defenseclaw-gateway` on Linux, `/opt/cisco/defenseclaw/bin/defenseclaw-gateway` on macOS); the per-user
-`defenseclaw guardrail profile` commands exit `2` there ([Managed command availability](/docs/enterprise/managed-commands)).
+- The per-user `defenseclaw guardrail profile explain` and `defenseclaw config get` commands refuse there. The configured list is in the administrator's `/etc/defenseclaw/config.yaml`.
+- For an account of an unlisted child domain, `subject.directory` and `subject.principal` are empty, and the text output shows the account name with no realm. The `subject` object has no domain field: `subject.principal` carries the realm of an account a listed or joined domain confirms.
+- A `users` assignment that names only a principal (`alice@CORP.EXAMPLE.COM`) matches only while the account has that principal. Add the uid when the account must match while SSSD does not answer.
+- `profile-explain` also names a sandbox refusal a hook call does not make: `refused_paths` lists `sandbox`, with `sandbox_refused_reason` and a warning.
 
 ### Windows
 
 | What the OS knows | Where DefenseClaw reads it | Assurance |
 | --- | --- | --- |
-| Which user made the request | Standalone enterprise: the SID a per-user credential is bound to, presented over loopback TCP (the kernel does not verify it). Per-user install: the account the gateway runs as | Verified |
+| Which user made the request | Enterprise: the SID a per-user credential is bound to, over loopback TCP (not kernel-verified). Per-user: the account the gateway runs as | Verified |
 | Account name and domain | `LookupAccountSid`. The domain is reported in lower case | Verified |
-| AD UPN | `TranslateNameW`. An account's first lookup waits up to 1.5 seconds for it when a users or groups assignment exists, and otherwise resolves it in the background. A successful translation is cached for 5 minutes, below the 15-minute directory refresh interval, so a UPN rename is checked on the next refresh. A failed lookup (no domain controller reachable) is retried after 2 minutes; the last good answer is kept during the outage for profile matching. Agent identity rows leave that kept UPN out until a lookup verifies one and the agent hooks again | Verified |
-| Entra UPN, provider and tenant | `HKLM\SOFTWARE\Microsoft\IdentityStore\Cache\<SID>` and the `CloudDomainJoin\JoinInfo` join state, for Entra-joined and hybrid-joined computers | Verified |
-| Groups | The SYSTEM enumerator's cache of each user's sign-in token groups: local and AD groups, and only the Entra groups that a built-in local group lists (see [Entra groups on Windows](#entra-groups-on-windows)). Standalone enterprise only; a per-user install has no group list | Verified |
-| Remote desktop and logon type | `LsaGetLogonSessionData` for the hook's own logon session | Claimed |
-| Logon session UPN and Kerberos principal | `LsaGetLogonSessionData` (the authentication package is Kerberos, NTLM or CloudAP) | Claimed |
+| AD UPN | `TranslateNameW`. The first lookup waits up to 1.5 seconds when a `users` or `groups` assignment exists, otherwise it runs in the background. Cached 5 minutes. A failed lookup is retried after 2 minutes; the last good answer is kept during the outage for profile matching. Agent identity rows leave that kept UPN out until a lookup verifies one and the agent hooks again | Verified |
+| Entra UPN, provider and tenant | `HKLM\SOFTWARE\Microsoft\IdentityStore\Cache\<SID>` and the `CloudDomainJoin\JoinInfo` join state, on Entra-joined and hybrid-joined computers | Verified |
+| Groups | The SYSTEM enumerator's cache of each user's sign-in token groups: local and AD groups, and the Entra groups a built-in local group lists ([Entra groups on Windows](#entra-groups-on-windows)). Enterprise only | Verified |
+| Remote desktop, logon type, logon session UPN and Kerberos principal | `LsaGetLogonSessionData` for the hook's own logon session | Claimed |
 | SSH session | `SSH_CONNECTION` | Claimed |
 
-Windows groups follow the sign-in token. A user added to or removed from a
-group gets a new token after signing out and back in; a new Entra group SID may
-also need `dsregcmd /refreshprt` followed by another sign-out and sign-in.
-After the sign-in the enumerator records the new groups, which drops the
-account's old directory facts: the next hook request, a few seconds later at most,
-uses the new profile, and `profile-explain` shows the same one.
+Windows groups follow the sign-in token:
 
-Windows groups are known only while the user has a desktop session (console
-or Remote Desktop); an SSH, scheduled-task or `runas` session does not count.
-For a user who is signed out, or who has not signed in at the desktop on this
-computer yet, `profile-explain --user` shows `group_count` `0` and `groups`
-`null`: the groups are unknown, not empty. When a `groups` assignment exists,
-the answer says so: `match` is `default_lookup_failed`, `unproven_facts` lists
-`groups:unknown`, `refused` is `true`, and a warning names the cause (no active
-desktop session, or no identity record yet). With no `groups` assignment
-nothing depends on the groups, so there is no warning. To check a group
-assignment, explain the user while they are signed in at the desktop.
+- A user added to or removed from a group gets a new token after signing out and back in. A new Entra group SID may also need `dsregcmd /refreshprt` and another sign-in.
+- After the sign-in the enumerator records the new groups. The next hook request, a few seconds later at most, uses the new profile.
+- Windows groups are known only while the user has a desktop session (console or Remote Desktop). An SSH, scheduled-task or `runas` session does not count.
+- For a user who is signed out or never signed in at the desktop, `profile-explain --user` shows `group_count` `0` and `groups` `null`: the groups are unknown, not empty. When a `groups` assignment exists, `match` is `default_lookup_failed`, `unproven_facts` lists `groups:unknown`, `refused` is `true`, and a warning names the cause (no active desktop session, or no identity record yet).
+
+So a domain group applies only after the user signs in at the desktop. Until then, and again after they sign out, `profile-explain` refuses for a `groups` assignment and the strictest of the candidate profiles applies. To check a group assignment, explain the user while they are signed in at the desktop.
 
 ### macOS
 
 | What the OS knows | Where DefenseClaw reads it | Assurance |
 | --- | --- | --- |
-| Which user made the request | Standalone enterprise: the kernel's peer credentials on the hook socket, or the uid of a per-user credential on loopback TCP. Per-user install: the account the gateway runs as | Verified |
-| Account name and groups | Open Directory, through the account database. Every install reports directory `local` and source `macos_opendirectory` | Verified |
-| Kerberos principal and AD mobile account | `dscl /Search` `AuthenticationAuthority`. Standalone enterprise only | Verified |
-| AD domain | `dsconfigad -show`. Standalone enterprise only | Verified |
-| Device SSO provider (Entra or Okta) | `app-sso platform -s` (JSON on macOS 15, a property list on older releases): Microsoft Company Portal for Entra ID, an Okta Verify bundle for Okta. Standalone enterprise only | Verified |
-| The user's Platform SSO login | `AltSecurityIdentities` of the account record (`PlatformSSO:<upn>`), which Platform SSO writes when it links or creates the account. Local users can read this directory attribute; only privileged code can write it. The product trusts the controlled write, not the secrecy of the value. It is the account's UPN and principal; accounts that never registered stay `local`. When the listing fails or is slow, the account stays `local`, and only a UPN or `DOMAIN\name` entry waits for the guardian's record; a bare name does not select it. Standalone enterprise only | Verified |
-| Entra or Okta groups through Platform SSO | None reach the macOS group database (macOS 15.8, Company Portal, live) | None |
-| Kerberos principal of the session | The default principal of the default `API:` cache, from `/usr/bin/klist --json` at most once per 5 minutes, or of a `FILE:` cache named by `KRB5CCNAME` or `krb5.conf` | Claimed |
+| Which user made the request | Enterprise: kernel peer credentials, or the uid of a per-user credential. Per-user: the account the gateway runs as | Verified |
+| Account name and groups | Open Directory. Every install reports directory `local` and source `macos_opendirectory` | Verified |
+| Kerberos principal and AD mobile account | `dscl /Search` `AuthenticationAuthority` (enterprise only) | Verified |
+| AD domain | `dsconfigad -show` (enterprise only) | Verified |
+| Device SSO provider (Entra or Okta) | `app-sso platform -s`: Microsoft Company Portal for Entra ID, an Okta Verify bundle for Okta (Preview; enterprise only) | Verified |
+| The user's Platform SSO login | `AltSecurityIdentities` of the account record (`PlatformSSO:<upn>`), which only privileged code can write. It becomes the account's UPN and principal; accounts that never registered stay `local` (enterprise only) | Verified |
+| Entra or Okta groups through Platform SSO | None reach the macOS group database | None |
+| Kerberos principal of the session | The default `API:` cache from `/usr/bin/klist --json` at most once per 5 minutes, or a `FILE:` cache named by `KRB5CCNAME` or `krb5.conf` | Claimed |
 | SSH session | `SSH_CONNECTION` | Claimed |
 
-A per-user Mac install knows the account and its groups, not the directory it
-may be bound to: the bound-Mac facts come from the root enumerator of the
-standalone enterprise profile.
+When the Platform SSO listing fails or is slow, the account stays `local`. Then only a UPN or `DOMAIN\name` entry waits for the guardian's record; a bare name does not select it.
 
 ## Which install resolves what
 
@@ -425,176 +244,85 @@ standalone enterprise profile.
 | --- | --- | --- |
 | Account, name, uid or SID | Gateway | Gateway |
 | Linux groups, domain, source | Gateway, through NSS | Gateway, through NSS |
-| Linux directory type and realm | Gateway, through realmd (an SSSD account only when the joined domain holds it by the SID of its uid) | Gateway, through realmd and the SID of the uid; the root guardian drops a realm when InfoPipe holds the uid in another SSSD domain |
+| Linux directory type and realm | Gateway, through realmd and the SID of the uid | The same; the root guardian drops a realm when InfoPipe holds the uid in another SSSD domain |
 | Linux UPN, and the directory type of a domain no realm covers | Only the UPN of an Entra account (`aad`, or Himmelblau with `cn_name_mapping = false`) | Root guardian; the UPN of an Entra account from the gateway |
 | Windows groups | Not available | SYSTEM enumerator |
 | Windows AD UPN, Entra UPN and tenant | Gateway | Gateway |
 | macOS directory, domain, SSO provider and Platform SSO UPN | Not available | Root enumerator |
-| Session and Kerberos principal | Hook, claimed (Linux SSH confirmed by the gateway) | Hook, claimed (Linux SSH confirmed by the gateway) |
-
-Under the Secure Client profile none of these facts are collected and the
-records stay as they were.
+| Session and Kerberos principal | Hook, claimed (Linux SSH confirmed by the gateway) | The same |
 
 ## How Okta and Entra users appear
 
-DefenseClaw does not know what Okta or Entra are. It sees the accounts the OS
-sees, so the way a user appears depends on how the directory reaches the
-machine.
+DefenseClaw sees the accounts the OS sees, so the way an Okta or Entra user appears depends on how the directory reaches the machine. Okta and Entra ID are **Preview**. Setup steps are in [Okta on Linux](/docs/enterprise/identity-okta) and [Microsoft Entra ID](/docs/enterprise/identity-entra-id).
 
 | Your setup | What DefenseClaw reports |
 | --- | --- |
-| Okta provisions users into AD, and the machine is AD-joined (SSSD, winbind, Windows domain or an AD-bound Mac) | The AD account: directory `active_directory`, the AD UPN, groups and domain |
-| The host reads the Okta LDAP Interface through SSSD (`id_provider = ldap`) or `nss_ldap` | The LDAP account: its uid, name and Okta groups, verified, also on a per-user install. Directory `ldap` through `nss_ldap`, and through SSSD on standalone enterprise. No domain unless SSSD uses fully qualified names. No UPN unless SSSD maps the Okta login to it. See [Okta on Linux](/docs/enterprise/identity-okta) |
-| Mac with Platform SSO or Okta Device Access and Okta Verify | An account registered with Platform SSO: directory `okta`, source `macos_platform_sso`, its login UPN (standalone enterprise only). Preview |
+| Okta or Entra provisions users into AD, and the machine is AD-joined | The AD account: directory `active_directory`, the AD UPN, groups and domain |
+| Okta LDAP Interface through SSSD (`id_provider = ldap`) or `nss_ldap` | The LDAP account: uid, name and Okta groups, also per-user. Directory `ldap` through `nss_ldap`, and through SSSD on enterprise. No domain unless SSSD uses fully qualified names; no UPN unless SSSD maps the Okta login to it |
+| Mac with Platform SSO or Okta Device Access and Okta Verify | A registered account: directory `okta`, source `macos_platform_sso`, its login UPN (enterprise only) |
 | Linux with an Okta agent that creates local accounts | The local account, directory `local`. No Okta NSS module is recognized |
-| Entra-joined or hybrid-joined Windows | Directory `entra_id`, source `windows_identity_store`, the UPN as principal and the tenant ID. Entra group SIDs (`S-1-12-1-...`) only for the groups a built-in local group lists, and only with the standalone enterprise profile ([below](#entra-groups-on-windows)) |
-| Mac with Platform SSO and Company Portal | An account registered with Platform SSO: directory `entra_id`, source `macos_platform_sso`, the UPN as principal and its domain (standalone enterprise only). No Entra groups: Platform SSO gives the Mac none ([Entra groups on Linux and macOS](#entra-groups-on-linux-and-macos)) |
-| Linux with the `aad` NSS module | Directory `entra_id`, source `nss_aad`, the UPN as principal and its domain. The module (Entra ID sign-in for Azure Linux VMs) gives the account only its own private group, no Entra groups, so a `groups` assignment cannot name an Entra group there |
-| Linux with Himmelblau | Directory `entra_id`, source `himmelblau`, and the user's Entra groups by name. The UPN and domain only with `cn_name_mapping = false` |
-| Linux joined to Microsoft Entra Domain Services (realmd, SSSD) | The AD account of the managed domain: directory `active_directory`, the synced Entra groups (`name@domain` unless SSSD uses short names), the UPN through InfoPipe on standalone enterprise |
-| Entra accounts synced into on-premises AD | The AD account, as above |
+| Entra-joined or hybrid-joined Windows | Directory `entra_id`, source `windows_identity_store`, the UPN and the tenant ID. Entra group SIDs (`S-1-12-1-...`) only for groups a built-in local group lists, enterprise only |
+| Mac with Platform SSO and Company Portal | A registered account: directory `entra_id`, source `macos_platform_sso`, the UPN and its domain (enterprise only). No Entra groups |
+| Linux with the `aad` NSS module | Directory `entra_id`, source `nss_aad`, the UPN and its domain. Only the account's private group, so no `groups` assignment can name an Entra group |
+| Linux with Himmelblau | Directory `entra_id`, source `himmelblau`, the user's Entra groups by name. The UPN and domain only with `cn_name_mapping = false` |
+| Linux joined to Microsoft Entra Domain Services | The AD account of the managed domain: directory `active_directory`, the synced Entra groups, the UPN through InfoPipe on enterprise |
 
 ### Entra groups on Windows
 
-An Entra-joined computer puts an Entra group's SID into a user's sign-in
-token only when one of the built-in local groups lists that group:
-Administrators, Users, Guests, Power Users, Remote Desktop Users or Remote
-Management Users. On Windows 11 Enterprise 24H2, 21 different
-Entra group SIDs in the built-in Users group all appear in the signed-in
-user's token. Do not rely on a 20-group ceiling to limit access; verify the
-actual token on the devices and accounts you deploy.
-Membership in any other Entra group never reaches the computer, so a `groups`
-assignment or an enrollment `include_groups` or `exclude_groups` entry that
-names such a group matches no one: its members get the default profile, and
-`exclude_groups` excludes none of them.
+An Entra-joined computer puts an Entra group's SID into a user's sign-in token only when one of the built-in local groups lists that group: Administrators, Users, Guests, Power Users, Remote Desktop Users or Remote Management Users. Membership in any other Entra group never reaches the computer. A `groups` assignment, or an enrollment `include_groups` or `exclude_groups` entry, that names such a group matches no one.
 
-To use an Entra group:
-
-1. Read the group's SID: the `securityIdentifier` property of the group in
-   Microsoft Graph.
-2. Add the group to the built-in **Users** group on the computers. In Intune,
-   use an Account protection policy (Local user group membership) with the
-   group **Users**, the action **Add (Update)** and the group's SID, or the
-   `LocalUsersAndGroups` policy CSP. Do not use **Add (Replace)**: it replaces
-   the existing members. Users is the least-privileged choice, because every
-   signed-in user is already a member through Authenticated Users.
-3. Have the users sign out and back in. A new sign-in token can take up to
-   4 hours to carry a membership change.
-4. Name the group by its SID in DefenseClaw. The computer cannot resolve the
-   name of an Entra group.
-
-The starter scripts in `packaging/identity/entra` read the SID, make the
-membership on one computer and check the token; see
-[Deploy with Microsoft Entra ID](/docs/enterprise/identity-entra-id).
-
-### Entra groups on Linux and macOS
-
-- **Linux, `aad` module:** no Entra groups. Use `users` assignments.
-- **Linux, Himmelblau:** `id` and initgroups name the user's Entra groups, and a
-  `groups` assignment by that name matches (Ubuntu 24.04, Himmelblau 5.0.0,
-  live).
-- **Linux, Microsoft Entra Domain Services:** SSSD reads the synced groups as
-  AD groups; name them as `id -Gn` prints them (RHEL 9.8, live).
-- **macOS, Platform SSO:** no Entra group reaches the Mac, not even with the
-  Platform SSO `AdditionalGroups` or `AdministratorGroups` settings, which
-  create empty local groups. A local group has to carry the membership.
-
-The steps, delays and caveats of each are in
-[Deploy with Microsoft Entra ID](/docs/enterprise/identity-entra-id).
-
-### Entra ID fields
-
-These are the attributes per-user installs report for an Entra ID user such as
-`alice@contoso.onmicrosoft.com`.
-
-| Attribute | Entra-joined Windows 11 | Ubuntu 22.04 with the `aad` module |
-| --- | --- | --- |
-| `user.id`, `defenseclaw.user.id_kind` | The user's `S-1-12-1-...` SID, `windows_sid` | The uid the module assigns, `posix_uid` |
-| `defenseclaw.user.name` | The account name Windows assigns, shown as `AzureAD\<name>` (without `AzureAD\`) | `alice`, the account part of the UPN |
-| `defenseclaw.user.principal` | `alice@contoso.onmicrosoft.com` | `alice@contoso.onmicrosoft.com` |
-| `defenseclaw.user.domain` | `contoso.onmicrosoft.com` | `contoso.onmicrosoft.com` |
-| `defenseclaw.user.directory` | `entra_id` | `entra_id` |
-| `defenseclaw.user.identity.source` | `windows_identity_store` | `nss_aad` |
-| `defenseclaw.user.tenant_id` | The tenant ID | Not reported |
-| `defenseclaw.user.principal.assurance` | `verified` | `verified` |
-| `defenseclaw.user.group_count` | `0`: a per-user install has no group list | `1`: the private group |
-| `defenseclaw.session.kind` | Not reported: a remote desktop session is only claimed | `ssh` with `client.address`, confirmed through logind |
-
-A `users` assignment that names the UPN selected the profile on both. On
-Windows, name an Entra user to `guardrail profile explain --user` by SID, as
-`AzureAD\<name>`, by the bare name or by the UPN.
+Name the group by its SID; the computer cannot resolve an Entra group's name. The steps to read the SID and add it to the built-in **Users** group are in [Entra ID on Windows](/docs/enterprise/identity-entra-id-windows#put-an-entra-group-into-the-sign-in-token).
 
 ## Limits, stated plainly
 
-- **Attribution, not authentication.** DefenseClaw does not sign anyone in and
-  proves nothing to another system. Do not use these fields to grant access.
-- **Policy selection by facts the OS vouches for.** Only `verified` facts
-  choose a [guardrail profile](/docs/guardrail/user-and-group-policies).
-  Headers, payloads and claimed facts never do.
-- **Local accounts have no directory groups.** A local account has only the
-  groups its OS account database lists, no domain and no UPN.
-- **Windows group naming is bounded.** DefenseClaw names at most 128 groups
-  per account within the two-second lookup budget. Remaining groups stay as
-  SIDs, so use the SID in a group assignment when necessary.
-- **Group changes take time.** The gateway caches a user's directory facts for
-  15 minutes and refreshes them in the background (2 minutes for an answer with
-  a group that has no name, or an SSSD account still waiting for its UPN on
-  standalone enterprise). A Windows user must also sign out and back in; the new
-  sign-in applies at the next request. Himmelblau and SSSD add their own caches. On Linux and macOS the facts belong
-  to the account that held the uid when they were read: a new account given
-  the uid of a removed one gets its own facts within 5 minutes (when the
-  gateway next resolves the uid's account), never the old holder's for the
-  full 15.
-- **A first lookup can be slow.** A cold SSSD or Active Directory answer can
-  take seconds. The first request waits up to two seconds. An assignment
-  that needs the unanswered identity fact refuses the request until the
-  lookup is retried; otherwise the proven match or default applies.
-- **A Windows domain controller outage.** The LSA answers a signed-in account's name, SID and groups from its logon cache, so while no domain controller answers, that account's hook calls keep their facts and the `identity` block of `enterprise windows status` stays `ok` with `failing_accounts` 0. A lookup the LSA cannot answer from its cache (an account that has never signed in on this computer) counts that account in `failing_accounts` and makes the state `failing` until a lookup works again. A name the LSA cannot resolve at all, for example `enterprise policy explain --user` for an account never seen on this computer, is refused with `default_lookup_failed` but not counted, as on Linux and macOS: no account is known for it.
-- **A bound Mac whose domain controller does not answer.** Open Directory can still answer at once while omitting an Active Directory account's domain groups. While `odutil show nodenames` lists the domain's node `Offline`, or the primary group has no name, the gateway treats the lookup as failed. On managed macOS, every hook requires a current Open Directory answer: a group-dependent assignment is unproven and the request is refused, even when the gateway has older facts. `profile-explain` reports the lookup error rather than an older group profile. On a per-user Mac, cached facts are retained for at most an hour and refreshed every 15 seconds during the outage. `status` and `verify` warn `directory_lookups_failing`. The root guardian checks a domain controller of each enrolled account's domain about once a minute (every 15 seconds while none answers, on TCP 389), and flushes the Open Directory caches (`dscacheutil -flushcache`, `dsmemberutil flushcache`) as soon as one answers. Where the Mac cannot reach TCP 389 on the domain controllers, flush the caches by hand after an outage.
-- **Some facts need the enterprise profile.** The UPN on
-  Linux, the group list on Windows and the bound-Mac facts on macOS are read
-  with privilege by the root guardian or enumerator, which a per-user install
-  does not have.
-- **The Kerberos principal and the session can be changed by the user.** They
-  are always `claimed`, except an SSH session the gateway confirmed through
-  logind or utmp.
-- **Two plugins send no Kerberos principal.** The OpenCode plugin and the Amp
-  plugin run inside the agent process. They report the SSH and login-session
-  facts but do not read the ticket cache, so the records of those connectors
-  carry no `defenseclaw.session.kerberos_principal`. Hooks that go through the
-  DefenseClaw hook runner read it.
-- **Okta through the Okta LDAP Interface and Entra ID read live directory data; the
-  other cloud paths are parsed from OS state.** The Okta Device Access and
-  bound-Mac readers, and Platform SSO with Okta, are Preview: they read
-  recorded OS output, not a live tenant.
+- **Local accounts have no directory groups.** A local account has only the groups its OS account database lists, no domain and no UPN.
+- **Windows group naming is bounded.** DefenseClaw names at most 128 groups per account within the two-second lookup budget. The rest stay as SIDs, so use the SID in a group assignment when needed.
+- **Group changes take time.** The gateway caches a user's directory facts for 15 minutes (2 minutes for an answer with an unnamed group, or an SSSD account still waiting for its UPN on enterprise). A Windows user must also sign out and in. Himmelblau and SSSD add their own caches.
+- **A reused uid gets its own facts.** On Linux and macOS a new account given a removed account's uid gets its own facts within 5 minutes, never the old holder's.
+- **A first lookup can be slow.** A cold SSSD or AD answer can take seconds; the first request waits up to two seconds. An assignment that needs the unanswered fact refuses the request until the lookup is retried; otherwise the proven match or the default applies.
+- **Some facts need the enterprise profile.** The Linux UPN, the Windows group list and the bound-Mac facts are read with privilege by the root guardian or enumerator.
+- **The Kerberos principal and the session can be changed by the user.** They are always `claimed`, except a Linux SSH session the gateway confirmed through logind or utmp.
+- **Two plugins send no Kerberos principal.** The OpenCode and Amp plugins run inside the agent process and do not read the ticket cache. Hooks that go through the DefenseClaw hook runner read it.
 
-Local accounts work on all three OSes. AD over Kerberos with SSSD works on RHEL 9 and Ubuntu 24.04, per-user and managed. AD UPN and groups work on a domain-joined Windows per-user install, and group-based profiles work on a managed Windows computer with local groups. The Okta and Entra ID setups are in [Okta on Linux](/docs/enterprise/identity-okta) and [Deploy with Microsoft Entra ID](/docs/enterprise/identity-entra-id).
+<Accordions>
+<Accordion title="A Windows domain controller outage">
+The LSA answers a signed-in account's name, SID and groups from its logon cache, so that account's hook calls keep their facts. The `identity` block of `enterprise windows status` stays `ok` with `failing_accounts` 0.
+
+- A lookup the LSA cannot answer from its cache (an account that never signed in on this computer) counts in `failing_accounts` and makes the state `failing` until a lookup works again.
+- A name the LSA cannot resolve at all is refused with `default_lookup_failed` but not counted.
+
+</Accordion>
+<Accordion title="A bound Mac whose domain controller does not answer">
+Open Directory can still answer at once while leaving out an AD account's domain groups. While `odutil show nodenames` lists the domain's node `Offline`, or the primary group has no name, the gateway treats the lookup as failed.
+
+- On managed macOS every hook needs a current Open Directory answer, so a group-dependent request is refused. `profile-explain` reports the lookup error.
+- On a per-user Mac, cached facts are kept for at most an hour and refreshed every 15 seconds.
+- `status` and `verify` warn `directory_lookups_failing`.
+- The root guardian checks a domain controller of each enrolled account's domain on TCP 389 about once a minute (every 15 seconds while none answers). It flushes the Open Directory caches as soon as one answers. Where the Mac cannot reach TCP 389, run `sudo dscacheutil -flushcache; sudo dsmemberutil flushcache` after an outage.
+
+</Accordion>
+</Accordions>
 
 ## What a record carries
 
-| Attribute | Meaning |
-| --- | --- |
-| `user.id`, `defenseclaw.user.id_kind` | The uid or SID, and `posix_uid` or `windows_sid` |
-| `defenseclaw.user.name` | The OS account name without its domain (`alice`, also for `alice@corp.example.com`), on every record type |
-| `defenseclaw.user.principal` | The UPN or Kerberos principal. Sent only with `ai_discovery.include_user_principal` |
-| `defenseclaw.user.domain` | The domain or realm, in lower case |
-| `defenseclaw.user.directory` | `local`, `ldap`, `active_directory`, `entra_id`, `okta` or `other` |
-| `defenseclaw.user.tenant_id` | The cloud tenant, for an Entra-joined Windows account |
-| `defenseclaw.user.identity.source` | `nss_files`, `sssd`, `sssd_infopipe`, `winbind`, `nss_ldap`, `himmelblau`, `nss_aad`, `windows_lsa`, `windows_identity_store`, `macos_opendirectory`, `macos_platform_sso` or `hook_reported` |
-| `defenseclaw.user.principal.assurance` | `verified` or `claimed` |
-| `defenseclaw.session.kind`, `client.address` | `local`, `ssh`, `rdp` or `console`, and the client address, reported when the session has the same assurance as the directory facts. Only Linux verifies a session (logind, or utmp), so on Windows and macOS, where the hook reads its own session and the gateway can only call it claimed, a record of a user with verified directory facts carries neither, whether the session is a remote desktop or the console |
-| `defenseclaw.session.kerberos_principal` | The ticket cache's principal, always claimed. Sent only with `ai_discovery.include_user_principal` |
+Every identity attribute is listed in [End-user identity](/docs/observability/end-user-identity). The values of `defenseclaw.user.identity.source` are:
 
-A low-rate `identity.observed` record, once per user per cache lifetime,
-carries `defenseclaw.user.group_count` and never group names. See
-[End-user identity](/docs/observability/end-user-identity) for the full
-attribute list and how to join records.
+| Source | OS facility |
+| --- | --- |
+| `nss_files`, `sssd`, `sssd_infopipe`, `winbind`, `nss_ldap` | Linux NSS, SSSD and InfoPipe, winbind, nslcd |
+| `himmelblau`, `nss_aad` | Linux Entra ID modules |
+| `process_credentials` | A per-user Linux gateway's own kernel credentials |
+| `windows_lsa`, `windows_identity_store` | Windows LSA and the Entra identity store |
+| `macos_opendirectory`, `macos_platform_sso` | Open Directory and Platform SSO |
+| `hook_reported` | Only the hook's claim; profiles ignore it |
+
+A low-rate `identity.observed` record, once per user per cache lifetime, carries `defenseclaw.user.group_count` and never group names.
 
 ## Next steps
 
 <Cards>
-  <Card title="Identity and authentication" href="/docs/enterprise/identity-and-authentication" description="Supported identity types, agent identity, and the checks." />
-  <Card title="Join a Linux host to AD" href="/docs/enterprise/identity-and-authentication" description="SSSD join and what DefenseClaw learns." />
+  <Card title="Identity and authentication" href="/docs/enterprise/identity-and-authentication" description="Supported identity types, agent identity, checks and troubleshooting." />
+  <Card title="Active Directory on Linux" href="/docs/enterprise/identity-active-directory" description="SSSD join and what DefenseClaw learns." />
   <Card title="User- and group-based policies" href="/docs/guardrail/user-and-group-policies" description="Write profiles and assignments, and read the audit record." />
   <Card title="End-user identity" href="/docs/observability/end-user-identity" description="Every identity attribute and how to join records." />
 </Cards>

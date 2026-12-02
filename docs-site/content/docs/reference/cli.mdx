@@ -1,12 +1,10 @@
 ---
 title: CLI commands
-description: The defenseclaw and defenseclaw-gateway commands, grouped by what you are trying to do — first run, doctor, setup, guardrail, policy, configuration (config set, get, migrate), asset block and allow lists, scanning, audit, gateway control, upgrade, uninstall.
+description: Look up every defenseclaw and defenseclaw-gateway command, grouped by task, with a link to the page that owns each command's flags.
 keywords:
   - DefenseClaw CLI commands
-  - defenseclaw setup
   - defenseclaw config set
   - defenseclaw config get
-  - defenseclaw config migrate
   - defenseclaw migrate
   - defenseclaw skill block
   - defenseclaw guardrail block-at
@@ -37,35 +35,35 @@ DefenseClaw ships three binaries. Each row below is on the Python CLI unless it 
 
 ## Summary
 
-| Task | Commands | Section |
+| Task | Commands | Where |
 | --- | --- | --- |
-| Install and first run | `init`, `quickstart` | [First run](#first-run) |
+| Install and first run | `init`, `quickstart` | [First run](#first-run), [init and quickstart](/docs/reference/first-run) |
 | Check health | `doctor`, `status` | [Doctor](#doctor) |
-| Set up agents, providers, scanners | `setup ...` | [Setup](#setup) |
+| Set up agents, providers, scanners, observability | `setup ...` | [Setup](#setup), [Setup commands](/docs/reference/setup-commands) |
 | Guardrail and policy | `guardrail`, `policy` | [Guardrail](#guardrail), [Policies](#policies) |
 | Keys and credentials | `keys` | [Credentials](#credentials) |
 | Alerts and audit | `alerts`, `audit` | [Audit & alerts](#audit--alerts) |
-| Discovery and scanning | `agent`, `skill`, `mcp`, `plugin` | [AI discovery](#ai-discovery), [Scanning](#scanning) |
+| Discovery and scanning | `agent`, `skill`, `mcp`, `plugin`, `aibom` | [AI discovery](#ai-discovery), [Scanning](#scanning) |
 | Block and allow lists | `skill|mcp|plugin|tool block|allow` | [Asset Policy Commands](#asset-policy-commands) |
 | Gateway daemon | `defenseclaw-gateway start|stop|restart` | [Gateway daemon](#gateway-daemon) |
-| Configuration | `config get|set|unset` | [Configuration](#configuration) |
-| Upgrade and uninstall | `upgrade`, `uninstall` | [Upgrade](#upgrade), [Uninstall](#uninstall--disable) |
+| Configuration | `config get|set|unset|show|validate` | [Configuration](#configuration) |
+| Upgrade and uninstall | `upgrade`, `rollback`, `migrate`, `uninstall`, `reset` | [Upgrade](#upgrade), [Uninstall](#uninstall--disable) |
 | Model routing, budgets and cost | `routing ...`, `defenseclaw-gateway budget-store ...` | [Routing](#routing) |
-| Sandboxes | `sandbox ...` | [Sandbox](#sandbox) |
-| Agents in an Agent Substrate cluster | `substrate ...` | [Agent Substrate](#agent-substrate) |
+| Sandboxes | `sandbox ...` | [Sandbox CLI](/docs/reference/sandbox-cli) |
+| Agents in an Agent Substrate cluster | `substrate ...` | [Substrate reference](/docs/substrate/reference) |
 | Enterprise lifecycle | `enterprise ...`, run by the gateway's full path | [Enterprise](#enterprise) |
 
-`config.yaml` holds every setting you choose. Every command that changes one (`config set`, `guardrail ...`, `skill|mcp|plugin|tool block|allow`, `policy activate`, the `setup` commands, the TUI) goes through the same config writer, which checks the change before it writes. A running gateway applies a valid change itself and shows a new policy generation in `defenseclaw status`; only the [restart-required keys](#restart-required-keys) need `defenseclaw-gateway restart`. Files derived from `config.yaml`, such as `custom-providers.json` and the generated hook scripts, are rewritten for you. See [Source of truth](/docs/reference/source-of-truth).
+`config.yaml` holds every setting you choose. Every command that changes one (`config set`, `guardrail ...`, `skill|mcp|plugin|tool block|allow`, `policy activate`, the `setup` commands, the TUI) goes through the same config writer, which checks the change before it writes. A running gateway applies a valid change itself; only the [restart-required keys](#restart-required-keys) need `defenseclaw-gateway restart`. See [Source of truth](/docs/reference/source-of-truth).
 
 ## First run
 
 | Command | Use it for |
 | --- | --- |
-| `defenseclaw init` | Interactive first-run wizard. On a TTY it pre-selects installed hook connectors and lets you choose observe or action for each. Scripted multi-connector flags are `--observe-all` and `--action-connectors`; an explicit `--connector` keeps the single-connector path. `--api-port` and `--proxy-port` set the gateway API and guardrail proxy ports of a new configuration. |
-| `defenseclaw quickstart` | Zero-prompt first run for one connector with safe defaults. Pass `--connector <name>` when more than one is configured or detected. See [init and quickstart](/docs/get-started/first-run). |
+| `defenseclaw init` | Interactive first-run wizard. Scripted multi-connector flags are `--observe-all` and `--action-connectors`; `--connector` keeps the single-connector path. `--api-port` and `--proxy-port` set the ports of a new configuration. See [init and quickstart](/docs/reference/first-run). |
+| `defenseclaw quickstart` | Zero-prompt first run for one connector with safe defaults. Pass `--connector <name>` when more than one is configured or detected. |
 | `defenseclaw doctor` | Health and repair check. See [Doctor](#doctor). |
-| `defenseclaw status` | Gateway state, the Policy line, and one block per active connector. The Policy line names the generation and the first 12 hex characters of the effective policy digest ([below](#policy-generation-and-digest)). `--json` adds a `policy` object. Secure Client has neither the Policy line nor the `policy` object. A connector whose hook files or registration drifted, or whose agent's own settings turn its hooks off (for example `disableAllHooks`), shows `DEGRADED` with the first problem and the step that fixes it. |
-| `defenseclaw version [--json] [--no-drift-exit]` | Versions of the CLI, the gateway binary and the OpenClaw plugin (`(not used)` unless OpenClaw is an active connector). Exits `1` when the versions differ (not with `--json` or `--no-drift-exit`) or a component fails to report. |
+| `defenseclaw status` | Gateway state, the Policy line ([policy generation and digest](#policy-generation-and-digest)) and one block per active connector. `--json` adds a `policy` object. A connector whose hooks drifted or are turned off in the agent's own settings (for example `disableAllHooks`) shows `DEGRADED` with the step that fixes it. |
+| `defenseclaw version [--json] [--no-drift-exit]` | Versions of the CLI, the gateway binary and the OpenClaw plugin (`(not used)` unless OpenClaw is active). Exits `1` when the versions differ (not with `--json` or `--no-drift-exit`) or a component fails to report. |
 
 ## Doctor
 
@@ -77,51 +75,54 @@ defenseclaw doctor --fix [--dry-run] [--yes] [--fix-id REPAIR_ID]...
 | Flag | What it does |
 | --- | --- |
 | `--json-output`, `--json` | Print schema v2: health in `checks` and `summary`, repair attempts in `repairs` and `repair_summary`, plus the top-level `outcome` and `exit_code`. Repair states are `applicable`, `noop`, `blocked`, `manual`, `requires_confirmation`, `declined`, `applied` and `failed`. |
-| `--passive` | Skip synthetic telemetry, LLM and content-submitting probes. |
+| `--passive` | Skip checks that send test traffic, call an LLM or submit content. |
 | `--fix` | Run repairs before the health checks, so the summary describes the repaired state. A JSON repair must be a dry-run preview or include `--yes`. |
-| `--fix --dry-run` | Run the planners only. Always passive; changes no file and restarts nothing. |
+| `--fix --dry-run` | List what `--fix` would repair. Always passive; changes no file and restarts nothing. |
 | `--fix-id REPAIR_ID` | Repeatable. Select exactly that repair plus its declared dependencies. |
 | `--yes` | Approve eligible safe and disruptive repairs. It never selects policy or experimental repairs. |
 
-Doctor checks configuration, audit and identity state, component and connector compatibility, scanner binaries, gateway health and authentication, the applied policy, derived files, guardrail and scanner services, credentials and observability destinations. It is the command that reaches out: the `LLM reachable` check sends one request to the configured provider, and on Windows the Codex check starts Codex's own app-server, which reads Codex's cloud requirements from OpenAI. Setting up the Codex connector on Windows runs the same check, so `defenseclaw-gateway start` and `restart`, Codex setup, and the installers that start the gateway make those calls too, once per start and before any Codex hook is written. `defenseclaw status` calls no model vendor.
+Doctor checks configuration, audit and identity state, component and connector compatibility, scanners, gateway health and authentication, the applied policy, derived files, credentials and observability destinations. It prints one row per check and exits `1` if a check fails.
 
-Rows and fixes for each check are under [Read the rows](#read-the-rows). Preview any repair with `defenseclaw doctor --fix --dry-run`.
+Doctor is the command that reaches out:
+
+- The `LLM reachable` check sends one request to the configured provider.
+- On Windows the Codex check starts Codex's own app-server, which reads Codex's cloud requirements from OpenAI. Setting up the Codex connector on Windows runs the same check, so `defenseclaw-gateway start` and `restart`, Codex setup, and the installers that start the gateway make those calls too, once per start and before any Codex hook is written.
+- `defenseclaw status` reads only local state and the local gateway, and calls no model vendor.
 
 ### Sample output
 
-`defenseclaw doctor` checks configuration, audit and identity state, component and connector versions, scanners, the gateway, the policy it applies, credentials and observability destinations. It prints one row per check and exits `1` if a check fails.
-
-```bash
-defenseclaw doctor
-```
-
-This sample is from a fresh isolated install with Claude Code set up and the gateway not started (paths shortened, rows trimmed with `…`):
+A fresh install with the Claude Code connector chosen, after `defenseclaw-gateway stop` (paths shortened, rows trimmed with `…`):
 
 ```text
 DefenseClaw Doctor
 ==================
 
+  [PASS] Config file  -  ~/.defenseclaw/config.yaml; canonical schema valid
   [PASS] Audit database  -  ~/.defenseclaw/audit.db; SQLite quick_check=ok; required schema present
-
+  …
   -- Connectors --
-  [PASS] Connector compatibility: claudecode  -  claudecode matches a supported connector contract; installed=2.1.270; contract=claudecode-hooks-v2; supported=>=2.1.154
-  [PASS] Mode [claudecode]  -  observe; fail-mode=closed; provenance=config
-  [WARN] Hook contract [claudecode]  -  no hook_contract_lock.json yet - the gateway writes it when it starts: 'defenseclaw-gateway restart' (also starts a stopped gateway)
+  [PASS] Mode [claudecode]  -  observe; fail-mode=open (the default per-user policy tier keeps gateway outages fail-open; guardrail.hook_fail_mode is not set); provenance=hook-script; on failure: …
+  …
+  [PASS] Hook contract [claudecode]  -  contract=claudecode-hooks-v2 status=known agent=2.1.325 (Claude Code) (recorded at setup) normalized=2.1.325 script=v7 hook_path=~/.claude/settings.json runtime_path=~/.defenseclaw/hooks/inspect-tool.sh
   …
   -- Scanners --
   [PASS] Scanner: skill-scanner  -  ~/.local/bin/skill-scanner (skill-scanner 2.3.2); cisco-ai-skill-scanner 2.3.2
+  [PASS] Scanner: mcp-scanner  -  cisco-ai-mcp-scanner 4.8.7, imports
   [WARN] Scanner settings  -  the skill-scanner LLM judge is off; Add an LLM judge ('defenseclaw setup llm') or the local vLLM option
   …
   -- Services --
-  [FAIL] Gateway authentication  -  no gateway token is configured - run 'defenseclaw doctor --fix' to generate and persist one
-  [FAIL] Claude Code hooks  -  ~/.claude/settings.json not found
-      -> Next step: re-register the hooks: defenseclaw setup claude-code --yes, then restart Claude Code
+  [FAIL] Sidecar API  -  the gateway is not running (no verified listener on 127.0.0.1:18970); start it: 'defenseclaw-gateway start' or 'defenseclaw doctor --fix'
+  [SKIP] Policy  -  the gateway is not running
+  …
+  [PASS] Gateway token env  -  DEFENSECLAW_GATEWAY_TOKEN is set
+  …
+  [PASS] Claude Code hooks  -  57 DefenseClaw hook(s) registered
   …
   -- Summary --
-  Health: … passed, … failed, … warnings, … skipped
-```
+  Health: … passed, 1 failed, 1 warning, … skipped
 
-{/* needs-live-capture: a fully healthy run from a release build with the gateway running */}
+  ! Fix the failures above, then re-run: defenseclaw doctor
+```
 
 ### Read the rows
 
@@ -132,31 +133,11 @@ DefenseClaw Doctor
 | `[FAIL]` | Broken. The line after it, `Next step:`, says what to run. |
 | `[SKIP]` | Not applicable, or not checked because an earlier check failed (for example while `config.yaml` is invalid). |
 
-Inside an agent's sandbox the config check cannot tell who owns the gateway's folders, so it does not run. The `Config validation` row then says `WARN not run: <reason>` (never `[PASS]`), and `config validate` and `status` say the same; run `defenseclaw doctor` in a normal terminal to check `config.yaml`. When `config.yaml` cannot be loaded at all, the `Config load` row keeps the loader's reason.
+Rows are grouped by section: the first group (configuration, audit database, device identity, private files), **Connectors** (versions, mode, hook files, rule pack per agent, tagged `[<connector>]`), **Scanners**, **Services** (gateway, authentication, policy, hooks, human approval, proxy), **Credentials**, **Observability**, **Webhooks**, **Sandbox** and **Security Overrides**.
 
-Rows are grouped by the section headers: the first group (configuration, audit database, device identity, private files), **Connectors** (versions, mode, hook files, rule pack per agent, tagged `[<connector>]`), **Scanners**, **Services** (gateway, authentication, policy, hooks, human approval, proxy), **Credentials**, **Observability**, **Webhooks**, **Sandbox** and **Security Overrides**.
-
-### Options
-
-| Command | What it does |
-| --- | --- |
-| `defenseclaw doctor --passive` | Skip checks that send test traffic, call an LLM or submit content. |
-| `defenseclaw doctor --json` | Machine-readable schema v2. Health is in `checks` and `summary`; repairs in `repairs` and `repair_summary`; the top level has `outcome` and `exit_code`. Also `--json-output`. |
-| `defenseclaw doctor --fix --dry-run` | List what `--fix` would repair. Changes nothing and is always passive. |
-| `defenseclaw doctor --fix --yes` | Apply every safe and disruptive repair that applies. A repair runs before the checks, so the summary shows the repaired state. |
-| `defenseclaw doctor --fix --fix-id ID` | Apply one repair and its declared dependencies. Repeatable. |
-
-The `LLM reachable` check sends one request to your provider. `defenseclaw status` reads only local state and the local gateway.
-
-`--yes` never selects policy-changing or experimental repairs. Recreating the device key always asks first; do not add `--yes`:
-
-```bash
-defenseclaw doctor --fix --fix-id doctor.identity.device-key.initialize
-```
+Inside an agent's sandbox the config check cannot tell who owns the gateway's folders, so it does not run. The `Config validation` row then says `WARN not run: <reason>` (never `[PASS]`), and `config validate` and `status` say the same; run `defenseclaw doctor` in a normal terminal. When `config.yaml` cannot be loaded at all, the `Config load` row keeps the loader's reason.
 
 ### Policy generation and digest
-
-Not available on Secure Client.
 
 Each time the gateway applies `config.yaml` and the policy assets it names by digest, it builds a policy snapshot and swaps it in. Each snapshot has an *effective policy digest*: a SHA-256 over the canonical configuration, with secrets dropped, plus the asset digests. Plain `defenseclaw status` prints the applied config generation and the digest:
 
@@ -165,7 +146,13 @@ Each time the gateway applies `config.yaml` and the policy assets it names by di
   Policy:       config generation 2, sha256:22fa11f6a549
 ```
 
-The Policy line in plain `defenseclaw status` shows `policy.config_generation`, the same applied counter as the TUI footer. The counter is kept in `config.generation.json` with the file's SHA-256, the actor (`cli:alice`, `tui:alice`, `hand-edit:alice`) and the reason. `config set` prints the generation it saved; on a per-user install the gateway also records an applied hand edit as the next config generation. The separate `policy.generation` field is the gateway-local policy-build counter and restarts at 1 with the gateway. `defenseclaw status --json` carries `effective_digest`, `generation`, `config_generation` and `last_reload_error` in its `policy` object. If the gateway rejects a change it keeps the previous applied config generation and says so:
+| Field | Meaning |
+| --- | --- |
+| Config generation | The Policy line in plain `defenseclaw status` shows `policy.config_generation`, the same applied counter as the TUI footer. It is kept in `config.generation.json` with the file's SHA-256, the actor (`cli:alice`, `tui:alice`, `hand-edit:alice`) and the reason. `config set` prints the generation it saved; on a per-user install the gateway also records an applied hand edit as the next config generation. |
+| Policy build counter | The separate `policy.generation` field is the gateway-local policy-build counter and restarts at 1 with the gateway. |
+| JSON | `defenseclaw status --json` carries `effective_digest`, `generation`, `config_generation` and `last_reload_error` in its `policy` object. |
+
+If the gateway rejects a change it keeps the previous applied config generation and says so:
 
 ```text
   Policy:       config generation 20, sha256:f61a485cfcbf; the last change was rejected (see defenseclaw doctor)
@@ -190,52 +177,29 @@ Config generation: 42
 
 `--json` prints the same as `effective_digest`, `components`, `config_generation` and `config_generation_recorded`. The gateway also stamps the digest on `/health`, `/status` and decision events (`defenseclaw.policy.effective_digest`, `defenseclaw.policy.generation`).
 
-### Doctor rows for policy, migration and derived files
+### Doctor rows for policy and derived files
 
 | Row | Status | What it says and what to do |
 | --- | --- | --- |
-| Policy | PASS | `generation N, digest sha256:... (applied by the gateway)`. The gateway applies what `config.yaml` and its assets compute to. |
-| Policy | FAIL | Either the last change was rejected (`... is still enforcing: the last change was rejected (<reason>)`: fix what the reason names, and the gateway applies it once it builds), or the gateway applies a different digest than the files compute to (run `defenseclaw-gateway restart`). |
-| Policy | WARN | `config.yaml was edited outside the DefenseClaw writer`: the edit is not yet in `config.generation.json`. On a per-user install the running gateway records the hand edit itself (actor `hand-edit:<user>`) and the row clears. Make later changes with `defenseclaw config set`, the TUI or `defenseclaw setup`. |
+| Policy | PASS | `generation N, digest sha256:... (applied by the gateway)`. |
+| Policy | FAIL | The last change was rejected (`... is still enforcing: the last change was rejected (<reason>)`): fix what the reason names, and the gateway applies it once it builds. Or the gateway applies a different digest than the files compute to: run `defenseclaw-gateway restart`. |
+| Policy | WARN | `config.yaml was edited outside the DefenseClaw writer`. On a per-user install the running gateway records the hand edit itself (actor `hand-edit:<user>`) and the row clears. Make later changes with `defenseclaw config set`, the TUI or `defenseclaw setup`. |
 | Config validation | FAIL | `config.yaml` is invalid; the line names the field. A running gateway keeps the config it started with. |
-| Retired policy data | WARN | A leftover `policies/rego/data.json` (or `policies/data.json`) is ignored since `config_version` 9, because admission and thresholds live in `config.yaml`. Review `defenseclaw config get admission`, then remove the file. |
-| Config migration | PASS or WARN | `migrated to 9 on <date>: N value(s) moved, N conflict(s); details in .../migration-v9.json`. Shows until you run `defenseclaw-gateway config migrate --ack`. WARN when the migration recorded conflicts. With no migration record, `defenseclaw config migrate --ack` says there is nothing to acknowledge and exits 0. |
 | Custom-provider overlay | FAIL | `custom-providers.json` was edited by hand or no longer matches `llm_providers`. The gateway ignores those edits. `defenseclaw doctor --fix` rewrites it. |
 | Hook runtime files | FAIL | A generated hook script was edited or replaced. `defenseclaw doctor --fix` re-renders it. |
 | Orphaned hook entries `[<connector>]` | FAIL or WARN | Entries remain for a connector that is no longer configured. A missing script or credential fails the check; an existing target warns. Run `defenseclaw setup remove CONNECTOR`. |
-| Native OTLP credentials | WARN | An agent can keep an old credential after an upgrade, rollback or token rotation. Restart that agent and its background server, then run doctor again. |
 | Claude Code hooks freshness, Codex hooks freshness | WARN | `stale generated script (...)`: a hook script is from an older build, or bakes a different fail mode. The line names the command that regenerates it. A script edited by hand or copied from another build warns `a generated script is not the one setup rendered (...)` instead, next to the `Hook runtime files` FAIL; `defenseclaw doctor --fix` renders it again. |
 
-Real lines (paths shortened). A healthy gateway:
-
-```text
-  [PASS] Policy  -  generation 2, digest sha256:22fa11f6a549 (applied by the gateway)
-```
-
-A hand-edited `custom-providers.json`:
-
-```text
-  [FAIL] Custom-provider overlay  -  /home/alice/.defenseclaw/custom-providers.json was edited by hand; the gateway ignores those edits
-```
-
-A rejected change, here a custom rule pack whose files changed after it was pinned. The writer refuses such a change up front. The gateway rejects it when someone edits the file by hand:
+A rejected change, here a custom rule pack whose files changed after it was pinned (the writer refuses such a change up front; the gateway rejects it after a hand edit):
 
 ```text
   [FAIL] Policy  -  generation 20, digest sha256:f61a485cfcbf is still enforcing: the last change was rejected (config reload rule pack preflight: global rule pack "badpack": digest sha256:47c1... does not match guardrail.custom_packs.badpack.digest)
       -> Next step: Fix the change the error names in config.yaml or the policy asset; the gateway applies it once it builds
 ```
 
-After a migration that moved values:
-
-```text
-  [PASS] Config migration  -  migrated to 9 on 2026-10-06: 21 value(s) moved, 0 conflict(s); details in /home/alice/.defenseclaw/migration-v9.json
-```
-
 ### Cowork row in `status` and `doctor`
 
-On a per-user install, `defenseclaw status` and `defenseclaw doctor` show a **Cowork** row when Claude Desktop is installed or `defenseclaw setup cowork` built a plugin. Neither shows it on a managed computer, where machine policy covers Cowork and the `cowork` line of the managed `status` and `verify` takes its place (see [Configured versus covered](/docs/connectors/cowork#configured-versus-covered)). The reason codes and what to do about each are in [Check it](/docs/connectors/cowork#check-it).
-
-`doctor` reports it as the check `doctor.cowork`, labelled `Cowork`. The status is `pass` when Cowork is protected and `warn` otherwise. In `doctor --json` the check carries the `reason_code` and a `remediation` with the step.
+On a per-user install, `status` and `doctor` show a **Cowork** row when Claude Desktop is installed or `defenseclaw setup cowork` built a plugin. A managed computer shows the `cowork` line of the managed `status` and `verify` instead ([Configured versus covered](/docs/connectors/cowork#configured-versus-covered)). `doctor` reports it as check `doctor.cowork`: `pass` when Cowork is protected, `warn` otherwise, with the `reason_code` and a `remediation` in `--json`. The reason codes and fixes are in [Check it](/docs/connectors/cowork#check-it).
 
 `status --json` has a `cowork` object only when the row is shown:
 
@@ -257,13 +221,13 @@ On a per-user install, `defenseclaw status` and `defenseclaw doctor` show a **Co
 | Codex OTel ownership | WARN | A `config.toml` value is nested too deeply to check for a DefenseClaw credential, so DefenseClaw kept it. Remove it if it is a DefenseClaw token. |
 | Codex OTel runtime | PASS or SKIP | Compares with the gateway's authenticated telemetry status; SKIP while that status is not available (gateway stopped or no token). |
 | Connector OTLP: CONNECTOR | PASS, WARN or FAIL | OTLP a connector exports to the gateway; `not configured` when none does. |
-| Native OTLP credentials | WARN | The gateway refused native OTLP attempts that carried an old credential, usually a Codex daemon after an upgrade. Run `codex app-server daemon restart`; the row clears 24 hours after the last refused attempt. |
+| Native OTLP credentials | WARN | The gateway refused native OTLP attempts that carried an old credential, usually an agent or Codex daemon after an upgrade, rollback or token rotation. Restart that agent (for Codex, `codex app-server daemon restart`); the row clears 24 hours after the last refused attempt. |
 
-`defenseclaw status` prints the config generation the gateway applied (the number `config set` prints, from `config.generation.json`) and the policy digest. Compare it with what the files compute to: `defenseclaw-gateway policy digest`.
+Repeated export failures to one destination pause it (a circuit breaker); local history and other destinations keep working. Fix and reload the destination, or run `defenseclaw setup observability disable NAME`.
 
 ### What `doctor --fix` regenerates
 
-Doctor never edits `config.yaml` unless a repair says so.
+Doctor never edits `config.yaml` unless a repair says so. Preview with `defenseclaw doctor --fix --dry-run`.
 
 | Repair ID | Risk | What it does |
 | --- | --- | --- |
@@ -272,222 +236,40 @@ Doctor never edits `config.yaml` unless a repair says so.
 | `doctor.connector.hook-scripts.regenerate` | disruptive | Re-renders a connector's hook scripts that no longer match the sealed digest and seals the new one. On a managed host `enterprise <os> repair` does this. |
 | `doctor.state.audit-db.reopen` | disruptive | Restarts the gateway when `audit.db` was deleted or replaced while it ran. |
 | `doctor.state.audit-db.initialize` | safe | Creates an empty `audit.db` only when none exists and the gateway is stopped. It never replaces or erases an existing file. |
-| `doctor.state.private-files.protect` | safe | Makes `device.key`, its provenance files and `audit.db` readable by your account only (mode `0600`, or a private Windows DACL). An exposed `.env` goes through gateway token rotation instead. |
-| `doctor.install.stale-lock.clear` | safe | Removes a stale `.install.lock`: one whose installer is gone. The installer is gone when the lock's pid names no process (or one that has exited but is not yet reaped), or a different process than the one that wrote the lock. The lock records the installer's process start as the system keeps it, so a clock change does not affect the check. A lock written by 1.0.4 or earlier has no such record: it is stale when its pid now names a process that started more than 2 seconds after the lock's pid file was written. A running installer keeps its lock for as long as it runs. A lock with no valid pid, or one doctor cannot read, holds; run the installer again to clear it. Hooks treat a stale lock as no lock. When an interrupted-install record (`previous.new`, `.repair`, `.rollback-hold`, `.lifecycle-txn.json`) sits beside a lock whose installer is gone, doctor warns that hooks hold no tool call for it (the strict tier blocks them, and no hook starts the gateway) and leaves the lock for the installer to finish or undo. Doctor removes the lock only if it is still the same folder with the same owner as when it checked; a lock an installer took over in the meantime stays in place. Doctor and installers take a stale lock over one at a time: each first leaves a claim file (`claim-<pid>-...`) in the lock, and one that finds another live claim leaves the lock alone. |
+| `doctor.state.private-files.protect` | safe | Makes `device.key`, its provenance files and `audit.db` readable by your account only (mode `0600`, or a private Windows DACL). An exposed `.env` goes through gateway token rotation instead; rotate the other credentials in that file yourself. |
+| `doctor.install.stale-lock.clear` | safe | Removes a stale `.install.lock`, one whose installer is gone (its pid names no process, an exited one, or a different process than the one that wrote the lock). A lock doctor cannot read, or one with no valid pid, holds: run the installer again to clear it. Hooks treat a stale lock as no lock. When an interrupted-install record (`previous.new`, `.repair`, `.rollback-hold`, `.lifecycle-txn.json`) sits beside a stale lock, doctor warns and leaves the lock for the installer to finish or undo. |
 | `doctor.identity.device-key.initialize` | experimental | Mints a new `device.key` when it is missing. Run it without `--yes`; earlier pairings cannot be recovered. Orphaned provenance files are moved aside as `*.orphaned-<time>`. |
 | `doctor.connector.proxy-lock.refresh` | disruptive | Drops the OpenClaw or ZeptoClaw entry of `hook_contract_lock.json` when it names another agent version, and restarts the gateway to record the installed one. |
 | `doctor.acp.guard.repin` | safe | Re-pins the upgraded ACP guard in the editor entries DefenseClaw wrote. |
-| `doctor.gateway.token.ensure` | disruptive | Generates a missing local gateway token, or restarts a gateway holding a stale one. It never overwrites a custom `token_env` or prints a token. |
+| `doctor.gateway.token.ensure` | disruptive | Generates a missing local gateway token, starts a stopped gateway, or restarts one holding a stale token. It never overwrites a custom `token_env` or prints a token. |
 | `doctor.gateway.token-env.canonicalize` | safe | Saves the canonical gateway token provider in `config.yaml`. |
 | `doctor.policy.plugin-registry.clear-dead-end` | policy | Changes explicit plugin admission policy in `config.yaml`. Select it by ID. |
 
 Version findings are reported, not repaired: `doctor.connector.compatibility.review` and `doctor.component.compatibility.review` name the range or the upgrade to run.
 
-To rotate the gateway token on purpose, run `defenseclaw setup rotate-token --yes`. Repeated export failures to one observability destination pause it; fix it and reload, or run `defenseclaw setup observability disable NAME`.
+- **Device key.** Recreating it always asks first; do not add `--yes`: `defenseclaw doctor --fix --fix-id doctor.identity.device-key.initialize`.
+- **Gateway token.** To rotate it on purpose, run `defenseclaw setup rotate-token --yes`, then restart each agent.
+- **The gateway binary.** Doctor checks that only an administrator or your account can change `defenseclaw-gateway` and its directory, and refuses a file that fails the check (the fix it names is, for example, `chmod go-w <file>`).
 
-### Doctor repair safety
-
-- **Gateway token.** Doctor may generate a missing token, start a stopped gateway, or restart one whose token is stale. It never overwrites a custom `token_env` and never prints a token. To rotate on purpose: `defenseclaw setup rotate-token --yes`, then restart each agent.
-- **An exposed `.env`.** If another local user could read it, doctor rotates the gateway token instead of only tightening permissions. Rotate the other credentials in the file yourself.
-- **The gateway binary.** Doctor checks that only an administrator or your account can change `defenseclaw-gateway` and its directory. It refuses a file that fails the check, for example with `chmod go-w <file>` as the fix.
-- **A missing audit database.** `defenseclaw doctor --fix --dry-run --fix-id doctor.state.audit-db.initialize` previews it. Doctor creates a database only when none exists and the gateway is not running, and never erases an existing one.
-- **Observability.** Repeated export failures pause one destination (a circuit breaker); local history and other destinations keep working. Fix and reload the destination, or run `defenseclaw setup observability disable NAME`.
-
-
-Install and upgrade failures: [Troubleshooting](/docs/get-started/upgrade#troubleshooting). Agents: [Troubleshoot DefenseClaw](/docs/reference).
+Install and upgrade failures: [Troubleshooting](/docs/get-started/upgrade#troubleshooting). For an agent-run diagnosis: [Troubleshoot DefenseClaw](/docs/reference/for-agents#troubleshoot-defenseclaw).
 
 ## Setup
 
-Hook setup aliases (`setup codex`, `setup claude-code` and the rest) add or reconfigure one connector. With another hook connector already active, choose **Add** to join the roster or **Replace** to return to one connector. Proxy connectors (`openclaw`, `zeptoclaw`) own the traffic plane and do not join the hook-connector roster.
+Every `setup` command, its flags and its interactive and scripted forms are on [Setup commands](/docs/reference/setup-commands). Most `setup` commands restart a running gateway.
+
+| Commands | Use them for | Flags |
+| --- | --- | --- |
+| `setup guardrail` | The central setup wizard | [setup guardrail](/docs/reference/setup-guardrail) |
+| `setup` (no subcommand), `setup claude-code`, `setup codex`, `setup cursor`, `setup devin`, `setup copilot`, `setup hermes`, `setup antigravity`, `setup opencode`, `setup kiro`, `setup amp`, `setup acp`, `setup cowork`, `setup openclaw`, `setup zeptoclaw`, `setup remove` | Add, reconfigure or remove one connector | [Connector setup aliases](/docs/reference/setup-commands#connector-setup-aliases) |
+| `setup llm`, `setup decision-model`, `setup provider`, `setup skill-scanner`, `setup mcp-scanner`, `setup registry`, `setup gateway`, `setup rotate-token`, `setup trusted-paths`, `setup routing`, `setup tokenomics`, `setup notifications` | Models, providers, scanners, the gateway and its token | [Auxiliary configuration commands](/docs/reference/setup-commands#auxiliary-configuration-commands) |
+| `setup observability`, `setup redaction`, `setup local-observability`, `setup galileo`, `setup splunk`, `setup webhook` | Telemetry destinations, redaction and notifier webhooks. For `defenseclaw setup redaction`, see also [Redaction](/docs/observability/redaction) | [Auxiliary configuration commands](/docs/reference/setup-commands#auxiliary-configuration-commands) |
+
+Two observability commands sit outside `setup`:
 
 | Command | Use it for |
 | --- | --- |
-| `defenseclaw setup guardrail` | The central setup command. See [setup guardrail](/docs/connectors/aliases). |
-| `defenseclaw setup remove CONNECTOR [--force] [--yes]` | Remove one connector from the active roster; the gateway restart tears down its hooks. If the connector is already absent, the command removes DefenseClaw hook entries it left in the agent settings. Removing the last configured connector needs `--force`. To take DefenseClaw off the machine, use `defenseclaw uninstall`. `setup remove claudecode` does not remove the Cowork plugin from your Claude account; see [Remove the Cowork plugin](/docs/connectors/cowork#remove). With `--no-restart`, a running gateway removes the connector's hooks when it reloads the config (within seconds) and a stopped one removes them when it next starts; if the removed connector was the primary one, its hooks stay until the gateway restarts. |
-| `defenseclaw setup gateway [--api-port N] [--host H] [--port N] [--remote] [--non-interactive]` | Set the sidecar REST API port (`--api-port`) and the upstream agent gateway connection: host, WebSocket port, and auth token (`--remote`; the token can come from AWS SSM Parameter Store). Runs connectivity checks afterward unless `--no-verify`. Port values take 1-65535; anything else is refused when the command parses. |
-| `defenseclaw setup rotate-token [--yes]` | Rotate the gateway token and every connector-scoped hook credential in one transaction, then refresh the hooks and verify the restarted gateway. A failure after the gateway stops restores the previous credentials. Rotation is always global; `--connector` does not narrow it. |
-| `defenseclaw setup skill-scanner` / `setup mcp-scanner` | Configure the skill and MCP scanners: analyzers, the LLM judge, optional VirusTotal, AI Defense and OSV lookups, and the scan policy. They write `scanners.skill_scanner.*` or `scanners.mcp_scanner.*` (and the shared `llm:` block) in `config.yaml`, then restart a running gateway, as most `setup` subcommands do. `--non-interactive` takes every choice from flags; the [flags are below](#setup-skill-scanner-and-setup-mcp-scanner-flags). See [Scanners](/docs/scanning). |
-| `defenseclaw setup registry` | Interactive wizard that registers a skill or MCP catalog; the same as `defenseclaw registry wizard`. See [Registries](#registries). |
-| `defenseclaw setup migrate-llm [--dry-run] [--no-backup]` | Rewrite a `config.yaml` that still carries pre-v5 `inspect_llm`, `default_llm_*` or guardrail LLM fields into the unified `llm:` block, writing `config.yaml.bak` first unless `--no-backup`. On a current config it prints `Config already in v5 shape — nothing to migrate.` |
-| `defenseclaw setup routing --enable\|--disable\|--status` | Configure or inspect semantic model routing with the vLLM Semantic Router container (classifier `vllm_sr`, which needs Docker and a gateway restart). For the in-process `rules` classifier, models, rules and budgets use [`defenseclaw routing`](#routing). See [Semantic routing](/docs/routing/semantic-routing). |
-| `defenseclaw setup tokenomics [--enable\|--disable\|--status\|--seed-pricing] [--json]` | Turn per-call model usage and cost on or off and seed the reviewed default price table when `config.yaml` has none. Off by default. See [Tokenomics](/docs/observability/tokenomics). |
-| `defenseclaw setup llm [--show] [--non-interactive] [--provider P] [--model M] [--api-key-env NAME]` | Write the unified or role-scoped LLM block (`--role unified\|agent\|judge`) in `config.yaml`; the key itself goes to `~/.defenseclaw/.env`. `--show` prints the resolved values and changes nothing. Supports SaaS providers and regional Bedrock / Vertex AI / Azure OpenAI via dedicated `--bedrock-*`, `--vertex-*`, `--azure-*` flags, plus `--instance-name` to bind a custom provider from `llm_providers` (use `--provider custom`) and `--inherit-from` to seed from a sibling component. `--ping` / `--no-ping` sends (or skips) a one-shot reachability probe after saving. See [LLM providers](/docs/get-started/unified-llm-key). |
-| `defenseclaw setup provider add\|list\|show\|remove` | Manage `llm_providers.custom` entries that route LLM traffic through internal or self-hosted endpoints. `custom-providers.json` is derived from them; never edit it. `add` writes the entry and asks a running gateway to reload its provider registry (`--no-reload` skips); omit `--name` for the wizard. `list` prints the live registry. [`add` flags](#setup-provider-add-flags) are below. |
-| `defenseclaw setup claude-code` | Hook setup alias for Claude Code. Defaults to observe on first setup; a re-run without `--mode` keeps the current mode (on a terminal it asks first; `--yes` skips the questions). Pass `--mode action` to block hook-side. |
-| `defenseclaw setup codex` | Hook setup alias for Codex. Defaults to observe on first setup; a re-run without `--mode` keeps the current mode (on a terminal it asks first; `--yes` skips the questions). Pass `--mode action` to block hook-side. |
-| `defenseclaw setup cursor` | User-hook alias for Cursor. Defaults to observe on first setup; a re-run without `--mode` keeps the current mode (on a terminal it asks first; `--yes` skips the questions). `--mode action` uses event-native deny. Both modes set `failClosed: true` for hook-process failure outside Secure Client. Native human approval is not enabled. |
-| `defenseclaw setup devin` | Native Devin CLI hook alias. Defaults to observe on first setup; a re-run without `--mode` keeps the current mode (on a terminal it asks first; `--yes` skips the questions). `--mode action` can block only on the four documented block-capable events. |
-| `defenseclaw setup copilot` | Hook setup alias for GitHub Copilot CLI. Defaults to observe on first setup; a re-run without `--mode` keeps the current mode (on a terminal it asks first; `--yes` skips the questions). Pass `--mode action` to block hook-side. If an earlier managed install left `defenseclaw@defenseclaw` enabled in Copilot's machine managed-settings file, `setup copilot` and `setup remove copilot` print a warning that names the file and asks an administrator to delete the entry; a standard user cannot remove it. |
-| `defenseclaw setup hermes` | Hook setup alias for Hermes. Defaults to observe on first setup; a re-run without `--mode` keeps the current mode (on a terminal it asks first; `--yes` skips the questions). Pass `--mode action` to block hook-side. |
-| `defenseclaw setup antigravity` | Hook setup alias for Antigravity (`agy`). Defaults to observe on first setup; a re-run without `--mode` keeps the current mode (on a terminal it asks first; `--yes` skips the questions). Pass `--mode action` to block hook-side. Native ask and deny are documented only for `PreToolUse`; no permission-bypass override is claimed. |
-| `defenseclaw setup opencode` | Hook setup alias for OpenCode; writes the auto-loaded bridge plugin. Defaults to observe on first setup; a re-run without `--mode` keeps the current mode (on a terminal it asks first; `--yes` skips the questions). Pass `--mode action` to block hook-side. |
-| `defenseclaw setup acp` | Find ACP agents an editor is launching unguarded and route them through `defenseclaw-acp`. Reuses the per-pair `acp setup` transaction and points the operator's existing entry at the guard, so no unmediated duplicate is left behind. Defaults to observe; `--activate` selects action. Alias of `defenseclaw acp adopt`. |
-| `defenseclaw setup kiro` | Native hook alias for Kiro IDE and Kiro CLI. Defaults to observe on first setup; a re-run without `--mode` keeps the current mode (on a terminal it asks first; `--yes` skips the questions). Pass `--mode action` to block hook-side. The `.kiro/hooks` surface (Kiro IDE and `kiro-cli --v3`) vetoes `PreToolUse`, and `UserPromptSubmit` in Kiro IDE (kiro-cli 2.24.1 `--v3` still sends a blocked prompt to the model); the CLI 2.x agent config vetoes `PreToolUse` only. ACP is optional and configured separately with `defenseclaw acp setup --agent kiro`. |
-| `defenseclaw setup amp` | Direct-to-upstream system-policy setup for Amp; writes the TypeScript plugin. Defaults to observe on first setup; a re-run without `--mode` keeps the current mode (on a terminal it asks first; `--yes` skips the questions). Pass `--mode action` for synchronous `tool.call` execution gating and model-bound `tool.result` output gating. Native confirmation is available only in the active foreground thread; background confirmation falls back to safe rejection or withholding. |
-| `defenseclaw setup cowork [--yes\|--non-interactive] [--open-claude\|--no-open-claude] [--wait\|--no-wait] [--timeout SECONDS]` | Per-user Claude Cowork route. Builds the DefenseClaw plugin zip for your Claude account, shows the upload steps and waits for the first Cowork event. Sets up the Claude Code connector first if it is off. Cowork is not a connector. Exits 3 on a managed computer. See [Claude Cowork](/docs/connectors/cowork). |
-| `defenseclaw setup openclaw` | Full guardrail alias for OpenClaw (proxy connector); unsupported in the native Windows release. |
-| `defenseclaw setup zeptoclaw` | Full guardrail alias for ZeptoClaw (proxy connector); unsupported in the native Windows release. |
-| `defenseclaw setup local-observability up\|down\|status\|logs\|url\|env\|reset` | Bring up the bundled Prom/Loki/Tempo/Grafana stack, tear it down, show its readiness, tail its logs (`--service`, `--follow`), print the Grafana and backend URLs or the environment that points a gateway at it, or `reset` it (stop it and delete its stored metrics, logs, and traces). `up --password` requires the managed Grafana credential; `up --no-password` explicitly selects anonymous read-only (Viewer) access on managed loopback; anonymous access is never Admin. New stacks default to password and previously used anonymous stacks keep anonymous access, read-only. `down` keeps the data volumes; `down --disable-config` also turns off the `local-observability` destination. |
-| `defenseclaw setup galileo [status\|test\|enable\|disable\|remove]` | Configure and verify Galileo Cloud or self-hosted OTLP traces. |
-| `defenseclaw setup splunk` | Configure local Splunk in Docker, Splunk Enterprise HEC, or Splunk Observability Cloud. |
-| `defenseclaw setup webhook add\|list\|show\|enable\|disable\|remove\|test` | Configure Slack, PagerDuty, Webex, or generic notifier webhooks (chat and incident routing). `add <type>` creates or updates one (`--non-interactive` with `--url`, `--secret-env`, `--min-severity`, `--events`; `--dry-run` previews); `test NAME` sends a synthetic event. Secrets are referenced by environment name and never printed. |
-| `defenseclaw setup splunk dashboards plan\|apply\|destroy` | Create, update, or remove the DefenseClaw dashboards (and, with `--with-detectors`, detectors) in Splunk Observability Cloud through Terraform. `plan` shows the changes first. |
-| `defenseclaw setup notifications [on\|off\|status]` | Turn desktop notifications for blocks and pending approvals on or off. Bare, it asks once. `setup notifications-set <category> <value>` toggles one category or source. Notifications are informational; they never approve or deny anything. |
-| `defenseclaw setup observability add\|list\|enable\|disable\|remove\|test` | Manage config-v8 destinations across OTLP, Galileo, Splunk HEC, JSONL, HTTP JSONL, console, and Prometheus capabilities. Omitted destination policy means all supported signals/buckets, unredacted. Distinct from `setup webhook`, which manages notifier webhooks. |
-| `defenseclaw setup redaction [status\|remove-all\|apply\|defaults\|bucket\|profile\|destination\|route]` | Configure v8 redaction interactively or with scriptable subcommands. Bare invocation offers a simple baseline choice followed by **Show advanced settings?** for all buckets, profiles, destination policy, and ordered routes. Mutations preview the canonical effective diff; changed non-dry-run writes create a timestamped backup and verify the installed plan. In the TUI: TUI → 0 Setup → Guardrail & scanning → Redaction. In the macOS app: Logs → Redaction policy…. |
 | `defenseclaw observability plan` | Print the masked effective v8 graph: generated local SQLite policy, collection, destination capabilities, routes, profiles, retention, and warnings. |
 | `defenseclaw observability destination test NAME [--write-probe] [--timeout S]` | Test one destination's DNS, connection, TLS, and protocol without ordinary collection or fan-out. `--write-probe` also sends one marked, content-free probe where the destination supports it; OTLP supports the handshake only and refuses `--write-probe`. A local or pull destination (`jsonl`, `sqlite`, `console`, `prometheus`) has nothing to reach: the test says `SKIPPED` and exits 0, as does `defenseclaw setup observability test NAME`. |
-
-For observability destinations, `name` is the stable identity: a new name adds,
-and an existing name updates only that destination. Run `list --json` for the
-complete target/kind/signal inventory and `add ... --dry-run` for a safe preview.
-The TUI mirrors the runtime-loaded inventory in **Overview → Observability
-Destinations** and exposes the wizard at **0 Setup → Observability / Galileo**.
-
-Remove every configurable redaction override:
-
-```bash
-defenseclaw setup redaction remove-all --dry-run
-defenseclaw setup redaction remove-all --yes
-```
-
-<Callout type="warn" title="Profile none permits governed content without redaction">
-`remove-all` selects profile `none` for configurable log and trace projections. It can expose governed content to configured destinations; confirm each has an approved trust boundary before using `--yes`. It never weakens the release-owned managed enterprise destination. See [Redaction](/docs/observability/redaction).
-</Callout>
-
-| Command | Use it for |
-| --- | --- |
-| `defenseclaw setup trusted-paths list\|add\|remove` | Manage the directories trusted for connector-binary version probing (action-mode setups refuse binaries outside this allow-list). `list` shows built-in defaults (the folders setup admits, with `discovery default` marking any that only passive discovery uses) plus operator additions, with source and status; `add` validates the directory (world-writable / relative paths refused unless `--force`) and writes it to `ai_discovery.trusted_binary_prefixes` in `~/.defenseclaw/config.yaml`; `remove` only touches operator-added entries (in `config.yaml`, or an older entry in `~/.defenseclaw/.env`). All verbs accept `--json`. |
-
-<Callout title="Safety gates are intentional">
-Commands that fetch remote content fail closed when the trust boundary is
-unclear. Connector version probes enforce trusted path prefixes when
-`ai_discovery.require_trusted_binary_paths: true`; that gate defaults to
-`false` for on-demand discovery. Registry and scanner fetches reject loopback,
-link-local, cloud-metadata, and private-network targets unless explicitly
-allowed; `defenseclaw upgrade` verifies release artifacts before stopping the
-running gateway.
-</Callout>
-
-### `setup provider add` flags
-
-`add` accepts `--name`, `--base-url` and `--domain` (repeatable; optional with
-`--base-url`, but without a domain that covers the `base_url` host the gateway
-cannot match inbound URLs back to the entry, and `defenseclaw doctor` warns),
-`--base-provider-type`, `--env-key`, `--allowed-request`, `--available-model`,
-`--request-path-override`, `--profile-id`, `--ollama-port`, the TLS options
-`--ca-cert-file` and `--insecure-skip-verify`, and `--no-reload` (save without
-asking the running gateway to reload its registry). `remove --name NAME` takes
-`--no-reload` too. Provider-specific flags are rejected when they don't match
-`--base-provider-type`:
-
-| Provider | Flags |
-| --- | --- |
-| Bedrock | `--bedrock-region`, `--bedrock-auth-mode`, `--bedrock-access-key-env`, `--bedrock-secret-key-env`, `--bedrock-session-token-env`, `--bedrock-profile-name`, `--bedrock-inference-profile`, `--bedrock-deployment alias=model-id` (repeatable) |
-| Vertex AI | `--vertex-project-id`, `--vertex-region`, `--vertex-auth-mode`, `--vertex-service-account-json-env` |
-| Azure OpenAI | `--azure-endpoint`, `--azure-api-version`, `--azure-auth-mode`, `--azure-deployment-alias model=deployment` (repeatable) |
-
-```bash
-defenseclaw setup provider add --name acme-llm --base-url https://llm.acme.example.com:8443 \
-  --domain llm.acme.example.com --env-key ACME_LLM_KEY --base-provider-type openai
-```
-
-```text
-  ✓ provider 'acme-llm' written to config.yaml llm_providers (derived /home/alice/.defenseclaw/custom-providers.json)
-  domains: llm.acme.example.com
-  env_keys: ACME_LLM_KEY
-  base_provider_type: openai
-  base_url: https://llm.acme.example.com:8443
-  ✓ sidecar reloaded provider registry; disk and live state match.
-```
-
-### `setup skill-scanner` and `setup mcp-scanner` flags
-
-Both commands prompt for each choice unless you pass `--non-interactive`. Every
-on/off option is a `--x / --no-x` pair; `--verify / --no-verify` runs (or skips)
-connectivity checks after saving and defaults to on.
-
-| Command | Flags | Writes |
-| --- | --- | --- |
-| `setup skill-scanner` | `--use-llm`, `--use-behavioral`, `--enable-meta`, `--use-trigger`, `--use-virustotal`, `--use-aidefense`, `--use-osv` (each with a `--no-` form) | `scanners.skill_scanner.use_*` and `enable_meta`; VirusTotal, AI Defense and OSV also need their keys (`defenseclaw keys set`) |
-| | `--llm-provider P`, `--llm-model M`, `--llm-base-url URL`, `--llm-consensus-runs N` | The judge in the shared top-level `llm:` block, and `scanners.skill_scanner.llm_consensus_runs`. `--llm-base-url` applies to `openai-compatible` and `vllm` judges |
-| | `--policy strict\|balanced\|permissive\|low-noise\|quiet` | `scanners.skill_scanner.policy`. `quiet` is the recommended preset |
-| | `--fail-on-severity` and `--review-queue-min`, each `info\|low\|medium\|high\|critical` | The scanner gate: findings at or above the first block, findings from the second up to the gate go to review. Recommended: `HIGH` and `MEDIUM` |
-| | `--lenient / --no-lenient` | Tolerate malformed skills, or fail them |
-| `setup mcp-scanner` | `--analyzers yara,api,llm,behavioral,readiness` | `scanners.mcp_scanner.analyzers`. `auto` stores an empty list, and the scanner then picks YARA plus a ready LLM |
-| | `--llm-provider P`, `--llm-model M` | The judge in the shared `llm:` block |
-| | `--api-endpoint URL`, `--api-key-env NAME`, `--api-timeout-ms N` | `cisco_ai_defense.endpoint`, `.api_key_env` and `.timeout_ms` for the `api` analyzer |
-| | `--scan-prompts`, `--scan-resources`, `--scan-instructions` (each with a `--no-` form) | What else the scan covers: MCP prompts, resources and server instructions |
-
-```bash
-defenseclaw setup skill-scanner --non-interactive --policy quiet \
-  --fail-on-severity high --review-queue-min medium --no-verify
-defenseclaw setup mcp-scanner --non-interactive --analyzers yara --scan-prompts --no-verify
-```
-
-```text
-  Saved to ~/.defenseclaw/config.yaml
-
-    scanners.skill_scanner.policy:           quiet
-    scanners.skill_scanner.fail_on_severity: HIGH
-    scanners.skill_scanner.review_queue_min: MEDIUM
-    scanners.skill_scanner.lenient:          true
-```
-
-`--llm-provider` accepts any provider `setup llm` does, plus `openai-compatible`.
-For what the analyzers, policies and the gate mean, see
-[Skill scanner](/docs/scanning) and
-[MCP scanner](/docs/scanning).
-
-### Change one setting without a wizard
-
-These commands edit one thing in `config.yaml`, check the result before they write, and print the new config generation. The gateway applies the change itself, except for the [restart-required keys](#restart-required-keys).
-
-| To change | Run |
-| --- | --- |
-| Any key | [`defenseclaw config set KEY VALUE`](#config-set-and-config-unset); `config unset KEY` returns it to the default. |
-| What blocks and what alerts | `defenseclaw guardrail block-at LEVEL` and `alert-at LEVEL`, with `--connector X` for one connector ([Thresholds](/docs/policies/thresholds)). |
-| The rule pack, one rule, a suppression | `defenseclaw guardrail use-pack`, `guardrail rule enable\|disable\|severity` and `guardrail suppress add\|remove` ([Rules](/docs/policies/rules)). |
-| A skill, MCP server, plugin or tool block or allow list | `defenseclaw skill\|mcp\|plugin\|tool block\|allow\|unblock NAME` ([Admission](/docs/policies/admission)). |
-| A custom LLM endpoint | `defenseclaw setup provider add`, which writes `llm_providers`. `custom-providers.json` is derived from it. |
-| The LLM that judges and scans | `defenseclaw setup llm`. |
-| Scanner analyzers and policy | `defenseclaw setup skill-scanner` and `setup mcp-scanner`. |
-| A version 8 file to version 9 | `defenseclaw migrate` or `defenseclaw config migrate` ([Migrate to version 9](/docs/reference/migrate-v9)). |
-
-On a managed standalone device these are refused with exit `3`; see [Managed devices](#managed-devices-and-exit-code-3).
-
-### Interactive and scripted forms
-
-| Command | Interactive | Scripted | Notes |
-| --- | --- | --- | --- |
-| [`init`](/docs/get-started/first-run) | On a TTY | `--non-interactive --yes` plus option flags | `--fail-mode`, `--observe-all` and `--action-connectors` cover what it asks. |
-| [`quickstart`](/docs/get-started/first-run) | No | Always | Zero-prompt by design; use `init` for the wizard. |
-| [`setup guardrail`](/docs/connectors/aliases) | Default | `--non-interactive` plus flags | Missing flags fall back to wizard defaults. Hook fail mode and judge fallback models have no flag here. |
-| [`setup <connector>`](/docs/connectors/aliases) | Yes | Flags plus `--yes` | With other connectors configured the default, also under `--yes`, is to add; `--replace` switches. With `--mode`, a TTY run does not ask for the mode again. |
-| `setup routing` | No | `--enable`, `--disable`, `--status` | The vLLM Semantic Router container: needs Docker. For the `rules` classifier use `defenseclaw routing setup`. |
-| `setup tokenomics` | No | `--enable`, `--disable`, `--status`, `--seed-pricing`, `--json` | Writes `observability.tokenomics` and, when absent, `observability.pricing`. Exit 3 on a managed host. |
-| `keys set` | Hidden prompt without a value | `--value-stdin` (or `--value`, visible in `ps`) | See [Keys](/docs/reference/keys). |
-| `keys fill-missing` | Yes | `--yes` skips the opening confirmation | Prompts for every required key that is unset. |
-| `keys list`, `keys check` | No | Always | `keys check` exits non-zero when a required key is missing. |
-| `keys remove` | Asks to confirm | `--yes` | |
-| `setup webhook add <type>` | Default | `--non-interactive` plus flags | The type is positional; URL and secret env are prompt-or-flag. |
-| `setup webhook test <name>` | No | Always | `--dry-run` formats without delivering. |
-| `registry add <id>` | Default | `--non-interactive` plus flags | `registry wizard` is the first-run add-and-sync flow. |
-| `registry sync`, `entries`, `approve`, `reject` | No | Flags only | For cron and scripts. |
-| `setup splunk` | When no mode flag is given | `--non-interactive` with `--logs`, `--enterprise` or `--o11y` | The HEC token comes from `--hec-token` or `DEFENSECLAW_SETUP_SPLUNK_HEC_TOKEN`; the variable keeps it out of `ps`. |
-| `setup local-observability` | No | Subcommands | `up` is the default; `down` keeps data; `reset` deletes it. |
-| `setup redaction` | Bare command | Subcommands plus flags | The simple flow leads into **Show advanced settings?** for buckets, profiles, destinations and routes. |
-| `setup skill-scanner`, `setup mcp-scanner` | Yes | `--non-interactive` plus flags | |
-| `config set`, `config unset` | No | Always | `--json` for list and object values; `--expect-sha256` refuses a change when `config.yaml` moved. |
-| `skill\|mcp\|plugin\|tool` `block`, `allow`, `unblock` | No | Always | Write `asset_policy`; no gateway call needed. |
-| `migrate`, `config migrate` | No | Always | `--check` or `--dry-run` previews; `config migrate --ack` marks the record as read. |
-| `sandbox setup` | Default | `--non-interactive`, or `--yes` for every default | One-time OpenShell setup on Linux or an Apple-silicon Mac. |
-| `doctor` | Only with `--fix` | `--fix --yes` | A plain run is read-only and never prompts. |
-| `alerts` | No | `--limit`, `--connector`, `--show <n>`, `--json`; `acknowledge` and `dismiss` | A snapshot, not a live tail. |
-| `tui` | Full-screen | None | Interactive only. |
-| `defenseclaw-gateway` | No | `--host`, `--port` | Bare, it runs the foreground daemon; `start`, `stop` and `restart` manage the background one. Most `setup` commands restart a running gateway (`setup guardrail` takes `--restart` and `--no-restart`). |
-
-For what `setup` writes and where, see [On-disk layout](/docs/reference/configuration#on-disk-layout).
 
 ## ACP guard
 
@@ -496,17 +278,20 @@ Editor agents that speak the Agent Client Protocol (Zed, JetBrains) are guarded 
 | Command | Use it for |
 | --- | --- |
 | `defenseclaw acp detect [--json-output]` | Report every known ACP client and classify each agent server as guarded, adoptable, client-registry (unmediated but not wrappable), or foreign. Read-only. |
-| `defenseclaw acp adopt [--client X] [--activate] [--yes]` | Adopt the agents `detect` found. |
+| `defenseclaw acp adopt [--client X] [--profile NAME] [--guard-binary PATH] [--activate] [--yes] [--json]` | Adopt the agents `detect` found. The `--profile` default is `default`. |
 | `defenseclaw acp catalog` | Show the pinned ACP schema and built-in client/agent inventory. |
 | `defenseclaw acp setup --client zed\|jetbrains --agent <name> [--activate]` | Install or reconfigure a managed guarded entry. Defaults to observe mode. |
 | `defenseclaw acp status` | Show the ACP posture and configured bindings (`--json` for the machine-readable document). |
-| `defenseclaw acp remove --client <client> --agent <agent>` | Remove only the DefenseClaw-owned entry. |
+| `defenseclaw acp remove --client <client> --agent <agent> [--managed]` | Remove only the DefenseClaw-owned entry. `--managed` removes only the user-side enterprise enrollment files. |
 | `defenseclaw acp verify [--client X] [--agent Y]` | Fail when a managed editor entry or the guarded executable's digest has drifted. With no `--client`/`--agent`, every configured binding is checked. |
-| `defenseclaw acp refresh [--from-sha256 <digest>] [--agent <agent>]` | Re-pin the upgraded `defenseclaw-acp` guard in configured editor entries (the installer runs it after an upgrade). With `--agent`, re-pin that agent after you updated it in place, at the path setup pinned, once only your account, root or (Windows) SYSTEM, Administrators and TrustedInstaller can change the file and its folder; it records an `acp-agent-repin` audit event. A changed editor entry, a managed enrollment or an agent that fails that check still needs `acp setup`. |
+| `defenseclaw acp refresh [--from-sha256 <digest>] [--guard-path <file>] [--agent <agent>]` | Re-pin the upgraded `defenseclaw-acp` guard in configured editor entries (the installer runs it after an upgrade). With `--agent`, re-pin that agent after you updated it in place, at the path setup pinned, once only your account, root or (Windows) SYSTEM, Administrators and TrustedInstaller can change the file and its folder; it records an `acp-agent-repin` audit event. A changed editor entry, a managed enrollment or an agent that fails that check still needs `acp setup`. |
 
 ## Guardrail
 
-Per-connector guardrail controls. `--connector X` is the explicit scope selector on a **multi-connector** install: reads narrow to one active connector, and writes land in `guardrail.connectors.<name>`. Omit `--connector` for the broad path. Reads show the full active roster; global enable/disable affects the whole guardrail; fail-mode, HILT, and block-message writes reconcile active connector posture where supported. On a single-connector install, `enable`, `disable`, `fail-mode`, `hilt` and `block-message` accept the active name and use their global path; another name is refused. `mode`, `block-at`, `alert-at`, `use-pack` and `protection` accept the active name and write its override block. All of these are on the Python `defenseclaw` CLI.
+Per-connector guardrail controls, all on the Python `defenseclaw` CLI. How `--connector` scopes each command is under [Multi-connector](#multi-connector):
+
+- On a **multi-connector** install, `--connector X` narrows a read to one active connector, and a write lands in `guardrail.connectors.<name>`. Omit it for the broad path: reads show the full active roster, global enable/disable affects the whole guardrail, and fail-mode, HILT and block-message writes reconcile active connector posture where supported.
+- On a **single-connector** install, `enable`, `disable`, `fail-mode`, `hilt` and `block-message` accept the active name and use their global path; another name is refused. `mode`, `block-at`, `alert-at`, `use-pack` and `protection` accept the active name and write its override block.
 
 | Command | Use it for |
 | --- | --- |
@@ -517,7 +302,7 @@ Per-connector guardrail controls. `--connector X` is the explicit scope selector
 | `defenseclaw guardrail alert-at LEVEL [--connector X] [--json]` | The same for the lowest severity that raises an alert (`guardrail.alert_at`, pack levels: strict LOW+, default MEDIUM+, permissive HIGH+). Anything that blocks also alerts, so an alert level above the block level alerts from the block level. |
 | `defenseclaw guardrail disable [--connector X]` | Kill switch. Global disables everything; `--connector X` drops only that connector from the active set and removes its hooks. |
 | `defenseclaw guardrail fail-mode [--connector X]` | Show each active connector's gateway-outage mode. On a per-user install `open` or `closed` saves your choice, which wins over the policy tier (except OpenClaw under the strict policy and ZeptoClaw model requests, which stay closed despite a saved `open`); with no saved value the tier decides (default and permissive run the call with a warning, strict blocks it; select strict with `guardrail use-pack strict`). An administrator sets an outage-only `open` in managed config. See [Fail modes](/docs/reference/fail-modes#per-user-installs). |
-| `defenseclaw guardrail hilt [on\|off] [--min-severity high\|medium\|low\|critical] [--connector X]` | Show/set human-in-the-loop approval policy. Run bare it prints the global value **plus a per-connector breakdown**. The running gateway applies a change without a restart; on a Secure Client computer the command restarts it (`--no-restart` to skip). |
+| `defenseclaw guardrail hilt [on\|off] [--min-severity high\|medium\|low\|critical] [--connector X]` | Show/set human-in-the-loop approval policy. Run bare it prints the global value **plus a per-connector breakdown**. The running gateway applies a change without a restart |
 | `defenseclaw guardrail block-message ["<text>"] [--clear] [--connector X]` | Show/set the message the agent sees when an action is blocked. Run bare it prints the global value **plus a per-connector breakdown**. `--clear --connector X` removes that connector's override so it inherits the global message, or the built-in default when the global value is empty. Unscoped `--clear` also clears active connector overrides, returning the active roster to the built-in default. Do not pass text and `--clear` together. |
 | `defenseclaw guardrail list-packs [--json]` | Read-only. Lists the built-in rule-pack presets, custom packs found under `~/.defenseclaw/policies/guardrail/` or configured anywhere, and the pack each active connector enforces (per-connector override > global pack > built-in default). `--json` prints `{"version": 1, "global": {...}, "connectors": [...], "packs": [...]}`. |
 | `defenseclaw guardrail use-pack PACK [--connector X] [--no-validate] [--repin [--yes]] [--json]` | Switch rule packs. `PACK` is a preset (`default`, `strict`, `permissive`), a `guardrail.custom_packs` key, a pack name under `~/.defenseclaw/policies/guardrail/`, or a directory. It is written as `guardrail.rule_pack`; a custom directory is also pinned as `guardrail.custom_packs.NAME` with its validated digest, so an edited pack is refused until `--repin` pins it again (it shows the pinned and the new digest, names the other scopes that share the pin, lists every `config.yaml` edit, and asks; if `config.yaml` changed meanwhile it saves nothing and says to run it again; `--yes` for scripts, which `--json` needs). An invalid pack changes nothing; `--no-validate` skips validating a built-in pack. Without `--connector`, every connector uses `PACK` and per-connector packs are removed. `--json` prints `{"version": 1, "ok", "scope", "connector", "pack", "path", "cleared_overrides", "validation", "gateway", "message"}`. |
@@ -525,7 +310,7 @@ Per-connector guardrail controls. `--connector X` is the explicit scope selector
 | `defenseclaw guardrail protection list [--json]` | Read-only. Lists the opt-in protection packs (six selectable, one staged) and which scope (the global pack or an active connector) has which on. See [Opt-in protection packs](#opt-in-protection-packs). |
 | `defenseclaw guardrail protection enable NAME [--connector X] [--profile P] [--json]` | Turn an opt-in protection pack on for a scope: adds `NAME` to `guardrail[.profiles.P][.connectors.C].rules.protections`, which the gateway layers onto the scope's rule pack on its next reload. Staged and unknown packs are refused (exit `1`). The gateway composes the pack in memory on its next reload; nothing is restarted. |
 | `defenseclaw guardrail protection disable NAME [--connector X] [--profile P] [--json]` | Remove `NAME` from that scope's `rules.protections`. If a wider scope enables it, the command refuses with exit `1`; disable it at that wider scope. |
-| `defenseclaw guardrail rule enable\|disable RULE_ID [--connector X] [--profile P] [--json]` | Turn one rule on or off for a scope (`guardrail.rules.enable` / `disable`). An ID the scope's rule pack does not have is refused by the gateway when it reloads, and the previous configuration keeps running. |
+| `defenseclaw guardrail rule enable\|disable RULE_ID [--connector X] [--profile P] [--json]` | Turn one rule on or off for a scope (`guardrail.rules.enable` / `disable`). An ID the scope's rule pack does not have is refused by the gateway when it reloads, and the previous configuration keeps running. Some self-protection rules cannot be turned off or lowered. |
 | `defenseclaw guardrail rule severity RULE_ID critical\|high\|medium\|low\|default [--connector X] [--profile P] [--json]` | Change one rule's severity for a scope (`guardrail.rules.severity_overrides`); `default` removes the override. |
 | `defenseclaw guardrail suppress add SUPPRESSION_ID --finding REGEX --reason TEXT [--entity REGEX] [--connector X] [--profile P] [--json]` / `suppress remove SUPPRESSION_ID` | Add or remove a finding suppression (`guardrail.rules.suppressions`). The reason is recorded in `config.yaml`. |
 | `defenseclaw guardrail allow-private-upstream [HOST\|IP ...] [--remove] [--no-restart]` | Let the guardrail proxy reach an LLM endpoint on a private address, such as an AWS PrivateLink (VPC interface) endpoint for Bedrock, whose hostname resolves to private IPs. A hostname is resolved now and its private addresses are stored in `guardrail.allow_private_upstreams`; run it again if the endpoint's addresses change. Run bare it lists the entries. Loopback, link-local and cloud metadata addresses are never allowed. A running gateway is restarted so the proxy uses the change at once (`--no-restart` to skip). |
@@ -597,7 +382,7 @@ HIGH
 
 The value goes to standard output and the `(source: ...)` line to standard
 error. With nothing set it reads `CRITICAL` and `(source: pack-default:default)`.
-See [Thresholds](/docs/policies/thresholds) for the full model.
+See [Thresholds](/docs/guardrail/thresholds) for the full model.
 
 `block-at` and `alert-at --json` print:
 
@@ -629,7 +414,7 @@ this setting comes from now: `override` (its own), `global`, or `pack`.
 The packs in `policies/guardrail-use-cases/` (shipped with the package) add
 deterministic rules that only make sense where the operator declares a
 protected environment, for example that a connector's database really is
-production. See [Detection](/docs/policies/deterministic-detection#protection-packs-and-policy-provided-context)
+production. See [Detection](/docs/guardrail/deterministic-detection#protection-packs-and-policy-provided-context)
 for what each one covers. Enabling one tells DefenseClaw that the scope's
 environment is protected: it blocks what the pack proves there and never
 infers that from resource names.
@@ -666,23 +451,18 @@ Each pack has `name`, `title`, `summary` (the README's first paragraph),
 `staged`), and `rules` (`id`, `severity`, `title`). Each scope has `scope`
 (`global` or a connector), `pack`, `path`, and `enabled` (the packs on there).
 
-`gateway` in the `mode`, `block-at`, `alert-at` and `use-pack` results says how
-the saved change reached the gateway: `live` (the running gateway applies it on
-its next reload; the usual case), `restarted` (a hook fail-mode change),
-`not_running` (it loads the change when it starts), `guardrail_off` (takes
-effect when you run `defenseclaw guardrail enable`), `restart_needed`
-(`--no-restart`: the running gateway keeps the old setting until you restart
-it), `restart_failed` (the change is saved but the restart failed; exit `1`),
-`still_starting` (saved, but the gateway was still starting, so protection is
-not confirmed yet; exit `1`) or `not_applied` (the running gateway still
-reports the earlier config generation 10 seconds after the save: it rejected
-the change, which `defenseclaw-gateway status` names, or it never reloaded;
-`defenseclaw-gateway restart` applies it; exit `1`, while the `use-pack`,
-`protection`, `rule` and `suppress` commands print the line and exit `0`, the
-change being saved). A change the gateway
-applies except for a section it reads only at start is `restart_needed` too.
-The `protection`, `rule` and `suppress` commands
-print `Saved (config generation N).` and the same one-line outcome.
+`gateway` in the `mode`, `block-at`, `alert-at` and `use-pack` results says how the saved change reached the gateway. The `protection`, `rule` and `suppress` commands print `Saved (config generation N).` and the same one-line outcome.
+
+| `gateway` | Meaning | Exit |
+| --- | --- | --- |
+| `live` | The running gateway applies it on its next reload (the usual case) | `0` |
+| `restarted` | A hook fail-mode change restarted the gateway | `0` |
+| `not_running` | The gateway loads the change when it starts | `0` |
+| `guardrail_off` | Takes effect when you run `defenseclaw guardrail enable` | `0` |
+| `restart_needed` | `--no-restart`, or a section the gateway reads only at start: the running gateway keeps the old setting until you restart it | `0` |
+| `restart_failed` | The change is saved but the restart failed | `1` |
+| `still_starting` | Saved, but the gateway was still starting, so protection is not confirmed yet | `1` |
+| `not_applied` | The running gateway still reports the earlier config generation 10 seconds after the save: it rejected the change (`defenseclaw-gateway status` names why) or never reloaded. `defenseclaw-gateway restart` applies it | `1`; `0` for `use-pack`, `protection`, `rule` and `suppress`, which print the line, the change being saved |
 
 ## Policies
 
@@ -693,7 +473,7 @@ A named policy (`default`, `strict`, `permissive`, plus any you create) is a pre
 | `defenseclaw policy create NAME [--from-preset default\|strict\|permissive] [--critical-action ...]` | Create a named policy, optionally from a preset, with per-severity install actions (`block`, `warn`, `allow`). |
 | `defenseclaw policy list [--json]` | List built-in and custom policies and mark the active one. `--json` prints `{"version": 1, "active": "<name>", "policies": [...]}`; each policy reports `block_at`, `alert_at`, `install_block_at` (`CRITICAL`, `HIGH+`, `MEDIUM+`, `LOW+` or `none`), `firewall_default`, `hilt`, `scanner_overrides`, whether activating it adds webhooks of its own (`adds_webhooks`; your configured webhooks are always kept) or changes Cisco AI Defense settings (`sets_cisco`), and whether a built-in was edited (`edited`; shown as `[built-in, edited]`). |
 | `defenseclaw policy show NAME [--json]` | Show one policy. `--json` prints `{"version": 1, "policy": {...}}` with the same fields; exits `1` if the policy doesn't exist. |
-| `defenseclaw policy activate NAME [--reload/--no-reload]` | Write a preset to `config.yaml` (actions to `admission:`, thresholds to `guardrail.block_at` and `alert_at`), then by default ask the running gateway to reload. It prints `Gateway reloaded the policy; it is enforcing it now.`, or, when the preset changes a key read only at start (a listener, `guardrail.enabled`, `guardrail.scanner_mode`; on Secure Client also `watch` or `cisco_ai_defense`), restarts the gateway and prints `Restarted the gateway; it is enforcing the policy now.` A stopped gateway loads it at start (exit `0`). A preset's own webhooks are added when new (`Added webhook <name> from the policy`) or skipped on a name or URL collision (`Skipped webhook <name>: ...`). A rejected reload exits `1`; run `defenseclaw policy validate`. |
+| `defenseclaw policy activate NAME [--reload/--no-reload]` | Write a preset to `config.yaml` (actions to `admission:`, thresholds to `guardrail.block_at` and `alert_at`), then by default ask the running gateway to reload. It prints `Gateway reloaded the policy; it is enforcing it now.`, or, when the preset changes a key read only at start (a listener, `guardrail.enabled`, `guardrail.scanner_mode`), restarts the gateway and prints `Restarted the gateway; it is enforcing the policy now.` A stopped gateway loads it at start (exit `0`). A preset's own webhooks are added when new (`Added webhook <name> from the policy`) or skipped on a name or URL collision (`Skipped webhook <name>: ...`). A rejected reload exits `1`; run `defenseclaw policy validate`. |
 | `defenseclaw policy validate [--rego-dir DIR]` / `policy test [--rego-dir DIR] [-v]` | Check the Rego modules for errors, or run the Rego unit tests (with `opa` from `PATH`, or the runner built into `defenseclaw-gateway`). |
 | `defenseclaw policy delete NAME [--yes]` | Delete a custom policy, or your edited copy of a built-in (which restores the built-in). |
 | `defenseclaw policy edit guardrail\|actions\|scanner\|firewall … [-p NAME] [--reload/--no-reload]` | Edit one section. Without `-p` it changes `config.yaml` and reloads like `policy activate`: `guardrail` writes `guardrail.block_at`, `alert_at` and `cisco_trust_level`; `actions` writes `admission.defaults.actions` and `admission.skill.actions`; `scanner --type T` writes `admission.T.actions`. With `-p NAME` it only saves that policy (a built-in is copied first) until `policy activate NAME`; `policy delete NAME` restores the built-in. `--block-threshold` and `--alert-threshold` take `LOW`, `MEDIUM`, `HIGH`, `CRITICAL` or a rank 1-4. |
@@ -759,7 +539,7 @@ These list/inventory verbs read across the full active roster:
 | --- | --- |
 | `defenseclaw alerts [--connector X] [--json]` | Snapshot of recent alerts (default 25). `--connector X` filters by connector; `--limit N` widens the window; `--show <n>` prints one full record. A finding row names its target, decision (`blocked`, `would block (observe mode)`, `detected in the prompt (cannot block)`), rule, scanner, ACP route or sandbox. `--json` adds `target`, `decision`, `rule`, `scanner`, `location`, `route`, `path`, `moved_to` next to the raw `details`. Detection-only findings are not alerts; the list ends with how many there were in the last 24 hours, and `defenseclaw audit export --since 24h` lists them as `scan-finding` rows. An empty list says `No alerts.` |
 | `defenseclaw alerts acknowledge` / `dismiss` | Acknowledge or dismiss alerts. The gateway records the change, so it must be running. Select them with `--id`, `--connector`, `--target`, `--since`, `--before`, or `--severity all\|CRITICAL\|HIGH\|MEDIUM\|LOW\|ERROR\|INFO`; `--dry-run` shows what would change. |
-| `defenseclaw-gateway audit export` (or `defenseclaw audit export`, same options) | JSONL export of `audit_events`, oldest first, with `structured` when present. `--limit N` returns the earliest N matches, or with `--newest` the most recent N. `--since` (inclusive) and `--until` (exclusive) take RFC3339 or a duration ago (`30m`, `2h`). `--connector` keeps one connector's rows. `--db PATH` reads another audit database, for example `~/.defenseclaw/previous/data/audit.db` after a rollback. Configuration changes are audit rows with action `config.change.applied`; `structured` names the operation (`defenseclaw.admin.operation`, for example `config-update`) and what changed (`defenseclaw.admin.target_ref`). `--include-activity` also appends rows of the `activity_events` table, which holds only pre-1.0 history. |
+| `defenseclaw-gateway audit export` (or `defenseclaw audit export`, same options) | JSONL export of `audit_events`, oldest first, with `structured` when present. `--limit N` returns the earliest N matches, or with `--newest` the most recent N. `--since` (inclusive) and `--until` (exclusive) take RFC3339 or a duration ago (`30m`, `2h`). `--connector` keeps one connector's rows. `--db PATH` reads another audit database, for example `~/.defenseclaw/previous/data/audit.db` after a rollback. Configuration changes are audit rows with action `config.change.applied`; `structured` names the operation (`defenseclaw.admin.operation`, for example `config-update`) and what changed (`defenseclaw.admin.target_ref`). `--include-activity` also appends rows of the legacy `activity_events` table, except with `--connector`. |
 | `defenseclaw audit logs [--source gateway\|watchdog] [-n N] [--grep TEXT]` | Print the newest lines of `~/.defenseclaw/gateway.log` (or `watchdog.log`), the same log the TUI Logs panel shows. `-n` defaults to 50; `--grep` keeps lines that contain the text (case-insensitive). For config changes and operator actions use `defenseclaw audit export --since 1h`: they are audit rows with action `config.change.applied` and others. |
 | `defenseclaw-gateway audit findings [--since RFC3339] [--new-only] [--include-resolved] [--scanner NAME] [--target PATH] [--limit N]` (or `defenseclaw audit findings`, which runs it with the same options) | Report the deduplicated finding lifecycle. Active current findings are the default; `--include-resolved` adds resolved state, while `--since` selects lifecycle changes and `--new-only` narrows that window to fingerprints first observed since the timestamp. JSON reports both the total distinct count and the returned page. |
 | `defenseclaw-gateway audit compact [--dry-run] [--json]` (or `defenseclaw audit compact`) | Give the disk space of deleted audit history back. SQLite keeps `audit.db` at its largest size after retention deletes rows; `compact` rewrites it with the rows that are left, switches it to incremental `auto_vacuum` so later retention passes give their space back on their own, and empties the WAL. Stop the gateway first: it refuses while the gateway or any other program has the database open and names the stop and start commands. It needs free disk space next to `audit.db` of about twice the live data and refuses with the numbers when the disk is short. `--dry-run` shows what it would reclaim and works while the gateway runs. Running it again is safe. On a managed computer an administrator runs it after stopping the gateway service. |
@@ -840,7 +620,7 @@ These commands are connector-aware because the same asset name can exist in more
 | `defenseclaw skill block\|allow\|unblock <name> [--reason R] [--connector X]` | Put a skill on the install block list or allow list in `config.yaml`, or take it off (`unblock` takes no `--reason`). Without `--connector`, matching configured connector copies are handled together or the unscoped fallback is written; `--connector X` targets one connector copy. `allow` also removes the skill from the block list. |
 | `defenseclaw skill disable\|enable\|quarantine\|restore\|install <name> [--connector X]` | Runtime and file actions: disable or re-enable a skill at runtime, move its files to the quarantine area and back, or install a ClawHub skill. These are not policy; see the table below. |
 | `defenseclaw mcp block\|allow\|unblock <name-or-url> [--reason R] [--connector X]` | The same for an MCP server, by name or URL. `unblock` clears the server's block, allow, quarantine and disable entries so its scan verdict decides again. |
-| `defenseclaw mcp set\|unset <name> [--connector X]` | Add, update or remove an MCP server in the connector's own MCP config. `mcp set` / `unset` write every configured connector source by default; `--connector X` writes one connector's MCP source. This edits the agent's config, not `config.yaml`. For Claude Code, `set` writes `~/.claude.json` and removes a same-named entry that 0.8.x left in `~/.claude/settings.json`; `unset` removes the name from both. |
+| `defenseclaw mcp set\|unset <name> [--connector X]` | Add, update or remove an MCP server in the connector's own MCP config. `mcp set` / `unset` write every configured connector source by default; `--connector X` writes one connector's MCP source. This edits the agent's config, not `config.yaml`. For Claude Code, `set` writes `~/.claude.json` and removes a same-named entry from `~/.claude/settings.json`; `unset` removes the name from both. |
 | `defenseclaw plugin block\|allow\|unblock <name> [--reason R] [--connector X]` | The same for a plugin. |
 | `defenseclaw plugin remove\|disable\|enable\|quarantine\|restore\|info <name> [--connector X]` | Remove a plugin's files, disable or re-enable it, quarantine or restore it, or show its details, across configured connector copies by default or one connector when scoped. |
 | `defenseclaw tool block\|allow <name> [--connector X] [--source S] [--reason R]` | Put a tool on the block or allow list. Bare rules are the fallback tier for every configured connector. A connector-scoped rule (`--connector X`, or the name given as `@X/<name>`, the form `tool list` shows) is stored as the tool name with `connector: X` in `asset_policy.tool`. `--source` is recorded for audit only: hook payloads carry no tool source, so a source-scoped block is enforced as an unscoped block, and a source-scoped allow, which would never apply, is refused. After it writes, the command waits up to 5 seconds for the running gateway and says `The running gateway enforces it now (policy digest <12 characters>).` or `Pending: the running gateway has not applied it yet. Hook calls keep the previous verdict until it reloads config.yaml, usually within a few seconds.` It says nothing when no gateway answers. |
@@ -859,11 +639,6 @@ Two kinds of verb look alike and differ in where they keep state:
 | --- | --- | --- |
 | `block`, `allow`, `unblock` on `skill`, `mcp`, `plugin` and `tool` | `asset_policy.<type>.denied` and `asset_policy.<type>.allowed` in `config.yaml`, written through the config writer. The explicit lists apply in every `asset_policy.mode`. The running gateway applies the change on its next reload, so the effect needs no restart. | None. With the gateway stopped, the change is still saved and the command warns that the audit event was not recorded. |
 | `disable`, `enable`, `quarantine`, `restore` on `skill` and `plugin` | Runtime state: the enforcement journal in `audit.db`, plus the files a quarantine moves. These are not block or allow lists and are not in `config.yaml`. A Claude Code plugin quarantine also turns the plugin's `enabledPlugins` entries in `~/.claude/settings.json` off, so `claude plugin list` shows it disabled; `restore` turns those entries back on and leaves the others as they are. | `disable` and `enable` call the running gateway and fail when it cannot be reached. |
-
-Nothing reads the `actions` table of `audit.db` as a block or allow list any
-more. A `config_version` 8 install that has operator block or allow entries
-there has them moved into `asset_policy` by the one-time
-[migration](#upgrade).
 
 ```bash
 defenseclaw skill block evil-skill --reason "supply-chain advisory"
@@ -899,7 +674,7 @@ defenseclaw skill unblock evil-skill
 Because these are ordinary `config.yaml` keys, you can also edit the lists
 directly with [`config set` and `config unset`](#config-set-and-config-unset),
 for example `defenseclaw config set 'asset_policy.skill.denied[0].name' evil-skill`.
-See [Admission](/docs/policies/admission) for what the lists,
+See [Admission](/docs/scanning/admission) for what the lists,
 the scan gate and the registry rules decide together.
 
 On a managed standalone device the three policy verbs are refused with exit
@@ -922,11 +697,11 @@ On a managed Windows computer `status`, `audit findings` and `connector list-bac
 | `defenseclaw-gateway policy reload` | Ask the running daemon to reload its OPA policies without bouncing it. |
 | `defenseclaw-gateway policy validate\|test [--rego-dir DIR]` | Compile-check the Rego modules and the admission policy compiled from `config.yaml`, or run the Rego unit tests without a separate `opa` binary. On a managed host, which ships no Rego, `validate` says so (on Windows `No policy_dir is set, so the gateway loads no Rego: the admission policy is compiled from config.yaml alone.`) and prints where each admission policy comes from, and `test` says there is nothing to run; both exit `0`. |
 | `defenseclaw-gateway policy show` | Print the admission policy and guardrail levels compiled from `config.yaml`. |
-| `defenseclaw-gateway policy digest [--json]` | Compute the effective policy digest from `config.yaml` and the policy assets it names (rule packs, Rego modules, signature packs, scanner policies), the way the gateway does when it applies a configuration. Compare it with `policy.effective_digest` on the gateway's `/health` to see whether the running gateway applies this configuration. See [Policy generation and digest](#policy-generation-and-digest). Secure Client does not provide `policy digest`; it returns an unknown-command error. |
+| `defenseclaw-gateway policy digest [--json]` | Compute the effective policy digest from `config.yaml` and the policy assets it names (rule packs, Rego modules, signature packs, scanner policies), the way the gateway does when it applies a configuration. Compare it with `policy.effective_digest` on the gateway's `/health` to see whether the running gateway applies this configuration. See [Policy generation and digest](#policy-generation-and-digest). |
 | `defenseclaw-gateway policy evaluate [--target-type T] [--target-name N] [--severity S] [--findings N]` | Dry-run the admission policy for one input. |
 | `defenseclaw-gateway rulepack validate [--dir DIR] [--json]` | Validate a rule-pack directory the way the gateway does when it loads one, without starting it; without `--dir` it validates the embedded default pack. `defenseclaw guardrail validate-pack` runs this. |
 | `defenseclaw-gateway config validate [FILE] [--json] [--data-dir DIR]` | Read-only check of a candidate `config.yaml` with the compiler and loader the gateway runs at start: schema, guardrail profiles and assignments, every profile's sandbox floor combined with `openshell.admin`, rule packs and destinations. A managed standalone file also gets the layout rules `ensure` applies (every OS refuses a `gateway.api_bind` other than `127.0.0.1`, and Linux and macOS also refuse a `gateway.api_port` other than `18970`; on a managed computer `data_dir` too). A refusal names the setting and the profile, for example `guardrail.profiles["contractors"]: sandbox: allowed: false contradicts required_for [claudecode]`. Exits 1 when the gateway or `ensure` would refuse the file. Without `FILE` it checks the installed config: on a managed computer, the managed one. |
-| `defenseclaw-gateway config migrate [--dry-run] [--json] [--ack] [--config FILE] [--data-dir DIR] [--to 9]` | The migration that `defenseclaw config migrate` and `defenseclaw migrate` run: moves `policies/rego/data.json`, the `*_actions` keys, `rule_pack_dir`, the v8 scanner keys, `update_check` and, on a per-user install, the operator block and allow entries of `audit.db` into `config.yaml`. See [Upgrade](#upgrade). |
+| `defenseclaw-gateway config migrate [--dry-run] [--json] [--ack] [--config FILE] [--data-dir DIR] [--to N]` | The `config.yaml` schema step that `defenseclaw config migrate` and `defenseclaw migrate` run. See [Upgrade](#upgrade). |
 | `defenseclaw-gateway provenance show` | Print the config schema version, content hash, generation, and binary version. |
 | `defenseclaw-gateway connector reconcile\|verify\|teardown\|list-backups [--connector X] [--json]` | Low-level lifecycle for one connector, outside the `setup` flow: refresh its installed registration, check it left no residual state, remove its config patches, or list its pristine backups. Without `--connector` it uses the active connector. `defenseclaw uninstall` uses these. |
 
@@ -951,10 +726,10 @@ model and [Configuration](/docs/reference/configuration) for every key.
 | `defenseclaw config set KEY VALUE [--json] [--expect-sha256 S]` | Change one value through the config writer. `KEY` is a dotted path with `[i]` list indexes; `VALUE` is a YAML scalar, or any JSON value with `--json`. See [`config set` and `config unset`](#config-set-and-config-unset). |
 | `defenseclaw config unset KEY [--expect-sha256 S]` | Remove a key, so its default applies again. |
 | `defenseclaw config show [--section NAME] [--source] [--format yaml\|json]` | Print the whole configuration, or one top-level section, with the defaults that apply to the keys `config.yaml` leaves out. `--source` prints `config.yaml` as written, unresolved. `--effective` (with optional `--provenance`) prints only the observability section, resolved the way the gateway runs it. |
-| `defenseclaw config validate [--quiet]` | Check that `config.yaml` parses and uses valid values. Exit `0` valid, `1` not. `--quiet` only sets the exit code. |
+| `defenseclaw config validate [--quiet]` | Check that `config.yaml` parses and uses valid values. Exit `0` valid, `1` not valid or no `config.yaml` yet. `config set` also exits `1` on an account that was never set up. `--quiet` only sets the exit code. |
 | `defenseclaw config path` | Print the files and directories DefenseClaw uses. |
 | `defenseclaw config reference [observability] [--format yaml\|json-schema\|markdown] [--output FILE]` | Print this release's configuration reference. `--format json-schema` covers every section with each field's allowed values. |
-| `defenseclaw config migrate [--dry-run] [--ack] [--json]` | Migrate `config.yaml` to `config_version` 9, or acknowledge the migration. See [Upgrade](#upgrade). |
+| `defenseclaw config migrate [--dry-run] [--ack] [--json]` | Bring `config.yaml` to this release's schema, or acknowledge the migration record. See [Upgrade](#upgrade). |
 | `defenseclaw settings save` | Write the current resolved configuration to disk and record an activity event, as the TUI Setup panel does. |
 
 ### Read a section or a key
@@ -986,7 +761,7 @@ min_severity: HIGH
 }
 ```
 
-A key that 1.0 no longer reads (a retired key, such as `openshell.version`) has no default: `config get` says it is not set.
+A retired key, such as `openshell.version`, has no default: `config get` says it is not set.
 
 To read one item of a list, put its number in the path: `config get
 asset_policy.skill.denied.0.name`. `config get` also takes the spelling
@@ -1029,23 +804,14 @@ Set guardrail.block_at (config generation 7, sha256 a3aa87865757).
 Effective policy digest: sha256:61dc3164f6ee3fd8ac25a49ebf47b43488032efd63d1ee2ae7f2c3101fc5a550
 ```
 
-The first line names the config generation and the first 12 characters of the
-new file's SHA-256; the second is the effective policy digest the gateway will
-report once it applies the change. Setting a key to the value it already has
-changes nothing and says so (`guardrail.block_at already has that value
-(generation 7).`). `VALUE` is read as `config.yaml` is: only `true` and `false`
-are booleans; finite decimal numbers such as `3.5` are accepted. Thus `off`,
-`on`, `yes` and `no` are text and
-`defenseclaw config set ai_discovery.ide_inventory off` sets that enum value. `config unset` also removes the parent maps it leaves empty, up to the section or named entry where empty means something (a whole section, or an entry such as `guardrail.connectors.codex`), so a `config set` followed by the same `config unset` leaves no empty `scanners: {}` behind. An entry that is what puts a connector on the roster stays. `config unset` of a key that is not set says its default
-already applies, and exits `1` for a key that does not exist, such as a
-misspelled one. Neither command changes `config_version`: only
-`defenseclaw migrate` does. Unsetting a whole connector entry, such as
-`guardrail.connectors.codex`, takes that connector out of the guardrail
-roster: the gateway removes its hooks and stops guarding it, and the command
-says so and names `defenseclaw setup <connector>` to guard it again. To pause
-a connector on purpose use `defenseclaw guardrail disable --connector
-<connector>`; to change one of its settings, name the key, for example
-`guardrail.connectors.codex.mode`.
+The first line names the config generation and the first 12 characters of the new file's SHA-256; the second is the effective policy digest the gateway will report once it applies the change.
+
+- **Same value.** Setting a key to the value it already has changes nothing and says so (`guardrail.block_at already has that value (generation 7).`).
+- **How `VALUE` is read.** As `config.yaml` is: only `true` and `false` are booleans; finite decimal numbers such as `3.5` are accepted. Thus `off`, `on`, `yes` and `no` are text, and `defenseclaw config set ai_discovery.ide_inventory off` sets that enum value.
+- **Empty parents.** `config unset` also removes the parent maps it leaves empty, up to the section or named entry where empty means something (a whole section, or an entry such as `guardrail.connectors.codex`), so a `config set` followed by the same `config unset` leaves no empty `scanners: {}` behind. An entry that is what puts a connector on the roster stays.
+- **Unset of a missing key.** `config unset` of a key that is not set says its default already applies, and exits `1` for a key that does not exist, such as a misspelled one.
+- **`config_version`.** Neither command changes it: only `defenseclaw migrate` does.
+- **A whole connector entry.** Unsetting one, such as `guardrail.connectors.codex`, takes that connector out of the guardrail roster: the gateway removes its hooks and stops guarding it, and the command says so and names `defenseclaw setup <connector>` to guard it again. To pause a connector on purpose use `defenseclaw guardrail disable --connector <connector>`; to change one of its settings, name the key, for example `guardrail.connectors.codex.mode`.
 
 - **A list item or a whole value as JSON.** Quote a path that has brackets in
   your shell, and use `--json` for anything that is not a single scalar:
@@ -1092,7 +858,6 @@ a connector on purpose use `defenseclaw guardrail disable --connector
   Error: config.yaml was not changed: guardrail.block_at is not in the expected format. Use one of CRITICAL, HIGH, MEDIUM, LOW in any case (empty inherits).
   ```
 
-  The schema that names itself `v8` accepts `config_version` 8 and 9 files.
   A key the schema does not know is rejected the same way. A malformed path or
   invalid `--json` exits `2`.
 
@@ -1148,78 +913,41 @@ see [TUI](/docs/tui).
 
 ### Managed devices and exit code 3
 
-On a managed standalone device the administrator owns `config.yaml` (it is
-delivered by MDM or a management plane), so the writer refuses local changes.
-`config set` and `config unset` print the reason to standard error, change
-nothing, and exit `3`:
+On a managed standalone device the administrator owns `config.yaml` (it is delivered by MDM or a management plane), so the writer refuses local changes. Which commands a standard user gets is on [Managed command availability](/docs/enterprise/managed-commands); this section gives the answers and exit codes.
 
-```text
-error: This device is managed: change config.yaml in the admin config (MDM or management plane), not on the device
-```
+**The Python CLI against a managed config.**
 
-`skill`, `mcp`, `plugin` and `tool` `block`, `allow` and `unblock` are refused
-the same way, with a message that the `asset_policy` block and allow lists are
-set in the admin config (MDM or management plane), and exit `3`.
-When the Python CLI is used against a managed config, a standard user with no per-user config is not sent to
-`defenseclaw init`: `init`, `quickstart` and every command that needs a config print `This
-device is managed: DefenseClaw is configured by your administrator (MDM or
-management plane), so there is no per-user config to create and 'defenseclaw
-init' does not apply. Nothing was changed.` and exit `3`.
-`defenseclaw doctor` in that state skips the per-user checks with the same
-notice and exits `3`; an administrator checks the device with
-`/opt/defenseclaw/bin/defenseclaw-gateway enterprise linux status` (`/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos status` on macOS).
-`guardrail ...` writers are also refused on a managed standalone device.
-For example, `guardrail block-at` prints `This device is managed: change
-config.yaml in the admin config (MDM or management plane), not on the device`
-and exits `3`. `policy activate` is refused there too (the Windows package has no `policy activate`; see below). Where the Python CLI is
-installed, `config get`, `config show`, `config validate` and `status` still
-work.
+| Command | Answer | Exit |
+| --- | --- | --- |
+| `config set`, `config unset` | Print the reason to standard error and change nothing: `error: This device is managed: change config.yaml in the admin config (MDM or management plane), not on the device` | `3` |
+| `skill`, `mcp`, `plugin`, `tool` `block`, `allow`, `unblock` | Refused the same way, with a message that the `asset_policy` block and allow lists are set in the admin config (MDM or management plane) | `3` |
+| `guardrail ...` writers, `policy activate` | Refused the same way. For example, `guardrail block-at` prints `This device is managed: change config.yaml in the admin config (MDM or management plane), not on the device`. `policy activate` is refused there too (the Windows package has no `policy activate`; see below) | `3` |
+| `init`, `quickstart`, any command that needs a per-user config | A standard user with no per-user config is not sent to `defenseclaw init`: the command prints `This device is managed: DefenseClaw is configured by your administrator (MDM or management plane), so there is no per-user config to create and 'defenseclaw init' does not apply. Nothing was changed.` | `3` |
+| `doctor` | Skips the per-user checks with the same notice. An administrator checks the device with `/opt/defenseclaw/bin/defenseclaw-gateway enterprise linux status` (`/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos status` on macOS) | `3` |
+| `config get`, `config show`, `config validate`, `status` | Still work where the Python CLI is installed | `0` |
 
-A standard user on a Linux or macOS computer with the standalone enterprise
-package does not get the Python CLI. The `defenseclaw` command there runs
-only the commands in [Managed command availability](/docs/enterprise/managed-commands). Every other command, readers
-included (`doctor`, `config get`, `skill list`), prints "This computer is managed; use `defenseclaw status` for your protection state, `defenseclaw sandbox status` for your sandboxes and `defenseclaw sandbox policy explain` for your policy." followed, on Linux and macOS, by the administrator views of that computer (the installed gateway's `enterprise linux status` or `enterprise macos status`, `verify` and `audit export --since 2h`)
-and exits `2`, not `3`. `defenseclaw-gateway` is not on that user's `PATH`.
-The administrator runs it by its packaged path, as root
-(`/opt/defenseclaw/bin` on Linux, `/opt/cisco/defenseclaw/bin` on macOS).
+**The managed Linux and macOS launcher.** A standard user on a computer with the standalone enterprise package does not get the Python CLI. The `defenseclaw` command there runs only the commands in [Managed command availability](/docs/enterprise/managed-commands). `defenseclaw -v` and `defenseclaw version` print the version and exit `0`. Every other command not on that list, readers included (`doctor`, `config get`, `skill list`), prints "This computer is managed; use `defenseclaw status` for your protection state, `defenseclaw sandbox status` for your sandboxes and `defenseclaw sandbox policy explain` for your policy." followed by the administrator views of that computer (the installed gateway's `enterprise linux status` or `enterprise macos status`, `verify` and `audit export --since 2h`), and exits `2`, not `3`. `defenseclaw-gateway` is not on that user's `PATH`; the administrator runs it by its packaged path, as root (`/opt/defenseclaw/bin` on Linux, `/opt/cisco/defenseclaw/bin` on macOS).
 
-Windows has no sandbox-only command. There `defenseclaw.exe` is the
-administrator's command: the gateway binary, not the Python CLI. It answers
-`setup`, `doctor`, `upgrade` and `rollback` with a note that the computer is
-managed and exits `1`. With `--help` they print that note with their usage and
-exit `0`. `config set` prints `This device is managed: change config.yaml in the admin config (MDM or management plane); config set did not change it`
-(`config unset` says `config unset`) and exits `3`; the `block`, `allow` and
-`unblock` writers are refused with exit `3` too. These answers name the
-administrator's next command: `skill`, `mcp`, `plugin` and `tool` name
-`policy show`, `setup` names `enterprise windows status --profile standalone`,
-and `sandbox` (sandboxes do not run on Windows, exit `3`) names
-`& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw-gateway.exe' enterprise windows sandbox list --user NAME`, each from
-an elevated PowerShell prompt. Its `guardrail` commands are
-refused with exit `3` like `config set` (`guardrail disable` prints `This device is managed: change config.yaml in the admin config (MDM or management plane); guardrail disable did not change it`).
-It has no `version` command (run `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' --version`) and no `policy activate`
-or `policy edit`: these return an unknown-command error and exit `2`. Its
-`policy` group has `digest`, `evaluate`, `reload`, `show`, `test` and `validate`.
-Commands that read a per-user gateway, such as `audit findings` and
-`connector list-backups`, exit `1` with `this computer's DefenseClaw is managed by your organization`, say the command has no per-user deployment to check and
-name the administrator's `enterprise windows status --profile standalone`,
-also from an elevated prompt; `audit export` works there. `status` run by a
-standard account shows that account's own Claude Code and Cowork protection
-state and its own last Cowork event (`--json` adds `deployment_mode:
-managed_enterprise`), which the gateway service answers for the account that
-asks; from an elevated prompt it gives the answer above. A standard account's
-`enterprise windows status` or `verify` only says that it needs an elevated
-prompt. The administrator runs `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise ...` from an
-elevated PowerShell prompt. Setup puts no DefenseClaw command on `PATH`.
+**The Windows package.** Windows has no sandbox-only command. There `defenseclaw.exe` is the administrator's command: the gateway binary, not the Python CLI. Setup puts no DefenseClaw command on `PATH`; the administrator runs `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise ...` from an elevated PowerShell prompt.
 
-The Windows package's `init` and `quickstart` are not shipped: they return an
-unknown-command error and exit `2`. Its `doctor` prints administrator guidance and exits `1`,
-including with `--passive` or `--json`; it does not run the Python doctor's checks.
-Its `config` group has only `validate` and `migrate`: there is no `config get` or
-`config show`. From an elevated prompt, an administrator checks the managed config with
-`config validate 'C:\ProgramData\Cisco\DefenseClaw\etc\config.yaml'`, reads the
-compiled admission policy with `policy show`, and checks an account's agents with
-`enterprise policy show --user NAME`. These package commands do not share the
-Python CLI's no-config exit `3` contract.
+| Command | Answer | Exit |
+| --- | --- | --- |
+| `setup`, `doctor`, `upgrade`, `rollback` | A note that the computer is managed. With `--help` they print that note with their usage and exit `0`. `setup` names `enterprise windows status --profile standalone` | `1` |
+| `config set`, `config unset` | `config set` prints `This device is managed: change config.yaml in the admin config (MDM or management plane); config set did not change it` (`config unset` says `config unset`) | `3` |
+| `skill`, `mcp`, `plugin`, `tool` `block`, `allow`, `unblock` | Refused, naming `policy show` from an elevated PowerShell prompt | `3` |
+| `guardrail ...` | Refused like `config set` (`guardrail disable` prints `This device is managed: change config.yaml in the admin config (MDM or management plane); guardrail disable did not change it`) | `3` |
+| `sandbox ...` | Sandboxes do not run on Windows. Names `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw-gateway.exe' enterprise windows sandbox list --user NAME`, from an elevated PowerShell prompt | `3` |
+| `audit findings`, `connector list-backups` | Commands that read a per-user gateway, such as `audit findings` and `connector list-backups`, exit `1` with `this computer's DefenseClaw is managed by your organization`, say the command has no per-user deployment to check and name the administrator's `enterprise windows status --profile standalone`, also from an elevated prompt | `1` |
+| `init`, `quickstart`, `policy activate`, `policy edit` | Not in the package: an unknown-command error | `2` |
+| `status` | Run by a standard account, shows that account's own Claude Code and Cowork protection state and its own last Cowork event (`--json` adds `deployment_mode: managed_enterprise`), which the gateway service answers for the account that asks. From an elevated prompt it gives the deployment view | `0` |
+| `enterprise windows status`, `verify` | Run by a standard account, only says that it needs an elevated prompt | `5` |
+
+More about the Windows package:
+
+- `defenseclaw -v` and `defenseclaw version` print the version and exit `0`, as `--version` does. It has no `policy activate` or `policy edit`. Its `policy` group has `digest`, `evaluate`, `reload`, `show`, `test` and `validate`. `audit export` works there.
+- Its `init` and `quickstart` are not shipped. Its `doctor` prints administrator guidance and exits `1`, including with `--passive` or `--json`; it does not run the Python doctor's checks.
+- Its `config` group has only `validate` and `migrate`: there is no `config get` or `config show`. From an elevated prompt, an administrator checks the managed config with `config validate 'C:\ProgramData\Cisco\DefenseClaw\etc\config.yaml'`, reads the compiled admission policy with `policy show`, and checks an account's agents with `enterprise policy show --user NAME`.
+- These package commands do not share the Python CLI's no-config exit `3` contract.
 
 ## Registries
 
@@ -1235,27 +963,25 @@ External skill and MCP catalogs. See [Registries](/docs/scanning/registries).
 | `defenseclaw registry sync [SOURCE_ID...] [--all] [--scan/--no-scan] [--no-promote]` | Fetch, scan, and promote entries from one or more sources. |
 | `defenseclaw registry entries SOURCE_ID [--type T] [--status S]` | Show the cached entries of a source after a sync. |
 | `defenseclaw registry approve\|reject SOURCE_ID ENTRY_NAME [--type skill\|mcp]` | Approve an entry so it promotes despite warnings, or reject it so it never promotes. |
-| `defenseclaw registry require --type skill\|mcp --enabled\|--disabled [--connector C]` | Require skills or MCP servers to come from a registry (`asset_policy.<type>.registry_required`). The running gateway applies the asset policy without a restart; on a Secure Client computer a registry command that changed it restarts the gateway. |
+| `defenseclaw registry require --type skill\|mcp --enabled\|--disabled [--connector C]` | Require skills or MCP servers to come from a registry (`asset_policy.<type>.registry_required`). The running gateway applies the asset policy without a restart. |
 
 Every registry command takes `--json`, except `wizard`.
 
 ## Upgrade
 
+What an upgrade does, rollback and troubleshooting are on [Upgrade DefenseClaw](/docs/get-started/upgrade).
+
 | Command | Use it for |
 | --- | --- |
-| `defenseclaw upgrade [--version X.Y.Z] [--yes]` | Download the latest (or the given) release's installer, check it against that release's `checksums.txt`, and run it. The installer keeps your configuration and data, migrates them, restarts the gateway, and restores the previous install if anything fails. See [Upgrade DefenseClaw](/docs/get-started/upgrade). `--version` without a value (or followed by another option) exits 2 with `--version needs a release number, for example: defenseclaw upgrade --version 1.2.3`, and changes nothing. |
+| `defenseclaw upgrade [--version X.Y.Z] [--yes]` | Download the latest (or the given) release's installer, check it against that release's `checksums.txt`, and run it. The installer keeps your configuration and data, migrates them, restarts the gateway, and restores the previous install if anything fails. `--version` without a value (or followed by another option) exits 2 with `--version needs a release number, for example: defenseclaw upgrade --version 1.2.3`, and changes nothing. |
 | `defenseclaw rollback [--yes]` | Swap the live install with the one the last upgrade replaced. Run it again to roll forward. |
-| `defenseclaw migrate [--check] [--from-version X.Y.Z] [--data-dir DIR] [--json]` | Bring configuration and data to this version's schema, including the `config_version` 9 step below. The installer runs it on every upgrade; `--check` lists the pending steps and changes nothing. Exits `2` for a configuration written by a newer release. `--from-version` names the release that wrote the data; a value newer than this release prints a warning. An empty `config.yaml` is refused (exit `1`) with the repair: restore your copy or remove it and run `defenseclaw init`. |
-| `defenseclaw config migrate [--dry-run] [--ack] [--json]` | Run only the `config.yaml` step: migrate to `config_version` 9, preview it with `--dry-run`, or mark the record as read with `--ack`. With no migration record, `--ack` says `There is no config_version 9 migration record (<path>); nothing to acknowledge.` |
-| `defenseclaw-gateway config migrate [--dry-run] [--ack] [--json]` | The same migration from the Go binary, which both Python commands call. `--config FILE` and `--data-dir DIR` select the file; `--to` is the target version (default 9). The gateway also reads a version 8 file as version 9 in memory when it loads it, so it starts either way. |
-
-### Migrate `config.yaml` to version 9
-
-A fresh `defenseclaw init` writes `config_version: 9`. Run `defenseclaw migrate --check` to see what is pending, then `defenseclaw migrate` (or the upgrade, or `defenseclaw config migrate`) to apply it. A real run keeps `config.yaml.v8.bak`, writes `migration-v9.json` and renames a retired `policies/rego/data.json` to `data.json.migrated-v9`. `defenseclaw doctor` shows a **Config migration** row until you run `defenseclaw config migrate --ack`. Running the migration on a version 9 file prints `config.yaml is already config_version 9; nothing to migrate.` and changes nothing.
-
-The moved keys, sample output and the way back are in [Migrate to config version 9](/docs/reference/migrate-v9).
+| `defenseclaw migrate [--check] [--from-version X.Y.Z] [--data-dir DIR] [--json]` | Bring configuration and data to this release's schema. The installer runs it on every upgrade, and it is safe to run again; `--check` lists the pending steps and changes nothing. Exits `2` for a configuration written by a newer release. `--from-version` names the release that wrote the data; a value newer than this release prints a warning. An empty `config.yaml` is refused (exit `1`) with the repair: restore your copy or remove it and run `defenseclaw init`. |
+| `defenseclaw config migrate [--dry-run] [--ack] [--json]` | Run only the `config.yaml` step of `migrate`; `--dry-run` previews it and `--ack` marks its record as read. With no migration record, `--ack` says there is nothing to acknowledge and exits 0. |
+| `defenseclaw-gateway config migrate [--dry-run] [--ack] [--json]` | The same step from the Go binary, which both Python commands call. `--config FILE` and `--data-dir DIR` select the file; `--to` is the target version. |
 
 ## Uninstall / disable
+
+How to remove DefenseClaw step by step is on [Uninstall](/docs/get-started/uninstall).
 
 | Command | Use it for |
 | --- | --- |
@@ -1268,28 +994,22 @@ The moved keys, sample output and the way back are in [Migrate to config version
 | `defenseclaw uninstall --stop-sandboxes` | Stop and delete running OpenShell sandboxes during teardown, including copy-mode work not pulled back. Without it, a running sandbox stops uninstall before any change. For copy mode, use `defenseclaw sandbox pull NAME --apply` (or `--branch` or `--patch-out FILE`) and confirm the project, branch or patch file contains the work before `defenseclaw sandbox stop NAME`. For mount mode, use `defenseclaw sandbox review NAME` before stopping it. `reset` takes this option too. |
 | `defenseclaw reset --yes` | Wipe `~/.defenseclaw/` so `defenseclaw quickstart` starts clean — keeps binaries and the OpenClaw plugin in place. Like `uninstall`, it prints the Cowork removal step when `setup cowork` built a plugin. |
 
-On Windows, `uninstall` also removes a DefenseClaw Setup 0.8.x install that the installer left in place because its data is in another folder (`DEFENSECLAW_HOME`). It stops that install, removes its program folder, cached Setup, Apps & Features entry, sign-in start and `PATH` entry, and turns its hook launcher off. It never runs that install's programs and keeps its data folder.
+- **Port claims.** After it stops the gateway, `uninstall` removes this account's port claim files (`defenseclaw-api-port-<port>` and `defenseclaw-guardrail-port-<port>`): in `C:\ProgramData` on Windows, in `/var/tmp` on Linux and macOS. Only the ports of the gateway that was stopped, and only files that belong to this account, are removed; the next gateway start claims its ports again.
+- **The Cowork plugin.** `uninstall` and `reset` cannot remove the Claude Cowork plugin that `defenseclaw setup cowork` adds to your Claude account, and they say so when one was built. In Claude Desktop, open **Customize > Plugins**, then the **...** menu on DefenseClaw, and choose **Remove**. Until you remove the plugin, Cowork tool calls are blocked. `uninstall --dry-run` lists the step. See [Remove the Cowork plugin](/docs/connectors/cowork#remove).
+- **Running sandboxes.** When the sandbox teardown would run, `uninstall` and `reset` also stop before any change if DefenseClaw cannot read the sandbox list (the gateway or its sandbox daemon is stopped, the list times out, or its output is not readable); the message says why. The `error`, `stopping`, `creating` and `deleting` phases count as running. Only `stopped`, `completed`, `deleted` and `missing` do not.
 
-If part of that removal stays, `uninstall` exits 1 and prints one next step for each reason: close the program that holds a file, ask an administrator to remove what your account cannot, or sign in as the account that owns the folder. The step names the path. For a link at or above the Setup folder it names the link and its kind (junction or symlink), and tells you to remove only that link with `cmd /c rmdir "<link>"` (this removes the link, not the folder it points to) if it is stray, or to ask an administrator to; if the link is part of how your profile is set up, leave it. DefenseClaw does not read or remove anything through a link.
+<Accordions type="single">
+<Accordion title="uninstall stops because it cannot read the sandbox list">
+**Fix.** Run `defenseclaw sandbox list`, and start the gateway first if it says to. For each copy-mode sandbox whose work you need, run `defenseclaw sandbox pull NAME --apply` (or `--branch` or `--patch-out FILE`) and confirm the project, branch or patch file contains it. Then stop the running sandboxes and retry, or use `--stop-sandboxes` to let teardown stop and delete any that still run. To leave sandboxes in place, use `--skip-sandbox-teardown`.
 
-The same rule holds on Windows for the folders `uninstall` removes from your profile (the data folder, the install folder, the folders Setup left under `%LOCALAPPDATA%\DefenseClaw`, the connector backups it moves out of the data folder, the MCP config backups, the Copilot plugin, and uv's cache entries and folders): a link at the folder or above it keeps the folder, and `uninstall` names the link and the step above. Just before the removal `uninstall` also checks that the real path is the path written: short 8.3 names and letter case do not matter, a drive mapped to a network share (such as a home drive) is its share, and a `subst` drive is refused and named (`subst X: /d` removes the substitution). If the real path cannot be determined at all, the folder stays and the reason says so (ask an administrator). For a reparse point that is neither a junction nor a symbolic link (an online-only OneDrive folder, a deduplication or WSL point) the step is to ask an administrator; a volume mount point counts as a junction, and `rmdir` on it removes only the mount. The editor entries of an ACP setup and the empty Cowork marker folder beside the data folder are not checked this way. A link at the Setup folder whose target cannot be found (a deleted folder, or a drive or share that is not connected) is named too; if it is stray, `cmd /c rmdir "<link>"` removes only the link, and if the drive or share should be there, connect it. A link further up whose target cannot be found is named only when Setup left its entries in your registry (Apps & Features, sign-in start) or its hook launcher state; otherwise it is not a reason for `uninstall` to exit 1.
+**Check.** With sandboxes off, `defenseclaw sandbox list` fails whatever runs, so the message names `defenseclaw-gateway sandbox teardown --dry-run` instead, which lists them once OpenShell's gateway answers.
+</Accordion>
+<Accordion title="Windows: uninstall exits 1 and names a folder it could not remove">
+**Fix.** Follow the one next step it prints for each reason: close the program that holds a file, ask an administrator to remove what your account cannot, or sign in as the account that owns the folder. The step names the path.
 
-After it stops the gateway, `uninstall` removes this account's port claim files (`defenseclaw-api-port-<port>` and `defenseclaw-guardrail-port-<port>`): in `C:\ProgramData` on Windows, in `/var/tmp` on Linux and macOS. The gateway leaves them so that init on another account does not take its ports. Only the ports of the gateway that was stopped, and only files that belong to this account, are removed; the next gateway start claims its ports again.
-
-`uninstall` and `reset` cannot remove the Claude Cowork plugin that `defenseclaw setup cowork` adds to your Claude account, and they say so when one was built. In Claude Desktop, open **Customize > Plugins**, then the **...** menu on DefenseClaw, and choose **Remove**. Until you remove the plugin, Cowork tool calls are blocked. `uninstall --dry-run` lists the step. See [Remove the Cowork plugin](/docs/connectors/cowork#remove).
-
-When the sandbox teardown would run, `uninstall` and `reset` also stop before
-any change if DefenseClaw cannot read the sandbox list: the gateway or its
-sandbox daemon may be stopped, the list may time out, or its output may not
-be readable. The message says why. Run `defenseclaw sandbox list` to check;
-start the gateway first if it says to. For each copy-mode sandbox whose work
-you need, run `defenseclaw sandbox pull NAME --apply` (or `--branch` or
-`--patch-out FILE`) and confirm the project, branch or patch file contains it.
-Then stop the running sandboxes and retry, or use `--stop-sandboxes` to let
-teardown stop and delete any that still run. To leave sandboxes in place during uninstall, use
-`--skip-sandbox-teardown`. With sandboxes off, `defenseclaw sandbox list` fails whatever runs, so the message names `defenseclaw-gateway sandbox teardown --dry-run` instead, which lists them once OpenShell's gateway answers, and `--skip-sandbox-teardown` to uninstall without the teardown. The `error`, `stopping`, `creating` and
-`deleting` phases count as running. Only `stopped`, `completed`, `deleted`
-and `missing` do not.
+**Check.** DefenseClaw does not read or remove anything through a link. For a link at or above a folder it removes from your profile (the data folder, the install folder, the folders under `%LOCALAPPDATA%\DefenseClaw`, the connector backups, the MCP config backups, the Copilot plugin, and uv's cache entries and folders), it keeps the folder and names the link and its kind (junction or symlink). If the link is stray, `cmd /c rmdir "<link>"` removes only the link, not the folder it points to; if the link is part of how your profile is set up, leave it. Before removal it also checks that the real path is the path written: short 8.3 names and letter case do not matter, a drive mapped to a network share is its share, and a `subst` drive is refused and named (`subst X: /d` removes the substitution). For a reparse point that is neither a junction nor a symbolic link (an online-only OneDrive folder, a deduplication or WSL point) ask an administrator; a volume mount point counts as a junction. If the real path cannot be determined at all, the folder stays and the reason says so. The editor entries of an ACP setup and the empty Cowork marker folder beside the data folder are not checked this way.
+</Accordion>
+</Accordions>
 
 ## Routing
 
@@ -1320,29 +1040,7 @@ The opt-in fleet budget store runs from the gateway binary, on a server of your 
 
 ## Sandbox
 
-Linux, and Apple-silicon Macs, where sandboxes are OpenShell MicroVMs that
-work on a copy (see [macOS](/docs/sandboxes/macos)); Windows and WSL2
-are not supported, and every `sandbox` command exits 3 there. The `sandbox`
-commands run coding agents in NVIDIA OpenShell 0.1 sandboxes. `defenseclaw sandbox` checks the command
-line, then hands it unchanged to `defenseclaw-gateway sandbox`. Every command
-and flag, with an example, is on [Sandbox CLI](/docs/reference/sandbox-cli);
-see also [Sandbox](/docs/sandboxes/first-session).
-
-| Command | Use it for |
-| --- | --- |
-| `defenseclaw sandbox setup [--harness H]... [--wrappers] [--non-interactive]` | One-time setup: checks the machine, installs OpenShell when you agree, enables project-folder mounts, records the harnesses, offers shell wrappers, and builds the harness images. |
-| `defenseclaw sandbox doctor [--fix] [--output json]` | Check that this machine can run sandboxes. `defenseclaw doctor` shows the same checks in its Sandbox section. |
-| `defenseclaw sandbox run <harness> [--copy] [--safe] [--profile open\|balanced\|strict] [-- args]` | Run a harness, such as `claude` or `codex`, in a new sandbox on the current folder. |
-| `defenseclaw sandbox list\|status\|connect\|exec\|logs\|stop\|start\|delete` | Manage sandboxes and their sessions. |
-| `defenseclaw sandbox activity [-f]\|approvals\|approve\|reject\|unblock` | Follow the live activity feed, answer the rare asks, and lift egress blocks. |
-| `defenseclaw sandbox review\|undo <name>` | Review a mounted project's changes or restore its pre-session snapshot. |
-| `defenseclaw sandbox pull <name> --apply` | Bring a copy-mode sandbox's work into the project. `--branch` or `--patch-out FILE` preserves it elsewhere. A pull without a mode shows the review only. |
-| `defenseclaw sandbox policy show\|explain\|suggest\|test\|allow\|block` | Show where each setting of the sandbox policy comes from, suggest a pack from what sandboxes reached, test a destination, and edit the egress lists. |
-| `defenseclaw sandbox pack list\|show\|validate` | Inspect sandbox policy packs and their digests. |
-| `defenseclaw sandbox image build\|list\|prune\|rm` | Build, list, prune, and remove the harness images. |
-| `defenseclaw sandbox enable\|disable <harness>` | Add or remove the shell wrapper that makes a harness command run sandboxed. |
-| `defenseclaw sandbox teardown [--dry-run]` | Remove DefenseClaw's sandboxes, providers, images, gateway change, and wrappers. `defenseclaw uninstall` runs it. |
-| `defenseclaw sandbox kernel-feed install\|status\|uninstall` | Linux: install (as root), check or remove the opt-in sandbox kernel feed, a root service that adds Tetragon's exec and exit records to your docker sandboxes' process trees. Run as yourself, `install` prints the `sudo` command. See [sandbox kernel-feed](/docs/reference/sandbox-cli#sandbox-kernel-feed). |
+`defenseclaw sandbox ...` runs coding agents in NVIDIA OpenShell sandboxes on Linux and Apple-silicon Macs; on Windows and WSL2 every `sandbox` command exits 3. `defenseclaw sandbox` checks the command line, then hands it unchanged to `defenseclaw-gateway sandbox`. Every command and flag, with an example, is on [Sandbox CLI](/docs/reference/sandbox-cli); to get started, see [Sandbox](/docs/sandboxes/first-session).
 
 ## Agent Substrate
 
@@ -1350,10 +1048,7 @@ see also [Sandbox](/docs/sandboxes/first-session).
 
 ## Enterprise
 
-Commands for administrator-owned [enterprise deployments](/docs/enterprise).
-They are on the Go binary, which is not on the `PATH`: run it by its full path
-from the table below, as root on Linux and macOS and from an elevated prompt on
-Windows.
+Commands for administrator-owned [enterprise deployments](/docs/enterprise). The task pages ([Upgrade, repair and remove](/docs/enterprise/lifecycle), [Linux](/docs/enterprise/linux), [macOS](/docs/enterprise/macos), [Windows](/docs/enterprise/windows)) say when to run each one; this section lists the commands and flags. They are on the Go binary, which is not on the `PATH`: run it by its full path from the table below, as root on Linux and macOS and from an elevated prompt on Windows.
 
 | OS | Binary |
 | --- | --- |
@@ -1361,19 +1056,20 @@ Windows.
 | macOS | `/opt/cisco/defenseclaw/bin/defenseclaw-gateway` |
 | Windows | `C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe` (the same Go binary under another name) |
 
+| Command family | Section |
+| --- | --- |
+| `enterprise linux`, `enterprise macos` | [Standalone lifecycle on Linux and macOS](#standalone-lifecycle-on-linux-and-macos) |
+| `enterprise windows` | [Lifecycle on Windows](#lifecycle-on-windows) |
+| `DefenseClawSetup-Enterprise-*.exe` | [Standalone Setup on Windows](#standalone-setup-on-windows) |
+| `enterprise policy` | [Machine policy](#machine-policy-enterprise-policy) |
+| `enterprise secret` | [Protected credentials](#protected-credentials-enterprise-secret) |
+| `enterprise identity refresh` | [Re-read directory facts](#re-read-directory-facts-enterprise-identity-refresh) |
+| `enterprise hooks` | [Per-user hooks](#per-user-hooks-enterprise-hooks) |
+| `enterprise acp enroll` | [ACP](#acp) |
+
 ### Standalone lifecycle on Linux and macOS
 
-`/opt/defenseclaw/bin/defenseclaw-gateway enterprise linux <action>` (`/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos <action>` on macOS) manages the standalone
-deployment. Run `linux` on Linux and `macos` on macOS; the other one exits `2`.
-Every mutating action is a transaction that rolls back on failure. See
-[Upgrade, repair and remove](/docs/enterprise/lifecycle).
-
-On Linux tarball hosts with fapolicyd, trust the staged payload before
-`ensure --no-start`. After staging, add `/opt/defenseclaw/` to the trust file
-for a fresh install or update its existing entry for an upgrade or rerun.
-Check the installed gateway as the service user before the final `ensure`.
-The [tarball steps](/docs/enterprise/linux#3b-or-install-from-the-tarball)
-give the commands.
+`/opt/defenseclaw/bin/defenseclaw-gateway enterprise linux <action>` (`/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos <action>` on macOS) manages the standalone deployment. Run `linux` on Linux and `macos` on macOS; the other one exits `2`. Every mutating action is a transaction that rolls back on failure. On Linux tarball hosts with fapolicyd, trust the staged payload before `ensure --no-start` ([tarball steps](/docs/enterprise/linux#3b-or-install-from-the-tarball)).
 
 | Action | Use it for |
 | --- | --- |
@@ -1385,15 +1081,15 @@ give the commands.
 | `rotate-credentials` | Replace the key every user's per-user credentials derive from. Every user moves to the new key before it takes effect. See [Rotate per-user credentials](/docs/enterprise/operations#rotate-per-user-credentials) |
 | `status` | Report the deployment state. Read-only |
 | `discovery` | Show the AI Discovery inventory the hook guardian's per-user scans recorded for each enrolled account, then the runtime discovery planes and findings from the local gateway. Read-only; `--user U` limits it to one account, `--json` prints every record |
-| `profile-explain` | Show which guardrail profile a user, connector or agent gets, and why, with every configured profile's digest. Read-only; prints JSON. `--user U` (the account name as `getent passwd` prints it, uid, SID or principal; on a host with SSSD `use_fully_qualified_names` that is `alice@corp.example.com`, and the bare `alice` exits `1` with `user lookup failed: no account named "alice" on this host` and names the spelling to use), `--connector C`, `--agent agt-...`. See [User- and group-based policies](/docs/guardrail/user-and-group-policies) |
-| `agent-identities` | List the agent identities (`agt-...`) the gateway has seen, with their sessions, 1000 at a time. Read-only; prints JSON. `--user U`, `--connector C`, `--cursor C` (the previous page's `next_cursor`) |
-| `ide-plugins` | List the IDE extensions and plugins of the last AI Discovery scan, per user. Read-only; prints JSON. `--user U`, `--ide IDE`, `--ai-only`, `--cursor C` (the previous page's `next_cursor`). See [IDE plugin inventory](/docs/ai-discovery#ide-plugin-inventory) |
-| `tetragon status` | **Linux.** Report the kernel sensor and the DefenseClaw policies in it: Tetragon's version and socket check, the effective mode, the `kernel_policy` digest to put in `enforce_ack`, each policy's state, per-user burn-in and hits, agents observed but not enforced, your own Tetragon policies and their events, any pause or operator override, and orphaned names, then a `Next:` line. Reads the sensor helper's state files; root only. `--user` limits it to one account. `--json` follows a pinned schema. See [Tetragon on a Linux fleet](/docs/enterprise/tetragon) |
-| `tetragon verify` | **Linux.** Check that this computer is ready for a Tetragon mode, one line per check with the command that fixes a failure. Without `--ready-for` it checks the configured mode. For `enforce` it also prints each user's burn-in progress and estimate, the details of every hit, and the `enforce_ack` block to approve. Exit `0` when no check fails, `1` when one fails (warnings never fail it), `2` for bad arguments. Never changes anything and never connects to Tetragon; root only. `--json` follows a pinned schema |
-| `tetragon pause` | **Linux.** Move DefenseClaw's kernel controls to monitor mode until the pause ends. Survives restarts of the helper and of Tetragon. `--for <duration>` (default `4h`, at most `7d`), `--until-reboot`, `--reason <text>`. A runtime action, so it works on a managed computer |
+| `profile-explain` | Show which guardrail profile a user, connector or agent gets, and why, with every configured profile's digest. Read-only; prints JSON. `--user U` takes the account name as `getent passwd` prints it, a uid, SID or principal: on a host with SSSD `use_fully_qualified_names` that is `alice@corp.example.com`, and the bare `alice` exits `1` with `user lookup failed: no account named "alice" on this host` and names the spelling to use. See [User- and group-based policies](/docs/guardrail/user-and-group-policies) |
+| `agent-identities` | List the agent identities (`agt-...`) the gateway has seen, with their sessions, 1000 at a time. Read-only; prints JSON |
+| `ide-plugins` | List the IDE extensions and plugins of the last AI Discovery scan, per user. Read-only; prints JSON. See [IDE plugin inventory](/docs/ai-discovery#ide-plugin-inventory) |
+| `tetragon status` | **Linux.** Report the kernel sensor and DefenseClaw's policies in it, the effective mode, the `kernel_policy` digest to put in `enforce_ack`, per-user burn-in and hits, any pause or override, then a `Next:` line. Root only; `--json` follows a pinned schema. See [Tetragon on a Linux fleet](/docs/enterprise/tetragon) |
+| `tetragon verify` | **Linux.** Check that this computer is ready for a Tetragon mode, one line per check with the command that fixes a failure. For `enforce` (**Preview**) it also prints each user's burn-in progress, every hit, and the `enforce_ack` block to approve. Exit `0` when no check fails, `1` when one fails (warnings never fail it), `2` for bad arguments. Never changes anything; root only |
+| `tetragon pause` | **Linux.** Move DefenseClaw's kernel controls to monitor mode until the pause ends. Survives restarts of the helper and of Tetragon. A runtime action, so it works on a managed computer |
 | `tetragon resume` | **Linux.** End a pause; the next helper pass applies the configured intent |
 | `verify` | Check every file, permission, service, and readiness item. Read-only; exits non-zero on any problem |
-| `uninstall` | Stop and remove the deployment and every account's hooks. Each account keeps `~/.defenseclaw` and its sandboxes. When an account keeps sandboxes, the gateway's registration store (`/var/lib/defenseclaw/sandbox` on Linux or `/opt/cisco/defenseclaw/runtime/sandbox` on macOS) and key (`/var/lib/defenseclaw/redaction-correlation.key` or `/opt/cisco/defenseclaw/runtime/redaction-correlation.key`) stay root-owned while the service account is gone; the next `ensure` adopts them, with the root-only record of the sandbox setup they were made under. `--purge` removes them and each enrolled account's data and binaries for a clean image |
+| `uninstall` | Stop and remove the deployment and every account's hooks. Each account keeps `~/.defenseclaw` and its sandboxes. When an account keeps sandboxes, the gateway's root-owned sandbox registration store and `redaction-correlation.key` stay, and the next `ensure` adopts them. `--purge` removes them and each enrolled account's data and binaries for a clean image. See [Uninstall](/docs/enterprise/lifecycle#uninstall) |
 
 | Flag | Actions | Meaning |
 | --- | --- | --- |
@@ -1408,17 +1104,16 @@ give the commands.
 | `--for <duration>` | tetragon pause | How long the pause lasts. Default `4h`, at most `7d` |
 | `--until-reboot` | tetragon pause | Keep the pause in `/run`, so a reboot ends it. Not with `--for` |
 | `--lock-wait <duration>` | install, upgrade, repair, reconcile, rotate-credentials, ensure, uninstall | Wait up to this long (default `5s`; `10m` for `ensure --reason path`, as the apply trigger passes; at most `15m`) for another lifecycle run before exiting `75` |
-| `--purge` | uninstall | Also remove each enrolled account's `~/.defenseclaw`, the empty agent folders DefenseClaw created, its per-user binaries and launcher links in `~/.local/bin`, and its uv cache entries, after stopping its per-user gateway and watchdog. An account's own earlier install (its `~/.defenseclaw` has a `config.yaml`, `.env`, `audit.db` or `previous`) is left exactly as it is, with its binaries, and the result names the account (`per_user_state_remaining`). It also removes the sandbox registration store, key and setup record. Run it in the first removal: it needs the deployment's binaries. The result names each account it cleaned and each it left alone, with the reason. Without `--purge`, `sandbox` registrations and `redaction-correlation.key` may stay when an account keeps sandboxes. |
+| `--purge` | uninstall | Also remove each enrolled account's `~/.defenseclaw`, the empty agent folders DefenseClaw created, its per-user binaries, launcher links and uv cache entries, after stopping its per-user gateway and watchdog, plus the sandbox registration store, key and setup record. An account's own earlier install (its `~/.defenseclaw` has a `config.yaml`, `.env`, `audit.db` or `previous`) is left as it is and named in `per_user_state_remaining`. Run it in the first removal: it needs the deployment's binaries |
 | `--keep-state` | uninstall | Keep the config, credentials, gateway and guardian state (the sandbox registrations and key included), logs and the service account, so a reinstall resumes with them. The deployment record goes either way. Cannot combine with `--purge` |
 | `--keep-service-account` | uninstall | Keep the gateway service account, which uninstall deletes otherwise |
-| `--ready-for <mode>` | tetragon verify | The mode to check readiness for: `consume`, `observe` or `enforce` |
+| `--ready-for <mode>` | tetragon verify | The mode to check readiness for: `consume`, `observe` (**Preview**) or `enforce` (**Preview**). Without it, the configured mode |
 | `--user <u>` | discovery, profile-explain, agent-identities, ide-plugins, tetragon status | Limit the view to one account (name, uid or SID). A bare name lists the account of that name in every domain (`profile-explain` excepted: it resolves one account, so it needs the name `getent passwd` prints or the uid); a qualified name (`alice@corp.example.com`, `CORP\alice`) lists only the rows of exactly that domain (on Windows, whose rows keep the bare name next to the SID, every account of that name) |
 | `--connector <c>`, `--agent <id>` | profile-explain (`--connector` also agent-identities) | The connector, or the `agt-` agent identity, to resolve or list |
-| `--ide <ide>`, `--ai-only`, `--cursor <c>` | ide-plugins | Limit to one IDE product or family, to AI plugins, or continue from the previous page |
+| `--ide <ide>`, `--ai-only`, `--cursor <c>` | ide-plugins (`--cursor` also agent-identities) | Limit to one IDE product or family, to AI plugins, or continue from the previous page's `next_cursor` |
 | `--json` | all | Print the lifecycle result as JSON |
 
-Exit codes: `0` success or no-op, `1` failure (already rolled back), `2`
-invalid arguments, `75` another lifecycle run holds the lock.
+Exit codes: `0` success or no-op, `1` failure (already rolled back), `2` invalid arguments, `75` another lifecycle run holds the lock.
 
 ```bash
 sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux ensure --from-package --config /root/defenseclaw-config.yaml --json
@@ -1426,92 +1121,47 @@ sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux verify --json
 sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos uninstall --purge --json
 ```
 
-The sensor helper has two maintenance options for Tetragon, run as root:
+The Linux sensor helper (`/opt/defenseclaw/bin/defenseclaw-sensor-helper`, run as root) has these options:
 
-```bash
-sudo /opt/defenseclaw/bin/defenseclaw-sensor-helper --tetragon-cleanup
-sudo /opt/defenseclaw/bin/defenseclaw-sensor-helper --tetragon-cleanup --check
-```
+| Option | Use it for |
+| --- | --- |
+| `--tetragon-cleanup` | Delete the Tetragon policies the helper recorded loading (only names that match `defenseclaw-<family>-<8 hex>` and are in its own state file) and empty that record. Exits `1`, and removes nothing, while a helper in `observe` or `enforce` runs (stop it first: `systemctl stop defenseclaw-sensor-helper`), and `3` when Tetragon does not answer. `uninstall`, a rollback and the package's pre-removal script run it for you |
+| `--tetragon-cleanup --check` | Only report whether this helper supports the cleanup, with exit `0` |
+| `--sandbox-feed`, `--sandbox-feed --check`, `--sandbox-feed --uninstall` | On an open-source Linux install the same binary is the sandbox kernel feed. Use [`defenseclaw sandbox kernel-feed`](/docs/reference/sandbox-cli#sandbox-kernel-feed) rather than these |
 
-`--tetragon-cleanup` deletes the Tetragon policies the helper recorded loading
-(only names that match `defenseclaw-<family>-<8 hex>` and are in its own
-state file) and empties that record. It exits `1`, and removes nothing, while
-a helper in `observe` or `enforce` runs (stop it first:
-`systemctl stop defenseclaw-sensor-helper`), and `3` when Tetragon does not
-answer. `--check` only reports whether this helper supports the cleanup, with
-exit `0`. `uninstall`, a rollback and the package's pre-removal script run it
-for you.
-
-On an open-source Linux install the same binary is the sandbox kernel feed:
-`defenseclaw-sensor-helper --sandbox-feed` serves it (its systemd unit runs
-that), `--sandbox-feed --check` checks Tetragon and Docker and exits `0` or
-`1`, and `--sandbox-feed --uninstall` removes the service and the root copy.
-Use `defenseclaw sandbox kernel-feed` rather than these.
+On managed Linux and macOS, an administrator's in-process `scan code --json` redacts its local output with a process-local key and leaves the gateway's audit store and correlation key alone. `policy test` reports nothing to run when the installed policy has no Rego tests.
 
 ### Lifecycle on Windows
 
-`enterprise windows <action>` manages the Windows deployment for both profiles. Run the
-installed CLI by its path from an elevated PowerShell prompt: for the standalone profile
-`& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise windows <action>`, and for
-the Secure Client profile
-`& 'C:\Program Files\Cisco\Cisco Secure Client\DefenseClaw\bin\defenseclaw.exe' enterprise windows <action>`.
-The standalone profile runs its transaction on PowerShell 7, which must be installed.
+`enterprise windows <action>` manages the Windows deployment. Run the installed CLI by its path from an elevated PowerShell prompt: `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise windows <action>`. The transaction runs on PowerShell 7, which must be installed.
 
-| Action | Profiles | Use it for |
-| --- | --- | --- |
-| `install`, `upgrade`, `repair` | Secure Client, standalone | Install, upgrade, or re-apply the deployment |
-| `ensure` | Standalone only | Install, upgrade, or repair as needed. Refuses to downgrade (`downgrade_refused`) |
-| `reconcile` | Secure Client, standalone | Restart the guardian and wait for a fresh reconcile |
-| `status`, `verify` | Secure Client, standalone | Read-only state, and the full check |
-| `profile-explain`, `agent-identities`, `ide-plugins` | Standalone | Read-only views of the managed gateway's guardrail profile resolution, agent identities and IDE plugin inventory, as JSON. Flags as on Linux and macOS: `--user`, `--connector`, `--agent`, `--ide`, `--ai-only`, `--cursor` |
-| `events` | Standalone | Check the `DefenseClaw` event log entries (or, with `--application`, the Application log copies) against the lifecycle log; exits `1` on a forged entry or a missing record. `--max N`, `--json`. See [Logs and events](/docs/enterprise/operations#logs-and-events) |
-| `uninstall` | Secure Client, standalone | Remove the services and every account's hooks. Standalone also removes the machine state; Secure Client keeps it unless `--purge`. Each account keeps `%USERPROFILE%\.defenseclaw` unless `--purge` |
+| Action | Use it for |
+| --- | --- |
+| `install`, `upgrade`, `repair` | Install, upgrade, or re-apply the deployment |
+| `ensure` | Install, upgrade, or repair as needed. Refuses to downgrade (`downgrade_refused`) |
+| `reconcile` | Restart the guardian and wait for a fresh reconcile |
+| `status`, `verify` | Read-only state, and the full check |
+| `profile-explain`, `agent-identities`, `ide-plugins` | Read-only views of the managed gateway's guardrail profile resolution, agent identities and IDE plugin inventory, as JSON. Flags as on Linux and macOS: `--user`, `--connector`, `--agent`, `--ide`, `--ai-only`, `--cursor` |
+| `events` | Check the `DefenseClaw` event log entries (or, with `--application`, the Application log copies) against the lifecycle log; exits `1` on a forged entry or a missing record. `--max N`, `--json`. See [Logs and events](/docs/enterprise/operations#logs-and-events) |
+| `uninstall` | Remove the services, every account's hooks and the machine state. Each account keeps `%USERPROFILE%\.defenseclaw` unless `--purge` |
+| `hook-image retire [--skip-profile <SID>]... [--json]` | Run from `defenseclaw-gateway.exe` before an older release's Setup: points every agent hook back at `bin\defenseclaw-hook.exe`. It ends `ok` only when no machine file and no enrolled account's agent config names a launch folder; otherwise it reports `hook_image_retire_pending` with each file in `still_named`, and you must not run the older Setup. Run it as LocalSystem. See [Roll back](/docs/enterprise/lifecycle#roll-back) |
 
 | Flag | Meaning |
 | --- | --- |
-| `--profile secure_client\|standalone` | The profile. Default: the supplied config's `enterprise.profile`, then the installed profile, then `secure_client` |
+| `--profile standalone` | Select the standalone profile. Pass it unless the supplied config or the installed deployment already says `standalone` |
 | `--config <file>`, `--manifest <file>` | Administrator config and guardian target manifest (`targets.yaml`) |
 | `--trust-mode authenticode\|hash_pinned` | Standalone payload trust. Default at the CLI: `authenticode` |
 | `--payload-manifest <file>` | Standalone `hash_pinned` trust anchor: an administrator-owned JSON file of payload SHA-256 digests |
 | `--allowed-signer <sha256>` | Standalone: the SHA-256 thumbprint of an accepted Authenticode signer certificate. Repeatable |
 | `--product-version <v>` | Standalone: the version recorded for the deployment. Default: this CLI's version |
-| `--gateway-binary`, `--hook-binary`, `--hook-guard-binary`, `--acp-binary`, `--sensor-helper-binary`, `--cli-binary` | Source binaries for install, upgrade, repair, and ensure (`--hook-guard-binary` applies to the standalone profile only) |
-| `--broker-binary` | Secure Client only: the source credential broker |
+| `--gateway-binary`, `--hook-binary`, `--hook-guard-binary`, `--acp-binary`, `--sensor-helper-binary`, `--cli-binary` | Source binaries for install, upgrade, repair, and ensure |
 | `--installer <file>` | An explicit `install-enterprise.ps1` |
 | `--no-start` | Install, upgrade, repair, ensure: stage the services disabled and stopped |
-| `--purge` | Uninstall: also remove managed state (Secure Client; standalone removes it without `--purge`) and (standalone) each enrolled account's `%USERPROFILE%\.defenseclaw` and DefenseClaw files in `%USERPROFILE%\.local\bin`, with that folder's user `Path` entry once it is empty. The result names each account. A signed-out account keeps its `Path` entry, and the result says so |
+| `--purge` | Uninstall: also remove each enrolled account's `%USERPROFILE%\.defenseclaw` and DefenseClaw files in `%USERPROFILE%\.local\bin`, with that folder's user `Path` entry once it is empty. The result names each account. A signed-out account keeps its `Path` entry, and the result says so |
 | `--attest-claude-effective-policy` | Install, upgrade, repair: record that an administrator confirmed that Claude Code runs DefenseClaw's managed hooks |
 | `--json` | Print the result as JSON |
 
-Before an older release's Setup, the gateway runs one more step from an elevated prompt:
-`& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw-gateway.exe' enterprise windows hook-image retire [--skip-profile <SID>]... [--json]`.
-It points every agent hook back at `bin\defenseclaw-hook.exe` and ends `ok` only when no machine file and no
-enrolled account's agent config names a launch folder; otherwise `hook_image_retire_pending` lists each file in
-`still_named`, each machine file with the `cause` that kept it from being rewritten; do not run the older Setup then
-([Roll back](/docs/enterprise/lifecycle#roll-back)). The account files are every connector's hook configs and the
-files its [managed install](/docs/enterprise/managed-commands) writes beside them (the Copilot VS Code Local hook file and plugin hooks, the Hermes
-allowlist, the Kiro `defenseclaw` agent). An account file `retire` could not read or verify (a link on its path below
-the account home, access denied, too large, no answer within 5 seconds, an agent home moved out of the profile, or the
-Hermes home of a signed-out account, whose `HERMES_HOME` cannot be read while it is signed out) also holds it back: it
-is listed with `account: true`, `unreadable: true` and the `cause`. Each account's files are found as the guardian
-finds them; the agent homes the administrator's shell sets (`CODEX_HOME` and the like) are ignored. An elevated administrator is denied some account folders, so run `retire` as
-LocalSystem. An enrolled account that is signed out does not hold back the machine
-files: `retire` drops its launch-folder runtime selections and lists it in `signed_out_profiles`; its own files still
-need its sign-in (the guardian rewrites them) or `--skip-profile`. `--skip-profile <SID>` (repeatable, no blanket
-form) leaves one enrolled profile's own configs unconverted: the SID must be an enrolled profile that still holds
-`retire` back, or `retire` refuses with nothing changed. Each skip writes a HIGH `config-update` audit row
-(target `hook-image-retire-skip`: who, when, the SID and its files), is listed in `skipped_profiles`, and
-`enterprise windows status` and `verify` report it as `hook_image_profile_not_retired` until none of its files
-names a launch folder.
-`--skip-profile` is refused when `retire` does not run as LocalSystem and every file that holds that profile back is
-one it was denied (access denied): run `retire` as LocalSystem, which reads it. A `status` that is denied a skipped
-profile's files reports `hook_image_profile_unverified` for it instead (run it as LocalSystem to check). `retire` writes
-`bin\hooks\.retired` when it starts, since that marker is what makes every writer name `bin\defenseclaw-hook.exe`,
-and it stays while `retire` is pending; it records how the last `retire` ended, and `status` and `verify` warn
-`hook_image_retire_pending` instead of `hook_image_retired` until a `retire` ends `ok`.
-
-Exit codes: standalone `0`, `1603` failure, `1618` busy, `1639` invalid
-arguments, `5` when run from a standard account (`status` and `verify` need an elevated prompt; the JSON error code is `elevation_required`), and `3010` (reserved). Secure Client: `0` and `1603`.
+Exit codes: `0`, `1603` failure, `1618` busy, `1639` invalid arguments, `5` when run from a standard account (`status` and `verify` need an elevated prompt; the JSON error code is `elevation_required`), and `3010` (reserved).
 
 ```powershell
 $DefenseClaw = 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe'
@@ -1521,52 +1171,19 @@ $DefenseClaw = 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe'
 
 ### Standalone Setup on Windows
 
-`DefenseClawSetup-Enterprise-Standalone-x64.exe` wraps the standalone
-lifecycle for MDMs. Its release asset
-`DefenseClawSetup-Enterprise-Standalone-x64.payload-manifest.json` lists the
-payload digests. `DefenseClawSetup-Enterprise-x64.exe` is the Secure Client
-Setup. See [Install with an MDM](/docs/enterprise/mdm).
-
-| Argument | Meaning |
-| --- | --- |
-| `/install`, `/upgrade`, `/repair`, `/reconcile`, `/status`, `/verify`, `/uninstall`, `/ensure` | The action |
-| `CONFIG=<file>` | Absolute path of the config. A first `/ensure` needs it and exits `1639` without it |
-| `MANIFEST=<file>` | Absolute path of a guardian target manifest. `/install` needs both `CONFIG=` and `MANIFEST=`; `/ensure` prepares a manifest from the config |
-| `BUNDLE=<file>` | With `/ensure` on an installed computer: the signed policy bundle to apply. Not with `CONFIG=` |
-| `TRUSTANCHORS=<file>` | With `/ensure`: the administrator-only bundle trust anchor file to install first. Not with `CONFIG=` |
-| `DEVICEGROUP=<group>` | With `TRUSTANCHORS=`: pin the installed anchors to this one device group (`--device-group`) |
-| `REFUSECAPABILITYLOSS=1` | With `/ensure` and `BUNDLE=`: refuse a bundle that turns off an enforced capability |
-| `ALLOWEDSIGNERS=<sha256>,<sha256>` | Accepted Authenticode signer thumbprints, comma-separated |
-| `ATTESTCLAUDEEFFECTIVEPOLICY=1` | With `/repair`: record the Claude Code attestation |
-| `JSON=1`, `NOSTART=1`, `PURGE=1` | Print JSON, stage without starting, also remove each enrolled account's DefenseClaw data and per-user binaries on uninstall |
-| `FORCE=1` | With `/uninstall`, last resort: remove the deployment without recovering a pending transaction |
-| `TIMEOUTSECONDS=<n>` | Lifecycle timeout, from 60 to 7200 seconds, counted from when Setup starts. Default 1800. A change needs at least about 120; lower values suit only `/verify` and `/status` |
-| `/quiet`, `/norestart` | Accepted and ignored |
-
-Property names are case-insensitive, and dashes in them are ignored. Paths
-must be absolute: Setup refuses relative paths and paths that contain `%`.
-The unsigned (hash-pinned) Setup writes its payload trust file itself from its embedded manifest; a signed Setup uses Authenticode trust, optionally pinned with `ALLOWEDSIGNERS=`. Setup's own argument errors, such as an unknown property, a missing, relative or environment-expanded `CONFIG=` or `MANIFEST=` path, `/install` without `CONFIG=` and `MANIFEST=`, or a `TIMEOUTSECONDS` out of range, exit `1639`. Setup also exits `1639` for a `CONFIG=` or `MANIFEST=` file that a non-administrator owns or can change, and names the account and the `icacls` fix. A token that is not elevated exits `1603`. The Secure Client Setup returns only `0` and `1603`.
-
-On managed Linux and macOS, an administrator's in-process `scan code --json`
-redacts its local output with a process-local key and leaves the gateway's audit
-store and correlation key alone. `policy test` reports nothing to run when the
-installed policy has no Rego tests.
+`DefenseClawSetup-Enterprise-Standalone-x64.exe` wraps the standalone lifecycle for MDMs, and its release asset `DefenseClawSetup-Enterprise-Standalone-x64.payload-manifest.json` lists the payload digests. Every action and `NAME=value` property, the timeouts and the exit codes are in [Setup actions and properties](/docs/enterprise/windows-reference#setup-actions-and-properties); see also [Install with an MDM](/docs/enterprise/mdm).
 
 ### Machine policy (`enterprise policy`)
 
-These commands inspect DefenseClaw's entries in vendor machine policy. They
-never write machine policy; the lifecycle does. See
-[Machine policy](/docs/enterprise/machine-policy).
+These commands inspect DefenseClaw's entries in vendor machine policy. They never write machine policy; the lifecycle does. See [Machine policy](/docs/enterprise/machine-policy).
 
 | Command | Use it for |
 | --- | --- |
 | `defenseclaw-gateway enterprise policy show` | Show each connector's route, lock, and coverage. `--connector X` limits it to one connector, `--user NAME` also checks that user's agent config, and `--project DIR` (with `--user`) also scans a project directory for foreign hooks |
-| `defenseclaw-gateway enterprise policy export --connector X` | Print DefenseClaw's entries for your own policy tool. `--format`: `codex` takes `toml` or `plist`; `claudecode` takes `json`, `claude-hklm-json`, `reg`, `plist`, `intune-settings-catalog`, or `version-floor` (the [version floor](/docs/enterprise/machine-policy#claude-code-version-floor) drop-in); `cursor`, `copilot`, and `opencode` take `json`. The default is the connector's native file |
+| `defenseclaw-gateway enterprise policy export --connector X` | Print DefenseClaw's entries for your own policy tool. `--format`: `codex` takes `toml` or `plist`; `claudecode` takes `json`, `claude-hklm-json`, `reg`, `plist`, `intune-settings-catalog`, or `version-floor` (the [version floor](/docs/enterprise/machine-policy-connectors#claude-code-version-floor) drop-in); `cursor`, `copilot`, and `opencode` take `json`. The default is the connector's native file |
 | `defenseclaw-gateway enterprise policy verify` | Verify coverage. Exits `1` when it is incomplete. Takes the same `--connector` and `--user` flags. `--live` also runs the real client as the user; it needs `--user`, one `--connector` (`codex` or `claudecode`), and `--agent-binary` with an absolute path. `--audit-db` (the gateway audit database searched for the Claude Code check's tool call; default: the configured `audit_db`) and `--timeout` (default `90s`) tune the live check |
 
-`show` and `verify` take `--json`. `export` prints the selected vendor format;
-it has no `--json` flag. On a standalone managed host, run the installed binary
-as root or from an elevated Windows prompt. The commands read the installed managed config and runtime automatically.
+`show` and `verify` take `--json`. `export` prints the selected vendor format; it has no `--json` flag. On a standalone managed host, run the installed binary as root or from an elevated Windows prompt. The commands read the installed managed config and runtime automatically.
 
 ```bash
 sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise policy show --json

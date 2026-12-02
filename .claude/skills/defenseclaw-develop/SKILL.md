@@ -72,7 +72,7 @@ Each principle maps to requirement IDs in `reference/checklist.md`.
 | A new tool, model, daemon, package or network call | REQ, DEP, DOC | `internal/openshell/doctor.go` as the detection model |
 | Hook binary, gateway endpoint, SQLite, scanning, exporters | PERF, OBS, TST | `cmd/defenseclaw-hook/main.go` |
 | Audit actions, error codes, telemetry, redaction, dashboards | OBS, DOC, TST | `schemas/README.md` |
-| Docs, CHANGELOG, generated references | DOC, PR | `docs-site/README.md` |
+| Docs, CHANGELOG, generated references | DOC, PR | `docs-site/STYLE.md`, `docs-site/README.md`, the `defenseclaw-docs` skill |
 | Installers, packages, upgrade, release, versions | PKG, TST, SEC | `docs/RELEASE_RUNBOOK.md` |
 | Workflows, CI path rules | TST, SEC | `scripts/ci_changes.py`, `.github/managed-paths.txt` |
 | Any pull request | PR | `.github/pull_request_template.md` |

@@ -711,7 +711,7 @@ class EnableCommandTests(unittest.TestCase):
             # The page turns it back on with what works (GAP-0667).
             page = " ".join((docs / f"{connector}.mdx").read_text(encoding="utf-8").split())
             self.assertNotIn("Turn it back on with `defenseclaw guardrail enable`", page)
-            self.assertIn(f"Turn it back on by running the Set up command again, for example `defenseclaw setup {connector} ", page)
+            self.assertIn(f"Turn it back on by running setup again, for example `defenseclaw setup {connector} ", page)
             self.assertIn("`Cannot enable: guardrail.model is not set.`", page)
 
     def test_enable_hook_connector_without_model(self):
@@ -811,7 +811,7 @@ def test_amp_open_preview_and_help_scope_failure_rows_to_per_user_outages() -> N
         "| `default` (balanced",
         "| Gateway service not running",
     ):
-        line = next(line for line in page_text.splitlines() if line.startswith(prefix))
+        line = next(line for line in page_text.splitlines() if line.lstrip("- ").startswith(prefix))
         assert "hook-failures.jsonl" in line, line
         assert "except for Amp" not in line and "Amp has no such writer" not in line, line
     stop_events = page_text.split("### Stop and session-end events", 1)[1].split("### ", 1)[0]
@@ -2075,7 +2075,7 @@ class HILTCommandTests(unittest.TestCase):
         from defenseclaw import config as dcconfig
         from defenseclaw.commands import cmd_setup
 
-        page = Path(__file__).resolve().parents[2] / "docs-site/content/docs/policies/defaults.mdx"
+        page = Path(__file__).resolve().parents[2] / "docs-site/content/docs/guardrail/defaults.mdx"
         block = re.search(r"go back to the defaults:\n\n```bash\n(.*?)```", page.read_text(), re.S)
         self.assertIsNotNone(block)
         app = make_multi_ctx({"claudecode": None})

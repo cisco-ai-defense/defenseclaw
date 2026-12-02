@@ -1,0 +1,86 @@
+---
+title: Tool-call state
+description: Catch a chain like reading a secret and then sending it by remembering a session's successful tool calls. See which connectors support it. Preview.
+keywords:
+  - DefenseClaw tool-call state
+  - stateful tool-call guardrails
+  - dangerous tool-call chains
+  - connector hook outcomes
+---
+
+**Preview.** This feature can change in a later release. It does not change policy defaults, and it does not turn an observe-only connector into one that blocks.
+
+Some attacks take several calls: read a secret, then send it; download a file, then run it. DefenseClaw remembers the tool calls of a session that really succeeded, so the 26 ordered chains ([list](/docs/guardrail/deterministic-detection#bounded-tool-call-chains)) can be checked across calls and turns. A single-call rule, including every [custom CEL rule](/docs/guardrail/cel), does not need this.
+
+## How a chain step is recorded
+
+<Sequence
+  caption="A pending step becomes history only after the post-tool event for the same call ID reports success. A failed, cancelled, unknown or expired call is discarded. The store is the gateway's SQLite database; it keeps hashes and step flags, not command text."
+  participants={[
+    { id: 'agent', label: 'Agent', kind: 'agent' },
+    { id: 'hook', label: 'Connector hook', kind: 'connector' },
+    { id: 'gateway', label: 'Gateway', kind: 'gateway' },
+    { id: 'ledger', label: 'State store', kind: 'datastore' },
+  ]}
+>
+  <Message from="agent" to="hook" label="about to run a tool" />
+  <Message from="hook" to="gateway" label="pre-tool event + call ID" />
+  <Message from="gateway" to="ledger" label="check earlier successful steps" />
+  <Message from="gateway" to="ledger" label="if not blocked: save a pending step" />
+  <Message from="gateway" to="hook" kind="return" label="allow · alert · confirm · block" />
+  <Message from="hook" to="agent" kind="return" label="the agent's allow, ask or deny" />
+  <Message from="agent" to="agent" note label="the tool runs if allowed" />
+  <Message from="agent" to="hook" label="tool finished" />
+  <Message from="hook" to="gateway" label="post-tool result, same call ID" />
+  <Message from="gateway" to="ledger" label="success: keep the step; else discard" />
+</Sequence>
+
+1. The pre-tool hook describes what the agent is about to do. DefenseClaw checks it against earlier successful steps and may block it.
+2. If the call is not blocked, DefenseClaw saves a pending step.
+3. When the post-tool event for the same call reports success, the step becomes history. A failure, cancel, unknown result or timeout discards it.
+
+- A pending step never completes a chain. A blocked call is never recorded as successful.
+- Only authenticated connector hook events advance the state. Inspect, proxy and telemetry traffic never do.
+- History survives gateway restarts, within each chain's time and call-count window.
+- The call that completes a chain names it in its audit row (`chain_match_ids` and related `chain_match_*` fields). These fields never change a verdict.
+
+## Which connectors support it
+
+| Level | Meaning |
+| --- | --- |
+| `paired-outcomes` | A call becomes history only when a matching, trusted result reports success. |
+| `detection-only` | Calls and results are inspected, but results do not advance state. |
+| `direct-only` | Only the current pre-tool call is judged; nothing is remembered. |
+
+| Connector | Pre-tool events | Result evidence | State level |
+| --- | --- | --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/hooks) | `PreToolUse`; `PermissionRequest` is direct-only | `PostToolUse`, `PostToolUseFailure`, `PermissionDenied` | `paired-outcomes` |
+| [Codex](https://learn.chatgpt.com/docs/hooks) | `PreToolUse`; `PermissionRequest` is direct-only | `PostToolUse`; only `apply_patch` and MCP results count | `paired-outcomes` for `apply_patch` and MCP only |
+| [Hermes](https://github.com/NousResearch/hermes-agent/blob/126ff7071b6b755055879648f4e859b3187d0fac/agent/shell_hooks.py) | `pre_tool_call` | `post_tool_call`; only `extra.status=ok` succeeds | `paired-outcomes` |
+| [Cursor](https://cursor.com/docs/hooks) | generic `preToolUse` | generic `postToolUse` and `postToolUseFailure` | `paired-outcomes` for generic events |
+| [OpenCode](https://github.com/anomalyco/opencode/blob/2b72179c663cadcb54f54d9f19221b3fb3d11fb6/packages/plugin/src/index.ts) | `tool.execute.before` | `tool.execute.after`; `bash` also needs exit 0 | `paired-outcomes` |
+| [Amp](https://ampcode.com/manual/plugin-api) | `tool.call` | `tool.result`; `status=done` succeeds | `paired-outcomes` |
+| [Devin](https://docs.devin.ai/cli/extensibility/hooks/overview) | `PreToolUse` | `PostToolUse`, but no per-tool call ID | `detection-only` |
+| [GitHub Copilot CLI](https://docs.github.com/en/copilot/reference/hooks-reference) | `preToolUse`, `permissionRequest` | `postToolUse`, but no per-tool call ID | `detection-only` |
+| [Antigravity](https://www.antigravity.google/docs/hooks) | `PreToolUse` | `PostToolUse`, keyed by step, not a call ID | `detection-only` |
+| [Kiro](https://kiro.dev/docs/hooks/actions) | `preToolUse` / `PostToolUse` per CLI version | Audited as result content | Pre-tool decisions only |
+
+Agents reached through the [ACP guard](/docs/acp-guard) are outside this feature. State is used only for an agent version DefenseClaw knows; a version mismatch turns state off for that session.
+
+## Session and turn ends
+
+- **End of a turn** (Codex, Claude Code or Cursor `Stop`, OpenCode `session.idle`, Amp `agent.end`, Hermes `on_session_end` (which Hermes sends at the end of every turn, not only when the session ends)) discards unfinished calls but keeps successful history, so a chain can span turns. A late result cannot promote a call left pending.
+- **End, deletion or reset of a session** discards pending calls and closes that session's chain window.
+- **A subagent stop** does not clear the session's pending calls.
+
+## What it covers
+
+- Shell commands (POSIX shell, PowerShell, `cmd.exe`), direct file reads, writes, edits, moves and deletes, reviewed built-in tools, MCP tools, and skill calls that the connector reports as tool events.
+- Mail, calendar and other SaaS actions only as their generic or MCP tool call. DefenseClaw does not guess that a custom tool sends mail.
+- `apply_patch` envelopes, with relative paths, as file writes and deletes. Patch contents are not kept.
+
+## Limits
+
+- **Scripts run later.** When a blockable shell call runs a local script, DefenseClaw can read that script (an absolute, regular file of at most 64 KiB with a known shell dialect) and judge its contents. This is best effort: another process could change the file after the check.
+- **No file watcher.** DefenseClaw does not rescan every file change on the host.
+- **Churn.** Under extreme session churn, the store of session cutoffs can fill; older boundaries are summarized, which can reduce chain detection but never creates a block.

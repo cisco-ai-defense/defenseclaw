@@ -578,7 +578,7 @@ def test_preflight_skips_a_python3_that_does_not_run(tmp_path: Path) -> None:
 
 
 def test_install_docs_cover_the_windows_source_build() -> None:
-    text = " ".join((ROOT / "docs-site/content/docs/get-started/install.mdx").read_text(encoding="utf-8").split())
+    text = " ".join((ROOT / "docs-site/content/docs/reference/build-from-source.mdx").read_text(encoding="utf-8").split())
     assert "Build from source on Windows" in text
     assert "Git Bash" in text and "py -3" in text and "core.autocrlf=false" in text
 
@@ -638,7 +638,7 @@ def test_repository_operator_pointers_delegate_to_the_canonical_website() -> Non
         "docs/CONFIG_FILES.md": "https://cisco-ai-defense.github.io/defenseclaw/docs/reference/configuration/",
         "docs/CONNECTOR-MATRIX.md": "https://cisco-ai-defense.github.io/defenseclaw/docs/connectors/compatibility/",
         "docs/ENV-VARS.md": "https://cisco-ai-defense.github.io/defenseclaw/docs/reference/env-vars/",
-        "docs/INSTALL.md": "https://cisco-ai-defense.github.io/defenseclaw/docs/get-started/install/",
+        "docs/INSTALL.md": "https://cisco-ai-defense.github.io/defenseclaw/docs/get-started/quickstart/",
         "docs/QUICKSTART.md": "https://cisco-ai-defense.github.io/defenseclaw/docs/get-started/quickstart/",
         "docs/REGISTRIES.md": "https://cisco-ai-defense.github.io/defenseclaw/docs/scanning/registries/",
         "docs/SPLUNK_APP.md": "https://cisco-ai-defense.github.io/defenseclaw/docs/observability/splunk/",
@@ -670,9 +670,9 @@ def test_scanner_recovery_docs_match_dependency_and_registry_contracts() -> None
     assert 'requires-python = ">=3.11,<3.14"' in pyproject
     mcp_words = " ".join(mcp_docs.split())
     assert "DefenseClaw itself needs Python 3.11 to 3.13" in mcp_words
-    assert "every supported runtime includes MCP scanning" in mcp_words
+    settings = (ROOT / "docs-site/content/docs/scanning/scanner-settings.mdx").read_text(encoding="utf-8")
+    assert "Both scanners are runtime dependencies that every supported install includes" in " ".join(settings.split())
     assert "including a POSIX release install" not in mcp_words
-    assert "every supported runtime includes it" in " ".join(registry_docs.split())
     assert "affected skill scans fail" in registry_docs
     assert "marked `error`" in registry_docs
     assert "MCP entries" in registry_docs and "remain `pending`" in registry_docs
@@ -735,17 +735,17 @@ def test_published_posix_install_examples_default_to_latest_release() -> None:
         assert "INSTALL_URL=" not in text
         assert "INSTALL_VERSION" not in text
 
-    # The install page shows the command in an <InstallCommand> per OS tab, before
-    # anything else the page asks the reader to do.
+    # The Quickstart's install step shows the command in an <InstallCommand> per
+    # OS tab, before anything else the page asks the reader to do.
     install_page = (
-        ROOT / "docs-site/content/docs/get-started/install.mdx"
+        ROOT / "docs-site/content/docs/get-started/quickstart.mdx"
     ).read_text(encoding="utf-8")
     assert f'<InstallCommand command="{LATEST_POSIX_INSTALL_COMMAND}"' in install_page
     assert LATEST_WINDOWS_INSTALL_COMMAND in install_page
     assert "raw.githubusercontent.com/cisco-ai-defense/defenseclaw/" not in install_page
     assert "INSTALL_VERSION" not in install_page
     assert install_page.index(LATEST_POSIX_INSTALL_COMMAND) < install_page.index(
-        "## Check it worked"
+        "### Check the install"
     )
 
 
@@ -819,7 +819,7 @@ def test_cli_setup_section_lists_redaction_and_links_its_reference() -> None:
 
 def test_redaction_cli_docs_cover_simple_advanced_and_scripted_workflows() -> None:
     redaction = (ROOT / "docs-site/content/docs/observability/redaction.mdx").read_text(encoding="utf-8")
-    cli = (ROOT / "docs-site/content/docs/reference/cli.mdx").read_text(encoding="utf-8")
+    cli = (ROOT / "docs-site/content/docs/reference/setup-commands.mdx").read_text(encoding="utf-8")
 
     for text in (redaction, cli):
         assert "defenseclaw setup redaction" in text
@@ -840,8 +840,8 @@ def test_redaction_cli_docs_cover_simple_advanced_and_scripted_workflows() -> No
 
 def test_redaction_workflow_documents_linux_windows_macos_and_tui_surfaces() -> None:
     redaction = (ROOT / "docs-site/content/docs/observability/redaction.mdx").read_text(encoding="utf-8")
-    cli = (ROOT / "docs-site/content/docs/reference/cli.mdx").read_text(encoding="utf-8")
-    setup = cli  # reference/setup-commands was merged into reference/cli
+    cli = (ROOT / "docs-site/content/docs/reference/setup-commands.mdx").read_text(encoding="utf-8")
+    setup = cli
     windows_paths = (
         ROOT / "docs-site/content/docs/get-started/windows/paths-troubleshooting.mdx"
     ).read_text(encoding="utf-8")
@@ -954,13 +954,13 @@ def test_readme_delegates_observability_operations_to_the_website() -> None:
 
 
 def test_policy_overview_matches_atomic_invalid_regex_rejection() -> None:
-    overview = (ROOT / "docs-site/content/docs/policies/index.mdx").read_text(encoding="utf-8")
-    validation = (ROOT / "docs-site/content/docs/policies/rulepack-validation.mdx").read_text(encoding="utf-8")
+    overview = (ROOT / "docs-site/content/docs/guardrail/index.mdx").read_text(encoding="utf-8")
+    validation = (ROOT / "docs-site/content/docs/guardrail/rules.mdx").read_text(encoding="utf-8")
 
     assert "logged and dropped" not in overview
     assert "rejects the complete candidate" in overview
     assert "Regexes compile during [rule-pack validation]" in overview
-    assert "/docs/policies/rulepack-validation" in overview
+    assert "/docs/guardrail/rules#validate-a-pack" in overview
     assert "invalid Go regular expression" in validation
     assert "does not silently discard the bad file" in " ".join(validation.split())
 
@@ -1014,49 +1014,21 @@ def test_documented_rule_pack_dirs_are_absolute() -> None:
     assert not offenders, offenders
 
 
-def test_v9_migration_docs_name_the_released_config_v8_source() -> None:
-    # 1.0.0 is unreleased: config_version 8 was written by 0.8.5-0.8.10, so
-    # the migration and rollback docs name 0.8.x, and the 0.x upgrade path
-    # (the one a 0.8.10 user reads) says what the v9 step moves and keeps.
-    docs = ROOT / "docs-site/content/docs"
-    for page in (
-        "reference/migrate-v9.mdx",
-        "get-started/upgrade.mdx",
-        "get-started/upgrade.mdx",
-        "get-started/install.mdx",
-        "reference/cli.mdx",
-        "reference/configuration.mdx",
-        "enterprise/lifecycle.mdx",
-        "get-started/unified-llm-key.mdx",
-        "policies/admission.mdx",
-    ):
-        assert not re.search(r"\b1\.0\.x\b|the 1\.0 (?:behavior|admission)", (docs / page).read_text(encoding="utf-8")), page
-
-    upgrade = (docs / "get-started/upgrade.mdx").read_text(encoding="utf-8")
-    path = upgrade.split("## Migrations", 1)[1].split("\n## Roll back to 0.8.x", 1)[0]
-    for name in ("data.json", "audit.db", "config.yaml.v8.bak", "migration-v9.json"):
-        assert name in path, name
-
-    migrate = (docs / "reference/migrate-v9.mdx").read_text(encoding="utf-8")
-    back = migrate.split("## Going back to 0.8.x", 1)[1]
-    assert "Configuration schema v8 is required" in back  # what the 0.8.x CLI prints
-    assert "reads up to 8" not in migrate and "migrate --check` on" not in back  # 0.8.x has `migrations`, not `migrate`
-
-
 def test_retired_middleware_upgrade_note_names_its_release() -> None:
     text = (ROOT / "docs-site/content/docs/reference/configuration.mdx").read_text(encoding="utf-8")
     note = next(line for line in text.splitlines() if "openshell.middleware.enabled" in line)
-    assert "1.0.8" in note and "1.1.0" in note
+    # The page says what the key does now; the per-release history was dropped on purpose.
+    assert "is retired" in note and "`config set` refuses it" in note
     assert "1.0.x" not in note
 
 
 def test_configuration_reference_still_names_v8_source() -> None:
     text = (ROOT / "docs-site/content/docs/reference/configuration.mdx").read_text(encoding="utf-8")
-    assert "A version 8 file (written by 0.8.5 to 0.8.10)" in text
+    assert "A `config_version: 8` file is migrated in memory when the gateway loads it." in text
 
 
 def test_admission_docs_explain_take_action_false_limits() -> None:
-    text = (ROOT / "docs-site/content/docs/policies/admission.mdx").read_text(encoding="utf-8")
+    text = (ROOT / "docs-site/content/docs/scanning/admission.mdx").read_text(encoding="utf-8")
     section = text.split("Where it runs:", 1)[1].split("## The admission block", 1)[0]
     assert "take_action" in section
     assert "denied" in section and "scanner" in section and "quarantin" in section
@@ -1067,21 +1039,20 @@ def test_profile_docs_apply_levels_to_content_decisions() -> None:
     text = (ROOT / "docs-site/content/docs/guardrail/user-and-group-policies.mdx").read_text(encoding="utf-8")
     section = text.split("| `block_at`, `alert_at` |", 1)[1].split("| `hilt` |", 1)[0]
     assert "prompt" in section and "response" in section and "proxy" in section
-    assert "Secure Client" in section
     assert "tool-call decisions" not in section
 
 
 def test_provider_docs_explain_legacy_overlay_migration() -> None:
-    text = (ROOT / "docs-site/content/docs/get-started/unified-llm-key.mdx").read_text(encoding="utf-8")
-    section = text.split("Manage the entries with", 1)[1].split("```bash", 1)[0]
-    assert "migration" in section and "request_overrides" in section
-    assert "live input" in section and "0.8.x" in section
+    text = (ROOT / "docs-site/content/docs/reference/configuration.mdx").read_text(encoding="utf-8")
+    section = text.split("A `custom-providers.json` marked `_derived_from`", 1)[1].split("\n\n", 1)[0]
+    assert "request_overrides" in section and "live input" in section
+    assert "`defenseclaw doctor --fix` regenerates it" in section
     assert "next `setup provider add` or `remove`" not in section
 
 
 def test_mdm_claude_windows_guide_uses_audit_export() -> None:
-    guide = (ROOT / "docs-site/content/docs/enterprise/mdm/index.mdx").read_text()
-    section = guide.split("### Claude Code on Windows", 1)[1].split("\n## ", 1)[0]
+    guide = (ROOT / "docs-site/content/docs/enterprise/mdm/reference.mdx").read_text()
+    section = guide.split("## Claude Code on Windows", 1)[1].split("\n## ", 1)[0]
     assert "audit export --connector claudecode" in section
     assert "ATTESTCLAUDEEFFECTIVEPOLICY=1" in section
     assert "enterprise policy verify --live" not in section

@@ -14,7 +14,8 @@ from click.testing import CliRunner
 from defenseclaw.main import cli
 
 REPO = Path(__file__).resolve().parents[2]
-PAGE = REPO / "docs-site" / "content" / "docs" / "get-started" / "install.mdx"
+# The install page was merged into the quickstart.
+PAGE = REPO / "docs-site" / "content" / "docs" / "get-started" / "quickstart.mdx"
 
 
 def _read_page(path: Path) -> str:
@@ -54,14 +55,12 @@ def test_install_page_shows_doctor_before_init(tmp_path, monkeypatch: pytest.Mon
     assert len(rows) == 1 and "[FAIL] Config file" in rows[0], result.output
 
     text = _read_page(PAGE)
-    section = text.split("## Check it worked", 1)[1].split("\n## ", 1)[0]
-    assert "After init" in section, "the page must say what doctor shows before and after init"
-    before, after = section.split("After init", 1)
-    assert "defenseclaw init --connector <agent>` before `defenseclaw doctor`" in before
-    assert f"exits {result.exit_code}" in before
-    shown = re.findall(r"```text\n(.*?)```", before.split("defenseclaw doctor", 1)[1], re.S)
+    # The quickstart runs init first, then says what doctor shows before init.
+    assert text.index("### Run `defenseclaw init`") < text.index("### Check the install")
+    marker = f"Before `init`, doctor shows one row and exits {result.exit_code}:"
+    assert marker in text, "the page must say what doctor shows before init"
+    shown = re.findall(r"```text\n(.*?)```", text.split(marker, 1)[1], re.S)
     assert [line for line in shown[0].splitlines() if line.strip()] == rows
-    assert "`defenseclaw doctor`" in after
 
 
 def test_read_page_ignores_crlf_checkout(tmp_path) -> None:
@@ -69,7 +68,7 @@ def test_read_page_ignores_crlf_checkout(tmp_path) -> None:
     crlf = tmp_path / "install.mdx"
     crlf.write_bytes(_read_page(PAGE).replace("\n", "\r\n").encode("utf-8"))
     assert _read_page(crlf) == _read_page(PAGE)
-    assert "\n## Check it worked" in _read_page(crlf)
+    assert "\n## Troubleshooting" in _read_page(crlf)
 
 
 def test_install_page_check_passes_without_utf8_locale() -> None:

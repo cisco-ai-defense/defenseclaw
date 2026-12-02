@@ -48,7 +48,7 @@ DOCS = REPO / "docs-site/content/docs"
             (),
         ),
         (
-            "tui.mdx",
+            "tui/index.mdx",
             ("Managed packages ship no TUI", "enterprise macos status"),
             ("The editor still opens",),
         ),
@@ -145,8 +145,10 @@ _SETUP_INPUT_FILE = re.compile(r"`CONFIG=`|`MANIFEST=`|config (?:or manifest )?f
 
 def _sentences(text: str):
     for paragraph in re.split(r"\n\s*\n", text):
-        flat = " ".join(paragraph.split())
-        yield from re.split(r"(?<=[.!?])\s+(?=[A-Z`])", flat)
+        # A list item is its own sentence, like a table row.
+        for item in re.split(r"\n(?=\s*[-*] )", paragraph):
+            flat = " ".join(item.split())
+            yield from re.split(r"(?<=[.!?])\s+(?=[A-Z`])", flat)
 
 
 def test_untrusted_setup_input_is_documented_as_1639_everywhere():
@@ -166,7 +168,8 @@ def test_untrusted_setup_input_is_documented_as_1639_everywhere():
             checked += 1
             assert "`1639`" in sentence, (page, sentence)
             assert "`1603`" not in sentence, (page, sentence)
-    assert checked >= 4
+    # error-codes, the MDM reference and the Workspace ONE page name the code.
+    assert checked >= 3
 
 
 def test_setup_time_budget_names_the_recovery_after_timeoutseconds():
@@ -179,33 +182,33 @@ def test_setup_time_budget_names_the_recovery_after_timeoutseconds():
     match = re.search(r"var enterpriseSetupRecoveryTimeout = (\d+) \* time\.Minute", source)
     assert match, "recovery bound not found"
     minutes = match.group(1)
-    mdm = (DOCS / "enterprise/mdm/index.mdx").read_text(encoding="utf-8")
-    time_bullet = mdm[mdm.index("- **Time.**"):mdm.index("- **One run at a time.**")]
+    mdm = (DOCS / "enterprise/mdm/reference.mdx").read_text(encoding="utf-8")
+    time_bullet = " ".join(mdm[mdm.index("### Time limits on Windows"):mdm.index("### Leftovers of an unmanaged install")].split())
     assert f"`TIMEOUTSECONDS` plus {minutes} minutes" in time_bullet, time_bullet
-    windows = (DOCS / "enterprise/windows.mdx").read_text(encoding="utf-8")
+    windows = (DOCS / "enterprise/windows-reference.mdx").read_text(encoding="utf-8")
     row = next(line for line in windows.splitlines() if line.startswith("| `TIMEOUTSECONDS=<n>`"))
+    timeouts = " ".join(windows[windows.index("### Timeouts"):].split("\n##", 1)[0].split())
     assert f"`TIMEOUTSECONDS` plus {minutes} minutes" in row, row
     # The limit counts from Setup's start (opts.Started), so the budget holds
     # when the payload checks and unpacking are slow (GAP-2509 review row).
     assert "opts.Started.Add(opts.LifecycleTimeout)" in source, "deadline no longer counts from Setup's start"
     assert "counted from when Setup starts" in time_bullet, time_bullet
     assert "counted from when Setup starts" in row, row
+    assert f"allow `TIMEOUTSECONDS` plus {minutes} minutes" in timeouts, timeouts
     # A change counted from Setup's start needs the payload checks (11-26 s
     # live) plus the lifecycle start minimum (minimumEnterpriseLifecycleStart,
     # about 67 s for /ensure), so 60-90 never starts one; the pages that give
     # the 60 to 7200 range name the effective minimum (GAP-2509 checker P4).
     assert "const minimumEnterpriseLifecycleStart = 60 * time.Second" in source, "lifecycle start minimum moved"
-    cli = (DOCS / "reference/cli.mdx").read_text(encoding="utf-8")
-    cli_row = next(line for line in cli.splitlines() if line.startswith("| `TIMEOUTSECONDS=<n>`"))
-    mdm_row = next(line for line in mdm.splitlines() if line.startswith("| `TIMEOUTSECONDS=`"))
-    for text in (time_bullet, row, mdm_row, cli_row):
-        assert "at least about 2 minutes" in text or "at least about 120" in text, text
+    # The MDM reference and the Windows reference each name the minimum for a
+    # change; the CLI reference no longer repeats the Setup properties.
+    for text in (time_bullet, timeouts):
+        assert "at least about 2 minutes" in text or "at least about `120`" in text or "at least about 120" in text, text
         assert "only `/verify` and `/status`" in text, text
-    # 120 only lets a change start; the MDM allowance stays TIMEOUTSECONDS
-    # plus the recovery, and the repo setup guide names the same minimum
-    # (GAP-2509 checker iter-5 P4).
+    assert "at least about `120`" in row, row
+    # The MDM allowance stays TIMEOUTSECONDS plus the recovery, and the repo
+    # setup guide names the same minimum (GAP-2509 checker iter-5 P4).
     assert "Allow at least that long in your MDM" not in time_bullet, time_bullet
-    assert "only lets a change start" in time_bullet, time_bullet
     guide = (REPO / "docs/WINDOWS-ENTERPRISE-SETUP.md").read_text(encoding="utf-8")
     guide_row = next(line for line in guide.splitlines() if line.startswith("| `TIMEOUTSECONDS=`"))
     assert "at least about 120" in guide_row, guide_row

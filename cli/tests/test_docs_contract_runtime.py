@@ -29,16 +29,16 @@ def test_mcp_arguments_do_not_inherit_a_shell_path_rule():
     assert "A literal `id_rsa` path matches" not in text
 
 
-@pytest.mark.parametrize("name", ["connectors/codex.mdx", "connectors/codex.mdx", "stories/prompt-injection-codex.mdx"])
-def test_codex_notify_is_scoped_to_secure_client(name):
-    text = flat(name)
-    assert "Secure Client" in text
-    assert "Per-user and standalone" in text or "per-user and standalone" in text
-    assert "do not register" in text
-    if name == "connectors/codex.mdx":
-        assert '<Node id="notify"' not in text
-        row = next(line for line in (DOCS / name).read_text().splitlines() if line.startswith("| Notify entry"))
-        assert "Secure Client only" in row
+def test_codex_notify_is_scoped_to_the_sandbox_and_secure_client():
+    # The Codex page says what a per-user, standalone or sandbox install does;
+    # the Secure Client page is the one place that names the only other install
+    # that registers the notify entry.
+    text = flat("connectors/codex.mdx")
+    assert "Per-user and standalone enterprise installs on the host do not register a notify bridge" in text
+    assert '<Node id="notify" kind="connector" tag="OpenShell sandbox only">' in text
+    secure_client = (DOCS / "enterprise/secure-client.mdx").read_text()
+    row = next(line for line in secure_client.splitlines() if line.startswith("| Codex | DefenseClaw registers its top-level `notify` entry"))
+    assert "(no other install does)" in row
 
 
 def test_hermes_verification_discloses_snapshot_and_checks_current_files():
@@ -67,14 +67,14 @@ def test_prompt_findings_follow_the_configured_threshold():
 
 def test_site_description_qualifies_runtime_coverage():
     text = (ROOT / "docs-site/lib/site.ts").read_text()
-    assert "Inspect the runtime events each connector sends." in text
+    # The description names what DefenseClaw does (block, scan, audit) and no
+    # longer claims that it inspects every prompt and completion.
+    assert "Block risky tool calls, scan skills and MCP servers" in text
     assert "Inspect prompts, completions, and tool calls at runtime." not in text
 
 
 CODEX_SANDBOX_NOTIFY_PAGES = [
     "connectors/codex.mdx",
-    "connectors/codex.mdx",
-    "stories/prompt-injection-codex.mdx",
 ]
 
 
@@ -106,4 +106,4 @@ def test_codex_guide_warns_when_command_fields_are_removed():
 def test_codex_notify_privacy_residual_includes_the_sandbox():
     text = (DOCS / "enterprise/threat-model.mdx").read_text()
     row = next(line for line in text.splitlines() if line.startswith("| **Codex passes each turn"))
-    assert "Secure Client" in row and "OpenShell sandbox" in row and "codex-notify.sh" in row
+    assert "OpenShell sandbox" in row and "codex-notify.sh" in row

@@ -10,6 +10,10 @@ export const docs = defineDocs({
     schema: frontmatterSchema.extend({
       keywords: z.array(z.string()).optional(),
       updatedAt: z.string().optional(),
+      // `unlisted: true` keeps a page reachable by its URL but out of site
+      // search, the sitemap, llms.txt and llms-full.txt, and marks it
+      // noindex (lib/source.ts listedPages). Leave it out of meta.json too.
+      unlisted: z.boolean().optional(),
       authors: z
         .array(z.object({ name: z.string(), url: z.string().url().optional() }))
         .optional(),

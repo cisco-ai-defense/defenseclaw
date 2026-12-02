@@ -8,57 +8,89 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { VizTooltip } from '../visual/tooltip';
+import type { GraphNodeInfo, ZoomHandle } from '../visual/interactions';
 
 interface DiagramLightboxProps {
   caption?: string;
-  // Natural pixel size of the underlying SVG. Used to layer a CSS
-  // rule that scales the SVG down to fit narrow viewports while
-  // keeping crisp rendering on wide ones — no JS, no hydration
-  // shift.
+  // Natural pixel size of the underlying SVG.
   naturalWidth: number;
   naturalHeight: number;
-  // The diagram's `aria-label` text. Reused as the modal heading so
-  // assistive tech announces the same context.
+  // The diagram's `aria-label` text. Reused as the modal heading.
   ariaLabel: string;
-  // The SSR-rendered SVG. Rendered once for the inline figure and
-  // re-rendered (server-side) inside the modal scroll surface so the
-  // expanded view shows the same content at native scale, with no
-  // extra HTML emitted unless the modal is open. Modal mounts only
-  // when the user clicks the "expand" button.
+  // The SSR-rendered SVG. Rendered once for the inline figure and again
+  // inside the modal when it is open.
   children: ReactNode;
-  // Marks the figure with `data-oversize="true"` so the build-time
-  // width gate (scripts/check-diagram-widths.ts) skips its >1168px
-  // check for this diagram. Use only when no smaller layout works.
+  // Marks the figure with `data-oversize="true"` so the build-time width
+  // gate (scripts/check-diagram-widths.ts) skips its >1168px check.
   oversize?: boolean;
-  // Phone behaviour below 640px (see FlowMobile in flow.tsx):
-  // 'stack' swaps the drawing for `mobileFallback` inline, 'scroll'
-  // pans the drawing sideways under a hint, 'scale' shrinks it. The
-  // expanded view always shows the drawing.
+  // Phone behaviour below 640px: 'stack' swaps the drawing for
+  // `mobileFallback` inline, 'scroll' pans the drawing sideways under a
+  // hint, 'scale' shrinks it. The expanded view always shows the drawing.
   mobile?: 'stack' | 'scale' | 'scroll';
-  // Inline-only phone render (Flow list view, Sequence timeline). It is
-  // never copied into the expanded view.
+  // Inline-only phone render (Flow list, Sequence timeline, or the
+  // portrait drawing of an architecture diagram).
   mobileFallback?: ReactNode;
+  // The key under the drawing, server-rendered.
+  legend?: ReactNode;
+  // A text version of the drawing (a <details> outline), after the caption.
+  textAlternative?: ReactNode;
+  // Controls that act on the inline drawing (a scene's step bar),
+  // rendered right under it.
+  controls?: ReactNode;
+  className?: string;
 }
 
-// Thin, portal-free client wrapper around the SVG diagrams.
+interface TipState {
+  where: 'inline' | 'modal';
+  info: GraphNodeInfo;
+  anchor: { left: number; top: number; width: number; height: number };
+  containerWidth: number;
+}
+
+function tipState(where: TipState['where'], info: GraphNodeInfo | null, container: HTMLElement | null): TipState | null {
+  if (!info || !container) return null;
+  const c = container.getBoundingClientRect();
+  const r = info.rect;
+  return {
+    where,
+    info,
+    anchor: { left: r.left - c.left, top: r.top - c.top, width: r.width, height: r.height },
+    containerWidth: c.width,
+  };
+}
+
+type Interactions = typeof import('../visual/interactions');
+
+// A caption is plain text, so a browser may break a flag such as
+// --no-promote at its hyphens. Keep each flag on one line.
+function keepFlagsWhole(caption: string): ReactNode {
+  const parts = caption.split(/(--[a-z0-9][a-z0-9-]*)/g);
+  if (parts.length === 1) return caption;
+  return parts.map((part, i) =>
+    i % 2 === 1 ? (
+      <span key={i} className="diagram-nowrap">
+        {part}
+      </span>
+    ) : (
+      part
+    ),
+  );
+}
+
+// Client wrapper around every diagram. The server renders the finished
+// drawing; this adds behaviour only, so nothing shifts and a reader
+// without JavaScript still gets the whole picture.
 //
-//  - Inline render: server-side, scales-to-width via the SVG's own
-//    viewBox + max-width constraints (set by callers in <Flow>/
-//    <Sequence>). The figure itself does no scaling — it just hosts
-//    the SVG and the affordances around it.
-//
-//  - Expand button: a small icon in the figure's top-right, rendered
-//    client-side after hydration. Below SSR (i.e. JS off, prefers
-//    static, or before hydration) the button is absent — the figure
-//    gracefully degrades to "view at whatever size the column
-//    allows" with no broken affordance.
-//
-//  - Modal: opens a centered overlay with the same SVG at its
-//    natural pixel size inside an `overflow: auto` surface, so wide
-//    diagrams pan via native scroll and tall diagrams pan via
-//    native scroll too. Closes on Esc or click outside the diagram
-//    panel. Focus is moved into the close button on open and
-//    restored to the trigger on close.
+//  - Entrance: `data-animate="entered"` once, when the figure first comes
+//    into view (CSS keyframes are scoped to it); edges then draw in with
+//    d3. A figure already on screen at load is not animated.
+//  - `data-inview` follows visibility and `data-motion="on"` is set only
+//    when the reader allows motion, so the live path flows only in view.
+//  - d3 (components/visual/interactions) loads when the figure is near the
+//    viewport: hover or focus a node to light its paths and see its role;
+//    arrow keys move between nodes; Enter or a click opens the drawing
+//    full size, with pan and zoom.
 export function DiagramLightbox({
   caption,
   naturalWidth,
@@ -68,16 +100,27 @@ export function DiagramLightbox({
   oversize,
   mobile = 'scale',
   mobileFallback,
+  legend,
+  textAlternative,
+  controls,
+  className,
 }: DiagramLightboxProps) {
   const mobileMode = mobile === 'stack' && !mobileFallback ? 'scale' : mobile;
   const [open, setOpen] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+  const [motionOk, setMotionOk] = useState(false);
+  const [tip, setTip] = useState<TipState | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const figureRef = useRef<HTMLElement | null>(null);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const modalSurfaceRef = useRef<HTMLDivElement | null>(null);
+  const zoomRef = useRef<ZoomHandle | null>(null);
+  const libRef = useRef<Interactions | null>(null);
   const titleId = useId();
   const captionId = useId();
+  const tipId = useId();
 
   useEffect(() => {
     setHydrated(true);
@@ -85,49 +128,132 @@ export function DiagramLightbox({
 
   const handleClose = useCallback(() => {
     setOpen(false);
+    setTip(null);
     requestAnimationFrame(() => {
       triggerRef.current?.focus();
     });
   }, []);
 
-  // One-shot viewport intersection trigger. The Flow / Sequence /
-  // capability-matrix CSS animations are gated on
-  // `data-animate="entered"` on this <figure>, so the SSR-rendered
-  // SVG paints to its final state until JS hydrates and the diagram
-  // scrolls into view. Once entered, we disconnect — the animation
-  // runs exactly once per page visit and never replays on scrollback.
+  // Reduced motion is read live: turning it on mid-visit stops the flow.
   useEffect(() => {
     const el = figureRef.current;
     if (!el) return;
-    if (el.dataset.animate === 'entered') return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      // Reduced-motion: still set the attribute so any conditional
-      // styling that depends on it (e.g. final-state colours) is
-      // applied; the keyframes themselves are no-ops via the global
-      // reduced-motion guard in global.css.
-      el.dataset.animate = 'entered';
-      return;
-    }
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const apply = () => {
+      const ok = !query.matches;
+      setMotionOk(ok);
+      if (ok) el.dataset.motion = 'on';
+      else delete el.dataset.motion;
+    };
+    apply();
+    query.addEventListener('change', apply);
+    return () => query.removeEventListener('change', apply);
+  }, []);
+
+  // Entrance once; visibility for as long as the figure is mounted; d3
+  // behaviour when the figure comes within 300px of the viewport.
+  useEffect(() => {
+    const el = figureRef.current;
+    const canvas = canvasRef.current;
+    if (!el || !canvas) return;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const box = el.getBoundingClientRect();
+    const visibleAtLoad = box.top < window.innerHeight && box.bottom > 0;
+    if (reduce || visibleAtLoad) el.dataset.animate = 'static';
+    let cleanups: (() => void)[] = [];
+    let cancelled = false;
+    let drew = false;
+
+    const graphs = () => Array.from(canvas.querySelectorAll<SVGSVGElement>('svg[data-viz-graph]'));
+    // Packets on a Flow or Sequence are SVG animations: they run only in
+    // view and stop while the pointer or focus is on the drawing. A scene
+    // (components/scene) runs its own controls.
+    let visible = false;
+    let held = false;
+    const sync = () =>
+      graphs()
+        .filter((svg) => !svg.hasAttribute('data-scene'))
+        .forEach((svg) => (visible && !held ? svg.unpauseAnimations() : svg.pauseAnimations()));
+    const setFlowing = (on: boolean) => {
+      visible = on;
+      sync();
+    };
+    const hold = () => {
+      held = true;
+      sync();
+    };
+    const release = () => {
+      held = false;
+      sync();
+    };
+    canvas.addEventListener('pointerenter', hold);
+    canvas.addEventListener('pointerleave', release);
+    canvas.addEventListener('focusin', hold);
+    canvas.addEventListener('focusout', release);
+    sync();
+
+    const enhance = (lib: Interactions) => {
+      cleanups = graphs().map((svg) =>
+        lib.enhanceGraph(svg, {
+          onNode: (info) => setTip(tipState('inline', info, figureRef.current)),
+          onActivate: () => setOpen(true),
+        }),
+      );
+    };
+
+    const near = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        near.disconnect();
+        import('../visual/interactions').then((lib) => {
+          if (cancelled) return;
+          libRef.current = lib;
+          enhance(lib);
+          if (el.dataset.animate === 'entered' && !drew && !reduce) {
+            drew = true;
+            graphs().forEach((svg) => lib.drawIn(svg));
+          }
+        });
+      },
+      { rootMargin: '300px 0px 300px 0px' },
+    );
+    near.observe(el);
+
     const io = new IntersectionObserver(
       (entries) => {
         for (const e of entries) {
           if (e.isIntersecting) {
-            el.dataset.animate = 'entered';
-            io.disconnect();
-            break;
+            if (el.dataset.animate !== 'static' && el.dataset.animate !== 'entered') {
+              el.dataset.animate = 'entered';
+              if (libRef.current && !drew && !reduce) {
+                drew = true;
+                graphs().forEach((svg) => libRef.current?.drawIn(svg));
+              }
+            }
+            el.dataset.inview = 'true';
+            setFlowing(true);
+          } else {
+            el.dataset.inview = 'false';
+            setFlowing(false);
           }
         }
       },
       { rootMargin: '0px 0px -10% 0px', threshold: 0.15 },
     );
     io.observe(el);
-    return () => io.disconnect();
+    return () => {
+      cancelled = true;
+      near.disconnect();
+      io.disconnect();
+      canvas.removeEventListener('pointerenter', hold);
+      canvas.removeEventListener('pointerleave', release);
+      canvas.removeEventListener('focusin', hold);
+      canvas.removeEventListener('focusout', release);
+      cleanups.forEach((fn) => fn());
+    };
   }, []);
 
-  // Esc-to-close + restore focus to the trigger when the modal closes.
-  // We attach the listener at the document level rather than the
-  // dialog itself because the modal panel may not be focused at the
-  // moment of the keypress (e.g. the user clicked the SVG to scroll).
+  // Esc closes the modal; focus returns to the trigger.
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -135,21 +261,16 @@ export function DiagramLightbox({
         e.preventDefault();
         handleClose();
       }
+      if (e.key === '+' || e.key === '=') zoomRef.current?.zoomBy(1.4);
+      if (e.key === '-') zoomRef.current?.zoomBy(1 / 1.4);
+      if (e.key === '0') zoomRef.current?.reset();
     };
     document.addEventListener('keydown', onKey);
-
-    // Move focus into the modal so screen readers and keyboard users
-    // pick up the new context. Defer past the first paint so the
-    // close button has been mounted.
     const t = setTimeout(() => {
       closeRef.current?.focus();
     }, 0);
-
-    // Lock body scroll while modal is open. Restored unconditionally
-    // in the cleanup so a transient open/close never leaks state.
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-
     return () => {
       document.removeEventListener('keydown', onKey);
       clearTimeout(t);
@@ -157,22 +278,82 @@ export function DiagramLightbox({
     };
   }, [handleClose, open]);
 
+  // Pan, zoom and highlight in the expanded view.
+  useEffect(() => {
+    if (!open) return;
+    let cleanup: (() => void) | undefined;
+    let cancelled = false;
+    import('../visual/interactions').then((lib) => {
+      const svg = modalSurfaceRef.current?.querySelector<SVGSVGElement>('svg[data-viz-graph]');
+      if (cancelled || !svg) return;
+      zoomRef.current = lib.attachZoom(svg, { min: 0.6, max: 5 });
+      const off = lib.enhanceGraph(svg, { onNode: (info) => setTip(tipState('modal', info, modalSurfaceRef.current)) });
+      cleanup = () => {
+        off();
+        zoomRef.current?.destroy();
+        zoomRef.current = null;
+      };
+    });
+    return () => {
+      cancelled = true;
+      cleanup?.();
+    };
+  }, [open]);
+
   const handleSurfaceClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
-      // Click-outside semantics: if the click landed on the dimmed
-      // backdrop (the surface container itself, not on the panel
-      // content), close the modal.
-      if (e.target === surfaceRef.current) {
-        handleClose();
-      }
+      if (e.target === surfaceRef.current) handleClose();
     },
     [handleClose],
   );
 
+  // A click on the drawing opens it full size (not on the phone list).
+  const handleCanvasClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as Element;
+    if (!target.closest('svg[data-viz-graph]')) return;
+    if (window.getSelection()?.toString()) return;
+    setOpen(true);
+  }, []);
+
+  const tipFor = (where: TipState['where']) => {
+    if (!tip || tip.where !== where) return null;
+    const outgoing = tip.info.outgoing.slice(0, 4);
+    const incoming = tip.info.incoming.slice(0, 3);
+    return (
+      <VizTooltip
+        id={tipId}
+        open
+        anchor={tip.anchor}
+        containerWidth={tip.containerWidth}
+        kicker={tip.info.kindLabel}
+        title={tip.info.title}
+      >
+        {tip.info.detail && <p className="viz-tooltip-detail">{tip.info.detail}</p>}
+        {tip.info.note && <p className="viz-tooltip-note">{tip.info.note}</p>}
+        {(outgoing.length > 0 || incoming.length > 0) && (
+          <ul className="viz-tooltip-links">
+            {incoming.map((l, i) => (
+              <li key={`i${i}`}>
+                <span aria-hidden>←</span> {l.from}
+                {l.label ? <span className="viz-tooltip-verb"> · {l.label}</span> : null}
+              </li>
+            ))}
+            {outgoing.map((l, i) => (
+              <li key={`o${i}`}>
+                <span aria-hidden>→</span> {l.to}
+                {l.label ? <span className="viz-tooltip-verb"> · {l.label}</span> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </VizTooltip>
+    );
+  };
+
   return (
     <figure
       ref={figureRef}
-      className="diagram-figure my-8 not-prose relative group"
+      className={`diagram-figure my-8 not-prose relative group${className ? ` ${className}` : ''}`}
       data-oversize={oversize ? 'true' : undefined}
       data-natural-width={naturalWidth}
       data-natural-height={naturalHeight}
@@ -183,10 +364,12 @@ export function DiagramLightbox({
           Scroll sideways to see the whole diagram, or open it full size.
         </p>
       )}
-      <div className="diagram-canvas overflow-x-auto" data-mobile={mobileMode}>
+      <div ref={canvasRef} className="diagram-canvas overflow-x-auto" data-mobile={mobileMode} onClick={handleCanvasClick}>
         {children}
         {mobileMode === 'stack' && mobileFallback}
       </div>
+
+      {controls}
 
       {hydrated && (
         <button
@@ -194,23 +377,9 @@ export function DiagramLightbox({
           type="button"
           onClick={() => setOpen(true)}
           aria-label={`Open at full size: ${ariaLabel}`}
-          // Always visible on touch (no hover state) so mobile users
-          // can find the expand affordance; reveal-on-hover at sm+
-          // keeps the button from competing with the diagram itself
-          // at desktop reading widths.
           className="diagram-expand absolute right-3 top-3 inline-flex items-center justify-center p-2 transition focus:outline-2 focus:outline-(--brand-cisco) sm:opacity-0 sm:focus:opacity-100 sm:group-hover:opacity-100"
         >
-          <svg
-            aria-hidden
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
+          <svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M15 3h6v6" />
             <path d="M9 21H3v-6" />
             <path d="m21 3-7 7" />
@@ -219,14 +388,17 @@ export function DiagramLightbox({
         </button>
       )}
 
+      {tipFor('inline')}
+
+      {legend}
+
       {caption && (
-        <figcaption
-          id={captionId}
-          className="diagram-caption"
-        >
-          {caption}
+        <figcaption id={captionId} className="diagram-caption">
+          {keepFlagsWhole(caption)}
         </figcaption>
       )}
+
+      {textAlternative}
 
       {open && (
         <div
@@ -240,50 +412,43 @@ export function DiagramLightbox({
         >
           <div
             data-animate="entered"
+            data-inview="true"
+            data-motion={motionOk ? 'on' : undefined}
             className="diagram-modal-panel relative flex h-full w-full flex-col border bg-fd-background shadow-2xl"
           >
             <div className="flex items-center justify-between gap-4 border-b border-fd-border px-4 py-3">
-              <h2
-                id={titleId}
-                className="truncate text-sm font-semibold text-fd-foreground"
-              >
+              <h2 id={titleId} className="truncate text-sm font-semibold text-fd-foreground">
                 {ariaLabel}
               </h2>
-              <button
-                ref={closeRef}
-                type="button"
-                onClick={handleClose}
-                aria-label="Close diagram"
-                className="inline-flex shrink-0 items-center gap-1.5 border border-fd-border bg-fd-card px-2.5 py-1 text-xs font-medium text-fd-muted-foreground transition hover:border-(--brand-cisco) hover:text-fd-foreground"
-              >
-                <span>Close</span>
-                <kbd className="border border-fd-border bg-fd-background px-1 font-mono text-[10px]">
-                  Esc
-                </kbd>
-              </button>
-            </div>
-            <div
-              className="flex-1 overflow-auto p-4 sm:p-6"
-              // Ensure inner SVG renders at natural size inside the
-              // scroll surface even if it inherited a `width: 100%`
-              // style from the inline render. The wrapper sets a
-              // floor at the natural diagram size so wide diagrams
-              // pan horizontally and tall ones pan vertically.
-              style={
-                {
-                  ['--diagram-w' as string]: `${naturalWidth}px`,
-                  ['--diagram-h' as string]: `${naturalHeight}px`,
-                } as React.CSSProperties
-              }
-            >
-              <div className="mx-auto [&>svg]:w-(--diagram-w)! [&>svg]:h-(--diagram-h)! [&>svg]:max-w-none!">
-                {children}
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button type="button" className="diagram-zoom-btn" aria-label="Zoom in" onClick={() => zoomRef.current?.zoomBy(1.4)}>
+                  +
+                </button>
+                <button type="button" className="diagram-zoom-btn" aria-label="Zoom out" onClick={() => zoomRef.current?.zoomBy(1 / 1.4)}>
+                  −
+                </button>
+                <button type="button" className="diagram-zoom-btn" aria-label="Fit to the window" onClick={() => zoomRef.current?.reset()}>
+                  Fit
+                </button>
+                <button
+                  ref={closeRef}
+                  type="button"
+                  onClick={handleClose}
+                  aria-label="Close diagram"
+                  className="inline-flex shrink-0 items-center gap-1.5 border border-fd-border bg-fd-card px-2.5 py-1 text-xs font-medium text-fd-muted-foreground transition hover:border-(--brand-cisco) hover:text-fd-foreground"
+                >
+                  <span>Close</span>
+                  <kbd className="border border-fd-border bg-fd-background px-1 font-mono text-[10px]">Esc</kbd>
+                </button>
               </div>
             </div>
+            <div ref={modalSurfaceRef} className="diagram-modal-surface relative min-h-0 flex-1 overflow-hidden p-3 sm:p-5">
+              {children}
+              {tipFor('modal')}
+              <p className="diagram-zoom-hint">Scroll or pinch to zoom, drag to pan, double-click to fit.</p>
+            </div>
             {caption && (
-              <p className="border-t border-fd-border px-4 py-3 text-center text-xs text-fd-muted-foreground">
-                {caption}
-              </p>
+              <p className="border-t border-fd-border px-4 py-3 text-center text-xs text-fd-muted-foreground">{keepFlagsWhole(caption)}</p>
             )}
           </div>
         </div>

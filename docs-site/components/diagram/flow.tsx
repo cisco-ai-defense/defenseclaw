@@ -4,21 +4,30 @@ import type { Graph, GraphLabel, NodeLabel as DagreNodeLabel, EdgeLabel } from '
 import {
   type DiagramKind,
   type EdgeVariant,
+  type GlyphName,
+  type Outcome,
+  type Point,
   type ZoneTone,
   ARTICLE_WIDTH_TARGET,
   KIND_TO_STYLE,
-  STRIPE_WIDTH,
   ZONE_TONE_STYLE,
-  DiagramDefs,
+  Glyph,
   estimateTextWidth,
+  glyphFor,
   NodeLabel,
   ForeignDiv,
   flattenToLines,
   measureLabel,
+  nodeContent,
+  OutcomeChip,
   orthogonalRoute,
-  smoothPath,
-  nextDiagramId,
+  outcomeTone,
+  parseOutcomes,
+  zoneStroke,
 } from './shared';
+import { EdgeLine, NodeShape } from '../visual/primitives';
+import type { EdgeStyle } from '../visual/tokens';
+import { DiagramLegend, autoLegend } from '../visual/legend';
 import { DiagramLightbox } from './lightbox';
 
 // Marker symbols. <Node>, <Edge> and <Zone> are pure data carriers —
@@ -69,14 +78,16 @@ const ZONE_PAD_BOTTOM = 16;
 const ZONE_TB_NODESEP = 30;
 const ZONE_TB_EDGESEP = 16;
 const ZONE_TB_RANKSEP = 64;
-const ZONE_RADIUS = 8;
-// The zone header is a tab on the top border: the trust level in the
-// tone color, then the zone label. Half of it sits above the border,
-// so ZONE_PAD_TOP (24) still clears it by 13px.
+const ZONE_RADIUS = 14;
+// The zone header is a tab on the top border: the trust level's glyph and
+// name in the tone color, then the zone label. Half of it sits above the
+// border, so ZONE_PAD_TOP (24) still clears it by 13px.
 const ZONE_BADGE_HEIGHT = 22;
 const ZONE_BADGE_INSET = 12;
 const ZONE_BADGE_PAD_X = 8;
 const ZONE_BADGE_GAP = 7;
+// 12px glyph plus a 4px gap in front of the trust level.
+const ZONE_BADGE_GLYPH = 16;
 // Flows wider than this become a stacked list on phones (see
 // FlowProps.mobile). At 390px the canvas is about 340px wide, so a
 // 460px drawing would already shrink to ~74% and its 14px titles to
@@ -91,6 +102,7 @@ function measureZoneBadge(label: string, tone: ZoneTone): number {
   // semibold, plus 4px of safety.
   return Math.ceil(
     ZONE_BADGE_PAD_X * 2 +
+      ZONE_BADGE_GLYPH +
       estimateTextWidth(ZONE_TONE_STYLE[tone].label, 10.5) * 1.05 +
       ZONE_BADGE_GAP +
       estimateTextWidth(label, 11.5) +
@@ -109,6 +121,15 @@ export interface NodeProps {
   // runs as ("root", "user"). Only use it when it carries meaning;
   // the role glyph already tells readers what kind of thing it is.
   tag?: string;
+  // Glyph in front of the title, when the kind's glyph is not the best
+  // cue (a name from components/visual/glyphs.ts, e.g. "globe").
+  icon?: GlyphName;
+  // Outcome chips under the title: "allow · alert · block" or a list of
+  // words. A node whose whole text is verdict words gets chips anyway.
+  outcomes?: string | string[];
+  // One or two sentences on the node's role, shown in its tooltip when a
+  // reader hovers or focuses it, and in the text outline.
+  note?: string;
   children?: React.ReactNode;
 }
 
@@ -116,7 +137,11 @@ export interface EdgeProps {
   from: string;
   to: string;
   label?: string;
+  // solid (default) call · dashed reply or event · dotted set-up or
+  // optional · bidirectional · block (refused here).
   variant?: EdgeVariant;
+  // The path the diagram is about: blue, and while the figure is in view
+  // a dash flows along it (never under reduced motion).
   emphasis?: boolean;
 }
 
@@ -151,13 +176,17 @@ export function Zone(_props: ZoneProps): React.ReactElement | null {
 
 type ZoneSpec = Omit<ZoneProps, 'children'>;
 
-interface ResolvedZone {
+export interface ResolvedZone {
   id: string;
   label: string;
   tone: ZoneTone;
   members: string[];
   badgeWidth: number;
 }
+
+// A group in the phone list or the text version: a trust zone, or a plain
+// group with no tone (a scene's untoned place).
+export type OutlineZone = Omit<ResolvedZone, 'tone' | 'badgeWidth'> & { tone?: ZoneTone };
 
 interface Rect {
   x: number;
@@ -171,12 +200,17 @@ interface PlacedZone extends ResolvedZone, Rect {
   badgeX: number;
 }
 
-interface ResolvedNode {
+export interface ResolvedNode {
   id: string;
+  // The kind it draws as: a generic node in an external zone is drawn as
+  // an external service.
   kind: DiagramKind;
   emphasis: boolean;
   lines: string[];
   tag?: string;
+  glyph?: GlyphName;
+  outcomes?: Outcome[];
+  note?: string;
   zone?: string;
   width: number;
   height: number;
@@ -185,7 +219,7 @@ interface ResolvedNode {
   y: number;
 }
 
-interface ResolvedEdge {
+export interface ResolvedEdge {
   from: string;
   to: string;
   label?: string;
@@ -246,7 +280,59 @@ interface FlowProps {
   kindLabels?: boolean;
   // Phone behaviour; see FlowMobile.
   mobile?: FlowMobile;
+  // The key under the drawing (roles and fixed edge styles). Shown when
+  // the diagram has three or more roles or a styled edge; false hides it.
+  legend?: boolean;
+  // Let the dash flow along `emphasis` edges while the figure is in view.
+  // Never runs under reduced motion; false keeps the path static.
+  animate?: boolean;
   children?: React.ReactNode;
+}
+
+function explicitOutcomes(value: string | string[] | undefined): Outcome[] | undefined {
+  if (value === undefined) return undefined;
+  if (Array.isArray(value)) {
+    const out: Outcome[] = [];
+    for (const word of value) {
+      const tone = outcomeTone(word);
+      if (tone) out.push({ word: word.toLowerCase(), tone });
+      else console.warn(`[diagram] outcome "${word}" is not a verdict word; dropping it.`);
+    }
+    return out.length > 0 ? out : undefined;
+  }
+  const parsed = parseOutcomes(value) ?? (outcomeTone(value) ? [{ word: value.toLowerCase(), tone: outcomeTone(value)! }] : null);
+  if (!parsed) console.warn(`[diagram] outcomes="${value}" has a word that is not a verdict; dropping them.`);
+  return parsed ?? undefined;
+}
+
+// How an Edge draws: the live path wins over its variant.
+// Data moving along the edges (DESIGN.md 9.2): one dot per edge, in
+// reading order, on the live path when the diagram has one, else on every
+// call. Dots set off one after another, so a loop reads as the story of
+// one request. Reply, set-up and block edges carry none.
+type PacketPlan = { begin: number; dur: number; loop: number; color: string };
+
+function packetPlan(edges: ResolvedEdge[], styles: EdgeStyle[], rankById: Map<string, number>): Map<number, PacketPlan> {
+  const live = styles.some((s) => s === 'live');
+  const picked = edges
+    .map((e, i) => ({ e, i, style: styles[i] }))
+    .filter(({ style }) => (live ? style === 'live' : style === 'solid'))
+    .sort((a, b) => (rankById.get(a.e.from) ?? 0) - (rankById.get(b.e.from) ?? 0) || a.i - b.i)
+    .slice(0, 12);
+  const out = new Map<number, PacketPlan>();
+  if (picked.length === 0) return out;
+  const DUR = 1.1;
+  const STEP = 0.75;
+  const loop = Math.max(4, (picked.length - 1) * STEP + DUR + 1.6);
+  const color = live ? 'var(--diagram-accent-blue)' : 'var(--diagram-role-runtime)';
+  picked.forEach(({ i }, n) => out.set(i, { begin: n * STEP + 0.3, dur: DUR, loop, color }));
+  return out;
+}
+
+function edgeStyleOf(edge: { variant: EdgeVariant; emphasis: boolean }): EdgeStyle {
+  if (edge.emphasis) return 'live';
+  if (edge.variant === 'bidirectional') return 'solid';
+  return edge.variant;
 }
 
 // Read all <Node>/<Edge>/<Zone> children, ignore stray whitespace/p-tags
@@ -357,6 +443,8 @@ export function Flow({
   oversize = false,
   kindLabels = false,
   mobile = 'auto',
+  legend,
+  animate = true,
   children,
 }: FlowProps) {
   const { nodes: nodeProps, edges: edgeProps, zones: zoneSpecs } = partitionChildren(children);
@@ -364,6 +452,13 @@ export function Flow({
   // Every zone-specific branch below keys off this, so a Flow without
   // (populated) zones takes exactly the pre-zone code path.
   const hasZones = zones.length > 0;
+  const zoneToneById = new Map(zones.map((zone) => [zone.id, zone.tone]));
+  // A generic node in an external zone is an external service.
+  const drawKindOf = (p: NodeProps): DiagramKind => {
+    const kind: DiagramKind = p.kind && Object.hasOwn(KIND_TO_STYLE, p.kind) ? p.kind : 'generic';
+    if (kind === 'generic' && p.zone !== undefined && zoneToneById.get(p.zone) === 'external') return 'external';
+    return kind;
+  };
 
   if (nodeProps.length === 0) {
     return (
@@ -380,11 +475,12 @@ export function Flow({
   // promote a TB chain when its measured width still fits the article.
   const isLinear = isLinearChain(nodeProps, edgeProps);
   const compactNodeWidth = nodeProps.reduce((sum, node) => {
-    const kind = node.kind ?? 'generic';
+    const kind = drawKindOf(node);
     const measured = measureLabel(flattenToLines(node.children), {
       kind,
       compact: true,
       tag: node.tag ?? (kindLabels ? KIND_TO_STYLE[kind].label : undefined),
+      outcomes: explicitOutcomes(node.outcomes),
     });
     return sum + measured.width;
   }, 0);
@@ -415,16 +511,18 @@ export function Flow({
   // Gateway nodes are always emphasized — every diagram in the docs
   // points at `defenseclaw-gateway` as the system-under-design.
   const resolved: ResolvedNode[] = nodeProps.map((p) => {
-    const kind: DiagramKind = p.kind ?? 'generic';
+    const kind = drawKindOf(p);
     const emphasis = Boolean(p.emphasis) || kind === 'gateway';
     const lines = flattenToLines(p.children);
     const tag = p.tag ?? (kindLabels ? KIND_TO_STYLE[kind].label : undefined);
+    const outcomes = explicitOutcomes(p.outcomes);
     const measured = measureLabel(lines, {
       kind,
       compact: compactMode,
       dense: denseMode,
       tag,
       emphasis,
+      outcomes,
     });
     return {
       id: p.id,
@@ -432,6 +530,9 @@ export function Flow({
       emphasis,
       lines: measured.lines,
       tag,
+      glyph: p.icon,
+      outcomes,
+      note: p.note,
       zone: p.zone,
       // A vertical process should read like an intentional operating
       // procedure, not a skinny stack of unrelated cards. Give each step a
@@ -558,29 +659,18 @@ export function Flow({
   let contentWidth = graphLabel.width ?? 0;
   let contentHeight = graphLabel.height ?? 0;
 
+  // Every edge meets its cards at a right angle, on the visible card
+  // (not a zone's widened layout slot).
+  squarePorts(resolvedEdges, idToNode, layoutDirection);
+
   let placedZones: PlacedZone[] = [];
   if (hasZones) {
-    // Dagre routed edges to the widened slot; pull the ends of those
-    // edges back onto the visible card.
-    if (extraWidth.size > 0) {
-      for (const edge of resolvedEdges) {
-        const pts = edge.points;
-        if (pts.length < 2 || edge.from === edge.to) continue;
-        const source = idToNode.get(edge.from);
-        const target = idToNode.get(edge.to);
-        const next = [...pts];
-        if (source && extraWidth.has(source.id)) next[0] = intersectRect(source, pts[1]);
-        if (target && extraWidth.has(target.id)) {
-          next[next.length - 1] = intersectRect(target, pts[pts.length - 2]);
-        }
-        edge.points = next;
-      }
-    }
-
     placedZones = placeZoneBadges(
       zones.map((zone) => ({ ...zone, ...zoneBounds(g, zone, idToNode, extraWidth) })),
       resolvedEdges,
     );
+    routeAroundBadges(placedZones, resolvedEdges, idToNode);
+    clearZoneBorders(placedZones, resolvedEdges, resolved);
     // Frames sit inside their clusters, which dagre already counted in
     // the graph size; take the max anyway so the width gate and the
     // lightbox can never see a frame poke out of the viewBox.
@@ -601,7 +691,6 @@ export function Flow({
   const rankById = new Map<string, number>();
   nodesByRank.forEach((n, i) => rankById.set(n.id, i));
 
-  const id = nextDiagramId('fd-flow');
   const ariaLabel = caption ?? 'Flow diagram';
 
   // Fit mode controls how the SVG sizes within its container.
@@ -635,11 +724,18 @@ export function Flow({
       ? { width, height }
       : ({} as { width?: number; height?: number });
 
+  const edgeStyles = resolvedEdges.map(edgeStyleOf);
+  const hasLive = edgeStyles.includes('live');
+  const packets = animate ? packetPlan(resolvedEdges, edgeStyles, rankById) : new Map<number, PacketPlan>();
+  const legendItems = legend === false ? [] : autoLegend(resolved.map((n) => n.kind), edgeStyles);
+
   const svg = (
     <svg
       className="fd-flow-svg"
       data-layout={layoutDirection.toLowerCase()}
       data-process-rail={processRail ? 'true' : undefined}
+      data-live={hasLive && animate ? 'true' : undefined}
+      data-viz-graph=""
       viewBox={`0 0 ${width} ${height}`}
       {...svgAttrs}
       style={sizeStyle}
@@ -647,8 +743,7 @@ export function Flow({
       aria-label={ariaLabel}
       preserveAspectRatio="xMidYMid meet"
     >
-      <DiagramDefs id={id} />
-
+      <g className="viz-zoom-layer">
       {/* Zone frames sit underneath everything else. */}
       {placedZones.length > 0 && (
         <g className="fd-flow-zones">
@@ -663,9 +758,11 @@ export function Flow({
         <FlowEdge
           key={`e-${i}`}
           edge={edge}
-          markerId={id}
+          sourceKind={idToNode.get(edge.from)?.kind ?? 'generic'}
+          animate={animate}
           fromRank={rankById.get(edge.from) ?? 0}
           labelBackground={labelBackground(edge, placedZones)}
+          packet={packets.get(i)}
         />
       ))}
 
@@ -688,6 +785,7 @@ export function Flow({
           processStep={processRail ? (rankById.get(node.id) ?? 0) + 1 : undefined}
         />
       ))}
+      </g>
     </svg>
   );
 
@@ -702,6 +800,8 @@ export function Flow({
       ariaLabel={ariaLabel}
       oversize={oversize}
       mobile={mobileMode}
+      legend={legendItems.length > 0 ? <DiagramLegend items={legendItems} /> : undefined}
+      textAlternative={<FlowOutline nodes={resolved} edges={resolvedEdges} zones={zones} direction={layoutDirection} numbered={processRail} />}
       mobileFallback={
         mobileMode === 'stack' ? (
           <FlowStack
@@ -742,37 +842,77 @@ function zoneShortName(label: string): string {
   return head && /^Z\d+$/i.test(head) ? head : label;
 }
 
-// Phone render of a Flow: the same nodes and edges as a vertical list,
-// grouped by zone in declaration order. Each card names its outgoing
-// arrows, so the relationships survive without the drawing.
-function FlowStack({
-  nodes,
-  edges,
-  zones,
-  direction,
-  numbered,
-  ariaLabel,
-}: {
-  nodes: ResolvedNode[];
-  edges: ResolvedEdge[];
-  zones: ResolvedZone[];
-  direction: 'LR' | 'TB';
-  numbered: boolean;
-  ariaLabel: string;
-}) {
-  const byId = new Map(nodes.map((n) => [n.id, n]));
+// The groups the phone list and the text version walk. By default: the
+// zones in declaration order, then the nodes outside every zone, each in
+// reading order. With `ordered` (a scene's `order`), the nodes stay in
+// the order given, and a new group starts wherever the zone changes.
+function outlineGroups(
+  nodes: ResolvedNode[],
+  zones: OutlineZone[],
+  direction: 'LR' | 'TB',
+  ordered?: boolean,
+): { zone?: OutlineZone; nodes: ResolvedNode[] }[] {
   const zoneById = new Map(zones.map((z) => [z.id, z]));
+  const zoneOf = (n: ResolvedNode) => (n.zone ? zoneById.get(n.zone) : undefined);
+  if (ordered) {
+    const groups: { zone?: OutlineZone; nodes: ResolvedNode[] }[] = [];
+    for (const node of nodes) {
+      const last = groups[groups.length - 1];
+      if (last && last.zone === zoneOf(node)) last.nodes.push(node);
+      else groups.push({ zone: zoneOf(node), nodes: [node] });
+    }
+    return groups;
+  }
+  const byId = new Map(nodes.map((n) => [n.id, n]));
   const readingOrder = (a: ResolvedNode, b: ResolvedNode) =>
     direction === 'LR' ? a.x - b.x || a.y - b.y : a.y - b.y || a.x - b.x;
-  const groups: { zone?: ResolvedZone; nodes: ResolvedNode[] }[] = zones.map((zone) => ({
+  const groups: { zone?: OutlineZone; nodes: ResolvedNode[] }[] = zones.map((zone) => ({
     zone,
     nodes: zone.members
       .map((m) => byId.get(m))
       .filter((n): n is ResolvedNode => Boolean(n))
       .sort(readingOrder),
   }));
-  const loose = nodes.filter((n) => !n.zone || !zoneById.has(n.zone)).sort(readingOrder);
+  const loose = nodes.filter((n) => !zoneOf(n)).sort(readingOrder);
   if (loose.length > 0) groups.push({ nodes: loose });
+  return groups;
+}
+
+function StackChips({ items }: { items: Outcome[] }) {
+  return (
+    <span className="diagram-stack-outcomes">
+      {items.map((outcome, i) => (
+        <OutcomeChip key={i} outcome={outcome} />
+      ))}
+    </span>
+  );
+}
+
+// Phone render of a Flow: the same nodes and edges as a vertical list,
+// grouped by zone in declaration order. Each card names its outgoing
+// arrows, so the relationships survive without the drawing.
+// The phone list of a drawing (also used by scenes without a portrait).
+export function FlowStack({
+  nodes,
+  edges,
+  zones,
+  direction,
+  numbered,
+  ordered,
+  ariaLabel,
+}: {
+  nodes: ResolvedNode[];
+  edges: ResolvedEdge[];
+  zones: OutlineZone[];
+  direction: 'LR' | 'TB';
+  numbered: boolean;
+  // Keep the nodes in the given order (see outlineGroups).
+  ordered?: boolean;
+  ariaLabel: string;
+}) {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const zoneById = new Map(zones.map((z) => [z.id, z]));
+  const groups = outlineGroups(nodes, zones, direction, ordered);
 
   const title = (n: ResolvedNode | undefined) => n?.lines[0] || n?.id || '';
   const stepById = new Map(groups.flatMap((g) => g.nodes).map((n, i) => [n.id, i + 1]));
@@ -782,7 +922,7 @@ function FlowStack({
         List view for small screens. Use the expand button to open the drawing.
       </p>
       {groups.map((group, gi) => {
-        const tone = group.zone ? ZONE_TONE_STYLE[group.zone.tone] : undefined;
+        const tone = group.zone?.tone ? ZONE_TONE_STYLE[group.zone.tone] : undefined;
         return (
           <section
             key={group.zone?.id ?? `loose-${gi}`}
@@ -794,9 +934,9 @@ function FlowStack({
                 : undefined
             }
           >
-            {group.zone && tone && (
+            {group.zone && (
               <p className="diagram-stack-zone">
-                <span className="diagram-stack-tone">{tone.label}</span>
+                {tone && <span className="diagram-stack-tone">{tone.label}</span>}
                 <span>{group.zone.label}</span>
               </p>
             )}
@@ -804,22 +944,33 @@ function FlowStack({
               {group.nodes.map((node) => {
                 const out = edges.filter((e) => e.from === node.id);
                 const inBidi = edges.filter((e) => e.to === node.id && e.variant === 'bidirectional');
-                const [, ...details] = node.lines;
+                const content = nodeContent(node.lines, node.outcomes);
+                const chipsOnly = Boolean(content.outcomes) && !node.outcomes;
                 return (
                   <li
                     key={node.id}
                     className="diagram-stack-node"
+                    data-list-node={node.id}
+                    data-kind={node.kind}
                     data-emphasis={node.emphasis ? 'true' : undefined}
                     style={{ ['--node-accent' as string]: KIND_TO_STYLE[node.kind].accent } as React.CSSProperties}
                   >
                     {node.tag && <span className="diagram-stack-tag">{node.tag}</span>}
                     <span className="diagram-stack-title">
+                      <span className="diagram-stack-glyph" aria-hidden="true">
+                        <Glyph name={glyphFor(node.kind, title(node), node.glyph)} size={15} strokeWidth={2} />
+                      </span>
                       {numbered && <span className="diagram-stack-step">{stepById.get(node.id)}.</span>}
-                      {title(node)}
+                      {chipsOnly && content.outcomes ? <StackChips items={content.outcomes} /> : title(node)}
                     </span>
-                    {details.map((line, i) => (
-                      <span key={i} className="diagram-stack-detail">{line}</span>
-                    ))}
+                    {content.details.map((line, i) =>
+                      line.outcomes ? (
+                        <StackChips key={i} items={line.outcomes} />
+                      ) : (
+                        <span key={i} className="diagram-stack-detail">{line.text}</span>
+                      ),
+                    )}
+                    {!chipsOnly && content.outcomes && <StackChips items={content.outcomes} />}
                     {(out.length > 0 || inBidi.length > 0) && (
                       <ul className="diagram-stack-edges">
                         {[...out.map((e) => ({ e, other: e.to })), ...inBidi.map((e) => ({ e, other: e.from }))].map(
@@ -856,6 +1007,88 @@ function FlowStack({
   );
 }
 
+// The text version of a Flow, for readers who cannot see the drawing:
+// the same nodes and arrows as an outline, grouped by zone in declaration
+// order, in reading order. Collapsed under the caption.
+export function FlowOutline({
+  nodes,
+  edges,
+  zones,
+  direction,
+  numbered,
+  ordered,
+  children,
+}: {
+  nodes: ResolvedNode[];
+  edges: ResolvedEdge[];
+  zones: OutlineZone[];
+  direction: 'LR' | 'TB';
+  numbered: boolean;
+  // Keep the nodes in the given order (see outlineGroups).
+  ordered?: boolean;
+  // More text after the outline (a scene's steps).
+  children?: React.ReactNode;
+}) {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const zoneById = new Map(zones.map((z) => [z.id, z]));
+  const groups = outlineGroups(nodes, zones, direction, ordered);
+  const title = (n: ResolvedNode | undefined) => n?.lines[0] || n?.id || '';
+  const List = numbered ? 'ol' : 'ul';
+  const items = (group: { nodes: ResolvedNode[] }) => (
+    <List>
+      {group.nodes.map((node) => {
+        const out = edges.filter((e) => e.from === node.id);
+        const details = node.lines.slice(1).filter(Boolean);
+        if (node.outcomes && node.outcomes.length > 0) details.push(node.outcomes.map((o) => o.word).join(', '));
+        return (
+          <li key={node.id}>
+            <strong>{title(node)}</strong>
+            {details.length > 0 && <span>: {details.join(', ')}</span>}
+            <span className="diagram-text-role"> ({KIND_TO_STYLE[node.kind].label.toLowerCase()})</span>
+            {node.note && <span>. {node.note}</span>}
+            {out.length > 0 && (
+              <ul>
+                {out.map((e, i) => {
+                  const target = byId.get(e.to);
+                  const targetZone = target?.zone ? zoneById.get(target.zone) : undefined;
+                  const crosses = Boolean(targetZone) && target?.zone !== node.zone;
+                  return (
+                    <li key={i}>
+                      {e.label ? `${e.label} ` : ''}
+                      <span aria-hidden>{e.variant === 'bidirectional' ? '↔' : '→'}</span>
+                      <span className="sr-only">{e.variant === 'bidirectional' ? ' both ways with ' : ' to '}</span> {title(target)}
+                      {crosses && targetZone ? ` (${targetZone.label})` : ''}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </li>
+        );
+      })}
+    </List>
+  );
+  return (
+    <details className="diagram-text">
+      <summary>Text version of this diagram</summary>
+      {groups.length === 1 && !groups[0].zone
+        ? items(groups[0])
+        : groups.map((group, gi) => (
+            <div key={group.zone?.id ?? `loose-${gi}`} className="diagram-text-group">
+              {group.zone && (
+                <p className="diagram-text-zone">
+                  {group.zone.tone ? `${ZONE_TONE_STYLE[group.zone.tone].label}: ` : ''}
+                  {group.zone.label}
+                </p>
+              )}
+              {items(group)}
+            </div>
+          ))}
+      {children}
+    </details>
+  );
+}
+
 // Zone frame: the member layout slots (a card plus any badge-driven
 // widening) padded by ZONE_PAD_*. See the note on ZONE_PAD_SIDE for
 // why this, and not dagre's cluster bounds, is what gets drawn.
@@ -884,29 +1117,146 @@ function zoneBounds(
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
-// Where a line from the card's center toward `point` leaves the card.
-// Mirrors dagre's own endpoint rule.
-function intersectRect(
-  node: ResolvedNode,
-  point: { x: number; y: number },
-): { x: number; y: number } {
-  const dx = point.x - node.x;
-  const dy = point.y - node.y;
-  if (dx === 0 && dy === 0) return { x: node.x, y: node.y };
-  let halfW = node.width / 2;
-  let halfH = node.height / 2;
-  if (Math.abs(dy) * halfW > Math.abs(dx) * halfH) {
-    if (dy < 0) halfH = -halfH;
-    return { x: node.x + (halfH * dx) / dy, y: node.y + halfH };
+// Dagre ends an edge where the line toward the card's center meets its
+// border, often near a corner; the right-angle route then runs along that
+// border and the arrowhead lies sideways. Square every end instead: the
+// edge meets the card at a right angle, on the side it comes from, ends
+// that share a side are spread apart, and the turn next to the card sits
+// in the gap past the card's whole rank. Edges that leave (or reach) one
+// side and turn the same way turn at nested distances, so they never run
+// on top of each other or cross there.
+function squarePorts(edges: ResolvedEdge[], nodeById: Map<string, ResolvedNode>, direction: 'LR' | 'TB'): void {
+  type Side = 'top' | 'bottom' | 'left' | 'right';
+  interface Port {
+    node: ResolvedNode;
+    side: Side;
+    // Where on the side the edge meets the card.
+    at: number;
+    // The next point along the route, away from the card.
+    toward: Point;
+    out: boolean;
+    depth: number;
   }
-  if (dx < 0) halfW = -halfW;
-  return { x: node.x + halfW, y: node.y + (halfW * dy) / dx };
+  const all = [...nodeById.values()];
+  const vertical = (side: Side) => side === 'top' || side === 'bottom';
+  const outward = (side: Side) => (side === 'bottom' || side === 'right' ? 1 : -1);
+  const border = (n: ResolvedNode, side: Side) =>
+    side === 'top' ? n.y - n.height / 2 : side === 'bottom' ? n.y + n.height / 2 : side === 'left' ? n.x - n.width / 2 : n.x + n.width / 2;
+  const sideToward = (n: ResolvedNode, p: Point): Side => {
+    if (direction === 'TB') {
+      if (p.y < border(n, 'top')) return 'top';
+      if (p.y > border(n, 'bottom')) return 'bottom';
+      return p.x < n.x ? 'left' : 'right';
+    }
+    if (p.x < border(n, 'left')) return 'left';
+    if (p.x > border(n, 'right')) return 'right';
+    return p.y < n.y ? 'top' : 'bottom';
+  };
+  const range = (n: ResolvedNode, side: Side): [number, number] =>
+    vertical(side) ? [n.x - n.width / 2 + 16, n.x + n.width / 2 - 16] : [n.y - n.height / 2 + 10, n.y + n.height / 2 - 10];
+  const along = (p: Point, side: Side) => (vertical(side) ? p.x : p.y);
+  const across = (p: Point, side: Side) => (vertical(side) ? p.y : p.x);
+  // The far border of the card's rank on a side that faces the next
+  // rank: cards in one rank share a center, not a size.
+  const rankBorder = (n: ResolvedNode, side: Side) => {
+    let edge = border(n, side);
+    if (vertical(side) !== (direction === 'TB')) return edge;
+    for (const m of all) {
+      if (Math.abs(direction === 'TB' ? m.y - n.y : m.x - n.x) >= 1) continue;
+      edge = outward(side) > 0 ? Math.max(edge, border(m, side)) : Math.min(edge, border(m, side));
+    }
+    return edge;
+  };
+  // An end meets the card where the route already runs when it can (a
+  // straight line); when the route has to turn anyway, it meets the card
+  // well inside the corner.
+  const portFor = (node: ResolvedNode, toward: Point, out: boolean): Port => {
+    const side = sideToward(node, toward);
+    const [lo, hi] = range(node, side);
+    const want = along(toward, side);
+    const inset = Math.min(vertical(side) ? 24 : 8, (hi - lo) / 4);
+    const at = want < lo ? lo + inset : want > hi ? hi - inset : want;
+    return { node, side, at, toward, out, depth: 0 };
+  };
+
+  const routes: { edge: ResolvedEdge; start: Port; end: Port; inner: Point[] }[] = [];
+  for (const edge of edges) {
+    const source = nodeById.get(edge.from);
+    const target = nodeById.get(edge.to);
+    if (!source || !target || edge.from === edge.to || edge.points.length < 2) continue;
+    const inner = edge.points.slice(1, -1);
+    const start = portFor(source, inner[0] ?? { x: target.x, y: target.y }, true);
+    const end = portFor(target, inner[inner.length - 1] ?? { x: source.x, y: source.y }, false);
+    routes.push({ edge, start, end, inner });
+  }
+
+  const groups = new Map<string, Port[]>();
+  for (const { start, end } of routes) {
+    for (const port of [start, end]) {
+      const key = `${port.node.id}:${port.side}`;
+      groups.set(key, [...(groups.get(key) ?? []), port]);
+    }
+  }
+  for (const list of groups.values()) {
+    // Spread the ends that share a side, keeping their order.
+    list.sort((a, b) => a.at - b.at);
+    if (list.some((port, i) => i > 0 && port.at - list[i - 1].at < 14)) {
+      const [lo, hi] = range(list[0].node, list[0].side);
+      const gap = Math.min(28, (hi - lo) / Math.max(1, list.length - 1));
+      const half = (gap * (list.length - 1)) / 2;
+      const mean = list.reduce((sum, port) => sum + port.at, 0) / list.length;
+      const center = Math.min(hi - half, Math.max(lo + half, mean));
+      list.forEach((port, i) => (port.at = center - half + i * gap));
+    }
+    // Nest the turns. An edge that leaves toward higher coordinates turns
+    // farther out the lower its port; one that arrives from lower
+    // coordinates turns farther out the higher its port; and the mirror.
+    for (const out of [true, false]) {
+      for (const way of [1, -1]) {
+        const turning = list.filter((port) => port.out === out && Math.sign(Math.round(along(port.toward, port.side) - port.at)) === way * (out ? 1 : -1));
+        const outerFirst = out === (way > 0) ? turning : [...turning].reverse();
+        outerFirst.forEach((port, i) => (port.depth = outerFirst.length - 1 - i));
+      }
+    }
+  }
+
+  const place = (port: Port): Point =>
+    vertical(port.side) ? { x: port.at, y: border(port.node, port.side) } : { x: border(port.node, port.side), y: port.at };
+  // The corners between a port and the next point of its route.
+  const turn = (port: Port, from: Point): Point[] => {
+    const to = port.toward;
+    if (Math.abs(along(to, port.side) - along(from, port.side)) < 0.5) return [];
+    const edge = rankBorder(port.node, port.side);
+    const gap = (across(to, port.side) - edge) * outward(port.side);
+    const at = gap > 4 ? edge + outward(port.side) * Math.min(14 + 7 * port.depth, gap * 0.7) : (across(from, port.side) + across(to, port.side)) / 2;
+    const corners = vertical(port.side)
+      ? [{ x: from.x, y: at }, { x: to.x, y: at }]
+      : [{ x: at, y: from.y }, { x: at, y: to.y }];
+    return port.out ? corners : corners.reverse();
+  };
+
+  for (const { edge, start, end, inner } of routes) {
+    const s0 = place(start);
+    const e0 = place(end);
+    let mid: Point[];
+    if (inner.length > 0) {
+      mid = [...turn(start, s0), ...inner, ...turn(end, e0)];
+    } else if (vertical(start.side) && vertical(end.side)) {
+      const y = (s0.y + e0.y) / 2;
+      mid = Math.abs(s0.x - e0.x) < 0.5 ? [] : [{ x: s0.x, y }, { x: e0.x, y }];
+    } else if (!vertical(start.side) && !vertical(end.side)) {
+      const x = (s0.x + e0.x) / 2;
+      mid = Math.abs(s0.y - e0.y) < 0.5 ? [] : [{ x, y: s0.y }, { x, y: e0.y }];
+    } else {
+      mid = [vertical(start.side) ? { x: s0.x, y: e0.y } : { x: e0.x, y: s0.y }];
+    }
+    edge.points = [s0, ...mid, e0];
+  }
 }
 
 // Pick where each badge sits along its zone's top border: left-aligned
-// unless another spot crosses fewer edges or edge label chips. Edges
-// still pass under a badge when every spot is crossed; the badge is
-// opaque, so the name stays legible either way.
+// unless another spot crosses fewer edges or edge label chips. When every
+// spot is crossed, routeAroundBadges moves those edges to the zone's side.
 function placeZoneBadges(
   zones: (ResolvedZone & Rect)[],
   edges: ResolvedEdge[],
@@ -961,6 +1311,115 @@ function placeZoneBadges(
     }
     return { ...zone, badgeWidth: badgeW, badgeX: bestX };
   });
+}
+
+// A label that sits across a zone's border or badge reads as part of the
+// frame. Slide it along its own route to the nearest spot that is clear
+// of every frame line, badge, card and other label.
+function clearZoneBorders(zones: PlacedZone[], edges: ResolvedEdge[], nodes: ResolvedNode[]): void {
+  const overlaps = (a: Rect, b: Rect) =>
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+  const box = (edge: ResolvedEdge, at: Point): Rect => {
+    const w = measureEdgeLabel(edge.label);
+    return { x: at.x - w / 2, y: at.y - 10, width: w, height: 20 };
+  };
+  const lines: Rect[] = zones.flatMap((z) => [
+    { x: z.x - 3, y: z.y, width: 6, height: z.height },
+    { x: z.x + z.width - 3, y: z.y, width: 6, height: z.height },
+    { x: z.x, y: z.y - 3, width: z.width, height: 6 },
+    { x: z.x, y: z.y + z.height - 3, width: z.width, height: 6 },
+    { x: z.badgeX - 3, y: z.y - ZONE_BADGE_HEIGHT / 2 - 3, width: z.badgeWidth + 6, height: ZONE_BADGE_HEIGHT + 6 },
+  ]);
+  const cards: Rect[] = nodes.map((n) => ({ x: n.x - n.width / 2 - 4, y: n.y - n.height / 2 - 4, width: n.width + 8, height: n.height + 8 }));
+  const labelled = edges.filter((edge) => edge.label && edge.labelPoint && edge.points.length >= 2);
+  for (const edge of labelled) {
+    if (!lines.some((line) => overlaps(box(edge, edge.labelPoint!), line))) continue;
+    const route = orthogonalRoute(edge.points);
+    const steps: { at: Point; d: number }[] = [];
+    let d = 0;
+    let here = 0;
+    let best = Infinity;
+    for (let i = 1; i < route.length; i++) {
+      const a = route[i - 1];
+      const b = route[i];
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      for (let t = 0; t <= len; t += 4) {
+        const at = { x: a.x + ((b.x - a.x) * t) / len, y: a.y + ((b.y - a.y) * t) / len };
+        steps.push({ at, d: d + t });
+        const off = Math.hypot(at.x - edge.labelPoint!.x, at.y - edge.labelPoint!.y);
+        if (off < best) {
+          best = off;
+          here = d + t;
+        }
+      }
+      d += len;
+    }
+    const others = labelled.filter((other) => other !== edge).map((other) => box(other, other.labelPoint!));
+    const spot = steps
+      .filter((step) => step.d >= 18 && step.d <= d - 18)
+      .sort((a, b) => Math.abs(a.d - here) - Math.abs(b.d - here))
+      .find((step) => {
+        const b = box(edge, step.at);
+        return ![...lines, ...cards, ...others].some((r) => overlaps(b, r));
+      });
+    if (spot) edge.labelPoint = spot.at;
+  }
+}
+
+// An edge that enters a zone through its badge vanishes under it and ends
+// on a corner of the card. When the badge covers the way in from above,
+// bring the edge down beside the zone instead, and in through the zone's
+// side at the middle of the card.
+function routeAroundBadges(zones: PlacedZone[], edges: ResolvedEdge[], nodeById: Map<string, ResolvedNode>): void {
+  type Box = { x1: number; y1: number; x2: number; y2: number };
+  const hits = (a: Point, b: Point, box: Box) =>
+    Math.max(a.x, b.x) >= box.x1 && Math.min(a.x, b.x) <= box.x2 && Math.max(a.y, b.y) >= box.y1 && Math.min(a.y, b.y) <= box.y2;
+  const taken = new Map<string, number>();
+  for (const zone of zones) {
+    const badge: Box = {
+      x1: zone.badgeX - 2,
+      x2: zone.badgeX + zone.badgeWidth + 2,
+      y1: zone.y - ZONE_BADGE_HEIGHT / 2 - 2,
+      // Past the badge's bottom too: a line that turns just under it
+      // reads as running into it.
+      y2: zone.y + ZONE_BADGE_HEIGHT / 2 + 8,
+    };
+    for (const edge of edges) {
+      const target = nodeById.get(edge.to);
+      if (!target || target.zone !== zone.id || edge.points.length < 2) continue;
+      if (nodeById.get(edge.from)?.zone === zone.id) continue;
+      const route = orthogonalRoute(edge.points);
+      if (!route.some((p, i) => i > 0 && hits(route[i - 1], p, badge))) continue;
+      // The last corner of the route above the badge.
+      let j = route.length - 1;
+      while (j > 0 && route[j].y > badge.y1 - 6) j--;
+      const from = route[j];
+      if (from.y > badge.y1 - 6) continue;
+      const left = zone.x - 12;
+      const right = zone.x + zone.width + 12;
+      const goRight = Math.abs(from.x - right) <= Math.abs(from.x - left);
+      const key = `${edge.to}:${goRight ? 'r' : 'l'}`;
+      const k = taken.get(key) ?? 0;
+      taken.set(key, k + 1);
+      const y = target.y + (k % 2 === 0 ? -1 : 1) * Math.ceil(k / 2) * 14;
+      const cardSide = goRight ? target.x + target.width / 2 : target.x - target.width / 2;
+      const outside = goRight ? from.x >= right : from.x <= left;
+      const jogY = Math.max(from.y, badge.y1 - 8);
+      const sideX = goRight ? right + 10 * k : left - 10 * k;
+      const tail: Point[] = outside
+        ? [{ x: from.x, y }, { x: cardSide, y }]
+        : [
+            { x: from.x, y: jogY },
+            { x: sideX, y: jogY },
+            { x: sideX, y },
+            { x: cardSide, y },
+          ];
+      edge.points = [...route.slice(0, j + 1), ...tail];
+      if (edge.labelPoint && edge.labelPoint.y > from.y) {
+        edge.labelPoint = { x: outside ? from.x : sideX, y: (jogY + y) / 2 };
+      }
+    }
+  }
 }
 
 function isLinearChain(nodes: NodeProps[], edges: EdgeProps[]): boolean {
@@ -1035,47 +1494,23 @@ function FlowNode({
   rank: number;
   processStep?: number;
 }) {
-  const style = KIND_TO_STYLE[node.kind];
   const x = node.x - node.width / 2;
   const y = node.y - node.height / 2;
-  const strokeColor = node.emphasis
-    ? 'var(--diagram-accent-blue)'
-    : 'var(--diagram-node-border)';
-  const strokeWidth = node.emphasis ? 1.5 : 1;
-  const nodeAnimDelay = `${rank * 60}ms`;
+  const nodeAnimDelay = `${Math.min(rank, 12) * 40}ms`;
 
   return (
-    <g className="fd-flow-node" style={{ animationDelay: nodeAnimDelay }}>
-      <rect
-        x={x}
-        y={y}
-        width={node.width}
-        height={node.height}
-        rx={7}
-        ry={7}
-        style={{
-          fill: node.emphasis
-            ? 'var(--diagram-node-emphasis-bg)'
-            : 'var(--diagram-node-bg)',
-          stroke: strokeColor,
-          strokeWidth,
-        }}
-      />
-
-      {/* A thin role rail inside the card's left edge. It pairs with
-          the role glyph in front of the title, so color is never the
-          only cue. */}
-      {style.accent && (
-        <rect
-          x={x + 0.5}
-          y={y + 6}
-          width={STRIPE_WIDTH}
-          height={Math.max(0, node.height - 12)}
-          rx={1.5}
-          ry={1.5}
-          style={{ fill: node.emphasis ? 'var(--diagram-accent-blue)' : style.accent }}
-        />
-      )}
+    <g
+      className="fd-flow-node"
+      data-kind={node.kind}
+      data-node-id={node.id}
+      data-title={node.lines[0] || node.id}
+      data-detail={node.lines.slice(1).join(' ') || undefined}
+      data-kind-label={KIND_TO_STYLE[node.kind].label}
+      data-note={node.note}
+      data-rank={rank}
+      style={{ animationDelay: nodeAnimDelay }}
+    >
+      <NodeShape x={x} y={y} width={node.width} height={node.height} kind={node.kind} emphasis={node.emphasis} />
 
       <g transform={`translate(${x}, ${y})`}>
         <NodeLabel
@@ -1085,6 +1520,8 @@ function FlowNode({
           kind={node.kind}
           emphasis={node.emphasis}
           tag={node.tag}
+          glyph={node.glyph}
+          outcomes={node.outcomes}
         />
       </g>
 
@@ -1102,17 +1539,11 @@ function FlowNode({
             fontVariantNumeric: 'tabular-nums',
           }}
         >
-          {processStep}
+          {String(processStep).padStart(2, '0')}
         </text>
       )}
     </g>
   );
-}
-
-// Strong enough to read as a boundary (about 3:1 against the canvas in
-// both themes), still quieter than the cards inside it.
-function zoneStroke(tone: ZoneTone): string {
-  return `color-mix(in oklab, ${ZONE_TONE_STYLE[tone].accent} 62%, var(--diagram-border))`;
 }
 
 function FlowZone({ zone }: { zone: PlacedZone }) {
@@ -1138,9 +1569,9 @@ function FlowZone({ zone }: { zone: PlacedZone }) {
   );
 }
 
-// The zone's header tab, straddling its top border: the trust level in
-// the tone color (it carries the zone's meaning, so it is spelled out
-// rather than left to the tint), then the zone label.
+// The zone's header tab, straddling its top border: the trust level's
+// glyph and name in the tone color (it carries the zone's meaning, so it
+// is spelled out rather than left to the tint), then the zone label.
 function FlowZoneBadge({ zone }: { zone: PlacedZone }) {
   const tone = ZONE_TONE_STYLE[zone.tone];
   return (
@@ -1162,7 +1593,7 @@ function FlowZoneBadge({ zone }: { zone: PlacedZone }) {
           padding: `0 ${ZONE_BADGE_PAD_X - 1}px`,
           boxSizing: 'border-box',
           border: `1.25px solid ${zoneStroke(zone.tone)}`,
-          borderRadius: '5px',
+          borderRadius: '999px',
           background: 'var(--diagram-canvas)',
           whiteSpace: 'nowrap',
           overflow: 'hidden',
@@ -1173,11 +1604,15 @@ function FlowZoneBadge({ zone }: { zone: PlacedZone }) {
         <span
           style={{
             flex: '0 0 auto',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '4px',
             color: tone.accent,
             fontSize: '10.5px',
             fontWeight: 700,
           }}
         >
+          <Glyph name={tone.glyph} size={12} strokeWidth={2.2} />
           {tone.label}
         </span>
         <span
@@ -1200,67 +1635,47 @@ function FlowZoneBadge({ zone }: { zone: PlacedZone }) {
 
 function FlowEdge({
   edge,
-  markerId,
+  sourceKind,
+  animate,
   fromRank,
   labelBackground,
+  packet,
 }: {
   edge: ResolvedEdge;
-  markerId: string;
+  // The kind of the node the edge leaves: a connector marks its hook
+  // point with a dot where the edge starts.
+  sourceKind: DiagramKind;
+  animate: boolean;
   // Fill behind the label: the zone it sits in, or the canvas.
   labelBackground: string;
-  // Source-node rank. The edge animation starts a half-step after the
-  // source node's entrance lands so the line "draws out" of an
-  // already-visible node.
+  // Source-node rank. The edge fades in a half-step after its source
+  // node so the line reads as leaving an already-visible node.
   fromRank: number;
+  packet?: PacketPlan;
 }) {
   if (edge.points.length < 2) return null;
-  const isEmphasis = edge.emphasis;
-  const stroke = isEmphasis ? 'var(--diagram-accent-blue)' : 'var(--diagram-edge)';
-  const strokeWidth = isEmphasis ? 1.6 : 1.25;
-  const dasharray = edge.variant === 'dashed' ? '6 5' : undefined;
-  const arrow = isEmphasis ? `${markerId}-arrow-emphasis` : `${markerId}-arrow`;
-
-  const d = smoothPath(edge.points);
-
-  // For bidirectional edges, mark both ends with arrowheads. SVG
-  // `marker-start` works in conjunction with `marker-end`.
-  const markerStart =
-    edge.variant === 'bidirectional' ? `url(#${arrow})` : undefined;
-  const markerEnd = `url(#${arrow})`;
-
-  // Place the edge label at the midpoint. Dagre also computes an
-  // (x, y) for edge labels but only when we set width/height on the
-  // edge — which we did — so prefer that for accuracy.
+  const style = edgeStyleOf(edge);
   const firstPoint = edge.points[0];
   const lastPoint = edge.points[edge.points.length - 1];
   const mid = edge.labelPoint ?? {
     x: (firstPoint.x + lastPoint.x) / 2,
     y: (firstPoint.y + lastPoint.y) / 2,
   };
-
-  // Edge starts as soon as the source node has settled (rank * 60ms +
-  // half a step). The label fades in 240ms after the line begins so
-  // it never lands before the path it sits on is visible.
-  const edgeDelayMs = (fromRank + 0.5) * 60;
-  const edgeAnimDelay = `${edgeDelayMs}ms`;
-  const labelAnimDelay = `${edgeDelayMs + 240}ms`;
+  const edgeDelayMs = (Math.min(fromRank, 12) + 0.5) * 40;
+  const portDot =
+    sourceKind === 'connector' && edge.variant !== 'bidirectional' ? 'var(--diagram-role-connector)' : undefined;
 
   return (
     <g>
-      <path
-        className="fd-flow-edge"
-        d={d}
-        style={{
-          fill: 'none',
-          stroke,
-          strokeWidth,
-          strokeLinecap: 'round',
-          strokeLinejoin: 'round',
-          strokeDasharray: dasharray,
-          animationDelay: edgeAnimDelay,
-        }}
-        markerStart={markerStart}
-        markerEnd={markerEnd}
+      <EdgeLine
+        points={edge.points}
+        style={style}
+        arrowStart={edge.variant === 'bidirectional'}
+        startDot={portDot}
+        flow={style === 'live' && animate && !packet}
+        packet={packet}
+        animationDelay={`${edgeDelayMs}ms`}
+        attrs={{ 'data-edge': '', 'data-from': edge.from, 'data-to': edge.to, 'data-rank': fromRank, 'data-label': edge.label }}
       />
       {edge.label && (
         <EdgeLabelChip
@@ -1268,7 +1683,9 @@ function FlowEdge({
           y={mid.y}
           label={edge.label}
           background={labelBackground}
-          animationDelay={labelAnimDelay}
+          emphasis={style === 'live'}
+          animationDelay={`${edgeDelayMs + 200}ms`}
+          attrs={{ 'data-edge-label': '', 'data-from': edge.from, 'data-to': edge.to, 'data-rank': fromRank }}
         />
       )}
     </g>
@@ -1283,19 +1700,24 @@ function EdgeLabelChip({
   y,
   label,
   background,
+  emphasis,
   animationDelay,
+  attrs,
 }: {
   x: number;
   y: number;
   label: string;
   background: string;
+  emphasis?: boolean;
   animationDelay?: string;
+  attrs?: Record<string, string | number | undefined>;
 }) {
   const chipW = measureEdgeLabel(label);
   const chipH = 20;
   return (
     <foreignObject
       className="fd-flow-edge-label"
+      {...attrs}
       x={x - chipW / 2}
       y={y - chipH / 2}
       width={chipW}
@@ -1313,9 +1735,9 @@ function EdgeLabelChip({
           boxSizing: 'border-box',
           fontFamily: 'var(--font-sans), system-ui, sans-serif',
           fontSize: '11.5px',
-          fontWeight: 560,
+          fontWeight: emphasis ? 640 : 560,
           lineHeight: 1,
-          color: 'var(--diagram-edge-label)',
+          color: emphasis ? 'var(--diagram-accent-blue-text)' : 'var(--diagram-edge-label)',
           background,
           borderRadius: '4px',
           whiteSpace: 'nowrap',

@@ -10,10 +10,9 @@ keywords:
   - security_complete
 ---
 
-Roll out the [standalone profile](/docs/enterprise/concepts#standalone-profile)
-to a large, mixed fleet, for example 5,000 Windows, Linux and macOS endpoints. This
-page says what to decide and in which order. The install pages and the MDM recipes
-have the commands.
+Roll out the standalone profile ([Profile](/docs/enterprise#the-standalone-profile)) to a large, mixed
+fleet, for example 5,000 Windows, Linux and macOS endpoints. This page says what to
+decide and in which order. The install pages and the MDM recipes have the commands.
 
 ## Before you start
 
@@ -26,9 +25,11 @@ have the commands.
 | Agents | A version the [connector page](/docs/connectors#platform-support) supports, installed for each user who runs it |
 | Cisco AI Defense key | Optional ([key](/docs/enterprise/ai-defense-key)) |
 
-The release files for each OS are listed in [What you deliver](/docs/enterprise/mdm#what-you-deliver).
-`DefenseClawSetup-Enterprise-x64.exe` is the Secure Client Setup; use the
-`-Standalone-` one.
+The release files for each OS, and how to check and pin them, are in
+[What you deliver](/docs/enterprise/mdm#what-you-deliver). On Windows use
+`DefenseClawSetup-Enterprise-Standalone-x64.exe`. The macOS `.pkg` and the Windows Setup
+are not code-signed in this release: pin each by its SHA-256 from the cosign-signed
+`checksums.txt`.
 
 <Callout type="warn" title="Agents with administrator rights">
 DefenseClaw does not defend a computer from its administrators. An agent that runs
@@ -36,24 +37,9 @@ with unrestricted `sudo` or administrator rights can remove it. Keep agents on
 standard accounts.
 </Callout>
 
-### Where releases come from
-
-One workflow publishes every release: the Release workflow of the DefenseClaw
-repository, run on `main`. It signs `checksums.txt` with cosign (a keyless signature,
-stored as `checksums.txt.bundle`) under the identity
-`https://github.com/cisco-ai-defense/defenseclaw/.github/workflows/release.yaml@refs/heads/main`
-and the issuer `https://token.actions.githubusercontent.com`. The installers and
-`defenseclaw upgrade` compile that identity in; no config key or environment
-variable changes it.
-
-- `update.source` (`https://` only) changes only where release bytes are fetched. A
-  mirror must serve the same signed `checksums.txt`, `checksums.txt.bundle` and
-  files, unchanged, and the tools need cosign 2.0 or later.
-- The checksum-only fallback exists only for the official source.
-- Managed hosts do not update themselves: `defenseclaw upgrade` and
-  `defenseclaw rollback` refuse ([Managed command availability](/docs/enterprise/managed-commands)). Your MDM delivers each release, pinned by its
-  SHA-256 from a `checksums.txt` that you verified once
-  ([hash-pinned trust](/docs/enterprise/mdm#what-you-deliver)).
+Managed hosts do not update themselves: `defenseclaw upgrade` and
+`defenseclaw rollback` refuse there ([Managed command availability](/docs/enterprise/managed-commands)).
+Your MDM delivers each release.
 
 ## Step 1: Choose the agents
 
@@ -73,11 +59,8 @@ guardrail:
     copilot: {}
 ```
 
-| Agents | How |
-| --- | --- |
-| Codex, Claude Code, Cursor, GitHub Copilot, OpenCode | [Machine policy](/docs/enterprise/concepts#machine-policy-connector): applies to every user of the computer |
-| Devin, Antigravity, Hermes, Amp, Kiro | [Per-user](/docs/enterprise/concepts#per-user-connector): the guardian writes and repairs each enrolled user's config |
-
+Which agents use machine policy and which are per user is in
+[Deploy to a fleet](/docs/enterprise/get-started#2-pick-the-agents).
 Machine-policy agents give the strongest protection: users cannot edit the vendor's
 policy files, and where DefenseClaw sets the
 [managed-hooks-only lock](/docs/enterprise/concepts#managed-hooks-only-lock)
@@ -162,19 +145,14 @@ macOS it should match across hosts that got the same config;
 On Linux computers that run Tetragon, kernel controls follow the same rings
 ([Tetragon on a Linux fleet](/docs/enterprise/tetragon#step-4-approve-and-enforce-ring-by-ring)).
 
-Two Windows cases keep `security_complete` at `false` on a healthy install: no Codex,
-Claude Code or Cursor turned on, and Claude Code on without the administrator's
-[attestation](/docs/enterprise/windows#verify-the-install). On Linux and macOS a
-healthy install keeps it at `false` with only `hook_process_fail_open` (for an enabled
-Codex, Claude Code or other agent whose hook can let a call run) and, on Linux,
-`unprivileged_user_namespaces` and `unprivileged_ptrace` while the kernel allows them.
-Every other `false` needs a look.
+A healthy install can keep `security_complete` at `false`. The warnings that are
+expected on each OS are in [Health fields](/docs/enterprise/operations#health-fields);
+every other `false` needs a look.
 
 ## Step 6: Plan upgrades and rollback
 
 Run `ensure` with the new release on the pilot ring first. An upgrade keeps the
-administrator config; `ensure` migrates an older `config_version` and keeps a backup
-([details](/docs/enterprise/lifecycle#what-ensure-does-with-the-config)).
+administrator config ([details](/docs/enterprise/lifecycle#what-ensure-does-with-the-config)).
 [Lifecycle](/docs/enterprise/lifecycle) covers
 [upgrade](/docs/enterprise/lifecycle#upgrade),
 [roll back](/docs/enterprise/lifecycle#roll-back),
@@ -182,4 +160,4 @@ administrator config; `ensure` migrates an older `config_version` and keeps a ba
 [repair](/docs/enterprise/lifecycle#repair) and
 [uninstall](/docs/enterprise/lifecycle#uninstall).
 
-Next: [Install with any MDM](/docs/enterprise/mdm) to deploy the pilot ring.
+Next: [Install with an MDM](/docs/enterprise/mdm) to deploy the pilot ring.

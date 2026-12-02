@@ -46,12 +46,14 @@ def test_tetragon_detection_names_the_mode_argument():
 
 @pytest.mark.parametrize("path", [
     "observability/webhooks.mdx",
-    "policies/cel/engine.mdx",
-    "policies/cel/authoring.mdx",
-    "policies/creator.mdx",
+    "guardrail/cel-engine.mdx",
+    "guardrail/cel.mdx",
+    "guardrail/creator.mdx",
 ])
 def test_bash_examples_disclose_the_shell_before_commands(path):
     text = page(path)
+    if "```bash" not in text:
+        return  # no shell example to disclose
     before_first_shell = text.split("```bash", 1)[0]
     assert "Bash" in before_first_shell and "Windows" in before_first_shell
 
@@ -59,7 +61,8 @@ def test_bash_examples_disclose_the_shell_before_commands(path):
 @pytest.mark.parametrize("path, required, forbidden", [
     ("connectors/hermes.mdx", "whitespace can change", "keeping every byte outside"),
     ("connectors/devin.mdx", "comments and formatting are removed", "Foreign hook groups and JSONC content are kept"),
-    ("policies/deterministic-detection.mdx", "Go 1.26.4", "go test -timeout 30m ./internal/actionfacts ./internal/guardrail ./internal/gateway"),
+    # The repository-check instructions for contributors left the detection reference on purpose.
+    ("guardrail/deterministic-detection.mdx", "Deterministic detection reference", "go test -timeout 30m ./internal/actionfacts ./internal/guardrail ./internal/gateway"),
     ("guardrail/user-and-group-policies.mdx", "`invalid_arguments`", "forbidden key fails with `config_invalid`"),
     ("connectors/kiro.mdx", "setup kiro --workspace", "set `claw.workspace_dir` to the project root before setup"),
     ("stories/cursor-secret-exfil.mdx", "tilde", "recorded as CRITICAL but not blocked"),
@@ -67,8 +70,8 @@ def test_bash_examples_disclose_the_shell_before_commands(path):
     ("enterprise/troubleshooting.mdx", "`doctor` is unavailable", "Where the `defenseclaw` CLI is present, doctor shows"),
     ("enterprise/configuration.mdx", "outage", "does not override fail-closed gateway peer verification when the gateway is down"),
     ("enterprise/configuration.mdx", "enterprise macos verify", "`enterprise verify`"),
-    ("segmentation.mdx", "effective hook fail mode", "Open: the call runs and the failure is recorded"),
-    ("guardrail/index.mdx", "defenseclaw-hook.exe", ""),
+    ("segmentation.mdx", "in observe and action mode alike", "Open: the call runs and the failure is recorded"),
+    ("connectors/claudecode.mdx", "defenseclaw-hook.exe", ""),
     ("connectors/devin.mdx", "comments and formatting are removed", "JSONC content in those files are kept"),
     ("connectors/antigravity.mdx", "`guardrail disable` and `setup remove antigravity` also remove `~/.defenseclaw/hooks/antigravity-hook.sh`", "as an inert stub"),
     ("connectors/devin.mdx", "If setup cannot edit the project file in place, for example when it has a duplicate top-level key, it writes it back as JSON too, so its comments, formatting and BOM are removed", None),
@@ -88,7 +91,7 @@ def test_env_pipe_lists_only_the_shipped_exfil_rule():
 
 
 def test_effective_connector_example_matches_its_yaml():
-    text = page("policies/thresholds.mdx")
+    text = page("guardrail/thresholds.mdx")
     configs = re.findall(r"```yaml[^\n]*\n(.*?)```", text, re.S)
     config = next(yaml.safe_load(c) for c in configs if "contractors:" in c)
     output = re.search(r"\$ defenseclaw config get guardrail\.connectors\.codex\.block_at --effective[^\n]*\n\(source: [^\n]+\)\n(\w+)", text)

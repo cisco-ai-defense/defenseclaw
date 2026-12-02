@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it, test } from 'node:test';
 import contracts from '../../cli/defenseclaw/inventory/hook_contracts.json' with { type: 'json' };
-import { connectorById, supportMatrix, withUnlistedPreview } from '../data/support-matrix';
+import { connectorById, STATUS_LABEL, supportMatrix, withUnlistedPreview } from '../data/support-matrix';
 import { HOME_CONNECTORS, HOME_TILES, AGENT_COUNT } from '../components/home/home-data';
 
 describe('support matrix statuses kept outside the generated block', () => {
@@ -22,6 +22,41 @@ describe('support matrix statuses kept outside the generated block', () => {
     const acp = supportMatrix.features.find((feature) => feature.id === 'acp');
     assert.ok(acp, 'acp feature row');
     for (const status of Object.values(acp.enterprise)) assert.notEqual(status, 'not-offered');
+  });
+});
+
+describe('support matrix labels and owner rulings', () => {
+  it('prints only the four status labels', () => {
+    assert.deepEqual(Object.values(STATUS_LABEL), ['Supported', 'Preview', 'Unsupported', 'Not offered']);
+  });
+
+  // Owner rulings on the 1.0.11 live checks: Galileo is Preview; Splunk HEC and
+  // webhooks are Supported in both editions; the Splunk local and Observability
+  // Cloud routes are Preview per user and Not offered on managed computers.
+  for (const [id, oss, enterprise] of [
+    ['galileo', 'preview', 'preview'],
+    ['splunk', 'supported', 'supported'],
+    ['splunk-preview', 'preview', 'not-offered'],
+    ['webhooks', 'supported', 'supported'],
+  ] as const) {
+    it(`labels ${id} ${oss} per user and ${enterprise} on managed computers`, () => {
+      const row = supportMatrix.features.find((feature) => feature.id === id);
+      assert.ok(row, `${id} feature row`);
+      for (const status of Object.values(row.oss)) assert.equal(status, oss, `${id} oss`);
+      for (const status of Object.values(row.enterprise)) assert.equal(status, enterprise, `${id} enterprise`);
+    });
+  }
+
+  // Owner ruling on the 1.0.11 live checks: Kiro on managed macOS is Supported;
+  // Kiro on managed Linux and Cursor on managed macOS stay Preview.
+  it('labels Kiro supported on managed macOS and keeps the untested managed cells preview', () => {
+    const kiro = connectorById('kiro');
+    const cursor = connectorById('cursor');
+    assert.ok(kiro && cursor);
+    assert.equal(kiro.enterprise.macos.status, 'supported');
+    assert.equal(kiro.enterprise.linux.status, 'preview');
+    assert.equal(kiro.enterprise.windows.status, 'supported');
+    assert.equal(cursor.enterprise.macos.status, 'preview');
   });
 });
 
@@ -47,7 +82,7 @@ test('OpenCode V2 live certification reaches every displayed platform (GAP-0552)
     assert.equal(opencode.enterprise[os].status, 'supported');
     assert.equal(home.os[os], 'supported');
   }
-  assert.match(opencode.versionNote ?? '', /2\.0\.0 up to 2\.3\.0.*untested newer versions/);
+  assert.match(opencode.versionNote ?? '', /2\.0\.0 up to 2\.3\.0.*newer than the contract/);
   const connectorPage = readFileSync(new URL('../content/docs/connectors/opencode.mdx', import.meta.url), 'utf8');
   const compatibilityPage = readFileSync(new URL('../content/docs/connectors/compatibility.mdx', import.meta.url), 'utf8');
   assert.match(connectorPage, /\| macOS and Linux \| \*\*Supported\*\*/);
@@ -86,7 +121,7 @@ test('Claude Cowork support matrix labels every route on every OS', () => {
   assert.match(section, /^\| Route \| Linux \| macOS \| Windows \|$/m);
   assert.match(section, /^\| Per user \(open source\)[^|]*\| Preview \| Supported \| Supported \|$/m);
   assert.match(section, /^\| Managed computer \(enterprise standalone\)[^|]*\| Preview \| Supported \| Supported \|$/m);
-  assert.match(section, /Cowork on Linux is not certified/);
+  assert.match(section, /Cowork on Linux is \*\*Preview\*\*/);
 });
 
 test('Landing connector grid has a Claude Cowork tile with the support matrix labels', () => {

@@ -13,7 +13,7 @@ const ICONS = {
 const COMPACT_LABEL: Record<Status, string> = {
   supported: 'Supported',
   preview: 'Preview',
-  unsupported: 'No',
+  unsupported: 'Unsupported',
   'not-offered': '',
 };
 

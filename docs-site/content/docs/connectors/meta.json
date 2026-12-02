@@ -10,17 +10,19 @@
     "cowork",
     "cowork-vm-sensor",
     "codex",
-    "openclaw",
-    "openclaw-integration",
+    "copilot",
     "cursor",
-    "hermes",
+    "devin",
+    "antigravity",
+    "kiro",
     "opencode",
     "amp",
-    "copilot",
-    "antigravity",
-    "devin",
-    "kiro",
-    "agent-gateway",
-    "zeptoclaw"
+    "hermes",
+    "---Gateways and proxies---",
+    "openclaw",
+    "openclaw-advanced-setup",
+    "openclaw-integration",
+    "zeptoclaw",
+    "agent-gateway"
   ]
 }

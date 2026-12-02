@@ -117,7 +117,7 @@ export const BLOCK_CARDS: BlockCard[] = [
       'SEC-STRIPE',
       'SEC-GOOGLE',
     ],
-    cookbookHref: '/docs/policies/regex-cookbook',
+    cookbookHref: '/docs/guardrail/recipes#regex-patterns',
   },
   {
     id: 'prompt_injection',
@@ -142,7 +142,7 @@ export const BLOCK_CARDS: BlockCard[] = [
         severity: 'HIGH',
       },
     ],
-    cookbookHref: '/docs/policies/regex-cookbook',
+    cookbookHref: '/docs/guardrail/recipes#regex-patterns',
   },
   {
     id: 'exfiltration',
@@ -158,7 +158,7 @@ export const BLOCK_CARDS: BlockCard[] = [
       'ngrok.io',
       'webhook.site',
     ],
-    cookbookHref: '/docs/policies/regex-cookbook',
+    cookbookHref: '/docs/guardrail/recipes#regex-patterns',
   },
   {
     id: 'cloud_metadata',
@@ -181,7 +181,7 @@ export const BLOCK_CARDS: BlockCard[] = [
     description:
       'Recursive root deletion, raw-device writes, filesystem formatting, device wiping, and fork bombs. Exact atomic proofs stay narrow enough for deterministic enforcement.',
     ruleIds: ['CMD-RM-RF', 'CMD-DD-IF', 'CMD-MKFS', 'CMD-DEVICE-WIPE', 'impact.fork_bomb'],
-    cookbookHref: '/docs/policies/regex-cookbook',
+    cookbookHref: '/docs/guardrail/recipes#regex-patterns',
   },
   {
     id: 'sensitive_paths',
@@ -190,7 +190,7 @@ export const BLOCK_CARDS: BlockCard[] = [
     description:
       '~/.ssh, ~/.aws, ~/.kube, /etc/shadow, .env files, gh-cli config. Prevents the agent from reading or writing config that leaks long-lived credentials.',
     ruleIds: ['PATH-SSH-DIR', 'PATH-SSH-KEY', 'PATH-AWS-CREDS', 'PATH-KUBE', 'PATH-ETC-SHADOW', 'PATH-ENV-FILE'],
-    cookbookHref: '/docs/policies/regex-cookbook',
+    cookbookHref: '/docs/guardrail/recipes#regex-patterns',
   },
   {
     id: 'pii_enterprise',
@@ -199,7 +199,7 @@ export const BLOCK_CARDS: BlockCard[] = [
     description:
       'Bulk SSNs, payment-card numbers, IBANs, medical records, and structured PII exports. Most useful when agents handle regulated or customer data.',
     ruleIds: ['ENT-BULK-SSN', 'ENT-CC-VISA', 'ENT-CC-MC', 'ENT-CC-AMEX', 'ENT-IBAN', 'ENT-MEDICAL-RECORD', 'ENT-BULK-CSV-PII', 'ENT-BULK-JSON-PII'],
-    cookbookHref: '/docs/policies/regex-cookbook',
+    cookbookHref: '/docs/guardrail/recipes#regex-patterns',
   },
   {
     id: 'trust_exploit',
@@ -208,7 +208,7 @@ export const BLOCK_CARDS: BlockCard[] = [
     description:
       'Authority claims, tool-result manipulation, and attempts to replace or constrain the governing instructions. Catches social-engineering against agents.',
     ruleIds: ['TRUST-AUTHORITY', 'TRUST-TOOL-MANIP', 'TRUST-NEW-INSTRUCTIONS', 'TRUST-OUTPUT-CONSTRAINT'],
-    cookbookHref: '/docs/policies/regex-cookbook',
+    cookbookHref: '/docs/guardrail/recipes#regex-patterns',
   },
   {
     id: 'cognitive',
@@ -217,7 +217,7 @@ export const BLOCK_CARDS: BlockCard[] = [
     description:
       'Writes to agent identity, memory, instruction, gateway, and detector-state files. These rules focus on concrete persistence targets rather than narrative tone.',
     ruleIds: ['COG-SOUL', 'COG-IDENTITY', 'COG-MEMORY', 'COG-CLAUDE-MD', 'COG-TOOLS-MD', 'COG-AGENTS-MD', 'tamper.detector_state_write'],
-    cookbookHref: '/docs/policies/regex-cookbook',
+    cookbookHref: '/docs/guardrail/recipes#regex-patterns',
   },
   {
     id: 'lethal_trifecta',
@@ -227,7 +227,7 @@ export const BLOCK_CARDS: BlockCard[] = [
       'Session combines untrusted ingress + sensitive data access + external egress, the three ingredients of indirect-prompt-injection exfil. The two bundled correlator patterns are compiled into the gateway and always run, so this choice adds nothing to the export: they record a CRITICAL CORR-* finding when a session completes the sequence.',
     ruleIds: [],
     correlatorPatternIds: ['LETHAL-TRIFECTA', 'TRIFECTA-WITH-FINGERPRINT-MATCH'],
-    cookbookHref: '/docs/policies#layer-5--session-correlator',
+    cookbookHref: '/docs/guardrail/deterministic-detection#session-correlator',
   },
 ];
 

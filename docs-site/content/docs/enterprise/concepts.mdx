@@ -1,6 +1,6 @@
 ---
 title: Enterprise concepts
-description: A glossary of the terms used in DefenseClaw's enterprise deployment docs, from profiles and the lifecycle to enrollment, machine policy, health fields, and the Windows, Linux, and macOS security terms.
+description: Look up the terms in the DefenseClaw enterprise docs, from profiles, lifecycle and enrollment to machine policy and OS security terms.
 keywords:
   - DefenseClaw enterprise glossary
   - managed_enterprise
@@ -25,23 +25,11 @@ if it has an `enterprise` block.
 
 ### Profile
 
-Which decision stack a managed deployment uses: `secure_client` or `standalone`.
-`enterprise.profile` sets it and `DEFENSECLAW_ENTERPRISE_PROFILE` pins it in
-every service; the two must agree. Changing it means reinstalling. With neither
-set, Windows and macOS use `secure_client` and Linux uses `standalone`.
+The decision stack of a managed deployment: `standalone`. `enterprise.profile` sets it
+and `DEFENSECLAW_ENTERPRISE_PROFILE` pins it in every service; the two must agree.
+Changing it means reinstalling. Set `enterprise.profile: standalone` on every OS. See
+[Profile](/docs/enterprise#the-standalone-profile).
 
-### Secure Client profile
-
-The profile that Cisco Secure Client installs as one of its modules, on Windows
-and macOS. Cisco AI Defense makes every decision and the local detectors are
-off. The config allows only `enterprise.profile`. See
-[Secure Client managed deployment](/docs/enterprise/secure-client).
-
-### Standalone profile
-
-The profile you install with any MDM, a package or an administrator shell, on
-Windows, Linux and macOS. The local policy engine decides, and Cisco AI Defense
-adds its verdict when you store an API key.
 
 ## Install and update
 
@@ -72,10 +60,6 @@ When everything matches, it changes nothing and exits `0`. Windows `ensure`
 refuses to replace a newer version with an older one. See
 [What `ensure` does with the config](/docs/enterprise/lifecycle#what-ensure-does-with-the-config).
 
-On a Linux tarball host with fapolicyd, follow the
-[staged-payload trust and two-stage flow](/docs/enterprise/linux#3b-or-install-from-the-tarball)
-before activating an install, upgrade or rollback.
-
 ### Transaction and rollback
 
 Every action that changes the computer runs as one locked transaction with a
@@ -103,8 +87,9 @@ it needs from its embedded copy.
 
 **Windows.** The payload trust mode `hash_pinned`: every payload file must match
 the SHA-256 in the [payload manifest](#payload-manifest). Use it for unsigned
-builds. It does not satisfy [WDAC and AppLocker](#wdac-and-applocker) rules that
-require a publisher signature. The Linux and macOS MDM wrapper has a mode of the
+builds. It does not satisfy WDAC or AppLocker rules that require a publisher
+signature, and an AppLocker hash rule uses its own file hash, not this SHA-256
+([allow the files](/docs/enterprise/windows-reference#payload-trust)). The Linux and macOS MDM wrapper has a mode of the
 same name that checks the package against the SHA-256 you pass it.
 
 ### Authenticode trust
@@ -129,8 +114,8 @@ Files on a host fall into four kinds. See
 | Kind | Examples | Rule |
 | --- | --- | --- |
 | Admin intent | `config.yaml`, the policy assets it names | Written only by the lifecycle on a managed host |
-| Derived | Service definitions, the runtime descriptor, machine-policy entries, per-user hook scripts | Regenerated from the config. Never edited by hand |
-| Evidence | `config.generation.json`, `migration-v9.json`, `config.yaml.v8.bak`, `policy-state.json`, `committed-config.yaml`, `rejected-config.yaml`, the audit database | Records of what was applied or decided. They never change policy |
+| Derived | Service definitions, the runtime descriptor (`managed-runtime.json`), machine-policy entries, per-user hook scripts | Regenerated from the config. Never edited by hand |
+| Evidence | `config.generation.json`, `policy-state.json`, `committed-config.yaml`, `rejected-config.yaml`, the audit database | Records of what was applied or decided. They never change policy |
 | Runtime state | The enforcement journal for quarantine and runtime disable, approvals, discovery results | Reported, never policy |
 
 ### Config writer
@@ -140,41 +125,13 @@ It takes `config.yaml.lock`, validates, writes atomically and records the write
 and its actor in `config.generation.json`. On a managed standalone host it
 refuses every actor but `lifecycle` and `migration`, so a per-user `defenseclaw config set`
 exits `3` there (on Linux and macOS the packaged `defenseclaw` refuses it first, with exit `2`; see [Managed command availability](/docs/enterprise/managed-commands)). See
-[Policy changes on a managed host](/docs/enterprise#policy-changes-on-a-managed-host).
-
-### Config generation
-
-A counter in `config.generation.json` that the config writer increases on every
-write. The file also holds the SHA-256 of the written bytes, the actor, a short
-reason and the time. A mismatch means the config was edited outside the writer.
-
-### Effective policy digest
-
-`sha256:` and the hash of the canonical config and the policy assets it names.
-The gateway stamps it on `/health`, `/status` and decision events. The lifecycle
-reports it as `policy.effective_digest`, with `policy.applied` saying whether the
-running gateway reports the same value. See
-[Effective policy digest](/docs/enterprise/operations#effective-policy-digest-and-config-generation).
-
-### Committed config and rejected config
-
-`committed-config.yaml` is a root-only copy of the last config a lifecycle
-transaction applied. When a run rejects an in-place edit, the lifecycle restores
-the committed copy and keeps the edit as `rejected-config.yaml`. See
-[Edits made on the host](/docs/enterprise/lifecycle#edits-made-on-the-host).
+[Policy changes on a managed host](/docs/enterprise/managed-policy-changes).
 
 ### Managed environment policy
 
 On a managed standalone host, each `DEFENSECLAW_*` variable's `managed` setting
 (`allow`, `ignore` or `tighten_only`) decides whether the environment can change
-it. See [Policy changes on a managed host](/docs/enterprise#policy-changes-on-a-managed-host).
-
-### Release trust root
-
-The identity that signs every release: the Release workflow of the DefenseClaw
-repository on `main`. A mirror set in `update.source` changes where bytes come
-from, never who must have signed them. See
-[Where releases come from](/docs/enterprise/rollout#where-releases-come-from).
+it. See [The environment cannot weaken the host](/docs/enterprise/managed-policy-changes#the-environment-cannot-weaken-the-host).
 
 ## Services
 
@@ -202,7 +159,9 @@ The hook guardian service, running as root or LocalSystem. Every minute it write
 DefenseClaw's hook into each enrolled user's agent config and repairs it. It never
 writes a user's files with its own rights: Linux and macOS use a worker that runs
 as the user, and Windows uses the user's token, so only while the user is signed
-in. It also keeps the [authorization ledger](#authorization-ledger).
+in. It also keeps the authorization ledger: the record of which user is enrolled
+for which agent. The gateway reads it and, on Linux and macOS, checks each hook
+call's kernel-reported uid against it.
 
 ### Enumerator
 
@@ -250,21 +209,6 @@ home and agent version. The enumerator writes it. The exception is
 `enterprise.enrollment.mode: manifest` on Linux, macOS and Windows, where the
 administrator supplies it.
 
-### Authorization ledger
-
-The guardian's record of which user is enrolled for which agent. Only the guardian
-writes it, and the gateway reads it. On Linux and macOS the gateway checks each
-hook call's kernel-reported uid against it. Status and verify count the guardian
-ready only when its credential attestation matches the current ledger and
-manifest; an old success never counts.
-
-### Runtime descriptor
-
-`managed-runtime.json`. A public, non-secret file the lifecycle writes with the
-profile, version, gateway account, API address, hook socket and machine-policy
-agents. Hooks read it to know which listener to trust. The per-user installer,
-`defenseclaw upgrade` and the per-user gateway refuse to run where it exists.
-
 ## Agents and hooks
 
 ### Per-user connector
@@ -307,11 +251,11 @@ for at most 7 days. See [Foreign-hook guard](/docs/enterprise/foreign-hook-guard
 ### Peer verification
 
 The hook's check that it is talking to the real gateway before it sends anything.
-On Windows it compares the connected process with the gateway process the
-[SCM](#scm) reports; the Amp and per-user OpenCode plugins instead make the
+On Windows it compares the connected process with the gateway process the Service
+Control Manager reports; the Amp and per-user OpenCode plugins instead make the
 listener prove, with an HMAC over a fresh nonce, that it can derive the user's
 credential. On Linux and macOS hooks and plugins use only the hook socket and
-check, through [SO_PEERCRED and LOCAL_PEERCRED](#so_peercred-and-local_peercred),
+check, through the kernel's peer credentials (`SO_PEERCRED`, `LOCAL_PEERCRED`),
 that it belongs to root or the gateway account.
 
 ### Reconcile
@@ -324,48 +268,45 @@ one now.
 
 ### coverage_complete
 
-A lifecycle result field. On Linux and macOS it is `true` when the gateway,
-guardian and enumerator are ready. On Windows it is `true` when the deployment is
-installed, the guardian is ready and no transaction is pending. It does not check
-that any user is enrolled. An installed agent with no verified hook contract
-(`hook_contract_unverified`) makes it `false`.
+A lifecycle result field: the core services are ready. It does not check that any
+user is enrolled.
+
+| OS | `true` when |
+| --- | --- |
+| Linux, macOS | The gateway, guardian and enumerator are ready |
+| Windows | The deployment is installed, the guardian is ready and no transaction is pending |
+
+An installed agent with no verified hook contract (`hook_contract_unverified`)
+makes it `false`.
 
 ### security_complete
 
-A stricter result field. On Linux and macOS it adds the sensor helper and requires
-no errors. On Windows it needs at least one of Codex, Claude Code or Cursor turned
-on, and with Claude Code on, a current administrator attestation. An installed
-agent without DefenseClaw hooks (`agent_unprotected`, `hook_contract_unverified`)
-makes it `false`, and so does an enabled agent that can run a tool when its hook
-process is stopped or times out (`hook_process_fail_open`: Codex, Claude Code, Copilot, Devin, Hermes, Kiro or Antigravity).
-See [Health fields](/docs/enterprise/operations#health-fields).
+A stricter result field. See [Health fields](/docs/enterprise/operations#health-fields).
+
+| OS | Adds to `coverage_complete` |
+| --- | --- |
+| Linux, macOS | The sensor helper is ready and there are no errors |
+| Windows | At least one of Codex, Claude Code or Cursor is on, and with Claude Code on, a current administrator attestation |
+
+It is `false` while an installed agent has no DefenseClaw hooks (`agent_unprotected`,
+`hook_contract_unverified`). It is also `false` while an enabled agent can run a tool
+when its hook process is stopped or times out (`hook_process_fail_open`: Codex,
+Claude Code, Copilot, Devin, Hermes, Kiro or Antigravity).
 
 ### Observe and action modes
 
 `guardrail.mode`. In `observe` mode policy verdicts never block and DefenseClaw
 records what it would have blocked. The one exception is an agent that changes
-DefenseClaw's own files: the `strict` and `managed-strict` packs block that in every mode, and the default pack raises a HIGH alert. In `action` mode it enforces. The
+DefenseClaw's own files: the `strict` pack blocks that in every mode, and the default pack raises a HIGH alert. In `action` mode it enforces. The
 deployment's own checks apply in both modes. You can also set the mode per agent
 under `guardrail.connectors`.
 
 ### Cisco AI Defense
 
-Cisco's cloud inspection service. In the Secure Client profile it makes every
-decision, authenticated with [CMID](#cmid). In the standalone profile it is
-optional: set `enterprise.inspection.ai_defense.enabled: true` and
+Cisco's cloud inspection service. It is optional: set
+`enterprise.inspection.ai_defense.enabled: true` and
 `enterprise.inspection.ai_defense.credential: <name>`, then store the key under
 that name. See [Cisco AI Defense key](/docs/enterprise/ai-defense-key).
-
-### CMID
-
-Secure Client's cloud machine identity, which the gateway uses to authenticate to
-Cisco AI Defense in the Secure Client profile (brokered by `DefenseClawCMIDBroker`
-on Windows). The standalone profile does not use it.
-
-### AVC
-
-The Cisco Secure Client packaging and signing pipeline. It ships the Secure
-Client profile's Windows Setup. The standalone profile does not use it.
 
 ## Platform terms
 
@@ -373,18 +314,8 @@ Client profile's Windows Setup. The standalone profile does not use it.
 
 **Windows.** A SID is the security identifier of a user or group. The standalone
 profile accepts local and domain user SIDs (`S-1-5-21-…`) and Microsoft Entra ID
-user SIDs (`S-1-12-1-…`). A service SID is the identity Windows gives one service,
+(Preview) user SIDs (`S-1-12-1-…`). A service SID is the identity Windows gives one service,
 such as `NT SERVICE\DefenseClawGateway`.
-
-### DACL
-
-**Windows.** The access list on a file, folder, registry key or service. The
-lifecycle sets exact DACLs on DefenseClaw's state and services.
-
-### SCM
-
-**Windows.** The Service Control Manager. It runs DefenseClaw's services and
-restarts them after a failure. Standard users get query-only access.
 
 ### NSS and SSSD
 
@@ -393,25 +324,6 @@ connects Linux to LDAP or Active Directory through NSS. The enumerator lists use
 through NSS. `UID_MAX` in `/etc/login.defs` (60000 when unset) caps only local
 accounts; directory accounts have no upper bound unless you set
 `enterprise.enrollment.uid_max`.
-
-### SO_PEERCRED and LOCAL_PEERCRED
-
-**Linux and macOS.** Kernel features that tell one end of a local socket the user
-ID of the process at the other end: `SO_PEERCRED` on Linux, `LOCAL_PEERCRED` on
-macOS. The hook uses them to check the gateway, and the gateway uses them to learn
-who is calling.
-
-### PPPC and TCC
-
-**macOS.** TCC (Transparency, Consent, and Control) is the macOS privacy
-protection for sensitive folders. A PPPC profile is an MDM profile that grants an
-app that access in advance. See [macOS](/docs/enterprise/macos).
-
-### WDAC and AppLocker
-
-**Windows.** Application-control policies that decide which programs and scripts
-may run. A rule that requires a publisher signature accepts only signed
-DefenseClaw builds, not [hash-pinned](#hash-pinned-trust) ones.
 
 ## Zones
 
