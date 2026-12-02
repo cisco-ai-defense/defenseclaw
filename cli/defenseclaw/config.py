@@ -1307,10 +1307,11 @@ def is_bedrock_model_id(model: str) -> bool:
 
 # Recognized "provider/" prefixes understood by both the Go gateway
 # (Bifrost routes by the provider prefix) and by the Python scanners
-# (LiteLLM accepts the same "provider/model" shape). Anything outside
-# this set triggers a one-shot warning so typos surface early. Keep in
-# lockstep with recognizedLLMProviders in internal/config/config.go.
-_RECOGNIZED_LLM_PROVIDERS = frozenset(
+# (LiteLLM accepts the same "provider/model" shape).
+_OPENAI_COMPATIBLE_PROVIDERS = frozenset({"openai-compatible", "custom-openai"})
+
+# Keep in lockstep with recognizedLLMProviders in internal/config/config.go.
+_RECOGNIZED_LLM_PROVIDERS = _OPENAI_COMPATIBLE_PROVIDERS | frozenset(
     {
         "openai",
         "anthropic",
@@ -1343,8 +1344,8 @@ _LOCAL_LLM_PROVIDERS = frozenset({"ollama", "vllm", "lm_studio", "lmstudio", "lo
 
 # Providers that speak the OpenAI chat-completions route (<base>/v1/chat/completions).
 # Keep in step with openAIStyleLLMProviders in internal/config/config.go.
-_OPENAI_STYLE_LLM_PROVIDERS = frozenset(
-    {"openai", "openai-compatible", "custom-openai", "vllm", "lm_studio", "lmstudio", "local"}
+_OPENAI_STYLE_LLM_PROVIDERS = (
+    frozenset({"openai", "vllm", "lm_studio", "lmstudio", "local"}) | _OPENAI_COMPATIBLE_PROVIDERS
 )
 
 _warned_llm_prefixes: set[tuple[str, str]] = set()
@@ -1365,7 +1366,7 @@ def _maybe_warn_unknown_provider(prefix: str, component_path: str, instance_name
     _warned_llm_prefixes.add(key)
     _log.warning(
         "config: unknown LLM provider prefix %r for %s — expected one of "
-        "openai/anthropic/azure/gemini/gemini-openai/vertex_ai/bedrock/"
+        "openai/openai-compatible/custom-openai/anthropic/azure/gemini/gemini-openai/vertex_ai/bedrock/"
         "groq/mistral/cohere/ollama/vllm/deepseek/xai/fireworks_ai/"
         "perplexity/huggingface/replicate/openrouter/together_ai/cerebras/"
         "lm_studio/local. Gateway (Bifrost) and scanners (LiteLLM) may "

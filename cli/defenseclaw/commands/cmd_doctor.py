@@ -14746,9 +14746,8 @@ def _check_llm_reachable(cfg, r: _DoctorResult) -> None:
 
     Complements :func:`_check_llm_api_key`: where that probe asserts the
     key is *plausible* against provider-specific introspection endpoints,
-    this probe sends a single ``max_tokens=1`` chat to LiteLLM with the
-    full resolved provider routing — exactly the path the gateway and
-    scanners exercise at runtime. Skipped when the guardrail is off or
+    this probe sends a single ``max_tokens=1`` chat to the resolved
+    provider endpoint. Skipped when the guardrail is off or
     the model is unset because there's nothing meaningful to ping.
 
     Implementation detail: ``defenseclaw.llm.ping`` returns
