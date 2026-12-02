@@ -94,24 +94,31 @@ func TestJudgeUnavailableHookOutputWithAnotherVerdictReason(t *testing.T) {
 
 func TestJudgeUnavailableHookOutputKeepsMatchedRule(t *testing.T) {
 	const privateTitle = "private draft from the request"
-	v := judgeNoVerdictFailClosedVerdict(judgeNoVerdictStrict, judgeFallbackError)
-	local := &ToolInspectVerdict{Reason: "matched: FIXTURE-RULE:" + privateTitle}
-	reason := mergeWithJudgeVerdict(local, v).Reason
-	for _, event := range []string{"PreToolUse", "UserPromptSubmit"} {
-		t.Run(event, func(t *testing.T) {
-			claude := claudeCodeResponseFor(claudeCodeHookRequest{HookEventName: event},
-				v.Action, v.Action, v.Severity, reason, v.Findings, "action", false)
-			codex := codexResponseFor(event, v.Action, v.Action, v.Severity, reason, v.Findings, "action", false)
+	for _, tc := range []struct{ event, localAction, ruleID string }{
+		{"PreToolUse", guardrailActionBlock, "PATH-SSH-KEY"},
+		{"UserPromptSubmit", guardrailActionAlert, "FIXTURE-RULE"},
+	} {
+		t.Run(tc.event, func(t *testing.T) {
+			v := judgeNoVerdictFailClosedVerdict(judgeNoVerdictStrict, judgeFallbackError)
+			local := &ToolInspectVerdict{Action: tc.localAction, Reason: "matched: " + tc.ruleID + ":" + privateTitle}
+			verdict := mergeWithJudgeVerdict(local, v)
+			if verdict.Action != guardrailActionBlock {
+				t.Fatalf("merged action = %q, want block", verdict.Action)
+			}
+			claude := claudeCodeResponseFor(claudeCodeHookRequest{HookEventName: tc.event},
+				verdict.Action, verdict.Action, verdict.Severity, verdict.Reason, verdict.Findings, "action", false)
+			codex := codexResponseFor(tc.event,
+				verdict.Action, verdict.Action, verdict.Severity, verdict.Reason, verdict.Findings, "action", false)
 			for name, output := range map[string]map[string]interface{}{
 				"Claude Code": claude.ClaudeCodeOutput, "Codex": codex.CodexOutput,
 			} {
 				message, _ := output["reason"].(string)
-				if event == "PreToolUse" {
-					message = hookDenyReason(t, v.Action, output)
+				if tc.event == "PreToolUse" {
+					message = hookDenyReason(t, verdict.Action, output)
 				} else if output["decision"] != "block" {
 					t.Errorf("%s hook output = %v, want native block", name, output)
 				}
-				if !strings.Contains(message, "FIXTURE-RULE") ||
+				if !strings.Contains(message, tc.ruleID) ||
 					!strings.Contains(message, "JUDGE-UNAVAILABLE") || strings.Contains(message, privateTitle) {
 					t.Errorf("%s deny reason = %q, want both rules without the untrusted title", name, message)
 				}
