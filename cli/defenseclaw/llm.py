@@ -736,6 +736,10 @@ def _ping_openai_compatible(
         model = bare_model
     if "\r" in api_key or "\n" in api_key:
         return (False, f"{label} API key is not a valid HTTP header value")
+    try:
+        api_key.encode("latin-1")
+    except UnicodeEncodeError:
+        return (False, f"{label} API key is not a valid HTTP header value")
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     try:
         response = requests.post(
@@ -747,8 +751,10 @@ def _ping_openai_compatible(
             timeout=timeout,
             allow_redirects=False,
         )
-    except (requests.exceptions.InvalidHeader, UnicodeEncodeError):
-        return (False, f"{label} API key is not a valid HTTP header value")
+    except UnicodeEncodeError:
+        if (proxy := env_proxy(llm_config)) is not None:
+            return (False, f"{label} proxy credentials are not a valid HTTP header value (from {proxy[1]})")
+        return (False, f"{label} request could not be encoded as HTTP headers")
     except ValueError:
         return (False, f"{label} base_url is malformed")
     except Exception as exc:
