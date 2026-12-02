@@ -162,6 +162,11 @@ func withVerifiedSession(ctx context.Context, session useridentity.SessionFacts)
 type llmEventIdentity struct {
 	Directory useridentity.DirectoryFacts
 	Session   useridentity.SessionFacts
+	// Actor is the verified Substrate actor whose registration names the
+	// person (substrateRequestIdentity): set only on a Substrate person's
+	// identity, so the actor UID rides on every record that names the person
+	// (rel-1-0-10:GAP-2337).
+	Actor hookV8SubstrateFields
 }
 
 // processOwnerIdentity is the directory identity of the gateway's own
@@ -367,6 +372,72 @@ var v8IdentityFieldNames = [...]string{
 	"DefenseClawSessionKind", "DefenseClawSessionKerberosPrincipal", "ClientAddress",
 }
 
+// v8SubstrateFieldNames are the generated input fields of the
+// correlation.sandbox Substrate actor attributes, in hookV8SubstrateFields
+// order (Runtime, Driver, Atespace, Actor, ActorUID, Template, BatchID,
+// KitVersion, ParentUID, RunMode), then ate.actor.uid (the actor UID again,
+// under Substrate's own name).
+var v8SubstrateFieldNames = [...]string{
+	"DefenseClawSandboxRuntime", "DefenseClawSandboxDriver", "DefenseClawSandboxSubstrateAtespace",
+	"DefenseClawSandboxSubstrateActor", "DefenseClawSandboxSubstrateActorUid", "DefenseClawSandboxSubstrateTemplate",
+	"DefenseClawSandboxSubstrateBatchID", "DefenseClawSandboxSubstrateKitVersion", "DefenseClawSandboxSubstrateParentUid",
+	"DefenseClawSandboxSubstrateRunMode", "AteActorUid",
+}
+
+// v8SubstrateFieldIndex caches, per generated input type, the index of each
+// Substrate actor field (or -1 when the family does not carry it).
+var v8SubstrateFieldIndex sync.Map // reflect.Type -> [len(v8SubstrateFieldNames)]int
+
+// applyTo sets the Substrate actor attributes on a generated builder input
+// (target: the addressable *Input struct) that carries correlation.sandbox:
+// a field the family lacks is skipped, and a field the emitter already set
+// is kept (the hook decision sets them itself). Nothing is set without the
+// actor UID.
+func (f hookV8SubstrateFields) applyTo(target reflect.Value) {
+	if !f.ActorUID.IsPresent() || target.Kind() != reflect.Struct {
+		return
+	}
+	// A record an emitter placed in another sandbox runtime keeps its own
+	// sandbox fields: none of the actor's is mixed into it.
+	if field := target.FieldByName("DefenseClawSandboxRuntime"); field.IsValid() {
+		if current, ok := field.Interface().(observability.Optional[string]); ok {
+			if runtime, present := current.Get(); present && runtime != "substrate" {
+				return
+			}
+		}
+	}
+	values := [...]observability.Optional[string]{
+		f.Runtime, f.Driver, f.Atespace, f.Actor, f.ActorUID, f.Template, f.BatchID, f.KitVersion, f.ParentUID,
+		f.RunMode, f.ActorUID,
+	}
+	t := target.Type()
+	var indexes [len(v8SubstrateFieldNames)]int
+	if cached, ok := v8SubstrateFieldIndex.Load(t); ok {
+		indexes = cached.([len(v8SubstrateFieldNames)]int)
+	} else {
+		for i, name := range v8SubstrateFieldNames {
+			indexes[i] = -1
+			if field, ok := t.FieldByName(name); ok && len(field.Index) == 1 {
+				indexes[i] = field.Index[0]
+			}
+		}
+		v8SubstrateFieldIndex.Store(t, indexes)
+	}
+	for i, index := range indexes {
+		if index < 0 || !values[i].IsPresent() {
+			continue
+		}
+		field := target.Field(index)
+		if !field.CanSet() || field.Type() != reflect.TypeOf(values[i]) {
+			continue
+		}
+		if current, ok := field.Interface().(observability.Optional[string]); ok && current.IsPresent() {
+			continue
+		}
+		field.Set(reflect.ValueOf(values[i]))
+	}
+}
+
 // v8IdentityFieldIndex caches, per generated input type, the index of each
 // identity field (or -1 when the family does not carry it).
 var v8IdentityFieldIndex sync.Map // reflect.Type -> [len(v8IdentityFieldNames)]int
@@ -399,6 +470,7 @@ func (id *llmEventIdentity) applyTo(input any) {
 			field.Set(reflect.ValueOf(values[i]))
 		}
 	}
+	id.Actor.applyTo(target)
 }
 
 func v8IdentityIndexes(t reflect.Type) [len(v8IdentityFieldNames)]int {

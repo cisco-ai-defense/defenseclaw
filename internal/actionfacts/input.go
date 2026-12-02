@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -110,10 +111,14 @@ func extractArgs(raw json.RawMessage) extractedInput {
 
 // patchSchema says the arguments are an apply_patch tool's (on), and the
 // working folder its drive-relative header names are placed against (cwd,
-// patchView).
+// patchView). codeBody says the tool is one ActionFacts has no argument
+// contract for (an MCP or other generic tool, !KnownTool), whose code
+// argument is the body the tool runs (codeBodyKey, rel-1-0-10:GAP-2336); a
+// closed shell or file contract keeps reading code as an unknown key.
 type patchSchema struct {
-	on  bool
-	cwd string
+	on       bool
+	cwd      string
+	codeBody bool
 }
 
 func extractArgsForTool(raw json.RawMessage, tool string) extractedInput {
@@ -304,7 +309,7 @@ func extractArgsForToolAt(raw json.RawMessage, tool, cwd string) extractedInput 
 		// provider command through generic command-field extraction.
 		return extractExactAWSCLIArgs(raw)
 	}
-	return extractArgsAtSchema(raw, 0, patchSchema{on: isApplyPatchTool(tool), cwd: cwd})
+	return extractArgsAtSchema(raw, 0, patchSchema{on: isApplyPatchTool(tool), cwd: cwd, codeBody: !KnownTool(tool)})
 }
 
 // exactTerminalKeystrokesTool identifies the one reviewed terminal-control
@@ -913,6 +918,7 @@ func extractJSONObject(
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
+	codeIsBody := patch.codeBody && !argumentsNamePlace(keys)
 
 	for _, key := range keys {
 		if strings.IndexByte(key, 0) >= 0 {
@@ -929,7 +935,7 @@ func extractJSONObject(
 			appendExtractedPatch(&out, text, patch.cwd)
 			continue
 		}
-		field, known := canonicalInputFieldName(key)
+		field, known := argumentFieldIn(key, codeIsBody)
 		if !known {
 			// ActionFacts uses closed schemas. Silently ignoring an unfamiliar
 			// field could turn an action-bearing request into a false complete
@@ -1107,6 +1113,76 @@ func extractJSONObject(
 		}
 	}
 	return out
+}
+
+// codeBodyKey is the argument key that carries a program body a code tool
+// runs (an MCP code runner, execute_code: {"code": TEXT}). On a tool
+// ActionFacts has no argument contract for it is a command body of the
+// object, as script is, unless the object also names a file target: then it
+// is that file's text ({"filePath": F, "code": TEXT}, an edit tool's
+// content), never a command (rel-1-0-10:GAP-2336).
+const codeBodyKey = "code"
+
+// argumentFieldIn is the field the reader reads key as; codeIsBody says the
+// object's code argument is a command body (codeBodyKey).
+func argumentFieldIn(key string, codeIsBody bool) (string, bool) {
+	if field, known := canonicalInputFieldName(key); known {
+		return field, true
+	}
+	if codeIsBody && key != "" && strings.TrimSpace(key) == key && strings.ToLower(key) == codeBodyKey {
+		return "command", true
+	}
+	return "", false
+}
+
+// argumentsNamePlace reports an argument object with a member that names a
+// file or network target: one the reader reads as a path, source,
+// destination, target or URL, or a key spelled as a file by its last words
+// (filename, file_name, fileName, notebook_path, target_file:
+// placeKeySuffixes, the shape of the tool table's path key suffixes). A
+// folder the code runs in (cwd, working_directory, work_dir, output_dir) is
+// no file target: a code runner's code stays its body there.
+func argumentsNamePlace(keys []string) bool {
+	for _, key := range keys {
+		switch field, _ := canonicalInputFieldName(key); field {
+		case "path", "source", "destination", "target", "url":
+			return true
+		}
+		name := placeKeyWords(key)
+		for _, suffix := range placeKeySuffixes {
+			if name == suffix || strings.HasSuffix(name, "_"+suffix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// placeKeyWords is key as lower-case words joined by _: - and a camelCase
+// boundary read as _ (targetFile, target-file and target_file are one).
+func placeKeyWords(key string) string {
+	var out strings.Builder
+	runes := []rune(strings.TrimSpace(key))
+	for i, r := range runes {
+		switch {
+		case r == '-':
+			out.WriteByte('_')
+		case unicode.IsUpper(r):
+			if i > 0 && (unicode.IsLower(runes[i-1]) || unicode.IsDigit(runes[i-1])) {
+				out.WriteByte('_')
+			}
+			out.WriteRune(unicode.ToLower(r))
+		default:
+			out.WriteRune(r)
+		}
+	}
+	return out.String()
+}
+
+// placeKeySuffixes are the last words of an argument key that names a file
+// (placeKeyWords; whole words: profile is no file).
+var placeKeySuffixes = []string{
+	"path", "paths", "file", "files", "filename", "filenames", "filepath", "pathname", "file_name", "file_path",
 }
 
 func canonicalInputFieldName(value string) (string, bool) {

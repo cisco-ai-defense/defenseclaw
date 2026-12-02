@@ -108,6 +108,40 @@ func ReadArgumentField(key string) (string, bool) {
 	return canonicalInputFieldName(key)
 }
 
+// ReadArgumentFieldIn is ReadArgumentField for a member of the argument
+// object (member keys keys) of a tool ActionFacts has no argument contract
+// for (!KnownTool): it is also the field of a key the reader reads by its
+// object there (code is a command body unless the object names a file
+// target, codeBodyKey).
+func ReadArgumentFieldIn(key string, keys []string) (string, bool) {
+	return argumentFieldIn(key, !argumentsNamePlace(keys))
+}
+
+// ArgumentValueField is the field the reader reads a value of field as. An
+// envelope field (nested: input, parameters, request; args) holding a
+// string that is not a JSON document is a command text, and one holding an
+// array is an argv (extractJSONValue): {"command": X, "args": "true"} names
+// the command twice. Any other value, and any other field, is field.
+func ArgumentValueField(field string, value any) string {
+	if field != "nested" && field != "args" {
+		return field
+	}
+	switch value := value.(type) {
+	case string:
+		trimmed := strings.TrimSpace(value)
+		switch {
+		case strings.HasPrefix(trimmed, "{"):
+			return field
+		case strings.HasPrefix(trimmed, "["):
+			return "argv"
+		}
+		return "command"
+	case []any:
+		return "argv"
+	}
+	return field
+}
+
 // ReadArgumentKeyRank is how directly the structured argument reading reads
 // an argument key: 0 for a key it reads as spelled (canonicalInputFieldName's
 // command, cmd, script, path, file_path, url, ... and the closed file-tool

@@ -1101,12 +1101,12 @@ def _fetch_checksums(repo: str, version: str, local_dir: str | None, workdir: st
 def _restore_rule_packs(
     repo: str, version: str, local_dir: str | None, workdir: str, result: ProfileRefreshResult | None = None
 ) -> None:
-    from defenseclaw.guardrail_profiles import restore_unedited_profiles, unedited_profiles
+    from defenseclaw.guardrail_profiles import restore_unedited_profiles, seeded_profiles
     from defenseclaw.migrations import _configured_policy_dir, _read_config_text
 
     data = _data_home()
     policy_dir = _configured_policy_dir(data, _read_config_text(_active_config_path()) or "")
-    if not unedited_profiles(policy_dir):
+    if not seeded_profiles(policy_dir):
         return
     name = f"defenseclaw-{version}-py3-none-any.whl"
     wheel = os.path.join(workdir, name)
@@ -1124,7 +1124,20 @@ def _restore_rule_packs(
         raise ShimError(f"{name} does not match checksums.txt")
     packs = os.path.join(workdir, "target-rule-packs")
     _extract_rule_packs(wheel, packs)
-    result = restore_unedited_profiles(policy_dir, os.path.join(data, "backups"), packs, result)
+    from defenseclaw.migrations import _guardrail_runtime_migration_is_managed, _path_within, _rebased_profile_copies
+
+    config_text = _read_config_text(_active_config_path()) or ""
+    guardrail_dir = os.path.join(policy_dir, "guardrail")
+    result = restore_unedited_profiles(
+        policy_dir,
+        os.path.join(data, "backups"),
+        packs,
+        result,
+        # As the upgrade's migrate does: nothing is put back in an administrator's folder or one outside the data home,
+        # and a folder the 1.0 migration made a rollback copy of stays whole.
+        seed_missing=not _guardrail_runtime_migration_is_managed(config_text) and _path_within(guardrail_dir, data),
+        frozen=frozenset(_rebased_profile_copies(_active_config_path(), guardrail_dir)),
+    )
     for error in result.errors:
         print(f"  ! Rule pack not replaced: {error}")
     if result.refreshed:
@@ -1132,8 +1145,15 @@ def _restore_rule_packs(
             f"  → Rule packs {', '.join(result.refreshed)} are DefenseClaw {version}'s again "
             f"(previous copies in {result.backup_dir})"
         )
-    if result.kept_modified:
-        print(f"  → Kept your edited rule packs {', '.join(result.kept_modified)}")
+    if result.seeded:
+        print(f"  → Rule packs {', '.join(result.seeded)} were missing and are DefenseClaw {version}'s again")
+    for name in result.kept_modified:
+        if name in result.kept_whole:
+            print(f"  → Kept rule pack {name} as it is ({result.kept_whole[name]})")
+        elif files := result.kept_files.get(name):
+            print(f"  → Kept your edited {', '.join(files)} in rule pack {name}")
+        else:
+            print(f"  → Kept your edited rule pack {name}")
 
 
 def _extract_rule_packs(wheel: str, destination: str) -> None:

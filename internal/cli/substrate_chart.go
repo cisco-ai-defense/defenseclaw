@@ -144,7 +144,10 @@ func init() {
 			func(ctx context.Context, plan setup.ChartPlan) (setup.StepReport, error) {
 				kube, err := substrateChartKube()
 				if err != nil {
-					return setup.StepReport{Step: "pre-rollback"}, err
+					// helm keeps this rollback as a pending-rollback revision
+					// whatever made the hook fail, so the recovery goes with
+					// every failure (GAP-0666, GAP-1174).
+					return setup.StepReport{Step: "pre-rollback"}, fmt.Errorf("%w. %s", err, setup.RefusedRollbackRecovery(plan))
 				}
 				return setup.PreRollback(ctx, plan, kube)
 			}),

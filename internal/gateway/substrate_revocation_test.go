@@ -186,6 +186,36 @@ func TestAdminRevokeUnknownPerson(t *testing.T) {
 	}
 }
 
+// TestGAP1185ListReadsTheLeader: --list on a replica that has not pulled
+// yet shows an end or a lift written through another replica (the leader
+// store), not the replica's older copy.
+func TestGAP1185ListReadsTheLeader(t *testing.T) {
+	f := newRevocationFixture(t, true)
+	list := func(what string) string {
+		t.Helper()
+		rec := f.do(t, f.admin, http.MethodGet, "/api/v1/substrate/admin/revocations", "p-admin", "")
+		if rec.Code != 200 {
+			t.Fatalf("%s: list %d %s", what, rec.Code, rec.Body)
+		}
+		return rec.Body.String()
+	}
+	// Another replica ends alice's sign-ins: only the leader store has it.
+	if _, err := f.store.Put(context.Background(), revocation.Entry{Person: "https://idp.example#alice", NotBefore: revocation.Watermark(time.Now())}); err != nil {
+		t.Fatal(err)
+	}
+	if body := list("after a revoke elsewhere"); !strings.Contains(body, `"person":"https://idp.example#alice"`) {
+		t.Fatalf("after a revoke elsewhere the list misses alice: %s", body)
+	}
+	// Another replica lifts it.
+	if _, err := f.store.Put(context.Background(), revocation.Entry{Person: "https://idp.example#alice", Lift: true}); err != nil {
+		t.Fatal(err)
+	}
+	if body := list("after a lift elsewhere"); strings.Contains(body, "#alice") {
+		t.Fatalf("after a lift elsewhere the list still names alice: %s", body)
+	}
+	f.want(t, "p-alice", 200, "", "alice after the lift")
+}
+
 func TestAdminRevocationsAdminOnly(t *testing.T) {
 	f := newRevocationFixture(t, true)
 	for _, m := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
