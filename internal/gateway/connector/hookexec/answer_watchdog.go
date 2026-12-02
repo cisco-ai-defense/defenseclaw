@@ -269,6 +269,7 @@ func ArmAnswerWatchdog(opts Options, payload []byte) *AnswerWatchdog {
 	if copilotVSCodeLocal(opts) {
 		sp = copilotVSCodeLocalSpec
 	}
+	sp = copilotLocalBindingCLIDelivery(&opts, sp, payload)
 	opts.Event = resolveHookEvent(opts.Event, payload)
 	deadline := answerDeadline(opts, opts.StartedAt)
 	if deadline.IsZero() {
