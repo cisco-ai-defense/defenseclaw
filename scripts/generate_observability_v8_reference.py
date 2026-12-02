@@ -346,6 +346,14 @@ def _reference_document(version: int) -> dict[str, Any]:
                         "cache_read_per_mtok": 0.1,
                         "cache_write_per_mtok": 1.25,
                         "reasoning_per_mtok": 5.0,
+                        "long_context": {
+                            "above_input_tokens": 100000,
+                            "input_per_mtok": 2.0,
+                            "output_per_mtok": 10.0,
+                            "cache_read_per_mtok": 0.2,
+                            "cache_write_per_mtok": 2.5,
+                            "reasoning_per_mtok": 10.0,
+                        },
                     }
                 ],
             },

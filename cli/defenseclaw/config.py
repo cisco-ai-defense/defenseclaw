@@ -3004,9 +3004,19 @@ class PriceRates:
 
 
 @dataclass
+class PriceLongContext(PriceRates):
+    """The long-context tier of a price row: the whole call is priced at these
+    rates when its prompt (input tokens, cached ones included) is over
+    ``above_input_tokens`` (mirrors ``config.LongContextPriceConfig``)."""
+
+    above_input_tokens: int = 0
+
+
+@dataclass
 class PriceEntry(PriceRates):
     provider: str = ""
     model: str = ""
+    long_context: PriceLongContext | None = None
 
 
 @dataclass
@@ -8895,12 +8905,30 @@ def _merge_rates(raw: Any, rates: type[PriceRates] = PriceRates, **extra: Any) -
     )
 
 
+def _merge_long_context(raw: Any) -> PriceLongContext | None:
+    """Parse one row's optional ``long_context`` tier; absent stays ``None``."""
+    if not isinstance(raw, dict):
+        return None
+    above = raw.get("above_input_tokens")
+    return _merge_rates(
+        raw,
+        PriceLongContext,
+        above_input_tokens=above if isinstance(above, int) and not isinstance(above, bool) else 0,
+    )
+
+
 def _merge_pricing(raw: Any) -> PricingConfig:
     """Parse ``observability.pricing``. Absent keys stay absent; no price is invented."""
     if not isinstance(raw, dict):
         return PricingConfig()
     models = [
-        _merge_rates(entry, PriceEntry, provider=str(entry.get("provider", "")), model=str(entry.get("model", "")))
+        _merge_rates(
+            entry,
+            PriceEntry,
+            provider=str(entry.get("provider", "")),
+            model=str(entry.get("model", "")),
+            long_context=_merge_long_context(entry.get("long_context")),
+        )
         for entry in (raw.get("models") or [])
         if isinstance(entry, dict)
     ]

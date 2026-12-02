@@ -119,11 +119,74 @@ func TestGAP2035FloorCheckNewerConfigKeyShapes(t *testing.T) {
 	}
 }
 
+func TestFloorCheckListItemKeysIntroducedIn1011(t *testing.T) {
+	for _, tc := range []struct {
+		name, key, config string
+		routingRule       bool
+	}{
+		{
+			name:   "budget warning",
+			key:    "routing.admin.budgets[0].warn_at_percent",
+			config: "routing:\n  admin:\n    budgets:\n      - {id: daily, warn_at_percent: 0}\n",
+		},
+		{
+			name:        "substrate-only rule",
+			key:         "routing.admin.rules[0].match.substrate",
+			config:      "routing:\n  admin:\n    rules:\n      - {id: example, match: {substrate: {atespaces: [example]}}}\n",
+			routingRule: true,
+		},
+		{
+			name:        "substrate and groups rule",
+			key:         "routing.admin.rules[0].match.substrate",
+			config:      "routing:\n  admin:\n    rules:\n      - {id: example, match: {groups: [example], substrate: {atespaces: [example]}}}\n",
+			routingRule: true,
+		},
+		{
+			name:   "secret echo",
+			key:    "substrate.secrets[0].inject.allow_echo",
+			config: "substrate:\n  secrets:\n    - {name: example, inject: {allow_echo: false}}\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newRouteFloorDevice(t)
+			writeFloorCheckConfig(t, tc.config)
+			msg := refusedWithFloorExit(t, d.floorCheck("1.0.10"), tc.key)
+			if tc.routingRule {
+				if strings.Contains(msg, "Remove "+tc.key) || strings.Contains(msg, "config unset") ||
+					!strings.Contains(msg, "1.0.11 or later") ||
+					!strings.Contains(msg, "administrator to edit or remove the listed routing rules") ||
+					!strings.Contains(msg, "ensure --config") {
+					t.Fatalf("refusal = %q; want compatible version and managed routing rule guidance", msg)
+				}
+			} else if !strings.Contains(msg, "Remove "+tc.key+" from the managed config") {
+				t.Fatalf("refusal = %q; want managed config removal guidance", msg)
+			}
+			if err := d.floorCheck("1.0.11"); err != nil {
+				t.Fatalf("DefenseClaw 1.0.11 supports %s: %v", tc.key, err)
+			}
+		})
+	}
+}
+
+func TestFloorCheckPricingTierDowngrade(t *testing.T) {
+	d := newRouteFloorDevice(t)
+	const base = "observability:\n  pricing:\n    models:\n      - {provider: bedrock, model: haiku, input_per_mtok: 0.1, output_per_mtok: 0.5}\n      - provider: anthropic\n        model: haiku\n        input_per_mtok: 0.1\n        output_per_mtok: 0.5\n"
+	writeFloorCheckConfig(t, base)
+	if err := d.floorCheck("1.0.11"); err != nil {
+		t.Fatalf("config with base rates: %v", err)
+	}
+	writeFloorCheckConfig(t, base+"        long_context: {above_input_tokens: 100000, input_per_mtok: 0.5, output_per_mtok: 2.5}\n")
+	refusedWithFloorExit(t, d.floorCheck("1.0.11"), "observability.pricing.models[1].long_context")
+	if err := d.floorCheck("1.0.12"); err != nil {
+		t.Fatalf("config with long-context rates: %v", err)
+	}
+}
+
 func TestGAP2035FloorCheckRefusesAnUnreadableConfigBeforeADowngrade(t *testing.T) {
 	d := newRouteFloorDevice(t)
 	writeFloorCheckConfig(t, "ai_discovery: [unclosed\n")
 	refusedWithFloorExit(t, d.floorCheck("1.0.10"), "could not be read")
-	if err := d.floorCheck("1.0.11"); err != nil {
-		t.Fatalf("floor-check 1.0.11 = %v; an upgrade must not read the config", err)
+	if err := d.floorCheck("1.0.12"); err != nil {
+		t.Fatalf("floor-check 1.0.12 = %v; an upgrade must not read the config", err)
 	}
 }

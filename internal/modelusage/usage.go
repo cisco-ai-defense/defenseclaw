@@ -71,9 +71,8 @@ type Usage struct {
 	// than the input, a negative or absurd count). The offending counts are
 	// dropped, never clamped.
 	Anomaly string
-	// Partial names a billing feature the flat price table cannot price
-	// (service tier, 1h cache writes, server tools, long context). The cost
-	// engine marks such a cost partial instead of silently under-pricing it.
+	// Partial names a billing feature affecting the cost. It can flag a
+	// feature the table cannot price or a long-context tier the engine applied.
 	Partial string
 }
 
