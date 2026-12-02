@@ -1672,7 +1672,7 @@ function FlowEdge({
         style={style}
         arrowStart={edge.variant === 'bidirectional'}
         startDot={portDot}
-        flow={style === 'live' && animate}
+        flow={style === 'live' && animate && !packet}
         packet={packet}
         animationDelay={`${edgeDelayMs}ms`}
         attrs={{ 'data-edge': '', 'data-from': edge.from, 'data-to': edge.to, 'data-rank': fromRank, 'data-label': edge.label }}

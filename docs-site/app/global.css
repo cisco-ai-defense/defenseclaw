@@ -3274,17 +3274,9 @@ article#nd-page :not(pre) > code[data-inline='long'] {
   }
 }
 
-/* Scenes language in the generic renderer (DESIGN.md section 9): raised
- * node cards with a soft shadow, and the dots that travel the edges in
- * data direction. Dots never show under reduced motion or in print. */
-.fd-node-box {
-  filter: drop-shadow(0 1px 1.5px color-mix(in oklab, var(--diagram-text) 12%, transparent));
-}
-
-.fd-flow-node:focus-visible .fd-node-box {
-  filter: none;
-}
-
+/* Scenes language in the generic renderer (DESIGN.md section 9): the dots
+ * that travel the edges in data direction. Dots never show under reduced
+ * motion or in print. */
 @media (prefers-reduced-motion: reduce) {
   .fd-packet {
     display: none;
@@ -3294,11 +3286,5 @@ article#nd-page :not(pre) > code[data-inline='long'] {
 @media print {
   .fd-packet {
     display: none;
-  }
-}
-
-@media (forced-colors: active) {
-  .fd-node-box {
-    filter: none;
   }
 }

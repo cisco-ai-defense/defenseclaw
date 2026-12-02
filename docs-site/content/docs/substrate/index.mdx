@@ -10,7 +10,7 @@ keywords:
   - unattended coding agents
 ---
 
-[Agent Substrate](https://ate.dev) is an open-source runtime, a CNCF sandbox project, for running agents on Kubernetes. Each agent is an **actor**: a container in its own gVisor sandbox or microVM. An idle actor is suspended, its memory and files are saved, and it resumes on any machine in the cluster.
+[Agent Substrate](https://ate.dev) is an open-source runtime, a CNCF sandbox project, for running agents on Kubernetes. Each agent is an **actor**: a container in its own gVisor sandbox or microVM. An idle actor is suspended, its memory and files are saved, and it resumes on any machine in the cluster. Actors belong to an **atespace**, Agent Substrate's own name for the group an actor is created in. Substrate decides per atespace who may create and edit actors, and DefenseClaw's launcher creates agents only in the atespaces you list for it.
 
 DefenseClaw adds the checks. Every tool call, every model request and every site the agent reaches is checked, each agent has a verified identity and its own network allow list, and asks and approvals work as on a laptop.
 

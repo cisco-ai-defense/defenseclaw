@@ -13,7 +13,7 @@ DefenseClaw redacts each record once, at the boundary between the record and a d
 
 A new install uses profile `none` everywhere, local SQLite included. Dashboards add no redaction of their own: Grafana and the bundled dashboards show every field that arrives at their destination.
 
-On a managed computer the per-user `defenseclaw setup redaction` command is not offered. A managed destination keeps the redaction profile that the administrator config sets ([support matrix](/docs/support-matrix#features)).
+On a managed computer the per-user `defenseclaw setup redaction` command is not offered ([managed command availability](/docs/enterprise/managed-commands)). A managed destination keeps the redaction profile that the administrator config sets ([support matrix](/docs/support-matrix#features)).
 
 <Callout type="warn" title="Review the plan before you enable export">
 An enabled destination with no `send` or `routes` receives every signal it supports, from every bucket, with profile `none`. Run `defenseclaw observability plan` and `defenseclaw doctor` to find unredacted legs.

@@ -316,7 +316,7 @@ test('deterministic docs: profile totals and chain posture match canonical sourc
     'utf8',
   );
   const index = readFileSync(
-    new URL('../content/docs/guardrail/rules.mdx', import.meta.url),
+    new URL('../content/docs/guardrail/index.mdx', import.meta.url),
     'utf8',
   );
 

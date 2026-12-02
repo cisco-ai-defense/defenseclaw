@@ -6,7 +6,6 @@
 .figure {
   --sc-place: color-mix(in oklab, var(--diagram-accent-blue) 3%, var(--diagram-lane-bg));
   --sc-ease: var(--ease-out, cubic-bezier(0.2, 0.6, 0.2, 1));
-  --sc-shadow: color-mix(in oklab, var(--diagram-text) 16%, transparent);
 }
 
 .svg {
@@ -230,10 +229,6 @@
 }
 
 /* ----- packets ----- */
-
-.chip {
-  filter: drop-shadow(0 1px 1.5px var(--sc-shadow));
-}
 
 .chipBox {
   fill: var(--surface-raised, var(--diagram-canvas));

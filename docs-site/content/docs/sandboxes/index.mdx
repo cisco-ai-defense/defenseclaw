@@ -103,7 +103,7 @@ DefenseClaw uses a harness image only after it proves that its hooks fire and bl
 | Amp | `amp` | user | Unsupported |
 | Devin CLI | `devin` | user | Unsupported |
 
-Cursor Agent, Amp and Devin CLI need a vendor account in the image before the hook check can run, so `sandbox run` refuses them ([capability matrix](/docs/connectors/capability-matrix#openshell-sandbox)).
+Cursor Agent, Amp and Devin CLI need a vendor account in the image before the hook check can run, so `sandbox run` refuses them ([capability matrix](/docs/connectors/capability-matrix#openshell-sandbox)). OpenCode is Unsupported for another reason: its sandbox image and hook bridge are not proven end to end in a sandbox yet. `defenseclaw sandbox setup` lists OpenCode, Cursor Agent, Amp and Devin CLI as `(not verified yet)`.
 
 Known issues, as on the host: Copilot CLI 1.0.109 and later can refuse some file creates in action mode. Kiro CLI 3.3 and later can send file edits that this release does not read, so action mode blocks those edits; use observe mode for Kiro. See the [support matrix](/docs/known-limits#agents-and-hooks).
 

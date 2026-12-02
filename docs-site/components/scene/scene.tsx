@@ -240,8 +240,19 @@ function NodeLabel({ node }: { node: SceneNode }) {
   const outcomes = node.outcomes ?? [];
   const chipW = (word: string) => Math.ceil(estimateTextWidth(word, 11) + 30);
   const chipsW = outcomes.reduce((sum, o) => sum + chipW(o.word) + 5, -5);
-  let chipX = anchor === 'start' ? x : anchor === 'end' ? x - chipsW : x - chipsW / 2;
   const chipY = y0 + (n - 1) * LINE + 9;
+  // Chip positions, wrapped after `outcomesPerRow`.
+  const per = node.outcomesPerRow ?? Math.max(1, outcomes.length);
+  const chips: { o: (typeof outcomes)[number]; cx: number; cy: number; w: number }[] = [];
+  {
+    let cx = anchor === 'start' ? x : anchor === 'end' ? x - chipsW : x - chipsW / 2;
+    outcomes.forEach((o, i) => {
+      if (i > 0 && i % per === 0 && anchor === 'start') cx = x;
+      const w = chipW(o.word);
+      chips.push({ o, cx, cy: chipY + Math.floor(i / per) * 25, w });
+      cx += w + 5;
+    });
+  }
   const brandStep = 22;
   const brandX0 = anchor === 'start' ? x : anchor === 'end' ? x - brands.length * brandStep + 4 : x - (brands.length * brandStep - 4) / 2;
   return (
@@ -254,14 +265,8 @@ function NodeLabel({ node }: { node: SceneNode }) {
           {d}
         </text>
       ))}
-      {outcomes.map((o, i) => {
+      {chips.map(({ o, cx, cy, w }) => {
         const style = OUTCOME_STYLE[o.tone];
-        const w = chipW(o.word);
-        const per = node.outcomesPerRow ?? outcomes.length;
-        if (i > 0 && i % per === 0) chipX = anchor === 'start' ? x : chipX;
-        const cx = chipX;
-        const cy = chipY + Math.floor(i / per) * 25;
-        chipX += w + 5;
         return (
           <g key={o.word}>
             <rect x={cx} y={cy} width={w} height={20} rx={10} style={{ fill: mix(style.color, 10, 'var(--surface-raised, var(--diagram-canvas))'), stroke: mix(style.color, 55, 'var(--diagram-border)') }} className={s.outcome} />
@@ -476,7 +481,7 @@ function PacketBody({ packet }: { packet: ScenePacket }) {
   if (kind === 'token') {
     const outcome = tone === 'allow' || tone === 'alert' || tone === 'block' ? OUTCOME_STYLE[tone] : OUTCOME_STYLE.allow;
     return (
-      <g className={s.chip}>
+      <g>
         <circle r={11} className={s.chipBox} style={{ fill: mix(outcome.color, 14, 'var(--surface-raised, var(--diagram-canvas))'), stroke: outcome.color }} />
         <Glyph name={outcome.glyph} size={13} strokeWidth={2.4} x={-6.5} y={-6.5} style={{ color: outcome.color }} />
       </g>
@@ -494,7 +499,7 @@ function PacketBody({ packet }: { packet: ScenePacket }) {
   if (kind === 'verdict') {
     const outcome = tone === 'allow' || tone === 'alert' || tone === 'block' ? OUTCOME_STYLE[tone] : OUTCOME_STYLE.allow;
     return (
-      <g className={s.chip}>
+      <g>
         <rect x={-w / 2} y={-12} width={w} height={24} rx={12} style={{ fill: mix(outcome.color, 12, 'var(--surface-raised, var(--diagram-canvas))'), stroke: outcome.color }} className={s.chipBox} />
         <Glyph name={outcome.glyph} size={13} strokeWidth={2.3} x={-w / 2 + 9} y={-6.5} style={{ color: outcome.color }} />
         <text x={-w / 2 + 27} y={4} className={s.verdictText} style={{ fill: outcome.color, fontFamily: SANS }}>
@@ -504,7 +509,7 @@ function PacketBody({ packet }: { packet: ScenePacket }) {
     );
   }
   return (
-    <g className={s.chip}>
+    <g>
       <rect x={-w / 2} y={-12} width={w} height={24} rx={12} className={s.chipBox} style={{ stroke: mix(color, 70, 'var(--diagram-border)') }} />
       <circle cx={-w / 2 + 12} cy={0} r={3.2} style={{ fill: color }} />
       <text x={-w / 2 + 21} y={4} className={s.chipText} style={{ fontFamily: packet.mono ? MONO : SANS, fontSize: 11 }}>

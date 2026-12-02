@@ -44,8 +44,12 @@ class ReferencePolicyDocsTest(unittest.TestCase):
 
     def test_foreign_hook_outage_scope_names_the_shared_remove_setting(self):
         text = (DOCS / "fail-modes.mdx").read_text()
-        guard = next(line for line in text.splitlines()
+        lines = text.splitlines()
+        start = next(i for i, line in enumerate(lines)
                      if "foreign-hook guard" in line and "asks the gateway for its session" in line)
+        # The scope paragraph, its table by operating system and the paragraph that follows the table.
+        end = next(i for i in range(start, len(lines)) if "See [Foreign hook guard]" in lines[i])
+        guard = "\n".join(lines[start:end + 1])
         self.assertIn("On a managed standalone host with `foreign_hooks: remove`", guard)
         self.assertIn("GitHub Copilot CLI, Cursor, Devin, OpenCode and Amp", guard)
         self.assertIn("Hermes on Linux and macOS", guard)
@@ -56,9 +60,9 @@ class ReferencePolicyDocsTest(unittest.TestCase):
         self.assertIn("when there is no current note for its agent process", guard)
         self.assertIn("`open` lets it run with the outage warning, and `closed`, strict availability and the default block it", guard)
         self.assertIn("and when the gateway is restarting or gives no answer", guard)
-        self.assertIn("On Windows a guarded call blocks during an outage in every mode", guard)
+        self.assertIn("| Windows | Blocks in every mode | Blocks in every mode |", guard)
         # The summary near the top says the same as the detailed paragraph.
-        summary = next(line for line in text.splitlines() if line.startswith("On a per-user install, an explicit saved"))
+        summary = next(line for line in text.splitlines() if line.startswith("- With the foreign-hook guard, a Linux or macOS session"))
         self.assertIn("a Linux or macOS session that has a clean-session note follows the administrator's mode", summary)
         self.assertIn("every other guarded call blocks", summary)
         self.assertNotIn("A guarded connector (foreign-hook guard) blocks during an outage too", text)

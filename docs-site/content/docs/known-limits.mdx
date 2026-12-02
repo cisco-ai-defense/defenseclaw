@@ -162,7 +162,7 @@ A managed host fails closed. A native tool-call hook gives the gateway up to 3.5
 
 ## No-op ensure time on managed Windows
 
-On managed Windows, an `ensure` that finds nothing to change (`noop: true`, `noop_reason: compliant`) still takes a while. It checks the Setup signature, runs the installer `status` and `verify` checks, and checks the SHA-256 of every file of the scanner runtime, so that a changed file is put back. The first `ensure` after an upgrade, and an `ensure` on a busy host, take longer. DefenseClaw keeps that full check: skipping it would let a changed scanner file run.
+On managed Windows, an `ensure` that finds nothing to change (`noop: true`, `noop_reason: compliant`) still takes a while. It checks the installer files Setup carries against the trust mode the Setup was built for (the SHA-256 values in the Setup's own payload manifest for the released, unsigned Setup; a valid Authenticode signature for a signed one), runs the installer `status` and `verify` checks, and checks the SHA-256 of every file of the scanner runtime, so that a changed file is put back. The first `ensure` after an upgrade, and an `ensure` on a busy host, take longer. DefenseClaw keeps that full check: skipping it would let a changed scanner file run.
 
 
 Give the MDM compliance script a generous time limit, and do not run `ensure` in a tight loop.

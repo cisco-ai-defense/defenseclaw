@@ -640,7 +640,7 @@ function SequenceArrow({
             { x: cx + 4, y: y + r * 2 },
           ]}
           style={edgeStyle}
-          flow={edgeStyle === 'live'}
+          flow={edgeStyle === 'live' && !packet}
           radius={10}
           packet={packet}
         />
@@ -672,7 +672,7 @@ function SequenceArrow({
           { x: x2, y },
         ]}
         style={edgeStyle}
-        flow={edgeStyle === 'live'}
+        flow={edgeStyle === 'live' && !packet}
         packet={packet}
       />
       {label && (

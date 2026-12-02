@@ -36,8 +36,13 @@ COLUMNS = (
 )
 
 
+# The docs use the four status labels of docs-site/STYLE.md; the launcher's
+# table says "Not supported" for the same thing.
+_LABELS = {"Not supported": "Unsupported"}
+
+
 def _cell(row: dict, key: str) -> str:
-    text = str(row[key]).replace("|", "\\|")
+    text = _LABELS.get(str(row[key]), str(row[key])).replace("|", "\\|")
     return "`" + text + "`" if key == "command" else text
 
 
@@ -68,7 +73,7 @@ def render(data: dict) -> str:
         "| Offered | The command runs for the user. |",
         "| Refused | The command answers with a message that names the managed alternative, and exits non-zero. |",
         "| Administrators only | The command runs from an elevated prompt; a standard account is told so. |",
-        "| Not supported | The platform cannot run the command. |",
+        "| Unsupported | The platform cannot run the command. |",
         "",
         "| " + " | ".join(name for name, _ in COLUMNS) + " |",
         "| " + " | ".join("---" for _ in COLUMNS) + " |",

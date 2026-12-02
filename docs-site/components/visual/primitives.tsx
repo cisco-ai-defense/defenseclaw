@@ -134,8 +134,7 @@ export function nodeColors(kind: VisualRole, emphasis?: boolean): NodeColors {
     };
   }
   // A quiet raised card: the glyph tile in the label carries the role, so
-  // the card itself is surface and hairline, with a soft shadow (global.css,
-  // .fd-node-box).
+  // the card itself is surface and hairline.
   return {
     fill: 'var(--surface-raised, var(--diagram-node-bg))',
     stroke: `color-mix(in oklab, ${style.accent} 26%, var(--diagram-node-border))`,
@@ -212,9 +211,12 @@ export function NodeShape({
 
   if (shape === 'stack') {
     const o = STACK_OFFSET + 1;
-    // A second sheet behind the card, for one layer of a cascade.
+    // A second sheet behind the card, for one layer of a cascade. The
+    // bounds rect still comes first (see above), then the sheet, then the
+    // visible card.
     return (
       <>
+        <rect className="fd-node-box" x={x} y={y} width={width} height={height} style={{ fill: 'none', stroke: 'none' }} />
         <rect
           x={x + o}
           y={y + o}

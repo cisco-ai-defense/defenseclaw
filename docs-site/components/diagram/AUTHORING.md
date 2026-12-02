@@ -2,8 +2,8 @@
 
 The docs site draws diagrams on the server as SVG, from three components:
 `<Flow>` (graphs laid out by dagre), `<Sequence>` (who calls whom, in order)
-and `<Blueprint>` (hand-placed architecture drawings, used through the
-modules in [`architecture/`](./architecture)). This file is the contract
+and `<Scene>` (hand-composed architecture scenes with data moving through
+them, used through the modules in [`architecture/`](./architecture)). This file is the contract
 between authors and the engine. Read it before you add or change a diagram.
 
 ## Does this diagram earn its place?
@@ -26,12 +26,12 @@ remove it, and fix any text that pointed at it.
 | --- | --- |
 | The path a request takes, with branches or trust zones | `<Flow>` |
 | Who calls whom, in order, with replies | `<Sequence>` |
-| One subject's architecture, placed by hand: lanes, frames, a side column of outcomes, packets that travel a path, step-through walks or tabs | a module in `architecture/` built on `<Blueprint>` |
+| One subject's architecture, composed by hand: places, a hub, a column of outcomes, payloads that move along the paths, a story told in steps, or tabs | a module in `architecture/` built on `<Scene>` |
 
-Reach for a blueprint only when dagre cannot give the drawing its shape
-(a column of outcomes beside the path, zones arranged around a hub,
-several views of one subject). It costs more to keep true: every coordinate
-is yours.
+Reach for a scene when the picture is the page's main answer and dagre
+cannot give it its shape (destinations beyond the computer's edge, zones
+arranged around a hub, several views of one subject). It costs more to keep
+true: every coordinate is yours.
 
 ## Readability rules
 
@@ -39,11 +39,11 @@ These come first. A diagram that follows them reads in a few seconds; one
 that does not needs the expanded view and a second look.
 
 1. **One idea per diagram.** If the caption needs "and" twice, split it, or
-   give a blueprint one tab per idea (`BlueprintViews`).
+   give a scene one tab per idea (`SceneViews`).
 2. **Ground truth is the code.** Every box, arrow, label, port, socket,
    path, account and decision branch must match the source. Leave a detail
    out rather than draw it wrong. Name the source files in a comment next
-   to the diagram (MDX) or at the top of its module (blueprints).
+   to the diagram (MDX) or at the top of its module (scenes).
 3. **Plain-language labels.** Say what the thing does ("Checks the command
    against policy"), not its internal type name. Put binary, package and
    function names in the detail line, the note or the caption.
@@ -79,7 +79,7 @@ only when a figure nears the viewport) adds behaviour to it:
   A figure already on screen at load does not animate.
 - **Text version**: a "Text version of this diagram" outline after the
   caption, generated from the same nodes, zones and edges (and a
-  blueprint's walks), so it always matches the picture.
+  scene's steps), so it always matches the picture.
 - **Phones**: below 640px the drawing becomes a list, a timeline or a
   portrait drawing (see [Mobile](#mobile)).
 - **Reduced motion**: with motion turned off, nothing animates. The still
@@ -121,7 +121,7 @@ figure, caption, tooltip, expanded view and phone fallback.
 | `oversize` | off | Accepts a drawing wider than 1168px (the build fails otherwise). |
 | `mobile` | `auto` | Below 640px: `stack`, `scale`, `scroll`, or `auto` (`stack` when the drawing is wider than 460px, else `scale`). |
 | `legend` | auto | The key under the drawing, shown with three or more roles or a styled edge; `false` hides it. |
-| `animate` | on | The dash that flows along `emphasis` edges while the figure is in view; `false` keeps it still. |
+| `animate` | on | The dash that flows along `emphasis` edges, and the dots that travel the edges in reading order (the live path when there is one, else every call), while the figure is in view; `false` keeps it still. |
 | `kindLabels` | off | Prints every node's role as its tag. For legend-style diagrams only. |
 | `fit` | `auto` | `native` keeps full pixel size instead of fitting the column. Rarely right. |
 
@@ -129,7 +129,7 @@ figure, caption, tooltip, expanded view and phone fallback.
 | --- | --- |
 | `id` | Required, unique in the Flow. |
 | children | The text: title on the first line, details after `\n`. |
-| `kind` | `agent`, `connector`, `gateway`, `policy`, `datastore`, `operator`, `decision`, `generic` or `external`: the glyph, rail and shape. `gateway` nodes are always emphasized; a `generic` node in an `external` zone draws as `external`. |
+| `kind` | `agent`, `connector`, `gateway`, `policy`, `datastore`, `operator`, `decision`, `generic` or `external`: the glyph tile and the shape. `gateway` nodes are always emphasized; a `generic` node in an `external` zone draws as `external`. |
 | `emphasis` | Blue border and tint, for the one component the diagram is about. |
 | `icon` | A glyph name from [`components/visual/glyphs.ts`](../visual/glyphs.ts) when the kind's glyph is not the best cue. |
 | `outcomes` | Verdict chips under the title: `"allow · alert · block"` or `["allow", "block"]`. A node whose whole text is verdict words gets chips anyway. |
@@ -235,11 +235,13 @@ test:diagram-zones` checks the zone geometry.
 - [ ] Use `kind="return"` for replies, so request and reply pairs read at a
       glance.
 
-## Blueprints
+## Scenes
 
-A blueprint is a drawing placed by hand in a fixed coordinate space, in the
-same vocabulary as Flow (roles, zones, edge styles, outcome chips). Each
-subject is one module in [`architecture/`](./architecture), exported from
+A scene is a drawing composed by hand for its page, in the scene language
+of [DESIGN.md, section 9](../../DESIGN.md#9-diagrams-the-scene-language): places,
+glyph-led nodes, curved paths, and the data that moves along them. The kit
+is [`components/scene/`](../scene). Each subject is one module in
+[`architecture/`](./architecture), exported from
 [`architecture/index.ts`](./architecture/index.ts) and registered in
 `mdx-components.tsx`, so a page uses it like any MDX component:
 
@@ -248,103 +250,84 @@ subject is one module in [`architecture/`](./architecture), exported from
 <OpenShellSandbox platform="macos" />
 ```
 
-The modules today: `SystemMap`, `EnterpriseDeployment`, `AdmissionFlow`,
-`ObservabilityFlow`, `SubstrateMap`, `OpenShellDeepDive` and `OpenShellSandbox`
-(`platform`: `any`, `linux` or `macos`). Each takes an
+The modules today: `SystemMap`, `AcpGuardFlow`, `EnterpriseDeployment`,
+`AdmissionFlow`, `ObservabilityFlow`, `SubstrateMap`, `OpenShellDeepDive`
+and `OpenShellSandbox` (`platform`: `any`, `linux` or `macos`). Each takes an
 optional `caption`; keep the page's caption in the MDX.
 
-### `<Blueprint>`
+### `<Scene>`
 
 | Prop | Use |
 | --- | --- |
-| `id` | Short and unique on the page; it names the packet keyframes. |
+| `id` | Short and unique on the page. |
 | `title` | The drawing's accessible name and the expanded view's heading. |
 | `caption` | One or two sentences under the drawing. |
-| `wide` | The `BpLayout` for the article column and the expanded view. |
-| `narrow` | A portrait `BpLayout` for phones. Without one, phones get the list built from the same nodes and edges. |
-| `legend` | `LegendItem[]` for the key under the drawing. |
-| `walks` | Requests a reader can step through (`BpWalk[]`). |
-| `walkLabel` | The label in front of the walk buttons (default "Walk through"). |
+| `wide` | The `SceneLayout` for the article column and the expanded view. |
+| `narrow` | A portrait `SceneLayout` for phones, composed for 350 px. Without one, phones get the list built from the same nodes and paths (for maps with many trust zones). |
+| `loop` | Seconds in one loop of the story; both layouts share it. |
+| `steps` | The story the packets tell (`SceneStep[]`): `{ at, title, detail, frame? }`. The bar under the scene lists them; selecting one stops the scene on `frame`. |
+| `legend` | `LegendItem[]` for the key under the drawing. Rarely needed. |
 | `textExtra` | More text after the generated text version. Rarely needed. |
 
-`BlueprintViews({ id, views, label })` shows several blueprints of one
-subject behind tabs, one idea each. Each view is a `<Blueprint>`'s props
-plus a tab `label`. The tabs are radio buttons, so they work before any
-script loads and with the arrow keys; every view is in the page for search
-and print.
+`SceneViews({ id, views, label })` shows several scenes of one subject
+behind tabs, one idea each. Each view is a `<Scene>`'s props plus a tab
+`label`. The tabs are radio buttons, so they work before any script loads
+and with the arrow keys; every view is in the page for search and print.
 
-### `BpLayout`
+### `SceneLayout`
 
 | Field | Use |
 | --- | --- |
-| `width`, `height` | The coordinate space, in px. Keep `width` at 840 or less. |
-| `nodes` | `BpNode[]`. |
-| `edges` | `BpEdge[]`. |
-| `zones` | `BpZone[]`, drawn behind everything. |
-| `texts` | `BpText[]`: short muted notes placed on the canvas. |
-| `brands` | `BpBrand[]`: a connector's mark from `data/connector-icons.ts`. |
-| `packets` | `BpPacket[]`: dots that travel a route while the figure is in view. |
-| `loop`, `speed` | One loop of every packet and pulse, in seconds (default 8), and packet speed in px per second (default 210). |
-| `order` | Node ids in the order the phone list and the text version read them, when grouping by frame would put them out of order. Nodes left out follow, top to bottom. |
+| `width`, `height` | The coordinate space, in px. Keep `width` at 840 or less (350 for `narrow`). |
+| `regions` | `SceneRegion[]`, drawn behind everything: `place` (a soft area: your computer, a trust zone), `boundary` (a dashed line around what it protects, such as loopback) or `beyond` (past an edge of the drawing). A trust `tone` gives a place its fill, border and tone word. |
+| `nodes` | `SceneNode[]`. |
+| `paths` | `ScenePath[]`. |
+| `packets` | `ScenePacket[]`: what moves, and when. |
+| `pulses` | `{ node, at, tone? }`: a node's ring lights as a packet reaches it. |
+| `texts` | `{ x, y, text, anchor?, tone?, size? }`: short notes on the canvas. |
+| `order` | Node ids in the order the text version and the phone list read them. |
 
-| `BpNode` field | Use |
+| `SceneNode` field | Use |
 | --- | --- |
-| `id`, `x`, `y`, `w`, `h`, `kind` | Required. `kind` as on Flow. |
-| `title`, `detail` | The text: detail lines are separated by `\n`. |
+| `id`, `x`, `y`, `role`, `title` | Required. `x`, `y` is the center of the mark; `role` is a Flow kind. |
+| `form` | `badge` (default, a glyph tile), `hub` (the gateway), `store` (a drum), `file` (a page), `person`, `endpoint` (a dotted ring, for a destination) or `gate` (a diamond, for a check that decides). |
+| `detail` | Muted lines under the title, separated by `\n`. |
+| `labelAt` | `below` (default), `right`, `left` or `above`. Put labels on the side no path uses. |
+| `glyph`, `size`, `mono` | The glyph (default: the role's), the tile size, the code face for a file or command title. |
+| `brands` | Connector marks (`data/connector-icons.ts` ids) under the label. |
+| `outcomes`, `outcomesPerRow`, `tone` | Outcome chips under the label; paint the mark in an outcome color. |
 | `note` | The tooltip and the text-version line. |
-| `icon`, `tag`, `emphasis`, `outcomes` | As on Flow; `outcomes` is a list of `{ word, tone }` with `tone` `allow`, `alert`, `ask` or `block`. |
-| `pill`, `pillTone` | A short pill at the right of the card ("Optional"), `muted` or `accent`. |
-| `step` | A number printed in front of the title. |
-| `content` | A custom HTML body instead of the text (for example `BpAgentList`, `BpRows`); keep `title` for the tooltip and the text version. |
-| `pulse` | Seconds into the loop at which the node lights up as a packet arrives (use `arrivalTime`). |
+| `hideLabel` | Draw the mark only; label it with a `texts` entry. |
 
-| `BpZone` field | Use |
+| `ScenePath` field | Use |
 | --- | --- |
-| `id`, `x`, `y`, `w`, `h`, `label` | Required. |
-| `tone` | A trust tone as on Flow, `gateway` (the DefenseClaw gateway frame) or `plain` (a group). |
-| `header` | `tab` (default) straddles the top border; `inside` is a header row inside the frame. |
-| `sublabel` | Muted text after the label (inside headers only). |
-| `icon` | Replaces the tone's glyph. |
+| `id`, `points` | Required. From the edge of one mark to the edge of the next, in data direction. |
+| `from`, `to` | Node ids, for hover and the text version. |
+| `curve` | `bumpX` and `bumpY` leave and arrive level; `natural` passes through every point; `linear`. |
+| `style` | `call` (default), `reply`, `setup`, `live` (the path the scene is about) or `block`. |
+| `label`, `labelAt`, `labelAnchor`, `arrow` | The verb, where it sits (its halo matches the ground under it), its anchor, the arrowhead (on by default). |
 
-| `BpEdge` field | Use |
+| `ScenePacket` field | Use |
 | --- | --- |
-| `points` | The route, as right-angle corners; corners are rounded. |
-| `from`, `to` | Node ids. Needed for hover, walks and the text version. |
-| `style` | `solid` (default), `dashed`, `dotted`, `live` (the path the diagram follows), `block`, `bidirectional`. |
-| `label`, `labelAt`, `labelAnchor`, `labelOn` | The label, where it sits (default: the middle of the longest segment), its anchor, and the fill behind it when it sits on a tinted frame. |
-| `arrowStart`, `arrowEnd` | Arrowheads (end on by default). |
-| `startDot` | A connector-colored dot where the edge starts. |
-| `flow` | The flowing dash; on by default for `live`. |
-
-`BpText` is `{ x, y, text, anchor?, size?, weight?, tone?, caps? }`;
-`BpPacket` is `{ route, start?, shape?, tone?, size? }`; `BpBrand` is
-`{ id, x, y, size?, label?, labelWidth? }`.
-
-A walk is `{ label, steps }`, and each step is `{ title, text, nodes,
-edges? }`, where `nodes` are ids and `edges` are `[from, to]` pairs. The
-walk lights those parts, dims the rest and stops the packets; Previous and
-Next or the arrow keys step through it, and Esc or "Show everything"
-ends it. The steps are also printed in the text version.
-
-Helpers: `arrivalTime(route, point, start, speed)` gives the second a
-packet reaches a point, for `pulse`; `travelTime`, `routeFraction` and
-`pillWidth` measure routes and pills. `BpAgentList({ title, agents,
-footnote })` lists agents with their marks inside a node; `BpRows({ rows })`
-lists short rows with optional outcome chips.
+| `path`, `reverse` | The path it travels, forwards or back. Without a path, `at` places a callout. |
+| `start`, `dur`, `hold` | When it sets off, how long it travels, how long it stays at the end. |
+| `kind` | `chip` (a labelled payload, such as `Bash  cat ~/.ssh/id_rsa`), `verdict` (an outcome word with its icon), `token` (the outcome icon alone, for short paths) or `dot` (a request, record or event). |
+| `tone`, `text`, `mono` | The color (a role or an outcome) and the chip's text. |
+| `span` | The part of the path it travels, as fractions; two packets with spans that meet show a swap on the way. By default a chip starts clear of its source and stops clear of the arrowhead. |
+| `rest` | Where the packet is drawn when nothing moves (reduced motion, print). Give the packets that tell the story a rest point. |
 
 ### Checklist
 
-- [ ] The module header names the source files the drawing follows.
-- [ ] No node, label or zone header overlaps another, and no text leaves
-      its box.
-- [ ] No edge passes through a node, a zone it does not start or end in, or
-      a zone header: enter a zone from the side, or through its top border
-      to the right of the header.
-- [ ] Edge labels sit in the gaps between nodes, not on them.
-- [ ] Each step of a walk names real ids, and its text says what the code
-      does at that step.
-- [ ] Packets follow a drawn edge, and a node's `pulse` matches the packet
-      that reaches it.
+- [ ] The module header names the source files the drawing follows, and
+      every payload, field and command on a chip is a real one.
+- [ ] No label, chip or region label overlaps another, and no text leaves
+      the drawing at 1440 or 390 px.
+- [ ] No path passes through a node, a label, or a zone it does not start
+      or end in.
+- [ ] Chips never stop on an arrowhead or a node.
+- [ ] The steps say what the packets show, in the same order, and the
+      caption says the same thing as the picture.
+- [ ] The still state (reduced motion) shows the story's key packets.
 
 ## Sizing budget
 
@@ -370,8 +353,8 @@ drawing at full size.
   target's zone when the arrow crosses a boundary.
 - `<Sequence>` shows a numbered timeline: one row per message with a
   `from → to` header (replies marked "reply").
-- `<Blueprint>` shows its `narrow` layout, or the same list as Flow, in
-  the layout's `order` when it has one.
+- `<Scene>` shows its `narrow` layout, or the same list as Flow, in the
+  layout's `order` when it has one; its step bar becomes a numbered list.
 
 Because the list is built from node titles and edge labels, a diagram that
 follows the readability rules reads well as a list for free.
@@ -379,13 +362,14 @@ follows the readability rules reads well as a list for free.
 ## Motion
 
 Motion explains movement and nothing else: the draw-in on first view, the
-flowing dash on the path the diagram is about, and a blueprint's packets and
-pulses. All of it runs only while the figure is in view, and none of it
-runs when the reader turns motion off.
+dots that travel a Flow's or Sequence's edges in reading order, and a
+scene's packets and pulses. All of it runs only while the figure is in view,
+stops while the pointer or focus is on the drawing, and none of it runs when
+the reader turns motion off; the still drawing carries the whole meaning.
 
 ## Before you open the pull request
 
 Build the site, then open every page you changed in light and dark mode at
 1440 and 390px. Hover and Tab through each changed diagram, step through
-its walks, turn on reduced motion, and read its text version against the
+its steps, turn on reduced motion, and read its text version against the
 picture.
