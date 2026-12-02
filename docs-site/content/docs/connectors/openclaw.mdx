@@ -147,7 +147,8 @@ defenseclaw config set connectors.openclaw.hooks.prompt_gate true
 
 - The plugin reads the setting from the gateway about once a minute, so no restart is needed.
 - The gate needs conversation access for the plugin hooks, which setup grants on OpenClaw 2026.4.24 and later unless you set `plugins.entries.defenseclaw.hooks.allowConversationAccess` yourself.
-- The plugin sends the prompt (the first 256 KB) to the gateway, which judges it like any other request. Observe mode records the finding and runs the prompt.
+- The plugin sends the prompt to the gateway, which judges it like any other request. Observe mode records the finding and runs the prompt.
+- A prompt longer than 262,144 characters (256 KiB) is not judged in part. Action mode blocks it with `oversize, command not inspected`, and observe mode records a would-block finding and runs it.
 
 In action mode a block verdict stops the run. OpenClaw shows this message in place of the reply and keeps only that message in the transcript of the blocked run:
 

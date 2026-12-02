@@ -91,30 +91,34 @@ Doctor is the command that reaches out:
 
 ### Sample output
 
-A fresh install with Claude Code set up and the gateway not started (paths shortened, rows trimmed with `…`):
+A fresh install with the Claude Code connector chosen and the gateway not started (paths shortened, rows trimmed with `…`):
 
 ```text
 DefenseClaw Doctor
 ==================
 
   [PASS] Audit database  -  ~/.defenseclaw/audit.db; SQLite quick_check=ok; required schema present
-
+  …
   -- Connectors --
-  [PASS] Connector compatibility: claudecode  -  claudecode matches a supported connector contract; installed=2.1.270; contract=claudecode-hooks-v2; supported=>=2.1.154
-  [PASS] Mode [claudecode]  -  observe; fail-mode=open (the default per-user policy tier keeps gateway outages fail-open; guardrail.hook_fail_mode is not set); provenance=hook-script; on failure: …
+  [WARN] Mode [claudecode]  -  observe; fail-mode=open (the default per-user policy tier keeps gateway outages fail-open; guardrail.hook_fail_mode is not set); provenance=config; on failure: …
+      -> Next step: re-render the hooks: defenseclaw-gateway start (or restart), or defenseclaw guardrail fail-mode open --connector claudecode
   [WARN] Hook contract [claudecode]  -  no hook_contract_lock.json yet - the gateway writes it when it starts: 'defenseclaw-gateway restart' (also starts a stopped gateway)
   …
   -- Scanners --
   [PASS] Scanner: skill-scanner  -  ~/.local/bin/skill-scanner (skill-scanner 2.3.2); cisco-ai-skill-scanner 2.3.2
+  [PASS] Scanner: mcp-scanner  -  cisco-ai-mcp-scanner 4.8.7, imports
   [WARN] Scanner settings  -  the skill-scanner LLM judge is off; Add an LLM judge ('defenseclaw setup llm') or the local vLLM option
   …
   -- Services --
-  [FAIL] Gateway authentication  -  no gateway token is configured - run 'defenseclaw doctor --fix' to generate and persist one
+  [FAIL] Sidecar API  -  the gateway is not running (no verified listener on 127.0.0.1:19020); start it: 'defenseclaw-gateway start' or 'defenseclaw doctor --fix'
+  [WARN] Gateway token env  -  DEFENSECLAW_GATEWAY_TOKEN is empty. Start the gateway (it generates the token) or run 'defenseclaw doctor --fix'.
+  [SKIP] Gateway authentication  -  no gateway token yet - the gateway creates one when it starts: 'defenseclaw-gateway start'
   [FAIL] Claude Code hooks  -  ~/.claude/settings.json not found
       -> Next step: re-register the hooks: defenseclaw setup claude-code --yes, then restart Claude Code
   …
   -- Summary --
   Health: … passed, … failed, … warnings, … skipped
+  ! Fix the failures above, then re-run: defenseclaw doctor
 ```
 
 ### Read the rows

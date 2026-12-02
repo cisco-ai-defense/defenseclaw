@@ -290,3 +290,5 @@ See [Why was this blocked?](/docs/guardrail/why-blocked).
 - The alignment check reads the prompt text, not tool results.
 - Tool-name verbs for non-shell tools are a fixed list; a side-effecting tool named with another word is not checked.
 - A slow or busy judge, or a short hook window, means a call is not judged. The rule verdict stands.
+- When the `strict` pack refuses a call the judge did not answer, the message the agent shows may not name `JUDGE-UNAVAILABLE` or why the judge failed. Read the reason with `defenseclaw audit logs --grep judge_unavailable` or in `defenseclaw alerts`.
+- With `provider: openai-compatible`, `defenseclaw doctor` may warn `unknown LLM provider prefix openai-compatible` and fail its **LLM reachable** check, while the gateway uses the judge normally. Check the judge with `defenseclaw guardrail judge list`.

@@ -43,13 +43,13 @@ Setup installs OpenShell, or upgrades an older one, after asking. On a managed M
 defenseclaw sandbox setup
 ```
 
-Setup checks the Mac and asks before each change:
+Setup first prints one line that checks the Mac: the OS, Landlock, Docker Desktop and the OpenShell version. Then it asks before each change:
 
 1. Whether to run sandboxes in MicroVMs. The default answer, no, and `--yes` keep sandboxes on Docker (`compute_driver = "docker"`).
-2. Installing OpenShell with NVIDIA's installer (Homebrew, sha256 verified, no `sudo`).
-3. Checking Docker Desktop's Linux VM for Landlock. Setup offers to download the OpenShell base image to check it in.
-4. Turning off OpenShell's usage telemetry, then one backed-up gateway restart.
-5. Adding the `claude` and `codex` shell wrappers, and building the harness images.
+2. On Docker, only when it applies: downloading the OpenShell base image to check Docker Desktop's Linux VM for Landlock, and whether sandboxes may mount the project folder.
+3. Installing or upgrading OpenShell with NVIDIA's installer (Homebrew, sha256 verified, no `sudo`). Setup shows the plan first.
+4. Turning off OpenShell's usage telemetry, only while it is on. Setup applies its gateway changes with one backed-up restart.
+5. It lists the harnesses, asks whether to add a shell wrapper (for example for `claude`), and builds the harness images.
 
 It ends with:
 

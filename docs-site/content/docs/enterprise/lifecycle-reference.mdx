@@ -151,10 +151,10 @@ ellipsis omits the installer's rollback instruction):
 | --- | --- |
 | Keys the gateway reloads in place (most keys), including connector `enabled` changes | In the running gateway, without a restart. `ensure` waits until the gateway reports the new policy: the policy generation on `/health` goes up by one |
 | A file that differs only in bytes (comments, line endings, a BOM, quoting) | The same way: the config generation goes up, the effective policy digest stays, and the gateway keeps running |
-| A process-level key: `gateway.*`, `guardrail.hook_self_heal`, `enterprise.network`, the other `enterprise` keys (for example `enterprise.machine_policy`) and the keys [Source of truth](/docs/reference/source-of-truth) lists | A lifecycle transaction that restarts the gateway. On Linux and macOS a config reload inside a running gateway reports `enterprise.network` as restart-required and keeps the previous proxy until then |
+| A process-level key: `gateway.*`, `guardrail.hook_self_heal`, `enterprise.network`, the other `enterprise` keys (for example `enterprise.machine_policy`) and the keys [Source of truth](/docs/reference/source-of-truth) lists | A lifecycle transaction. On Linux and macOS it restarts the sensor helper, the gateway, the hook guardian and the hook enumerator; a config reload inside a running gateway reports `enterprise.network` as restart-required and keeps the previous proxy until then |
 
-A restart takes a few minutes, and a slower or busier host takes longer, so give the MDM
-script a time limit of several minutes.
+A busy host takes longer to restart the services, so give the MDM script a time limit of
+several minutes.
 
 **On Windows**, a change takes the in-place path when the installed release is current and
 the supplied config differs only in reloadable keys. `ensure` replaces `config.yaml` with its
@@ -170,11 +170,12 @@ no service stops. Two more kinds of change take this path on Windows:
   the config and registers or removes the hooks without a restart.
 
 If the gateway does not report the policy in time, or the lifecycle lock is busy, `ensure`
-puts the previous config back and runs the lifecycle transaction instead. A change whose only
+puts the previous config back and runs the lifecycle transaction instead. On Windows, a change whose only
 process-level keys are `enterprise.machine_policy.default.managed_hooks_only` or
 `enterprise.machine_policy.connectors.claudecode.managed_hooks_only` restarts only the hook
 guardian and then the gateway. `ensure` waits until every enrolled target verifies with the
 new setting first; the setting is machine wide, so a signed-out account does not block it.
+On Linux and macOS this change takes the lifecycle transaction, like any other process-level key.
 
 The Windows transaction is the one an upgrade runs, with the installed release's own payload:
 it stops every service, puts the same release back in place, starts the services and verifies

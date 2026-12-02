@@ -358,9 +358,7 @@ A local stdio scan starts the server as an ordinary subprocess that runs as you.
 | OS | How a local scan ends |
 | --- | --- |
 | Windows | The scan stops the server's whole process tree after 60 seconds. |
-| macOS, Linux | No time limit of DefenseClaw's own; the MCP scanner SDK's timeouts apply. A cleanup guardian stops the server's process group when the scan ends. |
-
-Limit: on macOS and Linux, a stdio server started for `defenseclaw mcp scan` can leave a long-lived child after the scan ends. When cleanup is incomplete the scan logs `a child may still be running`. Find that process and stop it by its PID before you start another scan. Scans the gateway runs use its [process-tree supervisor](/docs/scanning/scanner-settings#scanner-processes-are-supervised).
+| macOS, Linux | No time limit of DefenseClaw's own; the MCP scanner SDK's timeouts apply. When the scan ends, a cleanup guardian stops the server's process group and every process the server started, also one that left the group. If that cleanup fails, the scan logs `a child may still be running`; stop that process by its PID. |
 
 ## See also
 

@@ -112,7 +112,7 @@ them to `/etc/systemd/system`. Put host-specific drop-ins in
 | SELinux | Supported, for unconfined and confined users. Where SELinux is enabled the lifecycle loads a small `defenseclaw` policy module (`semodule -l`). It labels the hook socket `defenseclaw_hook_sock_t` and the gateway binary `defenseclaw_gateway_exec_t`, so the gateway runs in its own domain, `defenseclaw_gateway_t`. Every user domain may connect to that domain and to no other service; the gateway still authorizes each caller by uid. Uninstall removes the module |
 | SELinux warnings | `status` and `verify` warn `selinux_module_missing` while confined users cannot reach the socket. The lifecycle warns `selinux_relabel` or `selinux_module` if relabeling or loading fails |
 | FIPS mode | **Preview.** RHEL 9 in FIPS mode with the rpm |
-| Application control | With fapolicyd, package-database trust covers the deb and rpm. A tarball needs its own trust entries ([Tarball with fapolicyd](#tarball-install-with-fapolicyd)) |
+| Application control | With fapolicyd, package-database trust covers the deb and rpm once fapolicyd has loaded them; if the package install reports `payload_invalid`, restart fapolicyd ([Limits](/docs/enterprise/linux#limits)). A tarball needs its own trust entries ([Tarball with fapolicyd](#tarball-install-with-fapolicyd)) |
 
 If a payload install reports that the staged gateway could not run, check
 fapolicyd trust, SELinux policy, execute permission and `noexec` mount options.

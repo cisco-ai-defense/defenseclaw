@@ -46,6 +46,18 @@ describe('support matrix labels and owner rulings', () => {
       for (const status of Object.values(row.enterprise)) assert.equal(status, enterprise, `${id} enterprise`);
     });
   }
+
+  // Owner ruling on the 1.0.11 live checks: Kiro on managed macOS is Supported;
+  // Kiro on managed Linux and Cursor on managed macOS stay Preview.
+  it('labels Kiro supported on managed macOS and keeps the untested managed cells preview', () => {
+    const kiro = connectorById('kiro');
+    const cursor = connectorById('cursor');
+    assert.ok(kiro && cursor);
+    assert.equal(kiro.enterprise.macos.status, 'supported');
+    assert.equal(kiro.enterprise.linux.status, 'preview');
+    assert.equal(kiro.enterprise.windows.status, 'supported');
+    assert.equal(cursor.enterprise.macos.status, 'preview');
+  });
 });
 
 test('Kiro support matrix gives the hook floors and uncovered upgrade state', () => {

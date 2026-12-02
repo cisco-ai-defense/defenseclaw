@@ -134,6 +134,16 @@ const rulingStatus: Record<string, { oss: string; enterprise: string }> = {
   webhooks: { oss: 'SSS', enterprise: 'SSS' },
 };
 
+// Owner rulings on connector cells of the enterprise edition (Linux, macOS,
+// Windows) from the published 1.0.11 live checks that the ledger above does not
+// carry yet: Kiro on managed macOS is Supported (owner 2026-12-02). Kiro on
+// managed Linux and Cursor on managed macOS stay Preview. They win over the
+// generated block and sit outside it so a regeneration keeps them. Remove an
+// entry once the ledger agrees.
+const connectorRulingEnterprise: Record<string, string> = {
+  kiro: 'PSS',
+};
+
 export function featureCodes(id: string): { oss: string; enterprise: string } | undefined {
   return rulingStatus[id] ?? generated.features[id];
 }
@@ -330,7 +340,7 @@ export interface ConnectorRow {
 function buildConnector(source: ConnectorSource): ConnectorRow {
   const cap = capabilityById.get(source.id);
   const ossCodes = generated.oss[source.id];
-  const entCodes = generated.enterprise[source.id];
+  const entCodes = connectorRulingEnterprise[source.id] ?? generated.enterprise[source.id];
   if (!cap || !ossCodes || !entCodes) throw new Error(`support-matrix: missing data for ${source.id}`);
   const pairs = ossCodes.trim().split(/\s+/);
   if (pairs.length !== 3) throw new Error(`support-matrix: ${source.id} needs 3 OSS cells`);

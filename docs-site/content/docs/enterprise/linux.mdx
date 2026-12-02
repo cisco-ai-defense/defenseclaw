@@ -33,7 +33,7 @@ Paths, units, the gateway sandbox and edge cases are in the
 | SELinux | Supported. The lifecycle loads a small `defenseclaw` policy module where SELinux is enabled ([details](/docs/enterprise/linux-reference#selinux-fips-and-secrets)) |
 | FIPS mode | **Preview.** RHEL 9 in FIPS mode with the rpm |
 | RHEL 8 | **Preview.** It ships systemd 239, so some unit sandboxing does not apply ([details](/docs/enterprise/linux-reference#selinux-fips-and-secrets)) |
-| fapolicyd | Package-database trust covers the deb and rpm. A tarball needs [its own trust entries](/docs/enterprise/linux-reference#tarball-install-with-fapolicyd) |
+| fapolicyd | Package-database trust covers the deb and rpm once fapolicyd has loaded them ([Limits](#limits)). A tarball needs [its own trust entries](/docs/enterprise/linux-reference#tarball-install-with-fapolicyd) |
 | Privileges | root. Every `enterprise linux` action, status included, needs root |
 | Tetragon | Optional ([Tetragon on a Linux fleet](/docs/enterprise/tetragon)) |
 
@@ -284,6 +284,11 @@ command keeps, and package removal on its own, are in
   Claude Code drop-in is meant to cover Cowork where it runs, and the
   [Cowork VM sensor](/docs/connectors/cowork-vm-sensor) is not available on Linux
   ([Claude Cowork](/docs/connectors/cowork)).
+- **fapolicyd may not trust a new package until it restarts.** If fapolicyd was running when
+  you installed the deb or rpm, its trust database may not hold the package's files yet. The
+  result file then shows `payload_invalid`: the gateway could not run (`operation not
+  permitted`). Run `sudo systemctl restart fapolicyd`, then
+  `sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux ensure --from-package`.
 - **Payload installs have no scanner runtime.** To scan skills, MCP servers and
   plugins, install the package ([Scan on managed hosts](/docs/enterprise/managed-scanning)).
 

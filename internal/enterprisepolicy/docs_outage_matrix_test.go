@@ -304,7 +304,7 @@ func pinnedOutageSentence(rel, sentence string) bool {
 		// that cli/defenseclaw/fail_mode.py writes ("the default per-user
 		// policy tier keeps gateway outages fail-open"). It is the command's
 		// output, not page prose about an outage.
-		return strings.Contains(sentence, "[PASS] Mode [claudecode] - observe; fail-mode=open (the default per-user policy tier keeps gateway outages fail-open;")
+		return strings.Contains(sentence, "[WARN] Mode [claudecode] - observe; fail-mode=open (the default per-user policy tier keeps gateway outages fail-open;")
 	case "connectors/hermes.mdx":
 		// The managed-standalone Windows row of the Hermes outage table
 		// (docs e9847430bd, GAP-0515, verified on dc-fc-r104-sa-ewin1) is

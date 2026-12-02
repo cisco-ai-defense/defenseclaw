@@ -3030,7 +3030,6 @@ describe('1.0.7 ruled limits are visible on their affected pages (GAP-0539)', ()
     assert.ok(!matrix.includes('GAP-0510'), 'repaired connector cleanup is still listed as a limit');
     for (const [name, phrase] of [
       ['connectors/hermes.mdx', 'vendor skills synchronized by a Hermes store, Nix, or Homebrew install can be treated as user-installed skills'],
-      ['scanning/mcp-scanner.mdx', 'a stdio server started for `defenseclaw mcp scan` can leave a long-lived child after the scan ends'],
       ['reference/fail-modes.mdx', 'a sustained hook flood can outpace the local audit writer'],
       ['observability/local-history.mdx', 'idle gateway memory can grow gradually with the audit store'],
       ['get-started/windows/paths-troubleshooting.mdx', 'can stop before `doctor`, `setup`, or `status` can name the path problem'],
@@ -3039,6 +3038,10 @@ describe('1.0.7 ruled limits are visible on their affected pages (GAP-0539)', ()
       assert.ok(page(name).includes(phrase), `${name} lacks: ${phrase}`);
     }
     assert.match(page('enterprise/windows-upgrade-remove.mdx'), /A purge refuses objects owned by an administrator/);
+    assert.ok(!page('scanning/mcp-scanner.mdx').includes('can leave a long-lived child after the scan ends'),
+      'mcp-scanner.mdx again lists the stdio child limit that the cleanup guardian closes');
+    assert.ok(source('cli/defenseclaw/scanner/mcp.py').includes('Remember server descendants across process-group and parent changes.'),
+      'mcp.py no longer tracks stdio server descendants across process-group changes');
   });
 });
 
