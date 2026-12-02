@@ -269,7 +269,7 @@ var tetragonCodes = map[string]tetragonCodeText{
 			" the sensor helper runs the Shirudo backend (Preview: the DefenseClaw agent shield enforces in the kernel); nothing to do"
 	}},
 	codeShirudoPause: {Message: func(tetragonFacts) string {
-		return "kernel pause does not pause the DefenseClaw agent shield: it takes no run-time input, so nothing was written;" +
+		return "kernel pause was refused and nothing was written (the DefenseClaw agent shield takes no run-time input, so a pause cannot reach it);" +
 			" to pause it, load the shield's signed unload with shirudo-runtime upatch load (Shirudo measures it), and load the shield again to resume"
 	}},
 	shirudo.ReasonShieldNotLoaded: {Message: func(tetragonFacts) string {
