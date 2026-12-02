@@ -77,4 +77,24 @@ func TestHookWalkClaimPreventsGatewayTreeReadAtSameCall(t *testing.T) {
 	if reads == 0 {
 		t.Error("a forged empty walk claim suppressed the gateway tree check")
 	}
+	// A guarded folder in the claim does not excuse a stale or forged walk
+	// marker for a different tool call. The gateway must inspect this call.
+	for _, tc := range []struct {
+		name   string
+		digest string
+	}{
+		{name: "wrong-input", digest: assetfacts.SkillWalkCallDigest(tool, bash("grep -R other ."), g.home, cwd)},
+		{name: "wrong-cwd", digest: assetfacts.SkillWalkCallDigest(tool, input, g.home, filepath.Join(cwd, "sub"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reads = 0
+			stale := facts
+			stale.SkillWalksDigest = tc.digest
+			ctx := context.WithValue(g.ctx, claimedAssetFactsContextKey{}, stale)
+			g.api.skillFolderRefsDecision(ctx, g.api.scannerCfg, "claudecode", "PreToolUse", cwd, tool, input)
+			if reads == 0 {
+				t.Error("a claim for a different call suppressed the gateway tree check")
+			}
+		})
+	}
 }
