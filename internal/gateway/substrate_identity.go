@@ -43,8 +43,12 @@ const (
 	subjectSourceSubstrateWorkload = "substrate_workload"
 
 	// substrateSubjectIDKind is defenseclaw.user.id_kind of an OIDC
-	// subject (telemetry registry version 4, PLAN section 11).
+	// subject, a person or a CI workload (telemetry registry version 4,
+	// PLAN section 11).
 	substrateSubjectIDKind = "oidc_subject"
+	// substrateKubeUserIDKind is defenseclaw.user.id_kind of a person the
+	// gateway verified with a Kubernetes TokenReview.
+	substrateKubeUserIDKind = "k8s_user"
 
 	// Identity sources (defenseclaw.user.identity.source) of the
 	// directory facts: the groups come from the sign-in token.
@@ -87,7 +91,16 @@ func (a *APIServer) attachSubstrateSubject(ctx context.Context, reg registry.Reg
 	if facts.ResolvedAt.IsZero() {
 		facts.ResolvedAt = time.Now()
 	}
-	return attachVerifiedSubjectFacts(ctx, a.observabilityV8RuntimeEmitter(), userID, substrateSubjectIDKind, userName, source, facts)
+	return attachVerifiedSubjectFacts(ctx, a.observabilityV8RuntimeEmitter(), userID, substrateSubjectIDKindOf(reg.Person), userName, source, facts)
+}
+
+// substrateSubjectIDKindOf is defenseclaw.user.id_kind of a registration's
+// person: k8s_user for a Kubernetes sign-in, else oidc_subject.
+func substrateSubjectIDKindOf(p registry.Person) string {
+	if p.Kind == identity.PersonKube {
+		return substrateKubeUserIDKind
+	}
+	return substrateSubjectIDKind
 }
 
 // isSubstrateSubjectSource reports a subject a Substrate actor's
