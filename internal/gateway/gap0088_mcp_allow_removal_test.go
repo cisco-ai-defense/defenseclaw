@@ -20,24 +20,33 @@ import (
 // gap0088Gateway is a standalone managed Linux gateway with a real install
 // watcher listing the servers its hooks report, on store.
 type gap0088Gateway struct {
-	h      *reportedMCPHarness
-	w      *watcher.InstallWatcher
-	cancel context.CancelFunc
-	done   chan struct{}
+	h       *reportedMCPHarness
+	w       *watcher.InstallWatcher
+	sidecar *Sidecar
+	cancel  context.CancelFunc
+	done    chan struct{}
 }
 
 func startGAP0088Gateway(t *testing.T, cfg *config.Config, store *audit.Store, logger *audit.Logger) *gap0088Gateway {
 	t.Helper()
+	sidecar := &Sidecar{}
+	initial := sidecar.publishConfig(cfg)
 	h := &reportedMCPHarness{reported: &hookReportedMCPServers{}}
-	h.api = &APIServer{scannerCfg: cfg, hookMCP: h.reported}
-	w := watcher.New(cfg, nil, nil, store, logger, nil, nil)
+	h.api = &APIServer{scannerCfg: initial, hookMCP: h.reported}
+	// Hook and watcher readers resolve the same snapshot that a reload publishes.
+	h.api.SetConfigRuntime(nil, sidecar.currentConfig)
+	h.api.SetGenerationSource(func() *Generation {
+		return &Generation{Config: sidecar.currentConfig()}
+	})
+	w := watcher.New(initial, nil, nil, store, logger, nil, nil)
+	w.SetConfigSource(sidecar.currentConfig)
 	w.SetMCPServerSource(h.reported.list)
 	w.SetMCPDiscoveryPoll(true)
 	h.api.SetMCPAdmissionStatus(func(connector, server, home, cwd string) watcher.MCPAdmissionStatus {
 		return w.MCPAdmissionStatus(watcher.MCPAdmissionQuery{Connector: connector, Server: server, Home: home, CWD: cwd})
 	})
 	ctx, cancel := context.WithCancel(context.Background())
-	g := &gap0088Gateway{h: h, w: w, cancel: cancel, done: make(chan struct{})}
+	g := &gap0088Gateway{h: h, w: w, sidecar: sidecar, cancel: cancel, done: make(chan struct{})}
 	go func() { defer close(g.done); _ = w.Run(ctx) }()
 	t.Cleanup(g.stop)
 	return g
@@ -88,14 +97,16 @@ func TestGAP0088ManagedGatewayRemovedAllowRuleBlocksTheAdmittedLoopbackServerAga
 	if resp := g.settle(t, server, "block"); resp.Action != "block" {
 		t.Fatalf("before any allow: %q %q, want block", resp.Action, resp.SourceReason)
 	}
-	cfg.AssetPolicy.MCP.Allowed = []config.AssetPolicyRule{{Name: server.Name, URL: server.URL}}
+	allowed := cloneConfig(cfg)
+	allowed.AssetPolicy.MCP.Allowed = []config.AssetPolicyRule{{Name: server.Name, URL: server.URL}}
+	g.sidecar.publishConfig(allowed)
 	if resp := g.settle(t, server, "allow"); resp.Action != "allow" {
 		t.Fatalf("with the allow rule: %q %q, want allow", resp.Action, resp.SourceReason)
 	}
 	// Let the admission the allow queued run.
 	time.Sleep(time.Second)
 	g.settle(t, server, "allow")
-	cfg.AssetPolicy.MCP.Allowed = nil
+	g.sidecar.publishConfig(cfg)
 	if resp := g.settle(t, server, "block"); resp.Action != "block" {
 		t.Fatalf("after the rule was removed: %q %q, want block", resp.Action, resp.SourceReason)
 	}
