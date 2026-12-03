@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -32,6 +33,7 @@ import (
 
 type boxDoctorReport struct {
 	Backend string            `json:"backend"`
+	OK      bool              `json:"ok"`
 	Ready   bool              `json:"ready"`
 	Checks  []openshell.Check `json:"checks"`
 }
@@ -73,12 +75,14 @@ func (a *App) runBoxDoctor(o DoctorOptions) error {
 			rep.Checks = append(rep.Checks, c)
 		}
 	}
-	rep.Ready = true
+	rep.OK = true
 	for _, c := range rep.Checks {
 		if c.Status == openshell.StatusFail {
-			rep.Ready = false
+			rep.OK = false
 		}
 	}
+	rep.Ready = rep.OK && a.Cfg != nil && a.Cfg.Sandbox.Enabled &&
+		slices.Contains(sandboxapi.SetUpBackends(a.Cfg), sandboxbackend.Box)
 	if o.Output == OutputJSON {
 		enc := json.NewEncoder(a.IO.Out)
 		enc.SetIndent("", "  ")
