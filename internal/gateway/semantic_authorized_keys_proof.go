@@ -1266,29 +1266,99 @@ func copyModeLiteralHereString(text string) bool {
 	return rest == "" || strings.IndexByte("\n;&|)", rest[0]) >= 0
 }
 
-// exactPlainTruncateTarget returns the one static target that a plain
-// truncate call writes. It does not interpret a wrapper, shell expansion,
-// redirect, or a second target as proof of an ordinary path.
-func exactPlainTruncateTarget(facts actionfacts.Facts, cwd string) string {
-	if !facts.Authoritative() || len(facts.Commands) != 1 || len(facts.Paths) != 1 {
+// plainStepUpWord accepts only one unquoted literal shell word. A parameter,
+// substitution, glob, quote, or other shell grammar needs its own path proof.
+func plainStepUpWord(word *syntax.Word) string {
+	if word == nil || len(word.Parts) != 1 {
 		return ""
 	}
-	command, target := facts.Commands[0], facts.Paths[0]
-	if command.Kind != actionfacts.CommandKindProcess || command.Effect != actionfacts.EffectExecute ||
-		command.ControlFlowUncertain || command.ParentCommandID != 0 || len(command.Wrappers) != 0 ||
-		command.Program != "truncate" || !command.ArgvComplete || len(command.Argv) != 3 ||
-		command.Argv[1] != "-s0" || len(command.Arguments) != len(command.Argv) ||
-		len(command.Redirects) != 0 || target.CommandID != command.ID ||
-		target.Access != actionfacts.PathAccessWrite || target.Linked ||
-		!target.Absolute || target.Resolved == "" || target.Value != command.Argv[2] {
+	literal, ok := word.Parts[0].(*syntax.Lit)
+	if !ok || strings.ContainsAny(literal.Value, "*?[]{}") {
 		return ""
 	}
-	for _, argument := range command.Arguments {
-		if argument.Expands {
-			return ""
+	return literal.Value
+}
+
+// plainStepUpCallTarget proves the one path that a small, literal writer
+// opens. Its caller checks the complete shell shape, including a possible
+// preceding mkdir. A second target or any expansion refuses the proof.
+func plainStepUpCallTarget(stmt *syntax.Stmt) (program, target string) {
+	if stmt == nil || stmt.Negated || stmt.Background || stmt.Coprocess || stmt.Disown {
+		return "", ""
+	}
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Assigns) != 0 || len(call.Args) == 0 {
+		return "", ""
+	}
+	argv := make([]string, len(call.Args))
+	for i, word := range call.Args {
+		argv[i] = plainStepUpWord(word)
+		if argv[i] == "" {
+			return "", ""
 		}
 	}
-	return hookpaths.OperandPath(target.Value, cwd)
+	switch argv[0] {
+	case "truncate":
+		if len(argv) == 3 && argv[1] == "-s0" && len(stmt.Redirs) == 0 {
+			return argv[0], argv[2]
+		}
+	case "tee":
+		if len(argv) == 2 && len(stmt.Redirs) == 0 {
+			return argv[0], argv[1]
+		}
+	case "cp":
+		if len(argv) == 3 && len(stmt.Redirs) == 0 {
+			return argv[0], argv[2]
+		}
+	case "printf":
+		if len(stmt.Redirs) == 1 &&
+			(stmt.Redirs[0].Op == syntax.RdrOut || stmt.Redirs[0].Op == syntax.AppOut) {
+			return argv[0], plainStepUpWord(stmt.Redirs[0].Word)
+		}
+	case "mkdir":
+		if len(argv) == 3 && argv[1] == "-p" && len(stmt.Redirs) == 0 {
+			return argv[0], argv[2]
+		}
+	}
+	return "", ""
+}
+
+// exactPlainStepUpWriterTarget accepts a complete simple writer or a mkdir
+// followed by that writer. The only compound form creates a plain directory
+// at the missing step before the writer opens its target. Neither form can
+// create a link at that step.
+func exactPlainStepUpWriterTarget(command string) string {
+	if command == "" || len(command) > 64<<10 {
+		return ""
+	}
+	file, ok := shellparse.Parse(command)
+	if !ok || len(file.Stmts) != 1 {
+		return ""
+	}
+	stmt := file.Stmts[0]
+	if stmt.Negated || stmt.Background || stmt.Coprocess || stmt.Disown {
+		return ""
+	}
+	if program, target := plainStepUpCallTarget(stmt); target != "" && program != "mkdir" {
+		return target
+	}
+	if len(stmt.Redirs) != 0 {
+		return ""
+	}
+	compound, ok := stmt.Cmd.(*syntax.BinaryCmd)
+	if !ok || compound.Op != syntax.AndStmt {
+		return ""
+	}
+	program, directory := plainStepUpCallTarget(compound.X)
+	if program != "mkdir" || !filepath.IsAbs(directory) {
+		return ""
+	}
+	program, target := plainStepUpCallTarget(compound.Y)
+	if program == "" || program == "mkdir" ||
+		!strings.Contains(target, directory+"/../") {
+		return ""
+	}
+	return target
 }
 
 func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, facts actionfacts.Facts) bool {
@@ -1500,7 +1570,10 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 			clientCWD = filepath.Clean(cwd)
 		}
 	}
-	plainTruncateTarget := exactPlainTruncateTarget(facts, clientCWD)
+	plainStepUpTarget := ""
+	if command, ok := trustedBashCommandInput(request.Input); ok {
+		plainStepUpTarget = exactPlainStepUpWriterTarget(command)
+	}
 	cannotResolveLocally := request.ProtectedHomeHook || request.SkipLocalFilesystemResolution
 	// Judge the Linux guest's root and same-command links in its own
 	// namespace on every POSIX gateway host.
@@ -1897,14 +1970,29 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 				resolved, ok = windowsWalkResult(past), found
 			}
 		}
-		if !ok && plainTruncateTarget != "" && walked == plainTruncateTarget {
-			// An exact truncate cannot create the missing directory before its
-			// dot-dot step. If the remaining path resolves to an ordinary file,
-			// the raw spelling has no protected write that the cleaned spelling
-			// lacks. A link that could not be read keeps the unresolved hold.
+		if !ok && !cannotResolveLocally && plainStepUpTarget != "" &&
+			walked == plainStepUpTarget && links.Known() && !links.HasAliases() {
+			// A proved literal writer cannot create a link at the missing
+			// step. A preceding exact mkdir creates an ordinary directory.
+			// Existing or unreadable links retain the unresolved hold.
 			if past, found, changed := hookpaths.ResolveWriteTargetPastMissingStepUps(walked); changed && found &&
 				!isProtected(past) && !matchesSSHDirectoryCandidate(past) &&
 				hookpaths.ProtectedSSHReach(past, facts.ActiveHome, request.targetMemo) == hookpaths.GradeNone {
+				// The cleaned name can be a hard link to a protected file.
+				// Its path spelling alone cannot discharge that proof.
+				if info, err := laneStat(past); err == nil {
+					for _, protectedPath := range protectedPaths {
+						guarded, err := laneStat(protectedPath)
+						if err == nil && os.SameFile(info, guarded) {
+							return confirmed()
+						}
+						if err != nil && !hookpaths.NotExist(err) {
+							return unproven(hookpaths.UnprovenTargetUnresolved, target)
+						}
+					}
+				} else if !hookpaths.NotExist(err) {
+					return unproven(hookpaths.UnprovenTargetUnresolved, target)
+				}
 				resolved, ok = windowsWalkResult(past), true
 			}
 		}
