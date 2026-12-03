@@ -311,8 +311,6 @@ func analyzeReading(input Input, twinCommand string, capture *redirectTargetCapt
 		activeHome,
 		input.MovedWindowsShellCWD,
 	)
-	facts.curlCacheNoteDollarHome = strings.Contains(command, "$HOME/.kube/cache/notes.txt")
-	facts.curlCacheHTTPDollarHome = strings.Contains(command, "$HOME/.kube/cache/http/x.json")
 	respellTrustedPOSIXHomeTilde(&facts, homeRewrittenCommands, homeTildeOperands)
 	resolveTrustedDriveHomePaths(&facts)
 	if drive := strings.ToLower(input.CurrentWindowsDrive); len(drive) == 1 && drive >= "a" && drive <= "z" {

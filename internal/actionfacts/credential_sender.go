@@ -277,6 +277,7 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 		if cwd, changed := cwdBefore(facts, sender.CommandID); changed {
 			scoped.CWD, moved = cwd, true
 		}
+		var ordinaryCurlFiles []string
 		if sender.CommandID == 0 && sender.Origin == SenderUnprojected && sender.Program == "curl" {
 			// A wrapper can leave curl in the sender reader's unprojected
 			// text, with no command ID or file operand there. An exact static
@@ -295,8 +296,9 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 					cwd = before
 				}
 				for _, file := range files {
-					if !ordinaryCurlCacheSource(facts, file) &&
-						credentialMayHold(file, cwd, facts.ActiveHome) {
+					if ordinaryCurlCacheSource(file, cwd, facts.ActiveHome) {
+						ordinaryCurlFiles = append(ordinaryCurlFiles, file)
+					} else if credentialMayHold(file, cwd, facts.ActiveHome) {
 						reason = CredentialSenderDirectory
 					}
 				}
@@ -324,13 +326,12 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 		if sender.Program == "scp" && remoteOperandCount(sender.Operands) >= 2 {
 			exact = true // scp -3: the file goes through the local host to a second remote
 		}
-		var ordinaryCurlFiles []string
 		if sender.Program == "curl" {
-			// These two cache files are ordinary sources in their literal
-			// $HOME spelling. Other files below a credential folder may hold
-			// credentials even when curl names them statically.
+			// A static file source in the Kubernetes HTTP cache is not a
+			// credential-folder transfer. Other files below a credential
+			// folder may hold credentials even when named statically.
 			for _, source := range StaticCurlUploadFileSources(command) {
-				if ordinaryCurlCacheSource(facts, source.Path) {
+				if ordinaryCurlCacheSource(source.Path, scoped.CWD, facts.ActiveHome) {
 					ordinaryCurlFiles = append(ordinaryCurlFiles, source.Path)
 				}
 			}
@@ -339,7 +340,7 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 			// A static wrapper hands curl the same file-source words.
 			files, _ := uploadOptionFiles(CommandFact{Program: program, Argv: argv})
 			for _, file := range files {
-				if ordinaryCurlCacheSource(facts, file) {
+				if ordinaryCurlCacheSource(file, scoped.CWD, facts.ActiveHome) {
 					ordinaryCurlFiles = append(ordinaryCurlFiles, file)
 				} else if credentialMayHold(file, scoped.CWD, facts.ActiveHome) {
 					reason = CredentialSenderDirectory
@@ -354,7 +355,7 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 			}
 			ordinarySource := false
 			for _, source := range ordinaryCurlFiles {
-				if source == operand || "@"+source == operand || strings.HasSuffix(operand, "=@"+source) {
+				if sameCurlSourceOperand(source, operand, scoped.CWD, facts.ActiveHome) {
 					ordinarySource = true
 					break
 				}
@@ -393,26 +394,49 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 	return reason
 }
 
-// ordinaryCurlCacheSource covers only two literal $HOME cache files. A
-// different name below .kube or .ssh may be credential material.
-func ordinaryCurlCacheSource(facts Facts, source string) bool {
-	if facts.ActiveHome == "" {
+// ordinaryCurlCacheSource identifies a static file source below a Kubernetes
+// HTTP cache. It is a file upload, not a credential-folder transfer; other
+// credential folders retain their conservative directory reading.
+func ordinaryCurlCacheSource(source, cwd, home string) bool {
+	file, ok := canonicalCurlSourcePath(source, cwd, home)
+	if !ok {
 		return false
 	}
-	var relative string
-	switch {
-	case facts.curlCacheNoteDollarHome && path.Base(source) == "notes.txt":
-		relative = ".kube/cache/notes.txt"
-	case facts.curlCacheHTTPDollarHome && path.Base(source) == "x.json":
-		relative = ".kube/cache/http/x.json"
-	default:
+	if _, credential := MatchCredentialFileShape(file); credential {
 		return false
 	}
-	note := path.Join(facts.ActiveHome, relative)
-	if strings.Contains(facts.ActiveHome, ":") {
-		return strings.EqualFold(path.Clean(source), path.Clean(note))
+	return strings.Contains(file, "/.kube/cache/")
+}
+
+func canonicalCurlSourcePath(source, cwd, home string) (string, bool) {
+	if home == "" || strings.ContainsAny(source, "*?[") || strings.HasSuffix(source, "/") {
+		return "", false
 	}
-	return path.Clean(source) == path.Clean(note)
+	if base, valid := senderOperandPath(cwd, "/", ""); valid {
+		cwd = base
+	}
+	for _, prefix := range []string{"~/", "$HOME/", "${HOME}/"} {
+		if strings.HasPrefix(source, prefix) {
+			source = path.Join(home, strings.TrimPrefix(source, prefix))
+			break
+		}
+	}
+	file, ok := senderOperandPath(source, cwd, home)
+	return file, ok
+}
+
+func sameCurlSourceOperand(source, operand, cwd, home string) bool {
+	if source == operand || "@"+source == operand || strings.HasSuffix(operand, "=@"+source) {
+		return true
+	}
+	if at := strings.LastIndex(operand, "=@"); at >= 0 {
+		operand = operand[at+2:]
+	} else {
+		operand = strings.TrimPrefix(operand, "@")
+	}
+	file, fileOK := canonicalCurlSourcePath(source, cwd, home)
+	other, otherOK := canonicalCurlSourcePath(operand, cwd, home)
+	return fileOK && otherOK && file == other
 }
 
 // judgedByUploadRule reports a command the exact credential-file upload rule

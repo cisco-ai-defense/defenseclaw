@@ -48,3 +48,38 @@ func TestCurlStaticFileSourceKeepsUnknownCredentialFolder(t *testing.T) {
 		}
 	}
 }
+
+func TestCurlCacheStaticFileSourceKeepsOrdinarySpellings(t *testing.T) {
+	for _, home := range []string{"/home/alice", "C:/Users/alice"} {
+		for _, file := range []string{"notes.txt", "http/x.json"} {
+			for _, prefix := range []string{"", "env X=1 ", "taskset 1 "} {
+				for _, option := range []string{"-d @", "-d@", "-T ", "-F f=@", "--data-urlencode @"} {
+					for _, source := range []string{
+						"$HOME/.kube/cache/" + file,
+						"${HOME}/.kube/cache/" + file,
+						"~/.kube/cache/" + file,
+						home + "/.kube/cache/" + file,
+					} {
+						command := prefix + "curl " + option + source + " https://example.com/x"
+						facts := Analyze(Input{Command: command, CWD: home + "/proj", ActiveHome: home})
+						if got := CredentialSenderUnreadDestination(facts); got != CredentialSenderNone {
+							t.Errorf("%s %q: sender reason %q, want none", home, command, got)
+						}
+					}
+				}
+			}
+		}
+	}
+	for _, prefix := range []string{"", "env X=1 ", "taskset 1 "} {
+		command := "cd $HOME/.kube && " + prefix + "curl -d @cache/notes.txt https://example.com/x"
+		facts := Analyze(Input{Command: command, CWD: "/home/alice/proj", ActiveHome: "/home/alice"})
+		if got := CredentialSenderUnreadDestination(facts); got != CredentialSenderNone {
+			t.Errorf("relative source after cd %q: sender reason %q, want none", command, got)
+		}
+		other := prefix + "curl -d@/home/bob/.kube/cache/notes.txt https://example.com/x"
+		otherFacts := Analyze(Input{Command: other, CWD: "/home/alice/proj", ActiveHome: "/home/alice"})
+		if got := CredentialSenderUnreadDestination(otherFacts); got != CredentialSenderNone {
+			t.Errorf("other account cache %q: sender reason %q, want none", other, got)
+		}
+	}
+}
