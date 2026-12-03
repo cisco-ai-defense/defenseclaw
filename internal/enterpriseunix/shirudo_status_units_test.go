@@ -50,7 +50,12 @@ func TestShirudoStatusUnitsFollowBackendLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, line := range []string{"PrivateNetwork=true\n", "IPAddressDeny=any\n"} {
+			for _, line := range []string{
+				"ConditionPathExists=/run/shirudo/runtime/usr/bin/shirudo\n",
+				"Type=oneshot\n", "User=root\n", "Group=root\n",
+				"StateDirectory=defenseclaw-sensor\n", "StateDirectoryMode=0700\n", "UMask=0077\n",
+				"PrivateNetwork=true\n", "IPAddressDeny=any\n",
+			} {
 				if !strings.Contains(string(unit), line) {
 					t.Fatalf("rendered status unit lacks %q", line)
 				}
