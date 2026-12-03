@@ -141,3 +141,20 @@ func TestPinsRefuseUnprovenHostClasses(t *testing.T) {
 		}
 	}
 }
+
+// Run on a claimed gate box with BOX_LIVE_PIN=1 to prove that the release
+// URL, the tar shape and every measured pin still match the actual asset.
+func TestStagePinnedRelease(t *testing.T) {
+	if os.Getenv("BOX_LIVE_PIN") != "1" {
+		t.Skip("requires an explicit live pin check")
+	}
+	dir, err := Stage(t.Context(), t.TempDir(), "linux", "amd64", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"box", "strands-box-contain-trampoline", "strands-box-sock-alias"} {
+		if err := PinnedBinary(filepath.Join(dir, name), "linux", "amd64", name); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}
