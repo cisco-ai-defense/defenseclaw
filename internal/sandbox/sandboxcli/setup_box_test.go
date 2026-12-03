@@ -200,6 +200,9 @@ func TestBoxSetupRefusalLeavesV9ByteIdentical(t *testing.T) {
 
 func TestBoxSetupRecoversInterruptedWriteBeforePlatformRefusal(t *testing.T) {
 	root := t.TempDir()
+	if err := safefile.ProtectDirectory(root); err != nil {
+		t.Fatal(err)
+	}
 	dataDir := filepath.Join(root, "data")
 	sandboxDir := filepath.Join(dataDir, "sandbox")
 	if err := os.MkdirAll(sandboxDir, 0o700); err != nil {

@@ -22,6 +22,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -35,6 +36,9 @@ const sourceV9 = "config_version: 9\nopenshell:\n  enabled: false\n  pack: balan
 func setupInput(t *testing.T, prior bool) Input {
 	t.Helper()
 	root := t.TempDir()
+	if err := safefile.ProtectDirectory(root); err != nil {
+		t.Fatal(err)
+	}
 	configPath := filepath.Join(root, "config.yaml")
 	dataDir := filepath.Join(root, "data")
 	sandboxDir := filepath.Join(dataDir, "sandbox")
@@ -85,8 +89,15 @@ func assertRestored(t *testing.T, in Input, prior bool) {
 		t.Fatalf("config not restored: %q, %v", raw, err)
 	}
 	info, err := os.Stat(in.ConfigPath)
-	if err != nil || info.Mode().Perm() != 0o640 {
+	if err != nil {
 		t.Fatalf("config mode not restored: %v, %v", info, err)
+	}
+	if runtime.GOOS == "windows" {
+		if err := safefile.ValidatePrivateFile(in.ConfigPath); err != nil {
+			t.Fatalf("config DACL not private after restore: %v", err)
+		}
+	} else if info.Mode().Perm() != 0o640 {
+		t.Fatalf("config mode not restored: %v", info.Mode().Perm())
 	}
 	for _, item := range []struct{ path, text string }{
 		{in.ConfigPath + config.ConfigV9BackupSuffix, "older backup"},
@@ -99,8 +110,15 @@ func assertRestored(t *testing.T, in Input, prior bool) {
 				t.Fatalf("prior side file %s not restored: %q, %v", item.path, raw, err)
 			}
 			info, err := os.Stat(item.path)
-			if err != nil || info.Mode().Perm() != 0o640 {
+			if err != nil {
 				t.Fatalf("side file mode %s: %v, %v", item.path, info, err)
+			}
+			if runtime.GOOS == "windows" {
+				if err := safefile.ValidatePrivateFile(item.path); err != nil {
+					t.Fatalf("side file DACL %s: %v", item.path, err)
+				}
+			} else if info.Mode().Perm() != 0o640 {
+				t.Fatalf("side file mode %s: %v", item.path, info.Mode().Perm())
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("new side file %s remains: %q, %v", item.path, raw, err)
