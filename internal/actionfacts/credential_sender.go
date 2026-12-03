@@ -278,13 +278,14 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 			scoped.CWD, moved = cwd, true
 		}
 		var ordinaryCurlFiles []string
-		if sender.CommandID == 0 && sender.Origin == SenderUnprojected && sender.Program == "curl" {
-			// A wrapper can leave curl in the sender reader's unprojected
+		if sender.CommandID == 0 && sender.Origin == SenderUnprojected &&
+			(sender.Program == "curl" || sender.Program == "wget") {
+			// A wrapper can leave the upload in the sender reader's unprojected
 			// text, with no command ID or file operand there. An exact static
 			// child still names its file sources in the projected command.
 			for _, candidate := range facts.Commands {
 				program, argv, ok := ExactWrapperChild(candidate)
-				if !ok || program != "curl" {
+				if !ok || program != sender.Program {
 					continue
 				}
 				files, known := uploadOptionFiles(CommandFact{Program: program, Argv: argv})
@@ -336,8 +337,21 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 				}
 			}
 		}
-		if program, argv, ok := ExactWrapperChild(command); ok && program == "curl" {
-			// A static wrapper hands curl the same file-source words.
+		if sender.CommandID != 0 {
+			// The option table can still identify a static ordinary file in
+			// a partial or mixed upload whose whole request is not eligible
+			// for StaticCurlUploadFileSources. This classification applies
+			// only to the file-source operands, never to support or TLS files.
+			if files, known := uploadOptionFiles(command); known {
+				for _, file := range files {
+					if ordinaryCurlCacheSource(file, scoped.CWD, facts.ActiveHome) {
+						ordinaryCurlFiles = append(ordinaryCurlFiles, file)
+					}
+				}
+			}
+		}
+		if program, argv, ok := ExactWrapperChild(command); ok && (program == "curl" || program == "wget") {
+			// A static wrapper hands the upload client the same file-source words.
 			files, _ := uploadOptionFiles(CommandFact{Program: program, Argv: argv})
 			for _, file := range files {
 				if ordinaryCurlCacheSource(file, scoped.CWD, facts.ActiveHome) {
