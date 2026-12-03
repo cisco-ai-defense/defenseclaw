@@ -596,6 +596,9 @@ func (l *lifecycle) verifyDeployment(ctx context.Context, record *Deployment, st
 		// deployment left in /etc/systemd/system over a packaged unit, say)
 		// replaces the definition this deployment installed.
 		for _, unit := range env.Services.Units() {
+			if (unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer) && record.Files[env.Services.DefinitionPath(unit, record.Channel)] == "" {
+				continue
+			}
 			if unitMasked(ctx, env.Services, unit) {
 				add("%s is masked, so it cannot start; `%s` unmasks it (or run `systemctl unmask %s`)", unit.Name, env.lifecycleCommand("repair"), unit.Name)
 				continue
@@ -608,6 +611,9 @@ func (l *lifecycle) verifyDeployment(ctx context.Context, record *Deployment, st
 	}
 	if record.Channel == ChannelPackage && env.GOOS == "linux" {
 		for _, unit := range env.Services.Units() {
+			if (unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer) && record.Files[env.Services.DefinitionPath(unit, record.Channel)] == "" {
+				continue
+			}
 			embedded, _ := systemdunits.ReadFile(unit.Name)
 			if got, err := sha256File(env.P(env.Services.DefinitionPath(unit, ChannelPackage))); err != nil || got != sha256Bytes(embedded) {
 				add("%s does not match this build; reinstall the package", env.Services.DefinitionPath(unit, ChannelPackage))
@@ -627,6 +633,9 @@ func (l *lifecycle) verifyDeployment(ctx context.Context, record *Deployment, st
 		// once it is booted out: status and verify read ok while nothing
 		// would apply the next config push (GAP-0956).
 		for _, unit := range env.Services.Units() {
+			if unit.Name == unitShirudoTimer && record.Files[env.Services.DefinitionPath(unit, record.Channel)] == "" {
+				continue
+			}
 			if !unit.Required && unit.Activate && unit.Name != env.SelfUnit && !env.Services.Active(ctx, unit) {
 				switch unit.Kind {
 				case "path":

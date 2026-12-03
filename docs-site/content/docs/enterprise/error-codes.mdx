@@ -206,7 +206,7 @@ Warnings do not fail an action. They appear in `warnings[]`.
 
 These appear in `status` and `verify` on Linux when the sensor helper uses Tetragon. They never
 fail `enterprise linux verify`, and `security_complete` does not depend on them; `enterprise linux
-tetragon verify` does fail while Tetragon is down or refused, and prints the fix for each failing
+kernel verify` does fail while Tetragon is down or refused, and prints the fix for each failing
 check. On a per-user install, `defenseclaw doctor` shows the codes in brackets. See
 [Tetragon](/docs/enterprise/tetragon).
 
@@ -214,12 +214,21 @@ Several fixes restart Tetragon. A restart drops policies added with `tetra`; pol
 
 | Code | Meaning | Fix |
 | --- | --- | --- |
+| `kernel_backend_unavailable` | `enterprise.kernel.backend` names a backend this host or this release does not have (`shirudo` is Preview and needs a Shirudo kernel). The helper loads no kernel control and does not fall back to Tetragon | Set `enterprise.kernel.backend: auto` in the admin config and apply it, or run the backend the host is meant to use |
+| `kernel_backend_native` | `enterprise.kernel.backend` is `native`: the helper observes with cn_proc and fanotify only, loads no kernel control and does not use Tetragon | Set `enterprise.kernel.backend: auto` in the admin config and apply it to use the host's Tetragon |
+| `kernel_backend_shirudo` | `enterprise.kernel.backend` is `shirudo` (Preview) and this host is a Shirudo-enforcing target: the DefenseClaw agent shield enforces in the kernel, and the helper loads no Tetragon policy | Nothing to do |
+| `tetragon_unavailable_shirudo_enforcing` | `enterprise.kernel.backend` is `auto` and this host is a Shirudo-enforcing target, where Tetragon cannot load its programs: the helper runs the Shirudo backend (Preview) | Nothing to do |
+| `shirudo_pause_is_an_unload` | `kernel pause` was refused on a Shirudo backend: the DefenseClaw agent shield takes no run-time input | Load the shield's signed unload with `shirudo-runtime upatch load` to pause it, and load the shield again to resume |
+| `shirudo_shield_not_loaded` | The host is a Shirudo-enforcing target, but the DefenseClaw agent shield is not loaded, so no kernel control is enforced | Build the shield from `shields/defenseclaw-agent-shield` with your Shirudo key and load it with `shirudo bpm install` |
+| `shirudo_export_missing` | The agent shield is loaded, but the map export file DefenseClaw reads (`/var/lib/defenseclaw-sensor/shirudo-export.jsonl`) does not exist, is not root-owned (or is writable by others), or holds no snapshot of the shield's `dc_events` map, so its refusals and would-deny records are not reported and their loss is unknown. On a new host, Shirudo may not have run its first export yet | Set `map_export.json_path` to `/var/lib/defenseclaw-sensor/shirudo-export.jsonl` and export the shield's `dc_events` map in your signed Shirudo config, or check again after Shirudo's first export run |
+| `shirudo_plan_stale` | The loaded agent shield was built for agent files or homes this host no longer has: an agent update or reinstall replaced a planned agent file, the resolver finds an agent file the build does not anchor (including a hard link under other names), or a home or a folder inside it that a protected file's or an agent file's names cross became the root of its own mount. An agent the shield does not anchor runs with no kernel control | Run `enterprise linux kernel shield-policy --out <dir>` again, then build, sign and install the shield and its rule table |
+| `shirudo_verdict` | `shirudo status` reports a verdict other than `ok` (`degraded` or `tampered`, with its reason) | Run `shirudo status --show-full` on the host and follow the condition it marks |
 | `tetragon_unavailable` | The sensor helper cannot reach Tetragon, so no kernel control is enforced | `sudo systemctl start tetragon` |
 | `tetragon_tcp_api` [`tetragon-tcp-api`] | Tetragon serves its API on TCP, which any local account can use. `observe` and `enforce` are refused | `echo unix:///var/run/tetragon/tetragon.sock \| sudo tee /etc/tetragon/tetragon.conf.d/server-address`, then restart Tetragon |
 | `tetragon_untrusted_endpoint` | The Tetragon info file, socket or a folder is not root-owned or is writable by others, so the helper does not connect | Restore the owner and mode the message names, or restart Tetragon |
 | `tetragon_unsupported_version` | `consume` works on Tetragon 1.6 and 1.7; `observe` and `enforce` need 1.7 | Install Tetragon 1.7.x, or keep `mode: consume` on 1.6 |
 | `tetragon_persistent_sensors` | Tetragon runs with `keep-sensors-on-exit`, so `enforce` stays in monitor mode | Set `keep-sensors-on-exit` to `false`, restart Tetragon, and remove leftover pins under `/sys/fs/bpf/tetragon` |
-| `tetragon_plane_c_off` | `enterprise.tetragon.mode` is set, but AI Discovery Plane C is off | Set `ai_discovery.runtime.enabled: true` and `ai_discovery.runtime.enable_host_plane: true` and apply the config |
+| `tetragon_plane_c_off` | `enterprise.kernel.mode` is set, but AI Discovery Plane C is off | Set `ai_discovery.runtime.enabled: true` and `ai_discovery.runtime.enable_host_plane: true` and apply the config |
 | `tetragon_config_invalid:<variable>` | The helper's drop-in has a malformed value, so the helper used the safe default | `sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux repair` |
 | `tetragon_identity_unknown` | Tetragon's pid is not known from its info file, so nothing is loaded | Restart Tetragon |
 | `tetragon_not_applicable` | macOS: the config carries `enterprise.tetragon`, which only Linux uses | Remove `enterprise.tetragon` from this OS's config |

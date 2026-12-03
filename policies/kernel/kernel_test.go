@@ -138,8 +138,8 @@ func TestDigestShape(t *testing.T) {
 	if !strings.HasPrefix(FullDigest(), digest) || len(FullDigest()) != len("sha256:")+64 {
 		t.Fatalf("FullDigest() = %q, Digest() = %q", FullDigest(), digest)
 	}
-	if !AckMatches(digest) || AckMatches("") || AckMatches("sha256:000000000000") && digest != "sha256:000000000000" {
-		t.Fatal("AckMatches")
+	if !AckMatchesFor(Selection{}, digest) || AckMatchesFor(Selection{}, "") || AckMatchesFor(Selection{}, "sha256:000000000000") && digest != "sha256:000000000000" {
+		t.Fatal("AckMatchesFor")
 	}
 	for value, want := range map[string]bool{
 		"": true, digest: true, "sha256:3f9c2a7d41b0": true,

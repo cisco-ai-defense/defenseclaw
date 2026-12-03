@@ -5260,9 +5260,10 @@ def runtime_plane_c_selected(runtime: Any) -> bool:
     return not planes or "c" in planes
 
 
-# enterprise.tetragon: how the managed Linux sensor helper uses the Tetragon
-# the host already runs. Python has no enterprise mirror (only the lifecycle
-# acts on the block), so these read it as config.yaml writes it, for
+# enterprise.tetragon (the old name of enterprise.kernel, below): how the
+# managed Linux sensor helper uses the Tetragon the host already runs. Python
+# has no enterprise mirror (only the lifecycle acts on the block), so these
+# read it as config.yaml writes it, for
 # `config get --effective`. They mirror Go's
 # EnterpriseTetragonConfig.Effective and Config.TetragonMode.
 TETRAGON_DEFAULTS: dict[str, str] = {
@@ -5321,20 +5322,144 @@ def effective_tetragon(
     ``enforce``, and ``customer_events`` when the mode is ``off`` (no event
     stream). The caps that need the helper's own state (a stale ack, the
     Tetragon version) are reported by
-    ``sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux tetragon verify``.
+    ``sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel verify``.
     """
-    written = tetragon_block(document)
+    # The old name and enterprise.kernel are one block: a config that writes
+    # only enterprise.kernel runs those values, so this view shows them too.
+    block, key = kernel_block(document)
+    return _effective_kernel_block(block, key, deployment_mode=deployment_mode, runtime=runtime, os_name=os_name)
+
+
+# enterprise.kernel: the new name of enterprise.tetragon (accepted until
+# 1.2.0), plus backend. They mirror Go's EnterpriseConfig.KernelBlock and
+# EnterpriseKernelConfig.Effective.
+KERNEL_BACKENDS = ("auto", "tetragon", "shirudo", "native")
+
+# The opt-in kernel controls (Preview), by family, as Go's kernel.Expand reads
+# enterprise.kernel.controls. policies/kernel/optin/linux/controls.yaml is the
+# source; a CLI test keeps this table equal to it.
+KERNEL_OPTIN_FAMILIES: dict[str, tuple[str, ...]] = {
+    "kernel.agent_hook_config_write": ("kernel.agent_hook_config_write",),
+    "kernel.credential_file_read": (
+        "kernel.credential_file_read.aws_config",
+        "kernel.credential_file_read.aws_credentials",
+        "kernel.credential_file_read.azure",
+        "kernel.credential_file_read.docker",
+        "kernel.credential_file_read.gcloud",
+        "kernel.credential_file_read.kube",
+    ),
+}
+
+
+def expand_kernel_controls(names: list[Any]) -> list[str]:
+    """The sorted opt-in control ids ``names`` turn on: a family name or an id,
+    any case, repeats folded. Raises ValueError naming an unknown entry, as Go's
+    loader refuses it."""
+    ids = {control for family in KERNEL_OPTIN_FAMILIES.values() for control in family}
+    out: set[str] = set()
+    for item in names:
+        name = _tetragon_text(item).lower() if item is not None else ""
+        if not name:
+            continue
+        if name in KERNEL_OPTIN_FAMILIES:
+            out.update(KERNEL_OPTIN_FAMILIES[name])
+        elif name in ids:
+            out.add(name)
+        else:
+            raise ValueError(f"enterprise.kernel.controls: {name!r} is not an opt-in kernel control or family")
+    return sorted(out)
+
+
+_TETRAGON_KEYS = ("mode", "burn_in", "enforce_ack", "customer_events")
+_KERNEL_KEYS = (*_TETRAGON_KEYS, "backend", "controls")
+
+
+def _kernel_block_written(block: dict[str, Any], keys: tuple[str, ...]) -> bool:
+    """Whether a block sets any of ``keys``, as Go's tetragonEmpty and
+    kernelEmpty read it: a key written as an empty string (or an empty ack or
+    controls list) is not, and neither is a key the block does not have."""
+    for key, value in block.items():
+        if key not in keys or value is None:
+            continue
+        if key == "enforce_ack":
+            if _tetragon_acks(value):
+                return True
+        elif key == "controls":
+            if (value if isinstance(value, list) else [value]):
+                return True
+        elif _tetragon_text(value):
+            return True
+    return False
+
+
+def kernel_block(document: Any) -> tuple[dict[str, Any], str]:
+    """The kernel block the managed sensor helper runs, and the key it is read
+    from: ``enterprise.kernel``, or ``enterprise.tetragon`` (its old name)
+    when only that one is written. A document that writes both is refused,
+    as the Go loader refuses it."""
+    enterprise = document.get("enterprise") if isinstance(document, dict) else None
+    kernel = enterprise.get("kernel") if isinstance(enterprise, dict) else None
+    kernel = dict(kernel) if isinstance(kernel, dict) else {}
+    old = tetragon_block(document)
+    kernel_written = _kernel_block_written(kernel, _KERNEL_KEYS)
+    old_written = _kernel_block_written(old, _TETRAGON_KEYS)
+    if old_written and not kernel_written:
+        return old, "tetragon"
+    if kernel_written and old_written:
+        raise ValueError(
+            "enterprise.kernel and enterprise.tetragon are both set; enterprise.tetragon is the old name of "
+            "enterprise.kernel (accepted until 1.2.0): move its keys into enterprise.kernel and remove it"
+        )
+    return kernel, "kernel"
+
+
+def effective_kernel(
+    document: Any,
+    *,
+    deployment_mode: str,
+    runtime: Any,
+    os_name: str,
+) -> dict[str, tuple[str, str]]:
+    """Each ``enterprise.kernel`` key as the managed sensor helper runs it,
+    with its source, read from ``enterprise.kernel`` or its old name
+    ``enterprise.tetragon`` (which has no backend: auto). Caps as
+    :func:`effective_tetragon`. Raises ValueError when both blocks are set."""
+    block, key = kernel_block(document)
+    view = _effective_kernel_block(block, key, deployment_mode=deployment_mode, runtime=runtime, os_name=os_name)
+    backend = block.get("backend") if key == "kernel" else None
+    if backend is None:
+        view["backend"] = ("auto", "builtin")
+    else:
+        text = _tetragon_text(backend).lower()
+        view["backend"] = (text if text in KERNEL_BACKENDS else "auto", f"config:enterprise.{key}.backend")
+    controls = block.get("controls") if key == "kernel" else None
+    if not controls:
+        view["controls"] = ([], "builtin (no opt-in control)")
+    else:
+        names = expand_kernel_controls(controls if isinstance(controls, list) else [controls])
+        view["controls"] = (names, "config:enterprise.kernel.controls (Preview; changes the kernel_policy digest)")
+    return view
+
+
+def _effective_kernel_block(
+    written: dict[str, Any],
+    key_name: str,
+    *,
+    deployment_mode: str,
+    runtime: Any,
+    os_name: str,
+) -> dict[str, tuple[str, str]]:
     view: dict[str, tuple[Any, str]] = {}
     for key, default in TETRAGON_DEFAULTS.items():
         value = written.get(key)
         if value is None:
             view[key] = (default, "builtin")
         elif key == "enforce_ack":
-            view[key] = (_tetragon_acks(value), f"config:enterprise.tetragon.{key}")
+            view[key] = (_tetragon_acks(value), f"config:enterprise.{key_name}.{key}")
         elif key == "customer_events":
-            view[key] = (_tetragon_text(value).lower(), f"config:enterprise.tetragon.{key}")
+            view[key] = (_tetragon_text(value).lower(), f"config:enterprise.{key_name}.{key}")
         else:
-            view[key] = (_tetragon_text(value), f"config:enterprise.tetragon.{key}")
+            view[key] = (_tetragon_text(value), f"config:enterprise.{key_name}.{key}")
     mode, source = view["mode"]
     mode = mode.lower()
     managed = _is_managed_enterprise_mode(os.environ.get(DEPLOYMENT_MODE_ENV)) or _is_managed_enterprise_mode(
@@ -5342,7 +5467,7 @@ def effective_tetragon(
     )
     cap = ""
     if os_name != "linux":
-        cap = "macOS and Windows ignore enterprise.tetragon"
+        cap = f"macOS and Windows ignore enterprise.{key_name}"
     elif not managed:
         cap = "only the managed Linux sensor helper uses Tetragon"
     elif not runtime_plane_c_selected(runtime):

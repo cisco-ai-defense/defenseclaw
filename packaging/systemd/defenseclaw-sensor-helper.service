@@ -30,6 +30,8 @@ Documentation=https://cisco-ai-defense.github.io/defenseclaw/docs/ai-discovery/
 Wants=network-online.target
 After=network-online.target
 After=tetragon.service
+Wants=defenseclaw-shirudo-status.service
+After=defenseclaw-shirudo-status.service
 Before=defenseclaw-gateway.service
 StartLimitIntervalSec=0
 

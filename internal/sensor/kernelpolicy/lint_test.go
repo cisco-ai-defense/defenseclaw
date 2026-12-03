@@ -114,7 +114,7 @@ func cloneTP(t *testing.T, tp tracingPolicy) tracingPolicy {
 
 func lintTP(t *testing.T, tp tracingPolicy, opts LintOptions) []Violation {
 	t.Helper()
-	data, err := render(FamilyControls, tp, PolicyMonitor)
+	data, err := render(FamilyControls, tp, PolicyMonitor, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestLintRules(t *testing.T) {
 			if len(tp.Spec.Options) > 0 {
 				mode = ""
 			}
-			data, err := render(FamilyControls, tp, mode)
+			data, err := render(FamilyControls, tp, mode, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -388,7 +388,7 @@ func TestLintRule6SymlinkLeftInPath(t *testing.T) {
 
 func TestLintRule8Text(t *testing.T) {
 	tp, opts, _ := validControls(t)
-	good, err := render(FamilyControls, tp, PolicyMonitor)
+	good, err := render(FamilyControls, tp, PolicyMonitor, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -457,7 +457,7 @@ func TestFinalizeRepairNeverWidens(t *testing.T) {
 func TestLintRefusesPIDSelectorsInEnforcingPolicy(t *testing.T) {
 	tp, opts, _ := validControls(t)
 	for _, mode := range []PolicyMode{PolicyEnforce, ""} {
-		data, err := render(FamilyControls, tp, mode)
+		data, err := render(FamilyControls, tp, mode, "")
 		if err != nil {
 			t.Fatal(err)
 		}

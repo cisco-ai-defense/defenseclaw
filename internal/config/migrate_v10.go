@@ -84,13 +84,12 @@ type MigrateV10Result struct {
 }
 
 // v10Steps move a config_version 9 root mapping to config_version 10, in
-// order. Each changes the mapping in place and keeps node comments. The
-// kernel step (enterprise.tetragon -> enterprise.kernel) joins this list.
-var v10Steps = []func(root *yaml.Node) error{migrateSandboxV10}
+// order. Each changes the mapping in place and keeps node comments.
+var v10Steps = []func(root *yaml.Node) error{migrateSandboxV10, migrateKernelV10}
 
 // v9DownSteps move a config_version 10 root mapping back to config_version 9,
 // in order: the inverse of v10Steps.
-var v9DownSteps = []func(root *yaml.Node) error{migrateSandboxV9Down}
+var v9DownSteps = []func(root *yaml.Node) error{migrateKernelV9Down, migrateSandboxV9Down}
 
 // migrateSandboxV10 moves openshell: to sandbox: and enterprise.openshell to
 // enterprise.sandbox.openshell (MapLegacySandboxNode), and records the
@@ -256,7 +255,7 @@ func migrateV10Document(path string, source []byte, from, to int) ([]byte, bool,
 	if to == ConfigVersionV9 {
 		steps = v9DownSteps
 	} else {
-		moves = sandboxV10Moves(root)
+		moves = append(sandboxV10Moves(root), kernelV10Moves(root)...)
 	}
 	for _, step := range steps {
 		if err := step(root); err != nil {

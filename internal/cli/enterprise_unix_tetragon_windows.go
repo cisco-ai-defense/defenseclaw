@@ -22,5 +22,5 @@ import (
 // The Linux tetragon group exists on Windows builds so help stays identical
 // everywhere; it refuses to run.
 func runUnixTetragon(_ *cobra.Command, _ string, _ *unixTetragonOptions) error {
-	return cliusage.WithExitCode(errors.New("`enterprise linux tetragon` reads Linux hosts; Windows has no Tetragon"), 1639)
+	return cliusage.WithExitCode(errors.New("`enterprise linux kernel` reads Linux hosts; Windows has no Tetragon"), 1639)
 }

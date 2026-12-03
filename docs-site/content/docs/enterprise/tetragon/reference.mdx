@@ -1,8 +1,8 @@
 ---
 title: Tetragon reference
-description: "Look up DefenseClaw's Tetragon integration on managed Linux: enterprise.tetragon keys and modes, kernel controls, burn-in, overrides, host cost, privacy."
+description: "Look up DefenseClaw's Tetragon integration on managed Linux: enterprise.kernel keys and modes, kernel controls, burn-in, overrides, host cost, privacy."
 keywords:
-  - enterprise.tetragon
+  - enterprise.kernel
   - Tetragon modes
   - kernel controls
   - burn-in
@@ -17,7 +17,7 @@ This page holds the detail behind [Tetragon on a Linux fleet](/docs/enterprise/t
 ```yaml title="config.yaml (excerpt)"
 enterprise:
   profile: standalone
-  tetragon:
+  kernel:
     mode: observe      # off | consume (default) | observe | enforce
     burn_in: 168h      # covered agent-hours per user before enforcement. 0, or 24h to 2160h
     enforce_ack: ""    # with mode enforce: the kernel_policy digest you approved, or a list of up to 4
@@ -63,7 +63,7 @@ DefenseClaw's policy names end in eight hex digits of the rendered policy's hash
 
 ### How a config change reaches the helper
 
-`ensure` renders `enterprise.tetragon` into a drop-in for the helper (`defenseclaw-sensor-helper.service.d/30-defenseclaw-tetragon.conf`), and the helper restarts into it. The helper never reads `config.yaml` itself; it acts only on what `ensure` accepted. An absent block and `mode: consume` with the default `burn_in` and `customer_events` produce the same policy digest. With Plane C on, these defaults need no drop-in.
+`ensure` renders `enterprise.kernel` into a drop-in for the helper (`defenseclaw-sensor-helper.service.d/30-defenseclaw-tetragon.conf`), and the helper restarts into it. The helper never reads `config.yaml` itself; it acts only on what `ensure` accepted. An absent block and `mode: consume` with the default `burn_in` and `customer_events` produce the same policy digest. With Plane C on, these defaults need no drop-in.
 
 ### Caps
 
@@ -218,4 +218,4 @@ A Tetragon outage is your computer's state, not DefenseClaw's. It is a warning a
 
 ## macOS and Windows
 
-A standalone computer on macOS or Windows accepts `enterprise.tetragon` and ignores it: Tetragon has no agent for either. macOS `status` reports `tetragon_not_applicable`. On macOS, Plane C reads Endpoint Security instead ([macOS](/docs/enterprise/macos/reference#ai-discovery-plane-c-endpoint-security)).
+A standalone computer on macOS or Windows accepts `enterprise.kernel` and ignores it: Tetragon has no agent for either. macOS `status` reports `tetragon_not_applicable`. On macOS, Plane C reads Endpoint Security instead ([macOS](/docs/enterprise/macos/reference#ai-discovery-plane-c-endpoint-security)).

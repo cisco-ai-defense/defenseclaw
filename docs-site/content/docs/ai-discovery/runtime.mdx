@@ -190,7 +190,7 @@ If a managed Linux computer runs [Tetragon](https://tetragon.io), the sensor hel
 | `observe` (**Preview**) | DefenseClaw's own policies: file opens of credential, persistence and agent-config paths, and connects per binary |
 | `enforce` (**Preview**) | Two fixed controls can deny, only after an administrator approves them |
 
-Hooks and OpenShell keep their roles; see [Agent segmentation](/docs/segmentation). Setup, the readiness check and the pause runbook are on [Tetragon on a Linux fleet](/docs/enterprise/tetragon); settings are under [`enterprise.tetragon`](/docs/enterprise/configuration).
+Hooks and OpenShell keep their roles; see [Agent segmentation](/docs/segmentation). Setup, the readiness check and the pause runbook are on [Tetragon on a Linux fleet](/docs/enterprise/tetragon); settings are under [`enterprise.kernel`](/docs/enterprise/configuration).
 
 **Your own Tetragon policies.** If you run kprobe or LSM policies of your own, the helper also reports their events when they hit an AI agent (`customer_events`, on by default in `consume`, `observe` and `enforce`). Each record names the policy, action, outcome (`observed`, `would_block` or `blocked`) and target, with the agent, user and hook decision. Events outside an agent's process tree are only counted per policy. DefenseClaw never changes, loads or deletes your policies, and these events are not scored.
 
@@ -198,7 +198,7 @@ Hooks and OpenShell keep their roles; see [Agent segmentation](/docs/segmentatio
 
 ### Where the administrator sees it
 
-The managed Linux packages ship no TUI, and their `defenseclaw` runs only the [managed commands](/docs/enterprise/managed-commands). Use `sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux discovery`, `enterprise linux tetragon verify`, `tetragon status` and `defenseclaw-gateway status`, plus telemetry.
+The managed Linux packages ship no TUI, and their `defenseclaw` runs only the [managed commands](/docs/enterprise/managed-commands). Use `sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux discovery`, `enterprise linux kernel verify`, `tetragon status` and `defenseclaw-gateway status`, plus telemetry.
 
 When Plane C has a backend, `enterprise linux discovery` adds these lines under agent actions (`--json` includes the backend):
 
