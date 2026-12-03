@@ -70,23 +70,27 @@ func overBoundToolArgsFindings(ctx context.Context, action trustedActionRequest,
 		twin.LegacyText = string(projection)
 		twin.guestMemo, twin.conflictSource = nil, nil
 		findings = withOverLimitTwinFindings(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient))
-		readText := func(view trustedActionRequest, paramsView bool) {
-			text, ok := argvTextTwinRequestView(view, paramsView)
-			if !ok {
-				return
+		readViews := func(view trustedActionRequest, paramsView bool) {
+			if text, ok := argvTextTwinRequestView(view, paramsView); ok {
+				// A projection whose command is a word list or is given in a
+				// params object is judged as its text too, as the call inside
+				// the bounds is (trustedToolCallFindings). The call takes the
+				// mark of what only that text proves (rel-1-0-10:GAP-2543).
+				findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, text, mcpServer, secureClient), action.EnforcementCapable)
 			}
-			// A projection whose command is a word list or is given in a
-			// params object is judged as its text too, as the call inside
-			// the bounds is (trustedToolCallFindings), and the call takes the
-			// mark of what only that text proves (rel-1-0-10:GAP-2543).
-			findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, text, mcpServer, secureClient), action.EnforcementCapable)
+			if windowsTwin, ok := genericTextWindowsTwinRequestView(view, paramsView); ok {
+				// The bounded text has the same PowerShell reading as an
+				// in-bounds generic call on a Windows hook host. Keep only
+				// what that reading proves.
+				findings = withOverLimitTwinFindings(findings, genericTextWindowsTwinProven(trustedToolCallFindings(ctx, windowsTwin, mcpServer, secureClient)))
+			}
 		}
-		readText(twin, false)
-		readText(twin, true)
+		readViews(twin, false)
+		readViews(twin, true)
 		// Keep the params command independent of a harmless sibling after
 		// the projection drops padding inside params.
 		if standalone, ok := paramsStandaloneRequest(twin); ok {
-			readText(standalone, true)
+			readViews(standalone, true)
 		}
 	}
 	if !unread {
