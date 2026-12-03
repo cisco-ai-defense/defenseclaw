@@ -169,7 +169,8 @@ func readJournal(path, configPath, sandboxDir string) (journal, bool, error) {
 			return journal{}, false, errors.New("box setup: recovery journal has invalid file existence state")
 		}
 		var mode uint32
-		if bytes.Equal(bytes.TrimSpace(saved["mode"]), []byte("null")) || json.Unmarshal(saved["mode"], &mode) != nil {
+		if bytes.Equal(bytes.TrimSpace(saved["mode"]), []byte("null")) ||
+			json.Unmarshal(saved["mode"], &mode) != nil || mode&^0o777 != 0 {
 			return journal{}, false, errors.New("box setup: recovery journal has invalid file mode")
 		}
 		if exists {

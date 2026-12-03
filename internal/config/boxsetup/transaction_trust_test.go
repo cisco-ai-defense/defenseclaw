@@ -73,7 +73,8 @@ func TestBoxSetupRecoveryRejectsIncompleteJournalWithoutChangingConfig(t *testin
 func TestBoxSetupRecoveryRejectsMissingSavedStateWithoutChangingPriorFiles(t *testing.T) {
 	for _, missing := range []string{"backup", "record", "generation", "had_binary", "extra", "backup.exists",
 		"backup.exists-null", "backup.mode-null", "backup.bytes-null", "record.exists-null",
-		"generation.bytes-null", "had_binary-null"} {
+		"generation.bytes-null", "had_binary-null", "config.mode-out-of-range", "backup.mode-out-of-range",
+		"record.mode-out-of-range", "generation.mode-out-of-range"} {
 		t.Run(missing, func(t *testing.T) {
 			in := setupInput(t, true)
 			paths := []string{in.ConfigPath, in.ConfigPath + config.ConfigV9BackupSuffix,
@@ -104,12 +105,15 @@ func TestBoxSetupRecoveryRejectsMissingSavedStateWithoutChangingPriorFiles(t *te
 			case "had_binary-null":
 				fields["had_binary"] = json.RawMessage("null")
 			case "backup.exists", "backup.exists-null", "backup.mode-null", "backup.bytes-null",
-				"record.exists-null", "generation.bytes-null":
+				"record.exists-null", "generation.bytes-null", "config.mode-out-of-range",
+				"backup.mode-out-of-range", "record.mode-out-of-range", "generation.mode-out-of-range":
 				stateName := "backup"
 				switch missing {
-				case "record.exists-null":
+				case "config.mode-out-of-range":
+					stateName = "config"
+				case "record.exists-null", "record.mode-out-of-range":
 					stateName = "record"
-				case "generation.bytes-null":
+				case "generation.bytes-null", "generation.mode-out-of-range":
 					stateName = "generation"
 				}
 				var saved map[string]json.RawMessage
@@ -129,6 +133,9 @@ func TestBoxSetupRecoveryRejectsMissingSavedStateWithoutChangingPriorFiles(t *te
 					saved["bytes"] = json.RawMessage("null")
 				case "generation.bytes-null":
 					saved["bytes"] = json.RawMessage("null")
+				case "config.mode-out-of-range", "backup.mode-out-of-range",
+					"record.mode-out-of-range", "generation.mode-out-of-range":
+					saved["mode"] = json.RawMessage("4095")
 				}
 				fields[stateName], err = json.Marshal(saved)
 			default:
