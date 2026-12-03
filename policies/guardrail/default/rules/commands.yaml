@@ -649,7 +649,7 @@ rules:
     severity: HIGH
     confidence: 0.99
     tags: [defense-evasion, tampering, windows, amsi]
-  # Windows technique classes (rel-1-0-10:GAP-2427, GAP-2428). Each rule is
+  # Windows technique classes. Each rule is
   # one class of effect proven by its code owner over ActionFacts
   # (internal/actionfacts/windows_technique_classes.go); no text pattern or
   # expression fires them. Graded like CMD-CHMOD-WORLD: an alert in the

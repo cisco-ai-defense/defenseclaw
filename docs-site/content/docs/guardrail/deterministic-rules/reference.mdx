@@ -16,14 +16,14 @@ The shipped detectors are:
 
 | Detector | Count | Can block |
 | --- | ---: | --- |
-| Local rules, `default` pack | 283 on | Only with a proof for the same rule |
+| Local rules, `default` pack | 288 on | Only with a proof for the same rule |
 | Exact semantic proofs | 34 rules | Yes |
 | Fixed tool-call chains | 26 | Some ([chains](#bounded-tool-call-chains)) |
 | YARA signatures for MCP tool descriptions | 11 | No, alert only |
 | Session correlator patterns | 2 | No, recorded after the fact |
 | Opt-in protection packs | 6 | Yes, with a proof |
 
-The balanced/default enabled rule catalog contains 283 local rules across seven families; the families are on [Deterministic rules](/docs/guardrail/deterministic-rules). How well the detectors do is on [Benchmarks](/docs/guardrail/benchmarks).
+The balanced/default enabled rule catalog contains 288 local rules across seven families; the families are on [Deterministic rules](/docs/guardrail/deterministic-rules). How well the detectors do is on [Benchmarks](/docs/guardrail/benchmarks).
 
 ## Decision architecture
 
@@ -51,9 +51,9 @@ The balanced/default enabled rule catalog contains 283 local rules across seven 
 
 | Profile | Declared rules | Enabled rules | CEL declarations | Tool-call-only | Never-match `a^` fallbacks |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Balanced/default | 287 | 283 | 137 | 152 | 89 |
-| Permissive | 287 | 279 | 137 | 152 | 91 |
-| Strict | 299 | 299 | 150 | 170 | 91 |
+| Balanced/default | 292 | 288 | 137 | 157 | 94 |
+| Permissive | 292 | 284 | 137 | 157 | 96 |
+| Strict | 304 | 304 | 150 | 175 | 96 |
 
 - **CEL declarations** are rules with an `expression`. A few are the literal `false`: the rule stays lexical in that pack, or only its code proof can match it (`CMD-WRAPPED-DOWNLOAD-EXEC`, `CMD-SUBST-DOWNLOAD-EXEC`).
 - **`a^`** is an impossible RE2 pattern. It is used where a raw text fallback would add noise or could not prove the same effect.
@@ -320,7 +320,7 @@ policies/guardrail/<pack>/
   suppressions.yaml
 ```
 
-The 283 enabled balanced/default rules are generated from `policies/guardrail/default/rules/*.yaml`; the families are listed on [Deterministic rules](/docs/guardrail/deterministic-rules). `local-patterns.yaml` holds pattern lists by family (`injection`, `injection_regexes`, `secrets`, `pii_requests`, `pii_data_regexes`, `exfiltration`). For each key:
+The 288 enabled balanced/default rules are generated from `policies/guardrail/default/rules/*.yaml`; the families are listed on [Deterministic rules](/docs/guardrail/deterministic-rules). `local-patterns.yaml` holds pattern lists by family (`injection`, `injection_regexes`, `secrets`, `pii_requests`, `pii_data_regexes`, `exfiltration`). For each key:
 
 | You write | Result |
 | --- | --- |
