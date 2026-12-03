@@ -452,15 +452,14 @@ const searchReadsWithin = 10 * time.Millisecond
 // uses them at the gateway. A read the resolve cannot place, or past
 // MaxSearchReads, is the one file-unknown "".
 //
-// A resolve still running at deadline is cut, and the call sends no search
-// reads, as a 1.0.11 kit: no claim, no added read, and the gateway judges
-// the call on its own walk.
+// A resolve still running at deadline is cut (its walks stop at once), and
+// the call sends no search reads, as a 1.0.11 kit: no claim, no added read,
+// and the gateway judges the call on its own walk. The file-unknown read of
+// the cut walk is not sent: it would refuse a later upload of every call
+// whose walk is slow, not only of one that reads a credentials file.
 func searchReadsOf(command, cwd, home string, deadline time.Time) []string {
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
-	if ctx.Err() != nil {
-		return nil
-	}
 	facts := actionfacts.Analyze(actionfacts.Input{Tool: "Bash", Command: command, CWD: cwd, ActiveHome: home,
 		DialectHint: actionfacts.DialectPOSIX, CredentialWalkBudget: actionfacts.NewCredentialWalkDeadline(ctx)})
 	found := facts.CredentialPathReads()

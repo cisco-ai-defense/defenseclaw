@@ -126,8 +126,9 @@ func searchReadsTestNames(n int) []string {
 	return names
 }
 
-// A resolve that does not end by its deadline sends no search reads: the
-// call is judged as with a 1.0.11 kit (rel-1-0-10:GAP-2766).
+// A resolve that does not end by its deadline sends no search reads, not
+// the file-unknown read of its cut walk: the call is judged as with a 1.0.11
+// kit (rel-1-0-10:GAP-2766).
 func TestGAP2766KitSearchReadsPastTheDeadline(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("FAKE=x\n"), 0o600); err != nil {
