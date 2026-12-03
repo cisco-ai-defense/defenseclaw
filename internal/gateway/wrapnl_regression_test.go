@@ -338,9 +338,9 @@ func TestExactTwinRaisesWindowsInspectCredentialCopy(t *testing.T) {
 func TestWrappedCredentialCopyMatchesStrictPlain(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
-	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
-	det111SetFlavor(t, false, "/home/alice")
-	const cwd = "/home/alice/proj"
+	layout := det111MakeLayout(t)
+	det111SetFlavor(t, false, layout.Home)
+	cwd := layout.Project
 	for _, pack := range gap0437Packs {
 		if pack.name != "strict" && pack.name != "managed" && pack.name != "managed-strict" {
 			continue

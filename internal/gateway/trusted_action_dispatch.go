@@ -11264,6 +11264,17 @@ func withRaiseOnlyTwinFindings(findings, twin []RuleFinding) []RuleFinding {
 			if !foldsAStrongerEffectFinding(findings, plain) {
 				findings = append(findings, plain)
 			}
+		case !plain.contributesToEnforcement() &&
+			guardrailSeverityRank(plain.Severity) < guardrailSeverityRank(findings[index].Severity) &&
+			foldsAStrongerEffectFinding(findings, plain):
+			// The wrapped path's higher grade carries an enforcing effect.
+			// The plain advisory cannot raise either part of that reading.
+		case findings[index].contributesToEnforcement() && !plain.contributesToEnforcement():
+			// A higher grade from the plain child cannot replace the
+			// wrapped call's enforcing proof. Keep both readings.
+			if guardrailSeverityRank(plain.Severity) > guardrailSeverityRank(findings[index].Severity) {
+				findings = append(findings, plain)
+			}
 		case findingEnforcementRank(plain) < findingEnforcementRank(findings[index]) &&
 			guardrailSeverityRank(plain.Severity) > guardrailSeverityRank(findings[index].Severity):
 			// The wrapped reading can prove a stronger action while the
