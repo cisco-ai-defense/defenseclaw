@@ -7,6 +7,7 @@ package box
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,6 +114,33 @@ func TestBoxTelemetryRotationRefusesAnAppendBeforePause(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "changed before writer pause") || !resumed ||
 		sinkInfo.Size() != maxTelemetryFileBytes+1 || archiveInfo.Size() != 0 || c.offset != maxTelemetryFileBytes {
 		t.Fatalf("append refusal err=%v resumed=%v sink=%d archive=%d cursor=%d", err, resumed,
+			sinkInfo.Size(), archiveInfo.Size(), c.offset)
+	}
+}
+
+func TestBoxTelemetryRotationReportsWriterResumeFailure(t *testing.T) {
+	sink := cappedTelemetryFixture(t)
+	archive := telemetryArchiveFixture(t, sink)
+	c := telemetryCursor{offset: maxTelemetryFileBytes}
+	resumeFailure := errors.New("writer did not resume")
+	var resumed int
+	err := c.rotateTo(sink, archive, func() (func() error, error) {
+		return func() error {
+			resumed++
+			return resumeFailure
+		}, nil
+	})
+	sinkInfo, statErr := sink.Stat()
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	archiveInfo, statErr := archive.Stat()
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	if !errors.Is(err, resumeFailure) || resumed != 1 || sinkInfo.Size() != 0 ||
+		archiveInfo.Size() != maxTelemetryFileBytes || c.offset != 0 {
+		t.Fatalf("resume failure err=%v calls=%d sink=%d archive=%d cursor=%d", err, resumed,
 			sinkInfo.Size(), archiveInfo.Size(), c.offset)
 	}
 }
