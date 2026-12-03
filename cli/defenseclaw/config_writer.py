@@ -1274,17 +1274,15 @@ def _patch(current: bytes, changes: list[Change], source_name: str) -> tuple[byt
     if not mutations:
         return current, []
     if not current.strip():
-        from defenseclaw.config import CURRENT_CONFIG_VERSION
-
-        current = f"config_version: {CURRENT_CONFIG_VERSION}\n".encode()
+        current = f"config_version: {_new_document_version()}\n".encode()
     prepared = prepare_v8_yaml_write(current, _ordered_mutations(mutations), source_name=source_name, any_path=True)
     return prepared.candidate, changed
 
 
 def _new_document_version() -> int:
-    from defenseclaw.config import CURRENT_CONFIG_VERSION
+    from defenseclaw.config import new_config_version
 
-    return CURRENT_CONFIG_VERSION
+    return new_config_version()
 
 
 def _sandbox_change(version: int, change: Change) -> Change:

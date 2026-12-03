@@ -150,7 +150,7 @@ Splunk destinations below require them. Omit those destinations if you do not us
 them. Validation is read-only and refuses an unresolved credential reference.
 
 ```yaml
-config_version: 10            # current schema; an upgraded version 9 file stays on 9 until `defenseclaw config migrate` (the old file stays as config.yaml.v9.bak)
+config_version: 10            # newest schema, written by `defenseclaw config migrate` (the old file stays as config.yaml.v9.bak); init and upgrades write 9, which keeps the sandbox keys under openshell:
 
 claw:
   mode: claudecode             # the primary connector; setup aliases select this with --connector.
@@ -832,7 +832,7 @@ The LLM block, regional Bedrock, Vertex and Azure backends and how doctor valida
 
 The `sandbox:` block configures sandboxes (today NVIDIA OpenShell 0.1), the [`defenseclaw sandbox`](/docs/reference/sandbox-cli) commands. You rarely edit it by hand: `sandbox setup` writes `enabled`, `harnesses` and `upstream_telemetry`, `sandbox enable` and `disable` keep `wrappers` in step with your shell rc files, `sandbox policy allow` and `block` edit the egress lists, and "always" answers are saved to `egress.unblocked` or `egress.block`. Pack contents, layering and admin limits are on [Sandbox policy](/docs/sandboxes/policy-packs).
 
-Keys shared by every sandbox backend sit directly under `sandbox:`. The OpenShell-only keys (`binary`, `gateway`, `egress_port`, `keep_headless`, `image`, `token_delivery`, `trusted_ca_bundle` and `upstream_telemetry`) sit under `sandbox.openshell:`, and `sandbox.backend` names the backend (`openshell`). A config_version 9 file, which an upgrade leaves on 9, keeps all of these keys under `openshell:` until `defenseclaw config migrate` moves them. A config_version 10 file that still has an `openshell:` block is refused, and the error names the new key.
+Keys shared by every sandbox backend sit directly under `sandbox:`. The OpenShell-only keys (`binary`, `gateway`, `egress_port`, `keep_headless`, `image`, `token_delivery`, `trusted_ca_bundle` and `upstream_telemetry`) sit under `sandbox.openshell:`, and `sandbox.backend` names the backend (`openshell`). A config_version 9 file, which `defenseclaw init` and an upgrade write, keeps all of these keys under `openshell:` until `defenseclaw config migrate` moves them. A config_version 10 file that still has an `openshell:` block is refused, and the error names the new key.
 
 <Callout title="Where sandboxes run">
 Sandboxes run on Linux and on Apple-silicon Macs, with the DefenseClaw and OpenShell gateways running as your own user. On a Mac they are OpenShell MicroVMs that mount no host folders, so `sandbox.workdir.mode` is always `copy` there. A standalone `managed_enterprise` install runs them for each signed-in person under the policy in `sandbox.admin` and each guardrail profile ([Sandboxes on managed computers](/docs/enterprise/sandboxes)). On Windows, an Intel Mac and a Secure Client profile `/health` reports the `sandbox` subsystem as `disabled`.

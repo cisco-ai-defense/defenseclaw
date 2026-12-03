@@ -3930,8 +3930,10 @@ def migrate(
     from defenseclaw import __version__
     from defenseclaw.config import (
         CURRENT_CONFIG_VERSION,
+        NEW_CONFIG_VERSION,
         ConfigVersionError,
         config_damage_message,
+        new_config_version,
         source_config_version,
     )
 
@@ -3948,7 +3950,7 @@ def migrate(
     except ConfigVersionError as exc:
         raise MigrationError(str(exc)) from exc
     if version is None:
-        return MigrateResult(None, CURRENT_CONFIG_VERSION)
+        return MigrateResult(None, new_config_version())
     if version == 0 and (damage := config_damage_message(config_path)):
         # An empty file is not a 0.x install to import (GAP-1633).
         raise MigrationError(damage)
@@ -3962,8 +3964,9 @@ def migrate(
 
     if version <= _FIRST_V8_CONFIG_VERSION and _secure_client_stays_on_v8(config_path):
         target = _FIRST_V8_CONFIG_VERSION
-    elif version <= _UPGRADE_CONFIG_VERSION:
-        target = min(_UPGRADE_CONFIG_VERSION, CURRENT_CONFIG_VERSION)
+    elif version <= NEW_CONFIG_VERSION:
+        # An upgrade writes what a new config.yaml gets (config.NEW_CONFIG_VERSION).
+        target = new_config_version()
     else:
         target = CURRENT_CONFIG_VERSION
     steps = _pending_migration_steps(version, from_version, data_dir, config_path, target)
@@ -4637,16 +4640,6 @@ def display_step_name(name: str) -> str:
     description; JSON keeps the full step names.
     """
     return _LEGACY_STEP_PREFIX.sub("", name)
-
-
-#: The config_version an upgrade migrates config.yaml to. config_version 10
-#: only moves the sandbox keys (openshell: to sandbox:), and this release maps
-#: a config_version 9 file in memory and writes it back as 9. Releases before
-#: 1.0.12 read up to 9, so an upgraded home stays on 9 and their installer
-#: (a downgrade, or moving to another version after a rollback) still takes
-#: it. A fresh init writes 10; ``defenseclaw config migrate`` moves a file to
-#: 10 by choice (a managed file stays on 9, the administrator's).
-_UPGRADE_CONFIG_VERSION = 9
 
 
 def _secure_client_stays_on_v8(config_path: str) -> bool:

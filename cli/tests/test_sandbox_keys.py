@@ -244,6 +244,34 @@ def test_the_writer_spells_a_v10_path_the_way_the_document_holds_it() -> None:
         config_writer._patch(current, [config_writer.Change("sandbox.backend", "openshell")], "config.yaml")
 
 
+def test_a_new_config_yaml_is_config_version_9() -> None:
+    """Releases before 1.0.12 read up to config_version 9, so a new file is 9
+    (their installer takes it); only ``defenseclaw config migrate`` writes 10."""
+    assert cfgmod.NEW_CONFIG_VERSION == 9 and cfgmod.new_config_version() == 9
+    assert cfgmod.CURRENT_CONFIG_VERSION == 10
+    out, changed = config_writer._patch(b"", [config_writer.Change("sandbox.pack", "strict")], "config.yaml")
+    doc = yaml.safe_load(out)
+    assert doc["config_version"] == 9
+    assert doc["openshell"] == {"pack": "strict"} and "sandbox" not in doc
+    assert changed == ["openshell.pack"]
+    with pytest.raises(config_writer.ConfigWriteError, match="run `defenseclaw config migrate` first"):
+        config_writer._patch(b"", [config_writer.Change("sandbox.backend", "openshell")], "config.yaml")
+
+
+def test_init_writes_config_version_9(tmp_path: Path) -> None:
+    """A first save of the defaults (what init does) writes config_version 9
+    and the sandbox keys in their version 9 place."""
+    path = tmp_path / "config.yaml"
+    cfg = cfgmod.prepare_fresh_v8_config(cfgmod.default_config())
+    cfg.data_dir = str(tmp_path)
+    cfg.sandbox.pack = "strict"
+    cfg.save()
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert doc["config_version"] == 9
+    assert "sandbox" not in doc
+    assert (doc.get("openshell") or {}).get("pack") == "strict"
+
+
 def test_the_writer_refuses_an_old_path_on_a_v10_document() -> None:
     current = b"config_version: 10\nsandbox:\n  pack: open\n"
     with pytest.raises(config_writer.ConfigWriteError, match="openshell.pack was renamed sandbox.pack"):
