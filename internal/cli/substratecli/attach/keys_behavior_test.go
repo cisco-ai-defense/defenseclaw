@@ -91,3 +91,27 @@ func TestStoppedWaitEndsTheLineAndSaysSo(t *testing.T) {
 		t.Fatalf("status output %q: the waiting line must end before the error", s)
 	}
 }
+
+func TestOutageReaderHonorsKittyCtrlCAndFirstStopKey(t *testing.T) {
+	for _, tc := range []struct {
+		keys string
+		want error
+	}{
+		{"\x1b[99;5u", errOutageStop},
+		{"\x1b[99;5u\x1d", errOutageStop},
+		{"\x1d\x1b[99;5u", errOutageDetach},
+	} {
+		a := &attacher{
+			link: &link{o: Options{Now: time.Now}},
+			term: &terminal{},
+			hub:  &inputHub{ch: make(chan []byte, 1), eof: make(chan struct{})},
+		}
+		ctx, stop, _ := a.drainInput(t.Context())
+		a.hub.ch <- []byte(tc.keys)
+		<-ctx.Done()
+		stop()
+		if got := context.Cause(ctx); got != tc.want {
+			t.Errorf("%q: %v, want %v", tc.keys, got, tc.want)
+		}
+	}
+}

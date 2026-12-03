@@ -505,6 +505,19 @@ func substrateCreate(ctx context.Context, cmd *cobra.Command, s *substrateSessio
 			return a, err
 		}
 		defer release()
+		// A full-pool refusal is the only retry. Keep the stage only for it.
+		releaseStaged := func() {
+			if f.stageOnce && f.staged != nil {
+				f.staged.Close()
+				f.staged = nil
+			}
+		}
+		defer func() {
+			var noWorker substrateNoWorkerError
+			if !errors.As(err, &noWorker) {
+				releaseStaged()
+			}
+		}()
 	}
 	// GAP-0505: read during the create, printed after "Started". A batch
 	// prints it once for all of its tasks (runSubstrateBatch).
@@ -585,7 +598,12 @@ func substrateCreate(ctx context.Context, cmd *cobra.Command, s *substrateSessio
 	}()
 	substrateGitRewriteAtStart(ctx, cmd, s, a, f)
 	if prepared != nil {
-		if err = substrateUploadFolder(ctx, cmd, s, a, prepared); err != nil {
+		err = substrateUploadFolder(ctx, cmd, s, a, prepared)
+		if f.stageOnce && f.staged != nil {
+			f.staged.Close()
+			f.staged = nil
+		}
+		if err != nil {
 			return a, err
 		}
 	}
