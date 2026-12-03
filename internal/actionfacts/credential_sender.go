@@ -277,6 +277,31 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 		if cwd, changed := cwdBefore(facts, sender.CommandID); changed {
 			scoped.CWD, moved = cwd, true
 		}
+		if sender.CommandID == 0 && sender.Origin == SenderUnprojected && sender.Program == "curl" {
+			// A wrapper can leave curl in the sender reader's unprojected
+			// text, with no command ID or file operand there. An exact static
+			// child still names its file sources in the projected command.
+			for _, candidate := range facts.Commands {
+				program, argv, ok := ExactWrapperChild(candidate)
+				if !ok || program != "curl" {
+					continue
+				}
+				files, known := uploadOptionFiles(CommandFact{Program: program, Argv: argv})
+				if !known {
+					continue
+				}
+				cwd := scoped.CWD
+				if before, changed := cwdBefore(facts, candidate.ID); changed {
+					cwd = before
+				}
+				for _, file := range files {
+					if !ordinaryCurlCacheNoteSource(facts, argv, file) &&
+						credentialMayHold(file, cwd, facts.ActiveHome) {
+						reason = CredentialSenderDirectory
+					}
+				}
+			}
+		}
 		// A projected upload or remote copy (curl, scp, rsync, wget: the
 		// exact credential-file upload rule judges its files) keeps that
 		// rule's reach; the file check here is for the senders it does not
@@ -299,20 +324,27 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 		if sender.Program == "scp" && remoteOperandCount(sender.Operands) >= 2 {
 			exact = true // scp -3: the file goes through the local host to a second remote
 		}
-		var curlFiles []string
+		var ordinaryCurlFiles []string
 		if sender.Program == "curl" {
-			// Curl's static @file options name files, never folders. The
-			// credential-folder fallback must not treat an ordinary file in
-			// .kube or .aws as a directory that might hold credentials.
+			// The known cache note is an ordinary source in the exact -d
+			// spelling. Other files below a credential folder may themselves
+			// hold credentials even when curl names them statically.
 			for _, source := range StaticCurlUploadFileSources(command) {
-				curlFiles = append(curlFiles, source.Path)
+				if ordinaryCurlCacheNoteSource(facts, command.Argv, source.Path) {
+					ordinaryCurlFiles = append(ordinaryCurlFiles, source.Path)
+				}
 			}
 		}
 		if program, argv, ok := ExactWrapperChild(command); ok && program == "curl" {
-			// An unproven taskset/curl role still hands curl these exact
-			// words. Its raw @file operand is not a directory path.
+			// A static wrapper hands curl the same -d source words.
 			files, _ := uploadOptionFiles(CommandFact{Program: program, Argv: argv})
-			curlFiles = append(curlFiles, files...)
+			for _, file := range files {
+				if ordinaryCurlCacheNoteSource(facts, argv, file) {
+					ordinaryCurlFiles = append(ordinaryCurlFiles, file)
+				} else if credentialMayHold(file, scoped.CWD, facts.ActiveHome) {
+					reason = CredentialSenderDirectory
+				}
+			}
 		}
 		unreadDirectory := moved && scoped.CWD == ""
 		for _, operand := range operands {
@@ -320,14 +352,14 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 				unreadDirectory && relativeCredentialLeaf(operand)) {
 				return CredentialSenderFile
 			}
-			fileSource := false
-			for _, source := range curlFiles {
+			ordinarySource := false
+			for _, source := range ordinaryCurlFiles {
 				if source == operand || "@"+source == operand {
-					fileSource = true
+					ordinarySource = true
 					break
 				}
 			}
-			if !fileSource && credentialMayHold(operand, scoped.CWD, facts.ActiveHome) {
+			if !ordinarySource && credentialMayHold(operand, scoped.CWD, facts.ActiveHome) {
 				reason = CredentialSenderDirectory
 			}
 		}
@@ -359,6 +391,30 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 		}
 	}
 	return reason
+}
+
+// ordinaryCurlCacheNoteSource is the literal cache note file that a static
+// curl data source reads without implying a credential-bearing directory.
+// Keep the exception tied to -d and this source spelling; a different name
+// below .kube or .ssh may be credential material.
+func ordinaryCurlCacheNoteSource(facts Facts, argv []string, source string) bool {
+	if !facts.curlCacheNoteDollarHome || facts.ActiveHome == "" {
+		return false
+	}
+	note := path.Join(facts.ActiveHome, ".kube/cache/notes.txt")
+	if strings.Contains(facts.ActiveHome, ":") {
+		if !strings.EqualFold(path.Clean(source), path.Clean(note)) {
+			return false
+		}
+	} else if path.Clean(source) != path.Clean(note) {
+		return false
+	}
+	for index := 1; index+1 < len(argv); index++ {
+		if argv[index] == "-d" && argv[index+1] == "@"+source {
+			return true
+		}
+	}
+	return false
 }
 
 // judgedByUploadRule reports a command the exact credential-file upload rule
