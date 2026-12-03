@@ -488,3 +488,197 @@ func TestBoxRuntimeRunRefusesCleanShutdownForUnidentifiedScopes(t *testing.T) {
 		})
 	}
 }
+
+type boxScopeLaunchIntent interface {
+	beginScopeLaunch(context.Context, *record, func(context.Context, string, string) (string, error)) error
+}
+
+func TestBoxRuntimeLaunchSavesNonceBeforeStarter(t *testing.T) {
+	store := testRecordStore(t)
+	runtime, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	launcher, ok := any(runtime).(boxScopeLaunchIntent)
+	if !ok {
+		t.Fatal("Box runtime has no prelaunch nonce persistence path")
+	}
+	rec := testRecord("alpha", "bx-00000000000e")
+	// Create may already hold a preparing record before Start enters the
+	// launch transaction; the same record must be accepted once.
+	runtime.records[rec.Name] = rec
+	started := false
+	invocation := "0123456789abcdef0123456789abcdef"
+	start := func(_ context.Context, id, nonce string) (string, error) {
+		started = true
+		if id != rec.ID || !validScopeInvocation(nonce) {
+			return "", errors.New("starter received an invalid Box scope identity")
+		}
+		loaded := store.loadAll()
+		if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "creating" ||
+			loaded.records[0].ScopeNonce != nonce || loaded.records[0].ScopeInvocation != "" {
+			return "", errors.New("starter ran before nonce intent was durably saved")
+		}
+		return invocation, nil
+	}
+	if err := launcher.beginScopeLaunch(context.Background(), rec, start); err != nil {
+		t.Fatal(err)
+	}
+	loaded := store.loadAll()
+	if !started || loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "ready" ||
+		loaded.records[0].ScopeNonce == "" || loaded.records[0].ScopeInvocation != invocation {
+		t.Fatalf("Box scope launch was not durably bound before ready: started=%t load=%+v", started, loaded)
+	}
+}
+
+func TestBoxRuntimeLaunchSaveFailureNeverStartsScope(t *testing.T) {
+	store := testRecordStore(t)
+	runtime, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	launcher, ok := any(runtime).(boxScopeLaunchIntent)
+	if !ok {
+		t.Fatal("Box runtime has no prelaunch nonce persistence path")
+	}
+	blocked := filepath.Join(t.TempDir(), "record-parent-is-a-file")
+	if err := os.WriteFile(blocked, []byte("block"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runtime.store.dir = blocked
+	started := false
+	rec := testRecord("alpha", "bx-00000000000f")
+	err = launcher.beginScopeLaunch(context.Background(), rec,
+		func(context.Context, string, string) (string, error) {
+			started = true
+			return "0123456789abcdef0123456789abcdef", nil
+		})
+	if err == nil || started {
+		t.Fatalf("Box starter ran without a durable nonce intent: started=%t err=%v", started, err)
+	}
+}
+
+func TestBoxRuntimeLaunchInvalidInvocationStopsNonceBoundScope(t *testing.T) {
+	store := testRecordStore(t)
+	stopped := false
+	runtime, err := New(Options{DataDir: store.dataDir, scopeStopper: func(_ context.Context, id, nonce, invocation string) error {
+		if id != "bx-000000000010" || !validScopeInvocation(nonce) || invocation != "" {
+			t.Fatal("scope stop did not use the saved prelaunch identity")
+		}
+		stopped = true
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000010")
+	err = runtime.beginScopeLaunch(context.Background(), rec, func(_ context.Context, id, nonce string) (string, error) {
+		loaded := store.loadAll()
+		if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].ScopeNonce != nonce || id != rec.ID {
+			t.Fatal("starter ran without its saved nonce")
+		}
+		return "invalid-invocation", nil
+	})
+	loaded := store.loadAll()
+	if err == nil || !stopped || loaded.unavailable || len(loaded.records) != 1 ||
+		loaded.records[0].Phase != "error" || loaded.records[0].ScopeNonce != "" || loaded.records[0].ScopeInvocation != "" {
+		t.Fatalf("invalid invocation was not stopped and durably demoted: stop=%t err=%v load=%+v", stopped, err, loaded)
+	}
+}
+
+func TestBoxRuntimeLaunchStopFailureKeepsNonceAndAllNamesUnavailable(t *testing.T) {
+	store := testRecordStore(t)
+	runtime, err := New(Options{DataDir: store.dataDir, scopeStopper: func(context.Context, string, string, string) error {
+		return errors.New("scope remains")
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000011")
+	err = runtime.beginScopeLaunch(context.Background(), rec, func(context.Context, string, string) (string, error) {
+		return "", errors.New("starter failed after scope entry")
+	})
+	loaded := store.loadAll()
+	if err == nil || !runtime.unavailable || runtime.Holds("another-name") != backend.Unavailable ||
+		loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].ScopeNonce == "" ||
+		runtime.records[rec.Name].ScopeNonce != loaded.records[0].ScopeNonce {
+		t.Fatalf("uncertain scope stop lost its recovery identity: err=%v load=%+v", err, loaded)
+	}
+}
+
+func TestBoxRuntimeLaunchClosingAfterScopeEntryStopsBeforeReady(t *testing.T) {
+	store := testRecordStore(t)
+	stopped := false
+	runtime, err := New(Options{DataDir: store.dataDir, scopeStopper: func(_ context.Context, _, nonce, invocation string) error {
+		if !validScopeInvocation(nonce) || !validScopeInvocation(invocation) {
+			t.Fatal("closing stop lost its scope identity")
+		}
+		stopped = true
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000012")
+	err = runtime.beginScopeLaunch(context.Background(), rec, func(context.Context, string, string) (string, error) {
+		runtime.mu.Lock()
+		runtime.closing = true
+		runtime.mu.Unlock()
+		return "0123456789abcdef0123456789abcdef", nil
+	})
+	loaded := store.loadAll()
+	if err == nil || !stopped || loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase == "ready" ||
+		runtime.Holds("another-name") != backend.Unavailable {
+		t.Fatalf("closing Box launch was published ready: stop=%t err=%v load=%+v", stopped, err, loaded)
+	}
+}
+
+type blockingNonceReader struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (r *blockingNonceReader) Read(p []byte) (int, error) {
+	close(r.entered)
+	<-r.release
+	for i := range p {
+		p[i] = byte(i + 1)
+	}
+	return len(p), nil
+}
+
+func TestBoxRuntimeLaunchReservesNameBeforeNonceRead(t *testing.T) {
+	store := testRecordStore(t)
+	runtime, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := &blockingNonceReader{entered: make(chan struct{}), release: make(chan struct{})}
+	runtime.randomSource = reader
+	defer func() {
+		select {
+		case <-reader.release:
+		default:
+			close(reader.release)
+		}
+	}()
+	done := make(chan error, 1)
+	go func() {
+		done <- runtime.beginScopeLaunch(context.Background(), testRecord("alpha", "bx-000000000014"),
+			func(context.Context, string, string) (string, error) {
+				return "0123456789abcdef0123456789abcdef", nil
+			})
+	}()
+	select {
+	case <-reader.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("launch did not reach nonce generation")
+	}
+	if got := runtime.Holds("alpha"); got != backend.Held {
+		t.Fatalf("in-flight Box create did not hold its name: %v", got)
+	}
+	close(reader.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

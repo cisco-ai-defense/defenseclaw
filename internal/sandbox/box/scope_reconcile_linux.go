@@ -41,7 +41,9 @@ func (r *Runtime) stopRecordScope(rec *record, phase string) (*record, error) {
 // scope must be stopped and its helper revoked before any name is served.
 func (r *Runtime) reconcileRecordLoad(loaded *recordLoad) {
 	for _, rec := range loaded.records {
-		if rec.ScopeInvocation == "" && rec.ScopeNonce == "" && rec.Phase != "ready" && rec.Phase != "creating" {
+		// A creating record with neither identity was saved before scope
+		// entry. There is no process to stop, but its name remains held.
+		if rec.ScopeInvocation == "" && rec.ScopeNonce == "" && rec.Phase != "ready" {
 			continue
 		}
 		updated, err := r.stopRecordScope(rec, "error")

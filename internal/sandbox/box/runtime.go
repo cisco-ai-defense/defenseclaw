@@ -176,7 +176,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 	damagedRecords := r.unavailable || len(r.failed) != 0
 	var active []*record
 	for name, rec := range r.records {
-		if rec.ScopeNonce == "" && rec.ScopeInvocation == "" && rec.Phase != "ready" && rec.Phase != "creating" {
+		if rec.ScopeNonce == "" && rec.ScopeInvocation == "" && rec.Phase != "ready" {
 			continue
 		}
 		copy := *rec

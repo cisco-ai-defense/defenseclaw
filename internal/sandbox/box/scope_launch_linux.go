@@ -1,0 +1,124 @@
+//go:build linux
+
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package box
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"io"
+	"time"
+)
+
+// beginScopeLaunch keeps the recovery identity durable throughout a scope
+// launch. The starter may only enter a scope after the nonce is on disk; its
+// returned InvocationID must be saved before the record becomes ready.
+func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
+	start func(context.Context, string, string) (string, error)) error {
+	if requested == nil || !requested.valid(requested.Name) || requested.Phase != "creating" ||
+		requested.ScopeNonce != "" || requested.ScopeInvocation != "" || start == nil {
+		return errors.New("box scope: invalid launch request")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r.reloadMu.Lock()
+	defer r.reloadMu.Unlock()
+
+	rec := *requested
+	r.mu.Lock()
+	refuse := r.closing || r.unavailable || r.failed[requested.Name]
+	prior := r.records[requested.Name]
+	if prior != nil && *prior != *requested {
+		refuse = true
+	}
+	for name, existing := range r.records {
+		if name != requested.Name && existing.ID == requested.ID {
+			refuse = true
+		}
+	}
+	if refuse {
+		r.mu.Unlock()
+		return errors.New("box scope: runtime cannot reserve this name")
+	}
+	// Reserve before reading randomness or writing the intent so every
+	// concurrent router name check sees this create in flight.
+	r.records[rec.Name] = &rec
+	r.mu.Unlock()
+
+	var nonceBytes [16]byte
+	if _, err := io.ReadFull(r.randomSource, nonceBytes[:]); err != nil {
+		r.mu.Lock()
+		if prior == nil {
+			delete(r.records, rec.Name)
+		} else {
+			r.records[rec.Name] = prior
+		}
+		r.mu.Unlock()
+		return errors.New("box scope: launch identity is unavailable")
+	}
+	rec.ScopeNonce = hex.EncodeToString(nonceBytes[:])
+	if err := r.store.save(&rec); err != nil {
+		// A failed atomic save may leave its outcome uncertain. Refuse every
+		// name until a reload can establish the durable state.
+		r.mu.Lock()
+		r.unavailable = true
+		r.mu.Unlock()
+		return errors.New("box scope: launch intent could not be saved")
+	}
+	r.mu.Lock()
+	closing := r.closing
+	r.mu.Unlock()
+	if err := ctx.Err(); err != nil || closing {
+		return errors.New("box scope: launch was cancelled before start")
+	}
+	abort := func(reason string) error {
+		updated, stopErr := r.stopRecordScope(&rec, "error")
+		r.mu.Lock()
+		r.records[rec.Name] = updated
+		if stopErr != nil {
+			r.unavailable = true
+		}
+		r.mu.Unlock()
+		return errors.Join(errors.New(reason), stopErr)
+	}
+
+	invocation, startErr := start(ctx, rec.ID, rec.ScopeNonce)
+	if validScopeInvocation(invocation) {
+		rec.ScopeInvocation = invocation
+		if err := r.store.save(&rec); err != nil {
+			startErr = errors.New("box scope: invocation identity could not be saved")
+		}
+	} else if startErr == nil {
+		startErr = errors.New("box scope: starter returned no valid invocation identity")
+	}
+	if startErr != nil || ctx.Err() != nil {
+		return abort("box scope: launch did not complete")
+	}
+
+	r.mu.Lock()
+	closing = r.closing
+	r.mu.Unlock()
+	if closing {
+		return abort("box scope: runtime is closing")
+	}
+	rec.Phase = "ready"
+	rec.StartedAt = time.Now().UTC()
+	if err := r.store.save(&rec); err != nil {
+		// A live scope must be stopped before a failed ready publication can
+		// release the name. The old creating record still holds its nonce.
+		rec.Phase = "creating"
+		return abort("box scope: ready state could not be saved")
+	}
+	r.mu.Lock()
+	closing = r.closing
+	r.records[rec.Name] = &rec
+	r.mu.Unlock()
+	if closing || ctx.Err() != nil {
+		return abort("box scope: launch was cancelled after ready save")
+	}
+	return nil
+}
