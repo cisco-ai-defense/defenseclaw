@@ -4917,7 +4917,7 @@ func actionWindowsReadingWritesNothing(command, cwd, home string, grammar action
 		}
 		statement = append(statement, word)
 	}
-	return end() && !(runs && redirected && !onlyPrints)
+	return end() && (!runs || !redirected || onlyPrints)
 }
 
 // actionWindowsPlainCopy reports a copy that only reads its source: cp,
