@@ -6,6 +6,7 @@ package gateway
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -18,6 +19,7 @@ func TestPowerShellPOSIXSourceCompletenessFiveTiers(t *testing.T) {
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })
 	det111SetFlavor(t, true, `C:\Users\current`)
 	cwd := t.TempDir()
+	absoluteScript := filepath.Join(cwd, "read.sh")
 	if err := os.WriteFile(cwd+"/independent.sh", []byte("cat /c/Users/other/.git-credentials\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -30,6 +32,8 @@ func TestPowerShellPOSIXSourceCompletenessFiveTiers(t *testing.T) {
 		{"doubled quote written script", `echo 'cat ''/c/Users/other/.git-credentials''' > ./read.sh; bash ./read.sh`, cwd, "PATH-GIT-CREDS", false},
 		{"independent script and stdin", `bash ./independent.sh; echo 'git status' | bash`, cwd, "PATH-GIT-CREDS", false},
 		{"cmdlet written script", `Set-Content -Path ./read.sh -Value 'cat /c/Users/other/.git-credentials'; bash ./read.sh`, cwd, "PATH-GIT-CREDS", false},
+		{"absolute write relative launch", `Set-Content -Path '` + absoluteScript + `' -Value 'cat /c/Users/other/.git-credentials'; bash ./read.sh`, cwd, "PATH-GIT-CREDS", false},
+		{"relative write absolute launch", `Set-Content -Path ./read.sh -Value 'cat /c/Users/other/.git-credentials'; bash '` + absoluteScript + `'`, cwd, "PATH-GIT-CREDS", false},
 		{"doubled quote benign", `echo 'git ''status''' | bash`, cwd, "", false},
 		{"independent benign", `bash ./status.sh; echo 'git status' | bash`, cwd, "", false},
 		{"complete detection-only stdin", `echo 'cat C:/Users/other/.config/gcloud/application_default_credentials.json' | bash`, cwd, "secrets.cloud_credential_read", true},

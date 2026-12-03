@@ -171,7 +171,7 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 		}
 		for _, redirect := range earlier.Redirects {
 			if redirect.Access != PathAccessWrite && redirect.Access != PathAccessAppend ||
-				!powerShellPOSIXSameScript(redirect.Target, operand) {
+				!powerShellPOSIXSameScript(redirect.Target, operand, facts.CWD) {
 				continue
 			}
 			count++
@@ -187,7 +187,7 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 			continue
 		}
 		target, value, complete := powerShellPOSIXCmdletWrite(earlier, program)
-		if !powerShellPOSIXSameScript(target, operand) {
+		if !powerShellPOSIXSameScript(target, operand, facts.CWD) {
 			continue
 		}
 		count++
@@ -197,7 +197,7 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 	for _, fact := range facts.Paths {
 		if fact.CommandID >= launch.ID || recognized[fact.CommandID] ||
 			(fact.Access != PathAccessWrite && fact.Access != PathAccessAppend && fact.Access != PathAccessDelete) ||
-			!powerShellPOSIXSameScript(fact.Value, operand) {
+			!powerShellPOSIXSameScript(fact.Value, operand, facts.CWD) {
 			continue
 		}
 		return "", true, false
@@ -235,12 +235,19 @@ func powerShellPOSIXCmdletWrite(command CommandFact, program string) (target, va
 	return target, value, complete
 }
 
-func powerShellPOSIXSameScript(a, b string) bool {
+func powerShellPOSIXSameScript(a, b, cwd string) bool {
 	if a == "" || b == "" {
 		return false
 	}
 	normalize := func(value string) string {
-		return path.Clean(strings.ReplaceAll(strings.ToLower(value), `\`, "/"))
+		value = strings.ReplaceAll(strings.ToLower(value), `\`, "/")
+		if !strings.HasPrefix(value, "/") && (len(value) < 2 || value[1] != ':') {
+			base := strings.ReplaceAll(strings.ToLower(cwd), `\`, "/")
+			if strings.HasPrefix(base, "/") || len(base) >= 2 && base[1] == ':' {
+				value = path.Join(base, value)
+			}
+		}
+		return path.Clean(value)
 	}
 	return normalize(a) == normalize(b)
 }

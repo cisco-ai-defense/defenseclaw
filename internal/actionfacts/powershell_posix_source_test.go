@@ -24,6 +24,8 @@ func TestPowerShellPOSIXSourcesUsePowerShellValues(t *testing.T) {
 		{"relative script after folder change", `Set-Location ./child; bash ./read.sh`, nil, 0, 1},
 		{"script copy is unread", `Copy-Item ./input.sh ./read.sh; bash ./read.sh`, nil, 0, 1},
 		{"script append is unread", `Add-Content -Path ./read.sh -Value 'git status'; bash ./read.sh`, nil, 0, 1},
+		{"absolute write relative launch", `Set-Content -Path C:\Users\current\repo\read.sh -Value 'cat safe.txt'; bash ./read.sh`, []string{"cat safe.txt"}, 0, 0},
+		{"relative write absolute launch", `Set-Content -Path ./read.sh -Value 'cat safe.txt'; bash C:\Users\current\repo\read.sh`, []string{"cat safe.txt"}, 0, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
