@@ -12,6 +12,7 @@ package attach
 
 import (
 	"bytes"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"unicode/utf8"
@@ -63,9 +64,9 @@ func conhostRawMode(mode uint32) uint32 {
 // mouseModes are the DEC private modes that make a terminal report the
 // mouse (X10, normal, highlight, button-event, any-event tracking) or pick
 // how it reports it (UTF-8, SGR, urxvt, SGR pixels).
-var mouseModes = map[string]bool{
-	"9": true, "1000": true, "1001": true, "1002": true, "1003": true,
-	"1005": true, "1006": true, "1015": true, "1016": true,
+var mouseModes = map[int]bool{
+	9: true, 1000: true, 1001: true, 1002: true, 1003: true,
+	1005: true, 1006: true, 1015: true, 1016: true,
 }
 
 // output follows the agent's screen (already through safetext.Stream, so
@@ -100,10 +101,11 @@ func (c *conhost) output(b []byte) []byte {
 		parts := strings.Split(string(b[i+3:j]), ";")
 		keep := parts[:0]
 		for _, p := range parts {
-			if p == "2004" {
+			mode, parseErr := strconv.Atoi(p)
+			if parseErr == nil && mode == 2004 {
 				c.bracketed.Store(set)
 			}
-			if set && c.quickEdit && mouseModes[p] {
+			if parseErr == nil && set && c.quickEdit && mouseModes[mode] {
 				continue
 			}
 			keep = append(keep, p)

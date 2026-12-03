@@ -13,6 +13,7 @@ package attach
 import (
 	"bytes"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,6 +95,9 @@ func TestConhostOutputModes(t *testing.T) {
 	}{
 		{"mouse dropped", true, "a\x1b[?1000h\x1b[?1006hb", "ab", false},
 		{"only a mouse request", true, "\x1b[?1003h", "", false},
+		{"leading zeros are still mouse modes", true, "\x1b[?01000;001003;0009h", "", false},
+		{"mixed leading zeros keep bracketed paste", true, "\x1b[?02004;01000h", "\x1b[?02004h", true},
+		{"quick edit off keeps padded mouse modes", false, "\x1b[?01000h", "\x1b[?01000h", false},
 		{"mixed list keeps the rest", true, "\x1b[?1049;1003;2004;1015h", "\x1b[?1049;2004h", true},
 		{"turning the mouse off passes", true, "\x1b[?1000l\x1b[?1006l", "\x1b[?1000l\x1b[?1006l", false},
 		{"quick edit off: the agent gets the mouse", false, "\x1b[?1000;1006h", "\x1b[?1000;1006h", false},
@@ -108,6 +112,35 @@ func TestConhostOutputModes(t *testing.T) {
 		}
 		if c.bracketed.Load() != tc.bracketed {
 			t.Errorf("%s: bracketed %v, want %v", tc.name, c.bracketed.Load(), tc.bracketed)
+		}
+	}
+}
+
+func TestConhostMouseModeSplitAndC0(t *testing.T) {
+	for _, chunks := range [][]string{
+		{"\x1b[?010", "00h"},
+		{"\x1b", "[?001003h"},
+		{"\x1b[?010\r00h"},
+		{"\x1b[?0009\bh"},
+	} {
+		var buf bytes.Buffer
+		c := &conhost{quickEdit: true}
+		s := newScreen(&buf, func() relay.Resize { return relay.Resize{Cols: 80, Rows: 24} })
+		s.host = c
+		s.begin()
+		for _, chunk := range chunks {
+			_, _ = s.Write([]byte(chunk))
+		}
+		// A terminal executes C0 controls while parsing CSI. Inspect the
+		// effective stream as well as the exact padded spelling.
+		effective := strings.Map(func(r rune) rune {
+			if r < 0x20 && r != 0x1b {
+				return -1
+			}
+			return r
+		}, buf.String())
+		if strings.Contains(effective, "01000h") || strings.Contains(effective, "001003h") || strings.Contains(effective, "0009h") {
+			t.Errorf("%q: mouse request reached conhost: %q", chunks, buf.String())
 		}
 	}
 }
