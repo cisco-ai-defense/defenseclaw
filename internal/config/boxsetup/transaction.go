@@ -22,6 +22,8 @@ package boxsetup
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,7 +42,7 @@ import (
 
 const (
 	journalName     = ".box-setup-recovery.json"
-	journalVersion  = 3
+	journalVersion  = 4
 	maxJournalBytes = 32 << 20
 )
 
@@ -93,9 +95,11 @@ type journal struct {
 	RecordAfter       fileFingerprint       `json:"record_after"`
 	GenerationAfter   generationExpectation `json:"generation_after"`
 	StageBinarySHA256 string                `json:"stage_binary_sha256"`
+	StageManifest     []binaryManifestEntry `json:"stage_manifest"`
 	PriorBinarySHA256 string                `json:"prior_binary_sha256"`
 	HadBinary         bool                  `json:"had_binary"`
 	StageDir          string                `json:"stage_dir"`
+	DiscardDir        string                `json:"discard_dir"`
 	Extra             []string              `json:"extra"`
 }
 
@@ -224,8 +228,8 @@ func readJournal(path, configPath, sandboxDir string) (journal, bool, error) {
 	// into zero values. Those zeros authorize deletion during restore, so a
 	// journal must contain the complete schema written by Apply.
 	journalFields := []string{"version", "config_path", "config_sha256", "config", "backup", "record", "generation",
-		"candidate", "backup_after", "record_after", "generation_after", "stage_binary_sha256", "prior_binary_sha256",
-		"had_binary", "stage_dir", "extra"}
+		"candidate", "backup_after", "record_after", "generation_after", "stage_binary_sha256", "stage_manifest", "prior_binary_sha256",
+		"had_binary", "stage_dir", "discard_dir", "extra"}
 	fields, err := exactJSONObject(raw, journalFields...)
 	if err != nil {
 		return journal{}, false, fmt.Errorf("box setup: recovery journal has invalid keys: %w", err)
@@ -291,6 +295,18 @@ func readJournal(path, configPath, sandboxDir string) (journal, bool, error) {
 		!j.HadBinary && j.PriorBinarySHA256 != "" {
 		return journal{}, false, errors.New("box setup: recovery journal has invalid binary set identity")
 	}
+	if !validManifest(j.StageManifest, j.StageBinarySHA256) {
+		return journal{}, false, errors.New("box setup: recovery journal has invalid stage manifest")
+	}
+	var manifestRaw []json.RawMessage
+	if err := json.Unmarshal(fields["stage_manifest"], &manifestRaw); err != nil || len(manifestRaw) != len(j.StageManifest) {
+		return journal{}, false, errors.New("box setup: recovery journal has invalid stage manifest entries")
+	}
+	for _, entry := range manifestRaw {
+		if _, err := exactJSONObject(entry, "name", "mode", "size", "sha256"); err != nil {
+			return journal{}, false, fmt.Errorf("box setup: recovery journal has invalid stage manifest entry: %w", err)
+		}
+	}
 	if !validFingerprint(j.Candidate) || !j.Candidate.Exists ||
 		j.Candidate.Mode != j.Config.Mode || !validFingerprint(j.BackupAfter) ||
 		!validFingerprint(j.RecordAfter) || j.GenerationAfter.Counter == 0 {
@@ -299,6 +315,10 @@ func readJournal(path, configPath, sandboxDir string) (journal, bool, error) {
 	if j.StageDir == "" || filepath.Clean(j.StageDir) != j.StageDir ||
 		filepath.Dir(j.StageDir) != sandboxDir || !strings.HasPrefix(filepath.Base(j.StageDir), ".box-stage-") {
 		return journal{}, false, errors.New("box setup: recovery journal names an invalid stage directory")
+	}
+	if filepath.Clean(j.DiscardDir) != j.DiscardDir || filepath.Dir(j.DiscardDir) != sandboxDir ||
+		!validDiscardName(filepath.Base(j.DiscardDir)) || j.DiscardDir == j.StageDir {
+		return journal{}, false, errors.New("box setup: recovery journal names an invalid discard directory")
 	}
 	backupPath := configPath + config.ConfigV9BackupSuffix
 	recordPath := config.MigrationV10RecordPath(configPath)
@@ -396,11 +416,13 @@ func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryD
 		return err
 	}
 	if binaryState.previous {
-		if beforeDelete != nil {
-			beforeDelete(binaryDir)
-		}
-		if err := os.RemoveAll(binaryDir); err != nil {
-			return err
+		if binaryState.binary {
+			if err := os.Rename(binaryDir, j.DiscardDir); err != nil {
+				return err
+			}
+			if err := cfgtxn.SyncDir(sandboxDir); err != nil {
+				return err
+			}
 		}
 		if afterStep != nil {
 			afterStep("binary-remove")
@@ -412,10 +434,7 @@ func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryD
 			return err
 		}
 	} else if !j.HadBinary && binaryState.binary {
-		if beforeDelete != nil {
-			beforeDelete(binaryDir)
-		}
-		if err := os.RemoveAll(binaryDir); err != nil {
+		if err := os.Rename(binaryDir, j.DiscardDir); err != nil {
 			return err
 		}
 		if afterStep != nil {
@@ -468,11 +487,22 @@ func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryD
 	if afterStep != nil {
 		afterStep("config")
 	}
-	if j.StageDir != "" {
-		if beforeDelete != nil {
-			beforeDelete(j.StageDir)
+	if binaryState.stage {
+		if err := os.Rename(j.StageDir, j.DiscardDir); err != nil {
+			return err
 		}
-		if err := os.RemoveAll(j.StageDir); err != nil {
+		if err := cfgtxn.SyncDir(sandboxDir); err != nil {
+			return err
+		}
+	}
+	if binaryState.discard || binaryState.binary && (!j.HadBinary || binaryState.previous) || binaryState.stage {
+		if beforeDelete != nil {
+			beforeDelete(j.DiscardDir)
+		}
+		if err := os.RemoveAll(j.DiscardDir); err != nil {
+			return err
+		}
+		if err := cfgtxn.SyncDir(sandboxDir); err != nil {
 			return err
 		}
 	}
@@ -603,12 +633,26 @@ func Apply(ctx context.Context, in Input) (err error) {
 	if binErr == nil && (!binInfo.IsDir() || binInfo.Mode()&os.ModeSymlink != 0) {
 		return errors.New("box setup: existing Box binary set is not a directory")
 	}
-	stageDigest, stageCount, err := binarySetDigest(stageDir)
+	stageEntries, err := binarySetEntries(stageDir)
 	if err != nil {
 		return err
 	}
-	if stageCount == 0 {
+	if len(stageEntries) == 0 {
 		return errors.New("box setup: verified Box stage has no binaries")
+	}
+	stageDigest, err := manifestDigest(stageEntries)
+	if err != nil {
+		return err
+	}
+	var discardToken [16]byte
+	if _, err := rand.Read(discardToken[:]); err != nil {
+		return err
+	}
+	discardDir := filepath.Join(sandboxDir, ".box-setup-discard-"+hex.EncodeToString(discardToken[:]))
+	if _, err := os.Lstat(discardDir); err == nil {
+		return errors.New("box setup: recovery discard path already exists")
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	priorDigest := ""
 	if binErr == nil {
@@ -625,8 +669,9 @@ func Apply(ctx context.Context, in Input) (err error) {
 		RecordAfter:       fingerprint(recordAfter),
 		GenerationAfter:   genAfter,
 		StageBinarySHA256: stageDigest,
+		StageManifest:     stageEntries,
 		PriorBinarySHA256: priorDigest,
-		HadBinary:         binErr == nil, StageDir: stageDir}
+		HadBinary:         binErr == nil, StageDir: stageDir, DiscardDir: discardDir}
 	if err := writeJournal(journalPath, j); err != nil {
 		return err
 	}

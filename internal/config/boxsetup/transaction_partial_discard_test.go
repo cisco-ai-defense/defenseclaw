@@ -64,6 +64,34 @@ func TestBoxSetupRecoveryResumesPartlyRemovedSet(t *testing.T) {
 				t.Fatalf("partial delete lost the recovery journal: %v", err)
 			}
 			in.beforeRecoveryDelete = nil
+			j, exists, err := readJournal(journalPath, in.ConfigPath, filepath.Join(in.DataDir, "sandbox"))
+			if err != nil || !exists {
+				t.Fatalf("partial delete lost a valid journal: exists=%t err=%v", exists, err)
+			}
+			helper := filepath.Join(j.DiscardDir, "helper")
+			original, err := os.ReadFile(helper)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(helper, []byte("later edit"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if recovered, err := Recover(context.Background(), in); err == nil || recovered {
+				t.Fatalf("edited discard accepted: recovered=%t err=%v", recovered, err)
+			}
+			if err := os.WriteFile(helper, original, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			foreign := filepath.Join(j.DiscardDir, "foreign")
+			if err := os.WriteFile(foreign, []byte("later file"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if recovered, err := Recover(context.Background(), in); err == nil || recovered {
+				t.Fatalf("added discard entry accepted: recovered=%t err=%v", recovered, err)
+			}
+			if err := os.Remove(foreign); err != nil {
+				t.Fatal(err)
+			}
 			recovered, err := Recover(context.Background(), in)
 			if err != nil || !recovered {
 				t.Fatalf("partial deletion of %s blocked second recovery: recovered=%t err=%v", tc.name, recovered, err)

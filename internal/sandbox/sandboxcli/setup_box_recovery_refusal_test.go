@@ -92,7 +92,7 @@ func TestBoxRunRestoresInterruptedSetupBeforePlatform(t *testing.T) {
 	absent := map[string]any{"exists": false, "mode": os.FileMode(0), "bytes": []byte(nil)}
 	absentAfter := map[string]any{"exists": false, "mode": os.FileMode(0), "sha256": ""}
 	journal := map[string]any{
-		"version": 3, "config_path": configPath, "config_sha256": fmt.Sprintf("%x", priorHash),
+		"version": 4, "config_path": configPath, "config_sha256": fmt.Sprintf("%x", priorHash),
 		"config": map[string]any{"exists": true, "mode": os.FileMode(0o600), "bytes": prior},
 		"backup": absent, "record": absent, "generation": absent,
 		"candidate":           map[string]any{"exists": true, "mode": os.FileMode(0o600), "sha256": fmt.Sprintf("%x", candidateHash)},
@@ -100,8 +100,11 @@ func TestBoxRunRestoresInterruptedSetupBeforePlatform(t *testing.T) {
 		"record_after":        absentAfter,
 		"generation_after":    map[string]any{"counter": 1, "previous_sha256": "", "reset": true},
 		"stage_binary_sha256": syntheticBoxSetDigest(t, stagedBinary),
+		"stage_manifest":      syntheticBoxManifest(t, stagedBinary),
 		"prior_binary_sha256": "",
-		"had_binary":          false, "stage_dir": stageDir, "extra": []string(nil),
+		"had_binary":          false, "stage_dir": stageDir,
+		"discard_dir": filepath.Join(sandboxDir, ".box-setup-discard-00000000000000000000000000000003"),
+		"extra":       []string(nil),
 	}
 	raw, err := json.Marshal(journal)
 	if err != nil {

@@ -198,7 +198,14 @@ func TestBoxSetupRefusalLeavesV9ByteIdentical(t *testing.T) {
 	}
 }
 
-func syntheticBoxSetDigest(t *testing.T, binaryPath string) string {
+type syntheticBoxManifestEntry struct {
+	Name   string `json:"name"`
+	Mode   uint32 `json:"mode"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+}
+
+func syntheticBoxManifest(t *testing.T, binaryPath string) []syntheticBoxManifestEntry {
 	t.Helper()
 	body, err := os.ReadFile(binaryPath)
 	if err != nil {
@@ -209,17 +216,22 @@ func syntheticBoxSetDigest(t *testing.T, binaryPath string) string {
 		t.Fatal(err)
 	}
 	fileHash := sha256.Sum256(body)
-	entry, err := json.Marshal(struct {
-		Name   string `json:"name"`
-		Mode   uint32 `json:"mode"`
-		Size   int64  `json:"size"`
-		SHA256 string `json:"sha256"`
-	}{filepath.Base(binaryPath), uint32(info.Mode().Perm()), int64(len(body)), fmt.Sprintf("%x", fileHash)})
+	return []syntheticBoxManifestEntry{{filepath.Base(binaryPath), uint32(info.Mode().Perm()), int64(len(body)), fmt.Sprintf("%x", fileHash)}}
+}
+
+func syntheticBoxManifestDigest(t *testing.T, manifest []syntheticBoxManifestEntry) string {
+	t.Helper()
+	entry, err := json.Marshal(manifest[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 	setHash := sha256.Sum256(append(entry, '\n'))
 	return fmt.Sprintf("%x", setHash)
+}
+
+func syntheticBoxSetDigest(t *testing.T, binaryPath string) string {
+	t.Helper()
+	return syntheticBoxManifestDigest(t, syntheticBoxManifest(t, binaryPath))
 }
 
 func TestBoxSetupRecoversInterruptedWriteBeforePlatformRefusal(t *testing.T) {
@@ -267,7 +279,7 @@ func TestBoxSetupRecoversInterruptedWriteBeforePlatformRefusal(t *testing.T) {
 	recordHash := sha256.Sum256(record)
 	absent := map[string]any{"exists": false, "mode": os.FileMode(0), "bytes": []byte(nil)}
 	journal := map[string]any{
-		"version":             3,
+		"version":             4,
 		"config_path":         configPath,
 		"config_sha256":       fmt.Sprintf("%x", priorHash),
 		"config":              map[string]any{"exists": true, "mode": os.FileMode(0o600), "bytes": prior},
@@ -279,9 +291,11 @@ func TestBoxSetupRecoversInterruptedWriteBeforePlatformRefusal(t *testing.T) {
 		"record_after":        map[string]any{"exists": true, "mode": os.FileMode(0o600), "sha256": fmt.Sprintf("%x", recordHash)},
 		"generation_after":    map[string]any{"counter": 1, "previous_sha256": "", "reset": true},
 		"stage_binary_sha256": syntheticBoxSetDigest(t, filepath.Join(binaryDir, "box")),
+		"stage_manifest":      syntheticBoxManifest(t, filepath.Join(binaryDir, "box")),
 		"prior_binary_sha256": "",
 		"had_binary":          false,
 		"stage_dir":           stageDir,
+		"discard_dir":         filepath.Join(sandboxDir, ".box-setup-discard-00000000000000000000000000000001"),
 		"extra":               []string(nil),
 	}
 	raw, err := json.Marshal(journal)
@@ -348,17 +362,19 @@ func TestBoxSetupRefusesLaterConfigBeforePlatformRefusal(t *testing.T) {
 	priorHash := sha256.Sum256(prior)
 	candidateHash := sha256.Sum256(candidate)
 	absent := map[string]any{"exists": false, "mode": os.FileMode(0), "bytes": []byte(nil)}
+	manifest := []syntheticBoxManifestEntry{{Name: "box", Mode: 0o700, Size: 1, SHA256: strings.Repeat("0", 64)}}
 	journal := map[string]any{
-		"version": 3, "config_path": configPath, "config_sha256": fmt.Sprintf("%x", priorHash),
+		"version": 4, "config_path": configPath, "config_sha256": fmt.Sprintf("%x", priorHash),
 		"config": map[string]any{"exists": true, "mode": os.FileMode(0o600), "bytes": prior},
 		"backup": absent, "record": absent, "generation": absent,
 		"candidate":           map[string]any{"exists": true, "mode": os.FileMode(0o600), "sha256": fmt.Sprintf("%x", candidateHash)},
 		"backup_after":        map[string]any{"exists": false, "mode": os.FileMode(0), "sha256": ""},
 		"record_after":        map[string]any{"exists": false, "mode": os.FileMode(0), "sha256": ""},
 		"generation_after":    map[string]any{"counter": 1, "previous_sha256": "", "reset": true},
-		"stage_binary_sha256": strings.Repeat("0", 64), "prior_binary_sha256": "",
+		"stage_binary_sha256": syntheticBoxManifestDigest(t, manifest), "stage_manifest": manifest, "prior_binary_sha256": "",
 		"had_binary": false, "stage_dir": filepath.Join(sandboxDir, ".box-stage-interrupted"),
-		"extra": []string(nil),
+		"discard_dir": filepath.Join(sandboxDir, ".box-setup-discard-00000000000000000000000000000002"),
+		"extra":       []string(nil),
 	}
 	raw, err := json.Marshal(journal)
 	if err != nil {

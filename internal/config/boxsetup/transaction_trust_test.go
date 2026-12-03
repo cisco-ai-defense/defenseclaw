@@ -36,6 +36,10 @@ func seedRecoveryJournal(t *testing.T, in Input, prior []byte) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	stageEntries, err := binarySetEntries(in.StageDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	j := journal{
 		Version: journalVersion, ConfigPath: in.ConfigPath,
 		ConfigSHA256:      cfgtxn.SHA256Hex(prior),
@@ -43,7 +47,9 @@ func seedRecoveryJournal(t *testing.T, in Input, prior []byte) string {
 		Candidate:         fingerprint(fileState{Exists: true, Mode: 0o600, Bytes: prior}),
 		GenerationAfter:   generationExpectation{Counter: 1, Reset: true},
 		StageBinarySHA256: stageDigest,
+		StageManifest:     stageEntries,
 		StageDir:          in.StageDir,
+		DiscardDir:        filepath.Join(in.DataDir, "sandbox", ".box-setup-discard-00000000000000000000000000000004"),
 	}
 	if err := writeJournal(path, j); err != nil {
 		t.Fatal(err)
@@ -98,13 +104,18 @@ func TestBoxSetupRecoveryRejectsMissingSavedStateWithoutChangingPriorFiles(t *te
 			if err != nil {
 				t.Fatal(err)
 			}
+			stageEntries, err := binarySetEntries(in.StageDir)
+			if err != nil {
+				t.Fatal(err)
+			}
 			priorDigest, _, err := binarySetDigest(filepath.Dir(in.BinaryPath))
 			if err != nil {
 				t.Fatal(err)
 			}
 			j := journal{Version: journalVersion, ConfigPath: in.ConfigPath,
 				ConfigSHA256: cfgtxn.SHA256Hex(before[in.ConfigPath]), StageDir: in.StageDir, HadBinary: true,
-				StageBinarySHA256: stageDigest, PriorBinarySHA256: priorDigest}
+				StageBinarySHA256: stageDigest, StageManifest: stageEntries, PriorBinarySHA256: priorDigest,
+				DiscardDir: filepath.Join(in.DataDir, "sandbox", ".box-setup-discard-00000000000000000000000000000005")}
 			j.Config = fileState{Exists: true, Mode: 0o640, Bytes: before[in.ConfigPath]}
 			j.Backup = fileState{Exists: true, Mode: 0o640, Bytes: before[paths[1]]}
 			j.Record = fileState{Exists: true, Mode: 0o640, Bytes: before[paths[2]]}
@@ -243,6 +254,11 @@ func TestBoxSetupRecoveryRejectsExternalSideRecordBeforeRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	j.StageManifest, err = binarySetEntries(in.StageDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.DiscardDir = filepath.Join(in.DataDir, "sandbox", ".box-setup-discard-00000000000000000000000000000006")
 	journalPath := filepath.Join(in.DataDir, "sandbox", journalName)
 	if err := writeJournal(journalPath, j); err != nil {
 		t.Fatal(err)

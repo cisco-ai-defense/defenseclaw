@@ -96,6 +96,11 @@ func TestBoxSetupRecoveryRefusesLinkedAncestorOnly(t *testing.T) {
 		ConfigSHA256: cfgtxn.SHA256Hex(prior.Bytes), Config: prior,
 		Candidate: fingerprint(prior), GenerationAfter: generationExpectation{Counter: 1, Reset: true},
 		StageDir: in.StageDir, StageBinarySHA256: stageDigest}
+	j.StageManifest, err = binarySetEntries(in.StageDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.DiscardDir = filepath.Join(in.DataDir, "sandbox", ".box-setup-discard-00000000000000000000000000000007")
 	if err := writeJournal(realJournalPath, j); err != nil {
 		t.Fatal(err)
 	}
