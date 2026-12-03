@@ -87,6 +87,9 @@ func TestGAP2637HintedWindowsCallsReadAsPOSIX(t *testing.T) {
 		},
 	}}
 	if windows {
+		// Git Bash must reject a copy onto the second hard link of a
+		// startup file, just as the PowerShell-hinted copy does below.
+		tables[0].deny = append(tables[0].deny, "cp KEYS backup/hard")
 		tables = append(tables, rows{
 			dialect:   actionfacts.DialectPowerShell,
 			spellings: []string{keys, filepath.ToSlash(keys), `~\.ssh\authorized` + "_keys"},
