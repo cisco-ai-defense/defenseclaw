@@ -102,6 +102,26 @@ func TestSandboxBackendsRunsOnlyTheVersionProbe(t *testing.T) {
 	}
 }
 
+func TestSandboxBackendsConfiguredBoxIsUnavailableUntilRuntimeRegistered(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Sandbox.Enabled = true
+	cfg.Sandbox.Backend = sandboxbackend.Box
+	a, _ := backendsApp(cfg, "linux", "amd64", &probeRunner{version: "openshell 0.1.9\n"}, true)
+	rep := a.BackendsReport(context.Background())
+	if a.backendName() != sandboxbackend.Box {
+		t.Fatalf("effective configured backend = %q", a.backendName())
+	}
+	for _, row := range rep.Backends {
+		if row.Name == sandboxbackend.Box {
+			if !row.Configured || row.Enabled == nil || *row.Enabled {
+				t.Fatalf("configured Box without runtime = %+v", row)
+			}
+		} else if row.Configured {
+			t.Fatalf("unconfigured backend %q marked configured", row.Name)
+		}
+	}
+}
+
 func TestSandboxBackendsRows(t *testing.T) {
 	off := config.DefaultConfig()
 	managedCfg := config.DefaultConfig()

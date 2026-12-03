@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -57,7 +58,12 @@ func (a *App) backendName() string {
 	if a.Backend != "" {
 		return a.Backend
 	}
-	return sandboxapi.BackendName(firstNonEmpty(sandboxapi.SetUpBackends(a.Cfg)...))
+	configured := ""
+	if a.Cfg != nil {
+		configured = a.Cfg.Sandbox.Backend
+	}
+	name, _ := sandboxbackend.Resolve("", configured)
+	return name
 }
 
 // BackendsOptions are `sandbox backends`'s.
@@ -105,19 +111,20 @@ func (a *App) BackendsReport(ctx context.Context) *sandboxapi.BackendsReport {
 	a.defaults()
 	managed := a.ManagedHost()
 	setUp := sandboxapi.SetUpBackends(a.Cfg)
+	configured := a.backendName()
 	rep := &sandboxapi.BackendsReport{Managed: managed, Backends: []sandboxapi.BackendRow{}}
 	for _, info := range sandboxbackend.All() {
 		row := sandboxapi.BackendRow{
 			Name: info.Name, DisplayName: info.DisplayName, Preview: info.Preview,
 			Platform:     sandboxapi.BackendPlatformSupported,
-			Configured:   len(setUp) > 0 && setUp[0] == info.Name,
+			Configured:   configured == info.Name,
 			Capabilities: map[string]bool{},
 		}
 		for c, ok := range info.Capabilities {
 			row.Capabilities[string(c)] = ok
 		}
 		if !managed {
-			on := row.Configured && a.Cfg != nil && a.Cfg.Sandbox.Enabled
+			on := row.Configured && slices.Contains(setUp, info.Name) && a.Cfg != nil && a.Cfg.Sandbox.Enabled
 			row.Enabled = &on
 		}
 		if probe := backendProbes[info.Name]; probe != nil {
