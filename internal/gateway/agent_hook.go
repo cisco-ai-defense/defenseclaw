@@ -4240,9 +4240,6 @@ func selectWindowsShellDialectReading(tool, command string, input actionfacts.In
 	input.DialectHint = actionfacts.DialectPowerShell
 	powerShell := actionfacts.Analyze(input)
 	powerShellInput := input
-	if tool == "bash" && actionfacts.HasPowerShellPOSIXLauncher(powerShell) {
-		return "", nil
-	}
 	if powerShell.Authoritative() ||
 		actionfacts.InferredRawCommandDialect(command) == actionfacts.DialectPowerShell && !powerShellRejectsHereDocument(command, powerShell) {
 		return actionfacts.DialectPowerShell, nil
