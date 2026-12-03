@@ -3108,8 +3108,6 @@ class DoctorGatewayHomeMismatchTests(unittest.TestCase):
         # GAP-0535: during a start or restart the listener can be mid-handover.
         # Doctor waits for the restart that holds the start lock, then checks
         # ownership once, instead of reporting the handover as a second owner.
-        import threading
-
         from defenseclaw.commands import cmd_doctor
 
         process = cmd_doctor._GatewayTrust("trusted", "verified", 4321, home_bound=True)
@@ -3125,14 +3123,15 @@ class DoctorGatewayHomeMismatchTests(unittest.TestCase):
                 cfg = self._make_cfg(tmp)
                 result = _DoctorResult()
                 lock = self._hold_start_lock(tmp)
-                released = threading.Event()
+                released = False
+                real_wait = cmd_doctor._wait_for_gateway_start_lock
 
-                def release(lock=lock, released=released):
-                    released.set()
+                def wait_for_restart(*args, **kwargs):
+                    nonlocal released
                     lock.close()
+                    released = True
+                    return real_wait(*args, **kwargs)
 
-                timer = threading.Timer(0.3, release)
-                timer.start()
                 try:
                     with (
                         patch.object(cmd_doctor, "_http_probe", return_value=(200, "{}")),
@@ -3140,14 +3139,15 @@ class DoctorGatewayHomeMismatchTests(unittest.TestCase):
                         patch.object(
                             cmd_doctor,
                             "_managed_gateway_listener_evidence",
-                            side_effect=lambda *_a, during=during, released=released, **_k: (
-                                cmd_doctor.ListenerEvidence("ok", pid=4321) if released.is_set() else during
+                            side_effect=lambda *_a, during=during, **_k: (
+                                cmd_doctor.ListenerEvidence("ok", pid=4321) if released else during
                             ),
                         ) as listener,
+                        patch.object(cmd_doctor, "_wait_for_gateway_start_lock", side_effect=wait_for_restart),
                     ):
                         cmd_doctor._check_gateway_home_mismatch(cfg, result)
                 finally:
-                    timer.join()
+                    lock.close()
                 rows = [c for c in result.checks if c["label"] == "Gateway home"]
                 self.assertEqual([row["status"] for row in rows], ["pass"], result.checks)
                 # Once mid-restart, once after the wait, and once more as the
