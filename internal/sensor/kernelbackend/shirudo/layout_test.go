@@ -256,8 +256,8 @@ func cOffset(structs map[string]cStruct, root, field string) (int, string, error
 var (
 	luaSizeRe    = regexp.MustCompile(`(?m)^local (KEY_SIZE|VALUE_SIZE) = (\d+)$`)
 	luaDroppedRe = regexp.MustCompile(`(?m)^local RULE_DROPPED = (\d+)\b`)
-	luaDropKeyRe = regexp.MustCompile(`u16\(key, (\d+)\) == RULE_DROPPED`)
-	luaReadRe    = regexp.MustCompile(`(\w+) = (?:shirudo\.)?(u16|u32|byte_at|hex_u64|cstring)\((key|value), (\d+)(?:, (\d+))?\)`)
+	luaDropKeyRe = regexp.MustCompile(`key:u16\((\d+)\) == RULE_DROPPED`)
+	luaReadRe    = regexp.MustCompile(`(\w+) = (key|value):(u8|u16|u32|u64|cstring)\((\d+)(?:, (\d+))?\)`)
 )
 
 // luaFields are the decoder's record fields and the C field each reads.
@@ -303,7 +303,7 @@ func checkDecoderAgainst(src, lua string) []error {
 	if m := luaDropKeyRe.FindStringSubmatch(lua); m == nil || m[1] != strconv.Itoa(rule.offset) {
 		errs = append(errs, fmt.Errorf("decoder finds the drop record at key offset %v; dc_event_key.rule is at %d", m, rule.offset))
 	}
-	width := map[string]int{"u16": 2, "u32": 4, "byte_at": 1, "hex_u64": 8}
+	width := map[string]int{"u8": 1, "u16": 2, "u32": 4, "u64": 8}
 	read := map[string]bool{}
 	for _, m := range luaReadRe.FindAllStringSubmatch(lua, -1) {
 		leaf, ok := luaFields[m[1]]
@@ -312,15 +312,15 @@ func checkDecoderAgainst(src, lua string) []error {
 			continue
 		}
 		f, _ := field(leaf)
-		buffer := map[string]string{"key": "dc_event_key", "value": "dc_event"}[m[3]]
+		buffer := map[string]string{"key": "dc_event_key", "value": "dc_event"}[m[2]]
 		at, _ := strconv.Atoi(m[4])
-		n := width[m[2]]
-		if m[2] == "cstring" {
+		n := width[m[3]]
+		if m[3] == "cstring" {
 			n, _ = strconv.Atoi(m[5])
 		}
 		if !strings.HasPrefix(leaf, buffer+".") || at != f.offset || n != f.size*f.count {
 			errs = append(errs, fmt.Errorf("decoder %s reads %d bytes at %s offset %d; C %s is %d bytes at %d",
-				m[1], n, m[3], at, leaf, f.size*f.count, f.offset))
+				m[1], n, m[2], at, leaf, f.size*f.count, f.offset))
 		}
 		read[leaf] = true
 	}
@@ -375,10 +375,10 @@ func TestLayoutAssertsMatchTheDecoder(t *testing.T) {
 	if errs := checkDecoderAgainst(followed, lua); len(errs) == 0 {
 		t.Error("a pid/uid swap with its asserts edited passed the decoder check")
 	}
-	if errs := checkDecoderAgainst(src, strings.Replace(lua, "target = cstring(value, 56, 64)", "target = cstring(value, 56, 63)", 1)); len(errs) == 0 {
+	if errs := checkDecoderAgainst(src, strings.Replace(lua, "target = value:cstring(56, 64)", "target = value:cstring(56, 63)", 1)); len(errs) == 0 {
 		t.Error("a decoder that reads a shorter target passed")
 	}
-	if errs := checkDecoderAgainst(src, strings.Replace(lua, "\t\t\t\tcomm = cstring(value, 40, 16),\n", "", 1)); len(errs) == 0 {
+	if errs := checkDecoderAgainst(src, strings.Replace(lua, "\t\t\t\tcomm = value:cstring(40, 16),\n", "", 1)); len(errs) == 0 {
 		t.Error("a decoder that skips comm passed")
 	}
 }
@@ -446,3 +446,40 @@ func TestLayoutSwapFails(t *testing.T) {
 		}
 	}
 }
+
+// Shirudo stops a decoder after 1,000,000 Lua instructions, and the shield's
+// map holds 4096 entries: about 244 instructions an entry. The decoder reads
+// every field with one host call on a page_slots slot; a Lua loop over the
+// hex (one or more per field, as the decoder once had) cost several thousand
+// an entry, so a full map, its drop record included, was never exported.
+func TestDecoderReadsFieldsInCNotByteByByte(t *testing.T) {
+	lua := readShieldFile(t, "decoders/events.lua")
+	if got := decoderLoops(lua); got != 1 {
+		t.Fatalf("decoder has %d loops; want only the loop over the map entries", got)
+	}
+	if !strings.Contains(lua, "shirudo.page_slots(") {
+		t.Fatal("decoder does not read its slots through shirudo.page_slots")
+	}
+	for _, helper := range []string{"string.byte(", "tonumber(", "string.char("} {
+		if strings.Contains(lua, helper) {
+			t.Errorf("decoder decodes hex in Lua (%s)", helper)
+		}
+	}
+	old := lua + "\nlocal function cstring(hex, off, len)\n\tfor i = 0, len - 1 do\n\tend\nend\n"
+	if decoderLoops(old) == 1 {
+		t.Fatal("a byte loop passed the loop count")
+	}
+}
+
+// decoderLoops counts the for and while loops of Lua source, comments cut.
+func decoderLoops(lua string) int {
+	n := 0
+	for _, line := range strings.Split(lua, "\n") {
+		if code, _, _ := strings.Cut(line, "--"); luaLoopRe.MatchString(code) {
+			n++
+		}
+	}
+	return n
+}
+
+var luaLoopRe = regexp.MustCompile(`(^|\s)(for|while)\s`)

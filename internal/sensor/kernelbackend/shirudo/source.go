@@ -24,11 +24,15 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sensor/plane"
 )
 
-// ExportPath is the JSON-lines file DefenseClaw reads the shield's records
-// from. The operator names it as map_export.json_path in the signed Shirudo
-// config; Shirudo creates it root-owned, mode 0644. Export drains the map,
-// so a second consumer of the same records needs OTLP, not this file.
-const ExportPath = "/var/lib/defenseclaw/kernel/shirudo-export.jsonl"
+// ExportPath is the Shirudo map export file the helper reads
+// (map_export.json_path in the signed Shirudo config). It is in the sensor
+// helper's state folder, which only root can write and which every managed
+// install creates: the helper trusts a file only when root alone can change
+// it along the whole path, and the DefenseClaw data folder belongs to the
+// service account. Shirudo creates the file root-owned, mode 0644. Export
+// drains the map, so a second consumer of the same records needs OTLP, not
+// this file.
+const ExportPath = "/var/lib/defenseclaw-sensor/shirudo-export.jsonl"
 
 // RulesPath is the rule table of the shield build loaded on this host,
 // written beside the build's policy by DefenseClaw's build step.

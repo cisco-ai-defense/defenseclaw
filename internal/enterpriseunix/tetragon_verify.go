@@ -110,6 +110,11 @@ type TetragonReadiness struct {
 	// the mode checked; Ready whether no check failed.
 	Mode         string          `json:"mode"`
 	ReadyFor     string          `json:"ready_for"`
+	// Backend is shirudo when the Shirudo agent shield enforces this host's
+	// kernel controls; the Tetragon checks are then skipped and the
+	// agent shield's findings are ShirudoChecks, a problem failing.
+	Backend       string          `json:"backend,omitempty"`
+	ShirudoChecks []TetragonCheck `json:"shirudo_checks,omitempty"`
 	Ready        bool            `json:"ready"`
 	KernelPolicy string          `json:"kernel_policy"`
 	Checks       []TetragonCheck `json:"checks"`
@@ -269,6 +274,9 @@ func tetragonReadiness(in tetragonInputs, readyFor string, probes tetragonProbes
 		}
 		setOrphansCheck(set, in)
 		return finishReadiness(rep, checks)
+	}
+	if in.shirudoBackend() {
+		return shirudoReadiness(rep, in, set, checks)
 	}
 
 	// Tetragon itself.
@@ -496,6 +504,47 @@ func withoutNextStep(message string) string {
 }
 
 // finishReadiness lists the checks in their order and says what is next.
+// shirudoBackend reports whether the Shirudo agent shield, not Tetragon,
+// runs this host's kernel controls: a named shirudo backend, or auto on a
+// Shirudo-enforcing target (the helper's own selection).
+func (in tetragonInputs) shirudoBackend() bool {
+	return in.HaveIntent && (in.Intent.Backend == config.KernelBackendShirudo ||
+		(in.Intent.Backend != config.KernelBackendNative && in.Shirudo != nil))
+}
+
+// shirudoReadiness is verify on a Shirudo backend. The helper opens no
+// Tetragon session there, so the Tetragon checks are skipped (DefenseClaw
+// policies left in a Tetragon still fail); the Shirudo findings follow as
+// checks, a problem failing, so verify names what status names.
+func shirudoReadiness(rep *TetragonReadiness, in tetragonInputs, set func(id, status, message string, fix ...string),
+	checks map[string]TetragonCheck) *TetragonReadiness {
+	for _, id := range tetragonCheckIDs {
+		set(id, checkSkip, "the Shirudo backend runs on this host; DefenseClaw opens no Tetragon session")
+	}
+	setOrphansCheck(set, in)
+	rep.Backend = config.KernelBackendShirudo
+	rep = finishReadiness(rep, checks)
+	var failed []string
+	for _, check := range rep.Checks {
+		if check.Status == checkFail {
+			failed = append(failed, check.ID)
+		}
+	}
+	shirudoFindings(in.Shirudo, func(problem bool, code string, facts tetragonFacts) {
+		if facts.Key == "" {
+			facts.Key = in.Intent.Key
+		}
+		status := checkPass
+		if problem {
+			status, failed = checkFail, append(failed, code)
+		}
+		rep.ShirudoChecks = append(rep.ShirudoChecks, TetragonCheck{ID: code, Status: status, Message: code + ": " + tetragonMessage(code, facts), Fix: []string{}})
+	})
+	rep.Ready = len(failed) == 0
+	rep.Next = readinessNext(rep, failed)
+	return rep
+}
+
 func finishReadiness(rep *TetragonReadiness, checks map[string]TetragonCheck) *TetragonReadiness {
 	var failed []string
 	for _, id := range tetragonCheckIDs {
@@ -1250,6 +1299,9 @@ func WriteTetragonReadiness(w io.Writer, rep *TetragonReadiness, asJSON bool) er
 		return nil
 	}
 	header := "Tetragon readiness for " + rep.ReadyFor
+	if rep.Backend == config.KernelBackendShirudo {
+		header = "Shirudo agent shield readiness for " + rep.ReadyFor
+	}
 	if rep.Mode != rep.ReadyFor {
 		header += " (this host runs " + rep.Mode + ")"
 	}
@@ -1266,6 +1318,10 @@ func WriteTetragonReadiness(w io.Writer, rep *TetragonReadiness, asJSON bool) er
 		if check.ID == checkBurnIn && len(rep.Users) > 0 {
 			writeBurnInTable(w, rep)
 		}
+	}
+	for _, check := range rep.ShirudoChecks {
+		mark := map[string]string{checkPass: "✓", checkFail: "✗"}[check.Status]
+		writeWrapped(w, "  "+mark+" ", "    ", sentence(check.Message), 80)
 	}
 	if a := rep.Approve; a != nil && modeRank(rep.Mode) >= modeRank(config.TetragonModeObserve) &&
 		(a.State != "approved" || rep.Mode != config.TetragonModeEnforce) {

@@ -242,24 +242,44 @@ type ExportReader struct {
 	inode  uint64
 	opened bool
 	resets int
-	// tail is the end of what was read, up to tailSize bytes before
-	// offset: a file truncated and written again past offset between two
-	// reads no longer has it there.
-	tail    [tailSize]byte
-	tailLen int
+	// The last complete line read is framed by where it starts, its first
+	// headSize bytes and the last tailSize bytes before offset: a file
+	// truncated and written again past offset between two reads no longer
+	// has them there. Shirudo writes a line's keys in no fixed order, but a
+	// snapshot has one array (events) and its scalar keys, time_unix_nano
+	// among them, sit before or after it, so the head or the tail holds the
+	// export time in any key order.
+	lineStart int64
+	head      [headSize]byte
+	headLen   int
+	tail      [tailSize]byte
+	tailLen   int
 }
 
-const tailSize = 128
+// headSize and tailSize bound the frame of the last line; each is far
+// wider than a snapshot's scalar keys (about 200 bytes).
+const (
+	headSize = 1024
+	tailSize = 1024
+)
 
-// sameTail reports whether f still holds the bytes read last before the
-// offset.
+// sameTail reports whether f still holds the frame of the last line read:
+// its head where it started and the bytes read last before the offset.
 func (r *ExportReader) sameTail(f *os.File) bool {
-	if r.tailLen == 0 {
-		return true
+	same := func(want []byte, at int64) bool {
+		if len(want) == 0 {
+			return true
+		}
+		var got [max(headSize, tailSize)]byte
+		n, err := f.ReadAt(got[:len(want)], at)
+		return n == len(want) && (err == nil || errors.Is(err, io.EOF)) && bytes.Equal(got[:n], want)
 	}
-	var got [tailSize]byte
-	n, err := f.ReadAt(got[:r.tailLen], r.offset-int64(r.tailLen))
-	return n == r.tailLen && (err == nil || errors.Is(err, io.EOF)) && bytes.Equal(got[:n], r.tail[:r.tailLen])
+	return same(r.head[:r.headLen], r.lineStart) && same(r.tail[:r.tailLen], r.offset-int64(r.tailLen))
+}
+
+// keepHead frames line, read from start, as the last line.
+func (r *ExportReader) keepHead(line []byte, start int64) {
+	r.lineStart, r.headLen = start, copy(r.head[:], line)
 }
 
 // keepTail keeps the last tailSize bytes of what was read, line the newest.
@@ -333,7 +353,7 @@ func (r *ExportReader) Read() (snaps []Snapshot, bad int, err error) {
 		if r.opened {
 			r.resets++
 		}
-		r.inode, r.offset, r.tailLen = inode, 0, 0
+		r.inode, r.offset, r.tailLen, r.headLen, r.lineStart = inode, 0, 0, 0, 0
 	}
 	r.opened = true
 	if _, err := f.Seek(r.offset, io.SeekStart); err != nil {
@@ -350,6 +370,7 @@ func (r *ExportReader) Read() (snaps []Snapshot, bad int, err error) {
 		if err != nil {
 			return snaps, bad, err
 		}
+		r.keepHead(line, r.offset)
 		r.offset += int64(len(line))
 		r.keepTail(line)
 		line = bytes.TrimSpace(line)

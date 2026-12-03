@@ -80,7 +80,7 @@ Copy `shirudo-rules.json` from the same `shield-policy` run to `/etc/defenseclaw
 <Step>
 ### Point the map export at DefenseClaw
 
-In your signed Shirudo config, set `map_export.json_path` to `/var/lib/defenseclaw/kernel/shirudo-export.jsonl`. Shirudo drains a map when it exports it, so each record reaches one destination. To send the same records to your own collector, keep that collector on OTLP.
+In your signed Shirudo config, set `map_export.json_path` to `/var/lib/defenseclaw-sensor/shirudo-export.jsonl`, in the sensor helper's folder that only root can write. The helper reads the file only when root alone can change it. Shirudo drains a map when it exports it, so each record reaches one destination. To send the same records to your own collector, keep that collector on OTLP.
 </Step>
 <Step>
 ### Pick the Shirudo backend
@@ -114,7 +114,7 @@ sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux kernel verify
 |---|---|
 | Shield source | `shields/defenseclaw-agent-shield` (BPF C, `GPL-2.0 OR BSD-2-Clause`) |
 | Runtime binary DefenseClaw runs | `/run/shirudo/runtime/usr/bin/shirudo` (`status --json` only), when it is root-owned and not writable by others |
-| Export file DefenseClaw reads | `/var/lib/defenseclaw/kernel/shirudo-export.jsonl` |
+| Export file DefenseClaw reads | `/var/lib/defenseclaw-sensor/shirudo-export.jsonl` |
 | Rule table | `/etc/defenseclaw/kernel/shirudo-rules.json` |
 | Status fields | `kernel_status.shirudo`: verdict, reason, whether the shield is loaded, its payload digest and load time |
 | Event source and backend | `shirudo` on Plane C coverage and kernel events |

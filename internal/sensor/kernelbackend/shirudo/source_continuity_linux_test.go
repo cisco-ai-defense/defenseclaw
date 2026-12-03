@@ -261,3 +261,56 @@ func TestLostCountsSaturate(t *testing.T) {
 		t.Fatalf("two large counts in one read: %+v, batches %v", b, batches)
 	}
 }
+
+// Shirudo writes a line's keys in no fixed order (live: one export ended
+// with time_unix_nano, the next began with it and ended with the events).
+// A file truncated and written again to the same length whose lines differ
+// only in their export time is a reset, with the time first and a long
+// events array after it (only the head differs) or the time last (only the
+// tail differs).
+func TestExportReaderFramesTheLastLineInAnyKeyOrder(t *testing.T) {
+	event := `{"first_ns":"115658235852","last_ns":"115658235852","pid":7,"uid":1001,"enforced":true,"comm":"cat",` +
+		`"target":"application_default_credentials.json","op":"open_read","tgid":7,"rule":5,"count":"1"}`
+	events := "[" + strings.TrimSuffix(strings.Repeat(event+",", 20), ",") + "]"
+	timeFirst := func(time string) string {
+		return `{"map":"dc_events","time_unix_nano":"` + time + `","dropped":"0","truncated":false,"entries":20,"events":` + events +
+			`,"schema":1,"upatch":"agent-shield"}` + "\n"
+	}
+	timeLast := func(time string) string {
+		return `{"events":` + events + `,"schema":1,"upatch":"agent-shield","map":"dc_events","entries":20,"time_unix_nano":"` + time + `"}` + "\n"
+	}
+	for name, line := range map[string]func(string) string{"time first": timeFirst, "time last": timeLast} {
+		t.Run(name, func(t *testing.T) {
+			first, again := line("1796279704936347442"), line("1796279709936347442")
+			if len(first) != len(again) || len(first) < 3*max(headSize, tailSize) || first == again {
+				t.Fatal("fixture: same-length lines longer than the frame windows that differ")
+			}
+			export := filepath.Join(t.TempDir(), "export.jsonl")
+			r := &ExportReader{Path: export, Trusted: func(string) bool { return true }}
+			writeFile(t, export, shieldLine+first)
+			if snaps, _, err := r.Read(); err != nil || len(snaps) != 2 {
+				t.Fatalf("first read: %d snapshots, %v", len(snaps), err)
+			}
+			writeFile(t, export, shieldLine+again)
+			if _, _, err := r.Read(); err != nil {
+				t.Fatal(err)
+			}
+			if r.Resets() != 1 {
+				t.Fatalf("a same-length rewrite with another export time is not a reset: resets %d", r.Resets())
+			}
+			writeFile(t, export, shieldLine+again+shieldLine)
+			if snaps, _, err := r.Read(); err != nil || len(snaps) != 1 || r.Resets() != 1 {
+				t.Fatalf("an append after the rewrite: %d snapshots, resets %d, %v", len(snaps), r.Resets(), err)
+			}
+		})
+	}
+}
+
+// The helper trusts the export file only when root alone can change it
+// along the whole path; a managed install gives the DefenseClaw data folder
+// to the service account, and the helper's own state folder to root.
+func TestExportFileIsInTheHelpersRootOnlyFolder(t *testing.T) {
+	if got := filepath.Dir(ExportPath); got != kernelpolicy.DefaultStateDir {
+		t.Fatalf("export file folder %s; want the sensor helper state folder %s", got, kernelpolicy.DefaultStateDir)
+	}
+}
