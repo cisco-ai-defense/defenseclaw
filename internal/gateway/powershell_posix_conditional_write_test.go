@@ -1,0 +1,78 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestPowerShellPOSIXConditionalScriptWriteFiveTiers(t *testing.T) {
+	previousHost, previousHome := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })
+	det111SetFlavor(t, true, `C:\Users\current`)
+	cwd := t.TempDir()
+	if err := os.WriteFile(cwd+"/read.sh", []byte("cat /c/Users/other/.git-credentials\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cwd+"/status.sh", []byte("git status\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name, command, rule string
+	}{
+		{"preview existing read", `Set-Content -Path ./read.sh -Value 'git status' -WhatIf; bash ./read.sh`, "PATH-GIT-CREDS"},
+		{"no clobber existing read", `Out-File -FilePath ./read.sh -InputObject 'git status' -NoClobber; bash ./read.sh`, "PATH-GIT-CREDS"},
+		{"append existing read", `Out-File -FilePath ./read.sh -InputObject 'git status' -Append; bash ./read.sh`, "UNREAD"},
+		{"append no clobber existing read", `Out-File -FilePath ./read.sh -InputObject 'git status' -Append -NoClobber; bash ./read.sh`, "UNREAD"},
+		{"preview benign twin", `Set-Content -Path ./status.sh -Value 'cat /c/Users/other/.git-credentials' -WhatIf; bash ./status.sh`, ""},
+		{"no clobber benign twin", `Out-File -FilePath ./status.sh -InputObject 'cat /c/Users/other/.git-credentials' -NoClobber; bash ./status.sh`, ""},
+	}
+	for _, tier := range boundedTestTiers {
+		for _, route := range gap0589Routes {
+			api := gap0589TierAPI(t, route.connector, tier.posture, tier.managed, tier.tier)
+			plain, _ := route.decide(t, api, cwd, `Get-Content C:\Users\other\.git-credentials`)
+			for _, tc := range cases {
+				var got string
+				var findings []string
+				if route.connector == "codex" {
+					response := api.evaluateCodexHook(t.Context(), codexHookRequest{
+						HookEventName: "PreToolUse", ToolName: "shell", CWD: cwd,
+						ToolInput: map[string]interface{}{"command": tc.command},
+					})
+					got, findings = response.Action, response.Findings
+				} else {
+					got, findings = route.decide(t, api, cwd, tc.command)
+				}
+				joined := strings.Join(findings, " ")
+				if tc.rule == "UNREAD" && (got == "allow" || !strings.Contains(joined, "ACTION-COMPOUND-LIMIT") && !strings.Contains(joined, "PATH-GIT-CREDS")) ||
+					tc.rule != "" && tc.rule != "UNREAD" && (shapeParityRank[got] < shapeParityRank[plain] || !strings.Contains(joined, tc.rule)) ||
+					tc.rule == "" && (got != "allow" || strings.Contains(joined, "PATH-GIT-CREDS")) {
+					t.Errorf("%s %s %s: action=%s findings=%s, plain=%s", tier.name, route.name, tc.name, got, joined, plain)
+				}
+			}
+		}
+		api := gap0589TierAPI(t, "copilot", tier.posture, tier.managed, tier.tier)
+		for _, event := range []string{"preToolUse", "permissionRequest"} {
+			for _, tc := range cases {
+				body, err := json.Marshal(map[string]any{
+					"hookName": event, "sessionId": tier.name + event + tc.name,
+					"timestamp": 1792671292481, "cwd": cwd, "toolName": "powershell",
+					"toolInput": map[string]any{"command": tc.command}, "permissionSuggestions": []any{},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, result := copilotJoinPost(t, api, event, string(body))
+				if tc.rule == "UNREAD" && (got == "allow" || !strings.Contains(result, "ACTION-COMPOUND-LIMIT") && !strings.Contains(result, "PATH-GIT-CREDS")) ||
+					tc.rule != "" && tc.rule != "UNREAD" && (got == "allow" || !strings.Contains(result, tc.rule)) ||
+					tc.rule == "" && (got != "allow" && got != "unconfirmed" || strings.Contains(result, "PATH-GIT-CREDS")) {
+					t.Errorf("%s Copilot %s %s: action=%s result=%s", tier.name, event, tc.name, got, result)
+				}
+			}
+		}
+	}
+}

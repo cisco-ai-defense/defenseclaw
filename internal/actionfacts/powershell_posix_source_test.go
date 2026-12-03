@@ -63,3 +63,41 @@ func TestPowerShellPOSIXSourcesUsePowerShellValues(t *testing.T) {
 		})
 	}
 }
+
+func TestPowerShellPOSIXConditionalWriteKeepsCurrentScript(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, command, path, body string
+		unread                    bool
+	}{
+		{"preview", `Set-Content -Path ./read.sh -Value 'git status' -WhatIf; bash ./read.sh`, "./read.sh", "", false},
+		{"preview false", `Set-Content -Path ./read.sh -Value 'git status' -WhatIf:$false; bash ./read.sh`, "", "git status", false},
+		{"preview unknown", `Set-Content -Path ./read.sh -Value 'git status' -WhatIf:$env:CHOICE; bash ./read.sh`, "", "", true},
+		{"preview unrecognized value", `Set-Content -Path ./read.sh -Value 'git status' -WhatIf:maybe; bash ./read.sh`, "", "", true},
+		{"no clobber", `Out-File -FilePath ./read.sh -InputObject 'git status' -NoClobber; bash ./read.sh`, "./read.sh", "", false},
+		{"no clobber abbreviated", `Out-File -FilePath ./read.sh -InputObject 'git status' -Noc; bash ./read.sh`, "./read.sh", "", false},
+		{"no clobber false", `Out-File -FilePath ./read.sh -InputObject 'git status' -NoClobber:$false; bash ./read.sh`, "", "git status", false},
+		{"no clobber unknown", `Out-File -FilePath ./read.sh -InputObject 'git status' -NoClobber:$env:CHOICE; bash ./read.sh`, "", "", true},
+		{"no clobber repeated", `Out-File -FilePath ./read.sh -InputObject 'git status' -NoClobber:$false -NoClobber; bash ./read.sh`, "", "", true},
+		{"append", `Out-File -FilePath ./read.sh -InputObject 'git status' -Append; bash ./read.sh`, "", "", true},
+		{"append positional path", `Out-File ./read.sh -InputObject 'git status' -Append; bash ./read.sh`, "", "", true},
+		{"append abbreviated", `Out-File -FilePath ./read.sh -InputObject 'git status' -App; bash ./read.sh`, "", "", true},
+		{"append false", `Out-File -FilePath ./read.sh -InputObject 'git status' -Append:$false; bash ./read.sh`, "", "git status", false},
+		{"append no clobber", `Out-File -FilePath ./read.sh -InputObject 'git status' -Append -NoClobber; bash ./read.sh`, "", "", true},
+		{"normal overwrite", `Set-Content -Path ./read.sh -Value 'git status'; bash ./read.sh`, "", "git status", false},
+		{"previous overwrite survives preview", `Set-Content -Path ./read.sh -Value 'git status'; Set-Content -Path ./read.sh -Value 'cat /c/Users/other/.git-credentials' -WhatIf; bash ./read.sh`, "", "git status", false},
+		{"redirect survives preview", `echo 'git status' > ./read.sh; Set-Content -Path ./other.sh -Value 'cat /c/Users/other/.git-credentials' -WhatIf; bash ./read.sh`, "", "git status", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			facts := Analyze(Input{Tool: "PowerShell", Command: tc.command,
+				DialectHint: DialectPowerShell, WindowsHookHost: true,
+				CWD: `C:\Users\current\repo`, ActiveHome: `C:\Users\current`})
+			sources := PowerShellPOSIXSources(facts)
+			if len(sources) != 1 || sources[0].Path != tc.path || sources[0].Body != tc.body ||
+				sources[0].BodyKnown != (tc.body != "") || sources[0].Unread != tc.unread {
+				t.Fatalf("source=%+v, want path=%q body=%q unread=%v", sources, tc.path, tc.body, tc.unread)
+			}
+		})
+	}
+}

@@ -165,6 +165,10 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 	count := 0
 	known := false
 	recognized := make(map[int64]bool)
+	// A previewed or conditional content write does not prove that the file
+	// bash will open contains the cmdlet's value. Redirects are handled above
+	// independently of the cmdlet's file operand.
+	conditionalCmdlet := make(map[int64]bool)
 	folders := windowsWorkFolders(facts.Commands)
 	for _, earlier := range facts.Commands {
 		if earlier.ParentCommandID != launch.ParentCommandID || earlier.ID >= launch.ID {
@@ -181,6 +185,9 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 			if !certain {
 				return "", true, false
 			}
+			if earlier.ControlFlowUncertain || earlier.Effect == EffectUncertain {
+				return "", true, false
+			}
 			count++
 			recognized[earlier.ID] = true
 			if redirect.Access == PathAccessWrite {
@@ -193,7 +200,44 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 		if program != "set-content" && program != "out-file" && program != "add-content" {
 			continue
 		}
+		if earlier.Effect == EffectPreview {
+			conditionalCmdlet[earlier.ID] = true
+			continue
+		}
 		target, value, complete := powerShellPOSIXCmdletWrite(earlier, program)
+		conditional, conditionalUnknown := powerShellPOSIXOutFileSwitch(earlier, program, "-noclobber")
+		appendEnabled, appendUnknown := powerShellPOSIXOutFileSwitch(earlier, program, "-append")
+		uncertain := earlier.Effect == EffectUncertain || earlier.ControlFlowUncertain ||
+			conditionalUnknown || appendUnknown
+		if appendEnabled && !uncertain {
+			if target == "" {
+				return "", true, false
+			}
+			match, certain := powerShellPOSIXWriteMatches(facts, earlier, target, operand, folders)
+			if !match {
+				conditionalCmdlet[earlier.ID] = true
+				continue
+			}
+			if !certain {
+				return "", true, false
+			}
+			count++
+			recognized[earlier.ID] = true
+			known = false
+			continue
+		}
+		if conditional || uncertain {
+			conditionalCmdlet[earlier.ID] = true
+			if uncertain {
+				if target == "" {
+					return "", true, false
+				}
+				if match, _ := powerShellPOSIXWriteMatches(facts, earlier, target, operand, folders); match {
+					return "", true, false
+				}
+			}
+			continue
+		}
 		match, certain := powerShellPOSIXWriteMatches(facts, earlier, target, operand, folders)
 		if !match {
 			continue
@@ -206,7 +250,7 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 		body, known = value, complete && program != "add-content"
 	}
 	for _, fact := range facts.Paths {
-		if fact.CommandID >= launch.ID || recognized[fact.CommandID] ||
+		if fact.CommandID >= launch.ID || recognized[fact.CommandID] || conditionalCmdlet[fact.CommandID] ||
 			(fact.Access != PathAccessWrite && fact.Access != PathAccessAppend && fact.Access != PathAccessDelete) {
 			continue
 		}
@@ -221,6 +265,43 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 		}
 	}
 	return body, count > 0, count == 1 && known
+}
+
+// An Out-File switch can change whether a script is replaced. A computed or
+// repeated switch cannot certify either the old file or the cmdlet's value.
+func powerShellPOSIXOutFileSwitch(command CommandFact, program, option string) (enabled, uncertain bool) {
+	if program != "out-file" {
+		return false, false
+	}
+	if !command.ArgvComplete || len(command.Argv) == 0 {
+		return false, true
+	}
+	seen := false
+	for _, arg := range command.Argv[1:] {
+		key, value, joined := powerShellParameter(arg)
+		if !strings.HasPrefix(key, "-") || !strings.HasPrefix(option, key) {
+			continue
+		}
+		// -Noc differs from -NoNewline; -App is the reviewed Append prefix.
+		// A shorter possible spelling cannot prove a replacement.
+		if len(key) < 4 {
+			return false, true
+		}
+		if seen {
+			return false, true
+		}
+		seen = true
+		if !joined {
+			enabled = true
+			continue
+		}
+		valueEnabled, known := structuredPowerShellBooleanValue(value)
+		if !known {
+			return false, true
+		}
+		enabled = valueEnabled
+	}
+	return enabled, false
 }
 
 // A Windows folder move may fail without stopping the next statement. The
