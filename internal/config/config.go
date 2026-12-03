@@ -2100,6 +2100,11 @@ type GuardrailConfig struct {
 	// derived configuration ("" when it inherits). ProfileModeForConnector
 	// reads it. Unexported like profileConnectors.
 	profileMode string
+	// hermesProfileMode is the guardrail mode of the Hermes named profile a
+	// hook request came from, on the per-request copy WithHermesProfileMode
+	// returns ("" everywhere else). hermesProfileModeFor applies it below the
+	// identity profile and the cascade lock. Unexported like profileMode.
+	hermesProfileMode string
 	// profileCascade and profileName are the profile's own cascade scope and
 	// its name on a derived configuration (ResolveCascade).
 	profileCascade *CascadeScope
@@ -2265,6 +2270,9 @@ func (g *GuardrailConfig) NamesConnector(connector string) bool {
 func (g *GuardrailConfig) EffectiveMode(connector string) string {
 	if g == nil {
 		return "observe"
+	}
+	if mode, ok := g.hermesProfileModeFor(connector); ok {
+		return mode
 	}
 	if pc, ok := g.policyOverride(connector); ok {
 		if m := strings.TrimSpace(pc.Mode); m != "" {
@@ -3535,6 +3543,12 @@ func loadConfigSourceCheckedWithLayout(
 		return nil, err
 	}
 	if err := cfg.ValidateOpenClawConnector(); err != nil {
+		if ReportConfigLoadError != nil {
+			ReportConfigLoadError(context.Background(), "connectors_invalid")
+		}
+		return nil, err
+	}
+	if err := cfg.ValidateHermesConnector(); err != nil {
 		if ReportConfigLoadError != nil {
 			ReportConfigLoadError(context.Background(), "connectors_invalid")
 		}

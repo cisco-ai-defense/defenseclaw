@@ -7936,6 +7936,39 @@
             },
             "install_policy": {"type": "string", "enum": ["auto", "on", "off"], "default": "auto", "description": "Register DefenseClaw as OpenClaw security.installPolicy (OpenClaw 2026.8.35 and later), so OpenClaw asks DefenseClaw admission before a skill or plugin install or update. auto: on in the strict tier and on managed installs, off in the default and permissive tiers."}
           }
+        },
+        "hermes": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Hermes connector settings (Preview, 1.0.12). Absent keeps the default-profile connector. Requires min_product_version 1.0.12 in a bundle.",
+          "properties": {
+            "profiles": {
+              "type": "object",
+              "maxProperties": 64,
+              "description": "Hermes named profiles DefenseClaw guards besides the default one, keyed by Hermes profile id. Supported on Linux and macOS per-user installs with Hermes 2026.9.14 or later.",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                "not": {
+                  "const": "default"
+                }
+              },
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "observe",
+                      "action"
+                    ],
+                    "description": "Guardrail mode of the profile's events; absent inherits the hermes connector mode."
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },

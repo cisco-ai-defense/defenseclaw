@@ -42,6 +42,13 @@ func CheckKeyProductFloor(cfg *config.Config, rawConfig []byte, minProductVersio
 			floor = tokenomicsFloor
 		}
 	}
+	if later := cfg.UsesMinProductVersion112Keys(); len(later) > 0 {
+		// connectors.hermes (Hermes named profiles): 1.0.12 and later.
+		keys = append(keys, later...)
+		if semver.Compare("v"+config.HermesConnectorMinProductVersion, "v"+floor) > 0 {
+			floor = config.HermesConnectorMinProductVersion
+		}
+	}
 	if len(keys) == 0 {
 		return nil
 	}

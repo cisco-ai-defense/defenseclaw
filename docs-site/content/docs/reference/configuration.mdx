@@ -737,6 +737,15 @@ Optional keys. With none set, the plugin is managed, OpenClaw and DefenseClaw ru
 
 `plugin_account` and `plugin_token_group` take letters, digits, `_`, `.` and `-`, at most 64 characters, and do not start with `.` or `-`.
 
+### Hermes connector (`connectors.hermes`)
+
+Optional, Preview, read by DefenseClaw 1.0.12 and later. With none set, the Hermes connector covers the default Hermes profile only. A signed bundle cannot carry it: managed installs refuse it.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `connectors.hermes.profiles` | empty | Hermes named profiles to guard besides the default profile, keyed by profile name (lowercase letters, digits, `-` and `_`, at most 64 characters, never `default`), at most 64. Linux and macOS, Hermes 0.21.3 or later. `defenseclaw setup hermes --profile NAME` writes it ([Named profiles](/docs/connectors/hermes#named-profiles-preview)). |
+| `connectors.hermes.profiles.<name>.mode` | the Hermes mode | `observe` or `action` for that profile's events. |
+
 ### Routing and observability behavior
 
 The `routing` block applies to OpenClaw and ZeptoClaw on the proxy's OpenAI-compatible Chat Completions path and to Claude Code and Codex model calls that go through the gateway with `routing.route_only` (Linux, macOS and Windows). `defenseclaw keys list` discovers each non-empty `api_key_env`; the classifier never receives the key value. See [Semantic routing](/docs/routing/semantic-routing).

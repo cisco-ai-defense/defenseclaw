@@ -36,7 +36,10 @@ RELEASES: tuple[tuple[str, str, str], ...] = (
     ("0.23.0", "v0.23.0", "2bd378ed1b8d6bf2192cb26e0a55ff3091e6bd19"),
     ("0.23.1", "v0.23.1", "3b421578588243f920886e6fe79a6faa87ea026e"),
     ("0.23.2", "v0.23.2", "ae2a81ccc00e9b7c06301523e5bb09608397149c"),
+    ("0.23.3", "v0.23.3", "caafe5389ae585ef77387a962aee05b1bcf17029"),
+    ("0.23.4", "v0.23.4", "8fc0374447313e276f6b9a2764bfc750190c966a"),
+    ("0.23.5", "v0.23.5", "a428f5344f777ccafe389c79d5b09384abef1437"),
 )
 
 # The shipped plugins of the newest release.
-NEWEST_PLUGIN_COUNT = 108
+NEWEST_PLUGIN_COUNT = 107

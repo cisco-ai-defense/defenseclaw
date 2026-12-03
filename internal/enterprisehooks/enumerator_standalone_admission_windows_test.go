@@ -24,7 +24,7 @@ func TestStandaloneRowAdmissionRefusesVersionsAboveTheFloorWithoutAContract(t *t
 		{"cursor", "2026.08.01-abc1234"}, // an unpinned date-hash build
 		{"devin", "1.0.0"},               // Devin has no minimum, only exact pins
 		{"devin", "3000.11.3"},           // pinned on Linux only
-		{"hermes", "0.22.1"},             // above hermes-hooks-v2
+		{"hermes", "0.24.0"},             // above hermes-hooks-v2
 		{"opencode", "3.0.0"},            // a future major cannot inherit opencode-hooks-v2
 	} {
 		if minimum := windowsEnterpriseStandaloneAgentMinimum(tc.connector); minimum != "" &&

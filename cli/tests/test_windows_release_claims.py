@@ -602,7 +602,7 @@ def test_antigravity_windows_claims_match_official_hook_boundary() -> None:
     assert "ANTIGRAVITY_CONFIG_DIR" not in combined
 
 
-def test_hermes_latest_source_recheck_matches_the_pinned_contract() -> None:
+def test_hermes_page_states_the_pinned_contract_range() -> None:
     connector_page = (
         ROOT / "docs-site/content/docs/connectors/hermes.mdx"
     ).read_text(encoding="utf-8")
@@ -639,7 +639,7 @@ def test_hermes_latest_source_recheck_matches_the_pinned_contract() -> None:
     assert contracts[1]["agent_version"] == {
         "exact": ["2026.8.31", "2026.9.7", "2026.9.11", "2026.9.14", "2026.9.21", "2026.9.24"],
         "min_inclusive": "0.21.0",
-        "max_exclusive": "0.22.0",
+        "max_exclusive": "0.23.6",
     }
     assert validated["live"] is False
     assert validated["os"]["windows"] == {
@@ -650,9 +650,12 @@ def test_hermes_latest_source_recheck_matches_the_pinned_contract() -> None:
     assert "v0.21.3 (v2026.9.14)" in validated["notes"]
 
     connector_text = " ".join(connector_page.split())
-    # The page lists each contract's range and exact pins (no recheck dates).
-    assert "| `hermes-hooks-v2` | `>=0.21.0, <0.22.0`; exact pins `2026.8.31`, `2026.9.7`, `2026.9.11`, `2026.9.14`, `2026.9.21`, `2026.9.24` |" in connector_text
+    # The page lists the supported range and exact pins, without review claims.
+    assert "`>=0.21.0, <0.23.6`; exact pins `2026.8.31`, `2026.9.7`, `2026.9.11`, `2026.9.14`, `2026.9.21`, `2026.9.24`" in connector_text
+    assert "| `hermes-hooks-v2` | `>=0.21.0, <0.23.6`" in connector_text
     assert "v0.19.1 (`v2026.7.30`)" not in connector_page
+    assert "rechecked" not in connector_text
+    assert "source review" not in connector_text
 
 
 def test_amp_validation_status_is_boolean_and_pending_note_is_explicit() -> None:

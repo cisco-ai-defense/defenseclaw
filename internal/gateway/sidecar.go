@@ -653,6 +653,7 @@ func NewSidecar(cfg *config.Config, store *audit.Store, logger *audit.Logger) (*
 	SetUserEmailCollectionEnabled(cfg.AIDiscovery.IncludeUserEmail || cfg.SecureClientIntegration())
 	setAgentIdentityConfig(cfg)
 	applyIdentityPosture(cfg)
+	applyHermesProfilePosture(cfg)
 	setProviderRegistryManagedEnterprise(managed.IsManagedEnterprise(cfg.DeploymentMode))
 	return sidecar, nil
 }
@@ -2541,6 +2542,7 @@ func (s *Sidecar) applyConfigReloadSnapshot(
 	SetUserEmailCollectionEnabled(next.AIDiscovery.IncludeUserEmail || next.SecureClientIntegration())
 	setAgentIdentityConfig(&next)
 	applyIdentityPosture(&next)
+	applyHermesProfilePosture(&next)
 	setProviderRegistryManagedEnterprise(nextManagedEnterprise)
 
 	// The judge is wired before the generation is published: a request
@@ -2958,6 +2960,8 @@ func hookRuntimePolicyChanged(oldCfg, newCfg *config.Config, name string) bool {
 		oldCfg.EffectiveHookOutageFailModeForConnectorAtTier(name, oldTier) != newCfg.EffectiveHookOutageFailModeForConnectorAtTier(name, newTier) ||
 		oldTier != newTier ||
 		oldCfg.EffectiveGuardrailModeForConnector(name) != newCfg.EffectiveGuardrailModeForConnector(name) ||
+		oldCfg.SetupGuardrailModeForConnector(name) != newCfg.SetupGuardrailModeForConnector(name) ||
+		(config.NormalizeConnectorName(name) == "hermes" && !slices.Equal(oldCfg.HermesProfileNames(), newCfg.HermesProfileNames())) ||
 		oldCfg.EffectiveHILTForConnector(name).Enabled != newCfg.EffectiveHILTForConnector(name).Enabled
 }
 
@@ -3144,9 +3148,11 @@ func (s *Sidecar) bindHookRuntimePolicyResolver(guard *HookConfigGuard) {
 		}
 		tier := cfg.HookPolicyTierForConnector(connectorName)
 		return hookRuntimePolicy{
-			hookFailMode:  cfg.EffectiveHookOutageFailModeForConnectorAtTier(connectorName, tier),
-			policyTier:    tier,
-			guardrailMode: cfg.EffectiveGuardrailModeForConnector(connectorName),
+			hookFailMode: cfg.EffectiveHookOutageFailModeForConnectorAtTier(connectorName, tier),
+			policyTier:   tier,
+			// The mode Setup renders with (for Hermes, the strictest named-profile
+			// mode), so a guard check compares like with like.
+			guardrailMode: cfg.SetupGuardrailModeForConnector(connectorName),
 			hiltEnabled:   cfg.EffectiveHILTForConnector(connectorName).Enabled,
 			// As connectorSetupOptsChecked renders it (rel-1-0-10:GAP-1664).
 			routeOnly: func(apiAddr string) *connector.RouteOnlySetup {
@@ -5421,7 +5427,7 @@ func (s *Sidecar) runGuardrail(ctx context.Context) error {
 	if guardianManagedLifecycle {
 		fmt.Fprintf(os.Stderr, "[guardrail] managed_enterprise: connector lifecycle for %s is owned by the enterprise hook guardian; gateway will not write user hook files\n", conn.Name())
 	}
-	actionMode := strings.EqualFold(s.currentConfig().EffectiveGuardrailModeForConnector(conn.Name()), "action")
+	actionMode := strings.EqualFold(s.currentConfig().SetupGuardrailModeForConnector(conn.Name()), "action")
 	refuseAdmission := func(err error) error {
 		return &hookContractAdmissionRefusal{connectors: []string{conn.Name()}, err: err}
 	}
@@ -7723,12 +7729,14 @@ func (s *Sidecar) connectorSetupOptsChecked(conn connector.Connector, apiToken, 
 		HookAPITokenScoped:       setupTokens.hookTokenScoped,
 		GatewayToken:             strings.TrimSpace(apiToken),
 		WorkspaceDir:             cfg.ConnectorWorkspaceDir(),
+		// The Hermes named profiles Setup registers besides the default one.
+		HermesProfiles: cfg.HermesProfileNames(),
 		// The hooks' outage mode (config.HookOutageFailMode); Secure Client
 		// renders the resolved mode as is (#1163).
 		HookFailMode:                     cfg.EffectiveHookOutageFailModeForConnectorAtTier(conn.Name(), policyTier),
 		PolicyTier:                       policyTier,
 		SecureClientHookDelivery:         cfg.SecureClientIntegration(),
-		GuardrailMode:                    cfg.EffectiveGuardrailModeForConnector(conn.Name()),
+		GuardrailMode:                    cfg.SetupGuardrailModeForConnector(conn.Name()),
 		HILTEnabled:                      cfg.EffectiveHILTForConnector(conn.Name()).Enabled,
 		InstallCodeGuard:                 false,
 		AgentVersion:                     agentVersion,
@@ -7847,7 +7855,8 @@ func (s *Sidecar) setupOneConnector(ctx context.Context, conn connector.Connecto
 	// surface a warning, keeping the other connectors running (DN1), instead of
 	// shipping an unverified enforcing hook.
 	contractResolution := connector.ResolveHookContract(conn.Name(), opts.AgentVersion)
-	actionMode := strings.EqualFold(s.currentConfig().EffectiveGuardrailModeForConnector(conn.Name()), "action")
+	// The strictest mode: a Hermes profile in action gets enforcing hooks.
+	actionMode := strings.EqualFold(s.currentConfig().SetupGuardrailModeForConnector(conn.Name()), "action")
 	strictUnknownVersion := strings.EqualFold(strings.TrimSpace(conn.Name()), "opencode")
 	previousLock := connector.LoadHookContractLockEntry(s.currentConfig().DataDir, conn.Name())
 	// See runGuardrail: an unchanged agent refused by this release's contract
