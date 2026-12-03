@@ -37,7 +37,8 @@ import (
 const (
 	version         = "v0.3.3"
 	maxArchiveBytes = 128 << 20
-	maxBinaryBytes  = 64 << 20
+	// The pinned x86_64 and arm64 Box executables are about 69 and 65 MiB.
+	maxBinaryBytes = 96 << 20
 )
 
 // Pins are measured from the release tarballs, including every executable.
