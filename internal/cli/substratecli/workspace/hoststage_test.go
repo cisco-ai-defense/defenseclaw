@@ -81,3 +81,55 @@ func TestSweepHostStagesReclaimsOldUnmarkedStageOnly(t *testing.T) {
 		t.Fatalf("recent unmarked stage was removed: %v", err)
 	}
 }
+
+func TestSweepHostStagesDistinguishesUnreadableFromAbsentOwner(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		identityOK bool
+		identity   string
+		absent     bool
+		ended      bool
+		old        bool
+		wantKeep   bool
+	}{
+		{"unreadable recent", false, "", false, false, false, true},
+		{"unreadable old", false, "", false, false, true, false},
+		{"confirmed absent", false, "", true, false, false, false},
+		{"confirmed ended", false, "", false, true, false, false},
+		{"ended with readable identity", true, "same", false, true, false, false},
+		{"different identity", true, "different", false, false, false, false},
+		{"same identity", true, "same", false, false, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := t.TempDir()
+			dir := filepath.Join(hostDir(data), ".preflight-owned")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			ownerFile := filepath.Join(dir, ".owner")
+			if err := os.WriteFile(ownerFile, []byte("123\nsame"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.old {
+				aged := time.Now().Add(-2 * time.Hour)
+				if err := os.Chtimes(ownerFile, aged, aged); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sweepHostStagesWith(data,
+				func(pid int) (string, bool) {
+					if pid != 123 {
+						t.Fatalf("identity pid = %d", pid)
+					}
+					return tc.identity, tc.identityOK
+				},
+				func(pid int) bool { return tc.absent },
+				func(pid int) bool { return tc.ended },
+			)
+			_, err := os.Stat(dir)
+			if (err == nil) != tc.wantKeep {
+				t.Fatalf("stage present = %t, want %t: %v", err == nil, tc.wantKeep, err)
+			}
+		})
+	}
+}
