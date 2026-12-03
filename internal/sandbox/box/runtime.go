@@ -1,0 +1,127 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+// Package box owns the host-side Strands Box runtime. A Box record is
+// installed before its conservative name hold can be released.
+package box
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
+)
+
+type Options struct {
+	DataDir string
+	Logf    func(string, ...any)
+}
+
+type Runtime struct {
+	store       recordStore
+	logf        func(string, ...any)
+	reloadMu    sync.Mutex
+	mu          sync.Mutex
+	records     map[string]*record
+	failed      map[string]bool
+	unavailable bool
+	runStarted  bool
+}
+
+func New(opts Options) (*Runtime, error) {
+	if !filepath.IsAbs(opts.DataDir) || filepath.Clean(opts.DataDir) != opts.DataDir {
+		return nil, errors.New("box runtime: a clean absolute data directory is required")
+	}
+	if opts.Logf == nil {
+		opts.Logf = func(string, ...any) {}
+	}
+	r := &Runtime{store: newRecordStore(opts.DataDir), logf: opts.Logf,
+		records: map[string]*record{}, failed: map[string]bool{}}
+	loaded := r.store.loadAll()
+	for _, err := range loaded.errs {
+		r.logf("%v", err)
+	}
+	r.installLoaded(loaded)
+	return r, nil
+}
+
+func (r *Runtime) installLoaded(loaded recordLoad) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, rec := range loaded.records {
+		if _, held := r.records[rec.Name]; !held {
+			r.records[rec.Name] = rec
+		}
+	}
+	// A live record remains held even if its file disappeared while this
+	// daemon ran. The store's failed names and unavailable state replace the
+	// old conservative view only after all repaired records are installed.
+	r.failed = loaded.failedNames
+	r.unavailable = loaded.unavailable
+}
+
+func (r *Runtime) Name() string { return sandboxbackend.Box }
+
+func (r *Runtime) ApprovalPrefix() string { return "box-" }
+
+func (r *Runtime) Holds(name string) backend.Hold {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.unavailable {
+		return backend.Unavailable
+	}
+	if r.records[name] != nil || r.failed[name] {
+		return backend.Held
+	}
+	return backend.NotHeld
+}
+
+func (r *Runtime) RefreshHold(name string) backend.Hold {
+	r.mu.Lock()
+	need := r.unavailable || r.failed[name]
+	r.mu.Unlock()
+	if need {
+		r.reloadMu.Lock()
+		loaded := r.store.loadAll()
+		for _, err := range loaded.errs {
+			r.logf("%v", err)
+		}
+		r.installLoaded(loaded)
+		r.reloadMu.Unlock()
+	}
+	return r.Holds(name)
+}
+
+func (r *Runtime) CreateName(req sandboxapi.CreateRequest) (string, error) {
+	if name := strings.TrimSpace(req.Name); name != "" {
+		return name, nil
+	}
+	if !filepath.IsAbs(req.Project) || filepath.Clean(req.Project) != req.Project {
+		return "", errors.New("box runtime: a clean absolute project path is required")
+	}
+	project, err := filepath.EvalSymlinks(req.Project)
+	if err != nil {
+		return "", err
+	}
+	return manager.GenerateName(project)
+}
+
+// Run owns the runtime lifetime. It will serve the record and process
+// reconciliation loop when the Box backend is registered by the daemon.
+func (r *Runtime) Run(ctx context.Context) error {
+	r.mu.Lock()
+	if r.runStarted {
+		r.mu.Unlock()
+		return errors.New("box runtime is already running")
+	}
+	r.runStarted = true
+	r.mu.Unlock()
+	<-ctx.Done()
+	return nil
+}

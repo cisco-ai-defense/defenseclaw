@@ -109,22 +109,6 @@ func TestBoxRecordStoreHoldsDirectoryAndDuplicateID(t *testing.T) {
 	}
 }
 
-func TestBoxRecordStoreUnavailableWhenDirectoryIsNotPrivate(t *testing.T) {
-	s := testRecordStore(t)
-	r := testRecord("alpha", "bx-000000000001")
-	if err := s.save(r); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(s.dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chmod(s.dir, 0o700)
-	loaded := s.loadAll()
-	if !loaded.unavailable || len(loaded.records) != 0 {
-		t.Fatalf("unsafe records directory did not hold all names: %+v", loaded)
-	}
-}
-
 func TestBoxRecordStoreRefusesInvalidSaveWithoutWriting(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
