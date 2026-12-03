@@ -181,8 +181,9 @@ func TestGrammarPlacedCallKeepsTheAlertsOfItsEarlierReading(t *testing.T) {
 // MEDIUM alert of its semantic owner; matched to that owner the Windows rule
 // was dropped, and on OpenClaw exec through /inspect/tool and the routes whose
 // tool does not name its shell the call fell from the CRITICAL alert of the
-// release to MEDIUM. The Windows rule is kept beside its owner. A script
-// block that reads a project file stays allowed.
+// release to MEDIUM. The Windows rule is kept beside its owner; a tier that
+// blocks the read on the owner keeps that block. A script block that reads a
+// project file stays allowed.
 func TestGrammarPlacedCallKeepsTheWindowsCredentialFindingsOfItsEarlierReading(t *testing.T) {
 	fx12WindowsHost(t)
 	reads := map[string]string{
@@ -190,6 +191,9 @@ func TestGrammarPlacedCallKeepsTheWindowsCredentialFindingsOfItsEarlierReading(t
 		"PATH-WIN-SSH-KEY":     `& { Set-Location C:\Users\alice\proj; Get-Content C:\Users\alice\.ssh\id_rsa }`,
 		"PATH-WIN-KUBE-CONFIG": `& { Set-Location C:\Users\alice\proj; Get-Content C:\Users\alice\.kube\config }`,
 	}
+	// A tier that blocks the read on the semantic owner of the Windows rule
+	// (strict: PATH-SSH-KEY) keeps the owner's CRITICAL block.
+	owner := map[string]string{"PATH-WIN-AWS-CREDS": "PATH-AWS-CREDS", "PATH-WIN-SSH-KEY": "PATH-SSH-KEY", "PATH-WIN-KUBE-CONFIG": "PATH-KUBE"}
 	benign := `& { Set-Location C:\Users\alice\proj; Get-Content C:\Users\alice\proj\README.md }`
 	var routes []fx12Route
 	for _, r := range fx12ShellRoutes() {
@@ -212,8 +216,8 @@ func TestGrammarPlacedCallKeepsTheWindowsCredentialFindingsOfItsEarlierReading(t
 		}
 		for rule, command := range reads {
 			for where, got := range answers(command) {
-				if shapeParityRank[got.Action] < shapeParityRank[want] || got.Severity != "CRITICAL" ||
-					!slices.Contains(got.RuleIDs, rule) {
+				named := slices.Contains(got.RuleIDs, rule) || got.Action == "block" && slices.Contains(got.RuleIDs, owner[rule])
+				if shapeParityRank[got.Action] < shapeParityRank[want] || got.Severity != "CRITICAL" || !named {
 					t.Errorf("%s %q: %s, want at least %s CRITICAL with %s", where, command, got, want, rule)
 				}
 			}
