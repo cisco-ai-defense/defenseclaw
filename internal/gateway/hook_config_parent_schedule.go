@@ -37,9 +37,6 @@ type hookParentScheduleMemo struct {
 var sessionHookParentSchedules hookParentScheduleMemo
 
 var hookParentScheduleAbsolute = regexp.MustCompile(`/[-A-Za-z0-9_+@.]+(?:/[-A-Za-z0-9_+@.]+)*`)
-var hookParentScheduleWord = regexp.MustCompile(`(^|[[:space:];|])(at|batch|crontab|systemd-run)([[:space:]]|$)`)
-var hookParentDirectoryWord = regexp.MustCompile(`(^|[[:space:];|])(mkdir|gmkdir|install|ginstall|cp|gcp|mv|gmv|rsync|tar|gtar|bsdtar|unzip)([[:space:]]|$)`)
-var hookParentShellWord = regexp.MustCompile(`(^|[[:space:];|/])(sh|bash|dash|zsh|ksh)([[:space:]]|$)`)
 
 func (m *hookParentScheduleMemo) remember(request trustedActionRequest) {
 	key, ok := aliasKey(request)
@@ -47,9 +44,7 @@ func (m *hookParentScheduleMemo) remember(request trustedActionRequest) {
 		return
 	}
 	command := agentHookConfigRawShellCommand(request.Input)
-	compoundHint := strings.ContainsAny(command, ";|\n") && hookParentDirectoryWord.MatchString(command)
-	if command == "" || !strings.ContainsRune(command, '&') && !hookParentScheduleWord.MatchString(command) &&
-		!compoundHint && !hookParentShellWord.MatchString(command) {
+	if command == "" {
 		return
 	}
 	paths, unknown, scheduled := hookParentScheduledPaths(command, request.Input.CWD, request.Input.ActiveHome)
@@ -109,25 +104,25 @@ func (m *hookParentScheduleMemo) mayCreate(request trustedActionRequest, parent 
 }
 
 func hookParentScheduledPaths(command, cwd, home string) ([]string, bool, bool) {
-	paths := make(map[string]struct{})
+	candidates := make(map[string]struct{})
 	scheduled, unknown := false, false
 	compound, mayMakeParent := false, false
-	addPath := func(candidate string) {
+	addCandidate := func(candidate string) {
 		if len(candidate) > effectAliasMaxPathBytes || !filepath.IsAbs(candidate) {
 			unknown = true
 			return
 		}
-		// Follow each component before .., just as the current writer proof
-		// does. Cleaning first could lose an outside link's real parent.
-		physical, reached := hookpaths.LinkTextWriteTarget(candidate)
-		if !reached {
+		if _, seen := candidates[candidate]; seen {
+			return
+		}
+		if len(candidates) >= hookParentSchedulePathLimit {
 			unknown = true
 			return
 		}
-		paths[filepath.Clean(physical)] = struct{}{}
+		candidates[candidate] = struct{}{}
 	}
-	var scan func(string, int)
-	scan = func(script string, depth int) {
+	var scan func(string, int, map[string]string)
+	scan = func(script string, depth int, inherited map[string]string) {
 		if depth > 4 || len(script) > hookParentScheduleCommandLimit {
 			unknown, scheduled = true, true
 			return
@@ -137,14 +132,42 @@ func hookParentScheduledPaths(command, cwd, home string) ([]string, bool, bool) 
 			unknown, scheduled = true, true
 			return
 		}
+		functions := make(map[string]string, len(inherited))
+		for name, body := range inherited {
+			functions[name] = body
+		}
+		syntax.Walk(file, func(node syntax.Node) bool {
+			decl, ok := node.(*syntax.FuncDecl)
+			if !ok {
+				return true
+			}
+			if decl.Name != nil {
+				var body strings.Builder
+				if syntax.NewPrinter().Print(&body, decl.Body) != nil {
+					functions[decl.Name.Value] = ""
+				} else {
+					functions[decl.Name.Value] = body.String()
+				}
+			}
+			return false
+		})
 		if len(file.Stmts) > 1 {
 			compound = true
 		}
+		statements := 0
 		syntax.Walk(file, func(node syntax.Node) bool {
 			switch node := node.(type) {
+			case *syntax.FuncDecl:
+				// A declaration does not execute its body. An invocation below
+				// scans that body in this shell's bounded function scope.
+				return false
 			case *syntax.BinaryCmd:
 				compound = true
 			case *syntax.Stmt:
+				statements++
+				if statements > 1 {
+					compound = true
+				}
 				if node.Background || node.Coprocess {
 					scheduled, unknown = true, true
 				}
@@ -155,11 +178,30 @@ func hookParentScheduledPaths(command, cwd, home string) ([]string, bool, bool) 
 				program, fixed := hookpaths.StaticWord(node.Args[0], home)
 				if !fixed {
 					unknown = true
+					if len(functions) != 0 {
+						scheduled = true
+					}
 				} else {
+					if body, found := functions[program]; found {
+						if body == "" {
+							unknown, scheduled = true, true
+						} else {
+							scan(body, depth+1, functions)
+						}
+					}
+					if program == "eval" && len(functions) != 0 {
+						unknown, scheduled = true, true
+					}
 					mayMakeParent = mayMakeParent || hookParentDirectoryMaker(program)
 					switch filepath.Base(program) {
 					case "at", "batch", "crontab", "systemd-run":
-						scheduled = true
+						if hookParentScheduleListing(program, node.Args, home) {
+							break
+						}
+						// The argument can name a job file rather than the path its
+						// future child will create. Without reading that job, a path
+						// candidate from the argv is not a safe scope limit.
+						scheduled, unknown = true, true
 					}
 				}
 				for _, word := range node.Args[1:] {
@@ -169,11 +211,11 @@ func hookParentScheduledPaths(command, cwd, home string) ([]string, bool, bool) 
 						continue
 					}
 					for _, candidate := range hookParentScheduleAbsolute.FindAllString(value, -1) {
-						addPath(candidate)
+						addCandidate(candidate)
 					}
 					if filepath.Base(program) == "mkdir" && !strings.HasPrefix(value, "-") &&
 						!filepath.IsAbs(value) && filepath.IsAbs(cwd) {
-						addPath(cwd + string(filepath.Separator) + value)
+						addCandidate(cwd + string(filepath.Separator) + value)
 					}
 				}
 				// A shell -c argument is an executed script, not an outer Stmt.
@@ -192,7 +234,7 @@ func hookParentScheduledPaths(command, cwd, home string) ([]string, bool, bool) 
 							unknown, scheduled = true, true
 							break
 						}
-						scan(script, depth+1)
+						scan(script, depth+1, nil)
 						break
 					}
 				}
@@ -200,12 +242,25 @@ func hookParentScheduledPaths(command, cwd, home string) ([]string, bool, bool) 
 			return true
 		})
 	}
-	scan(command, 0)
+	scan(command, 0, nil)
 	if compound && mayMakeParent {
 		scheduled = true
 	}
 	if !scheduled {
 		return nil, false, false
+	}
+	paths := make(map[string]struct{})
+	if !unknown {
+		for candidate := range candidates {
+			// Follow each component before .., as the writer proof does.
+			// Cleaning first could lose an outside link's real parent.
+			physical, reached := hookpaths.LinkTextWriteTarget(candidate)
+			if !reached {
+				unknown = true
+				break
+			}
+			paths[filepath.Clean(physical)] = struct{}{}
+		}
 	}
 	if len(paths) == 0 {
 		unknown = true
@@ -215,6 +270,23 @@ func hookParentScheduledPaths(command, cwd, home string) ([]string, bool, bool) 
 		result = append(result, path)
 	}
 	return result, unknown, true
+}
+
+// Listing a scheduler's queue does not submit a job. Keep the ordinary
+// missing-parent decision for these complete, static query forms.
+func hookParentScheduleListing(program string, args []*syntax.Word, home string) bool {
+	if len(args) != 2 {
+		return false
+	}
+	option, fixed := hookpaths.StaticWord(args[1], home)
+	if !fixed {
+		return false
+	}
+	switch filepath.Base(program) {
+	case "at", "crontab":
+		return option == "-l"
+	}
+	return false
 }
 
 func hookParentDirectoryMaker(program string) bool {

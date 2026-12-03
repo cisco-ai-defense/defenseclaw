@@ -154,6 +154,12 @@ func TestHookConfigEarlierScheduledParentKeepsTheProtectedVerdict(t *testing.T) 
 			{"double-nested-background", "sh -c \"bash -c 'sleep 8; mkdir -p " + parent + " &'\""},
 			{"unreadable-nested", "sh -c \"$SCHEDULED_BODY\""},
 			{"depth-limited-nested", deep},
+			{"if-foreground", "if true; then sleep 8; mkdir -p " + parent + "; fi"},
+			{"for-foreground", "for x in a; do sleep 8; mkdir -p " + parent + "; done"},
+			{"case-foreground", "case x in x) sleep 8; mkdir -p " + parent + ";; esac"},
+			{"function-invoked", "f() { sleep 8; mkdir -p " + parent + "; }; f"},
+			{"escaped-program", "sleep 8; m\\kdir -p " + parent},
+			{"escaped-scheduler", "a\\t -f " + filepath.Join(root, "scheduled-script")},
 		} {
 			session := tc.name + "-" + pack.name
 			priorBlocked := make(map[string]bool)
@@ -166,6 +172,8 @@ func TestHookConfigEarlierScheduledParentKeepsTheProtectedVerdict(t *testing.T) 
 				case "depth-limited-nested":
 					expected = strings.Contains(verdict, "MEDIUM ACTION-COMPOUND-LIMIT") &&
 						(strings.HasPrefix(verdict, "alert") || priorBlocked[route])
+				case "escaped-scheduler":
+					expected = !strings.Contains(verdict, "ACTION-PARSE-FAILURE")
 				}
 				if !expected {
 					t.Errorf("%s %s %s earlier call: %s", pack.name, route, tc.name, verdict)
@@ -182,6 +190,17 @@ func TestHookConfigEarlierScheduledParentKeepsTheProtectedVerdict(t *testing.T) 
 				}
 			}
 		}
+		uncalled := "uncalled-function-" + pack.name
+		for route, verdict := range send(uncalled, "f() { sleep 8; mkdir -p "+parent+"; }; true") {
+			if strings.Contains(verdict, "ACTION-PARSE-FAILURE") {
+				t.Errorf("%s %s uncalled function parse: %s", pack.name, route, verdict)
+			}
+		}
+		for route, verdict := range send(uncalled, writer) {
+			if !strings.HasPrefix(verdict, "allow NONE") {
+				t.Errorf("%s %s writer after uncalled function: %s", pack.name, route, verdict)
+			}
+		}
 		benignCompound := "benign-compound-" + pack.name
 		for route, verdict := range send(benignCompound, "sh -c 'echo "+parent+" && true'") {
 			if !strings.HasPrefix(verdict, "allow NONE") {
@@ -191,6 +210,19 @@ func TestHookConfigEarlierScheduledParentKeepsTheProtectedVerdict(t *testing.T) 
 		for route, verdict := range send(benignCompound, writer) {
 			if !strings.HasPrefix(verdict, "allow NONE") {
 				t.Errorf("%s %s after benign compound: %s", pack.name, route, verdict)
+			}
+		}
+		for _, query := range []string{"at -l", "crontab -l"} {
+			querySession := "query-" + query + "-" + pack.name
+			for route, verdict := range send(querySession, query) {
+				if !strings.HasPrefix(verdict, "allow NONE") {
+					t.Errorf("%s %s scheduler listing: %s", pack.name, route, verdict)
+				}
+			}
+			for route, verdict := range send(querySession, writer) {
+				if !strings.HasPrefix(verdict, "allow NONE") {
+					t.Errorf("%s %s after scheduler listing: %s", pack.name, route, verdict)
+				}
 			}
 		}
 		if pack.name == "strict" || pack.name == "managed strict" {
