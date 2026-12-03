@@ -3237,6 +3237,7 @@
    "TestShellFormApplyPatchThroughLinkGetsDirectPathVerdict": 5.4,
    "TestShellHeredocApplyPatchPathRules": 22.3,
    "TestShellOptionsBeforeTheStringWriteWhatTheStringWrites": 8.4,
+   "TestShellTailBindings": 404.0,
    "TestShellToolCallWithExtraArgumentKeys": 5.7,
    "TestShellToolCallWithTwoCommandKeysInEveryTier": 25.2,
    "TestShellToolConflictingCommandKeysWithAnExtraKey": 3.6,
