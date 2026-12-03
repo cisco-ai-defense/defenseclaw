@@ -1633,6 +1633,17 @@ class InspectLLMConfig:
         return self.api_key
 
 
+def cisco_ai_defense_api_base(endpoint: str) -> str:
+    """Accept either spelling of the API v1 base; leave an unset endpoint empty.
+
+    Mirrors the Go config helper for scanners and gateway clients.
+    """
+    base = (endpoint or "").strip().rstrip("/")
+    if base and not base.endswith("/api/v1"):
+        return base + "/api/v1"
+    return base
+
+
 @dataclass
 class CiscoAIDefenseConfig:
     """Shared Cisco AI Defense configuration used by scanners and guardrail."""
