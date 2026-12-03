@@ -13,6 +13,9 @@ import (
 func TestWindowsLiteralPOSIXStdinReadsChildAcrossTiersAndHooks(t *testing.T) {
 	const home = `C:\Users\alice`
 	det111SetFlavor(t, true, home)
+	previousShell := codexShellRunsPowerShell
+	codexShellRunsPowerShell = true
+	t.Cleanup(func() { codexShellRunsPowerShell = previousShell })
 	envelope := func(tool string) func(string, string) map[string]any {
 		return func(cwd, command string) map[string]any {
 			return shapeParityEnvelope("PreToolUse", cwd, tool, map[string]any{"command": command})
@@ -53,7 +56,7 @@ func TestWindowsLiteralPOSIXStdinReadsChildAcrossTiersAndHooks(t *testing.T) {
 					if !tc.allow && got.Action == "allow" {
 						t.Errorf("%s: %s, want finding", tc.command, got)
 					}
-					if tc.name == "protected child" && !strings.Contains(strings.Join(got.RuleIDs, ","), "SSH") {
+					if tc.name == "protected child" && !strings.Contains(strings.Join(got.RuleIDs, ","), "persistence.ssh_authorized_keys_command") {
 						t.Errorf("%s: %s, want protected child finding", tc.command, got)
 					}
 				})

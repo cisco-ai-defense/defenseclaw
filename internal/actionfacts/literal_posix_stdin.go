@@ -14,12 +14,8 @@ import (
 // echo/printf pipeline into a bare POSIX shell. All other stdin sources keep
 // the caller's unknown reading.
 func ProvedLiteralPOSIXStdinProgram(command string) (string, bool) {
-	file, ok := shellparse.Parse(command)
-	if !ok || len(file.Stmts) != 1 {
-		return "", false
-	}
-	pipe, ok := file.Stmts[0].Cmd.(*syntax.BinaryCmd)
-	if !ok || pipe.Op != syntax.Pipe || file.Stmts[0].Negated || file.Stmts[0].Background || len(file.Stmts[0].Redirs) != 0 {
+	pipe, ok := literalPOSIXStdinPipe(command)
+	if !ok {
 		return "", false
 	}
 	left, right := pipe.X, pipe.Y
@@ -54,4 +50,29 @@ func ProvedLiteralPOSIXStdinProgram(command string) (string, bool) {
 		return "", false
 	}
 	return rewritten, true
+}
+
+// MayPOSIXStdinProgram is the conservative outer shape of a pipeline into
+// a bare POSIX shell. It also catches sources whose PowerShell quote or stdin
+// redirection cannot be proved by ProvedLiteralPOSIXStdinProgram.
+func MayPOSIXStdinProgram(command string) bool {
+	pipe, ok := literalPOSIXStdinPipe(command)
+	if !ok || pipe.Y == nil {
+		return false
+	}
+	sink, ok := pipe.Y.Cmd.(*syntax.CallExpr)
+	if !ok || len(sink.Assigns) != 0 || len(sink.Args) != 1 {
+		return false
+	}
+	program, ok := simpleStaticWord(sink.Args[0], nil)
+	return ok && (program == "sh" || program == "bash")
+}
+
+func literalPOSIXStdinPipe(command string) (*syntax.BinaryCmd, bool) {
+	file, ok := shellparse.Parse(command)
+	if !ok || len(file.Stmts) != 1 || file.Stmts[0].Negated || file.Stmts[0].Background || len(file.Stmts[0].Redirs) != 0 {
+		return nil, false
+	}
+	pipe, ok := file.Stmts[0].Cmd.(*syntax.BinaryCmd)
+	return pipe, ok && pipe.Op == syntax.Pipe
 }

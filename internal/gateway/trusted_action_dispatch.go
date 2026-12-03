@@ -13954,8 +13954,18 @@ func windowsStdinProgramMarked(request trustedActionRequest) bool {
 		return false
 	}
 	command, ok := trustedBashCommandInput(request.Input)
-	if !ok || !hookpaths.WindowsShellReadsPipedProgram(command) {
+	if !ok || !hookpaths.WindowsShellReadsPipedProgram(command) &&
+		(!strings.Contains(command, "|") || !actionfacts.MayPOSIXStdinProgram(command)) {
 		return false
+	}
+	// Adjacent POSIX quotes and doubled PowerShell single quotes yield
+	// different program bytes. A POSIX run-time twin cannot discharge the
+	// unknown tier when this Windows call may run in PowerShell.
+	if strings.Contains(command, "''") && actionfacts.MayPOSIXStdinProgram(command) &&
+		(request.Input.DialectHint == actionfacts.DialectPowerShell || trustedPowerShellExecutionTool(request.Input.Tool) ||
+			request.windowsDialectReadings ||
+			request.Connector == "codex" && codexShellRunsPowerShell) {
+		return true
 	}
 	if request.skipRunTimeShellTwin {
 		return true // the call is judged without that reading
