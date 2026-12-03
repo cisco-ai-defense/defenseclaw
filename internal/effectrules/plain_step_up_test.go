@@ -28,14 +28,18 @@ func TestPlainStepUpNeedsRealDirectoryAtEveryDepth(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Symlink("/", filepath.Join(root, "root-link")); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(filepath.Join(root, "missing"), filepath.Join(root, "broken")); err != nil {
 		t.Fatal(err)
 	}
 	for name, test := range map[string]struct{ operand, want string }{
-		"plain":   {plain + "/..", root},
-		"link":    {filepath.Join(root, "link") + "/..", filepath.Dir(outside)},
-		"missing": {filepath.Join(root, "missing") + "/..", ""},
-		"broken":  {filepath.Join(root, "broken") + "/..", ""},
+		"plain":     {plain + "/..", root},
+		"link":      {filepath.Join(root, "link") + "/..", filepath.Dir(outside)},
+		"root-link": {filepath.Join(root, "root-link") + "/..", "/"},
+		"missing":   {filepath.Join(root, "missing") + "/..", ""},
+		"broken":    {filepath.Join(root, "broken") + "/..", ""},
 	} {
 		p := plainStepUpProof{checked: make(map[string]bool)}
 		got, ok := p.place(test.operand)

@@ -110,6 +110,9 @@ func (p *plainStepUpProof) place(raw string) (string, bool) {
 				verifiedDepth = 0
 				resolved = true
 			}
+			if len(prefixes) == 0 {
+				continue // a linked prefix can resolve to /, whose parent is still /
+			}
 			prefixes = prefixes[:len(prefixes)-1]
 			verifiedDepth = len(prefixes)
 		default:
