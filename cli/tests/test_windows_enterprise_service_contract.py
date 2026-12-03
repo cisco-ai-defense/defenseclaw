@@ -8087,6 +8087,16 @@ def test_secure_client_shared_rollback_functions_only_gain_dead_gated_lines() ->
     assert probe.index("Test-DefenseClawStandaloneProfile") < probe.index("Get-DefenseClawLinkCheckAttributes")
     assert set(_SC_SHARED_INSERTS) == set(_SC_SHARED_REL_SHA256)
     for name, blocks in _SC_SHARED_INSERTS.items():
+        # PowerShell runs the last definition of a name, and the body below is
+        # the first one: a second definition, in any spelling, would replace
+        # the pinned text on the Secure Client path.
+        spelled = re.escape(name) + r"(?![\w-])"
+        definitions = re.findall(r"(?im)^[ \t]*(?:function|filter|workflow)[ \t]+(?:[a-z]+:)?" + spelled, module)
+        definitions += re.findall(r"(?i)function:(?:[a-z]+:)?\\?" + spelled, module)
+        assert len(definitions) == 1, (
+            f"{name} is defined {len(definitions)} times in the module: PowerShell runs the last one, "
+            "so the Secure Client path would not run the pinned text"
+        )
         body = _psm1_function(module, name)
         for before, block, after in blocks:
             anchored = before + block + after
