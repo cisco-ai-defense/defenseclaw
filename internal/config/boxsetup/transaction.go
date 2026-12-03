@@ -137,6 +137,9 @@ func writeJournal(path string, state journal) error {
 	if err != nil {
 		return err
 	}
+	if len(raw)+1 > maxJournalBytes {
+		return fmt.Errorf("box setup: recovery journal exceeds %d-byte read limit", maxJournalBytes)
+	}
 	return cfgtxn.WriteFileDurablePublished(path, append(raw, '\n'), 0o600, safefile.ProtectFile)
 }
 
