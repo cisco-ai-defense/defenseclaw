@@ -466,6 +466,9 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 	// Inject the cloud-controlled per-inspection redaction directive
 	// onto the context so the downstream emit choke points and the OS
 	// toast honor it (managed_enterprise only; no-op otherwise).
+	// A link walk stopped at its size bound before it met a link is an alert
+	// in the tool verdict, never an asset block (foldSkillWalkAlerts).
+	verdict, assetDecisions = foldSkillWalkAlerts(verdict, assetDecisions, req.HookEventName)
 	ctx = withRedactionDecision(ctx, verdict.RedactionEnabled)
 	verdict = a.applyCascadeFinal(ctx, "claudecode", hookCascadeSurface(req.HookEventName), req.HookEventName, claudeCodeToolName(req), verdict)
 	// The alignment check adds its own finding after the pipeline decided

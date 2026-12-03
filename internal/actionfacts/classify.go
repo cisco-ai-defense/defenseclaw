@@ -654,7 +654,7 @@ func classifyCommand(out *parseOutput, command *CommandFact) {
 		classifySSH(out, command, program)
 	case "scp":
 		classifySCP(out, command)
-	case "tar", "tar.exe":
+	case "tar", "tar.exe", "gtar", "bsdtar":
 		classifyTarArchiveProducer(out, command)
 	case "zip", "zip.exe":
 		classifyZipArchiveProducer(out, command)

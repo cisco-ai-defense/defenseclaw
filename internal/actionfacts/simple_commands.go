@@ -631,9 +631,12 @@ func SimpleCommandsWith(input Input, facts Facts, operands *RelativeOperandMemo)
 		}
 	}
 	walkGap := slices.ContainsFunc(result, func(simple SimpleCommand) bool { return simple.EvaluationFailure == "parse" })
-	if facts.Parse.Dialect != DialectPowerShell && simpleUnmodeledBinding(shellCommandText(input), walkGap) != "" {
-		// A binding the walk does not model reaches a write target: the call
-		// is unmodeled, the unresolved-body reading (unmodeled_bindings.go).
+	if facts.Parse.Dialect != DialectPowerShell && (simpleUnmodeledBinding(shellCommandText(input), walkGap) != "" || readerOptionWordsUnmodeledIn(shellCommandText(input), result)) {
+		// A binding the walk does not model reaches a write target
+		// (unmodeled_bindings.go), or a content search whose option words are
+		// not modeled, in a call that spells a credentials-file pattern, in the
+		// call or in a shell body it runs (reader_option_words.go): the call is
+		// unmodeled, the unresolved-body reading.
 		result = append(result, SimpleCommand{EvaluationFailure: EvaluationFailureUnresolvedBody})
 	}
 	return result
