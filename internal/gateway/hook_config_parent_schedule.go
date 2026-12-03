@@ -4,10 +4,14 @@
 package gateway
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
+	"io"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
@@ -17,22 +21,26 @@ import (
 // An allowed background or scheduled call can make a currently absent hook
 // file parent before a later call executes. Keep only placed path candidates,
 // never the call text. Unknown targets and capacity overflow conservatively
-// disable the missing-parent exception for the affected session or gateway.
+// disable the missing-parent exception for the affected session.
 const (
-	hookParentScheduleSessionLimit = 1024
-	hookParentSchedulePathLimit    = 32
-	hookParentScheduleCommandLimit = 32768
+	hookParentScheduleSessionLimit   = 1024
+	hookParentSchedulePathLimit      = 32
+	hookParentScheduleCommandLimit   = 32768
+	hookParentScheduleOverflowBits   = 1 << 22
+	hookParentScheduleOverflowHashes = 4
+	hookParentScheduleExactTTL       = 30 * time.Minute
 )
 
 type hookParentScheduleSession struct {
 	paths   map[string]struct{}
 	unknown bool
+	at      time.Time
 }
 
 type hookParentScheduleMemo struct {
-	mu       sync.Mutex
-	sessions map[effectAliasKey]*hookParentScheduleSession
-	overflow bool
+	mu           sync.Mutex
+	sessions     map[effectAliasKey]*hookParentScheduleSession
+	overflowBits []byte
 }
 
 var sessionHookParentSchedules hookParentScheduleMemo
@@ -59,13 +67,16 @@ func (m *hookParentScheduleMemo) remember(request trustedActionRequest) {
 	}
 	session := m.sessions[key]
 	if session == nil {
+		// A returning evicted session may still have an older delayed job.
+		// New paths cannot narrow that lost history.
+		previouslyEvicted := m.overflowMightContainLocked(key)
 		if len(m.sessions) >= hookParentScheduleSessionLimit {
-			m.overflow = true
-			return
+			m.evictOldestLocked()
 		}
-		session = &hookParentScheduleSession{paths: make(map[string]struct{})}
+		session = &hookParentScheduleSession{paths: make(map[string]struct{}), unknown: previouslyEvicted}
 		m.sessions[key] = session
 	}
+	session.at = time.Now()
 	if unknown || len(session.paths)+len(paths) > hookParentSchedulePathLimit {
 		session.unknown = true
 	}
@@ -84,12 +95,14 @@ func (m *hookParentScheduleMemo) mayCreate(request trustedActionRequest, parent 
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.overflow {
-		return true
-	}
 	session := m.sessions[key]
 	if session == nil {
-		return false
+		return m.overflowMightContainLocked(key)
+	}
+	if time.Since(session.at) > hookParentScheduleExactTTL {
+		m.rememberOverflowLocked(key)
+		delete(m.sessions, key)
+		return true
 	}
 	if session.unknown {
 		return true
@@ -102,6 +115,59 @@ func (m *hookParentScheduleMemo) mayCreate(request trustedActionRequest, parent 
 		}
 	}
 	return false
+}
+
+func (m *hookParentScheduleMemo) evictOldestLocked() {
+	var oldest effectAliasKey
+	var oldestAt time.Time
+	for key, session := range m.sessions {
+		if oldestAt.IsZero() || session.at.Before(oldestAt) {
+			oldest, oldestAt = key, session.at
+		}
+	}
+	m.rememberOverflowLocked(oldest)
+	delete(m.sessions, oldest)
+}
+
+// A full exact memo cannot forget a scheduled session: its delayed child may
+// create a protected parent later. Keep a fixed-size, monotonic membership
+// index for those session keys. Collisions only add conservative blocks; no
+// dropped session can become an ordinary missing-parent write.
+func (m *hookParentScheduleMemo) rememberOverflowLocked(key effectAliasKey) {
+	if m.overflowBits == nil {
+		m.overflowBits = make([]byte, hookParentScheduleOverflowBits/8)
+	}
+	for _, bit := range hookParentScheduleOverflowPositions(key) {
+		m.overflowBits[bit/8] |= 1 << (bit % 8)
+	}
+}
+
+func (m *hookParentScheduleMemo) overflowMightContainLocked(key effectAliasKey) bool {
+	if m.overflowBits == nil {
+		return false
+	}
+	for _, bit := range hookParentScheduleOverflowPositions(key) {
+		if m.overflowBits[bit/8]&(1<<(bit%8)) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func hookParentScheduleOverflowPositions(key effectAliasKey) [hookParentScheduleOverflowHashes]uint32 {
+	h := sha256.New()
+	var length [binary.MaxVarintLen64]byte
+	for _, part := range [...]string{key.connector, key.session, key.home} {
+		n := binary.PutUvarint(length[:], uint64(len(part)))
+		_, _ = h.Write(length[:n])
+		_, _ = io.WriteString(h, part)
+	}
+	sum := h.Sum(nil)
+	var positions [hookParentScheduleOverflowHashes]uint32
+	for i := range positions {
+		positions[i] = binary.LittleEndian.Uint32(sum[i*4:]) & (hookParentScheduleOverflowBits - 1)
+	}
+	return positions
 }
 
 func hookParentScheduledPaths(command, cwd, home string) ([]string, bool, bool) {
