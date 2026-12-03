@@ -5034,6 +5034,11 @@ func actionWindowsPlainCopyDestination(source, destination, cwd, home string, me
 		return false
 	}
 	if runtime.GOOS == "windows" {
+		// Apply the same on-disk plain-destination rule as the POSIX copy
+		// reader. In particular, a second hard link can name a startup file.
+		if !readCopyDestinationIsPlain(filepath.FromSlash(resolved), cwd, source) {
+			return false
+		}
 		// A link or junction on the way may lead into ~\.ssh.
 		ssh, sshOK := memo.resolveWriteTarget(filepath.FromSlash(root + "/.ssh"))
 		physical, physicalOK := memo.resolveWriteTarget(filepath.FromSlash(resolved))

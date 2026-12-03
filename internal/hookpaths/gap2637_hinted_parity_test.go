@@ -38,6 +38,15 @@ func TestGAP2637HintedWindowsCallsReadAsPOSIX(t *testing.T) {
 		}
 	}
 	windows := runtime.GOOS == "windows"
+	if windows {
+		startup := filepath.Join(home, ".bashrc")
+		if err := os.WriteFile(startup, []byte("startup\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(startup, filepath.Join(cwd, "backup", "hard")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	type rows struct {
 		dialect     actionfacts.Dialect
 		spellings   []string
@@ -99,6 +108,7 @@ func TestGAP2637HintedWindowsCallsReadAsPOSIX(t *testing.T) {
 				`Get-Content KEYS > backup\k`,
 				`Get-Content KEYS | Out-File backup\k`,
 				`Copy-Item KEYS ~\.ssh\copy`,
+				`Copy-Item -Path KEYS -Destination backup\hard`,
 				`Copy-Item KEYS -Destination ~\.ssh`,
 				`Copy-Item KEYS \\server\share\k`,
 				`Move-Item KEYS backup`,
