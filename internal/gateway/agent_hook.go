@@ -4244,6 +4244,12 @@ func selectWindowsShellDialectReading(tool, command string, input actionfacts.In
 		actionfacts.InferredRawCommandDialect(command) == actionfacts.DialectPowerShell && !powerShellRejectsHereDocument(command, powerShell) {
 		return actionfacts.DialectPowerShell, nil
 	}
+	if input.WindowsHookHost && actionfacts.HasPowerShellPOSIXChild(powerShell) {
+		// The native shell command text executes after optional startup input.
+		// Keep its PowerShell route and the child's positive findings; the
+		// unmodeled startup remains partial for the tier's unknown answer.
+		return actionfacts.DialectPowerShell, nil
+	}
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(command)), "cmd /d /c ") {
 		input.DialectHint = actionfacts.DialectCMD
 		if actionfacts.Analyze(input).Authoritative() {
