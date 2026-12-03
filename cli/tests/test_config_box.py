@@ -18,7 +18,6 @@
 
 import pytest
 import yaml
-
 from defenseclaw import config as cfgmod
 from defenseclaw.config import SandboxBoxConfig, SandboxConfig, _merge_sandbox
 
