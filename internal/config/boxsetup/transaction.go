@@ -40,7 +40,7 @@ import (
 
 const (
 	journalName     = ".box-setup-recovery.json"
-	journalVersion  = 2
+	journalVersion  = 3
 	maxJournalBytes = 32 << 20
 )
 
@@ -75,20 +75,22 @@ type generationExpectation struct {
 }
 
 type journal struct {
-	Version         int                   `json:"version"`
-	ConfigPath      string                `json:"config_path"`
-	ConfigSHA256    string                `json:"config_sha256"`
-	Config          fileState             `json:"config"`
-	Backup          fileState             `json:"backup"`
-	Record          fileState             `json:"record"`
-	Generation      fileState             `json:"generation"`
-	Candidate       fileFingerprint       `json:"candidate"`
-	BackupAfter     fileFingerprint       `json:"backup_after"`
-	RecordAfter     fileFingerprint       `json:"record_after"`
-	GenerationAfter generationExpectation `json:"generation_after"`
-	HadBinary       bool                  `json:"had_binary"`
-	StageDir        string                `json:"stage_dir"`
-	Extra           []string              `json:"extra"`
+	Version           int                   `json:"version"`
+	ConfigPath        string                `json:"config_path"`
+	ConfigSHA256      string                `json:"config_sha256"`
+	Config            fileState             `json:"config"`
+	Backup            fileState             `json:"backup"`
+	Record            fileState             `json:"record"`
+	Generation        fileState             `json:"generation"`
+	Candidate         fileFingerprint       `json:"candidate"`
+	BackupAfter       fileFingerprint       `json:"backup_after"`
+	RecordAfter       fileFingerprint       `json:"record_after"`
+	GenerationAfter   generationExpectation `json:"generation_after"`
+	StageBinarySHA256 string                `json:"stage_binary_sha256"`
+	PriorBinarySHA256 string                `json:"prior_binary_sha256"`
+	HadBinary         bool                  `json:"had_binary"`
+	StageDir          string                `json:"stage_dir"`
+	Extra             []string              `json:"extra"`
 }
 
 func paths(in Input) (configPath, sandboxDir, journalPath, binaryDir string, err error) {
@@ -213,7 +215,8 @@ func readJournal(path, configPath, sandboxDir string) (journal, bool, error) {
 	// into zero values. Those zeros authorize deletion during restore, so a
 	// journal must contain the complete schema written by Apply.
 	journalFields := []string{"version", "config_path", "config_sha256", "config", "backup", "record", "generation",
-		"candidate", "backup_after", "record_after", "generation_after", "had_binary", "stage_dir", "extra"}
+		"candidate", "backup_after", "record_after", "generation_after", "stage_binary_sha256", "prior_binary_sha256",
+		"had_binary", "stage_dir", "extra"}
 	fields, err := exactJSONObject(raw, journalFields...)
 	if err != nil {
 		return journal{}, false, fmt.Errorf("box setup: recovery journal has invalid keys: %w", err)
@@ -273,6 +276,11 @@ func readJournal(path, configPath, sandboxDir string) (journal, bool, error) {
 	if j.Version != journalVersion || j.ConfigPath != configPath || !j.Config.Exists ||
 		len(j.Config.Bytes) == 0 || j.ConfigSHA256 != cfgtxn.SHA256Hex(j.Config.Bytes) {
 		return journal{}, false, errors.New("box setup: recovery journal has incomplete or foreign config state")
+	}
+	if !validSHA256Hex(j.StageBinarySHA256) ||
+		j.HadBinary && !validSHA256Hex(j.PriorBinarySHA256) ||
+		!j.HadBinary && j.PriorBinarySHA256 != "" {
+		return journal{}, false, errors.New("box setup: recovery journal has invalid binary set identity")
 	}
 	if !validFingerprint(j.Candidate) || !j.Candidate.Exists ||
 		j.Candidate.Mode != j.Config.Mode || !validFingerprint(j.BackupAfter) ||
@@ -552,14 +560,30 @@ func Apply(ctx context.Context, in Input) (err error) {
 	if binErr == nil && (!binInfo.IsDir() || binInfo.Mode()&os.ModeSymlink != 0) {
 		return errors.New("box setup: existing Box binary set is not a directory")
 	}
+	stageDigest, stageCount, err := binarySetDigest(stageDir)
+	if err != nil {
+		return err
+	}
+	if stageCount == 0 {
+		return errors.New("box setup: verified Box stage has no binaries")
+	}
+	priorDigest := ""
+	if binErr == nil {
+		priorDigest, _, err = binarySetDigest(binaryDir)
+		if err != nil {
+			return err
+		}
+	}
 	j := journal{Version: journalVersion, ConfigPath: configPath,
 		ConfigSHA256: cfgtxn.SHA256Hex(states[0].Bytes),
 		Config:       states[0], Backup: states[1], Record: states[2], Generation: states[3],
-		Candidate:       fingerprint(fileState{Exists: true, Mode: mode.Perm(), Bytes: candidate}),
-		BackupAfter:     fingerprint(backupAfter),
-		RecordAfter:     fingerprint(recordAfter),
-		GenerationAfter: genAfter,
-		HadBinary:       binErr == nil, StageDir: stageDir}
+		Candidate:         fingerprint(fileState{Exists: true, Mode: mode.Perm(), Bytes: candidate}),
+		BackupAfter:       fingerprint(backupAfter),
+		RecordAfter:       fingerprint(recordAfter),
+		GenerationAfter:   genAfter,
+		StageBinarySHA256: stageDigest,
+		PriorBinarySHA256: priorDigest,
+		HadBinary:         binErr == nil, StageDir: stageDir}
 	if err := writeJournal(journalPath, j); err != nil {
 		return err
 	}

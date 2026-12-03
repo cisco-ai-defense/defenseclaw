@@ -198,6 +198,30 @@ func TestBoxSetupRefusalLeavesV9ByteIdentical(t *testing.T) {
 	}
 }
 
+func syntheticBoxSetDigest(t *testing.T, binaryPath string) string {
+	t.Helper()
+	body, err := os.ReadFile(binaryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(binaryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileHash := sha256.Sum256(body)
+	entry, err := json.Marshal(struct {
+		Name   string `json:"name"`
+		Mode   uint32 `json:"mode"`
+		Size   int64  `json:"size"`
+		SHA256 string `json:"sha256"`
+	}{filepath.Base(binaryPath), uint32(info.Mode().Perm()), int64(len(body)), fmt.Sprintf("%x", fileHash)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setHash := sha256.Sum256(append(entry, '\n'))
+	return fmt.Sprintf("%x", setHash)
+}
+
 func TestBoxSetupRecoversInterruptedWriteBeforePlatformRefusal(t *testing.T) {
 	root := t.TempDir()
 	if err := safefile.ProtectDirectory(root); err != nil {
@@ -243,20 +267,22 @@ func TestBoxSetupRecoversInterruptedWriteBeforePlatformRefusal(t *testing.T) {
 	recordHash := sha256.Sum256(record)
 	absent := map[string]any{"exists": false, "mode": os.FileMode(0), "bytes": []byte(nil)}
 	journal := map[string]any{
-		"version":          2,
-		"config_path":      configPath,
-		"config_sha256":    fmt.Sprintf("%x", priorHash),
-		"config":           map[string]any{"exists": true, "mode": os.FileMode(0o600), "bytes": prior},
-		"backup":           absent,
-		"record":           absent,
-		"generation":       absent,
-		"candidate":        map[string]any{"exists": true, "mode": os.FileMode(0o600), "sha256": fmt.Sprintf("%x", candidateHash)},
-		"backup_after":     map[string]any{"exists": true, "mode": os.FileMode(0o600), "sha256": fmt.Sprintf("%x", priorHash)},
-		"record_after":     map[string]any{"exists": true, "mode": os.FileMode(0o600), "sha256": fmt.Sprintf("%x", recordHash)},
-		"generation_after": map[string]any{"counter": 1, "previous_sha256": "", "reset": true},
-		"had_binary":       false,
-		"stage_dir":        stageDir,
-		"extra":            []string(nil),
+		"version":             3,
+		"config_path":         configPath,
+		"config_sha256":       fmt.Sprintf("%x", priorHash),
+		"config":              map[string]any{"exists": true, "mode": os.FileMode(0o600), "bytes": prior},
+		"backup":              absent,
+		"record":              absent,
+		"generation":          absent,
+		"candidate":           map[string]any{"exists": true, "mode": os.FileMode(0o600), "sha256": fmt.Sprintf("%x", candidateHash)},
+		"backup_after":        map[string]any{"exists": true, "mode": os.FileMode(0o600), "sha256": fmt.Sprintf("%x", priorHash)},
+		"record_after":        map[string]any{"exists": true, "mode": os.FileMode(0o600), "sha256": fmt.Sprintf("%x", recordHash)},
+		"generation_after":    map[string]any{"counter": 1, "previous_sha256": "", "reset": true},
+		"stage_binary_sha256": syntheticBoxSetDigest(t, filepath.Join(binaryDir, "box")),
+		"prior_binary_sha256": "",
+		"had_binary":          false,
+		"stage_dir":           stageDir,
+		"extra":               []string(nil),
 	}
 	raw, err := json.Marshal(journal)
 	if err != nil {
@@ -323,14 +349,15 @@ func TestBoxSetupRefusesLaterConfigBeforePlatformRefusal(t *testing.T) {
 	candidateHash := sha256.Sum256(candidate)
 	absent := map[string]any{"exists": false, "mode": os.FileMode(0), "bytes": []byte(nil)}
 	journal := map[string]any{
-		"version": 2, "config_path": configPath, "config_sha256": fmt.Sprintf("%x", priorHash),
+		"version": 3, "config_path": configPath, "config_sha256": fmt.Sprintf("%x", priorHash),
 		"config": map[string]any{"exists": true, "mode": os.FileMode(0o600), "bytes": prior},
 		"backup": absent, "record": absent, "generation": absent,
-		"candidate":        map[string]any{"exists": true, "mode": os.FileMode(0o600), "sha256": fmt.Sprintf("%x", candidateHash)},
-		"backup_after":     map[string]any{"exists": false, "mode": os.FileMode(0), "sha256": ""},
-		"record_after":     map[string]any{"exists": false, "mode": os.FileMode(0), "sha256": ""},
-		"generation_after": map[string]any{"counter": 1, "previous_sha256": "", "reset": true},
-		"had_binary":       false, "stage_dir": filepath.Join(sandboxDir, ".box-stage-interrupted"),
+		"candidate":           map[string]any{"exists": true, "mode": os.FileMode(0o600), "sha256": fmt.Sprintf("%x", candidateHash)},
+		"backup_after":        map[string]any{"exists": false, "mode": os.FileMode(0), "sha256": ""},
+		"record_after":        map[string]any{"exists": false, "mode": os.FileMode(0), "sha256": ""},
+		"generation_after":    map[string]any{"counter": 1, "previous_sha256": "", "reset": true},
+		"stage_binary_sha256": strings.Repeat("0", 64), "prior_binary_sha256": "",
+		"had_binary": false, "stage_dir": filepath.Join(sandboxDir, ".box-stage-interrupted"),
 		"extra": []string(nil),
 	}
 	raw, err := json.Marshal(journal)

@@ -32,13 +32,18 @@ import (
 func seedRecoveryJournal(t *testing.T, in Input, prior []byte) string {
 	t.Helper()
 	path := filepath.Join(in.DataDir, "sandbox", journalName)
+	stageDigest, _, err := binarySetDigest(in.StageDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	j := journal{
 		Version: journalVersion, ConfigPath: in.ConfigPath,
-		ConfigSHA256:    cfgtxn.SHA256Hex(prior),
-		Config:          fileState{Exists: true, Mode: 0o600, Bytes: prior},
-		Candidate:       fingerprint(fileState{Exists: true, Mode: 0o600, Bytes: prior}),
-		GenerationAfter: generationExpectation{Counter: 1, Reset: true},
-		StageDir:        in.StageDir,
+		ConfigSHA256:      cfgtxn.SHA256Hex(prior),
+		Config:            fileState{Exists: true, Mode: 0o600, Bytes: prior},
+		Candidate:         fingerprint(fileState{Exists: true, Mode: 0o600, Bytes: prior}),
+		GenerationAfter:   generationExpectation{Counter: 1, Reset: true},
+		StageBinarySHA256: stageDigest,
+		StageDir:          in.StageDir,
 	}
 	if err := writeJournal(path, j); err != nil {
 		t.Fatal(err)
@@ -89,8 +94,17 @@ func TestBoxSetupRecoveryRejectsMissingSavedStateWithoutChangingPriorFiles(t *te
 					t.Fatal(err)
 				}
 			}
+			stageDigest, _, err := binarySetDigest(in.StageDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			priorDigest, _, err := binarySetDigest(filepath.Dir(in.BinaryPath))
+			if err != nil {
+				t.Fatal(err)
+			}
 			j := journal{Version: journalVersion, ConfigPath: in.ConfigPath,
-				ConfigSHA256: cfgtxn.SHA256Hex(before[in.ConfigPath]), StageDir: in.StageDir, HadBinary: true}
+				ConfigSHA256: cfgtxn.SHA256Hex(before[in.ConfigPath]), StageDir: in.StageDir, HadBinary: true,
+				StageBinarySHA256: stageDigest, PriorBinarySHA256: priorDigest}
 			j.Config = fileState{Exists: true, Mode: 0o640, Bytes: before[in.ConfigPath]}
 			j.Backup = fileState{Exists: true, Mode: 0o640, Bytes: before[paths[1]]}
 			j.Record = fileState{Exists: true, Mode: 0o640, Bytes: before[paths[2]]}
@@ -224,6 +238,10 @@ func TestBoxSetupRecoveryRejectsExternalSideRecordBeforeRestore(t *testing.T) {
 		Candidate:       fingerprint(fileState{Exists: true, Mode: 0o600, Bytes: original}),
 		GenerationAfter: generationExpectation{Counter: 1, Reset: true},
 		StageDir:        in.StageDir, Extra: []string{outside},
+	}
+	j.StageBinarySHA256, _, err = binarySetDigest(in.StageDir)
+	if err != nil {
+		t.Fatal(err)
 	}
 	journalPath := filepath.Join(in.DataDir, "sandbox", journalName)
 	if err := writeJournal(journalPath, j); err != nil {

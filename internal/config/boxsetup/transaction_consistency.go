@@ -36,10 +36,14 @@ func validFingerprint(fp fileFingerprint) bool {
 	if !fp.Exists {
 		return fp.Mode == 0 && fp.SHA256 == ""
 	}
-	if fp.Mode&^0o777 != 0 || len(fp.SHA256) != 64 {
+	return fp.Mode&^0o777 == 0 && validSHA256Hex(fp.SHA256)
+}
+
+func validSHA256Hex(value string) bool {
+	if len(value) != 64 {
 		return false
 	}
-	decoded, err := hex.DecodeString(fp.SHA256)
+	decoded, err := hex.DecodeString(value)
 	return err == nil && len(decoded) == 32
 }
 

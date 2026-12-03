@@ -74,6 +74,10 @@ func TestBoxSetupRecoveryRefusesPublicOrLinkedJournalPath(t *testing.T) {
 
 func TestBoxSetupRecoveryRefusesLinkedAncestorOnly(t *testing.T) {
 	in := setupInput(t, false)
+	stageDigest, _, err := binarySetDigest(in.StageDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	root := filepath.Dir(in.DataDir)
 	alias := filepath.Join(filepath.Dir(root), "linked-ancestor-only")
 	if err := os.Symlink(root, alias); err != nil {
@@ -91,7 +95,7 @@ func TestBoxSetupRecoveryRefusesLinkedAncestorOnly(t *testing.T) {
 	j := journal{Version: journalVersion, ConfigPath: in.ConfigPath,
 		ConfigSHA256: cfgtxn.SHA256Hex(prior.Bytes), Config: prior,
 		Candidate: fingerprint(prior), GenerationAfter: generationExpectation{Counter: 1, Reset: true},
-		StageDir: in.StageDir}
+		StageDir: in.StageDir, StageBinarySHA256: stageDigest}
 	if err := writeJournal(realJournalPath, j); err != nil {
 		t.Fatal(err)
 	}
