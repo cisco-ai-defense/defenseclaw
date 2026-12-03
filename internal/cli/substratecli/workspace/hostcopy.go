@@ -63,6 +63,7 @@ import (
 	"time"
 
 	osw "github.com/defenseclaw/defenseclaw/internal/openshell/workspace"
+	"github.com/defenseclaw/defenseclaw/internal/procidentity"
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/relay"
 )
@@ -71,6 +72,43 @@ import (
 // operating system the OpenShell copy pipeline does not support. Tests set
 // it on any OS.
 var hostCopy = runtime.GOOS == "windows"
+
+// sweepHostStages reclaims stages whose creating process has exited. The
+// process start identity prevents a reused PID from preserving an old copy.
+// A stage without a marker may still be under construction by another run.
+func sweepHostStages(dataDir string) {
+	entries, err := os.ReadDir(hostDir(dataDir))
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), ".preflight-") {
+			continue
+		}
+		dir := filepath.Join(hostDir(dataDir), entry.Name())
+		b, err := os.ReadFile(filepath.Join(dir, ".owner"))
+		if err != nil {
+			// Older stages have no marker. Leave any recent or in-progress
+			// stage alone; a later start will remove it.
+			if info, statErr := entry.Info(); statErr == nil && time.Since(info.ModTime()) > time.Hour {
+				_ = os.RemoveAll(dir)
+			}
+			continue
+		}
+		fields := strings.SplitN(string(b), "\n", 2)
+		if len(fields) != 2 || fields[1] == "" {
+			continue
+		}
+		pid, err := strconv.Atoi(fields[0])
+		if err != nil {
+			continue
+		}
+		identity, ok := procidentity.Of(pid)
+		if !ok || identity != fields[1] {
+			_ = os.RemoveAll(dir)
+		}
+	}
+}
 
 // UsesHostCopy reports whether copies on this system are host copies (no
 // git history in the actor).
@@ -404,8 +442,18 @@ func prepareHostUpload(ctx context.Context, opts StartOptions, summary *osw.Copy
 	if err := safefile.ProtectDirectory(hostDir(opts.DataDir)); err != nil {
 		return nil, err
 	}
+	sweepHostStages(opts.DataDir)
 	dir, err := os.MkdirTemp(hostDir(opts.DataDir), ".preflight-")
 	if err != nil {
+		return nil, err
+	}
+	identity, ok := procidentity.Of(os.Getpid())
+	if !ok {
+		_ = os.RemoveAll(dir)
+		return nil, errors.New("could not identify the upload stage owner")
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".owner"), []byte(strconv.Itoa(os.Getpid())+"\n"+identity), 0o600); err != nil {
+		_ = os.RemoveAll(dir)
 		return nil, err
 	}
 	p := &hostUpload{dir: dir, project: project, folder: hostFolderName(project),

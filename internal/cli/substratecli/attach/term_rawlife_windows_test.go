@@ -111,6 +111,7 @@ func rawLifeHelper(mode string) int {
 		// As newAttacher and once do: the keyboard, then raw mode and the
 		// reader for the connection, then the relay greeting (hold).
 		term, hub = openKeyboard(in, out)
+		time.Sleep(300 * time.Millisecond) // catch a reader started before raw mode
 		if term.startReading(hub) != nil {
 			return 4
 		}

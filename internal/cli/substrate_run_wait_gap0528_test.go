@@ -186,9 +186,14 @@ func TestRunOnAFullPoolStagesTheFolderOnce(t *testing.T) {
 		},
 		"POST actors": func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
+			if creates.Add(1) == 4 {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"Bad Request"}`))
+				return
+			}
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte(`{"error":"Service Unavailable","reason":"no_free_worker"}`))
-			if creates.Add(1) == 3 {
+			if creates.Load() == 3 {
 				cancel()
 			}
 		},
@@ -241,5 +246,14 @@ func TestRunOnAFullPoolStagesTheFolderOnce(t *testing.T) {
 	}
 	if n := strings.Count(errb.String(), "Upload: "); n != 1 || limits.Load() != 1 {
 		t.Fatalf("%d Upload lines and %d upload-limit reads over 3 tries, want 1 and 1; stderr %q", n, limits.Load(), errb.String())
+	}
+	if f.staged == nil {
+		t.Fatal("the full-pool refusal discarded the staged copy needed for retry")
+	}
+	// The next result is not retryable. It must release the retained stage
+	// before the run could spend time attached to an agent.
+	_, err = substrateCreate(t.Context(), cmd, s, target, f, api.CreateRequest{Name: "fix"}, project)
+	if err == nil || f.staged != nil {
+		t.Fatalf("non-retryable create: error %v, staged copy retained %t", err, f.staged != nil)
 	}
 }
