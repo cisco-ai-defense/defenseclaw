@@ -2409,6 +2409,20 @@ class SandboxOpenShellConfig:
 
 
 @dataclass
+class SandboxBoxDecisionLogConfig:
+    allows: bool = False
+
+
+@dataclass
+class SandboxBoxConfig:
+    """Preview Strands Box settings in a config_version 10 sandbox block."""
+
+    binary: str = ""
+    data_dir: str = ""
+    decision_log: SandboxBoxDecisionLogConfig = field(default_factory=SandboxBoxDecisionLogConfig)
+
+
+@dataclass
 class SandboxConfig:
     """The sandbox integration (``sandbox:``; ``openshell:`` before
     config_version 10, which the loader maps in memory).
@@ -2446,6 +2460,7 @@ class SandboxConfig:
     mcp: SandboxMCPConfig = field(default_factory=SandboxMCPConfig)
     admin: SandboxAdminConfig = field(default_factory=SandboxAdminConfig)
     openshell: SandboxOpenShellConfig = field(default_factory=SandboxOpenShellConfig)
+    box: SandboxBoxConfig = field(default_factory=SandboxBoxConfig)
 
     def effective_ingress_port(self, api_port: int) -> int:
         """Sandbox hook ingress port; 0 means ``api_port + 1``."""
@@ -9131,6 +9146,8 @@ def _merge_sandbox(raw: dict[str, Any] | None, data_dir: str = "") -> SandboxCon
     """
     raw = _openshell_mapping(raw)
     backend = _openshell_mapping(raw.get("openshell"))
+    box = _openshell_mapping(raw.get("box"))
+    box_decision_log = _openshell_mapping(box.get("decision_log"))
     pack_dir_default = os.path.join(data_dir, "policies", "sandbox") if data_dir else ""
     gateway = _openshell_mapping(backend.get("gateway"))
     workdir = _openshell_mapping(raw.get("workdir"))
@@ -9199,6 +9216,13 @@ def _merge_sandbox(raw: dict[str, Any] | None, data_dir: str = "") -> SandboxCon
             upstream_telemetry=_coerce_bool(backend.get("upstream_telemetry", False)),
             token_delivery=_openshell_str(backend.get("token_delivery")) or "provider",
             trusted_ca_bundle=_openshell_str(backend.get("trusted_ca_bundle")),
+        ),
+        box=SandboxBoxConfig(
+            binary=_openshell_str(box.get("binary")),
+            data_dir=_openshell_str(box.get("data_dir")),
+            decision_log=SandboxBoxDecisionLogConfig(
+                allows=_coerce_bool(box_decision_log.get("allows", False)),
+            ),
         ),
     )
 

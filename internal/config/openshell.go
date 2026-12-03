@@ -190,6 +190,24 @@ type SandboxConfig struct {
 	// OpenShell holds the keys only the NVIDIA OpenShell 0.1.x backend reads
 	// (sandbox.openshell).
 	OpenShell SandboxOpenShellConfig `mapstructure:"openshell" yaml:"openshell,omitempty"`
+	// Box holds the keys only the Strands Box backend reads. These keys have
+	// no config_version 9 representation.
+	Box SandboxBoxConfig `mapstructure:"box" yaml:"box,omitempty"`
+}
+
+// SandboxBoxConfig is sandbox.box in a config_version 10 document. Neither
+// the configured binary nor the data dir grants an agent access by itself:
+// setup and every launch verify the release pin and private path boundaries.
+type SandboxBoxConfig struct {
+	Binary      string                      `mapstructure:"binary" yaml:"binary,omitempty"`
+	DataDir     string                      `mapstructure:"data_dir" yaml:"data_dir,omitempty"`
+	DecisionLog SandboxBoxDecisionLogConfig `mapstructure:"decision_log" yaml:"decision_log,omitempty"`
+}
+
+// SandboxBoxDecisionLogConfig controls optional Box allow records; denies
+// are always recorded and cannot be switched off.
+type SandboxBoxDecisionLogConfig struct {
+	Allows bool `mapstructure:"allows" yaml:"allows,omitempty"`
 }
 
 // SandboxOpenShellConfig is sandbox.openshell: the keys only the OpenShell
@@ -1139,6 +1157,11 @@ func (o *SandboxConfig) Validate() error {
 		}
 	}
 	check(validateOpenShellBinary(o.OpenShell.Binary))
+	for _, p := range []struct{ name, value string }{{"box.binary", o.Box.Binary}, {"box.data_dir", o.Box.DataDir}} {
+		if p.value != "" && (!filepath.IsAbs(p.value) || filepath.Clean(p.value) != p.value) {
+			check(fmt.Errorf("%s must be an absolute, clean path", p.name))
+		}
+	}
 	check(validateOpenShellTrustedCABundle(o.OpenShell.TrustedCABundle))
 	check(validateOpenShellPort("ingress_port", o.IngressPort, true))
 	check(validateOpenShellPort("egress_port", o.OpenShell.EgressPort, true))

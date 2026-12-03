@@ -275,11 +275,28 @@
         "admin": { "$ref": "#/$defs/openShell/properties/admin" },
         "backend": {
           "type": "string",
-          "enum": ["openshell"],
+          "enum": ["openshell", "box"],
           "default": "openshell",
           "description": "The sandbox backend `sandbox setup` and `sandbox run` use when no --backend is given. Restart-required; running sandboxes keep the backend they started with."
         },
-        "openshell": { "$ref": "#/$defs/sandboxOpenShell" }
+        "openshell": { "$ref": "#/$defs/sandboxOpenShell" },
+        "box": { "$ref": "#/$defs/sandboxBox" }
+      }
+    },
+    "sandboxBox": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Preview Strands Box settings; only config_version 10 may hold this block.",
+      "properties": {
+        "binary": { "type": "string", "description": "Custom Box executable path. The SHA-256 release pin is checked before setup and every launch." },
+        "data_dir": { "type": "string", "description": "Private Box data root, validated for ownership, symlinks and grant overlap before launch." },
+        "decision_log": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "allows": { "type": "boolean", "default": false }
+          }
+        }
       }
     },
     "sandboxOpenShell": {
