@@ -71,7 +71,15 @@ DET111_CASES=$C DET111_SEEDS=$here/seeds-a64bfdb931.txt DET111_BENIGN_CASES=$in/
   bash $here/det111-run-v5.sh "$out" "$n" > "$out/run.log" 2>&1 &
 run_pid=$!
 wait "$run_pid"; run=$?; run_pid=
-tail -n 1 "$out/run.log"
+# The runner may print a cleanup summary after its count line. Require exactly
+# one count line and forward it for the no-loss predicate.
+mapfile -t run_lines < <(grep -a '^DET111RUN ' "$out/run.log")
+if [ "${#run_lines[@]}" = 1 ]; then
+  echo "${run_lines[0]}"
+else
+  echo "DET111GEN FAIL expected one DET111RUN line, got ${#run_lines[@]}" >&2
+  run=1
+fi
 if [ "$run" = 0 ]; then
   python3 $here/det111cmp.py props "$out" --out "$out/props.tsv" > "$out/props.txt" 2>&1; echo "props rc=$? (evidence only)"
 fi
