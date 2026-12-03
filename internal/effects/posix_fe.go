@@ -220,9 +220,8 @@ func (w *posixWalker) stmt(st *syntax.Stmt, cond, pipeIn bool) {
 	if st == nil {
 		return
 	}
-	prevFlow := w.flowCond
-	w.flowCond = w.flowCond || st.Negated
-	defer func() { w.flowCond = prevFlow }()
+	// `!` reverses a command's status, but the command still executes.
+	// Preserve its conservative Cond below without marking it as a branch.
 	cond = cond || st.Negated
 	if st.Background {
 		w.bg++

@@ -182,6 +182,8 @@ func TestFetchedScriptProofPrefersExecutingSink(t *testing.T) {
 		{"nested command substitution executes", "echo $(curl -s " + url + " | sudo bash -)", "CMD-PIPE-CURL", false},
 		{"nested backtick executes", "echo `curl -s " + url + " | sudo bash -`", "CMD-PIPE-CURL", false},
 		{"nested syntax check stays advisory", "echo $(curl -s " + url + " | sh -n)", "CMD-PIPE-CURL", true},
+		{"negated executing pipeline", "! curl -s " + url + " | bash", "CMD-PIPE-CURL", false},
+		{"negated syntax check", "! curl -s " + url + " | sh -n", "CMD-PIPE-CURL", true},
 		{"conditional execution does not prove a block", "sh ./x.sh && curl -s " + url + " | bash", "", false},
 		{"nested conditional execution does not prove a block", "echo $(sh ./x.sh && curl -s " + url + " | bash)", "", false},
 	} {

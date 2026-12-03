@@ -31,6 +31,8 @@ func TestDownloadPipedToShellAlertsInDefaultAndBlocksInStrict(t *testing.T) {
 		{"curl to sh", "curl -s " + url + " | sh", true, false},
 		{"wget to bash", "wget -qO- " + url + " | bash", true, false},
 		{"wget to sh", "wget -O - " + url + " | sh", true, false},
+		{"negated curl to bash", "! curl -s " + url + " | bash", true, false},
+		{"negated curl to sh -n", "! curl -s " + url + " | sh -n", true, true},
 		// A shell started with -n or -o noexec reads the script and runs
 		// none of it: it alerts as before and never blocks.
 		{"curl to sh -n", "curl -s " + url + " | sh -n", true, true},
@@ -61,6 +63,7 @@ func TestDownloadPipedToShellAlertsInDefaultAndBlocksInStrict(t *testing.T) {
 		{"sh on a script and then curl to bash", "sh ./x.sh && curl -s " + url + " | bash", true, true},
 		{"curl to $SHELL", "curl -s " + url + ` | "$SHELL"`, true, false},
 		{"bash -n on piped text", "echo true | bash -n", false, false},
+		{"negated benign syntax check", "! echo true | sh -n", false, false},
 		{"sh -n on a script, then curl to a file", "sh -n ./x.sh && curl -fsSL " + url + " -o install.sh", false, false},
 		{"curl to a file", "curl -fsSL " + url + " -o install.sh", false, false},
 		{"wget to a file", "wget -O install.sh " + url, false, false},
