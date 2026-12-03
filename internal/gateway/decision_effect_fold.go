@@ -112,8 +112,9 @@ func findingEnforcementRank(f RuleFinding) int {
 // -EncodedCommand body with control blanks, GAP-1199; an evaluated loop
 // header, GAP-1550; the nested decoded persistence finding of gap-1576
 // f11/f12), so f stands beside it (rel-1-0-10:GAP-1984). A 1.0.10 finding
-// that grades the set lower than f still takes f (its own 1.0.10 cell,
-// ruling A), and so does one that acts on its own.
+// that grades the set lower than f normally takes the legacy cell. The
+// PATH-SSH-DIR reading cannot carry the protected-key effect: its HIGH
+// directory grade must not lower the effect's CRITICAL key-write grade.
 //
 // Fold targets are the findings of 1.0.10's own readings. A finding of a
 // reading 1.0.10 did not have (floorRaiseOnly: the -EncodedCommand body
@@ -129,7 +130,8 @@ func foldTargetsFor(f RuleFinding, other []RuleFinding) []decide.Finding {
 		if isEffectFinding(g) || g.floorRaiseOnly {
 			continue
 		}
-		if _, gs := verdictSeverity(g); strong && gs >= sev && findingEnforcementRank(g) == 1 {
+		protectSSHKeyEffect := f.RuleID == "effect.protected_target_restricted" && g.RuleID == "PATH-SSH-DIR"
+		if _, gs := verdictSeverity(g); (gs < sev && protectSSHKeyEffect) || strong && gs >= sev && findingEnforcementRank(g) == 1 {
 			continue
 		}
 		out = append(out, decideFinding(g))
