@@ -1,5 +1,5 @@
 # Candidate DefenseClaw admin config, rendered per ring by defenseclaw-tetragon.yml.
-# Merge the ai_discovery and enterprise.tetragon parts into the config you already push.
+# Merge the ai_discovery and enterprise.kernel parts into the config you already push.
 config_version: 9
 deployment_mode: managed_enterprise
 data_dir: /var/lib/defenseclaw
@@ -19,7 +19,7 @@ ai_discovery:
     enable_host_plane: true      # Plane C; without it the Tetragon mode is off
 enterprise:
   profile: standalone
-  tetragon:
+  kernel:
     mode: "{{ defenseclaw_tetragon_mode | default('consume') }}"                # consume | observe | enforce | off
     customer_events: "{{ defenseclaw_tetragon_customer_events | default('agent') }}"       # your policies' events from AI agents: agent | off
 {% if defenseclaw_tetragon_burn_in | default('') | string != '' %}

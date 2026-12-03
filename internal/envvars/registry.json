@@ -6231,6 +6231,46 @@
       "since": "1.0.0"
     },
     {
+      "name": "DEFENSECLAW_TEST_COPILOT_ENGINE_PROBE",
+      "category": "test_fixture",
+      "purpose": "Selects the Copilot local-hook probe child in the Linux engine-binding test.",
+      "default": "unset",
+      "accepted_values": [
+        "1",
+        "unset"
+      ],
+      "security_impact": "none",
+      "surface_in_doctor": false,
+      "managed": "ignore",
+      "consumers": [
+        {
+          "location": "internal/hookcli/hook_copilot_engine_linux_test.go",
+          "description": "Test-only probe child selector"
+        }
+      ],
+      "since": "1.0.12"
+    },
+    {
+      "name": "DEFENSECLAW_TEST_COPILOT_ENGINE_PROBE_SLACK",
+      "category": "test_fixture",
+      "purpose": "Sets the change-time slack of the Copilot local-hook probe child during the Linux engine-binding test.",
+      "default": "unset",
+      "accepted_values": [
+        "Go duration",
+        "unset"
+      ],
+      "security_impact": "none",
+      "surface_in_doctor": false,
+      "managed": "ignore",
+      "consumers": [
+        {
+          "location": "internal/hookcli/hook_copilot_engine_linux_test.go",
+          "description": "Test-only probe change-time slack"
+        }
+      ],
+      "since": "1.0.12"
+    },
+    {
       "name": "DEFENSECLAW_TEST_CODEX_MANAGED_DATA",
       "category": "test_fixture",
       "purpose": "Passes the isolated Codex managed data root from the Windows connector-reconcile Go test to its re-execed subprocess so the child resolves managed-Codex artifacts under t.TempDir().",
