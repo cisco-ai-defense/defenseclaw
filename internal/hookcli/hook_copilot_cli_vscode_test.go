@@ -296,6 +296,65 @@ func TestCopilotCLILocalHookSkipIsBoundToTheRunningEngine(t *testing.T) {
 	})
 }
 
+// Every engine file's change time counts: the executable, the manifest, the
+// executable's folder and the manifest's folder (another folder for the SDK
+// runtime) must each have last changed copilotEngineChangeSlack or more
+// before the agent started. One of them changed later, or a change exactly
+// at that limit, evaluates the call.
+func TestCopilotEngineChangeTimesOfEveryEngineFile(t *testing.T) {
+	future := time.Now().Add(2 * time.Hour).Truncate(time.Second)
+	for _, tc := range []struct{ name, pkgDir, exeRel, manifest string }{
+		{"CLI", "copilot-linux-x64", "copilot", copilotTestManifest("@github/copilot-linux-x64", "1.0.60")},
+		{"SDK runtime", "copilot-sdk-linux-x64", "prebuilds/linux-x64/copilot-runtime", copilotTestManifest("@github/copilot-sdk-linux-x64", "1.0.13")},
+	} {
+		install := func(t *testing.T) (exe, manifest string, files map[string]string) {
+			t.Helper()
+			exe = copilotTestEngine(t, tc.pkgDir, tc.exeRel, tc.manifest)
+			manifest, ok := copilotEngineManifest(exe)
+			if !ok {
+				t.Fatalf("%s: the test install is not a skip candidate", exe)
+			}
+			return exe, manifest, map[string]string{
+				"executable": exe, "manifest": manifest,
+				"executable folder": filepath.Dir(exe), "manifest folder": filepath.Dir(manifest),
+			}
+		}
+		touch := func(t *testing.T, path string) {
+			t.Helper()
+			if err := os.Chtimes(path, future, future); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, which := range []string{"executable", "manifest", "executable folder", "manifest folder"} {
+			t.Run(tc.name+" "+which+" changed after the start", func(t *testing.T) {
+				exe, manifest, files := install(t)
+				engine := copilotRunningEngine{path: exe, started: future.Add(-time.Minute)}
+				if !copilotEngineUnchangedSinceStart(engine, exe, manifest) {
+					t.Fatal("an install that predates the start must count as unchanged")
+				}
+				touch(t, files[which])
+				if copilotEngineUnchangedSinceStart(engine, exe, manifest) {
+					t.Fatalf("the %s changed after the agent started, and the skip kept it", which)
+				}
+			})
+		}
+		t.Run(tc.name+" change exactly at the slack limit", func(t *testing.T) {
+			exe, manifest, files := install(t)
+			for _, path := range files {
+				touch(t, path)
+			}
+			engine := copilotRunningEngine{path: exe, started: future.Add(copilotEngineChangeSlack)}
+			if copilotEngineUnchangedSinceStart(engine, exe, manifest) {
+				t.Fatal("a change exactly copilotEngineChangeSlack before the start must be evaluated")
+			}
+			engine.started = engine.started.Add(time.Nanosecond)
+			if !copilotEngineUnchangedSinceStart(engine, exe, manifest) {
+				t.Fatal("a change just over copilotEngineChangeSlack before the start must keep the skip")
+			}
+		})
+	}
+}
+
 // The skip needs an install the hook's account cannot write: the lock check
 // sees the executable and its manifest, and a user-owned install (every
 // test install, as Windows npm, Homebrew node and nvm installs are) is

@@ -68,3 +68,23 @@ func TestEngineRunsImageFollowsTheRunningInode(t *testing.T) {
 		t.Fatalf("a missing path: RunsImage = %v, %v", same, known)
 	}
 }
+
+// A start time counted in another boot (its boot ID is not the current one)
+// has no wall-clock time: it is zero, as an unknown start is, so a caller
+// that compares change times with it evaluates.
+func TestEngineWallStartOfAnotherBootIsUnknown(t *testing.T) {
+	lookup, done := newLookup()
+	defer done()
+	self, err := lookup(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wallStart(self).IsZero() {
+		t.Fatal("the start of this process in this boot must be known")
+	}
+	other := self
+	other.Boot += "-another-boot"
+	if started := wallStart(other); !started.IsZero() {
+		t.Fatalf("a start counted in another boot has wall start %v, want zero", started)
+	}
+}

@@ -20,6 +20,17 @@ import (
 // The events the gateway answered show which hook surfaces an agent build
 // really delivers (Cursor Agent CLI builds that send no beforeSubmitPrompt).
 //
+// Both halves come only from the gateway's own handling of a hook call: a
+// refusal from the contract check that refused it (noteRefused, called by
+// recordConnectorHookRejection), an answer from the verdict it served for a
+// call that passed that check (noteAnswered, called by
+// finalizeAgentHookAnswer with the connector of the route and the event it
+// parsed). No other audit row counts, whatever its labels: a refusal report
+// of an unenrolled account (whose connector and event are the account's own
+// labels), a caller-gone or evicted delivery, a synthesized event or a
+// foreign-session denial is not an event the gateway answered, so it neither
+// clears a refusal nor shows that an agent build delivers an event.
+//
 // The record is in memory only and starts empty with the gateway. It counts
 // labels, never bodies, and is bounded: hookEventConnectorMax connectors and
 // hookEventPerConnectorMax events or refusal keys per connector; later new
@@ -96,16 +107,11 @@ func newHookEventRecord(now func() time.Time) *hookEventRecord {
 // hookEvents is the process record of the gateway.
 var hookEvents = newHookEventRecord(nil)
 
-// note records one hook audit outcome: an answered event ("ok") or a
-// contract refusal ("rejected" with a reason in hookEventContractRefusals).
-// Every other outcome is not recorded. An answered event drops the earlier
-// refusals of the same connector and event, whatever their reason.
-func (h *hookEventRecord) note(connector, event, result, reason string) {
+// noteAnswered records that the gateway answered connector's event, and drops
+// the earlier refusals of the same connector and event, whatever their
+// reason. Only finalizeAgentHookAnswer calls it.
+func (h *hookEventRecord) noteAnswered(connector, event string) {
 	if h == nil || connector == "" || event == "" {
-		return
-	}
-	refusal := result == "rejected" && hookEventContractRefusals[reason]
-	if result != "ok" && !refusal {
 		return
 	}
 	h.mu.Lock()
@@ -114,18 +120,30 @@ func (h *hookEventRecord) note(connector, event, result, reason string) {
 		h.dropped++
 		return
 	}
-	if !refusal {
-		h.clearRefusalsLocked(connector, event)
-		events := h.answered[connector]
-		if events == nil {
-			events = map[string]bool{}
-			h.answered[connector] = events
-		}
-		if !events[event] && len(events) >= hookEventPerConnectorMax {
-			h.dropped++
-			return
-		}
-		events[event] = true
+	h.clearRefusalsLocked(connector, event)
+	events := h.answered[connector]
+	if events == nil {
+		events = map[string]bool{}
+		h.answered[connector] = events
+	}
+	if !events[event] && len(events) >= hookEventPerConnectorMax {
+		h.dropped++
+		return
+	}
+	events[event] = true
+}
+
+// noteRefused records a refusal of connector's event whose reason is in
+// hookEventContractRefusals; any other refusal reason is not recorded. Only
+// recordConnectorHookRejection calls it.
+func (h *hookEventRecord) noteRefused(connector, event, reason string) {
+	if h == nil || connector == "" || event == "" || !hookEventContractRefusals[reason] {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.knownConnectorLocked(connector) {
+		h.dropped++
 		return
 	}
 	key := hookEventRefusalKey{connector, event, reason}

@@ -22,7 +22,13 @@ import (
 	"time"
 )
 
-const copilotEngineProbeEnv = "DEFENSECLAW_TEST_COPILOT_ENGINE_PROBE"
+const (
+	copilotEngineProbeEnv = "DEFENSECLAW_TEST_COPILOT_ENGINE_PROBE"
+	// copilotEngineProbeSlackEnv sets the change slack of the probe child. A
+	// negative slack accepts changes made during the session, so only the
+	// running-image check can evaluate the call.
+	copilotEngineProbeSlackEnv = "DEFENSECLAW_TEST_COPILOT_ENGINE_PROBE_SLACK"
+)
 
 // TestCopilotLocalHookSkipProbeChild is the hook side of
 // TestCopilotLocalHookSkipUnderARunningAgent: it runs under the agent
@@ -36,6 +42,13 @@ func TestCopilotLocalHookSkipProbeChild(t *testing.T) {
 	hookCopilotCLIMachinePolicyInForce = func() bool { return true }
 	hookCopilotEngineFilesLocked = func(...string) bool { return true }
 	copilotEngineChangeSlack = 0
+	if v := os.Getenv(copilotEngineProbeSlackEnv); v != "" {
+		slack, err := time.ParseDuration(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		copilotEngineChangeSlack = slack
+	}
 	fmt.Printf("PROBE SKIP=%v\n", copilotCLIRunsVSCodeLocalHook("copilot", "vscode-local", true))
 }
 
@@ -72,6 +85,9 @@ func writeCopilotProbeManifest(t *testing.T, dir, version string) {
 // (the running inode is another file), an npm-style retire and re-extract,
 // or only a rewritten manifest during the session leave the Local file
 // evaluated: the version on disk no longer describes the running build.
+// With change times not counted (a negative slack), the running inode alone
+// still evaluates an engine renamed over the path: the real agent process
+// lookup gives the hook its running image.
 func TestCopilotLocalHookSkipUnderARunningAgent(t *testing.T) {
 	if os.Getenv(copilotEngineProbeEnv) == "1" {
 		return
@@ -87,13 +103,16 @@ func TestCopilotLocalHookSkipUnderARunningAgent(t *testing.T) {
 	for _, tc := range []struct {
 		mode, version string
 		skip          bool
+		slack         string
 	}{
-		{"unchanged 1.0.50", "1.0.50", false},
-		{"unchanged 1.0.60", "1.0.60", true},
-		{"engine renamed over and manifest 1.0.60", "1.0.50", false},
-		{"npm retire and re-extract 1.0.60", "1.0.50", false},
-		{"manifest rewritten to 1.0.60", "1.0.50", false},
-		{"manifest rewritten, same version", "1.0.60", false},
+		{"unchanged 1.0.50", "1.0.50", false, ""},
+		{"unchanged 1.0.60", "1.0.60", true, ""},
+		{"engine renamed over and manifest 1.0.60", "1.0.50", false, ""},
+		{"npm retire and re-extract 1.0.60", "1.0.50", false, ""},
+		{"manifest rewritten to 1.0.60", "1.0.50", false, ""},
+		{"manifest rewritten, same version", "1.0.60", false, ""},
+		{"unchanged 1.0.60, change times not counted", "1.0.60", true, "-1h"},
+		{"engine renamed over, change times not counted", "1.0.60", false, "-1h"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "lib", "node_modules", "@github", "copilot", "node_modules", "@github")
@@ -106,7 +125,7 @@ func TestCopilotLocalHookSkipUnderARunningAgent(t *testing.T) {
 			writeCopilotProbeManifest(t, dir, tc.version)
 			time.Sleep(150 * time.Millisecond) // the install predates the agent
 			cmd := exec.Command(engine, "-c", `read x; "$PROBE_SELF" -test.run '^TestCopilotLocalHookSkipProbeChild$' -test.count=1 -test.v; true`)
-			cmd.Env = append(os.Environ(), copilotEngineProbeEnv+"=1", "PROBE_SELF="+self)
+			cmd.Env = append(os.Environ(), copilotEngineProbeEnv+"=1", "PROBE_SELF="+self, copilotEngineProbeSlackEnv+"="+tc.slack)
 			stdin, err := cmd.StdinPipe()
 			if err != nil {
 				t.Fatal(err)

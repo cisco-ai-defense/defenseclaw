@@ -32,14 +32,13 @@ func freshHookEvents(t *testing.T, now func() time.Time) *hookEventRecord {
 func TestHookEventRecordCountsAnswersAndContractRefusals(t *testing.T) {
 	at := time.Date(2026, 12, 2, 16, 48, 57, 0, time.UTC)
 	h := newHookEventRecord(func() time.Time { return at })
-	h.note("copilot", "PreToolUse", "ok", "") // before the refusals: does not clear them
-	h.note("copilot", "PreToolUse", "rejected", "harness_event_mismatch")
-	h.note("copilot", "PreToolUse", "rejected", "harness_event_mismatch")
-	h.note("copilot", "UserPromptSubmit", "rejected", "harness_event_mismatch")
-	h.note("cursor", "beforeSubmitPrompt", "ok", "")
-	h.note("copilot", "unknown", "rejected", "invalid_json")   // not a contract refusal
-	h.note("copilot", "unknown", "rejected", "body_too_large") // not a contract refusal
-	h.note("copilot", "PreToolUse", "caller_gone", "")         // not an answer
+	h.noteAnswered("copilot", "PreToolUse") // before the refusals: does not clear them
+	h.noteRefused("copilot", "PreToolUse", "harness_event_mismatch")
+	h.noteRefused("copilot", "PreToolUse", "harness_event_mismatch")
+	h.noteRefused("copilot", "UserPromptSubmit", "harness_event_mismatch")
+	h.noteAnswered("cursor", "beforeSubmitPrompt")
+	h.noteRefused("copilot", "unknown", "invalid_json")   // not a contract refusal
+	h.noteRefused("copilot", "unknown", "body_too_large") // not a contract refusal
 	snap := h.snapshot()
 	if len(snap.Refused) != 2 || snap.Refused[0].Event != "PreToolUse" || snap.Refused[0].Count != 2 ||
 		!snap.Refused[0].Last.Equal(at) || snap.Refused[1].Event != "UserPromptSubmit" {
@@ -49,8 +48,8 @@ func TestHookEventRecordCountsAnswersAndContractRefusals(t *testing.T) {
 		t.Fatalf("answered = %+v", snap.Answered)
 	}
 	for i := 0; i < hookEventPerConnectorMax+10; i++ {
-		h.note("kiro", fmt.Sprintf("e%d", i), "ok", "")
-		h.note(fmt.Sprintf("c%d", i), "PreToolUse", "ok", "")
+		h.noteAnswered("kiro", fmt.Sprintf("e%d", i))
+		h.noteAnswered(fmt.Sprintf("c%d", i), "PreToolUse")
 	}
 	snap = h.snapshot()
 	if len(snap.Answered["kiro"]) != hookEventPerConnectorMax || len(snap.Answered) > hookEventConnectorMax || snap.Dropped == 0 {
@@ -67,21 +66,21 @@ func TestHookEventRecordCountsAnswersAndContractRefusals(t *testing.T) {
 func TestRefusedHookEventClearsOnceTheEventIsAnswered(t *testing.T) {
 	at := time.Date(2026, 12, 2, 16, 48, 57, 0, time.UTC)
 	h := newHookEventRecord(func() time.Time { return at })
-	h.note("copilot", "PreToolUse", "rejected", "harness_event_mismatch")
-	h.note("copilot", "PreToolUse", "rejected", "bound_event_mismatch")
-	h.note("copilot", "UserPromptSubmit", "rejected", "harness_event_mismatch")
-	h.note("codex", "PreToolUse", "rejected", "bound_event_mismatch")
-	h.note("copilot", "SessionStart", "ok", "")  // another event
-	h.note("claudecode", "PreToolUse", "ok", "") // another connector
+	h.noteRefused("copilot", "PreToolUse", "harness_event_mismatch")
+	h.noteRefused("copilot", "PreToolUse", "bound_event_mismatch")
+	h.noteRefused("copilot", "UserPromptSubmit", "harness_event_mismatch")
+	h.noteRefused("codex", "PreToolUse", "bound_event_mismatch")
+	h.noteAnswered("copilot", "SessionStart")  // another event
+	h.noteAnswered("claudecode", "PreToolUse") // another connector
 	if snap := h.snapshot(); len(snap.Refused) != 4 {
 		t.Fatalf("an answer to another event or connector cleared a refusal: %+v", snap.Refused)
 	}
-	h.note("copilot", "PreToolUse", "ok", "")
+	h.noteAnswered("copilot", "PreToolUse")
 	snap := h.snapshot()
 	if len(snap.Refused) != 2 || snap.Refused[0].Connector != "codex" || snap.Refused[1].Event != "UserPromptSubmit" {
 		t.Fatalf("after the answered PreToolUse: %+v", snap.Refused)
 	}
-	h.note("copilot", "userPromptSubmitted", "ok", "") // the CLI event of the Local UserPromptSubmit
+	h.noteAnswered("copilot", "userPromptSubmitted") // the CLI event of the Local UserPromptSubmit
 	if snap := h.snapshot(); len(snap.Refused) != 1 || snap.Refused[0].Connector != "codex" {
 		t.Fatalf("after the CLI's userPromptSubmitted: %+v", snap.Refused)
 	}
@@ -91,7 +90,7 @@ func TestRefusedHookEventClearsOnceTheEventIsAnswered(t *testing.T) {
 		t.Fatalf("verify after the copilot update: %+v", r.Warnings)
 	}
 	// A refusal seen again after its answer is reported again.
-	h.note("copilot", "PreToolUse", "rejected", "harness_event_mismatch")
+	h.noteRefused("copilot", "PreToolUse", "harness_event_mismatch")
 	if snap := h.snapshot(); len(snap.Refused) != 2 {
 		t.Fatalf("a new refusal after the answer: %+v", snap.Refused)
 	}
@@ -105,12 +104,43 @@ func TestRefusedHookEventClearsOnceTheEventIsAnswered(t *testing.T) {
 	}
 	// Room freed by cleared refusals is reused.
 	for i := 0; i < hookEventPerConnectorMax; i++ {
-		h.note("kiro", fmt.Sprintf("e%d", i), "rejected", "invalid_event")
-		h.note("kiro", fmt.Sprintf("e%d", i), "ok", "")
+		h.noteRefused("kiro", fmt.Sprintf("e%d", i), "invalid_event")
+		h.noteAnswered("kiro", fmt.Sprintf("e%d", i))
 	}
-	h.note("kiro", "PreToolUse", "rejected", "harness_event_mismatch")
+	h.noteRefused("kiro", "PreToolUse", "harness_event_mismatch")
 	if snap := h.snapshot(); len(snap.Refused) != 1 || snap.Dropped != 0 {
 		t.Fatalf("cleared refusals still take room: %+v dropped=%d", snap.Refused, snap.Dropped)
+	}
+	// Event names are matched without case.
+	h.noteAnswered("kiro", "pretooluse")
+	if snap := h.snapshot(); len(snap.Refused) != 0 {
+		t.Fatalf("an answer that differs only in case kept the refusal: %+v", snap.Refused)
+	}
+}
+
+// The room a connector's refusals take is freed when the 24 hour window
+// drops them, as when an answer clears them: a connector whose refusal keys
+// filled the record has its next refusals recorded again once the window has
+// passed.
+func TestRefusedHookEventWindowFreesRefusalRoom(t *testing.T) {
+	at := time.Date(2026, 12, 2, 16, 48, 57, 0, time.UTC)
+	h := newHookEventRecord(func() time.Time { return at })
+	for i := 0; i < hookEventPerConnectorMax; i++ {
+		h.noteRefused("kiro", fmt.Sprintf("e%d", i), "invalid_event")
+	}
+	h.noteRefused("kiro", "PreToolUse", "harness_event_mismatch")
+	if snap := h.snapshot(); len(snap.Refused) != hookEventPerConnectorMax || snap.Dropped != 1 {
+		t.Fatalf("a full connector: %d refusals, dropped=%d", len(snap.Refused), snap.Dropped)
+	}
+	at = at.Add(hookEventRefusalWindow)
+	if snap := h.snapshot(); len(snap.Refused) != 0 {
+		t.Fatalf("24 hours later: %+v", snap.Refused)
+	}
+	for i := 0; i < hookEventPerConnectorMax; i++ {
+		h.noteRefused("kiro", fmt.Sprintf("n%d", i), "invalid_event")
+	}
+	if snap := h.snapshot(); len(snap.Refused) != hookEventPerConnectorMax || snap.Dropped != 1 {
+		t.Fatalf("refusals after the window: %d recorded, dropped=%d (the window kept their room)", len(snap.Refused), snap.Dropped)
 	}
 }
 
