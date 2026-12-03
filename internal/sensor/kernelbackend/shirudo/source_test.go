@@ -423,6 +423,49 @@ func TestSourceFileCoverageExpiresAfterOtherMapsAndTime(t *testing.T) {
 	}
 }
 
+func TestSourceNewestShieldSnapshotWinsAcrossOnePoll(t *testing.T) {
+	for _, nativeFails := range []bool{false, true} {
+		for _, freshFirst := range []bool{false, true} {
+			name := "fresh-last"
+			if freshFirst {
+				name = "fresh-first"
+			}
+			if nativeFails {
+				name += "/native-unavailable"
+			} else {
+				name += "/native-available"
+			}
+			t.Run(name, func(t *testing.T) {
+				now := time.Unix(100, 0)
+				fresh := exportAt(t, now)
+				stale := exportAt(t, now.Add(-maxShieldSnapshotAge-time.Nanosecond))
+				batch := stale + fresh
+				if freshFirst {
+					batch = fresh + stale
+				}
+				path := filepath.Join(t.TempDir(), "export.jsonl")
+				writeFile(t, path, batch)
+				native := &fakeNative{events: make(chan plane.Event)}
+				if nativeFails {
+					native.startErr = errors.New("native unavailable")
+				}
+				src := NewSource(SourceOptions{Native: native, Mode: "enforce", Rules: liveRules,
+					Export:   &ExportReader{Path: path, Trusted: func(string) bool { return true }},
+					Interval: time.Hour, Now: func() time.Time { return now }})
+				if err := src.Start(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = src.Close() }()
+				collect(t, src.Events(), 24)
+				k := src.Coverage().Kinds
+				if !slices.Contains(k, plane.KindFileRead) || !slices.Contains(k, plane.KindFileWrite) {
+					t.Fatalf("newest fresh snapshot lost file coverage with freshFirst=%v nativeFails=%v", freshFirst, nativeFails)
+				}
+			})
+		}
+	}
+}
+
 func TestSourceSaysWhyItReadsNothing(t *testing.T) {
 	native := &fakeNative{events: make(chan plane.Event)}
 	src := NewSource(SourceOptions{Native: native, Mode: "consume", RulesErr: os.ErrNotExist,
