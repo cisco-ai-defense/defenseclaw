@@ -136,13 +136,11 @@ func runAgainstGateway(t *testing.T, connector, addr string, mutate func(*Option
 	result := run(t, connector, nil, func(opts *Options) {
 		opts.APIAddr = addr
 		opts.HTTPClient = &http.Client{}
+		// Exclude creation of the hook fixture from its answer budget.
+		started = time.Now()
+		opts.StartedAt = started
 		if mutate != nil {
 			mutate(opts)
-		}
-		// Start the hook clock after the test fixture and client are ready.
-		started = time.Now()
-		if opts.StartedAt.IsZero() {
-			opts.StartedAt = started
 		}
 	})
 	return result, time.Since(started)
