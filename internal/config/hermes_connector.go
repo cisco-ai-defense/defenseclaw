@@ -158,20 +158,30 @@ func (g *GuardrailConfig) hermesProfileModeFor(connector string) (string, bool) 
 	if g == nil || g.hermesProfileMode == "" || normalizeConnectorKey(connector) != "hermes" {
 		return "", false
 	}
-	if g.Cascade.Admin.locked("mode") || strings.TrimSpace(g.ProfileModeForConnector(connector)) != "" {
+	if g.hermesModeOverridesProfiles() {
 		return "", false
 	}
 	return g.hermesProfileMode, true
+}
+
+// hermesModeOverridesProfiles reports whether a mode above the Hermes named
+// profiles decides for hermes: guardrail.cascade.admin.locked mode or the
+// identity guardrail profile's own mode.
+func (g *GuardrailConfig) hermesModeOverridesProfiles() bool {
+	return g.Cascade.Admin.locked("mode") || strings.TrimSpace(g.ProfileModeForConnector("hermes")) != ""
 }
 
 // HermesStrictestMode is the strictest of the hermes connector mode and the
 // mode of every selected Hermes named profile: action when any is action.
 // Setup-time decisions (admission, the rendered hooks, status) and a hook
 // event whose profile is not selected or cannot be told use it, so no
-// profile's events run under a weaker mode than configured for them.
+// profile's events run under a weaker mode than configured for them. As for
+// a hook request, the Secure Client integration, a cascade lock on mode and
+// the identity guardrail profile's mode leave the profile modes out.
 func (c *Config) HermesStrictestMode() string {
 	mode := c.EffectiveGuardrailModeForConnector("hermes")
-	if c == nil || strings.EqualFold(strings.TrimSpace(mode), "action") {
+	if c == nil || strings.EqualFold(strings.TrimSpace(mode), "action") ||
+		c.SecureClientIntegration() || c.Guardrail.hermesModeOverridesProfiles() {
 		return mode
 	}
 	for _, name := range c.HermesProfileNames() {
