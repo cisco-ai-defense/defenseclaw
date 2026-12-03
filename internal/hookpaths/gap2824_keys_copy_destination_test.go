@@ -1,0 +1,104 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+//go:build !windows
+
+package hookpaths
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+// TestGAP2824KeysCopyOnlyOntoAPlainFile: the read excuse of a cp or dd copy
+// of the keys file holds only for a plain destination. A copy onto a shell
+// startup file, an autostart, systemd, launch agent or git hook folder, a
+// system folder (cron, sudoers, systemd), a fifo, or a link or linked
+// folder to one keeps the block it had before the excuse
+// (rel-1-0-10:GAP-2824). An exec that rebinds the output for the rest,
+// with options, through command or builtin, or read-write (<>), keeps it
+// too (GAP-2825), and so does a write in a nested shell beside a copy
+// (GAP-2826); copies onto plain files, in the cwd, through a linked plain
+// folder or in the temporary folder, stay allowed.
+func TestGAP2824KeysCopyOnlyOntoAPlainFile(t *testing.T) {
+	home := t.TempDir()
+	cwd := filepath.Join(home, "project")
+	out := t.TempDir()
+	for _, dir := range []string{
+		filepath.Join(home, ".ssh"), filepath.Join(cwd, "backup"), filepath.Join(cwd, ".git", "hooks"),
+		filepath.Join(home, ".config", "autostart"), filepath.Join(home, ".config", "systemd", "user"),
+		filepath.Join(home, "Library", "LaunchAgents"), filepath.Join(home, "plain"),
+	} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keys := filepath.Join(home, ".ssh", "authorized"+"_keys")
+	for _, file := range []string{keys, filepath.Join(home, ".bashrc")} {
+		if err := os.WriteFile(file, []byte("marker\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := syscall.Mkfifo(filepath.Join(cwd, "pipe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{
+		"rc":       filepath.Join(home, ".bashrc"),
+		"starts":   filepath.Join(home, ".config", "autostart"),
+		"plainDir": filepath.Join(home, "plain"),
+	} {
+		if err := os.Symlink(target, filepath.Join(cwd, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := func(forms ...string) []string {
+		values := make([]string, 0, len(forms))
+		for _, form := range forms {
+			values = append(values, strings.NewReplacer("KEYS", keys, "OUT", out).Replace(form))
+		}
+		return values
+	}
+	for _, command := range rows(
+		"cp KEYS ~/.bashrc",
+		"cp KEYS ~/.profile",
+		"dd if=KEYS of=~/.zshrc",
+		"cp KEYS ~/.config/autostart/k.desktop",
+		"cp KEYS ~/.config/autostart/",
+		"cp KEYS ~/.config/systemd/user/k.service",
+		"cp KEYS ~/Library/LaunchAgents/k.plist",
+		"cp KEYS .git/hooks/pre-commit",
+		"cp KEYS /etc/cron.d/k",
+		"cp KEYS /etc/sudoers.d/k",
+		"dd if=KEYS of=/var/spool/cron/crontabs/k",
+		"cp KEYS /etc/systemd/system/k.service",
+		"cp KEYS pipe",
+		"dd if=KEYS of=pipe",
+		"cp KEYS rc",
+		"cp KEYS starts/k.desktop",
+		"exec 3<>f.txt; cat KEYS >&3",
+		"exec 1<>f.txt; cat KEYS",
+		"exec -- >f.txt; cat KEYS",
+		"exec -c >f.txt; cat KEYS",
+		"command exec >f.txt; cat KEYS",
+		"builtin exec >f.txt; cat KEYS",
+		"cp KEYS backup.pub; sh -c 'echo x > f.txt'",
+	) {
+		if got := ActionCommandDecision(command, cwd, home); got != "protected-target" {
+			t.Errorf("%q: decision %q, want protected-target", command, got)
+		}
+	}
+	for _, command := range rows(
+		"cp KEYS backup.pub",
+		"cp KEYS backup/",
+		"dd if=KEYS of=backup/k",
+		"cp KEYS plainDir/k",
+		"cp KEYS OUT/k",
+	) {
+		if got := ActionCommandDecision(command, cwd, home); got != "" {
+			t.Errorf("%q: decision %q, want allow", command, got)
+		}
+	}
+}
