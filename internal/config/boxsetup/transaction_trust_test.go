@@ -91,3 +91,40 @@ func TestBoxSetupRecoveryRejectsForeignConfigJournal(t *testing.T) {
 		t.Fatalf("foreign journal was removed: %v", err)
 	}
 }
+
+func TestBoxSetupRecoveryRejectsExternalSideRecordBeforeRestore(t *testing.T) {
+	in := setupInput(t, false)
+	original, err := os.ReadFile(in.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "unrelated.txt")
+	if err := os.WriteFile(outside, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	forged := []byte("config_version: 9\nopenshell:\n  enabled: true\n")
+	j := journal{
+		Version: journalVersion, ConfigPath: in.ConfigPath,
+		ConfigSHA256: cfgtxn.SHA256Hex(forged),
+		Config:       fileState{Exists: true, Mode: 0o600, Bytes: forged},
+		StageDir:     in.StageDir, Extra: []string{outside},
+	}
+	journalPath := filepath.Join(in.DataDir, "sandbox", journalName)
+	if err := writeJournal(journalPath, j); err != nil {
+		t.Fatal(err)
+	}
+	recovered, recoverErr := Recover(context.Background(), in)
+	if recoverErr == nil || recovered {
+		t.Fatalf("external side record accepted: recovered=%t err=%v", recovered, recoverErr)
+	}
+	after, err := os.ReadFile(in.ConfigPath)
+	if err != nil || !bytes.Equal(after, original) {
+		t.Fatalf("external side record changed config: %q, %v", after, err)
+	}
+	if got, err := os.ReadFile(outside); err != nil || string(got) != "keep" {
+		t.Fatalf("external side record changed outside file: %q, %v", got, err)
+	}
+	if _, err := os.Lstat(journalPath); err != nil {
+		t.Fatalf("rejected journal was removed: %v", err)
+	}
+}
