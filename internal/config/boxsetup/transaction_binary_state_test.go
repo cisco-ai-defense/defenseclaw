@@ -134,7 +134,13 @@ func TestBoxSetupRecoveryRefusesLaterBinaryContent(t *testing.T) {
 				"binary":   in.BinaryPath,
 				"previous": filepath.Join(previousDir, "box"),
 			}
-			if err := os.WriteFile(targets[tc.target], []byte("later binary writer"), 0o700); err != nil {
+			original, err := os.ReadFile(targets[tc.target])
+			if err != nil || len(original) == 0 {
+				t.Fatalf("binary before later edit: length=%d err=%v", len(original), err)
+			}
+			later := append([]byte(nil), original...)
+			later[0] ^= 1
+			if err := os.WriteFile(targets[tc.target], later, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			paths := []string{in.ConfigPath, in.ConfigPath + config.ConfigV9BackupSuffix,
@@ -165,6 +171,37 @@ func TestBoxSetupRecoveryRefusesLaterBinaryContent(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestBoxSetupRecoveryRefusesRenamedStagedBinary(t *testing.T) {
+	in := setupInput(t, false)
+	crashBoxSetupAfterJournal(t, in)
+	originalPath := filepath.Join(in.StageDir, "box")
+	renamedPath := filepath.Join(in.StageDir, "renamed-box")
+	if err := os.Rename(originalPath, renamedPath); err != nil {
+		t.Fatal(err)
+	}
+	journalPath := filepath.Join(in.DataDir, "sandbox", journalName)
+	journalBefore, err := os.ReadFile(journalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, recoveryErr := Recover(context.Background(), in)
+	if recoveryErr == nil || recovered {
+		t.Fatalf("renamed staged binary accepted: recovered=%t err=%v", recovered, recoveryErr)
+	}
+	if _, err := os.Lstat(originalPath); !os.IsNotExist(err) {
+		t.Fatalf("refusal recreated original staged name: %v", err)
+	}
+	for path, want := range map[string][]byte{
+		renamedPath: []byte("new pinned Box"), journalPath: journalBefore,
+		in.ConfigPath: []byte(sourceV9),
+	} {
+		got, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("refusal changed %s: %v", path, err)
+		}
 	}
 }
 
