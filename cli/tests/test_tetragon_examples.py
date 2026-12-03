@@ -232,8 +232,8 @@ def test_every_gateway_command_and_flag_is_documented_in_the_cli_reference() -> 
             seen += 1
             assert argv[:2] == ["enterprise", "linux"], f"{name}: {argv}"
             action = [word for word in argv[2:] if not word.startswith("-") and not word.startswith("{{") and "/" not in word]
-            # `tetragon verify ...` is a two-word action; the others are one word.
-            phrase = " ".join(action[:2]) if action[:1] == ["tetragon"] else action[0]
+            # The older tetragon name and current kernel name take a subcommand.
+            phrase = " ".join(action[:2]) if action[0] in {"tetragon", "kernel"} else action[0]
             assert f"| `{phrase}` |" in reference, f"{name}: `{phrase}` is not a row of the CLI reference"
             for flag in (word for word in argv if word.startswith("--")):
                 assert f"`{flag}" in reference, f"{name}: {flag} is not in the CLI reference"
