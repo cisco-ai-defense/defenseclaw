@@ -202,6 +202,9 @@ func TestSkillHookRouteTimingSixThousandLinks(t *testing.T) {
 			if elapsed >= 3500*time.Millisecond {
 				t.Errorf("whole hook route took %s, above the 3.5 second decision budget", elapsed)
 			}
+			if !loaded && elapsed >= 1750*time.Millisecond {
+				t.Errorf("idle hook route took %s, above half the decision budget", elapsed)
+			}
 		})
 	}
 }
