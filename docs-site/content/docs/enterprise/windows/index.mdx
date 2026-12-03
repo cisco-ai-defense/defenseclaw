@@ -506,6 +506,10 @@ with `enterprise.cowork_vm_sensor`.
   control rule aimed at one user or group can block the new hook later
   ([The hook during an upgrade](/docs/enterprise/windows/upgrade-remove#the-hook-during-an-upgrade)).
 
+## Repair of a loosened file access list (Preview)
+
+**Preview.** When only the access list on DefenseClaw's Claude Code drop-in, Codex `requirements.toml`, or `config.yaml` lets another account write it, the guardian or lifecycle restores the administrator-only access list if the content still matches the last version DefenseClaw wrote. The repair logs a `rights_only_heal` action and a high-severity `rights-only-heal` audit record naming the file and the account the change let in. Changed content, a loosened parent folder, a link, or a file held open for writing remains refused; the error names the file and the fix.
+
 ## Upgrade
 
 Run `/ensure` with the newer Setup. It upgrades in place and keeps the config and
