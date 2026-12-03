@@ -1531,7 +1531,10 @@ func effectFetchedScriptRule(result effects.Result) (ruleID string, noExec bool)
 			continue
 		}
 		fetch := result.Effects[source.Effect-1]
-		if fetch.Kind != effects.KindNetworkFetch || fetch.Cond ||
+		// A fetch inside command substitution is marked conditional even when
+		// its output is the shell's proven code source. The sink's control-flow
+		// condition above decides whether the full edge can enforce.
+		if fetch.Kind != effects.KindNetworkFetch ||
 			fetch.TargetState != effects.TargetStateKnown ||
 			fetch.RoleState != effects.RoleStateKnown ||
 			fetch.Target.Type != effects.TargetURL || fetch.Target.URL == "" ||
