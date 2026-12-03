@@ -55,7 +55,12 @@ func TestStatusSnapshotTrustAndFreshness(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := readStatusFile(path, owner+1, now); err == nil {
-		t.Fatal("foreign owner accepted")
+		t.Fatal("foreign directory owner accepted")
+	}
+	foreignFile := unix.Stat_t{Mode: unix.S_IFREG | 0600, Uid: owner + 1, Size: 1,
+		Mtim: unix.Timespec{Sec: now.Unix(), Nsec: int64(now.Nanosecond())}}
+	if err := trustedStatusStat(foreignFile, owner, now); err == nil {
+		t.Fatal("foreign status file owner accepted")
 	}
 	if _, err := readStatusFile(path, owner, now.Add(91*time.Second)); err == nil {
 		t.Fatal("stale status accepted")
@@ -75,11 +80,15 @@ func TestStatusSnapshotTrustAndFreshness(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("/etc/passwd", path); err != nil {
+	target := filepath.Join(dir, "same-owner-target.json")
+	if err := os.WriteFile(target, []byte(`{"schema":1,"status":"ok"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readStatusFile(path, owner, now); err == nil {
-		t.Fatal("symlink status accepted")
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readStatusFile(path, owner, time.Now().Add(time.Second)); err == nil {
+		t.Fatal("same-owner symlink status accepted")
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)

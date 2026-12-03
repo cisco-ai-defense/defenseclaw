@@ -69,18 +69,25 @@ func readStatusFile(path string, owner uint32, now time.Time) ([]byte, error) {
 	if err := unix.Fstat(fd, &st); err != nil {
 		return nil, fmt.Errorf("shirudo: inspect status snapshot: %w", err)
 	}
-	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != owner || st.Mode&0022 != 0 || st.Size <= 0 || st.Size > maxOutput {
-		return nil, errors.New("shirudo: status snapshot is not a trusted regular file")
-	}
-	modified := time.Unix(st.Mtim.Sec, st.Mtim.Nsec)
-	if age := now.Sub(modified); age < 0 || age > statusMaxAge {
-		return nil, errors.New("shirudo: status snapshot is stale")
+	if err := trustedStatusStat(st, owner, now); err != nil {
+		return nil, err
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxOutput+1))
 	if err != nil || len(data) != int(st.Size) {
 		return nil, errors.New("shirudo: status snapshot changed while reading")
 	}
 	return data, nil
+}
+
+func trustedStatusStat(st unix.Stat_t, owner uint32, now time.Time) error {
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != owner || st.Mode&0022 != 0 || st.Size <= 0 || st.Size > maxOutput {
+		return errors.New("shirudo: status snapshot is not a trusted regular file")
+	}
+	modified := time.Unix(st.Mtim.Sec, st.Mtim.Nsec)
+	if age := now.Sub(modified); age < 0 || age > statusMaxAge {
+		return errors.New("shirudo: status snapshot is stale")
+	}
+	return nil
 }
 
 // WriteStatusFile publishes one trusted status result. The service runs this
