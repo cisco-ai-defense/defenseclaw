@@ -16,6 +16,10 @@
 
 """The Python config view names the same Box keys as the Go model."""
 
+import pytest
+import yaml
+
+from defenseclaw import config as cfgmod
 from defenseclaw.config import SandboxBoxConfig, SandboxConfig, _merge_sandbox
 
 
@@ -34,3 +38,19 @@ def test_box_config_keys_decode_without_changing_defaults():
     assert cfg.box.decision_log.allows is True
     assert _merge_sandbox(None) == SandboxConfig()
     assert cfg.box != SandboxBoxConfig()
+
+
+def test_default_box_does_not_promote_a_v9_save(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEFENSECLAW_HOME", str(tmp_path))
+    cfg = cfgmod.load()
+    cfg.save()
+    path = tmp_path / "config.yaml"
+    before = path.read_bytes()
+    doc = yaml.safe_load(before)
+    assert doc["config_version"] == 9
+    assert "sandbox" not in doc
+
+    cfg.sandbox.box.binary = "/opt/box/bin/box"
+    with pytest.raises(ValueError, match=r"sandbox\.box.*config_version 9"):
+        cfg.save()
+    assert path.read_bytes() == before

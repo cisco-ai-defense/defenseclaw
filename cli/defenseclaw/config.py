@@ -9391,6 +9391,10 @@ def _serialize_sandbox(d: dict[str, Any]) -> None:
     sandbox = d.get("sandbox")
     if not isinstance(sandbox, dict):
         return
+    # An untouched Box dataclass must not add a v10-only block to a v9
+    # save. Explicit Box values remain and the version-aware writer refuses
+    # them until config migrate has run.
+    _prune_v9_block(sandbox, "box", drop_false=True)
     mcp = sandbox.get("mcp")
     if isinstance(mcp, dict) and "import_" in mcp:
         mcp["import"] = mcp.pop("import_")
