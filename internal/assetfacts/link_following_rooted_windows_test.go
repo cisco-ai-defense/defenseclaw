@@ -27,9 +27,7 @@ func TestWindowsRootedLinkTargetUsesLinkVolume(t *testing.T) {
 	if err := os.MkdirAll(decoy, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(target, filepath.Join(sub, "link")); err != nil {
-		t.Fatalf("rooted folder link: %v", err)
-	}
+	symlinkOrSkip(t, target, filepath.Join(sub, "link"))
 	refs := SkillFolderRefs("Bash", bashInput("grep -R hello ."), home, proj)
 	if !reachesDir(t, "grep -R hello .", refs, held) {
 		t.Errorf("rooted target did not reach held folder: %v", refs)

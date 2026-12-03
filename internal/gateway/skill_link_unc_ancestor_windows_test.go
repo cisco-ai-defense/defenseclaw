@@ -3,11 +3,23 @@
 package gateway
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
+
+func symlinkOrSkipWithoutPrivilege(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		if errors.Is(err, syscall.Errno(1314)) {
+			t.Skipf("Windows symlink privilege is not held (1314): %v", err)
+		}
+		t.Fatalf("create symlink: %v", err)
+	}
+}
 
 func TestLoopbackUNCSkillLinkStrictVerdict(t *testing.T) {
 	for _, prefix := range []string{"plain", "extended"} {
@@ -28,9 +40,7 @@ func TestLoopbackUNCSkillLinkStrictVerdict(t *testing.T) {
 			if _, err := os.Stat(uncHeld); err != nil {
 				t.Fatalf("loopback UNC target unavailable: %v", err)
 			}
-			if err := os.Symlink(uncHeld, filepath.Join(f.proj, "link")); err != nil {
-				t.Fatalf("UNC directory symlink: %v", err)
-			}
+			symlinkOrSkipWithoutPrivilege(t, uncHeld, filepath.Join(f.proj, "link"))
 			if !f.blocks("Bash", f.proj, bash("grep -R hello .")) {
 				t.Fatal("strict verdict did not block held skill reached through loopback UNC link")
 			}
@@ -62,9 +72,7 @@ func TestLoopbackUNCAncestorSkillLinkStrictVerdict(t *testing.T) {
 				if _, err := os.Stat(uncTarget); err != nil {
 					t.Fatalf("loopback UNC target unavailable: %v", err)
 				}
-				if err := os.Symlink(uncTarget, filepath.Join(f.proj, "link")); err != nil {
-					t.Fatalf("UNC directory symlink: %v", err)
-				}
+				symlinkOrSkipWithoutPrivilege(t, uncTarget, filepath.Join(f.proj, "link"))
 				if !f.blocks("Bash", f.proj, bash("grep -R hello .")) {
 					t.Fatal("strict verdict did not block held skill reached through loopback UNC ancestor link")
 				}
