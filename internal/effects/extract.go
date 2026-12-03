@@ -1739,7 +1739,8 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 					for i := possibleStart; i < nestedStart; i++ {
 						if w.res.Effects[i].Kind == KindExec && w.res.Effects[i].Data == nil &&
 							w.res.Effects[i].TargetState == TargetStateUnknown {
-							w.res.Effects[i].Data = &Data{Kind: DataCode, Sources: []Source{{Kind: SourceEffect, Effect: fetch}}, NoExec: shellWordsNoExec(inner[1:])}
+							// The variable program has no option words (one word only).
+							w.res.Effects[i].Data = &Data{Kind: DataCode, Sources: []Source{{Kind: SourceEffect, Effect: fetch}}}
 						}
 					}
 				}
