@@ -51,7 +51,9 @@ The bar (det111-bar-v*.sh) still copies its pinned kit over these paths at run t
   It checks free space on the output filesystem before starting. `DET111_MIN_FREE_GB` changes the default 20 GiB floor.
   The output directory must be new or empty; a reused directory is refused before its kit stamp can change.
   The run uses a private fixture directory at a fixed depth beneath `/var/tmp`, so output directory layout cannot
-  change verdicts. The private fixture directory is removed after the run, including on an interruption.
+  change verdicts. The scratch parent must be a real directory owned by the runner without group or world write access;
+  symlinked path components are refused before the run starts. The private fixture directory is removed through opened
+  directory handles after the run, including on an interruption.
 - `openloop-quiet-gate.sh <gateway test binary> [tries] [pause]`: the fail-closed step for the open-loop latency tests
   including the optional account-budget streams. Under measured CPU contention they end with a named inconclusive skip
   that prints the probe values and limits. The step reruns them until each has RUN and PASSED once. If one never passed, or any run

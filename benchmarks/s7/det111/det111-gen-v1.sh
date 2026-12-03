@@ -17,6 +17,7 @@ case ${1:-} in -h|--help) echo 'usage: det111-gen-v1.sh <indir> <outdir> [worker
 [ $# -ge 2 ] && [ $# -le 3 ] || { echo 'usage: det111-gen-v1.sh <indir> <outdir> [workers]' >&2; exit 2; }
 in=${1:?indir}; out=${2:?outdir}; n=${3:-40}; here=benchmarks/s7/det111; root=$(pwd)
 [ -s $here/det111-run-v5.sh ] && [ -s $here/gen-inputs-v1.sha256 ] || { echo "DET111GEN NOT-READY run it from the worktree root"; exit 2; }
+python3 "$here/det111-clean-v1.py" --prepare-parent >&2 || { echo "DET111GEN NOT-READY unsafe scratch parent" >&2; exit 2; }
 in=$(cd "$in" 2>/dev/null && pwd) || { echo "DET111GEN NOT-READY no input dir $1"; exit 2; }
 parent=$(dirname "$out"); mkdir -p "$parent" || { echo "DET111GEN NOT-READY cannot create output parent"; exit 2; }
 # Do not restamp an earlier run's rows as this head before the runner rejects reuse.
@@ -41,10 +42,11 @@ read -r free_kb used_pct < <(df -Pk "$parent" | awk 'NR==2 {gsub(/%/, "", $5); p
 [ "${used_pct:-100}" -le 85 ] || { echo "DET111GEN NOT-READY disk ${used_pct:-?}% used"; exit 2; }
 refs=(); for r in ${DET111_REFS//,/ }; do d=${r#*=}; [ -s "$d/rows.txt" ] && [ -s "$d/meta.tsv" ] || { echo "DET111GEN NOT-READY reference $r has no rows.txt/meta.tsv"; exit 2; }; refs+=("$r"); done
 mkdir -p "$out"; out=$(cd "$out" && pwd)
-# Keep the fixture root at one fixed depth and length on every box. The probe resolves paths against it.
-fixture_parent=/var/tmp/det111-nl
-mkdir -p "$fixture_parent" || { echo "DET111GEN NOT-READY cannot create fixture parent"; exit 2; }
-export TMPDIR=$(mktemp -d "$fixture_parent/det111gen-tmp.XXXXXX") || { echo "DET111GEN NOT-READY no private TMPDIR"; exit 2; }
+# Keep the fixture root at one fixed depth and length on every box. Create it
+# through the validated parent directory fd so a swapped path cannot redirect it.
+TMPDIR=$(python3 "$here/det111-clean-v1.py" --make-fixture) || { echo "DET111GEN NOT-READY no private TMPDIR"; exit 2; }
+[ -n "$TMPDIR" ] || { echo "DET111GEN NOT-READY empty private TMPDIR"; exit 2; }
+export TMPDIR
 complete=0
 cleanup_generation() {
   if [ "$complete" = 1 ]; then

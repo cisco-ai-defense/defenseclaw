@@ -10,6 +10,7 @@ import time
 import unittest
 import uuid
 from pathlib import Path
+from unittest import mock
 
 MODULE = Path(__file__).with_name("det111-clean-v1.py")
 SPEC = importlib.util.spec_from_file_location("det111_clean", MODULE)
@@ -18,6 +19,86 @@ SPEC.loader.exec_module(clean)
 
 
 class CleanTest(unittest.TestCase):
+    def test_symlinked_fixture_parent_is_refused(self):
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            base = Path(d)
+            target = base / "real-parent"
+            target.mkdir()
+            alias = base / "det111-nl"
+            alias.symlink_to(target, target_is_directory=True)
+            root = target / "det111gen-tmp.abcdef12"
+            root.mkdir()
+            sentinel = root / "keep"
+            sentinel.write_text("keep")
+            real_path_class = clean.Path
+
+            def old_code_path(value):
+                if value == "/var/tmp/det111-nl":
+                    return alias
+                return real_path_class(value)
+
+            # The Path replacement lets this same behavior test run against the
+            # parent path hardcoded by the old cleanup code.
+            with (
+                mock.patch.object(clean, "Path", side_effect=old_code_path),
+                mock.patch.object(clean, "SCRATCH_PARENT", alias, create=True),
+            ):
+                with self.assertRaisesRegex(ValueError, "scratch path component is not a real directory"):
+                    clean.clean_fixture(alias / root.name)
+            self.assertEqual(sentinel.read_text(), "keep")
+
+    def test_group_writable_fixture_parent_is_refused(self):
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            parent = Path(d) / "det111-nl"
+            parent.mkdir(mode=0o777)
+            parent.chmod(0o777)
+            try:
+                with mock.patch.object(clean, "SCRATCH_PARENT", parent):
+                    with self.assertRaisesRegex(ValueError, "not group/world-writable"):
+                        clean.open_scratch_parent()
+            finally:
+                parent.chmod(0o700)
+
+    def test_symlinked_intermediate_component_is_refused(self):
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            base = Path(d)
+            real = base / "real"
+            real.mkdir()
+            (real / "det111-nl").mkdir()
+            alias = base / "alias"
+            alias.symlink_to(real, target_is_directory=True)
+            with mock.patch.object(clean, "SCRATCH_PARENT", alias / "det111-nl"):
+                with self.assertRaisesRegex(ValueError, "scratch path component is not a real directory"):
+                    clean.open_scratch_parent()
+
+    def test_prepare_parent_refuses_symlink_before_work(self):
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            base = Path(d)
+            real = base / "real-parent"
+            real.mkdir()
+            alias = base / "det111-nl"
+            alias.symlink_to(real, target_is_directory=True)
+            with (
+                mock.patch.object(clean, "SCRATCH_PARENT", alias),
+                mock.patch.object(sys, "argv", ["det111-clean-v1.py", "--prepare-parent"]),
+            ):
+                with self.assertRaises(SystemExit) as exit_result:
+                    clean.main()
+            self.assertEqual(exit_result.exception.code, 1)
+            self.assertEqual(list(real.iterdir()), [])
+
+    def test_fixture_creation_and_cleanup_use_validated_parent(self):
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+            parent = Path(d) / "det111-nl"
+            with mock.patch.object(clean, "SCRATCH_PARENT", parent):
+                root = clean.make_fixture()
+                self.assertEqual(root.parent, parent)
+                self.assertEqual(len(root.name), len("det111gen-tmp.XXXXXX"))
+                self.assertEqual(root.stat().st_mode & 0o777, 0o700)
+                (root / "fixture").write_text("data")
+                self.assertEqual(clean.clean_fixture(root), 1)
+                self.assertFalse(root.exists())
+
     def test_interrupt_ignores_finished_shard_and_waits_for_active(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
