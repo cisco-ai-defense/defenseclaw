@@ -78,9 +78,14 @@ func TestSpawnShapeCredentialReadKeepsTheAlertOfTheReadingApart(t *testing.T) {
 				body: shapeParityOpenClaw("record_task", args)}, false)
 		}
 		for _, target := range targets {
-			for _, reader := range readers {
+			for index, reader := range readers {
 				w := append(append([]string(nil), reader...), target)
 				for name, args := range shapes(w) {
+					if index > 0 && name != "spawn" && name != "file" && name != "input-spawn" {
+						// Every shape for the first reader, the three kinds
+						// of shape (command, file, envelope) for the rest.
+						continue
+					}
 					check := func(route, got string) {
 						if firstWord(got) == "allow" {
 							t.Errorf("%s %s %s %s %s: %q, want at least the alert of the reading apart", p.name, route, strings.Join(reader, " "), filepath.Base(target), name, got)

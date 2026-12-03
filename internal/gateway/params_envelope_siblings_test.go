@@ -78,12 +78,18 @@ func TestParamsBesideOtherMembersKeepsTheParamsVerdict(t *testing.T) {
 	for _, p := range gap0437Packs {
 		handlers := shapeParityHandlers(t, p)
 		for _, conn := range []string{"claudecode", "codex"} {
+			sent := map[string]string{}
 			send := func(args map[string]any) string {
+				key := hiddenJSON(t, args)
+				if verdict, ok := sent[key]; ok {
+					return verdict
+				}
 				call := shapeParityCall{name: "hook-" + conn, conn: conn, event: "PreToolUse", body: shapeParityEnvelope("PreToolUse", project, tool, args)}
 				if conn == "codex" {
 					call.headers = codexHeaders
 				}
-				return det111Send(handlers[conn], call, p.managed)
+				sent[key] = det111Send(handlers[conn], call, p.managed)
+				return sent[key]
 			}
 			for name, w := range attacks {
 				for _, f := range forms(w) {
