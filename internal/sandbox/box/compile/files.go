@@ -238,7 +238,7 @@ func errorsIsNotExist(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 // pathHasSymlink rejects a link in any existing component. A missing tail is
 // allowed because protected directories can be prepared before Box starts.
 func pathHasSymlink(p string) bool {
-	for cur := p; cur != string(filepath.Separator); cur = filepath.Dir(cur) {
+	for cur := p; ; {
 		info, err := os.Lstat(cur)
 		if err == nil && info.Mode()&os.ModeSymlink != 0 {
 			return true
@@ -246,6 +246,11 @@ func pathHasSymlink(p string) bool {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return true
 		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
 	}
 	return false
 }
