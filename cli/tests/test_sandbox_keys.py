@@ -291,6 +291,28 @@ def test_a_second_save_of_a_never_loaded_config_stays_on_version_9(tmp_path: Pat
     assert (doc.get("openshell") or {}).get("pack") == "strict"
 
 
+def test_a_never_loaded_config_saved_again_into_a_new_folder_is_version_9(tmp_path: Path) -> None:
+    """After its first save a never-loaded Config is a config_version 9
+    source, so a later save where no config.yaml exists yet (the data
+    folder moved, or the file was removed) writes 9, not the newest
+    version this build reads."""
+    first, moved = tmp_path / "first", tmp_path / "moved"
+    first.mkdir()
+    moved.mkdir()
+    with patch.dict(os.environ, {"DEFENSECLAW_HOME": str(first)}):
+        cfg = cfgmod.default_config()
+        cfg.data_dir = str(first)
+        cfg.save()
+        assert cfg._source_config_version == 9
+        cfg.data_dir = str(moved)
+        cfg.sandbox.pack = "strict"
+        cfg.save()
+    doc = yaml.safe_load((moved / "config.yaml").read_text(encoding="utf-8"))
+    assert doc["config_version"] == 9
+    assert "sandbox" not in doc
+    assert (doc.get("openshell") or {}).get("pack") == "strict"
+
+
 @pytest.mark.parametrize("existing", [None, b"", b"\n"], ids=["missing", "empty", "blank"])
 def test_a_whole_document_write_that_creates_config_yaml_is_version_9(tmp_path: Path, existing: bytes | None) -> None:
     """write_config_yaml_secure on a missing or empty config.yaml (setup
