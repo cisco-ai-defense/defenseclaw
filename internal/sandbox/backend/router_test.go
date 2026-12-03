@@ -134,7 +134,7 @@ func TestANameTwoBackendsHoldIsRefused(t *testing.T) {
 			t.Errorf("%s of a name both backends hold = %v, want conflict", verb, err)
 		}
 	}
-	if err := errOf(r.Get(ctx, "x")); err == nil || !strings.Contains(err.Error(), "OpenShell") || !strings.Contains(err.Error(), " box ") {
+	if err := errOf(r.Get(ctx, "x")); err == nil || !strings.Contains(err.Error(), "OpenShell") || !strings.Contains(err.Error(), "Strands Box (preview)") {
 		t.Errorf("the conflict does not name both backends: %v", err)
 	}
 	if len(osb.callsOf()) != 0 || len(bx.callsOf()) != 0 {
@@ -151,7 +151,7 @@ func TestAnUnreadableBackendHoldsEveryName(t *testing.T) {
 	bx.blind = true
 	r, _ := router(t, "openshell", osb, bx)
 	for _, name := range []string{"nobody", "os-1"} {
-		if _, err := r.Get(ctx, name); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) || !strings.Contains(err.Error(), "box sandbox records could not be read") {
+		if _, err := r.Get(ctx, name); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) || !strings.Contains(err.Error(), "Strands Box (preview) sandbox records could not be read") {
 			t.Fatalf("get of %s with an unreadable backend = %v", name, err)
 		}
 		if _, err := r.Unblock(ctx, sandboxapi.UnblockRequest{Sandbox: name, Host: "h"}); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
@@ -165,6 +165,32 @@ func TestAnUnreadableBackendHoldsEveryName(t *testing.T) {
 	}
 	if len(osb.callsOf()) != 0 || len(bx.callsOf()) != 0 {
 		t.Fatalf("calls reached a backend: %v %v", osb.callsOf(), bx.callsOf())
+	}
+}
+
+// A collision found early in the table does not hide an unreadable third
+// backend: the unreadable backend may hold the same name too.
+func TestUnreadableThirdBackendPrecedesTwoHolderConflict(t *testing.T) {
+	ctx := context.Background()
+	osb := newFake("openshell", "", "same")
+	bx := newFake("box", "box-", "same")
+	other := newFake("other", "other-")
+	other.blind = true
+	r, _ := router(t, "openshell", osb, bx, other)
+	for _, call := range []func() error{
+		func() error { _, err := r.Get(ctx, "same"); return err },
+		func() error { _, err := r.Delete(ctx, "same", sandboxapi.DeleteRequest{}); return err },
+		func() error {
+			_, err := r.Unblock(ctx, sandboxapi.UnblockRequest{Sandbox: "same", Host: "h"})
+			return err
+		},
+	} {
+		if err := call(); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) || !strings.Contains(err.Error(), "other sandbox records could not be read") {
+			t.Errorf("by-name result = %v, want unavailable for unreadable backend", err)
+		}
+	}
+	if len(osb.callsOf()) != 0 || len(bx.callsOf()) != 0 || len(other.callsOf()) != 0 {
+		t.Fatal("a refused request reached a backend")
 	}
 }
 

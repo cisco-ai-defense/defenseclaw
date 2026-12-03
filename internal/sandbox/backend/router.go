@@ -110,15 +110,17 @@ func unavailable(b Backend) error {
 // cannot tell which sandbox the caller means. Two backends that both hold
 // it get a conflict, and neither is called, for the same reason.
 func (r *Router) owner(name string) (Backend, error) {
-	var holder, blind Backend
+	var holder, second, blind Backend
 	for _, b := range r.backends {
 		switch b.Holds(name) {
 		case Held:
 			if holder != nil {
-				return nil, sandboxapi.Errorf(sandboxapi.CodeConflict,
-					"%s and %s both have a sandbox named %s, so DefenseClaw acts on neither; remove one of them first", label(holder), label(b), name)
+				if second == nil {
+					second = b
+				}
+			} else {
+				holder = b
 			}
-			holder = b
 		case Unavailable:
 			if blind == nil {
 				blind = b
@@ -127,6 +129,10 @@ func (r *Router) owner(name string) (Backend, error) {
 	}
 	if blind != nil {
 		return nil, unavailable(blind)
+	}
+	if second != nil {
+		return nil, sandboxapi.Errorf(sandboxapi.CodeConflict,
+			"%s and %s both have a sandbox named %s, so DefenseClaw acts on neither; remove one of them first", label(holder), label(second), name)
 	}
 	if holder != nil {
 		return holder, nil
