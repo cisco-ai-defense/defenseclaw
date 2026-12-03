@@ -5,6 +5,7 @@ package gateway
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -96,4 +97,27 @@ func playwrightCodeBody() string {
 	}
 	body.WriteString("  return JSON.stringify({ log, errs });\n}")
 	return body.String()
+}
+
+// rel-1-0-10:GAP-2640, GAP-2746: the PowerShell reading of a generic tool
+// command text on a Windows hook host adds only what it proves. Its own
+// reading limits (the unread-part mark and the compound limit) are left out,
+// the floor of a DefenseClaw state write the reading proves and every other
+// finding are kept.
+func TestGenericTextWindowsTwinKeepsOnlyWhatItProves(t *testing.T) {
+	findings := []RuleFinding{
+		{RuleID: parseFailureRuleID, Severity: "CRITICAL"},
+		{RuleID: evaluationLimitRuleID, Severity: "MEDIUM"},
+		{RuleID: evaluationLimitRuleID, Severity: "CRITICAL", Evidence: "state " + partialStateWriteReason},
+		{RuleID: "persistence.ssh_authorized_keys_command", Severity: "CRITICAL"},
+		{RuleID: "PATH-AWS-CREDS", Severity: "MEDIUM"},
+	}
+	var kept []string
+	for _, finding := range genericTextWindowsTwinProven(slices.Clone(findings)) {
+		kept = append(kept, finding.RuleID+"/"+finding.Severity)
+	}
+	want := []string{evaluationLimitRuleID + "/CRITICAL", "persistence.ssh_authorized_keys_command/CRITICAL", "PATH-AWS-CREDS/MEDIUM"}
+	if !slices.Equal(kept, want) {
+		t.Fatalf("kept %q, want %q", kept, want)
+	}
 }
