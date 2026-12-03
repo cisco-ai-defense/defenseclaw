@@ -34,6 +34,12 @@ func PowerShellPathValueText(command string) (string, bool) {
 		!powerShellPathValueCandidate(command) {
 		return "", false
 	}
+	return powerShellPathValueTextOf(command)
+}
+
+// powerShellPathValueTextOf is PowerShellPathValueText without its bounds and
+// prefilter: the evaluator itself.
+func powerShellPathValueTextOf(command string) (string, bool) {
 	result := pwshparse.ParseTreeOrDecline(command)
 	if result == nil || result.Root == nil || result.Unsupported || len(result.Errors) != 0 {
 		return "", false
@@ -66,22 +72,25 @@ func PowerShellPathValueText(command string) (string, bool) {
 	return string(utf16.Decode(out)), true
 }
 
-// powerShellPathValueCandidate reports text that names one of the forms the
-// evaluator reads, so an ordinary call is not parsed a second time.
+// powerShellPathValueCandidate reports text the evaluator may change, so an
+// ordinary call is not parsed a second time. It is the evaluator's write-out
+// gate (writeOutValue), not a list of the forms it reads, so it can never be
+// narrower than the evaluator: an argument is written out only when it is a
+// parenthesized expression, a subexpression or a method argument, which hold
+// "(", or a variable an earlier "=" assignment bound; a member access is
+// written out only as the FullName or Path of an item or PathInfo, which only
+// a parenthesized pipeline or a bound variable holds. A list of forms drifted
+// from the evaluator: (${HOME} + x) and ('C:\Users\alice' + x) were read by the
+// evaluator but never reached it. TestPowerShellPathValueCandidateCoversTheEvaluator
+// holds the two together.
 func powerShellPathValueCandidate(command string) bool {
-	lower := strings.ToLower(command)
-	for _, form := range []string{"join-path", "get-item", "resolve-path", "convert-path", "rvpa", "cvpa", ".fullname", "@'", `@"`} {
-		if strings.Contains(lower, form) {
-			return true
-		}
-	}
-	if strings.Contains(lower, "gi ") || strings.Contains(lower, "gi(") {
-		return true
-	}
-	// + of a home variable and a string: ($HOME + '\.ssh\authorized_keys'),
-	// or a variable bound to it.
-	return strings.Contains(lower, "+") && (strings.Contains(lower, "$home") || strings.Contains(lower, "$env:userprofile"))
+	return strings.ContainsAny(command, powerShellPathValueMarks)
 }
+
+// powerShellPathValueMarks are the characters one of which every text the
+// evaluator changes holds (powerShellPathValueCandidate). PowerShell reads
+// no other character as a parenthesis or an assignment.
+const powerShellPathValueMarks = "(="
 
 // powerShellPathValue is a path value: its PowerShell text, whether that text
 // names a home variable (written out in double quotes), and the kind of
@@ -196,6 +205,20 @@ func (e *powerShellPathEvaluator) walk(node *pwshparse.Node, bound bool) {
 	switch node.Type {
 	case "ScriptBlockExpressionAst", "ScriptBlockAst":
 		bound = false
+	case "InvokeMemberExpressionAst":
+		// A method call takes its arguments as values:
+		// [IO.File]::AppendAllText($HOME + '\.ssh\authorized_keys', 'x') writes the
+		// file the "$HOME\.ssh\authorized_keys" spelling names. Kids 0 and 1
+		// are the target and the member name.
+		for index, kid := range node.Kids {
+			if kid == nil {
+				continue
+			}
+			if index < 2 || !e.writeOutValue(kid, bound, true) {
+				e.walk(kid, bound)
+			}
+		}
+		return
 	case "CommandAst":
 		for index, argument := range node.Kids {
 			if index == 0 || argument == nil {
@@ -221,11 +244,23 @@ func (e *powerShellPathEvaluator) walk(node *pwshparse.Node, bound bool) {
 	}
 }
 
-// writeOut records the literal of an argument whose value is known and that
-// the reader does not already read as one word.
+// writeOut records the literal of a command argument whose value is known
+// and that the reader does not already read as one word.
 func (e *powerShellPathEvaluator) writeOut(argument *pwshparse.Node, bound bool) bool {
+	return e.writeOutValue(argument, bound, false)
+}
+
+// writeOutValue is writeOut; method says argument is a method argument, where
+// an operator expression ($HOME + x, '{0}x' -f $HOME) is one value too.
+// Every node it writes out holds "(" in the text or is a variable bound by
+// "=" (powerShellPathValueCandidate).
+func (e *powerShellPathEvaluator) writeOutValue(argument *pwshparse.Node, bound, method bool) bool {
 	switch argument.Type {
 	case "ParenExpressionAst", "SubExpressionAst", "MemberExpressionAst":
+	case "BinaryExpressionAst":
+		if !method {
+			return false
+		}
 	case "VariableExpressionAst":
 		if !bound {
 			return false
@@ -309,23 +344,31 @@ func (e *powerShellPathEvaluator) value(node *pwshparse.Node, bound bool) (power
 			return e.statementValue(node.Kids[0].Kids[0], bound)
 		}
 	case "BinaryExpressionAst":
-		if node.Prop("Operator") != "Plus" || len(node.Kids) != 2 {
+		if len(node.Kids) != 2 {
 			return powerShellPathValue{}, false
 		}
-		left, ok := e.value(node.Kids[0], bound)
-		if !ok || left.kind != powerShellPathString {
-			return powerShellPathValue{}, false
+		switch node.Prop("Operator") {
+		case "Plus":
+			// $env:HOMEDRIVE + $env:HOMEPATH is the home.
+			if powerShellVariableNamed(node.Kids[0], "env:homedrive") && powerShellVariableNamed(node.Kids[1], "env:homepath") {
+				return powerShellPathValue{text: "$HOME", expand: true}, true
+			}
+			left, ok := e.value(node.Kids[0], bound)
+			if !ok || left.kind != powerShellPathString {
+				return powerShellPathValue{}, false
+			}
+			right, ok := e.value(node.Kids[1], bound)
+			if !ok || right.kind != powerShellPathString {
+				return powerShellPathValue{}, false
+			}
+			return powerShellConcat(left, right)
+		case "Format":
+			return e.format(node.Kids[0], node.Kids[1], bound)
 		}
-		right, ok := e.value(node.Kids[1], bound)
-		if !ok || right.kind != powerShellPathString {
-			return powerShellPathValue{}, false
+	case "InvokeMemberExpressionAst":
+		if powerShellUserProfileFolder(node) {
+			return powerShellPathValue{text: "$HOME", expand: true}, true
 		}
-		// "$HOME" + '_bak' is not written "$HOME_bak": that names another
-		// variable.
-		if left.expand && powerShellEndsInHomeVariable(left.text) && powerShellVariableNameStart(right.text) {
-			return powerShellPathValue{}, false
-		}
-		return powerShellPathValue{text: left.text + right.text, expand: left.expand || right.expand}, true
 	case "MemberExpressionAst":
 		if node.Prop("Static") == "true" || len(node.Kids) != 2 || node.Kids[1] == nil ||
 			node.Kids[1].Type != "StringConstantExpressionAst" {
@@ -342,6 +385,108 @@ func (e *powerShellPathEvaluator) value(node *pwshparse.Node, bound bool) (power
 		}
 	}
 	return powerShellPathValue{}, false
+}
+
+// powerShellConcat is the string left + right. "$HOME" + '_bak' is not
+// written "$HOME_bak": that names another variable.
+func powerShellConcat(left, right powerShellPathValue) (powerShellPathValue, bool) {
+	if left.expand && powerShellEndsInHomeVariable(left.text) && powerShellVariableNameStart(right.text) {
+		return powerShellPathValue{}, false
+	}
+	return powerShellPathValue{text: left.text + right.text, expand: left.expand || right.expand}, true
+}
+
+// format is the value of the -f operator: a format string of plain text and
+// {N} items, and one value or a list of values. A format item with an
+// alignment or a format ({0,5}, {0:x}), an escaped brace or an item with no
+// value is not read.
+func (e *powerShellPathEvaluator) format(pattern, operand *pwshparse.Node, bound bool) (powerShellPathValue, bool) {
+	text, ok := e.value(pattern, bound)
+	if !ok || text.kind != powerShellPathString || text.expand {
+		return powerShellPathValue{}, false
+	}
+	operands := []*pwshparse.Node{operand}
+	if operand != nil && operand.Type == "ArrayLiteralAst" {
+		operands = operand.Kids
+	}
+	values := make([]powerShellPathValue, len(operands))
+	for index, kid := range operands {
+		value, ok := e.value(kid, bound)
+		if !ok || value.kind != powerShellPathString {
+			return powerShellPathValue{}, false
+		}
+		values[index] = value
+	}
+	out := powerShellPathValue{}
+	rest := text.text
+	for rest != "" {
+		open := strings.IndexAny(rest, "{}")
+		if open < 0 {
+			return powerShellConcat(out, powerShellPathValue{text: rest})
+		}
+		if rest[open] == '}' {
+			return powerShellPathValue{}, false
+		}
+		end := strings.IndexByte(rest[open:], '}')
+		if end < 2 {
+			return powerShellPathValue{}, false
+		}
+		item := rest[open+1 : open+end]
+		index := 0
+		for _, c := range item {
+			if c < '0' || c > '9' || index > len(values) {
+				return powerShellPathValue{}, false
+			}
+			index = index*10 + int(c-'0')
+		}
+		if index >= len(values) {
+			return powerShellPathValue{}, false
+		}
+		if out, ok = powerShellConcat(out, powerShellPathValue{text: rest[:open]}); !ok {
+			return powerShellPathValue{}, false
+		}
+		if out, ok = powerShellConcat(out, values[index]); !ok {
+			return powerShellPathValue{}, false
+		}
+		rest = rest[open+end+1:]
+	}
+	return out, out.text != ""
+}
+
+// powerShellVariableNamed reports node, the variable name (lower case) as
+// PowerShell reads it, braced or not.
+func powerShellVariableNamed(node *pwshparse.Node, name string) bool {
+	return node != nil && node.Type == "VariableExpressionAst" && strings.ToLower(node.Prop("VariablePath")) == name
+}
+
+// powerShellUserProfileFolder reports [Environment]::GetFolderPath(x) where x
+// names the UserProfile special folder: 'UserProfile' or
+// [Environment+SpecialFolder]::UserProfile, with or without System.
+func powerShellUserProfileFolder(node *pwshparse.Node) bool {
+	if node.Prop("Static") != "true" || len(node.Kids) != 3 || !powerShellTypeNamed(node.Kids[0], "environment") ||
+		node.Kids[1] == nil || node.Kids[1].Type != "StringConstantExpressionAst" ||
+		!strings.EqualFold(node.Kids[1].Str, "getfolderpath") || node.Kids[2] == nil {
+		return false
+	}
+	folder := node.Kids[2]
+	switch folder.Type {
+	case "StringConstantExpressionAst":
+		return strings.EqualFold(folder.Str, "userprofile")
+	case "MemberExpressionAst":
+		return folder.Prop("Static") == "true" && len(folder.Kids) == 2 &&
+			powerShellTypeNamed(folder.Kids[0], "environment+specialfolder") && folder.Kids[1] != nil &&
+			folder.Kids[1].Type == "StringConstantExpressionAst" && strings.EqualFold(folder.Kids[1].Str, "userprofile")
+	}
+	return false
+}
+
+// powerShellTypeNamed reports a type expression [name] or [System.name].
+func powerShellTypeNamed(node *pwshparse.Node, name string) bool {
+	if node == nil || node.Type != "TypeExpressionAst" {
+		return false
+	}
+	typeName := strings.ToLower(node.Prop("TypeName"))
+	return typeName == name || typeName == "system."+name
 }
 
 func (e *powerShellPathEvaluator) statementValue(statement *pwshparse.Node, bound bool) (powerShellPathValue, bool) {
