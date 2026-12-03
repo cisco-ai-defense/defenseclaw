@@ -122,8 +122,13 @@ class MergeTest(unittest.TestCase):
         bindir.mkdir()
         fakego = bindir / "go"
         fakego.write_text("""#!/bin/sh
-test "$1" = test && test "$2" = -c || exit 2
-out=$4
+test "$1" = test || exit 2
+out=
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = -o ]; then shift; out=$1; break; fi
+  shift
+done
+test -n "$out" || exit 2
 cat > "$out" <<'SH'
 #!/bin/sh
 k=${DET111_SHARD%%/*}; n=${DET111_SHARD#*/}
@@ -152,6 +157,7 @@ chmod +x "$out"
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertIn("bad=1", run.stdout)
         self.assertFalse((out / "rows.txt").exists())
+        self.assertEqual({p.name for p in out.iterdir()}, {"log-0.txt", "log-1.txt", "DET111GEN.FAIL"})
 
     def test_gen_rejects_stale_output_before_restamping(self):
         indir = self.out / "in"
