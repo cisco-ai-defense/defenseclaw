@@ -150,7 +150,7 @@ func readJournal(path, configPath, sandboxDir string) (journal, bool, error) {
 	}
 	for _, name := range []string{"version", "config_path", "config_sha256", "config", "backup", "record", "generation", "had_binary", "stage_dir", "extra"} {
 		value, ok := fields[name]
-		if !ok || (name != "extra" && bytes.Equal(value, []byte("null"))) {
+		if !ok || (name != "extra" && bytes.Equal(bytes.TrimSpace(value), []byte("null"))) {
 			return journal{}, false, errors.New("box setup: recovery journal is missing required state")
 		}
 	}
@@ -164,6 +164,27 @@ func readJournal(path, configPath, sandboxDir string) (journal, bool, error) {
 				return journal{}, false, errors.New("box setup: recovery journal is missing required file state")
 			}
 		}
+		var exists bool
+		if bytes.Equal(bytes.TrimSpace(saved["exists"]), []byte("null")) || json.Unmarshal(saved["exists"], &exists) != nil {
+			return journal{}, false, errors.New("box setup: recovery journal has invalid file existence state")
+		}
+		var mode uint32
+		if bytes.Equal(bytes.TrimSpace(saved["mode"]), []byte("null")) || json.Unmarshal(saved["mode"], &mode) != nil {
+			return journal{}, false, errors.New("box setup: recovery journal has invalid file mode")
+		}
+		if exists {
+			var content []byte
+			encoded := bytes.TrimSpace(saved["bytes"])
+			if len(encoded) == 0 || encoded[0] != '"' || json.Unmarshal(encoded, &content) != nil {
+				return journal{}, false, errors.New("box setup: recovery journal has invalid file bytes")
+			}
+		} else if mode != 0 || !bytes.Equal(bytes.TrimSpace(saved["bytes"]), []byte("null")) {
+			return journal{}, false, errors.New("box setup: recovery journal has invalid absent file state")
+		}
+	}
+	var hadBinary bool
+	if bytes.Equal(bytes.TrimSpace(fields["had_binary"]), []byte("null")) || json.Unmarshal(fields["had_binary"], &hadBinary) != nil {
+		return journal{}, false, errors.New("box setup: recovery journal has invalid prior binary state")
 	}
 	if j.Version != journalVersion || j.ConfigPath != configPath || !j.Config.Exists ||
 		len(j.Config.Bytes) == 0 || j.ConfigSHA256 != cfgtxn.SHA256Hex(j.Config.Bytes) {

@@ -67,7 +67,8 @@ func TestBoxSetupRecoveryRejectsIncompleteJournalWithoutChangingConfig(t *testin
 }
 
 func TestBoxSetupRecoveryRejectsMissingSavedStateWithoutChangingPriorFiles(t *testing.T) {
-	for _, missing := range []string{"backup", "record", "generation", "had_binary", "extra", "backup.exists"} {
+	for _, missing := range []string{"backup", "record", "generation", "had_binary", "extra", "backup.exists",
+		"backup.exists-null", "backup.mode-null", "backup.bytes-null", "had_binary-null"} {
 		t.Run(missing, func(t *testing.T) {
 			in := setupInput(t, true)
 			paths := []string{in.ConfigPath, in.ConfigPath + config.ConfigV9BackupSuffix,
@@ -94,12 +95,24 @@ func TestBoxSetupRecoveryRejectsMissingSavedStateWithoutChangingPriorFiles(t *te
 			if err := json.Unmarshal(raw, &fields); err != nil {
 				t.Fatal(err)
 			}
-			if missing == "backup.exists" {
+			if missing == "had_binary-null" {
+				fields["had_binary"] = json.RawMessage("null")
+			} else if missing == "backup.exists" || missing == "backup.exists-null" ||
+				missing == "backup.mode-null" || missing == "backup.bytes-null" {
 				var saved map[string]json.RawMessage
 				if err := json.Unmarshal(fields["backup"], &saved); err != nil {
 					t.Fatal(err)
 				}
-				delete(saved, "exists")
+				switch missing {
+				case "backup.exists":
+					delete(saved, "exists")
+				case "backup.exists-null":
+					saved["exists"] = json.RawMessage("null")
+				case "backup.mode-null":
+					saved["mode"] = json.RawMessage("null")
+				case "backup.bytes-null":
+					saved["bytes"] = json.RawMessage("null")
+				}
 				fields["backup"], err = json.Marshal(saved)
 			} else {
 				delete(fields, missing)
