@@ -19,7 +19,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/api"
 	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/workspace"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxcli"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxcli"
 )
 
 func TestRunDiscardsUploadStageBeforeLaterSetup(t *testing.T) {
