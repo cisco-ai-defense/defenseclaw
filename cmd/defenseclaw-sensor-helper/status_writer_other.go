@@ -20,4 +20,4 @@ package main
 
 import "errors"
 
-func writeShirudoStatus() error { return errors.New("Shirudo status snapshots require Linux") }
+func writeShirudoStatus() error { return errors.New("shirudo status snapshots require Linux") }
