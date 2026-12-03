@@ -264,3 +264,27 @@ func TestPlainStepUpLinkBudgetAndMemoizedParents(t *testing.T) {
 		t.Error("a symlink loop became a known parent")
 	}
 }
+
+func TestPlainStepUpRootLinkClearsVerifiedDepth(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX path proof")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "a"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/", filepath.Join(root, "root-link")); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Base(root) + "-not-created"
+	if _, err := os.Lstat("/" + missing); !os.IsNotExist(err) {
+		t.Fatalf("fixture path /%s unexpectedly exists or cannot be checked: %v", missing, err)
+	}
+	var proof plainStepUpProof
+	if got, ok := proof.place(root + "/a/../root-link/../" + missing + "/.."); ok {
+		t.Fatalf("a missing folder after the root link became known as %q", got)
+	}
+}
