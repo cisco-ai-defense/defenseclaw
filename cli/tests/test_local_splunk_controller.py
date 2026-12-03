@@ -476,6 +476,23 @@ def test_child_failure_redacts_generated_secrets(stack: Path, docker_exe: Path) 
     assert "[REDACTED]" in str(raised.value)
 
 
+@pytest.mark.parametrize("platform", ["linux/arm64", "windows/amd64", ""])
+def test_bundle_validation_rejects_unexpected_splunk_platform(stack: Path, platform: str) -> None:
+    compose = stack / COMPOSE_FILE_REL
+    compose.write_text(
+        compose.read_text(encoding="utf-8").replace("platform: linux/amd64", f"platform: '{platform}'"),
+        encoding="utf-8",
+    )
+    with pytest.raises(LocalStackError, match="platform must be linux/amd64"):
+        local_splunk.validate_bundle_assets(stack)
+
+
+def test_bundle_validation_accepts_existing_stack_without_platform(stack: Path) -> None:
+    compose = stack / COMPOSE_FILE_REL
+    compose.write_text(compose.read_text(encoding="utf-8").replace("    platform: linux/amd64\n", ""), encoding="utf-8")
+    assert local_splunk.validate_bundle_assets(stack) == stack.resolve()
+
+
 def test_bundle_validation_rejects_reparse_or_symlink_assets(stack: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     compose = stack / COMPOSE_FILE_REL
     original = local_splunk._is_reparse_or_symlink

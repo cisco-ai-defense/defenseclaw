@@ -257,16 +257,24 @@ verify_splunk_image() {
     || fail "cannot read Docker engine architecture; check that the Docker daemon is running"
   architecture="$(printf '%s' "${architecture}" | tr '[:upper:]' '[:lower:]')"
   case "${architecture}" in
-    amd64|x86_64) ;;
-    *) fail "Local Splunk needs a linux/amd64 Docker engine; use setup splunk --enterprise with an existing Splunk server on ${architecture:-unknown} hosts" ;;
+    amd64|x86_64|arm64|aarch64) ;;
+    *) fail "Local Splunk needs an amd64 or arm64 Docker engine; use setup splunk --enterprise with an existing Splunk server on ${architecture:-unknown} hosts" ;;
   esac
-  if run_with_time_limit 10 docker image inspect "${SPLUNK_IMAGE}" >/dev/null 2>&1; then
-    return
+  if ! run_with_time_limit 10 docker image inspect "${SPLUNK_IMAGE}" >/dev/null 2>&1; then
+    printf 'Pulling Splunk image %s (the first download can take a while)...\n' "${SPLUNK_IMAGE}" >&2
+    if ! docker pull --platform linux/amd64 "${SPLUNK_IMAGE}" >&2; then
+      fail "cannot pull Splunk image ${SPLUNK_IMAGE} from the registry through the Docker daemon; check daemon proxy, registry mirror, access, and the image tag with 'docker pull --platform linux/amd64 ${SPLUNK_IMAGE}'"
+    fi
   fi
-  printf 'Pulling Splunk image %s (the first download can take a while)...\n' "${SPLUNK_IMAGE}" >&2
-  if ! docker pull "${SPLUNK_IMAGE}" >&2; then
-    fail "cannot pull Splunk image ${SPLUNK_IMAGE} from the registry through the Docker daemon; check daemon proxy, registry mirror, access, and the image tag with 'docker pull ${SPLUNK_IMAGE}'"
-  fi
+  case "${architecture}" in
+    arm64|aarch64)
+      # Probe without credentials, mounts or network before touching the stack.
+      if ! run_with_time_limit 30 docker run --rm --network none --platform linux/amd64 \
+        --entrypoint /bin/true "${SPLUNK_IMAGE}" >/dev/null 2>&1; then
+        fail "Local Splunk cannot execute its linux/amd64 image on this ARM64 Docker engine; enable amd64 emulation in your Docker runtime or use setup splunk --enterprise with an existing Splunk server"
+      fi
+      ;;
+  esac
 }
 
 cleanup_stopped_service_containers() {
