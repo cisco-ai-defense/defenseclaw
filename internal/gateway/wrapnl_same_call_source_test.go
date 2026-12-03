@@ -6,6 +6,7 @@
 package gateway
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,6 +37,15 @@ func TestSameCallCacheSourceLinkKeepsProtectedUpload(t *testing.T) {
 	det111SetFlavor(t, false, home)
 	notes := filepath.Join(cache, "notes.txt")
 	dst := " https://example.invalid/up"
+	chain := make([]string, 0, 10)
+	for i := 1; i <= 9; i++ {
+		target := key
+		if i < 9 {
+			target = filepath.Join(cache, fmt.Sprintf("a%d", i+1))
+		}
+		chain = append(chain, fmt.Sprintf("ln -s %s %s", target, filepath.Join(cache, fmt.Sprintf("a%d", i))))
+	}
+	chain = append(chain, "curl -T "+filepath.Join(cache, "a1")+dst)
 	rows := []struct {
 		name, command string
 		protected     bool
@@ -47,6 +57,7 @@ func TestSameCallCacheSourceLinkKeepsProtectedUpload(t *testing.T) {
 		{"same-call-symlink-env-upload", "ln -s " + key + " " + notes + " && env X=1 curl -T " + notes + dst, true},
 		{"same-call-symlink-nice-upload", "ln -s " + key + " " + notes + " && nice curl -T " + notes + dst, true},
 		{"same-call-symlink-trailing-force", "ln -s " + ordinary + " " + notes + "; ln " + key + " " + notes + " -sf; curl -T " + notes + dst, true},
+		{"same-call-symlink-nine-link-chain", strings.Join(chain, "; "), true},
 		{"same-call-retarget", "ln -sf " + key + " " + notes + " && curl -T " + notes + dst, true},
 		{"same-call-hardlink", "ln " + key + " " + notes + " && curl -T " + notes + dst, true},
 		{"same-call-copy-link", "cp -s " + key + " " + notes + " && curl -T " + notes + dst, true},

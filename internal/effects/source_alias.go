@@ -97,7 +97,10 @@ func carrySameCallLinkSources(result Result, opts Options, command string) Resul
 		}
 		resolve := func(p string) string {
 			p = key(p)
-			for j := 0; j < 8; j++ {
+			// Each hop must consume one of this call's bounded link facts.
+			// A fixed eight-hop limit could stop just before a protected
+			// source and treat the remaining ordinary link name as the file.
+			for j := 0; j <= len(aliases); j++ {
 				var next string
 				longest := -1
 				for name, target := range aliases {
@@ -108,10 +111,11 @@ func carrySameCallLinkSources(result Result, opts Options, command string) Resul
 					}
 				}
 				if next == "" || next == p {
-					break
+					return p
 				}
 				p = next
 			}
+			result.addUnknown(ReasonLimit)
 			return p
 		}
 		if e.Kind == KindRead {
