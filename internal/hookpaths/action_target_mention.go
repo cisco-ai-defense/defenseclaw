@@ -4786,6 +4786,11 @@ func actionLessWritesFile(option string) bool {
 // (actionWindowsReadingWritesNothing): a path that is only printed there is
 // not a write, so Git Bash echo \$HOME/.ssh/authorized_keys and a PowerShell
 // comment are not blocked by the reading of a shell that does not run them.
+// The PowerShell reading of a PowerShell-hinted call takes the same test
+// for the call itself (a nested -Command body keeps its reading), so printed
+// key paths and a copy from the keys file read there as they do in a POSIX
+// shell (rel-1-0-10:GAP-2637). A call with no hint keeps every reading that
+// names a protected target.
 func actionWindowsTargetMention(command, cwd, home string, depth int, stateOnly bool, dialect actionfacts.Dialect, memo *TargetMemo) bool {
 	if depth == 0 && actionWindowsPowerShellListOnlyLaunch(command, home) {
 		return false
@@ -4806,8 +4811,8 @@ func actionWindowsTargetMention(command, cwd, home string, depth int, stateOnly 
 		if !actionWindowsTargetMentionAs(command, cwd, home, depth, stateOnly, grammar, memo) {
 			continue
 		}
-		hinted := dialect == actionfacts.DialectPOSIX || dialect == actionfacts.DialectPowerShell && grammar != 0
-		if !hinted || !actionWindowsReadingWritesNothing(command, cwd, home, grammar, dialect, memo) {
+		hinted := dialect == actionfacts.DialectPOSIX || dialect == actionfacts.DialectPowerShell && (grammar != 0 || depth == 0)
+		if !hinted || !actionWindowsReadingWritesNothing(command, cwd, home, grammar, dialect, true, memo) {
 			return true
 		}
 	}
@@ -4815,10 +4820,18 @@ func actionWindowsTargetMention(command, cwd, home string, depth int, stateOnly 
 }
 
 // actionWindowsReadingWritesNothing holds when, in this reading, every
-// statement prints or reads (actionWindowsTextStatement,
-// actionKnownReadOnlyWindowsStatement) with no nested command or script
-// block, and every output redirect names no protected target.
-func actionWindowsReadingWritesNothing(command, cwd, home string, grammar actionWindowsGrammar, dialect actionfacts.Dialect, memo *TargetMemo) bool {
+// statement prints, reads or copies a file to a plain file
+// (actionWindowsTextStatement, actionKnownReadOnlyWindowsStatement,
+// actionWindowsPlainCopy) with no nested command or script block, and every
+// output redirect names no protected target. Only the decision of a call
+// (decision) reads a copy, and not after a change of directory; a
+// print-only body test does not. In that decision the PowerShell reading of
+// a PowerShell-hinted call is the shell that runs it: there only a print
+// (echo, Write-Output, printf) and a plain copy count, with no variable
+// ($HOME expands, as in a POSIX shell) and no redirect this scan does not
+// split (*>), and a redirect into a file counts only when every statement
+// prints (rel-1-0-10:GAP-2637).
+func actionWindowsReadingWritesNothing(command, cwd, home string, grammar actionWindowsGrammar, dialect actionfacts.Dialect, decision bool, memo *TargetMemo) bool {
 	scan := actionWindowsScan(actionWindowsBlankPatchText(command), grammar|actionWindowsLiteralDollar)
 	if !scan.ok || len(scan.words) == 0 {
 		// A POSIX-hinted command that the POSIX grammar reads completely
@@ -4832,7 +4845,9 @@ func actionWindowsReadingWritesNothing(command, cwd, home string, grammar action
 		return parsed
 	}
 	words := scan.words
+	runs := decision && dialect == actionfacts.DialectPowerShell && grammar == 0
 	var statement []string
+	moved, redirected, onlyPrints := false, false, true
 	end := func() bool {
 		if len(statement) == 0 {
 			return true
@@ -4844,8 +4859,20 @@ func actionWindowsReadingWritesNothing(command, cwd, home string, grammar action
 			if strings.ContainsAny(word, "({") || grammar&actionWindowsPlainGrammar != 0 && strings.Count(word, "`") >= 2 {
 				return false
 			}
+			if runs && strings.ContainsAny(word, "<>$%") {
+				return false
+			}
 		}
-		ok := actionWindowsTextStatement(statement) || actionKnownReadOnlyWindowsStatement(statement)
+		prints := actionWindowsTextStatement(statement) && programBase(statement[0]) != "git"
+		ok := !runs && (actionWindowsTextStatement(statement) || actionKnownReadOnlyWindowsStatement(statement)) ||
+			runs && prints || decision && !moved && actionWindowsPlainCopy(statement, cwd, home, memo)
+		if !prints {
+			onlyPrints = false
+		}
+		switch programBase(statement[0]) {
+		case "cd", "chdir", "pushd", "popd", "set-location", "sl", "push-location", "pop-location":
+			moved = true
+		}
 		statement = statement[:0]
 		return ok
 	}
@@ -4863,14 +4890,139 @@ func actionWindowsReadingWritesNothing(command, cwd, home string, grammar action
 				break // A redirect with no target writes no file.
 			}
 			i++
-			if operator[0] == '>' && actionWindowsWordMentionsTarget(words[i], cwd, home, false, memo) {
-				return false
+			if operator[0] == '>' {
+				if actionWindowsWordMentionsTarget(words[i], cwd, home, false, memo) {
+					return false
+				}
+				if !actionWindowsDiscardTarget(words[i]) {
+					redirected = true
+				}
 			}
 			continue
 		}
 		statement = append(statement, word)
 	}
-	return end()
+	return end() && !(runs && redirected && !onlyPrints)
+}
+
+// actionWindowsPlainCopy reports a copy that only reads its source: cp,
+// copy or Copy-Item (cpi) with one source, one destination and no option
+// (Copy-Item may name them with -Path, -LiteralPath and -Destination), or dd
+// with if= and of= (and bs=, count=, status=). The destination is a plain
+// file of the cwd or the home (actionWindowsPlainCopyDestination). This is
+// the read-only copy of a POSIX shell (rel-1-0-10:GAP-2401) on a Windows
+// host (GAP-2637).
+func actionWindowsPlainCopy(words []string, cwd, home string, memo *TargetMemo) bool {
+	var source, destination string
+	switch program := programBase(words[0]); program {
+	case "cp", "copy", "copy-item", "cpi":
+		named := program == "copy-item" || program == "cpi"
+		var positional []string
+		for i := 1; i < len(words); i++ {
+			word := words[i]
+			if named && strings.HasPrefix(word, "-") {
+				option := strings.ToLower(word)
+				if option != "-path" && option != "-literalpath" && option != "-lp" && option != "-destination" || i+1 >= len(words) {
+					return false
+				}
+				i++
+				if option == "-destination" {
+					if destination != "" {
+						return false
+					}
+					destination = words[i]
+				} else {
+					if source != "" {
+						return false
+					}
+					source = words[i]
+				}
+				continue
+			}
+			// An option, a cmd switch or a cmd concatenation (a+b) is no
+			// plain copy.
+			if word == "" || word[0] == '-' || word[0] == '/' || strings.ContainsRune(word, '+') {
+				return false
+			}
+			positional = append(positional, word)
+		}
+		for _, word := range positional {
+			switch {
+			case source == "":
+				source = word
+			case destination == "":
+				destination = word
+			default:
+				return false
+			}
+		}
+	case "dd":
+		for _, word := range words[1:] {
+			key, value, found := strings.Cut(word, "=")
+			switch {
+			case !found || value == "":
+				return false
+			case key == "if" && source == "":
+				source = value
+			case key == "of" && destination == "":
+				destination = value
+			case key == "bs" || key == "count" || key == "status":
+			default:
+				return false
+			}
+		}
+	default:
+		return false
+	}
+	return source != "" && destination != "" && actionWindowsPlainCopyDestination(source, destination, cwd, home, memo)
+}
+
+// actionWindowsPlainCopyDestination reports a copy destination that is a
+// plain file: a static path in the cwd or the home, not rooted, not a share,
+// a device or a stream, outside ~/.ssh (on the host also through its links
+// and junctions), that names no protected target alone or with the source's
+// name joined to it, as a copy into a directory writes.
+func actionWindowsPlainCopyDestination(source, destination, cwd, home string, memo *TargetMemo) bool {
+	slashed := strings.ReplaceAll(destination, `\`, "/")
+	if slashed == "" || slashed[0] == '/' || strings.ContainsAny(slashed, "$%*?[]`{}()@,;'\"") ||
+		strings.Contains(slashed[min(2, len(slashed)):], ":") {
+		return false
+	}
+	resolved, ok := actionWindowsPath(destination, cwd, home)
+	root, rootOK := actionWindowsPath(home, cwd, home)
+	base, baseOK := actionWindowsPath(cwd, cwd, home)
+	if !ok || !rootOK || !baseOK || strings.HasPrefix(resolved, "//") {
+		return false
+	}
+	within := func(value, dir string) bool {
+		value, dir = strings.ToLower(value), strings.ToLower(dir)
+		return value == dir || strings.HasPrefix(value, strings.TrimSuffix(dir, "/")+"/")
+	}
+	if !within(resolved, root) && !within(resolved, base) || within(resolved, root+"/.ssh") {
+		return false
+	}
+	name, _, _ := strings.Cut(strings.ToLower(path.Base(resolved)), ".")
+	switch name {
+	case "con", "nul", "prn", "aux", "conin$", "conout$", "clock$":
+		return false
+	}
+	if len(name) == 4 && (strings.HasPrefix(name, "com") || strings.HasPrefix(name, "lpt")) && name[3] >= '0' && name[3] <= '9' {
+		return false
+	}
+	joined := strings.TrimRight(slashed, "/") + "/" + path.Base(strings.ReplaceAll(source, `\`, "/"))
+	if actionWindowsWordMentionsTarget(destination, cwd, home, false, memo) ||
+		actionWindowsWordMentionsTarget(joined, cwd, home, false, memo) {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		// A link or junction on the way may lead into ~\.ssh.
+		ssh, sshOK := memo.resolveWriteTarget(filepath.FromSlash(root + "/.ssh"))
+		physical, physicalOK := memo.resolveWriteTarget(filepath.FromSlash(resolved))
+		if !sshOK || !physicalOK || within(filepath.ToSlash(physical), filepath.ToSlash(ssh)) {
+			return false
+		}
+	}
+	return true
 }
 
 func actionWindowsTargetMentionAs(command, cwd, home string, depth int, stateOnly bool, grammar actionWindowsGrammar, memo *TargetMemo) bool {
@@ -5094,7 +5246,7 @@ func actionWindowsTargetMentionAs(command, cwd, home string, depth int, stateOnl
 // Any writer body keeps the whole-text reading of its outer word.
 func actionWindowsPrintOnlyCommandBody(body, cwd, home string, memo *TargetMemo) bool {
 	return actionPowerShellPrintOnlyBody(body, home) &&
-		actionWindowsReadingWritesNothing(body, cwd, home, 0, actionfacts.DialectPowerShell, memo)
+		actionWindowsReadingWritesNothing(body, cwd, home, 0, actionfacts.DialectPowerShell, false, memo)
 }
 
 // actionWindowsPOSIXShellMention reads the script that a POSIX shell (Git
