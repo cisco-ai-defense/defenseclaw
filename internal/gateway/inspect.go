@@ -1226,7 +1226,7 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 			view.paramsAlternativeTwin, view.aliasTwin = true, true
 			view.aliasPending, view.conflictSource, view.guestMemo = nil, nil, nil
 			view.record, view.recordTelemetry = nil, nil
-			findings = withOverLimitTwinFindings(findings, genericTextWindowsTwinProven(trustedToolCallFindings(ctx, view, mcpServer, secureClient)))
+			findings = withOverLimitTwinFindings(findings, paramsAlternativeProven(trustedToolCallFindings(ctx, view, mcpServer, secureClient)))
 		}
 		if cut {
 			findings = withUnknownFinding(findings, boundedTruncatedFinding(bounded.Of(bounded.Depth), action.EnforcementCapable))

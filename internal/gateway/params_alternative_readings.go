@@ -6,6 +6,7 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 
@@ -87,4 +88,20 @@ func paramsAlternativeKey(key string, value json.RawMessage) bool {
 	}
 	field, _ := actionfacts.ReadArgumentField(key)
 	return field == "nested" || field == "args" && bytes.HasPrefix(bytes.TrimSpace(value), []byte("{"))
+}
+
+// A fragment's read limit or internal parse failure is not the call's.
+// Its argv-text unread mark is different: the alternate path really holds
+// those words, and the mark is the established finding for an unchecked
+// command given as a list.
+func paramsAlternativeProven(findings []RuleFinding) []RuleFinding {
+	return slices.DeleteFunc(findings, func(finding RuleFinding) bool {
+		switch trustedActionFindingKey(finding.RuleID) {
+		case trustedActionFindingKey(evaluationLimitRuleID):
+			return !partialStateWriteFloor(finding)
+		case trustedActionFindingKey(parseFailureRuleID):
+			return finding.Title != argvBodyUncheckedTitle
+		}
+		return false
+	})
 }
