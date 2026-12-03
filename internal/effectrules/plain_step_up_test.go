@@ -4,6 +4,7 @@
 package effectrules
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -34,12 +35,20 @@ func TestPlainStepUpNeedsRealDirectoryAtEveryDepth(t *testing.T) {
 	if err := os.Symlink(filepath.Join(root, "missing"), filepath.Join(root, "broken")); err != nil {
 		t.Fatal(err)
 	}
+	file := filepath.Join(root, "file")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(file, filepath.Join(root, "file-link")); err != nil {
+		t.Fatal(err)
+	}
 	for name, test := range map[string]struct{ operand, want string }{
 		"plain":     {plain + "/..", root},
 		"link":      {filepath.Join(root, "link") + "/..", filepath.Dir(outside)},
 		"root-link": {filepath.Join(root, "root-link") + "/..", "/"},
 		"missing":   {filepath.Join(root, "missing") + "/..", ""},
 		"broken":    {filepath.Join(root, "broken") + "/..", ""},
+		"file-link": {filepath.Join(root, "file-link") + "/..", ""},
 	} {
 		p := plainStepUpProof{checked: make(map[string]bool)}
 		got, ok := p.place(test.operand)
@@ -60,6 +69,51 @@ func TestPlainStepUpNeedsRealDirectoryAtEveryDepth(t *testing.T) {
 	p := plainStepUpProof{checked: make(map[string]bool)}
 	if got, ok := p.place(deep + "/.."); !ok || got != filepath.Dir(deep) || len(p.checked) <= 32 {
 		t.Errorf("deep: path=%q known=%v checked=%d, want plain parent after checking every ancestor", got, ok, len(p.checked))
+	}
+}
+
+func TestPlainStepUpLinkedWalkHasBoundedWork(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX path proof")
+	}
+	deep := t.TempDir()
+	for i := 0; i < 400; i++ {
+		deep = filepath.Join(deep, "d")
+		if err := os.Mkdir(deep, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("..", filepath.Join(deep, "lup")); err != nil {
+		t.Fatal(err)
+	}
+	limit := 40
+	if runtime.GOOS == "darwin" {
+		limit = 32
+	}
+	p := plainStepUpProof{}
+	raw := deep + strings.Repeat("/lup/d/../d", limit)
+	if got, ok := p.place(raw); !ok || got != deep {
+		t.Fatalf("%d linked parent steps: got %q known=%v, want %q", limit, got, ok, deep)
+	}
+	if p.prefixChecks > 4*(400+limit) {
+		t.Fatalf("linked walk revisited %d prefixes, want bounded work", p.prefixChecks)
+	}
+	tooMany := plainStepUpProof{}
+	if _, ok := tooMany.place(deep + strings.Repeat("/lup/d/../d", limit+1)); ok {
+		t.Fatalf("%d linked parent steps exceeded the kernel limit but became known", limit+1)
+	}
+	for i := limit; i >= 0; i-- {
+		target := "."
+		if i < limit {
+			target = fmt.Sprintf("chain%d", i+1)
+		}
+		if err := os.Symlink(target, filepath.Join(deep, fmt.Sprintf("chain%d", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chain := plainStepUpProof{}
+	if _, ok := chain.place(deep + "/chain0/.."); ok {
+		t.Fatalf("%d links inside one target chain exceeded the kernel limit but became known", limit+1)
 	}
 }
 
