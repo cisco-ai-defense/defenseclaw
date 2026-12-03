@@ -55,7 +55,9 @@ def merge(out: Path, shards: int) -> tuple[int, int, int, int]:
                 actual_lines += 1
                 actual_errors += verdict.startswith("error")
             if actual_lines != expected[1] or actual_errors != expected[2]:
-                raise ValueError(f"parsed lines/errors {actual_lines}/{actual_errors} differ from log {expected[1]}/{expected[2]}")
+                raise ValueError(
+                    f"parsed lines/errors {actual_lines}/{actual_errors} differ from log {expected[1]}/{expected[2]}"
+                )
             with (out / f"rows-{k}.txt.meta").open("rb") as meta:
                 meta_count = sum(1 for _ in meta)
             if meta_count != expected[0]:
