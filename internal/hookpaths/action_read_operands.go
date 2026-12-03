@@ -429,6 +429,17 @@ func readCopyDestinationPersists(path string) bool {
 // job. The last pipeline stage may run in this shell (bash lastpipe, zsh,
 // ksh), so it remains in scope.
 func actionExecRebindsOutput(file *syntax.File, home string, read *syntax.Stmt) bool {
+	return actionExecRebindsOutputMode(file, home, read, false)
+}
+
+// actionExecPersistentlyRebindsOutput requires an earlier exec to carry the
+// reader's output into a file. A file redirect on the reader itself is not
+// this proof: the unknown-role tier gives that direct copy its own verdict.
+func actionExecPersistentlyRebindsOutput(file *syntax.File, home string, read *syntax.Stmt) bool {
+	return actionExecRebindsOutputMode(file, home, read, true)
+}
+
+func actionExecRebindsOutputMode(file *syntax.File, home string, read *syntax.Stmt, persistentOnly bool) bool {
 	if file == nil || read == nil {
 		return false
 	}
@@ -516,7 +527,7 @@ func actionExecRebindsOutput(file *syntax.File, home string, read *syntax.Stmt) 
 	}
 	for i := len(read.Redirs) - 1; i >= 0; i-- {
 		if trace(read.Redirs[i]) {
-			return true
+			return !persistentOnly
 		}
 	}
 	var execs []*syntax.Stmt
