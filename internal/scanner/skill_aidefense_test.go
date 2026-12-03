@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -23,15 +24,21 @@ func TestSkillAIDefenseLauncherRejectsNonobjectAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(launcher); err != nil {
-		t.Skip("bundled skill scanner is not installed")
+		if os.IsNotExist(err) {
+			t.Skip("bundled skill scanner is not installed")
+		}
+		t.Fatal(err)
 	}
+	t.Setenv("NO_PROXY", "127.0.0.1,localhost")
 	for _, body := range []string{`[]`, `0`, `false`, `""`, `{}`} {
 		t.Run(body, func(t *testing.T) {
+			var calls atomic.Int64
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/api/v1/inspect/chat" {
 					t.Errorf("unexpected inspection path %q", r.URL.Path)
 				}
 				w.Header().Set("Content-Type", "application/json")
+				calls.Add(1)
 				_, _ = io.WriteString(w, body)
 			}))
 			defer server.Close()
@@ -46,13 +53,17 @@ func TestSkillAIDefenseLauncherRejectsNonobjectAnswer(t *testing.T) {
 			})
 			s.Contain = func(cmd *exec.Cmd) error { return cmd.Run() }
 			result, err := s.Scan(t.Context(), dir)
+			if calls.Load() == 0 {
+				t.Fatal("scanner did not call the inspection stub")
+			}
 			if body == `{}` {
 				if err != nil || result == nil || result.ScanError != "" {
 					t.Fatalf("object answer should complete: result=%+v err=%v", result, err)
 				}
 				return
 			}
-			if err == nil || result == nil || !strings.Contains(result.ScanError, "incomplete") {
+			if err == nil || result == nil || result.ExitCode == 0 ||
+				!strings.Contains(result.ScanError, "the skill scan is incomplete: Cisco AI Defense analyzer failed") {
 				t.Fatalf("nonobject answer completed: result=%+v err=%v", result, err)
 			}
 		})
@@ -73,6 +84,7 @@ func TestSkillAIDefenseSubprocessCompleteness(t *testing.T) {
 			stderr: "AI Defense API rate limited, retrying in 1s..."},
 		{name: "exhausted rate limit", stdout: `{"findings":[],"analyzers_used":["aidefense_analyzer"]}`,
 			stderr: "AI Defense API rate limited, retrying in 4s...", incomplete: true},
+		{name: "malformed analyzer answer", stderr: "the skill scan is incomplete: Cisco AI Defense analyzer failed", incomplete: true},
 		{name: "reported failure", stdout: `{"findings":[],"analyzers_used":["aidefense_analyzer"],
 			"analyzers_failed":[{"analyzer":"aidefense_analyzer","error":"rejected"}]}`, incomplete: true},
 	} {

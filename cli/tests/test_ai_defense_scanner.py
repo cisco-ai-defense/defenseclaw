@@ -206,6 +206,25 @@ def test_launcher_nonobject_answer_is_incomplete(monkeypatch, skill_path, capsys
         assert "the skill scan is incomplete: Cisco AI Defense analyzer failed" in output.err
 
 
+@pytest.mark.parametrize("secure_client", [False, True])
+def test_skill_processing_of_200_answer_is_incomplete(monkeypatch, skill_path, secure_client):
+    pytest.importorskip("skill_scanner")
+
+    async def post(_client, url, **_kwargs):
+        return httpx.Response(200, request=httpx.Request("POST", url), json={"action": 7})
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    cfg = SkillScannerConfig(use_llm=False, use_behavioral=False)
+    cfg.analyzers.aidefense.enabled = True
+    wrapper = skill.SkillScannerWrapper(
+        cfg,
+        cisco_ai_defense=CiscoAIDefenseConfig(endpoint=_ORIGIN, api_key=_TEST_CREDENTIAL),
+        secure_client=secure_client,
+    )
+    with pytest.raises(SkillAIDefenseIncompleteError, match=r"incomplete.*Cisco AI Defense analyzer"):
+        wrapper.scan(str(skill_path))
+
+
 @pytest.mark.parametrize("mode", ["logged_processing_error", "raised_processing_error"])
 def test_skill_processing_error_is_incomplete_and_private(caplog, capsys, mode):
     pytest.importorskip("skill_scanner")
