@@ -257,3 +257,53 @@ func TestRunOnAFullPoolStagesTheFolderOnce(t *testing.T) {
 		t.Fatalf("non-retryable create: error %v, staged copy retained %t", err, f.staged != nil)
 	}
 }
+
+func TestRunCommandStagesOnceWithoutCallerSettingIt(t *testing.T) {
+	oldWait, oldPoll := substrateRunWorkerWait, substrateRunWorkerPoll
+	t.Cleanup(func() { substrateRunWorkerWait, substrateRunWorkerPoll = oldWait, oldPoll })
+	substrateRunWorkerWait, substrateRunWorkerPoll = time.Minute, 10*time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var creates, limits atomic.Int32
+	useFakeAdmin(t, &fakeAdmin{h: map[string]func(http.ResponseWriter, *http.Request){
+		"GET launcher": func(w http.ResponseWriter, _ *http.Request) {
+			limits.Add(1)
+			_, _ = w.Write([]byte(`{"workspace_max_bytes":1048576}`))
+		},
+		"POST actors": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"Service Unavailable","reason":"no_free_worker"}`))
+			if creates.Add(1) == 3 {
+				cancel()
+			}
+		},
+		"GET actors": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"actors":[]}`))
+		},
+	}})
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, "main.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(project); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(oldDir) })
+	cmd := &cobra.Command{}
+	cmd.SetContext(ctx)
+	var errb strings.Builder
+	cmd.SetErr(&errb)
+	f := &substrateRunFlags{}
+	err = runSubstrateRun(cmd, f, []string{"claude"})
+	if err == nil || creates.Load() != 3 || limits.Load() != 1 || strings.Count(errb.String(), "Upload: ") != 1 {
+		t.Fatalf("run: err=%v creates=%d limits=%d upload lines=%d", err, creates.Load(), limits.Load(), strings.Count(errb.String(), "Upload: "))
+	}
+	if f.staged != nil {
+		t.Fatal("the run returned with a retained stage")
+	}
+}
