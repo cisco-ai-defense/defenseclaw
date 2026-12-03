@@ -328,6 +328,7 @@ func (a *APIServer) evaluateCodexHookForProfile(
 			(cfg == nil || !cfg.SecureClientIntegration())
 		var windowsPowerShellReading *windowsHintedReading
 		if windowsReadings {
+			actionInput.WindowsPowerShellShell = windowsToolRunsPowerShell("codex", actionTool)
 			actionInput.DialectHint, windowsPowerShellReading = selectWindowsShellDialectReading(
 				toolName, codexExactMapString(req.ToolInput, "command"), actionInput,
 			)

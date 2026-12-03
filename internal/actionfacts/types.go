@@ -97,6 +97,9 @@ type Input struct {
 	// Windows shell's home. Such a call must not take the POSIX PowerShell
 	// tool home rewrite.
 	WindowsHookHost bool `json:"-"`
+	// WindowsPowerShellShell is trusted gateway context for a shell tool that
+	// runs PowerShell on a Windows host. A Windows Git Bash call leaves it false.
+	WindowsPowerShellShell bool `json:"-"`
 	// SemicolonStatementsPartial is trusted caller context: the reading of
 	// a Windows shell call before rel-1-0-10:GAP-0446, where a single ;
 	// joining statements left the parse partial. The model-reply route

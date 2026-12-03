@@ -38,7 +38,7 @@ import (
 // AutoRun can execute before the body, so this reading is local to this rule
 // and is never added to the shared facts.
 func WindowsAttackToolRun(input Input, facts Facts) bool {
-	if input.WindowsHookHost && facts.Parse.Dialect == DialectPOSIX && windowsAttackToolInertExpression(input) {
+	if input.WindowsPowerShellShell && facts.Parse.Dialect == DialectPOSIX && windowsAttackToolInertExpression(input) {
 		return false
 	}
 	var topLevelCMD, topLevel bool
@@ -61,7 +61,7 @@ func WindowsAttackToolRun(input Input, facts Facts) bool {
 			topLevelCMD = topLevelCMD || command.ParentCommandID == 0
 		}
 	}
-	return input.WindowsHookHost && (windowsAttackToolPowerShellReading(input) ||
+	return input.WindowsPowerShellShell && (windowsAttackToolPowerShellReading(input) ||
 		topLevel && windowsAttackToolPathSpelling(input, topLevelCMD))
 }
 

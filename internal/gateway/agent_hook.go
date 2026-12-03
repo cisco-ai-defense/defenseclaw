@@ -4322,8 +4322,23 @@ func withWindowsShellDialect(action *trustedActionRequest, enabled bool) {
 	if !enabled {
 		return
 	}
+	action.Input.WindowsPowerShellShell = windowsToolRunsPowerShell(action.Connector, action.Input.Tool)
 	action.Input.DialectHint, action.windowsPowerShellReading = agentHookWindowsShellDialectReading(action.Input)
 	action.windowsShellDialect, action.windowsDialectReadings = true, true
+}
+
+// The tool and connector are gateway-projected, never supplied by command text.
+// Claude Code's Bash tool runs Git Bash on Windows; Codex and OpenClaw shell
+// tools run PowerShell there even when their names say Bash or exec.
+func windowsToolRunsPowerShell(connectorName, tool string) bool {
+	switch strings.ToLower(strings.TrimSpace(connectorName)) {
+	case "claudecode":
+		return strings.EqualFold(strings.TrimSpace(tool), "powershell")
+	case "codex", "openclaw":
+		return true
+	default:
+		return false
+	}
 }
 
 // inspectAgentHookToolCall judges one structured tool call as the trusted
@@ -4415,6 +4430,7 @@ func (a *APIServer) inspectAgentHookToolCall(
 		CredentialLineageHMACKey: activeToolValueLineageProcessKey.material,
 	}
 	dialectHint := a.agentHookWindowsDialectHint(ctx)
+	actionInput.WindowsPowerShellShell = dialectHint && windowsToolRunsPowerShell(req.ConnectorName, actionTool)
 	hookTier, hookTiers := configTierTable(a.decisionConfig(ctx), req.ConnectorName)
 	var conflictSource *conflictingToolArgumentSource
 	if bytes.Equal(trustedArgs, shellProjectedArgs) {

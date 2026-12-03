@@ -233,6 +233,33 @@ func TestGAP2427WindowsAttackToolRunFiveTiers(t *testing.T) {
 	}
 }
 
+func TestGAP2427WindowsAttackToolGitBashScope(t *testing.T) {
+	previous := windowsHookHost
+	windowsHookHost = func() bool { return true }
+	t.Cleanup(func() { windowsHookHost = previous })
+	for _, p := range gap0437Packs {
+		a := gap0437Server(t, p, "claudecode", "action")
+		for _, row := range []struct {
+			name, command string
+			match         bool
+		}{
+			{"quoted executable", `'mimikatz.exe'`, true},
+			{"search continuation", "grep -rn \\\n  mimikatz \\\n  logs/", false},
+			{"quoted semicolon", `echo "x \" ; mimikatz.exe y \" z"`, false},
+		} {
+			action, raw := listPrefixHookPost(t, a, "claudecode", "Bash", row.command, p.managed)
+			found := slices.Contains(listPrefixFindingRules(t, raw), gap2427NamedTool)
+			want := "allow"
+			if row.match {
+				want = gap2427Want(p)
+			}
+			if action != want || found != row.match {
+				t.Errorf("%s %s: action %q, rule %t; want %q, %t", p.name, row.name, action, found, want, row.match)
+			}
+		}
+	}
+}
+
 func gap2427AttackToolResult(t *testing.T, a *APIServer, p gap0437Pack, connector, command string) (string, bool) {
 	t.Helper()
 	switch connector {

@@ -151,7 +151,7 @@ func TestWindowsAttackToolRun(t *testing.T) {
 		{"non-cmd wrapper", "echo cmd /c rubeus.exe", DialectPowerShell, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			input := Input{Tool: "shell", Command: test.command, CWD: "C:\\repo", DialectHint: test.dialect, WindowsHookHost: true}
+			input := Input{Tool: "shell", Command: test.command, CWD: "C:\\repo", DialectHint: test.dialect, WindowsHookHost: true, WindowsPowerShellShell: true}
 			if got := WindowsAttackToolRun(input, Analyze(input)); got != test.want {
 				t.Errorf("got %t, want %t", got, test.want)
 			}
