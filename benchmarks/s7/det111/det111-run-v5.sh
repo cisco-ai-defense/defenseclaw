@@ -37,17 +37,26 @@ runshard() {
     return 1
   fi
   wait "$test_pid"; rc=$?
+  # A finished test must not leave a PID that TERM could later signal after reuse.
+  if ! mv "$out/pid-$k" "$out/donepid-$k"; then
+    printf '1\n' > "$out/rc-$k"
+    return 1
+  fi
   grep -aE '^(DET111_ROWS=|--- FAIL|FAIL|PASS|ok |panic:|fatal error)|_test\.go:[0-9]+:' "$out/raw-$k.txt" | tail -n 60 > "$out/log-$k.txt"
   printf '%s\n' "$rc" > "$out/rc-$k"
 }
 workers=()
 stop_shards() {
   trap - INT TERM
-  local f pid
+  local f pid k
   for f in "$out"/pid-*; do
     [ -f "$f" ] || continue
     read -r pid < "$f"
-    [[ "$pid" =~ ^[0-9]+$ ]] && kill -TERM "$pid" 2>/dev/null || :
+    k=${f##*/}; k=${k#pid-}
+    if [[ "$pid" =~ ^[0-9]+$ ]] && [ -r "/proc/$pid/environ" ] && \
+      tr '\0' '\n' < "/proc/$pid/environ" | grep -Fqx -- "DET111_OUT=$out/rows-$k.txt"; then
+      kill -TERM "$pid" 2>/dev/null || :
+    fi
   done
   for pid in "${workers[@]}"; do wait "$pid" 2>/dev/null || :; done
   cd "$root"

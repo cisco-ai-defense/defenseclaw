@@ -4,9 +4,11 @@ import importlib.util
 import os
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
+import uuid
 from pathlib import Path
 
 MODULE = Path(__file__).with_name("det111-clean-v1.py")
@@ -16,7 +18,7 @@ SPEC.loader.exec_module(clean)
 
 
 class CleanTest(unittest.TestCase):
-    def test_interrupt_waits_for_shards_before_cleanup(self):
+    def test_interrupt_ignores_finished_shard_and_waits_for_active(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             bindir = root / "bin"
@@ -27,6 +29,7 @@ class CleanTest(unittest.TestCase):
                 "#!/usr/bin/env python3\n"
                 "import os, time\n"
                 "with open(os.environ['DET111_OUT'], 'w') as f: f.write('partial\\n')\n"
+                "if os.environ['DET111_SHARD'].startswith('0/'): raise SystemExit(0)\n"
                 "time.sleep(60)\n"
             )
             fake_test.chmod(0o700)
@@ -50,23 +53,41 @@ class CleanTest(unittest.TestCase):
                 text=True,
             )
             test_pids = []
+            peer = None
             try:
                 deadline = time.monotonic() + 15
                 while time.monotonic() < deadline:
-                    pids = list(out.glob("pid-*")) if out.exists() else []
-                    if len(pids) == 2:
-                        test_pids = [int(p.read_text()) for p in pids]
+                    finished = out / "donepid-0" if (out / "donepid-0").exists() else out / "pid-0"
+                    active = out / "pid-1"
+                    if (out / "rc-0").exists() and finished.exists() and active.exists():
+                        test_pids = [int(finished.read_text()), int(active.read_text())]
                         break
                     time.sleep(0.05)
                 self.assertEqual(len(test_pids), 2, "fake shard processes did not start")
+                peer_env = {**env, "DET111_OUT": str(root / "peer" / "rows-2.txt")}
+                peer = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], env=peer_env)
+                peer_token = b"DET111_OUT=" + bytes(peer_env["DET111_OUT"], "utf-8")
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline:
+                    if peer_token in (Path("/proc") / str(peer.pid) / "environ").read_bytes():
+                        break
+                    time.sleep(0.01)
+                else:
+                    self.fail("peer process did not start")
+                (out / "pid-2").write_text(f"{peer.pid}\n")
                 proc.send_signal(signal.SIGTERM)
                 output, _ = proc.communicate(timeout=20)
                 self.assertEqual(proc.returncode, 143, output)
+                self.assertIsNone(peer.poll(), "TERM reached a peer process")
+                self.assertEqual(finished.name, "donepid-0", "completed shard PID remained active")
                 self.assertEqual({p.name for p in out.iterdir()}, {"DET111GEN.FAIL", "log-0.txt", "log-1.txt"})
-                for pid in test_pids:
+                for pid in test_pids[1:]:
                     with self.assertRaises(ProcessLookupError):
                         os.kill(pid, 0)
             finally:
+                if peer is not None and peer.poll() is None:
+                    peer.terminate()
+                    peer.wait(timeout=20)
                 if proc.poll() is None:
                     proc.terminate()
                     proc.communicate(timeout=20)
@@ -87,6 +108,7 @@ class CleanTest(unittest.TestCase):
                 "rows-0.txt.skipped",
                 "rc-0",
                 "pid-0",
+                "donepid-0",
                 "raw-0.txt",
                 "rows.txt.unsorted",
                 "rows.txt.tmp",
@@ -99,7 +121,7 @@ class CleanTest(unittest.TestCase):
                 "log-0.txt",
             ):
                 (out / name).write_text("x")
-            self.assertEqual(clean.clean_output(out, False), 10)
+            self.assertEqual(clean.clean_output(out, False), 11)
             self.assertEqual(
                 {p.name for p in out.iterdir()}, {"rows.txt", "meta.tsv", "skipped.txt", "kit.txt", "log-0.txt"}
             )
@@ -130,7 +152,9 @@ class CleanTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as external:
             outside = Path(external) / "keep"
             outside.write_text("keep")
-            root = Path(tempfile.mkdtemp(prefix="det111gen-tmp.", dir=parent))
+            root = parent / f"det111gen-tmp.{uuid.uuid4().hex[:8]}"
+            root.mkdir()
+            self.addCleanup(clean.clean_fixture, root)
             nested = root / "nested"
             nested.mkdir()
             (nested / "large-fixture").write_text("fixture")

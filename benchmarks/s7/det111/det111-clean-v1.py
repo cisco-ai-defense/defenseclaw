@@ -6,7 +6,7 @@ import os
 import re
 from pathlib import Path
 
-SHARD = re.compile(r"(?:rows-[A-Za-z0-9_-]+\.txt(?:\.meta|\.skipped)?|rc-\d+|pid-\d+|raw-\d+\.txt)")
+SHARD = re.compile(r"(?:rows-[A-Za-z0-9_-]+\.txt(?:\.meta|\.skipped)?|rc-\d+|(?:done)?pid-\d+|raw-\d+\.txt)")
 TEMP = {"rows.txt.unsorted", "rows.txt.tmp", "meta.tsv.tmp", "skipped.txt.tmp"}
 FAILED = {"rows.txt", "meta.tsv", "skipped.txt", "kit.txt", "stamp.txt", "props.txt", "props.tsv"}
 
