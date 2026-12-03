@@ -431,6 +431,18 @@ func actionExecRebindsOutput(file *syntax.File, home string) bool {
 	if file == nil {
 		return false
 	}
+	// Shell descriptor spellings are decimal numbers: 03 and 3 refer to
+	// the same descriptor. Leave dynamic and named descriptors unchanged.
+	canonicalFD := func(fd string) string {
+		if fd == "" || strings.Trim(fd, "0123456789") != "" {
+			return fd
+		}
+		fd = strings.TrimLeft(fd, "0")
+		if fd == "" {
+			return "0"
+		}
+		return fd
+	}
 	// The descriptors a redirect of the script writes to (>&3, 1>&4): an
 	// exec that opens one of them into a file sends that output there. A
 	// dynamic target (>&$fd) may be any of them (rel-1-0-10:GAP-2954).
@@ -438,7 +450,7 @@ func actionExecRebindsOutput(file *syntax.File, home string) bool {
 	syntax.Walk(file, func(node syntax.Node) bool {
 		if redirect, isRedirect := node.(*syntax.Redirect); isRedirect && redirect.Op == syntax.DplOut && redirect.Word != nil {
 			if target, static := StaticWord(redirect.Word, home); static {
-				used[target] = true
+				used[canonicalFD(target)] = true
 			} else {
 				anyUsed = true
 			}
@@ -488,6 +500,7 @@ func actionExecRebindsOutput(file *syntax.File, home string) bool {
 				if redirect.N != nil {
 					fd = redirect.N.Value
 				}
+				fd = canonicalFD(fd)
 				numbered := fd != "" && strings.Trim(fd, "0123456789") == ""
 				if redirect.Op == syntax.RdrAll || redirect.Op == syntax.AppAll || fd == "1" || !numbered || anyUsed || used[fd] {
 					found = true
