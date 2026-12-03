@@ -721,10 +721,10 @@ type HookCoverage struct {
 	// blocked yet, so the warning opens with HooksNotReachedYetWarning
 	// rather than HooksUnreachableWarning.
 	NoHookYet bool `json:"no_hook_yet,omitempty"`
-	// NoModelCall is set when the harness has made no model call in the
-	// session: it did no work, so no tool call can have been blocked. A
-	// daemon that does not send it leaves the field false, which keeps the
-	// older, stricter reading (GAP-2396).
+	// NoModelCall is set when the daemon has seen no model call in the
+	// session. The harness may still have attempted a hook before its
+	// first model call. A daemon that does not send this field leaves it
+	// false, which keeps the older, stricter reading (GAP-2396).
 	NoModelCall bool `json:"no_model_call,omitempty"`
 }
 
