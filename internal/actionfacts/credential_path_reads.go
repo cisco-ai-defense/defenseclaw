@@ -164,6 +164,8 @@ type CredentialWalkBudget chan credentialWalkWait
 type credentialWalkWait struct {
 	done <-chan struct{} // the call's Done (nil: the call is never done)
 	left time.Duration
+	// cut: a walk stops, cut, once done is closed (NewCredentialWalkDeadline).
+	cut bool
 }
 
 // NewCredentialWalkBudget is the wait of one hook call judged within ctx.
@@ -175,10 +177,38 @@ func NewCredentialWalkBudget(ctx context.Context) CredentialWalkBudget {
 	return newCredentialWalkBudget(done, credentialPathWalkSlotWait)
 }
 
+// NewCredentialWalkDeadline is NewCredentialWalkBudget for a caller with a
+// time bound of its own: a walk also stops, cut, once ctx is done, as at its
+// entry bound, so the resolve ends soon after the deadline. Only a Substrate
+// actor's kit uses it, for the search reads it sends inside the hook facts
+// headroom (substrate-1 GAP-1153), and it sends none from a resolve whose
+// deadline passed (rel-1-0-10:GAP-2766). The gateway's own walks run to
+// their bounds, as before.
+func NewCredentialWalkDeadline(ctx context.Context) CredentialWalkBudget {
+	w := NewCredentialWalkBudget(ctx)
+	state := <-w
+	state.cut = state.done != nil
+	w <- state
+	return w
+}
+
 func newCredentialWalkBudget(done <-chan struct{}, left time.Duration) CredentialWalkBudget {
 	w := make(CredentialWalkBudget, 1)
 	w <- credentialWalkWait{done: done, left: left}
 	return w
+}
+
+// cutAt is the channel whose close cuts the budget's walks (nil: none).
+func (w CredentialWalkBudget) cutAt() <-chan struct{} {
+	if w == nil {
+		return nil
+	}
+	state := <-w
+	w <- state
+	if !state.cut {
+		return nil
+	}
+	return state.done
 }
 
 // take takes a walk slot: a free one at once, else the first one freed within
@@ -2187,20 +2217,24 @@ func (r *credentialPathResolver) searchFolder(id int64, folder, base string, pla
 // what the search reads. Each one is still a candidate: the credentials
 // table decides, and the chain's own filters (fixtures, vendor folders)
 // apply as to any read. "" is the file-unknown read.
+//
+// They take nothing of the resolve's candidate and work bounds, and they are
+// added even to a resolve that has stopped: a claim only adds a read. The
+// gateway takes at most kit.MaxSearchReads of them, each at most
+// kit.MaxSearchReadBytes long; one long entry charged to the work bound
+// tripped it and dropped the reads of the call's later commands
+// (rel-1-0-10:GAP-2763).
 func (r *credentialPathResolver) addClientSearchReads(id int64) {
 	if r.clientAdded || len(r.client) == 0 {
 		return
 	}
 	r.clientAdded = true
 	for _, file := range r.client {
-		if r.stopped() {
-			return
-		}
 		if file == "" {
 			r.add(id, "", true)
-			continue
+		} else if _, ok := MatchCredentialFileShape(file); ok && credentialCandidateCounted(file) {
+			r.add(id, file, false)
 		}
-		r.candidate(id, file, false, false)
 	}
 }
 
@@ -2423,7 +2457,7 @@ func credentialPathWalk(wait CredentialWalkBudget, dir, shown string, filter cre
 	}
 	defer func() { <-credentialPathWalkSlots }()
 	groups := credentialProbeFirstSegments()
-	budget := credentialPathWalkBudget{limits: limits}
+	budget := credentialPathWalkBudget{limits: limits, cut: wait.cutAt()}
 	folders := int64(0)
 	defer func() {
 		walk.cut = walk.cut || budget.stop.Load()
@@ -2439,6 +2473,9 @@ func credentialPathWalk(wait CredentialWalkBudget, dir, shown string, filter cre
 	// the same order every time.
 	level := []credentialWalkFolder{{dir, shown}}
 	for len(level) > 0 {
+		if budget.cutNow() {
+			break
+		}
 		folders += int64(len(level))
 		scans := make([]credentialPathFolderScan, len(level))
 		var next atomic.Int64
@@ -2512,14 +2549,36 @@ type credentialPathWalkBudget struct {
 	limits           credentialPathWalkLimits
 	entries, lookups atomic.Int64
 	stop             atomic.Bool
+	// cut, once closed, stops the walk (CredentialWalkBudget.cutAt): it is
+	// checked at each level and every credentialWalkCutEvery entries.
+	cut <-chan struct{}
 }
 
+// credentialWalkCutEvery is how many entries and lookups a walk with a
+// deadline takes between two checks of it.
+const credentialWalkCutEvery = 64
+
 func (b *credentialPathWalkBudget) take(counter *atomic.Int64, limit int64) bool {
-	if counter.Add(1) > limit {
+	n := counter.Add(1)
+	if n > limit || n%credentialWalkCutEvery == 0 && b.cutNow() {
 		b.stop.Store(true)
 		return false
 	}
 	return true
+}
+
+// cutNow reports a walk whose deadline has passed, and stops it.
+func (b *credentialPathWalkBudget) cutNow() bool {
+	if b.cut == nil {
+		return false
+	}
+	select {
+	case <-b.cut:
+		b.stop.Store(true)
+		return true
+	default:
+		return false
+	}
 }
 
 // credentialWalkSearchChecked: the system checks a folder's search (x)

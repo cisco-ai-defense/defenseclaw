@@ -694,12 +694,10 @@ func dispatchTrustedActionOnceIn(
 		request.guestKeyReadCommand = claims.keyReadCommand
 		request.guestProtectedWriteCommand = claims.protectedWriteCommand
 		request.guestClaimHomePlaces = claims.homePlaceView()
-		if claims.searchReadCommand != "" {
+		if reads := claims.searchReadsFor(request.Input); reads != nil {
 			// The kit's walk of the actor's folders for the call's recursive
 			// searches (rel-1-0-10:GAP-2600): only for exactly that command.
-			if command, ok := trustedBashCommandInput(request.Input); ok && command == claims.searchReadCommand {
-				request.Input.ClientSearchCredentialReads = claims.searchReads
-			}
+			request.Input.ClientSearchCredentialReads = reads
 		}
 		if twin, ok := substrateGuestLinkTwinRequest(parent, request); ok {
 			defer func() {

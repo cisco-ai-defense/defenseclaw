@@ -4,6 +4,7 @@
 package kit
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	toml "github.com/pelletier/go-toml/v2"
 
@@ -101,6 +103,7 @@ type payloadView struct {
 // when there are none. It never fails: an unreadable path becomes a fact
 // with an Error, and an unparseable payload yields no facts.
 func CollectFacts(connector, event string, payload []byte, attachCap int64) *Facts {
+	started := time.Now()
 	var view payloadView
 	if json.Unmarshal(payload, &view) != nil {
 		return nil
@@ -146,7 +149,7 @@ func CollectFacts(connector, event string, payload []byte, attachCap int64) *Fac
 
 	isPre := event == "PreToolUse" || event == "preToolUse"
 	if shellProofEvent(connector, event) {
-		addShellCommandFacts(f, connector, event, payload, cwd)
+		addShellCommandFacts(f, connector, event, payload, cwd, started)
 	}
 	if (isPre || event == "tool.execute.before") && readTools[connector][view.ToolName] {
 		for _, pf := range f.Paths {
@@ -342,7 +345,10 @@ func collectProjectHooks(connectorName, cwd string) []ProjectHooks {
 // echo x >> link-to-defenseclaw-state read or write the actor's protected
 // files where the laptop blocks (substrate-1 GAP-0471, GAP-0545, GAP-0546,
 // GAP-0547). Only POSIX shells run in an actor.
-func addShellCommandFacts(f *Facts, connectorName, event string, payload []byte, cwd string) {
+//
+// started is when the hook's facts collection began: the search reads are
+// resolved beside the other facts, within searchReadsWithin of it.
+func addShellCommandFacts(f *Facts, connectorName, event string, payload []byte, cwd string, started time.Time) {
 	if runtime.GOOS == "windows" {
 		return
 	}
@@ -363,7 +369,14 @@ func addShellCommandFacts(f *Facts, connectorName, event string, payload []byte,
 		f.Proofs = append(f.Proofs, ProofPrivateKeyRead)
 	}
 	if !unresolvedToolWorkdir && searchReadsNeeded(command) {
-		f.SearchReads = searchReadsOf(command, cwd, home)
+		// The search-read resolve runs beside the call's other facts, which
+		// do not use it, so the hook waits for the longer of the two, not
+		// for both; it ends within searchReadsWithin of the collection's
+		// start, and the call takes its answer on every way out
+		// (rel-1-0-10:GAP-2766).
+		reads := make(chan []string, 1)
+		go searchReadsInto(reads, command, cwd, home, started.Add(searchReadsWithin))
+		defer func() { f.SearchReads = <-reads }()
 	}
 	var words []hookpaths.CommandPathWord
 	// Every placed word is walked from the same working folders: one memo
@@ -423,6 +436,14 @@ func searchReadsNeeded(command string) bool {
 	return false
 }
 
+// searchReadsWithin is how long after the hook's facts collection began the
+// search-read resolve may end: inside the hook facts headroom of the 1.0.10
+// actor baseline (about 13.8 ms, substrate-1 GAP-1153), with room for the
+// parse it cannot cut. A recursive search of a large folder (grep -r /usr,
+// rg --hidden /) walked to the walk's bounds in the actor's hook, 20 to 40
+// ms (rel-1-0-10:GAP-2766).
+const searchReadsWithin = 10 * time.Millisecond
+
 // searchReadsOf is Facts.SearchReads of a shell command run in cwd: the
 // credentials files the laptop's resolve records for it here, in the
 // actor's file system, where its recursive searches' walks see the actor's
@@ -430,16 +451,51 @@ func searchReadsNeeded(command string) bool {
 // the walk's skips are the laptop's). Only a call with a recursive search
 // uses them at the gateway. A read the resolve cannot place, or past
 // MaxSearchReads, is the one file-unknown "".
-func searchReadsOf(command, cwd, home string) []string {
-	facts := actionfacts.Analyze(actionfacts.Input{Tool: "Bash", Command: command, CWD: cwd, ActiveHome: home, DialectHint: actionfacts.DialectPOSIX})
+//
+// A resolve still running at deadline is cut, and the call sends no search
+// reads, as a 1.0.11 kit: no claim, no added read, and the gateway judges
+// the call on its own walk.
+func searchReadsOf(command, cwd, home string, deadline time.Time) []string {
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
+	if ctx.Err() != nil {
+		return nil
+	}
+	facts := actionfacts.Analyze(actionfacts.Input{Tool: "Bash", Command: command, CWD: cwd, ActiveHome: home,
+		DialectHint: actionfacts.DialectPOSIX, CredentialWalkBudget: actionfacts.NewCredentialWalkDeadline(ctx)})
+	found := facts.CredentialPathReads()
+	if ctx.Err() != nil {
+		return nil
+	}
+	return searchReadsList(found)
+}
+
+// searchReadsInto sends searchReadsOf to reads, none if the resolve fails:
+// a fault in it is no claim, as from a 1.0.11 kit, never a failed hook.
+func searchReadsInto(reads chan<- []string, command, cwd, home string, deadline time.Time) {
+	var found []string
+	defer func() {
+		if recover() != nil {
+			found = nil
+		}
+		reads <- found
+	}()
+	found = searchReadsOf(command, cwd, home, deadline)
+}
+
+// searchReadsList is the SearchReads of the reads a resolve records: each
+// file once, absolute and clean, at most MaxSearchReadBytes long; any other
+// (unnamed, relative, longer) and the files past MaxSearchReads are the one
+// file-unknown "", in the last slot.
+func searchReadsList(found []actionfacts.PathFact) []string {
 	var reads []string
 	unknown := false
-	for _, read := range facts.CredentialPathReads() {
+	for _, read := range found {
 		file := read.Resolved
 		if file == "" {
 			file = read.Value
 		}
-		if file == "" || !filepath.IsAbs(file) {
+		if file == "" || !filepath.IsAbs(file) || len(file) > MaxSearchReadBytes {
 			unknown = true
 			continue
 		}

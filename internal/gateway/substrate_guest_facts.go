@@ -260,19 +260,22 @@ func substrateGuestClaimsOf(env substrateEnvelope) *substrateGuestClaims {
 }
 
 // substrateGuestSearchReads are the kit's search reads the gateway takes:
-// each an absolute, clean actor path or the file-unknown "". A path that is
-// not one, or a read past kit.MaxSearchReads, is the file-unknown read: a
-// claim only adds a read, so a list the kit does not make is read as the
-// read it cannot name, never as none.
+// each an absolute, clean actor path of at most kit.MaxSearchReadBytes or
+// the file-unknown "". A path that is not one (relative, unclean, with a NUL
+// or line break, longer), or a read past kit.MaxSearchReads, is the
+// file-unknown read: a claim only adds a read, so a list the kit does not
+// make is read as the read it cannot name, never as none, and no entry is
+// long enough to weigh on the resolve (rel-1-0-10:GAP-2763).
 func substrateGuestSearchReads(sent []string) []string {
 	var reads []string
 	unknown := false
 	for index, file := range sent {
-		if index >= kit.MaxSearchReads || file == "" || !path.IsAbs(file) || strings.ContainsAny(file, "\x00\r\n") {
+		if index >= kit.MaxSearchReads || file == "" || len(file) > kit.MaxSearchReadBytes || !path.IsAbs(file) ||
+			path.Clean(file) != file || strings.ContainsAny(file, "\x00\r\n") {
 			unknown = true
 			continue
 		}
-		if file = path.Clean(file); !slices.Contains(reads, file) {
+		if !slices.Contains(reads, file) {
 			reads = append(reads, file)
 		}
 	}
@@ -280,6 +283,19 @@ func substrateGuestSearchReads(sent []string) []string {
 		reads = append(reads, "")
 	}
 	return reads
+}
+
+// searchReadsFor is the kit's search reads (substrateGuestSearchReads) for
+// a judged request: only one whose shell command is exactly the command the
+// kit resolved them for (rel-1-0-10:GAP-2600), nil for any other.
+func (c *substrateGuestClaims) searchReadsFor(input actionfacts.Input) []string {
+	if c == nil || c.searchReadCommand == "" {
+		return nil
+	}
+	if command, ok := trustedBashCommandInput(input); ok && command == c.searchReadCommand {
+		return c.searchReads
+	}
+	return nil
 }
 
 // substratePatchWriteHeaders are the apply_patch headers whose file the

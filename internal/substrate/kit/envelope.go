@@ -150,6 +150,11 @@ const ProofClaimsCut = "claims_cut"
 // MaxSearchReads bounds Facts.SearchReads, its file-unknown "" included.
 const MaxSearchReads = 8
 
+// MaxSearchReadBytes is the longest entry of Facts.SearchReads (PATH_MAX): a
+// longer file is the file-unknown "", at the kit and at the gateway
+// (rel-1-0-10:GAP-2763).
+const MaxSearchReadBytes = 4096
+
 // CommandWordField is the Field of a PathFact for a word of the event's
 // shell command (hookpaths.CommandPathWords) whose place in the actor's file
 // system differs from its spelling, or that is a private place of the home:
