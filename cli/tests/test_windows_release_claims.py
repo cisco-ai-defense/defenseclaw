@@ -612,8 +612,7 @@ def test_hermes_latest_source_recheck_matches_the_pinned_contract() -> None:
 
     connector_text = " ".join(connector_page.split())
     assert (
-        "latest official release rechecked on 2026-09-14 is "
-        "v0.21.3 (`v2026.9.14`)"
+        "latest official release rechecked, on 2026-12-02, is v0.23.5."
     ) in connector_text
     assert "v0.19.1 (`v2026.7.30`)" not in connector_page
     assert "live: false" in connector_page
