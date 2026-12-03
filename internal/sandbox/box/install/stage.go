@@ -106,7 +106,7 @@ func Stage(ctx context.Context, dataDir, goos, goarch string, transport http.Rou
 	client := &http.Client{Timeout: 2 * time.Minute, Transport: transport,
 		CheckRedirect: func(req *http.Request, _ []*http.Request) error {
 			if req.URL.Scheme != "https" {
-				return errors.New("Strands Box download redirected away from HTTPS")
+				return errors.New("the Strands Box download redirected away from HTTPS")
 			}
 			return nil
 		},
@@ -138,10 +138,10 @@ func Stage(ctx context.Context, dataDir, goos, goarch string, transport http.Rou
 		return "", closeErr
 	}
 	if n > maxArchiveBytes {
-		return "", errors.New("Strands Box download exceeds the size limit")
+		return "", errors.New("the Strands Box download exceeds the size limit")
 	}
 	if hex.EncodeToString(h.Sum(nil)) != pins.Archive {
-		return "", errors.New("Strands Box tarball SHA-256 pin failed")
+		return "", errors.New("the Strands Box tarball SHA-256 pin failed")
 	}
 	if err := extractPinned(archivePath, dir, pins.Files); err != nil {
 		return "", err
@@ -180,7 +180,7 @@ func extractPinned(archivePath, dir string, hashes map[string]string) error {
 		}
 		pin, allowed := hashes[name]
 		if !allowed || name != filepath.Base(name) || strings.Contains(name, "\\") || seen[name] || hdr.Typeflag != tar.TypeReg || hdr.Mode&0o6000 != 0 || hdr.Size < 0 || hdr.Size > maxBinaryBytes {
-			return fmt.Errorf("Strands Box archive has an unexpected member %q", hdr.Name)
+			return fmt.Errorf("the Strands Box archive has an unexpected member %q", hdr.Name)
 		}
 		seen[name] = true
 		out, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700)
@@ -197,11 +197,11 @@ func extractPinned(archivePath, dir string, hashes map[string]string) error {
 			return closeErr
 		}
 		if hex.EncodeToString(h.Sum(nil)) != pin {
-			return fmt.Errorf("Strands Box %s SHA-256 pin failed", name)
+			return fmt.Errorf("the Strands Box %s SHA-256 pin failed", name)
 		}
 	}
 	if len(seen) != len(hashes) {
-		return errors.New("Strands Box archive is missing a pinned binary")
+		return errors.New("the Strands Box archive is missing a pinned binary")
 	}
 	return nil
 }
@@ -215,7 +215,7 @@ func PinnedBinary(path, goos, goarch, name string) error {
 	}
 	want, ok := pins.Files[name]
 	if !ok {
-		return fmt.Errorf("Strands Box has no pin for %q", name)
+		return fmt.Errorf("the Strands Box has no pin for %q", name)
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -227,7 +227,7 @@ func PinnedBinary(path, goos, goarch, name string) error {
 		return err
 	}
 	if hex.EncodeToString(h.Sum(nil)) != want {
-		return fmt.Errorf("Strands Box %s SHA-256 pin failed", name)
+		return fmt.Errorf("the Strands Box %s SHA-256 pin failed", name)
 	}
 	return nil
 }

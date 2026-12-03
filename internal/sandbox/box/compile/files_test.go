@@ -1,0 +1,132 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package compile
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
+)
+
+func fileFixture(t *testing.T) FilePlan {
+	t.Helper()
+	home := filepath.Join(t.TempDir(), "home")
+	project := filepath.Join(home, "project")
+	boxBase := filepath.Join(home, "state", "sandbox", "box", "bx-test")
+	view := filepath.Join(boxBase, "view")
+	for _, dir := range []string{project, filepath.Join(view, "home"), filepath.Join(view, "hook-failures"),
+		filepath.Join(boxBase, "private")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(project, "secret.env"), []byte("private"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return FilePlan{
+		OperatorHome: home, Workspace: project, SandboxHome: filepath.Join(view, "home"),
+		HookFailures: filepath.Join(view, "hook-failures"), BoxDir: view,
+		PrivateDir: filepath.Join(boxBase, "private"),
+		Masked: []workspace.MaskedPath{
+			{Rel: "secret.env"}, {Rel: "future.env"},
+		},
+		Protected: []string{filepath.Join(project, ".git")},
+	}
+}
+
+func TestCompileFilesEnforcesMasksAndProtectedPathsInBothLayers(t *testing.T) {
+	plan := fileFixture(t)
+	eff := resolvedNetwork(t, "balanced", "codex")
+	out, err := CompileFiles(eff, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(out.Native.Deny, filepath.Join(plan.Workspace, "secret.env")) ||
+		slices.Contains(out.Native.Deny, filepath.Join(plan.Workspace, "future.env")) {
+		t.Fatal("native mask did not distinguish present and absent files")
+	}
+	if len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "future.env") {
+		t.Fatalf("absent mask warning = %+v", out.Warnings)
+	}
+	if !slices.Equal(out.CreateProtected, plan.Protected) ||
+		!slices.Equal(out.Native.DenyWrite, plan.Protected) {
+		t.Fatal("absent protected directory was not prepared for native deny_write")
+	}
+	for _, want := range []string{
+		`@id("mask_0")
+forbid (principal, action in [Box::Action::"fs:read", Box::Action::"fs:write", Box::Action::"fs:delete", Box::Action::"fs:move"]`,
+		`context.input.path == "~/project/secret.env"`,
+		`context.input.path == "~/project/future.env"`,
+		`@id("protect_0")
+forbid (principal, action in [Box::Action::"fs:write", Box::Action::"fs:delete", Box::Action::"fs:move"]`,
+		`context.input.path like "~/project/.git/*"`,
+	} {
+		if !strings.Contains(out.Policy, want) {
+			t.Errorf("policy lacks %q", want)
+		}
+	}
+}
+
+func TestCompileFilesRefusesUntrustedPaths(t *testing.T) {
+	eff := resolvedNetwork(t, "open", "claudecode")
+	for _, tc := range []struct {
+		name string
+		edit func(*FilePlan)
+	}{
+		{"mask escapes project", func(p *FilePlan) { p.Masked[0].Rel = "../elsewhere" }},
+		{"mask hardlink", func(p *FilePlan) { p.Masked[0].Hardlinked = true }},
+		{"grant reaches private", func(p *FilePlan) { p.ReadOnly = []string{p.PrivateDir} }},
+		{"workspace reaches Box", func(p *FilePlan) { p.Workspace = filepath.Dir(p.BoxDir) }},
+		{"protected outside project", func(p *FilePlan) { p.Protected[0] = p.PrivateDir }},
+		{"masked link ancestor", func(p *FilePlan) {
+			if err := os.Symlink(p.PrivateDir, filepath.Join(p.Workspace, "linked")); err != nil {
+				t.Fatal(err)
+			}
+			p.Masked[0].Rel = "linked/secret.env"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := fileFixture(t)
+			tc.edit(&plan)
+			if _, err := CompileFiles(eff, plan); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
+				t.Fatalf("unsafe file plan = %v", err)
+			}
+		})
+	}
+}
+
+func TestCompileFilesDoesNotCreateAbsentGitDirectory(t *testing.T) {
+	plan := fileFixture(t)
+	plan.Protected = append(plan.Protected, filepath.Join(plan.Workspace, ".git"))
+	eff := resolvedNetwork(t, "balanced", "codex")
+	out, err := CompileFiles(eff, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(out.CreateProtected, filepath.Join(plan.Workspace, ".git")) ||
+		slices.Contains(out.Native.DenyWrite, filepath.Join(plan.Workspace, ".git")) {
+		t.Fatal("compiler would create absent .git")
+	}
+	if !strings.Contains(out.Policy, `context.input.path == "~/project/.git"`) {
+		t.Fatal("absent .git must remain forbidden by policy")
+	}
+}

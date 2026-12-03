@@ -1,0 +1,228 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package compile
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
+)
+
+// FilePlan is a host-validated workspace view immediately before Box starts.
+// Masked paths are relative to Workspace, while every other path is absolute.
+// A caller creates CreateProtected directories before launching Box.
+type FilePlan struct {
+	OperatorHome string
+	Workspace    string
+	SandboxHome  string
+	HookFailures string
+	BoxDir       string
+	PrivateDir   string
+	ReadOnly     []string
+	Executables  []string
+	Masked       []workspace.MaskedPath
+	Protected    []string
+}
+
+// NativeFiles are the [agent.filesystem] grants and denials in box.toml.
+// Each tool has to receive its own corresponding subset from the runtime.
+type NativeFiles struct {
+	Read      []string
+	Write     []string
+	Exec      []string
+	Deny      []string
+	DenyWrite []string
+}
+
+// FilePolicy has both enforcement layers: native file grants and Dogwood
+// rules for hosted shell and Python operations.
+type FilePolicy struct {
+	Native          NativeFiles
+	Policy          string
+	CreateProtected []string
+	Warnings        []string
+}
+
+// CompileFiles renders the two Box filesystem layers from a concrete
+// workspace scan. A missing mask is still forbidden by policy; Linux cannot
+// place an absent path in [agent.filesystem] deny.
+func CompileFiles(eff *packs.Effective, plan FilePlan) (FilePolicy, error) {
+	if err := Check(eff); err != nil {
+		return FilePolicy{}, err
+	}
+	for _, p := range []string{plan.OperatorHome, plan.Workspace, plan.SandboxHome, plan.HookFailures, plan.BoxDir, plan.PrivateDir} {
+		if !absoluteClean(p) || pathHasSymlink(p) {
+			return FilePolicy{}, ruleUnenforceable(eff, "workspace.paths")
+		}
+	}
+	if pathsOverlap(plan.Workspace, plan.BoxDir) ||
+		!pathContains(plan.BoxDir, plan.SandboxHome) || !pathContains(plan.BoxDir, plan.HookFailures) ||
+		plan.SandboxHome == plan.BoxDir || plan.HookFailures == plan.BoxDir ||
+		pathsOverlap(plan.SandboxHome, filepath.Join(plan.BoxDir, "private")) ||
+		pathsOverlap(plan.HookFailures, filepath.Join(plan.BoxDir, "private")) ||
+		pathsOverlap(plan.PrivateDir, plan.BoxDir) ||
+		pathsOverlap(plan.PrivateDir, plan.Workspace) {
+		return FilePolicy{}, ruleUnenforceable(eff, "workspace.box_dir")
+	}
+	roots := []string{plan.Workspace, plan.SandboxHome, plan.HookFailures}
+	out := FilePolicy{Native: NativeFiles{
+		Read:  slices.Clone(roots),
+		Write: slices.Clone(roots),
+		Exec:  slices.Clone(plan.Executables),
+	}}
+	for _, p := range append(slices.Clone(plan.ReadOnly), plan.Executables...) {
+		if !absoluteClean(p) || pathHasSymlink(p) || pathsOverlap(p, plan.PrivateDir) || pathsOverlap(p, filepath.Join(plan.BoxDir, "private")) {
+			return FilePolicy{}, ruleUnenforceable(eff, "workspace.grants")
+		}
+		out.Native.Read = append(out.Native.Read, p)
+	}
+	var b strings.Builder
+	add := func(id, effect, actions, condition string) {
+		fmt.Fprintf(&b, "@id(%s)\n%s (principal, action %s, resource)\nwhen { %s };\n\n",
+			strconv.Quote(id), effect, actions, condition)
+	}
+	readRoots := append(slices.Clone(roots), plan.ReadOnly...)
+	for i, p := range readRoots {
+		add(fmt.Sprintf("file_read_%d", i), "permit", `== Box::Action::"fs:read"`,
+			pathWithin(plan.OperatorHome, p))
+	}
+	for i, p := range roots {
+		// The root directory itself is read-only; a hosted program may
+		// change its children, subject to masks and protected forbids.
+		child := pathBelow(plan.OperatorHome, p)
+		add(fmt.Sprintf("file_write_%d", i), "permit", `== Box::Action::"fs:write"`, child)
+		add(fmt.Sprintf("file_delete_%d", i), "permit", `== Box::Action::"fs:delete"`, child)
+		add(fmt.Sprintf("file_move_%d", i), "permit", `== Box::Action::"fs:move"`, child)
+	}
+	for i, mask := range plan.Masked {
+		rel := filepath.Clean(filepath.FromSlash(mask.Rel))
+		if mask.Rel == "" || filepath.IsAbs(rel) || rel == "." || rel == ".." ||
+			strings.HasPrefix(rel, ".."+string(filepath.Separator)) || mask.Hardlinked {
+			return FilePolicy{}, ruleUnenforceable(eff, "workspace.masks")
+		}
+		p := filepath.Join(plan.Workspace, rel)
+		if !absoluteClean(p) || !pathContains(plan.Workspace, p) || pathHasSymlink(p) {
+			return FilePolicy{}, ruleUnenforceable(eff, "workspace.masks")
+		}
+		condition := pathAt(plan.OperatorHome, p)
+		if mask.Dir {
+			condition = pathWithin(plan.OperatorHome, p)
+		}
+		add(fmt.Sprintf("mask_%d", i), "forbid",
+			`in [Box::Action::"fs:read", Box::Action::"fs:write", Box::Action::"fs:delete", Box::Action::"fs:move"]`,
+			condition)
+		info, err := os.Lstat(p)
+		switch {
+		case err == nil && info.Mode()&os.ModeSymlink != 0:
+			return FilePolicy{}, ruleUnenforceable(eff, "workspace.masks")
+		case err == nil:
+			out.Native.Deny = append(out.Native.Deny, p)
+		case !errorsIsNotExist(err):
+			return FilePolicy{}, err
+		default:
+			out.Warnings = append(out.Warnings, "Box cannot natively mask a file absent at launch: "+mask.Rel)
+		}
+	}
+	for i, p := range plan.Protected {
+		if !absoluteClean(p) || !pathContains(plan.Workspace, p) || p == plan.Workspace || pathHasSymlink(p) {
+			return FilePolicy{}, ruleUnenforceable(eff, "workspace.protected")
+		}
+		if info, err := os.Lstat(p); err == nil {
+			if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+				return FilePolicy{}, ruleUnenforceable(eff, "workspace.protected")
+			}
+		} else if errorsIsNotExist(err) {
+			if filepath.Base(p) != ".git" {
+				out.CreateProtected = append(out.CreateProtected, p)
+				out.Native.DenyWrite = append(out.Native.DenyWrite, p)
+			}
+		} else {
+			return FilePolicy{}, err
+		}
+		if info, err := os.Lstat(p); err == nil && info.IsDir() {
+			out.Native.DenyWrite = append(out.Native.DenyWrite, p)
+		}
+		add(fmt.Sprintf("protect_%d", i), "forbid",
+			`in [Box::Action::"fs:write", Box::Action::"fs:delete", Box::Action::"fs:move"]`,
+			pathWithin(plan.OperatorHome, p))
+	}
+	out.Policy = b.String()
+	return out, nil
+}
+
+func errorsIsNotExist(err error) bool { return errors.Is(err, fs.ErrNotExist) }
+
+// pathHasSymlink rejects a link in any existing component. A missing tail is
+// allowed because protected directories can be prepared before Box starts.
+func pathHasSymlink(p string) bool {
+	for cur := p; cur != string(filepath.Separator); cur = filepath.Dir(cur) {
+		info, err := os.Lstat(cur)
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return true
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+	}
+	return false
+}
+
+func absoluteClean(p string) bool {
+	return filepath.IsAbs(p) && filepath.Clean(p) == p && p != string(filepath.Separator)
+}
+
+func pathsOverlap(a, b string) bool {
+	return pathContains(a, b) || pathContains(b, a)
+}
+
+func pathContains(a, b string) bool {
+	rel, err := filepath.Rel(a, b)
+	return err == nil && (rel == "." || rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+func boxPolicyPath(home, p string) string {
+	rel, err := filepath.Rel(home, p)
+	if err == nil {
+		if rel == "." {
+			return "~"
+		}
+		if rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return "~/" + filepath.ToSlash(rel)
+		}
+	}
+	return filepath.ToSlash(p)
+}
+
+func pathAt(home, p string) string {
+	return "context.input.path == " + strconv.Quote(boxPolicyPath(home, p))
+}
+
+func pathBelow(home, p string) string {
+	return "context.input.path like " + strconv.Quote(boxPolicyPath(home, p)+"/*")
+}
+
+func pathWithin(home, p string) string {
+	return "(" + pathAt(home, p) + " || " + pathBelow(home, p) + ")"
+}
