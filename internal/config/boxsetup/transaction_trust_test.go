@@ -68,7 +68,8 @@ func TestBoxSetupRecoveryRejectsIncompleteJournalWithoutChangingConfig(t *testin
 
 func TestBoxSetupRecoveryRejectsMissingSavedStateWithoutChangingPriorFiles(t *testing.T) {
 	for _, missing := range []string{"backup", "record", "generation", "had_binary", "extra", "backup.exists",
-		"backup.exists-null", "backup.mode-null", "backup.bytes-null", "had_binary-null"} {
+		"backup.exists-null", "backup.mode-null", "backup.bytes-null", "record.exists-null",
+		"generation.bytes-null", "had_binary-null"} {
 		t.Run(missing, func(t *testing.T) {
 			in := setupInput(t, true)
 			paths := []string{in.ConfigPath, in.ConfigPath + config.ConfigV9BackupSuffix,
@@ -98,9 +99,16 @@ func TestBoxSetupRecoveryRejectsMissingSavedStateWithoutChangingPriorFiles(t *te
 			if missing == "had_binary-null" {
 				fields["had_binary"] = json.RawMessage("null")
 			} else if missing == "backup.exists" || missing == "backup.exists-null" ||
-				missing == "backup.mode-null" || missing == "backup.bytes-null" {
+				missing == "backup.mode-null" || missing == "backup.bytes-null" ||
+				missing == "record.exists-null" || missing == "generation.bytes-null" {
+				stateName := "backup"
+				if missing == "record.exists-null" {
+					stateName = "record"
+				} else if missing == "generation.bytes-null" {
+					stateName = "generation"
+				}
 				var saved map[string]json.RawMessage
-				if err := json.Unmarshal(fields["backup"], &saved); err != nil {
+				if err := json.Unmarshal(fields[stateName], &saved); err != nil {
 					t.Fatal(err)
 				}
 				switch missing {
@@ -108,12 +116,16 @@ func TestBoxSetupRecoveryRejectsMissingSavedStateWithoutChangingPriorFiles(t *te
 					delete(saved, "exists")
 				case "backup.exists-null":
 					saved["exists"] = json.RawMessage("null")
+				case "record.exists-null":
+					saved["exists"] = json.RawMessage("null")
 				case "backup.mode-null":
 					saved["mode"] = json.RawMessage("null")
 				case "backup.bytes-null":
 					saved["bytes"] = json.RawMessage("null")
+				case "generation.bytes-null":
+					saved["bytes"] = json.RawMessage("null")
 				}
-				fields["backup"], err = json.Marshal(saved)
+				fields[stateName], err = json.Marshal(saved)
 			} else {
 				delete(fields, missing)
 			}
