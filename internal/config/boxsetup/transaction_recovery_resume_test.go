@@ -28,7 +28,11 @@ func TestBoxSetupRecoveryResumesItsOwnInterruptedSteps(t *testing.T) {
 		{"prior-post", "binary", true, false},
 	}
 	for _, layout := range layouts {
-		for _, step := range []string{"binary", "backup", "record", "side", "config", "stage"} {
+		steps := []string{"binary", "backup", "record", "side", "config", "stage"}
+		if layout.midSwap || layout.setupPhase == "binary" {
+			steps = append(steps, "binary-remove")
+		}
+		for _, step := range steps {
 			t.Run(layout.name+"/"+step, func(t *testing.T) {
 				in := setupInput(t, layout.prior)
 				in.afterPhase = func(at string) error {

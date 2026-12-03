@@ -396,6 +396,9 @@ func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryD
 		if err := os.RemoveAll(binaryDir); err != nil {
 			return err
 		}
+		if afterStep != nil {
+			afterStep("binary-remove")
+		}
 		if err := os.Rename(previousDir, binaryDir); err != nil {
 			return err
 		}
@@ -405,6 +408,9 @@ func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryD
 	} else if !j.HadBinary && binaryState.binary {
 		if err := os.RemoveAll(binaryDir); err != nil {
 			return err
+		}
+		if afterStep != nil {
+			afterStep("binary-remove")
 		}
 		if err := cfgtxn.SyncDir(sandboxDir); err != nil {
 			return err
