@@ -41,7 +41,10 @@ func (a *App) setupBox(ctx context.Context, options SetupOptions) error {
 	setup := boxsetup.Input{ConfigPath: a.ConfigPath, DataDir: dataDir}
 	recovered, err := boxsetup.Recover(ctx, setup)
 	if err != nil {
-		return fmt.Errorf("recover an interrupted Box setup before continuing: %w", err)
+		return &sandboxapi.BackendRefusal{Code: sandboxapi.ReasonBackendNotSetUp,
+			Backend: sandboxbackend.Box, What: "this setup",
+			Why: "an interrupted Box setup cannot be recovered safely: " + err.Error(),
+			Fix: "Keep the recovery journal and current files. Resolve the reported state, then retry setup."}
 	}
 	if recovered {
 		a.Cfg, err = config.LoadFromFile(a.ConfigPath)

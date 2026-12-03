@@ -39,8 +39,9 @@ import (
 )
 
 const (
-	journalName    = ".box-setup-recovery.json"
-	journalVersion = 2
+	journalName     = ".box-setup-recovery.json"
+	journalVersion  = 2
+	maxJournalBytes = 32 << 20
 )
 
 // Input names an already verified private stage directory and the config to
@@ -194,12 +195,12 @@ func readJournal(path, configPath, sandboxDir string) (journal, bool, error) {
 	} else if err != nil {
 		return journal{}, false, fmt.Errorf("box setup: recovery journal is not private: %w", err)
 	}
-	state, err := regular(path)
-	if err != nil || !state.Exists {
-		return journal{}, false, err
+	raw, err := safefile.ReadRegularFileBounded(path, maxJournalBytes)
+	if err != nil {
+		return journal{}, false, fmt.Errorf("box setup: read recovery journal: %w", err)
 	}
 	var j journal
-	decoder := json.NewDecoder(bytes.NewReader(state.Bytes))
+	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&j); err != nil {
 		return journal{}, false, fmt.Errorf("box setup: unreadable recovery journal: %w", err)
@@ -213,7 +214,7 @@ func readJournal(path, configPath, sandboxDir string) (journal, bool, error) {
 	// journal must contain the complete schema written by Apply.
 	journalFields := []string{"version", "config_path", "config_sha256", "config", "backup", "record", "generation",
 		"candidate", "backup_after", "record_after", "generation_after", "had_binary", "stage_dir", "extra"}
-	fields, err := exactJSONObject(state.Bytes, journalFields...)
+	fields, err := exactJSONObject(raw, journalFields...)
 	if err != nil {
 		return journal{}, false, fmt.Errorf("box setup: recovery journal has invalid keys: %w", err)
 	}
@@ -373,10 +374,11 @@ func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryD
 		return err
 	}
 	previousDir := filepath.Join(sandboxDir, ".box-setup-previous")
-	if info, err := os.Lstat(previousDir); err == nil {
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return errors.New("box setup: previous binary state is not a directory")
-		}
+	binaryState, err := validateRecoveryBinaryState(j, binaryDir, previousDir)
+	if err != nil {
+		return err
+	}
+	if binaryState.previous {
 		if err := os.RemoveAll(binaryDir); err != nil {
 			return err
 		}
@@ -386,19 +388,13 @@ func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryD
 		if err := cfgtxn.SyncDir(sandboxDir); err != nil {
 			return err
 		}
-	} else if errors.Is(err, fs.ErrNotExist) {
-		if !j.HadBinary {
-			if err := os.RemoveAll(binaryDir); err != nil {
-				return err
-			}
-			if err := cfgtxn.SyncDir(sandboxDir); err != nil {
-				return err
-			}
-		} else if _, err := os.Lstat(binaryDir); err != nil {
-			return errors.New("box setup: prior binary directory is missing; refusing incomplete recovery")
+	} else if !j.HadBinary && binaryState.binary {
+		if err := os.RemoveAll(binaryDir); err != nil {
+			return err
 		}
-	} else if err != nil {
-		return err
+		if err := cfgtxn.SyncDir(sandboxDir); err != nil {
+			return err
+		}
 	}
 	for _, item := range []struct {
 		path  string
