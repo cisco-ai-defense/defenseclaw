@@ -19,7 +19,7 @@ func TestActionWordValueUsesShellEscapeRules(t *testing.T) {
 		{`"a\ b"`, `a\ b`},
 		{`"a\"b"`, `a"b`},
 		{`'a\ b'`, `a\ b`},
-		{`$HOME/a\ b`, filepath.Join(assignedHome, "a b")},
+		{`$HOME/a\ b`, assignedHome + "/a b"},
 		{`~/a\ b`, filepath.Join(assignedHome, "a b")},
 	} {
 		file, err := syntax.NewParser().Parse(strings.NewReader("mv /tmp/input "+row.word), "")
