@@ -1019,7 +1019,6 @@ func (a *APIServer) inspectToolPolicyCtx(ctx context.Context, req *ToolInspectRe
 		aliasPending:       req.aliasPending,
 	}
 	dialectHint := a.agentHookWindowsDialectHint(ctx)
-	action.Input.WindowsHookHost = dialectHint
 	action.Input.WindowsPowerShellShell = dialectHint && windowsToolRunsPowerShell(req.Connector, req.Tool)
 	if args, dir, ok := connector.TrustedShellArgs(req.Connector, req.Tool, req.Args); ok {
 		// OpenClaw's exec tool sends execution controls (yieldMs, timeout,
