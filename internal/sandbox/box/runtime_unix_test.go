@@ -15,6 +15,7 @@ import (
 func TestBoxRuntimeRefusesUnavailableRecords(t *testing.T) {
 	s := testRecordStore(t)
 	r := testRecord("alpha", "bx-000000000001")
+	r.Phase = "stopped"
 	if err := s.save(r); err != nil {
 		t.Fatal(err)
 	}

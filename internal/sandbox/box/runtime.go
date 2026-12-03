@@ -28,6 +28,9 @@ type Options struct {
 	// MasterToken is the configured main API credential. A helper capability
 	// equal to it cannot be minted, even if its random bytes collide.
 	MasterToken string
+	// scopeStopper is a test seam for the host's cgroup stop operation.
+	// Production always uses stopBoxScope.
+	scopeStopper func(context.Context, string, string) error
 }
 
 type Runtime struct {
@@ -44,6 +47,7 @@ type Runtime struct {
 	secretState
 	masterToken  string
 	randomSource io.Reader
+	scopeStopper func(context.Context, string, string) error
 }
 
 func New(opts Options) (*Runtime, error) {
@@ -59,15 +63,19 @@ func New(opts Options) (*Runtime, error) {
 	if !filepath.IsAbs(opts.BoxRoot) || filepath.Clean(opts.BoxRoot) != opts.BoxRoot {
 		return nil, errors.New("box runtime: a clean absolute Box root is required")
 	}
+	if opts.scopeStopper == nil {
+		opts.scopeStopper = stopBoxScope
+	}
 	r := &Runtime{store: newRecordStore(opts.DataDir), logf: opts.Logf,
 		records: map[string]*record{}, failed: map[string]bool{},
 		boxRoot: opts.BoxRoot, auditSecret: opts.AuditSecret,
 		masterToken: opts.MasterToken, randomSource: rand.Reader,
-		secretState: newSecretState()}
+		secretState: newSecretState(), scopeStopper: opts.scopeStopper}
 	loaded := r.store.loadAll()
 	for _, err := range loaded.errs {
 		r.logf("%v", err)
 	}
+	r.reconcileRecordLoad(&loaded)
 	r.installLoaded(loaded)
 	return r, nil
 }
@@ -75,8 +83,12 @@ func New(opts Options) (*Runtime, error) {
 func (r *Runtime) installLoaded(loaded recordLoad) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	wasUnavailable := r.unavailable
 	for _, rec := range loaded.records {
-		if _, held := r.records[rec.Name]; !held {
+		existing, held := r.records[rec.Name]
+		if !held || (wasUnavailable && existing.ID == rec.ID && rec.Phase == "error" &&
+			((existing.Phase == "ready" || existing.Phase == "creating") ||
+				existing.ScopeInvocation != rec.ScopeInvocation)) {
 			r.records[rec.Name] = rec
 		}
 	}
@@ -113,6 +125,7 @@ func (r *Runtime) RefreshHold(name string) backend.Hold {
 		for _, err := range loaded.errs {
 			r.logf("%v", err)
 		}
+		r.reconcileRecordLoad(&loaded)
 		r.installLoaded(loaded)
 		r.reloadMu.Unlock()
 	}

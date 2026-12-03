@@ -42,6 +42,8 @@ type record struct {
 	CreatedAt time.Time `json:"created_at"`
 	StartedAt time.Time `json:"started_at"`
 	BindingID string    `json:"binding_id"`
+	// ScopeInvocation binds this record to one systemd scope invocation.
+	ScopeInvocation string `json:"scope_invocation"`
 }
 
 func validBoxID(id string) bool {
@@ -56,13 +58,26 @@ func validBoxID(id string) bool {
 	return true
 }
 
+func validScopeInvocation(value string) bool {
+	if len(value) != 32 {
+		return false
+	}
+	for _, c := range value {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 func (r record) valid(name string) bool {
 	return r.Version == recordVersion && r.Name == name && openshell.ValidSandboxName(name) &&
 		validBoxID(r.ID) && (r.Harness == "claudecode" || r.Harness == "codex") &&
 		(r.Phase == "creating" || r.Phase == "ready" || r.Phase == "stopped" || r.Phase == "error") &&
 		filepath.IsAbs(r.Project) && filepath.Clean(r.Project) == r.Project &&
 		(r.Mode == "mount" || r.Mode == "copy") && r.Tier == "user" && !r.CreatedAt.IsZero() &&
-		(r.Phase != "ready" || !r.StartedAt.IsZero())
+		(r.Phase != "ready" || (!r.StartedAt.IsZero() && validScopeInvocation(r.ScopeInvocation))) &&
+		(r.ScopeInvocation == "" || validScopeInvocation(r.ScopeInvocation))
 }
 
 type recordStore struct {
@@ -126,7 +141,7 @@ func canonicalRecordJSON(data []byte) bool {
 	want := map[string]bool{
 		"version": true, "name": true, "id": true, "harness": true, "phase": true,
 		"project": true, "pack": true, "profile": true, "mode": true, "tier": true,
-		"created_at": true, "started_at": true, "binding_id": true,
+		"created_at": true, "started_at": true, "binding_id": true, "scope_invocation": true,
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	start, err := dec.Token()

@@ -119,6 +119,8 @@ func TestBoxRecordStoreRefusesInvalidSaveWithoutWriting(t *testing.T) {
 		{"relative-project", func(r *record) { r.Project = "relative" }},
 		{"invalid-tier", func(r *record) { r.Tier = "admin" }},
 		{"ready-without-start", func(r *record) { r.Phase = "ready" }},
+		{"ready-without-scope-invocation", func(r *record) { r.Phase = "ready"; r.StartedAt = time.Now().UTC() }},
+		{"invalid-scope-invocation", func(r *record) { r.ScopeInvocation = "not-an-invocation" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := testRecordStore(t)
