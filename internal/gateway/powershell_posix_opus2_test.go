@@ -215,6 +215,8 @@ func TestPowerShellPOSIXDynamicSourceUnknownFiveTiers(t *testing.T) {
 		unknownSources := []string{
 			`Get-Content ./dynamic.sh | bash`,
 			`echo 'git status' | tee trace.txt | bash`,
+			`bash -lc "cat $é"`,
+			`bash -lc "cat $界"`,
 		}
 		for _, route := range gap0589Routes {
 			api := gap0589TierAPI(t, route.connector, tier.posture, tier.managed, tier.tier)

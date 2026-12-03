@@ -103,6 +103,18 @@ func TestPowerShellPOSIXChildLiteralDollarBeforeQuote(t *testing.T) {
 	}
 }
 
+func TestPowerShellPOSIXChildUnicodeVariableIsUnknown(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"é", "界"} {
+		facts := Analyze(Input{Tool: "PowerShell", Command: `bash -lc "cat $` + name + `"`,
+			DialectHint: DialectPowerShell, CWD: `C:\Users\current\repo`,
+			ActiveHome: `C:\Users\current`, WindowsHookHost: true})
+		if !PowerShellPOSIXChildUnread(facts) || len(PowerShellPOSIXChildCommands(facts)) != 0 {
+			t.Errorf("Unicode variable %q became a static POSIX child: %+v", name, facts.Parse)
+		}
+	}
+}
+
 func TestPowerShellWSLChildDriveMountCredentialRead(t *testing.T) {
 	t.Parallel()
 	for _, command := range []string{
