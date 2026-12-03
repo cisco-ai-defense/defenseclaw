@@ -1506,7 +1506,10 @@ func effectFetchedScriptRule(result effects.Result) (ruleID string, noExec bool)
 		return "", false
 	}
 	for _, sink := range result.Effects {
-		if sink.Kind != effects.KindExec || sink.Cond || sink.Data == nil ||
+		// A variable shell is always marked conditional because its program is
+		// uncertain. Its opaque-code source edge is still a valid fetched-script
+		// proof; named shells with conditional execution remain advisory.
+		if sink.Kind != effects.KindExec || (sink.Cond && sink.Origin.Program != "") || sink.Data == nil ||
 			sink.Data.Kind != effects.DataCode || len(sink.Data.Sources) != 1 {
 			continue
 		}
