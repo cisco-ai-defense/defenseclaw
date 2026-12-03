@@ -20,13 +20,20 @@ func TestWindowsDirectoryAncestorSkipsUnansweredShare(t *testing.T) {
 		t.Fatal(err)
 	}
 	unc := `\\localhost\` + strings.ToLower(volume[:1]) + `$\` + strings.TrimPrefix(root, volume+`\`)
-	if _, err := os.Stat(unc); err != nil {
-		t.Fatalf("loopback UNC target unavailable: %v", err)
-	}
 	old := ShareGate
 	t.Cleanup(func() { ShareGate = old })
-	ShareGate = func(path string) bool { return !strings.EqualFold(path, unc) }
+	checked := false
+	ShareGate = func(path string) bool {
+		if strings.EqualFold(path, unc) {
+			checked = true
+			return false
+		}
+		return true
+	}
 	if sameWindowsDirectoryAncestor(unc, root) {
 		t.Fatal("unanswered UNC share was queried for file identity")
+	}
+	if !checked {
+		t.Fatal("UNC share was not checked before file identity")
 	}
 }
