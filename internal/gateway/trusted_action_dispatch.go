@@ -14017,15 +14017,18 @@ func withTwinAlerts(findings, twin []RuleFinding) []RuleFinding {
 // Start-Process -ArgumentList text, a subexpression or a script block. The
 // PowerShell reading the rule chose does not read that body, so such a call
 // fell from the grade its earlier reading gave (allow HIGH, an alert
-// CRITICAL) to the LOW parse-failure record. Nothing kept here blocks: an
-// enforcing finding with a rule proof is kept or dropped by
-// withTwinRuleProofs, one without is kept as an alert, and the parse-failure
-// and evaluation-failure records of the twin are not taken, so it adds no
-// unknown tier. A finding of the call of the same rule is
-// replaced only by a stronger detection of the twin. A rule the twin finds
-// beside its semantic owner (PATH-WIN-AWS-CREDS beside PATH-AWS-CREDS) is
-// kept beside the owner as the earlier reading kept it: matched to the owner
-// it was dropped, and & { Get-Content C:\Users\alice\.aws\credentials }
+// CRITICAL) to the LOW parse-failure record. Only the twin's records and
+// alerts are kept here, so nothing kept here blocks or adds a verdict the
+// twin did not reach: an enforcing finding with a rule proof is kept or
+// dropped by withTwinRuleProofs, and one without a rule proof is the twin's
+// misreading of PowerShell text (a POSIX reading of $r | Select-Object 2>$null
+// is a CRITICAL SSH key persistence write) and is dropped, as it was before
+// the twin carried detections. The parse-failure and evaluation-failure
+// records of the twin are not taken, so it adds no unknown tier. A finding of
+// the call of the same rule is replaced only by a stronger detection of the
+// twin. A rule the twin finds beside its semantic owner (PATH-WIN-AWS-CREDS
+// beside PATH-AWS-CREDS) is kept beside the owner as the earlier reading kept
+// it: matched to the owner it was dropped, and & { Get-Content C:\Users\alice\.aws\credentials }
 // fell from the CRITICAL alert of its earlier reading to MEDIUM.
 func withTwinDetections(findings, twin []RuleFinding) []RuleFinding {
 	parseFailure := trustedActionFindingKey(parseFailureRuleID)
@@ -14042,12 +14045,7 @@ func withTwinDetections(findings, twin []RuleFinding) []RuleFinding {
 			continue
 		}
 		if detection.contributesToEnforcement() {
-			if detection.proof.authorizes(detection.RuleID) {
-				continue // withTwinRuleProofs keeps it or drops it
-			}
-			// An enforcing finding of the twin with no rule proof (a pattern
-			// rule on the nested text) is kept as an alert, never a block.
-			detection.Proof = detection.Proof.Advise()
+			continue // withTwinRuleProofs keeps it or drops it
 		}
 		rule := canonicalTrustedRuleID(detection.RuleID)
 		index := slices.IndexFunc(findings, func(finding RuleFinding) bool {
