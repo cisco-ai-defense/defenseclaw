@@ -236,7 +236,8 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 		}
 		return true
 	})
-	indirectFunctions := simpleIndirectFunctionRuns(file)
+	indirectRuns := simpleIndirectFunctionRuns(file)
+	indirectFunctions := indirectRuns.functions
 	// Function bodies are declared in text order but run at their call sites.
 	// Propagate each top-level call through a bounded chain of static calls so
 	// a fixed assignment before the call can cancel a copied name.
@@ -262,6 +263,30 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 			addCall(site.name, site.at)
 		} else {
 			children[site.parent] = append(children[site.parent], site.name)
+		}
+	}
+	// A recursive call can revisit a body after any later binding in it.
+	// Its first literal call is therefore not a sound cancellation point.
+	recursiveFunctions := map[string]bool{}
+	for root := range declared {
+		if len(declared) > 64 {
+			recursiveFunctions[root] = true
+			continue
+		}
+		seen := map[string]bool{}
+		pending := append([]string(nil), children[root]...)
+		for len(pending) != 0 {
+			name := pending[0]
+			pending = pending[1:]
+			if name == root {
+				recursiveFunctions[root] = true
+				break
+			}
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			pending = append(pending, children[name]...)
 		}
 	}
 	// A literal trap handler, eval of a function name, or a command name
@@ -313,7 +338,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 			continue
 		}
 		for _, assign := range call.Assigns {
-			if assign.Name != nil && !arrayNames[assign.Name.Value] && len(indirectFunctions) == 0 && !simpleMayBeReadonlyScript(file, decls, assign.Name.Value) && assign.Index == nil && assign.Array == nil && !assign.Append && assign.Value != nil {
+			if assign.Name != nil && !arrayNames[assign.Name.Value] && !indirectRuns.uncertain && !simpleMayBeReadonlyScript(file, decls, assign.Name.Value) && assign.Index == nil && assign.Array == nil && !assign.Append && assign.Value != nil {
 				if _, static := simpleStaticWord(assign.Value, nil); static {
 					fixedAt[assign.Name.Value] = append(fixedAt[assign.Name.Value], int(assign.Pos().Offset()))
 				}
@@ -354,7 +379,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 			return false
 		}
 		if function := readFunction[int(exp.Pos().Offset())]; function != "" {
-			if indirectFunctions[function] {
+			if indirectFunctions[function] || recursiveFunctions[function] {
 				return true
 			}
 			for _, at := range functionCalls[function] {

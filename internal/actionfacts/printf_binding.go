@@ -243,26 +243,10 @@ func simpleMayBeReadonlyScript(file *syntax.File, decls []*syntax.DeclClause, na
 			if found {
 				return false
 			}
-			program, static := simpleStaticWord(call.Args[0], nil)
+			program, args, static := simpleShellProgramArgs(call.Args, nil)
 			if !static {
 				found = true
 				return false
-			}
-			args := call.Args[1:]
-			if program == "command" || program == "builtin" {
-				if len(args) == 0 {
-					return true
-				}
-				program, static = simpleStaticWord(args[0], nil)
-				if !static {
-					found = true
-					return false
-				}
-				if strings.HasPrefix(program, "-") {
-					found = true
-					return false
-				}
-				args = args[1:]
 			}
 			if program == "eval" {
 				words := make([]string, 0, len(args))

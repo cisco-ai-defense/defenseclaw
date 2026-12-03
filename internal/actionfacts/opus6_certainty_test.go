@@ -1,0 +1,155 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package actionfacts
+
+import (
+	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"mvdan.cc/sh/v3/syntax"
+)
+
+func TestShellTailOpus6IndirectRuns(t *testing.T) {
+	for _, row := range []struct {
+		name, script string
+		want         bool
+	}{
+		{"nested-command-builtin-eval", `f() { :; }; command builtin eval f`, true},
+		{"nested-builtin-command-trap", `f() { :; }; builtin command trap f DEBUG`, true},
+		{"nested-command-export-function", `f() { :; }; command builtin export -f f; bash -c f`, true},
+		{"zsh-noglob-eval", `f() { :; }; noglob eval f`, true},
+		{"bash-alias-table", `f() { :; }; BASH_ALIASES[h]=f; h`, true},
+		{"zsh-global-alias-table", `f() { :; }; galiases[h]=f; h`, true},
+		{"zsh-suffix-alias-table", `f() { :; }; saliases[h]=f; h`, true},
+		{"zsh-add-hook", `f() { :; }; autoload -Uz add-zsh-hook; add-zsh-hook chpwd f`, true},
+		{"zsh-emulate-command", `f() { :; }; emulate -L zsh -c f`, true},
+		{"trace-prompt-text", `f() { :; }; PS4='$(f)'; set -x; :`, true},
+		{"zsh-prompt-text", `f() { :; }; PROMPT='$(f)'; setopt prompt_subst`, true},
+		{"arithmetic-variable-text", `f() { :; }; x='$(f)'; ((x))`, true},
+		{"fixed-trace-prompt-twin", `f() { :; }; PS4='+'; set -x; :`, false},
+		{"fixed-arithmetic-twin", `f() { :; }; ((1+1))`, false},
+		{"declaration-flag-after-name", `f() { :; }; declare IFS=x -f; f`, false},
+		{"literal-call-twin", `f() { :; }; f`, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			file, ok := shellparse.Parse(row.script)
+			if !ok {
+				t.Fatal("parse")
+			}
+			if got := simpleIndirectFunctionRuns(file).functions["f"]; got != row.want {
+				t.Errorf("indirect function=%t, want %t", got, row.want)
+			}
+		})
+	}
+}
+
+func TestShellTailOpus6GuardRuns(t *testing.T) {
+	const writer = `w() { sed -i s/a/b/ "/r/$1/.defenseclaw/config.yaml"; }; `
+	for _, row := range []struct {
+		name, tail string
+		want       int
+	}{
+		{"nonrecursive-twin", `f() { if false; then w "$USER"; fi; false() { :; }; }; f`, 0},
+		{"nested-wrapper-trap", `command builtin trap 'false() { :; }' DEBUG; if false; then w "$USER"; fi`, 1},
+		{"nested-wrapper-trap-twin", `command builtin trap ':' DEBUG; if false; then w "$USER"; fi`, 0},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			if got := len(simpleFunctionArgumentWriteReadings(writer+row.tail, "/r", 4)); got != row.want {
+				t.Errorf("projected=%d, want %d", got, row.want)
+			}
+		})
+	}
+}
+
+func TestShellTailOpus6RecursiveGuard(t *testing.T) {
+	for _, row := range []struct {
+		name, script string
+		want         bool
+	}{
+		{"self-recursive-rebind", `f() { if false; then :; fi; false() { :; }; f; }; f`, true},
+		{"nonrecursive-twin", `f() { if false; then :; fi; false() { :; }; }; f`, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			file, ok := shellparse.Parse(row.script)
+			if !ok {
+				t.Fatal("parse")
+			}
+			order := newSimpleScriptOrder(file, true)
+			var guard *syntax.Stmt
+			syntax.Walk(file, func(node syntax.Node) bool {
+				if stmt, ok := node.(*syntax.Stmt); ok && guard == nil {
+					if program, status := simpleLiteralStatus(stmt); program == "false" && status == 1 {
+						guard = stmt
+					}
+				}
+				return true
+			})
+			if guard == nil {
+				t.Fatal("guard missing")
+			}
+			if got := order.guardReboundBefore(file, "false", guard); got != row.want {
+				t.Errorf("rebound=%t, want %t", got, row.want)
+			}
+		})
+	}
+}
+
+func TestShellTailOpus6WholeCallCertainty(t *testing.T) {
+	for _, row := range []struct {
+		name, script       string
+		ifs, shadow, exact bool
+	}{
+		{"source-without-function", `source helper.sh; read -r u <<< x:y`, true, true, false},
+		{"variable-word-without-function", `x=$unknown; $x; read -r u <<< x:y`, true, true, false},
+		{"trap-function-sets-ifs", `f() { IFS=:; }; trap f DEBUG; read -r u <<< x:y`, true, true, false},
+		{"trap-function-shadows-read", `f() { read() { :; }; }; trap f DEBUG; read -r u <<< x:y`, true, true, false},
+		{"indirect-ifs-set-reset", `f() { read -r u <<< x:y; }; eval ':'; IFS=:; IFS=,; f`, true, true, false},
+		{"literal-call-twin", `f() { read -r u <<< x:y; }; f`, false, false, true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			file, ok := shellparse.Parse(row.script)
+			if !ok {
+				t.Fatal("parse")
+			}
+			order := newSimpleScriptOrder(file, true)
+			var read *syntax.CallExpr
+			syntax.Walk(file, func(node syntax.Node) bool {
+				if call, ok := node.(*syntax.CallExpr); ok && len(call.Args) != 0 {
+					if program, static := simpleStaticWord(call.Args[0], nil); static && program == "read" {
+						read = call
+					}
+				}
+				return true
+			})
+			if read == nil {
+				t.Fatal("read call missing")
+			}
+			if got := order.ifsReachesAt(read, nil); got != row.ifs {
+				t.Errorf("IFS reaches read=%t, want %t", got, row.ifs)
+			}
+			if got := order.shadowsAt("read", read, nil); got != row.shadow {
+				t.Errorf("read shadowed=%t, want %t", got, row.shadow)
+			}
+			if _, exact := order.fullIFS(read); exact != row.exact {
+				t.Errorf("IFS exact=%t, want %t", exact, row.exact)
+			}
+		})
+	}
+}
+
+func TestShellTailOpus6ResetCertainty(t *testing.T) {
+	state := func(word string) string { return "sed -i s/a/b/ /r/" + word + "/.defenseclaw/config.yaml" }
+	for _, row := range []struct{ name, command, want string }{
+		{"source-no-declaration", `a=("$USER"); u=${a[0]}; u=ordinary; source helper.sh; ` + state(`$u`), "T9"},
+		{"variable-word-no-declaration", `a=("$USER"); u=${a[0]}; u=ordinary; cmd=$unknown; $cmd; ` + state(`$u`), "T9"},
+		{"nested-wrapper-readonly", `a=("$USER"); u=${a[0]}; command builtin readonly u; u=ordinary; ` + state(`$u`), "T9"},
+		{"literal-fixed-twin", `a=("$USER"); u=${a[0]}; u=ordinary; :; ` + state(`$u`), ""},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			if got := simpleUnmodeledBinding(row.command, true); got != row.want {
+				t.Errorf("marker=%q, want %q", got, row.want)
+			}
+		})
+	}
+}

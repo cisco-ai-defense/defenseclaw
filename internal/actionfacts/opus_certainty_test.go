@@ -152,8 +152,8 @@ func TestShellTailIndirectReadCertainty(t *testing.T) {
 		name, script string
 		ifs, shadow  bool
 	}{
-		{"indirect-ifs-after-declaration", `f() { read -r u <<< homex; }; eval f; IFS=x; f`, true, false},
-		{"indirect-shadow-after-declaration", `f() { read -r u <<< homex; }; eval f; read() { :; }; f`, false, true},
+		{"indirect-ifs-after-declaration", `f() { read -r u <<< homex; }; eval f; IFS=x; f`, true, true},
+		{"indirect-shadow-after-declaration", `f() { read -r u <<< homex; }; eval f; read() { :; }; f`, true, true},
 		{"literal-ifs-after-call", `f() { read -r u <<< homex; }; f; IFS=x`, false, false},
 		{"literal-ifs-before-call", `f() { read -r u <<< homex; }; IFS=x; f`, true, false},
 		{"literal-read-unshadowed", `f() { read -r u <<< homex; }; f`, false, false},
@@ -202,10 +202,10 @@ func TestShellTailIndirectFunctionScope(t *testing.T) {
 				t.Fatal("parse")
 			}
 			runs := simpleIndirectFunctionRuns(file)
-			if got := len(runs) != 0; got != row.indirect {
+			if got := runs.uncertain; got != row.indirect {
 				t.Errorf("indirect function run=%t, want %t", got, row.indirect)
 			}
-			if row.name == "trap-callee" && (!runs["f"] || !runs["g"]) {
+			if row.name == "trap-callee" && (!runs.functions["f"] || !runs.functions["g"]) {
 				t.Errorf("trap callee and caller must both remain reachable: %v", runs)
 			}
 		})

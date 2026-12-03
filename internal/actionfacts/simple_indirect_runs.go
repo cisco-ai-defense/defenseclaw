@@ -14,7 +14,12 @@ import (
 // function run is a literal call. These constructs can run a function later,
 // including from text or state the syntax tree cannot enumerate. In that
 // case every declared function may run after its declaration.
-func simpleIndirectFunctionRuns(file *syntax.File) map[string]bool {
+type simpleIndirectRunFacts struct {
+	uncertain bool
+	functions map[string]bool
+}
+
+func simpleIndirectFunctionRuns(file *syntax.File) simpleIndirectRunFacts {
 	declared := map[string]bool{}
 	uncertain := false
 	syntax.Walk(file, func(node syntax.Node) bool {
@@ -32,18 +37,47 @@ func simpleIndirectFunctionRuns(file *syntax.File) map[string]bool {
 			}
 		case *syntax.Assign:
 			if typed.Name != nil && (strings.HasSuffix(typed.Name.Value, "_functions") ||
-				typed.Name.Value == "functions" || typed.Name.Value == "aliases") {
+				typed.Name.Value == "functions" || typed.Name.Value == "aliases" ||
+				typed.Name.Value == "BASH_ALIASES" || typed.Name.Value == "galiases" ||
+				typed.Name.Value == "saliases") {
+				uncertain = true
+			}
+			if typed.Name != nil && typed.Value != nil {
+				switch typed.Name.Value {
+				case "PS4", "PROMPT", "RPROMPT", "PS1", "RPS1":
+					// These words can be expanded as shell text later by
+					// xtrace or zsh prompt substitution.
+					value, static := simpleStaticWord(typed.Value, nil)
+					if !static || strings.ContainsAny(value, "$`") {
+						uncertain = true
+					}
+				}
+			}
+		case *syntax.ArithmCmd:
+			if simpleArithmeticTextMayRun(typed.X) {
+				uncertain = true
+			}
+		case *syntax.ArithmExp:
+			if simpleArithmeticTextMayRun(typed.X) {
 				uncertain = true
 			}
 		case *syntax.DeclClause:
 			if typed.Variant != nil && (typed.Variant.Value == "export" || typed.Variant.Value == "declare" || typed.Variant.Value == "typeset") {
 				for _, arg := range typed.Args {
+					if arg.Name != nil {
+						// Declaration options end at the first name. A later
+						// -f is a name and cannot export a function.
+						break
+					}
 					if !arg.Naked || arg.Value == nil {
 						continue
 					}
 					option, known := simpleStaticWord(arg.Value, nil)
 					if !known || strings.HasPrefix(option, "-") && strings.Contains(option, "f") {
 						uncertain = true
+					}
+					if known && !strings.HasPrefix(option, "-") {
+						break
 					}
 				}
 			}
@@ -57,31 +91,15 @@ func simpleIndirectFunctionRuns(file *syntax.File) map[string]bool {
 				}
 				return true
 			})
-			program, static := simpleStaticWord(typed.Args[0], nil)
+			program, args, static := simpleShellProgramArgs(typed.Args, nil)
 			if !static {
 				uncertain = true
-				break
-			}
-			if program == "command" || program == "builtin" {
-				if len(typed.Args) < 2 {
-					uncertain = true
-					break
-				}
-				wrapped, known := simpleStaticWord(typed.Args[1], nil)
-				if known && strings.HasPrefix(wrapped, "-") {
-					// Options and terminators can move the executable word.
-					uncertain = true
-					break
-				}
-				if !known || simpleIndirectRunCommand(wrapped) || wrapped == "mapfile" || wrapped == "readarray" {
-					uncertain = true
-				}
 				break
 			}
 			if simpleIndirectRunCommand(program) {
 				uncertain = true
 			} else if program == "mapfile" || program == "readarray" {
-				for _, arg := range typed.Args[1:] {
+				for _, arg := range args {
 					option, known := simpleStaticWord(arg, nil)
 					if !known || strings.HasPrefix(option, "-") && strings.Contains(option, "C") {
 						uncertain = true
@@ -89,7 +107,7 @@ func simpleIndirectFunctionRuns(file *syntax.File) map[string]bool {
 					}
 				}
 			} else if program == "export" || program == "declare" || program == "typeset" {
-				for _, arg := range typed.Args[1:] {
+				for _, arg := range args {
 					option, known := simpleStaticWord(arg, nil)
 					if !known || strings.HasPrefix(option, "-") && strings.Contains(option, "f") {
 						uncertain = true
@@ -100,16 +118,59 @@ func simpleIndirectFunctionRuns(file *syntax.File) map[string]bool {
 		}
 		return true
 	})
-	if !uncertain || len(declared) == 0 {
-		return nil
+	if !uncertain {
+		return simpleIndirectRunFacts{}
 	}
-	return declared
+	return simpleIndirectRunFacts{uncertain: true, functions: declared}
 }
 
 func simpleIndirectRunCommand(program string) bool {
 	switch program {
-	case "source", ".", "eval", "trap", "alias", "unalias":
+	case "source", ".", "eval", "trap", "alias", "unalias", "autoload", "add-zsh-hook", "emulate":
 		return true
 	}
 	return false
+}
+
+// Arithmetic variable values can themselves be evaluated as expressions.
+// A named value is therefore an unknown text runner even when its first
+// assignment was literal; later assignments may change it before the read.
+func simpleArithmeticTextMayRun(expr syntax.Node) bool {
+	uncertain := false
+	syntax.Walk(expr, func(node syntax.Node) bool {
+		word, ok := node.(*syntax.Word)
+		if !ok {
+			return true
+		}
+		value, static := simpleStaticWord(word, nil)
+		if !static || strings.ContainsAny(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_") {
+			uncertain = true
+		}
+		return true
+	})
+	return uncertain
+}
+
+// simpleShellProgramArgs peels the literal builtin wrappers whose next word
+// names the command. A modifier or option we cannot place is an unknown run,
+// so callers must keep the conservative reading.
+func simpleShellProgramArgs(args []*syntax.Word, vars map[string]string) (string, []*syntax.Word, bool) {
+	for len(args) != 0 {
+		program, static := simpleGuardStaticProgramWord(args[0], vars)
+		if !static {
+			return "", nil, false
+		}
+		switch program {
+		case "command", "builtin":
+			args = args[1:]
+		case "noglob", "nocorrect", "-":
+			return "", nil, false
+		default:
+			if strings.HasPrefix(program, "-") {
+				return "", nil, false
+			}
+			return program, args[1:], true
+		}
+	}
+	return "", nil, false
 }

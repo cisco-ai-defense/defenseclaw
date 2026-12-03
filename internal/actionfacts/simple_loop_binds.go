@@ -640,6 +640,7 @@ type simpleScriptOrder struct {
 	calls       []*syntax.CallExpr
 	childShells []syntax.Node
 	indirect    map[string]bool
+	indirectRun bool
 	// dead holds the code the shell never runs for certain (simpleDeadSpans):
 	// a call there is no run of its function.
 	dead []simpleSpan
@@ -685,8 +686,9 @@ func newSimpleScriptOrder(file *syntax.File, straight bool) *simpleScriptOrder {
 			order.byName[decl.Name.Value] = append(order.byName[decl.Name.Value], decl)
 		}
 	}
+	runs := simpleIndirectFunctionRuns(file)
+	order.indirect, order.indirectRun = runs.functions, runs.uncertain
 	if straight {
-		order.indirect = simpleIndirectFunctionRuns(file)
 		order.childShells = simpleChildShellScopes(file)
 		// A dead branch may contain the eval that made a later guard look
 		// dynamic. Each pass can prove another such branch dead. The number
@@ -1086,6 +1088,9 @@ func simpleScriptIFSStep(node syntax.Node, function *syntax.FuncDecl, runsBefore
 // (simpleScriptIFSValues), so that the strict tiers, which read the script
 // in full, keep each reading the straight-line one has (rel-1-0-10:GAP-2460).
 func (order *simpleScriptOrder) fullIFS(node syntax.Node) (values []string, exact bool) {
+	if order.indirectRun {
+		return nil, false
+	}
 	if order.straight {
 		return order.straightIFS(node)
 	}
@@ -1101,7 +1106,7 @@ func (order *simpleScriptOrder) fullIFS(node syntax.Node) (values []string, exac
 // one is known. A script read in full (not the straight-line reading) knows
 // none.
 func (order *simpleScriptOrder) straightIFS(node syntax.Node) (values []string, exact bool) {
-	if !order.straight {
+	if !order.straight || order.indirectRun {
 		return nil, false
 	}
 	exact = true
@@ -1126,6 +1131,9 @@ func (order *simpleScriptOrder) straightIFS(node syntax.Node) (values []string, 
 // its runs does. Otherwise it spells it anywhere in the script. runs are the
 // runs to judge (runsVia); nil is every run of the call.
 func (order *simpleScriptOrder) ifsReachesAt(call syntax.Node, runs []int) bool {
+	if order.indirectRun {
+		return true
+	}
 	if !order.straight {
 		return order.ifs
 	}
@@ -1320,30 +1328,17 @@ func simpleGuardWordsRebindName(args []*syntax.Word, name string, vars map[strin
 	if len(args) == 0 {
 		return false
 	}
-	program, static := simpleGuardStaticProgramWord(args[0], vars)
+	program, params, static := simpleShellProgramArgs(args, vars)
 	if !static {
 		return true
-	}
-	if program == "builtin" || program == "command" {
-		if len(args) < 2 {
-			return false
-		}
-		args = args[1:]
-		program, static = simpleGuardStaticProgramWord(args[0], vars)
-		if !static {
-			return true
-		}
-		if strings.HasPrefix(program, "-") {
-			return true
-		}
 	}
 	switch program {
 	case "eval", "source", ".":
 		return true
 	case "trap":
-		action := 1
-		if len(args) > action {
-			option, known := simpleStaticWord(args[action], nil)
+		action := 0
+		if len(params) > action {
+			option, known := simpleStaticWord(params[action], nil)
 			if !known {
 				return true
 			}
@@ -1354,21 +1349,21 @@ func simpleGuardWordsRebindName(args []*syntax.Word, name string, vars map[strin
 				return false
 			}
 		}
-		if len(args) > action {
-			body, known := simpleStaticWord(args[action], nil)
+		if len(params) > action {
+			body, known := simpleStaticWord(params[action], nil)
 			return !known || simpleGuardScriptRebindsName(body, name)
 		}
 	case "mapfile", "readarray":
-		for i, arg := range args[1:] {
+		for i, arg := range params {
 			option, known := simpleStaticWord(arg, nil)
 			if !known {
 				return true
 			}
 			if option == "-C" {
-				if i+2 >= len(args) {
+				if i+1 >= len(params) {
 					return true
 				}
-				callback, static := simpleStaticWord(args[i+2], nil)
+				callback, static := simpleStaticWord(params[i+1], nil)
 				return !static || simpleGuardScriptRebindsName(callback, name)
 			}
 			if strings.HasPrefix(option, "-") && strings.Contains(option, "C") {
@@ -1376,7 +1371,7 @@ func simpleGuardWordsRebindName(args []*syntax.Word, name string, vars map[strin
 			}
 		}
 	case "alias", "enable":
-		for _, arg := range args[1:] {
+		for _, arg := range params {
 			word, known := simpleStaticWord(arg, nil)
 			if !known {
 				return true
@@ -1507,6 +1502,9 @@ func simpleGuardNameMayBeNameref(decls []*syntax.DeclClause, name string) bool {
 // child-shell check keeps a child's assignment out of its parent's proof.
 func (order *simpleScriptOrder) guardProgramVars(file *syntax.File, call *syntax.CallExpr) map[string]string {
 	vars := map[string]string{}
+	if order.indirectRun {
+		return vars
+	}
 	origin := map[string]int{}
 	// Refresh the proof before each copy, so a conditional x=eval followed
 	// by y=$x cannot copy an earlier fixed value of x into y. Refresh again
@@ -1609,6 +1607,12 @@ func (order *simpleScriptOrder) guardProgramVars(file *syntax.File, call *syntax
 func (order *simpleScriptOrder) guardReboundBefore(file *syntax.File, name string, guard syntax.Node) bool {
 	scopes := order.childShells
 	guardRuns := order.runs(guard, nil)
+	if enclosing := order.enclosing(guard); enclosing != nil && len(order.byName[name]) != 0 &&
+		slices.Contains(order.calledFrom(enclosing.Body, nil), enclosing) {
+		// A later recursive entry can run after a definition spelled below
+		// this guard in the same body. Keep the older reference proof floor.
+		return true
+	}
 	affects := func(effect syntax.Node, at int) bool {
 		for _, guardAt := range guardRuns {
 			scope := simpleChildShellScope(scopes, at)
@@ -1801,6 +1805,9 @@ func (order *simpleScriptOrder) shadows(name string, call syntax.Node) bool {
 
 // shadowsAt is shadows for the runs given (runsVia); nil is every run.
 func (order *simpleScriptOrder) shadowsAt(name string, call syntax.Node, runs []int) bool {
+	if order.indirectRun {
+		return true
+	}
 	for _, decl := range order.byName[name] {
 		if order.straight {
 			if order.top[decl] {

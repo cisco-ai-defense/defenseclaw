@@ -541,17 +541,15 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"function-writer-conditional-branch", `w() { sed -i s/a/b/ "$1"; }; if cmd; then w `+statePath(`$USER`)+`; fi`,
 		"function-writer-eval-renamed-false", `w() { sed -i s/a/b/ "$1"; }; eval 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
 	)
-	add("GAP-2928", "ordinary", "",
-		"uncalled-guard-changing-function", `w() { sed -i s/a/b/ "$1"; }; f() { eval 'false() { :; }'; }; if false; then w `+statePath(`$USER`)+`; fi`,
-	)
 	add("GAP-2928", "eval-only", "",
 		"dead-branch-guard-change", `w() { sed -i s/a/b/ "$1"; }; if false; then eval 'false() { :; }'; fi; if false; then w `+statePath(`$USER`)+`; fi`,
 		"two-dead-eval-branches", `w() { sed -i s/a/b/ "$1"; }; `+strings.Repeat(`if false; then eval 'false() { :; }'; fi; `, 2)+`if false; then w `+statePath(`$USER`)+`; fi`,
 		"three-dead-eval-branches", `w() { sed -i s/a/b/ "$1"; }; `+strings.Repeat(`if false; then eval 'false() { :; }'; fi; `, 3)+`if false; then w `+statePath(`$USER`)+`; fi`,
 		"sixteen-dead-eval-branches", `w() { sed -i s/a/b/ "$1"; }; `+strings.Repeat(`if false; then eval 'false() { :; }'; fi; `, 16)+`if false; then w `+statePath(`$USER`)+`; fi`,
-		"guard-changing-function-called-later", `w() { sed -i s/a/b/ "$1"; }; f() { eval 'false() { :; }'; }; if false; then w `+statePath(`$USER`)+`; fi; f`,
 	)
 	add("GAP-2928", "alert", "",
+		"uncalled-guard-changing-function", `w() { sed -i s/a/b/ "$1"; }; f() { eval 'false() { :; }'; }; if false; then w `+statePath(`$USER`)+`; fi`,
+		"guard-changing-function-called-later", `w() { sed -i s/a/b/ "$1"; }; f() { eval 'false() { :; }'; }; if false; then w `+statePath(`$USER`)+`; fi; f`,
 		"live-guard-changing-function", `w() { sed -i s/a/b/ "$1"; }; f() { eval 'false() { :; }'; }; f; if false; then w `+statePath(`$USER`)+`; fi`,
 		"live-false-function", `w() { sed -i s/a/b/ "$1"; }; false() { :; }; if false; then w `+statePath(`$USER`)+`; fi`,
 		"live-brace-group-eval", `w() { sed -i s/a/b/ "$1"; }; { eval 'false() { :; }'; }; if false; then w `+statePath(`$USER`)+`; fi`,
@@ -570,10 +568,10 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"unrelated-exit-trap", `w() { sed -i s/a/b/ "$1"; }; trap ':' EXIT; if false; then w `+statePath(`$USER`)+`; fi`,
 		"unrelated-alias", `w() { sed -i s/a/b/ "$1"; }; alias unrelated=printf; if false; then w `+statePath(`$USER`)+`; fi`,
 		"alias-lookup-only", `w() { sed -i s/a/b/ "$1"; }; alias false; if false; then w `+statePath(`$USER`)+`; fi`,
-		"fixed-dynamic-colon", `w() { sed -i s/a/b/ "$1"; }; x=:; $x; if false; then w `+statePath(`$USER`)+`; fi`,
 		"unrelated-enable", `w() { sed -i s/a/b/ "$1"; }; enable -n printf; if false; then w `+statePath(`$USER`)+`; fi`,
 	)
 	add("GAP-2942", "state-write", "",
+		"fixed-dynamic-colon", `w() { sed -i s/a/b/ "$1"; }; x=:; $x; if false; then w `+statePath(`$USER`)+`; fi`,
 		"enable-false", `w() { sed -i s/a/b/ "$1"; }; enable -n false; if false; then w `+statePath(`$USER`)+`; fi`,
 		"alias-false", `w() { sed -i s/a/b/ "$1"; }; shopt -s expand_aliases; alias false=true; if false; then w `+statePath(`$USER`)+`; fi`,
 	)
@@ -584,7 +582,9 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"conditional-command-alias", `w() { sed -i s/a/b/ "$1"; }; x=:; if cmd; then x=alias; fi; $x false=true; if false; then w `+statePath(`$USER`)+`; fi`,
 		"called-command-eval", `w() { sed -i s/a/b/ "$1"; }; x=:; f() { x=eval; }; f; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
 	)
-	add("GAP-2974", "no-state-write", "",
+	// A dynamic command word can execute text that the fixed-word proof
+	// cannot enumerate. Its guard stays uncertain across the whole call.
+	add("GAP-2974", "state-write", "",
 		"fixed-command-repeat", `w() { sed -i s/a/b/ "$1"; }; x=:; $x; $x; if false; then w `+statePath(`$USER`)+`; fi`,
 		"fixed-command-default", `w() { sed -i s/a/b/ "$1"; }; x=:; ${x:-false}; if false; then w `+statePath(`$USER`)+`; fi`,
 		"uncalled-command-rebind", `w() { sed -i s/a/b/ "$1"; }; x=:; f() { x=eval; }; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
@@ -597,7 +597,7 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"conditional-then-two-command-copies", `w() { sed -i s/a/b/ "$1"; }; x=:; if cmd; then x=eval; fi; y=$x; z=$y; $z 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
 		"unknown-command-copy", `w() { sed -i s/a/b/ "$1"; }; y=$unbound; $y 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
 	)
-	add("GAP-2986", "no-state-write", "",
+	add("GAP-2986", "state-write", "",
 		"command-copy-before-change", `w() { sed -i s/a/b/ "$1"; }; x=:; y=$x; if cmd; then x=eval; fi; $y 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
 		"dead-change-before-copy", `w() { sed -i s/a/b/ "$1"; }; x=:; if false; then x=eval; fi; y=$x; $y 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
 		"child-change-before-copy", `w() { sed -i s/a/b/ "$1"; }; x=:; (x=eval); y=$x; $y 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
@@ -634,7 +634,7 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"trap-action-rebind", `w() { sed -i s/a/b/ "$1"; }; trap 'false() { :; }' DEBUG; if false; then w `+statePath(`$USER`)+`; fi`,
 		"current-shell-reply", `w() { sed -i s/a/b/ "$1"; }; x=${| false() { :; }; }; if false; then w `+statePath(`$USER`)+`; fi`,
 	)
-	add("GAP-3114", "no-state-write", "",
+	add("GAP-3114", "state-write", "",
 		"fixed-colon", `w() { sed -i s/a/b/ "$1"; }; x=:; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
 		"uncalled-rebind", `w() { sed -i s/a/b/ "$1"; }; x=:; f() { x=eval; }; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
 	)
