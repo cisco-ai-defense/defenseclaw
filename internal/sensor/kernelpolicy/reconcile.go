@@ -297,7 +297,7 @@ func New(cfg Config) *Controller {
 	}
 	c.st.KernelPolicy = cfg.Intent.Digest()
 	c.st.Intent = IntentStatus{
-		Mode: cfg.Intent.Mode, BurnIn: burnInText(cfg.Intent.BurnIn), EnforceAck: strings.Join(cfg.Intent.EnforceAcks, ","),
+		Mode: cfg.Intent.Mode, Requested: cfg.Intent.Requested, BurnIn: burnInText(cfg.Intent.BurnIn), EnforceAck: strings.Join(cfg.Intent.EnforceAcks, ","),
 		EnforceConnectors: cfg.Intent.EnforceConnectors, MachinePolicyConnectors: cfg.Intent.MachinePolicyConnectors,
 		CustomerEvents: cfg.Intent.CustomerEventsSetting(), Problems: cfg.Intent.Problems,
 	}

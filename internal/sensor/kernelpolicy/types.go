@@ -374,6 +374,12 @@ func Digest() string { return kernel.Digest() }
 // Intent is what the drop-in asks for. Only root-owned inputs reach it.
 type Intent struct {
 	Mode Mode
+	// Requested is the mode the drop-in asked for when another kernel
+	// backend runs and the Tetragon runtime therefore runs Mode off;
+	// empty when the Tetragon runtime runs the drop-in's mode. It is
+	// published so the lifecycle can tell the helper applied the drop-in;
+	// Key and Digest leave it out.
+	Requested Mode
 	// Backend is the kernel backend the drop-in asks for; empty is auto,
 	// and a name this build does not know is kernelbackend.KindUnknown.
 	Backend kernelbackend.Kind

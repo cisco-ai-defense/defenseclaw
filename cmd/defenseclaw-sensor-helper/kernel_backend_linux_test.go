@@ -61,7 +61,7 @@ func TestNonTetragonBackendTurnsTheTetragonRuntimeOff(t *testing.T) {
 	for _, want := range []kernelbackend.Kind{"", kernelbackend.KindTetragon} {
 		asked.Backend = want
 		selected := kernelbackend.Select(context.Background(), false, want, nil)
-		if got := tetragonIntent(asked, selected, logger); got.Mode != kernelpolicy.ModeEnforce {
+		if got := tetragonIntent(asked, selected, logger); got.Mode != kernelpolicy.ModeEnforce || got.Requested != "" {
 			t.Fatalf("backend %q: tetragon runtime mode %s", want, got.Mode)
 		}
 		status := acquire.KernelStatus{Available: true, Mode: "enforce", Tetragon: &acquire.KernelTetragon{Connected: true}}
@@ -73,8 +73,8 @@ func TestNonTetragonBackendTurnsTheTetragonRuntimeOff(t *testing.T) {
 	for _, want := range []kernelbackend.Kind{kernelbackend.KindShirudo, kernelbackend.KindNative} {
 		asked.Backend = want
 		selected := kernelbackend.Select(context.Background(), false, want, nil)
-		if got := tetragonIntent(asked, selected, logger); got.Mode != kernelpolicy.ModeOff {
-			t.Fatalf("backend %s: tetragon runtime mode %s, want off", want, got.Mode)
+		if got := tetragonIntent(asked, selected, logger); got.Mode != kernelpolicy.ModeOff || got.Requested != kernelpolicy.ModeEnforce {
+			t.Fatalf("backend %s: tetragon runtime mode %s requested %q, want off and enforce", want, got.Mode, got.Requested)
 		}
 		status := acquire.KernelStatus{Mode: "off", Tetragon: &acquire.KernelTetragon{}}
 		withBackend(&status, selected, asked)

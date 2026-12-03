@@ -305,10 +305,10 @@ func (l *lifecycle) helperModeDrift(ctx context.Context, p *plan) bool {
 		return false
 	}
 	state, err := kernelpolicy.ReadState(l.env.sensorDirs())
-	if err != nil || state.UpdatedAt.IsZero() || state.Intent.Mode == "" {
+	if err != nil || state.UpdatedAt.IsZero() || state.Intent.DropinMode() == "" {
 		return false
 	}
-	return string(state.Intent.Mode) != p.config.Tetragon.helperMode()
+	return string(state.Intent.DropinMode()) != p.config.Tetragon.helperMode()
 }
 
 // waitHelperMode checks the helper's new published state before a package
@@ -324,10 +324,10 @@ func (l *lifecycle) waitHelperMode(ctx context.Context, unit Unit, wanted string
 		if err != nil {
 			last = err.Error()
 		} else {
-			last = fmt.Sprintf("published Tetragon mode %s", state.Intent.Mode)
+			last = fmt.Sprintf("published kernel mode %s", state.Intent.DropinMode())
 			fresh := state.UpdatedAt.After(previous.UpdatedAt) ||
 				(previous.HelperPID != 0 && state.HelperPID != 0 && state.HelperPID != previous.HelperPID)
-			if fresh && string(state.Intent.Mode) == wanted && env.Services.Active(ctx, unit) {
+			if fresh && string(state.Intent.DropinMode()) == wanted && env.Services.Active(ctx, unit) {
 				return nil
 			}
 		}
@@ -617,8 +617,8 @@ func tetragonFindings(in tetragonInputs) []tetragonFinding {
 		switch {
 		case state.KernelPolicy != "" && state.KernelPolicy != digest:
 			add(false, codeKernelPolicyNotApplied, tetragonFacts{Variant: variantDigest, Applied: state.KernelPolicy, Digest: digest})
-		case haveIntent && state.Intent.Mode != "" && string(state.Intent.Mode) != mode:
-			add(false, codeKernelPolicyNotApplied, tetragonFacts{Variant: variantMode, Applied: string(state.Intent.Mode), Mode: mode})
+		case haveIntent && state.Intent.DropinMode() != "" && string(state.Intent.DropinMode()) != mode:
+			add(false, codeKernelPolicyNotApplied, tetragonFacts{Variant: variantMode, Applied: string(state.Intent.DropinMode()), Mode: mode})
 		case loadsPolicies && state.Tetragon.Reachable && !state.InSync:
 			add(false, codeKernelPolicyNotApplied, tetragonFacts{Variant: variantNotInSync})
 		}

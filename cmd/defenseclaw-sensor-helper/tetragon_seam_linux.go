@@ -122,6 +122,7 @@ func tetragonIntent(asked kernelpolicy.Intent, backend kernelbackend.Selected, l
 		"backend", backend.Kind, "want", backend.Want, "capped", backend.Capped, "reason", backend.Reason, "mode", asked.Mode)
 	off := asked
 	off.Mode = kernelpolicy.ModeOff
+	off.Requested = asked.Mode
 	return off
 }
 

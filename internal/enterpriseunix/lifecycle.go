@@ -3158,7 +3158,7 @@ func (l *lifecycle) activate(ctx context.Context, units []Unit, restartSockets m
 			} else if err := env.Services.Start(ctx, unit); err != nil {
 				return &unitActivationError{unit: unit, err: fmt.Errorf("start %s: %w", unit.Name, err)}
 			}
-			if previous.Intent.Mode != "" && string(previous.Intent.Mode) != p.config.Tetragon.helperMode() {
+			if previous.Intent.DropinMode() != "" && string(previous.Intent.DropinMode()) != p.config.Tetragon.helperMode() {
 				if err := l.waitHelperMode(ctx, unit, p.config.Tetragon.helperMode(), previous); err != nil {
 					return &unitActivationError{unit: unit, err: err}
 				}

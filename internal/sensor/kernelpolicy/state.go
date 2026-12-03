@@ -134,6 +134,9 @@ type RootsStatus struct {
 type IntentStatus struct {
 	Mode   Mode   `json:"mode"`
 	BurnIn string `json:"burn_in"`
+	// Requested is the drop-in's mode when another kernel backend turned
+	// the Tetragon runtime off (Mode is then off); empty otherwise.
+	Requested Mode `json:"requested,omitempty"`
 	// EnforceAck is the approved digest, or the approved digests joined
 	// with commas, as the drop-in renders a list.
 	EnforceAck              string   `json:"enforce_ack,omitempty"`
@@ -142,6 +145,16 @@ type IntentStatus struct {
 	// CustomerEvents is customer_events: agent or off.
 	CustomerEvents string   `json:"customer_events,omitempty"`
 	Problems       []string `json:"problems,omitempty"`
+}
+
+// DropinMode is the drop-in mode the helper applied: Requested when
+// another kernel backend turned the Tetragon runtime off, else Mode. A
+// helper that predates Requested publishes only Mode.
+func (s IntentStatus) DropinMode() Mode {
+	if s.Requested != "" {
+		return s.Requested
+	}
+	return s.Mode
 }
 
 // Change is one state change, for log.ai.runtime.kernel_policy. The gateway
