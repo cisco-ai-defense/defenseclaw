@@ -361,6 +361,9 @@ func literalWriteOperandsWithParsedKnown(command, cwd, home string, depth int, f
 				for i, arg := range call.Args {
 					var static bool
 					words[i], static = StaticWord(arg, home)
+					if static && i > 0 {
+						words[i] = assignedTildeWord(words[i], arg, command, home)
+					}
 					if value, known := copyValues[arg]; known && !static && i > 0 {
 						words[i], static = value, true
 					}
@@ -1573,3 +1576,19 @@ func wordExpandsParameter(word *syntax.Word) bool {
 	})
 	return found
 }
+
+// assignedTildeWord is value, the static value of word in command, with the
+// tilde bash expands after the first = of an assignment-shaped argument
+// (dd of=~/f writes <home>/f) spelled as home, as a leading ~/ is. Only an
+// unquoted tilde right after the = of a NAME= word expands, and only when
+// the command names no HOME, which could change what it expands to.
+func assignedTildeWord(value string, word *syntax.Word, command, home string) string {
+	key, rest, assigned := strings.Cut(value, "=")
+	if !assigned || home == "" || !assignmentName.MatchString(key) || rest != "~" && !strings.HasPrefix(rest, "~/") ||
+		strings.Contains(command, "HOME") || !actionAttachedTildeExpands(word, command) {
+		return value
+	}
+	return key + "=" + strings.TrimRight(home, "/") + rest[1:]
+}
+
+var assignmentName = lazyregexp.New(`^[A-Za-z_][A-Za-z0-9_]*$`)

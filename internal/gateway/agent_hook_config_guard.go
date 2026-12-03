@@ -1253,13 +1253,19 @@ func agentHookConfigFindingsAs(ctx context.Context, request trustedActionRequest
 		// or one that a cd the walk cannot place (cd $W) leaves in no listed
 		// folder, reached none of it (rel-1-0-10:GAP-0718).
 		// The loop is one pass over the statement's operands.
+		// A statement after cd into a link the call makes runs in the link's
+		// target: a relative operand there, ../settings.json from a link to
+		// ~/.claude/hooks, is opened from that folder, whatever the logical
+		// spelling of the shell's working folder is.
 		began := guard.beginIdentityPass()
-		for _, operand := range agentHookConfigShellWriteOperands(part.Command, part.Dir, guard.home) {
-			for _, place := range append([]string{operand}, guard.links.AliasTargets(operand, false)...) {
-				if guard.ownedFile(place) {
-					add(agentHookConfigDisableRuleID, "changes a registered DefenseClaw hook file", place)
-				} else if guard.format(place) != "" {
-					add(agentHookConfigWriteRuleID, "", place)
+		for _, dir := range append([]string{part.Dir}, guard.links.AliasTargets(part.Dir, false)...) {
+			for _, operand := range agentHookConfigShellWriteOperands(part.Command, dir, guard.home) {
+				for _, place := range append([]string{operand}, guard.links.AliasTargets(operand, false)...) {
+					if guard.ownedFile(place) {
+						add(agentHookConfigDisableRuleID, "changes a registered DefenseClaw hook file", place)
+					} else if guard.format(place) != "" {
+						add(agentHookConfigWriteRuleID, "", place)
+					}
 				}
 			}
 		}

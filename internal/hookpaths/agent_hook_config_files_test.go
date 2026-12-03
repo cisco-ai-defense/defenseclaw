@@ -95,3 +95,27 @@ func TestNamedProjectHookConfigFiles(t *testing.T) {
 		t.Errorf("relative cwd: %q", got)
 	}
 }
+
+// dd of=~/f writes <home>/f: bash expands an unquoted tilde after the = of an
+// assignment-shaped word. A quoted tilde, or a command that names HOME, keeps
+// the word as written.
+func TestLiteralWriteOperandsExpandAssignedTilde(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX spellings")
+	}
+	home := t.TempDir()
+	cwd := filepath.Join(home, "work")
+	for _, tc := range []struct {
+		command string
+		want    string
+	}{
+		{"dd if=/tmp/in of=~/proj/../notes.txt", home + "/proj/../notes.txt"},
+		{"dd if=/tmp/in of=~/.bashrc", filepath.Join(home, ".bashrc")},
+		{"dd if=/tmp/in 'of=~/x'", filepath.Join(cwd, "~", "x")},
+		{"HOME=/other dd if=/tmp/in of=~/x", filepath.Join(cwd, "~", "x")},
+	} {
+		if got := LiteralWriteOperands(tc.command, cwd, home); !slices.Contains(got, tc.want) {
+			t.Errorf("%q: %q, want %q", tc.command, got, tc.want)
+		}
+	}
+}

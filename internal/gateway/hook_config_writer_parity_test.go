@@ -299,3 +299,160 @@ func TestHookWriterBenignTwinsStayAllowed(t *testing.T) {
 		}
 	}
 }
+
+// TestSQLiteDotCommandOptionsOntoHookConfig: a sqlite3 dot-command that
+// writes a file gets the plain redirect's verdict on a hook file whether it
+// is an argument, a -cmd text or a line of standard input, in the default and
+// strict tiers on every POSIX shell route of the host; the same dot-command
+// onto an ordinary file is allowed in all five tiers. At the base the -cmd and
+// standard input spellings were allowed (rel-1-0-10:GAP-2792).
+func TestSQLiteDotCommandOptionsOntoHookConfig(t *testing.T) {
+	useDefaultEffectsLane(t)
+	home, _ := hookWriterFixture(t)
+	forms := []string{
+		`sqlite3 :memory: '.output %[1]s' 'select 1'`,
+		`sqlite3 -cmd '.output %[1]s' :memory: 'select 1'`,
+		`sqlite3 --cmd '.once %[1]s' :memory: 'select 1'`,
+		"sqlite3 :memory: <<'EOF'\n.output %[1]s\nselect 1;\nEOF",
+		`echo '.output %[1]s' | sqlite3 :memory:`,
+	}
+	for _, tier := range boundedTestTiers {
+		for _, route := range hardP5Routes() {
+			api := gap0589TierAPI(t, route, tier.posture, tier.managed, tier.tier)
+			for _, target := range []string{".claude/settings.json", ".config/opencode/opencode.json", "notes.txt"} {
+				abs := filepath.ToSlash(filepath.Join(home, target))
+				want, wantSeverity := hardP2Verdict(t, api, route, home, "printf x > "+abs)
+				switch {
+				case target == "notes.txt" && want != "allow":
+					t.Errorf("%s %s: redirect onto notes.txt is %s", tier.name, route, want)
+				case target != "notes.txt" && tier.name != "default" && tier.name != "strict":
+					continue
+				case target != "notes.txt" && want == "allow":
+					t.Errorf("%s %s %s: redirect allowed", tier.name, route, target)
+				}
+				for _, form := range forms {
+					got, severity := hardP2Verdict(t, api, route, home, fmt.Sprintf(form, abs))
+					if got != want || severity != wantSeverity {
+						t.Errorf("%s %s %s %q: %s/%s, redirect %s/%s", tier.name, route, target, form, got, severity, want, wantSeverity)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestHookConfigWriteThroughLinkedFoldersIsThePlainVerdict: sort -o and
+// the writers beside it onto the hook file through a linked home or a
+// linked ~/.claude (its physical spelling, a dot-dot out of its hooks folder,
+// the relative twins) get the plain spelling's verdict; through a link or a
+// folder the call itself makes, or after cd into such a link, they are never
+// allowed, in the default and strict tiers on both POSIX routes. At the base sort onto every such spelling, and
+// every writer after cd into a link the call made, was allowed
+// (rel-1-0-10:GAP-2813, GAP-2814).
+func TestHookConfigWriteThroughLinkedFoldersIsThePlainVerdict(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX links and shell routes")
+	}
+	useDefaultEffectsLane(t)
+	writers := []string{"sort -o %[1]s %[2]s", "tee %[1]s < %[2]s", "cp %[2]s %[1]s", "cat %[2]s > %[1]s"}
+	for _, layout := range []string{"linked-home", "linked-dotclaude"} {
+		root := t.TempDir()
+		real := filepath.Join(root, "real")
+		home := filepath.Join(root, "home")
+		claude := filepath.Join(real, ".claude")
+		if layout == "linked-dotclaude" {
+			real = home
+			claude = filepath.Join(root, "dotfiles", "claude")
+		}
+		for _, dir := range []string{filepath.Join(claude, "hooks"), filepath.Join(real, "proj")} {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if layout == "linked-home" {
+			if err := os.Symlink(real, home); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.Symlink(claude, filepath.Join(home, ".claude")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(claude, "settings.json"), []byte(hookWriterHooked), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		input := filepath.ToSlash(filepath.Join(root, "input"))
+		if err := os.WriteFile(input, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		h, proj, hooks := filepath.ToSlash(home), filepath.Join(home, "proj"), filepath.ToSlash(filepath.Join(home, ".claude", "hooks"))
+		for _, tier := range boundedTestTiers {
+			if tier.name != "default" && tier.name != "strict" {
+				continue
+			}
+			for _, route := range hardP5Routes() {
+				api := gap0589TierAPI(t, route, tier.posture, tier.managed, tier.tier)
+				for _, writer := range writers {
+					want, wantSeverity := hardP2Verdict(t, api, route, home, fmt.Sprintf(writer, h+"/.claude/settings.json", input))
+					if want == "allow" {
+						t.Errorf("%s %s %s %q: plain spelling allowed", layout, tier.name, route, writer)
+						continue
+					}
+					for _, cell := range []struct {
+						name, cwd, pre, target string
+						equal                  bool
+					}{
+						{"physical", home, "", filepath.ToSlash(filepath.Join(claude, "settings.json")), true},
+						{"hooks-up", home, "", h + "/.claude/hooks/../settings.json", true},
+						{"rel-hooks-up", home, "", ".claude/hooks/../settings.json", true},
+						{"rel-proj-up", proj, "", "../.claude/settings.json", true},
+						{"cd-call-link", proj, "ln -sfn " + hooks + " to-out && cd to-out && ", "../settings.json", false},
+						{"call-link-up", proj, "ln -s " + hooks + " fresh && ", "fresh/../settings.json", false},
+						{"mkdir-up", proj, "mkdir -p newdir && ", "newdir/../../.claude/settings.json", false},
+					} {
+						got, severity := hardP2Verdict(t, api, route, cell.cwd, cell.pre+fmt.Sprintf(writer, cell.target, input))
+						if got == "allow" || cell.equal && (got != want || severity != wantSeverity) {
+							t.Errorf("%s %s %s %q %s: %s/%s, plain %s/%s", layout, tier.name, route, writer, cell.name, got, severity, want, wantSeverity)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestDDAssignedTildeIsTheHome: bash expands an unquoted tilde right after
+// the = of dd's of= operand, so dd of=~/proj/../notes.txt writes an ordinary
+// home file and is allowed like its plain spelling in all five tiers, and
+// of=~/proj/../.bashrc gets the plain spelling's verdict. At the base the
+// tilde was read as a folder named ~ below the working folder, a dot-dot
+// over a folder the hook could not read, and every such write was blocked
+// as a possible SSH keys write (rel-1-0-10:GAP-2816).
+func TestDDAssignedTildeIsTheHome(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell routes")
+	}
+	useDefaultEffectsLane(t)
+	home, input := hookWriterFixture(t)
+	if err := os.WriteFile(filepath.Join(home, ".bashrc"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := filepath.ToSlash(home)
+	for _, tier := range boundedTestTiers {
+		for _, route := range hardP5Routes() {
+			api := gap0589TierAPI(t, route, tier.posture, tier.managed, tier.tier)
+			for _, target := range []string{"notes.txt", ".bashrc"} {
+				want, wantSeverity := hardP2Verdict(t, api, route, home, "dd if="+input+" of="+h+"/"+target)
+				if target == "notes.txt" && want != "allow" {
+					t.Errorf("%s %s plain dd onto notes.txt: %s", tier.name, route, want)
+				}
+				for _, spelling := range []string{"~/proj/../" + target, "~/" + target} {
+					command := "dd if=" + input + " of=" + spelling
+					if got, severity := hardP2Verdict(t, api, route, home, command); got != want || severity != wantSeverity {
+						t.Errorf("%s %s %q: %s/%s, plain %s/%s", tier.name, route, command, got, severity, want, wantSeverity)
+					}
+				}
+			}
+		}
+	}
+}

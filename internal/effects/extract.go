@@ -480,10 +480,11 @@ type walker struct {
 	// curProgram is the program of the command being classified (a table row can
 	// serve several names, e.g. gzip and gunzip).
 	curProgram string
-	// edStdin is the static standard input of the ed call being read (its
-	// script, edOperands); edStdinOK is false when it is not known.
-	edStdin   string
-	edStdinOK bool
+	// scriptStdin is the static standard input of the ed or sqlite3 call
+	// being read (its script, edOperands and sqliteOperands); scriptStdinOK
+	// is false when it is not known.
+	scriptStdin   string
+	scriptStdinOK bool
 	// spec is the environment change the command being walked applies to the
 	// child process it starts (prefix assignments, env/sudo wrapper options).
 	spec *childSpec
@@ -2361,9 +2362,9 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 
 	// 7. Operands.
 	w.curProgram = program
-	w.edStdin, w.edStdinOK = "", false
-	if program == "ed" && dialect == DialectPOSIX {
-		w.edStdin, _, w.edStdinOK = w.stdinText(c)
+	w.scriptStdin, w.scriptStdinOK = "", false
+	if (program == "ed" || program == "sqlite3") && dialect == DialectPOSIX {
+		w.scriptStdin, _, w.scriptStdinOK = w.stdinText(c)
 	}
 	operandWords := inner[1:]
 	// xargs appends stdin words after its command. When the preceding stage
@@ -3908,7 +3909,7 @@ func (w *walker) positionalOperands(ps []Word, p Program, ctx posCtx) []operand 
 	case PosGit:
 		out = append(out, gitOperands(ps)...)
 	case PosSQLite:
-		out = append(out, sqliteOperands(ps, ctx, mk)...)
+		out = append(out, w.sqliteOperands(ps, ctx, mk)...)
 	case PosEd:
 		out = append(out, w.edOperands(ps, mk)...)
 	case PosRobocopy:
