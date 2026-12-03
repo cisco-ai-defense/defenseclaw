@@ -699,8 +699,25 @@ func dispatchTrustedActionOnceIn(
 	// A shell fed its program on standard input, or Windows PowerShell given
 	// its command as a plain argument, on a Windows host is marked unmodeled
 	// (windowsStdinProgramMarked, windowsPositionalCommandMarked): an alert,
-	// never a block.
-	if windowsStdinProgramMarked(request) || windowsPositionalCommandMarked(request) {
+	// never a block. A complete literal POSIX child source is read as a
+	// separate call before the stdin marker can be omitted.
+	stdinMarked := windowsStdinProgramMarked(request)
+	stdinRead := false
+	if stdinMarked && request.Input.DialectHint == actionfacts.DialectPowerShell {
+		if command, known := trustedBashCommandInput(request.Input); known {
+			if rewritten, proved := actionfacts.ProvedLiteralPOSIXStdinProgram(command); proved {
+				child := bashReadingRequest(request, command, rewritten)
+				child.Input.Tool = "Bash"
+				child.Input.DialectHint = actionfacts.DialectPOSIX
+				child.readingTwin = true
+				defer func() {
+					findings = withOverLimitTwinFindings(findings, dispatchTrustedAction(parent, child))
+				}()
+				stdinRead = true
+			}
+		}
+	}
+	if stdinMarked && !stdinRead || windowsPositionalCommandMarked(request) {
 		defer func() {
 			findings = withTwinAlerts(findings, trustedActionUnresolvedBodyFindings(request.EnforcementCapable))
 		}()
@@ -13918,8 +13935,9 @@ func withTwinRuleProofs(findings, twin []RuleFinding) []RuleFinding {
 // windowsStdinProgramMarked reports a call on a Windows hook host that pipes
 // text into a shell which runs its standard input as its program: echo,
 // printf, Write-Output or a here-string into bash, sh, cmd, pwsh -Command -
-// or Invoke-Expression (hookpaths.WindowsShellReadsPipedProgram). No reader
-// of a Windows host reads that program, so a write it makes to a protected
+// or Invoke-Expression (hookpaths.WindowsShellReadsPipedProgram). Without a
+// complete literal source reading, no reader of a Windows host reads that
+// program, so a write it makes to a protected
 // file allowed in every tier (rel-1-0-6:GAP-0227). Such a call takes the
 // unresolved-body marker, the unknown tier as an alert in every pack and
 // never a block (trustedActionUnresolvedBodyFindings); a stronger finding of
@@ -13928,7 +13946,9 @@ func withTwinRuleProofs(findings, twin []RuleFinding) []RuleFinding {
 // reading reads (echo git status | sh: the POSIX reading runs the text as
 // the shell does, runTimeShellTwinRequest): its own readings judge it, as
 // rel did, and the mark turned thousands of ordinary piped commands into a
-// CRITICAL alert in every tier.
+// CRITICAL alert in every tier. dispatchTrustedAction also reads a complete,
+// literal echo/printf source into a bare POSIX child on a PowerShell route;
+// dynamic or unread stdin still takes this marker.
 func windowsStdinProgramMarked(request trustedActionRequest) bool {
 	if !windowsHookHost() || request.readingTwin || request.simpleCommandPass {
 		return false
