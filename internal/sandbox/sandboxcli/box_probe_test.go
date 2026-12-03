@@ -92,3 +92,28 @@ func TestSandboxBackendsTextExplainsBoxPinState(t *testing.T) {
 		t.Fatalf("valid pin text = %q", got)
 	}
 }
+
+func TestSandboxBackendsNamesUnsupportedBoxPlatforms(t *testing.T) {
+	for _, tc := range []struct {
+		name, goos, goarch, reason string
+		wsl                        bool
+	}{
+		{"macOS Intel", "darwin", "amd64", "Apple silicon", false},
+		{"macOS arm64 facts gate", "darwin", "arm64", "not available in this build yet", false},
+		{"Windows", "windows", "amd64", "Windows and WSL2", false},
+		{"WSL2", "linux", "amd64", "Windows and WSL2", true},
+		{"other Linux architecture", "linux", "riscv64", "Linux on amd64 or arm64", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.DataDir = t.TempDir()
+			a, _ := backendsApp(cfg, tc.goos, tc.goarch, &probeRunner{}, false)
+			a.WSL = func() bool { return tc.wsl }
+			row := sandboxapi.BackendRow{Platform: sandboxapi.BackendPlatformSupported}
+			a.probeBox(context.Background(), &row)
+			if row.Platform != sandboxapi.BackendPlatformRefused || !strings.Contains(row.PlatformReason, tc.reason) || row.Installed {
+				t.Fatalf("Box platform = %+v", row)
+			}
+		})
+	}
+}

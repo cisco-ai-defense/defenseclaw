@@ -65,7 +65,8 @@ func (a *App) runBoxDoctor(o DoctorOptions) error {
 		check("box-pin", "Box binary pin", openshell.StatusFail,
 			"the Box binary does not match this release's SHA-256 pin; reinstall Box")
 	} else {
-		check("box-pin", "Box binary pin", openshell.StatusPass, "the installed Box binary matches its SHA-256 pin")
+		check("box-pin", "Box binary pin", openshell.StatusPass,
+			fmt.Sprintf("the installed Box %s binary matches its SHA-256 pin", row.Version))
 	}
 	if row.Platform == sandboxapi.BackendPlatformSupported {
 		for _, c := range boxNamespaceChecks(os.ReadFile) {

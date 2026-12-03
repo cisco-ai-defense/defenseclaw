@@ -93,9 +93,15 @@ func (a *App) probeBox(_ context.Context, row *sandboxapi.BackendRow) {
 	case a.GOOS == "darwin" && a.GOARCH == "arm64":
 		row.Platform = sandboxapi.BackendPlatformRefused
 		row.PlatformReason = "Strands Box (preview) on macOS is not available in this build yet"
-	default:
+	case a.GOOS == "darwin":
+		row.Platform = sandboxapi.BackendPlatformRefused
+		row.PlatformReason = "Strands Box requires macOS 15 or later on Apple silicon; this Mac uses an unsupported architecture"
+	case a.GOOS == "windows" || a.GOOS == "linux" && a.WSL():
 		row.Platform = sandboxapi.BackendPlatformRefused
 		row.PlatformReason = "Strands Box sandboxes run on Linux and macOS only; Windows and WSL2 are not supported"
+	default:
+		row.Platform = sandboxapi.BackendPlatformRefused
+		row.PlatformReason = "Strands Box (preview) requires Linux on amd64 or arm64 in this build"
 	}
 	if row.Platform != sandboxapi.BackendPlatformSupported {
 		return
