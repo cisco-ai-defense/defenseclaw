@@ -203,10 +203,76 @@ func TestCompileFilesAppliesCommandRulesInNativeAndShellLayers(t *testing.T) {
 }
 
 func TestCompileFilesRefusesBroadExecutableRoot(t *testing.T) {
-	plan := fileFixture(t)
-	plan.Executables = []string{"/usr/bin"}
 	eff := resolvedNetwork(t, "balanced", "codex")
-	if _, err := CompileFiles(eff, plan); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
-		t.Fatalf("system executable tree = %v", err)
+	for _, root := range []string{"/usr/bin", "/usr", "/usr/local", "/opt/homebrew", "/System"} {
+		t.Run(root, func(t *testing.T) {
+			plan := fileFixture(t)
+			plan.Executables = []string{root}
+			if _, err := CompileFiles(eff, plan); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
+				t.Fatalf("broad executable tree = %v", err)
+			}
+		})
+	}
+	plan := fileFixture(t)
+	narrow := filepath.Join(filepath.Dir(plan.BoxDir), "narrow-tools")
+	if err := os.MkdirAll(narrow, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	plan.Executables = []string{narrow}
+	if _, err := CompileFiles(eff, plan); err != nil {
+		t.Fatalf("narrow executable directory = %v", err)
+	}
+}
+
+func TestCompileFilesNativeGrantsMatchWorkspaceAndReadOnlyInputs(t *testing.T) {
+	plan := fileFixture(t)
+	readOnly := filepath.Join(filepath.Dir(plan.Workspace), "instructions")
+	if err := os.WriteFile(readOnly, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan.ReadOnly = []string{readOnly}
+	program := filepath.Join(filepath.Dir(plan.BoxDir), "program")
+	if err := os.WriteFile(program, []byte("fixture"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	plan.Executables = []string{program}
+	eff := resolvedNetwork(t, "balanced", "codex")
+	out, err := CompileFiles(eff, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{plan.Workspace, plan.SandboxHome, plan.HookFailures} {
+		if !slices.Contains(out.Native.Read, root) || !slices.Contains(out.Native.Write, root) {
+			t.Fatal("Box lost a required native read/write root")
+		}
+	}
+	if !slices.Contains(out.Native.Read, readOnly) || !slices.Contains(out.Native.Exec, program) {
+		t.Fatal("Box lost the read-only grant or executable grant")
+	}
+	for _, grant := range append(slices.Clone(out.Native.Read), out.Native.Write...) {
+		if pathsOverlap(grant, plan.PrivateDir) {
+			t.Fatal("Box granted its private state to the agent")
+		}
+	}
+}
+
+func TestCompileFilesRejectsSymlinkedReadAndExecGrants(t *testing.T) {
+	eff := resolvedNetwork(t, "balanced", "codex")
+	for _, kind := range []string{"read", "exec"} {
+		t.Run(kind, func(t *testing.T) {
+			plan := fileFixture(t)
+			link := filepath.Join(plan.OperatorHome, "linked-private")
+			if err := os.Symlink(plan.PrivateDir, link); err != nil {
+				t.Fatal(err)
+			}
+			if kind == "read" {
+				plan.ReadOnly = []string{link}
+			} else {
+				plan.Executables = []string{link}
+			}
+			if _, err := CompileFiles(eff, plan); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
+				t.Fatalf("symlinked private grant = %v", err)
+			}
+		})
 	}
 }

@@ -130,7 +130,7 @@ func CompileFiles(eff *packs.Effective, plan FilePlan) (FilePolicy, error) {
 	for i, p := range plan.Executables {
 		info, err := os.Lstat(p)
 		if err != nil || info.Mode()&os.ModeSymlink != 0 || (!info.IsDir() && !info.Mode().IsRegular()) ||
-			info.IsDir() && isSystemExecRoot(p) {
+			info.IsDir() && (isSystemExecRoot(p) || pathContains(p, plan.OperatorHome)) {
 			return FilePolicy{}, ruleUnenforceable(eff, "commands.exec")
 		}
 		condition := fieldAt(plan.OperatorHome, p, "program_path")
@@ -299,9 +299,13 @@ func fieldWithin(home, p, field string) string {
 }
 
 func isSystemExecRoot(p string) bool {
-	switch p {
-	case "/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/usr/local/sbin", "/opt/homebrew/bin", "/opt/homebrew/sbin":
-		return true
+	for _, root := range []string{
+		"/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/usr/local/sbin",
+		"/opt/homebrew/bin", "/opt/homebrew/sbin", "/System", "/Library", "/Applications",
+	} {
+		if pathContains(p, root) {
+			return true
+		}
 	}
 	return false
 }
