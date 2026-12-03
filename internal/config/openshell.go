@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -1109,6 +1110,11 @@ func (c *Config) validateBoxDataDir() error {
 	dataRoot, err = filepath.Abs(dataRoot)
 	if err != nil {
 		return fmt.Errorf("sandbox.box.data_dir: resolve the data directory: %w", err)
+	}
+	if resolvedRoot, resolveErr := filepath.EvalSymlinks(dataRoot); resolveErr == nil {
+		dataRoot = resolvedRoot
+	} else if !errors.Is(resolveErr, os.ErrNotExist) {
+		return fmt.Errorf("sandbox.box.data_dir: resolve the data directory: %w", resolveErr)
 	}
 	boxBin := filepath.Join(dataRoot, "sandbox", "box-bin")
 	if boxPathContains(dir, boxBin) || boxPathContains(boxBin, dir) {

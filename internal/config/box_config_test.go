@@ -116,6 +116,19 @@ func TestSandboxBoxDataDirRequiresPrivateSeparateDirectory(t *testing.T) {
 			t.Fatalf("Box data directory %s overlaps binaries: %v", dir, err)
 		}
 	}
+	alias := filepath.Join(root, "data-alias")
+	if err := os.Symlink(dataRoot, alias); err == nil {
+		cfg := DefaultConfig()
+		cfg.DataDir = alias
+		cfg.Sandbox.Box.DataDir = valid
+		if err := cfg.ValidateOpenShell(); err != nil {
+			t.Fatalf("private sibling through linked data root: %v", err)
+		}
+		cfg.Sandbox.Box.DataDir = boxBin
+		if err := cfg.ValidateOpenShell(); err == nil || !strings.Contains(err.Error(), "overlap the Box binary directory") {
+			t.Fatalf("Box state overlaps real binary root through data alias: %v", err)
+		}
+	}
 }
 
 func TestSandboxBoxConfigRejectsRelativePaths(t *testing.T) {
