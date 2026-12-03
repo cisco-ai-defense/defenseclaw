@@ -72,3 +72,18 @@ func TestPowerShellPOSIXChildSourceClassification(t *testing.T) {
 		})
 	}
 }
+
+func TestPowerShellWSLChildDriveMountCredentialRead(t *testing.T) {
+	t.Parallel()
+	for _, command := range []string{
+		`& 'C:\Windows\System32\bash.exe' -lc "cat /mnt/c/Users/other/.git-credentials"`,
+		`& 'C:\Windows\Sysnative\bash.exe' -lc "cat /mnt/c/Users/other/.git-credentials"`,
+	} {
+		facts := Analyze(Input{Tool: "PowerShell", Command: command,
+			DialectHint: DialectPowerShell, CWD: `C:\Users\current\repo`,
+			ActiveHome: `C:\Users\current`, WindowsHookHost: true})
+		if !gap0341ReadsCredentialFile(facts) {
+			t.Errorf("%q: missing credential read", command)
+		}
+	}
+}

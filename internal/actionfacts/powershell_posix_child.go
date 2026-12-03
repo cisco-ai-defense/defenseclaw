@@ -34,6 +34,11 @@ func readPowerShellPOSIXChildren(out *parseOutput, activeHome string) {
 			out.markPartial(IssueUnsupportedConstruct)
 			continue
 		}
+		if wslSystemBash(parent.Argv[0]) {
+			if mapped, ok := WSLDrivePathTwin(body, activeHome); ok {
+				body = mapped
+			}
+		}
 		if home, ok := normalizeActiveHome(activeHome); ok {
 			if rewrite, ok := rewriteTrustedPOSIXHomeTilde(body, home); ok {
 				body = rewrite.source
@@ -147,6 +152,19 @@ func PowerShellPOSIXChildUnread(facts Facts) bool {
 // unknown on every Windows PowerShell route.
 func legacyNativeArgvAmbiguous(body string) bool {
 	return strings.ContainsAny(body, `"\`)
+}
+
+func wslSystemBash(executable string) bool {
+	path := strings.ToLower(strings.ReplaceAll(executable, `\`, "/"))
+	if len(path) < 4 || path[0] < 'a' || path[0] > 'z' || path[1] != ':' {
+		return false
+	}
+	switch path[2:] {
+	case "/windows/system32/bash.exe", "/windows/sysnative/bash.exe":
+		return true
+	default:
+		return false
+	}
 }
 
 // staticPowerShellPOSIXSource recognizes an invocation whose script source is
