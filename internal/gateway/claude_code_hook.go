@@ -326,6 +326,7 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 			actionInput.DialectHint = coworkDialect
 			windowsReadings = false
 		}
+		actionInput.WindowsPowerShellShell = windowsReadings && windowsToolRunsPowerShell("claudecode", shellTool)
 		if coworkDeny != nil {
 			verdict = coworkDeny
 		} else {

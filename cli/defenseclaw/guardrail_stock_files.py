@@ -79,6 +79,7 @@ STOCK_FILE_DIGESTS: dict[str, dict[str, frozenset[str]]] = {
         ),
         "rules/commands.yaml": frozenset(
             {
+                "04606e19f58e2144fda26f6aa7b2f0e694c1e5af154b0198ac0f82f3c25fbfe6",
                 "212c6d5638fe6100ec7092d43c60fd5730d70e691d4bbe7e2ddbfd5b9014378b",
                 "243441095fdaf37373f673534c238cb2ad0c219bcd30c02a48894570995f1f1a",
                 "2e07649c759294ca76c966ea9cc291f38ddf912576e35fc583d04b949dda860f",
@@ -248,6 +249,7 @@ STOCK_FILE_DIGESTS: dict[str, dict[str, frozenset[str]]] = {
                 "7eba55dd75bbacbd3d67c0f309c9b84d5eea6d1910859981fe3f35ec2574593a",
                 "7ee8142fe8c93eac70eec45eb9b5bd39bbf7ad92b307aaa5232e54cab04ad124",
                 "7f4cbb9561c017a6c74cfae4206d8fbb19fbe6f5defb4bab2689345df75a3324",
+                "930018bca9d06f92434bd0ab4986c06571653ffc7df3e02ebf3f6e7d9f639f42",
                 "a1f9ce9ef346acd1a56bec374be031d2c0a3a1709a9807431cb07db4bd1e22e6",
                 "ab9bb2ae411e4415234f437d973f4bfa65807829cc0fbf4a9772935ca9ecc398",
                 "b07fc829d90139275a79c503dde7e458d7968431f283e5a6f391e6c9b1dc715b",
@@ -404,6 +406,7 @@ STOCK_FILE_DIGESTS: dict[str, dict[str, frozenset[str]]] = {
                 "46af97f8a44c30471b36f5147851ea8b80cc4cbbc24a4ae0326f8ef285e8813b",
                 "4c7efd17ee34eec8d4c95927ae749e6f35137e2e6acd2a44ffe838b7b4ad8594",
                 "4e25dc6425c65e67f06cb83dc77e6a63169e49d3df5a1d643c98483465e715af",
+                "5e69f764fb762360a52503953501acf50ae7e3628e7123ff1c6640fc3fdd3c4e",
                 "a51989e17c2ba84651f368e054a2ca5d740ea09501bdaefde60d4b608cc11ed9",
                 "b07fc829d90139275a79c503dde7e458d7968431f283e5a6f391e6c9b1dc715b",
                 "b27347bd8ef83870e76d927e8cb7c28a370adbe534a3e9ce6c3c28c95decba1a",
