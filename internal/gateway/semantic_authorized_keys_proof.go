@@ -19,6 +19,8 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/asciifold"
+	"github.com/defenseclaw/defenseclaw/internal/effectrules"
+	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/fixturefs"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
@@ -1327,38 +1329,46 @@ func plainStepUpCallTarget(stmt *syntax.Stmt) (program, target string) {
 // followed by that writer. The only compound form creates a plain directory
 // at the missing step before the writer opens its target. Neither form can
 // create a link at that step.
-func exactPlainStepUpWriterTarget(command string) string {
+func exactPlainStepUpWriterTarget(command string) (target, directory string) {
 	if command == "" || len(command) > 64<<10 {
-		return ""
+		return "", ""
 	}
 	file, ok := shellparse.Parse(command)
 	if !ok || len(file.Stmts) != 1 {
-		return ""
+		return "", ""
 	}
 	stmt := file.Stmts[0]
 	if stmt.Negated || stmt.Background || stmt.Coprocess || stmt.Disown {
-		return ""
+		return "", ""
 	}
-	if program, target := plainStepUpCallTarget(stmt); target != "" && program != "mkdir" {
-		return target
+	if program, writeTarget := plainStepUpCallTarget(stmt); writeTarget != "" && program != "mkdir" {
+		return writeTarget, ""
 	}
 	if len(stmt.Redirs) != 0 {
-		return ""
+		return "", ""
 	}
 	compound, ok := stmt.Cmd.(*syntax.BinaryCmd)
 	if !ok || compound.Op != syntax.AndStmt {
-		return ""
+		return "", ""
 	}
 	program, directory := plainStepUpCallTarget(compound.X)
 	if program != "mkdir" || !filepath.IsAbs(directory) {
-		return ""
+		return "", ""
 	}
-	program, target := plainStepUpCallTarget(compound.Y)
-	if program == "" || program == "mkdir" ||
-		!strings.Contains(target, directory+"/../") {
-		return ""
+	program, target = plainStepUpCallTarget(compound.Y)
+	if program == "" || program == "mkdir" {
+		return "", ""
 	}
-	return target
+	if !strings.Contains(target, directory+"/../") {
+		// The link-aware command reading may name the missing physical
+		// directory rather than its dangling link. The writer still names
+		// LINK/.., whose parent is the directory the mkdir creates.
+		_, linkTarget, linked := hookpaths.ResolveWriteTargetPastDanglingStepUp(target)
+		if !linked || filepath.Clean(directory) != linkTarget {
+			return "", ""
+		}
+	}
+	return target, directory
 }
 
 func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, facts actionfacts.Facts) bool {
@@ -1570,9 +1580,9 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 			clientCWD = filepath.Clean(cwd)
 		}
 	}
-	plainStepUpTarget := ""
+	plainStepUpTarget, plainStepUpDirectory := "", ""
 	if command, ok := trustedBashCommandInput(request.Input); ok {
-		plainStepUpTarget = exactPlainStepUpWriterTarget(command)
+		plainStepUpTarget, plainStepUpDirectory = exactPlainStepUpWriterTarget(command)
 	}
 	cannotResolveLocally := request.ProtectedHomeHook || request.SkipLocalFilesystemResolution
 	// Judge the Linux guest's root and same-command links in its own
@@ -1677,6 +1687,39 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 			}
 		}
 		return false
+	}
+	ordinaryDanglingStepUp := func(raw string) (string, bool) {
+		past, linkTarget, found := hookpaths.ResolveWriteTargetPastDanglingStepUp(raw)
+		if !found || isProtected(past) || matchesSSHDirectoryCandidate(past) ||
+			hookpaths.ProtectedSSHReach(past, facts.ActiveHome, request.targetMemo) != hookpaths.GradeNone {
+			return "", false
+		}
+		// The missing link's target and the file reached if it became a
+		// directory must both stay outside every protected set.
+		for _, candidate := range []string{past, linkTarget} {
+			if matchesSSHDirectoryCandidate(candidate) {
+				return "", false
+			}
+			for _, set := range effectrules.AllSets {
+				if effectrules.KnownPathReaches(candidate, facts.ActiveHome, effects.FlavorPOSIX, set) {
+					return "", false
+				}
+			}
+		}
+		if info, err := laneStat(past); err == nil {
+			for _, protectedPath := range protectedPaths {
+				guarded, err := laneStat(protectedPath)
+				if err == nil && os.SameFile(info, guarded) {
+					return "", false
+				}
+				if err != nil && !hookpaths.NotExist(err) {
+					return "", false
+				}
+			}
+		} else if !hookpaths.NotExist(err) {
+			return "", false
+		}
+		return past, true
 	}
 	writeTarget := func(target string, safeRedirect, ownCopy, absoluteRedirect bool) bool {
 		if !filepath.IsAbs(target) && (target == "" || !filepath.IsAbs(clientCWD)) {
@@ -1949,6 +1992,16 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 		// file that the redirect would create is covered as well.
 		resolved, ok := hookpaths.ResolveWriteTarget(walked)
 		resolved = windowsWalkResult(resolved)
+		if !ok && !cannotResolveLocally && plainStepUpDirectory != "" &&
+			walked == plainStepUpDirectory && links.Known() && !links.HasAliases() {
+			// mkdir -p on an existing dangling link fails before the writer
+			// runs. Its unresolved link entry is not itself a protected write;
+			// the exact writer's would-be physical target still has to be
+			// proved ordinary by the same helper used for that writer.
+			if _, ordinary := ordinaryDanglingStepUp(plainStepUpTarget); ordinary {
+				return false
+			}
+		}
 		if !ok && !cannotResolveLocally && nativeFileToolWriteOperand(request.Input, facts, clientCWD, target) {
 			// A directory on the way is closed to the user, so the physical
 			// file cannot be read. The user cannot write through it either
@@ -1975,7 +2028,12 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 			// A proved literal writer cannot create a link at the missing
 			// step. A preceding exact mkdir creates an ordinary directory.
 			// Existing or unreadable links retain the unresolved hold.
-			if past, found, changed := hookpaths.ResolveWriteTargetPastMissingStepUps(walked); changed && found &&
+			past, found, changed := hookpaths.ResolveWriteTargetPastMissingStepUps(walked)
+			if !changed {
+				past, found = ordinaryDanglingStepUp(walked)
+				changed = found
+			}
+			if changed && found &&
 				!isProtected(past) && !matchesSSHDirectoryCandidate(past) &&
 				hookpaths.ProtectedSSHReach(past, facts.ActiveHome, request.targetMemo) == hookpaths.GradeNone {
 				// The cleaned name can be a hard link to a protected file.
