@@ -426,7 +426,15 @@ func ordinaryCurlCacheSource(source, cwd, home string) bool {
 	if _, credential := MatchCredentialFileShape(file); credential {
 		return false
 	}
-	return strings.Contains(file, "/.kube/cache/")
+	_, cachePath, underCache := strings.Cut(file, "/.kube/cache/")
+	if !underCache {
+		return false
+	}
+	// Credential plugins also store login and refresh tokens below cache.
+	// Only the known non-secret cache trees and a direct notes file receive
+	// the ordinary-file reading; every other source keeps the folder guard.
+	return cachePath == "notes.txt" || strings.HasPrefix(cachePath, "discovery/") ||
+		strings.HasPrefix(cachePath, "http/")
 }
 
 func canonicalCurlSourcePath(source, cwd, home string) (string, bool) {
