@@ -77,15 +77,15 @@ func gap2473Cells(t *testing.T) []string {
 	return cells
 }
 
-// TestGAP2473CredentialSearchCellsArePinned (rel-1-0-10:GAP-2473): the
+// TestCredentialSearchCellsArePinned (credential search cells): the
 // verdict of every content search and plain read of every credentials-file
 // class is pinned to its released cell or a ruled one, so a change that moves
 // any of them, a new shape reaching the plain-read tier included, fails here.
-// DEFENSECLAW_UPDATE_GAP2473=1 rewrites the file; the diff to the released
+// DEFENSECLAW_UPDATE_CREDENTIAL_SEARCH_CELLS=1 rewrites the file; the diff to the released
 // table is reviewed with the change.
-func TestGAP2473CredentialSearchCellsArePinned(t *testing.T) {
+func TestCredentialSearchCellsArePinned(t *testing.T) {
 	cells := gap2473Cells(t)
-	if os.Getenv("DEFENSECLAW_UPDATE_GAP2473") == "1" {
+	if os.Getenv("DEFENSECLAW_UPDATE_CREDENTIAL_SEARCH_CELLS") == "1" {
 		if err := os.MkdirAll(filepath.Dir(gap2473CellsFile), 0o755); err != nil {
 			t.Fatal(err)
 		}

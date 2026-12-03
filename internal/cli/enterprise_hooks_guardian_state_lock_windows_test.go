@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	gap1885ChildDataDirEnv = "DEFENSECLAW_TEST_GAP1885_CHILD_DATA_DIR"
-	gap1885ChildStartedEnv = "DEFENSECLAW_TEST_GAP1885_CHILD_STARTED"
+	gap1885ChildDataDirEnv = "DEFENSECLAW_TEST_GUARDIAN_CHILD_DATA_DIR"
+	gap1885ChildStartedEnv = "DEFENSECLAW_TEST_GUARDIAN_CHILD_STARTED"
 	// gap1885Window is how long the first writer stays between its release
 	// protection record and its ledger once the second writer has started.
 	// An unserialized second writer publishes in milliseconds.
@@ -38,7 +38,7 @@ const (
 // earlier release, its hooks stripped) lost its protection and read as
 // awaiting sign-in. Writer B here is another process, started while A is
 // between its record and its ledger; it must wait for A.
-func TestGAP1885SecondGuardianWriterWaitsForTheFirst(t *testing.T) {
+func TestSecondGuardianWriterWaitsForTheFirst(t *testing.T) {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		t.Skip("needs an elevated token: the lock file is administrator-only (the Windows CI runners and the native test hosts run elevated)")
 	}
@@ -59,7 +59,7 @@ func TestGAP1885SecondGuardianWriterWaitsForTheFirst(t *testing.T) {
 			return nil
 		}
 		// A has written its record and not yet its ledger.
-		child = exec.Command(os.Args[0], "-test.run=^TestGAP1885GuardianStateChildWriter$", "-test.v", "-test.count=1")
+		child = exec.Command(os.Args[0], "-test.run=^TestGuardianStateChildWriter$", "-test.v", "-test.count=1")
 		child.Env = append(os.Environ(), gap1885ChildDataDirEnv+"="+g.dataDir, gap1885ChildStartedEnv+"="+started)
 		child.Stdout, child.Stderr = &childOut, &childOut
 		if childStartErr = child.Start(); childStartErr != nil {
@@ -107,7 +107,7 @@ func TestGAP1885SecondGuardianWriterWaitsForTheFirst(t *testing.T) {
 	if childErr != nil {
 		t.Fatalf("second writer: %v\n%s", childErr, childOut.String())
 	}
-	if !bytes.Contains(childOut.Bytes(), []byte("--- PASS: TestGAP1885GuardianStateChildWriter")) {
+	if !bytes.Contains(childOut.Bytes(), []byte("--- PASS: TestGuardianStateChildWriter")) {
 		t.Fatalf("the second writer did not publish:\n%s", childOut.String())
 	}
 	if insideTheGap {
@@ -131,12 +131,12 @@ func TestGAP1885SecondGuardianWriterWaitsForTheFirst(t *testing.T) {
 	g.expect("after two concurrent writers, lock edited to 1.0.10", false)
 }
 
-// TestGAP1885GuardianStateChildWriter is the second writer of
-// TestGAP1885SecondGuardianWriterWaitsForTheFirst, run in its own process.
-func TestGAP1885GuardianStateChildWriter(t *testing.T) {
+// TestGuardianStateChildWriter is the second writer of
+// TestSecondGuardianWriterWaitsForTheFirst, run in its own process.
+func TestGuardianStateChildWriter(t *testing.T) {
 	dataDir := os.Getenv(gap1885ChildDataDirEnv)
 	if dataDir == "" {
-		t.Skip("the second writer of TestGAP1885SecondGuardianWriterWaitsForTheFirst")
+		t.Skip("the second writer of TestSecondGuardianWriterWaitsForTheFirst")
 	}
 	stubEnterpriseHookAuthorizationTrustForTempDir(t)
 	previousCfg, previousRecorded, previousOwner := cfg, enterpriseHookReleaseProtectionRecorded, enterpriseHookAuthorizationOwnershipSetter

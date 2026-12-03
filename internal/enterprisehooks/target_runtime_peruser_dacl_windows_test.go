@@ -25,16 +25,16 @@ import (
 )
 
 // gap1733SystemChildEnv marks the LocalSystem run of
-// TestGAP1733PerUserInstallFoldersWithTheirOwnDACLAreSkipped that the
+// TestPerUserInstallFoldersWithTheirOwnDACLAreSkipped that the
 // elevated run starts.
-const gap1733SystemChildEnv = "DEFENSECLAW_TEST_GAP1733_LOCALSYSTEM_CHILD"
+const gap1733SystemChildEnv = "DEFENSECLAW_TEST_LOCALSYSTEM_CHILD"
 
 // gap1733PerUserRootSDDL is the DACL a per-user 1.0.10 install puts on
 // %USERPROFILE%\.defenseclaw (seen on every per-user account of the test
 // hosts): the owner and LocalSystem, protected, nothing for Administrators.
 const gap1733PerUserRootSDDL = "D:PAI(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)"
 
-// TestGAP1733PerUserInstallFoldersWithTheirOwnDACLAreSkipped: two accounts
+// TestPerUserInstallFoldersWithTheirOwnDACLAreSkipped: two accounts
 // keep a per-user 1.0.10 install, each folder owned by its account with the
 // per-user DACL (owner and LocalSystem only). That DACL is also the
 // guardian's setup shape, so the Upgrade/Repair plan read each folder as a
@@ -46,7 +46,7 @@ const gap1733PerUserRootSDDL = "D:PAI(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)"
 // pending proof for the signed-out accounts refuses them instead of
 // repairing them (as LocalSystem it re-stamped both roots on dc-ent-win,
 // TST-11800), and no owner, DACL or file changes.
-func TestGAP1733PerUserInstallFoldersWithTheirOwnDACLAreSkipped(t *testing.T) {
+func TestPerUserInstallFoldersWithTheirOwnDACLAreSkipped(t *testing.T) {
 	system := windowsTestRunsAsLocalSystem(t)
 	if os.Getenv(gap1733SystemChildEnv) == "1" && !system {
 		t.Fatal("the LocalSystem run does not run as LocalSystem")
@@ -370,7 +370,7 @@ func runGAP1733AsLocalSystem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const name = "TestGAP1733PerUserInstallFoldersWithTheirOwnDACLAreSkipped"
+	const name = "TestPerUserInstallFoldersWithTheirOwnDACLAreSkipped"
 	output := filepath.Join(work, "localsystem.out")
 	cmdExe := filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")
 	// No other test name starts with name, so -test.run needs no anchors
