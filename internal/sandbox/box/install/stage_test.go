@@ -131,8 +131,8 @@ func (s staticTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 func TestStageRejectsUnpinnedTarballBeforePublishing(t *testing.T) {
 	data := t.TempDir()
 	_, err := Stage(context.Background(), data, "linux", "amd64", staticTransport{body: []byte("changed")})
-	if err == nil || !strings.Contains(err.Error(), "tarball SHA-256 pin failed") {
-		t.Fatalf("stage = %v", err)
+	if err == nil || err.Error() != "the Strands Box tarball SHA-256 pin failed" {
+		t.Fatalf("stage = %v, want the exact archive refusal", err)
 	}
 	var pinErr *PinFailure
 	if !errors.As(err, &pinErr) || !pinErr.Archive || pinErr.Artifact != "Linux tarball" {
