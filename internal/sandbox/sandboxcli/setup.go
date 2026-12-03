@@ -35,6 +35,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/profiles"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
 // Installer installs or upgrades OpenShell, and on a Mac what its MicroVM
@@ -94,6 +95,9 @@ type SetupOptions struct {
 // telemetry choice, harnesses, credentials, shell wrappers and images.
 func (a *App) Setup(ctx context.Context, o SetupOptions) (retErr error) {
 	a.defaults()
+	if a.backendName() == sandboxbackend.Box {
+		return a.setupBox(ctx, o)
+	}
 	defer func() {
 		if errors.Is(retErr, errInterrupted) {
 			// Ctrl-C at a question: say which, and that a new run finishes
