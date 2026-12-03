@@ -126,6 +126,11 @@ type Streamer interface {
 // see defaults.
 type App struct {
 	Cfg *config.Config
+	// BoxDownloadTransport is an injected HTTP transport for the pinned Box
+	// release download; nil uses the Go client's normal HTTPS transport.
+	BoxDownloadTransport http.RoundTripper
+	boxStage             func(context.Context, string, string, string) (string, error)
+	boxPinVerifier       func(string, string, string, string) error
 	// ConfigPath is the config.yaml policy and setup changes write.
 	ConfigPath string
 	// API is the daemon's sandbox API (default: the caller's own sandbox

@@ -112,7 +112,11 @@ func (a *App) probeBox(_ context.Context, row *sandboxapi.BackendRow) {
 		return
 	}
 	row.Installed = true
-	pinned := info.Mode().IsRegular() && install.PinnedBinary(path, a.GOOS, a.GOARCH, "box") == nil
+	verifyPin := a.boxPinVerifier
+	if verifyPin == nil {
+		verifyPin = install.PinnedBinary
+	}
+	pinned := info.Mode().IsRegular() && verifyPin(path, a.GOOS, a.GOARCH, "box") == nil
 	row.PinVerified = &pinned
 	if pinned {
 		row.Version = install.Version

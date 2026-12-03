@@ -27,11 +27,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/defenseclaw/defenseclaw/internal/safefile"
 )
 
 const (
@@ -102,11 +105,8 @@ func Stage(ctx context.Context, dataDir, goos, goarch string, transport http.Rou
 		return "", err
 	}
 	urlText := "https://github.com/strands-agents/box/releases/download/" + Version + "/" + archiveName
-	parent := filepath.Join(dataDir, "sandbox")
-	if err := os.MkdirAll(parent, 0o700); err != nil {
-		return "", err
-	}
-	if err := os.Chmod(parent, 0o700); err != nil {
+	parent, err := privateStageParent(dataDir)
+	if err != nil {
 		return "", err
 	}
 	dir, err := os.MkdirTemp(parent, ".box-stage-")
@@ -167,6 +167,36 @@ func Stage(ctx context.Context, dataDir, goos, goarch string, transport http.Rou
 	}
 	ok = true
 	return dir, nil
+}
+
+func privateStageParent(dataDir string) (string, error) {
+	abs, err := filepath.Abs(dataDir)
+	if err != nil {
+		return "", err
+	}
+	for cur := abs; ; cur = filepath.Dir(cur) {
+		info, err := os.Lstat(cur)
+		if err != nil {
+			return "", fmt.Errorf("Box install path %s: %w", cur, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("Box install path %s contains a symbolic link", abs)
+		}
+		if parent := filepath.Dir(cur); parent == cur {
+			break
+		}
+	}
+	if err := safefile.ValidatePrivateDirectory(abs); err != nil {
+		return "", fmt.Errorf("Box data directory is not private: %w", err)
+	}
+	parent := filepath.Join(abs, "sandbox")
+	if err := os.Mkdir(parent, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return "", err
+	}
+	if err := safefile.ValidatePrivateDirectory(parent); err != nil {
+		return "", fmt.Errorf("Box install directory is not private: %w", err)
+	}
+	return parent, nil
 }
 
 func extractPinned(archivePath, dir string, hashes map[string]string) error {

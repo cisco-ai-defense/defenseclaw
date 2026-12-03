@@ -19,18 +19,37 @@ package sandboxcli
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/config/boxsetup"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/install"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
-// setupBox applies all refusals before any download or config write. The
-// install transaction is added after the config v10 writer is integrated;
-// until then a Box request must never enter the OpenShell setup flow.
-func (a *App) setupBox(_ context.Context, _ SetupOptions) error {
+// setupBox applies every side-effect-free refusal before downloading. A
+// verified stage is then committed with config_version 10 and the Box keys
+// under one config lock with an on-disk rollback journal.
+func (a *App) setupBox(ctx context.Context, options SetupOptions) error {
 	if a.Cfg == nil {
 		return errors.New("DefenseClaw is not set up yet; run `defenseclaw init` first")
+	}
+	dataDir := a.dataDir()
+	setup := boxsetup.Input{ConfigPath: a.ConfigPath, DataDir: dataDir}
+	recovered, err := boxsetup.Recover(ctx, setup)
+	if err != nil {
+		return fmt.Errorf("recover an interrupted Box setup before continuing: %w", err)
+	}
+	if recovered {
+		a.Cfg, err = config.LoadFromFile(a.ConfigPath)
+		if err != nil {
+			return fmt.Errorf("reload the restored config after Box setup recovery: %w", err)
+		}
+		dataDir = a.dataDir()
+		setup.DataDir = dataDir
 	}
 	refuse := func(why, fix string) error {
 		return &sandboxapi.BackendRefusal{
@@ -69,5 +88,42 @@ func (a *App) setupBox(_ context.Context, _ SetupOptions) error {
 				"Choose a pinned Box binary or leave sandbox.box.binary out.")
 		}
 	}
-	return refuse("the Box runtime is not set up on this computer", "Use `--backend openshell` until Box setup is available.")
+	if !options.InstallOpenShell && !options.Yes {
+		return refuse("the Box runtime is not set up on this computer", "Use `--backend openshell` until Box setup is available.")
+	}
+	stageRelease := a.boxStage
+	if stageRelease == nil {
+		stageRelease = func(ctx context.Context, dataDir, goos, goarch string) (string, error) {
+			return install.Stage(ctx, dataDir, goos, goarch, a.BoxDownloadTransport)
+		}
+	}
+	stage, err := stageRelease(ctx, dataDir, a.GOOS, a.GOARCH)
+	if err != nil {
+		var pin *install.PinFailure
+		if errors.As(err, &pin) {
+			why := "its SHA-256 pin check failed for `" + pin.Artifact + "`"
+			if pin.Archive {
+				why = "its SHA-256 pin check failed for the Linux tarball"
+			}
+			return &sandboxapi.BackendRefusal{Code: sandboxapi.ReasonBackendNotSetUp,
+				Backend: sandboxbackend.Box, What: "this download", Why: why,
+				Fix: "Nothing was installed; use `--backend openshell`."}
+		}
+		return fmt.Errorf("download the pinned Strands Box release: %w", err)
+	}
+	defer os.RemoveAll(stage)
+	setup.StageDir = stage
+	setup.BinaryPath = a.Cfg.Sandbox.Box.Binary
+	if setup.BinaryPath == "" {
+		setup.BinaryPath = filepath.Join(dataDir, "sandbox", "box-bin", "box")
+	}
+	if err := boxsetup.Apply(ctx, setup); err != nil {
+		return fmt.Errorf("install Strands Box (preview): %w", err)
+	}
+	a.Cfg.ConfigVersion = 10
+	a.Cfg.Sandbox.Backend = string(sandboxbackend.Box)
+	a.Cfg.Sandbox.Enabled = true
+	a.Cfg.Sandbox.Box.Binary = setup.BinaryPath
+	a.println("Strands Box (preview) installed from the pinned release.")
+	return nil
 }

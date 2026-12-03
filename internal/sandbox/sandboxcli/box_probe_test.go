@@ -99,6 +99,70 @@ func TestSandboxBackendsReportsBoxPinWithoutRunningTheBinary(t *testing.T) {
 	}
 }
 
+func TestSandboxBackendsReportsPinnedBoxAsReady(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.DataDir = t.TempDir()
+	path := filepath.Join(cfg.DataDir, "sandbox", "box-bin", "box")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("regular Box test binary"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := boxProbeApp(cfg, "linux", "amd64", &boxProbeRunner{version: "openshell 0.1.9\n"}, true)
+	called := false
+	a.boxPinVerifier = func(gotPath, goos, goarch, name string) error {
+		called = true
+		if gotPath != path || goos != "linux" || goarch != "amd64" || name != "box" {
+			t.Fatalf("Box pin verifier called for %q %q %q %q", gotPath, goos, goarch, name)
+		}
+		return nil
+	}
+	for _, row := range a.BackendsReport(t.Context()).Backends {
+		if row.Name != sandboxbackend.Box {
+			continue
+		}
+		if !called || !row.Installed || row.PinVerified == nil || !*row.PinVerified ||
+			row.Version != install.Version || !row.VersionSupported {
+			t.Fatalf("pinned Box backend row = %+v, verifier called=%t", row, called)
+		}
+		return
+	}
+	t.Fatal("Box backend row missing")
+}
+
+// A claimed Linux gate can opt in to test the positive row against the real
+// pinned release without placing a large executable in the source tree.
+func TestSandboxBackendsPinnedReleaseLive(t *testing.T) {
+	if os.Getenv("BOX_LIVE_PIN") != "1" {
+		t.Skip("requires an explicit live pin check")
+	}
+	cfg := config.DefaultConfig()
+	cfg.DataDir = t.TempDir()
+	if err := os.Chmod(cfg.DataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	staged, err := install.Stage(t.Context(), cfg.DataDir, "linux", "amd64", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(cfg.DataDir, "sandbox", "box-bin")
+	if err := os.Rename(staged, dest); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := boxProbeApp(cfg, "linux", "amd64", &boxProbeRunner{version: "openshell 0.1.9\n"}, true)
+	for _, row := range a.BackendsReport(t.Context()).Backends {
+		if row.Name == sandboxbackend.Box {
+			if !row.Installed || row.PinVerified == nil || !*row.PinVerified ||
+				row.Version != install.Version || !row.VersionSupported {
+				t.Fatalf("real pinned Box backend row = %+v", row)
+			}
+			return
+		}
+	}
+	t.Fatal("Box backend row missing")
+}
+
 func TestSandboxBackendsTextExplainsBoxPinState(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.DataDir = t.TempDir()

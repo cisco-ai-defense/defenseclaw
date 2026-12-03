@@ -130,6 +130,9 @@ func (s staticTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func TestStageRejectsUnpinnedTarballBeforePublishing(t *testing.T) {
 	data := t.TempDir()
+	if err := os.Chmod(data, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	_, err := Stage(context.Background(), data, "linux", "amd64", staticTransport{body: []byte("changed")})
 	if err == nil || err.Error() != "the Strands Box tarball SHA-256 pin failed" {
 		t.Fatalf("stage = %v, want the exact archive refusal", err)
@@ -141,6 +144,35 @@ func TestStageRejectsUnpinnedTarballBeforePublishing(t *testing.T) {
 	entries, err := os.ReadDir(filepath.Join(data, "sandbox"))
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("failed staging left files: %v, %v", entries, err)
+	}
+}
+
+func TestStageRefusesUnsafeInstallParentBeforeDownload(t *testing.T) {
+	for _, kind := range []string{"symlink", "public"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			data := filepath.Join(root, "data")
+			if err := os.Mkdir(data, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			parent := filepath.Join(data, "sandbox")
+			if kind == "symlink" {
+				if err := os.Symlink(t.TempDir(), parent); err != nil {
+					t.Skipf("symbolic links unavailable: %v", err)
+				}
+			} else {
+				if err := os.Mkdir(parent, 0o777); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(parent, 0o777); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err := Stage(context.Background(), data, "linux", "amd64", staticTransport{body: []byte("download must not start")})
+			if err == nil || !strings.Contains(err.Error(), "not private") {
+				t.Fatalf("unsafe install parent = %v", err)
+			}
+		})
 	}
 }
 
@@ -185,7 +217,11 @@ func TestStagePinnedRelease(t *testing.T) {
 	}
 	for _, arch := range []string{"amd64", "arm64"} {
 		t.Run(arch, func(t *testing.T) {
-			dir, err := Stage(t.Context(), t.TempDir(), "linux", arch, nil)
+			data := t.TempDir()
+			if err := os.Chmod(data, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			dir, err := Stage(t.Context(), data, "linux", arch, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -17,6 +17,7 @@
 package sandboxcli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/install"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
@@ -47,6 +49,7 @@ func TestBoxSetupRefusesByNameBeforeOpenShellWork(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config.DefaultConfig()
+			cfg.DataDir = t.TempDir()
 			if tc.openshellOnly {
 				cfg.Sandbox.Admin.Runtimes = []string{config.SandboxRuntimeOpenShell}
 			}
@@ -58,13 +61,134 @@ func TestBoxSetupRefusesByNameBeforeOpenShellWork(t *testing.T) {
 				WSL:        func() bool { return tc.wsl },
 				HostClient: func(string) (API, error) { t.Fatal("Box setup entered the OpenShell gateway"); return nil, nil },
 			}
-			err := a.Setup(context.Background(), SetupOptions{InstallOpenShell: true, Yes: true})
+			options := SetupOptions{InstallOpenShell: true, Yes: true}
+			if tc.name == "Linux runtime unavailable" {
+				options = SetupOptions{}
+			}
+			err := a.Setup(context.Background(), options)
 			var refusal *sandboxapi.BackendRefusal
 			if !errors.As(err, &refusal) || refusal.Code != sandboxapi.ReasonBackendNotSetUp ||
 				refusal.Backend != sandboxbackend.Box || refusal.What != "this command" ||
 				refusal.Why != tc.why || refusal.Fix != tc.fix ||
 				!strings.HasPrefix(refusal.Error(), "sandbox: this command is not available with Strands Box (preview): ") {
 				t.Fatalf("Box setup refusal = %v, want Why=%q Fix=%q", err, tc.why, tc.fix)
+			}
+		})
+	}
+}
+
+func TestBoxSetupMigratesThenWritesKeys(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	sandboxDir := filepath.Join(dataDir, "sandbox")
+	if err := os.MkdirAll(sandboxDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(root, "config.yaml")
+	const v9 = "config_version: 9\nopenshell:\n  enabled: false\n"
+	if err := os.WriteFile(configPath, []byte(v9), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stage := filepath.Join(sandboxDir, ".box-stage-test")
+	if err := os.Mkdir(stage, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stage, "box"), []byte("a verified staged binary"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.DefaultConfig()
+	cfg.DataDir = dataDir
+	a := &App{Cfg: cfg, Backend: sandboxbackend.Box, GOOS: "linux", GOARCH: "amd64", ConfigPath: configPath,
+		boxStage:   func(context.Context, string, string, string) (string, error) { return stage, nil },
+		HostClient: func(string) (API, error) { t.Fatal("Box setup entered the OpenShell gateway"); return nil, nil },
+	}
+	if err := a.Setup(context.Background(), SetupOptions{InstallOpenShell: true, Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(configPath)
+	if err != nil || !bytes.Contains(raw, []byte("config_version: 10")) ||
+		!bytes.Contains(raw, []byte("backend: box")) ||
+		!bytes.Contains(raw, []byte("enabled: true")) ||
+		!bytes.Contains(raw, []byte(filepath.Join(sandboxDir, "box-bin", "box"))) {
+		t.Fatalf("Box setup config: %q, %v", raw, err)
+	}
+	backup, err := os.ReadFile(configPath + config.ConfigV9BackupSuffix)
+	if err != nil || string(backup) != v9 {
+		t.Fatalf("v9 backup: %q, %v", backup, err)
+	}
+	if _, err := os.Stat(filepath.Join(sandboxDir, "box-bin", "box")); err != nil {
+		t.Fatalf("Box binary was not published: %v", err)
+	}
+}
+
+func TestBoxSetupRefusalLeavesV9ByteIdentical(t *testing.T) {
+	for _, kind := range []string{"managed", "windows", "wsl", "mac-intel", "mac-failed-facts", "admin-runtime", "tampered-custom", "unreadable-custom", "pin", "no-consent"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			dataDir := filepath.Join(root, "data")
+			if err := os.Mkdir(dataDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			configPath := filepath.Join(root, "config.yaml")
+			const v9 = "config_version: 9\nopenshell:\n  enabled: true\n"
+			if err := os.WriteFile(configPath, []byte(v9), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.Stat(configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := config.DefaultConfig()
+			cfg.DataDir = dataDir
+			a := &App{Cfg: cfg, Backend: sandboxbackend.Box, GOOS: "linux", GOARCH: "amd64", ConfigPath: configPath,
+				boxStage: func(context.Context, string, string, string) (string, error) {
+					if kind != "pin" {
+						t.Fatal("a refused Box setup attempted a download")
+					}
+					return "", &install.PinFailure{Artifact: "Linux tarball", Archive: true}
+				},
+				HostClient: func(string) (API, error) { t.Fatal("Box setup entered the OpenShell gateway"); return nil, nil },
+			}
+			switch kind {
+			case "managed":
+				cfg.DeploymentMode = managed.DeploymentModeManagedEnterprise
+				cfg.Enterprise.Profile = managed.ProfileStandalone
+			case "windows":
+				a.GOOS = "windows"
+			case "wsl":
+				a.WSL = func() bool { return true }
+			case "mac-intel":
+				a.GOOS = "darwin"
+			case "mac-failed-facts":
+				a.GOOS, a.GOARCH = "darwin", "arm64"
+			case "admin-runtime":
+				cfg.Sandbox.Admin.Runtimes = []string{config.SandboxRuntimeOpenShell}
+			case "tampered-custom":
+				path := filepath.Join(root, "changed-box")
+				if err := os.WriteFile(path, []byte("changed"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				cfg.Sandbox.Box.Binary = path
+			case "unreadable-custom":
+				cfg.Sandbox.Box.Binary = filepath.Join(root, "missing-box")
+			}
+			options := SetupOptions{InstallOpenShell: true, Yes: true}
+			if kind == "no-consent" {
+				options = SetupOptions{}
+			}
+			if err := a.Setup(context.Background(), options); err == nil {
+				t.Fatal("Box setup refusal returned no error")
+			}
+			after, err := os.Stat(configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(configPath)
+			if err != nil || string(raw) != v9 || !after.ModTime().Equal(before.ModTime()) {
+				t.Fatalf("v9 source changed before consent/pins: %q, %v, mtime %v -> %v", raw, err, before.ModTime(), after.ModTime())
+			}
+			if _, err := os.Lstat(filepath.Join(dataDir, "sandbox", "box-bin")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("refused setup published Box binary: %v", err)
 			}
 		})
 	}

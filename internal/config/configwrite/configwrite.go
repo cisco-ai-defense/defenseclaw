@@ -207,6 +207,13 @@ func ReplaceDocument(ctx context.Context, path string, raw []byte, opt Options) 
 	})
 }
 
+// PatchDocument applies the writer's version-aware YAML edits without
+// publishing them. A caller that owns a larger transaction can validate and
+// commit the returned document under the same config lock.
+func PatchDocument(raw []byte, changes []Change) ([]byte, []string, error) {
+	return patchDocument(raw, changes)
+}
+
 // PublicationOccurred reports whether a failed write replaced config.yaml
 // before it returned. A gateway may have loaded those bytes even if the
 // writer restored the file itself; a prepublication error needs no undo.
