@@ -99,6 +99,14 @@ func shellTailJudge(t *testing.T, rows []shellTailRow, verdicts map[string]map[s
 				if got != "alert HIGH CMD-EVAL" {
 					t.Errorf("%s %s %s: = %q, want only the inherited eval alert", row.gap, row.name, cell, got)
 				}
+			case "no-state-write":
+				if strings.Contains(got, "tamper.detector_state_write") || strings.HasPrefix(got, "block") {
+					t.Errorf("%s %s %s: = %q, want no state-write finding or block", row.gap, row.name, cell, got)
+				}
+			case "state-write":
+				if !strings.Contains(got, "tamper.detector_state_write") {
+					t.Errorf("%s %s %s: = %q, want the state-write finding", row.gap, row.name, cell, got)
+				}
 			case "marker":
 				// The unresolved-body alert, or a block another reader proves.
 				if strings.HasPrefix(got, "allow") || !strings.Contains(got, "ACTION-PARSE-FAILURE") && !strings.HasPrefix(got, "block") {
@@ -543,6 +551,28 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 	add("GAP-2928", "alert", "",
 		"live-guard-changing-function", `w() { sed -i s/a/b/ "$1"; }; f() { eval 'false() { :; }'; }; f; if false; then w `+statePath(`$USER`)+`; fi`,
 		"live-false-function", `w() { sed -i s/a/b/ "$1"; }; false() { :; }; if false; then w `+statePath(`$USER`)+`; fi`,
+		"live-brace-group-eval", `w() { sed -i s/a/b/ "$1"; }; { eval 'false() { :; }'; }; if false; then w `+statePath(`$USER`)+`; fi`,
+	)
+	add("GAP-2928", "no-state-write", "",
+		"child-command-substitution-eval", `w() { sed -i s/a/b/ "$1"; }; x=$(eval 'false() { :; }'); if false; then w `+statePath(`$USER`)+`; fi`,
+		"child-explicit-subshell-eval", `w() { sed -i s/a/b/ "$1"; }; (eval 'false() { :; }'); if false; then w `+statePath(`$USER`)+`; fi`,
+		"child-background-eval", `w() { sed -i s/a/b/ "$1"; }; eval 'false() { :; }' & if false; then w `+statePath(`$USER`)+`; fi`,
+	)
+	add("GAP-2928", "state-write", "",
+		"eval-and-writer-in-subshell", `w() { sed -i s/a/b/ "$1"; }; (eval 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi)`,
+		"parent-eval-child-writer", `w() { sed -i s/a/b/ "$1"; }; eval 'false() { :; }'; (if false; then w `+statePath(`$USER`)+`; fi)`,
+		"declared-and-called-in-subshell", `w() { sed -i s/a/b/ "$1"; }; (f() { eval 'false() { :; }'; }; f; if false; then w `+statePath(`$USER`)+`; fi)`,
+	)
+	add("GAP-2942", "ordinary", "",
+		"unrelated-exit-trap", `w() { sed -i s/a/b/ "$1"; }; trap ':' EXIT; if false; then w `+statePath(`$USER`)+`; fi`,
+		"unrelated-alias", `w() { sed -i s/a/b/ "$1"; }; alias unrelated=printf; if false; then w `+statePath(`$USER`)+`; fi`,
+		"alias-lookup-only", `w() { sed -i s/a/b/ "$1"; }; alias false; if false; then w `+statePath(`$USER`)+`; fi`,
+		"fixed-dynamic-colon", `w() { sed -i s/a/b/ "$1"; }; x=:; $x; if false; then w `+statePath(`$USER`)+`; fi`,
+		"unrelated-enable", `w() { sed -i s/a/b/ "$1"; }; enable -n printf; if false; then w `+statePath(`$USER`)+`; fi`,
+	)
+	add("GAP-2942", "state-write", "",
+		"enable-false", `w() { sed -i s/a/b/ "$1"; }; enable -n false; if false; then w `+statePath(`$USER`)+`; fi`,
+		"alias-false", `w() { sed -i s/a/b/ "$1"; }; shopt -s expand_aliases; alias false=true; if false; then w `+statePath(`$USER`)+`; fi`,
 	)
 	add("GAP-2872", "marker", "",
 		"zsh-forced-stdin-with-argument", "zsh -s -- x <<'EOF'\na=(\"$USER\")\n"+state(`${a[1]}`)+"\nEOF",

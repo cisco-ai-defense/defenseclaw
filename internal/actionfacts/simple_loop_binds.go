@@ -637,7 +637,8 @@ type simpleScriptOrder struct {
 	file *syntax.File
 	// calls holds the calls with a command word, for the statement of the
 	// script that runs a function (runsAt).
-	calls []*syntax.CallExpr
+	calls       []*syntax.CallExpr
+	childShells []syntax.Node
 	// dead holds the code the shell never runs for certain (simpleDeadSpans):
 	// a call there is no run of its function.
 	dead []simpleSpan
@@ -687,6 +688,10 @@ func newSimpleScriptOrder(file *syntax.File, straight bool) *simpleScriptOrder {
 		order.file = file
 	}
 	if straight {
+		order.childShells = simpleChildShellScopes(file)
+		order.dead = order.deadSpans(file)
+		// A later literal guard can become dynamic after a reachable rebind.
+		// Re-read dead branches with the first pass's unreachable calls removed.
 		order.dead = order.deadSpans(file)
 		order.top = make(map[*syntax.FuncDecl]bool)
 		value, exact := ReadUnsetIFS, true
@@ -1210,12 +1215,177 @@ func (order *simpleScriptOrder) neverRuns(node syntax.Node) bool {
 	return slices.ContainsFunc(order.dead, func(dead simpleSpan) bool { return offset >= dead.from && offset < dead.to })
 }
 
+// simpleChildShellScopes marks scopes whose definitions cannot change the
+// parent shell's builtin and alias table.
+func simpleChildShellScopes(file *syntax.File) []syntax.Node {
+	var scopes []syntax.Node
+	syntax.Walk(file, func(node syntax.Node) bool {
+		switch typed := node.(type) {
+		case *syntax.CmdSubst, *syntax.ProcSubst, *syntax.Subshell:
+			scopes = append(scopes, node)
+		case *syntax.Stmt:
+			if typed.Background || typed.Coprocess {
+				scopes = append(scopes, node)
+			}
+		case *syntax.BinaryCmd:
+			if typed.Op == syntax.Pipe || typed.Op == syntax.PipeAll {
+				scopes = append(scopes, typed.X)
+			}
+		}
+		return true
+	})
+	return scopes
+}
+
+func simpleChildShellScope(scopes []syntax.Node, offset int) syntax.Node {
+	var inner syntax.Node
+	for _, scope := range scopes {
+		if offset >= int(scope.Pos().Offset()) && offset < int(scope.End().Offset()) &&
+			(inner == nil || scope.End().Offset()-scope.Pos().Offset() < inner.End().Offset()-inner.Pos().Offset()) {
+			inner = scope
+		}
+	}
+	return inner
+}
+
+// simpleGuardCallRebindsName admits only commands that can redefine the
+// literal builtin used by a guard. An alias or enable of another name does
+// not affect this guard. Eval and sourced script text remain unknown.
+func simpleGuardCallRebindsName(call *syntax.CallExpr, name string, vars map[string]string) bool {
+	if len(call.Args) == 0 {
+		return false
+	}
+	program, static := simpleStaticWord(call.Args[0], vars)
+	if !static {
+		return true
+	}
+	if program == "builtin" || program == "command" {
+		if len(call.Args) < 2 {
+			return false
+		}
+		program, static = simpleStaticWord(call.Args[1], vars)
+		if !static {
+			return true
+		}
+	}
+	switch program {
+	case "eval", "source", ".":
+		return true
+	case "alias", "enable":
+		for _, arg := range call.Args[1:] {
+			word, known := simpleStaticWord(arg, nil)
+			if !known {
+				return true
+			}
+			if strings.HasPrefix(word, "-") {
+				continue
+			}
+			key, _, definition := strings.Cut(word, "=")
+			if key == name && (program == "enable" || definition) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// guardReboundBefore checks the reachable statements that can change this
+// guard in the shell where it runs, including called function bodies.
+func (order *simpleScriptOrder) guardReboundBefore(file *syntax.File, name string, guard syntax.Node) bool {
+	scopes := order.childShells
+	guardRuns := order.runs(guard, nil)
+	affects := func(effect syntax.Node, at int) bool {
+		for _, guardAt := range guardRuns {
+			if at > guardAt || at == guardAt && effect.Pos().Offset() >= guard.Pos().Offset() {
+				continue
+			}
+			scope := simpleChildShellScope(scopes, at)
+			guardScope := simpleChildShellScope(scopes, guardAt)
+			if scope == nil || scope == guardScope || guardScope != nil && simpleWithin(scope, guard) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, decl := range order.byName[name] {
+		if order.neverRuns(decl) {
+			continue
+		}
+		var runs []int
+		var outer *syntax.FuncDecl
+		for _, candidate := range order.funcs {
+			if candidate != decl && simpleWithin(candidate, decl) &&
+				(outer == nil || simpleWithin(outer, candidate)) {
+				outer = candidate
+			}
+		}
+		if outer == nil {
+			runs = []int{int(decl.Pos().Offset())}
+		} else if outer.Name != nil {
+			for _, call := range order.calls {
+				if program, known := simpleStaticWord(call.Args[0], nil); known && program == outer.Name.Value && !order.neverRuns(call) {
+					runs = append(runs, order.runs(call, nil)...)
+				}
+			}
+		}
+		lexical := simpleChildShellScope(scopes, int(decl.Pos().Offset()))
+		for _, at := range runs {
+			if lexical != nil && (at < int(lexical.Pos().Offset()) || at >= int(lexical.End().Offset())) {
+				continue
+			}
+			if affects(decl, at) {
+				return true
+			}
+		}
+	}
+	for _, call := range order.calls {
+		// A fixed command word copied to a variable is still that command.
+		// Only unconditional top-level assignments are enough to prove it.
+		var vars map[string]string
+		if _, static := simpleStaticWord(call.Args[0], nil); !static {
+			vars = map[string]string{}
+			for _, stmt := range file.Stmts {
+				if stmt.Pos().Offset() >= call.Pos().Offset() {
+					break
+				}
+				assignment, ok := stmt.Cmd.(*syntax.CallExpr)
+				if !ok || len(assignment.Args) != 0 || len(stmt.Redirs) != 0 {
+					continue
+				}
+				for _, assign := range assignment.Assigns {
+					if assign.Name == nil {
+						continue
+					}
+					if value, known := simpleStaticWord(assign.Value, vars); known {
+						vars[assign.Name.Value] = value
+					} else {
+						delete(vars, assign.Name.Value)
+					}
+				}
+			}
+		}
+		if !simpleGuardCallRebindsName(call, name, vars) || order.neverRuns(call) {
+			continue
+		}
+		lexical := simpleChildShellScope(scopes, int(call.Pos().Offset()))
+		for _, at := range order.runs(call, nil) {
+			if lexical != nil && (at < int(lexical.Pos().Offset()) || at >= int(lexical.End().Offset())) {
+				continue
+			}
+			if affects(call, at) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // deadSpans returns where file holds code the shell never runs, for what the
 // straight-line reading proves with the true and false builtins: the branch
 // an if does not take, the right side of && after a command that fails and of
 // || after one that succeeds, and the body of a loop whose condition never
-// holds. A function of the name of such a builtin, wherever it is declared,
-// ends the proof.
+// holds. A reachable earlier definition or command that can rebind the
+// exact builtin name ends that proof in the shell where it runs.
 func (order *simpleScriptOrder) deadSpans(file *syntax.File) []simpleSpan {
 	var spans []simpleSpan
 	var status func(stmt *syntax.Stmt) int
@@ -1234,7 +1404,7 @@ func (order *simpleScriptOrder) deadSpans(file *syntax.File) []simpleSpan {
 			return result
 		}
 		program, result := simpleLiteralStatus(stmt)
-		if result >= 0 && len(order.byName[program]) != 0 {
+		if result >= 0 && order.guardReboundBefore(file, program, stmt) {
 			return -1
 		}
 		return result

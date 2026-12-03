@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -174,22 +175,96 @@ func TestSimpleFunctionArgumentWriterSkipsDeadCalls(t *testing.T) {
 		{"true or", `true || w "$USER"`, 0},
 		{"false loop", `while false; do w "$USER"; done`, 0},
 		{"renamed false", `false() { :; }; if false; then w "$USER"; fi`, 1},
+		{"false function in uncalled function", `f() { false() { :; }; }; if false; then w "$USER"; fi`, 0},
+		{"false function in dead branch", `if false; then false() { :; }; fi; if false; then w "$USER"; fi`, 0},
+		{"false function in child shell", `(false() { :; }); if false; then w "$USER"; fi`, 0},
+		{"false function declared in child then called outside", `(f() { false() { :; }; }); f; if false; then w "$USER"; fi`, 0},
+		{"false function in same child shell", `(false() { :; }; if false; then w "$USER"; fi)`, 1},
 		{"eval renames false", `eval 'false() { :; }'; if false; then w "$USER"; fi`, 1},
 		{"builtin eval renames false", `builtin eval 'false() { :; }'; if false; then w "$USER"; fi`, 1},
 		{"command eval may rename false", `command eval 'false() { :; }'; if false; then w "$USER"; fi`, 1},
 		{"source may rename false", `. ./setup.sh; if false; then w "$USER"; fi`, 1},
+		{"source in uncalled function", `f() { . ./setup.sh; }; if false; then w "$USER"; fi`, 0},
+		{"source in dead branch", `if false; then . ./setup.sh; fi; if false; then w "$USER"; fi`, 0},
+		{"string later evaluated", `code='false() { :; }'; eval "$code"; if false; then w "$USER"; fi`, 1},
+		{"here doc later evaluated", "read -r code <<'EOF'\nfalse() { :; }\nEOF\neval \"$code\"; if false; then w \"$USER\"; fi", 1},
 		{"dynamic command may rename false", `x=eval; $x 'false() { :; }'; if false; then w "$USER"; fi`, 1},
 		{"alias may rename false", `shopt -s expand_aliases; alias false=true; if false; then w "$USER"; fi`, 1},
+		{"alias false in uncalled function", `f() { alias false=true; }; if false; then w "$USER"; fi`, 0},
+		{"alias false in dead branch", `if false; then alias false=true; fi; if false; then w "$USER"; fi`, 0},
+		{"unrelated exit trap", `trap ':' EXIT; if false; then w "$USER"; fi`, 0},
+		{"unrelated alias", `alias unrelated=printf; if false; then w "$USER"; fi`, 0},
+		{"alias lookup only", `alias false; if false; then w "$USER"; fi`, 0},
+		{"fixed dynamic colon", `x=:; $x; if false; then w "$USER"; fi`, 0},
+		{"unrelated function", `other() { :; }; if false; then w "$USER"; fi`, 0},
+		{"unrelated variable", `PATH=/bin; x=value; if false; then w "$USER"; fi`, 0},
+		{"enable false", `enable -n false; if false; then w "$USER"; fi`, 1},
+		{"enable false in uncalled function", `f() { enable -n false; }; if false; then w "$USER"; fi`, 0},
+		{"enable false in dead branch", `if false; then enable -n false; fi; if false; then w "$USER"; fi`, 0},
+		{"enable unrelated", `enable -n printf; if false; then w "$USER"; fi`, 0},
 		{"eval after dead call", `if false; then w "$USER"; fi; eval 'false() { :; }'`, 0},
 		{"eval in uncalled function", `f() { eval 'false() { :; }'; }; if false; then w "$USER"; fi`, 0},
 		{"eval in dead branch", `if false; then eval 'false() { :; }'; fi; if false; then w "$USER"; fi`, 0},
 		{"eval in called function", `f() { eval 'false() { :; }'; }; f; if false; then w "$USER"; fi`, 1},
 		{"eval in function called later", `f() { eval 'false() { :; }'; }; if false; then w "$USER"; fi; f`, 0},
 		{"eval in nested called function", `f() { eval 'false() { :; }'; }; g() { f; }; g; if false; then w "$USER"; fi`, 1},
+		{"eval in command substitution", `x=$(eval 'false() { :; }'); if false; then w "$USER"; fi`, 0},
+		{"eval in process substitution", `cat <(eval 'false() { :; }'); if false; then w "$USER"; fi`, 0},
+		{"eval in same subshell", `(eval 'false() { :; }'; if false; then w "$USER"; fi)`, 1},
+		{"eval before subshell writer", `eval 'false() { :; }'; (if false; then w "$USER"; fi)`, 1},
+		{"eval in explicit subshell", `(eval 'false() { :; }'); if false; then w "$USER"; fi`, 0},
+		{"eval function called in subshell", `f() { eval 'false() { :; }'; }; (f); if false; then w "$USER"; fi`, 0},
+		{"eval function called before subshell writer", `f() { eval 'false() { :; }'; }; (f; if false; then w "$USER"; fi)`, 1},
+		{"eval function declared in subshell", `(f() { eval 'false() { :; }'; }); f; if false; then w "$USER"; fi`, 0},
+		{"eval function declared and called in subshell", `(f() { eval 'false() { :; }'; }; f; if false; then w "$USER"; fi)`, 1},
+		{"eval in background", `eval 'false() { :; }' & if false; then w "$USER"; fi`, 0},
+		{"eval function called in background", `f() { eval 'false() { :; }'; }; f & if false; then w "$USER"; fi`, 0},
+		{"eval in pipeline first stage", `eval 'false() { :; }' | cat; if false; then w "$USER"; fi`, 0},
+		{"eval in last pipeline stage", `shopt -s lastpipe; printf x | eval 'false() { :; }'; if false; then w "$USER"; fi`, 1},
+		{"eval in brace group", `{ eval 'false() { :; }'; }; if false; then w "$USER"; fi`, 1},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			if got := len(simpleFunctionArgumentWriteReadings(writer+row.call, "/r", 4)); got != row.want {
 				t.Errorf("projected writers = %d, want %d", got, row.want)
+			}
+		})
+	}
+}
+
+func TestSharedGuardRebindBeforeCalledFunction(t *testing.T) {
+	const body = `f() { if false; then printf changed; fi; }; `
+	for _, row := range []struct {
+		name, script string
+		want         bool
+	}{
+		{"live eval before call", `eval 'false() { :; }'; f`, true},
+		{"eval after call", `f; eval 'false() { :; }'`, false},
+		{"uncalled eval before call", `g() { eval 'false() { :; }'; }; f`, false},
+		{"dead eval before call", `if false; then eval 'false() { :; }'; fi; f`, false},
+		{"unrelated alias before call", `alias other=true; f`, false},
+		{"child eval before call", `(eval 'false() { :; }'); f`, false},
+		{"false function before call", `false() { :; }; f`, true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			file, ok := shellparse.Parse(body + row.script)
+			if !ok {
+				t.Fatal("parse")
+			}
+			order := newSimpleScriptOrder(file, true)
+			var guard *syntax.Stmt
+			syntax.Walk(file, func(node syntax.Node) bool {
+				if stmt, ok := node.(*syntax.Stmt); ok && guard == nil {
+					if program, status := simpleLiteralStatus(stmt); program == "false" && status == 1 {
+						guard = stmt
+					}
+				}
+				return true
+			})
+			if guard == nil {
+				t.Fatal("guard not found")
+			}
+			if got := order.guardReboundBefore(file, "false", guard); got != row.want {
+				t.Errorf("rebound = %v, want %v", got, row.want)
 			}
 		})
 	}

@@ -698,35 +698,7 @@ func simpleFunctionArgumentWriteReadings(source, cwd string, limit int) []Simple
 		declared  int
 	}
 	functions := map[string]writer{}
-	var guardChanges []int
 	syntax.Walk(file, func(node syntax.Node) bool {
-		if call, ok := node.(*syntax.CallExpr); ok && len(call.Args) != 0 {
-			program, static := simpleStaticWord(call.Args[0], nil)
-			if static && (program == "builtin" || program == "command") {
-				if len(call.Args) < 2 {
-					program = ""
-				} else {
-					word, known := simpleStaticWord(call.Args[1], nil)
-					if !known || strings.HasPrefix(word, "-") {
-						static = false
-					} else {
-						program = word
-					}
-				}
-			}
-			// Code evaluated in this shell can define a function or alias
-			// named false/true before a later guarded writer call. A dynamic
-			// command word may run one of those builtins too.
-			mayChange := !static
-			switch program {
-			case "eval", "source", ".", "alias", "enable", "trap":
-				mayChange = true
-			}
-			if mayChange && !order.neverRuns(call) {
-				// A function body changes the guard only when a call runs it.
-				guardChanges = append(guardChanges, order.runs(call, nil)...)
-			}
-		}
 		decl, ok := node.(*syntax.FuncDecl)
 		if !ok || decl.Name == nil {
 			return true
@@ -777,7 +749,7 @@ func simpleFunctionArgumentWriteReadings(source, cwd string, limit int) []Simple
 		if simpleEnclosingTopLevelFunction(file, int(call.Pos().Offset())) != "" {
 			return true
 		}
-		if order.neverRuns(call) && !slices.ContainsFunc(guardChanges, func(at int) bool { return at < int(call.Pos().Offset()) }) {
+		if order.neverRuns(call) {
 			return true
 		}
 		name, static := simpleStaticWord(call.Args[0], nil)
