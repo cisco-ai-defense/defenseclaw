@@ -242,12 +242,6 @@ type ExportReader struct {
 	inode  uint64
 	opened bool
 	resets int
-	// otherMapLines counts complete valid JSON lines that are not the
-	// shield's map. The source uses new lines to age a coverage claim.
-	otherMapLines int
-	// otherAfterShield keeps the line order within one Read. A shield
-	// snapshot followed by other maps must not refresh file coverage.
-	otherAfterShield int
 	// The last complete line read is framed by where it starts, its first
 	// headSize bytes and the last tailSize bytes before offset: a file
 	// truncated and written again past offset between two reads no longer
@@ -393,10 +387,6 @@ func (r *ExportReader) Read() (snaps []Snapshot, bad int, err error) {
 			bad++
 		case ours:
 			snaps = append(snaps, snap)
-			r.otherAfterShield = 0
-		default:
-			r.otherMapLines++
-			r.otherAfterShield++
 		}
 	}
 }

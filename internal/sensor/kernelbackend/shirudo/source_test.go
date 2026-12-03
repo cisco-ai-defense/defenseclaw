@@ -16,13 +16,26 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/sensor/plane"
 )
+
+func exportAt(t *testing.T, at time.Time) string {
+	t.Helper()
+	raw := string(fixture(t, "export.jsonl"))
+	stamped := regexp.MustCompile(`"time_unix_nano":"[0-9]+"`).ReplaceAllString(raw,
+		`"time_unix_nano":"`+strconv.FormatInt(at.UnixNano(), 10)+`"`)
+	if stamped == raw {
+		t.Fatal("fixture has no export timestamp")
+	}
+	return stamped
+}
 
 // The live lane's rule table: rule 0 the hook-config control, rule 1 the
 // AWS credentials control (observe only).
@@ -192,7 +205,7 @@ func TestSourceMergesNativeAndShieldEvents(t *testing.T) {
 
 func TestSourceReadsShieldWhenNativePlaneIsUnavailable(t *testing.T) {
 	export := filepath.Join(t.TempDir(), "export.jsonl")
-	line := strings.Replace(string(fixture(t, "export.jsonl")), `{"truncated":`, `{"dropped":"3","truncated":`, 1)
+	line := strings.Replace(exportAt(t, time.Now()), `{"truncated":`, `{"dropped":"3","truncated":`, 1)
 	writeFile(t, export, line)
 	native := &fakeNative{events: make(chan plane.Event), startErr: errors.New("cn_proc and fanotify unavailable")}
 	src := NewSource(SourceOptions{Native: native, Mode: "enforce", Rules: liveRules,
@@ -251,7 +264,7 @@ func TestSourceDoesNotClaimFileEventsWhenBothSourcesAreUnavailable(t *testing.T)
 
 func TestSourceClearsFileCoverageAfterExportStopsBeingReadable(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "export.jsonl")
-	valid := string(fixture(t, "export.jsonl"))
+	valid := exportAt(t, time.Now())
 	writeFile(t, path, valid)
 	trusted := true
 	native := &fakeNative{events: make(chan plane.Event), startErr: errors.New("native unavailable")}
@@ -306,13 +319,14 @@ func TestSourceFileCoverageExpiresAfterOtherMapsAndTime(t *testing.T) {
 	for _, nativeFails := range []bool{false, true} {
 		t.Run(map[bool]string{false: "native available", true: "native unavailable"}[nativeFails], func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "export.jsonl")
-			valid := string(fixture(t, "export.jsonl"))
-			writeFile(t, path, valid)
-			other := strings.Replace(valid, `"dc_events"`, `"other_map"`, 1)
-			if other == valid {
+			now := time.Unix(100, 0)
+			fresh := exportAt(t, now)
+			stale := exportAt(t, now.Add(-maxShieldSnapshotAge-time.Second))
+			other := strings.Replace(fresh, `"dc_events"`, `"other_map"`, 1)
+			if other == fresh {
 				t.Fatal("fixture has no dc_events map")
 			}
-			now := time.Unix(100, 0)
+			writeFile(t, path, fresh)
 			native := &fakeNative{events: make(chan plane.Event)}
 			if nativeFails {
 				native.startErr = errors.New("native unavailable")
@@ -327,75 +341,60 @@ func TestSourceFileCoverageExpiresAfterOtherMapsAndTime(t *testing.T) {
 			collect(t, src.Events(), 12)
 			claims := func() bool {
 				cov := src.Coverage()
-				return slices.Contains(cov.Kinds, plane.KindFileRead) || slices.Contains(cov.Kinds, plane.KindFileWrite)
+				return slices.Contains(cov.Kinds, plane.KindFileRead) && slices.Contains(cov.Kinds, plane.KindFileWrite)
 			}
 			if !claims() {
-				t.Fatal("readable shield snapshot did not advertise file coverage")
+				t.Fatal("fresh shield snapshot did not advertise file coverage")
 			}
-			appendOther := func(lines int) {
-				t.Helper()
-				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
-				if err != nil {
-					t.Fatal(err)
+			for _, order := range []struct {
+				name        string
+				shieldFirst bool
+			}{
+				{"shield first", true}, {"shield last", false},
+			} {
+				for _, age := range []struct {
+					name   string
+					shield string
+					want   bool
+				}{
+					{"fresh", fresh, true}, {"stale", stale, false},
+				} {
+					t.Run(order.name+"/"+age.name, func(t *testing.T) {
+						batch := strings.Repeat(other, 4) + age.shield
+						if order.shieldFirst {
+							batch = age.shield + strings.Repeat(other, 4)
+						}
+						writeFile(t, path, batch)
+						src.readOnce()
+						if got := claims(); got != age.want {
+							t.Fatalf("file coverage=%t, want %t", got, age.want)
+						}
+					})
 				}
-				if _, err := f.WriteString(strings.Repeat(other, lines)); err != nil {
-					f.Close()
-					t.Fatal(err)
-				}
-				if err := f.Close(); err != nil {
-					t.Fatal(err)
-				}
-				src.readOnce()
 			}
-			appendOther(1)
-			if !claims() {
-				t.Fatal("one other-map read prematurely cleared coverage")
-			}
-			appendOther(1)
-			appendOther(1)
-			if claims() {
-				t.Fatal("three other-map reads without a shield snapshot retained file coverage")
-			}
-			writeFile(t, path, valid)
+			writeFile(t, path, fresh)
 			src.readOnce()
 			if !claims() {
-				t.Fatal("restored shield snapshot did not restore file coverage")
+				t.Fatal("fresh snapshot did not restore coverage")
 			}
-			appendOther(3)
-			if claims() {
-				t.Fatal("three other-map lines in one read retained file coverage")
+			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+			if err != nil {
+				t.Fatal(err)
 			}
-			writeFile(t, path, valid)
+			if _, err := f.WriteString(strings.Repeat(other, 5)); err != nil {
+				f.Close()
+				t.Fatal(err)
+			}
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
 			src.readOnce()
 			if !claims() {
-				t.Fatal("second restored shield snapshot did not restore file coverage")
+				t.Fatal("other maps cleared fresh shield coverage")
 			}
-			appendBatch := func(lines string) {
-				t.Helper()
-				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err := f.WriteString(lines); err != nil {
-					f.Close()
-					t.Fatal(err)
-				}
-				if err := f.Close(); err != nil {
-					t.Fatal(err)
-				}
-				src.readOnce()
-			}
-			appendBatch(valid + strings.Repeat(other, 4))
+			now = now.Add(maxShieldSnapshotAge + time.Second)
 			if claims() {
-				t.Fatal("later other maps in the same read retained file coverage")
-			}
-			appendBatch(strings.Repeat(other, 4) + valid)
-			if !claims() {
-				t.Fatal("last shield snapshot in a mixed read did not restore coverage")
-			}
-			now = now.Add(91 * time.Second)
-			if claims() {
-				t.Fatal("old shield snapshot retained file coverage")
+				t.Fatal("stale shield timestamp retained file coverage")
 			}
 		})
 	}

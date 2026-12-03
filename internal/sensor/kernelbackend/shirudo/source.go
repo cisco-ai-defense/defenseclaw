@@ -169,18 +169,24 @@ type Source struct {
 	// read and without unknown.
 	read    bool
 	unknown bool
-	// active is true only while the latest readable export contains a
-	// shield snapshot. It controls the file event kinds advertised now;
-	// read above remembers historical snapshots for loss accounting.
-	active        bool
-	lastShieldAt  time.Time
-	otherMapLines int
+	// active is true only while a trusted shield export timestamp is fresh.
+	// It controls the file event kinds advertised now; read above remembers
+	// historical snapshots for loss accounting.
+	active             bool
+	lastShieldExportAt time.Time
 }
 
 const (
-	maxShieldSnapshotAge = 90 * time.Second
-	maxOtherMapLines     = 3
+	// Shirudo's map-export timer runs every five seconds. Two cycles bound
+	// how long a shield snapshot can support a current file-kind claim.
+	shirudoMapExportCycle = 5 * time.Second
+	maxShieldSnapshotAge  = 2 * shirudoMapExportCycle
 )
+
+func shieldSnapshotFresh(now, exportedAt time.Time) bool {
+	age := now.Sub(exportedAt)
+	return !exportedAt.IsZero() && age >= 0 && age <= maxShieldSnapshotAge
+}
 
 func (s *Source) now() time.Time {
 	if s.options.Now != nil {
@@ -255,29 +261,29 @@ func (s *Source) follow(ctx context.Context) {
 // readOnce reads what the export appended since the last read.
 func (s *Source) readOnce() {
 	resets := s.options.Export.Resets()
-	otherBefore := s.options.Export.otherMapLines
 	snaps, bad, err := s.options.Export.Read()
-	otherSeen := s.options.Export.otherMapLines - otherBefore
 	now := s.now()
 	s.mu.Lock()
 	switch {
 	case err == nil:
 		s.reason = ""
 		s.read = s.read || len(snaps) > 0
+		if s.options.Export.Resets() != resets {
+			s.lastShieldExportAt = time.Time{}
+		}
+		for _, snap := range snaps {
+			if snap.TimeUnixNano <= math.MaxInt64 {
+				at := time.Unix(0, int64(snap.TimeUnixNano))
+				if at.After(s.lastShieldExportAt) && !at.After(now) {
+					s.lastShieldExportAt = at
+				}
+			}
+		}
 		if bad > 0 || (s.options.Export.Resets() != resets && len(snaps) == 0) {
 			s.active = false
-			s.otherMapLines = 0
-		} else if len(snaps) > 0 {
-			s.active = s.options.Export.otherAfterShield < maxOtherMapLines
-			s.lastShieldAt = now
-			s.otherMapLines = s.options.Export.otherAfterShield
-		} else if otherSeen > 0 && s.active {
-			// Other maps may be written before the shield's map in one
-			// export cycle. One such line is not enough to lose coverage.
-			s.otherMapLines += otherSeen
-			if s.otherMapLines >= maxOtherMapLines {
-				s.active = false
-			}
+			s.lastShieldExportAt = time.Time{}
+		} else if len(snaps) > 0 || s.active {
+			s.active = shieldSnapshotFresh(now, s.lastShieldExportAt)
 		}
 	case errors.Is(err, os.ErrNotExist):
 		// No export run yet, or map_export.json_path names another file:
@@ -286,12 +292,12 @@ func (s *Source) readOnce() {
 		s.reason = ""
 		s.unknown = s.unknown || s.read
 		s.active = false
-		s.otherMapLines = 0
+		s.lastShieldExportAt = time.Time{}
 	default:
 		s.reason = ReasonExportUnreadable + ": " + err.Error()
 		s.unknown = s.unknown || s.read
 		s.active = false
-		s.otherMapLines = 0
+		s.lastShieldExportAt = time.Time{}
 	}
 	if bad > 0 || s.options.Export.Resets() != resets {
 		s.unknown = true
@@ -342,8 +348,7 @@ func (s *Source) Coverage() plane.Coverage {
 	coverage := s.options.Native.Coverage()
 	s.mu.Lock()
 	if s.active {
-		age := s.now().Sub(s.lastShieldAt)
-		if age < 0 || age > maxShieldSnapshotAge {
+		if !shieldSnapshotFresh(s.now(), s.lastShieldExportAt) {
 			s.active = false
 		}
 	}
