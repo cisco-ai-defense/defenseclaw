@@ -66,6 +66,84 @@ func TestCompileNetworkBoundsLargeBooleanExpressionDepth(t *testing.T) {
 	if depth != 0 || maxDepth > 24 {
 		t.Fatalf("policy expression depth = %d, final balance = %d", maxDepth, depth)
 	}
+	// Dogwood parses OR as left associative. A flat chain has low source
+	// parenthesis depth but still builds an expression tree hundreds deep.
+	terms := make([]string, 512)
+	for i := range terms {
+		terms[i] = fmt.Sprintf("term_%03d", i)
+	}
+	if got := testOrTreeDepth(t, balancedOr(terms)); got > 16 {
+		t.Fatalf("512-term OR tree depth = %d, want <= 16", got)
+	}
+	if got := testOrTreeDepth(t, strings.Join(terms, " || ")); got != len(terms)-1 {
+		t.Fatalf("flat OR control depth = %d, want %d", got, len(terms)-1)
+	}
+}
+
+// testOrTreeDepth evaluates the OR-only expression emitted by balancedOr.
+// Operators at one parenthesis level associate from left to right.
+func testOrTreeDepth(t *testing.T, expression string) int {
+	t.Helper()
+	expression = strings.TrimSpace(expression)
+	for strings.HasPrefix(expression, "(") {
+		level, closesAt := 0, -1
+		for i, r := range expression {
+			switch r {
+			case '(':
+				level++
+			case ')':
+				level--
+				if level < 0 {
+					t.Fatal("unbalanced OR expression")
+				}
+				if level == 0 {
+					closesAt = i
+					break
+				}
+			}
+			if closesAt >= 0 {
+				break
+			}
+		}
+		if closesAt != len(expression)-1 {
+			break
+		}
+		expression = expression[1:closesAt]
+	}
+	parts := make([]string, 0, 2)
+	level, start := 0, 0
+	for i := 0; i < len(expression); i++ {
+		switch expression[i] {
+		case '(':
+			level++
+		case ')':
+			level--
+			if level < 0 {
+				t.Fatal("unbalanced OR expression")
+			}
+		case '|':
+			if level == 0 && strings.HasPrefix(expression[i:], "||") {
+				parts = append(parts, strings.TrimSpace(expression[start:i]))
+				i++
+				start = i + 1
+			}
+		}
+	}
+	if level != 0 {
+		t.Fatal("unbalanced OR expression")
+	}
+	parts = append(parts, strings.TrimSpace(expression[start:]))
+	if len(parts) == 1 {
+		if parts[0] == "" || strings.ContainsAny(parts[0], "()|") {
+			t.Fatalf("invalid OR atom %q", parts[0])
+		}
+		return 0
+	}
+	depth := testOrTreeDepth(t, parts[0])
+	for _, part := range parts[1:] {
+		depth = 1 + max(depth, testOrTreeDepth(t, part))
+	}
+	return depth
 }
 
 func resolvedNetwork(t *testing.T, pack, harness string) *packs.Effective {
