@@ -93,9 +93,10 @@ func TestKernelStatusClaimsTheShieldOnlyWhenLoaded(t *testing.T) {
 		reason string
 		claim  bool
 	}{
-		"loaded":     {fixedStatus(shirudoFixture(t, "status-shield.json"), nil), kernelbackend.ReasonBackendShirudo, true},
-		"not loaded": {fixedStatus(shirudoFixture(t, "status-ok.json"), nil), shirudo.ReasonShieldNotLoaded, false},
-		"unreadable": {fixedStatus(nil, errors.New("Permission denied")), kernelbackend.ReasonBackendUnavailable, false},
+		"loaded":             {fixedStatus(shirudoFixture(t, "status-shield.json"), nil), kernelbackend.ReasonBackendShirudo, true},
+		"not loaded":         {fixedStatus(shirudoFixture(t, "status-ok.json"), nil), shirudo.ReasonShieldNotLoaded, false},
+		"unreadable":         {fixedStatus(nil, errors.New("Permission denied")), kernelbackend.ReasonBackendUnavailable, false},
+		"snapshot untrusted": {&shirudo.StatusCache{Run: shirudo.StatusFileRunner(nil)}, kernelbackend.ReasonBackendUnavailable, false},
 	} {
 		var status acquire.KernelStatus
 		withBackend(&status, selected, kernelpolicy.Intent{Mode: kernelpolicy.ModeEnforce})

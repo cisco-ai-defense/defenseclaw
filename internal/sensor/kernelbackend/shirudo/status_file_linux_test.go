@@ -1,0 +1,152 @@
+//go:build linux
+
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package shirudo
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+func TestStatusSnapshotTrustAndFreshness(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "status.json")
+	now := time.Now()
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"schema":1,"status":"ok","is_target":true,"lsm_attached":true}`)
+	now = time.Now().Add(time.Second)
+	owner := uint32(os.Getuid())
+	if raw, err := readStatusFile(path, owner, now); err != nil || len(raw) == 0 {
+		t.Fatalf("fresh trusted status: %q, %v", raw, err)
+	}
+	if err := os.Chmod(dir, 0722); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readStatusFile(path, owner, now); err == nil {
+		t.Fatal("writable status directory accepted")
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readStatusFile(path, owner+1, now); err == nil {
+		t.Fatal("foreign owner accepted")
+	}
+	if _, err := readStatusFile(path, owner, now.Add(91*time.Second)); err == nil {
+		t.Fatal("stale status accepted")
+	}
+	if _, err := readStatusFile(path, owner, now.Add(-time.Minute)); err == nil {
+		t.Fatal("future status accepted")
+	}
+	if err := os.Chmod(path, 0620); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readStatusFile(path, owner, now); err == nil {
+		t.Fatal("group-writable status accepted")
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc/passwd", path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readStatusFile(path, owner, now); err == nil {
+		t.Fatal("symlink status accepted")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	write(strings.Repeat("x", maxOutput+1))
+	if _, err := readStatusFile(path, owner, now); err == nil {
+		t.Fatal("oversized status accepted")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mkfifo(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readStatusFile(path, owner, now); err == nil {
+		t.Fatal("fifo status accepted")
+	}
+}
+
+func TestStatusSnapshotRunnerOnlyAcceptsStatus(t *testing.T) {
+	if _, err := StatusFileRunner(nil)(context.Background(), "upatch", "load"); err == nil {
+		t.Fatal("status snapshot runner accepted an execution command")
+	}
+}
+
+func TestStatusSnapshotWriterPublishesOnlyCompleteStatus(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "status.json")
+	old := []byte(`{"schema":1,"status":"degraded"}`)
+	if err := os.WriteFile(path, old, 0600); err != nil {
+		t.Fatal(err)
+	}
+	fail := Runner(func(context.Context, ...string) ([]byte, error) { return nil, errors.New("runtime failed") })
+	if err := writeStatusFile(context.Background(), fail, path, uint32(os.Getuid())); err == nil {
+		t.Fatal("runtime failure accepted")
+	}
+	if got, _ := os.ReadFile(path); string(got) != string(old) {
+		t.Fatalf("old snapshot changed on failure: %q", got)
+	}
+	invalid := Runner(func(context.Context, ...string) ([]byte, error) {
+		return []byte(`{"schema":1,"status":"unknown"}`), nil
+	})
+	if err := writeStatusFile(context.Background(), invalid, path, uint32(os.Getuid())); err == nil {
+		t.Fatal("unknown verdict published")
+	}
+	if got, _ := os.ReadFile(path); string(got) != string(old) {
+		t.Fatalf("old snapshot changed on invalid output: %q", got)
+	}
+	good := []byte(`{"schema":1,"status":"ok","is_target":true,"lsm_attached":true}`)
+	run := Runner(func(_ context.Context, args ...string) ([]byte, error) {
+		if len(args) != 2 || args[0] != "status" || args[1] != "--json" {
+			t.Fatalf("unexpected runtime command %v", args)
+		}
+		return good, nil
+	})
+	if err := writeStatusFile(context.Background(), run, path, uint32(os.Getuid())); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != string(good) {
+		t.Fatalf("published %q", got)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("staging files remain: %v, %v", entries, err)
+	}
+	if got, err := readStatusFile(path, uint32(os.Getuid()), time.Now().Add(time.Second)); err != nil || string(got) != string(good) {
+		t.Fatalf("published status is not trusted: %q, %v", got, err)
+	}
+}

@@ -96,6 +96,8 @@ enterprise:
 ```
 
 With `backend: auto`, the helper also picks Shirudo on a Shirudo-enforcing host. A host without Shirudo costs nothing: the helper checks for the Shirudo runtime binary and runs nothing when it is absent. A named `shirudo` backend on a host that is not a Shirudo-enforcing target is never replaced by Tetragon: no kernel control is loaded and status says why.
+
+When Shirudo is selected, DefenseClaw installs a root status service and a 30-second timer. The service runs the trusted Shirudo runtime outside the sensor helper's sandbox and atomically writes `/var/lib/defenseclaw-sensor/shirudo-status.json`. The helper reads this file only while it is root-owned, protected from other writers, and at most 90 seconds old. Missing or stale status leaves the backend state unknown. Switching backends, turning the kernel mode off, or uninstalling removes the service and timer.
 </Step>
 <Step>
 ### Check it

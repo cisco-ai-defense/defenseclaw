@@ -64,9 +64,11 @@ func startKernelPolicy(ctx context.Context, logger *slog.Logger, homes []string,
 	asked := kernelPolicyIntent(envvars.Lookup, logger)
 	// Auto takes Shirudo on a Shirudo-enforcing host, else Tetragon; mode
 	// off selects nothing and probes nothing.
-	run := shirudo.RuntimeRunner(kernelpolicy.RootTrusted)
+	run := shirudo.StatusFileRunner(kernelpolicy.RootTrusted)
 	backend := kernelbackend.Select(ctx, asked.Mode == kernelpolicy.ModeOff, asked.Backend, kernelProbes(run))
-	shirudoStatus := &shirudo.StatusCache{Run: run}
+	// Recheck the file on every answer: a cached status could outlive the
+	// snapshot's 90-second trust window by another cache TTL.
+	shirudoStatus := &shirudo.StatusCache{Run: run, TTL: time.Nanosecond}
 	intent := tetragonIntent(asked, backend, logger)
 	scope := tetragon.ScopeCleanup
 	if intent.Mode.LoadsPolicies() {

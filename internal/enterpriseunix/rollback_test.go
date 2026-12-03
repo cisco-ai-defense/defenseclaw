@@ -190,10 +190,14 @@ func TestRollbackDisablesTheUnitsTheTransactionEnabled(t *testing.T) {
 	t.Run("upgrade keeps what was enabled", func(t *testing.T) {
 		h := newTestHost(t, "linux")
 		requireOK(t, h.run(Options{Action: ActionInstall, PayloadDir: h.payload("1.0.0")}))
+		previouslyEnabled := make(map[string]bool)
+		for name, enabled := range h.services.enabled {
+			previouslyEnabled[name] = enabled
+		}
 		h.healthy = false
 		requireError(t, h.run(Options{Action: ActionUpgrade, PayloadDir: h.payload("2.0.0")}), codeActivate)
 		for _, unit := range h.services.Units() {
-			if unit.Activate && !h.services.enabled[unit.Name] {
+			if previouslyEnabled[unit.Name] && !h.services.enabled[unit.Name] {
 				t.Errorf("the rolled-back upgrade left %s disabled", unit.Name)
 			}
 		}

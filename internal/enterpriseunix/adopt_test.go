@@ -142,6 +142,9 @@ func stagePackage(t *testing.T, h *testHost, version string) {
 		}
 	}
 	for _, unit := range h.services.Units() {
+		if unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer {
+			continue // optional units are rendered from the selected backend
+		}
 		data, err := systemdunits.ReadFile(unit.Name)
 		if err != nil {
 			t.Fatal(err)

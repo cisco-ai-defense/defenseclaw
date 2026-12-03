@@ -1394,11 +1394,12 @@ func (e *Env) archivePaths(archive string, paths []string) error {
 
 // plan is the complete desired state of one apply.
 type plan struct {
-	account Account
-	channel string
-	version string
-	payload *payload
-	config  *validatedConfig
+	account       Account
+	channel       string
+	version       string
+	payload       *payload
+	config        *validatedConfig
+	shirudoStatus bool
 	// configFromInstalled is set when config came from the installed file.
 	configFromInstalled bool
 	// configWritable says how an account other than root could write the
@@ -1681,6 +1682,7 @@ func (l *lifecycle) buildPlan(ctx context.Context, record *Deployment, account A
 	p.configFromInstalled = fromInstalled
 	p.configWritable = writable
 	p.config = validated
+	p.shirudoStatus = env.GOOS == "linux" && validated.Tetragon.helperMode() != "off" && env.shirudoTarget(ctx, validated.Tetragon) != nil
 
 	p.secrets, p.secretsSHA, err = env.listSecrets()
 	if err != nil {
@@ -1717,7 +1719,7 @@ func (l *lifecycle) buildPlan(ctx context.Context, record *Deployment, account A
 
 	p.render = renderInputs{
 		Account: account, Channel: p.channel, Version: p.version, InstalledAt: p.installedAt,
-		Config: validated, Secrets: p.secrets, LoadCredential: loadCredential,
+		Config: validated, ShirudoStatus: p.shirudoStatus, Secrets: p.secrets, LoadCredential: loadCredential,
 		MachinePolicy: p.machinePolicy,
 	}
 	files, err := env.renderFiles(p.render)
@@ -1728,6 +1730,9 @@ func (l *lifecycle) buildPlan(ctx context.Context, record *Deployment, account A
 	if p.channel == ChannelPackage && env.GOOS == "linux" {
 		p.packageUnits = map[string]string{}
 		for _, unit := range env.Services.Units() {
+			if unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer {
+				continue // lifecycle owns these conditional /etc units, not the package
+			}
 			path := env.Services.DefinitionPath(unit, ChannelPackage)
 			if digest, err := sha256File(env.P(path)); err == nil {
 				p.packageUnits[path] = digest
@@ -2402,6 +2407,18 @@ func (l *lifecycle) applyAdopting(ctx context.Context, record *Deployment, adopt
 		keepSensorHelperRunning(keep, units)
 	}
 	l.quiesce(ctx, units, keep)
+	if env.GOOS == "linux" && !p.shirudoStatus {
+		for _, unit := range units {
+			if unit.Name == unitShirudoTimer {
+				if unitEnabled(ctx, env.Services, unit) || exists(env.P(env.Services.DefinitionPath(unit, p.channel))) {
+					if err := env.Services.Disable(ctx, unit); err != nil {
+						return failAndRollback(codeApply, fmt.Errorf("disable %s: %w", unit.Name, err))
+					}
+				}
+				break
+			}
+		}
+	}
 	if l.interrupted() {
 		return failAndRollback(codeInterrupted, interruptedError("wrote the new files"))
 	}
@@ -2690,7 +2707,7 @@ func (l *lifecycle) quiesce(ctx context.Context, units []Unit, keep map[string]b
 	ordered := append([]Unit{}, units...)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Stage > ordered[j].Stage })
 	for _, unit := range ordered {
-		if unit.Kind == "socket" || unit.Kind == "timer" || unit.Name == l.env.SelfUnit || keep[unit.Name] {
+		if unit.Kind == "socket" || (unit.Kind == "timer" && unit.Name != unitShirudoTimer) || unit.Name == l.env.SelfUnit || keep[unit.Name] {
 			continue
 		}
 		if unit.Kind == "gateway" {
@@ -3088,6 +3105,9 @@ func (l *lifecycle) activate(ctx context.Context, units []Unit, restartSockets m
 	ordered := append([]Unit{}, units...)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Stage < ordered[j].Stage })
 	for _, unit := range ordered {
+		if (unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer) && !p.shirudoStatus {
+			continue
+		}
 		// systemd refuses to enable or start a masked unit; the error said
 		// neither "masked" nor how to undo it (GAP-0475).
 		if unitMasked(ctx, env.Services, unit) {
@@ -3097,7 +3117,15 @@ func (l *lifecycle) activate(ctx context.Context, units []Unit, restartSockets m
 			l.noteChange("unmasked %s, which was masked and could not start", unit.Name)
 		}
 	}
+	if p.shirudoStatus {
+		if err := env.Services.Start(ctx, Unit{Name: unitShirudoStatus, Kind: "oneshot"}); err != nil {
+			return fmt.Errorf("start %s: %w", unitShirudoStatus, err)
+		}
+	}
 	for _, unit := range ordered {
+		if (unit.Name == unitShirudoStatus || unit.Name == unitShirudoTimer) && !p.shirudoStatus {
+			continue
+		}
 		if !unit.Activate {
 			continue
 		}
