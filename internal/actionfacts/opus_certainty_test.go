@@ -3,7 +3,10 @@
 
 package actionfacts
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestShellTailFunctionRunCertainty(t *testing.T) {
 	state := func(word string) string { return "sed -i s/a/b/ /r/" + word + "/.defenseclaw/config.yaml" }
@@ -43,6 +46,7 @@ func TestShellTailGuardCertainty(t *testing.T) {
 	}{
 		{"loop-later-definition", `for i in 1 2; do if false; then w "$USER"; fi; false() { :; }; done`, 1},
 		{"trap-nested-definition", `f() { false() { :; }; }; trap f DEBUG; if false; then w "$USER"; fi`, 1},
+		{"trap-rebinds-command-word", `x=:; f() { x=eval; }; trap f DEBUG; $x 'false() { :; }'; if false; then w "$USER"; fi`, 1},
 		{"dynamic-nested-definition", `f() { false() { :; }; }; x=f; $x; if false; then w "$USER"; fi`, 1},
 		{"readonly-failed-reset", "x=eval; readonly x\nx=:; $x 'false() { :; }'; if false; then w \"$USER\"; fi", 1},
 		{"append-command-word", `x=e; x+=val; $x 'false() { :; }'; if false; then w "$USER"; fi`, 1},
@@ -93,7 +97,7 @@ func TestShellTailProjectedWriterLoginGuess(t *testing.T) {
 			input := Input{Tool: "Bash", Command: row.command, CWD: "/r/alice/work", ActiveHome: "/r/alice", DialectHint: DialectPOSIX}
 			found := false
 			for _, reading := range SimpleCommands(input, Analyze(input)) {
-				if reading.LoginGuess && reading.ResolvedVariable && reading.Text != "" {
+				if reading.LoginGuess && reading.ResolvedVariable && strings.Contains(reading.Text, "sed -i") {
 					found = true
 				}
 			}
