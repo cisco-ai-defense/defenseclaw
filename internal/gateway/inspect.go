@@ -2650,6 +2650,9 @@ func (a *APIServer) runHookJudgeSingle(ctx context.Context, strategyDirection, j
 	// verdict (an escalated fail-closed refusal included) into current while
 	// a late judge is still running.
 	ruleFloor := rulesFlagged(current)
+	// The rules the judge is told flagged the call are read here for the same
+	// reason: the judge below can run on its own goroutine past the answer.
+	flaggingRules := judgeFlaggingRules(current)
 	// Whether the parser models this call's effects (judge_packet.go), for
 	// the tool name the judge sees ("message" is judged unnamed, below): a
 	// lone review finding is audit-only in the default pack only when it
@@ -2773,7 +2776,7 @@ func (a *APIServer) runHookJudgeSingle(ctx context.Context, strategyDirection, j
 		var v *ScanVerdict
 		if strings.EqualFold(strategyDirection, "tool_call") {
 			jctx = withDecisionRuleFloor(jctx, ruleFloor)
-			jctx = withJudgeFlaggingRules(jctx, current)
+			jctx = withJudgeFlaggingRules(jctx, flaggingRules)
 			v = judge.RunToolJudge(jctx, toolName, content)
 		} else {
 			v = judge.RunJudges(jctx, judgeDirection, content, toolName)

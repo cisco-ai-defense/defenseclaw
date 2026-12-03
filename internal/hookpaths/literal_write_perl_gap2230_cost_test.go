@@ -86,11 +86,31 @@ func TestGAP2230PerlDenseCostIsLinear(t *testing.T) {
 		{"node-writes", "node", "fs.writeFileSync('a','x');", ""},
 	}
 	for _, shape := range shapes {
-		ratio, small, large := gap2230CostRatio(t, gap2230Dense(shape.front, shape.back, 2<<10-1),
-			gap2230Dense(shape.front, shape.back, 16<<10-1), shape.language)
-		t.Logf("%s: 2 KiB %v CPU, 16 KiB %v CPU, %.1fx", shape.id, small, large, ratio)
+		// A box shared with other work adds CPU time to a thread (a hyper-thread
+		// sibling, a shared cache, a core given to another process in turn),
+		// and adds more to the 16 KiB reading, whose working set is larger:
+		// 12.4x on one shape with the core shared by twelve busy loops, for
+		// the same code that reads 8.4x alone. Noise only adds, so a ratio
+		// over the bound is measured again, up to three times in all, and the
+		// lowest is judged. A reader whose cost grows with the square is over
+		// the bound in every one of them (15x to 21x before GAP-2230), so this
+		// takes nothing from the check (rel-1-0-10:GAP-2481).
+		var ratio float64
+		var small, large time.Duration
+		for attempt := 0; attempt < 3; attempt++ {
+			r, s, l := gap2230CostRatio(t, gap2230Dense(shape.front, shape.back, 2<<10-1),
+				gap2230Dense(shape.front, shape.back, 16<<10-1), shape.language)
+			t.Logf("%s: 2 KiB %v CPU, 16 KiB %v CPU, %.1fx (reading %d)", shape.id, s, l, r, attempt+1)
+			if attempt == 0 || r < ratio {
+				ratio, small, large = r, s, l
+			}
+			if ratio <= 11 {
+				break
+			}
+		}
 		if ratio > 11 {
-			t.Errorf("%s: 16 KiB costs %.1fx of 2 KiB (8x is linear), want at most 11x", shape.id, ratio)
+			t.Errorf("%s: 16 KiB costs %.1fx of 2 KiB (8x is linear; %v against %v), want at most 11x in at least one of three readings",
+				shape.id, ratio, large, small)
 		}
 	}
 }
