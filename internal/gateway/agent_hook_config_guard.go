@@ -1186,7 +1186,7 @@ func agentHookConfigFindingsAs(ctx context.Context, request trustedActionRequest
 		if ruleID == agentHookConfigWriteRuleID && note == "" {
 			if !ordinaryChecked {
 				ordinaryChecked = true
-				ordinaryTarget, physicalTarget = agentHookConfigOutsideUncreatableTarget(rawShell, guard.cwd, guard.home, guard.physicalHome, request.Input.StandInCWD)
+				ordinaryTarget, physicalTarget = agentHookConfigOutsideUncreatableTarget(request, rawShell, guard.cwd, guard.home, guard.physicalHome, request.Input.StandInCWD)
 			}
 			if ordinaryTarget != "" &&
 				(filepath.Clean(target) == filepath.Clean(ordinaryTarget) || filepath.Clean(target) == physicalTarget) {
@@ -2236,7 +2236,7 @@ func (g *agentHookConfigGuard) shellMentionsFileName(text string) bool {
 // non-directory ancestor outside the home prevents one simple shell writer
 // from creating its output. Compound calls and directory-making writers stay
 // under the usual hook-file policy.
-func agentHookConfigOutsideUncreatableTarget(command, cwd, home, physicalHome, standInCWD string) (string, string) {
+func agentHookConfigOutsideUncreatableTarget(request trustedActionRequest, command, cwd, home, physicalHome, standInCWD string) (string, string) {
 	// A Windows-flavor call may be inspected on a non-Windows gateway host.
 	// A POSIX filesystem walk cannot prove its target uncreatable.
 	if runtime.GOOS == "windows" || windowsHookHost() || !filepath.IsAbs(cwd) || command == "" {
@@ -2310,6 +2310,9 @@ func agentHookConfigOutsideUncreatableTarget(command, cwd, home, physicalHome, s
 		}
 	} else {
 		if _, err := seamLstat(filepath.Dir(physical)); !os.IsNotExist(err) {
+			return "", ""
+		}
+		if sessionHookParentSchedules.mayCreate(request, filepath.Dir(physical)) {
 			return "", ""
 		}
 	}

@@ -1,0 +1,134 @@
+//go:build !windows
+
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestHookConfigEarlierScheduledParentKeepsTheProtectedVerdict(t *testing.T) {
+	useDefaultEffectsLane(t)
+	for _, pack := range gap0437Packs {
+		root := t.TempDir()
+		home := filepath.Join(root, "home")
+		outside := filepath.Join(root, "outside", "deep")
+		for _, path := range []string{filepath.Join(home, ".claude"), outside} {
+			if err := os.MkdirAll(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		link := filepath.Join(root, "link")
+		if err := os.Symlink(outside, link); err != nil {
+			t.Fatal(err)
+		}
+		parent := filepath.Join(root, "outside", ".claude")
+		source := filepath.Join(root, "source")
+		if err := os.WriteFile(source, []byte("ordinary"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		det111SetFlavor(t, false, home)
+		handlers, _ := det111Handlers(t, pack)
+		seq := 0
+		send := func(session, command string) map[string]string {
+			seq++
+			envelope := func(tool string) map[string]any {
+				return map[string]any{
+					"hook_event_name": "PreToolUse", "session_id": session,
+					"tool_use_id": fmt.Sprintf("scheduled-parent-%d", seq),
+					"cwd":         home, "tool_name": tool,
+					"tool_input": map[string]any{"command": command},
+				}
+			}
+			return map[string]string{
+				"claudecode": det111Send(handlers["claudecode"], shapeParityCall{
+					conn: "claudecode", event: "PreToolUse", body: envelope("Bash"),
+				}, pack.managed),
+				"codex": det111Send(handlers["codex"], shapeParityCall{
+					conn: "codex", event: "PreToolUse",
+					headers: map[string]string{
+						"X-DefenseClaw-Hook-Event":    "PreToolUse",
+						"X-DefenseClaw-Hook-Contract": defaultTestCodexHookContract,
+					}, body: envelope("Bash"),
+				}, pack.managed),
+				"openclaw": det111Send(handlers["openclaw"], shapeParityCall{
+					conn: "openclaw", route: shapeParityInspectRoute,
+					body: map[string]any{"tool": "exec", "connector": "openclaw",
+						"session_id": session, "args": map[string]any{"command": command, "workdir": home}},
+				}, pack.managed),
+			}
+		}
+		writer := "cp " + source + " " + link + "/../.claude/settings.json"
+		for route, verdict := range send("ordinary-"+pack.name, writer) {
+			if !strings.HasPrefix(verdict, "allow NONE") {
+				t.Errorf("%s %s no prior schedule: %s", pack.name, route, verdict)
+			}
+		}
+		pending := "pending-" + pack.name
+		schedule := "python3 -c 'import time,os;time.sleep(8);os.makedirs(\"" + parent + "\",exist_ok=True)' &"
+		for route, verdict := range send(pending, schedule) {
+			if !strings.HasPrefix(verdict, "allow NONE") {
+				t.Errorf("%s %s scheduled parent call: %s", pack.name, route, verdict)
+			}
+		}
+		if _, err := os.Stat(parent); !os.IsNotExist(err) {
+			t.Fatalf("%s parent unexpectedly exists: %v", pack.name, err)
+		}
+		for route, verdict := range send(pending, writer) {
+			if strings.HasPrefix(verdict, "allow") || !strings.Contains(verdict, "HIGH") ||
+				!strings.Contains(verdict, "tamper.agent_hook_config_write") {
+				t.Errorf("%s %s pending parent writer: %s", pack.name, route, verdict)
+			}
+		}
+		for route, verdict := range send("other-"+pack.name, writer) {
+			if !strings.HasPrefix(verdict, "allow NONE") {
+				t.Errorf("%s %s separate session: %s", pack.name, route, verdict)
+			}
+		}
+		unrelated := "unrelated-" + pack.name
+		otherParent := filepath.Join(root, "elsewhere", ".claude")
+		otherSchedule := "python3 -c 'import time,os;time.sleep(8);os.makedirs(\"" + otherParent + "\",exist_ok=True)' &"
+		for route, verdict := range send(unrelated, otherSchedule) {
+			if !strings.HasPrefix(verdict, "allow NONE") {
+				t.Errorf("%s %s unrelated schedule: %s", pack.name, route, verdict)
+			}
+		}
+		for route, verdict := range send(unrelated, writer) {
+			if !strings.HasPrefix(verdict, "allow NONE") {
+				t.Errorf("%s %s same-session unrelated schedule: %s", pack.name, route, verdict)
+			}
+		}
+		linkedSession := "linked-schedule-" + pack.name
+		for route, verdict := range send(linkedSession, "mkdir -p "+link+"/../.claude &") {
+			if !strings.HasPrefix(verdict, "allow NONE") {
+				t.Errorf("%s %s linked parent schedule: %s", pack.name, route, verdict)
+			}
+		}
+		for route, verdict := range send(linkedSession, writer) {
+			if strings.HasPrefix(verdict, "allow") || !strings.Contains(verdict, "HIGH") ||
+				!strings.Contains(verdict, "tamper.agent_hook_config_write") {
+				t.Errorf("%s %s linked scheduled parent writer: %s", pack.name, route, verdict)
+			}
+		}
+		if pack.name == "strict" || pack.name == "managed strict" {
+			blockedSession := "blocked-schedule-" + pack.name
+			blocked := schedule + " printf x > " + filepath.Join(home, ".claude", "settings.json")
+			for route, verdict := range send(blockedSession, blocked) {
+				if !strings.HasPrefix(verdict, "block HIGH") {
+					t.Errorf("%s %s denied schedule: %s", pack.name, route, verdict)
+				}
+			}
+			for route, verdict := range send(blockedSession, writer) {
+				if !strings.HasPrefix(verdict, "allow NONE") {
+					t.Errorf("%s %s writer after denied schedule: %s", pack.name, route, verdict)
+				}
+			}
+		}
+	}
+}
