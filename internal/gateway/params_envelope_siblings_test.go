@@ -64,6 +64,7 @@ func TestParamsBesideOtherMembersKeepsTheParamsVerdict(t *testing.T) {
 			{"input-params-text+id", map[string]any{"input": map[string]any{"params": textParams, "id": 1}}, sole},
 			{"args-params-text", map[string]any{"args": map[string]any{"params": textParams}}, sole},
 			{"args-rpc-text", map[string]any{"args": map[string]any{"method": "tools/call", "params": textParams}}, sole},
+			{"request-params-spawn+id", map[string]any{"request": map[string]any{"params": spawnParams, "id": 1}}, map[string]any{"params": spawnParams}},
 			{"rpc-spawn", map[string]any{"method": "run", "params": spawnParams}, map[string]any{"params": spawnParams}},
 			{"file+params", map[string]any{"file": w[0], "params": map[string]any{"args": w[1:]}}, map[string]any{"params": fileParams}},
 		}

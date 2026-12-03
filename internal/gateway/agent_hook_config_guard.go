@@ -2307,8 +2307,18 @@ func agentHookConfigRawShellCommand(input actionfacts.Input) string {
 		// (rel-1-0-10:GAP-2527). The answer depends on the bytes only on
 		// such a tool.
 		if text := memoArgsBytes(argsArgvCommandText, input.Args, func() string {
-			text, _, _ := argumentArgvText(input, false)
-			return text
+			if text, _, ok := argumentArgvText(input, false); ok {
+				return text
+			}
+			// The main reader does not unwrap params. Preserve the guard's
+			// separate reading when a word list lives there.
+			if inner, ok := paramsEnvelopeArgs(input.Args); ok {
+				projected := input
+				projected.Args = inner
+				text, _, _ := argumentArgvText(projected, false)
+				return text
+			}
+			return ""
 		}); text != "" {
 			return text
 		}
