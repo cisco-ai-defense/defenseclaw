@@ -88,8 +88,7 @@ func TestHookParentScheduleAgedEntryKeepsTheDelayedParentVeto(t *testing.T) {
 		t.Error("unrelated session inherited an aged session's uncertainty")
 	}
 	request.sessionID = key.session
-	newParent := filepath.Join(home, "new-parent")
-	request.Input.Command = "sleep 1; mkdir -p " + filepath.ToSlash(newParent)
+	request.Input.Command = "sleep 1; mkdir -p new-parent"
 	if _, unknown, scheduled := hookParentScheduledPaths(request.Input.Command, home, home); !scheduled || unknown {
 		t.Fatalf("precise new schedule classified scheduled=%t unknown=%t", scheduled, unknown)
 	}
