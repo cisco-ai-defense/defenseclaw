@@ -85,7 +85,7 @@ func PublishDarwinSecureClientCowork(opts Options, enabled bool) (State, error) 
 	}
 	state.Changed, err = publishWithRecord(opts, secureClientCoworkRecord, path, current, exists, rendered, matches, strip, &state)
 	if err == nil && len(state.Conflicts) != 0 {
-		err = fmt.Errorf("Cowork machine policy: %s", state.Conflicts[0])
+		err = fmt.Errorf("machine policy for Cowork: %s", state.Conflicts[0])
 	}
 	return state, err
 }
