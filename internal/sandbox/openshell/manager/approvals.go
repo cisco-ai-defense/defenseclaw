@@ -39,6 +39,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config/configwrite"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/admission"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/decisions"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/triage"
@@ -1223,34 +1224,6 @@ func alwaysApprovable(p triage.Proposal) error {
 	return nil
 }
 
-func (m *Manager) persistAllow(ctx context.Context, host string) error {
-	if m.opts.Persist == nil {
-		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "always decisions cannot be saved: the configuration is not writable by the daemon")
-	}
-	if err := m.opts.Persist.AllowAlways(ctx, host); err != nil {
-		return persistError(err)
-	}
-	return nil
-}
-
-func (m *Manager) persistBlock(ctx context.Context, host string) error {
-	if m.opts.Persist == nil {
-		return sandboxapi.Errorf(sandboxapi.CodeUnavailable, "always decisions cannot be saved: the configuration is not writable by the daemon")
-	}
-	if err := m.opts.Persist.BlockAlways(ctx, host); err != nil {
-		return persistError(err)
-	}
-	return nil
-}
-
-func persistError(err error) error {
-	var e *sandboxapi.Error
-	if errors.As(err, &e) {
-		return e
-	}
-	return &sandboxapi.Error{Code: sandboxapi.CodeInternal, Message: "save the decision to config.yaml", Detail: err.Error()}
-}
-
 // endStoppedAsks ends the asks of a sandbox that stopped. Its session's
 // asks can't be answered any more (a managed gateway refuses the answer as
 // sandbox_registration_stopped, an unmanaged one has no gateway to apply it
@@ -1575,8 +1548,8 @@ func (m *Manager) actorRef(actor string) string {
 // against the user's floor and keeps what lasts (an "always", a user
 // block), recording the person; stored reports it kept this one. Outside
 // it, an "always" allow or unblock joins sandbox.egress.unblocked and a
-// user block sandbox.egress.block (Persist); a session decision keeps
-// nothing. A sandbox without a registration fails closed in managed mode.
+// user block sandbox.egress.block (Persist, decisions.Keep); a session
+// decision keeps nothing. A sandbox without a registration fails closed in managed mode.
 func (m *Manager) keepDecision(ctx context.Context, b *liveSandbox, kind, host, scope, approvalID string) (stored bool, err error) {
 	return m.keepDecisionAt(ctx, b, kind, host, 0, scope, approvalID)
 }
@@ -1606,20 +1579,7 @@ func (m *Manager) keepDecisionAt(ctx context.Context, b *liveSandbox, kind, host
 		}
 		return res.Stored, nil
 	}
-	if m.managedMode() {
-		if scope == sandboxrelay.DecisionScopeSession {
-			return false, nil
-		}
-		return false, &sandboxapi.Error{Code: sandboxapi.CodeAdminViolation, Message: sandboxapi.AdminMessage,
-			Detail: "the configuration is administrator-owned; decisions cannot be kept for future sandboxes"}
-	}
-	switch {
-	case kind == sandboxrelay.DecisionEgressBlock && scope == sandboxrelay.DecisionScopeAlways:
-		return true, m.persistBlock(ctx, host)
-	case scope == sandboxrelay.DecisionScopeAlways:
-		return true, m.persistAllow(ctx, host)
-	}
-	return false, nil
+	return decisions.Keep(ctx, m.opts.Persist, m.managedMode(), kind, host, scope)
 }
 
 // managedState is what a manager in managed mode keeps of the managed
