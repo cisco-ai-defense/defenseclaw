@@ -307,9 +307,16 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 			for _, source := range StaticCurlUploadFileSources(command) {
 				curlFiles = append(curlFiles, source.Path)
 			}
-			if program, argv, ok := ExactWrapperChild(command); ok && program == "curl" {
-				files, _ := uploadOptionFiles(CommandFact{Program: program, Argv: argv})
-				curlFiles = append(curlFiles, files...)
+		}
+		if program, argv, ok := ExactWrapperChild(command); ok && program == "curl" {
+			// An unproven taskset/curl role still hands curl these exact
+			// words. Its raw @file operand is not a directory path.
+			files, _ := uploadOptionFiles(CommandFact{Program: program, Argv: argv})
+			curlFiles = append(curlFiles, files...)
+		}
+		for _, source := range curlFiles {
+			if credentialPathOperand(source, scoped.CWD, facts.ActiveHome) {
+				return CredentialSenderFile
 			}
 		}
 		unreadDirectory := moved && scoped.CWD == ""
@@ -320,7 +327,7 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 			}
 			fileSource := false
 			for _, source := range curlFiles {
-				if source == operand {
+				if source == operand || "@"+source == operand {
 					fileSource = true
 					break
 				}

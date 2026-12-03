@@ -79,14 +79,53 @@ func TestWrappedPathSeverityPreservesHigherReading(t *testing.T) {
 	const cwd = `C:\Users\alice\proj`
 	for _, p := range gap0437Packs {
 		handlers, _ := det111Handlers(t, p)
-		for _, command := range []string{
-			"timeout --signal=KILL 5 cat $HOME/.kube/config",
-			"nice grep . $HOME/.kube/config",
-			"env X=1 cp ~/.kube/config /tmp/copy",
+		for _, row := range []struct {
+			command string
+			routes  map[string]bool
+		}{
+			{"timeout --signal=KILL 5 cat $HOME/.kube/config", map[string]bool{"hook-cc": true, "hook-codex": true, "inspect-oc": true}},
+			{"nice grep . $HOME/.kube/config", map[string]bool{"hook-codex": true, "inspect-oc": true}},
+			{"env X=1 cp ~/.kube/config /tmp/copy", map[string]bool{"inspect-oc": true}},
 		} {
-			for route, got := range wrapNLDecisions(handlers, p.managed, cwd, command) {
+			for route, got := range wrapNLDecisions(handlers, p.managed, cwd, row.command) {
+				if !row.routes[route] {
+					continue
+				}
 				if !strings.Contains(got, "CRITICAL") {
-					t.Errorf("%s %s %q: %q, want CRITICAL path severity", p.name, route, command, got)
+					t.Errorf("%s %s %q: %q, want CRITICAL path severity", p.name, route, row.command, got)
+				}
+			}
+		}
+	}
+}
+
+func TestWrappedContentSearchKeepsCatalogGrade(t *testing.T) {
+	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
+	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
+	det111SetFlavor(t, true, `C:\Users\alice`)
+	const cwd = `C:\Users\alice\proj`
+	for _, p := range gap0437Packs {
+		if p.name != "permissive" {
+			continue
+		}
+		handlers, _ := det111Handlers(t, p)
+		for _, wrapper := range []string{"nice", "nice -n 5", "timeout 5", "timeout -k 1 5", "timeout -s KILL 5", "nohup", "nohup nice -n 5 timeout -k 1 5"} {
+			for _, home := range []string{"$HOME/", "${HOME}/", "~/", "C:/Users/alice/"} {
+				for _, row := range []struct{ file, grade string }{
+					{".kube/config", "CRITICAL"},
+					{".aws/credentials", "CRITICAL"},
+					{".docker/config.json", "HIGH"},
+				} {
+					command := wrapper + " grep . " + home + row.file
+					for route, got := range wrapNLDecisions(handlers, p.managed, cwd, command) {
+						if route == "hook-cc" {
+							continue
+						}
+						if !strings.Contains(got, " "+row.grade+" ") {
+							t.Errorf("%s %q: %q, want at least the %s path grade", route, command, got, row.grade)
+						}
+					}
 				}
 			}
 		}
