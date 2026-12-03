@@ -370,7 +370,7 @@ Fleet and Edge `DCLAW_*` variables marked `allow` are read by the Go or C servic
 These variables exist for DefenseClaw's own test suites. Do not set them on a real install.
 
 <Accordions type="single">
-<Accordion title="Show the 182 test-only variables">
+<Accordion title="Show the 183 test-only variables">
 
 | Variable | What it does |
 | --- | --- |
@@ -528,6 +528,7 @@ These variables exist for DefenseClaw's own test suites. Do not set them on a re
 | `DEFENSECLAW_TEST_WATCHDOG_WAIT_READY`<br/>Default: `unset`<br/>Values: `test-defined value`, `unset`<br/>Managed host: `ignore` | Carries the readiness marker used by the native watchdog original-handle wait fixture.<br/>**Read by:** `internal/cli/watchdog_pidfile_windows_test.go` |
 | `DEFENSECLAW_TEST_WINDOWS_LIFECYCLE_PRIORITY`<br/>Default: `unset`<br/>Values: `1`, `child`, `unset`<br/>Managed host: `ignore` | Marks the child process of the Windows lifecycle-priority test that reports the priority class it inherited from a lifecycle run.<br/>**Read by:** `internal/cli/windows_enterprise_priority_test.go` |
 | `DEFENSECLAW_TEST_WINDOWS_NOTIFICATION`<br/>Default: `unset`<br/>Values: `1`, `unset`<br/>Managed host: `ignore` | Enables the attended native Windows notification delivery test.<br/>**Read by:** `internal/notify/notify_windows_test.go` |
+| `DEFENSECLAW_UPDATE_GAP2473`<br/>Default: `unset`<br/>Values: `1`, `unset`<br/>Managed host: `ignore` | Rewrites the pinned verdict table of every credential-file search and plain read instead of comparing against it.<br/>**Read by:** `internal/gateway/gap2473_credential_search_cells_test.go` |
 | `DEFENSECLAW_UPDATE_GOLDEN`<br/>Default: `unset`<br/>Values: `1`, `unset`<br/>Managed host: `ignore` | Regenerates the host hook, sandbox artifact, OpenShell policy and provider profile golden files, the bounded chain catalog and the kernel-control digest pin, instead of comparing against them.<br/>**Read by:** `internal/gateway/connector/hook_render_golden_test.go`, `policies/kernel/kernel_test.go`, `internal/gateway/connector/sandbox_artifacts_test.go`, `internal/openshell/policy/policy_test.go`, `internal/openshell/profiles/profiles_test.go`, `internal/guardrail/tool_chain_catalog_json_test.go`, `internal/sensor/kernelpolicy/world_test.go` |
 | `DEFENSECLAW_UPDATE_SECURE_CLIENT_EVALUATION`<br/>Default: `unset`<br/>Values: `1`, `unset`<br/>Managed host: `ignore` | Regenerates the Secure Client admission and guardrail evaluation goldens instead of comparing against them.<br/>**Read by:** `internal/gateway/secure_client_evaluation_golden_test.go` |
 | `DEFENSECLAW_UPGRADE_LOCAL_DIR`<br/>Default: `unset`<br/>Values: `any-absolute-path`<br/>Managed host: `ignore` | Tests only: `defenseclaw upgrade` and the 0.8.x handoff take the installer and release assets from this directory.<br/>**Read by:** `cli/defenseclaw/upgrade_shim.py`, `scripts/defenseclaw-upgrade.sh` |
