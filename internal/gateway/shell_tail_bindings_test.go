@@ -556,13 +556,3 @@ func testShellTailBindingsTier(t *testing.T, tier string) {
 	}
 	shellTailJudge(t, rows, shellTailVerdicts(t, project, rows, controls, pack))
 }
-
-func slicesFilter[T any](in []T, keep func(T) bool) []T {
-	var out []T
-	for _, x := range in {
-		if keep(x) {
-			out = append(out, x)
-		}
-	}
-	return out
-}
