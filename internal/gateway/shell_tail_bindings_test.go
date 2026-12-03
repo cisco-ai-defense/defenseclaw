@@ -617,6 +617,10 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 	)
 	add("GAP-3113", "marker", "",
 		"nameref-cluster", `a=("$USER"); declare -gn u='a[0]'; sed -i s/a/b/ `+statePath(`$u`),
+		"bash-posix-alias", "bash --posix -c 'alias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw "+statePath(`${a[0]}`)+"'",
+	)
+	add("GAP-3113", "ordinary", "",
+		"bash-posix-alias-fixed", "bash --posix -c 'alias w=\"sed -i s/a/b/\"\nw "+statePath("ordinary")+"'",
 	)
 	add("GAP-3113", "no-state-write", "",
 		"single-call-before-reset", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; `+state(`$u`),
