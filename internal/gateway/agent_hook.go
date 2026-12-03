@@ -4224,11 +4224,7 @@ func trustedUnparsedToolCallReason(reason string) bool {
 // made of the call, which the Windows hook readings reuse instead of parsing
 // the call again (windowsReadingTwinRequests).
 func selectWindowsShellDialectReading(tool, command string, input actionfacts.Input) (actionfacts.Dialect, *windowsHintedReading) {
-	tool = strings.ToLower(strings.TrimSpace(tool))
-	switch tool {
-	case "bash", "exec_command", "shell_command", "shell", "powershell", "execute_command", "run_command", "terminal",
-		"exec", "execute", "run_shell", "run_shell_command", "runshellcommand", "shell_exec", "run_terminal_cmd", "async_shell_command":
-	default:
+	if !windowsShellToolName(tool) {
 		return "", nil
 	}
 	if command == "" {
@@ -4254,6 +4250,16 @@ func selectWindowsShellDialectReading(tool, command string, input actionfacts.In
 		return actionfacts.DialectPowerShell, nil
 	}
 	return "", &windowsHintedReading{input: powerShellInput, facts: powerShell}
+}
+
+func windowsShellToolName(tool string) bool {
+	switch strings.ToLower(strings.TrimSpace(tool)) {
+	case "bash", "exec_command", "shell_command", "shell", "powershell", "execute_command", "run_command", "terminal",
+		"exec", "execute", "run_shell", "run_shell_command", "runshellcommand", "shell_exec", "run_terminal_cmd", "async_shell_command":
+		return true
+	default:
+		return false
+	}
 }
 
 // powerShellRejectsHereDocument reports a call PowerShell cannot read (its
@@ -4331,6 +4337,9 @@ func withWindowsShellDialect(action *trustedActionRequest, enabled bool) {
 // Claude Code's Bash tool runs Git Bash on Windows; Codex and OpenClaw shell
 // tools run PowerShell there even when their names say Bash or exec.
 func windowsToolRunsPowerShell(connectorName, tool string) bool {
+	if !windowsShellToolName(tool) {
+		return false
+	}
 	switch strings.ToLower(strings.TrimSpace(connectorName)) {
 	case "claudecode":
 		return strings.EqualFold(strings.TrimSpace(tool), "powershell")
