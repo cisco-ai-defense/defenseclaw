@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -153,10 +154,11 @@ type Source struct {
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 
-	lost    atomic.Int64
-	mu      sync.Mutex
-	reason  string
-	started bool
+	lost      atomic.Int64
+	mu        sync.Mutex
+	reason    string
+	started   bool
+	nativeErr error
 	// read: a snapshot of the shield's map was read at least once (an
 	// export file with none, or only other maps, says nothing); unknown:
 	// the count of lost records is not exact since then (a snapshot without
@@ -180,12 +182,15 @@ func (s *Source) Start(ctx context.Context) error {
 	if s.options.Native == nil {
 		return errors.New("shirudo: the source has no native source")
 	}
-	if err := s.options.Native.Start(ctx); err != nil {
-		return err
+	nativeErr := s.options.Native.Start(ctx)
+	if nativeErr != nil && (s.options.Rules == nil || s.options.Export == nil) {
+		_ = s.options.Native.Close()
+		return nativeErr
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	s.mu.Lock()
 	s.cancel, s.started = cancel, true
+	s.nativeErr = nativeErr
 	if s.options.Rules == nil {
 		s.reason = ReasonRulesUnreadable
 		if s.options.RulesErr != nil {
@@ -193,13 +198,16 @@ func (s *Source) Start(ctx context.Context) error {
 		}
 	}
 	s.mu.Unlock()
-	s.wg.Add(2)
-	go func() {
-		defer s.wg.Done()
-		for event := range s.options.Native.Events() {
-			s.buffer.Push(event)
-		}
-	}()
+	if nativeErr == nil {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			for event := range s.options.Native.Events() {
+				s.buffer.Push(event)
+			}
+		}()
+	}
+	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		s.follow(ctx)
@@ -291,8 +299,24 @@ func (s *Source) Events() <-chan plane.Event { return s.buffer.Events() }
 func (s *Source) Coverage() plane.Coverage {
 	coverage := s.options.Native.Coverage()
 	s.mu.Lock()
-	reason, known := s.reason, s.read && !s.unknown
+	reason, known, nativeErr := s.reason, s.read && !s.unknown, s.nativeErr
 	s.mu.Unlock()
+	if nativeErr != nil {
+		coverage.Mechanism = "Shirudo agent shield map export"
+		coverage.Kinds = nil
+		coverage.MissingKinds = []plane.Kind{plane.KindExec, plane.KindExit, plane.KindPrivilege}
+		coverage.Limitations = append(coverage.Limitations, "native Plane C unavailable: "+nativeErr.Error())
+		if reason != "" {
+			reason += "; "
+		}
+		reason += "native Plane C unavailable: " + nativeErr.Error()
+	}
+	for _, kind := range []plane.Kind{plane.KindFileRead, plane.KindFileWrite} {
+		if !slices.Contains(coverage.Kinds, kind) {
+			coverage.Kinds = append(coverage.Kinds, kind)
+		}
+		coverage.MissingKinds = slices.DeleteFunc(coverage.MissingKinds, func(missing plane.Kind) bool { return missing == kind })
+	}
 	coverage.Backend = &plane.Backend{
 		Kind: plane.BackendShirudo, Mode: s.options.Mode, EventsLost: s.lost.Load(), LossKnown: known,
 		FallbackReason: reason,

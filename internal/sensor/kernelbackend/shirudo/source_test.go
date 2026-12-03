@@ -13,6 +13,7 @@ package shirudo
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,11 +124,12 @@ func TestLoadRules(t *testing.T) {
 
 // fakeNative is a native source with a fixed coverage.
 type fakeNative struct {
-	events chan plane.Event
-	closed bool
+	events   chan plane.Event
+	closed   bool
+	startErr error
 }
 
-func (f *fakeNative) Start(context.Context) error { return nil }
+func (f *fakeNative) Start(context.Context) error { return f.startErr }
 func (f *fakeNative) Events() <-chan plane.Event  { return f.events }
 func (f *fakeNative) Coverage() plane.Coverage    { return plane.Coverage{BufferDropped: 2} }
 func (f *fakeNative) Close() error                { f.closed = true; close(f.events); return nil }
@@ -184,6 +186,28 @@ func TestSourceMergesNativeAndShieldEvents(t *testing.T) {
 	}
 	if len(tapped) == 0 || len(tapped[0].Events) != 12 || tapped[0].Dropped != 1 {
 		t.Fatalf("tap %+v", tapped)
+	}
+}
+
+func TestSourceReadsShieldWhenNativePlaneIsUnavailable(t *testing.T) {
+	export := filepath.Join(t.TempDir(), "export.jsonl")
+	line := strings.Replace(string(fixture(t, "export.jsonl")), `{"truncated":`, `{"dropped":"3","truncated":`, 1)
+	writeFile(t, export, line)
+	native := &fakeNative{events: make(chan plane.Event), startErr: errors.New("cn_proc and fanotify unavailable")}
+	src := NewSource(SourceOptions{Native: native, Mode: "enforce", Rules: liveRules,
+		Export: &ExportReader{Path: export, Trusted: func(string) bool { return true }}})
+	if err := src.Start(context.Background()); err != nil {
+		t.Fatalf("the working Shirudo map cannot run without native Plane C: %v", err)
+	}
+	defer func() { _ = src.Close() }()
+	if got := collect(t, src.Events(), 12); len(got) != 12 {
+		t.Fatalf("Shirudo records: %d", len(got))
+	}
+	cov := src.Coverage()
+	if cov.Backend == nil || cov.Backend.Kind != plane.BackendShirudo || cov.Backend.EventsLost != 3 || !cov.Backend.LossKnown ||
+		!strings.Contains(cov.Backend.FallbackReason, "cn_proc and fanotify unavailable") ||
+		!strings.Contains(strings.Join(cov.Limitations, " "), "cn_proc and fanotify unavailable") {
+		t.Fatalf("degraded native coverage is not named: %+v", cov)
 	}
 }
 
