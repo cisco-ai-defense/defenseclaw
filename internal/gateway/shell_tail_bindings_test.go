@@ -422,6 +422,8 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 	)
 	add("GAP-2780", "ordinary", "", "reverse-top-level-no-effect", `u9=$u8; u8=$u7; u7=$u6; u6=$u5; u5=$u4; u4=$u3; u3=$u2; u2=$u1; u1=${a[0]}; a=("$USER"); `+state(`$u9`))
 	add("GAP-2780", "ordinary", "", "fixed-before-function-read", `a=("$USER"); u=${a[0]}; u=ordinary; f() { `+state(`$u`)+`; }; f`)
+	add("GAP-2810", "ordinary", "", "function-copy-then-fixed", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; `+state(`$u`))
+	add("GAP-2810", "ordinary", "", "nested-function-copy-then-fixed", `a=("$USER"); f() { u=${a[0]}; }; g() { f; }; g; u=ordinary; `+state(`$u`))
 	add("GAP-2781", "marker", "", "login-shell-stdin", "bash -l <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF")
 	add("GAP-2782", "marker", "",
 		"absolute-env-shell", `/usr/bin/env bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,

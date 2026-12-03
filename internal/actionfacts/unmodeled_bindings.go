@@ -102,6 +102,8 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 	fixedAt := map[string][]int{}
 	arrayNames := map[string]bool{}
 	insideDynamic := map[int]bool{}
+	insideLoop := map[int]bool{}
+	sourceFunction := map[int]string{}
 	readFunction := map[int]string{}
 	callFunction := map[int]string{}
 	type callSite struct {
@@ -120,9 +122,17 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 			switch child.(type) {
 			case *syntax.Assign:
 				insideDynamic[int(child.Pos().Offset())] = true
+				if function == "" {
+					insideLoop[int(child.Pos().Offset())] = true
+				} else {
+					sourceFunction[int(child.Pos().Offset())] = function
+				}
 			case *syntax.CallExpr:
 				insideDynamic[int(child.Pos().Offset())] = true
-				if function != "" {
+				if function == "" {
+					insideLoop[int(child.Pos().Offset())] = true
+				} else {
+					sourceFunction[int(child.Pos().Offset())] = function
 					callFunction[int(child.Pos().Offset())] = function
 				}
 			case *syntax.ParamExp:
@@ -280,7 +290,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 		return unmodeledDerivedActive(derivedAt[name], fixedAt[name], int(exp.Pos().Offset()), derivedDynamic[name])
 	}
 	if len(arrayValues) != 0 {
-		if !unmodeledDeriveNames(file, stmtOf, readsUnheld, derived, derivedAt, derivedDynamic, insideDynamic, zsh) {
+		if !unmodeledDeriveNames(file, stmtOf, readsUnheld, derived, derivedAt, derivedDynamic, insideDynamic, insideLoop, sourceFunction, functionCalls, zsh) {
 			mark("T9")
 		}
 	}
@@ -1117,7 +1127,7 @@ func unmodeledDerivedActive(sources, fixed []int, at int, dynamicOrder bool) boo
 		}
 	}
 	for _, pos := range sources {
-		if pos < at && pos > latestFixed {
+		if pos <= at && pos > latestFixed {
 			return true
 		}
 	}
@@ -1127,20 +1137,34 @@ func unmodeledDerivedActive(sources, fixed []int, at int, dynamicOrder bool) boo
 // unmodeledDeriveNames adds names assigned or read from an unheld element.
 // Eight passes cover a bounded chain of copies through reverse-declared
 // functions without scanning unboundedly on the gateway path.
-func unmodeledDeriveNames(file *syntax.File, stmtOf map[syntax.Command]*syntax.Stmt, reads func(*syntax.ParamExp) bool, derived map[string]bool, sources map[string][]int, functionSource map[string]bool, insideDynamic map[int]bool, zsh bool) bool {
+func unmodeledDeriveNames(file *syntax.File, stmtOf map[syntax.Command]*syntax.Stmt, reads func(*syntax.ParamExp) bool, derived map[string]bool, sources map[string][]int, functionSource map[string]bool, insideDynamic, insideLoop map[int]bool, sourceFunction map[int]string, functionCalls map[string][]int, zsh bool) bool {
 	sourceCount := 0
 	mark := func(name string, at int) {
 		derived[name] = true
-		if insideDynamic[at] {
+		positions := []int{at}
+		if function := sourceFunction[at]; function != "" && !insideLoop[at] && len(functionCalls[function]) != 0 {
+			positions = functionCalls[function]
+			for _, callAt := range positions {
+				if insideDynamic[callAt] {
+					functionSource[name] = true
+				}
+			}
+		} else if insideDynamic[at] {
 			functionSource[name] = true
 		}
-		for _, prior := range sources[name] {
-			if prior == at {
-				return
+		for _, pos := range positions {
+			seen := false
+			for _, prior := range sources[name] {
+				if prior == pos {
+					seen = true
+					break
+				}
+			}
+			if !seen {
+				sources[name] = append(sources[name], pos)
+				sourceCount++
 			}
 		}
-		sources[name] = append(sources[name], at)
-		sourceCount++
 	}
 	readsWord := func(word *syntax.Word) bool {
 		hit := false
