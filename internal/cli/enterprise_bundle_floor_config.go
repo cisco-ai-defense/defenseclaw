@@ -33,9 +33,8 @@ import (
 // never edited here; the OSS rollback (upgrade_shim) sets the same keys
 // aside instead.
 //
-// newerConfigKeys is upgrade_shim's NEWER_CONFIG_KEYS, NEWER_CONFIG_SUBTREES
-// and NEWER_ITEM_KEYS, with the first release that has each key: [] is
-// every item of a list and * every entry of a map.
+// newerConfigKeys mirrors the Python upgrade shim's versioned set-aside
+// and refusal lists. [] matches every list item and * matches every map entry.
 // cli/tests/test_upgrade_shim.py keeps the two lists equal.
 var newerConfigKeys = []struct {
 	path  string
@@ -60,8 +59,11 @@ var newerConfigKeys = []struct {
 	{"observability.local.keep_rejected_records", [3]int{1, 0, 10}},
 	{"observability.local.rejected_records_max_rows", [3]int{1, 0, 10}},
 	{"observability.pricing", [3]int{1, 0, 10}},
+	{"observability.pricing.models[].long_context", [3]int{1, 0, 12}},
 	{"observability.tokenomics", [3]int{1, 0, 10}},
 	{"routing.admin", [3]int{1, 0, 10}},
+	{"routing.admin.budgets[].warn_at_percent", [3]int{1, 0, 11}},
+	{"routing.admin.rules[].match.substrate", [3]int{1, 0, 11}},
 	{"routing.allow_user_override", [3]int{1, 0, 10}},
 	{"routing.categories", [3]int{1, 0, 10}},
 	{"routing.classifier", [3]int{1, 0, 10}},
@@ -105,6 +107,7 @@ var newerConfigKeys = []struct {
 	{"substrate.relay_cert_reissue", [3]int{1, 0, 11}},
 	{"substrate.relay_tls", [3]int{1, 0, 11}},
 	{"substrate.secret_templates", [3]int{1, 0, 11}},
+	{"substrate.secrets[].inject.allow_echo", [3]int{1, 0, 11}},
 	{"substrate.self_service_secrets", [3]int{1, 0, 11}},
 	{"enterprise.openshell.allow_downgrade", [3]int{1, 0, 11}},
 	{"ai_discovery.include_skill_content_hashes", [3]int{1, 0, 11}},
@@ -169,9 +172,19 @@ func newerConfigDowngradeRefusal(env *enterpriseunix.Env, version string) error 
 		return nil
 	}
 	list := strings.Join(set, ", ")
+	advice := fmt.Sprintf("Remove %s from the managed config (or the signed bundle) and apply it", list)
+	if slices.ContainsFunc(set, func(key string) bool {
+		return strings.HasPrefix(key, "routing.admin.rules[") && strings.HasSuffix(key, "].match.substrate")
+	}) {
+		advice = "Choose a release that supports the listed settings (the Substrate routing match requires 1.0.11 or later). " +
+			"To install the older release, ask the administrator to edit or remove the listed routing rules and resolve " +
+			"any other unsupported settings in the managed config (or the signed bundle). " +
+			"Removing the Substrate match alone broadens the rule to all callers selected by its other criteria " +
+			"or leaves an invalid empty match. Apply the updated config"
+	}
 	return fmt.Errorf("config_newer_than_release: the managed config sets %s, which DefenseClaw %s does not have: its package would refuse that config only after its files replaced this release's, "+
-		"and leave this device between the two releases. Remove %s from the managed config (or the signed bundle) and apply it (%s ensure --config <file>, or enterprise bundle apply), "+
-		"then install the older package again", list, version, list, gateway)
+		"and leave this device between the two releases. %s (%s ensure --config <file>, or enterprise bundle apply), "+
+		"then install the older package again", list, version, advice, gateway)
 }
 
 // setConfigKeys lists the concrete keys of doc (a decoded config.yaml) that

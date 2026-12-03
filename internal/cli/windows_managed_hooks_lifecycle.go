@@ -357,7 +357,11 @@ func runWindowsManagedHooksLifecycleWithStagedRetire(
 			// back from its ownership record before the snapshot reads it:
 			// the snapshot refused it as an administrator edit and Setup
 			// /repair failed 1603 (GAP-1108). A drop-in it cannot put back is
-			// left to the snapshot, which names the refusal.
+			// left to the snapshot, which names the refusal. A drop-in or
+			// requirements.toml whose access list alone drifted is healed
+			// first, so the snapshot does not refuse DefenseClaw's own bytes
+			// (GAP-2388); this run owns config.yaml and rewrites it itself.
+			_ = healWindowsStandaloneRightsOnlyDrift(windowsRightsOnlyHealScope{actor: windowsRightsOnlyHealBySetup})
 			_, _ = enterprisehooks.RestoreWindowsClaudeManagedPolicyDrift()
 		}
 		current, active, err := enterprisehooks.ReadWindowsClaudeManagedPolicyTargets()

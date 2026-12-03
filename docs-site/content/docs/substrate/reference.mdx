@@ -266,7 +266,7 @@ These refusals come from the cluster or from the launcher:
 
 ### Template flags
 
-`template` commands run on this computer and need no sign-in.
+Starting with DefenseClaw 1.0.12, the release archive `defenseclaw-VERSION-linux-ARCH.tar.gz` contains the statically linked actor kit. Choose the archive for your gateway release and the target actor image architecture (`amd64` or `arm64`). Extract `defenseclaw-actor-hook` and `defenseclaw-actor-relay` from the archive root. From that directory, pass `--hook-binary ./defenseclaw-actor-hook` and `--relay-binary ./defenseclaw-actor-relay` to `template build`.
 
 | Command | Flags that matter |
 |---|---|

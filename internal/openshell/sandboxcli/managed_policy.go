@@ -874,9 +874,12 @@ func (a *App) managedInstallPending(m *sandboxapi.ManagedStatus) bool {
 // text), or from a daemon that has not and the CLI's own view of the account
 // (accountStatus). A closed reason leaves no install recovery step in
 // managed.recovery, and for the profile managed.unavailable is the profile's
-// refusal, not the install text. It is never "", which means sandboxes can
-// run (sandboxapi.ManagedStatus.Unavailable). The keys stay the same, so the
-// schema holds (GAP-2068).
+// refusal, not the install text (Status.ManagedAsOff). While another
+// account holds the gateway, or an older daemon reports sandboxes off under
+// a managed setting, managed.unavailable says that too. It is never "" while
+// sandboxes are off for the account, since "" means they can run
+// (sandboxapi.ManagedStatus.Unavailable, rel-1-0-10:GAP-2110). The keys stay
+// the same, so the schema holds (GAP-2068).
 func neutralStatus(st *sandboxapi.Status) *sandboxapi.Status {
 	if st == nil || st.Managed == nil {
 		return st
@@ -893,12 +896,15 @@ func neutralStatus(st *sandboxapi.Status) *sandboxapi.Status {
 	if off {
 		out.Reason = out.OffMessage()
 	}
-	if kind == sandboxapi.ManagedOffOrganization || kind == sandboxapi.ManagedOffProfile {
+	out.Managed = st.ManagedAsOff()
+	// Both kinds hold only while the daemon gave no reason of its own
+	// (Status.ManagedOff), so no reason is overwritten.
+	if kind == sandboxapi.ManagedOffElsewhere || kind == sandboxapi.ManagedOffSetting {
 		m := *st.Managed
-		if kind == sandboxapi.ManagedOffProfile {
-			m.Unavailable = sandboxapi.AccountNotAllowedReason
+		m.Unavailable = sandboxapi.AccountBusyReason
+		if kind == sandboxapi.ManagedOffSetting {
+			m.Unavailable = sandboxapi.ManagedSettingOffReason
 		}
-		m.Recovery = ""
 		out.Managed = &m
 	}
 	return &out

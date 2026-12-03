@@ -155,13 +155,14 @@ Two rules keep the scopes apart. `openshell.admin` on a laptop refuses the Subst
 
 ### Publish the templates
 
-Build the approved agent images once, sign them with the company attestation key, and publish them to the registry the cluster pulls from:
+Extract the [actor kit binaries](/docs/substrate/reference#template-flags) from the Linux release archive and run `template build` from the directory containing them.
+
+The platform team builds the approved agent images once, signs them with the company attestation key, and publishes them to the registry the cluster pulls from:
 
 ```bash
 defenseclaw substrate template build --connector claudecode --from REGISTRY/harness/claudecode@sha256:... \
-  --to REGISTRY/actors/claudecode:1.0.12 --kit-version 1.0.12 \
-  --hook-binary defenseclaw-actor-hook --relay-binary defenseclaw-actor-relay \
-  --key attestation.key --session-key relay-session.pub
+  --to REGISTRY/actors/claudecode:1.0.12 --hook-binary ./defenseclaw-actor-hook --relay-binary ./defenseclaw-actor-relay \
+  --key attestation.key --session-key relay-session.pub --kit-version 1.0.12
 defenseclaw substrate template verify REGISTRY/actors/claudecode@sha256:... --anchors attestation.pub
 defenseclaw substrate template publish REGISTRY/actors/claudecode@sha256:... TARGET:TAG --anchors attestation.pub \
   --template eng-payments/claude --class microvm

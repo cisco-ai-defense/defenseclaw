@@ -143,9 +143,8 @@ A bundle is signed with `defenseclaw-gateway enterprise bundle sign --platform l
 directory whose `config.yaml` holds `config_version: 9`, `deployment_mode: managed_enterprise` and, for the cluster, only
 `guardrail.profiles` (description and `sandbox`) and `guardrail.profile_assignments` with `match.substrate`. Sign it for
 `--platform linux` only: the other platforms refuse guardrail profiles. The other `sign` flags are the usual ones (`--in DIR`,
-`--out FILE`, `--tenant`, `--version`, `--created-by`, and `--key` with `--key-id`). On a Windows or macOS workstation, run
-`sign` with `DEFENSECLAW_ENTERPRISE_PROFILE=standalone` set: without it, `sign` reads the file as a Secure Client config there
-and refuses `config_version: 9`. For example:
+`--out FILE`, `--tenant`, `--version`, `--created-by`, and `--key` with `--key-id`). `sign` runs the same on a Linux, macOS
+or Windows workstation. For example:
 
 ```yaml
 config_version: 9

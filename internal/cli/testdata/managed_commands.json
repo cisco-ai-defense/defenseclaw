@@ -65,7 +65,7 @@
       "managed_windows": "Offered",
       "per_user": "Linux, macOS, Windows",
       "per_user_path": "substrate setup",
-      "note": "Cluster administrator tools: setup, bundle, template and verify. They read and write the files named on the command line and, for `bundle`, use the administrator's own sign-in, so they need no managed install. The Linux and macOS launcher does not offer them; an administrator runs them with `defenseclaw-gateway` or on their own computer."
+      "note": "Cluster administrator tools: setup, bundle, template, verify and admin. They read and write the files named on the command line and, for `bundle` and `admin`, use the administrator's own sign-in, so they need no managed install. The Linux and macOS launcher does not offer them; an administrator runs them with `defenseclaw-gateway` or on their own computer."
     },
     {
       "command": "defenseclaw guardrail profile explain",

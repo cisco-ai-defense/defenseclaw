@@ -27,6 +27,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/substrate/attest"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/attest/kitspec"
 	"github.com/defenseclaw/defenseclaw/internal/substrate/kit"
+	"github.com/defenseclaw/defenseclaw/internal/version"
 )
 
 // Exit codes.
@@ -257,6 +258,15 @@ func relaySessions(cfg *config.Config, keyArgs []string, issuer, audience, verif
 	return keys, rs, nil
 }
 
+// buildKitVersionDefault is the kit version a template gets when
+// --kit-version is not given: the version of the DefenseClaw that builds
+// it, the same version a controller of this release judges kits by. A
+// fixed "dev" was refused by every released controller (no major.minor),
+// so its agents got no network.
+func buildKitVersionDefault() string {
+	return version.Current().BinaryVersion
+}
+
 func runBuild(ctx context.Context, args []string, stdout io.Writer) (int, error) {
 	fs := flag.NewFlagSet("build", flag.ContinueOnError)
 	var c common
@@ -265,7 +275,7 @@ func runBuild(ctx context.Context, args []string, stdout io.Writer) (int, error)
 		connectorName = fs.String("connector", "claudecode", kit.ConnectorList())
 		from          = fs.String("from", "", "base image (the OpenShell harness image for the connector)")
 		to            = fs.String("to", "", "target repository and tag")
-		kitVersion    = fs.String("kit-version", "dev", "kit version")
+		kitVersion    = fs.String("kit-version", buildKitVersionDefault(), "kit version (default: this DefenseClaw's version)")
 		hookBin       = fs.String("hook-binary", "", "defenseclaw-actor-hook (linux static)")
 		relayBin      = fs.String("relay-binary", "", "defenseclaw-actor-relay (linux static)")
 		keyFile       = fs.String("key", "", "attestation private key (PEM, mode 0600)")

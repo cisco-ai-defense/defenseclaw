@@ -20,7 +20,8 @@ import (
 // TamperedDropIns lists the machine-policy drop-ins DefenseClaw owns whole
 // and published (an ownership record names them) whose bytes are no longer
 // the ones it wrote, or that are gone: the Claude Code managed-settings
-// drop-in and the GitHub Copilot CLI policy.d drop-in. The standalone Unix
+// drop-in, its version floor drop-in and the GitHub Copilot CLI policy.d
+// drop-in. The standalone Unix
 // hook guardian checks them between lifecycle runs, because an edited or
 // deleted drop-in left the hooks off for every user until an administrator
 // ran repair (GAP-1178, GAP-1348). DefenseClaw's part of the shared Codex
@@ -43,6 +44,20 @@ func TamperedDropIns(opts Options) []string {
 		current, exists, err := readPolicyFile(opts, record.Path)
 		if err != nil || !exists || sha256Hex(current) != record.PostimageSHA256 {
 			tampered = append(tampered, record.Path)
+		}
+	}
+	// The Claude Code version floor drop-in is DefenseClaw's whole on Linux
+	// and macOS once a record names it (claudeFloorKeptWhole): an edited or
+	// deleted floor left Claude Code without its minimum version, with
+	// verify green after repair (GAP-2419).
+	if opts.goos() != "windows" {
+		if path, err := ClaudeVersionFloorPath(opts); err == nil {
+			if record, err := loadRecord(opts, claudeVersionFloorRecord); err == nil && publishedByRecord(record, path) {
+				current, exists, err := readPolicyFile(opts, path)
+				if err != nil || !exists || sha256Hex(current) != record.PostimageSHA256 {
+					tampered = append(tampered, path)
+				}
+			}
 		}
 	}
 	return tampered
@@ -98,6 +113,62 @@ func TamperedCodexRequirements(opts Options) (string, bool) {
 	// file; it is still not what DefenseClaw published, and verify fails.
 	if record, err := loadRecord(opts, codexConnector); err == nil && record != nil &&
 		bytes.HasPrefix(current, utf8BOM) != bytes.HasPrefix(record.Preimage, utf8BOM) {
+		return path, true
+	}
+	return "", false
+}
+
+// TamperedOpenCodeConfig reports the managed OpenCode config DefenseClaw
+// published (an ownership record names it) when it no longer carries
+// DefenseClaw's plugin entry as DefenseClaw writes it: the file is gone, it
+// cannot be read as a trusted policy file (a link, or a mode or owner that
+// lets other accounts change it), or it holds no DefenseClaw plugin entry,
+// more than one, or one that names another spec.
+// OpenCode then runs without DefenseClaw for every account until a
+// lifecycle run, so the standalone Unix hook guardian checks it between runs
+// and starts the restore, as for the drop-ins (GAP-2409). An edit of the
+// administrator's own entries or keys alone is not listed: verify reports
+// it, and ensure and repair keep them.
+func TamperedOpenCodeConfig(opts Options) (string, bool) {
+	if opts.PolicyFor(opencodeConnector).Ownership != config.MachinePolicyOwnershipMerge || !opts.openCodeMachineRoute() {
+		return "", false
+	}
+	path, err := OpenCodeManagedConfigPath(opts)
+	if err != nil {
+		return "", false
+	}
+	record, err := loadRecord(opts, opencodeConnector)
+	if err != nil || !publishedByRecord(record, path) {
+		return "", false
+	}
+	current, exists, err := readPolicyFile(opts, path)
+	if err != nil || !exists {
+		return path, true
+	}
+	if record.PostimageSHA256 != "" && sha256Hex(current) == record.PostimageSHA256 {
+		return "", false
+	}
+	// A file that does not parse is the administrator's to fix: ensure and
+	// repair never rewrite it (they report a conflict), so the guardian
+	// would only retry; verify reports it.
+	doc, err := decodeOrderedObject(current)
+	if err != nil {
+		return "", false
+	}
+	owned := 0
+	for _, key := range []string{"plugin", "plugins"} {
+		value, _ := doc.get(key)
+		list, _ := value.([]any)
+		for _, item := range list {
+			if opencodeEntryIsOwned(opts, item) {
+				owned++
+				if item != openCodePluginSpec(opts) {
+					return path, true
+				}
+			}
+		}
+	}
+	if owned != 1 {
 		return path, true
 	}
 	return "", false

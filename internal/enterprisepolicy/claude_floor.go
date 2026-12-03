@@ -321,7 +321,8 @@ func planClaudeVersionFloorFrom(opts Options, sources []claudeSource, higher []h
 	plan := claudeFloorPlan{mode: opts.claudeVersionFloorMode(), floor: claudeVersionFloorFor(opts), path: path, current: current, exists: exists, record: record}
 	plan.owned = plan.exists && plan.record != nil && plan.record.Path == path &&
 		sha256Hex(plan.current) == plan.record.PostimageSHA256 ||
-		claudeFloorAdoptable(opts, plan.record, path, plan.current, plan.exists)
+		claudeFloorAdoptable(opts, plan.record, path, plan.current, plan.exists) ||
+		plan.exists && claudeFloorKeptWhole(opts, plan.record, path)
 	for _, source := range sources {
 		if plan.owned && source.name == path {
 			continue
@@ -353,11 +354,27 @@ func planClaudeVersionFloorFrom(opts Options, sources []claudeSource, higher []h
 	return plan
 }
 
+// claudeFloorKeptWhole reports, on Linux and macOS, a drop-in DefenseClaw's
+// record names: it is DefenseClaw's whole, like the hook drop-in, whatever it
+// holds now. An edit, an emptied file, a delete or a mode or owner change is
+// tampering that the guardian lists (TamperedDropIns) and the next publish
+// puts back, never an administrator floor: taken as one, `{}` removed the
+// floor and repair pinned that view as trusted (GAP-2419). An administrator
+// sets their own value in managed-settings.json, another drop-in or the
+// managed preferences, which withdraws DefenseClaw's, or sets version_floor
+// to report or off. A file under the name with no record of DefenseClaw's
+// stays the administrator's. The Windows lifecycle keeps its own rule.
+func claudeFloorKeptWhole(opts Options, record *ownershipRecord, path string) bool {
+	return opts.goos() != "windows" && publishedByRecord(record, path)
+}
+
 // claudeFloorAdoptable reports a drop-in that DefenseClaw's record names and
 // that holds DefenseClaw's rendering of the current floor, while the record
 // holds another postimage: DefenseClaw replaced the drop-in (a release that
 // raised the floor) and was stopped before it saved the record. The drop-in
-// is DefenseClaw's. Any other change to it makes it the administrator's.
+// is DefenseClaw's. On Windows any other change to it makes it the
+// administrator's; on Linux and macOS claudeFloorKeptWhole keeps a recorded
+// drop-in DefenseClaw's whatever it holds.
 func claudeFloorAdoptable(opts Options, record *ownershipRecord, path string, current []byte, exists bool) bool {
 	if !exists || record == nil || record.Path != path || sha256Hex(current) == record.PostimageSHA256 {
 		return false
@@ -484,8 +501,9 @@ func claudeVersionFloorInPlace(opts Options, plan claudeFloorPlan, rendered []by
 }
 
 // withdrawClaudeVersionFloor removes DefenseClaw's floor drop-in when the
-// file is what DefenseClaw last wrote, and drops the record of one that
-// changed since. Without a record there is nothing of DefenseClaw's to
+// file is what DefenseClaw last wrote; on Windows it drops the record of one
+// that changed since and leaves the file, while on Linux and macOS a recorded
+// drop-in is DefenseClaw's whole and is removed whatever it holds. Without a record there is nothing of DefenseClaw's to
 // withdraw: a file under the drop-in name is the administrator's and stays.
 func withdrawClaudeVersionFloor(opts Options, plan claudeFloorPlan, state *State) error {
 	if plan.record == nil {
@@ -496,9 +514,9 @@ func withdrawClaudeVersionFloor(opts Options, plan claudeFloorPlan, state *State
 
 // removeClaudeVersionFloor removes the floor drop-in DefenseClaw recorded
 // writing (uninstall, retire), while the file is still what DefenseClaw
-// wrote. Without a record, or once the file changed, it is the
-// administrator's (for example the `version-floor` export they deployed) and
-// stays.
+// wrote, or on Linux and macOS whatever a recorded file holds. Without a
+// record (or, on Windows, once the file changed) it is the administrator's
+// (for example the `version-floor` export they deployed) and stays.
 func removeClaudeVersionFloor(opts Options, state *State) error {
 	path, err := ClaudeVersionFloorPath(opts)
 	if err != nil {

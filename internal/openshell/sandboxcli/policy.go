@@ -127,10 +127,11 @@ func (a *App) managedExplainAssumption(ctx context.Context, o PolicyOptions) str
 	return note + "; a running sandbox can match another profile: " + CommandName + " policy explain --sandbox NAME (running: " + shown + ")"
 }
 
-// sandboxMayRunPhase reports a phase of a sandbox that may be running.
+// sandboxMayRunPhase reports a phase of a sandbox that may be running. An
+// unknown phase may be, as lifecycle reads it.
 func sandboxMayRunPhase(phase string) bool {
 	switch strings.ToLower(strings.TrimSpace(phase)) {
-	case "ready", "running", "provisioning", "starting":
+	case "ready", "running", "provisioning", "starting", "unknown":
 		return true
 	}
 	return false

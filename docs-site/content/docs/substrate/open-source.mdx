@@ -195,6 +195,8 @@ Over SSH, or on Linux with no keyring, there is no keychain to ask: set `DEFENSE
 
 ### Build an agent image
 
+Extract the [actor kit binaries](/docs/substrate/reference#template-flags) from the Linux release archive before building the image. Run the following commands from the directory containing the binaries.
+
 Make a signing key once, then build the Claude Code (or Codex) image from the OpenShell harness image for that agent:
 
 ```bash
@@ -203,7 +205,7 @@ defenseclaw substrate template build --connector claudecode \
   --from registry.example.test/harness/claudecode@sha256:... \
   --to registry.example.test/actors/claudecode:1.0.12 \
   --kit-version 1.0.12 \
-  --hook-binary defenseclaw-actor-hook --relay-binary defenseclaw-actor-relay \
+  --hook-binary ./defenseclaw-actor-hook --relay-binary ./defenseclaw-actor-relay \
   --key ./keys/attestation.key \
   --session-key relay-session.pub
 ```
@@ -219,7 +221,7 @@ defenseclaw substrate template build --connector claudecode \
 | `--verify-url` | Where the relay asks the gateway about each session token. Default: the actor listener's `/api/v1/substrate/relay/verify`. A token that doesn't name the agent's own person, or whose sign-in was ended, is refused |
 | `--config`, `--session-issuer` | The relay trusts session tokens of `https://<substrate.services.admin>` from the DefenseClaw config `--config` names, else of the defaults, which name the `defenseclaw-system` namespace. For an install in another namespace, give that install's config or `--session-issuer https://defenseclaw-admin.NAMESPACE.svc.cluster.local`; otherwise the first `run` fails with `the session token was not accepted` |
 
-The relay in the image accepts only session tokens signed with the key you gave. The kits come from the kit generator in the repository (`deploy/images/actor-kit/kitgen`). `--hook-binary` and `--relay-binary` take Linux builds of `cmd/defenseclaw-actor-hook` and `cmd/defenseclaw-actor-relay` from the DefenseClaw source of the same release, for the image's architecture; the release has no download for them. The build scans with skill-scanner and mcp-scanner, so they must be installed where you build: without skill-scanner on `PATH` every skill is blocked with `scanner failed: no verdict`. Run `defenseclaw substrate template build --help` for every flag.
+The relay in the image accepts only session tokens signed with the key you gave. The kits come from the kit generator in the repository (`deploy/images/actor-kit/kitgen`). `--hook-binary` and `--relay-binary` take Linux builds of `cmd/defenseclaw-actor-hook` and `cmd/defenseclaw-actor-relay` from the DefenseClaw source of the same release, for the image's architecture; the Linux release archive contains them. The build scans with skill-scanner and mcp-scanner, so they must be installed where you build: without skill-scanner on `PATH` every skill is blocked with `scanner failed: no verdict`. Run `defenseclaw substrate template build --help` for every flag.
 
 ![defenseclaw substrate template build stopped by the build scan: BLOCKED, the build scan blocked the image because of the MCP server notes in /work/.mcp.json (a template build blocks HIGH findings), the counts of 1 skill and 1 MCP server scanned with 1 high finding, a CLEAN line for the github skill, and the note that the hook files are root-owned](/images/substrate/oss/mcp-build-refused.png)
 

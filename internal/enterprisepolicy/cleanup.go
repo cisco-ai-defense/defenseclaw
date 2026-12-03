@@ -173,6 +173,14 @@ func cleanUserSources(req GuardRequest, backupDir string, first func(hookSource)
 			if err := cleanHermesYAMLSource(scan, source, backupDir, result); err != nil {
 				errs = append(errs, err)
 			}
+		case formatCopilotHookDir:
+			files, problems := scan.copilotHookDirFiles(source)
+			result.Reported = append(result.Reported, problems...)
+			for _, child := range files {
+				if err := cleanJSONSource(scan, child, backupDir, result); err != nil {
+					errs = append(errs, err)
+				}
+			}
 		case formatFlatDir:
 			entries, exists, err := scan.readDir(source.path)
 			if err != nil {

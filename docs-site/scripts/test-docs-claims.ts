@@ -81,6 +81,17 @@ function source(name: string): string {
   return readFileSync(join(repo, name), 'utf8');
 }
 
+describe('Tokenomics seed pricing', () => {
+  it('documents the seeded version and how a long-context tier is priced', () => {
+    const seed = JSON.parse(source('bundles/pricing/default-pricing.json'));
+    const text = page('observability/tokenomics.mdx');
+    assert.ok(text.includes(`seeded table (version \`${seed.version}\`)`));
+    assert.match(text, /over 100,000 input tokens[^.]*entire call[^.]*long-context rates/);
+    assert.match(text, /\| `long_context` \|[^|]*priced at the long-context tier/);
+    assert.doesNotMatch(text, /The table is flat|so its cost here is low/);
+  });
+});
+
 describe('Managed custom rule-pack apply', () => {
   it('describes when ensure keeps the gateway running and when it restarts', () => {
     const hotApply = source('internal/enterpriseunix/hotapply.go')

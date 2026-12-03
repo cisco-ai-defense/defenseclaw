@@ -1539,6 +1539,11 @@ func (l *lifecycle) readGatewayPosture(body []byte) {
 				l.result.AddWarning(codeEnrollmentExcludeUnmatched, warning)
 				continue
 			}
+			// So has an include_users entry that enrolls nobody (GAP-2421).
+			if strings.HasPrefix(warning, enrollmentIncludeWarningPrefix) {
+				l.result.AddWarning(codeEnrollmentIncludeUnmatched, warning)
+				continue
+			}
 			// A warning about a setting ("guardrail: human approval ...")
 			// already names where it is.
 			if !strings.HasPrefix(warning, "guardrail") {
@@ -1600,6 +1605,11 @@ const codeProfileAssignment = "profile_assignment_unmatched"
 const (
 	codeEnrollmentExcludeUnmatched = "enrollment_exclude_unmatched"
 	enrollmentExcludeWarningPrefix = "enterprise.enrollment.exclude_users:"
+	// codeEnrollmentIncludeUnmatched and enrollmentIncludeWarningPrefix
+	// (gateway.EnrollmentIncludeWarningPrefix) are the same for
+	// include_users entries that enroll nobody: root or no account.
+	codeEnrollmentIncludeUnmatched = "enrollment_include_unmatched"
+	enrollmentIncludeWarningPrefix = "enterprise.enrollment.include_users:"
 )
 
 // profileWarningsMax bounds the assignment warnings status and verify list.

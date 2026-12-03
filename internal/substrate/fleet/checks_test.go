@@ -152,9 +152,9 @@ func TestCheckActorRoutes(t *testing.T) {
 
 func TestCheckVersionAndLabel(t *testing.T) {
 	o := healthyCluster()
-	expect(t, CheckVersion(o), Pass, "tested range")
+	expect(t, CheckVersion(o), Pass, "inside substrate.supported_versions (")
 	o.SubstrateVersion = "1.1.0"
-	expect(t, CheckVersion(o), Warn, "outside the tested range")
+	expect(t, CheckVersion(o), Warn, "outside substrate.supported_versions (")
 	o.SupportedVersions = "~1"
 	expect(t, CheckVersion(o), Fail, "supported_versions")
 	o.SubstrateVersion = ""

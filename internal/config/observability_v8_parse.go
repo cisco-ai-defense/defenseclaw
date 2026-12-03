@@ -34,6 +34,10 @@ type ObservabilityV8CompileOptions struct {
 	// it: they check a target device's paths and run as any account, so a
 	// standard user on a managed device cannot read the service data_dir.
 	TolerateDeniedPaths bool
+	// Platform is the target platform of an offline bundle, whose
+	// enterprise profile resolves for it (ParseV8YAMLForPlatform); empty
+	// for a source this host loads.
+	Platform string
 }
 
 type ObservabilityV8CompiledConfig struct {
@@ -57,7 +61,7 @@ func ParseCompileObservabilityV8(
 	data []byte,
 	options ObservabilityV8CompileOptions,
 ) (*ObservabilityV8CompiledConfig, error) {
-	document, err := ParseV8YAML(sourceName, data)
+	document, err := ParseV8YAMLForPlatform(sourceName, data, options.Platform)
 	if err != nil {
 		return nil, err
 	}

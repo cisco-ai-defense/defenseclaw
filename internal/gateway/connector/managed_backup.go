@@ -730,15 +730,8 @@ func codexCopiedHomeNativeCommands(dataDir, configPath string) (map[string]struc
 		return nil, nil
 	}
 	recordPath := managedFileBackupPath(dataDir, "codex", "config.toml")
-	raw, err := os.ReadFile(recordPath)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var backup managedFileBackup
-	if err := json.Unmarshal(raw, &backup); err != nil {
+	backup, found, err := readCodexCopiedHomeBackupRecord(recordPath)
+	if err != nil || !found {
 		return nil, err
 	}
 	if backup.Version != managedBackupVersion || backup.Connector != "codex" || backup.LogicalName != "config.toml" ||
@@ -752,6 +745,25 @@ func codexCopiedHomeNativeCommands(dataDir, configPath string) (map[string]struc
 	oldHome := filepath.Dir(filepath.Dir(backup.Path))
 	oldLauncher := filepath.Join(oldHome, ".local", "bin", windowsHookBinaryName)
 	return codexNativeCommandsForLauncher(oldLauncher), nil
+}
+
+// readCodexCopiedHomeBackupRecord reads the Codex config backup record of the
+// data folder. A record that does not read or is not valid JSON is the
+// data folder's problem, not Codex's config.toml: the error names the record,
+// so the operator does not edit the wrong file.
+func readCodexCopiedHomeBackupRecord(recordPath string) (managedFileBackup, bool, error) {
+	var backup managedFileBackup
+	raw, err := os.ReadFile(recordPath)
+	if os.IsNotExist(err) {
+		return backup, false, nil
+	}
+	if err != nil {
+		return backup, false, fmt.Errorf("read the Codex backup record %s: %w", recordPath, err)
+	}
+	if err := json.Unmarshal(raw, &backup); err != nil {
+		return backup, false, fmt.Errorf("the Codex backup record %s is not valid JSON: %w", recordPath, err)
+	}
+	return backup, true, nil
 }
 
 func codexNativeCommandsForLauncher(oldLauncher string) map[string]struct{} {

@@ -25,6 +25,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 
 	"github.com/spf13/cobra"
@@ -112,13 +113,12 @@ func prepareLauncherRoot(root *cobra.Command) {
 	}
 	root.RemoveCommand(others...)
 	// The substrate launcher only talks to a cluster, so the user's commands
-	// stay; the administrator tools (setup, bundle, template) are not offered
-	// here, as managedCommands says.
+	// stay; the administrator tools (managedCommands' administrator row) are
+	// not offered here.
 	if substrate, _, err := root.Find([]string{"substrate"}); err == nil && substrate != root {
 		var admin []*cobra.Command
 		for _, command := range substrate.Commands() {
-			switch command.Name() {
-			case "setup", "bundle", "template":
+			if slices.Contains(substrateAdminTools(), command.Name()) {
 				admin = append(admin, command)
 			}
 		}

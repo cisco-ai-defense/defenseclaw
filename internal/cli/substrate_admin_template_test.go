@@ -178,7 +178,7 @@ func TestSubstrate_Admin_TemplateHelpIsAnsweredHere(t *testing.T) {
 func TestSubstrate_Admin_TemplateHelpTextsStayWithTheirDefaults(t *testing.T) {
 	// The defaults templatecli declares, as the help states them.
 	want := map[string][]string{
-		"build":   {"(default claudecode)", "(default dev)", "(default high)", "(default 1)", "(default yara)", "(default linux/amd64)"},
+		"build":   {"(default claudecode)", "(default this DefenseClaw's version", "(default high)", "(default 1)", "(default yara)", "(default linux/amd64)"},
 		"verify":  {"(default 0)", "(default linux/amd64)"},
 		"scan":    {"(default yara)", "(default high)"},
 		"publish": {"(default 0)", "(default gvisor)", "(default 1500m)", "(default 1536Mi)", "75"},

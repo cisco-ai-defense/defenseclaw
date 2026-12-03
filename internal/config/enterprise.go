@@ -814,11 +814,16 @@ func (c *Config) SecureClientIntegration() bool {
 // and its pin, the profile pin, enterprise.profile and the OS default. A
 // config whose profile does not resolve fails there.
 func resolvesToSecureClient(cfg *Config, pinnedDeploymentMode string) bool {
+	return resolvesToSecureClientOn(runningV8ProfileHost(), cfg, pinnedDeploymentMode)
+}
+
+// resolvesToSecureClientOn is resolvesToSecureClient on host.
+func resolvesToSecureClientOn(host v8ProfileHost, cfg *Config, pinnedDeploymentMode string) bool {
 	mode := normalizeDeploymentMode(cfg.DeploymentMode)
 	if pinnedDeploymentMode != "" {
 		mode = pinnedDeploymentMode
 	}
-	profile, err := managed.ResolveEnterpriseProfile(runtime.GOOS, mode, os.Getenv(managed.EnterpriseProfileEnv), cfg.Enterprise.Profile)
+	profile, err := managed.ResolveEnterpriseProfile(host.goos, mode, host.getenv(managed.EnterpriseProfileEnv), cfg.Enterprise.Profile)
 	return err == nil && managed.IsSecureClientProfile(profile)
 }
 

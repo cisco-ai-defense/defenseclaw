@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -329,6 +330,16 @@ func (s *session) printHookReach(after *sandboxapi.Sandbox, endedElsewhere bool)
 				a.println(a.style("✗ DefenseClaw refused to start OpenCode; see the launcher message above", ansiRed, ansiBold))
 				return
 			}
+			if s.leftBeforeModelCall(after, code) {
+				// An interactive harness that exits with a plain error status
+				// before its first model call is what leaving Claude Code's
+				// trust question ("No, exit") looks like: nothing says it
+				// failed, so no failure verdict (GAP-2396's Esc twin).
+				a.note("no hook of this session reached DefenseClaw: " + s.harnessName() + " exited with status " + strconv.Itoa(code) +
+					" before it made a model call, as it does when you leave its trust question; if it failed, its output is above, and " +
+					CommandName + " doctor checks the sandbox")
+				return
+			}
 			why := "the harness itself failed (its output is above)"
 			if s.startWhy != "" {
 				why = s.startWhy
@@ -370,6 +381,18 @@ func (s *session) printHookReach(after *sandboxapi.Sandbox, endedElsewhere bool)
 	s.noHooks = true
 	reason := firstNonEmpty(after.Hooks.UnreachableReason, "not one hook request of this session reached DefenseClaw")
 	a.println(a.style("✗ "+hooksWarningText(reason), ansiRed, ansiBold))
+}
+
+// leftBeforeModelCall reports an interactive session whose harness exited
+// with a plain error status (not a signal, a missing or unrunnable program,
+// 126 and up) before it made one model call, with no failed or refused hook
+// and no start failure DefenseClaw found (startWhy): the user may have left
+// the harness's own first question, so the summary claims no failure. A
+// headless harness answers no question, so its error stays a failure.
+func (s *session) leftBeforeModelCall(after *sandboxapi.Sandbox, code int) bool {
+	h := after.Hooks
+	return !s.headless && s.startWhy == "" && code > 0 && code < 126 &&
+		h.NoModelCall && h.HookFailed == 0 && h.IngressRefused == 0
 }
 
 // exit is the status of a finished session: the harness's own, else

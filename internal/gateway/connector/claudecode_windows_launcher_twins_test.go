@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -258,18 +259,23 @@ func claudeCodeWindowsPerUserHandlersGolden(t *testing.T) {
 	}
 }
 
-// symlinkOrSkipWithoutPrivilegeForTest links link to target. A standard
-// Windows account holds no symlink privilege (ERROR_PRIVILEGE_NOT_HELD,
-// 1314): the Limited native leg skips there and the elevated native leg runs
-// the test. Any other failure, and every failure off Windows, fails the test.
-func symlinkOrSkipWithoutPrivilegeForTest(t *testing.T, target, link string) {
+// linkSettingsForTest links link to target. A standard Windows account holds
+// no symlink privilege (ERROR_PRIVILEGE_NOT_HELD, 1314); there the link is a
+// junction to the folder of target, which needs no privilege and is the other
+// link the Windows refusal names ("symbolic link or junction"), so the
+// Limited native leg runs the test too instead of skipping it. Any other
+// failure, and every failure off Windows, fails the test.
+func linkSettingsForTest(t *testing.T, target, link string) {
 	t.Helper()
 	err := os.Symlink(target, link)
 	if err == nil {
 		return
 	}
 	if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
-		t.Skipf("this account holds no Windows symlink privilege; the elevated native leg runs this test: %v", err)
+		if out, jerr := exec.Command("cmd", "/c", "mklink", "/J", link, filepath.Dir(target)).CombinedOutput(); jerr != nil {
+			t.Fatalf("junction %s -> %s: %v: %s", link, filepath.Dir(target), jerr, out)
+		}
+		return
 	}
 	t.Fatal(err)
 }
@@ -299,7 +305,7 @@ func claudeCodeWindowsRefusesLinkedSettings(t *testing.T, conn *ClaudeCodeConnec
 	if present, err := OwnedHooksPresent(conn, opts); present {
 		t.Fatalf("OwnedHooksPresent(linked settings) = %v, %v; want absent", present, err)
 	}
-	if info, err := os.Lstat(settingsPath); err != nil || info.Mode()&os.ModeSymlink == 0 {
+	if info, err := os.Lstat(settingsPath); err != nil || info.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 {
 		t.Fatalf("refused setup replaced the settings link: %v", err)
 	}
 	if after, err := os.ReadFile(target); err != nil || !bytes.Equal(after, before) {

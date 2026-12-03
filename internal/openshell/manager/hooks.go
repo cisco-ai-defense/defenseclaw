@@ -114,6 +114,29 @@ func (m *Manager) ObserveIngress(b sandboxauth.Binding, route sandboxauth.Route)
 	}
 }
 
+// ObserveModelAPIError notes a model API that rejected a sandbox's key, as
+// the harness's own telemetry reported it at the first failed request
+// (sandbox-visibility GAP-0378): the feed and the status name it then, as a
+// StopFailure hook does, which then adds nothing new. It is no hook event:
+// nothing is counted, and the hooks' state stays as it is.
+func (m *Manager) ObserveModelAPIError(d HookDecision) {
+	if !modelKeyRejected(d) {
+		return
+	}
+	m.mu.Lock()
+	b := m.boxes[d.SandboxName]
+	if b == nil || b.rec.BindingID != d.BindingID {
+		m.mu.Unlock()
+		return
+	}
+	rejected, _ := b.observeModelAnswerLocked(d, m.now())
+	m.mu.Unlock()
+	if rejected != "" {
+		m.feed.Publish(sandboxapi.ActivityEvent{Kind: sandboxapi.ActivityFinding, Sandbox: d.SandboxName, Event: d.Event,
+			Severity: "MEDIUM", Reason: sandboxapi.ReasonModelKeyRejected, Message: "⚠ " + rejected})
+	}
+}
+
 // ObserveHookDecision counts every verdict under its hook event, counts
 // tool calls and blocked and asked tool calls for the session summary, puts
 // blocks and asks on the activity feed, and correlates each tool call's pre-tool and post-tool

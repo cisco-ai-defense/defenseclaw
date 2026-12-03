@@ -169,12 +169,17 @@ def test_bool_and_repeatable_flags_have_the_matching_click_shape() -> None:
 
 @pytest.fixture
 def exec_capture(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Capture the exec on every host: Windows runs the gateway instead (its own test below), so pin the POSIX path."""
+    from tests.os_view import os_view
+
     calls: list[list[str]] = []
 
     def fake_execv(path: str, argv: list[str]) -> None:
         calls.append([path, *argv])
 
     monkeypatch.setattr(cmd_substrate, "_execv", fake_execv)
+    monkeypatch.setattr(cmd_substrate, "_run", lambda *_a, **_k: pytest.fail("ran the gateway on the POSIX path"))
+    monkeypatch.setattr(cmd_substrate, "os", os_view("posix"))
     monkeypatch.setattr("defenseclaw.gateway.resolve_gateway_binary", lambda: "/opt/dc/defenseclaw-gateway")
     return calls
 
@@ -259,7 +264,9 @@ def test_the_no_op_mine_flag_is_accepted_but_hidden(sub: str) -> None:
         ["list", "--json"],
     ],
 )
-def test_windows_waits_for_the_gateway_and_keeps_its_exit_code(monkeypatch: pytest.MonkeyPatch, args: list[str]) -> None:
+def test_windows_waits_for_the_gateway_and_keeps_its_exit_code(
+    monkeypatch: pytest.MonkeyPatch, args: list[str]
+) -> None:
     """GAP-2349: on Windows os.execv returns 0 at once, so the stub must run the gateway and exit with its status."""
     from tests.os_view import os_view
 

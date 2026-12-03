@@ -684,7 +684,7 @@ const (
 
 func windowsEnterprisePhaseLines(stderr []byte) []string {
 	const prefix = "DC_LIFECYCLE_PHASE: "
-	var phases, notices []string
+	var phases, notices, steps []string
 	for _, line := range strings.Split(string(stderr), "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		if !strings.HasPrefix(line, prefix) {
@@ -696,14 +696,41 @@ func windowsEnterprisePhaseLines(stderr []byte) []string {
 			}
 			continue
 		}
+		if windowsEnterpriseStepPhaseLine(strings.TrimPrefix(line, prefix)) {
+			if len(line) <= 160 {
+				steps = append(steps, line)
+			}
+			continue
+		}
 		if len(line) <= 160 {
 			phases = append(phases, line)
 		}
 	}
+	if len(steps) > windowsEnterpriseStepPhaseLimit {
+		steps = steps[len(steps)-windowsEnterpriseStepPhaseLimit:]
+	}
 	if len(phases) > 12 {
 		phases = phases[len(phases)-12:]
 	}
-	return append(notices, phases...)
+	return append(append(notices, steps...), phases...)
+}
+
+// windowsEnterpriseStepPhase starts the stage of a phase line that marks a
+// step of the lifecycle ("step: deployment check: services"). The last 12
+// ordinary lines of a compliant ensure were all native process lines, so
+// minutes spent in PowerShell between them could not be placed (GAP-2416).
+// The last windowsEnterpriseStepPhaseLimit step lines are kept wherever they
+// fall, after the notices: a run with more steps keeps its latest ones, which
+// is where a slow last stretch shows.
+const (
+	windowsEnterpriseStepPhase      = "step: "
+	windowsEnterpriseStepPhaseLimit = 24
+)
+
+// windowsEnterpriseStepPhaseLine reports a phase "<timestamp> step: ...".
+func windowsEnterpriseStepPhaseLine(phase string) bool {
+	_, stage, found := strings.Cut(phase, " ")
+	return found && strings.HasPrefix(stage, windowsEnterpriseStepPhase)
 }
 
 // windowsEnterpriseNoticePhaseLine reports a phase "<timestamp> notice: ...".
@@ -999,6 +1026,7 @@ func runWindowsEnterpriseStandaloneAction(
 	}
 	hookRuntimeRepaired := ""
 	claudeDropInRepaired := ""
+	var rightsOnlyHealed []string
 	if action == "repair" && windowsEnterpriseIsElevated() {
 		var hookRuntimeRefusal string
 		hookRuntimeRepaired, hookRuntimeRefusal = repairWindowsEnterpriseHookRuntimeAccessOrRefuse()
@@ -1008,6 +1036,7 @@ func runWindowsEnterpriseStandaloneAction(
 			return finishWindowsEnterpriseStandalone(cmd, opts, result, windowsEnterpriseFailureCodeFor(result))
 		}
 		claudeDropInRepaired = repairWindowsEnterpriseClaudeDropIn()
+		rightsOnlyHealed = repairWindowsEnterpriseRightsOnlyDrift()
 	}
 	var configReplaced []string
 	if action == "repair" || action == "upgrade" {
@@ -1042,6 +1071,7 @@ func runWindowsEnterpriseStandaloneAction(
 	if claudeDropInRepaired != "" {
 		result.Changes = append(result.Changes, claudeDropInRepaired)
 	}
+	result.Changes = append(result.Changes, rightsOnlyHealed...)
 	if len(configReplaced) != 0 {
 		result.Changes = append(result.Changes, configReplaced...)
 	}
@@ -3461,15 +3491,22 @@ func loadWindowsEnterpriseStandaloneConfig(path string) (*config.Config, error) 
 	if _, err := os.Stat(path); err != nil {
 		return nil, err
 	}
-	restore := setTemporaryEnvironment(map[string]string{
-		managed.ConfigPathEnv:            path,
+	restore := setTemporaryEnvironment(windowsStandaloneServiceEnvironment(layout, path))
+	defer restore()
+	return config.LoadManagedFileForLifecycleRecovery(path)
+}
+
+// windowsStandaloneServiceEnvironment is the environment the gateway service
+// and the guardian run with for the installed layout, with configPath as its
+// config.yaml: an administrator's own prompt carries none of it.
+func windowsStandaloneServiceEnvironment(layout managed.StandaloneLayout, configPath string) map[string]string {
+	return map[string]string{
+		managed.ConfigPathEnv:            configPath,
 		"DEFENSECLAW_HOME":               layout.DataDir,
 		managed.DeploymentModeEnv:        managed.DeploymentModeManagedEnterprise,
 		managed.EnterpriseProfileEnv:     managed.ProfileStandalone,
 		managed.WindowsServiceAccountEnv: layout.ServiceUser,
-	})
-	defer restore()
-	return config.LoadManagedFileForLifecycleRecovery(path)
+	}
 }
 
 // windowsEnterpriseConfigAPIPort returns the gateway.api_port of path (the
@@ -5283,6 +5320,7 @@ func runWindowsEnterpriseStandaloneEnsureOnce(
 		if repaired := repairWindowsEnterpriseClaudeDropIn(); repaired != "" {
 			result.Changes = append(result.Changes, repaired)
 		}
+		result.Changes = append(result.Changes, repairWindowsEnterpriseRightsOnlyDrift()...)
 	}
 	var cleanupManifest func()
 	if plan.Action == "install" && strings.TrimSpace(actionOpts.manifestPath) == "" && strings.TrimSpace(actionOpts.mode) == "" {

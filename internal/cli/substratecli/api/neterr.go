@@ -20,7 +20,10 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -31,8 +34,15 @@ import (
 // as for a launcher started from a launchd session with no terminal app
 // (GAP-0431). nc and curl from the same session still connect, because
 // Apple binaries are exempt.
-const macLocalNetworkHint = "; on macOS this is also how Local Network privacy refuses a program it has not allowed: " +
+// macLocalNetworkHint follows "no network route" on macOS, where Local
+// Network privacy refuses a program it has not allowed with the same error
+// as a missing route. curl, an Apple program, is never refused, so curl
+// reaching the address the dial names is what tells the two apart.
+const macLocalNetworkHint = "; if curl reaches that address from this shell, macOS Local Network privacy is refusing %s: " +
 	"allow the app you run defenseclaw from in System Settings > Privacy & Security > Local Network, or run it from Terminal"
+
+// transportGOOS is runtime.GOOS; a test sets it to check the macOS text.
+var transportGOOS = runtime.GOOS
 
 // transportError says in plain words why the cluster could not be reached,
 // and what to check. The cause stays reachable with errors.Is and As.
@@ -63,9 +73,20 @@ func friendlyTransport(host string, err error) error {
 	case errors.Is(err, syscall.ECONNREFUSED):
 		text = "nothing answers at the cluster address"
 	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH):
+		// Name the address the dial used (a name can resolve to an address
+		// other than the one another program reaches) and the system's words.
 		text = "no network route to the cluster address"
-		if runtime.GOOS == "darwin" {
-			text += macLocalNetworkHint
+		var op *net.OpError
+		if errors.As(err, &op) && op.Addr != nil {
+			text += " " + op.Addr.String()
+		}
+		if errors.Is(err, syscall.ENETUNREACH) {
+			text += " (network is unreachable)"
+		} else {
+			text += " (no route to host)"
+		}
+		if transportGOOS == "darwin" {
+			text += fmt.Sprintf(macLocalNetworkHint, transportProgram())
 		}
 	case errors.Is(err, context.DeadlineExceeded), isTimeout(err):
 		text = "the cluster did not answer in time"
@@ -75,6 +96,15 @@ func friendlyTransport(host string, err error) error {
 		text = "the cluster certificate is not trusted"
 	}
 	return &transportError{host: host, text: text, err: err}
+}
+
+// transportProgram is the name of this program, the one Local Network
+// privacy judges (defenseclaw-gateway: the defenseclaw command runs it).
+func transportProgram() string {
+	if exe, err := os.Executable(); err == nil && filepath.Base(exe) != "" {
+		return filepath.Base(exe)
+	}
+	return "defenseclaw-gateway"
 }
 
 func isTimeout(err error) bool {

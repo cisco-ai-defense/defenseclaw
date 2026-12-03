@@ -1537,8 +1537,12 @@ func enterpriseLifecycleArguments(stageRoot string, opts enterpriseSetupOptions)
 		}
 		if opts.Action == "ensure" {
 			// What is left of TIMEOUTSECONDS after the payload checks and
-			// unpacking (GAP-2509).
-			remaining := time.Until(enterpriseSetupLifecycleDeadline(opts, time.Now()))
+			// unpacking (GAP-2509), read on one clock reading: a second
+			// reading made a run without a start time lose a nanosecond of
+			// its limit and one whole second of --timeout-seconds
+			// (rel-1-0-10:GAP-2359).
+			now := time.Now()
+			remaining := enterpriseSetupLifecycleDeadline(opts, now).Sub(now)
 			if seconds := enterpriseEnsureChildTimeoutSeconds(remaining); seconds > 0 {
 				arguments = append(arguments, "--timeout-seconds", strconv.Itoa(seconds))
 			}

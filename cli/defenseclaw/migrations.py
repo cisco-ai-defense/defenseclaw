@@ -4095,7 +4095,7 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
             continue
         if entry[0] != key and not _set_aside_owner_is_there(current, key, items):
             # A key inside a list item or a map value (rel-1-0-10:GAP-0644) goes back only onto
-            # the item it came from: same place, same name. Never onto another model.
+            # the item it came from: same place and identity. Never onto another model.
             moved[key] = value
             continue
         put[key] = value
@@ -4149,7 +4149,12 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
         # Kept in the record (below), named by the item they belonged to, never by an index that moved.
         for key, value in moved.items():
             owner = next((name for item, name in items.items() if key.startswith(item + ".")), "")
-            where = f"the routing model named {owner}" if owner else "its block"
+            if isinstance(owner, dict):
+                where = f"the price row for {owner.get('provider')}/{owner.get('model')}"
+            elif owner and key.startswith("routing.admin.budgets["):
+                where = f"the routing budget {owner}"
+            else:
+                where = f"the routing model named {owner}" if owner else "its block"
             setting = key.rsplit(".", 1)[-1]
             ux.warn(
                 f"Did not put back {setting} of {where} (set aside by the downgrade as {key}): it is gone or "
@@ -4261,20 +4266,18 @@ def _restore_set_aside_keys(data_dir: str, config_path: str) -> None:
 
 
 def _set_aside_owner_is_there(current: object, key: str, items: dict) -> bool:
-    """A set-aside key inside a list item or a map value can go back: its parent is still a
-    mapping, and every list item on the way has the name it had at the downgrade."""
+    """Check that a held key still has a mapping parent and the original list-item identity."""
 
-    from defenseclaw.upgrade_shim import config_value
+    from defenseclaw.upgrade_shim import config_value, list_item_identity
 
     parent = key.rsplit(".", 1)[0]
     if not isinstance(config_value(current, parent), dict):
         return False
-    for item, name in items.items():
-        if key.startswith(item + "."):
-            node = config_value(current, item)
-            if not isinstance(node, dict) or node.get("name") != name:
-                return False
-    return True
+    return all(
+        list_item_identity(item, config_value(current, item)) == identity
+        for item, identity in items.items()
+        if key.startswith(item + ".")
+    )
 
 
 def _seal_windows_hook_credentials(data_dir: str) -> None:

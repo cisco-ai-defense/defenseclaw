@@ -357,6 +357,42 @@ func TestComposeRequiresProductFloorForTokenomics(t *testing.T) {
 	}
 }
 
+func TestComposeRequiresProductFloorForLongContextPricing(t *testing.T) {
+	const pricing = `observability:
+  pricing:
+    version: "2026-12-02.1"
+    models:
+      - provider: anthropic
+        model: claude-haiku-5-5*
+        input_per_mtok: 0.1
+        output_per_mtok: 0.5
+        long_context:
+          above_input_tokens: 100000
+          input_per_mtok: 0.5
+          output_per_mtok: 2.5
+`
+	for _, min := range []string{"1.0.10", "1.0.11", "1.0.12"} {
+		t.Run(min, func(t *testing.T) {
+			root, b := writeBundle(t, bundleConfig(t)+pricing)
+			in := enterprisebundle.ComposeInput{
+				Bundle: b, Root: root, BundleID: tamperBundleID, TenantID: "acme", DeviceGroup: "eng", Version: 5,
+				Platforms: []string{enterprisebundle.PlatformLinux}, CreatedAt: signedAt, CreatedBy: "operator:alice",
+				MinProductVersion: min, ProductVersion: "1.0.12", HostPlatform: enterprisebundle.PlatformLinux, Digester: digester,
+			}
+			_, _, err := enterprisebundle.Compose(context.Background(), in)
+			if min == "1.0.12" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if enterprisebundle.CodeOf(err) != enterprisebundle.CodeConfigInvalid ||
+				!strings.Contains(errString(err), "observability.pricing.models[0].long_context") ||
+				!strings.Contains(errString(err), "--min-product-version 1.0.12") {
+				t.Fatalf("got %v, want config_invalid naming the tier and its minimum release", err)
+			}
+		})
+	}
+}
+
 // A config that sets only 1.0.9 observability keys needs no 1.0.10 floor, and
 // an empty observability block does not either.
 func TestTokenomicsFloorNotRequiredForEarlierObservability(t *testing.T) {

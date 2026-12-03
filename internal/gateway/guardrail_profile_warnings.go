@@ -158,11 +158,13 @@ func sssdADNamesakes(records []enterprisehooks.IdentitySpoolRecord, entry string
 // profile-explain already gave (id.GAP-1264).
 func standaloneProfileWarnings(set *guardrailProfileSet, cfg *config.Config) []string {
 	// An exclude_users entry that matches no account is listed too
-	// (GAP-1111).
+	// (GAP-1111), and an include_users entry that enrolls nobody
+	// (GAP-2421).
+	enrollment := append(enrollmentExcludeWarnings(cfg), enrollmentIncludeWarnings(cfg)...)
 	if set != nil {
-		return append(set.healthProfileWarnings(), enrollmentExcludeWarnings(cfg)...)
+		return append(set.healthProfileWarnings(), enrollment...)
 	}
-	return append(ConfigHILTWarnings(cfg), enrollmentExcludeWarnings(cfg)...)
+	return append(ConfigHILTWarnings(cfg), enrollment...)
 }
 
 // inertHILTWarning uses the same resolved threshold as enforcement. Keep

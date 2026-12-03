@@ -17,14 +17,14 @@ An absent field means DefenseClaw could not establish it safely. Do not infer `i
 | Attribute | Meaning |
 | --- | --- |
 | `user.id` | POSIX effective uid or Windows token SID. |
-| `defenseclaw.user.id_kind` | `posix_uid` or `windows_sid`, set only when the id came from the matching trusted OS source. `oidc_subject` on an [Agent Substrate](/docs/substrate) actor: the subject of an OIDC person the gateway verified, scoped by the issuer it trusts. |
+| `defenseclaw.user.id_kind` | `posix_uid` or `windows_sid`, set only when the id came from the matching trusted OS source. `oidc_subject` on an [Agent Substrate](/docs/substrate) actor: the subject of an OIDC person or workload the gateway verified, scoped by the issuer it trusts. `k8s_user`: the Kubernetes user the gateway verified with a TokenReview, on an open-source cluster with no OIDC provider. |
 | `defenseclaw.user.name` | OS account name without its domain: `alice` for the SSSD account `alice@corp.example.com` or for `CORP\alice`. The qualified form is the principal. Every record of the account carries the same spelling. A local and a directory account with the same bare name differ by `user.id`, `defenseclaw.user.directory` and `defenseclaw.user.domain`. Names in any script are kept. |
 | `defenseclaw.user.email` | Optional connector-account email. Off by default. |
 | `defenseclaw.user.principal` | Directory principal (UPN, Kerberos principal or `DOMAIN\user`), for example `alice@CORP.EXAMPLE.COM`. Sent only with `ai_discovery.include_user_principal`. |
 | `defenseclaw.user.domain` | Directory domain or Kerberos realm. |
 | `defenseclaw.user.directory` | `local`, `ldap`, `active_directory`, `entra_id`, `okta` or `other`. |
 | `defenseclaw.user.tenant_id` | Cloud directory tenant, for an Entra-joined Windows account. |
-| `defenseclaw.user.identity.source` | The OS facility that resolved the directory facts. |
+| `defenseclaw.user.identity.source` | The OS facility that resolved the directory facts. For Agent Substrate, `oidc` is a verified OIDC person, `k8s_token_review` a verified Kubernetes user, and `workload_oidc` a verified OIDC workload. |
 | `defenseclaw.user.principal.assurance` | `verified` when the gateway or the root guardian resolved the facts. `claimed` when only the hook reported them (`defenseclaw.user.identity.source` is then `hook_reported`). |
 | `defenseclaw.session.kind` | `local`, `ssh`, `rdp` or `console`. Reported only when it has the same assurance as the directory facts. Only Linux verifies a session, so Windows and macOS records omit it. |
 | `client.address` | Client address of an SSH or remote session, reported with the session kind. |
@@ -33,7 +33,7 @@ An absent field means DefenseClaw could not establish it safely. Do not infer `i
 | `defenseclaw.guardrail.profile.name`, `.digest`, `.match`, `.matched_group` | The [guardrail profile](/docs/guardrail/user-and-group-policies) that decided the request, its policy digest, why it was chosen, and the matching group. |
 | `defenseclaw.user.group_count` | On the `identity.observed` record only: how many groups the user has, never their names. |
 
-The directory fields come only from the operating system; DefenseClaw never calls an identity provider. See [How DefenseClaw knows who a user is](/docs/enterprise/identity/sources) and [Identity and authentication](/docs/enterprise/identity).
+For host users, the operating system supplies the directory fields. For Agent Substrate actors, the gateway reads identity facts from the verified sign-in bound to the actor. See [How DefenseClaw knows who a user is](/docs/enterprise/identity-sources) and [Identity and authentication](/docs/enterprise/identity-and-authentication). The Secure Client profile emits none of the directory, session, agent identity or profile attributes.
 
 ## Attribution, not authorization
 
