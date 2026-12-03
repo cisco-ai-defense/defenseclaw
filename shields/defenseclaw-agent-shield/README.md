@@ -65,6 +65,11 @@ own Shirudo key. DefenseClaw ships no signed shield and holds no Shirudo key.
   tamper-proof.
 - Linux only, on a Shirudo-enforcing kernel. Container sandboxes are not
   supported on such hosts.
+- DefenseClaw's file coverage status assumes Shirudo's default five-second
+  map export timer. It treats a shield export older than ten seconds as
+  unknown. If you lengthen the timer interval, status may show file coverage
+  as unknown between exports while the shield remains loaded. Keep the
+  default timer interval for this Preview feature.
 
 The BPF programs carry the license string `Dual BSD/GPL`; this directory is
 `GPL-2.0 OR BSD-2-Clause`. Building it needs clang and LLVM 23 and the
