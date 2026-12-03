@@ -180,6 +180,9 @@ type trustedActionRequest struct {
 	// reading records its alias change (aliasPending), a twin records none
 	// (GAP-2204).
 	aliasTwin bool
+	// paramsAlternativeTwin keeps each ambiguous params/envelope reading from
+	// enumerating the same alternatives again.
+	paramsAlternativeTwin bool
 	// ManagedInstall is set for a call judged by a managed enterprise install:
 	// content the rules could not prove is judged as the strict tier judges it,
 	// because a managed device fails closed.

@@ -1217,6 +1217,21 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 	// bounds is also judged on bounded projections and gets the unknown tier,
 	// never a silent allow (substrate-1:GAP-1096).
 	findings = overBoundToolArgsFindings(ctx, action, findings, mcpServer, secureClient)
+	if !action.paramsAlternativeTwin && !actionfacts.KnownTool(action.Input.Tool) {
+		alternatives, cut := paramsAlternativeArgs(action.Input.Args)
+		for _, args := range alternatives {
+			view := action
+			view.Input.Args = args
+			view.LegacyText = string(args)
+			view.paramsAlternativeTwin, view.aliasTwin = true, true
+			view.aliasPending, view.conflictSource, view.guestMemo = nil, nil, nil
+			view.record, view.recordTelemetry = nil, nil
+			findings = withOverLimitTwinFindings(findings, genericTextWindowsTwinProven(trustedToolCallFindings(ctx, view, mcpServer, secureClient)))
+		}
+		if cut {
+			findings = withUnknownFinding(findings, boundedTruncatedFinding(bounded.Of(bounded.Depth), action.EnforcementCapable))
+		}
+	}
 	for _, nested := range windowsNestedReadings(action) {
 		// A statement the call runs inside a subexpression, an operand, a
 		// loop body or a powershell -c or cmd /c script is judged by the
