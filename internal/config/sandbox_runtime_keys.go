@@ -36,6 +36,7 @@ import (
 // Sandbox runtimes (runtimes values).
 const (
 	SandboxRuntimeOpenShell = "openshell"
+	SandboxRuntimeBox       = "box"
 	SandboxRuntimeSubstrate = "substrate"
 )
 
@@ -77,9 +78,9 @@ func (a *SandboxAdminConfig) validateRuntimeKeys(prefix string) error {
 	}
 	for i, rt := range a.Runtimes {
 		switch rt {
-		case SandboxRuntimeOpenShell, SandboxRuntimeSubstrate:
+		case SandboxRuntimeOpenShell, SandboxRuntimeBox, SandboxRuntimeSubstrate:
 		default:
-			check(fmt.Errorf("%s.runtimes[%d]: %q must be openshell or substrate", prefix, i, rt))
+			check(fmt.Errorf("%s.runtimes[%d]: %q must be openshell, box, or substrate", prefix, i, rt))
 		}
 	}
 	check(validateOpenShellEnum(prefix+".sandbox_class", a.SandboxClass, true, SubstrateSandboxGVisor, SubstrateSandboxMicroVM))
@@ -273,7 +274,7 @@ func minGoDuration(a, b string) string {
 }
 
 // AllowsRuntime reports whether the floor lets an agent use runtime rt
-// (openshell or substrate): unset runtimes allows both.
+// (openshell, box, or substrate): unset runtimes allows every registered backend.
 func (a SandboxAdminConfig) AllowsRuntime(rt string) bool {
 	return a.Runtimes == nil || containsFold(a.Runtimes, rt)
 }

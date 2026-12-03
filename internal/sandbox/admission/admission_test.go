@@ -77,13 +77,17 @@ func TestCheckPolicySourcesOnlyJudgesMounts(t *testing.T) {
 
 func TestBoxRuntimeAdmissionUsesResolvedFloor(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		runtimes []string
-		refused  bool
+		name             string
+		runtimes         []string
+		boxRefused       bool
+		openShellRefused bool
 	}{
-		{"unset", nil, false},
-		{"openshell only", []string{config.SandboxRuntimeOpenShell}, true},
-		{"substrate only", []string{config.SandboxRuntimeSubstrate}, true},
+		{"unset", nil, false, false},
+		{"box only", []string{"box"}, false, true},
+		{"openshell and box", []string{config.SandboxRuntimeOpenShell, "box"}, false, false},
+		{"openshell only", []string{config.SandboxRuntimeOpenShell}, true, false},
+		{"substrate only", []string{config.SandboxRuntimeSubstrate}, true, true},
+		{"invalid near miss", []string{"boox"}, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config.DefaultConfig()
@@ -93,14 +97,14 @@ func TestBoxRuntimeAdmissionUsesResolvedFloor(t *testing.T) {
 				t.Fatal(err)
 			}
 			refusal := CheckBoxRuntime(eff)
-			if (refusal != nil) != tc.refused {
-				t.Fatalf("Box refusal = %v, want refused %v", refusal, tc.refused)
+			if (refusal != nil) != tc.boxRefused {
+				t.Fatalf("Box refusal = %v, want refused %v", refusal, tc.boxRefused)
 			}
 			if refusal != nil && (refusal.Code != sandboxapi.ReasonBackendNotSetUp || refusal.Backend != sandboxbackend.Box) {
 				t.Fatalf("wrong Box refusal: %+v", refusal)
 			}
-			if CheckRuntime(eff, sandboxbackend.OpenShell) != nil && tc.name != "substrate only" {
-				t.Fatal("OpenShell benign control refused")
+			if refused := CheckRuntime(eff, sandboxbackend.OpenShell) != nil; refused != tc.openShellRefused {
+				t.Fatalf("OpenShell refusal = %v, want refused %v", refused, tc.openShellRefused)
 			}
 		})
 	}

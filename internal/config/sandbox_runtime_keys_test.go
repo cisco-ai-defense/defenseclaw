@@ -26,6 +26,21 @@ import (
 	"time"
 )
 
+func TestSandboxAdminBoxRuntimeFloor(t *testing.T) {
+	for _, runtimes := range [][]string{{"box"}, {"openshell", "box"}} {
+		admin := SandboxAdminConfig{Runtimes: runtimes}
+		if err := admin.validateRuntimeKeys("sandbox.admin"); err != nil {
+			t.Fatalf("explicit Box runtime floor %v was refused: %v", runtimes, err)
+		}
+		if !admin.AllowsRuntime("box") || admin.AllowsRuntime("substrate") {
+			t.Fatalf("runtime floor %v did not isolate Box: %+v", runtimes, admin)
+		}
+	}
+	if (SandboxAdminConfig{Runtimes: []string{"openshell"}}).AllowsRuntime("box") {
+		t.Fatal("an explicit OpenShell-only floor admitted Box")
+	}
+}
+
 func TestSandboxRuntimeKeysValidate(t *testing.T) {
 	cases := []struct {
 		name string
@@ -35,7 +50,7 @@ func TestSandboxRuntimeKeysValidate(t *testing.T) {
 		{"valid", SandboxAdminConfig{Runtimes: []string{"substrate"}, SandboxClass: "microvm", IdleSuspendAfter: "15m",
 			UnattendedAsks: "queue", AskTimeout: "2h", ActorSecrets: []string{"db-password"}}, ""},
 		{"empty runtimes", SandboxAdminConfig{Runtimes: []string{}}, "sandbox.runtimes: an empty list is refused"},
-		{"bad runtime", SandboxAdminConfig{Runtimes: []string{"docker"}}, `sandbox.runtimes[0]: "docker" must be openshell or substrate`},
+		{"bad runtime", SandboxAdminConfig{Runtimes: []string{"docker"}}, `sandbox.runtimes[0]: "docker" must be openshell, box, or substrate`},
 		{"bad class", SandboxAdminConfig{SandboxClass: "kata"}, `sandbox.sandbox_class "kata" must be one of gvisor, microvm`},
 		{"bad asks", SandboxAdminConfig{UnattendedAsks: "allow"}, `sandbox.unattended_asks "allow" must be one of deny, queue`},
 		{"short idle", SandboxAdminConfig{IdleSuspendAfter: "30s"}, `sandbox.idle_suspend_after "30s" must be at least 1m`},

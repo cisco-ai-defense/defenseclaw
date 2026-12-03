@@ -448,7 +448,7 @@ cases:
 
   - name: profile-invalid-runtime
     valid: false
-    error: 'sandbox.runtimes[1]: "docker" must be openshell or substrate'
+    error: 'sandbox.runtimes[1]: "docker" must be openshell, box, or substrate'
     source: |
       config_version: 9
       guardrail:

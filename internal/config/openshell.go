@@ -521,8 +521,8 @@ type SandboxAdminConfig struct {
 	// unset, so the floor digest of a floor without them is unchanged.
 
 	// Runtimes lists the sandbox runtimes the subject's agents may use:
-	// openshell (a sandbox on the computer) and substrate (an Agent
-	// Substrate actor). Unset allows both; profiles intersect it. With
+	// openshell or box (sandboxes on the computer) and substrate (an Agent
+	// Substrate actor). Unset allows every registered runtime; profiles intersect it. With
 	// required_for, runtimes: [substrate] points a refused host run to
 	// `defenseclaw substrate run` and refuses an OpenShell sandbox.
 	Runtimes []string `mapstructure:"runtimes" yaml:"runtimes,omitempty" json:",omitempty"`
