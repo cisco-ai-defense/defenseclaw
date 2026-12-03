@@ -15,7 +15,9 @@ keywords:
 Linux, standalone enterprise profile, computers that run [Tetragon](https://tetragon.io). macOS and Windows accept and ignore the `enterprise.kernel` block. The open-source per-user product never connects to Tetragon.
 </Callout>
 
-`enterprise.kernel` is the current config block. The older `enterprise.tetragon` name and `enterprise linux tetragon` commands remain accepted until 1.2.0. Do not set both blocks. [Shirudo](/docs/enterprise/shirudo) is a Preview backend for hosts that enforce signed BPF programs.
+<Callout title="Names" type="info">
+`enterprise.kernel` is the current config block, and the commands are `enterprise linux kernel ...`. The older `enterprise.tetragon` block and `enterprise linux tetragon ...` commands remain accepted until 1.2.0: a config with only the older block runs as before, and the older commands print a one-line note. A config that writes both blocks is refused. Managed configs stay on `config_version: 9` in this release, so the block keeps the name you write. Before rolling back to a release earlier than 1.0.12, write the block as `enterprise.tetragon` without `backend` and `controls`; the rollback refuses `enterprise.kernel`. `enterprise.kernel.backend` selects Tetragon, [Shirudo](/docs/enterprise/shirudo) (Preview), or native observation. A named backend that is unavailable is never replaced silently; status explains why no kernel control loaded.
+</Callout>
 
 DefenseClaw's root sensor helper can read your Tetragon's events as Plane C's record of what AI agents did on the computer. It also reports the events of *your own* Tetragon policies when they hit an AI agent. Only when you approve it, it denies three fixed actions in the kernel.
 
@@ -357,6 +359,34 @@ Once a ring enforces, `status` shows each user as enforcing, in monitor mode bec
 
 ![tetragon verify --ready-for enforce on the computer that enforces: every check passes, the burn-in table for burn_in 0 with the hits of two users, and the closing line that one of three users is enforced, two stay in monitor without a deny anchor, alice (uid 1001) holds the deny anchor as the lowest uid with a native agent install, and enrollment.exclude_users moves it](/images/tetragon/terminal-tetragon-verify-enforce-holder.png)
 
+### Opt-in controls (Preview)
+
+Two additional controls are off by default. Enabling either changes the `kernel_policy` digest, so an enforcing computer returns to monitor mode until you approve the new digest in `enforce_ack`. Every enrolled user burns in again. These controls cover only processes an agent starts and their children, such as a shell command, script or CLI. They do not deny the agent process itself; the agent's own file tools and provider login remain hook decisions.
+
+```yaml
+enterprise:
+  kernel:
+    mode: enforce
+    controls:
+      - kernel.credential_file_read
+      - kernel.agent_hook_config_write
+```
+
+| Control | Rule | What a process the agent starts cannot do |
+| --- | --- | --- |
+| `kernel.credential_file_read` | `PATH-AWS-CREDS`, `PATH-AWS-CONFIG`, `PATH-KUBE`, `PATH-DOCKER`, `secrets.cloud_credential_read` | Open `~/.aws/credentials`, `~/.aws/config`, the gcloud application default credentials and token databases, Azure token caches, `~/.kube/config` or `~/.docker/config.json` by another path or tool, or hard-link or rename one or its containing folder to read it under another name. Individual parts such as `kernel.credential_file_read.kube` can also be selected. |
+| `kernel.agent_hook_config_write` | `tamper.agent_hook_config_write` | Write, truncate, delete, hard-link, rename or symlink an agent's hook or settings file, or rename a folder containing a protected per-user file. This covers per-user files under the home and project files such as `.claude/settings.json`, `.github/copilot/settings.json` and `.kiro/hooks/defenseclaw.json`. Links inside the home leading to those files cannot be removed or replaced. |
+
+Things to know before enabling them:
+
+- A CLI an agent starts is a descendant too. With `kernel.credential_file_read` on, an agent-run `aws`, `gcloud`, `az`, `kubectl` or `docker` cannot read those files. Measure would-block hits in `observe` first.
+- `~/.npmrc` and `~/.netrc` remain hook rules; they are not in this control's file set.
+- A process outside the agent's process tree, such as a command handed to an existing `tmux` server or user systemd manager, is not covered.
+- Like the built-in controls, they deny only for action-mode connectors on Linux with Tetragon 1.7.x and BPF LSM.
+- `kernel.agent_hook_config_write` can prevent an agent-run folder removal when that folder holds a protected hook or settings file. Renaming a project folder itself is not denied.
+- Deleting a `defenseclaw-controls-*` policy with `tetra` also stops its `defenseclaw-descendants-*` policy until the intent changes.
+- **Before downgrading below 1.0.12**, remove `controls` and apply the config, then check that `enterprise linux kernel status` lists no `defenseclaw-descendants-*` policy. Older helpers cannot remove those policies.
+
 ### What tetragon verify checks
 
 In order: Tetragon is installed and running, its API is a root-owned unix socket, its version is in the window for the mode, the helper's stream is connected (not on the `cn_proc` fallback), the metrics and health listeners are on loopback, Plane C is on and the gateway records it, and your policies are counted.
@@ -516,6 +546,11 @@ Time accrues only while that user's anchored agent runs, every live session of t
 **Fix.** End the extra sessions, end the pause, or wait.
 
 **Check.** The user's row and reason in `status`, and the estimate in `verify --ready-for enforce`.
+</Accordion>
+<Accordion title="kernel_protected_name_symlinked appears in status">
+A symlink on the way to an opt-in hook or settings file lies outside the home or inside a folder the controls do not cover. The target file is protected, but a process the agent starts could remove or replace the link.
+
+**Fix.** Replace the link with the file itself.
 </Accordion>
 <Accordion title='"Events lost" reads unknown'>
 Tetragon's metrics listener is not on loopback, or Tetragon is 1.6.x.

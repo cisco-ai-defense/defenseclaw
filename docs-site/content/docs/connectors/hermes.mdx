@@ -105,7 +105,9 @@ In these releases (`2026.7.20` up to `2026.9.7`), the TUI (`hermes --tui`) and d
 | `pre_llm_call`, `pre_verify` | No | No | `pre_llm_call` can add context; `pre_verify` can continue its bounded verification loop. |
 | Every other registered event | No | No | Attributed audit only. |
 
-- Hermes has no hook that stops a prompt. A matching prompt reaches the model; tool-call rules still block.
+- Hermes 0.22.6 and later can end a whole turn when a `pre_llm_call` hook answers with a block. The DefenseClaw Secure Client hook refuses prompt-event blocks so a prompt can reach the model; tool-call rules still block before execution.
+- Some turns run no shell hook: a managed troubleshooting worker from 0.22.3, a hosted sandbox scope, or a profile a plugin runs on another backend from 0.23.2. DefenseClaw does not see those turns.
+- A running `hermes gateway` rereads hooks about every 30 seconds from 0.22.3, so setup and teardown reach it without a restart. A running CLI keeps the hooks it started with until it restarts.
 - The Hermes TUI does not show the hook message and may show only the model's summary ([agent messages that are not from DefenseClaw](/docs/known-limits#agent-messages-that-are-not-from-defenseclaw)).
 
 ### Native ask
@@ -237,7 +239,7 @@ DefenseClaw builds a Hermes overlay image; nothing on your host changes. `defens
 | Fail closed | The sandbox hook prints a Hermes block directive on every failure, well inside the 30-second timeout. |
 | Blocks on screen | A root-owned module prints the reason under `preparing terminal…`, for example `┊ ✗ terminal blocked: DefenseClaw policy blocked this action (rule <ID>: <title>). …`, only to a terminal. The model gets the same reason. |
 | Interface | Hermes 0.19.0 runs tools in its TUI, dashboard chat and `hermes serve` without the hooks, so the sandbox keeps Hermes on its classic interface: a start Hermes would run as its TUI is refused, and the managed layer pins `display.interface: cli` and `HERMES_TUI=0`. An agent can start a second Hermes from a tool call, skipping the launcher checks; DefenseClaw judges that call first and hook-silence detection is the backstop. `execute_code` is off; a script the agent writes and runs is judged by the command that starts it. |
-| Install pin | Hermes Agent 0.19.0 from PyPI as a root-owned `uv tool` on a private CPython 3.12.13. The build refuses a version outside `>=0.19.0,<0.22.0`. |
+| Install pin | Hermes Agent 0.19.0 from PyPI as a root-owned `uv tool` on a private CPython 3.12.13. The build refuses a version outside `>=0.19.0,<0.23.6`. |
 | Model access | `defenseclaw-openai` or the regional `defenseclaw-bedrock-mantle-openai-<region>` through the managed `defenseclaw` provider (`--provider defenseclaw -m <model>`), or `defenseclaw-anthropic` through the built-in `anthropic` provider. Keys are OpenShell placeholders valid only at the endpoint. `sandbox run hermes` picks the first set of `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and `AWS_BEARER_TOKEN_BEDROCK` (`--llm` picks one). The curated provider profiles with a hosted model are **Preview**. |
 | Model limit | On the Bedrock-Mantle `defenseclaw-openai` route, sandboxed Hermes 0.19.0 cannot call `openai.gpt-5.6-luna`: the provider answers HTTP 400 `validation_error` (`model not supported on this route`), although `GET /v1/models` lists it. This is a provider limit, not a DefenseClaw block; use another sandbox model or a host route. |
 | Launch flags | Skip-permissions adds `--yolo`; `--safe` drops it and every prefix Hermes accepts. A headless run is `-- chat -q "TEXT"` after `sandbox run hermes`. |
