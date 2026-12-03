@@ -100,7 +100,9 @@ func WindowsAttackToolPowerShellDataOnly(input Input) bool {
 	}
 	trimmed := strings.TrimSpace(source)
 	assignment := windowsAttackAssignment.FindString(trimmed)
-	if !(assignment != "" && strings.HasPrefix(strings.TrimSpace(trimmed[len(assignment):]), "@{")) &&
+	hashtableAssignment := assignment != "" &&
+		strings.HasPrefix(strings.TrimSpace(trimmed[len(assignment):]), "@{")
+	if !hashtableAssignment &&
 		!strings.HasPrefix(trimmed, "<#") &&
 		!strings.Contains(source, "`\n") && !strings.Contains(source, "`\r\n") {
 		return false
