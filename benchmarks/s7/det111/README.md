@@ -17,7 +17,8 @@ Test-only. Nothing here changes a verdict.
   (`DET111_BENIGN_CASES`: a deterministic sample of the owner transcript corpus, never committed; without it the allow rows of the corpus files, sampled by `DET111_BENIGN`). Each attack variant has a benign twin (same spelling, non-protected target).
 - `det111-run-v5.sh <outdir> [shards]`: builds the test binary and runs the shards in parallel on a build box (run it through
   `DCB_BOX=<box> dcb <worktree> '...'`). Last line `DET111RUN rows=N lines=N errors=N shards=N bad=N sha=<sha> dirty=<0|1>`;
-  exit 1 when a shard failed, a shard printed no `DET111_ROWS` line or no rows were written.
+  exit 1 when a shard failed, a shard printed no `DET111_ROWS` line, its trailer or parsed rows disagree with its log,
+  or no rows were written. A failed shard is retained for inspection and is not retried.
 - `det111cmp.py`: `props RUN` (generator properties inside one run), `cmp HEAD BASE` (weaker/stronger rows per tier, benign
   raises, missing rows), `all HEAD BASE` (both, one verdict line `DET111CMP PASS|FAIL|NOT-READY ...`), `seeds RUN`
   (corpus ids that alert or block). Exit 0 PASS, 1 FAIL, 2 NOT-READY (a missing or unreadable row never passes).
@@ -45,6 +46,7 @@ The bar (det111-bar-v*.sh) still copies its pinned kit over these paths at run t
   reference run named in `DET111_REFS="t20=<dir>,t21f=<dir>,t23b=<dir>"`. `<indir>` must hold exactly the bytes in
   `gen-inputs-v1.sha256` (checked first; anything else is NOT-READY). `<outdir>/kit.txt` records the kit hash and the
   head sha: put both in the testctl row. Last line `DET111GEN PASS|FAIL|NOT-READY ...`; exit 0, 1 or 2.
+  It checks free space on the output filesystem before starting. `DET111_MIN_FREE_GB` changes the default 20 GiB floor.
   The run uses a TMPDIR of its own next to `<outdir>`, so a box guard that sweeps the shared temp folder cannot
   change verdicts mid-run (GAP-2113).
 - `openloop-quiet-gate.sh <gateway test binary> [tries] [pause]`: the fail-closed step for the open-loop latency tests

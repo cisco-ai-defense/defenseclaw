@@ -39,6 +39,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -56,6 +57,22 @@ import (
 // det111Esc keeps a value on one tab-separated line.
 func det111Esc(s string) string {
 	return strings.NewReplacer("\\", "\\\\", "\t", "\\t", "\n", "\\n", "\r", "\\r").Replace(s)
+}
+
+// det111WriteRow reports a short write as an error even for writers that do not.
+func det111WriteRow(w io.Writer, key, tier, route, verdict string) error {
+	return det111WriteLine(w, fmt.Sprintf("%s|%s|%s|%s\n", key, tier, route, verdict))
+}
+
+func det111WriteLine(w io.Writer, line string) error {
+	n, err := io.WriteString(w, line)
+	if err != nil {
+		return err
+	}
+	if n != len(line) {
+		return io.ErrShortWrite
+	}
+	return nil
 }
 
 func det111Verdict(out map[string]any) string {
@@ -193,7 +210,9 @@ func det111BuildRows(t *testing.T, layout det111Layout) []det111Row {
 		t.Fatalf("DET111_CASES: %v", err)
 	}
 	if out := os.Getenv("DET111_OUT"); len(skipped) > 0 {
-		_ = os.WriteFile(out+".skipped", []byte(strings.Join(skipped, "\n")+"\n"), 0o644)
+		if err := os.WriteFile(out+".skipped", []byte(strings.Join(skipped, "\n")+"\n"), 0o644); err != nil {
+			t.Fatalf("DET111 skipped rows: %v", err)
+		}
 	}
 	var rows []det111Row
 	if gens["corpus"] {
@@ -304,22 +323,35 @@ func TestDET111Probe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	closed := false
+	defer func() {
+		if !closed {
+			if err := f.Close(); err != nil {
+				t.Fatalf("DET111 close rows: %v", err)
+			}
+		}
+	}()
 	norm := func(s string) string { return strings.ReplaceAll(s, layout.Root, "$T") }
 	written, errs := 0, 0
+	rowTest := t
 	emit := func(r det111Row, tier, route, v string) {
+		if err := det111WriteRow(f, r.Key, tier, route, norm(v)); err != nil {
+			rowTest.Fatalf("DET111 write row %s/%s/%s: %v", r.Key, tier, route, err)
+		}
+		written++
 		if strings.HasPrefix(v, "error") {
 			errs++
 		}
-		fmt.Fprintf(f, "%s|%s|%s|%s\n", r.Key, tier, route, norm(v))
-		written++
 	}
 	started := time.Now()
 	for _, fl := range flavors {
 		for _, p := range gap0437Packs {
 			fl, p := fl, p
+			parentTest := rowTest
 			// One subtest per flavor and tier: the servers (a store each) are released when it ends.
 			t.Run(fmt.Sprintf("windows=%t/%s/%s", fl.windows, p.name, filepath.Base(strings.ReplaceAll(fl.home, "\\", "/"))), func(t *testing.T) {
+				rowTest = t
+				defer func() { rowTest = parentTest }()
 				det111SetFlavor(t, fl.windows, fl.home)
 				handlers, stores := det111Handlers(t, p)
 				var proxy *GuardrailProxy
@@ -337,6 +369,16 @@ func TestDET111Probe(t *testing.T) {
 				det111TrimWAL(stores)
 			})
 		}
+	}
+	if err := det111WriteLine(f, fmt.Sprintf("#DET111_TRAILER rows=%d lines=%d errors=%d shard=%d/%d\n", kept, written, errs, shard, shards)); err != nil {
+		t.Fatalf("DET111 write trailer: %v", err)
+	}
+	if err := f.Sync(); err != nil {
+		t.Fatalf("DET111 sync rows: %v", err)
+	}
+	closed = true
+	if err := f.Close(); err != nil {
+		t.Fatalf("DET111 close rows: %v", err)
 	}
 	if err := os.WriteFile(outPath+".meta", []byte(meta.String()), 0o644); err != nil {
 		t.Fatal(err)
