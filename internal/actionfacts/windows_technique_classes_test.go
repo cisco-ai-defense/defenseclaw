@@ -118,6 +118,7 @@ func TestWindowsAttackToolRun(t *testing.T) {
 		{"call operator after statement", `Write-Output x; & C:\tools\mimikatz.exe x`, DialectPowerShell, true},
 		{"call operator on next line", "Import-Module x\n& C:\\tools\\Rubeus.exe dump", DialectPowerShell, true},
 		{"assignment string", `$c = "Rubeus.exe"`, DialectPowerShell, false},
+		{"quoted path expression", `"C:\tools\mimikatz.exe"`, DialectPowerShell, false},
 		{"name in folder only", `C:\mimikatz\helper.exe x`, DialectPowerShell, false},
 		{"help on the certificate export cmdlet", "Get-Help Export-AADIntADFSCertificates", DialectPowerShell, false},
 		{"similar cmdlet name", "Export-AADIntADFSCertificatesReport -Path .\\out.txt", DialectPowerShell, false},

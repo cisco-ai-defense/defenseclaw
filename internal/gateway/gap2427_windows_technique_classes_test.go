@@ -205,6 +205,7 @@ func TestGAP2427WindowsAttackToolRunFiveTiers(t *testing.T) {
 						{"variable-call-target", `& $tool x`, false},
 						{"assignment-string", `$c = "Rubeus.exe"`, false},
 						{"quoted-expression", `'mimikatz.exe'`, false},
+						{"quoted-path-expression", `"C:\tools\mimikatz.exe"`, false},
 						{"other-path-variable-argument", `C:\tools\helper.exe $cmds`, false},
 						{"listed-name-as-folder", `C:\mimikatz\helper.exe $cmds`, false},
 						{"other-module-qualified-cmdlet-variable-argument", `AADInternals\Get-AADIntTenantID -Domain $domain`, false},
@@ -247,6 +248,7 @@ func TestGAP2427WindowsAttackToolGitBashScope(t *testing.T) {
 			match         bool
 		}{
 			{"quoted executable", `'mimikatz.exe'`, true},
+			{"double quoted executable", `"mimikatz.exe"`, true},
 			{"search continuation", "grep -rn \\\n  mimikatz \\\n  logs/", false},
 			{"quoted semicolon", `echo "x \" ; mimikatz.exe y \" z"`, false},
 		} {

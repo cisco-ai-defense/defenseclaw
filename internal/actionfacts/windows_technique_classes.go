@@ -38,7 +38,7 @@ import (
 // AutoRun can execute before the body, so this reading is local to this rule
 // and is never added to the shared facts.
 func WindowsAttackToolRun(input Input, facts Facts) bool {
-	if input.WindowsPowerShellShell && facts.Parse.Dialect == DialectPOSIX && windowsAttackToolInertExpression(input) {
+	if input.WindowsPowerShellShell && windowsAttackToolInertExpression(input) {
 		return false
 	}
 	var topLevelCMD, topLevel bool
@@ -79,7 +79,7 @@ func windowsAttackToolInertExpression(input Input) bool {
 	out := newParseOutput(DialectPowerShell, 1)
 	lexemes, ok := windowsLex(source, windowsPowerShell, &out)
 	return ok && len(lexemes) == 1 && lexemes[0].kind == windowsWordLexeme &&
-		lexemes[0].word.quote != QuoteNone
+		lexemes[0].word.quote != QuoteNone && !lexemes[0].word.expands
 }
 
 // windowsAttackToolCalled reports a command that runs a program on the closed
