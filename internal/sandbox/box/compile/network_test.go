@@ -98,7 +98,6 @@ func testOrTreeDepth(t *testing.T, expression string) int {
 				}
 				if level == 0 {
 					closesAt = i
-					break
 				}
 			}
 			if closesAt >= 0 {
