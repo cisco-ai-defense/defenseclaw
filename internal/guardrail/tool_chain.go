@@ -1144,6 +1144,18 @@ func matchThreeStepToolChain(
 	if matches == nil || final.Projection.DetectionStepMask&definition.Step3Bit == 0 {
 		return
 	}
+	if definition.Step1Step2OneEvent &&
+		final.Projection.DetectionStepMask&definition.Step2Bit != 0 &&
+		final.Projection.EnforcementJoinDigests[index] != "" &&
+		final.Projection.EnforcementOutputJoinDigests[index] != "" {
+		// One call that downloads a file, decodes it and runs the decoded file
+		// holds every step: its decode and its run are the call's own, joined
+		// on the decoded file by the projector. No other call carries the
+		// decode and the run together.
+		matches.DetectedMask |= definition.ResultBit
+		matches.DetectionPredecessors[index] = final.SemanticEventID
+		return
+	}
 	for middleIndex, middle := range window {
 		if middle.Sequence >= final.Sequence ||
 			final.Sequence-middle.Sequence >= definition.EventWindow ||
