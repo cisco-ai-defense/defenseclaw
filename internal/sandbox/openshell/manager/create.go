@@ -33,6 +33,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/admission"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/credplan"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
@@ -303,7 +305,7 @@ func (m *Manager) create(ctx context.Context, gw *Gateway, b *liveSandbox, in cr
 	}
 	if llm != nil {
 		for _, ep := range llm.profile.Spec.Endpoints {
-			if err := modelEndpointRefusal(eff, triage.NormalizeHost(ep.Host)); err != nil {
+			if err := credplan.ModelEndpointRefusal(eff, triage.NormalizeHost(ep.Host)); err != nil {
 				return nil, m.violationError(ctx, err, name)
 			}
 		}
@@ -317,10 +319,10 @@ func (m *Manager) create(ctx context.Context, gw *Gateway, b *liveSandbox, in cr
 		reservedNames[k] = true
 	}
 	if llm != nil {
-		for k, v := range llm.cp.Env {
+		for k, v := range llm.Harness.Env {
 			pinned[k] = v
 		}
-		for k := range llm.credentials {
+		for k := range llm.Credentials {
 			reservedNames[k] = true
 		}
 	}
@@ -369,7 +371,7 @@ func (m *Manager) create(ctx context.Context, gw *Gateway, b *liveSandbox, in cr
 		// The harness's name for the credential (a template ID); the
 		// provider's gateway profile may be a regional one.
 		rec.CredentialProfile, rec.BedrockRegion = llm.profile.Template, in.req.LLM.BedrockRegion
-		rec.LLMDigest = credentialDigest(llm.credentials)
+		rec.LLMDigest = credentialDigest(llm.Credentials)
 	}
 	for _, c := range creds {
 		rec.Credentials = append(rec.Credentials, sandboxapi.CredentialGrant{Name: c.binding.Name, Host: c.binding.Host, Port: c.binding.Port})
@@ -500,7 +502,7 @@ func (m *Manager) create(ctx context.Context, gw *Gateway, b *liveSandbox, in cr
 	// baked into the run image on a driver without host mounts.
 	var modelProvider *connector.SandboxModelProvider
 	if llm != nil {
-		modelProvider = llm.cp.ModelProvider
+		modelProvider = llm.Harness.ModelProvider
 	}
 	credNames := credentialNames(llm, creds)
 	rc, err := m.planRunConfig(ctx, runConfigInput{
@@ -928,7 +930,7 @@ func (m *Manager) providers(ctx context.Context, gw *Gateway, cfg *config.Config
 		if err := m.ensureProfile(ctx, gw, llm.profile, render); err != nil {
 			return nil, nil, err
 		}
-		if err := create(roleLLM, 0, llm.profile.ID, llm.credentials); err != nil {
+		if err := create(roleLLM, 0, llm.profile.ID, llm.Credentials); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -1099,7 +1101,7 @@ func (m *Manager) runAs() (uid, gid int) {
 func credentialNames(llm *llmPlan, creds []credentialPlan) []string {
 	var names []string
 	if llm != nil {
-		for name := range llm.credentials {
+		for name := range llm.Credentials {
 			names = append(names, name)
 		}
 	}
@@ -1214,27 +1216,10 @@ func (m *Manager) release(name string, b *liveSandbox) {
 	_ = m.removeRecord(b)
 }
 
-// repoPolicy reads a project's repository policy (packs.LoadRepoPolicy)
-// for a new sandbox. want is the digest the client resolved the run with
-// (sandboxapi.NoRepoPolicy when the project had none, "" when the client
-// does not say): a policy that changed since refuses the create, since the
-// client staged a copy with the one it read.
+// repoPolicy reads a project's repository policy for a new sandbox, with
+// the digest pin of the run (admission.RepoPolicy).
 func (m *Manager) repoPolicy(project, want string) (*packs.RepoPolicy, error) {
-	rp, err := packs.LoadRepoPolicy(project)
-	if err != nil {
-		m.logf("%s: %v", gatewaylog.ErrCodeOpenShellPackInvalid, err)
-		return nil, &sandboxapi.Error{Code: sandboxapi.CodePackInvalid,
-			Message: "the repository policy " + packs.RepoPolicyPath + " of this project cannot be used", Detail: err.Error()}
-	}
-	got := sandboxapi.NoRepoPolicy
-	if rp != nil {
-		got = rp.Digest
-	}
-	if want != "" && want != got {
-		return nil, sandboxapi.Errorf(sandboxapi.CodeConflict,
-			"the repository policy %s of this project changed while the run started; run it again", packs.RepoPolicyPath)
-	}
-	return rp, nil
+	return admission.RepoPolicy(project, want, m.logf)
 }
 
 func realProject(p string) (string, error) {

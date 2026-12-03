@@ -36,6 +36,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/credplan"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/triage"
@@ -337,7 +338,7 @@ func (m *Manager) refreshModelCredential(ctx context.Context, gw *Gateway, rec r
 	}
 	creds := map[string]string{}
 	for k, v := range llm.Credentials {
-		if delivered[k] && validSecretValue(v) {
+		if delivered[k] && credplan.ValidSecretValue(v) {
 			creds[k] = v
 		}
 	}

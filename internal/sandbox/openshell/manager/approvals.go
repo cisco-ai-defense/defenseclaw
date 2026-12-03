@@ -38,6 +38,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/config/configwrite"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/admission"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/triage"
@@ -1423,7 +1424,7 @@ func (m *Manager) managedMode() bool {
 // (effectiveFloor), so in managed mode it is the floor of the profile the
 // sandbox's registration resolved, never the daemon's configuration. A
 // managed sandbox whose policy carries no floor, and a managed call with
-// no sandbox (eff nil), get closedFloor: nothing is approved, unblocked
+// no sandbox (eff nil), get admission.ClosedFloor: nothing is approved, unblocked
 // or handed over on a floor DefenseClaw does not know. Outside managed
 // mode a policy without one is bounded by sandbox.admin.
 func (m *Manager) floor(eff *packs.Effective) config.SandboxAdminConfig {
@@ -1431,38 +1432,15 @@ func (m *Manager) floor(eff *packs.Effective) config.SandboxAdminConfig {
 		return f
 	}
 	if m.managedMode() {
-		return closedFloor()
+		return admission.ClosedFloor()
 	}
 	return m.config().Sandbox.Admin
 }
 
-// effectiveFloor reads F from a resolved policy through the floor accessor
-// of packs.Effective (Floor, which returns the Flags.Floor the policy was
-// resolved under, or sandbox.admin without one); ok is false for no
-// policy, or one without the accessor. A variable so tests can give a
-// sandbox a floor that differs from the daemon's configuration.
-var effectiveFloor = func(eff *packs.Effective) (config.SandboxAdminConfig, bool) {
-	if eff == nil {
-		return config.SandboxAdminConfig{}, false
-	}
-	if fp, ok := any(eff).(interface {
-		Floor() config.SandboxAdminConfig
-	}); ok {
-		return fp.Floor(), true
-	}
-	return config.SandboxAdminConfig{}, false
-}
-
-// closedFloor is the floor of a managed sandbox whose floor is unknown: no
-// approvals, no credentials, no unblocks, no host ports, and foreign
-// sandboxes stop.
-func closedFloor() config.SandboxAdminConfig {
-	off := false
-	return config.SandboxAdminConfig{
-		UserApprovals: config.OpenShellUserApprovalsNone, AllowedCredentials: []string{config.OpenShellCredentialsNone},
-		AllowUnblock: &off, AllowHostPorts: &off, ForeignSandboxes: config.OpenShellForeignSandboxesStop,
-	}
-}
+// effectiveFloor reads F from a resolved policy (admission.EffectiveFloor).
+// A variable so tests can give a sandbox a floor that differs from the
+// daemon's configuration.
+var effectiveFloor = admission.EffectiveFloor
 
 // requestAccess is the floor's request-access contact.
 func requestAccess(f config.SandboxAdminConfig) string {

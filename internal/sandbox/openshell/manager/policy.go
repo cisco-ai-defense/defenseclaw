@@ -35,6 +35,8 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/admission"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/credplan"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
@@ -42,20 +44,14 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/triage"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
-	"github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxreg"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
 
 // resolve resolves the effective sandbox policy for flags against the
-// current configuration.
+// current configuration (admission.Resolve).
 func (m *Manager) resolve(cfg *config.Config, flags packs.Flags) (*packs.Effective, []packs.Violation, error) {
-	eff, violations, err := packs.Resolve(cfg, flags)
-	if err != nil {
-		m.logf("%s: %v", gatewaylog.ErrCodeOpenShellPackInvalid, err)
-		return nil, nil, &sandboxapi.Error{Code: sandboxapi.CodePackInvalid, Message: "the sandbox policy pack is invalid", Detail: err.Error()}
-	}
-	return eff, violations, nil
+	return admission.Resolve(cfg, flags, m.logf)
 }
 
 // resolveBox re-resolves a sandbox's policy against the current config, so
@@ -118,29 +114,10 @@ func errUnrecorded(name string) error {
 		Detail:  "the pack, profile and run flags it was created with are lost; delete it and run a new sandbox"}
 }
 
-// checkPolicySources refuses a policy the sandbox could rewrite. In mount
-// mode the agent writes the project as the host user, and a custom pack is
-// trusted because that user owns it (packs.Validate), so a pack file or
-// pack directory inside the project (or holding it) would let the agent
-// change its own policy on the next resolution: add allow entries that
-// lift the blocklist feed or open private networks, drop block entries,
-// relax the network mode. Create refuses such a mount (PlanMount with the
-// policy sources protected); every later resolution checks again, because
-// the configuration (sandbox.pack_dir, sandbox.pack) can move the
-// policy under a running sandbox, which then fails closed.
+// checkPolicySources refuses a policy the sandbox could rewrite
+// (admission.CheckPolicySources).
 func (m *Manager) checkPolicySources(mode, project string, eff *packs.Effective) error {
-	if mode != config.OpenShellWorkdirMount || project == "" {
-		return nil
-	}
-	for _, src := range eff.PolicySources() {
-		if workspace.Overlaps(project, src) {
-			m.logf("%s: the sandbox policy source %s overlaps the mounted project %s", gatewaylog.ErrCodeOpenShellPackInvalid, src, project)
-			return &sandboxapi.Error{Code: sandboxapi.CodePackInvalid,
-				Message: "the sandbox policy pack is inside the project folder the sandbox writes, so the agent could change its own policy",
-				Detail:  src + " overlaps " + project + "; keep custom packs outside the project (for example in sandbox.pack_dir), or run with --copy"}
-		}
-	}
-	return nil
+	return admission.CheckPolicySources(mode, project, eff, m.logf)
 }
 
 // policyUnresolved fails a sandbox closed while its policy cannot be
@@ -285,7 +262,7 @@ func (m *Manager) checkStart(ctx context.Context, gw *Gateway, rec record, eff *
 	// floor allows (allowed_credentials), and what the --llm and
 	// --credential providers open around the egress proxy is judged by the
 	// policy as it is now, as at create.
-	if v := credentialsRefusal(m.floor(eff), rec.CredentialProfile, len(rec.Credentials) > 0); v != nil {
+	if v := credplan.Refusal(m.floor(eff), rec.CredentialProfile, len(rec.Credentials) > 0); v != nil {
 		return m.violationError(ctx, v, rec.Name)
 	}
 	for _, ep := range rec.ProviderEndpoints {

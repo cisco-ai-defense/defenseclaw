@@ -35,6 +35,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/credplan"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/triage"
@@ -832,7 +833,7 @@ func (m *Manager) enforceAll(ctx context.Context) bool {
 // restoreProviderEndpoints attaches again the providers of a ready sandbox
 // that enforceProviderEndpoints detached, once the policy allows every
 // endpoint they open (endpointRefusal) and the floor the credentials they
-// carry (credentialsRefusal): when an administrator takes a tightening
+// carry (credplan.Refusal): when an administrator takes a tightening
 // back, or the user is regrouped back, the model channel of a running
 // sandbox reopens, which before stayed cut until the sandbox was created
 // again (GAP-0466). Each reattach is recorded and published; one that
@@ -847,7 +848,7 @@ func (m *Manager) restoreProviderEndpoints(ctx context.Context, gw *Gateway, b *
 	rec, ready := b.rec, b.phase == audit.SandboxPhaseReady && !b.deleted && !b.creating
 	m.mu.Unlock()
 	if !ready || eff == nil || len(rec.DetachedProviders) == 0 ||
-		credentialsRefusal(m.floor(eff), rec.CredentialProfile, len(rec.Credentials) > 0) != nil ||
+		credplan.Refusal(m.floor(eff), rec.CredentialProfile, len(rec.Credentials) > 0) != nil ||
 		m.networkWithdrawn(rec.Name) != nil {
 		return
 	}
