@@ -548,6 +548,37 @@ func TestSandboxIngressRefusesCredentialOutsideAuthorization(t *testing.T) {
 	}
 }
 
+func TestSandboxIngressListenerRejectsPairedBoxHelperBeforeHookWork(t *testing.T) {
+	var hookRequests int
+	f := newSandboxIngressFixture(t, func(cfg *SandboxIngressConfig) {
+		cfg.OnRequest = func(_ sandboxauth.Binding, route sandboxauth.Route) {
+			if route == sandboxauth.RouteHook {
+				hookRequests++
+			}
+		}
+	})
+	const path = "/api/v1/claude-code/hook"
+	const body = `{"hook_event_name":"SessionStart","session_id":"box-helper-control","cwd":"/work/app"}`
+	for _, tc := range []struct {
+		name, target string
+		headers      []string
+	}{
+		{"secondary header", path, []string{"X-Other", testBoxHelperBearer}},
+		{"encoded query", path + "?note=%64%63%62%78%5f" + strings.TrimPrefix(testBoxHelperBearer, boxHelperTokenPrefix), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := f.do(t, http.MethodPost, tc.target, f.claudeTok, body, tc.headers...)
+			if rec.Code != http.StatusBadRequest || hookRequests != 0 {
+				t.Fatalf("paired helper reached ingress hook: status=%d hook_requests=%d", rec.Code, hookRequests)
+			}
+		})
+	}
+	clean := f.do(t, http.MethodPost, path, f.claudeTok, body)
+	if clean.Code != http.StatusOK || hookRequests != 1 {
+		t.Fatalf("clean binding twin: status=%d hook_requests=%d", clean.Code, hookRequests)
+	}
+}
+
 // TestSandboxIngressAlwaysMintsRequestIDs pins that a sandbox cannot choose
 // the request ID that is echoed to it and stamped on every audit row.
 func TestSandboxIngressAlwaysMintsRequestIDs(t *testing.T) {

@@ -7,7 +7,9 @@ package box
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	"io"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -19,19 +21,30 @@ import (
 )
 
 type Options struct {
-	DataDir string
-	Logf    func(string, ...any)
+	DataDir     string
+	BoxRoot     string
+	Logf        func(string, ...any)
+	AuditSecret func(context.Context, string, string, string) error
+	// MasterToken is the configured main API credential. A helper capability
+	// equal to it cannot be minted, even if its random bytes collide.
+	MasterToken string
 }
 
 type Runtime struct {
-	store       recordStore
-	logf        func(string, ...any)
-	reloadMu    sync.Mutex
-	mu          sync.Mutex
-	records     map[string]*record
-	failed      map[string]bool
-	unavailable bool
-	runStarted  bool
+	store        recordStore
+	logf         func(string, ...any)
+	reloadMu     sync.Mutex
+	mu           sync.Mutex
+	records      map[string]*record
+	failed       map[string]bool
+	unavailable  bool
+	runStarted   bool
+	boxRoot      string
+	auditSecret  func(context.Context, string, string, string) error
+	secretMu     sync.Mutex
+	secrets      map[string]activeSecretSession
+	masterToken  string
+	randomSource io.Reader
 }
 
 func New(opts Options) (*Runtime, error) {
@@ -41,8 +54,17 @@ func New(opts Options) (*Runtime, error) {
 	if opts.Logf == nil {
 		opts.Logf = func(string, ...any) {}
 	}
+	if opts.BoxRoot == "" {
+		opts.BoxRoot = filepath.Join(opts.DataDir, "sandbox", "box")
+	}
+	if !filepath.IsAbs(opts.BoxRoot) || filepath.Clean(opts.BoxRoot) != opts.BoxRoot {
+		return nil, errors.New("box runtime: a clean absolute Box root is required")
+	}
 	r := &Runtime{store: newRecordStore(opts.DataDir), logf: opts.Logf,
-		records: map[string]*record{}, failed: map[string]bool{}}
+		records: map[string]*record{}, failed: map[string]bool{},
+		boxRoot: opts.BoxRoot, auditSecret: opts.AuditSecret,
+		masterToken: opts.MasterToken, randomSource: rand.Reader,
+		secrets: map[string]activeSecretSession{}}
 	loaded := r.store.loadAll()
 	for _, err := range loaded.errs {
 		r.logf("%v", err)

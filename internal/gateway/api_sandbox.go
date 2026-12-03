@@ -87,6 +87,7 @@ func sandboxPolicyConfirmAsked(ctx context.Context) bool {
 func (a *APIServer) sandboxAPIHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+sandboxapi.PathStatus, a.handleSandboxStatus)
+	mux.HandleFunc("GET "+sandboxapi.PathSecret, a.handleSandboxSecret)
 	mux.HandleFunc("GET "+sandboxapi.PathSandboxes, a.sandboxCall(func(ctx context.Context, c SandboxController, r *http.Request) (any, error) {
 		list, err := c.List(ctx)
 		if list == nil {
