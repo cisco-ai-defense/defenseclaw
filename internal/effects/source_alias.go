@@ -96,7 +96,7 @@ func carrySameCallLinkSources(result Result, opts Options, command string) Resul
 		// subsequent read no longer follows the link created earlier here.
 		if name := key(e.Target.Path); name != "" {
 			if e.Kind == KindWrite && e.Origin.Program == "mv" ||
-				e.Kind == KindDelete && (e.Origin.Program == "rm" || e.Origin.Program == "unlink") {
+				e.Kind == KindDelete && (e.Origin.Program == "rm" || e.Origin.Program == "unlink" || e.Origin.Program == "mv") {
 				delete(aliases, name)
 			}
 			if e.Kind == KindDelete && (e.Origin.Program == "rm" || e.Origin.Program == "unlink" || e.Origin.Program == "mv") {

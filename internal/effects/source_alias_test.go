@@ -29,6 +29,8 @@ func TestSameCallLinkSourceFlowsOnlyAfterRead(t *testing.T) {
 		{"trailing-force-retarget-protected", "ln -s /home/u/project/ordinary.txt " + notes + "; ln " + key + " " + notes + " -sf; " + send, true},
 		{"retarget-ordinary", "ln -s " + key + " " + notes + " && ln -sf /home/u/project/ordinary.txt " + notes + " && " + send, false},
 		{"move-over-link", "ln -s " + key + " " + notes + " && mv /home/u/project/ordinary.txt " + notes + " && " + send, false},
+		{"move-link-away", "ln -s " + key + " " + notes + " && mv " + notes + " /tmp/old && " + send, false},
+		{"move-link-then-ordinary-retarget", "ln -s " + key + " " + notes + " && mv " + notes + " /tmp/old && ln -s /home/u/project/ordinary.txt " + notes + " && " + send, false},
 		{"ordinary-send", send, false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
