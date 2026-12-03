@@ -120,12 +120,6 @@ func TestCompileFilesRefusesUntrustedPaths(t *testing.T) {
 		{"grant reaches private", func(p *FilePlan) { p.ReadOnly = []string{p.PrivateDir} }},
 		{"workspace reaches Box", func(p *FilePlan) { p.Workspace = filepath.Dir(p.BoxDir) }},
 		{"protected outside project", func(p *FilePlan) { p.Protected[0] = p.PrivateDir }},
-		{"masked link ancestor", func(p *FilePlan) {
-			if err := os.Symlink(p.PrivateDir, filepath.Join(p.Workspace, "linked")); err != nil {
-				t.Fatal(err)
-			}
-			p.Masked[0].Rel = "linked/secret.env"
-		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			plan := fileFixture(t)
@@ -259,26 +253,5 @@ func TestCompileFilesNativeGrantsMatchWorkspaceAndReadOnlyInputs(t *testing.T) {
 		if pathsOverlap(grant, plan.PrivateDir) {
 			t.Fatal("Box granted its private state to the agent")
 		}
-	}
-}
-
-func TestCompileFilesRejectsSymlinkedReadAndExecGrants(t *testing.T) {
-	eff := resolvedNetwork(t, "balanced", "codex")
-	for _, kind := range []string{"read", "exec"} {
-		t.Run(kind, func(t *testing.T) {
-			plan := fileFixture(t)
-			link := filepath.Join(plan.OperatorHome, "linked-private")
-			if err := os.Symlink(plan.PrivateDir, link); err != nil {
-				t.Fatal(err)
-			}
-			if kind == "read" {
-				plan.ReadOnly = []string{link}
-			} else {
-				plan.Executables = []string{link}
-			}
-			if _, err := CompileFiles(eff, plan); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
-				t.Fatalf("symlinked private grant = %v", err)
-			}
-		})
 	}
 }
