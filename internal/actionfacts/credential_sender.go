@@ -314,11 +314,6 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 			files, _ := uploadOptionFiles(CommandFact{Program: program, Argv: argv})
 			curlFiles = append(curlFiles, files...)
 		}
-		for _, source := range curlFiles {
-			if credentialPathOperand(source, scoped.CWD, facts.ActiveHome) {
-				return CredentialSenderFile
-			}
-		}
 		unreadDirectory := moved && scoped.CWD == ""
 		for _, operand := range operands {
 			if exact && (credentialPathOperand(operand, scoped.CWD, facts.ActiveHome) ||
