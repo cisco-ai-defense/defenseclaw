@@ -149,6 +149,9 @@ func parseWindows(source string, startID int64, wrapperDepth int, dialect window
 		return out
 	}
 	windowsProjectCommands(commands, edges, dialect, &out)
+	if dialect == windowsPowerShell {
+		readPowerShellPOSIXChildren(&out)
+	}
 	windowsValidatePipelineAuthority(commands, edges, dialect, &out)
 	return out
 }
@@ -1878,6 +1881,9 @@ func windowsClassifyPowerShell(
 		return
 	}
 	switch name {
+	case "bash", "bash.exe", "sh", "sh.exe":
+		// The literal command string is read by readPowerShellPOSIXChildren.
+		return
 	case "echo", "write-output", "write-host", "get-date", "whoami", "whoami.exe",
 		"hostname", "hostname.exe", "pwd":
 		return
