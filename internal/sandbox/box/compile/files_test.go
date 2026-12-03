@@ -43,6 +43,7 @@ func fileFixture(t *testing.T) FilePlan {
 		t.Fatal(err)
 	}
 	return FilePlan{
+		GOOS:         "linux",
 		OperatorHome: home, Workspace: project, SandboxHome: filepath.Join(view, "home"),
 		HookFailures: filepath.Join(view, "hook-failures"), BoxDir: view,
 		PrivateDir: filepath.Join(boxBase, "private"),
@@ -64,6 +65,9 @@ func TestCompileFilesEnforcesMasksAndProtectedPathsInBothLayers(t *testing.T) {
 		slices.Contains(out.Native.Deny, filepath.Join(plan.Workspace, "future.env")) {
 		t.Fatal("native mask did not distinguish present and absent files")
 	}
+	if len(out.Native.List) != 0 {
+		t.Fatal("Linux Box refuses a native list grant")
+	}
 	if len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "future.env") {
 		t.Fatalf("absent mask warning = %+v", out.Warnings)
 	}
@@ -83,6 +87,19 @@ forbid (principal, action in [Box::Action::"fs:write", Box::Action::"fs:delete",
 		if !strings.Contains(out.Policy, want) {
 			t.Errorf("policy lacks %q", want)
 		}
+	}
+}
+
+func TestCompileFilesAddsNativeListOnlyOnMacOS(t *testing.T) {
+	plan := fileFixture(t)
+	plan.GOOS = "darwin"
+	eff := resolvedNetwork(t, "balanced", "codex")
+	out, err := CompileFiles(eff, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(out.Native.List, plan.Workspace) {
+		t.Fatal("macOS Box needs an explicit directory list grant")
 	}
 }
 
@@ -128,5 +145,24 @@ func TestCompileFilesDoesNotCreateAbsentGitDirectory(t *testing.T) {
 	}
 	if !strings.Contains(out.Policy, `context.input.path == "~/project/.git"`) {
 		t.Fatal("absent .git must remain forbidden by policy")
+	}
+}
+
+func TestCompileFilesProtectsEnclosingDirectoryMoves(t *testing.T) {
+	plan := fileFixture(t)
+	plan.Masked = append(plan.Masked, workspace.MaskedPath{Rel: "nested/secret.env"})
+	plan.Protected = append(plan.Protected, filepath.Join(plan.Workspace, "nested", ".codex"))
+	eff := resolvedNetwork(t, "balanced", "codex")
+	out, err := CompileFiles(eff, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.Policy,
+		`forbid (principal, action == Box::Action::"fs:move", resource)`+"\n"+
+			`when { context.input.path == "~/project/nested" };`) {
+		t.Fatal("moving a parent could carry masked or protected paths away")
+	}
+	if strings.Count(out.Policy, `context.input.path == "~/project/nested" };`) != 1 {
+		t.Fatal("enclosing directory move forbid should be deduplicated")
 	}
 }

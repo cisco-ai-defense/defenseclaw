@@ -34,6 +34,7 @@ import (
 // Masked paths are relative to Workspace, while every other path is absolute.
 // A caller creates CreateProtected directories before launching Box.
 type FilePlan struct {
+	GOOS         string
 	OperatorHome string
 	Workspace    string
 	SandboxHome  string
@@ -51,6 +52,7 @@ type FilePlan struct {
 type NativeFiles struct {
 	Read      []string
 	Write     []string
+	List      []string
 	Exec      []string
 	Deny      []string
 	DenyWrite []string
@@ -72,6 +74,9 @@ func CompileFiles(eff *packs.Effective, plan FilePlan) (FilePolicy, error) {
 	if err := Check(eff); err != nil {
 		return FilePolicy{}, err
 	}
+	if plan.GOOS != "linux" && plan.GOOS != "darwin" {
+		return FilePolicy{}, ruleUnenforceable(eff, "workspace.platform")
+	}
 	for _, p := range []string{plan.OperatorHome, plan.Workspace, plan.SandboxHome, plan.HookFailures, plan.BoxDir, plan.PrivateDir} {
 		if !absoluteClean(p) || pathHasSymlink(p) {
 			return FilePolicy{}, ruleUnenforceable(eff, "workspace.paths")
@@ -92,6 +97,9 @@ func CompileFiles(eff *packs.Effective, plan FilePlan) (FilePolicy, error) {
 		Write: slices.Clone(roots),
 		Exec:  slices.Clone(plan.Executables),
 	}}
+	if plan.GOOS == "darwin" {
+		out.Native.List = slices.Clone(roots)
+	}
 	for _, p := range append(slices.Clone(plan.ReadOnly), plan.Executables...) {
 		if !absoluteClean(p) || pathHasSymlink(p) || pathsOverlap(p, plan.PrivateDir) || pathsOverlap(p, filepath.Join(plan.BoxDir, "private")) {
 			return FilePolicy{}, ruleUnenforceable(eff, "workspace.grants")
@@ -99,6 +107,7 @@ func CompileFiles(eff *packs.Effective, plan FilePlan) (FilePolicy, error) {
 		out.Native.Read = append(out.Native.Read, p)
 	}
 	var b strings.Builder
+	moveAncestors := make(map[string]bool)
 	add := func(id, effect, actions, condition string) {
 		fmt.Fprintf(&b, "@id(%s)\n%s (principal, action %s, resource)\nwhen { %s };\n\n",
 			strconv.Quote(id), effect, actions, condition)
@@ -133,6 +142,9 @@ func CompileFiles(eff *packs.Effective, plan FilePlan) (FilePolicy, error) {
 		add(fmt.Sprintf("mask_%d", i), "forbid",
 			`in [Box::Action::"fs:read", Box::Action::"fs:write", Box::Action::"fs:delete", Box::Action::"fs:move"]`,
 			condition)
+		for ancestor := filepath.Dir(p); ancestor != plan.Workspace; ancestor = filepath.Dir(ancestor) {
+			moveAncestors[ancestor] = true
+		}
 		info, err := os.Lstat(p)
 		switch {
 		case err == nil && info.Mode()&os.ModeSymlink != 0:
@@ -167,6 +179,17 @@ func CompileFiles(eff *packs.Effective, plan FilePlan) (FilePolicy, error) {
 		add(fmt.Sprintf("protect_%d", i), "forbid",
 			`in [Box::Action::"fs:write", Box::Action::"fs:delete", Box::Action::"fs:move"]`,
 			pathWithin(plan.OperatorHome, p))
+		for ancestor := filepath.Dir(p); ancestor != plan.Workspace; ancestor = filepath.Dir(ancestor) {
+			moveAncestors[ancestor] = true
+		}
+	}
+	ancestors := make([]string, 0, len(moveAncestors))
+	for p := range moveAncestors {
+		ancestors = append(ancestors, p)
+	}
+	slices.Sort(ancestors)
+	for i, p := range ancestors {
+		add(fmt.Sprintf("protect_parent_move_%d", i), "forbid", `== Box::Action::"fs:move"`, pathAt(plan.OperatorHome, p))
 	}
 	out.Policy = b.String()
 	return out, nil
