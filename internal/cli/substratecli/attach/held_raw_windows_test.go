@@ -41,7 +41,6 @@ func TestWindowsRelayHelloHoldsRawMode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer a.close()
 		done := make(chan struct{})
 		go func() {
 			_, _, _ = a.once(ctx)
@@ -54,7 +53,6 @@ func TestWindowsRelayHelloHoldsRawMode(t *testing.T) {
 			a.term.mu.Unlock()
 			if held {
 				cancel()
-				<-done
 				return
 			}
 			select {
