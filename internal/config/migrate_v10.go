@@ -37,9 +37,10 @@ import (
 // sandbox: (the keys every sandbox backend reads directly, the OpenShell-only
 // keys under sandbox.openshell) and enterprise.openshell becomes
 // enterprise.sandbox.openshell. It is the one implementation:
-// `defenseclaw-gateway config migrate --to 10` and the Python
-// CONFIG_MIGRATIONS[9] step call it, and the loader maps a config_version 9
-// file the same way in memory (MapLegacySandboxSource) without writing it.
+// `defenseclaw-gateway config migrate --to 10` (what `defenseclaw config
+// migrate` runs) calls it, and the loader maps a config_version 9 file the
+// same way in memory (MapLegacySandboxSource) without writing it. An upgrade
+// and `defenseclaw migrate` leave a config_version 9 file on 9.
 // MigrateV10ToV9 is its inverse, for a downgrade to a release that reads
 // config_version 9 (`config migrate --to 9` on a config_version 10 file).
 const (
@@ -368,10 +369,4 @@ func SourceConfigVersion(raw []byte) int {
 		return 0
 	}
 	return doc.ConfigVersion
-}
-
-// NeedsMigrationV10 reports whether raw is a config_version 9 document
-// (`defenseclaw migrate` moves it to 10; the loader reads it as it is).
-func NeedsMigrationV10(raw []byte) bool {
-	return SourceConfigVersion(raw) == ConfigVersionV9
 }

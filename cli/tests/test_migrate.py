@@ -222,6 +222,36 @@ def test_v8_update_check_preflight_uses_migrated_document(
     assert seen == [str(config)]
 
 
+def test_the_upgrade_preview_dry_runs_the_config_version_9_migration(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The upgrade check previews `config migrate --to 9 --dry-run`: an
+    upgrade leaves config.yaml on 9, so a --to 10 preview names sandbox
+    moves the upgrade never makes."""
+    from defenseclaw import config_inspect
+
+    seen: list[tuple[int, dict]] = []
+
+    def go_migrate(to: int):
+        def run(**kwargs) -> dict:
+            seen.append((to, kwargs))
+            return {"record": {"moved": [{"from": "update_check", "to": "update.check"}], "conflicts": []}}
+
+        return run
+
+    # migrate_config_v9 runs `defenseclaw-gateway config migrate --to 9`, migrate_config_v10 `--to 10`.
+    monkeypatch.setattr(config_inspect, "migrate_config_v9", go_migrate(9))
+    monkeypatch.setattr(config_inspect, "migrate_config_v10", go_migrate(10))
+    migrations._preview_config_v9("/data/config.yaml", "/staged/defenseclaw-gateway")
+
+    assert seen == [
+        (9, {"config_path": "/data/config.yaml", "dry_run": True, "gateway_binary": "/staged/defenseclaw-gateway"})
+    ]
+    out = capsys.readouterr().out
+    assert "config_version 9: 1 policy values move into config.yaml, 0 conflicts" in out
+    assert "config_version 10" not in out
+
+
 def test_failing_step_names_itself(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _write_config(data_dir, "config_version: 7\n")
 

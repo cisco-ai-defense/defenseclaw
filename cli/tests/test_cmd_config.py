@@ -634,6 +634,28 @@ class UndeclaredKeyWordingTests(unittest.TestCase):
         self.assertIn("last good configuration", result.output)
         self.assertNotIn("Traceback", result.output)
 
+    def test_get_and_show_refuse_a_sandbox_block_in_a_version_9_file(self):
+        # Both loaders refuse the file, so no read prints a value from it.
+        from defenseclaw.sandbox_keys import sandbox_block_before_v10_message
+
+        want = sandbox_block_before_v10_message(9)
+        with _IsolatedHome() as env:
+            env.config_path.write_text(
+                "config_version: 9\nobservability: {}\nsandbox:\n  enabled: true\n", encoding="utf-8"
+            )
+            for command, args in (
+                (cmd_config.config_get, ["sandbox.enabled"]),
+                (cmd_config.config_get, ["openshell.enabled"]),
+                (cmd_config.config_get, ["sandbox.enabled", "--effective"]),
+                (cmd_config.config_show, ["--source"]),
+                (cmd_config.config_show, ["--section", "sandbox"]),
+            ):
+                result = CliRunner().invoke(command, args, obj=SimpleNamespace(cfg=None))
+                self.assertNotEqual(result.exit_code, 0, (args, result.output))
+                self.assertIn(want, " ".join(result.output.split()), args)
+                self.assertNotIn("true", result.output.replace(want, ""), args)
+                self.assertNotIn("Traceback", result.output)
+
     def test_set_and_unset_invalid_yaml_report_the_line(self):
         with _IsolatedHome() as env:
             env.config_path.write_text("config_version: 9\nguardrail: [oops\n", encoding="utf-8")

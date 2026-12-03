@@ -1,0 +1,20 @@
+{
+  "_comment": "The refusal of a config_version 10 sandbox block in a config_version 8 or 9 file: Go SandboxBlockBeforeV10Message and Python sandbox_keys.sandbox_block_before_v10_message must both return each message.",
+  "cases": [
+    {
+      "version": 9,
+      "enterprise": false,
+      "message": "config_version 9 files keep the sandbox settings under `openshell:`, not `sandbox:`; move them there, or run `defenseclaw config migrate` to move config.yaml to config_version 10, which reads `sandbox:`"
+    },
+    {
+      "version": 9,
+      "enterprise": true,
+      "message": "config_version 9 files keep the sandbox settings under `enterprise.openshell:`, not `enterprise.sandbox:`; move them there, or run `defenseclaw config migrate` to move config.yaml to config_version 10, which reads `enterprise.sandbox:`"
+    },
+    {
+      "version": 8,
+      "enterprise": false,
+      "message": "config_version 8 files keep the sandbox settings under `openshell:`, not `sandbox:`; move them there, or run `defenseclaw config migrate` to move config.yaml to config_version 10, which reads `sandbox:`"
+    }
+  ]
+}

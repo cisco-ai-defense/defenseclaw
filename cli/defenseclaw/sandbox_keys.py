@@ -335,3 +335,21 @@ def map_sandbox_document_to_v9(document: Mapping[str, Any]) -> dict[str, Any]:
                     moved[LEGACY_SANDBOX_KEY] = copy.deepcopy(value[LEGACY_SANDBOX_KEY])
         out["enterprise"] = moved
     return out
+
+
+def sandbox_block_before_v10_message(version: int, *, enterprise: bool = False) -> str:
+    """The one refusal of a config_version 10 sandbox block (``sandbox:``, or
+    ``enterprise.sandbox:`` when *enterprise*) in a config_version 8 or 9 file:
+    it names the block, the block that version keeps those settings in, and
+    ``defenseclaw config migrate``, which moves the file to config_version 10.
+    Go ``SandboxBlockBeforeV10Message`` returns the same text
+    (internal/config/testdata/sandbox_block_before_v10.json pins both)."""
+    if enterprise:
+        block, legacy = "enterprise." + SANDBOX_KEY, LEGACY_ENTERPRISE_OPENSHELL_KEY
+    else:
+        block, legacy = SANDBOX_KEY, LEGACY_SANDBOX_KEY
+    return (
+        f"config_version {version} files keep the sandbox settings under `{legacy}:`, not `{block}:`; "
+        f"move them there, or run `defenseclaw config migrate` to move config.yaml to config_version "
+        f"{CONFIG_VERSION_V10}, which reads `{block}:`"
+    )

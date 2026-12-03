@@ -65,6 +65,7 @@ from defenseclaw.observability.detector_catalog_v1 import (
     DETECTOR_GROUPS as CATALOG_DETECTOR_GROUPS,
 )
 from defenseclaw.openshell_validation import openshell_error
+from defenseclaw.sandbox_keys import CONFIG_VERSION_V10, SANDBOX_KEY, sandbox_block_before_v10_message
 
 MAX_SOURCE_BYTES = 4 * 1024 * 1024
 MAX_YAML_NODES = 65_536
@@ -508,7 +509,9 @@ def load_masked_v8(data: str | bytes | Mapping[str, Any], *, source_name: str = 
     and the gateway (GAP-0276).
     """
 
-    return _masked_copy(_parse_source(data, source_name))
+    document = _parse_source(data, source_name)
+    _reject_sandbox_block_before_v10(document, source_name)
+    return _masked_copy(document)
 
 
 def load_masked_v8_with_source(
@@ -518,6 +521,7 @@ def load_masked_v8_with_source(
     one parse, for a caller that also builds the configuration (GAP-0276)."""
 
     document = _parse_source(data, source_name)
+    _reject_sandbox_block_before_v10(document, source_name)
     return _masked_copy(document), document
 
 
@@ -1064,11 +1068,38 @@ def _reject_v10_removed_keys(document: dict[str, Any], source_name: str) -> None
         refuse(
             ("openshell",),
             "move its keys under sandbox (the OpenShell-only keys under sandbox.openshell); "
-            "`defenseclaw migrate` does this for a config_version 9 file",
+            "`defenseclaw config migrate` does this for a config_version 9 file",
         )
     enterprise = document.get("enterprise")
     if isinstance(enterprise, dict) and "openshell" in enterprise:
         refuse(("enterprise", "openshell"), "use enterprise.sandbox.openshell")
+
+
+def _reject_sandbox_block_before_v10(document: Any, source_name: str) -> None:
+    """Refuse a config_version 10 sandbox block (``sandbox:``,
+    ``enterprise.sandbox:``) in a config_version 8 or 9 source with
+    :func:`~defenseclaw.sandbox_keys.sandbox_block_before_v10_message` (Go
+    rejectSandboxBlockBeforeV10). The schema refuses it as well; the reads
+    that skip the schema (``config get``) refuse it here, so they never print
+    a value from a file the loaders refuse."""
+
+    if not isinstance(document, Mapping):
+        return
+    version = document.get("config_version")
+    if type(version) is not int or not 8 <= version < CONFIG_VERSION_V10:
+        return
+    if SANDBOX_KEY in document:
+        raise V8ConfigError(
+            source_name, _json_path((SANDBOX_KEY,)), "legacy-key-forbidden", sandbox_block_before_v10_message(version)
+        )
+    enterprise = document.get("enterprise")
+    if isinstance(enterprise, Mapping) and SANDBOX_KEY in enterprise:
+        raise V8ConfigError(
+            source_name,
+            _json_path(("enterprise", SANDBOX_KEY)),
+            "legacy-key-forbidden",
+            sandbox_block_before_v10_message(version, enterprise=True),
+        )
 
 
 def _reject_v9_removed_keys(document: dict[str, Any], source_name: str) -> None:
@@ -1121,6 +1152,7 @@ def _validate_schema(document: dict[str, Any], source_name: str) -> None:
         _reject_v9_removed_keys(document, source_name)
     if type(version) is int and version >= 10:
         _reject_v10_removed_keys(document, source_name)
+    _reject_sandbox_block_before_v10(document, source_name)
     errors = sorted(
         _schema_validator().iter_errors(document),
         key=lambda error: tuple(str(part) for part in error.absolute_path),

@@ -73,6 +73,23 @@ var SandboxOpenShellOnlyKeys = []string{
 // block) is shared by every backend.
 func IsSandboxSharedKey(key string) bool { return sandboxSharedKeys[key] }
 
+// SandboxBlockBeforeV10Message is the one refusal of a config_version 10
+// sandbox block (sandbox:, or enterprise.sandbox: when enterprise is true)
+// in a config_version 8 or 9 file: it names the block, the block that
+// version keeps those settings in, and `defenseclaw config migrate`, which
+// moves the file to config_version 10. The Python
+// sandbox_keys.sandbox_block_before_v10_message returns the same text
+// (testdata/sandbox_block_before_v10.json pins both).
+func SandboxBlockBeforeV10Message(version int, enterprise bool) string {
+	block, legacy := SandboxKey, LegacySandboxKey
+	if enterprise {
+		block, legacy = "enterprise."+SandboxKey, LegacyEnterpriseOpenShellKey
+	}
+	return fmt.Sprintf("config_version %d files keep the sandbox settings under `%s:`, not `%s:`; "+
+		"move them there, or run `defenseclaw config migrate` to move config.yaml to config_version %d, which reads `%s:`",
+		version, legacy, block, ConfigVersionV10, block)
+}
+
 // SandboxKeyV9 returns the config_version 9 spelling of a config_version 10
 // key path. A path outside the sandbox blocks is returned unchanged. ok is
 // false for a path config_version 9 cannot hold (sandbox.backend, a whole
@@ -262,7 +279,7 @@ func MapLegacySandboxNode(root *yaml.Node) (bool, error) {
 // openshell: and enterprise.openshell blocks mapped (MapLegacySandboxNode)
 // and is encoded again; any other document, or one that does not parse
 // (the loader reports that itself), is returned as it is. The file is never
-// changed: only `defenseclaw migrate` writes the new shape.
+// changed: only `defenseclaw config migrate` writes the new shape.
 func MapLegacySandboxSource(raw []byte) ([]byte, error) {
 	if !bytes.Contains(raw, []byte("openshell")) {
 		return raw, nil
