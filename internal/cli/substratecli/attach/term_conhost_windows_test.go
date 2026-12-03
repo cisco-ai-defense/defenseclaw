@@ -45,14 +45,20 @@ var conhostHelperExits = map[int]string{
 // The console modes per host. On a conhost window (a new console) raw mode
 // has mouse input off and quick edit as it was (on and off), Ctrl+V pastes
 // the clipboard (plain, then bracketed once the agent asked), and close
-// puts the console's mode back. In a pseudo console (what Windows Terminal,
-// VS Code and ssh give a program) nothing is conhost's: raw mode is x/term's
-// MakeRaw exactly, as before.
+// puts the console's mode back. Without the conhost handling (the launcher
+// before it, the "base" controls) raw mode keeps mouse input and conhost
+// hands Ctrl+V to the reader as the byte 0x16: nothing is pasted. In a
+// pseudo console (what Windows Terminal, VS Code and ssh give a program)
+// nothing is conhost's: raw mode is x/term's MakeRaw exactly, as before.
 func TestWindowsConsoleModesPerHost(t *testing.T) {
 	if mode := os.Getenv(conhostHelperEnv); mode != "" {
 		os.Exit(conhostHelper(mode))
 	}
-	for _, mode := range []string{"quickedit-on", "quickedit-off", "paste"} {
+	for _, tc := range []struct {
+		mode string
+		want int
+	}{{"quickedit-on", 0}, {"quickedit-off", 0}, {"paste", 0}, {"base-mouse", 6}, {"base-paste", 7}} {
+		mode := tc.mode
 		cmd := exec.Command(os.Args[0], "-test.run=^TestWindowsConsoleModesPerHost$", "-test.count=1")
 		cmd.Env = append(os.Environ(), conhostHelperEnv+"="+mode)
 		cmd.SysProcAttr = &windows.SysProcAttr{CreationFlags: windows.CREATE_NEW_CONSOLE}
@@ -64,8 +70,8 @@ func TestWindowsConsoleModesPerHost(t *testing.T) {
 			}
 			code = exit.ExitCode()
 		}
-		if code != 0 {
-			t.Errorf("conhost %s: the copy exited %d (%s)", mode, code, conhostHelperExits[code])
+		if code != tc.want {
+			t.Errorf("conhost %s: the copy exited %d (%s), want %d", mode, code, conhostHelperExits[code], tc.want)
 		}
 	}
 	code, err := runInPseudoConsole(append(os.Environ(), conhostHelperEnv+"=pty"),
@@ -89,7 +95,7 @@ func conhostHelper(mode string) int {
 	}
 	h := windows.Handle(in.Fd())
 	switch mode {
-	case "quickedit-on", "paste":
+	case "quickedit-on", "paste", "base-mouse", "base-paste":
 		_ = windows.SetConsoleMode(h, 0x01F7)
 	case "quickedit-off":
 		_ = windows.SetConsoleMode(h, 0x01B7)
@@ -102,6 +108,9 @@ func conhostHelper(mode string) int {
 	if (term.host != nil) != (mode != "pty") {
 		return 5
 	}
+	if mode == "base-mouse" || mode == "base-paste" {
+		term.host, hub.host = nil, nil
+	}
 	if term.startReading(hub) != nil {
 		return 4
 	}
@@ -111,17 +120,17 @@ func conhostHelper(mode string) int {
 		return 4
 	}
 	want := makeRawMode(before)
-	if mode != "pty" {
+	if mode != "pty" && mode != "base-paste" {
 		want = conhostRawMode(want)
 		if raw&consoleMouseInput != 0 || raw&consoleQuickEdit != before&consoleQuickEdit ||
 			term.host.quickEdit != (before&consoleQuickEdit != 0) {
 			return 6
 		}
 	}
-	if raw != want {
+	if raw != want && mode != "base-paste" {
 		return 6
 	}
-	if mode == "paste" {
+	if mode == "paste" || mode == "base-paste" {
 		if code := conhostPasteCheck(h, term, hub); code != 0 {
 			return code
 		}
@@ -145,6 +154,9 @@ func conhostPasteCheck(h windows.Handle, term *terminal, hub *inputHub) int {
 	const body = "first line\rzweite Zeile ü\r漢字 🎉\tend"
 	for _, want := range []string{body, "\x1b[200~" + body + "\x1b[201~"} {
 		if want != body {
+			if term.host == nil {
+				return 7
+			}
 			term.host.bracketed.Store(true)
 		}
 		if pressCtrlV(h) != nil {
