@@ -26,7 +26,10 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 )
 
-const ownershipSchemaVersion = 1
+const (
+	ownershipSchemaVersion   = 1
+	secureClientCoworkRecord = "secure-client-cowork"
+)
 
 // Flapping: this many rewrites of an owned file within the window means a
 // second writer (an MDM template, config management) keeps replacing it.
@@ -150,7 +153,7 @@ func deleteRecord(opts Options, connector string) error {
 // another drop-in, which DefenseClaw never touches. Copilot can share its
 // drop-in with independent handlers, which its surgical strip preserves.
 func reservedDropIn(connector string) bool {
-	return connector == ConnectorClaudeCode
+	return connector == ConnectorClaudeCode || connector == secureClientCoworkRecord
 }
 
 // publishedByRecord reports whether record says DefenseClaw published path.
