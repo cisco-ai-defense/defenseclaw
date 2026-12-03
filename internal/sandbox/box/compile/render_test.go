@@ -111,6 +111,9 @@ func TestRenderBoxRejectsUntrustedLaunchInputs(t *testing.T) {
 		{"command argument NUL", func(p *LaunchPlan) { p.Command = append(p.Command, "bad\x00arg") }},
 		{"missing command", func(p *LaunchPlan) { p.Command = nil }},
 		{"ungranted command", func(p *LaunchPlan) { p.Command[0] = "/usr/bin/env" }},
+		{"granted but denied command", func(p *LaunchPlan) {
+			p.Files.DeniedExecutables = append(p.Files.DeniedExecutables, p.Command[0])
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			plan := renderFixture(t)
