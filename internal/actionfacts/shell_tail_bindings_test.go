@@ -159,6 +159,30 @@ func shellTailTexts(t *testing.T, command string) []string {
 	return got
 }
 
+func TestSimpleFunctionArgumentWriterSkipsDeadCalls(t *testing.T) {
+	const writer = `w() { sed -i s/a/b/ "/r/$1/.defenseclaw/config.yaml"; }; `
+	for _, row := range []struct {
+		name, call string
+		want       int
+	}{
+		{"direct call", `w "$USER"`, 1},
+		{"true branch", `if true; then w "$USER"; fi`, 1},
+		{"conditional and", `[ -n "$X" ] && w "$USER"`, 1},
+		{"conditional branch", `if cmd; then w "$USER"; fi`, 1},
+		{"false branch", `if false; then w "$USER"; fi`, 0},
+		{"false and", `false && w "$USER"`, 0},
+		{"true or", `true || w "$USER"`, 0},
+		{"false loop", `while false; do w "$USER"; done`, 0},
+		{"renamed false", `false() { :; }; if false; then w "$USER"; fi`, 1},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			if got := len(simpleFunctionArgumentWriteReadings(writer+row.call, "/r", 4)); got != row.want {
+				t.Errorf("projected writers = %d, want %d", got, row.want)
+			}
+		})
+	}
+}
+
 // rel-1-0-10:GAP-2458, GAP-2459, GAP-2460: the walk reads the login into
 // the state path through an array element, after a pipe into read (zsh, or
 // bash with lastpipe) and with zsh's splitting; the near benign forms do not

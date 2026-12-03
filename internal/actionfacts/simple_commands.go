@@ -691,6 +691,7 @@ func simpleFunctionArgumentWriteReadings(source, cwd string, limit int) []Simple
 	if !ok {
 		return nil
 	}
+	order := newSimpleScriptOrder(file, true)
 	type writer struct {
 		stmt      *syntax.Stmt
 		positions [][2]int
@@ -746,6 +747,9 @@ func simpleFunctionArgumentWriteReadings(source, cwd string, limit int) []Simple
 			return true
 		}
 		if simpleEnclosingTopLevelFunction(file, int(call.Pos().Offset())) != "" {
+			return true
+		}
+		if order.neverRuns(call) {
 			return true
 		}
 		name, static := simpleStaticWord(call.Args[0], nil)

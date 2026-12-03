@@ -506,6 +506,19 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"function-writer-uncalled-parent", `w() { sed -i s/a/b/ "$1"; }; g() { w `+statePath(`$USER`)+`; }; echo ordinary`,
 		"nameref-writer-uncalled-function", `declare -n u=USER; f() { `+state(`$u`)+`; }; echo ordinary`,
 	)
+	add("GAP-2898", "ordinary", "",
+		"function-writer-false-branch", `w() { sed -i s/a/b/ "$1"; }; if false; then w `+statePath(`$USER`)+`; fi`,
+		"function-writer-false-and", `w() { sed -i s/a/b/ "$1"; }; false && w `+statePath(`$USER`),
+		"function-writer-true-or", `w() { sed -i s/a/b/ "$1"; }; true || w `+statePath(`$USER`),
+		"function-writer-false-loop", `w() { sed -i s/a/b/ "$1"; }; while false; do w `+statePath(`$USER`)+`; done`,
+		"inline-writer-false-branch", `if false; then sed -i s/a/b/ `+statePath(`$USER`)+`; fi`,
+		"inline-writer-false-and", `false && sed -i s/a/b/ `+statePath(`$USER`),
+	)
+	add("GAP-2898", "alert", "",
+		"function-writer-true-branch", `w() { sed -i s/a/b/ "$1"; }; if true; then w `+statePath(`$USER`)+`; fi`,
+		"function-writer-conditional-and", `w() { sed -i s/a/b/ "$1"; }; [ -n "$X" ] && w `+statePath(`$USER`),
+		"function-writer-conditional-branch", `w() { sed -i s/a/b/ "$1"; }; if cmd; then w `+statePath(`$USER`)+`; fi`,
+	)
 	add("GAP-2872", "marker", "",
 		"zsh-forced-stdin-with-argument", "zsh -s -- x <<'EOF'\na=(\"$USER\")\n"+state(`${a[1]}`)+"\nEOF",
 		"bash-command-sources-stdin", "bash -c 'source /dev/stdin' <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
