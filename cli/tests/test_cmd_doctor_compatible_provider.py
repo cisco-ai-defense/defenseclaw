@@ -54,6 +54,8 @@ def test_compatible_probe_model_prefixes_match_gateway():
         ("openai-compatible", "groq/stub-judge", "stub-judge", "/v1", "/v1/chat/completions", ""),
         ("", "openai-compatible/stub-judge", "stub-judge", "/v1", "/v1/chat/completions", ""),
         ("custom-openai", "custom-openai/stub-judge", "stub-judge", "/v1/", "/v1/chat/completions", "fixture-value"),
+        # A Latin-1 key outside ASCII is a valid header value and is sent as is.
+        ("openai-compatible", "stub-judge", "stub-judge", "/v1", "/v1/chat/completions", "fixture-caf\u00e9"),
     ],
 )
 def test_doctor_probes_openai_compatible_judge(
@@ -152,7 +154,82 @@ def test_ping_openai_compatible_handles_request_errors(exception, capsys, monkey
     assert "Traceback" not in output.out + output.err
 
 
-@pytest.mark.parametrize("key", ["fixture-value\n", "fixture\u200bvalue"], ids=["newline", "outside-latin-1"])
+@pytest.mark.parametrize(
+    "base_url",
+    ["http://a..b/v1", "http://localhost:99999/v1", "http://\u200b/v1"],
+    ids=["bad-label", "bad-port", "non-latin-1-host"],
+)
+def test_ping_openai_compatible_reports_malformed_request_url(base_url, monkeypatch):
+    monkeypatch.setenv("NO_PROXY", "*")
+    llm = LLMConfig(provider="openai-compatible", model="stub-judge", base_url=base_url, api_key="fixture-value")
+
+    ok, message = ping(llm)
+
+    assert not ok
+    assert message == "OpenAI-compatible endpoint base_url is malformed"
+    assert "fixture-value" not in message
+
+
+def test_ping_openai_compatible_reports_proxy_credential_encoding(monkeypatch, capsys):
+    from requests.adapters import HTTPAdapter
+
+    username = "u\u200bser"
+    proxy_url = f"http://{username}:fixture@proxy.invalid"
+    monkeypatch.setenv("HTTP_PROXY", proxy_url)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+
+    def prepare_proxy_headers(*_args, **_kwargs):
+        HTTPAdapter().proxy_headers(proxy_url)
+        pytest.fail("invalid proxy credentials passed header preparation")
+
+    monkeypatch.setattr("requests.post", prepare_proxy_headers)
+    llm = LLMConfig(provider="openai-compatible", model="stub-judge", base_url="http://example.invalid/v1")
+
+    ok, message = ping(llm)
+
+    assert not ok
+    assert "proxy credentials" in message
+    assert "HTTP_PROXY" in message
+    assert "API key" not in message
+    assert username not in message
+    assert "fixture" not in message
+
+    _run_llm_ping(llm)
+    output = capsys.readouterr()
+    assert "proxy credentials" in output.out + output.err
+    assert username not in output.out + output.err
+    assert "fixture" not in output.out + output.err
+
+    cfg = Config(guardrail=GuardrailConfig(enabled=True, judge=JudgeConfig(enabled=True, llm=llm)))
+    result = _DoctorResult()
+    _check_llm_reachable(cfg, result)
+    detail = result.checks[0]["detail"]
+    assert "proxy credentials" in detail
+    assert "API key" not in detail
+    assert username not in detail
+    assert "fixture" not in detail
+
+
+def test_ping_openai_compatible_reports_other_header_encoding(monkeypatch):
+    def fail_request(*_args, **_kwargs):
+        "\u200b".encode("latin-1")
+
+    monkeypatch.setattr("requests.post", fail_request)
+    monkeypatch.setattr("defenseclaw.llm.env_proxy", lambda _config: None)
+    llm = LLMConfig(provider="openai-compatible", model="stub-judge", base_url="http://localhost:1/v1")
+
+    ok, message = ping(llm)
+
+    assert not ok
+    assert message == "OpenAI-compatible endpoint request could not be encoded as HTTP headers"
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["fixture-value\n", "fixture-value\r", "fixture\rvalue", "fixture-value\r\n", "fixture\u200bvalue"],
+    ids=["newline", "lone-carriage-return", "embedded-carriage-return", "crlf", "outside-latin-1"],
+)
 def test_ping_openai_compatible_distinguishes_invalid_api_key(key, capsys, monkeypatch):
     from requests import Request
 
@@ -171,13 +248,16 @@ def test_ping_openai_compatible_distinguishes_invalid_api_key(key, capsys, monke
     assert not ok
     assert expected in message
     assert "base_url is malformed" not in message
+    assert "fixture" not in message
     _run_llm_ping(llm)
     output = capsys.readouterr()
     assert expected in output.out + output.err
     assert "Traceback" not in output.out + output.err
+    assert "fixture" not in output.out + output.err
 
     cfg = Config(guardrail=GuardrailConfig(enabled=True, judge=JudgeConfig(enabled=True, llm=llm)))
     result = _DoctorResult()
     _check_llm_reachable(cfg, result)
     assert expected in result.checks[0]["detail"]
     assert "base_url is malformed" not in result.checks[0]["detail"]
+    assert "fixture" not in result.checks[0]["detail"]
