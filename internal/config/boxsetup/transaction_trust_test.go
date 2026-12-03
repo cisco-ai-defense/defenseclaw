@@ -96,15 +96,16 @@ func TestBoxSetupRecoveryRejectsMissingSavedStateWithoutChangingPriorFiles(t *te
 			if err := json.Unmarshal(raw, &fields); err != nil {
 				t.Fatal(err)
 			}
-			if missing == "had_binary-null" {
+			switch missing {
+			case "had_binary-null":
 				fields["had_binary"] = json.RawMessage("null")
-			} else if missing == "backup.exists" || missing == "backup.exists-null" ||
-				missing == "backup.mode-null" || missing == "backup.bytes-null" ||
-				missing == "record.exists-null" || missing == "generation.bytes-null" {
+			case "backup.exists", "backup.exists-null", "backup.mode-null", "backup.bytes-null",
+				"record.exists-null", "generation.bytes-null":
 				stateName := "backup"
-				if missing == "record.exists-null" {
+				switch missing {
+				case "record.exists-null":
 					stateName = "record"
-				} else if missing == "generation.bytes-null" {
+				case "generation.bytes-null":
 					stateName = "generation"
 				}
 				var saved map[string]json.RawMessage
@@ -126,7 +127,7 @@ func TestBoxSetupRecoveryRejectsMissingSavedStateWithoutChangingPriorFiles(t *te
 					saved["bytes"] = json.RawMessage("null")
 				}
 				fields[stateName], err = json.Marshal(saved)
-			} else {
+			default:
 				delete(fields, missing)
 			}
 			if err != nil {
