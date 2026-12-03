@@ -54,6 +54,9 @@ type Input struct {
 	// afterPhase is a test fault hook. A panic models process loss: Apply's
 	// normal error rollback is skipped, then Recover runs in the next process.
 	afterPhase func(string) error
+	// afterRecoveryStep is a test fault hook. A panic models process loss
+	// between durable rollback steps so the next Recover must resume.
+	afterRecoveryStep func(string)
 }
 
 type fileState struct {
@@ -361,13 +364,13 @@ func Recover(ctx context.Context, in Input) (bool, error) {
 		return false, err
 	}
 	defer txn.Close()
-	if err := recoverLocked(txn, configPath, sandboxDir, journalPath, binaryDir); err != nil {
+	if err := recoverLocked(txn, configPath, sandboxDir, journalPath, binaryDir, in.afterRecoveryStep); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
-func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryDir string) error {
+func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryDir string, afterStep func(string)) error {
 	if _, err := os.Lstat(journalPath); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
@@ -407,6 +410,9 @@ func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryD
 			return err
 		}
 	}
+	if afterStep != nil {
+		afterStep("binary")
+	}
 	for _, item := range []struct {
 		path  string
 		state fileState
@@ -417,11 +423,21 @@ func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryD
 		if err := restore(item.path, item.state); err != nil {
 			return fmt.Errorf("box setup: restore %s: %w", item.path, err)
 		}
+		if afterStep != nil {
+			if item.path == configPath+config.ConfigV9BackupSuffix {
+				afterStep("backup")
+			} else {
+				afterStep("record")
+			}
+		}
 	}
 	for _, extra := range j.Extra {
 		if err := os.Remove(extra); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
+	}
+	if afterStep != nil {
+		afterStep("side")
 	}
 	if !bytes.Equal(disk.config.Bytes, j.Config.Bytes) {
 		if _, err := txn.Commit(disk.config.Bytes, j.Config.Bytes, true, j.Config.Mode,
@@ -434,10 +450,16 @@ func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryD
 			return fmt.Errorf("box setup: advance generation after recovery: %w", err)
 		}
 	}
+	if afterStep != nil {
+		afterStep("config")
+	}
 	if j.StageDir != "" {
 		if err := os.RemoveAll(j.StageDir); err != nil {
 			return err
 		}
+	}
+	if afterStep != nil {
+		afterStep("stage")
 	}
 	if err := os.Remove(journalPath); err != nil {
 		return err
@@ -496,7 +518,7 @@ func Apply(ctx context.Context, in Input) (err error) {
 		return err
 	}
 	defer txn.Close()
-	if err := recoverLocked(txn, configPath, sandboxDir, journalPath, binaryDir); err != nil {
+	if err := recoverLocked(txn, configPath, sandboxDir, journalPath, binaryDir, nil); err != nil {
 		return err
 	}
 	previousDir := filepath.Join(sandboxDir, ".box-setup-previous")
@@ -592,7 +614,7 @@ func Apply(ctx context.Context, in Input) (err error) {
 	}
 	defer func() {
 		if err != nil {
-			if recoveryErr := recoverLocked(txn, configPath, sandboxDir, journalPath, binaryDir); recoveryErr != nil {
+			if recoveryErr := recoverLocked(txn, configPath, sandboxDir, journalPath, binaryDir, nil); recoveryErr != nil {
 				err = fmt.Errorf("%w; Box setup recovery failed: %v", err, recoveryErr)
 			}
 		}
