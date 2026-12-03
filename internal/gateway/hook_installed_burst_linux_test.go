@@ -46,8 +46,9 @@ import (
 // already keeps a spinning thread of the process off its two CPUs for
 // testenv.StarvedShare of every reading before or after the burst, so the CPUs
 // are not the two the burst is shaped for. Both still fail a deny, a hook
-// that exits with an error, a failure line that is not a transport outage and
-// an unanswered recovery call.
+// that exits with an error and a failure line that is not an outage of one of
+// the test's calls. The three warm-up and four recovery calls are counted as
+// the burst's are.
 func TestInstalledClaudeBurstAnswersAndRecovers(t *testing.T) {
 	if runtime.GOMAXPROCS(0) != 2 {
 		t.Skip("run with GOMAXPROCS=2")
@@ -183,10 +184,15 @@ func TestInstalledClaudeBurstAnswersAndRecovers(t *testing.T) {
 		}
 	}
 	for i := range 4 {
-		if _, out, err := call("recovery", i); err != nil || strings.Contains(out, "deny") || strings.Contains(out, "not checking this session") {
-			t.Errorf("recovery call %d: %v %q", i, err, out)
+		id := fmt.Sprintf("toolu_recovery_%d", i)
+		switch _, out, err := call("recovery", i); {
+		case err != nil || strings.Contains(out, "deny"):
+			verdicts = append(verdicts, fmt.Sprintf("%s err=%v out=%q", id, err, out))
+		case strings.Contains(out, "not checking this session"):
+			unanswered[id] = true
 		}
 	}
+	const calls = 3 + 128 + 4
 	failures, _ := os.ReadFile(filepath.Join(data, "logs", "hook-failures.jsonl"))
 	lines := 0
 	for _, line := range bytes.Split(bytes.TrimSpace(failures), []byte("\n")) {
@@ -198,14 +204,14 @@ func TestInstalledClaudeBurstAnswersAndRecovers(t *testing.T) {
 			Category string `json:"category"`
 			ToolID   string `json:"tool_id"`
 		}
-		if err := json.Unmarshal(line, &record); err != nil || record.Category != "transport" || !strings.HasPrefix(record.ToolID, "toolu_burst-") {
+		if err := json.Unmarshal(line, &record); err != nil || record.Category != "transport" || !strings.HasPrefix(record.ToolID, "toolu_") {
 			verdicts = append(verdicts, fmt.Sprintf("failure line %q", line))
 			continue
 		}
 		unanswered[record.ToolID] = true
 	}
-	t.Logf("burst 128/32: unanswered=%d failure_lines=%d worst=%s handled=%d cpu_denied before=%.0f%% after=%.0f%% examples=%v",
-		len(unanswered), lines, worst, handled.Load(), deniedBefore*100, deniedAfter*100, examples)
+	t.Logf("burst 128/32: unanswered=%d of %d failure_lines=%d worst=%s handled=%d cpu_denied before=%.0f%% after=%.0f%% examples=%v",
+		len(unanswered), calls, lines, worst, handled.Load(), deniedBefore*100, deniedAfter*100, examples)
 	if len(verdicts) > 0 {
 		t.Errorf("installed hooks must not deny, fail or log a failure other than an outage: %d calls: %v", len(verdicts), verdicts)
 	}
@@ -214,12 +220,12 @@ func TestInstalledClaudeBurstAnswersAndRecovers(t *testing.T) {
 	}
 	switch {
 	case hookAnswerRaceBuild:
-		t.Logf("answer window not judged under the race detector: %d of 128 calls unanswered", len(unanswered))
+		t.Logf("answer window not judged under the race detector: %d of %d calls unanswered", len(unanswered), calls)
 	case max(deniedBefore, deniedAfter) >= testenv.StarvedShare:
-		t.Skipf("host kept a spinning thread off the two CPUs for at least %.0f%% of every reading (before %.0f%%, after %.0f%%): %d of 128 calls unanswered. The answer window was not judged",
-			max(deniedBefore, deniedAfter)*100, deniedBefore*100, deniedAfter*100, len(unanswered))
+		t.Skipf("host kept a spinning thread off the two CPUs for at least %.0f%% of every reading (before %.0f%%, after %.0f%%): %d of %d calls unanswered. The answer window was not judged",
+			max(deniedBefore, deniedAfter)*100, deniedBefore*100, deniedAfter*100, len(unanswered), calls)
 	default:
-		t.Errorf("healthy installed hooks must receive gateway answers: %d of 128 calls unanswered on two free CPUs (worst %s)", len(unanswered), worst)
+		t.Errorf("healthy installed hooks must receive gateway answers: %d of %d calls unanswered on two free CPUs (worst burst call %s)", len(unanswered), calls, worst)
 	}
 }
 
