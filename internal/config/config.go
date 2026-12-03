@@ -4223,7 +4223,7 @@ func setDefaultsForPlatform(dataDir, goos string, deterministic bool) {
 	viper.SetDefault("inspect_llm.timeout", 30)
 	viper.SetDefault("inspect_llm.max_retries", 3)
 
-	viper.SetDefault("cisco_ai_defense.endpoint", "https://us.api.inspect.aidefense.security.cisco.com")
+	viper.SetDefault("cisco_ai_defense.endpoint", DefaultCiscoAIDefenseEndpoint)
 	viper.SetDefault("cisco_ai_defense.api_key", "")
 	viper.SetDefault("cisco_ai_defense.api_key_env", "CISCO_AI_DEFENSE_API_KEY")
 	viper.SetDefault("cisco_ai_defense.timeout_ms", 3000)

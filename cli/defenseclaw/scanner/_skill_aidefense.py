@@ -63,14 +63,14 @@ def _check_analysis(analyzer: Any) -> None:
     make_request = analyzer._make_api_request
 
     async def checked_request(*args, **kwargs):
-        # A terminal response error or exhausted retries can yield None
-        # with no raised exception (including an all-429 retry sequence).
+        # Terminal errors and exhausted retries can yield None; malformed
+        # successful responses can be non-objects without raising either.
         response = None
         try:
             response = await make_request(*args, **kwargs)
             return response
         finally:
-            if response is None and (analysis := _current_analysis.get()) is not None:
+            if not isinstance(response, dict) and (analysis := _current_analysis.get()) is not None:
                 analysis.failed = True
 
     def checked_analyze(skill):

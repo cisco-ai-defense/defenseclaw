@@ -3,11 +3,15 @@
 
 """AI Defense uses the same API route in the scanners and doctor."""
 
+import json
+import logging
+
 import httpx
 import pytest
 from defenseclaw.commands import cmd_doctor
 from defenseclaw.config import CiscoAIDefenseConfig, Config, GuardrailConfig, MCPScannerConfig, SkillScannerConfig
 from defenseclaw.scanner import mcp, skill
+from defenseclaw.scanner._skill_aidefense import SkillAIDefenseIncompleteError, build_checked_analyzers
 
 _ORIGIN = "https://inspection.example.test"
 _ROUTE = _ORIGIN + "/api/v1/inspect/chat"
@@ -149,3 +153,80 @@ def test_installed_skill_launcher_checks_api_completion(monkeypatch, skill_path,
         assert rc != 0
         assert not output.out.strip()
         assert "the skill scan is incomplete: Cisco AI Defense analyzer failed" in output.err
+
+
+@pytest.mark.parametrize("body", [b"[]", b"0", b"false", b'""', b"{}"])
+@pytest.mark.parametrize("secure_client", [False, True])
+def test_skill_nonobject_answer_is_incomplete(monkeypatch, skill_path, body, secure_client):
+    pytest.importorskip("skill_scanner")
+    urls = []
+
+    async def post(_client, url, **_kwargs):
+        urls.append(str(url))
+        return httpx.Response(200, request=httpx.Request("POST", url), content=body)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    cfg = SkillScannerConfig(use_llm=False, use_behavioral=False)
+    cfg.analyzers.aidefense.enabled = True
+    wrapper = skill.SkillScannerWrapper(
+        cfg, cisco_ai_defense=CiscoAIDefenseConfig(endpoint=_ORIGIN, api_key=_TEST_CREDENTIAL),
+        secure_client=secure_client,
+    )
+    if body == b"{}":
+        wrapper.scan(str(skill_path))
+    else:
+        with pytest.raises(SkillAIDefenseIncompleteError, match=r"incomplete.*Cisco AI Defense analyzer"):
+            wrapper.scan(str(skill_path))
+    assert urls and set(urls) == {_ROUTE}
+
+
+@pytest.mark.parametrize("body", [b"[]", b"0", b"false", b'""', b"{}"])
+def test_launcher_nonobject_answer_is_incomplete(monkeypatch, skill_path, capsys, body):
+    pytest.importorskip("skill_scanner")
+    from defenseclaw.scanner import _skill_judge_compat
+
+    async def post(_client, url, **_kwargs):
+        return httpx.Response(200, request=httpx.Request("POST", url), content=body)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    monkeypatch.setenv("AI_DEFENSE_API_KEY", _TEST_CREDENTIAL)
+    monkeypatch.setenv("AI_DEFENSE_API_URL", _ORIGIN)
+    monkeypatch.setattr("sys.argv", ["defenseclaw-skill-scanner", "scan", "--format", "json", "--use-aidefense", str(skill_path)])
+    rc = _skill_judge_compat.main()
+    output = capsys.readouterr()
+    if body == b"{}":
+        assert rc == 0
+        assert "aidefense_analyzer" in json.loads(output.out)["analyzers_used"]
+    else:
+        assert rc != 0
+        assert not output.out.strip()
+        assert "the skill scan is incomplete: Cisco AI Defense analyzer failed" in output.err
+
+
+@pytest.mark.parametrize("mode", ["logged_processing_error", "raised_processing_error"])
+def test_skill_processing_error_is_incomplete_and_private(caplog, capsys, mode):
+    pytest.importorskip("skill_scanner")
+    from skill_scanner.core.analyzers import aidefense_analyzer
+
+    provider_text = "provider detail from a private response"
+
+    class Analyzer:
+        def get_name(self):
+            return "aidefense_analyzer"
+
+        async def _make_api_request(self):
+            return {"is_safe": True}
+
+        def analyze(self, _skill):
+            if mode == "logged_processing_error":
+                aidefense_analyzer.logger.error("processing failed: %s", provider_text)
+                return []
+            raise ValueError(provider_text)
+
+    analyzer = Analyzer()
+    build_checked_analyzers(lambda **_kwargs: [analyzer], use_aidefense=True)
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(SkillAIDefenseIncompleteError, match=r"incomplete.*Cisco AI Defense analyzer") as exc:
+            analyzer.analyze(object())
+    output = capsys.readouterr()
+    assert provider_text not in caplog.text + output.out + output.err + str(exc.value)

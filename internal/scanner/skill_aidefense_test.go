@@ -5,14 +5,59 @@ package scanner
 
 import (
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 )
+
+func TestSkillAIDefenseLauncherRejectsNonobjectAnswer(t *testing.T) {
+	launcher, err := filepath.Abs(filepath.Join("..", "..", ".venv", "bin", "defenseclaw-skill-scanner"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(launcher); err != nil {
+		t.Skip("bundled skill scanner is not installed")
+	}
+	for _, body := range []string{`[]`, `0`, `false`, `""`, `{}`} {
+		t.Run(body, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/v1/inspect/chat" {
+					t.Errorf("unexpected inspection path %q", r.URL.Path)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, body)
+			}))
+			defer server.Close()
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: sample\ndescription: A sample skill.\n---\n\nSummarize a note.\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg := config.SkillScannerConfig{Binary: launcher}
+			cfg.Analyzers.AIDefense.Enabled = true
+			s := NewSkillScannerFromLLM(cfg, config.LLMConfig{}, config.CiscoAIDefenseConfig{
+				Endpoint: server.URL, APIKey: "fixture credential",
+			})
+			s.Contain = func(cmd *exec.Cmd) error { return cmd.Run() }
+			result, err := s.Scan(t.Context(), dir)
+			if body == `{}` {
+				if err != nil || result == nil || result.ScanError != "" {
+					t.Fatalf("object answer should complete: result=%+v err=%v", result, err)
+				}
+				return
+			}
+			if err == nil || result == nil || !strings.Contains(result.ScanError, "incomplete") {
+				t.Fatalf("nonobject answer completed: result=%+v err=%v", result, err)
+			}
+		})
+	}
+}
 
 func TestSkillAIDefenseSubprocessCompleteness(t *testing.T) {
 	for _, tc := range []struct {
