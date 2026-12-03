@@ -13,6 +13,8 @@
 # Last line: DET111GEN PASS|FAIL|NOT-READY run=<rc> <name>=<PASS|FAIL|NOT-READY> ... kit=<sha> sha=<head>
 # props (det111cmp.py props) is written for the evidence; it has never passed at any train, so it is not part of the verdict.
 set -uo pipefail
+case ${1:-} in -h|--help) echo 'usage: det111-gen-v1.sh <indir> <outdir> [workers]'; exit 0;; -*) echo 'DET111GEN NOT-READY unknown option' >&2; exit 2;; esac
+[ $# -ge 2 ] && [ $# -le 3 ] || { echo 'usage: det111-gen-v1.sh <indir> <outdir> [workers]' >&2; exit 2; }
 in=${1:?indir}; out=${2:?outdir}; n=${3:-40}; here=benchmarks/s7/det111; root=$(pwd)
 [ -s $here/det111-run-v5.sh ] && [ -s $here/gen-inputs-v1.sha256 ] || { echo "DET111GEN NOT-READY run it from the worktree root"; exit 2; }
 in=$(cd "$in" 2>/dev/null && pwd) || { echo "DET111GEN NOT-READY no input dir $1"; exit 2; }
@@ -27,11 +29,29 @@ read -r free_kb used_pct < <(df -Pk "$parent" | awk 'NR==2 {gsub(/%/, "", $5); p
 [ "${used_pct:-100}" -le 85 ] || { echo "DET111GEN NOT-READY disk ${used_pct:-?}% used"; exit 2; }
 refs=(); for r in ${DET111_REFS//,/ }; do d=${r#*=}; [ -s "$d/rows.txt" ] && [ -s "$d/meta.tsv" ] || { echo "DET111GEN NOT-READY reference $r has no rows.txt/meta.tsv"; exit 2; }; refs+=("$r"); done
 mkdir -p "$out"; out=$(cd "$out" && pwd)
-# The probe's fixture trees and the gateway's own temp folders live in a TMPDIR of this run, not the shared one: a box
-# guard that sweeps empty folders of the shared TMPDIR (dc-s7-gates) changed verdicts mid-run (rel-1-0-10:GAP-2113).
-export TMPDIR=$(mktemp -d "$(dirname "$out")/det111gen-tmp.XXXXXX") || { echo "DET111GEN NOT-READY no private TMPDIR"; exit 2; }
-trash=${DET111_TRASH_DIR:-$HOME/dc-eh/jobs/det111-trash}; mkdir -p "$trash"
-trap 'mv "$TMPDIR" "$trash/$(basename "$TMPDIR")"' EXIT
+# Keep the fixture root at one fixed depth and length on every box. The probe resolves paths against it.
+fixture_parent=/var/tmp/det111-nl
+mkdir -p "$fixture_parent" || { echo "DET111GEN NOT-READY cannot create fixture parent"; exit 2; }
+export TMPDIR=$(mktemp -d "$fixture_parent/det111gen-tmp.XXXXXX") || { echo "DET111GEN NOT-READY no private TMPDIR"; exit 2; }
+fixture_cleanup() {
+  python3 - "$TMPDIR" <<'PY'
+import os
+import sys
+
+root = sys.argv[1]
+for parent, dirs, _ in os.walk(root, topdown=False):
+    for name in dirs:
+        os.rmdir(os.path.join(parent, name))
+os.rmdir(root)
+PY
+  if [ -d "$TMPDIR" ]; then
+    mkdir -p "$out/fixture-leftovers" && mv "$TMPDIR" "$out/fixture-leftovers/$(basename "$TMPDIR")"
+    echo "DET111_FIXTURE nonempty temp preserved with output" >&2
+    return 1
+  fi
+  return 0
+}
+trap 'fixture_cleanup >/dev/null 2>&1 || :' EXIT
 kit=$(cat $here/det111-run-v5.sh $here/det111-merge-v1.py $here/det111-gen-v1.sh $here/det111-noloss-v2.py $here/seeds-a64bfdb931.txt $here/gen-inputs-v1.sha256 internal/gateway/det111_gen_test.go internal/gateway/det111_probe_test.go internal/gateway/det111_rows_test.go | sha256sum | cut -c1-16)
 printf 'kit=%s sha=%s dirty=%s\n' "$kit" "$(git rev-parse --short=10 HEAD)" "$(git status --porcelain --untracked-files=no | wc -l)" > "$out/kit.txt"
 C=$in/gap-regression.cases.jsonl,$in/windows-shell.cases.jsonl,$in/win-credential-paths.cases.jsonl,$in/gaps-A.cases.jsonl,$in/gaps-B.cases.jsonl,$in/gaps-C.cases.jsonl
@@ -50,5 +70,7 @@ for r in "${refs[@]}"; do name=${r%%=*}; d=${r#*=}
   case $rc in 0) line="$line $name=PASS";; 1) line="$line $name=FAIL"; verdict=FAIL;; *) line="$line $name=NOT-READY"; [ $verdict = FAIL ] || verdict=NOT-READY;; esac
 done
 [ ${#refs[@]} -gt 0 ] || { line="$line refs=none"; [ $verdict = FAIL ] || verdict=NOT-READY; }
+fixture_cleanup || verdict=NOT-READY
+trap - EXIT
 echo "DET111GEN $verdict $line kit=$kit sha=$(git rev-parse --short=10 HEAD)"
 case $verdict in PASS) exit 0;; FAIL) exit 1;; *) exit 2;; esac

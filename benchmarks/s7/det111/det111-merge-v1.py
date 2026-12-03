@@ -15,6 +15,8 @@ ROUTE = re.compile(
     r"as-is:[a-z0-9-]+/[A-Za-z0-9_.-]+|native:[A-Za-z0-9_.-]+)$"
 )
 TIERS = {"default", "strict", "permissive", "managed", "managed-strict"}
+ACTIONS = {"allow", "warn", "alert", "ask", "confirm", "block", "deny", "error"}
+SEVERITIES = {"", "NONE", "INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"}
 
 
 def merge(out: Path, shards: int) -> tuple[int, int, int, int]:
@@ -49,11 +51,18 @@ def merge(out: Path, shards: int) -> tuple[int, int, int, int]:
                     raise ValueError(f"line {number}: invalid UTF-8: {e}") from e
                 if not s.endswith("\n") or s.count("|") != 3:
                     raise ValueError(f"line {number}: malformed separator count or newline")
+                if any(ord(c) < 32 or ord(c) == 127 for c in s[:-1]):
+                    raise ValueError(f"line {number}: control byte")
                 key, tier, route, verdict = s.rstrip("\n").split("|")
                 if not key or tier not in TIERS or not ROUTE.fullmatch(route) or not verdict:
                     raise ValueError(f"line {number}: invalid key, tier, route, or verdict")
+                verdict_parts = verdict.split(" ", 2)
+                action = verdict_parts[0]
+                severity = verdict_parts[1] if len(verdict_parts) > 1 else ""
+                if action not in ACTIONS or (action != "error" and severity not in SEVERITIES):
+                    raise ValueError(f"line {number}: invalid action or severity")
                 actual_lines += 1
-                actual_errors += verdict.startswith("error")
+                actual_errors += action == "error"
             if actual_lines != expected[1] or actual_errors != expected[2]:
                 raise ValueError(
                     f"parsed lines/errors {actual_lines}/{actual_errors} differ from log {expected[1]}/{expected[2]}"
@@ -72,7 +81,7 @@ def merge(out: Path, shards: int) -> tuple[int, int, int, int]:
     if bad:
         return rows, lines, errors, bad
 
-    # Exclude trailers from the sorted aggregate. Replace rows.txt only after sort succeeds.
+    # Exclude trailers from the sorted aggregate. The runner publishes rows.txt after all checks.
     unsorted = out / "rows.txt.unsorted"
     sorted_path = out / "rows.txt.tmp"
     try:
@@ -100,7 +109,6 @@ def merge(out: Path, shards: int) -> tuple[int, int, int, int]:
                 sorted_lines += 1
         if sorted_lines != lines:
             raise ValueError(f"sorted lines {sorted_lines} differ from parsed shard lines {lines}")
-        os.replace(sorted_path, out / "rows.txt")
         unsorted.unlink()
     except (OSError, subprocess.CalledProcessError, ValueError) as e:
         bad += 1

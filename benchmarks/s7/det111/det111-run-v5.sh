@@ -8,7 +8,7 @@
 set -uo pipefail
 out=${1:?outdir}; n=${2:-16}
 root=$(pwd); mkdir -p "$out"; out=$(cd "$out" && pwd)
-if compgen -G "$out/rows-*.txt" >/dev/null || compgen -G "$out/log-*.txt" >/dev/null || [ -e "$out/rows.txt" ]; then
+if compgen -G "$out/rows-*.txt*" >/dev/null || compgen -G "$out/log-*.txt" >/dev/null || compgen -G "$out/rc-*" >/dev/null || [ -e "$out/rows.txt" ] || [ -e "$out/rows.txt.tmp" ]; then
   echo "DET111RUN FAIL output dir already has shard or merged rows: $out" >&2; exit 2
 fi
 export GOTOOLCHAIN=${GOTOOLCHAIN:-go1.26.4} GOFLAGS=${GOFLAGS:--p=8}
@@ -16,11 +16,12 @@ abs() { local o=""; for f in ${1//,/ }; do case $f in /*) ;; *) f="$root/$f";; e
 [ -n "${DET111_CASES:-}" ] && export DET111_CASES=$(abs "$DET111_CASES")
 [ -n "${DET111_SEEDS:-}" ] && export DET111_SEEDS=$(abs "$DET111_SEEDS")
 [ -n "${DET111_BENIGN_CASES:-}" ] && export DET111_BENIGN_CASES=$(abs "$DET111_BENIGN_CASES")
-T=$(mktemp -d /var/tmp/det111run.XXXXXX) || { echo "DET111RUN FAIL no build temp"; exit 2; }
-trash=${DET111_TRASH_DIR:-$out/.trash}; mkdir -p "$trash"
-trap 'mv "$T" "$trash/$(basename "$T")"' EXIT
+# One compiled binary per box. The lock prevents another run from overwriting it while shards use it.
+T=${DET111_BUILD_SCRATCH:-/var/tmp/det111-build-scratch}
+mkdir -p "$T" && exec 8>"$T/lock" && flock -x 8 || { echo "DET111RUN FAIL cannot lock build scratch"; exit 2; }
 sha=$(git rev-parse --short=10 HEAD 2>/dev/null); dirty=$(git status --porcelain --untracked-files=no 2>/dev/null | wc -l)  # tracked changes only; the corpus inputs are untracked by design
-go test -c -o "$T/gw.test" ./internal/gateway || { echo "DET111RUN FAIL compile"; exit 3; }
+go test -c -o "$T/gw.test.next" ./internal/gateway || { echo "DET111RUN FAIL compile"; exit 3; }
+mv "$T/gw.test.next" "$T/gw.test" || { echo "DET111RUN FAIL publish test binary"; exit 3; }
 cd internal/gateway
 runshard() {
   local k=$1
@@ -33,17 +34,20 @@ merge=$(python3 benchmarks/s7/det111/det111-merge-v1.py "$out" "$n"); merge_rc=$
 bad=0; [ "$merge_rc" = 0 ] || bad=1
 rows=0; lines=0; errors=0
 if [ "$bad" = 0 ]; then
-  LC_ALL=C sort "$out"/rows-*.txt.meta > "$out/meta.tsv" || bad=1
+  LC_ALL=C sort "$out"/rows-*.txt.meta > "$out/meta.tsv.tmp" || bad=1
   if compgen -G "$out/rows-*.txt.skipped" >/dev/null; then
-    LC_ALL=C sort -u "$out"/rows-*.txt.skipped > "$out/skipped.txt" || bad=1
+    LC_ALL=C sort -u "$out"/rows-*.txt.skipped > "$out/skipped.txt.tmp" || bad=1
   else
-    : > "$out/skipped.txt" || bad=1
+    : > "$out/skipped.txt.tmp" || bad=1
   fi
-  rows=$(wc -l < "$out/meta.tsv"); lines=$(wc -l < "$out/rows.txt")
-  errors=$(grep -c '|error' "$out/rows.txt" || :)
+  rows=$(wc -l < "$out/meta.tsv.tmp"); lines=$(wc -l < "$out/rows.txt.tmp")
+  errors=$(grep -c '|error' "$out/rows.txt.tmp" || :)
   [[ "$merge" =~ rows=([0-9]+)\ lines=([0-9]+)\ errors=([0-9]+)\ bad=0 ]] || bad=1
   [ "$rows" = "${BASH_REMATCH[1]:-x}" ] && [ "$lines" = "${BASH_REMATCH[2]:-x}" ] && [ "$errors" = "${BASH_REMATCH[3]:-x}" ] || bad=1
   [ "$rows" -gt 0 ] || bad=1
+  if [ "$bad" = 0 ]; then
+    mv "$out/meta.tsv.tmp" "$out/meta.tsv" && mv "$out/skipped.txt.tmp" "$out/skipped.txt" && mv "$out/rows.txt.tmp" "$out/rows.txt" || bad=1
+  fi
 fi
 pd=$(git diff --stat a64bfdb931 HEAD -- . ':!internal/gateway/det111_*' ':!benchmarks/s7/det111' 2>/dev/null | wc -l); [ "$pd" = 0 ] && bi=1 || bi=0
 printf 'sha=%s dirty=%s base_identical=%s rows=%s lines=%s errors=%s shards=%s bad=%s date=%s\n' "$sha" "$dirty" "$bi" "$rows" "$lines" "$errors" "$n" "$bad" "$(date -u +%FT%TZ)" > "$out/stamp.txt"

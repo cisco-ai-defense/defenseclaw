@@ -1,11 +1,15 @@
 """Shard corruption must prevent DET111 from publishing a merged run."""
 
 import importlib.util
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 MODULE = Path(__file__).with_name("det111-merge-v1.py")
+ROOT = MODULE.parents[3]
 SPEC = importlib.util.spec_from_file_location("det111_merge", MODULE)
 MERGE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MERGE)
@@ -29,12 +33,13 @@ class MergeTest(unittest.TestCase):
         shard(self.out, 1, "key-1|strict|hook-cc|block HIGH rule\n")
         self.assertEqual(MERGE.merge(self.out, 2), (2, 2, 0, 0))
         self.assertEqual(
-            (self.out / "rows.txt").read_text().splitlines(),
+            (self.out / "rows.txt.tmp").read_text().splitlines(),
             [
                 "key-0|strict|hook-cc|allow NONE ",
                 "key-1|strict|hook-cc|block HIGH rule",
             ],
         )
+        self.assertFalse((self.out / "rows.txt").exists())
 
     def test_truncated_and_glued_shards(self):
         shard(self.out, 0, "key-0|strict|hook-cc|allow NONE \n")
@@ -60,6 +65,93 @@ class MergeTest(unittest.TestCase):
         shard(self.out, 1, "key-1|strict|hook-cc|allow NONE \n")
         self.assertGreater(MERGE.merge(self.out, 2)[3], 0)
         self.assertFalse((self.out / "rows.txt").exists())
+
+    def test_probe_status_and_count_line(self):
+        shard(self.out, 0, "key-0|strict|hook-cc|allow NONE \n")
+        shard(self.out, 1, "key-1|strict|hook-cc|allow NONE \n")
+        for rc, log in (
+            ("1\n", "DET111_ROWS=1 LINES=1 ERRORS=0\n"),
+            ("0\n", ""),
+            ("0\n", "DET111_ROWS=1 LINES=1 ERRORS=0\n" * 2),
+        ):
+            (self.out / "rc-1").write_text(rc)
+            (self.out / "log-1.txt").write_text(log)
+            self.assertGreater(MERGE.merge(self.out, 2)[3], 0)
+            self.assertFalse((self.out / "rows.txt").exists())
+
+    def test_trailer_and_meta_counts(self):
+        shard(self.out, 0, "key-0|strict|hook-cc|allow NONE \n")
+        shard(self.out, 1, "key-1|strict|hook-cc|allow NONE \n")
+        path = self.out / "rows-1.txt"
+        original = path.read_text()
+        for corrupt in (
+            "key-1|strict|hook-cc|allow NONE \n",
+            original.replace("lines=1", "lines=2"),
+            original.replace("shard=1/2", "shard=0/2"),
+        ):
+            path.write_text(corrupt)
+            self.assertGreater(MERGE.merge(self.out, 2)[3], 0)
+            self.assertFalse((self.out / "rows.txt").exists())
+        path.write_text(original)
+        (self.out / "rows-1.txt.meta").write_text("")
+        self.assertGreater(MERGE.merge(self.out, 2)[3], 0)
+        self.assertFalse((self.out / "rows.txt").exists())
+
+    def test_invalid_verdict_grammar(self):
+        shard(self.out, 0, "key-0|strict|hook-cc|allow NONE \n")
+        path = self.out / "rows-1.txt"
+        for verdict in ("junk HIGH rule", "allow UNKNOWN rule", "allow HI\x00GH rule", "allow HIGH rule\r"):
+            shard(self.out, 1, f"key-1|strict|hook-cc|{verdict}\n")
+            self.assertGreater(MERGE.merge(self.out, 2)[3], 0)
+            self.assertFalse((self.out / "rows.txt").exists())
+        self.assertTrue(path.exists())
+
+    def test_short_sort_output(self):
+        shard(self.out, 0, "key-0|strict|hook-cc|allow NONE \n")
+        shard(self.out, 1, "key-1|strict|hook-cc|allow NONE \n")
+
+        def short_sort(*args, stdout, **kwargs):
+            stdout.write(b"key-0|strict|hook-cc|allow NONE \n")
+
+        with mock.patch.object(MERGE.subprocess, "run", side_effect=short_sort):
+            self.assertGreater(MERGE.merge(self.out, 2)[3], 0)
+        self.assertFalse((self.out / "rows.txt").exists())
+
+    def test_extra_meta_never_publishes_rows(self):
+        bindir = self.out / "bin"
+        bindir.mkdir()
+        fakego = bindir / "go"
+        fakego.write_text("""#!/bin/sh
+test "$1" = test && test "$2" = -c || exit 2
+out=$4
+cat > "$out" <<'SH'
+#!/bin/sh
+k=${DET111_SHARD%%/*}; n=${DET111_SHARD#*/}
+printf 'key-%s|strict|hook-cc|allow NONE \\n#DET111_TRAILER rows=1 lines=1 errors=0 shard=%s/%s\\n' "$k" "$k" "$n" > "$DET111_OUT"
+printf 'key-%s\\trole\\n' "$k" > "$DET111_OUT.meta"
+if [ "$k" = 0 ]; then printf 'extra\\trole\\n' > "$(dirname "$DET111_OUT")/rows-extra.txt.meta"; fi
+printf 'DET111_ROWS=1 LINES=1 ERRORS=0\\n'
+SH
+chmod +x "$out"
+""")
+        fakego.chmod(0o755)
+        out = self.out / "run"
+        env = {
+            **os.environ,
+            "PATH": str(bindir) + os.pathsep + os.environ["PATH"],
+            "DET111_BUILD_SCRATCH": str(self.out / "scratch"),
+        }
+        run = subprocess.run(
+            ["bash", "benchmarks/s7/det111/det111-run-v5.sh", str(out), "2"],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("bad=1", run.stdout)
+        self.assertFalse((out / "rows.txt").exists())
 
 
 if __name__ == "__main__":

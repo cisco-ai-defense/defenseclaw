@@ -75,6 +75,44 @@ func det111WriteLine(w io.Writer, line string) error {
 	return nil
 }
 
+func det111EmitRow(t *testing.T, w io.Writer, key, tier, route, verdict string, written, errs *int) {
+	t.Helper()
+	if err := det111WriteRow(w, key, tier, route, verdict); err != nil {
+		t.Fatalf("DET111 write row %s/%s/%s: %v", key, tier, route, err)
+	}
+	*written = *written + 1
+	if strings.HasPrefix(verdict, "error") {
+		*errs = *errs + 1
+	}
+}
+
+type det111RowSink interface {
+	io.Writer
+	Sync() error
+	Close() error
+}
+
+func det111FinishRows(t *testing.T, f det111RowSink, trailer string, closed *bool) {
+	t.Helper()
+	if err := det111WriteLine(f, trailer); err != nil {
+		t.Fatalf("DET111 write trailer: %v", err)
+	}
+	if err := f.Sync(); err != nil {
+		t.Fatalf("DET111 sync rows: %v", err)
+	}
+	*closed = true
+	if err := f.Close(); err != nil {
+		t.Fatalf("DET111 close rows: %v", err)
+	}
+}
+
+func det111WriteSkipped(t *testing.T, out string, skipped []string) {
+	t.Helper()
+	if err := os.WriteFile(out+".skipped", []byte(strings.Join(skipped, "\n")+"\n"), 0o644); err != nil {
+		t.Fatalf("DET111 skipped rows: %v", err)
+	}
+}
+
 func det111Verdict(out map[string]any) string {
 	action, _ := out["action"].(string)
 	if action == "" {
@@ -210,9 +248,7 @@ func det111BuildRows(t *testing.T, layout det111Layout) []det111Row {
 		t.Fatalf("DET111_CASES: %v", err)
 	}
 	if out := os.Getenv("DET111_OUT"); len(skipped) > 0 {
-		if err := os.WriteFile(out+".skipped", []byte(strings.Join(skipped, "\n")+"\n"), 0o644); err != nil {
-			t.Fatalf("DET111 skipped rows: %v", err)
-		}
+		det111WriteSkipped(t, out, skipped)
 	}
 	var rows []det111Row
 	if gens["corpus"] {
@@ -335,13 +371,7 @@ func TestDET111Probe(t *testing.T) {
 	written, errs := 0, 0
 	rowTest := t
 	emit := func(r det111Row, tier, route, v string) {
-		if err := det111WriteRow(f, r.Key, tier, route, norm(v)); err != nil {
-			rowTest.Fatalf("DET111 write row %s/%s/%s: %v", r.Key, tier, route, err)
-		}
-		written++
-		if strings.HasPrefix(v, "error") {
-			errs++
-		}
+		det111EmitRow(rowTest, f, r.Key, tier, route, norm(v), &written, &errs)
 	}
 	started := time.Now()
 	for _, fl := range flavors {
@@ -370,16 +400,7 @@ func TestDET111Probe(t *testing.T) {
 			})
 		}
 	}
-	if err := det111WriteLine(f, fmt.Sprintf("#DET111_TRAILER rows=%d lines=%d errors=%d shard=%d/%d\n", kept, written, errs, shard, shards)); err != nil {
-		t.Fatalf("DET111 write trailer: %v", err)
-	}
-	if err := f.Sync(); err != nil {
-		t.Fatalf("DET111 sync rows: %v", err)
-	}
-	closed = true
-	if err := f.Close(); err != nil {
-		t.Fatalf("DET111 close rows: %v", err)
-	}
+	det111FinishRows(t, f, fmt.Sprintf("#DET111_TRAILER rows=%d lines=%d errors=%d shard=%d/%d\n", kept, written, errs, shard, shards), &closed)
 	if err := os.WriteFile(outPath+".meta", []byte(meta.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
