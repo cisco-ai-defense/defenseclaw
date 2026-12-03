@@ -93,6 +93,7 @@ func TestGAP2824KeysCopyOnlyOntoAPlainFile(t *testing.T) {
 		"exec >&f.txt; cat KEYS >&2",
 		"true | exec >f.txt; cat KEYS",
 		"shopt -s lastpipe; true | exec >f.txt; cat KEYS",
+		"shopt -s lastpipe; printf x | exec 3>f.txt; cat KEYS >&3",
 		"exec 3>f.txt; exec 1<&3; cat KEYS",
 		"exec 03>f.txt; exec 01<&03; cat KEYS",
 		"exec 03>f.txt; exec 1>&03; cat KEYS",
@@ -145,6 +146,7 @@ func TestGAP2824KeysCopyOnlyOntoAPlainFile(t *testing.T) {
 		"exec <>f.txt; cat KEYS",
 		"exec >backup/k | true; cat KEYS",
 		"shopt -s lastpipe; exec >backup/k | true; cat KEYS",
+		"shopt -s lastpipe; exec 3>backup/k | true; cat KEYS >&3",
 	) {
 		if got := ActionCommandDecision(command, cwd, home); got != "" {
 			t.Errorf("%q: decision %q, want allow", command, got)
