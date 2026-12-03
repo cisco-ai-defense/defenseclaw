@@ -169,7 +169,8 @@ def test_skill_nonobject_answer_is_incomplete(monkeypatch, skill_path, body, sec
     cfg = SkillScannerConfig(use_llm=False, use_behavioral=False)
     cfg.analyzers.aidefense.enabled = True
     wrapper = skill.SkillScannerWrapper(
-        cfg, cisco_ai_defense=CiscoAIDefenseConfig(endpoint=_ORIGIN, api_key=_TEST_CREDENTIAL),
+        cfg,
+        cisco_ai_defense=CiscoAIDefenseConfig(endpoint=_ORIGIN, api_key=_TEST_CREDENTIAL),
         secure_client=secure_client,
     )
     if body == b"{}":
@@ -191,7 +192,9 @@ def test_launcher_nonobject_answer_is_incomplete(monkeypatch, skill_path, capsys
     monkeypatch.setattr(httpx.AsyncClient, "post", post)
     monkeypatch.setenv("AI_DEFENSE_API_KEY", _TEST_CREDENTIAL)
     monkeypatch.setenv("AI_DEFENSE_API_URL", _ORIGIN)
-    monkeypatch.setattr("sys.argv", ["defenseclaw-skill-scanner", "scan", "--format", "json", "--use-aidefense", str(skill_path)])
+    monkeypatch.setattr(
+        "sys.argv", ["defenseclaw-skill-scanner", "scan", "--format", "json", "--use-aidefense", str(skill_path)]
+    )
     rc = _skill_judge_compat.main()
     output = capsys.readouterr()
     if body == b"{}":
