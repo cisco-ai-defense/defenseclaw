@@ -18,6 +18,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -130,6 +131,30 @@ func TestRouterClosesFeedOnce(t *testing.T) {
 	}
 	if err := r.Run(t.Context()); err == nil || shared.closed != 1 {
 		t.Fatalf("second router Run: err=%v closes=%d", err, shared.closed)
+	}
+}
+
+func TestRouterRunReturnsInitiatingFailureBeforeCanceledPeer(t *testing.T) {
+	osb, bx := newFake("openshell", ""), newFake("box", "box-")
+	started := make(chan struct{})
+	osb.run = func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	boxFailure := errors.New("Box run failed")
+	bx.run = func(context.Context) error {
+		<-started
+		return boxFailure
+	}
+	r, shared := router(t, "openshell", osb, bx)
+	err := r.Run(t.Context())
+	if err == nil || !strings.HasPrefix(err.Error(), boxFailure.Error()) ||
+		!errors.Is(err, boxFailure) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("router lost initiating failure: %v", err)
+	}
+	if shared.closed != 1 {
+		t.Fatalf("shared feed closed %d times, want once", shared.closed)
 	}
 }
 

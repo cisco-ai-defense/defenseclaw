@@ -59,6 +59,8 @@ func (r *Router) Run(ctx context.Context) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var wg sync.WaitGroup
+	var firstFailure sync.Once
+	firstIndex := -1
 	errs := make([]error, len(r.backends))
 	for i, b := range r.backends {
 		wg.Add(1)
@@ -66,13 +68,27 @@ func (r *Router) Run(ctx context.Context) error {
 			defer wg.Done()
 			errs[i] = b.Run(runCtx)
 			if errs[i] != nil {
-				cancel()
+				firstFailure.Do(func() {
+					firstIndex = i
+					cancel()
+				})
 			}
 		}()
 	}
 	wg.Wait()
 	r.closeOnce.Do(r.feed.Close)
-	return errors.Join(errs...)
+	if firstIndex < 0 {
+		return nil
+	}
+	// The error that canceled peers stays primary. Their context errors
+	// remain available to errors.Is, but cannot hide the initiating failure.
+	ordered := []error{errs[firstIndex]}
+	for i, err := range errs {
+		if i != firstIndex && err != nil {
+			ordered = append(ordered, err)
+		}
+	}
+	return errors.Join(ordered...)
 }
 
 // NewRouter routes over backends (at least two, distinct names, the
