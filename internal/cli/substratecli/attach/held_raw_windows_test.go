@@ -12,7 +12,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Checker probe (not committed): raw mode held from the first greeted
+// Raw mode held from the first greeted
 // connection keeps the keyboard reader's next read raw after a connection
 // ends and a key is read during the outage.
 func TestChkHeldModeKeepsReadsRawAcrossAConnectionEnd(t *testing.T) {
