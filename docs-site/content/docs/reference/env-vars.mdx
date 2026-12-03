@@ -326,6 +326,7 @@ Fleet and Edge `DCLAW_*` variables marked `allow` are read by the Go or C servic
 | `DEFENSECLAW_SOURCE`<br/>Default: defenseclaw<br/>Values: `any-source-string`<br/>Managed host: `ignore` | Splunk-bridge source label.<br/>**Read by:** `bundles/splunk_local_bridge/env/.env.example` |
 | `DEFENSECLAW_SOURCETYPE`<br/>Default: defenseclaw:json<br/>Values: `splunk-sourcetype`<br/>Managed host: `ignore` | Splunk-bridge sourcetype.<br/>**Read by:** `bundles/splunk_local_bridge/env/.env.example` |
 | `DEFENSECLAW_SPLUNK_O11Y_DASHBOARDS_WORK_DIR`<br/>Default: `<data_dir>/splunk_o11y_dashboards/terraform`<br/>Values: `absolute directory path`, `unset`<br/>Managed host: `ignore` | Terraform working directory for Splunk Observability dashboard provisioning.<br/>**Read by:** `cli/defenseclaw/commands/cmd_setup_splunk_o11y_dashboards.py` |
+| `DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE`<br/>Default: `unset`<br/>Values: `Docker image reference`, `unset`<br/>Managed host: `ignore` | Internal.<br/>**Read by:** `cli/defenseclaw/commands/cmd_setup.py`, `bundles/splunk_local_bridge/bin/splunk-claw-bridge` |
 | `DEFENSECLAW_TERRAFORM_PLUGIN_DIR`<br/>Default: `unset` (no -plugin-dir passed to terraform init)<br/>Values: `absolute directory path`, `unset`<br/>Managed host: `ignore` | Optional Terraform provider plugin directory for offline / cached provider installs when running 'defenseclaw setup splunk-o11y-dashboards'.<br/>**Read by:** `cli/defenseclaw/commands/cmd_setup_splunk_o11y_dashboards.py` |
 
 ## Fleet management (Edge Connector)
