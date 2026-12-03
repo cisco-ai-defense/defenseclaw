@@ -73,7 +73,7 @@ func TestShirudoBackendFindings(t *testing.T) {
 func TestShirudoReadyStatusHasNoTetragonApprovalFooter(t *testing.T) {
 	in := tetragonInputs{
 		GOOS: "linux", HaveIntent: true,
-		Intent: tetragonIntent{Key: "enterprise.kernel", Backend: "shirudo", Mode: "enforce", Configured: "enforce"},
+		Intent:  tetragonIntent{Key: "enterprise.kernel", Backend: "shirudo", Mode: "enforce", Configured: "enforce"},
 		Shirudo: &shirudoTarget{Status: shirudoStatusFixture(t, "status-shield.json")},
 	}
 	if next := statusNext(in, tetragonProbes{}, time.Now()); len(next) != 0 {
