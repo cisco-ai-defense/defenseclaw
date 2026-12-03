@@ -34,17 +34,19 @@ import (
 // Masked paths are relative to Workspace, while every other path is absolute.
 // A caller creates CreateProtected directories before launching Box.
 type FilePlan struct {
-	GOOS         string
-	OperatorHome string
-	Workspace    string
-	SandboxHome  string
-	HookFailures string
-	BoxDir       string
-	PrivateDir   string
-	ReadOnly     []string
-	Executables  []string
-	Masked       []workspace.MaskedPath
-	Protected    []string
+	GOOS              string
+	OperatorHome      string
+	Workspace         string
+	SandboxHome       string
+	HookFailures      string
+	BoxDir            string
+	PrivateDir        string
+	ReadOnly          []string
+	Executables       []string
+	DeniedExecutables []string
+	ShellBuiltins     []string
+	Masked            []workspace.MaskedPath
+	Protected         []string
 }
 
 // NativeFiles are the [agent.filesystem] grants and denials in box.toml.
@@ -124,6 +126,40 @@ func CompileFiles(eff *packs.Effective, plan FilePlan) (FilePolicy, error) {
 		add(fmt.Sprintf("file_write_%d", i), "permit", `== Box::Action::"fs:write"`, child)
 		add(fmt.Sprintf("file_delete_%d", i), "permit", `== Box::Action::"fs:delete"`, child)
 		add(fmt.Sprintf("file_move_%d", i), "permit", `== Box::Action::"fs:move"`, child)
+	}
+	for i, p := range plan.Executables {
+		info, err := os.Lstat(p)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || (!info.IsDir() && !info.Mode().IsRegular()) ||
+			info.IsDir() && isSystemExecRoot(p) {
+			return FilePolicy{}, ruleUnenforceable(eff, "commands.exec")
+		}
+		condition := fieldAt(plan.OperatorHome, p, "program_path")
+		if info.IsDir() {
+			condition = fieldBelow(plan.OperatorHome, p, "program_path")
+		}
+		add(fmt.Sprintf("command_spawn_%d", i), "permit", `== Box::Action::"shell:spawn"`, condition)
+	}
+	for i, name := range plan.ShellBuiltins {
+		if !simpleProgramName(name) {
+			return FilePolicy{}, ruleUnenforceable(eff, "commands.shell")
+		}
+		add(fmt.Sprintf("command_builtin_%d", i), "permit", `== Box::Action::"shell:exec"`,
+			"context.input.program == "+strconv.Quote(name))
+	}
+	for i, p := range plan.DeniedExecutables {
+		if !absoluteClean(p) || pathHasSymlink(p) || pathsOverlap(p, plan.PrivateDir) {
+			return FilePolicy{}, ruleUnenforceable(eff, "commands.deny")
+		}
+		info, err := os.Lstat(p)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || (!info.IsDir() && !info.Mode().IsRegular()) {
+			return FilePolicy{}, ruleUnenforceable(eff, "commands.deny")
+		}
+		out.Native.Deny = append(out.Native.Deny, p)
+		condition := fieldAt(plan.OperatorHome, p, "program_path")
+		if info.IsDir() {
+			condition = fieldWithin(plan.OperatorHome, p, "program_path")
+		}
+		add(fmt.Sprintf("command_deny_%d", i), "forbid", `== Box::Action::"shell:spawn"`, condition)
 	}
 	for i, mask := range plan.Masked {
 		rel := filepath.Clean(filepath.FromSlash(mask.Rel))
@@ -239,13 +275,45 @@ func boxPolicyPath(home, p string) string {
 }
 
 func pathAt(home, p string) string {
-	return "context.input.path == " + strconv.Quote(boxPolicyPath(home, p))
+	return fieldAt(home, p, "path")
 }
 
 func pathBelow(home, p string) string {
-	return "context.input.path like " + strconv.Quote(boxPolicyPath(home, p)+"/*")
+	return fieldBelow(home, p, "path")
 }
 
 func pathWithin(home, p string) string {
-	return "(" + pathAt(home, p) + " || " + pathBelow(home, p) + ")"
+	return fieldWithin(home, p, "path")
+}
+
+func fieldAt(home, p, field string) string {
+	return "context.input." + field + " == " + strconv.Quote(boxPolicyPath(home, p))
+}
+
+func fieldBelow(home, p, field string) string {
+	return "context.input." + field + " like " + strconv.Quote(boxPolicyPath(home, p)+"/*")
+}
+
+func fieldWithin(home, p, field string) string {
+	return "(" + fieldAt(home, p, field) + " || " + fieldBelow(home, p, field) + ")"
+}
+
+func isSystemExecRoot(p string) bool {
+	switch p {
+	case "/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/usr/local/sbin", "/opt/homebrew/bin", "/opt/homebrew/sbin":
+		return true
+	}
+	return false
+}
+
+func simpleProgramName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, r := range name {
+		if r != '-' && r != '_' && (r < 'a' || r > 'z') && (r < '0' || r > '9') {
+			return false
+		}
+	}
+	return true
 }

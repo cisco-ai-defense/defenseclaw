@@ -166,3 +166,47 @@ func TestCompileFilesProtectsEnclosingDirectoryMoves(t *testing.T) {
 		t.Fatal("enclosing directory move forbid should be deduplicated")
 	}
 }
+
+func TestCompileFilesAppliesCommandRulesInNativeAndShellLayers(t *testing.T) {
+	plan := fileFixture(t)
+	toolsDir := filepath.Join(filepath.Dir(plan.BoxDir), "tools")
+	if err := os.MkdirAll(toolsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	blocked := filepath.Join(toolsDir, "blocked")
+	if err := os.WriteFile(blocked, []byte("test fixture"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	plan.Executables = []string{toolsDir}
+	plan.DeniedExecutables = []string{blocked}
+	plan.ShellBuiltins = []string{"cat"}
+	eff := resolvedNetwork(t, "balanced", "codex")
+	out, err := CompileFiles(eff, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(out.Native.Exec, toolsDir) || !slices.Contains(out.Native.Deny, blocked) {
+		t.Fatal("direct agent execution lacks its native grant or denial")
+	}
+	for _, want := range []string{
+		`permit (principal, action == Box::Action::"shell:spawn", resource)` + "\n" +
+			`when { context.input.program_path like "~/state/sandbox/box/bx-test/tools/*" };`,
+		`forbid (principal, action == Box::Action::"shell:spawn", resource)` + "\n" +
+			`when { context.input.program_path == "~/state/sandbox/box/bx-test/tools/blocked" };`,
+		`permit (principal, action == Box::Action::"shell:exec", resource)` + "\n" +
+			`when { context.input.program == "cat" };`,
+	} {
+		if !strings.Contains(out.Policy, want) {
+			t.Errorf("shell policy lacks %s", want)
+		}
+	}
+}
+
+func TestCompileFilesRefusesBroadExecutableRoot(t *testing.T) {
+	plan := fileFixture(t)
+	plan.Executables = []string{"/usr/bin"}
+	eff := resolvedNetwork(t, "balanced", "codex")
+	if _, err := CompileFiles(eff, plan); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
+		t.Fatalf("system executable tree = %v", err)
+	}
+}
