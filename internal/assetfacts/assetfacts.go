@@ -507,7 +507,7 @@ func bounded(facts Facts) Facts {
 			// published record by its digest; falling back to the config
 			// files it reads would judge another definition.
 			facts.MCP = &MCPServer{Name: out.Name, Relocated: out.Relocated, ProjectScope: out.ProjectScope, Digest: out.Digest, Pins: pinsOf(*server)}
-		case out.Name != "" && (out.URL != "" || out.Command != "") && !(commandLine && lossy):
+		case out.Name != "" && (out.URL != "" || out.Command != "") && (!commandLine || !lossy):
 			facts.MCP = &out
 		case commandLine && facts.MCPUnproven == "":
 			// A command-line definition that does not fit must not fall
