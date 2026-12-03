@@ -335,3 +335,93 @@ def map_sandbox_document_to_v9(document: Mapping[str, Any]) -> dict[str, Any]:
                     moved[LEGACY_SANDBOX_KEY] = copy.deepcopy(value[LEGACY_SANDBOX_KEY])
         out["enterprise"] = moved
     return out
+
+
+def sandbox_block_before_v10_message(version: int, *, enterprise: bool = False) -> str:
+    """The one refusal of a config_version 10 sandbox block (``sandbox:``, or
+    ``enterprise.sandbox:`` when *enterprise*) in a config_version 8 or 9 file:
+    it names the block, the block that version keeps those settings in, and
+    ``defenseclaw config migrate``, which moves the file to config_version 10.
+    Go ``SandboxBlockBeforeV10Message`` returns the same text
+    (internal/config/testdata/sandbox_block_messages.json pins both)."""
+    if enterprise:
+        block, legacy = "enterprise." + SANDBOX_KEY, LEGACY_ENTERPRISE_OPENSHELL_KEY
+    else:
+        block, legacy = SANDBOX_KEY, LEGACY_SANDBOX_KEY
+    return (
+        f"config_version {version} files keep the sandbox settings under `{legacy}:`, not `{block}:`; "
+        f"move them there, or run `defenseclaw config migrate` to move config.yaml to config_version "
+        f"{CONFIG_VERSION_V10}, which reads `{block}:`"
+    )
+
+
+#: The refusal of a config_version 9 sandbox block (``openshell:``,
+#: ``enterprise.openshell``) in a config_version 10 file (Go
+#: ``V10RetiredKeySummary``); :func:`sandbox_block_in_v10_action` is what to
+#: do instead.
+V10_RETIRED_KEY_SUMMARY = "a retired configuration key is not accepted in config_version 10"
+
+
+def sandbox_block_in_v10_action(*, enterprise: bool = False) -> str:
+    """The action of the :data:`V10_RETIRED_KEY_SUMMARY` refusal of
+    ``openshell:`` (``enterprise.openshell`` when *enterprise*). Go
+    ``SandboxBlockInV10Action`` returns the same text
+    (internal/config/testdata/sandbox_block_messages.json pins both)."""
+    if enterprise:
+        return "use " + ENTERPRISE_SANDBOX_OPENSHELL_KEY
+    return (
+        "move its keys under sandbox (the OpenShell-only keys under sandbox.openshell); "
+        "`defenseclaw config migrate` does this for a config_version 9 file"
+    )
+
+
+def sandbox_version_shape_error(document: Any) -> tuple[tuple[str, ...], str] | None:
+    """The sandbox block *document*'s config_version does not read, as
+    ``(path parts, message)``, or None.
+
+    A config_version 8 or 9 file reads ``openshell:`` and
+    ``enterprise.openshell``, so ``sandbox:`` and ``enterprise.sandbox:`` in
+    it are refused (:func:`sandbox_block_before_v10_message`); a
+    config_version 10 file reads ``sandbox:``, so ``openshell:`` and
+    ``enterprise.openshell`` in it are refused
+    (:data:`V10_RETIRED_KEY_SUMMARY`). Go refuses the same blocks
+    (rejectSandboxBlockBeforeV10, rejectV10RemovedKeys). Every Python reader
+    of config.yaml applies this check, so none prints or uses a value from a
+    file the loaders refuse."""
+    if not isinstance(document, Mapping):
+        return None
+    version = document.get("config_version")
+    if type(version) is not int or version < 8:
+        return None
+    enterprise = document.get("enterprise")
+    if not isinstance(enterprise, Mapping):
+        enterprise = {}
+    if version < CONFIG_VERSION_V10:
+        if SANDBOX_KEY in document:
+            return (SANDBOX_KEY,), sandbox_block_before_v10_message(version)
+        if SANDBOX_KEY in enterprise:
+            return ("enterprise", SANDBOX_KEY), sandbox_block_before_v10_message(version, enterprise=True)
+        return None
+    if LEGACY_SANDBOX_KEY in document:
+        return (LEGACY_SANDBOX_KEY,), f"{V10_RETIRED_KEY_SUMMARY}; {sandbox_block_in_v10_action()}"
+    if LEGACY_SANDBOX_KEY in enterprise:
+        return (
+            ("enterprise", LEGACY_SANDBOX_KEY),
+            f"{V10_RETIRED_KEY_SUMMARY}; {sandbox_block_in_v10_action(enterprise=True)}",
+        )
+    return None
+
+
+def checked_safe_load(source: Any, *, refusal_error: type[Exception] = ValueError) -> Any:
+    """Safe-load a config document and refuse an incompatible sandbox shape.
+
+    The caller chooses its public error type; parsing errors still come from
+    PyYAML, so missing or malformed-file handling stays with the caller.
+    """
+    import yaml
+
+    document = yaml.safe_load(source)
+    refused = sandbox_version_shape_error(document)
+    if refused is not None:
+        raise refusal_error(refused[1])
+    return document

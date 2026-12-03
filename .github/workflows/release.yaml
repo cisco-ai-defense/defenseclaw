@@ -781,7 +781,7 @@ jobs:
           lanes="fresh fleet-opt-in upgrade-0.8.10 upgrade-0.8.4 handoff"
           args=()
           if [[ -n "$PREVIOUS" ]]; then
-            lanes="$lanes upgrade-previous"; args+=(--previous-assets previous)
+            lanes="$lanes upgrade-previous downgrade-fresh"; args+=(--previous-assets previous)
             [[ "$RUNNER_OS" == macOS ]] && lanes="$lanes macos-app"
           fi
           lanes="$lanes drills"

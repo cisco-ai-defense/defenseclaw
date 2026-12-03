@@ -947,6 +947,11 @@ def _managed_enterprise_source(path: str) -> bool:
         source = yaml.safe_load(Path(path).read_bytes()) or {}
     except (OSError, yaml.YAMLError):
         return False
+    from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+    refused = sandbox_version_shape_error(source)
+    if refused is not None:
+        raise ValueError(refused[1])
     if not isinstance(source, dict):
         return False
     mode = str(source.get("deployment_mode", "") or "").strip()

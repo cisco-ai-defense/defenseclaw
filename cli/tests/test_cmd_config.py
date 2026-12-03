@@ -634,6 +634,40 @@ class UndeclaredKeyWordingTests(unittest.TestCase):
         self.assertIn("last good configuration", result.output)
         self.assertNotIn("Traceback", result.output)
 
+    def test_get_show_and_set_refuse_a_sandbox_block_the_version_does_not_read(self):
+        # Both loaders refuse the file, so no read prints a value from it and
+        # config set leaves it as it is.
+        from defenseclaw.sandbox_keys import (
+            V10_RETIRED_KEY_SUMMARY,
+            sandbox_block_before_v10_message,
+            sandbox_block_in_v10_action,
+        )
+
+        for source, want in (
+            ("config_version: 9\nobservability: {}\nsandbox:\n  enabled: true\n", sandbox_block_before_v10_message(9)),
+            (
+                "config_version: 10\nobservability: {}\nopenshell:\n  enabled: true\n",
+                f"{V10_RETIRED_KEY_SUMMARY}; {sandbox_block_in_v10_action()}",
+            ),
+        ):
+            with _IsolatedHome() as env:
+                env.config_path.write_text(source, encoding="utf-8")
+                for command, args in (
+                    (cmd_config.config_get, ["sandbox.enabled"]),
+                    (cmd_config.config_get, ["openshell.enabled"]),
+                    (cmd_config.config_get, ["sandbox.enabled", "--effective"]),
+                    (cmd_config.config_show, ["--source"]),
+                    (cmd_config.config_show, ["--section", "sandbox"]),
+                    (cmd_config.config_set, ["sandbox.enabled", "false"]),
+                    (cmd_config.config_set, ["guardrail.enabled", "true"]),
+                ):
+                    result = CliRunner().invoke(command, args, obj=SimpleNamespace(cfg=None))
+                    self.assertNotEqual(result.exit_code, 0, (source, args, result.output))
+                    self.assertIn(want, " ".join(result.output.split()), (source, args))
+                    self.assertNotIn("true", " ".join(result.output.split()).replace(want, ""), (source, args))
+                    self.assertNotIn("Traceback", result.output)
+                    self.assertEqual(env.config_path.read_text(encoding="utf-8"), source, args)
+
     def test_set_and_unset_invalid_yaml_report_the_line(self):
         with _IsolatedHome() as env:
             env.config_path.write_text("config_version: 9\nguardrail: [oops\n", encoding="utf-8")

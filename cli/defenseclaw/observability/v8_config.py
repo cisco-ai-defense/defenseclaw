@@ -65,6 +65,7 @@ from defenseclaw.observability.detector_catalog_v1 import (
     DETECTOR_GROUPS as CATALOG_DETECTOR_GROUPS,
 )
 from defenseclaw.openshell_validation import openshell_error
+from defenseclaw.sandbox_keys import sandbox_version_shape_error
 
 MAX_SOURCE_BYTES = 4 * 1024 * 1024
 MAX_YAML_NODES = 65_536
@@ -508,7 +509,9 @@ def load_masked_v8(data: str | bytes | Mapping[str, Any], *, source_name: str = 
     and the gateway (GAP-0276).
     """
 
-    return _masked_copy(_parse_source(data, source_name))
+    document = _parse_source(data, source_name)
+    reject_sandbox_version_shape(document, source_name)
+    return _masked_copy(document)
 
 
 def load_masked_v8_with_source(
@@ -518,6 +521,7 @@ def load_masked_v8_with_source(
     one parse, for a caller that also builds the configuration (GAP-0276)."""
 
     document = _parse_source(data, source_name)
+    reject_sandbox_version_shape(document, source_name)
     return _masked_copy(document), document
 
 
@@ -1048,27 +1052,19 @@ def retired_key_replacement(field: str) -> str:
     return ""
 
 
-def _reject_v10_removed_keys(document: dict[str, Any], source_name: str) -> None:
-    """Name the replacement for a config_version 9 sandbox block a config_version
-    10 source still carries (Go rejectV10RemovedKeys)."""
+def reject_sandbox_version_shape(document: Any, source_name: str = "config.yaml") -> None:
+    """Refuse a sandbox block the source's config_version does not read
+    (:func:`~defenseclaw.sandbox_keys.sandbox_version_shape_error`: ``sandbox:``
+    in a config_version 8 or 9 file, ``openshell:`` in a config_version 10
+    file, and their enterprise twins) with the message Go gives. The full
+    load, the reads that skip the schema (``config get``, ``config show``)
+    and :func:`defenseclaw.config.load` all call it, so no reader prints or
+    uses a value from a file the loaders refuse."""
 
-    def refuse(parts: tuple[str, ...], action: str) -> None:
-        raise V8ConfigError(
-            source_name,
-            _json_path(parts),
-            "legacy-key-forbidden",
-            f"a retired configuration key is not accepted in config_version 10; {action}",
-        )
-
-    if "openshell" in document:
-        refuse(
-            ("openshell",),
-            "move its keys under sandbox (the OpenShell-only keys under sandbox.openshell); "
-            "`defenseclaw migrate` does this for a config_version 9 file",
-        )
-    enterprise = document.get("enterprise")
-    if isinstance(enterprise, dict) and "openshell" in enterprise:
-        refuse(("enterprise", "openshell"), "use enterprise.sandbox.openshell")
+    refused = sandbox_version_shape_error(document)
+    if refused is not None:
+        parts, message = refused
+        raise V8ConfigError(source_name, _json_path(parts), "legacy-key-forbidden", message)
 
 
 def _reject_v9_removed_keys(document: dict[str, Any], source_name: str) -> None:
@@ -1119,8 +1115,7 @@ def _validate_schema(document: dict[str, Any], source_name: str) -> None:
     v9 = type(version) is int and version >= 9
     if v9:
         _reject_v9_removed_keys(document, source_name)
-    if type(version) is int and version >= 10:
-        _reject_v10_removed_keys(document, source_name)
+    reject_sandbox_version_shape(document, source_name)
     errors = sorted(
         _schema_validator().iter_errors(document),
         key=lambda error: tuple(str(part) for part in error.absolute_path),
@@ -2161,5 +2156,6 @@ __all__ = [
     "ValidatedV8Config",
     "load_validate_v8",
     "observability_v8_parity_contract",
+    "reject_sandbox_version_shape",
     "validate_v8_source",
 ]

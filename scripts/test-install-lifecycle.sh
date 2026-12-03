@@ -18,7 +18,7 @@
 # End-to-end install/upgrade/rollback test for scripts/install.sh.
 #
 #   scripts/test-install-lifecycle.sh --assets DIR [--previous-assets DIR]
-#       [--lanes "fresh upgrade-previous sandbox-rollback upgrade-no-agent-runtime upgrade-0.8.10 handoff drills macos-app"] [--keep]
+#       [--lanes "fresh upgrade-previous downgrade-fresh sandbox-rollback upgrade-no-agent-runtime upgrade-0.8.10 handoff drills macos-app"] [--keep]
 #
 # upgrade-0.X.Y upgrades from any published 0.x release (upgrade-0.8.4 imports
 # a pre-v8 configuration).
@@ -425,6 +425,39 @@ upgrade_lane() {
 
 install_previous() { install_candidate "${PREVIOUS_ASSETS}"; }
 
+config_version_of() {
+    "${DC_HOME}/.venv/bin/python" -I -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1], encoding="utf-8")).get("config_version"))' \
+        "${DC_HOME}/config.yaml" 2>/dev/null
+}
+
+# rel-1-0-10:GAP-2732: init and every write keep config.yaml on config_version
+# 9 (10 only after 'defenseclaw config migrate'), so the installer of an older
+# release takes the data dir of a fresh install; the next upgrade comes back.
+lane_downgrade_fresh() {
+    local from="$1" out version
+    enter_lane downgrade-fresh
+    log "downgrade-fresh: fresh install of ${TARGET}, a sandbox setting, then the ${from} installer"
+    must install_candidate "${ASSETS}" || return 1
+    assert_versions "${TARGET}"
+    must init_and_start || return 1
+    must "${HOME}/.local/bin/defenseclaw" config set sandbox.pack strict >/dev/null || return 1
+    version="$(config_version_of)"
+    [[ "${version}" == 9 ]] || fail "a fresh ${TARGET} wrote config_version ${version:-none}, which ${from} refuses"
+    out="$(install_candidate "${PREVIOUS_ASSETS}" 2>&1)" || { printf '%s\n' "${out}"; fail "step failed: install ${from} over a fresh ${TARGET}"; return 1; }
+    printf '%s\n' "${out}"
+    assert_versions "${from}"
+    assert_healthy
+    assert_data_kept
+    log "downgrade-fresh: upgrade to ${TARGET} again"
+    must install_candidate "${ASSETS}" || return 1
+    assert_versions "${TARGET}"
+    assert_healthy
+    assert_data_kept
+    version="$(config_version_of)"
+    [[ "${version}" == 9 ]] || fail "the upgrade back to ${TARGET} wrote config_version ${version:-none}"
+    stop_lane
+}
+
 # plant_sandbox_setup: what 'sandbox setup' and a running sandbox leave in the
 # data dir: sandboxes on in config.yaml and the sandbox state. No OpenShell is
 # needed: the gateway opens the sandbox ingress for it and reports OpenShell
@@ -706,6 +739,10 @@ for lane in ${LANES}; do
             [[ -n "${PREVIOUS_ASSETS}" ]] || { echo "upgrade-previous needs --previous-assets" >&2; exit 2; }
             prev="$(version_of "$(basename "$(ls "${PREVIOUS_ASSETS}"/defenseclaw-*-py3-none-any.whl | head -1)")")"
             upgrade_lane upgrade-previous "${prev}" install_previous || true ;;
+        downgrade-fresh)
+            [[ -n "${PREVIOUS_ASSETS}" ]] || { echo "downgrade-fresh needs --previous-assets" >&2; exit 2; }
+            prev="$(version_of "$(basename "$(ls "${PREVIOUS_ASSETS}"/defenseclaw-*-py3-none-any.whl | head -1)")")"
+            lane_downgrade_fresh "${prev}" || true ;;
         sandbox-rollback)
             [[ -n "${PREVIOUS_ASSETS}" ]] || { echo "sandbox-rollback needs --previous-assets" >&2; exit 2; }
             prev="$(version_of "$(basename "$(ls "${PREVIOUS_ASSETS}"/defenseclaw-*-py3-none-any.whl | head -1)")")"

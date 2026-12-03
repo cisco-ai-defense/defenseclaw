@@ -1016,7 +1016,7 @@ func sandboxChangePath(version int, change *Change) error {
 	}
 	p, ok := config.SandboxKeyV9(change.Path)
 	if !ok {
-		return fmt.Errorf("configwrite: %s needs config_version %d; run `defenseclaw migrate` first",
+		return fmt.Errorf("configwrite: %s needs config_version %d; run `defenseclaw config migrate` first",
 			change.Path, config.ConfigVersionV10)
 	}
 	change.Path = p

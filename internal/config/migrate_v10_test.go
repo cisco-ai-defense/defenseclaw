@@ -20,6 +20,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -360,6 +362,71 @@ func rejectV10RemovedKeysBytes(raw []byte) error {
 	return rejectV10RemovedKeys("config.yaml", v8DocumentRoot(&doc))
 }
 
+// A config_version 8 or 9 file with a config_version 10 sandbox block is
+// refused with one message that names the block, the block that version
+// keeps it in and `defenseclaw config migrate`; the Python loader returns the
+// same text (testdata/sandbox_block_messages.json pins both).
+func TestSandboxBlockBeforeV10IsRefusedWithOneMessage(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "sandbox_block_messages.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pinned struct {
+		Cases []struct {
+			Version    int    `json:"version"`
+			Enterprise bool   `json:"enterprise"`
+			Message    string `json:"message"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &pinned); err != nil || len(pinned.Cases) == 0 {
+		t.Fatalf("testdata/sandbox_block_messages.json: %v", err)
+	}
+	for _, c := range pinned.Cases {
+		if got := SandboxBlockBeforeV10Message(c.Version, c.Enterprise); got != c.Message {
+			t.Errorf("SandboxBlockBeforeV10Message(%d, %v) = %q, want %q", c.Version, c.Enterprise, got, c.Message)
+		}
+	}
+	for _, c := range []struct {
+		src, path  string
+		enterprise bool
+		version    int
+	}{
+		{"config_version: 9\nsandbox:\n  enabled: true\n", "$.sandbox", false, 9},
+		{"config_version: 9\nopenshell:\n  enabled: false\nsandbox:\n  enabled: true\n", "$.sandbox", false, 9},
+		{"config_version: 9\nsandbox:\n  backend: openshell\n", "$.sandbox", false, 9},
+		{"config_version: 9\nenterprise:\n  sandbox:\n    openshell:\n      driver: vm\n", "$.enterprise.sandbox", true, 9},
+		// config_version 8 keeps the sandbox settings under openshell: too.
+		{"config_version: 8\nsandbox:\n  enabled: true\n", "$.sandbox", false, 8},
+		{"config_version: 8\nenterprise:\n  sandbox:\n    openshell:\n      driver: vm\n", "$.enterprise.sandbox", true, 8},
+	} {
+		want := SandboxBlockBeforeV10Message(c.version, c.enterprise)
+		for _, msg := range []string{fmt.Sprintf("config_version %d files keep the sandbox settings under `", c.version), "`defenseclaw config migrate`"} {
+			if !strings.Contains(want, msg) {
+				t.Fatalf("the message %q does not say %q", want, msg)
+			}
+		}
+		err := ValidateV8SchemaBytes("config.yaml", []byte(c.src))
+		var refused *V8YAMLError
+		if !errors.As(err, &refused) || refused.Path != c.path || refused.Summary != want || refused.ConfigVersion != c.version {
+			t.Errorf("%q: schema err = %#v, want %s refused with %q", c.src, err, c.path, want)
+		}
+		if c.enterprise {
+			continue // a per-user file refuses the enterprise block itself first
+		}
+		// The gateway's loader (gateway start, config validate).
+		path := writeV10Fixture(t, c.src)
+		if _, err := LoadRuntimeV8File(path); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: load err = %v, want %q", c.src, err, want)
+		}
+	}
+	// config_version 10 reads sandbox:, and a version 9 openshell: block loads.
+	for _, src := range []string{"config_version: 10\nsandbox:\n  enabled: true\n", "config_version: 9\nopenshell:\n  enabled: true\n"} {
+		if err := ValidateV8SchemaBytes("config.yaml", []byte(src)); err != nil {
+			t.Errorf("%q: %v", src, err)
+		}
+	}
+}
+
 func TestMigrateV10ToV9RefusesWhatV9CannotHold(t *testing.T) {
 	src := "config_version: 10\nsandbox:\n  backend: box\n  pack: open\n"
 	path := writeV10Fixture(t, src)
@@ -373,17 +440,47 @@ func TestMigrateV10ToV9RefusesWhatV9CannotHold(t *testing.T) {
 }
 
 func TestV10RefusesTheV9Blocks(t *testing.T) {
-	for src, want := range map[string]string{
-		"config_version: 10\nopenshell:\n  pack: open\n":                  "$.openshell",
-		"config_version: 10\nenterprise:\n  openshell:\n    driver: vm\n": "$.enterprise.openshell",
-	} {
+	raw, err := os.ReadFile(filepath.Join("testdata", "sandbox_block_messages.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pinned struct {
+		Cases []struct {
+			Enterprise bool   `json:"enterprise"`
+			Path       string `json:"path"`
+			Summary    string `json:"summary"`
+			Action     string `json:"action"`
+		} `json:"v10_cases"`
+	}
+	if err := json.Unmarshal(raw, &pinned); err != nil || len(pinned.Cases) != 2 {
+		t.Fatalf("testdata/sandbox_block_messages.json v10_cases: %v", err)
+	}
+	sources := map[bool]string{
+		false: "config_version: 10\nopenshell:\n  pack: open\n",
+		true:  "config_version: 10\nenterprise:\n  openshell:\n    driver: vm\n",
+	}
+	for _, c := range pinned.Cases {
+		if V10RetiredKeySummary != c.Summary || SandboxBlockInV10Action(c.Enterprise) != c.Action {
+			t.Errorf("enterprise=%v: refusal %q; %q, want %q; %q", c.Enterprise, V10RetiredKeySummary,
+				SandboxBlockInV10Action(c.Enterprise), c.Summary, c.Action)
+		}
+		src := sources[c.Enterprise]
 		path := writeV10Fixture(t, src)
 		_, err := LoadFromFile(path)
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("%q: err = %v, want a refusal naming %s", src, err, want)
+		if err == nil || !strings.Contains(err.Error(), c.Path) || !strings.Contains(err.Error(), c.Action) {
+			t.Errorf("%q: err = %v, want a refusal naming %s: %s", src, err, c.Path, c.Action)
 		}
-		if err := ValidateV8SchemaBytes("config.yaml", []byte(src)); err == nil {
-			t.Errorf("%q: the schema accepted a config_version 9 block in a config_version 10 file", src)
+		var refused *V8YAMLError
+		err = ValidateV8SchemaBytes("config.yaml", []byte(src))
+		if !errors.As(err, &refused) || refused.Path != c.Path || refused.Summary != c.Summary || refused.Action != c.Action {
+			t.Errorf("%q: schema err = %#v, want %s refused with %q; %q", src, err, c.Path, c.Summary, c.Action)
+		}
+		if c.Enterprise {
+			continue // a per-user file refuses the enterprise block itself first
+		}
+		// The gateway's loader (gateway start, config validate).
+		if _, err := LoadRuntimeV8File(path); err == nil || !strings.Contains(err.Error(), c.Action) {
+			t.Errorf("%q: runtime load err = %v, want %q", src, err, c.Action)
 		}
 	}
 	if err := rejectV10RemovedKeysBytes([]byte("config_version: 9\nopenshell: {}\n")); err != nil {
@@ -391,11 +488,7 @@ func TestV10RefusesTheV9Blocks(t *testing.T) {
 	}
 }
 
-func TestSecureClientV8KeepsItsOpenShellKeys(t *testing.T) {
-	// Secure Client stays on config_version 8; the migration never takes it.
-	if NeedsMigrationV10([]byte("config_version: 8\n")) || !NeedsMigrationV10([]byte("config_version: 9\n")) {
-		t.Fatal("NeedsMigrationV10 is not exactly config_version 9")
-	}
+func TestSourceConfigVersion(t *testing.T) {
 	if SourceConfigVersion([]byte("config_version: 10\n")) != 10 || SourceConfigVersion([]byte(":::")) != 0 {
 		t.Fatal("SourceConfigVersion")
 	}

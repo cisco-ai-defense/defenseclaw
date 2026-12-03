@@ -47,7 +47,7 @@ func TestPatchDocumentSpellsSandboxPathsForTheFileVersion(t *testing.T) {
 	if strings.Join(changed, ",") != "openshell.enabled,openshell.egress.block,openshell.binary,enterprise.openshell.driver" {
 		t.Errorf("changed = %v, want the paths as the file spells them", changed)
 	}
-	if _, _, err := patchDocument(v9, []Change{{Path: "sandbox.backend", Value: "openshell"}}); err == nil || !strings.Contains(err.Error(), "defenseclaw migrate") {
+	if _, _, err := patchDocument(v9, []Change{{Path: "sandbox.backend", Value: "openshell"}}); err == nil || !strings.Contains(err.Error(), "run `defenseclaw config migrate` first") {
 		t.Errorf("sandbox.backend on a config_version 9 file: err = %v, want the migrate hint", err)
 	}
 

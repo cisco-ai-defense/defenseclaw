@@ -470,6 +470,11 @@ def configured(config_path: str) -> bool:
             raw = yaml.safe_load(handle.read(_READ_LIMIT))
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return False
+    from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+    refused = sandbox_version_shape_error(raw)
+    if refused is not None:
+        raise ValueError(refused[1])
     if not isinstance(raw, dict):
         return False
     guardrail = raw.get("guardrail") if isinstance(raw.get("guardrail"), dict) else {}

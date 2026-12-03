@@ -149,6 +149,9 @@ def parse_config_yaml(text: str) -> Any:
     one the v7 upgrade converter uses; v8 and v9 read the gateway's way.
     """
     raw = yaml.load(text, Loader=_GatewayBooleanLoader)
+    from defenseclaw.observability.v8_config import reject_sandbox_version_shape
+
+    reject_sandbox_version_shape(raw)
     if not isinstance(raw, dict) or _exact_config_version(raw.get("config_version")) >= FIRST_CURRENT_CONFIG_VERSION:
         return raw
     return yaml.load(text, Loader=YAML_LOADER)
@@ -244,14 +247,29 @@ class ConfigSaveError(OSError):
 
 
 
-# The ``config_version`` this build reads and writes. Raise it only together
-# with a ``defenseclaw.migrations.CONFIG_MIGRATIONS`` step and the Go
-# gateway's MaxSupportedConfigVersion.
+# The newest ``config_version`` this build reads and writes. Raise it only
+# together with the Go gateway's MaxSupportedConfigVersion and a migration (a
+# ``CONFIG_MIGRATIONS`` step, or for config_version 10 ``defenseclaw config
+# migrate``).
 CURRENT_CONFIG_VERSION = 10
+#: The config_version a new config.yaml (init, any first write) and an
+#: upgrade write. config_version 10 only moves the sandbox keys (openshell: to
+#: sandbox:); this release maps a version 9 file in memory and writes it back
+#: as 9, and releases before 1.0.12 read up to 9, so their installer still
+#: takes the file (a downgrade, or another version after a rollback). Only
+#: ``defenseclaw config migrate`` writes 10, which a key that only version 10
+#: holds needs.
+NEW_CONFIG_VERSION = 9
 #: The first config_version of the current schema family. A v8 or v9 file
-#: still loads (the gateway maps it in memory) until ``defenseclaw migrate``
-#: rewrites it as 10.
+#: still loads (the gateway maps it in memory); an upgrade moves a v8 file to
+#: :data:`NEW_CONFIG_VERSION`.
 FIRST_CURRENT_CONFIG_VERSION = 8
+
+
+def new_config_version() -> int:
+    """The config_version a new config.yaml or an upgrade writes
+    (:data:`NEW_CONFIG_VERSION`, never past :data:`CURRENT_CONFIG_VERSION`)."""
+    return min(NEW_CONFIG_VERSION, CURRENT_CONFIG_VERSION)
 
 
 def is_current_schema(version: Any) -> bool:
@@ -6128,7 +6146,7 @@ class Config:
             written = dataclass_data.setdefault("admission", {}).setdefault("mcp", {}).setdefault("actions", {})
             written[parts[-1]] = value
         if self._source_config_version == 0:
-            self._source_config_version = CURRENT_CONFIG_VERSION
+            self._source_config_version = new_config_version()
         self._loaded_v8_modeled_snapshot = copy.deepcopy(dataclass_data)
         return result
 
@@ -6143,7 +6161,7 @@ class Config:
             # canonical defaults as its structural baseline so explicit
             # caller choices are persisted while removed v7 fields remain
             # excluded. Existing unversioned/v7 files still fail closed below.
-            version = CURRENT_CONFIG_VERSION
+            version = new_config_version()
             baseline = _config_to_dict(default_config())
         if not is_current_schema(version):
             raise ConfigVersionError(
@@ -6238,7 +6256,7 @@ def write_config_yaml_secure(path: str, data: dict[str, Any], *, actor: str | No
         document = data
         if not current.strip() and "config_version" not in document:
             # A writer creating config.yaml writes a current-schema document.
-            document = {"config_version": CURRENT_CONFIG_VERSION, **document}
+            document = {"config_version": new_config_version(), **document}
             document.setdefault("observability", {})
         candidate = config_writer.render_document(current, document, source_name)
         return candidate, config_writer.diff_documents(current, candidate)
@@ -9811,6 +9829,10 @@ def load(
         # An unreadable file (root-owned after a sudo run) is not a missing
         # one: never judge the install against built-in defaults (GAP-0398).
         raise ConfigVersionError(_unreadable_config_message(cfg_file, exc)) from exc
+    if parsed_source is not None:
+        from defenseclaw.observability.v8_config import reject_sandbox_version_shape
+
+        reject_sandbox_version_shape(raw, cfg_file)
     _warn_untrusted_managed_config(cfg_file, raw)
     # Move the retired Desktop connector ID to devin before any connector key
     # is normalized or checked for duplicates. The Go loader applies the same
@@ -10354,14 +10376,15 @@ def prepare_fresh_v8_config(cfg: Config) -> Config:
     """Mark a never-persisted default config as a current-schema source.
 
     Capturing dataclass defaults as the baseline means the first save writes
-    only explicit first-run choices, plus ``config_version`` (the current one,
-    so a fresh install has nothing to migrate) and the canonical
+    only explicit first-run choices, plus ``config_version``
+    (:func:`new_config_version`, so a fresh install has nothing to migrate and
+    an older release's installer still takes it) and the canonical
     ``observability`` block.
     """
 
     if cfg is None or cfg._source_config_version != 0:
         raise ValueError("fresh v8 configuration requires an unversioned default")
-    cfg._source_config_version = CURRENT_CONFIG_VERSION
+    cfg._source_config_version = new_config_version()
     cfg._loaded_v8_modeled_snapshot = copy.deepcopy(_config_to_dict(cfg))
     return cfg
 

@@ -31,8 +31,10 @@ import urllib.error
 from pathlib import Path
 
 import pytest
+import yaml
 from click.testing import CliRunner
-from defenseclaw import entry, update_notice, upgrade_shim
+from defenseclaw import config as config_module
+from defenseclaw import entry, sandbox_keys, update_notice, upgrade_shim
 from defenseclaw.commands import cmd_upgrade
 
 from tests.os_view import os_view
@@ -1320,6 +1322,73 @@ def test_an_installer_that_cannot_start_is_an_error_not_a_traceback(
     assert upgrade_shim.run(["upgrade", "--yes"]) == 1
     assert "could not run" in capsys.readouterr().err
     assert list((tmp_path / "tmp").iterdir()) == []
+
+
+@pytest.mark.parametrize("version,wrong,valid", [(8, "sandbox", "openshell"), (9, "sandbox", "openshell"), (10, "openshell", "sandbox")])
+@pytest.mark.parametrize("enterprise", [False, True])
+@pytest.mark.parametrize("tier", ["permissive", "default", "balanced", "strict", "enterprise"])
+@pytest.mark.parametrize("connector", ["claude-code", "codex"])
+def test_upgrade_source_refuses_wrong_sandbox_shape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: int, wrong: str,
+    valid: str, enterprise: bool, tier: str, connector: str, capsys: pytest.CaptureFixture[str],
+) -> None:
+    config = tmp_path / "config.yaml"
+    prefix = "enterprise:\n  " if enterprise else ""
+    indent = "  " if enterprise else ""
+    source = "https://example.invalid/release"
+    monkeypatch.setenv("DEFENSECLAW_CONFIG", str(config))
+
+    for block in (wrong, valid):
+        config.write_text(
+            f"config_version: {version}\n"
+            f"guardrail:\n  mode: {tier}\n  connectors:\n    {connector}: {{}}\n"
+            f"{prefix}{indent}{block}: {{}}\nupdate:\n  source: {source}\n"
+        )
+        if block == wrong:
+            refusal = sandbox_keys.sandbox_version_shape_error(yaml.safe_load(config.read_text()))
+            assert refusal is not None
+            expected_message = refusal[1]
+            with pytest.raises(ValueError, match="config migrate|openshell|sandbox"):
+                config_module.parse_config_yaml(config.read_text())
+            with pytest.raises(ValueError) as file_error:
+                config_module.load(data_dir=tmp_path)
+            assert expected_message in str(file_error.value)
+            with pytest.raises(ValueError, match="config migrate|openshell|sandbox"):
+                config_module.load(data_dir=tmp_path, parsed_source=yaml.safe_load(config.read_text()))
+            with pytest.raises(upgrade_shim.ShimError) as source_error:
+                upgrade_shim.release_source()
+            assert str(source_error.value) == expected_message
+            monkeypatch.setattr(upgrade_shim, "_download", lambda *_a, **_k: pytest.fail("download from refused config"))
+            assert upgrade_shim.run(["upgrade", "--yes", "--version", "1.0.12"]) == 1
+            err = capsys.readouterr().err
+            assert expected_message in err
+            assert "Nothing was changed." in err
+            assert source not in err
+        else:
+            assert config_module.parse_config_yaml(config.read_text())["update"]["source"] == source
+            assert upgrade_shim.release_source() == source
+
+
+@pytest.mark.parametrize("version,wrong,valid", [(8, "sandbox", "openshell"), (9, "sandbox", "openshell"), (10, "openshell", "sandbox")])
+def test_downgrade_refuses_wrong_shape_and_manual_repair_restores_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: int, wrong: str, valid: str,
+) -> None:
+    config = tmp_path / "config.yaml"
+    source = "https://example.invalid/release"
+    monkeypatch.setenv("DEFENSECLAW_CONFIG", str(config))
+    config.write_text(f"config_version: {version}\n{wrong}: {{}}\nupdate:\n  source: {source}\n")
+    refusal = sandbox_keys.sandbox_version_shape_error(yaml.safe_load(config.read_text()))
+    assert refusal is not None
+    with pytest.raises(upgrade_shim.ShimError) as downgrade_error:
+        upgrade_shim._set_aside_newer_keys("1.0.11")
+    assert str(downgrade_error.value) == refusal[1]
+    if version == 10:
+        with pytest.raises(upgrade_shim.ShimError) as migrate_error:
+            upgrade_shim._migrate_config_down("1.0.11")
+        assert str(migrate_error.value) == refusal[1]
+    # Apply the corrective move named by the refusal, then use the source.
+    config.write_text(f"config_version: {version}\n{valid}: {{}}\nupdate:\n  source: {source}\n")
+    assert upgrade_shim.release_source() == source
 
 
 def test_a_release_mirror_changes_only_where_bytes_come_from(

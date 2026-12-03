@@ -219,8 +219,8 @@ def test_upgrade_persists_retired_only_telemetry_cleanup(tmp_path, monkeypatch, 
         "        - {name: current, signals: [logs], selector: {connectors: [codex]}}\n",
         encoding="utf-8",
     )
-    # The roster step runs after the version steps (8 -> 9 -> 10), so its backup is on 10.
-    expected_backup = path.read_bytes().replace(b"config_version: %d" % version, b"config_version: 10", 1)
+    # The roster step runs after the 8 -> 9 step, so its backup is on 9.
+    expected_backup = path.read_bytes().replace(b"config_version: %d" % version, b"config_version: 9", 1)
 
     def v9_step(ctx):
         current = path.read_text(encoding="utf-8")
@@ -240,7 +240,7 @@ def test_upgrade_persists_retired_only_telemetry_cleanup(tmp_path, monkeypatch, 
 
     saved = yaml.safe_load(path.read_text(encoding="utf-8"))
     destinations = saved["observability"]["destinations"]
-    assert saved["config_version"] == 10
+    assert saved["config_version"] == 9
     assert [destination["name"] for destination in destinations] == ["mixed"]
     assert [route["name"] for route in destinations[0]["routes"]] == ["current"]
     backups = list(tmp_path.glob("config.yaml.retired-connector-*.bak"))

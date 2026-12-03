@@ -1634,7 +1634,16 @@ def _read_config_text(cfg_path: str) -> str | None:
         # utf-8-sig drops a byte order mark (GAP-0386), so a rewrite of the
         # first key matches and the file is written back without it.
         with open(cfg_path, encoding="utf-8-sig", newline="") as f:
-            return f.read()
+            text = f.read()
+        from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+        try:
+            refused = sandbox_version_shape_error(yaml.safe_load(text))
+        except yaml.YAMLError:
+            refused = None  # The migration's existing parser reports malformed YAML.
+        if refused is not None:
+            raise MigrationError(refused[1])
+        return text
     except OSError as exc:
         ux.warn(f"could not read {cfg_path}: {exc}", indent="    ")
         return None
@@ -3741,35 +3750,8 @@ def _note_unscannable_mcp(ctx: MigrationContext, config_path: str, blocked: set[
         )
 
 
-def _migrate_config_v10(ctx: MigrationContext) -> None:
-    """config_version 9 -> 10: one sandbox model (``sandbox:``).
-
-    The one implementation is Go (``defenseclaw-gateway config migrate --to
-    10``, ``internal/config/migrate_v10.go``): it moves openshell to sandbox
-    (the OpenShell-only keys under sandbox.openshell) and enterprise.openshell
-    to enterprise.sandbox.openshell, keeps ``config.yaml.v9.bak`` and writes
-    ``migration-v10.json``. Every value is kept; ``config migrate --to 9``
-    moves them back for a release that reads config_version 9.
-    """
-    from defenseclaw.config_inspect import ConfigInspectError, migrate_config_v10
-
-    config_path = os.path.abspath(os.path.expanduser(ctx.active_config_path()))
-    try:
-        result = migrate_config_v10(config_path=config_path)
-    except ConfigInspectError as exc:
-        raise MigrationError(f"the config_version 10 migration failed: {exc}") from exc
-    _report_providers_fold(ctx, result)
-    record = result.get("record") or {}
-    if result.get("migrated"):
-        ctx.changes.append(
-            f"moved {len(record.get('moved') or [])} sandbox keys to sandbox: (config_version 10); "
-            f"recorded in {os.path.join(os.path.dirname(config_path), 'migration-v10.json')}"
-        )
-
-
-CONFIG_MIGRATIONS: dict[int, Callable[[MigrationContext], None]] = {8: _migrate_config_v9, 9: _migrate_config_v10}
+CONFIG_MIGRATIONS: dict[int, Callable[[MigrationContext], None]] = {8: _migrate_config_v9}
 _V9_STEP_NAME = "config_version 8 → 9"
-_V10_STEP_NAME = "config_version 9 → 10"
 _PROVIDERS_FOLD_STEP_NAME = "fold the legacy custom-providers.json into config.yaml"
 
 
@@ -3804,16 +3786,20 @@ def _legacy_providers_overlay_pending(config_path: str, data_dir: str) -> bool:
 def _fold_legacy_providers_overlay(ctx: MigrationContext) -> None:
     """Fold a legacy custom-providers.json into llm_providers of a config
     that is already on its target config_version (GAP-0163). The one
-    implementation is Go (``defenseclaw-gateway config migrate --to 10``, which
-    folds before it moves anything, and leaves a managed config on 9): the lists are unioned,
-    config.yaml keeps its values, and a field both set to different values
-    folds nothing. That refusal is a warning, not a failure: config.yaml and
-    the file stay as they are and the gateway keeps merging the file."""
-    from defenseclaw.config_inspect import ConfigInspectError, migrate_config_v10
+    implementation is Go (``defenseclaw-gateway config migrate``, which folds
+    before it moves anything): the lists are unioned, config.yaml keeps its
+    values, and a field both set to different values folds nothing. That
+    refusal is a warning, not a failure: config.yaml and the file stay as
+    they are and the gateway keeps merging the file. A config_version 9 file
+    is folded with ``--to 9`` so it stays on 9; ``--to 9`` would move a
+    config_version 10 file back, so that one is folded with ``--to 10``."""
+    from defenseclaw.config import CONFIG_VERSION_V9, source_config_version
+    from defenseclaw.config_inspect import ConfigInspectError, migrate_config_v9, migrate_config_v10
 
     config_path = os.path.abspath(os.path.expanduser(ctx.active_config_path()))
+    fold = migrate_config_v9 if (source_config_version(path=config_path) or 0) <= CONFIG_VERSION_V9 else migrate_config_v10
     try:
-        result = migrate_config_v10(config_path=config_path)
+        result = fold(config_path=config_path)
     except ConfigInspectError as exc:
         raise MigrationError(f"folding the legacy custom-providers.json into config.yaml failed: {exc}") from exc
     _report_providers_fold(ctx, result)
@@ -3868,20 +3854,17 @@ def _preview_config_v9(config_path: str, gateway_binary: str) -> None:
     A config the new release can not migrate fails the check before the
     installer swaps anything; otherwise the operator sees what will move.
     """
-    from defenseclaw.config_inspect import ConfigInspectError, migrate_config_v10
+    from defenseclaw.config_inspect import ConfigInspectError, migrate_config_v9
 
     try:
-        preview = migrate_config_v10(config_path=config_path, dry_run=True, gateway_binary=gateway_binary)
+        preview = migrate_config_v9(config_path=config_path, dry_run=True, gateway_binary=gateway_binary)
     except ConfigInspectError as exc:
-        raise MigrationError(f"the config_version 10 migration check failed: {exc}") from exc
-    prior = preview.get("prior_record")
-    if isinstance(prior, dict):
-        ux.echo(
-            f"  {ux.dim('→')} config_version 9: {len(prior.get('moved') or [])} policy values move into "
-            f"config.yaml, {len(prior.get('conflicts') or [])} conflicts"
-        )
+        raise MigrationError(f"the config_version 9 migration check failed: {exc}") from exc
     record = preview.get("record") or {}
-    ux.echo(f"  {ux.dim('→')} config_version 10: {len(record.get('moved') or [])} sandbox keys move to sandbox:")
+    ux.echo(
+        f"  {ux.dim('→')} config_version 9: {len(record.get('moved') or [])} policy values move into "
+        f"config.yaml, {len(record.get('conflicts') or [])} conflicts"
+    )
 
 def _check_staged_gateway_accepts(config_path: str, data_dir: str, gateway_binary: str) -> None:
     """Fail the upgrade check when the staged gateway would refuse this config.
@@ -3956,8 +3939,10 @@ def migrate(
     from defenseclaw import __version__
     from defenseclaw.config import (
         CURRENT_CONFIG_VERSION,
+        NEW_CONFIG_VERSION,
         ConfigVersionError,
         config_damage_message,
+        new_config_version,
         source_config_version,
     )
 
@@ -3974,7 +3959,7 @@ def migrate(
     except ConfigVersionError as exc:
         raise MigrationError(str(exc)) from exc
     if version is None:
-        return MigrateResult(None, CURRENT_CONFIG_VERSION)
+        return MigrateResult(None, new_config_version())
     if version == 0 and (damage := config_damage_message(config_path)):
         # An empty file is not a 0.x install to import (GAP-1633).
         raise MigrationError(damage)
@@ -3988,8 +3973,9 @@ def migrate(
 
     if version <= _FIRST_V8_CONFIG_VERSION and _secure_client_stays_on_v8(config_path):
         target = _FIRST_V8_CONFIG_VERSION
-    elif version <= 9 and _managed_stays_on_v9(config_path):
-        target = 9
+    elif version <= NEW_CONFIG_VERSION:
+        # An upgrade writes what a new config.yaml gets (config.NEW_CONFIG_VERSION).
+        target = new_config_version()
     else:
         target = CURRENT_CONFIG_VERSION
     steps = _pending_migration_steps(version, from_version, data_dir, config_path, target)
@@ -4665,14 +4651,6 @@ def display_step_name(name: str) -> str:
     return _LEGACY_STEP_PREFIX.sub("", name)
 
 
-def _managed_stays_on_v9(config_path: str) -> bool:
-    """A managed configuration stays on config_version 9: the administrator
-    owns it, and fleets that still run 1.0.11 read only 9. This release
-    maps it in memory (``config migrate --to 10`` leaves it as well)."""
-    text = _read_config_text(config_path)
-    return text is not None and _guardrail_runtime_migration_is_managed(text)
-
-
 def _secure_client_stays_on_v8(config_path: str) -> bool:
     """A Secure Client config stays on config_version 8 (issue #1092): the
     8 -> 9 step has nothing to do for it, as when 8 was the current version."""
@@ -4878,8 +4856,8 @@ def _pending_migration_steps(
         if step is None:
             raise MigrationError(f"no migration from config_version {number} to {number + 1}")
         steps.append((f"config_version {number} → {number + 1}", _config_version_step(step, number + 1, config_path)))
-    # Once config.yaml is on its target (the 8 -> 9 and 9 -> 10 steps fold
-    # the overlay themselves).
+    # Once config.yaml is on its target (the 8 -> 9 step folds the overlay
+    # itself).
     if current >= 9 and not steps and _legacy_providers_overlay_pending(config_path, data_dir):
         steps.append((_PROVIDERS_FOLD_STEP_NAME, _fold_legacy_providers_overlay))
     if _connector_roster_pending(config_path, data_dir):
@@ -5005,6 +4983,11 @@ def _configured_openclaw_home(config_path: str) -> str:
             raw = yaml.safe_load(stream)
     except (OSError, UnicodeError, yaml.YAMLError):
         raw = None
+    from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+    refused = sandbox_version_shape_error(raw)
+    if refused is not None:
+        raise MigrationError(refused[1])
     claw = raw.get("claw") if isinstance(raw, dict) else None
     home = claw.get("home_dir") if isinstance(claw, dict) else None
     return home if isinstance(home, str) and home.strip() else "~/.openclaw"

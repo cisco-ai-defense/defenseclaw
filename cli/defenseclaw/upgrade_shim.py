@@ -475,13 +475,15 @@ def _source_url(source: str) -> str:
 
 
 def _configured_update_source() -> str:
-    try:
-        import yaml
+    from defenseclaw.sandbox_keys import checked_safe_load
 
+    try:
         home = os.path.expanduser(os.environ.get("DEFENSECLAW_HOME") or "~/.defenseclaw")
         config = os.environ.get("DEFENSECLAW_CONFIG", "").strip() or os.path.join(home, "config.yaml")
         with open(os.path.expanduser(config), encoding="utf-8") as stream:
-            raw = yaml.safe_load(stream)
+            raw = checked_safe_load(stream, refusal_error=ShimError)
+    except ShimError:
+        raise
     except Exception:  # noqa: BLE001 - a missing or unreadable config keeps the official source
         return ""
     update = raw.get("update") if isinstance(raw, dict) else None
@@ -878,11 +880,13 @@ _CONFIG_V10_SINCE = (1, 0, 12)
 
 def _config_version_of(path: str) -> int | None:
     """config_version of the config.yaml at ``path``, or None when it cannot be read."""
-    try:
-        import yaml
+    from defenseclaw.sandbox_keys import checked_safe_load
 
+    try:
         with open(path, encoding="utf-8-sig") as stream:
-            raw = yaml.safe_load(stream)
+            raw = checked_safe_load(stream, refusal_error=ShimError)
+    except ShimError:
+        raise
     except Exception:  # noqa: BLE001 - no config or one that does not parse: the installer names it
         return None
     version = raw.get("config_version") if isinstance(raw, dict) else None
@@ -942,11 +946,13 @@ def _set_aside_newer_keys(version: str) -> None:
 
     target = _key(version)
     config = _active_config_path()
-    try:
-        import yaml
+    from defenseclaw.sandbox_keys import checked_safe_load
 
+    try:
         with open(config, encoding="utf-8") as stream:
-            raw = yaml.safe_load(stream)
+            raw = checked_safe_load(stream, refusal_error=ShimError)
+    except ShimError:
+        raise
     except Exception:  # noqa: BLE001 - no config or one that does not parse: the installer's check names it
         return
     found: dict[str, object] = {}

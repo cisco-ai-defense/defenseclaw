@@ -317,6 +317,10 @@ def _openclaw_connector_block() -> dict:
 
         with open(config_path(), encoding="utf-8") as stream:
             raw = yaml.safe_load(stream) or {}
+        from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+        if sandbox_version_shape_error(raw) is not None:
+            return {}
         connectors = raw.get("connectors") if isinstance(raw, dict) else None
         openclaw = connectors.get("openclaw") if isinstance(connectors, dict) else None
     except Exception:  # noqa: BLE001 - doctor reads what it can
@@ -430,6 +434,10 @@ def _configured_claw_home() -> str:
 
         with open(config_path(), encoding="utf-8") as stream:
             raw = yaml.safe_load(stream) or {}
+        from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+        if sandbox_version_shape_error(raw) is not None:
+            return ""
         claw = raw.get("claw") if isinstance(raw, dict) else None
         return str(claw.get("home_dir") or "") if isinstance(claw, dict) else ""
     except Exception:  # noqa: BLE001 - a lookup only

@@ -4007,6 +4007,10 @@ def _rotate_token_hook_enabled_scopes(config_bytes: bytes) -> set[str] | None:
         raw = yaml.safe_load(config_bytes.decode("utf-8")) if config_bytes else {}
     except (UnicodeDecodeError, yaml.YAMLError):
         return None
+    from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+    if sandbox_version_shape_error(raw) is not None:
+        return None
     if raw is None:
         return set()
     if not isinstance(raw, dict):

@@ -1674,9 +1674,9 @@ class TestConfigTopLevelSections(unittest.TestCase):
             with open(config_file) as f:
                 raw = yaml.safe_load(f)
             self.assertEqual(raw["guardrail"]["host"], "10.200.0.1")
-            self.assertIs(raw["sandbox"]["enabled"], True)
-            self.assertNotIn("mode", raw["sandbox"])
-            self.assertNotIn("openshell", raw)
+            self.assertIs(raw["openshell"]["enabled"], True)
+            self.assertNotIn("mode", raw["openshell"])
+            self.assertNotIn("sandbox", raw)
 
     def test_load_reads_new_sections(self):
         import yaml
