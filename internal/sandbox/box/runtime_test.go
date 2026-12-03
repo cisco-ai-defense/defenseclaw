@@ -45,6 +45,18 @@ func TestBoxRuntimeRepairsAConservativeNameHold(t *testing.T) {
 	}
 }
 
+func TestBoxRuntimeRequiresCleanAbsoluteDataDirectory(t *testing.T) {
+	for _, path := range []string{"relative-data", t.TempDir() + string(filepath.Separator) + "child" + string(filepath.Separator) + ".."} {
+		if rt, err := New(Options{DataDir: path}); err == nil || rt != nil {
+			t.Fatalf("runtime accepted unsafe data directory %q: runtime=%+v err=%v", path, rt, err)
+		}
+	}
+	s := testRecordStore(t)
+	if rt, err := New(Options{DataDir: s.dataDir}); err != nil || rt == nil {
+		t.Fatalf("runtime refused a clean absolute private data directory: runtime=%+v err=%v", rt, err)
+	}
+}
+
 func TestBoxRuntimeReleasesRemovedMalformedName(t *testing.T) {
 	s := testRecordStore(t)
 	r := testRecord("alpha", "bx-000000000001")
