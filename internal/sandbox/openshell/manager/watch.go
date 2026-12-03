@@ -32,6 +32,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/destinations"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/ocsf"
@@ -398,8 +399,8 @@ func (m *Manager) ocsfEvent(ctx context.Context, b *liveSandbox, r ocsf.Record, 
 			Timestamp: at, Executable: r.Binary, PID: ocsfPID(r),
 		}
 		if !quiet {
-			m.observeDestination(ctx, b, destinationSighting{host: host, port: r.Port, at: at, denied: r.Denied(), rule: r.Policy,
-				binary: r.Binary, pid: ocsfPID(r), turn: r.Allowed() && r.Class == ocsf.ClassHTTP && modelRequestOf(r) == modelTurn})
+			m.observeDestination(ctx, b, destinations.Sighting{Host: host, Port: r.Port, At: at, Denied: r.Denied(), Rule: r.Policy,
+				Binary: r.Binary, PID: ocsfPID(r), Turn: r.Allowed() && r.Class == ocsf.ClassHTTP && modelRequestOf(r) == modelTurn})
 		}
 		if r.Denied() {
 			ev.DecisionCode = "SANDBOX_EGRESS_OPENSHELL_DENIED"
@@ -879,9 +880,9 @@ func (m *Manager) hostAliasEvent(ctx context.Context, b *liveSandbox, r ocsf.Rec
 			m.mu.Unlock()
 			lineage := m.actorLineage(name, r.Binary, pid, at)
 			m.mu.Lock()
-			b.proxyOpens = append(b.proxyOpens, proxyOpen{binary: r.Binary, pid: pid, at: m.now(), lineage: lineage})
-			if n := len(b.proxyOpens); n > maxProxyOpens {
-				b.proxyOpens = slices.Delete(b.proxyOpens, 0, n-maxProxyOpens)
+			b.proxyOpens = append(b.proxyOpens, destinations.Open{Binary: r.Binary, PID: pid, At: m.now(), Lineage: lineage})
+			if n := len(b.proxyOpens); n > destinations.MaxProxyOpens {
+				b.proxyOpens = slices.Delete(b.proxyOpens, 0, n-destinations.MaxProxyOpens)
 			}
 			m.mu.Unlock()
 		}

@@ -302,24 +302,6 @@ func (m *Manager) triagePolicy(b *liveSandbox, eff *packs.Effective) triage.Poli
 	}
 }
 
-// harnessFetchHost reports host (and port, 0 when unknown) as one of the
-// harness's own background requests it does without
-// (harness.Spec.DirectFetches). The egress proxy's refusal of one is
-// audited (at INFO, decision code audit.SandboxEgressCodeHarnessFetch, which
-// keeps it off the alerts) but, like OpenShell's (harnessFetchDenial),
-// neither shown on the feed nor counted as a blocked site, a destination or
-// shadow AI: the proxy cannot tell the harness's request from a tool's, so
-// the host decides.
-func harnessFetchHost(harnessName, host string, port int) bool {
-	host = triage.NormalizeHost(host)
-	for _, f := range harnessFetches(harnessName) {
-		if host == triage.NormalizeHost(f.Host) && (port == 0 || port == f.Port) {
-			return true
-		}
-	}
-	return false
-}
-
 // toolHostOf says what refusing host breaks for the harness harnessName,
 // when a tool of the harness calls it on every use (harness.ToolHost).
 func toolHostOf(harnessName, host string) (string, bool) {

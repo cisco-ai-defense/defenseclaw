@@ -28,6 +28,7 @@ import (
 	v1 "github.com/ai-openshell/sdk-go/openshell/v1"
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/destinations"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/ocsf"
@@ -132,8 +133,8 @@ func (m *Manager) hostPortDenied(ctx context.Context, b *liveSandbox, r ocsf.Rec
 	}
 	// The feed names it blocked (now, or when the port was first denied),
 	// and so do the sandbox's destinations and its egress counts.
-	m.observeDestination(ctx, b, destinationSighting{host: openshellHostAlias, port: port, at: at, denied: true,
-		binary: r.Binary, pid: ocsfPID(r)})
+	m.observeDestination(ctx, b, destinations.Sighting{Host: openshellHostAlias, Port: port, At: at, Denied: true,
+		Binary: r.Binary, PID: ocsfPID(r)})
 	m.mu.Lock()
 	news := b.newPortLine(port, false)
 	m.mu.Unlock()
@@ -180,8 +181,8 @@ func (m *Manager) hostPortAllowed(ctx context.Context, b *liveSandbox, r ocsf.Re
 			PolicyOutcome: truncate(r.Policy, 256), Timestamp: at, Executable: r.Binary, PID: ocsfPID(r),
 		})
 	}
-	m.observeDestination(ctx, b, destinationSighting{host: openshellHostAlias, port: r.Port, at: at, rule: r.Policy,
-		binary: r.Binary, pid: ocsfPID(r)})
+	m.observeDestination(ctx, b, destinations.Sighting{Host: openshellHostAlias, Port: r.Port, At: at, Rule: r.Policy,
+		Binary: r.Binary, PID: ocsfPID(r)})
 	if news {
 		m.publishEgress(sandboxapi.ActivityEvent{Time: at, Kind: sandboxapi.ActivityEgressAllowed, Sandbox: name,
 			Host: openshellHostAlias, Port: r.Port, Source: sandboxapi.SourceOpenShell, Rule: truncate(r.Policy, 256),

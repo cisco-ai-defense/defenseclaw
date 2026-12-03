@@ -33,6 +33,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/destinations"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/ocsf"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/profiles"
@@ -185,8 +186,8 @@ func TestShadowRemediationPastesOnlyAHost(t *testing.T) {
 func TestShadowAIFindingShowsTheHostMadeSafe(t *testing.T) {
 	e := liveEnv(t, "destbox", nil)
 	ls, rlo, csi := "\u2028", "\u202e", "\u009b"
-	e.m.observeDestination(context.Background(), e.boxOf("destbox"), destinationSighting{
-		host: "inference.example-llm.net" + ls + "x" + rlo + "y" + csi, port: 443, at: time.Now(), binary: "/usr/bin/py" + rlo + "thon" + ls})
+	e.m.observeDestination(context.Background(), e.boxOf("destbox"), destinations.Sighting{
+		Host: "inference.example-llm.net" + ls + "x" + rlo + "y" + csi, Port: 443, At: time.Now(), Binary: "/usr/bin/py" + rlo + "thon" + ls})
 	shadow := e.tel.findingsOf(audit.SandboxFindingShadowAI)
 	if len(shadow) != 1 {
 		t.Fatalf("shadow AI findings = %+v", shadow)
@@ -463,28 +464,5 @@ func TestAProxiedRefusalKeepsTheBinaryThatGotThrough(t *testing.T) {
 	must(t, err)
 	if len(d.Destinations) != 1 || !slices.Equal(d.Destinations[0].Binaries, []string{"/usr/bin/wget", "/usr/bin/curl"}) {
 		t.Fatalf("destinations = %+v, want curl last (its traffic got through)", d.Destinations)
-	}
-}
-
-// Hermes asks models.dev for its model metadata at every start (GAP-0161):
-// an open pack lets it through, and it is the harness's own request, no
-// shadow AI. From another harness's sandbox the host is still AI traffic.
-func TestHermesModelMetadataIsItsOwn(t *testing.T) {
-	r := &destRow{Host: "models.dev"}
-	if kind, provider, _ := r.classify("hermes"); kind != sandboxapi.DestinationHarnessVendor || provider != "Hermes Agent" {
-		t.Fatalf("hermes: %s %q, want the harness vendor", kind, provider)
-	}
-	if kind, _, _ := r.classify("claudecode"); kind != sandboxapi.DestinationUnknownAI {
-		t.Fatalf("claudecode: %s, want unknown AI", kind)
-	}
-}
-
-// Codex fetches its startup tip from raw.githubusercontent.com, which is a
-// code host, not its vendor's AI API: in a Codex sandbox it reads as source
-// hosting and the Egress line counts no AI for it (GAP-0319).
-func TestAHarnessFetchFromACodeHostIsNoAIAPI(t *testing.T) {
-	r := &destRow{Host: "raw.githubusercontent.com", Connections: 1}
-	if kind, provider, _ := r.classify("codex"); kind != string(egress.CategorySourceHosting) || provider != "" {
-		t.Fatalf("codex: %s %q, want source hosting", kind, provider)
 	}
 }

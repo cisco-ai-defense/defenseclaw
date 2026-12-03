@@ -36,6 +36,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/credplan"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/destinations"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/triage"
@@ -1553,7 +1554,7 @@ func (s *egressSink) emitProxyAudit(ctx context.Context, pending pendingProxyAud
 		if at.IsZero() {
 			at = pending.queued
 		}
-		if binary, pid, _, ok := proxyActor(opens, at); ok {
+		if binary, pid, _, ok := destinations.ProxyActor(opens, at); ok {
 			actor = proxyTunnelActor{binary: binary, pid: pid}
 		}
 	}
@@ -1855,7 +1856,7 @@ func (m *Manager) egressEvent(ctx context.Context, e egress.Event, repeats int) 
 				ev.DecisionCode, ev.Reason = "SANDBOX_EGRESS_"+strings.ToUpper(c), truncate(t+more, 512)
 			}
 		}
-		fetch := blocked && harnessFetchHost(harnessName, e.Host, e.Port)
+		fetch := blocked && destinations.HarnessFetchHost(harnessName, e.Host, e.Port)
 		if fetch {
 			// The harness's own background request, which it does without:
 			// audited, but no alert.
@@ -1865,8 +1866,8 @@ func (m *Manager) egressEvent(ctx context.Context, e egress.Event, repeats int) 
 		if fetch {
 			return
 		}
-		m.observeDestination(ctx, b, destinationSighting{host: e.Host, port: e.Port, at: e.Time, proxy: true, denied: blocked,
-			category: category})
+		m.observeDestination(ctx, b, destinations.Sighting{Host: e.Host, Port: e.Port, At: e.Time, Proxy: true, Denied: blocked,
+			Category: category})
 		if blocked || e.FirstSeen {
 			kind := sandboxapi.ActivityEgressAllowed
 			// The port tells an HTTPS request from a plain-HTTP one to

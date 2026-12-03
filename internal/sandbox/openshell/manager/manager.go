@@ -45,6 +45,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/destinations"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/feed"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
@@ -353,7 +354,7 @@ type Manager struct {
 	// destMu guards dests, each sandbox's destinations (destinations.go).
 	// It is never taken with mu held, nor mu with it.
 	destMu sync.Mutex
-	dests  map[string]*destTable
+	dests  map[string]*destinations.Table
 	// catalog classifies destinations (destinationCatalog); procs gives
 	// their lineage: the manager's own process tree (Lineage), which knows
 	// a sandbox's processes only while its process tree is on.
@@ -456,7 +457,7 @@ func New(opts Options) (*Manager, error) {
 		undone:     map[string]time.Time{},
 		approvals:  map[string]*approval{},
 		startedAt:  opts.Now(),
-		dests:      map[string]*destTable{},
+		dests:      map[string]*destinations.Table{},
 		procGate:   newRateGate(activityBurst, activityRate),
 	}
 	m.procs = m
