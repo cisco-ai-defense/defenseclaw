@@ -1,0 +1,143 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package install
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+type member struct {
+	name     string
+	mode     int64
+	typeflag byte
+	data     string
+}
+
+func archive(t *testing.T, members ...member) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "box.tar.gz")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	for _, m := range members {
+		h := &tar.Header{Name: m.name, Mode: m.mode, Typeflag: m.typeflag, Size: int64(len(m.data))}
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(m.data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func digest(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])
+}
+
+func TestExtractPinnedAcceptsOnlyExpectedRegularBinaries(t *testing.T) {
+	path := archive(t, member{name: "./", mode: 0o755, typeflag: tar.TypeDir},
+		member{name: "./box", mode: 0o755, typeflag: tar.TypeReg, data: "pinned"})
+	dir := t.TempDir()
+	if err := extractPinned(path, dir, map[string]string{"box": digest("pinned")}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "box"))
+	if err != nil || string(b) != "pinned" {
+		t.Fatalf("extracted binary = %q, %v", b, err)
+	}
+	if info, err := os.Stat(filepath.Join(dir, "box")); err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o700 {
+		t.Fatalf("binary mode = %v, %v", info, err)
+	}
+}
+
+func TestExtractPinnedFailsClosedOnArchiveMembers(t *testing.T) {
+	pin := map[string]string{"box": digest("pinned")}
+	for _, tc := range []struct {
+		name    string
+		members []member
+	}{
+		{"traversal", []member{{name: "../box", mode: 0o755, typeflag: tar.TypeReg, data: "pinned"}}},
+		{"link", []member{{name: "box", mode: 0o755, typeflag: tar.TypeSymlink}}},
+		{"setuid", []member{{name: "box", mode: 0o4755, typeflag: tar.TypeReg, data: "pinned"}}},
+		{"unlisted", []member{{name: "other", mode: 0o755, typeflag: tar.TypeReg, data: "pinned"}}},
+		{"duplicate", []member{{name: "box", mode: 0o755, typeflag: tar.TypeReg, data: "pinned"}, {name: "box", mode: 0o755, typeflag: tar.TypeReg, data: "pinned"}}},
+		{"missing", nil},
+		{"changed hash", []member{{name: "box", mode: 0o755, typeflag: tar.TypeReg, data: "changed"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := archive(t, tc.members...)
+			dir := t.TempDir()
+			if err := extractPinned(path, dir, pin); err == nil {
+				t.Fatal("unsafe archive accepted")
+			}
+		})
+	}
+}
+
+type staticTransport struct{ body []byte }
+
+func (s staticTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme != "https" || !strings.Contains(req.URL.Path, "/v0.3.3/") {
+		return nil, io.ErrUnexpectedEOF
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(s.body)), Header: make(http.Header)}, nil
+}
+
+func TestStageRejectsUnpinnedTarballBeforePublishing(t *testing.T) {
+	data := t.TempDir()
+	_, err := Stage(context.Background(), data, "linux", "amd64", staticTransport{body: []byte("changed")})
+	if err == nil || !strings.Contains(err.Error(), "tarball SHA-256 pin failed") {
+		t.Fatalf("stage = %v", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(data, "sandbox"))
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("failed staging left files: %v, %v", entries, err)
+	}
+}
+
+func TestPinsRefuseUnprovenHostClasses(t *testing.T) {
+	for _, p := range [][2]string{{"windows", "amd64"}, {"darwin", "arm64"}, {"linux", "386"}} {
+		if _, _, err := pinsFor(p[0], p[1]); err == nil {
+			t.Errorf("%s/%s has no facts gate or pin", p[0], p[1])
+		}
+	}
+}

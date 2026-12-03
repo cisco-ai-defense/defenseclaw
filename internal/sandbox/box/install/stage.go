@@ -1,0 +1,232 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
+
+// Package install stages a pinned Strands Box release. It never publishes
+// the staged files: setup does that only after the config migration commits.
+package install
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const (
+	version         = "v0.3.3"
+	maxArchiveBytes = 128 << 20
+	maxBinaryBytes  = 64 << 20
+)
+
+// Pins are measured from the release tarballs, including every executable.
+// macOS remains unavailable until its facts gate passes.
+type Pins struct {
+	Archive string
+	Files   map[string]string
+}
+
+func pinsFor(goos, goarch string) (string, Pins, error) {
+	if goos != "linux" {
+		return "", Pins{}, fmt.Errorf("Strands Box (preview) on %s is not available in this build yet", goos)
+	}
+	switch goarch {
+	case "amd64":
+		return "box-v0.3.3-linux-x86_64.tar.gz", Pins{
+			Archive: "ad8ded47cfd1239f622ec4e9d66ecef64ec9a9317bd85c6a89c1b012e9c6c4b0",
+			Files: map[string]string{
+				"box":                            "aa42701f30225f856cdec172e2977315adab5b84f3548f6e590381d70c5bcdf3",
+				"strands-box-contain-trampoline": "1360d73dd4de035765cbc719867a20a474d4d328d9300425e627bd5abbc7c159",
+				"strands-box-sock-alias":         "768298a2d285413dec6181efe965c28c84f79ad887cfe59e721a81c17e5c0465",
+			},
+		}, nil
+	case "arm64":
+		return "box-v0.3.3-linux-arm64.tar.gz", Pins{
+			Archive: "a36fd2509929d4732ca0f8f91676b8b342517e9fe8c54e018dd6af0d2c437bd0",
+			Files: map[string]string{
+				"box":                            "1f8093dc66e89c1c5dbb972429ae57c2b2a219d5a62c3cb721fe136d23a8d6c6",
+				"strands-box-contain-trampoline": "f9fdcb0f0388ce19d2fccba2fa142004c684afc5e2bdae998baf84eaa3f7a7be",
+				"strands-box-sock-alias":         "a5c41441fb5d79e7c84e0b1e71bb6c7fe4b70ead6e4ec1574c20d37e14904fe6",
+			},
+		}, nil
+	default:
+		return "", Pins{}, fmt.Errorf("Strands Box (preview) has no pinned Linux %s build", goarch)
+	}
+}
+
+// Stage downloads the exact release over HTTPS, verifies the archive hash,
+// extracts only the three pinned regular executables and returns a private
+// directory under dataDir/sandbox. The caller owns its removal or publish.
+// transport is nil in production; an injected transport keeps tests offline.
+func Stage(ctx context.Context, dataDir, goos, goarch string, transport http.RoundTripper) (string, error) {
+	archiveName, pins, err := pinsFor(goos, goarch)
+	if err != nil {
+		return "", err
+	}
+	urlText := "https://github.com/strands-agents/box/releases/download/" + version + "/" + archiveName
+	parent := filepath.Join(dataDir, "sandbox")
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(parent, 0o700); err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp(parent, ".box-stage-")
+	if err != nil {
+		return "", err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.RemoveAll(dir)
+		}
+	}()
+	client := &http.Client{Timeout: 2 * time.Minute, Transport: transport,
+		CheckRedirect: func(req *http.Request, _ []*http.Request) error {
+			if req.URL.Scheme != "https" {
+				return errors.New("Strands Box download redirected away from HTTPS")
+			}
+			return nil
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlText, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("Strands Box download returned HTTP %d", resp.StatusCode)
+	}
+	archivePath := filepath.Join(dir, "archive.tar.gz")
+	f, err := os.OpenFile(archivePath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	n, copyErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, maxArchiveBytes+1))
+	closeErr := f.Close()
+	if copyErr != nil {
+		return "", copyErr
+	}
+	if closeErr != nil {
+		return "", closeErr
+	}
+	if n > maxArchiveBytes {
+		return "", errors.New("Strands Box download exceeds the size limit")
+	}
+	if hex.EncodeToString(h.Sum(nil)) != pins.Archive {
+		return "", errors.New("Strands Box tarball SHA-256 pin failed")
+	}
+	if err := extractPinned(archivePath, dir, pins.Files); err != nil {
+		return "", err
+	}
+	if err := os.Remove(archivePath); err != nil {
+		return "", err
+	}
+	ok = true
+	return dir, nil
+}
+
+func extractPinned(archivePath, dir string, hashes map[string]string) error {
+	f, err := os.Open(archivePath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return err
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	seen := make(map[string]bool, len(hashes))
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		name := strings.TrimPrefix(hdr.Name, "./")
+		if name == "" && hdr.Typeflag == tar.TypeDir {
+			continue
+		}
+		pin, allowed := hashes[name]
+		if !allowed || name != filepath.Base(name) || strings.Contains(name, "\\") || seen[name] || hdr.Typeflag != tar.TypeReg || hdr.Mode&0o6000 != 0 || hdr.Size < 0 || hdr.Size > maxBinaryBytes {
+			return fmt.Errorf("Strands Box archive has an unexpected member %q", hdr.Name)
+		}
+		seen[name] = true
+		out, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700)
+		if err != nil {
+			return err
+		}
+		h := sha256.New()
+		_, copyErr := io.CopyN(io.MultiWriter(out, h), tr, hdr.Size)
+		closeErr := out.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		if hex.EncodeToString(h.Sum(nil)) != pin {
+			return fmt.Errorf("Strands Box %s SHA-256 pin failed", name)
+		}
+	}
+	if len(seen) != len(hashes) {
+		return errors.New("Strands Box archive is missing a pinned binary")
+	}
+	return nil
+}
+
+// PinnedBinary reports whether a configured or installed executable matches
+// the current release pin. The launch path calls this on every run.
+func PinnedBinary(path, goos, goarch, name string) error {
+	_, pins, err := pinsFor(goos, goarch)
+	if err != nil {
+		return err
+	}
+	want, ok := pins.Files[name]
+	if !ok {
+		return fmt.Errorf("Strands Box has no pin for %q", name)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, io.LimitReader(f, maxBinaryBytes+1)); err != nil {
+		return err
+	}
+	if hex.EncodeToString(h.Sum(nil)) != want {
+		return fmt.Errorf("Strands Box %s SHA-256 pin failed", name)
+	}
+	return nil
+}
