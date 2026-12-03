@@ -21,3 +21,42 @@ Need an exception? Contact your IT help desk   (reason: sandbox.backend_not_set_
 == capability (step 6 form)
 sandbox: --memory is not available with OpenShell: it sets no memory limit.
 Leave --memory out.   (reason: sandbox.backend_capability)
+== box Team ID pin
+sandbox: this download is not available with Strands Box (preview): its Team ID pin check failed for box.
+Nothing was installed; use `--backend openshell`.   (reason: sandbox.backend_not_set_up)
+== box hardened runtime pin
+sandbox: this download is not available with Strands Box (preview): its hardened runtime pin check failed for box.
+Nothing was installed; use `--backend openshell`.   (reason: sandbox.backend_not_set_up)
+== box binary SHA-256 pin
+sandbox: this download is not available with Strands Box (preview): its SHA-256 pin check failed for box.
+Nothing was installed; use `--backend openshell`.   (reason: sandbox.backend_not_set_up)
+== box Linux archive SHA-256 pin
+sandbox: this download is not available with Strands Box (preview): its SHA-256 pin check failed for the Linux tarball.
+Nothing was installed; use `--backend openshell`.   (reason: sandbox.backend_not_set_up)
+== box Linux binary SHA-256 pin
+sandbox: this download is not available with Strands Box (preview): its SHA-256 pin check failed for box.
+Nothing was installed; use `--backend openshell`.   (reason: sandbox.backend_not_set_up)
+== box changed installed binary
+sandbox: this command is not available with Strands Box (preview): the installed box no longer matches its SHA-256 pin.
+Run `defenseclaw sandbox setup --backend box --install` again.   (reason: sandbox.backend_not_set_up)
+== box Windows or WSL2
+sandbox: this command is not available with Strands Box (preview): Strands Box is unsupported on Windows and WSL2 in this build.
+Use `--backend openshell`.   (reason: sandbox.backend_not_set_up)
+== box unsupported macOS
+sandbox: this command is not available with Strands Box (preview): Strands Box requires macOS 15 or later on Apple silicon in this build.
+Use `--backend openshell`.   (reason: sandbox.backend_not_set_up)
+== box managed host
+sandbox: this command is not available with Strands Box (preview): your organization has not enabled Strands Box on this computer.
+Use `--backend openshell`; ask your administrator for access.   (reason: sandbox.backend_not_set_up)
+== box admin runtime
+sandbox: this command is not available with Strands Box (preview): the sandbox administrator does not allow the box runtime.
+Use a runtime your administrator allows.   (reason: sandbox.backend_not_set_up)
+== box failed Linux x86-64 facts
+sandbox: this command is not available with Strands Box (preview): its IPv6 guard check did not pass on Linux x86_64 in this build.
+Use `--backend openshell`; this build does not support Strands Box on Linux x86_64.   (reason: sandbox.backend_not_set_up)
+== box failed Linux arm64 facts
+sandbox: this command is not available with Strands Box (preview): its DNS before permit check did not pass on Linux arm64 in this build.
+Use `--backend openshell`; this build does not support Strands Box on Linux arm64.   (reason: sandbox.backend_not_set_up)
+== box failed macOS arm64 facts
+sandbox: this command is not available with Strands Box (preview): its IPv6 by-name address guard check did not pass on macOS arm64 in this build.
+Use `--backend openshell`; this build does not support Strands Box on macOS arm64.   (reason: sandbox.backend_not_set_up)
