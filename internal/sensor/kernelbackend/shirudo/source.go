@@ -167,6 +167,10 @@ type Source struct {
 	// read and without unknown.
 	read    bool
 	unknown bool
+	// active is true only while the latest readable export contains a
+	// shield snapshot. It controls the file event kinds advertised now;
+	// read above remembers historical snapshots for loss accounting.
+	active bool
 }
 
 // NewSource builds the Shirudo source.
@@ -241,15 +245,22 @@ func (s *Source) readOnce() {
 	case err == nil:
 		s.reason = ""
 		s.read = s.read || len(snaps) > 0
+		if len(snaps) > 0 {
+			s.active = true
+		} else if bad > 0 || s.options.Export.Resets() != resets {
+			s.active = false
+		}
 	case errors.Is(err, os.ErrNotExist):
 		// No export run yet, or map_export.json_path names another file:
 		// loss stays unknown, and kernel verify says which. A file that
 		// was read and is gone may have taken records with it.
 		s.reason = ""
 		s.unknown = s.unknown || s.read
+		s.active = false
 	default:
 		s.reason = ReasonExportUnreadable + ": " + err.Error()
 		s.unknown = s.unknown || s.read
+		s.active = false
 	}
 	if bad > 0 || s.options.Export.Resets() != resets {
 		s.unknown = true
@@ -299,7 +310,7 @@ func (s *Source) Events() <-chan plane.Event { return s.buffer.Events() }
 func (s *Source) Coverage() plane.Coverage {
 	coverage := s.options.Native.Coverage()
 	s.mu.Lock()
-	reason, known, nativeErr := s.reason, s.read && !s.unknown, s.nativeErr
+	reason, known, nativeErr, active := s.reason, s.read && !s.unknown, s.nativeErr, s.active
 	s.mu.Unlock()
 	if nativeErr != nil {
 		coverage.Mechanism = "Shirudo agent shield map export"
@@ -311,11 +322,20 @@ func (s *Source) Coverage() plane.Coverage {
 		}
 		reason += "native Plane C unavailable: " + nativeErr.Error()
 	}
-	for _, kind := range []plane.Kind{plane.KindFileRead, plane.KindFileWrite} {
-		if !slices.Contains(coverage.Kinds, kind) {
-			coverage.Kinds = append(coverage.Kinds, kind)
+	if active {
+		for _, kind := range []plane.Kind{plane.KindFileRead, plane.KindFileWrite} {
+			if !slices.Contains(coverage.Kinds, kind) {
+				coverage.Kinds = append(coverage.Kinds, kind)
+			}
+			coverage.MissingKinds = slices.DeleteFunc(coverage.MissingKinds, func(missing plane.Kind) bool { return missing == kind })
 		}
-		coverage.MissingKinds = slices.DeleteFunc(coverage.MissingKinds, func(missing plane.Kind) bool { return missing == kind })
+	} else if nativeErr != nil {
+		coverage.MissingKinds = append(coverage.MissingKinds, plane.KindFileRead, plane.KindFileWrite)
+		coverage.Limitations = append(coverage.Limitations, "Shirudo map export has no current shield snapshot")
+		if reason != "" {
+			reason += "; "
+		}
+		reason += ReasonExportMissing
 	}
 	coverage.Backend = &plane.Backend{
 		Kind: plane.BackendShirudo, Mode: s.options.Mode, EventsLost: s.lost.Load(), LossKnown: known,

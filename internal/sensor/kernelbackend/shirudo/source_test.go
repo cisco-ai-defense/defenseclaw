@@ -16,6 +16,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -208,6 +209,41 @@ func TestSourceReadsShieldWhenNativePlaneIsUnavailable(t *testing.T) {
 		!strings.Contains(cov.Backend.FallbackReason, "cn_proc and fanotify unavailable") ||
 		!strings.Contains(strings.Join(cov.Limitations, " "), "cn_proc and fanotify unavailable") {
 		t.Fatalf("degraded native coverage is not named: %+v", cov)
+	}
+}
+
+func TestSourceDoesNotClaimFileEventsWhenBothSourcesAreUnavailable(t *testing.T) {
+	for name, export := range map[string]func(string) *ExportReader{
+		"untrusted export": func(path string) *ExportReader {
+			writeFile(t, path, string(fixture(t, "export.jsonl")))
+			return &ExportReader{Path: path, Trusted: func(string) bool { return false }}
+		},
+		"missing export": func(path string) *ExportReader {
+			return &ExportReader{Path: path, Trusted: func(string) bool { return true }}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			native := &fakeNative{events: make(chan plane.Event), startErr: errors.New("native unavailable")}
+			src := NewSource(SourceOptions{Native: native, Mode: "enforce", Rules: liveRules,
+				Export: export(filepath.Join(t.TempDir(), "export.jsonl")), Interval: time.Hour})
+			if err := src.Start(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = src.Close() }()
+			deadline := time.Now().Add(2 * time.Second)
+			for {
+				cov := src.Coverage()
+				if len(cov.Kinds) == 0 && slices.Contains(cov.MissingKinds, plane.KindFileRead) &&
+					slices.Contains(cov.MissingKinds, plane.KindFileWrite) && cov.Backend != nil &&
+					strings.Contains(cov.Backend.FallbackReason, "native unavailable") {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("unavailable sources claim file coverage: %+v", cov)
+				}
+				time.Sleep(time.Millisecond)
+			}
+		})
 	}
 }
 
