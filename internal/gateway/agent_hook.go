@@ -4328,7 +4328,8 @@ func withWindowsShellDialect(action *trustedActionRequest, enabled bool) {
 	if !enabled {
 		return
 	}
-	action.Input.WindowsPowerShellShell = windowsToolRunsPowerShell(action.Connector, action.Input.Tool)
+	action.Input.WindowsPowerShellShell = action.Input.WindowsPowerShellShell ||
+		windowsToolRunsPowerShell(action.Connector, action.Input.Tool)
 	action.Input.DialectHint, action.windowsPowerShellReading = agentHookWindowsShellDialectReading(action.Input)
 	action.windowsShellDialect, action.windowsDialectReadings = true, true
 }
@@ -4439,7 +4440,7 @@ func (a *APIServer) inspectAgentHookToolCall(
 		CredentialLineageHMACKey: activeToolValueLineageProcessKey.material,
 	}
 	dialectHint := a.agentHookWindowsDialectHint(ctx)
-	actionInput.WindowsPowerShellShell = dialectHint && windowsToolRunsPowerShell(req.ConnectorName, actionTool)
+	actionInput.WindowsPowerShellShell = dialectHint && windowsToolRunsPowerShell(req.ConnectorName, req.ToolName)
 	hookTier, hookTiers := configTierTable(a.decisionConfig(ctx), req.ConnectorName)
 	var conflictSource *conflictingToolArgumentSource
 	if bytes.Equal(trustedArgs, shellProjectedArgs) {
