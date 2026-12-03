@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The caller's search reads (Input.ClientSearchCredentialReads) take
@@ -65,5 +66,14 @@ func TestGAP2766WalkDeadlineCutsOnlyItsOwnWalks(t *testing.T) {
 	live := NewCredentialWalkDeadline(context.Background())
 	if walk := credentialPathWalk(live, root, root, credentialWalkFilter{}, credentialPathWalkBounds, room); walk.cut || len(walk.found) != 2 {
 		t.Fatalf("walk with no deadline: cut=%v found %q", walk.cut, walk.found)
+	}
+	// The walk reads the clock: a deadline that has passed cuts it before
+	// the call's Done is closed (a timer on a one-CPU actor fires late).
+	passed := newCredentialWalkBudget(nil, credentialPathWalkSlotWait)
+	state := <-passed
+	state.cut, state.until = true, time.Now().Add(-time.Millisecond)
+	passed <- state
+	if walk := credentialPathWalk(passed, root, root, credentialWalkFilter{}, credentialPathWalkBounds, room); !walk.cut || len(walk.found) != 0 {
+		t.Fatalf("walk past its deadline, Done still open: cut=%v found %q, want a cut walk", walk.cut, walk.found)
 	}
 }

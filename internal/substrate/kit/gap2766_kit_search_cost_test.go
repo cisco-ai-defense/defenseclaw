@@ -6,6 +6,9 @@
 package kit
 
 import (
+	"os"
+	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -32,5 +35,41 @@ func TestGAP2766KitSearchReadCostIsBounded(t *testing.T) {
 		if least > headroom {
 			t.Errorf("%s: kit facts cost %v exceeds the hook facts headroom %v", command, least, headroom)
 		}
+	}
+	// The deadline leaves the headroom room for the parse it cannot cut.
+	if searchReadsWithin > 10*time.Millisecond {
+		t.Errorf("searchReadsWithin %v: past 10 ms the parse after it leaves the headroom", searchReadsWithin)
+	}
+}
+
+// A search-read resolve whose deadline passes stops its walk at once: it
+// costs a small part of the whole walk of the same folder, not the walk
+// (rel-1-0-10:GAP-2766).
+func TestGAP2766KitSearchReadsStopAtTheDeadline(t *testing.T) {
+	root := t.TempDir()
+	for i := range 800 {
+		dir := filepath.Join(root, "d"+strconv.Itoa(i/40), "e"+strconv.Itoa(i))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	command := "grep -r -c M " + root
+	least := func(deadline func() time.Time) time.Duration {
+		best := time.Duration(1 << 62)
+		for range 5 {
+			start := time.Now()
+			searchReadsOf(command, root, root, deadline())
+			best = min(best, time.Since(start))
+		}
+		return best
+	}
+	whole := least(func() time.Time { return time.Now().Add(time.Minute) })
+	passed := least(func() time.Time { return time.Now().Add(200 * time.Microsecond) })
+	t.Logf("whole walk %v, deadline 0.2 ms %v", whole, passed)
+	if passed*4 > whole {
+		t.Errorf("a resolve with a 0.2 ms deadline cost %v, the whole walk %v: the walk was not cut", passed, whole)
 	}
 }

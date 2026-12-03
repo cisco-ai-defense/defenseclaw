@@ -347,7 +347,7 @@ func collectProjectHooks(connectorName, cwd string) []ProjectHooks {
 // GAP-0547). Only POSIX shells run in an actor.
 //
 // started is when the hook's facts collection began: the search reads are
-// resolved beside the other facts, within searchReadsWithin of it.
+// resolved last, within searchReadsWithin of it.
 func addShellCommandFacts(f *Facts, connectorName, event string, payload []byte, cwd string, started time.Time) {
 	if runtime.GOOS == "windows" {
 		return
@@ -369,14 +369,11 @@ func addShellCommandFacts(f *Facts, connectorName, event string, payload []byte,
 		f.Proofs = append(f.Proofs, ProofPrivateKeyRead)
 	}
 	if !unresolvedToolWorkdir && searchReadsNeeded(command) {
-		// The search-read resolve runs beside the call's other facts, which
-		// do not use it, so the hook waits for the longer of the two, not
-		// for both; it ends within searchReadsWithin of the collection's
-		// start, and the call takes its answer on every way out
-		// (rel-1-0-10:GAP-2766).
-		reads := make(chan []string, 1)
-		go searchReadsInto(reads, command, cwd, home, started.Add(searchReadsWithin))
-		defer func() { f.SearchReads = <-reads }()
+		// Last, on every way out, within searchReadsWithin of the
+		// collection's start (rel-1-0-10:GAP-2766). Run beside the other
+		// facts in a goroutine it cost more, not less: about 0.25 ms more
+		// per call on four CPUs in an ordinary project.
+		defer func() { f.SearchReads = searchReadsOf(command, cwd, home, started.Add(searchReadsWithin)) }()
 	}
 	var words []hookpaths.CommandPathWord
 	// Every placed word is walked from the same working folders: one memo
@@ -458,28 +455,19 @@ const searchReadsWithin = 10 * time.Millisecond
 // the cut walk is not sent: it would refuse a later upload of every call
 // whose walk is slow, not only of one that reads a credentials file.
 func searchReadsOf(command, cwd, home string, deadline time.Time) []string {
+	if !time.Now().Before(deadline) {
+		// The call's other facts took the time: no parse for nothing.
+		return nil
+	}
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 	facts := actionfacts.Analyze(actionfacts.Input{Tool: "Bash", Command: command, CWD: cwd, ActiveHome: home,
 		DialectHint: actionfacts.DialectPOSIX, CredentialWalkBudget: actionfacts.NewCredentialWalkDeadline(ctx)})
 	found := facts.CredentialPathReads()
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || !time.Now().Before(deadline) {
 		return nil
 	}
 	return searchReadsList(found)
-}
-
-// searchReadsInto sends searchReadsOf to reads, none if the resolve fails:
-// a fault in it is no claim, as from a 1.0.11 kit, never a failed hook.
-func searchReadsInto(reads chan<- []string, command, cwd, home string, deadline time.Time) {
-	var found []string
-	defer func() {
-		if recover() != nil {
-			found = nil
-		}
-		reads <- found
-	}()
-	found = searchReadsOf(command, cwd, home, deadline)
 }
 
 // searchReadsList is the SearchReads of the reads a resolve records: each

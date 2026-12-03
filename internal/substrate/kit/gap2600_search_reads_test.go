@@ -141,6 +141,16 @@ func TestGAP2766KitSearchReadsPastTheDeadline(t *testing.T) {
 	if got := searchReadsOf(command, root, root, time.Now().Add(-time.Millisecond)); got != nil {
 		t.Fatalf("past the deadline: %q, want none", got)
 	}
+	// A deadline that passes while the walk runs: the walk is cut and its
+	// file-unknown read is not sent either.
+	for i := range 800 {
+		if err := os.MkdirAll(filepath.Join(root, "d"+strconv.Itoa(i/40), "e"+strconv.Itoa(i)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := searchReadsOf(command, root, root, time.Now().Add(200*time.Microsecond)); got != nil {
+		t.Fatalf("deadline passed during the walk: %q, want none", got)
+	}
 }
 
 // A tool workdir under ~ is not placed (the gateway cannot place it either):

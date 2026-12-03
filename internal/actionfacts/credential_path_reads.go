@@ -164,8 +164,10 @@ type CredentialWalkBudget chan credentialWalkWait
 type credentialWalkWait struct {
 	done <-chan struct{} // the call's Done (nil: the call is never done)
 	left time.Duration
-	// cut: a walk stops, cut, once done is closed (NewCredentialWalkDeadline).
-	cut bool
+	// cut: a walk stops, cut, once done is closed or until has passed
+	// (NewCredentialWalkDeadline).
+	cut   bool
+	until time.Time
 }
 
 // NewCredentialWalkBudget is the wait of one hook call judged within ctx.
@@ -178,8 +180,10 @@ func NewCredentialWalkBudget(ctx context.Context) CredentialWalkBudget {
 }
 
 // NewCredentialWalkDeadline is NewCredentialWalkBudget for a caller with a
-// time bound of its own: a walk also stops, cut, once ctx is done, as at its
-// entry bound, so the resolve ends soon after the deadline. Only a Substrate
+// time bound of its own: a walk also stops, cut, once ctx is done or its
+// deadline has passed, as at its entry bound, so the resolve ends soon after
+// the deadline. The walk reads the clock itself: a timer that closes Done
+// can wait for the walk's own goroutines on a one-CPU actor. Only a Substrate
 // actor's kit uses it, for the search reads it sends inside the hook facts
 // headroom (substrate-1 GAP-1153), and it sends none from a resolve whose
 // deadline passed (rel-1-0-10:GAP-2766). The gateway's own walks run to
@@ -187,7 +191,10 @@ func NewCredentialWalkBudget(ctx context.Context) CredentialWalkBudget {
 func NewCredentialWalkDeadline(ctx context.Context) CredentialWalkBudget {
 	w := NewCredentialWalkBudget(ctx)
 	state := <-w
-	state.cut = state.done != nil
+	state.cut = true
+	if ctx != nil {
+		state.until, _ = ctx.Deadline()
+	}
 	w <- state
 	return w
 }
@@ -198,17 +205,19 @@ func newCredentialWalkBudget(done <-chan struct{}, left time.Duration) Credentia
 	return w
 }
 
-// cutAt is the channel whose close cuts the budget's walks (nil: none).
-func (w CredentialWalkBudget) cutAt() <-chan struct{} {
+// cutAt is what cuts the budget's walks: the close of done, the passing of
+// until (zero: none); cut is false for a budget whose walks run to their
+// bounds.
+func (w CredentialWalkBudget) cutAt() (done <-chan struct{}, until time.Time, cut bool) {
 	if w == nil {
-		return nil
+		return nil, time.Time{}, false
 	}
 	state := <-w
 	w <- state
 	if !state.cut {
-		return nil
+		return nil, time.Time{}, false
 	}
-	return state.done
+	return state.done, state.until, true
 }
 
 // take takes a walk slot: a free one at once, else the first one freed within
@@ -2457,7 +2466,8 @@ func credentialPathWalk(wait CredentialWalkBudget, dir, shown string, filter cre
 	}
 	defer func() { <-credentialPathWalkSlots }()
 	groups := credentialProbeFirstSegments()
-	budget := credentialPathWalkBudget{limits: limits, cut: wait.cutAt()}
+	budget := credentialPathWalkBudget{limits: limits}
+	budget.cutDone, budget.cutUntil, budget.cut = wait.cutAt()
 	folders := int64(0)
 	defer func() {
 		walk.cut = walk.cut || budget.stop.Load()
@@ -2493,7 +2503,10 @@ func credentialPathWalk(wait CredentialWalkBudget, dir, shown string, filter cre
 				scans[i] = budget.scan(level[i], filter, groups)
 			}
 		}
-		if workers := min(credentialPathWalkWorkers, len(level)); workers <= 1 {
+		// A walk with a deadline reads a small level in its own goroutine:
+		// waking workers on other CPUs cost more than the level's system
+		// calls in an ordinary project (rel-1-0-10:GAP-2766).
+		if workers := min(credentialPathWalkWorkers, len(level)); workers <= 1 || budget.cut && len(level) < credentialWalkInlineLevel {
 			work()
 		} else {
 			var wg sync.WaitGroup
@@ -2549,31 +2562,44 @@ type credentialPathWalkBudget struct {
 	limits           credentialPathWalkLimits
 	entries, lookups atomic.Int64
 	stop             atomic.Bool
-	// cut, once closed, stops the walk (CredentialWalkBudget.cutAt): it is
-	// checked at each level and every credentialWalkCutEvery entries.
-	cut <-chan struct{}
+	// cut: the walk stops once cutDone is closed or cutUntil has passed
+	// (CredentialWalkBudget.cutAt), checked at each level and every
+	// credentialWalkCutEvery entries and lookups; every worker of such a
+	// walk stops at its next entry once the walk has stopped.
+	cut      bool
+	cutDone  <-chan struct{}
+	cutUntil time.Time
 }
 
 // credentialWalkCutEvery is how many entries and lookups a walk with a
 // deadline takes between two checks of it.
 const credentialWalkCutEvery = 64
 
+// credentialWalkInlineLevel is the fewest folders of a level that a walk with
+// a deadline reads with its workers.
+const credentialWalkInlineLevel = 64
+
 func (b *credentialPathWalkBudget) take(counter *atomic.Int64, limit int64) bool {
 	n := counter.Add(1)
-	if n > limit || n%credentialWalkCutEvery == 0 && b.cutNow() {
+	if n > limit || b.cut && (b.stop.Load() || n%credentialWalkCutEvery == 0 && b.cutNow()) {
 		b.stop.Store(true)
 		return false
 	}
 	return true
 }
 
-// cutNow reports a walk whose deadline has passed, and stops it.
+// cutNow reports a walk with a deadline that has stopped or whose deadline
+// has passed, and stops it.
 func (b *credentialPathWalkBudget) cutNow() bool {
-	if b.cut == nil {
+	if !b.cut {
 		return false
 	}
+	if b.stop.Load() || !b.cutUntil.IsZero() && !time.Now().Before(b.cutUntil) {
+		b.stop.Store(true)
+		return true
+	}
 	select {
-	case <-b.cut:
+	case <-b.cutDone:
 		b.stop.Store(true)
 		return true
 	default:
