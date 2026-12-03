@@ -198,9 +198,10 @@ func readJournal(path, configPath, sandboxDir string) (journal, bool, error) {
 	recordPath := config.MigrationV10RecordPath(configPath)
 	recordStem := strings.TrimSuffix(recordPath, ".json")
 	for _, extra := range j.Extra {
+		backupSibling := strings.HasPrefix(extra, backupPath+".")
+		recordSibling := strings.HasPrefix(extra, recordStem+".") && strings.HasSuffix(extra, ".json")
 		if filepath.Clean(extra) != extra || filepath.Dir(extra) != filepath.Dir(configPath) ||
-			!strings.HasPrefix(extra, backupPath+".") &&
-				!(strings.HasPrefix(extra, recordStem+".") && strings.HasSuffix(extra, ".json")) {
+			(!backupSibling && !recordSibling) {
 			return journal{}, false, errors.New("box setup: recovery journal names an invalid side record")
 		}
 	}
