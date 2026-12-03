@@ -5513,24 +5513,29 @@ def _data_dir_removal_pass(name: str, markers: tuple[str, ...]) -> int:
     return 1 if name in markers else 0
 
 
-def _remove_tree_entry_retrying(entry: os.DirEntry[str], same_folder: Callable[[], bool] | None = None) -> None:
+def _remove_tree_entry_retrying(entry: os.DirEntry[str], same_folder: Callable[[], bool]) -> bool:
     """_remove_tree_entry, again when a writer put a file back under it (GAP-2462).
 
     *same_folder* runs before every retry: the entry is a path inside the data
     folder, so a folder swapped for a link during the pause must stop the
-    retry. It returns True when the folder is gone (nothing left to remove)
-    and raises when the folder is no longer the one the guards approved.
+    retry. It returns True when the folder is gone and raises when the folder
+    is no longer the one the guards approved. This returns True when the
+    folder is gone: the caller then removes nothing more by path inside it,
+    because every later entry path would be resolved again at the folder's
+    old path (GAP-2573).
     """
-    for attempt in range(_DATA_DIR_REMOVAL_ATTEMPTS):
+    for attempt in range(_DATA_DIR_REMOVAL_ATTEMPTS - 1):
         try:
             _remove_tree_entry(entry)
-            return
+            return False
         except OSError as exc:
-            if exc.errno not in _NOT_EMPTY_ERRNOS or attempt + 1 == _DATA_DIR_REMOVAL_ATTEMPTS:
+            if exc.errno not in _NOT_EMPTY_ERRNOS:
                 raise
-            time.sleep(_DATA_DIR_REMOVAL_PAUSE * (attempt + 1))
-            if same_folder is not None and same_folder():
-                return
+        time.sleep(_DATA_DIR_REMOVAL_PAUSE * (attempt + 1))
+        if same_folder():
+            return True
+    _remove_tree_entry(entry)
+    return False
 
 
 class _DataDirLateWriteError(OSError):
@@ -5598,9 +5603,11 @@ def _remove_data_dir(
             f"refusing to remove {data_dir}: path does not look like a DefenseClaw data directory"
         )
 
-    # The guards above ran once. Every retry runs them again, because a retry
-    # comes seconds later and anyone can swap the folder for a link in that
-    # time: the removal then follows the link and empties its target.
+    # The guards above ran once. They run again before every scan and before
+    # every entry, because each entry is removed by its path inside the
+    # folder: a folder swapped for a link while the previous entry was being
+    # removed (an rmtree of a big logs/ takes long enough) would send every
+    # later removal through the link and empty its target (GAP-2573).
     first_stat = os.lstat(data_dir)
     first_identity = (first_stat.st_dev, first_stat.st_ino)
 
@@ -5626,8 +5633,10 @@ def _remove_data_dir(
     # folder or file that appears after the scan makes the removal of its
     # parent fail with "Directory not empty" (GAP-2462). Scan again until the
     # folder is empty, a bounded number of times.
+    folder_gone = False
     for attempt in range(_DATA_DIR_REMOVAL_ATTEMPTS):
         if attempt and same_folder():
+            folder_gone = True
             break
         failures: list[str] = []
         with os.scandir(data_dir) as entries:
@@ -5639,6 +5648,8 @@ def _remove_data_dir(
         # environment goes after every other marker: it holds the CLI the
         # launchers point into, so a removal that stops earlier leaves a CLI
         # that still runs and can be run again (GAP-2462).
+        # The check before every entry also ends the walk once an entry retry
+        # saw the folder gone.
         for removal_pass in (0, 1, 2):
             if failures:
                 break
@@ -5647,11 +5658,18 @@ def _remove_data_dir(
                     continue
                 if _data_dir_removal_pass(entry.name, markers) != removal_pass:
                     continue
+                if same_folder():
+                    folder_gone = True
+                    break
                 try:
-                    _remove_tree_entry_retrying(entry, same_folder)
+                    folder_gone = _remove_tree_entry_retrying(entry, same_folder)
                 except OSError as exc:
                     failures.append(f"{entry.name}: {exc}")
 
+        if folder_gone:
+            # Another remover took the folder (GAP-2355): nothing is left at
+            # its path, and nothing more is removed by path inside it.
+            break
         if failures:
             raise OSError("; ".join(failures))
 
@@ -5680,6 +5698,9 @@ def _remove_data_dir(
                 raise _DataDirLateWriteError(message) from exc
             raise OSError(message) from exc
         break
+    if folder_gone:
+        ux.ok(f"{data_dir} is gone: another program removed or moved it while it was being removed")
+        return
     ux.ok(f"removed {data_dir}")
 
 
