@@ -99,7 +99,7 @@ func (r *actionReadOperands) wordIsRead(stmt *syntax.Stmt, value, cwd string) bo
 		if effect.Kind != effects.KindWrite && effect.Kind != effects.KindAppend {
 			continue
 		}
-		if path := effect.Target.Path; effect.Target.Type == effects.TargetPath && filepath.Clean(path) == "/dev/null" {
+		if path := effect.Target.Path; effect.Target.Type == effects.TargetPath && filepath.ToSlash(filepath.Clean(path)) == "/dev/null" {
 			continue
 		}
 		span := effect.Origin.Span
@@ -172,7 +172,7 @@ func (r *actionReadOperands) wordIsRead(stmt *syntax.Stmt, value, cwd string) bo
 		}
 		if path == "" || canon(path) != value {
 			if effect.Kind == effects.KindWrite || effect.Kind == effects.KindAppend {
-				clean := filepath.Clean(path)
+				clean := filepath.ToSlash(filepath.Clean(path))
 				if !copyProgram || strings.HasPrefix(clean, "/dev/") || strings.HasPrefix(clean, "/proc/") {
 					return false
 				}

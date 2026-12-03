@@ -251,24 +251,26 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 		var directoryStack []string
 		var judgedWords []*syntax.Word
 		// The words the program table proves a call only reads
-		// (actionReadOperands, rel-1-0-10:GAP-2401): a POSIX reading of a
-		// POSIX home, for the protected-target scan (the state scan keeps
-		// its own reading).
+		// (actionReadOperands, rel-1-0-10:GAP-2401): a reading of a home
+		// this host opens (a POSIX home, or a Windows home on a Windows
+		// host, rel-1-0-10:GAP-2637), for the protected-target scan (the
+		// state scan keeps its own reading).
 		var readOperands *actionReadOperands
 		// A call that rebinds a reader name runs another program under it
 		// (rel-1-0-10:GAP-0790): no word of it is a proven read.
-		if !stateOnly && !windowsHost && !spelledWindows && !actionPosixWindowsHome(home) && !actionRebindsReaderNames(file, home) {
+		if !stateOnly && !spelledWindows && !actionPosixWindowsHome(home) && !actionRebindsReaderNames(file, home) {
 			readOperands = newActionReadOperands(file, command, cwd, home)
 		}
 		// The echo and printf calls of a command that only prints, and the
 		// code of one node -e call that writes inert data to a named file:
 		// their words are printed text, not write targets
 		// (actionPrintedTextCalls, actionNodeDataWriteWord, rel-1-0-6:GAP-0622,
-		// GAP-0624). A shell body is read at a deeper depth and keeps its
-		// reading: another program runs it.
+		// GAP-0624), on a POSIX home and on a Windows home of a Windows
+		// host alike (rel-1-0-10:GAP-2637). A shell body is read at a
+		// deeper depth and keeps its reading: another program runs it.
 		var printed map[*syntax.CallExpr]bool
 		var nodeData *syntax.Word
-		if depth == 0 && !stateOnly && !windowsHost && !spelledWindows && !actionPosixWindowsHome(home) {
+		if depth == 0 && !stateOnly && !spelledWindows && !actionPosixWindowsHome(home) {
 			printed = actionPrintedTextCalls(file, home)
 			nodeData = actionNodeDataWriteWord(file, cwd, home)
 		}
