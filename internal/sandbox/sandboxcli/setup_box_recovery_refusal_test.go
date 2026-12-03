@@ -4,8 +4,12 @@
 package sandboxcli
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -52,5 +56,122 @@ func TestBoxSetupRecoveryRefusalHasFix(t *testing.T) {
 	}
 	if _, statErr := os.Lstat(journalPath); statErr != nil {
 		t.Fatalf("refusal removed journal: %v", statErr)
+	}
+}
+
+func TestBoxRunRestoresInterruptedSetupBeforePlatform(t *testing.T) {
+	root := t.TempDir()
+	if err := safefile.ProtectDirectory(root); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(root, "data")
+	sandboxDir := filepath.Join(dataDir, "sandbox")
+	if err := os.MkdirAll(sandboxDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{dataDir, sandboxDir} {
+		if err := safefile.ProtectDirectory(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configPath := filepath.Join(root, "config.yaml")
+	prior := []byte("config_version: 9\nopenshell:\n  enabled: false\n")
+	if err := os.WriteFile(configPath, prior, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stageDir := filepath.Join(sandboxDir, ".box-stage-interrupted")
+	if err := os.Mkdir(stageDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stagedBinary := filepath.Join(stageDir, "box")
+	if err := os.WriteFile(stagedBinary, []byte("staged Box"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	priorHash := sha256.Sum256(prior)
+	candidateHash := sha256.Sum256([]byte("config_version: 10\nsandbox:\n  backend: box\n"))
+	absent := map[string]any{"exists": false, "mode": os.FileMode(0), "bytes": []byte(nil)}
+	absentAfter := map[string]any{"exists": false, "mode": os.FileMode(0), "sha256": ""}
+	journal := map[string]any{
+		"version": 3, "config_path": configPath, "config_sha256": fmt.Sprintf("%x", priorHash),
+		"config": map[string]any{"exists": true, "mode": os.FileMode(0o600), "bytes": prior},
+		"backup": absent, "record": absent, "generation": absent,
+		"candidate":           map[string]any{"exists": true, "mode": os.FileMode(0o600), "sha256": fmt.Sprintf("%x", candidateHash)},
+		"backup_after":        absentAfter,
+		"record_after":        absentAfter,
+		"generation_after":    map[string]any{"counter": 1, "previous_sha256": "", "reset": true},
+		"stage_binary_sha256": syntheticBoxSetDigest(t, stagedBinary),
+		"prior_binary_sha256": "",
+		"had_binary":          false, "stage_dir": stageDir, "extra": []string(nil),
+	}
+	raw, err := json.Marshal(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	journalPath := filepath.Join(sandboxDir, ".box-setup-recovery.json")
+	if err := os.WriteFile(journalPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := safefile.ProtectFile(journalPath); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.DefaultConfig()
+	cfg.DataDir = dataDir
+	a := &App{Cfg: cfg, ConfigPath: configPath, Backend: sandboxbackend.Box, GOOS: "windows", GOARCH: "amd64"}
+	a.Getenv = func(string) string { return "" }
+	a.defaults()
+	err = a.Run(context.Background(), RunOptions{Harness: "claude"})
+	var refusal *sandboxapi.BackendRefusal
+	if !errors.As(err, &refusal) || refusal.What != "this run" || refusal.Fix == "" {
+		t.Fatalf("Box run did not refuse after recovering setup: %v", err)
+	}
+	configAfter, readErr := os.ReadFile(configPath)
+	if readErr != nil || !bytes.Equal(configAfter, prior) {
+		t.Fatalf("Box run changed prior config: %v", readErr)
+	}
+	for _, path := range []string{journalPath, stageDir} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("Box run left recovered path %s: %v", path, err)
+		}
+	}
+}
+
+func TestBoxRunRefusesBadRecoveryBeforePlatform(t *testing.T) {
+	root := t.TempDir()
+	if err := safefile.ProtectDirectory(root); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(root, "data")
+	sandboxDir := filepath.Join(dataDir, "sandbox")
+	if err := os.MkdirAll(sandboxDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{dataDir, sandboxDir} {
+		if err := safefile.ProtectDirectory(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configPath := filepath.Join(root, "config.yaml")
+	if err := os.WriteFile(configPath, []byte("config_version: 9\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	journalPath := filepath.Join(sandboxDir, ".box-setup-recovery.json")
+	if err := os.WriteFile(journalPath, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := safefile.ProtectFile(journalPath); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.DefaultConfig()
+	cfg.DataDir = dataDir
+	a := &App{Cfg: cfg, ConfigPath: configPath, Backend: sandboxbackend.Box, GOOS: "windows", GOARCH: "amd64"}
+	a.Getenv = func(string) string { return "" }
+	a.defaults()
+	err := a.Run(context.Background(), RunOptions{Harness: "claude"})
+	var refusal *sandboxapi.BackendRefusal
+	if !errors.As(err, &refusal) || refusal.What != "this run" || refusal.Why == "" || refusal.Fix == "" {
+		t.Fatalf("Box run bypassed recovery refusal: %v", err)
+	}
+	if _, statErr := os.Lstat(journalPath); statErr != nil {
+		t.Fatalf("refused Box run removed journal: %v", statErr)
 	}
 }
