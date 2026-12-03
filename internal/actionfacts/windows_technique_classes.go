@@ -17,6 +17,7 @@
 package actionfacts
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/psparse"
@@ -37,7 +38,7 @@ import (
 // AutoRun can execute before the body, so this reading is local to this rule
 // and is never added to the shared facts.
 func WindowsAttackToolRun(input Input, facts Facts) bool {
-	if facts.Parse.Dialect == DialectPOSIX && windowsAttackToolInertExpression(input) {
+	if input.WindowsHookHost && facts.Parse.Dialect == DialectPOSIX && windowsAttackToolInertExpression(input) {
 		return false
 	}
 	var topLevelCMD, topLevel bool
@@ -60,8 +61,8 @@ func WindowsAttackToolRun(input Input, facts Facts) bool {
 			topLevelCMD = topLevelCMD || command.ParentCommandID == 0
 		}
 	}
-	return windowsAttackToolPowerShellReading(input) ||
-		topLevel && windowsAttackToolPathSpelling(input, topLevelCMD)
+	return input.WindowsHookHost && (windowsAttackToolPowerShellReading(input) ||
+		topLevel && windowsAttackToolPathSpelling(input, topLevelCMD))
 }
 
 // A bare quoted PowerShell expression is data. A POSIX route may otherwise
@@ -115,27 +116,35 @@ func windowsAttackToolName(program string) bool {
 }
 
 // The host may hand a Windows shell call to a POSIX reading (Codex and
-// OpenClaw), which consumes unquoted backslashes. Read the original bounded
-// shell text with the PowerShell lexer as positive evidence for this rule.
-// Only a literal command word, a literal call target, or a literal command
-// immediately after a variable assignment is an invocation candidate.
+// OpenClaw), which consumes unquoted backslashes. Read only syntactically
+// Windows-specific heads from the original bounded text. An ordinary Bash
+// command containing a listed name later in its text is not an invocation.
+var windowsAttackAssignment = regexp.MustCompile(`(?i)^(?:\[[a-z][a-z0-9.]*\]\s*)?\$[a-z_][a-z0-9_]*\s*(?:\+?=)\s*`)
+
 func windowsAttackToolPowerShellReading(input Input) bool {
 	source := shellCommandText(input)
 	if source == "" || len(source) > maxCommandBytes {
 		return false
 	}
-	lower := strings.ToLower(source)
-	if !strings.Contains(lower, "mimikatz") && !strings.Contains(lower, "rubeus") &&
-		!strings.Contains(lower, "lazagne") && !strings.Contains(lower, "akagi64") &&
-		!strings.Contains(lower, "export-aadintadfscertificates") &&
-		!strings.Contains(lower, "invoke-apppathbypass") {
+	source = strings.TrimSpace(source)
+	if source == "" {
 		return false
 	}
-	leadingCall := strings.HasPrefix(strings.TrimSpace(source), "& ")
-	if leadingCall {
-		// The general reader deliberately leaves an unquoted call target
-		// opaque. Here the closed-list rule needs only its literal name.
-		source = strings.TrimSpace(strings.TrimSpace(source)[1:])
+	allowQuoted := false
+	switch {
+	case strings.HasPrefix(source, "& "):
+		// The general reader leaves an unquoted call target opaque.
+		source = strings.TrimSpace(source[1:])
+		allowQuoted = true
+	case windowsAttackAssignment.MatchString(source):
+		source = source[len(windowsAttackAssignment.FindString(source)):]
+	case strings.ContainsRune(strings.Fields(source)[0], '\\'):
+		// A folder or module qualified executable keeps its Windows spelling.
+	default:
+		return false
+	}
+	if source == "" {
+		return false
 	}
 	out := newParseOutput(DialectPowerShell, 1)
 	lexemes, ok := windowsLex(source, windowsPowerShell, &out)
@@ -143,29 +152,15 @@ func windowsAttackToolPowerShellReading(input Input) bool {
 		return false
 	}
 	commands, _, ok := windowsBuildCommands(lexemes, &out)
-	if !ok {
+	if !ok || len(commands) == 0 || len(commands[0].words) == 0 {
 		return false
 	}
-	for index, command := range commands {
-		if len(command.words) == 0 {
-			continue
-		}
-		word := command.words[0]
-		if len(command.words) >= 3 && strings.HasPrefix(word.value, "$") &&
-			command.words[1].value == "=" && command.words[1].quote == QuoteNone {
-			word = command.words[2]
-			if word.quote != QuoteNone {
-				continue // an assignment of a string is inert
-			}
-		} else if word.quote != QuoteNone && !command.callOperator && (!leadingCall || index != 0) {
-			continue // a quoted expression needs the call operator
-		}
-		if techniqueLiteral(word.value) &&
-			windowsAttackToolName(techniqueProgram(techniqueBase(word.value))) {
-			return true
-		}
+	word := commands[0].words[0]
+	if word.quote != QuoteNone && !allowQuoted {
+		return false // an assignment of a string is inert
 	}
-	return false
+	return techniqueLiteral(word.value) &&
+		windowsAttackToolName(techniqueProgram(techniqueBase(word.value)))
 }
 
 func windowsAttackToolCMDBodyIndex(argv []string) (int, bool) {

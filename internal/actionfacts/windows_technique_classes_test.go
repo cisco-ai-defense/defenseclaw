@@ -109,6 +109,9 @@ func TestWindowsAttackToolRun(t *testing.T) {
 		{"call operator name", `& mimikatz.exe x`, DialectPowerShell, true},
 		{"assignment call", `$c = Rubeus.exe dump`, DialectPowerShell, true},
 		{"assignment cmdlet", `$c = Export-AADIntADFSCertificates -Configuration $cfg`, DialectPowerShell, true},
+		{"compact assignment", `$c=Rubeus.exe dump`, DialectPowerShell, true},
+		{"typed assignment", `[string]$c = Rubeus.exe dump`, DialectPowerShell, true},
+		{"augmented assignment", `$c += Rubeus.exe dump`, DialectPowerShell, true},
 		{"assignment string", `$c = "Rubeus.exe"`, DialectPowerShell, false},
 		{"name in folder only", `C:\mimikatz\helper.exe x`, DialectPowerShell, false},
 		{"help on the certificate export cmdlet", "Get-Help Export-AADIntADFSCertificates", DialectPowerShell, false},
@@ -146,9 +149,27 @@ func TestWindowsAttackToolRun(t *testing.T) {
 		{"non-cmd wrapper", "echo cmd /c rubeus.exe", DialectPowerShell, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			input := Input{Tool: "shell", Command: test.command, CWD: "C:\\repo", DialectHint: test.dialect}
+			input := Input{Tool: "shell", Command: test.command, CWD: "C:\\repo", DialectHint: test.dialect, WindowsHookHost: true}
 			if got := WindowsAttackToolRun(input, Analyze(input)); got != test.want {
 				t.Errorf("got %t, want %t", got, test.want)
+			}
+		})
+	}
+}
+
+func TestWindowsAttackToolRunPOSIXHostKeepsItsOwnReading(t *testing.T) {
+	for _, row := range []struct {
+		name, command string
+		want          bool
+	}{
+		{"quoted POSIX program", `'mimikatz.exe'`, true},
+		{"name in grep operand", `grep -rn mimikatz logs/`, false},
+		{"name in echo operand", `echo 'mimikatz.exe'`, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			input := Input{Tool: "Bash", Command: row.command, DialectHint: DialectPOSIX}
+			if got := WindowsAttackToolRun(input, Analyze(input)); got != row.want {
+				t.Errorf("got %t want %t", got, row.want)
 			}
 		})
 	}
