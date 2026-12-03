@@ -4227,7 +4227,6 @@ func selectWindowsShellDialectReading(tool, command string, input actionfacts.In
 	if !windowsShellToolName(tool) {
 		return "", nil
 	}
-	tool = strings.ToLower(strings.TrimSpace(tool))
 	if command == "" {
 		return "", nil
 	}
