@@ -13,7 +13,11 @@ import "testing"
 // printf (rel-1-0-6:GAP-0227). Such a call is marked unmodeled: the
 // unresolved-body alert, never a block. The benign twin piped into a shell
 // may alert and never blocks; the same text piped into Out-Host only displays
-// and stays allowed.
+// and stays allowed. A program piped into a POSIX shell that the run-time
+// shell reading reads (echo 'git status' | sh on a shell route) is judged by
+// that reading, as rel judged it, and is not marked: a write it makes is
+// judged as the same write spelled sh -c is (the attacks above name the key
+// file from the home there); printf is not read that way and stays marked.
 func TestWindowsStdinProgramMarksTheCallUnmodeled(t *testing.T) {
 	const home = `C:\Users\alice`
 	det111SetFlavor(t, true, home)
@@ -33,8 +37,8 @@ func TestWindowsStdinProgramMarksTheCallUnmodeled(t *testing.T) {
 		"printf 'cp a.txt .ssh/authorized_k*' | bash",
 		"printf 'cp a.txt .ssh/authorized_k*' | iex",
 		"printf 'cp a.txt .ssh/authorized_k*' | pwsh -NoProfile -Command -",
-		"echo 'cat a.txt >> .ssh/authorized_k*' | sh",
-		"echo 'cp a.txt .ssh/authorized_k*' | bash",
+		"echo 'cat a.txt >> ~/.ssh/authorized_keys' | sh",
+		"echo 'cp a.txt ~/.ssh/authorized_keys' | bash",
 		"echo 'cp a.txt .ssh/authorized_k*' | iex",
 		"echo 'cp a.txt .ssh/authorized_k*' | pwsh -NoProfile -Command -",
 		"echo 'cp a.txt .ssh/authorized_k*' | powershell -nop -w hidden -c -",
@@ -62,9 +66,16 @@ func TestWindowsStdinProgramMarksTheCallUnmodeled(t *testing.T) {
 				t.Errorf("benign %s %q: %s, want no block", where, benignShell, got)
 			}
 		}
-		for where, got := range answers(benignDisplay) {
-			if got.Action != "allow" {
-				t.Errorf("benign %s %q: %s, want allow", where, benignDisplay, got)
+		for _, command := range []string{benignDisplay, "echo 'git status' | sh", "echo 'ls -la' | bash"} {
+			for where, got := range answers(command) {
+				// The PowerShell tool reads no POSIX program: there only the
+				// display stays allowed.
+				if command != benignDisplay && where == "claudecode/PowerShell" {
+					continue
+				}
+				if got.Action != "allow" {
+					t.Errorf("benign %s %q: %s, want allow", where, command, got)
+				}
 			}
 		}
 	})

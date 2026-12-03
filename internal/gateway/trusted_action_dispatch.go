@@ -13923,13 +13923,28 @@ func withTwinRuleProofs(findings, twin []RuleFinding) []RuleFinding {
 // unresolved-body marker, the unknown tier as an alert in every pack and
 // never a block (trustedActionUnresolvedBodyFindings); a stronger finding of
 // the call stays. A twin, a statement pass or a call on a POSIX host is not
-// marked.
+// marked, and neither is a call whose every piped program the run-time shell
+// reading reads (echo git status | sh: the POSIX reading runs the text as
+// the shell does, runTimeShellTwinRequest): its own readings judge it, as
+// rel did, and the mark turned thousands of ordinary piped commands into a
+// CRITICAL alert in every tier.
 func windowsStdinProgramMarked(request trustedActionRequest) bool {
 	if !windowsHookHost() || request.readingTwin || request.simpleCommandPass {
 		return false
 	}
 	command, ok := trustedBashCommandInput(request.Input)
-	return ok && hookpaths.WindowsShellReadsPipedProgram(command)
+	if !ok || !hookpaths.WindowsShellReadsPipedProgram(command) {
+		return false
+	}
+	if request.skipRunTimeShellTwin {
+		return true // the call is judged without that reading
+	}
+	twin, read, caps, unread, _, _ := runTimeShellTwinRequest(request)
+	if !read || unread || caps.Any() {
+		return true
+	}
+	rewritten, known := trustedBashCommandInput(twin.Input)
+	return !known || hookpaths.WindowsShellReadsPipedProgram(rewritten)
 }
 
 // windowsPositionalCommandMarked reports a call on a Windows hook host that
