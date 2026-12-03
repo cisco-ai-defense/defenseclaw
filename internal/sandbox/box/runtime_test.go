@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
@@ -119,5 +120,50 @@ func TestBoxRuntimeRunEndsOnContextAndCannotStartTwice(t *testing.T) {
 	}
 	if name, err := rt.CreateName(sandboxapi.CreateRequest{Project: project}); err != nil || name == "" {
 		t.Fatalf("unnamed create name = %q, %v", name, err)
+	}
+}
+
+func TestBoxRuntimeShutdownHoldSurvivesRefresh(t *testing.T) {
+	store := testRecordStore(t)
+	runtime, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := runtime.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := runtime.RefreshHold("another-name"); got != backend.Unavailable {
+		t.Fatalf("RefreshHold reopened a closed Box runtime: %v", got)
+	}
+}
+
+func TestBoxRuntimeShutdownHoldsNameWhileReloadBusy(t *testing.T) {
+	store := testRecordStore(t)
+	runtime, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.reloadMu.Lock()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	done := make(chan error, 1)
+	go func() { done <- runtime.Run(ctx) }()
+	deadline := time.Now().Add(2 * time.Second)
+	got := backend.NotHeld
+	for time.Now().Before(deadline) {
+		got = runtime.Holds("another-name")
+		if got == backend.Unavailable {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	runtime.reloadMu.Unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got != backend.Unavailable {
+		t.Fatalf("cancellation left Box names routable while reload was busy: %v", got)
 	}
 }

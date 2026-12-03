@@ -42,6 +42,7 @@ type Runtime struct {
 	failed      map[string]bool
 	unavailable bool
 	runStarted  bool
+	closing     bool
 	boxRoot     string
 	auditSecret func(context.Context, string, string, string) error
 	secretState
@@ -106,7 +107,7 @@ func (r *Runtime) ApprovalPrefix() string { return "box-" }
 func (r *Runtime) Holds(name string) backend.Hold {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.unavailable {
+	if r.closing || r.unavailable {
 		return backend.Unavailable
 	}
 	if r.records[name] != nil || r.failed[name] {
@@ -117,16 +118,25 @@ func (r *Runtime) Holds(name string) backend.Hold {
 
 func (r *Runtime) RefreshHold(name string) backend.Hold {
 	r.mu.Lock()
+	if r.closing {
+		r.mu.Unlock()
+		return backend.Unavailable
+	}
 	need := r.unavailable || r.failed[name]
 	r.mu.Unlock()
 	if need {
 		r.reloadMu.Lock()
-		loaded := r.store.loadAll()
-		for _, err := range loaded.errs {
-			r.logf("%v", err)
+		r.mu.Lock()
+		closing := r.closing
+		r.mu.Unlock()
+		if !closing {
+			loaded := r.store.loadAll()
+			for _, err := range loaded.errs {
+				r.logf("%v", err)
+			}
+			r.reconcileRecordLoad(&loaded)
+			r.installLoaded(loaded)
 		}
-		r.reconcileRecordLoad(&loaded)
-		r.installLoaded(loaded)
 		r.reloadMu.Unlock()
 	}
 	return r.Holds(name)
@@ -146,8 +156,8 @@ func (r *Runtime) CreateName(req sandboxapi.CreateRequest) (string, error) {
 	return manager.GenerateName(project)
 }
 
-// Run owns the runtime lifetime. A daemon shutdown must not return while a
-// Box cgroup is still known to be live.
+// Run owns the runtime lifetime. A daemon shutdown cannot return cleanly
+// while a Box cgroup is still known to be live.
 func (r *Runtime) Run(ctx context.Context) error {
 	r.mu.Lock()
 	if r.runStarted {
@@ -157,6 +167,9 @@ func (r *Runtime) Run(ctx context.Context) error {
 	r.runStarted = true
 	r.mu.Unlock()
 	<-ctx.Done()
+	r.mu.Lock()
+	r.closing = true
+	r.mu.Unlock()
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
 	r.mu.Lock()
