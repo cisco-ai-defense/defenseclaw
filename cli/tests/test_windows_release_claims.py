@@ -28,7 +28,7 @@ RETIRED_CONNECTORS = {"openhands", "omnigent"}
 
 # The 1.0.3 docs layout (back since 2026-10-26, owner) keeps these reference pages in the
 # Connectors section next to the connector pages.
-_CONNECTOR_SECTION_REFERENCE_PAGES = {"capability-matrix", "compatibility", "openclaw-integration", "aliases", "switching-connectors", "cowork-vm-sensor"}
+_CONNECTOR_SECTION_REFERENCE_PAGES = {"capability-matrix", "compatibility", "aliases", "switching-connectors"}
 
 # Hook routes a gateway calls (1.0.6 agent-gateway, #1394). They sit with the
 # connector pages but install nothing and have no setup connector, so they
@@ -46,7 +46,26 @@ _CONNECTOR_SECTION_SURFACE_PAGES = {"cowork": "claudecode"}
 # a connector: the Cowork VM sensor (a detection-only package Claude Desktop
 # installs in the Cowork VM). It has no setup connector and no platform status
 # row; its own page says where it works.
-_CONNECTOR_SECTION_COMPANION_PAGES = {"cowork-vm-sensor"}
+_CONNECTOR_SECTION_COMPANION_PAGES = {"cowork/vm-sensor"}
+
+
+def _connector_page(connectors_dir: Path, slug: str) -> Path:
+    """The page of a Connectors slug: <slug>.mdx, or <slug>/index.mdx for a sidebar group
+    such as cowork/ or openclaw/, whose other pages sit beside its index."""
+    group = connectors_dir / slug / "index.mdx"
+    return group if group.is_file() else connectors_dir / f"{slug}.mdx"
+
+
+def _connector_navigation(connectors_dir: Path) -> list[str]:
+    """The Connectors sidebar entries, with each group folder's pages as <group>/<page>."""
+    pages: list[str] = []
+    for item in json.loads((connectors_dir / "meta.json").read_text(encoding="utf-8"))["pages"]:
+        pages.append(item)
+        meta = connectors_dir / item / "meta.json"
+        if meta.is_file():
+            group = json.loads(meta.read_text(encoding="utf-8"))["pages"]
+            pages.extend(f"{item}/{page}" for page in group if page != "index")
+    return pages
 
 
 def _active_connector_docs() -> dict[str, Path]:
@@ -56,11 +75,7 @@ def _active_connector_docs() -> dict[str, Path]:
     navigation = json.loads((connectors_dir / "meta.json").read_text(encoding="utf-8"))
     connector_ids: list[str] = []
     for item in navigation["pages"]:
-        if item.startswith("("):
-            # A sidebar group folder: its meta.json lists the pages as "../<id>".
-            group = json.loads((connectors_dir / item / "meta.json").read_text(encoding="utf-8"))
-            connector_ids.extend(page.removeprefix("../") for page in group["pages"])
-        elif (
+        if (
             item != "index"
             and not item.startswith("---")
             and item not in _CONNECTOR_SECTION_REFERENCE_PAGES
@@ -69,13 +84,13 @@ def _active_connector_docs() -> dict[str, Path]:
             and item not in _CONNECTOR_SECTION_COMPANION_PAGES
         ):
             connector_ids.append(item)
-    return {connector_id: reference_dir / f"{connector_id}.mdx" for connector_id in connector_ids}
+    return {connector_id: _connector_page(reference_dir, connector_id) for connector_id in connector_ids}
 
 
 def _connector_text(connector_id: str) -> str:
     """A connector's user page and its reference page, whitespace-normalized."""
     docs = ROOT / "docs-site/content/docs"
-    pages = (docs / "connectors" / f"{connector_id}.mdx",)
+    pages = (_connector_page(docs / "connectors", connector_id),)
     return " ".join(" ".join(page.read_text(encoding="utf-8") for page in pages).split())
 
 
@@ -95,14 +110,15 @@ def test_windows_guide_has_unambiguous_platform_claims_and_powershell_examples()
     enterprise_deployment = (
         ROOT / "docs-site/content/docs/enterprise/secure-client.mdx"
     ).read_text(encoding="utf-8")
+    # The install steps moved into the quickstart; the Windows section keeps the platform facts.
     raw_text = "\n".join(
         (ROOT / "docs-site/content/docs/get-started/windows" / page).read_text(encoding="utf-8")
-        for page in ("index.mdx", "install-lifecycle.mdx")
+        for page in ("index.mdx", "paths-troubleshooting.mdx", "telemetry-security.mdx")
     )
     text = " ".join(raw_text.split())
-    assert "WSL is not supported" in text
+    assert "WSL is Unsupported" in text
     assert "Windows x64" in text and "`amd64`" in text
-    assert "Windows ARM64" in text and "ARM64 is not certified" in text
+    assert "Windows ARM64 is unsupported" in text
     assert "local observability" in text
     assert "Local Splunk" in text
     assert "Hyper-V backend" in text
@@ -116,7 +132,7 @@ def test_windows_guide_has_unambiguous_platform_claims_and_powershell_examples()
 
 def test_connector_surface_pages_point_at_their_connector() -> None:
     connectors_dir = ROOT / "docs-site/content/docs/connectors"
-    navigation = json.loads((connectors_dir / "meta.json").read_text(encoding="utf-8"))["pages"]
+    navigation = _connector_navigation(connectors_dir)
     connector_docs = _active_connector_docs()
     for surface, connector in sorted(_CONNECTOR_SECTION_SURFACE_PAGES.items()):
         assert surface in navigation, surface
@@ -124,19 +140,21 @@ def test_connector_surface_pages_point_at_their_connector() -> None:
         # per-OS status rows, kept in parity by the canonical source test.
         assert surface not in WINDOWS_CONNECTOR_SUPPORT, surface
         assert connector in connector_docs, (surface, connector)
-        text = " ".join((connectors_dir / f"{surface}.mdx").read_text(encoding="utf-8").split())
-        assert "## Platform support" not in text, surface
+        text = " ".join(_connector_page(connectors_dir, surface).read_text(encoding="utf-8").split())
+        # The surface page may say where the connector runs, but it has no
+        # per-OS status table of its own: those rows are on the connector page.
+        assert "| Native Windows x64 |" not in text, surface
         assert f"](/docs/connectors/{connector})" in text, surface
         assert "is a surface of that connector, not a connector of its own" in text, surface
 
 
 def test_connector_companion_pages_are_listed_and_are_not_connectors() -> None:
     connectors_dir = ROOT / "docs-site/content/docs/connectors"
-    navigation = json.loads((connectors_dir / "meta.json").read_text(encoding="utf-8"))["pages"]
+    navigation = _connector_navigation(connectors_dir)
     for page in sorted(_CONNECTOR_SECTION_COMPANION_PAGES):
         assert page in navigation, page
         assert page not in WINDOWS_CONNECTOR_SUPPORT, page
-        text = (connectors_dir / f"{page}.mdx").read_text(encoding="utf-8")
+        text = _connector_page(connectors_dir, page).read_text(encoding="utf-8")
         assert "## Platform support" not in text, page
 
 
@@ -168,7 +186,15 @@ def test_connector_pages_are_the_canonical_cross_platform_support_source() -> No
     for connector_id, page in connector_docs.items():
         text = page.read_text(encoding="utf-8")
         assert text.count("## Platform support") == 1, page
-        assert _platform_status(text, "macOS and Linux") == status_labels[connector_platform_support(connector_id, "darwin").status], page
+        unix_status = status_labels[connector_platform_support(connector_id, "darwin").status]
+        if re.search(r"^\|\s*macOS and Linux\s*\|", text, re.MULTILINE):
+            assert _platform_status(text, "macOS and Linux") == unix_status, page
+        else:
+            # A page may give Linux and macOS their own rows when the support
+            # matrix labels one of them Preview: a label can only be the code's
+            # status or Preview (the code allows it, it is not fully proven yet).
+            assert _platform_status(text, "Linux") == unix_status, page
+            assert _platform_status(text, "macOS") in {unix_status, "Preview"}, page
 
         source_support = WINDOWS_CONNECTOR_SUPPORT[connector_id]
         expected_status = status_labels[source_support.status]
@@ -212,7 +238,7 @@ def test_connector_pages_are_the_canonical_cross_platform_support_source() -> No
 def test_canonical_docs_keep_cli_taxonomy_and_claude_optional_git_boundary() -> None:
     lifecycle = "\n".join(
         (ROOT / "docs-site/content/docs/get-started/windows" / page).read_text(encoding="utf-8")
-        for page in ("index.mdx", "install-lifecycle.mdx")
+        for page in ("index.mdx", "paths-troubleshooting.mdx", "telemetry-security.mdx")
     )
     claude_connector = _connector_text("claudecode")
     cli_reference = (
@@ -236,7 +262,7 @@ def test_canonical_docs_keep_cli_taxonomy_and_claude_optional_git_boundary() -> 
 
     normalized_claude = " ".join(claude_connector.split())
     assert re.search(r"Git for Windows\b.*\boptional\b", normalized_claude)
-    assert "Git for Windows is not part of the DefenseClaw hook contract" in normalized_claude
+    assert "Git for Windows is optional for Claude's Bash tool and is not part of the DefenseClaw hook contract" in normalized_claude
     assert "Git for Windows" not in lifecycle
 
 
@@ -450,7 +476,6 @@ def test_claude_directoryadded_docs_match_packaged_v2_contract() -> None:
     for relative_path in (
         "docs-site/content/docs/connectors/claudecode.mdx",
         "docs-site/content/docs/connectors/compatibility.mdx",
-        "docs-site/content/docs/stories/observe-claude-code.mdx",
     ):
         text = " ".join((ROOT / relative_path).read_text(encoding="utf-8").split())
         assert "28" in text
@@ -489,10 +514,8 @@ def test_opencode_docs_exclude_unqualified_enforcement_media() -> None:
         "min_inclusive": "2.0.0",
         "max_exclusive": "2.3.0",
     }
-    assert (
-        "OpenCode V2 2.2.5 was checked live in per-user and managed installs on Linux, macOS and native Windows."
-        in connector_page
-    )
+    # The page names the contract range; where a version was run is not public text.
+    assert "Contract `>=2.0.0,<2.3.0`." in connector_page
     assert validated["live"] is False
     assert validated["os"]["windows"] == {
         "last_validated_version": "",
@@ -611,13 +634,9 @@ def test_hermes_latest_source_recheck_matches_the_pinned_contract() -> None:
     assert "v0.21.3 (v2026.9.14)" in validated["notes"]
 
     connector_text = " ".join(connector_page.split())
-    assert (
-        "latest official release rechecked on 2026-09-14 is "
-        "v0.21.3 (`v2026.9.14`)"
-    ) in connector_text
+    # The page lists each contract's range and exact pins (no recheck dates).
+    assert "| `hermes-hooks-v2` | `>=0.21.0, <0.22.0`; exact pins `2026.8.31`, `2026.9.7`, `2026.9.11`, `2026.9.14`, `2026.9.21`, `2026.9.24` |" in connector_text
     assert "v0.19.1 (`v2026.7.30`)" not in connector_page
-    assert "live: false" in connector_page
-    assert "source review is not packaged or real-client certification" in connector_text
 
 
 def test_amp_validation_status_is_boolean_and_pending_note_is_explicit() -> None:

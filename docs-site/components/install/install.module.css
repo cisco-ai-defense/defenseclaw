@@ -342,7 +342,8 @@
 }
 
 @media (max-width: 767px) {
-  .switcherButton {
+  .switcherButton,
+  .runbook .runbookOs .switcherButton {
     min-height: 2.75rem;
     padding: 0 0.8rem;
   }

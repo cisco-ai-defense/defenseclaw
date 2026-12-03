@@ -26,7 +26,7 @@ def page(name: str) -> str:
 
 def test_quickstart_explains_installer_choice_and_init() -> None:
     text = page("get-started/quickstart.mdx")
-    assert "<include>../../snippets/install-commands.mdx</include>" in text
+    assert '<InstallCommand command="curl -LsSf https://github.com/cisco-ai-defense/defenseclaw/releases/latest/download/install.sh | bash"' in text
     assert "defenseclaw setup <connector>" in text
     assert re.search(r"install.{0,90}(?:asks|pick|choose).{0,50}agent|install.{0,90}agent.{0,50}guard", text, re.I)
     assert re.search(r"defenseclaw init --connector [a-z]+", text)
@@ -41,11 +41,17 @@ def test_copilot_workspace_scope_and_guardrail_route() -> None:
 
 def test_connector_prompts_and_scripted_mode() -> None:
     for connector in ("cursor", "copilot", "hermes"):
+        # Each connector page says a re-run asks on a terminal and `--yes`
+        # skips the questions; the questions themselves are on one page.
         text = page("connectors/" + connector + ".mdx")
-        assert "Interactive setup asks for the mode" in text
-        assert "add to or replace an existing connector roster" in text
-        assert "whether to add an LLM judge" in text
-        assert "--yes --mode observe" in text
+        assert "on a terminal it still asks, and `--yes` skips the questions" in text
+        assert "(/docs/connectors/switching-connectors#add-or-reconfigure)" in text
+    questions = page("connectors/switching-connectors.mdx")
+    assert "`defenseclaw setup <agent>` asks these questions in this order" in questions
+    assert "Passing `--mode observe` or `--mode action` answers this question" in questions
+    assert "[a] Add" in questions and "[r] Replace" in questions
+    assert "Add LLM judge on top of rule scanning?" in questions
+    assert "`--yes` skips every question and takes its default" in questions
 
 
 def test_domain_group_yaml_and_space_lookup() -> None:
@@ -74,7 +80,7 @@ def test_profile_enforcement_matches_install_mode() -> None:
 
 
 def test_authentication_cooldown_and_half_open_probe() -> None:
-    text = page("observability/index.mdx")
+    text = page("observability/destinations.mdx")
     assert "Authentication failures open the affected route immediately for five minutes" in text
     assert "a half-open probe then retries it" in text
 
@@ -88,7 +94,7 @@ def test_identity_redaction_warns_about_qualified_account_name() -> None:
 
 def test_quickstart_contract_accepts_equivalent_wording(monkeypatch) -> None:
     equivalent = """
-    <include>../../snippets/install-commands.mdx</include>
+    <InstallCommand command="curl -LsSf https://github.com/cisco-ai-defense/defenseclaw/releases/latest/download/install.sh | bash" />
     During installation, choose the agent to guard. The installer then prints
     the next command. Add others later using defenseclaw setup <connector>.
     ```bash

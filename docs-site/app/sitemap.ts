@@ -1,5 +1,5 @@
 import type { MetadataRoute } from 'next';
-import { source } from '@/lib/source';
+import { listedPages } from '@/lib/source';
 import { canonicalUrl } from '@/lib/site';
 
 // Same opt-in as the robots manifest — needed for `output: 'export'`.
@@ -9,7 +9,8 @@ export const dynamic = 'force-static';
 // flavoured, so we precompute the page list at build time rather than
 // streaming it.
 export default function sitemap(): MetadataRoute.Sitemap {
-  const pages = source.getPages();
+  // Unlisted pages (frontmatter `unlisted: true`) stay out of the sitemap.
+  const pages = listedPages();
   const docsEntries: MetadataRoute.Sitemap = pages.map((p) => ({
     url: canonicalUrl(p.url),
     // An invented build timestamp makes every unchanged page look freshly

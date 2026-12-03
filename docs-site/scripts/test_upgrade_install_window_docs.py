@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 UPGRADE_GUIDE = Path(__file__).resolve().parents[1] / "content/docs/get-started/upgrade.mdx"
-INSTALL_GUIDE = Path(__file__).resolve().parents[1] / "content/docs/get-started/install.mdx"
+INSTALL_GUIDE = Path(__file__).resolve().parents[1] / "content/docs/get-started/quickstart.mdx"
 
 
 # unittest form so `npm run test:docs-py` (stdlib only) runs it (GAP-0011).
@@ -30,7 +30,7 @@ class UpgradeInstallWindowDocsTest(unittest.TestCase):
 
     def test_first_install_requires_agents_to_restart_for_plugin_loading(self) -> None:
         guide = " ".join(INSTALL_GUIDE.read_text(encoding="utf-8").split())
-        install = guide.split("## Install", 1)[1].split("## Prerequisites for source builds", 1)[0]
+        install = guide.split("## Before you start", 1)[1].split("## Block a tool call", 1)[0]
         assert re.search(r"first install.*quit OpenCode and Amp", install, re.I)
         assert re.search(r"plugin.*load.*process start", install, re.I)
         assert re.search(r"installer refuses.*running", install, re.I)

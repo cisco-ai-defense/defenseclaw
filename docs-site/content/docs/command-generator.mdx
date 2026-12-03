@@ -1,6 +1,6 @@
 ---
 title: Command generator
-description: Build a Bash or PowerShell defenseclaw setup guardrail command for any connector. Pick mode, scanner backend, detection strategy, rule pack, HITL behaviour, and every advanced knob; copy the result straight into your terminal or CI pipeline.
+description: Build a Bash or PowerShell defenseclaw setup guardrail command for any connector, then copy it into your terminal or CI pipeline.
 keywords:
   - DefenseClaw command generator
   - defenseclaw setup guardrail non-interactive
@@ -28,7 +28,12 @@ Nothing here runs on your machine. Choose **Bash / zsh** for macOS and Linux or 
 
 `--disable` collapses the command to `defenseclaw setup guardrail --disable`, which is global. For one agent use `defenseclaw guardrail disable --connector <id>`.
 
-The two choices with no flag are the hook fail mode (use `defenseclaw guardrail fail-mode`) and judge fallback models (`guardrail.judge.fallbacks` in `config.yaml`). Every flag is in the [`setup guardrail` reference](/docs/guardrail).
+Two settings have no flag here:
+
+- the hook fail mode: use `defenseclaw guardrail fail-mode`,
+- judge fallback models: set `guardrail.judge.fallbacks` in `config.yaml`.
+
+Every flag is in the [`setup guardrail` reference](/docs/reference/setup-guardrail).
 
 ## Check it worked
 
@@ -37,5 +42,5 @@ Run the copied command on the host, then `defenseclaw guardrail status`. The age
 ## Related
 
 - [Set up an LLM key](/docs/get-started/unified-llm-key)
-- [Turn on blocking](/docs/get-started/first-guardrail)
+- [Turn on blocking](/docs/get-started/quickstart#turn-on-blocking-for-claude-code)
 - [Capability matrix](/docs/connectors/capability-matrix)

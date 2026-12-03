@@ -1173,7 +1173,7 @@ defenseclaw-gateway restart`}
             <p className="mt-3 text-xs text-fd-muted-foreground">
               See{' '}
               <a
-                href={`${basePath}/docs/connectors/${selected.id}`}
+                href={`${basePath}/docs/connectors/${selected.id}/`}
                 className="text-[var(--brand-cisco-strong)] underline decoration-current/50 underline-offset-2 hover:decoration-current"
               >
                 /docs/connectors/{selected.id}

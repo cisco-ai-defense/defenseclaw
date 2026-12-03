@@ -2862,7 +2862,7 @@ A standalone enterprise install (rpm, deb, pkg; Linux and macOS) runs sandboxes
 for standard users, with the policy chosen by the same identity rules as the
 guardrail profile. The user documentation is
 [Sandboxes on managed computers](https://cisco-ai-defense.github.io/defenseclaw/docs/enterprise/sandboxes/)
-(`docs-site/content/docs/enterprise/sandboxes.mdx`). This section is the
+(`docs-site/content/docs/enterprise/sandboxes/index.mdx`). This section is the
 contributor view.
 
 ### Processes and trust

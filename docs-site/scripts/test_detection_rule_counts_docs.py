@@ -27,7 +27,8 @@ from pathlib import Path
 
 SITE = Path(__file__).resolve().parents[1]
 REPO = SITE.parent
-PAGE = SITE / "content/docs/policies/deterministic-detection.mdx"
+PAGE = SITE / "content/docs/guardrail/deterministic-rules/reference.mdx"
+RULES_PAGE = SITE / "content/docs/guardrail/deterministic-rules/index.mdx"
 PACKS = REPO / "policies/guardrail"
 USE_CASES = REPO / "policies/guardrail-use-cases"
 
@@ -72,6 +73,7 @@ class DetectionRuleCountsDocsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.page = PAGE.read_text()
+        cls.rules_page = RULES_PAGE.read_text()
         cls.default = pack_counts("default")
 
     def test_headline_and_family_total_match_the_default_pack(self):
@@ -92,7 +94,7 @@ class DetectionRuleCountsDocsTest(unittest.TestCase):
         _, _, families = self.default
         for family, count in families.items():
             with self.subTest(family=family):
-                row = next(line for line in self.page.splitlines() if line.startswith(f"| `{family}` | "))
+                row = next(line for line in self.rules_page.splitlines() if line.startswith(f"| `{family}` | "))
                 self.assertEqual(row.split("|")[2].strip(), str(count))
 
     def test_high_assurance_pack_rows_match_the_use_case_packs(self):
@@ -102,7 +104,7 @@ class DetectionRuleCountsDocsTest(unittest.TestCase):
 
     def test_email_severity_paragraph_is_present(self):
         # The paragraph s7/gap172 wrote; merge 6d0398e51f dropped it once (GAP-0357).
-        self.assertIn("Email addresses are scored by how many there are.", self.page)
+        self.assertIn("Email addresses are scored by how many there are:", self.page)
         self.assertIn("PII-EMAIL-LIST", self.page)
         self.assertIn("PII-EMAIL-FIELD", self.page)
 

@@ -3,7 +3,7 @@
 This file documents the source layout and build contract for the standalone
 macOS gateway bundle, and how to build the standalone enterprise installer
 package ([Standalone enterprise package](#standalone-enterprise-package)). Installation and upgrade instructions belong in the
-[published installation guide](https://cisco-ai-defense.github.io/defenseclaw/docs/get-started/install/).
+[published installation guide](https://cisco-ai-defense.github.io/defenseclaw/docs/get-started/quickstart/).
 The short README shipped inside each bundle is generated from
 [`scripts/write-macos-bundle-readme.sh`](../../scripts/write-macos-bundle-readme.sh).
 

@@ -234,9 +234,10 @@ func TestUnknownTetragonCodePrintsAsWritten(t *testing.T) {
 }
 
 // Every code, and the doctor spelling of each that doctor reports, is on the
-// troubleshooting page an administrator reads.
+// error-codes page an administrator reads (its Kernel sensor warnings
+// section; the troubleshooting page links there).
 func TestEveryTetragonCodeIsDocumented(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "docs-site", "content", "docs", "enterprise", "troubleshooting.mdx"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs-site", "content", "docs", "enterprise", "error-codes.mdx"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +253,7 @@ func TestEveryTetragonCodeIsDocumented(t *testing.T) {
 	}
 	sort.Strings(missing)
 	if len(missing) > 0 {
-		t.Fatalf("enterprise/troubleshooting.mdx does not list:\n  %s", strings.Join(missing, "\n  "))
+		t.Fatalf("enterprise/error-codes.mdx does not list:\n  %s", strings.Join(missing, "\n  "))
 	}
 }
 

@@ -4,11 +4,11 @@ description: Guard ZeptoClaw by pointing its providers at the DefenseClaw guardr
 keywords:
   - DefenseClaw ZeptoClaw connector
   - ZeptoClaw proxy
-  - ZeptoClaw setup defaults
+  - ZeptoClaw setup
   - ZeptoClaw model limits
 ---
 
-DefenseClaw rewrites the provider `api_base` values in `~/.zeptoclaw/config.json` to the local guardrail proxy. Every request is checked on the way out and every response on the way back. This is a proxy connector, the second proxy connector after OpenClaw.
+DefenseClaw rewrites the provider `api_base` values in `~/.zeptoclaw/config.json` to the local guardrail proxy. Every request is checked on the way out and every response on the way back. This is a proxy connector: ZeptoClaw has no hooks, so all of its model traffic goes through DefenseClaw.
 
 ## Platform support
 
@@ -17,65 +17,58 @@ DefenseClaw rewrites the provider `api_base` values in `~/.zeptoclaw/config.json
 | macOS and Linux | **Supported** | DefenseClaw hosts the required guardrail proxy. Subprocess policy is shell shims on both. |
 | Native Windows x64 | **Unsupported** | ZeptoClaw publishes macOS and Linux builds and no native Windows build, and the integration requires the guardrail proxy, which DefenseClaw does not host on Windows. There is no supported WSL, Docker, VM or mixed workaround. |
 
+Setup does not gate ZeptoClaw by a hook contract version.
+
 ## Setup
 
-Before setup: no hook connector may be configured (ZeptoClaw is proxy-backed; setup refuses with "cannot run next to hook connectors" unless you pass `--replace`, which replaces them), and `~/.zeptoclaw/config.json` must define at least one provider (otherwise the gateway fails with `no usable providers found` and setup rolls back).
+On a new install run `defenseclaw init --connector zeptoclaw` first; until then setup stops with `DefenseClaw is not initialized — run 'defenseclaw init' first.` [Set up and change connectors](/docs/connectors/switching-connectors) covers re-runs and the questions setup asks.
 
-On a new install, run `defenseclaw init --connector zeptoclaw` first. Until DefenseClaw is initialized, `defenseclaw setup zeptoclaw` stops with `DefenseClaw is not initialized — run 'defenseclaw init' first.`
+Before setup:
+
+- No hook connector may be configured. ZeptoClaw is proxy-backed, so setup refuses with "cannot run next to hook connectors" unless you pass `--replace`, which replaces them.
+- `~/.zeptoclaw/config.json` must define at least one provider. Otherwise the gateway fails with `no usable providers found` and setup rolls back.
 
 ```bash
-defenseclaw setup zeptoclaw --mode observe --restart
+defenseclaw setup zeptoclaw --mode observe --restart   # first setup: observe, record only
 defenseclaw setup zeptoclaw --mode action --rule-pack default --restart
 ```
 
-The proxy is in the data path in both modes. Observe records policy findings without blocking on those findings; a gateway outage still stops proxied requests. Action enforces policy. Run `defenseclaw doctor` to check the result.
+The proxy is in the data path in both modes. Observe records policy findings without blocking on those findings; a gateway outage still stops proxied requests. Action enforces policy.
+
+| Option | Value when omitted | Change it with |
+| --- | --- | --- |
+| Proxy port | `4000`, or the free port `init` chose when another account holds 4000 (it says so, for example 4090) | `--port <int>` |
+| Human approval | off | `--human-approval`, `--hilt-min-severity`; a confirm still takes the fallback in [Native ask](#native-ask) |
+| Redaction | The observability redaction settings | Edit `observability.destinations[].routes[].selector.buckets` and `observability.redaction_profiles` ([Redaction](/docs/observability/redaction)) |
+
+Every other knob (scanner, rule pack, judge) works as on the [setup aliases](/docs/connectors/aliases) page and uses the shipped [Defaults](/docs/guardrail/defaults).
 
 ### Check it
 
 ```bash
 defenseclaw status
+defenseclaw doctor
 ```
 
-The agent appears under **Agents** with its mode. `defenseclaw doctor` reports no failed check for it.
+The agent appears under **Agents** with its mode, and `doctor` reports no failed check for it.
 
-#### What this command sets vs. leaves at defaults
+## Hook capabilities
 
-`defenseclaw setup zeptoclaw` is the dedicated alias. It delegates to the shared guardrail setup and exposes the common options, not every `setup guardrail` flag ([quick-alias reference](/docs/connectors/aliases), [full guardrail setup](/docs/guardrail)). The proxy is in the data path in both modes. Everything not set by a flag uses the shipped defaults ([Defaults](/docs/policies/defaults)).
+<HookEventsList connector="zeptoclaw" />
 
-| Knob | Value when omitted | Flag to override |
-| --- | --- | --- |
-| Scanner backend | `local` (bundled regex packs, no key) | `--scanner-mode local\|remote\|both` |
-| Rule pack | unset, built-in baseline | `--rule-pack default\|strict\|permissive` |
-| LLM judge | off (regex-only triage) | `--judge-model <model>` plus `--judge-api-key-env` |
-| Detection strategy | `regex_judge` if the judge is on, else regex-only | `--detection-strategy regex_only\|regex_judge\|judge_first` |
-| HITL | off | `--human-approval` plus `--hilt-min-severity` |
-| HITL minimum severity | `HIGH` when `--human-approval` is on | `--hilt-min-severity low\|medium\|high\|critical` |
-| Hook fail mode | current config; `closed` on a fresh install | `defenseclaw guardrail fail-mode <open\|closed>` |
-| Proxy port | `4000`, or the free port `init` chose when another account holds 4000 (it says so, for example 4090) | `--port <int>` |
-| Block message | empty (built-in copy) | `--block-message "<text>"` |
-| Redaction | v8 bucket and profile policy (`none` for fresh v8) | Edit `observability.destinations[].routes[].selector.buckets` and `observability.redaction_profiles` ([Redaction](/docs/observability/redaction)) |
+Proxy connector: not gated by a hook contract version. There are no hook events to map.
 
-#### Common variations
+### What it can block or ask
 
-```bash
-# Pilot: nothing blocks. Run for at least a week before promoting.
-defenseclaw setup zeptoclaw --mode observe --rule-pack permissive --restart
+The guardrail proxy inspects every request on its way out and every response on its way back, in both modes. In action mode it can block a checked request, a checked response and a tool-call payload.
 
-# Action with human approval. HIGH can produce a raw confirm action, CRITICAL still blocks.
-defenseclaw setup zeptoclaw --mode action --human-approval --hilt-min-severity high --restart
+### Native ask
 
-# Strict: block MEDIUM and above, alert on LOW.
-defenseclaw policy activate strict
-defenseclaw setup zeptoclaw --mode action --rule-pack strict --restart
-```
+ZeptoClaw has no native ask. A confirm verdict takes an immediate fallback with the original action (`raw_action`) kept. Audit and the TUI can show it but cannot resume it. See [Human approval](/docs/guardrail).
 
-For a second-pass LLM judge, export a key and add `--detection-strategy regex_judge --judge-model <model> --judge-api-key-env DEFENSECLAW_LLM_KEY`. ZeptoClaw has no native ask, so a confirm takes its immediate fallback with `raw_action` preserved. The TUI and audit log can review it but cannot approve and resume it. See [Human approval](/docs/guardrail).
+### Fail mode
 
-<Callout title="Treat local event history as sensitive data">
-The mandatory database is configured by `observability.local` (by default `~/.defenseclaw/audit.db`) and retains seven days on a fresh configuration. Set `observability.local.retention_days` to the reviewed retention period and limit host access to the DefenseClaw data directory. A global `observability.defaults.redaction_profile` or a bucket `redaction_profile` also governs SQLite. A destination or route profile governs only that export trust boundary. Verify the effective result with `defenseclaw config show --effective --section observability` and `defenseclaw observability plan`. See [Redaction](/docs/observability/redaction) and [Observability](/docs/observability). Retention removes eligible rows and frees their pages for SQLite reuse, but the file does not shrink automatically.
-</Callout>
-
-On a fresh v8 configuration the local profile is `none`, so registered prompt, response, tool, path and identifier fields can stay full fidelity. A global or bucket profile can redact the local projection, and optional destinations receive their own projection.
+ZeptoClaw is a proxy connector with no hooks. While the gateway is down, requests are blocked ([gateway outage table](/docs/connectors/capability-matrix#gateway-outage)). See [Fail modes](/docs/reference/fail-modes).
 
 ## Files DefenseClaw will modify
 
@@ -87,34 +80,27 @@ On a fresh v8 configuration the local profile is `none`, so registered prompt, r
 
 `safety.allow_private_endpoints` is set to `true` so ZeptoClaw accepts the rewritten `api_base`, a `127.0.0.1` URL.
 
-## Model limits
+<Callout title="Treat local event history as sensitive data">
+Every prompt and response goes through the proxy, so the local database holds them. The mandatory database is configured by `observability.local` (by default `~/.defenseclaw/audit.db`) and retains seven days on a fresh configuration. Set `observability.local.retention_days` to your retention period and limit host access to the DefenseClaw data directory.
 
-ZeptoClaw 0.9.2 sends `max_tokens` on its OpenAI-style chat requests. The Bedrock `gpt-5.6-luna` model refuses that parameter (HTTP 400, `unsupported_parameter`) and accepts `max_completion_tokens`, so a ZeptoClaw agent cannot use it through the Bedrock OpenAI route until ZeptoClaw sends the newer parameter. This is the model's and the agent's request shape, not a DefenseClaw block. Pick a model that accepts `max_tokens`, such as one served through an OpenAI-compatible route.
-
-## Hook capabilities
-
-<HookEventsList connector="zeptoclaw" />
-
-Proxy connector: not gated by a hook contract version. The guardrail proxy inspects every request on its way out and every response on its way back, in both modes. There are no hook events to map.
-
-- The proxy can block a checked request, a checked response and a tool-call payload.
-- ZeptoClaw has no native ask. A confirm verdict takes an immediate fallback with the original action (`raw_action`) kept. Audit and the TUI can show it but cannot resume it.
-- ZeptoClaw is a proxy connector with no hooks. While the gateway is down, requests are blocked ([gateway outage table](/docs/connectors/capability-matrix#gateway-outage)). See [Fail modes](/docs/reference/fail-modes).
+A global `observability.defaults.redaction_profile` or a bucket `redaction_profile` also governs SQLite. A destination or route profile governs only that export trust boundary. With no profile set, the local database keeps prompt, response, tool, path and identifier fields in full. Check the result with `defenseclaw config show --effective --section observability` and `defenseclaw observability plan` ([Redaction](/docs/observability/redaction)). Retention frees rows for reuse, but the file does not shrink automatically.
+</Callout>
 
 ## Subprocess policy
 
-The policy is `shims` on every platform. Setup installs seven PATH shims, for `curl`, `wget`, `ssh`, `nc`, `ncat` (a link to the `nc` shim), `pip` and `npm`, that send each invocation to the gateway's tool-inspection endpoint before running the real binary. They inspect those six commands only and give no syscall, filesystem or network isolation. While the gateway is not running, the shims follow the policy: the default and permissive policies print `DefenseClaw warning: gateway peer is unverified or unavailable; running <tool> without inspection`, write a `hook-failures.jsonl` record and run the real tool; the strict policy refuses it (`DefenseClaw: gateway peer is unverified or unavailable — refusing to exec <tool>`, exit 1). ZeptoClaw does not run in an OpenShell sandbox. Support is pending in the [capability matrix](/docs/connectors/capability-matrix).
+The policy is `shims` on every platform. Setup installs seven PATH shims, for `curl`, `wget`, `ssh`, `nc`, `ncat` (a link to the `nc` shim), `pip` and `npm`, that send each invocation to the gateway's tool-inspection endpoint before running the real binary. They give no syscall, filesystem or network isolation. While the gateway is not running, the shims follow the policy: the default and permissive policies print `DefenseClaw warning: gateway peer is unverified or unavailable; running <tool> without inspection`, write a `hook-failures.jsonl` record and run the real tool; the strict policy refuses it (`DefenseClaw: gateway peer is unverified or unavailable — refusing to exec <tool>`, exit 1).
+
+## In an OpenShell sandbox
+
+ZeptoClaw does not run in an OpenShell sandbox. The [capability matrix](/docs/connectors/capability-matrix#openshell-sandbox) lists it as pending.
 
 ## Limits
 
-- The shims inspect those seven commands only. They give no syscall, filesystem or network isolation.
-- ZeptoClaw 0.9.2 sends `max_tokens`, which the Bedrock `gpt-5.6-luna` model refuses. Pick a model that accepts it.
-- The local event database keeps seven days of prompts and responses by default. Treat it as sensitive data and set `observability.local.retention_days` (see Setup).
-- ZeptoClaw does not run in an OpenShell sandbox.
+- The shims inspect those seven commands only.
+- ZeptoClaw 0.9.2 sends `max_tokens` on its OpenAI-style chat requests. The Bedrock `gpt-5.6-luna` model refuses that parameter (HTTP 400, `unsupported_parameter`) and accepts only `max_completion_tokens`, so a ZeptoClaw agent cannot use that model through the Bedrock OpenAI route. This is the agent's request shape, not a DefenseClaw block. Pick a model that accepts `max_tokens`.
+- While the gateway is down, ZeptoClaw model requests are blocked in every policy.
 
 ## Disable
-
-For a per-user, single-connector install:
 
 ```bash
 defenseclaw guardrail disable --yes
@@ -126,6 +112,9 @@ To drop the connector from the configuration, run `defenseclaw setup remove zept
 defenseclaw setup remove zeptoclaw --yes --force
 ```
 
-Turn it back on by running the Set up command again, for example `defenseclaw setup zeptoclaw --restart`. Leaving out `--mode` keeps the mode you saved before disabling the guardrail. `defenseclaw guardrail enable` turns ZeptoClaw back on only when `guardrail.model` is set (`defenseclaw setup guardrail`); otherwise it stops with `Cannot enable: guardrail.model is not set.`
+Turn it back on by running setup again, for example `defenseclaw setup zeptoclaw --restart`; leaving out `--mode` keeps the saved mode. `defenseclaw guardrail enable` turns ZeptoClaw back on only when `guardrail.model` is set (`defenseclaw setup guardrail`); otherwise it stops with `Cannot enable: guardrail.model is not set.` [Turn a connector off](/docs/connectors/switching-connectors#turn-a-connector-off) covers `--no-restart` and the whole-guardrail switch.
 
-ZeptoClaw is proxy-backed and cannot run next to hook connectors. While any hook connector is configured, `defenseclaw setup zeptoclaw` refuses and changes nothing; `defenseclaw setup zeptoclaw --replace` removes the hook connectors and sets up ZeptoClaw in their place.
+## Next
+
+- [Add a second agent](/docs/guardrail/multi-connector).
+- [Fail modes](/docs/reference/fail-modes): the fail-mode settings and how to set a closed posture.

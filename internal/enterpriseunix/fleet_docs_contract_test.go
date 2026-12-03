@@ -19,9 +19,9 @@ import (
 	"testing"
 )
 
-func edgeConfigurationPage(t *testing.T) string {
+func fleetOperationsPage(t *testing.T) string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "docs-site", "content", "docs", "edge-connector", "install.mdx"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "docs-site", "content", "docs", "edge-connector", "fleet-operations.mdx"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func edgeConfigurationPage(t *testing.T) string {
 // share/fleet is absent and one when it exists without the compiler. The
 // page quotes both as the lifecycle prints them.
 func TestFleetOnPackageRefusalsAreTheDocumentedMessages(t *testing.T) {
-	page := edgeConfigurationPage(t)
+	page := fleetOperationsPage(t)
 	for _, withDir := range []bool{false, true} {
 		h := packageHost(t, "1.0.0")
 		allowTestFleetPython(h)
@@ -58,7 +58,7 @@ func TestFleetOnPackageRefusalsAreTheDocumentedMessages(t *testing.T) {
 // GAP-0573: the page's --payload route stages the enterprise archive plus
 // the per-user archive's compiler. The per-user archive alone has no hook.
 func TestFleetOnPayloadRouteIsTheDocumentedOne(t *testing.T) {
-	page := edgeConfigurationPage(t)
+	page := fleetOperationsPage(t)
 	h := newTestHost(t, "linux")
 	allowTestFleetPython(h)
 
