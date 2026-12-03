@@ -2216,10 +2216,11 @@ name_removable() {
 # (GAP-1249, GAP-1527, GAP-1538).
 require_free_space() {
     local cache="${UV_CACHE_DIR:-${DEFENSECLAW_HOME}/.uv/cache}" dir="${DEFENSECLAW_HOME}"
-    local free_kb need_kb copy_kb=0 size name biggest="" biggest_kb=0 cache_kb=0
-    # An empty or partly filled cache saves only what it holds (GAP-1438).
+    local free_kb need_kb copy_kb=0 size name entry biggest="" biggest_kb=0 cache_kb=0
+    # Cache and staging can change during a probe after an interrupted run.
+    # Only a complete measurement earns credit against the space required.
     if [[ -d "${cache}" ]]; then
-        cache_kb="$(du -sk "${cache}" 2>/dev/null | awk '{print $1}')"
+        cache_kb="$(du -sk "${cache}" 2>/dev/null | awk '{print $1}')" || cache_kb=0
     fi
     [[ "${cache_kb}" =~ ^[0-9]+$ ]] || cache_kb=0
     cache_kb=$((cache_kb / 1024 * 1024))
@@ -2230,12 +2231,18 @@ require_free_space() {
     [[ "${free_kb}" =~ ^[0-9]+$ ]] || return 0
     # A .staging left by an interrupted run is replaced, so its space counts as free.
     if [[ -d "${STAGING}" ]]; then
-        size="$(du -sk "${STAGING}" 2>/dev/null | awk '{print $1}')"
+        size="$(du -sk "${STAGING}" 2>/dev/null | awk '{print $1}')" || size=0
         free_kb=$((free_kb + ${size:-0}))
     fi
     if [[ -d "${VENV}" ]]; then
         while IFS= read -r name; do
-            size="$(du -sk "${DEFENSECLAW_HOME}/${name}" 2>/dev/null | awk '{print $1}')"
+            entry="${DEFENSECLAW_HOME}/${name}"
+            if ! size="$(du -sk "${entry}" 2>/dev/null | awk '{print $1}')"; then
+                # The running gateway can remove a transient file between
+                # enumeration and measurement. Snapshot measures live data again.
+                [[ -e "${entry}" || -L "${entry}" ]] || continue
+                die "Could not measure ${entry} for a rollback copy; nothing was changed"
+            fi
             size="${size:-0}"
             copy_kb=$((copy_kb + size))
             if [[ "${size}" -gt "${biggest_kb}" ]]; then biggest="${name}" biggest_kb="${size}"; fi
