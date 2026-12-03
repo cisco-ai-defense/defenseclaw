@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -123,6 +124,62 @@ func TestNamedProjectHookConfigFiles(t *testing.T) {
 	}
 	if got := NamedProjectHookConfigFiles("mv a .claude/settings.json", "relative", home); len(got) != 0 {
 		t.Errorf("relative cwd: %q", got)
+	}
+}
+
+func TestNamedProjectHookConfigFilesKeepSpacesInsideOneShellWord(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell words")
+	}
+	home := t.TempDir()
+	cwd := filepath.Join(home, "work")
+	for _, folder := range []string{"spaced project", "plainproject"} {
+		target := filepath.Join(home, folder, ".claude", "settings.json")
+		benign := filepath.Join(home, folder, ".claude", "notes.json")
+		for _, word := range []func(string) string{
+			func(path string) string { return `"` + filepath.ToSlash(path) + `"` },
+			func(path string) string { return `'` + filepath.ToSlash(path) + `'` },
+			func(path string) string { return strings.ReplaceAll(filepath.ToSlash(path), " ", `\ `) },
+		} {
+			for _, command := range []string{
+				"mv /tmp/input " + word(target),
+				"install /tmp/input " + word(target),
+				"rsync /tmp/input " + word(target),
+				"sed -i s/a/b/ " + word(target),
+			} {
+				if got := NamedProjectHookConfigFiles(command, cwd, home); !slices.Equal(got, []string{target}) {
+					t.Errorf("project hook word %q: %q, want %q", command, got, target)
+				}
+			}
+			for _, command := range []string{
+				"mv /tmp/input " + word(benign),
+				"install /tmp/input " + word(benign),
+				"rsync /tmp/input " + word(benign),
+				"sed -i s/a/b/ " + word(benign),
+			} {
+				if got := NamedProjectHookConfigFiles(command, cwd, home); len(got) != 0 {
+					t.Errorf("benign word %q: unexpected project hook %q", command, got)
+				}
+			}
+		}
+	}
+}
+
+func TestRegistrationWriteReachUnquotesEscapedMoveDestination(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell escapes")
+	}
+	home := t.TempDir()
+	target := filepath.Join(home, "spaced project", ".claude", "settings.json")
+	for _, word := range []string{
+		`'` + target + `'`,
+		strings.ReplaceAll(target, " ", `\ `),
+	} {
+		command := "mv /tmp/input " + word
+		reached, truncated := RegistrationWriteReachedBounded(command, home, home, []string{target}, nil)
+		if !slices.Equal(reached, []string{target}) || truncated.Any() {
+			t.Errorf("%q: reached %q, truncated %v", command, reached, truncated)
+		}
 	}
 }
 

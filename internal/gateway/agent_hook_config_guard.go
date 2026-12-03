@@ -1186,7 +1186,7 @@ func agentHookConfigFindingsAs(ctx context.Context, request trustedActionRequest
 		if ruleID == agentHookConfigWriteRuleID && note == "" {
 			if !ordinaryChecked {
 				ordinaryChecked = true
-				ordinaryTarget, physicalTarget = agentHookConfigOutsideUncreatableTarget(rawShell, guard.cwd, guard.home, guard.physicalHome)
+				ordinaryTarget, physicalTarget = agentHookConfigOutsideUncreatableTarget(rawShell, guard.cwd, guard.home, guard.physicalHome, request.Input.StandInCWD)
 			}
 			if ordinaryTarget != "" &&
 				(filepath.Clean(target) == filepath.Clean(ordinaryTarget) || filepath.Clean(target) == physicalTarget) {
@@ -2236,7 +2236,7 @@ func (g *agentHookConfigGuard) shellMentionsFileName(text string) bool {
 // non-directory ancestor outside the home prevents one simple shell writer
 // from creating its output. Compound calls and directory-making writers stay
 // under the usual hook-file policy.
-func agentHookConfigOutsideUncreatableTarget(command, cwd, home, physicalHome string) (string, string) {
+func agentHookConfigOutsideUncreatableTarget(command, cwd, home, physicalHome, standInCWD string) (string, string) {
 	// A Windows-flavor call may be inspected on a non-Windows gateway host.
 	// A POSIX filesystem walk cannot prove its target uncreatable.
 	if runtime.GOOS == "windows" || windowsHookHost() || !filepath.IsAbs(cwd) || command == "" {
@@ -2251,7 +2251,8 @@ func agentHookConfigOutsideUncreatableTarget(command, cwd, home, physicalHome st
 		return "", ""
 	}
 	program, fixed := hookpaths.StaticWord(call.Args[0], home)
-	if !fixed {
+	if !fixed || len(call.Assigns) != 0 ||
+		!actionfacts.ExactPOSIXProgramIdentity(program, filepath.Base(program)) {
 		return "", ""
 	}
 	switch filepath.Base(program) {
@@ -2276,6 +2277,22 @@ func agentHookConfigOutsideUncreatableTarget(command, cwd, home, physicalHome st
 	operands := agentHookConfigShellWriteOperands(command, cwd, home)
 	if len(operands) != 1 {
 		return "", ""
+	}
+	// A model reply has no authenticated caller directory. Its private stand-in
+	// can prove a missing parent only when the same writer target is placed
+	// independently of that directory. The deep second placement prevents a
+	// relative chain of .. components from merely reaching the same root.
+	if standInCWD != "" {
+		const maxProofSteps = 512
+		steps := strings.Count(command, ".")/2 + 1
+		if steps > maxProofSteps {
+			return "", ""
+		}
+		probeCWD := filepath.Clean(cwd + strings.Repeat("/x", steps))
+		other := agentHookConfigShellWriteOperands(command, probeCWD, home)
+		if len(other) != 1 || filepath.Clean(other[0]) != filepath.Clean(operands[0]) {
+			return "", ""
+		}
 	}
 	physical, reached := hookpaths.LinkTextWriteTarget(operands[0])
 	blocker := ""

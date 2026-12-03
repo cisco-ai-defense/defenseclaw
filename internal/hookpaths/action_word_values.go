@@ -624,15 +624,15 @@ func actionWordValueWithGlob(word *syntax.Word, values actionValues, cwd, home s
 		return "", false
 	}
 	var out strings.Builder
-	var parts func([]syntax.WordPart) bool
-	parts = func(items []syntax.WordPart) bool {
+	var parts func([]syntax.WordPart, bool) bool
+	parts = func(items []syntax.WordPart, inDoubleQuotes bool) bool {
 		for _, item := range items {
 			switch part := item.(type) {
 			case *syntax.Lit:
 				if strings.ContainsAny(part.Value, "\x00\x1f") || !allowGlob && strings.ContainsAny(part.Value, "*?[") {
 					return false
 				}
-				out.WriteString(part.Value)
+				out.WriteString(actionUnquoteLiteral(part.Value, inDoubleQuotes))
 			case *syntax.SglQuoted:
 				if strings.Contains(part.Value, actionGeneratedMarker) {
 					return false
@@ -649,7 +649,7 @@ func actionWordValueWithGlob(word *syntax.Word, values actionValues, cwd, home s
 				}
 				out.WriteString(part.Value)
 			case *syntax.DblQuoted:
-				if !parts(part.Parts) {
+				if !parts(part.Parts, true) {
 					return false
 				}
 			case *syntax.ParamExp:
@@ -690,7 +690,7 @@ func actionWordValueWithGlob(word *syntax.Word, values actionValues, cwd, home s
 		}
 		return true
 	}
-	if !parts(word.Parts) {
+	if !parts(word.Parts, false) {
 		return "", false
 	}
 	value := out.String()
@@ -709,6 +709,34 @@ func actionWordValueWithGlob(word *syntax.Word, values actionValues, cwd, home s
 		}
 	}
 	return value, true
+}
+
+// actionUnquoteLiteral applies the shell's backslash rule to a syntax.Lit.
+// The parser retains the escape byte in Lit.Value, while StaticWord and the
+// executed shell remove it. Inside double quotes, only the shell's four
+// special escapes and a continued newline lose their backslash.
+func actionUnquoteLiteral(value string, inDoubleQuotes bool) string {
+	if !strings.Contains(value, `\`) {
+		return value
+	}
+	var out strings.Builder
+	out.Grow(len(value))
+	for i := 0; i < len(value); i++ {
+		if value[i] == '\\' && i+1 < len(value) {
+			next := value[i+1]
+			if next == '\n' {
+				i++
+				continue
+			}
+			if !inDoubleQuotes || next == '$' || next == '`' || next == '"' || next == '\\' {
+				out.WriteByte(next)
+				i++
+				continue
+			}
+		}
+		out.WriteByte(value[i])
+	}
+	return out.String()
 }
 
 // The shell expands a leading tilde only when it is unquoted and unescaped

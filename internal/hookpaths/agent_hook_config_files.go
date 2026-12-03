@@ -123,7 +123,7 @@ func NamedProjectHookConfigFiles(command, cwd, home string) []string {
 	fold := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 	var out []string
 	add := func(name string) {
-		if name == "" || strings.ContainsAny(name, "\x00 \t\r\n") {
+		if name == "" || strings.IndexByte(name, 0) >= 0 {
 			return
 		}
 		placed := filepath.Clean(OperandPath(name, cwd))
