@@ -45,26 +45,18 @@ mkdir -p "$out"; out=$(cd "$out" && pwd)
 fixture_parent=/var/tmp/det111-nl
 mkdir -p "$fixture_parent" || { echo "DET111GEN NOT-READY cannot create fixture parent"; exit 2; }
 export TMPDIR=$(mktemp -d "$fixture_parent/det111gen-tmp.XXXXXX") || { echo "DET111GEN NOT-READY no private TMPDIR"; exit 2; }
-fixture_cleanup() {
-  python3 - "$TMPDIR" <<'PY'
-import os
-import sys
-
-root = sys.argv[1]
-for parent, dirs, _ in os.walk(root, topdown=False):
-    for name in dirs:
-        os.rmdir(os.path.join(parent, name))
-os.rmdir(root)
-PY
-  if [ -d "$TMPDIR" ]; then
-    mkdir -p "$out/fixture-leftovers" && mv "$TMPDIR" "$out/fixture-leftovers/$(basename "$TMPDIR")"
-    echo "DET111_FIXTURE nonempty temp preserved with output" >&2
-    return 1
+complete=0
+cleanup_generation() {
+  if [ "$complete" = 1 ]; then
+    python3 "$here/det111-clean-v1.py" --out "$out" --fixture "$TMPDIR"
+  else
+    python3 "$here/det111-clean-v1.py" --out "$out" --fixture "$TMPDIR" --failed
   fi
-  return 0
 }
-trap 'fixture_cleanup >/dev/null 2>&1 || :' EXIT
-kit=$(cat $here/det111-run-v5.sh $here/det111-merge-v1.py $here/det111-gen-v1.sh $here/det111-noloss-v2.py $here/seeds-a64bfdb931.txt $here/gen-inputs-v1.sha256 internal/gateway/det111_gen_test.go internal/gateway/det111_probe_test.go internal/gateway/det111_rows_test.go | sha256sum | cut -c1-16)
+trap 'cleanup_generation >&2 || echo "DET111_CLEAN FAIL after incomplete generation" >&2' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+kit=$(cat $here/det111-run-v5.sh $here/det111-merge-v1.py $here/det111-gen-v1.sh $here/det111-clean-v1.py $here/det111-noloss-v2.py $here/seeds-a64bfdb931.txt $here/gen-inputs-v1.sha256 internal/gateway/det111_gen_test.go internal/gateway/det111_probe_test.go internal/gateway/det111_rows_test.go | sha256sum | cut -c1-16)
 printf 'kit=%s sha=%s dirty=%s\n' "$kit" "$(git rev-parse --short=10 HEAD)" "$(git status --porcelain --untracked-files=no | wc -l)" > "$out/kit.txt"
 C=$in/gap-regression.cases.jsonl,$in/windows-shell.cases.jsonl,$in/win-credential-paths.cases.jsonl,$in/gaps-A.cases.jsonl,$in/gaps-B.cases.jsonl,$in/gaps-C.cases.jsonl
 DET111_CASES=$C DET111_SEEDS=$here/seeds-a64bfdb931.txt DET111_BENIGN_CASES=$in/owner-benign.cases.jsonl DET111_BENIGN=700 \
@@ -82,7 +74,8 @@ for r in "${refs[@]}"; do name=${r%%=*}; d=${r#*=}
   case $rc in 0) line="$line $name=PASS";; 1) line="$line $name=FAIL"; verdict=FAIL;; *) line="$line $name=NOT-READY"; [ $verdict = FAIL ] || verdict=NOT-READY;; esac
 done
 [ ${#refs[@]} -gt 0 ] || { line="$line refs=none"; [ $verdict = FAIL ] || verdict=NOT-READY; }
-fixture_cleanup || verdict=NOT-READY
+if [ "$run" = 0 ]; then complete=1; fi
+cleanup_generation || verdict=NOT-READY
 trap - EXIT
 echo "DET111GEN $verdict $line kit=$kit sha=$(git rev-parse --short=10 HEAD)"
 case $verdict in PASS) exit 0;; FAIL) exit 1;; *) exit 2;; esac

@@ -52,4 +52,9 @@ fi
 pd=$(git diff --stat a64bfdb931 HEAD -- . ':!internal/gateway/det111_*' ':!benchmarks/s7/det111' 2>/dev/null | wc -l); [ "$pd" = 0 ] && bi=1 || bi=0
 printf 'sha=%s dirty=%s base_identical=%s rows=%s lines=%s errors=%s shards=%s bad=%s date=%s\n' "$sha" "$dirty" "$bi" "$rows" "$lines" "$errors" "$n" "$bad" "$(date -u +%FT%TZ)" > "$out/stamp.txt"
 echo "DET111RUN rows=$rows lines=$lines errors=$errors shards=$n bad=$bad sha=$sha dirty=$dirty"
-[ "$bad" = 0 ]
+if [ "$bad" = 0 ]; then
+  python3 benchmarks/s7/det111/det111-clean-v1.py --out "$out" || exit 1
+  exit 0
+fi
+python3 benchmarks/s7/det111/det111-clean-v1.py --out "$out" --failed || exit 1
+exit 1

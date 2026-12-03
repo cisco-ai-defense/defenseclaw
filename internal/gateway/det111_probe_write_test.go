@@ -12,6 +12,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -95,6 +97,44 @@ func TestDET111FatalPersistence(t *testing.T) {
 			output, err := cmd.CombinedOutput()
 			if err == nil || !bytes.Contains(output, []byte(tc.want)) {
 				t.Fatalf("fault %s: subprocess error=%v, want failure containing %q; output=%s", tc.mode, err, tc.want, output)
+			}
+		})
+	}
+}
+
+func TestDET111ProbeCallSitesFailOnOutputErrors(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires Linux write-failure devices")
+	}
+	invalidCase := filepath.Join(t.TempDir(), "invalid.cases.jsonl")
+	if err := os.WriteFile(invalidCase, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	validCase := filepath.Join(t.TempDir(), "valid.cases.jsonl")
+	if err := os.WriteFile(validCase, []byte(`{"id":"probe-write-failure","surface":"tool_call","payload":{"tool_name":"Bash","args":{"command":"echo ok"}}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	baseEnv := make([]string, 0, len(os.Environ()))
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "DET111_") {
+			baseEnv = append(baseEnv, entry)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		env  []string
+		want string
+	}{
+		{"row", []string{"DET111_OUT=/dev/full", "DET111_GEN=corpus", "DET111_CASES=" + validCase, "DET111_ROUTES=hook-cc", "DET111_BENIGN=0", "DET111_NATIVE=0"}, "DET111 write row"},
+		{"trailer", []string{"DET111_OUT=/dev/full", "DET111_GEN=corpus"}, "DET111 write trailer"},
+		{"skipped", []string{"DET111_OUT=/proc/self/status", "DET111_GEN=corpus", "DET111_CASES=" + invalidCase}, "DET111 skipped rows"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestDET111Probe$", "-test.timeout=5m")
+			cmd.Env = append(append([]string{}, baseEnv...), tc.env...)
+			output, err := cmd.CombinedOutput()
+			if err == nil || !bytes.Contains(output, []byte(tc.want)) {
+				t.Fatalf("probe %s: subprocess error=%v, want failure containing %q; output=%s", tc.name, err, tc.want, output)
 			}
 		})
 	}
