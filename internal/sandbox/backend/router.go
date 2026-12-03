@@ -145,7 +145,7 @@ func unavailable(b Backend) error {
 func (r *Router) owner(name string) (Backend, error) {
 	var holder, second, blind Backend
 	for _, b := range r.backends {
-		switch b.Holds(name) {
+		switch freshHold(b, name) {
 		case Held:
 			if holder != nil {
 				if second == nil {
@@ -171,6 +171,16 @@ func (r *Router) owner(name string) (Backend, error) {
 		return holder, nil
 	}
 	return r.configured, nil
+}
+
+func freshHold(b Backend, name string) Hold {
+	hold := b.Holds(name)
+	if hold != NotHeld {
+		if refresher, ok := b.(interface{ RefreshHold(string) Hold }); ok {
+			hold = refresher.RefreshHold(name)
+		}
+	}
+	return hold
 }
 
 // byName is owner, else the configured backend when name is empty.
@@ -257,12 +267,7 @@ func (r *Router) Create(ctx context.Context, req sandboxapi.CreateRequest) (*san
 func (r *Router) heldElsewhere(target Backend, name string) (Backend, error) {
 	var holder Backend
 	for _, b := range r.backends {
-		hold := b.Holds(name)
-		if hold != NotHeld {
-			if refresher, ok := b.(interface{ RefreshHold(string) Hold }); ok {
-				hold = refresher.RefreshHold(name)
-			}
-		}
+		hold := freshHold(b, name)
 		switch hold {
 		case Unavailable:
 			return nil, unavailable(b)

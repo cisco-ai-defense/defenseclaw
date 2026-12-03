@@ -266,9 +266,13 @@ type Manager struct {
 	ws        Workspace
 	tel       *telemetryGuard
 	records   recordStore
-	now       func() time.Time
-	logf      func(string, ...any)
-	host      HostUser
+	// failedRecordNames and recordsUnavailable are guarded with boxes by mu:
+	// a repaired record moves into boxes before its failed name is cleared.
+	failedRecordNames  map[string]bool
+	recordsUnavailable bool
+	now                func() time.Time
+	logf               func(string, ...any)
+	host               HostUser
 
 	feed    *feed.Feed
 	ownFeed bool

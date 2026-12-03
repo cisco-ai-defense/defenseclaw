@@ -38,10 +38,35 @@ func (m *Manager) Name() string { return sandboxbackend.OpenShell }
 func (m *Manager) Holds(name string) backend.Hold {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.recordsUnavailable {
+		return backend.Unavailable
+	}
 	if _, ok := m.boxes[name]; ok {
 		return backend.Held
 	}
+	if m.failedRecordNames[name] {
+		return backend.Held
+	}
 	return backend.NotHeld
+}
+
+// RefreshHold rechecks a name only when its record failed to load or the
+// records directory was unavailable. A repaired record is installed with
+// its full saved state before either conservative hold is cleared.
+func (m *Manager) RefreshHold(name string) backend.Hold {
+	m.mu.Lock()
+	need := m.recordsUnavailable || m.failedRecordNames[name]
+	m.mu.Unlock()
+	if need {
+		m.reconcileMu.Lock()
+		defer m.reconcileMu.Unlock()
+		loaded := m.records.loadAllDetailed()
+		for _, err := range loaded.errs {
+			m.logf("%v", err)
+		}
+		m.installLoadedRecords(loaded)
+	}
+	return m.Holds(name)
 }
 
 // ApprovalPrefix is empty: OpenShell's approval ids (ap_...) carry no

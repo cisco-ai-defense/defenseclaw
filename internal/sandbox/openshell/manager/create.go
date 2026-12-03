@@ -1153,6 +1153,13 @@ func (m *Manager) principal(bindingID, sandboxID, name string, d *egress.Decider
 func (m *Manager) reserve(name, project, mode string) (*liveSandbox, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.recordsUnavailable {
+		return nil, sandboxapi.Errorf(sandboxapi.CodeUnavailable, "the OpenShell sandbox records could not be read; try again")
+	}
+	if m.failedRecordNames[name] {
+		return nil, sandboxapi.Errorf(sandboxapi.CodeConflict,
+			"the OpenShell sandbox record for %s is unreadable; repair or remove it before reusing the name", name)
+	}
 	if old, ok := m.boxes[name]; ok {
 		if old.retained {
 			return nil, sandboxapi.Errorf(sandboxapi.CodeConflict,

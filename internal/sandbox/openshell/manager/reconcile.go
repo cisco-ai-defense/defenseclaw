@@ -26,6 +26,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gatewaylog"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/destinations"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
@@ -36,20 +37,39 @@ import (
 
 // loadRecords restores the boxes the daemon knew before a restart.
 func (m *Manager) loadRecords() error {
-	recs, errs := m.records.loadAll()
-	for _, err := range errs {
+	loaded := m.records.loadAllDetailed()
+	for _, err := range loaded.errs {
 		m.logf("%v", err)
 	}
+	m.installLoadedRecords(loaded)
+	return nil
+}
+
+// installLoadedRecords publishes repaired records before clearing failed
+// names or the directory-wide unavailable flag. Holds and the binding sweep
+// read those states under the same mu, so a name never falls through a gap.
+func (m *Manager) installLoadedRecords(loaded recordLoad) {
+	destTables := make(map[string]*destinations.Table, len(loaded.records))
+	for _, r := range loaded.records {
+		if !r.Retained {
+			if table := m.loadDestinations(r.Name); table != nil {
+				destTables[r.Name] = table
+			}
+		}
+	}
 	m.destMu.Lock()
-	for _, r := range recs {
-		if t := m.loadDestinations(r.Name); t != nil && !r.Retained {
-			m.dests[r.Name] = t
+	for name, table := range destTables {
+		if m.dests[name] == nil {
+			m.dests[name] = table
 		}
 	}
 	m.destMu.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, r := range recs {
+	for _, r := range loaded.records {
+		if _, exists := m.boxes[r.Name]; exists {
+			continue
+		}
 		if r.Owner != "" && r.Owner != m.opts.Owner {
 			// The record is this data dir's (it lives in it), but the
 			// sandbox was created under another owner id: the owner lives
@@ -74,7 +94,8 @@ func (m *Manager) loadRecords() error {
 			_ = m.approved.Add(egress.Unblock{Pattern: host, SandboxID: scopeID(r.ID, r.Name)})
 		}
 	}
-	return nil
+	m.failedRecordNames = loaded.failedNames
+	m.recordsUnavailable = loaded.unavailable
 }
 
 // Reconcile brings DefenseClaw's state in line with OpenShell's: it adopts
