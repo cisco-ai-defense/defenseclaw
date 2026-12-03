@@ -157,7 +157,7 @@ func windowsAttackToolPowerShellReading(input Input) bool {
 			if word.quote != QuoteNone {
 				continue // an assignment of a string is inert
 			}
-		} else if word.quote != QuoteNone && !command.callOperator && !(leadingCall && index == 0) {
+		} else if word.quote != QuoteNone && !command.callOperator && (!leadingCall || index != 0) {
 			continue // a quoted expression needs the call operator
 		}
 		if techniqueLiteral(word.value) &&
