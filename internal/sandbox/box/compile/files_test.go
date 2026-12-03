@@ -122,6 +122,10 @@ func TestCompileFilesRefusesUntrustedPaths(t *testing.T) {
 		}},
 		{"grant reaches private", func(p *FilePlan) { p.ReadOnly = []string{p.PrivateDir} }},
 		{"workspace reaches Box", func(p *FilePlan) { p.Workspace = filepath.Dir(p.BoxDir) }},
+		{"workspace reaches sibling state", func(p *FilePlan) {
+			p.Workspace = filepath.Join(p.DataDir, "other-project")
+			p.Protected = []string{filepath.Join(p.Workspace, ".claude")}
+		}},
 		{"protected outside project", func(p *FilePlan) { p.Protected[0] = p.PrivateDir }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -129,6 +133,37 @@ func TestCompileFilesRefusesUntrustedPaths(t *testing.T) {
 			tc.edit(&plan)
 			if _, err := CompileFiles(eff, plan); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
 				t.Fatalf("unsafe file plan = %v", err)
+			}
+		})
+	}
+}
+
+func TestCompileFilesRefusesHarnessConfigurationExecutableGrants(t *testing.T) {
+	eff := resolvedNetwork(t, "balanced", "codex")
+	for _, dirname := range []string{".claude", ".codex"} {
+		t.Run(dirname, func(t *testing.T) {
+			plan := fileFixture(t)
+			program := filepath.Join(plan.OperatorHome, dirname, "bin", "helper")
+			if err := os.MkdirAll(filepath.Dir(program), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(program, []byte("fixture"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			plan.Executables = []string{program}
+			if _, err := CompileFiles(eff, plan); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
+				t.Fatalf("harness configuration executable grant = %v", err)
+			}
+			program = filepath.Join(plan.BoxDir, "bin", "helper")
+			if err := os.MkdirAll(filepath.Dir(program), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(program, []byte("fixture"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			plan.Executables = []string{program}
+			if _, err := CompileFiles(eff, plan); err != nil {
+				t.Fatalf("private Box view helper was refused: %v", err)
 			}
 		})
 	}
