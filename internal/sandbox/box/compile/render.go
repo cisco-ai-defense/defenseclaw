@@ -143,7 +143,7 @@ func Render(eff *packs.Effective, plan LaunchPlan) (Rendered, error) {
 		return Rendered{}, fmt.Errorf("render Box configuration: %w", err)
 	}
 	return Rendered{
-		TOML: string(encoded), Policy: files.Policy + network.Policy,
+		TOML: string(encoded), Policy: strings.TrimRight(files.Policy+network.Policy, "\n") + "\n",
 		CreateProtected: slices.Clone(files.CreateProtected),
 		Warnings:        slices.Concat(slices.Clone(files.Warnings), network.Warnings),
 	}, nil

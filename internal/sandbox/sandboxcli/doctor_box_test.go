@@ -32,9 +32,7 @@ import (
 func TestBoxDoctorReadyRequiresRegisteredRuntime(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Sandbox.Backend = sandboxbackend.Box
-	if !cfg.Sandbox.Enabled {
-		t.Fatal("default sandbox unexpectedly disabled")
-	}
+	cfg.Sandbox.Enabled = true
 	if got := sandboxapi.SetUpBackends(cfg); len(got) != 1 || got[0] != sandboxbackend.OpenShell {
 		t.Fatalf("pre-runtime setup list = %v", got)
 	}

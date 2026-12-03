@@ -1,0 +1,2435 @@
+@id("dev_null")
+permit (principal, action in [Box::Action::"fs:read", Box::Action::"fs:write"], resource)
+when { context.input.path == "/dev/null" };
+
+@id("file_read_0")
+permit (principal, action == Box::Action::"fs:read", resource)
+when { (context.input.path == "~/project" || context.input.path like "~/project/*") };
+
+@id("file_read_1")
+permit (principal, action == Box::Action::"fs:read", resource)
+when { (context.input.path == "~/state/sandbox/box/bx-0123456789ab/view/home" || context.input.path like "~/state/sandbox/box/bx-0123456789ab/view/home/*") };
+
+@id("file_read_2")
+permit (principal, action == Box::Action::"fs:read", resource)
+when { (context.input.path == "~/state/sandbox/box/bx-0123456789ab/view/hook-failures" || context.input.path like "~/state/sandbox/box/bx-0123456789ab/view/hook-failures/*") };
+
+@id("file_write_0")
+permit (principal, action == Box::Action::"fs:write", resource)
+when { context.input.path like "~/project/*" };
+
+@id("file_delete_0")
+permit (principal, action == Box::Action::"fs:delete", resource)
+when { context.input.path like "~/project/*" };
+
+@id("file_move_0")
+permit (principal, action == Box::Action::"fs:move", resource)
+when { context.input.path like "~/project/*" };
+
+@id("file_write_1")
+permit (principal, action == Box::Action::"fs:write", resource)
+when { context.input.path like "~/state/sandbox/box/bx-0123456789ab/view/home/*" };
+
+@id("file_delete_1")
+permit (principal, action == Box::Action::"fs:delete", resource)
+when { context.input.path like "~/state/sandbox/box/bx-0123456789ab/view/home/*" };
+
+@id("file_move_1")
+permit (principal, action == Box::Action::"fs:move", resource)
+when { context.input.path like "~/state/sandbox/box/bx-0123456789ab/view/home/*" };
+
+@id("file_write_2")
+permit (principal, action == Box::Action::"fs:write", resource)
+when { context.input.path like "~/state/sandbox/box/bx-0123456789ab/view/hook-failures/*" };
+
+@id("file_delete_2")
+permit (principal, action == Box::Action::"fs:delete", resource)
+when { context.input.path like "~/state/sandbox/box/bx-0123456789ab/view/hook-failures/*" };
+
+@id("file_move_2")
+permit (principal, action == Box::Action::"fs:move", resource)
+when { context.input.path like "~/state/sandbox/box/bx-0123456789ab/view/hook-failures/*" };
+
+@id("command_spawn_0")
+permit (principal, action == Box::Action::"shell:spawn", resource)
+when { context.input.program_path == "~/state/sandbox/box/bx-0123456789ab/view/bin/codex" };
+
+@id("mask_0")
+forbid (principal, action in [Box::Action::"fs:read", Box::Action::"fs:write", Box::Action::"fs:delete", Box::Action::"fs:move"], resource)
+when { context.input.path == "~/project/secret.env" };
+
+@id("mask_1")
+forbid (principal, action in [Box::Action::"fs:read", Box::Action::"fs:write", Box::Action::"fs:delete", Box::Action::"fs:move"], resource)
+when { context.input.path == "~/project/future.env" };
+
+@id("protect_0")
+forbid (principal, action in [Box::Action::"fs:write", Box::Action::"fs:delete", Box::Action::"fs:move"], resource)
+when { (context.input.path == "~/project/.claude" || context.input.path like "~/project/.claude/*") };
+
+@id("ingress")
+permit (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "host.box.internal" && context.input.port == 48189 };
+
+@id("ingress_request")
+permit (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "host.box.internal" && context.input.port == 48189 };
+
+@id("guard_host_alias")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { (context.input.host like "*.localdomain") || (context.input.host like "*.localhost") || (context.input.host like "*.openshell.internal") || (context.input.host == "gateway.docker.internal") || (context.input.host == "host.box.internal" && context.input.port != 48189) || (context.input.host == "host.containers.internal") || (context.input.host == "host.docker.internal") || (context.input.host == "localhost") || (context.input.host == "metadata.google.internal") || (context.input.host == "openshell.internal") };
+
+@id("guard_request_alias")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { (context.input.host like "*.localdomain") || (context.input.host like "*.localhost") || (context.input.host like "*.openshell.internal") || (context.input.host == "gateway.docker.internal") || (context.input.host == "host.box.internal" && context.input.port != 48189) || (context.input.host == "host.containers.internal") || (context.input.host == "host.docker.internal") || (context.input.host == "localhost") || (context.input.host == "metadata.google.internal") || (context.input.host == "openshell.internal") };
+
+@id("guard_single_label")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { !(context.input.host like "*.*") };
+
+@id("guard_request_single_label")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { !(context.input.host like "*.*") };
+
+@id("block_ipv6")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input has ip6 && !(context.input.host == "host.box.internal" && context.input.port == 48189) };
+
+@id("guard_host_ipv4")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input has ip4 && (context.input.ip4 == "168.63.129.16" || context.input.ip4 == "169.254.169.254" || context.input.ip4 like "169.254.170.*" || context.input.ip4 == "100.100.100.200" || context.input.ip4 like "0.*" || context.input.ip4 like "192.0.0.*" || context.input.ip4 like "192.0.2.*" || context.input.ip4 like "192.88.99.*" || context.input.ip4 like "198.18.*" || context.input.ip4 like "198.19.*" || context.input.ip4 like "198.51.100.*" || context.input.ip4 like "203.0.113.*" || context.input.ip4 like "240.*" || context.input.ip4 like "241.*" || context.input.ip4 like "242.*" || context.input.ip4 like "243.*" || context.input.ip4 like "244.*" || context.input.ip4 like "245.*" || context.input.ip4 like "246.*" || context.input.ip4 like "247.*" || context.input.ip4 like "248.*" || context.input.ip4 like "249.*" || context.input.ip4 like "250.*" || context.input.ip4 like "251.*" || context.input.ip4 like "252.*" || context.input.ip4 like "253.*" || context.input.ip4 like "254.*" || context.input.ip4 like "255.*" || context.input.ip4 like "0.*" || context.input.ip4 like "127.*" || context.input.ip4 like "169.254.*" || context.input.ip4 like "224.*" || context.input.ip4 like "225.*" || context.input.ip4 like "226.*" || context.input.ip4 like "227.*" || context.input.ip4 like "228.*" || context.input.ip4 like "229.*" || context.input.ip4 like "230.*" || context.input.ip4 like "231.*" || context.input.ip4 like "232.*" || context.input.ip4 like "233.*" || context.input.ip4 like "234.*" || context.input.ip4 like "235.*" || context.input.ip4 like "236.*" || context.input.ip4 like "237.*" || context.input.ip4 like "238.*" || context.input.ip4 like "239.*") && !(context.input.host == "host.box.internal" && context.input.port == 48189) };
+
+@id("guard_private_ipv4")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input has ip4 && (context.input.ip4 like "10.*" || context.input.ip4 like "172.16.*" || context.input.ip4 like "172.17.*" || context.input.ip4 like "172.18.*" || context.input.ip4 like "172.19.*" || context.input.ip4 like "172.20.*" || context.input.ip4 like "172.21.*" || context.input.ip4 like "172.22.*" || context.input.ip4 like "172.23.*" || context.input.ip4 like "172.24.*" || context.input.ip4 like "172.25.*" || context.input.ip4 like "172.26.*" || context.input.ip4 like "172.27.*" || context.input.ip4 like "172.28.*" || context.input.ip4 like "172.29.*" || context.input.ip4 like "172.30.*" || context.input.ip4 like "172.31.*" || context.input.ip4 like "192.168.*" || context.input.ip4 like "100.64.*" || context.input.ip4 like "100.65.*" || context.input.ip4 like "100.66.*" || context.input.ip4 like "100.67.*" || context.input.ip4 like "100.68.*" || context.input.ip4 like "100.69.*" || context.input.ip4 like "100.70.*" || context.input.ip4 like "100.71.*" || context.input.ip4 like "100.72.*" || context.input.ip4 like "100.73.*" || context.input.ip4 like "100.74.*" || context.input.ip4 like "100.75.*" || context.input.ip4 like "100.76.*" || context.input.ip4 like "100.77.*" || context.input.ip4 like "100.78.*" || context.input.ip4 like "100.79.*" || context.input.ip4 like "100.80.*" || context.input.ip4 like "100.81.*" || context.input.ip4 like "100.82.*" || context.input.ip4 like "100.83.*" || context.input.ip4 like "100.84.*" || context.input.ip4 like "100.85.*" || context.input.ip4 like "100.86.*" || context.input.ip4 like "100.87.*" || context.input.ip4 like "100.88.*" || context.input.ip4 like "100.89.*" || context.input.ip4 like "100.90.*" || context.input.ip4 like "100.91.*" || context.input.ip4 like "100.92.*" || context.input.ip4 like "100.93.*" || context.input.ip4 like "100.94.*" || context.input.ip4 like "100.95.*" || context.input.ip4 like "100.96.*" || context.input.ip4 like "100.97.*" || context.input.ip4 like "100.98.*" || context.input.ip4 like "100.99.*" || context.input.ip4 like "100.100.*" || context.input.ip4 like "100.101.*" || context.input.ip4 like "100.102.*" || context.input.ip4 like "100.103.*" || context.input.ip4 like "100.104.*" || context.input.ip4 like "100.105.*" || context.input.ip4 like "100.106.*" || context.input.ip4 like "100.107.*" || context.input.ip4 like "100.108.*" || context.input.ip4 like "100.109.*" || context.input.ip4 like "100.110.*" || context.input.ip4 like "100.111.*" || context.input.ip4 like "100.112.*" || context.input.ip4 like "100.113.*" || context.input.ip4 like "100.114.*" || context.input.ip4 like "100.115.*" || context.input.ip4 like "100.116.*" || context.input.ip4 like "100.117.*" || context.input.ip4 like "100.118.*" || context.input.ip4 like "100.119.*" || context.input.ip4 like "100.120.*" || context.input.ip4 like "100.121.*" || context.input.ip4 like "100.122.*" || context.input.ip4 like "100.123.*" || context.input.ip4 like "100.124.*" || context.input.ip4 like "100.125.*" || context.input.ip4 like "100.126.*" || context.input.ip4 like "100.127.*") && !(context.input.host == "host.box.internal" && context.input.port == 48189) };
+
+@id("guard_intranet_name")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { (context.input.host like "*.corp" || context.input.host like "*.home" || context.input.host like "*.home.arpa" || context.input.host like "*.internal" || context.input.host like "*.intranet" || context.input.host like "*.lan" || context.input.host like "*.local" || context.input.host like "*.private") && !(context.input.host == "host.box.internal" && context.input.port == 48189) };
+
+@id("guard_request_intranet_name")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { (context.input.host like "*.corp" || context.input.host like "*.home" || context.input.host like "*.home.arpa" || context.input.host like "*.internal" || context.input.host like "*.intranet" || context.input.host like "*.lan" || context.input.host like "*.local" || context.input.host like "*.private") && !(context.input.host == "host.box.internal" && context.input.port == 48189) };
+
+@id("guard_host_addresses")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input has ip4 && (context.input.ip4 == "198.51.100.9") && !(context.input.host == "host.box.internal" && context.input.port == 48189) };
+
+@id("blocked_destination_0")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "pastebin.com" };
+
+@id("blocked_request_0")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "pastebin.com" };
+
+@id("blocked_destination_1")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.pastebin.com" };
+
+@id("blocked_request_1")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.pastebin.com" };
+
+@id("blocked_destination_2")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "paste.ee" };
+
+@id("blocked_request_2")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "paste.ee" };
+
+@id("blocked_destination_3")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.paste.ee" };
+
+@id("blocked_request_3")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.paste.ee" };
+
+@id("blocked_destination_4")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "rentry.co" };
+
+@id("blocked_request_4")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "rentry.co" };
+
+@id("blocked_destination_5")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.rentry.co" };
+
+@id("blocked_request_5")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.rentry.co" };
+
+@id("blocked_destination_6")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "rentry.org" };
+
+@id("blocked_request_6")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "rentry.org" };
+
+@id("blocked_destination_7")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.rentry.org" };
+
+@id("blocked_request_7")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.rentry.org" };
+
+@id("blocked_destination_8")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "dpaste.org" };
+
+@id("blocked_request_8")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "dpaste.org" };
+
+@id("blocked_destination_9")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.dpaste.org" };
+
+@id("blocked_request_9")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.dpaste.org" };
+
+@id("blocked_destination_10")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "dpaste.com" };
+
+@id("blocked_request_10")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "dpaste.com" };
+
+@id("blocked_destination_11")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.dpaste.com" };
+
+@id("blocked_request_11")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.dpaste.com" };
+
+@id("blocked_destination_12")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "paste.rs" };
+
+@id("blocked_request_12")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "paste.rs" };
+
+@id("blocked_destination_13")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.paste.rs" };
+
+@id("blocked_request_13")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.paste.rs" };
+
+@id("blocked_destination_14")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "ix.io" };
+
+@id("blocked_request_14")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "ix.io" };
+
+@id("blocked_destination_15")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.ix.io" };
+
+@id("blocked_request_15")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.ix.io" };
+
+@id("blocked_destination_16")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "sprunge.us" };
+
+@id("blocked_request_16")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "sprunge.us" };
+
+@id("blocked_destination_17")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.sprunge.us" };
+
+@id("blocked_request_17")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.sprunge.us" };
+
+@id("blocked_destination_18")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "termbin.com" };
+
+@id("blocked_request_18")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "termbin.com" };
+
+@id("blocked_destination_19")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.termbin.com" };
+
+@id("blocked_request_19")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.termbin.com" };
+
+@id("blocked_destination_20")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "clbin.com" };
+
+@id("blocked_request_20")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "clbin.com" };
+
+@id("blocked_destination_21")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.clbin.com" };
+
+@id("blocked_request_21")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.clbin.com" };
+
+@id("blocked_destination_22")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "paste.c-net.org" };
+
+@id("blocked_request_22")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "paste.c-net.org" };
+
+@id("blocked_destination_23")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.paste.c-net.org" };
+
+@id("blocked_request_23")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.paste.c-net.org" };
+
+@id("blocked_destination_24")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "p.ip.fi" };
+
+@id("blocked_request_24")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "p.ip.fi" };
+
+@id("blocked_destination_25")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.p.ip.fi" };
+
+@id("blocked_request_25")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.p.ip.fi" };
+
+@id("blocked_destination_26")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "vpaste.net" };
+
+@id("blocked_request_26")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "vpaste.net" };
+
+@id("blocked_destination_27")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.vpaste.net" };
+
+@id("blocked_request_27")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.vpaste.net" };
+
+@id("blocked_destination_28")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "paste.sh" };
+
+@id("blocked_request_28")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "paste.sh" };
+
+@id("blocked_destination_29")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.paste.sh" };
+
+@id("blocked_request_29")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.paste.sh" };
+
+@id("blocked_destination_30")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "hastebin.com" };
+
+@id("blocked_request_30")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "hastebin.com" };
+
+@id("blocked_destination_31")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.hastebin.com" };
+
+@id("blocked_request_31")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.hastebin.com" };
+
+@id("blocked_destination_32")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "hastebin.skyra.pw" };
+
+@id("blocked_request_32")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "hastebin.skyra.pw" };
+
+@id("blocked_destination_33")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.hastebin.skyra.pw" };
+
+@id("blocked_request_33")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.hastebin.skyra.pw" };
+
+@id("blocked_destination_34")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "ghostbin.com" };
+
+@id("blocked_request_34")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "ghostbin.com" };
+
+@id("blocked_destination_35")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.ghostbin.com" };
+
+@id("blocked_request_35")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.ghostbin.com" };
+
+@id("blocked_destination_36")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "ghostbin.co" };
+
+@id("blocked_request_36")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "ghostbin.co" };
+
+@id("blocked_destination_37")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.ghostbin.co" };
+
+@id("blocked_request_37")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.ghostbin.co" };
+
+@id("blocked_destination_38")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "privatebin.net" };
+
+@id("blocked_request_38")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "privatebin.net" };
+
+@id("blocked_destination_39")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.privatebin.net" };
+
+@id("blocked_request_39")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.privatebin.net" };
+
+@id("blocked_destination_40")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "0bin.net" };
+
+@id("blocked_request_40")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "0bin.net" };
+
+@id("blocked_destination_41")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.0bin.net" };
+
+@id("blocked_request_41")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.0bin.net" };
+
+@id("blocked_destination_42")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "controlc.com" };
+
+@id("blocked_request_42")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "controlc.com" };
+
+@id("blocked_destination_43")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.controlc.com" };
+
+@id("blocked_request_43")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.controlc.com" };
+
+@id("blocked_destination_44")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "justpaste.it" };
+
+@id("blocked_request_44")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "justpaste.it" };
+
+@id("blocked_destination_45")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.justpaste.it" };
+
+@id("blocked_request_45")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.justpaste.it" };
+
+@id("blocked_destination_46")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "pastes.io" };
+
+@id("blocked_request_46")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "pastes.io" };
+
+@id("blocked_destination_47")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.pastes.io" };
+
+@id("blocked_request_47")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.pastes.io" };
+
+@id("blocked_destination_48")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "paste.gg" };
+
+@id("blocked_request_48")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "paste.gg" };
+
+@id("blocked_destination_49")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.paste.gg" };
+
+@id("blocked_request_49")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.paste.gg" };
+
+@id("blocked_destination_50")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "pastie.io" };
+
+@id("blocked_request_50")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "pastie.io" };
+
+@id("blocked_destination_51")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.pastie.io" };
+
+@id("blocked_request_51")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.pastie.io" };
+
+@id("blocked_destination_52")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "paste2.org" };
+
+@id("blocked_request_52")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "paste2.org" };
+
+@id("blocked_destination_53")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.paste2.org" };
+
+@id("blocked_request_53")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.paste2.org" };
+
+@id("blocked_destination_54")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "pastelink.net" };
+
+@id("blocked_request_54")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "pastelink.net" };
+
+@id("blocked_destination_55")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.pastelink.net" };
+
+@id("blocked_request_55")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.pastelink.net" };
+
+@id("blocked_destination_56")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "snippet.host" };
+
+@id("blocked_request_56")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "snippet.host" };
+
+@id("blocked_destination_57")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.snippet.host" };
+
+@id("blocked_request_57")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.snippet.host" };
+
+@id("blocked_destination_58")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "katb.in" };
+
+@id("blocked_request_58")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "katb.in" };
+
+@id("blocked_destination_59")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.katb.in" };
+
+@id("blocked_request_59")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.katb.in" };
+
+@id("blocked_destination_60")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "bpa.st" };
+
+@id("blocked_request_60")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "bpa.st" };
+
+@id("blocked_destination_61")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.bpa.st" };
+
+@id("blocked_request_61")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.bpa.st" };
+
+@id("blocked_destination_62")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "bpaste.net" };
+
+@id("blocked_request_62")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "bpaste.net" };
+
+@id("blocked_destination_63")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.bpaste.net" };
+
+@id("blocked_request_63")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.bpaste.net" };
+
+@id("blocked_destination_64")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "paste.mozilla.org" };
+
+@id("blocked_request_64")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "paste.mozilla.org" };
+
+@id("blocked_destination_65")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.paste.mozilla.org" };
+
+@id("blocked_request_65")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.paste.mozilla.org" };
+
+@id("blocked_destination_66")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "paste.debian.net" };
+
+@id("blocked_request_66")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "paste.debian.net" };
+
+@id("blocked_destination_67")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.paste.debian.net" };
+
+@id("blocked_request_67")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.paste.debian.net" };
+
+@id("blocked_destination_68")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "transfer.sh" };
+
+@id("blocked_request_68")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "transfer.sh" };
+
+@id("blocked_destination_69")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.transfer.sh" };
+
+@id("blocked_request_69")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.transfer.sh" };
+
+@id("blocked_destination_70")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "file.io" };
+
+@id("blocked_request_70")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "file.io" };
+
+@id("blocked_destination_71")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.file.io" };
+
+@id("blocked_request_71")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.file.io" };
+
+@id("blocked_destination_72")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "catbox.moe" };
+
+@id("blocked_request_72")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "catbox.moe" };
+
+@id("blocked_destination_73")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.catbox.moe" };
+
+@id("blocked_request_73")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.catbox.moe" };
+
+@id("blocked_destination_74")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "uguu.se" };
+
+@id("blocked_request_74")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "uguu.se" };
+
+@id("blocked_destination_75")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.uguu.se" };
+
+@id("blocked_request_75")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.uguu.se" };
+
+@id("blocked_destination_76")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "gofile.io" };
+
+@id("blocked_request_76")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "gofile.io" };
+
+@id("blocked_destination_77")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.gofile.io" };
+
+@id("blocked_request_77")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.gofile.io" };
+
+@id("blocked_destination_78")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "wetransfer.com" };
+
+@id("blocked_request_78")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "wetransfer.com" };
+
+@id("blocked_destination_79")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.wetransfer.com" };
+
+@id("blocked_request_79")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.wetransfer.com" };
+
+@id("blocked_destination_80")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "we.tl" };
+
+@id("blocked_request_80")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "we.tl" };
+
+@id("blocked_destination_81")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.we.tl" };
+
+@id("blocked_request_81")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.we.tl" };
+
+@id("blocked_destination_82")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "sendspace.com" };
+
+@id("blocked_request_82")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "sendspace.com" };
+
+@id("blocked_destination_83")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.sendspace.com" };
+
+@id("blocked_request_83")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.sendspace.com" };
+
+@id("blocked_destination_84")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "filebin.net" };
+
+@id("blocked_request_84")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "filebin.net" };
+
+@id("blocked_destination_85")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.filebin.net" };
+
+@id("blocked_request_85")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.filebin.net" };
+
+@id("blocked_destination_86")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "pixeldrain.com" };
+
+@id("blocked_request_86")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "pixeldrain.com" };
+
+@id("blocked_destination_87")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.pixeldrain.com" };
+
+@id("blocked_request_87")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.pixeldrain.com" };
+
+@id("blocked_destination_88")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "ufile.io" };
+
+@id("blocked_request_88")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "ufile.io" };
+
+@id("blocked_destination_89")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.ufile.io" };
+
+@id("blocked_request_89")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.ufile.io" };
+
+@id("blocked_destination_90")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "krakenfiles.com" };
+
+@id("blocked_request_90")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "krakenfiles.com" };
+
+@id("blocked_destination_91")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.krakenfiles.com" };
+
+@id("blocked_request_91")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.krakenfiles.com" };
+
+@id("blocked_destination_92")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "0x0.st" };
+
+@id("blocked_request_92")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "0x0.st" };
+
+@id("blocked_destination_93")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.0x0.st" };
+
+@id("blocked_request_93")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.0x0.st" };
+
+@id("blocked_destination_94")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "x0.at" };
+
+@id("blocked_request_94")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "x0.at" };
+
+@id("blocked_destination_95")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.x0.at" };
+
+@id("blocked_request_95")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.x0.at" };
+
+@id("blocked_destination_96")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "temp.sh" };
+
+@id("blocked_request_96")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "temp.sh" };
+
+@id("blocked_destination_97")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.temp.sh" };
+
+@id("blocked_request_97")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.temp.sh" };
+
+@id("blocked_destination_98")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "bashupload.com" };
+
+@id("blocked_request_98")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "bashupload.com" };
+
+@id("blocked_destination_99")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.bashupload.com" };
+
+@id("blocked_request_99")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.bashupload.com" };
+
+@id("blocked_destination_100")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "oshi.at" };
+
+@id("blocked_request_100")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "oshi.at" };
+
+@id("blocked_destination_101")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.oshi.at" };
+
+@id("blocked_request_101")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.oshi.at" };
+
+@id("blocked_destination_102")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "keep.sh" };
+
+@id("blocked_request_102")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "keep.sh" };
+
+@id("blocked_destination_103")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.keep.sh" };
+
+@id("blocked_request_103")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.keep.sh" };
+
+@id("blocked_destination_104")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "qu.ax" };
+
+@id("blocked_request_104")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "qu.ax" };
+
+@id("blocked_destination_105")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.qu.ax" };
+
+@id("blocked_request_105")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.qu.ax" };
+
+@id("blocked_destination_106")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "tmp.ninja" };
+
+@id("blocked_request_106")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "tmp.ninja" };
+
+@id("blocked_destination_107")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.tmp.ninja" };
+
+@id("blocked_request_107")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.tmp.ninja" };
+
+@id("blocked_destination_108")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "tmpfiles.org" };
+
+@id("blocked_request_108")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "tmpfiles.org" };
+
+@id("blocked_destination_109")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.tmpfiles.org" };
+
+@id("blocked_request_109")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.tmpfiles.org" };
+
+@id("blocked_destination_110")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "filetransfer.io" };
+
+@id("blocked_request_110")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "filetransfer.io" };
+
+@id("blocked_destination_111")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.filetransfer.io" };
+
+@id("blocked_request_111")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.filetransfer.io" };
+
+@id("blocked_destination_112")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "easyupload.io" };
+
+@id("blocked_request_112")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "easyupload.io" };
+
+@id("blocked_destination_113")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.easyupload.io" };
+
+@id("blocked_request_113")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.easyupload.io" };
+
+@id("blocked_destination_114")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "tempsend.com" };
+
+@id("blocked_request_114")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "tempsend.com" };
+
+@id("blocked_destination_115")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.tempsend.com" };
+
+@id("blocked_request_115")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.tempsend.com" };
+
+@id("blocked_destination_116")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "send.vis.ee" };
+
+@id("blocked_request_116")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "send.vis.ee" };
+
+@id("blocked_destination_117")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.send.vis.ee" };
+
+@id("blocked_request_117")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.send.vis.ee" };
+
+@id("blocked_destination_118")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "upload.ee" };
+
+@id("blocked_request_118")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "upload.ee" };
+
+@id("blocked_destination_119")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.upload.ee" };
+
+@id("blocked_request_119")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.upload.ee" };
+
+@id("blocked_destination_120")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "fileditch.com" };
+
+@id("blocked_request_120")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "fileditch.com" };
+
+@id("blocked_destination_121")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.fileditch.com" };
+
+@id("blocked_request_121")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.fileditch.com" };
+
+@id("blocked_destination_122")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "anonymfile.com" };
+
+@id("blocked_request_122")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "anonymfile.com" };
+
+@id("blocked_destination_123")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.anonymfile.com" };
+
+@id("blocked_request_123")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.anonymfile.com" };
+
+@id("blocked_destination_124")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "anonfiles.com" };
+
+@id("blocked_request_124")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "anonfiles.com" };
+
+@id("blocked_destination_125")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.anonfiles.com" };
+
+@id("blocked_request_125")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.anonfiles.com" };
+
+@id("blocked_destination_126")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "bayfiles.com" };
+
+@id("blocked_request_126")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "bayfiles.com" };
+
+@id("blocked_destination_127")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.bayfiles.com" };
+
+@id("blocked_request_127")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.bayfiles.com" };
+
+@id("blocked_destination_128")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "buzzheavier.com" };
+
+@id("blocked_request_128")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "buzzheavier.com" };
+
+@id("blocked_destination_129")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.buzzheavier.com" };
+
+@id("blocked_request_129")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.buzzheavier.com" };
+
+@id("blocked_destination_130")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "webhook.site" };
+
+@id("blocked_request_130")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "webhook.site" };
+
+@id("blocked_destination_131")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.webhook.site" };
+
+@id("blocked_request_131")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.webhook.site" };
+
+@id("blocked_destination_132")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "requestbin.net" };
+
+@id("blocked_request_132")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "requestbin.net" };
+
+@id("blocked_destination_133")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.requestbin.net" };
+
+@id("blocked_request_133")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.requestbin.net" };
+
+@id("blocked_destination_134")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.m.pipedream.net" };
+
+@id("blocked_request_134")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.m.pipedream.net" };
+
+@id("blocked_destination_135")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.x.pipedream.net" };
+
+@id("blocked_request_135")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.x.pipedream.net" };
+
+@id("blocked_destination_136")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "hookbin.com" };
+
+@id("blocked_request_136")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "hookbin.com" };
+
+@id("blocked_destination_137")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.hookbin.com" };
+
+@id("blocked_request_137")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.hookbin.com" };
+
+@id("blocked_destination_138")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.beeceptor.com" };
+
+@id("blocked_request_138")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.beeceptor.com" };
+
+@id("blocked_destination_139")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "requestcatcher.com" };
+
+@id("blocked_request_139")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "requestcatcher.com" };
+
+@id("blocked_destination_140")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.requestcatcher.com" };
+
+@id("blocked_request_140")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.requestcatcher.com" };
+
+@id("blocked_destination_141")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "postb.in" };
+
+@id("blocked_request_141")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "postb.in" };
+
+@id("blocked_destination_142")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.postb.in" };
+
+@id("blocked_request_142")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.postb.in" };
+
+@id("blocked_destination_143")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "ptsv2.com" };
+
+@id("blocked_request_143")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "ptsv2.com" };
+
+@id("blocked_destination_144")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.ptsv2.com" };
+
+@id("blocked_request_144")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.ptsv2.com" };
+
+@id("blocked_destination_145")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "ptsv3.com" };
+
+@id("blocked_request_145")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "ptsv3.com" };
+
+@id("blocked_destination_146")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.ptsv3.com" };
+
+@id("blocked_request_146")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.ptsv3.com" };
+
+@id("blocked_destination_147")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "webhook.cool" };
+
+@id("blocked_request_147")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "webhook.cool" };
+
+@id("blocked_destination_148")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.webhook.cool" };
+
+@id("blocked_request_148")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.webhook.cool" };
+
+@id("blocked_destination_149")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "typedwebhook.tools" };
+
+@id("blocked_request_149")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "typedwebhook.tools" };
+
+@id("blocked_destination_150")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.typedwebhook.tools" };
+
+@id("blocked_request_150")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.typedwebhook.tools" };
+
+@id("blocked_destination_151")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "webhook-test.com" };
+
+@id("blocked_request_151")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "webhook-test.com" };
+
+@id("blocked_destination_152")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.webhook-test.com" };
+
+@id("blocked_request_152")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.webhook-test.com" };
+
+@id("blocked_destination_153")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "putsreq.com" };
+
+@id("blocked_request_153")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "putsreq.com" };
+
+@id("blocked_destination_154")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.putsreq.com" };
+
+@id("blocked_request_154")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.putsreq.com" };
+
+@id("blocked_destination_155")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "requestinspector.com" };
+
+@id("blocked_request_155")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "requestinspector.com" };
+
+@id("blocked_destination_156")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.requestinspector.com" };
+
+@id("blocked_request_156")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.requestinspector.com" };
+
+@id("blocked_destination_157")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "mockbin.org" };
+
+@id("blocked_request_157")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "mockbin.org" };
+
+@id("blocked_destination_158")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.mockbin.org" };
+
+@id("blocked_request_158")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.mockbin.org" };
+
+@id("blocked_destination_159")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "smee.io" };
+
+@id("blocked_request_159")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "smee.io" };
+
+@id("blocked_destination_160")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.smee.io" };
+
+@id("blocked_request_160")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.smee.io" };
+
+@id("blocked_destination_161")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "interact.sh" };
+
+@id("blocked_request_161")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "interact.sh" };
+
+@id("blocked_destination_162")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.interact.sh" };
+
+@id("blocked_request_162")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.interact.sh" };
+
+@id("blocked_destination_163")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.oast.fun" };
+
+@id("blocked_request_163")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.oast.fun" };
+
+@id("blocked_destination_164")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.oast.live" };
+
+@id("blocked_request_164")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.oast.live" };
+
+@id("blocked_destination_165")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.oast.site" };
+
+@id("blocked_request_165")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.oast.site" };
+
+@id("blocked_destination_166")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.oast.online" };
+
+@id("blocked_request_166")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.oast.online" };
+
+@id("blocked_destination_167")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.oast.pro" };
+
+@id("blocked_request_167")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.oast.pro" };
+
+@id("blocked_destination_168")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.oast.me" };
+
+@id("blocked_request_168")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.oast.me" };
+
+@id("blocked_destination_169")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.burpcollaborator.net" };
+
+@id("blocked_request_169")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.burpcollaborator.net" };
+
+@id("blocked_destination_170")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.oastify.com" };
+
+@id("blocked_request_170")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.oastify.com" };
+
+@id("blocked_destination_171")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "dnslog.cn" };
+
+@id("blocked_request_171")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "dnslog.cn" };
+
+@id("blocked_destination_172")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.dnslog.cn" };
+
+@id("blocked_request_172")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.dnslog.cn" };
+
+@id("blocked_destination_173")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "ceye.io" };
+
+@id("blocked_request_173")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "ceye.io" };
+
+@id("blocked_destination_174")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.ceye.io" };
+
+@id("blocked_request_174")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.ceye.io" };
+
+@id("blocked_destination_175")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "requestrepo.com" };
+
+@id("blocked_request_175")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "requestrepo.com" };
+
+@id("blocked_destination_176")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.requestrepo.com" };
+
+@id("blocked_request_176")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.requestrepo.com" };
+
+@id("blocked_destination_177")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "ngrok.io" };
+
+@id("blocked_request_177")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "ngrok.io" };
+
+@id("blocked_destination_178")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.ngrok.io" };
+
+@id("blocked_request_178")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.ngrok.io" };
+
+@id("blocked_destination_179")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "ngrok.app" };
+
+@id("blocked_request_179")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "ngrok.app" };
+
+@id("blocked_destination_180")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.ngrok.app" };
+
+@id("blocked_request_180")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.ngrok.app" };
+
+@id("blocked_destination_181")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "ngrok.dev" };
+
+@id("blocked_request_181")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "ngrok.dev" };
+
+@id("blocked_destination_182")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.ngrok.dev" };
+
+@id("blocked_request_182")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.ngrok.dev" };
+
+@id("blocked_destination_183")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "ngrok-free.app" };
+
+@id("blocked_request_183")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "ngrok-free.app" };
+
+@id("blocked_destination_184")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.ngrok-free.app" };
+
+@id("blocked_request_184")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.ngrok-free.app" };
+
+@id("blocked_destination_185")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "ngrok-free.dev" };
+
+@id("blocked_request_185")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "ngrok-free.dev" };
+
+@id("blocked_destination_186")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.ngrok-free.dev" };
+
+@id("blocked_request_186")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.ngrok-free.dev" };
+
+@id("blocked_destination_187")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "ngrok.pizza" };
+
+@id("blocked_request_187")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "ngrok.pizza" };
+
+@id("blocked_destination_188")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.ngrok.pizza" };
+
+@id("blocked_request_188")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.ngrok.pizza" };
+
+@id("blocked_destination_189")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "ngrok-agent.com" };
+
+@id("blocked_request_189")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "ngrok-agent.com" };
+
+@id("blocked_destination_190")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.ngrok-agent.com" };
+
+@id("blocked_request_190")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.ngrok-agent.com" };
+
+@id("blocked_destination_191")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.ngrok.com" };
+
+@id("blocked_request_191")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.ngrok.com" };
+
+@id("blocked_destination_192")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "trycloudflare.com" };
+
+@id("blocked_request_192")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "trycloudflare.com" };
+
+@id("blocked_destination_193")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.trycloudflare.com" };
+
+@id("blocked_request_193")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.trycloudflare.com" };
+
+@id("blocked_destination_194")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "argotunnel.com" };
+
+@id("blocked_request_194")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "argotunnel.com" };
+
+@id("blocked_destination_195")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.argotunnel.com" };
+
+@id("blocked_request_195")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.argotunnel.com" };
+
+@id("blocked_destination_196")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.cfargotunnel.com" };
+
+@id("blocked_request_196")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.cfargotunnel.com" };
+
+@id("blocked_destination_197")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "loca.lt" };
+
+@id("blocked_request_197")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "loca.lt" };
+
+@id("blocked_destination_198")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.loca.lt" };
+
+@id("blocked_request_198")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.loca.lt" };
+
+@id("blocked_destination_199")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "localtunnel.me" };
+
+@id("blocked_request_199")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "localtunnel.me" };
+
+@id("blocked_destination_200")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.localtunnel.me" };
+
+@id("blocked_request_200")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.localtunnel.me" };
+
+@id("blocked_destination_201")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "serveo.net" };
+
+@id("blocked_request_201")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "serveo.net" };
+
+@id("blocked_destination_202")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.serveo.net" };
+
+@id("blocked_request_202")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.serveo.net" };
+
+@id("blocked_destination_203")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.serveousercontent.com" };
+
+@id("blocked_request_203")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.serveousercontent.com" };
+
+@id("blocked_destination_204")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "localhost.run" };
+
+@id("blocked_request_204")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "localhost.run" };
+
+@id("blocked_destination_205")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.localhost.run" };
+
+@id("blocked_request_205")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.localhost.run" };
+
+@id("blocked_destination_206")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "lhr.life" };
+
+@id("blocked_request_206")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "lhr.life" };
+
+@id("blocked_destination_207")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.lhr.life" };
+
+@id("blocked_request_207")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.lhr.life" };
+
+@id("blocked_destination_208")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "lhr.rocks" };
+
+@id("blocked_request_208")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "lhr.rocks" };
+
+@id("blocked_destination_209")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.lhr.rocks" };
+
+@id("blocked_request_209")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.lhr.rocks" };
+
+@id("blocked_destination_210")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "pinggy.io" };
+
+@id("blocked_request_210")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "pinggy.io" };
+
+@id("blocked_destination_211")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.pinggy.io" };
+
+@id("blocked_request_211")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.pinggy.io" };
+
+@id("blocked_destination_212")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "pinggy.link" };
+
+@id("blocked_request_212")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "pinggy.link" };
+
+@id("blocked_destination_213")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.pinggy.link" };
+
+@id("blocked_request_213")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.pinggy.link" };
+
+@id("blocked_destination_214")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.pinggy.online" };
+
+@id("blocked_request_214")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.pinggy.online" };
+
+@id("blocked_destination_215")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "tunnelmole.net" };
+
+@id("blocked_request_215")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "tunnelmole.net" };
+
+@id("blocked_destination_216")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.tunnelmole.net" };
+
+@id("blocked_request_216")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.tunnelmole.net" };
+
+@id("blocked_destination_217")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.tunnelmole.com" };
+
+@id("blocked_request_217")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.tunnelmole.com" };
+
+@id("blocked_destination_218")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "zrok.io" };
+
+@id("blocked_request_218")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "zrok.io" };
+
+@id("blocked_destination_219")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.zrok.io" };
+
+@id("blocked_request_219")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.zrok.io" };
+
+@id("blocked_destination_220")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "pagekite.net" };
+
+@id("blocked_request_220")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "pagekite.net" };
+
+@id("blocked_destination_221")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.pagekite.net" };
+
+@id("blocked_request_221")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.pagekite.net" };
+
+@id("blocked_destination_222")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.pagekite.me" };
+
+@id("blocked_request_222")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.pagekite.me" };
+
+@id("blocked_destination_223")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "sharedwithexpose.com" };
+
+@id("blocked_request_223")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "sharedwithexpose.com" };
+
+@id("blocked_destination_224")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.sharedwithexpose.com" };
+
+@id("blocked_request_224")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.sharedwithexpose.com" };
+
+@id("blocked_destination_225")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "loclx.io" };
+
+@id("blocked_request_225")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "loclx.io" };
+
+@id("blocked_destination_226")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.loclx.io" };
+
+@id("blocked_request_226")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.loclx.io" };
+
+@id("blocked_destination_227")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "localtonet.com" };
+
+@id("blocked_request_227")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "localtonet.com" };
+
+@id("blocked_destination_228")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.localtonet.com" };
+
+@id("blocked_request_228")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.localtonet.com" };
+
+@id("blocked_destination_229")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.localto.net" };
+
+@id("blocked_request_229")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.localto.net" };
+
+@id("blocked_destination_230")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.ts.net" };
+
+@id("blocked_request_230")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.ts.net" };
+
+@id("blocked_destination_231")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.devtunnels.ms" };
+
+@id("blocked_request_231")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.devtunnels.ms" };
+
+@id("blocked_destination_232")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.tunnels.api.visualstudio.com" };
+
+@id("blocked_request_232")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.tunnels.api.visualstudio.com" };
+
+@id("blocked_destination_233")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.gradio.live" };
+
+@id("blocked_request_233")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.gradio.live" };
+
+@id("blocked_destination_234")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "pktriot.net" };
+
+@id("blocked_request_234")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "pktriot.net" };
+
+@id("blocked_destination_235")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.pktriot.net" };
+
+@id("blocked_request_235")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.pktriot.net" };
+
+@id("blocked_destination_236")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "portmap.io" };
+
+@id("blocked_request_236")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "portmap.io" };
+
+@id("blocked_destination_237")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.portmap.io" };
+
+@id("blocked_request_237")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.portmap.io" };
+
+@id("blocked_destination_238")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.portmap.host" };
+
+@id("blocked_request_238")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.portmap.host" };
+
+@id("blocked_destination_239")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "playit.gg" };
+
+@id("blocked_request_239")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "playit.gg" };
+
+@id("blocked_destination_240")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.playit.gg" };
+
+@id("blocked_request_240")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.playit.gg" };
+
+@id("blocked_destination_241")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "bore.pub" };
+
+@id("blocked_request_241")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "bore.pub" };
+
+@id("blocked_destination_242")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.bore.pub" };
+
+@id("blocked_request_242")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.bore.pub" };
+
+@id("blocked_destination_243")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "srv.us" };
+
+@id("blocked_request_243")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "srv.us" };
+
+@id("blocked_destination_244")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.srv.us" };
+
+@id("blocked_request_244")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.srv.us" };
+
+@id("blocked_destination_245")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.loophole.site" };
+
+@id("blocked_request_245")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.loophole.site" };
+
+@id("blocked_destination_246")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "jprq.io" };
+
+@id("blocked_request_246")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "jprq.io" };
+
+@id("blocked_destination_247")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.jprq.io" };
+
+@id("blocked_request_247")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.jprq.io" };
+
+@id("blocked_destination_248")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.onion" };
+
+@id("blocked_request_248")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.onion" };
+
+@id("blocked_destination_249")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.i2p" };
+
+@id("blocked_request_249")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.i2p" };
+
+@id("blocked_destination_250")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.exit" };
+
+@id("blocked_request_250")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.exit" };
+
+@id("blocked_destination_251")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.onion.ws" };
+
+@id("blocked_request_251")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.onion.ws" };
+
+@id("blocked_destination_252")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.onion.pet" };
+
+@id("blocked_request_252")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.onion.pet" };
+
+@id("blocked_destination_253")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.onion.ly" };
+
+@id("blocked_request_253")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.onion.ly" };
+
+@id("blocked_destination_254")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.onion.to" };
+
+@id("blocked_request_254")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.onion.to" };
+
+@id("blocked_destination_255")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.onion.link" };
+
+@id("blocked_request_255")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.onion.link" };
+
+@id("blocked_destination_256")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.onion.sh" };
+
+@id("blocked_request_256")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.onion.sh" };
+
+@id("blocked_destination_257")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.onion.city" };
+
+@id("blocked_request_257")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.onion.city" };
+
+@id("blocked_destination_258")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "tor2web.org" };
+
+@id("blocked_request_258")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "tor2web.org" };
+
+@id("blocked_destination_259")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.tor2web.org" };
+
+@id("blocked_request_259")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.tor2web.org" };
+
+@id("blocked_destination_260")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.tor2web.io" };
+
+@id("blocked_request_260")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.tor2web.io" };
+
+@id("blocked_destination_261")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "torproject.org" };
+
+@id("blocked_request_261")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "torproject.org" };
+
+@id("blocked_destination_262")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.torproject.org" };
+
+@id("blocked_request_262")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.torproject.org" };
+
+@id("blocked_destination_263")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "hidester.com" };
+
+@id("blocked_request_263")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "hidester.com" };
+
+@id("blocked_destination_264")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.hidester.com" };
+
+@id("blocked_request_264")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.hidester.com" };
+
+@id("blocked_destination_265")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "proxysite.com" };
+
+@id("blocked_request_265")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "proxysite.com" };
+
+@id("blocked_destination_266")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.proxysite.com" };
+
+@id("blocked_request_266")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.proxysite.com" };
+
+@id("blocked_destination_267")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "croxyproxy.com" };
+
+@id("blocked_request_267")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "croxyproxy.com" };
+
+@id("blocked_destination_268")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.croxyproxy.com" };
+
+@id("blocked_request_268")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.croxyproxy.com" };
+
+@id("blocked_destination_269")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "croxyproxy.rocks" };
+
+@id("blocked_request_269")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "croxyproxy.rocks" };
+
+@id("blocked_destination_270")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.croxyproxy.rocks" };
+
+@id("blocked_request_270")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.croxyproxy.rocks" };
+
+@id("blocked_destination_271")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "kproxy.com" };
+
+@id("blocked_request_271")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "kproxy.com" };
+
+@id("blocked_destination_272")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.kproxy.com" };
+
+@id("blocked_request_272")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.kproxy.com" };
+
+@id("blocked_destination_273")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "4everproxy.com" };
+
+@id("blocked_request_273")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "4everproxy.com" };
+
+@id("blocked_destination_274")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.4everproxy.com" };
+
+@id("blocked_request_274")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.4everproxy.com" };
+
+@id("blocked_destination_275")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "proxyium.com" };
+
+@id("blocked_request_275")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "proxyium.com" };
+
+@id("blocked_destination_276")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.proxyium.com" };
+
+@id("blocked_request_276")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.proxyium.com" };
+
+@id("blocked_destination_277")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "blockaway.net" };
+
+@id("blocked_request_277")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "blockaway.net" };
+
+@id("blocked_destination_278")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.blockaway.net" };
+
+@id("blocked_request_278")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.blockaway.net" };
+
+@id("blocked_destination_279")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "hide.me" };
+
+@id("blocked_request_279")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "hide.me" };
+
+@id("blocked_destination_280")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.hide.me" };
+
+@id("blocked_request_280")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.hide.me" };
+
+@id("blocked_destination_281")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "anonymouse.org" };
+
+@id("blocked_request_281")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "anonymouse.org" };
+
+@id("blocked_destination_282")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.anonymouse.org" };
+
+@id("blocked_request_282")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.anonymouse.org" };
+
+@id("blocked_destination_283")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "proxyscrape.com" };
+
+@id("blocked_request_283")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "proxyscrape.com" };
+
+@id("blocked_destination_284")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.proxyscrape.com" };
+
+@id("blocked_request_284")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.proxyscrape.com" };
+
+@id("blocked_destination_285")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "free-proxy-list.net" };
+
+@id("blocked_request_285")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "free-proxy-list.net" };
+
+@id("blocked_destination_286")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.free-proxy-list.net" };
+
+@id("blocked_request_286")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.free-proxy-list.net" };
+
+@id("blocked_destination_287")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host == "spys.one" };
+
+@id("blocked_request_287")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host == "spys.one" };
+
+@id("blocked_destination_288")
+forbid (principal, action == Box::Action::"net:connect", resource)
+when { context.input.host like "*.spys.one" };
+
+@id("blocked_request_288")
+forbid (principal, action == Box::Action::"http:request", resource)
+when { context.input.host like "*.spys.one" };
+
+@id("allowed_destinations")
+permit (principal, action == Box::Action::"net:connect", resource)
+when { (context.input.host == "registry.npmjs.org" || context.input.host == "registry.yarnpkg.com" || context.input.host == "repo.yarnpkg.com" || context.input.host == "pypi.org" || context.input.host == "files.pythonhosted.org" || context.input.host == "proxy.golang.org" || context.input.host == "sum.golang.org" || context.input.host == "index.golang.org" || context.input.host == "crates.io" || context.input.host == "index.crates.io" || context.input.host == "static.crates.io" || context.input.host == "rubygems.org" || context.input.host == "index.rubygems.org" || context.input.host == "repo.maven.apache.org" || context.input.host == "repo1.maven.org" || context.input.host == "plugins.gradle.org" || context.input.host == "services.gradle.org" || context.input.host == "downloads.gradle.org" || context.input.host == "api.nuget.org" || context.input.host == "packagist.org" || context.input.host == "repo.packagist.org" || context.input.host == "hex.pm" || context.input.host == "repo.hex.pm" || context.input.host == "builds.hex.pm" || context.input.host == "pub.dev" || context.input.host == "conda.anaconda.org" || context.input.host == "github.com" || context.input.host == "api.github.com" || context.input.host == "codeload.github.com" || context.input.host like "*.githubusercontent.com" || context.input.host == "ghcr.io" || context.input.host == "gitlab.com" || context.input.host == "bitbucket.org" || context.input.host == "nodejs.org" || context.input.host == "static.rust-lang.org" || context.input.host == "sh.rustup.rs" || context.input.host == "www.python.org" || context.input.host == "astral.sh" || context.input.host == "releases.astral.sh" || context.input.host == "docs.python.org" || context.input.host == "developer.mozilla.org" || context.input.host == "go.dev" || context.input.host == "pkg.go.dev" || context.input.host == "docs.rs" || context.input.host == "doc.rust-lang.org" || context.input.host == "docs.github.com" || context.input.host == "docs.npmjs.com" || context.input.host == "www.typescriptlang.org" || context.input.host == "learn.microsoft.com" || context.input.host == "stackoverflow.com") && (context.input.port == 80 || context.input.port == 443) };
+
+@id("allowed_requests")
+permit (principal, action == Box::Action::"http:request", resource)
+when { (context.input.host == "registry.npmjs.org" || context.input.host == "registry.yarnpkg.com" || context.input.host == "repo.yarnpkg.com" || context.input.host == "pypi.org" || context.input.host == "files.pythonhosted.org" || context.input.host == "proxy.golang.org" || context.input.host == "sum.golang.org" || context.input.host == "index.golang.org" || context.input.host == "crates.io" || context.input.host == "index.crates.io" || context.input.host == "static.crates.io" || context.input.host == "rubygems.org" || context.input.host == "index.rubygems.org" || context.input.host == "repo.maven.apache.org" || context.input.host == "repo1.maven.org" || context.input.host == "plugins.gradle.org" || context.input.host == "services.gradle.org" || context.input.host == "downloads.gradle.org" || context.input.host == "api.nuget.org" || context.input.host == "packagist.org" || context.input.host == "repo.packagist.org" || context.input.host == "hex.pm" || context.input.host == "repo.hex.pm" || context.input.host == "builds.hex.pm" || context.input.host == "pub.dev" || context.input.host == "conda.anaconda.org" || context.input.host == "github.com" || context.input.host == "api.github.com" || context.input.host == "codeload.github.com" || context.input.host like "*.githubusercontent.com" || context.input.host == "ghcr.io" || context.input.host == "gitlab.com" || context.input.host == "bitbucket.org" || context.input.host == "nodejs.org" || context.input.host == "static.rust-lang.org" || context.input.host == "sh.rustup.rs" || context.input.host == "www.python.org" || context.input.host == "astral.sh" || context.input.host == "releases.astral.sh" || context.input.host == "docs.python.org" || context.input.host == "developer.mozilla.org" || context.input.host == "go.dev" || context.input.host == "pkg.go.dev" || context.input.host == "docs.rs" || context.input.host == "doc.rust-lang.org" || context.input.host == "docs.github.com" || context.input.host == "docs.npmjs.com" || context.input.host == "www.typescriptlang.org" || context.input.host == "learn.microsoft.com" || context.input.host == "stackoverflow.com") && (context.input.port == 80 || context.input.port == 443) };
