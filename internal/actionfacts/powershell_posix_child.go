@@ -60,3 +60,32 @@ func HasPowerShellPOSIXLauncher(facts Facts) bool {
 	}
 	return false
 }
+
+// PowerShellPOSIXChildUnread reports a shell launcher whose body was not
+// recovered as a child command. It is an unknown execution body, not an
+// empty or successfully modeled shell action.
+func PowerShellPOSIXChildUnread(facts Facts) bool {
+	if !HasPowerShellPOSIXLauncher(facts) {
+		return false
+	}
+	for _, parent := range facts.Commands {
+		if parent.ParentCommandID != 0 || parent.Dialect != DialectPowerShell {
+			continue
+		}
+		program := strings.TrimSuffix(strings.ToLower(parent.Executable), ".exe")
+		if program != "bash" && program != "sh" {
+			continue
+		}
+		found := false
+		for _, child := range facts.Commands {
+			if child.ParentCommandID == parent.ID && child.Dialect == DialectPOSIX {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return true
+		}
+	}
+	return false
+}
