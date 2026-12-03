@@ -12,15 +12,9 @@ keywords:
   - SSRF guard
 ---
 
-<Callout title="Shell examples">
-The shell examples require Bash. On native Windows, use Git Bash or WSL; PowerShell uses different continuation and environment-variable syntax.
-</Callout>
+A webhook notifier posts a chat or incident message when an event meets your minimum severity. Notifiers are separate from telemetry destinations: they filter by severity, deduplicate, and format the message for the receiver. To export every event as JSON Lines to a SIEM instead, add an `http_jsonl` destination with `defenseclaw setup observability add webhook`.
 
-<Callout title="Notifiers and telemetry destinations">
-A webhook notifier posts a chat or incident message when an event meets your minimum severity. Notifiers are separate from telemetry destinations: they filter by severity, deduplicate, and format the message for the receiver.
-
-To export every event as JSON Lines to a SIEM instead, add an `http_jsonl` destination with `defenseclaw setup observability add webhook`.
-</Callout>
+The shell examples use Bash. On native Windows, use Git Bash or WSL.
 
 ## The four webhook types
 
@@ -179,8 +173,6 @@ Send a real test event. Each call uses a new event ID, so receivers do not dedup
 defenseclaw setup webhook test slack-alerts
 ```
 
-{/* needs-live-capture: delivery result from a real receiver */}
-
 ### Check it worked
 
 ```bash
@@ -213,4 +205,4 @@ defenseclaw setup webhook remove slack-alerts --yes
 ## See also
 
 - [Send to Splunk](/docs/observability/splunk): export every event, with no severity floor.
-- [Alert runbooks](/docs/observability#alert-runbooks)
+- [Alert runbooks](/docs/observability/runbooks)

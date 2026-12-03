@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Contracts for the Tetragon fleet examples (packaging/mdm/linux/examples/tetragon).
 
-The guide at docs-site/content/docs/enterprise/tetragon.mdx embeds these files
+The guide at docs-site/content/docs/enterprise/tetragon/automation.mdx embeds these files
 verbatim. These checks keep them honest: they parse, the config template renders
 for every ring and fits the config schema, every DefenseClaw command they run is
 documented in the CLI reference, the fleet script summarizes correctly against a
@@ -26,7 +26,9 @@ yaml = pytest.importorskip("yaml")
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = ROOT / "packaging" / "mdm" / "linux" / "examples" / "tetragon"
-GUIDE = ROOT / "docs-site" / "content" / "docs" / "enterprise" / "tetragon.mdx"
+GUIDE = ROOT / "docs-site" / "content" / "docs" / "enterprise" / "tetragon" / "index.mdx"
+# The example files are embedded on the automation page.
+AUTOMATION = ROOT / "docs-site" / "content" / "docs" / "enterprise" / "tetragon" / "automation.mdx"
 CLI_REFERENCE = ROOT / "docs-site" / "content" / "docs" / "reference" / "cli.mdx"
 SCHEMA = ROOT / "schemas" / "config" / "v8" / "defenseclaw-config.schema.json"
 
@@ -240,17 +242,21 @@ def test_every_gateway_command_and_flag_is_documented_in_the_cli_reference() -> 
 
 def _guide_fences() -> dict[str, list[str]]:
     fences: dict[str, list[str]] = {}
-    for match in re.finditer(r"^```[\w-]* title=\"([^\"]+)\"\n(.*?)\n```$", _text(GUIDE), re.MULTILINE | re.DOTALL):
-        fences.setdefault(match.group(1), []).append(match.group(2) + "\n")
+    for page in (GUIDE, AUTOMATION):
+        for match in re.finditer(r"^```[\w-]* title=\"([^\"]+)\"\n(.*?)\n```$", _text(page), re.MULTILINE | re.DOTALL):
+            fences.setdefault(match.group(1), []).append(match.group(2) + "\n")
     return fences
 
 
 def test_the_guide_shows_exactly_what_the_example_files_contain() -> None:
     fences = _guide_fences()
     for name in ALL_FILES:
-        assert name in fences, f"{GUIDE.name} does not show {name} (a code block titled {name!r})"
+        assert name in fences, f"{AUTOMATION.name} does not show {name} (a code block titled {name!r})"
         for block in fences[name]:
-            assert block == _text(EXAMPLES / name), f"the block titled {name!r} differs from the file"
+            # The page shows a placeholder where the shipped example has a sample
+            # digest (no real-looking value in public copy); nothing else differs.
+            shown = block.replace("sha256:<digest>", "sha256:720bcdb296c7")
+            assert shown == _text(EXAMPLES / name), f"the block titled {name!r} differs from the file"
 
 
 # Per-user burn-in toward enforce as `tetragon verify --json` reports it: the

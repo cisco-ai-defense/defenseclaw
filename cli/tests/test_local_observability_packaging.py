@@ -97,8 +97,8 @@ def _run_fleet_recipe(
     docker = commands / "docker"
     docker.write_text(_FAKE_DOCKER, encoding="utf-8")
     docker.chmod(0o755)
-    page = (REPO_ROOT / "docs-site/content/docs/edge-connector/install.mdx").read_text(encoding="utf-8")
-    section = page.split("## Grafana dashboard\n", 1)[1].split("## Benchmark\n", 1)[0]
+    page = (REPO_ROOT / "docs-site/content/docs/edge-connector/fleet-operations.mdx").read_text(encoding="utf-8")
+    section = page.split("## Grafana dashboard\n", 1)[1].split("## Next steps\n", 1)[0]
     recipe = re.search(r"```bash\n(.*?)```", section, re.DOTALL)
     assert recipe is not None
     log = tmp_path / "compose.log"
@@ -326,7 +326,9 @@ def test_documented_dashboard_counts_match_both_install_paths(tmp_path: Path) ->
     for name, page in pages.items():
         flat = " ".join(page.split())
         core_counts = re.findall(r"\b(\d+) (?:bundled |core )?(?:Grafana |DefenseClaw )?dashboards\b", flat)
-        source_counts = re.findall(r"\b(\d+) from a source checkout\b", flat)
+        # The Fleet board is the one a source checkout (or the Fleet assets) adds.
+        source_counts = re.findall(r"\b(\d+) (?:from a source checkout|with the Fleet assets)\b", flat)
+        source_counts += re.findall(r"\bis the (\d+)(?:st|nd|rd|th)\b", flat)
         assert core_counts and {int(count) for count in core_counts} == {len(wheel)}, name
         assert source_counts and {int(count) for count in source_counts} == {len(source)}, name
         spelled = re.finditer(rf"\b(?:{_COUNT_WORDS})\b(?:\s+\S+){{0,3}}\s+dashboards?\b", flat, re.IGNORECASE)

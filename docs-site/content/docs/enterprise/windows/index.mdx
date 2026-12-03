@@ -1,0 +1,550 @@
+---
+title: Windows standalone deployment
+description: Install the standalone DefenseClaw enterprise services on Windows x64 with the Setup program, check the result, and remove them.
+keywords:
+  - DefenseClaw Windows enterprise
+  - standalone profile
+  - DefenseClawSetup-Enterprise-Standalone-x64.exe
+  - PowerShell 7
+  - Windows services
+---
+
+The standalone profile installs DefenseClaw machine-wide on Windows x64 as four
+Windows services. Standard users cannot stop
+the services or change the config, and the hook guardian restores DefenseClaw's
+hooks if a user removes them. Terms are in [Concepts](/docs/enterprise/concepts).
+
+<Callout title="Deploying with an MDM?">
+This page installs on one computer from an administrator shell. For a fleet, start
+with [Install with an MDM](/docs/enterprise/mdm): it uses the same Setup and config.
+</Callout>
+
+## Requirements
+
+| Requirement | Detail |
+| --- | --- |
+| Windows | Native Windows x64. ARM64 (including x64 emulation) and 32-bit are refused |
+| PowerShell 7 | A stable PowerShell 7 x64 from Microsoft's MSI, found through `HKLM\SOFTWARE\Microsoft\PowerShellCore\InstalledVersions`. `PATH` is ignored. Without it the run stops with `powershell7_required` |
+| Language mode | FullLanguage. Under WDAC or AppLocker, allow `C:\Program Files\Cisco\DefenseClaw` and everything under it by path (the release is not code-signed, so a publisher rule cannot match it), or the run stops with `powershell_constrained_language` |
+| Execution policy | A machine policy such as `AllSigned` set by Group Policy overrides the bypass Setup passes and the run stops with `powershell_execution_policy`. Set the policy to `RemoteSigned` or `Unrestricted` for the computer |
+| Privileges | An elevated administrator token, or SYSTEM |
+| Disk | About three copies of the Setup payload plus 256 MB free on the ProgramData volume |
+| User sessions | Users enroll while signed in at the console or over Remote Desktop. Accounts that only use SSH, scheduled tasks or `runas` are never enrolled |
+
+## Layout
+
+| Item | Path |
+| --- | --- |
+| Binaries | `C:\Program Files\Cisco\DefenseClaw\bin` |
+| Config | `C:\ProgramData\Cisco\DefenseClaw\etc\config.yaml` |
+| Service logs | `C:\ProgramData\Cisco\DefenseClaw\logs` |
+| Lifecycle log | `%WINDIR%\Logs\DefenseClaw\enterprise-lifecycle.log` |
+
+The four services are `DefenseClawGateway` (policy engine and hook API on
+`127.0.0.1:18970`), `DefenseClawHookGuardian`, `DefenseClawHookEnumerator` and
+`DefenseClawSensorHelper`. Every path, registry value and service identity is in
+the [Windows reference](/docs/enterprise/windows/reference#layout).
+
+<Flow
+  direction="TB"
+  caption="Windows. The hook calls the gateway on 127.0.0.1:18970. Before it sends any bytes, it checks that the process behind the connection is the one the Service Control Manager reports for DefenseClawGateway. The hook's credential is bound to the user's SID, so the gateway knows who is calling."
+>
+  <Zone id="w0" label="Z0 · Admin and OS (SYSTEM)" tone="trusted">
+    <Node id="scm" kind="generic">{`Service Control Manager\nknows the gateway's PID`}</Node>
+  </Zone>
+  <Zone id="w4" label="Z4 · User session (the user)" tone="untrusted">
+    <Node id="agent" kind="agent">{`AI agent\nruns as the user`}</Node>
+    <Node id="hook" kind="connector">{`defenseclaw-hook.exe\nchecks the listener`}</Node>
+  </Zone>
+  <Zone id="w2" label="Z2 · Gateway (restricted LocalSystem)" tone="restricted">
+    <Node id="gw" kind="gateway">{`Gateway\nallows or blocks`}</Node>
+  </Zone>
+  <Edge from="scm" to="gw" label="starts" />
+  <Edge from="agent" to="hook" label="runs per tool call" />
+  <Edge from="hook" to="gw" label="asks over loopback TCP" />
+</Flow>
+
+## Install
+
+Five steps: check the release, write the config, run Setup, then optionally add
+the AI Defense key and the LLM judge.
+
+<Steps>
+
+<Step>
+
+### 1. Get and check the release
+
+Download `DefenseClawSetup-Enterprise-Standalone-x64.exe`, `checksums.txt` and
+`checksums.txt.bundle` from one GitHub release. The Setup is not code-signed in this
+release: pin it by its SHA-256 from the cosign-signed `checksums.txt`.
+
+Verify the signature with
+[cosign](https://docs.sigstore.dev/cosign/system_config/installation/), then
+compare the Setup's hash with its line in the list. Keep the hash: MDM recipes pin it.
+
+```powershell
+cosign verify-blob --bundle checksums.txt.bundle `
+  --certificate-identity 'https://github.com/cisco-ai-defense/defenseclaw/.github/workflows/release.yaml@refs/heads/main' `
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' `
+  checksums.txt
+(Get-FileHash .\DefenseClawSetup-Enterprise-Standalone-x64.exe -Algorithm SHA256).Hash.ToLower()
+Select-String -Path .\checksums.txt -Pattern 'DefenseClawSetup-Enterprise-Standalone-x64\.exe$'
+```
+
+</Step>
+
+<Step>
+
+### 2. Write the config
+
+This protects Codex and Claude Code in observe mode:
+
+```yaml title="config.yaml"
+config_version: 9
+deployment_mode: managed_enterprise
+enterprise:
+  profile: standalone
+gateway:
+  api_bind: 127.0.0.1
+  api_port: 18970
+guardrail:
+  enabled: true
+  mode: observe
+  connectors:
+    codex: {}
+    claudecode: {}
+```
+
+- Each key under `guardrail.connectors` turns on one agent. With none, `status`
+  warns `no_connectors_enabled` and `verify` fails
+  ([Configuration](/docs/enterprise/configuration)).
+- Pick `gateway.api_port` before the first install. Every user's hooks are bound
+  to it, so changing it later means uninstall and install again.
+- The file may be at most 4 MiB and 65,536 YAML nodes
+  ([limits](/docs/enterprise/configuration#where-the-config-lives)).
+- Quote Windows paths with single quotes in YAML.
+- A custom rule pack needs extra setup: see
+  [Rule packs](/docs/enterprise/windows/reference#rule-packs). `rule_pack: strict` and
+  `permissive` need no other setting.
+
+Setup takes the config only from an absolute local path that standard users
+cannot change. Stage it in a folder you own:
+
+```powershell
+$Stage = 'C:\ProgramData\DefenseClaw-Staging'
+New-Item -ItemType Directory -Path $Stage -Force | Out-Null
+icacls $Stage /setowner '*S-1-5-32-544' /T /C | Out-Null
+icacls $Stage /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+Copy-Item .\config.yaml "$Stage\config.yaml"
+```
+
+Setup checks the config with the gateway's own compiler before it changes
+anything, and names the line when it cannot load it.
+
+</Step>
+
+<Step>
+
+### 3. Run Setup
+
+From an elevated PowerShell session:
+
+```powershell
+& .\DefenseClawSetup-Enterprise-Standalone-x64.exe /ensure "CONFIG=$Stage\config.yaml" JSON=1
+$LASTEXITCODE
+```
+
+`/ensure` installs, upgrades, re-applies a changed config or repairs, and
+otherwise does nothing.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Success, or nothing to do |
+| `1603` | Failed and rolled back |
+| `1618` | Another run holds the lock, or a program holds a file open. Retry |
+| `1639` | Invalid arguments or config. Retrying does not help |
+
+Every action and property is in
+[Setup actions and properties](/docs/enterprise/windows/reference#setup-actions-and-properties).
+
+An agent reads its hooks when it starts. A session opened before the install runs
+without DefenseClaw until it restarts; the result names each one with
+`agent_sessions_restart_required`.
+
+</Step>
+
+<Step>
+
+### 4. Add the AI Defense key
+
+Without a key the local policy engine decides alone. To add Cisco AI Defense, set
+`enterprise.inspection.ai_defense.enabled: true` and
+`credential: ai-defense-api-key` in the config and run `/ensure`. Then store the
+key from an elevated prompt:
+
+```powershell
+& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise secret set `
+  --name ai-defense-api-key --from-file "$Stage\ai-defense.key" --json
+Remove-Item "$Stage\ai-defense.key"
+```
+
+The deployment must be installed first. Rotation is in
+[AI Defense key](/docs/enterprise/ai-defense-key).
+
+</Step>
+
+<Step>
+
+### 5. Add the LLM judge
+
+The gateway service has no user environment, so it never reads
+`llm.api_key_env`. Name a protected credential in the config, run `/ensure`, and
+store the key the same way:
+
+```yaml title="config.yaml (excerpt)"
+llm:
+  model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+  region: us-east-1
+guardrail:
+  judge:
+    enabled: true
+    hook_connectors: [claudecode, codex]
+enterprise:
+  profile: standalone
+  inspection:
+    llm:
+      credential: llm-judge
+```
+
+```powershell
+& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise secret set `
+  --name llm-judge --from-file "$Stage\llm.key" --json
+```
+
+Until you store the key, `status`, `verify` and the Setup result warn
+`credential_missing`. The skill and MCP scanners use the same credential.
+
+</Step>
+
+</Steps>
+
+## Verify the install
+
+From an elevated PowerShell 7 session:
+
+```powershell
+$Cli = 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe'
+& $Cli enterprise windows status --profile standalone --json
+& $Cli enterprise windows verify --profile standalone --json
+Get-Service DefenseClaw* | Format-Table Name, Status, StartType
+```
+
+```text title="Expected Get-Service output"
+Name                      Status  StartType
+----                      ------  ---------
+DefenseClawGateway        Running Automatic
+DefenseClawHookEnumerator Running Automatic
+DefenseClawHookGuardian   Running Automatic
+DefenseClawSensorHelper   Running Automatic
+```
+
+`status` reports the state. `verify` also checks every file, permission, service
+and hook, and exits nonzero when anything fails. Healthy values:
+
+| Field | Healthy value |
+| --- | --- |
+| `ok`, `errors` | `true`, empty |
+| `installed_version` | The version you deployed |
+| `readiness` | `gateway`, `guardian`, `enumerator` and `sensor_helper` all `true` |
+| `coverage_complete` | `true` |
+| `security_complete` | `false` with Codex, Claude Code or another connector whose hook process can fail open: `hook_process_fail_open` says a stopped, killed or timed-out pre-tool hook can let a tool run. Other warnings can also set it `false`. With Claude Code it also needs an [attestation](#claude-code-attestation) |
+| `enrollment.targets` | One entry per user and connector. `0` means nobody is protected yet |
+| `policy` | `applied` is `true`; `effective_digest` identifies the config ([Operate](/docs/enterprise/operations)) |
+
+Add/Remove Programs lists **Cisco DefenseClaw Enterprise**. The `DefenseClaw`
+event log (Event Viewer > Applications and Services Logs > DefenseClaw) has one
+entry per lifecycle run. An event lists only error and warning codes; the text is
+in the lifecycle log line with the same record. Event IDs and how to check that
+entries are genuine (`enterprise windows events`) are in
+[Operate](/docs/enterprise/operations).
+
+### A user's own status
+
+`defenseclaw status` shows an account's own protection only in a PowerShell
+prompt that is not elevated. Setup puts no DefenseClaw command on `PATH`, so use
+the full path. Sign in as the standard account and run:
+
+```powershell
+& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' status
+```
+
+In a Command Prompt quote the path with double quotes instead of `&`. An elevated
+prompt, and every prompt of the built-in Administrator account, gets the
+administrator's commands. To check one account's agents from there:
+
+```powershell title="Elevated PowerShell prompt"
+& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise policy show --user <account>
+```
+
+Quote an account name with a space or an apostrophe as PowerShell does:
+`--user 'John Smith'`, `--user 'O''Brien'`.
+
+### Claude Code attestation
+
+With Claude Code enabled, `security_complete` needs an administrator to attest
+that Claude Code runs DefenseClaw's managed hooks. On Windows, at least one of
+Codex, Claude Code or Cursor must be enabled, and no agent may be reported as
+`agent_unprotected` or `hook_contract_unverified`.
+
+1. Install. `security_complete` is `false` at this point.
+2. In an enrolled user's own session, start Claude Code and have it make one tool
+   call. From an elevated prompt, check that the gateway recorded it:
+
+   ```powershell
+   & $Cli audit export --connector claudecode -o "$Stage\audit-claudecode.jsonl"
+   ```
+
+   The export can hold prompt and tool content, so keep it in `$Stage`.
+
+3. Record the attestation:
+
+   ```powershell
+   & $Cli enterprise windows repair --profile standalone --attest-claude-effective-policy --json
+   ```
+
+   The Setup form is `/repair ATTESTCLAUDEEFFECTIVEPOLICY=1 JSON=1`.
+
+What to know:
+
+- DefenseClaw records the attestation as you give it; it does not run Claude Code.
+- It is a repair: for a short time every user's agents are refused
+  (`enterprise_managed_gateway_not_running`). Plan it in the same maintenance
+  window as the upgrade it follows.
+- The record is bound to the installed Claude Code policy file and hook binary,
+  so every upgrade makes it stale until you repeat steps 2 and 3. Computers on the
+  same release have the same binding, so an MDM can check one reference computer
+  and push the Setup form to the others.
+- It proves the installed policy path, not that the user's hook process runs to
+  completion. `security_complete` stays `false` with `hook_process_fail_open`
+  while Codex or Claude Code is enabled.
+
+The guardian writes a user's registrations only while that user has an active
+(connected) session. Agents the enumerator found but could not enroll
+(`hook_contract_unverified`, `agent_unprotected`) make `security_complete`
+`false`, but `verify` and MDM detection still pass while the machine policy is
+complete ([Enrollment](/docs/enterprise/enrollment)).
+
+Configured Claude Code, Codex and Cursor machine hooks stay installed before the
+first enrollment and after the last enrolled user is removed. Even with zero
+enrolled users, an unenrolled account's hook calls are refused
+([Machine policy](/docs/enterprise/machine-policy)).
+
+## Inspect machine policy
+
+Run from an elevated prompt or as LocalSystem:
+
+```powershell title="Elevated Administrator prompt"
+& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise policy show
+& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise policy verify
+```
+
+`show` lists each connector's route, lock and coverage. `verify` exits `1` while
+coverage is incomplete. `policy verify --live` is not available on Windows.
+
+A missing machine policy is a protection failure, even with zero enrolled users.
+Stop the affected agent with application control, fix the reported cause, run
+`enterprise policy verify` and then one of these from an elevated PowerShell prompt:
+
+```powershell title="Elevated PowerShell prompt"
+& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise windows reconcile --profile standalone
+& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise windows repair --profile standalone
+```
+
+A missing hook executable is also a protection failure for Claude Code, Codex,
+Cursor and Copilot while their machine policy files stay installed. Stop agent
+use, repair the installation, and require
+`enterprise windows verify --profile standalone --json` to pass before allowing
+agent use.
+
+With `managed_hooks_only: enforce` (the default) the Claude Code drop-in
+`C:\Program Files\ClaudeCode\managed-settings.d\90-defenseclaw.json` sets
+`allowManagedHooksOnly: true`. Claude Code applies drop-ins in name order, so a
+later file that sets it to `false` turns the lock off; `policy verify` and
+`enterprise windows verify` report that file.
+
+`status` and `verify` inspect stored policy. To see that an agent runs its hooks,
+make a tool call from the user's session and read it with
+[`audit export`](/docs/enterprise/windows/reference#review-the-audit-log).
+
+## Per-user installs
+
+On a computer with the standalone deployment the per-user product refuses to run:
+
+| Per-user action | What happens |
+| --- | --- |
+| `install.ps1` | Refuses when the marker key exists, or when `DisableSelfUpdate` under `HKLM\SOFTWARE\Policies\Cisco\DefenseClaw` is nonzero |
+| `defenseclaw upgrade`, `defenseclaw rollback` | Refuse when the marker key exists |
+| Per-user gateway | Refuses to start. `defenseclaw-gateway stop`, `start` and `restart` refuse too, and name `status` and `enterprise windows repair --profile standalone` as the way to restart the managed gateway |
+
+Nothing migrates a per-user install. Before you deploy, have each user run
+`defenseclaw uninstall --all --binaries --yes`. A user who set up Claude Cowork
+also removes the DefenseClaw plugin in Claude Desktop (**Customize > Plugins**,
+then **...** on DefenseClaw, **Remove**); until then Cowork tool calls are blocked.
+
+<Accordions>
+<Accordion title="A user still has a per-user .defenseclaw folder">
+
+Setup does not adopt a `%USERPROFILE%\.defenseclaw` folder a per-user install left.
+Install, upgrade and repair leave that one user out, unprotected, and finish for
+the others. The output names the user and folder in `target_runtime_profile_skipped`.
+
+**Fix.** Have the user run `defenseclaw uninstall --all --binaries --yes`. The
+guardian enrolls the user once the folder is gone.
+
+**Check.** A first install where every enrolled profile holds such a folder stops
+in seconds and names the folder. So does any install with
+`DEFENSECLAW_MANAGED_TRUST_STRICT_ANCESTORS` set. A folder the account created
+itself without a per-user product is taken over.
+
+</Accordion>
+<Accordion title="A link or junction at the user's .defenseclaw or hooks folder">
+
+A link the account made is moved aside when the account enrolls, without opening
+what it names. Until that account signs in it stays pending
+(`enrollment_pending_account_link`); a first install stops before it changes
+anything and names the link. A link the account does not own, such as one an
+administrator made, is never followed or moved: that account is left out
+(`enrollment_skipped_account_link`).
+
+**Fix.** Remove the link (`rmdir` on a junction removes only the link) and run Setup again.
+
+</Accordion>
+<Accordion title="api_port_held">
+
+A running per-user gateway holds the API port.
+
+**Fix.** Have the user uninstall the per-user product, then run Setup again.
+
+</Accordion>
+<Accordion title="Installing the per-user product after the managed deployment is removed">
+
+The first `defenseclaw init` moves files a managed install left in
+`%USERPROFILE%\.defenseclaw` to `%USERPROFILE%\.defenseclaw-managed-leftovers-<UTC time>`
+and says so in the **Managed leftovers** row. It moves only entries that still
+carry the managed access list, and nothing once the folder has a `config.yaml`,
+`.env` or `audit.db`. It never reads or reuses them.
+
+**Fix.** Delete that folder when it is no longer needed. If init names an entry it
+cannot move, move it out or have an administrator delete it, then run
+`defenseclaw init` again. See [Uninstall and preserved state](/docs/get-started/windows).
+
+</Accordion>
+</Accordions>
+
+## Connectors on Windows
+
+| Connector | Route on Windows | Notes |
+| --- | --- | --- |
+| Codex | Machine policy | Codex requirements file. DefenseClaw always sets `allow_managed_hooks_only = true`; an administrator value of `false` fails the run |
+| Claude Code | Machine policy | Managed-settings drop-in with DefenseClaw's hooks and, under `managed_hooks_only: enforce`, the `allowManagedHooksOnly` lock. `preserve` leaves the lock out and turns the foreign-hook guard on. An `HKLM\SOFTWARE\Policies\ClaudeCode\Settings` value is refused unless it sets `"managedSourcesBehavior": "merge"`, holds only source-control keys or carries DefenseClaw's hook matrix ([Machine policy](/docs/enterprise/machine-policy#windows-differences)) |
+| Cursor | Machine policy | Cursor enterprise hooks |
+| GitHub Copilot | Machine policy | `%ProgramData%\GitHub\Copilot\policy.d`, plus a per-user hook runtime |
+| OpenCode | Machine policy | `%ProgramData%\opencode` loads the managed plugin, plus a per-user hook runtime. Falls back to the per-user plugin while the managed plugin is not in force |
+| Antigravity, Devin, Hermes | Per user | The guardian registers `defenseclaw-hook.exe` in each user's agent config |
+| Amp | Per user | An in-agent plugin that calls the gateway after the listener proves it can derive the user's credential |
+| Kiro | Per user | The guardian writes `defenseclaw-hook.exe` into each user's `%USERPROFILE%\.kiro\hooks\defenseclaw.json` (Kiro IDE 1.0.182 and later, `kiro-cli --v3`) and the CLI 2.x `defenseclaw` agent (kiro-cli 2.27.1 and later). An older CLI beside a supported IDE is reported as unprotected; one enrolled at 2.24.1 to 2.26.x is reported uncovered and `verify` fails. A kiro-cli that has never run is `hook_contract_unverified` until its first run ([Kiro](/docs/connectors/kiro)) |
+| OpenClaw, ZeptoClaw | Not managed | The enumerator writes no targets for them |
+
+See [Machine policy](/docs/enterprise/machine-policy) and
+[Foreign-hook guard](/docs/enterprise/foreign-hook-guard).
+
+### Windows platform limit: a held Codex requirements file
+
+Codex reads `C:\ProgramData\OpenAI\Codex\requirements.toml` as each user, so every
+user can read it, and so can hold it open. While it is held, Windows does not let
+DefenseClaw replace it, so Codex policy updates wait. The policy already in place
+stays in effect.
+
+- Status names the holding process (`codex_requirements_held`).
+- If the holder lets go within 30 seconds, the running command applies the update.
+  Otherwise the guardian applies it at its next pass, about a minute later.
+- A failed Setup run needs the administrator to run it again.
+
+## Claude Cowork
+
+Claude Cowork runs its agent loop on the computer, with the Claude Code engine
+that Claude Desktop bundles. The Claude Code drop-in
+(`C:\Program Files\ClaudeCode\managed-settings.d\90-defenseclaw.json`) covers it,
+and there is nothing to configure for Cowork itself.
+
+| Item | Windows |
+| --- | --- |
+| Behavior | Cowork's hook calls reach the gateway with surface `cowork`, and administrator deny rules apply (for example to `mcp__workspace__bash`). A read of a `.env` file is not blocked; deny the path at `PreToolUse` ([Secrets in tool results](/docs/connectors/claudecode#secrets-in-tool-results)). An account that has only Claude Desktop is enrolled. How `managed_hooks_only` treats Cowork plugin hooks on Windows is **Preview** |
+| Engine folder | `claude-code\<version>\` in the user's Claude Desktop data folder: `%APPDATA%\Claude`, `%LOCALAPPDATA%\Claude-Data\claude_<id>` for the Microsoft Store app, or `%LOCALAPPDATA%\Claude-3p` for third-party inference. DefenseClaw trusts it by an Authenticode signature by `Anthropic, PBC` (or `Anthropic PBC`) on `claude.exe` whose file version equals the folder |
+| If the engine is not identified | The surface is reported `surface_unverified`. That does not block by default |
+| Shell | Runs in the Cowork Linux VM, so the POSIX shell rules apply |
+| `status` and `verify` | Print a `cowork` line, each enrolled account's last Cowork event and its Claude Desktop data folders with the newest engine build and its trust (JSON `cowork.claude_desktop`). The per-account lines need an elevated session |
+
+See [Claude Cowork](/docs/connectors/cowork) for tools and limits. To watch inside
+the Cowork VM as well, turn on the [Cowork VM sensor](/docs/connectors/cowork/vm-sensor)
+with `enterprise.cowork_vm_sensor`.
+
+## Limits
+
+- **Sandboxes do not run on Windows.** A person whose guardrail profile requires
+  one is refused when Claude Code or Codex starts (`os_unsupported`). Keep
+  `required_for` out of the profiles of people who work on Windows
+  ([Windows computers](/docs/enterprise/sandboxes#windows-computers)).
+- **WSL.** An agent inside a WSL 2 distribution is outside DefenseClaw's Windows
+  policy. The standalone profile turns WSL sessions off where a vendor documents a
+  control ([Agent sessions in WSL](/docs/enterprise/windows/reference#agent-sessions-in-wsl)).
+- **Assets in user profiles.** The gateway skips enrolled users' profile roots.
+  Skills and plugins there are judged at the hook, not install-scanned
+  ([Scanning on managed hosts](/docs/enterprise/managed-scanning)).
+- **The upgrade start check does not run as the enrolled user.** An application
+  control rule aimed at one user or group can block the new hook later
+  ([The hook during an upgrade](/docs/enterprise/windows/upgrade-remove#the-hook-during-an-upgrade)).
+
+## Repair of a loosened file access list (Preview)
+
+**Preview.** When only the access list on DefenseClaw's Claude Code drop-in, Codex `requirements.toml`, or `config.yaml` lets another account write it, the guardian or lifecycle restores the administrator-only access list if the content still matches the last version DefenseClaw wrote. The repair logs a `rights_only_heal` action and a high-severity `rights-only-heal` audit record naming the file and the account the change let in. Changed content, a loosened parent folder, a link, or a file held open for writing remains refused; the error names the file and the fix.
+
+## Upgrade
+
+Run `/ensure` with the newer Setup. It upgrades in place and keeps the config and
+state, and refuses an older version (`downgrade_refused`). How the hook is
+switched is in [Upgrade and remove on Windows](/docs/enterprise/windows/upgrade-remove#upgrade);
+fleet upgrade and rollback are in [Lifecycle](/docs/enterprise/lifecycle).
+
+## Remove
+
+Run Setup as LocalSystem so it can also clean each user's registrations:
+
+```powershell
+& .\DefenseClawSetup-Enterprise-Standalone-x64.exe /uninstall JSON=1
+& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise windows uninstall --profile standalone --json
+```
+
+Add `PURGE=1` to Setup (or `--purge` to the CLI) to remove each enrolled account's
+per-user data too. What each removes, what stays and what to do when an
+uninstall stops are in
+[Upgrade and remove on Windows](/docs/enterprise/windows/upgrade-remove#remove).
+
+## Recover a pending transaction
+
+If a failed run cannot roll back, the result reports `transaction_pending: true`
+and users' agents block until it is recovered. Run Setup `/ensure` as LocalSystem
+([steps](/docs/enterprise/windows/reference#recover-a-pending-transaction)).
+
+## More reference
+
+| Topic | Where |
+| --- | --- |
+| Setup properties, timeouts, exit codes | [Setup actions and properties](/docs/enterprise/windows/reference#setup-actions-and-properties) |
+| Custom, strict and permissive rule packs | [Rule packs](/docs/enterprise/windows/reference#rule-packs) |
+| Signed and hash-pinned payloads, `ALLOWEDSIGNERS=` | [Payload trust](/docs/enterprise/windows/reference#payload-trust) |
+| Run Setup as LocalSystem without an MDM | [Run Setup as LocalSystem](/docs/enterprise/windows/reference#run-setup-as-localsystem) |
+| Audit export and AI Discovery | [Review the audit log](/docs/enterprise/windows/reference#review-the-audit-log), [Review AI Discovery](/docs/enterprise/windows/reference#review-ai-discovery) |
+| Skill, MCP and plugin scanning | [Scanning on managed hosts](/docs/enterprise/managed-scanning) |
+| Error and warning codes | [Troubleshooting](/docs/enterprise/troubleshooting) |

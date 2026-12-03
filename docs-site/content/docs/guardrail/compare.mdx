@@ -1,0 +1,111 @@
+---
+title: DefenseClaw compared with other guardrails
+description: Compare DefenseClaw with LlamaFirewall, LLM Guard, NeMo Guardrails, Guardrails AI, Invariant, CodeShield and guard models, with links to benchmark results.
+keywords:
+  - DefenseClaw vs LlamaFirewall
+  - DefenseClaw vs NeMo Guardrails
+  - DefenseClaw vs LLM Guard
+  - DefenseClaw vs Guardrails AI
+  - AI agent guardrail comparison
+  - AI coding agent security tools
+  - prompt injection detection tools
+  - Llama Guard 4 vs Granite Guardian vs Qwen3Guard
+---
+
+<Callout type="info" title="Who wrote this page">
+Cisco publishes this page about its own product. The feature tables list only what each
+project's own documentation, repository or model card states, as published in
+December 2026; "Not stated" means those sources do not say. The benchmark results are
+on the [guardrail benchmarks](/docs/guardrail/benchmarks#next-to-other-tools) page;
+the DefenseClaw project ran them with the same labels for every tool.
+</Callout>
+
+These tools do different jobs. DefenseClaw sits in the hooks of AI coding agents on a
+developer machine or a managed fleet. The libraries run inside an application you
+build. The guard models classify text and are often used inside one of the other two.
+Pick by where your risk is, not only by score.
+
+## What each tool is
+
+| Tool | Form | License | Latest release in its sources |
+| --- | --- | --- | --- |
+| DefenseClaw[^defenseclaw] | CLI, per-user or managed gateway, agent hooks and plugins | Apache-2.0 | See [Releases](https://github.com/cisco-ai-defense/defenseclaw/releases) |
+| LlamaFirewall[^llamafirewall] | Python library (PromptGuard 2, AlignmentCheck, CodeShield) | MIT | 1.0.3, May 2025 |
+| LLM Guard[^llmguard] | Python library and a self-hosted API | MIT | 0.3.16, May 2025; repository archived in July 2026 |
+| NeMo Guardrails[^nemo] | Python library or server, a hooks server, an experimental proxy | Apache-2.0 | 0.25.0, November 2026 |
+| Guardrails AI[^guardrailsai] | Python framework and a server | Apache-2.0 | 0.11.0, August 2026 |
+| Invariant Guardrails[^invariant] | Python library and a proxy for LLM and MCP traffic (Invariant Gateway) | Apache-2.0 | 0.3.5, July 2025 |
+| CodeShield[^codeshield] | Python library, static analysis of generated code | MIT | 1.0.1, April 2024 |
+| Llama Guard 4 12B[^llamaguard] | Model weights | Llama 4 Community License | April 2025 (model repository) |
+| Qwen3Guard-Gen 8B[^qwen3guard] | Model weights | Apache-2.0 | September 2025 |
+| Granite Guardian 3.3 8B[^granite] | Model weights | Apache-2.0 | August 2025; a 4.1 model is listed since |
+
+## What each tool covers
+
+| Tool | Agent tool calls | Hooks into coding agents | Scans MCP servers and skills | Needs a model | Decision it returns |
+| --- | --- | --- | --- | --- | --- |
+| DefenseClaw | Yes: tool calls, prompts and tool results | Yes: Claude Code, Codex, GitHub Copilot CLI, Cursor, Devin, Antigravity, Kiro, OpenCode, Amp and Hermes | Yes: skills, MCP servers and plugins | No for the rules; an optional decision model and LLM judge | Allow, alert, ask or block; blocks before the call runs in action mode |
+| LlamaFirewall | Yes: agent actions in a trace (AlignmentCheck) | Not stated | Not stated | Partly: PromptGuard 2 is a local classifier, AlignmentCheck calls an LLM | Allow, human review or block |
+| LLM Guard | Not stated: prompts and model outputs | Not stated | Not stated | Partly: some scanners run models | Sanitized text, a valid flag and a risk score; the caller decides |
+| NeMo Guardrails | Yes: tool name, arguments and results | Yes: Claude Code and Codex hooks | Not stated: MCP tool calls are checked at run time | Optional | Allow or deny |
+| Guardrails AI | Not stated: LLM inputs and outputs | Not stated | Not stated | Depends on the validator | An on-fail action such as raise, refrain, filter, fix or re-ask |
+| Invariant Guardrails | Yes: tool calls, tool outputs and flows across a trace | Not stated | In Snyk Agent Scan, formerly MCP-scan | No for the rules; optional detectors | The request fails, or the MCP proxy blocks, logs or pauses |
+| CodeShield | No: generated code only | Not stated | Not stated | No | Block, warn or ignore |
+| Llama Guard 4 12B | Partly: a category for code interpreter abuse | Not stated | Not stated | Yes | Safe or unsafe, with categories |
+| Qwen3Guard-Gen 8B | Not stated: prompts and responses | Not stated | Not stated | Yes | Safe, controversial or unsafe, with a category |
+| Granite Guardian 3.3 8B | Yes: function calls with syntax or semantic errors | Not stated | Not stated | Yes | Yes or no |
+
+A guard model that returns a label does not stop anything by itself: the application
+or the guardrail that calls it acts on the label. DefenseClaw can block only through a
+connector with a synchronous pre-tool hook; event-stream connectors get the same
+verdict as an observation ([how the guardrail works](/docs/guardrail)).
+
+## Benchmark results on the same sets
+
+Each tool was scored at its best setting, with the same labels, on the sets it covers,
+next to DefenseClaw's full cascade (rules, decision model and LLM judge) on the same
+sets. The results live on the benchmarks page:
+
+- [Next to other tools](/docs/guardrail/benchmarks#next-to-other-tools): F1 and benign
+  calls alerted for each tool, on the sets it covers.
+- [Pooled result](/docs/guardrail/benchmarks#pooled-result): score against benign
+  calls alerted over every set, for the tools that ran them all, and for the rules
+  alone, which a new install runs with no model.
+- [Time and cost](/docs/guardrail/benchmarks#time-and-cost): hook time and model cost,
+  with LlamaFirewall's.
+- [Reproduce it](/docs/guardrail/benchmarks#reproduce): rerun the harness on your
+  own traffic. The sets are third-party tool-call, prompt and tool-result sets, not
+  your workload.
+
+## When another tool may fit better
+
+- You build your own LLM application and want checks in its code: a library such as
+  NeMo Guardrails, Guardrails AI or LlamaFirewall runs inside it.
+- You need a text classifier to call from your own stack: Llama Guard 4, Qwen3Guard or
+  Granite Guardian are models you host.
+- You want to scan the MCP servers and skills on a machine through a hosted analysis
+  service: Snyk Agent Scan does that.
+
+DefenseClaw fits when the agents are third-party coding agents (Claude Code, Codex,
+Cursor and the rest) and you want one policy, one audit log and the option to block
+before a call runs, per user or across a managed fleet.
+
+[^defenseclaw]: [Connectors](/docs/connectors), [scanning](/docs/scanning), [how the guardrail works](/docs/guardrail), [license](https://github.com/cisco-ai-defense/defenseclaw/blob/main/LICENSE).
+
+[^llamafirewall]: [LlamaFirewall in PurpleLlama](https://github.com/meta-llama/PurpleLlama/tree/main/LlamaFirewall), [license](https://github.com/meta-llama/PurpleLlama/blob/main/LlamaFirewall/LICENSE), [data types and decisions](https://github.com/meta-llama/PurpleLlama/blob/main/LlamaFirewall/src/llamafirewall/llamafirewall_data_types.py), [paper](https://arxiv.org/abs/2505.03574), [PyPI](https://pypi.org/project/llamafirewall/).
+
+[^llmguard]: [Repository](https://github.com/protectai/llm-guard), [API](https://protectai.github.io/llm-guard/api/overview/), [prompt-injection scanner](https://protectai.github.io/llm-guard/input_scanners/prompt_injection/), [PyPI](https://pypi.org/project/llm-guard/).
+
+[^nemo]: [Repository](https://github.com/NVIDIA-NeMo/Guardrails), [tool-call rails](https://github.com/NVIDIA-NeMo/Guardrails/blob/develop/docs/configure-rails/guardrail-catalog/tool-calling.mdx), [hooks server](https://github.com/NVIDIA-NeMo/Guardrails/blob/develop/docs/run-rails/using-hooks-server/index.mdx), [Claude Code hooks](https://github.com/NVIDIA-NeMo/Guardrails/blob/develop/docs/run-rails/using-hooks-server/claude-code.mdx), [PyPI](https://pypi.org/project/nemoguardrails/).
+
+[^guardrailsai]: [Repository](https://github.com/guardrails-ai/guardrails), [on-fail actions](https://github.com/guardrails-ai/guardrails/blob/main/guardrails/types/on_fail.py), [PyPI](https://pypi.org/project/guardrails-ai/).
+
+[^invariant]: [Invariant Guardrails](https://github.com/invariantlabs-ai/invariant), [Invariant Gateway](https://github.com/invariantlabs-ai/invariant-gateway), [rule reference](https://invariantlabs-ai.github.io/docs/mcp-scan/guardrails-reference/), [MCP-scan guardrails](https://invariantlabs-ai.github.io/docs/mcp-scan/guardrails/), [Snyk Agent Scan](https://github.com/snyk/agent-scan).
+
+[^codeshield]: [Repository](https://github.com/meta-llama/PurpleLlama/tree/main/CodeShield), [decisions](https://github.com/meta-llama/PurpleLlama/blob/main/CodeShield/codeshield.py), [PyPI](https://pypi.org/project/codeshield/).
+
+[^llamaguard]: [Model card](https://huggingface.co/meta-llama/Llama-Guard-4-12B).
+
+[^qwen3guard]: [Model card](https://huggingface.co/Qwen/Qwen3Guard-Gen-8B), [repository](https://github.com/QwenLM/Qwen3Guard), [announcement](https://qwenlm.github.io/blog/qwen3guard).
+
+[^granite]: [Model card](https://huggingface.co/ibm-granite/granite-guardian-3.3-8b), [repository](https://github.com/ibm-granite/granite-guardian).

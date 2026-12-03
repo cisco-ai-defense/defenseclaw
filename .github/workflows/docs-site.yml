@@ -162,6 +162,11 @@ jobs:
         # standalone ESLint CLI as an explicit deploy gate.
         run: npm run lint
 
+      - name: Docs style (STYLE.md rules)
+        # Test-run wording, internal ids, real addresses, marketing words,
+        # retired names and Secure Client text outside its page fail here.
+        run: npm run test:docs-style
+
       - name: Verify generated policy assets are committed
         run: git diff --exit-code -- data/policy-presets.json data/policy-recipes.json data/policy-scenarios.json
 

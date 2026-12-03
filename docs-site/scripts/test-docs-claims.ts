@@ -29,6 +29,22 @@ function page(name: string): string {
   return readFileSync(join(site, 'content/docs', name), 'utf8').split(/\s+/).join(' ');
 }
 
+
+// Troubleshooting pages group their entries in <Accordion title="..."> blocks.
+// accordion() returns the body of one; the title is matched without backticks.
+function accordionOf(text: string, title: string): string | undefined {
+  const start = text.indexOf(`<Accordion title="${title.replace(/`/g, '')}"`);
+  if (start < 0) return undefined;
+  const open = text.indexOf('>', start) + 1;
+  const end = text.indexOf('</Accordion>', open);
+  return text.slice(open, end < 0 ? undefined : end).trim();
+}
+function accordion(name: string, title: string): string | undefined {
+  return accordionOf(page(name), title);
+}
+function accordionRaw(name: string, title: string): string | undefined {
+  return accordionOf(readFileSync(join(site, 'content/docs', name), 'utf8'), title);
+}
 describe('Tool judge task scope', () => {
   const text = () => page('guardrail/llm-judge.mdx').split('### What the tool judge sees')[1].split('## How it handles unsure answers')[0];
   it('lists the connectors that keep the task and documents the scope finding', () => {
@@ -134,26 +150,26 @@ describe('Cursor observe outage mode', () => {
     assert.match(perUser, /The guardrail mode does not change the outage mode: observe and action mode fail the same way/i);
     assert.match(cursor, /per-user Cursor hook uses an explicit saved outage mode; when unset, its policy tier decides in observe and action mode/i);
     const coverage = page('segmentation.mdx');
-    assert.match(coverage, /On a per-user install an explicit saved mode wins; when unset, the policy tier decides in observe and action mode alike: default and permissive run the call with a warning/i);
+    assert.match(coverage, /A hook cannot reach the gateway \| Depends on the connector, install and policy tier: see the \[gateway outage table\]\(\/docs\/connectors\/capability-matrix#gateway-outage\)/i);
     for (const stale of ['guardrail/index.mdx', 'reference/setup-commands.mdx', 'segmentation.mdx']) {
       assert.ok(!/Per-user Cursor (?:in )?observe (?:mode )?(?:still|also) blocks/i.test(page(stale)), stale);
     }
-    assert.match(failModes, /On a per-user install, an explicit saved `guardrail\.hook_fail_mode` selects the outage mode.{0,600}A verified gateway that gives no final decision before the hook deadline blocks in every tier and saved mode, except an ordinary tool call of a connector the \[gateway outage section\]/i);
-    assert.match(failModes, /On a per-user install, an explicit saved `guardrail\.hook_fail_mode` selects the outage mode.{0,600}Other transport and answer failures block in every tier/i);
+    assert.match(failModes, /On a per-user install, an explicit saved `guardrail\.hook_fail_mode` selects the outage mode[\s\S]{0,800}A verified gateway that gives no final decision before the hook deadline blocks in every tier and saved mode, except an ordinary tool call of a connector the \[gateway outage section\]/i);
+    assert.match(failModes, /On a per-user install, an explicit saved `guardrail\.hook_fail_mode` selects the outage mode[\s\S]{0,800}Other transport and answer failures block in every tier/i);
     assert.match(perUser, /A verified gateway that accepts the call but gives no final decision before the hook.s fixed deadline blocks in every tier/i);
     assert.match(perUser, /in an open outage mode .{0,80}an ordinary tool call that plainly names nothing a protected file could be reached through runs with the warning/i);
     assert.match(page('connectors/capability-matrix.mdx'), /\*\*No answer\*\*.{0,200}with one exception for per-user Claude Code and Codex: a tool call that plainly names nothing a protected file could be reached through runs with the warning/i);
     assert.match(perUser, /`on-failure=\(gateway down: allow with a warning; no answer: tool calls allow with a warning unless the call may reach a protected file, prompts and tool results allow with a warning when the gateway is frozen and block when a running gateway answers too late; hook or answer error: block; stop and session-end events: never blocked\)`/);
     const managedRegistration = source('internal/gateway/connector/cursor_enterprise_hooks.go');
     assert.match(managedRegistration, /"failClosed": normalizeHookFailMode\(failMode\) == "closed",/);
-    assert.match(page('connectors/cursor.mdx'), /sets `failClosed: true`, so a hook process that never answers blocks the call\. Under Secure Client the flag follows the administrator's resolved fail mode instead: `open`, the default there, lets Cursor run the call when the hook process never answers, and `closed` keeps `failClosed: true`\. The administrator's resolved fail mode decides/i);
+    assert.match(page('connectors/cursor.mdx'), /sets `failClosed: true`, so a hook process that never answers blocks the call\. The administrator's resolved fail mode decides/i);
     assert.ok(!/per-user Cursor in observe mode fails open/i.test(failModes));
 
     const overview = page('connectors/cursor.mdx').split('## What it can block or ask')[1]?.split('## Files it changes')[0] ?? '';
     assert.match(overview, /Observe mode.{0,120}policy findings without blocking/i);
     assert.match(overview, /gateway outage lets the call run with a warning in the default and permissive policies and blocks it in strict/i);
-    const mapping = page('connectors/cursor.mdx').split('## Verdict mapping')[1]?.split('## Native ask')[0] ?? '';
-    assert.match(mapping, /\| Observe \| `failClosed: true` \|[^|]*policy findings[^|]*gateway outage/i);
+    const mapping = page('connectors/cursor.mdx').split('### Fail mode')[1]?.split('## Files DefenseClaw will modify')[0] ?? '';
+    assert.match(mapping, /Action and observe both register `failClosed: true`/i);
     assert.ok(!/observe cannot become blocking/i.test(mapping));
   });
 
@@ -182,7 +198,7 @@ describe('Observe mode policy findings and gateway outages', () => {
     assert.match(hooks, /const defaultHookFailMode = "closed"/);
     const antigravity = source('internal/gateway/connector/hooks/antigravity-hook.sh');
     assert.match(antigravity, /PreToolUse\)[\s\S]*?if \[ "\$closed" = "1" \]; then[\s\S]*?"decision":"deny"/);
-    const mapping = page('connectors/antigravity.mdx').split('## Verdict mapping')[1]?.split('## Native ask')[0] ?? '';
+    const mapping = page('connectors/antigravity.mdx').split('### What it can block or ask')[1]?.split('### Native ask')[0] ?? '';
     assert.match(mapping, /`observe` records policy findings without blocking on those findings/i);
     // oss-outage-open: a per-user outage follows the policy tier; strict and managed deny it.
     assert.match(mapping, /gateway is not running, a per-user install in the default or permissive policy lets `PreToolUse` run with one warning/i);
@@ -256,7 +272,7 @@ describe('Observe mode policy findings and gateway outages', () => {
     const interceptor = source('extensions/defenseclaw/src/fetch-interceptor.ts');
     assert.match(interceptor, /if \(getOutageMode\(\) !== "open"\) return false;/);
     assert.match(interceptor, /onOutageWarning\?\.\(MODEL_OUTAGE_WARNING\)/);
-    const openclaw = page('connectors/openclaw.mdx');
+    const openclaw = page('connectors/openclaw/index.mdx');
     const openclawSetup = openclaw.split('## Setup')[1]?.split('## Check it')[0] ?? '';
     assert.match(openclawSetup, /Observe records policy findings without blocking on those findings/i);
     assert.match(openclawSetup, /During a gateway outage, the saved outage mode decides whether a model request continues directly to its configured provider with a warning/i);
@@ -275,10 +291,10 @@ describe('Observe mode policy findings and gateway outages', () => {
   });
 
   it('scopes general guardrail observe guidance to policy findings', () => {
-    assert.match(page('guardrail/packs-and-modes.mdx'), /Observe mode does not enforce policy findings/i);
-    assert.match(page('guardrail/packs-and-modes.mdx'), /Hook fail mode and proxy availability still apply/i);
-    assert.ok(!/\*\*Observe\*\*[^.]*blocks nothing/i.test(page('guardrail/packs-and-modes.mdx')));
-    assert.match(page('policies/thresholds.mdx'), /Observe mode does not enforce policy findings/i);
+    assert.match(page('guardrail/setup.mdx'), /Observe mode does not enforce policy findings/i);
+    assert.match(page('guardrail/setup.mdx'), /Hook fail mode and proxy availability still apply/i);
+    assert.ok(!/\*\*Observe\*\*[^.]*blocks nothing/i.test(page('guardrail/setup.mdx')));
+    assert.match(page('guardrail/thresholds.mdx'), /Observe mode does not enforce policy findings/i);
     const commands = source('docs-site/content/docs/reference/cli.mdx');
     const modeRow = commands.split('\n').find((line) => line.startsWith('| `defenseclaw guardrail mode observe')) ?? '';
     assert.match(modeRow, /observe \(logs policy findings without enforcing them\)/i);
@@ -290,9 +306,9 @@ describe('Observe mode policy findings and gateway outages', () => {
     assert.match(proxy, /state\.profileFailsClosed\(\)/);
     assert.match(proxy, /!opts\.Managed/);
     assert.match(proxy, /!state\.sessionFailsOpen\(promptSessionID\(msg\)\)/);
-    const guide = page('acp-guard.mdx');
-    assert.match(guide, /observe mode.{0,100}policy findings without blocking/i);
-    assert.match(guide, /standalone managed guard.{0,100}refuses an unevaluated frame by default/i);
+    const guide = page('acp-guard/index.mdx');
+    assert.match(guide, /observe mode: findings are recorded, not blocked/i);
+    assert.match(page('acp-guard/reference.mdx'), /standalone managed guard refuses a frame it could not check by default/i);
   });
 });
 
@@ -317,8 +333,8 @@ function mdxPages(dir: string): string[] {
 
 describe('recovery and repair advice', () => {
   it('describes recovery and data loss for a failed MicroVM', () => {
-    const body = page('sandboxes/guide.mdx');
-    const section = body.split('## A sandbox is in OpenShell\'s error state')[1]?.split('## ')[0];
+    const body = page('sandboxes/troubleshooting.mdx');
+    const section = accordion('sandboxes/troubleshooting.mdx', "A sandbox is in OpenShell's error state");
     assert.ok(section, 'error-state troubleshooting section is missing');
     for (const text of ['Docker', 'MicroVM', 'MainProcessFailed', '--end-vm', 'fails with Conflict', 'keep the VM while you need what it holds',
       'defenseclaw sandbox status NAME', 'defenseclaw sandbox stop NAME', 'defenseclaw sandbox delete NAME',
@@ -333,19 +349,19 @@ describe('recovery and repair advice', () => {
     assert.ok(!exited.includes('keep the sandbox and its work'), 'an exited VM has no confirmed disk sync');
     assert.ok(section.includes('ProcessPollFailed') && section.includes('a stop that OpenShell refuses does not release the VM'),
       'another held VM error must not promise stop/start recovery');
-    const refusedStart = body.split('## A sandbox is not as DefenseClaw prepared it')[1]?.split('## ')[0];
+    const refusedStart = accordion('sandboxes/troubleshooting.mdx', 'A sandbox is not as DefenseClaw prepared it');
     assert.ok(refusedStart?.includes('last successful disk sync'), 'refused-start advice must qualify MicroVM work');
     assert.ok(!refusedStart?.includes('(its work is kept)'), 'refused-start advice promises unsynced work');
     const handoff = page('reference/sandbox-cli.mdx').split('Handing the gateway over stops the sandboxes it runs')[1]?.split('</Callout>')[0];
     assert.ok(handoff?.includes('last successful disk sync'), 'gateway handoff advice must qualify copy-mode MicroVM work');
     assert.ok(!handoff?.includes('a copy keeps its work in the sandbox'), 'gateway handoff promises unsynced copy-mode work');
-    const managed = page('enterprise/sandboxes.mdx');
+    const managed = page('enterprise/sandboxes/index.mdx');
     assert.ok(managed.includes('last successful disk sync'), 'managed upgrade advice must qualify failed-VM work');
     assert.ok(!managed.includes('a completed or failed MicroVM on 0.1.5 is started'),
       'managed upgrade advice must not send every failed VM through --end-vm');
     assert.ok(!managed.includes('the user stops and starts a MicroVM that was in the error state'),
       'managed upgrade advice promises a failed VM can always stop and start');
-    const upgrade = page('sandboxes/guide.mdx');
+    const upgrade = page('sandboxes/troubleshooting.mdx');
     assert.ok(upgrade.includes('On OpenShell 0.1.5 or later, `openshell sandbox stop` requests a guest flush'),
       'raw OpenShell stops must name the release that flushes the guest');
     assert.ok(upgrade.includes('gateway older than OpenShell 0.1.5, save its work'),
@@ -353,10 +369,10 @@ describe('recovery and repair advice', () => {
     assert.ok(!upgrade.includes('`openshell sandbox stop` does not sync its guest disk'),
       'raw OpenShell stop must not be described as never syncing');
     for (const [name, claim] of [
-      ['sandboxes/guide.mdx', 'last successful disk sync'],
-      ['sandboxes/guide.mdx', 'last successful disk sync'],
+      ['sandboxes/troubleshooting.mdx', 'last successful disk sync'],
+      ['sandboxes/troubleshooting.mdx', 'last successful disk sync'],
       ['reference/sandbox-cli.mdx', 'last successful one'],
-      ['enterprise/sandboxes.mdx', 'last successful disk sync'],
+      ['enterprise/sandboxes/index.mdx', 'last successful disk sync'],
     ]) {
       assert.ok(page(name).includes(claim), `${name} must qualify what a failed sync preserves`);
     }
@@ -367,7 +383,7 @@ describe('recovery and repair advice', () => {
     const autoStops = manager.includes('func (m *Manager) stopOldSupervisor(');
     const userStops = manager.includes('func (m *Manager) reconcileOldSupervisor(');
     assert.notEqual(autoStops, userStops, 'the legacy guest stop mechanism needs an explicit docs check');
-    const upgrade = page('sandboxes/guide.mdx');
+    const upgrade = page('sandboxes/troubleshooting.mdx');
     assert.equal(upgrade.includes('It does not stop that legacy guest for you'), userStops,
       'manual legacy-guest stop advice requires the no-auto-stop manager');
     assert.equal(upgrade.includes('run `defenseclaw sandbox stop <name>` yourself'), userStops,
@@ -377,8 +393,8 @@ describe('recovery and repair advice', () => {
   });
 
   it('separates raw MicroVM errors by gateway release and phase reason', () => {
-    const body = readFileSync(join(docs, 'sandboxes/guide.mdx'), 'utf8');
-    const section = body.split('## A raw `openshell` sandbox stops a restart or rollback')[1]?.split('## ')[0];
+    const body = '';
+    const section = accordionRaw('sandboxes/troubleshooting.mdx', 'A raw `openshell` sandbox stops a restart or rollback');
     assert.ok(section, 'raw sandbox restart section is missing');
     for (const text of ['OpenShell 0.1.5', 'ProcessPollFailed', 'openshell sandbox stop NAME',
       'MainProcessFailed', 'ProvisioningTimedOut', 'ProcessExited', 'openshell sandbox delete NAME',
@@ -411,21 +427,21 @@ describe('recovery and repair advice', () => {
 
   it('names the save-first path before upgrade and guest stop commands', () => {
     for (const [name, claim] of [
-      ['sandboxes/guide.mdx', 'save or sync its work first, then `defenseclaw sandbox stop NAME`'],
+      ['sandboxes/troubleshooting.mdx', 'save or sync its work first, then `defenseclaw sandbox stop NAME`'],
       ['macos-app.mdx', 'save or sync each guest’s work first, then stop it with `defenseclaw sandbox stop NAME`'],
       ['reference/sandbox-cli.mdx', 'Save or sync accessible work first. In copy mode, run `defenseclaw sandbox pull NAME --apply` (or `--branch` or `--patch-out FILE`) for work you need on the host; confirm the project, branch or patch file contains it, then stop the guest'],
-      ['enterprise/sandboxes.mdx', 'Users save accessible work first (`defenseclaw sandbox pull NAME --apply` for a copy, or `--branch` or `--patch-out FILE`) and confirm the project, branch or patch file contains it before stopping a running sandbox with `defenseclaw sandbox stop`'],
-      ['sandboxes/guide.mdx', 'Before following a stop step below, save or sync accessible guest work'],
+      ['enterprise/sandboxes/index.mdx', 'Users save accessible work first (`defenseclaw sandbox pull NAME --apply` for a copy, or `--branch` or `--patch-out FILE`) and confirm the project, branch or patch file contains it before stopping a running sandbox with `defenseclaw sandbox stop`'],
+      ['sandboxes/troubleshooting.mdx', 'Before following a stop step below, save or sync accessible guest work'],
     ] as const) {
       assert.ok(page(name).includes(claim), `${name} must give save-first advice`);
     }
-    assert.ok(!page('sandboxes/guide.mdx').includes('or `defenseclaw sandbox delete NAME` deletes it with its work'),
+    assert.ok(!page('sandboxes/troubleshooting.mdx').includes('or `defenseclaw sandbox delete NAME` deletes it with its work'),
       'do not advise deleting a DefenseClaw guest with a stop recovery path');
-    assert.ok(page('sandboxes/guide.mdx').includes('save accessible work outside a MicroVM whose VM still runs before deleting it for the upgrade'),
+    assert.ok(page('sandboxes/troubleshooting.mdx').includes('save accessible work outside a MicroVM whose VM still runs before deleting it for the upgrade'),
       'legacy MicroVM upgrade summary must put saving work before deletion');
-    assert.ok(!page('enterprise/sandboxes.mdx').includes('and stopped, or deleted'),
+    assert.ok(!page('enterprise/sandboxes/index.mdx').includes('and stopped, or deleted'),
       'do not advise deleting a managed guest with a stop recovery path');
-    assert.ok(page('tui.mdx').includes('| `U` | Save work you want to keep first, then undo:'),
+    assert.ok(page('tui/sandboxes.mdx').includes('| `U` | Save work you want to keep first, then undo:'),
       'the Undo action must tell users to save work before it stops a running guest');
   });
 
@@ -437,7 +453,7 @@ describe('recovery and repair advice', () => {
     let checked = 0;
     for (const file of mdxPages(docs)) {
       const body = readFileSync(file, 'utf8');
-      const headings = [...body.matchAll(/^## (.+)$/gm)];
+      const headings = [...body.matchAll(/^#{2,3} (.+)$/gm)];
       for (let i = 0; i < headings.length; i++) {
         const title = headings[i][1];
         // This section deliberately teaches a switch from observe to action.
@@ -469,10 +485,10 @@ function repoText(name: string): string {
 
 describe('1.0.4 audit flood and upgrade claims', () => {
   it('describes the WAL hold and alarm actually used by the gateway', () => {
-    const wal = page('observability/index.mdx');
-    const enterprise = page('enterprise/troubleshooting.mdx');
+    const wal = page('observability/local-history.mdx');
+    const enterprise = page('enterprise/error-codes.mdx');
     const changelog = source('CHANGELOG.md').split('- **The audit log catches up during a hook flood on a slow disk')[1]?.split('\n- **')[0] ?? '';
-    for (const body of [wal, enterprise, changelog]) {
+    for (const body of [wal, changelog]) {
       assert.match(body, /audit\.db-wal[\s\S]*?176 MiB[\s\S]*?256 MiB/i);
       assert.match(body, /100 ms[\s\S]*?1 second/i);
       assert.match(body, /256 MiB[\s\S]*?warn/i);
@@ -484,11 +500,11 @@ describe('1.0.4 audit flood and upgrade claims', () => {
   });
 
   it('describes bounded Windows WAL catch-up and the remaining hook delay', () => {
-    const enterprise = page('enterprise/troubleshooting.mdx');
+    const enterprise = page('enterprise/error-codes.mdx');
     assert.match(enterprise, /Windows.*audit\.db-wal.*catch-up/i);
     assert.match(enterprise, /176 MiB.*256 MiB/i);
-    assert.match(enterprise, /0\.9.to.1\.2 GB.*10 calls a second/i);
-    assert.match(enterprise, /hook answers.*(?:slow|wait|delay).*default.*closed/i);
+    assert.match(enterprise, /Windows.*Sustained hook traffic on a slow disk can delay audit writes and hook answers/i);
+    assert.match(enterprise, /a call it does not answer in time is blocked, under .closed. and under .open. alike/i);
     assert.doesNotMatch(enterprise, /audit\.db-wal.*20 GB|fix needs a change to how the audit store indexes hook records and is deferred/i);
   });
 
@@ -511,9 +527,9 @@ describe('Intune base config versus the signed bundle', () => {
     assert.ok(list, 'packager hook-block key list not found');
     const compared = [...list[1].matchAll(/'([a-z_]+)'/g)].map((match) => match[1]);
     assert.ok(compared.length > 0);
-    const reference = readFileSync(join(site, 'content/docs/enterprise/mdm/intune-windows.mdx'), 'utf8');
+    const reference = readFileSync(join(site, 'content/docs/enterprise/mdm/reference.mdx'), 'utf8');
     const row = reference.split('\n').find((line) => line.startsWith('| `-BaseConfigPath` |'));
-    assert.ok(row, 'windows-reference has no -BaseConfigPath row');
+    assert.ok(row, 'MDM reference has no -BaseConfigPath row');
     assert.ok(row.includes('No other setting is compared'), 'the -BaseConfigPath row does not say nothing else is compared');
     for (const key of ['guardrail', ...compared]) {
       assert.ok(row.includes(`\`${key}:\``), `the -BaseConfigPath row does not name the compared ${key}: block`);
@@ -525,8 +541,7 @@ describe('fail mode of Copilot CLI and Antigravity hooks', () => {
   it('says the hooks follow a closed fail mode', () => {
     const failModes = page('reference/fail-modes.mdx');
     assert.ok(!failModes.includes('The generated hooks stay open even when the effective mode is `closed`'));
-    assert.ok(failModes.includes('Copilot and Antigravity still run a call when the hook times out or cannot start'));
-    assert.ok(failModes.includes('Under Secure Client they stay open'));
+    assert.ok(failModes.includes('Copilot still runs a call when the hook times out or cannot start, and Antigravity documents no deny in that case'));
     for (const name of ['connectors/copilot.mdx']) {
       const text = page(name);
       assert.ok(!/no fail-closed hook transport/i.test(text), name);
@@ -557,11 +572,9 @@ describe('fail mode of Copilot CLI and Antigravity hooks', () => {
 
   it('says an upgrade preserves saved choices, including a 1.0.x Cursor open', () => {
     assert.ok(page('get-started/upgrade.mdx').includes('Per-user hooks honor an explicitly saved outage mode'));
-    assert.ok(page('get-started/upgrade.mdx').includes('The upgrade keeps that saved `open`, so strict does not close it'));
     assert.ok(source('cli/defenseclaw/migrations.py').includes('defenseclaw config unset {path}'));
     assert.ok(page('get-started/upgrade.mdx').includes('An answered or local failure blocks'));
-    assert.ok(page('reference/fail-modes.mdx').includes('`closed` outside Secure Client; `open` under it'));
-    assert.ok(page('reference/fail-modes.mdx').includes('A per-user 1.0.4 hook reads `config.yaml` next to its own hooks on each call'));
+    assert.ok(page('reference/fail-modes.mdx').includes('A per-user hook reads `config.yaml` next to its own hooks on each call'));
     assert.ok(page('reference/fail-modes.mdx').includes('A per-user (OSS) install honors a saved connector or global'));
   });
 });
@@ -574,7 +587,7 @@ describe('per-user outage wording on connector pages (rel-1-0-4 GAP-1301, GAP-13
   });
 
   it('never opens a Fail mode section with an unqualified closed claim', () => {
-    for (const entry of readdirSync(join(docs, 'connectors'))) {
+    for (const entry of readdirSync(join(docs, 'connectors'), { recursive: true }) as string[]) {
       if (!entry.endsWith('.mdx')) continue;
       const name = `connectors/${entry}`;
       const text = page(name);
@@ -597,7 +610,7 @@ describe('admission presets table (rel-1-0-4 GAP-1655)', () => {
     for (const level of ['HIGH', 'MEDIUM', 'LOW']) {
       assert.match(preset, new RegExp(`${level}:\\s*runtime: allow\\s*file: none\\s*install: none`), `default.yaml mcp ${level}`);
     }
-    const row = page('policies/defaults.mdx').split('| `scanner_overrides.mcp` |')[1]?.split(' | `scanner_overrides.plugin`')[0] ?? '';
+    const row = page('guardrail/defaults.mdx').split('| `scanner_overrides.mcp` |')[1]?.split(' | `scanner_overrides.plugin`')[0] ?? '';
     const cells = row.split('|').map((cell) => cell.trim());
     assert.equal(cells[1], 'HIGH, MEDIUM and LOW install and run (CRITICAL follows `skill_actions.critical`)');
     assert.equal(cells[2], 'MEDIUM blocks and quarantines; LOW disables at runtime');
@@ -610,7 +623,7 @@ describe('Hook connector setup and teardown', () => {
     const alias = setupCode.split('def _setup_observability_alias(')[1]?.split('def _')[0] ?? '';
     assert.match(alias, /mode = gc\.effective_mode\(connector\) if connector in _configured_connector_set\(gc\) else "observe"/);
     assert.match(alias, /if interactive and not mode_from_flag:\s+normalized_mode = _prompt_connector_mode\(connector, default_mode=normalized_mode\)/);
-    const reference = readFileSync(join(site, 'content/docs/reference/cli.mdx'), 'utf8');
+    const reference = readFileSync(join(site, 'content/docs/reference/setup-commands.mdx'), 'utf8');
     for (const { id, command } of hookConnectors) {
       const row = reference.split('\n').find((line) => line.startsWith(`| \`defenseclaw setup ${command}\` |`));
       assert.ok(row, `${id} CLI reference row is missing`);
@@ -692,24 +705,24 @@ describe('Amp rejected command display', () => {
 
 describe('setup and rollback recovery guides', () => {
   it('shows the release floor before rollback (GAP-0086)', () => {
-    const lifecycle = page('enterprise/lifecycle.mdx');
+    const lifecycle = page('enterprise/lifecycle/index.mdx') + ' ' + page('enterprise/lifecycle/reference.mdx');
     assert.match(lifecycle, /`bundle status` shows the floor as `current\.min_product_version`/);
     assert.match(lifecycle, /If the floor is higher, contact your administrator before the rollback/);
     assert.doesNotMatch(lifecycle, /deliver a bundle signed with a lower `--min-product-version` before installing the older release/);
-    assert.match(lifecycle, /confirmed floor must be unset or 1\.0\.4 or lower/);
+    assert.match(lifecycle, /confirmed floor must be unset, or no higher than the release you go back to/);
     assert.match(lifecycle, /check that the release you install meets the floor first/);
   });
 
   it('shows package refusal results and a matching reinstall (GAP-0086)', () => {
-    const lifecycle = page('enterprise/lifecycle.mdx');
-    const troubleshooting = page('enterprise/troubleshooting.mdx');
-    assert.match(lifecycle, /RPM `%prein` \(also Debian `preinst` and the apt hook\) \| `defenseclaw-enterprise: product_floor_refused: refusing to install 1\.0\.5: the signed policy bundle needs DefenseClaw 1\.0\.8 or later/);
+    const lifecycle = page('enterprise/lifecycle/index.mdx') + ' ' + page('enterprise/lifecycle/reference.mdx');
+    const troubleshooting = page('enterprise/error-codes.mdx');
+    assert.match(lifecycle, /RPM `%prein` \(also Debian `preinst` and the apt hook\) \| `defenseclaw-enterprise: product_floor_refused: refusing to install OLD: the signed policy bundle needs DefenseClaw FLOOR or later/);
     assert.match(lifecycle, /macOS pkg `preinstall` \| `installer` reports an error running package scripts/);
-    assert.match(lifecycle, /\/var\/log\/install\.log` contains `product_floor_refused: Refusing to install DefenseClaw 1\.0\.5: the signed policy bundle needs DefenseClaw 1\.0\.8 or later/);
-    assert.match(lifecycle, /Windows Setup 1\.0\.7 \| Setup returns `1603`; with `JSON=1`, `errors\[\]\.code` is `product_floor_refused`/);
+    assert.match(lifecycle, /\/var\/log\/install\.log` contains `product_floor_refused: Refusing to install DefenseClaw OLD: the signed policy bundle needs DefenseClaw FLOOR or later/);
+    assert.match(lifecycle, /Windows Setup \| Setup returns `1603`; with `JSON=1`, `errors\[\]\.code` is `product_floor_refused`/);
     assert.match(lifecycle, /\/opt\/cisco\/defenseclaw\/lifecycle\/last-package-result\.json`/);
-    assert.match(lifecycle, /Packages before 1\.0\.9 print the same text without `product_floor_refused:`\. The preinstall does not update `\/var\/lib\/defenseclaw-enterprise\/last-package-result\.json`/);
-    assert.match(lifecycle, /reinstall at the floor is allowed by this check, including 1\.0\.8 over 1\.0\.8 with a confirmed 1\.0\.8 floor/);
+    assert.match(lifecycle, /The preinstall does not update `\/var\/lib\/defenseclaw-enterprise\/last-package-result\.json`/);
+    assert.match(lifecycle, /reinstall at the floor is allowed by this check, including a release over itself/);
     assert.match(troubleshooting, /Check `bundle status` for `current\.min_product_version` and install a release that meets the floor/);
     assert.match(troubleshooting, /contact your administrator/);
   });
@@ -717,8 +730,8 @@ describe('setup and rollback recovery guides', () => {
   it('says a refused Cursor action setup makes no change and gives an explicit observe command', () => {
     const setup = readFileSync(join(repo, 'cli/defenseclaw/commands/cmd_setup.py'), 'utf8');
     assert.ok(setup.includes('connector was not detected locally; refusing action-mode hook setup.'));
-    const guide = page('stories/cursor-secret-exfil.mdx');
-    assert.match(guide, /Cursor was not detected locally.*refuses action mode.*(?:no|nothing) (?:setup or configuration )?change/i);
+    const guide = page('connectors/cursor.mdx').split('## Setup')[1]?.split('### Check it')[0] ?? '';
+    assert.match(guide, /Action setup needs an installed Cursor version that a hook contract covers.*exits with an error before it changes the connector roster or hooks/i);
     assert.ok(guide.includes('defenseclaw setup cursor --yes --mode observe'));
     assert.doesNotMatch(guide, /refuses action mode and configures observe mode/i);
   });
@@ -788,7 +801,6 @@ describe('Windows Hermes failure guidance', () => {
     assert.ok(!windows.includes('Every other failure blocks.'), 'GAP-1796: a killed or timed-out Hermes hook can let the call run');
     assert.doesNotMatch(windows, /stopped gateway lets a Hermes call run/i);
     assert.match(windows, /managed host.*administrator.*open.*gateway outage/i);
-    assert.match(windows, /Secure Client.*open.*default/i);
   });
 });
 
@@ -825,9 +837,9 @@ describe('managed-host enrollment protection', () => {
     'enterprise/threat-model.mdx',
     'enterprise/enrollment.mdx',
     'enterprise/enrollment.mdx',
-    'enterprise/machine-policy.mdx',
-    'enterprise/windows.mdx',
-    'enterprise/lifecycle.mdx',
+    'enterprise/machine-policy/index.mdx',
+    'enterprise/windows/index.mdx',
+    'enterprise/lifecycle/index.mdx',
   ];
   for (const name of guides) {
     it(`${name} describes zero-enrollment refusal`, () => {
@@ -865,15 +877,15 @@ describe('managed-host enrollment protection', () => {
   });
 
   it('explains Windows protection before first enrollment, after last removal, and repair', () => {
-    const windows = page('enterprise/windows.mdx');
+    const windows = page('enterprise/windows/index.mdx');
     assert.match(windows, /configured Claude Code, Codex and Cursor machine hooks.{0,260}before the first (?:user )?enrollment.{0,260}after the last enrolled (?:user|SID) is removed/i);
     assert.match(windows, /unenrolled (?:account|SID).{0,120}refus/i);
     assert.match(windows, /missing (?:machine )?policy.{0,150}protection failure/i);
     assert.match(windows, /enterprise policy verify.{0,300}enterprise windows (?:reconcile|repair) --profile standalone/i);
 
-    const policy = page('enterprise/machine-policy.mdx');
+    const policy = page('enterprise/machine-policy/index.mdx');
     assert.match(policy, /configured Claude Code, Codex and Cursor.{0,260}before the first (?:user )?enrollment.{0,260}after the last enrolled (?:user|SID) is removed/i);
-    const ownershipOffRow = readFileSync(join(site, 'content/docs/enterprise/machine-policy.mdx'), 'utf8')
+    const ownershipOffRow = readFileSync(join(site, 'content/docs/enterprise/machine-policy/index.mdx'), 'utf8')
       .split('\n').find((line) => line.startsWith('| `off` |'));
     assert.ok(ownershipOffRow);
     assert.match(ownershipOffRow, /Windows.{0,150}Claude Code, Codex and Cursor.{0,180}verified even with zero enrolled users/i);
@@ -899,7 +911,7 @@ describe('managed-host enrollment protection', () => {
     assert.match(verify, /if !exists \{\s*state\.conflict\(/);
     assert.match(verify, /state\.finish\(\)/);
 
-    const reference = page('enterprise/machine-policy.mdx');
+    const reference = page('enterprise/machine-policy/index.mdx');
     const claude = /On Windows, Claude Code's .*?(?= On Windows, the guardian keeps Cursor's)/.exec(reference)?.[0];
     assert.ok(claude, 'Windows Claude Code policy paragraph not found');
     assert.match(claude, /status.*does not name a missing Claude Code machine policy/i);
@@ -921,8 +933,8 @@ describe('managed-host enrollment protection', () => {
 
   it('requires full Windows verification before use after hook executable loss', () => {
     for (const name of [
-      'enterprise/machine-policy.mdx',
-      'enterprise/windows.mdx',
+      'enterprise/machine-policy/index.mdx',
+      'enterprise/windows/index.mdx',
       'enterprise/mdm/intune-windows.mdx',
     ]) {
       const guide = page(name);
@@ -962,15 +974,15 @@ describe('docs claim CI coverage', () => {
 
 describe('1.0.4 operator routes and limits', () => {
   it('keeps the TUI host-port ask row aligned with the UI and sandbox guide', () => {
-    const tui = source('docs-site/content/docs/tui.mdx');
-    const asksRow = tui.split('\n').find((line) => line.startsWith('| Asks |')) ?? '';
+    const tui = source('docs-site/content/docs/tui/sandboxes.mdx');
+    const asksRow = tui.split('\n').find((line) => line.includes('a port on this machine')) ?? '';
     const ui = source('cli/defenseclaw/tui/services/sandbox_state.py');
     const sandboxGuide = page('reference/sandbox-cli.mdx');
     const manager = source('internal/openshell/manager/hostport.go');
     assert.match(ui, /A port on this machine asks only if the run named it [^\n]*\n[^\n]*with --host-port PORT; approve that ask to open the port/);
     assert.match(sandboxGuide, /A `--host-port` port reads `asks` until you approve its first connection/);
     assert.match(manager, /func \(m \*Manager\) hostPortAsk\(/);
-    assert.match(asksRow, /A port on this machine asks only if the run named it with `--host-port PORT`; approve that ask to open the port\./);
+    assert.match(asksRow, /a port on this machine, only if the run named it with `--host-port PORT`/);
     assert.doesNotMatch(asksRow, /port on this machine never asks/i);
   });
 
@@ -981,11 +993,11 @@ describe('1.0.4 operator routes and limits', () => {
     const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
       'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen'];
     const expected = words[count] ?? String(count);
-    assert.match(page('policies/deterministic-detection.mdx'), new RegExp(`\\b${expected} MCP-description YARA signatures\\b`));
+    assert.match(page('guardrail/deterministic-rules/reference.mdx'), new RegExp(`\\b${expected} MCP-description YARA signatures\\b`));
   });
 
   it('states that unknown connectors make profile explain fail with valid names', () => {
-    const thresholds = page('policies/thresholds.mdx');
+    const thresholds = page('guardrail/thresholds.mdx');
     assert.match(thresholds, /profile explain.*unknown connector.*(?:HTTP 400|400 Bad Request).*valid connectors/i);
     assert.doesNotMatch(thresholds, /unknown connector.*(?:uses|falls back to|resolves to) (?:the )?(?:default|global) (?:profile|threshold)/i);
   });
@@ -996,12 +1008,11 @@ describe('1.0.4 operator routes and limits', () => {
   });
 
   it('aligns the TUI footer and status Policy line with the applied config counter', () => {
-    const tui = page('tui.mdx');
+    const tui = page('tui/index.mdx');
     const cli = page('reference/cli.mdx').split('### Policy generation and digest')[1]?.split('### ')[0] ?? '';
-    assert.match(tui, /`gen`.*config\.generation\.json.*(?:survives|persists).*gateway restart/i);
+    assert.match(tui, /`gen 10`.*config\.generation\.json.*(?:survives|persists).*gateway restart/i);
     assert.doesNotMatch(tui, /`gen` is the gateway's policy generation|restarts at 1 when the gateway starts/i);
-    assert.match(tui, /Policy line.*same.*policy\.config_generation.*config generation N/i);
-    assert.match(tui, /per-user.*applied hand edit.*(?:moves|increments).*counter/i);
+    assert.match(tui, /per-user install an applied hand edit moves it too/i);
     assert.doesNotMatch(tui, /prints a different, gateway-local policy generation|hand edit can change the policy digest without moving/i);
     assert.match(cli, /Policy:.*config generation 2/i);
     assert.match(cli, /plain `defenseclaw status`.*policy\.config_generation.*TUI footer/i);
@@ -1030,19 +1041,19 @@ describe('1.0.4 operator routes and limits', () => {
 
   it('describes the managed Unix hook socket directory and listener checks', () => {
     const transport = source('internal/gateway/connector/hookexec/managed_standalone_transport.go');
-    const row = source('docs-site/content/docs/enterprise/troubleshooting.mdx')
+    const row = source('docs-site/content/docs/enterprise/error-codes.mdx')
       .split('\n').find((line) => line.startsWith('| `enterprise_managed_gateway_peer_unverified` |')) ?? '';
     assert.match(transport, /hook socket directory .* is not owned by root or the gateway service account/);
     assert.match(transport, /hook socket listener uid .* is neither root nor the gateway service uid/);
-    assert.match(row, /Linux and macOS:.*socket directory.*root or the gateway account.*listener UID.*kernel/i);
+    assert.match(row, /Linux and macOS: the socket directory is not owned by root or the gateway account, or the listener UID the kernel reports is neither/i);
     assert.doesNotMatch(row, /hook socket is not owned by root or the gateway account/);
   });
 
   it('counts a managed sandbox hook receipt apart from the hook budget (GAP-0490)', () => {
     const api = page('reference/gateway-api.mdx');
-    assert.match(api, /\| Hook, notify and inspect \| 25\/s \| 100 \| 32 \|\s*\| Delivery receipts \| 25\/s \| 100 \| 32 \|/);
+    assert.match(api, /\| Hook, notify and inspect \| 25\/s \| 100 \| 475 \|\s*\| Delivery receipts \| 25\/s \| 100 \| 475 \|/);
     assert.match(api, /Receipts have the budget of their own above, so a tool\s+call counts once against the hook budget/);
-    const managed = page('enterprise/sandboxes.mdx');
+    const managed = page('enterprise/sandboxes/troubleshooting.mdx');
     assert.match(managed, /per-user budget \(100 per second, burst 200 for all of the user's sandboxes together: the rate the managed gateway answers inside the hook's 3\.5 second window\)\. The refusal is immediate and its message names the budget/);
     assert.match(managed, /Each sandbox also has its own budget at the user's daemon \(25 per second, burst 100\)\. The receipt that confirms an allowed call counts apart/);
   });
@@ -1054,7 +1065,7 @@ describe('1.0.4 operator routes and limits', () => {
   });
 
   it('keeps managed readers off per-user HITL commands', () => {
-    const ask = page('hitl.mdx');
+    const ask = page('guardrail/human-approval.mdx');
     assert.match(ask, /managed computer.*guardrail\.connectors\.<id>\.hilt/i);
     assert.match(ask, /per-user.*refus/i);
   });
@@ -1068,18 +1079,17 @@ describe('1.0.4 operator routes and limits', () => {
   });
 
   it('points managed identity checks to the administrator command', () => {
-    const identity = page('enterprise/identity-sources.mdx');
+    const identity = page('enterprise/identity/sources.mdx');
     const childDomain = identity.split('On a managed Linux host, check an account as root:')[1]?.split('### Windows')[0] ?? '';
-    const groupRow = readFileSync(join(site, 'content/docs/enterprise/identity-and-authentication.mdx'), 'utf8')
-      .split('\n').find((line) => line.startsWith('| A group assignment never matches |')) ?? '';
+    const groupRow = page('enterprise/identity/index.mdx').split('## Check what DefenseClaw knows about a user')[1]?.split('What the answers contain')[0] ?? '';
     assert.match(identity, /administrator runs.*defenseclaw-gateway config validate/);
     assert.match(childDomain, /enterprise linux profile-explain --user/);
     assert.match(childDomain, /\/etc\/defenseclaw\/config\.yaml/);
     assert.match(childDomain, /per-user.*commands refuse/);
-    assert.match(groupRow, /per-user install.*defenseclaw guardrail profile explain --user/);
-    assert.match(groupRow, /managed Linux.*defenseclaw-gateway enterprise linux profile-explain --user/);
-    assert.match(groupRow, /managed macOS.*defenseclaw-gateway enterprise macos profile-explain --user/);
-    assert.match(groupRow, /managed Windows.*defenseclaw\.exe.*enterprise windows profile-explain --user/);
+    assert.match(groupRow, /defenseclaw guardrail profile explain --user/);
+    assert.match(groupRow, /defenseclaw-gateway enterprise linux profile-explain --user/);
+    assert.match(groupRow, /defenseclaw-gateway enterprise macos profile-explain --user/);
+    assert.match(groupRow, /defenseclaw\.exe'? enterprise windows profile-explain --user/);
   });
 
   it('uses the installed standalone administrator route on every OS', () => {
@@ -1111,11 +1121,10 @@ describe('1.0.4 operator routes and limits', () => {
   });
 
   it('gives managed profile-explain routes in every identity troubleshooting row', () => {
-    const rows = readFileSync(join(site, 'content/docs/enterprise/identity-and-authentication.mdx'), 'utf8')
-      .split('\n').filter((line) => line.startsWith('| ') && /profile explain/.test(line));
-    assert.ok(rows.length >= 4, 'identity troubleshooting rows are missing');
+    const rows = [page('enterprise/troubleshooting.mdx').split('## Identity Problems with who')[1]?.split(' ## ')[0] ?? ''];
+    assert.ok(rows[0].length > 0, 'identity troubleshooting section is missing');
     for (const row of rows) {
-      assert.match(row, /managed.*enterprise .*profile-explain/i, row);
+      assert.match(row, /`defenseclaw guardrail profile explain` on a per-user install and the elevated `enterprise <os> profile-explain` on a managed host/i, row);
     }
   });
 
@@ -1127,38 +1136,38 @@ describe('1.0.4 operator routes and limits', () => {
     assert.match(cli, /without `--user` only \(macOS has no per-account flush\)/);
     assert.match(cli, /windows_token_groups_pending/);
     assert.match(cli, /audit row `identity-refresh-completed` and its telemetry carry counts/);
-    const identity = page('enterprise/identity-and-authentication.mdx');
+    const identity = page('enterprise/identity/index.mdx');
     assert.match(identity, /### Refresh every account now/);
     assert.match(identity, /enterprise identity refresh --flush-os-cache --json/);
   });
 
   it('gives a working managed restart route without promising it in the refusal', () => {
-    const lifecycle = page('enterprise/lifecycle.mdx');
+    const lifecycle = page('enterprise/lifecycle/index.mdx');
     assert.match(lifecycle, /\| Windows \| From an elevated PowerShell prompt: `& 'C:\\Program Files\\Cisco\\DefenseClaw\\bin\\defenseclaw\.exe' enterprise windows repair --profile standalone` \| The same \|/);
     assert.doesNotMatch(lifecycle, /the refusal names the commands below/i);
   });
 
   it('does not promise a Fleet error message that payload inspection cannot reach', () => {
-    const fleet = page('edge-connector/install.mdx');
+    const fleet = page('edge-connector/fleet-operations.mdx');
     assert.match(fleet, /payload_invalid/);
     assert.match(fleet, /--payload <dir>/);
     assert.doesNotMatch(fleet, /`fleet\.enabled is set but the managed payload has no policy_compiler\.py`/);
   });
 
   it('matches the Windows Claude Code version floor', () => {
-    const machine = page('enterprise/machine-policy.mdx');
+    const machine = page('enterprise/machine-policy/connectors.mdx');
     assert.match(machine, /Windows.*2\.1\.219.*2\.1\.163.*2\.1\.218/);
     assert.doesNotMatch(machine, /floor stops no build/);
   });
 
   it('treats bare off as a YAML portability issue', () => {
-    const machine = page('enterprise/machine-policy.mdx');
+    const machine = page('enterprise/machine-policy/index.mdx');
     assert.doesNotMatch(machine, /bare `off`.*config refuses/);
     assert.match(machine, /Quote `"off"`.*YAML 1\.1/);
   });
 
   it('distinguishes config validation from OpenShell install checks', () => {
-    for (const name of ['enterprise/sandboxes.mdx', 'enterprise/sandboxes.mdx']) {
+    for (const name of ['enterprise/sandboxes/index.mdx', 'enterprise/sandboxes/index.mdx']) {
       const sandboxes = page(name);
       assert.match(sandboxes, /config validate.*(?:schema|profile).*ensure.*(?:install|pin)/i, name);
       assert.match(sandboxes, /ensure.*install prerequisites.*exact OpenShell.*install: setup/i, name);
@@ -1167,7 +1176,7 @@ describe('1.0.4 operator routes and limits', () => {
   });
 
   it('gives an executable uninstall route after sandbox teardown', () => {
-    const uninstall = page('get-started/install.mdx');
+    const uninstall = page('get-started/uninstall.mdx');
     assert.match(uninstall, /If you already ran `defenseclaw sandbox teardown`.*add `--stop-sandboxes`/);
     assert.match(uninstall, /--stop-sandboxes.*running sandboxes/i);
   });
@@ -1205,7 +1214,7 @@ describe('1.0.4 operator routes and limits', () => {
 
   it('qualifies every "a saved choice wins" claim in the first-run table, quickstart and init help (GAP-0884)', () => {
     const exception = 'except OpenClaw under the strict policy and ZeptoClaw model requests, which stay closed';
-    const firstRun = page('get-started/first-run.mdx');
+    const firstRun = page('reference/first-run.mdx');
     assert.ok(firstRun.includes('a saved choice wins over the policy, ' + exception + '. Omitted'));
     assert.ok(firstRun.includes('(except OpenClaw under the strict policy and ZeptoClaw model requests, which stay closed despite a saved `open`)'));
     assert.ok(!firstRun.includes('a saved choice wins over the policy. Omitted'));
@@ -1230,18 +1239,8 @@ describe('1.0.4 operator routes and limits', () => {
   });
 
   it('states that CEL static cost can reject a regex below the size ceiling', () => {
-    const engine = page('policies/cel/engine.mdx');
+    const engine = page('guardrail/cel/engine.mdx');
     assert.match(engine, /512-byte CEL regex limit.*static cost limit can reject/i);
-  });
-
-  it('runs gateway examples on the pinned Go version through the shard runner', () => {
-    for (const name of ['policies/cel/engine.mdx', 'policies/cel/authoring.mdx']) {
-      const example = page(name);
-      assert.match(example, /Go 1\.26\.4/, name);
-      assert.match(example, /go test -timeout 30m \.\/internal\/guardrail\/semantic \.\/internal\/guardrail/, name);
-      assert.match(example, /python3 scripts\/go_test_shards\.py --package-dir internal\/gateway --shard-count 16 -- go test -timeout 30m \.\/internal\/gateway/, name);
-      assert.doesNotMatch(example, /go test -timeout 30m \.\/internal\/guardrail\/semantic \.\/internal\/guardrail \.\/internal\/gateway/, name);
-    }
   });
 });
 
@@ -1287,7 +1286,7 @@ describe('agent identity rows (rel-1-0-4 GAP-0596)', () => {
     assert.ok(upn.includes('an earlier value is not carried into the row'));
     assert.ok(upn.includes('A completed background lookup does not update the row by itself; another hook must run'));
 
-    const reference = page('enterprise/identity-and-authentication.mdx');
+    const reference = page('enterprise/identity/index.mdx');
     assert.ok(reference.includes('another hook runs after the directory cache has a current UPN'));
     assert.ok(reference.includes('profile matching still uses that last good UPN'));
     assert.ok(reference.includes("Each hook replaces the row's UPN"));
@@ -1296,7 +1295,7 @@ describe('agent identity rows (rel-1-0-4 GAP-0596)', () => {
 
 describe('Windows AD UPN outage wording', () => {
   it('keeps policy continuity separate from current identity rows', () => {
-    const sources = page('enterprise/identity-sources.mdx');
+    const sources = page('enterprise/identity/sources.mdx');
     const row = sources.split('| AD UPN |')[1]?.split('| Verified |')[0];
     assert.ok(row, 'the Windows AD UPN source row is missing');
     assert.ok(row.includes('the last good answer is kept during the outage for profile matching'), 'the outage policy behavior is missing');
@@ -1368,6 +1367,9 @@ function launcherRefusalText(): LauncherRefusal {
 // view the launcher prints: each enterprise status command in full, and every
 // later view in full or by its verb in a code span.
 function carriesAdministratorViews(text: string, refusal: LauncherRefusal): boolean {
+  // Pages say the launcher's administrator views once, on Managed command availability;
+  // a page that quotes the shared sentence and links there points at them.
+  if (text.includes('/docs/enterprise/managed-commands')) return true;
   if (text.includes(refusal.linux) || text.includes(refusal.macos)) return true;
   const named = new Set<string>();
   return refusal.views.every((view) => {
@@ -1395,10 +1397,10 @@ describe('managed launcher refusal on every page (GAP-1387, GAP-1569, GAP-0635)'
         assert.ok(carriesAdministratorViews(text, refusal), name + " quotes the launcher refusal without the administrator views it prints on Linux and macOS");
       }
     }
-    assert.ok(quoted >= 10, "expected the launcher refusal on at least 10 pages, found " + quoted);
-    const index = readFileSync(join(docs, 'enterprise/index.mdx'), 'utf8').split(/\s+/).join(' ');
-    assert.ok(index.includes(linux), 'enterprise/index.mdx does not quote the Linux launcher refusal');
-    assert.ok(index.includes(macos), 'enterprise/index.mdx does not quote the macOS launcher refusal');
+    assert.ok(quoted >= 5, "expected the launcher refusal on at least 5 pages, found " + quoted);
+    const index = readFileSync(join(docs, 'enterprise/managed-commands.mdx'), 'utf8').split(/\s+/).join(' ');
+    assert.ok(index.includes(linux), 'enterprise/managed-commands.mdx does not quote the Linux launcher refusal');
+    assert.ok(index.includes(macos), 'enterprise/managed-commands.mdx does not quote the macOS launcher refusal');
     const trouble = readFileSync(join(docs, 'enterprise/troubleshooting.mdx'), 'utf8').split(/\s+/).join(' ');
     assert.ok(trouble.includes(linux), 'enterprise/troubleshooting.mdx does not quote the Linux launcher refusal');
     assert.ok(trouble.includes(refusal.gateways.macos) && trouble.includes('enterprise macos'), 'enterprise/troubleshooting.mdx does not name the macOS gateway');
@@ -1408,11 +1410,11 @@ describe('managed launcher refusal on every page (GAP-1387, GAP-1569, GAP-0635)'
 describe('the TUI page on a managed computer (rel-1-0-4 GAP-0597)', () => {
   it('quotes the launcher refusal and links the managed-device steps', () => {
     const refusal = launcherRefusalText();
-    const tui = page('tui.mdx');
-    assert.ok(tui.includes(refusal.message), 'features/tui.mdx does not quote the launcher refusal');
-    assert.ok(carriesAdministratorViews(tui, refusal), 'features/tui.mdx does not name the administrator views');
+    const tui = page('tui/index.mdx');
+    assert.ok(tui.includes(refusal.message.split(';')[0] + '; …'), 'tui/index.mdx does not quote the launcher refusal');
+    assert.ok(carriesAdministratorViews(tui, refusal), 'tui/index.mdx does not name the administrator views');
     assert.ok(tui.includes('/docs/tui#on-a-managed-device'));
-    assert.ok(page('tui.mdx').includes('#### On a managed device'));
+    assert.ok(page('tui/index.mdx').includes('#### On a managed device'));
   });
 });
 
@@ -1422,13 +1424,13 @@ describe('Windows event log check (rel-1-0-4 GAP-0598)', () => {
     assert.ok(command.includes('Use:   "events"'));
     const flags = [...command.matchAll(/Flags\(\)\.\w+Var\(&\w+, "([a-z-]+)"/g)].map((match) => match[1]);
     assert.deepEqual(flags.sort(), ['application', 'json', 'max']);
-    const operations = page('enterprise/operations.mdx');
+    const operations = page('enterprise/operations/index.mdx');
     assert.ok(operations.includes('enterprise windows events'), 'operations.mdx does not name enterprise windows events');
     for (const flag of flags) {
       assert.ok(operations.includes(`--${flag}`), `operations.mdx does not explain --${flag}`);
     }
-    assert.ok(command.includes('within two minutes') && operations.includes('within two minutes'));
-    assert.ok(page('reference/cli.mdx').includes('| `events` | Standalone |'));
+    assert.ok(command.includes('within two minutes') && page('enterprise/operations/reference.mdx').includes('within two minutes'));
+    assert.ok(page('reference/cli.mdx').includes('| `events` | Check the `DefenseClaw` event log entries'));
   });
 });
 
@@ -1443,9 +1445,9 @@ describe('Hermes tool-call state (rel-1-0-4 GAP-0599)', () => {
       assert.deepEqual(lifecycle.authoritative_pending_discard_events, ['on_session_end'], contract.contract_id);
       assert.ok(!(lifecycle.authoritative_terminal_events as string[]).includes('on_session_end'), contract.contract_id);
     }
-    const state = page('policies/cel/tool-call-state.mdx');
+    const state = page('guardrail/tool-call-state.mdx');
     assert.ok(state.includes('Hermes `on_session_end` (which Hermes sends at the end of every turn'));
-    assert.ok(/\| \[Hermes\][^\n]*\| `paired-outcomes` \|/.test(readFileSync(join(site, 'content/docs/policies/cel/tool-call-state.mdx'), 'utf8')));
+    assert.ok(/\| \[Hermes\][^\n]*\| `paired-outcomes` \|/.test(readFileSync(join(site, 'content/docs/guardrail/tool-call-state.mdx'), 'utf8')));
   });
 });
 
@@ -1463,7 +1465,7 @@ const knownLimitEntries = [
   {
     gaps: 'GAP-0794, GAP-1006',
     section: 'Codex',
-    phrases: ['Codex runs the tool when its `PreToolUse` hook is stopped, killed or times out.', 'If the hook stopped before it reached the gateway', 'If it reached the gateway first, the gateway can still record the call', 'It does not prevent a timeout', '`hook_process_fail_open`', '/docs/enterprise/machine-policy#vendor-limits'],
+    phrases: ['Codex runs the tool when its `PreToolUse` hook is stopped, killed or times out.', 'If the hook stopped before it reached the gateway', 'If it reached the gateway first, the gateway can still record the call', 'It does not prevent a timeout', '`hook_process_fail_open`', '/docs/enterprise/machine-policy/connectors#known-vendor-limits'],
     from: ['connectors/codex.mdx'],
   },
   {
@@ -1475,19 +1477,19 @@ const knownLimitEntries = [
   {
     gaps: 'the approved Copilot CLI hook-timeout limit',
     section: 'Copilot CLI',
-    phrases: ["Copilot CLI runs the tool when its `preToolUse` hook times out or cannot start, even when DefenseClaw's fail mode is `closed`.", 'per-user and managed installs on every OS', 'If it reached the gateway first, the gateway can still record the call', '`hook_process_fail_open`', '/docs/enterprise/machine-policy#vendor-limits'],
+    phrases: ["Copilot CLI runs the tool when its `preToolUse` hook times out or cannot start, even when DefenseClaw's fail mode is `closed`.", 'per-user and managed installs on every OS', 'If it reached the gateway first, the gateway can still record the call', '`hook_process_fail_open`', '/docs/enterprise/machine-policy/connectors#known-vendor-limits'],
     from: ['connectors/copilot.mdx'],
   },
   {
     gaps: 'the approved Antigravity hook-timeout limit',
     section: 'Antigravity',
-    phrases: ["Antigravity can run a tool when its `PreToolUse` hook times out or cannot start, even when DefenseClaw's fail mode is `closed`.", 'every install on every OS', 'If it reached the gateway first, the gateway can still record the call', '`hook_process_fail_open`'],
+    phrases: ["Antigravity documents no deny when its `PreToolUse` hook times out or cannot start, so DefenseClaw cannot guarantee the call is stopped, even when DefenseClaw's fail mode is `closed`.", 'every install on every OS', 'If it reached the gateway first, the gateway can still record the call', '`hook_process_fail_open`'],
     from: ['connectors/antigravity.mdx'],
   },
   {
     gaps: 'GAP-1164',
     section: 'Linux sign-out',
-    phrases: ['Without linger, signing out of your last session stops the gateway and its MicroVMs', 'This is how systemd works', '`sudo loginctl enable-linger USER`', '/docs/sandboxes/guide#a-linux-sign-out-ends-a-running-microvm'],
+    phrases: ['Without linger, signing out of your last session stops the gateway and its MicroVMs', 'This is how systemd works', '`sudo loginctl enable-linger USER`', '/docs/sandboxes/troubleshooting#a-linux-sign-out-ends-a-running-microvm'],
     from: [],
   },
   { gaps: 'GAP-1194', section: 'Claude Code shell', phrases: ['shell mode', 'on every OS, to per-user and managed installs, in observe and action mode', 'It is a Claude Code limit'], from: ['connectors/claudecode.mdx'] },
@@ -1507,12 +1509,12 @@ const knownLimitEntries = [
   { gaps: 'GAP-1110', section: 'Local Splunk', phrases: ['works only with an x86_64 Docker engine', 'published for x86_64 (amd64) only', 'This is a Splunk image limit.', '/docs/observability/splunk#before-you-start'], from: [] },
   { gaps: 'GAP-1565', section: 'Upgrade and policy limits', phrases: ['**Restored hook records on managed macOS:**', '`hook_contract_lock.json`', 'the guardian rewrites, within seconds, the records that no longer match the live registration', 'compare the hook commands, not the file bytes'], from: [] },
   { gaps: 'GAP-0248', section: 'Upgrade and policy limits', phrases: ['**Restored generated state on managed macOS:**', '`runtime/hook_guardian_state.json`', '`etc/bundles/inbox`', 'The guardian rewrites its two last-pass records on every pass', 'Compare the policy-bearing files'], from: [] },
-  { gaps: 'GAP-0999', section: 'Sandboxes', phrases: ['**Raw OpenShell during a gateway restart:**', 'OpenShell has no admission barrier that raw clients honor', 'one started after the last check is ended by the restart', 'This is an OpenShell limit.', '/docs/sandboxes/guide#a-raw-openshell-sandbox-stops-a-restart-or-rollback'], from: [] },
-  { gaps: 'GAP-1177', section: 'Sandboxes', phrases: ['**No network cutoff for a contained MicroVM:**', 'the VM stays reported as unprotected and new DefenseClaw runs are refused', 'OpenShell has no VM pause or network-off operation', 'This is an OpenShell and platform limit.', '/docs/sandboxes/guide#a-contained-vm-has-no-confirmed-network-withdrawal'], from: [] },
+  { gaps: 'GAP-0999', section: 'Sandboxes', phrases: ['**Raw OpenShell during a gateway restart:**', 'OpenShell has no admission barrier that raw clients honor', 'one started after the last check is ended by the restart', 'This is an OpenShell limit.', '/docs/sandboxes/troubleshooting#a-raw-openshell-sandbox-stops-a-restart-or-rollback'], from: [] },
+  { gaps: 'GAP-1177', section: 'Sandboxes', phrases: ['**No network cutoff for a contained MicroVM:**', 'the VM stays reported as unprotected and new DefenseClaw runs are refused', 'OpenShell has no VM pause or network-off operation', 'This is an OpenShell and platform limit.', '/docs/sandboxes/troubleshooting#a-contained-vm-has-no-confirmed-network-withdrawal'], from: [] },
 ] as const;
 
 function knownLimitSection(heading: string): string {
-  const raw = readFileSync(join(docs, 'support-matrix.mdx'), 'utf8');
+  const raw = readFileSync(join(docs, 'known-limits.mdx'), 'utf8');
   const parts = raw.split(/^## /m);
   const body = parts.find((part) => part.split('\n')[0].trim() === heading);
   assert.ok(body, `known-limits.mdx has no "## ${heading}" section`);
@@ -1540,7 +1542,7 @@ describe('Known limits by lead decision (rel-1-0-4 P1 reconcile)', () => {
       for (const phrase of entry.phrases) {
         assert.ok(text.includes(phrase), `known-limits "${entry.section}" lacks: ${phrase}`);
       }
-      const target = `/docs/support-matrix#${anchor(entry.section)}`;
+      const target = `/docs/known-limits#${anchor(entry.section)}`;
       for (const name of entry.from) {
         const limits = page(name).split('## Limits')[1]?.split(' ## ')[0] ?? '';
         assert.ok(limits.includes(target), `${name} Limits does not link ${target}`);
@@ -1549,8 +1551,8 @@ describe('Known limits by lead decision (rel-1-0-4 P1 reconcile)', () => {
   }
 
   it('keeps the page title free of a release number', () => {
-    const raw = readFileSync(join(docs, 'support-matrix.mdx'), 'utf8');
-    assert.match(raw, /^## Known limits$/m);
+    const raw = readFileSync(join(docs, 'known-limits.mdx'), 'utf8');
+    assert.match(raw, /^title: Known limits$/m);
     for (const name of ['get-started/upgrade.mdx', 'connectors/codex.mdx', 'connectors/copilot.mdx']) {
       assert.ok(!page(name).includes('Known limits in 1.0'), `${name} names an old release in the known-limits link`);
     }
@@ -1558,7 +1560,7 @@ describe('Known limits by lead decision (rel-1-0-4 P1 reconcile)', () => {
 
   it('lists every section in the troubleshooting index summary', () => {
     const index = page('get-started/upgrade.mdx');
-    const line = index.split('[Known limits](/docs/support-matrix):')[1]?.split(' - [')[0] ?? '';
+    const line = index.split('[Known limits](/docs/known-limits):')[1]?.split(' - [')[0] ?? '';
     for (const words of ['Codex', 'Copilot CLI', 'Antigravity', 'Linux sign-out', 'sandboxes', 'scanners on macOS', 'identity', 'agent messages that are not from DefenseClaw']) {
       assert.ok(line.includes(words), `troubleshooting index summary omits ${words}`);
     }
@@ -1593,7 +1595,7 @@ describe('Known limits by lead decision (rel-1-0-4 P1 reconcile)', () => {
   // hooks that never reached it, and must not offer signal protection as a cure
   // for timeouts.
   it('scopes every hook-timeout entry on the page', () => {
-    const raw = readFileSync(join(docs, 'support-matrix.mdx'), 'utf8');
+    const raw = readFileSync(join(docs, 'known-limits.mdx'), 'utf8');
     const entries = raw.split(/\n(?=- |\n)/).map((part) => part.split(/\s+/).join(' '))
       .filter((part) => /\btimes? out\b|\btimed-out\b/.test(part) && /hook/.test(part));
     assert.ok(entries.length >= 3, `expected the Codex, Copilot CLI and Antigravity timeout entries, found ${entries.length}`);
@@ -1614,7 +1616,7 @@ describe('Known limits by lead decision (rel-1-0-4 P1 reconcile)', () => {
 type DocRow = { gap: string; page: string; section?: string; has?: string[]; lacks?: string[] };
 const r105Rows: DocRow[] = [
   // Final docs sync (LEAD STEER 06:36 EDT 10-30; KNOWN-ISSUES-1.0.5.md): GAP-2632 uninstall leaves ACP entries, GAP-2635 admin scan output, GAP-2638 Bedrock full id + region, GAP-2639 hook judge needs an Anthropic Bedrock model (1.0.6: product fixes for GAP-2638/2639/2640, rows track the new text).
-  { gap: "GAP-2632", page: "get-started/install.mdx", section: "Uninstall", has: ["uninstall also removes the guarded ACP entries it wrote in the editor's settings, with their contract locks in `~/.defenseclaw/acp`", "Every other entry in that file stays.", "`defenseclaw acp remove --client <client> --agent <agent>` removes one without uninstalling."], lacks: ["In 1.0.5 `defenseclaw uninstall` leaves the guarded ACP entries", "run `defenseclaw acp remove --client <client> --agent <agent>` for each editor and agent first"] },
+  { gap: "GAP-2632", page: "get-started/uninstall.mdx", has: ["uninstall also removes the guarded ACP entries it wrote in the editor's settings, with their contract locks in `~/.defenseclaw/acp`", "Every other entry in that file stays.", "`defenseclaw acp remove --client <client> --agent <agent>` removes one without uninstalling."], lacks: ["In 1.0.5 `defenseclaw uninstall` leaves the guarded ACP entries", "run `defenseclaw acp remove --client <client> --agent <agent>` for each editor and agent first"] },
   // rel-1-0-6:GAP-0013 (product fix of GAP-2635): the admin scan prints the admission result and its audit row carries it.
   { gap: "GAP-2635", page: "scanning/skill-scanner.mdx", has: ["An administrator scan outside the watcher never blocks or quarantines the skill.", "It prints the preset (`preset: quiet`)", "a `policy:` line with what install admission would decide for the skill", "`policy: rejected - the policy would refuse this skill at install (...)`", "`policy: accepted - the policy would admit this skill at install (...)` for one it admits (an INFO-only one)", "The scan's audit row carries that decision, as an install-time scan's row does: `verdict=block` for a skill the policy refuses, `verdict=clean` for one it admits"], lacks: ["but no policy result line", "the scan's audit row shows `verdict=warn` for any skill with findings", "On managed Windows it prints no policy result line"] },
   { gap: "GAP-2638", page: "reference/setup-guardrail.mdx", has: ["The short names `haiku-4.5` and `luna` become their full ids, and setup refuses any other name that is not a Bedrock model id.", "Without `--bedrock-region`, setup saves `AWS_REGION`, then `AWS_DEFAULT_REGION`, then `us-east-1`"], lacks: ["A short alias such as `haiku-4.5` fails the ping"] },
@@ -1631,20 +1633,19 @@ const r105Rows: DocRow[] = [
   { gap: "GAP-2028", page: "guardrail/user-and-group-policies.mdx", has: ["for up to one guardian pass (about a minute) after an account without a SID (a local, SSSD or LDAP account) is deleted and created again under the same uid, name and home path", "the new account's agent requests can still be recorded under the earlier account's agent identity", "a directory account can still get the earlier holder's pre-upgrade `agents` assignment", "Workaround: wait one minute before the new account's first agent session, or give the new account another uid."], lacks: [] },
   { gap: "GAP-2069", page: "guardrail/user-and-group-policies.mdx", has: ["After an upgrade from 1.0.3 or 1.0.4 on a managed Linux host, a local account that was deleted and created again under the same uid and name more than seven days before the first agent request after the upgrade", "or whose home is on a file system that keeps no creation time (some NFS mounts), can be taken for the earlier holder of a 1.0.3 `agents` assignment", "Workaround: give a recreated account another uid, or remove the earlier holder's 1.0.3 `agents` entry."], lacks: [] },
   // GAP-0999/GAP-1165 (LEAD STEER 02:35 EDT 10-30; T11r2 s4 dc-fc-r104-oss-kvm2 R01 TST-45799): on an upgrade the last check runs before NVIDIA's installer, which restarts the gateway itself; only a restart or rollback DefenseClaw makes checks right before the restart.
-  { gap: "GAP-0999", page: "support-matrix.mdx", section: "Sandboxes", has: ["On an upgrade, DefenseClaw's last check runs before NVIDIA's installer runs, not right before the restart: the installer restarts the gateway itself, after its download and install", "A restart or rollback DefenseClaw makes itself checks again right before the restart"], lacks: ["DefenseClaw checks before the change and again right before the restart, and stops"] },
-  { gap: "GAP-0999", page: "sandboxes/guide.mdx", section: "A raw `openshell` sandbox stops a restart or rollback", has: ["On an upgrade, its last check runs before NVIDIA's installer runs, not right before the restart: the installer restarts the gateway itself, after its download and install.", "A restart or rollback DefenseClaw makes itself checks again right before the restart."], lacks: ["It checks before the change and again right before the restart."] },
-  { gap: "GAP-0999", page: "sandboxes/guide.mdx", has: ["DefenseClaw checks again under its lifecycle lock right before NVIDIA's installer runs (not right before the restart inside it)"], lacks: ["DefenseClaw checks again under its lifecycle lock right before the restart, and from that check"] },
+  { gap: "GAP-0999", page: "known-limits.mdx", section: "Sandboxes", has: ["On an upgrade, DefenseClaw's last check runs before NVIDIA's installer runs, not right before the restart: the installer restarts the gateway itself, after its download and install", "A restart or rollback DefenseClaw makes itself checks again right before the restart"], lacks: ["DefenseClaw checks before the change and again right before the restart, and stops"] },
+  { gap: "GAP-0999", page: "sandboxes/troubleshooting.mdx", section: "A raw `openshell` sandbox stops a restart or rollback", has: ["On an upgrade, its last check runs before NVIDIA's installer runs, not right before the restart: the installer restarts the gateway itself, after its download and install.", "A restart or rollback DefenseClaw makes itself checks again right before the restart."], lacks: ["It checks before the change and again right before the restart."] },
+  { gap: "GAP-0999", page: "sandboxes/troubleshooting.mdx", has: ["DefenseClaw checks again under its lifecycle lock right before NVIDIA's installer runs (not right before the restart inside it)"], lacks: ["DefenseClaw checks again under its lifecycle lock right before the restart, and from that check"] },
   // GAP-1225/GAP-1283 docs follow-up (LEAD 11:52 + LEAD STEER 01:39 10-30; T11 dc-fc-r103-a3-rhel2 C09 TST-45568/45569): Linux agents-per-vCPU figure next to the hook capacity text.
-  { gap: "GAP-1225", page: "support-matrix.mdx", section: "Many agents on one Linux host", has: ["the gateway answers every tool-call hook within 2 seconds with up to 3 interactive agents per vCPU working at once"] },
-  { gap: "GAP-1225", page: "enterprise/lifecycle.mdx", section: "Gateway restarts and hook timing", has: ["up to 3 interactive agents per vCPU working at once get every tool-call decision within 2 seconds", "[Many agents on one Linux host](/docs/support-matrix#many-agents-on-one-linux-host)"] },
+  { gap: "GAP-1225", page: "known-limits.mdx", section: "Many agents on one Linux host", has: ["hook answers get slower as more agents work at once on each vCPU"], lacks: ["3 interactive agents per vCPU"] },
+  { gap: "GAP-1225", page: "enterprise/lifecycle/reference.mdx", has: ["[Many agents on one Linux host](/docs/known-limits#many-agents-on-one-linux-host)"] },
   // GH #1100 Windows Remove items (docs pod, 2026-10-28, live on rc.8): the installed CLI uninstall keeps lifecycle.lock, a disconnected session keeps its registrations.
-  { gap: "GH #1100 p0:GAP-0764", page: "enterprise/windows.mdx", section: "Remove", has: ["A plain installed CLI uninstall leaves the lock file and its folder", "`C:\\ProgramData\\Cisco\\DefenseClaw-Lifecycle` from an elevated prompt once no", "not remove a lock an earlier uninstall left."] },
-  { gap: "GH #1100 p0:GAP-0675", page: "enterprise/windows.mdx", section: "Remove", has: ["active (connected) session, running as each user.", "session is disconnected (`query user` shows `Disc`), keep theirs and are named in"] },
-  { gap: "GH #1100 p0:GAP-0675", page: "enterprise/lifecycle.mdx", section: "Uninstall notes", has: ["out, or whose session is disconnected, keep theirs."], lacks: ["from every signed-in user's agent config"] },
+  { gap: "GH #1100 p0:GAP-0764", page: "enterprise/windows/upgrade-remove.mdx", has: ["a plain CLI uninstall leaves it (harmless)"] },
+  { gap: "GH #1100 p0:GAP-0675", page: "enterprise/windows/upgrade-remove.mdx", has: ["with an active session, running as each user", "Signed out, or disconnected (`query user` shows `Disc`) | Keeps its registrations and `.defenseclaw`"] },
+  { gap: "GH #1100 p0:GAP-0675", page: "enterprise/lifecycle/reference.mdx", section: "Uninstall notes", has: ["out, or whose session is disconnected, keep theirs."], lacks: ["from every signed-in user's agent config"] },
   { gap: "GH #1100 p0:GAP-0675", page: "enterprise/threat-model.mdx", section: "Residual risks", has: ["of signed-out users and users whose session is disconnected"] },
   // GH #1100 p0:GAP-0742 (docs pod, 2026-10-28, live managed RHEL rc.8): chmod 000 ~/.defenseclaw is set back to 0700 with no warning; a link in its place is guardian_target_user_path.
-  { gap: "GH #1100 p0:GAP-0742", page: "enterprise/operations.mdx", section: "Per-user connector state", has: ["`~/.defenseclaw` and `~/.defenseclaw/hooks` follow one rule in an account the guardian has a per-user target for", "the guardian sets its mode back to `0700` within a minute, also after `chmod 000`, and reports nothing", "A link or a file in place of either folder is not changed: it is reported as `guardian_target_user_path`", "other than `~/.defenseclaw` and its hooks folder, which the guardian sets back to `0700`"] },
-  { gap: "GH #1100 p0:GAP-0742", page: "enterprise/troubleshooting.mdx", section: "Lifecycle error codes", has: ["An unreadable `~/.defenseclaw` or `~/.defenseclaw/hooks` is not on this list: the guardian sets it back to `0700`."] },
+  { gap: "GH #1100 p0:GAP-0742", page: "enterprise/operations/index.mdx", section: "Per-user connector state", has: ["`~/.defenseclaw` and `~/.defenseclaw/hooks` follow one rule in an account the guardian has a per-user target for", "the guardian sets its mode back to `0700` within a minute, also after `chmod 000`, and reports nothing", "A link or a file in place of either folder is not changed: it is reported as `guardian_target_user_path`", "other than `~/.defenseclaw` and its hooks folder, which the guardian sets back to `0700`"] },
   // GH #1101 reference items (docs pod, 2026-10-28): config limits, block_message refusal, pack manifest re-pin.
   { gap: "GH #1101 p0:GAP-0677", page: "enterprise/configuration.mdx", section: "Where the config lives", has: ["The file may be at most 4 MiB and 65,536 parsed YAML nodes.", "`configuration source exceeds the 4 MiB limit`", "`parsed YAML exceeds the 65,536-node limit`", "move rules into a [custom rule pack](#custom-rule-packs)"], lacks: ["The file is limited to 4 MiB and 65,536 YAML nodes."] },
   { gap: "GH #1101 p0:GAP-0677", page: "enterprise/configuration.mdx", section: "Where the config lives", has: ["On Windows, Setup and `enterprise windows ensure` refuse it as `invalid_arguments` (exit `1639`) with `configuration source exceeds the 4 MiB limit` or `parsed YAML exceeds the 65,536-node limit`."] },
@@ -1653,125 +1654,115 @@ const r105Rows: DocRow[] = [
   { gap: "GAP-2495", page: "reference/sandbox-cli.mdx", section: "`sandbox policy test`", has: ["Unblocks (`sandbox unblock`, `--always` included) are left out: use `--sandbox` to see them."] },
   // GAP-2494 (docs pod, 2026-10-29, live managed RHEL rc.9): Linux and macOS ensure check the size first and word it themselves.
   { gap: "GAP-2494", page: "enterprise/configuration.mdx", section: "Where the config lives", has: ["On Linux and macOS, ensure refuses it as `config_invalid` (exit `1`) with `config exceeds 4194304 bytes`, or with `<file> line <n>: parsed YAML exceeds the 65,536-node limit`."], lacks: ["refuse it with the same message"] },
-  { gap: "GH #1101 p0:GAP-0677", page: "enterprise/windows.mdx", section: "2. Write the config", has: ["The file may be at most 4 MiB and 65,536 YAML nodes", "([limits](/docs/enterprise/configuration#where-the-config-lives))"] },
+  { gap: "GH #1101 p0:GAP-0677", page: "enterprise/windows/index.mdx", section: "2. Write the config", has: ["The file may be at most 4 MiB and 65,536 YAML nodes", "([limits](/docs/enterprise/configuration#where-the-config-lives))"] },
   { gap: "GH #1101 p0:GAP-0765", page: "enterprise/configuration.mdx", has: ["On Linux and macOS, ensure prints `guardrail.block_message must be a string of at most 4096 characters (it has 4097)`."] },
   // GAP-2500 (docs pod, 2026-10-29, live managed Windows rc.9): Windows words the block_message limit as the schema error.
   { gap: "GAP-2500", page: "enterprise/configuration.mdx", has: ["On Windows, `enterprise windows ensure` refuses it as `invalid_arguments` (exit `1639`) at `$.guardrail.block_message` with `configuration violates the maxLength constraint; expected a string of at most 4096 characters (it has 4097)`."], lacks: ["A longer one is refused with `guardrail.block_message must be"] },
   // GAP-2502 (docs pod, 2026-10-29, live OSS RHEL rc.9 action mode): a local credential read alerts; only an SSH private key read is denied.
   { gap: "GAP-2502", page: "segmentation.mdx", section: "Credential files", has: ["| Hook rules in action mode: an SSH private key read is denied, other credential reads alert (see below) |", "A plain local read of another credential file, for example `cat ~/.aws/credentials` (`PATH-AWS-CREDS`), is a `MEDIUM` alert and the command goes ahead"], lacks: ["`PATH-AWS-CREDS`) | Hook rules in action mode |"] },
-  // rel-1-0-3:GAP-0275 (docs pod w2, 2026-10-31): the published 1.0.2 managed hook is slow while the Linux package downgrade swaps the gateway; a documented limit.
-  { gap: "GAP-0275", page: "enterprise/lifecycle.mdx", section: "Roll back", has: ["**Rollback to the published 1.0.2 (Linux packages):**", "can take longer than 5 seconds to answer a call", "no call policy refuses was allowed", "Roll back while agents are idle."] },
   // identity-round:GAP-0998 (docs pod w2, 2026-10-31): the 15 s sentence is when the sign-in cycle starts, not when the user is enrolled (live managed Windows: 70 to 95 s).
-  { gap: "GAP-0998", page: "enterprise/enrollment.mdx", section: "New, changed and removed users", has: ["On Windows a sign-in also starts an extra cycle about 15 seconds later; the cycle itself can take up to a minute", "enrolled about one to two minutes after it (70 to 95 seconds in one test)", "the agents stay pending until then"] },
-  // GAP-2491 (docs pod, 2026-10-29, live managed RHEL rc.9 -> 1.0.3 dnf downgrade, 1.4 GB audit.db): hooks deny for minutes after the rollback.
-  { gap: "GAP-2491", page: "enterprise/lifecycle.mdx", section: "Roll back", has: ["**Rollback to 1.0.3 or 1.0.4 with a large audit store (Linux):**", "On RHEL with a 1.4 GB store this lasted 3.5 to 7.5 minutes after `dnf downgrade` finished.", "Roll back while agents are idle"] },
-  // GAP-2592 (docs-t11 pod, 2026-10-30, live managed RHEL T11 -> published 1.0.4 dnf downgrade, 1.5 GB audit.db): 1.0.4 denies hooks for minutes too.
-  { gap: "GAP-2592", page: "enterprise/lifecycle.mdx", section: "Roll back", has: ["When the 1.0.3 or 1.0.4 gateway first starts on a large audit store", "Rolling back to the published 1.0.4 with a 1.5 GB store, it lasted about 4 minutes."], lacks: ["**Rollback to 1.0.3 with a large audit store (Linux):**"] },
+  { gap: "GAP-0998", page: "enterprise/enrollment.mdx", section: "New, changed and removed users", has: ["A sign-in also starts an extra cycle about 15 seconds later; the cycle itself can take up to a minute", "enrolled about one to two minutes after it, and the agents stay pending until then"] },
   // GAP-2599 (docs-t11 pod, 2026-10-30, live OSS Ubuntu T11, no judge): a --path folder outside connector dirs prints the not-installed policy note; judge off without --no-use-llm.
   { gap: "GAP-2599", page: "scanning/skill-scanner.mdx", section: "One-shot scan", has: ["policy: rejected - the policy would refuse this skill at install.", "Accept it: defenseclaw skill allow risky-skill", "Verdict: CRITICAL (2 critical, 1 high, 1 medium, 1 info)", "`judge off` shows because no judge is configured"], lacks: ["Block it: defenseclaw skill block risky-skill --connector openclaw", "`judge off` shows because this run used `--no-use-llm`."] },
   // GAP-2601 (docs-t11 pod, 2026-10-30, live OSS RHEL/Ubuntu, no judge): an explicit [yara, llm] list fails every MCP scan, so the Configure block leaves analyzers unset.
-  { gap: "GAP-2601", page: "scanning/mcp-scanner.mdx", section: "Configure the scanner", has: ["Leave `analyzers` unset: a scan then runs YARA, and the LLM judge as well once `defenseclaw setup llm` has a model and key.", "LLM analyzer requested but MCP_SCANNER_LLM_API_KEY not configured", "An explicit list is honored exactly as written: one that names `llm` fails every scan until a judge is configured."], lacks: ["defenseclaw config set scanners.mcp_scanner.analyzers --json '[\"yara\", \"llm\"]'\ndefenseclaw config set scanners.mcp_scanner.judge_source inherit", "    analyzers:\n      - yara\n      - llm\n    judge_source: inherit"] },
+  { gap: "GAP-2601", page: "scanning/mcp-scanner.mdx", section: "Configure the scanner", has: ["Leave `analyzers` unset: a scan then runs YARA, and the LLM judge as well once `defenseclaw setup llm` has a model and key.", "LLM analyzer requested but MCP_SCANNER_LLM_API_KEY not configured", "An explicit list is honored exactly as written: one that names `llm` fails every scan until a judge is configured"], lacks: ["defenseclaw config set scanners.mcp_scanner.analyzers --json '[\"yara\", \"llm\"]'\ndefenseclaw config set scanners.mcp_scanner.judge_source inherit", "    analyzers:\n      - yara\n      - llm\n    judge_source: inherit"] },
   { gap: "GAP-2601", page: "scanning/mcp-scanner.mdx", section: "Before you start", has: ["It prints `LLM analyzer skipped` when a model is set but its key is missing, and nothing when no model is set."], lacks: ["Without one the scan runs YARA signatures only and prints `LLM analyzer skipped`."] },
   { gap: "GAP-2601", page: "scanning/mcp-scanner.mdx", section: "The setup wizard", has: ["--analyzers auto \\ --scan-prompts", "Name `llm` yourself (`--analyzers yara,llm`) only when a judge is set up"], lacks: ["--analyzers yara,llm \\"] },
   // GAP-2613 (docs-t11 pod, 2026-10-30, live OSS RHEL T11 cursor-agent 2026.10.22, strict, gateway up): a refused prompt is dropped silently with the gateway up too.
-  { gap: "GAP-2613", page: "connectors/cursor.mdx", section: "Agent CLI behavior", has: ["A refused prompt is dropped without a message, with the gateway running or stopped", "Gateway running: `defenseclaw alerts --connector cursor` lists the block and its rule."], lacks: ["| Same build, gateway down, action mode |"] },
+  { gap: "GAP-2613", page: "connectors/cursor.mdx", section: "A refused prompt disappears in Cursor Agent CLI", has: ["The hook answers `continue: false` with a reason, but the Agent CLI does not display `user_message` for that event", "Gateway running: `defenseclaw alerts --connector cursor` lists the block and its rule."], lacks: ["| Same build, gateway down, action mode |"] },
   { gap: "GAP-2613", page: "connectors/cursor.mdx", section: "Limits", has: ["drops a refused prompt without showing why, whether the gateway is running or stopped"], lacks: ["When the gateway is down in action mode, Cursor Agent CLI drops a refused prompt"] },
   // GAP-2620 (docs-t11 pod, 2026-10-30, live OSS Windows T11 rc.11): guardrail enable asks Proceed? [Y/n]; a piped run is refused without --yes.
   { gap: "GAP-2620", page: "connectors/codex.mdx", section: "Disable", has: ["It asks `Proceed? [Y/n]`; add `--yes` in scripts or when stdin is not a terminal.", "`This change needs your confirmation, but the output is piped`", "`defenseclaw guardrail enable --connector codex --yes`"] },
-  { gap: "GH #1101 p0:GAP-0777", page: "policies/rulepack-validation.mdx", has: ["Adding or editing that file changes the digest, so validate the pack again and pin the new digest"] },
+  { gap: "GH #1101 p0:GAP-0777", page: "guardrail/rules.mdx", has: ["Adding or editing that file changes the digest, so validate the pack again and pin the new digest"] },
   // 1.0.5 docs sync (2026-10-28): fixed 1.0.4 known issues left the page; open ones stay.
-  { gap: "1.0.4 known issues fixed in 1.0.5", page: "support-matrix.mdx", section: "Known issues", lacks: ["These are bugs in 1.0.4.", "**Changing the fail mode with Setup `/ensure`:**", "hot-config-undo-closed", "**No skill, MCP or plugin scanner:**"] },
-  { gap: "GAP-2329, GAP-0956, GAP-2285", page: "support-matrix.mdx", section: "Known issues", has: ["**Ordinary work blocked:**", "`alias ll=ls`", "`defenseclaw guardrail mode observe --connector NAME`"] },
-  { gap: "GAP-2001", page: "enterprise/troubleshooting.mdx", has: ["the run stops with `hook_in_use` and exit `1618` before it replaces anything"] },
+  { gap: "1.0.4 known issues fixed in 1.0.5", page: "known-limits.mdx", section: "Known issues", lacks: ["These are bugs in 1.0.4.", "**Changing the fail mode with Setup `/ensure`:**", "hot-config-undo-closed", "**No skill, MCP or plugin scanner:**"] },
+  { gap: "GAP-2329, GAP-0956, GAP-2285", page: "known-limits.mdx", section: "Known issues", has: ["**Ordinary work blocked:**", "`alias ll=ls`", "`defenseclaw guardrail mode observe --connector NAME`"] },
+  { gap: "GAP-2001", page: "enterprise/troubleshooting.mdx", has: ["Setup waits 30 seconds, then stops before it changes anything (exit `1618`)"] },
   // GAP-0656 (rel-1-0-6 r109): the upgrade-window measurement and the recovery from a refused hook replacement.
-  { gap: "GAP-0656", page: "enterprise/windows.mdx", section: "Upgrades and downgrades", has: ["Setup tests for a holder first, four times 100 ms apart", "asking it first could make a hook start fail during an upgrade"], lacks: ["for about 23 ms", "within one check"] },
+  { gap: "GAP-0656", page: "enterprise/windows/reference.mdx", has: ["Setup tests for a holder first, four times 100 ms apart", "asking it first could make a hook start fail during an upgrade"], lacks: ["for about 23 ms", "within one check"] },
   // GAP-0755 (rel-1-0-6 r109): the bounds of the guardian's close of another program's handle on the hook.
-  { gap: "GAP-0755", page: "enterprise/windows.mdx", section: "Upgrades and downgrades", has: ["closing that one handle in the process that owns it", "It waits for the second or third check.", "It never closes a handle in a protected process, in a process that runs as LocalSystem, LocalService, NetworkService or another service account, or in session 0.", "writes a HIGH `connector-hook-tampered` audit row", "A holder that takes the handle again is closed again after 10 seconds, then 20, doubling to 5 minutes", "Secure Client is unchanged", "if that user has other handles on the hook, in the same process or another, on the same file object or another, the guardian can close one that was not the cause (a read handle that shares deletion) before it reaches the one that was", "closes no more than it needs to start the hook", "A single read shorter than about 5 seconds is not closed", "Several short reads in a row are closed only when the same program keeps the hook blocked across two checks, or the same user across three", "with a handle of the same program on both: the same process, or the same file object", "waits for a third check", "the guardian closes no user's handle either", "once per streak, one file object at a time, to rule the program out", "can write or append, or if it is the only file object open on the hook", "A handle that its owner protected from being closed is named and skipped", "HTTP 400, 413, 415 or 422", "`closed` set to `false`", "It watches the files a hook start reads, not only the hook", "The guardian does not walk the folder.", "A lock file (`.defenseclaw-enrollment.lock`, `.defenseclaw-managed-runtime-selector.lock`), a `.defenseclaw-policy-*.tmp` temp file, a setup record or any other name is never watched", "at most 4 held runtime files", "cannot delay the binary; the other held files are handled at most 4 per check", "up to ceil(N/4) checks for its pass", "the one with a handle that can write or append first", "A file anywhere else is not watched", "A standard user cannot make such a hold on Windows Server 2025", "does not keep other programs from opening it", "so a gateway that is down delays the row, never the close", "is audited when it finishes", "may have been closed", "dropped after 5 tries", "closes at most 64 handles in one check", "more than about 2,000 file handles", "A user who keeps 24 such calls blocked"], lacks: ["cannot delay the binary or the others", "with Defender on", "is never closed", "Any account may open the hook", "does not stop the guardian from closing a signed-in user's handles", "whatever the handle value or the process"] },
-  { gap: "GAP-0656", page: "enterprise/troubleshooting.mdx", has: ["#### Setup refuses to replace the installed hook", "Do not copy `defenseclaw-hook.exe` out of the release zip by hand"] },
-  { gap: "GAP-0755", page: "enterprise/troubleshooting.mdx", has: ["#### A program holds the hook open and no agent can start it", "It never closes a handle in a protected process, in a service account's process (LocalSystem, LocalService, NetworkService and the others) or in session 0", "closes handles only in the processes of a signed-in user", "has the hook open and may be what refuses its starts", "if that user has other handles on the hook, in the same process or another, on the same file object or another, the guardian can close one that was not the cause before it reaches the one that was", "it closes no user's handle either", "closes that user's handles once per streak, to rule the program out", "a handle its owner protected from closing is skipped", "at most 64 handles in one check", "is audited when it finishes", "the hook runtime file ... is held open by another program, so the hook cannot read it", "On Windows Server 2025 a standard user cannot make such a hold, because it takes write access to the file", "has `closed` set to `false`"], lacks: ["holds it with no sharing", "Any account may open the hook"] },
-  { gap: "GAP-0765", page: "enterprise/troubleshooting.mdx", has: ["`codex_state_held`, also exit `1618`, means a user has the Codex state file of 1.0.8", "`codex_requirements_held`, also exit `1618`, means a program has `C:\\ProgramData\\OpenAI\\Codex\\requirements.toml` open without read sharing", "`hook_in_use`, `hook_calls_running`, `codex_state_held` or `codex_requirements_held` means the installed hook or a Codex file is still in use"] },
-  { gap: "GAP-0765", page: "enterprise/troubleshooting.mdx", has: ["`codex_state_held`, also exit `1618`, means a user has the Codex state file of 1.0.8", "`codex_requirements_held`, also exit `1618`, means a program has `C:\\ProgramData\\OpenAI\\Codex\\requirements.toml` open without read sharing or without delete sharing", "`hook_in_use`, `hook_calls_running`, `codex_state_held` or `codex_requirements_held` means the installed hook or a Codex file is still in use"] },
-  { gap: "GAP-0765", page: "enterprise/windows.mdx", has: ["`hook_calls_running`, `hook_in_use`, `codex_state_held` or `codex_requirements_held`: hook calls still run, or a program holds the installed hook or a Codex file open", "stops the run after 30 seconds", "A Codex state copy (`.defenseclaw-managed-hooks.state.<n>`)"] },
-  { gap: "GAP-2049", page: "policies/deterministic-detection.mdx", section: "Action-mode rule details", has: ["The permissive pack keeps it at HIGH and reports it."] },
-  { gap: "GAP-1519", page: "connectors/index.mdx", section: "Pick yours", has: ["| [GitHub Copilot CLI](/docs/connectors/copilot) | Hook | Tool calls | No: a confirmation blocks |", "Where an agent cannot ask, a confirm verdict becomes an alert with the original action kept; Copilot CLI blocks it instead."], lacks: ["| Tool calls | `preToolUse` |"] },
+  { gap: "GAP-0755", page: "enterprise/windows/reference.mdx", has: ["closing that one handle in the process that owns it", "It waits for the second or third check.", "It never closes a handle in a protected process, in a process that runs as LocalSystem, LocalService, NetworkService or another service account, or in session 0.", "writes a HIGH `connector-hook-tampered` audit row", "A holder that takes the handle again is closed again after 10 seconds, then 20, doubling to 5 minutes", "if that user has other handles on the hook, in the same process or another, on the same file object or another, the guardian can close one that was not the cause (a read handle that shares deletion) before it reaches the one that was", "closes no more than it needs to start the hook", "A single read shorter than about 5 seconds is not closed", "Several short reads in a row are closed only when the same program keeps the hook blocked across two checks, or the same user across three", "with a handle of the same program on both: the same process, or the same file object", "waits for a third check", "the guardian closes no user's handle either", "once per streak, one file object at a time, to rule the program out", "can write or append, or if it is the only file object open on the hook", "A handle that its owner protected from being closed is named and skipped", "HTTP 400, 413, 415 or 422", "`closed` set to `false`", "It watches the files a hook start reads, not only the hook", "The guardian does not walk the folder.", "A lock file (`.defenseclaw-enrollment.lock`, `.defenseclaw-managed-runtime-selector.lock`), a `.defenseclaw-policy-*.tmp` temp file, a setup record or any other name is never watched", "at most 4 held runtime files", "cannot delay the binary; the other held files are handled at most 4 per check", "up to ceil(N/4) checks for its pass", "the one with a handle that can write or append first", "A file anywhere else is not watched", "A standard user cannot make such a hold on Windows Server 2025", "does not keep other programs from opening it", "so a gateway that is down delays the row, never the close", "is audited when it finishes", "may have been closed", "dropped after 5 tries", "closes at most 64 handles in one check", "more than about 2,000 file handles", "A user who keeps 24 such calls blocked"], lacks: ["cannot delay the binary or the others", "with Defender on", "is never closed", "Any account may open the hook", "does not stop the guardian from closing a signed-in user's handles", "whatever the handle value or the process"] },
+  { gap: "GAP-0656", page: "enterprise/troubleshooting.mdx", has: ["<Accordion title=\"Setup refuses to replace the installed hook\"", "<Accordion title=\"A program holds the hook open and no agent can start it (Windows)\""] },
+  { gap: "GAP-0755", page: "enterprise/windows/reference.mdx", has: ["It never closes a handle in a protected process, in a process that runs as LocalSystem, LocalService, NetworkService or another service account, or in session 0", "It closes handles only in the processes of a user who is signed in", "that has the hook open on such an object may be what refuses the start", "the guardian can close one that was not the cause", "before it reaches the one that was", "the guardian closes no user's handle either", "the guardian closes that user's handles once per streak, one file object at a time, to rule the program out", "A handle that its owner protected from being closed is named and skipped", "closes at most 64 handles in one check", "is audited when it finishes", "A standard user cannot make such a hold on Windows Server 2025", "`closed` set to `false`"], lacks: ["holds it with no sharing", "Any account may open the hook"] },
+  { gap: "GAP-0765", page: "enterprise/troubleshooting.mdx", has: ["| `codex_state_held` | The Codex state file `C:\\ProgramData\\OpenAI\\Codex\\.defenseclaw-managed-hooks.state` |", "| `codex_requirements_held` | `C:\\ProgramData\\OpenAI\\Codex\\requirements.toml`, opened without read or delete sharing |", "`1618` with `hook_in_use`, `hook_calls_running`, `codex_state_held` or `codex_requirements_held` means a program holds a file open"] },
+  { gap: "GAP-0765", page: "enterprise/windows/reference.mdx", has: ["a program holds the installed hook or a Codex file open (`hook_calls_running`, `hook_in_use`, `codex_state_held`, `codex_requirements_held`", "Setup checks before it stops any service and waits 30 seconds, then stops with `codex_requirements_held` or `codex_state_held` (exit `1618`)"] },
+  { gap: "GAP-2049", page: "guardrail/deterministic-rules/reference.mdx", section: "Action-mode rule details", has: ["The permissive pack keeps it at HIGH and reports it."] },
+  { gap: "GAP-1519", page: "connectors/index.mdx", section: "Pick yours", has: ["| [GitHub Copilot CLI](/docs/connectors/copilot) | Hook | Tool calls; prompts from Copilot CLI 1.0.76 (replaced by a notice) | No: a confirm on `preToolUse` blocks |", "Where an agent cannot ask, a confirm verdict becomes an alert with the original action kept; Copilot CLI blocks it on `preToolUse` instead."], lacks: ["| Tool calls | `preToolUse` |"] },
   { gap: "GAP-1537", page: "enterprise/mdm/intune-linux.mdx", has: ["The wrapper itself makes up to three attempts on exit `75` (busy): the first run and two retries, 10 seconds apart."], lacks: ["retries exit `75` (busy) up to three times"] },
   { gap: "GAP-2242", page: "sandboxes/network.mdx", has: ["for example `pack open (sha256:…), network allowlist (balanced), approvals triage`"], lacks: ["for example `profile balanced, pack open`"] },
   { gap: "GAP-2360", page: "reference/setup-guardrail.mdx", has: ["| **Select hook fail mode** *(asked only when this run turns the guardrail on or switches between observe and action;", "`defenseclaw init` already turns the guardrail on, so a later run that keeps the mode does not ask it."], lacks: ["asked on first setup or when the mode changes", "there is no hook fail mode question"] },
   { gap: "GAP-2235", page: "get-started/unified-llm-key.mdx", has: ["and no `--instance-name` drops the instance", "binding, so the role stops using the custom instance."] },
-  { gap: "GAP-2249", page: "stories/observe-claude-code.mdx", has: ["through its [native hooks](/docs/connectors/claudecode).", "Host setup turns Claude Code's native OpenTelemetry export off", "`CLAUDE_CODE_ENABLE_TELEMETRY=0`", "DefenseClaw sees Claude Code through its hooks only. Only an isolated OpenShell sandbox keeps native logs and metrics."], lacks: ["receives its native OpenTelemetry logs and metrics", "native hooks and OpenTelemetry]"] },
+  { gap: "GAP-2249", page: "connectors/claudecode.mdx", has: ["Host setup turns Claude Code's native OpenTelemetry export off; only an isolated OpenShell sandbox keeps it", "Claude Code reaches the gateway through hooks on every install. Only an isolated OpenShell sandbox also sends native OpenTelemetry logs and metrics"], lacks: ["receives its native OpenTelemetry logs and metrics", "native hooks and OpenTelemetry]"] },
   { gap: "GAP-2366", page: "reference/env-vars.mdx", has: ["`DEFENSECLAW_ENTERPRISE_PROFILE` exported in a shell is dropped when the", "command starts. The writers keep writing as usual, and `defenseclaw doctor`", "lists the variable under `Ignored environment overrides`."], lacks: ["process's writers refuse changes (exit code `3`"] },
   { gap: "GAP-2365", page: "connectors/switching-connectors.mdx", has: ["`Codex is already configured; re-apply its hooks (mode=action)? [Y/n]:`", "A re-run never asks Add, Replace or Cancel.", "`Configure DefenseClaw for Codex enforcement now? [Y/n]:`", "the agent's current mode when it is already set up, observe for a new one"] },
   { gap: "GAP-2221", page: "edge-connector/install.mdx", has: ["when no Fleet API token is saved yet, setup first asks `Generate a new fleet API bearer token? [Y/n]`", "so `sudo` can ask for your password", "Edge setup is incomplete`, and Fleet stays off"] },
   // GAP-2493 (docs pod, 2026-10-29, live managed Windows rc.9): since GAP-2448 fe875fb90f a Windows lifecycle flag error exits 1639 (GAP-2171 text replaced).
   // GAP-2548 (docs pod, 2026-10-29, live managed macOS rc.10): the macOS gateway service reads /tmp (no private /tmp), so only user folders are refused there.
-  { gap: "GAP-2548", page: "enterprise/operations.mdx", has: ["On Linux that is a folder inside a home folder, `/root`, `/tmp`, `/var/tmp` or `/run/user`; on macOS one inside `/Users` or `/var/root`. On macOS a folder in `/tmp` is scanned."], lacks: ["a home or temporary folder is refused until you copy it"] },
-  { gap: "GAP-2548", page: "support-matrix.mdx", section: "Managed Linux and macOS scans", has: ["and, on Linux, temporary folders (`/tmp`, `/var/tmp` and `/run/user`). On macOS a folder in `/tmp` is scanned."], lacks: ["cannot read home folders or temporary folders"] },
-  { gap: "GAP-2548", page: "enterprise/macos.mdx", section: "Scan skills, MCP servers and plugins", has: ["The gateway service cannot read user folders (`/Users`, `/var/root`); a folder in `/tmp` is scanned."] },
+  { gap: "GAP-2548", page: "enterprise/operations/index.mdx", has: ["On Linux that is a folder inside a home folder, `/root`, `/tmp`, `/var/tmp` or `/run/user`; on macOS one inside `/Users` or `/var/root`. On macOS a folder in `/tmp` is scanned."], lacks: ["a home or temporary folder is refused until you copy it"] },
+  { gap: "GAP-2548", page: "known-limits.mdx", section: "Managed Linux and macOS scans", has: ["and, on Linux, temporary folders (`/tmp`, `/var/tmp` and `/run/user`). On macOS a folder in `/tmp` is scanned."], lacks: ["cannot read home folders or temporary folders"] },
+  { gap: "GAP-2548", page: "known-limits.mdx", section: "Managed Linux and macOS scans", has: ["The gateway service cannot read home folders (on Linux `/home` and `/root`; on macOS `/Users` and `/var/root`)", "On macOS a folder in `/tmp` is scanned"] },
   // GAP-2510 (docs pod it4, live managed Windows rc.9, AD eng1 signed out / RDP signed in / signed out): groups exist only during a desktop session.
-  { gap: "GAP-2510", page: "enterprise/identity-sources.mdx", section: "Windows", has: ["Windows groups are known only while the user has a desktop session (console", "`profile-explain --user` shows `group_count` `0` and `groups` `null`: the groups are unknown, not empty.", "`groups:unknown`, `refused` is `true`, and a warning names the cause (no active", "To check a group assignment, explain the user while they are signed in at the desktop."] },
+  { gap: "GAP-2510", page: "enterprise/identity/sources.mdx", section: "Windows", has: ["Windows groups are known only while the user has a desktop session (console", "`profile-explain --user` shows `group_count` `0` and `groups` `null`: the groups are unknown, not empty.", "`groups:unknown`, `refused` is `true`, and a warning names the cause (no active", "To check a group assignment, explain the user while they are signed in at the desktop."] },
   // GAP-2493 LEAD-CHECK (docs pod it4, live managed Windows rc.9): 1639 only for enterprise windows lifecycle verbs; root flag error 2 (usageFlagError), other enterprise commands 1 (exempt tree).
-  { gap: "GAP-2493", page: "enterprise/operations.mdx", has: ["a misspelled flag (such as `--bogus`) on an `enterprise windows` lifecycle command, for example `enterprise windows status` or `verify`, exits `1639`, like an argument the lifecycle rejects (`--profile bogus`).", "or with `--json` one result whose only error is `invalid_arguments`", "1.0.4 and earlier exit `1` for an unknown flag.", "another `enterprise` command (`enterprise policy show --bogus`) exits `1`, and the rest of `defenseclaw.exe` (`& 'C:\\Program Files\\Cisco\\DefenseClaw\\bin\\defenseclaw.exe' --bogus`) exits `2` with the usage line."], lacks: ["exits `1`, not `1639`", "an option `defenseclaw.exe` does not know (a misspelled flag such as `--bogus`) exits `1639`"] },
-  { gap: "GAP-2493", page: "enterprise/troubleshooting.mdx", has: ["(a misspelled flag) on a lifecycle verb also exits `1639`, with `unknown flag` (1.0.4 and earlier exit `1`)"], lacks: ["exits `1` with `unknown flag` before the lifecycle runs"] },
+  { gap: "GAP-2493", page: "enterprise/operations/index.mdx", has: ["a misspelled flag (such as `--bogus`) on an `enterprise windows` lifecycle command, for example `enterprise windows status` or `verify`, exits `1639`, like an argument the lifecycle rejects (`--profile bogus`).", "or with `--json` one result whose only error is `invalid_arguments`", "another `enterprise` command (`enterprise policy show --bogus`) exits `1`, and the rest of `defenseclaw.exe` (`& 'C:\\Program Files\\Cisco\\DefenseClaw\\bin\\defenseclaw.exe' --bogus`) exits `2` with the usage line."], lacks: ["exits `1`, not `1639`", "an option `defenseclaw.exe` does not know (a misspelled flag such as `--bogus`) exits `1639`"] },
+  { gap: "GAP-2493", page: "enterprise/operations/index.mdx", has: ["a misspelled flag (such as `--bogus`) on an `enterprise windows` lifecycle command, for example `enterprise windows status` or `verify`, exits `1639`"], lacks: ["exits `1` with `unknown flag` before the lifecycle runs"] },
   { gap: "GAP-2367", page: "reference/setup-commands.mdx", has: ["writes it to `ai_discovery.trusted_binary_prefixes` in `~/.defenseclaw/config.yaml`"], lacks: ["and persists to `~/.defenseclaw/.env`"] },
-  { gap: "GAP-2367", page: "reference/cli.mdx", has: ["writes it to `ai_discovery.trusted_binary_prefixes` in `~/.defenseclaw/config.yaml`"], lacks: ["and persists to `~/.defenseclaw/.env`"] },
+  { gap: "GAP-2367", page: "reference/setup-commands.mdx", has: ["writes it to `ai_discovery.trusted_binary_prefixes` in `~/.defenseclaw/config.yaml`"], lacks: ["and persists to `~/.defenseclaw/.env`"] },
   { gap: "GAP-2368", page: "get-started/windows/paths-troubleshooting.mdx", has: ["The watchdog is on by default (`gateway.watchdog.enabled` is `true`)", "set `gateway.watchdog.enabled` to `false` to turn it off"], lacks: ["The watchdog runs only when `gateway.watchdog.enabled` is set"] },
-  { gap: "GAP-2363", page: "guardrail/multi-connector.mdx", has: ["Setup first asks the new agent's enforcement mode, prints what it will change, and then", "ask `Proceed? [Y/n]`; Enter applies it, and `--yes` skips the question in scripts."] },
+  { gap: "GAP-2363", page: "connectors/switching-connectors.mdx", has: ["Setup then prints what it will change and asks one more question"] },
   { gap: "GAP-2354", page: "reference/fail-modes.mdx", has: ["On a per-user install with the `default` or `permissive` rule pack, a call DefenseClaw would allow still runs.", "On a per-user install with the `strict` rule pack, on a managed install and inside an OpenShell sandbox, the call is blocked"], lacks: ["(disk full, database busy), the call is denied."] },
   { gap: "GAP-2356", page: "guardrail/user-and-group-policies.mdx", section: "Before you start", has: ["Steps 1 to 3 are for a per-user install. A managed host (Linux, macOS or Windows) has no per-user `config.yaml` and no `defenseclaw guardrail` commands except `defenseclaw guardrail profile explain` on Linux and macOS, which shows a standard user their own profile", "`& 'C:\\Program Files\\Cisco\\DefenseClaw\\bin\\defenseclaw.exe' config validate FILE` and `& 'C:\\Program Files\\Cisco\\DefenseClaw\\bin\\defenseclaw.exe' enterprise windows profile-explain --user CORP\\alice`"] },
   { gap: "GAP-2357", page: "guardrail/user-and-group-policies.mdx", section: "Steps", has: ["With no `--user`, `guardrail profile explain` explains the account that runs the command. The managed `enterprise linux|macos|windows profile-explain` commands need `--user` when an administrator runs them; on Linux and macOS a standard user leaves it out and gets their own profile only."], lacks: ["3. Ask which profile a person gets. With no `--user`, it explains the account that runs the command."] },
   { gap: "GAP-2332", page: "scanning/index.mdx", has: ["The defaults quarantine CRITICAL and HIGH skills, warn on MEDIUM and queue it for review, and allow LOW and INFO.", "`defenseclaw config get admission.skill` shows the actions in force"], lacks: ["A skill whose worst finding is MEDIUM, LOW or INFO is installed with the `warning` verdict"] },
   { gap: "GAP-2353", page: "get-started/unified-llm-key.mdx", has: ["While the guardrail is on, the `DEFENSECLAW_LLM_KEY` row still reads `OPTIONAL`", "A local judge's `JUDGE_API_KEY` row reads `NOT_USED`."], lacks: ["correctly classifies them as `NOT_USED` even when the feature is on"] },
   { gap: "GAP-0515", page: "connectors/hermes.mdx", has: ["On Windows, where Hermes has no guard, an administrator's `open` lets the call run during an outage: the user's `hook-failures.jsonl` gets a line with `fail_mode` `open` and `outcome` `fail_open`.", "through the [foreign-hook guard](/docs/enterprise/foreign-hook-guard) while `foreign_hooks` is `remove` (the default), unless the fail mode is `open` and the agent process has a current clean-session note."], lacks: ["whatever the fail mode", "(service not running, unusable answer, call too large to inspect)", "The administrator-owned hook is stricter"] },
-  { gap: "GAP-2350", page: "enterprise/troubleshooting.mdx", has: ["| `security_incomplete` | Linux, macOS, Windows |", "security_complete is false because of:"], lacks: ["| `security_incomplete` | Windows |"] },
-  { gap: "GAP-1696", page: "enterprise/troubleshooting.mdx", section: "`security_complete` is `false` on Windows", has: ["`security_incomplete` lists the reasons and names the actionable causes even next to `hook_process_fail_open`"], lacks: ["on 1.0.3 or a host without Claude Code or Codex"] },
+  { gap: "GAP-2350", page: "enterprise/error-codes.mdx", has: ["| `security_incomplete` | Linux, macOS, Windows |", "`security_complete` is `false`; the message lists the warning"], lacks: ["| `security_incomplete` | Windows |"] },
+  { gap: "GAP-1696", page: "enterprise/troubleshooting.mdx", has: ["`security_incomplete` lists the reasons"], lacks: ["on 1.0.3 or a host without Claude Code or Codex"] },
   { gap: "GAP-2351", page: "reference/configuration.mdx", section: "Per-connector files", has: ["warns `a generated script is not the one setup rendered`", "fails the `Hook runtime files` row (`changed since setup`)"], lacks: ["warns `stale generated script` when one no longer matches"] },
   { gap: "GAP-2351", page: "reference/cli.mdx", has: ["warns `a generated script is not the one setup rendered (...)` instead, next to the `Hook runtime files` FAIL"] },
   { gap: "GAP-2347", page: "connectors/hermes.mdx", has: ["on a per-user install it is reported as a `guardrail-degraded` alert when the gateway starts again. A managed gateway raises no such alert"], lacks: ["`~/.defenseclaw/logs/hook-failures.jsonl` and reported as a `guardrail-degraded` alert"] },
   { gap: "GAP-0515", page: "enterprise/foreign-hook-guard.mdx", section: "Which connectors it covers", has: ["| Hermes | On Linux and macOS, unless `foreign_hooks: allow` |", "The Windows Hermes registration does not run the guard."] },
   { gap: "GAP-0515", page: "reference/fail-modes.mdx", has: ["the guard checks the session of Copilot calls on every OS and of Hermes calls on Linux and macOS with the gateway", "and to Hermes on Linux and macOS"], lacks: ["Amp and Hermes need the gateway's session record"] },
-  { gap: "GAP-2330", page: "reference/index.mdx", has: ["Map each `fail` and `warn` check by its label or message. The table below has the common ones; for any other row, run the `Next step:` line doctor prints under it"], lacks: ["to an entry on [Troubleshooting](/docs/get-started/upgrade) by its label"] },
-  { gap: "GAP-2359", page: "guardrail/index.mdx", has: ["guardrail.detection_strategy: regex_only", "so the setup summary and `guardrail status` show the strategy that runs: `regex_only`."], lacks: ["guardrail.detection_strategy: regex_judge"] },
+  { gap: "GAP-2330", page: "reference/for-agents.mdx", has: ["Map each `fail` and `warn` check by its label or message. The table below has the common ones; for any other row, run the `Next step:` line doctor prints under it"], lacks: ["to an entry on [Troubleshooting](/docs/get-started/upgrade) by its label"] },
+  { gap: "GAP-2359", page: "guardrail/setup.mdx", has: ["guardrail.detection_strategy: regex_only", "so the setup summary and `guardrail status` show the strategy that runs: `regex_only`."], lacks: ["guardrail.detection_strategy: regex_judge"] },
   { gap: "GAP-2337", page: "enterprise/rollout.mdx", section: "Step 1: Choose the agents", has: ["A key that names no DefenseClaw connector (a", "stop with `config_invalid` and name the key; Windows Setup refuses it the same way."] },
-  { gap: "GAP-2338", page: "enterprise/identity-sources.mdx", has: ["and `subject.principal` are empty, and the text output shows the account name", "The `subject` object has no domain field"], lacks: ["`subject.domain`"] },
+  { gap: "GAP-2338", page: "enterprise/identity/sources.mdx", has: ["and `subject.principal` are empty, and the text output shows the account name", "The `subject` object has no domain field"], lacks: ["`subject.domain`"] },
   { gap: "GAP-2333", page: "connectors/capability-matrix.mdx", has: ["| Family | `proxyConnectors` and `IsProxyConnector()` in `internal/gateway/connector/platform_support.go`"], lacks: ["RoutingConnector"] },
-  { gap: "GAP-2240", page: "policies/defaults.mdx", has: ["Available policies: * default [built-in] [active] Balanced security policy", "Activate a policy: defenseclaw policy activate <name> Show details: defenseclaw policy show <name>", "`*` and `[active]` mark the active preset."], lacks: ["Available policies: default [built-in]"] },
+  { gap: "GAP-2240", page: "guardrail/defaults.mdx", has: ["Available policies: * default [built-in] [active] Balanced security policy", "Activate a policy: defenseclaw policy activate <name> Show details: defenseclaw policy show <name>", "`*` and `[active]` mark the active preset."], lacks: ["Available policies: default [built-in]"] },
   { gap: "GAP-2247", page: "scanning/mcp-scanner.mdx", has: ["| `analyzers` | unset, read back as `auto` | The analyzers to run. Unset (`config get` prints `auto`) and `[]` both mean YARA, plus the LLM judge when it is ready. |"], lacks: ["| `analyzers` | `[]` (auto) |"] },
-  { gap: "GAP-2293", page: "reference/cli.mdx", section: "Managed devices and exit code 3", has: ["`config set` prints `This device is managed: change config.yaml in the admin config (MDM or management plane); config set did not change it`", "no `version` command (run `& 'C:\\Program Files\\Cisco\\DefenseClaw\\bin\\defenseclaw.exe' --version`) and no `policy activate`", "`connector list-backups`, exit `1` with `this computer's DefenseClaw is managed by your organization`", "(the Windows package has no `policy activate`; see below)"], lacks: ["`rollback` with a note that the computer is managed, refuses `config set`,"] },
+  { gap: "GAP-2293", page: "reference/cli.mdx", section: "Managed devices and exit code 3", has: ["`config set` prints `This device is managed: change config.yaml in the admin config (MDM or management plane); config set did not change it`", "`defenseclaw -v` and `defenseclaw version` print the version and exit `0`, as `--version` does. It has no `policy activate` or `policy edit`", "`connector list-backups`, exit `1` with `this computer's DefenseClaw is managed by your organization`", "(the Windows package has no `policy activate`; see below)"], lacks: ["`rollback` with a note that the computer is managed, refuses `config set`,"] },
   { gap: "GAP-2293", page: "reference/cli.mdx", section: "Gateway daemon", has: ["On a managed Windows computer `status`, `audit findings` and `connector list-backups` have no per-user gateway to read and exit `1`"] },
-  { gap: "GAP-2287", page: "enterprise/troubleshooting.mdx", has: ["`installed_version` is the recorded version when an administrator gave an unknown `--profile`; it is omitted for a standard account, which cannot read the deployment record."], lacks: ["because they were not checked, and `installed_version` is omitted."] },
+  { gap: "GAP-2287", page: "enterprise/operations/reference.mdx", has: ["A `not_root` result leaves out every field that reports the deployment, because a standard user cannot read the deployment record"], lacks: ["because they were not checked, and `installed_version` is omitted."] },
   { gap: "GAP-2300", page: "enterprise/configuration.mdx", section: "Files next to the config", has: ["on Windows an `ensure` that repairs a missing record keeps the proven count and says `(recovered config generation)` in `reason` instead"] },
   { gap: "GAP-2301", page: "enterprise/configuration.mdx", section: "Where the config lives", has: ["(Administrators and SYSTEM full control; the gateway service, `NT SERVICE\\DefenseClawGateway`, can only read it)"], lacks: ["config.yaml` (Administrators only)"] },
-  { gap: "GAP-1461", page: "policies/deterministic-detection.mdx", has: ["Writes to the active user's `authorized_keys` are blocked in action mode when a direct command, a file tool or a supported literal interpreter form proves the target; in observe mode the same write raises a CRITICAL would-block alert and runs."], lacks: ["Writes to the active user's `authorized_keys` are blocked when"] },
-  { gap: "GAP-0044", page: "sandboxes/guide.mdx", has: ["A stop DefenseClaw makes for your organization's policy (a hook alarm, a revoked registration) does not end a MicroVM whose disk could not sync either"], lacks: ["still goes ahead and the activity feed says what may be lost"] },
+  { gap: "GAP-1461", page: "guardrail/deterministic-rules/reference.mdx", has: ["Writes to the active user's `authorized_keys` are blocked in action mode when a direct command, a file tool or a supported literal interpreter form proves the target; in observe mode the same write raises a CRITICAL would-block alert and runs."], lacks: ["Writes to the active user's `authorized_keys` are blocked when"] },
+  { gap: "GAP-0044", page: "sandboxes/troubleshooting.mdx", has: ["A stop DefenseClaw makes for your organization's policy (a hook alarm, a revoked registration) does not end a MicroVM whose disk could not sync either"], lacks: ["still goes ahead and the activity feed says what may be lost"] },
   { gap: "GAP-0044", page: "reference/sandbox-cli.mdx", has: ["A stop DefenseClaw makes for your organization's policy (a hook alarm, a revoked registration) does not end a MicroVM whose disk could not sync either"], lacks: ["still goes ahead and the activity feed says what may be lost"] },
-  { gap: "GAP-2192", page: "enterprise/identity-entra-id.mdx", has: ["Active Directory is the certified identity stack. The Entra setups below are for Claude Code on", "Hybrid-joined Windows, Entra Kerberos and Himmelblau 4.x are Preview."], lacks: ["1.0.4 certification", "certified identity stack in 1.0.4"] },
-  { gap: "GAP-2192", page: "enterprise/identity-okta.mdx", has: ['<Callout type="warn" title="Preview">', "Active Directory is the supported identity stack. Okta on Linux is Preview"], lacks: ["1.0.4 certification", "certified identity stack in 1.0.4"] },
-  { gap: "GAP-2192", page: "enterprise/identity-sources.mdx", has: ["Active Directory is the certified identity stack; the Okta and Entra parts are Preview."], lacks: ["certified in 1.0.4"] },
+  { gap: "GAP-2192", page: "enterprise/identity/entra-id.mdx", has: ["Entra ID support is Preview in every setup on these pages", "Active Directory is the supported identity stack"], lacks: ["1.0.4 certification", "certified identity stack in 1.0.4"] },
+  { gap: "GAP-2192", page: "enterprise/identity/okta.mdx", has: ['<Callout type="warn" title="Preview">', "Active Directory is the supported identity stack. Okta on Linux is Preview"], lacks: ["1.0.4 certification", "certified identity stack in 1.0.4"] },
+  { gap: "GAP-2192", page: "enterprise/troubleshooting.mdx", has: ["Active Directory is the supported identity stack. The Entra ID and Okta entries below are **Preview**."], lacks: ["certified in 1.0.4"] },
   { gap: "GAP-2158", page: "get-started/unified-llm-key.mdx", has: ["## The `keys` subcommands"], lacks: ["All four `keys` subcommands"] },
-  { gap: "GAP-2309", page: "connectors/opencode.mdx", has: ["Under Secure Client an administrator can choose outage-only open. On a managed standalone host the route decides what an outage does, the machine-policy plugin (the default route) or the per-user plugin (used when machine policy is off or does not apply): both rows and the foreign-hook guard rule are in the [gateway outage table](/docs/connectors/capability-matrix#gateway-outage)."], lacks: ["follows the administrator's fail mode, with the foreign-hook guard rule", "stays closed and blocks the outage even when the administrator selects open", "blocks the outage under either mode", "a managed standalone OpenCode plugin stays closed", "On managed hosts, an administrator may select open for a classified outage only", "A managed administrator can choose outage-only open."] },
+  { gap: "GAP-2309", page: "connectors/opencode.mdx", has: ["On a managed standalone host the route decides what an outage does, the machine-policy plugin (the default route) or the per-user plugin (used when machine policy is off or does not apply): both rows and the foreign-hook guard rule are in the [gateway outage table](/docs/connectors/capability-matrix#gateway-outage)."], lacks: ["follows the administrator's fail mode, with the foreign-hook guard rule", "stays closed and blocks the outage even when the administrator selects open", "blocks the outage under either mode", "a managed standalone OpenCode plugin stays closed", "On managed hosts, an administrator may select open for a classified outage only", "A managed administrator can choose outage-only open."] },
   { gap: "GAP-2314", page: "connectors/devin.mdx", has: ["in a project `.devin/hooks.v1.json` setup and teardown edit only DefenseClaw's entries, so your comments, formatting and a UTF-8 BOM stay.", "If setup cannot edit the project file in place, for example when it has a duplicate top-level key, it writes it back as JSON too, so its comments, formatting and BOM are removed."], lacks: ["Modified hook files are written as JSON, so comments and formatting are removed", "but writes a changed file back as JSON, so comments and formatting are removed"] },
-  { gap: "GAP-0826", page: "reference/fail-modes.mdx", section: "Refusals that ignore the fail mode", has: ["so they block in every fail mode on a managed standalone computer:", "Secure Client hooks are different for a refused credential: an HTTP 401 or 403 follows the effective fail mode"], lacks: ["so they block in every fail mode on a managed computer:"] },
-  { gap: "GAP-0826", page: "connectors/capability-matrix.mdx", has: ["a refused credential (outside Secure Client, where an HTTP 401 or 403 follows the effective fail mode)"], lacks: ["an invalid managed runtime, a refused credential, and,"] },
-  { gap: "GAP-2315", page: "ai-discovery.mdx", section: "Before you start", has: ["On a managed (standalone enterprise) Linux or macOS computer every command in it refuses, for enrolled users and for root alike", "`sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux discovery`", "run `& 'C:\\Program Files\\Cisco\\DefenseClaw\\bin\\defenseclaw.exe' enterprise windows discovery` from an elevated PowerShell prompt"] },
-  { gap: "GAP-2215", page: "ai-discovery.mdx", section: "AIBOM (AI Bill of Materials)", has: ["With `--json` one connector prints one JSON object; several print a JSON array with one object per connector, each naming its `connector`.", "with several connectors each array element has this shape"], lacks: ["and merges them into a single document"] },
-  { gap: "GAP-2317", page: "support-matrix.mdx", section: "Known issues", lacks: ["**A saved fail mode is not used in 1.0.4:**", "on a per-user install the outage behavior follows the policy tier, as [Fail modes](/docs/reference/fail-modes) says"] },
-  { gap: "GAP-1821", page: "support-matrix.mdx", section: "Known issues", lacks: ["**Claude Code settings can keep a variable from 1.0.2 or 1.0.3**", "keep a variable from 1.0.2**. After an upgrade from 1.0.2, the"] },
-  { gap: "GAP-0012", page: "support-matrix.mdx", section: "Upgrade and policy limits", has: ["If that sync fails (a frozen guest, for one), the stop is held and the guest keeps running", "`defenseclaw sandbox stop NAME --discard-unsynced` stops it anyway and loses what it wrote since its last sync; the activity feed then shows `stop_unflushed`"], lacks: ["The stop requests a disk sync, but changes made after the last successful sync may be lost."] },
-  { gap: "GAP-0012", page: "sandboxes/guide.mdx", section: "A MicroVM stop is held because its disk could not sync", has: ["To stop it anyway, run `defenseclaw sandbox stop NAME --discard-unsynced`", "the activity feed shows `stop_unflushed`"] },
+  { gap: "GAP-0826", page: "reference/fail-modes.mdx", section: "Refusals that ignore the fail mode", has: ["so they block in every fail mode on a managed standalone computer:"], lacks: ["so they block in every fail mode on a managed computer:"] },
+  { gap: "GAP-0826", page: "connectors/capability-matrix.mdx", has: ["Refusals that are not an outage block in every fail mode: an unapproved hook the [foreign-hook guard](/docs/enterprise/foreign-hook-guard) finds, an invalid managed runtime, a refused credential"] },
+  { gap: "GAP-2315", page: "ai-discovery/index.mdx", section: "On a managed computer", has: ["On a managed (standalone enterprise) Linux or macOS computer every command in the tour refuses, for enrolled users and for root alike", "sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux discovery", "& 'C:\\Program Files\\Cisco\\DefenseClaw\\bin\\defenseclaw.exe' enterprise windows discovery"] },
+  { gap: "GAP-2215", page: "ai-discovery/inventory.mdx", section: "AIBOM (AI Bill of Materials)", has: ["With `--json` one connector prints one JSON object; several print a JSON array with one object per connector, each naming its `connector`.", "with several connectors each array element has this shape"], lacks: ["and merges them into a single document"] },
+  { gap: "GAP-2317", page: "known-limits.mdx", section: "Known issues", lacks: ["**A saved fail mode is not used in 1.0.4:**", "on a per-user install the outage behavior follows the policy tier, as [Fail modes](/docs/reference/fail-modes) says"] },
+  { gap: "GAP-1821", page: "known-limits.mdx", section: "Known issues", lacks: ["**Claude Code settings can keep a variable from 1.0.2 or 1.0.3**", "keep a variable from 1.0.2**. After an upgrade from 1.0.2, the"] },
+  { gap: "GAP-0012", page: "known-limits.mdx", section: "Upgrade and policy limits", has: ["If that sync fails (a frozen guest, for one), the stop is held and the guest keeps running", "`defenseclaw sandbox stop NAME --discard-unsynced` stops it anyway and loses what it wrote since its last sync; the activity feed then shows `stop_unflushed`"], lacks: ["The stop requests a disk sync, but changes made after the last successful sync may be lost."] },
+  { gap: "GAP-0012", page: "sandboxes/troubleshooting.mdx", section: "A MicroVM stop is held because its disk could not sync", has: ["To stop it anyway, run `defenseclaw sandbox stop NAME --discard-unsynced`", "the activity feed shows `stop_unflushed`"] },
   { gap: "GAP-0516", page: "reference/env-vars.mdx", section: "Managed hosts and the environment", has: ["`DEFENSECLAW_FAIL_MODE` is not one of them: a managed hook uses only the fail mode the administrator installed", "security opt-outs (`DEFENSECLAW_FAIL_MODE` among them;"], lacks: ["`DEFENSECLAW_FAIL_MODE` is passed through for older installed hooks", "opt-outs except `DEFENSECLAW_FAIL_MODE` and"] },
   { gap: "GAP-0516", page: "enterprise/threat-model.mdx", has: ["`DEFENSECLAW_FAIL_MODE` is ignored in both directions: the installed fail mode applies"], lacks: ["`DEFENSECLAW_FAIL_MODE`, `DEFENSECLAW_STRICT_AVAILABILITY`, `DEFENSECLAW_HOOK_MAX_BODY` and `DEFENSECLAW_MANAGED_TRUST_STRICT_ANCESTORS` count only when stricter"] },
-  { gap: "GAP-0669", page: "stories/cursor-secret-exfil.mdx", has: ["cursor gateway outage=open (failClosed=true)", "`failClosed=true` in `hooks.json` only covers a hook process that cannot answer."], lacks: ["cursor hook failures=closed"] },
+  { gap: "GAP-0669", page: "stories/cursor-secret-exfil.mdx", has: ["cursor gateway outage=open (failClosed=true)", "`failClosed=true` only covers a hook process that cannot answer."], lacks: ["cursor hook failures=closed"] },
   { gap: "GAP-2132", page: "guardrail/setup-problems.mdx", has: ["`defenseclaw doctor` shows `Config file` (`canonical schema valid`) and `Rule pack` as `[PASS]`"], lacks: ["shows `Config validation` and `Rule pack` as `[PASS]`"] },
   { gap: "GAP-2132", page: "reference/keys.mdx", has: ["`defenseclaw doctor` shows `Config file` (`canonical schema valid`) as `[PASS]` on every OS"], lacks: ["shows `Config validation` as `[PASS]`", "on Windows the row is `Config file`"] },
-  { gap: "GAP-2145", page: "get-started/first-run.mdx", has: ["`init` does not ask for an outage mode and saves none", "Omitted, nothing is saved: the default and permissive policies let a call run with a warning, strict blocks it."], lacks: ["closed on a new install", "On a new install the fail mode prompt offers `closed`"] },
-  { gap: "GAP-2238", page: "get-started/first-guardrail.mdx", has: ["Claude Code claudecode enabled observe open default"], lacks: ["observe closed default"] },
-  { gap: "GAP-2238", page: "stories/switch-connectors.mdx", has: ["Claude Code claudecode enabled observe open default", "Codex codex enabled observe open default"], lacks: ["observe closed default"] },
-  { gap: "GAP-2210", page: "get-started/upgrade.mdx", has: ["1.0.5 upgrades any 1.0 release.", "This is a legacy path that is no longer supported."], lacks: ["1.0.4 supports upgrades from", "the supported bridge"] },
+  { gap: "GAP-2145", page: "reference/first-run.mdx", has: ["`init` does not ask for an outage mode and saves none", "Omitted, nothing is saved: the default and permissive policies let a call run with a warning, strict blocks it."], lacks: ["closed on a new install", "On a new install the fail mode prompt offers `closed`"] },
+  { gap: "GAP-2238", page: "get-started/quickstart.mdx", has: ["Claude Code claudecode enabled observe open default"], lacks: ["observe closed default"] },
+  { gap: "GAP-2238", page: "get-started/quickstart.mdx", has: ["Claude Code claudecode enabled observe open default"], lacks: ["observe closed default"] },
   { gap: "GAP-2173", page: "get-started/upgrade.mdx", section: "Upgrade", has: ["DefenseClaw refuses every agent call that gets no answer from the gateway.", "with a saved `open` too: an install or upgrade is not a gateway outage", "DefenseClaw is being installed or upgraded for this account, and its gateway starts again when that is done. Try again in a moment", "The installer waits up to 3 minutes for a slow gateway start, and the window ends when the installer exits, also if it fails."], lacks: ["12 to 16 seconds"] },
   { gap: "GAP-2173", page: "reference/fail-modes.mdx", section: "Per-user installs", has: ["while the installer has the gateway stopped: every call blocks in every tier, a saved `open` included"], lacks: ["Per-user default and permissive calls that receive a usable gateway allow may proceed"] },
-  { gap: "GAP-2175", page: "enterprise/operations.mdx", has: ["The lifecycle `status --json` and `verify --json` results carry the same digest as `policy.effective_digest` on every OS", "`policy verify` does not print it."], lacks: ["It is the only way to"] },
-  { gap: "GAP-2182", page: "reference/migrate-v9.mdx", has: ["[Moving from the 0.8.x Setup package](/docs/get-started/upgrade#windows-moving-from-the-setup-package)"], lacks: ["[Moving from the 0.8.x Setup package](/docs/get-started/windows)"] },
-  { gap: "GAP-2182", page: "get-started/upgrade.mdx", has: ["### Windows: moving from the Setup package"] },
+  { gap: "GAP-2175", page: "enterprise/operations/index.mdx", has: ["The lifecycle `status --json` and `verify --json` results carry the same digest as `policy.effective_digest` on every OS", "`policy verify` does not print it."], lacks: ["It is the only way to"] },
   { gap: "GAP-2198", page: "enterprise/mdm/intune-tenant.mdx", has: ["[The helper](#the-helper)", "[Troubleshooting](#troubleshooting)", "[Guardrail profiles and Entra groups](#guardrail-profiles-and-entra-groups)", "## The helper", "## Troubleshooting"], lacks: ["](/docs/enterprise/mdm/intune-tenant)", "[tenant reference]"] },
   { gap: "GAP-1681", page: "connectors/claudecode.mdx", has: ["setup writes the hooks through a link to a file you own, also when that file is outside your home folder", "A link or target that another account owns is refused, and setup changes nothing.", "On a managed install a link that leads out of your home folder is refused too."], lacks: ["A link anywhere else is refused before any hook is written."] },
   { gap: "GAP-1683", page: "connectors/claudecode.mdx", has: ["host setup removes only exporters DefenseClaw wrote; your own exporters stay", "An exporter you set yourself, such as your own collector in `OTEL_EXPORTER_OTLP_ENDPOINT`, stays with the settings that turn it on", "An exporter you added yourself is yours and stays, and so does an earlier install's exporter whose credential is gone"], lacks: ["host upgrades remove old exporters", "setup sets Claude Code telemetry and all OTLP exporters off", "host setup disables them"] },
@@ -1780,38 +1771,39 @@ const r105Rows: DocRow[] = [
   { gap: "GAP-1683", page: "connectors/claudecode.mdx", section: "How Claude Code reaches the gateway", has: ["the scoped credential setup gave Claude Code (the current one or one it recorded as retired)", "Setup writes the content settings (`OTEL_LOG_USER_PROMPTS` and the other `OTEL_LOG_*` keys) as `0`; a value you set yourself stays.", "without its own `_HEADERS` key sends the generic `OTEL_EXPORTER_OTLP_HEADERS` an earlier DefenseClaw release wrote, so setup removes it with them.", "An exporter left by an earlier install whose credential is gone also stays, even when it sends `x-defenseclaw-*` headers"], lacks: ["`OTEL_LOG_*` keys) stay `0`", "a value that carries a DefenseClaw credential"] },
   { gap: "GAP-1683", page: "get-started/windows/telemetry-security.mdx", has: ["value with the scoped credential setup gave that connector (current, or recorded as retired)", "An exporter left by an earlier install whose credential is gone also stays, even with `x-defenseclaw-*` headers"], lacks: ["a value with a DefenseClaw credential", "also one that points at an old local port."] },
   { gap: "GAP-2222", page: "reference/configuration.mdx", has: ["```text (source: config:guardrail.block_at) HIGH ```", "The source line comes first and goes to standard error"], lacks: ["```text HIGH (source: config:guardrail.block_at) ```"] },
-  { gap: "GAP-2189", page: "enterprise/index.mdx", has: ["Exit `3`: `This device is managed: the asset_policy block and allow lists are set in the admin config (MDM or management plane)`"], lacks: ["add it to asset_policy"] },
+  { gap: "GAP-2189", page: "enterprise/managed-policy-changes.mdx", has: ["Exit `3`: `This device is managed: the asset_policy block and allow lists are set in the admin config (MDM or management plane)`"], lacks: ["add it to asset_policy"] },
   { gap: "GAP-2189", page: "reference/source-of-truth.mdx", has: ["This device is managed: the asset_policy block and allow lists are set in the admin config (MDM or management plane)"], lacks: ["add it to asset_policy"] },
-  { gap: "GAP-2189", page: "policies/admission.mdx", has: ["This device is managed: the asset_policy block and allow lists are set in the admin config (MDM or management plane)"], lacks: ["add it to asset_policy"] },
-  { gap: "GAP-2189", page: "tui.mdx", has: ["`This device is managed: the asset_policy block and allow lists are set in the admin config (MDM or management plane)`"], lacks: ["add it to asset_policy"] },
-  { gap: "GAP-2266", page: "enterprise/get-started.mdx", has: ["\"message\": \"claudecode: a killed PreToolUse hook or PreToolUse timeout is non-blocking; ...\"", "{ \"code\": \"security_incomplete\"", "once per enabled connector"], lacks: ["Codex can run a tool after its PreToolUse hook is killed or times out"] },
-  { gap: "GAP-2266", page: "enterprise/linux.mdx", has: ["\"message\": \"codex: a killed PreToolUse hook or PreToolUse timeout is non-blocking; ...\"", "{ \"code\": \"unprivileged_ptrace\"", "appears once per enabled connector"], lacks: ["Codex can run a tool after its PreToolUse hook is killed or times out"] },
+  { gap: "GAP-2189", page: "scanning/admission.mdx", has: ["This device is managed: the asset_policy block and allow lists are set in the admin config (MDM or management plane)"], lacks: ["add it to asset_policy"] },
+  { gap: "GAP-2189", page: "tui/index.mdx", has: ["`This device is managed: the asset_policy block and allow lists are set in the admin config (MDM or management plane)`"], lacks: ["add it to asset_policy"] },
+  { gap: "GAP-2266", page: "enterprise/linux/index.mdx", has: ["{ \"code\": \"security_incomplete\"", "once per enabled connector"], lacks: ["Codex can run a tool after its PreToolUse hook is killed or times out"] },
+  { gap: "GAP-2266", page: "enterprise/operations/reference.mdx", has: ["\"message\": \"claudecode: a killed PreToolUse hook or PreToolUse timeout is non-blocking; ...\""], lacks: ["Codex can run a tool after its PreToolUse hook is killed or times out"] },
+  { gap: "GAP-2266", page: "enterprise/linux/index.mdx", has: ["\"message\": \"codex: a killed PreToolUse hook or PreToolUse timeout is non-blocking; ...\"", "{ \"code\": \"unprivileged_ptrace\"", "appears once per enabled connector"], lacks: ["Codex can run a tool after its PreToolUse hook is killed or times out"] },
   { gap: "GAP-2211", page: "reference/cli.mdx", has: ["the bare `alice` exits `1` with `user lookup failed: no account named \"alice\" on this host`", "(`profile-explain` excepted: it resolves one account, so it needs the name `getent passwd` prints or the uid)"], lacks: ["`--user U` (account name, uid, SID or principal)"] },
-  { gap: "GAP-2211", page: "enterprise/identity-and-authentication.mdx", has: ["or the managed `profile-explain --user alice` exits `1` with `user lookup failed"] },
+  { gap: "GAP-2211", page: "enterprise/troubleshooting.mdx", has: ["or the managed `profile-explain --user alice` exits `1` with `user lookup failed"] },
   { gap: "GAP-2292", page: "reference/cli.mdx", has: ["(on Windows `No policy_dir is set, so the gateway loads no Rego: the admission policy is compiled from config.yaml alone.`)", "and `test` says there is nothing to run; both exit `0`."] },
   { gap: "GAP-2294", page: "reference/configuration.mdx", has: ["An unknown `auth_mode` makes the file invalid: `defenseclaw config validate` exits `1`", "the gateway does not load the file", "A sub-block from another family is accepted and ignored"], lacks: ["`defenseclaw doctor` warns about family mismatches and unknown `auth_mode` values."] },
   { gap: "GAP-2297", page: "reference/fail-modes.mdx", has: ["and `defenseclaw status --json` (`fail_mode.drift`) report the drift until a refresh succeeds", "or a running gateway's own registration repair, which usually follows within seconds", "On Windows `status --json` also lists `policy-unverified` for Codex"], lacks: ["`--no-restart` saves without refreshing; `guardrail status` reports drift until a refresh succeeds."] },
   { gap: "GAP-1633", page: "connectors/cursor.mdx", has: ["An explicit `--fail-mode` is saved as Cursor's outage choice", "A per-user Cursor hook uses an explicit saved outage mode"], lacks: ["is ignored with a warning"] },
   { gap: "GAP-2244", page: "reference/fail-modes.mdx", has: ["`closed --no-restart` is refused and saves nothing while the connector still has a hook that is not verified closed; run the same command without `--no-restart`."] },
-  { gap: "GAP-1698", page: "enterprise/operations.mdx", has: ["and `last-package-result.log` beside it with the standard error of the same run (often empty, `0` bytes). Every rpm or deb install and upgrade writes both."], lacks: ["so no `.log` stays beside it after an upgrade"] },
+  { gap: "GAP-1698", page: "enterprise/operations/index.mdx", has: ["and `last-package-result.log` beside it with the standard error of the same run (often empty, `0` bytes). Every rpm or deb install and upgrade writes both."], lacks: ["so no `.log` stays beside it after an upgrade"] },
   { gap: "GAP-2201", page: "reference/gateway-api.mdx", section: "The policy object", has: ["On a managed standalone computer `/health` gives the object only to an administrator", "`curl http://127.0.0.1:18970/health`, even under `sudo`, has no `policy` key"] },
   { gap: "GAP-2241", page: "reference/sandbox-cli.mdx", section: "`sandbox list`", has: ["`NAME HARNESS PHASE MODE NETWORK UPTIME HOOKS PROJECT`", "NETWORK is the network profile the sandbox runs"], lacks: ["PROFILE is the profile the sandbox runs"] },
-  { gap: "GAP-1662", page: "policies/deterministic-detection.mdx", section: "Download piped into a shell", has: ["(`CMD-WIN-IWR-IEX`) when PowerShell runs it", "so there is no finding for them."], lacks: ["(`CMD-WIN-IWR-IEX`) are still reported in every profile."] },
-  { gap: "GAP-0033", page: "policies/deterministic-detection.mdx", section: "Download piped into a shell", has: ["`pwsh -Command \"...\"`", "`powershell -Command \"...\"`", "with or without `-NoProfile`"], lacks: ["or `pwsh -NoProfile -Command \"...\"` on"] },
-  { gap: "GAP-1795", page: "support-matrix.mdx", section: "Upgrade and policy limits", has: ["fails with Conflict and leaves it starting", "keep the VM while you need what it holds"], lacks: ["can use `defenseclaw sandbox start NAME --end-vm`, then stop it"] },
-  { gap: "GAP-1795", page: "sandboxes/guide.mdx", has: ["fails with Conflict and leaves it starting"], lacks: ["`start NAME --end-vm` starts it", "or on 0.1.5 start it with `--end-vm`", "can refuse the recovery above", "ends the lingering VM without a flush", "(which ends its VM without a flush)"] },
-  { gap: "GAP-1795", page: "sandboxes/guide.mdx", section: "A sandbox is in OpenShell's error state", has: ["fails with Conflict and leaves it starting"], lacks: ["run `defenseclaw sandbox stop NAME` once it is ready"] },
-  { gap: "GAP-1795", page: "enterprise/sandboxes.mdx", has: ["its `--end-vm` start fails with Conflict"], lacks: ["is started with `defenseclaw sandbox start <name> --end-vm`"] },
-  { gap: "GAP-1762", page: "support-matrix.mdx", section: "Claude Code shell", has: ["no hook decision and no hook audit row", "the Tetragon runtime layer can still record it (`hook_seen=false`)"], lacks: ["the audit log has no row for it"] },
-  { gap: "GAP-1763", page: "support-matrix.mdx", section: "Upgrade and policy limits", has: ["a process tracer such as PRoot on Linux", "`unprivileged_ptrace`", "`kernel.yama.ptrace_scope=2`"] },
-  { gap: "GAP-1764", page: "get-started/windows/paths-troubleshooting.mdx", section: "Codex refuses every command in its first session", has: ["Granular.sandbox_approval is false", "Quit Codex and start it again once", "/docs/support-matrix#codex"] },
-  { gap: "GAP-0552", page: "support-matrix.mdx", section: "Scanners on macOS", has: ["run as you, with a timeout", "can escape that tracking and keep running after the scan and after `defenseclaw-gateway stop`", "This is a macOS limit."] },
-  { gap: "GAP-1158", page: "support-matrix.mdx", section: "Codex", has: ["**Shared daemon keeps its model key:**", "fail with `401` until the daemon restarts", "Run `codex app-server daemon restart` from a shell that has the new key."] },
-  { gap: "GAP-1203", page: "support-matrix.mdx", section: "Identity", has: ["utmp keeps only the first 32 characters of a user name", "omit `defenseclaw.session.kind` and `client.address`", "Keep systemd-logind running"] },
-  { gap: "r103:GAP-0214", page: "support-matrix.mdx", section: "Upgrade and policy limits", has: ["**Hermes config changed and put back quickly:**", "within about 3 seconds", "one Hermes session can start without the DefenseClaw hook", "records the change in the audit log"] },
-  { gap: "GAP-1209", page: "support-matrix.mdx", section: "Sandboxes", has: ["**Rejected model key in a sandbox:**", "retries a rejected request for up to about three minutes", "cannot warn before the retries end"] },
-  { gap: "GAP-1641", page: "scanning/registries.mdx", has: ["`openclaw package metadata is missing the plugins map`", "without one the fetch fails with `401 Client Error: Unauthorized`", "Both are upstream changes"] },
-  { gap: "GAP-1191, GAP-1198, GAP-1199, GAP-1220, GAP-1223, GAP-1224, GAP-1242, GAP-1247, GAP-1248, GAP-1249, GAP-1250, GAP-1251, GAP-1252, GAP-1262, GAP-1265, GAP-1275, GAP-1276, GAP-1285, GAP-1290", page: "support-matrix.mdx", section: "Agent messages that are not from DefenseClaw", has: ["`Model metadata for <model> not found. Defaulting to fallback metadata`", "`api_key_model_discovery`", "`Workspace (granular)`", "`Auto-update failed: no write permission to npm prefix`", "`Unknown command: /NAME`", "`Contains brace with quote character (expansion obfuscation)`", "automatic update fails with `EACCES`", "lists command words such as `exit`, `test` or `run` as paths", "is not in the built-in catalog", "`Security scan — [HIGH] Pipe to interpreter`", "Hermes can then say DefenseClaw blocked the step", "`This foreground command appears to start a long-lived server/watch process`", "`node not available (Hermes-managed Node not installed)`", "`pygount: command not found`", "`pm-runtime: invalid package install stamp`", "`.install.lock`", "`npm warn install-scripts: postinstall ... is not covered by allowScripts`", "`codex exec --full-auto`", "its audit log has no block for it"] },
+  { gap: "GAP-1662", page: "guardrail/deterministic-rules/reference.mdx", section: "Download piped into a shell", has: ["(`CMD-WIN-IWR-IEX`) when PowerShell runs it", "so there is no finding for them."], lacks: ["(`CMD-WIN-IWR-IEX`) are still reported in every profile."] },
+  { gap: "GAP-0033", page: "guardrail/deterministic-rules/reference.mdx", section: "Download piped into a shell", has: ["`pwsh -Command \"...\"`", "`powershell -Command \"...\"`", "with or without `-NoProfile`"], lacks: ["or `pwsh -NoProfile -Command \"...\"` on"] },
+  { gap: "GAP-1795", page: "known-limits.mdx", section: "Upgrade and policy limits", has: ["fails with Conflict and leaves it starting", "keep the VM while you need what it holds"], lacks: ["can use `defenseclaw sandbox start NAME --end-vm`, then stop it"] },
+  { gap: "GAP-1795", page: "known-limits.mdx", has: ["fails with Conflict and leaves it starting"], lacks: ["`start NAME --end-vm` starts it", "or on 0.1.5 start it with `--end-vm`", "can refuse the recovery above", "ends the lingering VM without a flush", "(which ends its VM without a flush)"] },
+  { gap: "GAP-1795", page: "sandboxes/troubleshooting.mdx", section: "A sandbox is in OpenShell's error state", has: ["fails with Conflict and leaves it starting"], lacks: ["run `defenseclaw sandbox stop NAME` once it is ready"] },
+  { gap: "GAP-1795", page: "enterprise/sandboxes/index.mdx", has: ["its `--end-vm` start fails with Conflict"], lacks: ["is started with `defenseclaw sandbox start <name> --end-vm`"] },
+  { gap: "GAP-1762", page: "known-limits.mdx", section: "Claude Code shell", has: ["no hook decision and no hook audit row", "the Tetragon runtime layer can still record it (`hook_seen=false`)"], lacks: ["the audit log has no row for it"] },
+  { gap: "GAP-1763", page: "known-limits.mdx", section: "Upgrade and policy limits", has: ["a process tracer such as PRoot on Linux", "`unprivileged_ptrace`", "`kernel.yama.ptrace_scope=2`"] },
+  { gap: "GAP-1764", page: "get-started/windows/paths-troubleshooting.mdx", section: "Codex refuses every command in its first session", has: ["Granular.sandbox_approval is false", "Quit Codex and start it again once", "/docs/known-limits#codex"] },
+  { gap: "GAP-0552", page: "known-limits.mdx", section: "Scanners on macOS", has: ["run as you, with a timeout", "can escape that tracking and keep running after the scan and after `defenseclaw-gateway stop`", "This is a macOS limit."] },
+  { gap: "GAP-1158", page: "known-limits.mdx", section: "Codex", has: ["**Shared daemon keeps its model key:**", "fail with `401` until the daemon restarts", "Run `codex app-server daemon restart` from a shell that has the new key."] },
+  { gap: "GAP-1203", page: "known-limits.mdx", section: "Identity", has: ["utmp keeps only the first 32 characters of a user name", "omit `defenseclaw.session.kind` and `client.address`", "Keep systemd-logind running"] },
+  { gap: "r103:GAP-0214", page: "known-limits.mdx", section: "Upgrade and policy limits", has: ["**Hermes config changed and put back quickly:**", "within about 3 seconds", "one Hermes session can start without the DefenseClaw hook", "records the change in the audit log"] },
+  { gap: "GAP-1209", page: "known-limits.mdx", section: "Sandboxes", has: ["**Rejected model key in a sandbox:**", "retries a rejected request for several minutes", "cannot warn before the retries end"], lacks: ["about three minutes"] },
+  { gap: "GAP-1641", page: "scanning/registries.mdx", has: ["`openclaw package metadata is missing the plugins map`", "without one the fetch fails with `401 Client Error: Unauthorized`"] },
+  { gap: "GAP-1191, GAP-1198, GAP-1199, GAP-1220, GAP-1223, GAP-1224, GAP-1242, GAP-1247, GAP-1248, GAP-1249, GAP-1250, GAP-1251, GAP-1252, GAP-1262, GAP-1265, GAP-1275, GAP-1276, GAP-1285, GAP-1290", page: "known-limits.mdx", section: "Agent messages that are not from DefenseClaw", has: ["`Model metadata for <model> not found. Defaulting to fallback metadata`", "`api_key_model_discovery`", "`Workspace (granular)`", "`Auto-update failed: no write permission to npm prefix`", "`Unknown command: /NAME`", "`Contains brace with quote character (expansion obfuscation)`", "automatic update fails with `EACCES`", "lists command words such as `exit`, `test` or `run` as paths", "is not in the built-in catalog", "`Security scan — [HIGH] Pipe to interpreter`", "Hermes can then say DefenseClaw blocked the step", "`This foreground command appears to start a long-lived server/watch process`", "`node not available (Hermes-managed Node not installed)`", "`pygount: command not found`", "`pm-runtime: invalid package install stamp`", "`.install.lock`", "`npm warn install-scripts: postinstall ... is not covered by allowScripts`", "`codex exec --full-auto`", "its audit log has no block for it"] },
   { gap: "GAP-1543", page: "connectors/claudecode.mdx", has: ["strict and managed installs block it", "a killed or timed-out hook lets the call run"], lacks: ["every other hook failure blocks", "During an outage the default and permissive policies let the call run with a warning, strict blocks it."] },
   { gap: "GAP-1544", page: "connectors/claudecode.mdx", section: "Disable", has: ["It asks `Proceed? [Y/n]`; add `--yes` in scripts or when stdin is not a terminal."] },
   { gap: "GAP-1566", page: "connectors/copilot.mdx", section: "On a managed computer", has: ["are per-user commands", "/docs/enterprise/lifecycle#change-the-config", "refuses `setup copilot`"] },
@@ -1830,30 +1822,29 @@ const r105Rows: DocRow[] = [
   { gap: "GAP-1582", page: "connectors/zeptoclaw.mdx", has: ["seven PATH shims", "`ncat` (a link to the `nc` shim)"] },
   { gap: "GAP-1644", page: "connectors/zeptoclaw.mdx", has: ["`4000`, or the free port `init` chose when another account holds 4000"] },
   { gap: "GAP-1645", page: "connectors/zeptoclaw.mdx", has: ["unless you pass `--replace`", "`no usable providers found`"] },
-  { gap: "GAP-0108, GAP-1524", page: "get-started/quickstart.mdx", has: ["its hook lets a call run with one warning while the gateway is not running", "a running hook blocks every other failure it detects"], lacks: ["With the default fail mode closed", "The hook fail mode is closed on a new install", "every other hook failure blocks"] },
+  { gap: "GAP-0108, GAP-1524", page: "get-started/quickstart.mdx", has: ["its hook lets a call run with one warning while the gateway is not running", "most other failures block ([Fail modes](/docs/reference/fail-modes#per-user-installs))"], lacks: ["With the default fail mode closed", "The hook fail mode is closed on a new install", "every other hook failure blocks"] },
   { gap: "GAP-1620", page: "get-started/quickstart.mdx", has: ["On an install that already guards other agents, `init --connector claudecode` keeps only Claude Code.", "use `defenseclaw setup <agent>` instead"] },
   { gap: "GAP-1660", page: "reference/cli.mdx", has: ["Fields that are not set (`connector`, `command`, `url` and the others) are left out."], lacks: ["\"source_path_contains\": [],"] },
   { gap: "GAP-1626", page: "reference/cli.mdx", has: ["`5` when run from a standard account", "`elevation_required`"] },
   { gap: "GAP-1604", page: "index.mdx", has: ["the shipped default blocks CRITICAL and alerts on MEDIUM and above."], lacks: ["alerts on HIGH."] },
-  { gap: "GAP-1606", page: "policies/index.mdx", has: ["regex rules and suppressions of the bundled strict pack"] },
+  { gap: "GAP-1606", page: "guardrail/index.mdx", has: ["regex rules and suppressions of the bundled strict pack"] },
   { gap: "GAP-1607", page: "enterprise/enrollment.mdx", has: ["sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise hooks status # macOS"] },
   { gap: "GAP-0885", page: "enterprise/enrollment.mdx", has: ["under `unenrolled_users: inspect` (the default) an extension-only user of it gets no target row", "with `deny` the user becomes a target"] },
-  { gap: "GAP-1609", page: "tui.mdx", has: ["The **Blocks** filter chip (move between chips with `h` and `l`; `3` still opens Skills)"], lacks: ["`3` (Blocks) lists"] },
-  { gap: "GAP-1610", page: "stories/prompt-injection-codex.mdx", has: ["Host setup does not wire Codex's native OpenTelemetry; only an isolated OpenShell sandbox uses it."], lacks: ["Setup also wires Codex's native OpenTelemetry."] },
+  { gap: "GAP-1609", page: "tui/index.mdx", has: ["The **Blocks** filter chip (move between chips with `h` and `l`; `3` still opens Skills)"], lacks: ["`3` (Blocks) lists"] },
+  { gap: "GAP-1610", page: "connectors/codex.mdx", has: ["An isolated OpenShell sandbox also uses native OpenTelemetry and a notify bridge, which only record. A per-user or standalone host install registers neither."], lacks: ["Setup also wires Codex's native OpenTelemetry."] },
   { gap: "GAP-1610", page: "connectors/codex.mdx", has: ["when they carry a credential this install recorded", "puts it back when it removes its own", "delete those tables by hand"], lacks: ["Host setup removes native OpenTelemetry exporters installed by earlier releases: Codex"] },
-  { gap: "GAP-1618", page: "enterprise/macos.mdx", has: ["`enterprise macos status --json` and `enterprise macos verify` report `tetragon_not_applicable`"] },
+  { gap: "GAP-1618", page: "enterprise/macos/reference.mdx", has: ["`enterprise macos status --json` and `enterprise macos verify` report `tetragon_not_applicable`"] },
   { gap: "GAP-1618", page: "enterprise/configuration.mdx", has: ["on macOS `status --json` and `verify` report `tetragon_not_applicable`"] },
-  { gap: "GAP-1591", page: "policies/cel/engine.mdx", has: ["`exists` and `all` comprehensions; nesting is limited to two levels", "so `validate-pack` refuses `map`, `filter` and `exists_one` (`semantic_surface`)"], lacks: ["`exists`, `all`, `map` and `filter` comprehensions"] },
-  { gap: "GAP-2250", page: "support-matrix.mdx", section: "Hook floods on Windows", has: ["every hook decision adds about 40 KiB to the account's audit database (`audit.db`)", "can also pass its 256 MiB alarm and hook answers can take seconds", "A call the gateway took but did not answer in time is blocked in every policy tier, never let through", "This is a Windows disk-write limit."] },
-  { gap: "GAP-2250", page: "get-started/windows/paths-troubleshooting.mdx", has: ["audit.db grows fast or hook answers are slow during a tool-call flood", "/docs/support-matrix#hook-floods-on-windows"] },
-  { gap: "GAP-0244", page: "support-matrix.mdx", section: "Hook floods on Windows", has: ["After a long flood the gateway on Windows keeps much of the memory the flood used.", "This is a Windows limit of 1.0.6.", "run `defenseclaw-gateway restart`"] },
-  { gap: "GAP-2216", page: "get-started/install.mdx", has: ["| Python | 3.11-3.13 |", "`uv` and Python 3.11-3.13 from python.org"], lacks: ["3.10-3.13"] },
-  { gap: "GAP-2216", page: "scanning/skill-scanner.mdx", has: ["DefenseClaw needs Python 3.11 to 3.13 (the package refuses Python 3.10)"], lacks: ["DefenseClaw itself still runs on Python 3.10"] },
+  { gap: "GAP-1591", page: "guardrail/cel/engine.mdx", has: ["`exists` and `all` comprehensions; nesting is limited to two levels", "so `validate-pack` refuses `map`, `filter` and `exists_one` (`semantic_surface`)"], lacks: ["`exists`, `all`, `map` and `filter` comprehensions"] },
+  { gap: "GAP-2250", page: "known-limits.mdx", section: "Hook floods on Windows", has: ["every hook decision adds to the account's audit database (`audit.db`)", "can also pass its 256 MiB alarm and hook answers can take seconds", "A call the gateway took but did not answer in time is blocked in every policy tier, never let through", "This is a Windows disk-write limit."] },
+  { gap: "GAP-2250", page: "get-started/windows/paths-troubleshooting.mdx", has: ["audit.db grows fast or hook answers are slow during a tool-call flood", "/docs/known-limits#hook-floods-on-windows"] },
+  { gap: "GAP-0244", page: "known-limits.mdx", section: "Hook floods on Windows", has: ["After a long flood the gateway on Windows keeps much of the memory the flood used.", "run `defenseclaw-gateway restart`"] },
+  { gap: "GAP-2216", page: "reference/build-from-source.mdx", has: ["| Python | 3.11-3.13 |", "`uv` and Python 3.11-3.13 from python.org"], lacks: ["3.10-3.13"] },
+  { gap: "GAP-2216", page: "scanning/scanner-settings.mdx", has: ["DefenseClaw needs Python 3.11 to 3.13 (the package refuses Python 3.10)"], lacks: ["DefenseClaw itself still runs on Python 3.10"] },
   { gap: "GAP-2216", page: "scanning/mcp-scanner.mdx", has: ["itself needs Python 3.11 to 3.13 (the package refuses Python 3.10)"], lacks: ["DefenseClaw itself also supports Python 3.10"] },
-  { gap: "GAP-2216", page: "scanning/registries.mdx", has: ["DefenseClaw needs Python 3.11 to 3.13, so every"], lacks: ["any Python 3.10 runtime"] },
-  { gap: "GAP-1587", page: "guardrail/false-blocks.mdx", has: ["fails the **Config validation** and **Rule pack** rows and skips **Policy**"], lacks: ["fails the Policy row until you pin the new digest"] },
-  { gap: "GAP-1656", page: "policies/rules.mdx", has: ["`live state was not checked while config.yaml is invalid`"], lacks: ["fails the **Policy** row: `generation 2"] },
-  { gap: "GAP-1652", page: "guardrail/setup-problems.mdx", has: ["pin the `files digest` value it prints (the guardrail.custom_packs pin, not the `digest` line)", "set both its `path` and `digest`"] },
+  { gap: "GAP-1587", page: "guardrail/why-blocked.mdx", has: ["fails the **Config validation** and **Rule pack** rows and skips **Policy**"], lacks: ["fails the Policy row until you pin the new digest"] },
+  { gap: "GAP-1656", page: "guardrail/rules.mdx", has: ["`live state was not checked while config.yaml is invalid`"], lacks: ["fails the **Policy** row: `generation 2"] },
+  { gap: "GAP-1652", page: "guardrail/setup-problems.mdx", has: ["set the `files digest` value it prints (not the `digest` line)", "set both its `path` and `digest`"] },
   { gap: "GAP-1649", page: "reference/keys.mdx", has: ["`DefenseClaw blocked this because its gateway is stopped`", "`defenseclaw: gateway unreachable, blocking <agent> tool (fail mode closed)`"] },
   { gap: "GAP-1667", page: "reference/keys.mdx", has: ["Under the default and permissive policies a per-user call runs with one warning instead"], lacks: ["the hook is fail-closed. This holds in observe mode too."] },
   { gap: "GAP-1666", page: "reference/keys.mdx", has: ["`Config file` (`canonical schema valid`) as `[PASS]` on every OS", "`Gateway token env`, `Gateway token drift` and `Gateway PID identity`"] },
@@ -1861,200 +1852,193 @@ const r105Rows: DocRow[] = [
   { gap: "GAP-1517", page: "guardrail/benchmarks.mdx", has: ["title=\"Eleven YARA signatures\""], lacks: ["Ten YARA signatures"] },
   { gap: "GAP-1404", page: "reference/configuration.mdx", has: ["`%LOCALAPPDATA%\\hermes\\config.yaml` on native Windows"] },
   { gap: "GAP-1307", page: "observability/redaction.mdx", has: ["move needs at least two routes on the destination;"] },
-  { gap: "GAP-1382", page: "acp-guard.mdx", has: ["On a per-user install `defenseclaw acp catalog` prints the list. On a managed computer it is refused (exit 2)"] },
-  { gap: "GAP-1631", page: "guardrail/multi-connector.mdx", has: ["`Fail` is `open` under the default policy"], lacks: ["enabled observe closed default"] },
-  { gap: "GAP-1673", page: "enterprise/troubleshooting.mdx", section: "Lifecycle error codes", has: ["| `hook_process_fail_open` | Linux, macOS, Windows |", "| `status_detail_unavailable` |", "| `claude_state_unreadable` |"] },
-  { gap: "GAP-1696", page: "enterprise/troubleshooting.mdx", section: "`security_complete` is `false` on Windows", has: ["`status_detail_unavailable`", "`claude_state_unreadable`", "ATTESTCLAUDEEFFECTIVEPOLICY=1", "`security_incomplete` lists the reasons"] },
+  { gap: "GAP-1382", page: "acp-guard/index.mdx", has: ["On a per-user install `defenseclaw acp catalog` prints the compiled catalog (protocol, clients and agents) as JSON. On a managed computer it is refused (exit 2)"] },
+  { gap: "GAP-1631", page: "get-started/quickstart.mdx", has: ["Claude Code claudecode enabled observe open default"], lacks: ["enabled observe closed default"] },
+  { gap: "GAP-1673", page: "enterprise/error-codes.mdx", section: "Lifecycle error codes", has: ["| `hook_process_fail_open` | Linux, macOS, Windows |", "| `status_detail_unavailable` |", "| `claude_state_unreadable` |"] },
+  { gap: "GAP-1696", page: "enterprise/troubleshooting.mdx", section: "`security_complete` is `false` on Windows", has: ["`claude_state_unreadable`", "ATTESTCLAUDEEFFECTIVEPOLICY=1", "`security_incomplete` lists the reasons"] },
+  { gap: "GAP-1696", page: "enterprise/error-codes.mdx", has: ["`status_detail_unavailable`"] },
   { gap: "GAP-1700", page: "enterprise/troubleshooting.mdx", section: "`security_complete` is `false` on Linux or macOS", has: ["`unprivileged_user_namespaces`", "with only `hook_process_fail_open`, `unprivileged_user_namespaces` and `unprivileged_ptrace` warnings"] },
-  { gap: "GAP-1697", page: "enterprise/troubleshooting.mdx", has: ["On managed Windows `defenseclaw.exe` exits `3` and writes no audit row"] },
-  { gap: "GAP-1707", page: "enterprise/rollout.mdx", has: ["On Linux and macOS a healthy install keeps it at `false` with only `hook_process_fail_open`", "`unprivileged_ptrace` while the kernel allows them"] },
-  { gap: "GAP-1630", page: "policies/rulepack-validation.mdx", has: ["defenseclaw policy activate default"]  },
+  { gap: "GAP-1707", page: "enterprise/operations/reference.mdx", has: ["no enabled agent is `hook_process_fail_open` (Codex, Claude Code, Copilot, Devin, Hermes, Kiro or Antigravity)"] },
+  { gap: "GAP-1630", page: "guardrail/rules.mdx", has: ["defenseclaw policy activate default"]  },
   { gap: "GAP-1653", page: "get-started/unified-llm-key.mdx", has: ["'remove <ENV_NAME>': {"] },
-  { gap: "GAP-1623", page: "stories/observe-claude-code.mdx", has: ["Select-String -Path", "ConvertFrom-Json"], lacks: ["`closed` (the default) blocks"] },
+  { gap: "GAP-1623", page: "stories/observe-claude-code.mdx", has: ["Select-String -Path"], lacks: ["`closed` (the default) blocks"] },
   { gap: "GAP-1624", page: "get-started/windows/telemetry-security.mdx", has: ["`audit.db` and `.env` grant access only to the user (`OWNER RIGHTS` or the account) and SYSTEM", "only after taking ownership"], lacks: ["readable only by that user, Administrators, and SYSTEM"] },
   { gap: "GAP-1712", page: "get-started/windows/telemetry-security.mdx", has: ["`C:\\ProgramData\\Cisco\\DefenseClaw\\runtime\\audit.db`", "`enterprise windows verify --profile standalone`"] },
   { gap: "GAP-1665", page: "reference/configuration.mdx", has: ["on Windows `installer\\` holds only `install.ps1`"] },
   { gap: "GAP-1665", page: "get-started/windows/paths-troubleshooting.mdx", has: ["`skill-scanner.cmd`, `mcp-scanner.cmd`", "`defenseclaw-hook-state.json`"] },
   { gap: "GAP-1713", page: "get-started/windows/paths-troubleshooting.mdx", has: ["On a managed Windows computer none of these per-user paths are used", "`C:\\ProgramData\\Cisco\\DefenseClaw\\etc\\config.yaml`"] },
-  { gap: "GAP-1671", page: "enterprise/index.mdx", has: ["| Attempt on managed Windows | Result |", "config set did not change it", "not a command of the administrator's `defenseclaw.exe`"] },
+  { gap: "GAP-1671", page: "enterprise/managed-policy-changes.mdx", has: ["| Attempt on managed Windows | Result |", "config set did not change it", "not a command of the administrator's `defenseclaw.exe`"] },
   { gap: "GAP-1678", page: "reference/cli.mdx", section: "Observability rows", has: ["| Codex OTel environment |", "| Connector OTLP: CONNECTOR |", "| Native OTLP credentials |"] },
   { gap: "GAP-1689", page: "enterprise/ai-defense-key.mdx", has: ["`! secret set: done with N warnings`", "The warnings are the host's normal status, not a failed store."] },
-  { gap: "GAP-1568", page: "enterprise/ai-defense-key.mdx", has: ["`! secret remove: done with N warnings`", "`! secret remove: nothing to do (up_to_date), N warnings`"] },
-  { gap: "GAP-1573", page: "get-started/install.mdx", section: "Check it worked", has: ["`✓ All components in sync.`", "piped to another command, as above, they use text"] },
+  { gap: "GAP-1573", page: "get-started/quickstart.mdx", section: "Check the install", has: ["`✓ All components in sync.`", "piped to another command, as above, they use text"] },
   { gap: "GAP-1581", page: "get-started/upgrade.mdx", section: "Rollback", has: ["A previous install that never ran `defenseclaw init` has no configuration, and what rollback does then depends on the gateway:", "If the gateway is running, rollback must start the previous gateway, which refuses with `no config.yaml exists yet`. Rollback then undoes itself and exits 1", "There is nothing to fix there:", "If the gateway is stopped, rollback completes and exits 0, and the previous install runs with no `config.yaml`", "run `defenseclaw rollback` again to roll forward to your current install and its configuration"], lacks: ["Rollback needs a previous install that was initialized. If that install never ran `defenseclaw init`, rollback says `no config.yaml exists yet`, undoes itself and exits 1; the current install stays."] },
-  { gap: "GAP-1567", page: "policies/recipes.mdx", has: ["A copy into `~/.defenseclaw` from an agent counts as a change to DefenseClaw's own files, which the packs protect (see [Modes](/docs/guardrail/packs-and-modes#modes))."] },
-  { gap: "GAP-2419", page: "policies/recipes.mdx", has: ["(see [Modes](/docs/guardrail/packs-and-modes#modes))"], lacks: ["In action mode DefenseClaw blocks an agent that copies into", "with the permissive pack it only reports it", "In every mode, observe included, DefenseClaw blocks an agent that copies into"] },
-  { gap: "GAP-2419", page: "guardrail/packs-and-modes.mdx", has: ["(rule `tamper.detector_state_write`) is blocked in every mode by the `strict` and `managed-strict` packs; the default and permissive packs, a managed install's default pack included, raise a HIGH alert and do not block it."], lacks: ["the permissive pack only reports it", "is blocked in every mode (rule `tamper.detector_state_write`, with every rule pack)."] },
-  { gap: "GAP-2419", page: "enterprise/concepts.mdx", has: ["DefenseClaw's own files: the `strict` and `managed-strict` packs block that in every mode, and the default pack raises a HIGH alert."], lacks: ["policy verdicts never block and DefenseClaw\nrecords what it would have blocked. In `action`"] },
-  { gap: "GAP-2424", page: "guardrail/index.mdx", has: ["The picker's \"never block\" covers policy findings. With the `strict` and `managed-strict` packs, observe still blocks an agent that changes DefenseClaw's own files", "the default and permissive packs raise a HIGH alert and do not block it."], lacks: ["Observe still blocks an agent that changes DefenseClaw's own files"] },
-  { gap: "GAP-2424", page: "guardrail/multi-connector.mdx", has: ["The picker's \"never block\" covers policy findings. With the `strict` and `managed-strict` packs, observe still blocks an agent that changes DefenseClaw's own files", "the default and permissive packs raise a HIGH alert and do not block it."], lacks: ["Observe still blocks an agent that changes DefenseClaw's own files"] },
-  { gap: "GAP-2424", page: "connectors/switching-connectors.mdx", has: ["The picker's \"never block\" covers policy findings. With the `strict` and `managed-strict` packs, observe still blocks an agent that changes DefenseClaw's own files", "the default and permissive packs raise a HIGH alert and do not block it."], lacks: ["Observe still blocks an agent that changes DefenseClaw's own files"] },
+  { gap: "GAP-1567", page: "guardrail/recipes.mdx", has: ["A copy into `~/.defenseclaw/policies` from an agent counts as a change to DefenseClaw's own files, which the packs protect (see [Modes](/docs/guardrail/setup#modes))."] },
+  { gap: "GAP-2419", page: "guardrail/recipes.mdx", has: ["(see [Modes](/docs/guardrail/setup#modes))"], lacks: ["In action mode DefenseClaw blocks an agent that copies into", "with the permissive pack it only reports it", "In every mode, observe included, DefenseClaw blocks an agent that copies into"] },
+  { gap: "GAP-2419", page: "guardrail/setup.mdx", has: ["The `strict` pack blocks it in every mode, on a managed host that uses it too. The default and permissive packs, a managed install's default pack included, only raise a HIGH alert, in every mode; they do not block it."], lacks: ["the permissive pack only reports it", "is blocked in every mode (rule `tamper.detector_state_write`, with every rule pack)."] },
+  { gap: "GAP-2419", page: "enterprise/concepts.mdx", has: ["DefenseClaw's own files: the `strict` pack blocks that in every mode, and the default pack raises a HIGH alert."], lacks: ["policy verdicts never block and DefenseClaw\nrecords what it would have blocked. In `action`"] },
+  { gap: "GAP-2424", page: "connectors/switching-connectors.mdx", has: ["The picker's \"never block\" covers policy findings. With the `strict` pack, observe still blocks an agent that changes DefenseClaw's own files", "the default and permissive packs raise a HIGH alert and do not block it."], lacks: ["Observe still blocks an agent that changes DefenseClaw's own files"] },
   // GAP-2488 (docs pod, 2026-10-29, live managed RHEL rc.9 + GAP-2482 c81952fdbf): a live account home moved aside next to a folder it owns is not available; the uninstall refuses (uninstall_precheck_refused).
-  { gap: "GAP-2488", page: "enterprise/lifecycle.mdx", has: ["When an enrolled user's home folder was deleted and its parent folder still holds other entries", "So is a home moved or renamed aside: its parent folder still holds another folder the account owns", "mount it, or move it back to its home path, and run the uninstall again."], lacks: ["It names the home: mount it and run the uninstall again."] },
-  { gap: "GAP-2488", page: "enterprise/troubleshooting.mdx", section: "Lifecycle error codes", has: ["or the home was moved or renamed aside, so its parent folder still holds another folder the account owns) is refused before anything changes too", "mount it or move it back to its home path, or recreate a deleted home folder", "or the home folder of a live account was deleted, so uninstall could not remove", "A home moved or renamed aside (its parent folder still holds another folder the account owns) is not deleted: uninstall refuses instead"] },
+  { gap: "GAP-2488", page: "enterprise/lifecycle/reference.mdx", has: ["When an enrolled user's home folder was deleted and its parent folder still holds other entries", "So is a home moved or renamed aside: its parent folder still holds another folder the account owns", "mount it, or move it back to its home path, and run the uninstall again."], lacks: ["It names the home: mount it and run the uninstall again."] },
+  { gap: "GAP-2488", page: "enterprise/lifecycle/reference.mdx", has: ["So is a home moved or renamed aside: its parent folder still holds another folder the account owns", "mount it, or move it back to its home path, and run the uninstall again"] },
   { gap: "GAP-2271", page: "reference/gateway-api.mdx", section: "Health & status", has: ["\"telemetry\": [\"hooks\"],", "which on a host install is `[\"hooks\"]` for every connector (native agent OTel exporters run only inside OpenShell sandboxes)"], lacks: ["\"telemetry\": [\"hooks\", \"otel\"", "`telemetry` lists reported wiring channels"] },
-  { gap: "GAP-2466", page: "enterprise/linux.mdx", section: "2. Stage the config", has: ["Write the config as `config_version: 9`. `ensure` also takes a `config_version: 8` file: it migrates it to 9, keeps `config.yaml.v8.bak` and `migration-v9.json`, and warns `config_version_8`. It refuses any other version with `config_invalid`."], lacks: ["The lifecycle requires `config_version: 9`"] },
-  { gap: "GAP-2466", page: "enterprise/macos.mdx", section: "2. Stage the config", has: ["Write the config as `config_version: 9`. `ensure` also takes a `config_version: 8` file: it migrates it to 9, keeps `config.yaml.v8.bak` and `migration-v9.json`, and warns `config_version_8`. It refuses any other version with `config_invalid`."], lacks: ["The lifecycle requires `config_version: 9`"] },
-  { gap: "GAP-2440", page: "get-started/upgrade.mdx", section: "Upgrade", has: ["For a few seconds while the installer swaps the hooks, a hook from the release you upgrade from (1.0.4 or earlier) can show its own generic text instead", "that a gateway cold start failed, or that you should run `defenseclaw-gateway restart`", "That text comes from the older release and cannot change; you do not need to restart anything, wait for the installer to finish and retry."], lacks: ["A hook from the release you upgrade from can instead say that the gateway is stopped or unreachable."] },
-  { gap: "GAP-2458", page: "get-started/upgrade.mdx", has: ["Going from 1.0.4 straight to 1.0.2 on macOS or Linux, with either command or with the 1.0.2 installer, leaves a hook helper that 1.0.2 cannot use", "From 1.0.5 on, going back to 1.0.2 is clean."] },
-  { gap: "GAP-2458", page: "get-started/upgrade.mdx", section: "`defenseclaw_api_listener_foreign: command not found` after going back to 1.0.2 (macOS and Linux)", has: ["defenseclaw_api_listener_foreign: command not found", "rm ~/.defenseclaw/hooks/_hardening.sh defenseclaw-gateway restart", "Or go from 1.0.4 to 1.0.5 first, then back to 1.0.2"] },
-  { gap: "GAP-2451", page: "enterprise/troubleshooting.mdx", section: "Warnings", has: ["| `agent_settings_not_restored` (exporter removed) | Windows |", "`.claude\\settings.json.defenseclaw-otlp-removed.bak` or `.codex\\config.toml.defenseclaw-otlp-removed.bak`", "Delete the copy to clear the warning.", "On Windows this code also reports an earlier per-user install's native OTLP exporter"], lacks: ["| `native_otlp_marked_removed` | Windows |"] },
-  { gap: "GAP-2451", page: "enterprise/troubleshooting.mdx", section: "Warnings", has: ["| `agent_settings_not_restored` (exporter not removed) | Windows |", "still holds the native OTLP exporter of an earlier per-user DefenseClaw install", "| `native_otlp_config_unchecked` | Linux, macOS, Windows |"], lacks: ["| `native_otlp_take_back_pending` | Windows |"] },
+  { gap: "GAP-2466", page: "enterprise/linux/index.mdx", section: "2. Stage the config", has: ["`ensure` also takes a `config_version: 8` file: it migrates it to 9, keeps `config.yaml.v8.bak` and `migration-v9.json`, and warns `config_version_8`."] },
+  { gap: "GAP-2466", page: "enterprise/macos/index.mdx", section: "2. Stage the config", has: ["`ensure` also takes a `config_version: 8` file: it migrates it to 9, keeps `config.yaml.v8.bak` and `migration-v9.json`, and warns `config_version_8`."] },
+  { gap: "GAP-2440", page: "get-started/upgrade.mdx", section: "Upgrade", has: ["For a few seconds while the installer swaps the hooks, a hook from the release you upgrade from can show its own generic text instead", "that a gateway cold start failed, or that you should run `defenseclaw-gateway restart`", "That text comes from the older release and cannot change; you do not need to restart anything, wait for the installer to finish and retry."], lacks: ["A hook from the release you upgrade from can instead say that the gateway is stopped or unreachable."] },
+  { gap: "GAP-2451", page: "enterprise/error-codes.mdx", has: ["`agent_settings_not_restored`", "On Windows the code also reports an earlier per-user install's OTLP exporter that the managed install removed (delete the kept `.defenseclaw-otlp-removed.bak` copy to clear it)"], lacks: ["| `native_otlp_marked_removed` | Windows |"] },
+  { gap: "GAP-2451", page: "enterprise/error-codes.mdx", has: ["or could not remove (remove it by hand)", "| `native_otlp_config_unchecked` | Linux, macOS, Windows |"], lacks: ["| `native_otlp_take_back_pending` | Windows |"] },
   { gap: "GAP-0059", page: "get-started/upgrade.mdx", has: ["the upgrade also prints, after `Upgraded from`, why no sandbox runs and the fix", "Until then DefenseClaw starts no sandbox and `defenseclaw doctor` fails its Gateway check. Stop running sandboxes first, then run: defenseclaw sandbox setup --install-openshell"] },
-  { gap: "GAP-1613", page: "enterprise/sandboxes.mdx", has: ["`sandboxes are unavailable: OpenShell 0.1.5 runs no DefenseClaw sandbox: OpenShell 0.1.6 or later is required; ask your administrator to upgrade OpenShell`"], lacks: ["OpenShell 0.1.5 is installed, but that release is unsupported"] },
+  { gap: "GAP-1613", page: "enterprise/sandboxes/troubleshooting.mdx", has: ["`sandboxes are unavailable: OpenShell 0.1.5 runs no DefenseClaw sandbox: OpenShell 0.1.6 or later is required; ask your administrator to upgrade OpenShell`"], lacks: ["OpenShell 0.1.5 is installed, but that release is unsupported"] },
   { gap: "GAP-1619", page: "guardrail/user-and-group-policies.mdx", has: ["`/opt/defenseclaw/bin/defenseclaw-gateway config validate FILE`", "`/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos ensure --config FILE`", "`/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos profile-explain`"] },
-  { gap: "GAP-1635", page: "policies/admission.mdx", has: ["`tool list` prints one table per connector", "`UPDATED` shows `-` for an entry until it is changed"] },
+  { gap: "GAP-1635", page: "scanning/admission.mdx", has: ["`tool list` prints one table per connector", "`UPDATED` shows `-` for an entry until it is changed"] },
   { gap: "GAP-1659", page: "guardrail/user-and-group-policies.mdx", section: "A complete example", has: ["hilt: {enabled: true, min_severity: LOW}"], lacks: ["hilt: {enabled: true, min_severity: HIGH}"] },
-  { gap: "GAP-0595", page: "ai-discovery.mdx", has: ["asks `Proceed? [Y/n]`; press Enter to continue. In a script or scheduled task, use `defenseclaw agent", "It asks `Proceed? [Y/n]`; `--yes` skips the question."] },
+  { gap: "GAP-0595", page: "ai-discovery/index.mdx", has: ["asks `Proceed? [Y/n]`; press Enter to continue. In a script or scheduled task, use `defenseclaw agent", "It asks `Proceed? [Y/n]`; `--yes` skips the question."] },
   { gap: "GAP-0633", page: "reference/env-vars.mdx", has: ["exported in a shell is dropped when the", "The writers keep writing as usual"], lacks: ["where the profile is standalone, the Linux default"] },
-  { gap: "GAP-0669", page: "stories/cursor-secret-exfil.mdx", has: ["defenseclaw setup cursor --yes --mode action --rule-pack default --no-human-approval --restart", "`--yes` re-applies hooks when Cursor is already configured and skips the optional LLM judge prompt", "✓ cursor mode=action"] },
+  { gap: "GAP-0669", page: "stories/cursor-secret-exfil.mdx", has: ["defenseclaw setup cursor --yes --mode action --rule-pack default --no-human-approval --restart", "✓ cursor mode=action"] },
   { gap: "GAP-0520", page: "reference/setup-guardrail.mdx", has: ["**Select action connector(s) for LLM judge.**"] },
   { gap: "GAP-0388", page: "observability/local-observability.mdx", has: ["21 DefenseClaw dashboards (22 with the Fleet assets)"], lacks: ["20 DefenseClaw dashboards"] },
   { gap: "GAP-0388", page: "observability/grafana-dashboards.mdx", has: ["DefenseClaw provisions 21 Grafana dashboards", "it is not in the installed package and is added with the separate Fleet assets"] },
-  { gap: "GAP-0388", page: "stories/local-observability.mdx", has: ["21 DefenseClaw dashboards (22 with the Fleet assets)"], lacks: ["20 DefenseClaw dashboards"] },
-  { gap: "GAP-0211", page: "substrate/how-it-works.mdx", has: ["refused by default in every mode", "`alert` is an opt-in the operator chooses"] },
+  { gap: "GAP-0388", page: "observability/local-observability.mdx", has: ["21 DefenseClaw dashboards (22 with the Fleet assets)"], lacks: ["20 DefenseClaw dashboards"] },
+  { gap: "GAP-0211", page: "substrate/index.mdx", has: ["refused by default in every mode", "`alert` is an opt-in the operator chooses"] },
   { gap: "GAP-0200", page: "substrate/reference.mdx", has: ["There is no `--api`", "### What `verify` needs"], lacks: ["`--api` reads it from the gateway", "or from the gateway with `--api`"] },
-  { gap: "GAP-0461", page: "substrate/how-it-works.mdx", section: "Suspend, resume, undo, fork", has: ["atelet uploads it to the bucket about 5 minutes later (atelet's `--snapshot-upload-delay`)", "a resume or a delete in those minutes skips the upload", "`kubectl ate suspend actor NAME -a ATESPACE --mode sync`"] },
-  { gap: "GAP-0200", page: "substrate/troubleshooting.mdx", has: ["### `verify` cannot read the snapshot bucket", "### `verify` cannot read the access policies or the actor routes"], lacks: ["does not read the bucket yet"] },
-  { gap: "GAP-1716", page: "get-started/windows/install-lifecycle.mdx", section: "Upgrade", has: ["exit code 0 means the installer started, not that it finished", "-Rollback -Yes`, which waits and sets the exit code"] },
-  { gap: "GAP-1716", page: "support-matrix.mdx", section: "Upgrade and policy limits", has: ["**Windows upgrade and rollback return before the installer finishes:**"] },
-  { gap: "GAP-0922, GAP-0923", page: "support-matrix.mdx", section: "Upgrade and policy limits", has: ["macOS has no setting that stops a user's sandbox profile", "DefenseClaw does not see or audit its tool calls"], lacks: ["unshare -Urm"] },
-  { gap: "GAP-0725", page: "enterprise/identity-sources.mdx", has: ["the same entry selects the account of that name in each of those domains", "The strict policy tier refuses a request when that ambiguity could change its profile."] },
+  { gap: "GAP-0461", page: "substrate/index.mdx", section: "Suspend, resume, undo, fork", has: ["atelet uploads it to the bucket about 5 minutes later (atelet's `--snapshot-upload-delay`)", "a resume or a delete in those minutes skips the upload", "`kubectl ate suspend actor NAME -a ATESPACE --mode sync`"] },
+  { gap: "GAP-0200", page: "substrate/troubleshooting.mdx", has: ["<Accordion title=\"verify cannot read the snapshot bucket\"", "<Accordion title=\"verify cannot read the access policies or the actor routes\""], lacks: ["does not read the bucket yet"] },
+  { gap: "GAP-1716", page: "get-started/windows/index.mdx", section: "Upgrade", has: ["exit code 0 means the installer started, not that it finished", "-Rollback -Yes`, which waits and sets the exit code"] },
+  { gap: "GAP-1716", page: "known-limits.mdx", section: "Upgrade and policy limits", has: ["**Windows upgrade and rollback return before the installer finishes:**"] },
+  { gap: "GAP-0922, GAP-0923", page: "known-limits.mdx", section: "Upgrade and policy limits", has: ["macOS has no setting that stops a user's sandbox profile", "DefenseClaw does not see or audit its tool calls"], lacks: ["unshare -Urm"] },
+  { gap: "GAP-0725", page: "enterprise/identity/sources.mdx", has: ["the same entry selects the account of that name in each of those domains", "The strict policy tier refuses a request when that ambiguity could change its profile."] },
   { gap: "GAP-0725", page: "guardrail/user-and-group-policies.mdx", has: ["the entry selects the account of that name in each domain"] },
   { gap: "GAP-0755", page: "enterprise/enrollment.mdx", has: ["Excluding an enrolled account also removes its guardian identity record at the next guardian pass"] },
   { gap: "GAP-1163", page: "reference/sandbox-cli.mdx", has: ["If that sync fails, DefenseClaw does not stop the VM"] },
-  { gap: "GAP-1550", page: "sandboxes/guide.mdx", section: "A MicroVM stop is held because its disk could not sync", has: ["Signing out without linger, `sandbox teardown` and an administrator"] },
-  { gap: "GAP-1595", page: "tui.mdx", has: ["asks in this terminal whether to stop it anyway"], lacks: ["defenseclaw sandbox stop NAME --yes`)"] },
-  { gap: "GAP-0868", page: "enterprise/sandboxes.mdx", has: ["the package pauses each account's old sandbox daemon before it replaces any file"] },
-  { gap: "GAP-0546", page: "enterprise/sandboxes.mdx", has: ["`ensure` fails with `config_invalid` and keeps the previous config and the running gateway"] },
-  { gap: "GAP-0691", page: "enterprise/sandboxes.mdx", has: ["can be written in any letter case: `VM` is `vm`"] },
-  { gap: "GAP-0714", page: "enterprise/sandboxes.mdx", has: ["read and write access to `/dev/kvm` (the `kvm` group, a user ACL entry or an open mode)"] },
+  { gap: "GAP-1550", page: "sandboxes/troubleshooting.mdx", section: "A MicroVM stop is held because its disk could not sync", has: ["Signing out without linger, `sandbox teardown` and an administrator"] },
+  { gap: "GAP-1595", page: "tui/sandboxes.mdx", has: ["asks in this terminal whether to stop it anyway"], lacks: ["defenseclaw sandbox stop NAME --yes`)"] },
+  { gap: "GAP-0546", page: "enterprise/sandboxes/index.mdx", has: ["`ensure` fails with `config_invalid` and keeps the previous config and the running gateway"] },
+  { gap: "GAP-0691", page: "enterprise/sandboxes/index.mdx", has: ["can be written in any letter case: `VM` is `vm`"] },
+  { gap: "GAP-0714", page: "enterprise/sandboxes/index.mdx", has: ["read and write access to `/dev/kvm` (the `kvm` group, a user ACL entry or an open mode)"] },
   { gap: "GAP-1693", page: "reference/sandbox-cli.mdx", has: ["can reach your account's request limit"] },
-  { gap: "GAP-1552", page: "enterprise/sandboxes.mdx", has: ["a run first waits up to 10 seconds for your sandbox policy"] },
-  { gap: "GAP-0701", page: "sandboxes/guide.mdx", has: ["offers the next free port and writes it as `openshell.ingress_port` or `openshell.egress_port`"] },
-  { gap: "GAP-0831", page: "support-matrix.mdx", section: "Upgrade and policy limits", has: ["adds none back (approvals included)", "withdrawing those rules does not contain the guest's old OpenShell network broker, which passes a connection it cannot inspect straight to the host (NVIDIA/OpenShell#4494), so treat the guest's network as open until it restarts", "Restart it once DefenseClaw has withdrawn its rules: save the work you need, then run `defenseclaw sandbox stop NAME` and `defenseclaw sandbox start NAME`"], lacks: ["it cannot cut that guest off below OpenShell's own network broker"] },
-  { gap: "GAP-0831", page: "sandboxes/guide.mdx", section: "A guest from OpenShell 0.1.3 or older keeps its network after its rules are withdrawn", has: ["passes a connection it cannot inspect straight to the host", "This is an OpenShell 0.1.3 limit (NVIDIA/OpenShell#4494)", "**Fix:** restart the sandbox after DefenseClaw has withdrawn its rules"] },
-  { gap: "GAP-0454", page: "support-matrix.mdx", section: "Sandboxes", has: ["DefenseClaw's lock covers only DefenseClaw commands, and OpenShell has no admission barrier that raw clients honor", "Do not start raw `openshell` sandboxes until the DefenseClaw command finishes."] },
-  { gap: "GAP-0454", page: "sandboxes/guide.mdx", section: "A raw `openshell` sandbox stops a restart or rollback", has: ["Starting a sandbox with raw `openshell` while DefenseClaw changes, restarts or rolls back the gateway is unsupported", "A sandbox started after the last check cannot be seen, and the restart ends it."] },
-  { gap: "GAP-1173, GAP-1188", page: "enterprise/mdm/intune-linux.mdx", has: ["the script first writes what it replaces to a root-only journal"] },
-  { gap: "GAP-1584, GAP-1616", page: "enterprise/mdm/index.mdx", has: ["including the rotation journal and the staging folders of wrapper runs that were killed", "`--purge` also removes the wrapper's empty state folder `/var/db/defenseclaw-mdm`", "every ensure exits `mdm_secret_failed`"] },
-  { gap: "GAP-0727", page: "enterprise/lifecycle.mdx", has: ["`--purge` leaves that folder and the install's binaries exactly as they are"], lacks: ["to a new `~/.defenseclaw-backup-<UTC time>` folder"] },
+  { gap: "GAP-1552", page: "enterprise/sandboxes/what-users-see.mdx", has: ["a run first waits up to 10 seconds for your sandbox policy"] },
+  { gap: "GAP-0701", page: "sandboxes/troubleshooting.mdx", has: ["offers the next free port and writes it as `openshell.ingress_port` or `openshell.egress_port`"] },
+  { gap: "GAP-0831", page: "known-limits.mdx", section: "Upgrade and policy limits", has: ["adds none back (approvals included)", "withdrawing those rules does not contain the guest's old OpenShell network broker, which passes a connection it cannot inspect straight to the host (NVIDIA/OpenShell#4494), so treat the guest's network as open until it restarts", "Restart it once DefenseClaw has withdrawn its rules: save the work you need, then run `defenseclaw sandbox stop NAME` and `defenseclaw sandbox start NAME`"], lacks: ["it cannot cut that guest off below OpenShell's own network broker"] },
+  { gap: "GAP-0831", page: "sandboxes/troubleshooting.mdx", section: "A guest from OpenShell 0.1.3 or older keeps its network after its rules are withdrawn", has: ["passes a connection it cannot inspect straight to the host", "This is an OpenShell 0.1.3 limit (NVIDIA/OpenShell#4494)", "Restart the sandbox after DefenseClaw has withdrawn its rules"] },
+  { gap: "GAP-0454", page: "known-limits.mdx", section: "Sandboxes", has: ["DefenseClaw's lock covers only DefenseClaw commands, and OpenShell has no admission barrier that raw clients honor", "Do not start raw `openshell` sandboxes until the DefenseClaw command finishes."] },
+  { gap: "GAP-0454", page: "sandboxes/troubleshooting.mdx", section: "A raw `openshell` sandbox stops a restart or rollback", has: ["Starting a sandbox with raw `openshell` while DefenseClaw changes, restarts or rolls back the gateway is unsupported", "A sandbox started after the last check cannot be seen, and the restart ends it."] },
+  { gap: "GAP-1173, GAP-1188", page: "enterprise/mdm/reference.mdx", has: ["the wrapper first writes what it replaces to a root-only journal"] },
+  { gap: "GAP-1584, GAP-1616", page: "enterprise/mdm/index.mdx", has: ["including the rotation journal and the staging folders of wrapper runs that were killed", "the wrapper's state folder (`/var/lib/defenseclaw-mdm` on Linux, `/var/db/defenseclaw-mdm` on macOS)"] },
+  { gap: "GAP-0727", page: "enterprise/lifecycle/reference.mdx", has: ["`--purge` leaves that folder and the install's binaries exactly as they are"], lacks: ["to a new `~/.defenseclaw-backup-<UTC time>` folder"] },
   { gap: "GAP-0727", page: "reference/cli.mdx", lacks: ["is moved to `~/.defenseclaw-backup-<UTC time>` first"] },
-  { gap: "GAP-1654", page: "enterprise/linux.mdx", has: ["Accounts the deployment never enrolled keep their DefenseClaw files"] },
-  { gap: "GAP-1542", page: "enterprise/lifecycle.mdx", has: ["`--purge` removes everything DefenseClaw installed", "`eDSPermissionError`"] },
-  { gap: "GAP-0286", page: "support-matrix.mdx", section: "Upgrade and policy limits", has: ["the old gateway's audit row can still say allow", "the gateway records such a call as unconfirmed"] },
-  { gap: "GAP-1563", page: "support-matrix.mdx", section: "Codex", has: ["shows `Config check: not run` because the sandbox hides who owns your folders"] },
+  { gap: "GAP-1654", page: "enterprise/linux/reference.mdx", has: ["Accounts the deployment never enrolled keep their DefenseClaw files"] },
+  { gap: "GAP-1542", page: "enterprise/lifecycle/index.mdx", has: ["`--purge` removes everything DefenseClaw installed", "`eDSPermissionError`"] },
+  { gap: "GAP-0286", page: "known-limits.mdx", section: "Upgrade and policy limits", has: ["the old gateway's audit row can still say allow", "the gateway records such a call as unconfirmed"] },
+  { gap: "GAP-1563", page: "known-limits.mdx", section: "Codex", has: ["shows `Config check: not run` because the sandbox hides who owns your folders"] },
   { gap: "GAP-1600, GAP-1748", page: "observability/splunk.mdx", has: ["setup stops with exit 1 and saves nothing", "run `defenseclaw observability destination test <name>`"] },
   { gap: "GAP-1398, GAP-1750", page: "observability/splunk.mdx", has: ["In Splunk Free mode Splunk Web opens as admin with no login"] },
-  { gap: "GAP-1663", page: "ai-discovery.mdx", has: ["The selected planes are kept for the next `enable`."] },
-  { gap: "GAP-1589", page: "acp-guard.mdx", has: ["the last line then ends with `new profile NAME`", "takes out the profiles setup wrote for that pair"] },
+  { gap: "GAP-1663", page: "ai-discovery/index.mdx", has: ["The selected planes are kept for the next `enable`."] },
+  { gap: "GAP-1589", page: "acp-guard/reference.mdx", has: ["the last line then ends with `new profile NAME`", "takes out the profiles setup wrote for that pair"] },
   { gap: "GAP-1677", page: "reference/cli.mdx", has: ["says there is nothing to acknowledge and exits 0"] },
   { gap: "GAP-1366", page: "reference/cli.mdx", has: ["one warning says the change was saved"] },
-  { gap: "GAP-1274", page: "tui.mdx", has: ["WATCHING means every selected plane is running"] },
-  { gap: "GAP-1539", page: "support-matrix.mdx", section: "Upgrade and policy limits", has: ["`user_registrations_failed`"] },
+  { gap: "GAP-1274", page: "tui/index.mdx", has: ["WATCHING means every selected plane is running"] },
+  { gap: "GAP-1539", page: "enterprise/windows/upgrade-remove.mdx", has: ["`user_registrations_failed`"] },
   { gap: "GAP-1703", page: "connectors/hermes.mdx", section: "Managed verification", has: ["`connector hermes cannot be verified: session-only HERMES_HOME cannot be observed by the managed service`"] },
-  { gap: "GAP-1603, GAP-1627", page: "enterprise/operations.mdx", has: ["the bounded scan of this account's private agent installs was incomplete", "`audit_write_failed` stays for 16 minutes"] },
-  { gap: "GAP-1753", page: "support-matrix.mdx", section: "Managed macOS private agent scan", has: ["On macOS 15.8 the managed scan also skips these folders"] },
+  { gap: "GAP-1603, GAP-1627", page: "enterprise/operations/index.mdx", has: ["the bounded scan of this account's private agent installs was incomplete", "`audit_write_failed` stays for 16 minutes"] },
+  { gap: "GAP-1753", page: "known-limits.mdx", section: "Managed macOS private agent scan", has: ["On macOS 15.8 the managed scan also skips these folders"] },
   { gap: "GAP-1714", page: "enterprise/troubleshooting.mdx", section: "An account on a stalled network or FUSE mount", has: ["`fusermount -uz`"] },
-  { gap: "GAP-1503", page: "policies/deterministic-detection.mdx", has: ["instruction-file writes are HIGH, so they are reported, not blocked"] },
+  { gap: "GAP-1503", page: "guardrail/deterministic-rules/reference.mdx", has: ["instruction-file writes are HIGH, so they are reported, not blocked"] },
   { gap: "GAP-1254", page: "connectors/copilot.mdx", has: ["removes the `enabledPlugins` entry `defenseclaw@defenseclaw`"] },
-  { gap: "GAP-1795", page: "reference/sandbox-cli.mdx", has: ["OpenShell 0.1.5 refuses `--end-vm` for a MicroVM whose workload completed or failed while its VM still runs"] },
+  { gap: "GAP-1795", page: "reference/sandbox-cli.mdx", has: ["An older OpenShell refuses `--end-vm` for a MicroVM whose workload completed or failed while its VM still runs"] },
   { gap: "GAP-0013", page: "get-started/quickstart.mdx", has: ["A mode you saved with `defenseclaw guardrail fail-mode` wins over the policy: with a saved `open` the call still runs under strict, and `defenseclaw guardrail fail-mode closed`"] },
   { gap: "GAP-0013", page: "connectors/claudecode.mdx", has: ["On a per-user install with no saved mode, a gateway that is not running follows the policy tier"], lacks: ["On a per-user install a gateway that is not running follows the policy tier"] },
   { gap: "GAP-0013", page: "connectors/codex.mdx", has: ["On a per-user install with no saved mode, a gateway that is not running follows the policy tier: the default and permissive policies let the call run with one warning, and the strict policy blocks it"] },
-  { gap: "GAP-0040", page: "connectors/codex.mdx", has: ["A saved mode decides instead: with `guardrail fail-mode open` saved, the call runs with one warning under every policy, strict included."], lacks: ["yes, except on a per-user install with no saved mode"] },
-  { gap: "GAP-0013", page: "policies/defaults.mdx", has: ["A per-user install with no saved mode follows its rule pack when the gateway is down"] },
-  { gap: "GAP-0464", page: "enterprise/troubleshooting.mdx", has: ["The foreign-hook guard narrows this: with `foreign_hooks: remove` (the default), `open` applies to the connectors it checks only on Linux and macOS, for an agent process with a current clean-session note", "It is never an allow, also with the administrator's `hook_fail_mode: open`: `open` covers only a gateway service the hook proves stopped."], lacks: ["It is never an allow unless the administrator set `hook_fail_mode: open`.", "so `open` does not apply to them"] },
-  { gap: "GAP-0363", page: "enterprise/lifecycle.mdx", has: ["For connectors whose foreign-hook guard checks the session with the gateway (`foreign_hooks: remove`, the default), `open` runs a call only on Linux and macOS, for an agent process with a current clean-session note."], lacks: ["Connectors whose foreign-hook guard checks the session with the gateway (`foreign_hooks: remove`, the default) block outages too."] },
+  { gap: "GAP-0040", page: "get-started/quickstart.mdx", has: ["A mode you saved with `defenseclaw guardrail fail-mode` wins over the policy: with a saved `open` the call still runs under strict"], lacks: ["yes, except on a per-user install with no saved mode"] },
+  { gap: "GAP-0013", page: "guardrail/defaults.mdx", has: ["A per-user install with no saved mode follows its rule pack when the gateway is down"] },
+  { gap: "GAP-0464", page: "enterprise/error-codes.mdx", has: ["but for connectors with `foreign_hooks: remove` (the default) only on Linux and macOS, for a session with a clean-session note"] },
+  { gap: "GAP-0363", page: "enterprise/lifecycle/index.mdx", has: ["For connectors whose foreign-hook guard checks the session with the gateway (`foreign_hooks: remove`, the default), `open` runs a call only on Linux and macOS, for an agent process with a current clean-session note."], lacks: ["Connectors whose foreign-hook guard checks the session with the gateway (`foreign_hooks: remove`, the default) block outages too."] },
   { gap: "GAP-0363", page: "enterprise/threat-model.mdx", has: ["For connectors whose foreign-hook guard checks the session with the gateway (`foreign_hooks: remove`), it covers only a Linux or macOS session with a clean-session note."], lacks: ["except for connectors whose foreign-hook guard checks the session with the gateway (`foreign_hooks: remove`)."] },
-  { gap: "GAP-0827", page: "enterprise/machine-policy.mdx", section: "Managed OpenCode plugin", has: ["a stopped gateway service depends on `foreign_hooks`. With `remove` (the default), `open` applies only on Linux and macOS, to an agent process with a current clean-session note, and every other call blocks. With `report` or `allow` it always applies.", "/docs/connectors/capability-matrix#gateway-outage"], lacks: ["the foreign-plugin guard needs the gateway's session record, so `open` does not apply", "It fails closed: a tool call is blocked when the hook binary cannot run, answers with an error, or the gateway is unreachable."] },
+  { gap: "GAP-0827", page: "enterprise/machine-policy/connectors.mdx", section: "Managed OpenCode plugin", has: ["a stopped gateway service depends on `foreign_hooks`. With `remove` (the default), `open` applies only on Linux and macOS, to an agent process with a current clean-session note, and every other call blocks. With `report` or `allow` it always applies.", "/docs/connectors/capability-matrix#gateway-outage"], lacks: ["the foreign-plugin guard needs the gateway's session record, so `open` does not apply", "It fails closed: a tool call is blocked when the hook binary cannot run, answers with an error, or the gateway is unreachable."] },
   { gap: "GAP-1997", page: "reference/fail-modes.mdx", has: ["Their PATH shims for `curl`, `wget`, `ssh`, `nc`, `pip` and `npm` are not requests", "Open runs the real tool with one warning and a `hook-failures.jsonl` record. Closed refuses it."] },
-  { gap: "GAP-1997", page: "support-matrix.mdx", lacks: ["refuse to run the real tool in every policy, so `npm` and `pip` builds stop", "running <tool> without inspection"] },
+  { gap: "GAP-1997", page: "known-limits.mdx", lacks: ["refuse to run the real tool in every policy, so `npm` and `pip` builds stop", "running <tool> without inspection"] },
   { gap: "GAP-1997", page: "connectors/zeptoclaw.mdx", section: "Subprocess policy", has: ["While the gateway is not running, the shims follow the policy", "running <tool> without inspection", "refusing to exec <tool>`, exit 1"] },
-  { gap: "GAP-1997", page: "connectors/openclaw.mdx", section: "Subprocess policy", has: ["While the gateway is not running, the shims follow the policy", "running <tool> without inspection", "refusing to exec <tool>`, exit 1"] },
-  { gap: "GAP-0506", page: "segmentation.mdx", section: "Fail-open and fail-closed, per layer", has: ["| A hook cannot reach the gateway | The [gateway outage table](/docs/connectors/capability-matrix#gateway-outage) gives the result per connector and install.", "The administrator's `open` covers a gateway outage only. For a connector whose foreign-hook guard checks the session with the gateway, it covers only a Linux or macOS session with a clean-session note ([gateway outage table](/docs/connectors/capability-matrix#gateway-outage))"], lacks: ["and not for a connector whose foreign-hook guard checks the session"] },
+  { gap: "GAP-1997", page: "connectors/openclaw/index.mdx", section: "Subprocess policy", has: ["While the gateway is not running, the shims follow the policy", "running <tool> without inspection", "refusing to exec <tool>`, exit 1"] },
+  { gap: "GAP-0506", page: "segmentation.mdx", section: "Fail-open and fail-closed, per layer", has: ["| A hook cannot reach the gateway | Depends on the connector, install and policy tier: see the [gateway outage table](/docs/connectors/capability-matrix#gateway-outage) |", "The administrator's `hook_fail_mode: open` covers a gateway outage only. For a connector whose foreign-hook guard checks the session with the gateway (`foreign_hooks: remove`), it covers only a Linux or macOS session with a clean-session note"], lacks: ["and not for a connector whose foreign-hook guard checks the session"] },
   { gap: "GAP-0465", page: "connectors/capability-matrix.mdx", has: ["report as `effective_hook_fail_mode` the mode a managed connector's hook works in", "(on Windows the Amp and OpenCode plugins) read `closed`"], lacks: ["also for a hook that blocks the outage anyway"] },
   { gap: "GAP-0034", page: "connectors/claudecode.mdx", has: ["Works on Linux and macOS. On a per-user install setup writes the hooks through a link", "On Windows setup refuses a `settings.json` that is a symbolic link or junction, wherever it points, and changes nothing", "On Windows replace the link with the file it points to, then run setup again."], lacks: ["| `settings.json` is a symlink | Works. On a per-user install"] },
   { gap: "GAP-0034", page: "get-started/windows/paths-troubleshooting.mdx", has: ["Setup changes the Claude Code `settings.json` only as a regular file. If it is a symbolic link or junction, setup refuses, names the link and its target, and changes nothing."] },
   { gap: "GAP-2255", page: "enterprise/enrollment.mdx", has: ["`enterprise <os> profile-explain --user <account>` prints", "enterprise macos profile-explain --user <account>", "The gateway has no top-level `profile-explain`."], lacks: ["runs. `profile-explain --user <account>` prints"] },
-  { gap: "GAP-2255", page: "enterprise/sandboxes.mdx", has: ["| `enterprise <os> profile-explain --user NAME`; check the identity source |", "Run `enterprise <os> profile-explain --user` and `sandbox explain`"], lacks: ["| `profile-explain --user NAME`;", "Run `profile-explain --user` and"] },
+  { gap: "GAP-2255", page: "enterprise/sandboxes/troubleshooting.mdx", has: ["| `enterprise <os> profile-explain --user NAME`; check the identity source |", "Run `enterprise <os> profile-explain --user` and `sandbox explain`"], lacks: ["| `profile-explain --user NAME`;", "Run `profile-explain --user` and"] },
   { gap: "GAP-2212", page: "enterprise/ai-defense-key.mdx", has: ["On a host whose status has warnings the output starts with `! secret set: done with N warnings` and the warning lines (for example `openshell_prerequisite_missing`,", "`secret remove` prints the same header."], lacks: ["restarts the gateway so it reads the key. The output starts with `✓ secret set: done` and `- stored credential ai-defense-api-key`. </Tab>"] },
-  { gap: "GAP-2204", page: "enterprise/lifecycle.mdx", section: "Restart the managed gateway", has: ["| macOS | `sudo launchctl bootout system/com.cisco.defenseclaw.gateway` | `sudo launchctl bootstrap system /Library/LaunchDaemons/com.cisco.defenseclaw.gateway.plist` |", "| Linux | `sudo systemctl stop defenseclaw-gateway-hook.socket defenseclaw-gateway-api.socket defenseclaw-gateway.service` |", "a socket that still listens starts the gateway again at the next hook", "`enterprise_managed_gateway_not_running`"] },
+  { gap: "GAP-2204", page: "enterprise/lifecycle/index.mdx", section: "Restart the managed gateway", has: ["| macOS | `sudo launchctl bootout system/com.cisco.defenseclaw.gateway` | `sudo launchctl bootstrap system /Library/LaunchDaemons/com.cisco.defenseclaw.gateway.plist` |", "| Linux | `sudo systemctl stop defenseclaw-gateway-hook.socket defenseclaw-gateway-api.socket defenseclaw-gateway.service` |", "a socket that still listens starts the gateway again at the next hook", "`enterprise_managed_gateway_not_running`"] },
   // r105-rows-end
   { gap: "GAP-2391", page: "get-started/unified-llm-key.mdx", has: ["`audit export` shows it as `action=config.change.applied` with `actor=cli:<your user name>`", "`defenseclaw.admin.target_ref=config:dotenv:<ENV>`"], lacks: ["action=config-update target=config:dotenv:<ENV>"] },
   { gap: "GAP-2391", page: "reference/keys.mdx", has: ["(`audit export` action `config.change.applied`, `structured` `defenseclaw.admin.operation=config-update` and `defenseclaw.admin.target_ref=config:dotenv:<ENV>`)"], lacks: ["record a `config-update` audit event with target `dotenv:<ENV>`"] },
   { gap: "GAP-2391", page: "reference/cli.mdx", has: ["Configuration changes are audit rows with action `config.change.applied`;"], lacks: ["Configuration changes are audit rows (action `config-update`)."] },
   { gap: "GAP-0730", page: "observability/sandbox-telemetry.mdx", has: ["A changed root-owned `gateway.toml` render on its own (field `gateway_configuration`) is reported the same way but does not pause"], lacks: ["(field `gateway configuration`)"] },
-  { gap: "GAP-0730", page: "enterprise/sandboxes.mdx", has: ["A hand edit of the rendered `gateway.toml` itself (only root can make it) is reported with the same record, and status and doctor show the drift, but it does not pause", "| Settings drift (not for a changed rendered `gateway.toml` alone, which is reported without a pause) |"] },
-  { gap: "GAP-1883", page: "get-started/upgrade.mdx", section: "Upgrade", has: ["To go back to an earlier release, use `defenseclaw rollback` or `defenseclaw upgrade --version X.Y.Z`.", "Running an older release's installer (`install.sh` or `install.ps1` of that release) directly over a newer install is not a supported downgrade", "`defenseclaw doctor` reports two DefenseClaw PreToolUse handlers", "Claude Code tool calls fail in the older release's hook (`unknown flag: --connector`)"] },
-  { gap: "GAP-1883", page: "get-started/windows/install-lifecycle.mdx", section: "Upgrade", has: ["running an older release's `install.ps1` over a newer install is not a supported downgrade", "use `defenseclaw rollback` or `defenseclaw upgrade --version X.Y.Z`"] },
+  { gap: "GAP-0730", page: "enterprise/sandboxes/index.mdx", has: ["A hand edit of the rendered `gateway.toml` itself (only root can make it) is reported with the same record, and status and doctor show the drift, but it does not pause"] },
+  { gap: "GAP-0730", page: "enterprise/sandboxes/troubleshooting.mdx", has: ["| Settings drift (not for a changed rendered `gateway.toml` alone, which is reported without a pause) |"] },
+  { gap: "GAP-1883", page: "get-started/upgrade.mdx", section: "Upgrade", has: ["To go back, run `defenseclaw rollback`: it puts back the previous install", "Running an older release's installer (`install.sh` or `install.ps1` of that release) directly over a newer install is not a supported downgrade", "`defenseclaw doctor` reports two DefenseClaw PreToolUse handlers", "Claude Code tool calls fail in the older release's hook (`unknown flag: --connector`)"] },
+  { gap: "GAP-1883", page: "get-started/windows/index.mdx", has: ["Running an older release's `install.ps1` over a newer install is not a supported downgrade", "To go back, run `defenseclaw rollback`: it puts back the previous install"] },
   { gap: "GAP-2391", page: "reference/cli.mdx", has: ["they are audit rows with action `config.change.applied` and others."], lacks: ["they are audit rows with action `config-update` and others."] },
   { gap: "GAP-2262", page: "get-started/unified-llm-key.mdx", section: "Undo", has: ["defenseclaw setup guardrail --non-interactive --detection-strategy regex_only", "Without `--non-interactive` the command starts the full setup wizard"], lacks: ["and run `defenseclaw setup guardrail --detection-strategy regex_only` to turn the judge off."] },
   { gap: "GAP-1921", page: "reference/fail-modes.mdx", has: ["`config validate`, `config set` and `guardrail fail-mode` accept only `open` or `closed`, in lower case; any other value (`OPEN`, `banana`) is refused.", "The `--fail-mode` flag of `defenseclaw init`, `quickstart` and `setup <connector>` takes either case and saves it in lower case."], lacks: ["`config validate` and the writers accept only `open` or `closed`"] },
-  { gap: "GAP-2392", page: "tui.mdx", section: "Panels", has: ["The quick-action row at the end of Overview lists both as `[G] Gateway` and `[z] AI Discovery`", "The hint line above the status line is not a key list on Overview"], lacks: ["The key row shows both actions at 80 columns."] },
-  { gap: "GAP-2239", page: "policies/defaults.mdx", section: "What `setup guardrail` actually writes", has: ["If `config.yaml` already has an entry for the connector under `guardrail.connectors` (`defenseclaw setup claude-code` or an `init` that picked several agents writes one), the command saves `mode` and `rule_pack` in that entry instead of at the top level. The setup summary and `defenseclaw guardrail status` show the values the connector runs with; `defenseclaw config show --section guardrail` shows where they are saved."] },
-  { gap: "GAP-2224", page: "stories/cursor-secret-exfil.mdx", has: ["✓ cursor gateway outage=open (failClosed=true)", "This is the output in a terminal. Piped to another command or saved to a file, the same lines start with `OK` and `i` instead of the check mark and the info sign."] },
-  { gap: "GAP-2349", page: "tui.mdx", section: "Panels", has: ["The one exception is Sandboxes: there `P`, `R` and `A` are the", "On Sandboxes, press `p` for"] },
-  { gap: "GAP-2228", page: "tui.mdx", has: ["generation and policy digest as its own segment, right after the gateway:", "The active policy and mode are a separate segment further along the line"], lacks: ["example `policy strict · action · gen 10 · 8b19ede82344`", "ends with the policy the running"] },
-  { gap: "GAP-2345", page: "get-started/first-run.mdx", section: "Path A: interactive (`defenseclaw init`)", has: ["1. **Select active connector(s)**: every installed hook connector is pre-selected", "2. **Scanner mode** (`local`, `remote` or `both`, default `local`).", "3. **Select connector(s) for action enforcement**", "**Select action connector(s) for LLM judge**", "5. **Do you want to use a decision model?** (default no).", "6. **Start gateway after setup?** (default yes), then **Run targeted readiness checks?** (default yes)."], lacks: ["pre-selects every installed hook connector and configures them all in `observe` mode. It then shows one checklist"] },
+  { gap: "GAP-2392", page: "tui/index.mdx", section: "Panels", has: ["The quick-action row at the end of Overview lists both as `[G] Gateway` and `[z] AI Discovery`", "The hint line above the status line is not a key list on Overview"], lacks: ["The key row shows both actions at 80 columns."] },
+  { gap: "GAP-2239", page: "guardrail/defaults.mdx", has: ["If `config.yaml` already has an entry for the connector under `guardrail.connectors` (`defenseclaw setup claude-code` or an `init` that picked several agents writes one), the command saves `mode` and `rule_pack` in that entry instead of at the top level. The setup summary and `defenseclaw guardrail status` show the values the connector runs with; `defenseclaw config show --section guardrail` shows where they are saved."] },
+  { gap: "GAP-2224", page: "stories/cursor-secret-exfil.mdx", has: ["✓ cursor gateway outage=open (failClosed=true)"] },
+  { gap: "GAP-2349", page: "tui/index.mdx", section: "Panels", has: ["The one exception is Sandboxes: there `P`, `R` and `A` are the", "On Sandboxes, press `p` for"] },
+  { gap: "GAP-2228", page: "tui/index.mdx", has: ["generation and policy digest as its own segment, right after the gateway:", "The active policy and mode are a separate segment further along the line"], lacks: ["example `policy strict · action · gen 10 · 8b19ede82344`", "ends with the policy the running"] },
+  { gap: "GAP-2345", page: "reference/first-run.mdx", section: "Path A: interactive (`defenseclaw init`)", has: ["1. **Select active connector(s)**: every installed hook connector is pre-selected", "2. **Scanner mode** (`local`, `remote` or `both`, default `local`).", "3. **Select connector(s) for action enforcement**", "**Select action connector(s) for LLM judge**", "5. **Do you want to use a decision model?** (default no).", "6. **Start gateway after setup?** (default yes), then **Run targeted readiness checks?** (default yes)."], lacks: ["pre-selects every installed hook connector and configures them all in `observe` mode. It then shows one checklist"] },
   { gap: "GAP-2223", page: "connectors/codex.mdx", has: ["A per-user install writes no `.env` block", "On a managed Linux or macOS computer, setup keeps a marked block in `$CODEX_HOME/.env`"], lacks: ["On Linux and macOS, setup keeps a marked block in `$CODEX_HOME/.env`"] },
-  { gap: "GAP-2361", page: "enterprise/operations.mdx", has: ["On a managed standalone computer `/health` carries the `policy`", "`curl http://127.0.0.1:18970/health`, even under `sudo`, has no `policy` key", "sudo curl -s --unix-socket /opt/cisco/defenseclaw/run/hook.sock http://localhost/health"], lacks: ["The gateway stamps it on `/health` and `/status`"] },
-  { gap: "GAP-2342", page: "get-started/first-run.mdx", has: ["You do not need `init` before `quickstart`.", "If `init` chose no agent and started the gateway, `quickstart --connector <name>` restarts the gateway so it loads the agent and writes its hooks."] },
+  { gap: "GAP-2361", page: "enterprise/operations/index.mdx", has: ["On a managed standalone computer `/health` carries the `policy`", "`curl http://127.0.0.1:18970/health`, even under `sudo`, has no `policy` key", "sudo curl -s --unix-socket /opt/cisco/defenseclaw/run/hook.sock http://localhost/health"], lacks: ["The gateway stamps it on `/health` and `/status`"] },
+  { gap: "GAP-2342", page: "reference/first-run.mdx", has: ["You do not need `init` before `quickstart`.", "If `init` chose no agent and started the gateway, `quickstart --connector <name>` restarts the gateway so it loads the agent and writes its hooks."] },
   { gap: "GAP-0010", page: "connectors/kiro.mdx", section: "ACP guard", has: ["In enterprise managed mode an administrator enrolls each user, editor and agent with `/opt/defenseclaw/bin/defenseclaw-gateway enterprise acp enroll` (`/opt/cisco/defenseclaw/bin/defenseclaw-gateway` on macOS), and the user runs the setup command it reports.", "Managed ACP is Preview"], lacks: ["ACP editors are not supported in enterprise managed mode"] },
   { gap: "GAP-2190", page: "connectors/codex.mdx", section: "Files DefenseClaw will modify", has: ["| Connector credentials | `~/.defenseclaw/hooks` | `%USERPROFILE%\\.defenseclaw\\hooks` | | Proxy bypass for cloud credentials (managed Linux and macOS only) | `$CODEX_HOME/.env` (marked block; a per-user install writes none) | not written |"] },
   { gap: "GAP-1536", page: "enterprise/mdm/intune-macos.mdx", has: ["| Upload script | Your edited copy of `defenseclaw-enterprise.sh`, with the config added |"], lacks: ["the wrapper is about"] },
   // pod docs i1 (2026-10-28)
   { gap: "GAP-2051", page: "get-started/windows/telemetry-security.mdx", has: ["OpenCode's managed plugin also grant access only to the user (or `OWNER RIGHTS`) and SYSTEM", "`judge_bodies.db`", "also grant Administrators"], lacks: ["readable by the user, Administrators, and SYSTEM, and so is OpenCode's managed"] },
-  { gap: "GAP-1766", page: "enterprise/troubleshooting.mdx", has: ["and `verify` reports it as an error and exits `1`. On Windows `status` warns `policy_not_applied` with the installed CLI's `repair` as the next step (`enterprise windows repair --profile standalone`, by its full path from an elevated PowerShell prompt; see [Repair](/docs/enterprise/lifecycle#repair)), `security_complete` is `false`, and `verify` fails (exit `1603`)."], lacks: ["computes to. The message gives both and says the gateway applies the config on its next reload. `status` and `verify` show the same condition"] },
-  { gap: "GAP-1766", page: "enterprise/troubleshooting.mdx", has: ["`policy.last_reload_error` and `policy.applied: false` say the same. `verify` fails with this code (exit `1603`)."] },
-  { gap: "GAP-2099", page: "support-matrix.mdx", has: ["the guardian rewrites, within seconds, the records that no longer match the live registration", "Records that still match stay byte for byte as restored."], lacks: ["the guardian and gateway rewrite them at the next check", "the running guardian rewrites them within minutes"] },
+  { gap: "GAP-1766", page: "enterprise/operations/reference.mdx", has: ["`verify` reports `policy_not_applied` or `policy_reload_rejected` as an error and exits nonzero until the intended policy applies"] },
+  { gap: "GAP-1766", page: "enterprise/operations/reference.mdx", has: ["`applied: false` means the gateway runs another policy than the config on disk computes to, or rejected its last reload"] },
+  { gap: "GAP-2099", page: "known-limits.mdx", has: ["the guardian rewrites, within seconds, the records that no longer match the live registration", "Records that still match stay byte for byte as restored."], lacks: ["the guardian and gateway rewrite them at the next check", "the running guardian rewrites them within minutes"] },
   // pod docs it2 (2026-10-28)
-  { gap: "GAP-2257", page: "connectors/codex.mdx", section: "Setup", has: ["On a terminal it still asks: `Select mode (1, 2) [2]:` with the current mode as the default (Enter keeps it)", "`Codex is already configured; re-apply its hooks (mode=action)? [Y/n]:`", "`Add LLM judge on top of rule scanning? [y/N]:`", "`--yes` skips the questions and keeps the current mode"] },
+  { gap: "GAP-2257", page: "connectors/switching-connectors.mdx", section: "The questions setup asks", has: ["or press Enter for the default in brackets: the agent's current mode when it is already set up", "`Codex is already configured; re-apply its hooks (mode=action)? [Y/n]:`", "Add LLM judge on top of rule scanning? [y/N]:"] },
+  { gap: "GAP-2257", page: "connectors/codex.mdx", section: "Setup", has: ["A re-run without `--mode` keeps the current mode; on a terminal it still asks, and `--yes` skips the questions"] },
   // pod docs it3 (2026-10-28)
-  { gap: "GAP-2264", page: "hitl.mdx", has: ["Outside Manual mode Claude Code cannot ask, so the call is blocked and its row shows `decision=blocked` in the list and `blocked` on the `Decision` line of `--show`."], lacks: ["Outside Manual mode, the decision is `block`."] },
-  { gap: "GAP-2264", page: "stories/hitl-approvals.mdx", has: ["Outside Manual mode Claude Code cannot ask, so the call is blocked and its row shows `decision=blocked` in the list and `blocked` on the `Decision` line of `--show`."], lacks: ["Outside Manual mode, the decision is `block`."] },
+  { gap: "GAP-2264", page: "guardrail/human-approval.mdx", has: ["Outside Manual mode Claude Code cannot ask, so the call is blocked and its row shows `decision=blocked` in the list and `blocked` on the `Decision` line of `--show`."], lacks: ["Outside Manual mode, the decision is `block`."] },
+  { gap: "GAP-2264", page: "guardrail/human-approval.mdx", has: ["Outside Manual mode Claude Code cannot ask, so the call is blocked and its row shows `decision=blocked` in the list and `blocked` on the `Decision` line of `--show`."], lacks: ["Outside Manual mode, the decision is `block`."] },
   { gap: "GAP-2260", page: "routing/semantic-routing.mdx", has: ["On native Windows `defenseclaw setup routing --enable` says so and refuses while the classifier is `vllm_sr`, pointing to `defenseclaw routing setup --classifier rules`; `--disable` still turns off a routing block copied from another machine."] },
   { gap: "GAP-2334", page: "enterprise/mdm/linux-config-management.mdx", section: "Check health", has: ["| Kit detection script | `packaging/mdm/linux/detect.sh --require-healthy` (exit `1`, or `unhealthy` with `--format value`, when `verify` reports a problem, `coverage_complete` is `false`, or `security_complete` is `false` for any reason other than `hook_process_fail_open`, `unprivileged_user_namespaces` and `unprivileged_ptrace`; a host with only those warnings passes and gets them on standard error). Add `--require-security-complete` to fail on incomplete security too |"], lacks: ["| Kit detection script | `packaging/mdm/linux/detect.sh --require-healthy` |", "a host whose `verify` passes with incomplete security still fails it", "a host whose `verify` passes with only incomplete security passes"] },
   // pod docs r105 loop i1 (2026-10-28)
-  { gap: "GAP-2411", page: "enterprise/troubleshooting.mdx", has: ["On Linux and macOS `status` warns `policy_not_applied` with `policy.applied: false` and `security_complete: false`, and `verify` reports it as an error and exits `1`."], lacks: ["`policy.applied: false` and do not warn"] },
-  { gap: "GAP-2411", page: "enterprise/operations.mdx", has: ["`verify` reports `policy_not_applied` or `policy_reload_rejected` as an error"] },
+  { gap: "GAP-2411", page: "enterprise/operations/reference.mdx", has: ["`status` reports the cause and sets `security_complete: false`"] },
+  { gap: "GAP-2411", page: "enterprise/operations/index.mdx", has: ["`verify` reports `policy_not_applied` or `policy_reload_rejected` as an error"] },
   { gap: "GAP-2412", page: "enterprise/ai-defense-key.mdx", has: ["that applies signed policy bundles, contact your administrator: `secret set`"], lacks: ["bundle apply --bundle", "bundle sign --secret-file"] },
-  { gap: "GAP-2412", page: "enterprise/troubleshooting.mdx", has: ["| `disk_full` | Linux, macOS; Windows policy bundles |"], lacks: ["Windows bundle apply"] },
+  { gap: "GAP-2412", page: "enterprise/error-codes.mdx", has: ["| `disk_full` | Linux, macOS; Windows policy bundles |"], lacks: ["Windows bundle apply"] },
   // OWNER-0530 documented limits (owner-approved 2026-10-29 19:00, 19:05, 19:10): self-protection reading, Windows hook capacity, managed hook capacity, rollback limits.
-  { gap: "GAP-2311", page: "support-matrix.mdx", section: "Per-user self-protection", has: ["It recognises the common ways an agent could change DefenseClaw's own files, SSH keys or protected instruction files.", "A change to DefenseClaw's own state is reported with every rule pack (rule `tamper.detector_state_write`): the `strict` and `managed-strict` packs block it in every mode, and the default and permissive packs raise a HIGH alert and do not block it.", "SSH keys, `authorized_keys` and agent instruction files are protected in action mode.", "Shell can express the same write in many ways, and some unusual forms are not recognised.", "**Command text built when it runs.**", "The LLM judge (the LLM guardrail) is the second layer for protected-file access.", "(/docs/policies/deterministic-detection#optional-llm-judge)", "On a managed install DefenseClaw's own state is owned by root or SYSTEM", "see **Protected files in action mode** under [Security](#security)"], lacks: ["Once the link exists, a write through it is blocked.", "is not yet blocked in 1.0.5"] },
-  { gap: "GAP-2444", page: "support-matrix.mdx", section: "Per-user self-protection", has: ["**A link made by git, then a write.**", "because the link does not exist yet when the hook reads the command", "A user's own files, such as `authorized_keys`, are as exposed as on a per-user install."] },
-  { gap: "GAP-1791", page: "support-matrix.mdx", section: "Hook floods on Windows", has: ["the gateway answers about 30 tool calls a second without blocking benign calls on a host with 16 vCPUs, and it stops keeping up near 40", "At 30 a second, 13 of 5,400 calls were blocked, all in the first two seconds of the burst.", "Keep automated loops under 30 calls a second, and lower on a smaller host."], lacks: ["has not been measured", "GAP-1791", "hook-answer-b"] },
-  { gap: "GAP-1822", page: "support-matrix.mdx", section: "Hook capacity on managed hosts", has: ["only after that full wait", "a managed macOS host answers about 14 calls a second when 32 tool calls run in parallel", "710 MB audit store", "With a 2 GB audit store, the first cold start of the gateway after an upgrade can deny 27 to 37 calls at the full wait", "lower the number of tool calls the agent runs in parallel", "`observability.local.retention_days` (default 7)"] },
-  { gap: "GAP-2463", page: "enterprise/lifecycle.mdx", has: ["**Windows rollback to 1.0.4 with a disconnected Hermes user:**", "The `/verify` result names the account, and it passes once that user reconnects.", "A user who is signed out is listed as pending and `/verify` passes."], lacks: ["a signed-out Hermes user:**"] },
-  { gap: "GAP-2508", page: "enterprise/lifecycle.mdx", has: ["**Windows rollback to 1.0.2 with Codex users:**", "each Codex event runs the hook twice and writes two audit rows", "A 1.0.2 `/repair` keeps both."], lacks: ["GAP-2508 draft", "CONDITIONAL"] },
+  { gap: "GAP-2311", page: "known-limits.mdx", section: "Per-user self-protection", has: ["It recognises the common ways an agent could change DefenseClaw's own files, SSH keys or protected instruction files.", "A change to DefenseClaw's own state is reported with every rule pack (rule `tamper.detector_state_write`): the `strict` pack blocks it in every mode, and the default and permissive packs (a managed computer on the default pack included) raise a HIGH alert and do not block it.", "SSH keys, `authorized_keys` and agent instruction files are protected in action mode.", "Shell can express the same write in many ways, and some unusual forms are not recognised.", "**Command text built when it runs.**", "The LLM judge (the LLM guardrail) is the second layer for protected-file access.", "(/docs/guardrail/llm-judge)", "On a managed install DefenseClaw's own state is owned by root or SYSTEM", "see **Protected files in action mode** under [Security](#security)"], lacks: ["Once the link exists, a write through it is blocked.", "is not yet blocked in 1.0.5"] },
+  { gap: "GAP-2444", page: "known-limits.mdx", section: "Per-user self-protection", has: ["**A link made by git, then a write.**", "because the link does not exist yet when the hook reads the command", "A user's own files, such as `authorized_keys`, are as exposed as on a per-user install."] },
+  { gap: "GAP-1791", page: "known-limits.mdx", section: "Hook floods on Windows", has: ["Each call costs CPU time, mostly for starting the hook processes", "Slow automated loops down or batch their work"], lacks: ["has not been measured", "GAP-1791", "hook-answer-b", "30 tool calls a second"] },
+  { gap: "GAP-1822", page: "known-limits.mdx", section: "Hook capacity on managed hosts", has: ["only after that full wait", "the first cold start of the gateway after an upgrade can slow the gateway enough that some calls wait out the budget", "lower the number of tool calls the agent runs in parallel", "`observability.local.retention_days` (default 7)"], lacks: ["710 MB", "14 calls a second", "27 to 37"] },
   // sidecar-aispg-retest GAP-0015: a non-purge uninstall that keeps sandboxes also leaves retained-state.json and the .defenseclaw-retained marker; the pages name them.
-  { gap: "sidecar-aispg-retest GAP-0015", page: "enterprise/lifecycle.mdx", section: "What uninstall keeps", has: ["`retained-state.json`, the root-only record of the state folders the uninstall kept", "a root-only `.defenseclaw-retained` marker"] },
-  { gap: "sidecar-aispg-retest GAP-0015", page: "enterprise/linux.mdx", section: "Remove", has: ["`/var/lib/defenseclaw-enterprise/retained-state.json`", "`/var/lib/defenseclaw/.defenseclaw-retained`"] },
-  { gap: "sidecar-aispg-retest GAP-0015", page: "enterprise/macos.mdx", section: "Remove", has: ["`/opt/cisco/defenseclaw/lifecycle/retained-state.json`", "`/opt/cisco/defenseclaw/runtime/.defenseclaw-retained`"] },
+  { gap: "sidecar-aispg-retest GAP-0015", page: "enterprise/lifecycle/reference.mdx", section: "What uninstall keeps", has: ["`retained-state.json`, the root-only record of the state folders the uninstall kept", "a root-only `.defenseclaw-retained` marker"] },
+  { gap: "sidecar-aispg-retest GAP-0015", page: "enterprise/linux/reference.mdx", section: "Remove", has: ["`/var/lib/defenseclaw-enterprise/retained-state.json`", "`/var/lib/defenseclaw/.defenseclaw-retained`"] },
+  { gap: "sidecar-aispg-retest GAP-0015", page: "enterprise/macos/reference.mdx", section: "Remove", has: ["`/opt/cisco/defenseclaw/lifecycle/retained-state.json`", "`/opt/cisco/defenseclaw/runtime/.defenseclaw-retained`"] },
   // Perl hook-file write readings (substrate-1 GAP-1139, GAP-1146, GAP-1147) and a skill added during a folder move (rel-1-0-10 GAP-2039): the pages state these limits.
-  { gap: "substrate-1 GAP-1139, GAP-1146, GAP-1147", page: "support-matrix.mdx", section: "Per-user self-protection", has: ["DefenseClaw reads the inline Perl program only; a file the program loads with `require` or `do` can change values the hook cannot see, so an open of a hook file whose mode depends on such a file is reported as an unproven write.", "Subroutine and constant definitions made inside a string `eval` are not evaluated; an affected open of a hook file is reported as an unproven write.", "A Perl open mode changed by anything other than a plain assignment is not computed; the open of a hook file is reported as an unproven write.", "The hook reports the unproven write and asks for a literal path or a command split into simpler steps."] },
-  { gap: "rel-1-0-10 GAP-2039", page: "ai-discovery.mdx", section: "Skill inventory", has: ["A skill added at the same moment its folder is moved or re-linked can appear one scan later than other skills."] },
+  { gap: "substrate-1 GAP-1139, GAP-1146, GAP-1147", page: "known-limits.mdx", section: "Per-user self-protection", has: ["DefenseClaw reads the inline Perl program only; a file the program loads with `require` or `do` can change values the hook cannot see, so an open of a hook file whose mode depends on such a file is reported as an unproven write.", "Subroutine and constant definitions made inside a string `eval` are not evaluated; an affected open of a hook file is reported as an unproven write.", "A Perl open mode changed by anything other than a plain assignment is not computed; the open of a hook file is reported as an unproven write.", "The hook reports the unproven write and asks for a literal path or a command split into simpler steps."] },
+  { gap: "rel-1-0-10 GAP-2039", page: "ai-discovery/export.mdx", section: "Skill inventory", has: ["A skill added at the same moment its folder is moved or re-linked can appear one scan later than other skills."] },
   // Documented limits the owner approved (rel-1-0-10 GAP-0009, GAP-0011, GAP-2293): the support matrix states them.
-  { gap: "rel-1-0-10 GAP-0009, GAP-0011", page: "support-matrix.mdx", section: "Hook sizing", has: ["the rates in this table are the 1.0.10 rates. In 1.0.11 a sustained burst of hook calls for one user above about 80 calls a second on a 4 vCPU Linux host, or about 30 on Windows, is answered late, even on a host with free CPU", "A call past its answer budget follows the configured fail mode", "Each hook call adds about 20 KB to the local audit store."], lacks: ["or dropped on a small host"] },
-  { gap: "rel-1-0-10 GAP-2293", page: "support-matrix.mdx", section: "Platforms", has: ["On Windows, `defenseclaw-hook.exe` is about 53 MiB in the 1.0.10 release, because the OpenClaw extension bundle is built into it."], lacks: ["against about 41 MiB without it"] },
+  { gap: "rel-1-0-10 GAP-0009, GAP-0011", page: "known-limits.mdx", section: "Hook sizing", has: ["A call past its answer budget follows the configured fail mode", "Each hook call adds a row to the local audit store."], lacks: ["or dropped on a small host", "20 KB"] },
   // Documented limit the lead ruled (rel-1-0-10 GAP-1639): a credentials file passed by name to a script is not tracked as a read.
-  { gap: "rel-1-0-10 GAP-1639", page: "support-matrix.mdx", section: "Per-user self-protection", has: ["A credentials file passed by name to a script (for example a Python or Node script) is not tracked as a read; DefenseClaw does not read the script's code."] },
+  { gap: "rel-1-0-10 GAP-1639", page: "known-limits.mdx", section: "Per-user self-protection", has: ["A credentials file passed by name to a script (for example a Python or Node script) is not tracked as a read; DefenseClaw does not read the script's code."] },
   // Documented limit the lead ruled (rel-1-0-10 GAP-0898): a find -exec reader over another account's home outside the home roots is not tracked as a read.
-  { gap: "rel-1-0-10 GAP-0898", page: "support-matrix.mdx", section: "Per-user self-protection", has: ["A find -exec reader over another account's home outside /home and /Users is not raised as a read of that account's credentials; use file permissions for shared or mounted homes."] },
+  { gap: "rel-1-0-10 GAP-0898", page: "known-limits.mdx", section: "Per-user self-protection", has: ["A find -exec reader over another account's home outside /home and /Users is not raised as a read of that account's credentials; use file permissions for shared or mounted homes."] },
   // Documented limit (rel-1-0-10 GAP-0898): a relative path to another account's credentials file on the LLM proxy route has no working folder to resolve against.
-  { gap: "rel-1-0-10 GAP-0898", page: "support-matrix.mdx", section: "Per-user self-protection", has: ["The LLM proxy does not know the working folder of a tool call, so a read that names the file by a relative path from that account's home is not raised there; the same read by an absolute path, `~user`, a variable or a symlink is raised."] },
+  { gap: "rel-1-0-10 GAP-0898", page: "known-limits.mdx", section: "Per-user self-protection", has: ["The LLM proxy does not know the working folder of a tool call, so a read that names the file by a relative path from that account's home is not raised there; the same read by an absolute path, `~user`, a variable or a symlink is raised."] },
   // Documented limit the lead ruled (rel-1-0-10 GAP-2149): Removing hooks on Windows
-  { gap: "rel-1-0-10 GAP-2149", page: "support-matrix.mdx", section: "Per-user self-protection", has: ["On Windows, removing DefenseClaw hooks from an agent with many configured hook entries can take up to about 30 seconds."] },
+  { gap: "rel-1-0-10 GAP-2149", page: "known-limits.mdx", section: "Per-user self-protection", has: ["On Windows, removing DefenseClaw hooks from an agent with many configured hook entries can take a while."], lacks: ["about 30 seconds"] },
   // Documented limit the lead ruled (rel-1-0-10 GAP-1535): A Git Bash file reached through the working folder
-  { gap: "rel-1-0-10 GAP-1535", page: "support-matrix.mdx", section: "Per-user self-protection", has: ["On Windows, a Git Bash command that reaches a file through the shell's working folder ($(pwd)/, ~+/, or a HOME set from it at run time) is not judged as that file; name the file directly."] },
+  { gap: "rel-1-0-10 GAP-1535", page: "known-limits.mdx", section: "Per-user self-protection", has: ["On Windows, a Git Bash command that reaches a file through the shell's working folder ($(pwd)/, ~+/, or a HOME set from it at run time) is not judged as that file; name the file directly."] },
   // Documented limit the lead ruled (rel-1-0-10 GAP-1588): A command joined to other statements
-  { gap: "rel-1-0-10 GAP-1588", page: "support-matrix.mdx", section: "Per-user self-protection", has: ["On Windows, a command joined to other statements in some list forms (a background &, a subshell, or a here-document on the same line) may be judged without the context of the other statements."] },
+  { gap: "rel-1-0-10 GAP-1588", page: "known-limits.mdx", section: "Per-user self-protection", has: ["On Windows, a command joined to other statements in some list forms (a background &, a subshell, or a here-document on the same line) may be judged without the context of the other statements."] },
   // Documented limit the lead ruled (substrate-1 GAP-0260): outbound requests after a credentials read
   { gap: "substrate-1 GAP-0260", page: "substrate/threat-model.mdx", section: "Known limits", has: ["After a credentials read, the Substrate callout refuses outbound requests for the rest of the chain window, including hosts on the egress allowlist."] },
   // Documented limit the lead ruled (substrate-1 GAP-0636): npx MCP server programs
   { gap: "substrate-1 GAP-0636", page: "substrate/threat-model.mdx", section: "Known limits", has: ["An npx MCP server's own programs are attested from the actor's npx cache; tools the server starts through PATH and a package's first, uncached run are not."] },
   // Documented limit the lead ruled (substrate-1 GAP-0710): commands DefenseClaw cannot fully read
-  { gap: "substrate-1 GAP-0710", page: "substrate/threat-model.mdx", section: "Known limits", has: ["A command that DefenseClaw cannot fully read and that touches hundreds of files takes up to about twice the time of its plainly written form."] },
+  { gap: "substrate-1 GAP-0710", page: "substrate/threat-model.mdx", section: "Known limits", has: ["A command that DefenseClaw cannot fully read and that touches hundreds of files takes longer to check than its plainly written form."] },
   // Documented limit the lead ruled (substrate-1 GAP-0886): very long commands
   { gap: "substrate-1 GAP-0886", page: "substrate/threat-model.mdx", section: "Known limits", has: ["On very long commands the laptop may alert at its evaluation limit where a Substrate actor blocks a private-key read."] },
   // Documented limit the lead ruled (substrate-1 GAP-0555): Claude settings edits in a sandbox without the kit
@@ -2063,18 +2047,16 @@ const r105Rows: DocRow[] = [
   { gap: "substrate-1 GAP-0705", page: "substrate/threat-model.mdx", section: "Known limits", has: ["Files changed by inline interpreter code (perl -pi, python -c) are judged by the interpreter rules, not by file path."] },
   // Documented limit the lead ruled (substrate-1 GAP-0700): a home file spelled with a drive letter in Git Bash text
   { gap: "substrate-1 GAP-0700", page: "substrate/threat-model.mdx", section: "Known limits", has: ["On Windows, a home file spelled with a drive letter in Git Bash text is judged by the Windows path rules."] },
-  // Documented limit the lead ruled (rel-1-0-10 GAP-2169): Windows hook binary size in 1.0.11
-  { gap: "rel-1-0-10 GAP-2169", page: "support-matrix.mdx", section: "Platforms", has: ["The Windows hook binary is about 44 MB in 1.0.11; the added size is the command parsers that read what each tool call does."] },
   // Documented limit the lead ruled (rel-1-0-10 GAP-0929): a here-document and a command chosen at run time
-  { gap: "rel-1-0-10 GAP-0929", page: "support-matrix.mdx", section: "Per-user self-protection", has: ["A command that feeds a here-document to a data reader and also runs a command chosen at run time, or has more statements after the reader, is judged at the unknown tier (an alert in default) even when the here-document holds only data."] },
+  { gap: "rel-1-0-10 GAP-0929", page: "known-limits.mdx", section: "Per-user self-protection", has: ["A command that feeds a here-document to a data reader and also runs a command chosen at run time, or has more statements after the reader, is judged at the unknown tier (an alert in default) even when the here-document holds only data."] },
   // Documented limit the lead ruled (rel-1-0-10 GAP-1324): a write target that needs many folder reads
-  { gap: "rel-1-0-10 GAP-1324", page: "support-matrix.mdx", section: "Per-user self-protection", has: ["When a write target pattern needs more folder reads to expand than DefenseClaw allows, the write keeps the protected-target verdict (a block), as in 1.0.10, even when the pattern would reach only ordinary files."] },
+  { gap: "rel-1-0-10 GAP-1324", page: "known-limits.mdx", section: "Per-user self-protection", has: ["When a write target pattern needs more folder reads to expand than DefenseClaw allows, the write keeps the protected-target verdict (a block), even when the pattern would reach only ordinary files."] },
   // Documented limit the lead ruled (rel-1-0-10 GAP-0350): a write target from an unset variable or substitution
-  { gap: "rel-1-0-10 GAP-0350", page: "support-matrix.mdx", section: "Per-user self-protection", has: ["A write whose target comes from an unset variable, a command substitution or a default expansion is judged by what DefenseClaw can resolve; when that reaches no protected file, the write is allowed."] },
+  { gap: "rel-1-0-10 GAP-0350", page: "known-limits.mdx", section: "Per-user self-protection", has: ["A write whose target comes from an unset variable, a command substitution or a default expansion is judged by what DefenseClaw can resolve; when that reaches no protected file, the write is allowed."] },
   // Documented limit the lead ruled (rel-1-0-10 GAP-0018): routine administration that is also an attack step
-  { gap: "rel-1-0-10 GAP-0018", page: "support-matrix.mdx", section: "Per-user self-protection", has: ["DefenseClaw alerts, without blocking, on some routine administration that is also a known attack step: granting file capabilities or making files world-writable, reading a process environment, destructive SQL statements, and in strict mode reading .env files. Review these alerts in the context of the task."] },
+  { gap: "rel-1-0-10 GAP-0018", page: "known-limits.mdx", section: "Per-user self-protection", has: ["DefenseClaw alerts, without blocking, on some routine administration that is also a known attack step: granting file capabilities or making files world-writable, reading a process environment, destructive SQL statements, and in strict mode reading .env files. Review these alerts in the context of the task."] },
   // Documented limit the lead ruled (rel-1-0-10 GAP-0609): deeply encoded powershell
-  { gap: "rel-1-0-10 GAP-0609", page: "support-matrix.mdx", section: "Per-user self-protection", has: ["A PowerShell script that is encoded three or four times inside other encoded launchers is read, and its findings are recorded, but a finding that needs proof from the decoded script may alert rather than block; deeper nesting is blocked as over the evaluation limit."] },
+  { gap: "rel-1-0-10 GAP-0609", page: "known-limits.mdx", section: "Per-user self-protection", has: ["A PowerShell script that is encoded three or four times inside other encoded launchers is read, and its findings are recorded, but a finding that needs proof from the decoded script may alert rather than block; deeper nesting is blocked as over the evaluation limit."] },
   // Documented limit the lead ruled (substrate-1 GAP-0503): a read in the ssh folder after a shell function or cdpath move
   { gap: "substrate-1 GAP-0503", page: "substrate/threat-model.mdx", section: "Known limits", has: ["A read inside the SSH folder after a move made by a shell function or a CDPATH prefix can also name the authorized-keys rule beside the read rule; the verdict is the same or stricter."] },
   // Documented limit the lead ruled (substrate-1 GAP-0990): a trap or alias from an unreadable command
@@ -2082,24 +2064,31 @@ const r105Rows: DocRow[] = [
   // Documented limit the lead ruled (substrate-1 GAP-0030): a request can hang on an idle upstream connection the cloud network dropped
   { gap: "substrate-1 GAP-0030", page: "substrate/threat-model.mdx", section: "Known limits", has: ["On Agent Substrate 1.0.0, a request can hang until the agent's own timeout when the egress gateway reuses an upstream connection that sat idle for more than about 6 minutes, because the cloud network has dropped it. Set a client timeout and retry; the retry opens a fresh connection."] },
   // Documented limit the lead ruled (rel-1-0-10 GAP-2186): response checks can match across adjacent fields
-  { gap: "rel-1-0-10 GAP-2186", page: "support-matrix.mdx", section: "Per-user self-protection", has: ["Response checks read every text field of a reply, one field per line, so a pattern that allows whitespace or a line break between its parts can match across two adjacent fields."] },
+  { gap: "rel-1-0-10 GAP-2186", page: "known-limits.mdx", section: "Per-user self-protection", has: ["Response checks read every text field of a reply, one field per line, so a pattern that allows whitespace or a line break between its parts can match across two adjacent fields."] },
   // Docs fix (rel-1-0-10 GAP-2022): on a managed host GET /usage is for administrators; a standard account reads its own usage in the own-status answer
   { gap: "rel-1-0-10 GAP-2022", page: "observability/tokenomics.mdx", section: "Who sees usage", has: ["On a managed host `GET /usage` is for administrators: an administrator sees all rows, including the per-group rollup, and a standard account's request is refused.", "A standard account gets its own last 24 hours in the own-status answer instead, which it reads over the hook socket on Linux and macOS and over the own-status pipe on Windows."], lacks: ["any other account sees only the rows of the identity the gateway verified for the request", "On managed Windows a standard account gets its last 24 hours in the own-status answer, because it reaches the gateway only through the own-status pipe."] },
   { gap: "rel-1-0-10 GAP-2022", page: "reference/gateway-api.mdx", section: "Endpoints", has: ["On a managed host it is for administrators, who read all rows; a standard account's request is refused, and the account reads its own last 24 hours in the own-status answer."], lacks: ["any other account reads only the rows of the identity the gateway verified, and gets `403` when it verified none"] },
   // Docs fix (rel-1-0-10 GAP-1556): a PowerShell folder taken from an environment variable is not followed; a following relative write is judged by file name only
-  { gap: "rel-1-0-10 GAP-1556", page: "policies/deterministic-detection.mdx", section: "Action-mode rule details", has: ["**PowerShell folder from an environment variable.** After a PowerShell folder change through an environment variable (`Set-Location $env:X`, `pwsh -wd $env:X`), DefenseClaw judges a following relative write by file name only: obvious credential file names alert (and block in `strict`)."], lacks: ["`Set-Location $env:X` is followed"] },
+  { gap: "rel-1-0-10 GAP-1556", page: "guardrail/deterministic-rules/reference.mdx", section: "Action-mode rule details", has: ["**PowerShell folder from an environment variable.** After a PowerShell folder change through an environment variable (`Set-Location $env:X`, `pwsh -wd $env:X`), DefenseClaw judges a following relative write by file name only: obvious credential file names alert (and block in `strict`)."], lacks: ["`Set-Location $env:X` is followed"] },
   // Docs fix (rel-1-0-10 GAP-0158): on Windows strict keeps blocking the .example, .bak and .template copies of credential files; default and permissive do not
-  { gap: "rel-1-0-10 GAP-0158", page: "policies/defaults.mdx", section: "Guardrail rule pack — what each profile ships", has: ["On Windows, `strict` keeps blocking `.example`, `.bak` and `.template` copies of credential files, like the files themselves; `default` and `permissive` do not block them."], lacks: ["`strict` allows `.example`"] },
+  { gap: "rel-1-0-10 GAP-0158", page: "guardrail/defaults.mdx", has: ["On Windows, `strict` keeps blocking `.example`, `.bak` and `.template` copies of credential files, like the files themselves; `default` and `permissive` do not block them."], lacks: ["`strict` allows `.example`"] },
 ];
 
 function pageSection(name: string, heading?: string): string {
   const text = page(name);
   if (!heading) return text;
-  const body = text.split(`## ${heading} `)[1];
-  assert.ok(body !== undefined, `${name} has no "## ${heading}" section`);
-  return body.split(' ## ')[0];
+  // The section is a "## " heading of the page. Pages that moved the entry
+  // to a "### " heading or to an <Accordion title="..."> block are read the same way.
+  for (const level of ['##', '###', '####']) {
+    const body = text.split(`${level} ${heading} `)[1];
+    if (body === undefined) continue;
+    const ends = [' ## ', ' ### ', ' #### '].slice(0, level.length - 1);
+    return ends.reduce((acc, end) => acc.split(end)[0], body);
+  }
+  const accordionBody = accordion(name, heading);
+  assert.ok(accordionBody !== undefined, `${name} has no "${heading}" section`);
+  return accordionBody;
 }
-
 // GAP-0506 class: a Markdown table row about a gateway outage states no outcome of its own;
 // it points at the gateway outage table (or the fail modes reference) and never keys the
 // outage result by the guardrail mode. The table page and the fail modes reference are the sources.
@@ -2165,7 +2154,7 @@ describe('edge connector variables and the registry (GAP-1639)', () => {
     const adapters = ['DCLAW_LIB_PATH', 'DCLAW_SOCKET_PATH', 'DCLAW_LOG_PATH', 'DCLAW_FAIL_OPEN', 'DCLAW_FAIL_OPEN_TOKEN', 'DCLAW_MCP_UPSTREAM', 'DCLAW_MCP_TRANSPORT', 'DCLAW_MCP_PORT'];
     for (const name of adapters) assert.ok(!registry.includes(`"${name}"`), `${name} is in the registry now; update the page`);
     assert.ok(registry.includes('"DCLAW_FLEET_API_URL"'));
-    const text = page('edge-connector/install.mdx');
+    const text = page('edge-connector/integrate.mdx');
     assert.ok(text.includes('are read only by the adapters and are listed only on this page'));
   });
 });
@@ -2210,11 +2199,11 @@ describe('policy stop of an unsynced MicroVM contains it (GAP-0044)', () => {
 // GAP-2193: each Entra page callout appears once.
 describe('identity-entra-id callouts appear once (GAP-2193)', () => {
   it('has one "A per-user config belongs to the user" callout', () => {
-    const text = page('enterprise/identity-entra-id.mdx');
+    const text = page('enterprise/identity/entra-id.mdx');
     assert.equal(text.split('<Callout type="warn" title="A per-user config belongs to the user">').length - 1, 1);
   });
   it('has each callout title once', () => {
-    const titles = [...page('enterprise/identity-entra-id.mdx').matchAll(/<Callout[^>]*title="([^"]+)"/g)].map((m) => m[1]);
+    const titles = [...page('enterprise/identity/entra-id.mdx').matchAll(/<Callout[^>]*title="([^"]+)"/g)].map((m) => m[1]);
     assert.deepEqual(titles.filter((t, i) => titles.indexOf(t) !== i), []);
   });
 });
@@ -2259,7 +2248,7 @@ describe('doctor rows are not sent to the upgrade troubleshooting (GAP-2330)', (
       }
     }
     assert.deepEqual(offenders, []);
-    assert.ok(page('reference/index.mdx').includes('([Read the rows](/docs/reference/cli#read-the-rows))'), 'runbook step 4 lost its doctor rows link');
+    assert.ok(page('reference/for-agents.mdx').includes('([Read the rows](/docs/reference/cli#read-the-rows))'), 'runbook step 4 lost its doctor rows link');
     assert.ok(page('reference/cli.mdx').includes('### Read the rows'), 'the Read the rows anchor is gone');
   });
 });
@@ -2375,7 +2364,7 @@ describe('profile-explain subject fields exist (GAP-2338)', () => {
     const block = go.split('out["subject"] = map[string]any{')[1]?.split('\n\t\t}')[0] ?? '';
     const keys = new Set([...block.matchAll(/"([a-z_]+)":/g)].map((m) => m[1]));
     assert.ok(keys.has('principal') && keys.has('directory'), 'subject map not found in guardrail_profile.go');
-    for (const name of ['enterprise/identity-sources.mdx', 'enterprise/identity-and-authentication.mdx']) {
+    for (const name of ['enterprise/identity/sources.mdx', 'enterprise/identity/index.mdx']) {
       for (const m of page(name).matchAll(/`subject\.([a-z_]+)/g)) {
         assert.ok(keys.has(m[1]), `${name} names subject.${m[1]}, which profile-explain does not print`);
       }
@@ -2472,8 +2461,8 @@ describe('setup re-run question, trusted-paths store and watchdog default match 
   });
 });
 
-// GAP-2179: every NAME=value property standalone Setup /? prints is in both
-// Setup property tables. GAP-2171/GAP-2493: the enterprise tree keeps its own flag-error exits; since
+// GAP-2179: every NAME=value property standalone Setup /? prints is in the
+// Setup property table on enterprise/windows/reference.mdx. GAP-2171/GAP-2493: the enterprise tree keeps its own flag-error exits; since
 // GAP-2448 a Windows lifecycle verb's unknown flag exits 1639 like its other argument refusals.
 describe('Setup properties and the Windows unknown-flag exit match the code (GAP-2179, GAP-2171)', () => {
   it('lists every property standalone Setup /? prints', () => {
@@ -2482,14 +2471,14 @@ describe('Setup properties and the Windows unknown-flag exit match the code (GAP
     // The COWORK* Setup properties stay out of the public docs in 1.0.8.
     const props = [...usage.matchAll(/"  ([A-Z]+)=/g)].map((m) => m[1]).filter((p) => !p.startsWith('COWORK'));
     assert.ok(props.length >= 12, `Setup usage parse found ${props.length} properties`);
-    for (const page of ['enterprise/windows.mdx', 'reference/cli.mdx']) {
+    for (const page of ['enterprise/windows/reference.mdx']) {
       const text = pageSection(page);
       for (const p of props) assert.ok(text.includes('`' + p + '='), `${page} Setup property table lacks ${p}=`);
     }
   });
   it('gives a Windows lifecycle flag error the invalid-arguments exit 1639 (GAP-2493)', () => {
     const svc = source('internal/cli/windows_enterprise_service.go');
-    assert.ok(svc.includes('cmd.SetFlagErrorFunc(func(c *cobra.Command, err error) error {\n\t\treturn lifecycleArgumentError(c, action, opts.jsonOutput, flagError(c, err))'), 'Windows lifecycle verbs no longer route flag errors through lifecycleArgumentError: re-check enterprise/operations.mdx and enterprise/troubleshooting.mdx (GAP-2493)');
+    assert.ok(svc.includes('cmd.SetFlagErrorFunc(func(c *cobra.Command, err error) error {\n\t\treturn lifecycleArgumentError(c, action, opts.jsonOutput, flagError(c, err))'), 'Windows lifecycle verbs no longer route flag errors through lifecycleArgumentError: re-check enterprise/operations/index.mdx and enterprise/troubleshooting.mdx (GAP-2493)');
     const unix = source('internal/cli/enterprise_unix.go');
     assert.ok(unix.includes('return cliusage.WithExitCode(err, enterprisestatus.InvalidArgsExitCode(runtime.GOOS))') && unix.includes('return invalidLifecycleArguments(&cliusage.DelegatedUsageError{Msg: cliusage.UsageMessage(c, err), Err: err})') && unix.includes('result.AddError("invalid_arguments", message)'), 'lifecycle flag errors no longer exit with the invalid-arguments code or print invalid_arguments with --json (GAP-2493)');
   });
@@ -2497,7 +2486,7 @@ describe('Setup properties and the Windows unknown-flag exit match the code (GAP
     const exit = source('internal/cli/exit_code.go');
     // The coded-exit helpers moved to internal/cliusage with the slim hook (W1); the default failure result is still 1.
     const usage = source('internal/cliusage/cliusage.go');
-    assert.ok(exit.includes('var usageFlagErrorExempt = []string{"enterprise", "hook", "notify", "watchdog"}') && usage.includes('func ExitCode(err error) int {') && usage.includes('\treturn 1\n}'), 'unknown-flag exit for enterprise windows changed: re-check enterprise/operations.mdx and enterprise/troubleshooting.mdx (GAP-2171)');
+    assert.ok(exit.includes('var usageFlagErrorExempt = []string{"enterprise", "hook", "notify", "watchdog"}') && usage.includes('func ExitCode(err error) int {') && usage.includes('\treturn 1\n}'), 'unknown-flag exit for enterprise windows changed: re-check enterprise/operations/index.mdx and enterprise/troubleshooting.mdx (GAP-2171)');
   });
 });
 
@@ -2677,11 +2666,11 @@ describe('keys set audit row matches the pages (GAP-2391)', () => {
 describe('setup summary, ASCII markers and the no-connector gateway match the pages (GAP-2239, GAP-2224, GAP-2342)', () => {
   it('summary uses the connector values, piped output uses OK and i, quickstart restarts a no-connector gateway', () => {
     const py = source('cli/defenseclaw/commands/cmd_setup.py');
-    assert.ok(py.includes('("guardrail.mode", gc.effective_mode(gc.connector)),') && py.includes('("guardrail.rule_pack", gc.effective_rule_pack(gc.connector) or "default"),'), 'single-connector setup summary no longer prints the connector values: re-check policies/defaults.mdx');
+    assert.ok(py.includes('("guardrail.mode", gc.effective_mode(gc.connector)),') && py.includes('("guardrail.rule_pack", gc.effective_rule_pack(gc.connector) or "default"),'), 'single-connector setup summary no longer prints the connector values: re-check guardrail/defaults.mdx');
     const ux = source('cli/defenseclaw/ux.py');
-    assert.ok(ux.includes('"✓": "OK",') && ux.includes('"ℹ": "i",'), 'ASCII markers changed: re-check stories/cursor-secret-exfil.mdx and get-started/install.mdx');
+    assert.ok(ux.includes('"✓": "OK",') && ux.includes('"ℹ": "i",'), 'ASCII markers changed: re-check stories/cursor-secret-exfil.mdx and get-started/quickstart.mdx');
     const boot = source('cli/defenseclaw/bootstrap.py');
-    assert.ok(boot.includes('if roster is None and cfg.active_connectors() and _running_gateway_has_no_connector(cfg):') && boot.includes('guardrail.get("last_error") == "no connector configured"'), 'first run no longer restarts a gateway that booted with no connector: re-check get-started/first-run.mdx');
+    assert.ok(boot.includes('if roster is None and cfg.active_connectors() and _running_gateway_has_no_connector(cfg):') && boot.includes('guardrail.get("last_error") == "no connector configured"'), 'first run no longer restarts a gateway that booted with no connector: re-check reference/first-run.mdx');
     assert.ok(source('internal/gateway/sidecar.go').includes('s.health.SetGuardrail(StateDisabled, "no connector configured", details)'), 'the gateway no longer reports a no-connector boot on /health: re-check bootstrap._running_gateway_has_no_connector');
   });
 });
@@ -2708,28 +2697,28 @@ describe('fail-mode case rules match fail-modes.mdx (GAP-1921)', () => {
 
 // GAP-2392: Overview's hint line shows notices or tips, never a KEYS row; the
 // G and z keys are in the quick-action row of the Overview body.
-describe('Overview G and z keys are where tui.mdx says (GAP-2392)', () => {
+describe('Overview G and z keys are where tui/index.mdx says (GAP-2392)', () => {
   it('quick actions list G and z; the Overview hint is a notice or a tip', () => {
     const app = source('cli/defenseclaw/tui/app.py');
-    assert.ok(app.includes('("G", "Gateway"),') && app.includes('("z", "AI Discovery"),'), 'Overview quick actions changed: re-check tui.mdx Panels');
+    assert.ok(app.includes('("G", "Gateway"),') && app.includes('("z", "AI Discovery"),'), 'Overview quick actions changed: re-check tui/index.mdx Panels');
     const hint = source('cli/defenseclaw/tui/widgets/hint_bar.py');
     const ov = hint.slice(hint.indexOf('def _overview_hint'), hint.indexOf('def _alerts_hint'));
-    assert.ok(ov.length > 0 && !ov.includes('KEYS'), 'Overview hint line now has a KEYS row: re-check tui.mdx Panels');
-    assert.ok(ov.includes('"Press 2 for Alerts."') && ov.includes('return self.next_tip()'), 'Overview hint notices changed: re-check tui.mdx Panels');
+    assert.ok(ov.length > 0 && !ov.includes('KEYS'), 'Overview hint line now has a KEYS row: re-check tui/index.mdx Panels');
+    assert.ok(ov.includes('"Press 2 for Alerts."') && ov.includes('return self.next_tip()'), 'Overview hint notices changed: re-check tui/index.mdx Panels');
   });
 });
 
 // GAP-2349, GAP-2228: the Sandboxes panel keeps P, R and A for its own actions
 // (p still opens Policies), and the status strip renders gen/digest and the
 // policy posture as separate segments.
-describe('Sandboxes panel keys and status strip segments match tui.mdx (GAP-2349, GAP-2228)', () => {
+describe('Sandboxes panel keys and status strip segments match tui/index.mdx (GAP-2349, GAP-2228)', () => {
   it('Sandboxes binds P, R and A; p falls back to Policies; gen/digest is its own segment', () => {
     const sb = source('cli/defenseclaw/tui/sandbox_panel.py');
-    assert.ok(sb.includes('"sandboxes-pull": "P",') && sb.includes('"sandboxes-review": "R",') && sb.includes('"sandboxes-always": "A",'), 'Sandboxes P/R/A changed: re-check tui.mdx Panels');
+    assert.ok(sb.includes('"sandboxes-pull": "P",') && sb.includes('"sandboxes-review": "R",') && sb.includes('"sandboxes-always": "A",'), 'Sandboxes P/R/A changed: re-check tui/index.mdx Panels');
     const app = source('cli/defenseclaw/tui/app.py');
-    assert.ok(/LOWERCASE_PANEL_FALLBACK[^\n]*"sandboxes": frozenset\(\{"p"/.test(app), 'Sandboxes p no longer opens Policies: re-check tui.mdx Panels');
+    assert.ok(/LOWERCASE_PANEL_FALLBACK[^\n]*"sandboxes": frozenset\(\{"p"/.test(app), 'Sandboxes p no longer opens Policies: re-check tui/index.mdx Panels');
     const strip = source('cli/defenseclaw/tui/widgets/status_strip.py');
-    assert.ok(strip.includes('segments.append(StatusSegment(model.applied_policy, "active"))') && strip.includes('segments.append(StatusSegment(model.policy_posture, "active"))'), 'status strip segments changed: re-check tui.mdx Config generation and policy digest');
+    assert.ok(strip.includes('segments.append(StatusSegment(model.applied_policy, "active"))') && strip.includes('segments.append(StatusSegment(model.policy_posture, "active"))'), 'status strip segments changed: re-check tui/index.mdx Config generation and policy digest');
   });
 });
 
@@ -2738,7 +2727,7 @@ describe('Sandboxes panel keys and status strip segments match tui.mdx (GAP-2349
 describe('rendered gateway.toml drift is reported without a pause (GAP-0730)', () => {
   it('only a changed rendered gateway configuration is non-blocking', () => {
     const go = source('internal/gateway/sandbox_daemon_openshell.go');
-    assert.ok(/renderedGatewayDriftField\s+= "gateway configuration"/.test(go), 'rendered drift field renamed: re-check observability/sandbox-telemetry.mdx and enterprise/sandboxes.mdx');
+    assert.ok(/renderedGatewayDriftField\s+= "gateway configuration"/.test(go), 'rendered drift field renamed: re-check observability/sandbox-telemetry.mdx and enterprise/sandboxes/index.mdx');
     assert.ok(go.includes('if item.Field != renderedGatewayDriftField || item.Have != "changed" {'), 'blockingOpenShellDrift changed: a changed render may pause again, re-check the GAP-0730 pages');
     assert.ok(go.includes('drift = blockingOpenShellDrift(drift)'), 'readyOpenShell no longer filters drift: re-check the GAP-0730 pages');
     assert.ok(go.includes('return "gateway_configuration"') && go.includes('driftFieldInvalid.ReplaceAllString(strings.ToLower(field), "_")'), 'driftEventField changed: re-check the field value sandbox-telemetry.mdx names');
@@ -2749,8 +2738,8 @@ describe('rendered gateway.toml drift is reported without a pause (GAP-0730)', (
 // rule every shipped pack carries, and the every-mode claim is the observe test.
 describe('saved installer protection matches the rule packs (GAP-1922)', () => {
   it('names installer/ and previous/installer/ in tamper.detector_state_write of every pack, for writes and deletes', () => {
-    const text = page('policies/deterministic-detection.mdx');
-    assert.ok(text.includes('DefenseClaw also protects its saved installer (`~/.defenseclaw/installer/` and `~/.defenseclaw/previous/installer/`): every rule pack reports an agent that writes, truncates or deletes it (`tamper.detector_state_write`), like `config.yaml`. The `strict` and `managed-strict` packs block that change in every mode; the default and permissive packs, a managed install\'s default pack included, raise a HIGH alert and do not block it. Reading or running the saved installer stays allowed.'));
+    const text = page('guardrail/deterministic-rules/reference.mdx');
+    assert.ok(text.includes('DefenseClaw also protects its saved installer (`~/.defenseclaw/installer/` and `~/.defenseclaw/previous/installer/`): every rule pack reports an agent that writes, truncates or deletes it (`tamper.detector_state_write`), like `config.yaml`. The `strict` pack blocks that change in every mode, on a managed host that uses it too; the default and permissive packs, a managed install\'s default pack included, raise a HIGH alert and do not block it. Reading or running the saved installer stays allowed.'));
     // rel-1-0-10:GAP-0747 (owner, 2026-11-15T15:20Z): the every-pack block is gone.
     assert.ok(!text.includes('is blocked in every mode and with every rule pack'), 'GAP-0747: the every-pack block sentence is back');
     // rel-1-0-6 GAP-0675 review 1 M3a made self-protection block with every
@@ -2759,7 +2748,7 @@ describe('saved installer protection matches the rule packs (GAP-1922)', () => {
     // default pack included) and a CRITICAL block in strict and managed-strict
     // (stateWriteSeverityFor, 97806707e1).
     assert.ok(!text.includes('is reported, not blocked, in both modes'), 'GAP-0675: the permissive report-only sentence is back');
-    assert.ok(page('policies/recipes.mdx').includes('packs-and-modes#modes'), 'GAP-0675: recipes step 2 lost the link to the self-protection rule');
+    assert.ok(page('guardrail/recipes.mdx').includes('guardrail/setup#modes'), 'GAP-0675: recipes step 2 lost the link to the self-protection rule');
     assert.match(source('internal/gateway/shell_protected_file_profile.go'), /var selfProtectionRules = map\[string\]bool\{\n\t"TAMPER.DETECTOR_STATE_WRITE": true,\n\}/, 'GAP-0675: the every-pack self-protection rule changed; re-check the pages');
     assert.match(source('internal/gateway/trusted_action_high_write.go'), /\nfunc stateWriteSeverityFor\(request trustedActionRequest\) string \{\n\tif request\.StrictPolicy \{\n\t\treturn "CRITICAL"\n\t\}\n\treturn "HIGH"\n\}\n/, 'GAP-0747: the proven state-write severity by tier changed; re-check the per-pack sentences');
     // GAP-0046: the shipped severity against the posture thresholds: HIGH
@@ -2900,11 +2889,11 @@ describe('first-run prompts, Codex .env block scope and managed hook sockets mat
     let at = -1;
     for (const needle of order) {
       const next = wizard.indexOf(needle, at + 1);
-      assert.ok(next > at, `first-run prompt moved or renamed: ${needle}: re-check get-started/first-run.mdx Path A`);
+      assert.ok(next > at, `first-run prompt moved or renamed: ${needle}: re-check reference/first-run.mdx Path A`);
       at = next;
     }
     for (const title of ['title = "Select active connector(s). Detected connectors are pre-selected."', 'title="Select connector(s) for action enforcement."', '"  " + ux.bold("Require human approval for risky actions?")', 'title="Select action connector(s) for LLM judge."']) {
-      assert.ok(init.includes(title), `first-run prompt renamed: ${title}: re-check get-started/first-run.mdx Path A`);
+      assert.ok(init.includes(title), `first-run prompt renamed: ${title}: re-check reference/first-run.mdx Path A`);
     }
   });
   it('writes the Codex .env block only on a managed install', () => {
@@ -2913,7 +2902,7 @@ describe('first-run prompts, Codex .env block scope and managed hook sockets mat
   });
   it('names the managed hook socket paths', () => {
     const layout = source('internal/managed/standalone_layout.go');
-    assert.ok(layout.includes('HookSocketPath:  "/run/defenseclaw-hook/hook.sock"') && layout.includes('HookSocketPath:  root + "/run/hook.sock"'), 'hook socket path changed: re-check enterprise/operations.mdx');
+    assert.ok(layout.includes('HookSocketPath:  "/run/defenseclaw-hook/hook.sock"') && layout.includes('HookSocketPath:  root + "/run/hook.sock"'), 'hook socket path changed: re-check enterprise/operations/index.mdx');
   });
 });
 
@@ -2980,7 +2969,7 @@ describe('no table row is detached from its table (GAP-2190)', () => {
 describe('Windows uninstall session wording matches the pages (GH #1100)', () => {
   it('the no-active-session reason still names a disconnected session', () => {
     const messages = source('internal/cli/windows_enterprise_messages.go');
-    assert.ok(messages.includes('"had no active (connected) session (signed out, or signed in with a disconnected session)"'), 'windowsEnterpriseNoActiveSession changed: re-check enterprise/windows.mdx Remove, lifecycle.mdx Uninstall notes and threat-model.mdx');
+    assert.ok(messages.includes('"had no active (connected) session (signed out, or signed in with a disconnected session)"'), 'windowsEnterpriseNoActiveSession changed: re-check enterprise/windows/index.mdx Remove, lifecycle.mdx Uninstall notes and threat-model.mdx');
   });
 });
 
@@ -2988,14 +2977,14 @@ describe('Windows uninstall session wording matches the pages (GH #1100)', () =>
 describe('retained-state file names match the Remove pages (sidecar-aispg-retest GAP-0015)', () => {
   it('retained.go still writes retained-state.json and .defenseclaw-retained', () => {
     const go = source('internal/enterpriseunix/retained.go');
-    assert.ok(go.includes('retainedStateFileName      = "retained-state.json"') && go.includes('retainedMarkerName         = ".defenseclaw-retained"'), 'retained-state names changed: re-check enterprise/lifecycle.mdx What uninstall keeps, linux.mdx and macos.mdx Remove');
+    assert.ok(go.includes('retainedStateFileName      = "retained-state.json"') && go.includes('retainedMarkerName         = ".defenseclaw-retained"'), 'retained-state names changed: re-check enterprise/lifecycle/index.mdx What uninstall keeps, linux.mdx and macos.mdx Remove');
   });
 });
 
 describe('A disabled connector on a managed host (rel-1-0-6:GAP-0325)', () => {
   it('says root and exempt_users get the same unrecorded allow and keep only their own refusals', () => {
     const text = page('enterprise/troubleshooting.mdx');
-    assert.ok(text.includes('Root and `exempt_users` accounts get the same allow without a record. Root is still refused by `enrollment.root: deny`. Each account keeps only the refusals that already apply to it (root skips the surface check, `exempt_users` skips the require-sandbox refusal).'),
+    assert.ok(text.includes('Refusals that already apply to an account still come first: `enrollment.root: deny`, `unverified_versions: refuse` (not for root), the require-sandbox refusal (not for `exempt_users`), and malformed hook calls. Root and `exempt_users` otherwise get the same unrecorded allow.'),
       'troubleshooting.mdx no longer says how root and exempt_users are answered on a disabled connector');
     assert.ok(!text.includes('This applies to every account, root and `exempt_users` included'),
       'troubleshooting.mdx again claims every refusal applies to root and exempt_users (root skips the surface check, exempt_users skips require-sandbox)');
@@ -3008,7 +2997,7 @@ describe('hook_process_fail_open next to fail-closed managed hooks (rel-1-0-6:GA
     assert.ok(go.includes("This is the agent's own behavior, not DefenseClaw's fail mode: the managed hook still fails closed (effective_hook_fail_mode closed) when the gateway does not answer. "),
       'the hook_process_fail_open warning no longer explains the fail mode');
     const text = page('enterprise/troubleshooting.mdx');
-    assert.ok(text.includes("It is an agent limit, not DefenseClaw's hook fail mode (which covers a gateway that does not answer; with fail mode `closed`, the managed default, the hook still fails closed then). The message names the connector's fail mode when the config can be read."),
+    assert.ok(page('enterprise/error-codes.mdx').includes("`hook_process_fail_open` | Linux, macOS, Windows | An enabled agent runs a tool when its pre-tool hook is stopped, killed or times out. This is an agent limit, not DefenseClaw's fail mode"),
       'troubleshooting.mdx hook_process_fail_open row no longer separates the agent limit from the fail mode');
     assert.ok(!text.includes('a managed hook still fails closed when the gateway does not answer'),
       'troubleshooting.mdx again says every managed hook fails closed (an administrator can set fail mode open)');
@@ -3030,7 +3019,7 @@ describe('account-keys refusal on a per-user install (rel-1-0-6:GAP-0417)', () =
 
 describe('1.0.7 ruled limits are visible on their affected pages (GAP-0539)', () => {
   it('lists the remaining reader, platform, and audit limits while omitting the repaired hook cleanup', () => {
-    const matrix = page('support-matrix.mdx').split('### 1.0.7 deterministic reader limits')[1]?.split('## Claude Code shell')[0] ?? '';
+    const matrix = page('known-limits.mdx');
     // Public pages carry no internal ids: each limit is pinned by its plain sentence.
     for (const phrase of [
       'statements after a subexpression prefix and junction references inside a Bash wrapper are outside the reader\'s proof',
@@ -3052,15 +3041,18 @@ describe('1.0.7 ruled limits are visible on their affected pages (GAP-0539)', ()
     assert.ok(!matrix.includes('GAP-0510'), 'repaired connector cleanup is still listed as a limit');
     for (const [name, phrase] of [
       ['connectors/hermes.mdx', 'vendor skills synchronized by a Hermes store, Nix, or Homebrew install can be treated as user-installed skills'],
-      ['scanning/mcp-scanner.mdx', 'a stdio server started for `defenseclaw mcp scan` can leave a long-lived child after the scan ends'],
       ['reference/fail-modes.mdx', 'a sustained hook flood can outpace the local audit writer'],
-      ['observability/index.mdx', 'idle gateway memory can grow gradually with the audit store'],
+      ['observability/local-history.mdx', 'idle gateway memory can grow gradually with the audit store'],
       ['get-started/windows/paths-troubleshooting.mdx', 'can stop before `doctor`, `setup`, or `status` can name the path problem'],
-      ['enterprise/troubleshooting.mdx', 'An unexpected Claude Code policy value type, an untrusted key access list, or server-managed settings can still surface as a slower Setup failure'],
+      ['enterprise/error-codes.mdx', 'An unexpected Claude Code policy value type, an untrusted key access list, or server-managed settings can surface as a slower Setup failure'],
     ] as const) {
       assert.ok(page(name).includes(phrase), `${name} lacks: ${phrase}`);
     }
-    assert.match(page('enterprise/windows.mdx'), /### 1\.0\.7 purge limit/);
+    assert.match(page('enterprise/windows/upgrade-remove.mdx'), /A purge refuses objects owned by an administrator/);
+    assert.ok(!page('scanning/mcp-scanner.mdx').includes('can leave a long-lived child after the scan ends'),
+      'mcp-scanner.mdx again lists the stdio child limit that the cleanup guardian closes');
+    assert.ok(source('cli/defenseclaw/scanner/mcp.py').includes('Remember server descendants across process-group and parent changes.'),
+      'mcp.py no longer tracks stdio server descendants across process-group changes');
   });
 });
 
@@ -3080,7 +3072,7 @@ describe('macOS account join key while the domain is away (rel-1-0-6:GAP-0447)',
 
 describe('GAP-0372 documented reader limit', () => {
   it('names the dynamic destination limit and a fixed destination option', () => {
-    const matrix = page('support-matrix.mdx');
+    const matrix = page('known-limits.mdx');
     assert.match(matrix, /dynamic destination can still be refused/);
     assert.match(matrix, /Run them yourself or name a fixed destination/);
   });

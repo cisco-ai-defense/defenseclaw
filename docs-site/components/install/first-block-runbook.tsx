@@ -37,7 +37,7 @@ export function FirstBlockRunbook({ className }: { className?: string }) {
     },
     {
       title: 'Set up',
-      body: 'Finds the agents you have and starts them in observe mode, so nothing is blocked yet.',
+      body: 'Finds the agents you have and starts them in observe mode, so nothing is blocked yet. Restart each agent so it loads the hooks.',
       command: INIT_COMMAND,
       copyLabel: 'Copy defenseclaw init',
     },
@@ -45,8 +45,8 @@ export function FirstBlockRunbook({ className }: { className?: string }) {
       title: 'Turn on blocking',
       body: (
         <>
-          Switches Claude Code to action mode. The{' '}
-          <Link href="/docs/get-started/quickstart#turn-on-blocking-for-claude-code">5-minute quickstart</Link>{' '}
+          Switches Claude Code to action mode; for another agent, use its connector name. The{' '}
+          <Link href="/docs/get-started/quickstart#turn-on-blocking-for-claude-code">Quickstart</Link>{' '}
           adds a demo rule so you can watch a block.
         </>
       ),

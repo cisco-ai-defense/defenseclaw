@@ -1,0 +1,303 @@
+---
+title: OpenClaw
+description: Guard OpenClaw with a DefenseClaw plugin that sends model calls through the guardrail proxy and checks each tool call before it runs.
+keywords:
+  - DefenseClaw OpenClaw connector
+  - OpenClaw plugin
+  - before_tool_call
+  - OpenClaw hook modes
+  - OpenClaw install admission
+---
+
+DefenseClaw ships a plugin for OpenClaw. It redirects recognized model calls through the guardrail proxy, which checks the request and the response, and asks the gateway about each tool call before it runs. On Linux and macOS this is a proxy connector, with native plugin hooks on OpenClaw 2026.8.35 and later; on Windows the plugin hooks do everything.
+
+<Video
+  src="openclaw"
+  caption="Plugin install and first guardrail: setup writes the DefenseClaw plugin into OpenClaw, restarts the gateway, and the first tool call is checked."
+/>
+
+## Platform support
+
+| Platform | Status | Notes |
+| --- | --- | --- |
+| macOS and Linux | **Supported** | DefenseClaw hosts the required guardrail proxy and installs the first-party plugin. Subprocess policy is shell shims on both. |
+| Native Windows x64 | **Supported** | OpenClaw 2026.8.35 or later in native hook mode: the plugin under `%USERPROFILE%\.openclaw` blocks tool calls and prompts (the prompt gate is always on there) through its own hooks; finished model replies and tool results are scanned and audited but cannot be blocked. DefenseClaw hosts no guardrail proxy on Windows, so there is no provider-request scan, no streaming response scan and no PATH shims. Per-user installs only; managed Windows is not in this release. |
+
+DefenseClaw works with OpenClaw 2026.6.8, 2026.8.35, 2026.9.8, 2026.10.9 and 2026.11.3. Setup does not gate OpenClaw by a hook contract version. The plugin hooks need OpenClaw 2026.8.35 or later ([Hook modes](#hook-modes)), and human approval needs 2026.3.28 or later. `install.sh` installs OpenClaw 2026.11.3, or 2026.8.35 on Node.js 22.
+
+## Setup
+
+On a new install run `defenseclaw init --connector openclaw` first; until then setup stops with `DefenseClaw is not initialized — run 'defenseclaw init' first.` [Set up and change connectors](/docs/connectors/switching-connectors) covers re-runs and the questions setup asks.
+
+1. Start OpenClaw's own gateway (`openclaw gateway run`), or make it a service that `openclaw gateway restart` can start. If nothing answers at the gateway address in `openclaw.json`, setup stops with `No changes made.`
+2. Run setup:
+
+   ```bash
+   defenseclaw setup openclaw --mode observe --restart   # first setup: observe, record only
+   defenseclaw setup openclaw --mode action --human-approval --rule-pack default --restart
+   ```
+
+The proxy is in the data path in both modes. Observe records policy findings without blocking on those findings. During a gateway outage, the saved outage mode decides whether a model request continues directly to its configured provider with a warning. Action enforces policy.
+
+OpenClaw is proxy-backed and cannot run next to hook connectors. While any hook connector is configured, setup refuses and changes nothing; `defenseclaw setup openclaw --replace` removes the hook connectors and sets up OpenClaw in their place ([Replace instead of add](/docs/connectors/switching-connectors#replace-instead-of-add)).
+
+Options the alias sets, and where the rest of the knobs live ([setup aliases](/docs/connectors/aliases), [Defaults](/docs/guardrail/defaults)):
+
+| Option | Value when omitted | Change it with |
+| --- | --- | --- |
+| Human approval | off; `HIGH` minimum severity when on | `--human-approval`, `--hilt-min-severity low\|medium\|high\|critical` |
+| Gateway outage | The saved outage mode, see the [gateway outage table](/docs/connectors/capability-matrix#gateway-outage): per-user default and permissive continue with a warning, strict and managed `closed`; `status`, the setup summary and `guardrail fail-mode` all show it | `defenseclaw guardrail fail-mode open\|closed --connector openclaw` on default and permissive; strict and managed stay `closed` |
+| Proxy port | `4000` | `--port <int>` |
+| Redaction | The observability redaction settings | Edit `observability.destinations[].routes[].selector.buckets` and `observability.redaction_profiles` ([Redaction](/docs/observability/redaction)) |
+
+Human approval needs OpenClaw 2026.3.28 or later; on an older OpenClaw setup refuses `--human-approval` and changes nothing. A setup without human approval, and teardown, remove an `approvals.plugin` block (`enabled: true`, `mode: session`) that such an OpenClaw rejects; any other `approvals.plugin` shape stays as you wrote it.
+
+Shared machines, an administrator-installed plugin, separate OS accounts, the OpenClaw gateway token, device pairing and operator scopes are in [OpenClaw advanced setup](/docs/connectors/openclaw/advanced-setup).
+
+### Check it
+
+```bash
+defenseclaw status
+defenseclaw doctor
+```
+
+The agent appears under **Agents** with its mode, and `doctor` reports no failed check for it. Its **OpenClaw interception** row proves that model calls go through the proxy ([Transport coverage](/docs/connectors/openclaw/integration#transport-coverage)).
+
+<Video
+  src="openclaw-e2e"
+  caption="A full OpenClaw run: a prompt reaches the gateway, policy decides, OpenClaw asks for approval on a confirm verdict in its Control UI, the tool runs or is denied, and the audit row is written."
+/>
+
+The sequence of a model call and a tool call, with approvals, is on the [OpenClaw integration page](/docs/connectors/openclaw/integration#end-to-end-flow).
+
+## Hook capabilities
+
+<HookEventsList connector="openclaw" />
+
+Proxy connector: not gated by a hook contract version. The plugin and its parts are described on [OpenClaw integration](/docs/connectors/openclaw/integration#components).
+
+### What it can block or ask
+
+| Checkpoint | Can block | Can ask | What DefenseClaw does |
+| --- | --- | --- | --- |
+| Model request (proxy) | Yes | No | Checks the request before it forwards it. Linux and macOS only. |
+| Model response (proxy) | Yes | No | Checks the response before it returns it. Native mode on Windows scans the finished reply in `llm_output` and cannot block it. |
+| `before_tool_call` | Yes | Yes | A block stops the tool; a confirm becomes OpenClaw's `requireApproval`. Allow and alert let it run. |
+| `before_agent_run` (prompt gate) | Yes | No | Off by default on Linux and macOS ([Prompt gate](#prompt-gate)). |
+| `after_tool_call` | No | No | Tool results are scanned and audited after the tool ran. |
+
+Only recognized model traffic is redirected; other requests pass through unchecked ([Transport coverage](/docs/connectors/openclaw/integration#transport-coverage)).
+
+### Native ask
+
+OpenClaw is the connector with plugin-mediated approval. In action mode a confirm verdict on `before_tool_call` becomes OpenClaw's own approval request, which denies on timeout. Answer it in the OpenClaw Control UI (`openclaw dashboard`), with `/approve` on a chat channel that forwards approvals, or in `openclaw tui` from OpenClaw 2026.10.9, where **Allow once** works too. Where OpenClaw shows no request, the call is denied when it times out, and the OpenClaw gateway log says where to answer.
+
+### Fail mode
+
+OpenClaw model requests use the proxy while the gateway is running. On a classified proxy outage (nothing listens on the gateway port, or the connection times out), the per-user default and permissive policies continue the original request to its configured provider with an agent warning; strict and managed policies block. The [gateway outage table](/docs/connectors/capability-matrix#gateway-outage) has the full rule.
+
+Tool checks and the prompt gate follow the same saved mode. OpenClaw blocks a gate hook that throws or runs out of time, so the plugin answers within its own budget and applies the rule itself:
+
+- **Follows the saved outage mode:** a gateway that does not answer (nothing listens, the request times out, or the connection breaks off after the listener proved itself). Default and permissive let the call or prompt run with a warning in the tool result or the OpenClaw log; strict and managed block.
+- **Blocks in every policy:** a listener that does not prove it is this account's gateway, a refused request, an answer that is not a valid verdict, a non-loopback `gateway.host`, a missing credential, and direct protected targets.
+- **Audit write failure** (for example a full disk): the strict policy blocks the tool check or prompt; default and permissive allow it and say that DefenseClaw audit is degraded. Tool results and model responses keep their verdict.
+
+`DEFENSECLAW_TOOL_INSPECT_FAIL_OPEN` is ignored by the plugin. On OpenClaw 2026.4.24 and later, setup grants the DefenseClaw prompt hook conversation access so the model outage warning reaches the agent, unless you already set `plugins.entries.defenseclaw.hooks.allowConversationAccess`. See [Fail modes](/docs/reference/fail-modes).
+
+## Files DefenseClaw will modify
+
+| What | Where |
+| --- | --- |
+| Plugin allow and load entries | `openclaw.json` in the OpenClaw home: `~/.openclaw/openclaw.json`, or the file that `claw.config_file` or `claw.home_dir` names |
+| Install admission (`security.installPolicy`), when on | `openclaw.json` in the OpenClaw home |
+| Plugin, managed install | `extensions/defenseclaw/` in the OpenClaw home (`openclaw.plugin.json`, `package.json`, `dist/index.js`) |
+| Plugin, administrator-installed | The folder in `connectors.openclaw.plugin_dir`. DefenseClaw reads it and never writes or deletes it |
+| Plugin credential | `~/.defenseclaw/hooks/.hook-openclaw.token`; with the separate-user layout also `connectors.openclaw.plugin_token_file` |
+| Hook scripts | `~/.defenseclaw/hooks` |
+| Subprocess shims | on `PATH`, for `curl`, `wget`, `ssh`, `nc`, `ncat` (a link to the `nc` shim), `pip` and `npm` |
+
+`claw.home_dir` and `claw.config_file` move the OpenClaw home for the connector, the OpenClaw client and the gateway. With `plugin_install: external` DefenseClaw changes no folder in the OpenClaw home; with the separate-user layout it writes no file there.
+
+DefenseClaw backs up `openclaw.json` first, byte for byte and hash-checked. Teardown restores the file, or removes only DefenseClaw's entries when the file drifted. OpenClaw saves `openclaw.json` itself while it runs, which counts as a change: teardown then keeps OpenClaw's version, takes out only DefenseClaw's entries and says the file is not byte for byte the copy from before setup.
+
+## Hook modes
+
+OpenClaw 2026.8.35 added plugin hooks that DefenseClaw uses next to the guardrail proxy. Setup picks one of three modes and writes it to `plugins.entries.defenseclaw.config.hookMode` in `openclaw.json`; no key means proxy mode. `defenseclaw doctor` shows the mode as `OpenClaw hook mode`, `defenseclaw status` as `OpenClaw hooks`.
+
+| Mode | Setup picks it on | What guards OpenClaw |
+| --- | --- | --- |
+| `hybrid` | Linux and macOS, OpenClaw 2026.8.35 or later, `hooks.mode` `auto` | The guardrail proxy checks model requests and responses, and `before_tool_call` checks each tool call. With `hooks.prompt_gate` on, `before_agent_run` also checks each user prompt before the model reads it. |
+| `native` | Windows, OpenClaw 2026.8.35 or later | No guardrail proxy. `before_tool_call` and the prompt gate decide; `after_tool_call` and `llm_output` send each tool result and finished reply to the gateway for audit and findings, and cannot block. |
+| `proxy` | Linux and macOS with OpenClaw before 2026.8.35, a version setup cannot read, or `hooks.mode` `proxy` | The guardrail proxy and the `before_tool_call` check only. |
+
+| Key under `connectors.openclaw.hooks` | Default | What it does |
+| --- | --- | --- |
+| `mode` | `auto` | `auto` picks the mode from the table. `proxy` keeps proxy mode on Linux and macOS; config refuses it on Windows, which has no guardrail proxy. |
+| `prompt_gate` | `false` | Check every user prompt in `before_agent_run` before the model reads it. |
+
+After you change `hooks.mode`, run `defenseclaw setup openclaw --restart` again so setup rewrites `hookMode`. On Windows, setup refuses an OpenClaw older than 2026.8.35 and asks you to upgrade it. How long the plugin waits for a verdict, and how it sends large messages, is on [OpenClaw integration](/docs/connectors/openclaw/integration#verdict-wait).
+
+### Prompt gate
+
+The prompt gate is off by default on Linux and macOS. Turn it on:
+
+```bash
+defenseclaw config set connectors.openclaw.hooks.prompt_gate true
+```
+
+- The plugin reads the setting from the gateway about once a minute, so no restart is needed.
+- The gate needs conversation access for the plugin hooks, which setup grants on OpenClaw 2026.4.24 and later unless you set `plugins.entries.defenseclaw.hooks.allowConversationAccess` yourself.
+- The plugin sends the prompt to the gateway, which judges it like any other request. Observe mode records the finding and runs the prompt.
+- A prompt longer than 262,144 characters (256 KiB) is not judged in part. Action mode blocks it with `oversize, command not inspected`, and observe mode records a would-block finding and runs it.
+
+In action mode a block verdict stops the run. OpenClaw shows this message in place of the reply and keeps only that message in the transcript of the blocked run:
+
+```text
+DefenseClaw blocked this message: <reason>
+```
+
+### Limits of the hook modes
+
+- `before_agent_run` is not an input gate for Codex harness runs, GitHub Copilot harness runs, or OpenClaw node worker turns on older OpenClaw lines. The prompt gate does not see those prompts.
+- Native mode on Windows has no streaming response scan. The response scan sees the finished reply and the tool result scan runs after the tool ran; neither can block.
+- In hybrid mode, model responses produced in Node worker threads are not scanned, as in proxy mode.
+- The prompt gate checks the prompt only. Tool calls, tool results and model responses keep their own checks.
+
+## Install admission
+
+OpenClaw 2026.8.35 and later can ask a local command before they install or update a skill or plugin (`security.installPolicy`). DefenseClaw can be that command. OpenClaw then installs a skill or plugin only when DefenseClaw admission allows it: the same scan, block list and allow list as for any other skill or plugin.
+
+| `connectors.openclaw.install_policy` | Effect |
+| --- | --- |
+| `auto` (default) | On with the `strict` policy and on managed installs. Off with the `default` and `permissive` policies. |
+| `on` | Always on. |
+| `off` | Always off. |
+
+```bash
+defenseclaw config set connectors.openclaw.install_policy on
+defenseclaw setup openclaw --restart
+```
+
+When it is on, setup writes a `security.installPolicy` block into `openclaw.json`. Its command is the `defenseclaw-gateway` binary that ran setup, and that binary's folder is the only trusted folder:
+
+```json
+"security": {
+  "installPolicy": {
+    "enabled": true,
+    "targets": ["skill", "plugin"],
+    "exec": {
+      "source": "exec",
+      "command": "/home/alice/.local/bin/defenseclaw-gateway",
+      "args": ["connector", "openclaw", "install-policy"],
+      "timeoutMs": 315000,
+      "noOutputTimeoutMs": 315000,
+      "trustedDirs": ["/home/alice/.local/bin"]
+    }
+  }
+}
+```
+
+- The block also names a few environment variables (`passEnv`, `env`) the command needs. The timeout is the longest skill or plugin scan plus 15 seconds.
+- Setup leaves an `installPolicy` you wrote yourself in place, does not add its own, and says so once. Teardown removes the block only while it is exactly what setup wrote.
+- OpenClaw older than 2026.8.35 does not know the key, so setup does not write it there.
+- A rule pack change (`defenseclaw guardrail use-pack strict`, or back to `default`) turns `auto` on or off when the running gateway reloads its config; you do not need to run setup again. The gateway log says `install admission after the config reload (install_policy on): registered`, or `not registered:` and the reason. If another process holds the `openclaw.json` lock, it tries again after 5 s, 15 s, 45 s, 2 min and 5 min, then at the next config reload.
+
+The answer is allow or block. A block names the reason and the findings, and OpenClaw shows them. DefenseClaw never answers with a warning, because OpenClaw blocks a warning for installs that have no operator prompt.
+
+| Situation | Result |
+| --- | --- |
+| Gateway does not answer | `strict` and managed installs block the install; `default` and `permissive` allow it with a warning. |
+| Missing credential, a listener that does not prove it is your gateway, or a gateway error | Blocked in every policy. |
+
+OpenClaw runs only a command it trusts. Setup checks the same rule and does not write a command OpenClaw would refuse, because OpenClaw would then block every install.
+
+- **Linux and macOS:** the file and every folder above it must be owned by root or by the account that runs OpenClaw, and must not be writable by the group or by others (a sticky folder such as `/tmp` is accepted). A link is refused. A per-user install in `~/.local/bin` passes when your home folder and `~/.local` are not group-writable. In the separate-user layout the binary must be owned by root, and setup adds the block to the JSON it asks the administrator to merge.
+- **Windows:** no account other than you, SYSTEM or Administrators may add, change or remove entries in the file or any folder above it, up to the drive root. The file and its folders must also be owned by you, SYSTEM, Administrators or TrustedInstaller. A drive whose root lets standard users create folders (the default ACL of `C:\`) is refused, and setup then does not register DefenseClaw (see below).
+
+<Accordions>
+<Accordion title="Windows: install admission is not registered">
+OpenClaw also checks the drive root. The default ACL of a Windows system drive (`C:\`) has `BUILTIN\Users:(CI)(AD)`, which lets standard users create folders in the root itself, so OpenClaw refuses every install policy command on that drive. Entries that only pass to new subfolders and files (inherit-only, such as `CREATOR OWNER:(OI)(CI)(IO)(F)`) do not count, except on OpenClaw 2026.8.35, which counts them.
+
+- The gateway log names the folder: `install admission is not registered: OpenClaw would refuse ... (C:\ lets BUILTIN\Users (S-1-5-32-545) change its entries ...)`.
+- With OpenClaw 2026.8.35, `defenseclaw doctor` and `defenseclaw status` say `not registered: OpenClaw 2026.8.35 is too old for strict install policy on Windows (needs 2026.11.3 or later)`.
+- If DefenseClaw could not read the OpenClaw version, setup does not register DefenseClaw and says it needs 2026.8.35 or later.
+
+**Fix.** Install DefenseClaw on a drive whose root does not have that entry, with OpenClaw 2026.11.3 or later; setup then registers DefenseClaw as on Linux. Until then, skills and plugins installed with OpenClaw are checked when DefenseClaw finds them in the OpenClaw folders, and a blocked one is quarantined, as for any other agent.
+
+**Check.** `defenseclaw status` no longer says `not registered`.
+</Accordion>
+</Accordions>
+
+## Subprocess policy
+
+The policy is `shims` on macOS and Linux. Setup installs PATH shims for `curl`, `wget`, `ssh`, `nc`, `ncat` (a link to the `nc` shim), `pip` and `npm` that send each invocation to the gateway's tool-inspection endpoint before running the real binary. They inspect those commands only and give no syscall, filesystem or network isolation. While the gateway is not running, the shims follow the policy: the default and permissive policies print `DefenseClaw warning: gateway peer is unverified or unavailable; running <tool> without inspection`, write a `hook-failures.jsonl` record and run the real tool; the strict policy refuses it (`DefenseClaw: gateway peer is unverified or unavailable — refusing to exec <tool>`, exit 1).
+
+## On a managed computer
+
+Managed OpenClaw runs on Linux and macOS; managed Windows is not in this release. The administrator sets OpenClaw up in the managed config; see [On a managed computer](/docs/connectors/switching-connectors#on-a-managed-computer). On a managed install, install admission is on with `install_policy: auto`, and a gateway outage blocks.
+
+## In an OpenShell sandbox
+
+OpenClaw does not run in an OpenShell sandbox. The [capability matrix](/docs/connectors/capability-matrix#openshell-sandbox) lists it as pending. A host that still carries the retired standalone sandbox removes what it left by hand ([remove a retired standalone sandbox](/docs/sandboxes/first-session)).
+
+## Limits
+
+- Native Windows runs native hook mode only: no guardrail proxy, so no model response scan, no exact provider bytes and no PATH shims.
+- Raw sockets, custom transports, libraries that bypass every patched entry point and model calls from Node worker threads are not inspected ([Transport coverage](/docs/connectors/openclaw/integration#transport-coverage)).
+- The shims inspect those seven commands only.
+- The DefenseClaw gateway and OpenClaw run as the same OS user, one account per pair, unless you use the [separate-user layout](/docs/connectors/openclaw/advanced-setup#separate-users-linux-and-macos) on Linux or macOS.
+- If a Bedrock endpoint resolves to a private VPC address, the proxy refuses it until you allow it ([Bedrock through a VPC endpoint](/docs/connectors/openclaw/advanced-setup#bedrock-through-a-vpc-endpoint)).
+- Recent OpenClaw releases load Amazon Bedrock only from the external plugin `@openclaw/amazon-bedrock-provider` (OpenClaw 2026.5.12 still has the provider built in). Such a release also needs each Bedrock model listed under `models.providers.amazon-bedrock.models`; without the plugin or that entry every model call fails (see Troubleshooting). Setup warns about a missing plugin for OpenClaw 2026.5.12 and later. The plugin watcher admits that provider without a scan block when its files are the published release from the npm registry or, for an install from ClawHub (OpenClaw 2026.11.3 and later), the official ClawHub artifact. Other files or package names get the ordinary plugin scan.
+- The install watcher disables an OpenClaw skill it blocks without naming a connector. `defenseclaw skill enable <name> --connector openclaw` re-enables the skill in OpenClaw and clears that record; another connector-wide disable stays, and the command names it.
+- If you move OpenClaw's gateway port, run `defenseclaw setup openclaw` again.
+
+## Troubleshooting
+
+<Accordions>
+<Accordion title="No API provider registered for api: bedrock-converse-stream">
+Recent OpenClaw releases say `Unknown model ... no matching models.providers[amazon-bedrock].models[] entry` instead.
+
+**Fix.** Run `openclaw plugins install @openclaw/amazon-bedrock-provider` and `openclaw plugins enable amazon-bedrock`, list the model under `models.providers.amazon-bedrock.models` in `openclaw.json`, then run `openclaw gateway restart`. Setup warns when the provider plugin is missing.
+
+**Check.** A model call through Bedrock returns a reply.
+</Accordion>
+<Accordion title="Unknown model for a provider that is still installed">
+**Fix.** After OpenClaw removes or disables another extension, wait for the plugin reload to finish and retry. If the error remains, run `openclaw models list --refresh --provider amazon-bedrock` (substitute your provider name).
+
+**Check.** The prompt runs.
+</Accordion>
+<Accordion title="doctor says traffic is not intercepted, but turns succeed">
+**Fix.** Restart OpenClaw so the plugin reloads, then run `defenseclaw doctor` again.
+
+**Check.** The **OpenClaw interception** row passes.
+</Accordion>
+<Accordion title="Setup failed after the OpenClaw gateway stopped">
+**Fix.** DefenseClaw does not rewrite `openclaw.json` then, and the failure says the file may still contain DefenseClaw entries. Run `defenseclaw-gateway connector teardown --connector openclaw`. It works on `~/.openclaw/openclaw.json` whether or not OpenClaw is still a configured connector, keeps everything else in the file, and leaves a copy at another path as it is.
+
+**Check.** `openclaw.json` has no `defenseclaw` entries. Empty `plugins.allow` or `plugins.load.paths` arrays can remain; they are harmless.
+</Accordion>
+<Accordion title="Setup refuses with a preflight message">
+**Fix.** Run `defenseclaw-gateway connector openclaw preflight` and follow the fix for the reason it prints ([Setup preflight](/docs/connectors/openclaw/advanced-setup#setup-preflight)).
+
+**Check.** It prints `openclaw preflight: ok`.
+</Accordion>
+</Accordions>
+
+## Disable
+
+```bash
+defenseclaw guardrail disable --yes
+```
+
+This restores `openclaw.json`, removes the plugin entries and stops the proxy. To drop the connector from the configuration, run `defenseclaw setup remove openclaw --yes`. If OpenClaw is the last connector, removal refuses because the gateway would enforce nothing. To deliberately remove that last connector, run:
+
+```bash
+defenseclaw setup remove openclaw --yes --force
+```
+
+Turn it back on by running setup again, for example `defenseclaw setup openclaw --restart`; leaving out `--mode` keeps the saved mode. `defenseclaw guardrail enable` turns OpenClaw back on only when `guardrail.model` is set (`defenseclaw setup guardrail`); otherwise it stops with `Cannot enable: guardrail.model is not set.` [Turn a connector off](/docs/connectors/switching-connectors#turn-a-connector-off) covers `--no-restart` and the whole-guardrail switch.
+
+## Next
+
+- [Add a second agent](/docs/guardrail/multi-connector).
+- [Fail modes](/docs/reference/fail-modes): the fail-mode settings and how to set a closed posture.

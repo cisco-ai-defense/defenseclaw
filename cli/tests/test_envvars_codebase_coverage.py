@@ -237,7 +237,6 @@ _DYNAMIC_ENVVAR_PREFIX_PATHS: dict[str, frozenset[str]] = {
     "DEFENSECLAW_OTEL_": frozenset(
         {
             "cli/defenseclaw/observability/v8_migration.py",
-            "docs-site/content/docs/observability/index.mdx",
         }
     ),
     # The sandbox wrappers' DEFENSECLAW_SANDBOX_* family: the test asserts

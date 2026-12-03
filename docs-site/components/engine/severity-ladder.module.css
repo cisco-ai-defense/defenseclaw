@@ -1,0 +1,183 @@
+/* The severity ladder: four rungs, the action of each, and the level
+ * markers that move when a level changes. */
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 15rem);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.ladder {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+
+.ladder text {
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+}
+
+.rungLabel {
+  fill: var(--diagram-text);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  dominant-baseline: central;
+}
+
+.zone {
+  transition: fill var(--eng-base) ease, stroke var(--eng-base) ease;
+  stroke-width: 1;
+}
+
+.zone[data-action='block'] {
+  fill: var(--diagram-outcome-block-bg);
+  stroke: color-mix(in oklab, var(--diagram-outcome-block) 45%, transparent);
+}
+
+.zone[data-action='confirm'] {
+  fill: var(--diagram-outcome-ask-bg);
+  stroke: color-mix(in oklab, var(--diagram-outcome-ask) 45%, transparent);
+}
+
+.zone[data-action='alert'] {
+  fill: var(--diagram-outcome-alert-bg);
+  stroke: color-mix(in oklab, var(--diagram-outcome-alert) 45%, transparent);
+}
+
+.zone[data-action='allow'] {
+  fill: var(--diagram-outcome-allow-bg);
+  stroke: color-mix(in oklab, var(--diagram-outcome-allow) 40%, transparent);
+}
+
+.zoneGlyph[data-action='block'] { color: var(--diagram-outcome-block); }
+.zoneGlyph[data-action='confirm'] { color: var(--diagram-outcome-ask); }
+.zoneGlyph[data-action='alert'] { color: var(--diagram-outcome-alert); }
+.zoneGlyph[data-action='allow'] { color: var(--diagram-outcome-allow); }
+
+.zoneWord {
+  fill: var(--diagram-text);
+  font-size: 12.5px;
+  font-weight: 650;
+  dominant-baseline: central;
+}
+
+.zoneNote {
+  fill: var(--diagram-muted);
+  font-size: 11px;
+  font-weight: 500;
+  dominant-baseline: central;
+}
+
+.marker {
+  transition: transform var(--eng-data) var(--eng-ease);
+}
+
+.markerLine {
+  stroke-width: 2;
+}
+
+.markerText {
+  font-family: var(--font-mono), ui-monospace, monospace !important;
+  font-size: 11px;
+  font-weight: 650;
+  dominant-baseline: central;
+}
+
+.marker[data-kind='block'] .markerLine { stroke: var(--diagram-outcome-block); }
+.marker[data-kind='block'] .markerText { fill: var(--diagram-outcome-block); }
+.marker[data-kind='alert'] .markerLine { stroke: var(--diagram-outcome-alert); }
+.marker[data-kind='alert'] .markerText { fill: var(--diagram-outcome-alert); }
+.marker[data-kind='hilt'] .markerLine { stroke: var(--diagram-outcome-ask); stroke-dasharray: 5 3; }
+.marker[data-kind='hilt'] .markerText { fill: var(--diagram-outcome-ask); }
+
+.markerPill {
+  fill: var(--diagram-canvas);
+  stroke-width: 1.25;
+}
+
+.marker[data-kind='block'] .markerPill { stroke: var(--diagram-outcome-block); }
+.marker[data-kind='alert'] .markerPill { stroke: var(--diagram-outcome-alert); }
+.marker[data-kind='hilt'] .markerPill { stroke: var(--diagram-outcome-ask); }
+
+.side {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.effective {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--eng-rule);
+  background: var(--eng-raised);
+  font-size: 0.78rem;
+}
+
+.effectiveHead {
+  margin: 0 0 0.1rem;
+  color: var(--eng-ink-2);
+  font-size: 0.72rem;
+  font-weight: 650;
+}
+
+.effective dl {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+}
+
+.effective div {
+  display: grid;
+  gap: 0.05rem;
+}
+
+.effective dt {
+  color: var(--eng-ink-3);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.72rem;
+  font-weight: 650;
+}
+
+.effective dd {
+  margin: 0;
+  color: var(--eng-ink);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.78rem;
+}
+
+.effective dd span {
+  display: block;
+  color: var(--eng-ink-3);
+  font-size: 0.7rem;
+}
+
+.warn {
+  margin: 0;
+  padding: 0.55rem 0.7rem;
+  border-left: 3px solid var(--diagram-outcome-alert);
+  background: var(--diagram-outcome-alert-bg);
+  color: var(--eng-ink);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.warn code {
+  font-size: 0.72rem;
+  word-break: break-word;
+}
+
+.note {
+  margin: 0;
+  color: var(--eng-ink-2);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+@media (max-width: 720px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
