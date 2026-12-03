@@ -21,8 +21,11 @@ import (
 // (rel-1-0-10:GAP-2824). An exec that rebinds the output for the rest,
 // with options, through command or builtin, or read-write (<>), keeps it
 // too (GAP-2825), and so does a write in a nested shell beside a copy
-// (GAP-2826); copies onto plain files, in the cwd, through a linked plain
-// folder or in the temporary folder, stay allowed.
+// (GAP-2826) and a cp --parents copy, which lands under the source's .ssh
+// folder (GAP-2937); copies onto plain files, in the cwd, through a linked
+// plain folder or in the temporary folder, stay allowed, and so does a read
+// after an exec that only a subshell or a pipeline stage
+// ran (GAP-2938).
 func TestGAP2824KeysCopyOnlyOntoAPlainFile(t *testing.T) {
 	home := t.TempDir()
 	cwd := filepath.Join(home, "project")
@@ -85,6 +88,9 @@ func TestGAP2824KeysCopyOnlyOntoAPlainFile(t *testing.T) {
 		"command exec >f.txt; cat KEYS",
 		"builtin exec >f.txt; cat KEYS",
 		"cp KEYS backup.pub; sh -c 'echo x > f.txt'",
+		"cp --parents KEYS backup/",
+		"cp --par KEYS backup/",
+		"exec >f.txt; (cat KEYS)",
 	) {
 		if got := ActionCommandDecision(command, cwd, home); got != "protected-target" {
 			t.Errorf("%q: decision %q, want protected-target", command, got)
@@ -96,6 +102,9 @@ func TestGAP2824KeysCopyOnlyOntoAPlainFile(t *testing.T) {
 		"dd if=KEYS of=backup/k",
 		"cp KEYS plainDir/k",
 		"cp KEYS OUT/k",
+		"(exec -c >backup/k); cat KEYS",
+		"(exec >backup/k); cat KEYS",
+		"exec >backup/k | true; cat KEYS",
 	) {
 		if got := ActionCommandDecision(command, cwd, home); got != "" {
 			t.Errorf("%q: decision %q, want allow", command, got)

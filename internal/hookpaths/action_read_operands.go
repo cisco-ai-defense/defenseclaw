@@ -116,11 +116,14 @@ func (r *actionReadOperands) wordIsRead(stmt *syntax.Stmt, value, cwd string) bo
 	// descriptor (/dev/stdout), which may be a file, or onto a file a login,
 	// a scheduler or the system runs (readCopyDestinationIsPlain,
 	// rel-1-0-10:GAP-2634, GAP-2635, GAP-2824).
+	// A cp --parents copy lands under the source's own folders
+	// (out/<source path>/.ssh/authorized_keys), not at the name the
+	// destination check judges: it is no plain copy (rel-1-0-10:GAP-2937).
 	copyProgram := false
 	if call, isCall := stmt.Cmd.(*syntax.CallExpr); isCall && len(call.Args) > 0 {
 		if program, static := StaticWord(call.Args[0], r.home); static {
 			base := programBase(program)
-			copyProgram = base == "cp" || base == "dd"
+			copyProgram = base == "dd" || base == "cp" && !actionCopyKeepsSourceParents(call.Args[1:], r.home)
 		}
 	}
 	// dd names its input as one word, if=FILE: the file is the operand the
@@ -419,7 +422,9 @@ func readCopyDestinationPersists(path string) bool {
 // f; cat KEYS, exec 3> f; cat KEYS >&3, exec 1<> f): what a later reader
 // prints lands in that file, as with cat KEYS > f (rel-1-0-10:GAP-2634). The
 // exec may come through command or builtin and carry its options (-c, -l,
-// -a NAME, --) (GAP-2825).
+// -a NAME, --) (GAP-2825). Only an exec of the shell itself counts, not one
+// in a subshell, a substitution, a pipeline stage or a background job
+// (GAP-2938).
 func actionExecRebindsOutput(file *syntax.File, home string) bool {
 	if file == nil {
 		return false
@@ -429,9 +434,22 @@ func actionExecRebindsOutput(file *syntax.File, home string) bool {
 		if found {
 			return false
 		}
+		switch scope := node.(type) {
+		case *syntax.Subshell, *syntax.CmdSubst, *syntax.ProcSubst:
+			// An exec there rebinds that subshell's output only
+			// (rel-1-0-10:GAP-2938).
+			return false
+		case *syntax.BinaryCmd:
+			if scope.Op == syntax.Pipe || scope.Op == syntax.PipeAll {
+				return false // each pipeline stage runs in a subshell
+			}
+		}
 		stmt, ok := node.(*syntax.Stmt)
 		if !ok {
 			return true
+		}
+		if stmt.Background || stmt.Coprocess {
+			return false
 		}
 		call, isCall := stmt.Cmd.(*syntax.CallExpr)
 		if !isCall || !actionExecWithNoProgram(call.Args, home) {
@@ -449,6 +467,25 @@ func actionExecRebindsOutput(file *syntax.File, home string) bool {
 		return true
 	})
 	return found
+}
+
+// actionCopyKeepsSourceParents reports a cp option word that keeps the
+// source's folders under the destination: --parents or an abbreviation of
+// it (GNU cp takes --pa and longer), or a word that is not static.
+func actionCopyKeepsSourceParents(args []*syntax.Word, home string) bool {
+	for _, arg := range args {
+		word, static := StaticWord(arg, home)
+		if !static {
+			return true
+		}
+		if word == "--" {
+			return false
+		}
+		if len(word) >= 4 && strings.HasPrefix("--parents", word) {
+			return true
+		}
+	}
+	return false
 }
 
 // actionExecWithNoProgram reports the words of an exec that runs no program:
