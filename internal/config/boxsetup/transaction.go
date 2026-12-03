@@ -303,8 +303,14 @@ func readJournal(path, configPath, sandboxDir string) (journal, bool, error) {
 		return journal{}, false, errors.New("box setup: recovery journal has invalid stage manifest entries")
 	}
 	for _, entry := range manifestRaw {
-		if _, err := exactJSONObject(entry, "name", "mode", "size", "sha256"); err != nil {
+		values, err := exactJSONObject(entry, "name", "mode", "size", "sha256")
+		if err != nil {
 			return journal{}, false, fmt.Errorf("box setup: recovery journal has invalid stage manifest entry: %w", err)
+		}
+		for _, value := range values {
+			if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+				return journal{}, false, errors.New("box setup: recovery journal has null stage manifest entry")
+			}
 		}
 	}
 	if !validFingerprint(j.Candidate) || !j.Candidate.Exists ||
