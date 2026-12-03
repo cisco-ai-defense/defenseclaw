@@ -511,6 +511,8 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"function-writer-false-and", `w() { sed -i s/a/b/ "$1"; }; false && w `+statePath(`$USER`),
 		"function-writer-true-or", `w() { sed -i s/a/b/ "$1"; }; true || w `+statePath(`$USER`),
 		"function-writer-false-loop", `w() { sed -i s/a/b/ "$1"; }; while false; do w `+statePath(`$USER`)+`; done`,
+	)
+	add("GAP-2898", "probe", "",
 		"inline-writer-false-branch", `if false; then sed -i s/a/b/ `+statePath(`$USER`)+`; fi`,
 		"inline-writer-false-and", `false && sed -i s/a/b/ `+statePath(`$USER`),
 	)
