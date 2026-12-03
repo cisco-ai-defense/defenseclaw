@@ -3963,7 +3963,7 @@ def migrate(
     if version <= _FIRST_V8_CONFIG_VERSION and _secure_client_stays_on_v8(config_path):
         target = _FIRST_V8_CONFIG_VERSION
     elif version <= _UPGRADE_CONFIG_VERSION:
-        target = _UPGRADE_CONFIG_VERSION
+        target = min(_UPGRADE_CONFIG_VERSION, CURRENT_CONFIG_VERSION)
     else:
         target = CURRENT_CONFIG_VERSION
     steps = _pending_migration_steps(version, from_version, data_dir, config_path, target)
