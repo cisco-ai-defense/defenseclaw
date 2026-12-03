@@ -84,16 +84,28 @@ type windowsWrapper struct {
 	keepOpen   bool
 }
 
+type windowsParseContext struct {
+	activeHome      string
+	windowsHookHost bool
+}
+
 func parsePowerShell(source string, startID int64, wrapperDepth int) parseOutput {
 	return parseWindows(source, startID, wrapperDepth, windowsPowerShell)
+}
+
+func parsePowerShellWithContext(source string, startID int64, wrapperDepth int, context windowsParseContext) parseOutput {
+	return parseWindows(source, startID, wrapperDepth, windowsPowerShell, context)
 }
 
 func parseCMD(source string, startID int64, wrapperDepth int) parseOutput {
 	return parseWindows(source, startID, wrapperDepth, windowsCMD)
 }
 
-func parseWindows(source string, startID int64, wrapperDepth int, dialect windowsDialect) parseOutput {
+func parseWindows(source string, startID int64, wrapperDepth int, dialect windowsDialect, context ...windowsParseContext) parseOutput {
 	out := newParseOutput(windowsOutputDialect(dialect), startID)
+	if len(context) != 0 {
+		out.windowsHookHost = context[0].windowsHookHost
+	}
 	if len(source) > maxCommandBytes ||
 		len(source)*(wrapperDepth+1) > maxNestedCommandBytes {
 		out.markLimit(IssueInputLimit)
@@ -124,7 +136,11 @@ func parseWindows(source string, startID int64, wrapperDepth int, dialect window
 		}
 		var inner parseOutput
 		if dialect == windowsPowerShell {
-			inner = parsePowerShell(wrapper.body, startID, wrapperDepth+1)
+			if len(context) == 0 {
+				inner = parsePowerShell(wrapper.body, startID, wrapperDepth+1)
+			} else {
+				inner = parsePowerShellWithContext(wrapper.body, startID, wrapperDepth+1, context[0])
+			}
 		} else {
 			inner = parseCMD(wrapper.body, startID, wrapperDepth+1)
 		}
@@ -150,7 +166,11 @@ func parseWindows(source string, startID int64, wrapperDepth int, dialect window
 	}
 	windowsProjectCommands(commands, edges, dialect, &out)
 	if dialect == windowsPowerShell {
-		readPowerShellPOSIXChildren(&out)
+		home := ""
+		if len(context) != 0 {
+			home = context[0].activeHome
+		}
+		readPowerShellPOSIXChildren(&out, home)
 	}
 	windowsValidatePipelineAuthority(commands, edges, dialect, &out)
 	return out

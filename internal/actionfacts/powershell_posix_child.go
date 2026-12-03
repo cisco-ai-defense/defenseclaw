@@ -9,7 +9,7 @@ import "strings"
 // PowerShell has established the executable and its argv boundaries. The
 // child is parsed in its own grammar; later path projection maps MSYS drive
 // mounts when the trusted working directory is a Windows path.
-func readPowerShellPOSIXChildren(out *parseOutput) {
+func readPowerShellPOSIXChildren(out *parseOutput, activeHome string) {
 	parents := append([]CommandFact(nil), out.commands...)
 	for _, parent := range parents {
 		program := strings.TrimSuffix(strings.ToLower(parent.Executable), ".exe")
@@ -29,7 +29,13 @@ func readPowerShellPOSIXChildren(out *parseOutput) {
 			out.markPartial(IssueUnsupportedConstruct)
 			continue
 		}
-		child := parsePOSIX(parent.Argv[invocation.commandIndex], out.nextID, 1)
+		body := parent.Argv[invocation.commandIndex]
+		if home, ok := normalizeActiveHome(activeHome); ok {
+			if rewrite, ok := rewriteTrustedPOSIXHomeTilde(body, home); ok {
+				body = rewrite.source
+			}
+		}
+		child := parsePOSIX(body, out.nextID, 1)
 		if invocation.startupInput {
 			out.markPartial(IssueUnsupportedConstruct)
 		}
@@ -61,6 +67,37 @@ func HasPowerShellPOSIXLauncher(facts Facts) bool {
 	return false
 }
 
+// PowerShellPOSIXChildCommands returns complete native -c bodies whose argv
+// PowerShell established. The gateway judges each body as a POSIX shell call
+// so command rules and compound effects see the same action they see when it
+// is submitted directly to a Bash tool.
+func PowerShellPOSIXChildCommands(facts Facts) []string {
+	if facts.Parse.Dialect != DialectPowerShell {
+		return nil
+	}
+	var bodies []string
+	for _, parent := range facts.Commands {
+		if parent.ParentCommandID != 0 || parent.Dialect != DialectPowerShell ||
+			!parent.ArgvComplete || len(parent.Argv) < 2 {
+			continue
+		}
+		program := strings.TrimSuffix(strings.ToLower(parent.Executable), ".exe")
+		if program != "bash" && program != "sh" {
+			continue
+		}
+		invocation := parsePOSIXShellInvocation(program, parent.Argv)
+		if !invocation.valid || invocation.noExec || invocation.mode != posixShellModeCommand ||
+			invocation.commandIndex < 0 || invocation.commandIndex >= len(parent.Argv) {
+			continue
+		}
+		body := parent.Argv[invocation.commandIndex]
+		if strings.TrimSpace(body) != "" {
+			bodies = append(bodies, body)
+		}
+	}
+	return bodies
+}
+
 // PowerShellPOSIXChildUnread reports a shell launcher whose body was not
 // recovered as a child command. It is an unknown execution body, not an
 // empty or successfully modeled shell action.
@@ -84,8 +121,55 @@ func PowerShellPOSIXChildUnread(facts Facts) bool {
 			}
 		}
 		if !found {
+			if staticPowerShellPOSIXSource(facts, parent) {
+				continue
+			}
 			return true
 		}
 	}
 	return false
+}
+
+// staticPowerShellPOSIXSource recognizes an invocation whose script source is
+// a complete literal file operand or one complete literal pipeline producer.
+// Other stdin sources remain unknown, including multiple producers and
+// constructed argv. The POSIX reading separately judges a literal stdin body.
+func staticPowerShellPOSIXSource(facts Facts, parent CommandFact) bool {
+	if !parent.ArgvComplete {
+		return false
+	}
+	program := strings.TrimSuffix(strings.ToLower(parent.Executable), ".exe")
+	invocation := parsePOSIXShellInvocation(program, parent.Argv)
+	if !invocation.valid || invocation.noExec || invocation.startupInput {
+		return false
+	}
+	if invocation.mode == posixShellModeScript && invocation.scriptIndex >= 0 &&
+		invocation.scriptIndex < len(parent.Argv) && parent.Argv[invocation.scriptIndex] != "" {
+		return true
+	}
+	if invocation.mode != posixShellModeStdin || parent.PipelineID == 0 {
+		return false
+	}
+	var producer *CommandFact
+	for i := range facts.Commands {
+		candidate := &facts.Commands[i]
+		if candidate.PipelineID != parent.PipelineID || candidate.ParentCommandID != parent.ParentCommandID || candidate.ID == parent.ID {
+			continue
+		}
+		if producer != nil {
+			return false
+		}
+		producer = candidate
+	}
+	if producer == nil || producer.ID >= parent.ID || !producer.ArgvComplete || len(producer.Argv) == 0 {
+		return false
+	}
+	switch strings.TrimSuffix(strings.ToLower(producer.Executable), ".exe") {
+	case "echo":
+		return len(producer.Argv) == 2
+	case "printf":
+		return len(producer.Argv) == 3 && producer.Argv[1] == "%s"
+	default:
+		return false
+	}
 }

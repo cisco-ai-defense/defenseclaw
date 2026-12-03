@@ -43,3 +43,32 @@ func TestPowerShellPOSIXChildCredentialRead(t *testing.T) {
 		}
 	}
 }
+
+func TestPowerShellPOSIXChildSourceClassification(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, command string
+		unread        bool
+		body          string
+	}{
+		{"script file", `bash ./scripts/status.sh`, false, ""},
+		{"literal stdin", `echo 'git status' | bash`, false, ""},
+		{"dynamic stdin", `Get-Content script.sh | bash`, true, ""},
+		{"multiple pipeline sources", `echo 'git status' | tee trace.txt | bash`, true, ""},
+		{"dynamic command", `bash -lc "$command"`, true, ""},
+		{"literal command", `sh -c "cat README.md"`, false, "cat README.md"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			facts := Analyze(Input{Tool: "PowerShell", Command: tc.command,
+				DialectHint: DialectPowerShell, CWD: `C:\Users\current\repo`,
+				ActiveHome: `C:\Users\current`, WindowsHookHost: true})
+			if got := PowerShellPOSIXChildUnread(facts); got != tc.unread {
+				t.Errorf("unread=%v, want %v", got, tc.unread)
+			}
+			bodies := PowerShellPOSIXChildCommands(facts)
+			if tc.body == "" && len(bodies) != 0 || tc.body != "" && (len(bodies) != 1 || bodies[0] != tc.body) {
+				t.Errorf("child bodies=%q, want %q", bodies, tc.body)
+			}
+		})
+	}
+}

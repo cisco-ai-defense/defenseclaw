@@ -937,6 +937,24 @@ func dispatchTrustedActionOnceIn(
 	if !request.simpleCommandPass {
 		facts = analyzeWithPatchHeaderAnswers(&request)
 		analyzed = true
+		// PowerShell establishes the native bash/sh argv. Judge each complete
+		// -c body as the POSIX shell call it launches, including compound
+		// effects that a nested parse alone cannot prove.
+		if request.Input.WindowsHookHost && request.windowsDialectReadings &&
+			request.Input.DialectHint == actionfacts.DialectPowerShell &&
+			!request.readingTwin {
+			for _, body := range actionfacts.PowerShellPOSIXChildCommands(facts) {
+				twin := windowsReadingTwin(request)
+				twin.Input.Tool, twin.Input.Command = "Bash", body
+				twin.Input.Args, twin.Input.Argv = nil, nil
+				twin.Input.DialectHint = actionfacts.DialectPOSIX
+				twin.LegacyText = body
+				twin.windowsShellDialect, twin.windowsPowerShellReading, twin.posixReadingTwin = false, nil, false
+				defer func() {
+					findings = withTwinProvenBlocks(findings, dispatchTrustedAction(parent, twin))
+				}()
+			}
+		}
 		analyzedCaps = capFloorAnalysisCaps(request.Input, facts)
 		// A write operand with a .. component whose walk cannot be resolved
 		// has an unknown target: at least the unknown tier of the pack, what

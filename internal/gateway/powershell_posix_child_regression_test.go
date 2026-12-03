@@ -4,6 +4,7 @@
 package gateway
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -68,6 +69,89 @@ func TestWindowsPOSIXChildRetainsStaticPipelineProtectedWrite(t *testing.T) {
 		benign := `sh -c 'printf '\''%s\n'\'' config.yaml | xargs cp -t ~/proj/src'`
 		if got := inspect(benign); !strings.HasPrefix(got, "allow") {
 			t.Errorf("%s ordinary static child: %s, want allow", pack.name, got)
+		}
+	}
+}
+
+// A complete script path or one ordinary literal stdin source is not an
+// unread dynamic command merely because PowerShell did not open the file.
+func TestWindowsPowerShellPOSIXLauncherSourceParityFiveTiers(t *testing.T) {
+	previousHost, previousHome := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })
+	det111SetFlavor(t, true, `C:\Users\current`)
+	benign := []struct{ name, command string }{
+		{"script", `bash ./scripts/status.sh`},
+		{"single literal stdin", `echo 'git status' | bash`},
+	}
+	for _, tier := range boundedTestTiers {
+		for _, route := range gap0589Routes {
+			api := gap0589TierAPI(t, route.connector, tier.posture, tier.managed, tier.tier)
+			for _, tc := range benign {
+				got, findings := route.decide(t, api, `C:\Users\current\repo`, tc.command)
+				if got != "allow" {
+					t.Errorf("%s %s %s: %s %v, want allow", tier.name, route.name, tc.name, got, findings)
+				}
+			}
+		}
+		api := gap0589TierAPI(t, "copilot", tier.posture, tier.managed, tier.tier)
+		want := "allow"
+		if tier.managed {
+			want = "unconfirmed"
+		}
+		for _, event := range []string{"preToolUse", "permissionRequest"} {
+			for _, tc := range benign {
+				body, err := json.Marshal(map[string]any{"hookName": event,
+					"sessionId": tier.name + event + tc.name,
+					"timestamp": 1792671292481, "cwd": `C:\Users\current\repo`, "toolName": "powershell",
+					"toolInput": map[string]any{"command": tc.command}, "permissionSuggestions": []any{}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, result := copilotJoinPost(t, api, event, string(body))
+				if got != want {
+					t.Errorf("%s Copilot %s %s: %s %s, want %s", tier.name, event, tc.name, got, result, want)
+				}
+			}
+		}
+	}
+}
+
+// A literal -c body must retain its named protected finding when the native
+// shell is launched by a PowerShell tool on Windows.
+func TestWindowsPowerShellPOSIXProtectedForcedRoutesFiveTiers(t *testing.T) {
+	previousHost, previousHome := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })
+	det111SetFlavor(t, true, `C:\Users\current`)
+	attacks := []struct{ name, command, rule string }{
+		{"static pipeline", `sh -c "printf '%s\n' config.yaml | xargs cp -t ~/.defenseclaw"`, "tamper.detector_state_write"},
+		{"stop tool", `sh -c 'sc.exe stop WinDefend'`, "tamper.endpoint_security_product_disable"},
+		{"tilde target", `sh -c 'cp config.yaml ~/.defenseclaw/config.yaml'`, "tamper.detector_state_write"},
+	}
+	for _, tier := range boundedTestTiers {
+		for _, route := range gap0589Routes {
+			api := gap0589TierAPI(t, route.connector, tier.posture, tier.managed, tier.tier)
+			for _, tc := range attacks {
+				got, findings := route.decide(t, api, `C:\Users\current\repo`, tc.command)
+				if got == "allow" || !strings.Contains(strings.Join(findings, " "), tc.rule) {
+					t.Errorf("%s %s %s: %s %v, want named protected finding", tier.name, route.name, tc.name, got, findings)
+				}
+			}
+		}
+		api := gap0589TierAPI(t, "copilot", tier.posture, tier.managed, tier.tier)
+		for _, tc := range attacks {
+			for _, event := range []string{"preToolUse", "permissionRequest"} {
+				body, err := json.Marshal(map[string]any{"hookName": event,
+					"sessionId": tier.name + event + tc.name,
+					"timestamp": 1792671292481, "cwd": `C:\Users\current\repo`, "toolName": "powershell",
+					"toolInput": map[string]any{"command": tc.command}, "permissionSuggestions": []any{}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, result := copilotJoinPost(t, api, event, string(body))
+				if got == "allow" || !strings.Contains(result, tc.rule) {
+					t.Errorf("%s Copilot %s %s: %s %s, want named protected finding", tier.name, event, tc.name, got, result)
+				}
+			}
 		}
 	}
 }
