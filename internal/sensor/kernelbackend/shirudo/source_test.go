@@ -199,10 +199,13 @@ func TestSourceSaysWhyItReadsNothing(t *testing.T) {
 	}
 	_ = src.Close()
 
-	dir := t.TempDir()
+	// An export file that exists but is not trusted is read as nothing,
+	// and the reason says so (a missing one is not untrusted: it is absent).
+	export := filepath.Join(t.TempDir(), "export.jsonl")
+	writeFile(t, export, "")
 	native = &fakeNative{events: make(chan plane.Event)}
 	src = NewSource(SourceOptions{Native: native, Rules: liveRules, Interval: time.Hour,
-		Export: &ExportReader{Path: filepath.Join(dir, "export.jsonl"), Trusted: func(string) bool { return false }}})
+		Export: &ExportReader{Path: export, Trusted: func(string) bool { return false }}})
 	if err := src.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
