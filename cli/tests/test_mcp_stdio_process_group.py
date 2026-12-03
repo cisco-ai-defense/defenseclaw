@@ -597,8 +597,9 @@ if child:
     os._exit(0)
 os.setsid()
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
-with open(sys.argv[1], "w") as output:
+with open(sys.argv[1] + ".tmp", "w") as output:
     output.write(str(os.getpid()))
+os.replace(sys.argv[1] + ".tmp", sys.argv[1])
 time.sleep(300)
 """
 
@@ -610,7 +611,7 @@ helper = subprocess.Popen(
     start_new_session=True,
 )
 helper.wait(timeout=2)
-deadline = time.monotonic() + 2
+deadline = time.monotonic() + 10
 while not os.path.exists(pidfile) and time.monotonic() < deadline:
     time.sleep(0.005)
 for line in sys.stdin:
@@ -671,7 +672,7 @@ def test_local_stdio_scan_ends_short_helper_descendant(tmp_path: Path) -> None:
     finally:
         outside.kill()
         outside.wait()
-        if pidfile.exists():
+        if pidfile.exists() and pidfile.stat().st_size:
             child_pid = int(pidfile.read_text(encoding="ascii"))
             if _running(child_pid):
                 os.kill(child_pid, signal.SIGKILL)
