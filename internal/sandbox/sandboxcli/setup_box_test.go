@@ -89,3 +89,29 @@ func TestBoxSetupRefusesUnpinnedCustomBinaryBeforeDownload(t *testing.T) {
 		t.Fatalf("custom Box binary refusal = %v", err)
 	}
 }
+
+func TestBoxSetupRefusesUnreadableCustomBinaryBeforeDownload(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{"missing", filepath.Join(t.TempDir(), "missing-box")},
+		{"directory", t.TempDir()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.Sandbox.Box.Binary = tc.path
+			a := &App{Cfg: cfg, Backend: sandboxbackend.Box, GOOS: "linux", GOARCH: "amd64",
+				HostClient: func(string) (API, error) { t.Fatal("Box setup entered the OpenShell gateway"); return nil, nil },
+			}
+			err := a.Setup(context.Background(), SetupOptions{InstallOpenShell: true, Yes: true})
+			var refusal *sandboxapi.BackendRefusal
+			if !errors.As(err, &refusal) || refusal.Code != sandboxapi.ReasonBackendNotSetUp ||
+				refusal.What != "this command" || refusal.Backend != sandboxbackend.Box ||
+				refusal.Why != "the configured Box binary cannot be read and checked" ||
+				refusal.Fix != "Choose a pinned Box binary or leave sandbox.box.binary out." {
+				t.Fatalf("unreadable custom Box binary refusal = %v", err)
+			}
+		})
+	}
+}
