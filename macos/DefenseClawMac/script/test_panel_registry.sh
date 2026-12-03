@@ -9,7 +9,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# Every PanelID must appear in MainWindow's sidebar groups.
+# Every PanelID must appear in PanelID.sidebarGroups (the sidebar and the Go menu).
 #
 # A panel can be fully implemented -- enum case, title, icon, view, decoder,
 # passing model tests -- and still be unreachable, because the sidebar is
@@ -22,21 +22,19 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP_STATE="$ROOT/DefenseClawMac/App/AppState.swift"
-MAIN_WINDOW="$ROOT/DefenseClawMac/Features/MainWindow.swift"
 
-for required in "$APP_STATE" "$MAIN_WINDOW"; do
+for required in "$APP_STATE"; do
   if [ ! -f "$required" ]; then
     echo "test_panel_registry: missing $required" >&2
     exit 1
   fi
 done
 
-python3 - "$APP_STATE" "$MAIN_WINDOW" <<'PY'
+python3 - "$APP_STATE" <<'PY'
 import re
 import sys
 
 app_state = open(sys.argv[1], encoding="utf-8").read()
-main_window = open(sys.argv[2], encoding="utf-8").read()
 
 enum = re.search(
     r"enum PanelID:[^{]*\{(.*?)\n\s*var id\b", app_state, re.S
@@ -60,9 +58,10 @@ for line in enum.group(1).splitlines():
 if not cases:
     raise SystemExit("test_panel_registry: parsed no PanelID cases; the check is broken")
 
-groups = re.search(r"private let groups:[^=]*=\s*\[(.*?)\n\s*\]", main_window, re.S)
+# The sidebar and the Go menu both list PanelID.sidebarGroups.
+groups = re.search(r"static let sidebarGroups:[^=]*=\s*\[(.*?)\n\s*\]", app_state, re.S)
 if not groups:
-    raise SystemExit("test_panel_registry: could not find MainWindow.groups")
+    raise SystemExit("test_panel_registry: could not find PanelID.sidebarGroups")
 listed = set(re.findall(r"\.([A-Za-z][A-Za-z0-9]*)", groups.group(1)))
 
 missing = [case for case in cases if case not in listed]

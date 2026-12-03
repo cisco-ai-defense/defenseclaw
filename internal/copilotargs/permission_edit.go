@@ -26,6 +26,10 @@ func PermissionToolArgs(toolName string, value any) json.RawMessage {
 	return CLIToolArgs(toolName, value)
 }
 
+// permissionEditWholeFileMarker is the line Copilot CLI 1.0.109 and later
+// puts between the +++ header and the hunk of a whole-file diff.
+const permissionEditWholeFileMarker = "copilot:whole-file-v1"
+
 var permissionEditHunk = lazyregexp.New(`^@@ -[0-9]+(?:,([0-9]+))? \+[0-9]+(?:,([0-9]+))? @@(?: .*)?$`)
 
 // PermissionEditArgs projects Copilot CLI's native PermissionRequest edit
@@ -99,6 +103,15 @@ func permissionEditDiff(path, diff string) (string, string, bool) {
 		return "", "", false
 	}
 	i += 2
+	// Copilot CLI 1.0.109 and later states, once, right after the file's
+	// headers, that the one hunk is the whole file (a create or a whole-file
+	// replace). It names no file and changes no line, so it is metadata like
+	// the mode and index lines above; any other line before the hunk, a
+	// second marker or an unknown version is still refused
+	// (rel-1-0-10:GAP-2382).
+	if i < len(lines) && lines[i] == permissionEditWholeFileMarker {
+		i++
+	}
 	var oldLines, newLines []string
 	var oldExpected, newExpected, oldSeen, newSeen int
 	seenHunk, changed := false, false

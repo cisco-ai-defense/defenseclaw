@@ -12,6 +12,12 @@ for current behavior.
 
 ### Changed
 - **egrep and fgrep searches of a credential file are judged like grep.** A content search (grep, egrep, fgrep, rg) of your own `.git-credentials`, `.netrc` or `.pgpass` alerts in the default and permissive packs and is blocked in the strict pack and in managed installs, as a grep search already was.
+- **MCP Scanner 4.8.8.** DefenseClaw now installs `cisco-ai-mcp-scanner` 4.8.8. It accepts the LiteLLM release DefenseClaw requires and scans HTTP MCP servers built on older MCP TypeScript SDK releases. Its bundled YARA rules change what MCP scans report: fewer false positives on ordinary tool descriptions, real private key headers now match, and the prompt injection rule now also catches phrasings such as "ignore all previous instructions", so a server that scanned clean before can now report a finding. The skill scanner stays on `cisco-ai-skill-scanner` 2.3.2, the newest release.
+- **Agent Substrate shows an agent whose kit the cluster refuses.** `defenseclaw substrate list` marks it `kit_refused`, `status` adds a `Kit:` line, `doctor` warns, and `policy explain` says why the agent has no network, each with the fix. `migrate` says the cluster can't move an agent to a new kit in place and exits 3.
+- **Agent Substrate usage shows small costs (Preview).** A cost under one cent shows four decimals, and one under a hundredth of a cent shows as `<$0.0001`. The chart's default price table now prices the default model of the Claude Code kit.
+- **Agent Substrate asks and policy checks say more.** `policy test --host` answers `ask` for a host in `ask_hosts`, `approvals` marks a person's ask to bind their own secret as `secret binding`, `bundle apply` and `bundle rollback` print why the cluster refused a bundle, and a stream is closed by `substrate.interactive.idle_close` only when it carries no data (keepalive pings no longer keep it open).
+- **Agent Substrate secrets.** A secret value must be one line of UTF-8 text, and a second secret of your own for a host where you already have one with the same header is refused (`secret_host_taken`). A binding that expires within a day warns in hours.
+- **Windows: `defenseclaw substrate` exits with the gateway's status.** It exited 0 on a usage error or a failed command before; Linux and macOS are unchanged.
 
 ## [Unreleased] — 1.0.11
 

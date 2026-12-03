@@ -16,7 +16,7 @@
 
 """The MCP LLM analyzer sends no temperature to GPT-5.6 Luna (GAP-0112).
 
-MCP Scanner 4.8.7 forces temperature=1 for every GPT-5 model; LiteLLM's
+MCP Scanner 4.8.x (4.8.8 included) forces temperature=1 for every GPT-5 model; LiteLLM's
 drop_params keeps it and Bedrock refuses the field, so the analyzer failed
 with BadRequestError. The real upstream analyzer builds the request here;
 only LiteLLM's acompletion is replaced.

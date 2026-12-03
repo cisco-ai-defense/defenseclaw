@@ -13,7 +13,7 @@ keywords:
 
 DefenseClaw protects an agent in an actor the way it protects one in an [OpenShell sandbox](/docs/sandboxes): every tool call, every model request and every site the agent reaches is checked. The difference is **where the agent runs**.
 
-DefenseClaw 1.0.10 supports Agent Substrate `1.0.x` (supported range `>=1.0.0 <1.1.0`) on Kubernetes 1.34 or later.
+DefenseClaw 1.0.12 supports Agent Substrate `1.0.x` (supported range `>=1.0.0 <1.1.0`) on Kubernetes 1.34 or later.
 
 ## OpenShell or Agent Substrate
 
@@ -24,10 +24,10 @@ DefenseClaw 1.0.10 supports Agent Substrate `1.0.x` (supported range `>=1.0.0 <1
 | **Your project** | Mounted live (Linux) or copied (Mac) | Copied up or cloned from git. Changes come back with `pull` or a push |
 | **Close the laptop** | The sandbox stops with the machine | The agent keeps working, then suspends when idle. Resume from any machine |
 | **How many agents** | What one machine can run | What the cluster can run |
-| **Model traffic** | Goes to the provider directly. The sandbox holds a placeholder key | Always goes through the DefenseClaw guardrail proxy. The key stays in the cluster |
+| **Model traffic** | Goes to the provider directly. The sandbox holds a placeholder key | Goes through the DefenseClaw guardrail proxy for every agent that uses the gateway's model route. The key stays in the cluster |
 | **Network** | DefenseClaw egress proxy, with asks | Denied by default. DefenseClaw writes each agent's allow list and checks each request, with asks |
 | **Unattended runs** | Not designed for it | `--task` and `--batch`, from a terminal or CI |
-| **Your local tools** | Host ports and your MCP servers come along | Only what's in the image or reachable over the network |
+| **Your local tools** | Host ports and your MCP servers come along | What's in the image or reachable over the network, plus laptop MCP servers offered with `--mcp` while you are attached (Preview) |
 | **Who sets it up** | You, once per machine | You for your own cluster (open source), or a platform team (enterprise) |
 
 **Pick OpenShell** when the agent needs your machine: a live folder, a local database, local MCP servers, or no cloud at all.
@@ -69,6 +69,6 @@ You get Claude Code in your terminal, with a short DefenseClaw banner first. Wha
 
 ## Does every agent work
 
-Ten command-line agents are built to run in an actor: Claude Code, Codex, OpenCode, GitHub Copilot CLI, Hermes, Kiro CLI, Antigravity CLI, Cursor Agent CLI, Amp and Devin CLI. Not all of them are proven on a model yet; [Agents and features](/docs/substrate/agents) says which are. Desktop and IDE apps can't run in an actor, because an actor is a Linux container with no screen.
+Ten command-line agents are built to run in an actor: Claude Code, Codex, OpenCode, GitHub Copilot CLI, Hermes, Kiro CLI, Antigravity CLI, Cursor Agent CLI, Amp and Devin CLI. Some are Preview; [Agents and features](/docs/substrate/agents) says which. Desktop and IDE apps can't run in an actor, because an actor is a Linux container with no screen.
 
-Some features differ: no live folder, no host ports, no local MCP servers. Some are new: suspend and resume, any laptop OS, always-on model guardrails, unattended batches.
+Some features differ: no live folder, no host ports, and laptop MCP servers only through `--mcp` (Preview). Some are new: suspend and resume, any laptop OS, model guardrails on every call that uses the gateway's model route, unattended batches.
