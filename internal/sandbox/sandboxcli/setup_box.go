@@ -23,7 +23,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/config/boxsetup"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/install"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
@@ -37,23 +36,11 @@ func (a *App) setupBox(ctx context.Context, options SetupOptions) error {
 	if a.Cfg == nil {
 		return errors.New("DefenseClaw is not set up yet; run `defenseclaw init` first")
 	}
+	if _, err := a.recoverBoxSetup(ctx, "this setup"); err != nil {
+		return err
+	}
 	dataDir := a.dataDir()
 	setup := boxsetup.Input{ConfigPath: a.ConfigPath, DataDir: dataDir}
-	recovered, err := boxsetup.Recover(ctx, setup)
-	if err != nil {
-		return &sandboxapi.BackendRefusal{Code: sandboxapi.ReasonBackendNotSetUp,
-			Backend: sandboxbackend.Box, What: "this setup",
-			Why: "an interrupted Box setup cannot be recovered safely: " + err.Error(),
-			Fix: "Keep the recovery journal and current files. Resolve the reported state, then retry setup."}
-	}
-	if recovered {
-		a.Cfg, err = config.LoadFromFile(a.ConfigPath)
-		if err != nil {
-			return fmt.Errorf("reload the restored config after Box setup recovery: %w", err)
-		}
-		dataDir = a.dataDir()
-		setup.DataDir = dataDir
-	}
 	refuse := func(why, fix string) error {
 		return &sandboxapi.BackendRefusal{
 			Code: sandboxapi.ReasonBackendNotSetUp, What: "this command",

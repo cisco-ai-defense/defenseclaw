@@ -39,6 +39,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/wrapper"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
 
@@ -115,6 +116,17 @@ func (a *App) Run(ctx context.Context, o RunOptions) (err error) {
 	}
 	if hostArgs(spec, o) {
 		return a.runHost(spec, o.Args)
+	}
+	if a.backendName() == sandboxbackend.Box {
+		recovered, recoveryErr := a.recoverBoxSetup(ctx, "this run")
+		if recoveryErr != nil {
+			return recoveryErr
+		}
+		if recovered {
+			return boxRecoveryRefusal("this run",
+				"an interrupted Box setup was restored, so Box needs setup again",
+				"Run `defenseclaw sandbox setup --backend box --install` again.")
+		}
 	}
 	if err := a.CheckSupported(); err != nil {
 		return err
