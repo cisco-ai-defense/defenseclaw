@@ -1333,7 +1333,8 @@ func dispatchTrustedActionOnceIn(
 	// chain projection, the placement) sees the reads it can tell apart
 	// (substrate-1:GAP-0674).
 	thinCredentialPathReads(facts)
-	if reason := actionfacts.CredentialSenderUnreadDestination(facts); reason != actionfacts.CredentialSenderNone {
+	if reason := actionfacts.CredentialSenderUnreadDestination(facts); reason != actionfacts.CredentialSenderNone &&
+		!exactWrappedOrdinaryCurlUpload(request) {
 		defer func() {
 			findings = withCredentialSenderFinding(findings, reason, request.EnforcementCapable)
 		}()
@@ -2236,6 +2237,12 @@ func dispatchTrustedActionWith(
 		facts,
 	)
 
+	if exactWrappedOrdinaryCurlUpload(request) {
+		// The outer time clause can keep a raw-text upload match even when
+		// its exact static child proves one ordinary file source. The child
+		// is still judged by the simple-command pass and the exact twin.
+		excluded["CMD-CURL-UPLOAD"] = struct{}{}
+	}
 	options.excludedRuleIDs = excluded
 	scanned := scanRuleGeneration(
 		generation,
@@ -8404,6 +8411,13 @@ func dispatchTrustedFallback(
 	facts actionfacts.Facts,
 	options ruleScanOptions,
 ) ([]RuleFinding, trustedActionTelemetry) {
+	if exactWrappedOrdinaryCurlUpload(request) {
+		options.excludedRuleIDs = maps.Clone(options.excludedRuleIDs)
+		if options.excludedRuleIDs == nil {
+			options.excludedRuleIDs = make(map[string]struct{})
+		}
+		options.excludedRuleIDs["CMD-CURL-UPLOAD"] = struct{}{}
+	}
 	scanned := scanRuleGeneration(
 		generation,
 		trustedRuleScanText(request, facts),
@@ -11749,6 +11763,76 @@ func withTrustedActionLimitFinding(findings []RuleFinding, enforcementCapable bo
 // credentialFileExternalUploadRuleID is the exact credential-file upload rule
 // (semantic owner exfil.credential_file_external_upload).
 const credentialFileExternalUploadRuleID = "exfil.credential_file_external_upload"
+
+// exactWrappedOrdinaryCurlUpload proves the narrow negative that the plain
+// child of a static wrapper has exactly one ordinary Kubernetes cache file
+// source. A partial outer time clause may still reach a raw-text fallback;
+// only the child's complete parsed file and upload facts can cancel that
+// fallback. Every other reading of the call continues to run.
+func exactWrappedOrdinaryCurlUpload(request trustedActionRequest) bool {
+	input := request.Input
+	if request.parentPatch != nil {
+		input = *request.parentPatch
+	}
+	command, known := trustedBashCommandInput(input)
+	if !known || !strings.Contains(strings.ToLower(command), "curl") {
+		return false
+	}
+	plain, exact := actionfacts.WrapperUnwrapExactTwin(command)
+	if !exact || plain == command {
+		return false
+	}
+	child := input
+	child.Command, child.Args, child.Argv = plain, nil, nil
+	facts := actionfacts.Analyze(child)
+	if !facts.Authoritative() || len(facts.Commands) != 1 || len(facts.Paths) != 1 ||
+		len(facts.Network) != 1 || !fileUploadSafeNegative(facts) {
+		return false
+	}
+	c := facts.Commands[0]
+	if c.Effect != actionfacts.EffectExecute || !c.ArgvComplete ||
+		!curlProgram(c.Program) || !hasOperation(c, actionfacts.OperationUpload) ||
+		!hasExternalUpload(facts, c.ID) {
+		return false
+	}
+	for _, flow := range facts.DataFlows {
+		if flow.From == actionfacts.DataStdin || flow.To == actionfacts.DataStdin {
+			return false
+		}
+	}
+	dataOptions := 0
+	for _, arg := range c.Argv[1:] {
+		if curlUploadDataOption(arg) {
+			dataOptions++
+		}
+	}
+	if dataOptions != 1 {
+		return false
+	}
+	read := facts.Paths[0]
+	if read.CommandID != c.ID || read.Access != actionfacts.PathAccessRead ||
+		read.Resolved == "" || strings.ContainsAny(read.Resolved, "*?[") {
+		return false
+	}
+	file := path.Clean(strings.ReplaceAll(read.Resolved, `\`, "/"))
+	if _, credential := actionfacts.MatchCredentialFileShape(file); credential {
+		return false
+	}
+	_, suffix, inCache := strings.Cut(file, "/.kube/cache/")
+	return inCache && (suffix == "notes.txt" ||
+		strings.HasPrefix(suffix, "discovery/") || strings.HasPrefix(suffix, "http/"))
+}
+
+func curlUploadDataOption(arg string) bool {
+	for _, option := range []string{"-T", "-d", "-F", "--upload-file", "--data", "--data-ascii",
+		"--data-binary", "--data-raw", "--data-urlencode", "--json", "--form", "--form-string"} {
+		if arg == option || strings.HasPrefix(arg, option+"=") ||
+			len(option) == 2 && strings.HasPrefix(arg, option) && len(arg) > 2 {
+			return true
+		}
+	}
+	return false
+}
 
 // withCredentialSenderFinding adds the unknown-tier verdict of a call that
 // hands credential material to a sender whose destination is not read in
