@@ -31,8 +31,9 @@ import urllib.error
 from pathlib import Path
 
 import pytest
+import yaml
 from click.testing import CliRunner
-from defenseclaw import entry, update_notice, upgrade_shim
+from defenseclaw import config as config_module, entry, update_notice, upgrade_shim
 from defenseclaw.commands import cmd_upgrade
 
 from tests.os_view import os_view
@@ -1335,9 +1336,6 @@ def test_upgrade_source_refuses_wrong_sandbox_shape(
     indent = "  " if enterprise else ""
     source = "https://example.invalid/release"
     monkeypatch.setenv("DEFENSECLAW_CONFIG", str(config))
-    import yaml
-
-    from defenseclaw import config as config_module
 
     for block in (wrong, valid):
         config.write_text(
