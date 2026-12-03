@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
@@ -28,6 +29,17 @@ type Options struct {
 	// MasterToken is the configured main API credential. A helper capability
 	// equal to it cannot be minted, even if its random bytes collide.
 	MasterToken string
+}
+
+// activeSecretSession exists only in this process. Records and journals hold
+// profile names, never these values. A restarted daemon has no active session
+// until a new StartRequest supplies the model credential again.
+type activeSecretSession struct {
+	name      string
+	id        string
+	token     string
+	values    map[string]string
+	expiresAt time.Time
 }
 
 type Runtime struct {

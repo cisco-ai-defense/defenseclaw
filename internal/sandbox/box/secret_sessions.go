@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Copyright 2026 Cisco Systems, Inc. and its affiliates
 // SPDX-License-Identifier: Apache-2.0
 
@@ -19,17 +21,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/credplan"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
-
-// activeSecretSession exists only in this process. Records and journals hold
-// profile names, never these values. A restarted daemon has no active session
-// until a new StartRequest supplies the model credential again.
-type activeSecretSession struct {
-	name      string
-	id        string
-	token     string
-	values    map[string]string
-	expiresAt time.Time
-}
 
 const boxHelperCredentialTTL = 15 * time.Minute
 
