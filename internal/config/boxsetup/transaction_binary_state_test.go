@@ -167,3 +167,34 @@ func TestBoxSetupRecoveryRefusesLaterBinaryContent(t *testing.T) {
 		})
 	}
 }
+
+func TestBoxSetupRejectsOversizedRecoveryJournalBeforeWrite(t *testing.T) {
+	in := setupInput(t, true)
+	backupPath := in.ConfigPath + config.ConfigV9BackupSuffix
+	recordPath := config.MigrationV10RecordPath(in.ConfigPath)
+	largeBackup := bytes.Repeat([]byte("b"), 12<<20)
+	largeRecord := bytes.Repeat([]byte("r"), 12<<20)
+	if err := os.WriteFile(backupPath, largeBackup, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(recordPath, largeRecord, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	err := Apply(context.Background(), in)
+	if err == nil || !strings.Contains(err.Error(), "journal exceeds") {
+		t.Fatalf("oversized recovery journal was published: %v", err)
+	}
+	for path, want := range map[string][]byte{
+		in.ConfigPath: []byte(sourceV9), backupPath: largeBackup, recordPath: largeRecord,
+		in.BinaryPath: []byte("old pinned Box"), filepath.Join(in.StageDir, "box"): []byte("new pinned Box"),
+	} {
+		got, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("oversized journal changed %s: %v", path, err)
+		}
+	}
+	journalPath := filepath.Join(in.DataDir, "sandbox", journalName)
+	if _, err := os.Lstat(journalPath); !os.IsNotExist(err) {
+		t.Fatalf("oversized journal was left on disk: %v", err)
+	}
+}
