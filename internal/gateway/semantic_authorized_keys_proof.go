@@ -1266,6 +1266,31 @@ func copyModeLiteralHereString(text string) bool {
 	return rest == "" || strings.IndexByte("\n;&|)", rest[0]) >= 0
 }
 
+// exactPlainTruncateTarget returns the one static target that a plain
+// truncate call writes. It does not interpret a wrapper, shell expansion,
+// redirect, or a second target as proof of an ordinary path.
+func exactPlainTruncateTarget(facts actionfacts.Facts, cwd string) string {
+	if !facts.Authoritative() || len(facts.Commands) != 1 || len(facts.Paths) != 1 {
+		return ""
+	}
+	command, target := facts.Commands[0], facts.Paths[0]
+	if command.Kind != actionfacts.CommandKindProcess || command.Effect != actionfacts.EffectExecute ||
+		command.ControlFlowUncertain || command.ParentCommandID != 0 || len(command.Wrappers) != 0 ||
+		command.Program != "truncate" || !command.ArgvComplete || len(command.Argv) != 3 ||
+		command.Argv[1] != "-s0" || len(command.Arguments) != len(command.Argv) ||
+		len(command.Redirects) != 0 || target.CommandID != command.ID ||
+		target.Access != actionfacts.PathAccessWrite || target.Linked ||
+		!target.Absolute || target.Resolved == "" || target.Value != command.Argv[2] {
+		return ""
+	}
+	for _, argument := range command.Arguments {
+		if argument.Expands {
+			return ""
+		}
+	}
+	return hookpaths.OperandPath(target.Value, cwd)
+}
+
 func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, facts actionfacts.Facts) bool {
 	// The link proof places the links of the call by the hook's folder (its own
 	// walk of the command); a write after a cd is judged by the other readers
@@ -1475,6 +1500,7 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 			clientCWD = filepath.Clean(cwd)
 		}
 	}
+	plainTruncateTarget := exactPlainTruncateTarget(facts, clientCWD)
 	cannotResolveLocally := request.ProtectedHomeHook || request.SkipLocalFilesystemResolution
 	// Judge the Linux guest's root and same-command links in its own
 	// namespace on every POSIX gateway host.
@@ -1869,6 +1895,17 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 			// other, so a protected file reached this way stays protected.
 			if past, found, changed := hookpaths.ResolveWriteTargetPastMissingStepUps(walked); changed {
 				resolved, ok = windowsWalkResult(past), found
+			}
+		}
+		if !ok && plainTruncateTarget != "" && walked == plainTruncateTarget {
+			// An exact truncate cannot create the missing directory before its
+			// dot-dot step. If the remaining path resolves to an ordinary file,
+			// the raw spelling has no protected write that the cleaned spelling
+			// lacks. A link that could not be read keeps the unresolved hold.
+			if past, found, changed := hookpaths.ResolveWriteTargetPastMissingStepUps(walked); changed && found &&
+				!isProtected(past) && !matchesSSHDirectoryCandidate(past) &&
+				hookpaths.ProtectedSSHReach(past, facts.ActiveHome, request.targetMemo) == hookpaths.GradeNone {
+				resolved, ok = windowsWalkResult(past), true
 			}
 		}
 		// An existing link whose target cannot be resolved is still a
