@@ -26,6 +26,7 @@ func carrySameCallLinkSources(result Result, opts Options, command string) Resul
 		return p
 	}
 	aliases := make(map[string]string)
+	removed := make(map[string]bool)
 	maxEffects := opts.maxEffects()
 	type operation struct {
 		command int
@@ -77,7 +78,11 @@ func carrySameCallLinkSources(result Result, opts Options, command string) Resul
 				}
 				if target != "" {
 					forced, _ := staticLinkFlags(command, e.Origin)
-					if _, exists := aliases[name]; !exists || forced {
+					// An unforced ln cannot replace an entry that existed before
+					// this call. A prior unlink in the call may have cleared it.
+					occupied := !forced && !removed[name] && opts.LinkNameExists != nil &&
+						opts.LinkNameExists(e.Target.Path)
+					if _, exists := aliases[name]; !occupied && (!exists || forced) {
 						aliases[name] = target
 					}
 				}
@@ -93,6 +98,11 @@ func carrySameCallLinkSources(result Result, opts Options, command string) Resul
 			if e.Kind == KindWrite && e.Origin.Program == "mv" ||
 				e.Kind == KindDelete && (e.Origin.Program == "rm" || e.Origin.Program == "unlink") {
 				delete(aliases, name)
+			}
+			if e.Kind == KindDelete && (e.Origin.Program == "rm" || e.Origin.Program == "unlink") {
+				removed[name] = true
+			} else if e.Kind == KindWrite || e.Kind == KindAppend {
+				removed[name] = false
 			}
 		}
 		resolve := func(p string) string {
