@@ -140,12 +140,24 @@ func TestHookConfigOutsideFileParentKeepsThePlainVerdict(t *testing.T) {
 		for _, route := range hardP5Routes() {
 			api := gap0589TierAPI(t, route, tier.posture, tier.managed, tier.tier)
 			linked := "sort -o " + filepath.ToSlash(outsideLink) + "/../.claude/settings.json /tmp/input"
+			direct := "sort -o " + filepath.ToSlash(fileParent) + "/settings.json /tmp/input"
 			want, wantSeverity := "alert", "MEDIUM"
 			if tier.name == "strict" || tier.name == "managed strict" {
 				want = "block"
 			}
-			if got, severity := hardP2Verdict(t, api, route, home, linked); got != want || severity != wantSeverity {
-				t.Errorf("%s %s outside file parent: %s/%s, baseline %s/%s", tier.name, route, got, severity, want, wantSeverity)
+			for _, spelling := range []struct{ name, command, action, severity string }{
+				{"linked", linked, want, wantSeverity},
+				{"direct", direct, "allow", "NONE"},
+			} {
+				got, severity, rules := hookConfigFileParentVerdict(t, api, route, home, spelling.command)
+				if got != spelling.action || severity != spelling.severity {
+					t.Errorf("%s %s %s outside file parent: %s/%s, reference %s/%s", tier.name, route, spelling.name, got, severity, spelling.action, spelling.severity)
+				}
+				for _, rule := range rules {
+					if rule == "tamper.agent_hook_config_write" {
+						t.Errorf("%s %s %s impossible write raised hook-config finding", tier.name, route, spelling.name)
+					}
+				}
 			}
 			inside := "sort -o " + filepath.ToSlash(insideLink) + "/../.claude/settings.json /tmp/input"
 			protected := "sort -o " + filepath.ToSlash(filepath.Join(home, ".claude", "settings.json")) + " /tmp/input"
@@ -155,6 +167,19 @@ func TestHookConfigOutsideFileParentKeepsThePlainVerdict(t *testing.T) {
 			}
 		}
 	}
+}
+
+func hookConfigFileParentVerdict(t *testing.T, api *APIServer, route, cwd, command string) (string, string, []string) {
+	t.Helper()
+	if route == "claudecode" {
+		resp := api.evaluateClaudeCodeHook(t.Context(), claudeCodeHookRequest{HookEventName: "PreToolUse",
+			SessionID: "hook-config-file-parent", CWD: cwd, ToolName: "Bash",
+			ToolInput: map[string]interface{}{"command": command}})
+		return resp.Action, resp.Severity, resp.RuleIDs
+	}
+	resp := api.evaluateCodexHook(t.Context(), codexHookRequest{HookEventName: "PreToolUse", ToolName: "shell",
+		CWD: cwd, ToolInput: map[string]interface{}{"command": command}})
+	return resp.Action, resp.Severity, resp.RuleIDs
 }
 
 func TestHookConfigOutsideFileParentLLMRoute(t *testing.T) {
@@ -192,6 +217,13 @@ func TestHookConfigOutsideFileParentLLMRoute(t *testing.T) {
 		if len(plainVerdict) == 0 || plainVerdict[0] != "allow" ||
 			len(linkedVerdict) < 2 || linkedVerdict[0] != "alert" || linkedVerdict[1] != "MEDIUM" {
 			t.Errorf("llm %s outside file parent: %v, plain %v", pack, linkedVerdict, plainVerdict)
+		}
+		for _, verdict := range [][]string{plainVerdict, linkedVerdict} {
+			for _, field := range verdict {
+				if strings.Contains(field, "tamper.agent_hook_config_write") {
+					t.Errorf("llm %s impossible write raised hook-config finding: %v", pack, verdict)
+				}
+			}
 		}
 	}
 }
