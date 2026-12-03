@@ -11295,6 +11295,31 @@ func withRaiseOnlyTwinFindings(findings, twin []RuleFinding) []RuleFinding {
 	return findings
 }
 
+// withWindowsWrappedCopyCatalogGrade keeps the old path catalog grade when
+// Windows dialect inference supplies a lower advisory child reading. It adds
+// detection-only evidence only for a credential path the wrapped call has
+// already proved; the inferred child remains the sole source of new action
+// proof. A plain copy of an ordinary file has no such matching path proof.
+func withWindowsWrappedCopyCatalogGrade(findings, catalog []RuleFinding) []RuleFinding {
+	for _, grade := range catalog {
+		if !strings.HasPrefix(canonicalTrustedRuleID(grade.RuleID), "PATH-") ||
+			findingEnforcementRank(grade) != 1 {
+			continue
+		}
+		key := trustedActionFindingKey(grade.RuleID)
+		index := slices.IndexFunc(findings, func(f RuleFinding) bool {
+			return trustedActionFindingKey(f.RuleID) == key
+		})
+		if index < 0 || guardrailSeverityRank(grade.Severity) <= guardrailSeverityRank(findings[index].Severity) {
+			continue
+		}
+		grade.Proof = grade.Proof.Record()
+		grade.floorRaiseOnly = true
+		findings = append(findings, grade)
+	}
+	return findings
+}
+
 // foldsAStrongerEffectFinding reports that f, a 1.0.10 finding, would fold
 // an effects-lane finding of findings (decide.FoldsIntoLegacy, the fold the
 // call list gets last) that is stronger than f: by enforcement, or by

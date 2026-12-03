@@ -1267,6 +1267,19 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 		// A wrapper read only with words that may expand, a shell STRING, a
 		// moved folder and the writer sink grammar keep the call readings.
 		findings = withRaiseOnlyTwinFindings(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient))
+		if action.windowsShellDialect && action.Input.DialectHint == "" && twin.Input.DialectHint != "" {
+			// The inferred Windows dialect supplies the child's action proof.
+			// A static copy can also have a higher catalog path grade in the
+			// original POSIX reading. Retain that grade only for a credential
+			// path already proved by the wrapped call.
+			catalogTwin := twin
+			catalogTwin.Input.DialectHint = ""
+			if slices.ContainsFunc(actionfacts.Analyze(catalogTwin.Input).Commands, func(c actionfacts.CommandFact) bool {
+				return c.Effect == actionfacts.EffectExecute && hasOperation(c, actionfacts.OperationCopy)
+			}) {
+				findings = withWindowsWrappedCopyCatalogGrade(findings, trustedToolCallFindingsOf(ctx, catalogTwin, mcpServer, secureClient))
+			}
+		}
 	}
 	if claims != nil && (claims.cut || twinsCut) {
 		// Its kit claims were cut: a word or argument past the cut may
