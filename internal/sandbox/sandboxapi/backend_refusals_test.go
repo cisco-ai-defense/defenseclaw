@@ -110,8 +110,8 @@ func TestSetUpBackends(t *testing.T) {
 	}
 	box := config.DefaultConfig()
 	box.Sandbox.Backend = sandboxbackend.Box
-	if got := SetUpBackends(box); got != nil {
-		t.Errorf("Box without a registered runtime: SetUpBackends = %v; want none", got)
+	if got := SetUpBackends(box); !slices.Equal(got, []string{sandboxbackend.OpenShell}) {
+		t.Errorf("Box without a registered runtime: SetUpBackends = %v; want OpenShell only", got)
 	}
 	if refusal := CheckBackend(sandboxbackend.Box, SetUpBackends(box), false, ""); refusal == nil || refusal.Code != ReasonBackendNotSetUp {
 		t.Errorf("Box before runtime registration = %v; want backend_not_set_up", refusal)
