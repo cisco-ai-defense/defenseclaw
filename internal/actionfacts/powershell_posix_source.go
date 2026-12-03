@@ -92,7 +92,7 @@ func PowerShellPOSIXSources(facts Facts) []PowerShellPOSIXSource {
 
 func powerShellPOSIXRelativeScript(operand string) bool {
 	operand = strings.ReplaceAll(operand, `\`, "/")
-	return !strings.HasPrefix(operand, "/") && !(len(operand) >= 2 && operand[1] == ':')
+	return !strings.HasPrefix(operand, "/") && (len(operand) < 2 || operand[1] != ':')
 }
 
 func powerShellPOSIXEarlierFolderChange(facts Facts, launch CommandFact) bool {
