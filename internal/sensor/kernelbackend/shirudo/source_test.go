@@ -206,6 +206,8 @@ func TestSourceReadsShieldWhenNativePlaneIsUnavailable(t *testing.T) {
 	}
 	cov := src.Coverage()
 	if cov.Backend == nil || cov.Backend.Kind != plane.BackendShirudo || cov.Backend.EventsLost != 3 || !cov.Backend.LossKnown ||
+		!slices.Contains(cov.Kinds, plane.KindFileRead) || !slices.Contains(cov.Kinds, plane.KindFileWrite) ||
+		slices.Contains(cov.MissingKinds, plane.KindFileRead) || slices.Contains(cov.MissingKinds, plane.KindFileWrite) ||
 		!strings.Contains(cov.Backend.FallbackReason, "cn_proc and fanotify unavailable") ||
 		!strings.Contains(strings.Join(cov.Limitations, " "), "cn_proc and fanotify unavailable") {
 		t.Fatalf("degraded native coverage is not named: %+v", cov)
