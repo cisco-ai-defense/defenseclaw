@@ -114,7 +114,7 @@ const paramsEnvelopeDepth = 4
 // reads as {"method": "tools/call", "command": TEXT, "id": 1}; a program
 // beside a list in params as the spawn call it is), at the top level or in
 // the one envelope the reader reads in the object (input, parameters,
-// request), a params object in it unwrapped too. A params value that is not
+// request, or an args object), a params object in it unwrapped too. A params value that is not
 // an object (a command text), or whose members a member beside it names
 // again, is read alone.
 func paramsEnvelopeArgs(raw json.RawMessage) (json.RawMessage, bool) {
@@ -135,7 +135,11 @@ func paramsEnvelopeArgsAt(raw json.RawMessage, depth int) (json.RawMessage, bool
 		case strings.ToLower(key) == paramsEnvelopeKey:
 			params = append(params, key)
 		default:
-			if field, _ := actionfacts.ReadArgumentField(key); field == "nested" {
+			// The reader reads into an envelope field and into an args
+			// object ({"args": {"params": {...}}}, rel-1-0-10:GAP-2742); an
+			// args list is an argv.
+			field, _ := actionfacts.ReadArgumentField(key)
+			if field == "nested" || field == "args" && bytes.HasPrefix(bytes.TrimSpace(object[key]), []byte("{")) {
 				envelopes = append(envelopes, key)
 			}
 		}

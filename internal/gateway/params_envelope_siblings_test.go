@@ -15,7 +15,8 @@ import (
 // rel-1-0-10:GAP-2647: a generic tool call that gives its command in a params
 // object is judged by the command it gives whatever sits beside params (a
 // JSON-RPC request: method, id, jsonrpc; a spawn program beside a list in
-// params) and in an envelope the reader reads ({"input": {"params": ...}}).
+// params) and in an envelope the reader reads ({"input": {"params": ...}},
+// {"args": {"params": ...}}, rel-1-0-10:GAP-2742).
 // A write onto the SSH authorized keys file, DefenseClaw state or an agent
 // hook file, the control commands and the root delete get at least the
 // verdict of the params object alone, in every tier, never a clean allow,
@@ -61,6 +62,8 @@ func TestParamsBesideOtherMembersKeepsTheParamsVerdict(t *testing.T) {
 			{"text+id", map[string]any{"params": textParams, "id": 1}, sole},
 			{"input-params-text", map[string]any{"input": map[string]any{"params": textParams}}, sole},
 			{"input-params-text+id", map[string]any{"input": map[string]any{"params": textParams, "id": 1}}, sole},
+			{"args-params-text", map[string]any{"args": map[string]any{"params": textParams}}, sole},
+			{"args-rpc-text", map[string]any{"args": map[string]any{"method": "tools/call", "params": textParams}}, sole},
 			{"rpc-spawn", map[string]any{"method": "run", "params": spawnParams}, map[string]any{"params": spawnParams}},
 			{"file+params", map[string]any{"file": w[0], "params": map[string]any{"args": w[1:]}}, map[string]any{"params": fileParams}},
 		}
@@ -70,6 +73,7 @@ func TestParamsBesideOtherMembersKeepsTheParamsVerdict(t *testing.T) {
 		{"method": "tools/call", "params": map[string]any{"command": "git status"}, "id": 2},
 		{"params": map[string]any{"command": "npm test"}, "id": 3},
 		{"input": map[string]any{"params": map[string]any{"command": "ls -la"}}},
+		{"args": map[string]any{"params": map[string]any{"command": "git status"}}},
 		{"file": "git", "params": map[string]any{"args": []string{"status"}}},
 		{"method": "run", "params": map[string]any{"command": "cat", "args": []string{hook}}},
 	}
