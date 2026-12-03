@@ -522,9 +522,9 @@
       "since": "1.0.10"
     },
     {
-      "name": "DEFENSECLAW_TEST_GAP1733_LOCALSYSTEM_CHILD",
+      "name": "DEFENSECLAW_TEST_LOCALSYSTEM_CHILD",
       "category": "test_fixture",
-      "purpose": "Marks the LocalSystem child run that the elevated Windows test TestGAP1733PerUserInstallFoldersWithTheirOwnDACLAreSkipped starts, so the child runs the per-user install folder checks as LocalSystem.",
+      "purpose": "Marks the LocalSystem child run that the elevated Windows test TestPerUserInstallFoldersWithTheirOwnDACLAreSkipped starts, so the child runs the per-user install folder checks as LocalSystem.",
       "default": "unset",
       "accepted_values": [
         "1",
@@ -535,16 +535,16 @@
       "managed": "ignore",
       "consumers": [
         {
-          "location": "internal/enterprisehooks/target_runtime_peruser_dacl_gap1733_windows_test.go",
-          "description": "TestGAP1733PerUserInstallFoldersWithTheirOwnDACLAreSkipped sets it on the LocalSystem child process it starts"
+          "location": "internal/enterprisehooks/target_runtime_peruser_dacl_windows_test.go",
+          "description": "TestPerUserInstallFoldersWithTheirOwnDACLAreSkipped sets it on the LocalSystem child process it starts"
         }
       ],
       "since": "1.0.11"
     },
     {
-      "name": "DEFENSECLAW_TEST_GAP1885_CHILD_DATA_DIR",
+      "name": "DEFENSECLAW_TEST_GUARDIAN_CHILD_DATA_DIR",
       "category": "test_fixture",
-      "purpose": "Data folder of the second guardian state writer that the Windows test TestGAP1885SecondGuardianWriterWaitsForTheFirst starts as a child process; the child writes the guardian state of that folder.",
+      "purpose": "Data folder of the second guardian state writer that the Windows test TestSecondGuardianWriterWaitsForTheFirst starts as a child process; the child writes the guardian state of that folder.",
       "default": "unset",
       "accepted_values": [
         "test-defined absolute path",
@@ -555,16 +555,16 @@
       "managed": "ignore",
       "consumers": [
         {
-          "location": "internal/cli/enterprise_hooks_guardian_state_lock_gap1885_windows_test.go",
-          "description": "TestGAP1885SecondGuardianWriterWaitsForTheFirst sets it on the child it starts; TestGAP1885GuardianStateChildWriter reads it"
+          "location": "internal/cli/enterprise_hooks_guardian_state_lock_windows_test.go",
+          "description": "TestSecondGuardianWriterWaitsForTheFirst sets it on the child it starts; TestGuardianStateChildWriter reads it"
         }
       ],
       "since": "1.0.11"
     },
     {
-      "name": "DEFENSECLAW_TEST_GAP1885_CHILD_STARTED",
+      "name": "DEFENSECLAW_TEST_GUARDIAN_CHILD_STARTED",
       "category": "test_fixture",
-      "purpose": "File the child guardian state writer of the Windows test TestGAP1885SecondGuardianWriterWaitsForTheFirst writes its process id to, so the parent knows the child has started.",
+      "purpose": "File the child guardian state writer of the Windows test TestSecondGuardianWriterWaitsForTheFirst writes its process id to, so the parent knows the child has started.",
       "default": "unset",
       "accepted_values": [
         "test-defined absolute path",
@@ -575,16 +575,16 @@
       "managed": "ignore",
       "consumers": [
         {
-          "location": "internal/cli/enterprise_hooks_guardian_state_lock_gap1885_windows_test.go",
-          "description": "TestGAP1885SecondGuardianWriterWaitsForTheFirst sets it on the child it starts; TestGAP1885GuardianStateChildWriter writes its pid there"
+          "location": "internal/cli/enterprise_hooks_guardian_state_lock_windows_test.go",
+          "description": "TestSecondGuardianWriterWaitsForTheFirst sets it on the child it starts; TestGuardianStateChildWriter writes its pid there"
         }
       ],
       "since": "1.0.11"
     },
     {
-      "name": "DEFENSECLAW_TEST_GAP1911_FOLDER",
+      "name": "DEFENSECLAW_TEST_ADMIN_PLUGIN_FOLDER",
       "category": "test_fixture",
-      "purpose": "Folder of the Administrators-owned plugin tree that the elevated Windows test TestGAP1911AdministratorsOwnedFolderInTheProfileKeepsItsCommandWhenNotElevated hands to the filtered-token child process it starts, so the child judges that folder without elevation.",
+      "purpose": "Folder of the Administrators-owned plugin tree that the elevated Windows test TestAdministratorsOwnedFolderInTheProfileKeepsItsCommandWhenNotElevated hands to the filtered-token child process it starts, so the child judges that folder without elevation.",
       "default": "unset",
       "accepted_values": [
         "test-defined absolute path",
@@ -596,7 +596,7 @@
       "consumers": [
         {
           "location": "internal/gateway/connector/plugin_custody_admin_scope_windows_test.go",
-          "description": "TestGAP1911AdministratorsOwnedFolderInTheProfileKeepsItsCommandWhenNotElevated sets it on the filtered-token child it starts; the child reads it and judges the folder"
+          "description": "TestAdministratorsOwnedFolderInTheProfileKeepsItsCommandWhenNotElevated sets it on the filtered-token child it starts; the child reads it and judges the folder"
         }
       ],
       "since": "1.0.11"
@@ -7033,7 +7033,7 @@
       "security_note": "Unix managed-runtime writer identity — a misconfigured value silently drops trust for the real service account. Change only in coordinated custom-packaging setups; never expose to per-user shells."
     },
     {
-      "name": "DEFENSECLAW_UPDATE_GAP2473",
+      "name": "DEFENSECLAW_UPDATE_CREDENTIAL_SEARCH_CELLS",
       "category": "test_fixture",
       "purpose": "Rewrites the pinned verdict table of every credential-file search and plain read instead of comparing against it. The diff to the released table is reviewed with the change.",
       "default": "unset",
@@ -7046,7 +7046,7 @@
       "managed": "ignore",
       "consumers": [
         {
-          "location": "internal/gateway/gap2473_credential_search_cells_test.go",
+          "location": "internal/gateway/credential_search_cells_test.go",
           "description": "Rewrites the credential search cell table"
         }
       ],
