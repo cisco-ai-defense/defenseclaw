@@ -334,7 +334,7 @@ func (r *actionReadOperands) contentLeavesInFile(stmt *syntax.Stmt, start, end i
 // readCopyDestinationIsPlain reports a destination of a cp or dd copy of
 // the keys file (source) that is a plain file: on disk a regular file or a
 // new name in a real folder, the folder followed through its links (a fifo,
-// a socket, a device or a link keeps the reading), and, as written and as
+// a socket, a device, a link or a second hard link keeps the reading), and, as written and as
 // the links place it, no file a login, a scheduler, the desktop or the
 // system runs or reads settings from (readCopyDestinationPersists). A copy
 // into a folder is judged by the file it writes there
@@ -355,7 +355,9 @@ func readCopyDestinationIsPlain(target, cwd, source string) bool {
 		target = filepath.Join(target, filepath.Base(source))
 		info, err = pathLstat(target)
 	}
-	if err == nil && !info.Mode().IsRegular() || err != nil && !errors.Is(err, fs.ErrNotExist) {
+	// A destination with a second hard link writes that other name too, a
+	// startup file among them (rel-1-0-10:GAP-2957).
+	if err == nil && (!info.Mode().IsRegular() || linkCount(target, info) > 1) || err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
 	parent, err := pathEvalSymlinks(filepath.Dir(target))
@@ -429,6 +431,20 @@ func actionExecRebindsOutput(file *syntax.File, home string) bool {
 	if file == nil {
 		return false
 	}
+	// The descriptors a redirect of the script writes to (>&3, 1>&4): an
+	// exec that opens one of them into a file sends that output there. A
+	// dynamic target (>&$fd) may be any of them (rel-1-0-10:GAP-2954).
+	used, anyUsed := map[string]bool{}, false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if redirect, isRedirect := node.(*syntax.Redirect); isRedirect && redirect.Op == syntax.DplOut && redirect.Word != nil {
+			if target, static := StaticWord(redirect.Word, home); static {
+				used[target] = true
+			} else {
+				anyUsed = true
+			}
+		}
+		return true
+	})
 	found := false
 	syntax.Walk(file, func(node syntax.Node) bool {
 		if found {
@@ -458,7 +474,22 @@ func actionExecRebindsOutput(file *syntax.File, home string) bool {
 		for _, redirect := range stmt.Redirs {
 			switch redirect.Op {
 			case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob, syntax.DplOut, syntax.RdrInOut:
-				if !actionDiscardRedirect(redirect, home) {
+				if actionDiscardRedirect(redirect, home) {
+					continue
+				}
+				// Only the output a later reader prints moves: standard
+				// output (fd 1, &>), or a descriptor the script writes to.
+				// exec 2>f, exec 3<>f and exec <>f leave cat KEYS on
+				// standard output (GAP-2954); a named {fd} counts.
+				fd := "1"
+				if redirect.Op == syntax.RdrInOut {
+					fd = "0"
+				}
+				if redirect.N != nil {
+					fd = redirect.N.Value
+				}
+				numbered := fd != "" && strings.Trim(fd, "0123456789") == ""
+				if redirect.Op == syntax.RdrAll || redirect.Op == syntax.AppAll || fd == "1" || !numbered || anyUsed || used[fd] {
 					found = true
 					return false
 				}

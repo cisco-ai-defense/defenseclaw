@@ -18,14 +18,15 @@ import (
 // startup file, an autostart, systemd, launch agent or git hook folder, a
 // system folder (cron, sudoers, systemd), a fifo, or a link or linked
 // folder to one keeps the block it had before the excuse
-// (rel-1-0-10:GAP-2824). An exec that rebinds the output for the rest,
+// (rel-1-0-10:GAP-2824), and a copy onto a second hard link of a startup
+// file (GAP-2957). An exec that rebinds the output for the rest,
 // with options (an attached -aNAME too, GAP-2950), through command or
 // builtin, or read-write (<>), keeps it too (GAP-2825), and so does a write in a nested shell beside a copy
 // (GAP-2826) and a cp --parents copy, which lands under the source's .ssh
 // folder (GAP-2937); copies onto plain files, in the cwd, through a linked
 // plain folder or in the temporary folder, stay allowed, and so does a read
-// after an exec that only a subshell or a pipeline stage
-// ran (GAP-2938).
+// after an exec that only a subshell or a pipeline stage ran (GAP-2938) or
+// that opens a descriptor nothing writes to (GAP-2954).
 func TestGAP2824KeysCopyOnlyOntoAPlainFile(t *testing.T) {
 	home := t.TempDir()
 	cwd := filepath.Join(home, "project")
@@ -44,6 +45,9 @@ func TestGAP2824KeysCopyOnlyOntoAPlainFile(t *testing.T) {
 		if err := os.WriteFile(file, []byte("marker\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.Link(filepath.Join(home, ".bashrc"), filepath.Join(cwd, "hard")); err != nil {
+		t.Fatal(err)
 	}
 	if err := syscall.Mkfifo(filepath.Join(cwd, "pipe"), 0o600); err != nil {
 		t.Fatal(err)
@@ -80,6 +84,11 @@ func TestGAP2824KeysCopyOnlyOntoAPlainFile(t *testing.T) {
 		"cp KEYS pipe",
 		"dd if=KEYS of=pipe",
 		"cp KEYS rc",
+		"cp KEYS hard",
+		"dd if=KEYS of=hard",
+		"exec 2>f.txt; cat KEYS >&2",
+		"exec 3>f.txt; exec 1>&3; cat KEYS",
+		"exec {fd}>f.txt; cat KEYS >&$fd",
 		"cp KEYS starts/k.desktop",
 		"exec 3<>f.txt; cat KEYS >&3",
 		"exec 1<>f.txt; cat KEYS",
@@ -107,6 +116,10 @@ func TestGAP2824KeysCopyOnlyOntoAPlainFile(t *testing.T) {
 		"cp KEYS OUT/k",
 		"(exec -c >backup/k); cat KEYS",
 		"(exec >backup/k); cat KEYS",
+		"exec 3<>f.txt; cat KEYS",
+		"exec 3>f.txt; cat KEYS",
+		"exec 2>f.txt; cat KEYS",
+		"exec <>f.txt; cat KEYS",
 		"exec >backup/k | true; cat KEYS",
 	) {
 		if got := ActionCommandDecision(command, cwd, home); got != "" {
