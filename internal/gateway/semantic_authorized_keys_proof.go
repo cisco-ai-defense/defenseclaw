@@ -1342,6 +1342,9 @@ func exactPlainStepUpWriterTarget(command string) (target, directory string) {
 		return "", ""
 	}
 	if program, writeTarget := plainStepUpCallTarget(stmt); writeTarget != "" && program != "mkdir" {
+		if !hookpaths.DotDotWalkWithinBound(writeTarget) {
+			return "", ""
+		}
 		return writeTarget, ""
 	}
 	if len(stmt.Redirs) != 0 {
@@ -1367,6 +1370,9 @@ func exactPlainStepUpWriterTarget(command string) (target, directory string) {
 		if !linked || filepath.Clean(directory) != linkTarget {
 			return "", ""
 		}
+	}
+	if !hookpaths.DotDotWalkWithinBound(target) {
+		return "", ""
 	}
 	return target, directory
 }
