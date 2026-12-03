@@ -456,6 +456,19 @@ func windowsExactWrapper(source string, dialect windowsDialect) (windowsWrapper,
 	return windowsWrapper{}, false
 }
 
+// A dollar without a variable, braced variable, or subexpression after it is
+// literal in a PowerShell expandable string.
+func powerShellDollarStartsExpansion(runes []rune, i int) bool {
+	if i+1 >= len(runes) {
+		return false
+	}
+	switch runes[i+1] {
+	case '{', '(', '$', '^':
+		return true
+	}
+	return powerShellVariableNameStart(string(runes[i+1]))
+}
+
 func windowsLex(source string, dialect windowsDialect, out *parseOutput) ([]windowsLexeme, bool) {
 	lexemes := make([]windowsLexeme, 0, min(len(source)/4+1, maxWindowsTokens))
 	var value strings.Builder
@@ -604,7 +617,8 @@ func windowsLex(source string, dialect windowsDialect, out *parseOutput) ([]wind
 				}
 				continue
 			}
-			if dialect == windowsPowerShell && quote == '"' && r == '$' {
+			if dialect == windowsPowerShell && quote == '"' && r == '$' &&
+				powerShellDollarStartsExpansion(runes, i) {
 				wordExpands = true
 				out.markPartial(IssueDynamicWord)
 			}

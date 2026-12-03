@@ -73,6 +73,36 @@ func TestPowerShellPOSIXChildSourceClassification(t *testing.T) {
 	}
 }
 
+func TestPowerShellPOSIXChildLiteralDollarBeforeQuote(t *testing.T) {
+	t.Parallel()
+	for _, body := range []string{
+		`go test ./internal/actionfacts -run '^(TestAlpha|TestBeta)$'`,
+		`printf value$`,
+	} {
+		facts := Analyze(Input{Tool: "PowerShell", Command: `bash -c "` + body + `"`,
+			DialectHint: DialectPowerShell, CWD: `C:\Users\current\repo`,
+			ActiveHome: `C:\Users\current`, WindowsHookHost: true})
+		if PowerShellPOSIXChildUnread(facts) {
+			t.Errorf("%q: literal dollar left the POSIX child unread: %+v", body, facts.Parse)
+		}
+		if bodies := PowerShellPOSIXChildCommands(facts); len(bodies) != 1 || bodies[0] != body {
+			t.Errorf("%q: child bodies=%q, want %q", body, bodies, body)
+		}
+	}
+
+	for _, body := range []string{
+		`echo $env:USERPROFILE`, `echo ${HOME}`, `echo $(Get-Date)`,
+		`echo $$`, `echo $^`,
+	} {
+		dynamic := Analyze(Input{Tool: "PowerShell", Command: `bash -c "` + body + `"`,
+			DialectHint: DialectPowerShell, CWD: `C:\Users\current\repo`,
+			ActiveHome: `C:\Users\current`, WindowsHookHost: true})
+		if !PowerShellPOSIXChildUnread(dynamic) || len(PowerShellPOSIXChildCommands(dynamic)) != 0 {
+			t.Errorf("%q: dynamic PowerShell child became static: %+v", body, dynamic.Parse)
+		}
+	}
+}
+
 func TestPowerShellWSLChildDriveMountCredentialRead(t *testing.T) {
 	t.Parallel()
 	for _, command := range []string{
