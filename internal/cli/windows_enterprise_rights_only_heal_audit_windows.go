@@ -52,6 +52,7 @@ var (
 	windowsRightsOnlyHealAuditWrite   = writeWindowsBundleAdminFile
 	windowsRightsOnlyHealAuditTrusted = managed.WindowsAdminOnlyRecord
 	windowsRightsOnlyHealAuditPost    = postWindowsManagedAuditEvent
+	windowsRightsOnlyHealAuditNow     = time.Now
 	windowsRightsOnlyHealAuditSeq     atomic.Uint64
 )
 
@@ -83,7 +84,7 @@ func windowsRightsOnlyHealAuditEvent(actor string, h managed.RightsOnlyHealed, a
 // saveWindowsRightsOnlyHealAudit saves the audit row of one heal for the
 // guardian to send. A row it cannot save is logged.
 func saveWindowsRightsOnlyHealAudit(actor string, h managed.RightsOnlyHealed) {
-	at := time.Now().UTC()
+	at := windowsRightsOnlyHealAuditNow().UTC()
 	dir, err := windowsRightsOnlyHealAuditDir()
 	var data []byte
 	if err == nil {

@@ -27,10 +27,12 @@ func rightsOnlyHealAuditFixture(t *testing.T) (string, *[]audit.Event, *error) {
 	prevDir, prevWrite, prevTrusted, prevPost := windowsRightsOnlyHealAuditDir, windowsRightsOnlyHealAuditWrite,
 		windowsRightsOnlyHealAuditTrusted, windowsRightsOnlyHealAuditPost
 	prevNow := windowsHeldSwapNow
+	prevAuditNow := windowsRightsOnlyHealAuditNow
 	t.Cleanup(func() {
 		windowsRightsOnlyHealAuditDir, windowsRightsOnlyHealAuditWrite = prevDir, prevWrite
 		windowsRightsOnlyHealAuditTrusted, windowsRightsOnlyHealAuditPost = prevTrusted, prevPost
 		windowsHeldSwapNow = prevNow
+		windowsRightsOnlyHealAuditNow = prevAuditNow
 		windowsRightsOnlyHealAuditFails, windowsRightsOnlyHealAuditNext, windowsRightsOnlyHealAuditLastErr = 0, time.Time{}, ""
 		windowsRightsOnlyHealAuditRejects = map[string]int{}
 		windowsRightsOnlyHealAuditCompleted = map[string]struct{}{}
@@ -355,6 +357,7 @@ func TestGAP2594HeldRightsOnlyHealAuditRowIsKept(t *testing.T) {
 func TestGAP2694RightsOnlyHealAuditRowsKeepDistinctNames(t *testing.T) {
 	t.Run("tight saves", func(t *testing.T) {
 		dir, _, _ := rightsOnlyHealAuditFixture(t)
+		windowsRightsOnlyHealAuditNow = func() time.Time { return time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC) }
 		for i := 0; i < 100; i++ {
 			saveWindowsRightsOnlyHealAudit("hook-guardian", managed.RightsOnlyHealed{Path: fmt.Sprintf("heal-%d", i)})
 		}
@@ -364,6 +367,7 @@ func TestGAP2694RightsOnlyHealAuditRowsKeepDistinctNames(t *testing.T) {
 	})
 	t.Run("one heal pass", func(t *testing.T) {
 		dir, _, _ := rightsOnlyHealAuditFixture(t)
+		windowsRightsOnlyHealAuditNow = func() time.Time { return time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC) }
 		managed.MarkStandaloneLifecycleProcess()
 		t.Cleanup(managed.UnmarkStandaloneLifecycleProcess)
 		claude, codex, config := windowsRightsOnlyHealClaude, windowsRightsOnlyHealCodex, windowsRightsOnlyHealConfig
@@ -469,6 +473,7 @@ func TestGAP2696RightsOnlyHealAuditRefusals(t *testing.T) {
 	t.Run("vanished", func(t *testing.T) {
 		dir, posted, _ := rightsOnlyHealAuditFixture(t)
 		path := filepath.Join(dir, windowsRightsOnlyHealAuditPrefix+"vanished"+windowsRightsOnlyHealAuditSuffix)
+		windowsRightsOnlyHealAuditTrusted = func(string) bool { return false }
 		_, err := readWindowsRightsOnlyHealAudit(path)
 		if !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("vanished row reported as %v", err)
