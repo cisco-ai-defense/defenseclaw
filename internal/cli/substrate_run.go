@@ -490,6 +490,14 @@ func substrateFirst(v ...string) string {
 // to it. When anything after the create fails the half-made actor is
 // deleted, so a failed run leaves nothing behind.
 func substrateCreate(ctx context.Context, cmd *cobra.Command, s *substrateSession, t substrateRunTarget, f *substrateRunFlags, req api.CreateRequest, project string) (a api.Actor, err error) {
+	return substrateCreateWith(ctx, cmd, s, t, f, req, project, substrateUploadFolder, substrateRegistryFiles)
+}
+
+// substrateCreateWith keeps the post-upload boundary observable in tests.
+func substrateCreateWith(ctx context.Context, cmd *cobra.Command, s *substrateSession, t substrateRunTarget, f *substrateRunFlags, req api.CreateRequest, project string,
+	upload func(context.Context, *cobra.Command, *substrateSession, api.Actor, *workspace.PreparedUpload) error,
+	registries func(context.Context, *cobra.Command, *substrateSession, api.Actor),
+) (a api.Actor, err error) {
 	w := cmd.ErrOrStderr()
 	req.Profile, req.Template, req.Connector = t.profile, t.template, t.connName
 	// Substrate's egress caches an actor's identity token by name, so a new
@@ -598,7 +606,7 @@ func substrateCreate(ctx context.Context, cmd *cobra.Command, s *substrateSessio
 	}()
 	substrateGitRewriteAtStart(ctx, cmd, s, a, f)
 	if prepared != nil {
-		err = substrateUploadFolder(ctx, cmd, s, a, prepared)
+		err = upload(ctx, cmd, s, a, prepared)
 		if f.stageOnce && f.staged != nil {
 			f.staged.Close()
 			f.staged = nil
@@ -614,7 +622,7 @@ func substrateCreate(ctx context.Context, cmd *cobra.Command, s *substrateSessio
 	}
 	// Before the agent starts (attach or the task does that): the registry
 	// placeholders of the bindings in its policy (B1 2.6, S7).
-	substrateRegistryFiles(ctx, cmd, s, a)
+	registries(ctx, cmd, s, a)
 	return a, nil
 }
 
