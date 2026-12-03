@@ -62,6 +62,66 @@ func TestPathHasSymlinkStopsAtVolumeRoot(t *testing.T) {
 	}
 }
 
+func TestCompileFilesRejectsUntrustedBoxLayout(t *testing.T) {
+	eff := resolvedNetwork(t, "balanced", "codex")
+	for _, tc := range []struct {
+		name string
+		edit func(*testing.T, *FilePlan)
+	}{
+		{"Box trusted directory renamed", func(t *testing.T, p *FilePlan) {
+			p.BoxDir = filepath.Join(filepath.Dir(p.BoxDir), "other-view")
+		}},
+		{"private directory moved", func(t *testing.T, p *FilePlan) {
+			p.PrivateDir = filepath.Join(filepath.Dir(p.PrivateDir), "other-private")
+		}},
+		{"workspace reaches agent state under custom data root", func(t *testing.T, p *FilePlan) {
+			p.DataDir = t.TempDir()
+			p.Workspace = filepath.Join(filepath.Dir(p.BoxDir), "agent")
+			p.Protected = []string{filepath.Join(p.Workspace, ".claude")}
+		}},
+		{"home outside agent state", func(t *testing.T, p *FilePlan) {
+			p.SandboxHome = filepath.Join(p.OperatorHome, "other-home")
+		}},
+		{"hook failures outside agent state", func(t *testing.T, p *FilePlan) {
+			p.HookFailures = filepath.Join(p.OperatorHome, "other-hooks")
+		}},
+		{"home contains hook failures", func(t *testing.T, p *FilePlan) {
+			p.HookFailures = filepath.Join(p.SandboxHome, "hook-failures")
+		}},
+		{"executable in Box trusted state under custom data root", func(t *testing.T, p *FilePlan) {
+			p.DataDir = t.TempDir()
+			program := filepath.Join(p.BoxDir, "bin", "program")
+			if err := os.MkdirAll(filepath.Dir(program), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(program, []byte("fixture"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			p.Executables = []string{program}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := fileFixture(t)
+			tc.edit(t, &plan)
+			if _, err := CompileFiles(eff, plan); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
+				t.Fatalf("unsafe Box layout = %v", err)
+			}
+		})
+	}
+	plan := fileFixture(t)
+	program := filepath.Join(filepath.Dir(plan.BoxDir), "agent", "bin", "program")
+	if err := os.MkdirAll(filepath.Dir(program), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(program, []byte("fixture"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	plan.Executables = []string{program}
+	if _, err := CompileFiles(eff, plan); err != nil {
+		t.Fatalf("agent bin grant refused: %v", err)
+	}
+}
+
 func TestCompileFilesEnforcesMasksAndProtectedPathsInBothLayers(t *testing.T) {
 	plan := fileFixture(t)
 	eff := resolvedNetwork(t, "balanced", "codex")
