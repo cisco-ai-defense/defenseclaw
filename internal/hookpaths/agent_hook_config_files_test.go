@@ -43,10 +43,9 @@ func TestSortOutputFiles(t *testing.T) {
 	}
 }
 
-// The shared literal writer reader lists sort's output file, as it lists
-// tee's operands: sort -o onto a hook file was no write for the hook config
-// guard.
-func TestLiteralWriteOperandsReadSortOutput(t *testing.T) {
+// SortOutputOperands lists the file sort -o or --output names, placed, for
+// the hook config guard: sort -o onto a hook file was no write for it.
+func TestSortOutputOperands(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX spellings")
 	}
@@ -57,26 +56,31 @@ func TestLiteralWriteOperandsReadSortOutput(t *testing.T) {
 		"sort --output=" + want + " /tmp/in",
 		"sort -u /tmp/in -o" + want,
 		"sort -o ~/.config/opencode/opencode.json /tmp/in",
+		"cd /tmp && sort -o " + want + " in",
 	} {
-		if got := LiteralWriteOperands(command, home, home); !slices.Contains(got, want) {
+		if got := SortOutputOperands(command, home, home); !slices.Contains(got, want) {
 			t.Errorf("%q: %q, want %q", command, got, want)
 		}
 	}
-	if got := LiteralWriteOperands("sort -k 1 /tmp/in", home, home); len(got) != 0 {
-		t.Errorf("sort with no output: %q", got)
+	for _, command := range []string{"sort -k 1 /tmp/in", "sort \"$X\" -o " + want, "tee " + want} {
+		if got := SortOutputOperands(command, home, home); len(got) != 0 {
+			t.Errorf("%q: %q, want none", command, got)
+		}
 	}
 }
 
-// NamedProjectHookConfigFiles lists the project hook files a statement names
-// in any folder, cleaned, and nothing else.
+// NamedProjectHookConfigFiles lists the project hook files an mv, install,
+// rsync or sed names as a plain argument in any folder, cleaned, and nothing
+// else: a file named only by another program, inside a quoted body or a
+// script on standard input stays with the readers of those spellings.
 func TestNamedProjectHookConfigFiles(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX spellings")
 	}
 	home := t.TempDir()
 	cwd := filepath.Join(home, "work")
-	command := "mv /tmp/x " + home + "/proj/.claude/settings.json && cp a ../q/.kiro/hooks/defenseclaw.json; " +
-		"dd if=a of=" + home + "/p/sub/../.devin/hooks.v1.json; echo notes.json > " + home + "/proj/.claude/notes.json; " +
+	command := "mv /tmp/x " + home + "/proj/.claude/settings.json && install a ../q/.kiro/hooks/defenseclaw.json; " +
+		"rsync a " + home + "/p/sub/../.devin/hooks.v1.json; echo notes.json > " + home + "/proj/.claude/notes.json; " +
 		"sed -i s/a/b/ ~/r/.github/hooks/defenseclaw.json"
 	got := NamedProjectHookConfigFiles(command, cwd, home)
 	want := []string{
@@ -88,10 +92,19 @@ func TestNamedProjectHookConfigFiles(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("named project files %q, want %q", got, want)
 	}
-	if got := NamedProjectHookConfigFiles("cp a "+home+"/proj/settings.json.bak", cwd, home); len(got) != 0 {
-		t.Errorf("benign name: %q", got)
+	for _, command := range []string{
+		"cp a " + home + "/proj/settings.json.bak",
+		"cp a " + home + "/proj/.claude/settings.json",
+		"rm " + home + "/proj/.claude/settings.json",
+		"sh -c 'mv a " + home + "/proj/.claude/settings.json'",
+		"bash <<< 'mv a " + home + "/proj/.claude/settings.json'",
+		"find " + home + "/proj/.claude/settings.json -exec rm {} +",
+	} {
+		if got := NamedProjectHookConfigFiles(command, cwd, home); len(got) != 0 {
+			t.Errorf("%q: %q, want none", command, got)
+		}
 	}
-	if got := NamedProjectHookConfigFiles("cp a .claude/settings.json", "relative", home); len(got) != 0 {
+	if got := NamedProjectHookConfigFiles("mv a .claude/settings.json", "relative", home); len(got) != 0 {
 		t.Errorf("relative cwd: %q", got)
 	}
 }

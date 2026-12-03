@@ -1273,9 +1273,9 @@ func agentHookConfigFindingsAs(ctx context.Context, request trustedActionRequest
 		if hookpaths.RegistrationWriteCandidate(part.Command) {
 			registered := agentHookConfigRegistrationPaths(partGuard)
 			// The set lists the project files of the folders from the working
-			// folder up to the home; a write into another folder's project
-			// file is read against that file too, so mv, install, rsync or
-			// sed -i there gets the verdict cp and the same write from inside
+			// folder up to the home; a project file of another folder that an
+			// mv, install, rsync or sed -i names is read against that file too,
+			// so the write gets the verdict cp and the same write from inside
 			// that folder get.
 			for _, name := range hookpaths.NamedProjectHookConfigFiles(part.Command, part.Dir, guard.home) {
 				if !slices.Contains(registered, name) {
@@ -2205,6 +2205,9 @@ func agentHookConfigShellWriteOperands(command, dir, home string) []string {
 		return nil
 	}
 	operands := hookpaths.LiteralWriteOperands(command, dir, home)
+	// sort writes the file its -o or --output names; only this guard reads
+	// it as a writer (rel-1-0-10:GAP-2772).
+	operands = append(operands, hookpaths.SortOutputOperands(command, dir, home)...)
 	// A move, install or sync into a hook file spelled through x/.. is
 	// judged as its plain spelling (rel-1-0-10:GAP-2288).
 	operands = append(operands, hookpaths.DotDotMoveDestinations(command, dir, home)...)

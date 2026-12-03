@@ -418,11 +418,6 @@ func directLiteralProgramOperands(words []string, stmt *syntax.Stmt, cwd, home s
 		// judged a plain rename onto a link and a recursive folder sync as
 		// writes through links (rel-1-0-10:GAP-2275).
 		return processLinkWrites(moveWrites(program, words, cwd), cwd, made)
-	case program == "sort" || program == "gsort":
-		// sort writes the file its -o or --output names, as tee writes its
-		// operands.
-		files, _ := sortOutputFiles(words)
-		return add(files)
 	case program == "tee" || program == "gtee":
 		var names []string
 		for _, word := range words[1:] {
