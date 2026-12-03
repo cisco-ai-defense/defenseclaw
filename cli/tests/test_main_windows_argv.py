@@ -25,6 +25,7 @@ import click.core
 import pytest
 from defenseclaw import main
 from defenseclaw.commands import cmd_substrate
+
 from tests.os_view import os_view
 
 _GATEWAY = "C:/dc/defenseclaw-gateway.exe"
