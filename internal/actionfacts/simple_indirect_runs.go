@@ -23,7 +23,8 @@ func simpleIndirectFunctionRuns(file *syntax.File) map[string]bool {
 			if typed.Name != nil {
 				name := typed.Name.Value
 				declared[name] = true
-				if name == "command_not_found_handle" || strings.HasPrefix(name, "TRAP") ||
+				if name == "command_not_found_handle" || name == "command_not_found_handler" ||
+					name == "zshaddhistory" || name == "zsh_directory_name" || strings.HasPrefix(name, "TRAP") ||
 					name == "precmd" || name == "preexec" || name == "chpwd" ||
 					name == "zshexit" || name == "periodic" {
 					uncertain = true

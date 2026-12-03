@@ -51,6 +51,10 @@ func TestShellTailFunctionRunCertainty(t *testing.T) {
 		{"exported-function", "T9", `f() { a=("$USER"); u=${a[0]}; ` + state(`$u`) + `; }; export -f f; bash -c f`},
 		{"exported-function-fixed", "", `f() { a=("$USER"); u=ordinary; ` + state(`$u`) + `; }; export -f f; bash -c f`},
 		{"zsh-hook-array", "T9", `f() { a=("$USER"); u=${a[0]}; ` + state(`$u`) + `; }; precmd_functions+=(f)`},
+		{"zsh-not-found-handler", "T9", `command_not_found_handler() { a=("$USER"); u=${a[0]}; ` + state(`$u`) + `; }; missing_command`},
+		{"zsh-not-found-handler-fixed", "", `command_not_found_handler() { a=("$USER"); u=ordinary; ` + state(`$u`) + `; }; missing_command`},
+		{"zsh-directory-name-hook", "T9", `zsh_directory_name() { a=("$USER"); u=${a[0]}; ` + state(`$u`) + `; }; echo ~[x]`},
+		{"zsh-directory-name-fixed", "", `zsh_directory_name() { a=("$USER"); u=ordinary; ` + state(`$u`) + `; }; echo ~[x]`},
 		{"builtin-readonly-reset", "T9", `a=("$USER"); u=${a[0]}; builtin readonly u; u=ordinary; ` + state(`$u`)},
 		{"eval-readonly-reset", "T9", `a=("$USER"); u=${a[0]}; eval 'readonly u'; u=ordinary; ` + state(`$u`)},
 		{"variable-readonly-reset", "T9", `a=("$USER"); u=${a[0]}; x=readonly; $x u; u=ordinary; ` + state(`$u`)},
@@ -177,6 +181,32 @@ func TestShellTailIndirectReadCertainty(t *testing.T) {
 			}
 			if got := order.shadows("read", read); got != row.shadow {
 				t.Errorf("read shadowed=%t, want %t", got, row.shadow)
+			}
+		})
+	}
+}
+
+func TestShellTailIndirectFunctionScope(t *testing.T) {
+	for _, row := range []struct {
+		name, script string
+		indirect     bool
+	}{
+		{"trap-callee", `f() { :; }; g() { f; }; trap g DEBUG; :`, true},
+		{"literal-callee", `f() { :; }; g() { f; }; g`, false},
+		{"zsh-not-found", `command_not_found_handler() { :; }; missing_command`, true},
+		{"zsh-directory-name", `zsh_directory_name() { :; }; echo ~[x]`, true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			file, ok := shellparse.Parse(row.script)
+			if !ok {
+				t.Fatal("parse")
+			}
+			runs := simpleIndirectFunctionRuns(file)
+			if got := len(runs) != 0; got != row.indirect {
+				t.Errorf("indirect function run=%t, want %t", got, row.indirect)
+			}
+			if row.name == "trap-callee" && (!runs["f"] || !runs["g"]) {
+				t.Errorf("trap callee and caller must both remain reachable: %v", runs)
 			}
 		})
 	}
