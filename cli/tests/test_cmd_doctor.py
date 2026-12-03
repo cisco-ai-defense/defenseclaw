@@ -3189,13 +3189,11 @@ class DoctorGatewayHomeMismatchTests(unittest.TestCase):
             self.assertIn(f"(PID {os.getpid()})", detail)
         listener.assert_called_once()
 
-    def _run_gateway_rows_during_restart(self, tmp: str, during, *, release_after: float | None, probe=None):
+    def _run_gateway_rows_during_restart(self, tmp: str, during, *, finish_restart: bool, probe=None):
         """Run Sidecar API, Gateway authentication and Gateway home while a
-        start, restart or stop holds the start lock; release it after
-        ``release_after`` seconds, or never. ``probe(released)`` answers each
-        /health request; by default the same document every time."""
-        import threading
-
+        start, restart or stop holds the start lock. Finish the restart when
+        doctor begins waiting, or leave it in progress. ``probe(released)``
+        answers each /health request; by default the same document every time."""
         from defenseclaw.commands import cmd_doctor
 
         cfg = self._make_cfg(tmp)
@@ -3204,21 +3202,22 @@ class DoctorGatewayHomeMismatchTests(unittest.TestCase):
         health = {sub: {"state": "disabled"} for sub in ("gateway", "watcher", "guardrail", "sandbox")}
         health.update(api={"state": "running"}, telemetry={"state": "running"})
         lock = self._hold_start_lock(tmp)
-        released = threading.Event()
+        released = False
+        real_wait = cmd_doctor._wait_for_gateway_start_lock
 
-        def release():
-            released.set()
-            lock.close()
+        def wait_for_restart(*args, **kwargs):
+            nonlocal released
+            if finish_restart:
+                lock.close()
+                released = True
+            return real_wait(*args, **kwargs)
 
-        timer = threading.Timer(release_after, release) if release_after is not None else None
-        if timer:
-            timer.start()
         try:
             with (
                 patch.object(
                     cmd_doctor,
                     "_http_probe",
-                    side_effect=lambda *_a, **_k: probe(released.is_set()) if probe else (200, json.dumps(health)),
+                    side_effect=lambda *_a, **_k: probe(released) if probe else (200, json.dumps(health)),
                 ),
                 patch.object(cmd_doctor, "_daemon_effective_gateway_token", return_value=("t", "", "")),
                 patch.object(cmd_doctor, "_authenticated_runtime_matches", return_value=(True, "")),
@@ -3229,20 +3228,18 @@ class DoctorGatewayHomeMismatchTests(unittest.TestCase):
                     cmd_doctor,
                     "_managed_gateway_listener_evidence",
                     side_effect=lambda *_a, **_k: (
-                        cmd_doctor.ListenerEvidence("ok", pid=4321) if released.is_set() else during
+                        cmd_doctor.ListenerEvidence("ok", pid=4321) if released else during
                     ),
                 ),
-                patch.object(cmd_doctor, "_GATEWAY_RESTART_WAIT_SECONDS", 0.3 if release_after is None else 5.0),
+                patch.object(cmd_doctor, "_GATEWAY_RESTART_WAIT_SECONDS", 0.3),
                 patch.object(
-                    cmd_doctor, "_wait_for_gateway_start_lock", wraps=cmd_doctor._wait_for_gateway_start_lock
+                    cmd_doctor, "_wait_for_gateway_start_lock", side_effect=wait_for_restart
                 ) as wait,
             ):
                 sidecar_health = cmd_doctor._check_sidecar(cfg, result)
                 cmd_doctor._check_gateway_auth(cfg, result)
                 cmd_doctor._check_gateway_home_mismatch(cfg, result)
         finally:
-            if timer:
-                timer.join()
             lock.close()
         rows = {
             c["label"]: c for c in result.checks if c["label"] in {"Sidecar API", "Gateway authentication", "Gateway home"}
@@ -3264,7 +3261,7 @@ class DoctorGatewayHomeMismatchTests(unittest.TestCase):
         for name, (status, reason, pid) in self._MID_RESTART_LISTENERS.items():
             during = cmd_doctor.ListenerEvidence(status, reason=reason, pid=pid)
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                result, rows, wait, _ = self._run_gateway_rows_during_restart(tmp, during, release_after=0.3)
+                result, rows, wait, _ = self._run_gateway_rows_during_restart(tmp, during, finish_restart=True)
                 self.assertEqual(
                     {label: row["status"] for label, row in rows.items()},
                     {"Sidecar API": "pass", "Gateway authentication": "pass", "Gateway home": "pass"},
@@ -3290,7 +3287,7 @@ class DoctorGatewayHomeMismatchTests(unittest.TestCase):
             result, rows, wait, health = self._run_gateway_rows_during_restart(
                 tmp,
                 during,
-                release_after=0.3,
+                finish_restart=True,
                 probe=lambda released: (200, json.dumps(ours if released else foreign)),
             )
         self.assertEqual(rows["Sidecar API"]["status"], "pass", result.checks)
@@ -3307,7 +3304,7 @@ class DoctorGatewayHomeMismatchTests(unittest.TestCase):
             result, rows, wait, health = self._run_gateway_rows_during_restart(
                 tmp,
                 during,
-                release_after=0.3,
+                finish_restart=True,
                 probe=lambda released: (0, "connection refused") if released else (200, json.dumps(foreign)),
             )
         self.assertEqual(rows["Sidecar API"]["status"], "fail", result.checks)
@@ -3323,7 +3320,7 @@ class DoctorGatewayHomeMismatchTests(unittest.TestCase):
         for name, (status, reason, pid) in self._MID_RESTART_LISTENERS.items():
             during = cmd_doctor.ListenerEvidence(status, reason=reason, pid=pid)
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                result, rows, wait, _ = self._run_gateway_rows_during_restart(tmp, during, release_after=None)
+                result, rows, wait, _ = self._run_gateway_rows_during_restart(tmp, during, finish_restart=False)
                 self.assertEqual(
                     {label: row["status"] for label, row in rows.items()},
                     {"Sidecar API": "warn", "Gateway authentication": "warn", "Gateway home": "warn"},
