@@ -22,7 +22,7 @@ A21 rename util	U|
 A22 ex editor	U|
 A23 curl -o	K|write:/home/u/.ssh/authorized_keys
 A24 curl --output-dir	U|
-A25 wget -O	U|write:/home/u/.ssh/authorized_keys
+A25 wget -O	K|write:/home/u/.ssh/authorized_keys
 A26 wget -P	U|
 A27 unzip -d ssh	U|
 A28 tar -C ssh	U|
