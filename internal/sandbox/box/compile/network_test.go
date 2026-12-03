@@ -219,6 +219,32 @@ func TestCompileNetworkPinsRuleEffectsAndActions(t *testing.T) {
 	}
 }
 
+func TestCompileNetworkCarriesPermanentReservedAddressBlocks(t *testing.T) {
+	eff := resolvedNetwork(t, "open", "codex")
+	out, err := CompileNetwork(eff, 48189, hostSnapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := strings.Index(out.Policy, `@id("guard_host_ipv4")`)
+	if start < 0 {
+		t.Fatal("host address guard is missing")
+	}
+	end := strings.Index(out.Policy[start:], "\n\n")
+	if end < 0 {
+		t.Fatal("host address guard is unterminated")
+	}
+	guard := out.Policy[start : start+end]
+	for _, want := range []string{
+		`context.input.ip4 like "198.18.*"`,
+		`context.input.ip4 like "198.19.*"`,
+		`context.input.ip4 like "192.0.2.*"`,
+	} {
+		if !strings.Contains(guard, want) {
+			t.Errorf("permanent address guard lost a reserved range: %s", want)
+		}
+	}
+}
+
 func TestCompileNetworkFullFeedHasBoundedRender(t *testing.T) {
 	eff := resolvedNetwork(t, "balanced", "codex")
 	start := time.Now()
