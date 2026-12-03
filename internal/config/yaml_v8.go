@@ -723,26 +723,24 @@ func rejectV10RemovedKeys(source string, root *yaml.Node) error {
 		return nil
 	}
 	if node := v8YAMLMapValue(root, LegacySandboxKey); node != nil {
-		return v10RemovedKeyAction(source, "$.openshell", node,
-			"move its keys under sandbox (the OpenShell-only keys under sandbox.openshell); "+
-				"`defenseclaw config migrate` does this for a config_version 9 file")
+		return v10RemovedKeyError(source, "$.openshell", node, false)
 	}
 	if node := v8YAMLMapValue(v8YAMLMapValue(root, "enterprise"), "openshell"); node != nil {
-		return v10RemovedKeyAction(source, "$.enterprise.openshell", node, "use "+EnterpriseSandboxOpenShellKey)
+		return v10RemovedKeyError(source, "$.enterprise.openshell", node, true)
 	}
 	return nil
 }
 
-func v10RemovedKeyAction(source, path string, node *yaml.Node, action string) error {
+func v10RemovedKeyError(source, path string, node *yaml.Node, enterprise bool) error {
 	return v8Error(source, V8YAMLErrorLegacyKeyForbidden, path, node,
-		"a retired configuration key is not accepted in config_version 10", action)
+		V10RetiredKeySummary, SandboxBlockInV10Action(enterprise))
 }
 
 // rejectSandboxBlockBeforeV10 refuses, in a config_version 8 or 9 source,
 // the config_version 10 blocks sandbox: and enterprise.sandbox: with
 // SandboxBlockBeforeV10Message. The schema refuses them as well, but its
 // message names neither the block that version keeps them in nor the
-// migration. Python mirror: observability.v8_config._reject_sandbox_block_before_v10.
+// migration. Python mirror: sandbox_keys.sandbox_version_shape_error.
 func rejectSandboxBlockBeforeV10(source string, root *yaml.Node) error {
 	version := DocumentConfigVersion(root)
 	if version < ObservabilityV8ConfigVersion || version >= ConfigVersionV10 {

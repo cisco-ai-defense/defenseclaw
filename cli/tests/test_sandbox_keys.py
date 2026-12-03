@@ -203,8 +203,9 @@ def test_the_enterprise_driver_is_read_from_either_shape() -> None:
 def test_a_v9_file_with_a_sandbox_block_too_is_refused() -> None:
     with tempfile.TemporaryDirectory() as tmpdir:
         _write(tmpdir, {"config_version": 9, "openshell": {"pack": "open"}, "sandbox": {"pack": "strict"}})
-        with pytest.raises(ValueError, match="keep only sandbox"):
+        with pytest.raises(ValueError) as caught:
             _load(tmpdir)
+        assert sandbox_keys.sandbox_block_before_v10_message(9) in str(caught.value)
 
 
 def test_saving_a_v9_file_keeps_its_openshell_shape() -> None:
@@ -328,31 +329,53 @@ def test_a_whole_document_write_that_creates_config_yaml_is_version_9(tmp_path: 
 
 
 _SANDBOX_BLOCK_CASES = (
-    Path(__file__).resolve().parents[2] / "internal" / "config" / "testdata" / "sandbox_block_before_v10.json"
+    Path(__file__).resolve().parents[2] / "internal" / "config" / "testdata" / "sandbox_block_messages.json"
 )
 
 
 def test_the_sandbox_block_refusal_is_the_go_message() -> None:
-    cases = json.loads(_SANDBOX_BLOCK_CASES.read_text(encoding="utf-8"))["cases"]
-    assert cases
-    for case in cases:
+    pinned = json.loads(_SANDBOX_BLOCK_CASES.read_text(encoding="utf-8"))
+    assert pinned["cases"]
+    for case in pinned["cases"]:
         got = sandbox_keys.sandbox_block_before_v10_message(case["version"], enterprise=case["enterprise"])
         assert got == case["message"]
+    assert len(pinned["v10_cases"]) == 2
+    for case in pinned["v10_cases"]:
+        document = {"config_version": 10, "openshell": {}}
+        if case["enterprise"]:
+            document = {"config_version": 10, "enterprise": {"openshell": {}}}
+        parts, message = sandbox_keys.sandbox_version_shape_error(document)
+        assert "$." + ".".join(parts) == case["path"]
+        assert message == f"{case['summary']}; {case['action']}"
+
+
+def _shape_message(version: int, enterprise: bool) -> str:
+    if version >= sandbox_keys.CONFIG_VERSION_V10:
+        return f"{sandbox_keys.V10_RETIRED_KEY_SUMMARY}; {sandbox_keys.sandbox_block_in_v10_action(enterprise=enterprise)}"
+    return sandbox_keys.sandbox_block_before_v10_message(version, enterprise=enterprise)
 
 
 @pytest.mark.parametrize(
-    ("source", "path", "enterprise"),
+    ("source", "path", "version", "enterprise"),
     [
-        ("config_version: 9\nsandbox:\n  enabled: true\n", "$.sandbox", False),
-        ("config_version: 9\nopenshell:\n  enabled: false\nsandbox:\n  enabled: true\n", "$.sandbox", False),
-        ("config_version: 9\nsandbox:\n  backend: openshell\n", "$.sandbox", False),
-        ("config_version: 9\nenterprise:\n  sandbox:\n    openshell:\n      driver: vm\n", "$.enterprise.sandbox", True),
+        ("config_version: 9\nsandbox:\n  enabled: true\n", "$.sandbox", 9, False),
+        ("config_version: 9\nopenshell:\n  enabled: false\nsandbox:\n  enabled: true\n", "$.sandbox", 9, False),
+        ("config_version: 9\nsandbox:\n  backend: openshell\n", "$.sandbox", 9, False),
+        ("config_version: 9\nenterprise:\n  sandbox:\n    openshell:\n      driver: vm\n", "$.enterprise.sandbox", 9, True),
+        ("config_version: 8\nsandbox:\n  enabled: true\n", "$.sandbox", 8, False),
+        ("config_version: 8\nenterprise:\n  sandbox:\n    openshell:\n      driver: vm\n", "$.enterprise.sandbox", 8, True),
+        ("config_version: 10\nopenshell:\n  enabled: true\n", "$.openshell", 10, False),
+        ("config_version: 10\nsandbox:\n  enabled: false\nopenshell:\n  enabled: true\n", "$.openshell", 10, False),
+        ("config_version: 10\nenterprise:\n  openshell:\n    driver: vm\n", "$.enterprise.openshell", 10, True),
     ],
-    ids=["sandbox", "both-blocks", "backend", "enterprise"],
+    ids=["v9-sandbox", "v9-both-blocks", "v9-backend", "v9-enterprise", "v8-sandbox", "v8-enterprise",
+         "v10-openshell", "v10-both-blocks", "v10-enterprise"],
 )
-def test_a_sandbox_block_in_a_version_9_file_is_refused_by_every_read(source: str, path: str, enterprise: bool) -> None:
-    """The full load and the reads that skip the schema (config get) refuse
-    it with the one message: the block, openshell: and config migrate."""
+def test_a_sandbox_block_the_version_does_not_read_is_refused_by_every_read(
+    tmp_path: Path, source: str, path: str, version: int, enterprise: bool
+) -> None:
+    """The full load, the reads that skip the schema (config get, show) and
+    the CLI's config load refuse it with the one message Go gives."""
     from defenseclaw.observability.v8_config import (
         V8ConfigError,
         load_masked_v8,
@@ -360,21 +383,35 @@ def test_a_sandbox_block_in_a_version_9_file_is_refused_by_every_read(source: st
         load_validate_v8,
     )
 
-    want = sandbox_keys.sandbox_block_before_v10_message(9, enterprise=enterprise)
-    assert "config_version 9 files keep the sandbox settings under `" in want
-    assert "`defenseclaw config migrate`" in want
-    for read in (load_validate_v8, load_masked_v8, load_masked_v8_with_source):
-        with pytest.raises(V8ConfigError) as caught:
-            read(source, source_name="config.yaml")
-        assert caught.value.path == path
-        assert caught.value.corrective_action == want
+    want = _shape_message(version, enterprise)
+    assert "`defenseclaw config migrate`" in want or enterprise
+    (tmp_path / "config.yaml").write_text(source, encoding="utf-8")
+    reads = [
+        lambda: load_validate_v8(source, source_name="config.yaml"),
+        lambda: load_masked_v8(source, source_name="config.yaml"),
+        lambda: load_masked_v8_with_source(source, source_name="config.yaml"),
+        lambda: cfgmod.load(data_dir=tmp_path),
+    ]
+    with patch.dict(os.environ, {"DEFENSECLAW_HOME": str(tmp_path)}):
+        os.environ.pop("DEFENSECLAW_CONFIG", None)
+        for read in reads:
+            with pytest.raises(V8ConfigError) as caught:
+                read()
+            assert caught.value.path == path
+            assert caught.value.corrective_action == want
 
 
-def test_the_sandbox_block_is_read_on_version_10_and_openshell_on_version_9() -> None:
+def test_the_sandbox_block_is_read_on_version_10_and_openshell_on_version_9(tmp_path: Path) -> None:
     from defenseclaw.observability.v8_config import load_masked_v8
 
     assert load_masked_v8("config_version: 10\nsandbox:\n  enabled: true\n")["sandbox"] == {"enabled": True}
     assert load_masked_v8("config_version: 9\nopenshell:\n  enabled: true\n")["openshell"] == {"enabled": True}
+    assert load_masked_v8("config_version: 8\nopenshell:\n  enabled: true\n")["openshell"] == {"enabled": True}
+    for source in ("config_version: 10\nsandbox:\n  enabled: true\n", "config_version: 9\nopenshell:\n  enabled: true\n"):
+        (tmp_path / "config.yaml").write_text(source, encoding="utf-8")
+        with patch.dict(os.environ, {"DEFENSECLAW_HOME": str(tmp_path)}):
+            os.environ.pop("DEFENSECLAW_CONFIG", None)
+            assert cfgmod.load(data_dir=tmp_path).sandbox.enabled is True
 
 
 def test_the_writer_refuses_an_old_path_on_a_v10_document() -> None:
