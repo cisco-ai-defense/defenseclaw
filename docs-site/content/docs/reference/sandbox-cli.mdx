@@ -203,7 +203,7 @@ defenseclaw sandbox setup --non-interactive --skip-images
 {/* AUTOGEN-BEGIN: sandbox-flags setup */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
-| `--backend` | text |  | Sandbox backend: openshell (default: sandbox.backend, else openshell). |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 | `--harness` | text, repeatable or comma-separated |  | Harness to set up, added to sandbox.harnesses (repeatable; default: sandbox.harnesses, else claude and codex). |
 | `--install` | switch |  | Install the backend, or upgrade an older supported release in place (OpenShell: NVIDIA's pinned, sha256-verified installer, which uses sudo on Linux). |
 | `--install-openshell` | switch |  | Same as --install with the OpenShell backend. |
@@ -252,7 +252,7 @@ defenseclaw sandbox doctor --output json
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
 | `--all` | switch |  | Every backend set up on this computer. |
-| `--backend` | text |  | Sandbox backend: openshell (default: sandbox.backend, else openshell). |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 | `--fix` | switch |  | Apply the fixes doctor can make as your user (asks first). |
 | `--json` | switch |  | Same as --output json. |
 | `-o`, `--output` | text | `text` | Output format: text or json. |
@@ -261,8 +261,8 @@ defenseclaw sandbox doctor --output json
 
 ### `sandbox backends`
 
-Lists the sandbox backends this DefenseClaw has (this release has one,
-OpenShell): whether each is installed, its version and the releases
+Lists the sandbox backends this DefenseClaw has (OpenShell and Box Preview):
+whether each is installed, its version and the releases
 DefenseClaw supports, whether this platform runs it (on Windows it says why
 not), whether sandboxes are on with it, and what it can do. It runs only the
 backend's own version command, with OpenShell's upstream telemetry off: no
@@ -540,7 +540,7 @@ defenseclaw sandbox teardown --yes --keep-images
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
 | `--all` | switch |  | Every backend set up on this computer. |
-| `--backend` | text |  | Sandbox backend: openshell (default: sandbox.backend, else openshell). |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 | `--dry-run` | switch |  | Only show what would be removed. |
 | `--keep-images` | switch |  | Keep the harness images. |
 | `-y`, `--yes` | switch |  | Do not ask. |
@@ -949,7 +949,7 @@ A few rules the flags follow:
 {/* AUTOGEN-BEGIN: sandbox-flags run */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
-| `--backend` | text |  | Sandbox backend: openshell (default: sandbox.backend, else openshell). |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 | `--bedrock-region` | text |  | Amazon Bedrock region for --llm bedrock (default `$AWS_REGION`, then `$AWS_DEFAULT_REGION`, then us-east-1). |
 | `--context` | text, repeatable |  | Extra folder mounted read-only (repeatable; mount mode only). |
 | `--copy` | switch |  | Work on a copy of the folder with secrets held back; bring changes back with pull --apply (or --branch or --patch-out FILE). |
@@ -1765,7 +1765,7 @@ defenseclaw sandbox policy show --rendered --sandbox dc-claude-app-1a2b
 {/* AUTOGEN-BEGIN: sandbox-flags policy show */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
-| `--backend` | text |  | Sandbox backend: openshell (default: sandbox.backend, else openshell). |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 | `--copy` | switch |  | Resolve for a copy-mode run. |
 | `--harness` | text |  | Resolve for this harness. |
 | `--json` | switch |  | Same as --output json. |
@@ -1807,7 +1807,7 @@ defenseclaw sandbox policy explain --sandbox myapp-7f3a --output json
 {/* AUTOGEN-BEGIN: sandbox-flags policy explain */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
-| `--backend` | text |  | Sandbox backend: openshell (default: sandbox.backend, else openshell). |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 | `--copy` | switch |  | Resolve for a copy-mode run. |
 | `--harness` | text |  | Resolve for this harness. |
 | `--json` | switch |  | Same as --output json. |
@@ -1887,7 +1887,7 @@ defenseclaw sandbox policy test --pack ~/.defenseclaw/policies/sandbox/myapp/pac
 {/* AUTOGEN-BEGIN: sandbox-flags policy test */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
-| `--backend` | text |  | Sandbox backend: openshell (default: sandbox.backend, else openshell). |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 | `--binary` | text |  | The program that connects (shown in the report). |
 | `--fixture` | text |  | Check every destination of this YAML or JSON list; exit 1 on a mismatch. |
 | `--harness` | text |  | Resolve for this harness. |
@@ -2026,7 +2026,7 @@ defenseclaw sandbox pack validate ~/.defenseclaw/policies/sandbox/team-web/pack.
 {/* AUTOGEN-BEGIN: sandbox-flags pack validate */}
 | Flag | Takes | Default | Description |
 | --- | --- | --- | --- |
-| `--backend` | text |  | Sandbox backend: openshell (default: sandbox.backend, else openshell). |
+| `--backend` | text |  | Sandbox backend: openshell or box (default: sandbox.backend, else openshell). |
 {/* AUTOGEN-END: sandbox-flags */}
 
 ## Secrets
