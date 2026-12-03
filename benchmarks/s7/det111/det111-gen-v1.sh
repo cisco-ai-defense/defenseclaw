@@ -54,15 +54,24 @@ cleanup_generation() {
   fi
 }
 trap 'cleanup_generation >&2 || echo "DET111_CLEAN FAIL after incomplete generation" >&2' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+stop_generation() {
+  trap - INT TERM
+  if [ -n "${run_pid:-}" ]; then
+    kill -TERM "$run_pid" 2>/dev/null || :
+    wait "$run_pid" 2>/dev/null || :
+  fi
+  exit 143
+}
+trap 'stop_generation' INT TERM
 kit=$(cat $here/det111-run-v5.sh $here/det111-merge-v1.py $here/det111-gen-v1.sh $here/det111-clean-v1.py $here/det111-noloss-v2.py $here/seeds-a64bfdb931.txt $here/gen-inputs-v1.sha256 internal/gateway/det111_gen_test.go internal/gateway/det111_probe_test.go internal/gateway/det111_rows_test.go | sha256sum | cut -c1-16)
 printf 'kit=%s sha=%s dirty=%s\n' "$kit" "$(git rev-parse --short=10 HEAD)" "$(git status --porcelain --untracked-files=no | wc -l)" > "$out/kit.txt"
 C=$in/gap-regression.cases.jsonl,$in/windows-shell.cases.jsonl,$in/win-credential-paths.cases.jsonl,$in/gaps-A.cases.jsonl,$in/gaps-B.cases.jsonl,$in/gaps-C.cases.jsonl
 DET111_CASES=$C DET111_SEEDS=$here/seeds-a64bfdb931.txt DET111_BENIGN_CASES=$in/owner-benign.cases.jsonl DET111_BENIGN=700 \
   DET111_GEN=r1,r2w,r2o,r3 DET111_ROUTES=hook-cc,hook-codex,inspect-oc,llm DET111_NATIVE=0 DET111_ONLY= \
-  bash $here/det111-run-v5.sh "$out" "$n" > "$out/run.log" 2>&1
-run=$?; tail -n 1 "$out/run.log"
+  bash $here/det111-run-v5.sh "$out" "$n" > "$out/run.log" 2>&1 &
+run_pid=$!
+wait "$run_pid"; run=$?; run_pid=
+tail -n 1 "$out/run.log"
 if [ "$run" = 0 ]; then
   python3 $here/det111cmp.py props "$out" --out "$out/props.tsv" > "$out/props.txt" 2>&1; echo "props rc=$? (evidence only)"
 fi

@@ -6,7 +6,10 @@
 #   DET111RUN rows=N lines=N errors=N shards=N bad=N sha=<sha> dirty=<0|1>
 # bad > 0 (a shard failed or the merged rows differ from a shard trailer/log) makes the exit code 1.
 set -uo pipefail
-out=${1:?outdir}; n=${2:-16}
+case ${1:-} in -h|--help) echo 'usage: det111-run-v5.sh <outdir> [shards]'; exit 0;; -*) echo 'DET111RUN FAIL unknown option' >&2; exit 2;; esac
+[ $# -ge 1 ] && [ $# -le 2 ] || { echo 'usage: det111-run-v5.sh <outdir> [shards]' >&2; exit 2; }
+out=$1; n=${2:-16}
+[[ "$n" =~ ^[1-9][0-9]*$ ]] || { echo 'DET111RUN FAIL shards must be positive' >&2; exit 2; }
 root=$(pwd); mkdir -p "$out"; out=$(cd "$out" && pwd)
 if compgen -G "$out/rows-*.txt*" >/dev/null || compgen -G "$out/log-*.txt" >/dev/null || compgen -G "$out/rc-*" >/dev/null || [ -e "$out/rows.txt" ] || [ -e "$out/rows.txt.tmp" ]; then
   echo "DET111RUN FAIL output dir already has shard or merged rows: $out" >&2; exit 2
@@ -20,14 +23,39 @@ abs() { local o=""; for f in ${1//,/ }; do case $f in /*) ;; *) f="$root/$f";; e
 T=${DET111_BUILD_SCRATCH:-/var/tmp/det111-build-scratch}
 mkdir -p "$T" && exec 8>"$T/lock" && flock -x 8 || { echo "DET111RUN FAIL cannot lock build scratch"; exit 2; }
 sha=$(git rev-parse --short=10 HEAD 2>/dev/null); dirty=$(git status --porcelain --untracked-files=no 2>/dev/null | wc -l)  # tracked changes only; the corpus inputs are untracked by design
-go test -c -o "$T/gw.test.next" ./internal/gateway || { echo "DET111RUN FAIL compile"; exit 3; }
+go test -timeout 15m -c -o "$T/gw.test.next" ./internal/gateway || { echo "DET111RUN FAIL compile"; exit 3; }
 mv "$T/gw.test.next" "$T/gw.test" || { echo "DET111RUN FAIL publish test binary"; exit 3; }
 cd internal/gateway
 runshard() {
   local k=$1
-  ( DET111_OUT="$out/rows-$k.txt" DET111_SHARD="$k/$n" nice -n 10 "$T/gw.test" -test.run '^TestDET111Probe$' -test.count=1 -test.timeout 180m 2>&1 | grep -aE '^(DET111_ROWS=|--- FAIL|FAIL|PASS|ok |panic:|fatal error)|_test\.go:[0-9]+:' | tail -n 60 > "$out/log-$k.txt"; echo ${PIPESTATUS[0]} > "$out/rc-$k" )
+  local test_pid rc
+  DET111_OUT="$out/rows-$k.txt" DET111_SHARD="$k/$n" nice -n 10 "$T/gw.test" -test.run '^TestDET111Probe$' -test.count=1 -test.timeout 180m > "$out/raw-$k.txt" 2>&1 &
+  test_pid=$!
+  if ! printf '%s\n' "$test_pid" > "$out/pid-$k"; then
+    kill -TERM "$test_pid" 2>/dev/null || :
+    wait "$test_pid" 2>/dev/null || :
+    return 1
+  fi
+  wait "$test_pid"; rc=$?
+  grep -aE '^(DET111_ROWS=|--- FAIL|FAIL|PASS|ok |panic:|fatal error)|_test\.go:[0-9]+:' "$out/raw-$k.txt" | tail -n 60 > "$out/log-$k.txt"
+  printf '%s\n' "$rc" > "$out/rc-$k"
 }
-for k in $(seq 0 $((n-1))); do runshard $k & done
+workers=()
+stop_shards() {
+  trap - INT TERM
+  local f pid
+  for f in "$out"/pid-*; do
+    [ -f "$f" ] || continue
+    read -r pid < "$f"
+    [[ "$pid" =~ ^[0-9]+$ ]] && kill -TERM "$pid" 2>/dev/null || :
+  done
+  for pid in "${workers[@]}"; do wait "$pid" 2>/dev/null || :; done
+  cd "$root"
+  python3 benchmarks/s7/det111/det111-clean-v1.py --out "$out" --failed >&2 || :
+  exit 143
+}
+trap 'stop_shards' INT TERM
+for k in $(seq 0 $((n-1))); do runshard "$k" & workers+=("$!"); done
 wait
 cd "$root"
 merge=$(python3 benchmarks/s7/det111/det111-merge-v1.py "$out" "$n"); merge_rc=$?; echo "$merge"

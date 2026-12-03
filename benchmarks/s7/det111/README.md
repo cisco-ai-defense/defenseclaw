@@ -18,8 +18,9 @@ Test-only. Nothing here changes a verdict.
 - `det111-run-v5.sh <outdir> [shards]`: builds the test binary and runs the shards in parallel on a build box (run it through
   `DCB_BOX=<box> dcb <worktree> '...'`). Last line `DET111RUN rows=N lines=N errors=N shards=N bad=N sha=<sha> dirty=<0|1>`;
   exit 1 when a shard failed, a shard printed no `DET111_ROWS` line, its trailer or parsed rows disagree with its log,
-  or no rows were written. A failed shard is retained for inspection and is not retried. The test binary occupies one
-  locked scratch path per box, so repeated runs do not accumulate copies.
+  or no rows were written. The runner keeps shard logs and removes shard rows and temporary files after a valid merge.
+  An interrupted or failed run removes partial rows and leaves a failure marker. The test binary occupies one locked
+  scratch path per box, so repeated runs do not accumulate copies.
 - `det111cmp.py`: `props RUN` (generator properties inside one run), `cmp HEAD BASE` (weaker/stronger rows per tier, benign
   raises, missing rows), `all HEAD BASE` (both, one verdict line `DET111CMP PASS|FAIL|NOT-READY ...`), `seeds RUN`
   (corpus ids that alert or block). Exit 0 PASS, 1 FAIL, 2 NOT-READY (a missing or unreadable row never passes).
@@ -50,7 +51,7 @@ The bar (det111-bar-v*.sh) still copies its pinned kit over these paths at run t
   It checks free space on the output filesystem before starting. `DET111_MIN_FREE_GB` changes the default 20 GiB floor.
   The output directory must be new or empty; a reused directory is refused before its kit stamp can change.
   The run uses a private fixture directory at a fixed depth beneath `/var/tmp`, so output directory layout cannot
-  change verdicts. Empty fixture directories are removed after the run; unexpected contents stay with the output for inspection.
+  change verdicts. The private fixture directory is removed after the run, including on an interruption.
 - `openloop-quiet-gate.sh <gateway test binary> [tries] [pause]`: the fail-closed step for the open-loop latency tests
   including the optional account-budget streams. Under measured CPU contention they end with a named inconclusive skip
   that prints the probe values and limits. The step reruns them until each has RUN and PASSED once. If one never passed, or any run
