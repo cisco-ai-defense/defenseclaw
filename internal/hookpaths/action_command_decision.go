@@ -1374,16 +1374,16 @@ func actionStmtMayWrite(stmt *syntax.Stmt, home string) bool {
 	}
 	program, known := staticProgramWord(call.Args[0], home)
 	if known && programBase(program) == "sort" {
+		words := []string{program}
 		for _, arg := range call.Args[1:] {
 			var rendered strings.Builder
 			if syntax.NewPrinter().Print(&rendered, arg) != nil {
-				continue
-			}
-			value := rendered.String()
-			if value == "-o" || value == "--output" || strings.HasPrefix(value, "-o") && len(value) > 2 ||
-				strings.HasPrefix(value, "--output=") {
 				return true
 			}
+			words = append(words, rendered.String())
+		}
+		if files, missing := sortOutputFiles(words); missing || len(files) > 0 {
+			return true
 		}
 	}
 	return !known || actionProgramMayWrite(programBase(program))
@@ -1906,25 +1906,11 @@ func actionChildDecision(words []string, stmt *syntax.Stmt, cwd, home string, de
 		}
 	}
 	if program == "sort" {
-		for i := 1; i < len(words); i++ {
-			word := words[i]
-			if word == "--" {
-				break
-			}
-			var target string
-			switch {
-			case word == "-o" || word == "--output":
-				if i+1 >= len(words) {
-					return "dynamic-argument"
-				}
-				target = words[i+1]
-			case strings.HasPrefix(word, "--output="):
-				target = strings.TrimPrefix(word, "--output=")
-			case strings.HasPrefix(word, "-o") && len(word) > 2:
-				target = word[2:]
-			default:
-				continue
-			}
+		targets, missing := sortOutputFiles(words)
+		if missing {
+			return "dynamic-argument"
+		}
+		for _, target := range targets {
 			if target == "" || protectedReachPath(OperandPath(target, cwd), protected, ssh) {
 				return "dynamic-argument"
 			}

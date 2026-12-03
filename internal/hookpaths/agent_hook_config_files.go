@@ -1,0 +1,164 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package hookpaths
+
+import (
+	"path"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// The hook config files of the agents DefenseClaw hooks into: the one list
+// the gateway's agent hook config guard and the effect lane's
+// agent_hook_config set are both built from, so a file one of them protects
+// is never a file the other does not know.
+
+// Formats of the agent hook config files: how the gateway reads a document
+// to tell whether it still runs DefenseClaw's hooks.
+const (
+	// AgentHookConfigClaudeSettings is a Claude Code settings.json: hooks,
+	// disableAllHooks and allowManagedHooksOnly.
+	AgentHookConfigClaudeSettings = "claude-settings"
+	// AgentHookConfigCopilotSettings is a Copilot CLI settings file, where
+	// disableAllHooks switches every hook off.
+	AgentHookConfigCopilotSettings = "copilot-settings"
+	// AgentHookConfigJSONHooks is a JSON or JSONC file whose "hooks" member
+	// holds DefenseClaw's hooks (Codex hooks.json, Cursor, Devin, Copilot).
+	AgentHookConfigJSONHooks = "json-hooks"
+	// AgentHookConfigCodexTOML is Codex's config.toml: [hooks] and the
+	// [features] hooks switch.
+	AgentHookConfigCodexTOML = "codex-toml"
+	// AgentHookConfigOpenCodeConfig is an OpenCode config, whose "plugin"
+	// list can name the bridge.
+	AgentHookConfigOpenCodeConfig = "opencode-config"
+	// AgentHookConfigBridge is a bridge plugin DefenseClaw installs
+	// (OpenCode, Amp): the file is the whole install.
+	AgentHookConfigBridge       = "bridge"
+	AgentHookConfigHermesYAML   = "hermes-yaml"
+	AgentHookConfigKiroSettings = "kiro-settings"
+)
+
+// AgentHookConfigProjectFile is a hook file an agent reads in any folder (a
+// project or one of its parents); Suffix is its slash spelling below that
+// folder, with a leading slash.
+type AgentHookConfigProjectFile struct {
+	Suffix, Format string
+}
+
+// AgentHookConfigProjectFiles are the hook files an agent reads in any
+// folder that can switch DefenseClaw off or hold its hooks.
+var AgentHookConfigProjectFiles = []AgentHookConfigProjectFile{
+	{"/.claude/settings.json", AgentHookConfigClaudeSettings},
+	{"/.claude/settings.local.json", AgentHookConfigClaudeSettings},
+	{"/.github/copilot/settings.json", AgentHookConfigCopilotSettings},
+	{"/.github/copilot/settings.local.json", AgentHookConfigCopilotSettings},
+	{"/.github/hooks/defenseclaw.json", AgentHookConfigJSONHooks},
+	{"/.codex/config.toml", AgentHookConfigCodexTOML},
+	{"/.devin/hooks.v1.json", AgentHookConfigJSONHooks},
+	{"/.kiro/hooks/defenseclaw.json", AgentHookConfigJSONHooks},
+	{"/.kiro/agents/defenseclaw.json", AgentHookConfigJSONHooks},
+	{"/.kiro/agents/kiro_default.json", AgentHookConfigJSONHooks},
+}
+
+// AgentHookConfigHomeFile is a per-user hook file; Parts are its path
+// components below the account's home.
+type AgentHookConfigHomeFile struct {
+	Parts  []string
+	Format string
+}
+
+// AgentHookConfigHomeFiles are the per-user hook files under an account's
+// home, at the paths the per-user setup writes them.
+var AgentHookConfigHomeFiles = []AgentHookConfigHomeFile{
+	{[]string{".claude", "settings.json"}, AgentHookConfigClaudeSettings},
+	{[]string{".claude", "settings.local.json"}, AgentHookConfigClaudeSettings},
+	{[]string{".codex", "config.toml"}, AgentHookConfigCodexTOML},
+	{[]string{".codex", "hooks.json"}, AgentHookConfigJSONHooks},
+	{[]string{".config", "opencode", "plugins", "defenseclaw.js"}, AgentHookConfigBridge},
+	{[]string{".config", "opencode", "config.json"}, AgentHookConfigOpenCodeConfig},
+	{[]string{".config", "opencode", "opencode.json"}, AgentHookConfigOpenCodeConfig},
+	{[]string{".config", "opencode", "opencode.jsonc"}, AgentHookConfigOpenCodeConfig},
+	{[]string{".opencode", "opencode.json"}, AgentHookConfigOpenCodeConfig},
+	{[]string{".opencode", "opencode.jsonc"}, AgentHookConfigOpenCodeConfig},
+	{[]string{".cursor", "hooks.json"}, AgentHookConfigJSONHooks},
+	{[]string{".config", "devin", "config.json"}, AgentHookConfigJSONHooks},
+	{[]string{"AppData", "Roaming", "devin", "config.json"}, AgentHookConfigJSONHooks},
+	{[]string{".copilot", "hooks", "defenseclaw.json"}, AgentHookConfigJSONHooks},
+	{[]string{".copilot", "settings.json"}, AgentHookConfigCopilotSettings},
+	{[]string{".copilot", "config.json"}, AgentHookConfigCopilotSettings},
+	{[]string{".config", "amp", "plugins", "defenseclaw.ts"}, AgentHookConfigBridge},
+	{[]string{".gemini", "config", "hooks.json"}, AgentHookConfigJSONHooks},
+	{[]string{".kiro", "hooks", "defenseclaw.json"}, AgentHookConfigJSONHooks},
+	{[]string{".kiro", "agents", "defenseclaw.json"}, AgentHookConfigJSONHooks},
+	{[]string{".kiro", "agents", "kiro_default.json"}, AgentHookConfigJSONHooks},
+	{[]string{".kiro", "settings", "cli.json"}, AgentHookConfigKiroSettings},
+}
+
+// NamedProjectHookConfigFiles are the project hook files (AgentHookConfigProjectFiles)
+// a shell statement run in cwd names in a fixed word, in any folder, cleaned:
+// a write the shared registration reader then judges in a folder other than
+// the working folder and its parents, the only ones a caller's registration
+// set lists, takes the verdict the same write gets from inside that folder.
+// A word with an = is read after its first one (of=FILE, --output=FILE).
+func NamedProjectHookConfigFiles(command, cwd, home string) []string {
+	if !filepath.IsAbs(cwd) || !namesProjectHookConfigFile(command) {
+		return nil
+	}
+	file, ok := parseShell(command)
+	if !ok {
+		return nil
+	}
+	fold := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+	var out []string
+	add := func(name string) {
+		if name == "" || strings.ContainsRune(name, 0) {
+			return
+		}
+		placed := filepath.Clean(OperandPath(name, cwd))
+		if !filepath.IsAbs(placed) {
+			return
+		}
+		slashed := filepath.ToSlash(placed)
+		for _, project := range AgentHookConfigProjectFiles {
+			if len(slashed) <= len(project.Suffix) {
+				continue
+			}
+			tail := slashed[len(slashed)-len(project.Suffix):]
+			if (tail == project.Suffix || fold && strings.EqualFold(tail, project.Suffix)) && !slices.Contains(out, placed) {
+				out = append(out, placed)
+				return
+			}
+		}
+	}
+	syntax.Walk(file, func(node syntax.Node) bool {
+		word, ok := node.(*syntax.Word)
+		if !ok {
+			return true
+		}
+		if value, fixed := StaticWord(word, home); fixed {
+			if _, after, assigned := strings.Cut(value, "="); assigned {
+				value = after
+			}
+			add(value)
+		}
+		return true
+	})
+	return out
+}
+
+// namesProjectHookConfigFile is the cheap gate of NamedProjectHookConfigFiles:
+// the command holds the last name of a project hook file.
+func namesProjectHookConfigFile(command string) bool {
+	lower := strings.ToLower(command)
+	for _, project := range AgentHookConfigProjectFiles {
+		if strings.Contains(lower, path.Base(project.Suffix)) {
+			return true
+		}
+	}
+	return false
+}

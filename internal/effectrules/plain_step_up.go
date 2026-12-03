@@ -25,7 +25,7 @@ func (p *plainStepUpProof) promote(e *effects.Effect, flavor effects.Flavor) {
 	if e == nil || flavor != effects.FlavorPOSIX || hostGOOS == "windows" ||
 		e.TargetState != effects.TargetStateUnknown || e.Target.Type != effects.TargetPath ||
 		e.Target.Path != "" || e.Target.Glob != "" || e.Target.Lexical == "" ||
-		!soleNoncanonicalTargetReason(e.Reasons) {
+		!stepUpTargetReasons(e.Reasons) {
 		return
 	}
 	placed, ok := p.place(e.Target.Lexical)
@@ -34,26 +34,38 @@ func (p *plainStepUpProof) promote(e *effects.Effect, flavor effects.Flavor) {
 	}
 	e.Target.Path = placed
 	e.Target.Lexical = ""
-	e.TargetState = effects.TargetStateKnown
 	reasons := e.Reasons[:0]
+	settled := true
 	for _, reason := range e.Reasons {
 		if reason.Scope != effects.ScopeTarget || reason.Code != effects.ReasonNonCanonicalPath {
 			reasons = append(reasons, reason)
+			settled = settled && reason.Scope != effects.ScopeTarget
 		}
 	}
 	e.Reasons = reasons
+	if settled {
+		e.TargetState = effects.TargetStateKnown
+	}
 }
 
-func soleNoncanonicalTargetReason(reasons []effects.Reason) bool {
+// stepUpTargetReasons reports target reasons the proof may place: a
+// non-canonical spelling, alone or beside dest_may_be_dir. A cp, mv, install
+// or rsync destination carries both; the proof places the path and keeps
+// dest_may_be_dir, which settleDestFile then settles as it does for the plain
+// spelling of the same destination.
+func stepUpTargetReasons(reasons []effects.Reason) bool {
 	found := false
 	for _, reason := range reasons {
 		if reason.Scope != effects.ScopeTarget {
 			continue
 		}
-		if reason.Code != effects.ReasonNonCanonicalPath {
+		switch reason.Code {
+		case effects.ReasonNonCanonicalPath:
+			found = true
+		case effects.ReasonDestMayBeDir:
+		default:
 			return false
 		}
-		found = true
 	}
 	return found
 }
