@@ -425,8 +425,41 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 				reason = CredentialSenderDirectory
 			}
 		}
+		// An ordinary cache filename is only ordinary while its source is
+		// proved. An earlier write whose argv is incomplete may have copied
+		// credential data into that exact file before the upload.
+		for _, source := range ordinaryCurlFiles {
+			if unprovedWriteToCurlSource(facts, sender.CommandID, source, scoped.CWD) {
+				reason = CredentialSenderDirectory
+				break
+			}
+		}
 	}
 	return reason
+}
+
+func unprovedWriteToCurlSource(facts Facts, senderID int64, source, cwd string) bool {
+	file, ok := canonicalCurlSourcePath(source, cwd, facts.ActiveHome)
+	if !ok {
+		return false
+	}
+	writers := make(map[int64]struct{})
+	for _, candidate := range facts.Paths {
+		if candidate.Access != PathAccessWrite && candidate.Access != PathAccessAppend ||
+			candidate.Normalized != file || candidate.CommandID == senderID {
+			continue
+		}
+		writers[candidate.CommandID] = struct{}{}
+	}
+	for _, command := range facts.Commands {
+		if senderID != 0 && command.ID >= senderID {
+			break
+		}
+		if _, writes := writers[command.ID]; writes && !command.ArgvComplete {
+			return true
+		}
+	}
+	return false
 }
 
 // ordinaryCurlCacheSource identifies a static file source below a Kubernetes

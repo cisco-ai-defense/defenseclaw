@@ -56,7 +56,7 @@ func Extract(call Call, o Options) (result Result) {
 	if executableContent(call) && len(result.Effects) == 0 && len(result.Unknowns) == 0 {
 		result.addUnknown(ReasonUnparsedConstruct)
 	}
-	return result
+	return carrySameCallLinkSources(result, o.maxEffects())
 }
 
 func executableContent(call Call) bool {
