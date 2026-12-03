@@ -108,16 +108,16 @@ type TetragonReadiness struct {
 	ExitCode      int    `json:"exit_code"`
 	// Mode is the mode this host runs as its config renders it; ReadyFor
 	// the mode checked; Ready whether no check failed.
-	Mode         string          `json:"mode"`
-	ReadyFor     string          `json:"ready_for"`
+	Mode     string `json:"mode"`
+	ReadyFor string `json:"ready_for"`
 	// Backend is shirudo when the Shirudo agent shield enforces this host's
 	// kernel controls; the Tetragon checks are then skipped and the
 	// agent shield's findings are ShirudoChecks, a problem failing.
 	Backend       string          `json:"backend,omitempty"`
 	ShirudoChecks []TetragonCheck `json:"shirudo_checks,omitempty"`
-	Ready        bool            `json:"ready"`
-	KernelPolicy string          `json:"kernel_policy"`
-	Checks       []TetragonCheck `json:"checks"`
+	Ready         bool            `json:"ready"`
+	KernelPolicy  string          `json:"kernel_policy"`
+	Checks        []TetragonCheck `json:"checks"`
 	// Users are the enrolled users' burn-in toward enforce, once the helper
 	// runs observe or enforce and checks for observe or enforce.
 	Users   []TetragonUserReadiness `json:"users"`
