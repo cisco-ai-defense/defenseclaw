@@ -142,6 +142,26 @@ func TestPinsRefuseUnprovenHostClasses(t *testing.T) {
 	}
 }
 
+func TestPinnedBinaryRejectsChangedBytesAndUnknownInputs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "box")
+	if err := os.WriteFile(path, []byte("changed executable"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, arch := range []string{"amd64", "arm64"} {
+		for _, name := range []string{"box", "strands-box-contain-trampoline", "strands-box-sock-alias"} {
+			if err := PinnedBinary(path, "linux", arch, name); err == nil || !strings.Contains(err.Error(), "SHA-256 pin failed") {
+				t.Errorf("%s/%s changed bytes = %v", arch, name, err)
+			}
+		}
+	}
+	if err := PinnedBinary(path, "linux", "amd64", "not-a-release-member"); err == nil {
+		t.Fatal("unknown member accepted")
+	}
+	if err := PinnedBinary(path, "darwin", "arm64", "box"); err == nil {
+		t.Fatal("failed macOS facts class accepted")
+	}
+}
+
 // Run on a claimed gate box with BOX_LIVE_PIN=1 to prove that the release
 // URL, the tar shape and every measured pin still match the actual asset.
 func TestStagePinnedRelease(t *testing.T) {
@@ -158,6 +178,25 @@ func TestStagePinnedRelease(t *testing.T) {
 				if err := PinnedBinary(filepath.Join(dir, name), "linux", arch, name); err != nil {
 					t.Fatalf("%s: %v", name, err)
 				}
+			}
+			binary := filepath.Join(dir, "box")
+			f, err := os.OpenFile(binary, os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first := []byte{0}
+			if _, err := f.ReadAt(first, 0); err != nil {
+				t.Fatal(err)
+			}
+			first[0] ^= 0xff
+			if _, err := f.WriteAt(first, 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := PinnedBinary(binary, "linux", arch, "box"); err == nil || !strings.Contains(err.Error(), "SHA-256 pin failed") {
+				t.Fatalf("tampered published %s Box binary = %v", arch, err)
 			}
 		})
 	}
