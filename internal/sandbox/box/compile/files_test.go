@@ -111,6 +111,12 @@ func TestCompileFilesRefusesUntrustedPaths(t *testing.T) {
 	}{
 		{"mask escapes project", func(p *FilePlan) { p.Masked[0].Rel = "../elsewhere" }},
 		{"mask hardlink", func(p *FilePlan) { p.Masked[0].Hardlinked = true }},
+		{"mask directory mislabeled as a file", func(p *FilePlan) {
+			if err := os.Mkdir(filepath.Join(p.Workspace, "folder"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			p.Masked[0].Rel = "folder"
+		}},
 		{"grant reaches private", func(p *FilePlan) { p.ReadOnly = []string{p.PrivateDir} }},
 		{"workspace reaches Box", func(p *FilePlan) { p.Workspace = filepath.Dir(p.BoxDir) }},
 		{"protected outside project", func(p *FilePlan) { p.Protected[0] = p.PrivateDir }},

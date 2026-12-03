@@ -185,6 +185,8 @@ func CompileFiles(eff *packs.Effective, plan FilePlan) (FilePolicy, error) {
 		switch {
 		case err == nil && info.Mode()&os.ModeSymlink != 0:
 			return FilePolicy{}, ruleUnenforceable(eff, "workspace.masks")
+		case err == nil && info.IsDir() != mask.Dir:
+			return FilePolicy{}, ruleUnenforceable(eff, "workspace.masks")
 		case err == nil:
 			out.Native.Deny = append(out.Native.Deny, p)
 		case !errorsIsNotExist(err):
