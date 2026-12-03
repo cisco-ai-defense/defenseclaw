@@ -77,6 +77,13 @@ var hostCopy = runtime.GOOS == "windows"
 // process start identity prevents a reused PID from preserving an old copy.
 // A stage without a marker may still be under construction by another run.
 func sweepHostStages(dataDir string) {
+	sweepHostStagesWith(dataDir, procidentity.Of, procidentity.Absent, procidentity.Ended)
+}
+
+// sweepHostStagesWith makes the three distinct process answers explicit:
+// identity, confirmed absence and confirmed exit. An unreadable owner is not
+// proof of exit; another live run may have a different token level.
+func sweepHostStagesWith(dataDir string, identity func(int) (string, bool), absent, ended func(int) bool) {
 	entries, err := os.ReadDir(hostDir(dataDir))
 	if err != nil {
 		return
@@ -86,7 +93,8 @@ func sweepHostStages(dataDir string) {
 			continue
 		}
 		dir := filepath.Join(hostDir(dataDir), entry.Name())
-		b, err := os.ReadFile(filepath.Join(dir, ".owner"))
+		ownerFile := filepath.Join(dir, ".owner")
+		b, err := os.ReadFile(ownerFile)
 		if err != nil {
 			// Older stages have no marker. Leave any recent or in-progress
 			// stage alone; a later start will remove it.
@@ -95,16 +103,24 @@ func sweepHostStages(dataDir string) {
 			}
 			continue
 		}
+		ownerInfo, _ := os.Stat(ownerFile)
+		oldOwner := ownerInfo != nil && time.Since(ownerInfo.ModTime()) > time.Hour
 		fields := strings.SplitN(string(b), "\n", 2)
 		if len(fields) != 2 || fields[1] == "" {
+			if oldOwner {
+				_ = os.RemoveAll(dir)
+			}
 			continue
 		}
 		pid, err := strconv.Atoi(fields[0])
-		if err != nil {
+		if err != nil || pid <= 0 {
+			if oldOwner {
+				_ = os.RemoveAll(dir)
+			}
 			continue
 		}
-		identity, ok := procidentity.Of(pid)
-		if !ok || identity != fields[1] {
+		current, ok := identity(pid)
+		if ended(pid) || (ok && current != fields[1]) || (!ok && (absent(pid) || oldOwner)) {
 			_ = os.RemoveAll(dir)
 		}
 	}
