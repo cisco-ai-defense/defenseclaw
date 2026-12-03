@@ -838,7 +838,8 @@ func unmodeledNestedShell(program string, args []*syntax.Word, call *syntax.Call
 		body, ok = unmodeledShellScriptArgument(program, args, stmt)
 	}
 	if ok {
-		options.aliasDefault = program == "sh" || program == "zsh"
+		options.aliasDefault = program == "sh" || program == "zsh" ||
+			program == "bash" && parsePOSIXShellInvocation(program, unmodeledProjectedArgv(args)).posixMode
 		if detector := simpleUnmodeledIn(body, FlavorsOf(program), options, budget); detector != "" {
 			mark(detector)
 		}

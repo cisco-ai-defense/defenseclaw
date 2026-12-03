@@ -29,6 +29,8 @@ func TestShellTailFunctionRunCertainty(t *testing.T) {
 		{"alias-multi-shopt", "T9", "shopt -s extglob expand_aliases\nalias w='sed -i s/a/b/'\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml"},
 		{"zsh-default-alias", "T9", "zsh -c 'alias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[1]}/.defenseclaw/config.yaml'"},
 		{"sh-default-alias", "T9", "sh -c 'alias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml'"},
+		{"bash-posix-default-alias", "T9", "bash --posix -c 'alias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml'"},
+		{"bash-posix-fixed-alias", "", "bash --posix -c 'alias w=\"sed -i s/a/b/\"\nw /r/ordinary/.defenseclaw/config.yaml'"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			if got := simpleUnmodeledBinding(row.command, true); got != row.want {
