@@ -277,7 +277,13 @@ func powerShellPOSIXOutFileSwitch(command CommandFact, program, option string) (
 		return false, true
 	}
 	seen := false
-	for _, arg := range command.Argv[1:] {
+	for i := 1; i < len(command.Argv); i++ {
+		arg := command.Argv[i]
+		// PowerShell does not bind a quoted dash word as a parameter. The
+		// same spelling may be the literal -InputObject value of this write.
+		if i < len(command.Arguments) && command.Arguments[i].Quote != QuoteNone {
+			continue
+		}
 		key, value, joined := powerShellParameter(arg)
 		if !strings.HasPrefix(key, "-") || !strings.HasPrefix(option, key) {
 			continue
