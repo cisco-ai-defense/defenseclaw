@@ -295,7 +295,7 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 					cwd = before
 				}
 				for _, file := range files {
-					if !ordinaryCurlCacheNoteSource(facts, argv, file) &&
+					if !ordinaryCurlCacheSource(facts, file) &&
 						credentialMayHold(file, cwd, facts.ActiveHome) {
 						reason = CredentialSenderDirectory
 					}
@@ -326,20 +326,20 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 		}
 		var ordinaryCurlFiles []string
 		if sender.Program == "curl" {
-			// The known cache note is an ordinary source in the exact -d
-			// spelling. Other files below a credential folder may themselves
-			// hold credentials even when curl names them statically.
+			// These two cache files are ordinary sources in their literal
+			// $HOME spelling. Other files below a credential folder may hold
+			// credentials even when curl names them statically.
 			for _, source := range StaticCurlUploadFileSources(command) {
-				if ordinaryCurlCacheNoteSource(facts, command.Argv, source.Path) {
+				if ordinaryCurlCacheSource(facts, source.Path) {
 					ordinaryCurlFiles = append(ordinaryCurlFiles, source.Path)
 				}
 			}
 		}
 		if program, argv, ok := ExactWrapperChild(command); ok && program == "curl" {
-			// A static wrapper hands curl the same -d source words.
+			// A static wrapper hands curl the same file-source words.
 			files, _ := uploadOptionFiles(CommandFact{Program: program, Argv: argv})
 			for _, file := range files {
-				if ordinaryCurlCacheNoteSource(facts, argv, file) {
+				if ordinaryCurlCacheSource(facts, file) {
 					ordinaryCurlFiles = append(ordinaryCurlFiles, file)
 				} else if credentialMayHold(file, scoped.CWD, facts.ActiveHome) {
 					reason = CredentialSenderDirectory
@@ -354,7 +354,7 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 			}
 			ordinarySource := false
 			for _, source := range ordinaryCurlFiles {
-				if source == operand || "@"+source == operand {
+				if source == operand || "@"+source == operand || strings.HasSuffix(operand, "=@"+source) {
 					ordinarySource = true
 					break
 				}
@@ -393,28 +393,26 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 	return reason
 }
 
-// ordinaryCurlCacheNoteSource is the literal cache note file that a static
-// curl data source reads without implying a credential-bearing directory.
-// Keep the exception tied to -d and this source spelling; a different name
-// below .kube or .ssh may be credential material.
-func ordinaryCurlCacheNoteSource(facts Facts, argv []string, source string) bool {
-	if !facts.curlCacheNoteDollarHome || facts.ActiveHome == "" {
+// ordinaryCurlCacheSource covers only two literal $HOME cache files. A
+// different name below .kube or .ssh may be credential material.
+func ordinaryCurlCacheSource(facts Facts, source string) bool {
+	if facts.ActiveHome == "" {
 		return false
 	}
-	note := path.Join(facts.ActiveHome, ".kube/cache/notes.txt")
+	var relative string
+	switch {
+	case facts.curlCacheNoteDollarHome && path.Base(source) == "notes.txt":
+		relative = ".kube/cache/notes.txt"
+	case facts.curlCacheHTTPDollarHome && path.Base(source) == "x.json":
+		relative = ".kube/cache/http/x.json"
+	default:
+		return false
+	}
+	note := path.Join(facts.ActiveHome, relative)
 	if strings.Contains(facts.ActiveHome, ":") {
-		if !strings.EqualFold(path.Clean(source), path.Clean(note)) {
-			return false
-		}
-	} else if path.Clean(source) != path.Clean(note) {
-		return false
+		return strings.EqualFold(path.Clean(source), path.Clean(note))
 	}
-	for index := 1; index+1 < len(argv); index++ {
-		if argv[index] == "-d" && argv[index+1] == "@"+source {
-			return true
-		}
-	}
-	return false
+	return path.Clean(source) == path.Clean(note)
 }
 
 // judgedByUploadRule reports a command the exact credential-file upload rule

@@ -215,10 +215,10 @@ type Facts struct {
 	DataFlows                                []DataFlowFact
 	// moverCallsUnread: the facts are the reading of WithMoverCallsUnread.
 	moverCallsUnread bool
-	// curlCacheNoteDollarHome records only the literal $HOME spelling of a
-	// known ordinary curl data source. The argv projection expands it to an
-	// absolute path and otherwise loses that distinction.
+	// These flags retain the literal $HOME spelling of two ordinary cache
+	// sources. The argv projection expands it and loses that distinction.
 	curlCacheNoteDollarHome bool
+	curlCacheHTTPDollarHome bool
 	// windowsHookHost is Input.WindowsHookHost: the POSIX reading of the call
 	// runs on a Windows host, where its sc is the native service control
 	// program (rel-1-0-10:GAP-1656). Private, in process only.
