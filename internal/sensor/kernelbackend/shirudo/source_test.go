@@ -392,6 +392,29 @@ func TestSourceFileCoverageExpiresAfterOtherMapsAndTime(t *testing.T) {
 			if !claims() {
 				t.Fatal("other maps cleared fresh shield coverage")
 			}
+			appendShield := func(line string) {
+				t.Helper()
+				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.WriteString(line); err != nil {
+					f.Close()
+					t.Fatal(err)
+				}
+				if err := f.Close(); err != nil {
+					t.Fatal(err)
+				}
+				src.readOnce()
+			}
+			appendShield(exportAt(t, now.Add(time.Nanosecond)))
+			if claims() {
+				t.Fatal("future shield timestamp retained an earlier file claim")
+			}
+			appendShield(fresh)
+			if !claims() {
+				t.Fatal("valid shield timestamp did not recover after future timestamp")
+			}
 			now = now.Add(maxShieldSnapshotAge + time.Second)
 			if claims() {
 				t.Fatal("stale shield timestamp retained file coverage")

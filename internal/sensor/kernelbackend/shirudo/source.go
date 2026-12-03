@@ -271,15 +271,20 @@ func (s *Source) readOnce() {
 		if s.options.Export.Resets() != resets {
 			s.lastShieldExportAt = time.Time{}
 		}
+		futureShield := false
 		for _, snap := range snaps {
-			if snap.TimeUnixNano <= math.MaxInt64 {
-				at := time.Unix(0, int64(snap.TimeUnixNano))
-				if at.After(s.lastShieldExportAt) && !at.After(now) {
-					s.lastShieldExportAt = at
-				}
+			if snap.TimeUnixNano > math.MaxInt64 {
+				futureShield = true
+				continue
+			}
+			at := time.Unix(0, int64(snap.TimeUnixNano))
+			if at.After(now) {
+				futureShield = true
+			} else if at.After(s.lastShieldExportAt) {
+				s.lastShieldExportAt = at
 			}
 		}
-		if bad > 0 || (s.options.Export.Resets() != resets && len(snaps) == 0) {
+		if bad > 0 || futureShield || (s.options.Export.Resets() != resets && len(snaps) == 0) {
 			s.active = false
 			s.lastShieldExportAt = time.Time{}
 		} else if len(snaps) > 0 || s.active {
