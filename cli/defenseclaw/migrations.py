@@ -4985,8 +4985,9 @@ def _configured_openclaw_home(config_path: str) -> str:
         raw = None
     from defenseclaw.sandbox_keys import sandbox_version_shape_error
 
-    if sandbox_version_shape_error(raw) is not None:
-        return "~/.openclaw"
+    refused = sandbox_version_shape_error(raw)
+    if refused is not None:
+        raise MigrationError(refused[1])
     claw = raw.get("claw") if isinstance(raw, dict) else None
     home = claw.get("home_dir") if isinstance(claw, dict) else None
     return home if isinstance(home, str) and home.strip() else "~/.openclaw"
