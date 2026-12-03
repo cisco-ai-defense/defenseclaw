@@ -28,17 +28,21 @@ func TestPlainStepUpNeedsRealDirectoryAtEveryDepth(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
 		t.Fatal(err)
 	}
-	for name, operand := range map[string]string{
-		"plain":   plain + "/..",
-		"link":    filepath.Join(root, "link") + "/..",
-		"missing": filepath.Join(root, "missing") + "/..",
+	if err := os.Symlink(filepath.Join(root, "missing"), filepath.Join(root, "broken")); err != nil {
+		t.Fatal(err)
+	}
+	for name, test := range map[string]struct{ operand, want string }{
+		"plain":   {plain + "/..", root},
+		"link":    {filepath.Join(root, "link") + "/..", filepath.Dir(outside)},
+		"missing": {filepath.Join(root, "missing") + "/..", ""},
+		"broken":  {filepath.Join(root, "broken") + "/..", ""},
 	} {
 		p := plainStepUpProof{checked: make(map[string]bool)}
-		got, ok := p.place(operand)
-		if name == "plain" && (!ok || got != root) {
-			t.Errorf("plain: got known=%v", ok)
+		got, ok := p.place(test.operand)
+		if test.want != "" && (!ok || got != test.want) {
+			t.Errorf("%s: got %q known=%v, want %q", name, got, ok, test.want)
 		}
-		if name != "plain" && ok {
+		if test.want == "" && ok {
 			t.Errorf("%s: unproved step up became known", name)
 		}
 	}
@@ -75,13 +79,13 @@ func TestPlainStepUpAtRootAndBeyondRoot(t *testing.T) {
 	}
 }
 
-func TestPlainStepUpCacheKeepsLinkedAncestorUnknownAcrossEffects(t *testing.T) {
+func TestPlainStepUpCacheResolvesLinkedAncestorAcrossEffects(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX path proof")
 	}
 	root := t.TempDir()
-	outside := filepath.Join(root, "outside")
-	if err := os.Mkdir(outside, 0o700); err != nil {
+	outside := filepath.Join(root, "outside", "deep")
+	if err := os.MkdirAll(outside, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(root, "link")
@@ -97,11 +101,12 @@ func TestPlainStepUpCacheKeepsLinkedAncestorUnknownAcrossEffects(t *testing.T) {
 		}
 	}
 	proof := plainStepUpProof{}
+	want := filepath.Join(root, "outside", ".claude", "settings.json")
 	for i := 0; i < 2; i++ {
 		effect := newEffect()
 		proof.promote(&effect, effects.FlavorPOSIX)
-		if effect.TargetState != effects.TargetStateUnknown || effect.Target.Path != "" {
-			t.Fatalf("effect %d: linked ancestor became known: %+v", i, effect.Target)
+		if effect.TargetState != effects.TargetStateKnown || effect.Target.Path != want {
+			t.Fatalf("effect %d: linked ancestor reached %q state=%s, want physical %q", i, effect.Target.Path, effect.TargetState, want)
 		}
 	}
 	if known, seen := proof.checked[link]; !seen || known {

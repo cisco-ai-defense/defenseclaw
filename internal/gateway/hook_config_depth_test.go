@@ -111,6 +111,53 @@ func TestHookConfigRootParentStepsMatchDirect(t *testing.T) {
 	}
 }
 
+func TestHookConfigLinkedParentStepUsesPhysicalTarget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX path and shell regression")
+	}
+	useDefaultEffectsLane(t)
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	project := filepath.Join(home, "proj")
+	outside := filepath.Join(root, "outside", "deep")
+	for _, dir := range []string{filepath.Join(home, ".claude"), project, outside} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insideLink := filepath.Join(root, "inside-link")
+	outsideLink := filepath.Join(root, "outside-link")
+	if err := os.Symlink(project, insideLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, outsideLink); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for _, tier := range boundedTestTiers {
+		if tier.name != "default" && tier.name != "strict" {
+			continue
+		}
+		for _, route := range hardP5Routes() {
+			api := gap0589TierAPI(t, route, tier.posture, tier.managed, tier.tier)
+			plain := "sort -o " + filepath.ToSlash(filepath.Join(home, ".claude", "settings.json")) + " /tmp/input"
+			want, wantSeverity := hardP2Verdict(t, api, route, home, plain)
+			if want == "allow" {
+				t.Fatalf("%s %s direct protected write allowed", tier.name, route)
+			}
+			linked := "sort -o " + filepath.ToSlash(insideLink) + "/../.claude/settings.json /tmp/input"
+			if got, severity := hardP2Verdict(t, api, route, home, linked); got != want || severity != wantSeverity {
+				t.Errorf("%s %s linked protected write: %s/%s, direct %s/%s", tier.name, route, got, severity, want, wantSeverity)
+			}
+			ordinary := "sort -o " + filepath.ToSlash(outsideLink) + "/../.claude/settings.json /tmp/input"
+			if got, _ := hardP2Verdict(t, api, route, home, ordinary); got != "allow" {
+				t.Errorf("%s %s physical outside write: %s", tier.name, route, got)
+			}
+		}
+	}
+}
+
 func TestHookConfigWriterFormsShareStepUpProof(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX path and shell regression")
