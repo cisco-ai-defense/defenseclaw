@@ -38,9 +38,9 @@ func renderFixture(t *testing.T) LaunchPlan {
 	}
 	files.BoxDir = filepath.Join(newBase, "view")
 	files.PrivateDir = filepath.Join(newBase, "private")
-	files.SandboxHome = filepath.Join(files.BoxDir, "home")
-	files.HookFailures = filepath.Join(files.BoxDir, "hook-failures")
-	program := filepath.Join(files.BoxDir, "bin", "codex")
+	files.SandboxHome = filepath.Join(newBase, "agent", "home")
+	files.HookFailures = filepath.Join(newBase, "agent", "hook-failures")
+	program := filepath.Join(newBase, "agent", "bin", "codex")
 	if err := os.MkdirAll(filepath.Dir(program), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -90,6 +90,7 @@ func TestRenderBoxIsPrivateAndDoesNotCopyAmbientEnvironment(t *testing.T) {
 	}
 	if _, copied := decoded.Agent.Env["DEFENSECLAW_GATEWAY_TOKEN"]; copied ||
 		strings.Contains(out.TOML, "canary") || decoded.Agent.Env["HOME"] != plan.Files.SandboxHome ||
+		pathContains(plan.Files.BoxDir, decoded.Agent.Env["HOME"]) ||
 		len(decoded.Agent.Filesystem.Exec) != 1 {
 		t.Fatal("agent env or native executable grants changed")
 	}

@@ -72,9 +72,7 @@ func (a *App) runBoxDoctor(o DoctorOptions) error {
 			fmt.Sprintf("the installed Box %s binary matches its SHA-256 pin", row.Version))
 	}
 	if row.Platform == sandboxapi.BackendPlatformSupported {
-		for _, c := range boxNamespaceChecks(os.ReadFile) {
-			rep.Checks = append(rep.Checks, c)
-		}
+		rep.Checks = append(rep.Checks, boxNamespaceChecks(os.ReadFile)...)
 	}
 	rep.OK = true
 	for _, c := range rep.Checks {
@@ -99,7 +97,7 @@ func (a *App) runBoxDoctor(o DoctorOptions) error {
 		}
 	}
 	if !rep.Ready {
-		return &ExitError{Code: 1, Err: &Silent{Err: errors.New("Box doctor found problems")}}
+		return &ExitError{Code: 1, Err: &Silent{Err: errors.New("box doctor found problems")}}
 	}
 	return nil
 }

@@ -8,11 +8,11 @@ when { (context.input.path == "~/project" || context.input.path like "~/project/
 
 @id("file_read_1")
 permit (principal, action == Box::Action::"fs:read", resource)
-when { (context.input.path == "~/state/sandbox/box/bx-0123456789ab/view/home" || context.input.path like "~/state/sandbox/box/bx-0123456789ab/view/home/*") };
+when { (context.input.path == "~/state/sandbox/box/bx-0123456789ab/agent/home" || context.input.path like "~/state/sandbox/box/bx-0123456789ab/agent/home/*") };
 
 @id("file_read_2")
 permit (principal, action == Box::Action::"fs:read", resource)
-when { (context.input.path == "~/state/sandbox/box/bx-0123456789ab/view/hook-failures" || context.input.path like "~/state/sandbox/box/bx-0123456789ab/view/hook-failures/*") };
+when { (context.input.path == "~/state/sandbox/box/bx-0123456789ab/agent/hook-failures" || context.input.path like "~/state/sandbox/box/bx-0123456789ab/agent/hook-failures/*") };
 
 @id("file_write_0")
 permit (principal, action == Box::Action::"fs:write", resource)
@@ -28,31 +28,31 @@ when { context.input.path like "~/project/*" };
 
 @id("file_write_1")
 permit (principal, action == Box::Action::"fs:write", resource)
-when { context.input.path like "~/state/sandbox/box/bx-0123456789ab/view/home/*" };
+when { context.input.path like "~/state/sandbox/box/bx-0123456789ab/agent/home/*" };
 
 @id("file_delete_1")
 permit (principal, action == Box::Action::"fs:delete", resource)
-when { context.input.path like "~/state/sandbox/box/bx-0123456789ab/view/home/*" };
+when { context.input.path like "~/state/sandbox/box/bx-0123456789ab/agent/home/*" };
 
 @id("file_move_1")
 permit (principal, action == Box::Action::"fs:move", resource)
-when { context.input.path like "~/state/sandbox/box/bx-0123456789ab/view/home/*" };
+when { context.input.path like "~/state/sandbox/box/bx-0123456789ab/agent/home/*" };
 
 @id("file_write_2")
 permit (principal, action == Box::Action::"fs:write", resource)
-when { context.input.path like "~/state/sandbox/box/bx-0123456789ab/view/hook-failures/*" };
+when { context.input.path like "~/state/sandbox/box/bx-0123456789ab/agent/hook-failures/*" };
 
 @id("file_delete_2")
 permit (principal, action == Box::Action::"fs:delete", resource)
-when { context.input.path like "~/state/sandbox/box/bx-0123456789ab/view/hook-failures/*" };
+when { context.input.path like "~/state/sandbox/box/bx-0123456789ab/agent/hook-failures/*" };
 
 @id("file_move_2")
 permit (principal, action == Box::Action::"fs:move", resource)
-when { context.input.path like "~/state/sandbox/box/bx-0123456789ab/view/hook-failures/*" };
+when { context.input.path like "~/state/sandbox/box/bx-0123456789ab/agent/hook-failures/*" };
 
 @id("command_spawn_0")
 permit (principal, action == Box::Action::"shell:spawn", resource)
-when { context.input.program_path == "~/state/sandbox/box/bx-0123456789ab/view/bin/claude" };
+when { context.input.program_path == "~/state/sandbox/box/bx-0123456789ab/agent/bin/claude" };
 
 @id("mask_0")
 forbid (principal, action in [Box::Action::"fs:read", Box::Action::"fs:write", Box::Action::"fs:delete", Box::Action::"fs:move"], resource)
@@ -76,11 +76,11 @@ when { context.input.host == "host.box.internal" && context.input.port == 48189 
 
 @id("guard_host_alias")
 forbid (principal, action == Box::Action::"net:connect", resource)
-when { (context.input.host like "*.localdomain") || (context.input.host like "*.localhost") || (context.input.host like "*.openshell.internal") || (context.input.host == "gateway.docker.internal") || (context.input.host == "host.box.internal" && context.input.port != 48189) || (context.input.host == "host.containers.internal") || (context.input.host == "host.docker.internal") || (context.input.host == "localhost") || (context.input.host == "metadata.google.internal") || (context.input.host == "openshell.internal") };
+when { ((((context.input.host like "*.localdomain") || (context.input.host like "*.localhost")) || ((context.input.host like "*.openshell.internal") || ((context.input.host == "gateway.docker.internal") || (context.input.host == "host.box.internal" && context.input.port != 48189)))) || (((context.input.host == "host.containers.internal") || (context.input.host == "host.docker.internal")) || ((context.input.host == "localhost") || ((context.input.host == "metadata.google.internal") || (context.input.host == "openshell.internal"))))) };
 
 @id("guard_request_alias")
 forbid (principal, action == Box::Action::"http:request", resource)
-when { (context.input.host like "*.localdomain") || (context.input.host like "*.localhost") || (context.input.host like "*.openshell.internal") || (context.input.host == "gateway.docker.internal") || (context.input.host == "host.box.internal" && context.input.port != 48189) || (context.input.host == "host.containers.internal") || (context.input.host == "host.docker.internal") || (context.input.host == "localhost") || (context.input.host == "metadata.google.internal") || (context.input.host == "openshell.internal") };
+when { ((((context.input.host like "*.localdomain") || (context.input.host like "*.localhost")) || ((context.input.host like "*.openshell.internal") || ((context.input.host == "gateway.docker.internal") || (context.input.host == "host.box.internal" && context.input.port != 48189)))) || (((context.input.host == "host.containers.internal") || (context.input.host == "host.docker.internal")) || ((context.input.host == "localhost") || ((context.input.host == "metadata.google.internal") || (context.input.host == "openshell.internal"))))) };
 
 @id("guard_single_label")
 forbid (principal, action == Box::Action::"net:connect", resource)
@@ -96,19 +96,19 @@ when { context.input has ip6 && !(context.input.host == "host.box.internal" && c
 
 @id("guard_host_ipv4")
 forbid (principal, action == Box::Action::"net:connect", resource)
-when { context.input has ip4 && (context.input.ip4 == "168.63.129.16" || context.input.ip4 == "169.254.169.254" || context.input.ip4 like "169.254.170.*" || context.input.ip4 == "100.100.100.200" || context.input.ip4 like "0.*" || context.input.ip4 like "192.0.0.*" || context.input.ip4 like "192.0.2.*" || context.input.ip4 like "192.88.99.*" || context.input.ip4 like "198.18.*" || context.input.ip4 like "198.19.*" || context.input.ip4 like "198.51.100.*" || context.input.ip4 like "203.0.113.*" || context.input.ip4 like "240.*" || context.input.ip4 like "241.*" || context.input.ip4 like "242.*" || context.input.ip4 like "243.*" || context.input.ip4 like "244.*" || context.input.ip4 like "245.*" || context.input.ip4 like "246.*" || context.input.ip4 like "247.*" || context.input.ip4 like "248.*" || context.input.ip4 like "249.*" || context.input.ip4 like "250.*" || context.input.ip4 like "251.*" || context.input.ip4 like "252.*" || context.input.ip4 like "253.*" || context.input.ip4 like "254.*" || context.input.ip4 like "255.*" || context.input.ip4 like "0.*" || context.input.ip4 like "127.*" || context.input.ip4 like "169.254.*" || context.input.ip4 like "224.*" || context.input.ip4 like "225.*" || context.input.ip4 like "226.*" || context.input.ip4 like "227.*" || context.input.ip4 like "228.*" || context.input.ip4 like "229.*" || context.input.ip4 like "230.*" || context.input.ip4 like "231.*" || context.input.ip4 like "232.*" || context.input.ip4 like "233.*" || context.input.ip4 like "234.*" || context.input.ip4 like "235.*" || context.input.ip4 like "236.*" || context.input.ip4 like "237.*" || context.input.ip4 like "238.*" || context.input.ip4 like "239.*") && !(context.input.host == "host.box.internal" && context.input.port == 48189) };
+when { context.input has ip4 && ((((((context.input.ip4 == "168.63.129.16" || context.input.ip4 == "169.254.169.254") || (context.input.ip4 like "169.254.170.*" || (context.input.ip4 == "100.100.100.200" || context.input.ip4 like "0.*"))) || ((context.input.ip4 like "192.0.0.*" || (context.input.ip4 like "192.0.2.*" || context.input.ip4 like "192.88.99.*")) || (context.input.ip4 like "198.18.*" || (context.input.ip4 like "198.19.*" || context.input.ip4 like "198.51.100.*")))) || (((context.input.ip4 like "203.0.113.*" || (context.input.ip4 like "240.*" || context.input.ip4 like "241.*")) || (context.input.ip4 like "242.*" || (context.input.ip4 like "243.*" || context.input.ip4 like "244.*"))) || ((context.input.ip4 like "245.*" || (context.input.ip4 like "246.*" || context.input.ip4 like "247.*")) || (context.input.ip4 like "248.*" || (context.input.ip4 like "249.*" || context.input.ip4 like "250.*"))))) || ((((context.input.ip4 like "251.*" || (context.input.ip4 like "252.*" || context.input.ip4 like "253.*")) || (context.input.ip4 like "254.*" || (context.input.ip4 like "255.*" || context.input.ip4 like "0.*"))) || ((context.input.ip4 like "127.*" || (context.input.ip4 like "169.254.*" || context.input.ip4 like "224.*")) || (context.input.ip4 like "225.*" || (context.input.ip4 like "226.*" || context.input.ip4 like "227.*")))) || (((context.input.ip4 like "228.*" || (context.input.ip4 like "229.*" || context.input.ip4 like "230.*")) || (context.input.ip4 like "231.*" || (context.input.ip4 like "232.*" || context.input.ip4 like "233.*"))) || ((context.input.ip4 like "234.*" || (context.input.ip4 like "235.*" || context.input.ip4 like "236.*")) || (context.input.ip4 like "237.*" || (context.input.ip4 like "238.*" || context.input.ip4 like "239.*"))))))) && !(context.input.host == "host.box.internal" && context.input.port == 48189) };
 
 @id("guard_private_ipv4")
 forbid (principal, action == Box::Action::"net:connect", resource)
-when { context.input has ip4 && (context.input.ip4 like "10.*" || context.input.ip4 like "172.16.*" || context.input.ip4 like "172.17.*" || context.input.ip4 like "172.18.*" || context.input.ip4 like "172.19.*" || context.input.ip4 like "172.20.*" || context.input.ip4 like "172.21.*" || context.input.ip4 like "172.22.*" || context.input.ip4 like "172.23.*" || context.input.ip4 like "172.24.*" || context.input.ip4 like "172.25.*" || context.input.ip4 like "172.26.*" || context.input.ip4 like "172.27.*" || context.input.ip4 like "172.28.*" || context.input.ip4 like "172.29.*" || context.input.ip4 like "172.30.*" || context.input.ip4 like "172.31.*" || context.input.ip4 like "192.168.*" || context.input.ip4 like "100.64.*" || context.input.ip4 like "100.65.*" || context.input.ip4 like "100.66.*" || context.input.ip4 like "100.67.*" || context.input.ip4 like "100.68.*" || context.input.ip4 like "100.69.*" || context.input.ip4 like "100.70.*" || context.input.ip4 like "100.71.*" || context.input.ip4 like "100.72.*" || context.input.ip4 like "100.73.*" || context.input.ip4 like "100.74.*" || context.input.ip4 like "100.75.*" || context.input.ip4 like "100.76.*" || context.input.ip4 like "100.77.*" || context.input.ip4 like "100.78.*" || context.input.ip4 like "100.79.*" || context.input.ip4 like "100.80.*" || context.input.ip4 like "100.81.*" || context.input.ip4 like "100.82.*" || context.input.ip4 like "100.83.*" || context.input.ip4 like "100.84.*" || context.input.ip4 like "100.85.*" || context.input.ip4 like "100.86.*" || context.input.ip4 like "100.87.*" || context.input.ip4 like "100.88.*" || context.input.ip4 like "100.89.*" || context.input.ip4 like "100.90.*" || context.input.ip4 like "100.91.*" || context.input.ip4 like "100.92.*" || context.input.ip4 like "100.93.*" || context.input.ip4 like "100.94.*" || context.input.ip4 like "100.95.*" || context.input.ip4 like "100.96.*" || context.input.ip4 like "100.97.*" || context.input.ip4 like "100.98.*" || context.input.ip4 like "100.99.*" || context.input.ip4 like "100.100.*" || context.input.ip4 like "100.101.*" || context.input.ip4 like "100.102.*" || context.input.ip4 like "100.103.*" || context.input.ip4 like "100.104.*" || context.input.ip4 like "100.105.*" || context.input.ip4 like "100.106.*" || context.input.ip4 like "100.107.*" || context.input.ip4 like "100.108.*" || context.input.ip4 like "100.109.*" || context.input.ip4 like "100.110.*" || context.input.ip4 like "100.111.*" || context.input.ip4 like "100.112.*" || context.input.ip4 like "100.113.*" || context.input.ip4 like "100.114.*" || context.input.ip4 like "100.115.*" || context.input.ip4 like "100.116.*" || context.input.ip4 like "100.117.*" || context.input.ip4 like "100.118.*" || context.input.ip4 like "100.119.*" || context.input.ip4 like "100.120.*" || context.input.ip4 like "100.121.*" || context.input.ip4 like "100.122.*" || context.input.ip4 like "100.123.*" || context.input.ip4 like "100.124.*" || context.input.ip4 like "100.125.*" || context.input.ip4 like "100.126.*" || context.input.ip4 like "100.127.*") && !(context.input.host == "host.box.internal" && context.input.port == 48189) };
+when { context.input has ip4 && (((((((context.input.ip4 like "10.*" || context.input.ip4 like "172.16.*") || (context.input.ip4 like "172.17.*" || (context.input.ip4 like "172.18.*" || context.input.ip4 like "172.19.*"))) || ((context.input.ip4 like "172.20.*" || context.input.ip4 like "172.21.*") || (context.input.ip4 like "172.22.*" || (context.input.ip4 like "172.23.*" || context.input.ip4 like "172.24.*")))) || (((context.input.ip4 like "172.25.*" || context.input.ip4 like "172.26.*") || (context.input.ip4 like "172.27.*" || (context.input.ip4 like "172.28.*" || context.input.ip4 like "172.29.*"))) || ((context.input.ip4 like "172.30.*" || context.input.ip4 like "172.31.*") || (context.input.ip4 like "192.168.*" || (context.input.ip4 like "100.64.*" || context.input.ip4 like "100.65.*"))))) || ((((context.input.ip4 like "100.66.*" || context.input.ip4 like "100.67.*") || (context.input.ip4 like "100.68.*" || (context.input.ip4 like "100.69.*" || context.input.ip4 like "100.70.*"))) || ((context.input.ip4 like "100.71.*" || context.input.ip4 like "100.72.*") || (context.input.ip4 like "100.73.*" || (context.input.ip4 like "100.74.*" || context.input.ip4 like "100.75.*")))) || (((context.input.ip4 like "100.76.*" || context.input.ip4 like "100.77.*") || (context.input.ip4 like "100.78.*" || (context.input.ip4 like "100.79.*" || context.input.ip4 like "100.80.*"))) || ((context.input.ip4 like "100.81.*" || (context.input.ip4 like "100.82.*" || context.input.ip4 like "100.83.*")) || (context.input.ip4 like "100.84.*" || (context.input.ip4 like "100.85.*" || context.input.ip4 like "100.86.*")))))) || (((((context.input.ip4 like "100.87.*" || context.input.ip4 like "100.88.*") || (context.input.ip4 like "100.89.*" || (context.input.ip4 like "100.90.*" || context.input.ip4 like "100.91.*"))) || ((context.input.ip4 like "100.92.*" || context.input.ip4 like "100.93.*") || (context.input.ip4 like "100.94.*" || (context.input.ip4 like "100.95.*" || context.input.ip4 like "100.96.*")))) || (((context.input.ip4 like "100.97.*" || context.input.ip4 like "100.98.*") || (context.input.ip4 like "100.99.*" || (context.input.ip4 like "100.100.*" || context.input.ip4 like "100.101.*"))) || ((context.input.ip4 like "100.102.*" || context.input.ip4 like "100.103.*") || (context.input.ip4 like "100.104.*" || (context.input.ip4 like "100.105.*" || context.input.ip4 like "100.106.*"))))) || ((((context.input.ip4 like "100.107.*" || context.input.ip4 like "100.108.*") || (context.input.ip4 like "100.109.*" || (context.input.ip4 like "100.110.*" || context.input.ip4 like "100.111.*"))) || ((context.input.ip4 like "100.112.*" || context.input.ip4 like "100.113.*") || (context.input.ip4 like "100.114.*" || (context.input.ip4 like "100.115.*" || context.input.ip4 like "100.116.*")))) || (((context.input.ip4 like "100.117.*" || context.input.ip4 like "100.118.*") || (context.input.ip4 like "100.119.*" || (context.input.ip4 like "100.120.*" || context.input.ip4 like "100.121.*"))) || ((context.input.ip4 like "100.122.*" || (context.input.ip4 like "100.123.*" || context.input.ip4 like "100.124.*")) || (context.input.ip4 like "100.125.*" || (context.input.ip4 like "100.126.*" || context.input.ip4 like "100.127.*")))))))) && !(context.input.host == "host.box.internal" && context.input.port == 48189) };
 
 @id("guard_intranet_name")
 forbid (principal, action == Box::Action::"net:connect", resource)
-when { (context.input.host like "*.corp" || context.input.host like "*.home" || context.input.host like "*.home.arpa" || context.input.host like "*.internal" || context.input.host like "*.intranet" || context.input.host like "*.lan" || context.input.host like "*.local" || context.input.host like "*.private") && !(context.input.host == "host.box.internal" && context.input.port == 48189) };
+when { ((((context.input.host like "*.corp" || context.input.host like "*.home") || (context.input.host like "*.home.arpa" || context.input.host like "*.internal")) || ((context.input.host like "*.intranet" || context.input.host like "*.lan") || (context.input.host like "*.local" || context.input.host like "*.private")))) && !(context.input.host == "host.box.internal" && context.input.port == 48189) };
 
 @id("guard_request_intranet_name")
 forbid (principal, action == Box::Action::"http:request", resource)
-when { (context.input.host like "*.corp" || context.input.host like "*.home" || context.input.host like "*.home.arpa" || context.input.host like "*.internal" || context.input.host like "*.intranet" || context.input.host like "*.lan" || context.input.host like "*.local" || context.input.host like "*.private") && !(context.input.host == "host.box.internal" && context.input.port == 48189) };
+when { ((((context.input.host like "*.corp" || context.input.host like "*.home") || (context.input.host like "*.home.arpa" || context.input.host like "*.internal")) || ((context.input.host like "*.intranet" || context.input.host like "*.lan") || (context.input.host like "*.local" || context.input.host like "*.private")))) && !(context.input.host == "host.box.internal" && context.input.port == 48189) };
 
 @id("guard_host_addresses")
 forbid (principal, action == Box::Action::"net:connect", resource)

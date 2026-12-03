@@ -17,6 +17,7 @@
 package compile
 
 import (
+	"fmt"
 	"net/netip"
 	"strings"
 	"testing"
@@ -27,6 +28,45 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
+
+func TestCompileNetworkBoundsLargeBooleanExpressionDepth(t *testing.T) {
+	eff := resolvedNetwork(t, "balanced", "codex")
+	eff.Egress.AllowOnly = nil
+	for i := range 512 {
+		eff.Egress.AllowOnly = append(eff.Egress.AllowOnly, fmt.Sprintf("allow-%03d.example.test", i))
+	}
+	eff.Egress.Ports = nil
+	for i := range 128 {
+		eff.Egress.Ports = append(eff.Egress.Ports, 40000+i)
+	}
+	out, err := CompileNetwork(eff, 48189, hostSnapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 512 {
+		if !strings.Contains(out.Policy, fmt.Sprintf("allow-%03d.example.test", i)) {
+			t.Fatalf("allow %d was dropped", i)
+		}
+	}
+	depth, maxDepth := 0, 0
+	for _, r := range out.Policy {
+		switch r {
+		case '(':
+			depth++
+			if depth > maxDepth {
+				maxDepth = depth
+			}
+		case ')':
+			depth--
+		}
+		if depth < 0 {
+			t.Fatal("unbalanced policy expression")
+		}
+	}
+	if depth != 0 || maxDepth > 24 {
+		t.Fatalf("policy expression depth = %d, final balance = %d", maxDepth, depth)
+	}
+}
 
 func resolvedNetwork(t *testing.T, pack, harness string) *packs.Effective {
 	t.Helper()

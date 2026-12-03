@@ -33,7 +33,7 @@ func TestRenderBoxLinuxGoldens(t *testing.T) {
 				plan := renderFixture(t)
 				plan.Files.GOOS = "linux"
 				if harness == "claudecode" {
-					program := filepath.Join(plan.Files.BoxDir, "bin", "claude")
+					program := filepath.Join(filepath.Dir(plan.Files.BoxDir), "agent", "bin", "claude")
 					if err := os.WriteFile(program, []byte("fixture"), 0o700); err != nil {
 						t.Fatal(err)
 					}

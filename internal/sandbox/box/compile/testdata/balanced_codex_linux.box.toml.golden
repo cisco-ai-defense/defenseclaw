@@ -3,19 +3,19 @@ box_dir = '${ROOT}/home/state/sandbox/box/bx-0123456789ab/view'
 policy = '${ROOT}/home/state/sandbox/box/bx-0123456789ab/private/policy.dw'
 
 [agent]
-command = ['${ROOT}/home/state/sandbox/box/bx-0123456789ab/view/bin/codex', 'exec']
+command = ['${ROOT}/home/state/sandbox/box/bx-0123456789ab/agent/bin/codex', 'exec']
 workspace = '${ROOT}/home/project'
 
 [agent.env]
-CODEX_HOME = '${ROOT}/home/state/sandbox/box/bx-0123456789ab/view/home'
-HOME = '${ROOT}/home/state/sandbox/box/bx-0123456789ab/view/home'
+CODEX_HOME = '${ROOT}/home/state/sandbox/box/bx-0123456789ab/agent/home'
+HOME = '${ROOT}/home/state/sandbox/box/bx-0123456789ab/agent/home'
 LANG = 'C.UTF-8'
-PATH = '${ROOT}/home/state/sandbox/box/bx-0123456789ab/view/bin'
+PATH = '${ROOT}/home/state/sandbox/box/bx-0123456789ab/agent/bin'
 
 [agent.filesystem]
-read = ['${ROOT}/home/project', '${ROOT}/home/state/sandbox/box/bx-0123456789ab/view/home', '${ROOT}/home/state/sandbox/box/bx-0123456789ab/view/hook-failures', '${ROOT}/home/state/sandbox/box/bx-0123456789ab/view/bin/codex']
-write = ['${ROOT}/home/project', '${ROOT}/home/state/sandbox/box/bx-0123456789ab/view/home', '${ROOT}/home/state/sandbox/box/bx-0123456789ab/view/hook-failures']
-exec = ['${ROOT}/home/state/sandbox/box/bx-0123456789ab/view/bin/codex']
+read = ['${ROOT}/home/project', '${ROOT}/home/state/sandbox/box/bx-0123456789ab/agent/home', '${ROOT}/home/state/sandbox/box/bx-0123456789ab/agent/hook-failures', '${ROOT}/home/state/sandbox/box/bx-0123456789ab/agent/bin/codex']
+write = ['${ROOT}/home/project', '${ROOT}/home/state/sandbox/box/bx-0123456789ab/agent/home', '${ROOT}/home/state/sandbox/box/bx-0123456789ab/agent/hook-failures']
+exec = ['${ROOT}/home/state/sandbox/box/bx-0123456789ab/agent/bin/codex']
 deny = ['${ROOT}/home/project/secret.env']
 deny_write = ['${ROOT}/home/project/.claude']
 

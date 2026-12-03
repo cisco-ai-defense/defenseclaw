@@ -85,11 +85,17 @@ func CompileFiles(eff *packs.Effective, plan FilePlan) (FilePolicy, error) {
 			return FilePolicy{}, ruleUnenforceable(eff, "workspace.paths")
 		}
 	}
+	// Box owns every path beneath box_dir as trusted state, including its
+	// bin, run, trust and private directories. Agent-writable paths live in
+	// a sibling so Box can accept HOME and cannot expose its own state.
+	agentDir := filepath.Join(filepath.Dir(plan.BoxDir), "agent")
 	if pathsOverlap(plan.Workspace, plan.DataDir) || pathsOverlap(plan.Workspace, plan.BoxDir) ||
-		!pathContains(plan.BoxDir, plan.SandboxHome) || !pathContains(plan.BoxDir, plan.HookFailures) ||
-		plan.SandboxHome == plan.BoxDir || plan.HookFailures == plan.BoxDir ||
-		pathsOverlap(plan.SandboxHome, filepath.Join(plan.BoxDir, "private")) ||
-		pathsOverlap(plan.HookFailures, filepath.Join(plan.BoxDir, "private")) ||
+		filepath.Base(plan.BoxDir) != "view" ||
+		plan.PrivateDir != filepath.Join(filepath.Dir(plan.BoxDir), "private") ||
+		pathsOverlap(plan.Workspace, agentDir) ||
+		!pathContains(agentDir, plan.SandboxHome) || !pathContains(agentDir, plan.HookFailures) ||
+		plan.SandboxHome == agentDir || plan.HookFailures == agentDir ||
+		pathsOverlap(plan.SandboxHome, plan.HookFailures) ||
 		pathsOverlap(plan.PrivateDir, plan.BoxDir) ||
 		pathsOverlap(plan.PrivateDir, plan.Workspace) {
 		return FilePolicy{}, ruleUnenforceable(eff, "workspace.box_dir")
@@ -105,14 +111,14 @@ func CompileFiles(eff *packs.Effective, plan FilePlan) (FilePolicy, error) {
 	}
 	for _, p := range append(slices.Clone(plan.ReadOnly), plan.Executables...) {
 		if !absoluteClean(p) || pathHasSymlink(p) || pathsOverlap(p, plan.PrivateDir) ||
-			pathsOverlap(p, filepath.Join(plan.BoxDir, "private")) ||
-			pathsOverlap(p, plan.DataDir) && !pathContains(plan.BoxDir, p) ||
+			pathsOverlap(p, plan.BoxDir) ||
+			pathsOverlap(p, plan.DataDir) && !pathContains(agentDir, p) ||
 			pathsOverlap(p, filepath.Join(plan.OperatorHome, ".claude")) ||
 			pathsOverlap(p, filepath.Join(plan.OperatorHome, ".codex")) ||
 			pathsOverlap(p, "/etc/claude-code") {
 			return FilePolicy{}, ruleUnenforceable(eff, "workspace.grants")
 		}
-		if slices.Contains(plan.ReadOnly, p) && !pathContains(plan.BoxDir, p) {
+		if slices.Contains(plan.ReadOnly, p) && !pathContains(agentDir, p) {
 			return FilePolicy{}, ruleUnenforceable(eff, "workspace.read_only")
 		}
 		out.Native.Read = append(out.Native.Read, p)

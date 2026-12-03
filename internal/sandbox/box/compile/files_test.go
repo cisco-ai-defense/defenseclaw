@@ -33,7 +33,8 @@ func fileFixture(t *testing.T) FilePlan {
 	project := filepath.Join(home, "project")
 	boxBase := filepath.Join(home, "state", "sandbox", "box", "bx-test")
 	view := filepath.Join(boxBase, "view")
-	for _, dir := range []string{project, filepath.Join(view, "home"), filepath.Join(view, "hook-failures"),
+	agent := filepath.Join(boxBase, "agent")
+	for _, dir := range []string{project, filepath.Join(agent, "home"), filepath.Join(agent, "hook-failures"),
 		filepath.Join(boxBase, "private")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -44,13 +45,20 @@ func fileFixture(t *testing.T) FilePlan {
 	}
 	return FilePlan{
 		GOOS:         "linux",
-		OperatorHome: home, DataDir: filepath.Join(home, "state"), Workspace: project, SandboxHome: filepath.Join(view, "home"),
-		HookFailures: filepath.Join(view, "hook-failures"), BoxDir: view,
+		OperatorHome: home, DataDir: filepath.Join(home, "state"), Workspace: project, SandboxHome: filepath.Join(agent, "home"),
+		HookFailures: filepath.Join(agent, "hook-failures"), BoxDir: view,
 		PrivateDir: filepath.Join(boxBase, "private"),
 		Masked: []workspace.MaskedPath{
 			{Rel: "secret.env"}, {Rel: "future.env"},
 		},
 		Protected: []string{filepath.Join(project, ".claude")},
+	}
+}
+
+func TestPathHasSymlinkStopsAtVolumeRoot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nested", "missing")
+	if pathHasSymlink(path) {
+		t.Fatal("an ordinary path with an absent final component was called a symlink")
 	}
 }
 
@@ -154,7 +162,7 @@ func TestCompileFilesRefusesHarnessConfigurationExecutableGrants(t *testing.T) {
 			if _, err := CompileFiles(eff, plan); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
 				t.Fatalf("harness configuration executable grant = %v", err)
 			}
-			program = filepath.Join(plan.BoxDir, "bin", "helper")
+			program = filepath.Join(filepath.Dir(plan.BoxDir), "agent", "bin", "helper")
 			if err := os.MkdirAll(filepath.Dir(program), 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -207,7 +215,7 @@ func TestCompileFilesProtectsEnclosingDirectoryMoves(t *testing.T) {
 
 func TestCompileFilesAppliesCommandRulesInNativeAndShellLayers(t *testing.T) {
 	plan := fileFixture(t)
-	toolsDir := filepath.Join(plan.BoxDir, "bin")
+	toolsDir := filepath.Join(filepath.Dir(plan.BoxDir), "agent", "bin")
 	if err := os.MkdirAll(toolsDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -228,9 +236,9 @@ func TestCompileFilesAppliesCommandRulesInNativeAndShellLayers(t *testing.T) {
 	}
 	for _, want := range []string{
 		`permit (principal, action == Box::Action::"shell:spawn", resource)` + "\n" +
-			`when { context.input.program_path like "~/state/sandbox/box/bx-test/view/bin/*" };`,
+			`when { context.input.program_path like "~/state/sandbox/box/bx-test/agent/bin/*" };`,
 		`forbid (principal, action == Box::Action::"shell:spawn", resource)` + "\n" +
-			`when { context.input.program_path == "~/state/sandbox/box/bx-test/view/bin/blocked" };`,
+			`when { context.input.program_path == "~/state/sandbox/box/bx-test/agent/bin/blocked" };`,
 		`permit (principal, action == Box::Action::"shell:exec", resource)` + "\n" +
 			`when { context.input.program == "cat" };`,
 	} {
@@ -252,7 +260,7 @@ func TestCompileFilesRefusesBroadExecutableRoot(t *testing.T) {
 		})
 	}
 	plan := fileFixture(t)
-	narrow := filepath.Join(plan.BoxDir, "narrow-tools")
+	narrow := filepath.Join(filepath.Dir(plan.BoxDir), "agent", "narrow-tools")
 	if err := os.MkdirAll(narrow, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -264,12 +272,12 @@ func TestCompileFilesRefusesBroadExecutableRoot(t *testing.T) {
 
 func TestCompileFilesNativeGrantsMatchWorkspaceAndReadOnlyInputs(t *testing.T) {
 	plan := fileFixture(t)
-	readOnly := filepath.Join(plan.BoxDir, "hooks.json")
+	readOnly := filepath.Join(filepath.Dir(plan.BoxDir), "agent", "hooks.json")
 	if err := os.WriteFile(readOnly, []byte("fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	plan.ReadOnly = []string{readOnly}
-	program := filepath.Join(plan.BoxDir, "program")
+	program := filepath.Join(filepath.Dir(plan.BoxDir), "agent", "program")
 	if err := os.WriteFile(program, []byte("fixture"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -296,11 +304,11 @@ func TestCompileFilesNativeGrantsMatchWorkspaceAndReadOnlyInputs(t *testing.T) {
 
 func TestCompileFilesRefusesDataAndUserConfigGrants(t *testing.T) {
 	eff := resolvedNetwork(t, "balanced", "codex")
-	for _, kind := range []string{"read outside view", "exec in other data", "user harness config", "workspace in data"} {
+	for _, kind := range []string{"read outside agent", "exec in other data", "exec in Box trusted state", "user harness config", "workspace in data"} {
 		t.Run(kind, func(t *testing.T) {
 			plan := fileFixture(t)
 			switch kind {
-			case "read outside view":
+			case "read outside agent":
 				p := filepath.Join(plan.OperatorHome, "instructions")
 				if err := os.WriteFile(p, []byte("fixture"), 0o600); err != nil {
 					t.Fatal(err)
@@ -308,6 +316,15 @@ func TestCompileFilesRefusesDataAndUserConfigGrants(t *testing.T) {
 				plan.ReadOnly = []string{p}
 			case "exec in other data":
 				p := filepath.Join(plan.DataDir, "registrations", "program")
+				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte("fixture"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				plan.Executables = []string{p}
+			case "exec in Box trusted state":
+				p := filepath.Join(plan.BoxDir, "bin", "program")
 				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 					t.Fatal(err)
 				}

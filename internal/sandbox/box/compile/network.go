@@ -78,8 +78,8 @@ func CompileNetwork(eff *packs.Effective, ingressPort int, host HostNetworkSnaps
 		}
 		aliases = append(aliases, "("+condition+")")
 	}
-	add("guard_host_alias", "forbid", netActions, strings.Join(aliases, " || "))
-	add("guard_request_alias", "forbid", httpActions, strings.Join(aliases, " || "))
+	add("guard_host_alias", "forbid", netActions, balancedOr(aliases))
+	add("guard_request_alias", "forbid", httpActions, balancedOr(aliases))
 	// A single-label name would otherwise use the host DNS search domain.
 	add("guard_single_label", "forbid", netActions, `!(context.input.host like "*.*")`)
 	add("guard_request_single_label", "forbid", httpActions, `!(context.input.host like "*.*")`)
@@ -97,7 +97,7 @@ func CompileNetwork(eff *packs.Effective, ingressPort int, host HostNetworkSnaps
 		}
 	}
 	add("guard_host_ipv4", "forbid", netActions,
-		`context.input has ip4 && (`+strings.Join(hostV4, " || ")+`) && !(`+ingress+`)`)
+		`context.input has ip4 && (`+balancedOr(hostV4)+`) && !(`+ingress+`)`)
 	var private []string
 	for _, prefix := range privateRanges {
 		if prefix.Addr().Is4() {
@@ -124,18 +124,18 @@ func CompileNetwork(eff *packs.Effective, ingressPort int, host HostNetworkSnaps
 			exactPrivateAllows = append(exactPrivateAllows, "context.input.host == "+strconv.Quote(p.Host))
 		}
 	}
-	privateWhen := `context.input has ip4 && (` + strings.Join(private, " || ") + `) && !(` + ingress + `)`
+	privateWhen := `context.input has ip4 && (` + balancedOr(private) + `) && !(` + ingress + `)`
 	if len(exactPrivateAllows) > 0 {
-		privateWhen += ` && !(` + strings.Join(exactPrivateAllows, " || ") + `)`
+		privateWhen += ` && !(` + balancedOr(exactPrivateAllows) + `)`
 	}
 	add("guard_private_ipv4", "forbid", netActions, privateWhen)
 	var intranet []string
 	for _, name := range intranetNames {
 		intranet = append(intranet, nameCondition(name))
 	}
-	intranetWhen := `(` + strings.Join(intranet, " || ") + `) && !(` + ingress + `)`
+	intranetWhen := `(` + balancedOr(intranet) + `) && !(` + ingress + `)`
 	if len(exactPrivateAllows) > 0 {
-		intranetWhen += ` && !(` + strings.Join(exactPrivateAllows, " || ") + `)`
+		intranetWhen += ` && !(` + balancedOr(exactPrivateAllows) + `)`
 	}
 	add("guard_intranet_name", "forbid", netActions, intranetWhen)
 	add("guard_request_intranet_name", "forbid", httpActions, intranetWhen)
@@ -153,7 +153,7 @@ func CompileNetwork(eff *packs.Effective, ingressPort int, host HostNetworkSnaps
 			}
 		}
 		if len(own) > 0 {
-			add("guard_host_addresses", "forbid", netActions, `context.input has ip4 && (`+strings.Join(own, " || ")+`) && !(`+ingress+`)`)
+			add("guard_host_addresses", "forbid", netActions, `context.input has ip4 && (`+balancedOr(own)+`) && !(`+ingress+`)`)
 		}
 	}
 	blocks := append(slices.Clone(eff.Egress.AdminBlock), eff.Egress.Block...)
@@ -225,9 +225,9 @@ func CompileNetwork(eff *packs.Effective, ingressPort int, host HostNetworkSnaps
 			}
 			if len(ports) > 0 {
 				add("allowed_destinations", "permit", netActions,
-					`(`+strings.Join(permits, " || ")+`) && (`+strings.Join(ports, " || ")+`)`)
+					`(`+balancedOr(permits)+`) && (`+balancedOr(ports)+`)`)
 				add("allowed_requests", "permit", httpActions,
-					`(`+strings.Join(requests, " || ")+`) && (`+strings.Join(ports, " || ")+`)`)
+					`(`+balancedOr(requests)+`) && (`+balancedOr(ports)+`)`)
 			}
 		}
 	}
@@ -235,6 +235,21 @@ func CompileNetwork(eff *packs.Effective, ingressPort int, host HostNetworkSnaps
 		return Network{}, ruleUnenforceable(eff, "egress.feeds")
 	}
 	return Network{Policy: b.String(), Warnings: warnings}, nil
+}
+
+// Dogwood bounds expression nesting. A flat left-associative OR chain of
+// address prefixes or curated hosts can exceed that parser limit even though
+// every individual term is valid. Keep the logical OR while making its tree
+// logarithmic in the number of terms.
+func balancedOr(terms []string) string {
+	switch len(terms) {
+	case 0:
+		return ""
+	case 1:
+		return terms[0]
+	}
+	mid := len(terms) / 2
+	return "(" + balancedOr(terms[:mid]) + " || " + balancedOr(terms[mid:]) + ")"
 }
 
 // patternCondition returns false only for CIDR shapes this Dogwood build
