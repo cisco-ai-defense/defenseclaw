@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/box"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/image"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
@@ -277,7 +278,7 @@ func (a *App) planTeardown(ctx context.Context, o TeardownOptions) (*teardownPla
 	// own to lose: its list is empty, not unknown (GAP-0917). Anything less
 	// certain stays unknown. What the other account runs is never this data
 	// dir's to list, stop or delete.
-	ownNone := elsewhere && manager.NoSandboxState(a.dataDir())
+	ownNone := elsewhere && a.noSandboxState()
 	p.sandboxesUnknown = !p.daemon && !p.listed && owner != "" && !ownNone
 	p.attached = map[string]int{}
 	for _, name := range p.sandboxes {
@@ -326,6 +327,17 @@ func (a *App) planTeardown(ctx context.Context, o TeardownOptions) (*teardownPla
 	p.wrappers = a.wrapperFiles()
 	p.disable = a.sandboxesOn()
 	return p, nil
+}
+
+func (a *App) noSandboxState() bool {
+	if !manager.NoSandboxState(a.dataDir()) {
+		return false
+	}
+	boxRoot := ""
+	if a.Cfg != nil {
+		boxRoot = a.Cfg.Sandbox.Box.DataDir
+	}
+	return box.NoSandboxState(a.dataDir(), boxRoot)
 }
 
 // ownIngressProfiles are the ingress provider profiles this data dir uses:
