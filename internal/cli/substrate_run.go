@@ -736,6 +736,7 @@ func runSubstrateRun(cmd *cobra.Command, f *substrateRunFlags, args []string) er
 		defer func() {
 			if f.staged != nil {
 				f.staged.Close()
+				f.staged = nil
 			}
 		}()
 	}
