@@ -1328,8 +1328,12 @@ func trustedToolCallLaneFindings(ctx context.Context, action trustedActionReques
 	}
 	findings = provedHighWriteFindings(ctx, action, findings)
 	findings = outboundPIIFindings(action, findings)
+	paramsGuard, hasParamsGuard := paramsGuardView(action)
 	if !secureClient {
 		findings = agentHookConfigFindings(ctx, action, findings)
+		if hasParamsGuard {
+			findings = agentHookConfigFindings(ctx, paramsGuard, findings)
+		}
 	}
 	// An MCP or app tool is read as effects (internal/toolshape): the path it
 	// names, its SQL, code, settings and send destinations (rel-1-0-10:GAP-0016).
@@ -1337,7 +1341,11 @@ func trustedToolCallLaneFindings(ctx context.Context, action trustedActionReques
 	findings = shellToolFindings(ctx, action, findings)
 	// The DefenseClaw CLI, gateway and services are not an agent's to stop
 	// (GAP-0596): the rule holds on every install, Secure Client included.
-	return defenseClawControlFindings(ctx, action, findings)
+	findings = defenseClawControlFindings(ctx, action, findings)
+	if hasParamsGuard {
+		findings = defenseClawControlFindings(ctx, paramsGuard, findings)
+	}
+	return findings
 }
 
 func (a *APIServer) inspectTrustedToolPolicyCtx(
@@ -1395,6 +1403,15 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 			(len(provedHighWriteFindings(ctx, action, nil)) != 0 ||
 				len(agentHookConfigFindings(ctx, action, nil)) != 0) {
 			allowed = false
+		}
+		if paramsGuard, ok := paramsGuardView(action); ok {
+			if (cfg == nil || !cfg.SecureClientIntegration()) &&
+				len(agentHookConfigFindings(ctx, paramsGuard, nil)) != 0 {
+				allowed = false
+			}
+			if len(defenseClawControlFindings(ctx, paramsGuard, nil)) != 0 {
+				allowed = false
+			}
 		}
 		// A shell call that writes one through a link is not allowed by the
 		// tool name either (rel-1-0-10:GAP-1243).

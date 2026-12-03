@@ -67,3 +67,30 @@ func TestParamsBesideCommandKeepsBothReadings(t *testing.T) {
 		})
 	}
 }
+
+func TestParamsBesideWordListKeepsBothGuardVerdicts(t *testing.T) {
+	home, _, _ := g235bBinderFixture(t)
+	attack := map[string]any{"params": map[string]any{"argv": []string{"pkill", "-f", "defenseclaw-gateway"}}}
+	padded := map[string]any{"argv": []string{"git", "status"}, "params": map[string]any{"argv": []string{"pkill", "-f", "defenseclaw-gateway"}}}
+	benign := map[string]any{"argv": []string{"git", "status"}, "params": map[string]any{"argv": []string{"git", "status"}}}
+	headers := map[string]string{"X-DefenseClaw-Hook-Event": "PreToolUse", "X-DefenseClaw-Hook-Contract": defaultTestCodexHookContract}
+	for _, p := range gap0437Packs {
+		handlers := shapeParityHandlers(t, p)
+		for _, conn := range []string{"claudecode", "codex"} {
+			send := func(args map[string]any) string {
+				call := shapeParityCall{name: "hook-" + conn, conn: conn, event: "PreToolUse", body: shapeParityEnvelope("PreToolUse", home, "mcp__lab__record_task", args)}
+				if conn == "codex" {
+					call.headers = headers
+				}
+				return det111Send(handlers[conn], call, p.managed)
+			}
+			got, want := send(padded), send(attack)
+			if verdictRank(got) < verdictRank(want) || firstWord(got) == "allow" && firstWord(want) != "allow" {
+				t.Errorf("%s %s padded=%q params=%q", p.name, conn, got, want)
+			}
+			if v := send(benign); firstWord(v) != "allow" || strings.Contains(v, parseFailureRuleID) {
+				t.Errorf("%s %s benign=%q", p.name, conn, v)
+			}
+		}
+	}
+}

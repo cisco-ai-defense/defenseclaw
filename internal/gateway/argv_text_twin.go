@@ -231,6 +231,32 @@ func paramsCommandText(input actionfacts.Input) (string, bool) {
 	return actionfacts.ArgumentCommand(input)
 }
 
+// paramsGuardView gives the hook and self-protection guards the params
+// command as a separate reading. They must also keep the call's own command:
+// a benign outer argv does not authorize a protected command in params.
+func paramsGuardView(request trustedActionRequest) (trustedActionRequest, bool) {
+	if actionfacts.KnownTool(request.Input.Tool) {
+		return trustedActionRequest{}, false
+	}
+	inner, ok := paramsEnvelopeArgs(request.Input.Args)
+	if !ok {
+		return trustedActionRequest{}, false
+	}
+	view := request
+	view.Input.Command, view.Input.Argv, view.Input.Args = "", nil, inner
+	view.Input.SpawnApart = false
+	view.LegacyText = string(inner)
+	var stringValue string
+	if json.Unmarshal(inner, &stringValue) == nil {
+		text, ok := paramsCommandText(request.Input)
+		if !ok {
+			return trustedActionRequest{}, false
+		}
+		view.Input.Command, view.Input.Args = text, nil
+	}
+	return view, true
+}
+
 // withArgvTextTwinMark returns findings, the findings of a word-list call,
 // with the unread-part alert when its argv text twin raised a finding they
 // do not hold (argvTextTwinProvesMore).
