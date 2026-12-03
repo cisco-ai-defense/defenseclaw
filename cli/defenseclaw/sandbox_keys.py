@@ -410,3 +410,18 @@ def sandbox_version_shape_error(document: Any) -> tuple[tuple[str, ...], str] | 
             f"{V10_RETIRED_KEY_SUMMARY}; {sandbox_block_in_v10_action(enterprise=True)}",
         )
     return None
+
+
+def checked_safe_load(source: Any, *, refusal_error: type[Exception] = ValueError) -> Any:
+    """Safe-load a config document and refuse an incompatible sandbox shape.
+
+    The caller chooses its public error type; parsing errors still come from
+    PyYAML, so missing or malformed-file handling stays with the caller.
+    """
+    import yaml
+
+    document = yaml.safe_load(source)
+    refused = sandbox_version_shape_error(document)
+    if refused is not None:
+        raise refusal_error(refused[1])
+    return document

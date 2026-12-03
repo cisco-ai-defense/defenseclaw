@@ -174,10 +174,35 @@ def test_ai_discovery_trust_reader_refuses_wrong_shape(tmp_path: Path, shapes: t
     for block in (wrong, valid):
         config.write_text(_document(version, block, body))
         if block == wrong:
-            with pytest.raises(ValueError, match="config migrate|openshell|sandbox"):
-                agent_discovery._ai_discovery_trust_config(str(tmp_path))
+            assert agent_discovery._ai_discovery_trust_config(str(tmp_path)) == (True, ())
         else:
             assert agent_discovery._ai_discovery_trust_config(str(tmp_path)) == (True, ("/safe/bin",))
+
+
+def test_ai_discovery_refused_config_keeps_passive_scan_restricted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "config.yaml").write_text(_document(
+        10, "openshell",
+        "ai_discovery:\n  require_trusted_binary_paths: false\n"
+        "  trusted_binary_prefixes:\n    - /untrusted/bin\n",
+    ))
+    seen: list[bool] = []
+
+    def scan(name: str, **kwargs: object) -> agent_discovery.AgentSignal:
+        seen.append(bool(kwargs["require_trusted_binary_paths"]))
+        return agent_discovery.AgentSignal(
+            name=name, installed=False, config_path="", binary_path="",
+            version="", error="", configured=False,
+        )
+
+    monkeypatch.setattr(agent_discovery, "_scan_agent", scan)
+    result = agent_discovery.discover_agents(
+        use_cache=False, refresh=True, data_dir=tmp_path, persist_cache=False,
+    )
+    assert result.agents
+    assert seen and all(seen)
+    assert "/untrusted/bin" not in agent_discovery._trusted_bin_prefixes(tmp_path)
 
 
 def test_tokenomics_raw_reader_refuses_wrong_shape(tmp_path: Path, shapes: tuple[int, str, str]) -> None:

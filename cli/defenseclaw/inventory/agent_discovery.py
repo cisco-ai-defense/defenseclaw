@@ -1008,11 +1008,9 @@ def _configured_probe_names(data_dir: str | os.PathLike[str] | None) -> frozense
             raw = stream.read(1024 * 1024 + 1)
         if len(raw) > 1024 * 1024:
             return frozenset()
-        document = yaml.safe_load(raw) or {}
-        from defenseclaw.sandbox_keys import sandbox_version_shape_error
+        from defenseclaw.sandbox_keys import checked_safe_load
 
-        if sandbox_version_shape_error(document) is not None:
-            return frozenset()
+        document = checked_safe_load(raw) or {}
         guardrail = document.get("guardrail", {})
         connectors = guardrail.get("connectors", {})
         names = {
@@ -2214,18 +2212,21 @@ def _dedup_nonempty_candidates(candidates: tuple[str, ...]) -> tuple[str, ...]:
 def _ai_discovery_trust_config(
     data_dir: str | os.PathLike[str] | None = None,
 ) -> tuple[bool, tuple[str, ...]]:
-    """Return ``(require_trusted_paths, config_prefixes)`` from config.yaml."""
+    """Return ``(require_trusted_paths, config_prefixes)`` from config.yaml.
+
+    A refused document cannot relax passive binary probing or add a trusted
+    prefix. Keep discovery usable with the restrictive defaults in that case.
+    """
     path = config_path_for_data_dir(data_dir)
+    from defenseclaw.sandbox_keys import checked_safe_load
+
     try:
         with open(path, encoding="utf-8") as f:
-            raw = yaml.safe_load(f) or {}
+            raw = checked_safe_load(f) or {}
+    except ValueError:
+        return True, ()
     except OSError:
         raw = {}
-    from defenseclaw.sandbox_keys import sandbox_version_shape_error
-
-    refused = sandbox_version_shape_error(raw)
-    if refused is not None:
-        raise ValueError(refused[1])
     if not isinstance(raw, dict):
         return False, ()
     block = raw.get("ai_discovery")
