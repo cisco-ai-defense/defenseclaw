@@ -39,6 +39,7 @@ type routeOnlyFixture struct {
 	origHdr, altHdr                   http.Header
 	altStatus                         int
 	origRouterHeader, altRouterHeader string
+	origNonStream                     bool
 	orig, alt                         *httptest.Server
 }
 
@@ -51,6 +52,11 @@ func newRouteOnlyFixture(t *testing.T) *routeOnlyFixture {
 		f.origHdr = r.Header.Clone()
 		if f.origRouterHeader != "" {
 			w.Header().Set("X-Semantic-Router", f.origRouterHeader)
+		}
+		if f.origNonStream {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"type":"message"}`)
+			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "event: message_start\ndata: {}\n\n")
@@ -237,6 +243,7 @@ func TestRouteOnlyUnmatchedHasNoRouterHeader(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		t.Run(strconv.FormatBool(stream), func(t *testing.T) {
 			f := newRouteOnlyFixture(t)
+			f.origNonStream = !stream
 			body := messagesBody("hello there")
 			body["stream"] = stream
 			rec := f.post(t, "/r/claudecode/v1/messages", body, nil)
@@ -245,6 +252,9 @@ func TestRouteOnlyUnmatchedHasNoRouterHeader(t *testing.T) {
 			}
 			if got := rec.Header().Values("X-Semantic-Router"); len(got) != 0 {
 				t.Fatalf("unmatched response header = %q, want none", got)
+			}
+			if got := strings.Contains(rec.Header().Get("Content-Type"), "event-stream"); got != stream {
+				t.Fatalf("response stream=%v, want %v", got, stream)
 			}
 		})
 	}
@@ -262,6 +272,7 @@ func TestRouteOnlyUnroutedDecisionsHaveNoRouterHeader(t *testing.T) {
 		for _, stream := range []bool{false, true} {
 			t.Run(tc.name+"/stream="+strconv.FormatBool(stream), func(t *testing.T) {
 				f := newRouteOnlyFixture(t)
+				f.origNonStream = !stream
 				var calls int32
 				classifier := systemOneServer(t, "code", tc.prob, tc.status, &calls)
 				t.Cleanup(classifier.Close)
@@ -279,6 +290,9 @@ func TestRouteOnlyUnroutedDecisionsHaveNoRouterHeader(t *testing.T) {
 				}
 				if got := rec.Header().Values("X-Semantic-Router"); len(got) != 0 {
 					t.Fatalf("unrouted response header = %q, want none", got)
+				}
+				if got := strings.Contains(rec.Header().Get("Content-Type"), "event-stream"); got != stream {
+					t.Fatalf("response stream=%v, want %v", got, stream)
 				}
 			})
 		}
