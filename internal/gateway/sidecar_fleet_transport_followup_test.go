@@ -9,9 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/config/configwrite"
+	"github.com/defenseclaw/defenseclaw/internal/fleet"
 )
 
 func TestFleetCredentialTransportRequestCancellationDoesNotRejectConfig(t *testing.T) {
@@ -168,6 +170,53 @@ func TestFleetCredentialTransportManagedMissingGenerationDeniesException(t *test
 	}
 	if got := s.fleetCredentialTransportSource(t.Context(), false)(t.Context()); got.AllowKeyOverHTTP || got.TrustProxyHeaders {
 		t.Fatalf("missing generation record retained Fleet TLS exception: %+v", got)
+	}
+}
+
+func TestFleetCredentialTransportAPILifetimeCancellationStopsReload(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("config_version: 9\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	running := &config.Config{Fleet: config.FleetConfig{AllowKeyOverHTTP: true, TrustProxyHeaders: true}}
+	mgr := newConfigManagerWithSnapshot(path, running, nil, nil, "", nil)
+	entered := make(chan struct{})
+	resume := make(chan struct{})
+	calls := 0
+	mgr.readSnapshot = func(string) (configFileSnapshot, error) {
+		calls++
+		if calls == 1 {
+			close(entered)
+			<-resume
+		}
+		return configFileSnapshot{}, configSnapshotChangedError{}
+	}
+	s := &Sidecar{}
+	s.publishConfig(running)
+	s.configMgr = mgr
+	apiCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan fleet.CredentialTransportSettings, 1)
+	go func() {
+		done <- s.fleetCredentialTransportSource(apiCtx, true)(t.Context())
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("reload did not begin")
+	}
+	cancel()
+	close(resume)
+	select {
+	case got := <-done:
+		if got.AllowKeyOverHTTP || got.TrustProxyHeaders {
+			t.Fatalf("stopped API retained Fleet TLS exception: %+v", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("reload did not stop with the API")
+	}
+	if calls != 1 {
+		t.Fatalf("stopped API retried config read %d times, want one", calls)
 	}
 }
 
