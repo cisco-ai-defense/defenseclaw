@@ -670,7 +670,7 @@ func TestGuardWatchesTheStopAndSweepsAfterIt(t *testing.T) {
 	e.guard.waitActive(t, e.project, false)
 	eventually(t, "the final pass", func() bool { return len(e.guard.finals(e.project)) == 1 })
 	b := e.boxOf("graceful")
-	e.m.waitGuard(b)
+	b.guard.Wait(e.m.guardHost(b))
 	e.m.mu.Lock()
 	unswept := b.rec.Guard.Unswept
 	e.m.mu.Unlock()

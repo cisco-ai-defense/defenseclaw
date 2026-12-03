@@ -1129,7 +1129,7 @@ func (m *Manager) start(ctx context.Context, b *liveSandbox, req sandboxapi.Star
 		// The last session's guard has ended with its final pass (which it
 		// lacks when the sandbox stopped while the daemon was down), so the
 		// new baseline never takes in a repository the workload left.
-		m.finishGuard(ctx, b)
+		b.guard.Finish(ctx, m.guardHost(b))
 		// A new session: the guard starts over from what the project
 		// holds now, before the sandbox runs again.
 		m.takeGuardBaseline(ctx, &rec)
@@ -1441,7 +1441,7 @@ func (m *Manager) deleteLocked(ctx context.Context, b *liveSandbox, req sandboxa
 	m.forgetPending(name)
 	// The workload is gone: what it left in the project stays on this
 	// machine, so the guard makes its final pass before it is released.
-	m.finishGuard(ctx, b)
+	b.guard.Finish(ctx, m.guardHost(b))
 	m.stopWatch(b)
 	resp := &sandboxapi.DeleteResponse{Name: name, Deleted: true, Warnings: warnings}
 	var cleanupWarnings []string

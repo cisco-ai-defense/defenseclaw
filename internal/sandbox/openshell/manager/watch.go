@@ -77,7 +77,7 @@ func (m *Manager) startWatch(b *liveSandbox) {
 }
 
 func (m *Manager) stopWatch(b *liveSandbox) {
-	m.stopGuard(b)
+	b.guard.Stop(m.guardHost(b))
 	m.stopObserve(b)
 	m.mu.Lock()
 	cancel, done := b.watchCancel, b.watchDone

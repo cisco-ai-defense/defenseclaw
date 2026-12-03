@@ -35,6 +35,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/hookwatch"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/nestguard"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
@@ -121,11 +122,9 @@ type liveSandbox struct {
 
 	watchCancel context.CancelFunc
 	watchDone   chan struct{}
-	// guard is the running nested-repository guard (see guard.go);
-	// guardEnding closes once the last one ended, its final pass
-	// included.
-	guard       *guardRun
-	guardEnding chan struct{}
+	// guard runs the nested-repository guard of the sandbox's sessions
+	// (guard.go), its state under Manager.mu.
+	guard nestguard.Runner
 	// observe is the running AI discovery observer of the ready sandbox
 	// (discovery.go); discoverMu serializes its discoveries.
 	observe    *observeRun

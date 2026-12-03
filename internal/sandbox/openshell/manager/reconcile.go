@@ -711,7 +711,7 @@ func (m *Manager) gc(ctx context.Context, gw *Gateway, b *liveSandbox) {
 	name := b.rec.Name
 	m.mu.Unlock()
 	m.logf("sandbox %s is gone from OpenShell; releasing its binding, providers and mounts", name)
-	m.finishGuard(ctx, b)
+	b.guard.Finish(ctx, m.guardHost(b))
 	m.stopWatch(b)
 	m.mu.Lock()
 	b.missing = true
