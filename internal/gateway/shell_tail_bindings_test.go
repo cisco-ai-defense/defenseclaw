@@ -577,6 +577,21 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"enable-false", `w() { sed -i s/a/b/ "$1"; }; enable -n false; if false; then w `+statePath(`$USER`)+`; fi`,
 		"alias-false", `w() { sed -i s/a/b/ "$1"; }; shopt -s expand_aliases; alias false=true; if false; then w `+statePath(`$USER`)+`; fi`,
 	)
+	add("GAP-2974", "state-write", "",
+		"conditional-command-eval", `w() { sed -i s/a/b/ "$1"; }; x=:; if cmd; then x=eval; fi; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"conditional-command-eval-default", `w() { sed -i s/a/b/ "$1"; }; x=:; if cmd; then x=eval; fi; ${x:-false} 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"conditional-command-enable", `w() { sed -i s/a/b/ "$1"; }; x=:; if cmd; then x=enable; fi; $x -n false; if false; then w `+statePath(`$USER`)+`; fi`,
+		"conditional-command-alias", `w() { sed -i s/a/b/ "$1"; }; x=:; if cmd; then x=alias; fi; $x false=true; if false; then w `+statePath(`$USER`)+`; fi`,
+		"called-command-eval", `w() { sed -i s/a/b/ "$1"; }; x=:; f() { x=eval; }; f; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+	)
+	add("GAP-2974", "no-state-write", "",
+		"fixed-command-repeat", `w() { sed -i s/a/b/ "$1"; }; x=:; $x; $x; if false; then w `+statePath(`$USER`)+`; fi`,
+		"fixed-command-default", `w() { sed -i s/a/b/ "$1"; }; x=:; ${x:-false}; if false; then w `+statePath(`$USER`)+`; fi`,
+		"uncalled-command-rebind", `w() { sed -i s/a/b/ "$1"; }; x=:; f() { x=eval; }; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"child-command-rebind", `w() { sed -i s/a/b/ "$1"; }; x=:; (x=eval); $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"dead-command-rebind", `w() { sed -i s/a/b/ "$1"; }; x=:; if false; then x=eval; fi; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"unrelated-command-variable", `w() { sed -i s/a/b/ "$1"; }; x=:; if cmd; then y=eval; fi; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+	)
 	add("GAP-2872", "marker", "",
 		"zsh-forced-stdin-with-argument", "zsh -s -- x <<'EOF'\na=(\"$USER\")\n"+state(`${a[1]}`)+"\nEOF",
 		"bash-command-sources-stdin", "bash -c 'source /dev/stdin' <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",

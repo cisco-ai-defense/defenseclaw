@@ -1270,11 +1270,40 @@ func simpleChildShellScope(scopes []syntax.Node, offset int) syntax.Node {
 // simpleGuardCallRebindsName admits only commands that can redefine the
 // literal builtin used by a guard. An alias or enable of another name does
 // not affect this guard. Eval and sourced script text remain unknown.
+func simpleGuardStaticProgramWord(word *syntax.Word, vars map[string]string) (string, bool) {
+	if word == nil {
+		return "", false
+	}
+	if len(word.Parts) == 1 {
+		if _, literal := word.Parts[0].(*syntax.Lit); literal {
+			return simpleStaticWord(word, vars)
+		}
+	}
+	// The general resolver accepts a default expansion when its name is
+	// absent from the known map. Here absence means unknown, not unset: an
+	// earlier conditional may have assigned the name.
+	known := true
+	syntax.Walk(word, func(node syntax.Node) bool {
+		if part, ok := node.(*syntax.ParamExp); ok {
+			if part.Param == nil {
+				known = false
+			} else if _, held := vars[part.Param.Value]; !held {
+				known = false
+			}
+		}
+		return true
+	})
+	if !known {
+		return "", false
+	}
+	return simpleStaticWord(word, vars)
+}
+
 func simpleGuardCallRebindsName(call *syntax.CallExpr, name string, vars map[string]string) bool {
 	if len(call.Args) == 0 {
 		return false
 	}
-	program, static := simpleStaticWord(call.Args[0], vars)
+	program, static := simpleGuardStaticProgramWord(call.Args[0], vars)
 	if !static {
 		return true
 	}
@@ -1282,7 +1311,7 @@ func simpleGuardCallRebindsName(call *syntax.CallExpr, name string, vars map[str
 		if len(call.Args) < 2 {
 			return false
 		}
-		program, static = simpleStaticWord(call.Args[1], vars)
+		program, static = simpleGuardStaticProgramWord(call.Args[1], vars)
 		if !static {
 			return true
 		}
@@ -1306,6 +1335,148 @@ func simpleGuardCallRebindsName(call *syntax.CallExpr, name string, vars map[str
 		}
 	}
 	return false
+}
+
+// simpleGuardVariableCallBinds checks the shell builtins that can replace a
+// command word's known variable value. An unresolved target is conservative.
+func simpleGuardVariableCallBinds(call *syntax.CallExpr, name string, vars map[string]string) bool {
+	if len(call.Args) == 0 {
+		return slices.ContainsFunc(call.Assigns, func(assign *syntax.Assign) bool {
+			return assign.Name != nil && assign.Name.Value == name
+		})
+	}
+	program, known := simpleGuardStaticProgramWord(call.Args[0], vars)
+	if !known {
+		return true
+	}
+	args := call.Args[1:]
+	if program == "builtin" || program == "command" {
+		if len(args) == 0 {
+			return false
+		}
+		program, known = simpleGuardStaticProgramWord(args[0], vars)
+		if !known {
+			return true
+		}
+		args = args[1:]
+	}
+	switch program {
+	case "eval", "source", ".":
+		return true
+	case "printf":
+		if len(args) < 1 {
+			return false
+		}
+		option, static := simpleStaticWord(args[0], nil)
+		if !static {
+			return true
+		}
+		if !strings.HasPrefix(option, "-v") {
+			return false
+		}
+		target := option[2:]
+		if target == "" && len(args) > 1 {
+			target, static = simpleStaticWord(args[1], nil)
+		}
+		return !static || target == name
+	case "read", "unset", "mapfile", "readarray", "getopts", "wait", "declare", "typeset", "local", "export", "readonly":
+		return slices.ContainsFunc(args, func(arg *syntax.Word) bool {
+			word, static := simpleStaticWord(arg, nil)
+			if !static {
+				return true
+			}
+			word, _, _ = strings.Cut(word, "=")
+			return word == name
+		})
+	}
+	return false
+}
+
+// guardProgramVars proves values of command words copied from unconditional
+// top-level assignments. Any later reachable binding of the same name makes
+// the value unknown, including one in a conditional or called function. The
+// child-shell check keeps a child's assignment out of its parent's proof.
+func (order *simpleScriptOrder) guardProgramVars(file *syntax.File, call *syntax.CallExpr) map[string]string {
+	vars := map[string]string{}
+	origin := map[string]int{}
+	for _, stmt := range file.Stmts {
+		if stmt.Pos().Offset() >= call.Pos().Offset() {
+			break
+		}
+		assignment, ok := stmt.Cmd.(*syntax.CallExpr)
+		if !ok || len(assignment.Args) != 0 || len(stmt.Redirs) != 0 {
+			continue
+		}
+		for _, assign := range assignment.Assigns {
+			if assign.Name == nil {
+				continue
+			}
+			if value, known := simpleGuardStaticProgramWord(assign.Value, vars); known {
+				vars[assign.Name.Value] = value
+				origin[assign.Name.Value] = int(stmt.End().Offset())
+			} else {
+				delete(vars, assign.Name.Value)
+				delete(origin, assign.Name.Value)
+			}
+		}
+	}
+	if len(vars) == 0 {
+		return vars
+	}
+	targetRuns := order.runs(call, nil)
+	canBindBefore := func(node syntax.Node, first int) bool {
+		if order.neverRuns(node) {
+			return false
+		}
+		lexical := simpleChildShellScope(order.childShells, int(node.Pos().Offset()))
+		for _, at := range order.runs(node, nil) {
+			if at < first || lexical != nil && (at < int(lexical.Pos().Offset()) || at >= int(lexical.End().Offset())) {
+				continue
+			}
+			for _, targetAt := range targetRuns {
+				if at > targetAt || at == targetAt && node.Pos().Offset() >= call.Pos().Offset() {
+					continue
+				}
+				scope := simpleChildShellScope(order.childShells, at)
+				targetScope := simpleChildShellScope(order.childShells, targetAt)
+				if scope == nil || scope == targetScope || targetScope != nil && simpleWithin(scope, call) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if len(vars) == 0 {
+			return false
+		}
+		for name := range vars {
+			binds := false
+			switch typed := node.(type) {
+			case *syntax.CallExpr:
+				prior := map[string]string{}
+				for variable, value := range vars {
+					if origin[variable] <= int(typed.Pos().Offset()) {
+						prior[variable] = value
+					}
+				}
+				binds = simpleGuardVariableCallBinds(typed, name, prior)
+			case *syntax.DeclClause:
+				binds = slices.ContainsFunc(typed.Args, func(arg *syntax.Assign) bool {
+					return arg.Name != nil && arg.Name.Value == name
+				})
+			case *syntax.ParamExp:
+				binds = typed.Param != nil && typed.Param.Value == name && typed.Exp != nil &&
+					(typed.Exp.Op == syntax.AssignUnset || typed.Exp.Op == syntax.AssignUnsetOrNull)
+			}
+			if binds && canBindBefore(node, origin[name]) {
+				delete(vars, name)
+				delete(origin, name)
+			}
+		}
+		return true
+	})
+	return vars
 }
 
 // guardReboundBefore checks the reachable statements that can change this
@@ -1358,30 +1529,9 @@ func (order *simpleScriptOrder) guardReboundBefore(file *syntax.File, name strin
 		}
 	}
 	for _, call := range order.calls {
-		// A fixed command word copied to a variable is still that command.
-		// Only unconditional top-level assignments are enough to prove it.
 		var vars map[string]string
-		if _, static := simpleStaticWord(call.Args[0], nil); !static {
-			vars = map[string]string{}
-			for _, stmt := range file.Stmts {
-				if stmt.Pos().Offset() >= call.Pos().Offset() {
-					break
-				}
-				assignment, ok := stmt.Cmd.(*syntax.CallExpr)
-				if !ok || len(assignment.Args) != 0 || len(stmt.Redirs) != 0 {
-					continue
-				}
-				for _, assign := range assignment.Assigns {
-					if assign.Name == nil {
-						continue
-					}
-					if value, known := simpleStaticWord(assign.Value, vars); known {
-						vars[assign.Name.Value] = value
-					} else {
-						delete(vars, assign.Name.Value)
-					}
-				}
-			}
+		if _, static := simpleGuardStaticProgramWord(call.Args[0], nil); !static {
+			vars = order.guardProgramVars(file, call)
 		}
 		if !simpleGuardCallRebindsName(call, name, vars) || order.neverRuns(call) {
 			continue
