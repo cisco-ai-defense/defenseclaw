@@ -126,6 +126,28 @@ func windowsAttackToolPowerShellReading(input Input) bool {
 	if source == "" || len(source) > maxCommandBytes {
 		return false
 	}
+	out := newParseOutput(DialectPowerShell, 1)
+	lexemes, ok := windowsLex(source, windowsPowerShell, &out)
+	if !ok {
+		return false
+	}
+	runes := []rune(source)
+	start := 0
+	for _, lexeme := range lexemes {
+		if lexeme.kind != windowsSeparatorLexeme {
+			continue
+		}
+		if windowsAttackToolPowerShellHead(string(runes[start:lexeme.start])) {
+			return true
+		}
+		start = lexeme.end
+	}
+	return windowsAttackToolPowerShellHead(string(runes[start:]))
+}
+
+// The raw reading is limited to an invocation at a PowerShell statement head.
+// The ordinary command facts cover unqualified programs and POSIX shell calls.
+func windowsAttackToolPowerShellHead(source string) bool {
 	source = strings.TrimSpace(source)
 	if source == "" {
 		return false

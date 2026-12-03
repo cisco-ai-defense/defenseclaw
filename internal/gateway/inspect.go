@@ -1019,6 +1019,7 @@ func (a *APIServer) inspectToolPolicyCtx(ctx context.Context, req *ToolInspectRe
 		aliasPending:       req.aliasPending,
 	}
 	dialectHint := a.agentHookWindowsDialectHint(ctx)
+	action.Input.WindowsHookHost = dialectHint
 	if args, dir, ok := connector.TrustedShellArgs(req.Connector, req.Tool, req.Args); ok {
 		// OpenClaw's exec tool sends execution controls (yieldMs, timeout,
 		// workdir, ...) next to the command. Left in the arguments they made

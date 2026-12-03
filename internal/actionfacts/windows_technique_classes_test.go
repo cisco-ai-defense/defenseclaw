@@ -112,6 +112,8 @@ func TestWindowsAttackToolRun(t *testing.T) {
 		{"compact assignment", `$c=Rubeus.exe dump`, DialectPowerShell, true},
 		{"typed assignment", `[string]$c = Rubeus.exe dump`, DialectPowerShell, true},
 		{"augmented assignment", `$c += Rubeus.exe dump`, DialectPowerShell, true},
+		{"call operator after statement", `Write-Output x; & C:\tools\mimikatz.exe x`, DialectPowerShell, true},
+		{"call operator on next line", "Import-Module x\n& C:\\tools\\Rubeus.exe dump", DialectPowerShell, true},
 		{"assignment string", `$c = "Rubeus.exe"`, DialectPowerShell, false},
 		{"name in folder only", `C:\mimikatz\helper.exe x`, DialectPowerShell, false},
 		{"help on the certificate export cmdlet", "Get-Help Export-AADIntADFSCertificates", DialectPowerShell, false},
@@ -154,6 +156,16 @@ func TestWindowsAttackToolRun(t *testing.T) {
 				t.Errorf("got %t, want %t", got, test.want)
 			}
 		})
+	}
+}
+
+func TestWindowsAttackToolRunUncertainStructuredExecutable(t *testing.T) {
+	// No raw shell text is available to mask a missing Executable fallback.
+	for _, name := range []string{`C:\tools\mimikatz.exe`, `AADInternals\Export-AADIntADFSCertificates`} {
+		facts := Facts{Commands: []CommandFact{{Executable: name, Effect: EffectUncertain}}}
+		if !WindowsAttackToolRun(Input{}, facts) {
+			t.Errorf("uncertain executable %q was missed", name)
+		}
 	}
 }
 
