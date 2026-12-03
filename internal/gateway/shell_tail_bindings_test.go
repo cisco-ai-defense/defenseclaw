@@ -520,6 +520,7 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"function-writer-true-branch", `w() { sed -i s/a/b/ "$1"; }; if true; then w `+statePath(`$USER`)+`; fi`,
 		"function-writer-conditional-and", `w() { sed -i s/a/b/ "$1"; }; [ -n "$X" ] && w `+statePath(`$USER`),
 		"function-writer-conditional-branch", `w() { sed -i s/a/b/ "$1"; }; if cmd; then w `+statePath(`$USER`)+`; fi`,
+		"function-writer-eval-renamed-false", `w() { sed -i s/a/b/ "$1"; }; eval 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
 	)
 	add("GAP-2872", "marker", "",
 		"zsh-forced-stdin-with-argument", "zsh -s -- x <<'EOF'\na=(\"$USER\")\n"+state(`${a[1]}`)+"\nEOF",
