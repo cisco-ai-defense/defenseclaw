@@ -14022,7 +14022,11 @@ func withTwinAlerts(findings, twin []RuleFinding) []RuleFinding {
 // withTwinRuleProofs, one without is kept as an alert, and the parse-failure
 // and evaluation-failure records of the twin are not taken, so it adds no
 // unknown tier. A finding of the call of the same rule is
-// replaced only by a stronger detection of the twin.
+// replaced only by a stronger detection of the twin. A rule the twin finds
+// beside its semantic owner (PATH-WIN-AWS-CREDS beside PATH-AWS-CREDS) is
+// kept beside the owner as the earlier reading kept it: matched to the owner
+// it was dropped, and & { Get-Content C:\Users\alice\.aws\credentials }
+// fell from the CRITICAL alert of its earlier reading to MEDIUM.
 func withTwinDetections(findings, twin []RuleFinding) []RuleFinding {
 	parseFailure := trustedActionFindingKey(parseFailureRuleID)
 	rank := func(finding RuleFinding) (int, int) {
@@ -14045,8 +14049,9 @@ func withTwinDetections(findings, twin []RuleFinding) []RuleFinding {
 			// rule on the nested text) is kept as an alert, never a block.
 			detection.Proof = detection.Proof.Advise()
 		}
+		rule := canonicalTrustedRuleID(detection.RuleID)
 		index := slices.IndexFunc(findings, func(finding RuleFinding) bool {
-			return trustedActionFindingKey(finding.RuleID) == key
+			return canonicalTrustedRuleID(finding.RuleID) == rule
 		})
 		if index < 0 {
 			findings = append(findings, detection)

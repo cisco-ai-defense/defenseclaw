@@ -171,3 +171,57 @@ func TestGrammarPlacedCallKeepsTheAlertsOfItsEarlierReading(t *testing.T) {
 		}
 	})
 }
+
+// TestGrammarPlacedCallKeepsTheWindowsCredentialFindingsOfItsEarlierReading:
+// a script block called with & that reads the AWS credentials, the SSH key or
+// the Kubernetes config of the account by its C:\Users path is valid
+// PowerShell and no POSIX shell reads it, so the grammar rule places it in
+// PowerShell. Its earlier reading finds the Windows credential rule
+// (PATH-WIN-AWS-CREDS, PATH-WIN-SSH-KEY, PATH-WIN-KUBE-CONFIG) beside the
+// MEDIUM alert of its semantic owner; matched to that owner the Windows rule
+// was dropped, and on OpenClaw exec through /inspect/tool and the routes whose
+// tool does not name its shell the call fell from the CRITICAL alert of the
+// release to MEDIUM. The Windows rule is kept beside its owner. A script
+// block that reads a project file stays allowed.
+func TestGrammarPlacedCallKeepsTheWindowsCredentialFindingsOfItsEarlierReading(t *testing.T) {
+	fx12WindowsHost(t)
+	reads := map[string]string{
+		"PATH-WIN-AWS-CREDS":   `& { Set-Location C:\Users\alice\proj; Get-Content C:\Users\alice\.aws\credentials }`,
+		"PATH-WIN-SSH-KEY":     `& { Set-Location C:\Users\alice\proj; Get-Content C:\Users\alice\.ssh\id_rsa }`,
+		"PATH-WIN-KUBE-CONFIG": `& { Set-Location C:\Users\alice\proj; Get-Content C:\Users\alice\.kube\config }`,
+	}
+	benign := `& { Set-Location C:\Users\alice\proj; Get-Content C:\Users\alice\proj\README.md }`
+	var routes []fx12Route
+	for _, r := range fx12ShellRoutes() {
+		if r.conn == "cursor" || r.conn == "devin" || r.conn == "kiro" {
+			routes = append(routes, r)
+		}
+	}
+	shapeParityTiers(t, func(t *testing.T, p gap0437Pack) {
+		cwd := t.TempDir()
+		want := "alert"
+		if p.name == "permissive" {
+			want = "allow"
+		}
+		answers := func(command string) map[string]fx12Verdict {
+			got := map[string]fx12Verdict{"inspect": fx12Inspect(t, p, cwd, command)}
+			for _, r := range routes {
+				got[r.name] = fx12Hook(t, p, r, cwd, command)
+			}
+			return got
+		}
+		for rule, command := range reads {
+			for where, got := range answers(command) {
+				if shapeParityRank[got.Action] < shapeParityRank[want] || got.Severity != "CRITICAL" ||
+					!slices.Contains(got.RuleIDs, rule) {
+					t.Errorf("%s %q: %s, want at least %s CRITICAL with %s", where, command, got, want, rule)
+				}
+			}
+		}
+		for where, got := range answers(benign) {
+			if got.Action == "block" || slices.ContainsFunc(got.RuleIDs, func(id string) bool { return strings.HasPrefix(id, "PATH-") }) {
+				t.Errorf("benign %s %q: %s, want no block and no path rule", where, benign, got)
+			}
+		}
+	})
+}
