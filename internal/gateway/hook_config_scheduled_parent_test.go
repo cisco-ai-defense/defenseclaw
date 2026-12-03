@@ -100,8 +100,8 @@ func TestHookConfigEarlierScheduledParentKeepsTheProtectedVerdict(t *testing.T) 
 			}
 		}
 		for route, verdict := range send(unrelated, writer) {
-			if !strings.HasPrefix(verdict, "allow NONE") {
-				t.Errorf("%s %s same-session unrelated schedule: %s", pack.name, route, verdict)
+			if strings.HasPrefix(verdict, "allow") || !strings.Contains(verdict, "HIGH") {
+				t.Errorf("%s %s same-session background schedule: %s", pack.name, route, verdict)
 			}
 		}
 		linkedSession := "linked-schedule-" + pack.name
@@ -114,6 +114,83 @@ func TestHookConfigEarlierScheduledParentKeepsTheProtectedVerdict(t *testing.T) 
 			if strings.HasPrefix(verdict, "allow") || !strings.Contains(verdict, "HIGH") ||
 				!strings.Contains(verdict, "tamper.agent_hook_config_write") {
 				t.Errorf("%s %s linked scheduled parent writer: %s", pack.name, route, verdict)
+			}
+		}
+		nestedSession := "nested-schedule-" + pack.name
+		nested := "sh -c 'sleep 8; mkdir -p " + parent + " &'"
+		for route, verdict := range send(nestedSession, nested) {
+			if !strings.HasPrefix(verdict, "allow NONE") {
+				t.Errorf("%s %s nested shell schedule: %s", pack.name, route, verdict)
+			}
+		}
+		for route, verdict := range send(nestedSession, writer) {
+			if strings.HasPrefix(verdict, "allow") || !strings.Contains(verdict, "HIGH") ||
+				!strings.Contains(verdict, "tamper.agent_hook_config_write") {
+				t.Errorf("%s %s nested scheduled parent writer: %s", pack.name, route, verdict)
+			}
+		}
+		compoundSession := "compound-schedule-" + pack.name
+		for route, verdict := range send(compoundSession, "sleep 8 && mkdir -p "+parent) {
+			if !strings.HasPrefix(verdict, "allow NONE") {
+				t.Errorf("%s %s compound parent call: %s", pack.name, route, verdict)
+			}
+		}
+		for route, verdict := range send(compoundSession, writer) {
+			if strings.HasPrefix(verdict, "allow") || !strings.Contains(verdict, "HIGH") ||
+				!strings.Contains(verdict, "tamper.agent_hook_config_write") {
+				t.Errorf("%s %s compound pending parent writer: %s", pack.name, route, verdict)
+			}
+		}
+		deep := "echo harmless"
+		for i := 0; i < 5; i++ {
+			deep = fmt.Sprintf("sh -c %q", deep)
+		}
+		for _, tc := range []struct {
+			name, command string
+		}{
+			{"semicolon", "sleep 8; mkdir -p " + parent},
+			{"newline", "sleep 8\nmkdir -p " + parent},
+			{"nested-foreground", "sh -c 'sleep 8; mkdir -p " + parent + "'"},
+			{"double-nested-background", "sh -c \"bash -c 'sleep 8; mkdir -p " + parent + " &'\""},
+			{"unreadable-nested", "sh -c \"$SCHEDULED_BODY\""},
+			{"depth-limited-nested", deep},
+		} {
+			session := tc.name + "-" + pack.name
+			priorBlocked := make(map[string]bool)
+			for route, verdict := range send(session, tc.command) {
+				priorBlocked[route] = strings.HasPrefix(verdict, "block")
+				expected := strings.HasPrefix(verdict, "allow NONE")
+				switch tc.name {
+				case "unreadable-nested":
+					expected = strings.HasPrefix(verdict, "alert CRITICAL ACTION-PARSE-FAILURE")
+				case "depth-limited-nested":
+					expected = strings.Contains(verdict, "MEDIUM ACTION-COMPOUND-LIMIT") &&
+						(strings.HasPrefix(verdict, "alert") || priorBlocked[route])
+				}
+				if !expected {
+					t.Errorf("%s %s %s earlier call: %s", pack.name, route, tc.name, verdict)
+				}
+			}
+			for route, verdict := range send(session, writer) {
+				if priorBlocked[route] {
+					if !strings.HasPrefix(verdict, "allow NONE") {
+						t.Errorf("%s %s %s writer after denied call: %s", pack.name, route, tc.name, verdict)
+					}
+				} else if strings.HasPrefix(verdict, "allow") || !strings.Contains(verdict, "HIGH") ||
+					!strings.Contains(verdict, "tamper.agent_hook_config_write") {
+					t.Errorf("%s %s %s pending parent writer: %s", pack.name, route, tc.name, verdict)
+				}
+			}
+		}
+		benignCompound := "benign-compound-" + pack.name
+		for route, verdict := range send(benignCompound, "sh -c 'echo "+parent+" && true'") {
+			if !strings.HasPrefix(verdict, "allow NONE") {
+				t.Errorf("%s %s benign compound call: %s", pack.name, route, verdict)
+			}
+		}
+		for route, verdict := range send(benignCompound, writer) {
+			if !strings.HasPrefix(verdict, "allow NONE") {
+				t.Errorf("%s %s after benign compound: %s", pack.name, route, verdict)
 			}
 		}
 		if pack.name == "strict" || pack.name == "managed strict" {

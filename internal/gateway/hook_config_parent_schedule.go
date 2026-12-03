@@ -18,7 +18,7 @@ import (
 // never the call text. Unknown targets and capacity overflow conservatively
 // disable the missing-parent exception for the affected session or gateway.
 const (
-	hookParentScheduleSessionLimit = 128
+	hookParentScheduleSessionLimit = 1024
 	hookParentSchedulePathLimit    = 32
 	hookParentScheduleCommandLimit = 32768
 )
@@ -38,6 +38,8 @@ var sessionHookParentSchedules hookParentScheduleMemo
 
 var hookParentScheduleAbsolute = regexp.MustCompile(`/[-A-Za-z0-9_+@.]+(?:/[-A-Za-z0-9_+@.]+)*`)
 var hookParentScheduleWord = regexp.MustCompile(`(^|[[:space:];|])(at|batch|crontab|systemd-run)([[:space:]]|$)`)
+var hookParentDirectoryWord = regexp.MustCompile(`(^|[[:space:];|])(mkdir|gmkdir|install|ginstall|cp|gcp|mv|gmv|rsync|tar|gtar|bsdtar|unzip)([[:space:]]|$)`)
+var hookParentShellWord = regexp.MustCompile(`(^|[[:space:];|/])(sh|bash|dash|zsh|ksh)([[:space:]]|$)`)
 
 func (m *hookParentScheduleMemo) remember(request trustedActionRequest) {
 	key, ok := aliasKey(request)
@@ -45,7 +47,9 @@ func (m *hookParentScheduleMemo) remember(request trustedActionRequest) {
 		return
 	}
 	command := agentHookConfigRawShellCommand(request.Input)
-	if command == "" || !strings.ContainsRune(command, '&') && !hookParentScheduleWord.MatchString(command) {
+	compoundHint := strings.ContainsAny(command, ";|\n") && hookParentDirectoryWord.MatchString(command)
+	if command == "" || !strings.ContainsRune(command, '&') && !hookParentScheduleWord.MatchString(command) &&
+		!compoundHint && !hookParentShellWord.MatchString(command) {
 		return
 	}
 	paths, unknown, scheduled := hookParentScheduledPaths(command, request.Input.CWD, request.Input.ActiveHome)
@@ -105,15 +109,9 @@ func (m *hookParentScheduleMemo) mayCreate(request trustedActionRequest, parent 
 }
 
 func hookParentScheduledPaths(command, cwd, home string) ([]string, bool, bool) {
-	if len(command) > hookParentScheduleCommandLimit {
-		return nil, true, true
-	}
-	file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
-	if err != nil {
-		return nil, true, true
-	}
 	paths := make(map[string]struct{})
 	scheduled, unknown := false, false
+	compound, mayMakeParent := false, false
 	addPath := func(candidate string) {
 		if len(candidate) > effectAliasMaxPathBytes || !filepath.IsAbs(candidate) {
 			unknown = true
@@ -128,42 +126,84 @@ func hookParentScheduledPaths(command, cwd, home string) ([]string, bool, bool) 
 		}
 		paths[filepath.Clean(physical)] = struct{}{}
 	}
-	syntax.Walk(file, func(node syntax.Node) bool {
-		switch node := node.(type) {
-		case *syntax.Stmt:
-			if node.Background || node.Coprocess {
-				scheduled = true
-			}
-		case *syntax.CallExpr:
-			if len(node.Args) == 0 {
-				return true
-			}
-			program, fixed := hookpaths.StaticWord(node.Args[0], home)
-			if !fixed {
-				unknown = true
-			} else {
-				switch filepath.Base(program) {
-				case "at", "batch", "crontab", "systemd-run":
-					scheduled = true
+	var scan func(string, int)
+	scan = func(script string, depth int) {
+		if depth > 4 || len(script) > hookParentScheduleCommandLimit {
+			unknown, scheduled = true, true
+			return
+		}
+		file, err := syntax.NewParser().Parse(strings.NewReader(script), "")
+		if err != nil {
+			unknown, scheduled = true, true
+			return
+		}
+		if len(file.Stmts) > 1 {
+			compound = true
+		}
+		syntax.Walk(file, func(node syntax.Node) bool {
+			switch node := node.(type) {
+			case *syntax.BinaryCmd:
+				compound = true
+			case *syntax.Stmt:
+				if node.Background || node.Coprocess {
+					scheduled, unknown = true, true
 				}
-			}
-			for _, word := range node.Args[1:] {
-				value, fixed := hookpaths.StaticWord(word, home)
+			case *syntax.CallExpr:
+				if len(node.Args) == 0 {
+					return true
+				}
+				program, fixed := hookpaths.StaticWord(node.Args[0], home)
 				if !fixed {
 					unknown = true
-					continue
+				} else {
+					mayMakeParent = mayMakeParent || hookParentDirectoryMaker(program)
+					switch filepath.Base(program) {
+					case "at", "batch", "crontab", "systemd-run":
+						scheduled = true
+					}
 				}
-				for _, candidate := range hookParentScheduleAbsolute.FindAllString(value, -1) {
-					addPath(candidate)
+				for _, word := range node.Args[1:] {
+					value, fixed := hookpaths.StaticWord(word, home)
+					if !fixed {
+						unknown = true
+						continue
+					}
+					for _, candidate := range hookParentScheduleAbsolute.FindAllString(value, -1) {
+						addPath(candidate)
+					}
+					if filepath.Base(program) == "mkdir" && !strings.HasPrefix(value, "-") &&
+						!filepath.IsAbs(value) && filepath.IsAbs(cwd) {
+						addPath(cwd + string(filepath.Separator) + value)
+					}
 				}
-				if fixed && filepath.Base(program) == "mkdir" && !strings.HasPrefix(value, "-") &&
-					!filepath.IsAbs(value) && filepath.IsAbs(cwd) {
-					addPath(cwd + string(filepath.Separator) + value)
+				// A shell -c argument is an executed script, not an outer Stmt.
+				// Inspect static bodies recursively; an unreadable one may have
+				// scheduled a parent before a later hook request.
+				switch filepath.Base(program) {
+				case "sh", "bash", "dash", "zsh", "ksh":
+					for i := 1; i+1 < len(node.Args); i++ {
+						option, fixed := hookpaths.StaticWord(node.Args[i], home)
+						if !fixed || len(option) < 2 || option[0] != '-' || strings.HasPrefix(option, "--") ||
+							!strings.ContainsRune(option[1:], 'c') {
+							continue
+						}
+						script, fixed := hookpaths.StaticWord(node.Args[i+1], home)
+						if !fixed {
+							unknown, scheduled = true, true
+							break
+						}
+						scan(script, depth+1)
+						break
+					}
 				}
 			}
-		}
-		return true
-	})
+			return true
+		})
+	}
+	scan(command, 0)
+	if compound && mayMakeParent {
+		scheduled = true
+	}
 	if !scheduled {
 		return nil, false, false
 	}
@@ -175,4 +215,13 @@ func hookParentScheduledPaths(command, cwd, home string) ([]string, bool, bool) 
 		result = append(result, path)
 	}
 	return result, unknown, true
+}
+
+func hookParentDirectoryMaker(program string) bool {
+	switch filepath.Base(program) {
+	case "mkdir", "gmkdir", "install", "ginstall", "cp", "gcp", "mv", "gmv",
+		"rsync", "tar", "gtar", "bsdtar", "unzip":
+		return true
+	}
+	return false
 }
