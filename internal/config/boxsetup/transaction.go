@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -34,9 +35,13 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/config/configwrite"
 	"github.com/defenseclaw/defenseclaw/internal/config/internal/cfgtxn"
+	"github.com/defenseclaw/defenseclaw/internal/safefile"
 )
 
-const journalName = ".box-setup-recovery.json"
+const (
+	journalName    = ".box-setup-recovery.json"
+	journalVersion = 1
+)
 
 // Input names an already verified private stage directory and the config to
 // update. StageDir must be a direct child of DataDir/sandbox.
@@ -57,13 +62,16 @@ type fileState struct {
 }
 
 type journal struct {
-	Config     fileState `json:"config"`
-	Backup     fileState `json:"backup"`
-	Record     fileState `json:"record"`
-	Generation fileState `json:"generation"`
-	HadBinary  bool      `json:"had_binary"`
-	StageDir   string    `json:"stage_dir"`
-	Extra      []string  `json:"extra,omitempty"`
+	Version      int       `json:"version"`
+	ConfigPath   string    `json:"config_path"`
+	ConfigSHA256 string    `json:"config_sha256"`
+	Config       fileState `json:"config"`
+	Backup       fileState `json:"backup"`
+	Record       fileState `json:"record"`
+	Generation   fileState `json:"generation"`
+	HadBinary    bool      `json:"had_binary"`
+	StageDir     string    `json:"stage_dir"`
+	Extra        []string  `json:"extra,omitempty"`
 }
 
 func paths(in Input) (configPath, sandboxDir, journalPath, binaryDir string, err error) {
@@ -113,16 +121,71 @@ func writeJournal(path string, state journal) error {
 	return cfgtxn.WriteFileDurable(path, append(raw, '\n'), 0o600)
 }
 
-func readJournal(path string) (journal, bool, error) {
+func readJournal(path, configPath, sandboxDir string) (journal, bool, error) {
+	if err := safefile.ValidatePrivateFile(path); errors.Is(err, fs.ErrNotExist) {
+		return journal{}, false, nil
+	} else if err != nil {
+		return journal{}, false, fmt.Errorf("box setup: recovery journal is not private: %w", err)
+	}
 	state, err := regular(path)
 	if err != nil || !state.Exists {
 		return journal{}, false, err
 	}
 	var j journal
-	if err := json.Unmarshal(state.Bytes, &j); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(state.Bytes))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&j); err != nil {
 		return journal{}, false, fmt.Errorf("box setup: unreadable recovery journal: %w", err)
 	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return journal{}, false, errors.New("box setup: recovery journal has trailing data")
+	}
+	if j.Version != journalVersion || j.ConfigPath != configPath || !j.Config.Exists ||
+		len(j.Config.Bytes) == 0 || j.ConfigSHA256 != cfgtxn.SHA256Hex(j.Config.Bytes) {
+		return journal{}, false, errors.New("box setup: recovery journal has incomplete or foreign config state")
+	}
+	if j.StageDir == "" || filepath.Clean(j.StageDir) != j.StageDir ||
+		filepath.Dir(j.StageDir) != sandboxDir || !strings.HasPrefix(filepath.Base(j.StageDir), ".box-stage-") {
+		return journal{}, false, errors.New("box setup: recovery journal names an invalid stage directory")
+	}
+	backupPath := configPath + config.ConfigV9BackupSuffix
+	recordPath := config.MigrationV10RecordPath(configPath)
+	for _, extra := range j.Extra {
+		if filepath.Clean(extra) != extra || filepath.Dir(extra) != filepath.Dir(configPath) ||
+			(!strings.HasPrefix(extra, backupPath+".") && !strings.HasPrefix(extra, recordPath+".")) {
+			return journal{}, false, errors.New("box setup: recovery journal names an invalid side record")
+		}
+	}
 	return j, true, nil
+}
+
+func privateSetupRoot(sandboxDir string) error {
+	for cur := sandboxDir; ; cur = filepath.Dir(cur) {
+		info, err := os.Lstat(cur)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("box setup: path contains a symbolic link: %s", cur)
+		}
+		if parent := filepath.Dir(cur); parent == cur {
+			break
+		}
+	}
+	for _, path := range []string{filepath.Dir(sandboxDir), sandboxDir} {
+		if err := safefile.ValidatePrivateDirectory(path); err != nil {
+			return fmt.Errorf("box setup: recovery directory is not private: %w", err)
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			return fmt.Errorf("box setup: recovery directory is not private: %s", path)
+		}
+	}
+	return nil
 }
 
 // Recover restores an interrupted setup before a new setup or launch. A
@@ -146,6 +209,12 @@ func Recover(ctx context.Context, in Input) (bool, error) {
 	} else if err != nil {
 		return false, err
 	}
+	if err := privateSetupRoot(sandboxDir); err != nil {
+		return false, err
+	}
+	if err := safefile.ValidatePrivateFile(journalPath); err != nil {
+		return false, fmt.Errorf("box setup: recovery journal is not private: %w", err)
+	}
 	txn, err := cfgtxn.Begin(ctx, configPath, 0)
 	if err != nil {
 		return false, err
@@ -158,12 +227,17 @@ func Recover(ctx context.Context, in Input) (bool, error) {
 }
 
 func recoverLocked(configPath, sandboxDir, journalPath, binaryDir string) error {
-	j, exists, err := readJournal(journalPath)
-	if err != nil || !exists {
+	if _, err := os.Lstat(journalPath); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
 		return err
 	}
-	if j.StageDir != "" && (filepath.Dir(j.StageDir) != sandboxDir || !strings.HasPrefix(filepath.Base(j.StageDir), ".box-stage-")) {
-		return errors.New("box setup: recovery journal names a stage outside the sandbox directory")
+	if err := privateSetupRoot(sandboxDir); err != nil {
+		return err
+	}
+	j, exists, err := readJournal(journalPath, configPath, sandboxDir)
+	if err != nil || !exists {
+		return err
 	}
 	previousDir := filepath.Join(sandboxDir, ".box-setup-previous")
 	if info, err := os.Lstat(previousDir); err == nil {
@@ -207,9 +281,6 @@ func recoverLocked(configPath, sandboxDir, journalPath, binaryDir string) error 
 		}
 	}
 	for _, extra := range j.Extra {
-		if filepath.Dir(extra) != filepath.Dir(configPath) {
-			return errors.New("box setup: recovery journal names an external side record")
-		}
 		if err := os.Remove(extra); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -267,6 +338,9 @@ func Apply(ctx context.Context, in Input) (err error) {
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return errors.New("box setup: verified stage is unavailable")
+	}
+	if err := privateSetupRoot(sandboxDir); err != nil {
+		return err
 	}
 	txn, err := cfgtxn.Begin(ctx, configPath, 0)
 	if err != nil {
@@ -327,7 +401,9 @@ func Apply(ctx context.Context, in Input) (err error) {
 	if binErr == nil && (!binInfo.IsDir() || binInfo.Mode()&os.ModeSymlink != 0) {
 		return errors.New("box setup: existing Box binary set is not a directory")
 	}
-	j := journal{Config: states[0], Backup: states[1], Record: states[2], Generation: states[3],
+	j := journal{Version: journalVersion, ConfigPath: configPath,
+		ConfigSHA256: cfgtxn.SHA256Hex(states[0].Bytes),
+		Config:       states[0], Backup: states[1], Record: states[2], Generation: states[3],
 		HadBinary: binErr == nil, StageDir: stageDir}
 	if err := writeJournal(journalPath, j); err != nil {
 		return err

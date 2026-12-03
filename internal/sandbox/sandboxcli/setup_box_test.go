@@ -19,8 +19,10 @@ package sandboxcli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -214,9 +216,18 @@ func TestBoxSetupRecoversInterruptedWriteBeforePlatformRefusal(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(binaryDir, "box"), []byte("half-installed"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	stageDir := filepath.Join(sandboxDir, ".box-stage-interrupted")
+	if err := os.Mkdir(stageDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	priorHash := sha256.Sum256(prior)
 	journal := map[string]any{
-		"config":     map[string]any{"exists": true, "mode": os.FileMode(0o600), "bytes": prior},
-		"had_binary": false,
+		"version":       1,
+		"config_path":   configPath,
+		"config_sha256": fmt.Sprintf("%x", priorHash),
+		"config":        map[string]any{"exists": true, "mode": os.FileMode(0o600), "bytes": prior},
+		"had_binary":    false,
+		"stage_dir":     stageDir,
 	}
 	raw, err := json.Marshal(journal)
 	if err != nil {
@@ -248,6 +259,9 @@ func TestBoxSetupRecoversInterruptedWriteBeforePlatformRefusal(t *testing.T) {
 	}
 	if _, err := os.Lstat(binaryDir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("half-installed binary remains after setup: %v", err)
+	}
+	if _, err := os.Lstat(stageDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("interrupted stage remains after setup: %v", err)
 	}
 }
 
