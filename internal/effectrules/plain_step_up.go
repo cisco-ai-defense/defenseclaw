@@ -124,7 +124,6 @@ func (p *plainStepUpProof) place(raw string) (string, bool) {
 					return "", false
 				}
 				prefixes = append([]string(nil), physical.prefixes...)
-				verifiedDepth = len(prefixes)
 			}
 			if len(prefixes) == 0 {
 				continue // a linked prefix can resolve to /, whose parent is still /

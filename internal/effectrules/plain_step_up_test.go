@@ -196,3 +196,71 @@ func TestPlainStepUpBacktrackingWorkIsLinear(t *testing.T) {
 		t.Errorf("backtracking allocations %.0f for %d levels; prefix work is no longer linear", allocs, levels)
 	}
 }
+
+func TestPlainStepUpLinkBudgetAndMemoizedParents(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX path proof")
+	}
+	limit := 40
+	if runtime.GOOS == "darwin" {
+		limit = 32
+	}
+	root := t.TempDir()
+	var err error
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "a/b", "d"} {
+		if err := os.Mkdir(filepath.Join(root, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chain := func(name, target string, links int) string {
+		for i := links - 1; i >= 0; i-- {
+			next := target
+			if i+1 < links {
+				next = fmt.Sprintf("%s%d", name, i+1)
+			}
+			if err := os.Symlink(next, filepath.Join(root, fmt.Sprintf("%s%d", name, i))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return fmt.Sprintf("%s0", name)
+	}
+	first := chain("first", "d", limit-1)
+	short := chain("short", "d", 2)
+	long := chain("long", "d", limit)
+	checks := func(second string) int {
+		var proof plainStepUpProof
+		path := root + "/" + first + "/../" + second + "/../d"
+		if placed, known := proof.place(path); known {
+			t.Errorf("over-budget path %q became known as %q", path, placed)
+		}
+		return proof.prefixChecks
+	}
+	shortChecks, longChecks := checks(short), checks(long)
+	if longChecks > shortChecks+2 {
+		t.Errorf("second chain continued after the remaining link budget: short=%d long=%d", shortChecks, longChecks)
+	}
+	if err := os.Symlink(".", filepath.Join(root, "a", "self")); err != nil {
+		t.Fatal(err)
+	}
+	exact := chain("exact", "a", limit)
+	for name, test := range map[string]struct{ raw, want string }{
+		"exact limit":     {root + "/" + exact + "/b/..", filepath.Join(root, "a")},
+		"dot in target":   {root + "/" + chain("near", "a", limit-1) + "/self/..", root},
+		"memoized prefix": {root + "/" + chain("half", "a", limit/2) + "/b/../../half0/b/..", filepath.Join(root, "a")},
+	} {
+		proof := plainStepUpProof{}
+		if got, ok := proof.place(test.raw); !ok || got != test.want {
+			t.Errorf("%s: got %q known=%v, want %q", name, got, ok, test.want)
+		}
+	}
+	if err := os.Symlink("loop", filepath.Join(root, "loop")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := (&plainStepUpProof{}).place(root + "/loop/.."); ok {
+		t.Error("a symlink loop became a known parent")
+	}
+}
