@@ -38,7 +38,7 @@ import (
 // AutoRun can execute before the body, so this reading is local to this rule
 // and is never added to the shared facts.
 func WindowsAttackToolRun(input Input, facts Facts) bool {
-	if input.WindowsPowerShellShell && windowsAttackToolInertExpression(input) {
+	if input.WindowsPowerShellShell && facts.Parse.Dialect != DialectCMD && windowsAttackToolInertExpression(input) {
 		return false
 	}
 	var topLevelCMD, topLevel bool
