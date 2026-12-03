@@ -5,7 +5,6 @@ package effectrules
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
@@ -20,7 +19,14 @@ import (
 // An unanswered component stays unknown. Windows reparse points require a
 // separate proof.
 type plainStepUpProof struct {
-	checked map[string]bool
+	checked      map[string]bool
+	resolved     map[string]plainResolvedPrefix
+	prefixChecks int
+}
+
+type plainResolvedPrefix struct {
+	prefixes []string
+	links    int
 }
 
 func (p *plainStepUpProof) promote(e *effects.Effect, flavor effects.Flavor) {
@@ -79,6 +85,11 @@ func (p *plainStepUpProof) place(raw string) (string, bool) {
 	if p.checked == nil {
 		p.checked = make(map[string]bool)
 	}
+	maxLinks := 40
+	if hostGOOS == "darwin" {
+		maxLinks = 32
+	}
+	linksUsed := 0
 	segments := strings.Split(strings.TrimPrefix(raw, "/"), "/")
 	prefixes := make([]string, 0, len(segments))
 	verifiedDepth := 0
@@ -92,35 +103,40 @@ func (p *plainStepUpProof) place(raw string) (string, bool) {
 			if len(prefixes) == 0 {
 				continue // POSIX keeps a parent step at / at the root
 			}
-			resolved := false
-			for {
-				bad := false
-				for _, prefix := range prefixes[verifiedDepth:] {
-					plain, seen := p.checked[prefix]
-					if !seen {
-						info, err := os.Lstat(prefix)
-						plain = err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0
-						p.checked[prefix] = plain
-					}
-					if !plain {
-						bad = true
-						break
-					}
+			bad := false
+			for _, prefix := range prefixes[verifiedDepth:] {
+				p.prefixChecks++
+				plain, seen := p.checked[prefix]
+				if !seen {
+					info, err := os.Lstat(prefix)
+					plain = err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0
+					p.checked[prefix] = plain
 				}
-				if !bad {
+				if !plain {
+					bad = true
 					break
 				}
-				if resolved {
-					return "", false
+			}
+			if bad {
+				if p.resolved == nil {
+					p.resolved = make(map[string]plainResolvedPrefix)
 				}
 				lexical := prefixes[len(prefixes)-1]
-				physical, err := filepath.EvalSymlinks(lexical)
-				if err != nil || physical == lexical || !CanonicalAbsolute(physical, effects.FlavorPOSIX) {
+				physical, seen := p.resolved[lexical]
+				if !seen {
+					var ok bool
+					physical.prefixes, physical.links, ok = p.resolveDir(lexical, maxLinks-linksUsed)
+					if !ok {
+						return "", false
+					}
+					p.resolved[lexical] = physical
+				}
+				linksUsed += physical.links
+				if linksUsed > maxLinks {
 					return "", false
 				}
-				prefixes = plainStepUpPrefixes(physical)
-				verifiedDepth = 0
-				resolved = true
+				prefixes = append([]string(nil), physical.prefixes...)
+				verifiedDepth = len(prefixes)
 			}
 			if len(prefixes) == 0 {
 				continue // a linked prefix can resolve to /, whose parent is still /
@@ -145,18 +161,59 @@ func (p *plainStepUpProof) place(raw string) (string, bool) {
 	return placed, CanonicalAbsolute(placed, effects.FlavorPOSIX)
 }
 
-func plainStepUpPrefixes(path string) []string {
-	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
-	prefixes := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if part == "" {
+// resolveDir follows a prefix as the kernel does, including links inside link
+// targets. It returns only physically observed directories and the number of
+// links followed, so a caller can enforce the per-operand kernel limit.
+func (p *plainStepUpProof) resolveDir(raw string, remaining int) ([]string, int, bool) {
+	pending := strings.Split(strings.TrimPrefix(raw, "/"), "/")
+	prefixes := make([]string, 0, len(pending))
+	used := 0
+	for len(pending) > 0 {
+		part := pending[0]
+		pending = pending[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			if len(prefixes) > 0 {
+				prefixes = prefixes[:len(prefixes)-1]
+			}
 			continue
 		}
 		prefix := "/" + part
 		if len(prefixes) > 0 {
 			prefix = prefixes[len(prefixes)-1] + "/" + part
 		}
-		prefixes = append(prefixes, prefix)
+		p.prefixChecks++
+		if p.checked[prefix] {
+			prefixes = append(prefixes, prefix)
+			continue
+		}
+		info, err := os.Lstat(prefix)
+		if err != nil {
+			return nil, used, false
+		}
+		if info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+			p.checked[prefix] = true
+			prefixes = append(prefixes, prefix)
+			continue
+		}
+		p.checked[prefix] = false
+		if info.Mode()&os.ModeSymlink == 0 {
+			return nil, used, false
+		}
+		used++
+		if used > remaining {
+			return nil, used, false
+		}
+		target, err := os.Readlink(prefix)
+		if err != nil || target == "" {
+			return nil, used, false
+		}
+		if strings.HasPrefix(target, "/") {
+			prefixes = prefixes[:0]
+		}
+		pending = append(strings.Split(target, "/"), pending...)
 	}
-	return prefixes
+	return prefixes, used, true
 }

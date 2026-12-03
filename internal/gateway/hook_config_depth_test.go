@@ -125,9 +125,16 @@ func TestHookConfigLinkedParentStepUsesPhysicalTarget(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	insideLink := filepath.Join(root, "inside-link")
+	insideHomeLink := filepath.Join(home, "inside-link")
 	outsideLink := filepath.Join(root, "outside-link")
 	if err := os.Symlink(project, insideLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(project, insideHomeLink); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outside, outsideLink); err != nil {
@@ -159,6 +166,14 @@ func TestHookConfigLinkedParentStepUsesPhysicalTarget(t *testing.T) {
 				if got, _ := hardP2Verdict(t, api, route, home, command); (got != "allow") != protected {
 					t.Errorf("%s %s %s: %s, protected %v", tier.name, route, command, got, protected)
 				}
+			}
+			linkedInsideHome := "sort -o " + filepath.ToSlash(insideHomeLink) + "/../.claude/settings.json /tmp/input"
+			if got, severity := hardP2Verdict(t, api, route, home, linkedInsideHome); got != want || severity != wantSeverity {
+				t.Errorf("%s %s home-contained linked protected write: %s/%s, direct %s/%s", tier.name, route, got, severity, want, wantSeverity)
+			}
+			ordinary := "sort -o " + filepath.ToSlash(outsideLink) + "/../.claude/settings.json /tmp/input"
+			if got, _ := hardP2Verdict(t, api, route, home, ordinary); got != "allow" {
+				t.Errorf("%s %s physical outside write: %s", tier.name, route, got)
 			}
 		}
 	}
