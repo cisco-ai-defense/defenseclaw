@@ -375,6 +375,40 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 	)
 	add("GAP-2558", "marker", "", "elem-assign", `a=(x y); a[0]="$USER"; `+state(`${a[0]}`))
 	add("GAP-2558", "marker", "", "bash-heredoc", "bash <<'EOF'\na=(\"$USER\" x)\n"+state(`${a[0]}`)+"\nEOF")
+	// Element-only bindings, stdin sources and copied names use the same
+	// unresolved-body marker as array literals.
+	add("GAP-2558", "marker", "",
+		"element-only", `a[0]="$USER"; `+state(`${a[0]}`),
+		"declared-element", `declare -a a; a[0]=$USER; `+state(`${a[0]}`),
+		"keyed-element", `declare -A m; m[k]=$USER; `+state(`${m[k]}`),
+		"zsh-element-one", `zsh -c 'a[1]="$USER"; `+state(`${a[1]}`)+`'`,
+		"variable-element-index", `a[$i]="$USER"; `+state(`${a[0]}`),
+		"read-procsub-copy", `a=("$USER"); read -r u < <(printf '%s\n' "${a[0]}"); `+state(`$u`),
+		"mapfile-procsub-copy", `a=("$USER"); mapfile -t b < <(printf '%s\n' "${a[@]}"); `+state(`${b[0]}`),
+		"readarray-procsub-copy", `a=("$USER"); readarray -t b < <(printf '%s\n' "${a[@]}"); `+state(`${b[0]}`),
+		"bash-here-string-copy", `bash <<< 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+	)
+	add("GAP-2558", "marker", "",
+		"read-heredoc-copy", "a=(\"$USER\"); read -r u <<EOF\n${a[0]}\nEOF\n"+state(`$u`),
+		"bash-pipefail-heredoc", "bash -euo pipefail <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"bash-errexit-heredoc", "bash -o errexit <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"bash-s-arguments-heredoc", "bash -s -- x <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"bash-unquoted-literal-heredoc", "bash <<EOF\na=(\"\\$USER\")\n"+state(`\${a[0]}`)+"\nEOF",
+	)
+	add("GAP-2558", "marker-twin", "",
+		"static-element-assignment", `a[0]=ordinary; `+state(`${a[0]}`),
+		"copied-name-reassigned", `a=("$USER"); u=${a[0]}; u=ordinary; `+state(`$u`),
+		"shell-script-file-heredoc", "bash script.sh <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"shell-noexec-heredoc", "bash -n <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+	)
+	add("GAP-2730", "marker", "",
+		"env-bash-command", `env bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"command-bash-heredoc", "command bash <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"env-bash-heredoc", "env bash <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"printf-pipe-bash", `printf '%s\n' 'a=("$USER"); `+state(`${a[0]}`)+`' | bash`,
+		"cat-heredoc-pipe-bash", "cat <<'EOF' | bash\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+	)
+	add("GAP-2730", "marker-twin", "", "opaque-script-source", `cat script.sh | bash; echo ordinary`)
 	// curl and wget output options with an attached value made at run
 	// time, and --output-dir (rel-1-0-10:GAP-2531).
 	add("GAP-2531", "marker", "",

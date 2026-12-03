@@ -131,3 +131,45 @@ func TestSimpleUnmodeledBinding(t *testing.T) {
 		}
 	}
 }
+
+func TestSimpleUnmodeledBindingNeighbors(t *testing.T) {
+	state := func(word string) string { return "sed -i s/a/b/ /r/" + word + "/.defense" + "claw/config.yaml" }
+	rows := []struct{ name, want, command string }{
+		{"element-only", "T9", `a[0]="$USER"; ` + state(`${a[0]}`)},
+		{"declared-indexed", "T9", `declare -a a; a[0]=$USER; ` + state(`${a[0]}`)},
+		{"declared-keyed", "T9", `declare -A m; m[k]=$USER; ` + state(`${m[k]}`)},
+		{"element-append", "T9", `a[0]+="$USER"; ` + state(`${a[0]}`)},
+		{"zsh-element-one", "T9", `zsh -c 'a[1]="$USER"; ` + state(`${a[1]}`) + `'`},
+		{"variable-index", "T9", `a[$i]="$USER"; ` + state(`${a[0]}`)},
+		{"static-element", "", `a[0]=ordinary; ` + state(`${a[0]}`)},
+		{"other-index", "", `a[1]="$USER"; ` + state(`${a[0]}`)},
+		{"read-procsub", "T9", `a=("$USER"); read -r u < <(printf '%s\n' "${a[0]}"); ` + state(`$u`)},
+		{"read-heredoc", "T9", "a=(\"$USER\"); read -r u <<EOF\n${a[0]}\nEOF\n" + state(`$u`)},
+		{"mapfile-procsub", "T9", `a=("$USER"); mapfile -t b < <(printf '%s\n' "${a[@]}"); ` + state(`${b[0]}`)},
+		{"readarray-procsub", "T9", `a=("$USER"); readarray -t b < <(printf '%s\n' "${a[@]}"); ` + state(`${b[0]}`)},
+		{"read-here-string", "T9", `a=("$USER"); read -r u <<< "${a[0]}"; ` + state(`$u`)},
+		{"fixed-reassignment", "", `a=("$USER"); u=${a[0]}; u=ordinary; ` + state(`$u`)},
+		{"uncalled-function-reassignment", "T9", `a=("$USER"); u=${a[0]}; f() { u=ordinary; }; ` + state(`$u`)},
+		{"reverse-functions", "T9", `f5() { ` + state(`$u5`) + `; }; f4() { u5=$u4; f5; }; f3() { u4=$u3; f4; }; f2() { u3=$u2; f3; }; f1() { u2=$u1; f2; }; a=("$USER"); u1=${a[0]}; f1`},
+		{"bash-pipefail-stdin", "T9", "bash -euo pipefail <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"bash-errexit-stdin", "T9", "bash -o errexit <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"bash-s-arguments", "T9", "bash -s -- x <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"unquoted-literal-heredoc", "T9", "bash <<EOF\na=(\"\\$USER\")\n" + state(`\${a[0]}`) + "\nEOF"},
+		{"bash-here-string", "T9", `bash <<< 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"script-file", "", "bash script.sh <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"noexec", "", "bash -n <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"env-command-string", "T9", `env bash -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"command-heredoc", "T9", "command bash <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"env-heredoc", "T9", "env bash <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"printf-pipe", "T9", `printf '%s\n' 'a=("$USER"); ` + state(`${a[0]}`) + `' | bash`},
+		{"cat-heredoc-pipe", "T9", "cat <<'EOF' | bash\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"opaque-pipe", "", `cat script.sh | bash; echo ordinary`},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			if got := simpleUnmodeledBinding(row.command, true); got != row.want {
+				t.Errorf("detector %q, want %q", got, row.want)
+			}
+		})
+	}
+}

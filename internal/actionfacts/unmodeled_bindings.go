@@ -30,7 +30,7 @@ import (
 const unmodeledMaxBodies = 8
 
 // unmodeledPrefilter holds words one of which every detected form spells.
-var unmodeledPrefilter = []string{"read", "mapfile", "printf", "setopt", "unsetopt", "emulate", "IFS", "=(", "|&"}
+var unmodeledPrefilter = []string{"read", "mapfile", "printf", "setopt", "unsetopt", "emulate", "IFS", "=(", "]=", "]+=", "|&"}
 
 // unmodeledWriters are programs whose operands are write targets.
 var unmodeledWriters = map[string]bool{
@@ -95,6 +95,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 	// literals are the names the body assigns one literal word, never
 	// another value: a word that expands one is read with it.
 	literals, ambiguous, assigned := map[string]string{}, map[string]bool{}, map[string]bool{}
+	fixedAt := map[string][]int{}
 	// declared are the functions the body declares: a call of one runs the
 	// function, not the builtin of that name.
 	declared := map[string]bool{}
@@ -140,6 +141,21 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 	for name := range ambiguous {
 		delete(literals, name)
 	}
+	// Only a straight-line, top-level fixed assignment cancels a copied
+	// name. One inside a function or conditional might never run.
+	for _, stmt := range file.Stmts {
+		call, ok := stmt.Cmd.(*syntax.CallExpr)
+		if !ok || len(call.Args) != 0 {
+			continue
+		}
+		for _, assign := range call.Assigns {
+			if assign.Name != nil && assign.Index == nil && assign.Array == nil && !assign.Append && assign.Value != nil {
+				if _, static := simpleStaticWord(assign.Value, nil); static {
+					fixedAt[assign.Name.Value] = append(fixedAt[assign.Name.Value], int(assign.Pos().Offset()))
+				}
+			}
+		}
+	}
 	reaches := func(names map[string]bool, after syntax.Node, indexed bool) bool {
 		end := after.End()
 		if command, isCommand := after.(syntax.Command); isCommand && stmtOf[command] != nil {
@@ -152,12 +168,14 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 	// plain assignment, printf -v or read here-string binds from one
 	// (derived): the walk binds that name from a value it does not have.
 	derived := map[string]bool{}
+	derivedAt := map[string][]int{}
 	readsUnheld := func(exp *syntax.ParamExp) bool {
 		values := arrayValues[exp.Param.Value]
-		return derived[exp.Param.Value] || values.held() && values.reads(exp, flavors)
+		return derived[exp.Param.Value] && unmodeledDerivedActive(derivedAt[exp.Param.Value], fixedAt[exp.Param.Value], int(exp.Pos().Offset())) ||
+			values.held() && values.reads(exp, flavors)
 	}
 	if len(arrayValues) != 0 {
-		unmodeledDeriveNames(file, stmtOf, readsUnheld, derived)
+		unmodeledDeriveNames(file, stmtOf, readsUnheld, derived, derivedAt)
 	}
 	zshOptionsSet := zsh && options.zshOptions
 	lastStage := options.lastStage
@@ -175,6 +193,19 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 			}
 			stages := unmodeledStages(typed)
 			last := stages[len(stages)-1]
+			if sink, ok := last.Cmd.(*syntax.CallExpr); ok && stdinRedirectCount(last) == 0 {
+				if program, args, ok := unmodeledStaticShell(sink); ok && unmodeledShellReadsStdin(program, args) {
+					input := stageText{}
+					for _, stage := range stages[:len(stages)-1] {
+						input.text, input.known = pipeStageOutput(stage, input, 0)
+					}
+					if input.known {
+						if detector := simpleUnmodeledIn(input.text, FlavorsOf(program), unmodeledOptions{}, budget); detector != "" {
+							mark(detector)
+						}
+					}
+				}
+			}
 			names := unmodeledBinders(last)
 			if len(names) == 0 || !reaches(names, typed, false) {
 				return true
@@ -289,15 +320,25 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 						mark("T7")
 					}
 				}
+				if program, args, ok := unmodeledStaticShell(typed); ok {
+					unmodeledNestedShell(program, args, typed, stmtOf[typed], budget, mark)
+				}
 			case "bash", "sh", "zsh", "ksh", "mksh", "ksh93", "dash":
 				body, bodyOptions, ok := unmodeledShellBody(program, typed)
+				if ok && !unmodeledShellRunsCommand(program, typed.Args) {
+					ok = false
+				}
 				if !ok {
-					body, ok = unmodeledShellStdin(typed, stmtOf[typed])
+					body, ok = unmodeledShellStdin(program, typed.Args, stmtOf[typed])
 				}
 				if ok {
 					if detector := simpleUnmodeledIn(body, FlavorsOf(program), bodyOptions, budget); detector != "" {
 						mark(detector)
 					}
+				}
+			case "env":
+				if program, args, ok := unmodeledStaticShell(typed); ok {
+					unmodeledNestedShell(program, args, typed, stmtOf[typed], budget, mark)
 				}
 			}
 			if zshOptionsSet && zsh && found == "" {
@@ -348,19 +389,98 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 	return found
 }
 
-// unmodeledShellStdin returns the script a shell call with options only
-// reads from a here-document or here-string of static text (bash <<'EOF'):
-// the detectors read it as a -c body (rel-1-0-10:GAP-2558).
-func unmodeledShellStdin(call *syntax.CallExpr, stmt *syntax.Stmt) (string, bool) {
-	if stmt == nil {
-		return "", false
+// unmodeledStaticShell finds a statically named shell behind the same env or
+// command wrappers the POSIX walk unwraps. Every word must be static: the
+// marker does not guess which executable an expansion names.
+func unmodeledStaticShell(call *syntax.CallExpr) (string, []*syntax.Word, bool) {
+	if call == nil || len(call.Args) == 0 {
+		return "", nil, false
 	}
-	for _, arg := range call.Args[1:] {
-		value, static := simpleStaticWord(arg, nil)
-		if !static || !strings.HasPrefix(value, "-") && !strings.HasPrefix(value, "+") ||
-			!strings.HasPrefix(value, "--") && strings.Contains(value, "c") {
-			return "", false
+	argv := make([]string, len(call.Args))
+	for i, word := range call.Args {
+		var static bool
+		argv[i], static = simpleStaticWord(word, nil)
+		if !static {
+			return "", nil, false
 		}
+	}
+	child := POSIXExecWrapperTarget(argv)
+	if len(child) == 0 || len(child) > len(argv) {
+		return "", nil, false
+	}
+	program := wrapperProgramName(child[0])
+	switch program {
+	case "bash", "sh", "zsh", "ksh", "mksh", "ksh93", "dash":
+		return program, call.Args[len(argv)-len(child):], true
+	default:
+		return "", nil, false
+	}
+}
+
+func unmodeledShellReadsStdin(program string, args []*syntax.Word) bool {
+	argv := make([]string, len(args))
+	for i, word := range args {
+		var static bool
+		argv[i], static = simpleStaticWord(word, nil)
+		if !static {
+			return false
+		}
+	}
+	if program == "zsh" {
+		// Zsh has unconditional startup input, so the main invocation
+		// parser cannot call it authoritative. Keep the existing alert-only
+		// stdin reading for an options-only zsh call.
+		for _, arg := range argv[1:] {
+			if len(arg) < 2 || arg[0] != '-' && arg[0] != '+' || strings.ContainsAny(arg[1:], "cn") {
+				return false
+			}
+		}
+		return true
+	}
+	if program == "ksh93" {
+		program = "ksh"
+	}
+	return exactPOSIXShellStdinArguments(program, argv)
+}
+
+func unmodeledShellRunsCommand(program string, args []*syntax.Word) bool {
+	if program == "zsh" {
+		return true
+	}
+	argv := make([]string, len(args))
+	for i, word := range args {
+		var static bool
+		argv[i], static = simpleStaticWord(word, nil)
+		if !static {
+			return false
+		}
+	}
+	invocation := parsePOSIXShellInvocation(program, argv)
+	return !invocation.noExec
+}
+
+func unmodeledNestedShell(program string, args []*syntax.Word, call *syntax.CallExpr, stmt *syntax.Stmt, budget *int, mark func(string)) {
+	nested := &syntax.CallExpr{Args: args, Assigns: call.Assigns}
+	body, options, ok := unmodeledShellBody(program, nested)
+	if ok && !unmodeledShellRunsCommand(program, args) {
+		ok = false
+	}
+	if !ok {
+		body, ok = unmodeledShellStdin(program, args, stmt)
+	}
+	if ok {
+		if detector := simpleUnmodeledIn(body, FlavorsOf(program), options, budget); detector != "" {
+			mark(detector)
+		}
+	}
+}
+
+// unmodeledShellStdin returns the script a static shell invocation runs from
+// exactly one stdin redirect. The invocation and here-document readers are
+// shared with the main walk.
+func unmodeledShellStdin(program string, args []*syntax.Word, stmt *syntax.Stmt) (string, bool) {
+	if stmt == nil || !unmodeledShellReadsStdin(program, args) || stdinRedirectCount(stmt) != 1 {
+		return "", false
 	}
 	for _, redir := range stmt.Redirs {
 		if redir.N != nil && redir.N.Value != "0" {
@@ -368,23 +488,32 @@ func unmodeledShellStdin(call *syntax.CallExpr, stmt *syntax.Stmt) (string, bool
 		}
 		switch redir.Op {
 		case syntax.Hdoc, syntax.DashHdoc:
-			// A quoted delimiter keeps the body as written.
-			if redir.Hdoc != nil && redir.Word != nil && unmodeledWordText(redir.Word) != redir.Word.Lit() {
-				if body, literal := unmodeledLiteralText(redir.Hdoc); literal {
-					return body, true
+			if redir.Hdoc != nil {
+				if posixHeredocDelimiterQuoted(redir.Word) {
+					return unmodeledLiteralText(redir.Hdoc)
 				}
+				return unmodeledUnquotedHeredoc(redir.Hdoc)
 			}
 		case syntax.WordHdoc:
-			if body, static := simpleStaticWord(redir.Word, nil); static && redir.Word != nil {
-				return body, true
+			if redir.Word != nil {
+				return simpleStaticWord(redir.Word, nil)
 			}
 		}
 	}
 	return "", false
 }
 
+func unmodeledUnquotedHeredoc(word *syntax.Word) (string, bool) {
+	text, literal := unmodeledLiteralText(word)
+	if !literal {
+		return "", false
+	}
+	return unescapeHeredocLiteral(text), true
+}
+
 // unmodeledLiteralText returns the text of a word made only of literal
-// parts (the body of a here-document with a quoted delimiter).
+// parts. An unquoted here-document additionally needs its literal escapes
+// undone before the text is parsed as a script.
 func unmodeledLiteralText(word *syntax.Word) (string, bool) {
 	var text strings.Builder
 	for _, part := range word.Parts {
@@ -709,11 +838,38 @@ func unmodeledIndexLit(index syntax.ArithmExpr) string {
 	return ""
 }
 
-// unmodeledDeriveNames adds to derived the names a plain assignment, a
-// printf -v or a read of a here-string binds from a word with an expansion
-// reads accepts, until no name is added (bounded): the walk gives such a
-// name a value it does not hold (rel-1-0-10:GAP-2558).
-func unmodeledDeriveNames(file *syntax.File, stmtOf map[syntax.Command]*syntax.Stmt, reads func(*syntax.ParamExp) bool, derived map[string]bool) {
+// unmodeledDerivedActive keeps a copied name only when no fixed assignment
+// after every source has replaced it before this read. A function declared
+// before the source can still run after it, so a source later in the text
+// remains a possible source for a read in that function.
+func unmodeledDerivedActive(sources, fixed []int, at int) bool {
+	latestFixed := -1
+	for _, pos := range fixed {
+		if pos < at && pos > latestFixed {
+			latestFixed = pos
+		}
+	}
+	for _, pos := range sources {
+		if pos > latestFixed {
+			return true
+		}
+	}
+	return false
+}
+
+// unmodeledDeriveNames adds names assigned or read from an unheld element.
+// Eight passes cover a bounded chain of copies through reverse-declared
+// functions without scanning unboundedly on the gateway path.
+func unmodeledDeriveNames(file *syntax.File, stmtOf map[syntax.Command]*syntax.Stmt, reads func(*syntax.ParamExp) bool, derived map[string]bool, sources map[string][]int) {
+	mark := func(name string, at int) {
+		derived[name] = true
+		for _, prior := range sources[name] {
+			if prior == at {
+				return
+			}
+		}
+		sources[name] = append(sources[name], at)
+	}
 	readsWord := func(word *syntax.Word) bool {
 		hit := false
 		syntax.Walk(word, func(node syntax.Node) bool {
@@ -724,29 +880,56 @@ func unmodeledDeriveNames(file *syntax.File, stmtOf map[syntax.Command]*syntax.S
 		})
 		return hit
 	}
-	for range 4 {
+	readsStdin := func(stmt *syntax.Stmt) bool {
+		if stmt == nil || stdinRedirectCount(stmt) != 1 {
+			return false
+		}
+		for _, redir := range stmt.Redirs {
+			if redir.N != nil && redir.N.Value != "0" {
+				continue
+			}
+			switch redir.Op {
+			case syntax.WordHdoc:
+				if redir.Word != nil && readsWord(redir.Word) {
+					return true
+				}
+			case syntax.Hdoc, syntax.DashHdoc:
+				if redir.Hdoc != nil && readsWord(redir.Hdoc) {
+					return true
+				}
+			case syntax.RdrIn:
+				if procSubstWord(redir.Word) && readsWord(redir.Word) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for range 8 {
 		before := len(derived)
 		syntax.Walk(file, func(node syntax.Node) bool {
 			switch typed := node.(type) {
 			case *syntax.Assign:
 				if typed.Name != nil && typed.Array == nil && typed.Index == nil && typed.Value != nil && readsWord(typed.Value) {
-					derived[typed.Name.Value] = true
+					mark(typed.Name.Value, int(typed.Pos().Offset()))
 				}
 			case *syntax.CallExpr:
 				if binding, isPrintf := parseSimplePrintfBinding(typed); isPrintf {
 					for _, arg := range typed.Args {
 						if readsWord(arg) {
-							derived[binding.name] = true
+							mark(binding.name, int(typed.Pos().Offset()))
 						}
 					}
 				}
-				if read, parsed := ParseReadCall(typed); parsed && stmtOf[typed] != nil {
-					for _, redir := range stmtOf[typed].Redirs {
-						if redir.Op == syntax.WordHdoc && redir.Word != nil && readsWord(redir.Word) {
-							for _, name := range read.Names {
-								derived[name] = true
-							}
-						}
+				if read, parsed := ParseReadCall(typed); parsed && readsStdin(stmtOf[typed]) {
+					for _, name := range read.Names {
+						mark(name, int(typed.Pos().Offset()))
+					}
+				}
+				if len(typed.Args) != 0 {
+					program, static := simpleStaticWord(typed.Args[0], nil)
+					if static && (program == "mapfile" || program == "readarray") && readsStdin(stmtOf[typed]) {
+						mark(unmodeledMapfileArray(typed.Args[1:]), int(typed.Pos().Offset()))
 					}
 				}
 			}
