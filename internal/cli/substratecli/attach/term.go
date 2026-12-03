@@ -61,12 +61,15 @@ type terminal struct {
 	vtRestore func()
 	// held: raw mode stays on until close (hold).
 	held bool
+	// host is the conhost handling (nil on any other terminal).
+	host *conhost
 }
 
 func newTerminal(in *os.File, out io.Writer) *terminal {
 	t := &terminal{in: in}
 	if fd, ok := fdOf(in); ok && term.IsTerminal(fd) {
 		t.tty, t.inFd, t.sizeFd, t.sizeOK = true, fd, fd, true
+		t.host = detectConhost(fd)
 	}
 	if f, ok := out.(*os.File); ok {
 		if fd, ok := fdOf(f); ok && term.IsTerminal(fd) {
@@ -85,6 +88,7 @@ func openKeyboard(in *os.File, out io.Writer) (*terminal, *inputHub) {
 	t := newTerminal(in, out)
 	t.enableVT()
 	h := newIdleInputHub(in, t.guard)
+	h.host = t.host
 	if !rawForLife {
 		h.start()
 	}
@@ -125,6 +129,9 @@ func (t *terminal) raw() error {
 		return err
 	}
 	t.state = st
+	if t.host != nil {
+		conhostRaw(t.inFd)
+	}
 	return nil
 }
 

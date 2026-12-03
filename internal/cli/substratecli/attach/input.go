@@ -29,6 +29,8 @@ type inputHub struct {
 	once    sync.Once
 	started sync.Once
 	guard   func()
+	// host, on conhost, turns Ctrl+V into a paste of the clipboard.
+	host *conhost
 }
 
 func newInputHub(f *os.File, guard func()) *inputHub {
@@ -53,7 +55,8 @@ func (h *inputHub) loop() {
 		n, err := h.f.Read(buf)
 		// A terminal in the kitty keyboard protocol sends the
 		// launcher's keys as sequences (launcherKeys).
-		if b := launcherKeys(append([]byte(nil), buf[:n]...)); len(b) > 0 {
+		// On conhost, Ctrl+V pastes (conhost does not in raw mode).
+		if b := h.host.pasteKeys(launcherKeys(append([]byte(nil), buf[:n]...))); len(b) > 0 {
 			select {
 			case h.ch <- b:
 			case <-h.quit:

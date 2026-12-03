@@ -396,6 +396,7 @@ func newAttacher(ctx context.Context, o Options) (*attacher, error) {
 		a.mode = TransportLongPoll
 	}
 	a.scr = newScreen(o.Out, a.currentSize)
+	a.scr.host = a.term.host
 	a.size = o.InitialSize
 	if sz, ok := a.term.size(); ok {
 		a.size = sz
