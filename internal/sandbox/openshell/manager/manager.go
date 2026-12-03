@@ -121,6 +121,9 @@ type Options struct {
 	Connect Connector
 	// Bindings is the ingress binding store. Required.
 	Bindings Bindings
+	// Feed is the daemon-owned activity feed shared with other backends.
+	// When nil, this manager owns a private feed and closes it on Run exit.
+	Feed *feed.Feed
 	// Images selects overlay images. Required for Create.
 	Images Images
 	// Workspace defaults to DefaultWorkspace.
@@ -267,7 +270,8 @@ type Manager struct {
 	logf      func(string, ...any)
 	host      HostUser
 
-	feed *feed.Feed
+	feed    *feed.Feed
+	ownFeed bool
 	// egressFeed paces each sandbox's egress events onto the shared feed
 	// (publishEgress).
 	egressFeed *rateGate
@@ -438,6 +442,10 @@ func New(opts Options) (*Manager, error) {
 	}
 	unblocks, _ := egress.NewMemoryUnblocks()
 	approved, _ := egress.NewMemoryUnblocks()
+	activityFeed := opts.Feed
+	if activityFeed == nil {
+		activityFeed = feed.New(feed.DefaultSize, opts.Now)
+	}
 	m := &Manager{
 		opts:       opts,
 		ws:         opts.Workspace,
@@ -446,7 +454,8 @@ func New(opts Options) (*Manager, error) {
 		now:        opts.Now,
 		logf:       opts.Logf,
 		host:       host,
-		feed:       feed.New(feed.DefaultSize, opts.Now),
+		feed:       activityFeed,
+		ownFeed:    opts.Feed == nil,
 		egressFeed: newRateGate(feedBurst, feedRate),
 		creds:      egress.NewCredentialStore(),
 		unblocks:   unblocks,
@@ -560,7 +569,9 @@ func (m *Manager) Run(ctx context.Context) error {
 	defer func() {
 		m.stopWatchers()
 		m.closeGateway()
-		m.feed.Close()
+		if m.ownFeed {
+			m.feed.Close()
+		}
 		m.runMu.Lock()
 		m.runCtx = nil
 		m.runMu.Unlock()

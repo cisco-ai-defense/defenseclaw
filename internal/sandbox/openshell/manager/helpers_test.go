@@ -45,6 +45,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/observability/router"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/feed"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/nestguard"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/image"
@@ -872,6 +873,10 @@ func (e *harnessEnv) setConfig(edit func(*config.Config)) {
 }
 
 func (e *harnessEnv) newManager() *Manager {
+	return e.newManagerWithFeed(nil)
+}
+
+func (e *harnessEnv) newManagerWithFeed(activityFeed *feed.Feed) *Manager {
 	e.t.Helper()
 	clock := &harnessClock{}
 	e.clock = clock
@@ -883,7 +888,7 @@ func (e *harnessEnv) newManager() *Manager {
 			}
 			return e.gw, nil
 		},
-		Bindings: e.store, Images: e.images, Workspace: e.ws, Profiles: e.importer, Telemetry: e.tel,
+		Bindings: e.store, Feed: activityFeed, Images: e.images, Workspace: e.ws, Profiles: e.importer, Telemetry: e.tel,
 		Persist: e.persist, ForgetBinding: func(id string) { e.forgot = append(e.forgot, id) },
 		IngressPort: e.ingressPort, EgressPort: e.egressPort, APIPort: e.apiPort,
 		HostUser: &HostUser{UID: 1000, GID: 1000, Name: "dev"}, Watch: e.watch.watch, Resolver: e.dns,
