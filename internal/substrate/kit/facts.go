@@ -371,7 +371,7 @@ func addShellCommandFacts(f *Facts, connectorName, event string, payload []byte,
 	if !unresolvedToolWorkdir && searchReadsNeeded(command) {
 		// Last, on every way out, within searchReadsWithin of the
 		// collection's start (rel-1-0-10:GAP-2766). Run beside the other
-		// facts in a goroutine it cost more, not less: about 0.25 ms more
+		// facts in a goroutine it cost more, not less: about 0.1 ms more
 		// per call on four CPUs in an ordinary project.
 		defer func() { f.SearchReads = searchReadsOf(command, cwd, home, started.Add(searchReadsWithin)) }()
 	}
