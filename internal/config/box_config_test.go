@@ -18,13 +18,18 @@ package config
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestSandboxBoxConfigVersionShape(t *testing.T) {
-	const box = "sandbox:\n  backend: box\n  box:\n    binary: /opt/box/bin/box\n    data_dir: /var/lib/box-state\n    decision_log:\n      allows: true\n"
+	dataDir := t.TempDir()
+	if err := os.Chmod(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	box := "sandbox:\n  backend: box\n  box:\n    binary: /opt/box/bin/box\n    data_dir: " + dataDir + "\n    decision_log:\n      allows: true\n"
 	v10 := []byte("config_version: 10\n" + box)
 	if err := ValidateV8SchemaBytes("config.yaml", v10); err != nil {
 		t.Fatalf("v10 Box schema: %v", err)
@@ -34,7 +39,7 @@ func TestSandboxBoxConfigVersionShape(t *testing.T) {
 		t.Fatalf("v10 Box load: %v", err)
 	}
 	if cfg.Sandbox.Backend != "box" || cfg.Sandbox.Box.Binary != "/opt/box/bin/box" ||
-		cfg.Sandbox.Box.DataDir != "/var/lib/box-state" || !cfg.Sandbox.Box.DecisionLog.Allows {
+		cfg.Sandbox.Box.DataDir != dataDir || !cfg.Sandbox.Box.DecisionLog.Allows {
 		t.Fatalf("v10 Box config was not decoded: %+v", cfg.Sandbox.Box)
 	}
 	for _, raw := range [][]byte{
@@ -57,6 +62,59 @@ func TestSandboxBoxConfigVersionShape(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "sandbox.box") {
 		t.Fatalf("Box key downgrade = %v, want named v10-only key refusal", err)
+	}
+}
+
+func TestSandboxBoxDataDirRequiresPrivateSeparateDirectory(t *testing.T) {
+	root := t.TempDir()
+	dataRoot := filepath.Join(root, "data")
+	if err := os.Mkdir(dataRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	valid := filepath.Join(root, "box-state")
+	if err := os.Mkdir(valid, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	check := func(path string) error {
+		cfg := DefaultConfig()
+		cfg.DataDir = dataRoot
+		cfg.Sandbox.Box.DataDir = path
+		return cfg.ValidateOpenShell()
+	}
+	if err := check(valid); err != nil {
+		t.Fatalf("private Box data directory: %v", err)
+	}
+	public := filepath.Join(root, "public")
+	if err := os.Mkdir(public, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(public, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(public); err == nil || !strings.Contains(err.Error(), "private directory") {
+		t.Fatalf("public Box data directory: %v", err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(valid, link); err == nil {
+		if err := check(link); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+			t.Fatalf("linked Box data directory: %v", err)
+		}
+		linkedParent := filepath.Join(root, "linked-parent")
+		if err := os.Symlink(root, linkedParent); err != nil {
+			t.Fatal(err)
+		}
+		if err := check(filepath.Join(linkedParent, "box-state")); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+			t.Fatalf("linked Box ancestor: %v", err)
+		}
+	}
+	boxBin := filepath.Join(dataRoot, "sandbox", "box-bin")
+	if err := os.MkdirAll(boxBin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{dataRoot, filepath.Join(dataRoot, "sandbox"), boxBin} {
+		if err := check(dir); err == nil || !strings.Contains(err.Error(), "overlap the Box binary directory") {
+			t.Fatalf("Box data directory %s overlaps binaries: %v", dir, err)
+		}
 	}
 }
 

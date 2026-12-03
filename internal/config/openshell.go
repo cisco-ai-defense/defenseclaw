@@ -32,6 +32,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
@@ -1071,6 +1072,9 @@ func (c *Config) ValidateOpenShell() error {
 	if err := c.Sandbox.Validate(); err != nil {
 		return err
 	}
+	if err := c.validateBoxDataDir(); err != nil {
+		return err
+	}
 	if err := c.validateSecureClientOpenShell(); err != nil {
 		return err
 	}
@@ -1084,6 +1088,38 @@ func (c *Config) ValidateOpenShell() error {
 		return nil
 	}
 	return c.validateOpenShellListeners()
+}
+
+func (c *Config) validateBoxDataDir() error {
+	dir := c.Sandbox.Box.DataDir
+	if dir == "" {
+		return nil
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err == nil && resolved != dir {
+		return fmt.Errorf("sandbox.box.data_dir must not contain a symbolic link")
+	}
+	if err := safefile.ValidatePrivateDirectory(dir); err != nil {
+		return fmt.Errorf("sandbox.box.data_dir must be an existing private directory: %w", err)
+	}
+	dataRoot := c.DataDir
+	if dataRoot == "" {
+		dataRoot = DefaultDataPath()
+	}
+	dataRoot, err = filepath.Abs(dataRoot)
+	if err != nil {
+		return fmt.Errorf("sandbox.box.data_dir: resolve the data directory: %w", err)
+	}
+	boxBin := filepath.Join(dataRoot, "sandbox", "box-bin")
+	if boxPathContains(dir, boxBin) || boxPathContains(boxBin, dir) {
+		return fmt.Errorf("sandbox.box.data_dir must not overlap the Box binary directory")
+	}
+	return nil
+}
+
+func boxPathContains(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func (c *Config) validateOpenShellListeners() error {
