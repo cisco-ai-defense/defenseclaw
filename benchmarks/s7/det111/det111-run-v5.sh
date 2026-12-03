@@ -54,7 +54,7 @@ stop_shards() {
     read -r pid < "$f"
     k=${f##*/}; k=${k#pid-}
     if [[ "$pid" =~ ^[0-9]+$ ]] && [ -r "/proc/$pid/environ" ] && \
-      tr '\0' '\n' < "/proc/$pid/environ" | grep -Fqx -- "DET111_OUT=$out/rows-$k.txt"; then
+      LC_ALL=C grep -azFqx -- "DET111_OUT=$out/rows-$k.txt" "/proc/$pid/environ"; then
       kill -TERM "$pid" 2>/dev/null || :
     fi
   done

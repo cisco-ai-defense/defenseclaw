@@ -19,6 +19,79 @@ SPEC.loader.exec_module(clean)
 
 
 class CleanTest(unittest.TestCase):
+    def test_interrupt_with_large_environment_stops_active_shard(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            bindir = root / "bin"
+            bindir.mkdir()
+            out = root / "out"
+            fake_test = root / "gw.test"
+            fake_test.write_text(
+                "#!/usr/bin/env python3\n"
+                "import os, sys, time\n"
+                "if os.getenv('DET111_REEXEC') != '1':\n"
+                "    env = {'DET111_OUT': os.environ['DET111_OUT'], 'DET111_REEXEC': '1'}\n"
+                "    env.update({f'DET111_PAD_{i:03}': 'x' * 1000 for i in range(240)})\n"
+                "    env.update({k: v for k, v in os.environ.items() if k not in env})\n"
+                "    os.execve(sys.executable, [sys.executable, __file__], env)\n"
+                "with open(os.environ['DET111_OUT'], 'w') as f: f.write('partial\\n')\n"
+                "time.sleep(8)\n"
+            )
+            fake_test.chmod(0o700)
+            fake_go = bindir / "go"
+            fake_go.write_text(
+                '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do\n'
+                '  if [ "$1" = -o ]; then shift; cp "$DET111_FAKE_TEST" "$1"; exit $?; fi\n'
+                "  shift\ndone\nexit 2\n"
+            )
+            fake_go.chmod(0o700)
+            env = {**os.environ, "PATH": str(bindir) + os.pathsep + os.environ["PATH"]}
+            env.update(DET111_BUILD_SCRATCH=str(root / "build"), DET111_FAKE_TEST=str(fake_test))
+            script = Path(__file__).with_name("det111-run-v5.sh")
+            repo = Path(__file__).parents[3]
+            proc = subprocess.Popen(
+                ["bash", str(script), str(out), "1"],
+                cwd=repo,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            shard_pid = None
+            try:
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline:
+                    pid_file = out / "pid-0"
+                    if pid_file.exists() and (out / "rows-0.txt").exists():
+                        shard_pid = int(pid_file.read_text())
+                        environ = (Path("/proc") / str(shard_pid) / "environ").read_bytes()
+                        if len(environ) >= 200_000 and b"DET111_OUT=" + str(out / "rows-0.txt").encode() in environ:
+                            break
+                    time.sleep(0.05)
+                else:
+                    self.fail("large-environment shard did not start")
+                started = time.monotonic()
+                proc.send_signal(signal.SIGTERM)
+                output, _ = proc.communicate(timeout=15)
+                self.assertEqual(proc.returncode, 143, output)
+                self.assertLess(time.monotonic() - started, 3, "TERM waited for a shard it failed to signal")
+                self.assertEqual({p.name for p in out.iterdir()}, {"DET111GEN.FAIL", "log-0.txt"})
+            finally:
+                if shard_pid is not None:
+                    try:
+                        environ = (Path("/proc") / str(shard_pid) / "environ").read_bytes()
+                        if b"DET111_OUT=" + str(out / "rows-0.txt").encode() in environ:
+                            os.kill(shard_pid, signal.SIGTERM)
+                    except (FileNotFoundError, ProcessLookupError, PermissionError):
+                        pass
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.communicate(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.communicate(timeout=10)
+
     def test_symlinked_fixture_parent_is_refused(self):
         with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
             base = Path(d)
