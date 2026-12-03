@@ -25,7 +25,33 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
+
+func TestBoxDoctorReadyRequiresRegisteredRuntime(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Sandbox.Backend = sandboxbackend.Box
+	if !cfg.Sandbox.Enabled {
+		t.Fatal("default sandbox unexpectedly disabled")
+	}
+	if got := sandboxapi.SetUpBackends(cfg); len(got) != 1 || got[0] != sandboxbackend.OpenShell {
+		t.Fatalf("pre-runtime setup list = %v", got)
+	}
+	if boxDoctorReady(true, cfg, sandboxapi.SetUpBackends(cfg)) {
+		t.Fatal("healthy host claimed ready with no registered Box runtime")
+	}
+	if !boxDoctorReady(true, cfg, []string{sandboxbackend.OpenShell, sandboxbackend.Box}) {
+		t.Fatal("healthy host with registered Box runtime was not ready")
+	}
+	if boxDoctorReady(false, cfg, []string{sandboxbackend.Box}) {
+		t.Fatal("failed host checks claimed ready")
+	}
+	cfg.Sandbox.Enabled = false
+	if boxDoctorReady(true, cfg, []string{sandboxbackend.Box}) {
+		t.Fatal("disabled sandbox claimed ready")
+	}
+}
 
 func TestBoxDoctorRefusesMissingBinaryWithoutOpenShellProbe(t *testing.T) {
 	cfg := config.DefaultConfig()

@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
@@ -81,8 +82,7 @@ func (a *App) runBoxDoctor(o DoctorOptions) error {
 			rep.OK = false
 		}
 	}
-	rep.Ready = rep.OK && a.Cfg != nil && a.Cfg.Sandbox.Enabled &&
-		slices.Contains(sandboxapi.SetUpBackends(a.Cfg), sandboxbackend.Box)
+	rep.Ready = boxDoctorReady(rep.OK, a.Cfg, sandboxapi.SetUpBackends(a.Cfg))
 	if o.Output == OutputJSON {
 		enc := json.NewEncoder(a.IO.Out)
 		enc.SetIndent("", "  ")
@@ -102,6 +102,10 @@ func (a *App) runBoxDoctor(o DoctorOptions) error {
 		return &ExitError{Code: 1, Err: &Silent{Err: errors.New("Box doctor found problems")}}
 	}
 	return nil
+}
+
+func boxDoctorReady(ok bool, cfg *config.Config, setUp []string) bool {
+	return ok && cfg != nil && cfg.Sandbox.Enabled && slices.Contains(setUp, sandboxbackend.Box)
 }
 
 func boxNamespaceChecks(read func(string) ([]byte, error)) []openshell.Check {
