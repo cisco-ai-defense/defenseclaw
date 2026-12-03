@@ -222,9 +222,9 @@ func effectShadowRun(request trustedActionRequest, mode effectRulesMode, tiers .
 	if effectExtractCut(result) || hasAlt && effectExtractCut(altResult) {
 		return finish(effectShadowReasonCut, len(result.Effects))
 	}
-	fetchRule := effectFetchedScriptRule(result)
+	fetchRule, fetchNoExec := effectFetchedScriptRule(result)
 	for i := range results {
-		results[i].FetchedScriptRule = fetchRule
+		results[i].FetchedScriptRule, results[i].FetchedScriptNoExec = fetchRule, fetchNoExec
 	}
 	// A twin of a call records no alias: a twin judged as its own outermost
 	// dispatch (stateTwinMutates) would otherwise remember its spelling's
