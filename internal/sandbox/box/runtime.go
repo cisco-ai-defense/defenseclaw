@@ -33,7 +33,7 @@ type Options struct {
 	scopeStopper func(context.Context, string, string, string) error
 }
 
-type Runtime struct {
+type runtimeCore struct {
 	store           recordStore
 	logf            func(string, ...any)
 	reloadMu        sync.Mutex
@@ -50,9 +50,6 @@ type Runtime struct {
 	masterToken  string
 	randomSource io.Reader
 	scopeStopper func(context.Context, string, string, string) error
-	// Nil uses the production pin verifier and delegated scope starter.
-	boxPinVerifier func(string, string, string, string) error
-	scopeStarter   func(context.Context, string, string, []string) (string, <-chan error, error)
 }
 
 func New(opts Options) (*Runtime, error) {
@@ -71,11 +68,11 @@ func New(opts Options) (*Runtime, error) {
 	if opts.scopeStopper == nil {
 		opts.scopeStopper = stopBoxScope
 	}
-	r := &Runtime{store: newRecordStore(opts.DataDir), logf: opts.Logf,
+	r := &Runtime{runtimeCore: runtimeCore{store: newRecordStore(opts.DataDir), logf: opts.Logf,
 		records: map[string]*record{}, failed: map[string]bool{},
 		boxRoot: opts.BoxRoot, auditSecret: opts.AuditSecret,
 		masterToken: opts.MasterToken, randomSource: rand.Reader,
-		secretState: newSecretState(), scopeStopper: opts.scopeStopper}
+		secretState: newSecretState(), scopeStopper: opts.scopeStopper}}
 	loaded := r.store.loadAll()
 	for _, err := range loaded.errs {
 		r.logf("%v", err)
