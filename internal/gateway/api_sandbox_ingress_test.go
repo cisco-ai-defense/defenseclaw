@@ -1678,19 +1678,23 @@ func TestSandboxIngressCopyModeNeverTouchesHostFS(t *testing.T) {
 		t.Logf("git init unavailable (%v): %s", err, out)
 	}
 
+	// A process walking the shared test temp directory can open this tree at
+	// the same time as the hooks. A sibling detects that ambient walk without
+	// hiding directory opens made only in the host tree under test.
+	control := t.TempDir()
+	controlOpened := watchHostTreeOpens(t, control)
 	opened := watchHostTreeOpens(t, root)
 	readable := runCopyModeHooks(t, root)
-	// A concurrent directory walk of the test's TempDir can open the root and
-	// its subdirectories while the hook runs. File opens still reveal host
-	// reads; the unreadable pass below checks directory-dependent behavior.
-	var hostFileOpens []string
-	for _, path := range opened() {
-		if info, err := os.Stat(path); err == nil && info.IsDir() {
-			continue
-		}
-		hostFileOpens = append(hostFileOpens, path)
+	paths := opened()
+	if noise := controlOpened(); len(paths) != 0 && len(noise) != 0 {
+		t.Log("ambient temp-directory walk reached the control tree; retrying host-open check once")
+		controlOpened = watchHostTreeOpens(t, control)
+		opened = watchHostTreeOpens(t, root)
+		readable = runCopyModeHooks(t, root)
+		paths = opened()
+		_ = controlOpened()
 	}
-	if paths := hostFileOpens; len(paths) != 0 {
+	if len(paths) != 0 {
 		t.Fatalf("copy-mode sandbox hooks opened host paths directly: %v", paths)
 	}
 	if readable.viewCalls != 0 {
