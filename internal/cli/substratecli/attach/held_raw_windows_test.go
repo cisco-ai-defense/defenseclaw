@@ -3,6 +3,7 @@
 package attach
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -11,6 +12,66 @@ import (
 
 	"golang.org/x/sys/windows"
 )
+
+// A greeted connection must activate the raw-mode hold itself. The keyboard
+// probe below exercises the hold after it is set; this test reaches the relay
+// hello callback that sets it in a real console.
+func TestWindowsRelayHelloHoldsRawMode(t *testing.T) {
+	if os.Getenv("DC_HELLO_HOLD_HELPER") == "1" {
+		in, err := os.OpenFile("CONIN$", os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer in.Close()
+		out, err := os.OpenFile("CONOUT$", os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer out.Close()
+		r := newRig(t, nil)
+		o := r.options()
+		o.In, o.Out = in, out
+		o.NoBanner, o.NoAsks = true, true
+		if err := o.normalize(); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		a, err := newAttacher(ctx, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer a.close()
+		done := make(chan struct{})
+		go func() {
+			_, _, _ = a.once(ctx)
+			close(done)
+		}()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			a.term.mu.Lock()
+			held := a.term.held
+			a.term.mu.Unlock()
+			if held {
+				cancel()
+				<-done
+				return
+			}
+			select {
+			case <-done:
+				t.Fatal("connection ended before its greeting held raw mode")
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		t.Fatal("relay greeting did not hold raw mode")
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestWindowsRelayHelloHoldsRawMode$", "-test.count=1")
+	cmd.Env = append(os.Environ(), "DC_HELLO_HOLD_HELPER=1")
+	cmd.SysProcAttr = &windows.SysProcAttr{CreationFlags: windows.CREATE_NEW_CONSOLE}
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("greeted console did not hold raw mode: %v", err)
+	}
+}
 
 // Raw mode held from the first greeted
 // connection keeps the keyboard reader's next read raw after a connection
