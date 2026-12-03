@@ -1654,17 +1654,6 @@ bootstrap_launchd_job() {
 #      but our initial file is already good), then confirm the guardian
 #      and enumerator are loaded.
 
-if [[ "${SKIP_CONNECTOR}" == "true" && -z "${DC_ROOT}" ]]; then
-  # The guardian is not started on this route, so retire a registration it
-  # may have left from an earlier connector-enabled install.
-  COWORK_POLICY_RECORD="${GUARDIAN_AUTH_DIR}/machine-policy/secure-client-cowork.json"
-  if [[ -e "${COWORK_POLICY_RECORD}" || -L "${COWORK_POLICY_RECORD}" ]]; then
-    "${GATEWAY_BIN}" enterprise hooks remove-secure-client-cowork-policy \
-      || dc_warn "could not retire Secure Client Claude Cowork machine policy" \
-        defenseclaw_degraded subsystem=guardian reason=cowork_policy_retire_failed path="${COWORK_POLICY_RECORD}"
-  fi
-fi
-
 if [[ "${SKIP_CONNECTOR}" != "true" ]]; then
   log "enumerating eligible local users"
   # DC_INSTALLER_ENUMERATE_VERBOSE=1 makes enumerate_local_users emit a

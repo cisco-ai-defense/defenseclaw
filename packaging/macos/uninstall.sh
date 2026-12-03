@@ -1008,11 +1008,14 @@ purge_user() {
 # when per-user state is retained. The guardian is stopped and the ownership
 # record is still available, so it cannot republish the policy during teardown.
 COWORK_POLICY_RECORD="${GUARDIAN_AUTH_DIR}/machine-policy/secure-client-cowork.json"
-if [[ -z "${DC_ROOT}" && ( -e "${COWORK_POLICY_RECORD}" || -L "${COWORK_POLICY_RECORD}" ) ]]; then
+COWORK_POLICY_DROP_IN="/Library/Application Support/ClaudeCode/managed-settings.d/90-defenseclaw-secure-client-cowork.json"
+if [[ -z "${DC_ROOT}" ]] \
+   && [[ -e "${COWORK_POLICY_RECORD}" || -L "${COWORK_POLICY_RECORD}" \
+      || -e "${COWORK_POLICY_DROP_IN}" || -L "${COWORK_POLICY_DROP_IN}" ]]; then
   COWORK_POLICY_BIN="$(_scrub_bin)" || COWORK_POLICY_BIN=""
   if [[ -z "${COWORK_POLICY_BIN}" ]] \
      || ! "${COWORK_POLICY_BIN}" enterprise hooks remove-secure-client-cowork-policy; then
-    warn "could not remove Secure Client Claude Cowork machine policy; the ownership record is retained for retry"
+    warn "could not remove Secure Client Claude Cowork machine policy; the install is retained for retry"
     exit 1
   fi
 fi

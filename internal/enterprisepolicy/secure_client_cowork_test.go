@@ -48,8 +48,46 @@ func TestDarwinSecureClientCoworkPolicyLifecycle(t *testing.T) {
 	}
 	coworkFile := filepath.Join(dropInDir, secureClientCoworkDropInName)
 	publish(false, false)
+	rendered, err := renderSecureClientCoworkDropIn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(coworkFile, rendered, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	publish(false, true)
+	if _, err := os.Stat(coworkFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("drop-in from interrupted publication still present: %v", err)
+	}
+
+	outside := filepath.Join(root, "outside.json")
+	if err := os.WriteFile(outside, rendered, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, coworkFile); err != nil {
+		t.Fatal(err)
+	}
+	publish(false, false)
+	if resolved, err := os.Readlink(coworkFile); err != nil || resolved != outside {
+		t.Fatalf("unrecorded symlink changed: %q, %v", resolved, err)
+	}
+	if err := os.Remove(coworkFile); err != nil {
+		t.Fatal(err)
+	}
+
 	publish(true, true)
 	publish(true, false)
+	if err := os.Chmod(dropInDir, 0o711); err != nil {
+		t.Fatal(err)
+	}
+	publish(true, true)
+	info, err := os.Stat(dropInDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o755 {
+		t.Fatalf("Claude must be able to list the recovered drop-in directory, mode: %04o", info.Mode().Perm())
+	}
 
 	data, err := os.ReadFile(coworkFile)
 	if err != nil {
@@ -76,8 +114,8 @@ func TestDarwinSecureClientCoworkPolicyLifecycle(t *testing.T) {
 			t.Fatalf("%s does not have exactly one hook: %+v", event, groups)
 		}
 		hook := groups[0].Hooks[0]
-		if hook.Command != "/bin/sh" || len(hook.Args) != 2 || hook.Args[0] != "-c" ||
-			hook.Args[1] != secureClientCoworkHook || hook.Timeout != hookexec.ClaudeCodeHookTimeoutSeconds(event) {
+		if hook.Command != secureClientCoworkHook || hook.Args != nil ||
+			hook.Timeout != hookexec.ClaudeCodeHookTimeoutSeconds(event) {
 			t.Errorf("%s has incorrect hook invocation: %+v", event, hook)
 		}
 	}
@@ -117,11 +155,12 @@ func TestDarwinSecureClientCoworkCarrier(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(hook), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	const payload = `{"hook_event_name":"UserPromptSubmit","prompt":"Return $HOME as text."}`
 	run := func(cowork string) (string, error) {
 		t.Helper()
 		cmd := exec.Command("/bin/sh", "-c", secureClientCoworkHook)
 		cmd.Env = append(os.Environ(), "HOME="+home, hookexec.CoworkEnvFlag+"="+cowork)
-		cmd.Stdin = strings.NewReader("sample payload")
+		cmd.Stdin = strings.NewReader(payload)
 		body, err := cmd.Output()
 		return string(body), err
 	}
@@ -135,7 +174,7 @@ func TestDarwinSecureClientCoworkCarrier(t *testing.T) {
 		t.Fatalf("ordinary Claude Code should skip the machine hook: %q, %v", body, err)
 	}
 	var exit *exec.ExitError
-	if body, err := run("1"); body != "sample payload" || !errors.As(err, &exit) || exit.ExitCode() != 2 {
+	if body, err := run("1"); body != payload || !errors.As(err, &exit) || exit.ExitCode() != 2 {
 		t.Fatalf("Cowork should forward input and preserve reply: %q, %v", body, err)
 	}
 	if err := os.Rename(hook, hook+".backup"); err != nil {

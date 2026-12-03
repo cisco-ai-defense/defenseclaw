@@ -475,7 +475,7 @@ func listedPolicyDir(path string, index int) bool {
 		return false
 	}
 	switch filepath.Base(path) {
-	case DefenseClawDropInName, ClaudeVersionFloorDropInName:
+	case DefenseClawDropInName, ClaudeVersionFloorDropInName, secureClientCoworkDropInName:
 		return true
 	}
 	return false
