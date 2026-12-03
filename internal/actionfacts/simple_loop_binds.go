@@ -1399,6 +1399,67 @@ func simpleGuardVariableCallBinds(call *syntax.CallExpr, name string, vars map[s
 func (order *simpleScriptOrder) guardProgramVars(file *syntax.File, call *syntax.CallExpr) map[string]string {
 	vars := map[string]string{}
 	origin := map[string]int{}
+	// Refresh the proof before each copy, so a conditional x=eval followed
+	// by y=$x cannot copy an earlier fixed value of x into y. Refresh again
+	// before the command that uses the copied name.
+	invalidateBefore := func(target syntax.Node) {
+		if len(vars) == 0 {
+			return
+		}
+		targetRuns := order.runs(target, nil)
+		canBindBefore := func(node syntax.Node, first int) bool {
+			if order.neverRuns(node) {
+				return false
+			}
+			lexical := simpleChildShellScope(order.childShells, int(node.Pos().Offset()))
+			for _, at := range order.runs(node, nil) {
+				if at < first || lexical != nil && (at < int(lexical.Pos().Offset()) || at >= int(lexical.End().Offset())) {
+					continue
+				}
+				for _, targetAt := range targetRuns {
+					if at > targetAt || at == targetAt && node.Pos().Offset() >= target.Pos().Offset() {
+						continue
+					}
+					scope := simpleChildShellScope(order.childShells, at)
+					targetScope := simpleChildShellScope(order.childShells, targetAt)
+					if scope == nil || scope == targetScope || targetScope != nil && simpleWithin(scope, target) {
+						return true
+					}
+				}
+			}
+			return false
+		}
+		syntax.Walk(file, func(node syntax.Node) bool {
+			if len(vars) == 0 {
+				return false
+			}
+			for name := range vars {
+				binds := false
+				switch typed := node.(type) {
+				case *syntax.CallExpr:
+					prior := map[string]string{}
+					for variable, value := range vars {
+						if origin[variable] <= int(typed.Pos().Offset()) {
+							prior[variable] = value
+						}
+					}
+					binds = simpleGuardVariableCallBinds(typed, name, prior)
+				case *syntax.DeclClause:
+					binds = slices.ContainsFunc(typed.Args, func(arg *syntax.Assign) bool {
+						return arg.Name != nil && arg.Name.Value == name
+					})
+				case *syntax.ParamExp:
+					binds = typed.Param != nil && typed.Param.Value == name && typed.Exp != nil &&
+						(typed.Exp.Op == syntax.AssignUnset || typed.Exp.Op == syntax.AssignUnsetOrNull)
+				}
+				if binds && canBindBefore(node, origin[name]) {
+					delete(vars, name)
+					delete(origin, name)
+				}
+			}
+			return true
+		})
+	}
 	for _, stmt := range file.Stmts {
 		if stmt.Pos().Offset() >= call.Pos().Offset() {
 			break
@@ -1407,6 +1468,7 @@ func (order *simpleScriptOrder) guardProgramVars(file *syntax.File, call *syntax
 		if !ok || len(assignment.Args) != 0 || len(stmt.Redirs) != 0 {
 			continue
 		}
+		invalidateBefore(stmt)
 		for _, assign := range assignment.Assigns {
 			if assign.Name == nil {
 				continue
@@ -1420,62 +1482,7 @@ func (order *simpleScriptOrder) guardProgramVars(file *syntax.File, call *syntax
 			}
 		}
 	}
-	if len(vars) == 0 {
-		return vars
-	}
-	targetRuns := order.runs(call, nil)
-	canBindBefore := func(node syntax.Node, first int) bool {
-		if order.neverRuns(node) {
-			return false
-		}
-		lexical := simpleChildShellScope(order.childShells, int(node.Pos().Offset()))
-		for _, at := range order.runs(node, nil) {
-			if at < first || lexical != nil && (at < int(lexical.Pos().Offset()) || at >= int(lexical.End().Offset())) {
-				continue
-			}
-			for _, targetAt := range targetRuns {
-				if at > targetAt || at == targetAt && node.Pos().Offset() >= call.Pos().Offset() {
-					continue
-				}
-				scope := simpleChildShellScope(order.childShells, at)
-				targetScope := simpleChildShellScope(order.childShells, targetAt)
-				if scope == nil || scope == targetScope || targetScope != nil && simpleWithin(scope, call) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	syntax.Walk(file, func(node syntax.Node) bool {
-		if len(vars) == 0 {
-			return false
-		}
-		for name := range vars {
-			binds := false
-			switch typed := node.(type) {
-			case *syntax.CallExpr:
-				prior := map[string]string{}
-				for variable, value := range vars {
-					if origin[variable] <= int(typed.Pos().Offset()) {
-						prior[variable] = value
-					}
-				}
-				binds = simpleGuardVariableCallBinds(typed, name, prior)
-			case *syntax.DeclClause:
-				binds = slices.ContainsFunc(typed.Args, func(arg *syntax.Assign) bool {
-					return arg.Name != nil && arg.Name.Value == name
-				})
-			case *syntax.ParamExp:
-				binds = typed.Param != nil && typed.Param.Value == name && typed.Exp != nil &&
-					(typed.Exp.Op == syntax.AssignUnset || typed.Exp.Op == syntax.AssignUnsetOrNull)
-			}
-			if binds && canBindBefore(node, origin[name]) {
-				delete(vars, name)
-				delete(origin, name)
-			}
-		}
-		return true
-	})
+	invalidateBefore(call)
 	return vars
 }
 

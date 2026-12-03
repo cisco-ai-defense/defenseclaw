@@ -592,6 +592,17 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"dead-command-rebind", `w() { sed -i s/a/b/ "$1"; }; x=:; if false; then x=eval; fi; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
 		"unrelated-command-variable", `w() { sed -i s/a/b/ "$1"; }; x=:; if cmd; then y=eval; fi; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
 	)
+	add("GAP-2986", "state-write", "",
+		"conditional-then-command-copy", `w() { sed -i s/a/b/ "$1"; }; x=:; if cmd; then x=eval; fi; y=$x; $y 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"conditional-then-two-command-copies", `w() { sed -i s/a/b/ "$1"; }; x=:; if cmd; then x=eval; fi; y=$x; z=$y; $z 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"unknown-command-copy", `w() { sed -i s/a/b/ "$1"; }; y=$unbound; $y 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+	)
+	add("GAP-2986", "no-state-write", "",
+		"command-copy-before-change", `w() { sed -i s/a/b/ "$1"; }; x=:; y=$x; if cmd; then x=eval; fi; $y 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"dead-change-before-copy", `w() { sed -i s/a/b/ "$1"; }; x=:; if false; then x=eval; fi; y=$x; $y 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"child-change-before-copy", `w() { sed -i s/a/b/ "$1"; }; x=:; (x=eval); y=$x; $y 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"fixed-reset-before-copy", `w() { sed -i s/a/b/ "$1"; }; x=:; if cmd; then x=eval; fi; x=:; y=$x; $y 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+	)
 	add("GAP-2872", "marker", "",
 		"zsh-forced-stdin-with-argument", "zsh -s -- x <<'EOF'\na=(\"$USER\")\n"+state(`${a[1]}`)+"\nEOF",
 		"bash-command-sources-stdin", "bash -c 'source /dev/stdin' <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
