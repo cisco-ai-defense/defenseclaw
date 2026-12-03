@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -105,6 +106,92 @@ func TestHookConfigOutsideMissingParentLLMRoute(t *testing.T) {
 		protected := "sort -o " + filepath.ToSlash(filepath.Join(home, ".claude", "settings.json")) + " /tmp/input"
 		if got := gap2113LLMVerdict(t, proxy, protected); got == "allow" {
 			t.Errorf("llm %s protected home file allowed", pack)
+		}
+	}
+}
+
+func TestHookConfigOutsideFileParentKeepsThePlainVerdict(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX link and shell path")
+	}
+	useDefaultEffectsLane(t)
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	outside := filepath.Join(root, "outside", "deep")
+	for _, dir := range []string{outside, filepath.Join(home, ".claude"), filepath.Join(home, "project")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fileParent := filepath.Join(root, "outside", ".claude")
+	if err := os.WriteFile(fileParent, []byte("ordinary"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outsideLink := filepath.Join(root, "outside-link")
+	insideLink := filepath.Join(root, "inside-link")
+	for link, target := range map[string]string{outsideLink: outside, insideLink: filepath.Join(home, "project")} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for _, tier := range boundedTestTiers {
+		for _, route := range hardP5Routes() {
+			api := gap0589TierAPI(t, route, tier.posture, tier.managed, tier.tier)
+			linked := "sort -o " + filepath.ToSlash(outsideLink) + "/../.claude/settings.json /tmp/input"
+			want, wantSeverity := "alert", "MEDIUM"
+			if tier.name == "strict" || tier.name == "managed strict" {
+				want = "block"
+			}
+			if got, severity := hardP2Verdict(t, api, route, home, linked); got != want || severity != wantSeverity {
+				t.Errorf("%s %s outside file parent: %s/%s, baseline %s/%s", tier.name, route, got, severity, want, wantSeverity)
+			}
+			inside := "sort -o " + filepath.ToSlash(insideLink) + "/../.claude/settings.json /tmp/input"
+			protected := "sort -o " + filepath.ToSlash(filepath.Join(home, ".claude", "settings.json")) + " /tmp/input"
+			want, wantSeverity = hardP2Verdict(t, api, route, home, protected)
+			if got, severity := hardP2Verdict(t, api, route, home, inside); got != want || severity != wantSeverity {
+				t.Errorf("%s %s inside existing parent: %s/%s, plain %s/%s", tier.name, route, got, severity, want, wantSeverity)
+			}
+		}
+	}
+}
+
+func TestHookConfigOutsideFileParentLLMRoute(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX link and shell path")
+	}
+	useDefaultEffectsLane(t)
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	outside := filepath.Join(root, "outside", "deep")
+	for _, dir := range []string{filepath.Join(home, ".claude"), outside} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fileParent := filepath.Join(root, "outside", ".claude")
+	if err := os.WriteFile(fileParent, []byte("ordinary"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "outside-link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	det111SetFlavor(t, false, home)
+	for _, pack := range []string{"default", "permissive", "strict"} {
+		proxy := newTestProxy(t, &mockProvider{}, newMockInspector(), "action")
+		proxy.cfg.RulePack = pack
+		installToolCallCorpusProfileConnector(t, proxy.connectorName(), pack)
+		linked := "sort -o " + filepath.ToSlash(link) + "/../.claude/settings.json /tmp/input"
+		plain := "sort -o " + filepath.ToSlash(fileParent) + "/settings.json /tmp/input"
+		plainVerdict := strings.Fields(gap2113LLMVerdict(t, proxy, plain))
+		linkedVerdict := strings.Fields(gap2113LLMVerdict(t, proxy, linked))
+		if len(plainVerdict) == 0 || plainVerdict[0] != "allow" ||
+			len(linkedVerdict) < 2 || linkedVerdict[0] != "alert" || linkedVerdict[1] != "MEDIUM" {
+			t.Errorf("llm %s outside file parent: %v, plain %v", pack, linkedVerdict, plainVerdict)
 		}
 	}
 }

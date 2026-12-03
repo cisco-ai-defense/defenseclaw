@@ -1186,7 +1186,7 @@ func agentHookConfigFindingsAs(ctx context.Context, request trustedActionRequest
 		if ruleID == agentHookConfigWriteRuleID && note == "" {
 			if !ordinaryChecked {
 				ordinaryChecked = true
-				ordinaryTarget, physicalTarget = agentHookConfigOutsideMissingParentTarget(rawShell, guard.cwd, guard.home, guard.physicalHome)
+				ordinaryTarget, physicalTarget = agentHookConfigOutsideUncreatableTarget(rawShell, guard.cwd, guard.home, guard.physicalHome)
 			}
 			if ordinaryTarget != "" &&
 				(filepath.Clean(target) == filepath.Clean(ordinaryTarget) || filepath.Clean(target) == physicalTarget) {
@@ -2232,13 +2232,11 @@ func (g *agentHookConfigGuard) shellMentionsFileName(text string) bool {
 	return strings.Contains(text, "defenseclaw-hook")
 }
 
-// agentHookConfigShellWriteOperands lists the absolute write operands of a
-// shell statement: the literal writers (cp, tee, mv, install, ...) and the
-// output redirects, read in the directory of the statement.
-// An absent parent outside the home is a negative proof only for one simple
-// writer that cannot make that parent. Compound calls and directory-making
-// writers stay under the usual hook-file policy.
-func agentHookConfigOutsideMissingParentTarget(command, cwd, home, physicalHome string) (string, string) {
+// agentHookConfigOutsideUncreatableTarget proves that a missing parent or a
+// non-directory ancestor outside the home prevents one simple shell writer
+// from creating its output. Compound calls and directory-making writers stay
+// under the usual hook-file policy.
+func agentHookConfigOutsideUncreatableTarget(command, cwd, home, physicalHome string) (string, string) {
 	if runtime.GOOS == "windows" || !filepath.IsAbs(cwd) || command == "" {
 		return "", ""
 	}
@@ -2278,15 +2276,29 @@ func agentHookConfigOutsideMissingParentTarget(command, cwd, home, physicalHome 
 		return "", ""
 	}
 	physical, reached := hookpaths.LinkTextWriteTarget(operands[0])
-	if !reached || physical == "" || insideHome(home, physical) || insideHome(physicalHome, physical) {
+	blocker := ""
+	if !reached {
+		physical, blocker, reached = hookpaths.LinkTextNonDirectoryWritePath(operands[0])
+	}
+	if !reached || physical == "" || insideHome(home, physical) || insideHome(physicalHome, physical) ||
+		(blocker != "" && (insideHome(home, blocker) || insideHome(physicalHome, blocker))) {
 		return "", ""
 	}
-	if _, err := seamLstat(filepath.Dir(physical)); !os.IsNotExist(err) {
-		return "", ""
+	if blocker != "" {
+		info, err := seamStat(blocker)
+		if err != nil || info.IsDir() {
+			return "", ""
+		}
+	} else {
+		if _, err := seamLstat(filepath.Dir(physical)); !os.IsNotExist(err) {
+			return "", ""
+		}
 	}
 	return operands[0], filepath.Clean(physical)
 }
 
+// agentHookConfigShellWriteOperands lists absolute literal and redirected
+// write operands in the directory of the shell statement.
 func agentHookConfigShellWriteOperands(command, dir, home string) []string {
 	if !filepath.IsAbs(dir) {
 		return nil
