@@ -260,6 +260,7 @@ func (reading *windowsHintedReading) factsFor(input actionfacts.Input) actionfac
 func windowsReadingTwin(request trustedActionRequest) trustedActionRequest {
 	twin := request
 	twin.readingTwin = true
+	twin.stdinProgramProof = nil
 	twin.windowsDialectReadings = false
 	twin.record = nil
 	twin.recordTelemetry = nil

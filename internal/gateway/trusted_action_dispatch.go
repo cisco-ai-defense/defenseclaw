@@ -431,6 +431,10 @@ type trustedActionRequest struct {
 	windowsPowerShellReading *windowsHintedReading
 	// readingTwin marks a request that is itself one of those readings.
 	readingTwin bool
+	// stdinProgramProof is set only on the original Windows stdin-program
+	// call. A later complete PowerShell source reader may discharge this
+	// call's own unresolved-body marker after all its sources are judged.
+	stdinProgramProof *trustedStdinProgramProof
 	// posixReadingTwin is a Windows-dialect call of a shell tool that does
 	// not name its shell (agy run_command): it is also judged in the POSIX
 	// reading it had before the Windows dialect, and what that reading
@@ -702,6 +706,11 @@ func dispatchTrustedActionOnceIn(
 	// never a block. A complete literal POSIX child source is read as a
 	// separate call before the stdin marker can be omitted.
 	stdinMarked := windowsStdinProgramMarked(request)
+	if stdinMarked {
+		request.stdinProgramProof = &trustedStdinProgramProof{
+			tool: request.Input.Tool, command: request.Input.Command,
+		}
+	}
 	stdinRead := false
 	if stdinMarked && request.Input.DialectHint == actionfacts.DialectPowerShell {
 		if command, known := trustedBashCommandInput(request.Input); known {
@@ -717,8 +726,14 @@ func dispatchTrustedActionOnceIn(
 			}
 		}
 	}
-	if stdinMarked && !stdinRead || windowsPositionalCommandMarked(request) {
+	positionalMarked := windowsPositionalCommandMarked(request)
+	if stdinMarked && !stdinRead || positionalMarked {
+		markerRequest := request
 		defer func() {
+			if stdinMarked && markerRequest.stdinProgramProof.proves(markerRequest) &&
+				!positionalMarked {
+				return
+			}
 			findings = withTwinAlerts(findings, trustedActionUnresolvedBodyFindings(request.EnforcementCapable))
 		}()
 	}
@@ -11192,6 +11207,7 @@ func dynamicOperandTwinRequests(request trustedActionRequest) []trustedActionReq
 // another reading of it; the reading records nothing of its own.
 func bashReadingRequest(request trustedActionRequest, command, rewritten string) trustedActionRequest {
 	twin := request
+	twin.stdinProgramProof = nil
 	twin.record, twin.recordTelemetry = nil, nil
 	twin.Input.Command, twin.Input.Args, twin.Input.Argv = rewritten, nil, nil
 	twin.conflictSource = nil
@@ -13949,6 +13965,23 @@ func withTwinRuleProofs(findings, twin []RuleFinding) []RuleFinding {
 // CRITICAL alert in every tier. dispatchTrustedAction also reads a complete,
 // literal echo/printf source into a bare POSIX child on a PowerShell route;
 // dynamic or unread stdin still takes this marker.
+type trustedStdinProgramProof struct {
+	tool, command string
+	complete      bool
+}
+
+func (proof *trustedStdinProgramProof) markComplete(request trustedActionRequest) {
+	if proof != nil && proof.tool == request.Input.Tool &&
+		proof.command == request.Input.Command && !request.readingTwin {
+		proof.complete = true
+	}
+}
+
+func (proof *trustedStdinProgramProof) proves(request trustedActionRequest) bool {
+	return proof != nil && proof.complete && proof.tool == request.Input.Tool &&
+		proof.command == request.Input.Command && !request.readingTwin
+}
+
 func windowsStdinProgramMarked(request trustedActionRequest) bool {
 	if !windowsHookHost() || request.readingTwin || request.simpleCommandPass {
 		return false
