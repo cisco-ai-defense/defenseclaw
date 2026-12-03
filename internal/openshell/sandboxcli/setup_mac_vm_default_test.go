@@ -33,7 +33,8 @@ import (
 // Mac. It is asked like any Mac: the default, no, and --yes plan the
 // docker driver in the same plan and restart; only a yes keeps vm.
 func TestSetupMovesAMacGatewayOffTheVMDriver(t *testing.T) {
-	const question = `Run sandboxes in OpenShell MicroVMs? This gateway runs the MicroVM driver, but on a Mac MicroVMs do not start until OpenShell fixes it; ` +
+	const question = "Run sandboxes in OpenShell MicroVMs? This gateway runs the MicroVM driver. MicroVMs need OpenShell " +
+		openshell.MicroVMStartsOnMacMin + " or later; " +
 		`no switches it to the docker driver, which runs sandboxes on Docker Desktop 29.8 or newer (the run-time Landlock check decides) ` +
 		`(sets compute_driver = "docker" in ~/.config/openshell/gateway.toml and restarts the gateway; sandboxes made on the MicroVM driver cannot start after the switch) [y/N]`
 	for _, tc := range []struct {

@@ -174,11 +174,8 @@ _AUTH_REJECTION_MARKERS = (
 
 def _classify_llm_exception(exc: BaseException) -> str:
     name = type(exc).__name__
-    mod = type(exc).__module__
     if isinstance(exc, TimeoutError):
         return "timeout"
-    if mod.startswith("httpx") or mod.startswith("http"):
-        pass
     try:
         import requests  # noqa: PLC0415 — optional, same as litellm
 
@@ -662,6 +659,8 @@ _PROVIDER_LABELS = {
     "bedrock": "Bedrock",
     "amazon-bedrock": "Bedrock",
     "openai": "OpenAI",
+    "openai-compatible": "OpenAI-compatible endpoint",
+    "custom-openai": "Custom OpenAI endpoint",
     "azure": "Azure OpenAI",
     "vertex_ai": "Vertex AI",
     "vertex": "Vertex AI",
@@ -681,11 +680,105 @@ def _provider_label(provider: str) -> str:
     return _PROVIDER_LABELS.get(name.lower(), name[:1].upper() + name[1:])
 
 
+# Keep this set in lockstep with knownProviders in internal/gateway/provider.go.
+# The gateway strips only those prefixes. Other slash-qualified IDs belong
+# to the model server and must reach it intact.
+_GATEWAY_MODEL_PREFIXES = frozenset(
+    {
+        "amazon-bedrock",
+        "anthropic",
+        "azure",
+        "bedrock",
+        "cerebras",
+        "cohere",
+        "custom-openai",
+        "fireworks",
+        "gemini",
+        "gemini-openai",
+        "groq",
+        "huggingface",
+        "mistral",
+        "ollama",
+        "openai",
+        "openai-compatible",
+        "openrouter",
+        "perplexity",
+        "replicate",
+        "vertex",
+        "vllm",
+        "xai",
+    }
+)
+
+
+def _ping_openai_compatible(
+    provider: str, model: str, base_url: str, api_key: str, llm_config: Any, timeout: int
+) -> tuple[bool, str]:
+    """Probe the same endpoint as the gateway, with no SDK key fallback."""
+    from urllib.parse import urlsplit  # noqa: PLC0415
+
+    import requests  # noqa: PLC0415
+
+    label = _provider_label(provider)
+    base_url = base_url.strip().rstrip("/")
+    if not base_url:
+        return (False, f"{label} requires base_url")
+    try:
+        base = urlsplit(base_url)
+        if base.scheme not in {"http", "https"} or not base.hostname:
+            return (False, f"{label} base_url is not an HTTP(S) URL")
+    except ValueError:
+        return (False, f"{label} base_url is not an HTTP(S) URL")
+    path = base.path.rstrip("/").removesuffix("/v1") + "/v1/chat/completions"
+    url = base._replace(path=path, fragment="").geturl()
+    prefix, sep, bare_model = model.partition("/")
+    if sep and bare_model and prefix.lower() in _GATEWAY_MODEL_PREFIXES:
+        model = bare_model
+    if "\r" in api_key or "\n" in api_key:
+        return (False, f"{label} API key is not a valid HTTP header value")
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    try:
+        response = requests.post(
+            url,
+            headers=headers,
+            # Suppress automatic .netrc authentication.
+            auth=lambda request: request,
+            json={"model": model, "messages": [{"role": "user", "content": "ping"}], "max_tokens": 1},
+            timeout=timeout,
+            allow_redirects=False,
+        )
+    except (requests.exceptions.InvalidHeader, UnicodeEncodeError):
+        return (False, f"{label} API key is not a valid HTTP header value")
+    except ValueError:
+        return (False, f"{label} base_url is malformed")
+    except Exception as exc:
+        kind = _classify_llm_exception(exc)
+        what = _PING_FAILURE_WORDS.get(kind, "rejected the request")
+        if kind == "timeout":
+            what += f" after {timeout} s"
+        if kind in ("network_error", "timeout") and (proxy := env_proxy(llm_config)) is not None:
+            what += f" through the proxy {proxy[0]} (from {proxy[1]})"
+        return (False, f"{label} {what}")
+
+    # Provider errors can echo request content or credentials. Show the code only.
+    if not 200 <= response.status_code < 300:
+        kind = {401: "auth_failed", 403: "auth_failed", 429: "rate_limited"}.get(response.status_code, "")
+        what = _PING_FAILURE_WORDS.get(kind, "rejected the request")
+        return (False, f"{label} {what}: HTTP {response.status_code}")
+    try:
+        payload = response.json()
+    except ValueError:
+        return (False, "provider returned malformed JSON")
+    if not isinstance(payload, dict) or not payload.get("choices"):
+        return (False, "provider returned empty choices")
+    return (True, f"ok ({model})")
+
+
 def ping(llm_config: Any, *, timeout: int = 5) -> tuple[bool, str]:
     """One-shot reachability probe for a resolved :class:`LLMConfig`.
 
     Sends ``messages=[{role:"user", content:"ping"}]`` with
-    ``max_tokens=1`` to the configured provider via LiteLLM. Designed
+    ``max_tokens=1`` to the configured provider. Designed
     for the post-save wizard step and ``defenseclaw doctor``: short
     timeout, no retries, never raises.
 
@@ -702,21 +795,12 @@ def ping(llm_config: Any, *, timeout: int = 5) -> tuple[bool, str]:
     are accepted; an unset model id returns ``(False, ...)`` because
     LiteLLM cannot route a blank model.
     """
-    try:
-        import litellm  # noqa: PLC0415
-    except ImportError:
-        return (
-            False,
-            "litellm not installed — repair the managed DefenseClaw "
-            "installation; source checkouts: uv sync",
-        )
+    from defenseclaw.config import _OPENAI_COMPATIBLE_PROVIDERS  # noqa: PLC0415
 
     model = (getattr(llm_config, "model", "") or "").strip()
     if not model:
         return (False, "no model configured (set llm.model or pass --model)")
     provider = (getattr(llm_config, "provider", "") or "").strip().lower()
-    if provider and "/" not in model:
-        model = f"{provider}/{model}"
     api_key = ""
     if hasattr(llm_config, "resolved_api_key"):
         try:
@@ -724,13 +808,30 @@ def ping(llm_config: Any, *, timeout: int = 5) -> tuple[bool, str]:
         except Exception:
             api_key = ""
 
+    timeout = max(1, int(timeout or 5))
+    model_provider, separator, _ = model.partition("/")
+    prefix = provider or (model_provider.lower() if separator else "")
+    if prefix in _OPENAI_COMPATIBLE_PROVIDERS:
+        base_url = getattr(llm_config, "base_url", "") or ""
+        return _ping_openai_compatible(prefix, model, base_url, api_key, llm_config, timeout)
+
+    try:
+        import litellm  # noqa: PLC0415
+    except ImportError:
+        return (
+            False,
+            "litellm not installed — repair the managed DefenseClaw installation; source checkouts: uv sync",
+        )
+    if provider and "/" not in model:
+        model = f"{provider}/{model}"
+
     kwargs: dict[str, Any] = {
         "model": model,
         "messages": [{"role": "user", "content": "ping"}],
         "max_tokens": 1,
         "temperature": 0.0,
         "drop_params": True,
-        "timeout": max(1, int(timeout or 5)),
+        "timeout": timeout,
         "num_retries": 0,
     }
     request_base_url = getattr(llm_config, "request_base_url", None)

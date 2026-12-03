@@ -28,20 +28,20 @@ import (
 // TestSetupMacMicroVMQuestionFollowsTheOpenShellRelease (GAP-1775): with
 // OpenShell 0.1.9 MicroVM sandboxes start on a Mac, but the setup question told
 // every Mac they do not. The text follows the release the host runs: from
-// 0.1.9 it drops that claim and offers vm as a choice that works; 0.1.6 to
-// 0.1.8, which the guest-root check still refuses, keep it. The default does
+// 0.1.9 it offers vm as a choice that works. Earlier releases name the
+// minimum version when setup has no upgrade offer. The default does
 // not move (GAP-1704): docker unless the user says yes, and --yes never writes
 // vm, so a gateway on vm is moved to docker.
 func TestSetupMacMicroVMQuestionFollowsTheOpenShellRelease(t *testing.T) {
-	const stale = "MicroVMs do not start"
+	const minimum = "MicroVMs need OpenShell " + openshell.MicroVMStartsOnMacMin + " or later"
 	for _, tc := range []struct {
-		name    string
-		version string
-		driver  openshell.ComputeDriver
-		input   string
-		yes     bool
-		stales  bool                    // the question says they do not start
-		want    openshell.ComputeDriver // "": the gateway stays on docker, which plans no driver change
+		name         string
+		version      string
+		driver       openshell.ComputeDriver
+		input        string
+		yes          bool
+		needsUpgrade bool                    // the question names the minimum version
+		want         openshell.ComputeDriver // "": the gateway stays on docker, which plans no driver change
 	}{
 		{"0.1.9 vm default", "0.1.9", openshell.DriverVM, "\ny\n", false, false, openshell.DriverDocker},
 		{"0.1.9 vm --yes", "0.1.9", openshell.DriverVM, "", true, false, openshell.DriverDocker},
@@ -72,12 +72,12 @@ func TestSetupMacMicroVMQuestionFollowsTheOpenShellRelease(t *testing.T) {
 			if !tc.yes {
 				has(t, out, "Run sandboxes in OpenShell MicroVMs? ", "[y/N]")
 			}
-			if tc.stales {
+			if tc.needsUpgrade {
 				if !tc.yes {
-					has(t, out, stale)
+					has(t, out, minimum)
 				}
 			} else {
-				lacks(t, out, stale, "no sandbox starts on a Mac", "do not start until OpenShell fixes")
+				lacks(t, out, minimum, "no sandbox starts on a Mac", "do not start until OpenShell fixes")
 			}
 			p := ta.gateway.planned
 			if len(p) != 1 || p[0].ComputeDriver != tc.want {

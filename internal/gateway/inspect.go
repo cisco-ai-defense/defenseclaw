@@ -1542,7 +1542,7 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 		}
 		if detectionOnly {
 			if cfg := a.decisionConfig(ctx); cfg == nil || !cfg.SecureClientIntegration() {
-				verdict.Reason = "detection-only: tool-call patterns alone cannot block; " + verdict.Reason
+				verdict.Reason = detectionOnlyToolCallReasonPrefix + verdict.Reason
 			}
 		}
 
@@ -2979,19 +2979,24 @@ func judgeNoVerdictFailClosedVerdict(cause judgeNoVerdictCause, fallback string)
 	if cause == judgeNoVerdictEscalated {
 		return escalatedJudgeFailClosedVerdict()
 	}
-	how := "no verdict"
-	if fallback != "" {
-		how = fallback
-	}
 	return &ScanVerdict{
-		Action:   guardrailActionBlock,
-		Severity: "HIGH",
-		Reason: "judge-unavailable (" + how + "): the LLM judge this call needs gave no verdict " +
-			"(timeout, error, late answer or no free slot), and this call fails closed: " + string(cause),
+		Action:         guardrailActionBlock,
+		Severity:       "HIGH",
+		Reason:         judgeNoVerdictReason(cause, fallback),
 		Findings:       []string{judgeUnavailableFinding},
 		Scanner:        "llm-judge",
 		ScannerSources: []string{"llm-judge"},
 	}
+}
+
+const judgeNoVerdictReasonPrefix = "judge-unavailable ("
+
+func judgeNoVerdictReason(cause judgeNoVerdictCause, fallback string) string {
+	if fallback == "" {
+		fallback = "no verdict"
+	}
+	return judgeNoVerdictReasonPrefix + fallback + "): the LLM judge this call needs gave no verdict " +
+		"(timeout, error, late answer or no free slot), and this call fails closed: " + string(cause)
 }
 
 func escalatedJudgeFailClosedVerdict() *ScanVerdict {

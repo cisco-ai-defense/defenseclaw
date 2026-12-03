@@ -1253,6 +1253,10 @@ var recognizedLLMProviders = map[string]struct{}{
 	"lm_studio":     {},
 	"lmstudio":      {},
 	"local":         {},
+
+	// Explicit OpenAI-compatible endpoints use the gateway's OpenAI adapter.
+	"openai-compatible": {},
+	"custom-openai":     {},
 }
 
 // warnedPrefixes keeps one-shot-per-process warning state.
@@ -1280,7 +1284,7 @@ func maybeWarnUnknownProvider(prefix, componentPath, instanceName string) {
 	}
 	warnedPrefixes[key] = struct{}{}
 	log.Printf("WARNING: config: unknown LLM provider prefix %q for %s — "+
-		"expected one of openai/anthropic/azure/gemini/vertex_ai/bedrock/"+
+		"expected one of openai/openai-compatible/custom-openai/anthropic/azure/gemini/vertex_ai/bedrock/"+
 		"groq/mistral/cohere/ollama/vllm/deepseek/xai/fireworks_ai/"+
 		"perplexity/huggingface/replicate/openrouter/together_ai/cerebras/"+
 		"lm_studio/local. Gateway (Bifrost) and scanners (LiteLLM) may "+
