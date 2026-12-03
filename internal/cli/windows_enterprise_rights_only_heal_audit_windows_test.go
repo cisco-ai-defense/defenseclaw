@@ -429,8 +429,53 @@ func TestGAP2695RightsOnlyHealAuditDeleteFailure(t *testing.T) {
 			if !invalid && len(*posted) != 1 {
 				t.Fatalf("row posted %d times after release", len(*posted))
 			}
+			if len(windowsRightsOnlyHealAuditCompleted) != 0 {
+				t.Fatalf("completed names retained after deletion: %v", windowsRightsOnlyHealAuditCompleted)
+			}
 		})
 	}
+	t.Run("refused while held", func(t *testing.T) {
+		dir, _, _ := rightsOnlyHealAuditFixture(t)
+		saveWindowsRightsOnlyHealAudit("hook-guardian", managed.RightsOnlyHealed{Path: "refused"})
+		row := filepath.Join(dir, windowsRightsOnlyHealAuditFiles(dir)[0])
+		release := holdWindowsRightsOnlyHealAuditWithoutDelete(t, row)
+		attempts := 0
+		windowsRightsOnlyHealAuditPost = func(audit.Event) error {
+			attempts++
+			return windowsHolderAuditRefusal{Status: 400}
+		}
+		var log strings.Builder
+		for i := 0; i < windowsHolderAuditMaxRejects+2; i++ {
+			windowsRightsOnlyHealAuditNext = time.Time{}
+			deliverWindowsRightsOnlyHealAudit(&log)
+		}
+		if attempts != windowsHolderAuditMaxRejects || strings.Contains(log.String(), "dropped") || !strings.Contains(log.String(), "kept and retried") {
+			t.Fatalf("refused row: %d posts, log %q", attempts, log.String())
+		}
+		release()
+		windowsRightsOnlyHealAuditNext = time.Time{}
+		deliverWindowsRightsOnlyHealAudit(&log)
+		if attempts != windowsHolderAuditMaxRejects || len(windowsRightsOnlyHealAuditFiles(dir)) != 0 || len(windowsRightsOnlyHealAuditCompleted) != 0 {
+			t.Fatalf("refused row after release: %d posts, files %v, completed %v", attempts, windowsRightsOnlyHealAuditFiles(dir), windowsRightsOnlyHealAuditCompleted)
+		}
+	})
+	t.Run("externally removed", func(t *testing.T) {
+		dir, posted, _ := rightsOnlyHealAuditFixture(t)
+		saveWindowsRightsOnlyHealAudit("hook-guardian", managed.RightsOnlyHealed{Path: "gone"})
+		row := filepath.Join(dir, windowsRightsOnlyHealAuditFiles(dir)[0])
+		release := holdWindowsRightsOnlyHealAuditWithoutDelete(t, row)
+		var log strings.Builder
+		deliverWindowsRightsOnlyHealAudit(&log)
+		release()
+		if err := os.Remove(row); err != nil {
+			t.Fatal(err)
+		}
+		windowsRightsOnlyHealAuditNext = time.Time{}
+		deliverWindowsRightsOnlyHealAudit(&log)
+		if len(*posted) != 1 || len(windowsRightsOnlyHealAuditCompleted) != 0 {
+			t.Fatalf("externally removed row: %d posts, completed %v", len(*posted), windowsRightsOnlyHealAuditCompleted)
+		}
+	})
 }
 
 func holdWindowsRightsOnlyHealAuditWithoutDelete(t *testing.T, path string) func() {
@@ -486,6 +531,18 @@ func TestGAP2696RightsOnlyHealAuditRefusals(t *testing.T) {
 		deliverWindowsRightsOnlyHealAudit(&log)
 		if len(*posted) != 0 || strings.Contains(log.String(), "other than the administrators") || strings.Contains(log.String(), "kept and retried") {
 			t.Fatalf("vanished row: posts %d, log %q", len(*posted), log.String())
+		}
+	})
+	t.Run("vanished during trust check", func(t *testing.T) {
+		dir, _, _ := rightsOnlyHealAuditFixture(t)
+		path := filepath.Join(dir, windowsRightsOnlyHealAuditPrefix+"vanished-during-trust"+windowsRightsOnlyHealAuditSuffix)
+		if err := os.WriteFile(path, []byte(`{"action":"rights-only-heal"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		windowsRightsOnlyHealAuditTrusted = func(p string) bool { _ = os.Remove(p); return false }
+		_, err := readWindowsRightsOnlyHealAudit(path)
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("row that vanished during the trust check reported as %v", err)
 		}
 	})
 }
