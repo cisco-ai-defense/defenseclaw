@@ -1607,6 +1607,12 @@ func statusNext(in tetragonInputs, probes tetragonProbes, now time.Time) []strin
 		}
 		return []string{fmt.Sprintf("Next: %d %s for %s. See:", failed, plural(failed, "check fails", "checks fail"), mode), verify()}
 	}
+	// Shirudo readiness has no Tetragon approval record or enrolled-user
+	// progress. Its findings already describe the active shield and any
+	// repair needed, so the Tetragon Next footer does not apply.
+	if in.Shirudo != nil {
+		return nil
+	}
 	switch mode {
 	case config.TetragonModeConsume:
 		target := tetragonReadiness(in, config.TetragonModeObserve, probes, now)

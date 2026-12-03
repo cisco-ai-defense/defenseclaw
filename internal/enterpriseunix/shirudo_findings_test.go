@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend/shirudo"
 )
@@ -64,6 +65,19 @@ func TestShirudoBackendFindings(t *testing.T) {
 	notTarget.IsTarget = false
 	if got := codes(&shirudoTarget{Status: notTarget}); !hasCode(got, "kernel_backend_unavailable", true) {
 		t.Fatalf("not a target: %v", got)
+	}
+}
+
+// Shirudo has no Tetragon approval record. A ready Shirudo status must not
+// dereference that record while rendering the Tetragon-only Next footer.
+func TestShirudoReadyStatusHasNoTetragonApprovalFooter(t *testing.T) {
+	in := tetragonInputs{
+		GOOS: "linux", HaveIntent: true,
+		Intent: tetragonIntent{Key: "enterprise.kernel", Backend: "shirudo", Mode: "enforce", Configured: "enforce"},
+		Shirudo: &shirudoTarget{Status: shirudoStatusFixture(t, "status-shield.json")},
+	}
+	if next := statusNext(in, tetragonProbes{}, time.Now()); len(next) != 0 {
+		t.Fatalf("Shirudo status has a Tetragon approval footer: %v", next)
 	}
 }
 
