@@ -1,0 +1,1 @@
+{"hook_event_name":"PostToolUse","session_id":"74ae2f49-3653-4d0c-9d5b-5eef4f42f65c","timestamp":"2026-12-02T17:37:04.490Z","cwd":"/home/user/work","tool_name":"report_intent","tool_input":{"intent":"Writing run marker"},"tool_result":{"result_type":"success","text_result_for_llm":"Intent logged"}}

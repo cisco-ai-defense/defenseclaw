@@ -289,6 +289,30 @@ var hookDialects = map[string][]string{
 // copilotVSCodeLocalSurface is connector.CopilotHookSurfaceVSCodeLocal.
 const copilotVSCodeLocalSurface = copilotargs.SurfaceVSCodeLocal
 
+// copilotLocalBindingCLIDelivery makes a command registered for the VS Code
+// Local harness whose body is the Copilot CLI's own body for the bound event
+// (copilotargs.LocalBindingCLIEvent) the CLI delivery of that event, and
+// returns the spec the call runs under. Copilot CLI before 1.0.21 runs the
+// Local hook file's PascalCase keys as its own events, sends the CLI body
+// and reads only the CLI answer: under the Local rendering a deny lands in a
+// field it never reads and the tool runs unchecked. Any other command or
+// body keeps sp.
+func copilotLocalBindingCLIDelivery(opts *Options, sp spec, payload []byte) spec {
+	if sp.dialect != copilotVSCodeLocalSurface {
+		return sp
+	}
+	event, ok := copilotargs.LocalBindingCLIEvent(opts.Event, payload)
+	if !ok {
+		return sp
+	}
+	cli, ok := specFor(opts.Connector)
+	if !ok {
+		return sp
+	}
+	opts.Event, opts.HookSurface = event, ""
+	return cli
+}
+
 // copilotVSCodeLocal reports a hook command registered for the VS Code Local
 // harness rather than the Copilot CLI.
 func copilotVSCodeLocal(opts Options) bool {
@@ -750,6 +774,7 @@ func runHook(ctx context.Context, opts Options) int {
 			}
 		}
 	}
+	sp = copilotLocalBindingCLIDelivery(&opts, sp, payload)
 	if opts.Connector == "copilot" && !validCopilotEventForOptions(opts) {
 		// Copilot's official camelCase stdin bodies do not identify the
 		// event. Setup supplies the reviewed event through an exact --event
@@ -2591,7 +2616,10 @@ func nativeOutputAgrees(sp spec, event, action, output string) bool {
 			if err := json.Unmarshal(fields["hookSpecificOutput"], &nested); err != nil {
 				return false
 			}
-			return rawStringOr(nested, "permissionDecision", "") == want
+			// The Copilot CLI running this hook file reads only the
+			// top-level decision, and denies a confirm.
+			return rawStringOr(nested, "permissionDecision", "") == want &&
+				rawStringOr(fields, "permissionDecision", "") == "deny"
 		}
 		if event == "permissionRequest" {
 			return rawStringOr(fields, "behavior", "") == want
@@ -5312,7 +5340,11 @@ func copilotVSCodeLocalOutput(event, action, reason string) string {
 		if action == "confirm" {
 			decision = "ask"
 		}
-		return `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"` + decision +
+		// The Copilot CLI also runs this hook file and reads only the
+		// top-level permissionDecision; VS Code reads only
+		// hookSpecificOutput (connector.CopilotVSCodeLocalHookOutput).
+		return `{"permissionDecision":"deny","permissionDecisionReason":` + message +
+			`,"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"` + decision +
 			`","permissionDecisionReason":` + message + `}}`
 	case "UserPromptSubmit":
 		if action == "block" {

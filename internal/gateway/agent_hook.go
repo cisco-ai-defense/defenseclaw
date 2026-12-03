@@ -1862,6 +1862,11 @@ func (a *APIServer) finalizeAgentHookAnswer(
 				connectorCtx, decisionCtx, decisionOutcome, decisionInAudit = a.writeHookDecisionRowOfRecord(auditCtx, req, resp, env)
 			}
 			hookStageForTest(ctx, "finalize_audit_row_of_record")
+			if env.Result == "ok" && !clientLeft {
+				// Only a delivered answer clears a refusal. A canceled client
+				// without a delivery receipt has not received this verdict.
+				hookEvents.noteAnswered(connectorName, req.HookEventName)
+			}
 			auditErr = a.logConnectorHookAuditEnvelope(connectorCtx, env)
 			if auditErr != nil && decisionInAudit {
 				// The connector-hook record failed beside the row of record:

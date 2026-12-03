@@ -183,11 +183,18 @@ func CopilotVSCodeLocalHookOutput(event, action, reason, additional string) map[
 		default:
 			return nil
 		}
-		return map[string]interface{}{"hookSpecificOutput": map[string]interface{}{
-			"hookEventName":            "PreToolUse",
-			"permissionDecision":       decision,
+		// The Copilot CLI also runs this hook file. It reads only the
+		// top-level permissionDecision (it denies a confirm), and VS Code
+		// reads only hookSpecificOutput, so the denial carries both.
+		return map[string]interface{}{
+			"permissionDecision":       "deny",
 			"permissionDecisionReason": reason,
-		}}
+			"hookSpecificOutput": map[string]interface{}{
+				"hookEventName":            "PreToolUse",
+				"permissionDecision":       decision,
+				"permissionDecisionReason": reason,
+			},
+		}
 	case "UserPromptSubmit":
 		if action == "block" {
 			return map[string]interface{}{"continue": false, "stopReason": reason}

@@ -188,6 +188,9 @@ type lifecycle struct {
 	// in the gateway's latest /health answer, used when describe computes
 	// security_complete after reading that answer.
 	gatewayAuditFailure bool
+	// gatewayHookEvents is the gateway /health "hook_events" object, nil
+	// without a gateway answer.
+	gatewayHookEvents *enterprisestatus.HookEventHealth
 	// replacedHooksFenced is set once the run fenced the replaced
 	// release's shell hooks (fenceReplacedHooks).
 	replacedHooksFenced bool

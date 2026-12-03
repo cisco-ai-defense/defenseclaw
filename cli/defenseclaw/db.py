@@ -942,6 +942,41 @@ class Store:
             params = (connector.strip().lower(), f"%connector={name}%")
         return int(self.db.execute(sql, params).fetchone()[0])
 
+    def connector_hook_event_answered(self, connector: str, event: str, window: int = 2000) -> bool:
+        """Whether one of the connector's newest ``window`` hook rows answered ``event``.
+
+        A hook event the gateway refused is not an answer. The window walks
+        the connector index newest first, so only its rows are read; a store
+        without the connector column (older than migration 16) answers False.
+        """
+
+        columns, _ = self._audit_projection_schema()
+        if "connector" not in columns:
+            return False
+        records = {"payload_json", "projected_record_json"}.issubset(columns)
+        body = (
+            f"CASE WHEN action = '{HOOK_DECISION_ACTION}' THEN {hook_decision_body_sql()} END"
+            if records else "NULL"
+        )
+        row = self.db.execute(
+            f"""SELECT 1 FROM (
+                   SELECT action, target, details, {body} AS body
+                   FROM audit_events
+                   WHERE connector = ? AND +action IN ('{CONNECTOR_HOOK_ACTION}', '{HOOK_DECISION_ACTION}')
+                   ORDER BY rowid DESC LIMIT ?
+               )
+               WHERE (CASE WHEN TRIM(COALESCE(target, '')) != '' THEN target
+                           WHEN json_valid(COALESCE(body, ''))
+                           THEN json_extract(body, '$."defenseclaw.hook.event"') END) = ?
+                 AND NOT (action = '{CONNECTOR_HOOK_ACTION}'
+                          AND (' ' || COALESCE(details, '') || ' ') LIKE '% result=rejected %')
+                 AND NOT (json_valid(COALESCE(body, ''))
+                          AND json_extract(body, '$."defenseclaw.hook.result"') = 'rejected')
+               LIMIT 1""",
+            (connector.strip().lower(), max(int(window), 1), event),
+        ).fetchone()
+        return row is not None
+
     def list_connector_hook_event_summaries(self, limit: int = 500) -> list[Event]:
         """List recent hook decisions, one row each, without the actionable filter.
 

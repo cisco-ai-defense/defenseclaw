@@ -41,6 +41,9 @@ func (a *APIServer) recordConnectorHookRejection(ctx context.Context, connectorN
 	connectorName = normalizeHookTelemetryLabel(connectorName, "unknown")
 	eventType = normalizeHookTelemetryLabel(eventType, "unknown")
 	reason = normalizeHookTelemetryLabel(reason, "unknown")
+	// The gateway's own contract refusal (the only source of refusals in the
+	// hook event record).
+	hookEvents.noteRefused(connectorName, eventType, reason)
 	enrichConnectorHookTelemetrySpan(ctx, connectorName, eventType, "rejected", reason, "", "", false, "", 0)
 	a.recordHookRejectionMetricsV8(ctx, connectorName, eventType, reason)
 	if a.logger != nil {
@@ -79,13 +82,13 @@ func (a *APIServer) recordConnectorHookRejection(ctx context.Context, connectorN
 var errHookAuditNotConfigured = errors.New("gateway: audit logger is unavailable")
 
 func (a *APIServer) logConnectorHookAuditEnvelope(ctx context.Context, env HookAuditEnvelope) error {
-	if a.logger == nil {
-		return errHookAuditNotConfigured
-	}
 	env.Connector = normalizeHookTelemetryLabel(env.Connector, "unknown")
 	env.Event = normalizeHookTelemetryLabel(env.Event, "unknown")
 	if env.Result == "" {
 		env.Result = "ok"
+	}
+	if a.logger == nil {
+		return errHookAuditNotConfigured
 	}
 	if env.UserID == "" && env.UserName == "" {
 		caller := auditCallerIdentity(ctx)
