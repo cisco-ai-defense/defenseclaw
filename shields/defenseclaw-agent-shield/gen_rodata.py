@@ -34,8 +34,10 @@ def main():
     if version != VERSION:
         sys.exit(f"gen_rodata.py: policy version {version}; this shield reads version {VERSION}")
     if agents > AGENT_MAX or targets > TARGET_MAX or anchors > ANCHOR_MAX:
-        sys.exit(f"gen_rodata.py: {agents} agents / {targets} targets / {anchors} agent files exceed"
-                 f" {AGENT_MAX} / {TARGET_MAX} / {ANCHOR_MAX}")
+        sys.exit(
+            f"gen_rodata.py: {agents} agents / {targets} targets / {anchors} agent files exceed"
+            f" {AGENT_MAX} / {TARGET_MAX} / {ANCHOR_MAX}"
+        )
     if agents == 0 or targets == 0 or anchors == 0:
         sys.exit("gen_rodata.py: the policy names no agent, no agent file or no target; it would protect nothing")
     args.output.write_bytes(data)
