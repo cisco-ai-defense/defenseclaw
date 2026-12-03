@@ -113,7 +113,10 @@ func TestFleetRegistrationThroughLocalTLSProxy(t *testing.T) {
 			mgr.SetStore(store)
 			api := NewAPI(ctx, mgr, securityTestCache(), WithDeviceKeyStore(store),
 				WithAuditEmitter(&passingCredentialAudit{}),
-				WithFleetSettings(FleetSettings{APIToken: testFleetToken, TrustProxyHeaders: tc.trustProxy}))
+				WithFleetSettings(FleetSettings{APIToken: testFleetToken}),
+				WithCredentialTransport(func(context.Context) CredentialTransportSettings {
+					return CredentialTransportSettings{TrustProxyHeaders: tc.trustProxy}
+				}))
 			backend := httptest.NewServer(api.Handler())
 			defer backend.Close()
 			backendURL, err := url.Parse(backend.URL)

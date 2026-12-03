@@ -148,6 +148,7 @@ type ConfigDiff struct {
 type configReloadSource struct {
 	sourceName string
 	raw        []byte
+	fileInfo   os.FileInfo
 	compiledV8 *config.ObservabilityV8CompiledConfig
 	// proveUnchanged permits a managed rebuild solely to prove that config
 	// and assets still match the published generation, without publishing.
@@ -182,6 +183,8 @@ type ConfigManager struct {
 	// generation, so an applied change can name the paths that changed.
 	// Guarded by mu.
 	appliedRaw []byte
+	// appliedFileInfo describes the same file snapshot as appliedRaw. Guarded by mu.
+	appliedFileInfo os.FileInfo
 	// appliedGeneration is the config.generation.json generation of the last
 	// applied bytes (appliedGenerationKnown), so config.change.applied names a
 	// writer only for a single generation (GAP-0318). Guarded by mu.
@@ -1345,7 +1348,7 @@ func (m *ConfigManager) startupSourceUnchanged(ctx context.Context) bool {
 	}
 	recordHandEdit(ctx, m.Current(), m.path, snapshot.raw)
 	refreshConfigGeneration(snapshot.raw)
-	m.appliedRaw = snapshot.raw
+	m.appliedRaw, m.appliedFileInfo = snapshot.raw, snapshot.info
 	m.noteAppliedGeneration(snapshot.raw)
 	version.SetContentHash(snapshot.raw)
 	if m.health != nil {
@@ -1366,6 +1369,15 @@ func signalConfigStartupReady(ready chan<- error, err error) {
 
 func (m *ConfigManager) Reload(ctx context.Context, reason string) error {
 	return m.reload(ctx, reason, false, nil)
+}
+
+// reloadIfConfigFileChanged catches a saved write before the watcher applies
+// it. For an unchanged file, an authenticated request only pays for a stat.
+func (m *ConfigManager) reloadIfConfigFileChanged(ctx context.Context, reason string) error {
+	return m.reload(ctx, reason, false, func() (bool, error) {
+		info, err := os.Stat(m.path)
+		return err == nil && !sameConfigFileInfo(m.appliedFileInfo, info), err
+	})
 }
 
 // ReloadAssets is Reload that rebuilds the generation even when config.yaml
@@ -1826,7 +1838,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 			state.Generation <= m.appliedGeneration || !bytes.Equal(m.appliedRaw, source.raw) {
 			m.noteAppliedGeneration(source.raw)
 		}
-		m.appliedRaw = source.raw
+		m.appliedRaw, m.appliedFileInfo = source.raw, source.fileInfo
 		if source.compiledV8 != nil && source.compiledV8.Plan != nil {
 			m.v8PlanDigest = source.compiledV8.Plan.Digest()
 			m.v8Plan = source.compiledV8.Plan
@@ -1872,7 +1884,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 			// A lifecycle write can change only comments or other saved intent.
 			// The rebuild proved its assets unchanged, so consume its record;
 			// leaving it pending would authorize a later unrecorded asset edit.
-			m.appliedRaw = source.raw
+			m.appliedRaw, m.appliedFileInfo = source.raw, source.fileInfo
 			m.noteAppliedGeneration(source.raw)
 		}
 		m.clearStartupActivationRefusal(source.raw)
@@ -1901,14 +1913,14 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 				// These bytes are applied now, as in the unchanged-diff
 				// branch: a second reload of them attributed the same write
 				// again (GAP-1895).
-				m.appliedRaw = source.raw
+				m.appliedRaw, m.appliedFileInfo = source.raw, source.fileInfo
 			}
 		}
 		// The startup reconcile of the boot bytes applies nothing new: they
 		// become the applied bytes, so a later event for the same bytes
 		// does not attribute their writer again.
 		if m.appliedRaw == nil && m.startupKnown && sha256.Sum256(source.raw) == m.startupSource {
-			m.appliedRaw = source.raw
+			m.appliedRaw, m.appliedFileInfo = source.raw, source.fileInfo
 		}
 		if m.health != nil {
 			state, msg := StateRunning, ""
@@ -1986,7 +1998,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 		}
 		auditElapsed = time.Since(auditStarted)
 	}
-	m.appliedRaw = source.raw
+	m.appliedRaw, m.appliedFileInfo = source.raw, source.fileInfo
 	if m.health != nil {
 		state := StateRunning
 		msg := ""
@@ -2064,6 +2076,7 @@ func (m *ConfigManager) loadStableCandidate(ctx context.Context) (*config.Config
 		if buildErr != nil {
 			return nil, configReloadSource{}, buildErr
 		}
+		source.fileInfo = after.info
 		return next, source, nil
 	}
 	return nil, configReloadSource{}, fmt.Errorf(
@@ -2415,6 +2428,8 @@ func diffConfigs(oldCfg, newCfg *config.Config) ConfigDiff {
 	secureClient := oldCfg.SecureClientIntegration() || newCfg.SecureClientIntegration()
 	standalone := oldCfg.StandaloneEnterprise() || newCfg.StandaloneEnterprise()
 	if !secureClient {
+		add("fleet.allow_key_over_http", oldCfg.Fleet.AllowKeyOverHTTP, newCfg.Fleet.AllowKeyOverHTTP)
+		add("fleet.trust_proxy_headers", oldCfg.Fleet.TrustProxyHeaders, newCfg.Fleet.TrustProxyHeaders)
 		// The directory keys, which main did not compare (Secure Client keeps
 		// that). policy_dir is generation input (the Rego modules and their
 		// watch) and quarantine_dir restarts the install watcher in-process,
@@ -2472,6 +2487,9 @@ func diffConfigs(oldCfg, newCfg *config.Config) ConfigDiff {
 		// Sandbox settings are read per launch, and the sandbox listeners
 		// rebind in-process (apiNeedsRestart).
 		"openshell": {},
+		// Fleet credential endpoints read these flags from the live snapshot.
+		"fleet.allow_key_over_http": {},
+		"fleet.trust_proxy_headers": {},
 		// applyConfigReload rebuilds the discovery service and restarts the
 		// discovery and runtime-plane workers in-process (aiRestart). Keeping
 		// it restart-required failed the whole reload, so a profile edit saved
