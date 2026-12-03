@@ -152,7 +152,6 @@ func TestBoxSetupFailedWriteRestoresV9(t *testing.T) {
 		for _, phase := range []string{"journal", "backup", "record", "config", "binary"} {
 			t.Run(phase+map[bool]string{false: "-fresh", true: "-prior"}[prior], func(t *testing.T) {
 				in := setupInput(t, prior)
-				var applyErr error
 				in.afterPhase = func(at string) error {
 					if at == phase {
 						return errors.New("injected setup failure")
@@ -173,6 +172,7 @@ func TestBoxSetupCrashRecovery(t *testing.T) {
 		for _, phase := range []string{"journal", "backup", "record", "config", "binary"} {
 			t.Run(phase+map[bool]string{false: "-fresh", true: "-prior"}[prior], func(t *testing.T) {
 				in := setupInput(t, prior)
+				var applyErr error
 				in.afterPhase = func(at string) error {
 					if at == phase {
 						panic("simulated process loss")
