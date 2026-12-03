@@ -13,6 +13,7 @@ package attach
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -102,14 +103,16 @@ func TestOutageReaderHonorsKittyCtrlCAndFirstStopKey(t *testing.T) {
 		{"\x1d\x1b[99;5u", errOutageDetach},
 	} {
 		a := &attacher{
-			link: &link{o: Options{Now: time.Now}},
+			link: &link{o: Options{Now: time.Now, Err: io.Discard}},
 			term: &terminal{},
 			hub:  &inputHub{ch: make(chan []byte, 1), eof: make(chan struct{})},
 		}
-		ctx, stop, _ := a.drainInput(t.Context())
+		waitCtx, cancel := context.WithTimeout(t.Context(), time.Second)
+		ctx, stop, _ := a.drainInput(waitCtx)
 		a.hub.ch <- []byte(tc.keys)
 		<-ctx.Done()
 		stop()
+		cancel()
 		if got := context.Cause(ctx); got != tc.want {
 			t.Errorf("%q: %v, want %v", tc.keys, got, tc.want)
 		}
