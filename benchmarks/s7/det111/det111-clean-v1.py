@@ -14,8 +14,11 @@ FAILED = {"rows.txt", "meta.tsv", "skipped.txt", "kit.txt", "stamp.txt", "props.
 def owned_files(out: Path, failed: bool) -> list[Path]:
     if out.is_symlink() or not out.is_dir():
         raise ValueError("output must be a real directory")
-    return [p for p in out.iterdir() if SHARD.fullmatch(p.name) or p.name in TEMP or
-            (failed and (p.name in FAILED or p.name.startswith("noloss-")))]
+    return [
+        p
+        for p in out.iterdir()
+        if SHARD.fullmatch(p.name) or p.name in TEMP or (failed and (p.name in FAILED or p.name.startswith("noloss-")))
+    ]
 
 
 def clean_output(out: Path, failed: bool, dry_run: bool = False) -> int:
