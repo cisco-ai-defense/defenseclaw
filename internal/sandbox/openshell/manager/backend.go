@@ -17,7 +17,10 @@
 package manager
 
 import (
+	"strings"
+
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
@@ -29,8 +32,9 @@ func (m *Manager) Name() string { return sandboxbackend.OpenShell }
 
 // Holds says whether one of this daemon's sandboxes holds name: a record it
 // loaded at construction (the kept undo snapshot of a deleted sandbox
-// included) or a create in flight, the names reserve refuses. It never asks
-// the gateway, so it answers the same while the gateway is down.
+// included), a sandbox it created or adopted since, or a create in flight,
+// the names reserve refuses. It never asks the gateway, so it answers the
+// same while the gateway is down.
 func (m *Manager) Holds(name string) backend.Hold {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -43,3 +47,17 @@ func (m *Manager) Holds(name string) backend.Hold {
 // ApprovalPrefix is empty: OpenShell's approval ids (ap_...) carry no
 // backend prefix, as before there was more than one backend.
 func (m *Manager) ApprovalPrefix() string { return "" }
+
+// CreateName is the name Create gives req, as Create derives it: the
+// request's name trimmed, else a generated <repo>-<rand4> from the
+// project's real path.
+func (m *Manager) CreateName(req sandboxapi.CreateRequest) (string, error) {
+	if name := strings.TrimSpace(req.Name); name != "" {
+		return name, nil
+	}
+	project, err := realProject(req.Project)
+	if err != nil {
+		return "", err
+	}
+	return GenerateName(project)
+}

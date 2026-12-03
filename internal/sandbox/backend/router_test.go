@@ -39,17 +39,22 @@ func router(t *testing.T, configured string, bs ...Backend) (*Router, *feed) {
 }
 
 func TestNewRouterRefusesABadSet(t *testing.T) {
-	os1, os2, bx := newFake("openshell", ""), newFake("openshell", ""), newFake("box", "box-")
+	os1, bx := newFake("openshell", ""), newFake("box", "box-")
 	for name, tc := range map[string]struct {
 		configured string
 		bs         []Backend
 	}{
-		"one backend":           {"openshell", []Backend{os1}},
-		"a name twice":          {"openshell", []Backend{os1, os2}},
-		"configured missing":    {"other", []Backend{os1, bx}},
-		"two unprefixed":        {"openshell", []Backend{os1, newFake("box", "")}},
-		"no unprefixed":         {"box", []Backend{newFake("openshell", "a-"), bx}},
+		"one backend":        {"openshell", []Backend{os1}},
+		"a name twice":       {"openshell", []Backend{os1, newFake("openshell", "box-")}},
+		"configured missing": {"other", []Backend{os1, bx}},
+		"two unprefixed":     {"openshell", []Backend{os1, newFake("box", "")}},
+		"no unprefixed":      {"box", []Backend{newFake("openshell", "x-"), bx}},
+		// A prefix that starts another backend's, or that overlaps the
+		// stem of every unprefixed id (ap_), would take its decisions.
 		"prefix of another one": {"openshell", []Backend{os1, newFake("box", "b"), newFake("bx", "box-")}},
+		"the unprefixed stem":   {"openshell", []Backend{os1, newFake("box", "ap_")}},
+		"inside the stem":       {"openshell", []Backend{os1, newFake("box", "ap")}},
+		"a stem extension":      {"openshell", []Backend{os1, newFake("box", "ap_b")}},
 	} {
 		if _, err := NewRouter(tc.configured, &feed{}, tc.bs...); err == nil {
 			t.Errorf("%s: router built", name)
@@ -138,24 +143,64 @@ func TestANameTwoBackendsHoldIsRefused(t *testing.T) {
 }
 
 // A backend that cannot read its records may hold any name: a by-name
-// call is refused as unavailable and reaches no backend.
+// call is refused as unavailable and reaches no backend, even for a name
+// a readable backend holds (the unreadable one may hold it too).
 func TestAnUnreadableBackendHoldsEveryName(t *testing.T) {
 	ctx := context.Background()
 	osb, bx := newFake("openshell", "", "os-1"), newFake("box", "box-")
 	bx.blind = true
 	r, _ := router(t, "openshell", osb, bx)
-	if _, err := r.Get(ctx, "nobody"); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
-		t.Fatalf("get with an unreadable backend = %v", err)
+	for _, name := range []string{"nobody", "os-1"} {
+		if _, err := r.Get(ctx, name); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) || !strings.Contains(err.Error(), "box sandbox records could not be read") {
+			t.Fatalf("get of %s with an unreadable backend = %v", name, err)
+		}
+		if _, err := r.Unblock(ctx, sandboxapi.UnblockRequest{Sandbox: name, Host: "h"}); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
+			t.Fatalf("unblock of %s with an unreadable backend = %v", name, err)
+		}
 	}
-	if _, err := r.Create(ctx, sandboxapi.CreateRequest{Name: "new"}); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
-		t.Fatalf("create with an unreadable backend = %v", err)
+	for _, name := range []string{"new", "", " os-1"} {
+		if _, err := r.Create(ctx, sandboxapi.CreateRequest{Name: name}); !sandboxapi.IsCode(err, sandboxapi.CodeUnavailable) {
+			t.Fatalf("create %q with an unreadable backend = %v", name, err)
+		}
 	}
 	if len(osb.callsOf()) != 0 || len(bx.callsOf()) != 0 {
 		t.Fatalf("calls reached a backend: %v %v", osb.callsOf(), bx.callsOf())
 	}
-	// A name a readable backend holds still reaches it.
-	if _, err := r.Get(ctx, "os-1"); err != nil || len(osb.callsOf()) != 1 {
-		t.Fatalf("get of a held name = %v, %v", err, osb.callsOf())
+}
+
+// The router checks, and the backend creates under, the name the create
+// ends up with: the request's name trimmed, or the one generated for an
+// unnamed create, so no whitespace twin or generated name can give two
+// backends one name.
+func TestCreateChecksTheNameTheBackendCreates(t *testing.T) {
+	ctx := context.Background()
+	osb, bx := newFake("openshell", ""), newFake("box", "box-", "x")
+	r, _ := router(t, "openshell", osb, bx)
+	for _, name := range []string{" x", "x ", "\tx\n"} {
+		if _, err := r.Create(ctx, sandboxapi.CreateRequest{Name: name}); !sandboxapi.IsCode(err, sandboxapi.CodeConflict) || !strings.Contains(err.Error(), "named x ") {
+			t.Fatalf("create %q while box holds x = %v", name, err)
+		}
+	}
+	if osb.Holds("x") != NotHeld || len(osb.callsOf()) != 0 {
+		t.Fatalf("a whitespace twin reached openshell: %v", osb.callsOf())
+	}
+	if sb, err := r.Create(ctx, sandboxapi.CreateRequest{Name: " y\t"}); err != nil || sb.Name != "y" || !slices.Equal(osb.callsOf(), []string{"Create y"}) {
+		t.Fatalf("create of a padded free name = %+v, %v, calls %v", sb, err, osb.callsOf())
+	}
+	// An unnamed create whose generated name box holds draws another.
+	osb.calls, osb.gen = nil, []string{"x", "fresh"}
+	if sb, err := r.Create(ctx, sandboxapi.CreateRequest{}); err != nil || sb.Name != "fresh" || !slices.Equal(osb.callsOf(), []string{"Create fresh"}) {
+		t.Fatalf("unnamed create = %+v, %v, calls %v", sb, err, osb.callsOf())
+	}
+	// One that only ever draws a held name is refused, and nothing is made.
+	osb.calls, osb.gen = nil, []string{"x"}
+	if _, err := r.Create(ctx, sandboxapi.CreateRequest{}); !sandboxapi.IsCode(err, sandboxapi.CodeConflict) || len(osb.callsOf()) != 0 || osb.Holds("x") != NotHeld {
+		t.Fatalf("unnamed create drawing only x = %v, calls %v", err, osb.callsOf())
+	}
+	// The same on the other side: box creates under the trimmed name.
+	osb.held["z"] = true
+	if _, err := r.Create(ctx, sandboxapi.CreateRequest{Name: "z ", Backend: "box"}); !sandboxapi.IsCode(err, sandboxapi.CodeConflict) || bx.Holds("z") != NotHeld {
+		t.Fatalf("box create of a twin of openshell's z = %v", err)
 	}
 }
 
@@ -254,19 +299,15 @@ func TestNoSandboxCallsGoToTheRequestedOrConfiguredBackend(t *testing.T) {
 	}
 }
 
-// Status is the configured backend's, naming every routed backend that is
-// set up, the configured one first.
-func TestStatusNamesEverySetUpBackend(t *testing.T) {
+// Status is the configured backend's own (the gateway stamps the backends
+// set up from its configuration); no other backend is asked.
+func TestStatusIsTheConfiguredBackends(t *testing.T) {
 	ctx := context.Background()
 	osb, bx := newFake("openshell", ""), newFake("box", "box-")
 	r, _ := router(t, "box", osb, bx)
 	st, err := r.Status(ctx)
-	if err != nil || st.Backend != "box" || !slices.Equal(st.Backends, []string{"box", "openshell"}) {
-		t.Fatalf("status = %+v, %v", st, err)
-	}
-	osb.setUp = false
-	if st, _ := r.Status(ctx); !slices.Equal(st.Backends, []string{"box"}) {
-		t.Fatalf("with openshell not set up: %v", st.Backends)
+	if err != nil || st.Backend != "box" || len(st.Backends) != 0 || !slices.Equal(bx.callsOf(), []string{"Status "}) || len(osb.callsOf()) != 0 {
+		t.Fatalf("status = %+v, %v; box %v openshell %v", st, err, bx.callsOf(), osb.callsOf())
 	}
 }
 

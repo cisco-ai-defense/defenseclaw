@@ -17,10 +17,12 @@
 // Package backendtest is the contract every sandbox backend meets behind
 // the backend router (internal/sandbox/backend): its name is in the
 // backend table, it holds exactly the names it has sandboxes (or creates)
-// for, it answers not_found for a name it does not hold, a second create of
-// a name is a conflict, a delete releases the name, its approval ids carry
-// its approval prefix, and its activity names the sandbox. Each backend's
-// own tests run it over that backend's fake.
+// for, it answers not_found for a name it does not hold (every verb the
+// router sends by name), it names a create as CreateName says, a second
+// create of a name is a conflict, a delete releases the name, its approval
+// ids carry its approval prefix (PlainApprovalStem when it has none) and
+// decide once, and its activity names the sandbox. Each backend's own
+// tests run it over that backend's fake.
 package backendtest
 
 import (
@@ -28,6 +30,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
@@ -40,6 +43,9 @@ type Env struct {
 	// Request returns a create request the backend accepts for name, on a
 	// project no other sandbox of the test uses.
 	Request func(name string) sandboxapi.CreateRequest
+	// Ask makes the backend raise one approval for its sandbox name (a
+	// proposal only the operator can decide).
+	Ask func(t *testing.T, name string)
 }
 
 // Run runs the contract; newEnv makes a fresh Env for each subtest.
@@ -51,10 +57,23 @@ func Run(t *testing.T, newEnv func(t *testing.T) Env) {
 		}
 	})
 	t.Run("UnknownName", func(t *testing.T) { unknownName(t, newEnv(t).Backend) })
+	t.Run("CreateName", func(t *testing.T) { createName(t, newEnv(t)) })
 	t.Run("CreateHoldsTheName", func(t *testing.T) { createHolds(t, newEnv(t)) })
 	t.Run("DeleteReleasesTheName", func(t *testing.T) { deleteReleases(t, newEnv(t)) })
 	t.Run("ApprovalIDs", func(t *testing.T) { approvalIDs(t, newEnv(t)) })
 	t.Run("Activity", func(t *testing.T) { activity(t, newEnv(t)) })
+}
+
+// RunManaged runs the rows that need a managed daemon (one whose policy
+// decisions a managed gateway keeps); newEnv makes a managed Env.
+func RunManaged(t *testing.T, newEnv func(t *testing.T) Env) {
+	t.Run("PolicyDecisionUnknownName", func(t *testing.T) {
+		b := newEnv(t).Backend
+		_, err := b.PolicyDecision(t.Context(), sandboxapi.PolicyDecisionRequest{Sandbox: absent, Host: "example.org", Kind: "allow"})
+		if !sandboxapi.IsCode(err, sandboxapi.CodeNotFound) {
+			t.Fatalf("PolicyDecision(%q) = %v, want not_found", absent, err)
+		}
+	})
 }
 
 const absent = "no-such-sandbox"
@@ -79,6 +98,10 @@ func byName(ctx context.Context, b backend.Backend, name string) map[string]erro
 		"RenderedPolicy":  errOf(b.RenderedPolicy(ctx, name)),
 		"ReportDisk":      b.ReportDisk(ctx, name, sandboxapi.DiskReport{}),
 		"ReportWorkspace": b.ReportWorkspace(ctx, name, sandboxapi.WorkspaceReport{}),
+		"Unblock":         errOf(b.Unblock(ctx, sandboxapi.UnblockRequest{Sandbox: name, Host: "example.org"})),
+		"PolicyTest": errOf(b.PolicyTest(ctx, sandboxapi.PolicyTestRequest{Sandbox: name,
+			Checks: []sandboxapi.PolicyCheck{{Host: "example.org", Port: 443}}})),
+		"Explain": errOf(b.Explain(ctx, sandboxapi.ExplainRequest{Sandbox: name})),
 	}
 }
 
@@ -93,6 +116,43 @@ func unknownName(t *testing.T, b backend.Backend) {
 		if !sandboxapi.IsCode(err, sandboxapi.CodeNotFound) {
 			t.Errorf("%s(%q) = %v, want not_found", verb, absent, err)
 		}
+	}
+	// A name it does not hold has no approvals: an empty answer or
+	// not_found (OpenShell lists none, as `sandbox approvals` always has).
+	if l, err := b.Approvals(t.Context(), absent); len(l) != 0 || (err != nil && !sandboxapi.IsCode(err, sandboxapi.CodeNotFound)) {
+		t.Errorf("Approvals(%q) = %v, %v, want none", absent, l, err)
+	}
+	// Only a managed daemon records policy decisions (RunManaged: not_found);
+	// any backend refuses one for a sandbox it does not have.
+	if _, err := b.PolicyDecision(t.Context(), sandboxapi.PolicyDecisionRequest{Sandbox: absent, Host: "example.org", Kind: "allow"}); err == nil {
+		t.Errorf("PolicyDecision(%q) succeeded", absent)
+	}
+	if _, err := b.DecideApproval(t.Context(), b.ApprovalPrefix()+backend.PlainApprovalStem+"0000000000000000", sandboxapi.ApprovalDecision{Decision: "approve"}); !sandboxapi.IsCode(err, sandboxapi.CodeNotFound) {
+		t.Errorf("deciding an approval id the backend never issued = %v, want not_found", err)
+	}
+}
+
+// createName: CreateName trims a padded name and generates a valid, free
+// one for an unnamed create; Create then uses exactly the name it gives.
+func createName(t *testing.T, e Env) {
+	b := e.Backend
+	req := e.Request("contract-name")
+	req.Name = " \tcontract-name\n"
+	if n, err := b.CreateName(req); err != nil || n != "contract-name" {
+		t.Fatalf("CreateName(%q) = %q, %v, want contract-name", req.Name, n, err)
+	}
+	if sb, err := b.Create(t.Context(), req); err != nil || sb.Name != "contract-name" || b.Holds("contract-name") != backend.Held {
+		t.Fatalf("Create(%q) = %+v, %v", req.Name, sb, err)
+	}
+	unnamed := e.Request("contract-gen")
+	unnamed.Name = ""
+	n, err := b.CreateName(unnamed)
+	if err != nil || n == "" || strings.TrimSpace(n) != n || b.Holds(n) != backend.NotHeld {
+		t.Fatalf("CreateName of an unnamed create = %q, %v (held %v)", n, err, b.Holds(n))
+	}
+	unnamed.Name = n
+	if sb, err := b.Create(t.Context(), unnamed); err != nil || sb.Name != n {
+		t.Fatalf("Create under the generated name %q = %+v, %v", n, sb, err)
 	}
 }
 
@@ -156,20 +216,55 @@ func deleteReleases(t *testing.T, e Env) {
 	create(t, e, "contract-del")
 }
 
+// approvalIDs: a raised approval is listed for its sandbox and in the
+// merged list, its id carries the backend's prefix (the unprefixed
+// backend's start with PlainApprovalStem, which the router relies on), no
+// other sandbox lists it, and it is decided once: a second decision is a
+// conflict.
 func approvalIDs(t *testing.T, e Env) {
 	b := e.Backend
+	if e.Ask == nil {
+		t.Fatal("the Env has no Ask: the approval id rows cannot run")
+	}
 	create(t, e, "contract-ap")
-	l, err := b.Approvals(t.Context(), "")
-	if err != nil {
-		t.Fatalf("Approvals: %v", err)
-	}
-	for _, a := range l {
-		if !strings.HasPrefix(a.ID, b.ApprovalPrefix()) {
-			t.Errorf("approval id %q lacks the backend's prefix %q", a.ID, b.ApprovalPrefix())
+	create(t, e, "contract-ap2")
+	e.Ask(t, "contract-ap")
+	var l []sandboxapi.Approval
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var err error
+		if l, err = b.Approvals(t.Context(), "contract-ap"); err != nil {
+			t.Fatalf("Approvals(contract-ap): %v", err)
 		}
+		if len(l) > 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	if _, err := b.DecideApproval(t.Context(), b.ApprovalPrefix()+"ap_0000000000000000", sandboxapi.ApprovalDecision{}); err == nil {
-		t.Fatal("deciding an approval id the backend never issued succeeded")
+	if len(l) != 1 {
+		t.Fatalf("Approvals(contract-ap) after one ask = %+v, want one", l)
+	}
+	id := l[0].ID
+	stem := b.ApprovalPrefix()
+	if stem == "" {
+		stem = backend.PlainApprovalStem
+	}
+	if !strings.HasPrefix(id, stem) || l[0].Sandbox != "contract-ap" {
+		t.Fatalf("approval %+v: id lacks %q or names another sandbox", l[0], stem)
+	}
+	all, err := b.Approvals(t.Context(), "")
+	if err != nil || !slices.ContainsFunc(all, func(a sandboxapi.Approval) bool { return a.ID == id }) {
+		t.Fatalf("Approvals(\"\") = %+v, %v, without %s", all, err, id)
+	}
+	if other, err := b.Approvals(t.Context(), "contract-ap2"); err != nil || len(other) != 0 {
+		t.Fatalf("Approvals(contract-ap2) = %+v, %v, want none", other, err)
+	}
+	approve := sandboxapi.ApprovalDecision{Decision: "approve"}
+	if _, err := b.DecideApproval(t.Context(), id, approve); err != nil {
+		t.Fatalf("DecideApproval(%s): %v", id, err)
+	}
+	if _, err := b.DecideApproval(t.Context(), id, approve); !sandboxapi.IsCode(err, sandboxapi.CodeConflict) {
+		t.Fatalf("a second decision of %s = %v, want conflict", id, err)
 	}
 }
 

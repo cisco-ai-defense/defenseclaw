@@ -82,8 +82,8 @@ const (
 	// NotHeld: none of the backend's records (or creates in flight)
 	// holds the name.
 	NotHeld Hold = iota
-	// Held: a record, a record file that failed to load, or a create in
-	// flight holds the name.
+	// Held: a record, a record file that failed to load, an adopted
+	// sandbox or a create in flight holds the name.
 	Held
 	// Unavailable: the backend could not read its records at all, so it
 	// cannot say; every name counts as held and a create is refused with a
@@ -96,14 +96,28 @@ type Backend interface {
 	Controller
 	// Name is the backend's sandbox.backend value (sandboxbackend table).
 	Name() string
-	// Holds answers from the records the backend loaded at construction
-	// and its creates in flight, never from a reconcile or its gateway,
-	// so it holds while that gateway is down.
+	// Holds answers from what the backend keeps in memory: the records it
+	// loaded at construction, the sandboxes it created or adopted since
+	// (an adopted sandbox without a record holds its name too) and its
+	// creates in flight. It never asks its gateway, so it answers the
+	// same while that gateway is down, and it never waits for a reconcile.
 	Holds(name string) Hold
 	// ApprovalPrefix starts every approval id of this backend; "" for the
-	// one backend whose ids carry none (OpenShell's ap_ ids, unchanged).
+	// one backend whose ids carry none (OpenShell's ids, unchanged), which
+	// all start with PlainApprovalStem.
 	ApprovalPrefix() string
+	// CreateName is the name Create gives req: its name with the spaces
+	// around it trimmed, else (an unnamed create) a newly generated one.
+	// The router checks that name on every backend and creates under it,
+	// so a name stays unique across backends whatever form the caller
+	// sent. An error refuses the create before anything is made.
+	CreateName(req sandboxapi.CreateRequest) (string, error)
 }
+
+// PlainApprovalStem starts every approval id of the backend whose ids
+// carry no prefix (OpenShell's ap_<hex>), so no backend's prefix may
+// overlap it.
+const PlainApprovalStem = "ap_"
 
 // Feed is the one activity feed every backend publishes into, so one
 // cursor (one sequence) covers them all (internal/sandbox/feed).

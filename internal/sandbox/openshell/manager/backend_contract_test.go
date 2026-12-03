@@ -26,14 +26,30 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
 
-// The OpenShell manager over the fake gateway meets the backend contract.
+// The OpenShell manager over the fake gateway meets the backend contract,
+// unmanaged and managed.
 func TestOpenShellMeetsTheBackendContract(t *testing.T) {
-	backendtest.Run(t, func(t *testing.T) backendtest.Env {
-		e := newEnv(t, nil)
+	contractEnv := func(e *harnessEnv) backendtest.Env {
 		e.run()
-		return backendtest.Env{Backend: e.m, Request: func(name string) sandboxapi.CreateRequest {
-			return sandboxapi.CreateRequest{Name: name, Harness: "claudecode", Project: e.otherProject(name)}
-		}}
+		return backendtest.Env{
+			Backend: e.m,
+			Request: func(name string) sandboxapi.CreateRequest {
+				return sandboxapi.CreateRequest{Name: name, Harness: "claudecode", Project: e.otherProject(name)}
+			},
+			// A host-port proposal is an operator ask (triage decides a :443 host).
+			Ask: func(t *testing.T, name string) {
+				e.watch.waitStarted(t, name)
+				e.addChunk(name, chunk("allow_pg", "host.openshell.internal", 5432))
+				e.draft(name)
+			},
+		}
+	}
+	backendtest.Run(t, func(t *testing.T) backendtest.Env { return contractEnv(newEnv(t, nil)) })
+	t.Run("Managed", func(t *testing.T) {
+		backendtest.RunManaged(t, func(t *testing.T) backendtest.Env {
+			e, _ := managedEnv(t, nil)
+			return contractEnv(e)
+		})
 	})
 }
 

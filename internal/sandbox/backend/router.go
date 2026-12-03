@@ -43,8 +43,9 @@ type Router struct {
 var _ Controller = (*Router)(nil)
 
 // NewRouter routes over backends (at least two, distinct names, the
-// configured one among them, exactly one with an empty approval prefix and
-// no prefix that starts another), publishing activity through feed.
+// configured one among them, exactly one with an empty approval prefix, no
+// prefix that starts another and none overlapping PlainApprovalStem),
+// publishing activity through feed.
 func NewRouter(configured string, feed Feed, backends ...Backend) (*Router, error) {
 	if len(backends) < 2 {
 		return nil, errors.New("sandbox backend router: needs two or more backends (one backend is served unwrapped)")
@@ -64,6 +65,8 @@ func NewRouter(configured string, feed Feed, backends ...Backend) (*Router, erro
 		p := b.ApprovalPrefix()
 		if p == "" {
 			unprefixed++
+		} else if strings.HasPrefix(p, PlainApprovalStem) || strings.HasPrefix(PlainApprovalStem, p) {
+			return nil, fmt.Errorf("sandbox backend router: approval prefix %q of %s overlaps %q, which starts every unprefixed approval id", p, n, PlainApprovalStem)
 		}
 		for _, o := range backends {
 			if o != b && p != "" && strings.HasPrefix(o.ApprovalPrefix(), p) {
@@ -102,9 +105,10 @@ func unavailable(b Backend) error {
 
 // owner is the backend that holds name. None holds it: the configured
 // backend, so its own not_found answers. A backend that cannot read its
-// records may hold it, so the call is refused as unavailable, never sent
-// to another backend. Two backends that both hold it get a conflict and
-// neither is called: the router cannot tell which sandbox the caller means.
+// records may hold it too, so while one cannot the call is refused as
+// unavailable, even when another backend holds the name: the router
+// cannot tell which sandbox the caller means. Two backends that both hold
+// it get a conflict, and neither is called, for the same reason.
 func (r *Router) owner(name string) (Backend, error) {
 	var holder, blind Backend
 	for _, b := range r.backends {
@@ -121,11 +125,11 @@ func (r *Router) owner(name string) (Backend, error) {
 			}
 		}
 	}
-	if holder != nil {
-		return holder, nil
-	}
 	if blind != nil {
 		return nil, unavailable(blind)
+	}
+	if holder != nil {
+		return holder, nil
 	}
 	return r.configured, nil
 }
@@ -147,28 +151,12 @@ func (r *Router) named(name string) (Backend, error) {
 	return nil, sandboxapi.Errorf(sandboxapi.CodeInvalid, "sandbox backend %q is not set up here", name)
 }
 
-// Status is the configured backend's status, with Backends naming every
-// routed backend that reports itself set up, the configured one first.
+// Status is the configured backend's status. Its Backend and Backends
+// (the configured backend and every backend set up) come from the
+// daemon's configuration, which the gateway stamps on every status it
+// serves (sandboxapi.SetUpBackends), so the router asks no backend for them.
 func (r *Router) Status(ctx context.Context) (*sandboxapi.Status, error) {
-	st, err := r.configured.Status(ctx)
-	if err != nil || st == nil {
-		return st, err
-	}
-	var set []string
-	for _, b := range r.backends {
-		s := st
-		if b != r.configured {
-			if s, err = b.Status(ctx); err != nil || s == nil {
-				continue
-			}
-		}
-		if slices.Contains(s.Backends, b.Name()) {
-			set = append(set, b.Name())
-		}
-	}
-	out := *st
-	out.Backends = set
-	return &out, nil
+	return r.configured.Status(ctx)
 }
 
 // List merges every backend's sandboxes, ordered by name.
@@ -185,9 +173,14 @@ func (r *Router) List(ctx context.Context) ([]sandboxapi.Sandbox, error) {
 	return all, nil
 }
 
-// Create runs under one lock: the name must be free on every other
-// backend (and every backend must be able to read its records) before the
-// chosen backend creates it.
+// generateTries bounds how often an unnamed create draws a new name
+// because another backend holds the one it drew.
+const generateTries = 8
+
+// Create runs under one lock: the name the chosen backend gives the
+// request (CreateName: trimmed, or generated for an unnamed create) must
+// be free on every other backend, and every backend must be able to read
+// its records, before that backend creates it under exactly that name.
 func (r *Router) Create(ctx context.Context, req sandboxapi.CreateRequest) (*sandboxapi.Sandbox, error) {
 	target := r.configured
 	if req.Backend != "" {
@@ -199,19 +192,42 @@ func (r *Router) Create(ctx context.Context, req sandboxapi.CreateRequest) (*san
 	}
 	r.createMu.Lock()
 	defer r.createMu.Unlock()
-	if req.Name != "" {
-		for _, b := range r.backends {
-			switch b.Holds(req.Name) {
-			case Unavailable:
-				return nil, unavailable(b)
-			case Held:
-				if b != target {
-					return nil, sandboxapi.Errorf(sandboxapi.CodeConflict, "a %s sandbox named %s already exists; choose another name", label(b), req.Name)
-				}
+	generated := strings.TrimSpace(req.Name) == ""
+	for try := 1; ; try++ {
+		name, err := target.CreateName(req)
+		if err != nil {
+			return nil, err
+		}
+		holder, err := r.heldElsewhere(target, name)
+		if err != nil {
+			return nil, err
+		}
+		if holder == nil {
+			req.Name = name
+			return target.Create(ctx, req)
+		}
+		if !generated || try == generateTries {
+			return nil, sandboxapi.Errorf(sandboxapi.CodeConflict, "a %s sandbox named %s already exists; choose another name", label(holder), name)
+		}
+	}
+}
+
+// heldElsewhere is a backend other than target that holds name, or an
+// unavailable error when some backend cannot read its records. The
+// target's own hold is left to its Create, which refuses its own names.
+func (r *Router) heldElsewhere(target Backend, name string) (Backend, error) {
+	var holder Backend
+	for _, b := range r.backends {
+		switch b.Holds(name) {
+		case Unavailable:
+			return nil, unavailable(b)
+		case Held:
+			if b != target && holder == nil {
+				holder = b
 			}
 		}
 	}
-	return target.Create(ctx, req)
+	return holder, nil
 }
 
 func (r *Router) Get(ctx context.Context, name string) (*sandboxapi.Sandbox, error) {

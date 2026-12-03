@@ -18,6 +18,8 @@ package backend
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,14 +31,14 @@ type fake struct {
 	name, prefix string
 	mu           sync.Mutex
 	held         map[string]bool
-	blind        bool // its records cannot be read
-	setUp        bool
+	blind        bool     // its records cannot be read
+	gen          []string // the names CreateName draws for unnamed creates, in turn
 	calls        []string
 	createDelay  time.Duration
 }
 
 func newFake(name, prefix string, held ...string) *fake {
-	f := &fake{name: name, prefix: prefix, held: map[string]bool{}, setUp: true}
+	f := &fake{name: name, prefix: prefix, held: map[string]bool{}}
 	for _, h := range held {
 		f.held[h] = true
 	}
@@ -56,6 +58,25 @@ func (f *fake) Holds(name string) Hold {
 	}
 	return NotHeld
 }
+
+// CreateName trims, else draws the next name of gen (the last one again
+// once it runs out; gen-<n> with no gen), as a backend generates one for
+// an unnamed create.
+func (f *fake) CreateName(req sandboxapi.CreateRequest) (string, error) {
+	if n := strings.TrimSpace(req.Name); n != "" {
+		return n, nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.gen) == 0 {
+		return fmt.Sprintf("gen-%d", len(f.held)), nil
+	}
+	n := f.gen[0]
+	if len(f.gen) > 1 {
+		f.gen = f.gen[1:]
+	}
+	return n, nil
+}
 func (f *fake) call(m, name string) {
 	f.mu.Lock()
 	f.calls = append(f.calls, m+" "+name)
@@ -72,11 +93,7 @@ func (f *fake) sb(name string) *sandboxapi.Sandbox {
 
 func (f *fake) Status(context.Context) (*sandboxapi.Status, error) {
 	f.call("Status", "")
-	st := &sandboxapi.Status{Backend: f.name}
-	if f.setUp {
-		st.Backends = []string{f.name}
-	}
-	return st, nil
+	return &sandboxapi.Status{Backend: f.name}, nil
 }
 func (f *fake) List(context.Context) ([]sandboxapi.Sandbox, error) {
 	f.call("List", "")
@@ -95,13 +112,17 @@ func (f *fake) Get(_ context.Context, n string) (*sandboxapi.Sandbox, error) {
 func (f *fake) Create(_ context.Context, req sandboxapi.CreateRequest) (*sandboxapi.Sandbox, error) {
 	f.call("Create", req.Name)
 	time.Sleep(f.createDelay)
+	name, err := f.CreateName(req)
+	if err != nil {
+		return nil, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.held[req.Name] {
-		return nil, sandboxapi.Errorf(sandboxapi.CodeConflict, "%s already has %s", f.name, req.Name)
+	if f.held[name] {
+		return nil, sandboxapi.Errorf(sandboxapi.CodeConflict, "%s already has %s", f.name, name)
 	}
-	f.held[req.Name] = true
-	return f.sb(req.Name), nil
+	f.held[name] = true
+	return f.sb(name), nil
 }
 func (f *fake) Delete(_ context.Context, n string, _ sandboxapi.DeleteRequest) (*sandboxapi.DeleteResponse, error) {
 	f.call("Delete", n)
