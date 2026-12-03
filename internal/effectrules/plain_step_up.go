@@ -66,19 +66,19 @@ func (p *plainStepUpProof) place(raw string) (string, bool) {
 		p.checked = make(map[string]bool)
 	}
 	segments := strings.Split(strings.TrimPrefix(raw, "/"), "/")
-	stack := make([]string, 0, len(segments))
+	prefixes := make([]string, 0, len(segments))
+	verifiedDepth := 0
 	sawStepUp := false
 	for _, segment := range segments {
 		switch segment {
 		case "", ".":
 			continue // a repeated slash or a . names the same folder whatever the links are
 		case "..":
-			if len(stack) == 0 {
-				return "", false
+			sawStepUp = true
+			if len(prefixes) == 0 {
+				continue // POSIX keeps a parent step at / at the root
 			}
-			prefix := ""
-			for _, part := range stack {
-				prefix += "/" + part
+			for _, prefix := range prefixes[verifiedDepth:] {
 				if known, seen := p.checked[prefix]; seen {
 					if !known {
 						return "", false
@@ -92,15 +92,22 @@ func (p *plainStepUpProof) place(raw string) (string, bool) {
 					return "", false
 				}
 			}
-			stack = stack[:len(stack)-1]
-			sawStepUp = true
+			prefixes = prefixes[:len(prefixes)-1]
+			verifiedDepth = len(prefixes)
 		default:
-			stack = append(stack, segment)
+			prefix := "/" + segment
+			if len(prefixes) > 0 {
+				prefix = prefixes[len(prefixes)-1] + "/" + segment
+			}
+			prefixes = append(prefixes, prefix)
 		}
 	}
 	if !sawStepUp {
 		return "", false
 	}
-	placed := "/" + strings.Join(stack, "/")
+	placed := "/"
+	if len(prefixes) > 0 {
+		placed = prefixes[len(prefixes)-1]
+	}
 	return placed, CanonicalAbsolute(placed, effects.FlavorPOSIX)
 }

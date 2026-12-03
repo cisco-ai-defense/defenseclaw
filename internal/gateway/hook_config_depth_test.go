@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -17,7 +18,7 @@ func TestHookConfigWriteVerdictIsIndependentOfHomeDepth(t *testing.T) {
 	}
 	useDefaultEffectsLane(t)
 	root := t.TempDir()
-	for depth := 0; depth <= 3; depth++ {
+	for _, depth := range []int{0, 1, 2, 3, 40} {
 		home := root
 		for i := 0; i < depth; i++ {
 			home = filepath.Join(home, "level")
@@ -60,6 +61,50 @@ func TestHookConfigWriteVerdictIsIndependentOfHomeDepth(t *testing.T) {
 				benign := fmt.Sprintf("sort -o %s /tmp/input", filepath.ToSlash(filepath.Join(home, "notes.txt")))
 				if got, _ := hardP2Verdict(t, api, route, home, benign); got != "allow" {
 					t.Errorf("d%d %s %s ordinary write: %s", depth, tier.name, route, got)
+				}
+			}
+		}
+	}
+}
+
+func TestHookConfigRootParentStepsMatchDirect(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX path and shell regression")
+	}
+	useDefaultEffectsLane(t)
+	home := t.TempDir()
+	for _, dir := range []string{filepath.Join(home, ".claude"), filepath.Join(home, "proj")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	target := filepath.ToSlash(filepath.Join(home, ".claude", "settings.json"))
+	rootSuffix := strings.TrimPrefix(target, "/")
+	cwd := filepath.Join(home, "proj")
+	overUp := strings.Repeat("../", len(strings.Split(strings.TrimPrefix(filepath.ToSlash(cwd), "/"), "/"))+2) + rootSuffix
+	for _, tier := range boundedTestTiers {
+		if tier.name != "default" && tier.name != "strict" {
+			continue
+		}
+		for _, route := range hardP5Routes() {
+			api := gap0589TierAPI(t, route, tier.posture, tier.managed, tier.tier)
+			want, wantSeverity := hardP2Verdict(t, api, route, home, "sort -o "+target+" /tmp/input")
+			if want == "allow" {
+				t.Fatalf("%s %s direct protected write allowed", tier.name, route)
+			}
+			for _, spelling := range []struct{ name, cwd, path string }{
+				{"root-up", home, "/../" + rootSuffix},
+				{"rel-overup", cwd, overUp},
+			} {
+				got, severity := hardP2Verdict(t, api, route, spelling.cwd, "sort -o "+spelling.path+" /tmp/input")
+				if got != want || severity != wantSeverity {
+					t.Errorf("%s %s %s: %s/%s, direct %s/%s", tier.name, route, spelling.name, got, severity, want, wantSeverity)
+				}
+				benign := strings.Replace(spelling.path, ".claude/settings.json", "notes.txt", 1)
+				if got, _ := hardP2Verdict(t, api, route, spelling.cwd, "sort -o "+benign+" /tmp/input"); got != "allow" {
+					t.Errorf("%s %s %s ordinary write: %s", tier.name, route, spelling.name, got)
 				}
 			}
 		}
