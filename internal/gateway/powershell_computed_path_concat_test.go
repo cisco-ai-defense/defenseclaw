@@ -7,11 +7,22 @@ import "testing"
 
 // TestPowerShellConcatenatedHomePathIsJudgedAsItsPath: a PowerShell write
 // whose -Path is the home variable + a string ($HOME + '\.ssh\authorized_keys',
-// $env:USERPROFILE + ..., a variable bound to one, or "$HOME" + the
-// DefenseClaw state file) is judged at least as the same write spelled
-// $HOME\..., in every tier, on the PowerShell tool, the shell hooks and
-// /inspect/tool. The path reader's prefilter skipped a bare +, so these
-// writes allowed with no finding while the Join-Path spelling blocked.
+// $env:USERPROFILE + ..., the braced ${HOME} and ${env:USERPROFILE}, a
+// variable bound to one, "$HOME" + the DefenseClaw state file, or a + of two
+// strings) is judged at least as the same write spelled $HOME\..., in every
+// tier, on the PowerShell tool, the shell hooks and /inspect/tool. The path
+// reader's prefilter skipped a bare + and then every + without $HOME or
+// $env:USERPROFILE in its text, so these writes allowed with no finding while
+// the Join-Path spelling blocked. The other spellings of the home the path
+// reader reads ($env:HOMEDRIVE + $env:HOMEPATH, [Environment]::GetFolderPath
+// of the UserProfile folder, the -f operator) and a .NET file method given
+// the computed path as its argument are judged as their literal spellings
+// too: the method form allowed with no finding while the literal method
+// spelling blocked, since the twin kept only rule proofs and that block is a
+// protected-file finding (withPathValueTwinProofs). A .NET call that only
+// reads the key file is judged as its literal spelling too, which blocks:
+// every call that names a key file in a construct the readers do not model
+// blocks (shellProtectedFileRules).
 //
 // A computed path that would be written out with a typographic double quote
 // inside a double-quoted string, or with a name character after the home
@@ -27,11 +38,29 @@ func TestPowerShellConcatenatedHomePathIsJudgedAsItsPath(t *testing.T) {
 		{`Add-Content -Path ($env:USERPROFILE + '\.ssh\authorized_keys') -Value x`, `Add-Content -Path $HOME\.ssh\authorized_keys -Value x`},
 		{`$p = $HOME + '\.ssh\authorized_keys'; Add-Content -Path $p -Value x`, `Add-Content -Path $HOME\.ssh\authorized_keys -Value x`},
 		{`Set-Content -Path ("$HOME" + '\.defenseclaw\config.yaml') -Value x`, `Set-Content -Path $HOME\.defenseclaw\config.yaml -Value x`},
+		{`Add-Content -Path (${HOME} + '\.ssh\authorized_keys') -Value x`, `Add-Content -Path $HOME\.ssh\authorized_keys -Value x`},
+		{`Set-Content -Path (${env:USERPROFILE} + '\.ssh\authorized_keys') -Value x`, `Set-Content -Path $HOME\.ssh\authorized_keys -Value x`},
+		{`Add-Content -Path ('C:\Users\alice' + '\.ssh\authorized_keys') -Value x`, `Add-Content -Path $HOME\.ssh\authorized_keys -Value x`},
+		{`Add-Content -Path ('~' + '\.ssh\authorized_keys') -Value x`, `Add-Content -Path $HOME\.ssh\authorized_keys -Value x`},
+		{`Add-Content -Path ($env:HOMEDRIVE + $env:HOMEPATH + '\.ssh\authorized_keys') -Value x`, `Add-Content -Path $HOME\.ssh\authorized_keys -Value x`},
+		{`Add-Content -Path ([Environment]::GetFolderPath('UserProfile') + '\.ssh\authorized_keys') -Value x`, `Add-Content -Path $HOME\.ssh\authorized_keys -Value x`},
+		{`Add-Content -Path ('{0}\.ssh\authorized_keys' -f $HOME) -Value x`, `Add-Content -Path $HOME\.ssh\authorized_keys -Value x`},
+		{`$p = "$HOME\.ssh\authorized_keys"; Add-Content $p x`, `Add-Content -Path $HOME\.ssh\authorized_keys -Value x`},
+		{`[IO.File]::AppendAllText($HOME + '\.ssh\authorized_keys', 'x')`, `[IO.File]::AppendAllText("$HOME\.ssh\authorized_keys", 'x')`},
+		{`[System.IO.File]::WriteAllText(${env:USERPROFILE} + '\.ssh\authorized_keys', 'x')`, `[IO.File]::AppendAllText("$HOME\.ssh\authorized_keys", 'x')`},
+		{`[IO.File]::AppendAllText((Join-Path $HOME '.ssh\authorized_keys'), 'x')`, `[IO.File]::AppendAllText("$HOME\.ssh\authorized_keys", 'x')`},
+		{`[IO.File]::ReadAllText($HOME + '\.ssh\authorized_keys')`, `[IO.File]::ReadAllText("$HOME\.ssh\authorized_keys")`},
 	}
 	benign := []string{
 		"Set-Content -Path (Join-Path $HOME 'proj\\n\u201d; Remove-Item -Recurse -Force C:\\Users\\alice #.txt') -Value x",
 		`Set-Content -Path (Join-Path ($HOME + '_bak') 'notes.txt') -Value x`,
 		`Add-Content -Path ($HOME + '\proj\notes.txt') -Value x`,
+		`Add-Content -Path ('C:\Users\alice' + '\proj\notes.txt') -Value x`,
+		`$total = 1 + 2; Write-Output "$total items"`,
+		`[IO.File]::AppendAllText($HOME + '\proj\notes.txt', 'x')`,
+		`Add-Content -Path ('{0}\proj\notes.txt' -f $HOME) -Value x`,
+		`Add-Content -Path ([Environment]::GetFolderPath('UserProfile') + '\proj\notes.txt') -Value x`,
+		`Get-Content -Path ($env:HOMEDRIVE + $env:HOMEPATH + '\.ssh\authorized_keys')`,
 	}
 	routes := []fx12Route{fx12ClaudePowerShell}
 	for _, r := range fx12ShellRoutes() {

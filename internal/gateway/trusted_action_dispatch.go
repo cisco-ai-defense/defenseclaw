@@ -1399,7 +1399,7 @@ func dispatchTrustedActionOnceIn(
 	// is read once more written out (powerShellPathValueTwinRequest).
 	if twin, ok := powerShellPathValueTwinRequest(request, facts); ok {
 		defer func() {
-			findings = withTwinRuleProofs(findings, dispatchTrustedAction(parent, twin))
+			findings = withPathValueTwinProofs(findings, dispatchTrustedAction(parent, twin))
 		}()
 	}
 	windowsTwins, windowsTwinCut := windowsReadingTwinRequests(request, facts)
