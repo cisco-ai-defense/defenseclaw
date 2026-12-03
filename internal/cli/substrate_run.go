@@ -499,11 +499,12 @@ func substrateCreate(ctx context.Context, cmd *cobra.Command, s *substrateSessio
 	req.Secrets = f.secrets
 	var prepared *workspace.PreparedUpload
 	if project != "" {
-		prepared, err = substratePreflight(ctx, cmd, s, f, project)
+		var release func()
+		prepared, release, err = substrateStage(ctx, cmd, s, f, project)
 		if err != nil {
 			return a, err
 		}
-		defer prepared.Close()
+		defer release()
 	}
 	// GAP-0505: read during the create, printed after "Started". A batch
 	// prints it once for all of its tasks (runSubstrateBatch).
@@ -712,6 +713,14 @@ func runSubstrateRun(cmd *cobra.Command, f *substrateRunFlags, args []string) er
 	}
 	ctx, stop := substrateContext(cmd)
 	defer stop()
+	if f.batch == "" {
+		f.stageOnce = true
+		defer func() {
+			if f.staged != nil {
+				f.staged.Close()
+			}
+		}()
+	}
 	switch {
 	case f.batch != "":
 		return runSubstrateBatch(ctx, cmd, s, t, f, project, agentArgs, asJSON)

@@ -167,18 +167,21 @@ func TestRunRefusesOversizeBeforeCreate(t *testing.T) {
 }
 
 // A run on a full pool tries the create again every few seconds, and every
-// try staged the copy and printed its Upload line again (ten copies on a
-// pool that stayed full). The line is printed once per run.
-func TestRunOnAFullPoolPrintsTheUploadLineOnce(t *testing.T) {
+// try staged the copy again and printed its Upload line again (ten copies on
+// a pool that stayed full, and a Ctrl-C at the wait could land in a copy
+// being made). A single run stages the folder once: one Upload line, one
+// read of the upload limit.
+func TestRunOnAFullPoolStagesTheFolderOnce(t *testing.T) {
 	oldWait, oldPoll := substrateRunWorkerWait, substrateRunWorkerPoll
 	t.Cleanup(func() { substrateRunWorkerWait, substrateRunWorkerPoll = oldWait, oldPoll })
 	substrateRunWorkerWait, substrateRunWorkerPoll = time.Minute, 10*time.Millisecond
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	var creates atomic.Int32
+	var creates, limits atomic.Int32
 	useFakeAdmin(t, &fakeAdmin{h: map[string]func(http.ResponseWriter, *http.Request){
 		"GET launcher": func(w http.ResponseWriter, _ *http.Request) {
+			limits.Add(1)
 			_, _ = w.Write([]byte(`{"workspace_max_bytes":1048576}`))
 		},
 		"POST actors": func(w http.ResponseWriter, _ *http.Request) {
@@ -219,7 +222,13 @@ func TestRunOnAFullPoolPrintsTheUploadLineOnce(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.SetOut(new(strings.Builder))
 	cmd.SetErr(&errb)
-	f := &substrateRunFlags{}
+	// As runSubstrateRun sets it for a run that is not a batch.
+	f := &substrateRunFlags{stageOnce: true}
+	defer func() {
+		if f.staged != nil {
+			f.staged.Close()
+		}
+	}()
 	_, err = substrateRunWaitingForWorker(ctx, cmd, func() (int, error) {
 		_, cerr := substrateCreate(t.Context(), cmd, s, target, f, api.CreateRequest{Name: "fix"}, project)
 		return 0, cerr
@@ -230,7 +239,7 @@ func TestRunOnAFullPoolPrintsTheUploadLineOnce(t *testing.T) {
 	if creates.Load() != 3 {
 		t.Fatalf("creates %d, want 3", creates.Load())
 	}
-	if n := strings.Count(errb.String(), "Upload: "); n != 1 {
-		t.Fatalf("%d Upload lines over 3 tries, want 1; stderr %q", n, errb.String())
+	if n := strings.Count(errb.String(), "Upload: "); n != 1 || limits.Load() != 1 {
+		t.Fatalf("%d Upload lines and %d upload-limit reads over 3 tries, want 1 and 1; stderr %q", n, limits.Load(), errb.String())
 	}
 }

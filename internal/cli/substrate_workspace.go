@@ -116,16 +116,31 @@ func substratePreflight(ctx context.Context, cmd *cobra.Command, s *substrateSes
 		}
 		return nil, fmt.Errorf("could not stage the folder: %w", err)
 	}
-	if !f.uploadShown {
-		prepared.Preview(w)
-		if line := prepared.UpstreamLine(); line != "" {
-			fmt.Fprintln(w, line)
-		}
-		// A batch shares f between tasks that run at once, so only a
-		// single run keeps the mark.
-		f.uploadShown = f.batch == ""
+	prepared.Preview(w)
+	if line := prepared.UpstreamLine(); line != "" {
+		fmt.Fprintln(w, line)
 	}
 	return prepared, nil
+}
+
+// substrateStage stages the copy of project and returns it with the func
+// that releases it. A run on a full pool tries the create again every few
+// seconds; a single run (f.stageOnce) stages the folder once and keeps the
+// copy for every try, so its lines are printed once and a Ctrl-C at the wait
+// does not land in a copy being made. runSubstrateRun releases that copy.
+func substrateStage(ctx context.Context, cmd *cobra.Command, s *substrateSession, f *substrateRunFlags, project string) (*workspace.PreparedUpload, func(), error) {
+	if f.stageOnce && f.staged != nil {
+		return f.staged, func() {}, nil
+	}
+	prepared, err := substratePreflight(ctx, cmd, s, f, project)
+	if err != nil {
+		return nil, nil, err
+	}
+	if f.stageOnce {
+		f.staged = prepared
+		return prepared, func() {}, nil
+	}
+	return prepared, prepared.Close, nil
 }
 
 // substrateUploadScan turns the cluster's upload_scan settings into the
