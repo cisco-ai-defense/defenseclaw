@@ -50,6 +50,9 @@ type Runtime struct {
 	masterToken  string
 	randomSource io.Reader
 	scopeStopper func(context.Context, string, string, string) error
+	// Nil uses the production pin verifier and delegated scope starter.
+	boxPinVerifier func(string, string, string, string) error
+	scopeStarter   func(context.Context, string, string, []string) (string, <-chan error, error)
 }
 
 func New(opts Options) (*Runtime, error) {

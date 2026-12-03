@@ -147,7 +147,11 @@ func (r *Runtime) preparedBoxPaths(rec *record) (string, string, error) {
 	if err := privateBoxLaunchFile(binary, true); err != nil {
 		return "", "", err
 	}
-	if err := install.PinnedBinary(binary, "linux", runtime.GOARCH, "box"); err != nil {
+	verifyPin := r.boxPinVerifier
+	if verifyPin == nil {
+		verifyPin = install.PinnedBinary
+	}
+	if err := verifyPin(binary, "linux", runtime.GOARCH, "box"); err != nil {
 		return "", "", errors.New("box scope: installed Box binary no longer matches its pin")
 	}
 	if err := privateBoxLaunchFile(config, false); err != nil {
@@ -173,15 +177,19 @@ func (r *Runtime) startPreparedBox(ctx context.Context, rec *record) error {
 	if err != nil {
 		return err
 	}
-	if err := boxScopePrerequisites(); err != nil {
-		return err
+	starter := r.scopeStarter
+	if starter == nil {
+		if err := boxScopePrerequisites(); err != nil {
+			return err
+		}
+		starter = startBoxScopeCommand
 	}
 	var done <-chan error
 	var launchedNonce string
 	err = r.beginScopeLaunch(ctx, rec, func(ctx context.Context, id, nonce string) (string, error) {
 		launchedNonce = nonce
 		var invocation string
-		invocation, done, err = startBoxScopeCommand(ctx, id, nonce,
+		invocation, done, err = starter(ctx, id, nonce,
 			[]string{boxEnvPath, "-i", "PATH=/usr/bin:/bin", "LANG=C", binary, "run", "--config", config})
 		return invocation, err
 	})

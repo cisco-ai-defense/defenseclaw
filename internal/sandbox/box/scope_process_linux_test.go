@@ -82,6 +82,88 @@ func TestBoxPreparedLaunchRefusesChangedBinaryAndWeakConfig(t *testing.T) {
 	}
 }
 
+func TestBoxStartPreparedBindsScopeBeforeReadyAndStopsOnExit(t *testing.T) {
+	store := testRecordStore(t)
+	stopped := make(chan struct{})
+	runtime, err := New(Options{DataDir: store.dataDir, scopeStopper: func(_ context.Context, id, nonce, invocation string) error {
+		if id != "bx-000000000020" || !validScopeInvocation(nonce) ||
+			invocation != "0123456789abcdef0123456789abcdef" {
+			return errors.New("prepared Box stopped the wrong scope")
+		}
+		close(stopped)
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000020")
+	binDir := filepath.Join(store.dataDir, "sandbox", "box-bin")
+	privateDir := filepath.Join(runtime.boxRoot, rec.ID, "private")
+	for _, dir := range []string{binDir, runtime.boxRoot, filepath.Dir(privateDir), privateDir} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	boxPath := filepath.Join(binDir, "box")
+	configPath := filepath.Join(privateDir, "box.toml")
+	if err := os.WriteFile(boxPath, []byte("test-only binary"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte("name = 'test'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	verifiedPin := false
+	runtime.boxPinVerifier = func(path, goos, goarch, name string) error {
+		if path != boxPath || goos != "linux" || goarch == "" || name != "box" {
+			t.Fatal("prepared Box verified the wrong binary pin")
+		}
+		verifiedPin = true
+		return nil
+	}
+	done := make(chan error, 1)
+	runtime.scopeStarter = func(_ context.Context, id, nonce string, inner []string) (string, <-chan error, error) {
+		loaded := store.loadAll()
+		if !verifiedPin || id != rec.ID || loaded.unavailable || len(loaded.records) != 1 ||
+			loaded.records[0].Phase != "creating" || loaded.records[0].ScopeNonce != nonce ||
+			loaded.records[0].ScopeInvocation != "" {
+			t.Fatal("prepared Box starter ran before pin check and durable nonce intent")
+		}
+		if len(inner) != 8 || inner[0] != boxEnvPath || inner[1] != "-i" ||
+			inner[4] != boxPath || inner[5] != "run" || inner[6] != "--config" || inner[7] != configPath {
+			t.Fatalf("prepared Box did not invoke the pinned binary with private config: %v", inner)
+		}
+		return "0123456789abcdef0123456789abcdef", done, nil
+	}
+	runtime.records[rec.Name] = rec // Create reserved the name before preparation.
+	if err := runtime.startPreparedBox(context.Background(), rec); err != nil {
+		t.Fatal(err)
+	}
+	loaded := store.loadAll()
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "ready" ||
+		!validScopeInvocation(loaded.records[0].ScopeNonce) ||
+		loaded.records[0].ScopeInvocation != "0123456789abcdef0123456789abcdef" {
+		t.Fatalf("prepared Box launch was not durably ready: %+v", loaded)
+	}
+	done <- nil
+	close(done)
+	select {
+	case <-stopped:
+	case <-time.After(3 * time.Second):
+		t.Fatal("prepared Box launcher exit did not stop the scope")
+	}
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+		loaded = store.loadAll()
+		if !loaded.unavailable && len(loaded.records) == 1 && loaded.records[0].Phase == "stopped" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "stopped" ||
+		loaded.records[0].ScopeNonce != "" || loaded.records[0].ScopeInvocation != "" {
+		t.Fatalf("prepared Box scope exit was not durably stopped: %+v", loaded)
+	}
+}
+
 func TestBoxScopeExitWatcherStopsAndDurablyDemotes(t *testing.T) {
 	store := testRecordStore(t)
 	stops := 0
