@@ -290,6 +290,16 @@ func TestSourceClearsFileCoverageAfterExportStopsBeingReadable(t *testing.T) {
 	writeFile(t, path, "{bad\n")
 	src.readOnce()
 	check("bad reset", false)
+	writeFile(t, path, valid)
+	src.readOnce()
+	check("restored after bad reset", true)
+	other := strings.Replace(valid, `"dc_events"`, `"other_map"`, 1)
+	if other == valid {
+		t.Fatal("fixture has no dc_events map")
+	}
+	writeFile(t, path, other)
+	src.readOnce()
+	check("other map", false)
 }
 
 func TestSourceSaysWhyItReadsNothing(t *testing.T) {
