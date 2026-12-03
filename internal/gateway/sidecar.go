@@ -1095,6 +1095,9 @@ func (s *Sidecar) Run(ctx context.Context) (runErr error) {
 	// While it runs, report the hook calls that ran fail-open since
 	// (rel-1-0-2 GAP-0446 item 3); no timer on a managed gateway.
 	go s.watchHookFailureCalls(ctx)
+	// The first watch list of a Claude Code session started in the home
+	// folder is the whole one (GAP-2099).
+	s.prewarmClaudeCodeHomeSkillWalk()
 	if cfg := s.currentConfig(); cfg.StandaloneEnterprise() && !cfg.SecureClientIntegration() {
 		// The first count of the managed hook's host records, so status and
 		// doctor have it once the gateway answers (rel-1-0-10:GAP-2042).
