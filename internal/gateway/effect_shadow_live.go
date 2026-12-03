@@ -223,6 +223,9 @@ func effectShadowRun(request trustedActionRequest, mode effectRulesMode, tiers .
 		return finish(effectShadowReasonCut, len(result.Effects))
 	}
 	fetchRule, fetchNoExec := effectFetchedScriptRule(result)
+	if fetchRule == "" {
+		fetchRule, fetchNoExec = windowsPOSIXNoExecFetchedScriptRule(call, opts, result)
+	}
 	for i := range results {
 		results[i].FetchedScriptRule, results[i].FetchedScriptNoExec = fetchRule, fetchNoExec
 	}
