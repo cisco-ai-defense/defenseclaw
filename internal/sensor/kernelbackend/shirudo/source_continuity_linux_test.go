@@ -72,12 +72,14 @@ func TestSourceLossUnknownAfterContinuityLoss(t *testing.T) {
 			}
 		}, false, false},
 		// Truncated and written again past the offset between two reads:
-		// same inode, larger size, other bytes before the offset.
+		// same inode, larger size, other lines before the offset that end
+		// exactly where the read stopped, then a complete snapshot.
 		"truncated and regrown": {func(t *testing.T, path string, _ *bool) {
 			if err := os.Truncate(path, 0); err != nil {
 				t.Fatal(err)
 			}
-			appendLine(t, path, strings.Repeat(otherLine, 3)+shieldLine)
+			later := strings.ReplaceAll(otherLine+shieldLine, `"time_unix_nano":"1"`, `"time_unix_nano":"2"`)
+			appendLine(t, path, later+shieldLine)
 		}, false, false},
 		"removed": {func(t *testing.T, path string, _ *bool) {
 			if err := os.Remove(path); err != nil {
