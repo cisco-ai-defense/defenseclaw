@@ -22,6 +22,7 @@ func TestNormalize(t *testing.T) {
 	for in, want := range map[string]string{
 		"": OpenShell, "openshell": OpenShell, " OpenShell ": OpenShell,
 		"substrate": Substrate, "SUBSTRATE": Substrate,
+		"box": Box, " BOX ": Box,
 		"docker": "", "kata": "", "openshell2": "",
 	} {
 		if got := Normalize(in); got != want {
@@ -37,6 +38,9 @@ func TestDefaultIngressHost(t *testing.T) {
 	}
 	if got := DefaultIngressHost(OpenShell); got != OpenShellHostAlias {
 		t.Errorf("openshell = %q", got)
+	}
+	if got := DefaultIngressHost(Box); got != BoxHostAlias {
+		t.Errorf("box = %q", got)
 	}
 	if got := DefaultIngressHost(Substrate); got != "" {
 		t.Errorf("substrate = %q, want none", got)

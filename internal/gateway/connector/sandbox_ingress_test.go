@@ -62,6 +62,9 @@ func TestResolveIngressRefusals(t *testing.T) {
 		"openshell other host":     {Ingress: &SandboxIngress{Host: "gateway.example", Port: 1}},
 		"openshell https":          {Ingress: &SandboxIngress{Port: 1, Scheme: "https"}},
 		"openshell actor header":   {Ingress: &SandboxIngress{Port: 1, ActorHeader: true}},
+		"box other host":           {Ingress: &SandboxIngress{Runtime: sandboxruntime.Box, Host: "gateway.example", Port: 1}},
+		"box https":                {Ingress: &SandboxIngress{Runtime: sandboxruntime.Box, Port: 1, Scheme: "https"}},
+		"box actor header":         {Ingress: &SandboxIngress{Runtime: sandboxruntime.Box, Port: 1, ActorHeader: true}},
 		"bad scheme":               {Ingress: &SandboxIngress{Runtime: "substrate", Host: testSubstrateActorHost, Port: 1, Scheme: "ftp", ActorHeader: true}},
 		"substrate no host":        {Ingress: &SandboxIngress{Runtime: "substrate", Port: 443, ActorHeader: true}},
 		"substrate alias host":     {Ingress: &SandboxIngress{Runtime: "substrate", Host: "host.openshell.internal", Port: 443, ActorHeader: true}},
@@ -78,6 +81,44 @@ func TestResolveIngressRefusals(t *testing.T) {
 	} {
 		if in, err := target.ResolveIngress(); err == nil {
 			t.Errorf("%s: resolved %+v", name, in)
+		}
+	}
+}
+
+func TestResolveIngressBoxUsesItsOwnLocalAlias(t *testing.T) {
+	for _, host := range []string{"", sandboxruntime.BoxHostAlias} {
+		in, err := (SandboxRenderTarget{Ingress: &SandboxIngress{Runtime: sandboxruntime.Box, Host: host, Port: 18971}}).ResolveIngress()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if in.Runtime != sandboxruntime.Box || in.Host != sandboxruntime.BoxHostAlias ||
+			in.URL("/api/v1/hook") != "http://host.box.internal:18971/api/v1/hook" || in.Substrate() {
+			t.Fatalf("Box ingress = %+v", in)
+		}
+	}
+}
+
+func TestBoxRenderBakesLocalIngressForClaudeAndCodex(t *testing.T) {
+	for _, tc := range sandboxGoldenTargets {
+		if tc.connector != "claudecode" && tc.connector != "codex" {
+			continue
+		}
+		artifacts, err := tc.provider.SandboxArtifacts(SandboxRenderTarget{
+			Ingress: &SandboxIngress{Runtime: sandboxruntime.Box, Port: 18971}, AgentVersion: tc.version,
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.connector, err)
+		}
+		transport := string(sandboxFile(t, artifacts, SandboxHookDir+"/_sandbox.sh").Data)
+		if !strings.Contains(transport, `readonly DC_SANDBOX_INGRESS="host.box.internal:18971"`) ||
+			strings.Contains(transport, sandboxruntime.OpenShellHostAlias) ||
+			strings.Contains(transport, "OpenShell") ||
+			strings.Contains(transport, SandboxActorHeader) {
+			t.Fatalf("%s Box transport: has Box address=%t, OpenShell alias=%t, OpenShell mention=%t, actor header=%t", tc.connector,
+				strings.Contains(transport, `readonly DC_SANDBOX_INGRESS="host.box.internal:18971"`),
+				strings.Contains(transport, sandboxruntime.OpenShellHostAlias),
+				strings.Contains(transport, "OpenShell"),
+				strings.Contains(transport, SandboxActorHeader))
 		}
 	}
 }

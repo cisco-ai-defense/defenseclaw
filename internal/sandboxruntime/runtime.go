@@ -44,13 +44,15 @@ const OpenShellHostAlias = "host.openshell.internal"
 // BoxHostAlias is the Box gateway's name for the user's machine.
 const BoxHostAlias = "host.box.internal"
 
-// Normalize returns the runtime runtime names, with "" meaning OpenShell
+// Normalize returns known runtime names, with "" meaning OpenShell
 // (every sandbox before Agent Substrate support was one), or "" for a name
 // DefenseClaw does not know.
 func Normalize(runtime string) string {
 	switch strings.ToLower(strings.TrimSpace(runtime)) {
 	case "", OpenShell:
 		return OpenShell
+	case Box:
+		return Box
 	case Substrate:
 		return Substrate
 	}
@@ -58,12 +60,14 @@ func Normalize(runtime string) string {
 }
 
 // DefaultIngressHost is the hook ingress host of a runtime's sandboxes when
-// the render target names none: OpenShellHostAlias for OpenShell. A
-// Substrate actor reaches the gateway's actor Service, which the cluster's
-// configuration names, so Substrate has no default ("").
+// the render target names none. OpenShell and Box use their local aliases;
+// a Substrate actor reaches the gateway's named actor Service.
 func DefaultIngressHost(runtime string) string {
-	if Normalize(runtime) == OpenShell {
+	switch Normalize(runtime) {
+	case OpenShell:
 		return OpenShellHostAlias
+	case Box:
+		return BoxHostAlias
 	}
 	return ""
 }
