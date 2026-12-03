@@ -64,7 +64,7 @@ func TestRouteOnlyManagedAdminRulesTellAccountsApart(t *testing.T) {
 			t.Fatalf("%s: the route-only caller has no verified matcher: %+v", uid, caller)
 		}
 		body := []byte(`{"model":"claude-sonnet-4-5","max_tokens":16,"messages":[{"role":"user","content":"` + prompt + `"}]}`)
-		_, out, _ := f.srv.decide(r, f.cfg, "claudecode", "/v1/messages", config.RoutingAPIMessages, f.cfg.Routing.RouteOnly.Upstreams["claudecode"], engine.CredentialAPIKey, nil, body, caller, profiles)
+		_, out, _, _ := f.srv.decide(r, f.cfg, "claudecode", "/v1/messages", config.RoutingAPIMessages, f.cfg.Routing.RouteOnly.Upstreams["claudecode"], engine.CredentialAPIKey, nil, body, caller, profiles)
 		return out
 	}
 

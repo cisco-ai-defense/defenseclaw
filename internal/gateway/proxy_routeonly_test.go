@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -30,14 +31,15 @@ import (
 )
 
 type routeOnlyFixture struct {
-	srv               *routeOnlyServer
-	cfg               *config.Config
-	token             string
-	origHits, altHits int32
-	origBody, altBody []byte
-	origHdr, altHdr   http.Header
-	altStatus         int
-	orig, alt         *httptest.Server
+	srv                               *routeOnlyServer
+	cfg                               *config.Config
+	token                             string
+	origHits, altHits                 int32
+	origBody, altBody                 []byte
+	origHdr, altHdr                   http.Header
+	altStatus                         int
+	origRouterHeader, altRouterHeader string
+	orig, alt                         *httptest.Server
 }
 
 func newRouteOnlyFixture(t *testing.T) *routeOnlyFixture {
@@ -47,6 +49,9 @@ func newRouteOnlyFixture(t *testing.T) *routeOnlyFixture {
 		atomic.AddInt32(&f.origHits, 1)
 		f.origBody, _ = io.ReadAll(r.Body)
 		f.origHdr = r.Header.Clone()
+		if f.origRouterHeader != "" {
+			w.Header().Set("X-Semantic-Router", f.origRouterHeader)
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "event: message_start\ndata: {}\n\n")
 		w.(http.Flusher).Flush()
@@ -57,6 +62,9 @@ func newRouteOnlyFixture(t *testing.T) *routeOnlyFixture {
 		atomic.AddInt32(&f.altHits, 1)
 		f.altBody, _ = io.ReadAll(r.Body)
 		f.altHdr = r.Header.Clone()
+		if f.altRouterHeader != "" {
+			w.Header().Set("X-Semantic-Router", f.altRouterHeader)
+		}
 		w.WriteHeader(f.altStatus)
 		_, _ = io.WriteString(w, `{"type":"message"}`)
 	}))
@@ -219,6 +227,80 @@ func TestRouteOnlyUnroutedIsByteExactAndStreams(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "message_stop") || f.origHdr.Get("X-Api-Key") != "sk-ant-agent" || f.origHdr.Get(routeTokenHeader) != "" || f.origHdr.Get("X-Custom-Agent") == "" {
 		t.Fatalf("stream or headers wrong: %q hdr=%v", rec.Body.String(), f.origHdr)
+	}
+	if got := rec.Header().Values("X-Semantic-Router"); len(got) != 0 {
+		t.Fatalf("unrouted response header = %q, want none", got)
+	}
+}
+
+func TestRouteOnlyUnmatchedHasNoRouterHeader(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(strconv.FormatBool(stream), func(t *testing.T) {
+			f := newRouteOnlyFixture(t)
+			body := messagesBody("hello there")
+			body["stream"] = stream
+			rec := f.post(t, "/r/claudecode/v1/messages", body, nil)
+			if rec.Code != http.StatusOK || atomic.LoadInt32(&f.origHits) != 1 || atomic.LoadInt32(&f.altHits) != 0 {
+				t.Fatalf("unmatched: status=%d original=%d routed=%d", rec.Code, f.origHits, f.altHits)
+			}
+			if got := rec.Header().Values("X-Semantic-Router"); len(got) != 0 {
+				t.Fatalf("unmatched response header = %q, want none", got)
+			}
+		})
+	}
+}
+
+func TestRouteOnlyUnroutedDecisionsHaveNoRouterHeader(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		prob   float64
+	}{
+		{name: "low confidence", status: http.StatusOK, prob: 0.3},
+		{name: "classifier failure", status: http.StatusServiceUnavailable, prob: 0.9},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(tc.name+"/stream="+strconv.FormatBool(stream), func(t *testing.T) {
+				f := newRouteOnlyFixture(t)
+				var calls int32
+				classifier := systemOneServer(t, "code", tc.prob, tc.status, &calls)
+				t.Cleanup(classifier.Close)
+				off := false
+				f.cfg.Routing.Classifier = config.RoutingClassifierSystemOne
+				f.cfg.Routing.MinConfidence = 0.6
+				f.cfg.Routing.Categories = map[string]string{"code": "haiku"}
+				f.cfg.Routing.SystemOne = &config.RoutingSystemOneConfig{UseDecisionModel: &off, BaseURL: classifier.URL, Model: "s1", TimeoutMs: 300}
+				f.srv.router = newEngineRouter(f.cfg, nil, "")
+				body := messagesBody("quick question")
+				body["stream"] = stream
+				rec := f.post(t, "/r/claudecode/v1/messages", body, nil)
+				if rec.Code != http.StatusOK || atomic.LoadInt32(&calls) != 1 || atomic.LoadInt32(&f.origHits) != 1 || atomic.LoadInt32(&f.altHits) != 0 {
+					t.Fatalf("status=%d classifier=%d original=%d routed=%d", rec.Code, calls, f.origHits, f.altHits)
+				}
+				if got := rec.Header().Values("X-Semantic-Router"); len(got) != 0 {
+					t.Fatalf("unrouted response header = %q, want none", got)
+				}
+			})
+		}
+	}
+}
+
+func TestRouteOnlyGatewayRouterHeaderOverridesUpstream(t *testing.T) {
+	for _, fallback := range []bool{false, true} {
+		t.Run(strconv.FormatBool(fallback), func(t *testing.T) {
+			f := newRouteOnlyFixture(t)
+			f.altRouterHeader = "upstream-value"
+			f.origRouterHeader = "upstream-value"
+			want := "routed"
+			if fallback {
+				f.altStatus = http.StatusServiceUnavailable
+				want = "fallback"
+			}
+			rec := f.post(t, "/r/claudecode/v1/messages", messagesBody("quick question"), nil)
+			if rec.Code != http.StatusOK || !slices.Equal(rec.Header().Values("X-Semantic-Router"), []string{want}) {
+				t.Fatalf("status=%d router header=%q, want %q", rec.Code, rec.Header().Values("X-Semantic-Router"), want)
+			}
+		})
 	}
 }
 
