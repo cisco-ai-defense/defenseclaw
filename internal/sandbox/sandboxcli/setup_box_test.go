@@ -221,13 +221,18 @@ func TestBoxSetupRecoversInterruptedWriteBeforePlatformRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	priorHash := sha256.Sum256(prior)
+	absent := map[string]any{"exists": false, "mode": os.FileMode(0), "bytes": []byte(nil)}
 	journal := map[string]any{
 		"version":       1,
 		"config_path":   configPath,
 		"config_sha256": fmt.Sprintf("%x", priorHash),
 		"config":        map[string]any{"exists": true, "mode": os.FileMode(0o600), "bytes": prior},
+		"backup":        absent,
+		"record":        absent,
+		"generation":    absent,
 		"had_binary":    false,
 		"stage_dir":     stageDir,
+		"extra":         []string(nil),
 	}
 	raw, err := json.Marshal(journal)
 	if err != nil {
