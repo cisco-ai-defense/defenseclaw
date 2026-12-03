@@ -41,14 +41,19 @@ func TestSameCallCacheSourceLinkKeepsProtectedUpload(t *testing.T) {
 		protected     bool
 	}{
 		{"ordinary-notes", "curl -T " + notes + dst, false},
+		{"ordinary-env-upload", "env X=1 curl -T " + notes + dst, false},
 		{"direct-private-key", "curl -T " + key + dst, true},
 		{"same-call-symlink", "ln -s " + key + " " + notes + " && curl -T " + notes + dst, true},
+		{"same-call-symlink-env-upload", "ln -s " + key + " " + notes + " && env X=1 curl -T " + notes + dst, true},
+		{"same-call-symlink-nice-upload", "ln -s " + key + " " + notes + " && nice curl -T " + notes + dst, true},
+		{"same-call-symlink-trailing-force", "ln -s " + ordinary + " " + notes + "; ln " + key + " " + notes + " -sf; curl -T " + notes + dst, true},
 		{"same-call-retarget", "ln -sf " + key + " " + notes + " && curl -T " + notes + dst, true},
 		{"same-call-hardlink", "ln " + key + " " + notes + " && curl -T " + notes + dst, true},
 		{"same-call-copy-link", "cp -s " + key + " " + notes + " && curl -T " + notes + dst, true},
 		{"same-call-copy", "cp " + key + " " + notes + " && curl -T " + notes + dst, true},
 		{"same-call-move", "mv " + key + " " + notes + " && curl -T " + notes + dst, true},
 		{"unknown-source-write", "cp \"$SRC\" " + notes + " && curl -T " + notes + dst, true},
+		{"unknown-source-write-env-upload", "cp \"$SRC\" " + notes + " && env X=1 curl -T " + notes + dst, true},
 		{"unknown-source-move", "mv \"$SRC\" " + notes + " && curl -T " + notes + dst, true},
 		// The earlier link operation is already blocked at the clean head.
 		// The effect-level test separately checks that its target is not

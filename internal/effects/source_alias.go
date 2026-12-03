@@ -11,7 +11,7 @@ import (
 // carrySameCallLinkSources makes a later read of a link created by this
 // call read its target. A link operation alone does not read that target.
 // The pass keeps the original effects and adds only source evidence.
-func carrySameCallLinkSources(result Result, maxEffects int) Result {
+func carrySameCallLinkSources(result Result, opts Options, command string) Result {
 	if len(result.Effects) == 0 {
 		return result
 	}
@@ -26,6 +26,15 @@ func carrySameCallLinkSources(result Result, maxEffects int) Result {
 		return p
 	}
 	aliases := make(map[string]string)
+	maxEffects := opts.maxEffects()
+	type operation struct {
+		command int
+		program string
+		depth   int
+		span    [2]int
+	}
+	op := func(o Origin) operation { return operation{o.Command, o.Program, o.Depth, o.Span} }
+	aliasReads := make(map[operation][]int)
 	oldToNew := make([]int, len(result.Effects)+1)
 	out := make([]Effect, 0, len(result.Effects))
 	var pending Effect
@@ -45,10 +54,33 @@ func carrySameCallLinkSources(result Result, maxEffects int) Result {
 		}
 		if hasPending && e.Kind == KindLink && !e.LinkTarget &&
 			pending.Origin.Command == e.Origin.Command && pending.Origin.Program == e.Origin.Program &&
-			pending.Origin.Depth == e.Origin.Depth && pending.TargetState == TargetStateKnown &&
+			pending.Origin.Depth == e.Origin.Depth &&
 			pending.RoleState == RoleStateKnown && e.RoleState == RoleStateKnown {
-			if name, target := key(e.Target.Path), key(pending.Target.Path); name != "" && target != "" {
-				aliases[name] = target
+			if name := key(e.Target.Path); name != "" {
+				target := key(pending.Target.Path)
+				if target == "" && pending.Target.Spelling != "" {
+					placed := opts
+					if _, symbolic := staticLinkFlags(command, e.Origin); symbolic {
+						placed.CWD = parentDir(name, result.Flavor)
+					}
+					if abs, ok, _ := placePath(pending.Target.Spelling, placed); ok {
+						target = key(abs)
+					} else if result.Flavor == FlavorPOSIX && strings.HasPrefix(placed.CWD, "/") &&
+						!strings.HasPrefix(pending.Target.Spelling, "/") &&
+						!strings.HasPrefix(pending.Target.Spelling, "~") &&
+						!strings.ContainsAny(pending.Target.Spelling, "$*?[]{}'\"`") {
+						// A literal .. may make a generic path operand uncertain
+						// because an earlier component could be a link. Keep its
+						// lexical target as additional source evidence.
+						target = key(path.Join(placed.CWD, pending.Target.Spelling))
+					}
+				}
+				if target != "" {
+					forced, _ := staticLinkFlags(command, e.Origin)
+					if _, exists := aliases[name]; !exists || forced {
+						aliases[name] = target
+					}
+				}
 			}
 		}
 		hasPending = false
@@ -66,7 +98,15 @@ func carrySameCallLinkSources(result Result, maxEffects int) Result {
 		resolve := func(p string) string {
 			p = key(p)
 			for j := 0; j < 8; j++ {
-				next := aliases[p]
+				var next string
+				longest := -1
+				for name, target := range aliases {
+					if p == name || strings.HasPrefix(p, name+"/") {
+						if len(name) > longest {
+							longest, next = len(name), target+strings.TrimPrefix(p, name)
+						}
+					}
+				}
 				if next == "" || next == p {
 					break
 				}
@@ -81,11 +121,26 @@ func carrySameCallLinkSources(result Result, maxEffects int) Result {
 						result.addUnknown(ReasonLimit)
 						return result
 					}
-					read := e
-					read.Target.Path = source
-					read.Target.Spelling = source
-					out = append(out, read)
+					// Keep the alias as an extra reading; the original effect
+					// index becomes the target reading so a later copy or send
+					// using SourceEffect still carries target provenance.
+					out = append(out, e)
+					e.Target.Path = source
+					e.Target.Spelling = source
+					aliasReads[op(e.Origin)] = append(aliasReads[op(e.Origin)], len(out)+1)
 				}
+			}
+		}
+		// The extractor can leave a copy's Data empty when its source was
+		// spelled through a link made earlier in this call. Join the copy
+		// to that same operation's proven alias reads, and no other reads.
+		if (e.Kind == KindWrite || e.Kind == KindAppend) &&
+			(e.Origin.Program == "cp" || e.Origin.Program == "mv" || e.Origin.Program == "install") {
+			for _, read := range aliasReads[op(e.Origin)] {
+				if e.Data == nil {
+					e.Data = &Data{Kind: DataFile}
+				}
+				e.Data.Sources = append(e.Data.Sources, Source{Kind: SourceEffect, Effect: read})
 			}
 		}
 		if e.Data != nil && (e.Kind == KindNetworkSend || e.Kind == KindWrite || e.Kind == KindAppend) {
@@ -113,4 +168,39 @@ func carrySameCallLinkSources(result Result, maxEffects int) Result {
 	}
 	result.Effects = out
 	return result
+}
+
+// staticLinkFlags only trusts literal options in the command that emitted
+// this link. An unforced ln cannot replace an existing link. A symbolic
+// target is relative to the link's parent; a hard-link target is relative to
+// the command's working directory.
+func staticLinkFlags(command string, origin Origin) (force, symbolic bool) {
+	if origin.Program != "ln" && origin.Program != "cp" || origin.Span[0] < 0 ||
+		origin.Span[1] > len(command) || origin.Span[0] >= origin.Span[1] {
+		return false, false
+	}
+	words := strings.Fields(command[origin.Span[0]:origin.Span[1]])
+	for i, word := range words {
+		if path.Base(word) != origin.Program {
+			continue
+		}
+		for _, flag := range words[i+1:] {
+			if flag == "--" {
+				return force, symbolic
+			}
+			if !strings.HasPrefix(flag, "-") {
+				continue
+			}
+			if flag == "--force" {
+				force = true
+			} else if flag == "--symbolic" {
+				symbolic = true
+			} else if !strings.HasPrefix(flag, "--") {
+				force = force || strings.Contains(flag[1:], "f")
+				symbolic = symbolic || strings.Contains(flag[1:], "s")
+			}
+		}
+		break
+	}
+	return force, symbolic
 }

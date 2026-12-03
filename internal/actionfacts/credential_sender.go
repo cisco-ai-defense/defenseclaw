@@ -443,10 +443,32 @@ func unprovedWriteToCurlSource(facts Facts, senderID int64, source, cwd string) 
 	if !ok {
 		return false
 	}
+	// canonicalCurlSourcePath folds case to classify credential-shaped
+	// names. The filesystem identity of a source must retain case on POSIX.
+	literal := strings.ReplaceAll(strings.TrimSpace(source), `\`, "/")
+	for _, prefix := range []string{"~/", "$HOME/", "${HOME}/"} {
+		if strings.HasPrefix(literal, prefix) {
+			literal = path.Join(facts.ActiveHome, strings.TrimPrefix(literal, prefix))
+			break
+		}
+	}
+	if len(literal) > 2 && literal[1] == ':' {
+		literal = literal[2:]
+	}
+	if !strings.HasPrefix(literal, "/") {
+		if !strings.HasPrefix(cwd, "/") {
+			return false
+		}
+		literal = path.Join(cwd, literal)
+	}
+	literal = path.Clean(literal)
+	if !strings.EqualFold(literal, file) {
+		return false
+	}
 	writers := make(map[int64]struct{})
 	for _, candidate := range facts.Paths {
 		if candidate.Access != PathAccessWrite && candidate.Access != PathAccessAppend ||
-			candidate.Normalized != file || candidate.CommandID == senderID {
+			candidate.Normalized != literal || candidate.CommandID == senderID {
 			continue
 		}
 		writers[candidate.CommandID] = struct{}{}
