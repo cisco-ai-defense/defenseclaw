@@ -151,6 +151,24 @@ class OpenSessionHookDuringRemovalTest(unittest.TestCase):
             self.assertEqual(len(attempts), cmd_uninstall._DATA_DIR_REMOVAL_ATTEMPTS)
             self.assertIn("could not remove data directory", str(raised.exception))
 
+    def test_entry_goes_on_the_last_allowed_removal_attempt(self):
+        entry = object()
+        attempts = []
+
+        def busy_then_free(_entry):
+            attempts.append(1)
+            if len(attempts) < cmd_uninstall._DATA_DIR_REMOVAL_ATTEMPTS:
+                raise OSError(errno.ENOTEMPTY, "writer still active")
+
+        with (
+            patch.object(cmd_uninstall, "_remove_tree_entry", side_effect=busy_then_free),
+            patch.object(cmd_uninstall.time, "sleep") as sleep,
+        ):
+            gone = cmd_uninstall._remove_tree_entry_retrying(entry, lambda: False)
+        self.assertFalse(gone)
+        self.assertEqual(len(attempts), cmd_uninstall._DATA_DIR_REMOVAL_ATTEMPTS)
+        self.assertEqual(sleep.call_count, cmd_uninstall._DATA_DIR_REMOVAL_ATTEMPTS - 1)
+
     def test_an_error_that_is_not_a_late_write_is_not_retried(self):
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = _data_dir(tmp)

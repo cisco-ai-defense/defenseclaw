@@ -756,6 +756,18 @@ def _stat_is_reparse(info: os.stat_result) -> bool:
     )
 
 
+def _long_path(path: str) -> str:
+    """Use the Win32 extended-length form for an absolute removal path."""
+    if os.name != "nt":
+        return path
+    absolute = os.path.abspath(path)
+    if absolute.startswith("\\\\?\\"):
+        return absolute
+    if absolute.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + absolute[2:]
+    return "\\\\?\\" + absolute
+
+
 def _set_venv_aside(path: str) -> str:
     """Rename the virtual environment to a tombstone beside it; return the tombstone (GAP-2624).
 
@@ -764,18 +776,17 @@ def _set_venv_aside(path: str) -> str:
     it. Removed file by file, a held file in .venv\\Lib stopped the walk after
     the packages listed before it, and the launchers ran a broken CLI.
     """
-    tombstone = os.path.join(os.path.dirname(path), f".venv.dc-removed-{os.urandom(4).hex()}")
-    try:
-        os.rename(path, tombstone)
-    except PermissionError as error:
-        if getattr(error, "winerror", None) != _ERROR_ACCESS_DENIED or _delete_denied(path):
-            raise
-        # A held file inside makes the rename fail with access denied too; this
-        # account may delete the folder, so the venv is in use, not denied.
-        raise PermissionError(
-            error.errno, "a file in it is in use by another program", path, _ERROR_SHARING_VIOLATION
-        ) from error
-    return tombstone
+    for _ in range(32):
+        # Keep the name no longer than .venv, even when long paths are disabled.
+        tombstone = os.path.join(os.path.dirname(path), f".v{os.urandom(2).hex()[:3]}")
+        if os.path.lexists(_long_path(tombstone)):
+            continue
+        try:
+            os.rename(_long_path(path), _long_path(tombstone))
+        except FileExistsError:
+            continue
+        return tombstone
+    raise FileExistsError("could not choose an unused virtual environment tombstone", path)
 
 
 def _check_same_folder(path: str, identity: tuple[int, int], label: str) -> None:
@@ -786,7 +797,7 @@ def _check_same_folder(path: str, identity: tuple[int, int], label: str) -> None
     folder between two entries would send every later removal there. Raises
     FileNotFoundError when the folder is gone.
     """
-    now = os.lstat(path)
+    now = os.lstat(_long_path(path))
     if (now.st_dev, now.st_ino) != identity or _stat_is_reparse(now):
         raise _DataFolderReplacedError(f"{label} {path} was replaced while it was being removed: stopped")
 
@@ -809,13 +820,13 @@ def _remove_tree(
     entry, and before the folder itself, the folder must still be the one
     with identity (the one it is now, without it): _check_same_folder.
     """
-    info = os.lstat(path)
+    info = os.lstat(_long_path(path))
     if _stat_is_reparse(info):
         raise ValueError(f"refusing reparse-point data root: {path}")
     if identity is None:
         identity = (info.st_dev, info.st_ino)
     _check_same_folder(path, identity, label)
-    with os.scandir(path) as entries:
+    with os.scandir(_long_path(path)) as entries:
         children = list(entries)
     marker_names = marker_names or set()
     skip = skip or set()
@@ -825,30 +836,37 @@ def _remove_tree(
         for entry in children:
             if _removal_pass(entry.name, marker_names) != removal_pass:
                 continue
-            if _norm(entry.path) in skip:
+            child = os.path.join(path, entry.name)
+            if _norm(child) in skip:
                 continue
             _check_same_folder(path, identity, label)
+            child_io = _long_path(child)
             try:
-                if _is_reparse(entry.path):
+                if _is_reparse(child_io):
                     if entry.is_dir(follow_symlinks=False):
-                        remove_clearing_readonly(entry.path, os.rmdir)
+                        remove_clearing_readonly(child_io, os.rmdir)
                     else:
-                        remove_clearing_readonly(entry.path, os.unlink)
+                        remove_clearing_readonly(child_io, os.unlink)
                 elif removal_pass == 2 and entry.is_dir(follow_symlinks=False):
-                    _remove_tree(_set_venv_aside(entry.path), skip=skip)
+                    _remove_tree(_set_venv_aside(child), skip=skip)
                 elif entry.is_dir(follow_symlinks=False):
-                    _remove_tree(entry.path, skip=skip)
+                    _remove_tree(child, skip=skip)
                 else:
-                    remove_clearing_readonly(entry.path, os.unlink)
+                    remove_clearing_readonly(child_io, os.unlink)
             except FileNotFoundError:
-                # Another program removed this entry after the scan: it is
-                # gone, so go on. Only this folder gone (the check above or
-                # below raises) ends the walk; _retry reads that as done.
+                # A long-path error can also be FileNotFoundError. Only an
+                # entry absent through the extended-length path has vanished.
+                try:
+                    os.lstat(child_io)
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise
                 continue
     if any(_contains(_norm(path), kept) for kept in skip):
         return
     _check_same_folder(path, identity, label)
-    remove_clearing_readonly(path, os.rmdir)
+    remove_clearing_readonly(_long_path(path), os.rmdir)
 
 
 def _contains(parent: str, child: str) -> bool:

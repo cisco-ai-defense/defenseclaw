@@ -20,6 +20,11 @@ import venv
 from pathlib import Path
 
 
+def _io_path(path: str | Path) -> str:
+    absolute = os.path.abspath(os.fspath(path))
+    return "\\\\?\\" + absolute if os.name == "nt" else absolute
+
+
 class DeferredInterpreterRemovalCommandTests(unittest.TestCase):
     def test_after_exit_renames_the_uv_folder_before_removing_it(self) -> None:
         # GAP-1647: rd /s of .uv in place ran for tens of seconds and deleted
@@ -221,6 +226,7 @@ class DeferredHelperResultFileTests(unittest.TestCase):
         after_remove=None,
         rename_held_refused: bool = True,
         name_order: bool = False,
+        before_tree=None,
     ) -> dict:
         """Run main(). before_rmdir(path) runs before every rmdir, on_sleep() at every pause,
         after_remove(path) after every file or folder the helper removed.
@@ -277,34 +283,42 @@ class DeferredHelperResultFileTests(unittest.TestCase):
             encoding="utf-8",
         )
         real_unlink = os.unlink
+        def logical(path):
+            raw = os.fspath(path)
+            if raw.startswith("\\\\?\\UNC\\"):
+                raw = "\\\\" + raw[8:]
+            elif raw.startswith("\\\\?\\"):
+                raw = raw[4:]
+            return Path(raw)
+
         # Where the held file is now: a rename of a folder that holds it moves it.
         held_at = [held]
 
         def unlink(path, *args, **kwargs):
-            if held_at[0] is not None and Path(path) == held_at[0]:
+            if held_at[0] is not None and logical(path) == held_at[0]:
                 raise PermissionError(13, "The process cannot access the file", str(path))
             real_unlink(path, *args, **kwargs)
             if after_remove is not None:
-                after_remove(Path(path))
+                after_remove(logical(path))
 
         real_rename = os.rename
 
         def rename(src, dst, *args, **kwargs):
-            inside = held_at[0] is not None and held_at[0].is_relative_to(Path(src))
+            inside = held_at[0] is not None and held_at[0].is_relative_to(logical(src))
             if inside and rename_held_refused:
                 raise PermissionError(13, "Access is denied", str(src))
             real_rename(src, dst, *args, **kwargs)
             if inside:
-                held_at[0] = Path(dst) / held_at[0].relative_to(Path(src))
+                held_at[0] = logical(dst) / held_at[0].relative_to(logical(src))
 
         real_rmdir = os.rmdir
 
         def rmdir(path, *args, **kwargs):
             if before_rmdir is not None:
-                before_rmdir(Path(path))
+                before_rmdir(logical(path))
             real_rmdir(path, *args, **kwargs)
             if after_remove is not None:
-                after_remove(Path(path))
+                after_remove(logical(path))
 
         real_scandir = os.scandir
 
@@ -325,6 +339,15 @@ class DeferredHelperResultFileTests(unittest.TestCase):
                 listed.sort(key=lambda entry: entry.name.upper())
             return _Listed(sorted(listed, key=lambda entry: entry.name != ".venv") if venv_first else listed)
 
+        real_remove_tree = helper._remove_tree  # noqa: SLF001
+        tree_started = [False]
+
+        def remove_tree(path, **kwargs):
+            if before_tree is not None and not tree_started[0]:
+                tree_started[0] = True
+                before_tree(Path(path))
+            return real_remove_tree(path, **kwargs)
+
         kernel32 = MagicMock()
         kernel32.WaitForSingleObject.side_effect = lambda *_args: (on_wait(status_path) if on_wait else None) or 0
         with (
@@ -339,6 +362,7 @@ class DeferredHelperResultFileTests(unittest.TestCase):
             patch.object(helper.os, "rmdir", side_effect=rmdir),
             patch.object(helper.os, "rename", side_effect=rename),
             patch.object(helper.os, "scandir", side_effect=scandir),
+            patch.object(helper, "_remove_tree", side_effect=remove_tree),
         ):
             helper.main()
         return json.loads(status_path.read_text(encoding="utf-8"))
@@ -537,6 +561,155 @@ class DeferredHelperResultFileTests(unittest.TestCase):
         held.write_bytes(b"MZ")
         return site, held
 
+    @unittest.skipUnless(os.name == "nt", "Windows path-length behavior")
+    def test_venv_deepest_file_removes_with_long_paths_disabled(self) -> None:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\FileSystem") as key:
+            self.assertEqual(winreg.QueryValueEx(key, "LongPathsEnabled")[0], 0)
+        for length in (235, 250, 265):
+            with self.subTest(deepest_file_length=length):
+                root = Path(tempfile.mkdtemp(prefix="dc-uninstall-length-"))
+                try:
+                    site = root / "data" / ".venv" / "Lib" / "site-packages"
+                    folder = site / ("n" * 80)
+                    os.makedirs(_io_path(folder))
+                    leaf = folder / ("f" * (length - len(str(folder)) - 1))
+                    with open(_io_path(leaf), "wb") as stream:
+                        stream.write(b"x")
+                    self.assertEqual(len(str(leaf)), length)
+                    result = self._run(root)
+                    self.assertEqual(result, {"status": "succeeded"})
+                    self.assertFalse((root / "data").exists())
+                finally:
+                    shutil.rmtree(_io_path(root))
+
+    def test_venv_tombstone_stays_short_and_retries_a_collision(self) -> None:
+        from unittest.mock import patch
+
+        from defenseclaw.commands import windows_uninstall_helper as helper
+
+        with tempfile.TemporaryDirectory() as tmp:
+            venv_dir = Path(tmp) / ".venv"
+            venv_dir.mkdir()
+            (Path(tmp) / ".vabc").mkdir()
+            with patch.object(helper.os, "urandom", side_effect=[bytes.fromhex("abc0"), bytes.fromhex("def0")]):
+                renamed = helper._set_venv_aside(str(venv_dir))  # noqa: SLF001
+            self.assertEqual(Path(renamed).name, ".vdef")
+            self.assertTrue(Path(renamed).is_dir())
+            self.assertFalse(venv_dir.exists())
+
+    def test_venv_rename_access_denied_is_reported_as_denied(self) -> None:
+        from unittest.mock import patch
+
+        from defenseclaw.commands import windows_uninstall_helper as helper
+
+        with tempfile.TemporaryDirectory() as tmp:
+            venv_dir = Path(tmp) / ".venv"
+            venv_dir.mkdir()
+            denied = PermissionError(13, "access denied", str(venv_dir))
+            denied.winerror = 5
+            with patch.object(helper.os, "rename", side_effect=denied):
+                with self.assertRaises(PermissionError) as raised:
+                    helper._set_venv_aside(str(venv_dir))  # noqa: SLF001
+            with patch.object(helper, "_delete_denied", return_value=True):
+                reason, _remedy = helper._held_reason(raised.exception)  # noqa: SLF001
+            self.assertEqual(reason, "cannot be removed by your account (Windows denied access)")
+
+    def test_file_not_found_for_an_entry_still_present_is_not_ignored(self) -> None:
+        from unittest.mock import patch
+
+        from defenseclaw.commands import windows_uninstall_helper as helper
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "data"
+            root.mkdir()
+            entry = root / "present"
+            entry.write_bytes(b"x")
+            real_unlink = os.unlink
+
+            def refuse(path, *args, **kwargs):
+                if os.fspath(path) == _io_path(entry):
+                    raise FileNotFoundError(2, "path not found", str(path))
+                return real_unlink(path, *args, **kwargs)
+
+            with patch.object(helper.os, "unlink", side_effect=refuse):
+                with self.assertRaises(FileNotFoundError):
+                    helper._remove_tree(str(root))  # noqa: SLF001
+            self.assertTrue(entry.exists())
+
+    def test_folder_replaced_after_its_last_entry_is_not_removed(self) -> None:
+        from unittest.mock import patch
+
+        from defenseclaw.commands import windows_uninstall_helper as helper
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "data"
+            root.mkdir()
+            (root / "old").write_bytes(b"x")
+            moved = Path(tmp) / "moved"
+            real_unlink = os.unlink
+
+            def remove_then_replace(path, *args, **kwargs):
+                real_unlink(path, *args, **kwargs)
+                if Path(path).name == "old":
+                    os.rename(root, moved)
+                    root.mkdir()
+                    (root / "new").write_bytes(b"x")
+
+            with patch.object(helper.os, "unlink", side_effect=remove_then_replace):
+                with self.assertRaises(helper._DataFolderReplacedError):  # noqa: SLF001
+                    helper._remove_tree(str(root))  # noqa: SLF001
+            self.assertTrue((root / "new").is_file())
+
+    def test_folder_replaced_after_first_stat_is_not_scanned(self) -> None:
+        from unittest.mock import patch
+
+        from defenseclaw.commands import windows_uninstall_helper as helper
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "data"
+            root.mkdir()
+            moved = Path(tmp) / "moved"
+            real_lstat = os.lstat
+            real_scandir = os.scandir
+            first = [True]
+
+            def stat_then_replace(path, *args, **kwargs):
+                info = real_lstat(path, *args, **kwargs)
+                if first[0] and os.fspath(path) == _io_path(root):
+                    first[0] = False
+                    os.rename(root, moved)
+                    root.mkdir()
+                return info
+
+            with (
+                patch.object(helper.os, "lstat", side_effect=stat_then_replace),
+                patch.object(helper.os, "scandir", wraps=real_scandir) as scanned,
+            ):
+                with self.assertRaises(helper._DataFolderReplacedError):  # noqa: SLF001
+                    helper._remove_tree(str(root))  # noqa: SLF001
+            scanned.assert_not_called()
+
+    def test_initial_data_identity_is_passed_into_the_walk(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / "data"
+            moved = root / "moved"
+
+            def replace_before_walk(path: Path) -> None:
+                self.assertEqual(path, data_dir)
+                os.rename(data_dir, moved)
+                data_dir.mkdir()
+                (data_dir / "config.yaml").write_text("new install", encoding="utf-8")
+
+            result = self._run(root, before_tree=replace_before_walk)
+            replacement_kept = (data_dir / "config.yaml").is_file()
+            original_kept = (moved / ".venv" / "Scripts" / "defenseclaw.exe").is_file()
+        self.assertEqual(result["status"], "failed")
+        self.assertTrue(replacement_kept)
+        self.assertTrue(original_kept)
+
     def test_held_file_in_the_venv_keeps_it_whole_and_the_rerun_step_true(self) -> None:
         # GAP-2624: the walk removed click and stopped at the held module; the
         # launchers stayed and the result said to run the uninstall again
@@ -569,7 +742,7 @@ class DeferredHelperResultFileTests(unittest.TestCase):
             shim_kept = (root / "bin" / "defenseclaw.cmd").exists()
         self.assertEqual(result["status"], "failed")
         self.assertEqual(len(left), 1)
-        self.assertTrue(left[0].startswith(".venv.dc-removed-"), left)
+        self.assertRegex(left[0], r"^\.v[0-9a-f]{3}$")
         self.assertFalse(shim_kept)
         detail = result["detail"]
         self.assertIn(f'remove the folder: in Command Prompt, run rd /s /q "{os.path.normcase(data_dir)}".', detail)
@@ -622,7 +795,7 @@ class DeferredHelperResultFileTests(unittest.TestCase):
                 loader.wait(timeout=30)
         self.assertEqual(result["status"], "failed")
         self.assertEqual(len(left), 1)
-        self.assertTrue(left[0].startswith(".venv.dc-removed-"), left)
+        self.assertRegex(left[0], r"^\.v[0-9a-f]{3}$")
         self.assertFalse(shim_kept)
         self.assertIn(
             "_core.pyd is in use by another program. Close that program, then remove the folder", result["detail"]
@@ -740,7 +913,7 @@ class PrintedStepTests(unittest.TestCase):
         self.assertIn(f'remove the folder: in Command Prompt, run rd /s /q "{data_dir}".', detail)
 
     def test_launcher_folder_the_shells_would_expand_gets_no_command_with_its_path(self) -> None:
-        for name in ("%USERNAME%", "a$HOME", "tick`n"):
+        for name in ("%USERNAME%", "a$HOME", "tick`n", "curly\u201cquote", "curly\u201dquote", "curly\u201equote"):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 install_root = os.path.join(tmp, name)
                 os.mkdir(install_root)
