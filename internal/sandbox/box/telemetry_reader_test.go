@@ -16,7 +16,11 @@ import (
 
 func telemetryFixture(t *testing.T) *os.File {
 	t.Helper()
-	f, err := os.OpenFile(filepath.Join(t.TempDir(), "records.jsonl"), os.O_CREATE|os.O_RDWR, 0o600)
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "records.jsonl"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,6 +140,40 @@ func TestBoxTelemetryReaderRequiresPrivateRegularFileAndFlagsCap(t *testing.T) {
 	}
 	if got, err := c.readNew(f, func(json.RawMessage) error { return nil }); err != nil || !got.AtCap || !got.CapIncomplete || got.Overlong != 1 || got.Records != 0 {
 		t.Fatalf("file cap: %+v %v", got, err)
+	}
+}
+
+func TestBoxTelemetryReaderRejectsNonregularPrivateSink(t *testing.T) {
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Close()
+	defer write.Close()
+	var c telemetryCursor
+	if _, err := c.readNew(read, func(json.RawMessage) error {
+		t.Fatal("pipe consumed as a telemetry sink")
+		return nil
+	}); err == nil {
+		t.Fatal("a private pipe is not a regular telemetry file")
+	}
+}
+
+func TestBoxTelemetryReaderAcceptsExactly64KiBLineOnly(t *testing.T) {
+	f := telemetryFixture(t)
+	base := `{"resourceLogs":[]}`
+	atBound := base + strings.Repeat(" ", maxTelemetryLineBytes-1-len(base))
+	overBound := base + strings.Repeat(" ", maxTelemetryLineBytes-len(base))
+	appendTelemetry(t, f, atBound+"\n"+overBound+"\n"+base+"\n")
+	var c telemetryCursor
+	var delivered []json.RawMessage
+	got, err := c.readNew(f, func(raw json.RawMessage) error {
+		delivered = append(delivered, raw)
+		return nil
+	})
+	if err != nil || got.Records != 2 || got.Overlong != 1 || got.Malformed != 0 ||
+		len(delivered) != 2 || string(delivered[0]) != atBound || string(delivered[1]) != base {
+		t.Fatalf("64 KiB boundary: %+v %v delivered=%d", got, err, len(delivered))
 	}
 }
 
