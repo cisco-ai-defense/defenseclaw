@@ -144,7 +144,8 @@ func TestGAP2766KitSearchReadsPastTheDeadline(t *testing.T) {
 }
 
 // A tool workdir under ~ is not placed (the gateway cannot place it either):
-// the kit sends no search reads for it, as for its other claims.
+// the kit sends no search reads for the call, as for its other claims, even
+// for a search of an absolute folder.
 func TestGAP2769KitNoSearchReadsInAnUnresolvedWorkdir(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
@@ -157,10 +158,11 @@ func TestGAP2769KitNoSearchReadsInAnUnresolvedWorkdir(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	search := "grep -r -c M " + root
 	for workdir, want := range map[string]bool{"~/p": false, filepath.Join(home, "p"): true} {
 		body, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "session_id": "s", "cwd": root,
-			"tool_name": "exec_command", "tool_input": map[string]any{"cmd": "grep -r -c M .", "workdir": workdir}})
-		if command, dir, ok := ShellCommandOf("codex", "PreToolUse", body); !ok || command != "grep -r -c M ." || dir != workdir {
+			"tool_name": "exec_command", "tool_input": map[string]any{"cmd": search, "workdir": workdir}})
+		if command, dir, ok := ShellCommandOf("codex", "PreToolUse", body); !ok || command != search || dir != workdir {
 			t.Fatalf("%s: shell command %q workdir %q ok=%v", workdir, command, dir, ok)
 		}
 		facts := CollectFacts("codex", "PreToolUse", body, 1<<20)
