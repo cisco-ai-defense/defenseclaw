@@ -692,7 +692,7 @@ func dispatchTrustedActionOnceIn(
 	if twin, ok := grammarPlacementTwinRequest(request); ok {
 		defer func() {
 			twinFindings := dispatchTrustedAction(parent, twin)
-			findings = withTwinAlerts(withTwinRuleProofs(findings, twinFindings), twinFindings)
+			findings = withTwinDetections(withTwinAlerts(withTwinRuleProofs(findings, twinFindings), twinFindings), twinFindings)
 		}()
 	}
 	request.grammarPlacementTwin = false
@@ -13883,7 +13883,8 @@ func cmdReadingTwinRequest(request trustedActionRequest) (trustedActionRequest, 
 // replacement its last statement proves in that earlier reading. The twin
 // records nothing and makes no further readings. What it proves by a rule is
 // kept (withTwinRuleProofs), and so are its alerts (withTwinAlerts): a rule it
-// proves as an alert and its unread-part marker. The grammar rule places such
+// proves as an alert and its unread-part marker, and what it finds without a
+// rule proof (withTwinDetections). The grammar rule places such
 // a call in PowerShell only when our PowerShell reading of it is not
 // authoritative, so that reading does not read what the earlier one could
 // not, and the call is never weaker than the earlier reading.
@@ -14003,6 +14004,61 @@ func withTwinAlerts(findings, twin []RuleFinding) []RuleFinding {
 			findings = append(findings, alert)
 		case rank(alert) > rank(findings[index]):
 			findings[index] = withFloorRaiseOnlyOf(alert, findings[index])
+		}
+	}
+	return findings
+}
+
+// withTwinDetections adds to findings what twin, the reading a call had
+// before the grammar rule placed it in PowerShell (grammarPlacementTwinRequest),
+// finds without enforcing and without a rule proof, which withTwinRuleProofs
+// and withTwinAlerts do not carry: a pattern rule that names an LSASS dump, a
+// DefenseClaw state write or a credential path in a nested -Command body,
+// Start-Process -ArgumentList text, a subexpression or a script block. The
+// PowerShell reading the rule chose does not read that body, so such a call
+// fell from the grade its earlier reading gave (allow HIGH, an alert
+// CRITICAL) to the LOW parse-failure record. Nothing kept here blocks: an
+// enforcing finding with a rule proof is kept or dropped by
+// withTwinRuleProofs, one without is kept as an alert, and the parse-failure
+// and evaluation-failure records of the twin are not taken, so it adds no
+// unknown tier. A finding of the call of the same rule is
+// replaced only by a stronger detection of the twin.
+func withTwinDetections(findings, twin []RuleFinding) []RuleFinding {
+	parseFailure := trustedActionFindingKey(parseFailureRuleID)
+	rank := func(finding RuleFinding) (int, int) {
+		class := 1
+		if finding.contributesToAlertOnly() {
+			class = 2
+		}
+		return class, guardrailSeverityRank(finding.Severity)
+	}
+	for _, detection := range twin {
+		key := trustedActionFindingKey(detection.RuleID)
+		if key == parseFailure || detection.proof.kind == findingProofEvaluationFailure {
+			continue
+		}
+		if detection.contributesToEnforcement() {
+			if detection.proof.authorizes(detection.RuleID) {
+				continue // withTwinRuleProofs keeps it or drops it
+			}
+			// An enforcing finding of the twin with no rule proof (a pattern
+			// rule on the nested text) is kept as an alert, never a block.
+			detection.Proof = detection.Proof.Advise()
+		}
+		index := slices.IndexFunc(findings, func(finding RuleFinding) bool {
+			return trustedActionFindingKey(finding.RuleID) == key
+		})
+		if index < 0 {
+			findings = append(findings, detection)
+			continue
+		}
+		if findings[index].contributesToEnforcement() {
+			continue
+		}
+		twinClass, twinSeverity := rank(detection)
+		ownClass, ownSeverity := rank(findings[index])
+		if twinClass > ownClass || twinClass == ownClass && twinSeverity > ownSeverity {
+			findings[index] = withFloorRaiseOnlyOf(detection, findings[index])
 		}
 	}
 	return findings
