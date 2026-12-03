@@ -46,6 +46,7 @@ var newerConfigKeys = []struct {
 	{"guardrail.chains", [3]int{1, 0, 6}},
 	{"connectors", [3]int{1, 0, 6}},
 	{"connectors.openclaw", [3]int{1, 0, 10}},
+	{"connectors.hermes", [3]int{1, 0, 12}},
 	{"guardrail.cascade", [3]int{1, 0, 10}},
 	{"guardrail.secret_flow", [3]int{1, 0, 10}},
 	{"guardrail.effects_rules_tier", [3]int{1, 0, 10}},
