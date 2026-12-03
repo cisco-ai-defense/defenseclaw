@@ -49,7 +49,7 @@ func fileFixture(t *testing.T) FilePlan {
 		Masked: []workspace.MaskedPath{
 			{Rel: "secret.env"}, {Rel: "future.env"},
 		},
-		Protected: []string{filepath.Join(project, ".git")},
+		Protected: []string{filepath.Join(project, ".claude")},
 	}
 }
 
@@ -78,7 +78,7 @@ forbid (principal, action in [Box::Action::"fs:read", Box::Action::"fs:write", B
 		`context.input.path == "~/project/future.env"`,
 		`@id("protect_0")
 forbid (principal, action in [Box::Action::"fs:write", Box::Action::"fs:delete", Box::Action::"fs:move"]`,
-		`context.input.path like "~/project/.git/*"`,
+		`context.input.path like "~/project/.claude/*"`,
 	} {
 		if !strings.Contains(out.Policy, want) {
 			t.Errorf("policy lacks %q", want)
