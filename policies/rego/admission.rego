@@ -81,7 +81,7 @@ reason := _first_party_reason if {
 _first_party_reason := r if {
 	r := object.get(_first_party_matches[0], "reason", "")
 	r != ""
-} else := sprintf("%s '%s' is on the allow list — scan skipped", [input.target_type, input.target_name])
+} else := sprintf("%s '%s' is trusted first-party content (first_party_allow_list)", [input.target_type, input.target_name])
 
 # --- scan_on_install disabled: skip scan when no result present ---
 

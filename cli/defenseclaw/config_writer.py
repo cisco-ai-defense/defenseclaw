@@ -946,7 +946,7 @@ def _cascade_lane_refusal(name: str, lane: str, value: Any) -> str:
     """
     allowed = "off, shadow" if lane == "secret_flow" else "on, shadow, off"
     if lane == "secret_flow" and isinstance(value, str) and value.strip().lower() == "on":
-        return f'{name} "{value}" is not available in 1.0.10; allowed: {allowed}.'
+        return f'{name} "{value}" is not available: the lane ships shadow-only; allowed: {allowed}.'
     return f"{name} must be one of {allowed}."
 
 

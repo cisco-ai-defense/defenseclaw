@@ -72,14 +72,25 @@ def test_upgrade_and_init_bring_the_shipped_rego_modules(tmp_path: Path, monkeyp
     assert (rego / "guardrail.rego").read_bytes() == shipped["guardrail.rego"]
 
 
-def test_upgrade_keeps_rego_beside_external_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    "operator_edit",
+    [b"\n# operator edit\n", b'\npolicy_owner := "Acme"\n'],
+    ids=["comment", "policy"],
+)
+def test_upgrade_keeps_rego_beside_external_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operator_edit: bytes,
+) -> None:
     monkeypatch.delenv("DEFENSECLAW_DEPLOYMENT_MODE", raising=False)
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     external = tmp_path / "team"
     rego = external / "policies" / "rego"
     rego.mkdir(parents=True)
-    edited = rego_policies.shipped_modules()["admission.rego"].read_bytes() + b"\n# operator edit\n"
+    shipped = rego_policies.shipped_modules()["admission.rego"].read_bytes()
+    edited = shipped + operator_edit
+    stock = rego_policies.STOCK_REGO_DIGESTS["admission.rego"]
+    assert rego_policies.module_digest(shipped) in stock
+    assert rego_policies.module_digest(edited) not in stock
     module = rego / "admission.rego"
     module.write_bytes(edited)
     config_path = external / "config.yaml"

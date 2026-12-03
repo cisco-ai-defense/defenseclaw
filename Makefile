@@ -1567,6 +1567,7 @@ _bundle-data: _checkout-write-preflight
 	cp -r policies/guardrail/strict cli/defenseclaw/_data/policies/guardrail/
 	cp -r policies/guardrail/permissive cli/defenseclaw/_data/policies/guardrail/
 	cp policies/guardrail/tool-chains.json cli/defenseclaw/_data/policies/guardrail/
+	cp policies/guardrail/self-protection-rules.json cli/defenseclaw/_data/policies/guardrail/
 	cp -r policies/guardrail-use-cases cli/defenseclaw/_data/policies/
 	cp -r policies/yara/mcp-tools cli/defenseclaw/_data/policies/yara/
 	@# Use the canonical generator without repairing tracked docs before CI checks.

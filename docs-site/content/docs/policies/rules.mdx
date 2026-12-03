@@ -142,6 +142,7 @@ Most keys have a command that edits them through the config writer (`sensitive_t
 | `defenseclaw guardrail rule disable RULE_ID` | `guardrail.rules.disable`, and removes the ID from `enable` in the same scope. When the pack already ships the rule off, it only removes the `enable` entry |
 | `defenseclaw guardrail rule enable RULE_ID` | `guardrail.rules.enable`, and removes the ID from `disable` in the same scope. When the pack ships the rule on, it only removes the `disable` entry, so a disable followed by an enable leaves the config as it was |
 | `defenseclaw guardrail rule severity RULE_ID high` | `guardrail.rules.severity_overrides` (`critical`, `high`, `medium`, `low`; `default` removes the override) |
+| State-write protection (`tamper.detector_state_write`) | `rule disable` and `rule severity` exit with code `1` and leave the configuration unchanged for this rule. |
 | `defenseclaw guardrail suppress add ID --finding PATTERN --entity PATTERN --reason TEXT` | `guardrail.rules.suppressions` (`--finding` and `--reason` are required) |
 | `defenseclaw guardrail suppress remove ID` | removes that suppression |
 | `defenseclaw guardrail protection list` | read only: the opt-in packs and where they are on |

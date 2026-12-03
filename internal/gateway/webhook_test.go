@@ -559,6 +559,25 @@ func TestValidateWebhookURL(t *testing.T) {
 	}
 }
 
+// A loopback receiver is refused unless the variable is set, and the CLI checks
+// the saved webhooks in every shell: the refusal says where to set it.
+func TestWebhookLoopbackRefusalSaysWhereToSetTheVariable(t *testing.T) {
+	t.Setenv("DEFENSECLAW_WEBHOOK_ALLOW_LOCALHOST", "")
+	err := validateWebhookURLWith("http://127.0.0.1:38212/hook", nil)
+	if err == nil {
+		t.Fatal("loopback accepted without DEFENSECLAW_WEBHOOK_ALLOW_LOCALHOST")
+	}
+	for _, want := range []string{"DEFENSECLAW_WEBHOOK_ALLOW_LOCALHOST=1", "every shell"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("loopback refusal %q does not say %q", err, want)
+		}
+	}
+	other := validateWebhookURLWith("http://10.0.0.1/hook", nil)
+	if other == nil || strings.Contains(other.Error(), "DEFENSECLAW_WEBHOOK_ALLOW_LOCALHOST") {
+		t.Errorf("a non-loopback private address must not suggest the loopback variable: %v", other)
+	}
+}
+
 func TestNewWebhookDispatcherRejectsUnsafeURL(t *testing.T) {
 	d := NewWebhookDispatcher([]config.WebhookConfig{
 		{URL: "http://169.254.169.254/latest/meta-data/", Type: "generic", Enabled: true},

@@ -6623,9 +6623,9 @@ def _check_connector_version_supported_for_setup(
             # "not installed" warning. Say it first and change nothing
             # (GAP-2377).
             problem = (
-                f"{did_not_run or untrusted or f'{label}: agent is not installed'}; DefenseClaw needs the "
-                "version to choose the hook contract, so setup stops before changing anything. "
-                "Install it so it runs for this account, then run: defenseclaw setup opencode"
+                f"{did_not_run or untrusted or f'{label}: agent is not installed'}; setup stopped and changed "
+                f"nothing. {label}'s hook contract is chosen by its installed version, so install {label} first "
+                "so it runs for this account, then run setup again: defenseclaw setup opencode"
             )
             if emit:
                 ux.err(problem)

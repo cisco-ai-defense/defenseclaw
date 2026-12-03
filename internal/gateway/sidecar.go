@@ -8380,15 +8380,13 @@ func (s *Sidecar) removeCreatedDirsOfRemoved(registry *connector.Registry, previ
 	}
 	var keepDirs []string
 	for _, name := range keep {
-		keepDirs = append(keepDirs, cfg.SkillDirsForConnector(name)...)
-		keepDirs = append(keepDirs, cfg.PluginDirsForConnector(name)...)
+		keepDirs = append(keepDirs, cfg.CreatedDirsForConnector(name)...)
 	}
 	for _, name := range previous {
 		if name = strings.TrimSpace(name); name == "" || containsFold(keep, name) || containsFold(failed, name) {
 			continue
 		}
-		dirs := append(cfg.SkillDirsForConnector(name), cfg.PluginDirsForConnector(name)...)
-		connector.RemoveWatcherCreatedDirsFor(cfg.DataDir, dirs, keepDirs)
+		connector.RemoveWatcherCreatedDirsFor(cfg.DataDir, cfg.CreatedDirsForConnector(name), keepDirs)
 		if registry == nil {
 			continue
 		}
