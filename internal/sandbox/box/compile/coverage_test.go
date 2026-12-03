@@ -90,3 +90,19 @@ func TestBoxCompilerUsesAdminRuntimeFloor(t *testing.T) {
 		t.Fatalf("openshell-only floor = %v, want Box refusal", err)
 	}
 }
+
+func TestBoxBuiltInPacksKeepBenignHarnessAdmission(t *testing.T) {
+	for _, pack := range []string{"open", "balanced", "strict"} {
+		for _, harness := range []string{"claudecode", "codex"} {
+			t.Run(pack+"/"+harness, func(t *testing.T) {
+				eff, violations, err := packs.Resolve(config.DefaultConfig(), packs.Flags{Pack: pack, Harness: harness})
+				if err != nil || len(violations) != 0 {
+					t.Fatalf("resolve = %v, %+v", err, violations)
+				}
+				if err := Check(eff); err != nil {
+					t.Fatalf("benign %s/%s policy refused: %v", pack, harness, err)
+				}
+			})
+		}
+	}
+}
