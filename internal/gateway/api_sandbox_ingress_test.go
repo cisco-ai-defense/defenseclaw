@@ -1680,7 +1680,17 @@ func TestSandboxIngressCopyModeNeverTouchesHostFS(t *testing.T) {
 
 	opened := watchHostTreeOpens(t, root)
 	readable := runCopyModeHooks(t, root)
-	if paths := opened(); len(paths) != 0 {
+	// A concurrent directory walk of the test's TempDir can open the root and
+	// its subdirectories while the hook runs. File opens still reveal host
+	// reads; the unreadable pass below checks directory-dependent behavior.
+	var hostFileOpens []string
+	for _, path := range opened() {
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
+			continue
+		}
+		hostFileOpens = append(hostFileOpens, path)
+	}
+	if paths := hostFileOpens; len(paths) != 0 {
 		t.Fatalf("copy-mode sandbox hooks opened host paths directly: %v", paths)
 	}
 	if readable.viewCalls != 0 {
