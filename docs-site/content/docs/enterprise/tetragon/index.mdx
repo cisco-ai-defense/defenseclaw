@@ -16,7 +16,7 @@ Linux, standalone enterprise profile, computers that run [Tetragon](https://tetr
 </Callout>
 
 <Callout title="Names" type="info">
-`enterprise.kernel` is the current config block, and the commands are `enterprise linux kernel ...`. The older `enterprise.tetragon` block and `enterprise linux tetragon ...` commands remain accepted until 1.2.0: a config with only the older block runs as before, and the older commands print a one-line note. A config that writes both blocks is refused. Managed configs stay on `config_version: 9` in this release, so the block keeps the name you write. Before rolling back to a release earlier than 1.0.12, write the block as `enterprise.tetragon` without `backend` and `controls`; the rollback refuses `enterprise.kernel`. `enterprise.kernel.backend` selects Tetragon, [Shirudo](/docs/enterprise/shirudo) (Preview), or native observation. A named backend that is unavailable is never replaced silently; status explains why no kernel control loaded.
+`enterprise.kernel` is the current config block, and the commands are `enterprise linux kernel ...`. The older `enterprise.tetragon` block and `enterprise linux tetragon ...` commands remain accepted until 1.2.0: a config with only the older block runs as before, and the older commands print a one-line note. A config that writes both blocks is refused. Managed configs stay on `config_version: 9` in this release, so the block keeps the name you write. Before rolling back to a release earlier than 1.0.12, write the block as `enterprise.tetragon` without `backend` and `controls`; the rollback refuses `enterprise.kernel`. `enterprise.kernel.backend` selects Tetragon, [Shirudo](/docs/enterprise/shirudo) (Preview), or native observation. `auto` (the default) uses the host's Tetragon. A named backend that is unavailable is never replaced by another one; status explains why no kernel control loaded.
 </Callout>
 
 DefenseClaw's root sensor helper can read your Tetragon's events as Plane C's record of what AI agents did on the computer. It also reports the events of *your own* Tetragon policies when they hit an AI agent. Only when you approve it, it denies three fixed actions in the kernel.
@@ -548,7 +548,7 @@ Time accrues only while that user's anchored agent runs, every live session of t
 **Check.** The user's row and reason in `status`, and the estimate in `verify --ready-for enforce`.
 </Accordion>
 <Accordion title="kernel_protected_name_symlinked appears in status">
-A symlink on the way to an opt-in hook or settings file lies outside the home or inside a folder the controls do not cover. The target file is protected, but a process the agent starts could remove or replace the link.
+A symlink on the way to an opt-in hook or settings file lies outside the home, inside a folder the controls do not cover, or on a path with too many links. The target file is protected, but a process the agent starts could remove or replace the link.
 
 **Fix.** Replace the link with the file itself.
 </Accordion>
