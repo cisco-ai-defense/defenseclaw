@@ -50,7 +50,13 @@ This table describes Cowork on macOS and Windows. Cowork on Linux is Preview: Cl
 | Who sets it up | The user, with `defenseclaw setup cowork` | The administrator. There is nothing to configure for Cowork itself |
 | Mode | The Claude Code connector's mode: observe (the default on first setup) or action | The Claude Code connector's mode in the managed config |
 | Removal | The user, in Claude Desktop | The administrator, in the managed config (`guardrail.connectors.claudecode.enabled: false` removes the connector) |
-| Secure Client profile | Not applicable | Cowork tools keep the generic MCP path. The mapping on this page does not apply |
+
+On [Secure Client](/docs/enterprise/secure-client#claude-cowork), the Claude Code
+hooks cover local Cowork sessions on macOS and Windows. Cisco AI Defense inspects
+the prompts and tool calls that reach the endpoint hook. It inspects Cowork's
+built-in workspace shell as `Bash`, its built-in workspace fetch as `WebFetch`,
+and other tools under their original names. The local rule packs and asset
+policies described below apply to the per-user and standalone profiles.
 
 ## What DefenseClaw inspects and can block
 

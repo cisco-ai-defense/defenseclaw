@@ -374,6 +374,24 @@ Claude Code is enrolled through machine policy
 editing `~/.claude/settings.json`. See
 [Native Windows Claude Code managed hooks](#native-windows-claude-code-managed-hooks).
 
+## Claude Cowork
+
+The Claude Code connector also inspects local Cowork sessions in Claude Desktop
+on Windows and macOS. Keep the Claude Code connector enabled and start a new
+local session in Claude Desktop after the managed hooks are installed. The
+machine policy supplies the hooks without a Claude account plugin.
+
+Cisco AI Defense inspects the prompt and tool events that reach the endpoint.
+Local Cowork activity appears under the `cowork` surface of the `claudecode`
+connector. If the gateway or AI Defense is unavailable, the existing Secure
+Client fail-open behavior applies. Cloud-hosted Cowork sessions run on
+Anthropic's infrastructure, outside this endpoint hook's coverage. Local
+sessions must allow device policy. Claude Desktop's `requireCoworkFullVmSandbox`
+setting prevents the app from reading it. See
+[Anthropic's Team and Enterprise Cowork settings](https://support.claude.com/en/articles/13455879-use-claude-cowork-on-team-and-enterprise-plans)
+for local session availability and
+[Claude Code settings](https://code.claude.com/docs/en/settings) for device policy.
+
 ## macOS LaunchDaemon layout
 
 On macOS the Secure Client module runs as root LaunchDaemons, because the
