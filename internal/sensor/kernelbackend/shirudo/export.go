@@ -245,7 +245,8 @@ type ExportReader struct {
 	// tail is the end of what was read, up to tailSize bytes before
 	// offset: a file truncated and written again past offset between two
 	// reads no longer has it there.
-	tail []byte
+	tail    [tailSize]byte
+	tailLen int
 }
 
 const tailSize = 128
@@ -253,12 +254,23 @@ const tailSize = 128
 // sameTail reports whether f still holds the bytes read last before the
 // offset.
 func (r *ExportReader) sameTail(f *os.File) bool {
-	if len(r.tail) == 0 {
+	if r.tailLen == 0 {
 		return true
 	}
-	got := make([]byte, len(r.tail))
-	n, err := f.ReadAt(got, r.offset-int64(len(r.tail)))
-	return n == len(got) && (err == nil || errors.Is(err, io.EOF)) && bytes.Equal(got, r.tail)
+	var got [tailSize]byte
+	n, err := f.ReadAt(got[:r.tailLen], r.offset-int64(r.tailLen))
+	return n == r.tailLen && (err == nil || errors.Is(err, io.EOF)) && bytes.Equal(got[:n], r.tail[:r.tailLen])
+}
+
+// keepTail keeps the last tailSize bytes of what was read, line the newest.
+func (r *ExportReader) keepTail(line []byte) {
+	if len(line) >= tailSize {
+		r.tailLen = copy(r.tail[:], line[len(line)-tailSize:])
+		return
+	}
+	keep := min(r.tailLen, tailSize-len(line))
+	copy(r.tail[:], r.tail[r.tailLen-keep:r.tailLen])
+	r.tailLen = keep + copy(r.tail[keep:], line)
 }
 
 // Resets is how often a file the reader had read shrank or was replaced.
@@ -321,7 +333,7 @@ func (r *ExportReader) Read() (snaps []Snapshot, bad int, err error) {
 		if r.opened {
 			r.resets++
 		}
-		r.inode, r.offset, r.tail = inode, 0, nil
+		r.inode, r.offset, r.tailLen = inode, 0, 0
 	}
 	r.opened = true
 	if _, err := f.Seek(r.offset, io.SeekStart); err != nil {
@@ -339,10 +351,7 @@ func (r *ExportReader) Read() (snaps []Snapshot, bad int, err error) {
 			return snaps, bad, err
 		}
 		r.offset += int64(len(line))
-		r.tail = append(r.tail, line...)
-		if len(r.tail) > tailSize {
-			r.tail = append(r.tail[:0], r.tail[len(r.tail)-tailSize:]...)
-		}
+		r.keepTail(line)
 		line = bytes.TrimSpace(line)
 		if len(line) == 0 {
 			continue

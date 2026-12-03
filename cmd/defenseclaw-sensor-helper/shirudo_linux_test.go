@@ -81,3 +81,28 @@ func TestWithBackendNamesShirudo(t *testing.T) {
 		t.Fatal("shirudoRuns")
 	}
 }
+
+// kernel_status says the agent shield enforces only when it is loaded: with
+// no shield, or a status that cannot be read, the reason says that instead
+// and kernel_backend_shirudo is no running code.
+func TestKernelStatusClaimsTheShieldOnlyWhenLoaded(t *testing.T) {
+	selected := kernelbackend.Selected{Want: kernelbackend.KindShirudo, Kind: kernelbackend.KindShirudo,
+		Capabilities: kernelbackend.CapabilitiesOf(kernelbackend.KindShirudo)}
+	for name, c := range map[string]struct {
+		cache  *shirudo.StatusCache
+		reason string
+		claim  bool
+	}{
+		"loaded":     {fixedStatus(shirudoFixture(t, "status-shield.json"), nil), kernelbackend.ReasonBackendShirudo, true},
+		"not loaded": {fixedStatus(shirudoFixture(t, "status-ok.json"), nil), shirudo.ReasonShieldNotLoaded, false},
+		"unreadable": {fixedStatus(nil, errors.New("Permission denied")), kernelbackend.ReasonBackendUnavailable, false},
+	} {
+		var status acquire.KernelStatus
+		withBackend(&status, selected, kernelpolicy.Intent{Mode: kernelpolicy.ModeEnforce})
+		withShirudo(context.Background(), &status, c.cache)
+		if !strings.HasPrefix(status.Reason, c.reason+":") || slices.Contains(status.Warnings, kernelbackend.ReasonBackendShirudo) != c.claim ||
+			strings.Contains(status.Reason, "enforces in the kernel") != c.claim {
+			t.Errorf("%s: reason %q warnings %v", name, status.Reason, status.Warnings)
+		}
+	}
+}

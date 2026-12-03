@@ -16,6 +16,7 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/sensor/acquire"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend"
@@ -65,10 +66,19 @@ func withShirudo(ctx context.Context, status *acquire.KernelStatus, cache *shiru
 			status.Warnings = append(status.Warnings, code)
 		}
 	}
+	// withBackend's default reason says the shield enforces: true only
+	// once the status shows it loaded.
+	unclaim := func(reason string) {
+		if strings.HasPrefix(status.Reason, kernelbackend.ReasonBackendShirudo+":") {
+			status.Reason = reason
+			status.Warnings = slices.DeleteFunc(status.Warnings, func(code string) bool { return code == kernelbackend.ReasonBackendShirudo })
+		}
+	}
 	current, err := cache.Get(ctx)
 	if err != nil {
 		facts.Error = err.Error()
 		warn(kernelbackend.ReasonBackendUnavailable)
+		unclaim(kernelbackend.ReasonBackendUnavailable + ": the Shirudo status cannot be read, so the agent shield is not known to enforce")
 		status.Shirudo = facts
 		return
 	}
@@ -80,6 +90,7 @@ func withShirudo(ctx context.Context, status *acquire.KernelStatus, cache *shiru
 		facts.ShieldLoaded, facts.ShieldPayload, facts.ShieldLoadedAt = true, shield.PayloadSHA256, shield.LoadedAt
 	} else {
 		warn(shirudo.ReasonShieldNotLoaded)
+		unclaim(shirudo.ReasonShieldNotLoaded + ": the DefenseClaw agent shield is not loaded, so no kernel control runs")
 	}
 	if current.Verdict != shirudo.VerdictOK {
 		warn("shirudo_" + current.Verdict)

@@ -187,3 +187,77 @@ func TestSourceLossUnknownWhenTheCountSaturates(t *testing.T) {
 		t.Errorf("a large drop count: %+v", b)
 	}
 }
+
+// A reset is counted once: an ordinary append after it is not another one,
+// and after a line longer than the kept tail the next append still reads as
+// continuous; the kept tail stays at most tailSize bytes.
+func TestExportReaderCountsAResetOnce(t *testing.T) {
+	export := filepath.Join(t.TempDir(), "export.jsonl")
+	r := &ExportReader{Path: export, Trusted: func(string) bool { return true }}
+	read := func() {
+		t.Helper()
+		if _, _, err := r.Read(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, export, otherLine+shieldLine)
+	read()
+	next := export + ".next"
+	writeFile(t, next, shieldLine)
+	if err := os.Rename(next, export); err != nil {
+		t.Fatal(err)
+	}
+	read()
+	f, err := os.OpenFile(export, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"pad":"` + strings.Repeat("x", 1<<20) + `"}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	read()
+	if _, err := f.WriteString(otherLine); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	read()
+	if r.Resets() != 1 || r.tailLen > tailSize || r.tailLen == 0 {
+		t.Fatalf("resets %d, tail %d bytes", r.Resets(), r.tailLen)
+	}
+}
+
+// Lost counts saturate instead of wrapping: a saturated drop record is not
+// exact; two exact large counts over two reads, or two in one read, give a
+// saturated, non-negative total and batch, and loss unknown.
+func TestLostCountsSaturate(t *testing.T) {
+	if s := (Snapshot{DropRecord: true, Entries: 1, Dropped: math.MaxUint64}); s.LossKnown() || s.Lost() != math.MaxInt64 {
+		t.Fatalf("saturated drop record: known %v lost %d", s.LossKnown(), s.Lost())
+	}
+	big := `{"schema":1,"upatch":"agent-shield","map":"dc_events","time_unix_nano":"1","entries":1,"dropped":"6000000000000000000","events":[]}` + "\n"
+	export := filepath.Join(t.TempDir(), "export.jsonl")
+	var batches []int64
+	src := NewSource(SourceOptions{Native: &fakeNative{events: make(chan plane.Event, 1)}, Rules: liveRules, Interval: time.Hour,
+		Tap:    func(b plane.KernelBatch) { batches = append(batches, b.Dropped) },
+		Export: &ExportReader{Path: export, Trusted: func(string) bool { return true }}})
+	writeFile(t, export, big)
+	src.readOnce()
+	if b := src.Coverage().Backend; !b.LossKnown || b.EventsLost != 6000000000000000000 {
+		t.Fatalf("one large exact count: %+v", b)
+	}
+	writeFile(t, export, big+big)
+	src.readOnce()
+	if b := src.Coverage().Backend; b.LossKnown || b.EventsLost != math.MaxInt64 {
+		t.Fatalf("two large counts over two reads: %+v", b)
+	}
+	// Two in one read: the batch saturates too.
+	export2 := filepath.Join(t.TempDir(), "export.jsonl")
+	batches = nil
+	src = NewSource(SourceOptions{Native: &fakeNative{events: make(chan plane.Event, 1)}, Rules: liveRules, Interval: time.Hour,
+		Tap:    func(b plane.KernelBatch) { batches = append(batches, b.Dropped) },
+		Export: &ExportReader{Path: export2, Trusted: func(string) bool { return true }}})
+	writeFile(t, export2, big+big)
+	src.readOnce()
+	if b := src.Coverage().Backend; b.LossKnown || b.EventsLost != math.MaxInt64 || len(batches) != 1 || batches[0] != math.MaxInt64 {
+		t.Fatalf("two large counts in one read: %+v, batches %v", b, batches)
+	}
+}
