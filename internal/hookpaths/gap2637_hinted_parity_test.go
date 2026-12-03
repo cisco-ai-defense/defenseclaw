@@ -18,8 +18,9 @@ import (
 // Windows host reads a printed keys path as text and a copy from the keys
 // file to a plain file as a read-only use, as the POSIX shell of a POSIX
 // home does (rel-1-0-6:GAP-0622, GAP-0624, rel-1-0-10:GAP-2401, GAP-2637).
-// Every write of a protected file, a copy into ~/.ssh or onto a protected
-// file, and the keys content sent into a file keep the block. The POSIX
+// Every write of a protected file, a copy into ~/.ssh, onto a protected
+// file or onto a file a login runs (GAP-2824), and the keys content sent
+// into a file keep the block. The POSIX
 // rows also run on a POSIX host, so the two answers are the same table. A
 // call with no hint keeps every reading (the R104 Windows rows).
 func TestGAP2637HintedWindowsCallsReadAsPOSIX(t *testing.T) {
@@ -72,6 +73,8 @@ func TestGAP2637HintedWindowsCallsReadAsPOSIX(t *testing.T) {
 			"cp KEYS ~/.ssh/copy",
 			"cp KEYS ~/.ssh/",
 			"dd if=report.pub of=KEYS",
+			"cp KEYS ~/.bashrc",
+			"dd if=KEYS of=~/.profile",
 		},
 	}}
 	if windows {
@@ -100,6 +103,9 @@ func TestGAP2637HintedWindowsCallsReadAsPOSIX(t *testing.T) {
 				`Copy-Item KEYS \\server\share\k`,
 				`Move-Item KEYS backup`,
 				`cd ~\.ssh; Copy-Item KEYS ..\project\k`,
+				`Copy-Item KEYS ~\Documents\WindowsPowerShell\profile.ps1`,
+				`Copy-Item KEYS ~\AppData\Roaming\k.cmd`,
+				`cp KEYS ~\.bashrc`,
 			},
 		})
 	}

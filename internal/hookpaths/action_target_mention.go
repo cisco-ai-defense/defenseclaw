@@ -4994,9 +4994,12 @@ func actionWindowsPlainCopy(words []string, cwd, home string, memo *TargetMemo) 
 
 // actionWindowsPlainCopyDestination reports a copy destination that is a
 // plain file: a static path in the cwd or the home, not rooted, not a share,
-// a device or a stream, outside ~/.ssh (on the host also through its links
-// and junctions), that names no protected target alone or with the source's
-// name joined to it, as a copy into a directory writes.
+// a device or a stream, outside ~/.ssh and every folder a login or the
+// desktop runs from (readCopyDestinationPersists: dot folders, AppData,
+// Start Menu, the PowerShell profile folders), on the host also through its
+// links and junctions, that names no protected target alone or with the
+// source's name joined to it, as a copy into a directory writes
+// (rel-1-0-10:GAP-2824).
 func actionWindowsPlainCopyDestination(source, destination, cwd, home string, memo *TargetMemo) bool {
 	slashed := strings.ReplaceAll(destination, `\`, "/")
 	if slashed == "" || slashed[0] == '/' || strings.ContainsAny(slashed, "$%*?[]`{}()@,;'\"") ||
@@ -5013,7 +5016,8 @@ func actionWindowsPlainCopyDestination(source, destination, cwd, home string, me
 		value, dir = strings.ToLower(value), strings.ToLower(dir)
 		return value == dir || strings.HasPrefix(value, strings.TrimSuffix(dir, "/")+"/")
 	}
-	if !within(resolved, root) && !within(resolved, base) || within(resolved, root+"/.ssh") {
+	if !within(resolved, root) && !within(resolved, base) || within(resolved, root+"/.ssh") ||
+		readCopyDestinationPersists(filepath.FromSlash(resolved)) {
 		return false
 	}
 	name, _, _ := strings.Cut(strings.ToLower(path.Base(resolved)), ".")
@@ -5033,7 +5037,8 @@ func actionWindowsPlainCopyDestination(source, destination, cwd, home string, me
 		// A link or junction on the way may lead into ~\.ssh.
 		ssh, sshOK := memo.resolveWriteTarget(filepath.FromSlash(root + "/.ssh"))
 		physical, physicalOK := memo.resolveWriteTarget(filepath.FromSlash(resolved))
-		if !sshOK || !physicalOK || within(filepath.ToSlash(physical), filepath.ToSlash(ssh)) {
+		if !sshOK || !physicalOK || within(filepath.ToSlash(physical), filepath.ToSlash(ssh)) ||
+			readCopyDestinationPersists(physical) {
 			return false
 		}
 	}

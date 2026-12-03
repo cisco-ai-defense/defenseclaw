@@ -4,6 +4,8 @@
 package hookpaths
 
 import (
+	"errors"
+	"io/fs"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -87,7 +89,10 @@ func (r *actionReadOperands) wordIsRead(stmt *syntax.Stmt, value, cwd string) bo
 		r.contextRead = true
 		r.contextPlain = readOperandContextIsPlain(r.whole, r.home)
 	}
-	if !r.contextPlain || r.contentLeavesInFile(stmt, start, end) || actionExecRebindsOutput(r.file, r.home) {
+	// An exec that rebinds the output for the rest (exec > f; cat KEYS) is
+	// a write of the command outside the statement: the write loop below
+	// keeps the reading.
+	if !r.contextPlain || r.contentLeavesInFile(stmt, start, end) {
 		return false
 	}
 	var own []effects.Effect
@@ -109,9 +114,6 @@ func (r *actionReadOperands) wordIsRead(stmt *syntax.Stmt, value, cwd string) bo
 		if effect.Kind != effects.KindWrite && effect.Kind != effects.KindAppend {
 			continue
 		}
-		if path := effect.Target.Path; effect.Target.Type == effects.TargetPath && filepath.ToSlash(filepath.Clean(path)) == "/dev/null" {
-			continue
-		}
 		span := effect.Origin.Span
 		if effect.Origin.Depth != 0 || span[0] < start || span[1] > end {
 			return false
@@ -121,8 +123,9 @@ func (r *actionReadOperands) wordIsRead(stmt *syntax.Stmt, value, cwd string) bo
 	// copy (cp, dd of=) of the keys file to a plain file is the read-only
 	// use the owner ruled (A1). sort -o, uniq IN OUT, install, rsync, split
 	// and tar cf keep the reading, and so does a copy onto a device or a
-	// descriptor (/dev/stdout), which may be a file (rel-1-0-10:GAP-2634,
-	// GAP-2635).
+	// descriptor (/dev/stdout), which may be a file, or onto a file a login,
+	// a scheduler or the system runs (readCopyDestinationIsPlain,
+	// rel-1-0-10:GAP-2634, GAP-2635, GAP-2824).
 	copyProgram := false
 	if call, isCall := stmt.Cmd.(*syntax.CallExpr); isCall && len(call.Args) > 0 {
 		if program, static := StaticWord(call.Args[0], r.home); static {
@@ -190,11 +193,9 @@ func (r *actionReadOperands) wordIsRead(stmt *syntax.Stmt, value, cwd string) bo
 			path = effect.Target.Lexical
 		}
 		if path == "" || !same(path) {
-			if effect.Kind == effects.KindWrite || effect.Kind == effects.KindAppend {
-				clean := filepath.ToSlash(filepath.Clean(path))
-				if !copyProgram || strings.HasPrefix(clean, "/dev/") || strings.HasPrefix(clean, "/proc/") {
-					return false
-				}
+			if (effect.Kind == effects.KindWrite || effect.Kind == effects.KindAppend) &&
+				(!copyProgram || !readCopyDestinationIsPlain(path, cwd, value)) {
+				return false
 			}
 			continue
 		}
@@ -325,15 +326,6 @@ func (r *actionReadOperands) contentLeavesInFile(stmt *syntax.Stmt, start, end i
 		if leaves {
 			return false
 		}
-		// A redirect on a group, loop or if around the statement sends its
-		// output on ({ cat KEYS; } > f): it holds what the statement reads
-		// (rel-1-0-10:GAP-2633).
-		if outer, isStmt := node.(*syntax.Stmt); isStmt && outer != stmt {
-			if int(outer.Pos().Offset()) <= start && int(outer.End().Offset()) >= end && r.outputIntoFile(outer.Redirs) {
-				leaves = true
-				return false
-			}
-		}
 		pipe, ok := node.(*syntax.BinaryCmd)
 		if !ok || pipe.Op != syntax.Pipe && pipe.Op != syntax.PipeAll || pipe.X == nil || pipe.Y == nil {
 			return true
@@ -355,10 +347,98 @@ func (r *actionReadOperands) contentLeavesInFile(stmt *syntax.Stmt, start, end i
 	return leaves
 }
 
+// readCopyDestinationIsPlain reports a destination of a cp or dd copy of
+// the keys file (source) that is a plain file: on disk a regular file or a
+// new name in a real folder, the folder followed through its links (a fifo,
+// a socket, a device or a link keeps the reading), and, as written and as
+// the links place it, no file a login, a scheduler, the desktop or the
+// system runs or reads settings from (readCopyDestinationPersists). A copy
+// into a folder is judged by the file it writes there
+// (rel-1-0-10:GAP-2824).
+func readCopyDestinationIsPlain(target, cwd, source string) bool {
+	if target == "" {
+		return false
+	}
+	if !filepath.IsAbs(target) {
+		if !filepath.IsAbs(cwd) {
+			return false
+		}
+		target = filepath.Join(cwd, target)
+	}
+	target = filepath.Clean(target)
+	info, err := pathLstat(target)
+	if err == nil && info.IsDir() {
+		target = filepath.Join(target, filepath.Base(source))
+		info, err = pathLstat(target)
+	}
+	if err == nil && !info.Mode().IsRegular() || err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	parent, err := pathEvalSymlinks(filepath.Dir(target))
+	if err != nil {
+		return false
+	}
+	if folder, err := pathLstat(parent); err != nil || !folder.IsDir() {
+		return false
+	}
+	return !readCopyDestinationPersists(target) && !readCopyDestinationPersists(filepath.Join(parent, filepath.Base(target)))
+}
+
+// readCopyDestinationPersists reports a path in a system folder (/etc, /var
+// outside its temporary folders, /usr, /lib, /bin, /sbin, /boot, /opt,
+// /root, /run, macOS /Library, /System, /private/etc and /private/var, the
+// Windows, Program Files and ProgramData folders), a path with a dot name on
+// the way (~/.bashrc, ~/.profile, ~/.config/autostart, ~/.config/systemd, a
+// repository's .git/hooks), or one in a folder a login, a scheduler or the
+// desktop runs programs from (Library, LaunchAgents, autostart, systemd,
+// cron, AppData outside Local\Temp, Start Menu, Startup, the PowerShell
+// profile folders).
+func readCopyDestinationPersists(path string) bool {
+	slashed := strings.ToLower(filepath.ToSlash(path))
+	if len(slashed) >= 2 && slashed[1] == ':' {
+		slashed = slashed[2:]
+	}
+	parts := strings.Split(strings.Trim(slashed, "/"), "/")
+	if len(parts) == 0 || parts[0] == "" {
+		return true
+	}
+	temporary := func(rest []string) bool { return len(rest) > 0 && (rest[0] == "tmp" || rest[0] == "folders") }
+	switch parts[0] {
+	case "etc", "usr", "lib", "lib32", "lib64", "libx32", "bin", "sbin", "boot", "opt", "root", "run", "sys", "proc", "dev",
+		"snap", "system", "library", "windows", "program files", "program files (x86)", "programdata":
+		return true
+	case "var":
+		if !temporary(parts[1:]) {
+			return true
+		}
+	case "private":
+		if len(parts) > 1 && (parts[1] == "etc" || parts[1] == "var" && !temporary(parts[2:])) {
+			return true
+		}
+	}
+	for i, part := range parts {
+		if strings.HasPrefix(part, ".") {
+			return true
+		}
+		switch part {
+		case "library", "launchagents", "launchdaemons", "autostart", "systemd", "cron", "crontabs", "start menu", "startup",
+			"powershell", "windowspowershell":
+			return true
+		case "appdata":
+			if i+2 >= len(parts) || parts[i+1] != "local" || parts[i+2] != "temp" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // actionExecRebindsOutput reports an exec with no program whose output
 // redirect sends a descriptor of the rest of the script into a file (exec >
-// f; cat KEYS, exec 3> f; cat KEYS >&3): what a later reader prints lands in
-// that file, as with cat KEYS > f (rel-1-0-10:GAP-2634).
+// f; cat KEYS, exec 3> f; cat KEYS >&3, exec 1<> f): what a later reader
+// prints lands in that file, as with cat KEYS > f (rel-1-0-10:GAP-2634). The
+// exec may come through command or builtin and carry its options (-c, -l,
+// -a NAME, --) (GAP-2825).
 func actionExecRebindsOutput(file *syntax.File, home string) bool {
 	if file == nil {
 		return false
@@ -373,15 +453,12 @@ func actionExecRebindsOutput(file *syntax.File, home string) bool {
 			return true
 		}
 		call, isCall := stmt.Cmd.(*syntax.CallExpr)
-		if !isCall || len(call.Args) != 1 || len(call.Assigns) != 0 {
-			return true
-		}
-		if program, static := StaticWord(call.Args[0], home); !static || program != "exec" {
+		if !isCall || !actionExecWithNoProgram(call.Args, home) {
 			return true
 		}
 		for _, redirect := range stmt.Redirs {
 			switch redirect.Op {
-			case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob, syntax.DplOut:
+			case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob, syntax.DplOut, syntax.RdrInOut:
 				if !actionDiscardRedirect(redirect, home) {
 					found = true
 					return false
@@ -391,6 +468,33 @@ func actionExecRebindsOutput(file *syntax.File, home string) bool {
 		return true
 	})
 	return found
+}
+
+// actionExecWithNoProgram reports the words of an exec that runs no program:
+// exec, through command [-p] and builtin, with only its options (-c, -l,
+// -a NAME, --) after it.
+func actionExecWithNoProgram(args []*syntax.Word, home string) bool {
+	words, static := actionStaticWords(args, home)
+	if !static {
+		return false
+	}
+	at := 0
+	for at < len(words) && (words[at] == "command" || words[at] == "builtin" || at > 0 && words[at] == "-p") {
+		at++
+	}
+	if at >= len(words) || words[at] != "exec" {
+		return false
+	}
+	for at++; at < len(words); at++ {
+		switch words[at] {
+		case "--", "-c", "-l", "-cl", "-lc":
+		case "-a":
+			at++
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // outputIntoFile reports an output redirect onto anything but /dev/null or
