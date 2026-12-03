@@ -347,6 +347,19 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 				}
 			}
 		}
+		if sender.Program == "runuser" && sender.Origin == SenderUnprovenRole &&
+			len(operands) >= 5 && operands[0] == "-u" && operands[1] != "" &&
+			operands[2] == "--" && senderProgramName(operands[3]) == "curl" {
+			// runuser changes identity, so it is not an exact wrapper twin.
+			// This static argv form still names curl's file sources. The
+			// invoking shell expands $HOME before runuser sees the words.
+			files, _ := uploadOptionFiles(CommandFact{Program: "curl", Argv: operands[3:]})
+			for _, file := range files {
+				if ordinaryCurlCacheSource(file, scoped.CWD, facts.ActiveHome) {
+					ordinaryCurlFiles = append(ordinaryCurlFiles, file)
+				}
+			}
+		}
 		unreadDirectory := moved && scoped.CWD == ""
 		for _, operand := range operands {
 			if exact && (credentialPathOperand(operand, scoped.CWD, facts.ActiveHome) ||
@@ -359,6 +372,14 @@ func credentialHandedToSender(facts Facts) CredentialSenderReason {
 					ordinarySource = true
 					break
 				}
+			}
+			if !ordinarySource && sender.Program == "curl" && sender.CommandID == 0 &&
+				sender.Origin == SenderUnprojected {
+				// The sender reader's curl option table has already reduced
+				// the unprojected call to its file-source operands. A runner
+				// such as runuser has no exact child, but the shell expanded
+				// this static cache path before starting that runner.
+				ordinarySource = ordinaryCurlCacheSource(operand, scoped.CWD, facts.ActiveHome)
 			}
 			if !ordinarySource && credentialMayHold(operand, scoped.CWD, facts.ActiveHome) {
 				reason = CredentialSenderDirectory

@@ -6628,7 +6628,8 @@ func withSimpleCommandFindings(findings, alone []RuleFinding) []RuleFinding {
 			// A more authoritative simple command can carry the same path rule
 			// at a lower grade than the whole wrapped call. Keep the whole
 			// call's severity while taking the simple command's proof.
-			if guardrailSeverityRank(findings[index].Severity) > guardrailSeverityRank(finding.Severity) {
+			if finding.disposition != findingDispositionAdvisory &&
+				guardrailSeverityRank(findings[index].Severity) > guardrailSeverityRank(finding.Severity) {
 				finding.Severity = findings[index].Severity
 			}
 			findings[index] = withFloorRaiseOnlyOf(finding, findings[index])
@@ -11249,6 +11250,12 @@ func withRaiseOnlyTwinFindings(findings, twin []RuleFinding) []RuleFinding {
 			if !foldsAStrongerEffectFinding(findings, plain) {
 				findings = append(findings, plain)
 			}
+		case findingEnforcementRank(plain) < findingEnforcementRank(findings[index]) &&
+			guardrailSeverityRank(plain.Severity) > guardrailSeverityRank(findings[index].Severity):
+			// The wrapped reading can prove a stronger action while the
+			// plain reading knows a stronger grade for the same file. Keep
+			// both proofs; replacing either one loses one of those facts.
+			findings = append(findings, plain)
 		case findingEnforcementRank(plain) > findingEnforcementRank(findings[index]) ||
 			findingEnforcementRank(plain) == findingEnforcementRank(findings[index]) &&
 				guardrailSeverityRank(plain.Severity) > guardrailSeverityRank(findings[index].Severity):

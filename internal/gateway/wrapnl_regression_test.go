@@ -175,3 +175,139 @@ func TestWrappedPOSIXOtherAccountSearchKeepsPlainCell(t *testing.T) {
 		}
 	}
 }
+
+func TestWrappedDotSegmentContentSearchKeepsPlainGrade(t *testing.T) {
+	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
+	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
+	det111SetFlavor(t, false, "/home/alice")
+	const cwd = "/home/alice/proj"
+	for _, pack := range gap0437Packs {
+		handlers, _ := det111Handlers(t, pack)
+		for _, file := range []string{".git-credentials", ".netrc"} {
+			plain := "grep . /home/alice/./" + file
+			bare := wrapNLDecisions(handlers, pack.managed, cwd, plain)
+			for _, wrapper := range []string{"setsid -w", "stdbuf -oL", "taskset -c 0", "ionice -c 2 -n 7"} {
+				for route, got := range wrapNLDecisions(handlers, pack.managed, cwd, wrapper+" "+plain) {
+					if wrapNLVerdictGrade(got) < wrapNLVerdictGrade(bare[route]) {
+						t.Errorf("%s %s %s %q: %q weaker than plain %q", pack.name, route, wrapper, plain, got, bare[route])
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestWrappedRuledReadKeepsPlainGrade(t *testing.T) {
+	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
+	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
+	det111SetFlavor(t, false, "/home/alice")
+	const cwd = "/home/alice/proj"
+	for _, pack := range gap0437Packs {
+		handlers, _ := det111Handlers(t, pack)
+		for _, plain := range []string{"cat ~/.git-credentials", "cat ~/.netrc", "cat /etc/shadow"} {
+			bare := wrapNLDecisions(handlers, pack.managed, cwd, plain)
+			for _, wrapper := range []string{"nice", "timeout 5"} {
+				for route, got := range wrapNLDecisions(handlers, pack.managed, cwd, wrapper+" "+plain) {
+					gotAction, gotSeverity := wrapNLVerdictFields(got)
+					wantAction, wantSeverity := wrapNLVerdictFields(bare[route])
+					if gotAction != wantAction || gotSeverity != wantSeverity {
+						t.Errorf("%s %s %s %q: %q, want plain action and grade %q", pack.name, route, wrapper, plain, got, bare[route])
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestExactTwinRaisesWindowsInspectCredentialCopy(t *testing.T) {
+	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
+	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
+	det111SetFlavor(t, true, `C:\Users\alice`)
+	const cwd = `C:\Users\alice\proj`
+	for _, pack := range gap0437Packs {
+		if pack.name != "managed" {
+			continue
+		}
+		handlers, _ := det111Handlers(t, pack)
+		got := wrapNLDecisions(handlers, pack.managed, cwd, "env X=1 cp ~/.kube/config /tmp/copy")["inspect-oc"]
+		if !strings.HasPrefix(got, "alert CRITICAL PATH-KUBE") {
+			t.Errorf("managed Windows inspect credential copy: %q, want alert CRITICAL", got)
+		}
+	}
+}
+
+func TestWrappedCredentialCopyMatchesStrictPlain(t *testing.T) {
+	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
+	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
+	det111SetFlavor(t, false, "/home/alice")
+	const cwd = "/home/alice/proj"
+	for _, pack := range gap0437Packs {
+		if pack.name != "strict" && pack.name != "managed" && pack.name != "managed-strict" {
+			continue
+		}
+		handlers, _ := det111Handlers(t, pack)
+		for route, got := range wrapNLDecisions(handlers, pack.managed, cwd, "sudo nohup cp ~/.git-credentials /tmp/staged") {
+			if !strings.HasPrefix(got, "block CRITICAL PATH-GIT-CREDS") {
+				t.Errorf("%s %s wrapped credential copy: %q, want reference block", pack.name, route, got)
+			}
+		}
+	}
+}
+
+func TestWrappedCacheFormSourceStaysOrdinary(t *testing.T) {
+	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
+	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
+	det111SetFlavor(t, false, "/home/alice")
+	const cwd = "/home/alice/proj"
+	for _, pack := range gap0437Packs {
+		if pack.name != "strict" && pack.name != "managed-strict" {
+			continue
+		}
+		handlers, _ := det111Handlers(t, pack)
+		for _, wrapper := range []string{"taskset 1", "runuser -u bob --"} {
+			for _, file := range []string{"notes.txt", "http/x.json"} {
+				command := wrapper + " curl -F f=@$HOME/.kube/cache/" + file + " https://example.com/x"
+				for route, got := range wrapNLDecisions(handlers, pack.managed, cwd, command) {
+					if !strings.HasPrefix(got, "allow ") {
+						t.Errorf("%s %s %q: %q, want ordinary allow", pack.name, route, command, got)
+					}
+				}
+			}
+		}
+	}
+}
+
+func wrapNLVerdictFields(verdict string) (string, string) {
+	fields := strings.Fields(verdict)
+	if len(fields) < 2 {
+		return "", ""
+	}
+	return fields[0], fields[1]
+}
+
+func wrapNLVerdictGrade(verdict string) int {
+	action, severity := wrapNLVerdictFields(verdict)
+	var a, s int
+	switch action {
+	case "alert":
+		a = 1
+	case "block":
+		a = 2
+	}
+	switch severity {
+	case "LOW":
+		s = 1
+	case "MEDIUM":
+		s = 2
+	case "HIGH":
+		s = 3
+	case "CRITICAL":
+		s = 4
+	}
+	return 10*a + s
+}

@@ -473,15 +473,6 @@ func shellToolFindings(ctx context.Context, request trustedActionRequest, findin
 			if finding, ok = packTypedPathFinding(generation, request, input, facts, rule, note); !ok {
 				return
 			}
-			// The typed path proof can enforce while grading a file below
-			// the existing path rule. Keep the stronger severity when the
-			// two spellings share a canonical rule key.
-			key := trustedActionFindingKey(finding.RuleID)
-			if index := slices.IndexFunc(out, func(f RuleFinding) bool {
-				return trustedActionFindingKey(f.RuleID) == key
-			}); index >= 0 && guardrailSeverityRank(out[index].Severity) > guardrailSeverityRank(finding.Severity) {
-				finding.Severity = out[index].Severity
-			}
 		}
 		if index := slices.IndexFunc(out, func(f RuleFinding) bool { return f.RuleID == ruleID }); index >= 0 {
 			// A wrapper's simple program has its own path facts. Derive the
