@@ -7958,6 +7958,44 @@ def test_hardening_harness_removes_the_cisco_folders_it_creates() -> None:
 # (checked once against rel in the round, evidence sc-text-diff-vs-rel109.txt).
 _SC_SHARED_INSERTS = {
     'Assert-DefenseClawEnterpriseDeployment': [
+        # GAP-2712: the step lines of GAP-2416, each gated by the standalone profile
+        # check (the phase writer is standalone-only too). They are listed first: one
+        # sits between two anchor lines of a GAP-0900 block below.
+        (
+            '        2\n    }\n',
+            "    if (Test-DefenseClawStandaloneProfile) {\n        # A compliant ensure spent minutes between two gateway calls with no\n        # phase line to say where (GAP-2416); each step of the check is marked.\n        # Standalone only, so the Secure Client path is unchanged (GAP-0900).\n        Write-DefenseClawLifecyclePhase -Stage 'step: deployment check: metadata'\n    }\n",
+            '    $metadata = Get-DefenseClawDeploymentMetadata -Layout $Layout -Required\n',
+        ),
+        (
+            '        # Standalone: accept a manifest the enumerator republished after the\n        # last transaction once the guardian has activated it exactly.\n',
+            "        if (Test-DefenseClawStandaloneProfile) {\n            Write-DefenseClawLifecyclePhase -Stage 'step: deployment check: manifest adoption'\n        }\n",
+            '        $adoption = Get-DefenseClawStandaloneManifestAdoption `\n',
+        ),
+        (
+            '    }\n    }\n',
+            "    if (Test-DefenseClawStandaloneProfile) {\n        Write-DefenseClawLifecyclePhase -Stage 'step: deployment check: access lists'\n    }\n",
+            '    $gatewaySID = Get-DefenseClawServiceSID -ServiceName $GatewayServiceName\n',
+        ),
+        (
+            "        throw 'deployment metadata is missing the installed CLI artifact hash'\n    }\n",
+            "    if (Test-DefenseClawStandaloneProfile) {\n        Write-DefenseClawLifecyclePhase -Stage 'step: deployment check: installed artifacts'\n    }\n",
+            '    Assert-DefenseClawInstalledArtifacts `\n',
+        ),
+        (
+            '        )\n    }\n',
+            "    if (Test-DefenseClawStandaloneProfile) {\n        Write-DefenseClawLifecyclePhase -Stage 'step: deployment check: services'\n    }\n",
+            '    $sensorHelperServiceName = Get-DefenseClawSensorHelperServiceName `\n',
+        ),
+        (
+            '            -ExpectedStartMode $expectedServiceStartMode\n    }\n',
+            "    if (Test-DefenseClawStandaloneProfile) {\n        Write-DefenseClawLifecyclePhase -Stage 'step: deployment check: installed config'\n    }\n",
+            '    Assert-DefenseClawInstalledConfig -Layout $Layout -GatewayServiceName $GatewayServiceName\n',
+        ),
+        (
+            "            throw 'guardian SCM process is not running'\n        }\n",
+            "        if (Test-DefenseClawStandaloneProfile) {\n            Write-DefenseClawLifecyclePhase -Stage 'step: deployment check: guardian readiness'\n        }\n",
+            '        $guardianReadiness = Get-DefenseClawGuardianReadinessProbe `\n',
+        ),
         (
             '    Assert-DefenseClawMetadataIdentity `\n        -Metadata $metadata `\n        -GatewayServiceName $GatewayServiceName `\n        -GuardianServiceName $GuardianServiceName\n',
             "    if ($RollbackRestore -and (Test-DefenseClawStandaloneProfile) -and\n        (Test-DefenseClawRebuiltDeploymentRecord -Metadata $metadata)) {\n        # rel-1-0-6:GAP-0994: the transaction opened over a rebuilt record and\n        # failed. Its rollback puts that record back, and the record cannot\n        # carry what the full assertion below asks for; the next repair writes\n        # the full one. The services start again and the run ends with its error.\n        Assert-DefenseClawRebuiltRecordArtifacts -Layout $Layout -Metadata $metadata\n        Write-DefenseClawLifecyclePhase -Stage 'rollback restored the rebuilt deployment record; the next repair writes the full one'\n        return\n    }\n",
@@ -8028,10 +8066,11 @@ _SC_SHARED_INSERTS = {
 
 def test_secure_client_shared_rollback_functions_only_gain_dead_gated_lines() -> None:
     """The three rollback functions Secure Client shares gain inserted lines only,
-    and every inserted line is gated by the standalone-only link probe: with the
-    blocks taken out no reference to the probe, the rollback switch or the link
-    variables is left, and a Secure Client profile never gets a link from the probe,
-    so every inserted branch is dead there and the path is rel's."""
+    and every inserted line is gated by the standalone-only link probe or the
+    standalone profile check: with the blocks taken out no reference to the probe,
+    the rollback switch, the link variables or the deployment-check step lines is
+    left, and a Secure Client profile never gets a link from the probe or passes the
+    profile check, so every inserted branch is dead there and the path is rel's."""
     module = read(MODULE)
     probe = _psm1_function(module, "Get-DefenseClawVendorMachineFolderLink")
     assert "if (-not (Test-DefenseClawStandaloneProfile)) {" in probe
@@ -8048,6 +8087,7 @@ def test_secure_client_shared_rollback_functions_only_gain_dead_gated_lines() ->
             "restoreCodexLink",
             "codexFolderLink",
             "GAP-0900",
+            "step: deployment check",
         ):
             assert token not in body, (name, token)
     # The only condition on any inserted branch is the probe, the switch only

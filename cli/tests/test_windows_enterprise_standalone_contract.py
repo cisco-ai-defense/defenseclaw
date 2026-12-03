@@ -1133,6 +1133,8 @@ function Get-DefenseClawServiceSID { return 'service sid from OS' }
 function Get-DefenseClawDeploymentMetadata { return [pscustomobject]@{} }
 function Test-DefenseClawMetadataInstalled { return $true }
 function Assert-DefenseClawMetadataIdentity {}
+# The deployment check marks its steps in the lifecycle log on a standalone host.
+function Write-DefenseClawLifecyclePhase { param([string]$Stage) }
 # Native capture/classification has a separate Windows ACL smoke. Model its
 # refusal here and require the installed-host verifier to propagate it.
 function Get-DefenseClawRedactionKeySecuritySnapshot {
