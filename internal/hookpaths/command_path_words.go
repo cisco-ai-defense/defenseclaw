@@ -121,6 +121,15 @@ func CommandPathWords(command, home string) []CommandPathWord {
 	return words
 }
 
+// localCommandPathWords includes assigned output paths when the gateway
+// places and respells a command against the local filesystem. Both readers
+// must use the same words, including the value of dd's of= operand.
+func localCommandPathWords(command, home string) []CommandPathWord {
+	words, scan := scanCommandPathWords(command, home, true)
+	scan.markUnplaced(words, nil)
+	return words
+}
+
 // scanCommandPathWords reads the path words of command in order and the
 // statements that change where later words lie, with Unplaced set only for
 // the words their own call reads elsewhere.
@@ -1119,7 +1128,7 @@ func LinkResolvedCommand(command, home string, places map[string]CommandWordPlac
 	if len(places) == 0 {
 		return command, false
 	}
-	return respellCommandWords(command, CommandPathWords(command, home), func(word CommandPathWord) (CommandWordPlace, bool) {
+	return respellCommandWords(command, localCommandPathWords(command, home), func(word CommandPathWord) (CommandWordPlace, bool) {
 		place, found := places[word.Text]
 		return place, found && !word.Unplaced
 	})

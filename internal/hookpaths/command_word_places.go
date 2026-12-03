@@ -56,7 +56,7 @@ func LocalCommandWordPlaces(command, cwd, home string, resolve func(string) (str
 	}
 	var places map[string]CommandWordPlace
 	seen := map[string]bool{}
-	for _, word := range CommandPathWords(command, home) {
+	for _, word := range localCommandPathWords(command, home) {
 		if word.Unplaced || seen[word.Text] {
 			continue
 		}
