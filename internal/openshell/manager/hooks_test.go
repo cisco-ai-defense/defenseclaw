@@ -1347,6 +1347,31 @@ func TestHookReachRecognizesHookPostWithQuery(t *testing.T) {
 	}
 }
 
+// A hook POST that arrives after the model-call window started keeps its
+// own grace: the model-call backstop does not flag the session while that
+// POST may still authenticate, and the POST is reported once its grace ends.
+func TestHookReachPendingHookPostKeepsItsGrace(t *testing.T) {
+	r := newReachEnv(t)
+	r.advance(harnessStartupGrace + time.Second)
+	r.line(modelCall)
+	r.advance(DefaultHookReachWindow - 5*time.Second)
+	r.check()
+	if h := r.hooks(); h.Unreachable {
+		t.Fatalf("flagged inside the model-call window: %+v", h)
+	}
+	r.line(ingressHookPost())
+	r.advance(6 * time.Second) // past the model-call window, inside the POST's grace
+	r.check()
+	if h := r.hooks(); h.Unreachable || len(r.feed(sandboxapi.ReasonHooksUnreachable)) != 0 {
+		t.Fatalf("the model-call backstop fired inside a pending hook POST's grace: %+v", h)
+	}
+	r.advance(hookAttemptGrace - 5*time.Second)
+	r.check()
+	if h := r.hooks(); !h.Unreachable || h.NoHookYet || !strings.Contains(h.UnreachableReason, "no hook request authenticated") {
+		t.Fatalf("a hook POST past its grace: %+v", h)
+	}
+}
+
 // A POST to the hook endpoint is flagged when no hook authenticates
 // within the grace period, including a POST cut by a policy reload.
 // A mapping denial no settings reload explains is a refusal of its own.
