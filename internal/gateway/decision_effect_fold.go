@@ -131,7 +131,11 @@ func foldTargetsFor(f RuleFinding, other []RuleFinding) []decide.Finding {
 			continue
 		}
 		protectSSHKeyEffect := f.RuleID == "effect.protected_target_restricted" && g.RuleID == "PATH-SSH-DIR"
-		if _, gs := verdictSeverity(g); (gs < sev && protectSSHKeyEffect) || strong && gs >= sev && findingEnforcementRank(g) == 1 {
+		// A credential-copy effect can block where the same file's catalog
+		// reading only alerts. The alert cannot carry the effect's proof.
+		protectCredentialCopyEffect := f.RuleID == "PATH-GIT-CREDS" && g.RuleID == f.RuleID &&
+			findingEnforcementRank(g) < findingEnforcementRank(f)
+		if _, gs := verdictSeverity(g); (gs < sev && protectSSHKeyEffect) || protectCredentialCopyEffect || strong && gs >= sev && findingEnforcementRank(g) == 1 {
 			continue
 		}
 		out = append(out, decideFinding(g))
