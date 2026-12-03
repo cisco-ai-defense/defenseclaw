@@ -472,6 +472,77 @@ func actionExecLiteralTruth(cond []*syntax.Stmt, home string) (truth, known bool
 	return false, false
 }
 
+// actionExecTruthMayRebindCall asks whether a preceding call can change the
+// meaning of a fixed true/false condition. Query-only builtin forms merely
+// print shell state; mutating or uncertain forms keep both branches live.
+func actionExecTruthMayRebindCall(call *syntax.CallExpr, home string) bool {
+	if len(call.Args) == 0 {
+		return false
+	}
+	program, known := staticProgramWord(call.Args[0], home)
+	if !known {
+		return true
+	}
+	switch programBase(program) {
+	case "alias", "enable", "eval", "source", ".", "trap", "command", "builtin":
+	default:
+		return false
+	}
+	if len(call.Assigns) != 0 {
+		return true
+	}
+	words, static := actionStaticWords(call.Args, home)
+	if !static {
+		return true
+	}
+	for len(words) > 0 {
+		switch words[0] {
+		case "command":
+			words = words[1:]
+			if len(words) > 0 && words[0] == "-p" {
+				words = words[1:]
+			}
+			if len(words) > 0 && (words[0] == "-v" || words[0] == "-V") {
+				return false
+			}
+			if len(words) > 0 && words[0] == "--" {
+				words = words[1:]
+			}
+		case "builtin":
+			words = words[1:]
+			if len(words) > 0 && words[0] == "--" {
+				words = words[1:]
+			}
+		default:
+			switch programBase(words[0]) {
+			case "eval", "source", ".":
+				return true
+			case "trap":
+				args := words[1:]
+				return !(len(args) == 0 || args[0] == "-p" || len(args) == 1 && args[0] == "-l")
+			case "alias":
+				args := words[1:]
+				if len(args) > 0 && args[0] == "-p" {
+					args = args[1:]
+				}
+				for _, arg := range args {
+					if strings.Contains(arg, "=") || strings.HasPrefix(arg, "-") {
+						return true
+					}
+				}
+				return false
+			case "enable":
+				args := words[1:]
+				return !(len(args) == 0 || len(args) == 1 &&
+					(args[0] == "-a" || args[0] == "-p" || args[0] == "-s" || args[0] == "-n"))
+			default:
+				return false
+			}
+		}
+	}
+	return false
+}
+
 // actionExecRebindsOutput reports an exec with no program whose output
 // redirect sends a descriptor of the rest of the script into a file (exec >
 // f; cat KEYS, exec 3> f; cat KEYS >&3, exec 1<> f): what a later reader
@@ -511,34 +582,13 @@ func actionExecRebindsOutputMode(file *syntax.File, home string, read *syntax.St
 		switch node := node.(type) {
 		case *syntax.FuncDecl:
 			if node.Name != nil && (node.Name.Value == "true" || node.Name.Value == "false" || node.Name.Value == ":" ||
-				node.Name.Value == "command" || node.Name.Value == "builtin") {
+				node.Name.Value == "command" || node.Name.Value == "builtin" || node.Name.Value == "trap" ||
+				node.Name.Value == "alias" || node.Name.Value == "enable" || node.Name.Value == "eval" ||
+				node.Name.Value == "source") {
 				truthMayBeRebound = true
 			}
 		case *syntax.CallExpr:
-			if len(node.Args) == 0 {
-				break
-			}
-			program, known := staticProgramWord(node.Args[0], home)
-			if !known {
-				truthMayBeRebound = true
-				break
-			}
-			switch programBase(program) {
-			case "alias", "enable", "eval", "source", ".", "trap":
-				truthMayBeRebound = true
-			case "command", "builtin":
-				for _, arg := range node.Args[1:] {
-					word, fixed := StaticWord(arg, home)
-					if !fixed {
-						truthMayBeRebound = true
-						break
-					}
-					switch word {
-					case "alias", "enable", "eval", "source", ".", "trap":
-						truthMayBeRebound = true
-					}
-				}
-			}
+			truthMayBeRebound = actionExecTruthMayRebindCall(node, home)
 		}
 		return !truthMayBeRebound
 	})
