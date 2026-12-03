@@ -16,6 +16,33 @@ type Result struct {
 	// trusted (a construct the frontend could not place, a limit hit). They are
 	// in addition to any per-effect reasons.
 	Unknowns []Reason `json:"unknowns,omitempty"`
+	// CapDropped are the mutations (mutatesTarget) the extractor dropped at
+	// the effect cap (Options.MaxEffects), at most maxCapDropped of them;
+	// CapDroppedMore marks a call that dropped more. The call carries the
+	// cap unknown (ReasonLimit) either way; a reader decides from these
+	// whether what the cap left unread may change a protected file.
+	CapDropped     []Effect `json:"-"`
+	CapDroppedMore bool     `json:"-"`
+}
+
+// maxCapDropped bounds Result.CapDropped. A list of a few hundred plain
+// writes to project files (touch or cp of every generated file) is an
+// ordinary call: a bound below it made every such cut look unread
+// (CapDroppedMore). The walker work budget (walkWorkBudget) bounds what a
+// call can drop, and only a cut run keeps any.
+const maxCapDropped = 1024
+
+// dropAtCap records e, an effect with no room under the effect cap, when it
+// changes its target.
+func (r *Result) dropAtCap(e Effect) {
+	if !mutatesTarget(e.Kind) {
+		return
+	}
+	if len(r.CapDropped) >= maxCapDropped {
+		r.CapDroppedMore = true
+		return
+	}
+	r.CapDropped = append(r.CapDropped, e)
 }
 
 // Effect is one typed effect of a call.
