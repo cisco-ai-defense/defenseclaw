@@ -30,8 +30,8 @@ import (
 func TestBoxDoctorRefusesMissingBinaryWithoutOpenShellProbe(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.DataDir = t.TempDir()
-	runner := &probeRunner{version: "openshell 0.1.9\n"}
-	a, out := backendsApp(cfg, "linux", "amd64", runner, true)
+	runner := &boxProbeRunner{version: "openshell 0.1.9\n"}
+	a, out := boxProbeApp(cfg, "linux", "amd64", runner, true)
 	if _, err := a.UseBackend("box"); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestBoxDoctorRefusesMissingBinaryWithoutOpenShellProbe(t *testing.T) {
 func TestBoxDoctorWindowsRefusalSkipsLinuxKernelProbes(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.DataDir = t.TempDir()
-	a, out := backendsApp(cfg, "windows", "amd64", &probeRunner{}, false)
+	a, out := boxProbeApp(cfg, "windows", "amd64", &boxProbeRunner{}, false)
 	if _, err := a.UseBackend("box"); err != nil {
 		t.Fatal(err)
 	}

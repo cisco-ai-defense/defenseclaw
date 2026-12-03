@@ -17,23 +17,59 @@
 package sandboxcli
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/install"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
+type boxProbeRunner struct {
+	version string
+	cmds    []openshell.Command
+}
+
+func (r *boxProbeRunner) Output(_ context.Context, c openshell.Command) ([]byte, error) {
+	r.cmds = append(r.cmds, c)
+	return []byte(r.version), nil
+}
+
+func (r *boxProbeRunner) Run(_ context.Context, c openshell.Command) error {
+	r.cmds = append(r.cmds, c)
+	return errors.New("the read-only backend probe ran a command")
+}
+
+func boxProbeApp(cfg *config.Config, goos, goarch string, runner *boxProbeRunner, installed bool) (*App, *bytes.Buffer) {
+	out := &bytes.Buffer{}
+	return &App{
+		Cfg: cfg, GOOS: goos, GOARCH: goarch, IO: IO{Out: out, Err: out},
+		WSL: func() bool { return false }, ProbeRunner: runner,
+		LookPath: func(name string) (string, error) {
+			if !installed {
+				return "", exec.ErrNotFound
+			}
+			return "/usr/local/bin/" + name, nil
+		},
+		HostClient: func(string) (API, error) {
+			panic("Box backend probe asked for the daemon")
+		},
+	}, out
+}
+
 func TestSandboxBackendsReportsBoxPinWithoutRunningTheBinary(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.DataDir = t.TempDir()
-	runner := &probeRunner{version: "openshell 0.1.9\n"}
-	a, _ := backendsApp(cfg, "linux", "amd64", runner, true)
+	runner := &boxProbeRunner{version: "openshell 0.1.9\n"}
+	a, _ := boxProbeApp(cfg, "linux", "amd64", runner, true)
 	boxRow := func() sandboxapi.BackendRow {
 		t.Helper()
 		for _, row := range a.BackendsReport(context.Background()).Backends {
@@ -66,7 +102,7 @@ func TestSandboxBackendsReportsBoxPinWithoutRunningTheBinary(t *testing.T) {
 func TestSandboxBackendsTextExplainsBoxPinState(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.DataDir = t.TempDir()
-	a, out := backendsApp(cfg, "linux", "amd64", &probeRunner{version: "openshell 0.1.9\n"}, true)
+	a, out := boxProbeApp(cfg, "linux", "amd64", &boxProbeRunner{version: "openshell 0.1.9\n"}, true)
 	if err := a.Backends(context.Background(), BackendsOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +143,7 @@ func TestSandboxBackendsNamesUnsupportedBoxPlatforms(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config.DefaultConfig()
 			cfg.DataDir = t.TempDir()
-			a, _ := backendsApp(cfg, tc.goos, tc.goarch, &probeRunner{}, false)
+			a, _ := boxProbeApp(cfg, tc.goos, tc.goarch, &boxProbeRunner{}, false)
 			a.WSL = func() bool { return tc.wsl }
 			row := sandboxapi.BackendRow{Platform: sandboxapi.BackendPlatformSupported}
 			a.probeBox(context.Background(), &row)
