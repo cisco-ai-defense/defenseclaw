@@ -98,6 +98,9 @@ func TestGAP2824KeysCopyOnlyOntoAPlainFile(t *testing.T) {
 		"command false || exec >f.txt; cat KEYS",
 		"builtin false || exec >f.txt; cat KEYS",
 		"command -v false && exec >f.txt; cat KEYS",
+		"trap -p; true && exec >f.txt; cat KEYS",
+		"builtin trap -p; true && exec >f.txt; cat KEYS",
+		"command trap -p; true && exec >f.txt; cat KEYS",
 		"exec >&f.txt; cat KEYS",
 		"exec >&f.txt; cat KEYS >&2",
 		"true | exec >f.txt; cat KEYS",
@@ -152,6 +155,17 @@ func TestGAP2824KeysCopyOnlyOntoAPlainFile(t *testing.T) {
 		"if builtin false; then exec >f.txt; fi; cat KEYS",
 		"command -p false && exec >f.txt; cat KEYS",
 		"builtin -- false && exec >f.txt; cat KEYS",
+		"trap -p; false && exec >f.txt; cat KEYS",
+		"trap; false && exec >f.txt; cat KEYS",
+		"trap -p EXIT; false && exec >f.txt; cat KEYS",
+		"trap -l; false && exec >f.txt; cat KEYS",
+		"alias -p; false && exec >f.txt; cat KEYS",
+		"alias false; false && exec >f.txt; cat KEYS",
+		"enable -p; false && exec >f.txt; cat KEYS",
+		"enable -n; false && exec >f.txt; cat KEYS",
+		"command -v trap; false && exec >f.txt; cat KEYS",
+		"builtin trap -p; false && exec >f.txt; cat KEYS",
+		"command trap -p; false && exec >f.txt; cat KEYS",
 		"exec 3>f.txt; cat KEYS",
 		"exec >&/dev/null; cat KEYS",
 		"exec >&/dev/null; cat KEYS >&2",
@@ -179,6 +193,8 @@ func TestGAP3185WrappedTruthNameRebindingKeepsExecReachable(t *testing.T) {
 	for _, command := range []string{
 		"command() { true; }; command false && exec >f.txt; cat ~/.ssh/authorized_keys",
 		"builtin() { true; }; builtin false && exec >f.txt; cat ~/.ssh/authorized_keys",
+		"trap 'false() { true; }' DEBUG; false && exec >f.txt; cat ~/.ssh/authorized_keys",
+		"trap() { false() { true; }; }; trap -p; false && exec >f.txt; cat ~/.ssh/authorized_keys",
 	} {
 		file, ok := parseShell(command)
 		if !ok || len(file.Stmts) == 0 {
