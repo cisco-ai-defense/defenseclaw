@@ -51,6 +51,24 @@ func TestFeedEndsItsStreamsWhenTheManagerStops(t *testing.T) {
 	f.Publish(sandboxapi.ActivityEvent{Kind: sandboxapi.ActivityLifecycle})
 }
 
+func TestFeedCloseIsTerminal(t *testing.T) {
+	f := New(4, nil)
+	first := f.Publish(sandboxapi.ActivityEvent{Kind: sandboxapi.ActivityLifecycle})
+	f.Close()
+	f.Close()
+	if backlog, ch, cancel, ok := f.Subscribe(0, ""); ok || ch != nil || backlog != nil {
+		cancel()
+		t.Fatalf("closed feed accepted a subscriber: ok=%t backlog=%v", ok, backlog)
+	}
+	late := f.Publish(sandboxapi.ActivityEvent{Kind: sandboxapi.ActivityLifecycle})
+	if late.Seq != 0 || f.Seq() != first.Seq {
+		t.Fatalf("closed feed accepted an event: late=%+v seq=%d", late, f.Seq())
+	}
+	if got := f.Since(0, ""); len(got) != 1 || got[0].Seq != first.Seq {
+		t.Fatalf("closed feed changed its prior backlog: %+v", got)
+	}
+}
+
 func TestFeed(t *testing.T) {
 	f := New(4, nil)
 	for i := 1; i <= 6; i++ {

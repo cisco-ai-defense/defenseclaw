@@ -48,12 +48,13 @@ type Feed struct {
 	now   func() time.Time
 	epoch string
 
-	mu   sync.Mutex
-	buf  []sandboxapi.ActivityEvent
-	next int
-	full bool
-	seq  uint64
-	subs map[*subscriber]struct{}
+	mu     sync.Mutex
+	buf    []sandboxapi.ActivityEvent
+	next   int
+	full   bool
+	seq    uint64
+	closed bool
+	subs   map[*subscriber]struct{}
 	// created is the sequence number of each name's latest "creating"
 	// event: a sandbox's backlog starts there, so a new sandbox with a
 	// deleted one's name does not open with that one's events (GAP-0189).
@@ -103,6 +104,9 @@ func (f *Feed) Publish(ev sandboxapi.ActivityEvent) sandboxapi.ActivityEvent {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.closed {
+		return ev
+	}
 	f.seq++
 	ev.Seq, ev.Epoch = f.seq, f.epoch
 	if ev.Time.IsZero() {
@@ -193,7 +197,7 @@ func (f *Feed) sinceLocked(seq uint64, sandbox string) []sandboxapi.ActivityEven
 func (f *Feed) Subscribe(since uint64, sandbox string) (backlog []sandboxapi.ActivityEvent, events <-chan sandboxapi.ActivityEvent, cancel func(), ok bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.subs) >= maxSubscribers {
+	if f.closed || len(f.subs) >= maxSubscribers {
 		return nil, nil, func() {}, false
 	}
 	s := &subscriber{ch: make(chan sandboxapi.ActivityEvent, defaultSubscriberBuf), sandbox: sandbox}
@@ -217,6 +221,7 @@ func (f *Feed) Subscribe(since uint64, sandbox string) (backlog []sandboxapi.Act
 func (f *Feed) Close() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.closed = true
 	for s := range f.subs {
 		delete(f.subs, s)
 		close(s.ch)
