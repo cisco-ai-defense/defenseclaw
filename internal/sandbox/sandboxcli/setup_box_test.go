@@ -19,6 +19,7 @@ package sandboxcli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -191,6 +192,62 @@ func TestBoxSetupRefusalLeavesV9ByteIdentical(t *testing.T) {
 				t.Fatalf("refused setup published Box binary: %v", err)
 			}
 		})
+	}
+}
+
+func TestBoxSetupRecoversInterruptedWriteBeforePlatformRefusal(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	sandboxDir := filepath.Join(dataDir, "sandbox")
+	if err := os.MkdirAll(sandboxDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(root, "config.yaml")
+	prior := []byte("config_version: 9\nopenshell:\n  enabled: false\n")
+	if err := os.WriteFile(configPath, []byte("interrupted Box setup\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	binaryDir := filepath.Join(sandboxDir, "box-bin")
+	if err := os.Mkdir(binaryDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(binaryDir, "box"), []byte("half-installed"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	journal := map[string]any{
+		"config":     map[string]any{"exists": true, "mode": os.FileMode(0o600), "bytes": prior},
+		"had_binary": false,
+	}
+	raw, err := json.Marshal(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	journalPath := filepath.Join(sandboxDir, ".box-setup-recovery.json")
+	if err := os.WriteFile(journalPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.DefaultConfig()
+	cfg.DataDir = dataDir
+	a := &App{Cfg: cfg, Backend: sandboxbackend.Box, GOOS: "windows", GOARCH: "amd64", ConfigPath: configPath,
+		boxStage: func(context.Context, string, string, string) (string, error) {
+			t.Fatal("refused Box setup attempted a download")
+			return "", nil
+		},
+	}
+	err = a.setupBox(context.Background(), SetupOptions{})
+	var refusal *sandboxapi.BackendRefusal
+	if !errors.As(err, &refusal) || refusal.Why != "Strands Box is unsupported on Windows and WSL2 in this build" {
+		t.Fatalf("platform refusal after recovery = %v", err)
+	}
+	got, err := os.ReadFile(configPath)
+	if err != nil || !bytes.Equal(got, prior) || a.Cfg.ConfigVersion != 9 {
+		t.Fatalf("interrupted config not restored before refusal: %q, version %d, %v", got, a.Cfg.ConfigVersion, err)
+	}
+	if _, err := os.Lstat(journalPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("recovery journal remains after setup: %v", err)
+	}
+	if _, err := os.Lstat(binaryDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("half-installed binary remains after setup: %v", err)
 	}
 }
 
