@@ -57,6 +57,9 @@ type Input struct {
 	// afterRecoveryStep is a test fault hook. A panic models process loss
 	// between durable rollback steps so the next Recover must resume.
 	afterRecoveryStep func(string)
+	// beforeRecoveryDelete is a test fault hook for a process loss inside
+	// recursive deletion of a doomed binary set.
+	beforeRecoveryDelete func(string)
 }
 
 type fileState struct {
@@ -364,13 +367,13 @@ func Recover(ctx context.Context, in Input) (bool, error) {
 		return false, err
 	}
 	defer txn.Close()
-	if err := recoverLocked(txn, configPath, sandboxDir, journalPath, binaryDir, in.afterRecoveryStep); err != nil {
+	if err := recoverLocked(txn, configPath, sandboxDir, journalPath, binaryDir, in.afterRecoveryStep, in.beforeRecoveryDelete); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
-func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryDir string, afterStep func(string)) error {
+func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryDir string, afterStep, beforeDelete func(string)) error {
 	if _, err := os.Lstat(journalPath); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
@@ -393,6 +396,9 @@ func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryD
 		return err
 	}
 	if binaryState.previous {
+		if beforeDelete != nil {
+			beforeDelete(binaryDir)
+		}
 		if err := os.RemoveAll(binaryDir); err != nil {
 			return err
 		}
@@ -406,6 +412,9 @@ func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryD
 			return err
 		}
 	} else if !j.HadBinary && binaryState.binary {
+		if beforeDelete != nil {
+			beforeDelete(binaryDir)
+		}
 		if err := os.RemoveAll(binaryDir); err != nil {
 			return err
 		}
@@ -460,6 +469,9 @@ func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryD
 		afterStep("config")
 	}
 	if j.StageDir != "" {
+		if beforeDelete != nil {
+			beforeDelete(j.StageDir)
+		}
 		if err := os.RemoveAll(j.StageDir); err != nil {
 			return err
 		}
@@ -524,7 +536,7 @@ func Apply(ctx context.Context, in Input) (err error) {
 		return err
 	}
 	defer txn.Close()
-	if err := recoverLocked(txn, configPath, sandboxDir, journalPath, binaryDir, nil); err != nil {
+	if err := recoverLocked(txn, configPath, sandboxDir, journalPath, binaryDir, nil, nil); err != nil {
 		return err
 	}
 	previousDir := filepath.Join(sandboxDir, ".box-setup-previous")
@@ -620,7 +632,7 @@ func Apply(ctx context.Context, in Input) (err error) {
 	}
 	defer func() {
 		if err != nil {
-			if recoveryErr := recoverLocked(txn, configPath, sandboxDir, journalPath, binaryDir, nil); recoveryErr != nil {
+			if recoveryErr := recoverLocked(txn, configPath, sandboxDir, journalPath, binaryDir, nil, nil); recoveryErr != nil {
 				err = fmt.Errorf("%w; Box setup recovery failed: %v", err, recoveryErr)
 			}
 		}
