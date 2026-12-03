@@ -484,6 +484,11 @@ def _configured_update_source() -> str:
             raw = yaml.safe_load(stream)
     except Exception:  # noqa: BLE001 - a missing or unreadable config keeps the official source
         return ""
+    from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+    refused = sandbox_version_shape_error(raw)
+    if refused is not None:
+        raise ShimError(refused[1])
     update = raw.get("update") if isinstance(raw, dict) else None
     source = str(update.get("source") or "").strip() if isinstance(update, dict) else ""
     return source if source.startswith("https://") else ""
@@ -885,6 +890,11 @@ def _config_version_of(path: str) -> int | None:
             raw = yaml.safe_load(stream)
     except Exception:  # noqa: BLE001 - no config or one that does not parse: the installer names it
         return None
+    from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+    refused = sandbox_version_shape_error(raw)
+    if refused is not None:
+        raise ShimError(refused[1])
     version = raw.get("config_version") if isinstance(raw, dict) else None
     return version if type(version) is int else None
 
@@ -949,6 +959,11 @@ def _set_aside_newer_keys(version: str) -> None:
             raw = yaml.safe_load(stream)
     except Exception:  # noqa: BLE001 - no config or one that does not parse: the installer's check names it
         return
+    from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+    refused = sandbox_version_shape_error(raw)
+    if refused is not None:
+        raise ShimError(refused[1])
     found: dict[str, object] = {}
     items: dict[str, str] = {}
     for pattern, since in (*NEWER_CONFIG_KEYS, *NEWER_CONFIG_SUBTREES):

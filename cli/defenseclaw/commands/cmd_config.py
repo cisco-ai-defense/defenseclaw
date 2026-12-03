@@ -800,6 +800,10 @@ def _routing_enabled_applies_on_reload(pending: list[str], changed: list[str], p
     try:
         with open(path, encoding="utf-8") as handle:
             document = yaml.safe_load(handle)
+        from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+        if sandbox_version_shape_error(document) is not None:
+            return ""
     except (OSError, yaml.YAMLError):
         return ""
     routing = document.get("routing") if isinstance(document, dict) else None

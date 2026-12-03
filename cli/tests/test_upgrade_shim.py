@@ -1322,6 +1322,32 @@ def test_an_installer_that_cannot_start_is_an_error_not_a_traceback(
     assert list((tmp_path / "tmp").iterdir()) == []
 
 
+@pytest.mark.parametrize("version,wrong,valid", [(8, "sandbox", "openshell"), (9, "sandbox", "openshell"), (10, "openshell", "sandbox")])
+@pytest.mark.parametrize("enterprise", [False, True])
+@pytest.mark.parametrize("tier", ["permissive", "default", "balanced", "strict", "enterprise"])
+@pytest.mark.parametrize("connector", ["claude-code", "codex"])
+def test_upgrade_source_refuses_wrong_sandbox_shape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: int, wrong: str,
+    valid: str, enterprise: bool, tier: str, connector: str,
+) -> None:
+    config = tmp_path / "config.yaml"
+    prefix = "enterprise:\n  " if enterprise else ""
+    indent = "  " if enterprise else ""
+    source = "https://example.invalid/release"
+    monkeypatch.setenv("DEFENSECLAW_CONFIG", str(config))
+    for block in (wrong, valid):
+        config.write_text(
+            f"config_version: {version}\n"
+            f"guardrail:\n  mode: {tier}\n  connectors:\n    {connector}: {{}}\n"
+            f"{prefix}{indent}{block}: {{}}\nupdate:\n  source: {source}\n"
+        )
+        if block == wrong:
+            with pytest.raises(upgrade_shim.ShimError, match="config migrate|openshell|sandbox"):
+                upgrade_shim.release_source()
+        else:
+            assert upgrade_shim.release_source() == source
+
+
 def test_a_release_mirror_changes_only_where_bytes_come_from(
     home: Path, execs: list[list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

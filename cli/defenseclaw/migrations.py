@@ -1634,7 +1634,16 @@ def _read_config_text(cfg_path: str) -> str | None:
         # utf-8-sig drops a byte order mark (GAP-0386), so a rewrite of the
         # first key matches and the file is written back without it.
         with open(cfg_path, encoding="utf-8-sig", newline="") as f:
-            return f.read()
+            text = f.read()
+        from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+        try:
+            refused = sandbox_version_shape_error(yaml.safe_load(text))
+        except yaml.YAMLError:
+            refused = None  # The migration's existing parser reports malformed YAML.
+        if refused is not None:
+            raise MigrationError(refused[1])
+        return text
     except OSError as exc:
         ux.warn(f"could not read {cfg_path}: {exc}", indent="    ")
         return None
@@ -4974,6 +4983,10 @@ def _configured_openclaw_home(config_path: str) -> str:
             raw = yaml.safe_load(stream)
     except (OSError, UnicodeError, yaml.YAMLError):
         raw = None
+    from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+    if sandbox_version_shape_error(raw) is not None:
+        return "~/.openclaw"
     claw = raw.get("claw") if isinstance(raw, dict) else None
     home = claw.get("home_dir") if isinstance(claw, dict) else None
     return home if isinstance(home, str) and home.strip() else "~/.openclaw"

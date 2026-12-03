@@ -95,6 +95,10 @@ def _enterprise_profile(cfg) -> str:
         from defenseclaw.config import read_config_text
 
         raw = yaml.safe_load(read_config_text(config_path())) or {}
+        from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+        if sandbox_version_shape_error(raw) is not None:
+            raw = {}
         enterprise = raw.get("enterprise") if isinstance(raw, dict) else None
         if isinstance(enterprise, dict):
             configured = str(enterprise.get("profile") or "").strip().lower()
