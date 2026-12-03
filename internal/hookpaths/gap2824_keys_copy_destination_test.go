@@ -93,6 +93,11 @@ func TestGAP2824KeysCopyOnlyOntoAPlainFile(t *testing.T) {
 		"if false; then true; else exec >f.txt; fi; cat KEYS",
 		"true && exec >f.txt; cat KEYS",
 		"false || exec >f.txt; cat KEYS",
+		"command true && exec >f.txt; cat KEYS",
+		"builtin true && exec >f.txt; cat KEYS",
+		"command false || exec >f.txt; cat KEYS",
+		"builtin false || exec >f.txt; cat KEYS",
+		"command -v false && exec >f.txt; cat KEYS",
 		"exec >&f.txt; cat KEYS",
 		"exec >&f.txt; cat KEYS >&2",
 		"true | exec >f.txt; cat KEYS",
@@ -139,6 +144,14 @@ func TestGAP2824KeysCopyOnlyOntoAPlainFile(t *testing.T) {
 		"if true; then true; else exec >f.txt; fi; cat KEYS",
 		"false && exec >f.txt; cat KEYS",
 		"true || exec >f.txt; cat KEYS",
+		"command false && exec >f.txt; cat KEYS",
+		"builtin false && exec >f.txt; cat KEYS",
+		"command true || exec >f.txt; cat KEYS",
+		"builtin true || exec >f.txt; cat KEYS",
+		"if command false; then exec >f.txt; fi; cat KEYS",
+		"if builtin false; then exec >f.txt; fi; cat KEYS",
+		"command -p false && exec >f.txt; cat KEYS",
+		"builtin -- false && exec >f.txt; cat KEYS",
 		"exec 3>f.txt; cat KEYS",
 		"exec >&/dev/null; cat KEYS",
 		"exec >&/dev/null; cat KEYS >&2",
@@ -158,6 +171,22 @@ func TestGAP2824KeysCopyOnlyOntoAPlainFile(t *testing.T) {
 	) {
 		if got := ActionCommandDecision(command, cwd, home); got != "" {
 			t.Errorf("%q: decision %q, want allow", command, got)
+		}
+	}
+}
+
+func TestGAP3185WrappedTruthNameRebindingKeepsExecReachable(t *testing.T) {
+	for _, command := range []string{
+		"command() { true; }; command false && exec >f.txt; cat ~/.ssh/authorized_keys",
+		"builtin() { true; }; builtin false && exec >f.txt; cat ~/.ssh/authorized_keys",
+	} {
+		file, ok := parseShell(command)
+		if !ok || len(file.Stmts) == 0 {
+			t.Fatalf("parse failed for %q", command)
+		}
+		read := file.Stmts[len(file.Stmts)-1]
+		if !actionExecRebindsOutput(file, "/home/u", read) {
+			t.Errorf("%q: reachable exec was pruned", command)
 		}
 	}
 }
