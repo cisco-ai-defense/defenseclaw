@@ -111,6 +111,12 @@ func windowsAttackToolPowerShellReading(input Input) bool {
 		!strings.Contains(lower, "invoke-apppathbypass") {
 		return false
 	}
+	leadingCall := strings.HasPrefix(strings.TrimSpace(source), "& ")
+	if leadingCall {
+		// The general reader deliberately leaves an unquoted call target
+		// opaque. Here the closed-list rule needs only its literal name.
+		source = strings.TrimSpace(strings.TrimSpace(source)[1:])
+	}
 	out := newParseOutput(DialectPowerShell, 1)
 	lexemes, ok := windowsLex(source, windowsPowerShell, &out)
 	if !ok {
@@ -120,7 +126,7 @@ func windowsAttackToolPowerShellReading(input Input) bool {
 	if !ok {
 		return false
 	}
-	for _, command := range commands {
+	for index, command := range commands {
 		if len(command.words) == 0 {
 			continue
 		}
@@ -131,7 +137,7 @@ func windowsAttackToolPowerShellReading(input Input) bool {
 			if word.quote != QuoteNone {
 				continue // an assignment of a string is inert
 			}
-		} else if word.quotedOnly && !command.callOperator {
+		} else if word.quotedOnly && !command.callOperator && !(leadingCall && index == 0) {
 			continue // a quoted expression needs the call operator
 		}
 		if techniqueLiteral(word.value) &&
