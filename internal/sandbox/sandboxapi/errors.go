@@ -54,6 +54,9 @@ const (
 	// CodeBackendUnsupported: the request names a sandbox backend this
 	// daemon has not set up or does not have (BackendRefusal says which).
 	CodeBackendUnsupported = "backend_unsupported"
+	// CodeRuleUnenforceable: the selected backend cannot express a required
+	// deny, mask, protection, limit or other floor rule.
+	CodeRuleUnenforceable = "rule_unenforceable"
 	// CodeImageUnavailable: no hook-verified overlay image exists (and
 	// building one was refused or failed).
 	CodeImageUnavailable = "image_unavailable"
@@ -255,7 +258,7 @@ func StatusForCode(code string) int {
 	switch code {
 	case CodeDisabled, CodeUnavailable:
 		return http.StatusServiceUnavailable
-	case CodeInvalid, CodePackInvalid, CodeBackendUnsupported:
+	case CodeInvalid, CodePackInvalid, CodeBackendUnsupported, CodeRuleUnenforceable:
 		return http.StatusBadRequest
 	case CodeNotFound:
 		return http.StatusNotFound
