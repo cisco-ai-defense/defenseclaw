@@ -1335,7 +1335,9 @@ def test_upgrade_source_refuses_wrong_sandbox_shape(
     indent = "  " if enterprise else ""
     source = "https://example.invalid/release"
     monkeypatch.setenv("DEFENSECLAW_CONFIG", str(config))
-    from defenseclaw.config import parse_config_yaml
+    import yaml
+
+    from defenseclaw import config as config_module
 
     for block in (wrong, valid):
         config.write_text(
@@ -1345,7 +1347,9 @@ def test_upgrade_source_refuses_wrong_sandbox_shape(
         )
         if block == wrong:
             with pytest.raises(ValueError, match="config migrate|openshell|sandbox"):
-                parse_config_yaml(config.read_text())
+                config_module.parse_config_yaml(config.read_text())
+            with pytest.raises(ValueError, match="config migrate|openshell|sandbox"):
+                config_module.load(data_dir=tmp_path, parsed_source=yaml.safe_load(config.read_text()))
             with pytest.raises(upgrade_shim.ShimError, match="config migrate|openshell|sandbox"):
                 upgrade_shim.release_source()
             monkeypatch.setattr(upgrade_shim, "_download", lambda *_a, **_k: pytest.fail("download from refused config"))
@@ -1354,7 +1358,7 @@ def test_upgrade_source_refuses_wrong_sandbox_shape(
             assert "Nothing was changed." in err
             assert source not in err
         else:
-            assert parse_config_yaml(config.read_text())["update"]["source"] == source
+            assert config_module.parse_config_yaml(config.read_text())["update"]["source"] == source
             assert upgrade_shim.release_source() == source
 
 
