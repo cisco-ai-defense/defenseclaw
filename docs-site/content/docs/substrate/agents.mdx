@@ -10,7 +10,7 @@ keywords:
 
 ## Short answer
 
-- **Ten command-line agents are built to run in an actor.** An actor is a Linux container, and DefenseClaw reuses the harness images it builds for OpenShell. The kit in the image sends hooks to the cluster gateway instead of a local one. How far each agent has been proven differs; the table below says.
+- **Ten command-line agents are built to run in an actor.** An actor is a Linux container, and DefenseClaw reuses the harness images it builds for OpenShell. The kit in the image sends hooks to the cluster gateway instead of a local one. Some are Preview; the table below says which.
 - **Desktop and IDE apps can't.** An actor has no screen, so the Claude desktop app, Cowork, and the Cursor, Kiro and Antigravity editors keep their host connectors. Their command-line versions can run in an actor.
 - **The checks are the same.** The same hooks, rules, guardrails, scans and asks apply.
 - **The surroundings are not.** There's no live folder and nothing on your machine is reachable. In return you get suspend and resume, any laptop OS, model traffic that always passes the guardrail proxy, and unattended runs.
@@ -32,7 +32,7 @@ keywords:
 | OpenClaw, ZeptoClaw | No | No | Not in this release |
 | Claude desktop and Cowork, Cursor, Kiro and Antigravity editors, Copilot in VS Code | No | No | Desktop apps need a screen |
 
-**Supported** means a person can drive the agent in a real terminal, or a headless task runs, with DefenseClaw's hooks firing and a real model answering through the gateway. Only Claude Code is started through the launcher; the others run through the kit and a gateway. **Preview** means the hooks work, but the agent needs a vendor key or sign-in for a model.
+**Supported** means a person can drive the agent in a real terminal, or a headless task runs, with DefenseClaw's hooks firing and a real model answering through the gateway. **Preview** means the hooks work, but the agent needs a vendor key or sign-in for a model.
 
 `defenseclaw substrate run` starts all ten agents. For Amp it also prints that Amp's WebSocket connections are not passed through yet, so it may not reach its model. Cursor, Kiro, Antigravity, Devin and Amp follow the sign-in rules below.
 
@@ -48,7 +48,7 @@ Each connector has a headless command; a connector that cannot run one is intera
 | Kiro CLI | `kiro-cli-chat chat --v2 --agent defenseclaw --no-interactive --trust-all-tools {prompt}` |
 | Antigravity CLI | `agy -p {prompt} --dangerously-skip-permissions` |
 | Cursor Agent CLI | `cursor-agent -p {prompt} --force --trust` |
-| Amp | `amp -x {prompt}` |
+| Amp | `amp --settings-file /usr/local/lib/defenseclaw/amp/headless-settings.json -x {prompt}` (the settings file turns on Amp's allow-all for headless runs only) |
 | Devin CLI | `devin --permission-mode dangerous --respect-workspace-trust false -p {prompt}` |
 
 The "skip permissions" flags only silence the agent's own prompts, because a headless run has nobody to answer them. DefenseClaw's hooks still decide every tool call, and a hook deny holds even under `--yolo`.

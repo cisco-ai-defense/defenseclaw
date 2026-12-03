@@ -296,13 +296,16 @@ func (s *substrateStream) allowed(ic config.SubstrateInteractiveConfig) bool {
 }
 
 // wrap counts the bytes on the relay connection and closes it after idle
-// with no bytes either way (substrate.interactive.idle_close), or as soon as
-// a tick finds the live config no longer admits it (admin_off).
+// with no data either way (substrate.interactive.idle_close), or as soon as
+// a tick finds the live config no longer admits it (admin_off). Data is the
+// HTTP upgrade and the WebSocket data frames: ping, pong and other control
+// frames do not count, so a client's keepalive pings cannot keep an unused
+// stream open forever (GAP-0832).
 func (s *substrateStream) wrap(c net.Conn) net.Conn {
 	if s == nil || c == nil {
 		return c
 	}
-	sc := &substrateStreamConn{Conn: c, s: s, done: make(chan struct{})}
+	sc := &substrateStreamConn{Conn: c, s: s, done: make(chan struct{}), rd: wsFrames{response: true}}
 	// The tick is read here, not in the watcher, so the watcher never
 	// reads the package setting while a caller changes it.
 	tick := substrateStreamIdleTick
@@ -318,13 +321,18 @@ type substrateStreamConn struct {
 	s    *substrateStream
 	done chan struct{}
 	once sync.Once
+	// rd and wr follow the WebSocket frames of each direction; one
+	// goroutine reads and one writes, so each has a single user.
+	rd, wr wsFrames
 }
 
 func (c *substrateStreamConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
 	if n > 0 {
 		c.s.out.Add(int64(n))
-		c.s.last.Store(time.Now().UnixNano())
+		if c.rd.feed(p[:n]) {
+			c.s.last.Store(time.Now().UnixNano())
+		}
 	}
 	return n, err
 }
@@ -333,9 +341,139 @@ func (c *substrateStreamConn) Write(p []byte) (int, error) {
 	n, err := c.Conn.Write(p)
 	if n > 0 {
 		c.s.in.Add(int64(n))
-		c.s.last.Store(time.Now().UnixNano())
+		if c.wr.feed(p[:n]) {
+			c.s.last.Store(time.Now().UnixNano())
+		}
 	}
 	return n, err
+}
+
+// wsFrames follows one direction of a relay stream: the HTTP head of the
+// upgrade, then WebSocket frames (RFC 6455 section 5.2). feed reports
+// whether the bytes carried the head or data-frame bytes. A stream it cannot
+// follow (an answer that is not 101, a reserved opcode, a head over 64 KiB,
+// a length past 2^63) counts every byte as data, as before GAP-0832.
+type wsFrames struct {
+	response bool // the relay's direction: its head must be a 101 answer
+
+	body    bool   // past the HTTP head
+	lost    bool   // not a stream it can follow: every byte is data
+	win     uint32 // the last four head bytes, to find CRLF CRLF
+	headLen int
+	status  []byte // the first bytes of the answer's status line
+
+	hdr     [14]byte // the current frame header so far
+	hdrLen  int
+	payload uint64 // payload bytes left of the current frame
+	data    bool   // the current frame is a data frame (continuation, text, binary)
+}
+
+const wsMaxHead = 64 << 10
+
+func (f *wsFrames) feed(p []byte) bool {
+	if f.lost {
+		return len(p) > 0
+	}
+	data := false
+	for len(p) > 0 {
+		if !f.body {
+			data = true
+			for i, b := range p {
+				if f.response && len(f.status) < len("HTTP/1.1 101") {
+					f.status = append(f.status, b)
+				}
+				f.win = f.win<<8 | uint32(b)
+				f.headLen++
+				if f.win == 0x0d0a0d0a {
+					f.body = true
+					if f.response && !strings.HasPrefix(string(f.status), "HTTP/1.1 101") {
+						f.lost = true
+						return true
+					}
+					p = p[i+1:]
+					break
+				}
+				if f.headLen > wsMaxHead {
+					f.lost = true
+					return true
+				}
+			}
+			if !f.body {
+				return true
+			}
+			continue
+		}
+		if f.payload > 0 {
+			n := uint64(len(p))
+			if n > f.payload {
+				n = f.payload
+			}
+			f.payload -= n
+			p = p[n:]
+			data = data || f.data
+			continue
+		}
+		f.hdr[f.hdrLen] = p[0]
+		f.hdrLen++
+		p = p[1:]
+		done, ok := f.frameHeader()
+		if !ok {
+			f.lost = true
+			return true
+		}
+		if done {
+			data = data || f.data
+		}
+	}
+	return data
+}
+
+// frameHeader reads the header bytes collected so far: done when the
+// header is complete (payload and data are then set), !ok for a frame it
+// cannot follow.
+func (f *wsFrames) frameHeader() (done, ok bool) {
+	if f.hdrLen < 2 {
+		return false, true
+	}
+	op := f.hdr[0] & 0x0f
+	if (op > 2 && op < 8) || op > 0xa {
+		return false, false
+	}
+	if op >= 8 && (f.hdr[0]&0x80 == 0 || f.hdr[1]&0x7f > 125) {
+		// RFC 6455 5.5: a control frame is never fragmented and carries at
+		// most 125 bytes. A longer one would make the data after it read
+		// as control payload, so the stream is not followed.
+		return false, false
+	}
+	need := 2
+	switch f.hdr[1] & 0x7f {
+	case 126:
+		need += 2
+	case 127:
+		need += 8
+	}
+	if f.hdr[1]&0x80 != 0 {
+		need += 4
+	}
+	if f.hdrLen < need {
+		return false, true
+	}
+	var n uint64
+	switch l := f.hdr[1] & 0x7f; l {
+	case 126:
+		n = uint64(f.hdr[2])<<8 | uint64(f.hdr[3])
+	case 127:
+		for _, b := range f.hdr[2:10] {
+			n = n<<8 | uint64(b)
+		}
+		if n>>63 != 0 {
+			return false, false
+		}
+	default:
+		n = uint64(l)
+	}
+	f.payload, f.data, f.hdrLen = n, op <= 2, 0
+	return true, true
 }
 
 func (c *substrateStreamConn) Close() error {

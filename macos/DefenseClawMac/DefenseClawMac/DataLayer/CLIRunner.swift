@@ -26,6 +26,9 @@ struct CLIResult: Sendable {
     var output: String
     var cancelled: Bool = false
     var outputTruncated: Bool = false
+    /// The app refused the command before it started, so no Activity row
+    /// records it; a caller that discards the result must show `output`.
+    var refusedBeforeStart: Bool = false
     var succeeded: Bool { exitCode == 0 && !cancelled && !outputTruncated }
 }
 

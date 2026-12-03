@@ -117,6 +117,7 @@ struct CommandDefinition: Identifiable, Hashable, Sendable {
         summary.localizedCaseInsensitiveContains("interactive")
             || arguments.last == "shell"
             || title == "setup galileo"
+            || (arguments.first == "substrate" && arguments.count > 1 && ["login", "run", "connect", "pull"].contains(arguments[1]))
     }
 
     var acceptsSecretInput: Bool {
@@ -519,9 +520,16 @@ enum CommandRegistry {
     /// Keep the generated source table exact while exposing only commands the
     /// installed runtime reports in its setup catalog.
     static func paletteCommands(
-        supportedSetupCommands: Set<String>?, supportedRuntimeCommands: Set<String>? = nil
+        supportedSetupCommands: Set<String>?, supportedRuntimeCommands: Set<String>? = nil, runtimeVersion: String? = nil
     ) -> [CommandDefinition] {
         all.filter { command in
+            // Routing and substrate are not setup subcommands, so the setup
+            // catalog cannot report them: they need a 1.0.10 or later runtime.
+            if ["routing", "substrate"].contains(command.arguments.first ?? "") {
+                guard let version = runtimeVersion else { return false }
+                let parts = version.split(separator: ".").compactMap { Int($0) }
+                guard parts.count == 3, !parts.lexicographicallyPrecedes([1, 0, 10]) else { return false }
+            }
             if command.arguments.starts(with: ["agent", "discovery", "runtime"]) {
                 return command.arguments.count > 3
                     && supportedRuntimeCommands?.contains(command.arguments[3]) == true

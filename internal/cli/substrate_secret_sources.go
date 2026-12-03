@@ -28,6 +28,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -104,8 +105,36 @@ GitHub CLI's sign-in), --from-keychain SERVICE (macOS keychain), --from-op op://
 and never printed.`
 
 // read returns the value and the source kind (prompt, gh, keychain,
-// 1password, file, stdin, env).
+// 1password, file, stdin, env). The value goes into a request header, so
+// one that is not UTF-8 or holds a line break or another control
+// character (a tab is fine) is refused here: JSON would otherwise turn
+// bad bytes into U+FFFD and the cluster would store that (GAP-1187).
 func (s *substrateSecretSource) read(cmd *cobra.Command) (string, string, error) {
+	v, kind, err := s.readValue(cmd)
+	if err != nil {
+		return v, kind, err
+	}
+	if err := substrateCheckSecretValue(v); err != nil {
+		return "", "", err
+	}
+	return v, kind, nil
+}
+
+// substrateCheckSecretValue is the gateway's value_required rule for the
+// text of a value: UTF-8, one header line.
+func substrateCheckSecretValue(v string) error {
+	if !utf8.ValidString(v) {
+		return errors.New("the value is not UTF-8 text; a secret value goes into a request header as text (value_required)")
+	}
+	for i := 0; i < len(v); i++ {
+		if c := v[i]; (c < 0x20 && c != '\t') || c == 0x7f {
+			return errors.New("the value has a line break or another control character; a secret value goes into a request header as one line (value_required)")
+		}
+	}
+	return nil
+}
+
+func (s *substrateSecretSource) readValue(cmd *cobra.Command) (string, string, error) {
 	n := 0
 	for _, on := range []bool{s.fromGH, s.keychain != "", s.op != "", s.file != "", s.stdin, s.env != ""} {
 		if on {

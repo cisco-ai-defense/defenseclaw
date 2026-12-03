@@ -319,5 +319,8 @@ def test_untimed_against_names_the_slow_tests_the_timings_do_not_time(tmp_path: 
 
 def test_every_linux_gateway_race_shard_names_its_untimed_tests() -> None:
     workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    step = workflow.split("name: Run gateway race/coverage shard", 1)[1].split("- uses:", 1)[0]
+    step = workflow.split("name: Run gateway race shard", 1)[1].split("- uses:", 1)[0]
     assert "--untimed-against scripts/test-timings/go-linux.json" in step
+    # The plain coverage shards weigh their tests on their own cover times.
+    step = workflow.split("name: Run gateway coverage shard", 1)[1].split("- uses:", 1)[0]
+    assert "--untimed-against scripts/test-timings/go-linux-cover.json" in step

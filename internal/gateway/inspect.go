@@ -3188,7 +3188,7 @@ func (a *APIServer) handleInspectTool(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(withJudgeSessionConnector(openClawInspectIdentity(r.Context(), serverConnector), serverConnector))
 	r = r.WithContext(withCascadeTrace(r.Context(), a.decisionConfig(r.Context()), serverConnector))
 
-	ctx, cancel := context.WithTimeout(r.Context(), a.inspectScanBudget())
+	ctx, cancel := a.inspectScanContext(r.Context())
 	defer cancel()
 	workerCtx := deferManagedAIDFailOpenAccounting(ctx)
 	if serverConnector == "openclaw" {

@@ -227,8 +227,8 @@ type sequenceStatement struct {
 	// at a call, the source offsets of the calls that run it, outermost
 	// first: the body runs where those calls are (simplePartWorkFolders).
 	callStarts []int
-	// read is the value a read of one here-string word leaves its variable
-	// (simpleHereStringRead), nil for any other statement.
+	// read is the read the statement is, when the walk follows its input
+	// (simpleStatementRead), nil for any other statement.
 	read *simpleReadWord
 	// binds holds the USER and LOGNAME names that a for or select loop
 	// around the statement binds, outermost first, with the list each
@@ -272,7 +272,9 @@ func lastStageOrBackgroundScope(scope string) bool {
 // word of its list in each iteration (an empty list is the positional
 // parameters).
 type simpleLoopBind struct {
-	name  string
+	// names are the variables of the loop: the one of a for or select loop,
+	// every name of the read of a while read loop.
+	names []string
 	items []*syntax.Word
 	// fork marks a variable other than USER and LOGNAME, read once for each
 	// word of its list (simpleForkLoopBind).
@@ -285,9 +287,13 @@ type simpleLoopBind struct {
 	read, fixedIFS bool
 	ifs            []string
 	outerIFS       []*syntax.Assign
-	// rebound is where the body may hold another value of the variable than
-	// the loop gave it (simpleReboundSpans).
-	rebound []simpleSpan
+	// call and input are the read of a while read loop and what it reads
+	// (ParseReadCall, ReadInputOf).
+	call  ReadCall
+	input ReadInput
+	// rebound is, for each of names, where the body may hold another value of
+	// the variable than the loop gave it (simpleReboundSpans).
+	rebound [][]simpleSpan
 	// token is the placeholder that stands for the plain words of the list
 	// in one state (simplePlaceholderToken), "" when each is read alone.
 	token string
@@ -407,11 +413,14 @@ func sequenceStatementDetailsWalk(source string, compound, allSimple, straight, 
 	// being flattened.
 	skippable := 0
 	// pipeInput is the stage before the while loop being flattened, and
-	// hereString the word of a here-string it reads (done <<< word).
+	// loopRedirs the redirects of the loop (done <<< word, done < <(...)).
+	// stageInput holds, for the first statement of a block or subshell that is
+	// the last stage of a pipeline, the stage before it ({ read u; ...; }).
 	var pipeInput *syntax.Stmt
-	var hereString *syntax.Word
+	var loopRedirs []*syntax.Redirect
+	stageInput := map[*syntax.Stmt]*syntax.Stmt{}
 	// keep adds the text of node, or of a command and its redirects.
-	keep := func(node syntax.Node, redirs ...*syntax.Redirect) bool {
+	keep := func(stmt *syntax.Stmt, node syntax.Node, redirs ...*syntax.Redirect) bool {
 		if stateOnly {
 			state, envelope := simpleUncalledBodyCommand(node, len(redirs) != 0, assigned, unbound)
 			if !state && !envelope {
@@ -439,7 +448,7 @@ func sequenceStatementDetailsWalk(source string, compound, allSimple, straight, 
 		}
 		var read *simpleReadWord
 		if call, ok := node.(*syntax.CallExpr); ok {
-			read = simpleHereStringRead(call, redirs, order, calling)
+			read = simpleStatementRead(call, redirs, stageInput[stmt], order, calling)
 		}
 		var callStarts []int
 		for _, call := range calling {
@@ -525,9 +534,21 @@ func sequenceStatementDetailsWalk(source string, compound, allSimple, straight, 
 				return false, false
 			}
 			if allSimple && (typed.Op == syntax.Pipe || typed.Op == syntax.PipeAll) {
-				// The stage before a while loop is its input.
-				if _, loop := typed.Y.Cmd.(*syntax.WhileClause); loop && typed.Op == syntax.Pipe && len(typed.Y.Redirs) == 0 {
-					pipeInput = typed.X
+				// The stage before a while loop, or before a block or subshell
+				// whose first statement reads, is its input (ReadInputOf).
+				if typed.Op == syntax.Pipe {
+					switch stage := typed.Y.Cmd.(type) {
+					case *syntax.WhileClause:
+						pipeInput = typed.X
+					case *syntax.Block:
+						if len(stage.Stmts) != 0 {
+							stageInput[stage.Stmts[0]] = typed.X
+						}
+					case *syntax.Subshell:
+						if len(stage.Stmts) != 0 {
+							stageInput[stage.Stmts[0]] = typed.X
+						}
+					}
 				}
 				// A pipeline x | y | z is the tree ((x | y) | z) and its
 				// stages are siblings, each run by its own subshell. The
@@ -599,12 +620,8 @@ func sequenceStatementDetailsWalk(source string, compound, allSimple, straight, 
 			return true, true
 		case *syntax.WhileClause:
 			kind, name := byte('c'), ""
-			word := simpleEchoWord(pipeInput)
-			if hereString != nil {
-				word = hereString
-			}
-			pipeInput, hereString = nil, nil
-			bind, forks := simpleReadLoopBind(typed, word, order(), enclosingLoops)
+			bind, forks := simpleReadLoopBind(typed, pipeInput, loopRedirs, order(), enclosingLoops)
+			pipeInput, loopRedirs = nil, nil
 			// The condition runs before the variable has its first word.
 			if !flattenAll(typed.Cond) {
 				return true, false
@@ -613,7 +630,7 @@ func sequenceStatementDetailsWalk(source string, compound, allSimple, straight, 
 				outer := loopBinds
 				loopBinds = append(slices.Clone(outer), bind)
 				defer func() { loopBinds = outer }()
-				kind, name = forkedLoopScopeKind, bind.name
+				kind, name = forkedLoopScopeKind, strings.Join(bind.names, ",")
 			}
 			enclosingLoops = append(enclosingLoops, typed)
 			defer func() { enclosingLoops = enclosingLoops[:len(enclosingLoops)-1] }()
@@ -638,15 +655,15 @@ func sequenceStatementDetailsWalk(source string, compound, allSimple, straight, 
 			if iteration, ok := typed.Loop.(*syntax.WordIter); ok && iteration.Name != nil &&
 				slices.Contains(simpleUserNames, iteration.Name.Value) {
 				outer := loopBinds
-				loopBinds = append(slices.Clone(outer), simpleLoopBind{name: iteration.Name.Value, items: iteration.Items})
+				loopBinds = append(slices.Clone(outer), simpleLoopBind{names: []string{iteration.Name.Value}, items: iteration.Items})
 				defer func() { loopBinds = outer }()
 				// The scope kind names the login the loop binds, so the
 				// name has no value the walk can follow once the loop ends.
 				kind = loopScopeKinds[iteration.Name.Value]
 			} else if iteration, ok := typed.Loop.(*syntax.WordIter); ok && simpleLoopForks(iteration) {
 				outer := loopBinds
-				loopBinds = append(slices.Clone(outer), simpleLoopBind{name: iteration.Name.Value, items: iteration.Items, fork: true,
-					rebound: simpleReboundSpans(typed.Do, iteration.Name.Value, order()),
+				loopBinds = append(slices.Clone(outer), simpleLoopBind{names: []string{iteration.Name.Value}, items: iteration.Items, fork: true,
+					rebound: [][]simpleSpan{simpleReboundSpans(typed.Do, iteration.Name.Value, order())},
 					token:   simplePlaceholderToken(typed.Do, iteration.Name.Value, source)})
 				defer func() { loopBinds = outer }()
 				kind, name = forkedLoopScopeKind, iteration.Name.Value
@@ -694,9 +711,8 @@ func sequenceStatementDetailsWalk(source string, compound, allSimple, straight, 
 		saved := redirects
 		redirects = append(redirects[:len(redirects):len(redirects)], moved)
 		defer func() { redirects = saved }()
-		if _, loop := stmt.Cmd.(*syntax.WhileClause); loop && len(stmt.Redirs) == 1 &&
-			stmt.Redirs[0].Op == syntax.WordHdoc && stmt.Redirs[0].N == nil {
-			hereString = stmt.Redirs[0].Word
+		if _, loop := stmt.Cmd.(*syntax.WhileClause); loop {
+			loopRedirs = stmt.Redirs
 		}
 		return flattenCompound(stmt.Cmd)
 	}
@@ -721,7 +737,7 @@ func sequenceStatementDetailsWalk(source string, compound, allSimple, straight, 
 				if allSimple && !flattenSubstitutions(stmt) {
 					return false
 				}
-				return stmt.Cmd != nil && keep(stmt.Cmd, stmt.Redirs...)
+				return stmt.Cmd != nil && keep(stmt, stmt.Cmd, stmt.Redirs...)
 			}
 			if !stmt.Background {
 				return walk()
@@ -742,7 +758,7 @@ func sequenceStatementDetailsWalk(source string, compound, allSimple, straight, 
 			if allSimple && !flattenSubstitutions(stmt) {
 				return false
 			}
-			return len(stmt.Redirs) != 0 && keep(stmt.Redirs[0], stmt.Redirs...)
+			return len(stmt.Redirs) != 0 && keep(stmt, stmt.Redirs[0], stmt.Redirs...)
 		}
 		if allSimple && !flattenSubstitutions(stmt) {
 			return false
@@ -809,7 +825,7 @@ func sequenceStatementDetailsWalk(source string, compound, allSimple, straight, 
 					}
 				}
 				if len(bodies) != 0 {
-					if functionDepth >= 8 || !keep(stmt.Cmd, stmt.Redirs...) {
+					if functionDepth >= 8 || !keep(stmt, stmt.Cmd, stmt.Redirs...) {
 						return false
 					}
 					reduced = true
@@ -851,7 +867,7 @@ func sequenceStatementDetailsWalk(source string, compound, allSimple, straight, 
 		}
 		// Not stmt itself, whose text may end in a ; that a moved redirect
 		// cannot follow.
-		if !keep(stmt.Cmd, stmt.Redirs...) {
+		if !keep(stmt, stmt.Cmd, stmt.Redirs...) {
 			return false
 		}
 		call, isCall := stmt.Cmd.(*syntax.CallExpr)

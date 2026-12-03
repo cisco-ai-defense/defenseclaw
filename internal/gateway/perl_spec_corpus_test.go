@@ -85,8 +85,10 @@ func TestPerlSpecCorpusTableCounts(t *testing.T) {
 		}
 	}
 	// U24 (perl5.38) is a raise since substrate-1 GAP-1097 reads a
-	// versioned perl binary as perl.
-	if len(rows) != 190 || raise != 98 || equal != 92 || lower != 0 {
+	// versioned perl binary as perl. X01-X03 (q{}, qq{}, q() paths) are
+	// raises since rel-1-0-10 GAP-2334 reads a quote-like literal as its
+	// plain spelling.
+	if len(rows) != 190 || raise != 101 || equal != 89 || lower != 0 {
 		t.Fatalf("ids=%d raise=%d equal=%d lower=%d", len(rows), raise, equal, lower)
 	}
 }

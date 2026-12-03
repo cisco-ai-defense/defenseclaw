@@ -88,7 +88,7 @@ const (
 	// (GAP-0145). The actor is held (no alert, no policy change) meanwhile.
 	launcherRegistrationGrace = 15 * time.Second
 	// MigrateHint is the fix the kit refusal names.
-	MigrateHint = "rebuild the template with the current kit: defenseclaw substrate migrate"
+	MigrateHint = "rebuild the template with the current kit (defenseclaw substrate template build) and start a new agent from it"
 )
 
 // Options configure a Controller.

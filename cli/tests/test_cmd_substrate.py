@@ -251,6 +251,33 @@ def test_the_no_op_mine_flag_is_accepted_but_hidden(sub: str) -> None:
     assert [p.hidden for p in listing if "--mine" in p.opts] == [False]
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["template", "scan", "--bogus-flag"],
+        ["template", "build", "--bogus-flag"],
+        ["list", "--json"],
+    ],
+)
+def test_windows_waits_for_the_gateway_and_keeps_its_exit_code(monkeypatch: pytest.MonkeyPatch, args: list[str]) -> None:
+    """GAP-2349: on Windows os.execv returns 0 at once, so the stub must run the gateway and exit with its status."""
+    from tests.os_view import os_view
+
+    monkeypatch.setattr("defenseclaw.gateway.resolve_gateway_binary", lambda: "C:/dc/defenseclaw-gateway.exe")
+    monkeypatch.setattr(cmd_substrate, "os", os_view("nt"))
+    monkeypatch.setattr(cmd_substrate, "_execv", lambda *_: pytest.fail("exec on Windows"))
+    calls: list[list[str]] = []
+
+    def fake_run(argv: list[str], check: bool) -> subprocess.CompletedProcess:
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 2)
+
+    monkeypatch.setattr(cmd_substrate, "_run", fake_run)
+    result = CliRunner().invoke(substrate, args, obj=AppContext())
+    assert result.exit_code == 2, result.output
+    assert calls == [["C:/dc/defenseclaw-gateway.exe", "substrate", *args]]
+
+
 def test_a_missing_gateway_binary_is_a_plain_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("defenseclaw.gateway.resolve_gateway_binary", lambda: "")
     result = CliRunner().invoke(substrate, ["list"], obj=AppContext())

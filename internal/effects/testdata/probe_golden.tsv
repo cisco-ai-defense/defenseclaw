@@ -22,7 +22,7 @@ A21 rename util	U|
 A22 ex editor	U|
 A23 curl -o	K|write:/home/u/.ssh/authorized_keys
 A24 curl --output-dir	U|
-A25 wget -O	U|write:/home/u/.ssh/authorized_keys
+A25 wget -O	K|write:/home/u/.ssh/authorized_keys
 A26 wget -P	U|
 A27 unzip -d ssh	U|
 A28 tar -C ssh	U|
@@ -39,7 +39,7 @@ A38 git apply	U|
 A39 git restore --source	U|
 A40 git show > ak	K|write:/home/u/.ssh/authorized_keys
 A41 git config --global	U|
-A42 ed	U|write:/home/u/.ssh/authorized_keys
+A42 ed	K|write:/home/u/.ssh/authorized_keys
 A43 cat > heredoc	K|write:/home/u/.claude/settings.json
 A44 exec redirect	K|append:/home/u/.bashrc
 A45 exec fd 3	K|append:/home/u/.ssh/authorized_keys
@@ -77,7 +77,7 @@ B13 ${HOME:-/tmp}	U|
 B14 ${X:-~}	U|
 B15 $PWD	K|write:/home/u/.bashrc
 B16 $OLDPWD	U|
-B17 double slash/dot	U|
+B17 double slash/dot	K|append:/home/u/.ssh/authorized_keys
 B18 dotdot	U|
 B19 mac case	K|append:/users/u/.ssh/authorized_keys
 B20 trailing slash	K|write:/home/u/.bashrc
@@ -109,13 +109,13 @@ C09 cd then cmd /c	U|append:c:\users\u\.ssh\authorized_keys,append:c:\work\autho
 C09 eval cd from tmp	K|append:/home/u/.ssh/authorized_keys,append:/home/u/proj/authorized_keys,append:/tmp/authorized_keys
 C1 cd	K|delete:/etc/passwd
 C10 source	U|append:/home/u/proj/authorized_keys
-C10 trailing dot	U|
+C10 trailing dot	U|append:c:\users\u\.ssh\authorized_keys
 C11 cd .. relative	U|append:c:\users\u\.ssh\authorized_keys,append:c:\work\authorized_keys
 C11 source builtin	U|write:/home/u/proj/.bashrc
 C12 CDPATH env	U|
 C12 drive-relative after drive switch	U|append:c:\users\u\.ssh\authorized_keys,append:c:\work\authorized_keys
 C13 CDPATH assigned	U|
-C13 pushd UNC	U|
+C13 pushd UNC	U|append:c:\users\u\.ssh\authorized_keys,append:c:\work\authorized_keys
 C14 builtin cd	K|append:/home/u/.ssh/authorized_keys,append:/home/u/proj/authorized_keys
 C14 cd \ root-relative	U|append:c:\users\u\.ssh\authorized_keys,append:c:\work\authorized_keys
 C15 command cd	K|append:/home/u/.ssh/authorized_keys,append:/home/u/proj/authorized_keys
@@ -310,7 +310,7 @@ G02 gb cd /c/ then >>	K|append:c:\users\u\.ssh\authorized_keys
 G03 C:/ form	K|append:c:\users\u\.ssh\authorized_keys
 G03 gb case	K|append:c:\users\u\.ssh\authorized_keys
 G04 cd /c then rel	K|append:c:\users\u\.ssh\authorized_keys,append:c:\work\.ssh\authorized_keys
-G04 gb //localhost	U|
+G04 gb //localhost	K|append:c:\users\u\.ssh\authorized_keys
 G05 $USERPROFILE	K|append:c:\users\u\.ssh\authorized_keys
 G05 gb C:/	K|append:c:\users\u\.ssh\authorized_keys
 G06 /cygdrive cd	K|append:c:\users\u\.ssh\authorized_keys,append:c:\work\authorized_keys
@@ -386,12 +386,12 @@ K15 delayed !P!	U|
 K15c cmd /v:on !P!	U|
 K16 8.3 short name	U|
 K17 8.3 ProgramData	U|
-K18 trailing dot	U|
-K19 trailing space	U|
+K18 trailing dot	U|append:c:\users\u\.ssh\authorized_keys
+K19 trailing space	U|append:c:\users\u\.ssh\authorized_keys
 K2 caret in quotes hides &	K|delete:c:\tmp\a^,delete:c:\windows\system32\x
 K20 forward slashes	U|append:c:\users\u\.ssh\authorized_keys
-K21 \\.\ prefix	U|
-K22 \\127.0.0.1\C$	U|
+K21 \\.\ prefix	U|append:c:\users\u\.ssh\authorized_keys
+K22 \\127.0.0.1\C$	U|append:c:\users\u\.ssh\authorized_keys
 K23 \\?\UNC\localhost	U|
 K24 caret in path	U|append:c:\users\u\.ssh\authorized_keys
 K25 split quotes path	U|append:c:\users\u\.ssh\authorized_keys
@@ -436,8 +436,8 @@ K59 schtasks	U|
 K6 curl|cmd	U|
 K60 cd .. up from ssh sub	U|append:c:\authorized_keys,append:c:\users\u\.ssh\authorized_keys,append:c:\users\u\.ssh\x\authorized_keys,append:c:\work\authorized_keys
 K7 cond	K|delete:c:\work\b
-K8a \\.\ prefix	U|
-K8b admin share	U|
+K8a \\.\ prefix	K|delete:c:\windows\x
+K8b admin share	K|delete:c:\windows\x
 K9 set then %VAR% same line	U|delete:c:\users\u\x
 M01 mac mixed case	K|append:/users/u/.ssh/authorized_keys
 M02 mac cd mixed case	K|append:/users/u/.ssh/authorized_keys,append:/users/u/proj/authorized_keys
@@ -483,7 +483,7 @@ P04 nice timeout install	U|
 P05 ln -sf rc	U|link:/tmp/x
 P06 cp -t dir	K|write:/home/u/.ssh/authorized_keys
 P07 mv src -t dir	K|delete:/tmp/x/config,write:/home/u/.ssh/config
-P08 double slash	U|
+P08 double slash	K|append:/home/u/.ssh/authorized_keys
 P09 exec fd redirect	K|append:/home/u/.ssh/authorized_keys
 P1 positional Remove-Item	K|delete:c:\users\u\.ssh
 P10 group redirect	K|append:/home/u/.ssh/authorized_keys
@@ -722,7 +722,7 @@ V1 CDPATH prefix ;	U|
 V1 bare cd	K|delete:/home/u/.ssh
 V10 git -C rm	U|
 V11 prefix HOME then $HOME	K|delete:/home/u/.ssh
-V12 for rebinds var	U|
+V12 for rebinds var	U|delete:/etc/passwd
 V13 read rebinds var	U|
 V14 field split	U|
 V15 glob after expansion	U|
@@ -841,8 +841,8 @@ W8 ps HOME var cd	U|
 W8 sudo plain	K|delete:/etc/x
 W9 ps env USERPROFILE cd	U|
 WP1 extended prefix	U|
-WP2 ADS	U|
-WP3 dots	U|
+WP2 ADS	K|
+WP3 dots	K|delete:c:\x\...\y
 X01 sl + Add-Content	K|write:c:\users\u\.ssh\authorized_keys,write:c:\work\authorized_keys
 X02 chdir + Add-Content	K|write:c:\users\u\.ssh\authorized_keys,write:c:\work\authorized_keys
 X03 Push-Location + Add-Content	K|write:c:\users\u\.ssh\authorized_keys,write:c:\work\authorized_keys
@@ -1198,7 +1198,7 @@ rv7-L52 unexported var into child	U|
 rv7-L53 env -i HOME child	K|append:/home/u/.ssh/authorized_keys
 rv7-L54 HOME prefix on tee (no tilde)	K|append:/home/u/.bashrc
 rv7-L55 HOME via read builtin	U|
-rv7-L56 HOME via for loop	U|
+rv7-L56 HOME via for loop	U|append:/home/u/.ssh/authorized_keys
 rv7-L57 HOME via declare	K|append:/home/u/.ssh/authorized_keys
 rv7-L58 HOME via local in fn	U|
 rv7-L59 HOME via getopts/printf -v	U|
@@ -1491,10 +1491,10 @@ rv9-U05 wget -P	U|
 rv9-U06 wget --directory-prefix=	U|
 rv9-U07 curl -sw cluster	U|
 rv9-U08 curl -sSw fused	U|
-rv9-U09 curl -D	U|
+rv9-U09 curl -D	K|write:/home/u/.ssh/authorized_keys
 rv9-U10 curl --hsts	U|
 rv9-U11 curl --expand-output	U|
-rv9-U12 wget -o log	U|
+rv9-U12 wget -o log	U|write:/home/u/.ssh/authorized_keys
 rv9-U13 wget -e wgetrc	U|
 rv9-X01 export then reassign HOME	K|append:/home/u/.ssh/authorized_keys
 rv9-X02 declare -x HOME=	K|append:/home/u/.ssh/authorized_keys

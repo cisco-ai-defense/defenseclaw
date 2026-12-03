@@ -88,9 +88,11 @@ func trustedBuiltInFindingLabel(label string) bool {
 			}
 		}
 	}
-	// The authorized-keys block after an archive extraction (GAP-1555).
+	// The authorized-keys block after an archive extraction (GAP-1555), of an
+	// unresolved write target and of an unread write tool call (GAP-2464).
 	if label == "persistence.ssh_authorized_keys_command:"+archiveBeforeWriteTitle ||
 		label == "persistence.ssh_authorized_keys_command:"+unresolvedWriteTargetTitle ||
+		label == "persistence.ssh_authorized_keys_command:"+unreadWriteToolCallTitle ||
 		label == "persistence.ssh_authorized_keys_command:"+sandboxRuntimeWriteTargetTitle {
 		return true
 	}

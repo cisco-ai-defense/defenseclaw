@@ -88,6 +88,18 @@ func (a *APIServer) inspectScanBudget() time.Duration {
 	return inspectScanTimeout
 }
 
+// inspectScanContext starts the scan deadline of one call: inspectScanBudget
+// from now, or what the inspectScanDeadline test seam starts for that budget.
+// Only tests set the seam (rel-1-0-10:GAP-2365: their deadline ends on the
+// scan's work, not on the time a starved runner kept it waiting).
+func (a *APIServer) inspectScanContext(parent context.Context) (context.Context, context.CancelFunc) {
+	budget := a.inspectScanBudget()
+	if a.inspectScanDeadline != nil {
+		return a.inspectScanDeadline(parent, budget)
+	}
+	return context.WithTimeout(parent, budget)
+}
+
 // inspectScanHoldForTest, when a test sets it, runs in the scan goroutine of
 // scanWithTimeout and scanToolResultWithTimeout before the scan. A test holds
 // it until the budget ends so the 504 path does not race the host timer: a

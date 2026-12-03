@@ -5,7 +5,6 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -223,6 +222,18 @@ func effectCall(connector string, in actionfacts.Input, windowsArg ...bool) (eff
 	if flavor == effects.FlavorWindows && windowsShapedPath(in.ActiveHome) {
 		opts.Env = map[string]string{"USERPROFILE": in.ActiveHome}
 	}
+	// The file system's own name rules are inputs of the one resolver, as the
+	// legacy readers take them (rel-1-0-10:GAP-2407, GAP-2410): a
+	// case-folding host (macOS APFS) opens a protected file in any case, and
+	// on a Windows host this machine's admin share (\\NAME\c$) is its drive.
+	if flavor == effects.FlavorPOSIX && pathCaseFoldHost {
+		opts.CaseInsensitive = true
+	}
+	if flavor == effects.FlavorWindows && windowsPathHost && effectCallNamesShare(in) {
+		if name, err := windowsLocalHostname(); err == nil {
+			opts.HostName = name
+		}
+	}
 	if (dialect == effects.DialectPOSIX || dialect == effects.DialectNone && flavor == effects.FlavorPOSIX) && in.ActiveHome != "" {
 		// A POSIX shell inherits HOME from the agent: $HOME and ${HOME} name
 		// the active home as ~ does, not an unread word (DET111 D3; the
@@ -250,6 +261,23 @@ func effectCall(connector string, in actionfacts.Input, windowsArg ...bool) (eff
 	default:
 		return effects.Call{}, opts, false
 	}
+}
+
+// effectCallNamesShare reports call text that can spell a share (\\NAME\
+// or //NAME/), so the machine name is asked only for such a call, not on
+// every Windows hook call.
+func effectCallNamesShare(in actionfacts.Input) bool {
+	has := func(s string) bool { return strings.Contains(s, `\\`) || strings.Contains(s, "//") }
+	// JSON doubles each backslash, so a share prefix is four in the raw args.
+	if has(in.Command) || strings.Contains(string(in.Args), `\\\\`) || strings.Contains(string(in.Args), "//") {
+		return true
+	}
+	for _, a := range in.Argv {
+		if has(a) {
+			return true
+		}
+	}
+	return false
 }
 
 // effectWindowsCall reports a call judged as a Windows host runs it: a
@@ -349,12 +377,19 @@ func effectMountedAccountHomes(res effects.Result, activeHome, login string, kno
 	return homes
 }
 
+// effectNamesLogin reports call text that spells the login: a ~ (~, ~name),
+// or the login variables a POSIX shell inherits ($USER, $LOGNAME), so the
+// login is looked up only for such a call (rel-1-0-6:GAP-0630, GAP-0681).
+func effectNamesLogin(text string) bool {
+	return strings.Contains(text, "~") || strings.Contains(text, "USER") || strings.Contains(text, "LOGNAME")
+}
+
 // effectActiveLogin is the hook account's login for the lane, from the
 // trusted identity the ~<login> twin reads (trustedActiveLogins, GAP-2378):
-// "" for a call that spells no ~, so such a call costs nothing.
+// "" for a call that spells no ~, USER or LOGNAME (effectNamesLogin), so
+// such a call costs nothing.
 func effectActiveLogin(ctx context.Context, in actionfacts.Input) string {
-	if !strings.Contains(in.Command, "~") && !bytes.Contains(in.Args, []byte("~")) &&
-		!slices.ContainsFunc(in.Argv, func(a string) bool { return strings.Contains(a, "~") }) {
+	if !effectNamesLogin(in.Command) && !effectNamesLogin(string(in.Args)) && !slices.ContainsFunc(in.Argv, effectNamesLogin) {
 		return ""
 	}
 	if logins := trustedActiveLogins(ctx, in.ActiveHome); len(logins) > 0 {
@@ -377,6 +412,18 @@ func effectAccountOptions(call effects.Call, opts effects.Options, login string)
 		return opts
 	}
 	opts.Login = login
+	if login != "" && opts.Env["HOME"] != "" {
+		// A POSIX shell inherits USER and LOGNAME from the agent, as it
+		// inherits HOME: $USER and ${LOGNAME} name the active login, so
+		// /home/$USER/x is the active home's x, not an unread word
+		// (rel-1-0-6:GAP-0630, GAP-0681: the $HOME spelling blocked).
+		env := make(map[string]string, len(opts.Env)+2)
+		for k, v := range opts.Env {
+			env[k] = v
+		}
+		env["USER"], env["LOGNAME"] = login, login
+		opts.Env = env
+	}
 	text := call.Command + "\n" + string(call.Args) + "\n" + strings.Join(call.Argv, "\n")
 	if !strings.Contains(text, "~") {
 		return opts
