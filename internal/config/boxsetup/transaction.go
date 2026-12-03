@@ -40,7 +40,7 @@ import (
 
 const (
 	journalName    = ".box-setup-recovery.json"
-	journalVersion = 1
+	journalVersion = 2
 )
 
 // Input names an already verified private stage directory and the config to
@@ -61,17 +61,33 @@ type fileState struct {
 	Bytes  []byte      `json:"bytes"`
 }
 
+type fileFingerprint struct {
+	Exists bool        `json:"exists"`
+	Mode   os.FileMode `json:"mode"`
+	SHA256 string      `json:"sha256"`
+}
+
+type generationExpectation struct {
+	Counter     uint64 `json:"counter"`
+	PreviousSHA string `json:"previous_sha256"`
+	Reset       bool   `json:"reset"`
+}
+
 type journal struct {
-	Version      int       `json:"version"`
-	ConfigPath   string    `json:"config_path"`
-	ConfigSHA256 string    `json:"config_sha256"`
-	Config       fileState `json:"config"`
-	Backup       fileState `json:"backup"`
-	Record       fileState `json:"record"`
-	Generation   fileState `json:"generation"`
-	HadBinary    bool      `json:"had_binary"`
-	StageDir     string    `json:"stage_dir"`
-	Extra        []string  `json:"extra"`
+	Version         int                   `json:"version"`
+	ConfigPath      string                `json:"config_path"`
+	ConfigSHA256    string                `json:"config_sha256"`
+	Config          fileState             `json:"config"`
+	Backup          fileState             `json:"backup"`
+	Record          fileState             `json:"record"`
+	Generation      fileState             `json:"generation"`
+	Candidate       fileFingerprint       `json:"candidate"`
+	BackupAfter     fileFingerprint       `json:"backup_after"`
+	RecordAfter     fileFingerprint       `json:"record_after"`
+	GenerationAfter generationExpectation `json:"generation_after"`
+	HadBinary       bool                  `json:"had_binary"`
+	StageDir        string                `json:"stage_dir"`
+	Extra           []string              `json:"extra"`
 }
 
 func paths(in Input) (configPath, sandboxDir, journalPath, binaryDir string, err error) {
@@ -148,7 +164,8 @@ func readJournal(path, configPath, sandboxDir string) (journal, bool, error) {
 	if err := json.Unmarshal(state.Bytes, &fields); err != nil {
 		return journal{}, false, fmt.Errorf("box setup: unreadable recovery journal: %w", err)
 	}
-	for _, name := range []string{"version", "config_path", "config_sha256", "config", "backup", "record", "generation", "had_binary", "stage_dir", "extra"} {
+	for _, name := range []string{"version", "config_path", "config_sha256", "config", "backup", "record", "generation",
+		"candidate", "backup_after", "record_after", "generation_after", "had_binary", "stage_dir", "extra"} {
 		value, ok := fields[name]
 		if !ok || (name != "extra" && bytes.Equal(bytes.TrimSpace(value), []byte("null"))) {
 			return journal{}, false, errors.New("box setup: recovery journal is missing required state")
@@ -190,6 +207,11 @@ func readJournal(path, configPath, sandboxDir string) (journal, bool, error) {
 	if j.Version != journalVersion || j.ConfigPath != configPath || !j.Config.Exists ||
 		len(j.Config.Bytes) == 0 || j.ConfigSHA256 != cfgtxn.SHA256Hex(j.Config.Bytes) {
 		return journal{}, false, errors.New("box setup: recovery journal has incomplete or foreign config state")
+	}
+	if !validFingerprint(j.Candidate) || !j.Candidate.Exists ||
+		j.Candidate.Mode != j.Config.Mode || !validFingerprint(j.BackupAfter) ||
+		!validFingerprint(j.RecordAfter) || j.GenerationAfter.Counter == 0 {
+		return journal{}, false, errors.New("box setup: recovery journal has invalid candidate state")
 	}
 	if j.StageDir == "" || filepath.Clean(j.StageDir) != j.StageDir ||
 		filepath.Dir(j.StageDir) != sandboxDir || !strings.HasPrefix(filepath.Base(j.StageDir), ".box-stage-") {
@@ -262,13 +284,13 @@ func Recover(ctx context.Context, in Input) (bool, error) {
 		return false, err
 	}
 	defer txn.Close()
-	if err := recoverLocked(configPath, sandboxDir, journalPath, binaryDir); err != nil {
+	if err := recoverLocked(txn, configPath, sandboxDir, journalPath, binaryDir); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
-func recoverLocked(configPath, sandboxDir, journalPath, binaryDir string) error {
+func recoverLocked(txn *cfgtxn.Txn, configPath, sandboxDir, journalPath, binaryDir string) error {
 	if _, err := os.Lstat(journalPath); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
@@ -279,6 +301,10 @@ func recoverLocked(configPath, sandboxDir, journalPath, binaryDir string) error 
 	}
 	j, exists, err := readJournal(journalPath, configPath, sandboxDir)
 	if err != nil || !exists {
+		return err
+	}
+	disk, err := validateRecoveryDisk(configPath, j)
+	if err != nil {
 		return err
 	}
 	previousDir := filepath.Join(sandboxDir, ".box-setup-previous")
@@ -313,10 +339,8 @@ func recoverLocked(configPath, sandboxDir, journalPath, binaryDir string) error 
 		path  string
 		state fileState
 	}{
-		{configPath, j.Config},
 		{configPath + config.ConfigV9BackupSuffix, j.Backup},
 		{config.MigrationV10RecordPath(configPath), j.Record},
-		{cfgtxn.GenerationPath(configPath), j.Generation},
 	} {
 		if err := restore(item.path, item.state); err != nil {
 			return fmt.Errorf("box setup: restore %s: %w", item.path, err)
@@ -325,6 +349,17 @@ func recoverLocked(configPath, sandboxDir, journalPath, binaryDir string) error 
 	for _, extra := range j.Extra {
 		if err := os.Remove(extra); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
+		}
+	}
+	if !bytes.Equal(disk.config.Bytes, j.Config.Bytes) {
+		if _, err := txn.Commit(disk.config.Bytes, j.Config.Bytes, true, j.Config.Mode,
+			cfgtxn.Writer{Actor: "box-recovery", Reason: recoveryGenerationReason}); err != nil {
+			return fmt.Errorf("box setup: restore config with a new generation: %w", err)
+		}
+	} else if disk.generation == "candidate" {
+		if _, err := txn.RecordGeneration(j.ConfigSHA256,
+			cfgtxn.Writer{Actor: "box-recovery", Reason: recoveryGenerationReason}); err != nil {
+			return fmt.Errorf("box setup: advance generation after recovery: %w", err)
 		}
 	}
 	if j.StageDir != "" {
@@ -389,7 +424,7 @@ func Apply(ctx context.Context, in Input) (err error) {
 		return err
 	}
 	defer txn.Close()
-	if err := recoverLocked(configPath, sandboxDir, journalPath, binaryDir); err != nil {
+	if err := recoverLocked(txn, configPath, sandboxDir, journalPath, binaryDir); err != nil {
 		return err
 	}
 	previousDir := filepath.Join(sandboxDir, ".box-setup-previous")
@@ -436,6 +471,19 @@ func Apply(ctx context.Context, in Input) (err error) {
 	if !bytes.Equal(states[0].Bytes, source) {
 		return cfgtxn.ErrConflict
 	}
+	backupAfter, recordAfter := states[1], states[2]
+	if !migration.Already {
+		backupAfter = fileState{Exists: true, Mode: mode.Perm(), Bytes: source}
+		encoded, marshalErr := json.MarshalIndent(record, "", "  ")
+		if marshalErr != nil {
+			return marshalErr
+		}
+		recordAfter = fileState{Exists: true, Mode: 0o600, Bytes: append(encoded, '\n')}
+	}
+	genAfter, err := nextGenerationExpectation(configPath)
+	if err != nil {
+		return err
+	}
 	binInfo, binErr := os.Lstat(binaryDir)
 	if binErr != nil && !errors.Is(binErr, fs.ErrNotExist) {
 		return binErr
@@ -446,13 +494,17 @@ func Apply(ctx context.Context, in Input) (err error) {
 	j := journal{Version: journalVersion, ConfigPath: configPath,
 		ConfigSHA256: cfgtxn.SHA256Hex(states[0].Bytes),
 		Config:       states[0], Backup: states[1], Record: states[2], Generation: states[3],
-		HadBinary: binErr == nil, StageDir: stageDir}
+		Candidate:       fingerprint(fileState{Exists: true, Mode: mode.Perm(), Bytes: candidate}),
+		BackupAfter:     fingerprint(backupAfter),
+		RecordAfter:     fingerprint(recordAfter),
+		GenerationAfter: genAfter,
+		HadBinary:       binErr == nil, StageDir: stageDir}
 	if err := writeJournal(journalPath, j); err != nil {
 		return err
 	}
 	defer func() {
 		if err != nil {
-			if recoveryErr := recoverLocked(configPath, sandboxDir, journalPath, binaryDir); recoveryErr != nil {
+			if recoveryErr := recoverLocked(txn, configPath, sandboxDir, journalPath, binaryDir); recoveryErr != nil {
 				err = fmt.Errorf("%w; Box setup recovery failed: %v", err, recoveryErr)
 			}
 		}
@@ -491,11 +543,7 @@ func Apply(ctx context.Context, in Input) (err error) {
 				return err
 			}
 		}
-		encoded, marshalErr := json.MarshalIndent(record, "", "  ")
-		if marshalErr != nil {
-			return marshalErr
-		}
-		if err = cfgtxn.WriteFileDurable(recordPath, append(encoded, '\n'), 0o600); err != nil {
+		if err = cfgtxn.WriteFileDurable(recordPath, recordAfter.Bytes, recordAfter.Mode); err != nil {
 			return err
 		}
 		if in.afterPhase != nil {
@@ -504,7 +552,7 @@ func Apply(ctx context.Context, in Input) (err error) {
 			}
 		}
 	}
-	if _, err = txn.Commit(source, candidate, true, mode, cfgtxn.Writer{Actor: "migration", Reason: "Strands Box setup and config_version 10 migration"}); err != nil {
+	if _, err = txn.Commit(source, candidate, true, mode, cfgtxn.Writer{Actor: "migration", Reason: setupGenerationReason}); err != nil {
 		return err
 	}
 	if in.afterPhase != nil {

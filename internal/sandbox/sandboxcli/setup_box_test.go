@@ -215,8 +215,20 @@ func TestBoxSetupRecoversInterruptedWriteBeforePlatformRefusal(t *testing.T) {
 	}
 	configPath := filepath.Join(root, "config.yaml")
 	prior := []byte("config_version: 9\nopenshell:\n  enabled: false\n")
-	if err := os.WriteFile(configPath, []byte("interrupted Box setup\n"), 0o600); err != nil {
+	candidate := []byte("config_version: 10\nsandbox:\n  backend: box\n  enabled: true\n")
+	if err := os.WriteFile(configPath, candidate, 0o600); err != nil {
 		t.Fatal(err)
+	}
+	backupPath := configPath + config.ConfigV9BackupSuffix
+	recordPath := config.MigrationV10RecordPath(configPath)
+	record := []byte("synthetic migration record\n")
+	for _, item := range []struct {
+		path string
+		data []byte
+	}{{backupPath, prior}, {recordPath, record}} {
+		if err := os.WriteFile(item.path, item.data, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	binaryDir := filepath.Join(sandboxDir, "box-bin")
 	if err := os.Mkdir(binaryDir, 0o700); err != nil {
@@ -226,22 +238,25 @@ func TestBoxSetupRecoversInterruptedWriteBeforePlatformRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	stageDir := filepath.Join(sandboxDir, ".box-stage-interrupted")
-	if err := os.Mkdir(stageDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
 	priorHash := sha256.Sum256(prior)
+	candidateHash := sha256.Sum256(candidate)
+	recordHash := sha256.Sum256(record)
 	absent := map[string]any{"exists": false, "mode": os.FileMode(0), "bytes": []byte(nil)}
 	journal := map[string]any{
-		"version":       1,
-		"config_path":   configPath,
-		"config_sha256": fmt.Sprintf("%x", priorHash),
-		"config":        map[string]any{"exists": true, "mode": os.FileMode(0o600), "bytes": prior},
-		"backup":        absent,
-		"record":        absent,
-		"generation":    absent,
-		"had_binary":    false,
-		"stage_dir":     stageDir,
-		"extra":         []string(nil),
+		"version":          2,
+		"config_path":      configPath,
+		"config_sha256":    fmt.Sprintf("%x", priorHash),
+		"config":           map[string]any{"exists": true, "mode": os.FileMode(0o600), "bytes": prior},
+		"backup":           absent,
+		"record":           absent,
+		"generation":       absent,
+		"candidate":        map[string]any{"exists": true, "mode": os.FileMode(0o600), "sha256": fmt.Sprintf("%x", candidateHash)},
+		"backup_after":     map[string]any{"exists": true, "mode": os.FileMode(0o600), "sha256": fmt.Sprintf("%x", priorHash)},
+		"record_after":     map[string]any{"exists": true, "mode": os.FileMode(0o600), "sha256": fmt.Sprintf("%x", recordHash)},
+		"generation_after": map[string]any{"counter": 1, "previous_sha256": "", "reset": true},
+		"had_binary":       false,
+		"stage_dir":        stageDir,
+		"extra":            []string(nil),
 	}
 	raw, err := json.Marshal(journal)
 	if err != nil {
@@ -279,6 +294,74 @@ func TestBoxSetupRecoversInterruptedWriteBeforePlatformRefusal(t *testing.T) {
 	}
 	if _, err := os.Lstat(stageDir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("interrupted stage remains after setup: %v", err)
+	}
+}
+
+func TestBoxSetupRefusesLaterConfigBeforePlatformRefusal(t *testing.T) {
+	root := t.TempDir()
+	if err := safefile.ProtectDirectory(root); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(root, "data")
+	sandboxDir := filepath.Join(dataDir, "sandbox")
+	if err := os.MkdirAll(sandboxDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{dataDir, sandboxDir} {
+		if err := safefile.ProtectDirectory(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configPath := filepath.Join(root, "config.yaml")
+	prior := []byte("config_version: 9\nopenshell:\n  enabled: false\n")
+	candidate := []byte("config_version: 10\nsandbox:\n  backend: box\n  enabled: true\n")
+	later := []byte("config_version: 9\nopenshell:\n  enabled: true\n")
+	if err := os.WriteFile(configPath, later, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	priorHash := sha256.Sum256(prior)
+	candidateHash := sha256.Sum256(candidate)
+	absent := map[string]any{"exists": false, "mode": os.FileMode(0), "bytes": []byte(nil)}
+	journal := map[string]any{
+		"version": 2, "config_path": configPath, "config_sha256": fmt.Sprintf("%x", priorHash),
+		"config": map[string]any{"exists": true, "mode": os.FileMode(0o600), "bytes": prior},
+		"backup": absent, "record": absent, "generation": absent,
+		"candidate":        map[string]any{"exists": true, "mode": os.FileMode(0o600), "sha256": fmt.Sprintf("%x", candidateHash)},
+		"backup_after":     map[string]any{"exists": false, "mode": os.FileMode(0), "sha256": ""},
+		"record_after":     map[string]any{"exists": false, "mode": os.FileMode(0), "sha256": ""},
+		"generation_after": map[string]any{"counter": 1, "previous_sha256": "", "reset": true},
+		"had_binary":       false, "stage_dir": filepath.Join(sandboxDir, ".box-stage-interrupted"),
+		"extra": []string(nil),
+	}
+	raw, err := json.Marshal(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	journalPath := filepath.Join(sandboxDir, ".box-setup-recovery.json")
+	if err := os.WriteFile(journalPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := safefile.ProtectFile(journalPath); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.DefaultConfig()
+	cfg.DataDir = dataDir
+	a := &App{Cfg: cfg, Backend: sandboxbackend.Box, GOOS: "windows", GOARCH: "amd64", ConfigPath: configPath,
+		boxStage: func(context.Context, string, string, string) (string, error) {
+			t.Fatal("refused Box setup attempted a download")
+			return "", nil
+		},
+	}
+	err = a.setupBox(context.Background(), SetupOptions{})
+	if err == nil || !strings.Contains(err.Error(), "config changed after interrupted setup") {
+		t.Fatalf("later config was not refused: %v", err)
+	}
+	got, readErr := os.ReadFile(configPath)
+	if readErr != nil || !bytes.Equal(got, later) {
+		t.Fatalf("later config changed on refusal: %q, %v", got, readErr)
+	}
+	if _, err := os.Lstat(journalPath); err != nil {
+		t.Fatalf("recovery journal removed on refusal: %v", err)
 	}
 }
 

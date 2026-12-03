@@ -34,9 +34,11 @@ func seedRecoveryJournal(t *testing.T, in Input, prior []byte) string {
 	path := filepath.Join(in.DataDir, "sandbox", journalName)
 	j := journal{
 		Version: journalVersion, ConfigPath: in.ConfigPath,
-		ConfigSHA256: cfgtxn.SHA256Hex(prior),
-		Config:       fileState{Exists: true, Mode: 0o600, Bytes: prior},
-		StageDir:     in.StageDir,
+		ConfigSHA256:    cfgtxn.SHA256Hex(prior),
+		Config:          fileState{Exists: true, Mode: 0o600, Bytes: prior},
+		Candidate:       fingerprint(fileState{Exists: true, Mode: 0o600, Bytes: prior}),
+		GenerationAfter: generationExpectation{Counter: 1, Reset: true},
+		StageDir:        in.StageDir,
 	}
 	if err := writeJournal(path, j); err != nil {
 		t.Fatal(err)
@@ -93,6 +95,10 @@ func TestBoxSetupRecoveryRejectsMissingSavedStateWithoutChangingPriorFiles(t *te
 			j.Backup = fileState{Exists: true, Mode: 0o640, Bytes: before[paths[1]]}
 			j.Record = fileState{Exists: true, Mode: 0o640, Bytes: before[paths[2]]}
 			j.Generation = fileState{Exists: true, Mode: 0o640, Bytes: before[paths[3]]}
+			j.Candidate = fingerprint(fileState{Exists: true, Mode: 0o640, Bytes: []byte("candidate config")})
+			j.BackupAfter = fingerprint(j.Backup)
+			j.RecordAfter = fingerprint(j.Record)
+			j.GenerationAfter = generationExpectation{Counter: 1, Reset: true}
 			raw, err := json.Marshal(j)
 			if err != nil {
 				t.Fatal(err)
@@ -213,9 +219,11 @@ func TestBoxSetupRecoveryRejectsExternalSideRecordBeforeRestore(t *testing.T) {
 	forged := []byte("config_version: 9\nopenshell:\n  enabled: true\n")
 	j := journal{
 		Version: journalVersion, ConfigPath: in.ConfigPath,
-		ConfigSHA256: cfgtxn.SHA256Hex(forged),
-		Config:       fileState{Exists: true, Mode: 0o600, Bytes: forged},
-		StageDir:     in.StageDir, Extra: []string{outside},
+		ConfigSHA256:    cfgtxn.SHA256Hex(forged),
+		Config:          fileState{Exists: true, Mode: 0o600, Bytes: forged},
+		Candidate:       fingerprint(fileState{Exists: true, Mode: 0o600, Bytes: original}),
+		GenerationAfter: generationExpectation{Counter: 1, Reset: true},
+		StageDir:        in.StageDir, Extra: []string{outside},
 	}
 	journalPath := filepath.Join(in.DataDir, "sandbox", journalName)
 	if err := writeJournal(journalPath, j); err != nil {

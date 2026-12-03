@@ -82,7 +82,7 @@ func setupInput(t *testing.T, prior bool) Input {
 		BinaryPath: filepath.Join(sandboxDir, "box-bin", "box")}
 }
 
-func assertRestored(t *testing.T, in Input, prior bool) {
+func assertRestored(t *testing.T, in Input, prior bool, phase string) {
 	t.Helper()
 	raw, err := os.ReadFile(in.ConfigPath)
 	if err != nil || !bytes.Equal(raw, []byte(sourceV9)) {
@@ -102,7 +102,6 @@ func assertRestored(t *testing.T, in Input, prior bool) {
 	for _, item := range []struct{ path, text string }{
 		{in.ConfigPath + config.ConfigV9BackupSuffix, "older backup"},
 		{config.MigrationV10RecordPath(in.ConfigPath), "older record"},
-		{cfgtxn.GenerationPath(in.ConfigPath), "older generation"},
 	} {
 		raw, err := os.ReadFile(item.path)
 		if prior {
@@ -123,6 +122,21 @@ func assertRestored(t *testing.T, in Input, prior bool) {
 		} else if !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("new side file %s remains: %q, %v", item.path, raw, err)
 		}
+	}
+	generationPath := cfgtxn.GenerationPath(in.ConfigPath)
+	if phase == "config" || phase == "binary" {
+		state, err := cfgtxn.ReadGenerationState(in.ConfigPath)
+		if err != nil || state.Generation == 0 || state.ConfigSHA256 != cfgtxn.SHA256Hex([]byte(sourceV9)) ||
+			state.Actor != "box-recovery" {
+			t.Fatalf("recovery generation did not advance: %+v, %v", state, err)
+		}
+	} else if prior {
+		raw, err := os.ReadFile(generationPath)
+		if err != nil || string(raw) != "older generation" {
+			t.Fatalf("prior generation changed before config commit: %q, %v", raw, err)
+		}
+	} else if _, err := os.Lstat(generationPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("generation appeared before config commit: %v", err)
 	}
 	binary := filepath.Join(in.DataDir, "sandbox", "box-bin", "box")
 	raw, err = os.ReadFile(binary)
@@ -179,7 +193,7 @@ func TestBoxSetupFailedWriteRestoresV9(t *testing.T) {
 				if err := Apply(context.Background(), in); err == nil || !strings.Contains(err.Error(), "injected setup failure") {
 					t.Fatalf("failure at %s: %v", phase, err)
 				}
-				assertRestored(t, in, prior)
+				assertRestored(t, in, prior, phase)
 			})
 		}
 	}
@@ -208,7 +222,7 @@ func TestBoxSetupCrashRecovery(t *testing.T) {
 				if recovered, err := Recover(context.Background(), in); err != nil || !recovered {
 					t.Fatalf("recovery after %s: %v", phase, err)
 				}
-				assertRestored(t, in, prior)
+				assertRestored(t, in, prior, phase)
 			})
 		}
 	}
