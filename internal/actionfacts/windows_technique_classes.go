@@ -41,6 +41,10 @@ func WindowsAttackToolRun(input Input, facts Facts) bool {
 	if input.WindowsPowerShellShell && facts.Parse.Dialect != DialectCMD && windowsAttackToolInertExpression(input) {
 		return false
 	}
+	if input.WindowsPowerShellShell && facts.Parse.Dialect != DialectCMD &&
+		WindowsAttackToolPowerShellDataOnly(input) {
+		return false
+	}
 	var topLevelCMD, topLevel bool
 	for _, command := range facts.Commands {
 		if windowsAttackToolCalled(command) {
@@ -80,6 +84,43 @@ func windowsAttackToolInertExpression(input Input) bool {
 	lexemes, ok := windowsLex(source, windowsPowerShell, &out)
 	return ok && len(lexemes) == 1 && lexemes[0].kind == windowsWordLexeme &&
 		lexemes[0].word.quote != QuoteNone && !lexemes[0].word.expands
+}
+
+// WindowsAttackToolPowerShellDataOnly reports a trusted PowerShell call whose
+// POSIX projection can mistake opaque data for a command. It is shared with
+// the gateway so a derived simple-command child uses the same decision.
+// A POSIX projection of a Windows PowerShell call can mistake the contents
+// of a hashtable, a block comment, or a backtick continuation for commands.
+// Before accepting such a projection, check the actual bounded shell reading.
+// A real listed command after the data still wins through the same name check.
+func WindowsAttackToolPowerShellDataOnly(input Input) bool {
+	source := shellCommandText(input)
+	if source == "" || len(source) > maxCommandBytes {
+		return false
+	}
+	trimmed := strings.TrimSpace(source)
+	assignment := windowsAttackAssignment.FindString(trimmed)
+	if !(assignment != "" && strings.HasPrefix(strings.TrimSpace(trimmed[len(assignment):]), "@{")) &&
+		!strings.HasPrefix(trimmed, "<#") &&
+		!strings.Contains(source, "`\n") && !strings.Contains(source, "`\r\n") {
+		return false
+	}
+	if windowsAttackToolPowerShellReading(input) {
+		return false
+	}
+	for _, command := range parsePowerShell(source, 1, 0).commands {
+		if windowsAttackToolCalled(command) {
+			return false
+		}
+		if command.Effect == EffectExecute && len(command.Argv) > 0 &&
+			techniqueCommandProgram(command) == "cmd" && hostLauncherIdentity(command.Argv[0], "cmd") {
+			if bodyIndex, ok := windowsAttackToolCMDBodyIndex(command.Argv); ok &&
+				windowsAttackToolCMDBody(command, bodyIndex) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // windowsAttackToolCalled reports a command that runs a program on the closed
@@ -148,18 +189,32 @@ func windowsAttackToolPowerShellReading(input Input) bool {
 // The raw reading is limited to an invocation at a PowerShell statement head.
 // The ordinary command facts cover unqualified programs and POSIX shell calls.
 func windowsAttackToolPowerShellHead(source string) bool {
-	source = strings.TrimSpace(source)
+	original := source
+	source = windowsAttackToolTrimLeadingComments(source)
 	if source == "" {
 		return false
+	}
+	if source != strings.TrimSpace(original) {
+		for _, command := range parsePowerShell(source, 1, 0).commands {
+			if command.Effect != EffectExecute || len(command.Argv) == 0 ||
+				techniqueCommandProgram(command) != "cmd" || !hostLauncherIdentity(command.Argv[0], "cmd") {
+				continue
+			}
+			if bodyIndex, ok := windowsAttackToolCMDBodyIndex(command.Argv); ok &&
+				windowsAttackToolCMDBody(command, bodyIndex) {
+				return true
+			}
+		}
 	}
 	assigned := windowsAttackAssignment.MatchString(source)
 	if assigned {
 		source = source[len(windowsAttackAssignment.FindString(source)):]
 		source = strings.TrimSpace(source)
 	}
-	allowQuoted := strings.HasPrefix(source, "&") && !strings.HasPrefix(source, "&&")
+	callOperator := strings.HasPrefix(source, "&") && !strings.HasPrefix(source, "&&")
+	dotSource := len(source) > 1 && source[0] == '.' && strings.ContainsAny(source[1:2], " \t\r\n")
 	switch {
-	case allowQuoted:
+	case callOperator, dotSource:
 		// The general reader leaves a call target opaque.
 		source = strings.TrimSpace(source[1:])
 	case assigned:
@@ -182,11 +237,36 @@ func windowsAttackToolPowerShellHead(source string) bool {
 		return false
 	}
 	word := commands[0].words[0]
-	if word.quote != QuoteNone && !allowQuoted {
+	if word.quote != QuoteNone && !callOperator && !dotSource {
 		return false // an assignment of a string is inert
 	}
 	return techniqueLiteral(word.value) &&
 		windowsAttackToolName(techniqueProgram(techniqueBase(word.value)))
+}
+
+// Comments before a statement head do not change which program PowerShell
+// runs. The lexer has already checked that the comment syntax is balanced.
+func windowsAttackToolTrimLeadingComments(source string) string {
+	for {
+		source = strings.TrimSpace(source)
+		switch {
+		case strings.HasPrefix(source, "<#"):
+			runes := []rune(source)
+			end, ok := windowsPowerShellBlockCommentEnd(runes, 0)
+			if !ok {
+				return ""
+			}
+			source = string(runes[end+1:])
+		case strings.HasPrefix(source, "#"):
+			end := strings.IndexAny(source, "\r\n")
+			if end < 0 {
+				return ""
+			}
+			source = source[end+1:]
+		default:
+			return source
+		}
+	}
 }
 
 func windowsAttackToolCMDBodyIndex(argv []string) (int, bool) {
