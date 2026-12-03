@@ -112,6 +112,17 @@ func TestStatusSnapshotRunnerOnlyAcceptsStatus(t *testing.T) {
 	if _, err := StatusFileRunner(nil)(context.Background(), "upatch", "load"); err == nil {
 		t.Fatal("status snapshot runner accepted an execution command")
 	}
+	trustedCalled := false
+	denied := StatusFileRunner(func(path string) bool {
+		trustedCalled = true
+		if path != RuntimeBinary {
+			t.Fatalf("trust callback checked %q instead of the resolved runtime", path)
+		}
+		return false
+	})
+	if _, err := denied(context.Background(), "status", "--json"); !errors.Is(err, ErrUntrusted) || !trustedCalled {
+		t.Fatalf("untrusted runtime accepted or not checked: called=%v err=%v", trustedCalled, err)
+	}
 }
 
 func TestStatusSnapshotWriterPublishesOnlyCompleteStatus(t *testing.T) {
