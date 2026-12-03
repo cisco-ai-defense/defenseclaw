@@ -36,7 +36,6 @@ type LaunchPlan struct {
 	IngressPort int
 	Command     []string
 	Env         map[string]string
-	Model       *ModelRoute
 }
 
 // Rendered is the pair of Box inputs and the filesystem preparation required
@@ -54,16 +53,6 @@ type tomlBox struct {
 	Policy    string                  `toml:"policy"`
 	Agent     tomlAgent               `toml:"agent"`
 	Telemetry map[string]tomlFileSink `toml:"telemetry"`
-	Egress    map[string]tomlEgress   `toml:"egress,omitempty"`
-}
-
-type tomlEgress struct {
-	Destinations []string   `toml:"destinations"`
-	Secret       tomlSecret `toml:"secret"`
-}
-
-type tomlSecret struct {
-	Ref string `toml:"ref"`
 }
 
 type tomlAgent struct {
@@ -91,11 +80,6 @@ type tomlFileSink struct {
 // policy.dw. Unsupported or untrusted launch inputs fail before either file
 // is published. No ambient process environment is copied into the agent.
 func Render(eff *packs.Effective, plan LaunchPlan) (Rendered, error) {
-	if plan.Model != nil {
-		if err := plan.Model.check(eff); err != nil {
-			return Rendered{}, err
-		}
-	}
 	files, err := CompileFiles(eff, plan.Files)
 	if err != nil {
 		return Rendered{}, err
@@ -154,17 +138,12 @@ func Render(eff *packs.Effective, plan LaunchPlan) (Rendered, error) {
 			Kind: "file", Destination: filepath.Join(plan.Files.PrivateDir, "telemetry", "records.jsonl"),
 		}},
 	}
-	if plan.Model != nil {
-		config.Egress = map[string]tomlEgress{"model": {
-			Destinations: []string{plan.Model.host}, Secret: tomlSecret{Ref: "env://" + plan.Model.envName},
-		}}
-	}
 	encoded, err := toml.Marshal(config)
 	if err != nil {
 		return Rendered{}, fmt.Errorf("render Box configuration: %w", err)
 	}
 	return Rendered{
-		TOML: string(encoded), Policy: strings.TrimRight(files.Policy+network.Policy+plan.Model.policy(), "\n") + "\n",
+		TOML: string(encoded), Policy: strings.TrimRight(files.Policy+network.Policy, "\n") + "\n",
 		CreateProtected: slices.Clone(files.CreateProtected),
 		Warnings:        slices.Concat(slices.Clone(files.Warnings), network.Warnings),
 	}, nil
