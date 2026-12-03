@@ -7955,7 +7955,7 @@ def test_hardening_harness_removes_the_cisco_folders_it_creates() -> None:
 # GAP-0900 / REVIEW-g900 S7: the inserted lines of the Secure Client-shared rollback
 # functions. Each entry is (the two lines before, the inserted block, the line after) as
 # they sit in the module; taking the blocks out leaves the text rel had, line for line
-# (checked once against rel in the round, evidence sc-text-diff-vs-rel109.txt).
+# (_SC_SHARED_REL_SHA256 pins it).
 _SC_SHARED_INSERTS = {
     'Assert-DefenseClawEnterpriseDeployment': [
         # GAP-2712: the step lines of GAP-2416, each gated by the standalone profile
@@ -8064,32 +8064,40 @@ _SC_SHARED_INSERTS = {
 }
 
 
+# The sha256 of each Secure Client-shared function with its _SC_SHARED_INSERTS blocks
+# taken out (LF line ends), recorded from rel/1.0.12 8a5515dbf7. Any change to these
+# functions outside a listed gated block changes the Secure Client path and fails
+# here; such a change needs a Secure Client review before a digest is updated.
+_SC_SHARED_REL_SHA256 = {
+    "Assert-DefenseClawEnterpriseDeployment": "921faa74798eb4017b02f0ce769de21e518cfa1bebd297ff6bfd715f1bf771d2",
+    "Restore-DefenseClawTransaction": "bc072dfc5ecd35bdb9d509caa435cbdc936b5f1c454876d43bf668388daf955b",
+    "Assert-DefenseClawRestoredTransactionReadyForActivation": "57251776d4ab8441b707c148d9724ba8db21600dfc4d4afbe2194b7bb0db5487",
+}
+
+
 def test_secure_client_shared_rollback_functions_only_gain_dead_gated_lines() -> None:
     """The three rollback functions Secure Client shares gain inserted lines only,
     and every inserted line is gated by the standalone-only link probe or the
-    standalone profile check: with the blocks taken out no reference to the probe,
-    the rollback switch, the link variables or the deployment-check step lines is
-    left, and a Secure Client profile never gets a link from the probe or passes the
-    profile check, so every inserted branch is dead there and the path is rel's."""
+    standalone profile check: with the blocks taken out each function is rel's text
+    exactly, and a Secure Client profile never gets a link from the probe or passes
+    the profile check, so every inserted branch is dead there and the path is rel's."""
     module = read(MODULE)
     probe = _psm1_function(module, "Get-DefenseClawVendorMachineFolderLink")
     assert "if (-not (Test-DefenseClawStandaloneProfile)) {" in probe
     assert probe.index("Test-DefenseClawStandaloneProfile") < probe.index("Get-DefenseClawLinkCheckAttributes")
+    assert set(_SC_SHARED_INSERTS) == set(_SC_SHARED_REL_SHA256)
     for name, blocks in _SC_SHARED_INSERTS.items():
         body = _psm1_function(module, name)
         for before, block, after in blocks:
             anchored = before + block + after
             assert body.count(anchored) == 1, (name, block[:60])
             body = body.replace(anchored, before + after, 1)
-        for token in (
-            "Get-DefenseClawVendorMachineFolderLink",
-            "RollbackRestore",
-            "restoreCodexLink",
-            "codexFolderLink",
-            "GAP-0900",
-            "step: deployment check",
-        ):
-            assert token not in body, (name, token)
+        digest = hashlib.sha256(body.replace("\r\n", "\n").encode("utf-8")).hexdigest()
+        assert digest == _SC_SHARED_REL_SHA256[name], (
+            f"{name} without its listed gated blocks is no longer the rel 8a5515dbf7 text "
+            f"(sha256 {digest}): a change outside a listed standalone-gated block reaches "
+            "the Secure Client path; gate it and list the block, or get a Secure Client review"
+        )
     # The only condition on any inserted branch is the probe, the switch only
     # Restore's readiness check passes, and the Codex target flag.
     assert module.count("-RollbackRestore `\n") == 1
