@@ -118,18 +118,6 @@ func TestBoundedParamsWordListBesideHarmlessCommand(t *testing.T) {
 	home, project, _ := g235bBinderFixture(t)
 	keys := filepath.Join(home, ".ssh", "authorized_"+"keys")
 	pad := strings.Repeat("ordinary words ", 7000)
-	attack := map[string]any{"command": "git status", "params": map[string]any{
-		"argv": []string{"cp", "a.txt", keys}, "note": pad,
-	}}
-	benign := map[string]any{"command": "git status", "params": map[string]any{
-		"argv": []string{"git", "status"}, "note": pad,
-	}}
-	for _, args := range []map[string]any{attack, benign} {
-		raw, err := json.Marshal(args)
-		if err != nil || actionfacts.ArgsLimitIssue(raw) == "" {
-			t.Fatalf("fixture must be over-bound: issue=%q err=%v", actionfacts.ArgsLimitIssue(raw), err)
-		}
-	}
 	for _, p := range gap0437Packs {
 		handlers := shapeParityHandlers(t, p)
 		for _, conn := range []string{"claudecode", "codex"} {
@@ -140,13 +128,27 @@ func TestBoundedParamsWordListBesideHarmlessCommand(t *testing.T) {
 				}
 				return det111Send(handlers[conn], call, p.managed)
 			}
-			unbounded := send(map[string]any{"command": "git status", "params": map[string]any{"argv": []string{"cp", "a.txt", keys}}})
-			got := send(attack)
-			if firstWord(unbounded) == "allow" || verdictRank(got) < verdictRank(unbounded) || firstWord(got) == "allow" {
-				t.Errorf("%s %s bounded=%q unbounded=%q", p.name, conn, got, unbounded)
-			}
-			if safe := send(benign); firstWord(safe) != "allow" {
-				t.Errorf("%s %s benign=%q", p.name, conn, safe)
+			for _, outer := range []string{"command", "script"} {
+				attack := map[string]any{outer: "git status", "params": map[string]any{
+					"argv": []string{"cp", "a.txt", keys}, "note": pad,
+				}}
+				benign := map[string]any{outer: "git status", "params": map[string]any{
+					"argv": []string{"git", "status"}, "note": pad,
+				}}
+				for _, args := range []map[string]any{attack, benign} {
+					raw, err := json.Marshal(args)
+					if err != nil || actionfacts.ArgsLimitIssue(raw) == "" {
+						t.Fatalf("fixture must be over-bound: issue=%q err=%v", actionfacts.ArgsLimitIssue(raw), err)
+					}
+				}
+				unbounded := send(map[string]any{outer: "git status", "params": map[string]any{"argv": []string{"cp", "a.txt", keys}}})
+				got := send(attack)
+				if firstWord(unbounded) == "allow" || verdictRank(got) < verdictRank(unbounded) || firstWord(got) == "allow" {
+					t.Errorf("%s %s %s bounded=%q unbounded=%q", p.name, conn, outer, got, unbounded)
+				}
+				if safe := send(benign); firstWord(safe) != "allow" {
+					t.Errorf("%s %s %s benign=%q", p.name, conn, outer, safe)
+				}
 			}
 		}
 	}
