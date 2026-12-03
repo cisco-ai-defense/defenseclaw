@@ -22,12 +22,10 @@ func TestWindowsRelayHelloHoldsRawMode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer in.Close()
 		out, err := os.OpenFile("CONOUT$", os.O_RDWR, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer out.Close()
 		r := newRig(t, nil)
 		o := r.options()
 		o.In, o.Out = in, out
@@ -53,15 +51,15 @@ func TestWindowsRelayHelloHoldsRawMode(t *testing.T) {
 			a.term.mu.Unlock()
 			if held {
 				cancel()
-				return
+				os.Exit(0)
 			}
 			select {
 			case <-done:
-				t.Fatal("connection ended before its greeting held raw mode")
+				os.Exit(7)
 			case <-time.After(10 * time.Millisecond):
 			}
 		}
-		t.Fatal("relay greeting did not hold raw mode")
+		os.Exit(7)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestWindowsRelayHelloHoldsRawMode$", "-test.count=1")
 	cmd.Env = append(os.Environ(), "DC_HELLO_HOLD_HELPER=1")
