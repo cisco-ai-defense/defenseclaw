@@ -519,7 +519,10 @@ func actionExecTruthMayRebindCall(call *syntax.CallExpr, home string) bool {
 				return true
 			case "trap":
 				args := words[1:]
-				return !(len(args) == 0 || args[0] == "-p" || len(args) == 1 && args[0] == "-l")
+				if len(args) == 0 || args[0] == "-p" || len(args) == 1 && args[0] == "-l" {
+					return false
+				}
+				return true
 			case "alias":
 				args := words[1:]
 				if len(args) > 0 && args[0] == "-p" {
@@ -533,8 +536,11 @@ func actionExecTruthMayRebindCall(call *syntax.CallExpr, home string) bool {
 				return false
 			case "enable":
 				args := words[1:]
-				return !(len(args) == 0 || len(args) == 1 &&
-					(args[0] == "-a" || args[0] == "-p" || args[0] == "-s" || args[0] == "-n"))
+				if len(args) == 0 || len(args) == 1 &&
+					(args[0] == "-a" || args[0] == "-p" || args[0] == "-s" || args[0] == "-n") {
+					return false
+				}
+				return true
 			default:
 				return false
 			}
