@@ -127,6 +127,12 @@ func TestBoxRecordStoreRefusesInvalidSaveWithoutWriting(t *testing.T) {
 		}},
 		{"invalid-scope-invocation", func(r *record) { r.ScopeInvocation = "not-an-invocation" }},
 		{"invalid-scope-nonce", func(r *record) { r.ScopeNonce = "not-a-nonce" }},
+		{"uncertain-without-nonce", func(r *record) { r.Phase = "uncertain" }},
+		{"uncertain-with-invocation", func(r *record) {
+			r.Phase = "uncertain"
+			r.ScopeNonce = "fedcba9876543210fedcba9876543210"
+			r.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := testRecordStore(t)

@@ -76,12 +76,13 @@ func validScopeInvocation(value string) bool {
 func (r record) valid(name string) bool {
 	return r.Version == recordVersion && r.Name == name && openshell.ValidSandboxName(name) &&
 		validBoxID(r.ID) && (r.Harness == "claudecode" || r.Harness == "codex") &&
-		(r.Phase == "creating" || r.Phase == "ready" || r.Phase == "stopped" || r.Phase == "error") &&
+		(r.Phase == "creating" || r.Phase == "ready" || r.Phase == "stopped" || r.Phase == "error" || r.Phase == "uncertain") &&
 		filepath.IsAbs(r.Project) && filepath.Clean(r.Project) == r.Project &&
 		(r.Mode == "mount" || r.Mode == "copy") && r.Tier == "user" && !r.CreatedAt.IsZero() &&
 		(r.Phase != "ready" || (!r.StartedAt.IsZero() && validScopeInvocation(r.ScopeInvocation) && validScopeInvocation(r.ScopeNonce))) &&
 		(r.ScopeInvocation == "" || validScopeInvocation(r.ScopeInvocation)) &&
-		(r.ScopeNonce == "" || validScopeInvocation(r.ScopeNonce))
+		(r.ScopeNonce == "" || validScopeInvocation(r.ScopeNonce)) &&
+		(r.Phase != "uncertain" || (validScopeInvocation(r.ScopeNonce) && r.ScopeInvocation == ""))
 }
 
 type recordStore struct {

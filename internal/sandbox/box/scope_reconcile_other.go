@@ -17,9 +17,11 @@ func (r *Runtime) stopRecordScope(rec *record, _ string) (*record, error) {
 // held for migration/cleanup without changing their on-disk state here.
 func (r *Runtime) reconcileRecordLoad(loaded *recordLoad) {
 	for _, rec := range loaded.records {
-		if rec.Phase == "ready" || rec.Phase == "creating" || rec.ScopeInvocation != "" || rec.ScopeNonce != "" {
+		if rec.Phase == "ready" || rec.Phase == "creating" || rec.Phase == "uncertain" || rec.ScopeInvocation != "" || rec.ScopeNonce != "" {
 			updated := *rec
-			updated.Phase = "error"
+			if updated.Phase != "uncertain" {
+				updated.Phase = "error"
+			}
 			*rec = updated
 			loaded.unavailable = true
 		}

@@ -580,9 +580,31 @@ func TestBoxRuntimeLaunchInvalidInvocationStopsNonceBoundScope(t *testing.T) {
 		return "invalid-invocation", nil
 	})
 	loaded := store.loadAll()
-	if err == nil || !stopped || loaded.unavailable || len(loaded.records) != 1 ||
-		loaded.records[0].Phase != "error" || loaded.records[0].ScopeNonce != "" || loaded.records[0].ScopeInvocation != "" {
-		t.Fatalf("invalid invocation was not stopped and durably demoted: stop=%t err=%v load=%+v", stopped, err, loaded)
+	if err == nil || !stopped || !runtime.unavailable || loaded.unavailable || len(loaded.records) != 1 ||
+		loaded.records[0].Phase != "uncertain" || loaded.records[0].ScopeNonce == "" || loaded.records[0].ScopeInvocation != "" {
+		t.Fatalf("ambiguous launch lost its nonce before delayed scope creation was excluded: stop=%t err=%v load=%+v", stopped, err, loaded)
+	}
+	if got := runtime.RefreshHold("another-name"); got != backend.Unavailable {
+		t.Fatalf("ambiguous launch reopened admission after refresh: %v", got)
+	}
+	recovered, err := New(Options{DataDir: store.dataDir, scopeStopper: func(context.Context, string, string, string) error {
+		return nil // An absent unit still cannot exclude delayed creation.
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := recovered.RefreshHold("another-name"); got != backend.Unavailable {
+		t.Fatalf("restart reopened an ambiguous Box launch: %v", got)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := recovered.Run(ctx); err == nil {
+		t.Fatal("shutdown reported an ambiguous Box launch as clean")
+	}
+	loaded = store.loadAll()
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "uncertain" ||
+		loaded.records[0].ScopeNonce == "" {
+		t.Fatalf("restart/shutdown lost the ambiguous launch identity: %+v", loaded)
 	}
 }
 

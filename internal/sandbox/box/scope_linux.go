@@ -18,9 +18,11 @@ import (
 )
 
 const (
-	boxSystemctlPath = "/usr/bin/systemctl"
-	boxCgroupRoot    = "/sys/fs/cgroup"
-	cgroup2Magic     = 0x63677270
+	boxSystemctlPath  = "/usr/bin/systemctl"
+	boxSystemdRunPath = "/usr/bin/systemd-run"
+	boxEnvPath        = "/usr/bin/env"
+	boxCgroupRoot     = "/sys/fs/cgroup"
+	cgroup2Magic      = 0x63677270
 )
 
 func boxScopeUserEnv() []string {
@@ -56,13 +58,10 @@ func boxScopePrerequisites() error {
 	if err := syscall.Statfs(boxCgroupRoot, &fs); err != nil || fs.Type != cgroup2Magic {
 		return errors.New("box scope: a delegated cgroup v2 is required")
 	}
-	info, err := os.Lstat(boxSystemctlPath)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 {
-		return errors.New("box scope: trusted systemctl is unavailable")
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Uid != 0 {
-		return errors.New("box scope: trusted systemctl is unavailable")
+	for _, path := range []string{boxSystemctlPath, boxSystemdRunPath, boxEnvPath} {
+		if !trustedBoxHostTool(path) {
+			return errors.New("box scope: a trusted host tool is unavailable")
+		}
 	}
 	runtimeDir := "/run/user/" + strconv.Itoa(os.Getuid())
 	dir, err := os.Lstat(runtimeDir)
@@ -82,6 +81,37 @@ func boxScopePrerequisites() error {
 		return errors.New("box scope: trusted user manager is unavailable")
 	}
 	return nil
+}
+
+func trustedBoxHostTool(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 || info.Mode().Perm()&0o111 == 0 {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && stat.Uid == 0
+}
+
+func ownedBoxScopeState(state boxScopeState, unit, nonce, invocation string) bool {
+	return state.loadState == "loaded" && state.activeState == "active" &&
+		state.controlGroup == expectedBoxCgroup(unit) && state.delegate == "yes" &&
+		state.killMode == "control-group" && validScopeInvocation(state.invocationID) &&
+		(nonce == "" || state.description == "dcbox-"+nonce) &&
+		(invocation == "" || state.invocationID == invocation)
+}
+
+func openBoxCgroup(unit string) (int, error) {
+	path := boxCgroupRoot + expectedBoxCgroup(unit)
+	dirfd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return -1, errors.New("box scope: owned cgroup is inaccessible")
+	}
+	var fs syscall.Statfs_t
+	if err := syscall.Fstatfs(dirfd, &fs); err != nil || fs.Type != cgroup2Magic {
+		syscall.Close(dirfd)
+		return -1, errors.New("box scope: owned cgroup is not cgroup v2")
+	}
+	return dirfd, nil
 }
 
 func parseBoxScopeState(raw []byte) (boxScopeState, error) {
@@ -173,22 +203,14 @@ func stopBoxScope(ctx context.Context, id, nonce, invocation string) error {
 		}
 		return errors.New("box scope: an untracked cgroup still exists")
 	}
-	if state.loadState != "loaded" || state.activeState != "active" ||
-		state.controlGroup != expectedBoxCgroup(unit) || state.delegate != "yes" ||
-		state.killMode != "control-group" || !validScopeInvocation(state.invocationID) ||
-		(nonce != "" && state.description != "dcbox-"+nonce) ||
-		(invocation != "" && state.invocationID != invocation) {
+	if !ownedBoxScopeState(state, unit, nonce, invocation) {
 		return errors.New("box scope: unit is not an owned delegated Box scope")
 	}
-	dirfd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
+	dirfd, err := openBoxCgroup(unit)
 	if err != nil {
-		return errors.New("box scope: owned cgroup is inaccessible")
+		return err
 	}
 	defer syscall.Close(dirfd)
-	var fs syscall.Statfs_t
-	if err := syscall.Fstatfs(dirfd, &fs); err != nil || fs.Type != cgroup2Magic {
-		return errors.New("box scope: owned cgroup is not cgroup v2")
-	}
 	again, err := showBoxScope(ctx, unit)
 	if err != nil || again != state {
 		return errors.New("box scope: unit changed before stop")

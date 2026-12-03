@@ -34,17 +34,18 @@ type Options struct {
 }
 
 type Runtime struct {
-	store       recordStore
-	logf        func(string, ...any)
-	reloadMu    sync.Mutex
-	mu          sync.Mutex
-	records     map[string]*record
-	failed      map[string]bool
-	unavailable bool
-	runStarted  bool
-	closing     bool
-	boxRoot     string
-	auditSecret func(context.Context, string, string, string) error
+	store           recordStore
+	logf            func(string, ...any)
+	reloadMu        sync.Mutex
+	mu              sync.Mutex
+	records         map[string]*record
+	failed          map[string]bool
+	unavailable     bool
+	runStarted      bool
+	closing         bool
+	uncertainLaunch bool
+	boxRoot         string
+	auditSecret     func(context.Context, string, string, string) error
 	secretState
 	masterToken  string
 	randomSource io.Reader
@@ -107,7 +108,7 @@ func (r *Runtime) ApprovalPrefix() string { return "box-" }
 func (r *Runtime) Holds(name string) backend.Hold {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closing || r.unavailable {
+	if r.closing || r.uncertainLaunch || r.unavailable {
 		return backend.Unavailable
 	}
 	if r.records[name] != nil || r.failed[name] {
@@ -118,7 +119,7 @@ func (r *Runtime) Holds(name string) backend.Hold {
 
 func (r *Runtime) RefreshHold(name string) backend.Hold {
 	r.mu.Lock()
-	if r.closing {
+	if r.closing || r.uncertainLaunch {
 		r.mu.Unlock()
 		return backend.Unavailable
 	}
@@ -127,7 +128,7 @@ func (r *Runtime) RefreshHold(name string) backend.Hold {
 	if need {
 		r.reloadMu.Lock()
 		r.mu.Lock()
-		closing := r.closing
+		closing := r.closing || r.uncertainLaunch
 		r.mu.Unlock()
 		if !closing {
 			loaded := r.store.loadAll()
@@ -173,7 +174,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
 	r.mu.Lock()
-	damagedRecords := r.unavailable || len(r.failed) != 0
+	damagedRecords := r.unavailable || r.uncertainLaunch || len(r.failed) != 0
 	var active []*record
 	for name, rec := range r.records {
 		if rec.ScopeNonce == "" && rec.ScopeInvocation == "" && rec.Phase != "ready" {

@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -107,37 +108,10 @@ func TestBoxScopeStopsDetachedProcessGroupLive(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	groups := map[string]bool{}
-	for len(groups) < 2 && ctx.Err() == nil {
-		procs, err := os.ReadFile(boxCgroupRoot + state.controlGroup + "/cgroup.procs")
-		if err != nil {
-			t.Fatal(err)
-		}
-		groups = map[string]bool{}
-		for _, raw := range strings.Fields(string(procs)) {
-			pid, err := strconv.Atoi(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
-			stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-			if os.IsNotExist(err) {
-				continue
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			text := string(stat)
-			fields := strings.Fields(text[strings.LastIndex(text, ")")+2:])
-			if len(fields) < 3 {
-				t.Fatal("short process stat in Box scope")
-			}
-			groups[fields[2]] = true // /proc stat field 5: process group.
-		}
-		if len(groups) < 2 {
-			time.Sleep(100 * time.Millisecond)
-		}
+	for scopeProcessGroupCount(t, state.controlGroup) < 2 && ctx.Err() == nil {
+		time.Sleep(100 * time.Millisecond)
 	}
-	if len(groups) < 2 {
+	if scopeProcessGroupCount(t, state.controlGroup) < 2 {
 		t.Fatal("scope did not contain a detached child process group")
 	}
 	if err := stopBoxScope(ctx, id, "", "ffffffffffffffffffffffffffffffff"); err == nil {
@@ -150,6 +124,134 @@ func TestBoxScopeStopsDetachedProcessGroupLive(t *testing.T) {
 	if err := stopBoxScope(ctx, id, "", state.invocationID); err != nil {
 		t.Fatalf("delegated cgroup stop failed: %v", err)
 	}
+}
+
+// This opt-in test uses the production scope starter with a harmless fake
+// workload. It proves the nonce was durable before scope entry, the child
+// received no ambient credential/bus/proxy environment, and a detached child
+// is stopped by the delegated cgroup rather than the launcher's process group.
+func TestBoxScopeStarterPersistsNonceAndStripsEnvironmentLive(t *testing.T) {
+	if os.Getenv("BOX_LIVE_SCOPE") != "1" {
+		t.Skip("requires a claimed cgroup v2 test host")
+	}
+	store := testRecordStore(t)
+	runtime, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var random [6]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-"+hex.EncodeToString(random[:]))
+	unit, err := boxScopeUnit(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var launchedNonce, invocation string
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if launchedNonce != "" {
+			_ = stopBoxScope(ctx, rec.ID, launchedNonce, invocation)
+		}
+		cmd := exec.CommandContext(ctx, boxSystemctlPath, "--user", "stop", unit)
+		cmd.Env = boxScopeUserEnv()
+		_ = cmd.Run() // Exact test-owned unit, only as cleanup after the assertion.
+	})
+	t.Setenv("BOX_CREDENTIAL_CANARY", "test-only-canary")
+	envPath := t.TempDir() + "/child.env"
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var done <-chan error
+	err = runtime.beginScopeLaunch(ctx, rec, func(ctx context.Context, id, nonce string) (string, error) {
+		launchedNonce = nonce
+		loaded := store.loadAll()
+		if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "creating" ||
+			loaded.records[0].ScopeNonce != nonce || loaded.records[0].ScopeInvocation != "" {
+			return "", errors.New("starter was entered before durable nonce intent")
+		}
+		var startErr error
+		invocation, done, startErr = startBoxScopeCommand(ctx, id, nonce,
+			[]string{boxEnvPath, "-i", "PATH=/usr/bin:/bin", "LANG=C", "/bin/bash", "-c",
+				"/usr/bin/env > \"$1\"; setsid /bin/sleep 600 & wait", "box-scope-live", envPath})
+		return invocation, startErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var childEnv []byte
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		childEnv, err = os.ReadFile(envPath)
+		if err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatal("scoped child did not write its environment")
+	}
+	text := string(childEnv)
+	for _, forbidden := range []string{"BOX_CREDENTIAL_CANARY=", "DBUS_SESSION_BUS_ADDRESS=", "XDG_RUNTIME_DIR=", "HTTP_PROXY=", "HTTPS_PROXY="} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("scoped child inherited forbidden environment key %s", forbidden)
+		}
+	}
+	if !strings.Contains(text, "PATH=/usr/bin:/bin") || !strings.Contains(text, "LANG=C") {
+		t.Fatal("scoped child did not receive the small approved environment")
+	}
+	ready := store.loadAll()
+	if ready.unavailable || len(ready.records) != 1 || ready.records[0].Phase != "ready" ||
+		ready.records[0].ScopeNonce != launchedNonce || ready.records[0].ScopeInvocation != invocation {
+		t.Fatalf("real scope was not durably bound before ready: %+v", ready)
+	}
+	unitState, err := showBoxScope(ctx, unit)
+	if err != nil || !ownedBoxScopeState(unitState, unit, launchedNonce, invocation) {
+		t.Fatal("real starter's scope changed before detached-child check")
+	}
+	for scopeProcessGroupCount(t, unitState.controlGroup) < 2 && ctx.Err() == nil {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if scopeProcessGroupCount(t, unitState.controlGroup) < 2 {
+		t.Fatal("real starter did not contain a detached child process group")
+	}
+	if _, err := runtime.stopRecordScope(ready.records[0], "stopped"); err != nil {
+		t.Fatalf("delegated scope did not stop its detached child: %v", err)
+	}
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("scope launcher was not reaped after cgroup stop")
+	}
+}
+
+func scopeProcessGroupCount(t *testing.T, controlGroup string) int {
+	t.Helper()
+	procs, err := os.ReadFile(boxCgroupRoot + controlGroup + "/cgroup.procs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups := map[string]bool{}
+	for _, raw := range strings.Fields(string(procs)) {
+		pid, err := strconv.Atoi(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(stat)
+		fields := strings.Fields(text[strings.LastIndex(text, ")")+2:])
+		if len(fields) < 3 {
+			t.Fatal("short process stat in Box scope")
+		}
+		groups[fields[2]] = true // /proc stat field 5: process group.
+	}
+	return len(groups)
 }
 
 func TestBoxScopeRefusesUndelegatedAndForeignSliceLive(t *testing.T) {

@@ -23,6 +23,12 @@ func (r *Runtime) stopRecordScope(rec *record, phase string) (*record, error) {
 	cancel()
 	err := errors.Join(revokeErr, stopErr)
 	updated := *rec
+	if rec.Phase == "uncertain" {
+		// A starter returned without an InvocationID. Even an absent unit
+		// now cannot rule out a delayed user-manager start. Keep the nonce
+		// on disk and refuse all names until explicit remediation.
+		return &updated, errors.Join(errors.New("box scope: ambiguous launch remains quarantined"), err)
+	}
 	updated.Phase = "error"
 	if err == nil {
 		candidate := updated

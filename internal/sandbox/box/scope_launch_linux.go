@@ -87,13 +87,28 @@ func (r *Runtime) beginScopeLaunch(ctx context.Context, requested *record,
 	}
 
 	invocation, startErr := start(ctx, rec.ID, rec.ScopeNonce)
-	if validScopeInvocation(invocation) {
-		rec.ScopeInvocation = invocation
-		if err := r.store.save(&rec); err != nil {
-			startErr = errors.New("box scope: invocation identity could not be saved")
-		}
-	} else if startErr == nil {
-		startErr = errors.New("box scope: starter returned no valid invocation identity")
+	if !validScopeInvocation(invocation) {
+		// A starter that returns no valid InvocationID may have requested a
+		// unit that becomes visible later. An absent unit now cannot prove
+		// there will never be one. Keep the nonce and close admission.
+		r.mu.Lock()
+		r.uncertainLaunch = true
+		r.unavailable = true
+		r.mu.Unlock()
+		revokeErr := r.revokeSecretSession(rec.ID)
+		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		stopErr := r.scopeStopper(stopCtx, rec.ID, rec.ScopeNonce, "")
+		cancel()
+		rec.Phase = "uncertain"
+		saveErr := r.store.save(&rec)
+		r.mu.Lock()
+		r.records[rec.Name] = &rec
+		r.mu.Unlock()
+		return errors.Join(errors.New("box scope: launch identity is uncertain"), revokeErr, stopErr, saveErr)
+	}
+	rec.ScopeInvocation = invocation
+	if err := r.store.save(&rec); err != nil {
+		startErr = errors.New("box scope: invocation identity could not be saved")
 	}
 	if startErr != nil || ctx.Err() != nil {
 		return abort("box scope: launch did not complete")
