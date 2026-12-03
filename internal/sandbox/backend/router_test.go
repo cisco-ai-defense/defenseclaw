@@ -25,8 +25,113 @@ import (
 	"testing"
 	"time"
 
+	activityfeed "github.com/defenseclaw/defenseclaw/internal/sandbox/feed"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 )
+
+func TestRouterOwnsTheSharedFeedClose(t *testing.T) {
+	shared := activityfeed.New(16, nil)
+	osb, bx := newFake("openshell", ""), newFake("box", "box-")
+	osStarted, osExited := make(chan struct{}), make(chan struct{})
+	bxStarted, publishBox := make(chan struct{}), make(chan struct{})
+	osExit, bxExit := make(chan struct{}), make(chan struct{})
+	osb.run = func(ctx context.Context) error {
+		close(osStarted)
+		select {
+		case <-osExit:
+		case <-ctx.Done():
+		}
+		close(osExited)
+		return nil
+	}
+	bx.run = func(ctx context.Context) error {
+		close(bxStarted)
+		for {
+			select {
+			case <-publishBox:
+				shared.Publish(sandboxapi.ActivityEvent{Sandbox: "box-session", Kind: sandboxapi.ActivityLifecycle})
+			case <-bxExit:
+				return nil
+			case <-ctx.Done():
+				return nil
+			}
+		}
+	}
+	r, err := NewRouter("box", shared, osb, bx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, events, cancelSub, ok := shared.Subscribe(shared.Seq(), "")
+	if !ok {
+		t.Fatal("subscribe to shared activity feed")
+	}
+	defer cancelSub()
+	ctx, cancelRun := context.WithCancel(t.Context())
+	defer cancelRun()
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+	for _, started := range []<-chan struct{}{osStarted, bxStarted} {
+		select {
+		case <-started:
+		case <-time.After(3 * time.Second):
+			t.Fatal("router did not start both backends")
+		}
+	}
+	close(osExit)
+	select {
+	case <-osExited:
+	case <-time.After(3 * time.Second):
+		t.Fatal("OpenShell backend did not exit")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("router ended while Box still ran: %v", err)
+	default:
+	}
+	publishBox <- struct{}{}
+	select {
+	case event, open := <-events:
+		if !open || event.Sandbox != "box-session" {
+			t.Fatalf("Box event after OpenShell exit: event=%+v open=%v", event, open)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Box event was not delivered after OpenShell exit")
+	}
+	close(bxExit)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("router did not end after both backends")
+	}
+	select {
+	case _, open := <-events:
+		if open {
+			t.Fatal("shared feed stayed open after both backends ended")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("shared feed did not close after both backends ended")
+	}
+	shared.Close() // a second close is a no-op
+}
+
+func TestRouterClosesFeedOnce(t *testing.T) {
+	osb, bx := newFake("openshell", ""), newFake("box", "box-")
+	osb.run = func(context.Context) error { return nil }
+	bx.run = func(context.Context) error { return nil }
+	r, shared := router(t, "box", osb, bx)
+	if err := r.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if shared.closed != 1 {
+		t.Fatalf("shared feed closed %d times, want once", shared.closed)
+	}
+	if err := r.Run(t.Context()); err == nil || shared.closed != 1 {
+		t.Fatalf("second router Run: err=%v closes=%d", err, shared.closed)
+	}
+}
 
 func router(t *testing.T, configured string, bs ...Backend) (*Router, *feed) {
 	t.Helper()

@@ -35,6 +35,7 @@ type fake struct {
 	gen          []string // the names CreateName draws for unnamed creates, in turn
 	calls        []string
 	createDelay  time.Duration
+	run          func(context.Context) error
 }
 
 func newFake(name, prefix string, held ...string) *fake {
@@ -47,6 +48,13 @@ func newFake(name, prefix string, held ...string) *fake {
 
 func (f *fake) Name() string           { return f.name }
 func (f *fake) ApprovalPrefix() string { return f.prefix }
+func (f *fake) Run(ctx context.Context) error {
+	if f.run != nil {
+		return f.run(ctx)
+	}
+	<-ctx.Done()
+	return nil
+}
 func (f *fake) Holds(name string) Hold {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -210,7 +218,12 @@ func (f *fake) SubscribeActivity(uint64, string) ([]sandboxapi.ActivityEvent, <-
 }
 
 // feed is the shared activity feed of the router tests.
-type feed struct{ since []uint64 }
+type feed struct {
+	since  []uint64
+	closed int
+}
+
+func (f *feed) Close() { f.closed++ }
 
 func (f *feed) Since(since uint64, _ string) []sandboxapi.ActivityEvent {
 	f.since = append(f.since, since)

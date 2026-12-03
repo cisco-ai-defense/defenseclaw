@@ -38,9 +38,37 @@ type Router struct {
 	backends   []Backend // configured first, then in registration order
 	feed       Feed
 	createMu   sync.Mutex
+	runMu      sync.Mutex
+	runStarted bool
+	closeOnce  sync.Once
 }
 
 var _ Controller = (*Router)(nil)
+
+// Run serves every registered backend concurrently. One backend ending does
+// not close the shared activity feed while another still publishes into it.
+// The feed closes once, after all backend Run calls have returned.
+func (r *Router) Run(ctx context.Context) error {
+	r.runMu.Lock()
+	if r.runStarted {
+		r.runMu.Unlock()
+		return errors.New("sandbox backend router is already running")
+	}
+	r.runStarted = true
+	r.runMu.Unlock()
+	var wg sync.WaitGroup
+	errs := make([]error, len(r.backends))
+	for i, b := range r.backends {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = b.Run(ctx)
+		}()
+	}
+	wg.Wait()
+	r.closeOnce.Do(r.feed.Close)
+	return errors.Join(errs...)
+}
 
 // NewRouter routes over backends (at least two, distinct names, the
 // configured one among them, exactly one with an empty approval prefix, no

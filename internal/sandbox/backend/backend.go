@@ -94,6 +94,9 @@ const (
 // Backend is one sandbox backend behind the Router.
 type Backend interface {
 	Controller
+	// Run serves this backend until its context ends or it stops. The
+	// router keeps the shared feed open until every backend Run returns.
+	Run(context.Context) error
 	// Name is the backend's sandbox.backend value (sandboxbackend table).
 	Name() string
 	// Holds answers from what the backend keeps in memory: the records it
@@ -124,4 +127,5 @@ const PlainApprovalStem = "ap_"
 type Feed interface {
 	Since(seq uint64, sandbox string) []sandboxapi.ActivityEvent
 	Subscribe(since uint64, sandbox string) (backlog []sandboxapi.ActivityEvent, events <-chan sandboxapi.ActivityEvent, cancel func(), ok bool)
+	Close()
 }
