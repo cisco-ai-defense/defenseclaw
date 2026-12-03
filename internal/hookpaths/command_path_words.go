@@ -1117,7 +1117,7 @@ type CommandWordPlace struct {
 	Followed, Entry string
 }
 
-// LinkResolvedCommand returns command with each word CommandPathWords finds
+// LinkResolvedCommand returns command with each word localCommandPathWords finds
 // whose Text has a place in places spelled as that place (Followed where the
 // command follows the word's link, else Entry): the command as the shell runs
 // it once the file system has resolved its links. An unplaced word (its

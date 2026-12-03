@@ -9,7 +9,7 @@ import (
 )
 
 // LocalCommandWordPlaces places each path word of a POSIX shell command
-// (CommandPathWords: the arguments of every simple command, behind any
+// (localCommandPathWords: the arguments of every simple command, behind any
 // wrapper, every file redirect whatever its descriptor, the redirect of a
 // loop or a group, the words of a static eval or -c body) in the file system
 // the call runs in: Followed with every link followed, Entry with its folders
