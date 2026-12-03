@@ -3119,7 +3119,10 @@ func (l *lifecycle) activate(ctx context.Context, units []Unit, restartSockets m
 	}
 	if p.shirudoStatus {
 		if err := env.Services.Start(ctx, Unit{Name: unitShirudoStatus, Kind: "oneshot"}); err != nil {
-			return fmt.Errorf("start %s: %w", unitShirudoStatus, err)
+			// This captures optional evidence for the helper. A failed first
+			// capture leaves status unknown; it must not roll back a valid
+			// install or prevent the timer from retrying the capture.
+			l.result.AddWarning("shirudo_status_unavailable", "the initial Shirudo status capture failed ("+err.Error()+"); the timer will retry and status remains unknown until a trusted snapshot is available")
 		}
 	}
 	for _, unit := range ordered {

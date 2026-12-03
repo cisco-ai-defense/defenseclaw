@@ -18,7 +18,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -79,37 +78,4 @@ func (c *capped) Write(p []byte) (int, error) {
 		return len(p), nil
 	}
 	return c.Buffer.Write(p)
-}
-
-// StatusCache answers status for kernel_status requests without running
-// shirudo for each one.
-type StatusCache struct {
-	Run Runner
-	TTL time.Duration
-	Now func() time.Time
-
-	mu     sync.Mutex
-	at     time.Time
-	status Status
-	err    error
-}
-
-// Get returns the last status younger than TTL, or reads a new one.
-func (c *StatusCache) Get(ctx context.Context) (Status, error) {
-	now := time.Now
-	if c.Now != nil {
-		now = c.Now
-	}
-	ttl := c.TTL
-	if ttl <= 0 {
-		ttl = 30 * time.Second
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !c.at.IsZero() && now().Sub(c.at) < ttl {
-		return c.status, c.err
-	}
-	c.status, c.err = ReadStatus(ctx, c.Run)
-	c.at = now()
-	return c.status, c.err
 }

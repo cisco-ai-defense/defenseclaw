@@ -55,7 +55,7 @@ func TestShirudoStatusUnitKeepsTheHelperSandboxSeparate(t *testing.T) {
 	for _, directive := range []string{
 		"NoNewPrivileges=true", "ProtectSystem=strict", "PrivateTmp=true",
 		"ProtectHome=true", "PrivateNetwork=true", "IPAddressDeny=any",
-		"TimeoutSec=20s", "ReadWritePaths=/var/lib/defenseclaw-sensor /var/lib/shirudo/config-update",
+		"TimeoutSec=20s", "ReadWritePaths=/var/lib/defenseclaw-sensor -/var/lib/shirudo/config-update",
 		"ExecStart=/opt/defenseclaw/bin/defenseclaw-sensor-helper --write-shirudo-status",
 	} {
 		if !strings.Contains(text, directive+"\n") {

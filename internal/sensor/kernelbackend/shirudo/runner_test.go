@@ -15,7 +15,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestRuntimeRunnerRunsNothingWithoutTheBinary(t *testing.T) {
@@ -38,25 +37,5 @@ func TestCappedOutput(t *testing.T) {
 	_, _ = c.Write([]byte("def"))
 	if !c.over || c.String() != "abcd" {
 		t.Fatalf("%q over=%v", c.String(), c.over)
-	}
-}
-
-func TestStatusCache(t *testing.T) {
-	calls := 0
-	ok := fixture(t, "status-ok.json")
-	now := time.Unix(100, 0)
-	cache := &StatusCache{
-		Run: func(context.Context, ...string) ([]byte, error) { calls++; return ok, nil },
-		TTL: 30 * time.Second, Now: func() time.Time { return now },
-	}
-	for i := 0; i < 3; i++ {
-		if s, err := cache.Get(context.Background()); err != nil || s.Verdict != VerdictOK {
-			t.Fatal(s, err)
-		}
-	}
-	now = now.Add(31 * time.Second)
-	_, _ = cache.Get(context.Background())
-	if calls != 2 {
-		t.Fatalf("calls = %d", calls)
 	}
 }

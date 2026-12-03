@@ -20,7 +20,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/sensor/acquire"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend"
@@ -37,23 +36,22 @@ func shirudoFixture(t *testing.T, name string) []byte {
 	return b
 }
 
-func fixedStatus(raw []byte, err error) *shirudo.StatusCache {
-	return &shirudo.StatusCache{Run: func(context.Context, ...string) ([]byte, error) { return raw, err }}
+func fixedStatus(raw []byte, err error) shirudo.Runner {
+	return func(context.Context, ...string) ([]byte, error) { return raw, err }
 }
 
 func TestShirudoHelperRechecksStatusSnapshotOnEachRequest(t *testing.T) {
-	now := time.Unix(100, 0)
 	calls := 0
-	cache := newShirudoStatusCache(func(context.Context, ...string) ([]byte, error) {
+	run := func(context.Context, ...string) ([]byte, error) {
 		calls++
 		return shirudoFixture(t, "status-shield.json"), nil
-	})
-	cache.Now = func() time.Time { return now }
+	}
 	for i := 0; i < 2; i++ {
-		if _, err := cache.Get(context.Background()); err != nil {
-			t.Fatal(err)
+		var status acquire.KernelStatus
+		withShirudo(context.Background(), &status, run)
+		if status.Shirudo == nil || !status.Shirudo.ShieldLoaded {
+			t.Fatalf("status request %d: %+v", i, status.Shirudo)
 		}
-		now = now.Add(time.Millisecond)
 	}
 	if calls != 2 {
 		t.Fatalf("status snapshot was cached across requests: %d reads", calls)
@@ -109,18 +107,18 @@ func TestKernelStatusClaimsTheShieldOnlyWhenLoaded(t *testing.T) {
 	selected := kernelbackend.Selected{Want: kernelbackend.KindShirudo, Kind: kernelbackend.KindShirudo,
 		Capabilities: kernelbackend.CapabilitiesOf(kernelbackend.KindShirudo)}
 	for name, c := range map[string]struct {
-		cache  *shirudo.StatusCache
+		run    shirudo.Runner
 		reason string
 		claim  bool
 	}{
 		"loaded":             {fixedStatus(shirudoFixture(t, "status-shield.json"), nil), kernelbackend.ReasonBackendShirudo, true},
 		"not loaded":         {fixedStatus(shirudoFixture(t, "status-ok.json"), nil), shirudo.ReasonShieldNotLoaded, false},
 		"unreadable":         {fixedStatus(nil, errors.New("Permission denied")), kernelbackend.ReasonBackendUnavailable, false},
-		"snapshot untrusted": {&shirudo.StatusCache{Run: shirudo.StatusFileRunner(nil)}, kernelbackend.ReasonBackendUnavailable, false},
+		"snapshot untrusted": {shirudo.StatusFileRunner(nil), kernelbackend.ReasonBackendUnavailable, false},
 	} {
 		var status acquire.KernelStatus
 		withBackend(&status, selected, kernelpolicy.Intent{Mode: kernelpolicy.ModeEnforce})
-		withShirudo(context.Background(), &status, c.cache)
+		withShirudo(context.Background(), &status, c.run)
 		if !strings.HasPrefix(status.Reason, c.reason+":") || slices.Contains(status.Warnings, kernelbackend.ReasonBackendShirudo) != c.claim ||
 			strings.Contains(status.Reason, "enforces in the kernel") != c.claim {
 			t.Errorf("%s: reason %q warnings %v", name, status.Reason, status.Warnings)

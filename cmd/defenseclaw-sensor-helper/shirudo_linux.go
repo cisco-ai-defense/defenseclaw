@@ -59,7 +59,7 @@ func shirudoWrap(mode string, logger *slog.Logger) func(plane.Source) plane.Sour
 // withShirudo adds the target's facts to kernel_status, and the reason
 // codes an operator acts on: the shield not loaded, or a verdict that is
 // not ok.
-func withShirudo(ctx context.Context, status *acquire.KernelStatus, cache *shirudo.StatusCache) {
+func withShirudo(ctx context.Context, status *acquire.KernelStatus, run shirudo.Runner) {
 	facts := &acquire.KernelShirudo{}
 	warn := func(code string) {
 		if !slices.Contains(status.Warnings, code) {
@@ -74,7 +74,7 @@ func withShirudo(ctx context.Context, status *acquire.KernelStatus, cache *shiru
 			status.Warnings = slices.DeleteFunc(status.Warnings, func(code string) bool { return code == kernelbackend.ReasonBackendShirudo })
 		}
 	}
-	current, err := cache.Get(ctx)
+	current, err := shirudo.ReadStatus(ctx, run)
 	if err != nil {
 		facts.Error = err.Error()
 		warn(kernelbackend.ReasonBackendUnavailable)

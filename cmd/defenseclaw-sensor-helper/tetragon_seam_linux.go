@@ -66,9 +66,6 @@ func startKernelPolicy(ctx context.Context, logger *slog.Logger, homes []string,
 	// off selects nothing and probes nothing.
 	run := shirudo.StatusFileRunner(kernelpolicy.RootTrusted)
 	backend := kernelbackend.Select(ctx, asked.Mode == kernelpolicy.ModeOff, asked.Backend, kernelProbes(run))
-	// Recheck the file on every answer: a cached status could outlive the
-	// snapshot's 90-second trust window by another cache TTL.
-	shirudoStatus := newShirudoStatusCache(run)
 	intent := tetragonIntent(asked, backend, logger)
 	scope := tetragon.ScopeCleanup
 	if intent.Mode.LoadsPolicies() {
@@ -86,7 +83,7 @@ func startKernelPolicy(ctx context.Context, logger *slog.Logger, homes []string,
 			status := kernelStatusOf(controller.Status(), intent)
 			withBackend(&status, backend, asked)
 			if shirudoRuns(backend) {
-				withShirudo(request, &status, shirudoStatus)
+				withShirudo(request, &status, run)
 			}
 			withCustomer(&status, ledger, time.Now(), tetragonInstalled())
 			status.CountersEpoch = countersEpoch
@@ -109,12 +106,6 @@ func startKernelPolicy(ctx context.Context, logger *slog.Logger, homes []string,
 		})
 	}
 	return config
-}
-
-// Each kernel_status request must re-read the status snapshot's metadata.
-// A cached result may cross the snapshot's 90-second freshness boundary.
-func newShirudoStatusCache(run shirudo.Runner) *shirudo.StatusCache {
-	return &shirudo.StatusCache{Run: run, TTL: time.Nanosecond}
 }
 
 // tetragonIntent is the intent the Tetragon runtime runs. When the selected

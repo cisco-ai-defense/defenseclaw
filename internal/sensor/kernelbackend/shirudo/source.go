@@ -139,6 +139,8 @@ type SourceOptions struct {
 	RulesErr error
 	// Interval is how often the export file is read (default 5 s).
 	Interval time.Duration
+	// Now is the wall clock for current-delivery coverage; nil uses time.Now.
+	Now func() time.Time
 	// Clock converts record times; nil uses the host's monotonic clock.
 	Clock func() Clock
 	// Tap sees every batch of shield events (the reconciler's counters).
@@ -170,7 +172,21 @@ type Source struct {
 	// active is true only while the latest readable export contains a
 	// shield snapshot. It controls the file event kinds advertised now;
 	// read above remembers historical snapshots for loss accounting.
-	active bool
+	active        bool
+	lastShieldAt  time.Time
+	otherMapLines int
+}
+
+const (
+	maxShieldSnapshotAge = 90 * time.Second
+	maxOtherMapLines     = 3
+)
+
+func (s *Source) now() time.Time {
+	if s.options.Now != nil {
+		return s.options.Now()
+	}
+	return time.Now()
 }
 
 // NewSource builds the Shirudo source.
@@ -239,7 +255,10 @@ func (s *Source) follow(ctx context.Context) {
 // readOnce reads what the export appended since the last read.
 func (s *Source) readOnce() {
 	resets := s.options.Export.Resets()
+	otherBefore := s.options.Export.otherMapLines
 	snaps, bad, err := s.options.Export.Read()
+	otherSeen := s.options.Export.otherMapLines - otherBefore
+	now := s.now()
 	s.mu.Lock()
 	switch {
 	case err == nil:
@@ -247,8 +266,18 @@ func (s *Source) readOnce() {
 		s.read = s.read || len(snaps) > 0
 		if len(snaps) > 0 {
 			s.active = true
+			s.lastShieldAt = now
+			s.otherMapLines = 0
 		} else if bad > 0 || s.options.Export.Resets() != resets {
 			s.active = false
+			s.otherMapLines = 0
+		} else if otherSeen > 0 && s.active {
+			// Other maps may be written before the shield's map in one
+			// export cycle. One such line is not enough to lose coverage.
+			s.otherMapLines += otherSeen
+			if s.otherMapLines >= maxOtherMapLines {
+				s.active = false
+			}
 		}
 	case errors.Is(err, os.ErrNotExist):
 		// No export run yet, or map_export.json_path names another file:
@@ -257,10 +286,12 @@ func (s *Source) readOnce() {
 		s.reason = ""
 		s.unknown = s.unknown || s.read
 		s.active = false
+		s.otherMapLines = 0
 	default:
 		s.reason = ReasonExportUnreadable + ": " + err.Error()
 		s.unknown = s.unknown || s.read
 		s.active = false
+		s.otherMapLines = 0
 	}
 	if bad > 0 || s.options.Export.Resets() != resets {
 		s.unknown = true
@@ -310,6 +341,12 @@ func (s *Source) Events() <-chan plane.Event { return s.buffer.Events() }
 func (s *Source) Coverage() plane.Coverage {
 	coverage := s.options.Native.Coverage()
 	s.mu.Lock()
+	if s.active {
+		age := s.now().Sub(s.lastShieldAt)
+		if age < 0 || age > maxShieldSnapshotAge {
+			s.active = false
+		}
+	}
 	reason, known, nativeErr, active := s.reason, s.read && !s.unknown, s.nativeErr, s.active
 	s.mu.Unlock()
 	if nativeErr != nil {

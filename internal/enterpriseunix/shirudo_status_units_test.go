@@ -20,6 +20,7 @@ package enterpriseunix
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,6 +102,37 @@ func TestAutoShirudoInstallsStatusTimerOnlyOnEnforcingHost(t *testing.T) {
 				t.Fatalf("timer enabled=%v, enforcing=%v", got, enforcing)
 			}
 		})
+	}
+}
+
+func TestShirudoStatusCaptureFailureDoesNotRollbackInstall(t *testing.T) {
+	for _, backend := range []string{"shirudo", "auto"} {
+		for _, failing := range []bool{false, true} {
+			name := backend + " healthy"
+			if failing {
+				name = backend + " capture failed"
+			}
+			t.Run(name, func(t *testing.T) {
+				h := newTestHost(t, "linux")
+				if backend == "auto" {
+					h.env.ShirudoStatus = func(context.Context) (shirudo.Status, error) {
+						return shirudo.Status{Schema: 1, Verdict: shirudo.VerdictOK, IsTarget: true, LSMAttached: true}, nil
+					}
+				}
+				if failing {
+					h.services.failStart[statusService] = errors.New("status capture unavailable")
+				}
+				result := h.run(Options{Action: ActionInstall, PayloadDir: h.payload("1.0.0"),
+					ConfigFile: kernelTestConfig(t, h, "    mode: observe\n    backend: "+backend+"\n", true)})
+				requireOK(t, result)
+				if !h.services.enabled[statusTimer] || !h.services.active[unitSensorHelper] {
+					t.Fatalf("capture failure stopped the timer or helper: timer=%v helper=%v", h.services.enabled[statusTimer], h.services.active[unitSensorHelper])
+				}
+				if got := hasWarning(result, "shirudo_status_unavailable"); got != failing {
+					t.Fatalf("status capture warning=%v, failing=%v: %+v", got, failing, result.Warnings)
+				}
+			})
+		}
 	}
 }
 

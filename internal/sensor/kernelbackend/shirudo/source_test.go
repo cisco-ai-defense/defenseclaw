@@ -302,6 +302,82 @@ func TestSourceClearsFileCoverageAfterExportStopsBeingReadable(t *testing.T) {
 	check("other map", false)
 }
 
+func TestSourceFileCoverageExpiresAfterOtherMapsAndTime(t *testing.T) {
+	for _, nativeFails := range []bool{false, true} {
+		t.Run(map[bool]string{false: "native available", true: "native unavailable"}[nativeFails], func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "export.jsonl")
+			valid := string(fixture(t, "export.jsonl"))
+			writeFile(t, path, valid)
+			other := strings.Replace(valid, `"dc_events"`, `"other_map"`, 1)
+			if other == valid {
+				t.Fatal("fixture has no dc_events map")
+			}
+			now := time.Unix(100, 0)
+			native := &fakeNative{events: make(chan plane.Event)}
+			if nativeFails {
+				native.startErr = errors.New("native unavailable")
+			}
+			src := NewSource(SourceOptions{Native: native, Mode: "enforce", Rules: liveRules,
+				Export:   &ExportReader{Path: path, Trusted: func(string) bool { return true }},
+				Interval: time.Hour, Now: func() time.Time { return now }})
+			if err := src.Start(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = src.Close() }()
+			collect(t, src.Events(), 12)
+			claims := func() bool {
+				cov := src.Coverage()
+				return slices.Contains(cov.Kinds, plane.KindFileRead) || slices.Contains(cov.Kinds, plane.KindFileWrite)
+			}
+			if !claims() {
+				t.Fatal("readable shield snapshot did not advertise file coverage")
+			}
+			appendOther := func(lines int) {
+				t.Helper()
+				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.WriteString(strings.Repeat(other, lines)); err != nil {
+					f.Close()
+					t.Fatal(err)
+				}
+				if err := f.Close(); err != nil {
+					t.Fatal(err)
+				}
+				src.readOnce()
+			}
+			appendOther(1)
+			if !claims() {
+				t.Fatal("one other-map read prematurely cleared coverage")
+			}
+			appendOther(1)
+			appendOther(1)
+			if claims() {
+				t.Fatal("three other-map reads without a shield snapshot retained file coverage")
+			}
+			writeFile(t, path, valid)
+			src.readOnce()
+			if !claims() {
+				t.Fatal("restored shield snapshot did not restore file coverage")
+			}
+			appendOther(3)
+			if claims() {
+				t.Fatal("three other-map lines in one read retained file coverage")
+			}
+			writeFile(t, path, valid)
+			src.readOnce()
+			if !claims() {
+				t.Fatal("second restored shield snapshot did not restore file coverage")
+			}
+			now = now.Add(91 * time.Second)
+			if claims() {
+				t.Fatal("old shield snapshot retained file coverage")
+			}
+		})
+	}
+}
+
 func TestSourceSaysWhyItReadsNothing(t *testing.T) {
 	native := &fakeNative{events: make(chan plane.Event)}
 	src := NewSource(SourceOptions{Native: native, Mode: "consume", RulesErr: os.ErrNotExist,
