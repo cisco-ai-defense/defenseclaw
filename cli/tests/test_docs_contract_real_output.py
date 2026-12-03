@@ -154,9 +154,6 @@ def test_fail_mode_page_quotes_the_real_output(tmp_path, unicode_output, term):
         open_view = _fail_mode_view(tmp_path, _ROSTER.format(global_line="  hook_fail_mode: open\n"))
         closed_view = _fail_mode_view(tmp_path, _ROSTER.format(global_line="  hook_fail_mode: closed\n"))
     assert open_view != closed_view
-    # Cisco Secure Client text lives only on its own page (docs-site/STYLE.md),
-    # so the page quotes the output without the words " or Secure Client".
-    # Dropping them from the command's own text is a follow-up for the CLI.
-    shown = unset_view.replace("a managed computer or Secure Client uses", "a managed computer uses")
-    assert shown != unset_view
-    assert shown.strip("\n") + "\n" in blocks, shown
+    # The CLI and page both keep Secure Client wording on its own page.
+    assert "or Secure Client" not in unset_view
+    assert unset_view.strip("\n") + "\n" in blocks, unset_view
