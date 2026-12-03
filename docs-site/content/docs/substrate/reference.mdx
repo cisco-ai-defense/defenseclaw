@@ -308,7 +308,7 @@ Starting with DefenseClaw 1.0.12, the release archive `defenseclaw-VERSION-linux
 | `--provider` | The model route. Claude Code: `bedrock` or `anthropic`. Codex: `bedrock` (GPT-5.6 Luna, `us.openai.gpt-5.6-luna`, on Bedrock's OpenAI-compatible API) or `openai`. The other agents: `bedrock` only. Without it: `bedrock`, unless `substrate.llm.providers` lists the vendor's API and not Bedrock |
 | `--model` | The default model ID |
 | `--fail-mode open\|closed` | The interactive outage mode |
-| `--kit-version`, `--policy-generation N`, `--builder-id ID` | Recorded in the attestation. `--kit-version` defaults to `dev`, which a released cluster refuses: pass your DefenseClaw version. `--policy-generation` defaults to 1 |
+| `--kit-version`, `--policy-generation N`, `--builder-id ID` | Recorded in the attestation. `--kit-version` defaults to this DefenseClaw build's version. A development build uses `dev`, which a released cluster refuses: pass an accepted release version. `--policy-generation` defaults to 1 |
 | `--keep-entrypoint` | Keep the base image's entrypoint (for tests: a real actor image starts the relay) |
 | `--dry-run`, `--json` | Scan the composed image and stop before pushing, and print JSON |
 

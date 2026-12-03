@@ -168,7 +168,7 @@ defenseclaw substrate template publish REGISTRY/actors/claudecode@sha256:... TAR
   --template eng-payments/claude --class microvm
 ```
 
-`--kit-version` is the DefenseClaw release the kit comes from. Always give it: the default, `dev`, is not a release, and a released cluster refuses its agents (`sandbox.kit_refused`).
+`--kit-version` is the DefenseClaw release the kit comes from. A release build defaults to its own version; a development build defaults to `dev`, which a released cluster refuses (`sandbox.kit_refused`).
 
 `relay-session.pub` is the public half of the gateway's relay session key (Secret `defenseclaw-relay-session`, which the chart creates). Each build is scanned and attested, and the controller admits only an image whose attestation verifies against the anchors. A finding at HIGH or above stops the build. A known false positive can be accepted with `--accept-finding RULE-ID --reason "..."`, and both are recorded in the attestation.
 
