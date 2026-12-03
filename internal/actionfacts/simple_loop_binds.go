@@ -1337,9 +1337,10 @@ func simpleGuardCallRebindsName(call *syntax.CallExpr, name string, vars map[str
 			if !known {
 				return true
 			}
-			if option == "--" {
+			switch option {
+			case "--":
 				action++
-			} else if option == "-l" || option == "-p" {
+			case "-l", "-p":
 				return false
 			}
 		}
@@ -1705,10 +1706,7 @@ func (order *simpleScriptOrder) guardReboundBefore(file *syntax.File, name strin
 		}
 		return true
 	})
-	if tableRebind {
-		return true
-	}
-	return false
+	return tableRebind
 }
 
 // deadSpans returns where file holds code the shell never runs, for what the
