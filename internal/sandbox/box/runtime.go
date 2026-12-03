@@ -30,7 +30,7 @@ type Options struct {
 	MasterToken string
 	// scopeStopper is a test seam for the host's cgroup stop operation.
 	// Production always uses stopBoxScope.
-	scopeStopper func(context.Context, string, string) error
+	scopeStopper func(context.Context, string, string, string) error
 }
 
 type Runtime struct {
@@ -47,7 +47,7 @@ type Runtime struct {
 	secretState
 	masterToken  string
 	randomSource io.Reader
-	scopeStopper func(context.Context, string, string) error
+	scopeStopper func(context.Context, string, string, string) error
 }
 
 func New(opts Options) (*Runtime, error) {
@@ -88,7 +88,7 @@ func (r *Runtime) installLoaded(loaded recordLoad) {
 		existing, held := r.records[rec.Name]
 		if !held || (wasUnavailable && existing.ID == rec.ID && rec.Phase == "error" &&
 			((existing.Phase == "ready" || existing.Phase == "creating") ||
-				existing.ScopeInvocation != rec.ScopeInvocation)) {
+				existing.ScopeInvocation != rec.ScopeInvocation || existing.ScopeNonce != rec.ScopeNonce)) {
 			r.records[rec.Name] = rec
 		}
 	}

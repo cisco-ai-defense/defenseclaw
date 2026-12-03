@@ -21,6 +21,7 @@ func TestBoxRuntimeDoesNotServeRecoveredReadyRecordBeforeScopeReconciliation(t *
 	rec.Phase = "ready"
 	rec.StartedAt = time.Now().UTC()
 	rec.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	rec.ScopeNonce = "fedcba9876543210fedcba9876543210"
 	if err := store.save(rec); err != nil {
 		t.Fatal(err)
 	}
@@ -45,17 +46,21 @@ func TestBoxRuntimeStopsRecoveredScopeBeforeDurableDemotion(t *testing.T) {
 	rec.Phase = "ready"
 	rec.StartedAt = time.Now().UTC()
 	rec.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	rec.ScopeNonce = "fedcba9876543210fedcba9876543210"
 	if err := store.save(rec); err != nil {
 		t.Fatal(err)
 	}
 	stopped := false
 	runtime, err := New(Options{DataDir: store.dataDir,
-		scopeStopper: func(_ context.Context, id, invocation string) error {
+		scopeStopper: func(_ context.Context, id, nonce, invocation string) error {
 			if id != rec.ID {
 				t.Fatalf("scope stop got id %q, want %q", id, rec.ID)
 			}
 			if invocation != rec.ScopeInvocation {
 				t.Fatalf("scope stop got wrong invocation")
+			}
+			if nonce != rec.ScopeNonce {
+				t.Fatal("scope stop got wrong prelaunch nonce")
 			}
 			loaded := store.loadAll()
 			if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "ready" {
@@ -83,11 +88,12 @@ func TestBoxRuntimeRetainsNamesWhenRecoveredScopeCannotStop(t *testing.T) {
 	rec.Phase = "ready"
 	rec.StartedAt = time.Now().UTC()
 	rec.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	rec.ScopeNonce = "fedcba9876543210fedcba9876543210"
 	if err := store.save(rec); err != nil {
 		t.Fatal(err)
 	}
 	runtime, err := New(Options{DataDir: store.dataDir,
-		scopeStopper: func(context.Context, string, string) error {
+		scopeStopper: func(context.Context, string, string, string) error {
 			return errors.New("unverifiable scope")
 		},
 	})
@@ -120,8 +126,8 @@ func TestBoxRuntimeRefreshHoldReconcilesBeforePublishingRepairedReadyRecord(t *t
 	var runtime *Runtime
 	stopped := false
 	runtime, err = New(Options{DataDir: store.dataDir,
-		scopeStopper: func(_ context.Context, id, invocation string) error {
-			if id != rec.ID || invocation != rec.ScopeInvocation {
+		scopeStopper: func(_ context.Context, id, nonce, invocation string) error {
+			if id != rec.ID || nonce != rec.ScopeNonce || invocation != rec.ScopeInvocation {
 				t.Fatal("repaired scope identity changed")
 			}
 			if runtime.records[rec.Name] != nil {
@@ -137,6 +143,7 @@ func TestBoxRuntimeRefreshHoldReconcilesBeforePublishingRepairedReadyRecord(t *t
 	rec.Phase = "ready"
 	rec.StartedAt = time.Now().UTC()
 	rec.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	rec.ScopeNonce = "fedcba9876543210fedcba9876543210"
 	if err := store.save(rec); err != nil {
 		t.Fatal(err)
 	}
@@ -153,14 +160,15 @@ func TestBoxRuntimeErrorPhaseScopeRemainsUnavailableUntilVerifiedStopped(t *test
 	rec := testRecord("alpha", "bx-000000000005")
 	rec.Phase = "error"
 	rec.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	rec.ScopeNonce = "fedcba9876543210fedcba9876543210"
 	if err := store.save(rec); err != nil {
 		t.Fatal(err)
 	}
 	allowStop := false
 	stops := 0
 	runtime, err := New(Options{DataDir: store.dataDir,
-		scopeStopper: func(_ context.Context, id, invocation string) error {
-			if id != rec.ID || invocation != rec.ScopeInvocation {
+		scopeStopper: func(_ context.Context, id, nonce, invocation string) error {
+			if id != rec.ID || nonce != rec.ScopeNonce || invocation != rec.ScopeInvocation {
 				t.Fatal("error-phase scope identity changed")
 			}
 			stops++
@@ -183,11 +191,41 @@ func TestBoxRuntimeErrorPhaseScopeRemainsUnavailableUntilVerifiedStopped(t *test
 	}
 	allowStop = true
 	if got := runtime.RefreshHold("other"); got != backend.NotHeld || stops != 2 ||
-		runtime.records[rec.Name].ScopeInvocation != "" {
+		(runtime.records[rec.Name].ScopeInvocation != "" || runtime.records[rec.Name].ScopeNonce != "") {
 		t.Fatalf("verified stop did not clear hold and invocation: hold=%v stops=%d record=%+v", got, stops, runtime.records[rec.Name])
 	}
 	loaded = store.loadAll()
-	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].ScopeInvocation != "" {
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].ScopeInvocation != "" || loaded.records[0].ScopeNonce != "" {
 		t.Fatalf("verified stop did not clear durable invocation: %+v", loaded)
+	}
+}
+
+func TestBoxRuntimeCreatingScopeUsesPrelaunchNonceBeforeInvocationIsSaved(t *testing.T) {
+	store := testRecordStore(t)
+	rec := testRecord("alpha", "bx-000000000006")
+	rec.ScopeNonce = "fedcba9876543210fedcba9876543210"
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	runtime, err := New(Options{DataDir: store.dataDir,
+		scopeStopper: func(_ context.Context, id, nonce, invocation string) error {
+			if id != rec.ID || nonce != rec.ScopeNonce || invocation != "" {
+				t.Fatal("creating scope lost its prelaunch identity")
+			}
+			stopped = true
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stopped || runtime.unavailable || runtime.records[rec.Name].Phase != "error" ||
+		runtime.records[rec.Name].ScopeNonce != "" {
+		t.Fatalf("creating scope was not reconciled: stopped=%t unavailable=%t record=%+v", stopped, runtime.unavailable, runtime.records[rec.Name])
+	}
+	loaded := store.loadAll()
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].ScopeNonce != "" {
+		t.Fatalf("prelaunch nonce was not durably cleared after stop: %+v", loaded)
 	}
 }

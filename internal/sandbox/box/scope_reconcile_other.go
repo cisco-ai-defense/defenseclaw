@@ -9,7 +9,7 @@ package box
 // held for migration/cleanup without changing their on-disk state here.
 func (r *Runtime) reconcileRecordLoad(loaded *recordLoad) {
 	for _, rec := range loaded.records {
-		if rec.Phase == "ready" || rec.Phase == "creating" || rec.ScopeInvocation != "" {
+		if rec.Phase == "ready" || rec.Phase == "creating" || rec.ScopeInvocation != "" || rec.ScopeNonce != "" {
 			updated := *rec
 			updated.Phase = "error"
 			*rec = updated

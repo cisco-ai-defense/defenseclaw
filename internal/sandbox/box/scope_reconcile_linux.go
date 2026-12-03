@@ -16,11 +16,11 @@ import (
 // keeps every name unavailable rather than routing it to another backend.
 func (r *Runtime) reconcileRecordLoad(loaded *recordLoad) {
 	for _, rec := range loaded.records {
-		if rec.ScopeInvocation == "" && rec.Phase != "ready" && rec.Phase != "creating" {
+		if rec.ScopeInvocation == "" && rec.ScopeNonce == "" && rec.Phase != "ready" && rec.Phase != "creating" {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		err := r.scopeStopper(ctx, rec.ID, rec.ScopeInvocation)
+		err := r.scopeStopper(ctx, rec.ID, rec.ScopeNonce, rec.ScopeInvocation)
 		cancel()
 		if err == nil {
 			err = r.revokeSecretSession(rec.ID)
@@ -29,6 +29,7 @@ func (r *Runtime) reconcileRecordLoad(loaded *recordLoad) {
 		updated.Phase = "error"
 		if err == nil {
 			updated.ScopeInvocation = ""
+			updated.ScopeNonce = ""
 			err = r.store.save(&updated)
 		}
 		if err != nil {

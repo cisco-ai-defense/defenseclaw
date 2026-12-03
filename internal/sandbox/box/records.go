@@ -44,6 +44,9 @@ type record struct {
 	BindingID string    `json:"binding_id"`
 	// ScopeInvocation binds this record to one systemd scope invocation.
 	ScopeInvocation string `json:"scope_invocation"`
+	// ScopeNonce is saved before launch and copied into the systemd unit
+	// description, covering a crash before InvocationID can be saved.
+	ScopeNonce string `json:"scope_nonce"`
 }
 
 func validBoxID(id string) bool {
@@ -76,8 +79,9 @@ func (r record) valid(name string) bool {
 		(r.Phase == "creating" || r.Phase == "ready" || r.Phase == "stopped" || r.Phase == "error") &&
 		filepath.IsAbs(r.Project) && filepath.Clean(r.Project) == r.Project &&
 		(r.Mode == "mount" || r.Mode == "copy") && r.Tier == "user" && !r.CreatedAt.IsZero() &&
-		(r.Phase != "ready" || (!r.StartedAt.IsZero() && validScopeInvocation(r.ScopeInvocation))) &&
-		(r.ScopeInvocation == "" || validScopeInvocation(r.ScopeInvocation))
+		(r.Phase != "ready" || (!r.StartedAt.IsZero() && validScopeInvocation(r.ScopeInvocation) && validScopeInvocation(r.ScopeNonce))) &&
+		(r.ScopeInvocation == "" || validScopeInvocation(r.ScopeInvocation)) &&
+		(r.ScopeNonce == "" || validScopeInvocation(r.ScopeNonce))
 }
 
 type recordStore struct {
@@ -141,7 +145,7 @@ func canonicalRecordJSON(data []byte) bool {
 	want := map[string]bool{
 		"version": true, "name": true, "id": true, "harness": true, "phase": true,
 		"project": true, "pack": true, "profile": true, "mode": true, "tier": true,
-		"created_at": true, "started_at": true, "binding_id": true, "scope_invocation": true,
+		"created_at": true, "started_at": true, "binding_id": true, "scope_invocation": true, "scope_nonce": true,
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	start, err := dec.Token()

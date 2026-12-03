@@ -10,6 +10,6 @@ import (
 	"errors"
 )
 
-func stopBoxScope(context.Context, string, string) error {
+func stopBoxScope(context.Context, string, string, string) error {
 	return errors.New("box runtime: a delegated cgroup v2 is required on this host")
 }

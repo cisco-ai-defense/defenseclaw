@@ -23,6 +23,12 @@ const (
 	cgroup2Magic     = 0x63677270
 )
 
+func boxScopeUserEnv() []string {
+	runtimeDir := "/run/user/" + strconv.Itoa(os.Getuid())
+	return []string{"PATH=/usr/bin:/bin", "LANG=C", "XDG_RUNTIME_DIR=" + runtimeDir,
+		"DBUS_SESSION_BUS_ADDRESS=unix:path=" + runtimeDir + "/bus"}
+}
+
 type boxScopeState struct {
 	loadState    string
 	activeState  string
@@ -30,6 +36,7 @@ type boxScopeState struct {
 	delegate     string
 	killMode     string
 	invocationID string
+	description  string
 }
 
 func boxScopeUnit(id string) (string, error) {
@@ -57,13 +64,30 @@ func boxScopePrerequisites() error {
 	if !ok || stat.Uid != 0 {
 		return errors.New("box scope: trusted systemctl is unavailable")
 	}
+	runtimeDir := "/run/user/" + strconv.Itoa(os.Getuid())
+	dir, err := os.Lstat(runtimeDir)
+	if err != nil || !dir.IsDir() || dir.Mode().Perm()&0o022 != 0 {
+		return errors.New("box scope: trusted user manager is unavailable")
+	}
+	dirStat, ok := dir.Sys().(*syscall.Stat_t)
+	if !ok || dirStat.Uid != uint32(os.Getuid()) {
+		return errors.New("box scope: trusted user manager is unavailable")
+	}
+	bus, err := os.Lstat(runtimeDir + "/bus")
+	if err != nil || bus.Mode()&os.ModeSocket == 0 {
+		return errors.New("box scope: trusted user manager is unavailable")
+	}
+	busStat, ok := bus.Sys().(*syscall.Stat_t)
+	if !ok || busStat.Uid != uint32(os.Getuid()) {
+		return errors.New("box scope: trusted user manager is unavailable")
+	}
 	return nil
 }
 
 func parseBoxScopeState(raw []byte) (boxScopeState, error) {
 	want := map[string]bool{
 		"LoadState": true, "ActiveState": true, "ControlGroup": true,
-		"Delegate": true, "KillMode": true, "InvocationID": true,
+		"Delegate": true, "KillMode": true, "InvocationID": true, "Description": true,
 	}
 	values := make(map[string]string, len(want))
 	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
@@ -81,12 +105,14 @@ func parseBoxScopeState(raw []byte) (boxScopeState, error) {
 	}
 	return boxScopeState{loadState: values["LoadState"], activeState: values["ActiveState"],
 		controlGroup: values["ControlGroup"], delegate: values["Delegate"],
-		killMode: values["KillMode"], invocationID: values["InvocationID"]}, nil
+		killMode: values["KillMode"], invocationID: values["InvocationID"],
+		description: values["Description"]}, nil
 }
 
 func showBoxScope(ctx context.Context, unit string) (boxScopeState, error) {
 	cmd := exec.CommandContext(ctx, boxSystemctlPath, "--user", "show", unit,
-		"--property=LoadState,ActiveState,ControlGroup,Delegate,KillMode,InvocationID", "--no-pager")
+		"--property=LoadState,ActiveState,ControlGroup,Delegate,KillMode,InvocationID,Description", "--no-pager")
+	cmd.Env = boxScopeUserEnv()
 	raw, err := cmd.Output()
 	if err != nil || len(raw) > 4096 {
 		return boxScopeState{}, errors.New("box scope: user manager is unavailable")
@@ -123,9 +149,11 @@ func boxCgroupPopulated(dirfd int) (bool, error) {
 // detached from the launcher's process group. It accepts an absent scope only
 // when the deterministic cgroup path is absent too. Every uncertain state
 // retains the record and prevents the runtime from serving it as ready.
-func stopBoxScope(ctx context.Context, id, invocation string) error {
-	if !validScopeInvocation(invocation) {
-		return errors.New("box scope: a saved invocation is required")
+func stopBoxScope(ctx context.Context, id, nonce, invocation string) error {
+	if (nonce == "" && invocation == "") ||
+		(nonce != "" && !validScopeInvocation(nonce)) ||
+		(invocation != "" && !validScopeInvocation(invocation)) {
+		return errors.New("box scope: a saved launch identity is required")
 	}
 	unit, err := boxScopeUnit(id)
 	if err != nil {
@@ -147,7 +175,9 @@ func stopBoxScope(ctx context.Context, id, invocation string) error {
 	}
 	if state.loadState != "loaded" || state.activeState != "active" ||
 		state.controlGroup != expectedBoxCgroup(unit) || state.delegate != "yes" ||
-		state.killMode != "control-group" || state.invocationID != invocation {
+		state.killMode != "control-group" || !validScopeInvocation(state.invocationID) ||
+		(nonce != "" && state.description != "dcbox-"+nonce) ||
+		(invocation != "" && state.invocationID != invocation) {
 		return errors.New("box scope: unit is not an owned delegated Box scope")
 	}
 	dirfd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
