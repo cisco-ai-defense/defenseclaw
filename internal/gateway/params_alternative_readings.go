@@ -33,12 +33,7 @@ func paramsAlternativeArgsAt(raw json.RawMessage, depth, remaining int) ([]json.
 	}
 	var keys []string
 	for key, value := range object {
-		if strings.EqualFold(key, paramsEnvelopeKey) {
-			keys = append(keys, key)
-			continue
-		}
-		field, _ := actionfacts.ReadArgumentField(key)
-		if field == "nested" || field == "args" && bytes.HasPrefix(bytes.TrimSpace(value), []byte("{")) {
+		if paramsAlternativeKey(key, value) {
 			keys = append(keys, key)
 		}
 	}
@@ -83,7 +78,7 @@ func paramsAlternativeArgsAt(raw json.RawMessage, depth, remaining int) ([]json.
 }
 
 func paramsAlternativeKey(key string, value json.RawMessage) bool {
-	if strings.EqualFold(key, paramsEnvelopeKey) {
+	if strings.ToLower(key) == paramsEnvelopeKey {
 		return true
 	}
 	field, _ := actionfacts.ReadArgumentField(key)
