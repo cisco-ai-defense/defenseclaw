@@ -20,11 +20,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/install"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
@@ -83,6 +86,7 @@ var backendProbes = map[string]func(a *App, ctx context.Context, row *sandboxapi
 // listed for discovery, but it is not installed or registered as a runtime
 // by the backend table alone.
 func (a *App) probeBox(_ context.Context, row *sandboxapi.BackendRow) {
+	row.Supported = install.Version
 	switch {
 	case a.GOOS == "linux" && (a.GOARCH == "amd64" || a.GOARCH == "arm64") && !a.WSL():
 		row.Driver = "namespaces"
@@ -92,6 +96,21 @@ func (a *App) probeBox(_ context.Context, row *sandboxapi.BackendRow) {
 	default:
 		row.Platform = sandboxapi.BackendPlatformRefused
 		row.PlatformReason = "Strands Box sandboxes run on Linux and macOS only; Windows and WSL2 are not supported"
+	}
+	if row.Platform != sandboxapi.BackendPlatformSupported {
+		return
+	}
+	path := filepath.Join(a.dataDir(), "sandbox", "box-bin", "box")
+	info, err := os.Lstat(path)
+	if err != nil {
+		return
+	}
+	row.Installed = true
+	pinned := info.Mode().IsRegular() && install.PinnedBinary(path, a.GOOS, a.GOARCH, "box") == nil
+	row.PinVerified = &pinned
+	if pinned {
+		row.Version = install.Version
+		row.VersionSupported = true
 	}
 }
 

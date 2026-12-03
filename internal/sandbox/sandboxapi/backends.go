@@ -48,6 +48,9 @@ type BackendRow struct {
 	Supported string `json:"supported"`
 	// VersionSupported says Version is in Supported.
 	VersionSupported bool `json:"version_supported"`
+	// PinVerified is Box's installed binary hash verdict. It is absent for
+	// backends that do not use a pinned binary.
+	PinVerified *bool `json:"pin_verified,omitempty"`
 	// Platform is "supported", or "refused" with PlatformReason saying why
 	// (Windows, WSL2, an Intel Mac).
 	Platform       string `json:"platform"`

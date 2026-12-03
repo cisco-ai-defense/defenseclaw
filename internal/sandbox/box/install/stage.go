@@ -35,7 +35,8 @@ import (
 )
 
 const (
-	version         = "v0.3.3"
+	// Version is the only upstream Box release this DefenseClaw build pins.
+	Version         = "v0.3.3"
 	maxArchiveBytes = 128 << 20
 	// The pinned x86_64 and arm64 Box executables are about 69 and 65 MiB.
 	maxBinaryBytes = 96 << 20
@@ -85,7 +86,7 @@ func Stage(ctx context.Context, dataDir, goos, goarch string, transport http.Rou
 	if err != nil {
 		return "", err
 	}
-	urlText := "https://github.com/strands-agents/box/releases/download/" + version + "/" + archiveName
+	urlText := "https://github.com/strands-agents/box/releases/download/" + Version + "/" + archiveName
 	parent := filepath.Join(dataDir, "sandbox")
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return "", err
