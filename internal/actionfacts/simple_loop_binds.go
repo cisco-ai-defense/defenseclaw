@@ -689,10 +689,29 @@ func newSimpleScriptOrder(file *syntax.File, straight bool) *simpleScriptOrder {
 	}
 	if straight {
 		order.childShells = simpleChildShellScopes(file)
-		order.dead = order.deadSpans(file)
-		// A later literal guard can become dynamic after a reachable rebind.
-		// Re-read dead branches with the first pass's unreachable calls removed.
-		order.dead = order.deadSpans(file)
+		// A dead branch may contain the eval that made a later guard look
+		// dynamic. Each pass can prove another such branch dead. The number
+		// of statements bounds the chain; if it does not converge, retain
+		// every call as potentially reachable.
+		statements := 0
+		syntax.Walk(file, func(node syntax.Node) bool {
+			if _, ok := node.(*syntax.Stmt); ok {
+				statements++
+			}
+			return true
+		})
+		converged := false
+		for pass := 0; pass <= statements; pass++ {
+			next := order.deadSpans(file)
+			if slices.Equal(order.dead, next) {
+				converged = true
+				break
+			}
+			order.dead = next
+		}
+		if !converged {
+			order.dead = nil
+		}
 		order.top = make(map[*syntax.FuncDecl]bool)
 		value, exact := ReadUnsetIFS, true
 		for _, stmt := range file.Stmts {

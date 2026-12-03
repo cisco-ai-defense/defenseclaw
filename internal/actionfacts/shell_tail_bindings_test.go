@@ -229,6 +229,21 @@ func TestSimpleFunctionArgumentWriterSkipsDeadCalls(t *testing.T) {
 			}
 		})
 	}
+	for _, row := range []struct {
+		name string
+		dead int
+	}{
+		{"one dead eval", 1}, {"two dead evals", 2},
+		{"three dead evals", 3}, {"sixteen dead evals", 16},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			dead := strings.Repeat(`if false; then eval 'false() { :; }'; fi; `, row.dead)
+			command := writer + dead + `if false; then w "$USER"; fi`
+			if got := len(simpleFunctionArgumentWriteReadings(command, "/r", 4)); got != 0 {
+				t.Errorf("projected writers = %d, want 0", got)
+			}
+		})
+	}
 }
 
 func TestSharedGuardRebindBeforeCalledFunction(t *testing.T) {

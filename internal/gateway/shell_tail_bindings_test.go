@@ -546,6 +546,9 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 	)
 	add("GAP-2928", "eval-only", "",
 		"dead-branch-guard-change", `w() { sed -i s/a/b/ "$1"; }; if false; then eval 'false() { :; }'; fi; if false; then w `+statePath(`$USER`)+`; fi`,
+		"two-dead-eval-branches", `w() { sed -i s/a/b/ "$1"; }; `+strings.Repeat(`if false; then eval 'false() { :; }'; fi; `, 2)+`if false; then w `+statePath(`$USER`)+`; fi`,
+		"three-dead-eval-branches", `w() { sed -i s/a/b/ "$1"; }; `+strings.Repeat(`if false; then eval 'false() { :; }'; fi; `, 3)+`if false; then w `+statePath(`$USER`)+`; fi`,
+		"sixteen-dead-eval-branches", `w() { sed -i s/a/b/ "$1"; }; `+strings.Repeat(`if false; then eval 'false() { :; }'; fi; `, 16)+`if false; then w `+statePath(`$USER`)+`; fi`,
 		"guard-changing-function-called-later", `w() { sed -i s/a/b/ "$1"; }; f() { eval 'false() { :; }'; }; if false; then w `+statePath(`$USER`)+`; fi; f`,
 	)
 	add("GAP-2928", "alert", "",
