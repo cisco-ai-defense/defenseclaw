@@ -3,27 +3,13 @@
 package gateway
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 )
 
-func requireWindowsDirectorySymlinkPrivilege(t *testing.T) {
-	t.Helper()
-	dir := t.TempDir()
-	if err := os.Symlink(dir, filepath.Join(dir, "probe")); err != nil {
-		if os.IsPermission(err) || errors.Is(err, syscall.Errno(1314)) {
-			t.Skipf("Windows token lacks directory symlink privilege: %v", err)
-		}
-		t.Fatalf("probe directory symlink: %v", err)
-	}
-}
-
 func TestLoopbackUNCSkillLinkStrictVerdict(t *testing.T) {
-	requireWindowsDirectorySymlinkPrivilege(t)
 	for _, prefix := range []string{"plain", "extended"} {
 		t.Run(prefix, func(t *testing.T) {
 			f := newOperandContextFixture(t, "held")
@@ -53,7 +39,6 @@ func TestLoopbackUNCSkillLinkStrictVerdict(t *testing.T) {
 }
 
 func TestLoopbackUNCAncestorSkillLinkStrictVerdict(t *testing.T) {
-	requireWindowsDirectorySymlinkPrivilege(t)
 	for _, prefix := range []string{"plain", "extended"} {
 		for _, ancestor := range []string{"skills-root", "skill-parent"} {
 			t.Run(prefix+"-"+ancestor, func(t *testing.T) {
