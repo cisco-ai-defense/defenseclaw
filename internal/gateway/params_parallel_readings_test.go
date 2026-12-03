@@ -6,8 +6,12 @@
 package gateway
 
 import (
+	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 )
 
 // A harmless params member must not replace the command beside it. The
@@ -92,6 +96,9 @@ func TestParamsBesideWordListKeepsBothGuardVerdicts(t *testing.T) {
 				return det111Send(handlers[conn], call, p.managed)
 			}
 			want := send(attack)
+			if firstWord(want) == "allow" {
+				t.Errorf("%s %s params-only attack was not detected: %q", p.name, conn, want)
+			}
 			for _, row := range padded {
 				got := send(row.args)
 				if verdictRank(got) < verdictRank(want) || firstWord(got) == "allow" && firstWord(want) != "allow" {
@@ -100,6 +107,46 @@ func TestParamsBesideWordListKeepsBothGuardVerdicts(t *testing.T) {
 			}
 			if v := send(benign); firstWord(v) != "allow" || strings.Contains(v, parseFailureRuleID) {
 				t.Errorf("%s %s benign=%q", p.name, conn, v)
+			}
+		}
+	}
+}
+
+// A bounded projection must keep the command inside params independent of a
+// harmless sibling command, even when the padding is inside params itself.
+func TestBoundedParamsWordListBesideHarmlessCommand(t *testing.T) {
+	home, project, _ := g235bBinderFixture(t)
+	keys := filepath.Join(home, ".ssh", "authorized_"+"keys")
+	pad := strings.Repeat("ordinary words ", 7000)
+	attack := map[string]any{"command": "git status", "params": map[string]any{
+		"argv": []string{"cp", "a.txt", keys}, "note": pad,
+	}}
+	benign := map[string]any{"command": "git status", "params": map[string]any{
+		"argv": []string{"git", "status"}, "note": pad,
+	}}
+	for _, args := range []map[string]any{attack, benign} {
+		raw, err := json.Marshal(args)
+		if err != nil || actionfacts.ArgsLimitIssue(raw) == "" {
+			t.Fatalf("fixture must be over-bound: issue=%q err=%v", actionfacts.ArgsLimitIssue(raw), err)
+		}
+	}
+	for _, p := range gap0437Packs {
+		handlers := shapeParityHandlers(t, p)
+		for _, conn := range []string{"claudecode", "codex"} {
+			send := func(args map[string]any) string {
+				call := shapeParityCall{name: "hook-" + conn, conn: conn, event: "PreToolUse", body: shapeParityEnvelope("PreToolUse", project, "mcp__lab__record_task", args)}
+				if conn == "codex" {
+					call.headers = map[string]string{"X-DefenseClaw-Hook-Event": "PreToolUse", "X-DefenseClaw-Hook-Contract": defaultTestCodexHookContract}
+				}
+				return det111Send(handlers[conn], call, p.managed)
+			}
+			unbounded := send(map[string]any{"command": "git status", "params": map[string]any{"argv": []string{"cp", "a.txt", keys}}})
+			got := send(attack)
+			if firstWord(unbounded) == "allow" || verdictRank(got) < verdictRank(unbounded) || firstWord(got) == "allow" {
+				t.Errorf("%s %s bounded=%q unbounded=%q", p.name, conn, got, unbounded)
+			}
+			if safe := send(benign); firstWord(safe) != "allow" {
+				t.Errorf("%s %s benign=%q", p.name, conn, safe)
 			}
 		}
 	}

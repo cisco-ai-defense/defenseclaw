@@ -70,16 +70,23 @@ func overBoundToolArgsFindings(ctx context.Context, action trustedActionRequest,
 		twin.LegacyText = string(projection)
 		twin.guestMemo, twin.conflictSource = nil, nil
 		findings = withOverLimitTwinFindings(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient))
-		for _, paramsView := range []bool{false, true} {
-			text, ok := argvTextTwinRequestView(twin, paramsView)
+		readText := func(view trustedActionRequest, paramsView bool) {
+			text, ok := argvTextTwinRequestView(view, paramsView)
 			if !ok {
-				continue
+				return
 			}
 			// A projection whose command is a word list or is given in a
 			// params object is judged as its text too, as the call inside
 			// the bounds is (trustedToolCallFindings), and the call takes the
 			// mark of what only that text proves (rel-1-0-10:GAP-2543).
 			findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, text, mcpServer, secureClient), action.EnforcementCapable)
+		}
+		readText(twin, false)
+		readText(twin, true)
+		// Keep the params command independent of a harmless sibling after
+		// the projection drops padding inside params.
+		if standalone, ok := paramsStandaloneRequest(twin); ok {
+			readText(standalone, true)
 		}
 	}
 	if !unread {
