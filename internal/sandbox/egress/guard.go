@@ -120,6 +120,7 @@ var hostInternalNames = mustHostSet(
 	"localhost", "*.localhost",
 	"*.localdomain", // distro defaults for this machine's own name
 	"openshell.internal", "*.openshell.internal",
+	"host.box.internal",
 	"host.docker.internal", "gateway.docker.internal", "host.containers.internal",
 	"metadata.google.internal",
 )

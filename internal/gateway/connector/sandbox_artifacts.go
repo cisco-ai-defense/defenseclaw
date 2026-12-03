@@ -367,7 +367,7 @@ func (t SandboxRenderTarget) ResolveIngress() (SandboxIngress, error) {
 		in.Host = SandboxIngressHost
 		return in, nil
 	}
-	if !validSandboxIngressDNSName(in.Host) || sandboxruntime.IsOpenShellHostAlias(in.Host) {
+	if !validSandboxIngressDNSName(in.Host) || sandboxruntime.IsHostAlias(sandboxruntime.OpenShell, in.Host) || sandboxruntime.IsHostAlias(sandboxruntime.Box, in.Host) {
 		return SandboxIngress{}, fmt.Errorf("a Substrate sandbox ingress needs the gateway Service's DNS name, not %q", in.Host)
 	}
 	if !in.ActorHeader {

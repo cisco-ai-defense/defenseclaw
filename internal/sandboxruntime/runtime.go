@@ -26,6 +26,8 @@ import "strings"
 const (
 	// OpenShell is NVIDIA OpenShell on the user's machine.
 	OpenShell = "openshell"
+	// Box is Strands Box on the user's machine.
+	Box = "box"
 	// Substrate is Agent Substrate: the agent runs as an actor in a
 	// Kubernetes cluster.
 	Substrate = "substrate"
@@ -38,6 +40,9 @@ const (
 // port are all behind it, so a decision about it is a decision about a port
 // on the user's machine.
 const OpenShellHostAlias = "host.openshell.internal"
+
+// BoxHostAlias is the Box gateway's name for the user's machine.
+const BoxHostAlias = "host.box.internal"
 
 // Normalize returns the runtime runtime names, with "" meaning OpenShell
 // (every sandbox before Agent Substrate support was one), or "" for a name
@@ -63,8 +68,16 @@ func DefaultIngressHost(runtime string) string {
 	return ""
 }
 
-// IsOpenShellHostAlias reports whether host is OpenShellHostAlias, compared
-// as DNS compares names (ASCII case, one trailing dot).
-func IsOpenShellHostAlias(host string) bool {
-	return strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(host), "."), OpenShellHostAlias)
+// IsHostAlias reports whether host is the host alias of runtime, compared as
+// DNS compares names (ASCII case, one trailing dot).
+func IsHostAlias(runtime, host string) bool {
+	name := strings.TrimSuffix(strings.TrimSpace(host), ".")
+	switch strings.ToLower(strings.TrimSpace(runtime)) {
+	case "", OpenShell:
+		return strings.EqualFold(name, OpenShellHostAlias)
+	case Box:
+		return strings.EqualFold(name, BoxHostAlias)
+	default:
+		return false
+	}
 }
