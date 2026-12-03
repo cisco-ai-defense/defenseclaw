@@ -227,3 +227,26 @@ func TestBoxSetupCrashRecovery(t *testing.T) {
 		}
 	}
 }
+
+func TestBoxSetupRecoveryRestoresMidBinarySwap(t *testing.T) {
+	in := setupInput(t, true)
+	crashBoxSetupAfterConfig(t, in)
+	sandboxDir := filepath.Join(in.DataDir, "sandbox")
+	previousDir := filepath.Join(sandboxDir, ".box-setup-previous")
+	if err := os.Rename(filepath.Dir(in.BinaryPath), previousDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(in.BinaryPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("mid-swap binary unexpectedly exists: %v", err)
+	}
+	recovered, err := Recover(context.Background(), in)
+	if err != nil || !recovered {
+		t.Fatalf("mid-swap recovery refused: recovered=%t err=%v", recovered, err)
+	}
+	assertRestored(t, in, true, "config")
+	for _, path := range []string{previousDir, in.StageDir} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("mid-swap recovery left %s: %v", path, err)
+		}
+	}
+}

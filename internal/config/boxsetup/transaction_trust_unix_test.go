@@ -24,6 +24,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/config/internal/cfgtxn"
 )
 
 func TestBoxSetupRecoveryRefusesPublicOrLinkedJournalPath(t *testing.T) {
@@ -67,5 +69,46 @@ func TestBoxSetupRecoveryRefusesPublicOrLinkedJournalPath(t *testing.T) {
 				t.Fatalf("unsafe journal was removed: %v", err)
 			}
 		})
+	}
+}
+
+func TestBoxSetupRecoveryRefusesLinkedAncestorOnly(t *testing.T) {
+	in := setupInput(t, false)
+	root := filepath.Dir(in.DataDir)
+	alias := filepath.Join(filepath.Dir(root), "linked-ancestor-only")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	realJournalPath := filepath.Join(in.DataDir, "sandbox", journalName)
+	in.ConfigPath = filepath.Join(alias, "config.yaml")
+	in.DataDir = filepath.Join(alias, "data")
+	in.StageDir = filepath.Join(alias, "data", "sandbox", ".box-stage-test")
+	in.BinaryPath = filepath.Join(alias, "data", "sandbox", "box-bin", "box")
+	prior, err := regular(in.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := journal{Version: journalVersion, ConfigPath: in.ConfigPath,
+		ConfigSHA256: cfgtxn.SHA256Hex(prior.Bytes), Config: prior,
+		Candidate: fingerprint(prior), GenerationAfter: generationExpectation{Counter: 1, Reset: true},
+		StageDir: in.StageDir}
+	if err := writeJournal(realJournalPath, j); err != nil {
+		t.Fatal(err)
+	}
+	journalBefore, err := os.ReadFile(realJournalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, recoveryErr := Recover(context.Background(), in)
+	if recoveryErr == nil || recovered {
+		t.Fatalf("linked ancestor accepted: recovered=%t err=%v", recovered, recoveryErr)
+	}
+	configAfter, configErr := os.ReadFile(in.ConfigPath)
+	journalAfter, journalErr := os.ReadFile(realJournalPath)
+	if configErr != nil || !bytes.Equal(configAfter, prior.Bytes) || journalErr != nil || !bytes.Equal(journalAfter, journalBefore) {
+		t.Fatalf("linked ancestor refusal changed config or journal: config=%v journal=%v", configErr, journalErr)
+	}
+	if _, err := os.Lstat(in.StageDir); err != nil {
+		t.Fatalf("linked ancestor refusal removed stage: %v", err)
 	}
 }
