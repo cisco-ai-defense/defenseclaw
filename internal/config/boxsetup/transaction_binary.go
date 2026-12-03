@@ -119,9 +119,11 @@ func validateRecoveryBinaryState(j journal, binaryDir, previousDir string) (reco
 	if j.HadBinary {
 		valid = state.stage && state.binary && !state.previous ||
 			state.stage && !state.binary && state.previous ||
-			!state.stage && state.binary && state.previous
+			!state.stage && state.binary && state.previous ||
+			!state.stage && !state.binary && state.previous ||
+			!state.stage && state.binary && !state.previous
 	} else {
-		valid = !state.previous && (state.stage && !state.binary || !state.stage && state.binary)
+		valid = !state.previous && (state.stage && !state.binary || !state.stage && state.binary || !state.stage && !state.binary)
 	}
 	if !valid {
 		return state, errors.New("box setup: binary state changed after interrupted setup; keep the recovery journal and resolve the later edit before retrying")
