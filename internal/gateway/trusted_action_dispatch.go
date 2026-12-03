@@ -6628,7 +6628,7 @@ func withSimpleCommandFindings(findings, alone []RuleFinding) []RuleFinding {
 			// A more authoritative simple command can carry the same path rule
 			// at a lower grade than the whole wrapped call. Keep the whole
 			// call's severity while taking the simple command's proof.
-			if finding.disposition != findingDispositionAdvisory &&
+			if !finding.directLocalReadGrade &&
 				guardrailSeverityRank(findings[index].Severity) > guardrailSeverityRank(finding.Severity) {
 				finding.Severity = findings[index].Severity
 			}
