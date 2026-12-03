@@ -33,7 +33,6 @@ import (
 func TestStatusSnapshotTrustAndFreshness(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "status.json")
-	now := time.Now()
 	write := func(data string) {
 		t.Helper()
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
@@ -41,7 +40,7 @@ func TestStatusSnapshotTrustAndFreshness(t *testing.T) {
 		}
 	}
 	write(`{"schema":1,"status":"ok","is_target":true,"lsm_attached":true}`)
-	now = time.Now().Add(time.Second)
+	now := time.Now().Add(time.Second)
 	owner := uint32(os.Getuid())
 	if raw, err := readStatusFile(path, owner, now); err != nil || len(raw) == 0 {
 		t.Fatalf("fresh trusted status: %q, %v", raw, err)
