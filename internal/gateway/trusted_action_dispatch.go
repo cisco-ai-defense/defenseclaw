@@ -1214,7 +1214,7 @@ func dispatchTrustedActionOnceIn(
 			findings = withUnknownFinding(findings, unknownReasonFinding(unreadShellTextTitle, unreadShellTextReason, request.EnforcementCapable))
 		}()
 	}
-	if request.Input.WindowsHookHost && actionfacts.PowerShellPOSIXChildUnread(facts) {
+	if request.Input.WindowsHookHost && !request.readingTwin && actionfacts.PowerShellPOSIXChildUnread(facts) {
 		defer func() {
 			findings = withUnknownFinding(findings, unknownReasonFinding(
 				"POSIX shell command text could not be read before execution, judged as unknown",
