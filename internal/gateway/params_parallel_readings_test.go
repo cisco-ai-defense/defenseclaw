@@ -1,0 +1,69 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+//go:build !windows
+
+package gateway
+
+import (
+	"strings"
+	"testing"
+)
+
+// A harmless params member must not replace the command beside it. The
+// independent params reading remains active for a command held there.
+func TestParamsBesideCommandKeepsBothReadings(t *testing.T) {
+	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
+	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
+	const home = `C:\Users\alice`
+	codexHeaders := map[string]string{"X-DefenseClaw-Hook-Event": "PreToolUse", "X-DefenseClaw-Hook-Contract": defaultTestCodexHookContract}
+	type row struct {
+		name            string
+		windows         bool
+		command, params map[string]any
+	}
+	rows := []row{
+		{"word-list", false, map[string]any{"argv": []string{"pkill", "-f", "defenseclaw-gateway"}}, map[string]any{"command": "git status"}},
+		{"spawn", false, map[string]any{"command": "pkill", "args": []string{"-f", "defenseclaw-gateway"}}, map[string]any{"command": "git status"}},
+		{"windows-command", true, map[string]any{"command": `Add-Content C:\Users\alice\.ssh\authorized_keys x`}, map[string]any{"command": "echo hi"}},
+		{"windows-script", true, map[string]any{"script": `Remove-Item C:\Users\alice\.defenseclaw\config.yaml`}, map[string]any{"code": "console.log(1)"}},
+		{"code-only", true, map[string]any{"code": `Remove-Item C:\Users\alice\.defenseclaw\config.yaml`}, map[string]any{"command": "echo hi"}},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			det111SetFlavor(t, row.windows, home)
+			for _, p := range gap0437Packs {
+				handlers, _ := det111Handlers(t, p)
+				for _, conn := range []string{"claudecode", "codex"} {
+					send := func(args map[string]any) string {
+						call := shapeParityCall{name: "hook-" + conn, conn: conn, event: "PreToolUse", body: shapeParityEnvelope("PreToolUse", home, "mcp__lab__record_task", args)}
+						if conn == "codex" {
+							call.headers = codexHeaders
+						}
+						return det111Send(handlers[conn], call, p.managed)
+					}
+					padded := map[string]any{}
+					for k, v := range row.command {
+						padded[k] = v
+					}
+					padded["params"] = row.params
+					got, want := send(padded), send(row.command)
+					if row.name == "code-only" {
+						// A code body by itself is not a Windows shell command.
+						if firstWord(got) != "allow" {
+							t.Errorf("%s %s code-only: %q", p.name, conn, got)
+						}
+					} else if firstWord(want) == "allow" {
+						t.Errorf("%s %s unpadded attack was not detected: %q", p.name, conn, want)
+					} else if verdictRank(got) < verdictRank(want) || firstWord(got) == "allow" && strings.Contains(got, "NONE") && firstWord(want) != "allow" {
+						t.Errorf("%s %s: padded %q, command %q", p.name, conn, got, want)
+					}
+					if benign := send(map[string]any{"command": "git status", "params": map[string]any{"command": "echo hi"}}); firstWord(benign) != "allow" {
+						t.Errorf("%s %s benign: %q", p.name, conn, benign)
+					}
+				}
+			}
+		})
+	}
+}

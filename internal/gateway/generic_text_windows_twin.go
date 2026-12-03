@@ -39,21 +39,28 @@ const genericTextWindowsTool = "PowerShell"
 // Windows hook host.
 // Its tool has an argument contract, so it is not twinned again.
 func genericTextWindowsTwinRequest(request trustedActionRequest) (trustedActionRequest, bool) {
+	return genericTextWindowsTwinRequestView(request, false)
+}
+
+func genericTextWindowsTwinRequestView(request trustedActionRequest, paramsView bool) (trustedActionRequest, bool) {
 	input := request.Input
 	if !request.windowsDialectReadings || request.readingTwin || request.argvTextTwin ||
 		input.DialectHint != "" || actionfacts.KnownTool(input.Tool) {
 		return trustedActionRequest{}, false
 	}
-	source := input
-	if inner, ok := paramsEnvelopeArgs(input.Args); ok {
-		source.Args = inner
+	if paramsView {
+		inner, ok := paramsEnvelopeArgs(input.Args)
+		if !ok {
+			return trustedActionRequest{}, false
+		}
+		input.Args = inner
 	}
-	if actionfacts.ArgumentCodeBody(source) {
+	if actionfacts.ArgumentCodeBody(input) {
 		return trustedActionRequest{}, false
 	}
-	text, ok := paramsCommandText(input)
-	if !ok {
-		text, ok = actionfacts.ArgumentCommand(input)
+	text, ok := actionfacts.ArgumentCommand(input)
+	if !ok && paramsView {
+		text, ok = paramsCommandText(request.Input)
 	}
 	if !ok {
 		// A word list is sent as its text, each word quoted as it was.

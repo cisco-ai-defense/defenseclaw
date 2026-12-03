@@ -1277,11 +1277,17 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 		// reading only adds findings (rel-1-0-10:GAP-2533).
 		findings = withOverLimitTwinFindings(findings, genericTextWindowsTwinProven(trustedToolCallFindings(ctx, twin, mcpServer, secureClient)))
 	}
+	if twin, ok := genericTextWindowsTwinRequestView(action, true); ok {
+		findings = withOverLimitTwinFindings(findings, genericTextWindowsTwinProven(trustedToolCallFindings(ctx, twin, mcpServer, secureClient)))
+	}
 	if twin, ok := argvTextTwinRequest(action); ok {
 		// A generic tool's command given as a word list ({"argv": [...]},
 		// a spawn program and its list) is judged by every reading as its
 		// text too; a finding only the text gets marks the call unread, for
 		// review, and never takes the text's verdict (rel-1-0-10:GAP-2440).
+		findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), action.EnforcementCapable)
+	}
+	if twin, ok := argvTextTwinRequestView(action, true); ok {
 		findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), action.EnforcementCapable)
 	}
 	if twin, ok := spawnApartTwinRequest(action); ok {

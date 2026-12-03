@@ -48,15 +48,27 @@ const argvBodyUncheckedTitle = "This tool runs a command given as a word list th
 // its arguments. It is judged by every reading of the call
 // (trustedToolCallFindings), the lanes past the rule dispatch included.
 func argvTextTwinRequest(request trustedActionRequest) (trustedActionRequest, bool) {
+	return argvTextTwinRequestView(request, false)
+}
+
+func argvTextTwinRequestView(request trustedActionRequest, paramsView bool) (trustedActionRequest, bool) {
 	input := request.Input
 	if request.argvTextTwin {
 		return trustedActionRequest{}, false
 	}
-	text, cwd, ok := argumentArgvText(input, true)
-	if !ok {
-		if text, ok = paramsCommandText(input); !ok {
+	if paramsView {
+		inner, ok := paramsEnvelopeArgs(input.Args)
+		if !ok {
 			return trustedActionRequest{}, false
 		}
+		input.Args = inner
+	}
+	text, cwd, ok := argumentArgvText(input, true)
+	if !ok && paramsView {
+		text, ok = paramsCommandText(request.Input)
+	}
+	if !ok {
+		return trustedActionRequest{}, false
 	}
 	raw, err := json.Marshal(map[string]string{"command": text})
 	if err != nil {
@@ -82,9 +94,6 @@ func argvTextTwinRequest(request trustedActionRequest) (trustedActionRequest, bo
 func argumentArgvText(input actionfacts.Input, besideText bool) (text, cwd string, ok bool) {
 	if actionfacts.KnownTool(input.Tool) {
 		return "", "", false
-	}
-	if inner, ok := paramsEnvelopeArgs(input.Args); ok {
-		input.Args = inner
 	}
 	if bytes.IndexByte(input.Args, '[') < 0 {
 		return "", "", false
