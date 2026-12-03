@@ -116,6 +116,33 @@ const actionGeneratedMarker = "\x1f"
 // destination may replace element zero of an existing scalar; only a bounded
 // numeric index has an effect the tracker can recover.
 func actionPrintfBoundName(call *syntax.CallExpr, values actionValues, cwd, home string) (string, int, bool) {
+	name, formatIndex, ok, _ := actionPrintfBinding(call, values, cwd, home)
+	return name, formatIndex, ok
+}
+
+// actionPrintfBinding is actionPrintfBoundName; attached reports the -vNAME
+// spelling, which only bash reads as a binding: zsh's printf takes -v only
+// with the name as a word of its own and prints -vNAME as the format, so
+// the name keeps its value there (rel-1-0-6:GAP-0628).
+func actionPrintfBinding(call *syntax.CallExpr, values actionValues, cwd, home string) (name string, formatIndex int, ok, attached bool) {
+	name, formatIndex, ok = actionPrintfBindingWords(call, values, cwd, home)
+	if name == "" || call == nil {
+		return name, formatIndex, ok, false
+	}
+	// The format follows -vNAME directly, -v NAME one word later.
+	option, fixed := actionWordValue(call.Args[formatIndex-1], values, cwd, home)
+	attached = fixed && len(option) > 2 && strings.HasPrefix(option, "-v")
+	// -- ends the options: the format is the word after it
+	// (rel-1-0-10:GAP-2480).
+	if formatIndex < len(call.Args) {
+		if word, known := actionWordValue(call.Args[formatIndex], values, cwd, home); known && word == "--" {
+			formatIndex++
+		}
+	}
+	return name, formatIndex, ok, attached
+}
+
+func actionPrintfBindingWords(call *syntax.CallExpr, values actionValues, cwd, home string) (string, int, bool) {
 	if call == nil || len(call.Args) < 2 {
 		return "", 0, false
 	}
@@ -1279,6 +1306,13 @@ func actionKeptStatement(stmt *syntax.Stmt, values actionValues, cwd, home strin
 		}
 		next := maps.Clone(values)
 		actionUpdateValuesAs(stmt, next, cwd, home, false)
+		if len(command.Assigns) == 0 {
+			if name, _, _, attached := actionPrintfBinding(command, values, cwd, home); attached && name != "" {
+				// zsh does not bind -vNAME: the value before printf stays a
+				// candidate beside the one bash gives it (rel-1-0-6:GAP-0628).
+				return []actionValues{next, values}
+			}
+		}
 		if temporaryAssignments {
 			for _, assignment := range command.Assigns {
 				if assignment.Name == nil {

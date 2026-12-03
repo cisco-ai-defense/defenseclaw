@@ -1,0 +1,133 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package actionfacts
+
+import "testing"
+
+// The unmodeled-binding detectors T1 to T8 (unmodeled_bindings.go): each
+// marks a form the walk does not model when its binding reaches a write
+// target, and only then.
+func TestSimpleUnmodeledBinding(t *testing.T) {
+	state := func(word string) string { return "sed -i s/a/b/ /r/" + word + "/.defense" + "claw/config.yaml" }
+	statePath := func(word string) string { return "/r/" + word + "/.defense" + "claw/config.yaml" }
+	for _, row := range []struct{ want, command string }{
+		{"T1", `zsh -c 'setopt shwordsplit; X="x $USER"; for u in $X; do ` + state(`$u`) + `; done'`},
+		{"T1", `zsh -c 'setopt shwordsplit; X="a b"; for u in $X; do echo m >> "$u.txt"; done'`},
+		{"", `zsh -c 'setopt shwordsplit; X="x $USER"; for u in $X; do echo $u; done'`},
+		{"T2", `bash -O lastpipe -c 'echo $USER | read u; ` + state(`$u`) + `'`},
+		{"T2", `BASHOPTS=lastpipe bash -c 'echo $USER | read u; ` + state(`$u`) + `'`},
+		{"T2", `ksh -c 'echo $USER | read u; ` + state(`$u`) + `'`},
+		{"T2", `shopt -s "lastpipe"; echo $USER | read u; ` + state(`$u`)},
+		{"", `bash -O lastpipe -c 'echo $USER | read u; echo $u'`},
+		{"T3", `echo $USER | cat | read u; ` + state(`$u`)},
+		{"T3", `echo $USER |& read u; ` + state(`$u`)},
+		{"", `echo $USER | cat | read u; echo $u`},
+		{"T9", `zsh -c 'a=("$USER" x); ` + state(`${a[1]}`) + `'`},
+		{"", `zsh -c 'a=("$USER" x); echo ${a[1]}'`},
+		{"T5", `mapfile -t a <<< ordinary; a[0+0]=$USER; ` + state(`${a[0]}`)},
+		{"T5", `mapfile -t -C cb a <<< ordinary; ` + state(`${a[0]}`)},
+		{"T5", `mapfile -t a <<< ordinary; declare a[0]=$USER; ` + state(`${a[0]}`)},
+		{"", `mapfile -t a <<< ordinary; a[0+0]=$USER; echo ${a[0]}`},
+		{"T6", `OPT=$(cat opt.txt); printf "$OPT" u %s "$USER"; ` + state(`$u`)},
+		{"", `printf "$OPT" u %s "$USER"; ` + state(`$u`)},
+		{"", `printf "$X" a; echo x > $HOME/proj/build.log`},
+		{"", `printf "$OPT" u %s "$USER"; echo $u`},
+		{"", `o=-v; printf $o u %s "$USER"; ` + state(`$u`)},
+		{"", `printf "$fmt" >> "$f"`},
+		{"T7", `builtin read u <<< "$USER"; ` + state(`$u`)},
+		{"T7", `command mapfile -t a <<< "$USER"; ` + state(`${a[0]}`)},
+		{"", `builtin read u <<< "$USER"; echo $u`},
+		{"T8", `f() { IFS=:; }; f; read -r a u <<< "x:$USER"; ` + state(`$u`)},
+		{"T8", `IFS=$(cat sep.txt); read -r a u <<< "x:$USER"; ` + state(`$u`)},
+		{"", `OLD=$IFS; IFS=:; read -r a u <<< "x:$USER"; IFS=$OLD; ` + state(`$u`)},
+		{"", `IFS=:; read -r a u <<< "x:$USER"; unset IFS; ` + state(`$u`)},
+		{"T5", `mapfile -t a <<< ordinary; read 'a[0]' <<< "$USER"; ` + state(`${a[0]}`)},
+		{"T5", `mapfile -t a <<< ordinary; printf -v 'a[0]' %s "$USER"; ` + state(`${a[0]}`)},
+		{"T9", `a=(ordinary "$USER"); a=x; mapfile -t -O 3 a <<< z; ` + state(`${a[1]}`)},
+		{"T5", `mapfile -t a <<< ordinary; TMOUT=1 mapfile -t a <<< "$USER"; ` + state(`${a[0]}`)},
+		{"T8", `IFS=$SEP; read -r a u <<< "x:$USER"; ` + state(`$u`)},
+		{"", `IFS=:; read -r a u <<< "x:$USER"; ` + state(`$u`)},
+		{"", `read -r a u <<< "x $USER"; ` + state(`$u`)},
+		{"", `ls -la; git status`},
+		// Precision (rel-1-0-10:GAP-2531): every element, element 0, a count
+		// from the end, a source operand, an operand of a program that does
+		// not write it and a modeled mapfile option mark nothing.
+		{"", `zsh -c 'a=("$USER" x); echo m > out/${a[0]}.txt'`},
+		{"", `zsh -c 'a=(x "$USER"); echo m > out/${a[0]}.txt'`},
+		{"", `zsh -c 'a=("$USER" x); echo m > out/${a[-1]}.txt'`},
+		{"", `H=(-H "X-Client: cli"); curl -s "${H[@]}" http://127.0.0.1:1/x`},
+		{"", `h=("a;" "b;"); for i in 1 2; do curl --silent --output /dev/null --header "${h[$i]}" "http://127.0.0.1:1/s$i"; done`},
+		{"", `files=(a.txt notes.txt); cp "${files[0]}" out/`},
+		{"", `arr=(x y); echo m > out/${arr[0]}.txt`},
+		{"", `mapfile -t -s 1 lines < list.txt; echo m > out/${lines[0]}.txt`},
+		{"", `rg -l x . | while IFS= read -r f; do echo "$f"; done; rg -l y . | while IFS= read -r f; do sed -n "1,5p" "$f"; done`},
+		{"T3", `rg -l x . | while IFS= read -r f; do echo "$f"; done; sed -i s/a/b/ "$f"`},
+		{"T9", `zsh -c 'a=("$USER" x); curl -so "/r/${a[1]}/.defense` + `claw/config.yaml" http://127.0.0.1:1/x'`},
+		{"T9", `zsh -c 'a=("$USER" x); cp notes.txt "/r/${a[1]}/.defense` + `claw/config.yaml"'`},
+		{"T5", `mapfile -t -s 1 -O 2 a <<< x; echo m > out/${a[0]}.txt`},
+		{"T5", `mapfile -t -s "$n" a <<< x; echo m > out/${a[0]}.txt`},
+		{"T9", `a=("$USER" x); ` + state(`${a[0]}`)},
+		{"", `a=(x "$USER" x); ` + state(`${a[0]}`)},
+		// curl and wget output options with an attached value made at
+		// run time, and --output-dir (rel-1-0-10:GAP-2531).
+		{"T9", `zsh -c 'a=(x "$USER"); curl -s --output=` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
+		{"T9", `zsh -c 'a=(x "$USER"); curl -so` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
+		{"T9", `zsh -c 'a=(x "$USER"); wget -qO` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
+		{"T9", `zsh -c 'a=(x "$USER"); curl -s -O --output-dir ` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
+		{"", `zsh -c 'a=(x "$USER"); curl -s --header=` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
+		{"", `zsh -c 'a=(x "$USER"); curl -sH` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
+		{"", `zsh -c 'a=(x "$USER"); curl -s -O --create-dirs -H ` + statePath(`${a[2]}`) + ` http://127.0.0.1:9/x'`},
+		// The walk binds no element of an array assignment: a write target
+		// that reads an element given an expansion or a glob is marked in
+		// every shell, the bare name too; static elements are not
+		// (rel-1-0-10:GAP-2558).
+		{"T9", `bash -c 'a=("$USER" x); ` + state(`${a[0]}`) + `'`},
+		{"T9", `bash -c 'a=(x "$USER"); ` + state(`${a[1]}`) + `'`},
+		{"T9", `a=("$USER" x); ` + state(`$a`)},
+		{"T9", `bash -c 'a=("$USER"); ` + state(`$a`) + `'`},
+		{"T9", `declare -a a=("$USER" x); ` + state(`${a[0]}`)},
+		{"T9", `a=($(id -un) x); ` + state(`${a[0]}`)},
+		{"T9", `a=(x); a+=("$USER"); ` + state(`${a[1]}`)},
+		{"T9", `a=([0]="$USER"); ` + state(`${a[0]}`)},
+		{"T9", `f() { local -a a=("$USER" x); ` + state(`${a[0]}`) + `; }; f`},
+		{"T9", `a=("$USER" x); echo m > out/${a[0]}.txt`},
+		{"T9", `a=(*.txt); cp notes.txt out/${a[0]}`},
+		{"", `arr=(x y); echo m > out/${arr[0]}.txt`},
+		{"", `a=(x "$USER" x); ` + state(`${a[0]}`)},
+		{"", `a=("$USER" x); echo "${a[0]}"`},
+		{"", `a=(ordinary "$USER"); ` + state(`${a[0]}`)},
+		// A function declared before the assignment, a name copied from
+		// an element and an element after "$@" (rel-1-0-10:GAP-2558).
+		{"T9", `f() { ` + state(`${a[0]}`) + `; }; a=("$USER" x); f`},
+		{"T9", `a=("$USER" x); u=${a[0]}; ` + state(`$u`)},
+		{"T9", `p=(x y z); a=("${p[@]}" "$USER"); ` + state(`${a[3]}`)},
+		{"T9", `set -- x y; a=("$@" "$USER"); ` + state(`${a[2]}`)},
+		{"T9", `a=("$USER"); printf -v u %s "${a[0]}"; ` + state(`$u`)},
+		{"T9", `bash -c 'f() { ` + state(`${a[0]}`) + `; }; a=("$USER"); f'`},
+		{"T9", `targets=(out/*.o); rm -f "${targets[@]}"`},
+		{"", `opts=(-H "Accept: $ACCEPT"); curl -s "${opts[@]}" -o out/x.json http://127.0.0.1:9/x`},
+		{"", `cmd=(ls "$PWD"); "${cmd[@]}" > out/ls.txt`},
+		{"", `args=(-av --delete); rsync "${args[@]}" notes/ out/`},
+		{"", `for f in *.txt; do cp "$f" out/; done`},
+		{"", `a=("$USER"); echo "${a[0]}" > out/name.txt`},
+		{"", `srcs=("$PWD"/*.txt); cp "${srcs[@]}" out/`},
+		{"", `a=("$USER" x y); u=${a[2]}; ` + state(`$u`)},
+		// An element assignment of a value the walk does not hold
+		// (rel-1-0-10:GAP-2558).
+		{"T9", `a=(x y); a[0]="$USER"; ` + state(`${a[0]}`)},
+		{"", `a=(x y); a[1]="$USER"; ` + state(`${a[0]}`)},
+		// A shell that reads its script from a quoted here-document
+		// (rel-1-0-10:GAP-2558).
+		{"T9", "bash <<'EOF'\na=(\"$USER\" x)\n" + state(`${a[0]}`) + "\nEOF"},
+		{"", "bash <<'EOF'\na=(x \"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		// An IFS a function called after the read sets is not one it splits
+		// with (rel-1-0-10:GAP-2532).
+		{"", `g() { IFS=:; }; read -r u rest <<< "$USER:x"; ` + state(`$u`) + `; g`},
+		{"T8", `h() { g; }; g() { IFS=:; }; h; read -r a u <<< "x:$USER"; ` + state(`$u`)},
+	} {
+		if got := simpleUnmodeledBinding(row.command, true); got != row.want {
+			t.Errorf("%s: detector %q, want %q", row.command, got, row.want)
+		}
+	}
+}
