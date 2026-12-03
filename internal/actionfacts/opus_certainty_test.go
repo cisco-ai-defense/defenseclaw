@@ -80,3 +80,26 @@ func TestShellTailNamerefClusterProjection(t *testing.T) {
 		})
 	}
 }
+
+func TestShellTailProjectedWriterLoginGuess(t *testing.T) {
+	for _, row := range []struct {
+		name, command string
+		wantGuess     bool
+	}{
+		{"unbound-login", `w() { sed -i s/a/b/ "/r/$1/.defenseclaw/config.yaml"; }; w "$USER"`, true},
+		{"bound-login", `w() { sed -i s/a/b/ "/r/$1/.defenseclaw/config.yaml"; }; USER=ordinary; w "$USER"`, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			input := Input{Tool: "Bash", Command: row.command, CWD: "/r/alice/work", ActiveHome: "/r/alice", DialectHint: DialectPOSIX}
+			found := false
+			for _, reading := range SimpleCommands(input, Analyze(input)) {
+				if reading.LoginGuess && reading.ResolvedVariable && reading.Text != "" {
+					found = true
+				}
+			}
+			if found != row.wantGuess {
+				t.Errorf("projected login guess=%t, want %t", found, row.wantGuess)
+			}
+		})
+	}
+}
