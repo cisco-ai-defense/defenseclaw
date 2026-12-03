@@ -419,6 +419,59 @@ func readCopyDestinationPersists(path string) bool {
 	return false
 }
 
+// actionExecLiteralTruth reads only side-effect-free, fixed shell truth
+// commands. command and builtin may invoke the same truth builtins through
+// transparent wrappers; status-query options and any extra operand are not
+// a fixed condition. The caller also checks for truth-name rebinding.
+func actionExecLiteralTruth(cond []*syntax.Stmt, home string) (truth, known bool) {
+	if truth, known := loopWriterLiteralTruth(cond); known {
+		return truth, true
+	}
+	if len(cond) != 1 {
+		return false, false
+	}
+	stmt := cond[0]
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Assigns) != 0 || len(stmt.Redirs) != 0 || stmt.Background || stmt.Coprocess {
+		return false, false
+	}
+	words, static := actionStaticWords(call.Args, home)
+	if !static {
+		return false, false
+	}
+	at := 0
+	for at < len(words) {
+		switch words[at] {
+		case "command":
+			at++
+			if at < len(words) && words[at] == "-p" {
+				at++
+			}
+			if at < len(words) && words[at] == "--" {
+				at++
+			}
+		case "builtin":
+			at++
+			if at < len(words) && words[at] == "--" {
+				at++
+			}
+		default:
+			if at != len(words)-1 {
+				return false, false
+			}
+			switch words[at] {
+			case "true", ":":
+				return !stmt.Negated, true
+			case "false":
+				return stmt.Negated, true
+			default:
+				return false, false
+			}
+		}
+	}
+	return false, false
+}
+
 // actionExecRebindsOutput reports an exec with no program whose output
 // redirect sends a descriptor of the rest of the script into a file (exec >
 // f; cat KEYS, exec 3> f; cat KEYS >&3, exec 1<> f): what a later reader
@@ -457,7 +510,8 @@ func actionExecRebindsOutputMode(file *syntax.File, home string, read *syntax.St
 		}
 		switch node := node.(type) {
 		case *syntax.FuncDecl:
-			if node.Name != nil && (node.Name.Value == "true" || node.Name.Value == "false" || node.Name.Value == ":") {
+			if node.Name != nil && (node.Name.Value == "true" || node.Name.Value == "false" || node.Name.Value == ":" ||
+				node.Name.Value == "command" || node.Name.Value == "builtin") {
 				truthMayBeRebound = true
 			}
 		case *syntax.CallExpr:
@@ -470,7 +524,7 @@ func actionExecRebindsOutputMode(file *syntax.File, home string, read *syntax.St
 				break
 			}
 			switch programBase(program) {
-			case "alias", "enable", "eval", "source", ".":
+			case "alias", "enable", "eval", "source", ".", "trap":
 				truthMayBeRebound = true
 			case "command", "builtin":
 				for _, arg := range node.Args[1:] {
@@ -480,7 +534,7 @@ func actionExecRebindsOutputMode(file *syntax.File, home string, read *syntax.St
 						break
 					}
 					switch word {
-					case "alias", "enable", "eval", "source", ".":
+					case "alias", "enable", "eval", "source", ".", "trap":
 						truthMayBeRebound = true
 					}
 				}
@@ -584,7 +638,7 @@ func actionExecRebindsOutputMode(file *syntax.File, home string, read *syntax.St
 			return false
 		case *syntax.IfClause:
 			if !truthMayBeRebound {
-				if truth, known := loopWriterLiteralTruth(scope.Cond); known {
+				if truth, known := actionExecLiteralTruth(scope.Cond, home); known {
 					if truth {
 						for _, stmt := range scope.Then {
 							syntax.Walk(stmt, visit)
@@ -603,7 +657,7 @@ func actionExecRebindsOutputMode(file *syntax.File, home string, read *syntax.St
 				return false
 			}
 			if !truthMayBeRebound {
-				if truth, known := loopWriterLiteralTruth([]*syntax.Stmt{scope.X}); known &&
+				if truth, known := actionExecLiteralTruth([]*syntax.Stmt{scope.X}, home); known &&
 					(scope.Op == syntax.AndStmt && !truth || scope.Op == syntax.OrStmt && truth) {
 					// The right side cannot execute, so its exec cannot
 					// change the later reader's descriptors.
