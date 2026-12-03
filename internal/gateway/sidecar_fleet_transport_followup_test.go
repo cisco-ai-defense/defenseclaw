@@ -220,6 +220,55 @@ func TestFleetCredentialTransportAPILifetimeCancellationStopsReload(t *testing.T
 	}
 }
 
+func TestFleetCredentialTransportRestartModeStopsAPIAndDeniesException(t *testing.T) {
+	fixture := newSidecarV8BootstrapFixture(t, 9, "")
+	oldPort := freePort(t)
+	newPort := freePort(t)
+	for newPort == oldPort {
+		newPort = freePort(t)
+	}
+	raw := func(port int) []byte {
+		return []byte(fmt.Sprintf("config_version: 9\ndata_dir: %q\ngateway:\n  api_port: %d\n  config_reload:\n    mode: restart\nfleet:\n  enabled: true\n  allow_key_over_http: true\n  trust_proxy_headers: true\nobservability: {}\n", fixture.dataDir, port))
+	}
+	if err := os.WriteFile(fixture.configPath, raw(oldPort), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	initial, err := config.LoadRuntimeV8File(fixture.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := fixture.sidecar
+	s.publishConfig(initial)
+	if bound, err := s.BootstrapObservabilityRuntime(t.Context(), fixture.configPath, raw(oldPort)); err != nil || !bound {
+		t.Fatalf("bootstrap bound=%t err=%v", bound, err)
+	}
+	mgr := newConfigManagerWithSnapshot(fixture.configPath, initial, fixture.logger, s.health,
+		s.observabilityV8ActivePlanDigest(), s.applyConfigReloadSnapshot)
+	mgr.bindInitialObservabilityV8Plan(s.observabilityV8ActivePlan())
+	s.configMgr = mgr
+	if err := mgr.Reload(t.Context(), "test_startup"); err != nil {
+		t.Fatal(err)
+	}
+	apiCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.setRunCancel(cancel)
+	defer s.setRunCancel(nil)
+	helperCalled := false
+	previousHelper := launchConfigRestartHelper
+	launchConfigRestartHelper = func() error { helperCalled = true; return nil }
+	t.Cleanup(func() { launchConfigRestartHelper = previousHelper })
+	if err := os.WriteFile(fixture.configPath, raw(newPort), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := s.fleetCredentialTransportSource(apiCtx, true)(t.Context())
+	if !helperCalled || apiCtx.Err() == nil {
+		t.Fatalf("restart did not stop API: helper=%t err=%v", helperCalled, apiCtx.Err())
+	}
+	if got.AllowKeyOverHTTP || got.TrustProxyHeaders {
+		t.Fatalf("restart retained Fleet TLS exception: %+v", got)
+	}
+}
+
 func TestFleetCredentialTransportDeniesStoppedAPIAndStatError(t *testing.T) {
 	s := &Sidecar{}
 	s.publishConfig(&config.Config{Fleet: config.FleetConfig{AllowKeyOverHTTP: true, TrustProxyHeaders: true}})
