@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/sensor/acquire"
 	"github.com/defenseclaw/defenseclaw/internal/sensor/kernelbackend"
@@ -38,6 +39,25 @@ func shirudoFixture(t *testing.T, name string) []byte {
 
 func fixedStatus(raw []byte, err error) *shirudo.StatusCache {
 	return &shirudo.StatusCache{Run: func(context.Context, ...string) ([]byte, error) { return raw, err }}
+}
+
+func TestShirudoHelperRechecksStatusSnapshotOnEachRequest(t *testing.T) {
+	now := time.Unix(100, 0)
+	calls := 0
+	cache := newShirudoStatusCache(func(context.Context, ...string) ([]byte, error) {
+		calls++
+		return shirudoFixture(t, "status-shield.json"), nil
+	})
+	cache.Now = func() time.Time { return now }
+	for i := 0; i < 2; i++ {
+		if _, err := cache.Get(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Millisecond)
+	}
+	if calls != 2 {
+		t.Fatalf("status snapshot was cached across requests: %d reads", calls)
+	}
 }
 
 func TestWithShirudoReportsTheShield(t *testing.T) {

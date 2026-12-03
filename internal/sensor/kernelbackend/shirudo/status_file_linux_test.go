@@ -149,6 +149,10 @@ func TestStatusSnapshotWriterPublishesOnlyCompleteStatus(t *testing.T) {
 		t.Fatalf("old snapshot changed on invalid output: %q", got)
 	}
 	good := []byte(`{"schema":1,"status":"ok","is_target":true,"lsm_attached":true}`)
+	oldLink := filepath.Join(dir, "old-status-link.json")
+	if err := os.Link(path, oldLink); err != nil {
+		t.Fatal(err)
+	}
 	run := Runner(func(_ context.Context, args ...string) ([]byte, error) {
 		if len(args) != 2 || args[0] != "status" || args[1] != "--json" {
 			t.Fatalf("unexpected runtime command %v", args)
@@ -161,8 +165,11 @@ func TestStatusSnapshotWriterPublishesOnlyCompleteStatus(t *testing.T) {
 	if got, _ := os.ReadFile(path); string(got) != string(good) {
 		t.Fatalf("published %q", got)
 	}
+	if got, _ := os.ReadFile(oldLink); string(got) != string(old) {
+		t.Fatalf("publisher modified the prior inode in place: %q", got)
+	}
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 1 {
+	if err != nil || len(entries) != 2 {
 		t.Fatalf("staging files remain: %v, %v", entries, err)
 	}
 	if got, err := readStatusFile(path, uint32(os.Getuid()), time.Now().Add(time.Second)); err != nil || string(got) != string(good) {
