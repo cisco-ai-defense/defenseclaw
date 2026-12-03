@@ -10,7 +10,8 @@ from pathlib import Path
 
 SHARD = re.compile(r"(?:rows-[A-Za-z0-9_-]+\.txt(?:\.meta|\.skipped)?|rc-\d+|(?:done)?pid-\d+|raw-\d+\.txt)")
 TEMP = {"rows.txt.unsorted", "rows.txt.tmp", "meta.tsv.tmp", "skipped.txt.tmp"}
-FAILED = {"rows.txt", "meta.tsv", "skipped.txt", "kit.txt", "stamp.txt", "props.txt", "props.tsv"}
+RUNNER_FAILED = {"rows.txt", "meta.tsv", "skipped.txt", "stamp.txt"}
+GEN_FAILED = RUNNER_FAILED | {"kit.txt", "props.txt", "props.tsv"}
 SCRATCH_PARENT = Path("/var/tmp/det111-nl")
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
@@ -82,24 +83,28 @@ def make_fixture() -> Path:
         os.close(parent_fd)
 
 
-def owned_files(out: Path, failed: bool) -> list[Path]:
+def owned_files(out: Path, failed: bool, runner_failed: bool = False) -> list[Path]:
     if out.is_symlink() or not out.is_dir():
         raise ValueError("output must be a real directory")
+    failed_files = GEN_FAILED if failed else RUNNER_FAILED if runner_failed else set()
     return [
         p
         for p in out.iterdir()
-        if SHARD.fullmatch(p.name) or p.name in TEMP or (failed and (p.name in FAILED or p.name.startswith("noloss-")))
+        if SHARD.fullmatch(p.name)
+        or p.name in TEMP
+        or p.name in failed_files
+        or (failed and p.name.startswith("noloss-"))
     ]
 
 
-def clean_output(out: Path, failed: bool, dry_run: bool = False) -> int:
-    paths = owned_files(out, failed)
+def clean_output(out: Path, failed: bool, dry_run: bool = False, runner_failed: bool = False) -> int:
+    paths = owned_files(out, failed, runner_failed)
     for path in paths:
         if path.is_dir() and not path.is_symlink():
             raise ValueError(f"refusing directory in output: {path.name}")
         if not dry_run:
             path.unlink()
-    if failed and not dry_run:
+    if (failed or runner_failed) and not dry_run:
         (out / "DET111GEN.FAIL").write_text("generation incomplete or merge failed\n")
     return len(paths)
 
@@ -154,12 +159,14 @@ def main() -> int:
     mode.add_argument("--make-fixture", action="store_true")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--fixture", type=Path)
-    ap.add_argument("--failed", action="store_true")
+    failure = ap.add_mutually_exclusive_group()
+    failure.add_argument("--failed", action="store_true")
+    failure.add_argument("--runner-failed", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     try:
         if args.prepare_parent or args.make_fixture:
-            if args.out or args.fixture or args.failed or args.dry_run:
+            if args.out or args.fixture or args.failed or args.runner_failed or args.dry_run:
                 ap.error("parent preparation cannot be combined with cleanup options")
             if args.make_fixture:
                 print(make_fixture())
@@ -170,15 +177,17 @@ def main() -> int:
             return 0
         if args.out is None:
             ap.error("--out is required for cleanup")
+        if args.runner_failed and args.fixture:
+            ap.error("--runner-failed cannot clean a generation fixture")
         if args.fixture:
             fd = open_scratch_parent()
             os.close(fd)
-        count = clean_output(args.out, args.failed, args.dry_run)
+        count = clean_output(args.out, args.failed, args.dry_run, args.runner_failed)
         if args.fixture:
             count += clean_fixture(args.fixture, args.dry_run)
     except (OSError, ValueError) as exc:
         ap.exit(1, f"DET111_CLEAN FAIL {exc}\n")
-    print(f"DET111_CLEAN files={count} failed={int(args.failed)} dry_run={int(args.dry_run)}")
+    print(f"DET111_CLEAN files={count} failed={int(args.failed or args.runner_failed)} dry_run={int(args.dry_run)}")
     return 0
 
 

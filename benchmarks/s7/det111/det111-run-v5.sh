@@ -47,7 +47,7 @@ runshard() {
 }
 workers=()
 stop_shards() {
-  trap - INT TERM
+  trap - HUP INT TERM
   local f pid k
   for f in "$out"/pid-*; do
     [ -f "$f" ] || continue
@@ -60,10 +60,10 @@ stop_shards() {
   done
   for pid in "${workers[@]}"; do wait "$pid" 2>/dev/null || :; done
   cd "$root"
-  python3 benchmarks/s7/det111/det111-clean-v1.py --out "$out" --failed >&2 || :
+  python3 benchmarks/s7/det111/det111-clean-v1.py --out "$out" --runner-failed >&2 || :
   exit 143
 }
-trap 'stop_shards' INT TERM
+trap 'stop_shards' HUP INT TERM
 for k in $(seq 0 $((n-1))); do runshard "$k" & workers+=("$!"); done
 wait
 cd "$root"
@@ -93,5 +93,5 @@ if [ "$bad" = 0 ]; then
   python3 benchmarks/s7/det111/det111-clean-v1.py --out "$out" || exit 1
   exit 0
 fi
-python3 benchmarks/s7/det111/det111-clean-v1.py --out "$out" --failed || exit 1
+python3 benchmarks/s7/det111/det111-clean-v1.py --out "$out" --runner-failed || exit 1
 exit 1

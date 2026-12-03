@@ -19,8 +19,9 @@ Test-only. Nothing here changes a verdict.
   `DCB_BOX=<box> dcb <worktree> '...'`). Last line `DET111RUN rows=N lines=N errors=N shards=N bad=N sha=<sha> dirty=<0|1>`;
   exit 1 when a shard failed, a shard printed no `DET111_ROWS` line, its trailer or parsed rows disagree with its log,
   or no rows were written. The runner keeps shard logs and removes shard rows and temporary files after a valid merge.
-  An interrupted or failed run removes partial rows and leaves a failure marker. The test binary occupies one locked
-  scratch path per box, so repeated runs do not accumulate copies.
+  An interrupted or failed run removes partial rows and leaves a failure marker. Runner cleanup preserves generation
+  inputs already present in the output folder; generation cleanup also removes its own incomplete reference files.
+  The test binary occupies one locked scratch path per box, so repeated runs do not accumulate copies.
 - `det111cmp.py`: `props RUN` (generator properties inside one run), `cmp HEAD BASE` (weaker/stronger rows per tier, benign
   raises, missing rows), `all HEAD BASE` (both, one verdict line `DET111CMP PASS|FAIL|NOT-READY ...`), `seeds RUN`
   (corpus ids that alert or block). Exit 0 PASS, 1 FAIL, 2 NOT-READY (a missing or unreadable row never passes).

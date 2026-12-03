@@ -57,14 +57,14 @@ cleanup_generation() {
 }
 trap 'cleanup_generation >&2 || echo "DET111_CLEAN FAIL after incomplete generation" >&2' EXIT
 stop_generation() {
-  trap - INT TERM
+  trap - HUP INT TERM
   if [ -n "${run_pid:-}" ]; then
     kill -TERM "$run_pid" 2>/dev/null || :
     wait "$run_pid" 2>/dev/null || :
   fi
   exit 143
 }
-trap 'stop_generation' INT TERM
+trap 'stop_generation' HUP INT TERM
 kit=$(cat $here/det111-run-v5.sh $here/det111-merge-v1.py $here/det111-gen-v1.sh $here/det111-clean-v1.py $here/det111-noloss-v2.py $here/seeds-a64bfdb931.txt $here/gen-inputs-v1.sha256 internal/gateway/det111_gen_test.go internal/gateway/det111_probe_test.go internal/gateway/det111_rows_test.go | sha256sum | cut -c1-16)
 printf 'kit=%s sha=%s dirty=%s\n' "$kit" "$(git rev-parse --short=10 HEAD)" "$(git status --porcelain --untracked-files=no | wc -l)" > "$out/kit.txt"
 C=$in/gap-regression.cases.jsonl,$in/windows-shell.cases.jsonl,$in/win-credential-paths.cases.jsonl,$in/gaps-A.cases.jsonl,$in/gaps-B.cases.jsonl,$in/gaps-C.cases.jsonl
