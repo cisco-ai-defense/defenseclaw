@@ -198,6 +198,7 @@ func TestGAP2427WindowsAttackToolRunFiveTiers(t *testing.T) {
 						{"assignment-cmdlet", `$c = Export-AADIntADFSCertificates -Configuration $cfg`, true},
 						{"variable-call-target", `& $tool x`, false},
 						{"assignment-string", `$c = "Rubeus.exe"`, false},
+						{"quoted-expression", `'mimikatz.exe'`, false},
 						{"other-path-variable-argument", `C:\tools\helper.exe $cmds`, false},
 						{"listed-name-as-folder", `C:\mimikatz\helper.exe $cmds`, false},
 						{"other-module-qualified-cmdlet-variable-argument", `AADInternals\Get-AADIntTenantID -Domain $domain`, false},
