@@ -2217,6 +2217,11 @@ def _ai_discovery_trust_config(
             raw = yaml.safe_load(f) or {}
     except OSError:
         raw = {}
+    from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+    refused = sandbox_version_shape_error(raw)
+    if refused is not None:
+        raise ValueError(refused[1])
     if not isinstance(raw, dict):
         return False, ()
     block = raw.get("ai_discovery")
