@@ -75,8 +75,7 @@ package_units="defenseclaw-enterprise-apply.path defenseclaw-enterprise-verify.t
 defenseclaw-hook-guardian.service defenseclaw-hook-enumerator.service
 defenseclaw-gateway-api.socket defenseclaw-gateway-hook.socket defenseclaw-gateway.service
 defenseclaw-sensor-helper.service defenseclaw-enterprise-apply.service
-defenseclaw-enterprise-verify.service defenseclaw-hook-guardian-reconcile.service
-defenseclaw-shirudo-status.service defenseclaw-shirudo-status.timer"
+defenseclaw-enterprise-verify.service defenseclaw-hook-guardian-reconcile.service"
 # The transient timer the preinstall starts to recover the apply trigger.
 recovery_timer=defenseclaw-enterprise-apply-recovery.timer
 # The sandbox subsystem's user units the package ships in

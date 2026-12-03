@@ -454,18 +454,6 @@ nfpms:
           mode: 0644
           owner: root
           group: root
-      - src: packaging/systemd/defenseclaw-shirudo-status.service
-        dst: /usr/lib/systemd/system/defenseclaw-shirudo-status.service
-        file_info:
-          mode: 0644
-          owner: root
-          group: root
-      - src: packaging/systemd/defenseclaw-shirudo-status.timer
-        dst: /usr/lib/systemd/system/defenseclaw-shirudo-status.timer
-        file_info:
-          mode: 0644
-          owner: root
-          group: root
       - src: packaging/systemd/defenseclaw-enterprise-apply.path
         dst: /usr/lib/systemd/system/defenseclaw-enterprise-apply.path
         file_info:

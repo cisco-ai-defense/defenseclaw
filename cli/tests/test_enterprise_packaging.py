@@ -403,9 +403,18 @@ def test_enterprise_package_ships_every_systemd_unit_at_0644() -> None:
         for pattern in ("*.service", "*.socket", "*.timer", "*.path")
         for p in [*SYSTEMD.glob(pattern), *(SYSTEMD / "user").glob(pattern)]
     }
+    # The Shirudo Preview status units are rendered only when that backend is
+    # selected. The managed lifecycle owns them under /etc, not the package.
+    conditional = {
+        "packaging/systemd/defenseclaw-shirudo-status.service",
+        "packaging/systemd/defenseclaw-shirudo-status.timer",
+    }
+    assert conditional <= units
+    package_units = units - conditional
     shipped = {c["src"]: c for c in _enterprise_nfpm_contents() if "src" in c}
-    assert len(units) >= 14 and units <= set(shipped), sorted(units - set(shipped))
-    for src in sorted(units):
+    assert conditional.isdisjoint(shipped)
+    assert len(package_units) >= 14 and package_units <= set(shipped), sorted(package_units - set(shipped))
+    for src in sorted(package_units):
         assert shipped[src]["file_info"]["mode"] == 0o644, src
         assert shipped[src]["dst"].startswith(("/usr/lib/systemd/system/", "/usr/lib/systemd/user/")), src
 
