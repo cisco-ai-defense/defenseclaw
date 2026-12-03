@@ -82,7 +82,19 @@ func carrySameCallLinkSources(result Result, opts Options, command string) Resul
 					// this call. A prior unlink in the call may have cleared it.
 					occupied := !forced && !removed[name] && opts.LinkNameExists != nil &&
 						opts.LinkNameExists(e.Target.Path)
-					if _, exists := aliases[name]; !occupied && (!exists || forced) {
+					if occupied {
+						if opts.LinkNameResolved != nil {
+							if actual, known := opts.LinkNameResolved(e.Target.Path); known {
+								if actual = key(actual); actual != "" && actual != name {
+									aliases[name] = actual
+								}
+							} else {
+								result.addUnknown(ReasonUnresolvedLink)
+							}
+						} else {
+							result.addUnknown(ReasonUnresolvedLink)
+						}
+					} else if _, exists := aliases[name]; !exists || forced {
 						aliases[name] = target
 					}
 				}

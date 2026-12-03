@@ -154,16 +154,19 @@ func TestUnforcedLinkCollisionDoesNotInventSource(t *testing.T) {
 	for _, row := range []struct {
 		name, command   string
 		exists, wantKey bool
+		resolved        string
 	}{
-		{"occupied-unforced", "ln -s " + key + " " + notes + "; " + send, true, false},
-		{"occupied-forced", "ln -sf " + key + " " + notes + "; " + send, true, true},
-		{"absent-unforced", "ln -s " + key + " " + notes + "; " + send, false, true},
-		{"removed-before-link", "rm " + notes + "; ln -s " + key + " " + notes + "; " + send, true, true},
-		{"moved-before-link", "mv " + notes + " /tmp/old; ln -s " + key + " " + notes + "; " + send, true, true},
+		{"occupied-unforced", "ln -s " + key + " " + notes + "; " + send, true, false, notes},
+		{"occupied-protected-symlink", "ln -s /home/u/project/ordinary.txt " + notes + "; " + send, true, true, key},
+		{"occupied-forced", "ln -sf " + key + " " + notes + "; " + send, true, true, notes},
+		{"absent-unforced", "ln -s " + key + " " + notes + "; " + send, false, true, ""},
+		{"removed-before-link", "rm " + notes + "; ln -s " + key + " " + notes + "; " + send, true, true, notes},
+		{"moved-before-link", "mv " + notes + " /tmp/old; ln -s " + key + " " + notes + "; " + send, true, true, notes},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			opts := posixOpts
 			opts.LinkNameExists = func(name string) bool { return row.exists && name == notes }
+			opts.LinkNameResolved = func(name string) (string, bool) { return row.resolved, row.resolved != "" && name == notes }
 			result := Extract(sh(row.command), opts)
 			keyRead := false
 			for _, effect := range result.Effects {

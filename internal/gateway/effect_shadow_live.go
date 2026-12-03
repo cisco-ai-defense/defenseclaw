@@ -158,6 +158,10 @@ func effectShadowRun(request trustedActionRequest, mode effectRulesMode, tiers .
 			_, err := hookpaths.Lstat(name)
 			return err == nil
 		}
+		opts.LinkNameResolved = func(name string) (string, bool) {
+			resolved, err := hookpaths.EvalSymlinks(name)
+			return resolved, err == nil
+		}
 	}
 	if effectShadowFaultHook != nil {
 		effectShadowFaultHook()
