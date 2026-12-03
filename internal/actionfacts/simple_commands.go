@@ -797,7 +797,7 @@ func simpleEnclosingTopLevelFunction(file *syntax.File, at int) string {
 // direct call of its enclosing function.
 func simpleNamerefWriteReadings(source, cwd string, limit int) []SimpleCommand {
 	if limit <= 0 || len(source) > maxCommandBytes ||
-		!unmodeledSpellsAny(source, []string{"declare -n ", "local -n ", "typeset -n "}) {
+		!unmodeledSpellsAny(source, []string{"declare", "local", "typeset"}) {
 		return nil
 	}
 	file, ok := shellparse.Parse(source)

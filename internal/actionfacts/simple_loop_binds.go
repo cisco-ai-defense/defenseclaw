@@ -639,6 +639,7 @@ type simpleScriptOrder struct {
 	// script that runs a function (runsAt).
 	calls       []*syntax.CallExpr
 	childShells []syntax.Node
+	indirect    map[string]bool
 	// dead holds the code the shell never runs for certain (simpleDeadSpans):
 	// a call there is no run of its function.
 	dead []simpleSpan
@@ -688,6 +689,7 @@ func newSimpleScriptOrder(file *syntax.File, straight bool) *simpleScriptOrder {
 		order.file = file
 	}
 	if straight {
+		order.indirect = simpleIndirectFunctionRuns(file)
 		order.childShells = simpleChildShellScopes(file)
 		// A dead branch may contain the eval that made a later guard look
 		// dynamic. Each pass can prove another such branch dead. The number
@@ -1209,6 +1211,11 @@ func (order *simpleScriptOrder) runs(node syntax.Node, running []*syntax.FuncDec
 	if decl == nil || decl.Name == nil || slices.Contains(running, decl) {
 		return []int{int(node.Pos().Offset())}
 	}
+	if order.indirect[decl.Name.Value] {
+		// A trap, hook, callback or opaque command may call this function
+		// at any later point. Its declaration is the earliest safe run.
+		return []int{int(decl.End().Offset())}
+	}
 	running = append(running, decl)
 	var at []int
 	for _, call := range order.calls {
@@ -1240,7 +1247,11 @@ func simpleChildShellScopes(file *syntax.File) []syntax.Node {
 	var scopes []syntax.Node
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch typed := node.(type) {
-		case *syntax.CmdSubst, *syntax.ProcSubst, *syntax.Subshell:
+		case *syntax.CmdSubst:
+			if !typed.TempFile && !typed.ReplyVar {
+				scopes = append(scopes, node)
+			}
+		case *syntax.ProcSubst, *syntax.Subshell:
 			scopes = append(scopes, node)
 		case *syntax.Stmt:
 			if typed.Background || typed.Coprocess {
@@ -1319,6 +1330,37 @@ func simpleGuardCallRebindsName(call *syntax.CallExpr, name string, vars map[str
 	switch program {
 	case "eval", "source", ".":
 		return true
+	case "trap":
+		action := 1
+		if len(call.Args) > action {
+			option, known := simpleStaticWord(call.Args[action], nil)
+			if !known {
+				return true
+			}
+			if option == "--" {
+				action++
+			} else if option == "-l" || option == "-p" {
+				return false
+			}
+		}
+		if len(call.Args) > action {
+			body, known := simpleStaticWord(call.Args[action], nil)
+			return !known || simpleGuardScriptRebindsName(body, name)
+		}
+	case "mapfile", "readarray":
+		for i, arg := range call.Args[1:] {
+			option, known := simpleStaticWord(arg, nil)
+			if !known {
+				return true
+			}
+			if option == "-C" {
+				if i+2 >= len(call.Args) {
+					return true
+				}
+				callback, static := simpleStaticWord(call.Args[i+2], nil)
+				return !static || simpleGuardScriptRebindsName(callback, name)
+			}
+		}
 	case "alias", "enable":
 		for _, arg := range call.Args[1:] {
 			word, known := simpleStaticWord(arg, nil)
@@ -1335,6 +1377,52 @@ func simpleGuardCallRebindsName(call *syntax.CallExpr, name string, vars map[str
 		}
 	}
 	return false
+}
+
+func simpleGuardScriptRebindsName(text, name string) bool {
+	file, ok := shellparse.Parse(text)
+	if !ok {
+		return true
+	}
+	rebinds := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if rebinds {
+			return false
+		}
+		switch typed := node.(type) {
+		case *syntax.FuncDecl:
+			rebinds = typed.Name != nil && typed.Name.Value == name
+		case *syntax.Assign:
+			rebinds = simpleGuardTableAssignRebinds(typed, name)
+		case *syntax.CallExpr:
+			if len(typed.Args) == 0 {
+				break
+			}
+			program, static := simpleStaticWord(typed.Args[0], nil)
+			if !static || program == "eval" || program == "source" || program == "." {
+				rebinds = true
+			} else if program == "alias" || program == "enable" {
+				for _, arg := range typed.Args[1:] {
+					word, known := simpleStaticWord(arg, nil)
+					key, _, set := strings.Cut(word, "=")
+					if !known || key == name && set {
+						rebinds = true
+					}
+				}
+			}
+		}
+		return true
+	})
+	return rebinds
+}
+
+func simpleGuardTableAssignRebinds(assign *syntax.Assign, name string) bool {
+	if assign == nil || assign.Name == nil || assign.Index == nil ||
+		assign.Name.Value != "aliases" && assign.Name.Value != "functions" {
+		return false
+	}
+	index := unmodeledIndexLit(assign.Index)
+	return index == "" || index == name
 }
 
 // simpleGuardVariableCallBinds checks the shell builtins that can replace a
@@ -1388,6 +1476,27 @@ func simpleGuardVariableCallBinds(call *syntax.CallExpr, name string, vars map[s
 			word, _, _ = strings.Cut(word, "=")
 			return word == name
 		})
+	}
+	return false
+}
+
+func simpleGuardNameMayBeNameref(decls []*syntax.DeclClause, name string) bool {
+	for _, decl := range decls {
+		if decl.Variant == nil || decl.Variant.Value != "declare" && decl.Variant.Value != "typeset" && decl.Variant.Value != "local" {
+			continue
+		}
+		nameref := false
+		for _, arg := range decl.Args {
+			if arg.Naked && arg.Value != nil {
+				option, static := simpleStaticWord(arg.Value, nil)
+				if !static || strings.HasPrefix(option, "-") && strings.Contains(option, "n") {
+					nameref = true
+				}
+			}
+			if nameref && arg.Name != nil && arg.Name.Value == name {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -1448,6 +1557,8 @@ func (order *simpleScriptOrder) guardProgramVars(file *syntax.File, call *syntax
 					binds = slices.ContainsFunc(typed.Args, func(arg *syntax.Assign) bool {
 						return arg.Name != nil && arg.Name.Value == name
 					})
+				case *syntax.WordIter:
+					binds = typed.Name != nil && typed.Name.Value == name
 				case *syntax.ParamExp:
 					binds = typed.Param != nil && typed.Param.Value == name && typed.Exp != nil &&
 						(typed.Exp.Op == syntax.AssignUnset || typed.Exp.Op == syntax.AssignUnsetOrNull)
@@ -1473,12 +1584,19 @@ func (order *simpleScriptOrder) guardProgramVars(file *syntax.File, call *syntax
 			if assign.Name == nil {
 				continue
 			}
-			if value, known := simpleGuardStaticProgramWord(assign.Value, vars); known {
-				vars[assign.Name.Value] = value
-				origin[assign.Name.Value] = int(stmt.End().Offset())
+			name := assign.Name.Value
+			if assign.Append || assign.Index != nil || assign.Array != nil ||
+				simpleMayBeReadonly(order.decls, name) || simpleGuardNameMayBeNameref(order.decls, name) {
+				delete(vars, name)
+				delete(origin, name)
+				continue
+			}
+			if value, known := simpleGuardStaticProgramWord(assign.Value, vars); known && !strings.ContainsAny(value, "*?[") {
+				vars[name] = value
+				origin[name] = int(stmt.End().Offset())
 			} else {
-				delete(vars, assign.Name.Value)
-				delete(origin, assign.Name.Value)
+				delete(vars, name)
+				delete(origin, name)
 			}
 		}
 	}
@@ -1508,6 +1626,14 @@ func (order *simpleScriptOrder) guardReboundBefore(file *syntax.File, name strin
 		if order.neverRuns(decl) {
 			continue
 		}
+		// A definition later in a repeated loop body can be in force at
+		// the guard on the next iteration. Lexical offsets do not order
+		// those two executions.
+		for _, loop := range order.loops {
+			if simpleWithin(loop, decl) && simpleWithin(loop, guard) {
+				return true
+			}
+		}
 		var runs []int
 		var outer *syntax.FuncDecl
 		for _, candidate := range order.funcs {
@@ -1519,6 +1645,9 @@ func (order *simpleScriptOrder) guardReboundBefore(file *syntax.File, name strin
 		if outer == nil {
 			runs = []int{int(decl.Pos().Offset())}
 		} else if outer.Name != nil {
+			if order.indirect[outer.Name.Value] {
+				runs = append(runs, int(outer.End().Offset()))
+			}
 			for _, call := range order.calls {
 				if program, known := simpleStaticWord(call.Args[0], nil); known && program == outer.Name.Value && !order.neverRuns(call) {
 					runs = append(runs, order.runs(call, nil)...)
@@ -1552,6 +1681,32 @@ func (order *simpleScriptOrder) guardReboundBefore(file *syntax.File, name strin
 				return true
 			}
 		}
+	}
+	// In zsh, these special arrays replace aliases and function bodies.
+	// Treat an uncertain index as a possible spelling of the guard name.
+	tableRebind := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if tableRebind {
+			return false
+		}
+		assign, ok := node.(*syntax.Assign)
+		if !ok || !simpleGuardTableAssignRebinds(assign, name) || order.neverRuns(assign) {
+			return true
+		}
+		lexical := simpleChildShellScope(scopes, int(assign.Pos().Offset()))
+		for _, at := range order.runs(assign, nil) {
+			if lexical != nil && (at < int(lexical.Pos().Offset()) || at >= int(lexical.End().Offset())) {
+				continue
+			}
+			if affects(assign, at) {
+				tableRebind = true
+				break
+			}
+		}
+		return true
+	})
+	if tableRebind {
+		return true
 	}
 	return false
 }

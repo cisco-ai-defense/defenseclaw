@@ -13,10 +13,19 @@ func TestShellTailFunctionRunCertainty(t *testing.T) {
 		{"trap-before-reset", "T9", `a=("$USER"); f() { u=${a[0]}; }; trap f DEBUG; u=ordinary; ` + state(`$u`)},
 		{"single-call-before-reset", "", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; ` + state(`$u`)},
 		{"compound-eval-after-reset", "T9", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; eval 'echo x; f'; ` + state(`$u`)},
+		{"trap-option-after-reset", "T9", `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; trap -- f DEBUG; ` + state(`$u`)},
+		{"mapfile-callback-after-reset", "T9", `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; mapfile -C f -c 1 <<< x; ` + state(`$u`)},
+		{"uncertain-function-call", "T9", `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; n=$unknown; $n; ` + state(`$u`)},
 		{"readonly-failed-reset", "T9", "a=(\"$USER\"); u=${a[0]}; readonly u\nu=ordinary\n" + state(`$u`)},
+		{"declared-readonly-failed-reset", "T9", "a=(\"$USER\"); u=${a[0]}; declare -r u\nu=ordinary\n" + state(`$u`)},
 		{"fixed-reset", "", `a=("$USER"); u=${a[0]}; u=ordinary; ` + state(`$u`)},
 		{"bash-debugger-stdin", "T9", "bash --debugger <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
 		{"zsh-long-stdin", "T9", "zsh --no-globalrcs <<'EOF'\na=(\"$USER\")\n" + state(`${a[1]}`) + "\nEOF"},
+		{"zsh-noexec-stdin", "", "zsh --noexec <<'EOF'\na=(\"$USER\")\n" + state(`${a[1]}`) + "\nEOF"},
+		{"nameref-cluster", "T9", `a=("$USER"); declare -gn u='a[0]'; ` + state(`$u`)},
+		{"alias-multi-shopt", "T9", "shopt -s extglob expand_aliases\nalias w='sed -i s/a/b/'\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml"},
+		{"zsh-default-alias", "T9", "zsh -c 'alias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[1]}/.defenseclaw/config.yaml'"},
+		{"sh-default-alias", "T9", "sh -c 'alias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml'"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			if got := simpleUnmodeledBinding(row.command, true); got != row.want {
@@ -40,11 +49,33 @@ func TestShellTailGuardCertainty(t *testing.T) {
 		{"indexed-command-word", `x=eval; x[1]=:; $x 'false() { :; }'; if false; then w "$USER"; fi`, 1},
 		{"loop-command-word", `x=:; for x in eval; do :; done; $x 'false() { :; }'; if false; then w "$USER"; fi`, 1},
 		{"pattern-command-word", `touch eval; x='e*'; $x 'false() { :; }'; if false; then w "$USER"; fi`, 1},
+		{"nameref-command-word", `x=:; y=eval; declare -n x=y; $x 'false() { :; }'; if false; then w "$USER"; fi`, 1},
+		{"trap-action-rebind", `trap 'false() { :; }' DEBUG; if false; then w "$USER"; fi`, 1},
+		{"mapfile-callback-rebind", `mapfile -C 'false() { :; }' -c 1 <<< x; if false; then w "$USER"; fi`, 1},
+		{"alias-table-rebind", `aliases[false]=':'; if false; then w "$USER"; fi`, 1},
+		{"function-table-rebind", `functions[false]='false() { :; }'; if false; then w "$USER"; fi`, 1},
+		{"current-shell-temp-substitution", `x=${ false() { :; }; }; if false; then w "$USER"; fi`, 1},
+		{"current-shell-reply-substitution", `x=${| false() { :; }; }; if false; then w "$USER"; fi`, 1},
 		{"fixed-colon", `x=:; $x 'false() { :; }'; if false; then w "$USER"; fi`, 0},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			if got := len(simpleFunctionArgumentWriteReadings(writer+row.tail, "/r", 4)); got != row.want {
 				t.Errorf("projected=%d want=%d", got, row.want)
+			}
+		})
+	}
+}
+
+func TestShellTailNamerefClusterProjection(t *testing.T) {
+	for _, row := range []struct{ name, declaration string }{
+		{"combined-options", `declare -gn u='a[0]'`},
+		{"extra-spaces", `declare   -n u='a[0]'`},
+		{"typeset-options", `typeset -rn u='a[0]'`},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			script := `a=("$USER"); ` + row.declaration + `; sed -i s/a/b/ "/r/$u/.defenseclaw/config.yaml"`
+			if got := len(simpleNamerefWriteReadings(script, "/r", 4)); got != 1 {
+				t.Errorf("projected=%d want=1", got)
 			}
 		})
 	}

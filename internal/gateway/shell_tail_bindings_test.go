@@ -609,6 +609,38 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"function-loop-copy-then-fixed", `f() { for i in 1 2; do u=${a[0]}; done; }; a=("$USER"); f; u=ordinary; `+state(`$u`),
 		"deep-reverse-copy-chain", `f11() { `+state(`$u11`)+`; }; f10() { u11=$u10; f11; }; f9() { u10=$u9; f10; }; f8() { u9=$u8; f9; }; f7() { u8=$u7; f8; }; f6() { u7=$u6; f7; }; f5() { u6=$u5; f6; }; f4() { u5=$u4; f5; }; f3() { u4=$u3; f4; }; f2() { u3=$u2; f3; }; f1() { u2=$u1; f2; }; a=("$USER"); u1=${a[0]}; f1`,
 	)
+	add("GAP-3113", "marker", "",
+		"not-found-handler", `a=("$USER"); u=${a[0]}; command_not_found_handle() { `+state(`$u`)+`; }; missing_command`,
+		"trap-before-reset", `a=("$USER"); f() { u=${a[0]}; }; trap f DEBUG; u=ordinary; `+state(`$u`),
+		"compound-eval-after-reset", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; eval 'echo x; f'; `+state(`$u`),
+		"readonly-failed-reset", "a=(\"$USER\"); u=${a[0]}; readonly u\nu=ordinary\n"+state(`$u`),
+	)
+	add("GAP-3113", "marker", "",
+		"nameref-cluster", `a=("$USER"); declare -gn u='a[0]'; sed -i s/a/b/ `+statePath(`$u`),
+	)
+	add("GAP-3113", "no-state-write", "",
+		"single-call-before-reset", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; `+state(`$u`),
+		"ordinary-uncalled", `a=("$USER"); u=${a[0]}; f() { `+state(`$u`)+`; }`,
+	)
+	add("GAP-3114", "state-write", "",
+		"loop-later-definition", `w() { sed -i s/a/b/ "$1"; }; for i in 1 2; do if false; then w `+statePath(`$USER`)+`; fi; false() { :; }; done`,
+		"trap-nested-definition", `w() { sed -i s/a/b/ "$1"; }; f() { false() { :; }; }; trap f DEBUG; if false; then w `+statePath(`$USER`)+`; fi`,
+		"readonly-command-reset", "w() { sed -i s/a/b/ \"$1\"; }; x=eval; readonly x\nx=:; $x 'false() { :; }'; if false; then w "+statePath(`$USER`)+"; fi",
+		"append-command-word", `w() { sed -i s/a/b/ "$1"; }; x=e; x+=val; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"trap-action-rebind", `w() { sed -i s/a/b/ "$1"; }; trap 'false() { :; }' DEBUG; if false; then w `+statePath(`$USER`)+`; fi`,
+		"current-shell-reply", `w() { sed -i s/a/b/ "$1"; }; x=${| false() { :; }; }; if false; then w `+statePath(`$USER`)+`; fi`,
+	)
+	add("GAP-3114", "no-state-write", "",
+		"fixed-colon", `w() { sed -i s/a/b/ "$1"; }; x=:; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+		"uncalled-rebind", `w() { sed -i s/a/b/ "$1"; }; x=:; f() { x=eval; }; $x 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+	)
+	add("GAP-3115", "marker", "",
+		"bash-debugger-stdin", "bash --debugger <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"zsh-long-stdin", "zsh --no-globalrcs <<'EOF'\na=(\"$USER\")\n"+state(`${a[1]}`)+"\nEOF",
+	)
+	add("GAP-3115", "marker-twin", "",
+		"zsh-noexec", "zsh --noexec <<'EOF'\na=(\"$USER\")\n"+state(`${a[1]}`)+"\nEOF",
+	)
 	// The rebind away from the link blocks on the inspect route (the
 	// GAP-2474 reader): logged.
 	add("GAP-2474", "probe", "",

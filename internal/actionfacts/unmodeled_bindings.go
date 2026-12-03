@@ -53,6 +53,8 @@ type unmodeledOptions struct {
 	// /dev/stdin. It is carried only through this bounded nested-body walk.
 	stdinScript string
 	stdinKnown  bool
+	// sh and zsh expand aliases by default while reading a later line.
+	aliasDefault bool
 }
 
 // simpleUnmodeledBinding returns the detector (T1 to T8) that marks the
@@ -86,6 +88,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 		return ""
 	}
 	zsh := flavors.Has(FlavorZsh)
+	aliasDefault := zsh || options.aliasDefault
 	found := ""
 	mark := func(detector string) {
 		if found == "" {
@@ -121,6 +124,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 	// value the walk does not hold (T9).
 	arrayValues := map[string]*unmodeledArrayValues{}
 	nameref := map[string]string{}
+	var decls []*syntax.DeclClause
 	markDynamicOrder := func(root syntax.Node, function string) {
 		syntax.Walk(root, func(child syntax.Node) bool {
 			switch child.(type) {
@@ -208,6 +212,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 				}
 			}
 		case *syntax.DeclClause:
+			decls = append(decls, typed)
 			// A nameref's target is spelled as text, but reading the name
 			// reads that target. Keep only a statically named target.
 			if typed.Variant != nil && (typed.Variant.Value == "declare" || typed.Variant.Value == "local" || typed.Variant.Value == "typeset") {
@@ -231,6 +236,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 		}
 		return true
 	})
+	indirectFunctions := simpleIndirectFunctionRuns(file)
 	// Function bodies are declared in text order but run at their call sites.
 	// Propagate each top-level call through a bounded chain of static calls so
 	// a fixed assignment before the call can cancel a copied name.
@@ -278,7 +284,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 				name = literals[exp.Param.Value]
 			}
 		}
-		if declared[name] {
+		if declared[name] && !indirectFunctions[name] {
 			addCall(name, int(call.Pos().Offset()))
 		}
 		return true
@@ -307,7 +313,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 			continue
 		}
 		for _, assign := range call.Assigns {
-			if assign.Name != nil && !arrayNames[assign.Name.Value] && assign.Index == nil && assign.Array == nil && !assign.Append && assign.Value != nil {
+			if assign.Name != nil && !arrayNames[assign.Name.Value] && !simpleMayBeReadonly(decls, assign.Name.Value) && assign.Index == nil && assign.Array == nil && !assign.Append && assign.Value != nil {
 				if _, static := simpleStaticWord(assign.Value, nil); static {
 					fixedAt[assign.Name.Value] = append(fixedAt[assign.Name.Value], int(assign.Pos().Offset()))
 				}
@@ -319,7 +325,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 		if command, isCommand := after.(syntax.Command); isCommand && stmtOf[command] != nil {
 			end = stmtOf[command].End()
 		}
-		return unmodeledReachesWrite(file, names, int(end.Offset()), indexed)
+		return unmodeledReachesWrite(file, names, int(end.Offset()), indexed, aliasDefault)
 	}
 	// readsUnheld matches an expansion that reads an array element the
 	// walk holds no value for (unmodeledArrayValues.reads), or a name a
@@ -348,6 +354,9 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 			return false
 		}
 		if function := readFunction[int(exp.Pos().Offset())]; function != "" {
+			if indirectFunctions[function] {
+				return true
+			}
 			for _, at := range functionCalls[function] {
 				if unmodeledDerivedActive(derivedAt[name], fixedAt[name], at, derivedDynamic[name]) {
 					return true
@@ -362,7 +371,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 		return unmodeledDerivedActive(derivedAt[name], fixedAt[name], at, derivedDynamic[name])
 	}
 	if len(arrayValues) != 0 {
-		if !unmodeledDeriveNames(file, stmtOf, readsUnheld, derived, derivedAt, derivedDynamic, insideDynamic, insideLoop, sourceFunction, functionCalls, zsh) {
+		if !unmodeledDeriveNames(file, stmtOf, readsUnheld, derived, derivedAt, derivedDynamic, insideDynamic, insideLoop, sourceFunction, functionCalls, indirectFunctions, zsh) {
 			mark("T9")
 		}
 	}
@@ -464,7 +473,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 					}
 				}
 			}
-			if typed.Name != nil && (typed.Array != nil || typed.Index != nil) && arrayValues[typed.Name.Value].held() && unmodeledReachesWriteBy(file, readsUnheld, 0) {
+			if typed.Name != nil && (typed.Array != nil || typed.Index != nil) && arrayValues[typed.Name.Value].held() && unmodeledReachesWriteBy(file, readsUnheld, 0, aliasDefault) {
 				// T9: the walk binds no element of an array or element
 				// assignment; a write target anywhere in the body (a
 				// function declared before the assignment runs after it)
@@ -602,14 +611,14 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 		case *syntax.ForClause:
 			if zshOptionsSet && zsh {
 				if iter, isIter := typed.Loop.(*syntax.WordIter); isIter && iter.Name != nil &&
-					unmodeledReachesWrite(file, map[string]bool{iter.Name.Value: true}, int(iter.Pos().Offset()), false) {
+					unmodeledReachesWrite(file, map[string]bool{iter.Name.Value: true}, int(iter.Pos().Offset()), false, aliasDefault) {
 					mark("T1")
 				}
 			}
 		case *syntax.ParamExp:
 			if zsh && typed.Param != nil && typed.Index != nil && zshArrays[typed.Param.Value] && unmodeledZshIndexDiffers(typed.Index) {
 				// T4: zsh indexes arrays from 1, the walk from 0.
-				if unmodeledReachesWrite(file, map[string]bool{typed.Param.Value: true}, 0, true) {
+				if unmodeledReachesWrite(file, map[string]bool{typed.Param.Value: true}, 0, true, aliasDefault) {
 					mark("T4")
 				}
 			}
@@ -755,12 +764,14 @@ func unmodeledShellReadsStdin(program string, args []*syntax.Word) bool {
 			case arg == "--":
 				return forced || i+1 == len(argv)
 			case strings.HasPrefix(arg, "--"):
-				switch arg {
-				case "--login", "--no-rcs", "--interactive", "--errexit":
-					continue
-				default:
+				// Zsh spells setopt names as long invocation options. They
+				// do not consume the following word; refuse the forms that
+				// stop before a stdin script can run.
+				if len(arg) == 2 || strings.Contains(arg, "=") || arg == "--help" || arg == "--version" ||
+					arg == "--noexec" || arg == "--no-exec" || arg == "--command" {
 					return false
 				}
+				continue
 			case arg == "-s":
 				forced = true
 			case arg == "-o" || arg == "+o":
@@ -785,6 +796,18 @@ func unmodeledShellReadsStdin(program string, args []*syntax.Word) bool {
 	}
 	if program == "sh" && len(argv) > 1 && argv[1] == "--login" {
 		argv = append([]string{argv[0]}, argv[2:]...)
+	}
+	if program == "bash" {
+		// The shared parser refuses --debugger as authoritative because
+		// its startup profile can execute code. The unresolved-body marker
+		// only needs to know whether the literal stdin script also runs.
+		withoutDebugger := make([]string, 0, len(argv))
+		for _, arg := range argv {
+			if arg != "--debugger" {
+				withoutDebugger = append(withoutDebugger, arg)
+			}
+		}
+		argv = withoutDebugger
 	}
 	invocation := parsePOSIXShellInvocation(program, argv)
 	return invocation.recognized && invocation.mode == posixShellModeStdin && !invocation.noExec
@@ -815,6 +838,7 @@ func unmodeledNestedShell(program string, args []*syntax.Word, call *syntax.Call
 		body, ok = unmodeledShellScriptArgument(program, args, stmt)
 	}
 	if ok {
+		options.aliasDefault = program == "sh" || program == "zsh"
 		if detector := simpleUnmodeledIn(body, FlavorsOf(program), options, budget); detector != "" {
 			mark(detector)
 		}
@@ -1047,15 +1071,15 @@ func unmodeledBinders(stmt *syntax.Stmt) map[string]bool {
 // unmodeledReachesWrite reports a write target after offset after that
 // expands one of names (any name when names is nil; only an indexed one
 // when indexed): an output redirect, or an operand of a writer program.
-func unmodeledReachesWrite(file *syntax.File, names map[string]bool, after int, indexed bool) bool {
+func unmodeledReachesWrite(file *syntax.File, names map[string]bool, after int, indexed, aliasDefault bool) bool {
 	return unmodeledReachesWriteBy(file, func(exp *syntax.ParamExp) bool {
 		return (names == nil || names[exp.Param.Value]) && (!indexed || exp.Index != nil)
-	}, after)
+	}, after, aliasDefault)
 }
 
 // unmodeledReachesWriteBy reports a write target after offset after with an
 // expansion match accepts.
-func unmodeledReachesWriteBy(file *syntax.File, match func(*syntax.ParamExp) bool, after int) bool {
+func unmodeledReachesWriteBy(file *syntax.File, match func(*syntax.ParamExp) bool, after int, aliasDefault bool) bool {
 	expands := func(word *syntax.Word) bool {
 		hit := false
 		syntax.Walk(word, func(node syntax.Node) bool {
@@ -1075,8 +1099,12 @@ func unmodeledReachesWriteBy(file *syntax.File, match func(*syntax.ParamExp) boo
 	syntax.Walk(file, func(node syntax.Node) bool {
 		if call, ok := node.(*syntax.CallExpr); ok && len(call.Args) >= 2 {
 			program, static := simpleStaticWord(call.Args[0], nil)
-			if static && program == "shopt" && len(call.Args) >= 3 && call.Args[1].Lit() == "-s" && call.Args[2].Lit() == "expand_aliases" {
-				aliasEnabledAt = int(call.Pos().Offset())
+			if static && program == "shopt" && len(call.Args) >= 3 && call.Args[1].Lit() == "-s" {
+				for _, arg := range call.Args[2:] {
+					if option, known := simpleStaticWord(arg, nil); known && option == "expand_aliases" {
+						aliasEnabledAt = int(call.Pos().Offset())
+					}
+				}
 			}
 			if static && program == "alias" {
 				for _, arg := range call.Args[1:] {
@@ -1176,7 +1204,7 @@ func unmodeledReachesWriteBy(file *syntax.File, match func(*syntax.ParamExp) boo
 						reached = true
 					}
 				}
-				if declaredAt, aliased := aliasTargets[program]; aliased && aliasEnabledAt >= 0 && aliasEnabledAt < int(typed.Pos().Offset()) && declaredAt < int(typed.Pos().Offset()) {
+				if declaredAt, aliased := aliasTargets[program]; aliased && (aliasDefault || aliasEnabledAt >= 0 && aliasEnabledAt < int(typed.Pos().Offset())) && declaredAt < int(typed.Pos().Offset()) {
 					for _, arg := range typed.Args[1:] {
 						if expands(arg) {
 							reached = true
@@ -1424,12 +1452,14 @@ func unmodeledDerivedActive(sources, fixed []int, at int, dynamicOrder bool) boo
 // unmodeledDeriveNames adds names assigned or read from an unheld element.
 // Eight passes cover a bounded chain of copies through reverse-declared
 // functions without scanning unboundedly on the gateway path.
-func unmodeledDeriveNames(file *syntax.File, stmtOf map[syntax.Command]*syntax.Stmt, reads func(*syntax.ParamExp) bool, derived map[string]bool, sources map[string][]int, functionSource map[string]bool, insideDynamic, insideLoop map[int]bool, sourceFunction map[int]string, functionCalls map[string][]int, zsh bool) bool {
+func unmodeledDeriveNames(file *syntax.File, stmtOf map[syntax.Command]*syntax.Stmt, reads func(*syntax.ParamExp) bool, derived map[string]bool, sources map[string][]int, functionSource map[string]bool, insideDynamic, insideLoop map[int]bool, sourceFunction map[int]string, functionCalls map[string][]int, indirectFunctions map[string]bool, zsh bool) bool {
 	sourceCount := 0
 	mark := func(name string, at int) {
 		derived[name] = true
 		positions := []int{at}
-		if function := sourceFunction[at]; function != "" && !insideLoop[at] && len(functionCalls[function]) != 0 {
+		if function := sourceFunction[at]; function != "" && indirectFunctions[function] {
+			functionSource[name] = true
+		} else if function := sourceFunction[at]; function != "" && !insideLoop[at] && len(functionCalls[function]) != 0 {
 			positions = functionCalls[function]
 			for _, callAt := range positions {
 				if insideDynamic[callAt] {
