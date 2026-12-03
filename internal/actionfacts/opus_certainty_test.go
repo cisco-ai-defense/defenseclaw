@@ -1,0 +1,51 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package actionfacts
+
+import "testing"
+
+func TestShellTailFunctionRunCertainty(t *testing.T) {
+	state := func(word string) string { return "sed -i s/a/b/ /r/" + word + "/.defenseclaw/config.yaml" }
+	for _, row := range []struct{ name, want, command string }{
+		{"not-found-handler", "T9", `a=("$USER"); u=${a[0]}; command_not_found_handle() { ` + state(`$u`) + `; }; missing_command`},
+		{"ordinary-uncalled", "", `a=("$USER"); u=${a[0]}; f() { ` + state(`$u`) + `; }`},
+		{"trap-before-reset", "T9", `a=("$USER"); f() { u=${a[0]}; }; trap f DEBUG; u=ordinary; ` + state(`$u`)},
+		{"single-call-before-reset", "", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; ` + state(`$u`)},
+		{"compound-eval-after-reset", "T9", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; eval 'echo x; f'; ` + state(`$u`)},
+		{"readonly-failed-reset", "T9", "a=(\"$USER\"); u=${a[0]}; readonly u\nu=ordinary\n" + state(`$u`)},
+		{"fixed-reset", "", `a=("$USER"); u=${a[0]}; u=ordinary; ` + state(`$u`)},
+		{"bash-debugger-stdin", "T9", "bash --debugger <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"zsh-long-stdin", "T9", "zsh --no-globalrcs <<'EOF'\na=(\"$USER\")\n" + state(`${a[1]}`) + "\nEOF"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			if got := simpleUnmodeledBinding(row.command, true); got != row.want {
+				t.Errorf("marker=%q want=%q", got, row.want)
+			}
+		})
+	}
+}
+
+func TestShellTailGuardCertainty(t *testing.T) {
+	const writer = `w() { sed -i s/a/b/ "/r/$1/.defenseclaw/config.yaml"; }; `
+	for _, row := range []struct {
+		name, tail string
+		want       int
+	}{
+		{"loop-later-definition", `for i in 1 2; do if false; then w "$USER"; fi; false() { :; }; done`, 1},
+		{"trap-nested-definition", `f() { false() { :; }; }; trap f DEBUG; if false; then w "$USER"; fi`, 1},
+		{"dynamic-nested-definition", `f() { false() { :; }; }; x=f; $x; if false; then w "$USER"; fi`, 1},
+		{"readonly-failed-reset", "x=eval; readonly x\nx=:; $x 'false() { :; }'; if false; then w \"$USER\"; fi", 1},
+		{"append-command-word", `x=e; x+=val; $x 'false() { :; }'; if false; then w "$USER"; fi`, 1},
+		{"indexed-command-word", `x=eval; x[1]=:; $x 'false() { :; }'; if false; then w "$USER"; fi`, 1},
+		{"loop-command-word", `x=:; for x in eval; do :; done; $x 'false() { :; }'; if false; then w "$USER"; fi`, 1},
+		{"pattern-command-word", `touch eval; x='e*'; $x 'false() { :; }'; if false; then w "$USER"; fi`, 1},
+		{"fixed-colon", `x=:; $x 'false() { :; }'; if false; then w "$USER"; fi`, 0},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			if got := len(simpleFunctionArgumentWriteReadings(writer+row.tail, "/r", 4)); got != row.want {
+				t.Errorf("projected=%d want=%d", got, row.want)
+			}
+		})
+	}
+}
