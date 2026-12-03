@@ -171,6 +171,28 @@ class GradeTest(unittest.TestCase):
         self.assertIn("base.rows: missing result cells: corpus/a/ctl|managed|hook-cc", result.stderr)
         self.assertEqual(files, {})
 
+    def test_expected_group_without_valid_cells_fails(self):
+        # A group with no cells would let its cases pass coverage with no
+        # result cell checked.
+        cases = [case("a/ctl", "control"), case("a/b", "benign-control", exp="allow")]
+        rows = {"a/ctl": "block high X", "a/b": "allow NONE "}
+        good = {"keys": ["corpus/a/ctl"], "cells": [["default", "hook-cc"]]}
+        for name, cells in [
+            ("no cells", []),
+            ("duplicate cell", [["default", "hook-cc"], ["default", "hook-cc"]]),
+            ("unknown tier", [["nightly", "hook-cc"]]),
+            ("empty route", [["default", ""]]),
+        ]:
+            with self.subTest(name=name):
+                expected = [good, {"keys": ["corpus/a/b"], "cells": cells}]
+                result, files = self.invoke_grader(cases, rows, expected=expected)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(
+                    "c.expected.json: invalid expected matrix: a group must have unique, valid tier and route pairs",
+                    result.stderr,
+                )
+                self.assertEqual(files, {})
+
     def test_malformed_result_diagnostic_names_file_and_line(self):
         cases = [case("a/ctl", "control")]
         rows = "corpus/a/ctl|default|hook-cc|block high X\n\nbroken\n"
