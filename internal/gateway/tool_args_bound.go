@@ -70,34 +70,27 @@ func overBoundToolArgsFindings(ctx context.Context, action trustedActionRequest,
 		twin.LegacyText = string(projection)
 		twin.guestMemo, twin.conflictSource = nil, nil
 		findings = withOverLimitTwinFindings(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient))
-		type requestView struct {
-			request trustedActionRequest
-			params  bool
-		}
-		views := []requestView{{twin, false}, {twin, true}}
-		// Keep the params command independent of a harmless sibling after
-		// the projection drops padding inside params.
-		if standalone, ok := paramsStandaloneRequest(twin); ok {
-			views = append(views, requestView{standalone, true})
-		}
-		// Match the in-bounds reader's precedence when two readings name
-		// the same advisory rule slot.
-		for _, view := range views {
-			if windowsTwin, ok := genericTextWindowsTwinRequestView(view.request, view.params); ok {
-				// The bounded text has the same PowerShell reading as an
-				// in-bounds generic call on a Windows hook host. Keep only
-				// what that reading proves.
-				findings = withOverLimitTwinFindings(findings, genericTextWindowsTwinProven(trustedToolCallFindings(ctx, windowsTwin, mcpServer, secureClient)))
-			}
-		}
-		for _, view := range views {
-			if text, ok := argvTextTwinRequestView(view.request, view.params); ok {
+		readViews := func(view trustedActionRequest, paramsView bool) {
+			if text, ok := argvTextTwinRequestView(view, paramsView); ok {
 				// A projection whose command is a word list or is given in a
 				// params object is judged as its text too, as the call inside
 				// the bounds is (trustedToolCallFindings). The call takes the
 				// mark of what only that text proves (rel-1-0-10:GAP-2543).
 				findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, text, mcpServer, secureClient), action.EnforcementCapable)
 			}
+			if windowsTwin, ok := genericTextWindowsTwinRequestView(view, paramsView); ok {
+				// The bounded text has the same PowerShell reading as an
+				// in-bounds generic call on a Windows hook host. Keep only
+				// what that reading proves.
+				findings = withOverLimitTwinFindings(findings, genericTextWindowsTwinProven(trustedToolCallFindings(ctx, windowsTwin, mcpServer, secureClient)))
+			}
+		}
+		readViews(twin, false)
+		readViews(twin, true)
+		// Keep the params command independent of a harmless sibling after
+		// the projection drops padding inside params.
+		if standalone, ok := paramsStandaloneRequest(twin); ok {
+			readViews(standalone, true)
 		}
 	}
 	if !unread {
