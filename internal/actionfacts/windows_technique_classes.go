@@ -119,7 +119,7 @@ func windowsAttackToolName(program string) bool {
 // OpenClaw), which consumes unquoted backslashes. Read only syntactically
 // Windows-specific heads from the original bounded text. An ordinary Bash
 // command containing a listed name later in its text is not an invocation.
-var windowsAttackAssignment = regexp.MustCompile(`(?i)^(?:\[[a-z][a-z0-9.]*\]\s*)?\$[a-z_][a-z0-9_]*\s*(?:\+?=)\s*`)
+var windowsAttackAssignment = regexp.MustCompile(`(?i)^(?:\[[a-z][a-z0-9.]*\]\s*)?\$[a-z_][a-z0-9_]*(?::[a-z_][a-z0-9_]*)?\s*(?:\+?=)\s*`)
 
 func windowsAttackToolPowerShellReading(input Input) bool {
 	source := shellCommandText(input)
@@ -152,14 +152,18 @@ func windowsAttackToolPowerShellHead(source string) bool {
 	if source == "" {
 		return false
 	}
-	allowQuoted := false
-	switch {
-	case strings.HasPrefix(source, "& "):
-		// The general reader leaves an unquoted call target opaque.
-		source = strings.TrimSpace(source[1:])
-		allowQuoted = true
-	case windowsAttackAssignment.MatchString(source):
+	assigned := windowsAttackAssignment.MatchString(source)
+	if assigned {
 		source = source[len(windowsAttackAssignment.FindString(source)):]
+		source = strings.TrimSpace(source)
+	}
+	allowQuoted := strings.HasPrefix(source, "&") && !strings.HasPrefix(source, "&&")
+	switch {
+	case allowQuoted:
+		// The general reader leaves a call target opaque.
+		source = strings.TrimSpace(source[1:])
+	case assigned:
+		// An assignment executes an unquoted command on its right side.
 	case strings.ContainsRune(strings.Fields(source)[0], '\\'):
 		// A folder or module qualified executable keeps its Windows spelling.
 	default:
