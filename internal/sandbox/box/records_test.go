@@ -124,3 +124,32 @@ func TestBoxRecordStoreUnavailableWhenDirectoryIsNotPrivate(t *testing.T) {
 		t.Fatalf("unsafe records directory did not hold all names: %+v", loaded)
 	}
 }
+
+func TestBoxRecordStoreRefusesInvalidSaveWithoutWriting(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*record)
+	}{
+		{"invalid-id", func(r *record) { r.ID = "other" }},
+		{"invalid-harness", func(r *record) { r.Harness = "other" }},
+		{"relative-project", func(r *record) { r.Project = "relative" }},
+		{"invalid-tier", func(r *record) { r.Tier = "admin" }},
+		{"ready-without-start", func(r *record) { r.Phase = "ready" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testRecordStore(t)
+			r := testRecord("alpha", "bx-000000000001")
+			tc.change(r)
+			if err := s.save(r); err == nil {
+				t.Fatal("invalid Box record was saved")
+			}
+			path, err := s.path(r.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				t.Fatalf("invalid record was written: %v", err)
+			}
+		})
+	}
+}

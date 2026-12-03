@@ -42,3 +42,24 @@ func TestBoxRecordStoreRefusesLinkedDirectoryAndRecord(t *testing.T) {
 		t.Fatalf("linked records directory did not hold every name: %+v", loaded)
 	}
 }
+
+func TestBoxRecordStoreRefusesSaveIntoPublicDirectory(t *testing.T) {
+	s := testRecordStore(t)
+	if err := os.Mkdir(s.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(s.dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(s.dir, 0o700) })
+	path, err := s.path("beta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.save(testRecord("beta", "bx-000000000002")); err == nil {
+		t.Fatal("save accepted a public records directory")
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatalf("save wrote a record into a public directory: %v", err)
+	}
+}

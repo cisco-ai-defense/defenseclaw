@@ -97,6 +97,9 @@ func TestBoxSetupRecoveryResumesPartlyRemovedSet(t *testing.T) {
 				t.Fatalf("partial deletion of %s blocked second recovery: recovered=%t err=%v", tc.name, recovered, err)
 			}
 			assertRestored(t, in, tc.prior, "binary")
+			if _, err := os.Lstat(j.DiscardDir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("recovery left its discard directory behind: %v", err)
+			}
 			if _, err := os.Lstat(in.StageDir); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("stage remains after second recovery: %v", err)
 			}
