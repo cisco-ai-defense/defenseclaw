@@ -260,6 +260,49 @@ func TestRouteOnlyUnmatchedHasNoRouterHeader(t *testing.T) {
 	}
 }
 
+func TestRouteOnlyUnroutableAPIHasNoRouterHeader(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(strconv.FormatBool(stream), func(t *testing.T) {
+			f := newRouteOnlyFixture(t)
+			f.origNonStream = !stream
+			body := messagesBody("hello there")
+			body["stream"] = stream
+			rec := f.post(t, "/r/claudecode/v1/messages/count_tokens", body, nil)
+			if rec.Code != http.StatusOK || atomic.LoadInt32(&f.origHits) != 1 || atomic.LoadInt32(&f.altHits) != 0 {
+				t.Fatalf("unroutable API: status=%d original=%d routed=%d", rec.Code, f.origHits, f.altHits)
+			}
+			if got := rec.Header().Values("X-Semantic-Router"); len(got) != 0 {
+				t.Fatalf("unroutable API response header = %q, want none", got)
+			}
+			if got := strings.Contains(rec.Header().Get("Content-Type"), "event-stream"); got != stream {
+				t.Fatalf("response stream=%v, want %v", got, stream)
+			}
+		})
+	}
+}
+
+func TestRouteOnlyUnmatchedPreservesUpstreamRouterHeader(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(strconv.FormatBool(stream), func(t *testing.T) {
+			f := newRouteOnlyFixture(t)
+			f.origNonStream = !stream
+			f.origRouterHeader = "upstream-value"
+			body := messagesBody("hello there")
+			body["stream"] = stream
+			rec := f.post(t, "/r/claudecode/v1/messages", body, nil)
+			if rec.Code != http.StatusOK || atomic.LoadInt32(&f.origHits) != 1 || atomic.LoadInt32(&f.altHits) != 0 {
+				t.Fatalf("unmatched: status=%d original=%d routed=%d", rec.Code, f.origHits, f.altHits)
+			}
+			if got := rec.Header().Values("X-Semantic-Router"); !slices.Equal(got, []string{"upstream-value"}) {
+				t.Fatalf("unmatched upstream router header = %q, want [upstream-value]", got)
+			}
+			if got := strings.Contains(rec.Header().Get("Content-Type"), "event-stream"); got != stream {
+				t.Fatalf("response stream=%v, want %v", got, stream)
+			}
+		})
+	}
+}
+
 func TestRouteOnlyUnroutedDecisionsHaveNoRouterHeader(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
