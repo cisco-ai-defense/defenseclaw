@@ -443,6 +443,51 @@ func actionExecRebindsOutputMode(file *syntax.File, home string, read *syntax.St
 	if file == nil || read == nil {
 		return false
 	}
+	readStart := int(read.Pos().Offset())
+	// A literal false/true shell condition is safe to fold only while the
+	// command has not changed what those builtin names mean. If it might
+	// have, keep both branches in the conservative descriptor trace.
+	truthMayBeRebound := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if node == nil {
+			return true
+		}
+		if truthMayBeRebound || int(node.Pos().Offset()) >= readStart {
+			return false
+		}
+		switch node := node.(type) {
+		case *syntax.FuncDecl:
+			if node.Name != nil && (node.Name.Value == "true" || node.Name.Value == "false" || node.Name.Value == ":") {
+				truthMayBeRebound = true
+			}
+		case *syntax.CallExpr:
+			if len(node.Args) == 0 {
+				break
+			}
+			program, known := staticProgramWord(node.Args[0], home)
+			if !known {
+				truthMayBeRebound = true
+				break
+			}
+			switch programBase(program) {
+			case "alias", "enable", "eval", "source", ".":
+				truthMayBeRebound = true
+			case "command", "builtin":
+				for _, arg := range node.Args[1:] {
+					word, fixed := StaticWord(arg, home)
+					if !fixed {
+						truthMayBeRebound = true
+						break
+					}
+					switch word {
+					case "alias", "enable", "eval", "source", ".":
+						truthMayBeRebound = true
+					}
+				}
+			}
+		}
+		return !truthMayBeRebound
+	})
 	// Shell descriptor spellings are decimal numbers: 03 and 3 refer to
 	// the same descriptor. Leave dynamic and named descriptors unchanged.
 	canonicalFD := func(fd string) string {
@@ -531,19 +576,40 @@ func actionExecRebindsOutputMode(file *syntax.File, home string, read *syntax.St
 		}
 	}
 	var execs []*syntax.Stmt
-	readStart := int(read.Pos().Offset())
 	var visit func(syntax.Node) bool
 	visit = func(node syntax.Node) bool {
 		switch scope := node.(type) {
 		case *syntax.Subshell, *syntax.CmdSubst, *syntax.ProcSubst:
 			// Its exec cannot rebind this shell's later output.
 			return false
+		case *syntax.IfClause:
+			if !truthMayBeRebound {
+				if truth, known := loopWriterLiteralTruth(scope.Cond); known {
+					if truth {
+						for _, stmt := range scope.Then {
+							syntax.Walk(stmt, visit)
+						}
+					} else if scope.Else != nil {
+						syntax.Walk(scope.Else, visit)
+					}
+					return false
+				}
+			}
 		case *syntax.BinaryCmd:
 			if scope.Op == syntax.Pipe || scope.Op == syntax.PipeAll {
 				// The first stages run in child shells. The last may run
 				// here (bash lastpipe, zsh and ksh), so follow only Y.
 				syntax.Walk(scope.Y, visit)
 				return false
+			}
+			if !truthMayBeRebound {
+				if truth, known := loopWriterLiteralTruth([]*syntax.Stmt{scope.X}); known &&
+					(scope.Op == syntax.AndStmt && !truth || scope.Op == syntax.OrStmt && truth) {
+					// The right side cannot execute, so its exec cannot
+					// change the later reader's descriptors.
+					syntax.Walk(scope.X, visit)
+					return false
+				}
 			}
 		}
 		stmt, ok := node.(*syntax.Stmt)
