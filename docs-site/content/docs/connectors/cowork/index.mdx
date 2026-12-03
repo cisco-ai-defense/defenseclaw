@@ -36,7 +36,7 @@ These parts of Cowork support are Preview: they are available but may change.
 | Where the shell runs | `mcp__workspace__bash` runs in the Cowork Linux VM, also when the computer runs Windows. Each Cowork session is its own Linux user in that VM. |
 | Where web fetch runs | `mcp__workspace__web_fetch` runs on Anthropic's side, not in the VM and not on your computer. |
 | Whether a deny holds | A `PreToolUse` deny is honored for a VM shell command and for a computer-side file write: neither runs. |
-| What the VM can reach | Nothing on your computer, `127.0.0.1` included. Outbound traffic goes through Anthropic's proxy, which enforces an allowlist. |
+| What the VM can reach | By default nothing on your computer: `127.0.0.1` in the VM is the VM itself. In third-party mode outbound traffic goes through Claude Desktop's own proxy on your computer, which enforces the allowed hosts (`coworkEgressAllowedHosts`). An allowed host that names your computer's address, or a service on it, is reachable from the VM. |
 | Where Cowork reads hooks | Not from `~/.claude/settings.json`. It reads Claude Code machine policy (managed settings) and the plugins of your Claude account. |
 
 ## What DefenseClaw inspects and can block
@@ -250,7 +250,7 @@ enterprise:
 ```
 
 - On Windows the lock is Preview.
-- Claude Desktop installs an organization plugin only when its `.claude-plugin/plugin.json` sets `"installationPreference": "required"`. Without it the plugin is only listed as available, and its hooks never run under either value.
+- Claude Desktop installs an organization plugin by the `installationPreference` of its marketplace entry in Desktop's `allowedPluginMarketplaces` setting: `required` or `auto_install` installs it, and `available` or no value only lists it. `required` and `auto_install` need a pinned source: a full 40-character commit SHA in `ref` for a git or GitHub marketplace, or `manifestSha256` for a URL; without it Desktop shows the plugin as available. An `installationPreference` in the plugin's own `plugin.json` has no effect. A plugin that is only listed runs no hooks. Hooks of an installed organization plugin under either value are **Preview**.
 - The lock does not change Cowork's own confinement, such as its built-in folder-scoping hook.
 
 ### The engine build
@@ -274,7 +274,7 @@ Claude Desktop keeps the engine in the user's own data folder, under `claude-cod
 | Hook decision telemetry | The attribute `defenseclaw.agent.surface` is `cowork`. It is absent for a terminal call |
 | Gateway health | `connectors[name=claudecode].surfaces.cowork` with `requests`, `last_activity_at` and `last_session_start_at`. It appears after the first Cowork call |
 | AI Discovery | Claude Desktop, whether Cowork is set up on the machine, the engine version, the VM bundle and its size, and the Cowork plugin names. See [AI Discovery](/docs/ai-discovery) |
-| Cowork's own window | No DefenseClaw hook warning or notice. A block shows in the model's reply, and an ask shows Cowork's own card ([Approval prompts](#approval-prompts)). Check `defenseclaw status`, `defenseclaw doctor` or the TUI instead |
+| Cowork's own window | No DefenseClaw hook warning or notice for a call that runs. A block's message shows in the model's reply and in the expanded tool call's error, and an ask shows Cowork's own card ([Approval prompts](#approval-prompts)). Check `defenseclaw status`, `defenseclaw doctor` or the TUI instead |
 
 In the example below, an administrator deny rule blocked a shell command in a Cowork task on a managed Windows computer. Cowork's window shows no notice from DefenseClaw. The block shows in the model's reply, which names the rule.
 
@@ -316,7 +316,7 @@ The hook route sees a tool call before it runs, not what happens inside the Cowo
 | Detection gaps | No built-in rule flags JavaScript that exfiltrates data, such as `fetch(url + document.cookie)` in `javascript_tool`, or a download-and-execute instruction in a scheduled task prompt |
 | Secrets in tool results | A secret in a file Cowork reads, such as a key in a `.env` file, is detected and recorded after the read, not prevented, in action mode too. The model is told the rule, never the value. To prevent the read, block it at `PreToolUse` with a path rule: see [Secrets in tool results](/docs/connectors/claudecode#secrets-in-tool-results) |
 | Gateway outage | The hook follows the Claude Code connector's fail mode. On a managed computer that is closed by default: with the gateway service stopped, Cowork blocks the prompt with `enterprise_managed_gateway_not_running`. See [Fail modes](/docs/reference/fail-modes) |
-| Notices | Claude Desktop does not show DefenseClaw's hook warnings or notices in its window, reply, tool details or a banner. See DefenseClaw's state with `defenseclaw status` or `defenseclaw doctor` (the gateway and the Cowork row), in the TUI, and in `~/.defenseclaw/logs/hook-failures.jsonl`. Outage behavior is in the [capability matrix](/docs/connectors/capability-matrix#gateway-outage) |
+| Notices | Claude Desktop shows no DefenseClaw hook warning or notice for a call that runs, in its window, reply, tool details or a banner. A block's message shows in the model's reply and in the expanded tool call's error. See DefenseClaw's state with `defenseclaw status` or `defenseclaw doctor` (the gateway and the Cowork row), in the TUI, and in `~/.defenseclaw/logs/hook-failures.jsonl`. Outage behavior is in the [capability matrix](/docs/connectors/capability-matrix#gateway-outage) |
 
 ## See also
 

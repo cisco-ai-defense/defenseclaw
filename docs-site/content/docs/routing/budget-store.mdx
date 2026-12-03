@@ -106,7 +106,7 @@ routing:
 
 ## Check it worked
 
-On a device, `defenseclaw routing budgets list` says whether each budget reads the fleet spend or this device only. `defenseclaw doctor` reports a store that is down or refusing.
+On a device, `defenseclaw routing budgets list` shows each budget's seed. While the store answers it says `seeded` and the spend is the fleet total. While the store is down or refusing it says `seeded (stale: ...)` with the reason, for example `budget store unreachable`, and the spend counts this device only.
 
 ## Manage devices
 
@@ -147,7 +147,7 @@ Budget ids and connector names reach the store as they are, so do not put a pers
 - **Cap at midnight.** The cap counts per UTC day of the spend. Yesterday's spend can still grow for a day, so just after midnight a device can add up to two caps within a few hours.
 - **Per-device limits.** One device may run at most 16 gateway processes at once, store spend from at most 64 gateway processes a day, and use at most 64 connector names a day beyond its credential's keys.
 - **Offline devices.** Spend made while a device cannot reach the store for more than a day counts on that device only; it never reaches the fleet total.
-- **Store down or refusing.** Budgets keep counting this device only. `defenseclaw routing budgets list` and `doctor` say so, and the fleet total comes back when the store answers.
+- **Store down or refusing.** Budgets keep counting this device only. `defenseclaw routing budgets list` says so in each budget's seed, and the fleet total comes back when the store answers.
 - **Missing budgets.** The store must know every group and connector budget. When its config lacks one, devices count their own spend and `defenseclaw routing budgets list` names the missing budget.
 - **Unnamed users.** A user the device's credential does not name, or with no verified SID or UPN, is counted on that device only.
 - **Turning it on mid-period.** Per-user, group and named-user budgets start again on each device.

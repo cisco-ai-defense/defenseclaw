@@ -168,7 +168,7 @@ What still blocks with `open`:
 On Windows, a change of fail mode reaches signed-out and disconnected users as follows:
 
 - A switch to `open` reaches them at their next sign-in, when the guardian re-renders their hooks. Until then they keep fail-closed hooks.
-- A switch back to `closed` re-renders their hooks right away, under their session or a Windows S4U logon. If Windows refuses the S4U logon, as it does for a Microsoft Entra ID (Preview) account, that user's hooks stay `open` until their next sign-in; `enterprise hooks status` names them. The change still applies to every other user, and `ensure` does not roll back.
+- A switch back to `closed` re-renders their hooks right away, under their session or a Windows S4U logon. If Windows gives no S4U logon for the account, as for a Microsoft Entra ID (Preview) account or a domain account whose domain controller does not support it, that user's hooks stay `open` until their next sign-in, and `enterprise windows status` shows `guardian_repair_pending` for that account's connectors. The change still applies to every other user, and `ensure` does not roll back.
 
 The exact boundary is in [Fail modes](/docs/reference/fail-modes#refusals-that-ignore-the-fail-mode).
 
