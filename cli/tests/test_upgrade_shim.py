@@ -1328,7 +1328,7 @@ def test_an_installer_that_cannot_start_is_an_error_not_a_traceback(
 @pytest.mark.parametrize("connector", ["claude-code", "codex"])
 def test_upgrade_source_refuses_wrong_sandbox_shape(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: int, wrong: str,
-    valid: str, enterprise: bool, tier: str, connector: str,
+    valid: str, enterprise: bool, tier: str, connector: str, capsys: pytest.CaptureFixture[str],
 ) -> None:
     config = tmp_path / "config.yaml"
     prefix = "enterprise:\n  " if enterprise else ""
@@ -1344,6 +1344,11 @@ def test_upgrade_source_refuses_wrong_sandbox_shape(
         if block == wrong:
             with pytest.raises(upgrade_shim.ShimError, match="config migrate|openshell|sandbox"):
                 upgrade_shim.release_source()
+            monkeypatch.setattr(upgrade_shim, "_download", lambda *_a, **_k: pytest.fail("download from refused config"))
+            assert upgrade_shim.run(["upgrade", "--yes", "--version", "1.0.12"]) == 1
+            err = capsys.readouterr().err
+            assert "Nothing was changed." in err
+            assert source not in err
         else:
             assert upgrade_shim.release_source() == source
 
