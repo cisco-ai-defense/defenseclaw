@@ -490,7 +490,7 @@ func actionCopyKeepsSourceParents(args []*syntax.Word, home string) bool {
 
 // actionExecWithNoProgram reports the words of an exec that runs no program:
 // exec, through command [-p] and builtin, with only its options (-c, -l,
-// -a NAME, --) after it.
+// -a NAME or -aNAME, in any cluster, and a last --) after it.
 func actionExecWithNoProgram(args []*syntax.Word, home string) bool {
 	words, static := actionStaticWords(args, home)
 	if !static {
@@ -504,15 +504,29 @@ func actionExecWithNoProgram(args []*syntax.Word, home string) bool {
 		return false
 	}
 	for at++; at < len(words); at++ {
-		switch words[at] {
-		case "--", "-c", "-l", "-cl", "-lc":
-		case "-a":
-			at++
-		default:
+		word := words[at]
+		if word == "--" {
+			return at == len(words)-1
+		}
+		if len(word) < 2 || word[0] != '-' {
 			return false
 		}
+		// A flag cluster: -c, -l, and -a NAME, the name attached (-aName,
+		// -caName) or the next word (rel-1-0-10:GAP-2950).
+		for i := 1; i < len(word); i++ {
+			switch word[i] {
+			case 'c', 'l':
+			case 'a':
+				if i == len(word)-1 {
+					at++
+				}
+				i = len(word)
+			default:
+				return false
+			}
+		}
 	}
-	return true
+	return at <= len(words)
 }
 
 // outputIntoFile reports an output redirect onto anything but /dev/null or

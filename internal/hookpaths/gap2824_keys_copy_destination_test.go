@@ -19,8 +19,8 @@ import (
 // system folder (cron, sudoers, systemd), a fifo, or a link or linked
 // folder to one keeps the block it had before the excuse
 // (rel-1-0-10:GAP-2824). An exec that rebinds the output for the rest,
-// with options, through command or builtin, or read-write (<>), keeps it
-// too (GAP-2825), and so does a write in a nested shell beside a copy
+// with options (an attached -aNAME too, GAP-2950), through command or
+// builtin, or read-write (<>), keeps it too (GAP-2825), and so does a write in a nested shell beside a copy
 // (GAP-2826) and a cp --parents copy, which lands under the source's .ssh
 // folder (GAP-2937); copies onto plain files, in the cwd, through a linked
 // plain folder or in the temporary folder, stay allowed, and so does a read
@@ -85,6 +85,9 @@ func TestGAP2824KeysCopyOnlyOntoAPlainFile(t *testing.T) {
 		"exec 1<>f.txt; cat KEYS",
 		"exec -- >f.txt; cat KEYS",
 		"exec -c >f.txt; cat KEYS",
+		"exec -aName >f.txt; cat KEYS",
+		"exec -caName >f.txt; cat KEYS",
+		"exec -la name >f.txt; cat KEYS",
 		"command exec >f.txt; cat KEYS",
 		"builtin exec >f.txt; cat KEYS",
 		"cp KEYS backup.pub; sh -c 'echo x > f.txt'",
