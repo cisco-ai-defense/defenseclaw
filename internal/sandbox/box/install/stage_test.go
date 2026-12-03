@@ -23,6 +23,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -108,6 +109,11 @@ func TestExtractPinnedFailsClosedOnArchiveMembers(t *testing.T) {
 			dir := t.TempDir()
 			if err := extractPinned(path, dir, pin); err == nil {
 				t.Fatal("unsafe archive accepted")
+			} else if tc.name == "changed hash" {
+				var pinErr *PinFailure
+				if !errors.As(err, &pinErr) || pinErr.Archive || pinErr.Artifact != "box" {
+					t.Fatalf("binary pin failure = %v, want named binary", err)
+				}
 			}
 		})
 	}
@@ -127,6 +133,10 @@ func TestStageRejectsUnpinnedTarballBeforePublishing(t *testing.T) {
 	_, err := Stage(context.Background(), data, "linux", "amd64", staticTransport{body: []byte("changed")})
 	if err == nil || !strings.Contains(err.Error(), "tarball SHA-256 pin failed") {
 		t.Fatalf("stage = %v", err)
+	}
+	var pinErr *PinFailure
+	if !errors.As(err, &pinErr) || !pinErr.Archive || pinErr.Artifact != "Linux tarball" {
+		t.Fatalf("archive pin failure = %v, want named archive", err)
 	}
 	entries, err := os.ReadDir(filepath.Join(data, "sandbox"))
 	if err != nil || len(entries) != 0 {
@@ -151,6 +161,11 @@ func TestPinnedBinaryRejectsChangedBytesAndUnknownInputs(t *testing.T) {
 		for _, name := range []string{"box", "strands-box-contain-trampoline", "strands-box-sock-alias"} {
 			if err := PinnedBinary(path, "linux", arch, name); err == nil || !strings.Contains(err.Error(), "SHA-256 pin failed") {
 				t.Errorf("%s/%s changed bytes = %v", arch, name, err)
+			} else {
+				var pinErr *PinFailure
+				if !errors.As(err, &pinErr) || pinErr.Archive || pinErr.Artifact != name {
+					t.Errorf("%s/%s pin failure = %v, want named binary", arch, name, err)
+				}
 			}
 		}
 	}

@@ -49,6 +49,21 @@ type Pins struct {
 	Files   map[string]string
 }
 
+// PinFailure identifies the release artifact whose measured hash changed.
+// Setup uses this identity to render a stable refusal before publishing any
+// binary or changing config; callers must not parse the human error string.
+type PinFailure struct {
+	Artifact string
+	Archive  bool
+}
+
+func (e *PinFailure) Error() string {
+	if e.Archive {
+		return "the Strands Box tarball SHA-256 pin failed"
+	}
+	return fmt.Sprintf("the Strands Box %s SHA-256 pin failed", e.Artifact)
+}
+
 func pinsFor(goos, goarch string) (string, Pins, error) {
 	if goos != "linux" {
 		return "", Pins{}, fmt.Errorf("this Strands Box (preview) build for %s is not available yet", goos)
@@ -142,7 +157,7 @@ func Stage(ctx context.Context, dataDir, goos, goarch string, transport http.Rou
 		return "", errors.New("the Strands Box download exceeds the size limit")
 	}
 	if hex.EncodeToString(h.Sum(nil)) != pins.Archive {
-		return "", errors.New("the Strands Box tarball SHA-256 pin failed")
+		return "", &PinFailure{Artifact: "Linux tarball", Archive: true}
 	}
 	if err := extractPinned(archivePath, dir, pins.Files); err != nil {
 		return "", err
@@ -198,7 +213,7 @@ func extractPinned(archivePath, dir string, hashes map[string]string) error {
 			return closeErr
 		}
 		if hex.EncodeToString(h.Sum(nil)) != pin {
-			return fmt.Errorf("the Strands Box %s SHA-256 pin failed", name)
+			return &PinFailure{Artifact: name}
 		}
 	}
 	if len(seen) != len(hashes) {
@@ -228,7 +243,7 @@ func PinnedBinary(path, goos, goarch, name string) error {
 		return err
 	}
 	if hex.EncodeToString(h.Sum(nil)) != want {
-		return fmt.Errorf("the Strands Box %s SHA-256 pin failed", name)
+		return &PinFailure{Artifact: name}
 	}
 	return nil
 }
