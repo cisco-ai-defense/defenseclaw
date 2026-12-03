@@ -542,7 +542,7 @@
    "TestEnterpriseHookWorkerShortLimitBlockedScanStillAnswers": 4.9,
    "TestEnterpriseHookWorkerSlowPrivateScanReturnsPartialResponse": 2.1,
    "TestEnterpriseHookWorkerTightensTheUsersOwnHome": 2.4,
-   "TestEnterpriseHookWorkerTimedOutInsideInstallKeepsTheRestore": 7.0,
+   "TestEnterpriseHookWorkerTimedOutInsideInstallKeepsTheRestore": 11.2,
    "TestEnterpriseHooksDiscoverKeepsAnUnlistedExtensionsFolder": 2.9,
    "TestForeignCleanupWorkerTakesEveryModeTheGuardianSends": 2.3,
    "TestForeignHookRemovalWaitsForTheAccountsOnlineAnswer": 4.0,
@@ -613,7 +613,7 @@
    "TestWindowsSetupProductFloorRefusal": 7.9,
    "TestWorkerNamesNoChangeForAnElementFileTooLargeToRead": 13.1,
    "TestWorkerRechecksARepairedTargetAndKeepsBothRestores": 17.5,
-   "TestWorkerRestoresTheScriptAndTheEntryDamagedInOneChange": 35.5
+   "TestWorkerRestoresTheScriptAndTheEntryDamagedInOneChange": 40.8
   },
   "internal/cli/substratecli/workspace": {
    "*": 0.416,
