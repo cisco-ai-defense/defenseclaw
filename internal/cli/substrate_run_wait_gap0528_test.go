@@ -19,6 +19,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -30,8 +31,25 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/api"
+	"github.com/defenseclaw/defenseclaw/internal/cli/substratecli/attach"
 	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxcli"
 )
+
+type cancelAtFullPoolNote struct {
+	cancel         context.CancelFunc
+	retained       func() bool
+	sawNote        bool
+	retainedAtNote bool
+}
+
+func (w *cancelAtFullPoolNote) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), attach.ClusterFullMessage) {
+		w.sawNote = true
+		w.retainedAtNote = w.retained()
+		w.cancel()
+	}
+	return len(p), nil
+}
 
 // GAP-0528: run on a full pool printed an error at once and returned;
 // connect waits with "The cluster is full. Waiting for room (Ctrl-C to
@@ -305,5 +323,57 @@ func TestRunCommandStagesOnceWithoutCallerSettingIt(t *testing.T) {
 	}
 	if f.staged != nil {
 		t.Fatal("the run returned with a retained stage")
+	}
+}
+
+func TestRunClearsRetainedStageAfterFullPoolWaitStops(t *testing.T) {
+	oldWait, oldPoll := substrateRunWorkerWait, substrateRunWorkerPoll
+	t.Cleanup(func() { substrateRunWorkerWait, substrateRunWorkerPoll = oldWait, oldPoll })
+	substrateRunWorkerWait, substrateRunWorkerPoll = time.Minute, 10*time.Millisecond
+	data := t.TempDir()
+	t.Setenv("DEFENSECLAW_HOME", data)
+	useFakeAdmin(t, &fakeAdmin{h: map[string]func(http.ResponseWriter, *http.Request){
+		"GET launcher": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"workspace_max_bytes":1048576}`))
+		},
+		"POST actors": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"Service Unavailable","reason":"no_free_worker"}`))
+		},
+		"GET actors": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"actors":[]}`))
+		},
+	}})
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, "main.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(project); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(oldDir) })
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f := &substrateRunFlags{}
+	note := &cancelAtFullPoolNote{cancel: cancel, retained: func() bool { return f.staged != nil }}
+	cmd := &cobra.Command{}
+	cmd.SetContext(ctx)
+	cmd.SetOut(new(strings.Builder))
+	cmd.SetErr(note)
+	err = runSubstrateRun(cmd, f, []string{"claude"})
+	var full substrateNoWorkerError
+	if !errors.As(err, &full) || !note.sawNote || !note.retainedAtNote {
+		t.Fatalf("full-pool wait: error=%v note=%t retained at note=%t", err, note.sawNote, note.retainedAtNote)
+	}
+	if f.staged != nil {
+		t.Fatal("a stopped wait returned with its staged upload pointer retained")
+	}
+	if matches, err := filepath.Glob(filepath.Join(data, "substrate", "hostcopies", ".preflight-*", "upload.tar")); err != nil || len(matches) != 0 {
+		t.Fatalf("stopped wait retained upload archives: count=%d error=%v", len(matches), err)
 	}
 }
