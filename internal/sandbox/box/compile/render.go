@@ -91,7 +91,8 @@ func Render(eff *packs.Effective, plan LaunchPlan) (Rendered, error) {
 	name := filepath.Base(filepath.Dir(plan.Files.BoxDir))
 	if !validBoxName(name) || filepath.Base(plan.Files.BoxDir) != "view" ||
 		filepath.Join(filepath.Dir(plan.Files.BoxDir), "private") != plan.Files.PrivateDir ||
-		len(plan.Command) == 0 || !absoluteClean(plan.Command[0]) || pathHasSymlink(plan.Command[0]) {
+		len(plan.Command) == 0 || !absoluteClean(plan.Command[0]) || pathHasSymlink(plan.Command[0]) ||
+		!commandGranted(plan.Command[0], files.Native) {
 		return Rendered{}, ruleUnenforceable(eff, "box.launch")
 	}
 	for _, arg := range plan.Command {
@@ -146,6 +147,27 @@ func Render(eff *packs.Effective, plan LaunchPlan) (Rendered, error) {
 		CreateProtected: slices.Clone(files.CreateProtected),
 		Warnings:        slices.Concat(slices.Clone(files.Warnings), network.Warnings),
 	}, nil
+}
+
+func commandGranted(command string, grants NativeFiles) bool {
+	info, err := os.Lstat(command)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return false
+	}
+	for _, deny := range grants.Deny {
+		if pathContains(deny, command) {
+			return false
+		}
+	}
+	for _, grant := range grants.Exec {
+		if grant == command {
+			return true
+		}
+		if info, err := os.Lstat(grant); err == nil && info.IsDir() && pathContains(grant, command) {
+			return true
+		}
+	}
+	return false
 }
 
 func validBoxName(s string) bool {

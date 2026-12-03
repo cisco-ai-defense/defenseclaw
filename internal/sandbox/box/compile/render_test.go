@@ -110,6 +110,7 @@ func TestRenderBoxRejectsUntrustedLaunchInputs(t *testing.T) {
 		{"ambient secret variable", func(p *LaunchPlan) { p.Env["DEFENSECLAW_GATEWAY_TOKEN"] = "canary" }},
 		{"command argument NUL", func(p *LaunchPlan) { p.Command = append(p.Command, "bad\x00arg") }},
 		{"missing command", func(p *LaunchPlan) { p.Command = nil }},
+		{"ungranted command", func(p *LaunchPlan) { p.Command[0] = "/usr/bin/env" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			plan := renderFixture(t)
