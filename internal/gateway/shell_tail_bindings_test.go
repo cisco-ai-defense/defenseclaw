@@ -412,6 +412,12 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"cat-heredoc-pipe-bash", "cat <<'EOF' | bash\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
 	)
 	add("GAP-2730", "marker-twin", "", "opaque-script-source", `cat script.sh | bash; echo ordinary`)
+	add("GAP-2730", "ordinary", "",
+		"opaque-absolute-env", `/tmp/env bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"opaque-relative-env", `./env bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"opaque-home-env", `~/bin/env bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"opaque-absolute-command", `/tmp/command bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+	)
 	add("GAP-2780", "marker", "",
 		"function-copy-after-fixed", `f() { u=${a[0]}; }; a=("$USER"); u=${a[0]}; u=ordinary; f; `+state(`$u`),
 		"background-fixed", `a=("$USER"); u=${a[0]}; u=ordinary & `+state(`$u`),

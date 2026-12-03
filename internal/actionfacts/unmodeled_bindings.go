@@ -639,7 +639,7 @@ func unmodeledStaticShell(call *syntax.CallExpr) (string, []*syntax.Word, bool) 
 		if index >= len(argv) {
 			break
 		}
-		next, known := wrapperChildIndexOf(wrapperProgramName(argv[index]), value, len(argv), index, &run)
+		next, known := wrapperChildIndexOf(commandProgram(argv[index]), value, len(argv), index, &run)
 		if !known || next <= index {
 			break
 		}
