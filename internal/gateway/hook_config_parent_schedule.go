@@ -38,9 +38,9 @@ type hookParentScheduleSession struct {
 }
 
 type hookParentScheduleMemo struct {
-	mu           sync.Mutex
-	sessions     map[effectAliasKey]*hookParentScheduleSession
-	overflowBits []byte
+	mu             sync.Mutex
+	sessions       map[effectAliasKey]*hookParentScheduleSession
+	overflowByHome map[string][]byte
 }
 
 var sessionHookParentSchedules hookParentScheduleMemo
@@ -130,24 +130,30 @@ func (m *hookParentScheduleMemo) evictOldestLocked() {
 }
 
 // A full exact memo cannot forget a scheduled session: its delayed child may
-// create a protected parent later. Keep a fixed-size, monotonic membership
-// index for those session keys. Collisions only add conservative blocks; no
-// dropped session can become an ordinary missing-parent write.
+// create a protected parent later. Keep a monotonic membership index within
+// each home that has dropped sessions. A saturated home cannot make an
+// unrelated home's ordinary writes look scheduled.
 func (m *hookParentScheduleMemo) rememberOverflowLocked(key effectAliasKey) {
-	if m.overflowBits == nil {
-		m.overflowBits = make([]byte, hookParentScheduleOverflowBits/8)
+	if m.overflowByHome == nil {
+		m.overflowByHome = make(map[string][]byte)
+	}
+	bits := m.overflowByHome[key.home]
+	if bits == nil {
+		bits = make([]byte, hookParentScheduleOverflowBits/8)
+		m.overflowByHome[key.home] = bits
 	}
 	for _, bit := range hookParentScheduleOverflowPositions(key) {
-		m.overflowBits[bit/8] |= 1 << (bit % 8)
+		bits[bit/8] |= 1 << (bit % 8)
 	}
 }
 
 func (m *hookParentScheduleMemo) overflowMightContainLocked(key effectAliasKey) bool {
-	if m.overflowBits == nil {
+	bits := m.overflowByHome[key.home]
+	if bits == nil {
 		return false
 	}
 	for _, bit := range hookParentScheduleOverflowPositions(key) {
-		if m.overflowBits[bit/8]&(1<<(bit%8)) == 0 {
+		if bits[bit/8]&(1<<(bit%8)) == 0 {
 			return false
 		}
 	}

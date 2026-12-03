@@ -6,6 +6,7 @@ package gateway
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -87,6 +88,11 @@ func TestHookParentScheduleAgedEntryKeepsTheDelayedParentVeto(t *testing.T) {
 	if m.mayCreate(request, filepath.Join(home, "another-parent")) {
 		t.Error("unrelated session inherited an aged session's uncertainty")
 	}
+	if runtime.GOOS == "windows" {
+		// LinkTextWriteTarget deliberately cannot prove a precise scheduled
+		// path on Windows, so no reentry can narrow an unknown schedule.
+		return
+	}
 	request.sessionID = key.session
 	request.Input.Command = "sleep 1; mkdir -p new-parent"
 	if _, unknown, scheduled := hookParentScheduledPaths(request.Input.Command, home, home); !scheduled || unknown {
@@ -95,5 +101,40 @@ func TestHookParentScheduleAgedEntryKeepsTheDelayedParentVeto(t *testing.T) {
 	m.remember(request)
 	if !m.mayCreate(request, filepath.Join(home, "old-parent")) {
 		t.Error("returning session narrowed its older delayed-parent uncertainty")
+	}
+}
+
+func TestHookParentScheduleDroppedSessionKeepsItsHomeScope(t *testing.T) {
+	root := t.TempDir()
+	homeA := filepath.Join(root, "home-a")
+	homeB := filepath.Join(root, "home-b")
+	m := hookParentScheduleMemo{}
+	key := effectAliasKey{connector: "claudecode", session: "same-session", home: homeA}
+	m.rememberOverflowLocked(key)
+	request := trustedActionRequest{Connector: key.connector, sessionID: key.session,
+		Input: actionfacts.Input{Tool: "Bash", CWD: homeB, ActiveHome: homeB}}
+	if m.mayCreate(request, filepath.Join(homeB, "missing-parent")) {
+		t.Fatal("dropped session from another home vetoed an ordinary write")
+	}
+	request.Input.CWD, request.Input.ActiveHome = homeA, homeA
+	if !m.mayCreate(request, filepath.Join(homeA, "missing-parent")) {
+		t.Fatal("dropped session lost its own home's delayed-parent veto")
+	}
+}
+
+func TestHookParentScheduleSaturatedHomeDoesNotVetoAnotherHome(t *testing.T) {
+	root := t.TempDir()
+	homeA := filepath.Join(root, "home-a")
+	homeB := filepath.Join(root, "home-b")
+	m := hookParentScheduleMemo{}
+	for i := 0; i < 500000; i++ {
+		m.rememberOverflowLocked(effectAliasKey{connector: "claudecode", session: fmt.Sprintf("dropped-%d", i), home: homeA})
+	}
+	for i := 0; i < 2000; i++ {
+		request := trustedActionRequest{Connector: "claudecode", sessionID: fmt.Sprintf("fresh-%d", i),
+			Input: actionfacts.Input{Tool: "Bash", CWD: homeB, ActiveHome: homeB}}
+		if m.mayCreate(request, filepath.Join(homeB, "missing-parent")) {
+			t.Fatalf("fresh session %d inherited another home's saturated index", i)
+		}
 	}
 }
