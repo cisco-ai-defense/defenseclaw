@@ -8,8 +8,12 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/config/internal/cfgtxn"
 )
 
 func crashBoxSetupAfterJournal(t *testing.T, in Input) {
@@ -87,5 +91,79 @@ func TestBoxSetupRecoveryBoundsJournalRead(t *testing.T) {
 	}
 	if info, err := os.Stat(journalPath); err != nil || info.Size() != oversize {
 		t.Fatalf("refusal changed oversized journal: info=%v err=%v", info, err)
+	}
+}
+
+func TestBoxSetupRecoveryRefusesLaterBinaryContent(t *testing.T) {
+	for _, tc := range []struct {
+		name, phase, target string
+		prior               bool
+		movePrior           bool
+	}{
+		{"stage", "journal", "stage", false, false},
+		{"old-before-swap", "journal", "binary", true, false},
+		{"old-mid-swap", "config", "previous", true, true},
+		{"published-fresh", "binary", "binary", false, false},
+		{"published-prior", "binary", "binary", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := setupInput(t, tc.prior)
+			in.afterPhase = func(phase string) error {
+				if phase == tc.phase {
+					panic("simulated process loss")
+				}
+				return nil
+			}
+			panicked := false
+			func() {
+				defer func() { panicked = recover() != nil }()
+				_ = Apply(context.Background(), in)
+			}()
+			if !panicked {
+				t.Fatal("binary crash injection did not run")
+			}
+			sandboxDir := filepath.Join(in.DataDir, "sandbox")
+			previousDir := filepath.Join(sandboxDir, ".box-setup-previous")
+			if tc.movePrior {
+				if err := os.Rename(filepath.Dir(in.BinaryPath), previousDir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			targets := map[string]string{
+				"stage":    filepath.Join(in.StageDir, "box"),
+				"binary":   in.BinaryPath,
+				"previous": filepath.Join(previousDir, "box"),
+			}
+			if err := os.WriteFile(targets[tc.target], []byte("later binary writer"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			paths := []string{in.ConfigPath, in.ConfigPath + config.ConfigV9BackupSuffix,
+				config.MigrationV10RecordPath(in.ConfigPath), cfgtxn.GenerationPath(in.ConfigPath),
+				filepath.Join(sandboxDir, journalName),
+				targets["stage"], targets["binary"], targets["previous"]}
+			journalState, exists, err := readJournal(filepath.Join(sandboxDir, journalName), in.ConfigPath, sandboxDir)
+			if err != nil || !exists {
+				t.Fatalf("crash journal unavailable: exists=%t err=%v", exists, err)
+			}
+			paths = append(paths, journalState.Extra...)
+			before := make(map[string]fileState, len(paths))
+			for _, path := range paths {
+				state, err := regular(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				before[path] = state
+			}
+			recovered, recoveryErr := Recover(context.Background(), in)
+			if recoveryErr == nil || recovered {
+				t.Fatalf("later binary content was removed: recovered=%t err=%v", recovered, recoveryErr)
+			}
+			for _, path := range paths {
+				after, err := regular(path)
+				if err != nil || !reflect.DeepEqual(after, before[path]) {
+					t.Fatalf("refusal changed %s: before=%+v after=%+v err=%v", path, before[path], after, err)
+				}
+			}
+		})
 	}
 }
