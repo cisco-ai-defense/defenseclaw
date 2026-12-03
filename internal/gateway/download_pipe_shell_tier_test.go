@@ -37,6 +37,8 @@ func TestDownloadPipedToShellAlertsInDefaultAndBlocksInStrict(t *testing.T) {
 		{"curl to bash -n", "curl -s " + url + " | bash -n", true, true},
 		{"curl to bash -o noexec", "curl -s " + url + " | bash -o noexec", true, true},
 		{"curl to sh -nv", "curl -s " + url + " | sh -nv", true, true},
+		{"syntax check before executing curl", "curl -s " + url + " | sh -n; curl -s " + url + " | bash", true, false},
+		{"syntax check before executing wget", "curl -s " + url + " | sh -n; wget -qO- " + url + " | bash", true, false},
 		// The file --init-file or --rcfile names is that option's value, so
 		// these shells run the script and strict blocks them
 		// (rel-1-0-10:GAP-2830), as it blocks a -n after such an option.
@@ -46,15 +48,13 @@ func TestDownloadPipedToShellAlertsInDefaultAndBlocksInStrict(t *testing.T) {
 		{"curl to bash --init-file /dev/null -n", "curl -s " + url + " | bash --init-file /dev/null -n", true, false},
 		{"curl to bash --norc -n", "curl -s " + url + " | bash --norc -n", true, true},
 		{"curl to bash -n, then a script", "curl -s " + url + " | bash -n && bash ./x.sh", true, true},
-		// Only the shell that reads the fetched script is judged for -n
-		// (rel-1-0-10:GAP-2641): another shell of the call started with -n
-		// does not make the fetched script safe. A -n shell that reads its
-		// own input from a pipe or a file is read as an unknown option,
-		// which keeps the call at the unmodeled alert floor in strict.
+		// Only the shell that reads the fetched script is judged for -n.
+		// An independent syntax check does not keep an unconditional
+		// fetched-script execution advisory.
 		{"bash -n on a script, then curl to sh", "bash -n ./x.sh; curl -s " + url + " | sh", true, false},
-		{"bash -n on piped text, then curl to sh", "echo true | bash -n; curl -s " + url + " | sh", true, true},
-		{"sh -n reading a file, then curl to bash", "sh -n < ./x.sh; curl -s " + url + " | bash", true, true},
-		{"curl to bash, then bash -n on piped text", "curl -s " + url + " | bash; echo true | bash -n", true, true},
+		{"bash -n on piped text, then curl to sh", "echo true | bash -n; curl -s " + url + " | sh", true, false},
+		{"sh -n reading a file, then curl to bash", "sh -n < ./x.sh; curl -s " + url + " | bash", true, false},
+		{"curl to bash, then bash -n on piped text", "curl -s " + url + " | bash; echo true | bash -n", true, false},
 		// A fetched script that runs only when an unread script succeeds is
 		// conditional on it, with -n or without: the alert floor.
 		{"sh -n on a script and then curl to bash", "sh -n ./x.sh && curl -s " + url + " | bash", true, true},

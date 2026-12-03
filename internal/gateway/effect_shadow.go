@@ -1506,7 +1506,7 @@ func effectFetchedScriptRule(result effects.Result) (ruleID string, noExec bool)
 		return "", false
 	}
 	for _, sink := range result.Effects {
-		if sink.Kind != effects.KindExec || sink.Data == nil ||
+		if sink.Kind != effects.KindExec || sink.Cond || sink.Data == nil ||
 			sink.Data.Kind != effects.DataCode || len(sink.Data.Sources) != 1 {
 			continue
 		}
@@ -1528,21 +1528,32 @@ func effectFetchedScriptRule(result effects.Result) (ruleID string, noExec bool)
 			continue
 		}
 		fetch := result.Effects[source.Effect-1]
-		if fetch.Kind != effects.KindNetworkFetch ||
+		if fetch.Kind != effects.KindNetworkFetch || fetch.Cond ||
 			fetch.TargetState != effects.TargetStateKnown ||
 			fetch.RoleState != effects.RoleStateKnown ||
 			fetch.Target.Type != effects.TargetURL || fetch.Target.URL == "" ||
 			len(fetch.Reasons) != 0 {
 			continue
 		}
+		var candidate string
 		switch fetch.Origin.Program {
 		case "curl", "curl.exe":
-			return "CMD-PIPE-CURL", sink.Data.NoExec
+			candidate = "CMD-PIPE-CURL"
 		case "wget", "wget.exe":
-			return "CMD-PIPE-WGET", sink.Data.NoExec
+			candidate = "CMD-PIPE-WGET"
+		default:
+			continue
+		}
+		// An executing sink outranks an earlier syntax-only read of another
+		// fetched script. Keep the first advisory proof only if none executes.
+		if !sink.Data.NoExec {
+			return candidate, false
+		}
+		if ruleID == "" {
+			ruleID = candidate
 		}
 	}
-	return "", false
+	return ruleID, ruleID != ""
 }
 
 // A generic Windows shell call has no dialect hint. Its ordinary reading is
