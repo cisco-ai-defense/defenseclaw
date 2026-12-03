@@ -5,6 +5,7 @@ package effectrules
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
@@ -12,11 +13,12 @@ import (
 
 // plainStepUpProof promotes a POSIX operand with .. only when every directory
 // before each step up was observed to be a real directory. A link at any
-// ancestor can change where .. lands. The per-call cache reads each distinct
-// ancestor once. The lexical candidate is already bounded by the effect input
-// limit, so its component count bounds these reads without making a protected
-// write depend on the number of folders above the home. An unanswered
-// component stays unknown. Windows reparse points require a separate proof.
+// ancestor can change where .. lands, so a linked prefix is resolved to its
+// physical path before the step up. The per-call cache reads each distinct
+// plain ancestor once. The bounded lexical candidate limits this work without
+// making a protected write depend on the number of folders above the home.
+// An unanswered component stays unknown. Windows reparse points require a
+// separate proof.
 type plainStepUpProof struct {
 	checked map[string]bool
 }
@@ -78,41 +80,83 @@ func (p *plainStepUpProof) place(raw string) (string, bool) {
 		p.checked = make(map[string]bool)
 	}
 	segments := strings.Split(strings.TrimPrefix(raw, "/"), "/")
-	stack := make([]string, 0, len(segments))
+	prefixes := make([]string, 0, len(segments))
+	verifiedDepth := 0
 	sawStepUp := false
 	for _, segment := range segments {
 		switch segment {
 		case "", ".":
 			continue // a repeated slash or a . names the same folder whatever the links are
 		case "..":
-			if len(stack) == 0 {
-				return "", false
+			sawStepUp = true
+			if len(prefixes) == 0 {
+				continue // POSIX keeps a parent step at / at the root
 			}
-			prefix := ""
-			for _, part := range stack {
-				prefix += "/" + part
-				if known, seen := p.checked[prefix]; seen {
-					if !known {
-						return "", false
+			resolved := false
+			for {
+				bad := false
+				for _, prefix := range prefixes[verifiedDepth:] {
+					plain, seen := p.checked[prefix]
+					if !seen {
+						info, err := os.Lstat(prefix)
+						plain = err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0
+						p.checked[prefix] = plain
 					}
-					continue
+					if !plain {
+						bad = true
+						break
+					}
 				}
-				info, err := os.Lstat(prefix)
-				plain := err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0
-				p.checked[prefix] = plain
-				if !plain {
+				if !bad {
+					break
+				}
+				if resolved {
 					return "", false
 				}
+				lexical := prefixes[len(prefixes)-1]
+				physical, err := filepath.EvalSymlinks(lexical)
+				if err != nil || physical == lexical || !CanonicalAbsolute(physical, effects.FlavorPOSIX) {
+					return "", false
+				}
+				prefixes = plainStepUpPrefixes(physical)
+				verifiedDepth = 0
+				resolved = true
 			}
-			stack = stack[:len(stack)-1]
-			sawStepUp = true
+			if len(prefixes) == 0 {
+				continue // a linked prefix can resolve to /, whose parent is still /
+			}
+			prefixes = prefixes[:len(prefixes)-1]
+			verifiedDepth = len(prefixes)
 		default:
-			stack = append(stack, segment)
+			prefix := "/" + segment
+			if len(prefixes) > 0 {
+				prefix = prefixes[len(prefixes)-1] + "/" + segment
+			}
+			prefixes = append(prefixes, prefix)
 		}
 	}
 	if !sawStepUp {
 		return "", false
 	}
-	placed := "/" + strings.Join(stack, "/")
+	placed := "/"
+	if len(prefixes) > 0 {
+		placed = prefixes[len(prefixes)-1]
+	}
 	return placed, CanonicalAbsolute(placed, effects.FlavorPOSIX)
+}
+
+func plainStepUpPrefixes(path string) []string {
+	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	prefixes := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		prefix := "/" + part
+		if len(prefixes) > 0 {
+			prefix = prefixes[len(prefixes)-1] + "/" + part
+		}
+		prefixes = append(prefixes, prefix)
+	}
+	return prefixes
 }
