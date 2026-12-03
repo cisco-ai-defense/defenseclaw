@@ -233,6 +233,9 @@ func (a *App) Backends(ctx context.Context, o BackendsOptions) error {
 		if row.PlatformReason != "" {
 			notes = append(notes, label+": "+row.PlatformReason)
 		}
+		if row.Name == sandboxbackend.Box && row.Platform == sandboxapi.BackendPlatformSupported {
+			notes = append(notes, label+": "+boxPinNote(row))
+		}
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -244,4 +247,14 @@ func (a *App) Backends(ctx context.Context, o BackendsOptions) error {
 		fmt.Fprintln(a.IO.Out, "Your organization sets the sandbox backend on this computer; `"+CommandName+" doctor` shows whether sandboxes are ready for you.")
 	}
 	return nil
+}
+
+func boxPinNote(row sandboxapi.BackendRow) string {
+	if !row.Installed {
+		return "pin not checked (Box is not installed)"
+	}
+	if row.PinVerified != nil && *row.PinVerified {
+		return "installed binary matches the SHA-256 pin"
+	}
+	return "installed binary does not match the SHA-256 pin"
 }

@@ -20,6 +20,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -59,5 +60,35 @@ func TestSandboxBackendsReportsBoxPinWithoutRunningTheBinary(t *testing.T) {
 	}
 	if len(runner.cmds) != 2 {
 		t.Fatalf("Box probe executed a command: %+v", runner.cmds)
+	}
+}
+
+func TestSandboxBackendsTextExplainsBoxPinState(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.DataDir = t.TempDir()
+	a, out := backendsApp(cfg, "linux", "amd64", &probeRunner{version: "openshell 0.1.9\n"}, true)
+	if err := a.Backends(context.Background(), BackendsOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Strands Box (preview): pin not checked (Box is not installed)") {
+		t.Fatal("absent Box has no pin status in the text report")
+	}
+	out.Reset()
+	path := filepath.Join(cfg.DataDir, "sandbox", "box-bin", "box")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("invalid fixture"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Backends(context.Background(), BackendsOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Strands Box (preview): installed binary does not match the SHA-256 pin") {
+		t.Fatal("unverified Box has no pin mismatch in the text report")
+	}
+	good := true
+	if got := boxPinNote(sandboxapi.BackendRow{Installed: true, PinVerified: &good}); got != "installed binary matches the SHA-256 pin" {
+		t.Fatalf("valid pin text = %q", got)
 	}
 }
