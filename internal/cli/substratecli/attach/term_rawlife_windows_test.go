@@ -54,8 +54,9 @@ func typeKey(in windows.Handle, c rune) error {
 // that read echoed every key and held it, Ctrl-] too, until Enter, so
 // nothing typed reached the agent (it looked like dropped keys). The test
 // runs a copy of itself on its own console: the old order ("line-first":
-// reader, then raw) never sees a key without Enter; openKeyboard sees it
-// at once, and close puts the console's input mode back.
+// reader, then raw) never sees a key without Enter; openKeyboard and
+// startReading see it at once, a connection's restore leaves the held mode
+// alone, and close puts the console's input mode back.
 func TestWindowsKeyboardReaderStartsInRawMode(t *testing.T) {
 	if mode := os.Getenv("DC_TEST_RAWLIFE_HELPER"); mode != "" {
 		os.Exit(rawLifeHelper(mode))
@@ -107,9 +108,13 @@ func rawLifeHelper(mode string) int {
 			return 4
 		}
 	default:
-		if term, hub, err = openKeyboard(in, out); err != nil {
+		// As newAttacher and once do: the keyboard, then raw mode and the
+		// reader for the connection, then the relay greeting (hold).
+		term, hub = openKeyboard(in, out)
+		if term.startReading(hub) != nil {
 			return 4
 		}
+		term.hold()
 		time.Sleep(300 * time.Millisecond)
 	}
 	if typeKey(h, 'a') != nil {

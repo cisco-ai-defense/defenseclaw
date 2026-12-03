@@ -59,7 +59,7 @@ type terminal struct {
 	mu        sync.Mutex
 	state     *term.State
 	vtRestore func()
-	// held: raw mode stays on until close (holdRaw).
+	// held: raw mode stays on until close (hold).
 	held bool
 }
 
@@ -78,16 +78,27 @@ func newTerminal(in *os.File, out io.Writer) *terminal {
 }
 
 // openKeyboard takes the keyboard for an attachment: VT sequences on a
-// Windows console, raw mode where it is held for the attachment's life, and
-// only then the reader, so the reader's first read is never a line read.
-func openKeyboard(in *os.File, out io.Writer) (*terminal, *inputHub, error) {
+// Windows console, and its reader. Where a pending read keeps the mode it
+// started in (rawForLife, Windows), the reader starts only once the console
+// is raw (startReading), so its first read is never a line read.
+func openKeyboard(in *os.File, out io.Writer) (*terminal, *inputHub) {
 	t := newTerminal(in, out)
 	t.enableVT()
-	if err := t.holdRaw(); err != nil {
-		t.close()
-		return nil, nil, err
+	h := newIdleInputHub(in, t.guard)
+	if !rawForLife {
+		h.start()
 	}
-	return t, newInputHub(in, t.guard), nil
+	return t, h
+}
+
+// startReading switches the keyboard to raw mode for a connection and makes
+// sure its reader runs.
+func (t *terminal) startReading(h *inputHub) error {
+	if err := t.raw(); err != nil {
+		return err
+	}
+	h.start()
+	return nil
 }
 
 // enableVT turns on VT sequences on a Windows console (a no-op elsewhere).
@@ -117,22 +128,19 @@ func (t *terminal) raw() error {
 	return nil
 }
 
-// holdRaw switches the keyboard to raw mode for the terminal's whole life
-// where rawForLife is set (Windows). A console read that starts in line mode
-// stays a line read after the mode changes: it echoes the keys and holds
-// them, Ctrl-] too, until Enter. The keyboard's reader starts only after
-// this, and restore leaves the mode alone until close.
-func (t *terminal) holdRaw() error {
+// hold keeps raw mode on until close where rawForLife is set (Windows),
+// from the first connection the relay greeted on. A console read that
+// starts in line mode stays a line read after the mode changes: it echoes
+// the keys and holds them, Ctrl-] too, until Enter. Between connections the
+// outage reader takes Ctrl-] and Ctrl-C; before the first one the console
+// keeps its own Ctrl-C, so a wait for room can still be stopped.
+func (t *terminal) hold() {
 	if !rawForLife {
-		return nil
-	}
-	if err := t.raw(); err != nil {
-		return err
+		return
 	}
 	t.mu.Lock()
 	t.held = t.state != nil
 	t.mu.Unlock()
-	return nil
 }
 
 func (t *terminal) restore() {
