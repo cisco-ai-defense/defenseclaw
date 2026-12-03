@@ -1,0 +1,110 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+func TestHookConfigOutsideMissingParentIsAnOrdinaryWrite(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX link and shell path")
+	}
+	useDefaultEffectsLane(t)
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	outside := filepath.Join(root, "outside", "deep")
+	inside := filepath.Join(home, "project")
+	for _, dir := range []string{outside, inside, filepath.Join(home, ".claude")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outsideLink := filepath.Join(root, "outside-link")
+	insideLink := filepath.Join(root, "inside-link")
+	for link, target := range map[string]string{outsideLink: outside, insideLink: inside} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for _, tier := range boundedTestTiers {
+		for _, route := range hardP5Routes() {
+			api := gap0589TierAPI(t, route, tier.posture, tier.managed, tier.tier)
+			ordinary := "sort -o " + filepath.ToSlash(outsideLink) + "/../.claude/settings.json /tmp/input"
+			if got, severity := hardP2Verdict(t, api, route, home, ordinary); got != "allow" {
+				t.Errorf("%s %s outside missing parent: %s/%s", tier.name, route, got, severity)
+			}
+			protected := "sort -o " + filepath.ToSlash(insideLink) + "/../.claude/settings.json /tmp/input"
+			plain := "sort -o " + filepath.ToSlash(filepath.Join(home, ".claude", "settings.json")) + " /tmp/input"
+			want, wantSeverity := hardP2Verdict(t, api, route, home, plain)
+			if got, severity := hardP2Verdict(t, api, route, home, protected); got != want || severity != wantSeverity {
+				t.Errorf("%s %s protected link: %s/%s, direct %s/%s", tier.name, route, got, severity, want, wantSeverity)
+			}
+		}
+	}
+	physicalParent := filepath.Join(root, "outside", ".claude")
+	for _, tier := range boundedTestTiers {
+		for _, route := range hardP5Routes() {
+			api := gap0589TierAPI(t, route, tier.posture, tier.managed, tier.tier)
+			ordinary := "sort -o " + filepath.ToSlash(outsideLink) + "/../.claude/settings.json /tmp/input"
+			if got, _ := hardP2Verdict(t, api, route, home, "mkdir -p "+filepath.ToSlash(physicalParent)+" && "+ordinary); got == "allow" {
+				t.Errorf("%s %s parent created in call: allowed", tier.name, route)
+			}
+		}
+	}
+	if err := os.MkdirAll(physicalParent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tier := range boundedTestTiers {
+		for _, route := range hardP5Routes() {
+			api := gap0589TierAPI(t, route, tier.posture, tier.managed, tier.tier)
+			linked := "sort -o " + filepath.ToSlash(outsideLink) + "/../.claude/settings.json /tmp/input"
+			direct := "sort -o " + filepath.ToSlash(filepath.Join(physicalParent, "settings.json")) + " /tmp/input"
+			want, severity := hardP2Verdict(t, api, route, home, direct)
+			if got, gotSeverity := hardP2Verdict(t, api, route, home, linked); got != want || gotSeverity != severity {
+				t.Errorf("%s %s existing outside parent: %s/%s, direct %s/%s", tier.name, route, got, gotSeverity, want, severity)
+			}
+		}
+	}
+}
+
+func TestHookConfigOutsideMissingParentLLMRoute(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX link and shell path")
+	}
+	useDefaultEffectsLane(t)
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	outside := filepath.Join(root, "outside", "deep")
+	for _, dir := range []string{filepath.Join(home, ".claude"), outside} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	det111SetFlavor(t, false, home)
+	for _, pack := range []string{"default", "permissive", "strict"} {
+		proxy := newTestProxy(t, &mockProvider{}, newMockInspector(), "action")
+		proxy.cfg.RulePack = pack
+		installToolCallCorpusProfileConnector(t, proxy.connectorName(), pack)
+		outsideWrite := "sort -o " + filepath.ToSlash(link) + "/../.claude/settings.json /tmp/input"
+		if got := gap2113LLMVerdict(t, proxy, outsideWrite); got != "allow" {
+			t.Errorf("llm %s outside missing parent: %s", pack, got)
+		}
+		protected := "sort -o " + filepath.ToSlash(filepath.Join(home, ".claude", "settings.json")) + " /tmp/input"
+		if got := gap2113LLMVerdict(t, proxy, protected); got == "allow" {
+			t.Errorf("llm %s protected home file allowed", pack)
+		}
+	}
+}

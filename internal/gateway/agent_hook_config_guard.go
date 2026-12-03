@@ -1172,6 +1172,26 @@ func agentHookConfigFindingsAs(ctx context.Context, request trustedActionRequest
 		}
 		return out
 	}
+	// A simple writer cannot create the missing parent of an outside-home
+	// project hook file. Resolve its operand in the shell's component order:
+	// cleaning link/.. first can invent a different, protected target.
+	rawShell := agentHookConfigRawShellCommand(request.Input)
+	ordinaryChecked := false
+	ordinaryTarget, physicalTarget := "", ""
+	baseAdd := add
+	add = func(ruleID, note, target string) {
+		if ruleID == agentHookConfigWriteRuleID && note == "" {
+			if !ordinaryChecked {
+				ordinaryChecked = true
+				ordinaryTarget, physicalTarget = agentHookConfigOutsideMissingParentTarget(rawShell, guard.cwd, guard.home, guard.physicalHome)
+			}
+			if ordinaryTarget != "" &&
+				(filepath.Clean(target) == filepath.Clean(ordinaryTarget) || filepath.Clean(target) == physicalTarget) {
+				return
+			}
+		}
+		baseAdd(ruleID, note, target)
+	}
 	// A shell call: its content is not read, so a write to a hook file is
 	// the write rule. The hook client's resolved targets carry links the
 	// command text does not name. The loop is one pass over the call's
@@ -1204,7 +1224,7 @@ func agentHookConfigFindingsAs(ctx context.Context, request trustedActionRequest
 		out = withTrustedActionLimitFinding(out, request.EnforcementCapable)
 	}
 	text := strings.ToLower(request.LegacyText + "\n" + request.Input.Command + "\n" + string(request.Input.Args) + "\n" + strings.Join(request.Input.Argv, "\n"))
-	rawCommand := agentHookConfigRawShellCommand(request.Input)
+	rawCommand := rawShell
 	guard.gitIndexRedirected = agentHookConfigRedirectsGitIndex(rawCommand)
 	guard.links = hookpaths.CommandLinks("Bash", rawCommand, guard.cwd, guard.home)
 	// A command that spells a link only through a variable (dest=LINK; then
@@ -2200,6 +2220,58 @@ func (g *agentHookConfigGuard) shellMentionsFileName(text string) bool {
 // agentHookConfigShellWriteOperands lists the absolute write operands of a
 // shell statement: the literal writers (cp, tee, mv, install, ...) and the
 // output redirects, read in the directory of the statement.
+// An absent parent outside the home is a negative proof only for one simple
+// writer that cannot make that parent. Compound calls and directory-making
+// writers stay under the usual hook-file policy.
+func agentHookConfigOutsideMissingParentTarget(command, cwd, home, physicalHome string) (string, string) {
+	if runtime.GOOS == "windows" || !filepath.IsAbs(cwd) || command == "" {
+		return "", ""
+	}
+	file, err := syntax.NewParser().Parse(shellparse.Reader(command), "")
+	if err != nil || len(file.Stmts) != 1 {
+		return "", ""
+	}
+	call, ok := file.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 {
+		return "", ""
+	}
+	program, fixed := hookpaths.StaticWord(call.Args[0], home)
+	if !fixed {
+		return "", ""
+	}
+	switch filepath.Base(program) {
+	case "sort", "gsort", "tee", "dd", "cat", "printf", "mv", "sed", "truncate":
+	case "cp":
+		if strings.Contains(command, "--parents") {
+			return "", ""
+		}
+	default:
+		return "", ""
+	}
+	calls := 0
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if _, ok := node.(*syntax.CallExpr); ok {
+			calls++
+		}
+		return true
+	})
+	if calls != 1 {
+		return "", ""
+	}
+	operands := agentHookConfigShellWriteOperands(command, cwd, home)
+	if len(operands) != 1 {
+		return "", ""
+	}
+	physical, reached := hookpaths.LinkTextWriteTarget(operands[0])
+	if !reached || physical == "" || insideHome(home, physical) || insideHome(physicalHome, physical) {
+		return "", ""
+	}
+	if _, err := seamLstat(filepath.Dir(physical)); !os.IsNotExist(err) {
+		return "", ""
+	}
+	return operands[0], filepath.Clean(physical)
+}
+
 func agentHookConfigShellWriteOperands(command, dir, home string) []string {
 	if !filepath.IsAbs(dir) {
 		return nil
