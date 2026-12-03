@@ -6981,6 +6981,26 @@
       "security_note": "Unix managed-runtime writer identity — a misconfigured value silently drops trust for the real service account. Change only in coordinated custom-packaging setups; never expose to per-user shells."
     },
     {
+      "name": "DEFENSECLAW_UPDATE_GAP2473",
+      "category": "test_fixture",
+      "purpose": "Rewrites the pinned verdict table of every credential-file search and plain read instead of comparing against it. The diff to the released table is reviewed with the change.",
+      "default": "unset",
+      "accepted_values": [
+        "1",
+        "unset"
+      ],
+      "security_impact": "none",
+      "surface_in_doctor": false,
+      "managed": "ignore",
+      "consumers": [
+        {
+          "location": "internal/gateway/gap2473_credential_search_cells_test.go",
+          "description": "Rewrites the credential search cell table"
+        }
+      ],
+      "since": "1.0.12"
+    },
+    {
       "name": "DEFENSECLAW_UPDATE_GOLDEN",
       "category": "test_fixture",
       "purpose": "Regenerates the host hook, sandbox artifact, OpenShell policy and provider profile golden files, the bounded chain catalog and the kernel-control digest pin, instead of comparing against them.",
