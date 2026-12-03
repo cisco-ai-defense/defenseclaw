@@ -425,8 +425,9 @@ func readCopyDestinationPersists(path string) bool {
 // prints lands in that file, as with cat KEYS > f (rel-1-0-10:GAP-2634). The
 // exec may come through command or builtin and carry its options (-c, -l,
 // -a NAME, --) (GAP-2825). Only an exec of the shell itself counts, not one
-// in a subshell, a substitution, a pipeline stage or a background job
-// (GAP-2938).
+// in a subshell, a substitution, an earlier pipeline stage or a background
+// job. The last pipeline stage may run in this shell (bash lastpipe, zsh,
+// ksh), so it remains in scope.
 func actionExecRebindsOutput(file *syntax.File, home string, read *syntax.Stmt) bool {
 	if file == nil || read == nil {
 		return false
@@ -450,7 +451,7 @@ func actionExecRebindsOutput(file *syntax.File, home string, read *syntax.Stmt) 
 	unknown := false
 	outputFD := func(redirect *syntax.Redirect) string {
 		fd := "1"
-		if redirect.Op == syntax.RdrInOut {
+		if redirect.Op == syntax.RdrInOut || redirect.Op == syntax.DplIn {
 			fd = "0"
 		}
 		if redirect.N != nil {
@@ -460,25 +461,45 @@ func actionExecRebindsOutput(file *syntax.File, home string, read *syntax.Stmt) 
 	}
 	trace := func(redirect *syntax.Redirect) bool {
 		switch redirect.Op {
-		case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob, syntax.DplOut, syntax.RdrInOut:
+		case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob, syntax.DplOut, syntax.DplIn, syntax.RdrInOut:
 		default:
 			return false
 		}
 		fd := outputFD(redirect)
-		all := redirect.Op == syntax.RdrAll || redirect.Op == syntax.AppAll
+		dupAll := false
+		if redirect.Op == syntax.DplOut && redirect.N == nil && redirect.Word != nil {
+			// >&word without n redirects both stdout and stderr when
+			// word names a file. A dynamic word may name one too.
+			target, static := StaticWord(redirect.Word, home)
+			dupAll = !static || target != "-" && strings.Trim(target, "0123456789") != ""
+		}
+		all := redirect.Op == syntax.RdrAll || redirect.Op == syntax.AppAll || dupAll
 		needed := live[fd] || all && (live["1"] || live["2"])
-		if redirect.Op == syntax.DplOut {
+		if redirect.Op == syntax.DplOut || redirect.Op == syntax.DplIn {
 			if !needed || redirect.Word == nil {
 				return false
 			}
-			delete(live, fd)
+			if all {
+				delete(live, "1")
+				delete(live, "2")
+			} else {
+				delete(live, fd)
+			}
 			if target, static := StaticWord(redirect.Word, home); static {
 				target = canonicalFD(target)
-				if target != "-" {
+				if target != "-" && strings.Trim(target, "0123456789") == "" {
 					live[target] = true
+				} else if redirect.Op == syntax.DplOut && target != "-" {
+					// Bash opens a non-descriptor >&word as an output file
+					// for both stdout and stderr.
+					return !actionDiscardRedirect(redirect, home)
 				}
 			} else {
 				unknown = true
+				// A dynamic >&word can name a file, not just an fd.
+				if redirect.Op == syntax.DplOut {
+					return true
+				}
 			}
 			return false
 		}
@@ -500,29 +521,39 @@ func actionExecRebindsOutput(file *syntax.File, home string, read *syntax.Stmt) 
 	}
 	var execs []*syntax.Stmt
 	readStart := int(read.Pos().Offset())
-	syntax.Walk(file, func(node syntax.Node) bool {
+	var visit func(syntax.Node) bool
+	visit = func(node syntax.Node) bool {
 		switch scope := node.(type) {
 		case *syntax.Subshell, *syntax.CmdSubst, *syntax.ProcSubst:
 			// Its exec cannot rebind this shell's later output.
 			return false
 		case *syntax.BinaryCmd:
 			if scope.Op == syntax.Pipe || scope.Op == syntax.PipeAll {
-				return false // each pipeline stage runs in a subshell
+				// The first stages run in child shells. The last may run
+				// here (bash lastpipe, zsh and ksh), so follow only Y.
+				syntax.Walk(scope.Y, visit)
+				return false
 			}
 		}
 		stmt, ok := node.(*syntax.Stmt)
 		if !ok {
 			return true
 		}
-		if stmt.Background || stmt.Coprocess || int(stmt.End().Offset()) > readStart {
+		if stmt.Background || stmt.Coprocess || int(stmt.Pos().Offset()) >= readStart {
 			return false
+		}
+		if int(stmt.End().Offset()) > readStart {
+			// An enclosing and-or list can contain an earlier exec
+			// followed by the read; descend without recording the list.
+			return true
 		}
 		call, isCall := stmt.Cmd.(*syntax.CallExpr)
 		if isCall && actionExecWithNoProgram(call.Args, home) {
 			execs = append(execs, stmt)
 		}
 		return true
-	})
+	}
+	syntax.Walk(file, visit)
 	for i := len(execs) - 1; i >= 0; i-- {
 		for j := len(execs[i].Redirs) - 1; j >= 0; j-- {
 			if trace(execs[i].Redirs[j]) {

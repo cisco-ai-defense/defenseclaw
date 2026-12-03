@@ -4462,7 +4462,7 @@ func actionDiscardRedirect(redirect *syntax.Redirect, home string) bool {
 	case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob:
 		return target == "/dev/null"
 	case syntax.DplOut:
-		return target == "-" || target != "" && strings.Trim(target, "0123456789") == ""
+		return target == "-" || target == "/dev/null" || target != "" && strings.Trim(target, "0123456789") == ""
 	}
 	return false
 }
