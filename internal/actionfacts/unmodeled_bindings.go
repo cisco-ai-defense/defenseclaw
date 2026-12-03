@@ -101,26 +101,48 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 	literals, ambiguous, assigned := map[string]string{}, map[string]bool{}, map[string]bool{}
 	fixedAt := map[string][]int{}
 	arrayNames := map[string]bool{}
-	insideFunction := map[int]bool{}
+	insideDynamic := map[int]bool{}
+	readFunction := map[int]string{}
+	callFunction := map[int]string{}
+	type callSite struct {
+		name, parent string
+		at           int
+	}
+	var callSites []callSite
 	// declared are the functions the body declares: a call of one runs the
 	// function, not the builtin of that name.
 	declared := map[string]bool{}
 	// arrayValues are the elements the body's array assignments give a
 	// value the walk does not hold (T9).
 	arrayValues := map[string]*unmodeledArrayValues{}
+	markDynamicOrder := func(root syntax.Node, function string) {
+		syntax.Walk(root, func(child syntax.Node) bool {
+			switch child.(type) {
+			case *syntax.Assign:
+				insideDynamic[int(child.Pos().Offset())] = true
+			case *syntax.CallExpr:
+				insideDynamic[int(child.Pos().Offset())] = true
+				if function != "" {
+					callFunction[int(child.Pos().Offset())] = function
+				}
+			case *syntax.ParamExp:
+				insideDynamic[int(child.Pos().Offset())] = true
+				if function != "" {
+					readFunction[int(child.Pos().Offset())] = function
+				}
+			}
+			return true
+		})
+	}
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch typed := node.(type) {
 		case *syntax.FuncDecl:
 			if typed.Name != nil {
 				declared[typed.Name.Value] = true
+				markDynamicOrder(typed.Body, typed.Name.Value)
 			}
-			syntax.Walk(typed.Body, func(child syntax.Node) bool {
-				switch child.(type) {
-				case *syntax.Assign, *syntax.CallExpr:
-					insideFunction[int(child.Pos().Offset())] = true
-				}
-				return true
-			})
+		case *syntax.ForClause, *syntax.WhileClause:
+			markDynamicOrder(typed, "")
 		case *syntax.Stmt:
 			if typed.Cmd != nil {
 				stmtOf[typed.Cmd] = typed
@@ -150,6 +172,11 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 			}
 			literals[typed.Name.Value] = value
 		case *syntax.CallExpr:
+			if len(typed.Args) != 0 {
+				if program, static := simpleStaticWord(typed.Args[0], nil); static {
+					callSites = append(callSites, callSite{program, callFunction[int(typed.Pos().Offset())], int(typed.Pos().Offset())})
+				}
+			}
 			if read, parsed := ParseReadCall(typed); parsed && read.Array && len(read.Names) != 0 {
 				arrayNames[read.Names[0]] = true
 			}
@@ -161,6 +188,46 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 		}
 		return true
 	})
+	// Function bodies are declared in text order but run at their call sites.
+	// Propagate each top-level call through a bounded chain of static calls so
+	// a fixed assignment before the call can cancel a copied name.
+	functionCalls := map[string][]int{}
+	callSeen := map[string]map[int]bool{}
+	addCall := func(name string, at int) bool {
+		if callSeen[name] == nil {
+			callSeen[name] = map[int]bool{}
+		}
+		if callSeen[name][at] {
+			return false
+		}
+		callSeen[name][at] = true
+		functionCalls[name] = append(functionCalls[name], at)
+		return true
+	}
+	children := map[string][]string{}
+	for _, site := range callSites {
+		if !declared[site.name] {
+			continue
+		}
+		if site.parent == "" {
+			addCall(site.name, site.at)
+		} else {
+			children[site.parent] = append(children[site.parent], site.name)
+		}
+	}
+	for range 8 {
+		changed := false
+		for parent, names := range children {
+			for _, name := range names {
+				for _, at := range functionCalls[parent] {
+					changed = addCall(name, at) || changed
+				}
+			}
+		}
+		if !changed {
+			break
+		}
+	}
 	for name := range ambiguous {
 		delete(literals, name)
 	}
@@ -192,14 +259,28 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 	// (derived): the walk binds that name from a value it does not have.
 	derived := map[string]bool{}
 	derivedAt := map[string][]int{}
-	derivedInFunction := map[string]bool{}
+	derivedDynamic := map[string]bool{}
 	readsUnheld := func(exp *syntax.ParamExp) bool {
-		values := arrayValues[exp.Param.Value]
-		return derived[exp.Param.Value] && unmodeledDerivedActive(derivedAt[exp.Param.Value], fixedAt[exp.Param.Value], int(exp.Pos().Offset()), derivedInFunction[exp.Param.Value]) ||
-			values.held() && values.reads(exp, flavors)
+		name := exp.Param.Value
+		values := arrayValues[name]
+		if values.held() && values.reads(exp, flavors) {
+			return true
+		}
+		if !derived[name] {
+			return false
+		}
+		if function := readFunction[int(exp.Pos().Offset())]; function != "" {
+			for _, at := range functionCalls[function] {
+				if unmodeledDerivedActive(derivedAt[name], fixedAt[name], at, derivedDynamic[name]) {
+					return true
+				}
+			}
+			return false
+		}
+		return unmodeledDerivedActive(derivedAt[name], fixedAt[name], int(exp.Pos().Offset()), derivedDynamic[name])
 	}
 	if len(arrayValues) != 0 {
-		if !unmodeledDeriveNames(file, stmtOf, readsUnheld, derived, derivedAt, derivedInFunction, insideFunction, zsh) {
+		if !unmodeledDeriveNames(file, stmtOf, readsUnheld, derived, derivedAt, derivedDynamic, insideDynamic, zsh) {
 			mark("T9")
 		}
 	}
@@ -1022,11 +1103,11 @@ func unmodeledIndexLit(index syntax.ArithmExpr) string {
 }
 
 // unmodeledDerivedActive keeps a copied name only when no fixed assignment
-// after every source has replaced it before this read. A function declared
-// before the source can still run after it, so a source later in the text
-// remains a possible source for a read in that function.
-func unmodeledDerivedActive(sources, fixed []int, at int, sourceInFunction bool) bool {
-	if sourceInFunction {
+// after every source has replaced it before this read. A function may run
+// after its declaration, and a loop may repeat, so textual order cannot
+// settle a source or read inside either body.
+func unmodeledDerivedActive(sources, fixed []int, at int, dynamicOrder bool) bool {
+	if dynamicOrder {
 		return true
 	}
 	latestFixed := -1
@@ -1036,7 +1117,7 @@ func unmodeledDerivedActive(sources, fixed []int, at int, sourceInFunction bool)
 		}
 	}
 	for _, pos := range sources {
-		if pos > latestFixed {
+		if pos < at && pos > latestFixed {
 			return true
 		}
 	}
@@ -1046,11 +1127,11 @@ func unmodeledDerivedActive(sources, fixed []int, at int, sourceInFunction bool)
 // unmodeledDeriveNames adds names assigned or read from an unheld element.
 // Eight passes cover a bounded chain of copies through reverse-declared
 // functions without scanning unboundedly on the gateway path.
-func unmodeledDeriveNames(file *syntax.File, stmtOf map[syntax.Command]*syntax.Stmt, reads func(*syntax.ParamExp) bool, derived map[string]bool, sources map[string][]int, functionSource map[string]bool, insideFunction map[int]bool, zsh bool) bool {
+func unmodeledDeriveNames(file *syntax.File, stmtOf map[syntax.Command]*syntax.Stmt, reads func(*syntax.ParamExp) bool, derived map[string]bool, sources map[string][]int, functionSource map[string]bool, insideDynamic map[int]bool, zsh bool) bool {
 	sourceCount := 0
 	mark := func(name string, at int) {
 		derived[name] = true
-		if insideFunction[at] {
+		if insideDynamic[at] {
 			functionSource[name] = true
 		}
 		for _, prior := range sources[name] {

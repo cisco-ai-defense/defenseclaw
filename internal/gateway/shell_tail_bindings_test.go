@@ -415,7 +415,13 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"array-name-fixed-element", `a=("$USER"); read -ra b <<< "x ${a[0]}"; b=ordinary; `+state(`${b[1]}`),
 		"prefix-fixed-local", `a=("$USER"); u=${a[0]}; u=ordinary echo done; `+state(`$u`),
 		"fixed-after-write", `a=("$USER"); u=${a[0]}; `+state(`$u`)+`; u=ordinary`,
+		"mapfile-element-after-scalar", `a=("$USER"); mapfile -t b < <(printf "%s\n" x "${a[@]}"); b=ordinary; `+state(`${b[1]}`),
+		"loop-source-on-next-iteration", `a=("$USER"); x=${a[0]}; x=ordinary; for i in 1 2 3; do w=$x; x=$y; y=${a[0]}; done; `+state(`$w`),
+		"function-read-before-fixed", `a=("$USER"); u=${a[0]}; f() { `+state(`$u`)+`; }; f; u=ordinary`,
+		"nested-function-read", `f() { `+state(`$u`)+`; }; g() { f; }; a=("$USER"); u=${a[0]}; g`,
 	)
+	add("GAP-2780", "ordinary", "", "reverse-top-level-no-effect", `u9=$u8; u8=$u7; u7=$u6; u6=$u5; u5=$u4; u4=$u3; u3=$u2; u2=$u1; u1=${a[0]}; a=("$USER"); `+state(`$u9`))
+	add("GAP-2780", "ordinary", "", "fixed-before-function-read", `a=("$USER"); u=${a[0]}; u=ordinary; f() { `+state(`$u`)+`; }; f`)
 	add("GAP-2781", "marker", "", "login-shell-stdin", "bash -l <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF")
 	add("GAP-2782", "marker", "",
 		"absolute-env-shell", `/usr/bin/env bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
