@@ -158,6 +158,10 @@ type posixWalker struct {
 	out       *Script
 	pipeDepth int
 	pipeLast  bool
+	// flowCond tracks a real shell branch. Command substitution bodies are
+	// lowered with Cond=true for existing effects, but their straight-line
+	// commands do not gain a control-flow condition from that alone.
+	flowCond bool
 	// link is the && / || relation of the statement being lowered to the one
 	// before it; every statement lowered while it is set carries it (round 8 F).
 	link Op
@@ -184,8 +188,16 @@ func (w *posixWalker) linked(op Op, fn func()) {
 	w.link = prev
 }
 
+func (w *posixWalker) withFlowCond(fn func()) {
+	prev := w.flowCond
+	w.flowCond = true
+	defer func() { w.flowCond = prev }()
+	fn()
+}
+
 // add appends a lowered statement, tagging it with the active && / || link.
 func (w *posixWalker) add(st *Stmt) {
+	st.ControlCond = w.flowCond
 	if st.Link == OpNone {
 		st.Link = w.link
 	}
@@ -208,6 +220,9 @@ func (w *posixWalker) stmt(st *syntax.Stmt, cond, pipeIn bool) {
 	if st == nil {
 		return
 	}
+	prevFlow := w.flowCond
+	w.flowCond = w.flowCond || st.Negated
+	defer func() { w.flowCond = prevFlow }()
 	cond = cond || st.Negated
 	if st.Background {
 		w.bg++
@@ -240,7 +255,7 @@ func (w *posixWalker) stmt(st *syntax.Stmt, cond, pipeIn bool) {
 		// A subshell runs in a child; cd inside it does not escape. Lower it to
 		// one Cmd carrying a nested script so the walker can scope cwd/env.
 		sub := &Script{Dialect: DialectPOSIX}
-		nw := &posixWalker{out: sub}
+		nw := &posixWalker{out: sub, flowCond: w.flowCond}
 		for _, inner := range cmd.Stmts {
 			nw.stmt(inner, cond, false)
 		}
@@ -256,7 +271,7 @@ func (w *posixWalker) stmt(st *syntax.Stmt, cond, pipeIn bool) {
 		}
 		w.loopReadInput(st, cmd)
 		for _, inner := range cmd.Do {
-			w.stmt(inner, true, false)
+			w.withFlowCond(func() { w.stmt(inner, true, false) })
 		}
 		w.compoundRedirs(st, cond)
 	case *syntax.ForClause:
@@ -276,13 +291,13 @@ func (w *posixWalker) stmt(st *syntax.Stmt, cond, pipeIn bool) {
 			}
 		}
 		for _, inner := range cmd.Do {
-			w.stmt(inner, true, false)
+			w.withFlowCond(func() { w.stmt(inner, true, false) })
 		}
 		w.compoundRedirs(st, cond)
 	case *syntax.CaseClause:
 		for _, item := range cmd.Items {
 			for _, inner := range item.Stmts {
-				w.stmt(inner, true, false)
+				w.withFlowCond(func() { w.stmt(inner, true, false) })
 			}
 		}
 		w.compoundRedirs(st, cond)
@@ -295,7 +310,7 @@ func (w *posixWalker) stmt(st *syntax.Stmt, cond, pipeIn bool) {
 			// it like a subshell so a cd/assignment inside does not leak into
 			// the straight-line cwd (review N2 V6).
 			sub := &Script{Dialect: DialectPOSIX}
-			nw := &posixWalker{out: sub}
+			nw := &posixWalker{out: sub, flowCond: true}
 			nw.stmt(cmd.Body, true, false)
 			sub.Funcs = nil // a nested function definition does not shadow outside
 			def := &FuncDef{Cond: cond || pipeIn || w.pipeDepth > 0 || w.bg > 0}
@@ -352,10 +367,14 @@ func (w *posixWalker) binary(st *syntax.Stmt, cmd *syntax.BinaryCmd, cond bool) 
 	switch cmd.Op {
 	case syntax.AndStmt:
 		w.stmt(cmd.X, cond, false)
-		w.linked(OpAnd, func() { w.unlessConst(cmd.X, false, func() { w.stmt(cmd.Y, true, false) }) })
+		w.linked(OpAnd, func() {
+			w.unlessConst(cmd.X, false, func() { w.withFlowCond(func() { w.stmt(cmd.Y, true, false) }) })
+		})
 	case syntax.OrStmt:
 		w.stmt(cmd.X, cond, false)
-		w.linked(OpOr, func() { w.unlessConst(cmd.X, true, func() { w.stmt(cmd.Y, true, false) }) })
+		w.linked(OpOr, func() {
+			w.unlessConst(cmd.X, true, func() { w.withFlowCond(func() { w.stmt(cmd.Y, true, false) }) })
+		})
 	case syntax.Pipe, syntax.PipeAll:
 		// The last stage of the outermost pipeline is marked: with bash's
 		// lastpipe (and always in zsh) it runs in the caller's shell
@@ -444,13 +463,13 @@ func (w *posixWalker) ifClause(cmd *syntax.IfClause, cond bool) {
 		w.stmt(inner, cond, false)
 	}
 	for _, inner := range cmd.Then {
-		w.stmt(inner, true, false)
+		w.withFlowCond(func() { w.stmt(inner, true, false) })
 	}
 	if cmd.Else != nil {
 		// An elif condition runs only when the conditions before it failed: it is
 		// conditional, so an exit or set -n in it does not end the shell for
 		// what follows the if (t-obs-b2 batch review P2-1).
-		w.ifClause(cmd.Else, true)
+		w.withFlowCond(func() { w.ifClause(cmd.Else, true) })
 	}
 }
 
@@ -569,7 +588,7 @@ func (w *posixWalker) scanCmdSubsts(word *syntax.Word, c *Cmd) {
 		}
 		if stmts != nil {
 			sub := &Script{Dialect: DialectPOSIX}
-			nw := &posixWalker{out: sub}
+			nw := &posixWalker{out: sub, flowCond: w.flowCond}
 			for _, inner := range stmts {
 				nw.stmt(inner, true, false)
 			}

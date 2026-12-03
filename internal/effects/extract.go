@@ -617,7 +617,13 @@ func (w *walker) walkScript(s *Script, depth int) {
 			if hide {
 				w.hidden++
 			}
+			start := len(w.res.Effects)
 			w.commandStage(c, s.Dialect, depth, st.Cond || c.Cond)
+			if st.ControlCond {
+				for j := start; j < len(w.res.Effects); j++ {
+					w.res.Effects[j].ControlCond = true
+				}
+			}
 			if hide {
 				w.hidden--
 			} else if w.hidden == 0 {

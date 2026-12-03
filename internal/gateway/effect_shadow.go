@@ -1506,10 +1506,9 @@ func effectFetchedScriptRule(result effects.Result) (ruleID string, noExec bool)
 		return "", false
 	}
 	for _, sink := range result.Effects {
-		// A variable shell is always marked conditional because its program is
-		// uncertain. Its opaque-code source edge is still a valid fetched-script
-		// proof; named shells with conditional execution remain advisory.
-		if sink.Kind != effects.KindExec || (sink.Cond && sink.Origin.Program != "") || sink.Data == nil ||
+		// Cond also marks command substitutions and uncertain variable shells.
+		// Only an actual shell control-flow condition makes this sink advisory.
+		if sink.Kind != effects.KindExec || sink.ControlCond || sink.Data == nil ||
 			sink.Data.Kind != effects.DataCode || len(sink.Data.Sources) != 1 {
 			continue
 		}
@@ -1531,10 +1530,7 @@ func effectFetchedScriptRule(result effects.Result) (ruleID string, noExec bool)
 			continue
 		}
 		fetch := result.Effects[source.Effect-1]
-		// A fetch inside command substitution is marked conditional even when
-		// its output is the shell's proven code source. The sink's control-flow
-		// condition above decides whether the full edge can enforce.
-		if fetch.Kind != effects.KindNetworkFetch ||
+		if fetch.Kind != effects.KindNetworkFetch || fetch.ControlCond ||
 			fetch.TargetState != effects.TargetStateKnown ||
 			fetch.RoleState != effects.RoleStateKnown ||
 			fetch.Target.Type != effects.TargetURL || fetch.Target.URL == "" ||
