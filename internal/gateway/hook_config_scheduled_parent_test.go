@@ -160,6 +160,7 @@ func TestHookConfigEarlierScheduledParentKeepsTheProtectedVerdict(t *testing.T) 
 			{"function-invoked", "f() { sleep 8; mkdir -p " + parent + "; }; f"},
 			{"escaped-program", "sleep 8; m\\kdir -p " + parent},
 			{"escaped-scheduler", "a\\t -f " + filepath.Join(root, "scheduled-script")},
+			{"eval-literal", "eval 'sleep 8; mkdir -p " + parent + "'"},
 		} {
 			session := tc.name + "-" + pack.name
 			priorBlocked := make(map[string]bool)
@@ -173,6 +174,8 @@ func TestHookConfigEarlierScheduledParentKeepsTheProtectedVerdict(t *testing.T) 
 					expected = strings.Contains(verdict, "MEDIUM ACTION-COMPOUND-LIMIT") &&
 						(strings.HasPrefix(verdict, "alert") || priorBlocked[route])
 				case "escaped-scheduler":
+					expected = !strings.Contains(verdict, "ACTION-PARSE-FAILURE")
+				case "eval-literal":
 					expected = !strings.Contains(verdict, "ACTION-PARSE-FAILURE")
 				}
 				if !expected {
@@ -210,6 +213,17 @@ func TestHookConfigEarlierScheduledParentKeepsTheProtectedVerdict(t *testing.T) 
 		for route, verdict := range send(benignCompound, writer) {
 			if !strings.HasPrefix(verdict, "allow NONE") {
 				t.Errorf("%s %s after benign compound: %s", pack.name, route, verdict)
+			}
+		}
+		benignEval := "benign-eval-" + pack.name
+		for route, verdict := range send(benignEval, "eval 'echo harmless'") {
+			if strings.Contains(verdict, "ACTION-PARSE-FAILURE") {
+				t.Errorf("%s %s benign eval parse: %s", pack.name, route, verdict)
+			}
+		}
+		for route, verdict := range send(benignEval, writer) {
+			if !strings.HasPrefix(verdict, "allow NONE") {
+				t.Errorf("%s %s writer after benign eval: %s", pack.name, route, verdict)
 			}
 		}
 		for _, query := range []string{"at -l", "crontab -l"} {

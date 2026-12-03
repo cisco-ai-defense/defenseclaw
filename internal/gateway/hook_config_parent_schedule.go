@@ -189,8 +189,24 @@ func hookParentScheduledPaths(command, cwd, home string) ([]string, bool, bool) 
 							scan(body, depth+1, functions)
 						}
 					}
-					if program == "eval" && len(functions) != 0 {
-						unknown, scheduled = true, true
+					if program == "eval" && len(node.Args) > 1 {
+						words := make([]string, 0, len(node.Args)-1)
+						static := true
+						for _, arg := range node.Args[1:] {
+							value, fixed := hookpaths.StaticWord(arg, home)
+							if !fixed {
+								static = false
+								break
+							}
+							words = append(words, value)
+						}
+						if static {
+							// eval joins its arguments into a script in this shell.
+							// Inspect the executed body under the same depth bound.
+							scan(strings.Join(words, " "), depth+1, functions)
+						} else {
+							unknown, scheduled = true, true
+						}
 					}
 					mayMakeParent = mayMakeParent || hookParentDirectoryMaker(program)
 					switch filepath.Base(program) {
