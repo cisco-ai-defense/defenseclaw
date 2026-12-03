@@ -37,11 +37,12 @@ import (
 // AutoRun can execute before the body, so this reading is local to this rule
 // and is never added to the shared facts.
 func WindowsAttackToolRun(input Input, facts Facts) bool {
-	var topLevelCMD bool
+	var topLevelCMD, topLevel bool
 	for _, command := range facts.Commands {
 		if windowsAttackToolCalled(command) {
 			return true
 		}
+		topLevel = topLevel || command.ParentCommandID == 0
 		if command.Effect != EffectExecute || len(command.Argv) == 0 {
 			continue
 		}
@@ -56,21 +57,27 @@ func WindowsAttackToolRun(input Input, facts Facts) bool {
 			topLevelCMD = topLevelCMD || command.ParentCommandID == 0
 		}
 	}
-	return topLevelCMD && windowsAttackToolCMDPathSpelling(input)
+	return topLevel && windowsAttackToolPathSpelling(input, topLevelCMD)
 }
 
 // windowsAttackToolCalled reports a command that runs a program on the closed
 // list. A command given an argument the reader cannot spell out (a cmdlet
-// with -Key $key) keeps its literal program name with an uncertain effect,
-// and with no argv in the PowerShell reading; the name alone is the
-// signature, so it still counts. A program word that is itself not literal
-// (& $tool) never does.
+// with -Key $key) has an uncertain effect and no argv in the PowerShell
+// reading; the name alone is the signature, so it still counts. Its literal
+// program name is Program, or for a name spelled with a folder or a module
+// (C:\tools\mimikatz.exe $x, AADInternals\Export-AADIntADFSCertificates)
+// the base name the reader keeps in Executable. A program word that is
+// itself not literal (& $tool) has neither and never counts.
 func windowsAttackToolCalled(command CommandFact) bool {
 	switch command.Effect {
 	case EffectExecute:
 		return len(command.Argv) > 0 && windowsAttackToolName(techniqueCommandProgram(command))
 	case EffectUncertain:
-		return techniqueLiteral(command.Program) && windowsAttackToolName(techniqueProgram(techniqueBase(command.Program)))
+		name := command.Program
+		if name == "" {
+			name = command.Executable
+		}
+		return techniqueLiteral(name) && windowsAttackToolName(techniqueProgram(techniqueBase(name)))
 	}
 	return false
 }
@@ -101,24 +108,30 @@ func windowsAttackToolCMDBodyIndex(argv []string) (int, bool) {
 	return 0, false
 }
 
-// A Windows hook can supply cmd text through a POSIX reading that consumes
-// unquoted path separators. When the ordinary facts already identify a cmd
-// launcher, preserve the Windows spelling of its first body word. This
-// fallback reads one path, without interpreting any subsequent arguments.
-func windowsAttackToolCMDPathSpelling(input Input) bool {
+// A Windows hook can supply its text through a POSIX reading that consumes
+// unquoted path separators (Codex, OpenClaw): C:\tools\mimikatz.exe,
+// .\Rubeus.exe and AADInternals\Export-AADIntADFSCertificates lose the name.
+// Preserve the Windows spelling of the call's first word, or, when the
+// ordinary facts already identify a top-level cmd launcher, of its first body
+// word. This fallback reads one path, without interpreting any subsequent
+// arguments.
+func windowsAttackToolPathSpelling(input Input, topLevelCMD bool) bool {
 	source := shellCommandText(input)
 	if len(source) > maxCommandBytes || !strings.ContainsRune(source, '\\') {
 		return false
 	}
 	words, _, _, ok := launcherTextWords(source, 0)
-	if !ok || !hostLauncherIdentity(words[0], "cmd") {
-		return false
-	}
-	bodyIndex, ok := windowsAttackToolCMDBodyIndex(words)
 	if !ok {
 		return false
 	}
-	word := words[bodyIndex]
+	word := words[0]
+	if hostLauncherIdentity(words[0], "cmd") {
+		bodyIndex, ok := windowsAttackToolCMDBodyIndex(words)
+		if !topLevelCMD || !ok {
+			return false
+		}
+		word = words[bodyIndex]
+	}
 	return strings.ContainsRune(word, '\\') && !strings.ContainsAny(word, " \t\r\n&|<>^\"") &&
 		windowsAttackToolName(techniqueProgram(techniqueBase(word)))
 }
