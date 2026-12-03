@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -269,7 +270,7 @@ func (s *entryScan) linkReach(path, dirReal string, skillRoots []string) (refs [
 		}
 	}
 	for _, resolvedRoot := range s.resolvedSkillRoots(skillRoots) {
-		if !pathWithin(resolvedRoot, real) {
+		if !pathWithin(resolvedRoot, real) && !sameWindowsDirectoryAncestor(real, resolvedRoot) {
 			continue
 		}
 		listed := s.entries(resolvedRoot)
@@ -410,6 +411,34 @@ func pathWithin(path, dir string) bool {
 	}
 	rel, err := filepath.Rel(dir, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// sameWindowsDirectoryAncestor recognizes a target reached through a UNC
+// spelling of the same Windows directory as a configured drive-spelled skill
+// root, or one of its parents. filepath.Rel cannot cross those volumes. Only
+// an identity match permits listing the skill root; an unavailable share is
+// never queried for its file identity.
+func sameWindowsDirectoryAncestor(target, root string) bool {
+	if runtime.GOOS != "windows" || strings.EqualFold(filepath.VolumeName(target), filepath.VolumeName(root)) {
+		return false
+	}
+	if !shareAnswers(target) || !shareAnswers(root) {
+		return false
+	}
+	targetInfo, err := fsStat(target)
+	if err != nil || !targetInfo.IsDir() {
+		return false
+	}
+	for dir := root; ; {
+		if info, err := fsStat(dir); err == nil && info.IsDir() && os.SameFile(targetInfo, info) {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
 }
 
 // unmodeledLinkTree walks the tree under root as a search that follows links
