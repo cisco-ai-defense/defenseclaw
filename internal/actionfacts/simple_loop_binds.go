@@ -1613,7 +1613,7 @@ func (order *simpleScriptOrder) guardReboundBefore(file *syntax.File, name strin
 		for _, guardAt := range guardRuns {
 			scope := simpleChildShellScope(scopes, at)
 			guardScope := simpleChildShellScope(scopes, guardAt)
-			if scope != nil && scope != guardScope && !(guardScope != nil && simpleWithin(scope, guard)) {
+			if scope != nil && scope != guardScope && (guardScope == nil || !simpleWithin(scope, guard)) {
 				continue
 			}
 			for _, loop := range order.loops {
