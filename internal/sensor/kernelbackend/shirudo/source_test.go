@@ -370,6 +370,29 @@ func TestSourceFileCoverageExpiresAfterOtherMapsAndTime(t *testing.T) {
 			if !claims() {
 				t.Fatal("second restored shield snapshot did not restore file coverage")
 			}
+			appendBatch := func(lines string) {
+				t.Helper()
+				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.WriteString(lines); err != nil {
+					f.Close()
+					t.Fatal(err)
+				}
+				if err := f.Close(); err != nil {
+					t.Fatal(err)
+				}
+				src.readOnce()
+			}
+			appendBatch(valid + strings.Repeat(other, 4))
+			if claims() {
+				t.Fatal("later other maps in the same read retained file coverage")
+			}
+			appendBatch(strings.Repeat(other, 4) + valid)
+			if !claims() {
+				t.Fatal("last shield snapshot in a mixed read did not restore coverage")
+			}
 			now = now.Add(91 * time.Second)
 			if claims() {
 				t.Fatal("old shield snapshot retained file coverage")

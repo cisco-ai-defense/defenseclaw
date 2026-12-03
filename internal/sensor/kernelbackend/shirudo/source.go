@@ -264,13 +264,13 @@ func (s *Source) readOnce() {
 	case err == nil:
 		s.reason = ""
 		s.read = s.read || len(snaps) > 0
-		if len(snaps) > 0 {
-			s.active = true
-			s.lastShieldAt = now
-			s.otherMapLines = 0
-		} else if bad > 0 || s.options.Export.Resets() != resets {
+		if bad > 0 || s.options.Export.Resets() != resets {
 			s.active = false
 			s.otherMapLines = 0
+		} else if len(snaps) > 0 {
+			s.active = s.options.Export.otherAfterShield < maxOtherMapLines
+			s.lastShieldAt = now
+			s.otherMapLines = s.options.Export.otherAfterShield
 		} else if otherSeen > 0 && s.active {
 			// Other maps may be written before the shield's map in one
 			// export cycle. One such line is not enough to lose coverage.
