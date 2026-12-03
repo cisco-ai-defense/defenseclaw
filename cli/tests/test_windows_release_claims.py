@@ -563,7 +563,7 @@ def test_antigravity_windows_claims_match_official_hook_boundary() -> None:
     assert "ANTIGRAVITY_CONFIG_DIR" not in combined
 
 
-def test_hermes_latest_source_recheck_matches_the_pinned_contract() -> None:
+def test_hermes_page_states_the_pinned_contract_range() -> None:
     connector_page = (
         ROOT / "docs-site/content/docs/connectors/hermes.mdx"
     ).read_text(encoding="utf-8")
@@ -611,12 +611,11 @@ def test_hermes_latest_source_recheck_matches_the_pinned_contract() -> None:
     assert "v0.21.3 (v2026.9.14)" in validated["notes"]
 
     connector_text = " ".join(connector_page.split())
-    assert (
-        "latest official release rechecked, on 2026-12-02, is v0.23.5."
-    ) in connector_text
+    # The page states the supported range, never what was reviewed or how.
+    assert "`hermes-hooks-v2 >=0.21.0,<0.23.6`" in connector_text
     assert "v0.19.1 (`v2026.7.30`)" not in connector_page
-    assert "live: false" in connector_page
-    assert "source review is not packaged or real-client certification" in connector_text
+    assert "rechecked" not in connector_text
+    assert "source review" not in connector_text
 
 
 def test_amp_validation_status_is_boolean_and_pending_note_is_explicit() -> None:
