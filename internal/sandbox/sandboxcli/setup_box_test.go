@@ -32,16 +32,16 @@ func TestBoxSetupRefusesByNameBeforeOpenShellWork(t *testing.T) {
 	for _, tc := range []struct {
 		name, goos, goarch          string
 		wsl, openshellOnly, managed bool
-		why                         string
+		why, fix                    string
 	}{
-		{"windows", "windows", "amd64", false, false, false, "unsupported on Windows and WSL2"},
-		{"WSL2", "linux", "amd64", true, false, false, "unsupported on Windows and WSL2"},
-		{"Intel Mac", "darwin", "amd64", false, false, false, "requires macOS 15 or later on Apple silicon"},
-		{"macOS failed facts", "darwin", "arm64", false, false, false, "IPv6 by-name address guard check did not pass"},
-		{"managed computer", "linux", "amd64", false, false, true, "organization has not enabled Strands Box"},
-		{"unproven Linux architecture", "linux", "386", false, false, false, "platform facts check did not pass"},
-		{"runtime floor", "linux", "amd64", false, true, false, "sandbox administrator does not allow the box runtime"},
-		{"Linux runtime unavailable", "linux", "arm64", false, false, false, "Box runtime is not set up"},
+		{"windows", "windows", "amd64", false, false, false, "Strands Box is unsupported on Windows and WSL2 in this build", "Use `--backend openshell`."},
+		{"WSL2", "linux", "amd64", true, false, false, "Strands Box is unsupported on Windows and WSL2 in this build", "Use `--backend openshell`."},
+		{"Intel Mac", "darwin", "amd64", false, false, false, "Strands Box requires macOS 15 or later on Apple silicon in this build", "Use `--backend openshell`."},
+		{"macOS failed facts", "darwin", "arm64", false, false, false, "its IPv6 by-name address guard check did not pass on macOS arm64 in this build", "Use `--backend openshell`; this build does not support Strands Box on macOS arm64."},
+		{"managed computer", "linux", "amd64", false, false, true, "your organization has not enabled Strands Box on this computer", "Use `--backend openshell`; ask your administrator for access."},
+		{"unproven Linux architecture", "linux", "386", false, false, false, "its platform facts check did not pass on this host class in this build", "Use `--backend openshell`; this build does not support Strands Box on this host class."},
+		{"runtime floor", "linux", "amd64", false, true, false, "the sandbox administrator does not allow the box runtime", "Use a runtime your administrator allows."},
+		{"Linux runtime unavailable", "linux", "arm64", false, false, false, "the Box runtime is not set up on this computer", "Use `--backend openshell` until Box setup is available."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config.DefaultConfig()
@@ -59,8 +59,10 @@ func TestBoxSetupRefusesByNameBeforeOpenShellWork(t *testing.T) {
 			err := a.Setup(context.Background(), SetupOptions{InstallOpenShell: true, Yes: true})
 			var refusal *sandboxapi.BackendRefusal
 			if !errors.As(err, &refusal) || refusal.Code != sandboxapi.ReasonBackendNotSetUp ||
-				refusal.Backend != sandboxbackend.Box || !strings.Contains(refusal.Why, tc.why) {
-				t.Fatalf("Box setup refusal = %v, want %q", err, tc.why)
+				refusal.Backend != sandboxbackend.Box || refusal.What != "this command" ||
+				refusal.Why != tc.why || refusal.Fix != tc.fix ||
+				!strings.HasPrefix(refusal.Error(), "sandbox: this command is not available with Strands Box (preview): ") {
+				t.Fatalf("Box setup refusal = %v, want Why=%q Fix=%q", err, tc.why, tc.fix)
 			}
 		})
 	}
