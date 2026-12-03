@@ -177,6 +177,20 @@ func TestBoxTelemetryReaderAcceptsExactly64KiBLineOnly(t *testing.T) {
 	}
 }
 
+func TestBoxTelemetryReaderRejectsEnvelopeWithoutResourceLogs(t *testing.T) {
+	f := telemetryFixture(t)
+	appendTelemetry(t, f, `{"resourceSpans":[]}`+"\n"+`{"resourceLogs":[]}`+"\n")
+	var c telemetryCursor
+	var delivered []json.RawMessage
+	got, err := c.readNew(f, func(raw json.RawMessage) error {
+		delivered = append(delivered, raw)
+		return nil
+	})
+	if err != nil || got.Malformed != 1 || got.Records != 1 || len(delivered) != 1 || string(delivered[0]) != `{"resourceLogs":[]}` {
+		t.Fatalf("missing resourceLogs: %+v %v delivered=%q", got, err, delivered)
+	}
+}
+
 func TestBoxTelemetryReaderCompletesLineSplitAtFileCap(t *testing.T) {
 	f := telemetryFixture(t)
 	line := `{"resourceLogs":[]}` + "\n"
