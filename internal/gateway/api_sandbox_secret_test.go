@@ -141,15 +141,16 @@ func TestBoxSecretRouteUsesOnlyLiveScopedLocalHelper(t *testing.T) {
 		{"wrong name", request(testBoxHelperBearer, "127.0.0.1:1234"), http.StatusNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.name == "wrong name" {
+			switch tc.name {
+			case "wrong name":
 				tc.req.URL.RawQuery = "id=bx-0123456789ab&name=OPENAI_API_KEY"
-			} else if tc.name == "wrong id" {
+			case "wrong id":
 				tc.req.URL.RawQuery = "id=bx-ffffffffffff&name=ANTHROPIC_API_KEY"
-			} else if tc.name == "helper and master" {
+			case "helper and master":
 				tc.req.Header.Set("X-DC-Auth", "test-token")
-			} else if tc.name == "helper and binding" {
+			case "helper and binding":
 				tc.req.Header.Set("X-Other", testBindingBearer)
-			} else if tc.name == "helper and route credential" {
+			case "helper and route credential":
 				tc.req.Header.Set(routeTokenHeader, "route-fixture")
 			}
 			w := httptest.NewRecorder()

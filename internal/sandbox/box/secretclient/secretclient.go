@@ -95,7 +95,7 @@ func helperToken(file string) (string, error) {
 	for path := filepath.Dir(root); ; path = filepath.Dir(path) {
 		info, err := os.Lstat(path)
 		if err != nil || info.Mode()&os.ModeSymlink != 0 {
-			return "", errors.New("Box helper path has an unavailable or linked ancestor")
+			return "", errors.New("box helper path has an unavailable or linked ancestor")
 		}
 		if filepath.Dir(path) == path {
 			break
@@ -146,12 +146,12 @@ func fetch(file, id string, port int, name string) (string, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Cache-Control") != "no-store" ||
 		!strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") {
-		return "", errors.New("Box secret source refused")
+		return "", errors.New("box secret source refused")
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, credplan.MaxCredentialValue+1))
 	if err != nil || len(data) > credplan.MaxCredentialValue || !credplan.ValidSecretValue(string(data)) ||
 		strings.TrimSpace(string(data)) == "" {
-		return "", errors.New("Box secret source returned an invalid value")
+		return "", errors.New("box secret source returned an invalid value")
 	}
 	return string(data), nil
 }
