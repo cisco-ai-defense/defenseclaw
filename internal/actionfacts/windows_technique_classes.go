@@ -57,7 +57,8 @@ func WindowsAttackToolRun(input Input, facts Facts) bool {
 			topLevelCMD = topLevelCMD || command.ParentCommandID == 0
 		}
 	}
-	return topLevel && windowsAttackToolPathSpelling(input, topLevelCMD)
+	return windowsAttackToolPowerShellReading(input) ||
+		topLevel && windowsAttackToolPathSpelling(input, topLevelCMD)
 }
 
 // windowsAttackToolCalled reports a command that runs a program on the closed
@@ -91,6 +92,54 @@ func windowsAttackToolName(program string) bool {
 	default:
 		return false
 	}
+}
+
+// The host may hand a Windows shell call to a POSIX reading (Codex and
+// OpenClaw), which consumes unquoted backslashes. Read the original bounded
+// shell text with the PowerShell lexer as positive evidence for this rule.
+// Only a literal command word, a literal call target, or a literal command
+// immediately after a variable assignment is an invocation candidate.
+func windowsAttackToolPowerShellReading(input Input) bool {
+	source := shellCommandText(input)
+	if source == "" || len(source) > maxCommandBytes {
+		return false
+	}
+	lower := strings.ToLower(source)
+	if !strings.Contains(lower, "mimikatz") && !strings.Contains(lower, "rubeus") &&
+		!strings.Contains(lower, "lazagne") && !strings.Contains(lower, "akagi64") &&
+		!strings.Contains(lower, "export-aadintadfscertificates") &&
+		!strings.Contains(lower, "invoke-apppathbypass") {
+		return false
+	}
+	out := newParseOutput(DialectPowerShell, 1)
+	lexemes, ok := windowsLex(source, windowsPowerShell, &out)
+	if !ok {
+		return false
+	}
+	commands, _, ok := windowsBuildCommands(lexemes, &out)
+	if !ok {
+		return false
+	}
+	for _, command := range commands {
+		if len(command.words) == 0 {
+			continue
+		}
+		word := command.words[0]
+		if len(command.words) >= 3 && strings.HasPrefix(word.value, "$") &&
+			command.words[1].value == "=" && command.words[1].quote == QuoteNone {
+			word = command.words[2]
+			if word.quote != QuoteNone {
+				continue // an assignment of a string is inert
+			}
+		} else if word.quotedOnly && !command.callOperator {
+			continue // a quoted expression needs the call operator
+		}
+		if techniqueLiteral(word.value) &&
+			windowsAttackToolName(techniqueProgram(techniqueBase(word.value))) {
+			return true
+		}
+	}
+	return false
 }
 
 func windowsAttackToolCMDBodyIndex(argv []string) (int, bool) {
