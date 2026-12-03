@@ -264,7 +264,7 @@ func (s *Source) readOnce() {
 	case err == nil:
 		s.reason = ""
 		s.read = s.read || len(snaps) > 0
-		if bad > 0 || s.options.Export.Resets() != resets {
+		if bad > 0 || (s.options.Export.Resets() != resets && len(snaps) == 0) {
 			s.active = false
 			s.otherMapLines = 0
 		} else if len(snaps) > 0 {
