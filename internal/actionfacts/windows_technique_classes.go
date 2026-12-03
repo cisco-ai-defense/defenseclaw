@@ -198,6 +198,9 @@ func windowsAttackToolPowerShellHead(source string) bool {
 	}
 	if source != strings.TrimSpace(original) {
 		for _, command := range parsePowerShell(source, 1, 0).commands {
+			if windowsAttackToolCalled(command) {
+				return true
+			}
 			if command.Effect != EffectExecute || len(command.Argv) == 0 ||
 				techniqueCommandProgram(command) != "cmd" || !hostLauncherIdentity(command.Argv[0], "cmd") {
 				continue
