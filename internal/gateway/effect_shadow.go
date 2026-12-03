@@ -1548,9 +1548,10 @@ func effectFetchedScriptRule(result effects.Result) (ruleID string, noExec bool)
 // A generic Windows shell call has no dialect hint. Its ordinary reading is
 // CMD or PowerShell, but Git Bash and WSL can run the same POSIX pipeline.
 // When the shared raw-command reader finds an unambiguous POSIX grammar, read
-// a syntax-checking shell a second time solely for the fetched-script alert.
-// This never upgrades an ambiguous Windows command to an enforcing proof.
-func windowsPOSIXNoExecFetchedScriptRule(call effects.Call, opts effects.Options, primary effects.Result) (string, bool) {
+// its exact source-to-shell edge a second time. The shell's own noexec mode
+// decides whether that proof is advisory or may enforce in the strict tier.
+// An ambiguous Windows command never enters this reading.
+func windowsPOSIXFetchedScriptRule(call effects.Call, opts effects.Options, primary effects.Result) (string, bool) {
 	if opts.Flavor != effects.FlavorWindows || opts.Dialect != effects.DialectNone ||
 		primary.Dialect == effects.DialectPOSIX || call.Surface != effects.SurfaceShell ||
 		!strings.Contains(call.Command, "|") ||
@@ -1559,11 +1560,7 @@ func windowsPOSIXNoExecFetchedScriptRule(call effects.Call, opts effects.Options
 	}
 	posix := opts
 	posix.Dialect = effects.DialectPOSIX
-	rule, noExec := effectFetchedScriptRule(effects.Extract(call, posix))
-	if !noExec {
-		return "", false
-	}
-	return rule, true
+	return effectFetchedScriptRule(effects.Extract(call, posix))
 }
 
 // effectLiveFindings runs the ON lane for one outermost dispatch: the Known
