@@ -153,6 +153,38 @@ chmod +x "$out"
         self.assertIn("bad=1", run.stdout)
         self.assertFalse((out / "rows.txt").exists())
 
+    def test_gen_rejects_stale_output_before_restamping(self):
+        indir = self.out / "in"
+        indir.mkdir()
+        out = self.out / "old-run"
+        out.mkdir()
+        (out / "rows.txt").write_text("old rows\n")
+        (out / "meta.tsv").write_text("old meta\n")
+        (out / "kit.txt").write_text("kit=old sha=old dirty=0\n")
+
+        def run_gen(target):
+            return subprocess.run(
+                ["bash", "benchmarks/s7/det111/det111-gen-v1.sh", str(indir), str(target), "2"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+
+        rejected = run_gen(out)
+        self.assertEqual(rejected.returncode, 2, rejected.stdout + rejected.stderr)
+        self.assertIn("output directory must be new or empty", rejected.stderr)
+        self.assertEqual((out / "kit.txt").read_text(), "kit=old sha=old dirty=0\n")
+        self.assertEqual((out / "rows.txt").read_text(), "old rows\n")
+        self.assertFalse((out / "run.log").exists())
+
+        empty = self.out / "empty-run"
+        empty.mkdir()
+        allowed = run_gen(empty)
+        self.assertEqual(allowed.returncode, 2, allowed.stdout + allowed.stderr)
+        self.assertIn("inputs in", allowed.stdout + allowed.stderr)
+        self.assertNotIn("output directory must be new or empty", allowed.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

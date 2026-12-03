@@ -18,8 +18,20 @@ case ${1:-} in -h|--help) echo 'usage: det111-gen-v1.sh <indir> <outdir> [worker
 in=${1:?indir}; out=${2:?outdir}; n=${3:-40}; here=benchmarks/s7/det111; root=$(pwd)
 [ -s $here/det111-run-v5.sh ] && [ -s $here/gen-inputs-v1.sha256 ] || { echo "DET111GEN NOT-READY run it from the worktree root"; exit 2; }
 in=$(cd "$in" 2>/dev/null && pwd) || { echo "DET111GEN NOT-READY no input dir $1"; exit 2; }
-( cd "$in" && sha256sum --quiet -c "$root/$here/gen-inputs-v1.sha256" ) >&2 || { echo "DET111GEN NOT-READY inputs in $in differ from $here/gen-inputs-v1.sha256"; exit 2; }
 parent=$(dirname "$out"); mkdir -p "$parent" || { echo "DET111GEN NOT-READY cannot create output parent"; exit 2; }
+# Do not restamp an earlier run's rows as this head before the runner rejects reuse.
+python3 - "$out" <<'PY' || exit 2
+import sys
+from pathlib import Path
+
+out = Path(sys.argv[1])
+try:
+    if out.is_symlink() or (out.exists() and (not out.is_dir() or any(out.iterdir()))):
+        sys.exit("DET111GEN NOT-READY output directory must be new or empty")
+except OSError as exc:
+    sys.exit(f"DET111GEN NOT-READY cannot inspect output directory: {exc}")
+PY
+( cd "$in" && sha256sum --quiet -c "$root/$here/gen-inputs-v1.sha256" ) >&2 || { echo "DET111GEN NOT-READY inputs in $in differ from $here/gen-inputs-v1.sha256"; exit 2; }
 floor=${DET111_MIN_FREE_GB:-20}
 [[ "$floor" =~ ^[0-9]+$ ]] && [ "$floor" -le 1000000 ] || { echo "DET111GEN NOT-READY DET111_MIN_FREE_GB must be an integer from 0 to 1000000"; exit 2; }
 read -r free_kb used_pct < <(df -Pk "$parent" | awk 'NR==2 {gsub(/%/, "", $5); print $4, $5}')

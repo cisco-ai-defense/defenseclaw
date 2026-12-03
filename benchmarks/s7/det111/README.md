@@ -48,6 +48,7 @@ The bar (det111-bar-v*.sh) still copies its pinned kit over these paths at run t
   `gen-inputs-v1.sha256` (checked first; anything else is NOT-READY). `<outdir>/kit.txt` records the kit hash and the
   head sha: put both in the testctl row. Last line `DET111GEN PASS|FAIL|NOT-READY ...`; exit 0, 1 or 2.
   It checks free space on the output filesystem before starting. `DET111_MIN_FREE_GB` changes the default 20 GiB floor.
+  The output directory must be new or empty; a reused directory is refused before its kit stamp can change.
   The run uses a private fixture directory at a fixed depth beneath `/var/tmp`, so output directory layout cannot
   change verdicts. Empty fixture directories are removed after the run; unexpected contents stay with the output for inspection.
 - `openloop-quiet-gate.sh <gateway test binary> [tries] [pause]`: the fail-closed step for the open-loop latency tests
