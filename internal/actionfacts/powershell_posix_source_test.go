@@ -26,6 +26,9 @@ func TestPowerShellPOSIXSourcesUsePowerShellValues(t *testing.T) {
 		{"script append is unread", `Add-Content -Path ./read.sh -Value 'git status'; bash ./read.sh`, nil, 0, 1},
 		{"absolute write relative launch", `Set-Content -Path C:\Users\current\repo\read.sh -Value 'cat safe.txt'; bash ./read.sh`, []string{"cat safe.txt"}, 0, 0},
 		{"relative write absolute launch", `Set-Content -Path ./read.sh -Value 'cat safe.txt'; bash C:\Users\current\repo\read.sh`, []string{"cat safe.txt"}, 0, 0},
+		{"folder move may miss original script", `Set-Location ./child; Set-Content -Path ./read.sh -Value 'git status'; bash C:\Users\current\repo\read.sh`, nil, 0, 1},
+		{"folder move may write launched script", `Set-Location ./child; Set-Content -Path ./read.sh -Value 'cat safe.txt'; bash C:\Users\current\repo\child\read.sh`, nil, 0, 1},
+		{"folder move unrelated write", `Set-Location ./child; Set-Content -Path ./other.sh -Value 'git status'; bash C:\Users\current\repo\read.sh`, nil, 1, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

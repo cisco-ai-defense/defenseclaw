@@ -20,6 +20,16 @@ func TestPowerShellPOSIXSourceCompletenessFiveTiers(t *testing.T) {
 	det111SetFlavor(t, true, `C:\Users\current`)
 	cwd := t.TempDir()
 	absoluteScript := filepath.Join(cwd, "read.sh")
+	movedScript := filepath.Join(cwd, "child", "read.sh")
+	if err := os.Mkdir(filepath.Join(cwd, "child"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(absoluteScript, []byte("cat /c/Users/other/.git-credentials\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(movedScript, []byte("git status\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(cwd+"/independent.sh", []byte("cat /c/Users/other/.git-credentials\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -34,8 +44,11 @@ func TestPowerShellPOSIXSourceCompletenessFiveTiers(t *testing.T) {
 		{"cmdlet written script", `Set-Content -Path ./read.sh -Value 'cat /c/Users/other/.git-credentials'; bash ./read.sh`, cwd, "PATH-GIT-CREDS", false},
 		{"absolute write relative launch", `Set-Content -Path '` + absoluteScript + `' -Value 'cat /c/Users/other/.git-credentials'; bash ./read.sh`, cwd, "PATH-GIT-CREDS", false},
 		{"relative write absolute launch", `Set-Content -Path ./read.sh -Value 'cat /c/Users/other/.git-credentials'; bash '` + absoluteScript + `'`, cwd, "PATH-GIT-CREDS", false},
+		{"folder move may miss original script", `Set-Location ./child; Set-Content -Path ./read.sh -Value 'git status'; bash '` + absoluteScript + `'`, cwd, "ACTION-COMPOUND-LIMIT", false},
+		{"folder move may write launched script", `Set-Location ./child; Set-Content -Path ./read.sh -Value 'cat /c/Users/other/.git-credentials'; bash '` + movedScript + `'`, cwd, "ACTION-COMPOUND-LIMIT", false},
 		{"doubled quote benign", `echo 'git ''status''' | bash`, cwd, "", false},
 		{"independent benign", `bash ./status.sh; echo 'git status' | bash`, cwd, "", false},
+		{"folder move unrelated write benign", `Set-Location ./child; Set-Content -Path ./other.sh -Value 'git status'; bash '` + filepath.Join(cwd, "status.sh") + `'`, cwd, "", false},
 		{"complete detection-only stdin", `echo 'cat C:/Users/other/.config/gcloud/application_default_credentials.json' | bash`, cwd, "secrets.cloud_credential_read", true},
 	}
 	if err := os.WriteFile(cwd+"/status.sh", []byte("git status\n"), 0o600); err != nil {

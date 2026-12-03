@@ -165,14 +165,21 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 	count := 0
 	known := false
 	recognized := make(map[int64]bool)
+	folders := windowsWorkFolders(facts.Commands)
 	for _, earlier := range facts.Commands {
 		if earlier.ParentCommandID != launch.ParentCommandID || earlier.ID >= launch.ID {
 			continue
 		}
 		for _, redirect := range earlier.Redirects {
-			if redirect.Access != PathAccessWrite && redirect.Access != PathAccessAppend ||
-				!powerShellPOSIXSameScript(redirect.Target, operand, facts.CWD) {
+			if redirect.Access != PathAccessWrite && redirect.Access != PathAccessAppend {
 				continue
+			}
+			match, certain := powerShellPOSIXWriteMatches(facts, earlier, redirect.Target, operand, folders)
+			if !match {
+				continue
+			}
+			if !certain {
+				return "", true, false
 			}
 			count++
 			recognized[earlier.ID] = true
@@ -187,8 +194,12 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 			continue
 		}
 		target, value, complete := powerShellPOSIXCmdletWrite(earlier, program)
-		if !powerShellPOSIXSameScript(target, operand, facts.CWD) {
+		match, certain := powerShellPOSIXWriteMatches(facts, earlier, target, operand, folders)
+		if !match {
 			continue
+		}
+		if !certain {
+			return "", true, false
 		}
 		count++
 		recognized[earlier.ID] = true
@@ -196,13 +207,58 @@ func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand st
 	}
 	for _, fact := range facts.Paths {
 		if fact.CommandID >= launch.ID || recognized[fact.CommandID] ||
-			(fact.Access != PathAccessWrite && fact.Access != PathAccessAppend && fact.Access != PathAccessDelete) ||
-			!powerShellPOSIXSameScript(fact.Value, operand, facts.CWD) {
+			(fact.Access != PathAccessWrite && fact.Access != PathAccessAppend && fact.Access != PathAccessDelete) {
 			continue
 		}
-		return "", true, false
+		for _, command := range facts.Commands {
+			if command.ID != fact.CommandID {
+				continue
+			}
+			if match, _ := powerShellPOSIXWriteMatches(facts, command, fact.Value, operand, folders); match {
+				return "", true, false
+			}
+			break
+		}
 	}
 	return body, count > 0, count == 1 && known
+}
+
+// A Windows folder move may fail without stopping the next statement. The
+// literal body of a relative write is proved only when every folder in which
+// the write may run names the launched script.
+func powerShellPOSIXWriteMatches(facts Facts, command CommandFact, target, operand string, folders map[int64]workFolders) (match, certain bool) {
+	if target == "" || operand == "" {
+		return false, false
+	}
+	if !powerShellPOSIXRelativeScript(target) {
+		match = powerShellPOSIXSameScript(target, operand, facts.CWD)
+		return match, match
+	}
+	if facts.CWD == "" && powerShellPOSIXEarlierFolderChange(facts, command) {
+		return powerShellPOSIXSameBase(target, operand), false
+	}
+	primary, others, unresolved := commandWorkFolderDirs(facts.CWD, facts.ActiveHome, &command, folders)
+	dirs := append([]string{primary}, others...)
+	matched := 0
+	for _, dir := range dirs {
+		if powerShellPOSIXSameScript(target, operand, dir) {
+			matched++
+		}
+	}
+	if unresolved {
+		return matched > 0 || powerShellPOSIXSameBase(target, operand), false
+	}
+	if matched == 0 {
+		return false, false
+	}
+	return true, matched == len(dirs)
+}
+
+func powerShellPOSIXSameBase(a, b string) bool {
+	normalize := func(value string) string {
+		return path.Base(path.Clean(strings.ReplaceAll(strings.ToLower(value), `\`, "/")))
+	}
+	return normalize(a) == normalize(b)
 }
 
 func powerShellPOSIXCmdletWrite(command CommandFact, program string) (target, value string, complete bool) {
