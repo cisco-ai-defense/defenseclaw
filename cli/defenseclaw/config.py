@@ -149,6 +149,9 @@ def parse_config_yaml(text: str) -> Any:
     one the v7 upgrade converter uses; v8 and v9 read the gateway's way.
     """
     raw = yaml.load(text, Loader=_GatewayBooleanLoader)
+    from defenseclaw.observability.v8_config import reject_sandbox_version_shape
+
+    reject_sandbox_version_shape(raw)
     if not isinstance(raw, dict) or _exact_config_version(raw.get("config_version")) >= FIRST_CURRENT_CONFIG_VERSION:
         return raw
     return yaml.load(text, Loader=YAML_LOADER)
@@ -9826,11 +9829,6 @@ def load(
         # An unreadable file (root-owned after a sudo run) is not a missing
         # one: never judge the install against built-in defaults (GAP-0398).
         raise ConfigVersionError(_unreadable_config_message(cfg_file, exc)) from exc
-    # A sandbox block the file's config_version does not read: the gateway
-    # refuses the file, so no command may use a value from it.
-    from defenseclaw.observability.v8_config import reject_sandbox_version_shape
-
-    reject_sandbox_version_shape(raw, cfg_file)
     _warn_untrusted_managed_config(cfg_file, raw)
     # Move the retired Desktop connector ID to devin before any connector key
     # is normalized or checked for duplicates. The Go loader applies the same

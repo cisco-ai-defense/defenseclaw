@@ -581,10 +581,6 @@ def tool_policy_on_disk(cfg: Any) -> Any:
     try:
         with open(config_path_for_data_dir(getattr(cfg, "data_dir", None) or None), encoding="utf-8") as handle:
             document = parse_config_yaml(handle.read())
-        from defenseclaw.sandbox_keys import sandbox_version_shape_error
-
-        if sandbox_version_shape_error(document) is not None:
-            return getattr(getattr(cfg, "asset_policy", None), "tool", None)
     except (OSError, ValueError, yaml.YAMLError):
         return getattr(getattr(cfg, "asset_policy", None), "tool", None)
     section = document.get("asset_policy") if isinstance(document, dict) else None
