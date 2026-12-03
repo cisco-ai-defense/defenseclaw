@@ -22,8 +22,10 @@ import (
 // nothing, no program word without a static spelling, no shell STRING
 // (sh -c, flock -c), no wrapper that moves the folder (env -C, sudo -D,
 // sudo -i) or changes how the program word is found (env PATH=...), and no
-// command, builtin or exec, which change what the word names or the argv
-// the program gets. The program's own rules may then judge the plain call
+// builtin or exec, which can change the argv the program gets. A static
+// command [-p | --] prefix runs the named program, bypassing shell functions
+// and aliases; the plain program's rules still apply. The program's own
+// rules may then judge the plain call
 // (GAP-1461, GAP-1494; DET111 ruling 2026-11-24T21:35Z). ok is false when no
 // call was rewritten.
 func WrapperUnwrapExactTwin(command string) (twin string, ok bool) {
@@ -82,11 +84,10 @@ func WrapperUnwrapExactTwin(command string) (twin string, ok bool) {
 }
 
 // exactUnwrapExcluded are the prefix wrappers WrapperUnwrapExactTwin does
-// not read through: command and builtin change what the program word names
-// (a function of the call is skipped), and exec may rename argv[0]
+// not read through: builtin names a shell builtin and exec may rename argv[0]
 // (exec -a). A flock that runs a shell STRING (flock FILE -c STRING) is
 // refused by exactWrapperChild.
-var exactUnwrapExcluded = map[string]bool{"command": true, "builtin": true, "exec": true}
+var exactUnwrapExcluded = map[string]bool{"builtin": true, "exec": true}
 
 // exactWrapperChild is the index of the program a chain of static prefix
 // wrappers at the head of args runs with its argv unchanged, and whether
