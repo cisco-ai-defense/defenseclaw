@@ -30,6 +30,10 @@ func readPowerShellPOSIXChildren(out *parseOutput, activeHome string) {
 			continue
 		}
 		body := parent.Argv[invocation.commandIndex]
+		if legacyNativeArgvAmbiguous(body) {
+			out.markPartial(IssueUnsupportedConstruct)
+			continue
+		}
 		if home, ok := normalizeActiveHome(activeHome); ok {
 			if rewrite, ok := rewriteTrustedPOSIXHomeTilde(body, home); ok {
 				body = rewrite.source
@@ -91,7 +95,7 @@ func PowerShellPOSIXChildCommands(facts Facts) []string {
 			continue
 		}
 		body := parent.Argv[invocation.commandIndex]
-		if strings.TrimSpace(body) != "" {
+		if strings.TrimSpace(body) != "" && !legacyNativeArgvAmbiguous(body) {
 			bodies = append(bodies, body)
 		}
 	}
@@ -113,6 +117,13 @@ func PowerShellPOSIXChildUnread(facts Facts) bool {
 		if program != "bash" && program != "sh" {
 			continue
 		}
+		if parent.ArgvComplete && len(parent.Argv) >= 2 {
+			invocation := parsePOSIXShellInvocation(program, parent.Argv)
+			if invocation.mode == posixShellModeCommand && invocation.commandIndex >= 0 &&
+				invocation.commandIndex < len(parent.Argv) && legacyNativeArgvAmbiguous(parent.Argv[invocation.commandIndex]) {
+				return true
+			}
+		}
 		found := false
 		for _, child := range facts.Commands {
 			if child.ParentCommandID == parent.ID && child.Dialect == DialectPOSIX {
@@ -128,6 +139,14 @@ func PowerShellPOSIXChildUnread(facts Facts) bool {
 		}
 	}
 	return false
+}
+
+// Windows PowerShell 5.1 joins native arguments through its legacy quoting
+// conversion. An embedded quote or backslash can change a -c body before
+// Bash sees it. Hooks do not convey the shell edition, so these bodies stay
+// unknown on every Windows PowerShell route.
+func legacyNativeArgvAmbiguous(body string) bool {
+	return strings.ContainsAny(body, `"\`)
 }
 
 // staticPowerShellPOSIXSource recognizes an invocation whose script source is
