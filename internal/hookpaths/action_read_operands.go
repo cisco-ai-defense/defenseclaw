@@ -427,8 +427,8 @@ func readCopyDestinationPersists(path string) bool {
 // -a NAME, --) (GAP-2825). Only an exec of the shell itself counts, not one
 // in a subshell, a substitution, a pipeline stage or a background job
 // (GAP-2938).
-func actionExecRebindsOutput(file *syntax.File, home string) bool {
-	if file == nil {
+func actionExecRebindsOutput(file *syntax.File, home string, read *syntax.Stmt) bool {
+	if file == nil || read == nil {
 		return false
 	}
 	// Shell descriptor spellings are decimal numbers: 03 and 3 refer to
@@ -443,29 +443,67 @@ func actionExecRebindsOutput(file *syntax.File, home string) bool {
 		}
 		return fd
 	}
-	// The descriptors a redirect of the script writes to (>&3, 1>&4): an
-	// exec that opens one of them into a file sends that output there. A
-	// dynamic target (>&$fd) may be any of them (rel-1-0-10:GAP-2954).
-	used, anyUsed := map[string]bool{}, false
-	syntax.Walk(file, func(node syntax.Node) bool {
-		if redirect, isRedirect := node.(*syntax.Redirect); isRedirect && redirect.Op == syntax.DplOut && redirect.Word != nil {
-			if target, static := StaticWord(redirect.Word, home); static {
-				used[canonicalFD(target)] = true
-			} else {
-				anyUsed = true
-			}
+	// Work backward from the read's output. A redirect on another command
+	// is temporary; only an earlier exec in this shell can change where the
+	// read writes. Reverse order also handles exec 3>f; exec 1>&3; cat KEYS.
+	live := map[string]bool{"1": true}
+	unknown := false
+	outputFD := func(redirect *syntax.Redirect) string {
+		fd := "1"
+		if redirect.Op == syntax.RdrInOut {
+			fd = "0"
 		}
-		return true
-	})
-	found := false
-	syntax.Walk(file, func(node syntax.Node) bool {
-		if found {
+		if redirect.N != nil {
+			fd = redirect.N.Value
+		}
+		return canonicalFD(fd)
+	}
+	trace := func(redirect *syntax.Redirect) bool {
+		switch redirect.Op {
+		case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob, syntax.DplOut, syntax.RdrInOut:
+		default:
 			return false
 		}
+		fd := outputFD(redirect)
+		all := redirect.Op == syntax.RdrAll || redirect.Op == syntax.AppAll
+		needed := live[fd] || all && (live["1"] || live["2"])
+		if redirect.Op == syntax.DplOut {
+			if !needed || redirect.Word == nil {
+				return false
+			}
+			delete(live, fd)
+			if target, static := StaticWord(redirect.Word, home); static {
+				target = canonicalFD(target)
+				if target != "-" {
+					live[target] = true
+				}
+			} else {
+				unknown = true
+			}
+			return false
+		}
+		if !needed && !unknown && fd != "" && strings.Trim(fd, "0123456789") == "" {
+			return false
+		}
+		if all {
+			delete(live, "1")
+			delete(live, "2")
+		} else {
+			delete(live, fd)
+		}
+		return !actionDiscardRedirect(redirect, home)
+	}
+	for i := len(read.Redirs) - 1; i >= 0; i-- {
+		if trace(read.Redirs[i]) {
+			return true
+		}
+	}
+	var execs []*syntax.Stmt
+	readStart := int(read.Pos().Offset())
+	syntax.Walk(file, func(node syntax.Node) bool {
 		switch scope := node.(type) {
 		case *syntax.Subshell, *syntax.CmdSubst, *syntax.ProcSubst:
-			// An exec there rebinds that subshell's output only
-			// (rel-1-0-10:GAP-2938).
+			// Its exec cannot rebind this shell's later output.
 			return false
 		case *syntax.BinaryCmd:
 			if scope.Op == syntax.Pipe || scope.Op == syntax.PipeAll {
@@ -476,41 +514,23 @@ func actionExecRebindsOutput(file *syntax.File, home string) bool {
 		if !ok {
 			return true
 		}
-		if stmt.Background || stmt.Coprocess {
+		if stmt.Background || stmt.Coprocess || int(stmt.End().Offset()) > readStart {
 			return false
 		}
 		call, isCall := stmt.Cmd.(*syntax.CallExpr)
-		if !isCall || !actionExecWithNoProgram(call.Args, home) {
-			return true
-		}
-		for _, redirect := range stmt.Redirs {
-			switch redirect.Op {
-			case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob, syntax.DplOut, syntax.RdrInOut:
-				if actionDiscardRedirect(redirect, home) {
-					continue
-				}
-				// Only the output a later reader prints moves: standard
-				// output (fd 1, &>), or a descriptor the script writes to.
-				// exec 2>f, exec 3<>f and exec <>f leave cat KEYS on
-				// standard output (GAP-2954); a named {fd} counts.
-				fd := "1"
-				if redirect.Op == syntax.RdrInOut {
-					fd = "0"
-				}
-				if redirect.N != nil {
-					fd = redirect.N.Value
-				}
-				fd = canonicalFD(fd)
-				numbered := fd != "" && strings.Trim(fd, "0123456789") == ""
-				if redirect.Op == syntax.RdrAll || redirect.Op == syntax.AppAll || fd == "1" || !numbered || anyUsed || used[fd] {
-					found = true
-					return false
-				}
-			}
+		if isCall && actionExecWithNoProgram(call.Args, home) {
+			execs = append(execs, stmt)
 		}
 		return true
 	})
-	return found
+	for i := len(execs) - 1; i >= 0; i-- {
+		for j := len(execs[i].Redirs) - 1; j >= 0; j-- {
+			if trace(execs[i].Redirs[j]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // actionCopyKeepsSourceParents reports a cp option word that keeps the
