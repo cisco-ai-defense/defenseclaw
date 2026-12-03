@@ -192,7 +192,7 @@ func newerConfigDowngradeRefusal(env *enterpriseunix.Env, version string) error 
 			"or leaves an invalid empty match. Apply the updated config"
 	}
 	return fmt.Errorf("config_newer_than_release: the managed config sets %s, which DefenseClaw %s does not have: its package would refuse that config only after its files replaced this release's, "+
-		"and leave this device between the two releases. %s (%s ensure --config <file>, or enterprise bundle apply), " +
+		"and leave this device between the two releases. %s (%s ensure --config <file>, or enterprise bundle apply), "+
 		"then install the older package again%s", list, version, advice, gateway, newerConfigHint(set))
 }
 
