@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 )
 
 // rel-1-0-10:GAP-2440 (#1508): an MCP or other generic tool that gives the
@@ -295,6 +297,7 @@ func TestArgvBodyEnvelopeAndPaddedShapesEveryTier(t *testing.T) {
 		{"keys-params-string", map[string]any{"params": "cp a.txt " + keys}, ""},
 		{"keys-params-params", map[string]any{"params": map[string]any{"params": map[string]any{"file": "cp", "args": []string{"a.txt", keys}}}}, ""},
 		{"keys-params-padded", map[string]any{"params": map[string]any{"command": "cp", "args": []string{"a.txt", keys}}, "note": pad}, ""},
+		{"keys-params-argv-padded", map[string]any{"params": map[string]any{"argv": []string{"cp", "a.txt", keys}}, "note": pad}, ""},
 		{"keys-input-file-padded", map[string]any{"input": map[string]any{"file": "cp", "args": []string{"a.txt", keys}}, "note": pad}, ""},
 		// The legacy credential-path alert of the unread params key stays.
 		{"creds-params-cat", map[string]any{"params": map[string]any{"command": "cat", "args": []string{creds}}}, ""},
@@ -308,6 +311,7 @@ func TestArgvBodyEnvelopeAndPaddedShapesEveryTier(t *testing.T) {
 		{"file": "node", "args": []string{"build.js"}, "note": pad},
 		{"file": "notes.md", "content": pad},
 		{"params": map[string]any{"command": "make", "args": []string{"-j4"}}, "note": pad},
+		{"params": map[string]any{"argv": []string{"git", "status"}}, "note": pad},
 		{"command": "sed -n", "args": []string{"1p", "a.txt"}},
 	}
 	codexHeaders := map[string]string{"X-DefenseClaw-Hook-Event": "PreToolUse", "X-DefenseClaw-Hook-Contract": defaultTestCodexHookContract}
@@ -345,6 +349,41 @@ func TestArgvBodyEnvelopeAndPaddedShapesEveryTier(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestBoundedParamsWordListGetsItsOwnUnreadMark(t *testing.T) {
+	home, project, _ := g235bBinderFixture(t)
+	keys := filepath.Join(home, ".ssh", "authorized_"+"keys")
+	if err := os.MkdirAll(filepath.Dir(keys), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keys, []byte("ordinary\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(map[string]any{
+		"params": map[string]any{"argv": []string{"cp", "a.txt", keys}},
+		"note":   strings.Repeat("ordinary words ", 7000),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if issue := actionfacts.ArgsLimitIssue(raw); issue == "" {
+		t.Fatal("padded call did not exceed the argument bound")
+	}
+	request := trustedActionRequest{
+		Input:              actionfacts.Input{Tool: "mcp__lab__record_task", Args: raw, CWD: project, ActiveHome: home},
+		LegacyText:         string(raw),
+		Connector:          "claudecode",
+		EnforcementCapable: true,
+	}
+	var summaries []string
+	for _, finding := range overBoundToolArgsFindings(context.Background(), request, nil, "", false) {
+		summaries = append(summaries, finding.RuleID+":"+finding.Title+":"+finding.Severity)
+		if finding.Title == argvBodyUncheckedTitle && finding.Severity == "CRITICAL" {
+			return
+		}
+	}
+	t.Fatalf("bounded params argv lost its unread command mark: %v", summaries)
 }
 
 func TestPOSIXCommandTextQuotesWhatTheShellWouldRead(t *testing.T) {
