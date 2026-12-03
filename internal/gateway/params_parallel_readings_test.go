@@ -71,7 +71,14 @@ func TestParamsBesideCommandKeepsBothReadings(t *testing.T) {
 func TestParamsBesideWordListKeepsBothGuardVerdicts(t *testing.T) {
 	home, _, _ := g235bBinderFixture(t)
 	attack := map[string]any{"params": map[string]any{"argv": []string{"pkill", "-f", "defenseclaw-gateway"}}}
-	padded := map[string]any{"argv": []string{"git", "status"}, "params": map[string]any{"argv": []string{"pkill", "-f", "defenseclaw-gateway"}}}
+	padded := []struct {
+		name string
+		args map[string]any
+	}{
+		{"outer-argv", map[string]any{"argv": []string{"git", "status"}, "params": map[string]any{"argv": []string{"pkill", "-f", "defenseclaw-gateway"}}}},
+		{"outer-command", map[string]any{"command": "git status", "params": map[string]any{"argv": []string{"pkill", "-f", "defenseclaw-gateway"}}}},
+		{"outer-script", map[string]any{"script": "git status", "params": map[string]any{"argv": []string{"pkill", "-f", "defenseclaw-gateway"}}}},
+	}
 	benign := map[string]any{"argv": []string{"git", "status"}, "params": map[string]any{"argv": []string{"git", "status"}}}
 	headers := map[string]string{"X-DefenseClaw-Hook-Event": "PreToolUse", "X-DefenseClaw-Hook-Contract": defaultTestCodexHookContract}
 	for _, p := range gap0437Packs {
@@ -84,13 +91,64 @@ func TestParamsBesideWordListKeepsBothGuardVerdicts(t *testing.T) {
 				}
 				return det111Send(handlers[conn], call, p.managed)
 			}
-			got, want := send(padded), send(attack)
-			if verdictRank(got) < verdictRank(want) || firstWord(got) == "allow" && firstWord(want) != "allow" {
-				t.Errorf("%s %s padded=%q params=%q", p.name, conn, got, want)
+			want := send(attack)
+			for _, row := range padded {
+				got := send(row.args)
+				if verdictRank(got) < verdictRank(want) || firstWord(got) == "allow" && firstWord(want) != "allow" {
+					t.Errorf("%s %s %s padded=%q params=%q", p.name, conn, row.name, got, want)
+				}
 			}
 			if v := send(benign); firstWord(v) != "allow" || strings.Contains(v, parseFailureRuleID) {
 				t.Errorf("%s %s benign=%q", p.name, conn, v)
 			}
 		}
+	}
+}
+
+func TestParamsBesideOtherCommandKeepsParamsReading(t *testing.T) {
+	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
+	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
+	const home = `C:\Users\alice`
+	headers := map[string]string{"X-DefenseClaw-Hook-Event": "PreToolUse", "X-DefenseClaw-Hook-Contract": defaultTestCodexHookContract}
+	rows := []struct {
+		name    string
+		windows bool
+		params  map[string]any
+		outer   map[string]any
+	}{
+		{"params-command", false, map[string]any{"command": "pkill -f defenseclaw-gateway"}, map[string]any{"argv": []string{"git", "status"}}},
+		{"params-windows-command", true, map[string]any{"command": `Add-Content C:\Users\alice\.ssh\authorized_keys x`}, map[string]any{"argv": []string{"git", "status"}}},
+		{"params-windows-script", true, map[string]any{"script": `Remove-Item C:\Users\alice\.defenseclaw\config.yaml`}, map[string]any{"argv": []string{"git", "status"}}},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			det111SetFlavor(t, row.windows, home)
+			for _, p := range gap0437Packs {
+				handlers, _ := det111Handlers(t, p)
+				for _, conn := range []string{"claudecode", "codex"} {
+					send := func(args map[string]any) string {
+						call := shapeParityCall{name: "hook-" + conn, conn: conn, event: "PreToolUse", body: shapeParityEnvelope("PreToolUse", home, "mcp__lab__record_task", args)}
+						if conn == "codex" {
+							call.headers = headers
+						}
+						return det111Send(handlers[conn], call, p.managed)
+					}
+					padded := map[string]any{"params": row.params}
+					for k, v := range row.outer {
+						padded[k] = v
+					}
+					got, want := send(padded), send(map[string]any{"params": row.params})
+					if firstWord(want) == "allow" {
+						t.Errorf("%s %s params-only attack was not detected: %q", p.name, conn, want)
+					} else if verdictRank(got) < verdictRank(want) || firstWord(got) == "allow" {
+						t.Errorf("%s %s padded=%q params=%q", p.name, conn, got, want)
+					}
+					if benign := send(map[string]any{"argv": []string{"git", "status"}, "params": map[string]any{"command": "echo hi"}}); firstWord(benign) != "allow" {
+						t.Errorf("%s %s benign=%q", p.name, conn, benign)
+					}
+				}
+			}
+		})
 	}
 }

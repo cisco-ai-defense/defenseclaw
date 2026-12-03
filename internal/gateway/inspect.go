@@ -1280,6 +1280,12 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 	if twin, ok := genericTextWindowsTwinRequestView(action, true); ok {
 		findings = withOverLimitTwinFindings(findings, genericTextWindowsTwinProven(trustedToolCallFindings(ctx, twin, mcpServer, secureClient)))
 	}
+	standaloneParams, hasStandaloneParams := paramsStandaloneRequest(action)
+	if hasStandaloneParams {
+		if twin, ok := genericTextWindowsTwinRequestView(standaloneParams, true); ok {
+			findings = withOverLimitTwinFindings(findings, genericTextWindowsTwinProven(trustedToolCallFindings(ctx, twin, mcpServer, secureClient)))
+		}
+	}
 	if twin, ok := argvTextTwinRequest(action); ok {
 		// A generic tool's command given as a word list ({"argv": [...]},
 		// a spawn program and its list) is judged by every reading as its
@@ -1289,6 +1295,11 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 	}
 	if twin, ok := argvTextTwinRequestView(action, true); ok {
 		findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), action.EnforcementCapable)
+	}
+	if hasStandaloneParams {
+		if twin, ok := argvTextTwinRequestView(standaloneParams, true); ok {
+			findings = withArgvTextTwinMark(findings, trustedToolCallFindingsOf(ctx, twin, mcpServer, secureClient), action.EnforcementCapable)
+		}
 	}
 	if twin, ok := spawnApartTwinRequest(action); ok {
 		// A generic tool's spawn program and its list, read as one argv, are
@@ -1328,10 +1339,10 @@ func trustedToolCallLaneFindings(ctx context.Context, action trustedActionReques
 	}
 	findings = provedHighWriteFindings(ctx, action, findings)
 	findings = outboundPIIFindings(action, findings)
-	paramsGuard, hasParamsGuard := paramsGuardView(action)
+	paramsGuards := paramsGuardViews(action)
 	if !secureClient {
 		findings = agentHookConfigFindings(ctx, action, findings)
-		if hasParamsGuard {
+		for _, paramsGuard := range paramsGuards {
 			findings = agentHookConfigFindings(ctx, paramsGuard, findings)
 		}
 	}
@@ -1342,7 +1353,7 @@ func trustedToolCallLaneFindings(ctx context.Context, action trustedActionReques
 	// The DefenseClaw CLI, gateway and services are not an agent's to stop
 	// (GAP-0596): the rule holds on every install, Secure Client included.
 	findings = defenseClawControlFindings(ctx, action, findings)
-	if hasParamsGuard {
+	for _, paramsGuard := range paramsGuards {
 		findings = defenseClawControlFindings(ctx, paramsGuard, findings)
 	}
 	return findings
@@ -1404,7 +1415,7 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 				len(agentHookConfigFindings(ctx, action, nil)) != 0) {
 			allowed = false
 		}
-		if paramsGuard, ok := paramsGuardView(action); ok {
+		for _, paramsGuard := range paramsGuardViews(action) {
 			if (cfg == nil || !cfg.SecureClientIntegration()) &&
 				len(agentHookConfigFindings(ctx, paramsGuard, nil)) != 0 {
 				allowed = false

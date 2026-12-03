@@ -127,10 +127,17 @@ const paramsEnvelopeDepth = 4
 // an object (a command text), or whose members a member beside it names
 // again, is read alone.
 func paramsEnvelopeArgs(raw json.RawMessage) (json.RawMessage, bool) {
-	return paramsEnvelopeArgsAt(raw, paramsEnvelopeDepth)
+	return paramsEnvelopeArgsAt(raw, paramsEnvelopeDepth, true)
 }
 
-func paramsEnvelopeArgsAt(raw json.RawMessage, depth int) (json.RawMessage, bool) {
+// paramsValueArgs keeps the params value independent of its siblings. The
+// merged view above is needed for a split spawn program and argv, but a
+// sibling command must not replace a command the params value names itself.
+func paramsValueArgs(raw json.RawMessage) (json.RawMessage, bool) {
+	return paramsEnvelopeArgsAt(raw, paramsEnvelopeDepth, false)
+}
+
+func paramsEnvelopeArgsAt(raw json.RawMessage, depth int, mergeSiblings bool) (json.RawMessage, bool) {
 	if depth == 0 || bytes.IndexByte(raw, '{') < 0 {
 		return nil, false
 	}
@@ -155,15 +162,43 @@ func paramsEnvelopeArgsAt(raw json.RawMessage, depth int) (json.RawMessage, bool
 	}
 	switch {
 	case len(params) == 1:
-		args := paramsWithSiblings(object, params[0])
-		if inner, ok := paramsEnvelopeArgsAt(args, depth-1); ok {
+		args := object[params[0]]
+		if mergeSiblings {
+			args = paramsWithSiblings(object, params[0])
+		}
+		if inner, ok := paramsEnvelopeArgsAt(args, depth-1, mergeSiblings); ok {
 			return inner, true
 		}
 		return args, true
 	case len(params) == 0 && len(envelopes) == 1:
-		return paramsEnvelopeArgsAt(object[envelopes[0]], depth-1)
+		return paramsEnvelopeArgsAt(object[envelopes[0]], depth-1, mergeSiblings)
 	}
 	return nil, false
+}
+
+// paramsStandaloneRequest gives the existing params twins a second, bounded
+// view with only the params value. Its wrapper keeps their command-text and
+// code-body rules identical to the merged view, while clearing the call's
+// outer command and argv so they cannot suppress the params reading.
+func paramsStandaloneRequest(request trustedActionRequest) (trustedActionRequest, bool) {
+	raw, ok := paramsValueArgs(request.Input.Args)
+	if !ok {
+		return trustedActionRequest{}, false
+	}
+	merged, ok := paramsEnvelopeArgs(request.Input.Args)
+	if !ok || bytes.Equal(bytes.TrimSpace(raw), bytes.TrimSpace(merged)) {
+		return trustedActionRequest{}, false
+	}
+	wrapped, err := json.Marshal(map[string]json.RawMessage{paramsEnvelopeKey: raw})
+	if err != nil {
+		return trustedActionRequest{}, false
+	}
+	view := request
+	view.Input.Command, view.Input.Argv, view.Input.Args = "", nil, wrapped
+	view.Input.SpawnApart = false
+	view.LegacyText = string(wrapped)
+	view.conflictSource = nil
+	return view, true
 }
 
 // paramsWithSiblings is the params member key of object with the members
@@ -255,6 +290,19 @@ func paramsGuardView(request trustedActionRequest) (trustedActionRequest, bool) 
 		view.Input.Command, view.Input.Args = text, nil
 	}
 	return view, true
+}
+
+func paramsGuardViews(request trustedActionRequest) []trustedActionRequest {
+	var views []trustedActionRequest
+	if view, ok := paramsGuardView(request); ok {
+		views = append(views, view)
+	}
+	if standalone, ok := paramsStandaloneRequest(request); ok {
+		if view, ok := paramsGuardView(standalone); ok {
+			views = append(views, view)
+		}
+	}
+	return views
 }
 
 // withArgvTextTwinMark returns findings, the findings of a word-list call,
