@@ -41,6 +41,57 @@ func WrapperUnwrapExactTwin(command string) (twin string, ok bool) {
 	if !parsed {
 		return "", false
 	}
+	// A top-level function declaration can replace a later bare wrapper
+	// name. Calls inside function bodies may run after every declaration,
+	// regardless of their textual position.
+	defined := make(map[string]int)
+	deferred := make(map[*syntax.CallExpr]bool)
+	for _, stmt := range file.Stmts {
+		decl, ok := stmt.Cmd.(*syntax.FuncDecl)
+		if !ok || decl.Name == nil {
+			continue
+		}
+		if at, found := defined[decl.Name.Value]; !found || int(stmt.Pos().Offset()) < at {
+			defined[decl.Name.Value] = int(stmt.Pos().Offset())
+		}
+		syntax.Walk(decl.Body, func(node syntax.Node) bool {
+			if call, ok := node.(*syntax.CallExpr); ok {
+				deferred[call] = true
+			}
+			return true
+		})
+	}
+	// A bare output command between shell statements is not a useful
+	// program twin. Rewriting "command echo IFS=x" as "echo IFS=x" can make
+	// the whole-script reader infer a shell binding that the original call
+	// never made. Keep redirects and pipelines eligible: their output may
+	// reach a protected target or a later program.
+	plainOutput := make(map[*syntax.CallExpr]bool)
+	if len(file.Stmts) > 1 {
+		for _, stmt := range file.Stmts {
+			call, direct := stmt.Cmd.(*syntax.CallExpr)
+			if !direct || len(stmt.Redirs) != 0 || len(call.Args) == 0 {
+				continue
+			}
+			index, exact := exactWrapperChild(call.Args)
+			if !exact || projectPOSIXWord(call.Args[0]).Value != "command" {
+				continue
+			}
+			child := projectPOSIXWord(call.Args[index])
+			if child.Expands || child.Value != "echo" && child.Value != "printf" {
+				continue
+			}
+			// Bash printf has -v and %n forms that assign a variable.
+			// Only the simple %s form is a pure output call here.
+			if child.Value == "printf" && (len(call.Args) != index+3 ||
+				projectPOSIXWord(call.Args[index+1]).Value != "%s") {
+				continue
+			}
+			plainOutput[call] = !slices.ContainsFunc(call.Args[index+1:], func(arg *syntax.Word) bool {
+				return projectPOSIXWord(arg).Expands
+			})
+		}
+	}
 	type edit struct{ start, end int }
 	var edits []edit
 	syntax.Walk(file, func(node syntax.Node) bool {
@@ -54,6 +105,21 @@ func WrapperUnwrapExactTwin(command string) (twin string, ok bool) {
 		}
 		call, isCall := node.(*syntax.CallExpr)
 		if !isCall {
+			return true
+		}
+		if len(call.Assigns) != 0 {
+			// A binding before the wrapper word can change program lookup
+			// or runtime behavior; the child is no longer an exact reading.
+			return true
+		}
+		if len(call.Args) != 0 {
+			first := projectPOSIXWord(call.Args[0])
+			if at, found := defined[first.Value]; found && !first.Expands &&
+				(deferred[call] || at < int(call.Pos().Offset())) {
+				return true
+			}
+		}
+		if plainOutput[call] {
 			return true
 		}
 		index, exact := exactWrapperChild(call.Args)
@@ -169,6 +235,11 @@ func exactWrapperChildIndex(words []string, static []bool) (int, bool) {
 			return index, true
 		}
 		if exactUnwrapExcluded[name] {
+			return 0, false
+		}
+		if name == "command" && index != 0 {
+			// Only the shell can run its command builtin. An external runner
+			// looks up this word as an executable instead.
 			return 0, false
 		}
 		next, known := wrapperChildIndex(name, value, len(words), index, &run)
