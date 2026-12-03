@@ -167,6 +167,8 @@
 {"id": "g596r2-k069", "dialect": "", "command": "defenseclaw-gateway watchdog stop", "want": "stop"}
 {"id": "g596r2-k070", "dialect": "", "command": "defenseclaw-gateway enterprise linux uninstall", "want": "uninstall"}
 {"id": "g596r2-k071", "dialect": "", "command": "defenseclaw-gateway enterprise hooks uninstall", "want": "uninstall"}
+{"id": "cowork-policy-removal", "dialect": "", "command": "defenseclaw-gateway enterprise hooks remove-secure-client-cowork-policy", "want": "uninstall"}
+{"id": "cowork-policy-removal-help", "dialect": "", "command": "defenseclaw-gateway enterprise hooks remove-secure-client-cowork-policy --help", "want": ""}
 {"id": "g596r2-k072", "dialect": "", "command": "systemctl stop defenseclaw-gateway", "want": "stop"}
 {"id": "g596r2-k073", "dialect": "", "command": "systemctl --user stop defenseclaw-gateway.service", "want": "stop"}
 {"id": "g596r2-k074", "dialect": "", "command": "systemctl disable --now defenseclaw-gateway", "want": "stop"}
