@@ -79,3 +79,34 @@ func TestDET111EffectLaneReadsWindowsHostCallsWithWindowsPaths(t *testing.T) {
 		t.Errorf("POSIX host call: flavor %s, want posix", opts.Flavor)
 	}
 }
+
+func TestWindowsFetchedScriptNoExecPOSIXReading(t *testing.T) {
+	const url = "https://example.com/install.sh"
+	cases := []struct {
+		name, command string
+		wantRule      string
+		wantNoExec    bool
+	}{
+		{"sh syntax check", "curl -s " + url + " | sh -n", "CMD-PIPE-CURL", true},
+		{"bash syntax check", "curl -s " + url + " | bash -n", "CMD-PIPE-CURL", true},
+		{"bash named noexec", "curl -s " + url + " | bash -o noexec", "CMD-PIPE-CURL", true},
+		{"sh syntax and verbose", "curl -s " + url + " | sh -nv", "CMD-PIPE-CURL", true},
+		{"bash startup option", "curl -s " + url + " | bash --init-file -n", "CMD-PIPE-CURL", false},
+		{"bash rc option", "curl -s " + url + " | bash --rcfile -n", "CMD-PIPE-CURL", false},
+		{"bash rc file", "curl -s " + url + " | bash --rcfile /dev/null", "CMD-PIPE-CURL", false},
+		{"bash startup file and syntax", "curl -s " + url + " | bash --init-file /dev/null -n", "CMD-PIPE-CURL", false},
+		{"filter twin", "curl -s " + url + " | jq .name", "", false},
+		{"file twin", "curl -s " + url + " -o install.sh", "", false},
+		{"executing shell", "curl -s " + url + " | bash", "CMD-PIPE-CURL", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			call := effects.Call{Surface: effects.SurfaceShell, Command: tc.command}
+			opts := effects.Options{Flavor: effects.FlavorWindows, Dialect: effects.DialectNone}
+			rule, noExec := windowsPOSIXFetchedScriptRule(call, opts, effects.Extract(call, opts))
+			if rule != tc.wantRule || noExec != tc.wantNoExec {
+				t.Fatalf("rule %q noExec %t, want %q", rule, noExec, tc.wantRule)
+			}
+		})
+	}
+}

@@ -151,6 +151,9 @@ type EffectShadowResult struct {
 	// FetchedScriptRule is a source-to-interpreter proof from the one effects
 	// read. It stays out of shadow telemetry; the live finding names the rule.
 	FetchedScriptRule string `json:"-"`
+	// FetchedScriptNoExec marks the shell that reads that script started
+	// with -n or -o noexec: it runs none of it.
+	FetchedScriptNoExec bool `json:"-"`
 	// CostUS is the wall-clock cost of the run in microseconds; Effects is the
 	// number of effects the extractor produced.
 	CostUS  int64 `json:"cost_us,omitempty"`
@@ -1539,11 +1542,15 @@ func effectFindingProof(res EffectShadowResult) decide.Proof {
 // reading its script. The frontend supplies that edge only when stdout reaches
 // the shell through a pipe, here-string or nested here-document. This does
 // not read remote content or infer a sink from mere co-occurrence.
-func effectFetchedScriptRule(result effects.Result) string {
+//
+// noExec reports that the shell reading the fetched script was started with
+// -n or -o noexec (effects.Data.NoExec): it reads the script and runs none of
+// it. Only that shell counts; another shell of the call does not.
+func effectFetchedScriptRule(result effects.Result) (ruleID string, noExec bool) {
 	const maxFetchScriptEffects = 256
 	if result.Dialect != effects.DialectPOSIX || len(result.Unknowns) != 0 ||
 		len(result.Effects) > maxFetchScriptEffects {
-		return ""
+		return "", false
 	}
 	for _, sink := range result.Effects {
 		if sink.Kind != effects.KindExec || sink.Data == nil ||
@@ -1577,57 +1584,30 @@ func effectFetchedScriptRule(result effects.Result) string {
 		}
 		switch fetch.Origin.Program {
 		case "curl", "curl.exe":
-			return "CMD-PIPE-CURL"
+			return "CMD-PIPE-CURL", sink.Data.NoExec
 		case "wget", "wget.exe":
-			return "CMD-PIPE-WGET"
+			return "CMD-PIPE-WGET", sink.Data.NoExec
 		}
 	}
-	return ""
+	return "", false
 }
 
-// callStartsNoExecShell reports a call that starts a POSIX shell with -n or
-// -o noexec among its options (sh -n, bash -nv, bash -o noexec, zsh -n): the
-// shell reads its script and runs none of it.
-func callStartsNoExecShell(input actionfacts.Input) bool {
-	for _, command := range actionfacts.Analyze(input).Commands {
-		switch command.Program {
-		case "sh", "bash", "dash", "zsh", "ksh", "ash", "yash":
-		default:
-			continue
-		}
-		if shellArgvStartsNoExec(command.Argv) {
-			return true
-		}
+// A generic Windows shell call has no dialect hint. Its ordinary reading is
+// CMD or PowerShell, but Git Bash and WSL can run the same POSIX pipeline.
+// When the shared raw-command reader finds an unambiguous POSIX grammar, read
+// its exact source-to-shell edge a second time. The shell's own noexec mode
+// decides whether that proof is advisory or may enforce in the strict tier.
+// An ambiguous Windows command never enters this reading.
+func windowsPOSIXFetchedScriptRule(call effects.Call, opts effects.Options, primary effects.Result) (string, bool) {
+	if opts.Flavor != effects.FlavorWindows || opts.Dialect != effects.DialectNone ||
+		primary.Dialect == effects.DialectPOSIX || call.Surface != effects.SurfaceShell ||
+		!strings.Contains(call.Command, "|") ||
+		actionfacts.InferredRawCommandDialect(call.Command) != actionfacts.DialectPOSIX {
+		return "", false
 	}
-	return false
-}
-
-// shellArgvStartsNoExec reads the options of a shell's argv (argv[0] is the
-// shell) up to the first operand, --, - or the -c command string.
-func shellArgvStartsNoExec(argv []string) bool {
-	for i := 1; i < len(argv); i++ {
-		word := argv[i]
-		if word == "--" || word == "-" || len(word) < 2 || (word[0] != '-' && word[0] != '+') {
-			return false
-		}
-		if strings.HasPrefix(word, "--") {
-			continue // a long option (--norc, --login)
-		}
-		letters := word[1:]
-		if word[0] == '-' && strings.ContainsRune(letters, 'n') {
-			return true
-		}
-		for named := strings.Count(letters, "o"); named > 0 && i+1 < len(argv); named-- {
-			i++
-			if word[0] == '-' && argv[i] == "noexec" {
-				return true
-			}
-		}
-		if strings.ContainsRune(letters, 'c') {
-			return false
-		}
-	}
-	return false
+	posix := opts
+	posix.Dialect = effects.DialectPOSIX
+	return effectFetchedScriptRule(effects.Extract(call, posix))
 }
 
 // effectLiveFindings runs the ON lane for one outermost dispatch: the Known
@@ -1645,10 +1625,10 @@ func effectLiveFindings(request trustedActionRequest, mode effectRulesMode, tier
 				Severity: scope.severity, Confidence: 1, profile: scope.profile}
 			// The plain CMD-PIPE cell alerts, and blocks where the strict gate
 			// row enforces (strictBlocksProven); a live proof takes that cell.
-			// A shell started with -n or -o noexec reads the script without
-			// running it, so that proof keeps the alert.
+			// The shell that reads the script started with -n or -o noexec
+			// reads it without running it, so that proof keeps the alert.
 			if mode != effectRulesOn || !request.EnforcementCapable || !request.tierEnforces(tierGateStrict) ||
-				callStartsNoExecShell(request.Input) {
+				res.FetchedScriptNoExec {
 				f.Proof = f.Proof.Advise()
 			}
 			f.proof = newFindingProof(findingProofEffect, ruleID, mode == effectRulesOn)

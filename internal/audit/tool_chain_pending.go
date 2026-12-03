@@ -1638,7 +1638,8 @@ func validatePendingToolChainProjection(projection guardrail.ToolChainProjection
 	if err := guardrail.ValidateToolChainProjection(projection); err != nil {
 		return err
 	}
-	predecessorMask := guardrail.ToolChainArtifactMutationBarrier
+	predecessorMask := guardrail.ToolChainArtifactMutationBarrier |
+		guardrail.ToolChainArtifactPathMutation
 	for _, definition := range guardrail.ToolChainDefinitions() {
 		predecessorMask |= definition.Step1Bit
 		if definition.Step3Bit != 0 {
