@@ -28,6 +28,13 @@ func TestAgentHookConfigSetHoldsTheSharedHomeFiles(t *testing.T) {
 	} {
 		set := buildSets(tc.home, tc.flavor)[SetAgentHookConfig]
 		for _, file := range hookpaths.AgentHookConfigHomeFiles {
+			goos := "linux"
+			if tc.flavor == effects.FlavorWindows {
+				goos = "windows"
+			}
+			if !file.ForOS(goos) {
+				continue
+			}
 			member := joinFlavor(tc.flavor, append([]string{tc.home}, file.Parts...)...)
 			if !slices.Contains(set.files, member) {
 				t.Errorf("%s: %s is not a member", tc.flavor, member)
@@ -35,6 +42,10 @@ func TestAgentHookConfigSetHoldsTheSharedHomeFiles(t *testing.T) {
 			if !memberExact(member, set, tc.flavor) {
 				t.Errorf("%s: %s is not graded a member", tc.flavor, member)
 			}
+		}
+		windowsOnly := joinFlavor(tc.flavor, tc.home, "AppData", "Roaming", "devin", "config.json")
+		if got, want := memberExact(windowsOnly, set, tc.flavor), tc.flavor == effects.FlavorWindows; got != want {
+			t.Errorf("%s: Windows-only home file member %v, want %v", tc.flavor, got, want)
 		}
 		hermes := joinFlavor(tc.flavor, tc.home, ".hermes", "config.yaml")
 		if tc.flavor == effects.FlavorWindows {

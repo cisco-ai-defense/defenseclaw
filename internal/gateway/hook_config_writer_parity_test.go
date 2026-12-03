@@ -24,6 +24,9 @@ const hookWriterHooked = `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","c
 func hookWriterHomeFiles() []string {
 	var out []string
 	for _, file := range hookpaths.AgentHookConfigHomeFiles {
+		if !file.ForOS(runtime.GOOS) {
+			continue
+		}
 		out = append(out, path.Join(file.Parts...))
 	}
 	return out

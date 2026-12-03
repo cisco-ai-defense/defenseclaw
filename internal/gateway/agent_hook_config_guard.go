@@ -173,6 +173,9 @@ func newAgentHookConfigGuard(cwd, home string) *agentHookConfigGuard {
 	if home != "" && filepath.IsAbs(home) {
 		guard.home = filepath.Clean(home)
 		for _, file := range hookpaths.AgentHookConfigHomeFiles {
+			if !file.ForOS(runtime.GOOS) {
+				continue
+			}
 			guard.files = append(guard.files, gatewayconnector.AgentHookConfigFile{
 				Path: filepath.Join(append([]string{guard.home}, file.Parts...)...), Format: file.Format,
 			})
@@ -1616,6 +1619,9 @@ var sandboxHookConfigNames = sync.OnceValue(func() []string {
 		names = append(names, path.Base(file.Suffix))
 	}
 	for _, file := range hookpaths.AgentHookConfigHomeFiles {
+		if !file.ForOS("linux") {
+			continue
+		}
 		names = append(names, file.Parts[len(file.Parts)-1])
 	}
 	slices.Sort(names)
@@ -1785,6 +1791,9 @@ func sandboxAgentHookConfigInlineWrite(command, cwd, home string) string {
 func sandboxAgentHookConfigNames(cwd, home string) []string {
 	var names []string
 	for _, file := range hookpaths.AgentHookConfigHomeFiles {
+		if !file.ForOS("linux") {
+			continue
+		}
 		names = append(names, path.Join(append([]string{path.Clean(home)}, file.Parts...)...))
 	}
 	for folder := path.Clean(cwd); ; folder = path.Dir(folder) {
@@ -1812,6 +1821,9 @@ func sandboxAgentHookConfigMentioned(command string) bool {
 var sandboxAgentHookConfigParts = sync.OnceValue(func() []string {
 	var parts []string
 	for _, file := range hookpaths.AgentHookConfigHomeFiles {
+		if !file.ForOS("linux") {
+			continue
+		}
 		parts = append(parts, file.Parts...)
 	}
 	for _, file := range hookpaths.AgentHookConfigProjectFiles {
@@ -2130,6 +2142,9 @@ func sandboxAgentHookConfigFormat(target, home string) string {
 	}
 	if home = path.Clean(home); path.IsAbs(home) {
 		for _, file := range hookpaths.AgentHookConfigHomeFiles {
+			if !file.ForOS("linux") {
+				continue
+			}
 			if target == path.Join(append([]string{home}, file.Parts...)...) {
 				return file.Format
 			}

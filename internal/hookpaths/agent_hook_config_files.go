@@ -70,33 +70,38 @@ var AgentHookConfigProjectFiles = []AgentHookConfigProjectFile{
 type AgentHookConfigHomeFile struct {
 	Parts  []string
 	Format string
+	OS     string // empty for every OS; otherwise the only OS that uses this path
+}
+
+func (file AgentHookConfigHomeFile) ForOS(goos string) bool {
+	return file.OS == "" || file.OS == goos
 }
 
 // AgentHookConfigHomeFiles are the per-user hook files under an account's
 // home, at the paths the per-user setup writes them.
 var AgentHookConfigHomeFiles = []AgentHookConfigHomeFile{
-	{[]string{".claude", "settings.json"}, AgentHookConfigClaudeSettings},
-	{[]string{".claude", "settings.local.json"}, AgentHookConfigClaudeSettings},
-	{[]string{".codex", "config.toml"}, AgentHookConfigCodexTOML},
-	{[]string{".codex", "hooks.json"}, AgentHookConfigJSONHooks},
-	{[]string{".config", "opencode", "plugins", "defenseclaw.js"}, AgentHookConfigBridge},
-	{[]string{".config", "opencode", "config.json"}, AgentHookConfigOpenCodeConfig},
-	{[]string{".config", "opencode", "opencode.json"}, AgentHookConfigOpenCodeConfig},
-	{[]string{".config", "opencode", "opencode.jsonc"}, AgentHookConfigOpenCodeConfig},
-	{[]string{".opencode", "opencode.json"}, AgentHookConfigOpenCodeConfig},
-	{[]string{".opencode", "opencode.jsonc"}, AgentHookConfigOpenCodeConfig},
-	{[]string{".cursor", "hooks.json"}, AgentHookConfigJSONHooks},
-	{[]string{".config", "devin", "config.json"}, AgentHookConfigJSONHooks},
-	{[]string{"AppData", "Roaming", "devin", "config.json"}, AgentHookConfigJSONHooks},
-	{[]string{".copilot", "hooks", "defenseclaw.json"}, AgentHookConfigJSONHooks},
-	{[]string{".copilot", "settings.json"}, AgentHookConfigCopilotSettings},
-	{[]string{".copilot", "config.json"}, AgentHookConfigCopilotSettings},
-	{[]string{".config", "amp", "plugins", "defenseclaw.ts"}, AgentHookConfigBridge},
-	{[]string{".gemini", "config", "hooks.json"}, AgentHookConfigJSONHooks},
-	{[]string{".kiro", "hooks", "defenseclaw.json"}, AgentHookConfigJSONHooks},
-	{[]string{".kiro", "agents", "defenseclaw.json"}, AgentHookConfigJSONHooks},
-	{[]string{".kiro", "agents", "kiro_default.json"}, AgentHookConfigJSONHooks},
-	{[]string{".kiro", "settings", "cli.json"}, AgentHookConfigKiroSettings},
+	{Parts: []string{".claude", "settings.json"}, Format: AgentHookConfigClaudeSettings},
+	{Parts: []string{".claude", "settings.local.json"}, Format: AgentHookConfigClaudeSettings},
+	{Parts: []string{".codex", "config.toml"}, Format: AgentHookConfigCodexTOML},
+	{Parts: []string{".codex", "hooks.json"}, Format: AgentHookConfigJSONHooks},
+	{Parts: []string{".config", "opencode", "plugins", "defenseclaw.js"}, Format: AgentHookConfigBridge},
+	{Parts: []string{".config", "opencode", "config.json"}, Format: AgentHookConfigOpenCodeConfig},
+	{Parts: []string{".config", "opencode", "opencode.json"}, Format: AgentHookConfigOpenCodeConfig},
+	{Parts: []string{".config", "opencode", "opencode.jsonc"}, Format: AgentHookConfigOpenCodeConfig},
+	{Parts: []string{".opencode", "opencode.json"}, Format: AgentHookConfigOpenCodeConfig},
+	{Parts: []string{".opencode", "opencode.jsonc"}, Format: AgentHookConfigOpenCodeConfig},
+	{Parts: []string{".cursor", "hooks.json"}, Format: AgentHookConfigJSONHooks},
+	{Parts: []string{".config", "devin", "config.json"}, Format: AgentHookConfigJSONHooks},
+	{Parts: []string{"AppData", "Roaming", "devin", "config.json"}, Format: AgentHookConfigJSONHooks, OS: "windows"},
+	{Parts: []string{".copilot", "hooks", "defenseclaw.json"}, Format: AgentHookConfigJSONHooks},
+	{Parts: []string{".copilot", "settings.json"}, Format: AgentHookConfigCopilotSettings},
+	{Parts: []string{".copilot", "config.json"}, Format: AgentHookConfigCopilotSettings},
+	{Parts: []string{".config", "amp", "plugins", "defenseclaw.ts"}, Format: AgentHookConfigBridge},
+	{Parts: []string{".gemini", "config", "hooks.json"}, Format: AgentHookConfigJSONHooks},
+	{Parts: []string{".kiro", "hooks", "defenseclaw.json"}, Format: AgentHookConfigJSONHooks},
+	{Parts: []string{".kiro", "agents", "defenseclaw.json"}, Format: AgentHookConfigJSONHooks},
+	{Parts: []string{".kiro", "agents", "kiro_default.json"}, Format: AgentHookConfigJSONHooks},
+	{Parts: []string{".kiro", "settings", "cli.json"}, Format: AgentHookConfigKiroSettings},
 }
 
 // NamedProjectHookConfigFiles are the project hook files (AgentHookConfigProjectFiles)

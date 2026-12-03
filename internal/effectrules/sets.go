@@ -166,16 +166,23 @@ func buildSets(home string, flavor effects.Flavor) map[string]protectedSet {
 	// Kiro, Gemini, Devin, ...) is a member too: the guard and this set are
 	// built from the one hookpaths list, so a writer only this lane models
 	// (sort -o) is graded on the same files the guard protects.
+	goos := "linux"
+	if flavor == effects.FlavorWindows {
+		goos = "windows"
+	}
 	for _, file := range hookpaths.AgentHookConfigHomeFiles {
+		if !file.ForOS(goos) {
+			continue
+		}
 		if member := j(append([]string{home}, file.Parts...)...); !slices.Contains(agentFiles, member) {
 			agentFiles = append(agentFiles, member)
 		}
 	}
 	// Hermes keeps its hooks in config.yaml under its own home, which the
 	// guard reads through the same hermespath resolution.
-	goos, localAppData := "linux", ""
+	localAppData := ""
 	if flavor == effects.FlavorWindows {
-		goos, localAppData = "windows", j(home, "AppData", "Local")
+		localAppData = j(home, "AppData", "Local")
 	}
 	if dir := hermespath.ResolveHomeDir(goos, "", localAppData, home); dir != "" && home != "" {
 		agentFiles = append(agentFiles, j(dir, "config.yaml"))
