@@ -671,6 +671,17 @@ def test_restart_keys_match_the_go_writer():
     assert list(config_writer.RESTART_KEYS) == _go_restart_keys()
 
 
+def test_fleet_startup_settings_need_restart_and_transport_settings_stay_hot():
+    assert config_writer.restart_required(
+        [
+            "fleet.auto_register",
+            "fleet.verdict_cache_size",
+            "fleet.allow_key_over_http",
+            "fleet.trust_proxy_headers",
+        ]
+    ) == ["fleet.auto_register", "fleet.verdict_cache_size"]
+
+
 def test_an_enterprise_openshell_change_needs_a_restart_and_the_sandbox_floor_stays_hot():
     """Mirrors configwrite TestEnterpriseOpenShellRestartsAndSandboxFloorStaysHot."""
     changed = [

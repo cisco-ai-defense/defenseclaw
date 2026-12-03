@@ -137,7 +137,8 @@ RESTART_KEYS = (
     "tenant_id",
     "workspace_id",
     "discovery_source",
-    # Fleet keys that require a restart (MQTT connections, signing keys).
+    # Fleet keys that require a restart (MQTT connections, signing keys,
+    # registration and verdict cache initialized at startup).
     "fleet.mqtt_broker_url",
     "fleet.mqtt_require_tls",
     "fleet.ota_key_env",
@@ -145,6 +146,8 @@ RESTART_KEYS = (
     "fleet.device_key_env",
     "fleet.mqtt_user_env",
     "fleet.mqtt_pass_env",
+    "fleet.auto_register",
+    "fleet.verdict_cache_size",
     "fleet.enabled",
 )
 

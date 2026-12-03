@@ -17,6 +17,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/config/configwrite"
+	fleetmanager "github.com/defenseclaw/defenseclaw/internal/fleet/manager"
 )
 
 func TestFleetCredentialTransportReload(t *testing.T) {
@@ -127,8 +128,43 @@ func TestFleetCredentialTransportReload(t *testing.T) {
 			// No watcher is running in this fixture. The next request must
 			// enforce the saved setting even before a file event is processed.
 			expect(2, http.StatusForbidden)
+			rotateKey := func(want int) {
+				t.Helper()
+				path := fmt.Sprintf("/api/v1/fleet/devices/%d/rotate-key", fleetmanager.ComposeID(1, 1, 1))
+				req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+					"http://"+apiListenAddr(cfg)+path, strings.NewReader("{}"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("X-Requested-With", "XMLHttpRequest")
+				req.Header.Set("X-DefenseClaw-Client", "true")
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Authorization", "Bearer "+token)
+				if tc.forwardedProto != "" {
+					req.Header.Set("X-Forwarded-Proto", tc.forwardedProto)
+				}
+				resp, err := client.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer resp.Body.Close()
+				var result struct {
+					Key   string `json:"device_key"`
+					Error string `json:"error"`
+				}
+				if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+					t.Fatal(err)
+				}
+				if resp.StatusCode != want ||
+					(want == http.StatusForbidden && result.Error != "key_delivery_requires_tls") ||
+					(want == http.StatusOK && len(result.Key) != 64) {
+					t.Fatalf("rotate status=%d key=%t reason=%q want=%d", resp.StatusCode, result.Key != "", result.Error, want)
+				}
+			}
+			rotateKey(http.StatusForbidden)
 			save(true)
 			expect(3, http.StatusCreated)
+			rotateKey(http.StatusOK)
 
 			// Also exercise the ordinary ConfigManager reload before the
 			// request, as when the existing watcher has already applied it.

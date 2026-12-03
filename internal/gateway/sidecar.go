@@ -9797,25 +9797,7 @@ func (s *Sidecar) runAPI(ctx context.Context) error {
 				APIToken:     fleetStartup.Fleet.ResolvedAPIToken(),
 				TenantTokens: fleetStartup.Fleet.ResolvedTenantTokens(),
 			}),
-			fleet.WithCredentialTransport(func(requestCtx context.Context) fleet.CredentialTransportSettings {
-				// An atomic config write can land before the watcher wakes up.
-				// Apply it before honoring a transport exception on this request.
-				if mgr := s.configMgr; perUser && mgr != nil {
-					if err := mgr.reloadIfConfigFileChanged(requestCtx, "api:fleet_credential_transport"); err != nil {
-						return fleet.CredentialTransportSettings{}
-					}
-				}
-				// A reload can request a process restart without publishing
-				// the candidate. Refuse the exception while the API stops.
-				if ctx.Err() != nil {
-					return fleet.CredentialTransportSettings{}
-				}
-				cfg := s.currentConfig().Fleet
-				return fleet.CredentialTransportSettings{
-					AllowKeyOverHTTP:  cfg.AllowKeyOverHTTP,
-					TrustProxyHeaders: cfg.TrustProxyHeaders,
-				}
-			}),
+			fleet.WithCredentialTransport(s.fleetCredentialTransportSource(ctx, perUser)),
 		}
 		if fleetBridge != nil {
 			fleetOpts = append(fleetOpts, fleet.WithMQTTBridge(fleetBridge))

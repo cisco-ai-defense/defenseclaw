@@ -392,6 +392,17 @@ func TestEnterpriseOpenShellRestartsAndSandboxFloorStaysHot(t *testing.T) {
 	}
 }
 
+func TestFleetStartupSettingsRequireRestart(t *testing.T) {
+	for _, path := range []string{"fleet.auto_register", "fleet.verdict_cache_size"} {
+		if got := RestartRequired([]string{path}); len(got) != 1 || got[0] != path {
+			t.Errorf("%s restart paths = %v", path, got)
+		}
+	}
+	if got := RestartRequired([]string{"fleet.allow_key_over_http", "fleet.trust_proxy_headers"}); len(got) != 0 {
+		t.Errorf("hot Fleet transport paths = %v", got)
+	}
+}
+
 // GAP-0617: bytes written outside the writer (an administrator's content
 // write on Windows, which the gateway hot reloads) are recorded as the next
 // generation, once, and only while they are still the bytes on disk.
