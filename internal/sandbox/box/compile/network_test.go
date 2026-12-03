@@ -184,6 +184,41 @@ func TestCompileNetworkRequestRulesUseRequestFields(t *testing.T) {
 	}
 }
 
+func TestCompileNetworkPinsRuleEffectsAndActions(t *testing.T) {
+	eff := resolvedNetwork(t, "balanced", "codex")
+	out, err := CompileNetwork(eff, 48189, hostSnapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id, effect, action string
+	}{
+		{"ingress", "permit", "net:connect"},
+		{"ingress_request", "permit", "http:request"},
+		{"guard_host_alias", "forbid", "net:connect"},
+		{"guard_request_alias", "forbid", "http:request"},
+		{"guard_single_label", "forbid", "net:connect"},
+		{"guard_request_single_label", "forbid", "http:request"},
+		{"block_ipv6", "forbid", "net:connect"},
+		{"guard_host_ipv4", "forbid", "net:connect"},
+		{"guard_private_ipv4", "forbid", "net:connect"},
+		{"guard_intranet_name", "forbid", "net:connect"},
+		{"guard_request_intranet_name", "forbid", "http:request"},
+		{"blocked_destination_0", "forbid", "net:connect"},
+		{"blocked_request_0", "forbid", "http:request"},
+		{"allowed_destinations", "permit", "net:connect"},
+		{"allowed_requests", "permit", "http:request"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			want := `@id("` + tc.id + `")` + "\n" + tc.effect +
+				` (principal, action == Box::Action::"` + tc.action + `", resource)`
+			if !strings.Contains(out.Policy, want) {
+				t.Fatalf("Box rule %s changed effect or action", tc.id)
+			}
+		})
+	}
+}
+
 func TestCompileNetworkFullFeedHasBoundedRender(t *testing.T) {
 	eff := resolvedNetwork(t, "balanced", "codex")
 	start := time.Now()
