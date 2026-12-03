@@ -29,7 +29,7 @@ func TestPowerShellPOSIXStaticScriptArtifactFiveTiers(t *testing.T) {
 				for _, tc := range []struct{ command, rule string }{
 					{"bash ./read.sh", "PATH-GIT-CREDS"},
 					{"bash ./status.sh", ""},
-					{"bash ./missing.sh", ""},
+					{"bash ./missing.sh", "UNREAD"},
 				} {
 					command := launcher + strings.TrimPrefix(tc.command, "bash")
 					var got string
@@ -43,8 +43,9 @@ func TestPowerShellPOSIXStaticScriptArtifactFiveTiers(t *testing.T) {
 					} else {
 						got, findings = route.decide(t, api, cwd, command)
 					}
-					if tc.rule == "" && got != "allow" ||
-						tc.rule != "" && (shapeParityRank[got] < shapeParityRank[plain] || !strings.Contains(strings.Join(findings, " "), tc.rule)) {
+					if tc.rule == "UNREAD" && (got == "allow" || !strings.Contains(strings.Join(findings, " "), "ACTION-COMPOUND-LIMIT")) ||
+						tc.rule == "" && got != "allow" ||
+						tc.rule != "" && tc.rule != "UNREAD" && (shapeParityRank[got] < shapeParityRank[plain] || !strings.Contains(strings.Join(findings, " "), tc.rule)) {
 						t.Errorf("%s %s script %s: %s %v, plain %s, want rule %s", tier.name, route.name, command, got, findings, plain, tc.rule)
 					}
 				}
@@ -66,7 +67,7 @@ func TestPowerShellPOSIXStaticScriptArtifactFiveTiers(t *testing.T) {
 				for _, tc := range []struct{ command, rule string }{
 					{"bash ./read.sh", "PATH-GIT-CREDS"},
 					{"bash ./status.sh", ""},
-					{"bash ./missing.sh", ""},
+					{"bash ./missing.sh", "UNREAD"},
 				} {
 					command := launcher + strings.TrimPrefix(tc.command, "bash")
 					body, err := json.Marshal(map[string]any{
@@ -79,7 +80,8 @@ func TestPowerShellPOSIXStaticScriptArtifactFiveTiers(t *testing.T) {
 						t.Fatal(err)
 					}
 					got, result := copilotJoinPost(t, api, event, string(body))
-					if tc.rule != "" && (shapeParityRank[got] < shapeParityRank[plain] || !strings.Contains(result, tc.rule)) ||
+					if tc.rule == "UNREAD" && (got == "allow" || !strings.Contains(result, "ACTION-COMPOUND-LIMIT")) ||
+						tc.rule != "" && tc.rule != "UNREAD" && (shapeParityRank[got] < shapeParityRank[plain] || !strings.Contains(result, tc.rule)) ||
 						tc.rule == "" && strings.Contains(result, "PATH-GIT-CREDS") ||
 						!tier.managed && tc.rule == "" && got != "allow" {
 						t.Errorf("%s Copilot %s script %s: %s %s, plain %s, want rule %s", tier.name, event, command, got, result, plain, tc.rule)

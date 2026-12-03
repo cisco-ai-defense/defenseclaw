@@ -4263,7 +4263,7 @@ func selectWindowsShellDialectPlacement(tool, command string, input actionfacts.
 		// The native shell command text executes after optional startup input.
 		// Keep its PowerShell route and the child's positive findings; the
 		// unmodeled startup remains partial for the tier's unknown answer.
-		return actionfacts.DialectPowerShell, nil
+		return actionfacts.DialectPowerShell, nil, actionfacts.PowerShellGrammarOnly(command)
 	}
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(command)), "cmd /d /c ") {
 		input.DialectHint = actionfacts.DialectCMD

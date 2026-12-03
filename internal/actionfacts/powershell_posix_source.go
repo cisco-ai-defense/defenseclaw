@@ -1,0 +1,246 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package actionfacts
+
+import (
+	"path"
+	"strings"
+)
+
+// PowerShellPOSIXSource is one body a native bash/sh invocation will read.
+// A BodyKnown source is the value PowerShell passes or writes, before bash
+// parses it. A Path source must be read on the decision host. An Unread source
+// cannot be reconstructed from the command and must retain the unknown tier.
+type PowerShellPOSIXSource struct {
+	Body      string
+	Path      string
+	BodyKnown bool
+	Stdin     bool
+	Unread    bool
+}
+
+// PowerShellPOSIXSources keeps sources independent: a literal pipe cannot
+// certify another script launched in the same tool call. Values come from the
+// PowerShell parse, so doubled quotes and expansion have PowerShell meaning.
+func PowerShellPOSIXSources(facts Facts) []PowerShellPOSIXSource {
+	if facts.Parse.Dialect != DialectPowerShell {
+		return nil
+	}
+	var sources []PowerShellPOSIXSource
+	for _, parent := range facts.Commands {
+		if parent.ParentCommandID != 0 || parent.Dialect != DialectPowerShell {
+			continue
+		}
+		program := strings.TrimSuffix(strings.ToLower(parent.Executable), ".exe")
+		if program != "bash" && program != "sh" {
+			continue
+		}
+		if !parent.ArgvComplete || len(parent.Argv) == 0 {
+			sources = append(sources, PowerShellPOSIXSource{Unread: true})
+			continue
+		}
+		invocation := parsePOSIXShellInvocation(program, parent.Argv)
+		if (!invocation.valid && !invocation.startupInput) || invocation.noExec {
+			sources = append(sources, PowerShellPOSIXSource{Unread: true})
+			continue
+		}
+		switch invocation.mode {
+		case posixShellModeCommand:
+			// The native -c body is already an attached POSIX child fact.
+			continue
+		case posixShellModeStdin:
+			if invocation.startupInput {
+				sources = append(sources, PowerShellPOSIXSource{Stdin: true, Unread: true})
+				continue
+			}
+			if body, ok := powerShellPOSIXLiteralPipe(facts, parent); ok {
+				sources = append(sources, PowerShellPOSIXSource{Body: body, BodyKnown: true, Stdin: true})
+			} else {
+				sources = append(sources, PowerShellPOSIXSource{Stdin: true, Unread: true})
+			}
+		case posixShellModeScript:
+			if invocation.startupInput {
+				sources = append(sources, PowerShellPOSIXSource{Unread: true})
+				continue
+			}
+			if invocation.scriptIndex < 0 || invocation.scriptIndex >= len(parent.Argv) ||
+				parent.Argv[invocation.scriptIndex] == "" {
+				sources = append(sources, PowerShellPOSIXSource{Unread: true})
+				continue
+			}
+			operand := parent.Argv[invocation.scriptIndex]
+			if powerShellPOSIXEarlierFolderChange(facts, parent) && powerShellPOSIXRelativeScript(operand) {
+				sources = append(sources, PowerShellPOSIXSource{Unread: true})
+				continue
+			}
+			body, written, known := powerShellPOSIXPriorScriptWrite(facts, parent, operand)
+			switch {
+			case written && known:
+				sources = append(sources, PowerShellPOSIXSource{Body: body, BodyKnown: true})
+			case written:
+				sources = append(sources, PowerShellPOSIXSource{Unread: true})
+			default:
+				sources = append(sources, PowerShellPOSIXSource{Path: operand})
+			}
+		default:
+			sources = append(sources, PowerShellPOSIXSource{Unread: true})
+		}
+	}
+	return sources
+}
+
+func powerShellPOSIXRelativeScript(operand string) bool {
+	operand = strings.ReplaceAll(operand, `\`, "/")
+	return !strings.HasPrefix(operand, "/") && !(len(operand) >= 2 && operand[1] == ':')
+}
+
+func powerShellPOSIXEarlierFolderChange(facts Facts, launch CommandFact) bool {
+	for _, earlier := range facts.Commands {
+		if earlier.ParentCommandID != launch.ParentCommandID || earlier.ID >= launch.ID {
+			continue
+		}
+		switch strings.TrimSuffix(strings.ToLower(earlier.Executable), ".exe") {
+		case "cd", "chdir", "sl", "set-location", "pushd", "popd", "push-location", "pop-location":
+			return true
+		}
+	}
+	return false
+}
+
+func powerShellPOSIXLiteralPipe(facts Facts, parent CommandFact) (string, bool) {
+	if parent.PipelineID == 0 {
+		return "", false
+	}
+	var producer *CommandFact
+	for i := range facts.Commands {
+		candidate := &facts.Commands[i]
+		if candidate.PipelineID != parent.PipelineID || candidate.ParentCommandID != parent.ParentCommandID ||
+			candidate.ID == parent.ID {
+			continue
+		}
+		if producer != nil || candidate.ID >= parent.ID {
+			return "", false
+		}
+		producer = candidate
+	}
+	if producer == nil {
+		return "", false
+	}
+	return powerShellPOSIXLiteralOutput(*producer)
+}
+
+func powerShellPOSIXLiteralOutput(command CommandFact) (string, bool) {
+	if !command.ArgvComplete || len(command.Argv) == 0 {
+		return "", false
+	}
+	for _, argument := range command.Arguments {
+		if argument.Expands {
+			return "", false
+		}
+	}
+	switch strings.TrimSuffix(strings.ToLower(command.Executable), ".exe") {
+	case "echo", "write-output":
+		if len(command.Argv) == 2 {
+			return command.Argv[1], true
+		}
+	case "printf":
+		if len(command.Argv) == 3 {
+			switch command.Argv[1] {
+			case "%s":
+				return command.Argv[2], true
+			case `%s\n`:
+				return command.Argv[2] + "\n", true
+			}
+		}
+	}
+	return "", false
+}
+
+// An earlier write to the launched script supplies current bytes only when
+// one complete overwrite has a literal value. Append, dynamic values and
+// multiple writes are unread; reading the old disk file would be unsound.
+func powerShellPOSIXPriorScriptWrite(facts Facts, launch CommandFact, operand string) (string, bool, bool) {
+	var body string
+	count := 0
+	known := false
+	recognized := make(map[int64]bool)
+	for _, earlier := range facts.Commands {
+		if earlier.ParentCommandID != launch.ParentCommandID || earlier.ID >= launch.ID {
+			continue
+		}
+		for _, redirect := range earlier.Redirects {
+			if redirect.Access != PathAccessWrite && redirect.Access != PathAccessAppend ||
+				!powerShellPOSIXSameScript(redirect.Target, operand) {
+				continue
+			}
+			count++
+			recognized[earlier.ID] = true
+			if redirect.Access == PathAccessWrite {
+				body, known = powerShellPOSIXLiteralOutput(earlier)
+			} else {
+				known = false
+			}
+		}
+		program := strings.TrimSuffix(strings.ToLower(earlier.Executable), ".exe")
+		if program != "set-content" && program != "out-file" && program != "add-content" {
+			continue
+		}
+		target, value, complete := powerShellPOSIXCmdletWrite(earlier, program)
+		if !powerShellPOSIXSameScript(target, operand) {
+			continue
+		}
+		count++
+		recognized[earlier.ID] = true
+		body, known = value, complete && program != "add-content"
+	}
+	for _, fact := range facts.Paths {
+		if fact.CommandID >= launch.ID || recognized[fact.CommandID] ||
+			(fact.Access != PathAccessWrite && fact.Access != PathAccessAppend && fact.Access != PathAccessDelete) ||
+			!powerShellPOSIXSameScript(fact.Value, operand) {
+			continue
+		}
+		return "", true, false
+	}
+	return body, count > 0, count == 1 && known
+}
+
+func powerShellPOSIXCmdletWrite(command CommandFact, program string) (target, value string, complete bool) {
+	if !command.ArgvComplete {
+		return "", "", false
+	}
+	for _, argument := range command.Arguments {
+		if argument.Expands {
+			return "", "", false
+		}
+	}
+	pathOption, valueOption := "-path", "-value"
+	if program == "out-file" {
+		pathOption, valueOption = "-filepath", "-inputobject"
+	}
+	for i := 1; i+1 < len(command.Argv); i++ {
+		switch strings.ToLower(command.Argv[i]) {
+		case pathOption, "-literalpath":
+			target = command.Argv[i+1]
+			i++
+		case valueOption:
+			value = command.Argv[i+1]
+			complete = true
+			i++
+		}
+	}
+	if target == "" && len(command.Argv) == 3 {
+		target, value, complete = command.Argv[1], command.Argv[2], true
+	}
+	return target, value, complete
+}
+
+func powerShellPOSIXSameScript(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	normalize := func(value string) string {
+		return path.Clean(strings.ReplaceAll(strings.ToLower(value), `\`, "/"))
+	}
+	return normalize(a) == normalize(b)
+}

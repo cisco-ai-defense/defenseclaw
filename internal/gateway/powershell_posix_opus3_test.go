@@ -1,0 +1,120 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+)
+
+// PowerShell, rather than POSIX shell quoting, determines the bytes that a
+// literal producer passes to bash. Another script in the same call is an
+// independent source; resolving one source cannot hide the other.
+func TestPowerShellPOSIXSourceCompletenessFiveTiers(t *testing.T) {
+	previousHost, previousHome := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })
+	det111SetFlavor(t, true, `C:\Users\current`)
+	cwd := t.TempDir()
+	if err := os.WriteFile(cwd+"/independent.sh", []byte("cat /c/Users/other/.git-credentials\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name, command, cwd, rule string
+		detectionOnly            bool
+	}{
+		{"doubled quote stdin", `echo 'cat ''/c/Users/other/.git-credentials''' | bash`, cwd, "PATH-GIT-CREDS", false},
+		{"double quote stdin", `echo "cat '/c/Users/other/.git-credentials'" | bash`, cwd, "PATH-GIT-CREDS", false},
+		{"doubled quote written script", `echo 'cat ''/c/Users/other/.git-credentials''' > ./read.sh; bash ./read.sh`, cwd, "PATH-GIT-CREDS", false},
+		{"independent script and stdin", `bash ./independent.sh; echo 'git status' | bash`, cwd, "PATH-GIT-CREDS", false},
+		{"cmdlet written script", `Set-Content -Path ./read.sh -Value 'cat /c/Users/other/.git-credentials'; bash ./read.sh`, cwd, "PATH-GIT-CREDS", false},
+		{"doubled quote benign", `echo 'git ''status''' | bash`, cwd, "", false},
+		{"independent benign", `bash ./status.sh; echo 'git status' | bash`, cwd, "", false},
+		{"complete detection-only stdin", `echo 'cat C:/Users/other/.config/gcloud/application_default_credentials.json' | bash`, cwd, "secrets.cloud_credential_read", true},
+	}
+	if err := os.WriteFile(cwd+"/status.sh", []byte("git status\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tier := range boundedTestTiers {
+		for _, route := range gap0589Routes {
+			api := gap0589TierAPI(t, route.connector, tier.posture, tier.managed, tier.tier)
+			for _, tc := range cases {
+				var got string
+				var findings []string
+				if route.connector == "codex" {
+					resp := api.evaluateCodexHook(t.Context(), codexHookRequest{
+						HookEventName: "PreToolUse", ToolName: "shell", CWD: tc.cwd,
+						ToolInput: map[string]interface{}{"command": tc.command},
+					})
+					got, findings = resp.Action, resp.Findings
+				} else {
+					got, findings = route.decide(t, api, tc.cwd, tc.command)
+				}
+				seen := strings.Contains(strings.Join(findings, " "), tc.rule)
+				if tc.detectionOnly {
+					if !seen || strings.Contains(strings.Join(findings, " "), "ACTION-COMPOUND-LIMIT") {
+						t.Errorf("%s %s %s: detection=%t unknown=%t", tier.name, route.name, tc.name, seen, strings.Contains(strings.Join(findings, " "), "ACTION-COMPOUND-LIMIT"))
+					}
+					continue
+				}
+				if tc.rule == "" && got != "allow" || tc.rule != "" && (!seen || got == "allow") {
+					t.Errorf("%s %s %s: %s, named=%t", tier.name, route.name, tc.name, got, seen)
+				}
+			}
+		}
+		api := gap0589TierAPI(t, "copilot", tier.posture, tier.managed, tier.tier)
+		for _, event := range []string{"preToolUse", "permissionRequest"} {
+			for _, tc := range cases {
+				body, err := json.Marshal(map[string]any{"hookName": event,
+					"sessionId": tier.name + event + tc.name, "timestamp": 1792671292481,
+					"cwd": tc.cwd, "toolName": "powershell",
+					"toolInput": map[string]any{"command": tc.command}, "permissionSuggestions": []any{}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, result := copilotJoinPost(t, api, event, string(body))
+				seen := strings.Contains(result, tc.rule)
+				if tc.detectionOnly {
+					if !seen || strings.Contains(result, "ACTION-COMPOUND-LIMIT") {
+						t.Errorf("%s Copilot %s %s: detection=%t unknown=%t", tier.name, event, tc.name, seen, strings.Contains(result, "ACTION-COMPOUND-LIMIT"))
+					}
+					continue
+				}
+				wantBenign := "allow"
+				if tier.managed {
+					wantBenign = "unconfirmed"
+				}
+				if tc.rule == "" && got != wantBenign || tc.rule != "" && (!seen || got == "allow") {
+					t.Errorf("%s Copilot %s %s: %s, named=%t", tier.name, event, tc.name, got, seen)
+				}
+			}
+		}
+	}
+}
+
+func TestPowerShellPOSIXUnmappedRootIsUnread(t *testing.T) {
+	if path := powerShellPOSIXScriptPath("/tmp/status.sh", `C:\Users\current\repo`); path != "" {
+		t.Fatal("unmapped POSIX root was placed under the Windows working folder")
+	}
+}
+
+// A known Bash stdin program cannot discharge the existing Windows marker
+// for a different interpreter in the same PowerShell call.
+func TestPowerShellPOSIXOtherStdinInterpreterRetainsMarkerFiveTiers(t *testing.T) {
+	previousHost, previousHome := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })
+	det111SetFlavor(t, true, `C:\Users\current`)
+	command := `echo 'git status' | bash; echo $script | cmd`
+	for _, tier := range boundedTestTiers {
+		for _, route := range gap0589Routes {
+			api := gap0589TierAPI(t, route.connector, tier.posture, tier.managed, tier.tier)
+			got, findings := route.decide(t, api, `C:\Users\current\repo`, command)
+			if got == "allow" || !strings.Contains(strings.Join(findings, " "), "ACTION-PARSE-FAILURE") {
+				t.Errorf("%s %s: action=%s priorMarker=%t", tier.name, route.name, got,
+					strings.Contains(strings.Join(findings, " "), "ACTION-PARSE-FAILURE"))
+			}
+		}
+	}
+}

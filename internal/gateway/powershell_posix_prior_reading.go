@@ -9,84 +9,75 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 )
 
-// powerShellPOSIXPriorReading retains the earlier shell reading of a Windows
-// PowerShell call that launches bash/sh. A literal stdin source, a script
-// written in the call, or a bounded local script file is read as POSIX text.
-// Its findings raise the call; an unread file keeps the original call's tier.
+// powerShellPOSIXPriorReading judges the earlier POSIX reading of every
+// forced Windows PowerShell call. A complete source can add a finding but
+// cannot replace that reading. Each launched stdin or script source is
+// accounted for separately, using PowerShell's literal values before the
+// child's POSIX grammar reads them.
 func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRequest, facts actionfacts.Facts) func([]RuleFinding) []RuleFinding {
 	if !request.Input.WindowsHookHost || !request.windowsDialectReadings || request.readingTwin ||
 		request.Input.DialectHint != actionfacts.DialectPowerShell ||
 		!actionfacts.HasPowerShellPOSIXLauncher(facts) {
 		return nil
 	}
-	twin := windowsReadingTwin(request)
-	command, known := trustedBashCommandInput(request.Input)
+	_, known := trustedBashCommandInput(request.Input)
 	if !known {
 		return nil
 	}
-	var readings []trustedActionRequest
-	resolvedSource := false
-	if rewritten, ok, caps, unread, _, _ := actionfacts.RunTimeShellTwinReading(command); ok && rewritten != command && !caps.Any() && !unread {
-		source := bashReadingRequest(twin, command, rewritten)
-		for _, body := range actionfacts.PowerShellPOSIXChildCommands(actionfacts.Analyze(source.Input)) {
-			resolvedSource = true
-			bodies := []string{body}
-			if mapped, ok := actionfacts.MSYSDrivePathTwin(body, facts.ActiveHome); ok {
+	prior := windowsReadingTwin(request)
+	prior.Input.Tool = "Bash"
+	prior.Input.DialectHint = actionfacts.DialectPOSIX
+	var bodyReadings []trustedActionRequest
+	var scripts []string
+	stdinRead := false
+	unread := actionfacts.PowerShellPOSIXChildUnread(facts)
+	for _, source := range actionfacts.PowerShellPOSIXSources(facts) {
+		if source.Unread {
+			unread = true
+			continue
+		}
+		if source.BodyKnown {
+			stdinRead = stdinRead || source.Stdin
+			bodies := []string{source.Body}
+			if mapped, ok := actionfacts.MSYSDrivePathTwin(source.Body, facts.ActiveHome); ok {
 				bodies = append(bodies, mapped)
 			}
-			for _, sourceBody := range bodies {
-				child := twin
+			if mapped, ok := actionfacts.WSLDrivePathTwin(source.Body, facts.ActiveHome); ok {
+				bodies = append(bodies, mapped)
+			}
+			for _, body := range bodies {
+				child := windowsReadingTwin(request)
 				child.readingTwin = false
-				child.Input.Tool, child.Input.Command = "Bash", sourceBody
+				child.Input.Tool, child.Input.Command = "Bash", body
 				child.Input.Args, child.Input.Argv = nil, nil
 				child.Input.DialectHint = actionfacts.DialectPOSIX
-				child.LegacyText = sourceBody
-				readings = append(readings, child)
+				child.LegacyText = body
+				bodyReadings = append(bodyReadings, child)
 			}
+			continue
 		}
-	}
-	if len(readings) == 0 {
-		twin.Input.Tool = "Bash"
-		twin.Input.DialectHint = actionfacts.DialectPOSIX
-		readings = append(readings, twin)
-	}
-	// A local script file is opened by the shared bounded artifact reader.
-	// A source written in this same call already has its current body in the
-	// run-time shell reading above.
-	var scripts []string
-	if !resolvedSource {
-		for _, operand := range actionfacts.PowerShellPOSIXScriptFiles(facts) {
-			if path := powerShellPOSIXScriptPath(operand, facts.CWD); path != "" {
+		if source.Path != "" {
+			if path := powerShellPOSIXScriptPath(source.Path, facts.CWD); path != "" {
 				scripts = append(scripts, path)
+			} else {
+				unread = true
 			}
 		}
 	}
 	return func(findings []RuleFinding) []RuleFinding {
-		positive := false
-		for _, reading := range readings {
+		for _, reading := range bodyReadings {
 			reading.windowsShellDialect, reading.windowsPowerShellReading, reading.posixReadingTwin = false, nil, false
-			var proofs []RuleFinding
-			if resolvedSource {
-				// The whole shell reader supplies its known file-read proof as
-				// well as its rule-pack finding. The raw dispatch alone records
-				// the path name but has no decided read effect.
-				proofs = trustedToolCallLaneFindings(parent, reading, dispatchTrustedAction(parent, reading), "", false)
-			} else {
-				proofs = dispatchTrustedAction(parent, reading)
-			}
-			kept := make([]RuleFinding, 0, len(proofs))
+			proofs := trustedToolCallLaneFindings(parent, reading, dispatchTrustedAction(parent, reading), "", false)
 			for _, proof := range proofs {
-				if proof.proof.kind != findingProofEvaluationFailure {
-					kept = append(kept, proof)
-					positive = positive || proof.RuleID != "" && proof.RuleID != parseFailureRuleID
+				if proof.RuleID == parseFailureRuleID || proof.proof.kind == findingProofEvaluationFailure {
+					unread = true
 				}
-			}
-			if resolvedSource {
-				findings = withRaiseOnlyTwinFindings(findings, kept)
-			} else {
-				findings = withHostTwinFindings(findings, kept)
+				if proof.proof.kind != findingProofEvaluationFailure {
+					findings = withRaiseOnlyTwinFindings(findings, []RuleFinding{proof})
+				}
 			}
 		}
 		if len(scripts) > 0 {
@@ -98,10 +89,10 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 			for _, script := range scripts {
 				body, dialect, ok, _ := readPromotedArtifactBounded(artifactCtx, script, actionfacts.DialectPOSIX)
 				if !ok {
+					unread = true
 					continue
 				}
-				resolvedSource = true
-				reading := twin
+				reading := windowsReadingTwin(request)
 				reading.readingTwin = false
 				reading.Input.Tool, reading.Input.Command = "Bash", string(promotedArtifactAnalysisBody(body))
 				reading.Input.Args, reading.Input.Argv = nil, nil
@@ -109,31 +100,67 @@ func powerShellPOSIXPriorReading(parent context.Context, request trustedActionRe
 				reading.LegacyText = string(body)
 				reading.ArtifactBody = true
 				for _, proof := range trustedToolCallLaneFindings(parent, reading, dispatchTrustedAction(parent, reading), "", false) {
+					if proof.RuleID == parseFailureRuleID || proof.proof.kind == findingProofEvaluationFailure {
+						unread = true
+					}
 					if proof.proof.kind != findingProofEvaluationFailure {
 						findings = withRaiseOnlyTwinFindings(findings, []RuleFinding{proof})
-						positive = positive || proof.RuleID != "" && proof.RuleID != parseFailureRuleID
 					}
 				}
 			}
 		}
-		if resolvedSource && positive {
+		// This is the dd4 reading, kept on every forced route whether or not
+		// a source resolves. It is joined after source proofs so a weaker
+		// same-family advisory cannot replace a proved source read.
+		prior.windowsShellDialect, prior.windowsPowerShellReading, prior.posixReadingTwin = false, nil, false
+		findings = withHostTwinFindings(findings, dispatchTrustedAction(parent, prior))
+		if unread {
 			findings = withUnknownFinding(findings, unknownReasonFinding(
-				"POSIX shell source has a rule finding, with further child effects unknown",
-				"posix_shell_source_rule", request.EnforcementCapable))
+				"POSIX shell source could not be read completely before execution",
+				"posix_shell_source_unread", request.EnforcementCapable))
+		} else if stdinRead && powerShellPOSIXOnlyStdinPrograms(facts) {
+			request.stdinProgramProof.markComplete(request)
 		}
 		return findings
 	}
 }
 
-// powerShellPOSIXScriptPath places only a literal script name that the
-// gateway can open on its host. Git Bash drive mounts have the same host
-// spelling as their Windows drive; other mount layouts remain unresolved.
+// The Windows stdin marker covers more interpreters than Bash and sh. A
+// complete Bash body cannot discharge an unread cmd, PowerShell or wrapped
+// shell stage elsewhere in the same call.
+func powerShellPOSIXOnlyStdinPrograms(facts actionfacts.Facts) bool {
+	for _, command := range facts.Commands {
+		if command.ParentCommandID != 0 || command.PipelineID == 0 ||
+			command.Dialect != actionfacts.DialectPowerShell {
+			continue
+		}
+		if !command.ArgvComplete || len(command.Argv) == 0 {
+			return false
+		}
+		program := strings.TrimSuffix(strings.ToLower(command.Executable), ".exe")
+		if program == "bash" || program == "sh" {
+			continue
+		}
+		if hookpaths.WindowsStageReadsStdinProgram(command.Argv) {
+			return false
+		}
+	}
+	return true
+}
+
+// Only a literal path that the decision host can open can be used as a script
+// artifact. On a Windows host, /c and /cygdrive/c are known drive mounts;
+// another rooted POSIX spelling must not be joined beneath the working folder.
 func powerShellPOSIXScriptPath(operand, cwd string) string {
 	if operand == "" || operand == "-" || strings.HasPrefix(operand, "~") ||
 		strings.ContainsAny(operand, "$*?[]`") {
 		return ""
 	}
-	operand = actionfacts.MSYSDrivePath(operand)
+	mapped := actionfacts.MSYSDrivePath(operand)
+	if len(cwd) >= 2 && cwd[1] == ':' && strings.HasPrefix(operand, "/") && mapped == operand {
+		return ""
+	}
+	operand = mapped
 	if !filepath.IsAbs(operand) {
 		if !filepath.IsAbs(cwd) {
 			return ""

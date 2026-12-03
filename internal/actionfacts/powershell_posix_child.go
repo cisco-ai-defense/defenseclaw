@@ -4,7 +4,6 @@
 package actionfacts
 
 import (
-	"slices"
 	"strings"
 )
 
@@ -127,43 +126,6 @@ func PowerShellPOSIXChildCommands(facts Facts) []string {
 	return bodies
 }
 
-// PowerShellPOSIXScriptFiles returns complete, literal file operands of
-// native bash/sh launches. The caller may read only files that it can place
-// on the decision host; an unresolved operand keeps the original reading.
-func PowerShellPOSIXScriptFiles(facts Facts) []string {
-	if facts.Parse.Dialect != DialectPowerShell {
-		return nil
-	}
-	var files []string
-	for _, parent := range facts.Commands {
-		if parent.ParentCommandID != 0 || parent.Dialect != DialectPowerShell ||
-			!parent.ArgvComplete || len(parent.Argv) < 2 {
-			continue
-		}
-		program := strings.TrimSuffix(strings.ToLower(parent.Executable), ".exe")
-		if program != "bash" && program != "sh" {
-			continue
-		}
-		invocation := parsePOSIXShellInvocation(program, parent.Argv)
-		if !invocation.valid || invocation.noExec || invocation.startupInput ||
-			invocation.mode != posixShellModeScript || invocation.scriptIndex < 0 ||
-			invocation.scriptIndex >= len(parent.Argv) ||
-			parent.Argv[invocation.scriptIndex] == "" {
-			continue
-		}
-		// An earlier statement could change the file or the working directory.
-		// The run-time shell twin handles the same-call writes it can prove;
-		// an unresolved earlier statement keeps the prior call's reading.
-		if slices.ContainsFunc(facts.Commands, func(earlier CommandFact) bool {
-			return earlier.ParentCommandID == 0 && earlier.ID < parent.ID
-		}) {
-			continue
-		}
-		files = append(files, parent.Argv[invocation.scriptIndex])
-	}
-	return files
-}
-
 // PowerShellPOSIXChildUnread reports a shell launcher whose body was not
 // recovered as a child command. It is an unknown execution body, not an
 // empty or successfully modeled shell action.
@@ -268,7 +230,8 @@ func staticPowerShellPOSIXSource(facts Facts, parent CommandFact) bool {
 	case "echo":
 		return len(producer.Argv) == 2
 	case "printf":
-		return len(producer.Argv) == 3 && producer.Argv[1] == "%s"
+		return len(producer.Argv) == 3 &&
+			(producer.Argv[1] == "%s" || producer.Argv[1] == `%s\n`)
 	default:
 		return false
 	}

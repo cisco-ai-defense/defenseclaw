@@ -73,14 +73,13 @@ func TestWindowsPOSIXChildRetainsStaticPipelineProtectedWrite(t *testing.T) {
 	}
 }
 
-// A complete script path or one ordinary literal stdin source is not an
-// unread dynamic command merely because PowerShell did not open the file.
+// A literal stdin source that PowerShell proves complete is not unread
+// merely because it is executed by a native POSIX shell.
 func TestWindowsPowerShellPOSIXLauncherSourceParityFiveTiers(t *testing.T) {
 	previousHost, previousHome := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })
 	det111SetFlavor(t, true, `C:\Users\current`)
 	benign := []struct{ name, command string }{
-		{"script", `bash ./scripts/status.sh`},
 		{"single literal stdin", `echo 'git status' | bash`},
 	}
 	for _, tier := range boundedTestTiers {
