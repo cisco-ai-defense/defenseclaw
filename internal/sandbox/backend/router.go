@@ -45,9 +45,9 @@ type Router struct {
 
 var _ Controller = (*Router)(nil)
 
-// Run serves every registered backend concurrently. One backend ending does
-// not close the shared activity feed while another still publishes into it.
-// The feed closes once, after all backend Run calls have returned.
+// Run serves every registered backend concurrently. A normal exit leaves the
+// other backends running; a failure cancels them. The shared activity feed
+// closes once, after all backend Run calls have returned.
 func (r *Router) Run(ctx context.Context) error {
 	r.runMu.Lock()
 	if r.runStarted {
@@ -56,13 +56,18 @@ func (r *Router) Run(ctx context.Context) error {
 	}
 	r.runStarted = true
 	r.runMu.Unlock()
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	var wg sync.WaitGroup
 	errs := make([]error, len(r.backends))
 	for i, b := range r.backends {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			errs[i] = b.Run(ctx)
+			errs[i] = b.Run(runCtx)
+			if errs[i] != nil {
+				cancel()
+			}
 		}()
 	}
 	wg.Wait()
@@ -252,7 +257,13 @@ func (r *Router) Create(ctx context.Context, req sandboxapi.CreateRequest) (*san
 func (r *Router) heldElsewhere(target Backend, name string) (Backend, error) {
 	var holder Backend
 	for _, b := range r.backends {
-		switch b.Holds(name) {
+		hold := b.Holds(name)
+		if hold != NotHeld {
+			if refresher, ok := b.(interface{ RefreshHold(string) Hold }); ok {
+				hold = refresher.RefreshHold(name)
+			}
+		}
+		switch hold {
 		case Unavailable:
 			return nil, unavailable(b)
 		case Held:
