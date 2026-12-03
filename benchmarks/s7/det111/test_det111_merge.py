@@ -50,6 +50,17 @@ class MergeTest(unittest.TestCase):
             self.assertGreater(MERGE.merge(self.out, 2)[3], 0)
             self.assertFalse((self.out / "rows.txt").exists())
 
+    def test_duplicate_cell_with_matching_counts(self):
+        shard(
+            self.out,
+            0,
+            "key-0|strict|hook-cc|allow NONE \nkey-0|strict|hook-cc|block HIGH rule\n",
+            count=2,
+        )
+        shard(self.out, 1, "key-1|strict|hook-cc|allow NONE \n")
+        self.assertGreater(MERGE.merge(self.out, 2)[3], 0)
+        self.assertFalse((self.out / "rows.txt").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

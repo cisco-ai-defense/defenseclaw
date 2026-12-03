@@ -89,9 +89,20 @@ def merge(out: Path, shards: int) -> tuple[int, int, int, int]:
             subprocess.run(["sort", str(unsorted)], stdout=merged, env={**os.environ, "LC_ALL": "C"}, check=True)
             merged.flush()
             os.fsync(merged.fileno())
+        previous = None
+        sorted_lines = 0
+        with sorted_path.open("rb") as merged:
+            for line in merged:
+                cell = line.rsplit(b"|", 1)[0]
+                if cell == previous:
+                    raise ValueError(f"duplicate key/tier/route at sorted line {sorted_lines + 1}")
+                previous = cell
+                sorted_lines += 1
+        if sorted_lines != lines:
+            raise ValueError(f"sorted lines {sorted_lines} differ from parsed shard lines {lines}")
         os.replace(sorted_path, out / "rows.txt")
         unsorted.unlink()
-    except (OSError, subprocess.CalledProcessError) as e:
+    except (OSError, subprocess.CalledProcessError, ValueError) as e:
         bad += 1
         print(f"DET111_MERGE output FAIL {e}", file=sys.stderr)
     return rows, lines, errors, bad
