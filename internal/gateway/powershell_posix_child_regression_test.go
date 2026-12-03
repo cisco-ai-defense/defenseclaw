@@ -123,7 +123,9 @@ func TestWindowsPowerShellPOSIXProtectedForcedRoutesFiveTiers(t *testing.T) {
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })
 	det111SetFlavor(t, true, `C:\Users\current`)
 	attacks := []struct{ name, command, rule string }{
-		{"static pipeline", `sh -c "printf '%s\n' config.yaml | xargs cp -t ~/.defenseclaw"`, "tamper.detector_state_write"},
+		// Keep the native -c body free of quote/backslash ambiguity: that
+		// separate case is the PowerShell 5.1 unknown-argv test.
+		{"static pipeline", `sh -c "echo config.yaml | xargs cp -t ~/.defenseclaw"`, "tamper.detector_state_write"},
 		{"stop tool", `sh -c 'sc.exe stop WinDefend'`, "tamper.endpoint_security_product_disable"},
 		{"tilde target", `sh -c 'cp config.yaml ~/.defenseclaw/config.yaml'`, "tamper.detector_state_write"},
 	}
