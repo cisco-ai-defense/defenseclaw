@@ -4240,11 +4240,14 @@ func selectWindowsShellDialectReading(tool, command string, input actionfacts.In
 	input.DialectHint = actionfacts.DialectPowerShell
 	powerShell := actionfacts.Analyze(input)
 	powerShellInput := input
+	if tool == "bash" && actionfacts.HasPowerShellPOSIXLauncher(powerShell) {
+		return "", nil
+	}
 	if powerShell.Authoritative() ||
 		actionfacts.InferredRawCommandDialect(command) == actionfacts.DialectPowerShell && !powerShellRejectsHereDocument(command, powerShell) {
 		return actionfacts.DialectPowerShell, nil
 	}
-	if input.WindowsHookHost && actionfacts.HasPowerShellPOSIXChild(powerShell) {
+	if input.WindowsHookHost && tool != "bash" && actionfacts.HasPowerShellPOSIXLauncher(powerShell) {
 		// The native shell command text executes after optional startup input.
 		// Keep its PowerShell route and the child's positive findings; the
 		// unmodeled startup remains partial for the tier's unknown answer.

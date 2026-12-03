@@ -35,6 +35,9 @@ func TestPowerShellPOSIXChildCredentialReadFiveTiers(t *testing.T) {
 					t.Errorf("%s %s benign %s: %s", tier.name, route.name, body, got)
 				}
 			}
+			if got, findings := route.decide(t, api, `C:\Users\current\repo`, `bash.exe -lc "$command"`); got == "allow" {
+				t.Errorf("%s %s dynamic child allowed: %v", tier.name, route.name, findings)
+			}
 		}
 		api := gap0589TierAPI(t, "copilot", tier.posture, tier.managed, tier.tier)
 		post := func(event, command, session string) (string, string) {
@@ -59,6 +62,9 @@ func TestPowerShellPOSIXChildCredentialReadFiveTiers(t *testing.T) {
 					}
 				}
 			}
+		}
+		if got, body := post("preToolUse", `bash.exe -lc "$command"`, tier.name+"-dynamic"); got == "allow" {
+			t.Errorf("%s Copilot dynamic child allowed: %s", tier.name, body)
 		}
 	}
 }

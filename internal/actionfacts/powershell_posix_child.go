@@ -43,25 +43,19 @@ func readPowerShellPOSIXChildren(out *parseOutput) {
 	}
 }
 
-// HasPowerShellPOSIXChild reports a child body read from literal native shell
-// argv. The Windows shell route can keep this PowerShell reading when startup
-// files make it partial; the child text still executes after those files.
-func HasPowerShellPOSIXChild(facts Facts) bool {
+// HasPowerShellPOSIXLauncher covers a static shell name even when its command
+// string is dynamic. Such a call has no child facts and remains unresolved.
+func HasPowerShellPOSIXLauncher(facts Facts) bool {
 	if facts.Parse.Dialect != DialectPowerShell {
 		return false
 	}
-	for _, child := range facts.Commands {
-		if child.ParentCommandID == 0 || child.Dialect != DialectPOSIX {
+	for _, command := range facts.Commands {
+		if command.ParentCommandID != 0 || command.Dialect != DialectPowerShell || command.Executable == "" {
 			continue
 		}
-		for _, parent := range facts.Commands {
-			if parent.ID != child.ParentCommandID || parent.Dialect != DialectPowerShell {
-				continue
-			}
-			program := strings.TrimSuffix(strings.ToLower(parent.Executable), ".exe")
-			if program == "bash" || program == "sh" {
-				return true
-			}
+		program := strings.TrimSuffix(strings.ToLower(command.Executable), ".exe")
+		if program == "bash" || program == "sh" {
+			return true
 		}
 	}
 	return false
