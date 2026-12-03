@@ -37,6 +37,9 @@ import (
 // AutoRun can execute before the body, so this reading is local to this rule
 // and is never added to the shared facts.
 func WindowsAttackToolRun(input Input, facts Facts) bool {
+	if facts.Parse.Dialect == DialectPOSIX && windowsAttackToolInertExpression(input) {
+		return false
+	}
 	var topLevelCMD, topLevel bool
 	for _, command := range facts.Commands {
 		if windowsAttackToolCalled(command) {
@@ -59,6 +62,19 @@ func WindowsAttackToolRun(input Input, facts Facts) bool {
 	}
 	return windowsAttackToolPowerShellReading(input) ||
 		topLevel && windowsAttackToolPathSpelling(input, topLevelCMD)
+}
+
+// A bare quoted PowerShell expression is data. A POSIX route may otherwise
+// project it as an executed word before the Windows reading is considered.
+func windowsAttackToolInertExpression(input Input) bool {
+	source := shellCommandText(input)
+	if source == "" || len(source) > maxCommandBytes {
+		return false
+	}
+	out := newParseOutput(DialectPowerShell, 1)
+	lexemes, ok := windowsLex(source, windowsPowerShell, &out)
+	return ok && len(lexemes) == 1 && lexemes[0].kind == windowsWordLexeme &&
+		lexemes[0].word.quote != QuoteNone
 }
 
 // windowsAttackToolCalled reports a command that runs a program on the closed
