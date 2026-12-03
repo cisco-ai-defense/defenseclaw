@@ -71,6 +71,10 @@ func windowsAttackToolInertExpression(input Input) bool {
 	if source == "" || len(source) > maxCommandBytes {
 		return false
 	}
+	trimmed := strings.TrimSpace(source)
+	if trimmed == "" || trimmed[0] != '\'' && trimmed[0] != '"' {
+		return false
+	}
 	out := newParseOutput(DialectPowerShell, 1)
 	lexemes, ok := windowsLex(source, windowsPowerShell, &out)
 	return ok && len(lexemes) == 1 && lexemes[0].kind == windowsWordLexeme &&
