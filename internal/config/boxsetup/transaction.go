@@ -71,7 +71,7 @@ type journal struct {
 	Generation   fileState `json:"generation"`
 	HadBinary    bool      `json:"had_binary"`
 	StageDir     string    `json:"stage_dir"`
-	Extra        []string  `json:"extra,omitempty"`
+	Extra        []string  `json:"extra"`
 }
 
 func paths(in Input) (configPath, sandboxDir, journalPath, binaryDir string, err error) {
@@ -140,6 +140,30 @@ func readJournal(path, configPath, sandboxDir string) (journal, bool, error) {
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return journal{}, false, errors.New("box setup: recovery journal has trailing data")
+	}
+	// Unmarshalling into a struct alone turns omitted file and binary fields
+	// into zero values. Those zeros authorize deletion during restore, so a
+	// journal must contain the complete schema written by Apply.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(state.Bytes, &fields); err != nil {
+		return journal{}, false, fmt.Errorf("box setup: unreadable recovery journal: %w", err)
+	}
+	for _, name := range []string{"version", "config_path", "config_sha256", "config", "backup", "record", "generation", "had_binary", "stage_dir", "extra"} {
+		value, ok := fields[name]
+		if !ok || (name != "extra" && bytes.Equal(value, []byte("null"))) {
+			return journal{}, false, errors.New("box setup: recovery journal is missing required state")
+		}
+	}
+	for _, name := range []string{"config", "backup", "record", "generation"} {
+		var saved map[string]json.RawMessage
+		if err := json.Unmarshal(fields[name], &saved); err != nil {
+			return journal{}, false, errors.New("box setup: recovery journal has invalid file state")
+		}
+		for _, field := range []string{"exists", "mode", "bytes"} {
+			if _, ok := saved[field]; !ok {
+				return journal{}, false, errors.New("box setup: recovery journal is missing required file state")
+			}
+		}
 	}
 	if j.Version != journalVersion || j.ConfigPath != configPath || !j.Config.Exists ||
 		len(j.Config.Bytes) == 0 || j.ConfigSHA256 != cfgtxn.SHA256Hex(j.Config.Bytes) {

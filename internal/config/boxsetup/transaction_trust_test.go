@@ -19,10 +19,12 @@ package boxsetup
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/config/internal/cfgtxn"
 )
 
@@ -61,6 +63,72 @@ func TestBoxSetupRecoveryRejectsIncompleteJournalWithoutChangingConfig(t *testin
 	}
 	if _, err := os.Lstat(journalPath); err != nil {
 		t.Fatalf("incomplete journal was removed: %v", err)
+	}
+}
+
+func TestBoxSetupRecoveryRejectsMissingSavedStateWithoutChangingPriorFiles(t *testing.T) {
+	for _, missing := range []string{"backup", "record", "generation", "had_binary", "extra", "backup.exists"} {
+		t.Run(missing, func(t *testing.T) {
+			in := setupInput(t, true)
+			paths := []string{in.ConfigPath, in.ConfigPath + config.ConfigV9BackupSuffix,
+				config.MigrationV10RecordPath(in.ConfigPath), cfgtxn.GenerationPath(in.ConfigPath), in.BinaryPath}
+			before := make(map[string][]byte, len(paths))
+			for _, path := range paths {
+				var err error
+				before[path], err = os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			j := journal{Version: journalVersion, ConfigPath: in.ConfigPath,
+				ConfigSHA256: cfgtxn.SHA256Hex(before[in.ConfigPath]), StageDir: in.StageDir, HadBinary: true}
+			j.Config = fileState{Exists: true, Mode: 0o640, Bytes: before[in.ConfigPath]}
+			j.Backup = fileState{Exists: true, Mode: 0o640, Bytes: before[paths[1]]}
+			j.Record = fileState{Exists: true, Mode: 0o640, Bytes: before[paths[2]]}
+			j.Generation = fileState{Exists: true, Mode: 0o640, Bytes: before[paths[3]]}
+			raw, err := json.Marshal(j)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &fields); err != nil {
+				t.Fatal(err)
+			}
+			if missing == "backup.exists" {
+				var saved map[string]json.RawMessage
+				if err := json.Unmarshal(fields["backup"], &saved); err != nil {
+					t.Fatal(err)
+				}
+				delete(saved, "exists")
+				fields["backup"], err = json.Marshal(saved)
+			} else {
+				delete(fields, missing)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err = json.Marshal(fields)
+			if err != nil {
+				t.Fatal(err)
+			}
+			journalPath := filepath.Join(in.DataDir, "sandbox", journalName)
+			if err := os.WriteFile(journalPath, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			recovered, err := Recover(context.Background(), in)
+			if err == nil || recovered {
+				t.Fatalf("partial journal accepted: recovered=%t err=%v", recovered, err)
+			}
+			for _, path := range paths {
+				after, readErr := os.ReadFile(path)
+				if readErr != nil || !bytes.Equal(after, before[path]) {
+					t.Fatalf("partial journal changed %s: %q, %v", path, after, readErr)
+				}
+			}
+			if _, err := os.Lstat(journalPath); err != nil {
+				t.Fatalf("partial journal was removed: %v", err)
+			}
+		})
 	}
 }
 
