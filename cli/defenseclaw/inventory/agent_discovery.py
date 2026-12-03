@@ -1009,6 +1009,10 @@ def _configured_probe_names(data_dir: str | os.PathLike[str] | None) -> frozense
         if len(raw) > 1024 * 1024:
             return frozenset()
         document = yaml.safe_load(raw) or {}
+        from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+        if sandbox_version_shape_error(document) is not None:
+            return frozenset()
         guardrail = document.get("guardrail", {})
         connectors = guardrail.get("connectors", {})
         names = {

@@ -25,6 +25,11 @@ def _read(path: Path) -> dict[str, Any]:
         doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as exc:
         raise click.ClickException(f"cannot read {path}: {exc}") from exc
+    from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+    refused = sandbox_version_shape_error(doc)
+    if refused is not None:
+        raise click.ClickException(refused[1])
     return doc if isinstance(doc, dict) else {}
 
 
