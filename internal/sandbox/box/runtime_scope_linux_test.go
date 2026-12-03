@@ -8,6 +8,8 @@ package box
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -227,5 +229,262 @@ func TestBoxRuntimeCreatingScopeUsesPrelaunchNonceBeforeInvocationIsSaved(t *tes
 	loaded := store.loadAll()
 	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].ScopeNonce != "" {
 		t.Fatalf("prelaunch nonce was not durably cleared after stop: %+v", loaded)
+	}
+}
+
+func TestBoxRuntimeRunStopsScopeBeforeReturning(t *testing.T) {
+	store := testRecordStore(t)
+	runtime, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000008")
+	rec.Phase = "ready"
+	rec.StartedAt = time.Now().UTC()
+	rec.ScopeNonce = "fedcba9876543210fedcba9876543210"
+	rec.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	runtime.mu.Lock()
+	runtime.records[rec.Name] = rec
+	runtime.mu.Unlock()
+	runtime.secretMu.Lock()
+	runtime.secrets[rec.ID] = activeSecretSession{id: rec.ID, name: rec.Name}
+	runtime.secretMu.Unlock()
+	stopped := false
+	runtime.scopeStopper = func(_ context.Context, id, nonce, invocation string) error {
+		if id != rec.ID || nonce != rec.ScopeNonce || invocation != rec.ScopeInvocation {
+			return errors.New("shutdown lost Box scope identity")
+		}
+		runtime.secretMu.Lock()
+		_, stillActive := runtime.secrets[rec.ID]
+		runtime.secretMu.Unlock()
+		if stillActive {
+			return errors.New("shutdown stopped cgroup before revoking helper capability")
+		}
+		stopped = true
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- runtime.Run(ctx) }()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !stopped || !runtime.unavailable || runtime.records[rec.Name].Phase != "stopped" ||
+		runtime.records[rec.Name].ScopeNonce != "" || runtime.records[rec.Name].ScopeInvocation != "" {
+		t.Fatalf("Run returned before scope stop: stopped=%t unavailable=%t record=%+v", stopped, runtime.unavailable, runtime.records[rec.Name])
+	}
+	loaded := store.loadAll()
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "stopped" ||
+		loaded.records[0].ScopeNonce != "" || loaded.records[0].ScopeInvocation != "" {
+		t.Fatalf("shutdown did not durably clear Box scope: %+v", loaded)
+	}
+}
+
+func TestBoxRuntimeRunRetainsScopeIdentityWhenStopFails(t *testing.T) {
+	store := testRecordStore(t)
+	runtime, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-000000000009")
+	rec.Phase = "ready"
+	rec.StartedAt = time.Now().UTC()
+	rec.ScopeNonce = "fedcba9876543210fedcba9876543210"
+	rec.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	runtime.mu.Lock()
+	runtime.records[rec.Name] = rec
+	runtime.mu.Unlock()
+	runtime.scopeStopper = func(context.Context, string, string, string) error {
+		return errors.New("cgroup still active")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- runtime.Run(ctx) }()
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("Run reported a clean shutdown while Box scope remained live")
+	}
+	if !runtime.unavailable || runtime.records[rec.Name].Phase != "error" ||
+		runtime.records[rec.Name].ScopeNonce != rec.ScopeNonce || runtime.records[rec.Name].ScopeInvocation != rec.ScopeInvocation {
+		t.Fatalf("uncertain shutdown dropped Box scope identity: unavailable=%t record=%+v", runtime.unavailable, runtime.records[rec.Name])
+	}
+	loaded := store.loadAll()
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "ready" ||
+		loaded.records[0].ScopeNonce != rec.ScopeNonce || loaded.records[0].ScopeInvocation != rec.ScopeInvocation {
+		t.Fatalf("uncertain shutdown altered durable Box scope identity: %+v", loaded)
+	}
+}
+
+func TestBoxRuntimeRunRetainsScopeIdentityWhenRecordSaveFails(t *testing.T) {
+	store := testRecordStore(t)
+	runtime, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-00000000000a")
+	rec.Phase = "ready"
+	rec.StartedAt = time.Now().UTC()
+	rec.ScopeNonce = "fedcba9876543210fedcba9876543210"
+	rec.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	runtime.mu.Lock()
+	runtime.records[rec.Name] = rec
+	runtime.mu.Unlock()
+	stopped := false
+	runtime.scopeStopper = func(context.Context, string, string, string) error {
+		stopped = true
+		return nil
+	}
+	blocked := filepath.Join(t.TempDir(), "record-parent-is-a-file")
+	if err := os.WriteFile(blocked, []byte("block"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runtime.store.dir = blocked
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- runtime.Run(ctx) }()
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("Run reported a durable stop when the record could not be saved")
+	}
+	if !stopped || !runtime.unavailable || runtime.records[rec.Name].Phase != "error" ||
+		runtime.records[rec.Name].ScopeNonce != rec.ScopeNonce || runtime.records[rec.Name].ScopeInvocation != rec.ScopeInvocation {
+		t.Fatalf("failed record save dropped Box scope identity: stopped=%t unavailable=%t record=%+v", stopped, runtime.unavailable, runtime.records[rec.Name])
+	}
+	loaded := store.loadAll()
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "ready" ||
+		loaded.records[0].ScopeNonce != rec.ScopeNonce || loaded.records[0].ScopeInvocation != rec.ScopeInvocation {
+		t.Fatalf("failed record save altered durable Box scope identity: %+v", loaded)
+	}
+}
+
+func TestBoxRuntimeRunHoldsNamesWhileScopeStopIsPending(t *testing.T) {
+	store := testRecordStore(t)
+	runtime, err := New(Options{DataDir: store.dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRecord("alpha", "bx-00000000000b")
+	rec.Phase = "ready"
+	rec.StartedAt = time.Now().UTC()
+	rec.ScopeNonce = "fedcba9876543210fedcba9876543210"
+	rec.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	runtime.mu.Lock()
+	runtime.records[rec.Name] = rec
+	runtime.mu.Unlock()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	runtime.scopeStopper = func(context.Context, string, string, string) error {
+		close(entered)
+		<-release
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- runtime.Run(ctx) }()
+	cancel()
+	select {
+	case <-entered:
+	case <-done:
+		close(release)
+		t.Fatal("Run returned before entering scope stop")
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("Run did not enter scope stop")
+	}
+	got := runtime.Holds("another-name")
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got != backend.Unavailable {
+		t.Fatalf("new names were routable while Box scope stop was pending: %v", got)
+	}
+}
+
+func TestBoxRuntimeRecoveryRetainsScopeIdentityWhenRecordSaveFails(t *testing.T) {
+	store := testRecordStore(t)
+	rec := testRecord("alpha", "bx-00000000000c")
+	rec.Phase = "ready"
+	rec.StartedAt = time.Now().UTC()
+	rec.ScopeNonce = "fedcba9876543210fedcba9876543210"
+	rec.ScopeInvocation = "0123456789abcdef0123456789abcdef"
+	if err := store.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	runtime, err := New(Options{DataDir: store.dataDir,
+		scopeStopper: func(context.Context, string, string, string) error {
+			stopped = true
+			if err := os.Rename(store.dir, store.dir+".saved"); err != nil {
+				return err
+			}
+			return os.WriteFile(store.dir, []byte("block"), 0o600)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := runtime.records[rec.Name]
+	if !stopped || !runtime.unavailable || got == nil || got.Phase != "error" ||
+		got.ScopeNonce != rec.ScopeNonce || got.ScopeInvocation != rec.ScopeInvocation {
+		t.Fatalf("failed recovery save dropped Box scope identity: stopped=%t unavailable=%t record=%+v", stopped, runtime.unavailable, got)
+	}
+	saved := store
+	saved.dir += ".saved"
+	loaded := saved.loadAll()
+	if loaded.unavailable || len(loaded.records) != 1 || loaded.records[0].Phase != "ready" ||
+		loaded.records[0].ScopeNonce != rec.ScopeNonce || loaded.records[0].ScopeInvocation != rec.ScopeInvocation {
+		t.Fatalf("failed recovery save altered original record: %+v", loaded)
+	}
+}
+
+func TestBoxRuntimeRunRefusesCleanShutdownForUnidentifiedScopes(t *testing.T) {
+	for _, damage := range []string{"malformed-record", "unavailable-directory"} {
+		t.Run(damage, func(t *testing.T) {
+			store := testRecordStore(t)
+			switch damage {
+			case "malformed-record":
+				rec := testRecord("alpha", "bx-00000000000d")
+				if err := store.save(rec); err != nil {
+					t.Fatal(err)
+				}
+				path, err := store.path(rec.Name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := safefile.WritePrivate(path, []byte("{malformed}")); err != nil {
+					t.Fatal(err)
+				}
+			case "unavailable-directory":
+				if err := os.Mkdir(store.dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runtime, err := New(Options{DataDir: store.dataDir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			if err := runtime.Run(ctx); err == nil {
+				t.Fatal("Run reported clean shutdown with an unidentifiable Box scope")
+			}
+			if got := runtime.Holds("another-name"); got != backend.Unavailable {
+				t.Fatalf("damaged Box records allowed another backend to take a name after shutdown: %v", got)
+			}
+		})
 	}
 }

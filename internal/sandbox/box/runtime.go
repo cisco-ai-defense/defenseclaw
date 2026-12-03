@@ -146,8 +146,8 @@ func (r *Runtime) CreateName(req sandboxapi.CreateRequest) (string, error) {
 	return manager.GenerateName(project)
 }
 
-// Run owns the runtime lifetime. It will serve the record and process
-// reconciliation loop when the Box backend is registered by the daemon.
+// Run owns the runtime lifetime. A daemon shutdown must not return while a
+// Box cgroup is still known to be live.
 func (r *Runtime) Run(ctx context.Context) error {
 	r.mu.Lock()
 	if r.runStarted {
@@ -157,5 +157,38 @@ func (r *Runtime) Run(ctx context.Context) error {
 	r.runStarted = true
 	r.mu.Unlock()
 	<-ctx.Done()
-	return nil
+	r.reloadMu.Lock()
+	defer r.reloadMu.Unlock()
+	r.mu.Lock()
+	damagedRecords := r.unavailable || len(r.failed) != 0
+	var active []*record
+	for name, rec := range r.records {
+		if rec.ScopeNonce == "" && rec.ScopeInvocation == "" && rec.Phase != "ready" && rec.Phase != "creating" {
+			continue
+		}
+		copy := *rec
+		active = append(active, &copy)
+		pending := copy
+		pending.Phase = "error"
+		r.records[name] = &pending
+	}
+	// Once Run is ending, the router must never route a new name here or to
+	// another backend through a stale NotHeld answer.
+	r.unavailable = true
+	r.mu.Unlock()
+	var failures []error
+	if damagedRecords {
+		failures = append(failures, errors.New("box runtime: cannot prove all scopes stopped while records are damaged or unavailable"))
+	}
+	for _, rec := range active {
+		updated, err := r.stopRecordScope(rec, "stopped")
+		r.mu.Lock()
+		r.records[rec.Name] = updated
+		r.mu.Unlock()
+		if err != nil {
+			failures = append(failures, err)
+			r.logf("box runtime: scope could not be stopped during shutdown for %s", rec.Name)
+		}
+	}
+	return errors.Join(failures...)
 }

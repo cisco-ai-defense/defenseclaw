@@ -7,37 +7,48 @@ package box
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
-// reconcileRecordLoad runs before a load is published. A previous daemon's ready
-// or creating record must never be served as ready until its entire cgroup
-// has been stopped and the helper capability revoked. An uncertain stop
-// keeps every name unavailable rather than routing it to another backend.
+// stopRecordScope is shared by startup recovery and orderly daemon shutdown.
+// Identity is retained in memory and on disk until both kill and the durable
+// record update succeed, so a later recovery can retry an uncertain stop.
+func (r *Runtime) stopRecordScope(rec *record, phase string) (*record, error) {
+	// Disable the helper capability before the potentially slow cgroup stop.
+	// A failed stop must never leave this daemon serving the old credential.
+	revokeErr := r.revokeSecretSession(rec.ID)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	stopErr := r.scopeStopper(ctx, rec.ID, rec.ScopeNonce, rec.ScopeInvocation)
+	cancel()
+	err := errors.Join(revokeErr, stopErr)
+	updated := *rec
+	updated.Phase = "error"
+	if err == nil {
+		candidate := updated
+		candidate.Phase = phase
+		candidate.ScopeInvocation = ""
+		candidate.ScopeNonce = ""
+		err = r.store.save(&candidate)
+		if err == nil {
+			updated = candidate
+		}
+	}
+	return &updated, err
+}
+
+// reconcileRecordLoad runs before a load is published. A previous daemon's
+// scope must be stopped and its helper revoked before any name is served.
 func (r *Runtime) reconcileRecordLoad(loaded *recordLoad) {
 	for _, rec := range loaded.records {
 		if rec.ScopeInvocation == "" && rec.ScopeNonce == "" && rec.Phase != "ready" && rec.Phase != "creating" {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		err := r.scopeStopper(ctx, rec.ID, rec.ScopeNonce, rec.ScopeInvocation)
-		cancel()
-		if err == nil {
-			err = r.revokeSecretSession(rec.ID)
-		}
-		updated := *rec
-		updated.Phase = "error"
-		if err == nil {
-			updated.ScopeInvocation = ""
-			updated.ScopeNonce = ""
-			err = r.store.save(&updated)
-		}
+		updated, err := r.stopRecordScope(rec, "error")
 		if err != nil {
 			loaded.unavailable = true
 			r.logf("box runtime: recovered scope could not be reconciled for %s", rec.Name)
 		}
-		// In memory, no recovered record can be served as ready even when
-		// the durable update failed. The old record remains held for retry.
-		*rec = updated
+		*rec = *updated
 	}
 }

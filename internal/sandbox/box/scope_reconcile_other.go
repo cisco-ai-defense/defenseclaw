@@ -5,6 +5,14 @@
 
 package box
 
+import "errors"
+
+func (r *Runtime) stopRecordScope(rec *record, _ string) (*record, error) {
+	updated := *rec
+	updated.Phase = "error"
+	return &updated, errors.New("box scope: a delegated cgroup v2 is required on this host")
+}
+
 // Box is not admitted on hosts without a delegated cgroup v2. Keep records
 // held for migration/cleanup without changing their on-disk state here.
 func (r *Runtime) reconcileRecordLoad(loaded *recordLoad) {
