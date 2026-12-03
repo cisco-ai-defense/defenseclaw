@@ -181,6 +181,11 @@ func TestSimpleFunctionArgumentWriterSkipsDeadCalls(t *testing.T) {
 		{"dynamic command may rename false", `x=eval; $x 'false() { :; }'; if false; then w "$USER"; fi`, 1},
 		{"alias may rename false", `shopt -s expand_aliases; alias false=true; if false; then w "$USER"; fi`, 1},
 		{"eval after dead call", `if false; then w "$USER"; fi; eval 'false() { :; }'`, 0},
+		{"eval in uncalled function", `f() { eval 'false() { :; }'; }; if false; then w "$USER"; fi`, 0},
+		{"eval in dead branch", `if false; then eval 'false() { :; }'; fi; if false; then w "$USER"; fi`, 0},
+		{"eval in called function", `f() { eval 'false() { :; }'; }; f; if false; then w "$USER"; fi`, 1},
+		{"eval in function called later", `f() { eval 'false() { :; }'; }; if false; then w "$USER"; fi; f`, 0},
+		{"eval in nested called function", `f() { eval 'false() { :; }'; }; g() { f; }; g; if false; then w "$USER"; fi`, 1},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			if got := len(simpleFunctionArgumentWriteReadings(writer+row.call, "/r", 4)); got != row.want {

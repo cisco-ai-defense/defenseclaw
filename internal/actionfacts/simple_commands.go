@@ -722,8 +722,9 @@ func simpleFunctionArgumentWriteReadings(source, cwd string, limit int) []Simple
 			case "eval", "source", ".", "alias", "enable", "trap":
 				mayChange = true
 			}
-			if mayChange {
-				guardChanges = append(guardChanges, int(call.Pos().Offset()))
+			if mayChange && !order.neverRuns(call) {
+				// A function body changes the guard only when a call runs it.
+				guardChanges = append(guardChanges, order.runs(call, nil)...)
 			}
 		}
 		decl, ok := node.(*syntax.FuncDecl)

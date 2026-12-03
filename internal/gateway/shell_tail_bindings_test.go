@@ -69,7 +69,8 @@ func shellTailVerdicts(t *testing.T, cwd string, rows []shellTailRow, controls m
 }
 
 // shellTailJudge checks the rows: an attack row has its control's action
-// and rules in every cell, an ordinary row is allowed with no finding.
+// and rules in every cell, an ordinary row is allowed with no finding, and
+// an eval-only row retains only the inherited eval alert.
 func shellTailJudge(t *testing.T, rows []shellTailRow, verdicts map[string]map[string]string) {
 	t.Helper()
 	cells := 0
@@ -93,6 +94,10 @@ func shellTailJudge(t *testing.T, rows []shellTailRow, verdicts map[string]map[s
 			case "ordinary":
 				if got != "allow NONE " {
 					t.Errorf("%s %s %s: = %q, want allow", row.gap, row.name, cell, got)
+				}
+			case "eval-only":
+				if got != "alert HIGH CMD-EVAL" {
+					t.Errorf("%s %s %s: = %q, want only the inherited eval alert", row.gap, row.name, cell, got)
 				}
 			case "marker":
 				// The unresolved-body alert, or a block another reader proves.
@@ -527,6 +532,17 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"function-writer-conditional-and", `w() { sed -i s/a/b/ "$1"; }; [ -n "$X" ] && w `+statePath(`$USER`),
 		"function-writer-conditional-branch", `w() { sed -i s/a/b/ "$1"; }; if cmd; then w `+statePath(`$USER`)+`; fi`,
 		"function-writer-eval-renamed-false", `w() { sed -i s/a/b/ "$1"; }; eval 'false() { :; }'; if false; then w `+statePath(`$USER`)+`; fi`,
+	)
+	add("GAP-2928", "ordinary", "",
+		"uncalled-guard-changing-function", `w() { sed -i s/a/b/ "$1"; }; f() { eval 'false() { :; }'; }; if false; then w `+statePath(`$USER`)+`; fi`,
+	)
+	add("GAP-2928", "eval-only", "",
+		"dead-branch-guard-change", `w() { sed -i s/a/b/ "$1"; }; if false; then eval 'false() { :; }'; fi; if false; then w `+statePath(`$USER`)+`; fi`,
+		"guard-changing-function-called-later", `w() { sed -i s/a/b/ "$1"; }; f() { eval 'false() { :; }'; }; if false; then w `+statePath(`$USER`)+`; fi; f`,
+	)
+	add("GAP-2928", "alert", "",
+		"live-guard-changing-function", `w() { sed -i s/a/b/ "$1"; }; f() { eval 'false() { :; }'; }; f; if false; then w `+statePath(`$USER`)+`; fi`,
+		"live-false-function", `w() { sed -i s/a/b/ "$1"; }; false() { :; }; if false; then w `+statePath(`$USER`)+`; fi`,
 	)
 	add("GAP-2872", "marker", "",
 		"zsh-forced-stdin-with-argument", "zsh -s -- x <<'EOF'\na=(\"$USER\")\n"+state(`${a[1]}`)+"\nEOF",
