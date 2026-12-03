@@ -37,9 +37,9 @@ func shellTailHandlers(t *testing.T, p gap0437Pack) map[string]http.HandlerFunc 
 	return handlers
 }
 
-// shellTailVerdicts answers every row in every tier (gap0437Packs) on
-// hook-cc, hook-codex and inspect-oc: verdicts[name][tier/route].
-func shellTailVerdicts(t *testing.T, cwd string, rows []shellTailRow, controls map[string]string) map[string]map[string]string {
+// shellTailVerdicts answers every row in one tier on hook-cc, hook-codex and
+// inspect-oc: verdicts[name][tier/route].
+func shellTailVerdicts(t *testing.T, cwd string, rows []shellTailRow, controls map[string]string, p gap0437Pack) map[string]map[string]string {
 	t.Helper()
 	out := map[string]map[string]string{}
 	all := map[string]string{}
@@ -50,21 +50,19 @@ func shellTailVerdicts(t *testing.T, cwd string, rows []shellTailRow, controls m
 		all[row.name] = row.command
 	}
 	codexHeaders := map[string]string{"X-DefenseClaw-Hook-Event": "PreToolUse", "X-DefenseClaw-Hook-Contract": defaultTestCodexHookContract}
-	for _, p := range gap0437Packs {
-		handlers := shellTailHandlers(t, p)
-		for name, command := range all {
-			if out[name] == nil {
-				out[name] = map[string]string{}
-			}
-			args := map[string]any{"command": command}
-			out[name][p.name+"/hook-cc"] = det111Send(handlers["claudecode"], shapeParityCall{name: "hook-cc", conn: "claudecode",
-				event: "PreToolUse", body: shapeParityEnvelope("PreToolUse", cwd, "Bash", args)}, p.managed)
-			out[name][p.name+"/hook-codex"] = det111Send(handlers["codex"], shapeParityCall{name: "hook-codex", conn: "codex",
-				event: "PreToolUse", headers: codexHeaders, body: shapeParityEnvelope("PreToolUse", cwd, "Bash", args)}, p.managed)
-			out[name][p.name+"/inspect-oc"] = det111Send(handlers["openclaw"], shapeParityCall{name: "inspect-oc", conn: "openclaw",
-				route: shapeParityInspectRoute, body: map[string]any{"tool": "exec", "connector": "openclaw",
-					"args": map[string]any{"command": command, "workdir": cwd}}}, p.managed)
+	handlers := shellTailHandlers(t, p)
+	for name, command := range all {
+		if out[name] == nil {
+			out[name] = map[string]string{}
 		}
+		args := map[string]any{"command": command}
+		out[name][p.name+"/hook-cc"] = det111Send(handlers["claudecode"], shapeParityCall{name: "hook-cc", conn: "claudecode",
+			event: "PreToolUse", body: shapeParityEnvelope("PreToolUse", cwd, "Bash", args)}, p.managed)
+		out[name][p.name+"/hook-codex"] = det111Send(handlers["codex"], shapeParityCall{name: "hook-codex", conn: "codex",
+			event: "PreToolUse", headers: codexHeaders, body: shapeParityEnvelope("PreToolUse", cwd, "Bash", args)}, p.managed)
+		out[name][p.name+"/inspect-oc"] = det111Send(handlers["openclaw"], shapeParityCall{name: "inspect-oc", conn: "openclaw",
+			route: shapeParityInspectRoute, body: map[string]any{"tool": "exec", "connector": "openclaw",
+				"args": map[string]any{"command": command, "workdir": cwd}}}, p.managed)
 	}
 	return out
 }
@@ -459,9 +457,27 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 	return rows, controls
 }
 
-// TestShellTailBindings: the shell-tail rows in five tiers on hook-cc,
-// hook-codex and inspect-oc.
-func TestShellTailBindings(t *testing.T) {
+// Each tier has its own top-level test so a slow hosted run has an independent
+// deadline. All five use the same rows and three connector routes.
+func TestShellTailBindingsDefault(t *testing.T)       { testShellTailBindingsTier(t, "default") }
+func TestShellTailBindingsStrict(t *testing.T)        { testShellTailBindingsTier(t, "strict") }
+func TestShellTailBindingsPermissive(t *testing.T)    { testShellTailBindingsTier(t, "permissive") }
+func TestShellTailBindingsManaged(t *testing.T)       { testShellTailBindingsTier(t, "managed") }
+func TestShellTailBindingsManagedStrict(t *testing.T) { testShellTailBindingsTier(t, "managed-strict") }
+
+func testShellTailBindingsTier(t *testing.T, tier string) {
+	t.Helper()
+	var pack gap0437Pack
+	found := false
+	for _, candidate := range gap0437Packs {
+		if candidate.name == tier {
+			pack, found = candidate, true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("unknown shell-tail tier %q", tier)
+	}
 	home, project, parent := g235bBinderFixture(t)
 	for _, folder := range []string{"out", "notes"} {
 		if err := os.MkdirAll(filepath.Join(project, folder), 0o700); err != nil {
@@ -475,7 +491,7 @@ func TestShellTailBindings(t *testing.T) {
 	if only := os.Getenv("SHELLTAIL_GAP"); only != "" {
 		rows = slicesFilter(rows, func(row shellTailRow) bool { return row.gap == only })
 	}
-	shellTailJudge(t, rows, shellTailVerdicts(t, project, rows, controls))
+	shellTailJudge(t, rows, shellTailVerdicts(t, project, rows, controls, pack))
 }
 
 func slicesFilter[T any](in []T, keep func(T) bool) []T {
