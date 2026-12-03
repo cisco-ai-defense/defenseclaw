@@ -161,6 +161,11 @@ func TestHookConfigEarlierScheduledParentKeepsTheProtectedVerdict(t *testing.T) 
 			{"escaped-program", "sleep 8; m\\kdir -p " + parent},
 			{"escaped-scheduler", "a\\t -f " + filepath.Join(root, "scheduled-script")},
 			{"eval-literal", "eval 'sleep 8; mkdir -p " + parent + "'"},
+			{"command-eval", "command eval 'sleep 8; mkdir -p " + parent + "'"},
+			{"builtin-eval", "builtin eval 'sleep 8; mkdir -p " + parent + "'"},
+			{"command-defaultpath-eval", "command -p eval 'sleep 8; mkdir -p " + parent + "'"},
+			{"command-endopts-eval", "command -- eval 'sleep 8; mkdir -p " + parent + "'"},
+			{"builtin-endopts-eval", "builtin -- eval 'sleep 8; mkdir -p " + parent + "'"},
 		} {
 			session := tc.name + "-" + pack.name
 			priorBlocked := make(map[string]bool)
@@ -175,7 +180,7 @@ func TestHookConfigEarlierScheduledParentKeepsTheProtectedVerdict(t *testing.T) 
 						(strings.HasPrefix(verdict, "alert") || priorBlocked[route])
 				case "escaped-scheduler":
 					expected = !strings.Contains(verdict, "ACTION-PARSE-FAILURE")
-				case "eval-literal":
+				case "eval-literal", "command-eval", "builtin-eval", "command-defaultpath-eval", "command-endopts-eval", "builtin-endopts-eval":
 					expected = !strings.Contains(verdict, "ACTION-PARSE-FAILURE")
 				}
 				if !expected {
@@ -226,7 +231,20 @@ func TestHookConfigEarlierScheduledParentKeepsTheProtectedVerdict(t *testing.T) 
 				t.Errorf("%s %s writer after benign eval: %s", pack.name, route, verdict)
 			}
 		}
-		for _, query := range []string{"at -l", "crontab -l"} {
+		for _, prefix := range []string{"command", "builtin"} {
+			benignSession := "benign-" + prefix + "-" + pack.name
+			for route, verdict := range send(benignSession, prefix+" echo harmless") {
+				if strings.Contains(verdict, "ACTION-PARSE-FAILURE") {
+					t.Errorf("%s %s benign %s parse: %s", pack.name, route, prefix, verdict)
+				}
+			}
+			for route, verdict := range send(benignSession, writer) {
+				if !strings.HasPrefix(verdict, "allow NONE") {
+					t.Errorf("%s %s writer after benign %s: %s", pack.name, route, prefix, verdict)
+				}
+			}
+		}
+		for _, query := range []string{"at -l", "crontab -l", "command -v at", "builtin -p"} {
 			querySession := "query-" + query + "-" + pack.name
 			for route, verdict := range send(querySession, query) {
 				if !strings.HasPrefix(verdict, "allow NONE") {
@@ -253,5 +271,23 @@ func TestHookConfigEarlierScheduledParentKeepsTheProtectedVerdict(t *testing.T) 
 				}
 			}
 		}
+	}
+}
+
+func TestHookParentCommandPrefixSkipsAFunctionBody(t *testing.T) {
+	home := t.TempDir()
+	parent := filepath.Join(home, "outside", ".claude")
+	command := "f() { sleep 8; mkdir -p " + parent + "; }; command f"
+	if _, _, scheduled := hookParentScheduledPaths(command, home, home); scheduled {
+		t.Fatal("command bypasses shell functions; its failed lookup cannot schedule a parent")
+	}
+}
+
+func TestHookParentDispatchPrefixDepthFailsClosed(t *testing.T) {
+	home := t.TempDir()
+	command := strings.Repeat("command ", 33) + "eval 'sleep 8; mkdir -p " + filepath.Join(home, ".claude") + "'"
+	_, unknown, scheduled := hookParentScheduledPaths(command, home, home)
+	if !scheduled || !unknown {
+		t.Fatal("a dispatch prefix beyond the analysis bound must keep the parent uncertain")
 	}
 }

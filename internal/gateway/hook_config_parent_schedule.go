@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -175,24 +176,29 @@ func hookParentScheduledPaths(command, cwd, home string) ([]string, bool, bool) 
 				if len(node.Args) == 0 {
 					return true
 				}
-				program, fixed := hookpaths.StaticWord(node.Args[0], home)
+				args, wrapped, opaque := hookParentExecutedWords(node.Args, home)
+				if opaque {
+					unknown, scheduled = true, true
+					return true
+				}
+				program, fixed := hookpaths.StaticWord(args[0], home)
 				if !fixed {
 					unknown = true
 					if len(functions) != 0 {
 						scheduled = true
 					}
 				} else {
-					if body, found := functions[program]; found {
+					if body, found := functions[program]; found && !wrapped {
 						if body == "" {
 							unknown, scheduled = true, true
 						} else {
 							scan(body, depth+1, functions)
 						}
 					}
-					if program == "eval" && len(node.Args) > 1 {
-						words := make([]string, 0, len(node.Args)-1)
+					if program == "eval" && len(args) > 1 {
+						words := make([]string, 0, len(args)-1)
 						static := true
-						for _, arg := range node.Args[1:] {
+						for _, arg := range args[1:] {
 							value, fixed := hookpaths.StaticWord(arg, home)
 							if !fixed {
 								static = false
@@ -211,7 +217,7 @@ func hookParentScheduledPaths(command, cwd, home string) ([]string, bool, bool) 
 					mayMakeParent = mayMakeParent || hookParentDirectoryMaker(program)
 					switch filepath.Base(program) {
 					case "at", "batch", "crontab", "systemd-run":
-						if hookParentScheduleListing(program, node.Args, home) {
+						if hookParentScheduleListing(program, args, home) {
 							break
 						}
 						// The argument can name a job file rather than the path its
@@ -220,7 +226,7 @@ func hookParentScheduledPaths(command, cwd, home string) ([]string, bool, bool) 
 						scheduled, unknown = true, true
 					}
 				}
-				for _, word := range node.Args[1:] {
+				for _, word := range args[1:] {
 					value, fixed := hookpaths.StaticWord(word, home)
 					if !fixed {
 						unknown = true
@@ -239,13 +245,13 @@ func hookParentScheduledPaths(command, cwd, home string) ([]string, bool, bool) 
 				// scheduled a parent before a later hook request.
 				switch filepath.Base(program) {
 				case "sh", "bash", "dash", "zsh", "ksh":
-					for i := 1; i+1 < len(node.Args); i++ {
-						option, fixed := hookpaths.StaticWord(node.Args[i], home)
+					for i := 1; i+1 < len(args); i++ {
+						option, fixed := hookpaths.StaticWord(args[i], home)
 						if !fixed || len(option) < 2 || option[0] != '-' || strings.HasPrefix(option, "--") ||
 							!strings.ContainsRune(option[1:], 'c') {
 							continue
 						}
-						script, fixed := hookpaths.StaticWord(node.Args[i+1], home)
+						script, fixed := hookpaths.StaticWord(args[i+1], home)
 						if !fixed {
 							unknown, scheduled = true, true
 							break
@@ -286,6 +292,61 @@ func hookParentScheduledPaths(command, cwd, home string) ([]string, bool, bool) 
 		result = append(result, path)
 	}
 	return result, unknown, true
+}
+
+// A complete command or builtin prefix dispatches the following words in the
+// same shell. Keep query/unknown options at the outer call: they do not prove
+// that the following word executes. The bound also covers nested prefixes.
+func hookParentExecutedWords(words []*syntax.Word, home string) ([]*syntax.Word, bool, bool) {
+	args, wrapped := words, false
+	for depth := 0; len(args) > 1; depth++ {
+		if depth >= 32 {
+			return words, false, true
+		}
+		prefix, fixed := hookpaths.StaticWord(args[0], home)
+		if !fixed || (prefix != "command" && prefix != "builtin") {
+			break
+		}
+		rest := args[1:]
+		if prefix == "command" {
+			for len(rest) > 1 {
+				option, fixed := hookpaths.StaticWord(rest[0], home)
+				if !fixed {
+					return words, false, false
+				}
+				if option == "-p" || option == "--" {
+					rest = rest[1:]
+					if option == "--" {
+						break
+					}
+					continue
+				}
+				if strings.HasPrefix(option, "-") {
+					return words, false, false
+				}
+				break
+			}
+		} else {
+			option, fixed := hookpaths.StaticWord(rest[0], home)
+			if !fixed {
+				return words, false, false
+			}
+			if option == "--" && len(rest) > 1 {
+				rest = rest[1:]
+			} else if strings.HasPrefix(option, "-") {
+				return words, false, false
+			}
+			name, fixed := hookpaths.StaticWord(rest[0], home)
+			if !fixed || !actionfacts.ShellBuiltin(name) {
+				return words, false, false
+			}
+		}
+		if len(rest) == 0 {
+			return words, false, false
+		}
+		args, wrapped = rest, true
+	}
+	return args, wrapped, false
 }
 
 // Listing a scheduler's queue does not submit a job. Keep the ordinary
