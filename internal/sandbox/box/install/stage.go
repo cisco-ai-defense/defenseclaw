@@ -50,7 +50,7 @@ type Pins struct {
 
 func pinsFor(goos, goarch string) (string, Pins, error) {
 	if goos != "linux" {
-		return "", Pins{}, fmt.Errorf("Strands Box (preview) on %s is not available in this build yet", goos)
+		return "", Pins{}, fmt.Errorf("this Strands Box (preview) build for %s is not available yet", goos)
 	}
 	switch goarch {
 	case "amd64":
@@ -72,7 +72,7 @@ func pinsFor(goos, goarch string) (string, Pins, error) {
 			},
 		}, nil
 	default:
-		return "", Pins{}, fmt.Errorf("Strands Box (preview) has no pinned Linux %s build", goarch)
+		return "", Pins{}, fmt.Errorf("no pinned Strands Box Linux %s build is available", goarch)
 	}
 }
 
@@ -121,7 +121,7 @@ func Stage(ctx context.Context, dataDir, goos, goarch string, transport http.Rou
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("Strands Box download returned HTTP %d", resp.StatusCode)
+		return "", fmt.Errorf("the Strands Box download returned HTTP %d", resp.StatusCode)
 	}
 	archivePath := filepath.Join(dir, "archive.tar.gz")
 	f, err := os.OpenFile(archivePath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)

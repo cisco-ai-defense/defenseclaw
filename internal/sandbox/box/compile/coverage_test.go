@@ -91,6 +91,23 @@ func TestBoxCompilerUsesAdminRuntimeFloor(t *testing.T) {
 	}
 }
 
+func TestBoxUnenforceableRuleNamesItsResolvedSource(t *testing.T) {
+	eff, violations, err := packs.Resolve(config.DefaultConfig(), packs.Flags{CPU: "1"})
+	if err != nil || len(violations) != 0 {
+		t.Fatalf("resolve CPU request = %v, %+v", err, violations)
+	}
+	setting, ok := eff.Setting("resources.cpu")
+	if !ok || setting.Origin != "--cpu" {
+		t.Fatalf("CPU source = %+v, %v", setting, ok)
+	}
+	api := sandboxapi.AsError(Check(eff))
+	if api == nil || api.Code != sandboxapi.CodeRuleUnenforceable || api.HTTPStatus() != 400 ||
+		!strings.Contains(api.Message, "resources.cpu from --cpu") ||
+		strings.Contains(api.Message, "resources.cpu from the resolved policy") {
+		t.Fatalf("Box refusal lost its source: %v", api)
+	}
+}
+
 func TestBoxBuiltInPacksKeepBenignHarnessAdmission(t *testing.T) {
 	for _, pack := range []string{"open", "balanced", "strict"} {
 		for _, harness := range []string{"claudecode", "codex"} {
