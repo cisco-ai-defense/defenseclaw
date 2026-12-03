@@ -1,6 +1,8 @@
 // Copyright 2026 Cisco Systems, Inc. and its affiliates
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build !windows
+
 package enterprisepolicy
 
 import (
@@ -60,7 +62,7 @@ func PublishDarwinSecureClientCowork(opts Options, enabled bool) (State, error) 
 		return state, fmt.Errorf("Cowork ownership record refers to a different path: %s", record.Path)
 	}
 	if !enabled && record == nil {
-		return state, nil
+		return removeUnrecordedSecureClientCowork(opts, path, state)
 	}
 
 	rendered, err := renderSecureClientCoworkDropIn()
@@ -88,6 +90,41 @@ func PublishDarwinSecureClientCowork(opts Options, enabled bool) (State, error) 
 	return state, err
 }
 
+// A publication can reach the filesystem just before ownership state is
+// saved. Recover only the exact body in a trusted file. Unknown bytes or
+// ancestry are insufficient evidence of ownership and stay in place.
+func removeUnrecordedSecureClientCowork(opts Options, path string, state State) (State, error) {
+	current, exists, err := readPolicyFileWith(opts, path, validateUnrecordedSecureClientCowork)
+	if err != nil || !exists {
+		return state, nil
+	}
+	rendered, err := renderSecureClientCoworkDropIn()
+	if err != nil || !bytes.Equal(current, rendered) {
+		return state, err
+	}
+	if err := removePolicyFileOver(opts, path, policyFileBase{exists: true, data: current}); err != nil {
+		return state, err
+	}
+	state.Changed = true
+	return state, nil
+}
+
+func validateUnrecordedSecureClientCowork(opts Options, path string) error {
+	if err := validateTrustedPolicyFile(opts, path); err != nil {
+		return err
+	}
+	for _, location := range append(publishedDirs(opts, path), path) {
+		problem, err := publishedDirWriteACLProblem(opts, location)
+		if err != nil {
+			return err
+		}
+		if problem != "" {
+			return errors.New(problem)
+		}
+	}
+	return nil
+}
+
 func renderSecureClientCoworkDropIn() ([]byte, error) {
 	groups, err := connector.ManagedHookGroupsForOS(ConnectorClaudeCode, "", "darwin")
 	if err != nil {
@@ -100,8 +137,10 @@ func renderSecureClientCoworkDropIn() ([]byte, error) {
 		}
 		handler := newObject()
 		handler.set("type", "command")
-		handler.set("command", "/bin/sh")
-		handler.set("args", []any{"-c", secureClientCoworkHook})
+		// Keep the fixed script in the shell-form command. If a client
+		// ignores exec-form arguments, a bare shell would read hook input
+		// as shell source. The hook event must travel only on stdin.
+		handler.set("command", secureClientCoworkHook)
 		handler.set("timeout", json.Number(fmt.Sprint(group.Timeout)))
 		if group.Async {
 			handler.set("async", true)
