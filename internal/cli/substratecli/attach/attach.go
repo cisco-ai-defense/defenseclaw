@@ -389,8 +389,11 @@ func newAttacher(ctx context.Context, o Options) (*attacher, error) {
 		return nil, err
 	}
 	a := &attacher{link: l, stop: make(chan struct{})}
-	a.term = newTerminal(o.In, o.Out)
-	a.term.enableVT()
+	a.term, a.hub, err = openKeyboard(o.In, o.Out)
+	if err != nil {
+		l.close()
+		return nil, &fatalError{fmt.Errorf("could not switch the terminal to raw mode: %w", err)}
+	}
 	a.mode = TransportWebSocket
 	if o.Transport == TransportLongPoll {
 		a.mode = TransportLongPoll
@@ -400,7 +403,6 @@ func newAttacher(ctx context.Context, o Options) (*attacher, error) {
 	if sz, ok := a.term.size(); ok {
 		a.size = sz
 	}
-	a.hub = newInputHub(o.In, a.term.guard)
 	if o.Asks != nil && !o.NoAsks && a.term.tty {
 		// The last row is the launcher's: the agent is told about one row
 		// less and cannot draw there (GAP-0100).
