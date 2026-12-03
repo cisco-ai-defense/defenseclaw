@@ -12,7 +12,8 @@ import "strings"
 // only after -Command, -c or -EncodedCommand, so they do not read this one,
 // and the gateway marks the call unmodeled. The call counts at the start of a
 // statement or pipeline stage, behind the call operator, and behind cmd /c,
-// /k or /r. pwsh is not one: its first plain argument is a script file.
+// /k or /r. pwsh is not one: its first plain argument is a script file;
+// nor is a lone script path (powershell .\build.ps1), which runs as -File.
 // The command is read in the PowerShell grammar and in the plain one.
 func WindowsPowerShellReadsPositionalCommand(command string) bool {
 	return windowsPositionalPowerShellCommand(command, 0)
@@ -45,6 +46,12 @@ func windowsPositionalPowerShellCommand(command string, depth int) bool {
 // PowerShell with a positional command (WindowsPowerShellReadsPositionalCommand),
 // directly or behind cmd /c, /k or /r.
 func windowsStagePositionalPowerShell(stage []string, depth int) bool {
+	if stage[0] == "." {
+		stage = stage[1:] // the dot-source call operator (. powershell ...)
+		if len(stage) == 0 {
+			return false
+		}
+	}
 	switch programBase(strings.ReplaceAll(stage[0], `\`, "/")) {
 	case "powershell":
 		return windowsPowerShellPositionalCommand(stage[1:])
@@ -66,7 +73,7 @@ func windowsStagePositionalPowerShell(stage []string, depth int) bool {
 // windowsPowerShellPositionalCommand reports the arguments of Windows
 // PowerShell that give it its command as a plain argument: the first word
 // that is not an option or an option value comes before any -Command, -File,
-// -EncodedCommand or - (standard input).
+// -EncodedCommand or - (standard input), and is not a lone script path.
 func windowsPowerShellPositionalCommand(args []string) bool {
 	abbreviates := func(word, name string, least int) bool {
 		return len(word) >= least && strings.HasPrefix(name, word)
@@ -80,7 +87,10 @@ func windowsPowerShellPositionalCommand(args []string) bool {
 			return false // standard input (WindowsShellReadsPipedProgram)
 		}
 		if !strings.HasPrefix(word, "-") {
-			return true // the command text: the default parameter is -Command
+			// The command text (the default parameter is -Command), unless it
+			// is a lone script path: powershell .\build.ps1 runs the script as
+			// powershell -File .\build.ps1 does, and is judged so.
+			return !windowsPowerShellScriptPath(args[i])
 		}
 		option := strings.TrimLeft(word, "-")
 		switch {
@@ -95,4 +105,12 @@ func windowsPowerShellPositionalCommand(args []string) bool {
 		}
 	}
 	return false
+}
+
+// windowsPowerShellScriptPath reports a word that is only the path of a
+// PowerShell script: it ends in .ps1 and holds no blank, quote, variable or
+// operator, so Windows PowerShell runs it as the script and nothing else.
+func windowsPowerShellScriptPath(word string) bool {
+	return strings.HasSuffix(strings.ToLower(word), ".ps1") &&
+		!strings.ContainsAny(word, " \t\r\n;|&(){}$`'\"@,<>\u2018\u2019\u201c\u201d")
 }

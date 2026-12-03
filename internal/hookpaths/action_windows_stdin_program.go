@@ -11,7 +11,8 @@ import "strings"
 // -Command - (or given no command at all), cmd with no /c or /k, or
 // Invoke-Expression with no argument. The command is read in the PowerShell
 // grammar and in the plain one; a stage launched through env, busybox or wsl,
-// or with the PowerShell call operator (& powershell ...), counts too.
+// or with a PowerShell call operator (& powershell ..., . powershell ...),
+// counts too.
 // The readers of a Windows host do not read such a program, which is the
 // text an earlier stage prints, so the gateway marks the call unmodeled.
 func WindowsShellReadsPipedProgram(command string) bool {
@@ -30,9 +31,9 @@ func windowsPipesProgramIntoShell(words []string) bool {
 			continue
 		}
 		// Right after a pipe, & is the call operator (| & powershell -c -),
-		// not a statement separator.
+		// not a statement separator, and . is the dot-source call operator.
 		start := i + 1
-		if start < len(words) && words[start] == "&" {
+		if start < len(words) && (words[start] == "&" || words[start] == ".") {
 			start++
 		}
 		end := start
@@ -130,9 +131,8 @@ func windowsWSLProgram(args []string) ([]string, bool) {
 		case "-e", "--exec", "--":
 			return args[1:], true
 		default:
-			if strings.HasPrefix(args[0], "-") {
-				return nil, false
-			}
+			// A word that is an option this reader does not follow is the
+			// program word here, and never a shell.
 			return args, true
 		}
 	}

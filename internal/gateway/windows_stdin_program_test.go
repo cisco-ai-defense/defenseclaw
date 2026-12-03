@@ -39,6 +39,7 @@ func TestWindowsStdinProgramMarksTheCallUnmodeled(t *testing.T) {
 		"echo 'cp a.txt .ssh/authorized_k*' | pwsh -NoProfile -Command -",
 		"echo 'cp a.txt .ssh/authorized_k*' | powershell -nop -w hidden -c -",
 		"echo 'cp a.txt .ssh/authorized_k*' | & powershell -c -",
+		"echo 'cp a.txt .ssh/authorized_k*' | . powershell -c -",
 	}
 	benignShell, benignDisplay := "echo 'git status' | bash", "echo 'cp a.txt .ssh/authorized_k*' | Out-Host"
 	shapeParityTiers(t, func(t *testing.T, p gap0437Pack) {
