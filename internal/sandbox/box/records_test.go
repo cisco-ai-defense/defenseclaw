@@ -1,0 +1,126 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package box
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/defenseclaw/defenseclaw/internal/safefile"
+)
+
+func testRecordStore(t *testing.T) recordStore {
+	t.Helper()
+	data := filepath.Join(t.TempDir(), "data")
+	for _, dir := range []string{data, filepath.Join(data, "sandbox")} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := safefile.ProtectDirectory(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return newRecordStore(data)
+}
+
+func testRecord(name, id string) *record {
+	return &record{Version: recordVersion, Name: name, ID: id, Harness: "codex",
+		Phase: "creating", Project: filepath.Join(os.TempDir(), "project"), Mode: "mount",
+		Tier: "user", CreatedAt: time.Now().UTC()}
+}
+
+func TestBoxRecordStoreRecoversAValidName(t *testing.T) {
+	s := testRecordStore(t)
+	r := testRecord("alpha", "bx-000000000001")
+	if err := s.save(r); err != nil {
+		t.Fatal(err)
+	}
+	loaded := s.loadAll()
+	if loaded.unavailable || len(loaded.errs) != 0 || len(loaded.records) != 1 ||
+		loaded.records[0].ID != r.ID || loaded.failedNames[r.Name] {
+		t.Fatalf("saved Box record did not reload: %+v", loaded)
+	}
+}
+
+func TestBoxRecordStoreHoldsMalformedNameUntilRepair(t *testing.T) {
+	s := testRecordStore(t)
+	r := testRecord("alpha", "bx-000000000001")
+	if err := s.save(r); err != nil {
+		t.Fatal(err)
+	}
+	path, err := s.path(r.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range [][]byte{
+		[]byte(`{"version":1,"name":"alpha"}`),
+		bytes.Replace(good, []byte(`"version":1,`), []byte(`"version":1,"version":1,`), 1),
+		bytes.Repeat([]byte("x"), maxRecordBytes+1),
+	} {
+		if err := safefile.WritePrivate(path, bad); err != nil {
+			t.Fatal(err)
+		}
+		loaded := s.loadAll()
+		if loaded.unavailable || !loaded.failedNames[r.Name] || len(loaded.records) != 0 || len(loaded.errs) != 1 {
+			t.Fatalf("bad record lost its name hold: %+v", loaded)
+		}
+	}
+	if err := s.save(r); err != nil {
+		t.Fatal(err)
+	}
+	loaded := s.loadAll()
+	if loaded.failedNames[r.Name] || len(loaded.records) != 1 || len(loaded.errs) != 0 {
+		t.Fatalf("repaired record did not reload: %+v", loaded)
+	}
+}
+
+func TestBoxRecordStoreHoldsDirectoryAndDuplicateID(t *testing.T) {
+	s := testRecordStore(t)
+	first := testRecord("alpha", "bx-000000000001")
+	if err := s.save(first); err != nil {
+		t.Fatal(err)
+	}
+	second := testRecord("beta", first.ID)
+	if err := s.save(second); err != nil {
+		t.Fatal(err)
+	}
+	loaded := s.loadAll()
+	if !loaded.failedNames["alpha"] || !loaded.failedNames["beta"] || len(loaded.records) != 0 {
+		t.Fatalf("duplicate id did not hold both names: %+v", loaded)
+	}
+	path, err := s.path("gamma")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	loaded = s.loadAll()
+	if !loaded.failedNames["gamma"] || len(loaded.errs) < 2 {
+		t.Fatalf("directory record did not hold its name: %+v", loaded)
+	}
+}
+
+func TestBoxRecordStoreUnavailableWhenDirectoryIsNotPrivate(t *testing.T) {
+	s := testRecordStore(t)
+	r := testRecord("alpha", "bx-000000000001")
+	if err := s.save(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(s.dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(s.dir, 0o700)
+	loaded := s.loadAll()
+	if !loaded.unavailable || len(loaded.records) != 0 {
+		t.Fatalf("unsafe records directory did not hold all names: %+v", loaded)
+	}
+}
