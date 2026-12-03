@@ -249,6 +249,49 @@ func TestSourceDoesNotClaimFileEventsWhenBothSourcesAreUnavailable(t *testing.T)
 	}
 }
 
+func TestSourceClearsFileCoverageAfterExportStopsBeingReadable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "export.jsonl")
+	valid := string(fixture(t, "export.jsonl"))
+	writeFile(t, path, valid)
+	trusted := true
+	native := &fakeNative{events: make(chan plane.Event), startErr: errors.New("native unavailable")}
+	src := NewSource(SourceOptions{Native: native, Mode: "enforce", Rules: liveRules,
+		Export: &ExportReader{Path: path, Trusted: func(string) bool { return trusted }}, Interval: time.Hour})
+	if err := src.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = src.Close() }()
+	collect(t, src.Events(), 12)
+	check := func(label string, want bool) {
+		t.Helper()
+		cov := src.Coverage()
+		for _, kind := range []plane.Kind{plane.KindFileRead, plane.KindFileWrite} {
+			if slices.Contains(cov.Kinds, kind) != want || slices.Contains(cov.MissingKinds, kind) == want {
+				t.Fatalf("%s: kind %s coverage=%+v", label, kind, cov)
+			}
+		}
+	}
+	check("valid", true)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	src.readOnce()
+	check("removed", false)
+	writeFile(t, path, valid+valid)
+	src.readOnce()
+	check("restored", true)
+	trusted = false
+	src.readOnce()
+	check("untrusted", false)
+	trusted = true
+	writeFile(t, path, valid+valid+valid)
+	src.readOnce()
+	check("trusted again", true)
+	writeFile(t, path, "{bad\n")
+	src.readOnce()
+	check("bad reset", false)
+}
+
 func TestSourceSaysWhyItReadsNothing(t *testing.T) {
 	native := &fakeNative{events: make(chan plane.Event)}
 	src := NewSource(SourceOptions{Native: native, Mode: "consume", RulesErr: os.ErrNotExist,
