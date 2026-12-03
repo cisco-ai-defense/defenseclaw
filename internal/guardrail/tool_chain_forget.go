@@ -108,7 +108,7 @@ func ForgetToolChainArtifacts(events []ToolChainWindowEvent, forget func(digest 
 
 func toolChainDecodedLater(events []ToolChainWindowEvent, download ToolChainWindowEvent, definition ToolChainDefinition, index int, input string) bool {
 	for _, event := range events {
-		if event.Sequence > download.Sequence && event.Projection.DetectionStepMask&definition.Step2Bit != 0 &&
+		if event.Sequence >= download.Sequence && event.Projection.DetectionStepMask&definition.Step2Bit != 0 &&
 			event.Projection.EnforcementJoinDigests[index] == input {
 			return true
 		}

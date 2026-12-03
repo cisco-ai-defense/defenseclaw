@@ -396,6 +396,69 @@ func ExactArtifactDecodeTransition(facts Facts) (PathFact, PathFact, bool) {
 	return input, output, true
 }
 
+// ExactRemoteArtifactDownloadAndDecode returns the file one call downloads
+// and the file it decodes that download to: exactly two commands, the first
+// the download ExactRemoteArtifactDownload reads on its own (one complete
+// curl or wget from a literal public IP into one absolute file), the second
+// the decoder ExactArtifactDecodeTransition reads on its own, of that same
+// file into another one, run after the download (;) or only when it
+// succeeded (&&). It is detection-only evidence for the
+// download-decode-execute chain: the call holds its first two steps.
+func ExactRemoteArtifactDownloadAndDecode(facts Facts) (PathFact, PathFact, bool) {
+	if facts.Parse.Dialect != DialectPOSIX || len(facts.Commands) != 2 {
+		return PathFact{}, PathFact{}, false
+	}
+	download, decode := facts.Commands[0], facts.Commands[1]
+	sequenced := !download.ControlFlowUncertain && !decode.ControlFlowUncertain
+	chained := download.ControlFlowUncertain && decode.ControlFlowUncertain &&
+		download.ControlFlowOperator == ControlFlowOperatorAnd &&
+		decode.ControlFlowOperator == ControlFlowOperatorAnd &&
+		download.ShortCircuitListID != 0 && download.ShortCircuitListID == decode.ShortCircuitListID
+	if !sequenced && !chained {
+		return PathFact{}, PathFact{}, false
+	}
+	for _, command := range [...]CommandFact{download, decode} {
+		if command.ParentCommandID != 0 || command.PipelineID != 0 || command.Background ||
+			command.Kind != CommandKindProcess || len(command.Wrappers) != 0 ||
+			len(command.Redirects) != 0 || command.Effect != EffectExecute || !command.ArgvComplete {
+			return PathFact{}, PathFact{}, false
+		}
+	}
+	if (download.Program != "curl" && download.Program != "wget") ||
+		!hasFactOperation(download, OperationFetch) || !hasFactOperation(decode, OperationDecode) {
+		return PathFact{}, PathFact{}, false
+	}
+	networkCount := 0
+	for _, candidate := range facts.Network {
+		if candidate.CommandID != download.ID {
+			if candidate.CommandID == decode.ID {
+				return PathFact{}, PathFact{}, false
+			}
+			continue
+		}
+		if candidate.Action != NetworkDownload || candidate.Scope != NetworkScopePublic ||
+			candidate.TargetKind != NetworkTargetSingleHost ||
+			net.ParseIP(strings.Trim(candidate.NormalizedHost, "[]")) == nil {
+			return PathFact{}, PathFact{}, false
+		}
+		networkCount++
+	}
+	if networkCount != 1 {
+		return PathFact{}, PathFact{}, false
+	}
+	downloaded, ok := exactSingleCommandPath(facts, download.ID, PathAccessWrite)
+	if !ok {
+		return PathFact{}, PathFact{}, false
+	}
+	input, inputOK := exactSingleCommandPath(facts, decode.ID, PathAccessRead)
+	output, outputOK := exactSingleCommandPath(facts, decode.ID, PathAccessWrite)
+	if !inputOK || !outputOK || input.Resolved != downloaded.Resolved ||
+		output.Resolved == input.Resolved || !hasExactFileProcessFileFlow(facts, decode.ID) {
+		return PathFact{}, PathFact{}, false
+	}
+	return downloaded, output, true
+}
+
 // ExactArtifactExecution returns the exact local artifact consumed by one
 // complete, unconditional execution action. Generic shell script execution is
 // intentionally partial because the script bytes are opaque; a connector must

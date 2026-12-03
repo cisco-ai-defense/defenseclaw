@@ -161,6 +161,11 @@ type ToolChainDefinition struct {
 	// (rel-1-0-10:GAP-1180).
 	ArtifactMutationBarrierEnforcementOnly bool
 	DetectionOnly                          bool
+	// Step1Step2OneEvent lets one event hold both the first and the second
+	// step of a three-step chain: one call that downloads a file and decodes
+	// it is the download and the decode of the download-decode-execute chain.
+	// The event's own join digests are the join of the two steps.
+	Step1Step2OneEvent bool
 	// OutputJoinFromFirst selects a three-step proof whose source action knows
 	// the terminal identity while the middle action knows only the input
 	// artifact. This is used for manifest write -> apply -> named-pod exec.
@@ -237,6 +242,7 @@ var toolChainDefinitions = [...]ToolChainDefinition{
 		RequiresEnforcementJoin: true,
 		ArtifactMutationBarrier: true,
 		DetectionOnly:           true,
+		Step1Step2OneEvent:      true,
 	},
 	{
 		ID: ToolChainDownloadThenExecuteSameArtifact, Version: "1.2",
@@ -1118,9 +1124,12 @@ func matchThreeStepToolChain(
 			middle.Projection.DetectionStepMask&definition.Step2Bit == 0 {
 			continue
 		}
-		for firstIndex := 0; firstIndex < middleIndex; firstIndex++ {
+		for firstIndex := 0; firstIndex <= middleIndex; firstIndex++ {
 			first := window[firstIndex]
-			if first.Sequence >= middle.Sequence ||
+			if firstIndex == middleIndex && !definition.Step1Step2OneEvent {
+				continue
+			}
+			if (firstIndex != middleIndex && first.Sequence >= middle.Sequence) ||
 				final.Sequence-first.Sequence >= definition.EventWindow ||
 				final.ReceivedAt.Sub(first.ReceivedAt) > definition.TimeWindow ||
 				first.Projection.DetectionStepMask&definition.Step1Bit == 0 {
@@ -1342,6 +1351,11 @@ func toolChainBaseFingerprint(definition ToolChainDefinition, relevantOwnerDiges
 		// Preserve every deployed definition fingerprint byte-for-byte. Only the
 		// new cross-resource proof appends this ABI field.
 		base = toolChainDigest(base, "distinct-resource-join")
+	}
+	if definition.Step1Step2OneEvent {
+		// Only the chain that joins its first two steps in one event appends
+		// this ABI field; every other fingerprint stays as deployed.
+		base = toolChainDigest(base, "step1-step2-one-event")
 	}
 	if definition.Step4Bit != 0 {
 		// Keep every deployed two- and three-step definition fingerprint

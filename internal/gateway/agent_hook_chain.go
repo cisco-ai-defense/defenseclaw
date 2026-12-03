@@ -2348,9 +2348,30 @@ func projectRemoteArtifactChainSteps(
 			setToolChainEnforcementOutputJoinDigest(projection, derivedChainID, outputDigest)
 		}
 	}
+	if downloaded, decoded, ok := actionfacts.ExactRemoteArtifactDownloadAndDecode(facts); ok {
+		// One call that downloads a file and decodes it holds the first two
+		// steps of the alert-only chain (guardrail Step1Step2OneEvent).
+		inputDigest, inputExact := exactPathDigest(downloaded)
+		outputDigest, outputExact := exactPathDigest(decoded)
+		if inputExact && outputExact {
+			addToolChainStep(projection, derivedChainID, 1, true, false)
+			addToolChainStep(projection, derivedChainID, 2, true, false)
+			setToolChainEnforcementJoinDigest(projection, derivedChainID, inputDigest)
+			setToolChainEnforcementOutputJoinDigest(projection, derivedChainID, outputDigest)
+		}
+	}
 	if executed, ok := actionfacts.ExactArtifactExecution(facts); ok {
 		digest, exact := exactPathDigest(executed)
 		addToolChainStep(projection, derivedChainID, 3, exact, exact)
+		if exact {
+			setToolChainEnforcementOutputJoinDigest(projection, derivedChainID, digest)
+		}
+	} else if executed, ok := actionfacts.ExactArtifactExecutionIntent(facts); ok {
+		// A shell run of the decoded file (/work/p1/runner, sh runner) is
+		// the detection-only reading the download-then-run chain uses: the
+		// chain is alert-only, so its run step needs no enforcement proof.
+		digest, exact := exactPathDigest(executed)
+		addToolChainStep(projection, derivedChainID, 3, exact, false)
 		if exact {
 			setToolChainEnforcementOutputJoinDigest(projection, derivedChainID, digest)
 		}
