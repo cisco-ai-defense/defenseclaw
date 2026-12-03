@@ -115,3 +115,19 @@ func TestOutageReaderHonorsKittyCtrlCAndFirstStopKey(t *testing.T) {
 		}
 	}
 }
+
+func TestHealthFailureEndsPendingWaitLine(t *testing.T) {
+	var out syncBuf
+	healthErr := errors.New("agent stopped")
+	l := &link{o: Options{
+		Err:    &out,
+		Health: func(context.Context) error { return healthErr },
+	}, errTTY: true}
+	l.say(fullMsg, false)
+	if err := l.newParker().wait(t.Context(), &RouteError{Kind: ErrClusterFull}); !errors.Is(err, healthErr) {
+		t.Fatalf("health error = %v", err)
+	}
+	if want := "\r\x1b[2K" + fullMsg + "\r\n"; out.String() != want {
+		t.Errorf("status line = %q, want %q", out.String(), want)
+	}
+}
