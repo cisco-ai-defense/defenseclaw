@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
@@ -23,6 +24,25 @@ import (
 )
 
 const boxHelperCredentialTTL = 15 * time.Minute
+
+// Secret values stay in this process. A restarted daemon requires a new
+// StartRequest credential before it can begin another session.
+type activeSecretSession struct {
+	name      string
+	id        string
+	token     string
+	values    map[string]string
+	expiresAt time.Time
+}
+
+type secretState struct {
+	secretMu sync.Mutex
+	secrets  map[string]activeSecretSession
+}
+
+func newSecretState() secretState {
+	return secretState{secrets: make(map[string]activeSecretSession)}
+}
 
 func (r *Runtime) helperCredentialPath(id string) string {
 	return filepath.Join(r.boxRoot, id, "private", "helper.cred")

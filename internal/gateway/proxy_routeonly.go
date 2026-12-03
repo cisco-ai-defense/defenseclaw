@@ -115,8 +115,7 @@ func routeOnlyDispatch(ro func() *routeOnlyServer, next http.Handler) http.Handl
 				masterToken = cfg.Gateway.Token
 			}
 		}
-		if requestCarriesBoxHelperCredential(r, masterToken) ||
-			authorizationCarriesForeignSandboxCredential(r, masterToken) ||
+		if authorizationCarriesForeignSandboxCredential(r, masterToken) ||
 			sandboxCredentialOutsideAuthorizationExceptMaster(r, masterToken) {
 			writeJSONRefusal(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 			return

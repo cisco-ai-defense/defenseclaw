@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/backend"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/manager"
@@ -31,30 +30,18 @@ type Options struct {
 	MasterToken string
 }
 
-// activeSecretSession exists only in this process. Records and journals hold
-// profile names, never these values. A restarted daemon has no active session
-// until a new StartRequest supplies the model credential again.
-type activeSecretSession struct {
-	name      string
-	id        string
-	token     string
-	values    map[string]string
-	expiresAt time.Time
-}
-
 type Runtime struct {
-	store        recordStore
-	logf         func(string, ...any)
-	reloadMu     sync.Mutex
-	mu           sync.Mutex
-	records      map[string]*record
-	failed       map[string]bool
-	unavailable  bool
-	runStarted   bool
-	boxRoot      string
-	auditSecret  func(context.Context, string, string, string) error
-	secretMu     sync.Mutex
-	secrets      map[string]activeSecretSession
+	store       recordStore
+	logf        func(string, ...any)
+	reloadMu    sync.Mutex
+	mu          sync.Mutex
+	records     map[string]*record
+	failed      map[string]bool
+	unavailable bool
+	runStarted  bool
+	boxRoot     string
+	auditSecret func(context.Context, string, string, string) error
+	secretState
 	masterToken  string
 	randomSource io.Reader
 }
@@ -76,7 +63,7 @@ func New(opts Options) (*Runtime, error) {
 		records: map[string]*record{}, failed: map[string]bool{},
 		boxRoot: opts.BoxRoot, auditSecret: opts.AuditSecret,
 		masterToken: opts.MasterToken, randomSource: rand.Reader,
-		secrets: map[string]activeSecretSession{}}
+		secretState: newSecretState()}
 	loaded := r.store.loadAll()
 	for _, err := range loaded.errs {
 		r.logf("%v", err)
