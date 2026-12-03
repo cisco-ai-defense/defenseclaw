@@ -973,7 +973,7 @@ def test_recovery_watcher_removes_the_folder_after_exit_code_0_and_keeps_it_afte
     def watch(script: str, *, ended_first: bool) -> tuple[int, subprocess.Popen[bytes], subprocess.Popen[bytes], str]:
         recovery = upgrade_shim._stage_recovery_copy(str(staged))
         assert recovery is not None
-        installer = subprocess.Popen([powershell, "-NoProfile", "-Command", script])  # noqa: S603
+        installer = subprocess.Popen([sys.executable, "-I", "-S", "-c", script])  # noqa: S603
         if ended_first:
             # The installer ended before the watcher attached, while the shim
             # still holds its process handle.
@@ -982,9 +982,9 @@ def test_recovery_watcher_removes_the_folder_after_exit_code_0_and_keeps_it_afte
         assert watcher is not None
         return installer.pid, installer, watcher, os.path.dirname(recovery[0])
 
-    running_ok = watch("Start-Sleep -Seconds 5; exit 0", ended_first=False)
-    running_failed = watch("Start-Sleep -Seconds 5; exit 7", ended_first=False)
-    ended_failed = watch("exit 7", ended_first=True)
+    running_ok = watch("import time; time.sleep(5); raise SystemExit(0)", ended_first=False)
+    running_failed = watch("import time; time.sleep(5); raise SystemExit(7)", ended_first=False)
+    ended_failed = watch("raise SystemExit(7)", ended_first=True)
 
     # The installer ended with exit code 0 while the watcher waited: removed.
     assert running_ok[2].wait(timeout=60) == 0

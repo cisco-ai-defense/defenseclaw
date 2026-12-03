@@ -21365,8 +21365,13 @@ def _bootstrap_bridge(
     replacement_image = _replacement_splunk_image(env_file)
     if replacement_image:
         _preflight_splunk_bridge_image(env_file, env, image_override=replacement_image)
+    # Only this invocation can vouch for the image it verified. Older seeded
+    # bridge scripts ignore the marker and run their usual startup check.
+    env.pop("DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE", None)
+    preflighted_image = replacement_image
     if refresh_bundle:
-        _refresh_and_maybe_restart_splunk_bridge(
+        selected_image = replacement_image or _load_dotenv(env_file).get("SPLUNK_IMAGE")
+        refresh = _refresh_and_maybe_restart_splunk_bridge(
             data_dir,
             env_file=env_file,
             child_env=env,
@@ -21374,6 +21379,8 @@ def _bootstrap_bridge(
             image_override=replacement_image,
             image_preflighted=bool(replacement_image),
         )
+        if refresh.stopped:
+            preflighted_image = selected_image
     _migrate_retired_splunk_image(env_file)
 
     bridge = _resolve_bridge_bin(data_dir)
@@ -21408,6 +21415,8 @@ def _bootstrap_bridge(
             # download progress to the operator's terminal.
             run_kwargs.pop("capture_output")
             run_kwargs.update(stdout=subprocess.PIPE, stderr=None)
+        if preflighted_image:
+            run_kwargs["env"] = {**env, "DEFENSECLAW_SPLUNK_PREFLIGHTED_IMAGE": preflighted_image}
         result = subprocess.run(
             [bridge, "up", "--env-file", env_file, "--output", "json"],
             **run_kwargs,

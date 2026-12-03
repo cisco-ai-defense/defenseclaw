@@ -645,8 +645,16 @@ class NativeLocalSplunkController:
                 "Local Splunk needs an amd64 or arm64 Docker engine; use setup splunk --enterprise "
                 f"with an existing Splunk server on {engine_arch or 'unknown'} hosts"
             )
-        if self.runner.run(
-            [self.docker_path, "image", "inspect", image], timeout=10, env=environment,
+        if engine_arch in {"arm64", "aarch64"}:
+            compose = _load_yaml_mapping(self.compose_file, description="Local Splunk Compose file")
+            if compose["services"]["splunk"].get("platform") != "linux/amd64":
+                raise LocalStackError("Local Splunk on ARM64 needs --refresh-bundle to select linux/amd64")
+        cached = self.runner.run(
+            [self.docker_path, "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", image],
+            timeout=10, env=environment,
+        )
+        if (cached.returncode != 0 or cached.stdout.strip() != "linux/amd64") and self.runner.run(
+            [self.docker_path, "image", "inspect", "--platform", "linux/amd64", image], timeout=10, env=environment,
         ).returncode != 0:
             try:
                 pulled = self.runner.run(
@@ -673,7 +681,7 @@ class NativeLocalSplunkController:
             )
             try:
                 emulation = self.runner.run(
-                    [self.docker_path, "run", "--rm", "--network", "none", "--platform", "linux/amd64",
+                    [self.docker_path, "run", "--rm", "--pull=never", "--network", "none", "--platform", "linux/amd64",
                      "--entrypoint", "/bin/true", image],
                     timeout=30, env=environment,
                 )
@@ -880,8 +888,10 @@ class NativeLocalSplunkController:
         s3_export: bool = False,
         overrides: Mapping[str, str] | None = None,
         emit_startup_telemetry: bool = True,
+        image_preflighted: bool = False,
     ) -> tuple[NativeSplunkContract, set[str]]:
-        self.verify_splunk_image()
+        if not image_preflighted:
+            self.verify_splunk_image()
         before = self._project_container_ids()
         try:
             self._checked(
@@ -1274,6 +1284,7 @@ def start_native_local_splunk(
         )
         controller.verify_container_ownership()
         contract, created_ids = controller.up(
+            image_preflighted=True,
             timeout=timeout,
             s3_export=s3_export,
             overrides=overrides,
