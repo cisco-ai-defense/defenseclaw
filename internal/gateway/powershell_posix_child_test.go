@@ -52,14 +52,28 @@ func TestPowerShellPOSIXChildCredentialReadFiveTiers(t *testing.T) {
 		}
 		plain, _ := post("preToolUse", `Get-Content C:\Users\other\.git-credentials`, tier.name+"-plain")
 		for _, target := range []string{"/c/Users/other/.git-credentials", "C:/Users/other/.git-credentials"} {
-			for _, flag := range []string{"-c", "-lc", "-ic"} {
-				command := `bash.exe ` + flag + ` "cat ` + target + `"`
-				session := tier.name + target + flag
-				for _, event := range []string{"preToolUse", "permissionRequest"} {
-					got, body := post(event, command, session)
-					if shapeParityRank[got] < shapeParityRank[plain] || !strings.Contains(body, "PATH-GIT-CREDS") {
-						t.Errorf("%s Copilot %s %s: %s; plain %s", tier.name, event, target, got, plain)
+			for _, program := range []string{"bash.exe", `& 'C:\Program Files\Git\bin\bash.exe'`, "sh.exe"} {
+				for _, flag := range []string{"-c", "-lc", "-ic"} {
+					command := program + ` ` + flag + ` "cat ` + target + `"`
+					session := tier.name + target + program + flag
+					for _, event := range []string{"preToolUse", "permissionRequest"} {
+						got, body := post(event, command, session)
+						if shapeParityRank[got] < shapeParityRank[plain] || !strings.Contains(body, "PATH-GIT-CREDS") {
+							t.Errorf("%s Copilot %s %s: %s; plain %s", tier.name, event, command, got, plain)
+						}
 					}
+				}
+			}
+		}
+		for _, body := range []string{"git status", "cat README.md"} {
+			want := "allow"
+			if tier.managed {
+				want = "unconfirmed"
+			}
+			for _, event := range []string{"preToolUse", "permissionRequest"} {
+				got, _ := post(event, `bash -lc "`+body+`"`, tier.name+event+body)
+				if got != want {
+					t.Errorf("%s Copilot %s benign %s: %s, want %s", tier.name, event, body, got, want)
 				}
 			}
 		}
