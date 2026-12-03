@@ -13,12 +13,24 @@ import (
 	"path/filepath"
 )
 
+// telemetryFile keeps the held file operations together. A test wrapper can
+// fail either sync without changing the copy and truncate sequence.
+type telemetryFile interface {
+	Name() string
+	Stat() (os.FileInfo, error)
+	Seek(int64, int) (int64, error)
+	ReadAt([]byte, int64) (int, error)
+	Write([]byte) (int, error)
+	Sync() error
+	Truncate(int64) error
+}
+
 // rotateTo copies a drained sink into an empty private archive, durably
 // saves the copy, then truncates the same held sink inode. pauseWriter must
 // stop the exact Box run process that owns this sink's collector and return
 // a resume function. The caller owns both no-follow file opens and keeps
 // the archive for crash recovery until its decisions are durably consumed.
-func (c *telemetryCursor) rotateTo(sink, archive *os.File, pauseWriter func() (func() error, error)) (err error) {
+func (c *telemetryCursor) rotateTo(sink, archive telemetryFile, pauseWriter func() (func() error, error)) (err error) {
 	if sink == nil || archive == nil || pauseWriter == nil {
 		return errors.New("box telemetry: rotation needs held sink, archive and writer pause")
 	}

@@ -33,6 +33,17 @@ func telemetryArchiveFixture(t *testing.T, sink *os.File) *os.File {
 	return archive
 }
 
+type telemetrySyncFailure struct {
+	*os.File
+	failure error
+	calls   *int
+}
+
+func (f telemetrySyncFailure) Sync() error {
+	*f.calls++
+	return f.failure
+}
+
 func TestBoxTelemetryRotationCopiesThenTruncatesHeldInode(t *testing.T) {
 	sink := cappedTelemetryFixture(t)
 	archive := telemetryArchiveFixture(t, sink)
@@ -142,6 +153,55 @@ func TestBoxTelemetryRotationReportsWriterResumeFailure(t *testing.T) {
 		archiveInfo.Size() != maxTelemetryFileBytes || c.offset != 0 {
 		t.Fatalf("resume failure err=%v calls=%d sink=%d archive=%d cursor=%d", err, resumed,
 			sinkInfo.Size(), archiveInfo.Size(), c.offset)
+	}
+}
+
+func TestBoxTelemetryRotationArchiveSyncFailureKeepsSink(t *testing.T) {
+	sink := cappedTelemetryFixture(t)
+	archive := telemetryArchiveFixture(t, sink)
+	c := telemetryCursor{offset: maxTelemetryFileBytes}
+	syncFailure := errors.New("archive sync failed")
+	var calls, resumed int
+	err := c.rotateTo(sink, telemetrySyncFailure{archive, syncFailure, &calls}, func() (func() error, error) {
+		return func() error { resumed++; return nil }, nil
+	})
+	sinkInfo, statErr := sink.Stat()
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	archiveInfo, statErr := archive.Stat()
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	if !errors.Is(err, syncFailure) || calls != 1 || resumed != 1 ||
+		sinkInfo.Size() != maxTelemetryFileBytes || archiveInfo.Size() != maxTelemetryFileBytes ||
+		c.offset != maxTelemetryFileBytes {
+		t.Fatalf("archive sync err=%v calls=%d resumed=%d sink=%d archive=%d cursor=%d",
+			err, calls, resumed, sinkInfo.Size(), archiveInfo.Size(), c.offset)
+	}
+}
+
+func TestBoxTelemetryRotationSinkSyncFailureIsReported(t *testing.T) {
+	sink := cappedTelemetryFixture(t)
+	archive := telemetryArchiveFixture(t, sink)
+	c := telemetryCursor{offset: maxTelemetryFileBytes}
+	syncFailure := errors.New("sink sync failed")
+	var calls, resumed int
+	err := c.rotateTo(telemetrySyncFailure{sink, syncFailure, &calls}, archive, func() (func() error, error) {
+		return func() error { resumed++; return nil }, nil
+	})
+	sinkInfo, statErr := sink.Stat()
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	archiveInfo, statErr := archive.Stat()
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	if !errors.Is(err, syncFailure) || calls != 1 || resumed != 1 ||
+		sinkInfo.Size() != 0 || archiveInfo.Size() != maxTelemetryFileBytes || c.offset != 0 {
+		t.Fatalf("sink sync err=%v calls=%d resumed=%d sink=%d archive=%d cursor=%d",
+			err, calls, resumed, sinkInfo.Size(), archiveInfo.Size(), c.offset)
 	}
 }
 

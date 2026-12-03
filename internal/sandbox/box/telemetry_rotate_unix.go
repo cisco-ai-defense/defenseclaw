@@ -18,7 +18,7 @@ import (
 // syncTelemetryArchiveDirectory proves the archive still has a private,
 // no-follow directory entry for this held inode, then durably publishes
 // that entry before rotation can truncate the source.
-func syncTelemetryArchiveDirectory(archive *os.File) error {
+func syncTelemetryArchiveDirectory(archive telemetryFile) error {
 	path := archive.Name()
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return errors.New("box telemetry: archive needs a clean absolute path")
