@@ -124,6 +124,10 @@ func CompileFiles(eff *packs.Effective, plan FilePlan) (FilePolicy, error) {
 			strconv.Quote(id), effect, actions, condition)
 	}
 	readRoots := append(slices.Clone(roots), plan.ReadOnly...)
+	// Hosted shell programs commonly redirect to the virtual null device.
+	// This grants that one device path, not any host filesystem tree.
+	add("dev_null", "permit", `in [Box::Action::"fs:read", Box::Action::"fs:write"]`,
+		`context.input.path == "/dev/null"`)
 	for i, p := range readRoots {
 		add(fmt.Sprintf("file_read_%d", i), "permit", `== Box::Action::"fs:read"`,
 			pathWithin(plan.OperatorHome, p))

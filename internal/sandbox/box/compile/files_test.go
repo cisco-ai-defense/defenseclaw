@@ -76,6 +76,9 @@ func TestCompileFilesEnforcesMasksAndProtectedPathsInBothLayers(t *testing.T) {
 		t.Fatal("absent protected directory was not prepared for native deny_write")
 	}
 	for _, want := range []string{
+		`@id("dev_null")
+permit (principal, action in [Box::Action::"fs:read", Box::Action::"fs:write"], resource)
+when { context.input.path == "/dev/null" };`,
 		`@id("mask_0")
 forbid (principal, action in [Box::Action::"fs:read", Box::Action::"fs:write", Box::Action::"fs:delete", Box::Action::"fs:move"]`,
 		`context.input.path == "~/project/secret.env"`,
