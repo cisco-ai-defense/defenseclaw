@@ -118,7 +118,7 @@ func writeJournal(path string, state journal) error {
 	if err != nil {
 		return err
 	}
-	return cfgtxn.WriteFileDurable(path, append(raw, '\n'), 0o600)
+	return cfgtxn.WriteFileDurablePublished(path, append(raw, '\n'), 0o600, safefile.ProtectFile)
 }
 
 func readJournal(path, configPath, sandboxDir string) (journal, bool, error) {
@@ -224,13 +224,6 @@ func privateSetupRoot(sandboxDir string) error {
 	for _, path := range []string{filepath.Dir(sandboxDir), sandboxDir} {
 		if err := safefile.ValidatePrivateDirectory(path); err != nil {
 			return fmt.Errorf("box setup: recovery directory is not private: %w", err)
-		}
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		if info.Mode().Perm()&0o077 != 0 {
-			return fmt.Errorf("box setup: recovery directory is not private: %s", path)
 		}
 	}
 	return nil
@@ -377,7 +370,7 @@ func Apply(ctx context.Context, in Input) (err error) {
 		return errors.New("box setup: verified stage must be a direct sandbox child")
 	}
 	parentInfo, err := os.Lstat(sandboxDir)
-	if err != nil || !parentInfo.IsDir() || parentInfo.Mode()&os.ModeSymlink != 0 || parentInfo.Mode().Perm()&0o077 != 0 {
+	if err != nil || !parentInfo.IsDir() || parentInfo.Mode()&os.ModeSymlink != 0 {
 		return errors.New("box setup: sandbox directory is not private")
 	}
 	info, err := os.Lstat(stageDir)

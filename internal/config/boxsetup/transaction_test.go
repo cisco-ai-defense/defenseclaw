@@ -27,6 +27,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/config/internal/cfgtxn"
+	"github.com/defenseclaw/defenseclaw/internal/safefile"
 )
 
 const sourceV9 = "config_version: 9\nopenshell:\n  enabled: false\n  pack: balanced\n"
@@ -39,6 +40,11 @@ func setupInput(t *testing.T, prior bool) Input {
 	sandboxDir := filepath.Join(dataDir, "sandbox")
 	if err := os.MkdirAll(sandboxDir, 0o700); err != nil {
 		t.Fatal(err)
+	}
+	for _, path := range []string{dataDir, sandboxDir} {
+		if err := safefile.ProtectDirectory(path); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.WriteFile(configPath, []byte(sourceV9), 0o640); err != nil {
 		t.Fatal(err)
@@ -146,6 +152,7 @@ func TestBoxSetupFailedWriteRestoresV9(t *testing.T) {
 		for _, phase := range []string{"journal", "backup", "record", "config", "binary"} {
 			t.Run(phase+map[bool]string{false: "-fresh", true: "-prior"}[prior], func(t *testing.T) {
 				in := setupInput(t, prior)
+				var applyErr error
 				in.afterPhase = func(at string) error {
 					if at == phase {
 						return errors.New("injected setup failure")
@@ -175,10 +182,10 @@ func TestBoxSetupCrashRecovery(t *testing.T) {
 				func() {
 					defer func() {
 						if recover() == nil {
-							t.Error("crash injection did not run")
+							t.Errorf("crash injection did not run: Apply returned %v", applyErr)
 						}
 					}()
-					_ = Apply(context.Background(), in)
+					applyErr = Apply(context.Background(), in)
 				}()
 				if recovered, err := Recover(context.Background(), in); err != nil || !recovered {
 					t.Fatalf("recovery after %s: %v", phase, err)

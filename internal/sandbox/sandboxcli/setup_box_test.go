@@ -30,6 +30,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/safefile"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/install"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
@@ -204,6 +205,11 @@ func TestBoxSetupRecoversInterruptedWriteBeforePlatformRefusal(t *testing.T) {
 	if err := os.MkdirAll(sandboxDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	for _, path := range []string{dataDir, sandboxDir} {
+		if err := safefile.ProtectDirectory(path); err != nil {
+			t.Fatal(err)
+		}
+	}
 	configPath := filepath.Join(root, "config.yaml")
 	prior := []byte("config_version: 9\nopenshell:\n  enabled: false\n")
 	if err := os.WriteFile(configPath, []byte("interrupted Box setup\n"), 0o600); err != nil {
@@ -240,6 +246,9 @@ func TestBoxSetupRecoversInterruptedWriteBeforePlatformRefusal(t *testing.T) {
 	}
 	journalPath := filepath.Join(sandboxDir, ".box-setup-recovery.json")
 	if err := os.WriteFile(journalPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := safefile.ProtectFile(journalPath); err != nil {
 		t.Fatal(err)
 	}
 	cfg := config.DefaultConfig()

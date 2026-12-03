@@ -26,6 +26,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/config/internal/cfgtxn"
+	"github.com/defenseclaw/defenseclaw/internal/safefile"
 )
 
 func seedRecoveryJournal(t *testing.T, in Input, prior []byte) string {
@@ -51,6 +52,9 @@ func TestBoxSetupRecoveryRejectsIncompleteJournalWithoutChangingConfig(t *testin
 	}
 	journalPath := filepath.Join(in.DataDir, "sandbox", journalName)
 	if err := os.WriteFile(journalPath, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := safefile.ProtectFile(journalPath); err != nil {
 		t.Fatal(err)
 	}
 	recovered, recoverErr := Recover(context.Background(), in)
@@ -139,6 +143,9 @@ func TestBoxSetupRecoveryRejectsMissingSavedStateWithoutChangingPriorFiles(t *te
 			}
 			journalPath := filepath.Join(in.DataDir, "sandbox", journalName)
 			if err := os.WriteFile(journalPath, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := safefile.ProtectFile(journalPath); err != nil {
 				t.Fatal(err)
 			}
 			recovered, err := Recover(context.Background(), in)
