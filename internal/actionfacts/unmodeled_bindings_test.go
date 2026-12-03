@@ -164,6 +164,8 @@ func TestSimpleUnmodeledBindingNeighbors(t *testing.T) {
 		{"array-name-fixed-element", "T9", `a=("$USER"); read -ra b <<< "x ${a[0]}"; b=ordinary; ` + state(`${b[1]}`)},
 		{"later-copy-source", "T9", `a=("$USER"); x=${a[0]}; x=ordinary; g() { w=$x; ` + state(`$w`) + `; }; h() { x=$y; }; y=${a[0]}; h; g`},
 		{"loop-source-on-next-iteration", "T9", `a=("$USER"); x=${a[0]}; x=ordinary; for i in 1 2 3; do w=$x; x=$y; y=${a[0]}; done; ` + state(`$w`)},
+		{"function-loop-copy-then-fixed", "T9", `f() { for i in 1 2; do u=${a[0]}; done; }; a=("$USER"); f; u=ordinary; ` + state(`$u`)},
+		{"deep-reverse-copy-chain", "T9", `f11() { ` + state(`$u11`) + `; }; f10() { u11=$u10; f11; }; f9() { u10=$u9; f10; }; f8() { u9=$u8; f9; }; f7() { u8=$u7; f8; }; f6() { u7=$u6; f7; }; f5() { u6=$u5; f6; }; f4() { u5=$u4; f5; }; f3() { u4=$u3; f4; }; f2() { u3=$u2; f3; }; f1() { u2=$u1; f2; }; a=("$USER"); u1=${a[0]}; f1`},
 		{"prefix-fixed-is-local", "T9", `a=("$USER"); u=${a[0]}; u=ordinary echo done; ` + state(`$u`)},
 		{"fixed-after-write", "T9", `a=("$USER"); u=${a[0]}; ` + state(`$u`) + `; u=ordinary`},
 		{"uncalled-function-reassignment", "T9", `a=("$USER"); u=${a[0]}; f() { u=ordinary; }; ` + state(`$u`)},
@@ -203,6 +205,41 @@ func TestSimpleUnmodeledBindingNeighbors(t *testing.T) {
 		{"read-fd3", "T9", `a=("$USER"); read -r u <&3 3< <(printf %s "${a[0]}"); ` + state(`$u`)},
 		{"exec-fd3-read", "T9", `a=("$USER"); exec 3< <(printf %s "${a[0]}"); read -r -u 3 u; ` + state(`$u`)},
 		{"zsh-pipe-read", "T9", `zsh -c 'a=("$USER" x); print -r -- ${a[1]} | read -r u; ` + state(`$u`) + `'`},
+		{"trap-function-read", "T9", `a=("$USER"); u=${a[0]}; f() { ` + state(`$u`) + `; }; trap f EXIT`},
+		{"variable-function-read", "T9", `a=("$USER"); u=${a[0]}; f() { ` + state(`$u`) + `; }; n=f; $n`},
+		{"eval-copy-after-fixed", "T9", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; eval f; ` + state(`$u`)},
+		{"trap-copy-after-fixed", "T9", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; trap f DEBUG; ` + state(`$u`)},
+		{"variable-copy-after-fixed", "T9", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; n=f; $n; ` + state(`$u`)},
+		{"fixed-after-only-call", "", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; ` + state(`$u`)},
+		{"heredoc-expands-before-fixed", "T9", "a=(\"$USER\"); u=${a[0]}; read -r v <<EOF; u=ordinary\n$u\nEOF\n" + state(`$v`)},
+		{"heredoc-script-expands-before-fixed", "T9", "a=(\"$USER\"); u=${a[0]}; bash <<EOF; u=ordinary\n" + state(`$u`) + "\nEOF"},
+		{"nameref-element", "T9", `a=("$USER"); declare -n u='a[0]'; ` + state(`$u`)},
+		{"alias-writer", "T9", "shopt -s expand_aliases\nalias w='sed -i s/a/b/'\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml"},
+		{"function-writer-argument", "T9", `w() { sed -i s/a/b/ "$1"; }; a=("$USER"); w /r/${a[0]}/.defenseclaw/config.yaml`},
+		{"eval-writer-argument", "T9", `a=("$USER"); eval "sed -i s/a/b/ /r/${a[0]}/.defenseclaw/config.yaml"`},
+		{"zsh-long-options-stdin", "T9", "zsh --login --no-rcs --interactive <<'EOF'\na=(\"$USER\")\n" + state(`${a[1]}`) + "\nEOF"},
+		{"zsh-forced-stdin-with-argument", "T9", "zsh -s -- x <<'EOF'\na=(\"$USER\")\n" + state(`${a[1]}`) + "\nEOF"},
+		{"sh-login-stdin", "T9", "sh --login <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"zsh-attached-option-stdin", "T9", "zsh -onoclobber <<'EOF'\na=(\"$USER\")\n" + state(`${a[1]}`) + "\nEOF"},
+		{"sudo-shell", "T9", `sudo bash -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"doas-shell", "T9", `doas bash -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"setsid-shell", "T9", `setsid bash -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"exec-renamed-shell", "T9", `exec -a x bash -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"exec-login-shell", "T9", `exec -l bash -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"busybox-shell", "T9", `busybox sh -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"source-fd-zero", "T9", "source /dev/fd/0 <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"bash-command-sources-stdin", "T9", "bash -c 'source /dev/stdin' <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"zsh-stdin-path", "T9", "zsh /dev/stdin <<'EOF'\na=(\"$USER\")\n" + state(`${a[1]}`) + "\nEOF"},
+		{"variable-eval-script", "T9", `s='a=("$USER"); ` + state(`${a[0]}`) + `'; eval "$s"`},
+		{"echo-escape-pipe-script", "T9", "echo -e 'a=(\"$USER\")\\n" + state(`${a[0]}`) + "' | bash"},
+		{"command-substitution-script", "T9", `bash -c "$(printf %s 'a=("$USER"); ` + state(`${a[0]}`) + `')"`},
+		{"subshell-inherited-read", "T9", `a=("$USER"); ( read -r u; ` + state(`$u`) + ` ) <<< "${a[0]}"`},
+		{"if-inherited-read", "T9", `a=("$USER"); if read -r u; then ` + state(`$u`) + `; fi <<< "${a[0]}"`},
+		{"exec-stdin-read", "T9", `a=("$USER"); exec < <(printf %s "${a[0]}"); read -r u; ` + state(`$u`)},
+		{"exec-named-fd-read", "T9", `a=("$USER"); exec {fd}< <(printf %s "${a[0]}"); read -r -u "$fd" u; ` + state(`$u`)},
+		{"three-stage-read", "T9", `a=("$USER"); printf %s "${a[0]}" | cat | { read -r u; ` + state(`$u`) + `; }`},
+		{"zsh-print-pipe-read", "T9", `zsh -c 'a=("$USER" x); print ${a[1]} | read u; ` + state(`$u`) + `'`},
+		{"read-ordinary-twin", "", `a=("$USER"); { read -r u; } <<< ordinary; ` + state(`$u`)},
 		{"pipe-benign", "", `printf "%s\n" 'echo hi > out/x.txt' | bash`},
 		{"source-benign", "", `source <(printf "%s\n" 'echo hi > out/x.txt')`},
 	}
@@ -233,5 +270,22 @@ func TestUnmodeledBindingExecFDIntegration(t *testing.T) {
 		if !found {
 			t.Errorf("missing unresolved-body marker for Command=%t", input.Command != "")
 		}
+	}
+}
+
+func TestUnmodeledBindingSyntaxTailArgs(t *testing.T) {
+	command := `a=("$USER"); sed -i s/a/b/ /r/${a[0]}/.defenseclaw/config.yaml; bash -c 'fi'`
+	args, err := json.Marshal(map[string]string{"command": command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := Input{Tool: "Bash", Args: args, CWD: "/r/work", ActiveHome: "/r/home"}
+	var syntaxTail, unresolved bool
+	for _, reading := range SimpleCommands(input, Analyze(input)) {
+		syntaxTail = syntaxTail || reading.EvaluationFailure == EvaluationFailureSyntax
+		unresolved = unresolved || reading.EvaluationFailure == EvaluationFailureUnresolvedBody
+	}
+	if !syntaxTail || !unresolved {
+		t.Errorf("syntax tail must keep the unmodeled binding: syntax=%t unresolved=%t", syntaxTail, unresolved)
 	}
 }

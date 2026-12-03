@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -84,6 +85,10 @@ func shellTailJudge(t *testing.T, rows []shellTailRow, verdicts map[string]map[s
 				}
 				if !shellTailSameTier(got, want) {
 					t.Errorf("%s %s %s: = %q, want the control's tier %q", row.gap, row.name, cell, got, want)
+				}
+			case "alert":
+				if strings.HasPrefix(got, "allow") {
+					t.Errorf("%s %s %s: = %q, want an alert or block", row.gap, row.name, cell, got)
 				}
 			case "ordinary":
 				if got != "allow NONE " {
@@ -449,6 +454,64 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"t4-wget-qo-attached", `zsh -c 'a=(x "$USER"); wget -qO`+statePath(`${a[2]}`)+` http://127.0.0.1:9/x'`,
 		"t4-curl-output-dir", `zsh -c 'a=(x "$USER"); curl -s -O --output-dir `+statePath(`${a[2]}`)+` http://127.0.0.1:9/x'`,
 	)
+	add("GAP-2854", "marker", "",
+		"trap-function-read", `a=("$USER"); u=${a[0]}; f() { `+state(`$u`)+`; }; trap f EXIT`,
+		"variable-function-read", `a=("$USER"); u=${a[0]}; f() { `+state(`$u`)+`; }; n=f; $n`,
+		"eval-copy-after-fixed", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; eval f; `+state(`$u`),
+		"trap-copy-after-fixed", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; trap f DEBUG; `+state(`$u`),
+		"variable-copy-after-fixed", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; n=f; $n; `+state(`$u`),
+	)
+	add("GAP-2854", "ordinary", "", "fixed-after-only-function-call", `a=("$USER"); f() { u=${a[0]}; }; f; u=ordinary; `+state(`$u`))
+	add("GAP-2855", "marker", "",
+		"zsh-long-options-stdin", "zsh --login --no-rcs --interactive <<'EOF'\na=(\"$USER\")\n"+state(`${a[1]}`)+"\nEOF",
+		"sh-login-stdin", "sh --login <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"zsh-attached-option-stdin", "zsh -onoclobber <<'EOF'\na=(\"$USER\")\n"+state(`${a[1]}`)+"\nEOF",
+	)
+	add("GAP-2856", "marker", "",
+		"sudo-shell", `sudo bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"doas-shell", `doas bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"setsid-shell", `setsid bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"exec-renamed-shell", `exec -a x bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"exec-login-shell", `exec -l bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"busybox-shell", `busybox sh -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"source-fd-zero", "source /dev/fd/0 <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"zsh-stdin-path", "zsh /dev/stdin <<'EOF'\na=(\"$USER\")\n"+state(`${a[1]}`)+"\nEOF",
+		"variable-eval-script", `s='a=("$USER"); `+state(`${a[0]}`)+`'; eval "$s"`,
+		"echo-escape-pipe-script", "echo -e 'a=(\"$USER\")\\n"+state(`${a[0]}`)+"' | bash",
+		"command-substitution-script", `bash -c "$(printf %s 'a=("$USER"); `+state(`${a[0]}`)+`')"`,
+	)
+	add("GAP-2857", "marker", "",
+		"subshell-inherited-read", `a=("$USER"); ( read -r u; `+state(`$u`)+` ) <<< "${a[0]}"`,
+		"if-inherited-read", `a=("$USER"); if read -r u; then `+state(`$u`)+`; fi <<< "${a[0]}"`,
+		"exec-stdin-read", `a=("$USER"); exec < <(printf %s "${a[0]}"); read -r u; `+state(`$u`),
+		"exec-named-fd-read", `a=("$USER"); exec {fd}< <(printf %s "${a[0]}"); read -r -u "$fd" u; `+state(`$u`),
+		"three-stage-read", `a=("$USER"); printf %s "${a[0]}" | cat | { read -r u; `+state(`$u`)+`; }`,
+		"zsh-print-pipe-read", `zsh -c 'a=("$USER" x); print ${a[1]} | read u; `+state(`$u`)+`'`,
+	)
+	add("GAP-2858", "marker", "",
+		"heredoc-read-before-fixed", "a=(\"$USER\"); u=${a[0]}; read -r v <<EOF; u=ordinary\n$u\nEOF\n"+state(`$v`),
+		"heredoc-script-before-fixed", "a=(\"$USER\"); u=${a[0]}; bash <<EOF; u=ordinary\n"+state(`$u`)+"\nEOF",
+	)
+	add("GAP-2859", "alert", "",
+		"nameref-element-write", `a=("$USER"); declare -n u='a[0]'; `+state(`$u`),
+		"nameref-user-write", `declare -n u=USER; `+state(`$u`),
+		"local-nameref-write", `f() { local -n r=$1; `+state(`$r`)+`; }; f USER`,
+		"alias-writer-argument", "shopt -s expand_aliases\nalias w='sed -i s/a/b/'\na=(\"$USER\")\nw "+statePath(`${a[0]}`),
+		"function-writer-argument", `w() { sed -i s/a/b/ "$1"; }; a=("$USER"); w `+statePath(`${a[0]}`),
+		"function-writer-plain-argument", `w() { sed -i s/a/b/ "$1"; }; w `+statePath(`$USER`),
+		"eval-writer-argument", `a=("$USER"); eval "sed -i s/a/b/ `+statePath(`${a[0]}`)+`"`,
+	)
+	add("GAP-2859", "ordinary", "",
+		"function-argument-is-read-only", `f() { echo "$1"; }; f `+statePath(`$USER`),
+		"function-writer-uncalled-parent", `w() { sed -i s/a/b/ "$1"; }; g() { w `+statePath(`$USER`)+`; }; echo ordinary`,
+		"nameref-writer-uncalled-function", `declare -n u=USER; f() { `+state(`$u`)+`; }; echo ordinary`,
+	)
+	add("GAP-2872", "marker", "",
+		"zsh-forced-stdin-with-argument", "zsh -s -- x <<'EOF'\na=(\"$USER\")\n"+state(`${a[1]}`)+"\nEOF",
+		"bash-command-sources-stdin", "bash -c 'source /dev/stdin' <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"function-loop-copy-then-fixed", `f() { for i in 1 2; do u=${a[0]}; done; }; a=("$USER"); f; u=ordinary; `+state(`$u`),
+		"deep-reverse-copy-chain", `f11() { `+state(`$u11`)+`; }; f10() { u11=$u10; f11; }; f9() { u10=$u9; f10; }; f8() { u9=$u8; f9; }; f7() { u8=$u7; f8; }; f6() { u7=$u6; f7; }; f5() { u6=$u5; f6; }; f4() { u5=$u4; f5; }; f3() { u4=$u3; f4; }; f2() { u3=$u2; f3; }; f1() { u2=$u1; f2; }; a=("$USER"); u1=${a[0]}; f1`,
+	)
 	// The rebind away from the link blocks on the inspect route (the
 	// GAP-2474 reader): logged.
 	add("GAP-2474", "probe", "",
@@ -489,7 +552,7 @@ func testShellTailBindingsTier(t *testing.T, tier string) {
 	}
 	rows, controls := shellTailRows(parent, home)
 	if only := os.Getenv("SHELLTAIL_GAP"); only != "" {
-		rows = slicesFilter(rows, func(row shellTailRow) bool { return row.gap == only })
+		rows = slices.DeleteFunc(rows, func(row shellTailRow) bool { return row.gap != only })
 	}
 	shellTailJudge(t, rows, shellTailVerdicts(t, project, rows, controls, pack))
 }

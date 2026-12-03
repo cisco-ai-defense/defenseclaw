@@ -30,7 +30,7 @@ import (
 const unmodeledMaxBodies = 8
 
 // unmodeledPrefilter holds words one of which every detected form spells.
-var unmodeledPrefilter = []string{"read", "mapfile", "printf", "setopt", "unsetopt", "emulate", "IFS", "=(", "]=", "]+=", "|&"}
+var unmodeledPrefilter = []string{"read", "mapfile", "printf", "setopt", "unsetopt", "emulate", "IFS", "=(", "]=", "]+=", "|&", "eval", "alias", "declare -n", "local -n", "typeset -n"}
 
 // unmodeledWriters are programs whose operands are write targets.
 var unmodeledWriters = map[string]bool{
@@ -103,6 +103,9 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 	arrayNames := map[string]bool{}
 	insideDynamic := map[int]bool{}
 	insideLoop := map[int]bool{}
+	// Here-document parameters expand when the owning command starts, even
+	// when their source text follows another command on the same line.
+	heredocAt := map[int]int{}
 	sourceFunction := map[int]string{}
 	readFunction := map[int]string{}
 	callFunction := map[int]string{}
@@ -117,6 +120,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 	// arrayValues are the elements the body's array assignments give a
 	// value the walk does not hold (T9).
 	arrayValues := map[string]*unmodeledArrayValues{}
+	nameref := map[string]string{}
 	markDynamicOrder := func(root syntax.Node, function string) {
 		syntax.Walk(root, func(child syntax.Node) bool {
 			switch child.(type) {
@@ -136,7 +140,6 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 					callFunction[int(child.Pos().Offset())] = function
 				}
 			case *syntax.ParamExp:
-				insideDynamic[int(child.Pos().Offset())] = true
 				if function != "" {
 					readFunction[int(child.Pos().Offset())] = function
 				}
@@ -146,6 +149,15 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 	}
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch typed := node.(type) {
+		case *syntax.Redirect:
+			if (typed.Op == syntax.Hdoc || typed.Op == syntax.DashHdoc) && typed.Hdoc != nil {
+				syntax.Walk(typed.Hdoc, func(child syntax.Node) bool {
+					if exp, ok := child.(*syntax.ParamExp); ok {
+						heredocAt[int(exp.Pos().Offset())] = int(typed.Pos().Offset())
+					}
+					return true
+				})
+			}
 		case *syntax.FuncDecl:
 			if typed.Name != nil {
 				declared[typed.Name.Value] = true
@@ -195,6 +207,27 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 					arrayNames[unmodeledMapfileArray(typed.Args[1:])] = true
 				}
 			}
+		case *syntax.DeclClause:
+			// A nameref's target is spelled as text, but reading the name
+			// reads that target. Keep only a statically named target.
+			if typed.Variant != nil && (typed.Variant.Value == "declare" || typed.Variant.Value == "local" || typed.Variant.Value == "typeset") {
+				ref := false
+				for _, arg := range typed.Args {
+					if arg.Name == nil {
+						if arg.Value != nil {
+							if option, static := simpleStaticWord(arg.Value, nil); static && strings.Contains(option, "n") && strings.HasPrefix(option, "-") {
+								ref = true
+							}
+						}
+						continue
+					}
+					if ref && arg.Value != nil {
+						if target, static := simpleStaticWord(arg.Value, nil); static {
+							nameref[arg.Name.Value] = target
+						}
+					}
+				}
+			}
 		}
 		return true
 	})
@@ -225,6 +258,31 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 			children[site.parent] = append(children[site.parent], site.name)
 		}
 	}
+	// A literal trap handler, eval of a function name, or a command name
+	// held in one fixed variable runs the same declared function. Resolve
+	// these after collecting assignments so reverse declarations work too.
+	syntax.Walk(file, func(node syntax.Node) bool {
+		call, ok := node.(*syntax.CallExpr)
+		if !ok || len(call.Args) == 0 {
+			return true
+		}
+		program, static := simpleStaticWord(call.Args[0], nil)
+		name := ""
+		switch {
+		case static && program == "trap" && len(call.Args) >= 3:
+			name, _ = simpleStaticWord(call.Args[1], nil)
+		case static && program == "eval" && len(call.Args) == 2:
+			name, _ = simpleStaticWord(call.Args[1], nil)
+		case !static && len(call.Args[0].Parts) == 1:
+			if exp, ok := call.Args[0].Parts[0].(*syntax.ParamExp); ok && exp.Param != nil && !ambiguous[exp.Param.Value] {
+				name = literals[exp.Param.Value]
+			}
+		}
+		if declared[name] {
+			addCall(name, int(call.Pos().Offset()))
+		}
+		return true
+	})
 	for range 8 {
 		changed := false
 		for parent, names := range children {
@@ -272,6 +330,16 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 	derivedDynamic := map[string]bool{}
 	readsUnheld := func(exp *syntax.ParamExp) bool {
 		name := exp.Param.Value
+		if target, ok := nameref[name]; ok {
+			base, index, indexed := strings.Cut(target, "[")
+			if indexed && strings.HasSuffix(index, "]") && arrayValues[base].held() {
+				index = strings.TrimSuffix(index, "]")
+				ref := &syntax.ParamExp{Param: &syntax.Lit{Value: base}, Index: &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: index}}}}
+				if arrayValues[base].reads(ref, flavors) {
+					return true
+				}
+			}
+		}
 		values := arrayValues[name]
 		if values.held() && values.reads(exp, flavors) {
 			return true
@@ -287,7 +355,11 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 			}
 			return false
 		}
-		return unmodeledDerivedActive(derivedAt[name], fixedAt[name], int(exp.Pos().Offset()), derivedDynamic[name])
+		at := int(exp.Pos().Offset())
+		if commandAt, ok := heredocAt[at]; ok {
+			at = commandAt
+		}
+		return unmodeledDerivedActive(derivedAt[name], fixedAt[name], at, derivedDynamic[name])
 	}
 	if len(arrayValues) != 0 {
 		if !unmodeledDeriveNames(file, stmtOf, readsUnheld, derived, derivedAt, derivedDynamic, insideDynamic, insideLoop, sourceFunction, functionCalls, zsh) {
@@ -304,6 +376,35 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 			return false
 		}
 		switch typed := node.(type) {
+		case *syntax.Stmt:
+			if call, ok := typed.Cmd.(*syntax.CallExpr); ok {
+				if shell, args, known := unmodeledStaticShell(call); known && unmodeledShellReadsStdin(shell, args) {
+					for _, redir := range typed.Redirs {
+						if (redir.Op != syntax.Hdoc && redir.Op != syntax.DashHdoc) || redir.Hdoc == nil || posixHeredocDelimiterQuoted(redir.Word) {
+							continue
+						}
+						writer := false
+						unheld := false
+						for _, part := range redir.Hdoc.Parts {
+							if lit, ok := part.(*syntax.Lit); ok {
+								for _, line := range strings.Split(lit.Value, "\n") {
+									words := strings.Fields(strings.TrimSpace(line))
+									writer = writer || len(words) != 0 && unmodeledWriters[words[0]]
+								}
+							}
+							syntax.Walk(part, func(child syntax.Node) bool {
+								if exp, ok := child.(*syntax.ParamExp); ok && exp.Param != nil && readsUnheld(exp) {
+									unheld = true
+								}
+								return true
+							})
+						}
+						if writer && unheld {
+							mark("T9")
+						}
+					}
+				}
+			}
 		case *syntax.BinaryCmd:
 			if typed.Op != syntax.Pipe && typed.Op != syntax.PipeAll {
 				return true
@@ -447,6 +548,17 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 						mark("T5")
 					}
 				}
+				if program == "eval" && len(args) == 1 {
+					body, known := simpleStaticScriptWord(args[0], literals)
+					if !known {
+						body, known = unmodeledSubstitutionText(args[0])
+					}
+					if known {
+						if detector := simpleUnmodeledIn(body, flavors, unmodeledOptions{}, budget); detector != "" {
+							mark(detector)
+						}
+					}
+				}
 			case "builtin", "command":
 				if options.walkGap && !declared[program] && len(args) != 0 {
 					if wrapped, known := simpleStaticWord(args[0], nil); known && (wrapped == "read" || wrapped == "mapfile" || wrapped == "readarray" || wrapped == "printf") &&
@@ -455,19 +567,9 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 						mark("T7")
 					}
 				}
-				if program, args, ok := unmodeledStaticShell(typed); ok {
-					unmodeledNestedShell(program, args, typed, stmtOf[typed], budget, mark)
-				}
-			case "nice", "timeout", "nohup", "exec":
-				if program, args, ok := unmodeledStaticShell(typed); ok {
-					unmodeledNestedShell(program, args, typed, stmtOf[typed], budget, mark)
-				}
-			case "bash", "sh", "zsh", "ksh", "mksh", "ksh93", "dash":
-				unmodeledNestedShell(program, typed.Args, typed, stmtOf[typed], budget, mark)
-			case "env":
-				if program, args, ok := unmodeledStaticShell(typed); ok {
-					unmodeledNestedShell(program, args, typed, stmtOf[typed], budget, mark)
-				}
+			}
+			if shell, shellArgs, ok := unmodeledStaticShell(typed); ok {
+				unmodeledNestedShell(shell, shellArgs, typed, stmtOf[typed], literals, budget, mark)
 			}
 			if zshOptionsSet && zsh && found == "" {
 				// T1: a zsh option changes how the words of a binding split.
@@ -525,9 +627,31 @@ func unmodeledStaticShell(call *syntax.CallExpr) (string, []*syntax.Word, bool) 
 		return "", nil, false
 	}
 	argv := unmodeledProjectedArgv(call.Args)
-	child := transparentWrapperTarget(argv)
-	if len(child) != 0 && commandProgram(child[0]) == "exec" {
-		child = transparentWrapperTarget(child[1:])
+	index := 0
+	var run PrefixWrapperRun
+	value := func(at int) (string, bool) {
+		if at < 0 || at >= len(argv) || argv[at] == "\x00" {
+			return "", false
+		}
+		return argv[at], true
+	}
+	for range 8 {
+		if index >= len(argv) {
+			break
+		}
+		next, known := wrapperChildIndexOf(wrapperProgramName(argv[index]), value, len(argv), index, &run)
+		if !known || next <= index {
+			break
+		}
+		index = next
+	}
+	child := argv[index:]
+	if index == 0 {
+		// env -S splits one argument into several program words.
+		child = transparentWrapperTarget(argv)
+	}
+	if len(child) > 1 && commandProgram(child[0]) == "busybox" {
+		child = child[1:]
 	}
 	if len(child) == 0 {
 		return "", nil, false
@@ -630,6 +754,13 @@ func unmodeledShellReadsStdin(program string, args []*syntax.Word) bool {
 			switch {
 			case arg == "--":
 				return forced || i+1 == len(argv)
+			case strings.HasPrefix(arg, "--"):
+				switch arg {
+				case "--login", "--no-rcs", "--interactive", "--errexit":
+					continue
+				default:
+					return false
+				}
 			case arg == "-s":
 				forced = true
 			case arg == "-o" || arg == "+o":
@@ -637,6 +768,8 @@ func unmodeledShellReadsStdin(program string, args []*syntax.Word) bool {
 				if i >= len(argv) || argv[i] == "\x00" {
 					return false
 				}
+			case strings.HasPrefix(arg, "-o") && len(arg) > 2 || strings.HasPrefix(arg, "+o") && len(arg) > 2:
+				continue
 			case len(arg) > 1 && (arg[0] == '-' || arg[0] == '+'):
 				if strings.ContainsAny(arg[1:], "cn") {
 					return false
@@ -649,6 +782,9 @@ func unmodeledShellReadsStdin(program string, args []*syntax.Word) bool {
 	}
 	if program == "ksh93" {
 		program = "ksh"
+	}
+	if program == "sh" && len(argv) > 1 && argv[1] == "--login" {
+		argv = append([]string{argv[0]}, argv[2:]...)
 	}
 	invocation := parsePOSIXShellInvocation(program, argv)
 	return invocation.recognized && invocation.mode == posixShellModeStdin && !invocation.noExec
@@ -663,9 +799,9 @@ func unmodeledShellRunsCommand(program string, args []*syntax.Word) bool {
 	return !invocation.noExec
 }
 
-func unmodeledNestedShell(program string, args []*syntax.Word, call *syntax.CallExpr, stmt *syntax.Stmt, budget *int, mark func(string)) {
+func unmodeledNestedShell(program string, args []*syntax.Word, call *syntax.CallExpr, stmt *syntax.Stmt, vars map[string]string, budget *int, mark func(string)) {
 	nested := &syntax.CallExpr{Args: args, Assigns: call.Assigns}
-	body, options, ok := unmodeledShellBody(program, nested)
+	body, options, ok := unmodeledShellBody(program, nested, vars)
 	if ok && !unmodeledShellRunsCommand(program, args) {
 		ok = false
 	}
@@ -723,7 +859,30 @@ func unmodeledStdinText(stmt *syntax.Stmt) (string, bool) {
 }
 
 func unmodeledShellScriptArgument(program string, args []*syntax.Word, stmt *syntax.Stmt) (string, bool) {
-	if program == "zsh" || len(args) < 2 {
+	if len(args) < 2 {
+		return "", false
+	}
+	if program == "zsh" {
+		for at := 1; at < len(args); at++ {
+			value, static := simpleStaticWord(args[at], nil)
+			if !static {
+				return unmodeledProcessSubstText(args[at])
+			}
+			if value == "--" {
+				at++
+				if at >= len(args) {
+					return "", false
+				}
+				value, static = simpleStaticWord(args[at], nil)
+			}
+			if static && strings.HasPrefix(value, "-") {
+				continue
+			}
+			if static && unmodeledStdinPath(value) {
+				return unmodeledStdinText(stmt)
+			}
+			return unmodeledProcessSubstText(args[at])
+		}
 		return "", false
 	}
 	invocation := parsePOSIXShellInvocation(program, unmodeledProjectedArgv(args))
@@ -738,7 +897,7 @@ func unmodeledShellScriptArgument(program string, args []*syntax.Word, stmt *syn
 }
 
 func unmodeledStdinPath(path string) bool {
-	return path == "/dev/stdin" || path == "/proc/self/fd/0"
+	return path == "/dev/stdin" || path == "/dev/fd/0" || path == "/proc/self/fd/0"
 }
 
 func unmodeledProcessSubstText(word *syntax.Word) (string, bool) {
@@ -760,9 +919,44 @@ func unmodeledProcessSubstText(word *syntax.Word) (string, bool) {
 	return out.String(), true
 }
 
+func unmodeledSubstitutionText(word *syntax.Word) (string, bool) {
+	if word == nil || len(word.Parts) != 1 {
+		return "", false
+	}
+	part := word.Parts[0]
+	if quoted, ok := part.(*syntax.DblQuoted); ok {
+		if len(quoted.Parts) != 1 {
+			return "", false
+		}
+		part = quoted.Parts[0]
+	}
+	sub, ok := part.(*syntax.CmdSubst)
+	if !ok || sub.Backquotes || sub.TempFile || sub.ReplyVar || len(sub.Stmts) > 8 {
+		return "", false
+	}
+	var text strings.Builder
+	for _, stmt := range sub.Stmts {
+		body, known := unmodeledStageOutput(stmt, stageText{})
+		if !known {
+			return "", false
+		}
+		text.WriteString(body)
+	}
+	return strings.TrimRight(text.String(), "\n"), true
+}
+
 func unmodeledStageOutput(stmt *syntax.Stmt, in stageText) (string, bool) {
 	if body, known := pipeStageOutput(stmt, in, 0); known {
 		return body, true
+	}
+	if stmt != nil && len(stmt.Redirs) == 0 {
+		if call, ok := stmt.Cmd.(*syntax.CallExpr); ok && len(call.Assigns) == 0 && len(call.Args) == 3 && call.Args[0].Lit() == "echo" && call.Args[1].Lit() == "-e" {
+			if body, static := simpleStaticScriptWord(call.Args[2], nil); static {
+				if strings.Contains(body, "\\n") && !strings.Contains(strings.ReplaceAll(body, "\\n", ""), "\\") {
+					return strings.ReplaceAll(body, "\\n", "\n") + "\n", true
+				}
+			}
+		}
 	}
 	if stmt != nil {
 		if group, ok := stmt.Cmd.(*syntax.Block); ok && len(group.Stmts) == 1 {
@@ -872,6 +1066,72 @@ func unmodeledReachesWriteBy(file *syntax.File, match func(*syntax.ParamExp) boo
 		})
 		return hit
 	}
+	// A writer in a declared function may name its target through $1, $2,
+	// etc. Inspect the argument at each call using the same target-word
+	// predicate as a direct writer.
+	functionTargets := map[string]map[int]bool{}
+	aliasTargets := map[string]int{}
+	aliasEnabledAt := -1
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if call, ok := node.(*syntax.CallExpr); ok && len(call.Args) >= 2 {
+			program, static := simpleStaticWord(call.Args[0], nil)
+			if static && program == "shopt" && len(call.Args) >= 3 && call.Args[1].Lit() == "-s" && call.Args[2].Lit() == "expand_aliases" {
+				aliasEnabledAt = int(call.Pos().Offset())
+			}
+			if static && program == "alias" {
+				for _, arg := range call.Args[1:] {
+					definition, known := simpleStaticWord(arg, nil)
+					name, body, hasValue := strings.Cut(definition, "=")
+					if !known || !hasValue {
+						continue
+					}
+					words := strings.Fields(body)
+					if len(words) != 0 && unmodeledWriters[words[0]] {
+						aliasTargets[name] = int(call.Pos().Offset())
+					}
+				}
+			}
+		}
+		decl, ok := node.(*syntax.FuncDecl)
+		if !ok || decl.Name == nil {
+			return true
+		}
+		name := decl.Name.Value
+		syntax.Walk(decl.Body, func(child syntax.Node) bool {
+			var targets []*syntax.Word
+			switch typed := child.(type) {
+			case *syntax.Redirect:
+				switch typed.Op {
+				case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll, syntax.RdrInOut:
+					targets = []*syntax.Word{typed.Word}
+				}
+			case *syntax.CallExpr:
+				if len(typed.Args) >= 2 {
+					if program, known := simpleStaticWord(typed.Args[0], nil); known && unmodeledWriters[program] {
+						targets = unmodeledWriteTargets(program, typed.Args[1:])
+					}
+				}
+			}
+			for _, target := range targets {
+				if target == nil {
+					continue
+				}
+				syntax.Walk(target, func(part syntax.Node) bool {
+					if exp, ok := part.(*syntax.ParamExp); ok && exp.Param != nil {
+						if index, err := strconv.Atoi(exp.Param.Value); err == nil && index >= 1 && index <= 9 {
+							if functionTargets[name] == nil {
+								functionTargets[name] = map[int]bool{}
+							}
+							functionTargets[name][index] = true
+						}
+					}
+					return true
+				})
+			}
+			return true
+		})
+		return true
+	})
 	reached := false
 	syntax.Walk(file, func(node syntax.Node) bool {
 		if reached {
@@ -894,6 +1154,33 @@ func unmodeledReachesWriteBy(file *syntax.File, match func(*syntax.ParamExp) boo
 				for _, arg := range unmodeledWriteTargets(program, typed.Args[1:]) {
 					if expands(arg) {
 						reached = true
+					}
+				}
+			} else if known && program == "eval" && len(typed.Args) == 2 {
+				var prefix string
+				syntax.Walk(typed.Args[1], func(part syntax.Node) bool {
+					if prefix == "" {
+						if lit, ok := part.(*syntax.Lit); ok {
+							prefix = lit.Value
+						}
+					}
+					return true
+				})
+				words := strings.Fields(prefix)
+				if len(words) != 0 && unmodeledWriters[words[0]] && expands(typed.Args[1]) {
+					reached = true
+				}
+			} else if known {
+				for index := range functionTargets[program] {
+					if index < len(typed.Args) && expands(typed.Args[index]) {
+						reached = true
+					}
+				}
+				if declaredAt, aliased := aliasTargets[program]; aliased && aliasEnabledAt >= 0 && aliasEnabledAt < int(typed.Pos().Offset()) && declaredAt < int(typed.Pos().Offset()) {
+					for _, arg := range typed.Args[1:] {
+						if expands(arg) {
+							reached = true
+						}
 					}
 				}
 			}
@@ -1181,26 +1468,62 @@ func unmodeledDeriveNames(file *syntax.File, stmtOf map[syntax.Command]*syntax.S
 	// same here-document, process substitution or printf input.
 	around := map[*syntax.CallExpr][]*syntax.Redirect{}
 	pipe := map[*syntax.CallExpr]*syntax.Stmt{}
+	functions := map[string]*syntax.Stmt{}
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if decl, ok := node.(*syntax.FuncDecl); ok && decl.Name != nil {
+			functions[decl.Name.Value] = decl.Body
+		}
+		return true
+	})
 	syntax.Walk(file, func(node syntax.Node) bool {
 		stmt, ok := node.(*syntax.Stmt)
 		if !ok {
 			return true
 		}
-		if group, ok := stmt.Cmd.(*syntax.Block); ok && len(stmt.Redirs) != 0 {
-			syntax.Walk(group, func(child syntax.Node) bool {
+		if len(stmt.Redirs) != 0 && stmt.Cmd != nil {
+			syntax.Walk(stmt.Cmd, func(child syntax.Node) bool {
 				if call, ok := child.(*syntax.CallExpr); ok {
 					around[call] = append(around[call], stmt.Redirs...)
 				}
 				return true
 			})
+			if call, ok := stmt.Cmd.(*syntax.CallExpr); ok && len(call.Args) != 0 {
+				if name, static := simpleStaticWord(call.Args[0], nil); static && functions[name] != nil {
+					syntax.Walk(functions[name], func(child syntax.Node) bool {
+						if inner, ok := child.(*syntax.CallExpr); ok {
+							around[inner] = append(around[inner], stmt.Redirs...)
+						}
+						return true
+					})
+				}
+			}
 		}
 		if binary, ok := stmt.Cmd.(*syntax.BinaryCmd); ok && (binary.Op == syntax.Pipe || binary.Op == syntax.PipeAll) {
 			stages := unmodeledStages(binary)
 			if len(stages) > 1 {
 				last := stages[len(stages)-1]
+				input := stages[len(stages)-2]
+				if len(stages) > 2 {
+					passthrough := true
+					for _, middle := range stages[1 : len(stages)-1] {
+						call, ok := middle.Cmd.(*syntax.CallExpr)
+						if !ok || len(middle.Redirs) != 0 || len(call.Args) != 1 {
+							passthrough = false
+							break
+						}
+						name, static := simpleStaticWord(call.Args[0], nil)
+						if !static || name != "cat" {
+							passthrough = false
+							break
+						}
+					}
+					if passthrough {
+						input = stages[0]
+					}
+				}
 				syntax.Walk(last, func(child syntax.Node) bool {
 					if call, ok := child.(*syntax.CallExpr); ok {
-						pipe[call] = stages[len(stages)-2]
+						pipe[call] = input
 					}
 					return true
 				})
@@ -1214,6 +1537,7 @@ func unmodeledDeriveNames(file *syntax.File, stmtOf map[syntax.Command]*syntax.S
 			return false
 		}
 		input := ReadInputOf(stmt.Redirs, around[call], pipe[call], fd)
+		lookupFD := fd
 		if !input.Known && fd == "0" {
 			for _, redir := range stmt.Redirs {
 				if redir.Op != syntax.DplIn || redir.N != nil && redir.N.Value != "0" {
@@ -1221,17 +1545,18 @@ func unmodeledDeriveNames(file *syntax.File, stmtOf map[syntax.Command]*syntax.S
 				}
 				if copyFD, static := simpleStaticWord(redir.Word, nil); static && copyFD != "0" {
 					input = ReadInputOf(stmt.Redirs, around[call], pipe[call], copyFD)
+					lookupFD = copyFD
 				}
 			}
 		}
-		if !input.Known && fd != "0" {
+		if !input.Known {
 			for _, prior := range file.Stmts {
 				if prior.Pos().Offset() >= stmt.Pos().Offset() {
 					break
 				}
 				if exec, ok := prior.Cmd.(*syntax.CallExpr); ok && len(exec.Args) == 1 {
 					if program, static := simpleStaticWord(exec.Args[0], nil); static && program == "exec" {
-						if saved := ReadInputOf(nil, prior.Redirs, nil, fd); saved.Known {
+						if saved := ReadInputOf(nil, prior.Redirs, nil, lookupFD); saved.Known {
 							input = saved
 						}
 					}
@@ -1239,6 +1564,38 @@ func unmodeledDeriveNames(file *syntax.File, stmtOf map[syntax.Command]*syntax.S
 			}
 		}
 		if !input.Known {
+			// Bash's exec {name}< opens a descriptor chosen at run time and
+			// stores its number in name. A later read -u "$name" uses the
+			// same descriptor even though ParseReadCall cannot name its number.
+			if len(call.Args) >= 4 {
+				for index := 1; index+1 < len(call.Args); index++ {
+					option, static := simpleStaticWord(call.Args[index], nil)
+					if !static || option != "-u" {
+						continue
+					}
+					var name string
+					syntax.Walk(call.Args[index+1], func(node syntax.Node) bool {
+						if exp, ok := node.(*syntax.ParamExp); ok && exp.Param != nil {
+							name = exp.Param.Value
+						}
+						return true
+					})
+					if name != "" {
+						for _, prior := range file.Stmts {
+							if prior.Pos().Offset() >= stmt.Pos().Offset() {
+								break
+							}
+							if exec, ok := prior.Cmd.(*syntax.CallExpr); ok && len(exec.Args) == 1 && exec.Args[0].Lit() == "exec" {
+								for _, redir := range prior.Redirs {
+									if redir.N != nil && strings.Trim(redir.N.Value, "{}") == name && redir.Word != nil && readsWord(redir.Word) {
+										return true
+									}
+								}
+							}
+						}
+					}
+				}
+			}
 			for _, redir := range stmt.Redirs {
 				n := "0"
 				if redir.N != nil {
@@ -1261,12 +1618,17 @@ func unmodeledDeriveNames(file *syntax.File, stmtOf map[syntax.Command]*syntax.S
 				}
 			}
 			if zsh && pipe[call] != nil {
-				if stageCall, ok := pipe[call].Cmd.(*syntax.CallExpr); ok && len(stageCall.Assigns) == 0 && len(pipe[call].Redirs) == 0 && len(stageCall.Args) >= 4 {
+				if stageCall, ok := pipe[call].Cmd.(*syntax.CallExpr); ok && len(stageCall.Assigns) == 0 && len(pipe[call].Redirs) == 0 && len(stageCall.Args) >= 2 {
 					program, p := simpleStaticWord(stageCall.Args[0], nil)
-					flag, f := simpleStaticWord(stageCall.Args[1], nil)
-					end, e := simpleStaticWord(stageCall.Args[2], nil)
-					if p && f && e && program == "print" && flag == "-r" && end == "--" {
-						for _, word := range stageCall.Args[3:] {
+					from := 1
+					if stageCall.Args[1].Lit() == "-r" {
+						from++
+					}
+					if from < len(stageCall.Args) && stageCall.Args[from].Lit() == "--" {
+						from++
+					}
+					if p && program == "print" && from < len(stageCall.Args) {
+						for _, word := range stageCall.Args[from:] {
 							if readsWord(word) {
 								return true
 							}
@@ -1574,7 +1936,7 @@ func unmodeledIFSUnknown(file *syntax.File, call *syntax.CallExpr) bool {
 
 // unmodeledShellBody returns the -c body of a shell call and the options of
 // the shell that runs it.
-func unmodeledShellBody(program string, call *syntax.CallExpr) (string, unmodeledOptions, bool) {
+func unmodeledShellBody(program string, call *syntax.CallExpr, vars map[string]string) (string, unmodeledOptions, bool) {
 	var options unmodeledOptions
 	options.lastStage = program == "ksh" || program == "mksh" || program == "ksh93"
 	for _, assign := range call.Assigns {
@@ -1605,7 +1967,10 @@ func unmodeledShellBody(program string, call *syntax.CallExpr) (string, unmodele
 			if index+1 >= len(call.Args) {
 				return "", options, false
 			}
-			body, static := simpleStaticScriptWord(call.Args[index+1], nil)
+			body, static := simpleStaticScriptWord(call.Args[index+1], vars)
+			if !static {
+				body, static = unmodeledSubstitutionText(call.Args[index+1])
+			}
 			return body, options, static
 		}
 		if !strings.HasPrefix(value, "-") && !strings.HasPrefix(value, "+") {
