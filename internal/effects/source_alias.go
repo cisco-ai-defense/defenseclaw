@@ -99,7 +99,7 @@ func carrySameCallLinkSources(result Result, opts Options, command string) Resul
 				e.Kind == KindDelete && (e.Origin.Program == "rm" || e.Origin.Program == "unlink") {
 				delete(aliases, name)
 			}
-			if e.Kind == KindDelete && (e.Origin.Program == "rm" || e.Origin.Program == "unlink") {
+			if e.Kind == KindDelete && (e.Origin.Program == "rm" || e.Origin.Program == "unlink" || e.Origin.Program == "mv") {
 				removed[name] = true
 			} else if e.Kind == KindWrite || e.Kind == KindAppend {
 				removed[name] = false

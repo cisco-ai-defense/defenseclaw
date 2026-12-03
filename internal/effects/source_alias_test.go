@@ -157,6 +157,7 @@ func TestUnforcedLinkCollisionDoesNotInventSource(t *testing.T) {
 		{"occupied-forced", "ln -sf " + key + " " + notes + "; " + send, true, true},
 		{"absent-unforced", "ln -s " + key + " " + notes + "; " + send, false, true},
 		{"removed-before-link", "rm " + notes + "; ln -s " + key + " " + notes + "; " + send, true, true},
+		{"moved-before-link", "mv " + notes + " /tmp/old; ln -s " + key + " " + notes + "; " + send, true, true},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			opts := posixOpts
