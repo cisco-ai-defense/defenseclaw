@@ -4224,6 +4224,7 @@ func trustedUnparsedToolCallReason(reason string) bool {
 // made of the call, which the Windows hook readings reuse instead of parsing
 // the call again (windowsReadingTwinRequests).
 func selectWindowsShellDialectReading(tool, command string, input actionfacts.Input) (actionfacts.Dialect, *windowsHintedReading) {
+	tool = strings.ToLower(strings.TrimSpace(tool))
 	if !windowsShellToolName(tool) {
 		return "", nil
 	}
