@@ -1221,6 +1221,9 @@ func dispatchTrustedActionOnceIn(
 				unreadShellTextReason, request.EnforcementCapable))
 		}()
 	}
+	if finish := powerShellPOSIXPriorReading(parent, request, facts); finish != nil {
+		defer func() { findings = finish(findings) }()
+	}
 	if shellCaps.Any() {
 		// A program word past the bounds of that reading (command
 		// substitutions nested past its depth, more words than its budget)

@@ -12,7 +12,7 @@ func TestPowerShellPOSIXChildLegacyNativeArgvAmbiguity(t *testing.T) {
 		unknown bool
 	}{
 		{`bash -lc 'printf "%s\n" "a\"b"'`, true},
-		{`bash -c 'printf %s\n hello'`, true},
+		{`bash -c 'printf %s\n hello'`, false},
 		{`bash -lc "git status"`, false},
 		{`bash -lc "cat README.md"`, false},
 		{`bash -lc "cat /c/Users/other/.git-credentials"`, false},

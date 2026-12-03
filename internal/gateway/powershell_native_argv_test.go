@@ -13,10 +13,8 @@ func TestPowerShellPOSIXLegacyNativeArgvUnknownFiveTiers(t *testing.T) {
 	previousHost, previousHome := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })
 	det111SetFlavor(t, true, `C:\Users\current`)
-	commands := []string{
-		`bash -lc 'printf "%s\n" "a\"b"'`,
-		`bash -c 'printf %s\n hello'`,
-	}
+	commands := []string{`bash -lc 'printf "%s\n" "a\"b"'`}
+	benignBackslash := `bash -c 'printf %s\n hello'`
 	control := `bash -lc "$script"`
 	for _, tier := range boundedTestTiers {
 		for _, route := range gap0589Routes {
@@ -27,6 +25,9 @@ func TestPowerShellPOSIXLegacyNativeArgvUnknownFiveTiers(t *testing.T) {
 				if got != want || !strings.Contains(strings.Join(findings, " "), "ACTION-COMPOUND-LIMIT") {
 					t.Errorf("%s %s %q: %s %v, want dynamic-body unknown %s", tier.name, route.name, command, got, findings, want)
 				}
+			}
+			if got, findings := route.decide(t, api, `C:\Users\current\repo`, benignBackslash); got != "allow" {
+				t.Errorf("%s %s benign backslash: %s %v, want allow", tier.name, route.name, got, findings)
 			}
 		}
 		api := gap0589TierAPI(t, "copilot", tier.posture, tier.managed, tier.tier)
@@ -46,6 +47,13 @@ func TestPowerShellPOSIXLegacyNativeArgvUnknownFiveTiers(t *testing.T) {
 				if got != want || !strings.Contains(result, "ACTION-COMPOUND-LIMIT") {
 					t.Errorf("%s Copilot %s %q: %s %s, want dynamic-body unknown %s", tier.name, event, command, got, result, want)
 				}
+			}
+			wantBenign := "allow"
+			if tier.managed {
+				wantBenign = "unconfirmed"
+			}
+			if got, result := decide(benignBackslash); got != wantBenign {
+				t.Errorf("%s Copilot %s benign backslash: %s %s, want %s", tier.name, event, got, result, wantBenign)
 			}
 		}
 	}

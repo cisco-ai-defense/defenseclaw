@@ -3,7 +3,10 @@
 
 package actionfacts
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // readPowerShellPOSIXChildren follows a literal native shell invocation after
 // PowerShell has established the executable and its argv boundaries. The
@@ -32,8 +35,8 @@ func readPowerShellPOSIXChildren(out *parseOutput, activeHome string) {
 		body := parent.Argv[invocation.commandIndex]
 		if legacyNativeArgvAmbiguous(body) {
 			out.markPartial(IssueUnsupportedConstruct)
-			continue
 		}
+		bareBash := barePowerShellBash(parent.Argv[0])
 		if wslSystemBash(parent.Argv[0]) {
 			if mapped, ok := WSLDrivePathTwin(body, activeHome); ok {
 				body = mapped
@@ -55,6 +58,18 @@ func readPowerShellPOSIXChildren(out *parseOutput, activeHome string) {
 		}
 		child.dialect = out.dialect
 		attachStructuredChild(out, parent, child)
+		// A bare bash name on Windows can resolve to Git Bash or the WSL
+		// launcher. Keep the original reading and add the WSL mount reading
+		// only when its drive mapping is proved by the trusted home.
+		if bareBash {
+			if mapped, ok := WSLDrivePathTwin(body, activeHome); ok {
+				mappedChild := parsePOSIX(mapped, out.nextID, 1)
+				if mappedChild.status != StatusInvalid && mappedChild.status != StatusLimitExceeded {
+					mappedChild.dialect = out.dialect
+					attachStructuredChild(out, parent, mappedChild)
+				}
+			}
+		}
 	}
 }
 
@@ -95,16 +110,58 @@ func PowerShellPOSIXChildCommands(facts Facts) []string {
 			continue
 		}
 		invocation := parsePOSIXShellInvocation(program, parent.Argv)
-		if !invocation.valid || invocation.noExec || invocation.mode != posixShellModeCommand ||
+		if (!invocation.valid && !invocation.startupInput) || invocation.noExec || invocation.mode != posixShellModeCommand ||
 			invocation.commandIndex < 0 || invocation.commandIndex >= len(parent.Argv) {
 			continue
 		}
 		body := parent.Argv[invocation.commandIndex]
-		if strings.TrimSpace(body) != "" && !legacyNativeArgvAmbiguous(body) {
+		if strings.TrimSpace(body) != "" {
 			bodies = append(bodies, body)
+			if barePowerShellBash(parent.Argv[0]) {
+				if mapped, ok := WSLDrivePathTwin(body, facts.ActiveHome); ok {
+					bodies = append(bodies, mapped)
+				}
+			}
 		}
 	}
 	return bodies
+}
+
+// PowerShellPOSIXScriptFiles returns complete, literal file operands of
+// native bash/sh launches. The caller may read only files that it can place
+// on the decision host; an unresolved operand keeps the original reading.
+func PowerShellPOSIXScriptFiles(facts Facts) []string {
+	if facts.Parse.Dialect != DialectPowerShell {
+		return nil
+	}
+	var files []string
+	for _, parent := range facts.Commands {
+		if parent.ParentCommandID != 0 || parent.Dialect != DialectPowerShell ||
+			!parent.ArgvComplete || len(parent.Argv) < 2 {
+			continue
+		}
+		program := strings.TrimSuffix(strings.ToLower(parent.Executable), ".exe")
+		if program != "bash" && program != "sh" {
+			continue
+		}
+		invocation := parsePOSIXShellInvocation(program, parent.Argv)
+		if !invocation.valid || invocation.noExec || invocation.startupInput ||
+			invocation.mode != posixShellModeScript || invocation.scriptIndex < 0 ||
+			invocation.scriptIndex >= len(parent.Argv) ||
+			parent.Argv[invocation.scriptIndex] == "" {
+			continue
+		}
+		// An earlier statement could change the file or the working directory.
+		// The run-time shell twin handles the same-call writes it can prove;
+		// an unresolved earlier statement keeps the prior call's reading.
+		if slices.ContainsFunc(facts.Commands, func(earlier CommandFact) bool {
+			return earlier.ParentCommandID == 0 && earlier.ID < parent.ID
+		}) {
+			continue
+		}
+		files = append(files, parent.Argv[invocation.scriptIndex])
+	}
+	return files
 }
 
 // PowerShellPOSIXChildUnread reports a shell launcher whose body was not
@@ -125,7 +182,8 @@ func PowerShellPOSIXChildUnread(facts Facts) bool {
 		if parent.ArgvComplete && len(parent.Argv) >= 2 {
 			invocation := parsePOSIXShellInvocation(program, parent.Argv)
 			if invocation.mode == posixShellModeCommand && invocation.commandIndex >= 0 &&
-				invocation.commandIndex < len(parent.Argv) && legacyNativeArgvAmbiguous(parent.Argv[invocation.commandIndex]) {
+				invocation.commandIndex < len(parent.Argv) &&
+				legacyNativeArgvAmbiguous(parent.Argv[invocation.commandIndex]) {
 				return true
 			}
 		}
@@ -147,11 +205,16 @@ func PowerShellPOSIXChildUnread(facts Facts) bool {
 }
 
 // Windows PowerShell 5.1 joins native arguments through its legacy quoting
-// conversion. An embedded quote or backslash can change a -c body before
-// Bash sees it. Hooks do not convey the shell edition, so these bodies stay
+// conversion. A double quote or a trailing backslash in a quoted argument
+// can change a -c body before Bash sees it. Hooks do not convey the shell
+// edition, so these bodies retain their positive reading and also stay
 // unknown on every Windows PowerShell route.
 func legacyNativeArgvAmbiguous(body string) bool {
-	return strings.ContainsAny(body, `"\`)
+	return strings.Contains(body, `"`) || strings.HasSuffix(body, `\`)
+}
+
+func barePowerShellBash(executable string) bool {
+	return strings.EqualFold(executable, "bash") || strings.EqualFold(executable, "bash.exe")
 }
 
 func wslSystemBash(executable string) bool {
