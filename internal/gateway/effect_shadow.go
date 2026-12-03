@@ -1585,6 +1585,51 @@ func effectFetchedScriptRule(result effects.Result) string {
 	return ""
 }
 
+// callStartsNoExecShell reports a call that starts a POSIX shell with -n or
+// -o noexec among its options (sh -n, bash -nv, bash -o noexec, zsh -n): the
+// shell reads its script and runs none of it.
+func callStartsNoExecShell(input actionfacts.Input) bool {
+	for _, command := range actionfacts.Analyze(input).Commands {
+		switch command.Program {
+		case "sh", "bash", "dash", "zsh", "ksh", "ash", "yash":
+		default:
+			continue
+		}
+		if shellArgvStartsNoExec(command.Argv) {
+			return true
+		}
+	}
+	return false
+}
+
+// shellArgvStartsNoExec reads the options of a shell's argv (argv[0] is the
+// shell) up to the first operand, --, - or the -c command string.
+func shellArgvStartsNoExec(argv []string) bool {
+	for i := 1; i < len(argv); i++ {
+		word := argv[i]
+		if word == "--" || word == "-" || len(word) < 2 || (word[0] != '-' && word[0] != '+') {
+			return false
+		}
+		if strings.HasPrefix(word, "--") {
+			continue // a long option (--norc, --login)
+		}
+		letters := word[1:]
+		if word[0] == '-' && strings.ContainsRune(letters, 'n') {
+			return true
+		}
+		for named := strings.Count(letters, "o"); named > 0 && i+1 < len(argv); named-- {
+			i++
+			if word[0] == '-' && argv[i] == "noexec" {
+				return true
+			}
+		}
+		if strings.ContainsRune(letters, 'c') {
+			return false
+		}
+	}
+	return false
+}
+
 // effectLiveFindings runs the ON lane for one outermost dispatch: the Known
 // verdict's findings join today's (raise only); a Maybe verdict adds none and
 // is handed to the shadow recorder off the hook's path instead, so the audit
@@ -1598,7 +1643,14 @@ func effectLiveFindings(request trustedActionRequest, mode effectRulesMode, tier
 		for _, scope := range effectRuleScopes(generation(), ruleID) {
 			f := RuleFinding{RuleID: ruleID, Title: "Fetched script supplied to a shell",
 				Severity: scope.severity, Confidence: 1, profile: scope.profile}
-			f.Proof = f.Proof.Advise() // the plain CMD-PIPE cell is alert-only
+			// The plain CMD-PIPE cell alerts, and blocks where the strict gate
+			// row enforces (strictBlocksProven); a live proof takes that cell.
+			// A shell started with -n or -o noexec reads the script without
+			// running it, so that proof keeps the alert.
+			if mode != effectRulesOn || !request.EnforcementCapable || !request.tierEnforces(tierGateStrict) ||
+				callStartsNoExecShell(request.Input) {
+				f.Proof = f.Proof.Advise()
+			}
 			f.proof = newFindingProof(findingProofEffect, ruleID, mode == effectRulesOn)
 			findings = append(findings, f)
 		}

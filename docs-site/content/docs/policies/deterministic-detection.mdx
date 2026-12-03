@@ -151,10 +151,15 @@ The same parsed download-to-shell proof applies to `curl` and `wget`:
 | --- | --- | --- |
 | `default` | HIGH | Alert; allow |
 | `permissive` | HIGH (off) | Allow; no finding |
-| `strict` | CRITICAL | Alert; allow |
+| `strict` | CRITICAL | Block |
 
-The finding is an alert in every profile and mode: the call runs, also in
-action mode. The finding requires a parsed stdout-to-interpreter flow. In
+In `default` the finding is an alert: the call runs, also in action mode. In
+`strict` a proven download-to-shell flow is blocked in action mode. When
+DefenseClaw cannot read the whole call, for example when the same call also
+runs a command substitution or uses a variable it cannot resolve, `strict`
+keeps the alert and the call runs. A shell started with `-n` or `-o noexec`
+reads the script without running it, so `strict` only alerts on it. The
+finding requires a parsed stdout-to-interpreter flow. In
 `default` it covers `curl` and `wget`; `strict` also reports PowerShell web
 cmdlets piped to `iex` under `CMD-PIPE-CURL`. A plain download or a
 pipeline into `tee` is not a match. A download piped through a privilege wrapper
@@ -359,11 +364,11 @@ file with `curl` or `wget` and then runs that same file within eight calls and
   works with or without the LLM judge. DefenseClaw keeps only the host names
   from those prompts, in memory, for at most 30 minutes. A prompt can only
   silence this alert; it never allows a call.
-- **Codex.** A Codex shell download does not start this chain. Codex
-  reports a shell result as plain text with no exit status, so DefenseClaw
-  cannot prove that the download succeeded, and a chain step counts only
-  once its call is proved to have succeeded. Claude Code reports the
-  outcome, so the same download then run alerts there.
+- **Codex.** Codex reports a shell result as plain text with no exit
+  status, so DefenseClaw cannot prove that a download succeeded. This chain
+  only alerts, so a Codex shell download still starts it, and the same
+  download then run alerts in Codex as in Claude Code. A chain that can
+  block still counts a step only once its call is proved to have succeeded.
 
 “Enforcement-capable” means the chain can set the enforcement-safe result bit;
 the connector must still be synchronous and block-capable, the same-rule proof

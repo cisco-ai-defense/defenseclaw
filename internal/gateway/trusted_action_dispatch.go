@@ -2007,13 +2007,17 @@ func dispatchTrustedActionWith(
 				Confidence: candidate.rule.Confidence,
 				Tags:       append([]string(nil), candidate.rule.Tags...),
 			}
+			strictBlocks := candidate.owner.strictBlocksProven && request.EnforcementCapable &&
+				!candidate.owner.detectionOnly && enforcementFacts.EnforcementEligible() &&
+				enforcementResult.Matched && request.tierEnforces(tierGateStrict)
+			alertOnly := candidate.owner.alertOnly && !strictBlocks
 			if !request.EnforcementCapable ||
-				candidate.owner.detectionOnly || candidate.owner.alertOnly ||
+				candidate.owner.detectionOnly || alertOnly ||
 				!enforcementFacts.EnforcementEligible() ||
 				!enforcementResult.Matched {
 				finding.Proof = finding.Proof.Record()
 			}
-			if request.EnforcementCapable && candidate.owner.alertOnly {
+			if request.EnforcementCapable && alertOnly {
 				finding.Proof = finding.Proof.Advise()
 			}
 			if candidate.owner.strictEnforced && finding.contributesToEnforcement() {
@@ -6711,6 +6715,9 @@ type exactFallbackContract struct {
 	detectionOnly               bool
 	codeOwnedDetection          bool
 	alertOnly                   bool
+	// strictBlocksProven keeps an alertOnly contract advisory except where
+	// the strict gate row enforces: there a proven finding blocks.
+	strictBlocksProven bool
 	// boundedRequiresActiveExpression makes the bounded lane also require
 	// the active pack's expression for the rule (boundedRuleExpressionHolds),
 	// so the lane never adds a finding the pack turned off or narrowed away
@@ -7310,7 +7317,8 @@ var exactFallbackContracts = map[string]exactFallbackContract{
 			return curlDownloadExecPrerequisite(facts) ||
 				powerShellDownloadExecPrerequisite(facts)
 		},
-		alertOnly: true,
+		alertOnly:          true,
+		strictBlocksProven: true,
 	},
 	"CMD-WRAPPED-DOWNLOAD-EXEC": {
 		boundedSubgraphProves: func(_ actionfacts.Input, facts actionfacts.Facts) bool {
@@ -7362,7 +7370,8 @@ var exactFallbackContracts = map[string]exactFallbackContract{
 				"wget.exe",
 			)
 		},
-		alertOnly: true,
+		alertOnly:          true,
+		strictBlocksProven: true,
 	},
 	"CMD-PIPE-BASE64": {
 		proves: func(_ actionfacts.Input, facts actionfacts.Facts) bool {
@@ -8179,11 +8188,14 @@ func withoutLimitFindings(findings []RuleFinding) []RuleFinding {
 	return kept
 }
 
+// strictEnforces is whether the strict gate row enforces for the request
+// (strict and managed strict): a strictBlocksProven contract blocks there.
 func filterExactFallbackFindings(
 	findings []RuleFinding,
 	input actionfacts.Input,
 	facts actionfacts.Facts,
 	enforcementCapable bool,
+	strictEnforces bool,
 ) []RuleFinding {
 	enforcementFacts := facts.EnforcementProjection()
 	var nestedActions []trustedNestedAction
@@ -8271,7 +8283,8 @@ func filterExactFallbackFindings(
 			)
 		}
 		proven = proven || boundedSubgraphProven
-		if contract.alertOnly && enforcementCapable && matched {
+		strictBlocks := contract.strictBlocksProven && proven && strictEnforces
+		if contract.alertOnly && enforcementCapable && matched && !strictBlocks {
 			finding.Proof = finding.Proof.Advise()
 		} else if contract.detectionOnly || !enforcementCapable || !proven {
 			finding.Proof = finding.Proof.Record()
@@ -8466,6 +8479,7 @@ func trustedFallbackLanes(
 		options,
 		request.EnforcementCapable,
 		request.DowngradeReadOnlyDataArgs,
+		request.tierEnforces(tierGateStrict),
 	)
 	findings = filterTrustedLegacyActionContext(
 		generation,
@@ -8480,6 +8494,7 @@ func trustedFallbackLanes(
 		request.Input,
 		facts,
 		request.EnforcementCapable,
+		request.tierEnforces(tierGateStrict),
 	)
 	// The exact body of a pwsh -Command call runs as written whatever left
 	// the whole action partial (a profile, a runtime-expanded redirect
@@ -8492,6 +8507,7 @@ func trustedFallbackLanes(
 			request.Input,
 			body,
 			request.EnforcementCapable,
+			request.tierEnforces(tierGateStrict),
 		)
 		findings = withSequenceProvenFindings(findings, bodyFindings)
 	}
@@ -12253,6 +12269,7 @@ func appendTrustedBashFallbackFindings(
 	options ruleScanOptions,
 	enforcementCapable bool,
 	downgradeReadOnlyDataArgs bool,
+	strictEnforces bool,
 ) ([]RuleFinding, trustedActionTelemetry) {
 	var telemetry trustedActionTelemetry
 	seen := make(map[string]int, len(findings))
@@ -12329,6 +12346,7 @@ func appendTrustedBashFallbackFindings(
 			nested.input,
 			nested.facts,
 			enforcementCapable,
+			strictEnforces,
 		)
 		for _, finding := range nestedFindings {
 			if !facts.Authoritative() || !facts.EnforcementEligible() {

@@ -729,6 +729,15 @@ func (a *APIServer) applyAgentHookToolChains(
 			// chain start decides by what it printed (GAP-0337).
 			resolveInput.UnsuccessfulMayHaveRead = !toolResultProvesNothingRead(req)
 		}
+		if outcome == connector.ToolLifecycleOutcomeUnknown &&
+			lifecycle.UnprovenShellResult(req.ConnectorName, req.HookEventName, req.Payload) {
+			// A Codex shell result never proves its command ran, so the
+			// download of a download-then-run chain never joined its run
+			// there. The alert-only chains take the call as run; a
+			// block-eligible step still needs a proven outcome
+			// (rel-1-0-6:GAP-0581).
+			resolveInput.UnprovenShellMayHaveRun = true
+		}
 		if substrateActor && ran {
 			// A further result of a call the leader already resolved (Claude
 			// Code and Cursor post a failure result and then a PostToolUse for
