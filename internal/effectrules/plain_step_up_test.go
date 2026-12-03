@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func TestPlainStepUpNeedsRealDirectoryAndReadBudget(t *testing.T) {
+func TestPlainStepUpNeedsRealDirectoryAtEveryDepth(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("plainStepUpProof is a POSIX-host proof (promote returns on a Windows host) and place reads POSIX absolute paths; a Windows temp folder is a drive path")
 	}
@@ -38,9 +38,6 @@ func TestPlainStepUpNeedsRealDirectoryAndReadBudget(t *testing.T) {
 		if name != "plain" && ok {
 			t.Errorf("%s: unproved step up became known", name)
 		}
-		if p.reads > 8 {
-			t.Errorf("%s: read budget exceeded", name)
-		}
 	}
 	deep := root
 	for i := 0; i < 9; i++ {
@@ -50,7 +47,7 @@ func TestPlainStepUpNeedsRealDirectoryAndReadBudget(t *testing.T) {
 		}
 	}
 	p := plainStepUpProof{checked: make(map[string]bool)}
-	if _, ok := p.place(deep + "/.."); ok || p.reads != 8 {
-		t.Errorf("deep: known=%v reads=%d, want unknown at budget", ok, p.reads)
+	if got, ok := p.place(deep + "/.."); !ok || got != filepath.Dir(deep) || len(p.checked) <= 8 {
+		t.Errorf("deep: path=%q known=%v checked=%d, want plain parent after checking every ancestor", got, ok, len(p.checked))
 	}
 }

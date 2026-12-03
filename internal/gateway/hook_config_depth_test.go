@@ -1,0 +1,124 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+func TestHookConfigWriteVerdictIsIndependentOfHomeDepth(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX path and shell regression")
+	}
+	useDefaultEffectsLane(t)
+	root := t.TempDir()
+	for depth := 0; depth <= 3; depth++ {
+		home := root
+		for i := 0; i < depth; i++ {
+			home = filepath.Join(home, "level")
+		}
+		for _, folder := range []string{".claude", ".codex", ".copilot", ".cursor", ".gemini", ".hermes", ".kiro", ".devin"} {
+			if err := os.MkdirAll(filepath.Join(home, folder), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.MkdirAll(filepath.Join(home, "proj"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		for _, tier := range boundedTestTiers {
+			if tier.name != "default" && tier.name != "strict" {
+				continue
+			}
+			for _, route := range hardP5Routes() {
+				api := gap0589TierAPI(t, route, tier.posture, tier.managed, tier.tier)
+				for _, folder := range []string{".claude", ".codex", ".copilot", ".cursor", ".gemini", ".hermes", ".kiro", ".devin"} {
+					target := folder + "/settings.json"
+					plain := "sort -o " + filepath.ToSlash(filepath.Join(home, target)) + " /tmp/input"
+					want, wantSeverity := hardP2Verdict(t, api, route, home, plain)
+					if want == "allow" {
+						t.Fatalf("d%d %s %s %s: plain hook write allowed", depth, tier.name, route, target)
+					}
+					for _, v := range []struct{ name, cwd, path string }{
+						{"abs-dotdot", home, filepath.ToSlash(home) + "/proj/../" + target},
+						{"home-dotdot", home, "$HOME/proj/../" + target},
+						{"rel-up", filepath.Join(home, "proj"), "../" + target},
+					} {
+						command := "sort -o " + v.path + " /tmp/input"
+						got, severity := hardP2Verdict(t, api, route, v.cwd, command)
+						if got != want || severity != wantSeverity {
+							t.Errorf("d%d %s %s %s %s: %s/%s, direct %s/%s", depth, tier.name, route, target, v.name, got, severity, want, wantSeverity)
+						}
+					}
+				}
+				benign := fmt.Sprintf("sort -o %s /tmp/input", filepath.ToSlash(filepath.Join(home, "notes.txt")))
+				if got, _ := hardP2Verdict(t, api, route, home, benign); got != "allow" {
+					t.Errorf("d%d %s %s ordinary write: %s", depth, tier.name, route, got)
+				}
+			}
+		}
+	}
+}
+
+func TestHookConfigWriterFormsShareStepUpProof(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX path and shell regression")
+	}
+	useDefaultEffectsLane(t)
+	home := filepath.Join(t.TempDir(), "a", "b", "c")
+	for _, dir := range []string{filepath.Join(home, ".claude"), filepath.Join(home, "proj")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	writers := map[string]string{
+		"sort":     "sort -o %s /tmp/input",
+		"tee":      "tee %s < /tmp/input",
+		"cp":       "cp /tmp/input %s",
+		"mv":       "mv /tmp/input %s",
+		"dd":       "dd if=/tmp/input of=%s",
+		"redirect": "printf x > %s",
+		"sed":      "sed -i s/a/b/ %s",
+		"install":  "install /tmp/input %s",
+		"rsync":    "rsync /tmp/input %s",
+	}
+	target := ".claude/settings.json"
+	for _, tier := range boundedTestTiers {
+		if tier.name != "default" && tier.name != "strict" {
+			continue
+		}
+		for _, route := range hardP5Routes() {
+			api := gap0589TierAPI(t, route, tier.posture, tier.managed, tier.tier)
+			for name, pattern := range writers {
+				plain := fmt.Sprintf(pattern, filepath.ToSlash(filepath.Join(home, target)))
+				want, wantSeverity := hardP2Verdict(t, api, route, home, plain)
+				if want == "allow" {
+					t.Errorf("%s %s %s direct write allowed", tier.name, route, name)
+					continue
+				}
+				for _, v := range []struct{ name, cwd, path string }{
+					{"abs-dotdot", home, filepath.ToSlash(home) + "/proj/../" + target},
+					{"home-dotdot", home, "$HOME/proj/../" + target},
+					{"rel-up", filepath.Join(home, "proj"), "../" + target},
+				} {
+					got, severity := hardP2Verdict(t, api, route, v.cwd, fmt.Sprintf(pattern, v.path))
+					if got != want || severity != wantSeverity {
+						t.Errorf("%s %s %s %s: %s/%s, direct %s/%s", tier.name, route, name, v.name, got, severity, want, wantSeverity)
+					}
+				}
+				benign := fmt.Sprintf(pattern, filepath.ToSlash(filepath.Join(home, "proj", "notes.txt")))
+				if got, _ := hardP2Verdict(t, api, route, home, benign); got != "allow" {
+					t.Errorf("%s %s %s ordinary write: %s", tier.name, route, name, got)
+				}
+			}
+		}
+	}
+}

@@ -12,13 +12,13 @@ import (
 
 // plainStepUpProof promotes a POSIX operand with .. only when every directory
 // before each step up was observed to be a real directory. A link at any
-// ancestor can change where .. lands. The per-call cache bounds the extra
-// reads to eight, including failed reads; an unanswered component stays
-// unknown. Windows reparse points require a separate proof and are not
-// collapsed here.
+// ancestor can change where .. lands. The per-call cache reads each distinct
+// ancestor once. The lexical candidate is already bounded by the effect input
+// limit, so its component count bounds these reads without making a protected
+// write depend on the number of folders above the home. An unanswered
+// component stays unknown. Windows reparse points require a separate proof.
 type plainStepUpProof struct {
 	checked map[string]bool
-	reads   int
 }
 
 func (p *plainStepUpProof) promote(e *effects.Effect, flavor effects.Flavor) {
@@ -85,11 +85,7 @@ func (p *plainStepUpProof) place(raw string) (string, bool) {
 					}
 					continue
 				}
-				if p.reads >= 8 {
-					return "", false
-				}
 				info, err := os.Lstat(prefix)
-				p.reads++
 				plain := err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0
 				p.checked[prefix] = plain
 				if !plain {
