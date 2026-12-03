@@ -658,7 +658,7 @@ type simpleIFSStep struct {
 }
 
 func newSimpleScriptOrder(file *syntax.File, straight bool) *simpleScriptOrder {
-	order := &simpleScriptOrder{straight: straight}
+	order := &simpleScriptOrder{straight: straight, file: file}
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch node := node.(type) {
 		case *syntax.FuncDecl:
@@ -684,9 +684,6 @@ func newSimpleScriptOrder(file *syntax.File, straight bool) *simpleScriptOrder {
 			}
 			order.byName[decl.Name.Value] = append(order.byName[decl.Name.Value], decl)
 		}
-	}
-	if !straight && order.ifs {
-		order.file = file
 	}
 	if straight {
 		order.indirect = simpleIndirectFunctionRuns(file)
@@ -1211,11 +1208,6 @@ func (order *simpleScriptOrder) runs(node syntax.Node, running []*syntax.FuncDec
 	if decl == nil || decl.Name == nil || slices.Contains(running, decl) {
 		return []int{int(node.Pos().Offset())}
 	}
-	if order.indirect[decl.Name.Value] {
-		// A trap, hook, callback or opaque command may call this function
-		// at any later point. Its declaration is the earliest safe run.
-		return []int{int(decl.End().Offset())}
-	}
 	running = append(running, decl)
 	var at []int
 	for _, call := range order.calls {
@@ -1227,6 +1219,16 @@ func (order *simpleScriptOrder) runs(node syntax.Node, running []*syntax.FuncDec
 			continue
 		}
 		for _, offset := range order.runs(call, running) {
+			if !slices.Contains(at, offset) {
+				at = append(at, offset)
+			}
+		}
+	}
+	if order.indirect[decl.Name.Value] {
+		// An indirect run may happen just after declaration or after every
+		// later statement. Keep literal calls as well: either point can
+		// change the state observed by this function.
+		for _, offset := range []int{int(decl.End().Offset()), int(order.file.End().Offset()) + 1} {
 			if !slices.Contains(at, offset) {
 				at = append(at, offset)
 			}
@@ -1311,19 +1313,27 @@ func simpleGuardStaticProgramWord(word *syntax.Word, vars map[string]string) (st
 }
 
 func simpleGuardCallRebindsName(call *syntax.CallExpr, name string, vars map[string]string) bool {
-	if len(call.Args) == 0 {
+	return simpleGuardWordsRebindName(call.Args, name, vars)
+}
+
+func simpleGuardWordsRebindName(args []*syntax.Word, name string, vars map[string]string) bool {
+	if len(args) == 0 {
 		return false
 	}
-	program, static := simpleGuardStaticProgramWord(call.Args[0], vars)
+	program, static := simpleGuardStaticProgramWord(args[0], vars)
 	if !static {
 		return true
 	}
 	if program == "builtin" || program == "command" {
-		if len(call.Args) < 2 {
+		if len(args) < 2 {
 			return false
 		}
-		program, static = simpleGuardStaticProgramWord(call.Args[1], vars)
+		args = args[1:]
+		program, static = simpleGuardStaticProgramWord(args[0], vars)
 		if !static {
+			return true
+		}
+		if strings.HasPrefix(program, "-") {
 			return true
 		}
 	}
@@ -1332,8 +1342,8 @@ func simpleGuardCallRebindsName(call *syntax.CallExpr, name string, vars map[str
 		return true
 	case "trap":
 		action := 1
-		if len(call.Args) > action {
-			option, known := simpleStaticWord(call.Args[action], nil)
+		if len(args) > action {
+			option, known := simpleStaticWord(args[action], nil)
 			if !known {
 				return true
 			}
@@ -1344,26 +1354,29 @@ func simpleGuardCallRebindsName(call *syntax.CallExpr, name string, vars map[str
 				return false
 			}
 		}
-		if len(call.Args) > action {
-			body, known := simpleStaticWord(call.Args[action], nil)
+		if len(args) > action {
+			body, known := simpleStaticWord(args[action], nil)
 			return !known || simpleGuardScriptRebindsName(body, name)
 		}
 	case "mapfile", "readarray":
-		for i, arg := range call.Args[1:] {
+		for i, arg := range args[1:] {
 			option, known := simpleStaticWord(arg, nil)
 			if !known {
 				return true
 			}
 			if option == "-C" {
-				if i+2 >= len(call.Args) {
+				if i+2 >= len(args) {
 					return true
 				}
-				callback, static := simpleStaticWord(call.Args[i+2], nil)
+				callback, static := simpleStaticWord(args[i+2], nil)
 				return !static || simpleGuardScriptRebindsName(callback, name)
+			}
+			if strings.HasPrefix(option, "-") && strings.Contains(option, "C") {
+				return true
 			}
 		}
 	case "alias", "enable":
-		for _, arg := range call.Args[1:] {
+		for _, arg := range args[1:] {
 			word, known := simpleStaticWord(arg, nil)
 			if !known {
 				return true
@@ -1396,21 +1409,7 @@ func simpleGuardScriptRebindsName(text, name string) bool {
 		case *syntax.Assign:
 			rebinds = simpleGuardTableAssignRebinds(typed, name)
 		case *syntax.CallExpr:
-			if len(typed.Args) == 0 {
-				break
-			}
-			program, static := simpleStaticWord(typed.Args[0], nil)
-			if !static || program == "eval" || program == "source" || program == "." {
-				rebinds = true
-			} else if program == "alias" || program == "enable" {
-				for _, arg := range typed.Args[1:] {
-					word, known := simpleStaticWord(arg, nil)
-					key, _, set := strings.Cut(word, "=")
-					if !known || key == name && set {
-						rebinds = true
-					}
-				}
-			}
+			rebinds = simpleGuardCallRebindsName(typed, name, nil)
 		}
 		return true
 	})
@@ -1587,7 +1586,7 @@ func (order *simpleScriptOrder) guardProgramVars(file *syntax.File, call *syntax
 			}
 			name := assign.Name.Value
 			if assign.Append || assign.Index != nil || assign.Array != nil ||
-				simpleMayBeReadonly(order.decls, name) || simpleGuardNameMayBeNameref(order.decls, name) {
+				simpleMayBeReadonlyScript(file, order.decls, name) || simpleGuardNameMayBeNameref(order.decls, name) || len(order.indirect) != 0 {
 				delete(vars, name)
 				delete(origin, name)
 				continue
@@ -1612,12 +1611,18 @@ func (order *simpleScriptOrder) guardReboundBefore(file *syntax.File, name strin
 	guardRuns := order.runs(guard, nil)
 	affects := func(effect syntax.Node, at int) bool {
 		for _, guardAt := range guardRuns {
-			if at > guardAt || at == guardAt && effect.Pos().Offset() >= guard.Pos().Offset() {
-				continue
-			}
 			scope := simpleChildShellScope(scopes, at)
 			guardScope := simpleChildShellScope(scopes, guardAt)
-			if scope == nil || scope == guardScope || guardScope != nil && simpleWithin(scope, guard) {
+			if scope != nil && scope != guardScope && !(guardScope != nil && simpleWithin(scope, guard)) {
+				continue
+			}
+			for _, loop := range order.loops {
+				if at >= int(loop.Pos().Offset()) && at < int(loop.End().Offset()) &&
+					guardAt >= int(loop.Pos().Offset()) && guardAt < int(loop.End().Offset()) {
+					return true
+				}
+			}
+			if at < guardAt || at == guardAt && effect.Pos().Offset() < guard.Pos().Offset() {
 				return true
 			}
 		}
@@ -1647,7 +1652,7 @@ func (order *simpleScriptOrder) guardReboundBefore(file *syntax.File, name strin
 			runs = []int{int(decl.Pos().Offset())}
 		} else if outer.Name != nil {
 			if order.indirect[outer.Name.Value] {
-				runs = append(runs, int(outer.End().Offset()))
+				runs = append(runs, int(outer.End().Offset()), int(order.file.End().Offset())+1)
 			}
 			for _, call := range order.calls {
 				if program, known := simpleStaticWord(call.Args[0], nil); known && program == outer.Name.Value && !order.neverRuns(call) {

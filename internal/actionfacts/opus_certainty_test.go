@@ -6,6 +6,9 @@ package actionfacts
 import (
 	"strings"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 func TestShellTailFunctionRunCertainty(t *testing.T) {
@@ -31,6 +34,30 @@ func TestShellTailFunctionRunCertainty(t *testing.T) {
 		{"sh-default-alias", "T9", "sh -c 'alias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml'"},
 		{"bash-posix-default-alias", "T9", "bash --posix -c 'alias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml'"},
 		{"bash-posix-fixed-alias", "", "bash --posix -c 'alias w=\"sed -i s/a/b/\"\nw /r/ordinary/.defenseclaw/config.yaml'"},
+		{"indirect-callee", "T9", `a=("$USER"); u=ordinary; f() { u=${a[0]}; ` + state(`$u`) + `; }; g() { f; }; trap g DEBUG; :`},
+		{"indirect-callee-fixed", "", `a=("$USER"); u=ordinary; f() { u=ordinary; ` + state(`$u`) + `; }; g() { f; }; trap g DEBUG; :`},
+		{"wrapped-trap-after-reset", "T9", `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; builtin trap f DEBUG; ` + state(`$u`)},
+		{"wrapped-trap-fixed", "", `a=("$USER"); f() { u=ordinary; }; u=ordinary; builtin trap f DEBUG; ` + state(`$u`)},
+		{"eval-option-terminator", "T9", `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; eval -- f; ` + state(`$u`)},
+		{"eval-option-terminator-fixed", "", `a=("$USER"); f() { u=ordinary; }; u=ordinary; eval -- f; ` + state(`$u`)},
+		{"alias-function-call", "T9", `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; alias h=f; h; ` + state(`$u`)},
+		{"alias-function-call-fixed", "", `a=("$USER"); f() { u=ordinary; }; u=ordinary; alias h=f; h; ` + state(`$u`)},
+		{"command-eval-after-reset", "T9", `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; command eval f; ` + state(`$u`)},
+		{"command-eval-fixed", "", `a=("$USER"); f() { u=ordinary; }; u=ordinary; command eval f; ` + state(`$u`)},
+		{"nested-eval-after-reset", "T9", `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; eval 'eval f'; ` + state(`$u`)},
+		{"nested-eval-fixed", "", `a=("$USER"); f() { u=ordinary; }; u=ordinary; eval 'eval f'; ` + state(`$u`)},
+		{"clustered-mapfile-callback", "T9", `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; mapfile -tC f -c 1 <<< x; ` + state(`$u`)},
+		{"variable-word-field-split", "T9", `a=("$USER"); f() { u=${a[0]}; }; u=ordinary; x='eval f'; $x; ` + state(`$u`)},
+		{"exported-function", "T9", `f() { a=("$USER"); u=${a[0]}; ` + state(`$u`) + `; }; export -f f; bash -c f`},
+		{"exported-function-fixed", "", `f() { a=("$USER"); u=ordinary; ` + state(`$u`) + `; }; export -f f; bash -c f`},
+		{"zsh-hook-array", "T9", `f() { a=("$USER"); u=${a[0]}; ` + state(`$u`) + `; }; precmd_functions+=(f)`},
+		{"builtin-readonly-reset", "T9", `a=("$USER"); u=${a[0]}; builtin readonly u; u=ordinary; ` + state(`$u`)},
+		{"eval-readonly-reset", "T9", `a=("$USER"); u=${a[0]}; eval 'readonly u'; u=ordinary; ` + state(`$u`)},
+		{"variable-readonly-reset", "T9", `a=("$USER"); u=${a[0]}; x=readonly; $x u; u=ordinary; ` + state(`$u`)},
+		{"bash-set-posix-alias", "T9", "bash -c 'set -o posix\nalias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml'"},
+		{"bash-posixly-prefix-alias", "T9", "POSIXLY_CORRECT=1 bash -c 'alias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml'"},
+		{"bash-env-posixly-alias", "T9", "env POSIXLY_CORRECT=1 bash -c 'alias w=\"sed -i s/a/b/\"\na=(\"$USER\")\nw /r/${a[0]}/.defenseclaw/config.yaml'"},
+		{"bash-set-posix-fixed-alias", "", "bash -c 'set -o posix\nalias w=\"sed -i s/a/b/\"\nw /r/ordinary/.defenseclaw/config.yaml'"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			if got := simpleUnmodeledBinding(row.command, true); got != row.want {
@@ -62,7 +89,13 @@ func TestShellTailGuardCertainty(t *testing.T) {
 		{"function-table-rebind", `functions[false]='false() { :; }'; if false; then w "$USER"; fi`, 1},
 		{"current-shell-temp-substitution", `x=${ false() { :; }; }; if false; then w "$USER"; fi`, 1},
 		{"current-shell-reply-substitution", `x=${| false() { :; }; }; if false; then w "$USER"; fi`, 1},
-		{"fixed-colon", `x=:; $x 'false() { :; }'; if false; then w "$USER"; fi`, 0},
+		{"fixed-colon", `x=:; $x 'false() { :; }'; if false; then w "$USER"; fi`, 1},
+		{"literal-guard-no-definition", `f() { if false; then w "$USER"; fi; }; f`, 0},
+		{"loop-later-eval", `for i in 1 2; do if false; then w "$USER"; fi; eval 'false() { :; }'; done`, 1},
+		{"loop-later-eval-fixed", `for i in 1 2; do if false; then w "$USER"; fi; :; done`, 0},
+		{"wrapped-trap-definition", `builtin trap 'false() { :; }' DEBUG; if false; then w "$USER"; fi`, 1},
+		{"wrapped-trap-fixed", `builtin trap ':' DEBUG; if false; then w "$USER"; fi`, 0},
+		{"clustered-mapfile-rebind", `mapfile -tC 'false() { :; }' -c 1 <<< x; if false; then w "$USER"; fi`, 1},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			if got := len(simpleFunctionArgumentWriteReadings(writer+row.tail, "/r", 4)); got != row.want {
@@ -105,6 +138,45 @@ func TestShellTailProjectedWriterLoginGuess(t *testing.T) {
 			}
 			if found != row.wantGuess {
 				t.Errorf("projected login guess=%t, want %t", found, row.wantGuess)
+			}
+		})
+	}
+}
+
+func TestShellTailIndirectReadCertainty(t *testing.T) {
+	for _, row := range []struct {
+		name, script string
+		ifs, shadow  bool
+	}{
+		{"indirect-ifs-after-declaration", `f() { read -r u <<< homex; }; eval f; IFS=x; f`, true, false},
+		{"indirect-shadow-after-declaration", `f() { read -r u <<< homex; }; eval f; read() { :; }; f`, false, true},
+		{"literal-ifs-after-call", `f() { read -r u <<< homex; }; f; IFS=x`, false, false},
+		{"literal-ifs-before-call", `f() { read -r u <<< homex; }; IFS=x; f`, true, false},
+		{"literal-read-unshadowed", `f() { read -r u <<< homex; }; f`, false, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			file, ok := shellparse.Parse(row.script)
+			if !ok {
+				t.Fatal("parse")
+			}
+			order := newSimpleScriptOrder(file, true)
+			var read *syntax.CallExpr
+			syntax.Walk(file, func(node syntax.Node) bool {
+				if call, ok := node.(*syntax.CallExpr); ok && len(call.Args) != 0 {
+					if program, static := simpleStaticWord(call.Args[0], nil); static && program == "read" && order.enclosing(call) != nil {
+						read = call
+					}
+				}
+				return true
+			})
+			if read == nil {
+				t.Fatal("read call missing")
+			}
+			if got := order.ifsReachesAt(read, nil); got != row.ifs {
+				t.Errorf("IFS reaches read=%t, want %t", got, row.ifs)
+			}
+			if got := order.shadows("read", read); got != row.shadow {
+				t.Errorf("read shadowed=%t, want %t", got, row.shadow)
 			}
 		})
 	}

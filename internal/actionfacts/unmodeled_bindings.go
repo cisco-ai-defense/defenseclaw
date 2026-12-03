@@ -313,7 +313,7 @@ func simpleUnmodeledIn(source string, flavors ShellFlavors, options unmodeledOpt
 			continue
 		}
 		for _, assign := range call.Assigns {
-			if assign.Name != nil && !arrayNames[assign.Name.Value] && !simpleMayBeReadonly(decls, assign.Name.Value) && assign.Index == nil && assign.Array == nil && !assign.Append && assign.Value != nil {
+			if assign.Name != nil && !arrayNames[assign.Name.Value] && len(indirectFunctions) == 0 && !simpleMayBeReadonlyScript(file, decls, assign.Name.Value) && assign.Index == nil && assign.Array == nil && !assign.Append && assign.Value != nil {
 				if _, static := simpleStaticWord(assign.Value, nil); static {
 					fixedAt[assign.Name.Value] = append(fixedAt[assign.Name.Value], int(assign.Pos().Offset()))
 				}
@@ -840,6 +840,18 @@ func unmodeledNestedShell(program string, args []*syntax.Word, call *syntax.Call
 	if ok {
 		options.aliasDefault = program == "sh" || program == "zsh" ||
 			program == "bash" && parsePOSIXShellInvocation(program, unmodeledProjectedArgv(args)).posixMode
+		if program == "bash" {
+			for _, assign := range call.Assigns {
+				if assign.Name != nil && assign.Name.Value == "POSIXLY_CORRECT" {
+					options.aliasDefault = true
+				}
+			}
+			for _, arg := range call.Args {
+				if word, known := simpleStaticWord(arg, nil); known && strings.HasPrefix(word, "POSIXLY_CORRECT=") {
+					options.aliasDefault = true
+				}
+			}
+		}
 		if detector := simpleUnmodeledIn(body, FlavorsOf(program), options, budget); detector != "" {
 			mark(detector)
 		}
@@ -1098,8 +1110,15 @@ func unmodeledReachesWriteBy(file *syntax.File, match func(*syntax.ParamExp) boo
 	aliasTargets := map[string]int{}
 	aliasEnabledAt := -1
 	syntax.Walk(file, func(node syntax.Node) bool {
+		if assign, ok := node.(*syntax.Assign); ok && assign.Name != nil && assign.Name.Value == "POSIXLY_CORRECT" {
+			aliasEnabledAt = int(assign.Pos().Offset())
+		}
 		if call, ok := node.(*syntax.CallExpr); ok && len(call.Args) >= 2 {
 			program, static := simpleStaticWord(call.Args[0], nil)
+			if static && program == "set" && len(call.Args) >= 3 &&
+				call.Args[1].Lit() == "-o" && call.Args[2].Lit() == "posix" {
+				aliasEnabledAt = int(call.Pos().Offset())
+			}
 			if static && program == "shopt" && len(call.Args) >= 3 && call.Args[1].Lit() == "-s" {
 				for _, arg := range call.Args[2:] {
 					if option, known := simpleStaticWord(arg, nil); known && option == "expand_aliases" {

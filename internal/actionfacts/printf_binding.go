@@ -7,6 +7,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/defenseclaw/defenseclaw/internal/shellparse"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -206,4 +207,101 @@ func simpleMayBeReadonly(decls []*syntax.DeclClause, name string) bool {
 		}
 	}
 	return false
+}
+
+// simpleMayBeReadonlyScript also covers readonly reached through a wrapper
+// or static eval text. A reset is a proof of a fixed value only when it can
+// actually bind the name; an unclassified readonly spelling fails closed.
+func simpleMayBeReadonlyScript(file *syntax.File, decls []*syntax.DeclClause, name string) bool {
+	if simpleMayBeReadonly(decls, name) {
+		return true
+	}
+	var walk func(*syntax.File, int) bool
+	walk = func(body *syntax.File, depth int) bool {
+		if depth > 8 {
+			return true
+		}
+		found := false
+		syntax.Walk(body, func(node syntax.Node) bool {
+			if found {
+				return false
+			}
+			if decl, ok := node.(*syntax.DeclClause); ok && simpleMayBeReadonly([]*syntax.DeclClause{decl}, name) {
+				found = true
+				return false
+			}
+			call, ok := node.(*syntax.CallExpr)
+			if !ok || len(call.Args) == 0 {
+				return true
+			}
+			syntax.Walk(call.Args[0], func(part syntax.Node) bool {
+				if _, ok := part.(*syntax.ParamExp); ok {
+					found = true
+				}
+				return true
+			})
+			if found {
+				return false
+			}
+			program, static := simpleStaticWord(call.Args[0], nil)
+			if !static {
+				found = true
+				return false
+			}
+			args := call.Args[1:]
+			if program == "command" || program == "builtin" {
+				if len(args) == 0 {
+					return true
+				}
+				program, static = simpleStaticWord(args[0], nil)
+				if !static {
+					found = true
+					return false
+				}
+				if strings.HasPrefix(program, "-") {
+					found = true
+					return false
+				}
+				args = args[1:]
+			}
+			if program == "eval" {
+				words := make([]string, 0, len(args))
+				for _, arg := range args {
+					word, static := simpleStaticWord(arg, nil)
+					if !static {
+						found = true
+						return false
+					}
+					words = append(words, word)
+				}
+				if len(words) != 0 && words[0] == "--" {
+					words = words[1:]
+				}
+				parsed, ok := shellparse.Parse(strings.Join(words, " "))
+				found = !ok || walk(parsed, depth+1)
+				return !found
+			}
+			if program != "readonly" && program != "declare" && program != "local" && program != "typeset" && program != "export" {
+				return true
+			}
+			readonly := program == "readonly"
+			names := false
+			for _, arg := range args {
+				word, known := simpleStaticWord(arg, nil)
+				if !known {
+					found = true
+					return false
+				}
+				if strings.HasPrefix(word, "-") {
+					readonly = readonly || strings.Contains(word, "r")
+					continue
+				}
+				names = names || word == name || strings.HasPrefix(word, name+"=")
+			}
+			found = readonly && names
+			return !found
+		})
+		return found
+	}
+	return walk(file, 0)
 }
