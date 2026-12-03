@@ -177,24 +177,24 @@ func privateStageParent(dataDir string) (string, error) {
 	for cur := abs; ; cur = filepath.Dir(cur) {
 		info, err := os.Lstat(cur)
 		if err != nil {
-			return "", fmt.Errorf("Box install path %s: %w", cur, err)
+			return "", fmt.Errorf("box install path %s: %w", cur, err)
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return "", fmt.Errorf("Box install path %s contains a symbolic link", abs)
+			return "", fmt.Errorf("box install path %s contains a symbolic link", abs)
 		}
 		if parent := filepath.Dir(cur); parent == cur {
 			break
 		}
 	}
 	if err := safefile.ValidatePrivateDirectory(abs); err != nil {
-		return "", fmt.Errorf("Box data directory is not private: %w", err)
+		return "", fmt.Errorf("box data directory is not private: %w", err)
 	}
 	parent := filepath.Join(abs, "sandbox")
 	if err := os.Mkdir(parent, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
 	}
 	if err := safefile.ValidatePrivateDirectory(parent); err != nil {
-		return "", fmt.Errorf("Box install directory is not private: %w", err)
+		return "", fmt.Errorf("box install directory is not private: %w", err)
 	}
 	return parent, nil
 }
