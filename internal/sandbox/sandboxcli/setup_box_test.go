@@ -19,6 +19,8 @@ package sandboxcli
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -65,5 +67,25 @@ func TestBoxSetupRefusesByNameBeforeOpenShellWork(t *testing.T) {
 				t.Fatalf("Box setup refusal = %v, want Why=%q Fix=%q", err, tc.why, tc.fix)
 			}
 		})
+	}
+}
+
+func TestBoxSetupRefusesUnpinnedCustomBinaryBeforeDownload(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "box")
+	if err := os.WriteFile(binary, []byte("changed Box binary"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.DefaultConfig()
+	cfg.Sandbox.Box.Binary = binary
+	a := &App{Cfg: cfg, Backend: sandboxbackend.Box, GOOS: "linux", GOARCH: "amd64",
+		HostClient: func(string) (API, error) { t.Fatal("Box setup entered the OpenShell gateway"); return nil, nil },
+	}
+	err := a.Setup(context.Background(), SetupOptions{InstallOpenShell: true, Yes: true})
+	var refusal *sandboxapi.BackendRefusal
+	if !errors.As(err, &refusal) || refusal.Code != sandboxapi.ReasonBackendNotSetUp ||
+		refusal.What != "this command" || refusal.Backend != sandboxbackend.Box ||
+		refusal.Why != "the installed box no longer matches its SHA-256 pin" ||
+		refusal.Fix != "Run `defenseclaw sandbox setup --backend box --install` again." {
+		t.Fatalf("custom Box binary refusal = %v", err)
 	}
 }

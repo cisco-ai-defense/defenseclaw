@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/box/install"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
@@ -56,6 +57,17 @@ func (a *App) setupBox(_ context.Context, _ SetupOptions) error {
 	}
 	if !a.Cfg.Sandbox.Admin.AllowsRuntime(sandboxbackend.Box) {
 		return refuse("the sandbox administrator does not allow the box runtime", "Use a runtime your administrator allows.")
+	}
+	if binary := a.Cfg.Sandbox.Box.Binary; binary != "" {
+		if err := install.PinnedBinary(binary, a.GOOS, a.GOARCH, "box"); err != nil {
+			var pin *install.PinFailure
+			if errors.As(err, &pin) {
+				return refuse("the installed box no longer matches its SHA-256 pin",
+					"Run `defenseclaw sandbox setup --backend box --install` again.")
+			}
+			return refuse("the configured Box binary cannot be read and checked",
+				"Choose a pinned Box binary or leave sandbox.box.binary out.")
+		}
 	}
 	return refuse("the Box runtime is not set up on this computer", "Use `--backend openshell` until Box setup is available.")
 }
