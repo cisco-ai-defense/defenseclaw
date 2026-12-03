@@ -34,6 +34,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/destinations"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/hookwatch"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
@@ -139,19 +140,14 @@ type liveSandbox struct {
 	findings map[string]*findingFold
 
 	hooks hookStats
-	// activeAt is the harness's latest activity and activeSince the start
-	// of its current run of activity (noteActiveLocked), which the hook
-	// silence check measures.
-	activeAt    time.Time
-	activeSince time.Time
-	silentSince time.Time
+	// silence is the hook-silence watchdog's state (hookwatch).
+	silence hookwatch.State
 	// reach is whether the current session's hooks reach the ingress
 	// (reach.go); it starts over whenever the sandbox becomes ready.
 	reach hookReach
 	// tamperStop is set once a hook alarm (a tamper, or silent hooks under
 	// hooks.on_silence: stop) scheduled this session's stop.
-	tamperStop  bool
-	silenceSent bool
+	tamperStop bool
 	// oldSupervisorNetworkErr is the last failure to withdraw the network
 	// rules and providers of a live legacy or contained guest
 	// (unprotectedLive).
@@ -359,7 +355,7 @@ func (h *hookStats) restore(c *hookCounts) {
 func (b *liveSandbox) noteHookCountsLocked() bool {
 	c := b.hooks.counts()
 	c.UnreachableSince, c.UnreachableReason, c.NoHookYet = b.reach.since, b.reach.reason, b.reach.noHookYet
-	c.SilentSince = b.silentSince
+	c.SilentSince = b.silence.SilentSince
 	kept := b.rec.HookCounts
 	if kept == nil {
 		kept = &hookCounts{}
@@ -482,7 +478,7 @@ func (m *Manager) lifecycle(ctx context.Context, b *liveSandbox, phase audit.San
 		// The silence check starts over with the session: one that stopped
 		// a session for silent hooks stops the next one too while they stay
 		// silent.
-		b.silentSince, b.silenceSent = time.Time{}, false
+		b.silence.NewSession()
 		b.portLines, b.opens = nil, nil
 		// The new session's hooks name its session.
 		m.tel.forgetSandbox(b.rec.Name)
@@ -1487,7 +1483,7 @@ func (m *Manager) view(b *liveSandbox) sandboxapi.Sandbox {
 		HookFailed: b.hooks.failed, LastHookFailure: b.hooks.lastFailure, LastHookFailureAt: b.hooks.lastFailureAt,
 		LastHookFailureCause: b.hooks.failureCause, HooksAnsweredAt: b.hooks.answeredAt,
 		ModelKeyRejected: b.hooks.modelRejected, ModelKeyRejectedAt: b.hooks.modelRejectedAt,
-		Silent: !b.silentSince.IsZero(), SilentSince: b.silentSince,
+		Silent: !b.silence.SilentSince.IsZero(), SilentSince: b.silence.SilentSince,
 		IngressRefused: b.hooks.ingressRefused, LastIngressRefusedAt: b.hooks.lastIngressRefused,
 		Unreachable: !b.reach.since.IsZero(), UnreachableSince: b.reach.since, UnreachableReason: b.reach.reason,
 		NoHookYet:   !b.reach.since.IsZero() && b.reach.noHookYet,
@@ -1505,7 +1501,7 @@ func (m *Manager) view(b *liveSandbox) sandboxapi.Sandbox {
 	// What silent hooks lead to, as checkHookSilence decides it: under a
 	// policy that is not resolved, the fail-closed response.
 	var after time.Duration
-	v.Hooks.OnSilence, after = silenceResponse(r.TamperTier, b.eff)
+	v.Hooks.OnSilence, after = hookwatch.Response(r.TamperTier, b.eff)
 	v.Hooks.SilenceAfter = packs.ShortDuration(after)
 	running := b.phase == audit.SandboxPhaseReady && !b.started.IsZero()
 	if running {

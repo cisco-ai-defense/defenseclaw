@@ -64,7 +64,7 @@ func (m *Manager) loadRecords() error {
 		b.hooks.restore(r.HookCounts)
 		if c := r.HookCounts; c != nil {
 			b.reach.since, b.reach.reason, b.reach.noHookYet = c.UnreachableSince, c.UnreachableReason, c.NoHookYet
-			b.silentSince = c.SilentSince
+			b.silence.SilentSince = c.SilentSince
 		}
 		m.boxes[r.Name] = b
 		for _, pattern := range r.Unblocks {

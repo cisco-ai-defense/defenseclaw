@@ -1132,7 +1132,7 @@ func harnessActivity(harnessName, binary string) bool {
 
 func (m *Manager) markActive(b *liveSandbox, at time.Time) {
 	m.mu.Lock()
-	b.noteActiveLocked(at)
+	b.silence.MarkActive(at, b.hookSession())
 	m.mu.Unlock()
 }
 

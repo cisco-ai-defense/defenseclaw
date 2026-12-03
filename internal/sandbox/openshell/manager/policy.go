@@ -39,6 +39,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/credplan"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/egress"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/harness"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/hookwatch"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/policy"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/triage"
@@ -1110,7 +1111,7 @@ const silenceOrigin = "the agent's hooks are managed: alert only"
 
 // ExplainSettings are eff's settings in the API's form. For an agent of
 // tamper tier tier ("" when no agent was named) hooks.on_silence is what its
-// sandbox does when the hooks fall silent (silenceResponse): an agent whose
+// sandbox does when the hooks fall silent (hookwatch.Response): an agent whose
 // hooks neither it nor a repository can switch off (the managed tier) only
 // raises an alert, whatever the policy asks, so the explain does not show
 // the user tier's stop for it (GAP-0477).
@@ -1119,7 +1120,7 @@ func ExplainSettings(eff *packs.Effective, tier string) []sandboxapi.Setting {
 	for _, s := range eff.Explain() {
 		w := sandboxapi.Setting{Key: s.Key, Value: s.Value, Source: string(s.Source), Origin: s.Origin, Requested: s.Requested}
 		if s.Key == "hooks.on_silence" && tier != "" {
-			if response, _ := silenceResponse(tier, eff); response != s.Value {
+			if response, _ := hookwatch.Response(tier, eff); response != s.Value {
 				w.Value, w.Source, w.Origin, w.Requested = response, string(packs.SourceDefault), silenceOrigin, s.Value
 			}
 		}

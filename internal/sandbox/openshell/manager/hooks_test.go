@@ -567,7 +567,7 @@ func TestStoppedSandboxsHookVerdictSurvivesARestart(t *testing.T) {
 	e := liveEnv(t, "verdictbox", nil)
 	b := e.boxOf("verdictbox")
 	e.m.mu.Lock()
-	b.reach.since, b.reach.reason, b.silentSince = time.Now(), "the harness has been calling its model for 30s without a single hook request", time.Now()
+	b.reach.since, b.reach.reason, b.silence.SilentSince = time.Now(), "the harness has been calling its model for 30s without a single hook request", time.Now()
 	e.m.mu.Unlock()
 	e.stopBox("verdictbox")
 	e.restartDaemon()
