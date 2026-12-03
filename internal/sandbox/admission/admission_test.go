@@ -23,6 +23,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
 func nolog(string, ...any) {}
@@ -71,5 +72,39 @@ func TestCheckPolicySourcesOnlyJudgesMounts(t *testing.T) {
 	}
 	if err := CheckPolicySources(config.OpenShellWorkdirMount, "", eff, nolog); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBoxRuntimeAdmissionUsesResolvedFloor(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		runtimes []string
+		refused  bool
+	}{
+		{"unset", nil, false},
+		{"openshell only", []string{config.SandboxRuntimeOpenShell}, true},
+		{"substrate only", []string{config.SandboxRuntimeSubstrate}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.Sandbox.Admin.Runtimes = tc.runtimes
+			eff, _, err := Resolve(cfg, packs.Flags{}, nolog)
+			if err != nil {
+				t.Fatal(err)
+			}
+			refusal := CheckBoxRuntime(eff)
+			if (refusal != nil) != tc.refused {
+				t.Fatalf("Box refusal = %v, want refused %v", refusal, tc.refused)
+			}
+			if refusal != nil && (refusal.Code != sandboxapi.ReasonBackendNotSetUp || refusal.Backend != sandboxbackend.Box) {
+				t.Fatalf("wrong Box refusal: %+v", refusal)
+			}
+			if CheckRuntime(eff, sandboxbackend.OpenShell) != nil && tc.name != "substrate only" {
+				t.Fatal("OpenShell benign control refused")
+			}
+		})
+	}
+	if r := CheckBoxRuntime(nil); r == nil || r.Code != sandboxapi.ReasonBackendNotSetUp {
+		t.Fatalf("missing policy must fail closed, got %v", r)
 	}
 }

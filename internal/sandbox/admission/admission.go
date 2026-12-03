@@ -29,6 +29,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
+	"github.com/defenseclaw/defenseclaw/internal/sandboxbackend"
 )
 
 // Logf is where admission writes its operator log lines.
@@ -102,6 +103,34 @@ func EffectiveFloor(eff *packs.Effective) (config.SandboxAdminConfig, bool) {
 		return config.SandboxAdminConfig{}, false
 	}
 	return eff.Floor(), true
+}
+
+// CheckRuntime applies the resolved administrator floor before a backend
+// starts a sandbox. An unset runtimes list allows the registered runtimes;
+// an explicit list must name the requested runtime. Keep this check in the
+// shared admission path so a Box request cannot bypass the same floor that
+// OpenShell uses.
+func CheckRuntime(eff *packs.Effective, runtime string) *sandboxapi.BackendRefusal {
+	floor, ok := EffectiveFloor(eff)
+	if ok && floor.AllowsRuntime(runtime) {
+		return nil
+	}
+	why := "the sandbox administrator does not allow the " + runtime + " runtime"
+	if !ok {
+		why = "the sandbox administrator runtime policy is unavailable"
+	}
+	return &sandboxapi.BackendRefusal{
+		Code: sandboxapi.ReasonBackendNotSetUp,
+		What: "this command", Backend: runtime,
+		Why: why,
+		Fix: "Use a runtime your administrator allows.",
+	}
+}
+
+// CheckBoxRuntime is the Box admission call. Box cannot use the OpenShell
+// admission result when the administrator has selected OpenShell only.
+func CheckBoxRuntime(eff *packs.Effective) *sandboxapi.BackendRefusal {
+	return CheckRuntime(eff, sandboxbackend.Box)
 }
 
 // ClosedFloor is the floor of a managed sandbox whose floor is unknown: no
