@@ -74,7 +74,9 @@ func Check(eff *packs.Effective) error {
 		{eff.Resources.CPU != "", "resources.cpu"},
 		{eff.Resources.Memory != "", "resources.memory"},
 		{eff.Egress.BlockLargeUploads, "egress.block_large_uploads"},
-		{eff.MCP.HostPortAccess || len(eff.MCP.HostPorts) > 0, "mcp.host_ports"},
+		// HostPortAccess alone is an allow and can be dropped. Actual
+		// consented ports are a required capability and must refuse.
+		{len(eff.MCP.HostPorts) > 0, "mcp.host_ports"},
 	} {
 		if rule.set {
 			return ruleUnenforceable(eff, rule.key)

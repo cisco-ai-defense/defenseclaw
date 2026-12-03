@@ -51,6 +51,9 @@ func TestBoxRefusesUnenforceableDeniesAndLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := Check(base); err != nil {
+		t.Fatalf("default pack with unused host-port permission was refused: %v", err)
+	}
 	for _, tc := range []struct {
 		name, rule string
 		set        func(*packs.Effective)
