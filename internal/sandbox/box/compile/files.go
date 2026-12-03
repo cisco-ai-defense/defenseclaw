@@ -36,6 +36,7 @@ import (
 type FilePlan struct {
 	GOOS              string
 	OperatorHome      string
+	DataDir           string
 	Workspace         string
 	SandboxHome       string
 	HookFailures      string
@@ -79,12 +80,12 @@ func CompileFiles(eff *packs.Effective, plan FilePlan) (FilePolicy, error) {
 	if plan.GOOS != "linux" && plan.GOOS != "darwin" {
 		return FilePolicy{}, ruleUnenforceable(eff, "workspace.platform")
 	}
-	for _, p := range []string{plan.OperatorHome, plan.Workspace, plan.SandboxHome, plan.HookFailures, plan.BoxDir, plan.PrivateDir} {
+	for _, p := range []string{plan.OperatorHome, plan.DataDir, plan.Workspace, plan.SandboxHome, plan.HookFailures, plan.BoxDir, plan.PrivateDir} {
 		if !absoluteClean(p) || pathHasSymlink(p) {
 			return FilePolicy{}, ruleUnenforceable(eff, "workspace.paths")
 		}
 	}
-	if pathsOverlap(plan.Workspace, plan.BoxDir) ||
+	if pathsOverlap(plan.Workspace, plan.DataDir) || pathsOverlap(plan.Workspace, plan.BoxDir) ||
 		!pathContains(plan.BoxDir, plan.SandboxHome) || !pathContains(plan.BoxDir, plan.HookFailures) ||
 		plan.SandboxHome == plan.BoxDir || plan.HookFailures == plan.BoxDir ||
 		pathsOverlap(plan.SandboxHome, filepath.Join(plan.BoxDir, "private")) ||
@@ -103,8 +104,16 @@ func CompileFiles(eff *packs.Effective, plan FilePlan) (FilePolicy, error) {
 		out.Native.List = slices.Clone(roots)
 	}
 	for _, p := range append(slices.Clone(plan.ReadOnly), plan.Executables...) {
-		if !absoluteClean(p) || pathHasSymlink(p) || pathsOverlap(p, plan.PrivateDir) || pathsOverlap(p, filepath.Join(plan.BoxDir, "private")) {
+		if !absoluteClean(p) || pathHasSymlink(p) || pathsOverlap(p, plan.PrivateDir) ||
+			pathsOverlap(p, filepath.Join(plan.BoxDir, "private")) ||
+			pathsOverlap(p, plan.DataDir) && !pathContains(plan.BoxDir, p) ||
+			pathsOverlap(p, filepath.Join(plan.OperatorHome, ".claude")) ||
+			pathsOverlap(p, filepath.Join(plan.OperatorHome, ".codex")) ||
+			pathsOverlap(p, "/etc/claude-code") {
 			return FilePolicy{}, ruleUnenforceable(eff, "workspace.grants")
+		}
+		if slices.Contains(plan.ReadOnly, p) && !pathContains(plan.BoxDir, p) {
+			return FilePolicy{}, ruleUnenforceable(eff, "workspace.read_only")
 		}
 		out.Native.Read = append(out.Native.Read, p)
 	}

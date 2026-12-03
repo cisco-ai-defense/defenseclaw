@@ -44,7 +44,7 @@ func fileFixture(t *testing.T) FilePlan {
 	}
 	return FilePlan{
 		GOOS:         "linux",
-		OperatorHome: home, Workspace: project, SandboxHome: filepath.Join(view, "home"),
+		OperatorHome: home, DataDir: filepath.Join(home, "state"), Workspace: project, SandboxHome: filepath.Join(view, "home"),
 		HookFailures: filepath.Join(view, "hook-failures"), BoxDir: view,
 		PrivateDir: filepath.Join(boxBase, "private"),
 		Masked: []workspace.MaskedPath{
@@ -169,7 +169,7 @@ func TestCompileFilesProtectsEnclosingDirectoryMoves(t *testing.T) {
 
 func TestCompileFilesAppliesCommandRulesInNativeAndShellLayers(t *testing.T) {
 	plan := fileFixture(t)
-	toolsDir := filepath.Join(filepath.Dir(plan.BoxDir), "tools")
+	toolsDir := filepath.Join(plan.BoxDir, "bin")
 	if err := os.MkdirAll(toolsDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -190,9 +190,9 @@ func TestCompileFilesAppliesCommandRulesInNativeAndShellLayers(t *testing.T) {
 	}
 	for _, want := range []string{
 		`permit (principal, action == Box::Action::"shell:spawn", resource)` + "\n" +
-			`when { context.input.program_path like "~/state/sandbox/box/bx-test/tools/*" };`,
+			`when { context.input.program_path like "~/state/sandbox/box/bx-test/view/bin/*" };`,
 		`forbid (principal, action == Box::Action::"shell:spawn", resource)` + "\n" +
-			`when { context.input.program_path == "~/state/sandbox/box/bx-test/tools/blocked" };`,
+			`when { context.input.program_path == "~/state/sandbox/box/bx-test/view/bin/blocked" };`,
 		`permit (principal, action == Box::Action::"shell:exec", resource)` + "\n" +
 			`when { context.input.program == "cat" };`,
 	} {
@@ -214,7 +214,7 @@ func TestCompileFilesRefusesBroadExecutableRoot(t *testing.T) {
 		})
 	}
 	plan := fileFixture(t)
-	narrow := filepath.Join(filepath.Dir(plan.BoxDir), "narrow-tools")
+	narrow := filepath.Join(plan.BoxDir, "narrow-tools")
 	if err := os.MkdirAll(narrow, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -226,12 +226,12 @@ func TestCompileFilesRefusesBroadExecutableRoot(t *testing.T) {
 
 func TestCompileFilesNativeGrantsMatchWorkspaceAndReadOnlyInputs(t *testing.T) {
 	plan := fileFixture(t)
-	readOnly := filepath.Join(filepath.Dir(plan.Workspace), "instructions")
+	readOnly := filepath.Join(plan.BoxDir, "hooks.json")
 	if err := os.WriteFile(readOnly, []byte("fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	plan.ReadOnly = []string{readOnly}
-	program := filepath.Join(filepath.Dir(plan.BoxDir), "program")
+	program := filepath.Join(plan.BoxDir, "program")
 	if err := os.WriteFile(program, []byte("fixture"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -253,5 +253,45 @@ func TestCompileFilesNativeGrantsMatchWorkspaceAndReadOnlyInputs(t *testing.T) {
 		if pathsOverlap(grant, plan.PrivateDir) {
 			t.Fatal("Box granted its private state to the agent")
 		}
+	}
+}
+
+func TestCompileFilesRefusesDataAndUserConfigGrants(t *testing.T) {
+	eff := resolvedNetwork(t, "balanced", "codex")
+	for _, kind := range []string{"read outside view", "exec in other data", "user harness config", "workspace in data"} {
+		t.Run(kind, func(t *testing.T) {
+			plan := fileFixture(t)
+			switch kind {
+			case "read outside view":
+				p := filepath.Join(plan.OperatorHome, "instructions")
+				if err := os.WriteFile(p, []byte("fixture"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				plan.ReadOnly = []string{p}
+			case "exec in other data":
+				p := filepath.Join(plan.DataDir, "registrations", "program")
+				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte("fixture"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				plan.Executables = []string{p}
+			case "user harness config":
+				p := filepath.Join(plan.OperatorHome, ".codex", "program")
+				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte("fixture"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				plan.Executables = []string{p}
+			case "workspace in data":
+				plan.Workspace = filepath.Join(plan.DataDir, "other-project")
+			}
+			if _, err := CompileFiles(eff, plan); !sandboxapi.IsCode(err, sandboxapi.CodeRuleUnenforceable) {
+				t.Fatalf("unsafe grant = %v", err)
+			}
+		})
 	}
 }
