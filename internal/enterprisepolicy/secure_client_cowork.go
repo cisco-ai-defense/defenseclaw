@@ -36,7 +36,7 @@ exec "$hook"`
 // have independent ownership and are never written by this path.
 func PublishDarwinSecureClientCowork(opts Options, enabled bool) (State, error) {
 	if opts.goos() != "darwin" {
-		return State{}, errors.New("Secure Client Cowork machine policy applies only to macOS")
+		return State{}, errors.New("machine policy for Secure Client Cowork applies only to macOS")
 	}
 	dir, err := ClaudeManagedDir(opts)
 	if err != nil {
@@ -59,7 +59,7 @@ func PublishDarwinSecureClientCowork(opts Options, enabled bool) (State, error) 
 		return state, err
 	}
 	if record != nil && record.Path != path {
-		return state, fmt.Errorf("Cowork ownership record refers to a different path: %s", record.Path)
+		return state, fmt.Errorf("ownership record for Cowork refers to a different path: %s", record.Path)
 	}
 	if !enabled && record == nil {
 		return removeUnrecordedSecureClientCowork(opts, path, state)
@@ -81,7 +81,7 @@ func PublishDarwinSecureClientCowork(opts Options, enabled bool) (State, error) 
 	}
 	matches := exists && bytes.Equal(current, rendered)
 	if exists && !matches && !publishedByRecord(record, path) {
-		return state, fmt.Errorf("Cowork machine policy path %s already holds an unowned file", path)
+		return state, fmt.Errorf("unowned file at Cowork machine policy path %s", path)
 	}
 	state.Changed, err = publishWithRecord(opts, secureClientCoworkRecord, path, current, exists, rendered, matches, strip, &state)
 	if err == nil && len(state.Conflicts) != 0 {
