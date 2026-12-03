@@ -2237,7 +2237,9 @@ func (g *agentHookConfigGuard) shellMentionsFileName(text string) bool {
 // from creating its output. Compound calls and directory-making writers stay
 // under the usual hook-file policy.
 func agentHookConfigOutsideUncreatableTarget(command, cwd, home, physicalHome string) (string, string) {
-	if runtime.GOOS == "windows" || !filepath.IsAbs(cwd) || command == "" {
+	// A Windows-flavor call may be inspected on a non-Windows gateway host.
+	// A POSIX filesystem walk cannot prove its target uncreatable.
+	if runtime.GOOS == "windows" || windowsHookHost() || !filepath.IsAbs(cwd) || command == "" {
 		return "", ""
 	}
 	file, err := syntax.NewParser().Parse(shellparse.Reader(command), "")

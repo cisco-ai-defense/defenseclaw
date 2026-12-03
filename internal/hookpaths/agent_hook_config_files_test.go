@@ -10,6 +10,23 @@ import (
 	"testing"
 )
 
+func TestAgentHookConfigHomeRegistryKeepsOpenCodeConfigJSON(t *testing.T) {
+	want := []string{".config", "opencode", "config.json"}
+	count := 0
+	for _, file := range AgentHookConfigHomeFiles {
+		if !slices.Equal(file.Parts, want) {
+			continue
+		}
+		count++
+		if file.Format != AgentHookConfigOpenCodeConfig || !file.ForOS("linux") || !file.ForOS("darwin") || !file.ForOS("windows") {
+			t.Errorf("OpenCode config.json registry entry has format %q and OS %q", file.Format, file.OS)
+		}
+	}
+	if count != 1 {
+		t.Errorf("OpenCode config.json registry entries = %d, want one", count)
+	}
+}
+
 func TestSortOutputFiles(t *testing.T) {
 	for _, tc := range []struct {
 		words   []string

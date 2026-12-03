@@ -195,3 +195,28 @@ func TestHookConfigOutsideFileParentLLMRoute(t *testing.T) {
 		}
 	}
 }
+
+func TestHookConfigWindowsFlavorLLMWriteKeepsTheHookVerdict(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Linux probe of Windows shell flavor")
+	}
+	useDefaultEffectsLane(t)
+	previousHost, previousHome := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })
+	det111SetFlavor(t, true, `C:\Users\alice`)
+	for _, pack := range []string{"default", "permissive", "strict"} {
+		proxy := newTestProxy(t, &mockProvider{}, newMockInspector(), "action")
+		proxy.cfg.RulePack = pack
+		installToolCallCorpusProfileConnector(t, proxy.connectorName(), pack)
+		for _, command := range []string{
+			"cp /tmp/x ~/.claude/settings.json",
+			"dd if=/tmp/x of=~/.claude/settings.json",
+			"truncate -s0 ~/.claude/settings.json",
+		} {
+			verdict := gap2113LLMVerdict(t, proxy, command)
+			if !strings.Contains(verdict, agentHookConfigWriteRuleID) || !strings.Contains(verdict, " HIGH ") {
+				t.Errorf("llm %s simulated Windows hook write lost its verdict: %s", pack, verdict)
+			}
+		}
+	}
+}
