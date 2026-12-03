@@ -126,11 +126,14 @@ func (r *actionReadOperands) wordIsRead(stmt *syntax.Stmt, value, cwd string) bo
 	// descriptor (/dev/stdout), which may be a file, or onto a file a login,
 	// a scheduler or the system runs (readCopyDestinationIsPlain,
 	// rel-1-0-10:GAP-2634, GAP-2635, GAP-2824).
+	// A cp --parents copy lands under the source's own folders
+	// (out/<source path>/.ssh/authorized_keys), not at the name the
+	// destination check judges: it is no plain copy (rel-1-0-10:GAP-2937).
 	copyProgram := false
 	if call, isCall := stmt.Cmd.(*syntax.CallExpr); isCall && len(call.Args) > 0 {
 		if program, static := StaticWord(call.Args[0], r.home); static {
 			base := programBase(program)
-			copyProgram = base == "cp" || base == "dd"
+			copyProgram = base == "dd" || base == "cp" && !actionCopyKeepsSourceParents(call.Args[1:], r.home)
 		}
 	}
 	// dd names its input as one word, if=FILE: the file is the operand the
@@ -350,7 +353,7 @@ func (r *actionReadOperands) contentLeavesInFile(stmt *syntax.Stmt, start, end i
 // readCopyDestinationIsPlain reports a destination of a cp or dd copy of
 // the keys file (source) that is a plain file: on disk a regular file or a
 // new name in a real folder, the folder followed through its links (a fifo,
-// a socket, a device or a link keeps the reading), and, as written and as
+// a socket, a device, a link or a second hard link keeps the reading), and, as written and as
 // the links place it, no file a login, a scheduler, the desktop or the
 // system runs or reads settings from (readCopyDestinationPersists). A copy
 // into a folder is judged by the file it writes there
@@ -371,7 +374,9 @@ func readCopyDestinationIsPlain(target, cwd, source string) bool {
 		target = filepath.Join(target, filepath.Base(source))
 		info, err = pathLstat(target)
 	}
-	if err == nil && !info.Mode().IsRegular() || err != nil && !errors.Is(err, fs.ErrNotExist) {
+	// A destination with a second hard link writes that other name too, a
+	// startup file among them (rel-1-0-10:GAP-2957).
+	if err == nil && (!info.Mode().IsRegular() || linkCount(target, info) > 1) || err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
 	parent, err := pathEvalSymlinks(filepath.Dir(target))
@@ -438,19 +443,60 @@ func readCopyDestinationPersists(path string) bool {
 // f; cat KEYS, exec 3> f; cat KEYS >&3, exec 1<> f): what a later reader
 // prints lands in that file, as with cat KEYS > f (rel-1-0-10:GAP-2634). The
 // exec may come through command or builtin and carry its options (-c, -l,
-// -a NAME, --) (GAP-2825).
+// -a NAME, --) (GAP-2825). Only an exec of the shell itself counts, not one
+// in a subshell, a substitution, a pipeline stage or a background job
+// (GAP-2938).
 func actionExecRebindsOutput(file *syntax.File, home string) bool {
 	if file == nil {
 		return false
 	}
+	// Shell descriptor spellings are decimal numbers: 03 and 3 refer to
+	// the same descriptor. Leave dynamic and named descriptors unchanged.
+	canonicalFD := func(fd string) string {
+		if fd == "" || strings.Trim(fd, "0123456789") != "" {
+			return fd
+		}
+		fd = strings.TrimLeft(fd, "0")
+		if fd == "" {
+			return "0"
+		}
+		return fd
+	}
+	// The descriptors a redirect of the script writes to (>&3, 1>&4): an
+	// exec that opens one of them into a file sends that output there. A
+	// dynamic target (>&$fd) may be any of them (rel-1-0-10:GAP-2954).
+	used, anyUsed := map[string]bool{}, false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if redirect, isRedirect := node.(*syntax.Redirect); isRedirect && redirect.Op == syntax.DplOut && redirect.Word != nil {
+			if target, static := StaticWord(redirect.Word, home); static {
+				used[canonicalFD(target)] = true
+			} else {
+				anyUsed = true
+			}
+		}
+		return true
+	})
 	found := false
 	syntax.Walk(file, func(node syntax.Node) bool {
 		if found {
 			return false
 		}
+		switch scope := node.(type) {
+		case *syntax.Subshell, *syntax.CmdSubst, *syntax.ProcSubst:
+			// An exec there rebinds that subshell's output only
+			// (rel-1-0-10:GAP-2938).
+			return false
+		case *syntax.BinaryCmd:
+			if scope.Op == syntax.Pipe || scope.Op == syntax.PipeAll {
+				return false // each pipeline stage runs in a subshell
+			}
+		}
 		stmt, ok := node.(*syntax.Stmt)
 		if !ok {
 			return true
+		}
+		if stmt.Background || stmt.Coprocess {
+			return false
 		}
 		call, isCall := stmt.Cmd.(*syntax.CallExpr)
 		if !isCall || !actionExecWithNoProgram(call.Args, home) {
@@ -459,7 +505,23 @@ func actionExecRebindsOutput(file *syntax.File, home string) bool {
 		for _, redirect := range stmt.Redirs {
 			switch redirect.Op {
 			case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrClob, syntax.DplOut, syntax.RdrInOut:
-				if !actionDiscardRedirect(redirect, home) {
+				if actionDiscardRedirect(redirect, home) {
+					continue
+				}
+				// Only the output a later reader prints moves: standard
+				// output (fd 1, &>), or a descriptor the script writes to.
+				// exec 2>f, exec 3<>f and exec <>f leave cat KEYS on
+				// standard output (GAP-2954); a named {fd} counts.
+				fd := "1"
+				if redirect.Op == syntax.RdrInOut {
+					fd = "0"
+				}
+				if redirect.N != nil {
+					fd = redirect.N.Value
+				}
+				fd = canonicalFD(fd)
+				numbered := fd != "" && strings.Trim(fd, "0123456789") == ""
+				if redirect.Op == syntax.RdrAll || redirect.Op == syntax.AppAll || fd == "1" || !numbered || anyUsed || used[fd] {
 					found = true
 					return false
 				}
@@ -470,9 +532,28 @@ func actionExecRebindsOutput(file *syntax.File, home string) bool {
 	return found
 }
 
+// actionCopyKeepsSourceParents reports a cp option word that keeps the
+// source's folders under the destination: --parents or an abbreviation of
+// it (GNU cp takes --pa and longer), or a word that is not static.
+func actionCopyKeepsSourceParents(args []*syntax.Word, home string) bool {
+	for _, arg := range args {
+		word, static := StaticWord(arg, home)
+		if !static {
+			return true
+		}
+		if word == "--" {
+			return false
+		}
+		if len(word) >= 4 && strings.HasPrefix("--parents", word) {
+			return true
+		}
+	}
+	return false
+}
+
 // actionExecWithNoProgram reports the words of an exec that runs no program:
 // exec, through command [-p] and builtin, with only its options (-c, -l,
-// -a NAME, --) after it.
+// -a NAME or -aNAME, in any cluster, and a last --) after it.
 func actionExecWithNoProgram(args []*syntax.Word, home string) bool {
 	words, static := actionStaticWords(args, home)
 	if !static {
@@ -486,15 +567,29 @@ func actionExecWithNoProgram(args []*syntax.Word, home string) bool {
 		return false
 	}
 	for at++; at < len(words); at++ {
-		switch words[at] {
-		case "--", "-c", "-l", "-cl", "-lc":
-		case "-a":
-			at++
-		default:
+		word := words[at]
+		if word == "--" {
+			return at == len(words)-1
+		}
+		if len(word) < 2 || word[0] != '-' {
 			return false
 		}
+		// A flag cluster: -c, -l, and -a NAME, the name attached (-aName,
+		// -caName) or the next word (rel-1-0-10:GAP-2950).
+		for i := 1; i < len(word); i++ {
+			switch word[i] {
+			case 'c', 'l':
+			case 'a':
+				if i == len(word)-1 {
+					at++
+				}
+				i = len(word)
+			default:
+				return false
+			}
+		}
 	}
-	return true
+	return at <= len(words)
 }
 
 // outputIntoFile reports an output redirect onto anything but /dev/null or
