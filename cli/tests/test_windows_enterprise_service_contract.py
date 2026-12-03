@@ -8075,6 +8075,27 @@ _SC_SHARED_REL_SHA256 = {
 }
 
 
+def _psm1_definitions(module: str, name: str) -> list[str]:
+    """The lines of module that make a command answer to name: a function,
+    filter or workflow definition (any case, any scope prefix) outside a
+    here-string, and a line that writes the name through the function: drive
+    or an alias. A line that only reads function:NAME is not one. Windows also
+    asks PowerShell itself (the test below); this is the check every OS runs."""
+    text = re.sub(r"(?s)@(['\"])[ \t]*\r?\n.*?\r?\n\1@", "", module)
+    spelled = re.escape(name) + r"(?![\w-])"
+    found = re.findall(r"(?im)^[ \t]*(?:function|filter|workflow)[ \t]+(?:[a-z]+:)?" + spelled + r".*$", text)
+    writes = re.compile(
+        r"(?i)\b(?:New-Item|Set-Item|Copy-Item|Rename-Item|Move-Item|Set-Alias|New-Alias)\b"
+        r"|\$\{?function:(?:[a-z]+:)?" + spelled + r"\}?[ \t]*="
+    )
+    named = re.compile(r"(?i)(?:function:(?:[a-z]+:)?\\?|-Name[ \t:]+['\"]?|-Alias\b[ \t]+['\"]?)" + spelled)
+    alias_first = re.compile(r"(?i)\b(?:Set|New)-Alias[ \t]+['\"]?" + spelled)
+    for line in text.splitlines():
+        if writes.search(line) and (named.search(line) or alias_first.search(line)):
+            found.append(line)
+    return found
+
+
 def test_secure_client_shared_rollback_functions_only_gain_dead_gated_lines() -> None:
     """The three rollback functions Secure Client shares gain inserted lines only,
     and every inserted line is gated by the standalone-only link probe or the
@@ -8090,9 +8111,7 @@ def test_secure_client_shared_rollback_functions_only_gain_dead_gated_lines() ->
         # PowerShell runs the last definition of a name, and the body below is
         # the first one: a second definition, in any spelling, would replace
         # the pinned text on the Secure Client path.
-        spelled = re.escape(name) + r"(?![\w-])"
-        definitions = re.findall(r"(?im)^[ \t]*(?:function|filter|workflow)[ \t]+(?:[a-z]+:)?" + spelled, module)
-        definitions += re.findall(r"(?i)function:(?:[a-z]+:)?\\?" + spelled, module)
+        definitions = _psm1_definitions(module, name)
         assert len(definitions) == 1, (
             f"{name} is defined {len(definitions)} times in the module: PowerShell runs the last one, "
             "so the Secure Client path would not run the pinned text"
@@ -8112,6 +8131,80 @@ def test_secure_client_shared_rollback_functions_only_gain_dead_gated_lines() ->
     # Restore's readiness check passes, and the Codex target flag.
     assert module.count("-RollbackRestore `\n") == 1
     assert module.count("if ($RollbackRestore -and $codexTargetEnabled) {") == 1
+
+
+_SC_SHARED_RESOLUTION = r"""
+param([string]$ModulePath, [string]$Names)
+$ErrorActionPreference = 'Stop'
+$module = Microsoft.PowerShell.Core\Import-Module -Name $ModulePath -PassThru -Force -DisableNameChecking
+& $module {
+    param([string[]]$Names)
+    foreach ($name in $Names) {
+        foreach ($command in @(Microsoft.PowerShell.Core\Get-Command -Name $name -All -ErrorAction SilentlyContinue)) {
+            $line = 0
+            if ($command.CommandType -in @('Function', 'Filter')) {
+                $line = $command.ScriptBlock.Ast.Extent.StartLineNumber
+            }
+            "COMMAND`t$name`t$($command.CommandType)`t$($command.ModuleName)`t$line"
+        }
+    }
+} ($Names -split ',')
+"""
+
+
+@pytest.mark.skipif(os.name != "nt", reason="asks a Windows PowerShell engine which command answers to each name")
+@pytest.mark.parametrize(
+    "engine",
+    windows_powershell_engines() or (None,),
+    ids=lambda engine: Path(engine).stem if engine else "missing",
+)
+def test_secure_client_shared_functions_resolve_to_their_pinned_definition(engine: str | None, tmp_path: Path) -> None:
+    """The text checks above read the first definition of each Secure Client
+    shared function. Whatever the module does at import (a later definition,
+    an alias, a write through the function: drive), the command PowerShell
+    runs for each name must be that first definition, and the only command
+    answering to it."""
+    assert engine, "Windows CI must provide Windows PowerShell 5.1 or PowerShell 7"
+    module = read(MODULE)
+    lines = module.splitlines()
+    names = sorted(_SC_SHARED_REL_SHA256)
+    script = tmp_path / "resolve.ps1"
+    script.write_text(_SC_SHARED_RESOLUTION, encoding="utf-8")
+    result = subprocess.run(
+        [
+            engine,
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(script),
+            "-ModulePath",
+            str(MODULE),
+            "-Names",
+            ",".join(names),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8-sig",
+        errors="replace",
+        timeout=300,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    answers: dict[str, list[list[str]]] = {name: [] for name in names}
+    for row in result.stdout.splitlines():
+        fields = row.strip().split("\t")
+        if fields[0] == "COMMAND" and len(fields) == 5:
+            answers[fields[1]].append(fields[2:])
+    for name in names:
+        pinned = 1 + next(i for i, line in enumerate(lines) if line.startswith(f"function {name} {{"))
+        assert answers[name] == [["Function", "DefenseClawEnterprise", str(pinned)]], (
+            f"{name}: PowerShell answers with {answers[name]}, not only the definition at line {pinned} "
+            "that the Secure Client pin reads"
+        )
 
 
 def _powershell_approved_verbs() -> set[str]:
