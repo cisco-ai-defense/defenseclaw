@@ -153,9 +153,11 @@ type Source struct {
 	reason  string
 	started bool
 	// read: a snapshot of the shield's map was read at least once (an
-	// export file with none, or only other maps, says nothing); unknown: a
-	// snapshot could not say how many records it lost. Loss is known only
-	// with read and without unknown.
+	// export file with none, or only other maps, says nothing); unknown:
+	// the count of lost records is not exact since then (a snapshot without
+	// its drop record, a line that could not be read, a file that vanished,
+	// shrank or was replaced, a read that failed). Loss is known only with
+	// read and without unknown.
 	read    bool
 	unknown bool
 }
@@ -219,6 +221,7 @@ func (s *Source) follow(ctx context.Context) {
 
 // readOnce reads what the export appended since the last read.
 func (s *Source) readOnce() {
+	resets := s.options.Export.Resets()
 	snaps, bad, err := s.options.Export.Read()
 	s.mu.Lock()
 	switch {
@@ -227,10 +230,16 @@ func (s *Source) readOnce() {
 		s.read = s.read || len(snaps) > 0
 	case errors.Is(err, os.ErrNotExist):
 		// No export run yet, or map_export.json_path names another file:
-		// loss stays unknown, and kernel verify says which.
+		// loss stays unknown, and kernel verify says which. A file that
+		// was read and is gone may have taken records with it.
 		s.reason = ""
+		s.unknown = s.unknown || s.read
 	default:
 		s.reason = ReasonExportUnreadable + ": " + err.Error()
+		s.unknown = s.unknown || s.read
+	}
+	if bad > 0 || s.options.Export.Resets() != resets {
+		s.unknown = true
 	}
 	s.mu.Unlock()
 	clock := s.clock()

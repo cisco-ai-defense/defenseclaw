@@ -1348,14 +1348,17 @@ func (e *Env) shirudoTarget(ctx context.Context, intent tetragonIntent) *shirudo
 }
 
 // shirudoExportMissing says whether the map export file at path fails to
-// carry the shield's records, and why: it does not exist, or it holds no
-// snapshot of the shield's map. A file that cannot be read is not reported
-// here (the helper's coverage names it).
+// carry the shield's records, and why: it does not exist, the helper does
+// not trust it (so it reads nothing), or it holds no snapshot of the
+// shield's map. Another read error is not reported here (the helper's
+// coverage names it).
 func shirudoExportMissing(path string) (bool, string) {
 	has, err := shirudo.ExportHasShield(path, shieldRulesTrusted)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return true, "the file does not exist"
+	case errors.Is(err, shirudo.ErrExportUntrusted):
+		return true, "the file or a folder above it is not root-owned or is writable by others, so the helper does not read it"
 	case err != nil:
 		return false, ""
 	case !has:

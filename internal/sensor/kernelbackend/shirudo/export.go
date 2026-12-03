@@ -169,8 +169,8 @@ const exportTail = 8 << 20
 // empty one, does not: the shield's records reach no file DefenseClaw reads
 // (its map is not exported there), or Shirudo has not exported it yet.
 func ExportHasShield(path string, trusted func(string) bool) (bool, error) {
-	if trusted == nil || !trusted(path) {
-		return false, ErrExportUntrusted
+	if err := checkExport(path, trusted); err != nil {
+		return false, err
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -218,7 +218,8 @@ var ErrExportUntrusted = errors.New("shirudo: the map export file is not root-ow
 // (map_export.json_path in the signed config). Shirudo appends one line per
 // map per export run and drains the map, so every record is read once. The
 // reader keeps its offset; a file that shrank or was replaced is read from
-// the start.
+// the start, and Resets counts it: the records written between the last
+// read and the change may be gone.
 type ExportReader struct {
 	Path string
 	// Trusted checks the file before each read (root-owned, not writable
@@ -227,6 +228,23 @@ type ExportReader struct {
 
 	offset int64
 	inode  uint64
+	opened bool
+	resets int
+}
+
+// Resets is how often a file the reader had read shrank or was replaced.
+func (r *ExportReader) Resets() int { return r.resets }
+
+// checkExport is os.ErrNotExist for an absent export file (a trust check of
+// a missing path fails too, and would hide that), else the trust check.
+func checkExport(path string, trusted func(string) bool) error {
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if trusted == nil || !trusted(path) {
+		return ErrExportUntrusted
+	}
+	return nil
 }
 
 // Read returns the shield's snapshots appended since the last call, and the
@@ -236,8 +254,8 @@ func (r *ExportReader) Read() (snaps []Snapshot, bad int, err error) {
 	if !filepath.IsAbs(r.Path) {
 		return nil, 0, fmt.Errorf("shirudo: map export path %q is not absolute", r.Path)
 	}
-	if r.Trusted == nil || !r.Trusted(r.Path) {
-		return nil, 0, ErrExportUntrusted
+	if err := checkExport(r.Path, r.Trusted); err != nil {
+		return nil, 0, err
 	}
 	f, err := os.Open(r.Path)
 	if err != nil {
@@ -249,8 +267,12 @@ func (r *ExportReader) Read() (snaps []Snapshot, bad int, err error) {
 		return nil, 0, err
 	}
 	if inode := fileID(info); inode != r.inode || info.Size() < r.offset {
+		if r.opened {
+			r.resets++
+		}
 		r.inode, r.offset = inode, 0
 	}
+	r.opened = true
 	if _, err := f.Seek(r.offset, io.SeekStart); err != nil {
 		return nil, 0, err
 	}

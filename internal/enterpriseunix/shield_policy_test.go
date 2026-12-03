@@ -310,6 +310,13 @@ func TestShirudoPlanStale(t *testing.T) {
 			t.Fatalf("export %q: %+v, want missing %v", content, target, missing)
 		}
 	}
+	// An export file the helper does not trust carries none either.
+	shieldRulesTrusted = func(path string) bool { return path != h.env.P(shirudo.ExportPath) }
+	if target := h.env.shirudoTarget(context.Background(), tetragonIntent{Backend: "shirudo", Mode: "enforce"}); !target.ExportMissing ||
+		!exportMissing(target) || !strings.Contains(target.ExportWhy, "not root-owned") {
+		t.Fatalf("an untrusted export file: %+v", target)
+	}
+	shieldRulesTrusted = func(string) bool { return true }
 
 	// No shield loaded: no stale read.
 	h.env.ShirudoStatus = func(context.Context) (shirudo.Status, error) { return shirudoStatusFixture(t, "status-ok.json"), nil }
