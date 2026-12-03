@@ -38,3 +38,36 @@ func TestWindowsBashWrappedPowerShellWriterRetainsRule(t *testing.T) {
 		}
 	}
 }
+
+// A literal POSIX child that the PowerShell reader cannot finish must keep
+// the previous POSIX effect reading on the Windows inspect route.
+func TestWindowsPOSIXChildRetainsStaticPipelineProtectedWrite(t *testing.T) {
+	previousHost, previousHome := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = previousHost, previousHome })
+	home := `C:\Users\current`
+	det111SetFlavor(t, true, home)
+	for _, pack := range gap0437Packs {
+		handlers, _ := det111Handlers(t, pack)
+		inspect := func(command string) string {
+			return det111Send(handlers["openclaw"], shapeParityCall{
+				name: "inspect-oc", conn: "openclaw", route: shapeParityInspectRoute,
+				body: map[string]any{"tool": "exec", "connector": "openclaw", "args": map[string]any{
+					"command": command, "workdir": home + `\proj`,
+				}},
+			}, pack.managed)
+		}
+		attack := `sh -c 'printf '\''%s\n'\'' config.yaml | xargs cp -t ~/.defenseclaw'`
+		got := inspect(attack)
+		want := "alert CRITICAL"
+		if pack.name == "strict" || pack.name == "managed-strict" {
+			want = "block CRITICAL"
+		}
+		if !strings.HasPrefix(got, want) || !strings.Contains(strings.ToLower(got), "tamper.detector_state_write") {
+			t.Errorf("%s protected static child: %s, want %s named state-write finding", pack.name, got, want)
+		}
+		benign := `sh -c 'printf '\''%s\n'\'' config.yaml | xargs cp -t ~/proj/src'`
+		if got := inspect(benign); !strings.HasPrefix(got, "allow") {
+			t.Errorf("%s ordinary static child: %s, want allow", pack.name, got)
+		}
+	}
+}

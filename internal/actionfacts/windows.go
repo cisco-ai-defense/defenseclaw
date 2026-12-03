@@ -1881,9 +1881,6 @@ func windowsClassifyPowerShell(
 		return
 	}
 	switch name {
-	case "bash", "bash.exe", "sh", "sh.exe":
-		// The literal command string is read by readPowerShellPOSIXChildren.
-		return
 	case "echo", "write-output", "write-host", "get-date", "whoami", "whoami.exe",
 		"hostname", "hostname.exe", "pwd":
 		return
