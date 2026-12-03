@@ -198,13 +198,11 @@ func TestR104StructuralLiteralTildeAndKeyComponent(t *testing.T) {
 		`command nohup git -C docs commit -m 'Document ~/.ssh/authorized_keys'`,
 	} {
 		t.Run("allow/"+command, func(t *testing.T) {
-			want := ""
-			if r104WindowsKeepsRelAnswer(command, `echo ~/.ssh/authorized_keys`, `echo ~/".ssh/authorized_keys"`,
-				`echo '~/.ssh/authorized_keys' > notes.txt`, `echo "check ~/.ssh/authorized_keys" > notes.txt`) {
-				want = "protected-target"
-			}
-			if got := posixShellDecision(command, cwd, home); got != want {
-				t.Fatalf("decision = %q, want %q", got, want)
+			// posixShellDecision is the POSIX-hinted call on a Windows
+			// host, which reads printed text as a POSIX home does
+			// (rel-1-0-10:GAP-2637).
+			if got := posixShellDecision(command, cwd, home); got != "" {
+				t.Fatalf("decision = %q, want allow", got)
 			}
 		})
 	}

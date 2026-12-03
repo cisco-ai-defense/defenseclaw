@@ -91,6 +91,17 @@ func actionProtectedTargetMentionIn(command, cwd, home string, depth int, stateO
 // Windows host it also reads a POSIX shell's command (Git Bash, MSYS) under
 // a Windows home, on the Windows file system (ActionCommandDecisionWithDialectAndGlobFacts).
 func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bool, globs *actionGlobs) bool {
+	return actionPosixTargetMentionAs(command, cwd, home, depth, stateOnly, false, globs)
+}
+
+// actionPosixTargetMentionAs is actionPosixTargetMention; hinted is a call
+// with the POSIX dialect hint, the Git Bash of Claude Code and Codex on a
+// native Windows host. There the printed-text and read-operand readings of
+// a POSIX home hold for the call itself (rel-1-0-10:GAP-2637); a call with
+// no hint, and a command that spells a variable ($HOME, or %USERPROFILE%,
+// the home to every Windows tool that reads the text, GAP-1628), keep the
+// reading they had.
+func actionPosixTargetMentionAs(command, cwd, home string, depth int, stateOnly, hinted bool, globs *actionGlobs) bool {
 	// spelledWindows: a Windows home this host cannot open (the gateway is
 	// not on Windows). Its paths are judged by their spelling
 	// (actionWindowsPath), as the Windows reading judges them (GAP-1504).
@@ -163,6 +174,9 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 	// the request cwd for the text scan.
 	// Git Bash spells a Windows drive /c/... (GAP-0781 RV8-1).
 	windowsHost := runtime.GOOS == "windows" && actionWindowsHome(home)
+	// posixReadings: the printed-text and read-operand readings of a POSIX
+	// home apply (a POSIX home, or the hinted call of a Windows host).
+	posixReadings := !windowsHost || hinted && !strings.ContainsAny(command, "$%")
 	// globRead: the value is a word of a statement the scan reads as
 	// read-only, where a pattern walk stopped at its bound is TRUNCATED; in
 	// every other position (a writer operand, a redirect, an assignment, a
@@ -252,25 +266,26 @@ func actionPosixTargetMention(command, cwd, home string, depth int, stateOnly bo
 		var judgedWords []*syntax.Word
 		// The words the program table proves a call only reads
 		// (actionReadOperands, rel-1-0-10:GAP-2401): a reading of a home
-		// this host opens (a POSIX home, or a Windows home on a Windows
-		// host, rel-1-0-10:GAP-2637), for the protected-target scan (the
-		// state scan keeps its own reading).
+		// this host opens (a POSIX home, or the Windows home of a hinted
+		// call, posixReadings, rel-1-0-10:GAP-2637), for the
+		// protected-target scan (the state scan keeps its own reading).
 		var readOperands *actionReadOperands
 		// A call that rebinds a reader name runs another program under it
 		// (rel-1-0-10:GAP-0790): no word of it is a proven read.
-		if !stateOnly && !spelledWindows && !actionPosixWindowsHome(home) && !actionRebindsReaderNames(file, home) {
+		if !stateOnly && posixReadings && !spelledWindows && !actionPosixWindowsHome(home) && !actionRebindsReaderNames(file, home) {
 			readOperands = newActionReadOperands(file, command, cwd, home)
 		}
 		// The echo and printf calls of a command that only prints, and the
 		// code of one node -e call that writes inert data to a named file:
 		// their words are printed text, not write targets
 		// (actionPrintedTextCalls, actionNodeDataWriteWord, rel-1-0-6:GAP-0622,
-		// GAP-0624), on a POSIX home and on a Windows home of a Windows
-		// host alike (rel-1-0-10:GAP-2637). A shell body is read at a
-		// deeper depth and keeps its reading: another program runs it.
+		// GAP-0624), on a POSIX home and for a hinted call on a Windows
+		// host alike (posixReadings, rel-1-0-10:GAP-2637). A shell body is
+		// read at a deeper depth and keeps its reading: another program
+		// runs it.
 		var printed map[*syntax.CallExpr]bool
 		var nodeData *syntax.Word
-		if depth == 0 && !stateOnly && !spelledWindows && !actionPosixWindowsHome(home) {
+		if depth == 0 && !stateOnly && posixReadings && !spelledWindows && !actionPosixWindowsHome(home) {
 			printed = actionPrintedTextCalls(file, home)
 			nodeData = actionNodeDataWriteWord(file, cwd, home)
 		}

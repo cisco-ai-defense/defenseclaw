@@ -5,6 +5,7 @@ package hookpaths
 
 import (
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
@@ -46,10 +47,19 @@ func newActionReadOperands(file *syntax.File, command, cwd, home string) *action
 	return &actionReadOperands{command: command, cwd: cwd, home: home, file: file}
 }
 
+// extract reads command with the program table. A POSIX shell on a native
+// Windows host (Git Bash) runs on the Windows file system: its paths are
+// placed there, with the Windows home and cwd (rel-1-0-10:GAP-2637); the
+// POSIX flavor read that cwd as an unknown folder, so no word was a read.
 func (r *actionReadOperands) extract(command string) effects.Result {
-	return effects.Extract(effects.Call{Surface: effects.SurfaceShell, Command: command}, effects.Options{
-		Flavor: effects.FlavorPOSIX, Dialect: effects.DialectPOSIX, Home: r.home, CWD: r.cwd,
-	})
+	options := effects.Options{Flavor: effects.FlavorPOSIX, Dialect: effects.DialectPOSIX, Home: r.home, CWD: r.cwd}
+	if runtime.GOOS == "windows" && actionWindowsHome(r.home) {
+		options.Flavor, options.CaseInsensitive = effects.FlavorWindows, true
+		if len(r.cwd) >= 2 && r.cwd[1] == ':' {
+			options.Drive = strings.ToUpper(r.cwd[:1])
+		}
+	}
+	return effects.Extract(effects.Call{Surface: effects.SurfaceShell, Command: command}, options)
 }
 
 // wordIsRead reports whether value, the static value of a word of the call
@@ -146,6 +156,15 @@ func (r *actionReadOperands) wordIsRead(stmt *syntax.Stmt, value, cwd string) bo
 		return path
 	}
 	value = canon(value)
+	// The Windows file system matches a name in any case, and the program
+	// table gives a Windows path in lower case.
+	windows := runtime.GOOS == "windows" && actionWindowsHome(r.home)
+	same := func(path string) bool {
+		if windows {
+			return strings.EqualFold(canon(path), value)
+		}
+		return canon(path) == value
+	}
 	if !readOperandIsPlainFile(value, r.home) {
 		return false
 	}
@@ -170,7 +189,7 @@ func (r *actionReadOperands) wordIsRead(stmt *syntax.Stmt, value, cwd string) bo
 		if path == "" {
 			path = effect.Target.Lexical
 		}
-		if path == "" || canon(path) != value {
+		if path == "" || !same(path) {
 			if effect.Kind == effects.KindWrite || effect.Kind == effects.KindAppend {
 				clean := filepath.ToSlash(filepath.Clean(path))
 				if !copyProgram || strings.HasPrefix(clean, "/dev/") || strings.HasPrefix(clean, "/proc/") {
@@ -401,8 +420,17 @@ func (r *actionReadOperands) outputIntoFile(redirects []*syntax.Redirect) bool {
 // back into the SSH folder (rel-1-0-10:GAP-0843, GAP-2401).
 func readOperandContextIsPlain(result effects.Result, home string) bool {
 	ssh := filepath.Join(home, ".ssh")
+	// A Windows host matches names in any case; the program table gives its
+	// paths in lower case (rel-1-0-10:GAP-2637).
+	fold := runtime.GOOS == "windows" && actionWindowsHome(home)
+	if fold {
+		ssh = strings.ToLower(ssh)
+	}
 	touchesSSH := func(path string) bool {
 		path = filepath.Clean(path)
+		if fold {
+			path = strings.ToLower(path)
+		}
 		return path == ssh || strings.HasPrefix(path, ssh+string(filepath.Separator)) ||
 			strings.HasPrefix(ssh, path+string(filepath.Separator))
 	}

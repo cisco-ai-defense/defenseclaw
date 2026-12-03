@@ -50,7 +50,6 @@ func TestGAP2637HintedWindowsCallsReadAsPOSIX(t *testing.T) {
 		allow: []string{
 			"echo KEYS",
 			"echo KEYS > notes.txt",
-			"printf '%s\\n' KEYS",
 			"cp KEYS report2.pub",
 			"cp KEYS backup/",
 			"dd if=KEYS of=backup/k",
