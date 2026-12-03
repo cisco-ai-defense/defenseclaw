@@ -1029,7 +1029,7 @@ enum TUIWizards {
     }
 
     static func sandboxLiveDefaults(_ raw: YAMLNode) -> [String: String] {
-        guard case .sequence(let items)? = raw["openshell.harnesses"] else { return [:] }
+        guard case .sequence(let items)? = raw["sandbox.harnesses"] else { return [:] }
         let harnesses = items.compactMap(\.string)
         guard !harnesses.isEmpty else { return [:] }
         return [

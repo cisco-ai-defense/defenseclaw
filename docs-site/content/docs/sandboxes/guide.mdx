@@ -23,7 +23,7 @@ Lift a block that stopped your agent, for one sandbox or for all of them.
 #### Before you start
 
 - A sandbox is running or kept. See [run an agent](/docs/sandboxes/first-session).
-- The block is one you may lift. An unblock never opens this machine, private networks or cloud metadata addresses, and never overrides your own `openshell.egress.block` entries or your organization's.
+- The block is one you may lift. An unblock never opens this machine, private networks or cloud metadata addresses, and never overrides your own `sandbox.egress.block` entries or your organization's.
 
 <Steps>
 
@@ -52,7 +52,7 @@ defenseclaw sandbox unblock webhook.site --sandbox myapp-7f3a
 defenseclaw sandbox unblock webhook.site --always
 ```
 
-`--always` adds the host to `openshell.egress.unblocked` in `config.yaml`. A managed `unblock HOST --sandbox NAME` without `--always` lasts for that sandbox's current session only. After a stop and start, DefenseClaw's destination rule applies again.
+`--always` adds the host to `sandbox.egress.unblocked` in `config.yaml`. A managed `unblock HOST --sandbox NAME` without `--always` lasts for that sandbox's current session only. After a stop and start, DefenseClaw's destination rule applies again.
 
 In the TUI, select the blocked destination in the Sandboxes panel and press `u`, then choose the sandbox or **In every sandbox (always)**. In the macOS app, use **Unblock** in the notification, the menu bar or the Sandboxes panel.
 
@@ -278,7 +278,7 @@ For GitHub, `--github-write` does the same for `GH_TOKEN` and `GITHUB_TOKEN`, bo
 `--llm auto` (the default) shares the first model credential it finds for the harness, for example `ANTHROPIC_API_KEY` for Claude Code. `--llm` picks one explicitly (`anthropic`, `claude-oauth`, `openai`, `bedrock` or `gemini`), and `--llm none` shares nothing. To set it for every run:
 
 ```yaml
-openshell:
+sandbox:
   llm: bedrock    # auto (the default) | none | anthropic | claude-oauth | openai | bedrock | gemini
 ```
 
@@ -304,7 +304,7 @@ Inside the sandbox the service is at `host.openshell.internal:5432`. The first c
 
 ### Undo
 
-`defenseclaw sandbox delete NAME` deletes a sandbox. `defenseclaw sandbox disable claude` removes a wrapper. Unset `openshell.llm` to return to `auto`.
+`defenseclaw sandbox delete NAME` deletes a sandbox. `defenseclaw sandbox disable claude` removes a wrapper. Unset `sandbox.llm` to return to `auto`.
 
 ## MCP servers
 

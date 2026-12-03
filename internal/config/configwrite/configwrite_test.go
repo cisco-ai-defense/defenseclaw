@@ -378,12 +378,12 @@ func TestManagedConnectorSetRestartWhenPrimaryMoves(t *testing.T) {
 	}
 }
 
-// enterprise.openshell is lifecycle and restart-required on every host;
+// enterprise.sandbox.openshell is lifecycle and restart-required on every host;
 // openshell.* (the sandbox floor included) stays hot.
 func TestEnterpriseOpenShellRestartsAndSandboxFloorStaysHot(t *testing.T) {
-	changed := []string{"enterprise.openshell.install", "enterprise.openshell.gateway_port", "openshell.admin.required_for",
+	changed := []string{"enterprise.sandbox.openshell.install", "enterprise.sandbox.openshell.gateway_port", "sandbox.admin.required_for",
 		"guardrail.profiles.contractors.sandbox.allowed"}
-	want := "enterprise.openshell.install,enterprise.openshell.gateway_port"
+	want := "enterprise.sandbox.openshell.install,enterprise.sandbox.openshell.gateway_port"
 	if got := RestartRequired(changed); strings.Join(got, ",") != want {
 		t.Fatalf("RestartRequired = %v, want %s", got, want)
 	}

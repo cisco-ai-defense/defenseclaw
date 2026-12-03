@@ -100,7 +100,7 @@ func TestOutageGoldenSeesTheLinkSetOfTheMain(t *testing.T) {
 // unlinking fails here even for a config shape the golden lacks.
 func TestSlimHookRegistersTheConfigLoadChecks(t *testing.T) {
 	if config.SandboxProfilePackCheck == nil {
-		t.Error("config.SandboxProfilePackCheck is not registered: internal/openshell/packs is not linked")
+		t.Error("config.SandboxProfilePackCheck is not registered: internal/sandbox/packs is not linked")
 	}
 	if config.SandboxMachinePolicyRoute == nil {
 		t.Error("config.SandboxMachinePolicyRoute is not registered: internal/enterprisepolicy is not linked")

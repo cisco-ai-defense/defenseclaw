@@ -1142,7 +1142,7 @@ func TestPromotedArtifactObserverFindingDoesNotEnterEnforcingChain(t *testing.T)
 	// observer whose rules do not match at all.
 	artifactChains := func(observerRule *PatternRule) ([]guardrail.ToolChainProjection, []RuleFinding) {
 		a := config.GuardrailProfile{Mode: "action"}
-		b := config.GuardrailProfile{Mode: "observe", Sandbox: &config.OpenShellAdminConfig{EgressBlock: []string{"observer.example"}}}
+		b := config.GuardrailProfile{Mode: "observe", Sandbox: &config.SandboxAdminConfig{EgressBlock: []string{"observer.example"}}}
 		_, ctx := meetVerdictFixture(t, a, b, meetVerdictRule("A-OTHER", "absent-marker", "HIGH"), observerRule)
 		capture := &toolChainHookCapture{}
 		capture.recordTrustedAction(outer, nil)

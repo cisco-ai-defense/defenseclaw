@@ -18,7 +18,7 @@ import (
 	"strings"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 )
 
 // Rendering of the sandbox subsystem's files. Everything here is a pure
@@ -27,7 +27,7 @@ import (
 // nothing.
 
 // renderGatewayFiles renders the OpenShell gateway's configuration from
-// enterprise.openshell into root:root 0644 files under <ConfigDir>/openshell
+// enterprise.sandbox.openshell into root:root 0644 files under <ConfigDir>/openshell
 // (spec 2.8): gateway.toml always, and gateway.env, which carries
 // OpenShell's telemetry switch, unless the organization's sandbox floor
 // allows that telemetry. They hold no secrets.
@@ -59,7 +59,7 @@ func (e *Env) renderGatewayFiles(op *openshellPlan) error {
 	op.rendered = op.settings.rendered(driverDir)
 	tomlData, err := op.rendered.TOML()
 	if err != nil {
-		return fmt.Errorf("render the OpenShell gateway configuration from enterprise.openshell: %w", err)
+		return fmt.Errorf("render the OpenShell gateway configuration from enterprise.sandbox.openshell: %w", err)
 	}
 	envData := op.rendered.EnvFile()
 	op.digest = openshell.RenderedDigest(tomlData, envData)
@@ -109,7 +109,7 @@ func (e *Env) renderUserUnits(p *plan, op *openshellPlan) (units map[string]stri
 	for _, u := range e.userUnits() {
 		data, err := e.userUnitBytes(u)
 		if err != nil {
-			return nil, nil, fmt.Errorf("this build carries no %s unit (%v): upgrade the DefenseClaw enterprise package or turn openshell.enabled off", u.Name, err)
+			return nil, nil, fmt.Errorf("this build carries no %s unit (%v): upgrade the DefenseClaw enterprise package or turn sandbox.enabled off", u.Name, err)
 		}
 		if e.GOOS == "darwin" {
 			if data, err = injectPlistEnvironment(data, proxyEnvironment(p.config)); err != nil {

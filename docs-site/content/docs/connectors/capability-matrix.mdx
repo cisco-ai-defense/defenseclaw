@@ -48,9 +48,9 @@ Claude Code, Codex, Cursor and Devin can. Kiro blocks a prompt only in Kiro IDE.
 | Block, native ask, fail-closed | `HookCapability{}` literals in `hook_only.go` and the per-connector files |
 | Hook contract versions | `cli/defenseclaw/inventory/hook_contracts.json` |
 | HITL behavior | `_hilt_support_note(<id>)` in `cmd_setup.py` |
-| OpenShell sandbox | `SandboxArtifacts()` and the `<connector>_sandbox.go` renderers; `internal/openshell/harness/` for image pins and verification |
+| OpenShell sandbox | `SandboxArtifacts()` and the `<connector>_sandbox.go` renderers; `internal/sandbox/harness/` for image pins and verification |
 
-The component renders from `docs-site/data/capability-matrix.json`. Go tests in `internal/gateway/connector` and `internal/openshell/harness` fail when its sandbox fields disagree with the code.
+The component renders from `docs-site/data/capability-matrix.json`. Go tests in `internal/gateway/connector` and `internal/sandbox/harness` fail when its sandbox fields disagree with the code.
 
 </Accordion>
 </Accordions>
@@ -79,7 +79,7 @@ Copilot CLI is not counted for approvals: its hook does not prove that an approv
 | Unsupported | DefenseClaw does not support the harness in a sandbox, and it may not work. Cursor Agent, Amp and Devin CLI need a vendor account before their first turn, so `sandbox run` builds the image, then refuses it. |
 | Preview | A sign-in path that is available but may change. The connector's page says which sign-ins `sandbox run` shares. |
 
-`openshell.harnesses` (Claude Code and Codex when empty) decides which images `defenseclaw sandbox setup` and a bare `defenseclaw sandbox image build` build, and which `defenseclaw sandbox doctor` checks. `sandbox setup --harness` (repeatable) replaces that list, so name every harness you want. `sandbox image build <harness>` builds what you name without changing the list, and `sandbox run` builds a missing image on first use. Every sandbox hook fails closed.
+`sandbox.harnesses` (Claude Code and Codex when empty) decides which images `defenseclaw sandbox setup` and a bare `defenseclaw sandbox image build` build, and which `defenseclaw sandbox doctor` checks. `sandbox setup --harness` (repeatable) replaces that list, so name every harness you want. `sandbox image build <harness>` builds what you name without changing the list, and `sandbox run` builds a missing image on first use. Every sandbox hook fails closed.
 
 ## Gateway outage
 

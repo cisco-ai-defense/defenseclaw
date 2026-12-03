@@ -646,7 +646,7 @@ var restartKeys = []string{
 	// gateway reloads the last five hot with an in-process classifier.
 	"claw", "agent", "routing.port", "routing.version", "routing.remote", "routing.algorithm",
 	"routing.enabled", "routing.classifier", "routing.models", "routing.signals", "routing.decisions", "plugin_dir",
-	"deployment_mode", "enterprise.profile", "enterprise.network", "enterprise.openshell", "enterprise.cowork_vm_sensor",
+	"deployment_mode", "enterprise.profile", "enterprise.network", "enterprise.openshell", "enterprise.sandbox", "sandbox.backend", "enterprise.cowork_vm_sensor",
 	"environment", "tenant_id", "workspace_id", "discovery_source",
 	// Fleet keys that require a restart (MQTT connections, signing keys,
 	// registration and verdict cache initialized at startup).
@@ -999,6 +999,31 @@ func singleDocument(current []byte) error {
 	}
 }
 
+// sandboxChangePath spells a sandbox key path the way a document of the
+// given config_version holds it. Writers name config_version 10 paths
+// (sandbox.*); a config_version 9 document keeps them under openshell:,
+// so they are translated (config.SandboxKeyV9), and a path it has no place
+// for is refused with the migrate hint. A config_version 10 document
+// refuses an old openshell path with its new name.
+func sandboxChangePath(version int, change *Change) error {
+	if version >= config.ConfigVersionV10 {
+		if p, ok := config.SandboxKeyV10(change.Path); ok && p != change.Path {
+			return fmt.Errorf("configwrite: %s was renamed %s in config_version 10", change.Path, p)
+		} else if !ok {
+			return fmt.Errorf("configwrite: %s was split into %s and %s in config_version 10",
+				change.Path, config.SandboxKey, config.SandboxOpenShellKey)
+		}
+		return nil
+	}
+	p, ok := config.SandboxKeyV9(change.Path)
+	if !ok {
+		return fmt.Errorf("configwrite: %s needs config_version %d; run `defenseclaw config migrate` first",
+			change.Path, config.ConfigVersionV10)
+	}
+	change.Path = p
+	return nil
+}
+
 func encodeDocument(doc *yaml.Node) ([]byte, error) {
 	var out bytes.Buffer
 	enc := yaml.NewEncoder(&out)
@@ -1019,7 +1044,11 @@ func patchDocument(current []byte, changes []Change) ([]byte, []string, error) {
 		return nil, nil, err
 	}
 	var changed []string
+	version := config.DocumentConfigVersion(doc.Content[0])
 	for _, change := range changes {
+		if err := sandboxChangePath(version, &change); err != nil {
+			return nil, nil, err
+		}
 		parts, err := parsePath(change.Path)
 		if err != nil {
 			return nil, nil, err

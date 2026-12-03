@@ -66,6 +66,7 @@ from defenseclaw.tui.services.sandbox_state import (
     detached_run_text,
     fit,
     harness_command,
+    launch_backends,
     review_pairs,
     undo_done_text,
     undo_is_empty,
@@ -356,15 +357,17 @@ async def load_substrate_list() -> SubstrateList:
 
 def probe_sandbox_machine() -> Any:
     """Blocking ``defenseclaw-gateway sandbox doctor --json`` for the Sandbox wizard (run in a thread)."""
-    from defenseclaw.commands.cmd_doctor import sandbox_doctor_report
+    from defenseclaw.commands.cmd_doctor import sandbox_backends_report, sandbox_doctor_report
     from defenseclaw.gateway import resolve_gateway_binary
-    from defenseclaw.tui.panels.setup import sandbox_machine_check
+    from defenseclaw.tui.panels.setup import sandbox_backend_lines, sandbox_machine_check
 
     binary = resolve_gateway_binary()
     if not binary:
         return sandbox_machine_check(None, "defenseclaw-gateway is not installed (run 'defenseclaw upgrade')")
     report, problem = sandbox_doctor_report(binary)
-    return sandbox_machine_check(report, problem)
+    check = sandbox_machine_check(report, problem)
+    lines = sandbox_backend_lines(sandbox_backends_report(binary))
+    return replace(check, backends=lines) if lines else check
 
 
 class SandboxPanelMixin:
@@ -414,7 +417,7 @@ class SandboxPanelMixin:
         self._stop_sandbox_stream()
 
     def _sandbox_config_enabled(self) -> bool:
-        openshell = getattr(getattr(self, "config", None), "openshell", None)
+        openshell = getattr(getattr(self, "config", None), "sandbox", None)
         return getattr(openshell, "enabled", False) is True
 
     def _sandbox_poll_tick(self) -> None:
@@ -969,7 +972,7 @@ class SandboxPanelMixin:
     async def _sandbox_unblock(self, sandbox: str, host: str) -> None:
         # A managed computer's daemon ends a session unblock at the sandbox's
         # next start and keeps an "always" one in the organization's gateway,
-        # not in openshell.egress.unblocked (#1205, GAP-0435).
+        # not in sandbox.egress.unblocked (#1205, GAP-0435).
         managed = self.sandbox_model.managed
         actions = []
         if sandbox:
@@ -987,7 +990,7 @@ class SandboxPanelMixin:
                     "Your organization's DefenseClaw gateway keeps it for every sandbox of yours while your "
                     "organization's policy allows it (asks first); private networks stay closed."
                     if managed
-                    else "Adds the host to openshell.egress.unblocked (asks first); private networks stay closed."
+                    else "Adds the host to sandbox.egress.unblocked (asks first); private networks stay closed."
                 ),
             )
         )
@@ -1020,7 +1023,7 @@ class SandboxPanelMixin:
                     "Every sandbox of yours, now and future, may reach it while your organization's policy allows it "
                     "(kept by your organization's DefenseClaw gateway). "
                     if managed
-                    else "Every sandbox, now and future, may reach it (openshell.egress.unblocked). "
+                    else "Every sandbox, now and future, may reach it (sandbox.egress.unblocked). "
                 )
                 + "Private networks and this machine stay closed.",
                 MenuAction("always", "Unblock everywhere", variant="warning"),
@@ -1054,7 +1057,7 @@ class SandboxPanelMixin:
                     "Every future sandbox of yours may reach it too (kept by your organization's DefenseClaw gateway "
                     "while your organization's policy allows it)."
                     if self.sandbox_model.managed
-                    else "Every future sandbox may reach it too (openshell.egress.unblocked)."
+                    else "Every future sandbox may reach it too (sandbox.egress.unblocked)."
                 ),
                 MenuAction("always", "Always allow", variant="warning"),
                 cancel_first=True,
@@ -1071,7 +1074,7 @@ class SandboxPanelMixin:
             kept = (
                 " (kept by your organization's DefenseClaw gateway)"
                 if self.sandbox_model.managed
-                else " (saved to openshell.egress.unblocked)"
+                else " (saved to sandbox.egress.unblocked)"
             )
             saved = kept if result.get("persisted") else ""
             message = f"always allowed {target}{saved}" + (f"; {message}" if message else "")
@@ -1334,7 +1337,12 @@ class SandboxPanelMixin:
             self.notify_toast("warn", f"No harness may run: {ADMIN_MESSAGE}.")  # type: ignore[attr-defined]
             return
         launch = await self.push_screen_wait(  # type: ignore[attr-defined]
-            SandboxLaunchScreen(choices, folder=self._sandbox_default_folder(), copy_only=model.status.copy_only_note)
+            SandboxLaunchScreen(
+                choices,
+                folder=self._sandbox_default_folder(),
+                copy_only=model.status.copy_only_note,
+                backends=launch_backends(model.status),
+            )
         )
         if launch is None:
             self._set_status("New run cancelled.")  # type: ignore[attr-defined]

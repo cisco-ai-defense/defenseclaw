@@ -110,6 +110,10 @@ var newerConfigKeys = []struct {
 	{"substrate.secrets[].inject.allow_echo", [3]int{1, 0, 11}},
 	{"substrate.self_service_secrets", [3]int{1, 0, 11}},
 	{"enterprise.openshell.allow_downgrade", [3]int{1, 0, 11}},
+	// config_version 10 (1.0.12): the sandbox keys under sandbox: and
+	// enterprise.sandbox.openshell (openshell: and enterprise.openshell in 9).
+	{"sandbox", [3]int{1, 0, 12}},
+	{"enterprise.sandbox", [3]int{1, 0, 12}},
 	{"ai_discovery.include_skill_content_hashes", [3]int{1, 0, 11}},
 	{"ai_discovery.include_skill_manifests", [3]int{1, 0, 11}},
 	{"guardrail.include_hook_event_content", [3]int{1, 0, 11}},

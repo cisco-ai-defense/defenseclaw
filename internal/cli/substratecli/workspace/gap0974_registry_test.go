@@ -26,7 +26,7 @@ import (
 	"strings"
 	"testing"
 
-	osw "github.com/defenseclaw/defenseclaw/internal/openshell/workspace"
+	osw "github.com/defenseclaw/defenseclaw/internal/sandbox/workspace"
 )
 
 func gapRegWrite(t *testing.T, home, f, data string) {

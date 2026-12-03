@@ -31,7 +31,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
 
@@ -68,8 +68,8 @@ func upgradeFloorFixtureWith(t *testing.T, rc1 bool, peer managedHookPeer, edit 
 	t.Helper()
 	gate := newSandboxFixture(t, config.EnterpriseEnrollmentConfig{}, nil)
 	gate.setGroups(peer, "dc-sbx-devs")
-	gate.cfg.OpenShell.Admin = closedFloorRegFloor
-	gate.cfg.OpenShell.Admin.AllowedCredentials = []string{"none"}
+	gate.cfg.Sandbox.Admin = closedFloorRegFloor
+	gate.cfg.Sandbox.Admin.AllowedCredentials = []string{"none"}
 	if edit != nil {
 		edit(gate)
 	}
@@ -143,7 +143,7 @@ func assertUpgradeFloorView(t *testing.T, f *sandboxDaemonFixture, ctl *managedS
 	if f.d.floorClosed() {
 		t.Fatal("the gateway confirmed the registration, but the floor stayed closed")
 	}
-	if got := f.d.config().OpenShell.Admin.AllowedCredentials; !slices.Equal(got, []string{"none"}) {
+	if got := f.d.config().Sandbox.Admin.AllowedCredentials; !slices.Equal(got, []string{"none"}) {
 		t.Fatalf("credentials floor came from the account cache: %v", got)
 	}
 	if got := f.relay.reported(); !slices.Contains(got, f.d.regs.list()[0].ID+"=stopped") {
@@ -264,7 +264,7 @@ func TestSandboxDaemonUpgradeFloorRequiresGatewayConfirmation(t *testing.T) {
 		{"file claims a permissive floor and confirmation", func(t *testing.T, f *sandboxDaemonFixture) {
 			r, _ := f.d.regs.get("dc-claude-1")
 			yes := true
-			r.Floor = config.OpenShellAdminConfig{MinProfile: "open", Allowed: &yes}
+			r.Floor = config.SandboxAdminConfig{MinProfile: "open", Allowed: &yes}
 			if err := f.d.regs.put(r); err != nil {
 				t.Fatal(err)
 			}
@@ -336,7 +336,7 @@ func TestSandboxDaemonUpgradeFloorKeepsGatewayOrganizationDeny(t *testing.T) {
 	// The registration was bound while allowed. The real managed route
 	// re-matches the changed organization floor, revokes this stopped run,
 	// and reports that revocation instead of confirming its old floor.
-	gate.cfg.OpenShell.Admin.Allowed = &no
+	gate.cfg.Sandbox.Admin.Allowed = &no
 	gateway(true)
 	f.d.pollOnce(context.Background())
 	if reg, _ := f.d.regs.get("dc-claude-1"); !reg.Revoked || !f.d.floorClosed() {

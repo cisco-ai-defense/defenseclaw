@@ -40,7 +40,7 @@ import (
 // whole settings file that carries one schema-invalid field, and Codex
 // refuses to start on a malformed requirements file. The live proof for
 // Claude Code is the run-config probe TestLiveClaudeCodeRunConfig
-// (internal/openshell/image, build tag openshell_integration; see
+// (internal/sandbox/openshell/image, build tag openshell_integration; see
 // docs/SANDBOX.md, Testing): it passed for 2.1.311 on the real image with
 // docker and mock models (rel-1-0-10 TST-1231). Codex's half and
 // TestSandboxDaemon, which needs an OpenShell gateway, are kept with the

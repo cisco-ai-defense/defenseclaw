@@ -108,8 +108,8 @@ func TestPolicySandboxDecodesNoProfileResolveExemption(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := &config.Config{DeploymentMode: string(config.DeploymentModeManagedEnterprise)}
 			c.Enterprise.Profile = managed.ProfileStandalone
-			c.OpenShell.Enabled = true
-			c.OpenShell.Admin.RequiredFor = []string{"claudecode"}
+			c.Sandbox.Enabled = true
+			c.Sandbox.Admin.RequiredFor = []string{"claudecode"}
 			c.Enterprise.Enrollment.ExemptUsers = tc.listed
 			if tc.name == "gateway directory name" && gateway.EnrollmentExemptFromSandbox(c.Enterprise.Enrollment, tc.uid, tc.account) {
 				t.Fatal("directory-name case must need the gateway's verified facts")
@@ -140,8 +140,8 @@ func TestPolicyShowSandboxRowsOfAnExemptAccount(t *testing.T) {
 	prevProfile, prevGroups := enterprisePolicySandboxProfile, enterpriseAccountGroups
 	t.Cleanup(func() { enterprisePolicySandboxProfile, enterpriseAccountGroups = prevProfile, prevGroups })
 	c := &config.Config{}
-	c.OpenShell.Enabled = true
-	c.Guardrail.Profiles = map[string]config.GuardrailProfile{"contractors": {Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"claudecode", "codex"}}}}
+	c.Sandbox.Enabled = true
+	c.Guardrail.Profiles = map[string]config.GuardrailProfile{"contractors": {Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"claudecode", "codex"}}}}
 	const account = "contractor@corp.example"
 	c.Enterprise.Enrollment.ExemptUsers = []string{account}
 	var gatewayErr error
@@ -227,17 +227,17 @@ func TestPolicyShowSandboxRowsOfAnExemptAccount(t *testing.T) {
 	// A connector outside required_for and an empty required_for make no
 	// host-run claim, even for an exempt account.
 	c.Enterprise.Enrollment.ExemptUsers = []string{account}
-	c.Guardrail.Profiles["contractors"] = config.GuardrailProfile{Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"codex"}}}
+	c.Guardrail.Profiles["contractors"] = config.GuardrailProfile{Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"codex"}}}
 	_, byCheck = rows("linux")
 	if _, ok := byCheck["required claudecode"]; ok {
 		t.Error("unlisted Claude Code got a required row")
 	}
-	c.Guardrail.Profiles["contractors"] = config.GuardrailProfile{Sandbox: &config.OpenShellAdminConfig{}}
+	c.Guardrail.Profiles["contractors"] = config.GuardrailProfile{Sandbox: &config.SandboxAdminConfig{}}
 	_, byCheck = rows("linux")
 	if _, ok := byCheck["required codex"]; ok {
 		t.Error("empty required_for got a required row")
 	}
-	c.Guardrail.Profiles["contractors"] = config.GuardrailProfile{Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"claudecode", "codex"}}}
+	c.Guardrail.Profiles["contractors"] = config.GuardrailProfile{Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"claudecode", "codex"}}}
 
 	// Without the gateway's answer the account's uid or name decides, as
 	// the hook socket matches them; root is never exempt.
@@ -274,8 +274,8 @@ func TestUnixEnrollmentExclusionRootInExemptUsers(t *testing.T) {
 func TestRegistrationExplainOfAnExemptAccount(t *testing.T) {
 	previousFloor := sandboxFloorFor
 	t.Cleanup(func() { sandboxFloorFor = previousFloor })
-	sandboxFloorFor = func(c *config.Config, _ string) (config.OpenShellAdminConfig, string, error) {
-		return c.OpenShell.Admin, "sha256:fixture", nil
+	sandboxFloorFor = func(c *config.Config, _ string) (config.SandboxAdminConfig, string, error) {
+		return c.Sandbox.Admin, "sha256:fixture", nil
 	}
 	for _, tc := range []struct {
 		name, account string
@@ -293,8 +293,8 @@ func TestRegistrationExplainOfAnExemptAccount(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := &config.Config{DeploymentMode: string(config.DeploymentModeManagedEnterprise)}
 			c.Enterprise.Profile = managed.ProfileStandalone
-			c.OpenShell.Enabled = true
-			c.OpenShell.Admin.RequiredFor = []string{"claudecode"}
+			c.Sandbox.Enabled = true
+			c.Sandbox.Admin.RequiredFor = []string{"claudecode"}
 			c.Enterprise.Enrollment.ExemptUsers = tc.listed
 			if tc.name == "gateway directory name" && gateway.EnrollmentExemptFromSandbox(c.Enterprise.Enrollment, tc.uid, tc.account) {
 				t.Fatal("directory-name case must need the gateway's verified facts")
@@ -338,8 +338,8 @@ func TestPolicyShowCommandReportsExemptHostRun(t *testing.T) {
 	t.Cleanup(func() { cfg = previousConfig })
 	cfg = &config.Config{DeploymentMode: managed.DeploymentModeManagedEnterprise}
 	cfg.Enterprise.Profile = managed.ProfileStandalone
-	cfg.OpenShell.Enabled = true
-	cfg.OpenShell.Admin.RequiredFor = []string{"claudecode"}
+	cfg.Sandbox.Enabled = true
+	cfg.Sandbox.Admin.RequiredFor = []string{"claudecode"}
 	cfg.Enterprise.Enrollment.ExemptUsers = []string{current.Username, current.Uid}
 	responses := map[string][]byte{current.Username: noProfileResolveJSONFor(t, current.Username, uid, true)}
 	stubNoProfileResolve(t, responses)

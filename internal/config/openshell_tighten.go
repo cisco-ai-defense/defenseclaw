@@ -41,7 +41,7 @@ import (
 	sandboxpolicies "github.com/defenseclaw/defenseclaw/policies/sandbox"
 )
 
-// Sandbox floors: openshell.admin is the organization floor (the loosest
+// Sandbox floors: sandbox.admin is the organization floor (the loosest
 // anyone gets) and guardrail.profiles.<p>.sandbox tightens it for the
 // subjects of profile p. TightenSandboxAdmin combines the two into the
 // profile's floor F; only request_access overrides.
@@ -75,7 +75,7 @@ var (
 // (profilePack, pinned by profileDigest when it is set) that does not load,
 // does not match its pin, or is looser than the base pack
 // (openshell.admin.required_pack, basePack) or, with no base pack, than the
-// default pack (openshell.pack, else balanced). The packs package owns pack
+// default pack (sandbox.pack, else balanced). The packs package owns pack
 // strictness and registers it; the loader calls it for every profile floor
 // with a pack of its own or a pin of its own, and skips the check while it
 // is unset. Resolve re-checks at each create.
@@ -89,7 +89,7 @@ var SandboxProfilePackCheck func(c *Config, basePack, profilePack, profileDigest
 var SandboxMachinePolicyRoute func(connector, goos string) bool
 
 // SandboxPolicyContradictionError is a profile sandbox section that, combined
-// with openshell.admin, leaves a floor no sandbox could satisfy.
+// with sandbox.admin, leaves a floor no sandbox could satisfy.
 type SandboxPolicyContradictionError struct {
 	// Field is the YAML key the contradiction is about.
 	Field string
@@ -148,7 +148,7 @@ func (a SandboxAdminConfig) managedFloorKeys() []string {
 }
 
 // validateManagedFloor checks the managed floor keys of one section; prefix
-// is "admin" (openshell.admin) or "sandbox" (a profile's section). The
+// is "admin" (sandbox.admin) or "sandbox" (a profile's section). The
 // messages are mirrored by the Python loader (cli/defenseclaw/config.py).
 func (a *SandboxAdminConfig) validateManagedFloor(prefix string) error {
 	var errs []error
@@ -326,7 +326,7 @@ func TightenSandboxAdmin(base SandboxAdminConfig, overlay *SandboxAdminConfig) (
 		case out.RequiredPackDigest != "" && out.RequiredPackDigest != pin:
 			return SandboxAdminConfig{}, &SandboxPolicyContradictionError{
 				Field: "required_pack_digest",
-				Message: fmt.Sprintf("sandbox: combined with openshell.admin, required_pack_digest %s contradicts %s for the same pack %q: "+
+				Message: fmt.Sprintf("sandbox: combined with sandbox.admin, required_pack_digest %s contradicts %s for the same pack %q: "+
 					"no pack content matches both", pin, out.RequiredPackDigest, pack),
 			}
 		default:
@@ -399,7 +399,7 @@ func TightenSandboxAdmin(base SandboxAdminConfig, overlay *SandboxAdminConfig) (
 	if out.Allowed != nil && !*out.Allowed && len(out.RequiredFor) > 0 {
 		return SandboxAdminConfig{}, &SandboxPolicyContradictionError{
 			Field: "allowed",
-			Message: fmt.Sprintf("sandbox: combined with openshell.admin, allowed: false contradicts required_for [%s]: "+
+			Message: fmt.Sprintf("sandbox: combined with sandbox.admin, allowed: false contradicts required_for [%s]: "+
 				"a required agent could not run anywhere", strings.Join(out.RequiredFor, ", ")),
 		}
 	}
@@ -408,7 +408,7 @@ func TightenSandboxAdmin(base SandboxAdminConfig, overlay *SandboxAdminConfig) (
 	if outside := connectorsOutside(out.RequiredFor, out.AllowedHarnesses); len(outside) > 0 {
 		return SandboxAdminConfig{}, &SandboxPolicyContradictionError{
 			Field: "required_for",
-			Message: fmt.Sprintf("sandbox: combined with openshell.admin, required_for [%s] is outside allowed_harnesses [%s]: "+
+			Message: fmt.Sprintf("sandbox: combined with sandbox.admin, required_for [%s] is outside allowed_harnesses [%s]: "+
 				"a required agent could not run anywhere", strings.Join(outside, ", "), strings.Join(out.AllowedHarnesses, ", ")),
 		}
 	}
@@ -417,7 +417,7 @@ func TightenSandboxAdmin(base SandboxAdminConfig, overlay *SandboxAdminConfig) (
 
 // TightenOpenShellAdmin is TightenSandboxAdmin under its 1.0.9 name, for the
 // OpenShell callers until they move to the runtime-neutral name.
-func TightenOpenShellAdmin(base OpenShellAdminConfig, overlay *OpenShellAdminConfig) (OpenShellAdminConfig, error) {
+func TightenOpenShellAdmin(base SandboxAdminConfig, overlay *SandboxAdminConfig) (SandboxAdminConfig, error) {
 	return TightenSandboxAdmin(base, overlay)
 }
 
@@ -629,7 +629,7 @@ func intersectEgressAllowOnly(base, overlay []string) ([]string, error) {
 func emptyIntersection(field string, overlay, base []string, noun string) error {
 	return &SandboxPolicyContradictionError{
 		Field: field,
-		Message: fmt.Sprintf("sandbox: combined with openshell.admin, %s [%s] leaves no %s (openshell.admin allows [%s])",
+		Message: fmt.Sprintf("sandbox: combined with sandbox.admin, %s [%s] leaves no %s (sandbox.admin allows [%s])",
 			field, strings.Join(overlay, ", "), noun, strings.Join(base, ", ")),
 	}
 }
@@ -649,7 +649,7 @@ func minFloorDuration(a, b string) string {
 	return a
 }
 
-func minResources(a, b OpenShellResourcesConfig) OpenShellResourcesConfig {
+func minResources(a, b SandboxResourcesConfig) SandboxResourcesConfig {
 	out := a
 	if b.CPU != "" {
 		cb, errB := ParseOpenShellCPU(b.CPU)
@@ -668,7 +668,7 @@ func minResources(a, b OpenShellResourcesConfig) OpenShellResourcesConfig {
 	return out
 }
 
-// SandboxFloor returns F for profile name ("" = openshell.admin alone) and
+// SandboxFloor returns F for profile name ("" = sandbox.admin alone) and
 // its digest ("sha256:..." of F's canonical JSON and the content of the pack
 // it references).
 func (c *Config) SandboxFloor(profile string) (SandboxAdminConfig, string, error) {
@@ -702,11 +702,11 @@ func (c *Config) sandboxFloor(profile string, storedMembers []string) (SandboxAd
 		}
 		overlay = p.Sandbox
 	}
-	f, err := TightenSandboxAdmin(c.OpenShell.Admin, overlay)
+	f, err := TightenSandboxAdmin(c.Sandbox.Admin, overlay)
 	if err != nil {
 		return SandboxAdminConfig{}, "", err
 	}
-	digest, err := sandboxFloorDigest(f, c.OpenShell.PackDir)
+	digest, err := sandboxFloorDigest(f, c.Sandbox.PackDir)
 	if err != nil {
 		return SandboxAdminConfig{}, "", err
 	}
@@ -716,9 +716,9 @@ func (c *Config) sandboxFloor(profile string, storedMembers []string) (SandboxAd
 // SandboxManagedFloor is SandboxFloor for a managed computer's per-user
 // sandbox daemon, which has no config file: the configured value of a
 // locked openshell key it would otherwise lose travels in the floor. A
-// locked openshell.pack becomes the floor's required_pack (unless the floor
-// requires one already), a locked openshell.profile its min_profile, and a
-// locked openshell.yolo: false its allow_yolo: false. Each only says what
+// locked sandbox.pack becomes the floor's required_pack (unless the floor
+// requires one already), a locked sandbox.profile its min_profile, and a
+// locked sandbox.yolo: false its allow_yolo: false. Each only says what
 // the lock already enforces at the gateway, so the daemon's own resolve of
 // the run matches the gateway's: a locked deny pack ran the default
 // balanced pack in the sandbox (GAP-0675).
@@ -737,7 +737,7 @@ func (c *Config) sandboxManagedFloor(profile string, members []string) (SandboxA
 	if err != nil {
 		return f, digest, err
 	}
-	o := c.OpenShell
+	o := c.Sandbox
 	changed := false
 	if pack := strings.TrimSpace(o.Pack); pack != "" && f.IsLocked("pack") && strings.TrimSpace(f.RequiredPack) == "" {
 		f.RequiredPack, changed = pack, true
@@ -769,7 +769,7 @@ type sandboxFloorDigestView struct {
 
 // sandboxFloorDigest returns "sha256:" + the hex SHA-256 of f's canonical
 // JSON and its pack content, a custom pack name found in packDir
-// (openshell.pack_dir). Equal floors always digest alike, whatever the order
+// (sandbox.pack_dir). Equal floors always digest alike, whatever the order
 // of their lists.
 func sandboxFloorDigest(f SandboxAdminConfig, packDir string) (string, error) {
 	view := sandboxFloorDigestView{Version: 1, Floor: cloneSandboxAdmin(f)}
@@ -876,7 +876,7 @@ func expandSandboxHome(p string) (string, error) {
 }
 
 // validateSandboxProfiles checks every profile sandbox section: its own
-// values, the floor it makes with openshell.admin, and, on a managed
+// values, the floor it makes with sandbox.admin, and, on a managed
 // standalone host, where its pack lives. It runs after validateProfiles,
 // which refuses every profile under Secure Client.
 func (c *Config) validateSandboxProfiles() error {
@@ -892,7 +892,7 @@ func (c *Config) validateSandboxProfiles() error {
 		if err := section.validateAs("sandbox"); err != nil {
 			return profileSettingError(name, err)
 		}
-		floor, err := TightenSandboxAdmin(c.OpenShell.Admin, section)
+		floor, err := TightenSandboxAdmin(c.Sandbox.Admin, section)
 		if err != nil {
 			return profileSettingError(name, err)
 		}
@@ -904,10 +904,10 @@ func (c *Config) validateSandboxProfiles() error {
 		// previous config, when it is looser than the base pack, or than the
 		// default pack with no base pack, or does not match its pin
 		// (GAP-0268, GAP-0380, GAP-0401).
-		base := strings.TrimSpace(c.OpenShell.Admin.RequiredPack)
+		base := strings.TrimSpace(c.Sandbox.Admin.RequiredPack)
 		pack, pin := strings.TrimSpace(floor.RequiredPack), strings.TrimSpace(floor.RequiredPackDigest)
 		if SandboxProfilePackCheck != nil && pack != "" &&
-			(!sameSandboxPack(pack, base) || pin != strings.TrimSpace(c.OpenShell.Admin.RequiredPackDigest)) {
+			(!sameSandboxPack(pack, base) || pin != strings.TrimSpace(c.Sandbox.Admin.RequiredPackDigest)) {
 			if err := SandboxProfilePackCheck(c, base, pack, pin); err != nil {
 				return profileSettingError(name, fmt.Errorf("sandbox.required_pack: %w", err))
 			}
@@ -917,33 +917,33 @@ func (c *Config) validateSandboxProfiles() error {
 }
 
 // validateLockedSandboxPack judges, on a managed standalone host, a locked
-// openshell.pack the way each run will. With openshell.admin.locked listing
-// pack, SandboxManagedFloor makes openshell.pack the required pack of every
-// floor that names none (openshell.admin's, and a profile's whose sandbox
+// sandbox.pack the way each run will. With openshell.admin.locked listing
+// pack, SandboxManagedFloor makes sandbox.pack the required pack of every
+// floor that names none (sandbox.admin's, and a profile's whose sandbox
 // section names none), and each policy, explain and run then judges it like
 // a profile's own pack: tighten-only, and copy-only on a managed computer.
 // A pack that inherits workspace.mode: mount from balanced passed validate,
 // ensure and verify, and then every user's sandbox policy could not load
 // (GAP-0510). profiles are the names of the profiles with a sandbox section.
 func (c *Config) validateLockedSandboxPack(profiles []string) error {
-	pack := strings.TrimSpace(c.OpenShell.Pack)
+	pack := strings.TrimSpace(c.Sandbox.Pack)
 	if pack == "" || !c.StandaloneEnterprise() || SandboxProfilePackCheck == nil {
 		return nil
 	}
 	takes := func(f SandboxAdminConfig) bool {
 		return f.IsLocked("pack") && strings.TrimSpace(f.RequiredPack) == ""
 	}
-	// lockedBy names the lock that makes openshell.pack a required pack, so
+	// lockedBy names the lock that makes sandbox.pack a required pack, so
 	// the refusal points at the setting to change.
 	lockedBy := ""
-	if takes(c.OpenShell.Admin) {
+	if takes(c.Sandbox.Admin) {
 		lockedBy = "openshell.admin.locked lists pack, so it is the required pack of every sandbox on this computer"
 	}
 	for _, name := range profiles {
 		if lockedBy != "" {
 			break
 		}
-		if floor, err := TightenSandboxAdmin(c.OpenShell.Admin, c.Guardrail.Profiles[name].Sandbox); err == nil && takes(floor) {
+		if floor, err := TightenSandboxAdmin(c.Sandbox.Admin, c.Guardrail.Profiles[name].Sandbox); err == nil && takes(floor) {
 			lockedBy = fmt.Sprintf("guardrail.profiles[%q].sandbox.locked lists pack, so it is the required pack of that profile's sandboxes", name)
 		}
 	}
@@ -951,14 +951,14 @@ func (c *Config) validateLockedSandboxPack(profiles []string) error {
 		return nil
 	}
 	if err := SandboxProfilePackCheck(c, "", pack, ""); err != nil {
-		return settingErrorAt("openshell.pack", fmt.Errorf("openshell.pack %q: %s: %w", pack, lockedBy, err))
+		return settingErrorAt(SandboxKey+".pack", fmt.Errorf("sandbox.pack %q: %s: %w", pack, lockedBy, err))
 	}
 	return nil
 }
 
 // validateManagedSandboxPack refuses, on a managed standalone host, a
 // required pack outside <policy_dir>/sandbox/, the administrator-owned packs
-// folder: a path, or a custom pack name as openshell.pack_dir resolves it.
+// folder: a path, or a custom pack name as sandbox.pack_dir resolves it.
 // A "~" path (each user's own home) is refused, and so is a symbolic link
 // that leaves the folder. A built-in pack name is not a file.
 func (c *Config) validateManagedSandboxPack(where, pack string) error {
@@ -969,9 +969,9 @@ func (c *Config) validateManagedSandboxPack(where, pack string) error {
 	root := filepath.Join(c.PolicyDir, "sandbox")
 	target := pack
 	if sandboxPackNamePattern.MatchString(pack) {
-		dir := strings.TrimSpace(c.OpenShell.PackDir)
+		dir := strings.TrimSpace(c.Sandbox.PackDir)
 		if dir == "" || strings.HasPrefix(dir, "~") || !managedPackInside(root, filepath.Join(dir, pack)) {
-			return fmt.Errorf("%s.required_pack %q names a custom pack, which must be inside %s on a managed device (openshell.pack_dir is %q)",
+			return fmt.Errorf("%s.required_pack %q names a custom pack, which must be inside %s on a managed device (sandbox.pack_dir is %q)",
 				where, pack, root, dir)
 		}
 		return nil
@@ -1056,7 +1056,7 @@ func (c *Config) validateSecureClientOpenShell() error {
 	if !c.SecureClientIntegration() {
 		return nil
 	}
-	if keys := c.OpenShell.Admin.managedFloorKeys(); len(keys) > 0 {
+	if keys := c.Sandbox.Admin.managedFloorKeys(); len(keys) > 0 {
 		return fmt.Errorf("admin.%s: managed sandbox keys are not supported with the Secure Client integration",
 			strings.Join(keys, ", admin."))
 	}
@@ -1065,7 +1065,7 @@ func (c *Config) validateSecureClientOpenShell() error {
 
 // sandboxPolicyConfigured reports whether any sandbox floor is configured.
 func (c *Config) sandboxPolicyConfigured() bool {
-	if !c.OpenShell.Admin.IsZero() {
+	if !c.Sandbox.Admin.IsZero() {
 		return true
 	}
 	for _, p := range c.Guardrail.Profiles {
@@ -1077,7 +1077,7 @@ func (c *Config) sandboxPolicyConfigured() bool {
 }
 
 // SandboxDefaultProfileWarnings lists, field by field, where the floor of
-// guardrail.default_profile (openshell.admin alone when it is unset) is
+// guardrail.default_profile (sandbox.admin alone when it is unset) is
 // looser than the floor of an assigned profile: offline and unmatched users
 // get the default, e.g. "default_profile lacks required_for [claudecode]
 // from contractors".
@@ -1088,7 +1088,7 @@ func (c *Config) SandboxDefaultProfileWarnings() []string {
 	label := "default_profile"
 	def := strings.TrimSpace(c.Guardrail.DefaultProfile)
 	if def == "" {
-		label = "openshell.admin (no default_profile)"
+		label = "sandbox.admin (no default_profile)"
 	}
 	fd, _, err := c.SandboxFloor(def)
 	if err != nil {
@@ -1169,7 +1169,7 @@ func sandboxFloorDiff(loose, tightened SandboxAdminConfig) []string {
 			if v != nil {
 				out = append(out, fmt.Sprintf("%s %t", key, *v))
 			}
-		case OpenShellResourcesConfig:
+		case SandboxResourcesConfig:
 			var parts []string
 			if v.CPU != loose.MaxResources.CPU {
 				parts = append(parts, "cpu "+v.CPU)
@@ -1225,7 +1225,7 @@ func (c *Config) SandboxAdvisories(goos string) []string {
 			}
 		}
 	}
-	note("openshell.admin", c.OpenShell.Admin.RequiredFor)
+	note(SandboxKey+".admin", c.Sandbox.Admin.RequiredFor)
 	profiles := make([]string, 0, len(c.Guardrail.Profiles))
 	for name := range c.Guardrail.Profiles {
 		profiles = append(profiles, name)
@@ -1262,7 +1262,7 @@ func (c *Config) SandboxAdvisories(goos string) []string {
 		out = append(out, fmt.Sprintf("guardrail.profile_assignments[%d] reaches the sandbox floor of %s only through match.agents or "+
 			"match.connectors, which sandboxes do not verify; key strict floors on groups", i, a.Profile))
 	}
-	if strings.TrimSpace(c.OpenShell.Admin.RequestAccess) == "" {
+	if strings.TrimSpace(c.Sandbox.Admin.RequestAccess) == "" {
 		out = append(out, fmt.Sprintf("openshell.admin.request_access is empty: sandbox refusals end with %q", OpenShellRequestAccessFallback))
 	}
 	// A custom pack without a pin changes its users' floor whenever the file
@@ -1273,9 +1273,9 @@ func (c *Config) SandboxAdvisories(goos string) []string {
 				"without a config change; pin it with the digest %s", where, pack, sandboxPackDigestHint(goos, pack)))
 		}
 	}
-	unpinned("openshell.admin", c.OpenShell.Admin.RequiredPack, c.OpenShell.Admin.RequiredPackDigest)
+	unpinned(SandboxKey+".admin", c.Sandbox.Admin.RequiredPack, c.Sandbox.Admin.RequiredPackDigest)
 	for _, name := range profiles {
-		if s := c.Guardrail.Profiles[name].Sandbox; s != nil && !sameSandboxPack(s.RequiredPack, c.OpenShell.Admin.RequiredPack) {
+		if s := c.Guardrail.Profiles[name].Sandbox; s != nil && !sameSandboxPack(s.RequiredPack, c.Sandbox.Admin.RequiredPack) {
 			unpinned("guardrail.profiles["+strconv.Quote(name)+"].sandbox", s.RequiredPack, s.RequiredPackDigest)
 		}
 	}

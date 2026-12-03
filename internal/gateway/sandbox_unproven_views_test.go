@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxreg"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
@@ -30,7 +30,7 @@ func TestSandboxPolicyViewsOfAnUnprovenDecisionNameNoOtherProfile(t *testing.T) 
 		t.Helper()
 		f := newSandboxFixture(t, config.EnterpriseEnrollmentConfig{}, nil)
 		f.cfg.Guardrail.Profiles["bob-only"] = config.GuardrailProfile{Description: "Bob private profile", Mode: "action",
-			Sandbox: &config.OpenShellAdminConfig{EgressAllowOnly: []string{secret}}}
+			Sandbox: &config.SandboxAdminConfig{EgressAllowOnly: []string{secret}}}
 		f.cfg.Guardrail.ProfileAssignments = append([]config.ProfileAssignment{
 			{Profile: "bob-only", Match: config.ProfileMatch{Users: []string{sbxBob.Name}}},
 			{Profile: "bob-only", Match: config.ProfileMatch{Groups: []string{"dc-sbx-bob-team"}}},

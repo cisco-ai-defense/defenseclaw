@@ -364,8 +364,8 @@ func TestRuntimeConfigVersionGate(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "config_version 5 is older than 8") {
 		t.Fatalf("older-version inspection error = %v, want declared-version migrate guidance", err)
 	}
-	_, err = loadConfigSource("config.yaml", []byte("config_version: 10\n"), false, false)
-	if err == nil || !strings.Contains(err.Error(), "written by a newer DefenseClaw (config_version 10)") {
+	_, err = loadConfigSource("config.yaml", []byte("config_version: 11\n"), false, false)
+	if err == nil || !strings.Contains(err.Error(), "written by a newer DefenseClaw (config_version 11)") {
 		t.Fatalf("newer inspection error = %v, want newer-release guidance", err)
 	}
 }

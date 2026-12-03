@@ -13,7 +13,7 @@ keywords:
 
 The current schema is `config_version: 9`. `defenseclaw config reference --format json-schema` prints the schema of every section with allowed values, and `defenseclaw config validate` checks a file. A `config_version: 8` file is migrated in memory when the gateway loads it.
 
-A refusal of an enumerated key lists only the values you can type: `guardrail.hook_fail_mode` lists `open` and `closed`, not an empty entry. `guardrail.connector` and `claw.mode` take the spellings `claude-code` and `claude_code`, in any letter case, and are read as `claudecode`. Words in the OpenShell settings (for example `enterprise.openshell.install`) mean the same in any letter case. On a managed standalone Linux or macOS host, `defenseclaw-gateway config validate` refuses a required sandbox pack that `ensure` refuses.
+A refusal of an enumerated key lists only the values you can type: `guardrail.hook_fail_mode` lists `open` and `closed`, not an empty entry. `guardrail.connector` and `claw.mode` take the spellings `claude-code` and `claude_code`, in any letter case, and are read as `claudecode`. Words in the OpenShell settings (for example `enterprise.sandbox.openshell.install`) mean the same in any letter case. On a managed standalone Linux or macOS host, `defenseclaw-gateway config validate` refuses a required sandbox pack that `ensure` refuses.
 
 <Callout title="Windows layouts depend on the installer">
 The Windows Enterprise Setup package uses an embedded runtime and `defenseclaw-hook.exe`, without a `.venv`. The supported per-user `install.ps1` route manages a private `.venv` and generates hook scripts under the data home. See [Windows paths](/docs/get-started/windows/paths-troubleshooting) before locating or editing Windows state.
@@ -523,7 +523,7 @@ Defaults from the loader. Omitted keys take these values.
 | `guardrail.chains.root_scope` | `false` | Managed devices: also evaluate tool-call chains across the sessions of one `root_session_id` a [trusted connector](/docs/enterprise/trusted-connectors#follow-one-piece-of-work-across-sessions) sends. No effect on a per-user install. |
 | `guardrail.protected_files.on_change`, `.paths` | `alert`, built-in list | The [protected-file watch](/docs/guardrail/protected-files): alert on an agent's change to SSH authorized keys, shell startup files and autostart entries; `restore` (opt-in) puts the content back; `off` turns it off. Restart required. |
 
-When `gateway.api_bind` is empty the sidecar uses `127.0.0.1` ([bind address](/docs/reference/gateway-api#bind-address)). The `openshell:` block is under [OpenShell sandbox settings](#openshell-sandbox-settings).
+When `gateway.api_bind` is empty the sidecar uses `127.0.0.1` ([bind address](/docs/reference/gateway-api#bind-address)). The `sandbox:` block is under [OpenShell sandbox settings](#openshell-sandbox-settings).
 
 ### What the guardrail proxy remembers
 
@@ -844,30 +844,26 @@ The LLM block, regional Bedrock, Vertex and Azure backends and how doctor valida
 
 ## OpenShell sandbox settings
 
-The `openshell:` block configures NVIDIA OpenShell 0.1 sandboxes, the [`defenseclaw sandbox`](/docs/reference/sandbox-cli) commands. You rarely edit it by hand: `sandbox setup` writes `enabled`, `harnesses` and `upstream_telemetry`, `sandbox enable` and `disable` keep `wrappers` in step with your shell rc files, `sandbox policy allow` and `block` edit the egress lists, and "always" answers are saved to `egress.unblocked` or `egress.block`. Pack contents, layering and admin limits are on [Sandbox policy](/docs/sandboxes/policy-packs).
+In the **Preview** `config_version: 10` layout, the `sandbox:` block configures sandboxes (today NVIDIA OpenShell 0.1) and the [`defenseclaw sandbox`](/docs/reference/sandbox-cli) commands. Init and upgrade keep writing version 9 without a version 10-only key; their sandbox settings remain under `openshell:`. You rarely edit those settings by hand: `sandbox setup` writes `enabled`, `harnesses` and `upstream_telemetry`, `sandbox enable` and `disable` keep `wrappers` in step with your shell rc files, `sandbox policy allow` and `block` edit the egress lists, and "always" answers are saved to `egress.unblocked` or `egress.block`. Pack contents, layering and admin limits are on [Sandbox policy](/docs/sandboxes/policy-packs).
+
+Keys shared by every sandbox backend sit directly under `sandbox:`. The OpenShell-only keys (`binary`, `gateway`, `egress_port`, `keep_headless`, `image`, `token_delivery`, `trusted_ca_bundle` and `upstream_telemetry`) sit under `sandbox.openshell:`, and `sandbox.backend` names the backend (`openshell`). A config_version 9 file, which `defenseclaw init` and an upgrade write, keeps all of these keys under `openshell:` until `defenseclaw config migrate` moves them. A config_version 10 file that still has an `openshell:` block is refused, and the error names the new key. A config_version 9 file with a `sandbox:` block is refused as well, and every command that reads the file, `defenseclaw config get` included, says so: move those keys under `openshell:`, or run `defenseclaw config migrate` to move the file to version 10.
 
 <Callout title="Where sandboxes run">
-Sandboxes run on Linux and on Apple-silicon Macs, with the DefenseClaw and OpenShell gateways running as your own user. A Mac uses the Docker driver by default. The opt-in MicroVM driver (**Preview**) mounts no host folders, so `openshell.workdir.mode` is always `copy` on it. A standalone `managed_enterprise` install runs them for each signed-in person under the policy in `openshell.admin` and each guardrail profile ([Sandboxes on managed computers](/docs/enterprise/sandboxes)). On Windows and an Intel Mac `/health` reports the `sandbox` subsystem as `disabled`.
+Sandboxes run on Linux and on Apple-silicon Macs, with the DefenseClaw and OpenShell gateways running as your own user. A Mac uses the Docker driver by default. The opt-in MicroVM driver (**Preview**) mounts no host folders, so the sandbox workdir mode is always `copy` on it. A standalone `managed_enterprise` install runs them for each signed-in person under the sandbox admin policy and each guardrail profile ([Sandboxes on managed computers](/docs/enterprise/sandboxes)). On Windows and an Intel Mac `/health` reports the `sandbox` subsystem as `disabled`.
 </Callout>
 
-The selected sandbox policy pack supplies every default, the keys below override it, `sandbox run` options override those, and `openshell.admin` clamps the result. Keys the pack governs have no loader default, so an unset key follows the pack: `profile`, `yolo`, `workdir.mode`, `workdir.max_upload_mb`, `egress.ports`, `egress.large_upload_mb`, `egress.block_large_uploads`, `egress.feed` and `mcp.import`. The mask, unmask, block and allow lists add to the pack's lists. Some settings exist only in a pack: the approvals mode, the review list, `mcp.blocked_tools`, `mcp.project_servers`, `hooks.on_tamper`, and `hooks.on_silence` with `hooks.silence_after`.
+The selected sandbox policy pack supplies every default, the keys below override it, `sandbox run` options override those, and `sandbox.admin` clamps the result. Keys the pack governs have no loader default, so an unset key follows the pack: `profile`, `yolo`, `workdir.mode`, `workdir.max_upload_mb`, `egress.ports`, `egress.large_upload_mb`, `egress.block_large_uploads`, `egress.feed` and `mcp.import`. The mask, unmask, block and allow lists add to the pack's lists. Some settings exist only in a pack: the approvals mode, the review list, `mcp.blocked_tools`, `mcp.project_servers`, `hooks.on_tamper`, and `hooks.on_silence` with `hooks.silence_after`.
 
 ```yaml
-openshell:
+config_version: 10
+sandbox:
   enabled: false               # true starts the sandbox runtime; sandbox setup sets it
-  binary: openshell            # the upstream openshell CLI
-  gateway:
-    name: ""                   # OpenShell gateway registration; "" = the active one
-    workspace: ""              # OpenShell workspace; "" = default
   ingress_port: 0              # sandbox hook ingress; 0 = gateway.api_port + 1
-  egress_port: 0               # DefenseClaw egress proxy; 0 = gateway.api_port + 2
   pack: ""                     # "" = open; a built-in, a name under pack_dir, or an absolute path
   pack_dir: ~/.defenseclaw/policies/sandbox   # default <data_dir>/policies/sandbox; managed standalone: <policy_dir>/sandbox
   profile: ""                  # "" follows the pack; open | balanced | strict
   yolo: null                   # null follows the pack; true | false
   llm: auto                    # model credential a run shares; see below
-  keep_headless: false         # true keeps a --prompt run's sandbox
-  trusted_ca_bundle: ""        # PEM file of CAs sandboxes also trust (a TLS-inspecting proxy's root)
   workdir:
     mode: ""                   # "" follows the pack; mount | copy
     masks: []                  # secret-file globs added to the pack's masks
@@ -887,9 +883,6 @@ openshell:
     large_upload_mb: 0         # first-seen-host upload alert in MiB; 0 follows the pack
     block_large_uploads: false # true also cuts that upload; false follows the pack
     feed: ""                   # "" follows the pack; builtin | none
-  image:
-    base: ""                   # "" = the pinned NVIDIA community base image
-    harness_versions: {}       # harness name -> exact version
   approvals:
     debounce_ms: 3000          # batch approvals until hooks are quiet this long
     agent_proposals: null      # null = true
@@ -903,9 +896,20 @@ openshell:
   mcp:
     import: null               # null follows the pack
     host_ports: []             # host ports opened for host-side MCP servers
-  upstream_telemetry: false    # OpenShell's own anonymous usage telemetry
-  token_delivery: provider     # provider | env
   admin: {}                    # administrator limits; see below
+  openshell:
+    binary: openshell            # the upstream openshell CLI
+    gateway:
+      name: ""                   # OpenShell gateway registration; "" = the active one
+      workspace: ""              # OpenShell workspace; "" = default
+    egress_port: 0               # DefenseClaw egress proxy; 0 = gateway.api_port + 2
+    keep_headless: false         # true keeps a --prompt run's sandbox
+    trusted_ca_bundle: ""        # PEM file of CAs sandboxes also trust (a TLS-inspecting proxy's root)
+    image:
+      base: ""                   # "" = the pinned NVIDIA community base image
+      harness_versions: {}       # harness name -> exact version
+    upstream_telemetry: false    # OpenShell's own anonymous usage telemetry
+    token_delivery: provider     # provider | env
 ```
 
 ### Sandbox keys
@@ -951,7 +955,7 @@ openshell:
 | `harnesses` | `[]` | The harnesses set up for sandboxes, such as `claudecode` and `codex`. `sandbox setup` writes it, and `setup`, `image build`, and `doctor` default to it (then to Claude Code and Codex). At most 64, unique. |
 | `wrappers` | `[]` | The harnesses whose command runs in a sandbox through the shell wrapper. `sandbox enable` and `disable` record it; the wrapper itself lives in your shell rc file. At most 64, unique. |
 | `mcp.import` | `null` | Whether the harness's MCP servers come along. `null` follows the pack. |
-| `mcp.host_ports` | `[]` | Host ports you agreed to open for MCP servers running on your machine, 1–65535, unique, at most 64. Each port is still checked against the pack and `openshell.admin`, and DefenseClaw's own listeners are never opened. |
+| `mcp.host_ports` | `[]` | Host ports you agreed to open for MCP servers running on your machine, 1–65535, unique, at most 64. Each port is still checked against the pack and `sandbox.admin`, and DefenseClaw's own listeners are never opened. |
 | `upstream_telemetry` | `false` | Whether OpenShell's own anonymous usage telemetry stays on. `sandbox setup` turns it off in the OpenShell gateway's environment (`OPENSHELL_TELEMETRY_ENABLED=false`) unless you keep it (`--upstream-telemetry`), and records your choice here, on Linux and on a Mac whose gateway the Homebrew service runs. `sandbox doctor` reports a mismatch, and `--fix` repairs it. |
 | `token_delivery` | `provider` | How a sandbox receives its hook ingress credential. `provider`: as an OpenShell provider credential, so the agent only sees a placeholder, rotated on every start. `env`: as a plain `DEFENSECLAW_SANDBOX_TOKEN` variable the agent can read, kept for the sandbox's life. Both are revoked when the sandbox is deleted. See [Hook ingress](/docs/reference/gateway-api#hook-ingress). |
 
@@ -967,10 +971,11 @@ Built-in packs, custom pack format and loading rules are on [Sandbox policy](/do
 
 ### Admin keys
 
-`openshell.admin` holds the administrator's limits. Every key is optional; an unset key adds no limit, and the `allow_*` switches restrict only when `false`. Each is explained with examples on [Sandbox policy](/docs/sandboxes/policy-packs).
+`sandbox.admin` holds the administrator's limits. Every key is optional; an unset key adds no limit, and the `allow_*` switches restrict only when `false`. Each is explained with examples on [Sandbox policy](/docs/sandboxes/policy-packs).
 
 ```yaml
-openshell:
+config_version: 10
+sandbox:
   admin:                     # every key is optional
     required_pack: ""        # its profile, yolo, workdir mode, MCP import, feeds and ports are floors
     required_pack_digest: "" # sha256:<hex> pins the required pack's content
@@ -1007,12 +1012,12 @@ openshell:
 | `max_resources.cpu`, `max_resources.memory` | Same formats as `resources` | Ceilings for every sandbox. |
 | `locked` | Up to 16 of `pack`, `profile`, `yolo`, `workdir.mode`, `workdir.unmask`, `mcp.import`, `mcp.host_ports`, `resources` | Keys whose configured value run options may not loosen. |
 
-Every loosening `openshell.admin` refuses is reported as "blocked by your organization's DefenseClaw policy: `<key>`", and the same limits gate runtime actions such as unblocking a destination or opening a host port. In a `managed_enterprise` install the admin block is authoritative; elsewhere it is enforced but advisory, because you can edit the file. `sandbox policy explain` and `sandbox doctor` say which applies.
+Every loosening `sandbox.admin` refuses is reported as "blocked by your organization's DefenseClaw policy: `<key>`", and the same limits gate runtime actions such as unblocking a destination or opening a host port. In a `managed_enterprise` install the admin block is authoritative; elsewhere it is enforced but advisory, because you can edit the file. `sandbox policy explain` and `sandbox doctor` say which applies.
 
 ### Validation and reload
 
-The configuration schema rejects unknown keys in every `openshell` block. DefenseClaw also
-refuses to load a `config.yaml` whose `openshell` values break these rules:
+The configuration schema rejects unknown keys in every `sandbox` block. DefenseClaw also
+refuses to load a `config.yaml` whose `sandbox` values break these rules:
 
 - `ingress_port` and `egress_port` must differ when both are set;
 - when `enabled` is `true`, the effective ingress and egress ports must differ
@@ -1029,7 +1034,7 @@ The checks don't open pack files, so a missing or broken custom pack named in
 `sandbox policy show` reports it, and so does the next `sandbox run`;
 `sandbox pack validate` checks a pack file on its own.
 
-The gateway reloads the `openshell` block in place, with either
+The gateway reloads the `sandbox` block in place, with either
 `gateway.config_reload.mode`. A change that fails these checks is rejected,
 and the running config stays in place. A reload re-resolves the egress policy
 of every running sandbox, so changes to the egress keys, the large-upload
@@ -1268,7 +1273,7 @@ Restart the gateway to apply guardrail.hook_self_heal: defenseclaw-gateway resta
 | `guardrail.hook_self_heal`, `guardrail.hook_self_heal_debounce_ms` | The hook guard |
 | `claw`, `agent`, `plugin_dir` | Paths, identity and the connector plugins, captured at start |
 | `routing.port`, `routing.version`, `routing.remote`, `routing.algorithm` (and, with classifier `vllm_sr`, `routing.enabled`, `routing.models`, `routing.signals`, `routing.decisions`, `routing.classifier`) | The vLLM Semantic Router container and its translated config; every other routing key, and all of them with the `rules` or `systemone` classifier, apply without a restart |
-| `deployment_mode`, `enterprise.profile`, `enterprise.network`, `enterprise.openshell` | The deployment boundary |
+| `deployment_mode`, `enterprise.profile`, `enterprise.network`, `enterprise.sandbox.openshell` | The deployment boundary |
 | `fleet.enabled`, `fleet.mqtt_broker_url`, `fleet.mqtt_require_tls`, `fleet.ota_key_env`, `fleet.emergency_key_env`, `fleet.device_key_env`, `fleet.mqtt_user_env`, `fleet.mqtt_pass_env` | MQTT connections and signing keys |
 | `environment`, `tenant_id`, `workspace_id`, `discovery_source` | Identity stamped on every record from start |
 

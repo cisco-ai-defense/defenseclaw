@@ -379,7 +379,7 @@ describe('recovery and repair advice', () => {
   });
 
   it('keeps legacy guest stop advice aligned with the manager', () => {
-    const manager = readFileSync(join(repo, 'internal/openshell/manager/box.go'), 'utf8');
+    const manager = readFileSync(join(repo, 'internal/sandbox/openshell/manager/box.go'), 'utf8');
     const autoStops = manager.includes('func (m *Manager) stopOldSupervisor(');
     const userStops = manager.includes('func (m *Manager) reconcileOldSupervisor(');
     assert.notEqual(autoStops, userStops, 'the legacy guest stop mechanism needs an explicit docs check');
@@ -978,7 +978,7 @@ describe('1.0.4 operator routes and limits', () => {
     const asksRow = tui.split('\n').find((line) => line.includes('a port on this machine')) ?? '';
     const ui = source('cli/defenseclaw/tui/services/sandbox_state.py');
     const sandboxGuide = page('reference/sandbox-cli.mdx');
-    const manager = source('internal/openshell/manager/hostport.go');
+    const manager = source('internal/sandbox/openshell/manager/hostport.go');
     assert.match(ui, /A port on this machine asks only if the run named it [^\n]*\n[^\n]*with --host-port PORT; approve that ask to open the port/);
     assert.match(sandboxGuide, /A `--host-port` port reads `asks` until you approve its first connection/);
     assert.match(manager, /func \(m \*Manager\) hostPortAsk\(/);
@@ -1886,7 +1886,7 @@ const r105Rows: DocRow[] = [
   { gap: "GAP-2440", page: "get-started/upgrade.mdx", section: "Upgrade", has: ["For a few seconds while the installer swaps the hooks, a hook from the release you upgrade from can show its own generic text instead", "that a gateway cold start failed, or that you should run `defenseclaw-gateway restart`", "That text comes from the older release and cannot change; you do not need to restart anything, wait for the installer to finish and retry."], lacks: ["A hook from the release you upgrade from can instead say that the gateway is stopped or unreachable."] },
   { gap: "GAP-2451", page: "enterprise/error-codes.mdx", has: ["`agent_settings_not_restored`", "On Windows the code also reports an earlier per-user install's OTLP exporter that the managed install removed (delete the kept `.defenseclaw-otlp-removed.bak` copy to clear it)"], lacks: ["| `native_otlp_marked_removed` | Windows |"] },
   { gap: "GAP-2451", page: "enterprise/error-codes.mdx", has: ["or could not remove (remove it by hand)", "| `native_otlp_config_unchecked` | Linux, macOS, Windows |"], lacks: ["| `native_otlp_take_back_pending` | Windows |"] },
-  { gap: "GAP-0059", page: "get-started/upgrade.mdx", has: ["the upgrade also prints, after `Upgraded from`, why no sandbox runs and the fix", "Until then DefenseClaw starts no sandbox and `defenseclaw doctor` fails its Gateway check. Stop running sandboxes first, then run: defenseclaw sandbox setup --install-openshell"] },
+  { gap: "GAP-0059", page: "get-started/upgrade.mdx", has: ["the upgrade also prints, after `Upgraded from`, why no sandbox runs and the fix", "Until then DefenseClaw starts no sandbox and `defenseclaw doctor` fails its Gateway check. Stop running sandboxes first, then run: defenseclaw sandbox setup --install"] },
   { gap: "GAP-1613", page: "enterprise/sandboxes/troubleshooting.mdx", has: ["`sandboxes are unavailable: OpenShell 0.1.5 runs no DefenseClaw sandbox: OpenShell 0.1.6 or later is required; ask your administrator to upgrade OpenShell`"], lacks: ["OpenShell 0.1.5 is installed, but that release is unsupported"] },
   { gap: "GAP-1619", page: "guardrail/user-and-group-policies.mdx", has: ["`/opt/defenseclaw/bin/defenseclaw-gateway config validate FILE`", "`/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos ensure --config FILE`", "`/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos profile-explain`"] },
   { gap: "GAP-1635", page: "scanning/admission.mdx", has: ["`tool list` prints one table per connector", "`UPDATED` shows `-` for an entry until it is changed"] },
@@ -2191,7 +2191,7 @@ describe('shell-command protected-file class matches the pages (rel-1-0-6 GAP-06
 // contains it and leaves it running; the pages say so.
 describe('policy stop of an unsynced MicroVM contains it (GAP-0044)', () => {
   it('matches lifecycle.go: an emergency stop with a failed flush returns containedStopRefusal', () => {
-    const go = source('internal/openshell/manager/lifecycle.go');
+    const go = source('internal/sandbox/openshell/manager/lifecycle.go');
     assert.match(go, /if why, ok := emergencyStop\(ctx\); ok \{\n\t+return containedStopRefusal\(name, flushErr, m\.containUnsynced\(ctx, b, why\)\)/, 'GAP-0044: emergency stop branch changed; re-check the pages');
   });
 });
@@ -2604,7 +2604,7 @@ describe('the CHANGELOG states the guardian hook-handle close (GAP-0755)', () =>
 // GH #1101 (p0 GAP-0677, GAP-0765): the limit messages the configuration pages quote.
 describe('policy test leaves unblocks out without --sandbox (GAP-2495)', () => {
   it('only the daemon path carries unblocks', () => {
-    const pt = source('internal/openshell/sandboxcli/policytest.go');
+    const pt = source('internal/sandbox/sandboxcli/policytest.go');
     assert.ok(pt.includes('viaDaemon := o.Sandbox != ""') && pt.includes('// no daemon (no unblocks apply), so CI can check a pack.') && !pt.includes('Egress.Unblocked'), 'the local policy test may now include unblocks: re-check sandboxes/guide.mdx Check the unblock and reference/sandbox-cli.mdx (GAP-2495)');
   });
 });

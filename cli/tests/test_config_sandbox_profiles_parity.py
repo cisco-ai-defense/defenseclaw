@@ -111,8 +111,8 @@ def test_profile_sandbox_parses_and_saves_only_set_keys(tmp_path, monkeypatch):
     assert sandbox.allow_mount is False
     assert sandbox.allowed_credentials == ["none"]
     assert sandbox.allowed is None and sandbox.allowed_harnesses == []
-    assert cfg.openshell.admin.request_access == "it@example.com"
-    assert cfg.openshell.admin.required_for is None
+    assert cfg.sandbox.admin.request_access == "it@example.com"
+    assert cfg.sandbox.admin.required_for is None
     # gateway_port and the other lifecycle keys still load (Go owns them).
     assert cfg.enterprise_openshell == cfgmod.EnterpriseOpenShellConfig(driver="vm")
     data = cfgmod._config_to_dict(cfg)

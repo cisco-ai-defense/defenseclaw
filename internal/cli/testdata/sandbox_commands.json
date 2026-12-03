@@ -76,6 +76,25 @@
     ]
   },
   {
+    "path": "sandbox backends",
+    "use": "backends",
+    "short": "List the sandbox backends: installed, supported here, enabled",
+    "long": "Lists the sandbox backends this DefenseClaw has: whether each is installed, its\nversion and the releases DefenseClaw supports, whether this platform runs it (and\nwhy not), whether sandboxes are on with it, and what it can do. It runs only the\nbackend's own version command: no daemon, network or container.",
+    "flags": [
+      {
+        "name": "json",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "output",
+        "shorthand": "o",
+        "type": "string",
+        "default": "text"
+      }
+    ]
+  },
+  {
     "path": "sandbox connect",
     "use": "connect \u003cname\u003e [-- harness-args...]",
     "short": "Resume a sandbox: start it if stopped and attach the harness",
@@ -186,6 +205,15 @@
     "short": "Check that this machine can run sandboxes",
     "long": "Checks the platform, Landlock, Docker, the OpenShell service, CLI, registration,\nversion and compute driver (on a Mac, the MicroVM driver: e2fsprogs, its signature,\nthe sandbox identity and resources), bind mounts, telemetry, ports, the DefenseClaw\ndaemon, harness images, shell wrappers and the organization policy. Exits 1 when a\ncheck fails, with --output json too and with --json (both print ok=false).",
     "flags": [
+      {
+        "name": "all",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "backend",
+        "type": "string"
+      },
       {
         "name": "fix",
         "type": "bool",
@@ -433,7 +461,13 @@
   {
     "path": "sandbox pack validate",
     "use": "validate \u003cpath\u003e",
-    "short": "Validate a pack file strictly"
+    "short": "Validate a pack file strictly",
+    "flags": [
+      {
+        "name": "backend",
+        "type": "string"
+      }
+    ]
   },
   {
     "path": "sandbox policy",
@@ -477,6 +511,10 @@
     "use": "explain",
     "short": "Show every resolved setting and where it comes from (pack, config, flag, organization)",
     "flags": [
+      {
+        "name": "backend",
+        "type": "string"
+      },
       {
         "name": "copy",
         "type": "bool",
@@ -532,6 +570,10 @@
     "short": "Show the effective sandbox policy",
     "flags": [
       {
+        "name": "backend",
+        "type": "string"
+      },
+      {
         "name": "copy",
         "type": "bool",
         "default": "false"
@@ -558,6 +600,11 @@
       {
         "name": "profile",
         "type": "string"
+      },
+      {
+        "name": "rendered",
+        "type": "bool",
+        "default": "false"
       },
       {
         "name": "safe",
@@ -613,6 +660,10 @@
     "short": "Show what the egress policy decides for a destination, the rule and where it comes from",
     "long": "Show what the egress policy decides for a destination: allowed or blocked, the rule\nof the egress proxy's order that decides, and the setting that holds it. It asks the\nsame decider the egress proxy uses. --sandbox tests that sandbox's policy (its\nunblocks included); otherwise --pack, --profile and --harness resolve the policy a\nrun in this folder would get, without the daemon. --fixture checks a YAML or JSON\nlist of {host, port, binary, expect: allow|block, rule} and exits 1 on any mismatch.",
     "flags": [
+      {
+        "name": "backend",
+        "type": "string"
+      },
       {
         "name": "binary",
         "type": "string"
@@ -774,9 +825,13 @@
     "path": "sandbox run",
     "use": "run \u003charness\u003e [flags] [-- harness-args...]",
     "short": "Run a harness in a sandbox on this folder",
-    "long": "Runs the harness in a new sandbox on the current folder: on Linux (the Docker driver)\nlive-mounted by default with a pre-session snapshot, or a copy with --copy; on macOS\n(the MicroVM driver) every run works on a copy. The harness is claude, codex,\ncopilot, opencode, kiro, hermes or antigravity (its command, agy,\nworks too; amp, cursor-agent and devin are not verified yet, so they do not run).\nSkip-permissions mode is on by default;\n--safe keeps the harness's own prompts. The harness gets your terminal; when it exits\nyou get a summary, a review of changed files that can run code on your machine, and\nthe choice to keep or undo the changes (from a copy: to bring them back, or leave them\nin the sandbox for later pull --apply, --branch or --patch-out FILE). Arguments after -- go to the harness.\n\nA headless run in the foreground (--prompt, or the harness's own print flag after --)\ndeletes its sandbox when it ends and nothing is left in it to bring back or undo, as\n--rm does; --keep (or openshell.keep_headless) keeps it. Interactive sessions and\n--detach runs keep their sandbox.",
+    "long": "Runs the harness in a new sandbox on the current folder: on Linux (the Docker driver)\nlive-mounted by default with a pre-session snapshot, or a copy with --copy; on macOS\n(the MicroVM driver) every run works on a copy. The harness is claude, codex,\ncopilot, opencode, kiro, hermes or antigravity (its command, agy,\nworks too; amp, cursor-agent and devin are not verified yet, so they do not run).\nSkip-permissions mode is on by default;\n--safe keeps the harness's own prompts. The harness gets your terminal; when it exits\nyou get a summary, a review of changed files that can run code on your machine, and\nthe choice to keep or undo the changes (from a copy: to bring them back, or leave them\nin the sandbox for later pull --apply, --branch or --patch-out FILE). Arguments after -- go to the harness.\n\nA headless run in the foreground (--prompt, or the harness's own print flag after --)\ndeletes its sandbox when it ends and nothing is left in it to bring back or undo, as\n--rm does; --keep (or sandbox.openshell.keep_headless) keeps it. Interactive sessions and\n--detach runs keep their sandbox.",
     "example": "  defenseclaw sandbox run claude\n  defenseclaw sandbox run codex --copy --name fix-tests\n  defenseclaw sandbox run claude --detach --prompt \"fix the failing tests\"\n  defenseclaw sandbox run claude --credential STRIPE_API_KEY=api.stripe.com -- --model sonnet",
     "flags": [
+      {
+        "name": "backend",
+        "type": "string"
+      },
       {
         "name": "bedrock-region",
         "type": "string"
@@ -916,9 +971,18 @@
     "long": "Checks this machine, installs OpenShell with NVIDIA's installer when you agree and\nconfigures your local OpenShell gateway (backed up and restored by \"sandbox teardown\"):\non Linux it enables project-folder bind mounts and turns OpenShell's upstream telemetry\noff unless you keep it; on a Mac it switches the gateway to OpenShell's MicroVM driver.\nThen it records the harnesses, offers shell wrappers and builds the harness images.",
     "flags": [
       {
+        "name": "backend",
+        "type": "string"
+      },
+      {
         "name": "harness",
         "type": "stringSlice",
         "default": "[]"
+      },
+      {
+        "name": "install",
+        "type": "bool",
+        "default": "false"
       },
       {
         "name": "install-openshell",
@@ -1032,8 +1096,17 @@
     "path": "sandbox teardown",
     "use": "teardown",
     "short": "Remove every DefenseClaw sandbox, provider, profile, image, gateway change and wrapper",
-    "long": "Deletes DefenseClaw's sandboxes, OpenShell providers and provider profiles and its\nharness images, restores the OpenShell gateway configuration that setup changed (when\nnobody changed it since), removes the shell wrappers and turns openshell.enabled off.\nOpenShell itself stays installed. \"defenseclaw uninstall\" runs it.",
+    "long": "Deletes DefenseClaw's sandboxes, OpenShell providers and provider profiles and its\nharness images, restores the OpenShell gateway configuration that setup changed (when\nnobody changed it since), removes the shell wrappers and turns sandbox.enabled off.\nOpenShell itself stays installed. \"defenseclaw uninstall\" runs it.",
     "flags": [
+      {
+        "name": "all",
+        "type": "bool",
+        "default": "false"
+      },
+      {
+        "name": "backend",
+        "type": "string"
+      },
       {
         "name": "dry-run",
         "type": "bool",
@@ -1056,7 +1129,7 @@
     "path": "sandbox unblock",
     "use": "unblock \u003chost\u003e",
     "short": "Lift an egress block for one sandbox or for every sandbox",
-    "long": "Lifts a block of the blocklist feed or of the profile's default (IP addresses under\nopen, hosts off the allowlist under balanced) for one sandbox (--sandbox NAME) or for\nevery sandbox (--always). With --always, --sandbox NAME names the sandbox whose policy\nchecks the unblock; on a managed computer, which keeps it for you through one of your\nsandboxes, your only sandbox is used without it. It cannot lift a block-list entry: remove your own with\n`defenseclaw sandbox policy block --remove HOST`; a pack's, the repository\npolicy's (.defenseclaw/sandbox.yaml) and your organization's stay. Nor does it open\na private network (add the exact host to openshell.egress.allow), this machine (run\nthe sandbox with --host-port PORT) or a cloud metadata or link-local address.",
+    "long": "Lifts a block of the blocklist feed or of the profile's default (IP addresses under\nopen, hosts off the allowlist under balanced) for one sandbox (--sandbox NAME) or for\nevery sandbox (--always). With --always, --sandbox NAME names the sandbox whose policy\nchecks the unblock; on a managed computer, which keeps it for you through one of your\nsandboxes, your only sandbox is used without it. It cannot lift a block-list entry: remove your own with\n`defenseclaw sandbox policy block --remove HOST`; a pack's, the repository\npolicy's (.defenseclaw/sandbox.yaml) and your organization's stay. Nor does it open\na private network (add the exact host to sandbox.egress.allow), this machine (run\nthe sandbox with --host-port PORT) or a cloud metadata or link-local address.",
     "flags": [
       {
         "name": "always",
@@ -1073,7 +1146,7 @@
     "path": "sandbox undo",
     "use": "undo \u003cname\u003e",
     "short": "Restore the project folder to its pre-session snapshot",
-    "long": "Restore a mounted project folder to its pre-session snapshot, after a preview. Files git ignores\n(dependency directories, build output) have no copy in the snapshot: undo deletes what the session\nwrote to Python bytecode caches and names the rest, with what to do about them, unless\nopenshell.workdir.undo_ignored has the snapshot keep a copy of node_modules, .venv and the like,\nwhich undo then restores.\n\nFor a copy-mode sandbox (every sandbox on macOS), undo reverts its last `pull --apply` instead; edits you\nmade since stay.",
+    "long": "Restore a mounted project folder to its pre-session snapshot, after a preview. Files git ignores\n(dependency directories, build output) have no copy in the snapshot: undo deletes what the session\nwrote to Python bytecode caches and names the rest, with what to do about them, unless\nsandbox.workdir.undo_ignored has the snapshot keep a copy of node_modules, .venv and the like,\nwhich undo then restores.\n\nFor a copy-mode sandbox (every sandbox on macOS), undo reverts its last `pull --apply` instead; edits you\nmade since stay.",
     "flags": [
       {
         "name": "json",

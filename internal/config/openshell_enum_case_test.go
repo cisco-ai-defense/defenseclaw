@@ -27,7 +27,7 @@ func TestOpenShellEnumValuesTakeAnyCase(t *testing.T) {
 		t.Fatal("a value that is no allowed word in any case was accepted")
 	}
 
-	floor := &OpenShellAdminConfig{ForeignSandboxes: "Alert", OnSilence: "STOP", WhenUnavailable: "Refuse", UserApprovals: "Session", DriverFallback: "None", MinProfile: "Strict"}
+	floor := &SandboxAdminConfig{ForeignSandboxes: "Alert", OnSilence: "STOP", WhenUnavailable: "Refuse", UserApprovals: "Session", DriverFallback: "None", MinProfile: "Strict"}
 	if err := floor.validateAs("sandbox"); err != nil {
 		t.Fatalf("loader refused a mixed-case floor: %v", err)
 	}
@@ -35,14 +35,14 @@ func TestOpenShellEnumValuesTakeAnyCase(t *testing.T) {
 		floor.UserApprovals != "session" || floor.DriverFallback != "none" || floor.MinProfile != "strict" {
 		t.Fatalf("loader kept the letter case: %+v", floor)
 	}
-	o := &OpenShellConfig{}
+	o := &SandboxConfig{}
 	o.Admin.ForeignSandboxes = "Alert"
 	if err := o.Validate(); err != nil || o.Admin.ForeignSandboxes != "alert" {
-		t.Fatalf("loader: openshell.admin mixed case = %v, %q", err, o.Admin.ForeignSandboxes)
+		t.Fatalf("loader: sandbox.admin mixed case = %v, %q", err, o.Admin.ForeignSandboxes)
 	}
 	// The user's own settings keep their exact words (the shared
 	// config_validation_cases corpus refuses `llm: Bedrock`).
-	if err := (&OpenShellConfig{LLM: "Bedrock"}).Validate(); err == nil {
+	if err := (&SandboxConfig{LLM: "Bedrock"}).Validate(); err == nil {
 		t.Fatal("llm: Bedrock was accepted")
 	}
 }

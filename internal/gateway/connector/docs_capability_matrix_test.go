@@ -119,7 +119,7 @@ func TestDocsCapabilityMatrixMatchesConnectors(t *testing.T) {
 		}
 		// The OpenShell sandbox column: "artifacts" exactly for the
 		// connectors that render overlay-image files, "pending" for the rest.
-		// internal/openshell/harness checks the tier, hook file and pin.
+		// internal/sandbox/harness checks the tier, hook file and pin.
 		wantSandbox := "pending"
 		if SandboxArtifactsSupported(conn) {
 			wantSandbox = "artifacts"

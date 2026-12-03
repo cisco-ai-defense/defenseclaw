@@ -119,7 +119,7 @@ type Registration struct {
 	// profile match used (principal, directory, tenant, groups, verified or
 	// provisional). A change triggers a re-match, never a refusal.
 	FactsDigest string `json:"facts_digest"`
-	// Profile is the matched guardrail profile; "" = openshell.admin alone.
+	// Profile is the matched guardrail profile; "" = sandbox.admin alone.
 	Profile string `json:"profile"`
 	// CreateProfile is the profile the sandbox was created under (the
 	// verified match at resolve). A re-match to another profile runs the

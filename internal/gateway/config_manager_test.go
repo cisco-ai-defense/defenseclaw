@@ -1572,11 +1572,11 @@ func TestDiffConfigsMarksStorageIdentityRestartRequired(t *testing.T) {
 func TestDiffConfigsMarksOpenShellChanged(t *testing.T) {
 	oldCfg := &config.Config{}
 	newCfg := &config.Config{}
-	newCfg.OpenShell.Profile = "strict"
+	newCfg.Sandbox.Profile = "strict"
 
 	diff := diffConfigs(oldCfg, newCfg)
-	if !slices.Contains(diff.Changed, "openshell") {
-		t.Fatalf("changed = %v, missing openshell", diff.Changed)
+	if !slices.Contains(diff.Changed, "sandbox") {
+		t.Fatalf("changed = %v, missing sandbox", diff.Changed)
 	}
 }
 

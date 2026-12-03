@@ -22,10 +22,10 @@ import (
 	"testing"
 )
 
-// GAP-0510: on a managed standalone host a locked openshell.pack becomes the
+// GAP-0510: on a managed standalone host a locked sandbox.pack becomes the
 // required pack of every floor that names none (SandboxManagedFloor), so the
 // load judges it with the profile pack check, as each run does; a refusal
-// names openshell.pack and keeps the check's own words (the field and the
+// names sandbox.pack and keeps the check's own words (the field and the
 // fix). Without the lock, with a floor pack of its own, or off a standalone
 // managed host the pack is not every floor's required pack and is not judged
 // here.
@@ -38,25 +38,25 @@ func TestValidateLockedSandboxPack(t *testing.T) {
 		// lock was reported as openshell.admin.locked).
 		lock string
 	}{
-		{name: "openshell.admin locks the pack", edit: func(c *Config) { c.OpenShell.Admin.Locked = []string{"pack"} }, calls: ">wk-locked>",
-			lock: `openshell.pack "wk-locked": openshell.admin.locked lists pack, so it is the required pack of every sandbox`},
+		{name: "sandbox.admin locks the pack", edit: func(c *Config) { c.Sandbox.Admin.Locked = []string{"pack"} }, calls: ">wk-locked>",
+			lock: `sandbox.pack "wk-locked": openshell.admin.locked lists pack, so it is the required pack of every sandbox`},
 		{name: "a profile locks the pack", edit: func(c *Config) {
 			c.Guardrail.Profiles["engineering"].Sandbox.Locked = []string{"pack"}
 		}, calls: ">wk-locked>",
-			lock: `openshell.pack "wk-locked": guardrail.profiles["engineering"].sandbox.locked lists pack, so it is the required pack of that profile's sandboxes`},
+			lock: `sandbox.pack "wk-locked": guardrail.profiles["engineering"].sandbox.locked lists pack, so it is the required pack of that profile's sandboxes`},
 		{name: "not locked", edit: func(*Config) {}},
 		{name: "the floor names its own pack", edit: func(c *Config) {
-			c.OpenShell.Admin.Locked, c.OpenShell.Admin.RequiredPack = []string{"pack"}, "strict"
+			c.Sandbox.Admin.Locked, c.Sandbox.Admin.RequiredPack = []string{"pack"}, "strict"
 		}},
 		{name: "not a standalone managed host", edit: func(c *Config) {
-			c.OpenShell.Admin.Locked = []string{"pack"}
+			c.Sandbox.Admin.Locked = []string{"pack"}
 			c.DeploymentMode, c.Enterprise.Profile = "", ""
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := sandboxProfilesFixture()
 			cfg.DeploymentMode, cfg.Enterprise.Profile = "managed_enterprise", "standalone"
-			cfg.OpenShell.Pack = "wk-locked"
+			cfg.Sandbox.Pack = "wk-locked"
 			tc.edit(cfg)
 			var calls []string
 			old := SandboxProfilePackCheck

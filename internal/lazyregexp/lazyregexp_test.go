@@ -97,7 +97,7 @@ func TestNewCompilesOnFirstUse(t *testing.T) {
 // here; there are only a few, each used by its package's own tests, and the
 // count is pinned so a new one is a decision, not an accident.
 func TestEveryModulePatternCompiles(t *testing.T) {
-	const runtimeBuiltPatterns = 1 // internal/openshell/profiles bedrockProfileRE (strings.Join of template ids)
+	const runtimeBuiltPatterns = 1 // internal/sandbox/openshell/profiles bedrockProfileRE (strings.Join of template ids)
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)

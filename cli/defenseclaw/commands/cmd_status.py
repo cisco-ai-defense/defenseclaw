@@ -95,6 +95,10 @@ def _enterprise_profile(cfg) -> str:
         from defenseclaw.config import read_config_text
 
         raw = yaml.safe_load(read_config_text(config_path())) or {}
+        from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+        if sandbox_version_shape_error(raw) is not None:
+            raw = {}
         enterprise = raw.get("enterprise") if isinstance(raw, dict) else None
         if isinstance(enterprise, dict):
             configured = str(enterprise.get("profile") or "").strip().lower()
@@ -395,9 +399,9 @@ def status(app: AppContext, as_json: bool) -> None:
     ux.echo()
 
     if _host_is_windows():
-        # The platform wins over openshell.enabled, which a team config can
+        # The platform wins over sandbox.enabled, which a team config can
         # carry from Linux or macOS (GAP-0246).
-        note = " (openshell.enabled has no effect here)" if _sandboxes_enabled(cfg) else ""
+        note = " (sandbox.enabled has no effect here)" if _sandboxes_enabled(cfg) else ""
         _status_row("Sandbox", ux.dim("not supported on Windows" + note))
     elif _sandboxes_enabled(cfg):
         _status_row("Sandbox", ux._style("on", fg="green") + ux.dim(" (details: defenseclaw sandbox status)"))
@@ -3024,7 +3028,7 @@ def _fleet_health_payload(cfg, client) -> dict:
 
 def _sandboxes_enabled(cfg) -> bool:
     # Identity check, as doctor's: a stand-in config must not read as on.
-    return getattr(getattr(cfg, "openshell", None), "enabled", False) is True
+    return getattr(getattr(cfg, "sandbox", None), "enabled", False) is True
 
 
 def _host_is_windows() -> bool:

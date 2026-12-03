@@ -2834,7 +2834,7 @@ def _sandbox_state_present(cfg, data_dir: str, platform_name: str) -> bool:
     """
     if platform_name == "win32":
         return False
-    openshell = getattr(cfg, "openshell", None) if cfg is not None else None
+    openshell = getattr(cfg, "sandbox", None) if cfg is not None else None
     if openshell is not None and (getattr(openshell, "enabled", False) or getattr(openshell, "wrappers", None)):
         return True
     sandbox_dir = os.path.join(data_dir, "sandboxes")

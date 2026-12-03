@@ -31,10 +31,10 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/enterprisestatus"
 	"github.com/defenseclaw/defenseclaw/internal/gateway"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/packs"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxapi"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/sandboxcli"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxapi"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/sandboxcli"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxreg"
 	"github.com/defenseclaw/defenseclaw/internal/useridentity"
 )
@@ -55,7 +55,7 @@ var sandboxRegistrationStore = func(dataDir string) (sandboxreg.Store, error) {
 }
 
 // sandboxFloorFor is Config.SandboxFloor: the sandbox floor F of a profile
-// ("" = openshell.admin alone) and its digest. Tests replace it; while it
+// ("" = sandbox.admin alone) and its digest. Tests replace it; while it
 // is nil the views list the organization's keys and the profile's keys
 // apart and leave the resolved floor out.
 var sandboxFloorFor = (*config.Config).SandboxFloor
@@ -126,7 +126,7 @@ func newEnterpriseSandboxPackDigestCommand(platform string) *cobra.Command {
 openshell.admin.required_pack_digest and a profile's sandbox.required_pack_digest
 pin. <pack> is a pack.yaml, a pack directory, a built-in pack (open, balanced,
 strict) or a pack name in the packs directory (--pack-dir, or the installed
-deployment's openshell.pack_dir when root can read its config).
+deployment's sandbox.pack_dir when root can read its config).
 
 It reads the file and the packs it extends, and nothing else. It also says
 whether a managed deployment's gateway would accept the file where it is: a
@@ -166,14 +166,14 @@ required pack must be an administrator-owned file other users cannot modify.`,
 	return cmd
 }
 
-// installedSandboxPackDir is the installed deployment's openshell.pack_dir,
+// installedSandboxPackDir is the installed deployment's sandbox.pack_dir,
 // or "" when its config does not load (none installed yet).
 func installedSandboxPackDir(cmd *cobra.Command) string {
 	runtimeCommand = cmd
 	if enterpriseDiscoveryPinManagedEnv() != nil || enterpriseDiscoveryLoadConfig(cmd) != nil || cfg == nil {
 		return ""
 	}
-	return cfg.OpenShell.PackDir
+	return cfg.Sandbox.PackDir
 }
 
 // sandboxPackDigestOf loads ref with the administrator-owned file rule a
@@ -400,7 +400,7 @@ type registrationExplain struct {
 }
 
 // sandboxPolicyView is the sandbox policy of a profile: the organization's
-// keys (openshell.admin, everyone's floor), the profile's overlay, the
+// keys (sandbox.admin, everyone's floor), the profile's overlay, the
 // resolved floor F and its digest when the config can resolve it, and the
 // source of each key.
 type sandboxPolicyView struct {
@@ -411,14 +411,14 @@ type sandboxPolicyView struct {
 	Digest       string            `json:"digest,omitempty"`
 	Sources      map[string]string `json:"sources,omitempty"`
 	FloorError   string            `json:"floor_error,omitempty"`
-	floor        config.OpenShellAdminConfig
+	floor        config.SandboxAdminConfig
 	hasFloor     bool
-	base         config.OpenShellAdminConfig
-	overlay      *config.OpenShellAdminConfig
+	base         config.SandboxAdminConfig
+	overlay      *config.SandboxAdminConfig
 }
 
 // adminKeyMap is the set keys of an admin config as the YAML shows them.
-func adminKeyMap(v config.OpenShellAdminConfig) map[string]any {
+func adminKeyMap(v config.SandboxAdminConfig) map[string]any {
 	raw, err := yaml.Marshal(v)
 	if err != nil {
 		return nil
@@ -436,9 +436,9 @@ func sandboxPolicyOf(c *config.Config, profile string) sandboxPolicyView {
 	if c == nil {
 		return view
 	}
-	base := c.OpenShell.Admin
+	base := c.Sandbox.Admin
 	view.Organization = adminKeyMap(base)
-	var overlay *config.OpenShellAdminConfig
+	var overlay *config.SandboxAdminConfig
 	if p, ok := c.Guardrail.Profiles[profile]; ok && profile != "" {
 		overlay = p.Sandbox
 	}
@@ -518,7 +518,7 @@ func explainRegistration(c *config.Config, reg sandboxreg.Registration) registra
 
 // managedExplainOfFloor is the explain the registration's user is shown, from
 // the floor F the registration runs under.
-func managedExplainOfFloor(reg sandboxreg.Registration, f config.OpenShellAdminConfig, sources map[string]string) *sandboxapi.ManagedExplain {
+func managedExplainOfFloor(reg sandboxreg.Registration, f config.SandboxAdminConfig, sources map[string]string) *sandboxapi.ManagedExplain {
 	on := func(v *bool) bool { return v == nil || *v }
 	updated := sandboxreg.PolicyUpdatedAt(reg)
 	m := &sandboxapi.ManagedExplain{
@@ -614,7 +614,7 @@ func printSandboxKeySources(w io.Writer, p sandboxPolicyView) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	fmt.Fprintln(w, "\nSources (organization = openshell.admin for everyone, profile = this profile's sandbox section):")
+	fmt.Fprintln(w, "\nSources (organization = sandbox.admin for everyone, profile = this profile's sandbox section):")
 	for _, k := range keys {
 		fmt.Fprintf(w, "  %-26s %s\n", k, p.Sources[k])
 	}

@@ -24,7 +24,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
-	"github.com/defenseclaw/defenseclaw/internal/openshell/packs"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxreg"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxrelay"
 )
@@ -101,8 +101,8 @@ func TestSandboxAuthorityStopRevokesAtOnce(t *testing.T) {
 
 	no := false
 	refused := newSandboxFixtureOn(t, f)
-	refused.cfg.OpenShell.Admin.Allowed = &no
-	refused.cfg.OpenShell.Admin.RequestAccess = "sandbox-access@example.invalid"
+	refused.cfg.Sandbox.Admin.Allowed = &no
+	refused.cfg.Sandbox.Admin.RequestAccess = "sandbox-access@example.invalid"
 	refused.publishFirstGeneration()
 	// The first hook after the policy changed is refused: the registration is
 	// revoked, not left live for a grace period.
@@ -140,7 +140,7 @@ func TestSandboxAuthorityRegroupStopsAnOpenedHostPort(t *testing.T) {
 	f := newSandboxFixture(t, config.EnterpriseEnrollmentConfig{}, nil)
 	no := false
 	f.cfg.Guardrail.Profiles["contractors"] = config.GuardrailProfile{Description: "Contractors",
-		Sandbox: &config.OpenShellAdminConfig{AllowHostPorts: &no}}
+		Sandbox: &config.SandboxAdminConfig{AllowHostPorts: &no}}
 	f.setGroups(sbxBob, "dc-sbx-devs")
 	req := claudeResolve()
 	req.Flags = sandboxrelay.RunFlags{Pack: "open", HostPorts: []int{5432}}
@@ -187,7 +187,7 @@ func TestSandboxAuthorityManagedRegroupNamesTheHostPortStop(t *testing.T) {
 	f.cfg.DeploymentMode = string(config.DeploymentModeManagedEnterprise)
 	no := false
 	f.cfg.Guardrail.Profiles["contractors"] = config.GuardrailProfile{Description: "Contractors",
-		Sandbox: &config.OpenShellAdminConfig{AllowHostPorts: &no}}
+		Sandbox: &config.SandboxAdminConfig{AllowHostPorts: &no}}
 	f.setGroups(sbxBob, "dc-sbx-devs")
 	req := claudeResolve()
 	req.Flags = sandboxrelay.RunFlags{Pack: "open", HostPorts: []int{5432}}
@@ -513,7 +513,7 @@ func TestSandboxAuthorityStopFailsClosedWhenTheRevokeIsNotStored(t *testing.T) {
 
 			no := false
 			refused := newSandboxFixtureOn(t, f)
-			refused.cfg.OpenShell.Admin.Allowed = &no
+			refused.cfg.Sandbox.Admin.Allowed = &no
 			refused.publishFirstGeneration()
 			auth, err := refused.api.sandboxAuth()
 			if err != nil {

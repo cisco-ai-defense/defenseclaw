@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 )
 
 // stageLegacyBootstrap puts OpenShell 0.1.3's bootstrap files of the Docker
@@ -31,7 +31,7 @@ func stageLegacyBootstrap(t *testing.T, stateHome, id string) string {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"boundary-bootstrap.json", "runtime-descriptor.json"} {
-		data, err := os.ReadFile(filepath.Join("..", "openshell", "testdata", "docker-bootstrap", "0.1.3", name))
+		data, err := os.ReadFile(filepath.Join("..", "sandbox", "openshell", "testdata", "docker-bootstrap", "0.1.3", name))
 		if err != nil {
 			t.Fatal(err)
 		}

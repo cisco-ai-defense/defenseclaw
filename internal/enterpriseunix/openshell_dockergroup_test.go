@@ -100,12 +100,12 @@ func TestRequiredForConfiguredReadsTheFloorAndProfiles(t *testing.T) {
 	if requiredForConfigured(cfg) || requiredForConfigured(nil) {
 		t.Fatal("an empty policy sets required_for")
 	}
-	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{"devs": {}, "contractors": {Sandbox: &config.OpenShellAdminConfig{RequiredFor: []string{"claudecode"}}}}
+	cfg.Guardrail.Profiles = map[string]config.GuardrailProfile{"devs": {}, "contractors": {Sandbox: &config.SandboxAdminConfig{RequiredFor: []string{"claudecode"}}}}
 	if !requiredForConfigured(cfg) {
 		t.Fatal("a profile's required_for is not seen")
 	}
 	cfg.Guardrail.Profiles = nil
-	cfg.OpenShell.Admin.RequiredFor = []string{"codex"}
+	cfg.Sandbox.Admin.RequiredFor = []string{"codex"}
 	if !requiredForConfigured(cfg) {
 		t.Fatal("the floor's required_for is not seen")
 	}

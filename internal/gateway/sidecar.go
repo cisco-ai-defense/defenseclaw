@@ -2999,10 +2999,10 @@ func apiNeedsRestart(oldCfg, newCfg *config.Config) bool {
 // proxy listener must be rebound: the integration was switched on or off, or
 // an enabled integration moved either port.
 func openShellListenersChanged(oldCfg, newCfg *config.Config) bool {
-	if !oldCfg.OpenShell.Enabled && !newCfg.OpenShell.Enabled {
+	if !oldCfg.Sandbox.Enabled && !newCfg.Sandbox.Enabled {
 		return false
 	}
-	return oldCfg.OpenShell.Enabled != newCfg.OpenShell.Enabled ||
+	return oldCfg.Sandbox.Enabled != newCfg.Sandbox.Enabled ||
 		oldCfg.OpenShellIngressPort() != newCfg.OpenShellIngressPort() ||
 		oldCfg.OpenShellEgressPort() != newCfg.OpenShellEgressPort()
 }
@@ -3032,7 +3032,7 @@ func aiDiscoveryNeedsRestart(oldCfg, newCfg *config.Config) bool {
 	// application_protection acts on discovery reports, so the rebuilt
 	// service's first report applies an edit at once. The scan record
 	// folders a full scan reads are fixed when the service is built: the
-	// sandboxes' one exists only while openshell.enabled is on, which a
+	// sandboxes' one exists only while sandbox.enabled is on, which a
 	// hot-reloaded `sandbox setup` turns on, so what a sandbox scan found
 	// never reached the inventory until the gateway restarted (GAP-1962).
 	return !reflect.DeepEqual(oldCfg.AIDiscovery, newCfg.AIDiscovery) ||

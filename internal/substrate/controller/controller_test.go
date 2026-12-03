@@ -493,7 +493,7 @@ func TestDeletedActorsAndErrors(t *testing.T) {
 func TestProfileRefusesSandboxes(t *testing.T) {
 	no := false
 	r := newRig(t, func(cfg *config.Config, _ *controller.Options) {
-		cfg.Guardrail.Profiles["eng"] = config.GuardrailProfile{Sandbox: &config.OpenShellAdminConfig{Allowed: &no}}
+		cfg.Guardrail.Profiles["eng"] = config.GuardrailProfile{Sandbox: &config.SandboxAdminConfig{Allowed: &no}}
 	})
 	a := r.actor("eng-web", "alice-1", ateapi.ActorStateSuspended, "sub-alice")
 	if err := r.ctl.EnsurePolicy(context.Background(), ateapi.RefOf(a.GetMetadata())); !errors.Is(err, controller.ErrRefused) {
@@ -526,7 +526,7 @@ func TestMatchAtespace(t *testing.T) {
 
 func TestStrictestCombinationAndTemplates(t *testing.T) {
 	r := newRig(t, func(cfg *config.Config, _ *controller.Options) {
-		cfg.Guardrail.Profiles["tight"] = config.GuardrailProfile{Sandbox: &config.OpenShellAdminConfig{EgressBlock: []string{"github.com"}}}
+		cfg.Guardrail.Profiles["tight"] = config.GuardrailProfile{Sandbox: &config.SandboxAdminConfig{EgressBlock: []string{"github.com"}}}
 		cfg.Guardrail.ProfileAssignments = append(cfg.Guardrail.ProfileAssignments, config.ProfileAssignment{Profile: "tight",
 			Match: config.ProfileMatch{Substrate: &config.ProfileMatchSubstrate{Templates: []string{"ci-runs/claude"}}}})
 	})

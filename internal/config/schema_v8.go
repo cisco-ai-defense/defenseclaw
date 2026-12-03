@@ -184,6 +184,9 @@ func validateV8Schema(source string, document *V8YAMLDocument) error {
 	if document == nil {
 		return &V8SchemaError{Source: source, Path: "$", Summary: "configuration document is unavailable", Action: "parse the v8 YAML source before schema validation"}
 	}
+	if err := rejectSandboxBlockBeforeV10(source, v8DocumentRoot(document.Document)); err != nil {
+		return err
+	}
 	validation, invalid, err := check(document.Plain)
 	if err != nil {
 		return fmt.Errorf("config: initialize embedded v8 schema: %w", err)
@@ -582,7 +585,7 @@ func v8SchemaDeclaredExpectation(validation *V8SchemaViolation) string {
 			return words
 		}
 		if v8SchemaPathPatterns[fmt.Sprint(current)] {
-			// openshell.trusted_ca_bundle and pack_dir (rel-1-0-4 GAP-0590).
+			// sandbox.openshell.trusted_ca_bundle and pack_dir (rel-1-0-4 GAP-0590).
 			return "an absolute path or one starting with ~/"
 		}
 		return "a value matching the schema-declared pattern"

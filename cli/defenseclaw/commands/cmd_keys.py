@@ -157,6 +157,11 @@ def required_removal_warning(cfg, env_name: str) -> str:
     try:
         with open(config_path_for_data_dir(cfg.data_dir), encoding="utf-8") as stream:
             source = yaml.safe_load(stream) or {}
+        from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+        refused = sandbox_version_shape_error(source)
+        if refused is not None:
+            raise ValueError(refused[1])
         destinations = ((source.get("observability") or {}).get("destinations") or [])
         for destination in destinations:
             if isinstance(destination, dict) and env_name in (

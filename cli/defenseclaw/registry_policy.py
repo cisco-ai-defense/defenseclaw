@@ -256,6 +256,11 @@ def _document_effective_registry_required(raw: dict[str, Any], connector: str, a
 def _verify_registry_required(path: str, result: RegistryRequiredResult) -> None:
     with open(path, encoding="utf-8") as stream:
         raw = yaml.safe_load(stream) or {}
+    from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+    refused = sandbox_version_shape_error(raw)
+    if refused is not None:
+        raise ValueError(refused[1])
     if not isinstance(raw, dict):
         raise ValueError("persisted config is not a YAML mapping")
     asset_policy = raw.get("asset_policy")

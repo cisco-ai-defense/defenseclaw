@@ -18,7 +18,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/enterprisestatus"
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 )
 
 var keptDockerSettings = map[string]any{"install": "setup", "driver": "docker", "version": "0.1.5", "gateway_port": 17671}

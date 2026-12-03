@@ -1006,7 +1006,12 @@ struct SetupDefinitionsParityTests {
         expect(TUIWizards.sandboxCommands(["action": "doctor"], false) == [["sandbox", "doctor"]], "doctor action")
         expect(TUIWizards.sandboxValidation(["harness-claudecode": "no", "harness-codex": "no"]) != nil,
                "a harness is required")
-        let config: YAMLNode = .mapping(["openshell": .mapping(["harnesses": .sequence([.scalar("codex")])])])
+        // This file's YAMLNode is a stub without the config_version 9
+        // spelling; SandboxModelTests reads both versions through the real one.
+        let config: YAMLNode = .mapping([
+            "config_version": .scalar("10"),
+            "sandbox": .mapping(["harnesses": .sequence([.scalar("codex")])]),
+        ])
         expect(TUIWizards.sandboxLiveDefaults(config) == ["harness-claudecode": "no", "harness-codex": "yes"],
                "configured harnesses seed the toggles")
 

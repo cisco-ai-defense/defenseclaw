@@ -246,7 +246,7 @@ def _wizard_action_family(wizard: SetupWizard) -> tuple[str, ...]:
         return ()
     return family
 
-# The sentence every openshell.admin refusal starts with (sandboxapi.AdminMessage).
+# The sentence every sandbox.admin refusal starts with (sandboxapi.AdminMessage).
 ADMIN_POLICY_MESSAGE = "blocked by your organization's DefenseClaw policy"
 # Choice value for pack-governed openshell keys left unset.
 OPENSHELL_INHERIT = OPENSHELL_INHERIT_CHOICE
@@ -5194,7 +5194,7 @@ def _build_notifications_routing_args(fields: Sequence[WizardFormField]) -> tupl
 # --- Sandbox wizard (slot 13) ---------------------------------------------
 
 # (connector name, wizard label, command) for every harness the Go tree runs
-# (harness.Names()); with openshell.harnesses empty, setup's defaults are on.
+# (harness.Names()); with sandbox.harnesses empty, setup's defaults are on.
 SANDBOX_WIZARD_HARNESSES: tuple[tuple[str, str, str], ...] = SANDBOX_HARNESS_SPECS
 
 
@@ -5249,7 +5249,7 @@ def _sandbox_credential_summary(
     """Which model credential each harness would share (names only, never values).
 
     Mirrors ``sandboxcli.runLLM`` and ``detectLLM`` for a run without
-    ``--llm``, which takes ``openshell.llm`` (*llm*): under ``auto`` (the
+    ``--llm``, which takes ``sandbox.llm`` (*llm*): under ``auto`` (the
     default) environment variables, and for Codex the API key in auth.json,
     with an Amazon Bedrock key (``AWS_BEARER_TOKEN_BEDROCK``) last; ``none``
     shares nothing; a provider shares only its own key, and a run without it
@@ -5265,7 +5265,7 @@ def _sandbox_credential_summary(
         return next((name for name in names if str(env.get(name, "")).strip()), "")
 
     bedrock = ("bedrock", "AWS_BEARER_TOKEN_BEDROCK", lambda: first("AWS_BEARER_TOKEN_BEDROCK"))
-    # (openshell.llm choice, the variable a refusal names, the source found)
+    # (sandbox.llm choice, the variable a refusal names, the source found)
     harnesses = (
         (
             "Claude Code",
@@ -5290,7 +5290,7 @@ def _sandbox_credential_summary(
     parts = []
     for label, candidates in harnesses:
         if choice == "none":
-            parts.append(f"{label}: none shared (openshell.llm none; log in inside the sandbox)")
+            parts.append(f"{label}: none shared (sandbox.llm none; log in inside the sandbox)")
             continue
         chosen = [c for c in candidates if c[0] == choice]
         found = ""
@@ -5302,12 +5302,12 @@ def _sandbox_credential_summary(
             parts.append(f"{label}: {found} found")
         elif chosen:
             parts.append(
-                f"{label}: none found (openshell.llm {choice}: runs are refused until you set {chosen[0][1]})"
+                f"{label}: none found (sandbox.llm {choice}: runs are refused until you set {chosen[0][1]})"
             )
         elif choice != "auto":
             # A provider the harness has no credential for gives way to auto.
             parts.append(
-                f"{label}: none found (openshell.llm {choice} does not apply to {label}, so auto; "
+                f"{label}: none found (sandbox.llm {choice} does not apply to {label}, so auto; "
                 "log in inside the sandbox)"
             )
         else:
@@ -5347,6 +5347,43 @@ class SandboxMachineCheck:
     # starts MicroVMs (openshell.MicroVMStartsOnMac, GAP-1775). Only the
     # wizard's text follows it: the default stays the docker driver.
     microvm_starts: bool = False
+    # One line per backend of ``sandbox backends --json`` (sandbox_backend_lines);
+    # empty when it did not answer.
+    backends: tuple[str, ...] = ()
+
+
+def sandbox_backend_lines(report: Any) -> tuple[str, ...]:
+    """One line per backend of a ``sandbox backends --json`` report, for the Sandbox wizard."""
+    if not isinstance(report, Mapping):
+        return ()
+    rows = report.get("backends")
+    if not isinstance(rows, list):
+        return ()
+    lines: list[str] = []
+    for row in rows:
+        if not isinstance(row, Mapping) or not str(row.get("name") or "").strip():
+            continue
+        label = str(row.get("display_name") or row.get("name")).strip()
+        if row.get("preview"):
+            label += " (preview)"
+        if row.get("platform") == "refused":
+            lines.append(f"{label}: not on this machine ({str(row.get('platform_reason') or 'refused').strip()})")
+            continue
+        version = str(row.get("version") or "").strip()
+        supported = str(row.get("supported") or "").strip()
+        if not row.get("installed"):
+            state = "not installed"
+        elif version and not row.get("version_supported"):
+            state = f"{version}, not supported (DefenseClaw drives {supported})"
+        else:
+            state = f"installed {version}".strip()
+        enabled = row.get("enabled")
+        if enabled is None:
+            on = "your organization decides"
+        else:
+            on = "sandboxes on" if enabled else "sandboxes off"
+        lines.append(f"{label}: {state} · {on}")
+    return tuple(lines)
 
 
 _DOCTOR_GLYPHS = {"pass": "✓", "warn": "⚠", "fail": "✗"}
@@ -5573,7 +5610,7 @@ def sandbox_wizard_fields(
     it, so the mounts question is asked there as on Linux (GAP-1704).
     """
 
-    configured = {str(name) for name in (get_config_value(cfg, "openshell.harnesses", []) or [])}
+    configured = {str(name) for name in (get_config_value(cfg, "sandbox.harnesses", []) or [])}
     allowed = _sandbox_allowed_harnesses(cfg)
     harnesses = [entry for entry in SANDBOX_WIZARD_HARNESSES if not allowed or entry[0] in allowed]
 
@@ -5674,8 +5711,21 @@ def sandbox_wizard_fields(
         WizardFormField(
             "Credentials",
             "section",
-            hint=_sandbox_credential_summary(llm=str(get_config_value(cfg, "openshell.llm", "") or "")),
+            hint=_sandbox_credential_summary(llm=str(get_config_value(cfg, "sandbox.llm", "") or "")),
             visible_when=is_setup,
+        ),
+        *(
+            (
+                WizardFormField(
+                    "Backends",
+                    "section",
+                    value="; ".join(machine.backends),
+                    hint="What defenseclaw sandbox backends lists (read-only).",
+                    visible_when=is_setup,
+                ),
+            )
+            if machine is not None and machine.backends
+            else ()
         ),
         WizardFormField(
             "This machine",
@@ -8600,7 +8650,7 @@ def _watch_section(cfg: object | Mapping[str, Any] | None) -> ConfigSection:
 
 
 def _openshell_admin(cfg: object | Mapping[str, Any] | None) -> Any:
-    return get_config_value(cfg, "openshell.admin", None)
+    return get_config_value(cfg, "sandbox.admin", None)
 
 
 def _admin_value(admin: Any, name: str, default: Any = None) -> Any:
@@ -8619,21 +8669,21 @@ def openshell_managed(cfg: object | Mapping[str, Any] | None) -> bool:
 
 # openshell.admin.locked entries and the config keys they pin.
 _OPENSHELL_LOCKED_CONFIG_KEYS: dict[str, tuple[str, ...]] = {
-    "pack": ("openshell.pack", "openshell.pack_dir"),
-    "profile": ("openshell.profile",),
-    "yolo": ("openshell.yolo",),
-    "workdir.mode": ("openshell.workdir.mode",),
-    "workdir.unmask": ("openshell.workdir.unmask",),
-    "mcp.import": ("openshell.mcp.import",),
-    "mcp.host_ports": ("openshell.mcp.host_ports",),
-    "resources": ("openshell.resources.cpu", "openshell.resources.memory"),
+    "pack": ("sandbox.pack", "sandbox.pack_dir"),
+    "profile": ("sandbox.profile",),
+    "yolo": ("sandbox.yolo",),
+    "workdir.mode": ("sandbox.workdir.mode",),
+    "workdir.unmask": ("sandbox.workdir.unmask",),
+    "mcp.import": ("sandbox.mcp.import",),
+    "mcp.host_ports": ("sandbox.mcp.host_ports",),
+    "resources": ("sandbox.resources.cpu", "sandbox.resources.memory"),
 }
 
 
 def openshell_admin_locks(cfg: object | Mapping[str, Any] | None) -> dict[str, str]:
     """The ``openshell.*`` keys an administrator constrains, with the reason.
 
-    Mirrors the openshell.admin switches the Go resolver (internal/openshell/
+    Mirrors the sandbox.admin switches the Go resolver (internal/sandbox/
     packs) enforces; the config editor shows these keys read-only. In
     managed_enterprise the whole file is administrator-owned, which
     :func:`_openshell_section` handles separately.
@@ -8650,18 +8700,18 @@ def openshell_admin_locks(cfg: object | Mapping[str, Any] | None) -> dict[str, s
 
     required = str(_admin_value(admin, "required_pack", "") or "").strip()
     if required:
-        lock(("openshell.pack", "openshell.pack_dir"), f"your organization requires the {required} pack")
+        lock(("sandbox.pack", "sandbox.pack_dir"), f"your organization requires the {required} pack")
     if _admin_value(admin, "allow_yolo") is False:
-        lock(("openshell.yolo",), "skip-permissions mode is not allowed")
+        lock(("sandbox.yolo",), "skip-permissions mode is not allowed")
     if _admin_value(admin, "allow_mount") is False:
-        lock(("openshell.workdir.mode",), "your organization requires copy mode")
+        lock(("sandbox.workdir.mode",), "your organization requires copy mode")
     if _admin_value(admin, "allow_host_ports") is False:
-        lock(("openshell.mcp.host_ports",), "opening host ports is not allowed")
+        lock(("sandbox.mcp.host_ports",), "opening host ports is not allowed")
     if _admin_value(admin, "allow_unblock") is False:
         reason = "unblocking and allow entries are not allowed"
-        lock(("openshell.egress.allow", "openshell.egress.unblocked", "openshell.egress.feed"), reason)
+        lock(("sandbox.egress.allow", "sandbox.egress.unblocked", "sandbox.egress.feed"), reason)
     if _admin_value(admin, "block_large_uploads") is True:
-        lock(("openshell.egress.block_large_uploads",), "your organization blocks large uploads to first-seen hosts")
+        lock(("sandbox.egress.block_large_uploads",), "your organization blocks large uploads to first-seen hosts")
     for entry in _admin_value(admin, "locked", ()) or ():
         keys = _OPENSHELL_LOCKED_CONFIG_KEYS.get(str(entry).strip())
         if keys:
@@ -8679,8 +8729,8 @@ def _openshell_inherit_value(cfg: object | Mapping[str, Any] | None, key: str) -
 
 
 def _openshell_raw(cfg: object | Mapping[str, Any] | None, key: str) -> Any:
-    if key == "openshell.mcp.import":
-        mcp = get_config_value(cfg, "openshell.mcp", None)
+    if key == "sandbox.mcp.import":
+        mcp = get_config_value(cfg, "sandbox.mcp", None)
         if isinstance(mcp, Mapping):
             return mcp.get("import", mcp.get("import_"))
         return getattr(mcp, "import_", None) if mcp is not None else None
@@ -8718,14 +8768,14 @@ def _openshell_locked_value(cfg: object | Mapping[str, Any] | None, key: str, va
     """A locked key's value as it takes effect: the admin switches clamp these three."""
     shown = value or "(unset)"
     admin = _openshell_admin(cfg)
-    if key == "openshell.yolo" and _admin_value(admin, "allow_yolo") is False and value != "false":
+    if key == "sandbox.yolo" and _admin_value(admin, "allow_yolo") is False and value != "false":
         return f"{shown} → off by policy"
-    if key == "openshell.workdir.mode" and _admin_value(admin, "allow_mount") is False and value != "copy":
+    if key == "sandbox.workdir.mode" and _admin_value(admin, "allow_mount") is False and value != "copy":
         return f"{shown} → copy by policy"
-    if key == "openshell.mcp.host_ports" and _admin_value(admin, "allow_host_ports") is False and value:
+    if key == "sandbox.mcp.host_ports" and _admin_value(admin, "allow_host_ports") is False and value:
         return f"{shown} → none by policy"
     if (
-        key == "openshell.egress.block_large_uploads"
+        key == "sandbox.egress.block_large_uploads"
         and _admin_value(admin, "block_large_uploads") is True
         and value != "true"
     ):
@@ -8737,7 +8787,7 @@ def _openshell_section(cfg: object | Mapping[str, Any] | None) -> ConfigSection:
     """The ``openshell:`` keys (OpenShell 0.1 sandboxes).
 
     Keys the selected sandbox policy pack governs stay "inherit" unless set.
-    Keys an administrator constrains (openshell.admin) are read-only with the
+    Keys an administrator constrains (sandbox.admin) are read-only with the
     reason; in managed_enterprise every key is (the file is administrator-owned).
     """
 
@@ -8773,95 +8823,95 @@ def _openshell_section(cfg: object | Mapping[str, Any] | None) -> ConfigSection:
 
     inherit_bool = (OPENSHELL_INHERIT, "true", "false")
     fields: list[ConfigField] = [
-        field("Enabled", "openshell.enabled", "bool", hint="Sandbox listeners and API on the daemon (sandbox setup turns it on)."),
-        field("OpenShell Binary", "openshell.binary", hint="The upstream openshell CLI."),
-        field("Gateway Name", "openshell.gateway.name", hint="OpenShell gateway registration; empty uses the active one."),
-        field("Gateway Workspace", "openshell.gateway.workspace", hint="OpenShell workspace; empty is default."),
-        field("Ingress Port", "openshell.ingress_port", "int", hint="Sandbox hook ingress; 0 is api_port+1."),
-        field("Egress Port", "openshell.egress_port", "int", hint="DefenseClaw egress proxy; 0 is api_port+2."),
-        field("Pack", "openshell.pack", hint="Policy pack: open, balanced, strict, a custom pack, or a path."),
-        field("Pack Dir", "openshell.pack_dir", hint="Custom packs as <name>/pack.yaml."),
+        field("Enabled", "sandbox.enabled", "bool", hint="Sandbox listeners and API on the daemon (sandbox setup turns it on)."),
+        field("OpenShell Binary", "sandbox.openshell.binary", hint="The upstream openshell CLI."),
+        field("Gateway Name", "sandbox.openshell.gateway.name", hint="OpenShell gateway registration; empty uses the active one."),
+        field("Gateway Workspace", "sandbox.openshell.gateway.workspace", hint="OpenShell workspace; empty is default."),
+        field("Ingress Port", "sandbox.ingress_port", "int", hint="Sandbox hook ingress; 0 is api_port+1."),
+        field("Egress Port", "sandbox.openshell.egress_port", "int", hint="DefenseClaw egress proxy; 0 is api_port+2."),
+        field("Pack", "sandbox.pack", hint="Policy pack: open, balanced, strict, a custom pack, or a path."),
+        field("Pack Dir", "sandbox.pack_dir", hint="Custom packs as <name>/pack.yaml."),
         field(
             "Profile",
-            "openshell.profile",
+            "sandbox.profile",
             "choice",
             (OPENSHELL_INHERIT, *profiles),
             hint="Network profile; inherit takes the pack's."
             + (f" Your organization requires at least {min_profile}." if min_profile else ""),
         ),
-        field("Skip-permissions (yolo)", "openshell.yolo", "choice", inherit_bool, hint="--dangerously-skip-permissions by default."),
+        field("Skip-permissions (yolo)", "sandbox.yolo", "choice", inherit_bool, hint="--dangerously-skip-permissions by default."),
         field(
             "Model Credential",
-            "openshell.llm",
+            "sandbox.llm",
             "choice",
             dc_config.OPENSHELL_LLM_CHOICES,
             hint="What a run shares (sandbox run --llm; the wrappers, TUI and app too). auto: the first key found, Bedrock last.",
         ),
         field(
             "Keep Headless Sandboxes",
-            "openshell.keep_headless",
+            "sandbox.openshell.keep_headless",
             "bool",
             hint="Keep a --prompt run's sandbox (sandbox run --keep); off deletes it when nothing is left to bring back or undo.",
         ),
-        field("Workdir Mode", "openshell.workdir.mode", "choice", (OPENSHELL_INHERIT, "mount", "copy"), hint="mount: live folder (Docker driver); copy: untrusted repos, and every run on a MicroVM (vm) gateway."),
-        field("Secret Masks", "openshell.workdir.masks", hint="Extra secret-file globs, comma-separated."),
-        field("Unmask", "openshell.workdir.unmask", hint="Masked paths to share, comma-separated."),
-        field("Max Upload MB", "openshell.workdir.max_upload_mb", "int", hint="Copy-mode upload cap; 0 inherits."),
-        field("Git Depth", "openshell.workdir.git_depth", "int", hint="Copy-mode history depth."),
-        field("On Exit", "openshell.workdir.on_exit", "choice", ("ask", "keep", "undo"), hint="End-of-session default."),
+        field("Workdir Mode", "sandbox.workdir.mode", "choice", (OPENSHELL_INHERIT, "mount", "copy"), hint="mount: live folder (Docker driver); copy: untrusted repos, and every run on a MicroVM (vm) gateway."),
+        field("Secret Masks", "sandbox.workdir.masks", hint="Extra secret-file globs, comma-separated."),
+        field("Unmask", "sandbox.workdir.unmask", hint="Masked paths to share, comma-separated."),
+        field("Max Upload MB", "sandbox.workdir.max_upload_mb", "int", hint="Copy-mode upload cap; 0 inherits."),
+        field("Git Depth", "sandbox.workdir.git_depth", "int", hint="Copy-mode history depth."),
+        field("On Exit", "sandbox.workdir.on_exit", "choice", ("ask", "keep", "undo"), hint="End-of-session default."),
         field(
             "Undo Restores Ignored Dirs",
-            "openshell.workdir.undo_ignored.enabled",
+            "sandbox.workdir.undo_ignored.enabled",
             "bool",
             hint="Keep a copy of node_modules/.venv with each undo point so undo restores them (Linux mount mode).",
         ),
         field(
             "Undo Ignored Max MB",
-            "openshell.workdir.undo_ignored.max_mb",
+            "sandbox.workdir.undo_ignored.max_mb",
             "int",
             hint="Cap on one undo point's copies; a directory past it is only reported. 0 is 500.",
         ),
         field(
             "Undo Ignored Dirs",
-            "openshell.workdir.undo_ignored.dirs",
+            "sandbox.workdir.undo_ignored.dirs",
             hint="Directory names kept at any depth, comma-separated; empty is node_modules, .venv, venv.",
         ),
-        field("Egress Block", "openshell.egress.block", hint="Blocked hosts, comma-separated."),
-        field("Egress Allow", "openshell.egress.allow", hint="Allowlist for balanced/strict, comma-separated."),
-        field("Egress Unblocked", "openshell.egress.unblocked", hint="'Always' unblocks the daemon wrote, comma-separated."),
-        field("Egress Ports", "openshell.egress.ports", hint="Proxy ports, comma-separated; empty inherits."),
-        field("Large Upload MB", "openshell.egress.large_upload_mb", "int", hint="First-seen-host upload alert; 0 inherits."),
+        field("Egress Block", "sandbox.egress.block", hint="Blocked hosts, comma-separated."),
+        field("Egress Allow", "sandbox.egress.allow", hint="Allowlist for balanced/strict, comma-separated."),
+        field("Egress Unblocked", "sandbox.egress.unblocked", hint="'Always' unblocks the daemon wrote, comma-separated."),
+        field("Egress Ports", "sandbox.egress.ports", hint="Proxy ports, comma-separated; empty inherits."),
+        field("Large Upload MB", "sandbox.egress.large_upload_mb", "int", hint="First-seen-host upload alert; 0 inherits."),
         field(
             "Block Large Uploads",
-            "openshell.egress.block_large_uploads",
+            "sandbox.egress.block_large_uploads",
             "bool",
             hint="Also cut that upload and refuse the host until it is unblocked; off follows the pack.",
         ),
-        field("Blocklist Feed", "openshell.egress.feed", "choice", (OPENSHELL_INHERIT, "builtin", "none"), hint="The pack's feeds unless set."),
-        field("Base Image", "openshell.image.base", hint="Overlay base image; empty is the pinned NVIDIA base."),
+        field("Blocklist Feed", "sandbox.egress.feed", "choice", (OPENSHELL_INHERIT, "builtin", "none"), hint="The pack's feeds unless set."),
+        field("Base Image", "sandbox.openshell.image.base", hint="Overlay base image; empty is the pinned NVIDIA base."),
         field(
             "Trusted CA Bundle",
-            "openshell.trusted_ca_bundle",
+            "sandbox.openshell.trusted_ca_bundle",
             hint="PEM file of your TLS-inspecting proxy's root CA (absolute or ~/); images are rebuilt to trust it.",
         ),
-        field("Approval Debounce ms", "openshell.approvals.debounce_ms", "int", hint="Batch approvals until hooks are quiet."),
-        field("Agent Proposals", "openshell.approvals.agent_proposals", "choice", inherit_bool, hint="Let the agent propose rules (default on)."),
-        field("CPU", "openshell.resources.cpu", hint="Per-sandbox CPU, for example 2 or 500m."),
-        field("Memory", "openshell.resources.memory", hint="Per-sandbox memory, for example 4Gi."),
-        field("Harnesses", "openshell.harnesses", hint="claudecode, codex (feeds the policy connectors)."),
+        field("Approval Debounce ms", "sandbox.approvals.debounce_ms", "int", hint="Batch approvals until hooks are quiet."),
+        field("Agent Proposals", "sandbox.approvals.agent_proposals", "choice", inherit_bool, hint="Let the agent propose rules (default on)."),
+        field("CPU", "sandbox.resources.cpu", hint="Per-sandbox CPU, for example 2 or 500m."),
+        field("Memory", "sandbox.resources.memory", hint="Per-sandbox memory, for example 4Gi."),
+        field("Harnesses", "sandbox.harnesses", hint="claudecode, codex (feeds the policy connectors)."),
         _header(
             "Shell Wrappers",
-            "openshell.wrappers",
-            (_value(cfg, "openshell.wrappers") or "none")
+            "sandbox.wrappers",
+            (_value(cfg, "sandbox.wrappers") or "none")
             + "  — change with: defenseclaw sandbox enable|disable <harness> (Sandboxes panel: w)",
         ),
-        field("MCP Import", "openshell.mcp.import", "choice", inherit_bool, hint="Bring the harness's MCP servers along."),
-        field("MCP Host Ports", "openshell.mcp.host_ports", hint="Localhost ports opened for host MCP servers, comma-separated."),
-        field("Upstream Telemetry", "openshell.upstream_telemetry", "bool", hint="Keep OpenShell's anonymous usage telemetry."),
-        field("Token Delivery", "openshell.token_delivery", "choice", ("provider", "env"), hint="How the sandbox token reaches hooks."),
+        field("MCP Import", "sandbox.mcp.import", "choice", inherit_bool, hint="Bring the harness's MCP servers along."),
+        field("MCP Host Ports", "sandbox.mcp.host_ports", hint="Localhost ports opened for host MCP servers, comma-separated."),
+        field("Upstream Telemetry", "sandbox.openshell.upstream_telemetry", "bool", hint="Keep OpenShell's anonymous usage telemetry."),
+        field("Token Delivery", "sandbox.openshell.token_delivery", "choice", ("provider", "env"), hint="How the sandbox token reaches hooks."),
         _header(
             "Organization Policy",
-            "openshell.admin",
+            "sandbox.admin",
             _openshell_admin_summary(cfg)
             + ("  — administrator-owned (managed_enterprise)" if managed else "  — edit config.yaml directly"),
         ),

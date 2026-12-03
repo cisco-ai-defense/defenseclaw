@@ -24,7 +24,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/defenseclaw/defenseclaw/internal/openshell"
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell"
 )
 
 // TestSandboxSwitchWaitsForComputeThatMayStillRun: the automatic move of

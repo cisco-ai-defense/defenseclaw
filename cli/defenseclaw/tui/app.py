@@ -16767,7 +16767,7 @@ def _overview_config(config: object | None) -> OverviewConfig | None:
         connector_disabled=connector_disabled,
         # A sandbox that is not set up reads "disabled" with the gateway
         # down too, not "offline" (GAP-2361). Identity check, as status.
-        sandbox_enabled=getattr(getattr(config, "openshell", None), "enabled", False) is True,
+        sandbox_enabled=getattr(getattr(config, "sandbox", None), "enabled", False) is True,
         # AI discovery that is off reads "disabled" with the gateway down
         # too, not "offline" (GAP-2378).
         ai_discovery_enabled=getattr(getattr(config, "ai_discovery", None), "enabled", False) is True,

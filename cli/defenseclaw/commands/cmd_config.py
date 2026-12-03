@@ -27,7 +27,7 @@ Subcommands:
 * ``config get`` — print one dotted key of that view.
 * ``config set`` / ``config unset`` — change one key through the single
   config writer (validated first; refused with exit 3 on a managed device).
-* ``config migrate`` — move config.yaml to config_version 9.
+* ``config migrate`` — move config.yaml to config_version 10.
 * ``config reference`` — render schema-generated v8 reference material.
 * ``config path`` — print the filesystem layout DefenseClaw uses.
 """
@@ -89,7 +89,7 @@ _SECRET_FIELDS = (
 _V8_VERSION_LINE = re.compile(
     rb"(?m)^config_version\s*:\s*"
     rb"(?:(?:!!int|tag:yaml\.org,2002:int)\s+)?"
-    rb"(?:[89]|['\"][89]['\"])\s*(?:#.*)?$"
+    rb"(?:[89]|10|['\"](?:[89]|10)['\"])\s*(?:#.*)?$"
 )
 _MAX_VERSION_PROBE_BYTES = 4 * 1024 * 1024 + 1
 
@@ -800,6 +800,10 @@ def _routing_enabled_applies_on_reload(pending: list[str], changed: list[str], p
     try:
         with open(path, encoding="utf-8") as handle:
             document = yaml.safe_load(handle)
+        from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+        if sandbox_version_shape_error(document) is not None:
+            return ""
     except (OSError, yaml.YAMLError):
         return ""
     routing = document.get("routing") if isinstance(document, dict) else None
@@ -1850,21 +1854,26 @@ def config_unset(app: AppContext, keys: tuple[str, ...], expect_sha256: str | No
 @click.option("--ack", is_flag=True, help="Mark migration-v9.json as read so doctor stops reporting it.")
 @click.option("--json", "as_json", is_flag=True, help="Print the migration result as JSON.")
 def config_migrate(dry_run: bool, ack: bool, as_json: bool) -> None:
-    """Migrate config.yaml to config_version 9 (or acknowledge the migration).
+    """Migrate config.yaml to config_version 10 (or acknowledge the 9 migration).
 
-    Moves the admission policy in policies/rego/data.json, the *_actions
-    keys, rule_pack_dir, the v8 scanner keys, update_check, a leftover
-    privacy section and the operator block/allow entries of audit.db into
-    config.yaml. Keeps config.yaml.v8.bak and writes migration-v9.json.
+    8 -> 9 moves the admission policy in policies/rego/data.json, the
+    *_actions keys, rule_pack_dir, the v8 scanner keys, update_check, a
+    leftover privacy section and the operator block/allow entries of
+    audit.db into config.yaml; it keeps config.yaml.v8.bak and writes
+    migration-v9.json. 9 -> 10 moves openshell to sandbox; it keeps
+    config.yaml.v9.bak and writes migration-v10.json.
     """
-    from defenseclaw.config_inspect import migrate_config_v9
+    from defenseclaw.config_inspect import migrate_config_v9, migrate_config_v10
 
     if dry_run and ack:
         # --ack writes migration-v9.json, and --dry-run writes nothing (GAP-0627).
         raise click.UsageError("--dry-run writes nothing and --ack marks migration-v9.json as read: use one of them")
     path = str(config_module.config_path())
     try:
-        result = migrate_config_v9(config_path=path, dry_run=dry_run, ack=ack)
+        if ack:
+            result = migrate_config_v9(config_path=path, ack=True)
+        else:
+            result = migrate_config_v10(config_path=path, dry_run=dry_run)
     except ConfigInspectError as exc:
         raise click.ClickException(str(exc)) from exc
     if ack:
@@ -1874,10 +1883,29 @@ def config_migrate(dry_run: bool, ack: bool, as_json: bool) -> None:
         click.echo(json.dumps(result, indent=2))
         return
     record = result.get("record") or {}
-    if record.get("from_version") == 9:
-        click.echo("config.yaml is already config_version 9; nothing to migrate.")
+    prior = result.get("prior_record") or {}
+    if not prior and record.get("from_version") == record.get("to_version"):
+        click.echo(f"config.yaml is already config_version {record.get('to_version')}; nothing to migrate.")
         return
     verb = "Would move" if dry_run else "Moved"
+    if prior:
+        click.echo(
+            f"{verb} {len(prior.get('moved') or [])} values into config.yaml (config_version 9); "
+            f"{len(prior.get('conflicts') or [])} conflicts."
+        )
+        for move in prior.get("moved") or []:
+            click.echo(f"  {move.get('from')} -> {move.get('to')}")
+        for conflict in prior.get("conflicts") or []:
+            click.echo(f"  conflict {conflict.get('to')}: kept {conflict.get('kept')}, dropped {conflict.get('lost')}")
+        for note in prior.get("notes") or []:
+            click.echo(f"  note: {note}")
+        for lost in prior.get("unenforced_rego_data") or []:
+            click.echo(f"  WARNING: {lost}")
+    if record.get("to_version") == 10:
+        click.echo(f"{verb} {len(record.get('moved') or [])} sandbox keys (config_version 10).")
+        for move in record.get("moved") or []:
+            click.echo(f"  {move.get('from')} -> {move.get('to')}")
+        return
     click.echo(
         f"{verb} {len(record.get('moved') or [])} values into config.yaml; "
         f"{len(record.get('conflicts') or [])} conflicts."
@@ -2530,7 +2558,7 @@ def _v8_failure_detail(cfg_path: str, exc: ConfigInspectError) -> str:
     wire record.
 
     The Go helper reports a failure outside its schema pass (the runtime
-    loader's checks, such as openshell.binary or an openshell.egress
+    loader's checks, such as sandbox.openshell.binary or a sandbox.egress
     pattern) only as "configuration could not be compiled safely" at "$".
     For those, the Python mirror (``load_validate_v8``, value-free) says
     which field it is and what it takes.
@@ -2829,11 +2857,11 @@ def _looks_like_v8_config_at(path: str, _mtime_ns: int, _size: int) -> bool:
             if not isinstance(key_node, yaml.ScalarNode) or key_node.value != "config_version":
                 continue
             if isinstance(value_node, yaml.ScalarNode):
-                if value_node.value.strip() in ("8", "9"):
+                if value_node.value.strip() in ("8", "9", "10"):
                     return True
                 if value_node.tag == "tag:yaml.org,2002:int":
                     try:
-                        if yaml.safe_load(value_node.value) in (8, 9):
+                        if yaml.safe_load(value_node.value) in (8, 9, 10):
                             return True
                     except yaml.YAMLError:
                         pass

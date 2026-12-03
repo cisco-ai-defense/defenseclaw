@@ -1206,6 +1206,7 @@ func mainAPIRoutePaths(t *testing.T) []string {
 		"/api/v1/sandbox/status", "/api/v1/sandbox/sandboxes", "/api/v1/sandbox/sandboxes/box",
 		"/api/v1/sandbox/sandboxes/box/stop", "/api/v1/sandbox/approvals", "/api/v1/sandbox/approvals/ap_1",
 		"/api/v1/sandbox/activity", "/api/v1/sandbox/egress/unblock", "/api/v1/sandbox/policy/explain",
+		"/api/v1/sandbox/policy/rendered",
 	}
 	registered := routesRegisteredInRun(t)
 	for _, path := range registered {

@@ -17,7 +17,7 @@
 // Package egress embeds the curated sandbox egress feeds that ship with
 // DefenseClaw, so the egress proxy works without a repository checkout or an
 // installed data directory. The proxy itself lives in
-// internal/openshell/egress, which parses and validates these bytes.
+// internal/sandbox/egress, which parses and validates these bytes.
 package egress
 
 import _ "embed"

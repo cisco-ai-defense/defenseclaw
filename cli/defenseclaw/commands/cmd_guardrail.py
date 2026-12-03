@@ -4483,6 +4483,10 @@ def _listed_now(app: AppContext, dotted: str, loaded: list) -> list:
     try:
         with open(config_path_for_data_dir(app.cfg.data_dir), "rb") as handle:
             value = yaml.safe_load(handle.read()) or {}
+        from defenseclaw.sandbox_keys import sandbox_version_shape_error
+
+        if sandbox_version_shape_error(value) is not None:
+            return list(loaded)
     except (OSError, ValueError, yaml.YAMLError):
         return list(loaded)
     for part in config_writer.parse_path(dotted):

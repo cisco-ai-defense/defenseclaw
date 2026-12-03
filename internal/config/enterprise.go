@@ -44,9 +44,10 @@ type EnterpriseConfig struct {
 	Coexistence   EnterpriseCoexistenceConfig   `mapstructure:"coexistence"    yaml:"coexistence,omitempty"`
 	Network       EnterpriseNetworkConfig       `mapstructure:"network"        yaml:"network,omitempty"`
 	Tetragon      EnterpriseTetragonConfig      `mapstructure:"tetragon"       yaml:"tetragon,omitempty"`
-	// OpenShell is how the lifecycle provides and pins OpenShell for
-	// managed sandboxes. Every key is lifecycle (restart-required).
-	OpenShell EnterpriseOpenShellConfig `mapstructure:"openshell" yaml:"openshell,omitempty"`
+	// Sandbox is enterprise.sandbox: how the lifecycle provides and pins
+	// each sandbox backend for managed sandboxes. Every key is lifecycle
+	// (restart-required).
+	Sandbox EnterpriseSandboxConfig `mapstructure:"sandbox" yaml:"sandbox,omitempty"`
 	// Identity names trusted connectors (trusted_connectors.go). Lifecycle
 	// (restart-required); honoured only from a signed bundle.
 	Identity EnterpriseIdentityConfig `mapstructure:"identity" yaml:"identity,omitempty"`
@@ -72,7 +73,7 @@ type EnterpriseCoworkVMSensorConfig struct {
 	SignatureSHA256 string `mapstructure:"signature_sha256" yaml:"signature_sha256,omitempty"`
 }
 
-// enterprise.openshell values.
+// enterprise.sandbox.openshell values.
 const (
 	// EnterpriseOpenShellInstallPrerequisite: the administrator installs
 	// OpenShell; DefenseClaw verifies it (the default).
@@ -87,8 +88,8 @@ const (
 	// KVM probe passes at sandbox start, else docker (Linux; vm on macOS).
 	EnterpriseOpenShellDriverAuto = "auto"
 
-	// enterprise.openshell.driver_fallback (and the tighten-only
-	// openshell.admin / profile sandbox key of the same name): what a Linux
+	// enterprise.sandbox.openshell.driver_fallback (and the tighten-only
+	// sandbox.admin / profile sandbox key of the same name): what a Linux
 	// sandbox gets when the MicroVM driver is wanted and KVM is not
 	// available for the user. docker (the default) falls back to the docker
 	// driver with every profile floor unchanged; none refuses the sandbox.
@@ -100,8 +101,14 @@ const (
 	DefaultEnterpriseOpenShellGatewayPort = 17670
 )
 
-// EnterpriseOpenShellConfig is enterprise.openshell. DefenseClaw never
-// ships OpenShell: Install chooses who installs it.
+// EnterpriseSandboxConfig is enterprise.sandbox: one block per sandbox
+// backend. config_version 9 held the OpenShell block as enterprise.openshell.
+type EnterpriseSandboxConfig struct {
+	OpenShell EnterpriseOpenShellConfig `mapstructure:"openshell" yaml:"openshell,omitempty"`
+}
+
+// EnterpriseOpenShellConfig is enterprise.sandbox.openshell. DefenseClaw
+// never ships OpenShell: Install chooses who installs it.
 type EnterpriseOpenShellConfig struct {
 	// Install is prerequisite or setup ("" = prerequisite).
 	Install string `mapstructure:"install" yaml:"install,omitempty"`
@@ -949,7 +956,7 @@ func resolveEnterpriseConfig(cfg *Config, goos, pinnedProfile string) error {
 			// read (a staged candidate's own folder); re-base it on that
 			// data_dir, as the installed config gets it, so validate and
 			// ensure find the same packs folder (GAP-0049).
-			cfg.OpenShell.PackDir = joinPathForPlatform(goos, cfg.DataDir, "policies", DefaultOpenShellPackDirName)
+			cfg.Sandbox.PackDir = joinPathForPlatform(goos, cfg.DataDir, "policies", DefaultOpenShellPackDirName)
 			standaloneOpenShellPackDirDefault(cfg, cfg.DataDir, goos)
 		}
 	}
@@ -958,7 +965,7 @@ func resolveEnterpriseConfig(cfg *Config, goos, pinnedProfile string) error {
 	}
 	// The schema takes only the lowercase values; every reader compares them
 	// exactly, so a loader without the schema keeps them lowercase too.
-	o := &cfg.Enterprise.OpenShell
+	o := &cfg.Enterprise.Sandbox.OpenShell
 	o.Install, o.Driver = strings.ToLower(strings.TrimSpace(o.Install)), strings.ToLower(strings.TrimSpace(o.Driver))
 	o.DriverFallback = strings.ToLower(strings.TrimSpace(o.DriverFallback))
 	return enterpriseSettingError(validateEnterpriseOpenShell(cfg, goos))
@@ -969,20 +976,20 @@ var (
 	enterpriseOpenShellVersionRange = lazyregexp.New(`^>=([0-9]+\.[0-9]+\.[0-9]+)(?: <([0-9]+\.[0-9]+\.[0-9]+))?$`)
 )
 
-// validateEnterpriseOpenShell checks enterprise.openshell (standalone only;
+// validateEnterpriseOpenShell checks enterprise.sandbox.openshell (standalone only;
 // Secure Client refuses the key with the rest of the block). Whether the
 // host meets the mode, driver and version is judged by ensure and the
 // sandbox daemon, not here: driver vm with install prerequisite on Linux is
 // accepted.
 func validateEnterpriseOpenShell(cfg *Config, goos string) error {
-	o := cfg.Enterprise.OpenShell
-	if err := oneOf("enterprise.openshell.install", o.Install, EnterpriseOpenShellInstallPrerequisite, EnterpriseOpenShellInstallSetup); err != nil {
+	o := cfg.Enterprise.Sandbox.OpenShell
+	if err := oneOf(EnterpriseSandboxOpenShellKey+".install", o.Install, EnterpriseOpenShellInstallPrerequisite, EnterpriseOpenShellInstallSetup); err != nil {
 		return err
 	}
-	if err := oneOf("enterprise.openshell.driver", o.Driver, EnterpriseOpenShellDriverDocker, EnterpriseOpenShellDriverVM, EnterpriseOpenShellDriverAuto); err != nil {
+	if err := oneOf(EnterpriseSandboxOpenShellKey+".driver", o.Driver, EnterpriseOpenShellDriverDocker, EnterpriseOpenShellDriverVM, EnterpriseOpenShellDriverAuto); err != nil {
 		return err
 	}
-	if err := oneOf("enterprise.openshell.driver_fallback", o.DriverFallback, EnterpriseOpenShellFallbackDocker, EnterpriseOpenShellFallbackNone); err != nil {
+	if err := oneOf(EnterpriseSandboxOpenShellKey+".driver_fallback", o.DriverFallback, EnterpriseOpenShellFallbackDocker, EnterpriseOpenShellFallbackNone); err != nil {
 		return err
 	}
 	if v := strings.TrimSpace(o.Version); v != "" {
@@ -990,40 +997,40 @@ func validateEnterpriseOpenShell(cfg *Config, goos string) error {
 		bounds := enterpriseOpenShellVersionRange.FindStringSubmatch(v)
 		switch {
 		case !exact && bounds == nil:
-			return fmt.Errorf("config: enterprise.openshell.version %q must be an exact version or a range with a lower bound and optional upper bound", o.Version)
+			return fmt.Errorf("config: enterprise.sandbox.openshell.version %q must be an exact version or a range with a lower bound and optional upper bound", o.Version)
 		case bounds != nil && bounds[2] != "" && compareDottedVersions(bounds[1], bounds[2]) >= 0:
-			return fmt.Errorf("config: enterprise.openshell.version %q is an empty range", o.Version)
+			return fmt.Errorf("config: enterprise.sandbox.openshell.version %q is an empty range", o.Version)
 		case bounds != nil && o.Install == EnterpriseOpenShellInstallSetup:
-			return fmt.Errorf("config: enterprise.openshell.version %q is a range; install: setup needs an exact version", o.Version)
+			return fmt.Errorf("config: enterprise.sandbox.openshell.version %q is a range; install: setup needs an exact version", o.Version)
 		}
 	}
 	if dir := o.E2fsprogsDir; dir != "" {
 		if goos != "darwin" {
-			return fmt.Errorf("config: enterprise.openshell.e2fsprogs_dir applies to macOS only")
+			return fmt.Errorf("config: enterprise.sandbox.openshell.e2fsprogs_dir applies to macOS only")
 		}
 		// A macOS path, judged as one on whatever host validates the config.
 		if !path.IsAbs(dir) || path.Clean(dir) != dir {
-			return fmt.Errorf("config: enterprise.openshell.e2fsprogs_dir %q must be a clean absolute path", dir)
+			return fmt.Errorf("config: enterprise.sandbox.openshell.e2fsprogs_dir %q must be a clean absolute path", dir)
 		}
 	}
 	port, note := o.GatewayPort, ""
 	if port == 0 && cfg.StandaloneEnterprise() {
 		// The gateway binds the default port on every standalone host.
-		port, note = DefaultEnterpriseOpenShellGatewayPort, " (the default; set enterprise.openshell.gateway_port)"
+		port, note = DefaultEnterpriseOpenShellGatewayPort, " (the default; set enterprise.sandbox.openshell.gateway_port)"
 	}
 	if port != 0 {
 		if port < 1024 || port > 65535 {
-			return fmt.Errorf("config: enterprise.openshell.gateway_port %d must be between 1024 and 65535", port)
+			return fmt.Errorf("config: enterprise.sandbox.openshell.gateway_port %d must be between 1024 and 65535", port)
 		}
 		for _, other := range []struct {
 			name string
 			port int
 		}{
 			{"gateway.api_port", effectiveAPIPort(cfg.Gateway.APIPort)}, {"guardrail.port", cfg.Guardrail.Port},
-			{"openshell.ingress_port", cfg.OpenShellIngressPort()}, {"openshell.egress_port", cfg.OpenShellEgressPort()},
+			{SandboxKey + ".ingress_port", cfg.OpenShellIngressPort()}, {SandboxOpenShellKey + ".egress_port", cfg.OpenShellEgressPort()},
 		} {
 			if other.port == port {
-				return fmt.Errorf("config: enterprise.openshell.gateway_port %d collides with %s%s", port, other.name, note)
+				return fmt.Errorf("config: enterprise.sandbox.openshell.gateway_port %d collides with %s%s", port, other.name, note)
 			}
 		}
 	}
@@ -1031,7 +1038,7 @@ func validateEnterpriseOpenShell(cfg *Config, goos string) error {
 }
 
 // SandboxDriver is the compute driver managed sandboxes want on goos:
-// enterprise.openshell.driver, else vm on macOS and docker on Linux. macOS
+// enterprise.sandbox.openshell.driver, else vm on macOS and docker on Linux. macOS
 // resolves auto to vm; an explicit docker setting remains docker. On Linux auto stays
 // auto (the per-user KVM probe at sandbox start decides).
 func (o EnterpriseOpenShellConfig) SandboxDriver(goos string) string {
@@ -1047,7 +1054,7 @@ func (o EnterpriseOpenShellConfig) SandboxDriver(goos string) string {
 
 // SandboxDriverFallback is the fallback a user with floor F gets on goos
 // when the MicroVM driver is wanted and KVM is not available for them:
-// docker or none, the stricter of enterprise.openshell.driver_fallback
+// docker or none, the stricter of enterprise.sandbox.openshell.driver_fallback
 // (default docker) and F's driver_fallback (a profile may only tighten it to
 // none). It is "" where no fallback applies: macOS and the
 // docker driver.
@@ -1179,7 +1186,7 @@ func standaloneRulePackDefaultWithExists(cfg *Config, dataDir, goos string, exis
 // service can write) to <policy_dir>/sandbox: the administrator-owned folder
 // ensure and verify check (enterpriseunix sandboxPackDir), the docs stage
 // packs in, and validateManagedSandboxPack requires a custom required pack
-// to be in (GAP-0099). Callers keep an explicit openshell.pack_dir. A host
+// to be in (GAP-0099). Callers keep an explicit sandbox.pack_dir. A host
 // upgraded from a release that read its packs from the old folder keeps
 // reading them there while that folder holds entries and <policy_dir>/sandbox
 // is known to be absent, so an upgrade loses no staged pack;
@@ -1188,7 +1195,7 @@ func standaloneOpenShellPackDirDefault(cfg *Config, dataDir, goos string) {
 	cfg.legacyOpenShellPackDir = ""
 	implicit := joinPathForPlatform(goos, dataDir, "policies", DefaultOpenShellPackDirName)
 	policyDir := strings.TrimSpace(cfg.PolicyDir)
-	if policyDir == "" || joinPathForPlatform(goos, strings.TrimSpace(cfg.OpenShell.PackDir)) != implicit {
+	if policyDir == "" || joinPathForPlatform(goos, strings.TrimSpace(cfg.Sandbox.PackDir)) != implicit {
 		return
 	}
 	packDir := joinPathForPlatform(goos, policyDir, DefaultOpenShellPackDirName)
@@ -1203,7 +1210,7 @@ func standaloneOpenShellPackDirDefault(cfg *Config, dataDir, goos string) {
 			}
 		}
 	}
-	cfg.OpenShell.PackDir = packDir
+	cfg.Sandbox.PackDir = packDir
 }
 
 // OpenShellPackDirForDigest uses the declared default when a live upgraded
@@ -1213,17 +1220,17 @@ func (c *Config) OpenShellPackDirForDigest() string {
 	if c == nil {
 		return ""
 	}
-	if c.legacyOpenShellPackDir != "" && c.OpenShell.PackDir == c.legacyOpenShellPackDir {
+	if c.legacyOpenShellPackDir != "" && c.Sandbox.PackDir == c.legacyOpenShellPackDir {
 		return joinPathForPlatform(runtime.GOOS, c.PolicyDir, DefaultOpenShellPackDirName)
 	}
-	return c.OpenShell.PackDir
+	return c.Sandbox.PackDir
 }
 
 // OpenShellPackDirAdvisory is the status and verify warning of a managed
 // standalone host that still reads its sandbox packs from the folder releases
 // before 1.0.2 used (standaloneOpenShellPackDirDefault), or "".
 func (c *Config) OpenShellPackDirAdvisory() string {
-	if c == nil || c.legacyOpenShellPackDir == "" || c.OpenShell.PackDir != c.legacyOpenShellPackDir {
+	if c == nil || c.legacyOpenShellPackDir == "" || c.Sandbox.PackDir != c.legacyOpenShellPackDir {
 		return ""
 	}
 	packDir := filepath.Join(c.PolicyDir, DefaultOpenShellPackDirName)
@@ -1407,7 +1414,7 @@ func enterpriseBlockEmpty(e EnterpriseConfig) bool {
 		strings.TrimSpace(e.Coexistence.PerUserInstall) == "" && e.Coexistence.DisableSelfUpdate == nil &&
 		strings.TrimSpace(e.Network.HTTPSProxy) == "" && strings.TrimSpace(e.Network.NoProxy) == "" &&
 		tetragonEmpty(e.Tetragon) &&
-		e.OpenShell == (EnterpriseOpenShellConfig{}) &&
+		e.Sandbox.OpenShell == (EnterpriseOpenShellConfig{}) &&
 		len(e.Identity.TrustedConnectors) == 0 &&
 		accountJoinEmpty(e.AccountJoin) &&
 		e.CoworkVMSensor == (EnterpriseCoworkVMSensorConfig{})

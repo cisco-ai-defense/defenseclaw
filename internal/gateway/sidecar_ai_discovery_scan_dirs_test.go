@@ -34,9 +34,9 @@ func TestAIDiscoveryRebuildsWhenSandboxesTurnOn(t *testing.T) {
 		// switch changes no scan folder, so the discovery service is kept.
 		oldCfg := config.DefaultConfig()
 		oldCfg.DataDir = t.TempDir()
-		oldCfg.OpenShell.Enabled = false
+		oldCfg.Sandbox.Enabled = false
 		newCfg := *oldCfg
-		newCfg.OpenShell.Enabled = true
+		newCfg.Sandbox.Enabled = true
 		if aiDiscoveryNeedsRestart(oldCfg, &newCfg) || aiDiscoveryNeedsRestart(&newCfg, oldCfg) {
 			t.Fatal("turning sandboxes on or off rebuilt the discovery service on a host that has no sandbox scan folder")
 		}
@@ -44,9 +44,9 @@ func TestAIDiscoveryRebuildsWhenSandboxesTurnOn(t *testing.T) {
 	}
 	oldCfg := config.DefaultConfig()
 	oldCfg.DataDir = t.TempDir()
-	oldCfg.OpenShell.Enabled = false
+	oldCfg.Sandbox.Enabled = false
 	newCfg := *oldCfg
-	newCfg.OpenShell.Enabled = true
+	newCfg.Sandbox.Enabled = true
 	if !aiDiscoveryNeedsRestart(oldCfg, &newCfg) {
 		t.Fatal("turning sandboxes on keeps a discovery service that never reads the sandboxes' scan records")
 	}
@@ -54,7 +54,7 @@ func TestAIDiscoveryRebuildsWhenSandboxesTurnOn(t *testing.T) {
 		t.Fatal("turning sandboxes off keeps a discovery service that still reads the sandboxes' scan records")
 	}
 	same := newCfg
-	same.OpenShell.EgressPort = newCfg.OpenShell.EgressPort + 1
+	same.Sandbox.OpenShell.EgressPort = newCfg.Sandbox.OpenShell.EgressPort + 1
 	if aiDiscoveryNeedsRestart(&newCfg, &same) {
 		t.Fatal("an openshell edit that leaves the scan folders alone rebuilt the discovery service")
 	}
