@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -28,8 +29,22 @@ func TestBoxSetupRecoveryRejectsCaseVariantJournalKeys(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := setupInput(t, true)
+			backupPath := in.ConfigPath + config.ConfigV9BackupSuffix
+			if err := os.WriteFile(backupPath, []byte(sourceV9), 0o640); err != nil {
+				t.Fatal(err)
+			}
 			crashBoxSetupAfterConfig(t, in)
-			journalPath := filepath.Join(in.DataDir, "sandbox", journalName)
+			sandboxDir := filepath.Join(in.DataDir, "sandbox")
+			journalPath := filepath.Join(sandboxDir, journalName)
+			j, exists, err := readJournal(journalPath, in.ConfigPath, sandboxDir)
+			if err != nil || !exists {
+				t.Fatalf("crash journal unavailable: exists=%t err=%v", exists, err)
+			}
+			for _, side := range j.Extra {
+				if strings.HasPrefix(side, backupPath+".") {
+					t.Fatalf("backup case is shadowed by a saved sibling: %s", filepath.Base(side))
+				}
+			}
 			raw, err := os.ReadFile(journalPath)
 			if err != nil {
 				t.Fatal(err)
