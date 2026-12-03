@@ -409,6 +409,32 @@ func shellTailRows(parent, home string) (rows []shellTailRow, controls map[strin
 		"cat-heredoc-pipe-bash", "cat <<'EOF' | bash\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
 	)
 	add("GAP-2730", "marker-twin", "", "opaque-script-source", `cat script.sh | bash; echo ordinary`)
+	add("GAP-2780", "marker", "",
+		"function-copy-after-fixed", `f() { u=${a[0]}; }; a=("$USER"); u=${a[0]}; u=ordinary; f; `+state(`$u`),
+		"background-fixed", `a=("$USER"); u=${a[0]}; u=ordinary & `+state(`$u`),
+		"array-name-fixed-element", `a=("$USER"); read -ra b <<< "x ${a[0]}"; b=ordinary; `+state(`${b[1]}`),
+		"prefix-fixed-local", `a=("$USER"); u=${a[0]}; u=ordinary echo done; `+state(`$u`),
+		"fixed-after-write", `a=("$USER"); u=${a[0]}; `+state(`$u`)+`; u=ordinary`,
+	)
+	add("GAP-2781", "marker", "", "login-shell-stdin", "bash -l <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF")
+	add("GAP-2782", "marker", "",
+		"absolute-env-shell", `/usr/bin/env bash -c 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"env-split-shell", `env -S "bash -c" 'a=("$USER"); `+state(`${a[0]}`)+`'`,
+		"source-process-substitution", `source <(printf "%s\n" 'a=("$USER")' '`+state(`${a[0]}`)+`')`,
+		"multiarg-pipe", `printf "%s\n" 'a=("$USER")' '`+state(`${a[0]}`)+`' | bash`,
+	)
+	add("GAP-2782", "marker", "",
+		"exec-shell-stdin", "exec bash <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+		"shell-dev-stdin", "bash /dev/stdin <<'EOF'\na=(\"$USER\")\n"+state(`${a[0]}`)+"\nEOF",
+	)
+	add("GAP-2783", "marker", "",
+		"group-read-input", `a=("$USER"); { read -r u; } <<< "${a[0]}"; `+state(`$u`),
+		"group-pipe-read", `a=("$USER"); printf %s "${a[0]}" | { read -r u; `+state(`$u`)+`; }`,
+		"read-fd3", `a=("$USER"); read -r u <&3 3< <(printf %s "${a[0]}"); `+state(`$u`),
+		"exec-fd3-read", `a=("$USER"); exec 3< <(printf %s "${a[0]}"); read -r -u 3 u; `+state(`$u`),
+		"zsh-pipe-read", `zsh -c 'a=("$USER" x); print -r -- ${a[1]} | read -r u; `+state(`$u`)+`'`,
+	)
+	add("GAP-2782", "marker-twin", "", "pipe-benign", `printf "%s\n" 'echo hi > out/x.txt' | bash`)
 	// curl and wget output options with an attached value made at run
 	// time, and --output-dir (rel-1-0-10:GAP-2531).
 	add("GAP-2531", "marker", "",

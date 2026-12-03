@@ -3,7 +3,10 @@
 
 package actionfacts
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 // The unmodeled-binding detectors T1 to T8 (unmodeled_bindings.go): each
 // marks a form the walk does not model when its binding reaches a write
@@ -149,6 +152,12 @@ func TestSimpleUnmodeledBindingNeighbors(t *testing.T) {
 		{"readarray-procsub", "T9", `a=("$USER"); readarray -t b < <(printf '%s\n' "${a[@]}"); ` + state(`${b[0]}`)},
 		{"read-here-string", "T9", `a=("$USER"); read -r u <<< "${a[0]}"; ` + state(`$u`)},
 		{"fixed-reassignment", "", `a=("$USER"); u=${a[0]}; u=ordinary; ` + state(`$u`)},
+		{"function-copy-after-fixed", "T9", `f() { u=${a[0]}; }; a=("$USER"); u=${a[0]}; u=ordinary; f; ` + state(`$u`)},
+		{"background-fixed", "T9", `a=("$USER"); u=${a[0]}; u=ordinary & ` + state(`$u`)},
+		{"array-name-fixed-element", "T9", `a=("$USER"); read -ra b <<< "x ${a[0]}"; b=ordinary; ` + state(`${b[1]}`)},
+		{"later-copy-source", "T9", `a=("$USER"); x=${a[0]}; x=ordinary; g() { w=$x; ` + state(`$w`) + `; }; h() { x=$y; }; y=${a[0]}; h; g`},
+		{"prefix-fixed-is-local", "T9", `a=("$USER"); u=${a[0]}; u=ordinary echo done; ` + state(`$u`)},
+		{"fixed-after-write", "T9", `a=("$USER"); u=${a[0]}; ` + state(`$u`) + `; u=ordinary`},
 		{"uncalled-function-reassignment", "T9", `a=("$USER"); u=${a[0]}; f() { u=ordinary; }; ` + state(`$u`)},
 		{"reverse-functions", "T9", `f5() { ` + state(`$u5`) + `; }; f4() { u5=$u4; f5; }; f3() { u4=$u3; f4; }; f2() { u3=$u2; f3; }; f1() { u2=$u1; f2; }; a=("$USER"); u1=${a[0]}; f1`},
 		{"bash-pipefail-stdin", "T9", "bash -euo pipefail <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
@@ -156,6 +165,9 @@ func TestSimpleUnmodeledBindingNeighbors(t *testing.T) {
 		{"bash-s-arguments", "T9", "bash -s -- x <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
 		{"unquoted-literal-heredoc", "T9", "bash <<EOF\na=(\"\\$USER\")\n" + state(`\${a[0]}`) + "\nEOF"},
 		{"bash-here-string", "T9", `bash <<< 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"bash-login-stdin", "T9", "bash -l <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"bash-interactive-stdin", "T9", "bash -i <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"zsh-stdin", "T9", "zsh <<'EOF'\na=(\"$USER\")\n" + state(`${a[1]}`) + "\nEOF"},
 		{"script-file", "", "bash script.sh <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
 		{"noexec", "", "bash -n <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
 		{"env-command-string", "T9", `env bash -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
@@ -164,6 +176,25 @@ func TestSimpleUnmodeledBindingNeighbors(t *testing.T) {
 		{"printf-pipe", "T9", `printf '%s\n' 'a=("$USER"); ` + state(`${a[0]}`) + `' | bash`},
 		{"cat-heredoc-pipe", "T9", "cat <<'EOF' | bash\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
 		{"opaque-pipe", "", `cat script.sh | bash; echo ordinary`},
+		{"absolute-env-shell", "T9", `/usr/bin/env bash -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"env-split-shell", "T9", `env -S "bash -c" 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"exec-shell-stdin", "T9", "exec bash <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"nice-shell", "T9", `nice bash -c 'a=("$USER"); ` + state(`${a[0]}`) + `'`},
+		{"source-process-substitution", "T9", `source <(printf "%s\n" 'a=("$USER")' '` + state(`${a[0]}`) + `')`},
+		{"pipe-to-source", "T9", `printf "%s\n" 'a=("$USER")' '` + state(`${a[0]}`) + `' | source /dev/stdin`},
+		{"shell-process-substitution", "T9", `bash < <(printf "%s\n" 'a=("$USER")' '` + state(`${a[0]}`) + `')`},
+		{"shell-dev-stdin", "T9", "bash /dev/stdin <<'EOF'\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nEOF"},
+		{"nested-heredoc", "T9", "bash -c 'bash -s <<\"IN\"\na=(\"$USER\")\n" + state(`${a[0]}`) + "\nIN'"},
+		{"multiarg-pipe", "T9", `printf "%s\n" 'a=("$USER")' '` + state(`${a[0]}`) + `' | bash`},
+		{"group-read-input", "T9", `a=("$USER"); { read -r u; } <<< "${a[0]}"; ` + state(`$u`)},
+		{"lastpipe-read-input", "T9", `shopt -s lastpipe; a=("$USER"); printf %s "${a[0]}" | read -r u; ` + state(`$u`)},
+		{"group-pipe-read", "T9", `a=("$USER"); printf %s "${a[0]}" | { read -r u; ` + state(`$u`) + `; }`},
+		{"read-nul-process-substitution", "T9", `a=("$USER"); IFS= read -r -d '' u < <(printf "%s\0" "${a[0]}"); ` + state(`$u`)},
+		{"read-fd3", "T9", `a=("$USER"); read -r u <&3 3< <(printf %s "${a[0]}"); ` + state(`$u`)},
+		{"exec-fd3-read", "T9", `a=("$USER"); exec 3< <(printf %s "${a[0]}"); read -r -u 3 u; ` + state(`$u`)},
+		{"zsh-pipe-read", "T9", `zsh -c 'a=("$USER" x); print -r -- ${a[1]} | read -r u; ` + state(`$u`) + `'`},
+		{"pipe-benign", "", `printf "%s\n" 'echo hi > out/x.txt' | bash`},
+		{"source-benign", "", `source <(printf "%s\n" 'echo hi > out/x.txt')`},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -171,5 +202,26 @@ func TestSimpleUnmodeledBindingNeighbors(t *testing.T) {
 				t.Errorf("detector %q, want %q", got, row.want)
 			}
 		})
+	}
+}
+
+func TestUnmodeledBindingExecFDIntegration(t *testing.T) {
+	command := `a=("$USER"); exec 3< <(printf %s "${a[0]}"); read -r -u 3 u; sed -i s/a/b/ /r/$u/.defenseclaw/config.yaml`
+	args, err := json.Marshal(map[string]string{"command": command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []Input{
+		{Tool: "Bash", Command: command, ActiveHome: "/r/home", CWD: "/r/home/proj"},
+		{Tool: "Bash", Args: args, ActiveHome: "/r/home", CWD: "/r/home/proj"},
+	} {
+		facts := Analyze(input)
+		found := false
+		for _, parsed := range SimpleCommands(input, facts) {
+			found = found || parsed.EvaluationFailure == EvaluationFailureUnresolvedBody
+		}
+		if !found {
+			t.Errorf("missing unresolved-body marker for Command=%t", input.Command != "")
+		}
 	}
 }

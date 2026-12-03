@@ -603,9 +603,14 @@ func SimpleCommandsWith(input Input, facts Facts, operands *RelativeOperandMemo)
 			}
 		}
 	}
+	walkGap := slices.ContainsFunc(result, func(simple SimpleCommand) bool { return simple.EvaluationFailure == "parse" })
+	unmodeled := facts.Parse.Dialect != DialectPowerShell && simpleUnmodeledBinding(shellCommandText(input), walkGap) != ""
 	if argsOnly && slices.ContainsFunc(result, isSyntaxTailUnread) {
 		// A text with a syntax error (syntaxTailCommands): its readings are
 		// all of the call that was read, a cap they stopped at included.
+		if unmodeled {
+			result = append(result, SimpleCommand{EvaluationFailure: EvaluationFailureUnresolvedBody})
+		}
 		return result
 	}
 	if argsOnly {
@@ -613,6 +618,9 @@ func SimpleCommandsWith(input Input, facts Facts, operands *RelativeOperandMemo)
 		// the shell parse reads it only to add readings (simpleCommands): a
 		// call it cannot read in full keeps the judgment it had without them.
 		if slices.ContainsFunc(result, func(simple SimpleCommand) bool { return simple.EvaluationFailure != "" }) {
+			if unmodeled {
+				return []SimpleCommand{{EvaluationFailure: EvaluationFailureUnresolvedBody}}
+			}
 			return nil
 		}
 		// A command that is a piece of the call as written adds nothing: the
@@ -630,8 +638,7 @@ func SimpleCommandsWith(input Input, facts Facts, operands *RelativeOperandMemo)
 			})
 		}
 	}
-	walkGap := slices.ContainsFunc(result, func(simple SimpleCommand) bool { return simple.EvaluationFailure == "parse" })
-	if facts.Parse.Dialect != DialectPowerShell && simpleUnmodeledBinding(shellCommandText(input), walkGap) != "" {
+	if unmodeled {
 		// A binding the walk does not model reaches a write target: the call
 		// is unmodeled, the unresolved-body reading (unmodeled_bindings.go).
 		result = append(result, SimpleCommand{EvaluationFailure: EvaluationFailureUnresolvedBody})
