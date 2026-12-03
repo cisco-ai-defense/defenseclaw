@@ -240,7 +240,7 @@ def test_the_writer_spells_a_v10_path_the_way_the_document_holds_it() -> None:
     # The 1.0.11 spelling still works on a v9 file.
     out, _ = config_writer._patch(current, [config_writer.Change("openshell.pack", "balanced")], "config.yaml")
     assert yaml.safe_load(out)["openshell"]["pack"] == "balanced"
-    with pytest.raises(config_writer.ConfigWriteError, match="needs config_version 10; run `defenseclaw migrate`"):
+    with pytest.raises(config_writer.ConfigWriteError, match="needs config_version 10; run `defenseclaw config migrate`"):
         config_writer._patch(current, [config_writer.Change("sandbox.backend", "openshell")], "config.yaml")
 
 

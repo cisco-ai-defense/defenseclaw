@@ -1310,7 +1310,7 @@ def _sandbox_change(version: int, change: Change) -> Change:
     spelled, ok = sandbox_keys.sandbox_key_v9(change.path)
     if not ok:
         raise ConfigWriteError(
-            f"{change.path} needs config_version {sandbox_keys.CONFIG_VERSION_V10}; run `defenseclaw migrate` first"
+            f"{change.path} needs config_version {sandbox_keys.CONFIG_VERSION_V10}; run `defenseclaw config migrate` first"
         )
     if spelled == change.path:
         return change

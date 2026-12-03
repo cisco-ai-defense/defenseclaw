@@ -27,7 +27,7 @@ Subcommands:
 * ``config get`` — print one dotted key of that view.
 * ``config set`` / ``config unset`` — change one key through the single
   config writer (validated first; refused with exit 3 on a managed device).
-* ``config migrate`` — move config.yaml to config_version 9.
+* ``config migrate`` — move config.yaml to config_version 10.
 * ``config reference`` — render schema-generated v8 reference material.
 * ``config path`` — print the filesystem layout DefenseClaw uses.
 """

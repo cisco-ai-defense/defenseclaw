@@ -244,13 +244,15 @@ class ConfigSaveError(OSError):
 
 
 
-# The ``config_version`` this build reads and writes. Raise it only together
-# with a ``defenseclaw.migrations.CONFIG_MIGRATIONS`` step and the Go
-# gateway's MaxSupportedConfigVersion.
+# The newest ``config_version`` this build reads and writes, and the one a
+# new config.yaml gets. Raise it only together with the Go gateway's
+# MaxSupportedConfigVersion and a migration (a ``CONFIG_MIGRATIONS`` step,
+# or for config_version 10 ``defenseclaw config migrate``).
 CURRENT_CONFIG_VERSION = 10
 #: The first config_version of the current schema family. A v8 or v9 file
-#: still loads (the gateway maps it in memory) until ``defenseclaw migrate``
-#: rewrites it as 10.
+#: still loads (the gateway maps it in memory); an upgrade moves a v8 file to
+#: 9 (``migrations._UPGRADE_CONFIG_VERSION``) and ``defenseclaw config
+#: migrate`` moves a file to 10.
 FIRST_CURRENT_CONFIG_VERSION = 8
 
 
