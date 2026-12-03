@@ -4,15 +4,24 @@
 package assetfacts
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
 // A rooted target without a drive is rooted on the link's volume. A plain
 // folder with the same spelling below the link must not replace that target.
 func TestWindowsRootedLinkTargetUsesLinkVolume(t *testing.T) {
+	probeDir := t.TempDir()
+	if err := os.Symlink(probeDir, filepath.Join(probeDir, "probe")); err != nil {
+		if os.IsPermission(err) || errors.Is(err, syscall.Errno(1314)) {
+			t.Skipf("Windows token lacks directory symlink privilege: %v", err)
+		}
+		t.Fatalf("probe directory symlink: %v", err)
+	}
 	home, _, held := skillTree(t)
 	proj := filepath.Join(home, "proj")
 	sub := filepath.Join(proj, "sub")
