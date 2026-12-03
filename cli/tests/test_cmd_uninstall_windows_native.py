@@ -283,6 +283,7 @@ class DeferredHelperResultFileTests(unittest.TestCase):
             encoding="utf-8",
         )
         real_unlink = os.unlink
+
         def logical(path):
             raw = os.fspath(path)
             if raw.startswith("\\\\?\\UNC\\"):
