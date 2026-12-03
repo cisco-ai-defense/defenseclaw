@@ -25,6 +25,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 OPENSHELL = "openshell"
+BOX = "box"
 DEFAULT = OPENSHELL
 
 # In the order `sandbox backends` lists them (Go Capabilities).
@@ -65,6 +66,12 @@ _TABLE: tuple[BackendInfo, ...] = (
         name=OPENSHELL,
         display_name="OpenShell",
         capabilities={name: name not in ("url_rules", "ask_hosts") for name in CAPABILITIES},
+    ),
+    BackendInfo(
+        name=BOX,
+        display_name="Strands Box",
+        preview=True,
+        capabilities={name: False for name in CAPABILITIES},
     ),
 )
 

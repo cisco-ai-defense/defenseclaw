@@ -114,6 +114,11 @@ func SetUpBackends(cfg *config.Config) []string {
 		// that skipped it has no backend set up.
 		return nil
 	}
+	// A backend is set up only when the daemon has its runtime registered.
+	// The Box table entry is visible before its runtime is available.
+	if name == sandboxbackend.Box {
+		return nil
+	}
 	return []string{name}
 }
 

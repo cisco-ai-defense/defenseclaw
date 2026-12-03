@@ -1,8 +1,8 @@
 == unknown backend
-sandbox: this command is not available with box: this DefenseClaw daemon has no backend of that name (it has: OpenShell).
+sandbox: this command is not available with future: this DefenseClaw daemon has no backend of that name (it has: OpenShell, Strands Box (preview)).
 Run the daemon of the same DefenseClaw release as this command (defenseclaw-gateway restart after an upgrade), or leave --backend out.   (reason: sandbox.backend_unknown)
 == unknown backend with escapes
-sandbox: this command is not available with bo�[31mx next line: this DefenseClaw daemon has no backend of that name (it has: OpenShell).
+sandbox: this command is not available with bo�[31mx next line: this DefenseClaw daemon has no backend of that name (it has: OpenShell, Strands Box (preview)).
 Run the daemon of the same DefenseClaw release as this command (defenseclaw-gateway restart after an upgrade), or leave --backend out.   (reason: sandbox.backend_unknown)
 == known backend not set up
 sandbox: this command is not available with OpenShell: it is not set up on this computer (set up: elsewhere).

@@ -195,7 +195,7 @@ func TestSandboxBackendsOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	var rep sandboxapi.BackendsReport
-	if err := json.Unmarshal(out.Bytes(), &rep); err != nil || len(rep.Backends) != 1 || rep.Backends[0].Name != "openshell" {
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil || len(rep.Backends) != 2 || rep.Backends[0].Name != "openshell" || rep.Backends[1].Name != "box" {
 		t.Fatalf("json = %s, %v", out, err)
 	}
 	a, out = backendsApp(cfg, "windows", "amd64", &probeRunner{}, false)
@@ -203,8 +203,10 @@ func TestSandboxBackendsOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 3 || !strings.HasPrefix(lines[0], "BACKEND") || !strings.HasPrefix(lines[1], "OpenShell") ||
-		!strings.Contains(lines[1], "refused") || !strings.HasPrefix(lines[2], "OpenShell: OpenShell sandboxes run on Linux and macOS only") {
+	if len(lines) != 5 || !strings.HasPrefix(lines[0], "BACKEND") || !strings.HasPrefix(lines[1], "OpenShell") ||
+		!strings.Contains(lines[1], "refused") || !strings.HasPrefix(lines[2], "Strands Box") ||
+		!strings.Contains(lines[2], "refused") || !strings.HasPrefix(lines[3], "OpenShell: OpenShell sandboxes run on Linux and macOS only") ||
+		!strings.HasPrefix(lines[4], "Strands Box (preview): Strands Box sandboxes run on Linux and macOS only") {
 		t.Fatalf("text =\n%s", out)
 	}
 }
@@ -218,7 +220,8 @@ func TestUseBackend(t *testing.T) {
 		{"", "openshell", "openshell", "", 0},
 		{"openshell", "", "openshell", "openshell", 0},
 		{" openshell ", "", "openshell", "openshell", 0},
-		{"box", "", "", "", 2},
+		{"box", "", "box", "box", 0},
+		{"nonesuch", "", "", "", 2},
 	} {
 		cfg := config.DefaultConfig()
 		cfg.Sandbox.Backend = tc.configured
@@ -227,7 +230,7 @@ func TestUseBackend(t *testing.T) {
 		var exit *ExitError
 		switch {
 		case tc.code != 0:
-			if !errors.As(err, &exit) || exit.Code != tc.code || !strings.Contains(err.Error(), "this build has: openshell") {
+			if !errors.As(err, &exit) || exit.Code != tc.code || !strings.Contains(err.Error(), "this build has: openshell, box") {
 				t.Errorf("UseBackend(%q) = %q, %v; want exit %d", tc.flag, got, err, tc.code)
 			}
 		case err != nil || got != tc.want || a.Backend != tc.kept:

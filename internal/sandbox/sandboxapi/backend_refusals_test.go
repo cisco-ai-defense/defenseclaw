@@ -43,7 +43,7 @@ func TestBackendRefusalsGolden(t *testing.T) {
 		name string
 		r    *BackendRefusal
 	}{
-		{"unknown backend", CheckBackend("box", []string{"openshell"}, false, "")},
+		{"unknown backend", CheckBackend("future", []string{"openshell"}, false, "")},
 		{"unknown backend with escapes", CheckBackend("bo\x1b[31mx\nnext line", []string{"openshell"}, false, "")},
 		{"known backend not set up", CheckBackend("openshell", []string{"elsewhere"}, false, "")},
 		{"known backend, nothing set up", CheckBackend("openshell", nil, false, "")},
@@ -91,7 +91,7 @@ func TestCheckBackendPasses(t *testing.T) {
 func TestBackendRefusalOnTheWire(t *testing.T) {
 	e := CheckBackend("box", []string{"openshell"}, false, "").APIError()
 	if e.Code != CodeBackendUnsupported || e.HTTPStatus() != http.StatusBadRequest ||
-		!strings.HasSuffix(e.Message, "(reason: sandbox."+ReasonBackendUnknown+")") {
+		!strings.HasSuffix(e.Message, "(reason: sandbox."+ReasonBackendNotSetUp+")") {
 		t.Fatalf("wire error = %+v (status %d)", e, e.HTTPStatus())
 	}
 }
@@ -107,6 +107,14 @@ func TestSetUpBackends(t *testing.T) {
 	bad.Sandbox.Backend = "nonesuch"
 	if got := SetUpBackends(bad); got != nil {
 		t.Errorf("unknown sandbox.backend: SetUpBackends = %v; want none", got)
+	}
+	box := config.DefaultConfig()
+	box.Sandbox.Backend = sandboxbackend.Box
+	if got := SetUpBackends(box); got != nil {
+		t.Errorf("Box without a registered runtime: SetUpBackends = %v; want none", got)
+	}
+	if refusal := CheckBackend(sandboxbackend.Box, SetUpBackends(box), false, ""); refusal == nil || refusal.Code != ReasonBackendNotSetUp {
+		t.Errorf("Box before runtime registration = %v; want backend_not_set_up", refusal)
 	}
 }
 

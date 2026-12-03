@@ -70,6 +70,23 @@ type BackendsOptions struct {
 // network, no container (the doctor's probes start some of those).
 var backendProbes = map[string]func(a *App, ctx context.Context, row *sandboxapi.BackendRow){
 	sandboxbackend.OpenShell: (*App).probeOpenShell,
+	sandboxbackend.Box:       (*App).probeBox,
+}
+
+// probeBox reports the host classes known before the facts gates. Box is
+// listed for discovery, but it is not installed or registered as a runtime
+// by the backend table alone.
+func (a *App) probeBox(_ context.Context, row *sandboxapi.BackendRow) {
+	switch {
+	case a.GOOS == "linux" && (a.GOARCH == "amd64" || a.GOARCH == "arm64") && !a.WSL():
+		row.Driver = "namespaces"
+	case a.GOOS == "darwin" && a.GOARCH == "arm64":
+		row.Platform = sandboxapi.BackendPlatformRefused
+		row.PlatformReason = "Strands Box (preview) on macOS is not available in this build yet"
+	default:
+		row.Platform = sandboxapi.BackendPlatformRefused
+		row.PlatformReason = "Strands Box sandboxes run on Linux and macOS only; Windows and WSL2 are not supported"
+	}
 }
 
 // openShellDrivers is the compute driver OpenShell runs sandboxes with per
