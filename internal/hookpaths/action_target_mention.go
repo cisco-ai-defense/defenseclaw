@@ -929,11 +929,6 @@ func actionPlainReadStatements(file *syntax.File, home string) map[*syntax.Stmt]
 	if actionCallKeepsMentions(file, home, true) {
 		return nil
 	}
-	// An exec that sends the output of the rest into a file makes every
-	// later reader write that file (rel-1-0-10:GAP-2634).
-	if actionExecRebindsOutput(file, home) {
-		return nil
-	}
 	reads := map[*syntax.Stmt]bool{}
 	var stages func(stmt *syntax.Stmt) bool
 	stages = func(stmt *syntax.Stmt) bool {
@@ -976,6 +971,13 @@ func actionPlainReadStatements(file *syntax.File, home string) map[*syntax.Stmt]
 	}
 	for _, stmt := range file.Stmts {
 		visit(stmt)
+	}
+	// A persistent exec redirect affects only a later read whose output
+	// actually flows through that descriptor. Other reads stay plain.
+	for stmt := range reads {
+		if actionExecRebindsOutput(file, home, stmt) {
+			delete(reads, stmt)
+		}
 	}
 	return reads
 }

@@ -88,6 +88,7 @@ func TestGAP2824KeysCopyOnlyOntoAPlainFile(t *testing.T) {
 		"dd if=KEYS of=hard",
 		"exec 2>f.txt; cat KEYS >&2",
 		"exec 3>f.txt; exec 1>&3; cat KEYS",
+		"exec 03>f.txt; exec 1>&03; cat KEYS",
 		"exec {fd}>f.txt; cat KEYS >&$fd",
 		"cp KEYS starts/k.desktop",
 		"exec 3<>f.txt; cat KEYS >&3",
@@ -126,6 +127,10 @@ func TestGAP2824KeysCopyOnlyOntoAPlainFile(t *testing.T) {
 		"exec 2>f.txt; cat KEYS",
 		"exec 02>f.txt; cat KEYS",
 		"exec 001>&2; cat KEYS",
+		"exec 3>/dev/null; true >&3; exec 3<>f.txt; cat KEYS",
+		"if false; then true >&3; fi; exec 3<>f.txt; cat KEYS",
+		"exec 3<>f.txt; cat KEYS; true >&3",
+		"exec 3<>f.txt; (true >&3); cat KEYS",
 		"exec <>f.txt; cat KEYS",
 		"exec >backup/k | true; cat KEYS",
 	) {
