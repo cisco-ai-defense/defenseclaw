@@ -70,6 +70,14 @@ var neverReach = []netip.Prefix{
 // host-internal beyond netguard's metadata and reserved ranges.
 func NeverReachPrefixes() []netip.Prefix { return slices.Clone(neverReach) }
 
+// BoxGuardTables exposes the name and address classes the Box policy must
+// guard. The copies keep the policy compiler tied to this guard's source
+// lists while preventing callers from changing the live proxy policy.
+func BoxGuardTables() (hostNames, intranetNamesList []string, private, never []netip.Prefix) {
+	return hostInternalNames.patterns(), intranetNames.patterns(),
+		slices.Clone(privateRanges), slices.Clone(neverReach)
+}
+
 // guardClass is how the guard treats a destination.
 type guardClass uint8
 

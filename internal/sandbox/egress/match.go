@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 )
 
@@ -212,6 +213,21 @@ func (s *hostSet[T]) add(p pattern, v T) bool {
 
 func (s *hostSet[T]) len() int {
 	return len(s.exact) + len(s.suffix) + len(s.prefixes)
+}
+
+func (s *hostSet[T]) patterns() []string {
+	out := make([]string, 0, s.len())
+	for _, item := range s.exact {
+		out = append(out, item.pattern)
+	}
+	for _, item := range s.suffix {
+		out = append(out, item.pattern)
+	}
+	for _, item := range s.prefixes {
+		out = append(out, item.item.pattern)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // match returns the most specific pattern covering a normalized destination.
