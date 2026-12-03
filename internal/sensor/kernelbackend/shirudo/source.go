@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"fmt"
 	"os"
 	"sync"
@@ -247,7 +248,7 @@ func (s *Source) readOnce() {
 	lost := int64(bad)
 	for _, snap := range snaps {
 		events, unknown := PlaneEvents(snap, s.options.Rules, clock)
-		lost += int64(unknown) + snap.Lost()
+		lost = addCount(addCount(lost, uint64(unknown)), uint64(snap.Lost()))
 		if !snap.LossKnown() {
 			s.mu.Lock()
 			s.unknown = true
@@ -256,7 +257,14 @@ func (s *Source) readOnce() {
 		batch.Events = append(batch.Events, events...)
 	}
 	batch.Dropped = lost
-	s.lost.Add(lost)
+	// One reader updates the total; a count that saturates is not exact.
+	total := addCount(s.lost.Load(), uint64(lost))
+	s.lost.Store(total)
+	if total == math.MaxInt64 {
+		s.mu.Lock()
+		s.unknown = true
+		s.mu.Unlock()
+	}
 	for _, event := range batch.Events {
 		s.buffer.Push(event)
 	}

@@ -2056,8 +2056,10 @@ func shirudoFindings(target *shirudoTarget, add func(bool, string, tetragonFacts
 	if target.Auto {
 		running = kernelbackend.ReasonShirudoEnforcing
 	}
-	add(false, running, tetragonFacts{})
-	if _, loaded := target.Status.Shield(); !loaded {
+	// The running code says the shield enforces: only when it is loaded.
+	if _, loaded := target.Status.Shield(); loaded {
+		add(false, running, tetragonFacts{})
+	} else {
 		add(true, shirudo.ReasonShieldNotLoaded, tetragonFacts{})
 	}
 	if len(target.Stale) > 0 {

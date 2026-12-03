@@ -48,8 +48,9 @@ func TestShirudoBackendFindings(t *testing.T) {
 		hasAny(got, "kernel_backend_unavailable", "shirudo_shield_not_loaded", "shirudo_verdict") {
 		t.Fatalf("shield loaded: %v", got)
 	}
-	if got := codes(&shirudoTarget{Status: shirudoStatusFixture(t, "status-ok.json")}); !hasCode(got, "shirudo_shield_not_loaded", true) {
-		t.Fatalf("no shield: %v", got)
+	if got := codes(&shirudoTarget{Status: shirudoStatusFixture(t, "status-ok.json")}); !hasCode(got, "shirudo_shield_not_loaded", true) ||
+		hasAny(got, "kernel_backend_shirudo", "tetragon_unavailable_shirudo_enforcing") {
+		t.Fatalf("no shield (and no claim that it enforces): %v", got)
 	}
 	tampered := shirudoStatusFixture(t, "status-shield.json")
 	tampered.Verdict = shirudo.VerdictTampered
@@ -138,8 +139,9 @@ func TestShirudoFindingsUnderAuto(t *testing.T) {
 		hasAny(got, "kernel_backend_shirudo", "kernel_backend_unavailable", "shirudo_shield_not_loaded") {
 		t.Fatalf("auto, shield loaded: %v", got)
 	}
-	if got := codes(&shirudoTarget{Status: shirudoStatusFixture(t, "status-ok.json"), Auto: true}); !hasCode(got, "shirudo_shield_not_loaded", true) {
-		t.Fatalf("auto, no shield: %v", got)
+	if got := codes(&shirudoTarget{Status: shirudoStatusFixture(t, "status-ok.json"), Auto: true}); !hasCode(got, "shirudo_shield_not_loaded", true) ||
+		hasAny(got, "kernel_backend_shirudo", "tetragon_unavailable_shirudo_enforcing") {
+		t.Fatalf("auto, no shield (and no claim that it enforces): %v", got)
 	}
 	if got := codes(nil); hasAny(got, "tetragon_unavailable_shirudo_enforcing", "kernel_backend_unavailable", "shirudo_shield_not_loaded") {
 		t.Fatalf("auto on a Tetragon host: %v", got)

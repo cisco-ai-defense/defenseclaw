@@ -12,6 +12,7 @@ package shirudo
 
 import (
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,6 +71,14 @@ func TestSourceLossUnknownAfterContinuityLoss(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, false, false},
+		// Truncated and written again past the offset between two reads:
+		// same inode, larger size, other bytes before the offset.
+		"truncated and regrown": {func(t *testing.T, path string, _ *bool) {
+			if err := os.Truncate(path, 0); err != nil {
+				t.Fatal(err)
+			}
+			appendLine(t, path, strings.Repeat(otherLine, 3)+shieldLine)
+		}, false, false},
 		"removed": {func(t *testing.T, path string, _ *bool) {
 			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
@@ -97,22 +106,31 @@ func TestSourceLossUnknownAfterContinuityLoss(t *testing.T) {
 	}
 }
 
-// The production trust check refuses a missing path; the reader and the
-// export check still say the file does not exist.
+// Under the production trust check, a file missing below trusted folders
+// (root-owned, also when folders below them are missing too) is missing;
+// below an untrusted folder the file is untrusted whether or not it exists,
+// so the answer does not tell what is in a folder someone else controls.
 func TestExportMissingUnderTheHostTrustCheck(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), "absent", "export.jsonl")
-	if _, err := ExportHasShield(missing, kernelpolicy.RootTrusted); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("ExportHasShield of a missing file: %v", err)
+	for _, missing := range []string{"/dc-shirudo-absent-export.jsonl", "/dc-shirudo-absent/kernel/export.jsonl"} {
+		if _, err := ExportHasShield(missing, kernelpolicy.RootTrusted); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("ExportHasShield of %s: %v", missing, err)
+		}
+		if _, _, err := (&ExportReader{Path: missing, Trusted: kernelpolicy.RootTrusted}).Read(); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("Read of %s: %v", missing, err)
+		}
 	}
-	if _, _, err := (&ExportReader{Path: missing, Trusted: kernelpolicy.RootTrusted}).Read(); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("Read of a missing file: %v", err)
+	if os.Geteuid() == 0 {
+		t.Skip("the user-owned folder twin needs a non-root test user")
 	}
-	// A file that exists but is not root-owned is still refused.
-	present := filepath.Join(t.TempDir(), "export.jsonl")
+	dir := t.TempDir()
+	present, absent := filepath.Join(dir, "export.jsonl"), filepath.Join(dir, "absent", "export.jsonl")
 	writeFile(t, present, shieldLine)
-	if os.Geteuid() != 0 {
-		if _, err := ExportHasShield(present, kernelpolicy.RootTrusted); !errors.Is(err, ErrExportUntrusted) {
-			t.Fatalf("ExportHasShield of a user-owned file: %v", err)
+	for _, file := range []string{present, absent} {
+		if _, err := ExportHasShield(file, kernelpolicy.RootTrusted); !errors.Is(err, ErrExportUntrusted) {
+			t.Fatalf("ExportHasShield of %s below a user-owned folder: %v", file, err)
+		}
+		if _, _, err := (&ExportReader{Path: file, Trusted: kernelpolicy.RootTrusted}).Read(); !errors.Is(err, ErrExportUntrusted) {
+			t.Fatalf("Read of %s below a user-owned folder: %v", file, err)
 		}
 	}
 }
@@ -128,5 +146,42 @@ func TestPlaneEventsUnknownRuleCountsEveryMatch(t *testing.T) {
 	}}
 	if events, unknown := PlaneEvents(snap, none, MonotonicClock(time.Now(), time.Second)); len(events) != 0 || unknown != 9 {
 		t.Fatalf("%d events, %d unknown; want 0, 9", len(events), unknown)
+	}
+	// A count past 32 bits is counted in full; one past 63 bits saturates.
+	snap.Events = []Event{{Count: 2147483652, Rule: 9, Op: OpOpenRead}}
+	if _, unknown := PlaneEvents(snap, none, MonotonicClock(time.Now(), time.Second)); unknown != 2147483652 {
+		t.Fatalf("large count: %d unknown", unknown)
+	}
+	snap.Events = []Event{{Count: math.MaxUint64, Rule: 9, Op: OpOpenRead}, {Count: 5, Rule: 9, Op: OpOpenRead}}
+	if _, unknown := PlaneEvents(snap, none, MonotonicClock(time.Now(), time.Second)); unknown != math.MaxInt64 {
+		t.Fatalf("saturated count: %d unknown", unknown)
+	}
+}
+
+// A lost count that no longer fits is not exact: the source says loss is
+// unknown, for an unknown rule's aggregate and for a drop record alike.
+func TestSourceLossUnknownWhenTheCountSaturates(t *testing.T) {
+	for name, line := range map[string]string{
+		"unknown rule": `{"schema":1,"upatch":"agent-shield","map":"dc_events","time_unix_nano":"1","entries":2,"dropped":"0","events":[` +
+			`{"tgid":10,"pid":10,"uid":1001,"rule":9,"op":"open_read","enforced":true,"count":"18446744073709551615","first_ns":"1","last_ns":"2","comm":"cat","target":"x"}]}`,
+		"drop record": `{"schema":1,"upatch":"agent-shield","map":"dc_events","time_unix_nano":"1","entries":1,"dropped":"18446744073709551615","events":[]}`,
+	} {
+		export := filepath.Join(t.TempDir(), "export.jsonl")
+		writeFile(t, export, shieldLine+line+"\n")
+		src := NewSource(SourceOptions{Native: &fakeNative{events: make(chan plane.Event, 1)}, Rules: liveRules, Interval: time.Hour,
+			Export: &ExportReader{Path: export, Trusted: func(string) bool { return true }}})
+		src.readOnce()
+		if b := src.Coverage().Backend; b.LossKnown || b.EventsLost != math.MaxInt64 {
+			t.Errorf("%s: loss known %v, lost %d", name, b.LossKnown, b.EventsLost)
+		}
+	}
+	// Benign twin: a large count that fits stays exact.
+	export := filepath.Join(t.TempDir(), "export.jsonl")
+	writeFile(t, export, `{"schema":1,"upatch":"agent-shield","map":"dc_events","time_unix_nano":"1","entries":1,"dropped":"2147483652","events":[]}`+"\n")
+	src := NewSource(SourceOptions{Native: &fakeNative{events: make(chan plane.Event, 1)}, Rules: liveRules, Interval: time.Hour,
+		Export: &ExportReader{Path: export, Trusted: func(string) bool { return true }}})
+	src.readOnce()
+	if b := src.Coverage().Backend; !b.LossKnown || b.EventsLost != 2147483652 {
+		t.Errorf("a large drop count: %+v", b)
 	}
 }

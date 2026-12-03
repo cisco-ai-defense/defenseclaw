@@ -12,7 +12,6 @@ package shirudo
 
 import (
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/sensor/plane"
@@ -38,13 +37,14 @@ type Clock func(monotonicNS uint64) time.Time
 // join a hook session by pid and time (lineage task_bits), never exactly.
 // A record that matched more than once since the last export says how
 // often in Detail. Records whose rule the build does not have are counted
-// in unknown (every match the record aggregates) and dropped: a control
+// in unknown (every match the record aggregates, saturating at
+// math.MaxInt64) and dropped: a control
 // DefenseClaw cannot name is not reported as one.
-func PlaneEvents(snap Snapshot, rules RuleLookup, clock Clock) (events []plane.Event, unknown int) {
+func PlaneEvents(snap Snapshot, rules RuleLookup, clock Clock) (events []plane.Event, unknown int64) {
 	for _, record := range snap.Events {
 		control, ok := rules(record.Rule)
 		if !ok {
-			unknown += int(min(max(record.Count, 1), uint64(math.MaxInt32)))
+			unknown = addCount(unknown, max(record.Count, 1))
 			continue
 		}
 		uid := int(record.UID)

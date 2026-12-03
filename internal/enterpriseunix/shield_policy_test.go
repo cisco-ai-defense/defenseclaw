@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"hash/fnv"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -315,6 +316,21 @@ func TestShirudoPlanStale(t *testing.T) {
 	if target := h.env.shirudoTarget(context.Background(), tetragonIntent{Backend: "shirudo", Mode: "enforce"}); !target.ExportMissing ||
 		!exportMissing(target) || !strings.Contains(target.ExportWhy, "not root-owned") {
 		t.Fatalf("an untrusted export file: %+v", target)
+	}
+	// Below an untrusted folder the finding is the same whether or not the
+	// file exists: it does not tell what that folder holds.
+	exportDir := filepath.Dir(h.env.P(shirudo.ExportPath))
+	shieldRulesTrusted = func(path string) bool { return !strings.HasPrefix(path, exportDir) }
+	for _, remove := range []bool{false, true} {
+		if remove {
+			if err := os.Remove(h.env.P(shirudo.ExportPath)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		target := h.env.shirudoTarget(context.Background(), tetragonIntent{Backend: "shirudo", Mode: "enforce"})
+		if !target.ExportMissing || !strings.Contains(target.ExportWhy, "not root-owned") {
+			t.Fatalf("an export below an untrusted folder (removed %v): %+v", remove, target)
+		}
 	}
 	shieldRulesTrusted = func(string) bool { return true }
 

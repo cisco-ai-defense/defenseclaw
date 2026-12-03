@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -63,20 +64,31 @@ type Snapshot struct {
 // found no room, and the entries a truncated body left out (the drop
 // record, when it was left out, is one of them).
 func (s Snapshot) Lost() int64 {
-	lost := int64(s.Dropped)
+	lost := addCount(0, s.Dropped)
 	if s.Truncated {
 		missing := int64(s.Entries - len(s.Events))
 		if s.DropRecord {
 			missing--
 		}
-		lost += max(missing, 1)
+		lost = addCount(lost, uint64(max(missing, 1)))
 	}
 	return lost
 }
 
 // LossKnown reports whether Lost is exact: the snapshot carried its drop
-// record, or the map was empty.
-func (s Snapshot) LossKnown() bool { return s.DropRecord || s.Entries == 0 }
+// record, or the map was empty, and the count fits.
+func (s Snapshot) LossKnown() bool {
+	return (s.DropRecord || s.Entries == 0) && s.Lost() < math.MaxInt64
+}
+
+// addCount adds n to total, saturating at math.MaxInt64: a saturated count
+// is no longer exact, and its readers say so.
+func addCount(total int64, n uint64) int64 {
+	if total < 0 || n > uint64(math.MaxInt64-total) {
+		return math.MaxInt64
+	}
+	return total + int64(n)
+}
 
 // wireSnapshot is the decoder's JSON value. 64-bit counters arrive as
 // decimal strings (Lua numbers cannot hold them exactly).
@@ -230,18 +242,57 @@ type ExportReader struct {
 	inode  uint64
 	opened bool
 	resets int
+	// tail is the end of what was read, up to tailSize bytes before
+	// offset: a file truncated and written again past offset between two
+	// reads no longer has it there.
+	tail []byte
+}
+
+const tailSize = 128
+
+// sameTail reports whether f still holds the bytes read last before the
+// offset.
+func (r *ExportReader) sameTail(f *os.File) bool {
+	if len(r.tail) == 0 {
+		return true
+	}
+	got := make([]byte, len(r.tail))
+	n, err := f.ReadAt(got, r.offset-int64(len(r.tail)))
+	return n == len(got) && (err == nil || errors.Is(err, io.EOF)) && bytes.Equal(got, r.tail)
 }
 
 // Resets is how often a file the reader had read shrank or was replaced.
 func (r *ExportReader) Resets() int { return r.resets }
 
-// checkExport is os.ErrNotExist for an absent export file (a trust check of
-// a missing path fails too, and would hide that), else the trust check.
+// checkExport is the trust check of the export file. Its folders are
+// checked first, up to the deepest one that exists: below an untrusted
+// folder the file is untrusted whether or not it exists, so the answer
+// says nothing about a path someone else controls. Below trusted folders
+// an absent file is os.ErrNotExist (the trust check of a missing path fails
+// too, and would hide that).
 func checkExport(path string, trusted func(string) bool) error {
+	if trusted == nil {
+		return ErrExportUntrusted
+	}
+	dir := filepath.Dir(path)
+	for {
+		_, err := os.Lstat(dir)
+		if err == nil {
+			break
+		}
+		parent := filepath.Dir(dir)
+		if !errors.Is(err, os.ErrNotExist) || parent == dir {
+			return ErrExportUntrusted
+		}
+		dir = parent
+	}
+	if !trusted(dir) {
+		return ErrExportUntrusted
+	}
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if trusted == nil || !trusted(path) {
+	if !trusted(path) {
 		return ErrExportUntrusted
 	}
 	return nil
@@ -266,11 +317,11 @@ func (r *ExportReader) Read() (snaps []Snapshot, bad int, err error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	if inode := fileID(info); inode != r.inode || info.Size() < r.offset {
+	if inode := fileID(info); inode != r.inode || info.Size() < r.offset || !r.sameTail(f) {
 		if r.opened {
 			r.resets++
 		}
-		r.inode, r.offset = inode, 0
+		r.inode, r.offset, r.tail = inode, 0, nil
 	}
 	r.opened = true
 	if _, err := f.Seek(r.offset, io.SeekStart); err != nil {
@@ -288,6 +339,10 @@ func (r *ExportReader) Read() (snaps []Snapshot, bad int, err error) {
 			return snaps, bad, err
 		}
 		r.offset += int64(len(line))
+		r.tail = append(r.tail, line...)
+		if len(r.tail) > tailSize {
+			r.tail = append(r.tail[:0], r.tail[len(r.tail)-tailSize:]...)
+		}
 		line = bytes.TrimSpace(line)
 		if len(line) == 0 {
 			continue
