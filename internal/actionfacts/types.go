@@ -194,6 +194,17 @@ type Input struct {
 	// reflection over Input or Facts reaches its state or the call's
 	// context (substrate-1:GAP-1110).
 	CredentialWalkBudget CredentialWalkBudget `json:"-"`
+	// ClientSearchCredentialReads is trusted caller context: the
+	// credentials files the hook client's own run of this resolve recorded
+	// for the call in the caller's file system, absolute, "" for a read it
+	// could not name. Only a Substrate actor's kit sends them, for a gateway
+	// that cannot see the actor's files (substrate guest facts): a
+	// recursive search's walk here reads the gateway's own folders, so a
+	// search of an actor folder holding .env recorded no read. The first
+	// recursive search of the call adds them as its reads; a call with no
+	// recursive search ignores them. ActionFacts never derives it from
+	// action input.
+	ClientSearchCredentialReads []string `json:"-"`
 }
 
 // Facts contains the statically proven subset of one action. Attacker-

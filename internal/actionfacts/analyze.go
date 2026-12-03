@@ -54,6 +54,7 @@ func analyze(input Input, twinCommand string, capture *redirectTargetCapture) Fa
 	facts := analyzeReading(input, twinCommand, capture)
 	if facts.credentialPaths != nil {
 		facts.credentialPaths.budget = input.CredentialWalkBudget
+		facts.credentialPaths.client = slices.Clone(input.ClientSearchCredentialReads)
 	}
 	return facts
 }
