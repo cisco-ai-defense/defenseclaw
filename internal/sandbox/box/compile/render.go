@@ -21,10 +21,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
 
+	"github.com/defenseclaw/defenseclaw/internal/sandbox/openshell/profiles"
 	"github.com/defenseclaw/defenseclaw/internal/sandbox/packs"
 )
 
@@ -36,6 +38,15 @@ type LaunchPlan struct {
 	IngressPort int
 	Command     []string
 	Env         map[string]string
+	Model       *ModelRoute
+}
+
+// ModelRoute contains only public routing facts. The key stays in the
+// runtime's per-start credential plan and is fetched by Box's host helper.
+type ModelRoute struct {
+	ProfileID        string
+	HelperExecutable string
+	MainAPIPort      int
 }
 
 // Rendered is the pair of Box inputs and the filesystem preparation required
@@ -48,11 +59,38 @@ type Rendered struct {
 }
 
 type tomlBox struct {
-	Name      string                  `toml:"name"`
-	BoxDir    string                  `toml:"box_dir"`
-	Policy    string                  `toml:"policy"`
-	Agent     tomlAgent               `toml:"agent"`
-	Telemetry map[string]tomlFileSink `toml:"telemetry"`
+	Name         string                      `toml:"name"`
+	BoxDir       string                      `toml:"box_dir"`
+	Policy       string                      `toml:"policy"`
+	Agent        tomlAgent                   `toml:"agent"`
+	Telemetry    map[string]tomlFileSink     `toml:"telemetry"`
+	Experimental *tomlExperimental           `toml:"experimental-features,omitempty"`
+	SecretSource map[string]tomlSecretSource `toml:"secret-source,omitempty"`
+	Egress       map[string]tomlEgress       `toml:"egress,omitempty"`
+}
+
+type tomlExperimental struct {
+	SecretSources bool `toml:"secret-sources"`
+}
+
+type tomlSecretSource struct {
+	Protocol string   `toml:"protocol"`
+	Command  []string `toml:"command"`
+	Reads    []string `toml:"reads"`
+	Deny     []string `toml:"deny"`
+}
+
+type tomlEgress struct {
+	Destinations []string         `toml:"destinations"`
+	Secret       tomlEgressSecret `toml:"secret"`
+}
+
+type tomlEgressSecret struct {
+	Ref       string `toml:"ref"`
+	Env       string `toml:"env"`
+	Placement string `toml:"placement,omitempty"`
+	Header    string `toml:"header,omitempty"`
+	Prefix    string `toml:"prefix,omitempty"`
 }
 
 type tomlAgent struct {
@@ -84,7 +122,18 @@ func Render(eff *packs.Effective, plan LaunchPlan) (Rendered, error) {
 	if err != nil {
 		return Rendered{}, err
 	}
-	network, err := CompileNetwork(eff, plan.IngressPort, plan.Host)
+	destination, keyName, placement, header := "", "", "", ""
+	if plan.Model != nil {
+		switch plan.Model.ProfileID {
+		case profiles.AnthropicID:
+			destination, keyName, placement, header = "api.anthropic.com", "ANTHROPIC_API_KEY", "header", "x-api-key"
+		case profiles.OpenAIID:
+			destination, keyName = "api.openai.com", "OPENAI_API_KEY"
+		default:
+			return Rendered{}, ruleUnenforceable(eff, "credentials.profile."+plan.Model.ProfileID)
+		}
+	}
+	network, err := compileNetwork(eff, plan.IngressPort, plan.Host, destination)
 	if err != nil {
 		return Rendered{}, err
 	}
@@ -137,6 +186,47 @@ func Render(eff *packs.Effective, plan LaunchPlan) (Rendered, error) {
 		Telemetry: map[string]tomlFileSink{"decisions": {
 			Kind: "file", Destination: filepath.Join(plan.Files.PrivateDir, "telemetry", "records.jsonl"),
 		}},
+	}
+	if plan.Model != nil {
+		model := plan.Model
+		program := model.HelperExecutable
+		info, err := os.Lstat(program)
+		if !absoluteClean(program) || pathHasSymlink(program) || err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 ||
+			model.MainAPIPort < 1 || model.MainAPIPort > 65535 || pathsOverlap(program, plan.Files.PrivateDir) ||
+			pathsOverlap(program, plan.Files.BoxDir) || pathsOverlap(program, plan.Files.Workspace) {
+			return Rendered{}, ruleUnenforceable(eff, "credentials.helper")
+		}
+		for _, grants := range [][]string{files.Native.Read, files.Native.Write, files.Native.List, files.Native.Exec} {
+			for _, grant := range grants {
+				if pathContains(grant, program) {
+					return Rendered{}, ruleUnenforceable(eff, "credentials.helper")
+				}
+			}
+		}
+		config.Experimental = &tomlExperimental{SecretSources: true}
+		config.SecretSource = map[string]tomlSecretSource{"defenseclaw": {
+			Protocol: "box.secret-source.v1",
+			Command: []string{program, "sandbox", "secret", "--credential-file", filepath.Join(plan.Files.PrivateDir, "helper.cred"),
+				"--id", name, "--port", strconv.Itoa(model.MainAPIPort), "--name", "{ref}"},
+			Reads: []string{filepath.Join(plan.Files.PrivateDir, "helper.cred")},
+			Deny:  []string{plan.Files.PrivateDir},
+		}}
+		config.Egress = map[string]tomlEgress{"model": {
+			Destinations: []string{destination},
+			Secret:       tomlEgressSecret{Ref: "defenseclaw://" + keyName, Env: keyName, Placement: placement, Header: header},
+		}}
+		modelHost := strconv.Quote(destination)
+		modelPort := `context.input.port == 443`
+		modelWhen := `context.input.host == ` + modelHost + ` && ` + modelPort
+		network.Policy += `@id("model_destination")
+permit (principal, action == Box::Action::"net:connect", resource)
+when { ` + modelWhen + ` };
+
+@id("model_request")
+permit (principal, action == Box::Action::"http:request", resource)
+when { ` + modelWhen + ` };
+
+`
 	}
 	encoded, err := toml.Marshal(config)
 	if err != nil {

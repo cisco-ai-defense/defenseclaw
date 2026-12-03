@@ -52,6 +52,12 @@ type HostNetworkSnapshot struct {
 // Effective the OpenShell proxy uses. Both address and subnet snapshots must
 // be non-nil, even when empty; a missing snapshot refuses.
 func CompileNetwork(eff *packs.Effective, ingressPort int, host HostNetworkSnapshot) (Network, error) {
+	return compileNetwork(eff, ingressPort, host, "")
+}
+
+// modelHost has its own request rule, so a general HTTP permit cannot be
+// mistaken for evidence that the model route was used.
+func compileNetwork(eff *packs.Effective, ingressPort int, host HostNetworkSnapshot, modelHost string) (Network, error) {
 	if err := Check(eff); err != nil {
 		return Network{}, err
 	}
@@ -226,8 +232,11 @@ func CompileNetwork(eff *packs.Effective, ingressPort int, host HostNetworkSnaps
 			if len(ports) > 0 {
 				add("allowed_destinations", "permit", netActions,
 					`(`+balancedOr(permits)+`) && (`+balancedOr(ports)+`)`)
-				add("allowed_requests", "permit", httpActions,
-					`(`+balancedOr(requests)+`) && (`+balancedOr(ports)+`)`)
+				requestWhen := `(` + balancedOr(requests) + `) && (` + balancedOr(ports) + `)`
+				if modelHost != "" {
+					requestWhen += ` && context.input.host != ` + strconv.Quote(modelHost)
+				}
+				add("allowed_requests", "permit", httpActions, requestWhen)
 			}
 		}
 	}
