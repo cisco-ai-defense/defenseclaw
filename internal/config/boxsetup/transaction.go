@@ -137,6 +137,57 @@ func writeJournal(path string, state journal) error {
 	return cfgtxn.WriteFileDurablePublished(path, append(raw, '\n'), 0o600, safefile.ProtectFile)
 }
 
+func exactJSONKeys(fields map[string]json.RawMessage, names ...string) bool {
+	if len(fields) != len(names) {
+		return false
+	}
+	for _, name := range names {
+		if _, ok := fields[name]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func exactJSONObject(raw []byte, names ...string) (map[string]json.RawMessage, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	start, err := decoder.Token()
+	if err != nil || start != json.Delim('{') {
+		return nil, errors.New("expected a JSON object")
+	}
+	fields := make(map[string]json.RawMessage, len(names))
+	for decoder.More() {
+		keyToken, err := decoder.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, ok := keyToken.(string)
+		if !ok {
+			return nil, errors.New("expected a JSON object key")
+		}
+		if _, duplicate := fields[key]; duplicate {
+			return nil, errors.New("duplicate JSON object key")
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return nil, err
+		}
+		fields[key] = value
+	}
+	end, err := decoder.Token()
+	if err != nil || end != json.Delim('}') {
+		return nil, errors.New("incomplete JSON object")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return nil, errors.New("JSON object has trailing data")
+	}
+	if !exactJSONKeys(fields, names...) {
+		return nil, errors.New("noncanonical or missing JSON object keys")
+	}
+	return fields, nil
+}
+
 func readJournal(path, configPath, sandboxDir string) (journal, bool, error) {
 	if err := safefile.ValidatePrivateFile(path); errors.Is(err, fs.ErrNotExist) {
 		return journal{}, false, nil
@@ -160,26 +211,21 @@ func readJournal(path, configPath, sandboxDir string) (journal, bool, error) {
 	// Unmarshalling into a struct alone turns omitted file and binary fields
 	// into zero values. Those zeros authorize deletion during restore, so a
 	// journal must contain the complete schema written by Apply.
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(state.Bytes, &fields); err != nil {
-		return journal{}, false, fmt.Errorf("box setup: unreadable recovery journal: %w", err)
+	journalFields := []string{"version", "config_path", "config_sha256", "config", "backup", "record", "generation",
+		"candidate", "backup_after", "record_after", "generation_after", "had_binary", "stage_dir", "extra"}
+	fields, err := exactJSONObject(state.Bytes, journalFields...)
+	if err != nil {
+		return journal{}, false, fmt.Errorf("box setup: recovery journal has invalid keys: %w", err)
 	}
-	for _, name := range []string{"version", "config_path", "config_sha256", "config", "backup", "record", "generation",
-		"candidate", "backup_after", "record_after", "generation_after", "had_binary", "stage_dir", "extra"} {
-		value, ok := fields[name]
-		if !ok || (name != "extra" && bytes.Equal(bytes.TrimSpace(value), []byte("null"))) {
+	for _, name := range journalFields {
+		if name != "extra" && bytes.Equal(bytes.TrimSpace(fields[name]), []byte("null")) {
 			return journal{}, false, errors.New("box setup: recovery journal is missing required state")
 		}
 	}
 	for _, name := range []string{"config", "backup", "record", "generation"} {
-		var saved map[string]json.RawMessage
-		if err := json.Unmarshal(fields[name], &saved); err != nil {
-			return journal{}, false, errors.New("box setup: recovery journal has invalid file state")
-		}
-		for _, field := range []string{"exists", "mode", "bytes"} {
-			if _, ok := saved[field]; !ok {
-				return journal{}, false, errors.New("box setup: recovery journal is missing required file state")
-			}
+		saved, err := exactJSONObject(fields[name], "exists", "mode", "bytes")
+		if err != nil {
+			return journal{}, false, fmt.Errorf("box setup: recovery journal has invalid file state: %w", err)
 		}
 		var exists bool
 		if bytes.Equal(bytes.TrimSpace(saved["exists"]), []byte("null")) || json.Unmarshal(saved["exists"], &exists) != nil {
@@ -198,6 +244,25 @@ func readJournal(path, configPath, sandboxDir string) (journal, bool, error) {
 			}
 		} else if mode != 0 || !bytes.Equal(bytes.TrimSpace(saved["bytes"]), []byte("null")) {
 			return journal{}, false, errors.New("box setup: recovery journal has invalid absent file state")
+		}
+	}
+	for _, item := range []struct {
+		name string
+		keys []string
+	}{
+		{"candidate", []string{"exists", "mode", "sha256"}},
+		{"backup_after", []string{"exists", "mode", "sha256"}},
+		{"record_after", []string{"exists", "mode", "sha256"}},
+		{"generation_after", []string{"counter", "previous_sha256", "reset"}},
+	} {
+		nested, err := exactJSONObject(fields[item.name], item.keys...)
+		if err != nil {
+			return journal{}, false, fmt.Errorf("box setup: recovery journal has invalid candidate state: %w", err)
+		}
+		for _, value := range nested {
+			if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+				return journal{}, false, errors.New("box setup: recovery journal has null candidate state")
+			}
 		}
 	}
 	var hadBinary bool

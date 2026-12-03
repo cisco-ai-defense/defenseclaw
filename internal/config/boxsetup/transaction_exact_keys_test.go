@@ -21,7 +21,9 @@ func TestBoxSetupRecoveryRejectsCaseVariantJournalKeys(t *testing.T) {
 		name, old, replacement string
 	}{
 		{"binary-state", `"had_binary":true`, `"had_binary":true,"Had_Binary":false`},
+		{"duplicate-binary-state", `"had_binary":true`, `"had_binary":true,"had_binary":false`},
 		{"saved-backup", `"backup":{"exists":true`, `"backup":{"exists":true,"Exists":false`},
+		{"duplicate-saved-backup", `"backup":{"exists":true`, `"backup":{"exists":true,"exists":false`},
 		{"saved-backup-mode", `"backup":{"exists":true,"mode":416`, `"backup":{"exists":true,"mode":416,"Mode":4095`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
