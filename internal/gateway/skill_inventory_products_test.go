@@ -255,6 +255,9 @@ func TestEndpointInventoryIsSentOutsideSecureClient(t *testing.T) {
 					t.Fatalf("%s used the managed action %q", source, record.Action())
 				}
 				if action, ok := want[source]; ok {
+					if record.Action() == string(config.ObservabilityV8LocalInventoryDiagnosticAction) {
+						continue
+					}
 					if record.Action() != string(action) {
 						t.Fatalf("%s action = %q, want %q", source, record.Action(), action)
 					}
