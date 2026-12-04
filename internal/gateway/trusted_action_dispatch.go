@@ -11223,7 +11223,13 @@ func wrapperExactTwinRequest(request trustedActionRequest) (trustedActionRequest
 	if !ok || rewritten == command {
 		return trustedActionRequest{}, false
 	}
-	return bashReadingRequest(request, command, rewritten), true
+	twin := bashReadingRequest(request, command, rewritten)
+	if (request.windowsShellDialect || request.windowsPowerShellReading != nil) && request.Input.DialectHint == "" {
+		// The hook's selected shell dialect must be selected again for the
+		// proved plain child, as it is for a direct call of that program.
+		twin.Input.DialectHint, twin.windowsPowerShellReading = selectWindowsShellDialectReading(twin.Input.Tool, rewritten, twin.Input)
+	}
+	return twin, true
 }
 
 // wrappedProgramRules are the rules that judge a program by its own words,
