@@ -3277,7 +3277,9 @@ class GuardrailConfig:
     detection_strategy: str = "regex_judge"  # regex_only | regex_judge | judge_first
     detection_strategy_prompt: str = ""  # per-direction override
     detection_strategy_completion: str = ""  # per-direction override
+    detection_strategy_tool_result: str = ""  # optional semantic mode for the tool-response endpoint
     detection_strategy_tool_call: str = ""  # per-direction override
+    semantic_tool_result_threshold: float | None = None
     effects_rules_tier: str = "restricted"  # restricted | full (effect block scope)
     secret_flow: SecretFlowConfig = field(default_factory=SecretFlowConfig)  # Secret flow tracking
     # Run full judge classification on content with no regex signal
@@ -6407,6 +6409,10 @@ def _config_to_dict(cfg: Config) -> dict[str, Any]:
         guardrail.pop("hook_fail_mode", None)
     if isinstance(guardrail, dict) and not guardrail.get("allow_private_upstreams"):
         guardrail.pop("allow_private_upstreams", None)
+    if not guardrail.get("detection_strategy_tool_result"):
+        guardrail.pop("detection_strategy_tool_result", None)
+    if guardrail.get("semantic_tool_result_threshold") is None:
+        guardrail.pop("semantic_tool_result_threshold", None)
     _strip_unset_levels(guardrail)
     _strip_empty_llm(guardrail, "llm")
     _strip_empty_llm(guardrail.get("judge"), "llm")
@@ -7872,7 +7878,9 @@ def _merge_guardrail(raw: dict[str, Any] | None, data_dir: str) -> GuardrailConf
         detection_strategy=raw.get("detection_strategy", "regex_judge"),
         detection_strategy_prompt=raw.get("detection_strategy_prompt", ""),
         detection_strategy_completion=raw.get("detection_strategy_completion", ""),
+        detection_strategy_tool_result=raw.get("detection_strategy_tool_result", ""),
         detection_strategy_tool_call=raw.get("detection_strategy_tool_call", ""),
+        semantic_tool_result_threshold=raw.get("semantic_tool_result_threshold"),
         effects_rules_tier=raw.get("effects_rules_tier", "restricted"),
         secret_flow=_merge_secret_flow(raw.get("secret_flow")),
         judge_sweep=raw.get("judge_sweep", True),

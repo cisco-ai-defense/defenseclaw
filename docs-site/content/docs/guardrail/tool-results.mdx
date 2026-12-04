@@ -66,3 +66,19 @@ On the alert-only agents, the output reaches the model in every pack. `defensecl
 
 - [Packs and rules](/docs/guardrail/rules)
 - [LLM judge](/docs/guardrail/llm-judge)
+
+## Local semantic detector
+
+On per-user Linux and macOS, start Wolf as the gateway user. The first start downloads the model.
+
+```bash
+defenseclaw guardrail semantic start
+```
+
+Leave it running and enable it from another terminal.
+
+```bash
+defenseclaw config set guardrail.detection_strategy_tool_result regex_and_semantic
+```
+
+This applies to `/api/v1/inspect/tool-response`. Use `semantic_only` to skip injection heuristics. To turn Wolf off, run `defenseclaw config unset guardrail.detection_strategy_tool_result`.

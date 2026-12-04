@@ -14675,6 +14675,64 @@ def _check_decision_model(cfg, r: _DoctorResult, *, live_health: dict | None = N
 
 
 
+def _check_semantic_tool_result_worker(cfg, r: _DoctorResult) -> None:
+    """Check the opted-in local detector socket without sending text."""
+    strategy = getattr(getattr(cfg, "guardrail", None), "detection_strategy_tool_result", "")
+    if strategy not in ("regex_and_semantic", "semantic_only") or _doctor_managed(cfg):
+        return
+
+    label = "Semantic tool-result worker"
+    check_id = "semantic_tool_result_worker"
+    unset = "defenseclaw config unset guardrail.detection_strategy_tool_result"
+    if sys.platform not in ("darwin", "linux"):
+        _emit(
+            "fail",
+            label,
+            f"unsupported on {sys.platform}",
+            r=r,
+            check_id=check_id,
+            reason_code="semantic_worker_unsupported_platform",
+            remediation=unset,
+        )
+        return
+
+    data_dir = _gateway_store_dir(cfg)
+    if not data_dir:
+        _emit(
+            "warn",
+            label,
+            "gateway data directory is unavailable",
+            r=r,
+            check_id=check_id,
+            reason_code="semantic_worker_store_unknown",
+            remediation="Verify that the gateway configuration is readable and names a valid data_dir",
+        )
+        return
+
+    path = Path(data_dir) / "semantic-detector.sock"
+    try:
+        info = path.lstat()
+        if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.geteuid():
+            raise OSError("expected a Unix socket owned by the current user")
+        with socket.socket(socket.AF_UNIX) as conn:
+            conn.settimeout(0.5)
+            conn.connect(str(path))
+    except OSError as exc:
+        _emit(
+            "fail",
+            label,
+            f"{path}: {exc}",
+            r=r,
+            check_id=check_id,
+            reason_code="semantic_worker_unreachable",
+            remediation=(
+                f"Start the worker with 'defenseclaw guardrail semantic start' or disable it with '{unset}'"
+            ),
+        )
+        return
+    _emit("pass", label, f"socket reachable at {path}", r=r, check_id=check_id)
+
+
 def _check_guardrail_cascade(cfg, r: _DoctorResult) -> None:
     """``Guardrail cascade`` row, only when guardrail.cascade is set at some
     scope. FAIL when the gateway found it invalid (the guardrail then decides
@@ -17654,6 +17712,7 @@ def doctor(
     _check_llm_api_key(cfg, r)
     _check_llm_reachable(cfg, r)
     _check_decision_model(cfg, r, live_health=sidecar_health)
+    _check_semantic_tool_result_worker(cfg, r)
     _check_guardrail_cascade(cfg, r)
     _check_private_upstream_refusals(cfg, r)
     if not _check_judge_running(sidecar_health, r):

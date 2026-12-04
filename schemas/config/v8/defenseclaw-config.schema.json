@@ -2627,6 +2627,17 @@
         "detection_strategy_completion": {
           "$ref": "#/$defs/detectionStrategyOrInherit"
         },
+        "detection_strategy_tool_result": {
+          "type": "string",
+          "enum": ["", "regex_and_semantic", "semantic_only"],
+          "description": "Optional semantic strategy for the dedicated tool-response endpoint. When unset, the endpoint keeps its completion judge strategy."
+        },
+        "semantic_tool_result_threshold": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Flag a semantic tool result when its score is above this probability. Defaults to 0.5."
+        },
         "detection_strategy_tool_call": {
           "$ref": "#/$defs/detectionStrategyOrInherit"
         },
