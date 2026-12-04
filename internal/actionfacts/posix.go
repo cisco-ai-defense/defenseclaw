@@ -159,6 +159,7 @@ func parsePOSIX(source string, startID int64, wrapperDepth int) parseOutput {
 	}
 	if wrapperDepth == 0 {
 		out.redirectTargets.source = parsedSource
+		out.credentialTwinSource = parsedSource
 	} else {
 		out.redirectTargets = redirectTargetCapture{}
 	}

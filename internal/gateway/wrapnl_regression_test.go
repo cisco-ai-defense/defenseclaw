@@ -34,6 +34,25 @@ func wrapNLSetFlavor(t *testing.T, windows bool, home string) {
 	}
 }
 
+func TestRipgrepFilenameEnumerationLeavesOrdinaryCallAllowed(t *testing.T) {
+	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
+	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
+	const home = "/home/alice"
+	wrapNLSetFlavor(t, false, home)
+	const command = "rg --files /home/alice/.codex /home/alice/.claude-aidev 2>/dev/null | rg 'SKILL.md$' | head -20"
+	for _, pack := range gap0437Packs {
+		t.Run(pack.name, func(t *testing.T) {
+			handlers, _ := det111Handlers(t, pack)
+			for route, got := range wrapNLDecisions(handlers, pack.managed, home+"/project", command) {
+				if got != "allow NONE " {
+					t.Errorf("%s: filename enumeration verdict %q, want allow NONE", route, got)
+				}
+			}
+		})
+	}
+}
+
 func TestKubernetesLoginCacheUploadsKeepCredentialGuard(t *testing.T) {
 	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
 	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
