@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	osuser "os/user"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -1268,23 +1269,55 @@ func copyModeLiteralHereString(text string) bool {
 	return rest == "" || strings.IndexByte("\n;&|)", rest[0]) >= 0
 }
 
-// plainStepUpWord accepts only one unquoted literal shell word. A parameter,
-// substitution, glob, quote, or other shell grammar needs its own path proof.
-func plainStepUpWord(word *syntax.Word) string {
-	if word == nil || len(word.Parts) != 1 {
+// plainStepUpWord accepts an unquoted literal or a bare HOME prefix with a
+// literal suffix. Other expansion, glob, and quoting need their own proof.
+func plainStepUpWord(word *syntax.Word, home string) string {
+	if word == nil || len(word.Parts) == 0 {
 		return ""
 	}
-	literal, ok := word.Parts[0].(*syntax.Lit)
-	if !ok || strings.ContainsAny(literal.Value, "*?[]{}") {
+	if len(word.Parts) == 1 {
+		literal, ok := word.Parts[0].(*syntax.Lit)
+		if !ok || strings.ContainsAny(literal.Value, "*?[]{}") {
+			return ""
+		}
+		return literal.Value
+	}
+	if len(word.Parts) != 2 || !filepath.IsAbs(home) || home == "/" {
 		return ""
 	}
-	return literal.Value
+	variable, ok := word.Parts[0].(*syntax.ParamExp)
+	if !ok || variable.Param == nil || variable.Param.Value != "HOME" ||
+		variable.Flags != nil || variable.Excl || variable.Length || variable.Width || variable.IsSet ||
+		variable.NestedParam != nil || variable.Index != nil || len(variable.Modifiers) != 0 ||
+		variable.Slice != nil || variable.Repl != nil || variable.Names != 0 || variable.Exp != nil {
+		return ""
+	}
+	suffix, ok := word.Parts[1].(*syntax.Lit)
+	if !ok || !strings.HasPrefix(suffix.Value, "/") || strings.ContainsAny(suffix.Value, "*?[]{}") {
+		return ""
+	}
+	return home + suffix.Value
+}
+
+// A single-quoted redirect word is a literal path even when it contains
+// characters that would expand outside quotes. Exact wrapper rewriting may
+// quote a formerly expanded HOME path before it reaches this proof.
+func plainStepUpRedirectWord(word *syntax.Word, home string) string {
+	if target := plainStepUpWord(word, home); target != "" {
+		return target
+	}
+	if word != nil && len(word.Parts) == 1 {
+		if quoted, ok := word.Parts[0].(*syntax.SglQuoted); ok && filepath.IsAbs(quoted.Value) {
+			return quoted.Value
+		}
+	}
+	return ""
 }
 
 // plainStepUpCallTarget proves the one path that a small, literal writer
 // opens. Its caller checks the complete shell shape, including a possible
-// preceding mkdir. A second target or any expansion refuses the proof.
-func plainStepUpCallTarget(stmt *syntax.Stmt) (program, target string) {
+// preceding mkdir. A second target or expansion other than bare HOME refuses.
+func plainStepUpCallTarget(stmt *syntax.Stmt, home string) (program, target string) {
 	if stmt == nil || stmt.Negated || stmt.Background || stmt.Coprocess || stmt.Disown {
 		return "", ""
 	}
@@ -1294,10 +1327,17 @@ func plainStepUpCallTarget(stmt *syntax.Stmt) (program, target string) {
 	}
 	argv := make([]string, len(call.Args))
 	for i, word := range call.Args {
-		argv[i] = plainStepUpWord(word)
+		argv[i] = plainStepUpWord(word, home)
 		if argv[i] == "" {
 			return "", ""
 		}
+	}
+	// The invoking shell opens an output redirect before running this static
+	// command. A missing parent stops the whole command, including a prefix
+	// utility such as env, before it can perform a write of its own.
+	if len(stmt.Redirs) == 1 &&
+		(stmt.Redirs[0].Op == syntax.RdrOut || stmt.Redirs[0].Op == syntax.AppOut) {
+		return "redirect", plainStepUpRedirectWord(stmt.Redirs[0].Word, home)
 	}
 	switch argv[0] {
 	case "truncate":
@@ -1312,11 +1352,6 @@ func plainStepUpCallTarget(stmt *syntax.Stmt) (program, target string) {
 		if len(argv) == 3 && len(stmt.Redirs) == 0 {
 			return argv[0], argv[2]
 		}
-	case "printf":
-		if len(stmt.Redirs) == 1 &&
-			(stmt.Redirs[0].Op == syntax.RdrOut || stmt.Redirs[0].Op == syntax.AppOut) {
-			return argv[0], plainStepUpWord(stmt.Redirs[0].Word)
-		}
 	case "mkdir":
 		if len(argv) == 3 && argv[1] == "-p" && len(stmt.Redirs) == 0 {
 			return argv[0], argv[2]
@@ -1329,9 +1364,12 @@ func plainStepUpCallTarget(stmt *syntax.Stmt) (program, target string) {
 // followed by that writer. The only compound form creates a plain directory
 // at the missing step before the writer opens its target. Neither form can
 // create a link at that step.
-func exactPlainStepUpWriterTarget(command string) (target, directory string) {
+func exactPlainStepUpWriterTarget(command, home string) (target, directory string) {
 	if command == "" || len(command) > 64<<10 {
 		return "", ""
+	}
+	if twin, exact := actionfacts.WrapperUnwrapExactTwin(command); exact && sameHomeStepUpWrapper(command, home) {
+		command = twin
 	}
 	file, ok := shellparse.Parse(command)
 	if !ok || len(file.Stmts) != 1 {
@@ -1341,7 +1379,7 @@ func exactPlainStepUpWriterTarget(command string) (target, directory string) {
 	if stmt.Negated || stmt.Background || stmt.Coprocess || stmt.Disown {
 		return "", ""
 	}
-	if program, writeTarget := plainStepUpCallTarget(stmt); writeTarget != "" && program != "mkdir" {
+	if program, writeTarget := plainStepUpCallTarget(stmt, home); writeTarget != "" && program != "mkdir" {
 		if !hookpaths.DotDotWalkWithinBound(writeTarget) {
 			return "", ""
 		}
@@ -1354,11 +1392,11 @@ func exactPlainStepUpWriterTarget(command string) (target, directory string) {
 	if !ok || compound.Op != syntax.AndStmt {
 		return "", ""
 	}
-	program, directory := plainStepUpCallTarget(compound.X)
+	program, directory := plainStepUpCallTarget(compound.X, home)
 	if program != "mkdir" || !filepath.IsAbs(directory) {
 		return "", ""
 	}
-	program, target = plainStepUpCallTarget(compound.Y)
+	program, target = plainStepUpCallTarget(compound.Y, home)
 	if program == "" || program == "mkdir" {
 		return "", ""
 	}
@@ -1377,6 +1415,169 @@ func exactPlainStepUpWriterTarget(command string) (target, directory string) {
 	return target, directory
 }
 
+// sameHomeStepUpWrapper is stricter than argv parity: a wrapper that changes
+// HOME can make the child's $HOME path differ from the caller's active home.
+func sameHomeStepUpWrapper(command, home string) bool {
+	file, ok := shellparse.Parse(command)
+	if !ok || len(file.Stmts) != 1 {
+		return false
+	}
+	call, ok := file.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Assigns) != 0 {
+		return false
+	}
+	words := make([]string, len(call.Args))
+	for i, arg := range call.Args {
+		words[i] = plainStepUpWord(arg, home)
+		if words[i] == "" {
+			return false
+		}
+	}
+	for i, word := range words {
+		if strings.HasPrefix(word, "HOME=") || strings.HasPrefix(word, "--unset=HOME") ||
+			word == "-uHOME" || path.Base(word) == "sudo" || path.Base(word) == "runuser" {
+			return false
+		}
+		if i > 0 && path.Base(words[i-1]) == "env" && (word == "-i" || word == "--ignore-environment") ||
+			i > 0 && (words[i-1] == "-u" || words[i-1] == "--unset") && word == "HOME" {
+			return false
+		}
+	}
+	return true
+}
+
+// missingPlainStepUpPrefix proves that a single writer cannot reach its target:
+// a real, link-free path prefix is missing before the first parent step. An
+// unreadable path or a link never supplies this proof.
+func missingPlainStepUpPrefix(raw, home string) bool {
+	if !filepath.IsAbs(home) || home != filepath.Clean(home) ||
+		!strings.HasPrefix(raw, home+"/") || !strings.Contains(raw, "/../") {
+		return false
+	}
+	prefix := ""
+	checked := 0
+	for _, segment := range strings.Split(strings.TrimPrefix(raw, "/"), "/") {
+		if segment == ".." {
+			return false
+		}
+		if segment == "" || segment == "." || checked >= 32 {
+			return false
+		}
+		prefix += "/" + segment
+		checked++
+		info, err := hookpaths.Lstat(prefix)
+		if err != nil {
+			return hookpaths.NotExist(err)
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+	}
+	return false
+}
+
+// A missing step can prove that an ordinary write cannot reach its target.
+// It cannot turn a statically named hook file or active state file into an
+// ordinary target: those names have their own protected-target proof even
+// when this gateway cannot inspect every parent directory on the caller's
+// machine.
+func missingStepNamesHookOrState(target, cwd, home string) bool {
+	if hookpaths.LexicalActiveStatePath(target, home) {
+		return true
+	}
+	return newAgentHookConfigGuard(cwd, home).format(target) != ""
+}
+
+// unresolvedOtherHomeTildeReleaseReading keeps the release judgment for one
+// literal truncate target whose ~name/.. prefix the gateway cannot place.
+// A failed account lookup proves no absence: it only means this gateway has
+// no account-home placement. Positive client evidence and every known
+// protected path shape still take the normal protected-write reading.
+func unresolvedOtherHomeTildeReleaseReading(request trustedActionRequest, facts actionfacts.Facts) bool {
+	command, ok := trustedBashCommandInput(request.Input)
+	if runtime.GOOS == "windows" || request.ShellStartup != nil || request.SkipLocalFilesystemResolution ||
+		request.guestProtectedWriteCommand != "" || !filepath.IsAbs(facts.ActiveHome) {
+		return false
+	}
+	if request.ResolvedWriteTargets[hookpaths.TruncatedKey] == "1" ||
+		request.ResolvedWriteTargets[hookpaths.BudgetKey] == "1" ||
+		request.ResolvedWriteTargets[hookpaths.DotDotWalkUnresolvedKey] == "1" {
+		return false
+	}
+	if !ok || len(command) > 64<<10 || !strings.Contains(command, "~") ||
+		!strings.Contains(command, "/../") {
+		return false
+	}
+	if child, exact := actionfacts.WrapperUnwrapExactTwin(command); exact {
+		if !sameHomeStepUpWrapper(command, facts.ActiveHome) {
+			return false
+		}
+		command = child
+	}
+	file, ok := shellparse.Parse(command)
+	if !ok || len(file.Stmts) != 1 || len(file.Stmts[0].Redirs) != 0 {
+		return false
+	}
+	call, ok := file.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Assigns) != 0 || len(call.Args) != 3 ||
+		plainStepUpWord(call.Args[0], facts.ActiveHome) != "truncate" ||
+		plainStepUpWord(call.Args[1], facts.ActiveHome) != "-s0" {
+		return false
+	}
+	target := plainStepUpWord(call.Args[2], facts.ActiveHome)
+	prefix, rest, slash := strings.Cut(target, "/../")
+	if !slash || !strings.HasPrefix(prefix, "~") || strings.Contains(prefix, "/") ||
+		rest == "" || strings.ContainsAny(rest, "*?[]{}") {
+		return false
+	}
+	name := strings.TrimPrefix(prefix, "~")
+	if name == "" || name == "." || name == ".." ||
+		strings.EqualFold(name, filepath.Base(facts.ActiveHome)) {
+		return false
+	}
+	if _, err := osuser.Lookup(name); err == nil {
+		return false
+	}
+	if filepath.IsAbs(request.Input.CWD) {
+		if _, err := hookpaths.Lstat(filepath.Join(request.Input.CWD, prefix)); !hookpaths.NotExist(err) {
+			return false
+		}
+	}
+	candidate := filepath.Clean(filepath.Join(filepath.Dir(facts.ActiveHome), name, "..", rest))
+	if !pathWithin(candidate, facts.ActiveHome) ||
+		matchesSSHDirectoryCandidate(candidate) ||
+		hookpaths.ProtectedSSHReach(candidate, facts.ActiveHome, request.targetMemo) != hookpaths.GradeNone ||
+		missingStepNamesHookOrState(candidate, request.Input.CWD, facts.ActiveHome) {
+		return false
+	}
+	for _, set := range effectrules.AllSets {
+		if effectrules.KnownPathReaches(candidate, facts.ActiveHome, effects.FlavorPOSIX, set) {
+			return false
+		}
+	}
+	for operand, resolved := range request.ResolvedWriteTargets {
+		// The client map also carries metadata for the home, working folder,
+		// and unrelated reads. Only this sole writer's operand can prove its
+		// target reached a protected file.
+		if filepath.Base(operand) != filepath.Base(target) {
+			continue
+		}
+		if !filepath.IsAbs(resolved) {
+			continue
+		}
+		if hookpaths.ProtectedSSHReach(resolved, facts.ActiveHome, request.targetMemo) != hookpaths.GradeNone ||
+			missingStepNamesHookOrState(resolved, request.Input.CWD, facts.ActiveHome) {
+			return false
+		}
+		for _, set := range effectrules.AllSets {
+			if effectrules.KnownPathReaches(resolved, facts.ActiveHome, effects.FlavorPOSIX, set) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, facts actionfacts.Facts) bool {
 	// The link proof places the links of the call by the hook's folder (its own
 	// walk of the command); a write after a cd is judged by the other readers
@@ -1390,6 +1591,9 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 		return false
 	}
 	if facts.ActiveHome == "" || !filepath.IsAbs(facts.ActiveHome) {
+		return false
+	}
+	if unresolvedOtherHomeTildeReleaseReading(request, facts) {
 		return false
 	}
 	// One list for the path, hard-link and missing-final-file checks, the
@@ -1588,7 +1792,7 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 	}
 	plainStepUpTarget, plainStepUpDirectory := "", ""
 	if command, ok := trustedBashCommandInput(request.Input); ok {
-		plainStepUpTarget, plainStepUpDirectory = exactPlainStepUpWriterTarget(command)
+		plainStepUpTarget, plainStepUpDirectory = exactPlainStepUpWriterTarget(command, facts.ActiveHome)
 	}
 	cannotResolveLocally := request.ProtectedHomeHook || request.SkipLocalFilesystemResolution
 	// Judge the Linux guest's root and same-command links in its own
@@ -1998,6 +2202,19 @@ func trustedExistingAuthorizedKeysSymlinkWrite(request trustedActionRequest, fac
 		// file that the redirect would create is covered as well.
 		resolved, ok := hookpaths.ResolveWriteTarget(walked)
 		resolved = windowsWalkResult(resolved)
+		if !ok && !cannotResolveLocally && request.ShellStartup == nil &&
+			plainStepUpTarget != "" && walked == plainStepUpTarget &&
+			links.Known() && !links.HasAliases() &&
+			missingPlainStepUpPrefix(walked, facts.ActiveHome) {
+			clean := filepath.Clean(walked)
+			if !isProtected(clean) && !matchesSSHDirectoryCandidate(clean) &&
+				hookpaths.ProtectedSSHReach(clean, facts.ActiveHome, request.targetMemo) == hookpaths.GradeNone {
+				if missingStepNamesHookOrState(clean, clientCWD, facts.ActiveHome) {
+					return confirmed()
+				}
+				return false
+			}
+		}
 		if !ok && !cannotResolveLocally && plainStepUpDirectory != "" &&
 			walked == plainStepUpDirectory && links.Known() && !links.HasAliases() {
 			// mkdir -p on an existing dangling link fails before the writer

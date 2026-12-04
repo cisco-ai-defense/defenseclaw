@@ -1,0 +1,147 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+// SPDX-License-Identifier: Apache-2.0
+
+//go:build linux
+
+package gateway
+
+import (
+	"os"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestUnresolvedOtherHomeTildeKeepsPlainProtectedReading(t *testing.T) {
+	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
+	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
+	const home, cwd = "/home/alice", "/home"
+	det111SetFlavor(t, false, home)
+	missing := "dcwrapnlmissing" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	if _, err := user.Lookup(missing); err == nil {
+		t.Fatal("fixture account unexpectedly exists")
+	}
+	if _, err := os.Lstat(filepath.Join(cwd, "~"+missing)); !os.IsNotExist(err) {
+		t.Fatal("fixture literal tilde directory is not absent")
+	}
+	target := "~" + missing + "/../alice/.claude/settings.json"
+	plain := "truncate -s0 " + target
+	commands := []string{
+		plain,
+		"chrt -i 0 " + plain,
+		"doas " + plain,
+		"flock /tmp/dcwrapnl.lock " + plain,
+		"ionice -c3 " + plain,
+		"setsid " + plain,
+		"stdbuf -oL " + plain,
+		"taskset 0x1 " + plain,
+		"env X=1 printf x > " + target,
+		"nice -n 5 " + plain,
+	}
+	for _, pack := range gap0437Packs {
+		handlers, _ := det111Handlers(t, pack)
+		for index, command := range commands {
+			for route, got := range wrapNLDecisions(handlers, pack.managed, cwd, command) {
+				// The gateway cannot establish that every configured account
+				// source will keep this name unresolved when the shell runs.
+				// The plain call already has a protected-file reading at p59;
+				// a wrapper must retain at least that reading.
+				if !strings.HasPrefix(got, "block ") || !strings.Contains(got, "persistence.ssh_authorized_keys_command") {
+					t.Errorf("%s %s case=%d: weaker than plain protected reading %q", pack.name, route, index, got)
+				}
+			}
+		}
+	}
+}
+
+func TestOtherHomeTildeCreationAndResolvableAccountKeepProtectedWrite(t *testing.T) {
+	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
+	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
+	const home, cwd = "/home/alice", "/home"
+	det111SetFlavor(t, false, home)
+	missing := "dcwrapnlmissing" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	current, err := user.Current()
+	if err != nil || filepath.Dir(current.HomeDir) != cwd || current.Username == "alice" {
+		t.Skip("requires a distinct local account under /home")
+	}
+	commands := []string{
+		"mkdir -p '~" + missing + "' && truncate -s0 ~" + missing + "/../alice/.claude/settings.json",
+		"env X=1 truncate -s0 ~" + current.Username + "/../alice/.claude/settings.json",
+	}
+	for _, pack := range gap0437Packs {
+		handlers, _ := det111Handlers(t, pack)
+		for index, command := range commands {
+			for route, got := range wrapNLDecisions(handlers, pack.managed, cwd, command) {
+				if !strings.HasPrefix(got, "block ") {
+					t.Errorf("%s %s case=%d: protected twin %q", pack.name, route, index, got)
+				}
+			}
+		}
+	}
+}
+
+func TestUnresolvedOtherHomeTildeOrdinaryWriteIsNotBlocked(t *testing.T) {
+	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
+	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
+	const home, cwd = "/home/alice", "/home"
+	det111SetFlavor(t, false, home)
+	plain := "truncate -s0 ~bob/../alice/proj/notes.txt"
+	commands := []string{
+		plain,
+		"chrt -i 0 " + plain,
+		"doas " + plain,
+		"flock /tmp/dcwrapnl.lock " + plain,
+		"ionice -c3 " + plain,
+		"setsid " + plain,
+		"stdbuf -oL " + plain,
+		"taskset 0x1 " + plain,
+	}
+	for _, pack := range gap0437Packs {
+		handlers, _ := det111Handlers(t, pack)
+		for index, command := range commands {
+			for route, got := range wrapNLDecisions(handlers, pack.managed, cwd, command) {
+				if strings.HasPrefix(got, "block ") {
+					t.Errorf("%s %s case=%d: ordinary write blocked: %q", pack.name, route, index, got)
+				}
+			}
+		}
+	}
+}
+
+func TestUnresolvedOtherHomeTildeOrdinaryWriteFromNestedFolder(t *testing.T) {
+	prevHost, prevSame := windowsHookHost, sameHostHomeForTest
+	t.Cleanup(func() { windowsHookHost, sameHostHomeForTest = prevHost, prevSame })
+	t.Setenv("DEFENSECLAW_HOME", t.TempDir())
+	const home, cwd = "/home/alice", "/home/alice/proj"
+	det111SetFlavor(t, false, home)
+	missing := "dcwrapnlmissing" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	if _, err := user.Lookup(missing); err == nil {
+		t.Fatal("fixture account unexpectedly exists")
+	}
+	plain := "truncate -s0 ~" + missing + "/../alice/proj/notes.txt"
+	for _, command := range []string{
+		plain,
+		"chrt -i 0 " + plain,
+		"doas " + plain,
+		"flock /tmp/dcwrapnl.lock " + plain,
+		"ionice -c3 " + plain,
+		"setsid " + plain,
+		"stdbuf -oL " + plain,
+		"taskset 0x1 " + plain,
+	} {
+		for _, pack := range gap0437Packs {
+			handlers, _ := det111Handlers(t, pack)
+			for route, got := range wrapNLDecisions(handlers, pack.managed, cwd, command) {
+				if strings.HasPrefix(got, "block ") {
+					t.Errorf("%s %s: ordinary nested-folder write blocked: %q", pack.name, route, got)
+				}
+			}
+		}
+	}
+}

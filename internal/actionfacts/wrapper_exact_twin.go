@@ -41,6 +41,20 @@ func WrapperUnwrapExactTwin(command string) (twin string, ok bool) {
 	if !parsed {
 		return "", false
 	}
+	// The invoking shell opens a static output redirect before it starts the
+	// program. That target keeps its plain reading even when an external
+	// wrapper runs echo or printf rather than the shell builtin. A pipeline
+	// without a redirect still needs the program's own output proof.
+	var redirectedOutput *syntax.CallExpr
+	if len(file.Stmts) == 1 {
+		stmt := file.Stmts[0]
+		if call, direct := stmt.Cmd.(*syntax.CallExpr); direct && !stmt.Background &&
+			len(stmt.Redirs) == 1 &&
+			(stmt.Redirs[0].Op == syntax.RdrOut || stmt.Redirs[0].Op == syntax.AppOut) &&
+			!projectPOSIXWord(stmt.Redirs[0].Word).Expands {
+			redirectedOutput = call
+		}
+	}
 	// A top-level function declaration can replace a later bare wrapper
 	// name. Calls inside function bodies may run after every declaration,
 	// regardless of their textual position.
@@ -127,7 +141,7 @@ func WrapperUnwrapExactTwin(command string) (twin string, ok bool) {
 			return true
 		}
 		child := commandProgram(projectPOSIXWord(call.Args[index]).Value)
-		if (child == "echo" || child == "printf") && slices.ContainsFunc(call.Args[:index], func(word *syntax.Word) bool {
+		if (child == "echo" || child == "printf") && redirectedOutput != call && slices.ContainsFunc(call.Args[:index], func(word *syntax.Word) bool {
 			name := wrapperProgramName(projectPOSIXWord(word).Value)
 			return prefixWrapperPrograms[name] && name != "command"
 		}) {

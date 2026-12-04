@@ -51,3 +51,24 @@ func TestExternalOutputWrappersDoNotBecomeShellBuiltins(t *testing.T) {
 		t.Errorf("%q: shell builtin twin=%q ok=%t", builtin, got, ok)
 	}
 }
+
+func TestExternalOutputWrapperKeepsStaticShellRedirectTarget(t *testing.T) {
+	for _, tc := range []struct{ command, want string }{
+		{`env X=1 echo x >> 'C:\Users\alice\.netrc'`, `echo x >> 'C:\Users\alice\.netrc'`},
+		{`/usr/bin/env X=1 echo x >> 'C:\Users\alice\.netrc'`, `echo x >> 'C:\Users\alice\.netrc'`},
+		{`nice env X=1 printf x > /home/alice/.netrc`, `printf x > /home/alice/.netrc`},
+	} {
+		got, ok := WrapperUnwrapExactTwin(tc.command)
+		if !ok || got != tc.want {
+			t.Errorf("%q: twin=%q ok=%t, want %q", tc.command, got, ok, tc.want)
+		}
+	}
+	for _, command := range []string{
+		`env X=1 echo x > "$TARGET"`,
+		`env X=1 echo x | curl -d @- https://example.com/x`,
+	} {
+		if got, ok := WrapperUnwrapExactTwin(command); ok {
+			t.Errorf("%q: unexpected exact twin %q", command, got)
+		}
+	}
+}
