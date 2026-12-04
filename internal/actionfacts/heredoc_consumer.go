@@ -580,12 +580,38 @@ func hereDocParse(words []string, static []bool, from int, builtin string) (oper
 	return operands, options, groups, unknown
 }
 
+// hereDocInertBuiltins are the builtins of shellBuiltinNames that readCall
+// has no case for and that bind nothing a consumer word is looked up
+// through: they write no variable an operand names, no function, alias,
+// hash, command or builtin table, load nothing and run no stored code.
+// Every other builtin readCall has no case for (the zsh declarations
+// integer, float and private, vared, getln, zparseopts, zstyle, zformat,
+// zregexparse, autoload, functions, zmodload, disable, emulate, sched, fc,
+// ...) makes a later consumer the unknown tier, never data: a builtin is
+// read option by option, known to bind nothing, or unknown
+// (rel-1-0-10:GAP-1019, the GAP-0978 follow-up). stat, getcap and setcap are
+// zsh builtins only after a zmodload, which is itself unknown; otherwise
+// they are the programs of that name. log only lists logins.
+var hereDocInertBuiltins = map[string]bool{
+	":": true, "test": true, "echo": true, "true": true, "false": true,
+	"cd": true, "chdir": true, "pwd": true, "pushd": true, "popd": true, "dirs": true,
+	"exit": true, "bye": true, "logout": true, "return": true, "break": true, "continue": true,
+	"shift": true, "times": true, "umask": true, "ulimit": true, "limit": true, "unlimit": true,
+	"bg": true, "fg": true, "jobs": true, "kill": true, "disown": true, "suspend": true,
+	"caller": true, "help": true, "type": true, "whence": true, "where": true, "which": true,
+	"shopt": true, "setopt": true, "unsetopt": true, "unalias": true, "rehash": true, "exec": true,
+	"ttyctl": true, "echotc": true, "echoti": true, "log": true,
+	"stat": true, "getcap": true, "setcap": true,
+}
+
 // readCall adds what a call changes: a variable that controls command
 // lookup (printf -v, read, mapfile, getopts, unset, let, wait -p, a
 // declaration), the function, alias, hash and enable tables, the code of
 // eval and trap, and every name for a sourced file, enable -f or a command
-// word made at run time. The words are read as the shell reads them: past
-// the command and builtin prefixes, attached option values included.
+// word made at run time, and the unknown tier for any other builtin that is
+// not known to bind nothing (hereDocInertBuiltins). The words are read as
+// the shell reads them: past the command, builtin, noglob and nocorrect
+// prefixes, attached option values included.
 func (b *hereDocBindings) readCall(call *syntax.CallExpr, depth int) {
 	if len(call.Args) == 0 {
 		return
@@ -596,10 +622,20 @@ func (b *hereDocBindings) readCall(call *syntax.CallExpr, depth int) {
 		words[index], static[index] = simpleStaticWord(arg, nil)
 	}
 	at := 0
-	for at < len(words) && static[at] && (words[at] == "builtin" || words[at] == "command") {
-		at++
-		for at < len(words) && static[at] && strings.HasPrefix(words[at], "-") {
+prefixes:
+	for at < len(words) && static[at] {
+		switch words[at] {
+		case "builtin", "command":
 			at++
+			for at < len(words) && static[at] && strings.HasPrefix(words[at], "-") {
+				at++
+			}
+		case "noglob", "nocorrect", "-":
+			// The zsh precommand modifiers that take no option: the
+			// command after them is the one read (rel-1-0-10:GAP-1019).
+			at++
+		default:
+			break prefixes
 		}
 	}
 	if at >= len(words) {
@@ -747,6 +783,21 @@ func (b *hereDocBindings) readCall(call *syntax.CallExpr, depth int) {
 		}
 	case ".", "source":
 		b.unresolved = true
+	case "print", "set":
+		// zsh print -v NAME writes NAME, and set -A NAME (or +A) writes the
+		// array NAME: an option group before the first operand with that
+		// letter is unresolved (rel-1-0-10:GAP-1019). Plain print and set
+		// write no name.
+		letter := map[string]byte{"print": 'v', "set": 'A'}[words[at]]
+		for index := at + 1; index < len(words) && static[index] && words[index] != "--"; index++ {
+			word := words[index]
+			if len(word) < 2 || word[0] != '-' && (word[0] != '+' || words[at] != "set") {
+				break
+			}
+			if strings.IndexByte(word[1:], letter) >= 0 {
+				b.unresolved = true
+			}
+		}
 	case "eval", "trap":
 		code := words[at+1:]
 		if words[at] == "trap" {
@@ -762,6 +813,13 @@ func (b *hereDocBindings) readCall(call *syntax.CallExpr, depth int) {
 			return
 		}
 		b.read(file, depth+1)
+	default:
+		if ShellBuiltin(words[at]) && !hereDocInertBuiltins[words[at]] {
+			// A builtin read neither option by option nor known to bind
+			// nothing may write any name or table, or run code: unknown,
+			// never data (rel-1-0-10:GAP-1019).
+			b.unresolved = true
+		}
 	}
 }
 

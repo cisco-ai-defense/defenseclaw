@@ -1,19 +1,19 @@
 import { OS_IDS, supportMatrix } from '@/data/support-matrix';
 import styles from './support-matrix.module.css';
 
-// Operating systems and architectures, and where each edition was verified.
+// Operating systems and architectures, and the package of each edition.
 export function PlatformTable() {
   return (
     <div className={`not-prose ${styles.matrix}`}>
       <div className={styles.tableWrapAlways}>
         <table className={styles.table}>
-          <caption className={styles.srOnly}>Platforms and where each edition was verified</caption>
+          <caption className={styles.srOnly}>Platforms, architectures and the package of each edition</caption>
           <thead>
             <tr>
               <th scope="col">OS</th>
               <th scope="col">Architectures</th>
-              <th scope="col">Open source verified on</th>
-              <th scope="col">Enterprise verified on</th>
+              <th scope="col">Open source runs on</th>
+              <th scope="col">Enterprise package</th>
             </tr>
           </thead>
           <tbody>
@@ -23,8 +23,8 @@ export function PlatformTable() {
                 <tr key={os}>
                   <th scope="row">{p.label}</th>
                   <td>{p.arch}</td>
-                  <td>{p.certifiedOn}</td>
-                  <td>{p.enterpriseCertifiedOn}</td>
+                  <td>{p.ossRunsOn}</td>
+                  <td>{p.enterprisePackage}</td>
                 </tr>
               );
             })}

@@ -201,8 +201,16 @@ func TestCheckpointWALIfLargeTrimsAnIdleOversizedFile(t *testing.T) {
 // store is never quiet for a whole pass. The file is still trimmed once the
 // log in use is short and copied.
 func TestCheckpointWALIfLargeTrimsAnOversizedFileUnderATrickleOfWrites(t *testing.T) {
-	store, cleanup := newTestStore(t)
-	defer cleanup()
+	// The WAL it sizes is the one the migrations leave behind, so the store
+	// replays them (GAP-0964).
+	store, err := NewStore(realMigrationPath(filepath.Join(t.TempDir(), "test.db")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
 	ctx := context.Background()
 	logWALGuardEvents(t, store, 200)
 	grown := walFileSize(t, store)
@@ -777,21 +785,33 @@ func TestGAP0245IntermediateEmergencyCopyRestartsWAL(t *testing.T) {
 	t.Cleanup(func() { walFrameBytes = originalFrameBytes })
 	writeDuringEveryCopy(t, store)
 	originalPhase := walWriterPhaseHook
-	walWriterPhaseHook = func(context.Context) { time.Sleep(450 * time.Millisecond) }
+	// Longer than the ordinary hold, with room inside the 470 ms emergency hold
+	// for the lock and the copy itself under -race (450 ms left 20 ms).
+	walWriterPhaseHook = func(context.Context) { time.Sleep(3 * walCatchUpCap) }
 	t.Cleanup(func() { walWriterPhaseHook = originalPhase })
-	for attempt := 0; attempt < 2; attempt++ {
+	// A slow pass can bring the log to its end in its settle rounds; SQLite
+	// then starts it again short, and the next pass rightly measures it under
+	// the emergency arm and holds the writer for the ordinary 100 ms only.
+	// Only a pass that took the emergency hold tests the emergency copy, so
+	// after any other pass the backlog is written again and the pass retried.
+	var passes []WALCheckpoint
+	for attempt := 0; attempt < 4; attempt++ {
+		if attempt > 0 && passes[attempt-1].HoldCap != walEmergencyCatchUpCap {
+			logWALGuardEvents(t, store, 200)
+		}
 		pass, err := store.CheckpointWALIfLarge(context.Background(), 0, testWALWriterBudget)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if pass.Restarted {
+		if pass.HoldCap == walEmergencyCatchUpCap && pass.Restarted {
 			if !pass.Bounded || pass.WriterDeferred || pass.WriterHeld >= 500*time.Millisecond {
 				t.Fatalf("intermediate emergency copy exceeded the writer bound: %+v", pass)
 			}
 			return
 		}
+		passes = append(passes, pass)
 	}
-	t.Fatal("intermediate emergency copy did not restart the WAL")
+	t.Fatalf("no emergency hold restarted the WAL: %+v", passes)
 }
 
 // The bounded catch-up still gives the writer back at walCatchUpCap: a

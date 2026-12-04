@@ -42,6 +42,10 @@ type parseOutput struct {
 	// windowsDescriptorCopy records an exact N>&1 in a Windows parse, which
 	// keeps a pipeline partial (windowsValidatePipelineAuthority).
 	windowsDescriptorCopy bool
+	// windowsStatementSemicolon records that a single ; joined statements in
+	// a Windows parse. It reads like a line break (rel-1-0-10:GAP-0446)
+	// except next to a script call: windowsKeepScriptCallAfterSemicolonPartial.
+	windowsStatementSemicolon bool
 	// windowsHookHost is Input.WindowsHookHost of the reading of the call
 	// itself: a POSIX shell on a Windows hook host (Git Bash, the Claude Code
 	// Bash tool) runs the native sc.exe (rel-1-0-10:GAP-1656).
@@ -340,7 +344,7 @@ func (o parseOutput) factsWithWindowsShellCWD(tool, cwd, activeHome string, wind
 		Network:         network,
 		DataFlows:       cloneSlice(o.dataFlows),
 		Artifacts:       artifacts,
-		credentialPaths: resolveCredentialPathReads(o.credentialWords, cwd, activeHome, commands, paths),
+		credentialPaths: lazyCredentialPathReads(o.credentialWords, cwd, activeHome, commands, paths),
 	}
 }
 

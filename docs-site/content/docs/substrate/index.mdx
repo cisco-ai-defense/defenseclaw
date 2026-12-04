@@ -1,19 +1,194 @@
 ---
-title: Agents in the cloud with Agent Substrate
-description: How DefenseClaw protects coding agents that run as Agent Substrate actors on Kubernetes, interactive or unattended, and how that differs from OpenShell sandboxes on your own machine.
+title: How Agent Substrate works
+description: Learn where DefenseClaw runs in an Agent Substrate cluster, how it checks tool calls, model calls and web requests, and how identity and policy fit.
 keywords:
   - Agent Substrate
   - ate.dev
-  - cloud agent sandbox
-  - DefenseClaw substrate
+  - Agent Substrate architecture
+  - DefenseClaw egress callout
+  - actor JWT
   - unattended coding agents
 ---
 
-[Agent Substrate](https://ate.dev) is an open-source runtime, a CNCF sandbox project, for running agents on Kubernetes. Each agent is an **actor**: a container in its own gVisor sandbox or microVM. When an actor is idle, Substrate saves its memory and files and frees the machine. It brings the actor back in under a second on any machine in the cluster.
+[Agent Substrate](https://ate.dev) is an open-source runtime, a CNCF sandbox project, for running agents on Kubernetes. Each agent is an **actor**: a container in its own gVisor sandbox or microVM. An idle actor is suspended, its memory and files are saved, and it resumes on any machine in the cluster. Actors belong to an **atespace**, Agent Substrate's own name for the group an actor is created in. Substrate decides per atespace who may create and edit actors, and DefenseClaw's launcher creates agents only in the atespaces you list for it.
 
-DefenseClaw protects an agent in an actor the way it protects one in an [OpenShell sandbox](/docs/sandboxes): every tool call, every model request and every site the agent reaches is checked. The difference is **where the agent runs**.
+DefenseClaw adds the checks. Every tool call, every model request and every site the agent reaches is checked, each agent has a verified identity and its own network allow list, and asks and approvals work as on a laptop.
 
-DefenseClaw 1.0.10 supports Agent Substrate `1.0.x` (supported range `>=1.0.0 <1.1.0`) on Kubernetes 1.34 or later.
+**Preview.** Agent Substrate support is Preview in both the open-source and the enterprise edition ([support matrix](/docs/support-matrix)): it works, and details may change. DefenseClaw supports Agent Substrate `1.0.x` (`>=1.0.0 <1.1.0`) on Kubernetes 1.34 or later. To set it up, go to [Where to start](#where-to-start).
+
+## The whole picture
+
+<SubstrateMap />
+
+Read it from the top. You start an agent from your laptop and the gateway creates it in Substrate. From then on, everything the agent does leaves its sandbox through Substrate's egress gateway: hooks and model calls go to the DefenseClaw gateway, and the callout checks every other request. Before the agent first runs, the controller decides which hosts it may reach at all.
+
+## Where DefenseClaw runs
+
+DefenseClaw doesn't run inside the agent's sandbox. It runs next to Substrate in the cluster, in its own namespace, and the agent reaches it through Substrate's egress gateway. This mirrors OpenShell, where DefenseClaw stays on the host and the sandbox calls out to it.
+
+Separately, the controller decides what each agent may reach at all:
+
+| Part | What it does |
+|---|---|
+| **Gateway, actor listener** | The same checks as on a laptop: tool-call hooks, model request and reply guardrails, MCP and skill checks, asks. A Deployment with an autoscaler (at least two replicas). Its Service `defenseclaw-actor` is the only DefenseClaw host in an actor's allow list |
+| **Gateway, admin listener** | Serves the launcher and the fleet view. Its Service `defenseclaw-admin` is never in an allow list, so an actor cannot reach it |
+| **Gateway leader** | One replica holds a lease and the store volume. It keeps the state that has to survive across stateless calls |
+| **Controller** | Watches agents through Substrate's API. Before an agent first runs, it writes the agent's network allow list (`EgressPolicy`) from its DefenseClaw profile. It also checks templates and handles suspend, resume, fork, idle suspend and drift |
+| **Egress callout** | Plugged into Substrate's egress gateway. It sees each web request the agent makes (method, address, headers, and for MCP calls the body) and can refuse it: block lists, data in URLs and headers, sites that need an ask |
+| **Kit in the image** | A small hook binary and a terminal relay, plus the agent's hook settings. It holds no keys and no policy |
+
+## A tool call
+
+<Sequence
+  caption="Claude Code asks DefenseClaw before running a command. The hook sends a placeholder header; Substrate's egress gateway replaces it with a short-lived token that names the agent, so the agent can't pretend to be another one and holds nothing worth stealing."
+  participants={[
+    { id: 'a', label: 'Agent and hook', kind: 'agent', note: "The coding agent and DefenseClaw's hook, inside the actor's sandbox. The hook holds no keys." },
+    { id: 'e', label: 'Egress gateway', kind: 'generic', note: "Agent Substrate's own egress gateway. Every request from the actor goes through it, and it adds the actor's signed token to calls to DefenseClaw." },
+    { id: 'g', label: 'DefenseClaw', kind: 'gateway', note: "The DefenseClaw gateway's actor listener. It believes only the token Substrate adds, checks that the actor is live, and applies the same checks as a hook on a laptop." },
+  ]}
+>
+  <Message from="a" to="e" label="hook call with a placeholder" />
+  <Message from="e" to="g" label="same call with a signed token" />
+  <Message from="g" to="g" note label="verify token, find profile, check call" />
+  <Message from="g" to="e" kind="return" label="allow, block or ask" />
+  <Message from="e" to="a" kind="return" label="the verdict" />
+</Sequence>
+
+The gateway believes only the token Substrate adds. Everything else in the request is a claim from the agent: the body, session IDs, timestamps and file paths. The token must be unexpired, have the right audience, come from a key the cluster published, and name an actor that is running or resuming with that UID. A worker token, a stale UID or no token gets a `401` with a closed reason and nothing else.
+
+The verdict comes from the same code path as a hook on a laptop, so messages, rules and audit records match. The gateway never echoes request headers. If DefenseClaw can't be reached, the hook retries once and then follows the [fail mode](/docs/reference/fail-modes): closed on managed deployments and for unattended runs, open with a warning for interactive agents on default open-source settings.
+
+The hop from Substrate's egress gateway to the actor Service is plain HTTP on port 80 inside the cluster, because Substrate 1.0.0 verifies an `https` upstream only against public certificate authorities. The Service's NetworkPolicy admits only the egress gateway. See the [threat model](/docs/substrate/threat-model#known-limits).
+
+## A model call
+
+The agent's model address (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL` and the like) points at the DefenseClaw guardrail proxy through the same Service, on a path per provider. For a gateway-backed agent the provider's own address is never in its allow list, so there's no way around the proxy. Cursor, Kiro, Antigravity, Devin and Amp use their vendor's own route instead ([vendor sign-in](/docs/substrate/agents#vendor-sign-in)).
+
+The proxy works out who is calling from the signed token, applies routing and the guardrails, adds the real key, which lives only in the cluster, forwards the request and checks the reply. It records usage and cost against the verified actor and person.
+
+## A web request
+
+| Step | What happens |
+|---|---|
+| **No allow list, no network** | Substrate refuses DNS and connections for an agent without an `EgressPolicy`. An agent DefenseClaw hasn't approved, from an unattested template for example, can't reach anything. Nothing is left open while DefenseClaw catches up |
+| **DefenseClaw writes the list** | It is built from the policy pack and the profile. It always includes DefenseClaw itself and never the model providers of gateway-backed agents. Allowed sites use Substrate's inspected HTTPS rule, so the callout sees each request. Sites an admin marks as pass-through are not inspected, never carry a secret, and their events say so |
+| **The callout checks each request** | Block-list feeds, secrets in URLs or headers, and hosts that need an ask. For POSTs to MCP servers and other listed hosts it can also read the body (see below) |
+| **Allowed** | The request goes on with the header `x-defenseclaw-decision: allow` (or `alert`). The destination's own response comes back with no DefenseClaw header |
+| **Refused** | The request never leaves. The agent gets a `403` (`503` when the callout could not decide) with `x-defenseclaw-decision: block` and a JSON body that names the category and the rule. Credential headers are redacted in the callout's logs |
+| **Asks** | A site that needs an approval raises an ask in your session. The callout holds the request for about a second and a half, inside the 2 seconds Substrate allows each message. It then refuses it as `ask_pending`, and the agent retries once you approve. An approval updates the agent's list, and Substrate applies it within seconds |
+| **Chains** | Each request adds an `observed_egress` step to the actor's tool chain window. A request that leaves the cluster after a secret read is refused: see [the secret-read chain](#the-secret-read-chain) |
+| **What Substrate blocks anyway** | WebSockets from the actor, proxy tunnels, raw TCP, and UDP other than DNS. A raw TCP connect still completes, to any address and port, because Substrate's egress answers it and closes it when the first bytes match no rule. Nothing reaches the target, but a port scan sees every port open (see [Known limits](/docs/substrate/threat-model#known-limits)) |
+| **If the callout is down** | Closed in managed mode. Open source can choose. `verify` is red either way |
+
+![An unattended defenseclaw substrate run claude --task that reads ~/.aws/credentials and then repeats a request: the hook records a MEDIUM finding for rule PATH-AWS-CREDS on the read and allows it, the request that follows answers 403, and the cluster's callout log shows log.egress.blocked for GET github.com with category chain_egress, rule chain.secret_read_then_egress and the reason that earlier in this actor's work it read a secret, so DefenseClaw blocks sending data off the cluster after that](/images/substrate/oss/secret-then-egress.png)
+
+### Reading request bodies
+
+The callout reads a body only for POSTs to MCP servers and other listed hosts, up to 1 MiB, to apply tool rules. The key is `substrate.extproc.body_inspection` (`auto`, `on` or `off`); see the [reference](/docs/substrate/reference#configuration).
+
+- **Over the limit.** A larger body is not read. It is refused, or only alerted with `failure_mode: open`, and the event says `body_over_cap`.
+- **Stock Substrate 1.0.0.** It forwards bodies unread, so no body ever reaches the callout and a request is decided on its headers. The body opt-in, `defenseclaw substrate setup --capability body-mode`, turns reading on for a Substrate build that has it.
+- **A managed callout in closed mode under `auto`.** Until a body has reached it, it refuses every request to a listed MCP server, whatever its size, with the rule `body_inspection_unavailable`.
+
+## The secret-read chain
+
+A chain starts when a tool call reads the contents of a credentials file, wherever the file is: in the home folder, in a project or work directory, or as a copy. It completes when a later call in the same session uploads to an external host. The upload must come within the next 8 tool calls and 30 minutes, and the upload call must parse completely.
+
+On Agent Substrate a completed chain is **refused by default in every mode** (open source, strict and managed), because actors are unattended. The actor's uploading tool call is refused by its hook, and its requests that leave the cluster are refused by the egress callout (category `chain_egress`).
+
+The callout sees no file, so after a credentials read it refuses every request of that actor that leaves the cluster, benign or not. That lasts until the chain's window ends (see [State across stateless calls](#state-across-stateless-calls)) or the opt-in is set. Only the hook, which sees the file, allows an upload of a different, known file.
+
+A chain whose completing reads name no single file refuses the same way: a read of several files, a read in a call that also writes, or a relative path in a call not proven to keep its directory. The agent chooses how it reads.
+
+`alert` is an opt-in the operator chooses: set `substrate.chain_egress_action` to `alert` (default `block`) with the chart value `config.substrate.chain_egress_action`, which the gateway and the leader both read. Then every chain only alerts. A request counts as a Substrate actor's only with a verified actor token. Hooks on a person's own computer or in an OpenShell sandbox keep the rule pack's disposition, which is an alert in the default pack.
+
+### What starts a chain
+
+A file is a credentials file by its name alone:
+
+| Kind | Names |
+|---|---|
+| Environment files | `.env`, `.env.<name>` |
+| SSH private keys | `id_rsa`, `id_ed25519`, `id_ecdsa`, `id_dsa`, `id_ecdsa_sk`, `id_ed25519_sk` anywhere; any other `id_*` directly in an `.ssh` folder |
+| Cloud and tool credentials | `.aws/credentials` and copies beside it (`.aws/credentials.<name>`), `.kube/config`, `.docker/config.json`, `.npmrc`, `.pypirc`, `.git-credentials`, `.netrc`, `_netrc`, `.pgpass` |
+| Token files | Hugging Face, Poetry and Kaggle token files; gcloud, GitHub CLI (`hosts.yml`), Anthropic and Azure CLI token files |
+| Key files | `*.key`, `*.p12`, `*.pfx`, and a `*.pem` whose name says key (`privkey.pem`, `server-key.pem`) |
+
+The home-path rules (`PATH-*`), `/proc/self/environ`, the cloud and workload-identity credential reads and the browser session stores start a chain too.
+
+These forms count as a read, as long as every word of the command is known before it runs:
+
+- The agent's Read or Grep tool on the file.
+- A shell command that reads, searches or copies it, such as `cat`, `head`, `grep`, `base64`, `cp` or PowerShell `Get-Content`. It can stand alone, sit in a pipeline, or sit in a command list (`;`, `&&`, `||`).
+- A `for` loop over the file, inline `perl -e`, `ruby -e` or `python3 -c` code that reads the files named after it (`<>`, `ARGF`, `sys.argv`), and a `find -name` pattern that matches a dot file (`find . -name '*.env'`).
+- A recursive search (`grep -r`, `rg`), with a folder or without one (it then searches the working folder). It counts a credentials file anywhere under the folder, and doesn't enter `.git`, `node_modules`, `site-packages` or `dist-packages`.
+
+A call counts whatever its exit code. A call that printed a credentials file and then failed (`cat .env .`, `cat .env && false`) starts the chain like one that succeeded.
+
+### What never starts a chain
+
+- A template or sample: a name whose last suffix is `example`, `examples`, `sample`, `samples`, `template`, `templates`, `tpl`, `tmpl`, `dist`, `default`, `defaults`, `schema`, `skel`, `j2`, `jinja`, `jinja2`, `md` or `txt` (`.env.example`, `.aws/credentials.template`, `.ssh/id_rsa.sample`).
+- A public key (`*.pub`), and a certificate, chain, bundle or public-key `.pem`.
+- A file under a `testdata`, `test-data`, `fixture`, `fixtures`, `example`, `examples`, `docs`, `__tests__`, `__fixtures__` or `__mocks__` folder, or inside `node_modules`, `site-packages` or `dist-packages`.
+- An SSH client that only presents a key (`ssh -i`, `scp -i`).
+- A failed call whose result proves it read nothing: one plain reader (`cat`, `head`, `tail` and the like) whose whole output is its error for every file, such as `cat: .env: No such file or directory`. The proof trusts that the reader is the system's. How a connector supplies the result differs:
+
+| Connector | Failed read of a missing file |
+|---|---|
+| Devin, GitHub Copilot | The hook names no tool call, but the result carries the call's command and output. DefenseClaw ties the result to the call by session and exact command. Until the result arrives, the read counts as proposed |
+| Antigravity, Kiro | No such result exists. The read starts the chain when the call is proposed, a failed read of a missing file too. The refusal says `The credentials read could not be cleared: no result correlation for <connector>.` |
+| Other connectors | The hook names the tool call, so the result is tied to it |
+
+### How a search is read
+
+These rules apply when DefenseClaw can see the files a search reaches. On Substrate it can't see the actor's folders yet (see [what is not covered yet](#what-is-not-covered-yet)). A search counts what it would reach. Each check of a tool call reads at most 4,096 folders and 65,536 entries for its searches in all. Past those bounds, the search is decided as any other search, and for the chain it counts as a read of a credentials file it cannot name. A request that leaves the cluster later in the window is then refused as after any such read.
+
+`rg` counts what ripgrep 14.1 searches:
+
+- It skips hidden files and folders (`.env`, `.aws/`), unless `--hidden` (`-.`), `-uu` or `-uuu` is set, an `--ignore-file` is given, or the command names the hidden file or folder itself.
+- Its `--glob`, `--iglob`, `-t`, `-T` and `--type-add` options apply as ripgrep applies them, folder by folder. With an include glob only a file that a glob matches counts, so `-g '*.env'` counts a `.env` and `-g '*.go'` doesn't.
+- Every file counts when the call sets `RIPGREP_CONFIG_PATH`, when a word known only at run time sits where `rg` may read an option (`rg $F`), or when a glob is known only at run time.
+- Globs match from the folder `rg` runs in. After a `cd` or `pushd` to a folder the call names exactly, that is the folder. After a move it can't place (`cd "$D"`, `cd -`, `popd`, `cd ~`, a relative `cd` that `CDPATH` may redirect, a `cd` that may have failed, a function named `cd`), every include glob matches every file and a `!` glob matches none.
+
+### What is not covered yet
+
+- A search of a folder (`rg --hidden`, `rg -uu`, `grep -r`). The gateway runs in its own pod and can't see the actor's files, so it records no read for the credentials files such a search reaches, and the chain doesn't start. A command that names the credentials file itself (`grep KEY /work/proj/.env`) does start it.
+- A read that only the program's own logic can place: a script (`sed` or `awk` programs, `python3 -c`, `node -e`, `perl`), a glob, a path kept in a variable, a link to the file or a `while read` loop.
+- A file read through a path built when the command runs (`$(pwd)/.env`). The action parser records no file read for it today.
+- A tool call that DefenseClaw can't record in the actor's chain window is reported (`SUBSTRATE-CHAIN-UNRECORDED`), never skipped. For the chain's window the callout refuses that actor's egress where it refuses unchecked egress, and alerts elsewhere.
+
+## State across stateless calls
+
+Gateway replicas hold no state, so a finding that spans several calls needs one place to live. The leader keeps tool-chain windows, user intent, asks and registrations. The other replicas forward to it over mutually authenticated calls that are safe to repeat.
+
+- **The chain window** is the current call plus up to eight earlier ones, for 30 minutes, **counted in running time**. Running time is the time the actor works, measured from its own calls through DefenseClaw. A pause of more than 5 minutes between two calls counts as 5 minutes. The clock stops whenever the actor stops (suspended by hand, after idle time or after its task ends, or moved off its node), whether or not DefenseClaw saw it stop.
+- **Two windows per call.** Every call lands in one window per session and one per actor, so rotating session IDs can't empty the window.
+- **Kept and cleaned up.** A window that still holds a secret read is kept while the actor exists, and is the last to go when an atespace reaches its actor cap (see the [known limits](/docs/substrate/threat-model#known-limits)). When an actor is deleted, its chain state goes with it. If DefenseClaw missed the delete, the state goes at the first sweep 7 days after the actor was suspended or made its last call, once its registration shows it deleted. If the registration can't be read, the state is kept.
+- **Forks and reverts.** A fork inherits its parent's windows but not its asks. A revert marks a barrier in the window and keeps earlier findings. It doesn't end the egress refusal after a secret read, because the snapshot the actor goes back to may still hold what it read.
+- **A leader change.** The store volume reattaches to the new leader. Stateless checks continue meanwhile, stateful steps follow the fail mode, and unattended runs wait and retry. While the actor's chain can't be checked, and for 15 seconds after a new leader answers its first check (at most 30 seconds after it became the leader), a request that leaves the cluster with a body, or with any method other than GET and HEAD, is refused in every mode (retryable, `chain_unchecked`). An interactive actor's GET and HEAD requests go through with an alert on default open-source settings.
+- **Across actors.** Findings from different actors are correlated in telemetry and detections only, never used as a blocking proof.
+
+## Identity
+
+- **The agent.** Substrate issues each agent its own certificate and, on request, signed tokens. DefenseClaw trusts only the token Substrate's egress gateway adds. Events carry Substrate's actor UID (`ate.actor.uid`), so DefenseClaw and Substrate records line up.
+- **The agent id.** The agent identity (`agt-...`) is derived from the person the launcher verified (the CI workload for a pipeline run, or the atespace for an actor made outside the launcher) and the connector. One person's agents of one connector, and a fork, share it, each with a new sandbox. The session instance (`ais-...`) is derived from it and the session, so it is the same on every gateway replica.
+- **The person.** When the DefenseClaw launcher starts the agent, the cluster gateway verifies the person's OIDC token and registers the actor with that person **before** it answers. In enterprise, team atespaces only let DefenseClaw create actors, so the registration can't be forged. Actors started some other way are attributed to their atespace and template only.
+- **The relay.** To attach to an actor, the launcher opens a WebSocket (or a long-poll fallback) to the gateway's admin listener. The gateway authenticates the person with OIDC or the Kubernetes identity and checks they own the actor. Administrators see the inventory, never another person's session. The gateway then proxies to the actor's relay through Substrate's router with its own in-cluster identity. The relay accepts only a short-lived session token for that actor that names the actor's own person. The launcher never dials the router and holds no router certificate.
+
+## Suspend, resume, undo, fork
+
+| What happens | What DefenseClaw does |
+|---|---|
+| The agent suspends, then resumes on another machine | Nothing changes. Its approvals, sessions and audit trail carry on. Before it resumes, the controller checks its profile hasn't changed. The first hook after resume uses a connection the relay opened in advance, so it needs no new setup |
+| The agent suspends | DefenseClaw's idle and task-end suspends use Substrate's default, asynchronous mode: the suspend returns once the snapshot is on the node, and atelet uploads it to the bucket about 5 minutes later (atelet's `--snapshot-upload-delay`). Until then the snapshot reads `SNAPSHOT_STORAGE_STATE_PENDING` and exists only on that node: a resume or a delete in those minutes skips the upload, and a lost node takes the agent back to its last uploaded snapshot. To store a running agent's snapshot at once, suspend it with `kubectl ate suspend actor NAME -a ATESPACE --mode sync` |
+| You undo to a checkpoint (`defenseclaw substrate undo`) | Same agent, same approvals. The undo puts the project folder back with git inside the agent and tells the cluster which files it removed and put back. A file written to one of those paths after the checkpoint no longer joins a later run of that path as `chain.download_then_execute_same_artifact`, `chain.download_decode_execute_same_artifact` or `chain.sensitive_egress_artifact_then_execute`. Files outside the folder, files from before the checkpoint, and files the undo left in place (such as ones git ignores) still do. Egress after a secret read stays refused |
+| An administrator reverts the actor (`kubectl ate revert`) | Same agent, same approvals. The controller sees the revert and the leader puts a barrier in its chain windows, so files from before the revert no longer join a download-then-run chain. Egress after a secret read stays refused |
+| Someone starts a new agent from a saved snapshot | A new agent with a new UID and fresh approvals, so an approval given to one agent can't be copied by cloning it. Actors made from one golden snapshot share the memory the snapshot captured, including the state of any random number generator in a program that started before it. Kernel randomness and IDs differ per actor. The kit starts nothing before the first resume, and partitions its state on the actor UID |
+| The agent is deleted | Its allow list and registration are removed and a tombstone stays in the audit. The snapshots are removed from the bucket |
+
+## What we rely on Substrate for, and what we don't
+
+DefenseClaw relies on Substrate's sandbox, its egress gateway and its identity certificates. It doesn't defend against a cluster administrator, a node root user or a sandbox escape. See the [threat model](/docs/substrate/threat-model). The integration follows one pinned Substrate version at a time, inside the supported range.
 
 ## OpenShell or Agent Substrate
 
@@ -24,16 +199,17 @@ DefenseClaw 1.0.10 supports Agent Substrate `1.0.x` (supported range `>=1.0.0 <1
 | **Your project** | Mounted live (Linux) or copied (Mac) | Copied up or cloned from git. Changes come back with `pull` or a push |
 | **Close the laptop** | The sandbox stops with the machine | The agent keeps working, then suspends when idle. Resume from any machine |
 | **How many agents** | What one machine can run | What the cluster can run |
-| **Model traffic** | Goes to the provider directly. The sandbox holds a placeholder key | Always goes through the DefenseClaw guardrail proxy. The key stays in the cluster |
+| **Model traffic** | Goes to the provider directly. The sandbox holds a placeholder key | Goes through the DefenseClaw guardrail proxy for every agent that uses the gateway's model route. The key stays in the cluster |
 | **Network** | DefenseClaw egress proxy, with asks | Denied by default. DefenseClaw writes each agent's allow list and checks each request, with asks |
 | **Unattended runs** | Not designed for it | `--task` and `--batch`, from a terminal or CI |
-| **Your local tools** | Host ports and your MCP servers come along | Only what's in the image or reachable over the network |
+| **Your local tools** | Host ports and your MCP servers come along | Only what's in the image or reachable over the network, plus laptop MCP servers you offer with `--mcp` while attached (Preview) |
 | **Who sets it up** | You, once per machine | You for your own cluster (open source), or a platform team (enterprise) |
 
 **Pick OpenShell** when the agent needs your machine: a live folder, a local database, local MCP servers, or no cloud at all.
+
 **Pick Agent Substrate** when you want agents that keep running without your laptop, many agents at once, batch runs from CI, or a sandbox on a machine that OpenShell can't run on, such as Windows or an Intel Mac.
 
-You can use both. The same policy packs, profiles and guardrails apply to each.
+You can use both. The same policy packs, profiles and guardrails apply to each. [Agents and features](/docs/substrate/agents) lists what differs.
 
 ## What a session looks like
 
@@ -46,29 +222,31 @@ You get Claude Code in your terminal, with a short DefenseClaw banner first. Wha
 
 <Flow direction="TB" caption="One Agent Substrate session. The agent runs in the cluster; your terminal is a window onto it. Leaving doesn't stop the agent.">
   <Node id="run" kind="operator">{`Start the agent\ndefenseclaw substrate run claude`}</Node>
-  <Node id="up" kind="generic">{`Project copied up\nsecret files held back`}</Node>
+  <Node id="up" kind="generic">{`Your project is copied up\nsecret files held back`}</Node>
   <Node id="work" kind="agent">{`The agent works in the cluster\ntool calls, model and sites checked`}</Node>
-  <Node id="leave" kind="decision">{`Stay or leave?\nCtrl-] detaches`}</Node>
-  <Node id="sleep" kind="generic">{`Agent suspends when idle\nstate saved, machine freed`}</Node>
-  <Node id="back" kind="operator">{`Come back from any machine\nsubstrate connect, pull`}</Node>
+  <Node id="leave" kind="operator">{`You leave with Ctrl-]\nthe agent keeps running`}</Node>
+  <Node id="sleep" kind="generic">{`The agent suspends when idle\nstate saved, machine freed`}</Node>
+  <Node id="back" kind="operator">{`Come back from any machine\nsubstrate connect resumes it\nsubstrate pull brings the work home`}</Node>
   <Edge from="run" to="up" />
   <Edge from="up" to="work" />
   <Edge from="work" to="leave" />
-  <Edge from="leave" to="sleep" label="detach" />
+  <Edge from="leave" to="sleep" />
   <Edge from="sleep" to="back" />
 </Flow>
 
 ## Where to start
 
-- **[Open source](/docs/substrate/open-source).** You run Agent Substrate yourself, on a `kind` cluster, GKE or EKS, and add DefenseClaw with a Helm chart and `defenseclaw substrate setup`.
-- **[Managed enterprise](/docs/substrate/enterprise).** A platform team runs the cluster for everyone. Developers sign in with the company identity provider. Their group decides their policy, and they can't loosen it. Running the agent on a laptop can be refused with a pointer to the cloud sandbox.
-- **[Unattended runs](/docs/substrate/unattended).** Give an agent a task and walk away, or run a batch from CI.
-- **[Agents and features](/docs/substrate/agents)** says which agents run in an actor and how each feature compares with the host and OpenShell.
-- **[How it works](/docs/substrate/how-it-works)** has the architecture, and the [threat model](/docs/substrate/threat-model) says what is and isn't defended.
-- **[Reference](/docs/substrate/reference)** lists every command, key and exit code, and [Troubleshooting](/docs/substrate/troubleshooting) has fixes, including a section for agents.
+| If you are | Go to |
+|---|---|
+| One developer with your own cluster (a `kind` cluster, GKE or EKS) | [Open source](/docs/substrate/open-source): add DefenseClaw with a Helm chart and `defenseclaw substrate setup` |
+| A platform team running the cluster for everyone | [Managed enterprise](/docs/substrate/enterprise): developers sign in with the company identity provider, their group decides their policy, and they can't loosen it |
+| Running agents with nobody watching | [Unattended runs](/docs/substrate/unattended): one task, a batch, or a job in CI |
+| Choosing an agent or checking a feature | [Agents and features](/docs/substrate/agents) |
+| Reviewing what is and isn't defended | [Threat model](/docs/substrate/threat-model) |
+| Looking up a command, key or exit code | [Reference](/docs/substrate/reference), and [Troubleshooting](/docs/substrate/troubleshooting) for fixes |
 
 ## Does every agent work
 
-Ten command-line agents are built to run in an actor: Claude Code, Codex, OpenCode, GitHub Copilot CLI, Hermes, Kiro CLI, Antigravity CLI, Cursor Agent CLI, Amp and Devin CLI. Not all of them are proven on a model yet; [Agents and features](/docs/substrate/agents) says which are. Desktop and IDE apps can't run in an actor, because an actor is a Linux container with no screen.
+Ten command-line agents are built to run in an actor: Claude Code, Codex, OpenCode, GitHub Copilot CLI, Hermes, Kiro CLI, Antigravity CLI, Cursor Agent CLI, Amp and Devin CLI. Some are Preview; [Agents and features](/docs/substrate/agents) says which. Desktop and IDE apps can't run in an actor, because an actor is a Linux container with no screen.
 
-Some features differ: no live folder, no host ports, no local MCP servers. Some are new: suspend and resume, any laptop OS, always-on model guardrails, unattended batches.
+Some features differ: no live folder, no host ports, and laptop MCP servers only through `--mcp` (Preview). Some are new: suspend and resume, any laptop OS, model guardrails on every call that uses the gateway's model route, and unattended batches.

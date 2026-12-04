@@ -334,7 +334,7 @@ func gap1307MaskedOnly(got, want string, pauseAt int) bool {
 	return true
 }
 
-// TestGAP1307QuietOpenRunReachesClient: on every route (/llm, passthrough
+// TestGAP1307QuietOpenRunReachesClientPart1..3: on every route (/llm, passthrough
 // in every format, raw forward) and in every tier, a reply whose text ends
 // in an open digit run or token while the upstream is quiet for 30 s gives
 // the client bytes within the hold's idle bound plus slack (a keep-alive,
@@ -343,7 +343,19 @@ func gap1307MaskedOnly(got, want string, pauseAt int) bool {
 // and no raw byte of a card number or a token the upstream pauses inside
 // reaches the client before its verdict. A benign reply reaches the client
 // whole (masked only on the masked route), with no TRUNCATED verdict.
-func TestGAP1307QuietOpenRunReachesClient(t *testing.T) {
+//
+// Each path's rows run side by side through one upstream pause
+// (gap1307Pause, 30 s), one path after another: as one test the paths took
+// 278 s plain with -cover and 338 s under -race, the largest test of the
+// package and a CI shard on its own. The three parts run every third path
+// each; together they run the same rows and checks (CI-FAST2).
+func TestGAP1307QuietOpenRunReachesClientPart1(t *testing.T) { gap1307QuietOpenRun(t, 0) }
+func TestGAP1307QuietOpenRunReachesClientPart2(t *testing.T) { gap1307QuietOpenRun(t, 1) }
+func TestGAP1307QuietOpenRunReachesClientPart3(t *testing.T) { gap1307QuietOpenRun(t, 2) }
+
+// gap1307QuietOpenRun runs the paths of gap1307Paths whose index is part
+// modulo 3.
+func gap1307QuietOpenRun(t *testing.T, part int) {
 	bound := streamHoldMaxPartialAge + gap1307Slack
 	prose := gap0429Pieces(retestFiller(1500)[:1500], 24, nil)
 	portThenText := append(append([]string(nil), prose...), "The service listens on port 8080", " and the tests passed.\n")
@@ -351,7 +363,10 @@ func TestGAP1307QuietOpenRunReachesClient(t *testing.T) {
 	cardPieces, cardAt := gap1265Split(retestFiller(1100)[:1100], card, 9, " is the value. The build passed on the second run.\n")
 	tok := gap0429Tokens(t)[0]
 	tokPieces, tokAt := gap1265Split(retestFiller(1100)[:1100], tok, (tok.end-tok.body)/2, " is the value. The build passed on the second run.\n")
-	for _, path := range gap1307Paths() {
+	for i, path := range gap1307Paths() {
+		if i%3 != part {
+			continue
+		}
 		t.Run(path.name, func(t *testing.T) {
 			var rows []gap1265Row
 			for _, tier := range streamTailTiers {
@@ -461,6 +476,34 @@ func TestGAP1320MaskedReleaseSendsNoRawRunStart(t *testing.T) {
 		}
 		if !res.blocked && !gap1307MaskedOnly(res.got, strings.Join(row.pieces, ""), len(strings.Join(row.pieces[:row.at], ""))) {
 			t.Errorf("%s: not blocked, but the client got other text than the reply with the run masked (%d bytes)", name, len(res.got))
+		}
+	}
+}
+
+// TestGAP2170BedrockUnsignedQuietHoldKeepsMaskedBytes keeps Converse clients
+// active during an unsigned answer run. Signed reasoning remains queued intact.
+func TestGAP2170BedrockUnsignedQuietHoldKeepsMaskedBytes(t *testing.T) {
+	prose := gap0429Pieces(retestFiller(1500)[:1500], 24, nil)
+	pieces := append(append([]string(nil), prose...), "Port 8080", " is open.\n")
+	rows := []gap1265Row{}
+	for _, pack := range []string{"default", "strict"} {
+		rows = append(rows, gap1265Row{
+			name: "answer-digit-run", tier: pack, pack: pack,
+			pieces: pieces, at: len(pieces) - 1,
+			pause: streamKeepAliveAfter + 400*time.Millisecond,
+		})
+	}
+	results, _ := gap1307Serve(t, gap1307Path{
+		name:   "passthrough/" + gap1307Converse.name,
+		format: gap1307Converse, text: gap1307ConverseText, masked: true,
+	}, rows)
+	for i, res := range results {
+		if res.first < 0 {
+			t.Errorf("%s: no bytes reached client during quiet hold", rows[i].tier)
+		}
+		want := strings.Join(prose, "") + "Port **** is open.\n"
+		if res.got != want {
+			t.Errorf("%s: unsigned answer run was not masked during quiet hold (got %d, want %d bytes)", rows[i].tier, len(res.got), len(want))
 		}
 	}
 }

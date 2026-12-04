@@ -1,0 +1,300 @@
+---
+title: Terminal UI (TUI)
+description: Open the DefenseClaw terminal UI, a keyboard-driven dashboard over the CLI, and learn its panels, block and allow actions, Policies panel and Setup.
+keywords:
+  - DefenseClaw TUI
+  - defenseclaw tui
+  - terminal UI
+  - dashboard
+  - Policies panel
+  - policy picker
+  - rule pack
+  - policy generation
+  - config editor
+---
+
+The DefenseClaw terminal UI (TUI) is a full-screen, keyboard-driven dashboard over the `defenseclaw` CLI. It shows gateway status, alerts, scanned inventory, the audit trail, sandboxes, policies and setup in one place. Every action runs the same CLI or gateway command you would type, and shows the command first.
+
+## Open the TUI
+
+```bash
+defenseclaw tui
+```
+
+- Run `defenseclaw init` first so the panels have data.
+- Use a terminal of at least 80×24. Wider terminals show more columns and put the detail pane beside tables instead of below them.
+- This page is for a DefenseClaw you installed yourself. A managed computer has no TUI; see [On a managed device](/docs/tui#on-a-managed-device).
+
+![DefenseClaw TUI Overview panel at 120×36: the tab bar, hook call, block, finding and guardrail cards, the connector scope, services and enforcement summaries, and the Restart Gateway, Run Doctor and Scan AI Agents buttons](/images/tui/overview.png)
+
+## Five actions you will use most
+
+1. **Check health.** Press `D` to run `defenseclaw doctor` in the background. The Overview Doctor card shows the last result.
+2. **Run a command.** Press `:` or `Ctrl+K` to search and run any command. The Risk column marks what changes things.
+3. **Block or allow an asset.** On Skills, MCPs, Plugins or Tools, press `b` to block, `a` to allow, `u` to unblock.
+4. **Change protection.** On Policies, press `m` to switch a scope between observe and action. `b`, `a`, `h` and `p` set block level, alert level, human approval and rule pack.
+5. **Edit settings.** On Setup, press `c` for the config editor, then `S` to review and save.
+
+`?` opens help for the panel you are on. `q` closes an open drawer, overlay or detail, and quits when nothing is open. `Ctrl+C` quits from anywhere.
+
+## Panels
+
+![DefenseClaw TUI Overview panel: the tab bar, hook call, block, finding and guardrail cards, the connector scope, services and enforcement summaries, and the Restart Gateway, Run Doctor and Scan AI Agents buttons](/images/tui/overview.png)
+
+| Key | Panel | What it shows |
+| --- | --- | --- |
+| `1` | Overview | Gateway status, the connectors you set up, the active policy and posture, the [config generation and policy digest](#config-generation-and-policy-digest), health |
+| `2` | Alerts | Recent guardrail and hook alerts ([below](#alerts)) |
+| `3` | Skills | Scanned skills, with [block and allow actions](#block-and-allow-from-the-panels) |
+| `4` | MCPs | Scanned MCP servers, with block and allow actions |
+| `5` | Plugins | Installed plugins and their scan results for every connector with plugins (Amp, Hermes, OpenClaw and others) |
+| `T` | Tools | The tool block and allow list (`asset_policy.tool`). To add the first rule, press `:` and type `tool block <tool-name> --connector <connector>` |
+| `6` | Inventory | Sub-tabs for skills, plugins, MCPs, agents (with agent identities), tools, models, memory and [IDE plugins](#ide-plugins) |
+| `7` | Sandboxes | OpenShell sandboxes, their live activity and asks ([TUI sandbox panels](/docs/tui/sandboxes)) |
+| `M` | Routing | Shown only while [routing](/docs/routing) is on or `routing.admin` is set: rules, models, budgets and usage |
+| `K` | Vault | **Preview**, Linux and macOS: your [credential vault](/docs/sandboxes/vault) for sandboxes, never values ([TUI sandbox panels](/docs/tui/sandboxes#vault-panel)) |
+| `8` | Logs | Live gateway logs with filter presets. It follows new lines until you move the cursor |
+| `9` | Audit | The audit trail ([below](#audit)) |
+| `A` | Activity | Output of commands you run. `l` (Mutations) lists config and policy changes, for example `/.env/NAME: unset -> set`; `h` goes back |
+| `V` | AI Discovery | Discovered AI agents, components and local models ([below](#ai-discovery-and-runtime)) |
+| `N` | Runtime | What actually ran: the [runtime planes](/docs/ai-discovery/runtime) and their findings |
+| `R` | Registries | Configured registries |
+| `P` | Policies | Posture per connector, opt-in packs, chains, rule families, policies, rule packs and sandbox packs ([below](#policies-panel-protection-center)) |
+| `0` | Setup | Setup tasks grouped by goal, and the config editor ([below](#setup-panel)) |
+
+**Moving between panels.**
+
+- Press a panel's key from any panel, or cycle with `Tab` and `Shift+Tab`. Only an open Setup form or a `/` search box types digits and letters instead.
+- `Ctrl+P` jumps to any panel by name.
+- At 80 columns, the tab strip keeps every panel's key on screen and spells out the current panel (for example `1 Overview`). Wider terminals add names to the other tabs.
+- The one exception is Sandboxes: there `P`, `R` and `A` are the panel's own pull, review and always-approve keys. On Sandboxes, press `p` for Policies, and `Tab` or `Ctrl+P` for Registries or Activity.
+- With two or more connectors, `m` filters Overview, Alerts, Audit, Logs, Skills, MCPs, Plugins, Tools and Inventory by connector. With one connector, `m` on Overview switches the active connector (after a confirm).
+- On Overview, `G` starts or restarts the gateway and `z` enables or runs AI Discovery. The quick-action row at the end of Overview lists both as `[G] Gateway` and `[z] AI Discovery`.
+- The hint line above the status line is not a key list on Overview: it shows the most urgent notice, for example `Press 2 for Alerts.`. Press `?` for every key.
+
+### Alerts
+
+- A rule that matched a call it could not decide (a detection-only finding) is not an alert. The panel shows how many the last 24 hours had; `defenseclaw audit export --since 24h` lists them.
+- An alert raised in an OpenShell sandbox names it in a **Sandbox** fact.
+- `/` searches every column the table shows, including the rule ID and title (`Enter` applies, `Esc` clears).
+
+![DefenseClaw TUI Alerts panel on Linux: the summary line, a line saying 16 detection-only findings of the last 24 hours are not listed, the alert table with a paste-site block selected, and its details with the Sandbox fact myapp-claude](/images/sandboxes/screens/tui-alerts-sandbox.png)
+
+### Audit
+
+- The **Blocks** filter chip (move between chips with `h` and `l`; `3` still opens Skills) lists every call DefenseClaw blocked, from the whole trail.
+- The other views load the newest 500 events; the header says since when. Use `defenseclaw audit export` for older ones.
+- A row's detail names the connector, decision, mode and rule.
+- `e` writes the current view to a new `defenseclaw-audit-export-<date>-<time>.json` in the data folder. An earlier export is never replaced.
+
+### AI Discovery and Runtime
+
+- **AI Discovery** (`V`) lists agents, components and local models, with model status and format. Detail adds recipe, modality, device, size and pinned state when the source reports them.
+- The Overview **AI Agents** metric leaves out `local_model` rows, so a large model cache cannot hide agents.
+- What discovery finds [inside an OpenShell sandbox](/docs/ai-discovery/inventory#inside-openshell-sandboxes) shows as separate rows tagged `Product (sandbox NAME)`.
+- **Runtime** (`N`) reads the same gateway as `agent discovery runtime status`. WATCHING means every selected plane is running, with a coverage note. DEGRADED means a selected plane is unavailable.
+- Runtime has no Tetragon lines: only a managed Linux gateway reports Tetragon, and managed packages ship no TUI. See [Tetragon on a Linux fleet](/docs/enterprise/tetragon).
+
+![DefenseClaw TUI AI Discovery panel with a row for Claude Code on the host and a separate row, Claude Code (sandbox myapp-claude), for what the scan found inside the sandbox](/images/sandboxes/screens/tui-ai-discovery-sandbox.png)
+
+### IDE plugins
+
+On Inventory (`6`), move to the **IDE plugins** sub-tab with `l` or Right (`h` or Left goes back). It lists what `defenseclaw agent ide-plugins` lists ([IDE plugin inventory](/docs/ai-discovery/ide-plugins)).
+
+| Column | Values |
+| --- | --- |
+| User | Shown when more than one user is present |
+| IDE | For example `vscode`, or `vscode (ssh)` for a Remote-SSH server |
+| Enabled | `yes`, `no`, `client side` (a remote server, whose client keeps the state) or `unknown` |
+| AI | `yes` for plugins the signature catalog flags as AI |
+
+- `Enter` opens a detail card (publisher, where the enabled state came from, scope, matched signature, times). Scroll it with `PageUp` and `PageDown`.
+- When AI discovery or `ai_discovery.ide_inventory` is off, the tab says so.
+- The Plugins, Agents and MCPs sub-tabs also add a User column for several users. Agents lists up to the 1,000 most recently seen agent identities (`agt-`); a `+` after the count means `defenseclaw agent identities` has more.
+
+### Doctor status and cache
+
+The Doctor card shows the last `defenseclaw doctor` result, saved in `~/.defenseclaw/doctor_cache.json`. Drawing the panel does not rerun checks.
+
+- A failed repair keeps the card from turning green, and an unreadable result shows as a warning.
+- A result older than 15 minutes is marked stale. Press `D` to refresh it.
+- Failed credential checks feed the missing-credential notice, without showing values.
+
+File format: [Doctor cache reference](/docs/reference/configuration#doctor-cache).
+
+### Config generation and policy digest
+
+The status line at the bottom of every panel shows the applied config generation and policy digest as its own segment, right after the gateway:
+
+```text
+Ready.  │  ● Gateway (up 2m)  │  ● gen 10 · 8b19ede82344  │  ● Watchdog  │  ● Guardrail (action)  │ …
+```
+
+| Part | Meaning |
+| --- | --- |
+| `gen 10` | The applied config generation from `config.generation.json` (`policy.config_generation`). It survives a gateway restart. When unknown or zero, only the digest shows |
+| `8b19ede82344` | The first 12 characters of the effective policy digest, a SHA-256 over the configuration and the policy assets it names |
+| `● policy strict · action` | The active policy and mode are a separate segment further along the line (`● guardrail off` when off). A narrow terminal can cut it |
+
+- Compare the pair with `policy.config_generation` and `policy.effective_digest` in `defenseclaw status --json`. `defenseclaw-gateway policy digest` computes the digest from disk. The raw `policy.generation` is a separate gateway-local counter.
+- A save through the TUI or CLI moves the counter once the gateway applies it. On a per-user install an applied hand edit moves it too, with actor `hand-edit:<user>`.
+- When the gateway rejects a change it keeps the previous policy, so the footer stays. `defenseclaw doctor` names the reason in its Policy row.
+
+See [Policy generation and digest](/docs/reference/cli#policy-generation-and-digest).
+
+### Block and allow from the panels
+
+On Skills (`3`), MCPs (`4`), Plugins (`5`) and Tools (`T`), the highlighted row takes `b` to block, `a` to allow and `u` to unblock. `o` opens the full action menu (scan, info, disable, enable, quarantine, restore and so on). Each key shows the command, for example `defenseclaw skill block NAME`, then runs it.
+
+- `block`, `allow` and `unblock` write `asset_policy.<type>.denied` or `.allowed` in `config.yaml` (Tools: `asset_policy.tool`). The gateway applies the change without a restart.
+- With a connector filter on (`m`), actions carry `--connector` and write that connector's entry.
+- `disable`, `enable`, `quarantine` and `restore` are runtime actions kept in the audit database, not in `config.yaml`.
+- On a managed standalone device the three policy verbs fail with `This device is managed: the asset_policy block and allow lists are set in the admin config (MDM or management plane)`. See [Admission reference](/docs/scanning/admission).
+
+## Claude Cowork in the TUI
+
+Claude Cowork has no panel. It is part of the Claude Code connector, and the TUI shows it in three places.
+
+| Where | What it shows |
+| --- | --- |
+| Overview | Under **Configuration**, a **Cowork** row: `protected`, `not protected yet`, `not protected` or `not confirmed`, and the time of the last Cowork event. While not protected, **Cowork next** gives the missing step. Shown on a per-user install where Claude Desktop is present or a plugin was built |
+| Setup | **Protect an agent** → **Get protected** → **Protect Claude Cowork** runs `defenseclaw setup cowork --yes`. It builds the plugin zip; upload it as described in [Claude Cowork](/docs/connectors/cowork#set-up-for-one-user) |
+| Alerts | A Cowork finding shows the target `cowork:PreToolUse` and a `Surface: Cowork (Claude Code)` line. A terminal Claude Code call keeps `claudecode:PreToolUse` |
+
+A Cowork call counts as Claude Code traffic, so a Cowork-only user does not get the "0 hook events" note.
+
+## Handy keys
+
+| Key | Action |
+| --- | --- |
+| `?` | Help overlay (scroll with `j`/`k` or `PgUp`/`PgDn`) |
+| `Ctrl+K` or `:` | Command palette: search and run any command |
+| `Ctrl+P` | Jump to a panel by name |
+| `/` | On Skills, MCPs, Plugins and Runtime: filter the list (`Esc` on the list clears it). On Alerts: search |
+| `Ctrl+\` | Theme picker |
+| `D` | Run `defenseclaw doctor` in the background (any panel) |
+| `Y` | Copy the last command's output (any panel) |
+| `Ctrl+S` | Save the last run to a log file |
+| `Ctrl+C` | Quit (cancels a running command first) |
+| `q` | Close the open drawer, overlay or detail; quit when nothing is open |
+| `b` | On Overview and Logs: desktop notifications on or off |
+| `e` | On Registries: require (or stop requiring) approval for the selected entry's type. Full output goes to Activity |
+
+## Policies panel (protection center)
+
+Press `P` (or `p` on Overview) for **Policies**. The header sums up your protection, for example `● default policy · default pack · 1 of 5 opt-in packs · 26 chains (4 can block)`. Pick a view on the left (or `←`/`→`, `[`/`]`); the pane on the right explains the highlighted row (`i` at 80×24).
+
+![DefenseClaw TUI Policies panel on the Posture view: the views list on the left, the posture table with the global scope and the claudecode and codex connectors, and the detail pane with the CRITICAL, HIGH, MEDIUM and LOW actions](/images/tui/policies-posture.png)
+
+| View | What it shows |
+| --- | --- |
+| Posture | One row for the global setting and one per connector: mode, block and alert levels, human approval, rule pack and opt-in packs. The detail pane shows the CRITICAL / HIGH / MEDIUM / LOW → action table |
+| Opt-in packs | The deterministic packs (privacy, cloud production, database destruction, infrastructure destruction, Kubernetes production, and the staged SSH authorized-keys contract, which cannot be turned on yet), and whether each is on for the scope |
+| Chains | The 26 built-in tool-call chains (for example download → execute), grouped by area. `✓` can block, `◐` alerts only. Above them, a read-only **Secret flow tracking** block shows the [secret flow](/docs/guardrail/secret-flow-tracking) settings and, with a running gateway, tracked sessions and the latest redacted hits |
+| Rule families | The rule families in the scope's pack, with rule counts and what each catches |
+| Policies | Every named policy; `Enter` activates one |
+| Rule packs | The rule pack of each scope; `Enter` switches it for all connectors or one |
+| Sandbox packs | The OpenShell sandbox packs (read-only; not on Windows) |
+
+On **Posture**, change the highlighted scope with one key:
+
+| Key | Change | Runs |
+| --- | --- | --- |
+| `m` | Observe ↔ action | `defenseclaw guardrail mode observe\|action [--connector NAME]` |
+| `b` | Block at CRITICAL, HIGH+ or MEDIUM+ (or the pack's level) | `defenseclaw guardrail block-at LEVEL [--connector NAME]` |
+| `a` | Alert at CRITICAL, HIGH+, MEDIUM+ or LOW+ (or the pack's level) | `defenseclaw guardrail alert-at LEVEL [--connector NAME]` |
+| `h` | Human approval off, or for CRITICAL, HIGH+, MEDIUM+ or LOW+ | `defenseclaw guardrail hilt on\|off …` |
+| `p` | Rule pack | `defenseclaw guardrail use-pack PACK [--connector NAME]` |
+
+On **Opt-in packs**, `s` changes the scope and `Space` (or `Enter`) turns the pack on or off with `defenseclaw guardrail protection enable|disable NAME [--connector NAME]`. This adds the pack's name to the scope's `guardrail.rules.protections`; a global change applies to every connector.
+
+In the **Policies** view, `b` and `a` change the highlighted policy's thresholds. For the active policy that is the live global level (`guardrail.block_at` / `alert_at`); for another policy it saves the preset until you activate it. `Enter` activates a policy, which copies its admission actions, levels and Cisco trust level into `config.yaml`.
+
+**How changes apply.**
+
+- Every change shows what it does first. The confirm step turns red and asks twice when protection gets weaker (action → observe, a higher block level, approval off, an opt-in pack off).
+- Changes go through the config writer, and the running gateway applies them on its own. A stopped gateway is never started.
+- The gateway restarts only for a change that must reach the installed hooks, such as a mode change that flips a hook fail mode, or human approval (`h`).
+
+## Setup panel
+
+Press `0` for **Setup**.
+
+![DefenseClaw TUI Setup panel: the readiness line, the goal groups on the left, the Get protected tasks with their status, and the pane that explains the Protect an agent task](/images/tui/setup.png)
+
+- Tasks are grouped by goal: **Get protected**, **Guardrail & scanning**, **Alerts & telemetry** and **Gateway & advanced**, with a count and a `!` when something needs attention.
+- Each task shows its state, such as `✓ on · observe`, `! not set` or `○ not set up`. The pane beside it says what it does, what is set, what needs attention and what it runs. `i` shows the checks and any fix command.
+- In a task form, `Enter` on a text field (or typing, or paste) opens a text box: `Enter` saves, `Esc` cancels, `Ctrl+T` shows a hidden secret. `←`/`→` or `Space` change a choice, and `Ctrl+R` runs the task.
+- Secrets for **API keys & secrets** go to `defenseclaw keys set --value-stdin` on standard input, never on the command line.
+- A successful result card hides itself after 8 seconds; a failed one stays until you dismiss it.
+
+The **Sandboxes (OpenShell)** task is described in [Sandbox wizard](/docs/tui/sandboxes#sandbox-wizard).
+
+### The config editor
+
+Press `c` for the **config editor** (or `→` past the last group).
+
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` or `←` / `→` | Previous or next section |
+| `g` | Pick a section from a grouped list |
+| `/` | Find a field by name or key in any section |
+| `Enter` | Edit the field or change a choice |
+| `S` | Review the changes and save |
+| `r` | Revert unsaved changes (`R` opens Registries) |
+| `w` | Back to the task list |
+
+- **Routing** edits **Default Alias**, **Min Confidence**, **On Classifier Error** and **Allow User Override**. The rest is read-only; use `defenseclaw routing`.
+- **Tokenomics** is read-only; use `defenseclaw setup tokenomics`.
+- **Admission Defaults** has one row, **Allow List Bypass** (`admission.defaults.allow_list_bypass_scan`, default on: a first-party allow-list entry installs without a scan).
+- **OpenShell Sandboxes** edits the `openshell:` keys; see [Sandbox settings in the config editor](/docs/tui/sandboxes#sandbox-settings-in-the-config-editor).
+- Keys the TUI cannot save are read-only rows whose hint says where to change them.
+- Only problems in fields you changed block a save. If `config.yaml` changes on disk while you edit, the editor says `Configuration refreshed from disk.`, keeps your unsaved fields and merges them on save.
+
+#### Saving goes through the config writer
+
+`S` opens **Review Config Changes** with each changed key before and after. Confirming writes `config.yaml` through the same writer as `defenseclaw config set`: one file lock shared with the CLI and gateway, the result checked before writing, and a `config.generation.json` entry with actor `tui:<user>`. A value that fails the check is not written (`Config save failed: <reason>`).
+
+| After you save | What the TUI shows | What to do |
+| --- | --- | --- |
+| Only keys the gateway applies on its own | `Config changes saved; the gateway applies them without a restart.` and `Saved 18:21 UTC` | Nothing |
+| A [restart-required key](/docs/reference/cli#restart-required-keys) (a port, `guardrail.enabled`, a hook fail mode) | `Config changes saved. Restart the gateway (G) to apply them.` and an amber banner | Press `G` (runs `defenseclaw-gateway restart`). Until then the gateway keeps the old value of that key |
+| The gateway is not running | `Config changes saved; they apply when the gateway starts.` | Start it |
+
+The save button reads **Save and queue restart** only when a changed key needs a restart.
+
+#### On a managed device
+
+Managed packages ship no TUI. On Linux and macOS the user's `defenseclaw` runs only the [managed commands](/docs/enterprise/managed-commands); `defenseclaw tui` and `defenseclaw init` print `This computer is managed; …` and exit `2`. On Windows the managed `defenseclaw.exe` is the administrator CLI.
+
+An administrator checks the deployment with the packaged binary:
+
+<Tabs items={['Linux', 'macOS', 'Windows']}>
+<Tab value="Linux">
+
+```bash
+sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux status --json
+```
+
+</Tab>
+<Tab value="macOS">
+
+```bash
+sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos status --json
+```
+
+</Tab>
+<Tab value="Windows">
+
+```powershell title="Elevated PowerShell prompt"
+& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise windows status --json
+```
+
+</Tab>
+</Tabs>
+
+Change the administrator config through the [managed lifecycle](/docs/enterprise/lifecycle#change-the-config). If a separately installed Python TUI reads a managed config, its writer refuses local saves with exit `3`.
+
+## Sandboxes and Vault
+
+The Sandboxes (`7`) and Vault (`K`) panels, the sandbox wizard in Setup and the sandbox settings in the config editor are on [TUI sandbox panels](/docs/tui/sandboxes). The task steps are in [Watch from the TUI or app](/docs/sandboxes/apps).

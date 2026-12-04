@@ -46,9 +46,6 @@ func isolateAgentHome(t *testing.T) {
 // guarding, names the missing agent and its fix, keeps the earlier hooks and
 // lock entry, and guards it again once the agent is back.
 func TestRunGuardrailMultiRemovedAgentKeepsOtherConnectors(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("per-user Codex setup on Windows needs protected executable evidence")
-	}
 	f := newAgentSettingsRefusalFixture(t)
 	// The skip needs proof that no agent is left in the account, and that proof
 	// reads the account home. This test owns that home.

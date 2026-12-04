@@ -89,7 +89,7 @@ DESKTOP_ONLY_FILES = frozenset(
         "internal/legacyconnector/legacyconnector_test.go",
         # IDE inventory: legacy Desktop folders are reported as Devin Desktop,
         # and the page names the old product so admins can find it (GAP-0418).
-        "docs-site/content/docs/ai-discovery.mdx",
+        "docs-site/content/docs/ai-discovery/ide-plugins.mdx",
     }
 )
 # Third-party VS Code extension ids the IDE inventory flags as AI extensions
@@ -119,9 +119,12 @@ VENDORED_LOCAL_FILES: dict[str, frozenset[str]] = {
     "bifrost-core": frozenset(
         {
             VENDORED_README,
+            "bifrost.go",
+            "providers/replicate/replicate.go",
             "providers/utils/proxy_conn.go",
             "providers/utils/roundtripper.go",
             "providers/utils/utils.go",
+            "schemas/bifrost.go",
         }
     ),
     "fsnotify": frozenset({VENDORED_README, "backend_kqueue.go", "backend_windows.go"}),

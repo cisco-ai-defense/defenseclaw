@@ -6,7 +6,11 @@
     "first-session",
     "guide",
     "network",
+    "vault",
+    "vault-security",
     "policy-packs",
-    "apps"
+    "apps",
+    "troubleshooting",
+    "for-agents"
   ]
 }

@@ -18,7 +18,7 @@ import (
 const eksPage = "../../../docs-site/content/docs/substrate/eks.mdx"
 
 // TestEKSPrivateOIDCIssuerEgressExample (substrate-1:GAP-0206): the EKS
-// page's private OIDC issuer paragraph carries a networkPolicy.egress.extra
+// page's private OIDC issuer section carries a networkPolicy.egress.extra
 // example, and that example, rendered with the chart's defaults, is the rule
 // that lets the key-holding pods (the gateway signs people in) reach the
 // issuer. Without it the default NetworkPolicy blocks the issuer, as the page
@@ -56,25 +56,31 @@ func TestEKSPrivateOIDCIssuerEgressExample(t *testing.T) {
 	}
 }
 
-// eksIssuerExample returns the first yaml fence after the private OIDC
-// issuer paragraph and its one networkPolicy.egress.extra rule.
+// eksIssuerExample returns the yaml fence of the private OIDC issuer
+// section and its one networkPolicy.egress.extra rule. The page gives the
+// issuer its own section (the 1.0.12 docs layout); the paragraph right
+// before the fence names networkPolicy.egress.extra.
 func eksIssuerExample(t *testing.T) (string, map[string]any) {
 	t.Helper()
 	page, err := os.ReadFile(eksPage)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, after, ok := strings.Cut(string(page), "**A private OIDC issuer.**")
+	text := strings.ReplaceAll(string(page), "\r\n", "\n")
+	_, after, ok := strings.Cut(text, "\n## A private OIDC issuer\n")
 	if !ok {
-		t.Fatal("eks.mdx has no private OIDC issuer paragraph")
+		t.Fatal("eks.mdx has no private OIDC issuer section")
 	}
-	para, rest, _ := strings.Cut(after, "\n\n")
+	section, _, _ := strings.Cut(after, "\n## ")
+	para, fence, ok := strings.Cut(section, "\n\n```yaml\n")
+	if !ok {
+		t.Fatal("the private OIDC issuer section has no yaml example")
+	}
+	if i := strings.LastIndex(para, "\n\n"); i >= 0 {
+		para = para[i+2:]
+	}
 	if !strings.Contains(para, "networkPolicy.egress.extra") {
-		t.Fatal("the private OIDC issuer paragraph does not name networkPolicy.egress.extra")
-	}
-	_, fence, ok := strings.Cut(rest, "```yaml\n")
-	if !ok || !strings.HasPrefix(rest, "```yaml\n") {
-		t.Fatal("the private OIDC issuer paragraph is not followed by a yaml example")
+		t.Fatal("the paragraph before the private OIDC issuer example does not name networkPolicy.egress.extra")
 	}
 	values, _, _ := strings.Cut(fence, "```")
 	var v map[string]any

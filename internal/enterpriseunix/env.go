@@ -202,6 +202,11 @@ type Env struct {
 	Services      ServiceManager
 	Accounts      AccountManager
 	MachinePolicy MachinePolicyManager
+	// adoptMachinePolicyEdits is set only while reconcile republishes vendor
+	// machine policy: the publish takes an administrator's edit of a shared
+	// policy file (Codex requirements.toml) as the new administrator text,
+	// where every other publish puts back what DefenseClaw last wrote.
+	adoptMachinePolicyEdits bool
 	// MacFleetPythonCheck verifies the managed macOS interpreter and PyYAML.
 	// Nil uses Fleet's production trust and isolated import checks; tests may
 	// substitute a probe for an absent macOS framework on non-macOS hosts.
@@ -323,9 +328,13 @@ type Env struct {
 	// ensure plans it. Production sets it; rooted tests may replace it.
 	ApplyTriggerDebounce func(context.Context, string) error
 
-	LockTimeout  time.Duration
-	ReadyTimeout time.Duration
-	PollInterval time.Duration
+	LockTimeout time.Duration
+	// ApplyTriggerSettle is how long verify and uninstall wait for a running
+	// apply trigger (ApplyTriggerSettleWait in production; tests leave it 0,
+	// which waits LockTimeout).
+	ApplyTriggerSettle time.Duration
+	ReadyTimeout       time.Duration
+	PollInterval       time.Duration
 	// GuardianReportTimeout bounds how long a change waits for the hook
 	// guardian's report on its targets.
 	GuardianReportTimeout time.Duration
@@ -373,6 +382,7 @@ func NewEnv(goos, productVersion string) (*Env, error) {
 	env.ApplyTriggerDebounce = debounceApplyTrigger
 	env.SelfUnit = selfUnitFromEnv(env.Services, os.Getenv(LifecycleUnitEnv))
 	env.StartTransactionWatch = env.startTransactionWatch
+	env.ApplyTriggerSettle = ApplyTriggerSettleWait
 	return env, nil
 }
 

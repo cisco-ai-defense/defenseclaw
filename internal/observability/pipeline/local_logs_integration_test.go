@@ -30,6 +30,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	"github.com/defenseclaw/defenseclaw/internal/observability/redaction"
+	"github.com/defenseclaw/defenseclaw/internal/observability/redaction/v8catalog"
 	"github.com/defenseclaw/defenseclaw/internal/observability/router"
 	legacyredaction "github.com/defenseclaw/defenseclaw/internal/redaction"
 )
@@ -113,7 +114,7 @@ type expectedPersistedLog struct {
 
 func TestRealLocalLogPipelinePersistsEveryCatalogBucketExactlyOnce(t *testing.T) {
 	harness := newRealLocalPipelineHarness(t, nil)
-	catalog, err := harness.plan.RedactionProfileCatalog()
+	catalog, err := v8catalog.FromPlan(harness.plan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +230,7 @@ func TestRealLocalLogPipelinePersistsSinkPolicyOverrides(t *testing.T) {
 				t.Fatal("sink-policy projection was not persisted locally")
 			}
 
-			catalog, catalogErr := harness.plan.RedactionProfileCatalog()
+			catalog, catalogErr := v8catalog.FromPlan(harness.plan)
 			if catalogErr != nil {
 				t.Fatal(catalogErr)
 			}
@@ -277,7 +278,7 @@ func TestRealLocalLogPipelinePersistsEveryMandatoryFactWhenCollectionIsDisabled(
 		},
 	}
 	harness := newRealLocalPipelineHarness(t, source)
-	catalog, err := harness.plan.RedactionProfileCatalog()
+	catalog, err := v8catalog.FromPlan(harness.plan)
 	if err != nil {
 		t.Fatal(err)
 	}

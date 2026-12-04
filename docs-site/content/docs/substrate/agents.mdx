@@ -1,42 +1,45 @@
 ---
 title: Agents and features
-description: Which agents can run as Agent Substrate actors, how each runs unattended, and how each DefenseClaw feature compares with the host and OpenShell sandboxes.
+description: Which agents can run as Agent Substrate actors, how each runs unattended, and how each DefenseClaw feature works inside a cluster.
 keywords:
   - Agent Substrate agent support
   - DefenseClaw parity
   - cloud sandbox connectors
   - headless coding agents
+  - Agent Substrate guardrails
+  - Agent Substrate MCP scanning
+  - Agent Substrate observability
+  - Agent Substrate identity
 ---
 
-## Short answer
+An actor is a Linux container with no screen. Ten command-line agents are built to run in one, and DefenseClaw reuses the harness images it builds for OpenShell. The kit in the image sends hooks to the cluster gateway instead of a local one.
 
-- **Ten command-line agents are built to run in an actor.** An actor is a Linux container, and DefenseClaw reuses the harness images it builds for OpenShell. The kit in the image sends hooks to the cluster gateway instead of a local one. How far each agent has been proven differs; the table below says.
-- **Desktop and IDE apps can't.** An actor has no screen, so the Claude desktop app, Cowork, and the Cursor, Kiro and Antigravity editors keep their host connectors. Their command-line versions can run in an actor.
 - **The checks are the same.** The same hooks, rules, guardrails, scans and asks apply.
-- **The surroundings are not.** There's no live folder and nothing on your machine is reachable. In return you get suspend and resume, any laptop OS, model traffic that always passes the guardrail proxy, and unattended runs.
+- **The surroundings are not.** There is no live folder and nothing on your machine is reachable. You get suspend and resume, any laptop OS, model traffic through the guardrail proxy for gateway-backed agents, and unattended runs. [OpenShell or Agent Substrate](/docs/substrate#openshell-or-agent-substrate) compares the two side by side.
+- **Desktop and IDE apps can't run in an actor.** The Claude desktop app, Cowork, Copilot in VS Code and the Cursor, Kiro and Antigravity editors keep their host connectors. Their command-line versions can run in an actor.
 
 ## Agents
 
-| Agent | Headless (`run --task`) | Model route | In an actor today |
-|---|---|---|---|
-| Claude Code | `claude -p` | DefenseClaw gateway | **Supported.** Interactive and headless, on a real model, from macOS and Linux laptops. Windows laptops are Preview |
-| Codex | `codex exec` | DefenseClaw gateway (`/llm/bedrock/openai` or `/llm/openai`) | Hooks, headless and interactive work in an actor, on a real model. **Model route:** GPT-5.6 Luna on Bedrock (`us.openai.gpt-5.6-luna`) through the gateway's Bedrock OpenAI-compatible route, or OpenAI with a key in `defenseclaw-llm`. `template build --provider bedrock` or `openai` picks one |
-| GitHub Copilot CLI | `copilot -p` | DefenseClaw gateway (`/llm/bedrock/openai`) | Hooks and a real model work in an actor. **Model route:** Bedrock only, through the gateway's OpenAI-compatible route |
-| Hermes | `hermes chat -q` | DefenseClaw gateway | Same as Copilot CLI |
-| OpenCode | `opencode run` | DefenseClaw gateway | Same as Copilot CLI. `defenseclaw substrate run opencode` starts it: its plugin sends its hook events through the actor kit |
-| Kiro CLI | `kiro-cli chat --no-interactive` | Vendor sign-in only | **Preview.** Hooks, tamper checks and refusals work. **Model access:** it needs a vendor sign-in or `KIRO_API_KEY` |
-| Antigravity CLI | `agy -p` | Vendor sign-in only | **Preview.** Hooks, tamper checks and refusals work. **Model access:** it needs a vendor sign-in or `GEMINI_API_KEY` |
-| Cursor Agent CLI | `cursor-agent -p` | Vendor key (`CURSOR_API_KEY`) | **Preview.** The hook path works. **Model access:** a vendor key or sign-in. `run` starts it, with the sign-in rules below |
-| Amp | `amp -x` | Vendor key (`AMP_API_KEY`) | Works against its API on a key, but **can't run**: it speaks WebSocket only, which Substrate's egress refuses (see below). `run` starts it in open source, with that note and the sign-in warning |
-| Devin CLI | `devin -p` | Vendor sign-in only | **Preview.** The hook path works. **Model access:** a vendor key or sign-in. `run` starts it, with the sign-in rules below |
-| OpenClaw, ZeptoClaw | No | No | Not in this release |
-| Claude desktop and Cowork, Cursor, Kiro and Antigravity editors, Copilot in VS Code | No | No | Desktop apps need a screen |
+| Agent | Model route | In an actor |
+|---|---|---|
+| Claude Code | DefenseClaw gateway | **Supported.** Interactive and headless, from macOS and Linux laptops. Windows laptops are Preview |
+| Codex | DefenseClaw gateway (`/llm/bedrock/openai` or `/llm/openai`) | **Supported.** Hooks, headless and interactive runs work. `template build --provider bedrock` or `openai` picks the route: GPT-5.6 Luna on Bedrock (`us.openai.gpt-5.6-luna`), or OpenAI with a key in `defenseclaw-llm` |
+| GitHub Copilot CLI | DefenseClaw gateway (`/llm/bedrock/openai`) | **Supported.** Hooks and the model work. Bedrock only, through the gateway's OpenAI-compatible route |
+| Hermes | DefenseClaw gateway | **Supported.** Same as Copilot CLI |
+| OpenCode | DefenseClaw gateway | **Supported.** Same as Copilot CLI. Its plugin sends hook events through the actor kit |
+| Kiro CLI | Vendor sign-in only | **Preview.** Hooks, tamper checks and refusals work. The model needs a vendor sign-in or `KIRO_API_KEY` |
+| Antigravity CLI | Vendor sign-in only | **Preview.** Hooks, tamper checks and refusals work. The model needs a vendor sign-in or `GEMINI_API_KEY` |
+| Cursor Agent CLI | Vendor key (`CURSOR_API_KEY`) | **Preview.** The hook path works. The model needs a vendor key or sign-in |
+| Devin CLI | Vendor sign-in only | **Preview.** The hook path works. The model needs a vendor key or sign-in. Devin has no API key route |
+| Amp | Vendor key (`AMP_API_KEY`) | **Unsupported.** Its model connection is a WebSocket, which Substrate's egress refuses, so it can't reach its model by default ([Amp and WebSockets](#vendor-sign-in)) |
 
-**Supported** means a person can drive the agent in a real terminal, or a headless task runs, with DefenseClaw's hooks firing and a real model answering through the gateway. Only Claude Code is started through the launcher; the others run through the kit and a gateway. **Preview** means the hooks work, but the agent needs a vendor key or sign-in for a model.
+OpenClaw and ZeptoClaw are not available in an actor.
 
-`defenseclaw substrate run` starts all ten agents. For Amp it first prints that Amp's WebSocket connections are not passed through yet, so it may not reach its model. Cursor, Kiro, Antigravity, Devin and Amp follow the sign-in rules below.
+`defenseclaw substrate run` takes any of the ten; the table says which reach a model. Cursor, Kiro, Antigravity, Devin and Amp follow the [sign-in rules](#vendor-sign-in) below. `run` prints a note for Amp about the WebSocket limit.
 
-Each connector has a headless command; a connector that cannot run one is interactive only, and `run --task` says so. The full command lines the relay runs are:
+### Headless commands
+
+A connector that cannot run headless is interactive only, and `run --task` says so. These are the command lines the relay runs:
 
 | Agent | Command |
 |---|---|
@@ -48,14 +51,15 @@ Each connector has a headless command; a connector that cannot run one is intera
 | Kiro CLI | `kiro-cli-chat chat --v2 --agent defenseclaw --no-interactive --trust-all-tools {prompt}` |
 | Antigravity CLI | `agy -p {prompt} --dangerously-skip-permissions` |
 | Cursor Agent CLI | `cursor-agent -p {prompt} --force --trust` |
-| Amp | `amp -x {prompt}` |
+| Amp | `amp --settings-file /usr/local/lib/defenseclaw/amp/headless-settings.json -x {prompt}` |
 | Devin CLI | `devin --permission-mode dangerous --respect-workspace-trust false -p {prompt}` |
 
-The "skip permissions" flags only silence the agent's own prompts, because a headless run has nobody to answer them. DefenseClaw's hooks still decide every tool call, and a hook deny holds even under `--yolo`.
+The "skip permissions" flags only silence the agent's own prompts, because a headless run has nobody to answer them. DefenseClaw's hooks still decide every tool call, and a hook deny holds even under `--yolo`. For Amp, the settings file is a root-owned file in the image that holds Amp's allow-all setting. Only a headless run reads it.
 
-**Images.** `template build --connector NAME` builds the image for any of the ten agents (`claudecode`, `codex`, `opencode`, `copilot`, `hermes`, `kiro`, `antigravity`, `cursor`, `amp`, `devin`) and refuses any other name. An agent needs its kit image before it can run.
+### Images and model replies
 
-**Model replies.** OpenAI-style models on Bedrock (Codex, OpenCode, Copilot CLI, Hermes) get prompt inspection and the model allowlist. The proxy does not yet inspect the tool calls in the model's reply; the hook stops them when they run. See [the threat model](/docs/substrate/threat-model).
+- **Images.** `template build --connector NAME` builds the image for any of the ten agents (`claudecode`, `codex`, `opencode`, `copilot`, `hermes`, `kiro`, `antigravity`, `cursor`, `amp`, `devin`) and refuses any other name. An agent needs its kit image before it can run.
+- **Model replies.** OpenAI-style models on Bedrock (Codex, OpenCode, Copilot CLI, Hermes) get prompt inspection and the model allowlist. The proxy does not yet inspect the tool calls in the model's reply; the hook stops them when they run. See [the threat model](/docs/substrate/threat-model).
 
 ## Vendor sign-in
 
@@ -64,42 +68,139 @@ Substrate's egress gateway can add an API key or token to an agent's requests, s
 | | Open source | Managed enterprise |
 |---|---|---|
 | Claude Code, Codex, OpenCode, Copilot CLI, Hermes | Model through the DefenseClaw gateway; no sign-in in the actor | Same |
-| Cursor, Kiro, Antigravity | Starts with a warning that the sign-in token will sit in the actor and its snapshots | Starts only when its key is bound as a Substrate secret; otherwise refused at create |
-| Devin | Starts with the warning. Devin has no API key route | Refused at create |
-| Amp | Starts with warnings | Refused even with a key: Amp rewrites its config folder at every start, so DefenseClaw's hook registration cannot be made root-owned |
+| Cursor, Kiro, Antigravity | Shows a warning that the sign-in token will sit in the actor and its snapshots, and starts only after you say yes | Starts only when its key is bound as a Substrate secret; otherwise refused at create |
+| Devin | Shows the warning and asks for a yes | Refused at create |
+| Amp | Shows its warnings and asks for a yes | Refused even with a key: Amp rewrites its config folder at every start, so DefenseClaw's hook registration cannot be made root-owned |
 
-**Where the warning shows.** The launcher prints it when it creates the actor. While you are attached it stays on the bottom line, the launcher's own row, which the agent cannot draw on, so a full-screen agent such as Antigravity can't clear it (asks take that row while one is waiting). The launcher prints it again when you detach or the agent exits. With `--no-asks`, or when the launcher's output is not a terminal, there is no bottom line: the warning is printed at create and after the attachment, and the relay also writes it at the top of the agent's terminal, where an agent that clears the screen erases it.
+**The yes.** In open source the warning comes before anything is created or uploaded. The gateway answers the first create with `428` and the reason `signin_ack_required`; `run` shows the warning and asks `Start Amp anyway? [y/N]`. No ends the run with nothing created. Yes, or `--yes` (which a script or `--batch` needs), sends the create again with your acknowledgement, and the gateway writes a `signin_acknowledged` audit event with who you are, the agent and the actor.
 
-A managed refusal comes back before any actor exists, as `403` with the reason `subscription_signin_refused` (or `agent_hook_tamper_refused` for Amp), and the launcher shows the message. Binding a key is an admin task: add the secret to `substrate.secrets` with the key's environment variable as its `placeholder` (see [Secrets](/docs/substrate/secrets)).
+**A managed refusal** comes back before any actor exists, as `403` with the reason `subscription_signin_refused` (`agent_hook_tamper_refused` for Amp with a bound key). Binding a key is an admin task: add the secret to `substrate.secrets` with the key's environment variable as its `placeholder` (see [Secrets](/docs/substrate/secrets)).
 
-**Amp and WebSockets.** Amp's thread and user connections are HTTP/1.1 WebSockets. Substrate 1.0.0's egress answers that upgrade with `403` on an inspected rule. Listing `ampcode.com` in `substrate.allow_passthrough_for` lets the upgrade through, but that host is then not inspected and no key is injected there, so Amp's key would sit in the actor. A managed install refuses that. See [Troubleshooting](/docs/substrate/troubleshooting#an-agent-that-uses-websockets-cant-connect-amp).
+| Where the warning shows | What you see |
+|---|---|
+| At create | The launcher prints it |
+| While attached | It stays on the bottom line, the launcher's own row, which the agent cannot draw on. A full-screen agent such as Antigravity can't clear it. An ask takes that row while one is waiting |
+| After you detach or the agent exits | The launcher prints it again |
+| With `--no-asks`, or when the output is not a terminal | No bottom line. The warning is printed at create and after the attachment, and the relay also writes it at the top of the agent's terminal, where an agent that clears the screen erases it |
+
+**Amp and WebSockets.** Amp's thread and user connections are HTTP/1.1 WebSockets, and Substrate 1.0.0's egress answers that upgrade with `403` on an inspected rule. Listing `ampcode.com` in `substrate.allow_passthrough_for` lets the upgrade through, but that host is then not inspected and no key is injected there, so Amp's key would sit in the actor. A managed install refuses that. See [Troubleshooting](/docs/substrate/troubleshooting#an-agent-that-uses-websockets-cant-connect-amp).
 
 ## Features
 
-| Feature | On your machine | OpenShell sandbox | Agent Substrate |
-|---|---|---|---|
-| Tool-call checks (hooks) | Yes | Yes | Yes, same rules and messages |
-| Tool chains and intent | Per session | Per session | Per session and per actor, kept across suspend and resume |
-| Model request and reply guardrails | Through the guardrail proxy, where the connector routes to it | The model call goes to the provider directly | **Always**, for the agents that route through the gateway, because the provider is only reachable through the proxy |
-| Routing, budgets and cost | Where the proxy is used | Where the proxy is used | Not merged yet. See [Feature coverage](/docs/substrate/features#routing-budgets-and-cost) |
-| Network control | Not isolated | Egress proxy, block and allow lists, asks | Denied by default; DefenseClaw writes each agent's allow list and checks each request; asks |
-| Secrets | In the user's environment | Placeholder key in the sandbox | No secret value in the actor; the egress gateway swaps placeholders on bound hosts only |
-| Asks and approvals | In the agent | In the activity feed and `approvals` | In your terminal session and `approvals`, so you can answer after detaching |
-| Unattended runs | n/a | n/a | `--task`, `--batch`, from CI |
-| Your project | In place | Live (Linux, Docker) or copy | Copy or git clone only |
-| Undo | No | Undo point, or pull from a copy | Restore points of the agent's folder (`checkpoint`, `undo`), and `pull` |
-| Your local MCP servers | Yes | Imported (Claude Code, Codex) | No. Only MCP servers in the image or reachable over the network |
-| Ports on your machine | Yes | `--host-port`, after approval | No |
-| Process tree, kernel feed | Host feeds | Linux | No. Substrate reports CPU and memory per agent |
-| Interactive terminal | Yes | Yes, over SSH | Yes, through the launcher and the terminal relay in the kit |
-| Leave and come back | n/a | Stop and connect on the same machine | Suspends when idle; resume from any machine in under a second |
-| Many agents at once | Limited by the machine | Limited by the machine | Limited by the cluster |
-| Laptop OS | All | Linux, Apple-silicon Mac | All, including Windows and Intel Macs |
-| Several people on one host | Yes | One account per host | Yes, each agent isolated |
-| Identity | OS user | OS user | Company sign-in for the person; each agent's identity is signed by Substrate |
+Every DefenseClaw feature runs in the cluster gateway, the same code as on a laptop. What changes is the input. On a laptop DefenseClaw reads the machine. In a cluster it hears only what reaches it through Substrate: hook calls, model calls, web requests, and the control plane's list of templates and agents.
 
-## The interactive terminal
+**Key.** **Same** means it behaves as on a laptop. **Changed** means it works, with a different input or delivery. **Not available** means the cluster can't provide it.
 
-Substrate doesn't attach a terminal to an actor the way `ssh` or `docker exec` does. It forwards HTTP to the actor and streams its logs. So the DefenseClaw kit in the image carries a small relay that carries the agent's terminal over that HTTP path (a WebSocket, with a long-poll fallback for proxies that block WebSockets), and `run` and `connect` speak to it. Press `Ctrl-]` to detach.
+### Guardrails
 
-The relay needs no inbound port on your laptop, and your laptop needs no access to Substrate's router. The launcher connects to the cluster gateway's admin address, which checks that you own the actor and carries the connection to the actor's relay. An administrator sees every person's agents in `list --all` and can delete them, but can't connect to, run a command in or get a session for another person's agent (`403 not_your_agent`); every such attempt is audited as the person who made it. The relay still requires a short-lived token for the actor's own person and that actor, and refuses a token that names anyone else, so an unauthenticated connection gets nothing.
+| Feature | Coverage | In the cluster |
+|---|---|---|
+| Model request and reply checks | Same, stronger | Every model call passes the guardrail proxy, because the provider is not in the agent's allow list. The Bedrock event stream passes through unchanged. A refusal's security notice goes only to that agent's later requests, and only those the same gateway replica serves (best effort; the refusal reply itself stays in the agent's history) |
+| Tool-call checks | Same | Hooks call the cluster gateway; Substrate's egress gateway adds a signed agent identity |
+| Agent activity (Preview) | New | `substrate list` and `status` show whether an agent is thinking, idle, suspended, finished or waiting on an ask, from times the gateway records. `substrate watch` can raise a desktop notification for a new ask or a finished task. An administrator can turn the notifications off for the cluster |
+| Tool chains and intent | Changed | A single leader holds chain state per verified session and per actor, so rotating session IDs can't empty it. Time spent suspended doesn't count against the 30 minute window. Egress after a secret read is refused by default in every mode, because actors are unattended; `alert` is an opt-in the operator sets with the chain egress action. Host-side hooks keep the balanced default |
+| Several agents per person | Same | Each agent is its own session and its own record |
+| User and group policies | Changed | Groups come from the company sign-in (OIDC) instead of the OS. See [Identity](#identity) |
+| LLM judge, unified LLM key | Changed | The judge runs in the cluster gateway. The key is a Kubernetes Secret, or comes from Substrate's credential provider, and never reaches an agent. A managed cluster names it with `enterprise.inspection.llm.credential`: a key of the `defenseclaw-llm` Secret the `/llm` route reads (`bedrock` for the cluster's Bedrock key). An open-source cluster can also set `guardrail.judge.llm.api_key_env` to a variable from `gateway.extraEnv`; a managed one reads no key from the environment |
+| Cisco AI Defense | Changed | The AI Defense key is a Secret. Inspection calls leave from the gateway, not from agents |
+| Fail modes | Same | Interactive agents follow the profile: closed on managed installs, open with a warning on default open-source settings. Unattended runs always fail closed |
+
+### Routing, budgets and cost
+
+**Preview.** Budgets and usage for agents may change. Because every model call passes the guardrail proxy, the checks apply to every agent that routes through the gateway, and the caller is the verified actor and person from the signed token, never a header the agent sends.
+
+| Topic | What to know |
+|---|---|
+| Usage | `defenseclaw substrate usage` is a table of your own agents' calls, tokens and cost. `--by` rolls it up by `actor` (each agent, the default), `model`, `batch`, `atespace`, `day`, `connector` or `provider`. `--since` takes a window such as `24h` or `7d` (the default is 7 days, at most `31d`). `--batch ID` reads one batch. Administrators add `--all` and `--by person` to read everyone's usage. A call whose model is not in the price table is counted but has no cost, and the table says so |
+| Budgets | A budget under `routing.admin.budgets` limits spend per period (`day`, `week` or `month`) and either warns, downgrades to a cheaper model or denies. Scope `actor` gives every agent its own limit, and scope `batch` gives every batch of one person its own limit. Both take `subject: "*"` |
+| Budget key limit | The cluster keeps at most 4096 live keys for one `actor` or `batch` budget. When a launcher makes more, the least recently used key is retired and its spend keeps counting until it is stored. At most 4096 retired keys wait per budget. Past that, a deny budget on a managed cluster refuses new keys with `budget_unavailable` until the spend is stored, and other budgets drop the oldest retired key's spend; the next verdict carries a `budget_keys_evicted` warning. `defenseclaw doctor` warns once half of them are waiting. User, group and connector budgets are not capped, because their keys come from subjects an administrator lists |
+| Overrun | A budget is checked before each call and charged when the call ends. It can run over its limit by the calls already running when the limit is reached, plus about one sync interval of other replicas' calls. A call whose cost cannot be known (a stream cut before its final usage, a model the price table lacks) makes an agent's or batch's deny budget on a managed cluster refuse with `budget_cost_unknown` for 10 minutes, on every replica after about one sync interval |
+| Warning level | `warn_at_percent` on a budget raises a `budget_warn` record at that share of the limit. The warning is not added to model replies. See `defenseclaw substrate usage`, the `BUDGET` column of `defenseclaw substrate list` and the `Budget` line of `defenseclaw substrate status NAME`, which show the share used (`80 %`) or `over` |
+| A used-up budget | The agent gets the usual refusal in the shape of its own call, streamed or not |
+| People | An agent's calls count under the person who started it, by the person's issuer and subject, so usage lists a subject at two sign-in servers as two people. To name one person of one issuer in a `users:` selector or a named user budget, write `issuer#subject`, for example `https://idp-b.example.com#alice`. When the cluster trusts more than one issuer, a bare name such as `alice` names that subject at the primary issuer only, and `defenseclaw config validate`, the gateway at start and `defenseclaw doctor` warn about each bare name. The primary issuer is the `identity.oidc` issuer; else, while people sign in with their Kubernetes credentials, the Kubernetes sign-in; else the first `identity.workload_oidc` issuer. With one trusted issuer, a bare name works as before |
+| Turn it off | `substrate.usage.enabled: false` turns usage off. Budgets still apply, but actor and batch budgets are then not counted across replicas: each replica counts only its own calls, until it restarts. The chart value `observability.tokenomics.enabled: false` turns cost off. The chart seeds the price table from its reviewed default unless `config.observability.pricing` is set |
+
+### Policies
+
+| Feature | Coverage | In the cluster |
+|---|---|---|
+| Rule packs, thresholds, CEL, deterministic detection | Same | Same engine, same files |
+| Admission (allow and block lists for skills, MCP servers, plugins) | Same | Same engine. Its data comes in the chart values, not from files on a machine |
+| Sandbox policy packs (balanced, strict) | Changed | DefenseClaw turns them into each agent's Substrate allow list, and the egress callout enforces the per-request parts |
+| Policy creator, recipes, cookbooks | Same | They write the same files |
+| Test a policy before rollout | Changed | `defenseclaw substrate policy test NAME --host H` asks the cluster whether a host, method or tool would be allowed for an agent, without changing anything |
+| Delivery | Changed | Helm values and profiles, applied by Helm or GitOps instead of MDM. See [Delivery and fleet management](/docs/substrate/delivery) |
+
+### Skill and MCP scanning
+
+| Feature | Coverage | In the cluster |
+|---|---|---|
+| Scan before use | Changed, stronger | `template build` scans the agent's skills, plugins, MCP servers and agent config inside the image, then signs the result. Agents from unscanned images get no network |
+| Scan at run time (Preview) | Changed | A skill in an attested template is trusted by its digest. A skill added mid-session is checked at the next hook by the skill-scanner sidecar in the gateway pod, when `gateway.skillScanner.enabled` is set (it is off by default). Without the sidecar the fail mode decides: managed installs and the strict tier refuse the skill and raise an alert; open source allows it and raises an alert |
+| Remote MCP servers | Same, plus network | Allowed MCP servers are named in the allow list. The egress callout reads the body of a call to a listed MCP host (up to 1 MiB) to apply tool rules, and admission decides as usual |
+| MCP servers started inside the actor from the repo | Config checked, tools not scanned | An MCP server the agent adds mid-session (a repository `.mcp.json`, a written MCP config, `mcp add`) is checked by its config. One that downloads and runs code is refused in every tier. Its tools are not scanned in the cluster, so a server that may run code of the folder follows the fail mode: managed installs and the strict tier refuse it, open source allows it and raises an alert. Only an installed program, a registry package the folder cannot redirect (`npx` or `uvx` of a registry name with no project `bin`, `node_modules` program, `.npmrc`, `pip.conf` or `uv.toml`, and no local `--package`, `--from` or `--spec`), or a container image run with no mount is left to the config check alone. Servers in the image are scanned at build. Hooks and the egress policy still apply to what the server does |
+| Local MCP servers on your laptop (Preview) | New | `run` and `connect` take `--mcp NAME=COMMAND`: while the launcher is attached, the agent can use an MCP server that runs on your computer. Every tool call goes through the cluster's guard first, and a refused call never reaches your computer. See [Bridge a laptop MCP server](/docs/substrate/reference#bridge-a-laptop-mcp-server) |
+| Registries (skill and MCP catalogs) | Same | Clean catalog entries are promoted into admission and, for MCP, into the allow list |
+
+Reading a body needs a Substrate version that lets the callout ask for it. Without it the callout still checks headers, hosts and URLs, `verify` says "headers only", and MCP tool rules fall back to the hook path.
+
+### AI discovery
+
+| Feature | Coverage | In the cluster |
+|---|---|---|
+| Inventory of agents, skills, MCP servers and models | Changed | The controller lists every template and actor through Substrate's API. Each template's scan record gives its agent, version, skills, MCP servers and model providers |
+| Shadow AI | Changed | Templates without a valid attestation and actors DefenseClaw didn't start are reported. Their actors have no network |
+| Which ones actually ran | Same | From hook and model events, per agent |
+| Local model servers | Not available | Nothing in a cluster corresponds to models served on a laptop. Model use shows up as calls through the guardrail proxy |
+
+### Segmentation and the agent's surroundings
+
+| Intent | Coverage | In the cluster |
+|---|---|---|
+| Protected paths | Same | Hook rules, as in an OpenShell sandbox. Secret files from your project are held back at upload. Rules that resolve links use path facts the kit reports, which the gateway treats as claims |
+| Credentials | Stronger | Agents hold no keys. Substrate adds them on the way out, only for the sites that need them. See [Secrets](/docs/substrate/secrets) |
+| Egress | Stronger | Substrate denies by default, and DefenseClaw writes the allow list and checks each request |
+| Blocked tools | Same | Hook rules |
+| Persistence | Changed | Substrate keeps an agent's files and memory across suspends. Changes to startup files and hooks are flagged when they happen, and `pull` flags them before they reach your machine |
+| Foreign hooks (a repo or the agent adding its own hooks) | Same | DefenseClaw's hook config sits in root-owned managed settings in the image, and the agent runs as an ordinary user. Claude Code's managed settings run only DefenseClaw's hooks, so hooks in the project's `.claude/settings.json` or `.claude/settings.local.json` never run. At session start the kit reports such a file and the gateway writes a `foreign_hook_ignored` audit event (once per agent, file and content) |
+| Process lineage, kernel feed | Not available | gVisor and microVM hide the agent's processes from the node, so there is nothing to watch. Substrate reports CPU and memory per agent |
+
+### Asks and approvals
+
+| Feature | Coverage | In the cluster |
+|---|---|---|
+| Asks in the agent | Same | For agents that can pause (Claude Code, Codex and others) |
+| Asks for sites | Changed | Asked in your terminal session, or answered later with `defenseclaw substrate approvals` while detached. The request is refused at once with the ask's id (the egress gateway holds a request under 2 seconds); the agent doesn't stop, and retries once the ask is approved |
+| Unattended asks | New | Denied by default. A profile can allow a wait of up to `ask_timeout` for a person to answer. See [Unattended runs](/docs/substrate/unattended) |
+| Admin-bounded approvals | Same | The same rules decide whether you can approve, and the same request-access text appears when you can't |
+| Webhooks for approvals | Same | Sent from the gateway |
+
+### Identity
+
+| Who | Coverage | In the cluster |
+|---|---|---|
+| The agent | New, stronger | Substrate signs each agent's identity, and DefenseClaw trusts nothing the agent says about itself. The gateway also checks that the actor is alive with that UID |
+| The person | Changed | Company sign-in (Okta, Entra ID or any OIDC provider), or on an open-source cluster without one your Kubernetes identity, through `defenseclaw substrate login`. Active Directory works through the provider's AD connection |
+| CI | New | A workload identity (GitHub Actions OIDC or a Kubernetes service-account token) is the "person" for a batch |
+| Profile choice | Same | The same profile assignments, matched on sign-in groups and, for agents started outside the launcher, on atespace and template |
+| Unverified people | Same | Get `default_profile`, as on managed laptops |
+| Privacy | New | You see only your own effective policy, usage and secret names. The fleet view is admin-only and served on a listener actors can't reach |
+
+How an attach is authenticated is in [How it works](/docs/substrate#identity). An administrator sees every person's agents in `list --all` and can delete them, but can't connect to, run a command in or get a session for another person's agent (`403 not_your_agent`).
+
+### Observability
+
+| Feature | Coverage | In the cluster |
+|---|---|---|
+| OpenTelemetry events, metrics, traces | Same | Same names and fields, plus the Substrate attributes (`defenseclaw.sandbox.substrate.*`, `ate.actor.uid`) so Substrate's own records line up. Hook events carry no turn step number (`step_idx`), because each gateway replica sees only some of a session's hooks. For an agent that sends no turn id of its own (Claude Code), the replica that sees the turn start chooses `turn_id`, so it can differ between replicas within one session. `session_id`, `tool_use_id` and the actor attributes are the same on every replica |
+| Local observability stack, Grafana dashboards | Changed | The chart can install a local collector. A [Substrate agents board](/docs/observability/grafana-dashboards) sits next to the existing ones |
+| Agent 360 | Same | Drill-down per agent, with suspend and resume shown in the lifecycle |
+| Sandbox telemetry | Changed | `runtime=substrate`, `driver=gvisor` or `microvm`. See [Sandbox telemetry](/docs/observability/sandbox-telemetry) |
+| Alerts | New | The chart can install a PrometheusRule for availability, policy lag, conflicts and unattested templates |
+| Splunk, Galileo, webhooks | Same | Exported from the gateway |
+| Redaction | Stricter default | Same rules and profiles, applied in the gateway before it stores or exports a record. A laptop keeps its own user's history whole (profile `none`). The cluster gateway holds every person's prompts, answers and tool results, so the chart defaults to `sensitive`: credentials, secrets and PII are replaced in its audit store and in every destination. Set `observability.redactionProfile` (or `config.observability.defaults.redaction_profile`) to change it |
+| Batch volume | New | Runs started with `--task` can be sampled; blocks and lifecycle records are never sampled |
+
+### Not covered
+
+**ACP guard.** ACP runs between an editor and an agent over a local pipe. Fronting an actor that way would need the terminal relay to carry ACP too.

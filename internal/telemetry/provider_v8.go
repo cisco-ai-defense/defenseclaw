@@ -1065,7 +1065,11 @@ func newV8ResourceContext(
 			values[key] = value
 		}
 	}
-	for key, value := range snapshot.ResourceAttributeEntries.Values() {
+	custom, err := observability.NewTelemetryCustomResourceAttributes(snapshot.CustomResourceAttributes)
+	if err != nil {
+		return V8ResourceContext{}, fmt.Errorf("telemetry: v8 custom resource attributes: %w", err)
+	}
+	for key, value := range custom.Values() {
 		values[key] = value
 	}
 	setTrusted := func(key, value string) {
@@ -1112,7 +1116,7 @@ func newV8ResourceContext(
 	context := V8ResourceContext{
 		schemaURL:           v8ResourceSchemaURL,
 		values:              values,
-		custom:              snapshot.ResourceAttributeEntries,
+		custom:              custom,
 		secureClientAliases: secureClientAliases,
 	}
 	if err := validateV8ResourceContext(context); err != nil {

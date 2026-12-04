@@ -17,6 +17,12 @@
 //
 // Wired as `npm run postbuild` so CI / GitHub Pages publish picks
 // up the markdown corpus without any extra glue.
+//
+// The Markdown is the processed text (no frontmatter, no imports, includes
+// resolved), the same text `/llms-full.txt` carries: that route runs inside
+// Next's bundler, where `getLLMText` can read it. This script cuts the
+// corpus into one file per page, so the two can never disagree. A page with
+// `unlisted: true` gets no file, as it is not in the corpus.
 import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -36,7 +42,7 @@ interface MdxFile {
   absolutePath: string;
   slugs: string[];
   title: string;
-  description?: string;
+  unlisted: boolean;
 }
 
 // Recursively collect every `.mdx` file under `content/docs`,
@@ -134,20 +140,27 @@ async function run() {
       absolutePath: absPath,
       slugs: pathToSlugs(absPath),
       title: data.title,
-      description: data.description,
+      unlisted: data.unlisted === 'true',
     });
   }
 
+  const corpusPath = resolve(outDir, 'llms-full.txt');
+  if (!existsSync(corpusPath)) {
+    console.error(`[build-page-markdown] ${corpusPath} does not exist; the build must export /llms-full.txt first.`);
+    process.exit(1);
+  }
+  const corpus = await readFile(corpusPath, 'utf-8');
+  const listed = pages.filter((page) => !page.unlisted);
+  const sections = splitCorpus(corpus, listed.map((page) => canonicalUrl(slugsToUrl(page.slugs))));
+
   let written = 0;
-  for (const page of pages) {
+  for (const page of listed) {
     const url = slugsToUrl(page.slugs);
+    const text = sections.get(canonicalUrl(url));
+    if (text === undefined) continue; // reported by splitCorpus
     const target = urlToOutPath(outDir, url);
-    const raw = await readFile(page.absolutePath, 'utf-8');
-    const header = page.description
-      ? `# ${page.title}\n\nURL: ${canonicalUrl(url)}\n\n> ${page.description}\n\n`
-      : `# ${page.title}\n\nURL: ${canonicalUrl(url)}\n\n`;
     await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, header + raw, 'utf-8');
+    await writeFile(target, text, 'utf-8');
     written++;
   }
   // Moved pages (lib/redirects.ts) keep serving Markdown at their old
@@ -162,8 +175,47 @@ async function run() {
     copied++;
   }
   console.log(
-    `[build-page-markdown] wrote ${written} llms.md files alongside ${pages.length} pages, plus ${copied} for moved pages.`,
+    `[build-page-markdown] wrote ${written} llms.md files for ${listed.length} listed pages ` +
+      `(${pages.length - listed.length} unlisted skipped), plus ${copied} for moved pages.`,
   );
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Each corpus section starts with `# <title>`, a blank line and `URL: <url>`
+// (lib/get-llm-text.ts), and sections are joined by a blank line. Find every
+// listed page's section by its URL line and cut the corpus there. A listed
+// page with no section, or a URL found twice, fails the build.
+function splitCorpus(corpus: string, urls: string[]): Map<string, string> {
+  const starts: { url: string; at: number }[] = [];
+  const problems: string[] = [];
+  for (const url of urls) {
+    const pattern = new RegExp(`\\n\\n# [^\\n]*\\n\\nURL: ${escapeRegExp(url)}\\n`, 'g');
+    const found = [...corpus.matchAll(pattern)];
+    if (found.length !== 1) {
+      problems.push(`${url}: ${found.length} sections in llms-full.txt (want 1)`);
+      continue;
+    }
+    starts.push({ url, at: (found[0].index ?? 0) + 2 });
+  }
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(`[build-page-markdown] ${problem}`);
+    process.exit(1);
+  }
+  starts.sort((a, b) => a.at - b.at);
+  const out = new Map<string, string>();
+  starts.forEach((start, index) => {
+    const end = index + 1 < starts.length ? starts[index + 1].at - 2 : corpus.length;
+    // The processed text opens with the blank lines its import lines left.
+    const text = corpus
+      .slice(start.at, end)
+      .replace(/^(# [^\n]*\n\nURL: [^\n]*\n(?:\n> [^\n]*\n)?)\n+/, '$1\n')
+      .trimEnd();
+    out.set(start.url, `${text}\n`);
+  });
+  return out;
 }
 
 void run();

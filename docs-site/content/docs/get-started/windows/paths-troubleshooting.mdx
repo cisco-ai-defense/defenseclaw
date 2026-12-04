@@ -23,7 +23,7 @@ DefenseClaw keeps programs, data and each agent's own configuration in separate 
 | `defenseclaw` | The same launcher for Git Bash. cmd.exe and PowerShell ignore it. |
 | `defenseclaw-gateway.exe` | The gateway and its lifecycle commands. |
 | `defenseclaw-hook.exe` | The hook runner agents call. It opens no console window. |
-| `defenseclaw-hook-guard.exe` | The small program Claude Code's `PreToolUse` entry starts. It runs `defenseclaw-hook.exe` and blocks the tool call when that is missing. It opens no console window. |
+| `defenseclaw-hook-guard.exe` | The small program that Claude Code's `PreToolUse` entry starts, and that Codex and Devin entries start on the events those agents can block. It runs `defenseclaw-hook.exe` and blocks the call when that is missing or cannot start. It opens no console window. |
 | `defenseclaw-acp.exe` | The [ACP guard](/docs/acp-guard). |
 | `skill-scanner.cmd`, `mcp-scanner.cmd` | Launchers for the bundled skill and MCP scanners. |
 | `defenseclaw-hook-state.json` | State the hook runner keeps; not configuration. |
@@ -41,7 +41,6 @@ In `~/.defenseclaw`, `%USERPROFILE%\.defenseclaw` on Windows, or `DEFENSECLAW_HO
 | `config.yaml` | Your configuration. | Use `defenseclaw config set` or the setup commands. The gateway applies a valid edit and keeps the previous policy if an edit is invalid; run `defenseclaw config validate` first when you edit by hand. |
 | `config.generation.json` | Generation, SHA-256, actor and time of each write to `config.yaml`. | No. |
 | `custom-providers.json` | Custom LLM providers, derived from `llm_providers`. | No. `defenseclaw doctor --fix` regenerates it. |
-| `config.yaml.v8.bak`, `migration-v9.json` | Kept by the `config_version` 9 migration. | Read them. `defenseclaw config migrate --ack` marks the record read. |
 | `.env` | Protected tokens and API keys. | No. Never print it. Use `defenseclaw keys`. |
 | `audit.db` | The local audit database (SQLite). | No. Do not open it with a second writer or attach it to a ticket. |
 | `gateway.log` | The gateway's output. | Read it locally; check excerpts before sharing. |
@@ -78,36 +77,52 @@ The Amp and OpenCode plugin files carry a connector credential: never print or c
 
 Setup changes the Claude Code `settings.json` only as a regular file. If it is a symbolic link or junction, setup refuses, names the link and its target, and changes nothing. Replace the link with the file it points to, then run `defenseclaw setup claude-code --yes` again.
 
-### 1.0.7 home-folder limit
+### The data folder must be a regular folder
 
-On a per-user Windows install, if `%USERPROFILE%\.defenseclaw` is a junction, the copied launcher in `.local\bin` can stop before `doctor`, `setup`, or `status` can name the path problem. The gateway does not start in that state. Restore the home as a regular folder, then rerun the supported install or repair command.
+DefenseClaw refuses a data folder reached through a junction. If `%USERPROFILE%\.defenseclaw` is a junction, the copied launcher in `.local\bin` can stop before `doctor`, `setup`, or `status` can name the path problem, and the gateway does not start. Restore the home as a regular folder, then run the install command again.
 
 ## Supported path overrides
 
-Claude Code, Codex, GitHub Copilot CLI, Hermes and OpenCode let you move their configuration folder with `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME`, `HERMES_HOME` and `OPENCODE_CONFIG_DIR`. Set them to absolute native paths before you install DefenseClaw or set up the connector. Setup checks and remembers them and refuses a path through a symbolic link or junction, before it changes anything. For Codex the refusal names the folder and the fix: set `CODEX_HOME` to the real folder, or unset it to use `%USERPROFILE%\.codex`, then run `defenseclaw setup codex`. The same holds for the other four variables. For Codex, `defenseclaw setup codex --no-restart` keeps the folder the running gateway already uses and says so when `CODEX_HOME` names another one; run it again without `--no-restart` to move. Amp, Antigravity, Cursor and Devin have no such variable.
+Five agents let you move their configuration folder with a variable. Amp, Antigravity, Cursor and Devin have no such variable.
+
+| Agent | Variable |
+| --- | --- |
+| Claude Code | `CLAUDE_CONFIG_DIR` |
+| Codex | `CODEX_HOME` |
+| GitHub Copilot CLI | `COPILOT_HOME` |
+| Hermes | `HERMES_HOME` |
+| OpenCode | `OPENCODE_CONFIG_DIR` |
+
+- Set them to absolute native paths before you install DefenseClaw or set up the connector.
+- Setup checks and remembers them, and refuses a path through a symbolic link or junction before it changes anything. The refusal names the folder and the fix, for example: set `CODEX_HOME` to the real folder, or unset it to use `%USERPROFILE%\.codex`, then run `defenseclaw setup codex`.
+- `defenseclaw setup codex --no-restart` keeps the folder the running gateway already uses, and says so when `CODEX_HOME` names another one. Run it again without `--no-restart` to move.
 
 <Tabs items={['PowerShell', 'cmd']}>
-  <Tab value="PowerShell">
+
+<Tab value="PowerShell">
 
 ```powershell
 $env:CODEX_HOME = "D:\Agent Profiles\Codex"
 $env:CLAUDE_CONFIG_DIR = "D:\Agent Profiles\Claude"
 ```
 
-  </Tab>
-  <Tab value="cmd">
+</Tab>
+
+<Tab value="cmd">
 
 ```cmd
 set "CODEX_HOME=D:\Agent Profiles\Codex"
 set "CLAUDE_CONFIG_DIR=D:\Agent Profiles\Claude"
 ```
 
-  </Tab>
+</Tab>
 </Tabs>
 
-Changing a variable later does not move DefenseClaw's entries. To move an agent's folder, run its setup again. The default data root is the current profile's `.defenseclaw`; `DEFENSECLAW_HOME` overrides it. `install.ps1` turns a quoted `~\...` or a relative `DEFENSECLAW_HOME` or `DEFENSECLAW_CONFIG` into an absolute path first (a relative one is taken from the folder you run it in), so use an absolute path for later commands. Use the same value for every command, including `defenseclaw upgrade`. `DEFENSECLAW_FAIL_MODE` is not a path setting and no 1.0.4 hook reads it. Set the fail mode with `defenseclaw guardrail fail-mode open|closed`; setup writes it into the hooks and the OpenCode plugin, and `defenseclaw status` and `defenseclaw doctor` report it.
+- Changing a variable later does not move DefenseClaw's entries. To move an agent's folder, run its setup again.
+- The default data folder is the current profile's `.defenseclaw`; `DEFENSECLAW_HOME` overrides it. `install.ps1` turns a quoted `~\...` or a relative `DEFENSECLAW_HOME` or `DEFENSECLAW_CONFIG` into an absolute path first (a relative one is taken from the folder you run it in). Use that absolute path, the same value, for every later command, including `defenseclaw upgrade`.
+- `DEFENSECLAW_FAIL_MODE` is not read by hooks. Set the fail mode with `defenseclaw guardrail fail-mode open|closed`; setup writes it into the hooks and the OpenCode plugin, and `defenseclaw status` and `defenseclaw doctor` report it.
 
-DefenseClaw restricts its private files to the current user, Administrators and SYSTEM on Windows ([security model](/docs/get-started/windows/telemetry-security#ownership-and-filesystem-boundary)).
+DefenseClaw restricts its private files to the current user and SYSTEM; a few gateway files also grant Administrators ([security model](/docs/get-started/windows/telemetry-security#files-and-ownership)).
 
 ## Quoting and case
 
@@ -117,14 +132,17 @@ Quote every path that can contain spaces. In PowerShell use the call operator:
 & "$env:USERPROFILE\.local\bin\defenseclaw-gateway.exe" status
 ```
 
-In cmd, quote the executable: `"%USERPROFILE%\.local\bin\defenseclaw-gateway.exe" status`. The hook command setup writes into Hermes `config.yaml` is a quoted absolute path to `defenseclaw-hook.exe` with forward slashes and plain arguments. Hermes runs it without a shell, so add no `&`, `.ps1` or wrapper. Windows compares variable names and paths without regard to case: do not use two agent folders or variables that differ only by case.
+- In cmd, quote the executable: `"%USERPROFILE%\.local\bin\defenseclaw-gateway.exe" status`.
+- The hook command setup writes into Hermes `config.yaml` is a quoted absolute path to `defenseclaw-hook.exe` with forward slashes and plain arguments. Hermes runs it without a shell, so add no `&`, `.ps1` or wrapper.
+- Windows compares variable names and paths without regard to case: do not use two agent folders or variables that differ only by case.
 
 ## First diagnostics
 
 Run these before changing state:
 
 <Tabs items={['PowerShell', 'cmd']}>
-  <Tab value="PowerShell">
+
+<Tab value="PowerShell">
 
 ```powershell
 Get-Command defenseclaw
@@ -136,8 +154,9 @@ defenseclaw config validate
 defenseclaw doctor
 ```
 
-  </Tab>
-  <Tab value="cmd">
+</Tab>
+
+<Tab value="cmd">
 
 ```cmd
 where defenseclaw
@@ -149,10 +168,20 @@ defenseclaw config validate
 defenseclaw doctor
 ```
 
-  </Tab>
+</Tab>
 </Tabs>
 
 `version` shows whether the CLI and the gateway are the same release. `status` lists the configured connectors and whether the gateway runs them. For repairable findings, preview first with `defenseclaw doctor --fix --dry-run`; a token fix can restart the gateway.
+
+### After an install or upgrade
+
+- `defenseclaw version`: the CLI and the gateway report the same release.
+- After an upgrade, `defenseclaw migrate --check` and `defenseclaw config validate` pass.
+- `defenseclaw-gateway status` and `defenseclaw doctor` pass.
+- `defenseclaw guardrail status` lists each agent you set up with the mode, fail mode and enabled state you chose (the same as before an upgrade). Hermes follows the same gateway outage rule as the other agents ([gateway outage table](/docs/connectors/capability-matrix#gateway-outage)). A running DefenseClaw hook blocks every other failure; for a timed-out or killed hook see [Hermes fail mode](/docs/connectors/hermes#fail-mode). On a managed host, the administrator may choose open for a gateway outage; unusable answers still block.
+- Restart each agent where its connector page says to, send a test prompt in each one, and look for the event in `defenseclaw tui` or `defenseclaw-gateway audit export --output -`. An ordinary prompt creates an audit event, not an alert.
+- Leave the `previous` and `backups` folders alone until the gateway and every agent work.
+
 
 ## Troubleshooting
 
@@ -160,9 +189,9 @@ defenseclaw doctor
 
 <Accordion title="audit.db grows fast or hook answers are slow during a tool-call flood">
 
-**Fix.** An agent loop or script that makes several tool calls a second grows `audit.db` by about 40 KiB per call, and on a slow disk hook answers can take seconds. Slow the loop down or batch its work and keep enough free disk. A call the gateway does not answer in time is blocked (`this account's gateway did not answer in time`); run it again. See [Hook floods on Windows](/docs/support-matrix#hook-floods-on-windows).
+**Fix.** An agent loop or script that makes several tool calls a second grows `audit.db` with every call, and on a slow disk hook answers can be late. Slow the loop down or batch its work and keep enough free disk. A call the gateway does not answer in time is blocked (`this account's gateway did not answer in time`); run it again. See [Hook floods on Windows](/docs/known-limits#hook-floods-on-windows).
 
-**Check.** After the flood ends, `defenseclaw-gateway status` is healthy and an ordinary tool call is answered within a second or two. Retention (`observability.local.retention_days`, default 7) frees the space of older events.
+**Check.** After the flood ends, `defenseclaw-gateway status` is healthy and an ordinary tool call is answered again. Retention (`observability.local.retention_days`, default 7) frees the space of older events.
 
 </Accordion>
 
@@ -171,36 +200,6 @@ defenseclaw doctor
 **Fix.** Open a new terminal so the updated user `PATH` is loaded. Run `Get-Command defenseclaw -All` (PowerShell) or `where defenseclaw` (cmd). Run the install command again if the launcher is missing. Do not prepend an unpacked source checkout as a permanent workaround.
 
 **Check.** `defenseclaw version` prints a version, and `Get-Command defenseclaw` points to `%USERPROFILE%\.local\bin`.
-
-</Accordion>
-
-<Accordion title="The installer stops before staging: the uv cache folder is too deep">
-
-The installer builds one package, `win-unicode-console`, from source inside uv's cache folder (`<profile>\.defenseclaw\.uv\cache` by default), and that build needs 151 more characters than the folder's own path. With a profile path longer than about 85 characters, and Windows long paths off, Windows' 260-character limit would stop the build with `WinError 206`. The installer now checks this first, names the folder and its length, and stops with nothing changed.
-
-**Fix.** Pick a short folder that only your account can write to, set it for the session and run the installer again: `$env:UV_CACHE_DIR = 'C:\dcuv'`. The installer keeps its Python in the data folder as before. Or turn on Windows long path support (`LongPathsEnabled`, set by an administrator). Delete the short folder yourself when you uninstall; `defenseclaw uninstall --all` removes only what is under the data folder.
-
-**Check.** `install.ps1` passes the staging step and prints `DefenseClaw <version> is staged and checked`.
-
-</Accordion>
-
-<Accordion title="init says the configuration version is newer than the supported v8 contract">
-
-A DefenseClaw Setup 0.8.x install is still on your user `PATH` and its `defenseclaw-gateway.exe` judged the 1.x `config.yaml`. 1.x runs the gateway that sits with its own `defenseclaw`, so this appears only when something else picks the gateway; the error then names the gateway that ran, its version and its path.
-
-**Fix.** Run `defenseclaw uninstall` to remove the 0.8.x Setup install (it keeps that install's data folder), open a new terminal, and run `defenseclaw init` again. Or put `%USERPROFILE%\.local\bin` first on your user `PATH`, or set `DEFENSECLAW_GATEWAY_BIN` to the gateway in that folder.
-
-**Check.** `where.exe defenseclaw-gateway` lists `%USERPROFILE%\.local\bin` first and `defenseclaw init` finishes.
-
-</Accordion>
-
-<Accordion title="init says a DefenseClaw Setup 0.8.x install still has hooks">
-
-`defenseclaw init` stops before it changes anything when a DefenseClaw Setup 0.8.x install of your account still has hooks in an agent's settings. The 1.x hooks would sit beside them and the two disagree. The message names the Setup install and the settings file.
-
-**Fix.** No command removes only the 0.8.x install. `defenseclaw uninstall` removes it (and keeps its data folder), and it also stops this release's gateway and removes the hooks of the connectors it has configured. Run it, then run `defenseclaw init` again to set them up.
-
-**Check.** `defenseclaw init` finishes and `defenseclaw doctor` shows the agent as guarded.
 
 </Accordion>
 
@@ -216,7 +215,7 @@ A DefenseClaw Setup 0.8.x install is still on your user `PATH` and its `defensec
 
 <Accordion title="Ctrl+C asks Terminate batch job (Y/N)?">
 
-cmd.exe asks this whenever Ctrl+C reaches a batch file. This happens when you run `defenseclaw.cmd` by name, or on an older install with no `defenseclaw.exe` in `%USERPROFILE%\.local\bin`.
+cmd.exe asks this whenever Ctrl+C reaches a batch file. This happens when you run `defenseclaw.cmd` by name, or when `defenseclaw.exe` is missing from `%USERPROFILE%\.local\bin`.
 
 **Fix.** The command has already stopped; answer `Y` or `N`. Run the installer or `defenseclaw upgrade` to add `defenseclaw.exe`.
 
@@ -244,7 +243,7 @@ Before it changes anything, `defenseclaw init` reads the files it may have to pu
 
 <Accordion title="An upgrade is interrupted">
 
-**Fix.** Close the TUI and other DefenseClaw commands, then run `defenseclaw upgrade` (or the install command) again. A cut-off run (closed window, power loss) first restores the install it was replacing. If the gateway was running before, the installer starts it again and exits with an error until it answers: start it with the command the error names (for a DefenseClaw Setup install, Setup's `defenseclaw-startup.exe`), then run the installer again. A run of 1.0.3 or earlier that was cut off early may not have recorded whether the gateway was running; the installer then leaves it stopped and says so. To go back a version on purpose, run `defenseclaw rollback`.
+**Fix.** Close the TUI and other DefenseClaw commands, then run `defenseclaw upgrade` (or the install command) again. A cut-off run (closed window, power loss) first restores the install it was replacing. If the gateway was running before, the installer starts it again and exits with an error until it answers: start it with the command the error names, then run the installer again. To go back a version on purpose, run `defenseclaw rollback`.
 
 **Check.** `defenseclaw version` shows one release for the CLI and the gateway.
 
@@ -290,9 +289,11 @@ Disabling stops only what the agent loads by that exact name (Codex `$skill` sel
 
 **Check.** The doctor authentication row is `[PASS]`.
 
-## Codex refuses every command in its first session
+</Accordion>
 
-**Fix.** The first Codex session after Codex sets up its sandbox (`Sandbox ready`) can refuse every shell command with `approval required by policy, but AskForApproval::Granular.sandbox_approval is false`. This is Codex, with or without DefenseClaw. Quit Codex and start it again once. See [Known limits](/docs/support-matrix#codex).
+<Accordion title="Codex refuses every command in its first session">
+
+**Fix.** The first Codex session after Codex sets up its sandbox (`Sandbox ready`) can refuse every shell command with `approval required by policy, but AskForApproval::Granular.sandbox_approval is false`. This is Codex, with or without DefenseClaw. Quit Codex and start it again once. See [Known limits](/docs/known-limits#codex).
 
 **Check.** Commands run in the new session.
 
@@ -318,9 +319,19 @@ Disabling stops only what the agent loads by that exact name (Codex `$skill` sel
 
 </Accordion>
 
+<Accordion title="The installer stops before staging: the uv cache folder is too deep">
+
+The installer builds one package, `win-unicode-console`, from source inside uv's cache folder (`<profile>\.defenseclaw\.uv\cache` by default), and that build needs 151 more characters than the folder's own path. With a profile path longer than about 85 characters, and Windows long paths off, Windows' 260-character limit would stop the build with `WinError 206`. The installer checks this first, names the folder and its length, and stops with nothing changed.
+
+**Fix.** Pick a short folder that only your account can write to, set it for the session and run the installer again: `$env:UV_CACHE_DIR = 'C:\dcuv'`. The installer keeps its Python in the data folder. Or turn on Windows long path support (`LongPathsEnabled`, set by an administrator). Delete the short folder yourself when you uninstall; `defenseclaw uninstall --all` removes only what is under the data folder.
+
+**Check.** `install.ps1` passes the staging step and prints `DefenseClaw <version> is staged and checked`.
+
+</Accordion>
+
 <Accordion title="Files owned by the Administrators group after an elevated session">
 
-Claude Desktop can run elevated as the built-in Administrator, and it runs Cowork's hooks that way. Since 1.0.8 the CLI, the hook, the per-user gateway and the ACP guard make your own account the owner of what they create, also when elevated. Files that an earlier elevated run created can still belong to the Administrators group, and your account without elevation cannot change or remove them. You see one of these:
+Claude Desktop can run elevated as the built-in Administrator, and it runs Cowork's hooks that way. The CLI, the hook, the per-user gateway and the ACP guard make your own account the owner of what they create, also when elevated. Files created by an elevated run of an older release can still belong to the Administrators group, and your account without elevation cannot change or remove them. You see one of these:
 
 - `defenseclaw doctor` fails **Private files** and says the files belong to the Administrators group because DefenseClaw ran from an elevated administrator session.
 - `defenseclaw setup cowork` stops with "Cannot build the Cowork plugin: ... belongs to the Administrators group because it was created from an elevated administrator session".
@@ -341,16 +352,5 @@ After a managed deployment is removed, your first per-user run moves the files t
 </Accordion>
 
 </Accordions>
-
-## Post-install and post-upgrade checklist
-
-Use harmless prompts only: no real secrets or customer data.
-
-- `defenseclaw version`: the CLI and the gateway report the same release.
-- `defenseclaw migrate --check` and `defenseclaw config validate` pass (after an upgrade).
-- `defenseclaw-gateway status` and `defenseclaw doctor` pass.
-- `defenseclaw guardrail status` lists each agent you set up with the mode, fail mode and enabled state you chose (the same as before an upgrade). Hermes follows the same gateway outage rule as the other agents ([gateway outage table](/docs/connectors/capability-matrix#gateway-outage)). A running DefenseClaw hook blocks every other failure; for a timed-out or killed hook see [Hermes fail mode](/docs/connectors/hermes#fail-mode). On a managed host, the administrator may choose open for a gateway outage; unusable answers still block. Under Secure Client, open is the default.
-- Restart each agent where its connector page says to, send a harmless prompt in each one, and look for the event in `defenseclaw tui` or `defenseclaw-gateway audit export --output -`. A harmless prompt creates an audit event, not an alert.
-- Leave the `previous` and `backups` folders alone until the gateway and every agent work.
 
 See also the [CLI reference](/docs/reference/cli), [Upgrade](/docs/get-started/upgrade) and [Windows](/docs/get-started/windows).

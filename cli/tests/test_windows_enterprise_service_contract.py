@@ -3712,6 +3712,15 @@ def test_restricted_environment_status_uses_trusted_machine_roots() -> None:
     assert "Invoke-DefenseClawEnterpriseLifecycle" in smoke
     assert "-Action Status" in smoke
     assert "-CertificationCodexHome $certificationCodexHome" in smoke
+    # The CODEX_HOME fixture sits under the disposable TEMP profile, never the
+    # checkout: the checkout drive of a hosted runner is not always fixed NTFS.
+    codex_fixture = smoke[
+        smoke.index("$certificationCodexParent = ") : smoke.index("$managedRootsExistedBeforeStatus = @{")
+    ]
+    assert "[IO.Path]::GetTempPath()" in codex_fixture
+    assert "$PSScriptRoot" not in codex_fixture
+    assert "[IO.DriveType]::Fixed" in codex_fixture
+    assert "'NTFS'" in codex_fixture
     assert "-AllowUnsigned" in smoke
     assert "restricted_environment_module_status = $true" in smoke
     assert "module Status did not remain a read-only absent deployment" in smoke

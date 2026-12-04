@@ -1,15 +1,19 @@
 {
   "title": "Observability",
   "pages": [
+    "destinations",
+    "local-history",
     "end-user-identity",
     "local-observability",
     "grafana-dashboards",
+    "metrics-reference",
     "tokenomics",
     "agent360",
     "sandbox-telemetry",
     "galileo",
     "splunk",
     "webhooks",
-    "redaction"
+    "redaction",
+    "runbooks"
   ]
 }

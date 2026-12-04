@@ -32,8 +32,20 @@ enum PanelID: String, CaseIterable, Identifiable {
     case inventory, aiDiscovery, aiRuntime, registries
     case setup
     case sandboxes
+    case routing, substrate
 
     var id: String { rawValue }
+
+    /// Sidebar order, shared by the main window and the Go menu so ⌘1–⌘9/⌘0
+    /// always follow what is on screen. An empty title is an unlabeled group.
+    /// Layout only — panel features and semantics still mirror the TUI.
+    static let sidebarGroups: [(title: String, panels: [PanelID])] = [
+        ("", [.overview]),
+        ("Monitor", [.alerts, .logs, .audit]),
+        ("Protect", [.policies, .sandboxes, .skills, .mcps, .plugins, .tools]),
+        ("Discover", [.inventory, .aiDiscovery, .aiRuntime, .registries]),
+        ("System", [.setup, .routing, .substrate, .activity]),
+    ]
 
     var title: String {
         switch self {
@@ -43,16 +55,18 @@ enum PanelID: String, CaseIterable, Identifiable {
         case .audit: "Audit"
         case .activity: "Activity"
         case .skills: "Skills"
-        case .mcps: "MCPs"
+        case .mcps: "MCP Servers"
         case .plugins: "Plugins"
         case .tools: "Tools"
         case .policies: "Policies"
         case .inventory: "Inventory"
         case .aiDiscovery: "AI Discovery"
-        case .aiRuntime: "Runtime"
+        case .aiRuntime: "Runtime Sensors"
         case .registries: "Registries"
         case .setup: "Setup"
         case .sandboxes: "Sandboxes"
+        case .routing: "Model Routing"
+        case .substrate: "Agent Substrate"
         }
     }
 
@@ -74,6 +88,8 @@ enum PanelID: String, CaseIterable, Identifiable {
         case .registries: "books.vertical"
         case .setup: "gearshape.2"
         case .sandboxes: "cube.transparent"
+        case .routing: "arrow.triangle.branch"
+        case .substrate: "server.rack"
         }
     }
 }
@@ -144,6 +160,7 @@ final class AppState {
             && scannerFixInFlight.isEmpty
             && connectorSetupInFlight.isEmpty
             && !enforcementInventoryInProgress
+            && gatewayLifecycleCommandsInFlight == 0
             && !activity.entries.contains(where: { $0.status == .running })
     }
 
@@ -176,6 +193,18 @@ final class AppState {
     /// First-run sheet dismissal for this launch (Open Activity / Esc); the
     /// sheet re-presents next launch while no configuration exists.
     var firstRunDismissed = false
+    /// Stop is the one gateway action that removes live monitoring, so both
+    /// entry points (Overview and the Gateway menu) ask first. The main
+    /// window presents the dialog.
+    var gatewayStopConfirmationPresented = false
+    /// The installation generation the open Stop confirmation was asked for.
+    /// An installation switch closes the dialog, and a confirm that outlives
+    /// the switch is refused.
+    @ObservationIgnored private var gatewayStopRequestGeneration: Int?
+    /// Gateway lifecycle claims taken by claimGatewayLifecycle and not yet
+    /// released. runReleaseInstaller refuses while any exist; the Activity row
+    /// appears only after the runner reservation, so the entries list cannot.
+    @ObservationIgnored private var gatewayLifecycleCommandsInFlight = 0
     var firstRunSetupInProgress = false
     var firstRunSetupNeedsCompletion = false
     @ObservationIgnored private var alertRefreshInProgress = false
@@ -209,6 +238,13 @@ final class AppState {
 
     var updateOperationInProgress: Bool {
         updateCheckInProgress || installerState.isBusy
+    }
+
+    /// Gateway Start, Stop and Restart need a writable installation and no
+    /// other owner of the gateway: automatic startup, or install.sh, which
+    /// stops, swaps and restarts the gateway itself.
+    var gatewayLifecycleLocked: Bool {
+        !installationMutationsAllowed || gatewayStartupInProgress || installerState.isBusy
     }
 
     // Pulse state
@@ -414,6 +450,10 @@ final class AppState {
     private func bindSelectedInstallation(resolved requested: InstallationContext? = nil, upgradeRunID: UUID? = nil) async {
         guard runtimeUpgradeRunID == nil || runtimeUpgradeRunID == upgradeRunID else { return }
         let initialTarget = requested ?? selectedInstallationContext()
+        // A held gateway lifecycle claim keeps the runner on its installation;
+        // an in-place reload (same context) does not rebind and may proceed.
+        // The pulse retries a refused switch.
+        guard gatewayLifecycleCommandsInFlight == 0 || initialTarget == installationContext else { return }
         if installationBindInProgress {
             // Last request wins, but every caller waits until the serialized
             // sequence is fully settled before continuing with a pulse/load.
@@ -465,6 +505,9 @@ final class AppState {
         // public actors were intentionally retained during preparation.
         installationGeneration += 1
         let generation = installationGeneration
+        // A Stop confirmation asked for the previous installation must not
+        // stop the gateway of the next one.
+        gatewayStopConfirmationPresented = false
         let pathsChanged = !resolved.hasSamePaths(as: installationContext)
         let previousAudit = audit
         let nextAudit = pathsChanged ? AuditStore(url: resolved.auditDBURL) : previousAudit
@@ -985,25 +1028,36 @@ final class AppState {
         origin: String,
         successEffects: [String] = [],
         suggestedNextAction: String = "",
-        refreshOnSuccess: Bool = false
+        refreshOnSuccess: Bool = false,
+        outputSummary: ((CLIResult) -> String)? = nil,
+        gatewayLifecycleClaimed: Bool = false
     ) async -> CLIResult {
         if let upgradeID = runtimeUpgradeRunID, upgradeID != runID, mutation {
-            return CLIResult(exitCode: 75, output: "A runtime upgrade is in progress. Wait for it to finish before making other changes.")
+            return CLIResult(exitCode: 75, output: "A runtime upgrade is in progress. Wait for it to finish before making other changes.", refusedBeforeStart: true)
         }
         guard !(mutation && installationBindInProgress) else {
             return CLIResult(
                 exitCode: 75,
-                output: "Operation refused by the Mac app: wait for the installation switch to finish."
+                output: "Operation refused by the Mac app: wait for the installation switch to finish.",
+                refusedBeforeStart: true
             )
         }
-        if let startupRunID = gatewayStartupRunID, startupRunID != runID,
-           binary == "defenseclaw-gateway", let action = arguments.first,
-           CLIRunner.gatewayLifecycleActions.contains(action) {
+        let gatewayLifecycle = binary == "defenseclaw-gateway"
+            && arguments.first.map { CLIRunner.gatewayLifecycleActions.contains($0) } == true
+        if let startupRunID = gatewayStartupRunID, startupRunID != runID, gatewayLifecycle {
             return CLIResult(
                 exitCode: 75,
-                output: "Automatic gateway startup is still running. Wait for its result or cancel it in Activity before starting, stopping, or restarting the gateway."
+                output: "Automatic gateway startup is still running. Wait for its result or cancel it in Activity before starting, stopping, or restarting the gateway.",
+                refusedBeforeStart: true
             )
         }
+        // A lifecycle command that arrives without a claim (not through
+        // runGatewayLifecycle) takes one here, before its first suspension.
+        let claimedHere = gatewayLifecycle && !gatewayLifecycleClaimed
+        if claimedHere, let refusal = claimGatewayLifecycle() {
+            return CLIResult(exitCode: 75, output: "Operation refused by the Mac app: \(refusal)", refusedBeforeStart: true)
+        }
+        defer { if claimedHere { releaseGatewayLifecycle() } }
         // Any user mutation during the startup probe supersedes that probe,
         // including an explicit Stop that finishes before the probe returns.
         if mutation { commandGeneration += 1 }
@@ -1023,7 +1077,8 @@ final class AppState {
             category: category,
             origin: origin,
             successEffects: successEffects,
-            suggestedNextAction: suggestedNextAction
+            suggestedNextAction: suggestedNextAction,
+            outputSummary: outputSummary
         )
         if result.succeeded, refreshOnSuccess {
             NotificationCenter.default.post(name: .dcRefreshPanel, object: nil)
@@ -1432,7 +1487,7 @@ final class AppState {
             )
             return
         }
-        guard !gatewayStartupInProgress,
+        guard !gatewayStartupInProgress, gatewayLifecycleCommandsInFlight == 0,
               !activity.entries.contains(where: { $0.status.isActive }) else {
             installerState = .failed(
                 version: version,
@@ -1835,6 +1890,98 @@ final class AppState {
         return Self.knownConnectors.compactMap { best[$0] }
     }
 
+    /// Gateway start / stop / restart, shared by Overview and the Gateway
+    /// menu. Runs `defenseclaw-gateway <action>` through runCommand and shows
+    /// Activity so the live output is visible. `action` comes only from the
+    /// fixed UI call sites.
+    func runGatewayLifecycle(_ action: String) {
+        guard ["start", "stop", "restart"].contains(action) else { return }
+        let effect: String
+        switch action {
+        case "start": effect = "Gateway started"
+        case "stop": effect = "Gateway stopped"
+        default: effect = "Gateway restarted"
+        }
+        // Claimed before the Task is scheduled, so an install or an installation
+        // switch started while the Task waits for the runner reservation sees
+        // the claim and refuses.
+        guard claimGatewayLifecycle() == nil else { return }
+        selectedPanel = .activity
+        Task {
+            defer { releaseGatewayLifecycle() }
+            let result = await runCommand(
+                title: Self.gatewayActionTitle(action.capitalized),
+                binary: "defenseclaw-gateway",
+                arguments: [action],
+                mutation: true,
+                category: "daemon",
+                origin: "Overview",
+                successEffects: [effect],
+                refreshOnSuccess: true,
+                gatewayLifecycleClaimed: true
+            )
+            // A refusal before the command starts leaves no Activity row.
+            if result.refusedBeforeStart {
+                notify(title: "DefenseClaw", body: result.output, id: "gateway-lifecycle-refused-\(Date().timeIntervalSince1970)")
+            }
+        }
+    }
+
+    static let gatewayLifecycleInstallerReason = "DefenseClaw is installing a release, which stops and restarts the gateway itself. Wait for the install to finish, then try again."
+    static let gatewayLifecycleBindReason = "DefenseClaw is switching or reloading the selected installation. Wait for it to finish, then try again."
+
+    /// Why a gateway lifecycle claim is refused now, or nil.
+    private var gatewayLifecycleClaimRefusal: String? {
+        if installerState.isBusy { return Self.gatewayLifecycleInstallerReason }
+        if installationBindInProgress { return Self.gatewayLifecycleBindReason }
+        return nil
+    }
+
+    /// The one admission rule between gateway lifecycle commands and the two
+    /// operations that change what they act on: install.sh (it stops, swaps and
+    /// restarts the gateway) and an installation bind (it rebinds the runner).
+    /// Synchronous on the main actor, so the check and the claim cannot be
+    /// split; runReleaseInstaller and bindSelectedInstallation refuse while a
+    /// claim is held. Returns the refusal (after a notice), or nil once claimed.
+    private func claimGatewayLifecycle() -> String? {
+        if let refusal = gatewayLifecycleClaimRefusal {
+            notify(title: "DefenseClaw", body: refusal, id: "gateway-lifecycle-claim-\(Date().timeIntervalSince1970)")
+            return refusal
+        }
+        gatewayLifecycleCommandsInFlight += 1
+        return nil
+    }
+
+    private func releaseGatewayLifecycle() {
+        gatewayLifecycleCommandsInFlight -= 1
+    }
+
+    func requestGatewayStop() {
+        AppDelegate.openMainWindow()
+        gatewayStopRequestGeneration = installationGeneration
+        gatewayStopConfirmationPresented = true
+    }
+
+    /// Runs the Stop the dialog confirmed, only against the installation it
+    /// was asked for.
+    func confirmGatewayStop() {
+        let requested = gatewayStopRequestGeneration
+        gatewayStopRequestGeneration = nil
+        guard requested == installationGeneration, !installationBindInProgress else {
+            notify(
+                title: "DefenseClaw",
+                body: "The selected installation changed, so the gateway was not stopped. Choose Stop Gateway again for this installation.",
+                id: "gateway-stop-stale-\(Date().timeIntervalSince1970)"
+            )
+            return
+        }
+        runGatewayLifecycle("stop")
+    }
+
+    static func gatewayActionTitle(_ action: String) -> String {
+        "\(action) Gateway"
+    }
+
     var overviewNotices: [OverviewNotice] {
         var notices: [OverviewNotice] = []
         let gatewayState = (health.subsystem("gateway")?.state ?? "")
@@ -1851,13 +1998,14 @@ final class AppState {
         )
 
         if gatewayBroken && guardrailOff && !skillScannerAvailable {
-            notices.append(.init(level: .info, message: "First time? Head to the Setup panel to configure DefenseClaw."))
+            notices.append(.init(level: .info, message: "First time? Head to the Setup panel to configure DefenseClaw.", action: .openSetup))
         }
         if gatewayBroken {
             notices.append(.init(level: .error, message: gatewayStartupError
                 ?? (gatewayStartupInProgress
                     ? "Starting the gateway automatically…"
-                    : "Gateway is offline - use Start Gateway in Quick Actions")))
+                    : "Gateway is offline"),
+                action: gatewayStartupInProgress ? nil : .startGateway))
         } else if gatewayStandalone {
             let details = health.subsystem("gateway")?.details ?? [:]
             if let hint = (details["hint"]?.nonEmpty ?? details["summary"]?.nonEmpty) {
@@ -1875,34 +2023,35 @@ final class AppState {
             let names = unmanaged.map { friendlyConnectorName($0.name) }.joined(separator: ", ")
             notices.append(.init(
                 level: .warn,
-                message: "Detected but not configured: \(names) - add from the Connectors card or Setup"
+                message: "Detected but not configured: \(names) - add from the Connectors card or Setup",
+                action: .openSetup
             ))
         }
         if installDetected, guardrailOff {
-            notices.append(.init(level: .warn, message: "LLM guardrail not configured - set it up in Setup → Guardrail"))
+            notices.append(.init(level: .warn, message: "LLM guardrail not configured - set it up in Setup → Guardrail", action: .openSetup))
         }
         if !skillScannerAvailable {
             notices.append(.init(level: .warn, message: "skill-scanner unavailable - repair the DefenseClaw installation"))
         }
         if silentBypassCount > 0 {
-            notices.append(.init(level: .warn, message: "\(silentBypassCount) silent LLM bypass event(s) in the last 5m - see Alerts -> egress"))
+            notices.append(.init(level: .warn, message: "\(silentBypassCount) silent LLM bypass event(s) in the last 5m - see Alerts -> egress", action: .openAlerts))
         }
         if let doctor = doctorCache, !doctor.isEmpty {
             let contradicted = doctor.checks.filter { liveHealthContradicts($0) }
             let staleFailures = contradicted.filter { $0.status == "fail" }.count
             let effectiveFailed = max(doctor.failed - staleFailures, 0)
             if effectiveFailed > 0 {
-                notices.append(.init(level: .error, message: "Doctor found \(effectiveFailed) failure(s) - see the Doctor card or run: defenseclaw doctor"))
+                notices.append(.init(level: .error, message: "Doctor found \(effectiveFailed) failure(s) - see the Doctor card or run: defenseclaw doctor", action: .runHealthCheck))
             } else if !contradicted.isEmpty {
-                notices.append(.init(level: .info, message: "Doctor cache shows \(contradicted.count) stale failure(s) that /health disagrees with - run Health Check to refresh"))
+                notices.append(.init(level: .info, message: "Doctor cache shows \(contradicted.count) stale failure(s) that /health disagrees with - run Health Check to refresh", action: .runHealthCheck))
             } else if doctor.isStale() {
-                notices.append(.init(level: .info, message: "Doctor cache is stale - run Health Check to re-probe"))
+                notices.append(.init(level: .info, message: "Doctor cache is stale - run Health Check to re-probe", action: .runHealthCheck))
             }
             let missing = doctor.missingRequiredCredentials
             if !missing.isEmpty {
                 let preview = missing.prefix(2).joined(separator: ", ")
                 let overflow = missing.count > 2 ? " (+\(missing.count - 2) more)" : ""
-                notices.append(.init(level: .error, message: "Missing required API key(s): \(preview)\(overflow) - run: defenseclaw keys fill-missing"))
+                notices.append(.init(level: .error, message: "Missing required API key(s): \(preview)\(overflow) - run: defenseclaw keys fill-missing", action: .openSetup))
             }
         }
         // TUI parity: health=None (gateway unreachable) skips this block —

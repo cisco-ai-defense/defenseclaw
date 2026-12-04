@@ -195,8 +195,12 @@ func resolvePluginCLI() (binary string, strict bool) {
 	if envBin := os.Getenv("DEFENSECLAW_BIN"); envBin != "" {
 		return envBin, true
 	}
-	// Prefer repo .venv so we do not invoke a stale global install.
+	// Prefer repo .venv so we do not invoke a stale global install. A
+	// Windows venv keeps its console scripts in Scripts\ as .exe launchers.
 	cand := filepath.Join("..", "..", ".venv", "bin", "defenseclaw")
+	if runtime.GOOS == "windows" {
+		cand = filepath.Join("..", "..", ".venv", "Scripts", "defenseclaw.exe")
+	}
 	if st, err := os.Stat(cand); err == nil && !st.IsDir() {
 		return cand, true
 	}
@@ -699,8 +703,16 @@ func TestPluginScanner_Integration(t *testing.T) {
 		t.Errorf("Target = %q, want %q", result.Target, target)
 	}
 	awaitEmission("default")
-	if len(result.Findings) != 0 {
-		t.Fatalf("default self scan returned %d findings, want 0", len(result.Findings))
+	// Only a CLI run from this checkout (the repo .venv or an explicit
+	// DEFENSECLAW_BIN) knows this extension source as its own: an installed
+	// CLI recognizes the repository extension only from inside a checkout and
+	// otherwise compares deployed runtime bytes, so for a CLI found on PATH
+	// the source tree is an ordinary scan target (rel-1-0-10:GAP-2192, the
+	// Limited native runs). Its default scan then reports at most what
+	// --include-self reports.
+	defaultFindings := len(result.Findings)
+	if strict && defaultFindings != 0 {
+		t.Fatalf("default self scan returned %d findings, want 0", defaultFindings)
 	}
 
 	// Developers can explicitly audit DefenseClaw itself. This second pass
@@ -711,6 +723,12 @@ func TestPluginScanner_Integration(t *testing.T) {
 		t.Fatalf("include-self Scan failed: %v", err)
 	}
 	awaitEmission("include-self")
+	if !strict {
+		if defaultFindings > len(result.Findings) {
+			t.Errorf("default scan by the PATH CLI %s returned %d findings, more than the %d of --include-self", binary, defaultFindings, len(result.Findings))
+		}
+		t.Logf("PATH CLI %s is not this checkout's: default scan %d findings, --include-self %d", binary, defaultFindings, len(result.Findings))
+	}
 	// The extension has real findings (child_process import, localhost refs, etc.)
 	if len(result.Findings) == 0 {
 		t.Error("expected at least 1 finding from scanning extensions/defenseclaw")

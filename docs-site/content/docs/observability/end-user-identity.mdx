@@ -1,6 +1,6 @@
 ---
 title: End-user identity
-description: Understand how DefenseClaw attributes telemetry to endpoint users and agents, which identity facts are verified or claimed, how to join records, and how to opt in to the principal and connector email.
+description: Learn how DefenseClaw attributes telemetry to endpoint users and agents, which identity facts are verified or claimed, and how to opt in to email.
 keywords:
   - DefenseClaw user identity
   - telemetry attribution
@@ -17,7 +17,7 @@ An absent field means DefenseClaw could not establish it safely. Do not infer `i
 | Attribute | Meaning |
 | --- | --- |
 | `user.id` | POSIX effective uid or Windows token SID. |
-| `defenseclaw.user.id_kind` | `posix_uid` or `windows_sid`, set only when the id came from the matching trusted OS source. `oidc_subject` on an [Agent Substrate](/docs/substrate) actor: the subject of an OIDC person the gateway verified, scoped by the issuer it trusts. `k8s_user`: the Kubernetes user the gateway verified with a TokenReview, on an open-source cluster with no OIDC provider. |
+| `defenseclaw.user.id_kind` | `posix_uid` or `windows_sid`, set only when the id came from the matching trusted OS source. `oidc_subject` on an [Agent Substrate](/docs/substrate) actor: the subject of an OIDC person the gateway verified, scoped by the issuer it trusts. |
 | `defenseclaw.user.name` | OS account name without its domain: `alice` for the SSSD account `alice@corp.example.com` or for `CORP\alice`. The qualified form is the principal. Every record of the account carries the same spelling. A local and a directory account with the same bare name differ by `user.id`, `defenseclaw.user.directory` and `defenseclaw.user.domain`. Names in any script are kept. |
 | `defenseclaw.user.email` | Optional connector-account email. Off by default. |
 | `defenseclaw.user.principal` | Directory principal (UPN, Kerberos principal or `DOMAIN\user`), for example `alice@CORP.EXAMPLE.COM`. Sent only with `ai_discovery.include_user_principal`. |
@@ -33,7 +33,7 @@ An absent field means DefenseClaw could not establish it safely. Do not infer `i
 | `defenseclaw.guardrail.profile.name`, `.digest`, `.match`, `.matched_group` | The [guardrail profile](/docs/guardrail/user-and-group-policies) that decided the request, its policy digest, why it was chosen, and the matching group. |
 | `defenseclaw.user.group_count` | On the `identity.observed` record only: how many groups the user has, never their names. |
 
-The directory fields come only from the operating system; DefenseClaw never calls an identity provider. See [How DefenseClaw knows who a user is](/docs/enterprise/identity-sources) and [Identity and authentication](/docs/enterprise/identity-and-authentication). The Secure Client profile emits none of the directory, session, agent identity or profile attributes.
+The directory fields come only from the operating system; DefenseClaw never calls an identity provider. See [How DefenseClaw knows who a user is](/docs/enterprise/identity/sources) and [Identity and authentication](/docs/enterprise/identity).
 
 ## Attribution, not authorization
 
@@ -87,7 +87,7 @@ A running gateway applies it on the next reload. On a managed deployment the adm
 On a managed host the hook guardian reads each enrolled account's own profile; you do not list profiles. An address never goes on a record without a user or on another account's record. A file the reader cannot safely open (a link out of the profile, or any link on Windows) gives no address and a named `include_user_email` warning in the hook guardian log (`C:\ProgramData\Cisco\DefenseClaw\logs\guardian\hook-guardian.log` on Windows). A per-user gateway does not attach these addresses to AI discovery rows. To get a connector email, join a hook event to the latest `ai_component.observed` with the same `user.id`; it is reported once per discovery cycle.
 
 <Callout type="warn" title="Email is plaintext in most profiles">
-`none`, `sensitive` and `content` send the address as plaintext to every configured destination, including the managed AI Defense destination. Only `strict`, or a custom profile that extends it, removes it. On the Secure Client profile every profile keeps it.
+`none`, `sensitive` and `content` send the address as plaintext to every configured destination, including the managed AI Defense destination. Only `strict`, or a custom profile that extends it, removes it.
 </Callout>
 
 ## Optional principal
@@ -104,6 +104,6 @@ The option applies to the whole gateway. To send principals to a trusted local L
 
 The option governs the two principal attributes only. On a Linux host joined with SSSD fully qualified names (`use_fully_qualified_names = true`), the home directory is `/home/alice@corp.example.com`, so any record that contains a home-directory path contains the UPN whatever this option says. That includes the rule-pack directory of a hook decision, health errors, AI discovery roots and `defenseclaw-gateway audit export`. Paths are the `path` field class: `sensitive` and `content` hash them, `strict` removes them, `none` keeps them. Free text is not path-aware: a command or prompt that names the home directory keeps it under `sensitive`, which detects emails but not an account name in a path; `content` and `strict` replace or remove that text.
 
-Every redaction profile preserves `defenseclaw.user.name`. Except under the Secure Client integration, that is the bare account name (`alice`) on every record, IDE plugin records included. The qualified form `alice@corp.example.com` is only the principal, which `strict` removes. If a destination must not receive even the bare account name, do not send it user-attributed telemetry: keep that route on a trusted destination or disable the export. See [Redaction](/docs/observability/redaction).
+Every redaction profile preserves `defenseclaw.user.name`. That is the bare account name (`alice`) on every record, IDE plugin records included. The qualified form `alice@corp.example.com` is only the principal, which `strict` removes. If a destination must not receive even the bare account name, do not send it user-attributed telemetry: keep that route on a trusted destination or disable the export. See [Redaction](/docs/observability/redaction).
 
 See [AI discovery](/docs/ai-discovery) for profile inventory and the [IDE plugin inventory](/docs/ai-discovery#ide-plugin-inventory).

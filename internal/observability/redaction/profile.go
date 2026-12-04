@@ -14,11 +14,13 @@ import (
 	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/observability"
+	"github.com/defenseclaw/defenseclaw/internal/observability/taxonomy"
 	legacyredaction "github.com/defenseclaw/defenseclaw/internal/redaction"
 )
 
-// ProfileName is a stable route-selectable projection identity.
-type ProfileName string
+// ProfileName is a stable route-selectable projection identity
+// (internal/observability/taxonomy).
+type ProfileName = taxonomy.RedactionProfileName
 
 const (
 	ProfileNone      ProfileName = "none"

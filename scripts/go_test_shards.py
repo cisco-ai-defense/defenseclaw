@@ -22,7 +22,9 @@ several lines of the same shard, one go test run each.
 refreshed by scripts/update_test_timings.py). Test mode takes it more than
 once: the package's tests weigh the times of the first file that records
 that package, so the macOS gateway parts use go-darwin.json once a refresh
-has recorded them there and the Linux times until then. A slow test that
+has recorded them there and the Linux times until then, and a plain (no
+-race) gateway run passes go-linux-plain.json before go-linux.json (its
+-race times do not rank the plain tests, substrate-1 GAP-1107). A slow test that
 file does not name yet weighs its time in a later file, scaled to the first
 file (package_test_seconds), so a new slow test does not weigh the small
 "*" until the next refresh. Tests stay together by file
@@ -70,10 +72,16 @@ MAX_RUN_PATTERN_CHARS = 16_000
 # unrecorded tests ran 1.58x. 1.5x covers a runner that slow, or about
 # 250 s of new tests in one shard. The pad covers the race binary's start.
 # The cap keeps a shard and the slowest measured job set-up (377 s: checkout,
-# Go cache, plugin build, race compile) inside the 20-minute job.
+# Go cache, plugin build, race compile) inside the 20-minute job. The floor
+# is the -timeout of a shard that plans less: the -timeout is there to catch
+# a hang with Go's goroutine dump, not to time a shard. A tight floor (240 s)
+# failed shards whose plan was short only because new tests weighed the
+# 0.24 s of "*" until a refresh recorded them (Linux gateway shards on #1493,
+# 34 jobs over 712c31be08..69b5dae9ce, CI-FAST2 MEASURE): 600 s leaves a
+# shard of about 250 s room for about 350 s of tests no timing knows yet.
 TIMEOUT_HEADROOM = 1.5
 TIMEOUT_PAD_SECONDS = 60
-TIMEOUT_FLOOR_SECONDS = 240
+TIMEOUT_FLOOR_SECONDS = 600
 TIMEOUT_CAP_SECONDS = 720
 # Test mode with several --timings: a test the first file that records the
 # package does not name weighs a later file's time for it when that time is
@@ -97,13 +105,21 @@ def discover_test_files(package_dir: Path) -> list[tuple[Path, tuple[str, ...]]]
     return discovered
 
 
-def built_test_files(files: list[tuple[Path, tuple[str, ...]]], package_dir: Path) -> list[tuple[Path, tuple[str, ...]]]:
+def built_test_files(
+    files: list[tuple[Path, tuple[str, ...]]], package_dir: Path
+) -> list[tuple[Path, tuple[str, ...]]]:
     """Keep the files `go list` builds into the package's test binary on this
     GOOS/GOARCH: a guarded run (go_test_report.py --expect-run) then expects
     only tests the binary has, not those of a _windows_test.go file or of a
     //go:build line that leaves this platform out."""
     listing = subprocess.run(
-        ["go", "list", "-f", "{{range .TestGoFiles}}{{println .}}{{end}}{{range .XTestGoFiles}}{{println .}}{{end}}", "."],
+        [
+            "go",
+            "list",
+            "-f",
+            "{{range .TestGoFiles}}{{println .}}{{end}}{{range .XTestGoFiles}}{{println .}}{{end}}",
+            ".",
+        ],
         cwd=package_dir,
         check=True,
         capture_output=True,
@@ -408,7 +424,10 @@ def main() -> int:
     parser.add_argument(
         "--built-files",
         action="store_true",
-        help="test mode: keep only the test files go list builds on this GOOS/GOARCH (for go_test_report.py --expect-run)",
+        help=(
+            "test mode: keep only the test files go list builds on this GOOS/GOARCH"
+            " (for go_test_report.py --expect-run)"
+        ),
     )
     parser.add_argument("--split-tests", action="store_true", help="test mode: balance each test separately")
     parser.add_argument(

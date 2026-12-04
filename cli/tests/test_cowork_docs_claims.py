@@ -3,7 +3,7 @@
 
 """Pin the claims of the Claude Cowork page to the code that backs them.
 
-``docs-site/content/docs/connectors/cowork.mdx`` lists the hook events, the
+``docs-site/content/docs/connectors/cowork/index.mdx`` lists the hook events, the
 reason codes, the tool vocabulary, the ``status --json`` keys, the machine
 policy drop-in paths and the engine build. Each list is read from the page and
 compared with its source: the Go files are parsed as text, the Python module is
@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PAGE = ROOT / "docs-site/content/docs/connectors/cowork.mdx"
+PAGE = ROOT / "docs-site/content/docs/connectors/cowork/index.mdx"
 GO_CONNECTOR = ROOT / "internal/gateway/connector"
 GO_COWORK = GO_CONNECTOR / "cowork.go"
 GO_COWORK_PLUGIN = GO_CONNECTOR / "claudecode_cowork.go"
@@ -330,7 +330,7 @@ def test_the_engine_version_is_the_vocabulary_engine_version():
 # The Cowork VM sensor has its own page (owner decision 2026-11-21: document it;
 # it was undocumented before). Pin its settings table and its reason codes to
 # the schema and the host-delivery code.
-SENSOR_PAGE = ROOT / "docs-site/content/docs/connectors/cowork-vm-sensor.mdx"
+SENSOR_PAGE = ROOT / "docs-site/content/docs/connectors/cowork/vm-sensor.mdx"
 SENSOR_SCHEMA = ROOT / "schemas/config/v8/defenseclaw-config.schema.json"
 SENSOR_REASON_SOURCES = (
     ROOT / "internal/enterpriseunix/cowork.go",
@@ -390,3 +390,18 @@ def test_the_printed_uninstall_step_is_the_documented_reminder():
     assert cmd_uninstall._COWORK_PLUGIN_STAYS in text
     assert "best effort" in text
     assert "guaranteed reminder" in text
+
+
+def test_the_vm_sensor_page_says_the_bundle_is_unsigned_and_points_to_the_checksum():
+    """The release workflow ships the Cowork VM packages unsigned until the Cowork-only key exists.
+
+    While no ``.sig`` is published the page must say so and tell the reader to
+    verify the download by checksum. When the workflow gains a signed path that
+    runs by default, this pin and the page change together.
+    """
+    page = _sensor_page()
+    assert "defenseclaw-cowork-*.tar.gz" in page
+    assert "is not signed yet; verify it with the SHA-256 checksum published with the release" in page
+    assert "`checksums.txt`" in page
+    release = (ROOT / ".github/workflows/release.yaml").read_text(encoding="utf-8")
+    assert "COWORK_GPG_PRIVATE_KEY is not set; defenseclaw-cowork-*.tar.gz ship without .sig files" in release

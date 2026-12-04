@@ -1015,14 +1015,14 @@ func TestCompileObservabilityV8ClassifiesRegisteredCoreAndCanonicalizesEqualAlia
 	if !reflect.DeepEqual(snapshot.ResourceAttributes, wantAttributes) {
 		t.Fatalf("normalized resource attributes = %+v, want %+v", snapshot.ResourceAttributes, wantAttributes)
 	}
-	if !reflect.DeepEqual(snapshot.ResourceAttributeEntries.Values(), map[string]string{
+	if !reflect.DeepEqual(snapshot.CustomResourceAttributes, map[string]string{
 		"organization.unit": "security",
 	}) {
-		t.Fatalf("custom resource entries = %+v", snapshot.ResourceAttributeEntries)
+		t.Fatalf("custom resource entries = %+v", snapshot.CustomResourceAttributes)
 	}
 }
 
-func TestCompileObservabilityV8ResourceAttributeEntriesAreSealedAndCopySafe(t *testing.T) {
+func TestCompileObservabilityV8CustomResourceAttributesAreCopySafe(t *testing.T) {
 	attributes := map[string]string{
 		"z.custom": "last",
 		"A.custom": "uppercase-first",
@@ -1037,16 +1037,16 @@ func TestCompileObservabilityV8ResourceAttributeEntriesAreSealedAndCopySafe(t *t
 		"z.custom": "last",
 	}
 	snapshot := plan.Snapshot()
-	if !reflect.DeepEqual(snapshot.ResourceAttributeEntries.Values(), want) {
-		t.Fatalf("resource entries = %+v, want %+v", snapshot.ResourceAttributeEntries, want)
+	if !reflect.DeepEqual(snapshot.CustomResourceAttributes, want) {
+		t.Fatalf("resource entries = %+v, want %+v", snapshot.CustomResourceAttributes, want)
 	}
 	digest := plan.Digest()
 	attributes["A.custom"] = "source-mutated"
-	detached := snapshot.ResourceAttributeEntries.Values()
+	detached := snapshot.CustomResourceAttributes
 	detached["A.custom"] = "mutated"
 	snapshot.ResourceAttributes["A.custom"] = "mutated"
 	again := plan.Snapshot()
-	if !reflect.DeepEqual(again.ResourceAttributeEntries.Values(), want) || plan.Digest() != digest {
+	if !reflect.DeepEqual(again.CustomResourceAttributes, want) || plan.Digest() != digest {
 		t.Fatal("mutating a resource projection changed the immutable plan")
 	}
 }

@@ -31,7 +31,8 @@ class ReferencePolicyDocsTest(unittest.TestCase):
         for label in ("Gateway 5xx", "Connector authentication missing",
                       "Gateway returns 4xx", "Hook input over"):
             row = next(line for line in rows if line.startswith("| " + label))
-            self.assertIn("Block", row.split("|")[3])
+            # The columns are: failure, managed standalone `open`, per-user, strict.
+            self.assertIn("Block", row.split("|")[2])
         # A cut-off error answer and a 429 the gateway cannot answer in time
         # are error statuses, not outages (W6 review loop 1).
         for label in ("Gateway 5xx", "Gateway returns 4xx"):
@@ -43,8 +44,12 @@ class ReferencePolicyDocsTest(unittest.TestCase):
 
     def test_foreign_hook_outage_scope_names_the_shared_remove_setting(self):
         text = (DOCS / "fail-modes.mdx").read_text()
-        guard = next(line for line in text.splitlines()
+        lines = text.splitlines()
+        start = next(i for i, line in enumerate(lines)
                      if "foreign-hook guard" in line and "asks the gateway for its session" in line)
+        # The scope paragraph, its table by operating system and the paragraph that follows the table.
+        end = next(i for i in range(start, len(lines)) if "See [Foreign hook guard]" in lines[i])
+        guard = "\n".join(lines[start:end + 1])
         self.assertIn("On a managed standalone host with `foreign_hooks: remove`", guard)
         self.assertIn("GitHub Copilot CLI, Cursor, Devin, OpenCode and Amp", guard)
         self.assertIn("Hermes on Linux and macOS", guard)
@@ -55,9 +60,9 @@ class ReferencePolicyDocsTest(unittest.TestCase):
         self.assertIn("when there is no current note for its agent process", guard)
         self.assertIn("`open` lets it run with the outage warning, and `closed`, strict availability and the default block it", guard)
         self.assertIn("and when the gateway is restarting or gives no answer", guard)
-        self.assertIn("On Windows a guarded call blocks during an outage in every mode", guard)
+        self.assertIn("| Windows | Blocks in every mode | Blocks in every mode |", guard)
         # The summary near the top says the same as the detailed paragraph.
-        summary = next(line for line in text.splitlines() if line.startswith("On a per-user install, an explicit saved"))
+        summary = next(line for line in text.splitlines() if line.startswith("- With the foreign-hook guard, a Linux or macOS session"))
         self.assertIn("a Linux or macOS session that has a clean-session note follows the administrator's mode", summary)
         self.assertIn("every other guarded call blocks", summary)
         self.assertNotIn("A guarded connector (foreign-hook guard) blocks during an outage too", text)
@@ -83,7 +88,7 @@ class ReferencePolicyDocsTest(unittest.TestCase):
         self.assertIn("A gateway that accepted the call and gives no answer in time blocks in `open` too", paragraph)
         behavior = text.split("## Effective behavior", 1)[1]
         row = next(line for line in behavior.splitlines() if line.startswith("| Gateway service not running"))
-        managed = row.split("|")[3]
+        managed = row.split("|")[2]
         self.assertIn("A gateway that took the call and gave no answer in time", managed)
         self.assertIn("blocks", managed)
         coverage = (DOCS.parent / "segmentation.mdx").read_text()
@@ -139,13 +144,18 @@ class ReferencePolicyDocsTest(unittest.TestCase):
                       if line.startswith("| `defenseclaw status` |"))
         digest = next(line for line in text.splitlines()
                       if line.startswith("| `defenseclaw-gateway policy digest"))
-        self.assertIn("Secure Client", status)
-        self.assertIn("neither the Policy line", status)
-        self.assertIn("nor the `policy` object", status)
-        self.assertIn("Secure Client", digest)
-        self.assertIn("unknown-command error", digest)
-        section = text.split("### Policy generation and digest", 1)[1].split("## ", 1)[0]
-        self.assertIn("Not available on Secure Client", section)
+        # Cisco Secure Client facts live on one page. The reference says what
+        # status and digest show; the Secure Client page says what a Secure
+        # Client host lacks (the gateway does not build a policy snapshot).
+        self.assertIn("Policy line", status)
+        self.assertIn("`policy` object", status)
+        self.assertIn("policy.effective_digest", digest)
+        secure_client = (DOCS.parent / "enterprise/secure-client.mdx").read_text()
+        absent = secure_client.split("Commands and routes a Secure Client host does not have", 1)[1].split("</Accordion>", 1)[0]
+        self.assertIn("unknown-command error", absent)
+        self.assertIn("`policy digest`", absent)
+        self.assertIn("No `policy` object in `/health`, `/status` or the lifecycle result", absent)
+        self.assertIn("no Policy line in `defenseclaw status`", absent)
 
 
     def test_remote_skill_scan_uses_gateway_timeout(self):

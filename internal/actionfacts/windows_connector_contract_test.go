@@ -32,8 +32,11 @@ func TestWindowsConnectorContractCompoundRegistryPersistence(t *testing.T) {
 				Tool: tool,
 				Args: json.RawMessage(`{"command":` + mustMarshalString(t, command) + `}`),
 			})
+			// The two statements joined by a single ; read like two lines
+			// (rel-1-0-10:GAP-0446): the reading is complete, so the
+			// registry write is enforcement input, not only an alert.
 			if facts.Parse.Dialect != DialectPowerShell ||
-				facts.Parse.Status != StatusPartial {
+				facts.Parse.Status != StatusComplete || !facts.Authoritative() {
 				t.Fatalf("dialect=%q status=%q issues=%v commands=%+v paths=%+v", facts.Parse.Dialect, facts.Parse.Status, facts.Parse.Issues, facts.Commands, facts.Paths)
 			}
 			if len(facts.Commands) != 2 {

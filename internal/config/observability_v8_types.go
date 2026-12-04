@@ -18,7 +18,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/defenseclaw/defenseclaw/internal/observability"
+	"github.com/defenseclaw/defenseclaw/internal/observability/taxonomy"
 	"gopkg.in/yaml.v3"
 )
 
@@ -96,16 +96,16 @@ func CurrentSchemaVersion(version int) bool {
 // ObservabilityV8Source is the typed source form of the v8 observability block.
 // A nil *ObservabilityV8Source and an empty value compile identically.
 type ObservabilityV8Source struct {
-	BucketCatalogVersion *int                                                       `json:"bucket_catalog_version,omitempty" mapstructure:"bucket_catalog_version" yaml:"bucket_catalog_version,omitempty"`
-	Resource             ObservabilityV8ResourceSource                              `json:"resource,omitempty" mapstructure:"resource" yaml:"resource,omitempty"`
-	TracePolicy          ObservabilityV8TracePolicySource                           `json:"trace_policy,omitempty" mapstructure:"trace_policy" yaml:"trace_policy,omitempty"`
-	MetricPolicy         ObservabilityV8MetricPolicySource                          `json:"metric_policy,omitempty" mapstructure:"metric_policy" yaml:"metric_policy,omitempty"`
-	Defaults             ObservabilityV8BucketPolicySource                          `json:"defaults,omitempty" mapstructure:"defaults" yaml:"defaults,omitempty"`
-	Buckets              map[observability.Bucket]ObservabilityV8BucketPolicySource `json:"buckets,omitempty" mapstructure:"buckets" yaml:"buckets,omitempty"`
-	RedactionProfiles    map[string]ObservabilityV8RedactionProfileSource           `json:"redaction_profiles,omitempty" mapstructure:"redaction_profiles" yaml:"redaction_profiles,omitempty"`
-	Connectors           map[string]ObservabilityV8ConnectorSource                  `json:"connectors,omitempty" mapstructure:"connectors" yaml:"connectors,omitempty"`
-	Local                ObservabilityV8LocalSource                                 `json:"local,omitempty" mapstructure:"local" yaml:"local,omitempty"`
-	Destinations         []ObservabilityV8DestinationSource                         `json:"destinations,omitempty" mapstructure:"destinations" yaml:"destinations,omitempty"`
+	BucketCatalogVersion *int                                                  `json:"bucket_catalog_version,omitempty" mapstructure:"bucket_catalog_version" yaml:"bucket_catalog_version,omitempty"`
+	Resource             ObservabilityV8ResourceSource                         `json:"resource,omitempty" mapstructure:"resource" yaml:"resource,omitempty"`
+	TracePolicy          ObservabilityV8TracePolicySource                      `json:"trace_policy,omitempty" mapstructure:"trace_policy" yaml:"trace_policy,omitempty"`
+	MetricPolicy         ObservabilityV8MetricPolicySource                     `json:"metric_policy,omitempty" mapstructure:"metric_policy" yaml:"metric_policy,omitempty"`
+	Defaults             ObservabilityV8BucketPolicySource                     `json:"defaults,omitempty" mapstructure:"defaults" yaml:"defaults,omitempty"`
+	Buckets              map[taxonomy.Bucket]ObservabilityV8BucketPolicySource `json:"buckets,omitempty" mapstructure:"buckets" yaml:"buckets,omitempty"`
+	RedactionProfiles    map[string]ObservabilityV8RedactionProfileSource      `json:"redaction_profiles,omitempty" mapstructure:"redaction_profiles" yaml:"redaction_profiles,omitempty"`
+	Connectors           map[string]ObservabilityV8ConnectorSource             `json:"connectors,omitempty" mapstructure:"connectors" yaml:"connectors,omitempty"`
+	Local                ObservabilityV8LocalSource                            `json:"local,omitempty" mapstructure:"local" yaml:"local,omitempty"`
+	Destinations         []ObservabilityV8DestinationSource                    `json:"destinations,omitempty" mapstructure:"destinations" yaml:"destinations,omitempty"`
 	// Tokenomics and Pricing (tokenomics.go) are read by the model-usage engine
 	// only; the exporter compile ignores them, so the plan digest is unchanged.
 	Tokenomics         TokenomicsConfig `json:"tokenomics,omitempty" mapstructure:"tokenomics" yaml:"tokenomics,omitempty"`
@@ -241,25 +241,25 @@ type ObservabilityV8DestinationSource struct {
 	Rotation ObservabilityV8RotationSource `json:"rotation,omitempty" mapstructure:"rotation" yaml:"rotation,omitempty"`
 	Listen   string                        `json:"listen,omitempty" mapstructure:"listen" yaml:"listen,omitempty"`
 
-	Endpoint            string                                                       `json:"endpoint,omitempty" mapstructure:"endpoint" yaml:"endpoint,omitempty"`
-	Protocol            string                                                       `json:"protocol,omitempty" mapstructure:"protocol" yaml:"protocol,omitempty"`
-	Method              string                                                       `json:"method,omitempty" mapstructure:"method" yaml:"method,omitempty"`
-	Headers             map[string]ObservabilityV8HeaderValue                        `json:"headers,omitempty" mapstructure:"headers" yaml:"headers,omitempty"`
-	TokenEnv            string                                                       `json:"token_env,omitempty" mapstructure:"token_env" yaml:"token_env,omitempty"`
-	TokenCredential     string                                                       `json:"token_credential,omitempty" mapstructure:"token_credential" yaml:"token_credential,omitempty"`
-	BearerEnv           string                                                       `json:"bearer_env,omitempty" mapstructure:"bearer_env" yaml:"bearer_env,omitempty"`
-	BearerCredential    string                                                       `json:"bearer_credential,omitempty" mapstructure:"bearer_credential" yaml:"bearer_credential,omitempty"`
-	Index               string                                                       `json:"index,omitempty" mapstructure:"index" yaml:"index,omitempty"`
-	Source              string                                                       `json:"source,omitempty" mapstructure:"source" yaml:"source,omitempty"`
-	SourceType          string                                                       `json:"sourcetype,omitempty" mapstructure:"sourcetype" yaml:"sourcetype,omitempty"`
-	SourceTypeOverrides map[observability.ProducerKey]string                         `json:"sourcetype_overrides,omitempty" mapstructure:"sourcetype_overrides" yaml:"sourcetype_overrides,omitempty"`
-	LoggerName          string                                                       `json:"logger_name,omitempty" mapstructure:"logger_name" yaml:"logger_name,omitempty"`
-	TimeoutMS           int                                                          `json:"timeout_ms,omitempty" mapstructure:"timeout_ms" yaml:"timeout_ms,omitempty"`
-	TLS                 ObservabilityV8TLSSource                                     `json:"tls,omitempty" mapstructure:"tls" yaml:"tls,omitempty"`
-	Batch               ObservabilityV8BatchSource                                   `json:"batch,omitempty" mapstructure:"batch" yaml:"batch,omitempty"`
-	NetworkSafety       ObservabilityV8NetworkSafetySource                           `json:"network_safety,omitempty" mapstructure:"network_safety" yaml:"network_safety,omitempty"`
-	SignalOverrides     map[observability.Signal]ObservabilityV8SignalOverrideSource `json:"signal_overrides,omitempty" mapstructure:"signal_overrides" yaml:"signal_overrides,omitempty"`
-	LocalStack          *ObservabilityV8LocalStackSource                             `json:"local_stack,omitempty" mapstructure:"local_stack" yaml:"local_stack,omitempty"`
+	Endpoint            string                                                  `json:"endpoint,omitempty" mapstructure:"endpoint" yaml:"endpoint,omitempty"`
+	Protocol            string                                                  `json:"protocol,omitempty" mapstructure:"protocol" yaml:"protocol,omitempty"`
+	Method              string                                                  `json:"method,omitempty" mapstructure:"method" yaml:"method,omitempty"`
+	Headers             map[string]ObservabilityV8HeaderValue                   `json:"headers,omitempty" mapstructure:"headers" yaml:"headers,omitempty"`
+	TokenEnv            string                                                  `json:"token_env,omitempty" mapstructure:"token_env" yaml:"token_env,omitempty"`
+	TokenCredential     string                                                  `json:"token_credential,omitempty" mapstructure:"token_credential" yaml:"token_credential,omitempty"`
+	BearerEnv           string                                                  `json:"bearer_env,omitempty" mapstructure:"bearer_env" yaml:"bearer_env,omitempty"`
+	BearerCredential    string                                                  `json:"bearer_credential,omitempty" mapstructure:"bearer_credential" yaml:"bearer_credential,omitempty"`
+	Index               string                                                  `json:"index,omitempty" mapstructure:"index" yaml:"index,omitempty"`
+	Source              string                                                  `json:"source,omitempty" mapstructure:"source" yaml:"source,omitempty"`
+	SourceType          string                                                  `json:"sourcetype,omitempty" mapstructure:"sourcetype" yaml:"sourcetype,omitempty"`
+	SourceTypeOverrides map[taxonomy.ProducerKey]string                         `json:"sourcetype_overrides,omitempty" mapstructure:"sourcetype_overrides" yaml:"sourcetype_overrides,omitempty"`
+	LoggerName          string                                                  `json:"logger_name,omitempty" mapstructure:"logger_name" yaml:"logger_name,omitempty"`
+	TimeoutMS           int                                                     `json:"timeout_ms,omitempty" mapstructure:"timeout_ms" yaml:"timeout_ms,omitempty"`
+	TLS                 ObservabilityV8TLSSource                                `json:"tls,omitempty" mapstructure:"tls" yaml:"tls,omitempty"`
+	Batch               ObservabilityV8BatchSource                              `json:"batch,omitempty" mapstructure:"batch" yaml:"batch,omitempty"`
+	NetworkSafety       ObservabilityV8NetworkSafetySource                      `json:"network_safety,omitempty" mapstructure:"network_safety" yaml:"network_safety,omitempty"`
+	SignalOverrides     map[taxonomy.Signal]ObservabilityV8SignalOverrideSource `json:"signal_overrides,omitempty" mapstructure:"signal_overrides" yaml:"signal_overrides,omitempty"`
+	LocalStack          *ObservabilityV8LocalStackSource                        `json:"local_stack,omitempty" mapstructure:"local_stack" yaml:"local_stack,omitempty"`
 }
 
 // ObservabilityV8LocalStackSource is the record DefenseClaw's local Splunk
@@ -394,9 +394,9 @@ type ObservabilityV8SignalOverrideSource struct {
 }
 
 type ObservabilityV8SendSource struct {
-	Signals          []observability.Signal `json:"signals" mapstructure:"signals" yaml:"signals"`
-	Buckets          []observability.Bucket `json:"buckets" mapstructure:"buckets" yaml:"buckets"`
-	RedactionProfile string                 `json:"redaction_profile,omitempty" mapstructure:"redaction_profile" yaml:"redaction_profile,omitempty"`
+	Signals          []taxonomy.Signal `json:"signals" mapstructure:"signals" yaml:"signals"`
+	Buckets          []taxonomy.Bucket `json:"buckets" mapstructure:"buckets" yaml:"buckets"`
+	RedactionProfile string            `json:"redaction_profile,omitempty" mapstructure:"redaction_profile" yaml:"redaction_profile,omitempty"`
 }
 
 type ObservabilityV8RouteAction string
@@ -408,17 +408,17 @@ const (
 
 type ObservabilityV8RouteSource struct {
 	Name             string                         `json:"name" mapstructure:"name" yaml:"name"`
-	Signals          []observability.Signal         `json:"signals" mapstructure:"signals" yaml:"signals"`
+	Signals          []taxonomy.Signal              `json:"signals" mapstructure:"signals" yaml:"signals"`
 	Selector         *ObservabilityV8SelectorSource `json:"selector" mapstructure:"selector" yaml:"selector"`
 	Action           ObservabilityV8RouteAction     `json:"action,omitempty" mapstructure:"action" yaml:"action,omitempty"`
 	RedactionProfile string                         `json:"redaction_profile,omitempty" mapstructure:"redaction_profile" yaml:"redaction_profile,omitempty"`
 }
 
 type ObservabilityV8SelectorSource struct {
-	Buckets     []observability.Bucket      `json:"buckets,omitempty" mapstructure:"buckets" yaml:"buckets,omitempty"`
-	Sources     []observability.Source      `json:"sources,omitempty" mapstructure:"sources" yaml:"sources,omitempty"`
-	Connectors  []string                    `json:"connectors,omitempty" mapstructure:"connectors" yaml:"connectors,omitempty"`
-	Actions     []observability.ProducerKey `json:"actions,omitempty" mapstructure:"actions" yaml:"actions,omitempty"`
-	EventNames  []observability.EventName   `json:"event_names,omitempty" mapstructure:"event_names" yaml:"event_names,omitempty"`
-	MinSeverity observability.Severity      `json:"min_severity,omitempty" mapstructure:"min_severity" yaml:"min_severity,omitempty"`
+	Buckets     []taxonomy.Bucket      `json:"buckets,omitempty" mapstructure:"buckets" yaml:"buckets,omitempty"`
+	Sources     []taxonomy.Source      `json:"sources,omitempty" mapstructure:"sources" yaml:"sources,omitempty"`
+	Connectors  []string               `json:"connectors,omitempty" mapstructure:"connectors" yaml:"connectors,omitempty"`
+	Actions     []taxonomy.ProducerKey `json:"actions,omitempty" mapstructure:"actions" yaml:"actions,omitempty"`
+	EventNames  []taxonomy.EventName   `json:"event_names,omitempty" mapstructure:"event_names" yaml:"event_names,omitempty"`
+	MinSeverity taxonomy.Severity      `json:"min_severity,omitempty" mapstructure:"min_severity" yaml:"min_severity,omitempty"`
 }

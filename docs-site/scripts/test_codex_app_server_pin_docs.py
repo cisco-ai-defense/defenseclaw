@@ -32,9 +32,7 @@ PAGE = SITE / "content/docs/connectors/codex.mdx"
 class CodexAppServerPinDocsTest(unittest.TestCase):
     def test_row_names_the_limit_of_the_update_pin(self):
         page = PAGE.read_text()
-        row = next(
-            line for line in page.splitlines() if line.startswith("| Codex runs a newer app-server release")
-        )
+        row = page.split('<Accordion title="Codex runs a newer app-server release', 1)[1].split("</Accordion>", 1)[0]
         for text in (
             "`check_for_update_on_startup = false`",
             "only in the OpenShell sandbox's managed Codex config, never into your `~/.codex/config.toml`",
@@ -44,12 +42,12 @@ class CodexAppServerPinDocsTest(unittest.TestCase):
             "known limit",
             "`codex app-server daemon version` prints the version that is running",
             "`codex app-server daemon restart`",
-            "A 401 from the model is a model-key problem",
         ):
             with self.subTest(text=text):
                 self.assertIn(text, row)
-        # The model-key 401 text belongs to the model-key rows, not to a stale daemon.
+        # The model-key 401 text belongs to the model-key entry, not to a stale daemon.
         self.assertNotIn("Bearer Token has expired", row)
+        self.assertIn("A 401 from the model is a model-key problem", page)
 
 
 if __name__ == "__main__":

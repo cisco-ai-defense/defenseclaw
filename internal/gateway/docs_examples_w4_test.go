@@ -15,7 +15,7 @@ import (
 )
 
 func TestDocsDefaultPackValidationCaptureMatchesLoader(t *testing.T) {
-	page, err := os.ReadFile("../../docs-site/content/docs/policies/rulepack-validation.mdx")
+	page, err := os.ReadFile("../../docs-site/content/docs/guardrail/rules.mdx")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,11 +38,13 @@ func TestDocsDefaultPackValidationCaptureMatchesLoader(t *testing.T) {
 }
 
 func TestDocsApprovalExampleUsesAnEnforceableRule(t *testing.T) {
-	page, err := os.ReadFile("../../docs-site/content/docs/hitl.mdx")
+	page, err := os.ReadFile("../../docs-site/content/docs/guardrail/human-approval.mdx")
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := regexp.MustCompile("(?m)^   > Run `([^`]+)`\\.").FindSubmatch(page)
+	// The guide quotes the prompt as a blockquote, indented in a numbered
+	// list or flush inside the <Steps> layout of guardrail/human-approval.mdx.
+	command := regexp.MustCompile("(?m)^ *> Run `([^`]+)`\\.").FindSubmatch(page)
 	if len(command) != 2 {
 		t.Fatal("approval guide must name the command to test")
 	}

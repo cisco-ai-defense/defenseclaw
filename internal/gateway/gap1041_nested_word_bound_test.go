@@ -16,7 +16,11 @@ import (
 // word may take: a fifth of the hook request deadline. rel/1.0.10 decides
 // these calls in tens of milliseconds; before rel-1-0-10:GAP-1041 the
 // run-time shell reading doubled per level (12.5 s at 20 levels, 50 s at
-// 22), past the deadline.
+// 22), past the deadline. A plain build keeps 2 s on every row; a -race or
+// -cover build scales it by raceScanBudgetScale (x4 race, x3 cover): one
+// 4-core -race slice of the whole suite (CI-FAST2 exp3) took 2.14 s on the
+// managed strict/65/bash row that a plain run decides in a few hundred ms.
+// The doubling it guards against (12.5 s at 20 levels) still fails all three.
 const gap1041DecisionBudget = 2 * time.Second
 
 func gap1041ProgramWord(seed string, levels int) string {
@@ -44,6 +48,7 @@ func TestGAP1041NestedSubstitutionsDecideInTime(t *testing.T) {
 			t.Fatalf("body %s must not hold a single quote", body.id)
 		}
 	}
+	budget := gap1041DecisionBudget * raceScanBudgetScale()
 	for _, tier := range boundedTestTiers {
 		api := boundedTierAPI(t, tier.posture, tier.managed, tier.tier)
 		for _, levels := range []int{15, 20, 22, 30, 65} {
@@ -55,8 +60,8 @@ func TestGAP1041NestedSubstitutionsDecideInTime(t *testing.T) {
 					action, findings := boundedDecideClaudeCode(t, api, env, boundedShellCommand(command))
 					elapsed := time.Since(start)
 					t.Logf("ROW|%s|%s|ms=%d", name, action, elapsed.Milliseconds())
-					if elapsed > gap1041DecisionBudget {
-						t.Errorf("%s: decision took %v, budget %v", name, elapsed, gap1041DecisionBudget)
+					if elapsed > budget {
+						t.Errorf("%s: decision took %v, budget %v", name, elapsed, budget)
 					}
 					if !boundedHasLimit(findings, 0, false) {
 						t.Errorf("%s: no evaluation-limit finding: %v", name, findings)

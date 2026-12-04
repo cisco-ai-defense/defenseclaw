@@ -1,0 +1,361 @@
+/* How a tool call becomes facts: five bands (the page's five steps) of
+ * HTML items, with d3 ribbons drawn over them from measured positions. */
+
+.stage {
+  position: relative;
+}
+
+.ribbons {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.ribbon {
+  fill: none;
+  stroke: var(--diagram-edge);
+  stroke-width: 1.25;
+  opacity: 0.55;
+  transition: opacity var(--eng-base) ease, stroke var(--eng-base) ease;
+}
+
+.ribbon[data-hot='true'] {
+  stroke: var(--diagram-accent-blue);
+  stroke-width: 2;
+  opacity: 1;
+}
+
+.ribbon[data-dim='true'] {
+  opacity: 0.12;
+}
+
+.band {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 6.75rem minmax(0, 1fr);
+  gap: 0.9rem;
+  align-items: start;
+  padding: 0.55rem 0;
+}
+
+.band + .band {
+  margin-top: 1.35rem;
+}
+
+.bandLabel {
+  display: grid;
+  gap: 0.05rem;
+  padding-top: 0.3rem;
+}
+
+.bandNumber {
+  color: var(--eng-accent-text);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.bandName {
+  color: var(--eng-ink);
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+
+.bandHint {
+  color: var(--eng-ink-3);
+  font-size: 0.72rem;
+  line-height: 1.35;
+}
+
+/* One row per band on wider screens, so a ribbon never runs behind an
+ * item of its own band; items shrink and wrap their text instead. */
+.items {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.items > * {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.item {
+  appearance: none;
+  position: relative;
+  margin: 0;
+  border: 1px solid var(--eng-rule);
+  border-radius: 2px;
+  background: var(--diagram-canvas);
+  color: var(--eng-ink);
+  font: inherit;
+  text-align: left;
+  cursor: default;
+  transition: opacity var(--eng-base) ease, border-color var(--eng-base) ease, box-shadow var(--eng-base) ease;
+}
+
+.item[data-dim='true'] {
+  opacity: 0.32;
+}
+
+.item[data-hot='true'] {
+  border-color: var(--diagram-accent-blue);
+  box-shadow: 0 0 0 1px var(--diagram-accent-blue);
+}
+
+.item:focus-visible {
+  outline: 2px solid var(--brand-cisco);
+  outline-offset: 2px;
+}
+
+.token {
+  padding: 0.25rem 0.5rem;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.token[data-role='program'] {
+  border-color: color-mix(in oklab, var(--diagram-role-runtime) 45%, var(--eng-rule));
+  font-weight: 700;
+}
+
+.token[data-role='flag'] {
+  color: var(--eng-ink-2);
+}
+
+.token[data-role='path'],
+.token[data-role='url'] {
+  border-style: solid;
+  border-bottom: 2px solid color-mix(in oklab, var(--diagram-role-policy) 60%, var(--eng-rule));
+}
+
+.token[data-role='operator'] {
+  border-color: var(--diagram-accent-blue);
+  color: var(--eng-accent-text);
+  font-weight: 700;
+}
+
+.token[data-role='dynamic'] {
+  border-style: dashed;
+  border-color: var(--diagram-outcome-alert);
+}
+
+.tokenRole {
+  display: block;
+  margin-top: 0.1rem;
+  color: var(--eng-ink-3);
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.parseChip {
+  display: block;
+  margin-top: 0.35rem;
+  color: var(--eng-ink-3);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.72rem;
+}
+
+.parseChip b {
+  color: var(--eng-ink-2);
+  font-weight: 650;
+}
+
+.effect {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.6rem;
+  font-size: 0.8rem;
+}
+
+.effect[data-known='false'] {
+  border-style: dashed;
+  color: var(--eng-ink-2);
+}
+
+.effectTag {
+  color: var(--eng-ink-3);
+  font-size: 0.68rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.items > .fact {
+  flex: 1 1 auto;
+}
+
+.fact {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+  padding: 0.4rem 0.6rem 0.45rem;
+  border-left: 3px solid var(--diagram-role-policy);
+  background: color-mix(in oklab, var(--diagram-role-policy) var(--diagram-tint, 5%), var(--diagram-node-bg));
+}
+
+.factLabel {
+  color: var(--eng-ink-2);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.72rem;
+  font-weight: 650;
+}
+
+.factFields {
+  display: grid;
+  gap: 0.05rem;
+  margin: 0;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.factFields div {
+  display: flex;
+  gap: 0.45rem;
+}
+
+.factFields dt {
+  color: var(--eng-ink-3);
+}
+
+.factFields dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--eng-ink);
+  overflow-wrap: anywhere;
+}
+
+.match {
+  display: grid;
+  gap: 0.3rem;
+  max-width: 26rem;
+  padding: 0.5rem 0.7rem;
+  border-left: 3px solid var(--diagram-role-policy);
+}
+
+.matchTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.7rem;
+}
+
+.matchHow {
+  color: var(--eng-ink-2);
+  font-size: 0.78rem;
+}
+
+.note {
+  max-width: 38rem;
+  margin: 0;
+  color: var(--eng-ink-2);
+  font-size: 0.8rem;
+}
+
+.proof {
+  display: grid;
+  gap: 0.55rem;
+  width: 100%;
+  max-width: 38rem;
+  padding: 0.6rem 0.75rem 0.7rem;
+}
+
+.proof[data-kind='enforce'] {
+  border-left: 3px solid var(--diagram-outcome-block);
+}
+
+.proof[data-kind='detect'] {
+  border-left: 3px solid var(--diagram-outcome-alert);
+}
+
+.proof[data-kind='none'] {
+  border-left: 3px solid var(--diagram-outcome-allow);
+}
+
+.proofTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+  font-weight: 650;
+}
+
+.proofText {
+  margin: 0;
+  color: var(--eng-ink-2);
+  font-size: 0.8rem;
+}
+
+.packs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  margin: 0;
+  padding: 0.45rem 0 0;
+  border-top: 1px solid var(--eng-hair);
+  list-style: none;
+  color: var(--eng-ink-3);
+  font-size: 0.75rem;
+}
+
+.packs li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.packs code {
+  color: var(--eng-ink-2);
+  font-size: 0.72rem;
+}
+
+@media (max-width: 640px) {
+  /* Items wrap on a phone, so the ribbons would cross them: the chain
+   * shows on tap instead, and the text version lists it. */
+  .ribbons {
+    display: none;
+  }
+
+  .items {
+    flex-wrap: wrap;
+  }
+
+  .band {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.4rem;
+  }
+
+  .bandLabel {
+    display: flex;
+    align-items: baseline;
+    gap: 0.45rem;
+    padding-top: 0;
+  }
+
+  .bandHint {
+    display: none;
+  }
+
+  .parseChip {
+    margin: 0 0 0 auto;
+  }
+
+  .fact {
+    min-width: 0;
+  }
+}
