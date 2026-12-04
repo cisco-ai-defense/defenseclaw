@@ -13,9 +13,9 @@ func TestClientResolvedPathTargetsKeepsNativeAbsoluteWalk(t *testing.T) {
 	spelling := root + string(filepath.Separator) + "link" + string(filepath.Separator) + ".." + string(filepath.Separator) + ".bashrc"
 	physical := filepath.Join(root, ".bashrc")
 	got := clientResolvedPathTargets(map[string]string{
-		spelling:         physical,
+		spelling:          physical,
 		"/c/link/../note": "/c/home/note",
-		"relative":       physical,
+		"relative":        physical,
 	})
 	if got[spelling] != physical || got["/c/link/../note"] != "/c/home/note" || len(got) != 2 {
 		t.Fatal("absolute native walk answer was not retained exactly")

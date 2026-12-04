@@ -146,7 +146,7 @@ func TestDanglingStepUpStillGuardsProtectedPhysicalTargets(t *testing.T) {
 				// Compare the Git Bash startup spelling with the direct path on
 				// Windows; its policy differs from a POSIX host's startup files.
 				direct = wrapNLDecisions(handlers, pack.managed, project,
-					wrapNLLinkShellCommand("tee " + wrapNLLinkShellPath(filepath.Join(home, ".bashrc"))))
+					wrapNLLinkShellCommand("tee "+wrapNLLinkShellPath(filepath.Join(home, ".bashrc"))))
 			}
 			for route, got := range wrapNLDecisions(handlers, pack.managed, project, command) {
 				if direct != nil {
