@@ -247,7 +247,11 @@ func TestEndpointInventoryIsSentOutsideSecureClient(t *testing.T) {
 			emit := func(scanID string) []observability.Record {
 				t.Helper()
 				capture := &endpointInventoryCapture{}
-				err := emitEndpointInventory(t.Context(), cfg, connector.NewDefaultRegistry(), capture, false,
+				// Keep this routing/change-gate test independent of platform-native
+				// MCP readers. In particular, managed Windows inventory is sourced
+				// from the guardian spool; without a guardian fixture the default
+				// registry correctly yields a partial diagnostic on every scan.
+				err := emitEndpointInventory(t.Context(), cfg, connector.NewRegistry(), capture, false,
 					skillProductsReport(scanID, skillProductsPDF()), gate, &tools)
 				if err != nil {
 					t.Fatal(err)
