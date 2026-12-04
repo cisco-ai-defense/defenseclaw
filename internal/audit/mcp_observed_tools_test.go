@@ -102,6 +102,25 @@ func TestMCPObservedToolCorrelationMigrationIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestMCPObservedToolCollectionStateMigrationUpgradesExistingDatabase(t *testing.T) {
+	store := openTestStore(t, filepath.Join(t.TempDir(), "audit.db"))
+	if _, err := store.db.Exec(`DROP TABLE mcp_observed_tool_state`); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateMCPObservedToolCollectionState(store.db); err != nil {
+		t.Fatal(err)
+	}
+	var overflowed bool
+	if err := store.db.QueryRow(`
+		SELECT collection_overflowed FROM mcp_observed_tool_state WHERE singleton = 1
+	`).Scan(&overflowed); err != nil {
+		t.Fatal(err)
+	}
+	if overflowed {
+		t.Fatal("new collection state started overflowed")
+	}
+}
+
 func TestMCPObservedToolReverseUpsertPreservesEarliestFirstSeen(t *testing.T) {
 	store := openTestStore(t, filepath.Join(t.TempDir(), "audit.db"))
 	newer := time.Date(2026, 11, 18, 2, 0, 0, 0, time.UTC)
@@ -203,7 +222,8 @@ func TestMCPObservedToolOverflowIsDurableAndDoesNotReplaceSiblings(t *testing.T)
 }
 
 func TestMCPObservedToolGroupLimitKeepsExistingGroupsWritable(t *testing.T) {
-	store := openTestStore(t, filepath.Join(t.TempDir(), "audit.db"))
+	path := filepath.Join(t.TempDir(), "audit.db")
+	store := openTestStore(t, path)
 	at := time.Date(2026, 11, 17, 1, 2, 3, 0, time.UTC)
 	for index := range maxMCPObservedGroups {
 		if err := store.UpsertMCPObservedTool(t.Context(), MCPObservedTool{
@@ -225,13 +245,27 @@ func TestMCPObservedToolGroupLimitKeepsExistingGroupsWritable(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := store.ListMCPObservedTools(t.Context())
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := NewStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	if err := reopened.Init(); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := reopened.ListMCPObservedTools(t.Context())
 	if err != nil || len(rows) != maxMCPObservedGroups+1 {
 		t.Fatalf("rows=%d err=%v", len(rows), err)
 	}
 	for _, row := range rows {
 		if row.ObservationGroupID == "group-overflow" {
 			t.Fatal("durable store accepted a group beyond the global limit")
+		}
+		if !row.CollectionOverflowed {
+			t.Fatal("durable store did not retain collection overflow state")
 		}
 	}
 }

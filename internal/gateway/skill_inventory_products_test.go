@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
@@ -222,6 +223,7 @@ func TestEndpointInventoryIsSentOutsideSecureClient(t *testing.T) {
 		endpointMCPInventorySource:             "mcp_inventory",
 		"endpoint_discovered_mcp_inventory":    "mcp_inventory",
 		"endpoint_per_connector_mcp_inventory": "mcp_inventory",
+		"endpoint_mcp_observed_tool_inventory": "mcp_inventory",
 		endpointSkillInventorySource:           skillInventoryActionName,
 		"endpoint_plugin_inventory":            "plugin_inventory",
 	}
@@ -238,11 +240,15 @@ func TestEndpointInventoryIsSentOutsideSecureClient(t *testing.T) {
 			}
 			cfg.Enterprise.Profile = product.profile
 			gate := newManagedInventoryPublishState(cfg)
+			var tools mcpToolInventory
+			if _, recorded := tools.recordObserved("codex", "notes", "search", time.Now()); !recorded {
+				t.Fatal("fixture observed tool was not recorded")
+			}
 			emit := func(scanID string) []observability.Record {
 				t.Helper()
 				capture := &endpointInventoryCapture{}
 				err := emitEndpointInventory(t.Context(), cfg, connector.NewDefaultRegistry(), capture, false,
-					skillProductsReport(scanID, skillProductsPDF()), gate)
+					skillProductsReport(scanID, skillProductsPDF()), gate, &tools)
 				if err != nil {
 					t.Fatal(err)
 				}

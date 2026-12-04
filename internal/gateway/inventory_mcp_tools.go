@@ -346,7 +346,24 @@ func (a *APIServer) recordObservedMCPTool(ctx context.Context, req agentHookRequ
 			user = llmEventUser{}
 		}
 		if a.mcpTools.store != nil {
-			pending, recorded, queued := a.mcpTools.recordObservedAndBeginWrite(projection.connector, server, tool, at, user)
+			pending, recorded, queued, collectionOverflow := a.mcpTools.recordObservedAndBeginWrite(projection.connector, server, tool, at, user)
+			if collectionOverflow {
+				err := a.mcpTools.store.UpsertMCPObservedToolIf(ctx, audit.MCPObservedTool{
+					ObservationGroupID: pending.groupID,
+					Connector:          pending.connector,
+					ServerName:         pending.server,
+					ToolName:           pending.tool,
+					UserID:             pending.userID,
+					UserIDKind:         pending.userIDKind,
+					UserName:           pending.userName,
+					FirstObservedAt:    pending.firstAt,
+					LastObservedAt:     pending.lastAt,
+				}, nil)
+				if err != nil {
+					a.mcpTools.recordMetric(ctx, "observe", "error", "write_error")
+					return
+				}
+			}
 			if !recorded {
 				a.mcpTools.recordMetric(ctx, "observe", "partial", "incomplete")
 				return
@@ -391,12 +408,19 @@ func (m *mcpToolInventory) beginObservedWrite(connector, server, tool string, at
 	key := mcpObservedToolKey(connector, user.ID, server)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.beginObservedWriteLocked(key, connector, server, tool, user, at)
+	pending, queued, _ := m.beginObservedWriteLocked(key, connector, server, tool, user, at)
+	return pending, queued
 }
 
-func (m *mcpToolInventory) beginObservedWriteLocked(key, connector, server, tool string, user llmEventUser, at time.Time) (pendingMCPObservedTool, bool) {
+func (m *mcpToolInventory) beginObservedWriteLocked(key, connector, server, tool string, user llmEventUser, at time.Time) (pendingMCPObservedTool, bool, bool) {
+	pending := pendingMCPObservedTool{
+		groupID:   endpointInventoryComponentID("mcp-observation", key),
+		connector: connector, server: server, tool: tool,
+		userID: user.ID, userIDKind: user.IDKind, userName: user.Name,
+		firstAt: at.UTC(), lastAt: at.UTC(),
+	}
 	if !m.admitObservedGroupLocked(key) {
-		return pendingMCPObservedTool{}, false
+		return pending, false, true
 	}
 	if m.pendingObserved == nil {
 		m.pendingObserved = make(map[string]map[string]pendingMCPObservedTool)
@@ -409,7 +433,7 @@ func (m *mcpToolInventory) beginObservedWriteLocked(key, connector, server, tool
 			m.observedPartial = make(map[string]bool)
 		}
 		m.observedPartial[key] = true
-		return pendingMCPObservedTool{}, false
+		return pendingMCPObservedTool{}, false, false
 	}
 	firstAt, lastAt := at.UTC(), at.UTC()
 	if current, exists := m.pendingObserved[key][tool]; exists {
@@ -421,14 +445,9 @@ func (m *mcpToolInventory) beginObservedWriteLocked(key, connector, server, tool
 		}
 	}
 	m.observedVersion++
-	pending := pendingMCPObservedTool{
-		groupID:   endpointInventoryComponentID("mcp-observation", key),
-		connector: connector, server: server, tool: tool,
-		userID: user.ID, userIDKind: user.IDKind, userName: user.Name,
-		firstAt: firstAt, lastAt: lastAt, version: m.observedVersion,
-	}
+	pending.firstAt, pending.lastAt, pending.version = firstAt, lastAt, m.observedVersion
 	m.pendingObserved[key][tool] = pending
-	return pending, true
+	return pending, true, false
 }
 
 func (m *mcpToolInventory) admitObservedGroupLocked(key string) bool {
@@ -746,25 +765,25 @@ func (m *mcpToolInventory) recordObserved(connector, server, rawName string, at 
 	return m.recordObservedLocked(key, name, at)
 }
 
-func (m *mcpToolInventory) recordObservedAndBeginWrite(connector, server, rawName string, at time.Time, owners ...llmEventUser) (pendingMCPObservedTool, bool, bool) {
+func (m *mcpToolInventory) recordObservedAndBeginWrite(connector, server, rawName string, at time.Time, owners ...llmEventUser) (pendingMCPObservedTool, bool, bool, bool) {
 	if m == nil || connector == "" || server == "" {
-		return pendingMCPObservedTool{}, false, false
+		return pendingMCPObservedTool{}, false, false, false
 	}
 	name := inventorySafeItemName(rawName, 256)
 	if name == "" || name != rawName {
-		return pendingMCPObservedTool{}, false, false
+		return pendingMCPObservedTool{}, false, false, false
 	}
 	user := firstObservedOwner(owners)
 	key := mcpObservedToolKey(connector, user.ID, server)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	pending, queued := m.beginObservedWriteLocked(key, connector, server, name, user, at)
+	pending, queued, collectionOverflow := m.beginObservedWriteLocked(key, connector, server, name, user, at)
 	if !queued {
-		return pendingMCPObservedTool{}, true, false
+		return pending, true, false, collectionOverflow
 	}
 	m.rememberObservedOwnerLocked(key, user)
 	_, recorded := m.recordObservedLocked(key, name, at)
-	return pending, recorded, true
+	return pending, recorded, true, false
 }
 
 func firstObservedOwner(owners []llmEventUser) llmEventUser {
@@ -810,6 +829,9 @@ func (m *mcpToolInventory) restoreObserved(tools []audit.MCPObservedTool) {
 	defer m.mu.Unlock()
 	m.observedRestoreIncomplete = false
 	for _, tool := range tools {
+		if tool.CollectionOverflowed {
+			m.observedCollectionPartial = true
+		}
 		name := inventorySafeItemName(tool.ToolName, 256)
 		if name == "" || name != tool.ToolName || tool.ObservationGroupID == "" {
 			continue

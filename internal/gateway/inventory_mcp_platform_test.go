@@ -84,4 +84,20 @@ func TestMCPServerInventoryAdaptersProjectTheSameContract(t *testing.T) {
 		mac.mcpSourceScope != windows.mcpSourceScope {
 		t.Fatalf("platform contracts differ:\nmac=%+v\nwindows=%+v", mac, windows)
 	}
+
+	authorization.ProtectedTargets[0].OK = false
+	raw, err = json.Marshal(authorization)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(managed.HookGuardianAuthorizationPath(dataDir), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	windowsRows, windowsStatus = perConnectorMCPEntriesForOSWithHomeGuardStatus(windowsConfig, registry, "windows", func(string) error { return nil })
+	if len(windowsRows) != 0 || !windowsStatus.partial {
+		t.Fatalf("failed guardian target rows=%+v status=%+v, want incomplete inventory", windowsRows, windowsStatus)
+	}
+	if _, ok := windowsStatus.incompleteConnectors["codex"]; !ok {
+		t.Fatalf("failed guardian target did not mark codex incomplete: %+v", windowsStatus)
+	}
 }

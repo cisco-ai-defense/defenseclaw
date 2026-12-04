@@ -30,16 +30,17 @@ type MCPObservedTool struct {
 	// ObservationGroupID is a local storage key for one connector, user, and
 	// runtime server tuple. It is not an MCP server component ID and is never
 	// exported as a parent relationship.
-	ObservationGroupID string
-	Connector          string
-	ServerName         string
-	ToolName           string
-	UserID             string
-	UserIDKind         string
-	UserName           string
-	FirstObservedAt    time.Time
-	LastObservedAt     time.Time
-	Overflowed         bool
+	ObservationGroupID   string
+	Connector            string
+	ServerName           string
+	ToolName             string
+	UserID               string
+	UserIDKind           string
+	UserName             string
+	FirstObservedAt      time.Time
+	LastObservedAt       time.Time
+	Overflowed           bool
+	CollectionOverflowed bool
 }
 
 func migrateMCPObservedTools(ex dbExecer) error {
@@ -62,6 +63,22 @@ func migrateMCPObservedTools(ex dbExecer) error {
 	`)
 	if err != nil {
 		return fmt.Errorf("audit: migrate observed MCP tools: %w", err)
+	}
+	return nil
+}
+
+// migrateMCPObservedToolCollectionState adds the singleton overflow marker to
+// databases whose original observed-tool migration has already been applied.
+func migrateMCPObservedToolCollectionState(ex dbExecer) error {
+	_, err := ex.Exec(`
+		CREATE TABLE IF NOT EXISTS mcp_observed_tool_state (
+			singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+			collection_overflowed INTEGER NOT NULL DEFAULT 0 CHECK (collection_overflowed IN (0, 1))
+		);
+		INSERT OR IGNORE INTO mcp_observed_tool_state (singleton, collection_overflowed) VALUES (1, 0);
+	`)
+	if err != nil {
+		return fmt.Errorf("audit: migrate observed MCP tool collection state: %w", err)
 	}
 	return nil
 }
@@ -211,6 +228,13 @@ func upsertMCPObservedToolTx(ctx context.Context, tx *sql.Tx, tool MCPObservedTo
 	}
 	if changed == 0 {
 		if _, err := tx.ExecContext(ctx, `
+			UPDATE mcp_observed_tool_state SET collection_overflowed = 1
+			WHERE singleton = 1 AND NOT EXISTS (
+				SELECT 1 FROM mcp_observed_tool_parents WHERE parent_component_id = ?
+			)`, tool.ObservationGroupID); err != nil {
+			return fmt.Errorf("audit: mark observed MCP collection overflow: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `
 			UPDATE mcp_observed_tool_parents SET overflowed = 1
 			WHERE parent_component_id = ?`, tool.ObservationGroupID); err != nil {
 			return fmt.Errorf("audit: mark observed MCP tool overflow: %w", err)
@@ -271,10 +295,13 @@ func (s *Store) ListMCPObservedTools(ctx context.Context) ([]MCPObservedTool, er
 	rows, err := s.queryDB(ctx, "mcp_observed_tools_list", `
 		SELECT tools.parent_component_id, tools.connector, tools.server_name, tools.tool_name,
 			tools.user_id, tools.user_id_kind, tools.user_name,
-			tools.first_observed_at, tools.last_observed_at, parents.overflowed
+			tools.first_observed_at, tools.last_observed_at, parents.overflowed,
+			state.collection_overflowed
 		FROM mcp_observed_tools AS tools
 		JOIN mcp_observed_tool_parents AS parents
 			ON parents.parent_component_id = tools.parent_component_id
+		CROSS JOIN mcp_observed_tool_state AS state
+		WHERE state.singleton = 1
 		ORDER BY tools.parent_component_id, tools.tool_name`)
 	if err != nil {
 		return nil, err
@@ -285,7 +312,7 @@ func (s *Store) ListMCPObservedTools(ctx context.Context) ([]MCPObservedTool, er
 		var tool MCPObservedTool
 		if err := rows.Scan(&tool.ObservationGroupID, &tool.Connector, &tool.ServerName, &tool.ToolName,
 			&tool.UserID, &tool.UserIDKind, &tool.UserName,
-			&tool.FirstObservedAt, &tool.LastObservedAt, &tool.Overflowed); err != nil {
+			&tool.FirstObservedAt, &tool.LastObservedAt, &tool.Overflowed, &tool.CollectionOverflowed); err != nil {
 			return nil, fmt.Errorf("audit: scan observed MCP tool: %w", err)
 		}
 		tools = append(tools, tool)

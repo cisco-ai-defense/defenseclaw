@@ -2180,6 +2180,10 @@ var migrations = []migration{
 		description: "MCP inventory: decouple observed tools from configured server parents",
 		apply:       migrateMCPObservedToolCorrelationFields,
 	},
+	{
+		description: "MCP inventory: persist observed collection overflow state",
+		apply:       migrateMCPObservedToolCollectionState,
+	},
 }
 
 // tableExists reports whether the given SQLite table is present.
@@ -2976,6 +2980,7 @@ var knownTables = map[string]bool{
 	"runtime_asset_state":         true,
 	"mcp_observed_tools":          true,
 	"mcp_observed_tool_parents":   true,
+	"mcp_observed_tool_state":     true,
 	"mcp_advertised_tools":        true,
 	"mcp_advertised_tool_parents": true,
 }

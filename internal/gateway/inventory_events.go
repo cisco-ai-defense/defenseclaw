@@ -434,7 +434,7 @@ func emitEndpointInventory(
 		rows, toolPartial := toolState.observedComponents()
 		snapshotPartial := observedReadPartial || toolPartial
 		err := emitEndpointInventorySnapshot(ctx, emitter, "endpoint_mcp_observed_tool_inventory", rows, snapshotPartial,
-			config.ObservabilityV8ManagedMCPInventoryAction, publish)
+			inventoryAction(config.ObservabilityV8ManagedMCPInventoryAction), publish)
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -767,6 +767,11 @@ func perConnectorMCPEntriesForOSWithHomeGuardStatus(cfg *config.Config, reg *con
 				home = strings.TrimSpace(target.Result.UserHome)
 			}
 			if !target.OK || connectorName == "" || sid == "" || home == "" {
+				if connectorName != "" {
+					status.markIncomplete(connectorName)
+				} else {
+					status.partial = true
+				}
 				continue
 			}
 			if _, ok := available[connectorName]; !ok {

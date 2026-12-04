@@ -192,6 +192,20 @@ func TestObservedMCPToolGroupOverflowSurvivesRestoreRetry(t *testing.T) {
 	}
 }
 
+func TestObservedMCPToolGroupOverflowSurvivesRestart(t *testing.T) {
+	store := &testMCPObservedToolStore{tools: []audit.MCPObservedTool{{
+		ObservationGroupID: "group-000", Connector: "codex", ServerName: "server-000",
+		ToolName: "search", LastObservedAt: time.Now(), CollectionOverflowed: true,
+	}}}
+	tools := &mcpToolInventory{store: store}
+	if err := tools.restoreFromStore(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if rows, partial := tools.observedComponents(); len(rows) != 1 || !partial {
+		t.Fatalf("restored rows=%d partial=%v, want one partial row", len(rows), partial)
+	}
+}
+
 func TestMCPToolFirstListingFailureRetriesWithNonzeroTimestamp(t *testing.T) {
 	store := &testMCPObservedToolStore{advertisedErr: fmt.Errorf("database busy")}
 	tools := &mcpToolInventory{store: store}
@@ -259,7 +273,7 @@ func TestMCPToolObservationIsQueuedBeforeItBecomesVisible(t *testing.T) {
 	tools := &mcpToolInventory{store: &testMCPObservedToolStore{}}
 	parent := endpointInventoryComponent{id: "server-a", itemName: "notes", agentConnector: "codex"}
 	tools.refreshParents([]endpointInventoryComponent{parent})
-	pending, recorded, queued := tools.recordObservedAndBeginWrite("codex", "notes", "search", time.Now())
+	pending, recorded, queued, _ := tools.recordObservedAndBeginWrite("codex", "notes", "search", time.Now())
 	if !recorded || !queued || pending.version == 0 {
 		t.Fatalf("atomic observation recorded=%v queued=%v pending=%+v", recorded, queued, pending)
 	}
@@ -280,11 +294,11 @@ func TestMCPToolFullPersistenceQueueDoesNotExposeObservation(t *testing.T) {
 	tools.refreshParents([]endpointInventoryComponent{parent})
 	for index := range maxMCPToolObservations {
 		tool := fmt.Sprintf("queued-%03d", index)
-		if _, recorded, queued := tools.recordObservedAndBeginWrite("codex", "notes", tool, time.Now()); !recorded || !queued {
+		if _, recorded, queued, _ := tools.recordObservedAndBeginWrite("codex", "notes", tool, time.Now()); !recorded || !queued {
 			t.Fatalf("fill pending queue at %d", index)
 		}
 	}
-	if _, recorded, queued := tools.recordObservedAndBeginWrite("codex", "notes", "not-durable", time.Now()); !recorded || queued {
+	if _, recorded, queued, _ := tools.recordObservedAndBeginWrite("codex", "notes", "not-durable", time.Now()); !recorded || queued {
 		t.Fatalf("full queue recorded=%v queued=%v", recorded, queued)
 	}
 	key := mcpObservedToolKey("codex", "", "notes")
