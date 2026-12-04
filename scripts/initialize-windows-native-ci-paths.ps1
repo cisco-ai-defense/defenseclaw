@@ -60,6 +60,39 @@ if ($StateOnRunnerDrive) {
     & diskpart.exe /s $script | Out-Host
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $volumeRoot)) { throw "could not attach the test volume $volumeRoot" }
     Remove-Item -LiteralPath $script -Force
+    # 8.3 short names on the test volume, as on the profile volume C:: a
+    # new non-system NTFS volume makes none, and the gateway tests of short
+    # names (TestGAP1553ShortNameTiersNative) need the volume to make them.
+    # Names are made when a file is created, so this comes before the
+    # state folders; the check creates a long name and reads its short one.
+    # A system-wide state of 1 (off for every volume) or 3 (on for the system
+    # volume only) overrides the per-volume switch: on this disposable runner
+    # the system-wide state is set to 2 (per volume) first. If the volume
+    # still makes no short names this warns and goes on, so the ~50 gateway
+    # and connector jobs keep running and the one test that needs short names
+    # (TestGAP1553ShortNameTiersNative) reports on its own.
+    $volumeLetter = $volumeRoot.Substring(0, 2)
+    $systemState = [string](& fsutil.exe 8dot3name query | Out-String)
+    if ($systemState -match 'registry state is:\s*([13])\b') {
+        Write-Host "system-wide 8.3 state is $($Matches[1]); setting it to 2 (per volume) on this runner"
+        & fsutil.exe 8dot3name set 2 | Out-Host
+    }
+    & fsutil.exe 8dot3name set $volumeLetter 0 | Out-Host
+    $setExit = $LASTEXITCODE
+    $probeFolder = Join-Path $volumeRoot 'dc-ci-short-name-probe'
+    $probeFile = Join-Path $probeFolder 'long-name-probe.txt'
+    New-Item -ItemType Directory -Force -Path $probeFolder | Out-Null
+    [IO.File]::WriteAllText($probeFile, 'x')
+    $probeOutput = & cmd.exe /d /c "for %I in (`"$probeFile`") do @echo %~snxI"
+    $probeShort = "$probeOutput".Trim()
+    Remove-Item -LiteralPath $probeFolder -Recurse -Force
+    if (-not $probeShort -or $probeShort -ieq 'long-name-probe.txt') {
+        & fsutil.exe 8dot3name query | Out-Host
+        & fsutil.exe 8dot3name query $volumeLetter | Out-Host
+        Write-Host "::warning::the test volume $volumeRoot makes no 8.3 names (set exit $setExit, probe '$probeShort'); TestGAP1553ShortNameTiersNative and the connector short-name tests will report it"
+    } else {
+        Write-Host "test volume $volumeRoot makes 8.3 names ($probeShort)"
+    }
     $rootSecurity = [Security.AccessControl.DirectorySecurity]::new()
     $rootSecurity.SetAccessRuleProtection($true, $false)
     foreach ($sid in @('S-1-5-32-544', 'S-1-5-18')) {

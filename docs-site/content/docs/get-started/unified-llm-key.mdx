@@ -1,6 +1,6 @@
 ---
 title: Unified LLM key
-description: Wire up DEFENSECLAW_LLM_KEY — the single environment variable that powers the LLM judge, the MCP / skill / plugin scanners, and any custom LLM call DefenseClaw makes through Bifrost.
+description: Set DEFENSECLAW_LLM_KEY, the one environment variable for the LLM judge, the MCP, skill and plugin scanners and other LLM calls made through Bifrost.
 keywords:
   - DEFENSECLAW_LLM_KEY
   - defenseclaw keys
@@ -89,8 +89,10 @@ One key, `DEFENSECLAW_LLM_KEY`, powers the LLM judge and the skill, MCP and plug
        guardrail.judge.enabled:       true
        guardrail.judge.llm.model:     anthropic/claude-sonnet-4-5
        judge credentials:             DEFENSECLAW_LLM_KEY
-       guardrail.judge.hook_connectors: all
+       guardrail.judge.hook_connectors: claudecode
    ```
+
+   The command names `--connector claudecode`, so the judge covers Claude Code. To cover every connector, pass `--judge-hook-connectors all`.
 
 ### Check it worked
 
@@ -111,7 +113,7 @@ defenseclaw keys check
   cwd="~/project"
   height={480}
   ariaLabel="Animated terminal replay of defenseclaw keys list, keys set and keys check: the judge key is missing, is saved with a hidden prompt, and the check passes."
-  caption="Recorded on DefenseClaw 1.0.4 on a host where the LLM judge is on for Claude Code. keys list shows what the current config needs, keys set writes to ~/.defenseclaw/.env (the value is never echoed), and keys check is the CI gate (exit 0). The running gateway keeps the key it loaded at start, so restart it after keys set."
+  caption="With the LLM judge on for Claude Code: keys list shows what the current config needs, keys set writes to ~/.defenseclaw/.env (the value is never echoed), and keys check is the CI gate (exit 0). The running gateway keeps the key it loaded at start, so restart it after keys set."
   frames={[
     { type: "cmd", text: "defenseclaw keys list", pauseMs: 700 },
     { type: "spacer" },
@@ -148,6 +150,16 @@ defenseclaw keys check
 | Google Vertex AI | Project, region, auth mode | [Vertex AI](/docs/get-started/unified-llm-key#google-vertex-ai) |
 | Azure OpenAI | Endpoint, API version, deployment aliases | [Azure OpenAI](/docs/get-started/unified-llm-key#azure-openai) |
 | Ollama, vLLM, LM Studio | A `base_url`; no key | [Provider catalog](/docs/get-started/unified-llm-key#bifrost-provider-catalog) |
+
+### What ships in the install
+
+| Backend | Status |
+| --- | --- |
+| OpenAI, Anthropic, generic OpenAI-compatible | Bundled. LiteLLM is a base dependency. |
+| AWS Bedrock | Bundled. `boto3` ships in the base dependencies, so SigV4, IAM credential modes and Anthropic-on-Bedrock bearer tokens work. |
+| Google Vertex AI | The gateway routes Vertex through its bundled Bifrost backend. The Python CLI scanner and judge paths need the `[vertex]` extra (about 286 MB of dependencies); in a source checkout, `uv sync --extra vertex`. Never modify a release-managed runtime. |
+| Azure OpenAI | Bundled, through LiteLLM's `azure_openai` adapter. |
+| Self-hosted or internal endpoints | Bundled. Add with `defenseclaw setup provider add` ([custom providers](#custom-providers-for-internal-or-self-hosted-endpoints)). |
 
 DefenseClaw reads keys from the process environment first, then `~/.defenseclaw/.env`. It does not use the OS keychain or an external secret manager.
 
@@ -336,7 +348,7 @@ You pick a model, not a Bifrost key: `gpt-4o-mini` resolves to `openai`, a `clau
 <Cards>
   <Card
     title="LLM judge"
-    href="/docs/policies/suppression-cookbook"
+    href="/docs/guardrail/rules"
     description="The gateway's optional second-opinion model. Reads guardrail.judge.llm and falls back to DEFENSECLAW_LLM_KEY."
   />
   <Card
@@ -414,17 +426,6 @@ unreachable. A file marked `_derived_from` is derived from
 `llm_providers` on config writes and is not read back as input: do not edit
 it. If that derived file drifts, `defenseclaw doctor` fails the
 **Custom-provider overlay** row and `defenseclaw doctor --fix` rewrites it.
-
-During the v9 migration, DefenseClaw imports an ordinary hand-written
-`custom-providers.json` from 0.8.x into `llm_providers`, then retires the old
-overlay. If any provider uses `request_overrides`, which `llm_providers`
-cannot represent, migration reports it and leaves the legacy file as a
-**live input**. The gateway continues to merge that overlay with
-`llm_providers` after config changes. `defenseclaw setup provider add` and
-`remove` copy its providers into `llm_providers` (without the overrides) and
-leave the file in place. Preserve and review the file until those request
-overrides are no longer needed; changing `llm_providers` alone does not remove
-them. See [v9 migration](/docs/get-started/upgrade).
 
 ```bash
 defenseclaw setup provider add \
@@ -538,6 +539,14 @@ regional Bedrock runtime host — that's the URL the agent's outbound
 calls actually carry. Internal Bedrock mirrors should use the mirror's
 host plus `--base-url`.
 
+A Bedrock Converse stream can pause with no bytes for the client. When the
+model's signed reasoning ends in a number or a key-like value that
+DefenseClaw is still checking and the model then goes quiet, nothing is sent
+until the reasoning continues or the message ends: Converse has no empty
+event the gateway could send meanwhile, and signed reasoning must reach the
+client unchanged. If your client has a stream idle timeout, set it longer
+than the model's longest pause.
+
 The same shape works for Vertex AI (`--vertex-project-id`,
 `--vertex-region`, `--vertex-auth-mode`,
 `--vertex-service-account-json-env`) and Azure OpenAI
@@ -600,7 +609,7 @@ defenseclaw setup llm \
   --non-interactive
 ```
 
-When you write a Bedrock model into a config file yourself (`llm.model`, `guardrail.judge.llm.model` or a scanner's `llm.model`), the `bedrock/` prefix is optional: `bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0` and `us.anthropic.claude-haiku-4-5-20251001-v1:0` both use Bedrock. In 1.0.5 an id without the prefix made the administrator's `scan skill` report `Authentication failed` and `scan mcp` report an analyzer DNS error.
+When you write a Bedrock model into a config file yourself (`llm.model`, `guardrail.judge.llm.model` or a scanner's `llm.model`), the `bedrock/` prefix is optional: `bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0` and `us.anthropic.claude-haiku-4-5-20251001-v1:0` both use Bedrock.
 
 Auth modes:
 
@@ -641,18 +650,11 @@ defenseclaw setup llm \
   --non-interactive
 ```
 
-`defenseclaw doctor` calls
-[`_check_regional_provider_config`](https://github.com/cisco-ai-defense/defenseclaw/blob/main/cli/defenseclaw/commands/cmd_doctor.py)
-which fails fast when a regional sub-block is missing a required
-field, and runs
-[`_check_llm_reachable`](https://github.com/cisco-ai-defense/defenseclaw/blob/main/cli/defenseclaw/commands/cmd_doctor.py)
-to send a one-shot `max_tokens=1` ping through the resolved route.
+`defenseclaw doctor` fails fast when a regional sub-block is missing a required field. It also sends a one-shot, one-token request through the resolved route to check that the model is reachable.
 
 ## Reachability ping
 
-Pair any `setup llm` invocation with `--ping` to issue an immediate
-`llm.ping` after save. It returns `(ok, message)` and never raises,
-so the wizard stays usable when the network is flaky:
+Add `--ping` to any `setup llm` command to send a reachability probe right after the save. A failed probe prints a warning and does not undo the save, so setup stays usable when the network is flaky:
 
 ```bash
 defenseclaw setup llm \
@@ -683,4 +685,4 @@ defenseclaw setup guardrail --non-interactive --detection-strategy regex_only
 - `internal/configs/embed.go`: the `Provider` schema behind `llm_providers.custom`.
 - [Keys and credentials](/docs/reference/keys): the full credential table.
 - [Route models](/docs/routing/semantic-routing)
-- [Tune the LLM judge](/docs/policies/suppression-cookbook)
+- [Tune the LLM judge](/docs/guardrail/rules)

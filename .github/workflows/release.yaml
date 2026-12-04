@@ -740,6 +740,7 @@ jobs:
           - {os: windows-latest, lane: fleet-opt-in}
           - {os: windows-latest, lane: setup-import}
           - {os: windows-latest, lane: files-in-use}
+          - {os: windows-latest, lane: files-in-use-venv}
           - {os: windows-latest, lane: failure-drill}
           - {os: windows-latest, lane: failure-drill-exit3}
           - {os: windows-latest, lane: policy}

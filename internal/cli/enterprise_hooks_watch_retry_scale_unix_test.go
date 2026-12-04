@@ -450,6 +450,12 @@ func TestGAP0523ThirteenAccountWatchRepairsDuringSlowInterval(t *testing.T) {
 	testGAP0523ThirteenAccountWatchRepairsDuringSlowPass(t, true)
 }
 
+// gap0523HangBound is how long the slow-pass tests wait for an event that
+// must happen. It tells a hang from a slow box; it is not a latency bound (the
+// slow account never finishes by itself, so a repair that waited for it would
+// never come).
+const gap0523HangBound = 30 * time.Second
+
 func testGAP0523ThirteenAccountWatchRepairsDuringSlowPass(t *testing.T, interval bool) {
 	if os.Getuid() == 0 {
 		t.Skip("the watched fixture home needs a non-root owner")
@@ -493,7 +499,7 @@ func testGAP0523ThirteenAccountWatchRepairsDuringSlowPass(t *testing.T, interval
 	var canceledRetryPublished atomic.Bool
 	blocking := make(chan struct{}, 1)
 	checked := make(chan struct{}, 1)
-	repaired := make(chan time.Time, 1)
+	repaired := make(chan struct{}, 1)
 	enterpriseHookWatchReconcileOnce = func(ctx context.Context) (enterpriseHookReconcileRun, error) {
 		phase.Add(1)
 		return runEnterpriseHookReconcileOnce(ctx)
@@ -508,7 +514,7 @@ func testGAP0523ThirteenAccountWatchRepairsDuringSlowPass(t *testing.T, interval
 		}
 		if phase.Load() >= 3 && run.Repairs > 0 {
 			select {
-			case repaired <- time.Now():
+			case repaired <- struct{}{}:
 			default:
 			}
 		}
@@ -519,11 +525,13 @@ func testGAP0523ThirteenAccountWatchRepairsDuringSlowPass(t *testing.T, interval
 			case blocking <- struct{}{}:
 			default:
 			}
-			select {
-			case <-ctx.Done():
-				return enterpriseHookWorkerResponse{}, ctx.Err()
-			case <-time.After(5200 * time.Millisecond):
-			}
+			// The slow account stays slow until the guardian cancels it (or the
+			// test ends): a repair that waited for this pass could never come, so
+			// the test needs no clock to tell a repair that did not wait from
+			// one that did (rel-1-0-10 GAP-2260; a 5.2 s pass against a 5 s limit
+			// read a loaded box as a serialised repair).
+			<-ctx.Done()
+			return enterpriseHookWorkerResponse{}, ctx.Err()
 		}
 		response := enterpriseHookWorkerResponse{Version: enterpriseHookWorkerProtocolVersion}
 		for _, target := range request.Targets {
@@ -573,22 +581,17 @@ func testGAP0523ThirteenAccountWatchRepairsDuringSlowPass(t *testing.T, interval
 		case <-ch:
 		case <-done:
 			t.Fatalf("guardian stopped before retry: %v", watchErr)
-		case <-time.After(4 * time.Second):
+		case <-time.After(gap0523HangBound):
 			t.Fatal("retry did not inspect the expected accounts")
 		}
 	}
-	writtenAt := time.Now()
 	if err := os.WriteFile(token, []byte("overwritten\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var repairedAt time.Time
 	select {
-	case repairedAt = <-repaired:
-	case <-time.After(6 * time.Second):
-		t.Fatalf("healthy token was not repaired during retry; log: %s", log.String())
-	}
-	if elapsed := repairedAt.Sub(writtenAt); elapsed >= 5*time.Second {
-		t.Fatalf("healthy token repair took %s; limit five seconds; log: %s", elapsed, log.String())
+	case <-repaired:
+	case <-time.After(gap0523HangBound):
+		t.Fatalf("healthy token was not repaired while the slow retry was still running; log: %s", log.String())
 	}
 	if data, err := os.ReadFile(token); err != nil || string(data) != issued {
 		t.Fatalf("token after repair = %q, %v", data, err)

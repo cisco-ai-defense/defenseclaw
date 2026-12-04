@@ -16,7 +16,7 @@ A contract says DefenseClaw understands an agent version's hooks. It does not sa
 </Callout>
 
 <Callout type="info" title="CEL policy and tool-call state contract">
-For pre/post tool-call pairing and outcome tiers per connector, see the [stateful connector lifecycle](/docs/policies/cel/tool-call-state).
+For pre/post tool-call pairing and outcome tiers per connector, see the [stateful connector lifecycle](/docs/guardrail/tool-call-state).
 </Callout>
 
 ## Current contracts
@@ -39,30 +39,47 @@ For pre/post tool-call pairing and outcome tiers per connector, see the [statefu
 | <ConnectorLabel id="copilot" /> | `>=1.0.18, <1.0.76` | `copilot-hooks-v1` / `v7` | 13 | prompt, tool_call, tool_result |
 | <ConnectorLabel id="copilot" /> | `>=1.0.76` | `copilot-hooks-v2` / `v7` | 14 | prompt, tool_call, tool_result |
 | <ConnectorLabel id="antigravity" /> | `>=1.1.8` | `antigravity-hooks-v2` / `v8` | 5 | tool_call, event_content |
-| <ConnectorLabel id="opencode" /> | `>=2.0.0, <2.3.0` | `opencode-hooks-v2` / `v7` | 8 | tool_call, tool_result |
+| <ConnectorLabel id="opencode" /> | `>=2.0.0, <2.3.0` | `opencode-hooks-v2` / `v7` | 9 | tool_call, tool_result |
 | <ConnectorLabel id="amp" /> | `>=0.0.1785334225` | `amp-plugin-v1` / `v2` | 5 | prompt, tool_call, tool_result, event_content |
 | <ConnectorLabel id="kiro" /> | kiro-cli `>=2.27.1`; Kiro IDE `>=1.0.182` | native hooks on both Kiro hook surfaces, plus the optional ACP contract | n/a | prompt, tool_call, tool_result; ACP adds permission, filesystem, terminal |
 
-- **Kiro.** Kiro IDE and `kiro-cli --v3` read `.kiro/hooks/*.json`, and bare `kiro-cli` (2.x) reads its agent config. Per-user installs have no hook contract, but kiro-cli must be 2.27.1 or later: before it, a non-interactive `kiro-cli chat --v3` run loads no hooks, so setup refuses an older kiro-cli in both modes when no supported IDE is present. An IDE before 1.0.182 cannot read global hooks: per-user and managed setup refuse an older IDE in both modes when it is the only Kiro installation. A Kiro form whose version could not be read is unknown and not protected: action setup refuses it unless a supported form is installed. With Kiro IDE 1.0.182 or later, setup installs the shared global hooks for the IDE and reports the CLI separately as unsupported. Managed Windows pins `kiro-cli-windows-managed-hooks-v1` (kiro-cli `>=2.24.1` for an earlier enrolled row; new rows require `>=2.27.1`) or `kiro-ide-windows-managed-hooks-v1` (Kiro IDE `>=1.0.182`). An earlier enrolled CLI below 2.27.1 keeps its interactive hook files, but `status` reports it as uncovered and `verify` fails because its headless V3 path sends no hooks.
-- **Cursor.** The range `>=2.4.0, <4.0.0` is the Cursor Desktop application version; from `4.0.0` on it runs as an untested newer version. The Agent CLI is covered only at the reviewed exact build `2026.07.23-e383d2b`. A later Agent build runs as an untested newer version, and a build with the same date but another build ID has no contract. The `cursor_version` field in hook payloads is the Desktop application version.
-- **Codex.** `0.133.0` to `0.134.x` use the ten-event `codex-hooks-v3` contract with selective local-function tool payloads. `0.135.0` to `0.144.x` keep the event matrix and expand to generic local function tools (`codex-hooks-v3-generic`). `0.145.0` adds `SessionEnd` (`codex-hooks-v4`). Per-user setup also needs Codex `0.136.0` or newer for its app-server command, and checks this before it changes anything.
-- **Claude Code.** v1 covers `>=2.1.154, <2.1.219` with 28 events. v2 starts at `2.1.219` with 29 events and adds the observation-only `DirectoryAdded`.
-- **Antigravity (`agy`).** The contract starts at `>=1.1.8`. The OpenShell sandbox image installs agy `1.2.12`.
-- **Amp.** `0.0.1785334225` is DefenseClaw's contract snapshot and certification floor for the five-event plugin API (`amp-plugin-v1`, plugin script `v2`). Amp does not declare it as the upstream minimum.
-- **Hermes.** A git install that prints only its release date, such as `Hermes Agent vunknown (2026.9.24)`, is matched by the date tags in the table. An earlier date has no contract and a later one is an untested newer version.
-- **Hermes 0.19.0 to 0.21.0 run their TUI without the hooks.** Their TUI (`hermes --tui`) and dashboard chat run tools without the shell hooks DefenseClaw registers, so a terminal call there is neither checked nor recorded ([upstream fix](https://github.com/NousResearch/hermes-agent/commit/3094cde5138bd2bc28134d060345081ab5099d25)). Their classic interface, cron, ACP and messaging gateway run the hooks, so DefenseClaw sets these releases up (also the release dates `2026.7.20` up to `2026.9.7`, and a git build that prints one of those dates), and setup, `defenseclaw doctor` and the gateway log warn about the TUI. Use the classic interface, or update Hermes to 0.21.1 or later (`hermes update`). The pinned Hermes in the OpenShell image is not refused either; the sandbox refuses its TUI, dashboard chat and `hermes serve` instead. See [Hermes](/docs/connectors/hermes).
+### Notes per connector
+
+**Kiro**
+
+- Kiro IDE and `kiro-cli --v3` read `.kiro/hooks/*.json`; bare `kiro-cli` (2.x) reads its agent config. Per-user installs have no hook contract.
+- kiro-cli must be 2.27.1 or later: before it, a non-interactive `kiro-cli chat --v3` run loads no hooks, so setup refuses an older kiro-cli in both modes when no supported IDE is present.
+- An IDE before 1.0.182 cannot read global hooks: per-user and managed setup refuse an older IDE in both modes when it is the only Kiro installation.
+- A Kiro form whose version could not be read is unknown and not protected: action setup refuses it unless a supported form is installed.
+- With Kiro IDE 1.0.182 or later, setup installs the shared global hooks for the IDE and reports the CLI separately as unsupported.
+- Managed Windows pins `kiro-cli-windows-managed-hooks-v1` (kiro-cli `>=2.24.1` for an earlier enrolled row; new rows require `>=2.27.1`) or `kiro-ide-windows-managed-hooks-v1` (Kiro IDE `>=1.0.182`). An earlier enrolled CLI below 2.27.1 keeps its interactive hook files, but `status` reports it as uncovered and `verify` fails because its headless V3 path sends no hooks.
+
+**Cursor.** The range `>=2.4.0, <4.0.0` is the Cursor Desktop application version, the one in the hook payload's `cursor_version` field; from `4.0.0` on it is newer than the contract. The Agent CLI is covered only at the exact build `2026.07.23-e383d2b`. A later Agent build is newer than the contract, and a build with the same date but another build ID has no contract.
+
+**Codex.** `0.133.0` to `0.134.x` use the ten-event `codex-hooks-v3` contract with selective local-function tool payloads. `0.135.0` to `0.144.x` keep the event matrix and expand to generic local function tools (`codex-hooks-v3-generic`). `0.145.0` adds `SessionEnd` (`codex-hooks-v4`). Per-user setup also needs Codex `0.136.0` or newer for its app-server command, and checks this before it changes anything.
+
+**Claude Code.** v1 covers `>=2.1.154, <2.1.219` with 28 events. v2 starts at `2.1.219` with 29 events and adds the observation-only `DirectoryAdded`. 2.1.154 is the floor: an older Claude Code has no contract and is refused as the version policy below says.
+
+**Antigravity (`agy`).** The contract starts at `>=1.1.8`. The OpenShell sandbox image installs agy `1.2.12`.
+
+**Amp.** `0.0.1785334225` is the lowest Amp build DefenseClaw supports for the five-event plugin API (`amp-plugin-v1`, plugin script `v2`). Amp does not declare it as the upstream minimum.
+
+**Hermes**
+
+- A git install that prints only its release date, such as `Hermes Agent vunknown (2026.9.24)`, is matched by the date tags in the table. An earlier date has no contract, and a later one runs on the newest contract.
+- Hermes 0.19.0 to 0.21.0 run their TUI (`hermes --tui`) and dashboard chat without the shell hooks DefenseClaw registers, so a terminal call there is neither checked nor recorded ([upstream fix](https://github.com/NousResearch/hermes-agent/commit/3094cde5138bd2bc28134d060345081ab5099d25)).
+- Their classic interface, cron, ACP and messaging gateway run the hooks, so DefenseClaw sets these releases up (also the release dates `2026.7.20` up to `2026.9.7`, and a git build that prints one of those dates). Setup, `defenseclaw doctor` and the gateway log warn about the TUI.
+- Use the classic interface, or update Hermes to 0.21.1 or later (`hermes update`). The pinned Hermes in the OpenShell image is not refused either; the sandbox refuses its TUI, dashboard chat and `hermes serve` instead. See [Hermes](/docs/connectors/hermes).
 
 Open-ended contracts leave `max_exclusive` empty until an upstream release publishes a breaking hook change. A bounded contract records how far DefenseClaw supports a connector, not where it stops working.
 
 ## Version policy
 
-OpenCode supports V2 only. Detected V1 and future majors are refused even with the exploratory drift override. Newer V2 minors use the V2 contract with an untested-version warning outside strict profiles.
-
-DefenseClaw assumes a connector version works unless it knows otherwise.
+DefenseClaw assumes a connector version works unless it knows otherwise. OpenCode is the exception: it supports V2 only, so detected V1 and future majors are refused even with the drift override, and a newer V2 minor is newer than the contract: it uses the V2 contract, with a warning outside strict profiles.
 
 | Case | What happens |
 | --- | --- |
-| Untested newer version: above every supported range, or between two exact pins of one contract | Uses the newest contract. Setup keeps your mode. Doctor and setup print an informational "untested newer version" line. |
+| Newer than the contract: above every supported range, or between two exact pins of one contract | Uses the newest contract. Setup keeps your mode. Doctor and setup print one informational line (`untested newer version`). Treat that version as **Preview** until the contract lists it. |
 | Below the lowest supported version, in a gap between ranges, or the same version as an exact-build pin with another build ID | No contract. Setup refuses the connector in observe and action mode and changes nothing. |
 | Known broken: listed in `known_broken_versions` with a reason and an issue link | Treated like a version below the floor, and the refusal names the reason. An entry with `warn_only` is not refused: the version keeps its contract, and setup and doctor warn with the reason. Today the list holds one warning: Hermes 0.19.0 to 0.21.0 on the host (see above). |
 | Compatible update after setup | Doctor reports information. `defenseclaw setup <connector>` or the next gateway start refreshes the lock. |
@@ -72,8 +89,8 @@ DefenseClaw assumes a connector version works unless it knows otherwise.
 
 Every `defenseclaw setup` path that chooses a connector refreshes agent discovery, reads the installed version and checks it against the manifest before it writes config.
 
-- A version with no contract is refused in observe and action mode before any change, with the version to upgrade to. `defenseclaw init` and `quickstart` leave such a connector out in both modes too. Upgrade the agent, then run `defenseclaw setup <connector>` again. `DEFENSECLAW_ALLOW_HOOK_CONTRACT_DRIFT=1` skips this check for exploratory testing only.
-- OpenCode is refused the same way. A detected version with no contract is below `1.18.10` or known broken; its plugin and contract lock must change together.
+- A version with no contract is refused in observe and action mode before any change, with the version to upgrade to. `defenseclaw init` and `quickstart` leave such a connector out in both modes too. Upgrade the agent, then run `defenseclaw setup <connector>` again. `DEFENSECLAW_ALLOW_HOOK_CONTRACT_DRIFT=1` skips this check; it is not for production use.
+- OpenCode is refused the same way: a version below `2.0.0`, a V1 install, or a source build without a release version. Its plugin and contract lock must change together.
 - If the agent is not installed on the host, action mode accepts the harness image DefenseClaw built for it. The image must be the one a sandbox would run now: built by this release for this user from the current `openshell.image` settings, hook-fire verified, and with a harness version that resolves to a known contract. Run `defenseclaw sandbox image build <harness>` if it is refused.
 - If the version cannot be read because the binary is outside a trusted install prefix, interactive setup offers to trust the directory. Non-interactive runs print `defenseclaw setup trusted-paths add <dir>`. Trusting a path never bypasses the version gate.
 

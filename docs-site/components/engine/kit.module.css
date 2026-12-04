@@ -1,0 +1,395 @@
+/* Engine figures. The frame is the shared diagram figure (.diagram-figure,
+ * .diagram-canvas, .diagram-legend, .diagram-caption, .diagram-text in
+ * app/global.css); this file adds the header, the controls and the parts
+ * the engine figures share. Colors are the shared tokens, with the design
+ * system value as the fallback where a token lives on another branch
+ * (--viz-*, --surface-*), so nothing here hard-codes a color of its own. */
+
+.figure {
+  --eng-ink: var(--viz-ink, var(--diagram-text));
+  --eng-ink-2: var(--viz-ink-2, var(--diagram-edge-label));
+  --eng-ink-3: var(--viz-ink-3, var(--diagram-muted));
+  --eng-raised: var(--surface-raised, var(--diagram-canvas));
+  --eng-sunken: var(--surface-sunken, var(--diagram-lane-bg));
+  --eng-rule: var(--diagram-border);
+  --eng-hair: var(--diagram-row-rule);
+  --eng-accent: var(--diagram-accent-blue);
+  --eng-accent-text: var(--diagram-accent-blue-text, var(--diagram-accent-blue));
+  --eng-on-accent: var(--editorial-on-blue);
+  --eng-control-border: var(--control-border, var(--diagram-border-strong));
+  --eng-record: var(--diagram-role-evidence);
+  --eng-ease: var(--ease-out, cubic-bezier(0.2, 0.6, 0.2, 1));
+  --eng-fast: var(--motion-fast, 120ms);
+  --eng-base: var(--motion-base, 200ms);
+  --eng-data: var(--motion-data, 480ms);
+
+  margin-block: 2rem 2.25rem;
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.figure :where(code) {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.92em;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  padding: 1rem 1.25rem 0.85rem;
+}
+
+.title {
+  margin: 0;
+  color: var(--eng-ink);
+  font-size: 1rem;
+  font-weight: 650;
+  letter-spacing: -0.012em;
+  line-height: 1.35;
+}
+
+.sub {
+  max-width: 46rem;
+  margin: 0.25rem 0 0;
+  color: var(--eng-ink-3);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem 1.25rem;
+  padding: 0 1.25rem 1rem;
+}
+
+.controlsGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem 1.25rem;
+}
+
+.controlsDivider {
+  flex-basis: 100%;
+  height: 0;
+}
+
+.controlsRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem 1.25rem;
+  flex-basis: 100%;
+}
+
+.liveOutcome {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+}
+
+.liveOutcome > b {
+  color: var(--eng-ink);
+  font-weight: 650;
+}
+
+.live {
+  margin: 0;
+  padding: 0.7rem 1.25rem 0;
+  color: var(--eng-ink-2);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+/* Segmented control, the same look as the chart toggles. */
+.seg {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.segLabel {
+  display: grid;
+  gap: 0.05rem;
+  color: var(--eng-ink-2);
+  font-size: 0.75rem;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.segKey {
+  color: var(--eng-ink-3);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.6875rem;
+  font-weight: 450;
+}
+
+.segGroup {
+  display: inline-flex;
+  flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
+  border: 1px solid var(--eng-control-border);
+  background: var(--eng-raised);
+}
+
+.segButton {
+  appearance: none;
+  min-width: 3.25rem;
+  min-height: 2.25rem;
+  margin: 0;
+  padding: 0.3rem 0.75rem;
+  border: 0;
+  border-left: 1px solid var(--eng-rule);
+  border-radius: 0;
+  background: transparent;
+  color: var(--eng-ink-2);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color var(--eng-fast) ease, color var(--eng-fast) ease;
+}
+
+.segButton:first-child {
+  border-left: 0;
+}
+
+.segButton:hover:not([aria-pressed='true']):not(:disabled) {
+  background: var(--eng-sunken);
+  color: var(--eng-ink);
+}
+
+.segButton[aria-pressed='true'] {
+  background: var(--eng-accent);
+  color: var(--eng-on-accent);
+}
+
+.segButton:disabled {
+  color: var(--eng-ink-3);
+  cursor: not-allowed;
+}
+
+.segButton[aria-pressed='true']:disabled {
+  background: color-mix(in oklab, var(--eng-accent) 55%, var(--eng-raised));
+}
+
+.segMono {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.75rem;
+}
+
+.segButton:focus-visible,
+.stepButton:focus-visible,
+.focusable:focus-visible {
+  position: relative;
+  z-index: 1;
+  outline: 2px solid var(--brand-cisco);
+  outline-offset: 2px;
+}
+
+/* Step controls: previous, play or pause, next, back to start. */
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.stepButton {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-width: 2.25rem;
+  min-height: 2.25rem;
+  margin: 0;
+  padding: 0 0.7rem;
+  border: 1px solid var(--eng-control-border);
+  border-radius: 0;
+  background: var(--eng-raised);
+  color: var(--eng-ink);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color var(--eng-fast) ease, background-color var(--eng-fast) ease;
+}
+
+.stepButton:hover:not(:disabled) {
+  border-color: var(--eng-accent);
+}
+
+.stepButton:disabled {
+  color: var(--eng-ink-3);
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.stepButton[data-primary='true'] {
+  border-color: var(--eng-accent);
+  background: var(--eng-accent);
+  color: var(--eng-on-accent);
+}
+
+.stepCount {
+  margin-left: 0.3rem;
+  color: var(--eng-ink-3);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The one outcome the shared chip has no tone for: log (recorded, no
+ * alert). Same geometry as .diagram-outcome. */
+.logChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border-radius: 2px;
+  border: 1px solid color-mix(in oklab, var(--eng-record) 45%, transparent);
+  background: color-mix(in oklab, var(--eng-record) 9%, var(--diagram-canvas));
+  color: var(--eng-record);
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.logChip > span {
+  color: var(--diagram-text);
+}
+
+/* Severity: four bars and the word, never a color alone. */
+.sev {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--eng-ink-2);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.sevBars rect[data-on='true'] { fill: currentColor; }
+.sevBars rect[data-on='false'] { fill: var(--eng-hair); }
+
+.rule {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.45rem;
+}
+
+.ruleId {
+  color: var(--eng-ink);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.ruleFamily {
+  color: var(--eng-ink-3);
+  font-size: 0.75rem;
+}
+
+.mono {
+  font-family: var(--font-mono), ui-monospace, monospace;
+}
+
+.keyChip {
+  display: inline-block;
+  padding: 0.05rem 0.4rem;
+  border: 1px solid var(--eng-hair);
+  background: var(--eng-sunken);
+  color: var(--eng-ink-2);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.72rem;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Text version tables. */
+.figure :global(.diagram-text) table {
+  width: 100%;
+  margin-top: 0.5rem;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.figure :global(.diagram-text) th,
+.figure :global(.diagram-text) td {
+  padding: 0.3rem 0.5rem;
+  border-bottom: 1px solid var(--eng-hair);
+  text-align: left;
+  vertical-align: top;
+}
+
+.figure :global(.diagram-text) th {
+  color: var(--eng-ink-2);
+  font-weight: 650;
+}
+
+@media (max-width: 640px) {
+  .head {
+    padding: 0.9rem 0.9rem 0.7rem;
+  }
+
+  .controls {
+    gap: 0.6rem 0.9rem;
+    padding: 0 0.9rem 0.85rem;
+  }
+
+  .live {
+    padding: 0.65rem 0.9rem 0;
+  }
+
+  .segButton {
+    min-width: 2.75rem;
+    padding: 0.3rem 0.6rem;
+  }
+
+  .controlsRow {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.7rem 0.75rem;
+  }
+
+  .segWide {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .figure *,
+  .figure *::before,
+  .figure *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -27,7 +27,9 @@ import (
 // start as the per-user installer. The retained plugin receives a named block
 // if Amp returns before the next start; the next start admits it again.
 func TestWindowsAmpRemovedAgentKeepsClaudeCodeGuarded(t *testing.T) {
-	f := newAgentSettingsRefusalFixture(t)
+	// Amp and Claude Code only: no Codex lock entry for the first start to
+	// reconcile as an orphan (rel-1-0-10:GAP-2326).
+	f := newAgentSettingsRefusalFixtureWithoutCodexAuthority(t)
 	f.cfg.Guardrail.Connectors = map[string]config.PerConnectorGuardrailConfig{
 		"amp":        {},
 		"claudecode": {RulePackDir: meetRulePackDir(t, testenv.PrivateTempDir(t), "CF492-WIN"), BlockAt: "HIGH"},

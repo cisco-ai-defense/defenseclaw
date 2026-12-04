@@ -61,7 +61,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     # Each part has its own runner: gwN runs shard N of 32 of the gateway
-    # package and cnN shard N of 16 of the connector package, both balanced
+    # package and cnN shard N of 18 of the connector package, both balanced
     # on recorded Windows test times (scripts/test-timings/go-windows.json).
     # The two packages ran one after the other on each gw runner (a compile
     # and up to 7 minutes of gateway tests, then a compile and about 3
@@ -132,6 +132,8 @@ jobs:
           - { shard: cn13, kind: connector, index: 13 }
           - { shard: cn14, kind: connector, index: 14 }
           - { shard: cn15, kind: connector, index: 15 }
+          - { shard: cn16, kind: connector, index: 16 }
+          - { shard: cn17, kind: connector, index: 17 }
           - { shard: pk0, kind: packages, index: 0 }
           - { shard: pk1, kind: packages, index: 1 }
           - { shard: pk2, kind: packages, index: 2 }
@@ -380,7 +382,7 @@ jobs:
           $suiteKind = [string]$env:GO_SUITE_KIND
           $matrixShard = [int]$env:GO_SUITE_INDEX
           $nativeTestShardCount = 32
-          $connectorTestShardCount = 16
+          $connectorTestShardCount = 18
           $remainingPackageShardCount = 17
           $hookexecTestShardCount = 6
           $goTestLog = Join-Path $env:DC_STATE_ROOT 'go-test.log'
@@ -803,9 +805,11 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.pwsh != 'false' }}
     runs-on: windows-latest
-    # test_install_ps1.py alone takes 9-10 minutes on the hosted runner; the
-    # whole job ran 14.7-15.3 minutes from 1.0.5 rc.3 on and was cancelled
-    # at 15 before the connector harness tests ran.
+    # cli/tests/test_install_ps1.py runs in the Windows Python suite shards
+    # (shard 1 of run 46358783749: 607 passed, 12 skipped), as every
+    # cli/tests file does. This job ran it a second time, 642 s of its
+    # 17.2 minutes, the longest job of Windows Native CI, with the same
+    # result (607 passed, 12 skipped); without it the job takes about 6.5.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
@@ -881,9 +885,6 @@ jobs:
       - name: Standalone native OTLP user-file rollback
         if: ${{ !cancelled() }}
         run: ./packaging/windows/tests/enterprise-standalone-native-otlp-rollback-smoke.ps1
-      - name: install.ps1 bootstrap and offline contract
-        if: ${{ !cancelled() }}
-        run: uv run --frozen python -m pytest cli/tests/test_install_ps1.py -q
       - name: Native CI harness self-test
         if: ${{ !cancelled() }}
         timeout-minutes: 5
@@ -1058,7 +1059,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cell: [uninstall, fresh, files-in-use]
+        cell: [uninstall, fresh, files-in-use, files-in-use-venv]
     env:
       CELL: ${{ matrix.cell }}
     steps:

@@ -1,4 +1,4 @@
-import { source } from '@/lib/source';
+import { listedPages } from '@/lib/source';
 import { canonicalUrl, site } from '@/lib/site';
 import { getLLMText } from '@/lib/get-llm-text';
 
@@ -14,7 +14,8 @@ export const dynamic = 'force-static';
 export const revalidate = false;
 
 export async function GET() {
-  const pages = source.getPages();
+  // Unlisted pages (frontmatter `unlisted: true`) stay out of the corpus.
+  const pages = listedPages();
   const header = [
     `# Cisco · ${site.name} (full corpus)`,
     '',

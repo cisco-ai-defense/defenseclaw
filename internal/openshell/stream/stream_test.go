@@ -25,8 +25,8 @@ import (
 	"testing"
 	"time"
 
-	dm "github.com/NVIDIA/OpenShell/sdk/go/proto/datamodelv1"
-	pb "github.com/NVIDIA/OpenShell/sdk/go/proto/openshellv1"
+	dm "github.com/ai-openshell/sdk-go/proto/datamodelv1"
+	pb "github.com/ai-openshell/sdk-go/proto/openshellv1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -439,7 +439,7 @@ func TestWatchEndsWhenItsConnectionIsClosed(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatalf("the watch kept retrying on a closed connection (%d subscriptions, %d backoffs)", g.calls(), len(rec.sleeps))
 	}
-	if ctx.Err() != nil || status.Code(errors.Unwrap(err)) != codes.Canceled || len(rec.sleeps) > 1 {
+	if ctx.Err() != nil || status.Code(errors.Unwrap(err)) != codes.Canceled || len(rec.sleeps) > 1 || !errors.Is(err, ErrConnectionClosed) {
 		t.Fatalf("Run = %v after %d backoffs, want the closed connection's error", err, len(rec.sleeps))
 	}
 }

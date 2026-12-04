@@ -1,6 +1,6 @@
 ---
 title: Gateway API
-description: The defenseclaw-gateway sidecar API — its registered route patterns, authentication and CSRF model, inspection verdict shape, the /api/v1/sandbox REST API, and the OpenShell sandbox hook ingress and egress proxy. The handler code is authoritative.
+description: "Look up the defenseclaw-gateway sidecar API: route patterns, authentication and CSRF, the inspection verdict shape, sandbox REST API and egress proxy."
 keywords:
   - DefenseClaw gateway API
   - defenseclaw-gateway endpoints
@@ -105,7 +105,7 @@ The token is resolved from one of, in priority order:
 2. `DEFENSECLAW_GATEWAY_TOKEN` (canonical)
 3. `gateway.token` directly in `~/.defenseclaw/config.yaml`
 
-`OPENCLAW_GATEWAY_TOKEN` is never this token. It is the credential the gateway uses to connect to OpenClaw. A `gateway.token_env` that names it is skipped, and so is any value equal to it. A request that presents the OpenClaw gateway token gets 401. Since 1.0.10 the upgrade creates a separate `DEFENSECLAW_GATEWAY_TOKEN` for installs that used the OpenClaw token here ([OpenClaw gateway token](/docs/connectors/openclaw#openclaw-gateway-token)).
+`OPENCLAW_GATEWAY_TOKEN` is never this token. It is the credential the gateway uses to connect to OpenClaw. A `gateway.token_env` that names it is skipped, and so is any value equal to it. A request that presents the OpenClaw gateway token gets 401. See [OpenClaw gateway token](/docs/connectors/openclaw/advanced-setup#openclaw-gateway-token).
 
 There is no `~/.defenseclaw/gateway-token` file. On first boot the sidecar creates `DEFENSECLAW_GATEWAY_TOKEN` in `~/.defenseclaw/.env` when no environment or dotenv source supplies one. Rotate a local token with `defenseclaw setup rotate-token --yes`, which restarts the gateway and refreshes active connector credentials; an external `gateway.token_env` is rotated by its owner ([Keys](/docs/reference/keys)).
 
@@ -169,7 +169,7 @@ When `openshell.enabled` is `true`, `/health` includes a `sandbox` subsystem:
   `egress`, `manager`, or `openshell` (the connection to the OpenShell
   gateway). Sandbox hooks fail closed while a part is down;
 - `disabled`, with the reason, on a platform or in a deployment that can't
-  run sandboxes: Windows, an Intel Mac, a Secure Client profile, or
+  run sandboxes: Windows, an Intel Mac, or
   `openshell.enabled: false`;
 - `error`, with the cause in `last_error`, when the sandbox runtime can't be
   set up at all, for example because its binding store or image store can't
@@ -246,7 +246,7 @@ With `openshell.enabled: false` the subsystem is absent.
 #### The policy object
 
 `/health` and `/status` carry a `policy` object that identifies the policy the
-gateway is enforcing. It is omitted on a Secure Client device.
+gateway is enforcing.
 
 On a managed standalone computer `/health` gives the object only to an
 administrator: root or the gateway's own account on the hook socket (Linux and
@@ -301,7 +301,7 @@ linux status` compares its `kernel_policy` with `components.kernel_policy`
 | `paused_until` | When an active pause ends |
 | `overrides` | Policy families an operator moved to monitor mode or deleted with `tetra` |
 | `orphaned` | DefenseClaw policy names still loaded with nothing reconciling them |
-| `warnings` | The reason codes in force, for example `kernel_enforce_ack_stale`; see [Kernel sensor warnings](/docs/enterprise/troubleshooting#kernel-sensor-warnings) |
+| `warnings` | The reason codes in force, for example `kernel_enforce_ack_stale`; see [Kernel sensor warnings](/docs/enterprise/error-codes#kernel-sensor-warnings) |
 
 ### Connector hooks
 
@@ -342,9 +342,9 @@ The `/api/v1/inspect/*` family scores a single tool call, prompt or completion f
 | `POST` | `/api/v1/inspect/response` | Shared hook script | Inspect a model response. |
 | `POST` | `/api/v1/inspect/tool-response` | Shared hook script | Inspect a tool's output before it returns to the agent. |
 
-`/api/v1/inspect/tool` is the trusted tool-call entry point; there is no client-supplied `is_tool_call` switch. A request with `tool: "message"` stays in the message lane and is not eligible for [structured tool-call CEL rules](/docs/policies/cel/engine).
+`/api/v1/inspect/tool` is the trusted tool-call entry point; there is no client-supplied `is_tool_call` switch. A request with `tool: "message"` stays in the message lane and is not eligible for [structured tool-call CEL rules](/docs/guardrail/cel/engine).
 
-Single-call semantic findings are available on this route and on native pre-tool hooks. Ordered tool chains use durable SQLite state only on authenticated `/api/v1/{connector}/hook` events with canonical connector and session correlation; inspect, proxy, router and OTLP traffic never advance a chain. Only a matching authoritative successful result promotes a pending proposal to a successful predecessor. A chain can deny only its final step on an enforcement-safe synchronous pre-tool event; post-tool and tool-result events never make the final blocking decision ([tool-call state](/docs/policies/cel/tool-call-state)). Chain matches are `HIGH` severity and keep the connector's effective action matrix: default and permissive profiles alert, strict blocks, and eligible human-approval (HITL) configurations confirm. A durable deny receipt is created only when the effective action is `block`.
+Single-call semantic findings are available on this route and on native pre-tool hooks. Ordered tool chains use durable SQLite state only on authenticated `/api/v1/{connector}/hook` events with canonical connector and session correlation; inspect, proxy, router and OTLP traffic never advance a chain. Only a matching authoritative successful result promotes a pending proposal to a successful predecessor. A chain can deny only its final step on an enforcement-safe synchronous pre-tool event; post-tool and tool-result events never make the final blocking decision ([tool-call state](/docs/guardrail/tool-call-state)). Chain matches are `HIGH` severity and keep the connector's effective action matrix: default and permissive profiles alert, strict blocks, and eligible human-approval (HITL) configurations confirm. A durable deny receipt is created only when the effective action is `block`.
 
 | Ordered chain | Wall-clock window | Event horizon |
 | --- | ---: | ---: |
@@ -383,7 +383,6 @@ Chain state holds bounded masks and fingerprints, not raw commands, arguments, p
 | `POST` | `/skill/enable` | Ask the connected upstream agent gateway to enable a skill by key (`skills.update`). |
 | `POST` | `/plugin/disable` | Ask the connected upstream/OpenClaw gateway to disable a plugin through its config RPC. |
 | `POST` | `/plugin/enable` | Ask the connected upstream/OpenClaw gateway to enable a plugin through its config RPC. |
-| `POST` | `/config/patch` | Body `{path, value}`. Ask the connected upstream gateway to patch its config at `path` (`502` on an RPC failure, `503` when not connected). Registered only on a Secure Client device. |
 
 These routes return `503` when no upstream client object is present and `502`
 when an attempted upstream RPC fails, including a disconnected client. They do
@@ -418,7 +417,7 @@ deployment; elsewhere they return `404`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `POST` | `/policy/evaluate` | Dry-run the admission policy with `{domain?: "admission", input: {target_type, target_name, path?, connector?, scan_result?}}`, where `target_type` is `skill`, `mcp` or `plugin` and `scan_result` is `{scanner_name, max_severity, total_findings, exit_code?, scan_error?}`. DefenseClaw adds the `admission:` block for the type and the `asset_policy` block and allow rules from the live generation, and returns `{ok: true, data: <AdmissionOutput>}` with `verdict`, `reason`, `file_action`, `install_action` and `runtime_action`. Rules scoped to a connector match only when the request names it in `input.connector` (the OpenClaw plugin sends `openclaw`). Arbitrary OPA domains and input are rejected. See [Admission](/docs/policies/admission). |
+| `POST` | `/policy/evaluate` | Dry-run the admission policy with `{domain?: "admission", input: {target_type, target_name, path?, connector?, scan_result?}}`, where `target_type` is `skill`, `mcp` or `plugin` and `scan_result` is `{scanner_name, max_severity, total_findings, exit_code?, scan_error?}`. DefenseClaw adds the `admission:` block for the type and the `asset_policy` block and allow rules from the live generation, and returns `{ok: true, data: <AdmissionOutput>}` with `verdict`, `reason`, `file_action`, `install_action` and `runtime_action`. Rules scoped to a connector match only when the request names it in `input.connector` (the OpenClaw plugin sends `openclaw`). Arbitrary OPA domains and input are rejected. See [Admission](/docs/scanning/admission). |
 | `POST` | `/policy/reload` | Rebuild the policy generation now and return `{"status":"reloaded","policy_dir":"...","generation":N,"digest":"sha256:..."}` (the generation and digest that are enforcing now); it also clears the judge cache. The gateway already watches `config.yaml`, the policy assets it names and the rule packs, and applies a valid change on its own, so this only forces a rebuild (for example from a script). A change that fails to build leaves the running generation in place; see [the `policy` object](#the-policy-object). On a managed standalone host it loads only a generation the enterprise lifecycle recorded for the installed `config.yaml` and the gateway has not applied yet (a signed policy bundle once bundle trust anchors are installed), and answers `reloaded` once that generation is applied. A repeat request for the applied generation rebuilds it and answers `reloaded` only when `config.yaml` and every policy asset it names still match the running generation. Any other request, such as one after a hand edit of `config.yaml` or of a policy asset, returns `403` and names the cause: apply a signed policy bundle through the enterprise lifecycle instead. |
 
 ### Guardrail control plane
@@ -433,7 +432,7 @@ deployment; elsewhere they return `404`.
 
 These endpoints read and change the block and allow lists, which are the
 `asset_policy.<type>.denied` and `allowed` rules (and `asset_policy.tool`) in
-`config.yaml`. See [Admission](/docs/policies/admission).
+`config.yaml`. See [Admission](/docs/scanning/admission).
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -467,8 +466,7 @@ of `{id, target_type, target_name, reason, updated_at, connector?}`.
 On a managed standalone device the write routes answer `403` with
 `{"error":"managed_device","detail":"policy changes are made in the management plane"}`
 and audit the attempt; put the rule in the admin config instead. The `GET`
-routes still work. On a Secure Client device these routes keep reading and
-writing the audit database's `actions` table, as they did before version 9.
+routes still work.
 A write that cannot take the config lock answers `503`, and one that loses a
 race with another writer answers `409`.
 
@@ -476,7 +474,7 @@ race with another writer answers `409`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/usage` | Hourly model usage and cost from the local store, rolled up by `by=model\|connector\|route\|profile\|role\|provider\|user\|group\|hour` over `since=24h\|7d\|<n>d` (`limit` up to 1000). Answers `{enabled, by, scope, from, to, rows}`; `scope` is `own` or `all`, and each row has `calls`, token counts, `cost_usd` (absent when no call in the bucket had a known cost) and `cost_calls`. With tokenomics or the local store off it answers `{"enabled": false}`. A per-user install returns its own rows. On a managed host an administrator reads all rows; any other account reads only the rows of the identity the gateway verified, and gets `403` when it verified none. `by=group` is administrator-only (`403` otherwise). Group names are never exported. On managed Windows a standard account reads its last 24 hours from the own-status answer (`usage`). See [Tokenomics](/docs/observability/tokenomics). |
+| `GET` | `/usage` | Hourly model usage and cost from the local store, rolled up by `by=model\|connector\|route\|profile\|role\|provider\|user\|group\|hour` over `since=24h\|7d\|<n>d` (`limit` up to 1000). Answers `{enabled, by, scope, from, to, rows}`; `scope` is `own` or `all`, and each row has `calls`, token counts, `cost_usd` (absent when no call in the bucket had a known cost) and `cost_calls`. With tokenomics or the local store off it answers `{"enabled": false}`. A per-user install returns its own rows. On a managed host it is for administrators, who read all rows; a standard account's request is refused, and the account reads its own last 24 hours in the own-status answer. `by=group` is administrator-only (`403` otherwise). Group names are never exported. On managed Windows a standard account reads its last 24 hours from the own-status answer (`usage`). See [Tokenomics](/docs/observability/tokenomics). |
 
 ### Audit
 
@@ -560,13 +558,13 @@ On a managed Linux computer the Plane C entry of the snapshot carries a `backend
 
 ### Identity, profiles and IDE inventory
 
-Three read-only routes back `defenseclaw guardrail profile explain`, `defenseclaw agent identities` and `defenseclaw agent ide-plugins`, and the managed `enterprise <os> profile-explain`, `agent-identities` and `ide-plugins` commands (which use the deployment's service token). They answer to the gateway token on loopback. [Managed command availability](/docs/enterprise/managed-commands) lists which of the `defenseclaw` commands a managed computer offers. Secure Client does not register them; each returns `404` there ([Identity and authentication](/docs/enterprise/identity-and-authentication)).
+Three read-only routes back `defenseclaw guardrail profile explain`, `defenseclaw agent identities` and `defenseclaw agent ide-plugins`, and the managed `enterprise <os> profile-explain`, `agent-identities` and `ide-plugins` commands (which use the deployment's service token). They answer to the gateway token on loopback. [Managed command availability](/docs/enterprise/managed-commands) lists which of the `defenseclaw` commands a managed computer offers.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/v1/guardrail/profiles/resolve` | Which guardrail profile a subject resolves to, and why. Query: `user` (account name, uid, SID or principal), `connector`, `agent` (`agt-` and 16 hex digits). Loopback only; a hook credential is refused with `403`. The route is absent on Secure Client and answers `404`. |
-| `GET` | `/api/v1/agents/identities` | The agent identities the gateway recorded. Query: `user` (account name or ID), `connector`, `limit` (default and at most 1000) and `cursor` (the previous page's `next_cursor`). A bad `limit` or `cursor` answers `400`. On Secure Client the route is absent and answers `404`. |
-| `GET` | `/api/v1/ai-usage/ide-plugins` | The last full scan's IDE installations and plugins. Query: `user`, `ide` (product or family), `ai_only` (`true` or `false`), `limit` (default 500, at most 1000) and `cursor` (the previous page's `next_cursor`). A bad `limit`, `cursor` or `ai_only` answers `400`. On Secure Client the route is absent and answers `404`. |
+| `GET` | `/api/v1/guardrail/profiles/resolve` | Which guardrail profile a subject resolves to, and why. Query: `user` (account name, uid, SID or principal), `connector`, `agent` (`agt-` and 16 hex digits). Loopback only; a hook credential is refused with `403`. |
+| `GET` | `/api/v1/agents/identities` | The agent identities the gateway recorded. Query: `user` (account name or ID), `connector`, `limit` (default and at most 1000) and `cursor` (the previous page's `next_cursor`). A bad `limit` or `cursor` answers `400`. |
+| `GET` | `/api/v1/ai-usage/ide-plugins` | The last full scan's IDE installations and plugins. Query: `user`, `ide` (product or family), `ai_only` (`true` or `false`), `limit` (default 500, at most 1000) and `cursor` (the previous page's `next_cursor`). A bad `limit`, `cursor` or `ai_only` answers `400`. |
 
 `profiles/resolve` resolves the user through the operating system the way a
 live request does. With no `user`, no subject is resolved, so only
@@ -673,8 +671,7 @@ Directory lookup can still be running when a hook records the row, so `upn`
 may be absent. A completed background lookup does not update the row by
 itself; another hook must run. Rows also keep their last snapshot until the
 next hook. Linux, macOS and Windows rows carry the
-same fields, and rows written before 1.0.4 gain the new fields when their
-agent is seen again, subject to that `upn` timing. `total` counts every
+same fields. `total` counts every
 matching identity; while
 `next_cursor` is not empty, pass it as `cursor` for the next page.
 `defenseclaw agent identities` reads every page.
@@ -873,9 +870,9 @@ the session instance (`ais-`), or the sub-agent's instance when the hook names
 a sub-agent. They are the same values as `defenseclaw.agent.identity.id` and
 `defenseclaw.agent.instance_id` on the hook's audit rows and telemetry, so a
 caller can join its own records to DefenseClaw's without deriving them
-([Identity and authentication](/docs/enterprise/identity-and-authentication)).
+([Identity and authentication](/docs/enterprise/identity)).
 Each field is omitted when the hook has no such id: a hook with no session has
-no `ais-`. The Secure Client profile gets neither field.
+no `ais-`.
 
 Connector-hook responses expose a string `findings` list, not the inspect
 endpoint's `detailed_findings` objects. Pattern-rule entries normally use
@@ -1066,7 +1063,7 @@ copy its create read), the `profile`, `network_mode`, and `approvals`, the
 loosen the policy adds one fatal violation per key, with `source` `repo`.
 Before a create on a MicroVM gateway, `vm_first_boot` says
 the image the sandbox would boot has no prepared MicroVM disk yet, so its
-first start takes about a minute.
+first start takes a while.
 
 For a harness whose run files depend on the create request (Claude Code,
 Codex), `run=true` describes that request with the following parameters:
@@ -1191,8 +1188,8 @@ sandbox. Inside the sandbox, both listeners are addressed as
 The gateway starts both listeners, and the sandbox manager behind the
 [Sandbox API](#sandbox-api), with the API when `openshell.enabled` is `true`
 on Linux or macOS, in a standalone `managed_enterprise` install as well
-([Sandboxes on managed computers](/docs/enterprise/sandboxes)). On Windows, on
-an Intel Mac and in a Secure Client profile it starts neither, and `/health`
+([Sandboxes on managed computers](/docs/enterprise/sandboxes)). On Windows and on
+an Intel Mac it starts neither, and `/health`
 reports the `sandbox` subsystem as `disabled`. A listener that
 cannot start marks the subsystem `degraded` (sandbox hooks then fail closed),
 but never stops the API.
@@ -1258,8 +1255,8 @@ the sandbox and revokes it when the sandbox is deleted.
 
 | Traffic | Rate | Burst | Concurrent requests |
 | --- | --- | --- | --- |
-| Hook, notify and inspect | 25/s | 100 | 32 |
-| Delivery receipts | 25/s | 100 | 32 |
+| Hook, notify and inspect | 25/s | 100 | 475 |
+| Delivery receipts | 25/s | 100 | 475 |
 | OTLP | 10/s | 50 | 4 per sandbox, 16 across all sandboxes |
 
 On a managed computer the hook confirms each allowed call with a second post,

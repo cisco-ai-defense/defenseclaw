@@ -44,6 +44,13 @@ GORELEASER_JOBS = (
         "ci.yml",
         "enterprise-install-assets",
         "Build the Linux packages with the release GoReleaser config",
+        'goreleaser release --snapshot --clean --skip=archive,sbom,sign,publish,validate -f "$RUNNER_TEMP/goreleaser-lanes.yaml"',
+        {"GORELEASER_CURRENT_TAG": "v9.9.9"},
+    ),
+    (
+        "ci.yml",
+        "enterprise-release-snapshot",
+        "Build every target with the release GoReleaser config",
         "goreleaser release --snapshot --clean --skip=sbom,sign,publish,validate",
         {"GORELEASER_CURRENT_TAG": "v9.9.9"},
     ),

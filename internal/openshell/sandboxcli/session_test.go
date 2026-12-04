@@ -1248,6 +1248,29 @@ func TestContinueAfterDetachedRunFailureNamesRecovery(t *testing.T) {
 	lacks(t, ta.output(), "the harness itself failed")
 }
 
+// TestSessionEndedBeforeAnyRequestIsNotAHookFailure pins GAP-2396: a harness
+// that exited before it made one model call (the user answered No to Claude
+// Code's trust question) did not have its hooks fail; nothing was blocked.
+func TestSessionEndedBeforeAnyRequestIsNotAHookFailure(t *testing.T) {
+	ta := newTestApp(t, "")
+	sb := sampleSandbox("box")
+	sb.Hooks.NoModelCall = true
+	s := session{app: ta.App, spec: harness.ClaudeCode, sb: &sb}
+	s.printHookReach(&sb, false)
+	has(t, ta.output(), "DefenseClaw saw Claude Code make no model call, so it may have ended before it started")
+	lacks(t, ta.output(), "not reaching the daemon", "every tool call is being blocked")
+	if s.noHooks || s.exit(0) != nil {
+		t.Fatalf("a session that did no work ended as a hook failure: noHooks=%v exit=%v", s.noHooks, s.exit(0))
+	}
+	// The daemon's own verdict, or a daemon that does not say, keeps the warning.
+	sb.Hooks.NoModelCall = false
+	s = session{app: ta.App, spec: harness.ClaudeCode, sb: &sb}
+	s.printHookReach(&sb, false)
+	if !s.noHooks {
+		t.Fatal("without the daemon's word that no model call was made, the warning must stay")
+	}
+}
+
 func TestStopWithALiveDetachedRun(t *testing.T) {
 	const log = "working on it\nstill working\n"
 	going := "run_started=1790000000\nrun=running\n"

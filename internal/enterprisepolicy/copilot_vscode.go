@@ -128,7 +128,14 @@ func renderCopilotVSCodeLocalHooksPriorRelease(goos, hookBinary string) ([]byte,
 // bin. Releases up to 1.0.9 named only the transition image, and Setup
 // replaces it in place with this release hook, so an account signed out
 // through the upgrade still runs this install hook from it (GAP-1096).
-func renderCopilotVSCodeLocalHooksPriorReleases(goos, hookBinary string) ([][]byte, error) {
+// recorded, when it is another launch image of the same bin
+// (winpath.SameEnterpriseHookImageFamilyExact), adds the current render for
+// it: the earlier release's launch image the account's protected records
+// still name. Releases from 1.0.10 on name a launch image, and an account
+// signed out or disconnected through an upgrade keeps that release's Local
+// hook files, which name its image, until the guardian rewrites them in the
+// account's own session (GAP-1898).
+func renderCopilotVSCodeLocalHooksPriorReleases(goos, hookBinary, recorded string) ([][]byte, error) {
 	prior, err := renderCopilotVSCodeLocalHooksPriorRelease(goos, hookBinary)
 	if err != nil {
 		return nil, err
@@ -144,6 +151,13 @@ func renderCopilotVSCodeLocalHooksPriorReleases(goos, hookBinary string) ([][]by
 		renderCopilotVSCodeLocalHooksPriorRelease,
 	} {
 		document, err := render(goos, transition)
+		if err != nil {
+			return nil, err
+		}
+		renders = append(renders, document)
+	}
+	if recorded != "" && recorded != hookBinary && winpath.SameEnterpriseHookImageFamilyExact(recorded, hookBinary) {
+		document, err := RenderCopilotVSCodeLocalHooks(goos, recorded)
 		if err != nil {
 			return nil, err
 		}
@@ -287,6 +301,13 @@ type CopilotVSCodeUserRequest struct {
 	// 1.0.9 named and Setup replaces in place (GAP-0751, GAP-1096). It never
 	// writes.
 	AcceptPriorRelease bool
+	// RecordedHookBinary, with AcceptPriorRelease and DryRun, is the earlier
+	// launch image of this install the account's protected records name (the
+	// runtime selector's image for the account, which the caller has checked
+	// is a regular, trusted file): the current render for it counts as
+	// current too. Any other value, an image of another bin or another name,
+	// adds nothing (GAP-1898).
+	RecordedHookBinary string
 }
 
 // EnsureCopilotVSCodeUser writes or removes DefenseClaw's Local hook file
@@ -324,9 +345,16 @@ func EnsureCopilotVSCodeUser(req CopilotVSCodeUserRequest) (CopilotVSCodeUserRes
 		}
 	}
 	var errs []error
+	if req.HookFile && !req.DryRun {
+		// A chmod of the file or its folders leaves the bytes current but
+		// the user's Copilot unable to read them (GAP-2389, GAP-2393).
+		if err := repairCopilotUserHookModes(home, result.HookFile); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	hookFileWant, pluginWant := hooks, hooks
 	if req.AcceptPriorRelease && req.DryRun {
-		priors, err := renderCopilotVSCodeLocalHooksPriorReleases(goos, req.HookBinary)
+		priors, err := renderCopilotVSCodeLocalHooksPriorReleases(goos, req.HookBinary, req.RecordedHookBinary)
 		if err != nil {
 			return result, err
 		}
@@ -674,7 +702,16 @@ func ensureOwnedUserFile(result *CopilotVSCodeUserResult, path string, want []by
 		return false, nil
 	}
 	if exists && regular && bytes.Equal(current, want) {
-		return true, nil
+		drift, rewriteHeals := userFileAccessDrift(path)
+		if !drift {
+			return true, nil
+		}
+		if !rewriteHeals {
+			// A deny the folder passes down comes back on a new file:
+			// verify and the guardian report it, and the file is not
+			// written again on every pass (GAP-2391).
+			return false, userFileUnreadableError(path)
+		}
 	}
 	if dryRun {
 		result.Changed = append(result.Changed, path)
@@ -693,6 +730,13 @@ func ensureOwnedUserFile(result *CopilotVSCodeUserResult, path string, want []by
 	}
 	result.Changed = append(result.Changed, path)
 	return true, nil
+}
+
+// userFileUnreadableError names a DefenseClaw file in a user's home that
+// the account cannot read because of the access list of a folder above it,
+// which writing the file again would not change (GAP-2391).
+func userFileUnreadableError(path string) error {
+	return fmt.Errorf("%s: a deny entry that the folder above passes down takes reading it away from the account, so its agent does not load DefenseClaw's hooks; DefenseClaw does not change that folder: remove the entry (icacls %q) and the guardian checks the file again", path, filepath.Dir(path))
 }
 
 // readUserFile reads a file a user controls without following a final
@@ -767,7 +811,9 @@ func CopilotVSCodeUserFilesLeft(home, goos, hookBinary string) (bool, error) {
 }
 
 // CopilotVSCodeUserState reports, read-only, whether home holds
-// DefenseClaw's current Local hook file and plugin (verify and status).
+// DefenseClaw's current Local hook file and plugin (verify and status). A
+// Local hook file whose bytes are current but whose mode or folder modes
+// were changed is not current (copilotUserHookModeDrift).
 func CopilotVSCodeUserState(home, goos, hookBinary string) (hookFile, plugin bool) {
 	hooks, err := RenderCopilotVSCodeLocalHooks(goos, hookBinary)
 	if err != nil {
@@ -776,9 +822,14 @@ func CopilotVSCodeUserState(home, goos, hookBinary string) (hookFile, plugin boo
 	manifest, _ := renderCopilotPluginManifest()
 	same := func(path string, want []byte) bool {
 		data, _, regular, err := readUserFile(path, int64(len(want)))
-		return err == nil && regular && bytes.Equal(data, want)
+		if err != nil || !regular || !bytes.Equal(data, want) {
+			return false
+		}
+		drift, _ := userFileAccessDrift(path)
+		return !drift
 	}
-	return same(CopilotVSCodeLocalHookFilePath(home), hooks),
+	hookFilePath := CopilotVSCodeLocalHookFilePath(home)
+	return same(hookFilePath, hooks) && !copilotUserHookModeDrift(home, hookFilePath),
 		same(CopilotPluginHooksPath(home), hooks) && same(filepath.Join(CopilotPluginDir(home), "plugin.json"), manifest)
 }
 

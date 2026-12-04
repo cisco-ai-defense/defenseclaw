@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+
+	"github.com/defenseclaw/defenseclaw/internal/observability/taxonomy"
 )
 
 type ProducerKind string
@@ -23,9 +25,9 @@ const (
 	ProducerAuditAction  ProducerKind = "audit_action"
 )
 
-// ProducerKey is an observability-owned typed wire identity. Production metadata
-// uses these keys without importing the producer packages that currently emit them.
-type ProducerKey string
+// ProducerKey is an observability-owned typed wire identity
+// (internal/observability/taxonomy).
+type ProducerKey = taxonomy.ProducerKey
 
 type EventNamePolicy string
 

@@ -73,7 +73,20 @@ var familyBuilderClosedPrivateFieldTypes = map[string]struct{}{
 
 var familyBuilderAllowedExternalTypes = map[string]struct{}{
 	"time.Time": {},
+	// The string vocabulary this package aliases from
+	// internal/observability/taxonomy (rel-1-0-10:GAP-1829).
+	taxonomyPackage + ".Bucket":      {},
+	taxonomyPackage + ".EventName":   {},
+	taxonomyPackage + ".FieldClass":  {},
+	taxonomyPackage + ".LogLevel":    {},
+	taxonomyPackage + ".Outcome":     {},
+	taxonomyPackage + ".ProducerKey": {},
+	taxonomyPackage + ".Severity":    {},
+	taxonomyPackage + ".Signal":      {},
+	taxonomyPackage + ".Source":      {},
 }
+
+const taxonomyPackage = "github.com/defenseclaw/defenseclaw/internal/observability/taxonomy"
 
 type familyBuilderMethodStaticContract struct {
 	Name             string   `json:"name"`

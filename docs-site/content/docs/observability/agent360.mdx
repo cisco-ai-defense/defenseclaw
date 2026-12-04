@@ -1,6 +1,6 @@
 ---
 title: Agent360 dashboard
-description: Drill from any observed agent into lifecycle, executions, model and tool activity, tokens, cost, security decisions, hook enforcement/recovery paths, traces, and agent topology.
+description: Drill from any observed agent into lifecycle, executions, model and tool activity, tokens, cost, security decisions, hook paths, traces and agent topology.
 keywords:
   - DefenseClaw Agent360
   - agent lifecycle dashboard
@@ -73,18 +73,19 @@ See the [gateway API reference](/docs/reference/gateway-api#auth) for the token 
 
 - A native hook confirms the answer to a tool call with a delivery receipt on the same local request, after it gives the answer to the agent. The decision is recorded only then. The managed OpenCode plugin runs the native hook, so its `tool.execute.before` calls are confirmed this way too.
 - If the hook's answer budget runs out first, or the caller hangs up before the decision is recorded, a closed hook blocked the call. The decision is recorded as `block` with the reason `enterprise_managed_gateway_no_answer`, even when the gateway had evaluated an allow.
-- The action is `unconfirmed` when the gateway cannot prove the result: a tool call from a hook binary older than 1.0.4 while a package upgrade is in progress, a tool call whose hook stopped waiting for the receipt handshake before the gateway started it (the hook still takes the answer), or an administrator-selected open outage.
+- The action is `unconfirmed` when the gateway cannot prove the result: a tool call whose hook stopped waiting for the receipt handshake before the gateway started it (the hook still takes the answer), or an administrator-selected open outage.
 - The Amp in-agent plugin and events without an answer budget (prompts, lifecycle events) send no receipt. They record the gateway's decision.
 
 Each `hook_decision` record has:
 
 | Field | Meaning |
 | --- | --- |
-| **Action** | The decision the connector was given: the confirmed answer, the fail-closed `block`, or `unconfirmed` when a managed gateway cannot prove it. Per-user and Secure Client hooks report the gateway response. |
+| **Action** | The decision the connector was given: the confirmed answer, the fail-closed `block`, or `unconfirmed` when a managed gateway cannot prove it. Per-user hooks report the gateway response. |
 | **Raw action** | The guardrail result before connector and mode mapping. |
 | **Enforced** | `true` only when the connector was told to stop. |
 | **Would block** | `true` when a raw block became advisory. |
 | **Evaluation / rule IDs** | Join keys to the verdict and findings. |
+| **Inspected content** (`gen_ai.input.messages`) | Only with `guardrail.include_hook_event_content: true` (off by default): the Claude Code event text sent to Cisco AI Defense for an event with no prompt or tool record of its own, such as a compact summary, a notification or a stop error. At most 32 KiB, through the destination's redaction profile. Needs DefenseClaw 1.0.11 or later. A signed bundle that sets it needs `--min-product-version 1.0.11`. |
 
 An enforced block does not guarantee a retry. When no later row appears, no further hook event was seen; DefenseClaw does not infer a retry.
 
@@ -106,11 +107,9 @@ The same fields correlate all three backends:
 | `defenseclaw.agent.execution.id` | One execution attempt. |
 | `trace_id` | Pivot from a log that reports W3C trace identity into the Tempo waterfall. Aggregate metrics never invent one. |
 
-## Interpret missing values correctly
+## Missing values
 
-Claude Code can report completed model calls without token or price fields; Agent360 then shows **Not reported** instead of an estimate. Data from before a schema or dashboard change is not backfilled.
-
-What 0, No data and Not reported mean is in [Read empty values correctly](/docs/observability/grafana-dashboards#read-empty-values-correctly).
+Claude Code can report completed model calls without token or price fields; Agent360 then shows **Not reported** instead of an estimate. Data from before a schema or dashboard change is not backfilled. What 0, No data and Not reported mean is in [Read empty values correctly](/docs/observability/grafana-dashboards#read-empty-values-correctly).
 
 ## Common investigation paths
 
@@ -122,6 +121,4 @@ What 0, No data and Not reported mean is in [Read empty values correctly](/docs/
 | Why did tokens or cost spike? | Tokens and cost over time | The provider and model breakdown. |
 | Was it blocked, advisory or approved, and what next? | Hook enforcement and recovery paths | Decision → recovery path, then the trace. |
 
-<Callout type="warn" title="Dashboards display the record as received">
-Dashboards add no redaction, masking or field hiding. They show every field that reaches Loki, Tempo or Prometheus, including content when the producer supplied it. Set a [redaction profile](/docs/observability/redaction) on the `local-observability` destination to reduce what they receive.
-</Callout>
+Dashboards add no redaction: set a [redaction profile](/docs/observability/redaction) on the `local-observability` destination to reduce what Agent360 shows.

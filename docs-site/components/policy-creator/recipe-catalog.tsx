@@ -1,7 +1,7 @@
 // Copyright 2026 Cisco Systems, Inc. and its affiliates
 // SPDX-License-Identifier: Apache-2.0
 //
-// Standalone recipe browser mounted from /docs/policies/recipes. Same
+// Standalone recipe browser mounted from /docs/guardrail/recipes. Same
 // catalog the wizard uses, surfaced as a searchable, filterable page so
 // operators can read about a pattern without opening the policy creator.
 

@@ -1,0 +1,208 @@
+/* The cascade path: actions (rows) against the cascade's steps (columns),
+ * with the action of one call drawn as a step line, then a ledger. */
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  margin: 0 0 0.75rem;
+}
+
+.barTitle {
+  margin: 0;
+  color: var(--eng-ink);
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+
+.barTitle span {
+  color: var(--eng-ink-3);
+  font-weight: 500;
+}
+
+.setup {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0 0 0.9rem;
+  padding: 0;
+  list-style: none;
+  color: var(--eng-ink-2);
+  font-size: 0.8125rem;
+}
+
+.setup b {
+  color: var(--eng-ink);
+  font-weight: 650;
+}
+
+.chart {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+
+.chart text {
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+}
+
+.grid {
+  stroke: var(--diagram-row-rule);
+  stroke-width: 1;
+}
+
+.column {
+  stroke: var(--diagram-row-rule);
+  stroke-width: 1;
+  stroke-dasharray: 2 4;
+}
+
+.actionLabel {
+  fill: var(--diagram-muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-anchor: end;
+  dominant-baseline: central;
+}
+
+.stageLabel {
+  fill: var(--diagram-text);
+  font-size: 12px;
+  font-weight: 620;
+  text-anchor: middle;
+}
+
+.stageLabel[data-future='true'] {
+  fill: var(--diagram-muted);
+  font-weight: 500;
+}
+
+.band {
+  fill: color-mix(in oklab, var(--diagram-accent-blue) 9%, transparent);
+  stroke: color-mix(in oklab, var(--diagram-accent-blue) 55%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.bandLabel {
+  fill: var(--eng-accent-text);
+  font-size: 11px;
+  font-weight: 650;
+  text-anchor: start;
+}
+
+.bandMark {
+  color: var(--diagram-accent-blue);
+}
+
+.floorMark {
+  color: var(--diagram-role-evidence);
+}
+
+.floorRail {
+  stroke: var(--diagram-role-evidence);
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.floorLabel {
+  fill: var(--diagram-role-evidence);
+  font-size: 11px;
+  font-weight: 700;
+  text-anchor: middle;
+}
+
+.path {
+  fill: none;
+  stroke: var(--diagram-accent-blue);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dot {
+  stroke-width: 2;
+  transition: cy var(--eng-data) var(--eng-ease);
+}
+
+.dot[data-ran='true'] {
+  fill: var(--diagram-accent-blue);
+  stroke: var(--diagram-canvas);
+}
+
+.dot[data-ran='false'] {
+  fill: var(--diagram-canvas);
+  stroke: var(--diagram-border-strong);
+}
+
+.currentRing {
+  fill: none;
+  stroke: var(--diagram-accent-blue);
+  stroke-width: 1.5;
+}
+
+.ledger {
+  display: grid;
+  gap: 0;
+  margin: 1rem 0 0;
+  padding: 0;
+  border-top: 1px solid var(--eng-hair);
+  list-style: none;
+}
+
+.ledgerRow {
+  display: grid;
+  grid-template-columns: 1.6rem 7rem 5.5rem minmax(0, 1fr);
+  gap: 0.6rem;
+  align-items: baseline;
+  padding: 0.5rem 0.25rem;
+  border-bottom: 1px solid var(--eng-hair);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.ledgerRow[data-future='true'] {
+  opacity: 0.45;
+}
+
+.ledgerRow[data-current='true'] {
+  background: color-mix(in oklab, var(--diagram-accent-blue) 7%, transparent);
+}
+
+.ledgerNum {
+  color: var(--eng-ink-3);
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+
+.ledgerStage {
+  color: var(--eng-ink);
+  font-weight: 650;
+}
+
+.ledgerNote {
+  display: grid;
+  gap: 0.2rem;
+  color: var(--eng-ink-2);
+}
+
+.ledgerNote code {
+  width: fit-content;
+}
+
+.skippedWord {
+  color: var(--eng-ink-3);
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+
+@media (max-width: 640px) {
+  .ledgerRow {
+    grid-template-columns: 1.4rem minmax(0, 1fr) auto;
+  }
+
+  .ledgerNote {
+    grid-column: 2 / -1;
+  }
+}

@@ -1,6 +1,6 @@
 ---
 title: Network and egress
-description: How DefenseClaw's egress proxy decides every site a sandboxed agent contacts, the open, balanced and strict network profiles, the blocklist, unblocks, asks, large-upload alerts and what the agent is told when it is blocked.
+description: "Learn how DefenseClaw's egress proxy decides each site a sandboxed agent contacts: open, balanced and strict profiles, blocklist, unblocks and asks."
 keywords:
   - DefenseClaw egress proxy
   - sandbox network profile
@@ -24,23 +24,7 @@ The sandbox holds only a placeholder for the model credential. OpenShell forward
 
 ## How a site is decided
 
-The proxy checks each request in a fixed order and the first match decides. The table has every step; the diagram shows the layers. Every sandbox is decided by its own policy: another sandbox's pack, block list or unblocks never apply to it.
-
-{/* Checked against internal/openshell/egress/decider.go, func (d *Decider) decide */}
-
-<Flow direction="TB" caption="The egress proxy's checks, in order: the first that matches decides. When your organization turns unblocking off, unblocks do not count and the feed is checked before your allow list.">
-  <Node id="guard" kind="policy">{`Safety checks\nthis machine, private networks, ports\nblocked; no unblock opens these`}</Node>
-  <Node id="org" kind="policy">{`Your organization's lists\nlisted, or off its allow-only list: blocked`}</Node>
-  <Node id="block" kind="policy">{`Your block list\nblocked; remove the entry to open it`}</Node>
-  <Node id="allow" kind="generic">{`Your unblocks and allow list\nallowed`}</Node>
-  <Node id="feed" kind="policy">{`The blocklist feed\nblocked; you can unblock it`}</Node>
-  <Node id="dflt" kind="decision">{`The network profile\nopen, balanced or strict\ndecides the rest (step 9)`}</Node>
-  <Edge from="guard" to="org" />
-  <Edge from="org" to="block" />
-  <Edge from="block" to="allow" />
-  <Edge from="allow" to="feed" />
-  <Edge from="feed" to="dflt" />
-</Flow>
+The proxy checks each request in a fixed order, and the first match decides. Every sandbox is decided by its own policy: another sandbox's pack, block list or unblocks never apply to it.
 
 | Step | Check | Result |
 | --- | --- | --- |
@@ -58,25 +42,26 @@ Under `openshell.admin.allow_unblock: false`, unblocks and your allow entries do
 
 ## Network profiles
 
-Every sandbox runs one policy pack. The three built-in packs are named after the network profile they set.
+Every sandbox runs one policy pack. The three built-in packs are named after the network profile they set. [Policy packs](/docs/sandboxes/policy-packs#built-in-packs) lists everything else each pack sets.
 
-| Setting | `open` (default) | `balanced` | `strict` |
+| Profile | Web access | Connection requests | Banner |
 | --- | --- | --- | --- |
-| Web access | Any site by name, except the blocklist, private networks and this machine | A curated developer allowlist: package registries, source hosting, toolchains, documentation | None: only the harness's model provider |
-| Banner | `network: open + blocklist` | `network: allowlist (balanced)` | `network: provider hosts only (strict)` |
-| Connection requests | Decided automatically | Triaged, the unclear ones asked | Every one asked |
-| Large-upload alert | 25 MiB | 10 MiB | 5 MiB |
-| Your project | Mounted live | Mounted live | Copied |
-| Skip-permissions mode | On | On | Off: the harness keeps its prompts |
+| `open` (default) | Any site by name, except the blocklist, private networks and this machine | Decided automatically | `network: open + blocklist` |
+| `balanced` | A curated developer allowlist: package registries, source hosting, toolchains, documentation | Triaged, the unclear ones asked | `network: allowlist (balanced)` |
+| `strict` | None: only the harness's model provider | Every one asked | `network: provider hosts only (strict)` |
 
-`--pack` applies every row. `--profile` changes only web access, the banner and connection requests, and keeps the rest of the pack the run uses. `sandbox status NAME` shows both on its Policy row, for example `pack open (sha256:…), network allowlist (balanced), approvals triage`: the pack and its digest, the network mode with the profile in brackets, and how asks are handled. `openshell.pack` and `openshell.profile` set them for every run. On a Mac every run works on a copy whichever pack it uses.
+These are sandbox network profiles: the sandbox `balanced` pack is not the guardrail `default` rule pack.
+
+`--pack` applies the whole pack. `--profile` changes only web access, the banner and connection requests, and keeps the rest of the pack the run uses. `openshell.pack` and `openshell.profile` set them for every run.
+
+`sandbox status NAME` shows both on its Policy row, for example `pack open (sha256:…), network allowlist (balanced), approvals triage`: the pack and its digest, the network mode with the profile in brackets, and how asks are handled.
 
 ```bash
 defenseclaw sandbox run claude --pack balanced
 defenseclaw sandbox run claude --profile strict
 ```
 
-Claude Code's WebFetch asks `api.anthropic.com` whether each URL is safe before it fetches it. `balanced` and `strict` refuse that host, so WebFetch fails for every site. The feed says so the first time. To use WebFetch, run `defenseclaw sandbox unblock api.anthropic.com --sandbox NAME` or add the host to the pack's `egress.allow`.
+Claude Code's WebFetch asks `api.anthropic.com` whether each URL is safe before it fetches it. `balanced` and `strict` refuse that host, so WebFetch fails for every site, and the feed says so the first time. To use WebFetch, run `defenseclaw sandbox unblock api.anthropic.com --sandbox NAME` or add the host to the pack's `egress.allow`.
 
 <Callout type="warn" title="The open profile is a deliberate trade-off">
 With `open`, an agent tricked by a prompt injection could send your code to any site that is not on the blocklist. The proxy sees HTTPS only as encrypted tunnels, so it cannot tell a download from an upload. For sensitive code, use `balanced` or `strict`.
@@ -98,11 +83,13 @@ A change reaches running sandboxes on the next config reload. [Choose a policy p
 
 ## Unblock a site
 
-An unblock lifts blocklist-feed blocks, IP-address blocks and, with `balanced`, sites outside the allowlist. It never opens this machine, private networks or metadata addresses, and never overrides your block list or your organization's. A managed `unblock HOST --sandbox NAME` without `--always` lasts for that sandbox's current session only. `strict` has no web proxy, so there is nothing to unblock: its direct connection requests wait as asks. [Unblock a site](/docs/sandboxes/guide) has the steps.
+An unblock lifts blocklist-feed blocks, IP-address blocks and, with `balanced`, sites outside the allowlist. It never opens this machine, private networks or metadata addresses, and never overrides your block list or your organization's. `strict` has no web proxy, so there is nothing to unblock: its direct connection requests wait as asks. The steps are in [Unblock a destination](/docs/sandboxes/guide#unblock-a-destination).
 
 ## Asks
 
-DefenseClaw asks you only about doors into your machine or network (a port on this machine, a private address, an intranet name) and about requests OpenShell's policy advisor flags. `balanced` also asks about sites outside its allowlist, and `strict` asks about every request. The connection that raised an ask fails at once, and the agent's next tool hook tells it the connection waits for you. After a reject, the sandbox's attempts at the same destination in the next 10 minutes are refused without a new ask.
+DefenseClaw asks you only about doors into your machine or network (a port on this machine, a private address, an intranet name) and about requests OpenShell's policy advisor flags. `balanced` also asks about sites outside its allowlist, and `strict` asks about every request. To answer them, see [Answer the rare asks](/docs/sandboxes/guide#answer-the-rare-asks).
+
+The connection that raised an ask fails at once, and the agent's next tool hook tells it the connection waits for you. After a reject, the sandbox's attempts at the same destination in the next 10 minutes are refused without a new ask.
 
 | Setting | Effect on asks |
 | --- | --- |
@@ -112,7 +99,7 @@ DefenseClaw asks you only about doors into your machine or network (a port on th
 
 ## Large uploads
 
-The proxy counts what each sandbox sends. When a sandbox sends more than the threshold to a site it had not contacted before, DefenseClaw reports it in the feed and as a finding, and the upload goes on. To cut such uploads off, turn the block on.
+The proxy counts what each sandbox sends. When a sandbox sends more than the threshold to a site it had not contacted before, DefenseClaw reports it in the feed and as a finding, and the upload goes on. To cut such uploads off, turn the block on. **Preview:** the block (`block_large_uploads`) is a Preview feature.
 
 ```yaml
 openshell:
@@ -148,14 +135,14 @@ A plain HTTP request gets a `403` with a JSON body written for the agent (shorte
 }
 ```
 
-An HTTPS request fails at the tunnel, so tools show only an error such as `curl: (56) CONNECT tunnel failed, response 403`. After the shell or web-fetch tool call, DefenseClaw's hooks add a note to the harness's context that names the blocked site, why, and the unblock command, and tells the agent not to try another way. A cut large upload is reported the same way. Each block is told once, and only to the sandbox that hit it.
+An HTTPS request fails at the tunnel, so tools show only an error such as `curl: (56) CONNECT tunnel failed, response 403`. After the shell or web-fetch tool call, DefenseClaw's hooks add a note to the harness's context. It names the blocked site, why, and the unblock command, and tells the agent not to try another way. A cut large upload is reported the same way. Each block is told once, and only to the sandbox that hit it.
 
 | Harness | Gets the note from the hooks |
 | --- | --- |
 | Claude Code, Codex, GitHub Copilot CLI | Yes |
 | Other harnesses | No. The activity feed and your terminal report the block. |
 
-The proxy address the sandbox gets holds a user name and password of its own, so `curl -v` prints a `Proxy-Authorization: Basic …` header and `env` shows them in `HTTPS_PROXY`. The agent may warn that a credential leaked. It is not one of your secrets: DefenseClaw makes one for each sandbox, it works only on the egress proxy on this machine's loopback address, and it stops working when the sandbox is deleted.
+The proxy address the sandbox gets holds a user name and password of its own, so `curl -v` prints a `Proxy-Authorization: Basic …` header and `env` shows them in `HTTPS_PROXY`. The agent may warn that a credential leaked. It is not one of your secrets: DefenseClaw makes one for each sandbox. It works only on the egress proxy on this machine's loopback address, and stops working when the sandbox is deleted.
 
 ## Destinations and shadow AI
 
@@ -195,39 +182,47 @@ The records behind these views are in [Sandbox telemetry](/docs/observability/sa
 
 ## Troubleshooting
 
-The sandbox sends all traffic through DefenseClaw. These are the network failures you may see.
+The sandbox sends all traffic through DefenseClaw. These are the network failures you may see. Other sandbox problems are on [Sandbox troubleshooting](/docs/sandboxes/troubleshooting).
 
-### A tool cannot reach a site
+<Accordions type="multiple">
+
+<Accordion title="A tool cannot reach a site" id="a-tool-cannot-reach-a-site">
 
 **You see:** a tool fails to connect, or `curl: (56) CONNECT tunnel failed, response 403`.
 
 **Cause:** the egress proxy blocked the site. Git over SSH and databases do not go through the web proxy.
 
-**Fix:** look for the block in `defenseclaw sandbox activity` and [unblock it](/docs/sandboxes/guide). Use HTTPS remotes, or `--host-port` for a service on your machine.
+**Fix.** look for the block in `defenseclaw sandbox activity` and [unblock it](/docs/sandboxes/guide#unblock-a-destination). Use HTTPS remotes, or `--host-port` for a service on your machine.
 
-**Check:** the feed shows `✓` for the site.
+**Check.** the feed shows `✓` for the site.
 
-### Git or npm fails over SSH
+</Accordion>
+
+<Accordion title="Git or npm fails over SSH" id="git-or-npm-fails-over-ssh">
 
 **You see:** `ssh: connect to host github.com port 22: Permission denied`.
 
 **Cause:** no SSH leaves a sandbox, and no unblock opens it. npm resolves `github:OWNER/REPO` and `git+ssh://` dependencies to SSH.
 
-**Fix:** `git remote set-url origin https://github.com/OWNER/REPO.git`. Write dependencies as `git+https://github.com/OWNER/REPO.git`. Claude Code, Codex, Copilot CLI, Cursor and Devin agents are told this after the refused call.
+**Fix.** `git remote set-url origin https://github.com/OWNER/REPO.git`. Write dependencies as `git+https://github.com/OWNER/REPO.git`. Claude Code, Codex and Copilot CLI agents are told this after the refused call.
 
-**Check:** the git command succeeds.
+**Check.** the git command succeeds.
 
-### Project folder mounts show as disabled
+</Accordion>
+
+<Accordion title="Project folder mounts show as disabled" id="project-folder-mounts-show-as-disabled">
 
 **You see:** the doctor's **Project bind mounts** check warns that mounts are off.
 
-**Cause:** bind mounts are off on the Docker driver. On a Mac the doctor skips this check because every run works on a copy.
+**Cause:** bind mounts are off on the Docker driver. On the MicroVM driver the doctor skips this check, because every MicroVM run works on a copy.
 
-**Fix:** run `defenseclaw sandbox doctor --fix`, or setup again.
+**Fix.** run `defenseclaw sandbox doctor --fix`, or setup again.
 
-**Check:** the check reads `enabled for the docker driver`.
+**Check.** the check reads `enabled for the docker driver`.
 
-### Model calls fail behind a TLS-inspecting proxy
+</Accordion>
+
+<Accordion title="Model calls fail behind a TLS-inspecting proxy" id="model-calls-fail-behind-a-tls-inspecting-proxy">
 
 **You see:**
 
@@ -237,7 +232,7 @@ The sandbox sends all traffic through DefenseClaw. These are the network failure
 
 **Cause:** a proxy that decrypts TLS (Cisco Secure Access, Umbrella, Zscaler) re-signs certificates with your organization's root CA. Your computer trusts it, a sandbox does not. Two programs make a sandbox's connections: OpenShell's supervisor makes the model calls with its own trust store, which cannot be extended; everything else (package installs, git, MCP servers, web fetches) trusts the CAs you name in `openshell.trusted_ca_bundle`.
 
-**Fix:** ask IT to exempt the model provider hosts your agents use from TLS inspection (`api.anthropic.com`, `api.openai.com`, `api.githubcopilot.com`, `bedrock-mantle.<region>.api.aws`). For everything else, save the proxy's root CA as a PEM file and name it:
+**Fix.** ask IT to exempt the model provider hosts your agents use from TLS inspection (`api.anthropic.com`, `api.openai.com`, `api.githubcopilot.com`, `bedrock-mantle.<region>.api.aws`). For everything else, save the proxy's root CA as a PEM file and name it:
 
 ```bash
 defenseclaw config set openshell.trusted_ca_bundle ~/certs/proxy-root-ca.pem
@@ -246,24 +241,32 @@ defenseclaw sandbox doctor
 
 The next run rebuilds the harness image with the CA in its system store, and each sandbox points `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `NODE_EXTRA_CA_CERTS` and `DENO_CERT` at OpenShell's bundle plus your CAs. Only the CAs in that file are added. On a managed computer your administrator sets the key. A sandbox's model provider host is open only to the agent's own programs, so a `curl` you run cannot reach it whatever the egress policy says.
 
-**Check:** the **Sandbox TLS trust** check passes once the provider hosts are exempt.
+**Check.** the **Sandbox TLS trust** check passes once the provider hosts are exempt.
 
-### The sandbox cannot upload the project copy
+</Accordion>
+
+<Accordion title="The sandbox cannot upload the project copy" id="the-sandbox-cannot-upload-the-project-copy">
 
 **You see:** ``upload the project copy: the upload to <name> did not arrive …``.
 
 **Cause:** OpenShell reported the upload done but the files went elsewhere, for example into another sandbox through an ssh connection shared between sandboxes.
 
-**Fix:** run `defenseclaw sandbox doctor` and read **SSH connection sharing**. If your `~/.ssh/config` turns on `ControlMaster` for `Host *`, add a `Host sandbox` block with `ControlMaster no` and `ControlPath none` above it. DefenseClaw turns sharing off for every OpenShell command it runs, so only `openshell sandbox connect`, `upload`, `download` or `forward` that you run yourself are affected.
+**Fix.** run `defenseclaw sandbox doctor` and read **SSH connection sharing**. If your `~/.ssh/config` turns on `ControlMaster` for `Host *`, add a `Host sandbox` block with `ControlMaster no` and `ControlPath none` above it. DefenseClaw turns sharing off for every OpenShell command it runs, so only `openshell sandbox connect`, `upload`, `download` or `forward` that you run yourself are affected.
 
-**Check:** the check reads `off for the OpenShell sessions DefenseClaw runs`.
+**Check.** the check reads `off for the OpenShell sessions DefenseClaw runs`.
 
-### The ssh wrapper is refused
+</Accordion>
+
+<Accordion title="The ssh wrapper is refused" id="the-ssh-wrapper-is-refused">
 
 **You see:** ``ssh shim: DefenseClaw found no directory for an ssh with connection sharing off …``, or ``ssh shim: <path>/ssh, the first ssh on PATH, does not keep connection sharing off …``.
 
 **Cause:** DefenseClaw runs OpenShell with a small `ssh` wrapper in a private folder in your temporary directory. It skips a temporary directory other users could change or that is mounted `noexec`, and falls back to `~/.defenseclaw/openshell-ssh`. This error means neither worked. The second message means the first `ssh` on your `PATH` is a wrapper that adds its own `ControlMaster`, `ControlPath`, `-S` or `-M`.
 
-**Fix:** point `TMPDIR` at a folder only you can write, on a filesystem that runs programs (`mkdir -p -m 700 ~/.cache/tmp; export TMPDIR=~/.cache/tmp`). Or make the wrapper pass its arguments to ssh without options of its own, or put OpenSSH's directory (the message names it, often `/usr/bin`) before the wrapper's on `PATH`. To see why `ssh -G` failed, run the `ssh -G -o ProxyCommand=true sandbox` command the message names.
+**Fix.** point `TMPDIR` at a folder only you can write, on a filesystem that runs programs (`mkdir -p -m 700 ~/.cache/tmp; export TMPDIR=~/.cache/tmp`). Or make the wrapper pass its arguments to ssh without options of its own, or put OpenSSH's directory (the message names it, often `/usr/bin`) before the wrapper's on `PATH`. To see why `ssh -G` failed, run the `ssh -G -o ProxyCommand=true sandbox` command the message names.
 
-**Check:** the **SSH connection sharing** check passes.
+**Check.** the **SSH connection sharing** check passes.
+
+</Accordion>
+
+</Accordions>

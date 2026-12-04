@@ -16,26 +16,13 @@ Enrollment decides which users DefenseClaw protects. Two services do the work:
 
 An agent reads its hooks when it starts. A session that started before DefenseClaw was activated runs without it until the user restarts the agent. `ensure`, Setup, `status` and `verify` name such sessions with the `agent_sessions_restart_required` warning.
 
-<Flow
-  direction="TB"
-  caption="Both are system services that run as root (SYSTEM on Windows), and the manifest is a file only administrators can change. The guardian writes into a user's agent config as that user: through a worker process on Linux and macOS, and under the user's own signed-in session on Windows."
->
-  <Node id="dir" kind="generic">{`User accounts\nand installed agents`}</Node>
-  <Node id="enum" kind="generic">{`Enumerator\nlooks every 5 minutes`}</Node>
-  <Node id="man" kind="policy">{`Target manifest\nwho to protect`}</Node>
-  <Node id="grd" kind="generic">{`Guardian\nrepairs on change`}</Node>
-  <Node id="cfg" kind="agent">{`User's agent config\nDefenseClaw hook added`}</Node>
-  <Edge from="dir" to="enum" label="found by" />
-  <Edge from="enum" to="man" label="adds each user" />
-  <Edge from="man" to="grd" label="read by" />
-  <Edge from="grd" to="cfg" label="writes as the user" />
-</Flow>
-
-Published machine policy runs DefenseClaw's hooks for every user of that agent on the machine (Codex, Claude Code, Cursor, Copilot, and OpenCode through its managed plugin); see [Machine policy](/docs/enterprise/machine-policy). On Linux and macOS, enrollment therefore matters most for per-user agents and for how the gateway treats users it has not enrolled. On Windows every user must be enrolled for hook calls to be accepted. Terms are in [Concepts](/docs/enterprise/concepts).
+Published machine policy runs DefenseClaw's hooks for every user of that agent on the machine (Codex, Claude Code, Cursor, Copilot, and OpenCode through its managed plugin); see [Machine policy](/docs/enterprise/machine-policy). So on Linux and macOS, enrollment matters most for per-user agents and for how the gateway treats users it has not enrolled. On Windows every user must be enrolled for hook calls to be accepted. Terms are in [Concepts](/docs/enterprise/concepts).
 
 ## Choose who is enrolled
 
-Every key lives under `enterprise.enrollment`. Defaults are in [Enterprise settings](/docs/enterprise/configuration#enrollment).
+1. Set the filters under `enterprise.enrollment` in the config. Defaults are in [Enterprise settings](/docs/enterprise/configuration#enrollment).
+2. Apply the config as in [Apply and check](/docs/enterprise/configuration#apply-and-check).
+3. Wait for the next enumerator cycle (at most five minutes), then [check it worked](#check-it-worked).
 
 ```yaml title="config.yaml (Linux example)"
 enterprise:
@@ -50,18 +37,23 @@ enterprise:
 ```
 
 - `exclude_users` always wins. `exempt_users` skips enrollment but not inspection: the account's guardrail profile still applies.
-- Excluding an enrolled account also removes its guardian identity record at the next guardian pass, unless the gateway still inspects that account's hook calls (a machine-policy connector that inspects every account, or `exempt_users`). Then the record stays, so the account's own guardrail profile keeps applying.
-- For an excluded account, `defenseclaw status` shows the OpenCode row as `excluded` with reason code `excluded_users_opencode_v2_only` where other connectors show `excluded_users_inspected`: the machine plugin is only run by OpenCode V2 (`@opencode/cli` 2.x), so OpenCode V1 (`opencode-ai`) is not protected and V2 is required. The status never claims inspection for OpenCode V1.
-- `/opt/defenseclaw/bin/defenseclaw-gateway enterprise policy show --user <account>` (Linux) or `/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise policy show --user <account>` (macOS), text and `--json`, says the same for an excluded account whenever an OpenCode machine-policy row exists: the install scan does not look at excluded accounts, so a covered row does not mean the OpenCode they run is protected; V1 (`opencode-ai`) is not and V2 is required.
-- `unenrolled_users` (Linux and macOS) decides what happens to a machine-policy agent for a user with no enrollment: `inspect` (default) still inspects, `deny` refuses. On managed Windows, Claude Code, Codex and Cursor must refuse an unenrolled user's calls even with zero enrolled users for that agent. Keep each enabled agent's machine policy in force; treat a missing policy as a protection failure and stop agent use until it is repaired.
+- `unenrolled_users` (Linux and macOS) decides what happens to a machine-policy agent for a user with no enrollment: `inspect` (default) still inspects, `deny` refuses.
 - With `mode: manifest` you publish the target list yourself. The format is under [Publish the target list yourself](#publish-the-target-list-yourself).
 - Linux and macOS also take `root`, `uid_min`, `uid_max`, `home_roots` and `agent_prefixes`. Windows does not apply them.
+
+On managed Windows, Claude Code, Codex and Cursor must refuse an unenrolled user's calls even with zero enrolled users for that agent. Keep each enabled agent's machine policy in force; treat a missing policy as a protection failure and stop agent use until it is repaired.
+
+**Excluded accounts.**
+
+- Excluding an enrolled account also removes its guardian identity record at the next guardian pass. The record stays when the gateway still inspects that account's hook calls (a machine-policy connector that inspects every account, or `exempt_users`), so the account's own guardrail profile keeps applying.
+- `defenseclaw status` shows the OpenCode row of an excluded account as `excluded` with reason code `excluded_users_opencode_v2_only`, where other connectors show `excluded_users_inspected`. Only OpenCode V2 (`@opencode/cli` 2.x) runs the machine plugin, so OpenCode V1 (`opencode-ai`) is not protected and V2 is required.
+- `enterprise policy show --user <account>` (text and `--json`) says the same whenever an OpenCode machine-policy row exists. The install scan does not look at excluded accounts, so a covered row does not mean the OpenCode they run is protected.
 
 ## How users are found
 
 | OS | Accounts | Where the enumerator looks |
 | --- | --- | --- |
-| Windows | Local, Active Directory and Microsoft Entra ID accounts that have a profile on the machine | The profile list in `HKLM`, limited to interactive user SIDs whose profile folder is a real directory (no junctions or links) |
+| Windows | Local, Active Directory and Microsoft Entra ID (Preview) accounts that have a profile on the machine | The profile list in `HKLM`, limited to interactive user SIDs whose profile folder is a real directory (no junctions or links) |
 | Linux | Local, LDAP, SSSD, Active Directory, NIS and other NSS accounts | NSS through a root-owned `getent`, logged-in sessions, the owners of directories under the home roots, and `include_users` |
 | macOS | Local and mobile accounts, and directory accounts that appear through the sources on the right | Local accounts (`dscl . -list /Users`), the console user, the owners of directories under `/Users`, and `include_users`. Directory accounts are looked up through Open Directory, not listed. |
 
@@ -76,36 +68,83 @@ Besides each agent's usual per-user install location, discovery searches common 
 | Linux and macOS | nvm, fnm, Volta, asdf and mise Node installs, pnpm and yarn global directories, the npm prefix in the user's `~/.npmrc`, Linuxbrew, `/usr/local`, `/usr`, `/opt/homebrew`, and `agent_prefixes`. The extended search runs only in the worker that runs as the user, never as root. |
 | Windows | nvm-windows, fnm, Volta and pnpm installs, yarn's global directory, the npm prefix in `%USERPROFILE%\.npmrc` when it is inside the profile, the native per-user installers, Cursor under `C:\Program Files\Cursor` and the Cursor Agent CLI under `%LOCALAPPDATA%\cursor-agent\versions`, the official Codex `install.ps1` layout, machine-scope WinGet packages (including Copilot CLI and OpenCode) and per-user WinGet packages for signed-in users. The enumerator reads static files and registry values; nothing is executed. |
 
-On Windows, a native Claude Code (`%USERPROFILE%\.local\bin\claude.exe`) takes its version from the build Claude Code records in `%USERPROFILE%\.local\share\claude\versions`. A `claude.exe` copied in without that record is enrolled after the user first starts Claude Code; until then `status` lists the account as unprotected and says what is missing. A signed-out user's per-user WinGet package is read at the next sign-in. The Codex app from the Microsoft Store (MSIX) is reported, not enrolled.
+The standalone enumerator also checks every npm install at any depth below each enrolled user's home, every installed Node of the version managers, the machine npm prefixes, and the native installer releases of Claude Code, Codex and Copilot CLI. It reports each unsupported runnable copy separately, even beside a supported install. The check runs every five minutes; it does not stop that copy from running.
 
-An agent installed anywhere else in a home (a custom `NVM_DIR`, `XDG_DATA_HOME` or `PNPM_HOME`, or a binary copied into an arbitrary directory) is generally not found. The standalone enumerator additionally checks every npm install at any depth below each enrolled user's home (each folder that holds `node_modules`, including `npm install --prefix "$HOME/a/b/private"` and a project's own dependencies; links below the home are not followed; on Linux and macOS it does not list toolchains, package stores and caches: `.git` folders, `~/.cache` and `~/Library/Caches` except pnpm's dlx cache, `~/go/pkg/mod`, `~/.cargo/registry` and `git`, `~/.rustup`, `~/.gradle`, `~/.m2/repository`, `~/.nuget/packages`, `~/.dotnet`, `~/.npm/_cacache`, `~/.bun/install/cache`, the pnpm store, `~/.local/share/uv`, `~/Library/Developer`, `~/Library/Android` and `~/Android/Sdk`), every installed Node of the version managers, the machine npm prefixes and native installer releases for Claude Code, Codex and Copilot CLI ([machine policy](/docs/enterprise/machine-policy#vendor-limits) lists them). A part of the scan it cannot finish (more than 64 Node versions in one manager, a home with more than 2,097,152 entries outside package contents and those trees (524,288 on Windows), a home not listed by the scan deadline, a folder the user made unlistable, an editor extensions folder with more than 4,096 entries, more than 64 unsupported copies) is reported as `agent_install_scan_incomplete` with the reason and the first folder not fully listed. When the managed hook of that agent is verified for the account, it is the warning `agent_install_scan_partial` instead and leaves `coverage_complete` alone: managed hooks do not depend on whether the home could be listed. It reports each unsupported runnable copy separately, even beside a supported install, and an editor extension or desktop app of a machine-policy agent whose engine is below the hook contract. The check runs every five minutes; it does not stop that copy from running. On Linux and macOS, install shared agents under an `agent_prefixes` path. An agent CLI in an `/opt/<name>/bin` directory outside those paths is reported: `status` and `verify` warn `agent_unprotected` for each user it is not enrolled for and name the prefix to add. Use application control where users must not run agents from arbitrary locations.
+What is not found, and what to do:
 
-Outside the user's home, discovery runs or reads an agent file only when every folder on its resolved path, every link it follows and the file itself are owned by root or by that user and no other account can write them. Otherwise the agent is reported as installed but not run. On macOS an `admin`-group-owned path that others cannot write also counts, so `/Applications` and an administrator's Homebrew prefix are searched. A group-writable shared prefix on Linux (for example Linuxbrew) is not; use a root-owned `agent_prefixes` path.
+- An agent installed anywhere else in a home (a custom `NVM_DIR`, `XDG_DATA_HOME` or `PNPM_HOME`, or a binary copied into an arbitrary directory) is generally not found.
+- On Linux and macOS, install shared agents under an `agent_prefixes` path. An agent CLI in an `/opt/<name>/bin` directory outside those paths is reported: `status` and `verify` warn `agent_unprotected` for each user it is not enrolled for and name the prefix to add.
+- Use application control where users must not run agents from arbitrary locations.
+- For machine-policy agents, a missed install is usually still inspected, because the vendor policy applies to every copy on the computer. Exceptions are Claude Code releases that do not read `managed-settings.d` (for example 1.0.128, 2.0.0 and 2.0.77) and a Copilot CLI below its floor. A detected copy is reported as `hook_contract_unverified` with its version and path, and `coverage_complete` and `security_complete` become false. See [Known vendor limits](/docs/enterprise/machine-policy/connectors#known-vendor-limits).
+- A Claude Code `cli.js` or `bin/claude.exe` found without readable version metadata is reported as unverified.
 
-For machine-policy agents, a missed install is usually still inspected, because the vendor policy applies to every copy on the computer. Claude Code releases that do not read `managed-settings.d` (for example 1.0.128, 2.0.0 and 2.0.77), and a Copilot CLI below its floor (for example 1.0.15 run with `--no-auto-update`), are exceptions. A detected copy is reported as `hook_contract_unverified` with its version and path; `coverage_complete` and `security_complete` become false. See [Vendor limits](/docs/enterprise/machine-policy#vendor-limits) for paths the scan cannot find and the application-control mitigation.
+<Accordions>
+<Accordion title="Windows: native Claude Code, WinGet and the Codex app">
 
-A Claude Code `cli.js` or `bin/claude.exe` found without readable version metadata is reported as unverified.
+- A native Claude Code (`%USERPROFILE%\.local\bin\claude.exe`) takes its version from the build Claude Code records in `%USERPROFILE%\.local\share\claude\versions`. A `claude.exe` copied in without that record is enrolled after the user first starts Claude Code. Until then `status` lists the account as unprotected and says what is missing.
+- A signed-out user's per-user WinGet package is read at the next sign-in.
+- The Codex app from the Microsoft Store (MSIX) is reported, not enrolled.
+
+</Accordion>
+<Accordion title="Which folders the deep npm scan skips, and when it reports a partial scan">
+
+The scan looks at each folder that holds `node_modules`, including `npm install --prefix "$HOME/a/b/private"` and a project's own dependencies. Links below the home are not followed.
+
+On Linux and macOS it does not list toolchains, package stores and caches: `.git` folders, `~/.cache` and `~/Library/Caches` except pnpm's dlx cache, `~/go/pkg/mod`, `~/.cargo/registry` and `git`, `~/.rustup`, `~/.gradle`, `~/.m2/repository`, `~/.nuget/packages`, `~/.dotnet`, `~/.npm/_cacache`, `~/.bun/install/cache`, the pnpm store, `~/.local/share/uv`, `~/Library/Developer`, `~/Library/Android` and `~/Android/Sdk`.
+
+A part of the scan it cannot finish is reported as `agent_install_scan_incomplete`, with the reason and the first folder not fully listed:
+
+- more than 64 Node versions in one manager;
+- a home with more than 2,097,152 entries outside package contents and those trees (524,288 on Windows);
+- a home not listed by the scan deadline, or a folder the user made unlistable;
+- an editor extensions folder with more than 4,096 entries;
+- more than 64 unsupported copies.
+
+When the managed hook of that agent is verified for the account, it is the warning `agent_install_scan_partial` instead and leaves `coverage_complete` alone: managed hooks do not depend on whether the home could be listed.
+
+</Accordion>
+<Accordion title="Which agent files discovery trusts outside the home">
+
+Outside the user's home, discovery runs or reads an agent file only when every folder on its resolved path, every link it follows and the file itself are owned by root or by that user, and no other account can write them. Otherwise the agent is reported as installed but not run.
+
+On macOS an `admin`-group-owned path that others cannot write also counts, so `/Applications` and an administrator's Homebrew prefix are searched. A group-writable shared prefix on Linux (for example Linuxbrew) is not; use a root-owned `agent_prefixes` path.
+
+</Accordion>
+</Accordions>
 
 ## Agents that cannot be enrolled
 
-When the enumerator finds an agent for an eligible user but cannot enroll it, it records the agent in `unprotected-agents.json`, an administrator-only file beside the target manifest. On every OS, `status` and `verify` report each such agent as a warning for that account and set `security_complete: false`. A reported install alone does not fail `verify`, because only that account's agent is unprotected. An unreadable record fails `verify` on every OS; a missing or stale one is a [scan-pending warning](/docs/enterprise/operations#status-and-verify). On Linux and macOS, an app or extension that `unverified_versions: refuse` should refuse but could not also fails `verify`. On Windows `enterprise policy show` lists the agent too and reports `agent_install_scan_incomplete` when the protected scan record is missing, stale or unreadable.
+When the enumerator finds an agent for an eligible user but cannot enroll it, it records the agent in `unprotected-agents.json`, an administrator-only file beside the target manifest.
 
-The enumerator also writes an empty record when no unsupported install was found and refreshes its timestamp on each successful cycle. Until that record exists and is no more than 16 minutes old, `agent_install_scan_incomplete` makes `coverage_complete` and `security_complete` false on every OS, and `verify` reports it as a scan-pending warning without failing. This can occur briefly after a fresh install or upgrade while the new enumerator makes its first pass. Manifest enrollment scans the accounts of the enabled administrator-authored targets and refreshes the record without changing them. Windows standard users cannot read this protected record; run status and verify from an elevated Administrator prompt to inspect it.
+- On every OS, `status` and `verify` report each such agent as a warning for that account and set `security_complete: false`. A reported install alone does not fail `verify`, because only that account's agent is unprotected.
+- An unreadable record fails `verify` on every OS. A missing or stale one is a [scan-pending warning](/docs/enterprise/operations#status-and-verify).
+- On Linux and macOS, an app or extension that `unverified_versions: refuse` should refuse but could not also fails `verify`.
+- On Windows, `enterprise policy show` lists the agent too, and reports `agent_install_scan_incomplete` when the protected scan record is missing, stale or unreadable. Windows standard users cannot read this record; run status and verify from an elevated Administrator prompt.
+
+The enumerator writes the record (empty when no unsupported install was found) on each successful cycle. Until that record exists and is no more than 16 minutes old, `agent_install_scan_incomplete` makes `coverage_complete` and `security_complete` false on every OS, and `verify` reports it as a scan-pending warning without failing. This can occur briefly after a fresh install or upgrade. Manifest enrollment scans the accounts of the enabled administrator-authored targets and refreshes the record without changing them.
 
 | Code | Meaning |
 | --- | --- |
 | `hook_contract_unverified` | The installed version has no verified DefenseClaw hook contract, or (Linux and macOS) its version could not be read. The enumerator enrolls no row for it, so the guardian installs no hooks and `coverage_complete` is `false`. |
-| `surface_unverified` | A desktop app or editor extension has no engine version that selects a hook contract, or its hook delivery is not live-verified and `unverified_versions` is `refuse`. |
+| `surface_unverified` | A desktop app or editor extension has no engine version that selects a hook contract, or its hook delivery is not verified and `unverified_versions` is `refuse`. |
 | `agent_unprotected` | The agent's version could not be read (Windows), it is below the platform minimum, its user's home is untrusted (Linux and macOS), its signed-in user's enrollment is pending (Windows), a Claude Code change to an older hook contract was not followed (Windows), or (Windows) it is not installed where the guardian can manage it. |
 | `home_untrusted` | Linux and macOS: an eligible account whose home is untrusted and that has no agent the enumerator could list. The account gets no hooks, IDE inventory or discovery until the home is fixed. |
 
-A per-user agent in this state runs without DefenseClaw hooks. On Linux and macOS, a machine-policy agent inspects the unenrolled user by default and refuses the call with `unenrolled_users: deny`. On managed Windows, configured Claude Code, Codex and Cursor machine hooks stay installed before the first enrollment and after the last enrolled SID is removed. They refuse unregistered SIDs even when nobody is enrolled. A missing machine policy is a protection failure: stop the agent with application control and repair the deployment before allowing it again (see [Machine policy](/docs/enterprise/machine-policy#routes-by-connector)).
+What happens to the agent:
 
-On Linux and macOS, a never-enrolled user whose home is untrusted (group- or other-writable, a symlink, owned by another account, or covered by a user mount) gets no rows. Remove group and other write from the home to enroll the user. The mode of a home never changes the profile applied to its user, so an assignment by UPN or group keeps selecting the account. An enrolled user who loosens their home keeps their rows, and their worker removes group and other write again before the next repair.
+- A per-user agent in this state runs without DefenseClaw hooks.
+- On Linux and macOS, a machine-policy agent inspects the unenrolled user by default, and refuses the call with `unenrolled_users: deny`.
+- On managed Windows, configured Claude Code, Codex and Cursor machine hooks stay installed before the first enrollment and after the last enrolled SID is removed. They refuse unregistered SIDs even when nobody is enrolled. A missing machine policy is a protection failure: stop the agent with application control and repair the deployment before allowing it again (see [Machine policy](/docs/enterprise/machine-policy#routes-by-connector)).
+
+**Untrusted homes (Linux and macOS).** A never-enrolled user whose home is untrusted (group- or other-writable, a symlink, owned by another account, or covered by a user mount) gets no rows. Remove group and other write from the home to enroll the user. The mode of a home never changes the profile applied to its user. An enrolled user who loosens their home keeps their rows, and their worker removes group and other write again before the next repair.
 
 ## Agent upgrades
 
-The enumerator reads each enrolled user's agent version again every cycle. When the version changes to one with a verified hook contract, the guardian re-renders and re-verifies that user's hooks. A version without a verified contract is not followed: the row keeps its last verified version, the guardian keeps repairing the hooks rendered for it, and `status` and `verify` report `hook_contract_unverified` until the user returns to a verified version or DefenseClaw adds the contract. On the standalone profile a version newer than every supported range is followed on the newest contract and reported as an untested newer version; the Secure Client profile keeps exact gating (see [Version policy](/docs/connectors/compatibility/#version-policy)).
+The enumerator reads each enrolled user's agent version again every cycle.
+
+- **A version with a verified hook contract.** The guardian re-renders and re-verifies that user's hooks.
+- **A version without a verified contract.** Not followed: the row keeps its last verified version, the guardian keeps repairing the hooks rendered for it, and `status` and `verify` report `hook_contract_unverified` until the user returns to a verified version or DefenseClaw adds the contract.
+- **A version newer than every supported range.** It is newer than the contract: it is followed on the newest contract and reported with an informational line (see [Version policy](/docs/connectors/compatibility/#version-policy)).
 
 On Windows the one machine-wide Claude Code policy is rendered from the oldest contract among the enrolled Claude Code rows. An enrolled user's change to an older Claude Code contract is therefore not followed: the row stays at its version, the change is reported as `agent_unprotected`, and no other user's policy changes. A user enrolled for the first time with an older Claude Code still sets the oldest contract.
 
@@ -124,29 +163,29 @@ Some agents also ship as a desktop app or editor extension that reads the same h
 
 On Linux and macOS a machine-policy agent (Claude Code, Codex, Cursor) needs no per-user target: under `unenrolled_users: inspect` (the default) an extension-only user of it gets no target row and the machine policy inspects their calls; with `deny` the user becomes a target.
 
-The editor folders searched are `.vscode`, `.vscode-insiders`, `.vscode-server` (Linux and macOS), `.vscode-oss`, `.cursor`, Devin Desktop's pre-rename folder ([Renamed and removed connectors](/docs/get-started/upgrade#renamed-and-removed-connectors)), `.kiro` and `.antigravity` under the home, each with `extensions`. On Windows the folder the user's persistent `VSCODE_EXTENSIONS` variable names is searched too. Other relocated folders and JetBrains plugins are not found by discovery, but the hook still names their calls by the surface. A host version (the editor's or the app's own version) never selects a hook contract.
+**Where extensions are found.** The editor folders searched are `.vscode`, `.vscode-insiders`, `.vscode-server` (Linux and macOS), `.vscode-oss`, `.cursor`, Devin Desktop's pre-rename folder ([Renamed and removed connectors](/docs/get-started/upgrade#renamed-and-removed-connectors)), `.kiro` and `.antigravity` under the home, each with `extensions`. On Windows the folder the user's persistent `VSCODE_EXTENSIONS` variable names is searched too. Other relocated folders and JetBrains plugins are not found by discovery, but the hook still names their calls by the surface. A host version (the editor's or the app's own version) never selects a hook contract.
 
-A version newer than every tested range is compatible by default and follows the newest contract; known-broken versions and floors still refuse it. A surface whose engine version resolves no hook contract is not enrolled: it is reported as `surface_unverified`. `unverified_versions` decides what happens to a surface whose hook delivery DefenseClaw has not live-verified (today the CLIs and Cursor desktop are):
+**Unverified surfaces.** A version newer than every known supported range follows the newest contract; known-broken versions and floors still refuse it. A surface whose engine version resolves no hook contract is not enrolled: it is reported as `surface_unverified`. `unverified_versions` decides what happens to a surface whose hook delivery is not verified (the CLIs and Cursor desktop are verified):
 
 | `unverified_versions` | Surface-only user | User with the CLI too |
 | --- | --- | --- |
 | `report` (default) | Enrolled at the surface's engine version. A surface with no engine version is reported as `surface_unverified`. | Enrolled at the older of the CLI and surface engine versions |
-| `refuse` | Not enrolled and reported as `surface_unverified`. For a machine-policy agent the gateway refuses that user's hook calls (`enterprise_managed_surface_unverified`) on Linux and macOS. On managed Windows, Claude Code, Codex and Cursor must refuse the unenrolled surface-only user even with zero enrolled users for that agent. A per-user agent (Antigravity) on Linux and macOS gets a refusal row: its hooks are installed and the gateway refuses the user's calls. | Enrolled from the CLI. The gateway refuses the hook calls that name the refused surface; the CLI keeps working. |
+| `refuse` | Not enrolled and reported as `surface_unverified`. On Linux and macOS, for a machine-policy agent the gateway refuses that user's hook calls (`enterprise_managed_surface_unverified`), and a per-user agent (Antigravity) gets a refusal row: its hooks are installed and the gateway refuses the user's calls. On managed Windows, Claude Code, Codex and Cursor must refuse the unenrolled surface-only user even with zero enrolled users for that agent. | Enrolled from the CLI. The gateway refuses the hook calls that name the refused surface; the CLI keeps working. |
 
 On a standalone computer each hook call names the surface that sent it, from the path of the agent engine that runs the hook and the surface variable the vendor sets. Under `refuse` the gateway refuses a call named as a non-verified app or extension, and the agent shows a block that names the reason. A call neither signal names is not refused. The user can change both signals, so this enforces the policy for ordinary use; it is not a security boundary (see [Residual risks](/docs/enterprise/threat-model#residual-risks)).
 
-`unverified_versions_by_connector` sets the value for one agent, for example `{codex: refuse}`. Both keys are standalone-only; Secure Client rejects them. Surfaces are found one enumeration cycle after they are installed.
+`unverified_versions_by_connector` sets the value for one agent, for example `{codex: refuse}`. Surfaces are found one enumeration cycle after they are installed.
 
 ## What each OS honors
 
-Every key lives under `enterprise.enrollment`. Defaults and value rules are in [Enterprise settings](/docs/enterprise/configuration#enrollment). A config shared between Linux, macOS and Windows is read the same way on each; this table says which keys each OS acts on.
+A config shared between Linux, macOS and Windows is read the same way on each. This table says which keys each OS acts on. Defaults and value rules are in [Enterprise settings](/docs/enterprise/configuration#enrollment).
 
 | Setting | Linux and macOS | Windows |
 | --- | --- | --- |
 | `mode` | `auto` or `manifest` | `auto` or `manifest` |
 | `include_users` | Adds these accounts even when discovery does not list them, and skips the uid and login-shell checks for them. An account still gets a row only for an agent installed in it; the enumerator log names an included account that has none | Accepted. Every profile on the computer is already a candidate, so it adds and removes no one. |
 | `exclude_users` | Never enrolled. Wins over every other setting. | Same |
-| `include_groups`, `exclude_groups` | Group filters | Group filters for local and Active Directory groups, and for the Entra ID groups that a built-in local group lists; see [Group filters on Windows](#group-filters-on-windows) |
+| `include_groups`, `exclude_groups` | Group filters | Group filters for local and Active Directory groups, and for the Entra ID (Preview) groups that a built-in local group lists; see [Group filters on Windows](#group-filters-on-windows) |
 | `exempt_users` | Not enrolled, and never refused for enrollment or by a sandbox `required_for`; their calls are still inspected under their guardrail profile and logged | Keeps the rows of the machine-policy agents, so the user is inspected and logged there. Per-user agents get no new rows; rows already enrolled are kept. |
 | `unenrolled_users` | `inspect` or `deny` for machine-policy agents | Not applied: a user who is not enrolled fails closed |
 | `unverified_versions`, `unverified_versions_by_connector` | `report` or `refuse` for desktop apps and editor extensions | Same; a surface-only user is refused as an unenrolled user. Discovery reads the profile under the user's token, so a signed-out user's apps are found after sign-in. |
@@ -160,16 +199,19 @@ Every key lives under `enterprise.enrollment`. Defaults and value rules are in [
 
 The enumerator applies these checks to each account, in this order:
 
-1. `exclude_users`, then `exempt_users`: the account is skipped. Both match an account name or its numeric uid (for example `"1234401103"`), the spelling the gateway uses for directory accounts it cannot name. Names are compared as `getent passwd` prints them: with fully qualified SSSD names, `alice` is the local account and `alice@corp.example.com` the directory one. Where both are named `alice` (SSSD short names), `alice` matches both; write the uid to select one.
+1. `exclude_users`, then `exempt_users`: the account is skipped. Both match an account name or its numeric uid (for example `"1234401103"`), the spelling the gateway uses for directory accounts it cannot name.
 2. uid 0, uid 65534 and the `nobody` account are never enrolled.
-3. The uid must be in the interactive range (below). On Linux, systemd's dynamic service uids (61184 to 65519) are never enrolled. `include_users` skips this check.
+3. The uid must be in the [interactive range](#the-interactive-uid-range). On Linux, systemd's dynamic service uids (61184 to 65519) are never enrolled. `include_users` skips this check.
 4. Accounts whose login shell is `nologin` or `false` are skipped. `include_users` skips this check too.
-5. Group filters: `exclude_groups` wins; when `include_groups` is not empty, only members pass. `include_users` accounts are filtered here too. An account that stops passing `include_groups` keeps its existing enrollment rows until three consecutive enumerator cycles miss it, about 10 to 15 minutes at the five-minute cycle. An enumerator restart runs a cycle immediately.
+5. Group filters: `exclude_groups` wins; when `include_groups` is not empty, only members pass. `include_users` accounts are filtered here too.
 6. The home directory must be under a home root, owned by the user, not a link, and not writable by group or others. No parent directory may be writable by everyone.
 
-`enterprise policy show --user <name>` prints an `enrollment:` line when `exclude_users`, `exempt_users` or uid 0 keeps that account out of enrollment.
+Notes on the filters:
 
-On Windows, `enterprise windows status` and `enterprise windows verify` list the `exclude_users` and `exclude_groups` entries (`enrollment.excluded_users` and `enrollment.excluded_groups` in `--json`), so an account held out by policy is not mistaken for one that is not enrolled yet.
+- Names are compared as `getent passwd` prints them. With fully qualified SSSD names, `alice` is the local account and `alice@corp.example.com` the directory one. Where both are named `alice` (SSSD short names), `alice` matches both; write the uid to select one.
+- An account that stops passing `include_groups` keeps its existing enrollment rows until three consecutive enumerator cycles miss it, about 10 to 15 minutes. An enumerator restart runs a cycle immediately.
+- `enterprise policy show --user <name>` prints an `enrollment:` line when `exclude_users`, `exempt_users` or uid 0 keeps that account out of enrollment.
+- Leave `uid_min` unset (or `0`) unless you need a different lower bound. A fixed value applies on every host that reads the config, and macOS accounts start at uid 501.
 
 ```yaml title="config.yaml (Linux example)"
 enterprise:
@@ -187,8 +229,6 @@ enterprise:
     agent_prefixes: [/opt/tools]    # extra administrator install prefixes
 ```
 
-Leave `uid_min` unset (or `0`) unless you need a different lower bound. A fixed value applies on every host that reads the config, and macOS accounts start at uid 501.
-
 ### The interactive uid range
 
 | OS | Lowest uid | Highest uid |
@@ -200,9 +240,10 @@ Directory accounts (SSSD and Active Directory ID mapping, FreeIPA ranges) and sy
 
 ### Home roots and install prefixes
 
-The home-root defaults are `/home` and `/var/home` on Linux and `/Users` on macOS. `home_roots` adds more; on Linux the lifecycle also adds exactly these paths to the guardian unit's writable paths. Each entry must be an absolute path. `/`, `/tmp`, `/var/tmp`, `/dev/shm`, `/etc`, `/usr`, `/bin`, `/sbin`, `/lib`, `/opt`, `/proc`, `/sys`, `/run` and `/var` are refused.
-
-`agent_prefixes` adds administrator install prefixes, for example an npm `--prefix` such as `/opt/tools`, to the places the enumerator and the guardian look for agent CLIs. Paths under homes (`/home`, `/Users`, `/root`, `/var/root`) and temporary directories are refused.
+| Key | Default | Refused entries |
+| --- | --- | --- |
+| `home_roots` | `/home` and `/var/home` on Linux, `/Users` on macOS. On Linux the lifecycle also adds exactly these paths to the guardian unit's writable paths. | A path that is not absolute, and `/`, `/tmp`, `/var/tmp`, `/dev/shm`, `/etc`, `/usr`, `/bin`, `/sbin`, `/lib`, `/opt`, `/proc`, `/sys`, `/run` and `/var` |
+| `agent_prefixes` | None. Adds administrator install prefixes, for example an npm `--prefix` such as `/opt/tools`, to the places the enumerator and the guardian look for agent CLIs. | Paths under homes (`/home`, `/Users`, `/root`, `/var/root`) and temporary directories |
 
 ### Unavailable homes
 
@@ -210,7 +251,7 @@ A home that is not there yet or cannot be read right now is **deferred**, not fa
 
 ### Directory accounts on a Mac
 
-On a Mac bound to a directory, an account that resolves through Open Directory is enrolled only when it has a home and DefenseClaw finds an agent installed in it. DefenseClaw does not create the account's home, a mobile account or a login method; you provide them with your own Mac management.
+On a Mac bound to a directory, an account that resolves through Open Directory is enrolled only when it has a home and DefenseClaw finds an agent installed in it. DefenseClaw does not create the account's home, a mobile account or a login method; provide them with your own Mac management.
 
 1. Add the account to `include_users` when discovery does not list it, and run the reconcile command (or wait for the next cycle).
 
@@ -234,11 +275,13 @@ The gateway checks the kernel-reported uid of every hook call on the Unix hook s
 | uid 0, `root: inspect` or `exempt` (default `inspect`) | Allowed and inspected | Allowed and inspected |
 | uid 0, `root: deny` | Refused: `enterprise_managed_root_denied` | Refused |
 
-An exemption is from enrollment, not from inspection: the account's guardrail profile (its assignment, or `default_profile`) still applies its `block_at` and rule packs to every call, and a sandbox `required_for` does not refuse its host runs. `enterprise <os> profile-explain --user <account>` prints `"enrollment": {"exempt": true}`: as root, `sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux profile-explain --user <account>` on Linux and `sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos profile-explain --user <account>` on macOS; from an elevated prompt, `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise windows profile-explain --user <account>` on Windows. The gateway has no top-level `profile-explain`.
+With `unenrolled_users: deny`, the enumerator also creates enrollment rows for machine-policy agents, so enrolled users keep working. OpenCode counts as a machine-policy agent here only while its managed plugin is in force; see [Managed OpenCode plugin](/docs/enterprise/machine-policy/connectors#managed-opencode-plugin).
 
-A call from an `exempt_users` account is visible in the audit export and in your SIEM: its `hook_decision` row carries `defenseclaw.user.enrollment: exempt`, and the audit store gets an `enterprise-exempt-user` row (at most one per account and connector every 10 minutes). The gateway journal has an `enterprise_exempt_user` line for each call.
+**Exempt accounts.** An exemption is from enrollment, not from inspection. The account's guardrail profile (its assignment, or `default_profile`) still applies its `block_at` and rule packs to every call, and a sandbox `required_for` does not refuse its host runs.
 
-With `unenrolled_users: deny`, the enumerator also creates enrollment rows for machine-policy agents, so enrolled users keep working. OpenCode counts as a machine-policy agent here only while its managed plugin is in force; see [Machine policy](/docs/enterprise/machine-policy#managed-opencode-plugin).
+- `enterprise <os> profile-explain --user <account>` prints `"enrollment": {"exempt": true}`. Run it as root with `sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise linux profile-explain --user <account>` on Linux or `sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos profile-explain --user <account>` on macOS. On Windows, run `& 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise windows profile-explain --user <account>` from an elevated prompt. The gateway has no top-level `profile-explain`.
+- Audit export and your SIEM show each call: its `hook_decision` row carries `defenseclaw.user.enrollment: exempt`, and the audit store gets an `enterprise-exempt-user` row (at most one per account and connector every 10 minutes).
+- The gateway journal has an `enterprise_exempt_user` line for each call.
 
 ### Publish the target list yourself
 
@@ -252,72 +295,111 @@ targets:
     agent_version: "0.142.0"
 ```
 
-`agent_version` is the version number alone, as `codex --version` reports it after the program name. The guardian accepts other text, but `status` shows only plain version numbers and warns `status_detail_unavailable` for a value such as `codex-cli 0.142.0`.
-
-Write it as root. The guardian applies it on its next cycle, or at once with `/opt/defenseclaw/bin/defenseclaw-gateway enterprise linux reconcile` or `/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos reconcile` (as root).
+- `agent_version` is the version number alone, as `codex --version` reports it after the program name. The guardian accepts other text, but `status` shows only plain version numbers and warns `status_detail_unavailable` for a value such as `codex-cli 0.142.0`.
+- Write it as root. The guardian applies it on its next cycle, or at once with `/opt/defenseclaw/bin/defenseclaw-gateway enterprise linux reconcile` or `/opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise macos reconcile` (as root).
 
 ## Windows
 
-- **Profiles.** Only accounts with a profile on the machine can be enrolled, so a user is enrolled after their first sign-in. Local, Active Directory (`S-1-5-21-…`) and Microsoft Entra ID (`S-1-12-1-…`) accounts are eligible.
-- **Desktop sessions only.** The guardian enrolls an account while it has an interactive desktop session, at the console or over Remote Desktop. An SSH session, a scheduled task or a `runas` window is not one. An account that only works that way is never enrolled. Have the user sign in to the desktop once.
-- **`include_users`, `exclude_users` and `exempt_users`.** Each entry matches the account name, `DOMAIN\user`, the SID, or the profile folder name, ignoring case. `exclude_users` wins. A bare name matches every account of that name: with a domain account `CORP\alice` and a local account `alice`, `exclude_users: [alice]` excludes both. Write `DOMAIN\user` (the computer name for a local account, for example `PC01\alice`) or the SID to select one. When the account name cannot be looked up (for example during a domain controller outage), the profile keeps its existing rows and gets no new ones; a failed lookup never revokes a user.
-- **Unenrolled users must fail closed.** A hook call from a SID that is not enrolled must be refused with `enterprise_managed_sid_unregistered`. Claude Code, Codex and Cursor must refuse unenrolled and cut-off users even with zero enrolled users for that agent. Do not accept a missing machine policy as an enrollment state; stop agent use and repair it.
-- **Signed-in session.** The guardian writes into a user's agent config only while that user has an active (connected) session. For a signed-out or disconnected user the row stays pending and the guardian retries.
-- **`mode: manifest`.** The enumerator stays idle, and you publish `C:\ProgramData\Cisco\DefenseClaw\hook-guardian\targets.yaml` yourself. Pass it to the first install with `--manifest` (Setup: `MANIFEST=`), or the install stops with `invalid_arguments`.
-- **Managed Windows reports.** An install the enumerator finds but cannot read, or an enabled agent running for an account with no enrollment target, appears in `status` and `verify` as `agent_unprotected`, naming the install path or running session and the fix. If a per-user WinGet Packages listing reaches its entry limit or deadline, the account is reported as "not fully scanned" and is scanned again on the next enumeration.
+| Topic | Rule |
+| --- | --- |
+| Profiles | Only accounts with a profile on the machine can be enrolled, so a user is enrolled after their first sign-in. Local, Active Directory (`S-1-5-21-…`) and Microsoft Entra ID (Preview, `S-1-12-1-…`) accounts are eligible. |
+| Desktop sessions only | The guardian enrolls an account while it has an interactive desktop session, at the console or over Remote Desktop. An SSH session, a scheduled task or a `runas` window is not one, so an account that only works that way is never enrolled. Have the user sign in to the desktop once. |
+| `include_users`, `exclude_users`, `exempt_users` | Each entry matches the account name, `DOMAIN\user`, the SID, or the profile folder name, ignoring case. `exclude_users` wins. A bare name matches every account of that name: `exclude_users: [alice]` excludes both `CORP\alice` and a local `alice`. Write `DOMAIN\user` (the computer name for a local account, for example `PC01\alice`) or the SID to select one. |
+| Name lookup failures | When the account name cannot be looked up (for example during a domain controller outage), the profile keeps its existing rows and gets no new ones. A failed lookup never revokes a user. |
+| Unenrolled users must fail closed | A hook call from a SID that is not enrolled must be refused with `enterprise_managed_sid_unregistered`. Claude Code, Codex and Cursor must refuse unenrolled and cut-off users even with zero enrolled users for that agent. Do not accept a missing machine policy as an enrollment state; stop agent use and repair it. |
+| Signed-in session | The guardian writes into a user's agent config only while that user has an active (connected) session. For a signed-out or disconnected user the row stays pending and the guardian retries. |
+| `mode: manifest` | The enumerator stays idle, and you publish `C:\ProgramData\Cisco\DefenseClaw\hook-guardian\targets.yaml` yourself. Pass it to the first install with `--manifest` (Setup: `MANIFEST=`), or the install stops with `invalid_arguments`. |
+| Reports | An install the enumerator finds but cannot read, or an enabled agent running for an account with no enrollment target, appears in `status` and `verify` as `agent_unprotected`, naming the install path or running session and the fix. If a per-user WinGet Packages listing reaches its entry limit or deadline, the account is reported as "not fully scanned" and is scanned again on the next enumeration. |
+| Excluded entries in status | `enterprise windows status` and `enterprise windows verify` list the `exclude_users` and `exclude_groups` entries (`enrollment.excluded_users` and `enrollment.excluded_groups` in `--json`), so an account held out by policy is not mistaken for one that is not enrolled yet. |
 
 ### Group filters on Windows
 
-`include_groups` and `exclude_groups` cover local groups, Active Directory groups and Microsoft Entra ID groups. Name a group by SID (`S-1-5-32-544`, `S-1-12-1-...`) or by name (`Administrators`, `CONTOSO\Developers`). List Entra ID groups by SID, because the device cannot resolve their names. `exclude_groups` wins; when `include_groups` is not empty, only members are enrolled. Membership comes from:
+`include_groups` and `exclude_groups` cover local groups, Active Directory groups and Microsoft Entra ID (Preview) groups. Name a group by SID (`S-1-5-32-544`, `S-1-12-1-...`) or by name (`Administrators`, `CONTOSO\Developers`). List Entra ID groups by SID, because the device cannot resolve their names. `exclude_groups` wins; when `include_groups` is not empty, only members are enrolled.
 
-- the signed-in user's session token, which lists their local and Active Directory groups, and only the Entra ID groups that a built-in local group lists ([Entra groups on Windows](/docs/enterprise/identity-sources#entra-groups-on-windows)). An entry naming any other Entra group matches no one. The enumerator caches the token, so a signed-out user is decided from the membership seen at their last sign-in;
-- for local groups, the local account database, which lists direct members at any time, so local accounts are always decided.
+Membership comes from two sources:
 
-A directory user whose membership is not known this way (they have not signed in since DefenseClaw was installed) is **pending**: their existing rows are kept, no new rows are added, and nothing is revoked until they next sign in. Well-known groups other than Everyone (Authenticated Users, INTERACTIVE and the like) are added to a token at sign-in and listed by no account database, so a signed-out user without a cached token is pending for them too.
+- **The signed-in user's session token.** It lists their local and Active Directory groups, and only the Entra ID (Preview) groups that a built-in local group lists ([Entra groups on Windows](/docs/enterprise/identity/sources#entra-groups-on-windows)). An entry naming any other Entra group matches no one. The enumerator caches the token, so a signed-out user is decided from the membership seen at their last sign-in.
+- **The local account database**, for local groups. It lists direct members at any time, so local accounts are always decided.
 
-A group name that does not resolve and never resolved before (a misspelling, a group of another platform such as `wheel` in a config shared with Linux, or a directory group on a laptop that has been off the corporate network since installation) cannot be evaluated. In `exclude_groups` it excludes no one. In `include_groups` it leaves every user that no other entry admits pending, so it never revokes anyone. The enumerator logs the entry every cycle, and a signed-in user left pending has their installed agents reported as `agent_unprotected`. Name groups by SID to avoid lookups.
+A user whose membership cannot be decided is **pending**: their existing rows are kept, no new rows are added, and nothing is revoked. When an agent of a signed-in pending user has no hooks, it is reported as `agent_unprotected`.
 
-A group name that resolved before but does not resolve now (the directory is unreachable, or its lookup does not answer) keeps the SID it last resolved to, but that SID decides no one: the group may have been recreated under the same name with a new SID. Every user the entry would decide is pending until the name resolves again: they keep their existing hooks and get no new ones, and a signed-in user without hooks has their installed agents reported as `agent_unprotected`. A user another `exclude_groups` entry excludes is still excluded. While an `exclude_groups` name does not resolve, every other user is pending; while only an `include_groups` name does not resolve, a user another entry admits is still admitted. So an old SID never admits, excludes or revokes anyone. A local account of the computer is the exception: no domain group holds one, so a name written `DOMAIN\group` for another domain than the computer still decides local accounts as not members, and an `exclude_groups` entry of that kind does not hold back their hooks.
+| Case | Result |
+| --- | --- |
+| A directory user who has not signed in since DefenseClaw was installed | Pending until they next sign in. |
+| A well-known group other than Everyone (Authenticated Users, INTERACTIVE and the like) and a signed-out user without a cached token | Pending: these groups are added to a token at sign-in and listed by no account database. |
+| A group name that never resolved (a misspelling, a group of another platform such as `wheel` in a config shared with Linux, or a directory group on a laptop off the corporate network since installation) | In `exclude_groups` it excludes no one. In `include_groups` it leaves every user that no other entry admits pending. The enumerator logs the entry every cycle. |
+| A group name that resolved before but does not resolve now (the directory is unreachable) | Its last SID decides no one, because the group may have been recreated with a new SID. Every user the entry would decide is pending. A user another `exclude_groups` entry excludes is still excluded. While an `exclude_groups` name does not resolve, every other user is pending; while only an `include_groups` name does not resolve, a user another entry admits is still admitted. |
+| A local account and a `DOMAIN\group` entry for another domain than the computer | Decided as not a member, since no domain group holds a local account. Such an `exclude_groups` entry does not hold back their hooks. |
+
+Name groups by SID to avoid lookups.
 
 ## New, changed and removed users
 
-- **New user.** Enrolled on the next enumerator cycle, within five minutes once the account is signed in and the agent is installed. On Windows a sign-in also starts an extra cycle about 15 seconds later; the cycle itself can take up to a minute, so a first sign-in is enrolled about one to two minutes after it (70 to 95 seconds in one test), and the agents stay pending until then. On Windows, Claude Code must also start once so its build can be verified; if that happens later, the five-minute wait starts then. Its first tool call must be refused until enrollment. Machine-policy agents must run their hooks from the first call: on Linux and macOS the user is inspected (`unenrolled_users: inspect`), or refused with `deny`; on Windows the unregistered SID must be refused. Claude Code, Codex and Cursor must refuse a new user even with zero enrolled users for that agent. Per-user agents are covered once the guardian has written the registration.
-- **Changed user (Linux and macOS).** A user name that now resolves to a different uid or home path, or a home recreated with a different inode, is a new identity and is enrolled from scratch. A reused uid does not inherit a deleted user's rows.
-- **Excluded user.** Removed on the next cycle.
-- **Agent removed from the config.** Its per-user rows are removed on the next cycle.
-- **Disabled row (Windows).** An existing disabled row stays disabled across cycles.
-- **Deleted user (Linux and macOS).** Only a definitive "no such user" answer counts. For an account last seen in the local account database, that is the account no longer being listed there. For a directory account, another directory account must resolve in the same cycle. A directory outage, a timeout or an unreachable server never removes anyone.
+| Change | What happens |
+| --- | --- |
+| New user | Enrolled on the next enumerator cycle, within five minutes once the account is signed in and the agent is installed. Per-user agents are covered once the guardian has written the registration. |
+| Changed user (Linux and macOS) | A user name that now resolves to a different uid or home path, or a home recreated with a different inode, is a new identity and is enrolled from scratch. A reused uid does not inherit a deleted user's rows. |
+| Excluded user | Removed on the next cycle. |
+| Agent removed from the config | Its per-user rows are removed on the next cycle. |
+| Disabled row (Windows) | An existing disabled row stays disabled across cycles. |
+| Deleted user (Linux and macOS) | Removed after three consecutive definitive "no such user" answers; see [below](#deleted-users-on-linux-and-macos). |
 
-  The enumerator counts one miss per cycle and removes the user's rows at the third consecutive definitive miss, 10 to 15 minutes after the deletion at the five-minute cycle. Until then the guardian reports the targets as pending or as `target account "<name>" does not exist`. Once the miss is counted, `status`, `verify`, `reconcile` and `enterprise hooks status` show the warning `guardian_target_account_removed` and do not fail on it; `security_complete` stays true. To remove the targets at once, run `enterprise linux repair` or `enterprise macos repair` as root. Repair lists what it removed (`deleted_account_targets_removed`) and keeps any account a directory outage could explain (`deleted_account_targets_kept`). On a host bound to a directory, add an account to `enrollment.exclude_users` to remove its rows on the next cycle.
+**New users on Windows.** A sign-in also starts an extra cycle about 15 seconds later; the cycle itself can take up to a minute, so a first sign-in is enrolled about one to two minutes after it, and the agents stay pending until then. Claude Code must also start once so its build can be verified; if that happens later, the five-minute wait starts then. Its first tool call must be refused until enrollment.
 
-  On macOS, check that the account record is gone: `dscl . -read /Users/<name>` must report `eDSRecordNotFound`. When `sysadminctl -deleteUser` or `dscl . -delete` reports a permission error, the home folder can be removed while the record stays. The account still exists, so its targets stay pending and nothing is revoked.
+**Machine-policy agents for a new user** run their hooks from the first call. On Linux and macOS the user is inspected (`unenrolled_users: inspect`), or refused with `deny`. On Windows the unregistered SID must be refused: Claude Code, Codex and Cursor must refuse a new user even with zero enrolled users for that agent.
+
+### Deleted users on Linux and macOS
+
+Only a definitive "no such user" answer counts. A directory outage, a timeout or an unreachable server never removes anyone.
+
+- For an account last seen in the local account database, the answer is the account no longer being listed there. For a directory account, another directory account must resolve in the same cycle.
+- The enumerator counts one miss per cycle and removes the user's rows at the third consecutive definitive miss, 10 to 15 minutes after the deletion. Until then the guardian reports the targets as pending or as `target account "<name>" does not exist`.
+- Once the miss is counted, `status`, `verify`, `reconcile` and `enterprise hooks status` show the warning `guardian_target_account_removed` and do not fail on it; `security_complete` stays true.
+- To remove the targets at once, run `enterprise linux repair` or `enterprise macos repair` as root. Repair lists what it removed (`deleted_account_targets_removed`) and keeps any account a directory outage could explain (`deleted_account_targets_kept`).
+- On a host bound to a directory, add an account to `enrollment.exclude_users` to remove its rows on the next cycle.
+- On macOS, check that the account record is gone: `dscl . -read /Users/<name>` must report `eDSRecordNotFound`. When `sysadminctl -deleteUser` or `dscl . -delete` reports a permission error, the home folder can be removed while the record stays. The account still exists, so its targets stay pending and nothing is revoked.
 
 ### Cleanup when a user or agent is removed
 
-When a user's per-user row is revoked (the user is excluded or deleted, or the agent is removed from the config), the guardian removes DefenseClaw's own hook registration or plugin from that user's agent configuration, running as the user. The user's own hooks and settings stay. On Windows this covers the Antigravity, Devin, Hermes and Kiro hooks, the Amp and OpenCode plugins, and a DefenseClaw Copilot user hook file. On Linux and macOS the guardian runs the same teardown uninstall runs and puts back the settings DefenseClaw changed (for Kiro, the default agent setting). The gateway stops accepting that user's hooks for the agent first.
+When a user's per-user row is revoked (the user is excluded or deleted, or the agent is removed from the config), the gateway first stops accepting that user's hooks for the agent. The guardian then removes DefenseClaw's own hook registration or plugin from that user's agent configuration, running as the user. The user's own hooks and settings stay.
 
-A signed-out Windows user has no session to act under, so the cleanup is recorded in an administrator-owned list and runs at their next sign-in. A user who is enrolled again before then keeps the record until the guardian has reinstalled and protects them. See [Remove](/docs/enterprise/windows#remove).
+| OS | What is cleaned | When the user is away |
+| --- | --- | --- |
+| Windows | The Antigravity, Devin, Hermes and Kiro hooks, the Amp and OpenCode plugins, and a DefenseClaw Copilot user hook file | A signed-out user has no session to act under, so the cleanup is recorded in an administrator-owned list and runs at their next sign-in. See [Remove](/docs/enterprise/windows#remove). |
+| Linux and macOS | The same teardown uninstall runs, which also puts back the settings DefenseClaw changed (for Kiro, the default agent setting) | A home that is not available (not mounted, or not created yet) and a removal that fails are recorded in an administrator-owned list and retried. `status` and `verify` report each one as the warning `guardian_cleanup_pending` and do not fail on it. |
 
-On Linux and macOS, a home that is not available (not mounted, or not created yet) and a removal that fails are recorded in an administrator-owned list and retried. `status` and `verify` report each one as the warning `guardian_cleanup_pending` and do not fail on it. Each user's cleanup worker reports the agent config paths it found or edited. The record ends only when every reported path lies in the home its worker cleaned, the current home has no DefenseClaw entries for that agent, and the recorded home is gone or its worker completed; an absent report, a path outside the home, or entries left in the current home keep it. A home moved by copying it and then emptying the old folder counts as moved: the copied backup receipts follow it. A home copied while the old one stays keeps its own copies, so the copied receipts act on the files in the current home only, and a cleanup that fails keeps them for the retry. Uninstall runs this cleanup also when a `targets.yaml` row still names the re-homed account. The warning names the path to fix: remove DefenseClaw's entries from that agent's config in the current home, or delete a stale copied receipt in its `.defenseclaw/connector_backups/` folder if it keeps naming the other home, and rerun. An agent config that is a symlink to a file in the same home is checked through the link, and the per-user install writes DefenseClaw's entries into that file and keeps the link. A link out of the home (the config, a folder on the way, or a link to a missing file) is never changed through: while the file it names still holds DefenseClaw's entries, the removal fails, DefenseClaw changes neither the link nor that file, and the record stays until you remove those entries or replace the link. A record is dropped without cleanup when the account no longer exists, its name belongs to another uid, or the directory gives it no home and its recorded home is gone. A user who is enrolled again keeps the record until the guardian protects them again. Uninstall removes the registrations of the users still in the manifest; see [Remove](/docs/enterprise/linux#remove).
+A user who is enrolled again before the cleanup runs keeps the record until the guardian has reinstalled and protects them. Uninstall removes the registrations of the users still in the manifest; see [Remove](/docs/enterprise/linux#remove).
+
+<Accordions>
+<Accordion title="guardian_cleanup_pending stays: when a Linux or macOS cleanup record ends">
+
+Each user's cleanup worker reports the agent config paths it found or edited. The record ends only when:
+
+- every reported path lies in the home its worker cleaned;
+- the current home has no DefenseClaw entries for that agent; and
+- the recorded home is gone or its worker completed.
+
+An absent report, a path outside the home, or entries left in the current home keep the record. The warning names the path to fix: remove DefenseClaw's entries from that agent's config in the current home, or delete a stale copied receipt in its `.defenseclaw/connector_backups/` folder if it keeps naming the other home, and rerun.
+
+Re-homed accounts:
+
+- A home moved by copying it and then emptying the old folder counts as moved: the copied backup receipts follow it.
+- A home copied while the old one stays keeps its own copies, so the copied receipts act on the files in the current home only, and a cleanup that fails keeps them for the retry.
+- Uninstall runs this cleanup also when a `targets.yaml` row still names the re-homed account.
+
+Links:
+
+- An agent config that is a symlink to a file in the same home is checked through the link, and the per-user install writes DefenseClaw's entries into that file and keeps the link.
+- A link out of the home (the config, a folder on the way, or a link to a missing file) is never changed through. While the file it names still holds DefenseClaw's entries, the removal fails, DefenseClaw changes neither the link nor that file, and the record stays until you remove those entries or replace the link.
+
+A record is dropped without cleanup when the account no longer exists, its name belongs to another uid, or the directory gives it no home and its recorded home is gone.
+
+</Accordion>
+</Accordions>
 
 ## Supported agent versions
 
-The enumerator records the version it finds, and the guardian installs the hook contract for that version. The lowest version with a verified contract for each agent (from the hook contracts DefenseClaw ships):
-
-| Agent | Lowest supported version | Newest contract range |
-| --- | --- | --- |
-| Codex | 0.124.0 | 0.145.0 and later |
-| Claude Code | 2.1.154 | 2.1.219 and later |
-| Cursor | 2.4.0 (below 4.0.0) | Exact builds also listed |
-| GitHub Copilot CLI | 1.0.18 | 1.0.76 and later |
-| Devin | 3000.4.25 | Exact builds `3000.4.25` and `3000.11.3` |
-| Antigravity | 1.1.8 | 1.1.8 and later |
-| Hermes | 0.19.0 (to 0.21.0 the TUI and dashboard chat run without the hooks) | 0.21.0 up to 0.22.0 |
-| OpenCode | 1.18.10 | 1.18.10 up to 1.19.0 |
-| Amp | 0.0.1785334225 | Same and later |
-| Kiro | Not gated | Not gated |
-
-Per-agent pages and the [compatibility table](/docs/connectors/compatibility) give the details.
+The enumerator records the version it finds, and the guardian installs the hook contract for that version. The lowest and newest supported version of each agent are in the [compatibility table](/docs/connectors/compatibility#current-contracts); per-agent pages give the details.
 
 ## Check it worked
 
@@ -328,10 +410,21 @@ sudo /opt/defenseclaw/bin/defenseclaw-gateway enterprise hooks status          #
 sudo /opt/cisco/defenseclaw/bin/defenseclaw-gateway enterprise hooks status    # macOS
 ```
 
-On Windows, run from an elevated PowerShell prompt and read `enrollment.accounts`, which lists each account and connector as enrolled, pending or failed. A connector you took off the roster that an account had been enrolled for (an account whose row was only pending is listed too) is listed apart, in `enrollment.removed_connectors`, as `not managed (removed from roster)`: it is neither protected nor pending, DefenseClaw no longer governs it for that account, and a hook call a running agent still makes is allowed. The entry ends when the connector is on the roster again for the account, or the account is gone. Setup puts no DefenseClaw command on `PATH`, so the command names the installed CLI by its path:
+On Windows, run status from an elevated PowerShell prompt. Setup puts no DefenseClaw command on `PATH`, so name the installed CLI by its path:
 
 ```powershell title="Elevated PowerShell prompt"
 & 'C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe' enterprise windows status --profile standalone --json
 ```
 
 In `cmd.exe`, quote the path with double quotes: `"C:\Program Files\Cisco\DefenseClaw\bin\defenseclaw.exe" enterprise windows status --profile standalone --json`.
+
+Read `enrollment.accounts`, which lists each account and connector with one of these states:
+
+| State | Meaning |
+| --- | --- |
+| `enrolled` | The account is enrolled for that connector. |
+| `pending` | Not done yet, for example while the user is signed out or disconnected; the guardian retries. |
+| `skipped` | The account's DefenseClaw folder holds a per-user DefenseClaw install, which is left untouched. The account is not protected until its user removes the per-user install. It does not count as a failure. |
+| `failed` | The enrollment for that account and connector failed. |
+
+A connector you took off the roster for an account (enrolled or only pending) is listed apart, in `enrollment.removed_connectors`, as `not managed (removed from roster)`. It is neither protected nor pending, DefenseClaw no longer governs it for that account, and a hook call a running agent still makes is allowed. The entry ends when the connector is on the roster again for the account, or the account is gone.

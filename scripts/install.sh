@@ -1595,6 +1595,11 @@ if [[ "${ROLLBACK}" == true ]]; then
         warn "The gateway of DefenseClaw ${back_to}, restarted by this rollback, is still busy with its audit database: until it finishes, its hooks can refuse tool calls as \"the gateway is running but did not answer\" (fail closed). Check it with: defenseclaw-gateway status"
     fi
     ok "Now running DefenseClaw ${back_to}."
+    # rel-1-0-10:GAP-1777: OpenShell is not part of the swap, and a newer
+    # OpenShell's gateway database does not open in an older one.
+    if command -v openshell >/dev/null 2>&1 || [[ -x "${HOME}/.local/bin/openshell" ]]; then
+        info "OpenShell is not rolled back: it stays at the release it runs now. OpenShell upgrades are one-way: an older OpenShell starts only after its gateway database (~/.local/state/openshell/gateway/openshell.db) is moved aside, which drops the records of the sandboxes on it."
+    fi
     forward="defenseclaw rollback"
     if version_lt "${back_to}" 1.0.0; then
         forward="bash ${PREVIOUS}/installer/install.sh --rollback"
@@ -1982,6 +1987,9 @@ guardrail_off() {
     ' "${config}"
 }
 
+# The PATH step comes before any "Next: defenseclaw ..." line: that command is
+# not found in this shell until the step is done (GAP-2344).
+ensure_path_hint
 if [[ -z "${PREV_VERSION}" ]]; then
     first_install_extras
 elif [[ "${RUN_QUICKSTART}" == true && ! -f "${DEFENSECLAW_HOME}/config.yaml" && -z "${DEFENSECLAW_CONFIG:-}" ]]; then
@@ -1994,7 +2002,6 @@ elif [[ "${RUN_QUICKSTART}" == true ]]; then
     warn "Skipped --quickstart: DefenseClaw is already configured. To run it now: ${QUICKSTART_HINT}"
 fi
 rm -rf "${STAGING}"
-ensure_path_hint
 outage_open_notice() {
     # An upgrade from 1.0.2 or 1.0.3 of a config that saves no hook fail
     # mode: gateway outages now run with a warning in the default and
@@ -2704,8 +2711,12 @@ restore_snapshot() {
         if [[ "${moved}" == true && -f "${SNAP}/VENV_RESTORING" && ! -d "${SNAP}/venv" ]]; then
             [[ -d "${VENV}" ]] || moved=false
         elif [[ "${moved}" == true ]]; then
+            # The failed release's venv is not kept with its data: it is the
+            # release's own packages (about 1 GB), which the release assets
+            # rebuild, and it made a rolled-back upgrade keep a 1 GB copy on
+            # a nearly full disk (GAP-2384).
             if [[ -d "${VENV}" ]]; then
-                { [[ "${kept}" == true ]] && mv "${VENV}" "${failed}/venv"; } || rm -rf "${VENV}" || moved=false
+                rm -rf "${VENV}" || moved=false
             fi
             if [[ "${moved}" == true && -d "${SNAP}/venv" ]]; then mv "${SNAP}/venv" "${VENV}" || moved=false; fi
         fi
@@ -3093,7 +3104,7 @@ keep_rolled_back_data() {
     local kept version label what
     version="$(cat "${PREVIOUS}/VERSION" 2>/dev/null || echo unknown)"
     if [[ -f "${PREVIOUS}/ROLLED_BACK" ]]; then
-        label=rolled-back what="the data from before the last rollback"
+        label=rolled-back what="the data written while ${version} ran"
     elif is_version "${version}" && version_lt "${version}" 1.0.0 && [[ -f "${PREVIOUS}/data/audit.db" ]]; then
         label=audit-history what="the audit history DefenseClaw ${version} recorded"
     else
@@ -3102,7 +3113,7 @@ keep_rolled_back_data() {
     kept="${DEFENSECLAW_HOME}/backups/${label}-${version}-$(date +%Y%m%dT%H%M%S)"
     mkdir -p "${DEFENSECLAW_HOME}/backups" && mv "${PREVIOUS}/data" "${kept}" || return 1
     info "Kept ${what} in ${kept} ($(du -sh "${kept}" 2>/dev/null | awk '{print $1}'))"
-    info "It is not used again; once you no longer need its audit history, remove it with: rm -rf '${kept}'"
+    info "It is not used again; once you no longer need it, remove it with: rm -rf '${kept}'"
 }
 
 # stash_live SLOT: move the live install (binaries copied, everything else

@@ -1,6 +1,6 @@
 ---
 title: Local observability stack
-description: One-command OpenTelemetry + Loki + Tempo + Prometheus + Grafana stack, pre-wired to the DefenseClaw gateway. Grafana on :3000, dashboards seeded, no manual config.
+description: Start a local OpenTelemetry, Loki, Tempo, Prometheus and Grafana stack wired to the DefenseClaw gateway with one command, with Grafana on port 3000.
 keywords:
   - defenseclaw setup local-observability
   - DefenseClaw Grafana
@@ -8,7 +8,7 @@ keywords:
   - Loki Tempo Prometheus
 ---
 
-The local stack gives you 21 DefenseClaw dashboards (22 with the Fleet assets) on `localhost:3000` in one command, or 22 from a source checkout (editable install), which also seeds the optional Fleet dashboard. It is meant for development and evaluation. Every port is bound to `127.0.0.1`.
+The local stack gives you 21 DefenseClaw dashboards (22 with the Fleet assets) on `localhost:3000` in one command. It is meant for development and evaluation. Every port is bound to `127.0.0.1`.
 
 <Flow
   direction="TB"
@@ -34,7 +34,7 @@ The local stack gives you 21 DefenseClaw dashboards (22 with the Fleet assets) o
 
 - Docker with Compose v2, running.
 - Ports 3000, 3100, 3200, 4317, 4318 and 9090 free. There is no flag to move them.
-- On Windows, Docker Desktop with Linux containers on Windows Pro, Enterprise or Education. Windows Server and WSL2-only Docker are not supported; send to an existing collector instead ([Send to an OTLP collector](/docs/observability#send-to-an-otlp-collector)).
+- On Windows, Docker Desktop with Linux containers on Windows Pro, Enterprise or Education. Windows Server and WSL2-only Docker are not supported; send to an existing collector instead ([Send to an OTLP collector](/docs/observability/destinations#send-to-an-otlp-collector)).
 
 ## What it brings up
 
@@ -56,8 +56,6 @@ The local stack gives you 21 DefenseClaw dashboards (22 with the Fleet assets) o
    defenseclaw setup local-observability up
    ```
 
-   {/* needs-live-capture: output of `setup local-observability up` (Docker not run on the shared dev host) */}
-
    The command starts the five containers, waits for their health checks, and adds a destination named `local-observability` to your observability config. A running gateway picks it up without a restart.
 
 2. Print the addresses.
@@ -75,7 +73,7 @@ The local stack gives you 21 DefenseClaw dashboards (22 with the Fleet assets) o
    OTLP HTTP:  127.0.0.1:4318
    ```
 
-3. Open Grafana and sign in as `admin`. The generated password is in `~/.defenseclaw/observability-stack/.grafana-admin-password`. A stack that was already running with anonymous access keeps it, read-only (Viewer): to edit dashboards, rerun setup with `--password`. The setup summary says which mode applies.
+3. Open Grafana and sign in as `admin`. The generated password is in `~/.defenseclaw/observability-stack/.grafana-admin-password`. The setup summary says whether the stack uses a password or anonymous read-only access.
 
 4. Run one agent turn, for example ask Claude Code or Codex to list the files in a folder. Dashboards fill only from real traffic; a destination test adds nothing.
 
@@ -87,26 +85,22 @@ The local stack gives you 21 DefenseClaw dashboards (22 with the Fleet assets) o
 defenseclaw observability destination test local-observability
 ```
 
-{/* needs-live-capture: destination test output against a running local stack */}
-
 The test checks the connection without adding events to history or dashboard counts.
 
 ## Useful flags
 
-Subcommands: `up`, `down`, `reset`, `status`, `logs`, `url`, `env`. `up` takes:
+Subcommands: `up`, `down`, `reset`, `status`, `logs`, `url`, `env`. The flags of `up` most people need:
 
 | Flag | What it does |
 | --- | --- |
 | `--endpoint` | OTLP endpoint written to `config.yaml`. Default `127.0.0.1:4317`. |
-| `--signals` | Subset of `traces,metrics,logs`. All three are needed for full dashboard coverage. `up` checks the list first: an unknown name stops it with a usage error before it touches the running stack. |
-| `--service-name` | Sets `observability.resource.attributes.service.name`. Default `defenseclaw`. |
+| `--signals` | Subset of `traces,metrics,logs`. All three are needed for full dashboard coverage. |
 | `--no-config` | Start containers without editing `config.yaml`. |
-| `--password` / `--no-password` | Require the generated Grafana `admin` login, or allow anonymous read-only (Viewer) access on the loopback bind: dashboards show, nothing can be edited, and anonymous access is never Admin. New stacks default to a password; an anonymous stack keeps anonymous access, read-only, until you pass `--password`. |
-| `--refresh-bundle` / `--no-refresh-bundle` | Refresh `~/.defenseclaw/observability-stack/` from the bundle before starting. On by default. |
-| `--refresh-config` / `--no-refresh-config` | Also overwrite dashboards, rules and service config. Pass `--no-refresh-config` to keep local edits. |
-| `--no-wait`, `--timeout` | Skip the readiness wait, or set it in seconds (default 180). |
+| `--password` / `--no-password` | Require the generated Grafana `admin` login, or allow anonymous read-only (Viewer) access on the loopback bind. New stacks use a password. A stack already running with anonymous access keeps it until you pass `--password`. |
+| `--no-refresh-config` | Keep your local edits to dashboards, rules and service config. |
+| `--timeout` | Readiness wait in seconds (default 180). `--no-wait` skips it. |
 
-`--no-password` lets every process on the workstation read the dashboards without signing in. The controller still refuses a Grafana bind other than `127.0.0.1`. A raw `docker compose up` bypasses that check.
+`--no-password` lets every process on the workstation read the dashboards without signing in. Anonymous access is never Admin, and the controller refuses a Grafana bind other than `127.0.0.1` (a raw `docker compose up` bypasses that check). Every flag, including `--service-name` and `--refresh-bundle`, is in the [setup commands reference](/docs/reference/setup-commands#auxiliary-configuration-commands).
 
 ## What ends up in `config.yaml`
 
@@ -136,7 +130,12 @@ The name `local-observability` selects the `local-observability-v1` metric proje
 
 Every signal carries `host.name` from the operating system. To tell computers with the same name apart, add `--environment <name>` to `setup observability add`; it sets `observability.resource.attributes.deployment.environment.name`.
 
-If `up` finds a container name that belongs to another copy of the stack, it stops and names the other stack. A port held by a foreign process also stops it: `up` names the port and says nothing was started; `status` reads a listener of another process as `not running (port held by another process)`; edits to the stack's `docker-compose.yml` are overwritten on the next refresh.
+`up` stops, and starts nothing, when:
+
+- a container name belongs to another copy of the stack (it names the other stack);
+- a port is held by a foreign process (it names the port). `status` reads such a listener as `not running (port held by another process)`.
+
+Edits to the stack's `docker-compose.yml` are overwritten on the next refresh.
 
 ### Keep the destination name
 
@@ -154,30 +153,9 @@ defenseclaw setup observability add local-otlp --endpoint <stack-host>:4317 --no
 
 Agent360 shows one agent, or an agent and all its descendants, from one stable identity. New root agents and subagents appear as hook events arrive; DefenseClaw creates no dashboard file per agent. Open it from **Agent identity → Runtime Agent Directory** by clicking an **Agent ID**.
 
-## Hook capacity monitoring
+## Alerts
 
-Every hook call that runs out of its answer budget increments `defenseclaw.hook.deadline_outcomes` (delta, unit `{call}`). In the local stack it is the Prometheus counter `defenseclaw_hook_deadline_outcomes_total` with an `outcome` label, and the `DefenseClawHookOverCapacity` alert fires when one outcome (`deadline_deny`, `late_allow` or `shed`) grows by more than 5 calls in every 5-minute window for 5 minutes in a row (`increase(...[5m]) > 5` with `for: 5m`), so one late call does not page.
-
-| `outcome` | Meaning |
-|---|---|
-| `deadline_deny` | The hook blocked the call because DefenseClaw did not decide it in time (managed hosts, strict and closed fail modes). |
-| `late_allow` | The call ran unchecked after its answer budget (per-user default fail mode). |
-| `shed` | The gateway admission limits refused the call (an account over its own budget, or a full gateway). Its hook sends it again and blocks it when its answer budget ends unless a resend is admitted. Counted once per call. |
-
-A per-user gateway counts the late calls its hooks log. A managed gateway counts a call only from evidence that it ran out of its budget: a late or open delivery receipt from the hook, a client that left before the answer or before admission (by the no-answer fail mode: `closed` is a `deadline_deny`, `open` a `late_allow`), a sandbox receipt that never came, or a refusal by the admission limits. A call that never reached a managed gateway, or one whose hook sent no receipt for another reason, is not counted (the per-call record in the system log has it), and a disk or audit failure is not counted as load. The same counts for the last hour are in `defenseclaw status` and `defenseclaw doctor` (on every OS), in `enterprise <os> status` and `verify` (warning `hook_over_capacity`), and in the gateway `/status` document as `hook_capacity`. A per-user gateway keeps them out of its `/health`, which needs no credential; a managed gateway adds them to `/health` only for an administrator. The maximum rate per host is in [Hook sizing](/docs/support-matrix#hook-sizing).
-
-## Managed AI Defense fail-open monitoring
-
-In managed enterprise mode, a request is allowed when the AI Defense inspection returns no verdict. Each such decision increments `defenseclaw.managed_aid.fail_open.decisions` (delta, unit `{decision}`). In the local stack it is the Prometheus counter `defenseclaw_managed_aid_fail_open_decisions_total` with a `reason` label.
-
-| `reason` | Meaning | Paging |
-| --- | --- | --- |
-| `inspector_unwired` | The gateway entered managed inspection without an AI Defense inspector. | Page when sustained. |
-| `aid_unavailable` | AI Defense returned no verdict (transport, timeout or token failure). | Page when sustained. |
-| `no_content` | The request had no inspectable messages. | Diagnostic only. |
-| `unknown` | An invalid producer reason, normalized at the metric boundary. | Diagnostic only. |
-
-The bundled `DefenseClawManagedAIDFailOpenSustained` rule fires after 10 minutes of `rate(...{reason=~"inspector_unwired|aid_unavailable"}[5m]) > 0`. An idle gateway produces no decisions. If it fires, check the deployment mode, the inspector wiring at startup, AI Defense credentials and reachability, and provider status.
+The bundled Prometheus rules include hook capacity and managed AI Defense fail-open alerts. What each one means and what to check is on [Alert runbooks](/docs/observability/runbooks#hook-capacity).
 
 ## Tear it down
 

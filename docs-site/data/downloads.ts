@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Install and download facts for the landing page and /docs/get-started/download.
+ * Install and download facts for the landing page and the install step of /docs/get-started/quickstart.
  *
  * Every value comes from the installers and the release pipeline, never from
  * marketing copy:
@@ -34,9 +34,6 @@ export interface OsDownload {
   arch: string;
   shell: 'bash' | 'powershell';
   install: string;
-  /** Short facts for the download tile; each one is checked by the installer or the release. */
-  facts: string[];
-  extra?: { label: string; value: string; note?: string; preview?: boolean };
 }
 
 export const DOWNLOADS: Record<OsId, OsDownload> = {
@@ -46,13 +43,6 @@ export const DOWNLOADS: Record<OsId, OsDownload> = {
     arch: 'Apple silicon (arm64)',
     shell: 'bash',
     install: INSTALL_SH,
-    facts: ['Intel Macs are not supported; the installer stops before changing anything.'],
-    extra: {
-      label: 'Menu-bar app',
-      value: 'DefenseClawMac-<version>-macos-arm64.dmg',
-      note: 'macOS 14 or newer. The installer updates an installed app; it does not install one.',
-      preview: true,
-    },
   },
   linux: {
     id: 'linux',
@@ -60,7 +50,6 @@ export const DOWNLOADS: Record<OsId, OsDownload> = {
     arch: 'x86_64 or arm64',
     shell: 'bash',
     install: INSTALL_SH,
-    facts: ['Needs bash and curl. Certified on RHEL in this release.'],
   },
   windows: {
     id: 'windows',
@@ -68,36 +57,6 @@ export const DOWNLOADS: Record<OsId, OsDownload> = {
     arch: 'x64',
     shell: 'powershell',
     install: INSTALL_PS1,
-    facts: ['Windows PowerShell 5.1 or later. Runs as you, without administrator rights.'],
   },
 };
 
-/** Release artifacts for managed (enterprise, standalone profile) deployments. */
-export interface EnterpriseArtifact {
-  os: string;
-  files: { name: string; note?: string }[];
-}
-
-export const ENTERPRISE_ARTIFACTS: EnterpriseArtifact[] = [
-  {
-    os: 'Windows x64',
-    files: [
-      { name: 'DefenseClawSetup-Enterprise-Standalone-x64.exe', note: 'Setup for MDMs' },
-    ],
-  },
-  {
-    os: 'macOS (Apple silicon)',
-    files: [
-      { name: 'defenseclaw-enterprise-<version>-darwin-arm64.pkg' },
-      { name: 'defenseclaw-enterprise-<version>-darwin-arm64.tar.gz', note: 'tarball' },
-    ],
-  },
-  {
-    os: 'Linux (amd64, arm64)',
-    files: [
-      { name: 'defenseclaw-enterprise-<version>-linux-<arch>.rpm', note: 'certified on RHEL' },
-      { name: 'defenseclaw-enterprise-<version>-linux-<arch>.deb', note: 'built, not certified this release' },
-      { name: 'defenseclaw-enterprise-<version>-linux-<arch>.tar.gz', note: 'tarball' },
-    ],
-  },
-];

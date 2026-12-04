@@ -92,6 +92,10 @@ class HintEngine:
             return state.panel_keys or sandbox_keys_hint(
                 state.panel_view or "sandboxes", has_rows=state.panel_has_rows
             )
+        if panel == "vault":
+            from defenseclaw.tui.services.vault_state import vault_keys_hint_for
+
+            return vault_keys_hint_for(state.panel_view == "vault-rows")
         if panel == "routing":
             from defenseclaw.tui.services.routing_state import routing_keys_hint_for
 
@@ -189,6 +193,10 @@ class HintEngine:
     def _alerts_hint(self, state: HintState) -> str:
         if state.total_alerts == 0:
             return "No active alerts. DefenseClaw is monitoring for scan findings."
+        if state.panel_view == "detail":
+            # The open detail scrolls with PgUp/PgDn; at 80x24 it shows only
+            # a few lines, so the hint says how to read the rest (GAP-2374).
+            return "KEYS  PgUp/PgDn scroll detail | Enter/Esc close | j/k move | y copy | d dismiss."
         scope, _sep, search = state.filter_active.partition(", search ")
         if scope == "All severities":
             # All is not a filter; name the way back to the default queue

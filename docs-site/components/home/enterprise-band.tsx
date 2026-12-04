@@ -14,7 +14,7 @@ const FACTS = [
   },
   {
     label: 'Your MDM',
-    body: 'Recipes for Intune, Jamf, Iru (formerly Kandji), Workspace ONE, ConfigMgr and Linux configuration management.',
+    body: 'An Intune recipe, plus Preview recipes for Jamf, Iru (formerly Kandji), Workspace ONE, ConfigMgr and Linux configuration management.',
   },
 ];
 

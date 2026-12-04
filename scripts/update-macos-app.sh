@@ -123,6 +123,7 @@ excluded_runners=(
     test_runtime_install_filesystem.sh
     test_runtime_protected_artifact.sh
     test_runtime_ui_compatibility.sh
+    test_runtime_upgrade_agents.sh
     test_supply_chain_safety.sh
     test_update_checker_safety.sh
 )

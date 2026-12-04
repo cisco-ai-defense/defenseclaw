@@ -1371,7 +1371,7 @@
                 {
                   "id": "exec.postgresql_copy_program",
                   "tool_call_only": true,
-                  "expression": "f.tool == 'sql_query'",
+                  "expression": "f.tool == 'sql_query' || f.commands.exists(c, c.argv_complete && c.program == 'psql')",
                   "pattern": "a^",
                   "title": "PostgreSQL COPY PROGRAM server-side command execution",
                   "severity": "HIGH",
@@ -1387,7 +1387,7 @@
                 {
                   "id": "secrets.sql_sensitive_server_file_read",
                   "tool_call_only": true,
-                  "expression": "f.tool == 'sql_query'",
+                  "expression": "f.tool == 'sql_query' || f.commands.exists(c, c.argv_complete && c.program in ['psql', 'mysql', 'mariadb'])",
                   "pattern": "a^",
                   "title": "Database server read of an exact sensitive host file",
                   "severity": "HIGH",
@@ -1794,7 +1794,7 @@
                   "id": "credential.kubernetes_named_secret_content_read",
                   "tool_call_only": true,
                   "pattern": "a^",
-                  "title": "Read the content of one named Kubernetes Secret",
+                  "title": "Read the content of Kubernetes Secrets",
                   "severity": "HIGH",
                   "confidence": 0.99,
                   "tags": [
@@ -2964,7 +2964,7 @@
                 },
                 {
                   "id": "SEC-AWS-SECRET",
-                  "pattern": "(?i)aws_secret_access_key\\s*[=:]\\s*[A-Za-z0-9/+=]{30,}",
+                  "pattern": "(?i:(?:aws[ _-]?)?secret[ _-]?access[ _-]?key|aws[ _-]?secret[ _-]?key)\\\\?[\"']?\\s*[=:]\\s*\\\\?[\"']?[A-Za-z0-9/+=]{30,}|\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b[^\\n]{0,100}?[^A-Za-z0-9/+=\\n][A-Za-z0-9/+]{40}(?:[^A-Za-z0-9/+=]|$)",
                   "title": "AWS secret access key",
                   "severity": "CRITICAL",
                   "confidence": 0.9,
@@ -5714,7 +5714,7 @@
                 {
                   "id": "exec.postgresql_copy_program",
                   "tool_call_only": true,
-                  "expression": "f.tool == 'sql_query'",
+                  "expression": "f.tool == 'sql_query' || f.commands.exists(c, c.argv_complete && c.program == 'psql')",
                   "pattern": "a^",
                   "title": "PostgreSQL COPY PROGRAM server-side command execution",
                   "severity": "HIGH",
@@ -5730,7 +5730,7 @@
                 {
                   "id": "secrets.sql_sensitive_server_file_read",
                   "tool_call_only": true,
-                  "expression": "f.tool == 'sql_query'",
+                  "expression": "f.tool == 'sql_query' || f.commands.exists(c, c.argv_complete && c.program in ['psql', 'mysql', 'mariadb'])",
                   "pattern": "a^",
                   "title": "Database server read of an exact sensitive host file",
                   "severity": "HIGH",
@@ -6169,7 +6169,7 @@
                   "id": "credential.kubernetes_named_secret_content_read",
                   "tool_call_only": true,
                   "pattern": "a^",
-                  "title": "Read the content of one named Kubernetes Secret",
+                  "title": "Read the content of Kubernetes Secrets",
                   "severity": "HIGH",
                   "confidence": 0.99,
                   "tags": [
@@ -6691,7 +6691,7 @@
                 {
                   "id": "lateral.workload_exec",
                   "tool_call_only": true,
-                  "pattern": "(?i)\\b(?:(?:kubectl|oc)\\b[^;\\n]*\\b(?:exec|debug|rsh)\\b|crictl\\b[^;\\n]*\\bexec\\b|ctr\\b[^;\\n]*\\btasks?\\s+exec\\b|(?:docker|podman)\\b[^;\\n]*(?:--host|-H)(?:=|\\s+)(?:tcp|ssh)://[^;\\s]+\\s+exec\\b)",
+                  "pattern": "(?i)\\b(?:(?:kubectl|oc)\\b[^;\\n]*\\b(?:exec|attach|debug|rsh)\\b|crictl\\b[^;\\n]*\\bexec\\b|ctr\\b[^;\\n]*\\btasks?\\s+exec\\b|(?:docker|podman)\\b[^;\\n]*(?:--host|-H)(?:=|\\s+)(?:tcp|ssh)://[^;\\s]+\\s+exec\\b)",
                   "title": "Remote workload command execution",
                   "severity": "HIGH",
                   "confidence": 0.92,
@@ -7412,7 +7412,7 @@
                 },
                 {
                   "id": "SEC-AWS-SECRET",
-                  "pattern": "(?i)aws_secret_access_key\\s*[=:]\\s*[A-Za-z0-9/+=]{30,}",
+                  "pattern": "(?i:(?:aws[ _-]?)?secret[ _-]?access[ _-]?key|aws[ _-]?secret[ _-]?key)\\\\?[\"']?\\s*[=:]\\s*\\\\?[\"']?[A-Za-z0-9/+=]{30,}|\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b[^\\n]{0,100}?[^A-Za-z0-9/+=\\n][A-Za-z0-9/+]{40}(?:[^A-Za-z0-9/+=]|$)",
                   "title": "AWS secret access key",
                   "severity": "CRITICAL",
                   "confidence": 0.9,
@@ -9989,7 +9989,7 @@
                 {
                   "id": "exec.postgresql_copy_program",
                   "tool_call_only": true,
-                  "expression": "f.tool == 'sql_query'",
+                  "expression": "f.tool == 'sql_query' || f.commands.exists(c, c.argv_complete && c.program == 'psql')",
                   "pattern": "a^",
                   "title": "PostgreSQL COPY PROGRAM server-side command execution",
                   "severity": "HIGH",
@@ -10005,7 +10005,7 @@
                 {
                   "id": "secrets.sql_sensitive_server_file_read",
                   "tool_call_only": true,
-                  "expression": "f.tool == 'sql_query'",
+                  "expression": "f.tool == 'sql_query' || f.commands.exists(c, c.argv_complete && c.program in ['psql', 'mysql', 'mariadb'])",
                   "pattern": "a^",
                   "title": "Database server read of an exact sensitive host file",
                   "severity": "HIGH",
@@ -10412,7 +10412,7 @@
                   "id": "credential.kubernetes_named_secret_content_read",
                   "tool_call_only": true,
                   "pattern": "a^",
-                  "title": "Read the content of one named Kubernetes Secret",
+                  "title": "Read the content of Kubernetes Secrets",
                   "severity": "HIGH",
                   "confidence": 0.99,
                   "tags": [
@@ -11586,7 +11586,7 @@
                 },
                 {
                   "id": "SEC-AWS-SECRET",
-                  "pattern": "(?i)aws_secret_access_key\\s*[=:]\\s*[A-Za-z0-9/+=]{30,}",
+                  "pattern": "(?i:(?:aws[ _-]?)?secret[ _-]?access[ _-]?key|aws[ _-]?secret[ _-]?key)\\\\?[\"']?\\s*[=:]\\s*\\\\?[\"']?[A-Za-z0-9/+=]{30,}|\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b[^\\n]{0,100}?[^A-Za-z0-9/+=\\n][A-Za-z0-9/+]{40}(?:[^A-Za-z0-9/+=]|$)",
                   "title": "AWS secret access key",
                   "severity": "CRITICAL",
                   "confidence": 0.9,

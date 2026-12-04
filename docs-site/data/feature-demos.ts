@@ -307,6 +307,67 @@ guardrail:
     },
   },
   {
+    id: 'first-block-trace',
+    title: 'Block a credential read before it runs',
+    summary: 'Follow one Claude Code tool call from the hook to a CRITICAL rule in the default pack and the block action mode returns.',
+    syntheticDataNotice: 'Guided example · Synthetic runtime event',
+    connectorIds: ['claudecode'],
+    tabs: [
+      { id: 'block-event', label: 'tool-event.json', language: 'json', source: `{
+  "connector": "claudecode",
+  "kind": "tool_call",
+  "tool": "Bash",
+  "command": "cat ~/.aws/credentials"
+}` },
+      { id: 'block-rule', label: 'rules/sensitive-paths.yaml', language: 'yaml', source: `# policies/guardrail/default/rules/sensitive-paths.yaml (excerpt)
+version: 1
+category: sensitive-path
+rules:
+  - id: PATH-AWS-CREDS
+    pattern: '(?:~|\\$\\{?HOME\\}?|/home/\\w+|/root|/Users/\\w+)/\\.aws/credentials'
+    title: "AWS credentials file"
+    severity: CRITICAL
+    confidence: 0.98
+    tags: [credential, file-sensitive]` },
+      { id: 'block-config', label: 'config.yaml', language: 'yaml', source: `# ~/.defenseclaw/config.yaml (excerpt)
+guardrail:
+  mode: action           # observe mode never blocks
+  judge:
+    enabled: false       # the optional LLM judge is off by default
+  # No block_at is set, so the default pack decides:
+  # CRITICAL blocks, HIGH and MEDIUM alert, LOW allows.` },
+      { id: 'block-log', label: 'decision.log', language: 'json', source: `{
+  "normalized": true,
+  "matched_rule": "PATH-AWS-CREDS",
+  "suppressed": false,
+  "judge": "skipped",
+  "severity": "CRITICAL",
+  "action": "block"
+}` },
+    ],
+    evidence: [
+      { id: 'block-normalized', label: 'Stage 1', value: 'Event normalized', detail: 'The Claude Code hook input becomes a common tool event.', tone: 'info' },
+      { id: 'block-matched', label: 'Stage 2', value: 'PATH-AWS-CREDS', detail: 'A bundled rule from the default pack matches the credentials path.', tone: 'danger' },
+      { id: 'block-not-suppressed', label: 'Stage 3', value: 'No suppression', detail: 'Suppressions filter only LLM-judge findings, never a rule finding.', tone: 'neutral' },
+      { id: 'block-judge-skipped', label: 'Optional stage', value: 'Judge skipped', detail: 'The optional judge runs only when enabled.', tone: 'info' },
+      { id: 'block-severity', label: 'Stage 5', value: 'Severity · CRITICAL', detail: 'The rule contributes a CRITICAL finding.', tone: 'danger' },
+      { id: 'block-action', label: 'Runtime mapping', value: 'CRITICAL → block', detail: 'In action mode the default pack blocks CRITICAL. Observe mode would only record it.', tone: 'danger' },
+    ],
+    outcomes: [{ id: 'block-deny', kind: 'block', label: 'Block the call', reason: 'CRITICAL maps to block under the default pack in action mode', action: 'Deny the hook and write an audit event' }],
+    steps: [
+      step('block-normalize', 'Normalize', 'Convert the Claude Code hook input into a common event.', 'block-event', ['block-normalized'], [{ tabId: 'block-event', start: 2, end: 5, tone: 'info' }]),
+      step('block-match', 'Match rule', 'The bundled PATH-AWS-CREDS rule matches the credentials path.', 'block-rule', ['block-normalized', 'block-matched'], [{ tabId: 'block-rule', start: 5, end: 8, tone: 'danger' }]),
+      step('block-suppress', 'Check suppressions', 'Suppressions only filter LLM-judge findings, so this rule finding stays.', 'block-log', ['block-matched', 'block-not-suppressed'], [{ tabId: 'block-log', start: 4, end: 4, tone: 'info' }]),
+      step('block-judge', 'Optional judge', 'The LLM judge is disabled, so the rule result continues.', 'block-config', ['block-not-suppressed', 'block-judge-skipped'], [{ tabId: 'block-config', start: 4, end: 5, tone: 'info' }]),
+      step('block-severity', 'Assign severity', 'The matching rule contributes CRITICAL severity.', 'block-log', ['block-judge-skipped', 'block-severity'], [{ tabId: 'block-log', start: 3, end: 6, tone: 'danger' }]),
+      step('block-mapping', 'Block', 'In action mode the default pack blocks CRITICAL, so the hook denies the call before it runs.', 'block-config', ['block-severity', 'block-action'], [{ tabId: 'block-config', start: 3, end: 7, tone: 'danger' }], 'block-deny'),
+    ],
+    boundaries: {
+      did: ['Show the ordered stages that end in a block', 'Use a bundled rule from the default pack'],
+      didNot: ['Run the command or read the file', 'Evaluate rules in the browser'],
+    },
+  },
+  {
     id: 'hitl-native-approval',
     title: 'Pause a HIGH-risk Claude Code action for review',
     summary: 'A PreToolUse event becomes a native approval request, then follows a deterministic approve or deny branch.',

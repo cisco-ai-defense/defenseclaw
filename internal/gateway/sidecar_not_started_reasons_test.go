@@ -23,7 +23,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -40,9 +39,6 @@ import (
 // expected=claudecode,codex". Health now carries the reason for each skipped
 // connector, which setup prints.
 func TestRunGuardrailMultiPublishesWhyAConnectorDidNotStart(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("per-user Codex setup on Windows needs protected executable evidence")
-	}
 	dataDir := testenv.PrivateTempDir(t)
 	agentHome := testenv.PrivateTempDir(t)
 	codexConfig := filepath.Join(agentHome, ".codex", "config.toml")

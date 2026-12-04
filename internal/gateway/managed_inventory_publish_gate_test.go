@@ -519,7 +519,6 @@ func TestEmitEndpointInventoryGateDoesNotRecordFailedOrDegradedPublishes(t *test
 func TestEmitEndpointInventoryGateEmptyPerConnectorMCPStillPublishes(t *testing.T) {
 	withManagedEnterprise(t, true)
 	gate := managedPublishTestState(t)
-	t.Setenv("HOME", t.TempDir())
 	// An empty registry with no active connectors leaves the per-connector MCP
 	// fanout nothing to enumerate. Asserted rather than assumed so this test
 	// fails loudly if the fixture ever stops being empty.
@@ -668,7 +667,6 @@ func TestEmitEndpointInventoryGatePartialReportCannotStampBundle(t *testing.T) {
 
 func TestEmitEndpointInventoryUnreadableConnectorKeepsManagedDigest(t *testing.T) {
 	withManagedEnterprise(t, true)
-	t.Setenv("HOME", t.TempDir())
 	gate := managedPublishTestState(t)
 	home := t.TempDir()
 	path := filepath.Join(home, ".codex", "config.toml")
@@ -937,5 +935,56 @@ func TestEmitEndpointInventoryNilGatePublishesEveryCall(t *testing.T) {
 	}
 	if len(exported.snapshot()) == 0 {
 		t.Fatal("EmitEndpointInventory published nothing")
+	}
+}
+
+// managedGateSummaryRejectEmitter reports a managed projection failure for the
+// ai.discovery.completed summary only; every per-signal record is accepted.
+type managedGateSummaryRejectEmitter struct {
+	endpointInventoryCapture
+}
+
+func (emitter *managedGateSummaryRejectEmitter) Emit(
+	ctx context.Context,
+	metadata router.Metadata,
+	build observabilityruntime.EmitBuilder,
+) (pipeline.LocalLogOutcome, error) {
+	outcome, err := emitter.endpointInventoryCapture.Emit(ctx, metadata, build)
+	if err == nil && emitter.lastRecord().EventName() == "ai.discovery.completed" {
+		return pipeline.NewManagedOptionalFailureOutcomeForTest(
+			pipeline.OptionalFailureProfile,
+		), nil
+	}
+	return outcome, err
+}
+
+// TestSecureClientSummaryRejectionStoresNoDigest: on Secure Client the summary
+// carries the snapshot marker, so a managed rejection of the summary alone
+// (a nil error) must leave the signals digest unrecorded, and the next scan
+// with identical content republishes the records and the summary.
+func TestSecureClientSummaryRejectionStoresNoDigest(t *testing.T) {
+	withManagedEnterprise(t, true)
+	gate := managedPublishTestState(t)
+
+	rejected := &managedGateSummaryRejectEmitter{}
+	adapter := &aiDiscoveryV8Adapter{runtime: rejected, publishGate: gate, secureClient: true}
+	if err := adapter.EmitReport(t.Context(), managedGateReport("scan-1", "alpha"), nil); err != nil {
+		t.Fatalf("managed summary rejection must not surface as an emit error: %v", err)
+	}
+	if counts := managedGateScanCounts(rejected.snapshot()); counts["ai_component.observed"] == 0 {
+		t.Fatalf("signals emitted nothing at all: %v", counts)
+	}
+	if record, ok := managedPublishStoredRecord(t, gate, managedInventorySignalsKey); ok &&
+		record.Digest != "" {
+		t.Fatalf("signals digest stored although the summary was rejected: %+v", record)
+	}
+
+	replay := &endpointInventoryCapture{}
+	next := &aiDiscoveryV8Adapter{runtime: replay, publishGate: gate, secureClient: true}
+	if err := next.EmitReport(t.Context(), managedGateReport("scan-2", "alpha"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if counts := managedGateScanCounts(replay.snapshot()); counts["ai_component.observed"] == 0 {
+		t.Fatalf("signals snapshot suppressed after a rejected summary: %v", counts)
 	}
 }

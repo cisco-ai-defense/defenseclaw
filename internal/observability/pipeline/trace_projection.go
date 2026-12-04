@@ -14,6 +14,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
 	"github.com/defenseclaw/defenseclaw/internal/observability/redaction"
+	"github.com/defenseclaw/defenseclaw/internal/observability/redaction/v8catalog"
 	"github.com/defenseclaw/defenseclaw/internal/observability/router"
 )
 
@@ -54,7 +55,7 @@ func NewTraceProjectionPipeline(
 		evaluator.PlanDigest() == "" || evaluator.PlanDigest() != plan.Digest() {
 		return nil, &Error{code: ErrorInvalidDependency}
 	}
-	catalog, err := plan.RedactionProfileCatalog()
+	catalog, err := v8catalog.FromPlan(plan)
 	if err != nil {
 		return nil, &Error{code: ErrorInvalidDependency}
 	}

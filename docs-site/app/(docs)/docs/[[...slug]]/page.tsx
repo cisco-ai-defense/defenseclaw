@@ -1,16 +1,39 @@
-import { source } from '@/lib/source';
-import { canonicalUrl, site, defaultKeywords } from '@/lib/site';
+import { isListed, source } from '@/lib/source';
+import { searchRegions } from '@/lib/search-index';
+import { canonicalUrl, site, siteUrl, defaultKeywords } from '@/lib/site';
 import { DocsPage, DocsBody, DocsTitle, DocsDescription } from 'fumadocs-ui/page';
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { mdxComponents } from '@/components/mdx-components';
-import { BreadcrumbSchema, TechArticleSchema } from '@/components/structured-data';
+import { BenchmarkDatasetSchema, BreadcrumbSchema, TechArticleSchema } from '@/components/structured-data';
 import { ConnectorBrand } from '@/components/connector-brand';
 import matrix from '@/data/capability-matrix.json';
 import { legacyRedirectFor, legacyRedirects } from '@/lib/redirects';
 import { LegacyRedirect } from '@/components/legacy-redirect';
+import { BENCHMARK_PAGE } from '@/data/benchmarks';
 
 const connectorIds = new Set(matrix.connectors.map((connector) => connector.id));
+
+// A title two pages share (for example "Policies" for policies/ and
+// edge-connector/policies) gets its section in the <title> and on social
+// cards, so search results can tell the pages apart. A section's own index
+// page keeps its plain title.
+const titleCounts = new Map<string, number>();
+for (const p of source.getPages()) titleCounts.set(p.data.title, (titleCounts.get(p.data.title) ?? 0) + 1);
+
+function sectionOf(slug: string[] | undefined): string | undefined {
+  if (!slug || slug.length < 2) return undefined;
+  return source.getPage([slug[0]])?.data.title;
+}
+
+function metaTitle(title: string, slug: string[] | undefined): string {
+  const section = sectionOf(slug);
+  return (titleCounts.get(title) ?? 0) > 1 && section ? `${title} (${section})` : title;
+}
+
+function ogImagePath(url: string): string {
+  return `/docs-og${url.endsWith('/') ? url.slice(0, -1) : url}.png`;
+}
 
 interface PageParams {
   params: Promise<{ slug?: string[] }>;
@@ -44,6 +67,12 @@ export default async function Page({ params }: PageParams) {
   // frontmatter.
   const fullWidth = page.data.full ?? true;
 
+  // Pagefind indexes only these regions, and only on listed pages: an
+  // unlisted page, a legacy redirect and the site chrome (nav, sidebar,
+  // table of contents, footer) never reach the search index.
+  const section = sectionOf(slug);
+  const indexed = searchRegions(isListed(page), section, page.data.keywords);
+
   return (
     <DocsPage
       toc={page.data.toc}
@@ -62,9 +91,12 @@ export default async function Page({ params }: PageParams) {
         title={page.data.title}
         description={page.data.description ?? site.description}
         url={url}
+        image={`${siteUrl}${ogImagePath(page.url)}`}
+        section={section}
         dateModified={page.data.updatedAt}
       />
-      <DocsTitle>
+      {page.url === BENCHMARK_PAGE ? <BenchmarkDatasetSchema url={url} /> : null}
+      <DocsTitle {...indexed.title}>
         {connectorId ? (
           <span className="docs-title-with-brand">
             <ConnectorBrand id={connectorId} />
@@ -73,9 +105,9 @@ export default async function Page({ params }: PageParams) {
         ) : page.data.title}
       </DocsTitle>
       {page.data.description ? (
-        <DocsDescription>{page.data.description}</DocsDescription>
+        <DocsDescription {...indexed.description}>{page.data.description}</DocsDescription>
       ) : null}
-      <DocsBody>
+      <DocsBody {...indexed.body}>
         <MDX components={mdxComponents} />
       </DocsBody>
     </DocsPage>
@@ -103,9 +135,11 @@ export async function generateMetadata({ params }: PageParams): Promise<Metadata
   if (!page) return {};
 
   const canonical = canonicalUrl(page.url);
-  const ogPath = `/docs-og${
-    page.url.endsWith('/') ? page.url.slice(0, -1) : page.url
-  }.png`;
+  // An unlisted page has no card of its own (app/docs-og skips it).
+  const ogPath = page.data.unlisted ? '/docs-og/index.png' : ogImagePath(page.url);
+  const title = metaTitle(page.data.title, slug);
+  // The <title> template adds the product name; social cards need it too.
+  const socialTitle = `${title} · ${site.name}`;
 
   // Per-page canonical URL keeps the indexed surface stable across
   // basePath swaps (project pages → custom domain). The OG image
@@ -113,14 +147,16 @@ export async function generateMetadata({ params }: PageParams): Promise<Metadata
   // at build time so the social card always reflects the current
   // headline.
   return {
-    title: page.data.title,
+    title,
     description: page.data.description ?? site.description,
     keywords: page.data.keywords ?? defaultKeywords,
     alternates: { canonical },
+    // An unlisted page is reachable by URL only: keep crawlers from listing it.
+    ...(page.data.unlisted ? { robots: { index: false, follow: true } } : {}),
     authors: page.data.authors ?? [{ name: 'Cisco', url: site.organization.url }],
     openGraph: {
       type: 'article',
-      title: page.data.title,
+      title: socialTitle,
       description: page.data.description ?? site.description,
       url: canonical,
       siteName: `Cisco · ${site.name}`,
@@ -129,14 +165,14 @@ export async function generateMetadata({ params }: PageParams): Promise<Metadata
           url: ogPath,
           width: 1200,
           height: 630,
-          alt: page.data.title,
+          alt: title,
         },
       ],
       locale: 'en_US',
     },
     twitter: {
       card: 'summary_large_image',
-      title: page.data.title,
+      title: socialTitle,
       description: page.data.description ?? site.description,
       images: [ogPath],
     },
@@ -145,6 +181,7 @@ export async function generateMetadata({ params }: PageParams): Promise<Metadata
 
 function buildBreadcrumbs(slug: string[]): { name: string; url: string }[] {
   const out: { name: string; url: string }[] = [
+    { name: site.name, url: '/' },
     { name: 'Docs', url: '/docs' },
   ];
   let acc = '/docs';
